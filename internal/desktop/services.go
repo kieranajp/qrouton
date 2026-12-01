@@ -92,12 +92,10 @@ func (t *Term) Resize(id string, cols, rows int) error { return t.terminals.resi
 func (t *terminals) start(id string, cols, rows int) error {
 	size := terminalSize(cols, rows)
 	t.mount(id)
-	t.holdPending(id, size)
 	_, err := t.Attach(context.Background(), &qroutonv1.AttachRequest{TerminalId: id, Size: size})
 	if api.NoSubscriber(err) {
 		return nil
 	}
-	t.dropPending(id)
 	err = api.FromStatus(err)
 	if errors.Is(err, core.ErrNotFound) {
 		t.unmount(id)
@@ -119,7 +117,6 @@ func (t *terminals) resize(id string, cols, rows int) error {
 	if _, err := t.Resize(context.Background(), &qroutonv1.ResizeRequest{TerminalId: id, Size: size}); err != nil {
 		return api.FromStatus(err)
 	}
-	t.resizePending(id, size)
 	return nil
 }
 

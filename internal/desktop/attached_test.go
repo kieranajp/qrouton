@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -201,6 +202,59 @@ func TestAReattachKeepsAResizeFromTheStreamBreak(t *testing.T) {
 	markedFile(t, marker, "50 132")
 }
 
+// pausedAttach holds the first attach made once armed until released.
+type pausedAttach struct {
+	qroutonv1.TerminalServiceClient
+
+	armed    atomic.Bool
+	inflight chan struct{}
+	release  chan struct{}
+}
+
+func (p *pausedAttach) Attach(ctx context.Context, req *qroutonv1.AttachRequest, opts ...grpc.CallOption) (*qroutonv1.AttachResponse, error) {
+	if p.armed.CompareAndSwap(true, false) {
+		close(p.inflight)
+		<-p.release
+	}
+	return p.TerminalServiceClient.Attach(ctx, req, opts...)
+}
+
+// Catches a re-attach that undoes a resize that succeeded while it was paused:
+// the page resizes after the stream is back but before the re-attach's replay
+// lands, and the terminal must keep that newer size.
+func TestAReattachDoesNotUndoAResizeMadeBeforeItsReplay(t *testing.T) {
+	marker := filepath.Join(t.TempDir(), "size")
+	a := newAdapterWorkbench(t, "/bin/sh", "-c", `printf 'resize-marker\n'; `+sizeToMarker, "sh", marker)
+	id := a.conversation(t)
+	term := &Term{terminals: a.in.terminals}
+	if err := term.Start(id, 80, 24); err != nil {
+		t.Fatal(err)
+	}
+	gate := &pausedAttach{TerminalServiceClient: a.in.terminals.TerminalServiceClient, inflight: make(chan struct{}), release: make(chan struct{})}
+	a.in.terminals.TerminalServiceClient = gate
+	release := stall(t, a.r)
+	overflow(a)
+	if err := term.Start(id, 100, 30); err != nil {
+		t.Fatal(err)
+	}
+	gate.armed.Store(true)
+	release()
+	select {
+	case <-gate.inflight:
+	case <-time.After(5 * time.Second):
+		t.Fatal("the re-attach never reached its attach")
+	}
+	if err := term.Resize(id, 132, 50); err != nil {
+		t.Fatal(err)
+	}
+	markedFile(t, marker, "50 132")
+	close(gate.release)
+
+	painted(t, a, ptyDataEvent+id, "resize-marker", true)
+	time.Sleep(200 * time.Millisecond)
+	markedFile(t, marker, "50 132")
+}
+
 // firstMount waits for the page's replay of an agent tab the page mounts after
 // a stream break, and reports whether it came marked first.
 func firstMount(t *testing.T, a *adapterWorkbench, id string) bool {
@@ -368,8 +422,8 @@ func TestAReattachDuringAStartsAttachStillMountsIt(t *testing.T) {
 	if len(gate.attached) != 1 {
 		t.Fatalf("the re-attach attached %d times, want 1", len(gate.attached))
 	}
-	if got := gate.attached[0].GetSize(); got.GetCols() != 100 || got.GetRows() != 30 {
-		t.Fatalf("the re-attach carried size %v, want the mount's 100x30", got)
+	if got := gate.attached[0].GetSize(); got != nil {
+		t.Fatalf("the re-attach carried size %v, want none", got)
 	}
 }
 

@@ -7,18 +7,17 @@ import (
 )
 
 // terminals is this client's half of TerminalService. It remembers which
-// terminals its page has mounted, and the size of a mount no event stream saw.
+// terminals its page has mounted.
 type terminals struct {
 	qroutonv1.TerminalServiceClient
 
 	mu      sync.Mutex
 	mounted map[string]uint64
 	marks   uint64
-	pending map[string]*qroutonv1.TerminalSize
 }
 
 func newTerminals(client qroutonv1.TerminalServiceClient) *terminals {
-	return &terminals{TerminalServiceClient: client, mounted: map[string]uint64{}, pending: map[string]*qroutonv1.TerminalSize{}}
+	return &terminals{TerminalServiceClient: client, mounted: map[string]uint64{}}
 }
 
 func (t *terminals) mount(id string) {
@@ -64,44 +63,4 @@ func (t *terminals) mountedOf(mark uint64, listed []*qroutonv1.SessionTerminal) 
 		}
 	}
 	return mounted
-}
-
-// holdPending keeps the size of a mount that no event stream saw.
-func (t *terminals) holdPending(id string, size *qroutonv1.TerminalSize) {
-	t.mu.Lock()
-	defer t.mu.Unlock()
-	t.pending[id] = size
-}
-
-func (t *terminals) dropPending(id string) {
-	t.mu.Lock()
-	defer t.mu.Unlock()
-	delete(t.pending, id)
-}
-
-// resizePending follows the page's resize of a terminal still pending.
-func (t *terminals) resizePending(id string, size *qroutonv1.TerminalSize) {
-	t.mu.Lock()
-	defer t.mu.Unlock()
-	if _, ok := t.pending[id]; ok {
-		t.pending[id] = size
-	}
-}
-
-// takePending hands over every pending size.
-func (t *terminals) takePending() map[string]*qroutonv1.TerminalSize {
-	t.mu.Lock()
-	defer t.mu.Unlock()
-	taken := t.pending
-	t.pending = map[string]*qroutonv1.TerminalSize{}
-	return taken
-}
-
-// keepPending puts a size back unless a newer mount has recorded one.
-func (t *terminals) keepPending(id string, size *qroutonv1.TerminalSize) {
-	t.mu.Lock()
-	defer t.mu.Unlock()
-	if _, ok := t.pending[id]; !ok {
-		t.pending[id] = size
-	}
 }

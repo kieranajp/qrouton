@@ -76,8 +76,9 @@ func (t *translator) run(ctx context.Context, stream eventStream) {
 }
 
 // reattach replays the whole ring of every started terminal the page has
-// mounted, since output and exits during the break reached no stream. Only a
-// pending mount passes a size.
+// mounted, since output and exits during the break reached no stream. It sends
+// no size: a mount's own attach sized the terminal, and a resize since has the
+// newer say.
 func (t *translator) reattach(ctx context.Context) {
 	mark := t.terminals.mountMark()
 	listed, err := t.windows.ListTerminals(ctx, &qroutonv1.ListTerminalsRequest{})
@@ -87,23 +88,17 @@ func (t *translator) reattach(ctx context.Context) {
 		}
 		return
 	}
-	pending := t.terminals.takePending()
 	mounted := t.terminals.mountedOf(mark, listed.GetTerminals())
 	for _, terminal := range listed.GetTerminals() {
 		id := terminal.GetTerminalId()
-		size := pending[id]
 		if terminal.GetSize() == nil || !mounted[id] {
 			continue
 		}
-		_, err := t.terminals.Attach(ctx, &qroutonv1.AttachRequest{TerminalId: id, Size: size})
+		_, err := t.terminals.Attach(ctx, &qroutonv1.AttachRequest{TerminalId: id})
 		switch status.Code(err) {
 		case codes.OK:
 		case codes.NotFound:
 			t.emit(terminalEvent(terminal.GetKind(), ptyExitEvent, windowExitEvent)+id, -1)
-		default:
-			if size != nil {
-				t.terminals.keepPending(id, size)
-			}
 		}
 	}
 }
