@@ -11,8 +11,8 @@ option go_package = "github.com/kieranajp/qrouton/internal/api/gen/qrouton/v1;qr
 service AssetService {
   rpc Stat(AssetServiceStatRequest) returns (AssetServiceStatResponse);
   // Read answers at most 1 MiB from offset, however much length asks for, and
-  // nothing past the end. It refuses a file whose size or modification time is
-  // no longer what Stat answered, so one response never joins two files.
+  // nothing past the end. It refuses a file whose version is no longer the one
+  // Stat answered, so one response never joins two files.
   rpc Read(AssetServiceReadRequest) returns (AssetServiceReadResponse);
 }
 
@@ -34,14 +34,16 @@ message AssetServiceStatResponse {
   int64 size = 1;
   google.protobuf.Timestamp modified = 2;
   string media_type = 3;
+  // version is opaque. A different file renamed over the path has another, even
+  // with the same size and modification time.
+  bytes version = 4;
 }
 
 message AssetServiceReadRequest {
   AssetRef asset = 1;
   int64 offset = 2;
   int32 length = 3;
-  int64 size = 4;
-  google.protobuf.Timestamp modified = 5;
+  bytes version = 4;
 }
 
 message AssetServiceReadResponse {

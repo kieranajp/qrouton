@@ -19,7 +19,6 @@ import (
 	"github.com/kieranajp/qrouton/internal/core"
 	"github.com/kieranajp/qrouton/internal/theme"
 	"github.com/kieranajp/qrouton/internal/workbench"
-	"google.golang.org/protobuf/types/known/timestamppb"
 )
 
 // The tree is generated; `make front` produces it.
@@ -191,7 +190,7 @@ func coreAsset(ctx context.Context, assets qroutonv1.AssetServiceClient, ref *qr
 	if err != nil {
 		return asset{}, api.FromStatus(err)
 	}
-	reader := &assetReader{ctx: ctx, assets: assets, ref: ref, size: resp.GetSize(), modified: resp.GetModified()}
+	reader := &assetReader{ctx: ctx, assets: assets, ref: ref, size: resp.GetSize(), version: resp.GetVersion()}
 	return asset{content: reader, modified: resp.GetModified().AsTime(), media: resp.GetMediaType()}, nil
 }
 
@@ -206,14 +205,14 @@ func galleryRef(token string, index int) *qroutonv1.AssetRef {
 // assetReader reads an asset a chunk at a time, so a video seeks without the
 // whole file crossing the wire.
 type assetReader struct {
-	ctx      context.Context
-	assets   qroutonv1.AssetServiceClient
-	ref      *qroutonv1.AssetRef
-	size     int64
-	modified *timestamppb.Timestamp
-	at       int64
-	chunk    []byte
-	from     int64
+	ctx     context.Context
+	assets  qroutonv1.AssetServiceClient
+	ref     *qroutonv1.AssetRef
+	size    int64
+	version []byte
+	at      int64
+	chunk   []byte
+	from    int64
 }
 
 func (a *assetReader) Read(p []byte) (int, error) {
@@ -222,7 +221,7 @@ func (a *assetReader) Read(p []byte) (int, error) {
 	}
 	if a.at < a.from || a.at >= a.from+int64(len(a.chunk)) {
 		resp, err := a.assets.Read(a.ctx, &qroutonv1.AssetServiceReadRequest{Asset: a.ref, Offset: a.at, Length: api.AssetChunk,
-			Size: a.size, Modified: a.modified})
+			Version: a.version})
 		if err != nil {
 			return 0, api.FromStatus(err)
 		}

@@ -32,8 +32,8 @@ const (
 type AssetServiceClient interface {
 	Stat(ctx context.Context, in *AssetServiceStatRequest, opts ...grpc.CallOption) (*AssetServiceStatResponse, error)
 	// Read answers at most 1 MiB from offset, however much length asks for, and
-	// nothing past the end. It refuses a file whose size or modification time is
-	// no longer what Stat answered, so one response never joins two files.
+	// nothing past the end. It refuses a file whose version is no longer the one
+	// Stat answered, so one response never joins two files.
 	Read(ctx context.Context, in *AssetServiceReadRequest, opts ...grpc.CallOption) (*AssetServiceReadResponse, error)
 }
 
@@ -74,8 +74,8 @@ func (c *assetServiceClient) Read(ctx context.Context, in *AssetServiceReadReque
 type AssetServiceServer interface {
 	Stat(context.Context, *AssetServiceStatRequest) (*AssetServiceStatResponse, error)
 	// Read answers at most 1 MiB from offset, however much length asks for, and
-	// nothing past the end. It refuses a file whose size or modification time is
-	// no longer what Stat answered, so one response never joins two files.
+	// nothing past the end. It refuses a file whose version is no longer the one
+	// Stat answered, so one response never joins two files.
 	Read(context.Context, *AssetServiceReadRequest) (*AssetServiceReadResponse, error)
 	mustEmbedUnimplementedAssetServiceServer()
 }

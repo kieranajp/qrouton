@@ -159,10 +159,13 @@ func (x *AssetServiceStatRequest) GetAsset() *AssetRef {
 
 // AssetServiceStatResponse names a gallery asset's media type. A deck's file has none here.
 type AssetServiceStatResponse struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	Size          int64                  `protobuf:"varint,1,opt,name=size,proto3" json:"size,omitempty"`
-	Modified      *timestamppb.Timestamp `protobuf:"bytes,2,opt,name=modified,proto3" json:"modified,omitempty"`
-	MediaType     string                 `protobuf:"bytes,3,opt,name=media_type,json=mediaType,proto3" json:"media_type,omitempty"`
+	state     protoimpl.MessageState `protogen:"open.v1"`
+	Size      int64                  `protobuf:"varint,1,opt,name=size,proto3" json:"size,omitempty"`
+	Modified  *timestamppb.Timestamp `protobuf:"bytes,2,opt,name=modified,proto3" json:"modified,omitempty"`
+	MediaType string                 `protobuf:"bytes,3,opt,name=media_type,json=mediaType,proto3" json:"media_type,omitempty"`
+	// version is opaque. A different file renamed over the path has another, even
+	// with the same size and modification time.
+	Version       []byte `protobuf:"bytes,4,opt,name=version,proto3" json:"version,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -218,13 +221,19 @@ func (x *AssetServiceStatResponse) GetMediaType() string {
 	return ""
 }
 
+func (x *AssetServiceStatResponse) GetVersion() []byte {
+	if x != nil {
+		return x.Version
+	}
+	return nil
+}
+
 type AssetServiceReadRequest struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	Asset         *AssetRef              `protobuf:"bytes,1,opt,name=asset,proto3" json:"asset,omitempty"`
 	Offset        int64                  `protobuf:"varint,2,opt,name=offset,proto3" json:"offset,omitempty"`
 	Length        int32                  `protobuf:"varint,3,opt,name=length,proto3" json:"length,omitempty"`
-	Size          int64                  `protobuf:"varint,4,opt,name=size,proto3" json:"size,omitempty"`
-	Modified      *timestamppb.Timestamp `protobuf:"bytes,5,opt,name=modified,proto3" json:"modified,omitempty"`
+	Version       []byte                 `protobuf:"bytes,4,opt,name=version,proto3" json:"version,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -280,16 +289,9 @@ func (x *AssetServiceReadRequest) GetLength() int32 {
 	return 0
 }
 
-func (x *AssetServiceReadRequest) GetSize() int64 {
+func (x *AssetServiceReadRequest) GetVersion() []byte {
 	if x != nil {
-		return x.Size
-	}
-	return 0
-}
-
-func (x *AssetServiceReadRequest) GetModified() *timestamppb.Timestamp {
-	if x != nil {
-		return x.Modified
+		return x.Version
 	}
 	return nil
 }
@@ -350,18 +352,18 @@ const file_qrouton_v1_assets_proto_rawDesc = "" +
 	"\rgallery_index\x18\x03 \x01(\x05H\x00R\fgalleryIndexB\a\n" +
 	"\x05asset\"E\n" +
 	"\x17AssetServiceStatRequest\x12*\n" +
-	"\x05asset\x18\x01 \x01(\v2\x14.qrouton.v1.AssetRefR\x05asset\"\x85\x01\n" +
+	"\x05asset\x18\x01 \x01(\v2\x14.qrouton.v1.AssetRefR\x05asset\"\x9f\x01\n" +
 	"\x18AssetServiceStatResponse\x12\x12\n" +
 	"\x04size\x18\x01 \x01(\x03R\x04size\x126\n" +
 	"\bmodified\x18\x02 \x01(\v2\x1a.google.protobuf.TimestampR\bmodified\x12\x1d\n" +
 	"\n" +
-	"media_type\x18\x03 \x01(\tR\tmediaType\"\xc1\x01\n" +
+	"media_type\x18\x03 \x01(\tR\tmediaType\x12\x18\n" +
+	"\aversion\x18\x04 \x01(\fR\aversion\"\x8f\x01\n" +
 	"\x17AssetServiceReadRequest\x12*\n" +
 	"\x05asset\x18\x01 \x01(\v2\x14.qrouton.v1.AssetRefR\x05asset\x12\x16\n" +
 	"\x06offset\x18\x02 \x01(\x03R\x06offset\x12\x16\n" +
-	"\x06length\x18\x03 \x01(\x05R\x06length\x12\x12\n" +
-	"\x04size\x18\x04 \x01(\x03R\x04size\x126\n" +
-	"\bmodified\x18\x05 \x01(\v2\x1a.google.protobuf.TimestampR\bmodified\".\n" +
+	"\x06length\x18\x03 \x01(\x05R\x06length\x12\x18\n" +
+	"\aversion\x18\x04 \x01(\fR\aversion\".\n" +
 	"\x18AssetServiceReadResponse\x12\x12\n" +
 	"\x04data\x18\x01 \x01(\fR\x04data2\xb4\x01\n" +
 	"\fAssetService\x12Q\n" +
@@ -393,16 +395,15 @@ var file_qrouton_v1_assets_proto_depIdxs = []int32{
 	0, // 0: qrouton.v1.AssetServiceStatRequest.asset:type_name -> qrouton.v1.AssetRef
 	5, // 1: qrouton.v1.AssetServiceStatResponse.modified:type_name -> google.protobuf.Timestamp
 	0, // 2: qrouton.v1.AssetServiceReadRequest.asset:type_name -> qrouton.v1.AssetRef
-	5, // 3: qrouton.v1.AssetServiceReadRequest.modified:type_name -> google.protobuf.Timestamp
-	1, // 4: qrouton.v1.AssetService.Stat:input_type -> qrouton.v1.AssetServiceStatRequest
-	3, // 5: qrouton.v1.AssetService.Read:input_type -> qrouton.v1.AssetServiceReadRequest
-	2, // 6: qrouton.v1.AssetService.Stat:output_type -> qrouton.v1.AssetServiceStatResponse
-	4, // 7: qrouton.v1.AssetService.Read:output_type -> qrouton.v1.AssetServiceReadResponse
-	6, // [6:8] is the sub-list for method output_type
-	4, // [4:6] is the sub-list for method input_type
-	4, // [4:4] is the sub-list for extension type_name
-	4, // [4:4] is the sub-list for extension extendee
-	0, // [0:4] is the sub-list for field type_name
+	1, // 3: qrouton.v1.AssetService.Stat:input_type -> qrouton.v1.AssetServiceStatRequest
+	3, // 4: qrouton.v1.AssetService.Read:input_type -> qrouton.v1.AssetServiceReadRequest
+	2, // 5: qrouton.v1.AssetService.Stat:output_type -> qrouton.v1.AssetServiceStatResponse
+	4, // 6: qrouton.v1.AssetService.Read:output_type -> qrouton.v1.AssetServiceReadResponse
+	5, // [5:7] is the sub-list for method output_type
+	3, // [3:5] is the sub-list for method input_type
+	3, // [3:3] is the sub-list for extension type_name
+	3, // [3:3] is the sub-list for extension extendee
+	0, // [0:3] is the sub-list for field type_name
 }
 
 func init() { file_qrouton_v1_assets_proto_init() }

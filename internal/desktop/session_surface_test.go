@@ -1,6 +1,7 @@
 package desktop
 
 import (
+	"bytes"
 	"errors"
 	"fmt"
 	"io"
@@ -174,6 +175,48 @@ func TestAGalleryVideoReplacedMidReadEndsTheReadRatherThanSplicing(t *testing.T)
 	}
 	if _, err := io.ReadAll(opened.content); err == nil || !strings.Contains(err.Error(), api.ErrAssetChanged.Error()) {
 		t.Fatalf("reading on after the file was replaced = %v, want the read refused", err)
+	}
+}
+
+// Catches a splice that size and modification time cannot see: a different
+// file renamed over the path with both copied from the one being served.
+func TestAGalleryVideoSwappedForATwinMidReadEndsTheReadRatherThanSplicing(t *testing.T) {
+	a := newAdapterWorkbench(t)
+	path := filepath.Join(a.opts.SessionRoot, "sim.mov")
+	if err := os.WriteFile(path, make([]byte, 3<<19), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	id := a.open(t, workbench.WindowOptions{Kind: workbench.KindDocument, Format: workbench.FormatAssets,
+		Assets: []workbench.AssetRef{{Source: "sim.mov"}}})
+	doc, err := a.kernel.Windows.Content(id)
+	if err != nil || len(doc.Assets) != 1 {
+		t.Fatalf("the gallery holds %+v, %v", doc.Assets, err)
+	}
+	token := strings.Split(strings.TrimPrefix(doc.Assets[0].URL, galleryAssetPath), "/")[0]
+	_, galleries := coreAssets(func() *inProcess { return a.in })
+	opened, err := galleries(t.Context(), token, 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := io.ReadFull(opened.content, make([]byte, 1<<20)); err != nil {
+		t.Fatal(err)
+	}
+	original, err := os.Stat(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path+".new", bytes.Repeat([]byte("x"), 3<<19), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chtimes(path+".new", original.ModTime(), original.ModTime()); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Rename(path+".new", path); err != nil {
+		t.Fatal(err)
+	}
+	rest, err := io.ReadAll(opened.content)
+	if !errors.Is(err, api.ErrAssetChanged) {
+		t.Fatalf("reading on after a twin replaced the file = %v with %d bytes, want the read refused", err, len(rest))
 	}
 }
 

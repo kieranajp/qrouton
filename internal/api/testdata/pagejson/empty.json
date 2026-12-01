@@ -77,9 +77,8 @@
   "AssetServiceReadRequest": {
     "asset": null,
     "length": 0,
-    "modified": null,
     "offset": "0",
-    "size": "0"
+    "version": ""
   },
   "AssetServiceReadResponse": {
     "data": ""
@@ -90,7 +89,8 @@
   "AssetServiceStatResponse": {
     "mediaType": "",
     "modified": null,
-    "size": "0"
+    "size": "0",
+    "version": ""
   },
   "AttachRequest": {
     "size": null,
