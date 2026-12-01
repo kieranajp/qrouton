@@ -8,8 +8,6 @@ import (
 
 	qroutonv1 "github.com/kieranajp/qrouton/internal/api/gen/qrouton/v1"
 	"github.com/kieranajp/qrouton/internal/core"
-	"google.golang.org/grpc/codes"
-	"google.golang.org/grpc/status"
 	"google.golang.org/protobuf/types/known/timestamppb"
 )
 
@@ -57,7 +55,7 @@ func (a *assetService) Read(_ context.Context, req *qroutonv1.AssetServiceReadRe
 		return nil, err
 	}
 	if info.Size() != req.GetSize() || !info.ModTime().Equal(req.GetModified().AsTime()) {
-		return nil, status.Error(codes.Aborted, ErrAssetChanged.Error())
+		return nil, ErrAssetChanged
 	}
 	data := make([]byte, max(0, min(int(req.GetLength()), AssetChunk)))
 	n, err := file.ReadAt(data, req.GetOffset())

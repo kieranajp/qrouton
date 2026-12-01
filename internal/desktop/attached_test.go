@@ -341,7 +341,7 @@ func (g *gatedTerminals) Attach(_ context.Context, req *qroutonv1.AttachRequest,
 	if first {
 		close(g.inflight)
 		<-g.release
-		return nil, status.Error(codes.FailedPrecondition, api.ErrNoSubscriber.Error())
+		return nil, api.ToStatus(api.ErrNoSubscriber)
 	}
 	return &qroutonv1.AttachResponse{}, nil
 }

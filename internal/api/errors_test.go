@@ -6,51 +6,89 @@ import (
 	"testing"
 
 	"github.com/kieranajp/qrouton/internal/core"
+	"google.golang.org/genproto/googleapis/rpc/errdetails"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
 )
 
-// Catches a refusal that loses its text or its sentinel crossing the wire, which
-// would change what the page shows or what a caller checks for.
-func TestACoreErrorKeepsItsTextAndSentinelAcrossTheWire(t *testing.T) {
-	for _, tc := range []struct {
-		err      error
-		sentinel error
-	}{
-		{core.ErrNoRevealCommand, core.ErrUnavailable},
-		{core.UnknownSession("ghost"), core.ErrNotFound},
-		{core.ErrNoSuchAsset, core.ErrNotFound},
-		{errors.Join(core.ErrNoConversation, errors.New("the old agent could not boot again")), core.ErrNoConversation},
-		{fmt.Errorf("%w: %q", core.ErrProfileUnswitchable, "codex"), core.ErrProfileUnswitchable},
-		{errors.Join(core.ErrGroupNotDrained, errors.New("replaced")), core.ErrGroupNotDrained},
-		{errors.New("plain failure"), nil},
-	} {
-		back := FromStatus(toStatus(tc.err))
-		if back.Error() != tc.err.Error() {
-			t.Fatalf("%q came back as %q", tc.err, back)
+// Catches a sentinel that loses its identity or its text crossing the wire,
+// which would change what a caller checks for or what the page shows.
+func TestEverySentinelInTheTableKeepsItsIdentityAndTextAcrossTheWire(t *testing.T) {
+	for _, row := range wireErrors {
+		sent := fmt.Errorf("while answering: %w", row.sentinel)
+		back := FromStatus(ToStatus(sent))
+		if back.Error() != sent.Error() {
+			t.Fatalf("%q came back as %q", sent, back)
 		}
-		if tc.sentinel != nil && !errors.Is(back, tc.sentinel) {
-			t.Fatalf("%q no longer matches %v", back, tc.sentinel)
+		if !errors.Is(back, row.sentinel) {
+			t.Fatalf("%q no longer matches its sentinel", back)
+		}
+		for _, other := range wireErrors {
+			if other.sentinel != row.sentinel && errors.Is(back, other.sentinel) {
+				t.Fatalf("%q came back also matching %v", back, other.sentinel)
+			}
 		}
 	}
-	if FromStatus(toStatus(nil)) != nil {
+	if back := FromStatus(ToStatus(errors.New("plain failure"))); back.Error() != "plain failure" {
+		t.Fatalf("a plain failure came back as %q", back)
+	}
+	if FromStatus(ToStatus(nil)) != nil {
 		t.Fatal("no error came back as one")
 	}
 }
 
-// Catches a sentinel that claims every error sharing its code, such as an
-// attach with no subscriber coming back as a switch with no conversation.
-func TestAnErrorSharingASentinelsCodeButNotItsTextMatchesNoSentinel(t *testing.T) {
-	back := FromStatus(status.Error(codes.FailedPrecondition, ErrNoSubscriber.Error()))
-	for _, sentinel := range []error{core.ErrNoConversation, core.ErrProfileUnswitchable} {
-		if errors.Is(back, sentinel) {
-			t.Fatalf("%q came back matching %v", back, sentinel)
+// Catches identity read from the message: a refusal whose text was reworded
+// must still match its sentinel and still read as it was sent.
+func TestARewordedRefusalStillMatchesItsSentinel(t *testing.T) {
+	for _, tc := range []struct {
+		sentinel error
+		reason   string
+	}{
+		{core.ErrNoConversation, "NO_CONVERSATION"},
+		{ErrNoSubscriber, "NO_SUBSCRIBER"},
+	} {
+		s, err := status.New(codes.FailedPrecondition, "said another way").
+			WithDetails(&errdetails.ErrorInfo{Reason: tc.reason, Domain: errorDomain})
+		if err != nil {
+			t.Fatal(err)
+		}
+		back := FromStatus(s.Err())
+		if !errors.Is(back, tc.sentinel) || back.Error() != "said another way" {
+			t.Fatalf("a reworded %v came back as %q, matching %v", tc.sentinel, back, errors.Is(back, tc.sentinel))
 		}
 	}
-	if back.Error() != ErrNoSubscriber.Error() {
-		t.Fatalf("%q came back as %q", ErrNoSubscriber, back)
+	reworded, _ := status.New(codes.FailedPrecondition, "said another way").
+		WithDetails(&errdetails.ErrorInfo{Reason: "NO_SUBSCRIBER", Domain: errorDomain})
+	if !NoSubscriber(reworded.Err()) {
+		t.Fatal("a reworded attach with no subscriber read as some other failure")
 	}
-	if NoSubscriber(toStatus(core.ErrNoConversation)) {
+}
+
+// Catches a sentinel that claims every error sharing its code, such as a
+// switch with no conversation reading as an attach with no subscriber.
+func TestAnErrorSharingASentinelsCodeMatchesOnlyItsOwnSentinel(t *testing.T) {
+	if NoSubscriber(ToStatus(core.ErrNoConversation)) {
 		t.Fatal("a switch with no conversation read as an attach with no subscriber")
+	}
+	if NoSubscriber(status.Error(codes.FailedPrecondition, ErrNoSubscriber.Error())) {
+		t.Fatal("an error with the no-subscriber text and no reason read as one")
+	}
+	if back := FromStatus(ToStatus(ErrNoSubscriber)); errors.Is(back, core.ErrNoConversation) || errors.Is(back, core.ErrProfileUnswitchable) {
+		t.Fatalf("%q came back matching a switch refusal", back)
+	}
+}
+
+// Catches a joined error that keeps only one of its identities, such as a
+// switch that found no conversation and could not drain the old agent.
+func TestAJoinedRefusalKeepsEveryIdentity(t *testing.T) {
+	sent := errors.Join(core.ErrNoConversation, fmt.Errorf("booting it again: %w", core.ErrGroupNotDrained))
+	back := FromStatus(ToStatus(sent))
+	if back.Error() != sent.Error() {
+		t.Fatalf("%q came back as %q", sent, back)
+	}
+	for _, sentinel := range []error{core.ErrNoConversation, core.ErrGroupNotDrained} {
+		if !errors.Is(back, sentinel) {
+			t.Fatalf("%q lost %v", back, sentinel)
+		}
 	}
 }

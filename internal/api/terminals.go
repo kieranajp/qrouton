@@ -53,7 +53,7 @@ func (t *terminalService) Attach(ctx context.Context, req *qroutonv1.AttachReque
 		return nil, err
 	}
 	if replayed && !reached {
-		return nil, status.Error(codes.FailedPrecondition, ErrNoSubscriber.Error())
+		return nil, ErrNoSubscriber
 	}
 	return &qroutonv1.AttachResponse{}, nil
 }

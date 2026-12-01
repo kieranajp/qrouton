@@ -32,8 +32,6 @@ import (
 	"github.com/kieranajp/qrouton/internal/ticket"
 	"github.com/kieranajp/qrouton/internal/vault"
 	"github.com/kieranajp/qrouton/internal/workbench"
-	"google.golang.org/grpc/codes"
-	grpcstatus "google.golang.org/grpc/status"
 )
 
 // adapterOllama records which core calls reached the client behind it.
@@ -118,7 +116,7 @@ func ollamaRows() []adapterRow {
 // error, rather than the text the core refused with.
 func TestAnOllamaErrorReachesThePageWithItsOwnText(t *testing.T) {
 	rec, conn := recorded(t)
-	rec.err = grpcstatus.Error(codes.Unimplemented, core.ErrNoRevealCommand.Error())
+	rec.err = api.ToStatus(core.ErrNoRevealCommand)
 	adapter := &Ollama{ollama: qroutonv1.NewOllamaServiceClient(conn)}
 	_, checkErr := adapter.Check()
 	for name, err := range map[string]error{"Check": checkErr, "Pull": adapter.Pull(), "CancelPull": adapter.CancelPull()} {
