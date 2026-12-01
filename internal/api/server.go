@@ -44,13 +44,18 @@ func Start(kernel *core.Core, hub *Hub, socket, build string) (*InProcess, error
 		grpc.WaitForHandlers(true),
 		grpc.MaxRecvMsgSize(maxMessage),
 		grpc.MaxSendMsgSize(maxMessage),
-		grpc.UnaryInterceptor(ids.unary),
+		grpc.ChainUnaryInterceptor(ids.unary, validReplies),
 		grpc.StreamInterceptor(ids.stream),
 	)
 	qroutonv1.RegisterWorkbenchServiceServer(server, &workbenchService{build: build, clients: ids})
 	qroutonv1.RegisterEventServiceServer(server, &eventService{hub: hub})
 	qroutonv1.RegisterTerminalServiceServer(server, &terminalService{core: kernel, hub: hub})
 	qroutonv1.RegisterWindowServiceServer(server, &windowService{windows: kernel.Windows})
+	qroutonv1.RegisterAssetServiceServer(server, &assetService{windows: kernel.Windows})
+	qroutonv1.RegisterSessionServiceServer(server, &sessionService{sessions: kernel.Sessions})
+	qroutonv1.RegisterBugReportServiceServer(server, &bugReportService{reports: kernel.BugReports})
+	qroutonv1.RegisterChromeServiceServer(server, &chromeService{chrome: kernel.Chrome})
+	qroutonv1.RegisterDashboardServiceServer(server, &dashboardService{dashboard: kernel.Dashboard})
 	if kernel.Ollama != nil {
 		qroutonv1.RegisterOllamaServiceServer(server, &ollamaService{ollama: kernel.Ollama})
 	}

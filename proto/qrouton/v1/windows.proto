@@ -2,6 +2,7 @@ syntax = "proto3";
 
 package qrouton.v1;
 
+import "qrouton/v1/documents.proto";
 import "qrouton/v1/terminals.proto";
 
 option go_package = "github.com/kieranajp/qrouton/internal/api/gen/qrouton/v1;qroutonv1";
@@ -29,6 +30,20 @@ service WindowService {
   // ListTerminals names every terminal a session holds, its conversation and
   // its terminal tabs. An empty session lists every session's.
   rpc ListTerminals(ListTerminalsRequest) returns (ListTerminalsResponse);
+  rpc OpenShell(WindowServiceOpenShellRequest) returns (WindowServiceOpenShellResponse);
+  rpc OpenDocument(WindowServiceOpenDocumentRequest) returns (WindowServiceOpenDocumentResponse);
+  rpc Select(WindowServiceSelectRequest) returns (WindowServiceSelectResponse);
+  rpc Reorder(WindowServiceReorderRequest) returns (WindowServiceReorderResponse);
+  rpc Content(WindowServiceContentRequest) returns (WindowServiceContentResponse);
+  rpc RenderDiagrams(WindowServiceRenderDiagramsRequest) returns (WindowServiceRenderDiagramsResponse);
+  rpc ReportViewport(WindowServiceReportViewportRequest) returns (WindowServiceReportViewportResponse);
+  rpc Close(WindowServiceCloseRequest) returns (WindowServiceCloseResponse);
+  rpc Surfaces(WindowServiceSurfacesRequest) returns (WindowServiceSurfacesResponse);
+  rpc FocusAsset(WindowServiceFocusAssetRequest) returns (WindowServiceFocusAssetResponse);
+  // SaveAnswers writes a spec or audit pane's answers when the file still has hash, and answers the new hash.
+  rpc SaveAnswers(WindowServiceSaveAnswersRequest) returns (WindowServiceSaveAnswersResponse);
+  rpc SendSpecAnswers(WindowServiceSendSpecAnswersRequest) returns (WindowServiceSendSpecAnswersResponse);
+  rpc SendAuditTriage(WindowServiceSendAuditTriageRequest) returns (WindowServiceSendAuditTriageResponse);
 }
 
 message ListTerminalsRequest {
@@ -45,3 +60,124 @@ message SessionTerminal {
   TerminalKind kind = 2;
   TerminalSize size = 3;
 }
+
+// ViewportReport is which source lines a rendered Markdown tab shows. A report
+// from another epoch, or one older than the last seq, changes nothing.
+message ViewportReport {
+  uint32 epoch = 1;
+  uint64 seq = 2;
+  bool available = 3;
+  bool selected = 4;
+  repeated LineInterval intervals = 5;
+}
+
+message LineInterval {
+  int32 line = 1;
+  int32 to = 2;
+}
+
+// AssetSelection is the asset a gallery shows, from 1, of count.
+message AssetSelection {
+  int32 current_index = 1;
+  int32 count = 2;
+  uint32 revision = 3;
+}
+
+message WindowServiceOpenShellRequest {}
+
+message WindowServiceOpenShellResponse {
+  string window_id = 1;
+}
+
+message WindowServiceOpenDocumentRequest {
+  string name = 1;
+}
+
+message WindowServiceOpenDocumentResponse {
+  string window_id = 1;
+}
+
+message WindowServiceSelectRequest {
+  string session = 1;
+  string window_id = 2;
+}
+
+message WindowServiceSelectResponse {}
+
+message WindowServiceReorderRequest {
+  string session = 1;
+  string window_id = 2;
+  int32 to = 3;
+}
+
+message WindowServiceReorderResponse {}
+
+message WindowServiceContentRequest {
+  string window_id = 1;
+}
+
+message WindowServiceContentResponse {
+  Document document = 1;
+}
+
+message WindowServiceRenderDiagramsRequest {
+  string window_id = 1;
+  uint64 request = 2;
+}
+
+message WindowServiceRenderDiagramsResponse {
+  repeated RenderedDiagram diagrams = 1;
+}
+
+message WindowServiceReportViewportRequest {
+  string window_id = 1;
+  ViewportReport report = 2;
+}
+
+message WindowServiceReportViewportResponse {}
+
+message WindowServiceCloseRequest {
+  string window_id = 1;
+}
+
+message WindowServiceCloseResponse {}
+
+message WindowServiceSurfacesRequest {
+  string session = 1;
+}
+
+message WindowServiceSurfacesResponse {
+  Surfaces surfaces = 1;
+}
+
+message WindowServiceFocusAssetRequest {
+  string session = 1;
+  string window_id = 2;
+  int32 index = 3;
+}
+
+message WindowServiceFocusAssetResponse {
+  AssetSelection selection = 1;
+}
+
+message WindowServiceSaveAnswersRequest {
+  string window_id = 1;
+  string hash = 2;
+  string text = 3;
+}
+
+message WindowServiceSaveAnswersResponse {
+  string hash = 1;
+}
+
+message WindowServiceSendSpecAnswersRequest {
+  string window_id = 1;
+}
+
+message WindowServiceSendSpecAnswersResponse {}
+
+message WindowServiceSendAuditTriageRequest {
+  string window_id = 1;
+}
+
+message WindowServiceSendAuditTriageResponse {}

@@ -1,20 +1,25 @@
 package desktop
 
 import (
+	"context"
 	"embed"
 	"fmt"
 	"io"
 	"io/fs"
 	"net/http"
-	"os"
 	"path"
 	"reflect"
 	"strconv"
 	"strings"
+	"time"
 
+	"github.com/kieranajp/qrouton/internal/api"
+	qroutonv1 "github.com/kieranajp/qrouton/internal/api/gen/qrouton/v1"
 	"github.com/kieranajp/qrouton/internal/config"
+	"github.com/kieranajp/qrouton/internal/core"
 	"github.com/kieranajp/qrouton/internal/theme"
 	"github.com/kieranajp/qrouton/internal/workbench"
+	"google.golang.org/protobuf/types/known/timestamppb"
 )
 
 // The tree is generated; `make front` produces it.
@@ -66,11 +71,19 @@ func bindingName(typ reflect.Type, method string) string {
 	return typ.PkgPath() + "." + typ.Name() + "." + method
 }
 
+// asset is a file a deck or gallery shows: its bytes, when it last changed, and
+// for a gallery its media type.
+type asset struct {
+	content  io.ReadSeeker
+	modified time.Time
+	media    string
+}
+
 // deckOpener opens a file beside the deck a token names; galleryOpener opens
-// one asset of the gallery a token names, with its media type. Both refuse
-// anything outside the window's session.
-type deckOpener func(token, rel string) (*os.File, error)
-type galleryOpener func(token string, index int) (*os.File, string, error)
+// one asset of the gallery a token names. Both refuse anything outside the
+// window's session.
+type deckOpener func(ctx context.Context, token, rel string) (asset, error)
+type galleryOpener func(ctx context.Context, token string, index int) (asset, error)
 
 func assetHandler(assets fs.FS, uiScale func() int, decks deckOpener, galleryOpeners ...galleryOpener) http.Handler {
 	mux := http.NewServeMux()
@@ -111,13 +124,12 @@ func galleryAsset(open galleryOpener) http.HandlerFunc {
 			http.NotFound(w, r)
 			return
 		}
-		file, media, err := open(token, index)
+		opened, err := open(r.Context(), token, index)
 		if err != nil {
 			http.NotFound(w, r)
 			return
 		}
-		defer file.Close()
-		serveMedia(w, r, file, media, map[string]string{cacheControlHeader: cacheControlNoStore, contentTypeOptionsHeader: contentTypeNoSniff})
+		serveMedia(w, r, opened, opened.media, map[string]string{cacheControlHeader: cacheControlNoStore, contentTypeOptionsHeader: contentTypeNoSniff})
 	}
 }
 
@@ -138,25 +150,105 @@ func deckAsset(open deckOpener) http.HandlerFunc {
 			http.NotFound(w, r)
 			return
 		}
-		file, err := open(token, rel)
+		opened, err := open(r.Context(), token, rel)
 		if err != nil {
 			http.NotFound(w, r)
 			return
 		}
-		defer file.Close()
-		serveMedia(w, r, file, media, nil)
+		serveMedia(w, r, opened, media, nil)
 	}
 }
 
-func serveMedia(w http.ResponseWriter, r *http.Request, file *os.File, media string, headers map[string]string) {
-	info, err := file.Stat()
-	if err != nil {
-		http.NotFound(w, r)
-		return
-	}
+func serveMedia(w http.ResponseWriter, r *http.Request, opened asset, media string, headers map[string]string) {
 	w.Header().Set(contentTypeHeader, media)
 	for name, value := range headers {
 		w.Header().Set(name, value)
 	}
-	http.ServeContent(w, r, "", info.ModTime(), file)
+	http.ServeContent(w, r, "", opened.modified, opened.content)
+}
+
+// coreAssets open what the core serves through the AssetService of served,
+// and find nothing before it answers.
+func coreAssets(served func() *inProcess) (deckOpener, galleryOpener) {
+	decks := func(ctx context.Context, token, rel string) (asset, error) {
+		if in := served(); in != nil {
+			return coreAsset(ctx, in.assets, deckRef(token, rel))
+		}
+		return asset{}, core.ErrNoSuchAsset
+	}
+	galleries := func(ctx context.Context, token string, index int) (asset, error) {
+		if in := served(); in != nil {
+			return coreAsset(ctx, in.assets, galleryRef(token, index))
+		}
+		return asset{}, core.ErrNoSuchAsset
+	}
+	return decks, galleries
+}
+
+// coreAsset is an asset the core serves through AssetService.
+func coreAsset(ctx context.Context, assets qroutonv1.AssetServiceClient, ref *qroutonv1.AssetRef) (asset, error) {
+	resp, err := assets.Stat(ctx, &qroutonv1.AssetServiceStatRequest{Asset: ref})
+	if err != nil {
+		return asset{}, api.FromStatus(err)
+	}
+	reader := &assetReader{ctx: ctx, assets: assets, ref: ref, size: resp.GetSize(), modified: resp.GetModified()}
+	return asset{content: reader, modified: resp.GetModified().AsTime(), media: resp.GetMediaType()}, nil
+}
+
+func deckRef(token, rel string) *qroutonv1.AssetRef {
+	return &qroutonv1.AssetRef{Token: token, Asset: &qroutonv1.AssetRef_DeckPath{DeckPath: rel}}
+}
+
+func galleryRef(token string, index int) *qroutonv1.AssetRef {
+	return &qroutonv1.AssetRef{Token: token, Asset: &qroutonv1.AssetRef_GalleryIndex{GalleryIndex: int32(index)}}
+}
+
+// assetReader reads an asset a chunk at a time, so a video seeks without the
+// whole file crossing the wire.
+type assetReader struct {
+	ctx      context.Context
+	assets   qroutonv1.AssetServiceClient
+	ref      *qroutonv1.AssetRef
+	size     int64
+	modified *timestamppb.Timestamp
+	at       int64
+	chunk    []byte
+	from     int64
+}
+
+func (a *assetReader) Read(p []byte) (int, error) {
+	if a.at >= a.size {
+		return 0, io.EOF
+	}
+	if a.at < a.from || a.at >= a.from+int64(len(a.chunk)) {
+		resp, err := a.assets.Read(a.ctx, &qroutonv1.AssetServiceReadRequest{Asset: a.ref, Offset: a.at, Length: api.AssetChunk,
+			Size: a.size, Modified: a.modified})
+		if err != nil {
+			return 0, api.FromStatus(err)
+		}
+		if len(resp.GetData()) == 0 {
+			return 0, io.ErrUnexpectedEOF
+		}
+		a.chunk, a.from = resp.GetData(), a.at
+	}
+	n := copy(p[:min(int64(len(p)), a.size-a.at)], a.chunk[a.at-a.from:])
+	a.at += int64(n)
+	return n, nil
+}
+
+func (a *assetReader) Seek(offset int64, whence int) (int64, error) {
+	switch whence {
+	case io.SeekStart:
+	case io.SeekCurrent:
+		offset += a.at
+	case io.SeekEnd:
+		offset += a.size
+	default:
+		return 0, ErrAssetSeek
+	}
+	if offset < 0 {
+		return 0, ErrAssetSeek
+	}
+	a.at = offset
+	return offset, nil
 }

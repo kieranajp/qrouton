@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"io"
+	"net/http"
 	"os"
 	"sync"
 	"time"
@@ -41,6 +42,8 @@ type Options struct {
 	LinearEnvironment []string
 	// GitHubCredential answers the dashboard's GitHub token; nil asks gh, then the environment.
 	GitHubCredential func(ctx context.Context) (github.Credential, string)
+	// GitHubClient is what the dashboard asks GitHub through; nil is http.DefaultClient.
+	GitHubClient *http.Client
 	// Scoped starts every session and tab in a systemd user scope of its own.
 	Scoped bool
 }
@@ -99,7 +102,11 @@ func New(opts Options, client Client, events Events) *Core {
 		signal, runners = opts.Launcher.Signal, opts.Launcher.Runners
 	}
 	c.Repositories = newRepositories(opts.Config, events)
-	dashboardAPI := liveDashboardAPI()
+	githubClient := opts.GitHubClient
+	if githubClient == nil {
+		githubClient = http.DefaultClient
+	}
+	dashboardAPI := liveDashboardAPI(githubClient)
 	if opts.GitHubCredential != nil {
 		dashboardAPI.credential = opts.GitHubCredential
 	}

@@ -23,3 +23,79 @@ func (w *windowService) ListTerminals(_ context.Context, req *qroutonv1.ListTerm
 	}
 	return resp, nil
 }
+
+func (w *windowService) OpenShell(context.Context, *qroutonv1.WindowServiceOpenShellRequest) (*qroutonv1.WindowServiceOpenShellResponse, error) {
+	id, err := w.windows.OpenShell()
+	if err != nil {
+		return nil, err
+	}
+	return &qroutonv1.WindowServiceOpenShellResponse{WindowId: id}, nil
+}
+
+func (w *windowService) OpenDocument(_ context.Context, req *qroutonv1.WindowServiceOpenDocumentRequest) (*qroutonv1.WindowServiceOpenDocumentResponse, error) {
+	id, err := w.windows.OpenDocument(req.GetName())
+	if err != nil {
+		return nil, err
+	}
+	return &qroutonv1.WindowServiceOpenDocumentResponse{WindowId: id}, nil
+}
+
+func (w *windowService) Select(_ context.Context, req *qroutonv1.WindowServiceSelectRequest) (*qroutonv1.WindowServiceSelectResponse, error) {
+	return &qroutonv1.WindowServiceSelectResponse{}, w.windows.Select(req.GetSession(), req.GetWindowId())
+}
+
+func (w *windowService) Reorder(_ context.Context, req *qroutonv1.WindowServiceReorderRequest) (*qroutonv1.WindowServiceReorderResponse, error) {
+	return &qroutonv1.WindowServiceReorderResponse{}, w.windows.Reorder(req.GetSession(), req.GetWindowId(), int(req.GetTo()))
+}
+
+func (w *windowService) Content(_ context.Context, req *qroutonv1.WindowServiceContentRequest) (*qroutonv1.WindowServiceContentResponse, error) {
+	doc, err := w.windows.Content(req.GetWindowId())
+	if err != nil {
+		return nil, err
+	}
+	return &qroutonv1.WindowServiceContentResponse{Document: document(doc)}, nil
+}
+
+func (w *windowService) RenderDiagrams(_ context.Context, req *qroutonv1.WindowServiceRenderDiagramsRequest) (*qroutonv1.WindowServiceRenderDiagramsResponse, error) {
+	drawn, err := w.windows.RenderDiagrams(req.GetWindowId(), req.GetRequest())
+	if err != nil {
+		return nil, err
+	}
+	return &qroutonv1.WindowServiceRenderDiagramsResponse{Diagrams: each(drawn, renderedDiagram)}, nil
+}
+
+func (w *windowService) ReportViewport(_ context.Context, req *qroutonv1.WindowServiceReportViewportRequest) (*qroutonv1.WindowServiceReportViewportResponse, error) {
+	return &qroutonv1.WindowServiceReportViewportResponse{}, w.windows.ReportViewport(req.GetWindowId(), viewportReport(req.GetReport()))
+}
+
+func (w *windowService) Close(_ context.Context, req *qroutonv1.WindowServiceCloseRequest) (*qroutonv1.WindowServiceCloseResponse, error) {
+	return &qroutonv1.WindowServiceCloseResponse{}, w.windows.Close(req.GetWindowId())
+}
+
+func (w *windowService) Surfaces(_ context.Context, req *qroutonv1.WindowServiceSurfacesRequest) (*qroutonv1.WindowServiceSurfacesResponse, error) {
+	return &qroutonv1.WindowServiceSurfacesResponse{Surfaces: surfaces(w.windows.Surfaces(req.GetSession()))}, nil
+}
+
+func (w *windowService) FocusAsset(_ context.Context, req *qroutonv1.WindowServiceFocusAssetRequest) (*qroutonv1.WindowServiceFocusAssetResponse, error) {
+	selection, err := w.windows.FocusAsset(req.GetSession(), req.GetWindowId(), int(req.GetIndex()))
+	if err != nil {
+		return nil, err
+	}
+	return &qroutonv1.WindowServiceFocusAssetResponse{Selection: assetSelection(selection)}, nil
+}
+
+func (w *windowService) SaveAnswers(_ context.Context, req *qroutonv1.WindowServiceSaveAnswersRequest) (*qroutonv1.WindowServiceSaveAnswersResponse, error) {
+	hash, err := w.windows.SaveAnswers(req.GetWindowId(), req.GetHash(), req.GetText())
+	if err != nil {
+		return nil, err
+	}
+	return &qroutonv1.WindowServiceSaveAnswersResponse{Hash: hash}, nil
+}
+
+func (w *windowService) SendSpecAnswers(_ context.Context, req *qroutonv1.WindowServiceSendSpecAnswersRequest) (*qroutonv1.WindowServiceSendSpecAnswersResponse, error) {
+	return &qroutonv1.WindowServiceSendSpecAnswersResponse{}, w.windows.SendSpecAnswers(req.GetWindowId())
+}
+
+func (w *windowService) SendAuditTriage(_ context.Context, req *qroutonv1.WindowServiceSendAuditTriageRequest) (*qroutonv1.WindowServiceSendAuditTriageResponse, error) {
+	return &qroutonv1.WindowServiceSendAuditTriageResponse{}, w.windows.SendAuditTriage(req.GetWindowId())
+}

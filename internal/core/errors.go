@@ -73,7 +73,7 @@ var (
 	ErrDocumentChanged        = errors.New("the document changed on disk since the pane read it")
 	ErrNotAnswerable          = errors.New("window is not a spec or an audit")
 	ErrWrongSend              = errors.New("that line is not the one this document sends")
-	ErrNoSuchAsset            = errors.New("no open deck or gallery serves that asset")
+	ErrNoSuchAsset            = NotFound("no open deck or gallery serves that asset")
 	ErrNoAgentCommand         = errors.New("workbench has no agent command to run")
 	ErrNoConfig               = errors.New("workbench has no configuration to assemble sessions against")
 	ErrAddRunning             = errors.New("this session is already adding repositories")

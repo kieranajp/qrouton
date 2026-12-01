@@ -1,0 +1,27 @@
+syntax = "proto3";
+
+package qrouton.v1;
+
+import "qrouton/v1/status.proto";
+
+option go_package = "github.com/kieranajp/qrouton/internal/api/gen/qrouton/v1;qroutonv1";
+
+// ChromeService answers what the chrome and agent tree events carry, for a page that mounts after them.
+service ChromeService {
+  rpc AgentTree(ChromeServiceAgentTreeRequest) returns (ChromeServiceAgentTreeResponse);
+  rpc Snapshot(ChromeServiceSnapshotRequest) returns (ChromeServiceSnapshotResponse);
+}
+
+message ChromeServiceAgentTreeRequest {
+  string slug = 1;
+}
+
+message ChromeServiceAgentTreeResponse {
+  AgentTree tree = 1;
+}
+
+message ChromeServiceSnapshotRequest {}
+
+message ChromeServiceSnapshotResponse {
+  ChromeFields fields = 1;
+}

@@ -13,8 +13,14 @@ import (
 // its events to the pages.
 type inProcess struct {
 	*api.InProcess
-	ollama    qroutonv1.OllamaServiceClient
-	terminals *terminals
+	ollama     qroutonv1.OllamaServiceClient
+	terminals  *terminals
+	sessions   qroutonv1.SessionServiceClient
+	windows    qroutonv1.WindowServiceClient
+	assets     qroutonv1.AssetServiceClient
+	bugReports qroutonv1.BugReportServiceClient
+	chrome     qroutonv1.ChromeServiceClient
+	dashboard  qroutonv1.DashboardServiceClient
 
 	stop       context.CancelFunc
 	translated chan struct{}
@@ -37,9 +43,10 @@ func startInProcess(kernel *core.Core, hub *api.Hub, socket, version string, emi
 	conn := api.Identified(served.Conn, hello.GetClientId())
 	ctx, stop := context.WithCancel(context.Background())
 	terminals := newTerminals(qroutonv1.NewTerminalServiceClient(conn))
+	windows := qroutonv1.NewWindowServiceClient(conn)
 	events := &translator{
 		events:    qroutonv1.NewEventServiceClient(conn),
-		windows:   qroutonv1.NewWindowServiceClient(conn),
+		windows:   windows,
 		terminals: terminals,
 		emit:      emit,
 	}
@@ -53,6 +60,12 @@ func startInProcess(kernel *core.Core, hub *api.Hub, socket, version string, emi
 		InProcess:  served,
 		ollama:     qroutonv1.NewOllamaServiceClient(conn),
 		terminals:  terminals,
+		sessions:   qroutonv1.NewSessionServiceClient(conn),
+		windows:    windows,
+		assets:     qroutonv1.NewAssetServiceClient(conn),
+		bugReports: qroutonv1.NewBugReportServiceClient(conn),
+		chrome:     qroutonv1.NewChromeServiceClient(conn),
+		dashboard:  qroutonv1.NewDashboardServiceClient(conn),
 		stop:       stop,
 		translated: make(chan struct{}),
 	}

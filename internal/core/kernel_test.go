@@ -4,6 +4,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 
@@ -251,5 +252,36 @@ func TestSessionMediaRoutesRefuseFilesOutsideTheSessionOrNotMedia(t *testing.T) 
 	}
 	if body, _, ok := readGallery(w, page.Assets[0].URL); ok {
 		t.Fatalf("a gallery asset that is not media opened as %q", body)
+	}
+}
+
+// Catches a session file that is a pipe being opened, which blocks until
+// something writes to it, and holds the asset read and with it quit.
+func TestASessionPipeIsRefusedWithoutBlocking(t *testing.T) {
+	root := t.TempDir()
+	if err := syscall.Mkfifo(filepath.Join(root, "clip.mp4"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	for _, regularOnly := range []bool{false, true} {
+		opened := make(chan error, 1)
+		go func() {
+			file, err := openSessionFile(root, "clip.mp4", regularOnly)
+			if err == nil {
+				_ = file.Close()
+			}
+			opened <- err
+		}()
+		select {
+		case err := <-opened:
+			if err == nil {
+				t.Fatalf("a pipe opened with regularOnly %v", regularOnly)
+			}
+		case <-time.After(5 * time.Second):
+			// Unblock the open so the test can end.
+			if writer, err := os.OpenFile(filepath.Join(root, "clip.mp4"), os.O_WRONLY|syscall.O_NONBLOCK, 0); err == nil {
+				_ = writer.Close()
+			}
+			t.Fatalf("opening a pipe with regularOnly %v blocked", regularOnly)
+		}
 	}
 }
