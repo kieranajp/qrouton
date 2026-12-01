@@ -211,3 +211,16 @@ test("an item's text, fields and prose render as Markdown, and a link opens outs
   await expect(secrets.getByRole("checkbox")).not.toBeChecked();
   expect(await saves(page)).toHaveLength(0);
 });
+
+// Catches an open at a line leaving Document view where it was, since only a reload re-scrolled it.
+test("an open at a line scrolls Document view to that item too", async ({ page }) => {
+  await page.setViewportSize({ width: 900, height: 360 });
+  await open(page);
+  const line = Number(await item(page, "Announce in the channel").getAttribute("data-line"));
+  await page.getByRole("button", { name: "Document", exact: true }).click();
+  const announce = page.locator(".reading").getByText("Announce in the channel");
+  await expect(announce).not.toBeInViewport();
+
+  await page.evaluate((at) => window.focusLine(at, 1), line);
+  await expect(announce).toBeInViewport();
+});
