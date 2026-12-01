@@ -19,7 +19,7 @@ test.beforeEach(async ({ page }) => {
 
 test("rows name one repository, count the rest, and state their facts at once", async ({ page }) => {
   const selected = page.getByRole("button", {
-    name: "Checkout migration · acme/web +1 · Unread · 1 subagent · 3 docs",
+    name: "Checkout migration · acme/web +1 · Unread · 1 agent · 3 docs",
   });
   await expect(selected).toHaveAttribute("aria-current", "page");
   await expect(selected).toContainText("acme/web");
@@ -27,7 +27,7 @@ test("rows name one repository, count the rest, and state their facts at once", 
   await expect(selected).not.toContainText("a-very-long-editing-repository-name");
   await expect(selected.getByRole("img", { name: "Unread" })).toBeVisible();
   await expect(selected.locator(".fact.unread")).toHaveAttribute("title", "Unread");
-  await expect(selected.getByRole("img", { name: "1 subagent" })).toHaveText("1");
+  await expect(selected.locator(".fact.agents")).toHaveText("1 agent");
   const docs = selected.locator(".fact.docs");
   await expect(docs).toHaveText("3");
   await expect(docs.locator('[data-icon="document"]')).toHaveCount(1);
@@ -412,7 +412,7 @@ test("the Dashboard row stands clear of the rail's top and matches the session r
 
 test("a summary without a root state counts subagents the same way", async ({ page }) => {
   await page.evaluate(() => window.sessionRail.stateless());
-  const row = page.getByRole("button", { name: /Checkout migration .* 1 subagent · 3 docs/ });
+  const row = page.getByRole("button", { name: /Checkout migration .* 1 agent · 3 docs/ });
   const runningPip = row.locator('[data-icon="running"]');
   await expect(runningPip).toHaveCount(1);
   expect(await runningPip.evaluate((pip) => getComputedStyle(pip).color)).toBe(
@@ -521,17 +521,19 @@ test("a row's headline says what its root is doing", async ({ page }) => {
   const headline = (summary) => page.evaluate((s) => window.sessionRail.headline(s), summary);
 
   await headline({ state: "working", active: 3, tool: "Bash" });
-  await expect(row().locator(".fact.agents")).toHaveText(/Working/);
-  await expect(row().getByRole("img", { name: "2 subagents" })).toHaveText("2");
+  await expect(row().locator(".fact.agents")).toHaveText("2 agents");
   await expect(row().locator(".fact.tool")).toHaveCount(0);
   await expect(row()).not.toContainText("Bash");
 
   await headline({ state: "waiting_agents", active: 3 });
-  await expect(row().locator(".fact.agents")).toHaveText("");
-  await expect(row().getByRole("img", { name: "2 subagents" })).toHaveText("2");
+  await expect(row().locator(".fact.agents")).toHaveText("2 agents");
   await expect(row()).not.toContainText("Waiting on agents");
   await headline({ state: "waiting_agents", active: 2 });
-  await expect(row().getByRole("img", { name: "1 subagent" })).toHaveText("1");
+  await expect(row().locator(".fact.agents")).toHaveText("1 agent");
+  await headline({ state: "working", active: 1, tool: "Bash" });
+  await expect(row().locator(".fact.agents")).toHaveText("Working");
+  await headline({ state: "working", active: 1 });
+  await expect(row().locator(".fact.agents")).toHaveText("Thinking");
 
   await headline({ state: "needs_you", reason: "Which branch should I cut from?", active: 1, attention: "unread" });
   const attention = row().locator(".fact.attention");
@@ -547,8 +549,8 @@ test("a row's headline says what its root is doing", async ({ page }) => {
   await expect(row().locator(".fact.agents")).toHaveText(/Idle/);
 });
 
-// Catches a squeezed status: the unread dot or needs-you mark shrunk out of sight, a count shrunk or drawn over another,
-// or the facts wrapping onto a second line when attention, agents, docs and todos all show at the default rail width.
+// Catches a squeezed status: the unread dot or needs-you mark shrunk out of sight, a count shrunk or drawn over another
+// (the agent words truncate instead), or the facts wrapping onto a second line at the default rail width.
 test("attention mark, agents, docs and todos share one line at the rail's width with every piece whole", async ({ page }) => {
   const row = page.getByRole("button", { name: /^Checkout migration/ });
   await expect.poll(() => page.locator(".rail").evaluate((el) => el.getBoundingClientRect().width)).toBe(200);
@@ -565,7 +567,7 @@ test("attention mark, agents, docs and todos share one line at the rail's width 
       window.sessionRail.counts(docs, todos);
     }, [state, docs, todos, attention]);
     await expect(row.getByRole("img", { name: mark, exact: true })).toBeVisible();
-    if (subagents) await expect(row.getByRole("img", { name: "2 subagents" })).toHaveText("2");
+    if (subagents) await expect(row.locator(".fact.agents")).toContainText("2 agents");
     await expect(row.getByRole("img", { name: `${docs} docs` })).toHaveText(String(docs));
     await expect(row.getByRole("img", { name: `${todos} todos` })).toHaveText(String(todos));
     const layout = await row.locator(".facts").evaluate((facts) => {
@@ -589,9 +591,77 @@ test("attention mark, agents, docs and todos share one line at the rail's width 
       expect(piece.right, `${mark} ${state} ${docs}/${todos}`).toBeLessThanOrEqual(layout.facts.right + 1);
       if (at > 0) expect(piece.left).toBeGreaterThanOrEqual(layout.pieces[at - 1].right - 0.5);
     }
-    expect(layout.counts).toHaveLength(subagents ? 3 : 2);
+    expect(layout.counts).toHaveLength(2);
     for (const count of layout.counts) expect(count.width).toBeGreaterThanOrEqual(count.needs - 0.5);
   }
+});
+
+// Catches the agent count drifting back into the right-hand group as an icon, or the pulse standing with no word beside it.
+test("agent words sit left beside the mark, and the right-hand group holds only doc and todo counts", async ({ page }) => {
+  const row = page.getByRole("button", { name: /^Checkout migration/ });
+  const headline = (summary) => page.evaluate((s) => window.sessionRail.headline(s), summary);
+  const geometry = () =>
+    row.locator(".facts").evaluate((facts) => {
+      const mark = facts.querySelector(".fact.agents .stage, .fact.agents [data-icon='running']").getBoundingClientRect();
+      const label = facts.querySelector(".fact.agents .label").getBoundingClientRect();
+      const counts = [...facts.querySelectorAll(".count-icon")];
+      return {
+        gap: label.left - mark.right,
+        words: facts.querySelector(".fact.agents .label").textContent,
+        counts: counts.map((count) => count.getAttribute("aria-label")),
+        firstCountLeft: Math.min(...counts.map((count) => count.getBoundingClientRect().left)),
+        labelRight: label.right,
+        markLeft: mark.left,
+        factsLeft: facts.getBoundingClientRect().left,
+      };
+    });
+  await expect.poll(() => page.locator(".rail").evaluate((el) => el.getBoundingClientRect().width)).toBe(200);
+  for (const [summary, words] of [
+    [{ state: "working", active: 3, tool: "Bash" }, "2 agents"],
+    [{ state: "waiting_agents", active: 2 }, "1 agent"],
+    [{ state: "working", active: 1, tool: "Bash" }, "Working"],
+    [{ state: "working", active: 1 }, "Thinking"],
+    [{ state: "waiting_agents", active: 1, coverage: "root" }, "Waiting on agents"],
+  ]) {
+    await headline(summary);
+    await page.evaluate(() => window.sessionRail.counts(3, 5));
+    await expect(row.locator(".fact.agents .label")).toHaveText(words);
+    const g = await geometry();
+    expect(g.words).toBe(words);
+    expect(g.gap, words).toBeLessThanOrEqual(4.5);
+    expect(g.markLeft, words).toBeCloseTo(g.factsLeft, 0);
+    expect(g.counts, words).toEqual(["3 docs", "5 todos"]);
+    expect(g.labelRight, words).toBeLessThanOrEqual(g.firstCountLeft - 3.5);
+  }
+});
+
+// Catches the agent words pushing a count out of sight or over a neighbour in the crowded 200px case; they truncate instead.
+test("crowded rows truncate the agent words and keep every count whole and flush under the star", async ({ page }) => {
+  const row = page.getByRole("button", { name: /^Checkout migration/ });
+  await expect.poll(() => page.locator(".rail").evaluate((el) => el.getBoundingClientRect().width)).toBe(200);
+  await page.evaluate(() => {
+    window.sessionRail.headline({ state: "working", active: 12, attention: "unread" });
+    window.sessionRail.counts(14, 12);
+  });
+  await expect(row.locator(".fact.agents .label")).toHaveText("11 agents");
+  const layout = await row.evaluate((item) => {
+    const label = item.querySelector(".fact.agents .label");
+    const counts = [...item.querySelectorAll(".facts .count-icon")].map((count) => {
+      const box = count.getBoundingClientRect();
+      return { left: box.left, right: box.right, width: box.width, needs: count.scrollWidth };
+    });
+    return {
+      label: label.getBoundingClientRect().toJSON(),
+      counts,
+      sticker: item.closest(".row").querySelector(".sticker").getBoundingClientRect().right,
+    };
+  });
+  expect(layout.counts).toHaveLength(2);
+  for (const count of layout.counts) expect(count.width).toBeGreaterThanOrEqual(count.needs - 0.5);
+  expect(layout.label.right).toBeLessThanOrEqual(layout.counts[0].left - 3.5);
+  expect(layout.counts[0].right).toBeLessThanOrEqual(layout.counts[1].left - 3.5);
+  expect(Math.abs(layout.counts[1].right - layout.sticker)).toBeLessThanOrEqual(0.5);
+  expect(layout.label.width).toBeGreaterThan(0);
 });
 
 // Catches the new-docs fact reverting to words, losing its token colour, or the icon drifting from its number or trailing it.

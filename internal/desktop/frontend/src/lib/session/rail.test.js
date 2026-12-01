@@ -9,12 +9,11 @@ test("summary facts preserve attention, agent, and document order", () => {
   );
   assert.deepEqual(facts, [
     { kind: "unread", label: "Unread", mark: "dot" },
-    { kind: "agents", label: "", active: true },
-    { kind: "subagents", label: "2 subagents", count: 2, icon: "agent" },
+    { kind: "agents", label: "2 agents", active: true },
     { kind: "docs", label: "2 docs", count: 2, icon: "document" },
   ]);
   assert.equal(rowLabel("Checkout", [{ name: "acme/web" }], facts),
-    "Checkout · acme/web · Unread · 2 subagents · 2 docs");
+    "Checkout · acme/web · Unread · 2 agents · 2 docs");
 });
 
 test("unsupported attention stays quiet while root activity remains explicit", () => {
@@ -50,19 +49,16 @@ test("one repository is named and the rest are counted", () => {
 test("a row's headline names the root's state, and its live agents", () => {
   const running = { running: true, coverage: "full", attention: "none" };
   assert.deepEqual(summaryFacts({ ...running, state: "working", active: 3, tool: "Bash" }), [
-    { kind: "agents", label: "Working", active: true },
-    { kind: "subagents", label: "2 subagents", count: 2, icon: "agent" },
+    { kind: "agents", label: "2 agents", active: true },
   ]);
   assert.deepEqual(summaryFacts({ ...running, state: "working", active: 1 }), [
     { kind: "agents", label: "Thinking", active: true },
   ]);
   assert.deepEqual(summaryFacts({ ...running, state: "waiting_agents", active: 2 }), [
-    { kind: "agents", label: "", active: true },
-    { kind: "subagents", label: "1 subagent", count: 1, icon: "agent" },
+    { kind: "agents", label: "1 agent", active: true },
   ]);
   assert.deepEqual(summaryFacts({ ...running, state: "waiting_agents", active: 3 }), [
-    { kind: "agents", label: "", active: true },
-    { kind: "subagents", label: "2 subagents", count: 2, icon: "agent" },
+    { kind: "agents", label: "2 agents", active: true },
   ]);
   assert.deepEqual(summaryFacts({ running: true, coverage: "root", state: "waiting_agents", active: 3 }), [
     { kind: "agents", label: "Waiting on agents", active: true },
@@ -85,8 +81,7 @@ test("needs you is an alert mark whose title carries the reason", () => {
 
 test("a runner without tool hooks reads working, never thinking", () => {
   assert.deepEqual(summaryFacts({ running: true, coverage: "full", attention: "unknown", state: "working", active: 2, tools: false }), [
-    { kind: "agents", label: "Working", active: true },
-    { kind: "subagents", label: "1 subagent", count: 1, icon: "agent" },
+    { kind: "agents", label: "1 agent", active: true },
   ]);
 });
 
@@ -139,14 +134,17 @@ test("the document count reads 'N docs', singular for one, and hides at zero", (
   assert.equal(summaryFacts({}, 0).some((fact) => fact.kind === "docs"), false);
 });
 
-// Catches the count flipping between subagents and all active agents depending on whether the root state is known.
-test("the agent count is subagents only, whether or not the root state is known, and hides at zero", () => {
-  const count = (summary) => summaryFacts({ running: true, coverage: "full", ...summary }).find((f) => f.kind === "subagents");
-  assert.equal(count({ state: "working", active: 3 })?.count, 2);
-  assert.equal(count({ active: 3 })?.count, 2);
-  assert.equal(count({ active: 3 })?.label, "2 subagents");
-  assert.equal(count({ active: 2 })?.label, "1 subagent");
-  assert.equal(count({ state: "working", active: 1 }), undefined);
-  assert.equal(count({ active: 1 }), undefined);
-  assert.equal(count({ active: 0 }), undefined);
+// Catches the count flipping between subagents and all active agents depending on whether the root state is known,
+// or a zero count leaving the pulse with no word beside it.
+test("the agent words count subagents only, known state or not, and fall back to a state word at zero", () => {
+  const label = (summary) => summaryFacts({ running: true, coverage: "full", ...summary })[0].label;
+  assert.equal(label({ state: "working", active: 3 }), "2 agents");
+  assert.equal(label({ active: 3 }), "2 agents");
+  assert.equal(label({ active: 2 }), "1 agent");
+  assert.equal(label({ state: "waiting_agents", active: 2 }), "1 agent");
+  assert.equal(label({ state: "working", active: 1, tool: "Bash" }), "Working");
+  assert.equal(label({ state: "working", active: 1 }), "Thinking");
+  assert.equal(label({ state: "waiting_agents", active: 1 }), "Waiting on agents");
+  assert.equal(label({ active: 1 }), "Working");
+  assert.equal(summaryFacts({ running: true, coverage: "full", active: 3 }).some((f) => f.icon === "agent"), false);
 });

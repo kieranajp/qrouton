@@ -15,13 +15,8 @@ const capital = (words) => words.charAt(0).toUpperCase() + words.slice(1);
 /** @param {number} open */
 export const todoLabel = (open) => `${open} ${open === 1 ? "todo" : "todos"}`;
 
-/** @param {number} count @returns {Fact} */
-const subagentsFact = (count) => ({
-  kind: "subagents",
-  label: `${count} ${count === 1 ? "subagent" : "subagents"}`,
-  count,
-  icon: "agent",
-});
+/** @param {number} count */
+const agentsLabel = (count) => `${count} ${count === 1 ? "agent" : "agents"}`;
 
 /** @param {number} docs */
 export const docsLabel = (docs) => `${docs} ${docs === 1 ? "doc" : "docs"}`;
@@ -31,7 +26,7 @@ export const docsLabel = (docs) => `${docs} ${docs === 1 ? "doc" : "docs"}`;
 export const todoFact = (open = 0) =>
   open > 0 ? { kind: "todos", label: todoLabel(open), count: open, icon: "clipboard" } : null;
 
-/** A row's headline: root state, live agents, documents, open todos.
+/** A row's headline: root state or live subagent count, documents, open todos.
  * @param {Summary} summary @param {number} docs @param {string} [idleAge] @param {Todos} [todos] @returns {Fact[]} */
 export function summaryFacts(summary = {}, docs = 0, idleAge = "", todos = {}) {
   /** @type {Fact[]} */
@@ -57,15 +52,18 @@ export function summaryFacts(summary = {}, docs = 0, idleAge = "", todos = {}) {
     const active = BUSY.includes(state);
     facts.push({
       kind: "agents",
-      label: known && state === AGENT_STATES.WAITING_AGENTS ? "" : words,
+      label: known && active ? agentsLabel(subagents) : words,
       active,
       ...(active && summary.stage ? { stage: summary.stage } : {}),
     });
-    if (known) facts.push(subagentsFact(subagents));
   } else if (!state && summary.coverage === AGENT_COVERAGE.FULL) {
     const subagents = Math.max(0, (summary.active ?? 0) - 1);
-    facts.push({ kind: "agents", label: "", active: true, ...(summary.stage ? { stage: summary.stage } : {}) });
-    if (subagents > 0) facts.push(subagentsFact(subagents));
+    facts.push({
+      kind: "agents",
+      label: subagents > 0 ? agentsLabel(subagents) : "Working",
+      active: true,
+      ...(summary.stage ? { stage: summary.stage } : {}),
+    });
   } else if (!state && summary.coverage === AGENT_COVERAGE.ROOT) {
     facts.push({
       kind: "agents",
