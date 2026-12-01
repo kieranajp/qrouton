@@ -67,9 +67,18 @@ const DASHBOARD = {
 };
 
 window.calls = [];
+// With ?hold the first Content read answers with the document as it was asked for, once released.
+let heldContent = new URLSearchParams(location.search).has("hold") ? new Promise((resolve) => (window.releaseContent = resolve)) : null;
 window.wailsCall = async (name, ...args) => {
   window.calls.push({ name, args });
-  if (name.endsWith(".Content")) return document_();
+  if (name.endsWith(".Content")) {
+    const read = document_();
+    if (heldContent) {
+      await heldContent;
+      heldContent = null;
+    }
+    return read;
+  }
   if (name.endsWith(".RenderDiagrams")) return [];
   if (name.endsWith("Dashboard.Snapshot")) return DASHBOARD;
   if (name.endsWith(".SaveAnswers")) {

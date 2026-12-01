@@ -619,9 +619,9 @@ func TestALeadBadgePathOpensItsDocument(t *testing.T) {
 // that window rather than stack a second copy beside it.
 func TestTheDocumentChipSelectsTheWindowTheAgentOpened(t *testing.T) {
 	w, _ := testWindows(t)
-	w.newDocument = func(*SessionState, string) (string, error) {
+	w.newDocument = func(*SessionState, string) (workbench.WindowOptions, error) {
 		t.Fatal("the chip opened a second window on a document already up")
-		return "", nil
+		return workbench.WindowOptions{}, nil
 	}
 
 	const doc = "thoughts/shared/plans/P006.md"

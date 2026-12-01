@@ -225,6 +225,20 @@ test("an open at a line scrolls Document view to that item too", async ({ page }
   await expect(announce).toBeInViewport();
 });
 
+// Catches a first read taken before the open landing after it and restoring the unaimed line.
+test("an open at a line keeps its item marked when the first read lands after it", async ({ page }) => {
+  await page.goto("/tests/todo.html?hold");
+  await expect.poll(() => page.evaluate(() => window.calls.filter((call) => call.name.endsWith(".Content")).length)).toBe(1);
+  const line = (await page.evaluate(() => window.TODO)).split("\n").indexOf("- [ ] Announce in the channel") + 1;
+
+  await page.evaluate((at) => window.focusLine(at, 1), line);
+  const announce = item(page, "Announce in the channel");
+  await expect(announce).toHaveClass(/marked/);
+  await page.evaluate(() => window.releaseContent());
+  await page.waitForTimeout(100);
+  await expect(announce).toHaveClass(/marked/);
+});
+
 const TWINS = ["# Rollout", "", "## Ship", "", "- [ ] Merge the PR", "  - Where: backend", "- [ ] Merge the PR", "  - Where: frontend", ""].join("\n");
 const twin = (page, where) => item(page, "Merge the PR").filter({ has: page.locator("[data-where]", { hasText: where }) });
 

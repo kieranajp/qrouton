@@ -1697,9 +1697,9 @@ func TestOpeningADocumentAtALineMovesTheOpenTabThere(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	w.newDocument = func(*SessionState, string) (string, error) {
+	w.newDocument = func(*SessionState, string) (workbench.WindowOptions, error) {
 		t.Fatal("a second tab opened on a document already up")
-		return "", nil
+		return workbench.WindowOptions{}, nil
 	}
 	pushed := func() Document {
 		t.Helper()
@@ -1726,6 +1726,49 @@ func TestOpeningADocumentAtALineMovesTheOpenTabThere(t *testing.T) {
 	}
 }
 
+// Catches a new tab announced before its line is set, so the page's first read
+// of it has no item to mark.
+func TestADocumentOpenedAtALineCarriesItInItsFirstContent(t *testing.T) {
+	const doc = "thoughts/shared/todos/T1-rollout.md"
+	var mu sync.Mutex
+	var w *Windows
+	first := map[string]Document{}
+	w = newWindows(emitFunc(func(event string, payload any) {
+		mu.Lock()
+		defer mu.Unlock()
+		surfaces, ok := payload.(Surfaces)
+		if event != windowsName || !ok || w == nil {
+			return
+		}
+		for _, tab := range surfaces.Tabs {
+			if _, seen := first[tab.ID]; seen || tab.Kind != string(workbench.KindDocument) {
+				continue
+			}
+			if got, err := w.Content(tab.ID); err == nil {
+				first[tab.ID] = got
+			}
+		}
+	}), testRegistry(t, t.TempDir()))
+	t.Cleanup(w.stopAll)
+	w.newDocument = func(*SessionState, string) (workbench.WindowOptions, error) {
+		return workbench.WindowOptions{Kind: workbench.KindDocument, Label: "Rollout", Source: doc, Content: "- [ ] Merge\n"}, nil
+	}
+
+	id, err := w.OpenDocumentAt(w.shown().Slug(), doc, 7)
+	if err != nil {
+		t.Fatal(err)
+	}
+	mu.Lock()
+	defer mu.Unlock()
+	got, ok := first[id]
+	if !ok {
+		t.Fatalf("the new tab %q was never announced", id)
+	}
+	if got.Line != 7 {
+		t.Fatalf("the first content read line %d, want 7", got.Line)
+	}
+}
+
 // Catches a todo opened from the dashboard landing in whichever session happens
 // to be on screen.
 func TestOpeningADocumentAtALineOpensItInTheNamedSession(t *testing.T) {
@@ -1735,9 +1778,9 @@ func TestOpeningADocumentAtALineOpensItInTheNamedSession(t *testing.T) {
 	w := newWindows(emitFunc(newFakeClient().Emit), reg)
 	t.Cleanup(w.stopAll)
 	var openedIn *SessionState
-	w.newDocument = func(owner *SessionState, name string) (string, error) {
+	w.newDocument = func(owner *SessionState, name string) (workbench.WindowOptions, error) {
 		openedIn = owner
-		return w.openStructural(owner, workbench.WindowOptions{Kind: workbench.KindDocument, Label: "Rollout", Source: name})
+		return workbench.WindowOptions{Kind: workbench.KindDocument, Label: "Rollout", Source: name}, nil
 	}
 
 	if _, err := w.OpenDocumentAt("elsewhere", "thoughts/shared/todos/T1-rollout.md", 3); err != nil {

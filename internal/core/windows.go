@@ -19,7 +19,7 @@ type Windows struct {
 	terminals   *terminals
 	diagrams    *diagramWorker
 	newShell    func() (string, error)
-	newDocument func(owner *SessionState, name string) (string, error)
+	newDocument func(owner *SessionState, name string) (workbench.WindowOptions, error)
 	stopFollow  context.CancelFunc
 }
 
@@ -53,13 +53,7 @@ func (w *Windows) OpenDocument(name string) (string, error) {
 	if name == "" {
 		return "", ErrNoDocumentName
 	}
-	owner := w.shown()
-	return w.showOrOpen(owner, name, func() (string, error) {
-		if w.newDocument == nil {
-			return "", ErrNoEditorCommand
-		}
-		return w.newDocument(owner, name)
-	})
+	return w.showDocument(w.shown(), name, workbench.LineSpan{}, nil)
 }
 
 // OpenDocumentAt opens a session's document at a one-based line, or moves the
@@ -72,16 +66,23 @@ func (w *Windows) OpenDocumentAt(slug, name string, line int) (string, error) {
 	if owner == nil {
 		return "", UnknownSession(slug)
 	}
-	id, err := w.showOrOpen(owner, name, func() (string, error) {
+	return w.showDocument(owner, name, workbench.LineSpan{Line: line}, func(id string) error { return w.focusLine(id, line) })
+}
+
+// showDocument selects the tab showing a document, aiming it first, or opens
+// one already at span, so a page loading it never reads it unaimed.
+func (w *Windows) showDocument(owner *SessionState, name string, span workbench.LineSpan, aim func(id string) error) (string, error) {
+	return w.showOrOpen(owner, name, aim, func() (string, error) {
 		if w.newDocument == nil {
 			return "", ErrNoEditorCommand
 		}
-		return w.newDocument(owner, name)
+		opts, err := w.newDocument(owner, name)
+		if err != nil {
+			return "", err
+		}
+		opts.Span = span
+		return w.openStructural(owner, opts)
 	})
-	if err != nil {
-		return "", err
-	}
-	return id, w.focusLine(id, line)
 }
 
 // focusLine points a rendered document at a line and pushes it, so its page
