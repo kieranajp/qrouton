@@ -26,7 +26,7 @@ type assetService struct {
 func (a *assetService) open(ref *qroutonv1.AssetRef) (*os.File, string, error) {
 	switch asset := ref.GetAsset().(type) {
 	case *qroutonv1.AssetRef_DeckPath:
-		file, err := a.windows.OpenDeckAsset(ref.GetToken(), asset.DeckPath)
+		file, err := a.windows.OpenDeckAsset(ref.GetToken(), string(asset.DeckPath))
 		return file, "", err
 	case *qroutonv1.AssetRef_GalleryIndex:
 		return a.windows.OpenGalleryAsset(ref.GetToken(), int(asset.GalleryIndex))

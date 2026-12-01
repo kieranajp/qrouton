@@ -195,7 +195,7 @@ func coreAsset(ctx context.Context, assets qroutonv1.AssetServiceClient, ref *qr
 }
 
 func deckRef(token, rel string) *qroutonv1.AssetRef {
-	return &qroutonv1.AssetRef{Token: token, Asset: &qroutonv1.AssetRef_DeckPath{DeckPath: rel}}
+	return &qroutonv1.AssetRef{Token: token, Asset: &qroutonv1.AssetRef_DeckPath{DeckPath: []byte(rel)}}
 }
 
 func galleryRef(token string, index int) *qroutonv1.AssetRef {

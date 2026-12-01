@@ -20,7 +20,8 @@ service AssetService {
 message AssetRef {
   string token = 1;
   oneof asset {
-    string deck_path = 2;
+    // deck_path is bytes because a filename need not be UTF-8.
+    bytes deck_path = 2;
     int32 gallery_index = 3;
   }
 }

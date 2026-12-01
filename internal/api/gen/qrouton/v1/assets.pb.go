@@ -79,13 +79,13 @@ func (x *AssetRef) GetAsset() isAssetRef_Asset {
 	return nil
 }
 
-func (x *AssetRef) GetDeckPath() string {
+func (x *AssetRef) GetDeckPath() []byte {
 	if x != nil {
 		if x, ok := x.Asset.(*AssetRef_DeckPath); ok {
 			return x.DeckPath
 		}
 	}
-	return ""
+	return nil
 }
 
 func (x *AssetRef) GetGalleryIndex() int32 {
@@ -102,7 +102,8 @@ type isAssetRef_Asset interface {
 }
 
 type AssetRef_DeckPath struct {
-	DeckPath string `protobuf:"bytes,2,opt,name=deck_path,json=deckPath,proto3,oneof"`
+	// deck_path is bytes because a filename need not be UTF-8.
+	DeckPath []byte `protobuf:"bytes,2,opt,name=deck_path,json=deckPath,proto3,oneof"`
 }
 
 type AssetRef_GalleryIndex struct {
@@ -348,7 +349,7 @@ const file_qrouton_v1_assets_proto_rawDesc = "" +
 	"qrouton.v1\x1a\x1fgoogle/protobuf/timestamp.proto\"o\n" +
 	"\bAssetRef\x12\x14\n" +
 	"\x05token\x18\x01 \x01(\tR\x05token\x12\x1d\n" +
-	"\tdeck_path\x18\x02 \x01(\tH\x00R\bdeckPath\x12%\n" +
+	"\tdeck_path\x18\x02 \x01(\fH\x00R\bdeckPath\x12%\n" +
 	"\rgallery_index\x18\x03 \x01(\x05H\x00R\fgalleryIndexB\a\n" +
 	"\x05asset\"E\n" +
 	"\x17AssetServiceStatRequest\x12*\n" +

@@ -236,3 +236,31 @@ func TestAWindowWhoseFileIsNotUTF8StillLoads(t *testing.T) {
 		t.Fatalf("the tab loaded %q", got["text"])
 	}
 }
+
+// Catches a deck path that cannot cross the wire because a Linux filename need
+// not be UTF-8, which would answer the deck's own picture with a 404.
+func TestADeckPictureWhoseNameIsNotUTF8IsServed(t *testing.T) {
+	a := newAdapterWorkbench(t)
+	decks := filepath.Join(a.opts.SessionRoot, "thoughts", "decks")
+	if err := os.MkdirAll(decks, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(decks, "deck.md"), []byte("---\nmarp: true\n---\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(decks, "image-\xff.png"), []byte("\x89PNG picture"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	id := a.open(t, workbench.WindowOptions{Kind: workbench.KindDocument, Format: workbench.FormatMarkdown, Deck: true,
+		Source: "thoughts/decks/deck.md"})
+	doc, err := a.kernel.Windows.Content(id)
+	if err != nil || doc.AssetToken == "" {
+		t.Fatalf("the deck carries token %q, %v", doc.AssetToken, err)
+	}
+	decksOpener, _ := coreAssets(func() *inProcess { return a.in })
+	response := httptest.NewRecorder()
+	deckAsset(decksOpener).ServeHTTP(response, httptest.NewRequest(http.MethodGet, deckAssetPath+doc.AssetToken+"/image-%FF.png", nil))
+	if response.Code != http.StatusOK || response.Body.String() != "\x89PNG picture" {
+		t.Fatalf("the picture answered %d %q", response.Code, response.Body.String())
+	}
+}
