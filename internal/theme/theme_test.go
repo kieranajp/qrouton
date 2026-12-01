@@ -32,6 +32,16 @@ func TestWaitingIsPeachAndLabelsAreButter(t *testing.T) {
 	}
 }
 
+// Catches the unread dot or needs-you mark falling back to a borrowed colour such as waiting's peach.
+func TestAttentionMarksAreYellowAndRed(t *testing.T) {
+	if Roles[RoleAttentionUnread] != Yellow {
+		t.Errorf("attention-unread = %q, want yellow %q", Roles[RoleAttentionUnread], Yellow)
+	}
+	if Roles[RoleAttentionNeedsYou] != Red {
+		t.Errorf("attention-needs-you = %q, want red %q", Roles[RoleAttentionNeedsYou], Red)
+	}
+}
+
 func TestArtifactKindsHaveDedicatedColours(t *testing.T) {
 	want := map[string]string{
 		RoleArtifactPlan: Lavender, RoleArtifactSpec: Pink,

@@ -3,7 +3,7 @@ import { stateWords } from "../overview/tree.js";
 
 /** @typedef {{attention?: string, active?: number, coverage?: string, running?: boolean, tools?: boolean,
  * state?: string, reason?: string, tool?: string, stage?: string}} Summary */
-/** @typedef {{kind: string, label: string, active?: boolean, stage?: string, title?: string, count?: number, icon?: import("../core/icons.js").IconName}} Fact */
+/** @typedef {{kind: string, label: string, active?: boolean, stage?: string, title?: string, count?: number, mark?: "dot" | "alert", icon?: import("../core/icons.js").IconName}} Fact */
 /** @typedef {{open?: number}} Todos */
 
 /** @type {string[]} */
@@ -15,8 +15,13 @@ const capital = (words) => words.charAt(0).toUpperCase() + words.slice(1);
 /** @param {number} open */
 export const todoLabel = (open) => `${open} ${open === 1 ? "todo" : "todos"}`;
 
-/** @param {number} count @param {string} label @returns {Fact} */
-const agentsFact = (count, label) => ({ kind: "subagents", label, count, icon: "agent" });
+/** @param {number} count @returns {Fact} */
+const subagentsFact = (count) => ({
+  kind: "subagents",
+  label: `${count} ${count === 1 ? "subagent" : "subagents"}`,
+  count,
+  icon: "agent",
+});
 
 /** @param {number} docs */
 export const docsLabel = (docs) => `${docs} ${docs === 1 ? "doc" : "docs"}`;
@@ -33,16 +38,21 @@ export function summaryFacts(summary = {}, docs = 0, idleAge = "", todos = {}) {
   const facts = [];
   const state = summary.running ? (summary.state ?? "") : "";
   if (state === AGENT_STATES.NEEDS_YOU) {
-    facts.push({ kind: "attention", label: "Needs you", title: summary.reason || undefined });
+    facts.push({
+      kind: "attention",
+      label: "Needs you",
+      mark: "alert",
+      title: summary.reason ? `Needs you: ${summary.reason}` : "Needs you",
+    });
   } else if (summary.running && summary.attention === AGENT_ATTENTION.UNREAD) {
-    facts.push({ kind: "attention", label: "Unread" });
+    facts.push({ kind: "unread", label: "Unread", mark: "dot" });
   }
 
   if (!summary.running) {
     facts.push({ kind: "agents", label: idleAge ? `Idle · ${idleAge}` : "Idle" });
   } else if (state && state !== AGENT_STATES.NEEDS_YOU) {
-    const agents = Math.max(0, (summary.active ?? 0) - 1);
-    const known = summary.coverage === AGENT_COVERAGE.FULL && agents > 0;
+    const subagents = Math.max(0, (summary.active ?? 0) - 1);
+    const known = summary.coverage === AGENT_COVERAGE.FULL && subagents > 0;
     const words = capital(stateWords({ state, tool: summary.tool }, summary.tools ?? true));
     const active = BUSY.includes(state);
     facts.push({
@@ -51,11 +61,11 @@ export function summaryFacts(summary = {}, docs = 0, idleAge = "", todos = {}) {
       active,
       ...(active && summary.stage ? { stage: summary.stage } : {}),
     });
-    if (known) facts.push(agentsFact(agents, `${agents} ${agents === 1 ? "agent" : "agents"}`));
+    if (known) facts.push(subagentsFact(subagents));
   } else if (!state && summary.coverage === AGENT_COVERAGE.FULL) {
-    const active = Math.max(0, summary.active ?? 0);
+    const subagents = Math.max(0, (summary.active ?? 0) - 1);
     facts.push({ kind: "agents", label: "", active: true, ...(summary.stage ? { stage: summary.stage } : {}) });
-    facts.push(agentsFact(active, `${active} active`));
+    if (subagents > 0) facts.push(subagentsFact(subagents));
   } else if (!state && summary.coverage === AGENT_COVERAGE.ROOT) {
     facts.push({
       kind: "agents",

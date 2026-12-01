@@ -54,7 +54,7 @@
   function stateless() {
     sessions = sessions.map((session) =>
       session.slug === "checkout"
-        ? { ...session, summary: { attention: "unknown", active: 1, coverage: "full", running: true } }
+        ? { ...session, summary: { attention: "unknown", active: 2, coverage: "full", running: true } }
         : session,
     );
   }

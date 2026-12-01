@@ -20,13 +20,17 @@
       </div>
       <div class="facts">
         {#each facts as fact (fact.kind)}
-          <span class="fact {fact.kind}" class:worded={!fact.icon && fact.label} class:marked={fact.stage || fact.active} title={fact.title}>
-            {#if fact.icon}
+          <span class="fact {fact.kind}" class:worded={!fact.icon && !fact.mark && fact.label} class:marked={fact.stage || fact.active} title={fact.mark ? (fact.title ?? fact.label) : fact.title}>
+            {#if fact.mark === "dot"}
+              <span class="unread-dot" role="img" aria-label={fact.label}></span>
+            {:else if fact.mark === "alert"}
+              <span class="alert" role="img" aria-label={fact.label}><Icon name="alert" inherit /></span>
+            {:else if fact.icon}
               <CountIcon count={fact.count ?? 0} icon={fact.icon} label={fact.label} />
             {:else if fact.kind === "agents" && fact.stage}
               <span class="stage"><StageSquare tone={stageTone(fact.stage)} done live /></span>
             {:else if fact.kind === "agents" && fact.active}<Icon name="running" />{/if}
-            {#if !fact.icon && fact.label}<span class="label">{fact.label}</span>{/if}
+            {#if !fact.icon && !fact.mark && fact.label}<span class="label">{fact.label}</span>{/if}
           </span>
         {/each}
       </div>
@@ -137,7 +141,12 @@
   }
 
   .fact.worded.marked {
-    min-width: calc(16px * var(--ui-scale));
+    min-width: calc(12px * var(--ui-scale));
+  }
+
+  .fact.agents > :global(.icon) {
+    width: calc(12px * var(--ui-scale));
+    height: calc(12px * var(--ui-scale));
   }
 
   .label {
@@ -150,12 +159,35 @@
     flex: none;
     display: grid;
     place-items: center;
-    width: calc(16px * var(--ui-scale));
-    height: calc(16px * var(--ui-scale));
+    width: calc(12px * var(--ui-scale));
+    height: calc(12px * var(--ui-scale));
   }
 
   .fact.attention {
-    color: var(--state-waiting);
+    color: var(--attention-needs-you);
+  }
+
+  .fact.unread {
+    color: var(--attention-unread);
+  }
+
+  .unread-dot {
+    flex: none;
+    width: calc(6px * var(--ui-scale));
+    height: calc(6px * var(--ui-scale));
+    margin-inline-end: calc(-2px * var(--ui-scale));
+    border-radius: 50%;
+    background: currentColor;
+  }
+
+  .alert {
+    flex: none;
+    display: inline-flex;
+  }
+
+  .alert :global(.icon) {
+    width: calc(12px * var(--ui-scale));
+    height: calc(12px * var(--ui-scale));
   }
 
   .fact.docs {

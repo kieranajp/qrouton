@@ -12,6 +12,8 @@ const (
 	RoleStateFailed       = "state-failed"
 	RoleStateWaiting      = "state-waiting"
 	RoleStateGuided       = "state-guided"
+	RoleAttentionUnread   = "attention-unread"
+	RoleAttentionNeedsYou = "attention-needs-you"
 	RoleRepoEditing       = "role-editing"
 	RoleRepoReference     = "role-reference"
 	RoleRepoOff           = "role-off"

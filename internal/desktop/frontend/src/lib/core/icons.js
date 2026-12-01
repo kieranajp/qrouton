@@ -1,6 +1,7 @@
 const icon = (stroke, fill) => Object.freeze({ stroke, fill });
 
 export const ICONS = Object.freeze({
+  alert: icon("M8 2.5v7M8 12.5v1", null),
   agent: icon(null, "M5 3l7 5-7 5z"),
   back: icon("M13 8H3M7 4L3 8l4 4", null),
   bin: icon("M2 4h12M6 4V2h4v2M3.5 4l1 10h7l1-10M6.75 7v4M9.25 7v4", null),
