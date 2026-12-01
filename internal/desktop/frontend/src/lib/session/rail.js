@@ -15,17 +15,17 @@ const capital = (words) => words.charAt(0).toUpperCase() + words.slice(1);
 /** @param {number} open */
 export const todoLabel = (open) => `${open} ${open === 1 ? "todo" : "todos"}`;
 
-/** @param {number} unseen */
-export const unseenLabel = (unseen) => `${unseen} new ${unseen === 1 ? "doc" : "docs"}`;
+/** @param {number} docs */
+export const docsLabel = (docs) => `${docs} ${docs === 1 ? "doc" : "docs"}`;
 
 /** The one description of the open-todo count, drawn alike by the rail, the cards and the overview.
  * @param {number | undefined} open @returns {Fact | null} */
 export const todoFact = (open = 0) =>
   open > 0 ? { kind: "todos", label: todoLabel(open), count: open, icon: "clipboard" } : null;
 
-/** A row's headline: root state, live agents, unseen documents, open todos.
- * @param {Summary} summary @param {number} unseen @param {string} [idleAge] @param {Todos} [todos] @returns {Fact[]} */
-export function summaryFacts(summary = {}, unseen = 0, idleAge = "", todos = {}) {
+/** A row's headline: root state, live agents, documents, open todos.
+ * @param {Summary} summary @param {number} docs @param {string} [idleAge] @param {Todos} [todos] @returns {Fact[]} */
+export function summaryFacts(summary = {}, docs = 0, idleAge = "", todos = {}) {
   /** @type {Fact[]} */
   const facts = [];
   const state = summary.running ? (summary.state ?? "") : "";
@@ -63,7 +63,7 @@ export function summaryFacts(summary = {}, unseen = 0, idleAge = "", todos = {})
     });
   }
 
-  if (unseen > 0) facts.push({ kind: "unseen", label: unseenLabel(unseen), count: unseen, icon: "document" });
+  if (docs > 0) facts.push({ kind: "docs", label: docsLabel(docs), count: docs, icon: "document" });
   const todo = todoFact(todos.open);
   if (todo) facts.push(todo);
   return facts;

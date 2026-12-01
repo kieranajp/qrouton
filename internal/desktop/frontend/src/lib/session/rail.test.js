@@ -1,8 +1,8 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { repositoryLine, rowLabel, summaryFacts } from "./rail.js";
+import { docsLabel, repositoryLine, rowLabel, summaryFacts } from "./rail.js";
 
-test("summary facts preserve attention, agent, and unseen order", () => {
+test("summary facts preserve attention, agent, and document order", () => {
   const facts = summaryFacts(
     { attention: "unread", active: 3, coverage: "full", running: true },
     2,
@@ -10,10 +10,10 @@ test("summary facts preserve attention, agent, and unseen order", () => {
   assert.deepEqual(facts, [
     { kind: "attention", label: "Unread" },
     { kind: "agents", label: "3 active", active: true },
-    { kind: "unseen", label: "2 new docs", count: 2, icon: "document" },
+    { kind: "docs", label: "2 docs", count: 2, icon: "document" },
   ]);
   assert.equal(rowLabel("Checkout", [{ name: "acme/web" }], facts),
-    "Checkout · acme/web · Unread · 3 active · 2 new docs");
+    "Checkout · acme/web · Unread · 3 active · 2 docs");
 });
 
 test("unsupported attention stays quiet while root activity remains explicit", () => {
@@ -100,11 +100,11 @@ test("rows that are not busy drop a stage they were given", () => {
   }
 });
 
-// Catches the todo fact going missing, or sitting before the new docs.
-test("open todos sit after the new docs", () => {
+// Catches the todo fact going missing, or sitting before the docs.
+test("open todos sit after the docs", () => {
   assert.deepEqual(summaryFacts({ running: false }, 2, "", { open: 3 }), [
     { kind: "agents", label: "Idle" },
-    { kind: "unseen", label: "2 new docs", count: 2, icon: "document" },
+    { kind: "docs", label: "2 docs", count: 2, icon: "document" },
     { kind: "todos", label: "3 todos", count: 3, icon: "clipboard" },
   ]);
   assert.deepEqual(summaryFacts({ running: false }, 0, "", { open: 1 }), [
@@ -117,4 +117,13 @@ test("open todos sit after the new docs", () => {
 test("a session with no open todos, or none reported, has no todo fact", () => {
   assert.deepEqual(summaryFacts({ running: false }, 0, "", { open: 0 }), [{ kind: "agents", label: "Idle" }]);
   assert.deepEqual(summaryFacts({ running: false }, 0, ""), [{ kind: "agents", label: "Idle" }]);
+});
+
+// Catches the label regressing to "new docs", the singular breaking, or a
+// zero count drawing a fact.
+test("the document count reads 'N docs', singular for one, and hides at zero", () => {
+  assert.equal(docsLabel(1), "1 doc");
+  assert.equal(docsLabel(12), "12 docs");
+  assert.deepEqual(summaryFacts({}, 1).filter((fact) => fact.kind === "docs"), [{ kind: "docs", label: "1 doc", count: 1, icon: "document" }]);
+  assert.equal(summaryFacts({}, 0).some((fact) => fact.kind === "docs"), false);
 });

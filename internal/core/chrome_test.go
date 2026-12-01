@@ -18,7 +18,7 @@ import (
 	"github.com/kieranajp/qrouton/internal/workbench"
 )
 
-func TestChromeKeepsAttentionActiveAgentsAndUnseenIndependent(t *testing.T) {
+func TestChromeKeepsAttentionActiveAgentsAndDocCountIndependent(t *testing.T) {
 	clock := &activityClock{at: time.Now()}
 	root := t.TempDir()
 	backgroundRoot := sessionDir(t, root, "background")
@@ -37,7 +37,7 @@ func TestChromeKeepsAttentionActiveAgentsAndUnseenIndependent(t *testing.T) {
 	shown.agents.begin(agentProviderCodex, 2)
 
 	renderer := newFakeClient()
-	pushChrome(reg, root, nil, map[string][]status.RepoStat{}, nil, railFacts{unseen: map[string]int{"background": 3}}, renderer.Emit)
+	pushChrome(reg, root, nil, map[string][]status.RepoStat{}, nil, railFacts{docs: map[string]int{"background": 3}}, renderer.Emit)
 	fields := pushedChrome(t, renderer)
 	rows := map[string]status.SessionRow{}
 	for _, row := range fields.Sessions {
@@ -45,7 +45,7 @@ func TestChromeKeepsAttentionActiveAgentsAndUnseenIndependent(t *testing.T) {
 	}
 	backgroundSummary := rows["background"].Summary
 	if backgroundSummary.Attention != status.AgentAttentionUnread || backgroundSummary.Active != 2 ||
-		backgroundSummary.Coverage != status.AgentCoverageFull || !backgroundSummary.Running || rows["background"].Unseen != 3 {
+		backgroundSummary.Coverage != status.AgentCoverageFull || !backgroundSummary.Running || rows["background"].Docs != 3 {
 		t.Fatalf("background row = %+v", rows["background"])
 	}
 	shownSummary := rows["onscreen"].Summary
@@ -176,8 +176,7 @@ func pullWatch(t *testing.T, field time.Duration) (reg *Sessions, alpha, beta *S
 		}
 		pushed <- payload.(status.Fields)
 	}, field, time.Hour, railCounts{
-		all:   func(string) map[string]int { return map[string]int{} },
-		in:    func(string) (int, bool) { return 0, false },
+		docs:  func(string) map[string]int { return map[string]int{} },
 		todos: func(string) map[string]status.TodoRollup { return map[string]status.TodoRollup{} },
 	}, pulls)
 	return reg, alpha, beta, pulls, pushed
@@ -407,8 +406,7 @@ func TestRepositoryChangeImmediatelyReplacesCachedMeasurementsWithManifestRows(t
 			updates <- payload.(status.Fields)
 		}
 	}, time.Hour, time.Hour, railCounts{
-		all:   func(string) map[string]int { return map[string]int{} },
-		in:    func(string) (int, bool) { return 0, false },
+		docs:  func(string) map[string]int { return map[string]int{} },
 		todos: func(string) map[string]status.TodoRollup { return map[string]status.TodoRollup{} },
 	}, newFakePulls())
 
@@ -529,7 +527,7 @@ func TestChromeStagesLiveFollowsTheResearchLead(t *testing.T) {
 	reg.reveal(shown)
 	live := func() status.Stages {
 		renderer := newFakeClient()
-		pushChrome(reg, root, nil, map[string][]status.RepoStat{}, nil, railFacts{unseen: map[string]int{}}, renderer.Emit)
+		pushChrome(reg, root, nil, map[string][]status.RepoStat{}, nil, railFacts{docs: map[string]int{}}, renderer.Emit)
 		return pushedChrome(t, renderer).StagesLive
 	}
 	lead := func(hook string) workbench.AgentEventRequest {
@@ -570,7 +568,7 @@ func TestChromeRowStageFollowsABackgroundSessionsLead(t *testing.T) {
 	reg.reveal(shown)
 	stage := func() string {
 		renderer := newFakeClient()
-		pushChrome(reg, root, nil, map[string][]status.RepoStat{}, nil, railFacts{unseen: map[string]int{}}, renderer.Emit)
+		pushChrome(reg, root, nil, map[string][]status.RepoStat{}, nil, railFacts{docs: map[string]int{}}, renderer.Emit)
 		for _, r := range pushedChrome(t, renderer).Sessions {
 			if r.Slug == "background" {
 				return r.Summary.Stage
@@ -606,7 +604,7 @@ func TestAgentSummaryCarriesABackgroundSessionsHeadline(t *testing.T) {
 	reg.reveal(shown)
 	row := func() status.AgentSummary {
 		renderer := newFakeClient()
-		pushChrome(reg, root, nil, map[string][]status.RepoStat{}, nil, railFacts{unseen: map[string]int{}}, renderer.Emit)
+		pushChrome(reg, root, nil, map[string][]status.RepoStat{}, nil, railFacts{docs: map[string]int{}}, renderer.Emit)
 		for _, r := range pushedChrome(t, renderer).Sessions {
 			if r.Slug == "background" {
 				return r.Summary
@@ -715,5 +713,33 @@ func TestTheShownRowTakesItsTodosFromTheFileReadAndOthersFromTheSlowTick(t *test
 	}
 	if got := rail.todos["onscreen"]; got.Open != 2 {
 		t.Fatalf("the slow roll-up still holds %+v for the shown session", got)
+	}
+}
+
+// Catches the shown row's count drifting from the document menu: it must equal
+// the menu's own list, even when the slow count is stale.
+func TestShownSessionRowCountsTheDocumentMenuList(t *testing.T) {
+	root := t.TempDir()
+	shownRoot := sessionDir(t, root, "onscreen")
+	for _, name := range []string{"research/R1-a.md", "plans/P1-b.md"} {
+		path := filepath.Join(shownRoot, "thoughts", "shared", name)
+		if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(path, []byte("x"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	reg := newSessionsWithActivity(time.Now)
+	reg.reveal(reg.add(shownRoot, []string{"/bin/cat"}, os.Environ()))
+
+	renderer := newFakeClient()
+	pushChrome(reg, root, nil, map[string][]status.RepoStat{}, nil, railFacts{docs: map[string]int{"onscreen": 99}}, renderer.Emit)
+	fields := pushedChrome(t, renderer)
+	if len(fields.Documents) != 2 {
+		t.Fatalf("menu lists %d documents, want 2", len(fields.Documents))
+	}
+	if got := fields.Sessions[0].Docs; got != len(fields.Documents) {
+		t.Fatalf("shown row counts %d, menu lists %d", got, len(fields.Documents))
 	}
 }

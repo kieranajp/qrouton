@@ -425,55 +425,30 @@ func sessionDoc(t *testing.T, dir, name string, at time.Time) {
 	}
 }
 
-func TestUnseenCountsTheDocumentsWrittenSinceTheStamp(t *testing.T) {
+// Catches the rail count drifting from the document menu: both must list the
+// same files, so a count that only saw newer or kinded files would disagree.
+func TestDocumentCountsMatchTheDocumentListPerSession(t *testing.T) {
 	root := t.TempDir()
-	dir := sessionDir(t, root, session.Manifest{Slug: "webhook"})
 	stamp := time.Now().Add(-time.Hour)
-	if err := session.MarkOpened(dir, stamp); err != nil {
+	busy := sessionDir(t, root, session.Manifest{Slug: "busy"})
+	empty := sessionDir(t, root, session.Manifest{Slug: "empty"})
+	if err := session.MarkOpened(busy, stamp); err != nil {
 		t.Fatal(err)
 	}
-	sessionDoc(t, dir, "research/R1-findings.md", stamp.Add(-time.Minute))
-	sessionDoc(t, dir, "plans/P1-rollout.md", stamp.Add(time.Minute))
-	sessionDoc(t, dir, "specs/S1-shape.md", stamp.Add(2*time.Minute))
-	sessionDoc(t, dir, "scratch.txt", stamp.Add(3*time.Minute))
+	sessionDoc(t, busy, "research/R1-findings.md", stamp.Add(-time.Minute))
+	sessionDoc(t, busy, "plans/P1-rollout.md", stamp.Add(time.Minute))
+	sessionDoc(t, busy, "notes/scratch.md", stamp.Add(2*time.Minute))
+	sessionDoc(t, busy, "scratch.txt", stamp.Add(3*time.Minute))
 
-	if got := Unseen(root)["webhook"]; got != 2 {
-		t.Fatalf("unseen = %d, want the 2 documents newer than the stamp", got)
+	counts := DocumentCounts(root)
+	if got, want := counts["busy"], len(Read(busy).Documents); got != want || got != 3 {
+		t.Fatalf("busy count = %d, menu lists %d, want both 3 whatever the stamp says", got, want)
 	}
-}
-
-func TestUnseenIsZeroWithNothingNewToReport(t *testing.T) {
-	root := t.TempDir()
-	stamp := time.Now().Add(-time.Hour)
-	empty := sessionDir(t, root, session.Manifest{Slug: "empty"})
-	stale := sessionDir(t, root, session.Manifest{Slug: "stale"})
-	for _, dir := range []string{empty, stale} {
-		if err := session.MarkOpened(dir, stamp); err != nil {
-			t.Fatal(err)
-		}
+	if got, measured := counts["empty"]; !measured || got != 0 {
+		t.Fatalf("empty count = %d, measured %v; want a measured zero", got, measured)
 	}
-	sessionDoc(t, stale, "research/R1-findings.md", stamp.Add(-time.Minute))
-
-	unseen := Unseen(root)
-	for _, slug := range []string{"empty", "stale"} {
-		got, measured := unseen[slug]
-		if !measured || got != 0 {
-			t.Fatalf("%q reports %d unseen documents, measured %v; want a measured zero", slug, got, measured)
-		}
-	}
-}
-
-// A session this workbench has never shown has nothing to measure against, so
-// every document it ever wrote would count.
-func TestUnseenSkipsASessionWithNoStamp(t *testing.T) {
-	root := t.TempDir()
-	dir := sessionDir(t, root, session.Manifest{Slug: "never-shown"})
-	sessionDoc(t, dir, "research/R1-findings.md", time.Now())
-	sessionDoc(t, dir, "plans/P1-rollout.md", time.Now())
-
-	got, measured := Unseen(root)["never-shown"]
-	if measured || got != 0 {
-		t.Fatalf("a session never shown reports %d unseen documents, measured %v", got, measured)
+	if got := len(Read(empty).Documents); got != 0 {
+		t.Fatalf("empty menu lists %d documents", got)
 	}
 }
 
@@ -676,7 +651,7 @@ func TestEveryArtifactKindAnswersToItsDirectoryAndItsFilename(t *testing.T) {
 	}
 }
 
-func TestDocumentsAndUnseenSkipSyncCopiesAndDotNames(t *testing.T) {
+func TestDocumentsAndCountsSkipSyncCopiesAndDotNames(t *testing.T) {
 	root := t.TempDir()
 	dir := sessionDir(t, root, session.Manifest{Slug: "webhook"})
 	stamp := time.Now().Add(-time.Hour)
@@ -696,8 +671,8 @@ func TestDocumentsAndUnseenSkipSyncCopiesAndDotNames(t *testing.T) {
 		sessionDoc(t, dir, name, at)
 	}
 
-	if got := Unseen(root)["webhook"]; got != 1 {
-		t.Fatalf("unseen = %d, want only the real document", got)
+	if got := DocumentCounts(root)["webhook"]; got != 1 {
+		t.Fatalf("count = %d, want only the real document", got)
 	}
 	docs := Read(dir).Documents
 	if len(docs) != 1 || docs[0].Name != "R1-findings.md" {
@@ -724,7 +699,7 @@ func TestTheAuditTemplateChoosesAndCarriesEveryTell(t *testing.T) {
 	}
 }
 
-func TestMarkdownVariantsAppearInDocumentMenuAndWrittenCount(t *testing.T) {
+func TestMarkdownVariantsAppearInDocumentMenuAndCount(t *testing.T) {
 	root := t.TempDir()
 	dir := sessionDir(t, root, session.Manifest{Slug: "markdown"})
 	stamp := time.Now().Add(-time.Hour)
@@ -734,7 +709,7 @@ func TestMarkdownVariantsAppearInDocumentMenuAndWrittenCount(t *testing.T) {
 	if got := Read(dir).Documents; len(got) != 2 {
 		t.Fatalf("supported Markdown omitted from menu: %+v", got)
 	}
-	if got := writtenSince(dir, stamp); got != 2 {
-		t.Fatalf("supported Markdown omitted from written count: %d", got)
+	if got := DocumentCounts(root)["markdown"]; got != 2 {
+		t.Fatalf("supported Markdown omitted from document count: %d", got)
 	}
 }

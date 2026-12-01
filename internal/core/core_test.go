@@ -1021,25 +1021,20 @@ func TestSwitchingSessionsDropsThePreviousSessionsRepos(t *testing.T) {
 }
 
 // Every session's documents are ×N directory reads, so that count rides the slow
-// ticker. Arriving at one session is a single read on a deliberate act, so it
-// happens at once: a marker still lit after you have looked is one nobody reads.
-func TestUnseenIsRecountedForTheArrivedSessionAndOtherwiseOnlySlowly(t *testing.T) {
+// ticker and neither the fast one nor a switch repeats it.
+func TestDocumentCountsRideTheSlowTickerOnly(t *testing.T) {
 	root := t.TempDir()
 	reg := testRegistry(t, sessionDir(t, root, "octopus"))
-	var pushes, all, arrivals, todos atomic.Int64
+	var pushes, docs, todos atomic.Int64
 	emit := func(event string, _ any) {
 		if event == chromeEvent {
 			pushes.Add(1)
 		}
 	}
 	counts := railCounts{
-		all: func(string) map[string]int {
-			all.Add(1)
+		docs: func(string) map[string]int {
+			docs.Add(1)
 			return map[string]int{}
-		},
-		in: func(string) (int, bool) {
-			arrivals.Add(1)
-			return 0, true
 		},
 		todos: func(string) map[string]status.TodoRollup {
 			todos.Add(1)
@@ -1055,21 +1050,19 @@ func TestUnseenIsRecountedForTheArrivedSessionAndOtherwiseOnlySlowly(t *testing.
 	go watch(ctx, reg, root, nil, emit, time.Millisecond, time.Hour, counts, newFakePulls())
 
 	waitFor(t, "the fast ticker to push repeatedly", func() bool { return pushes.Load() > 20 })
-	if got := all.Load(); got != 1 {
-		t.Fatalf("every session's unseen count ran %d times over %d pushes, want the one before the loop",
+	if got := docs.Load(); got != 1 {
+		t.Fatalf("every session's document count ran %d times over %d pushes, want the one before the loop",
 			got, pushes.Load())
-	}
-	if got := arrivals.Load(); got != 0 {
-		t.Fatalf("the fast ticker recounted an arrival %d times", got)
 	}
 	if got := todos.Load(); got != 1 {
 		t.Fatalf("every session's todos were read %d times over %d pushes, want the one before the loop", got, pushes.Load())
 	}
 
 	reg.reveal(reg.add(sessionDir(t, root, "kraken"), []string{"/bin/cat"}, os.Environ()))
-	waitFor(t, "the arrival to be recounted", func() bool { return arrivals.Load() == 1 })
-	if got := all.Load(); got != 1 {
-		t.Fatalf("switching recounted every session's unseen documents, %d counts in all", got)
+	before := pushes.Load()
+	waitFor(t, "pushes after the switch", func() bool { return pushes.Load() > before+5 })
+	if got := docs.Load(); got != 1 {
+		t.Fatalf("switching recounted every session's documents, %d counts in all", got)
 	}
 	if got := todos.Load(); got != 1 {
 		t.Fatalf("switching reread every session's todos, %d reads in all", got)
@@ -2782,8 +2775,7 @@ func TestUncommittedAnswersAClickAndNeverATicker(t *testing.T) {
 		}
 	}
 	counts := railCounts{
-		all:   func(string) map[string]int { return map[string]int{} },
-		in:    func(string) (int, bool) { return 0, true },
+		docs:  func(string) map[string]int { return map[string]int{} },
 		todos: func(string) map[string]status.TodoRollup { return map[string]status.TodoRollup{} },
 	}
 	ctx, cancel := context.WithCancel(context.Background())

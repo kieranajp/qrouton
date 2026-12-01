@@ -19,7 +19,7 @@ test.beforeEach(async ({ page }) => {
 
 test("rows name one repository, count the rest, and state their facts at once", async ({ page }) => {
   const selected = page.getByRole("button", {
-    name: "Checkout migration · acme/web +1 · Unread · 2 active · 3 new docs",
+    name: "Checkout migration · acme/web +1 · Unread · 2 active · 3 docs",
   });
   await expect(selected).toHaveAttribute("aria-current", "page");
   await expect(selected).toContainText("acme/web");
@@ -27,10 +27,10 @@ test("rows name one repository, count the rest, and state their facts at once", 
   await expect(selected).not.toContainText("a-very-long-editing-repository-name");
   await expect(selected).toContainText("Unread");
   await expect(selected).toContainText("2 active");
-  const docs = selected.locator(".fact.unseen");
+  const docs = selected.locator(".fact.docs");
   await expect(docs).toHaveText("3");
   await expect(docs.locator('[data-icon="document"]')).toHaveCount(1);
-  await expect(docs.getByRole("img", { name: "3 new docs" })).toHaveAttribute("title", "3 new docs");
+  await expect(docs.getByRole("img", { name: "3 docs" })).toHaveAttribute("title", "3 docs");
 
   await expect(page.getByRole("button", { name: /Session 2 · No editing repositories/ })).toContainText(
     "No editing repositories",
@@ -411,7 +411,7 @@ test("the Dashboard row stands clear of the rail's top and matches the session r
 
 test("a summary without a root state falls back to the active count", async ({ page }) => {
   await page.evaluate(() => window.sessionRail.stateless());
-  const row = page.getByRole("button", { name: /Checkout migration .* 1 active · 3 new docs/ });
+  const row = page.getByRole("button", { name: /Checkout migration .* 1 active · 3 docs/ });
   const runningPip = row.locator('[data-icon="running"]');
   await expect(runningPip).toHaveCount(1);
   expect(await runningPip.evaluate((pip) => getComputedStyle(pip).color)).toBe(
@@ -540,7 +540,7 @@ test("a row's headline says what its root is doing", async ({ page }) => {
 
 // Catches the new-docs fact reverting to words, losing its token colour, or the icon drifting from its number.
 test("the new-docs fact is a number then a document icon in the guided colour, tight together", async ({ page }) => {
-  const fact = page.getByRole("button", { name: /^Checkout migration/ }).locator(".fact.unseen");
+  const fact = page.getByRole("button", { name: /^Checkout migration/ }).locator(".fact.docs");
   await expect(fact).toHaveCSS("color", await token(page, "--state-guided"));
   await expect(fact.locator("svg")).toHaveCSS("color", await token(page, "--state-guided"));
   const geometry = await fact.evaluate((el) => {
@@ -567,7 +567,7 @@ test("the todo fact is a number then a clipboard icon in the todo colour, labell
   await expect(page.getByRole("button", { name: /^Checkout migration/ }).locator(".fact.todos")).toHaveCount(0);
 });
 
-test("attention is a text fact and new docs an icon count that share a line a normal gap apart", async ({ page }) => {
+test("attention is a text fact and docs an icon count that share a line a normal gap apart", async ({ page }) => {
   const row = () => page.getByRole("button", { name: /^Checkout migration/ });
   const headline = (summary) => page.evaluate((s) => window.sessionRail.headline(s), summary);
   await expect.poll(() => page.locator(".rail").evaluate((el) => el.getBoundingClientRect().width)).toBe(200);
@@ -575,7 +575,7 @@ test("attention is a text fact and new docs an icon count that share a line a no
   const facts = row().locator(".facts");
   await expect(facts.locator(".fact")).toHaveText(["Needs you", "3"]);
   await expect(facts.locator(".fact.attention [data-icon]")).toHaveCount(0);
-  await expect(facts.locator(".fact.unseen [data-icon]")).toHaveCount(1);
+  await expect(facts.locator(".fact.docs [data-icon]")).toHaveCount(1);
 
   const layout = await facts.evaluate((el) => {
     const line = parseFloat(getComputedStyle(el).fontSize) * 2;

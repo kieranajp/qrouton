@@ -378,7 +378,7 @@
         onPointerMove={movePointer}
         onPointerUp={finishPointer}
         onPointerCancel={cancelPointer}
-        unseen={row.unseen}
+        docs={row.docs}
         todos={row.todos}
         stickerId={row.sticker}
         {stickers}

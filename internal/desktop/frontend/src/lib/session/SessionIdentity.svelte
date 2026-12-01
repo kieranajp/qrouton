@@ -4,9 +4,9 @@
   import StageSquare from "../overview/StageSquare.svelte";
   import { stageTone } from "../workflow.js";
   import { repositoryLine, summaryFacts } from "./rail.js";
-  let { initials = "", shortcut = "", name = "", repos = [], summary = {}, unseen = 0, todos = {}, idle = "", selected = false, context = "" } = $props();
+  let { initials = "", shortcut = "", name = "", repos = [], summary = {}, docs = 0, todos = {}, idle = "", selected = false, context = "" } = $props();
   let repository = $derived(repositoryLine(repos));
-  let facts = $derived(summaryFacts(summary, unseen, idle, todos));
+  let facts = $derived(summaryFacts(summary, docs, idle, todos));
 </script>
 <div class="identity" class:selected class:running={Boolean(summary.running)}>
     <div class="avatar" class:keyed={shortcut}>
@@ -143,7 +143,7 @@
     color: var(--state-waiting);
   }
 
-  .fact.unseen {
+  .fact.docs {
     color: var(--state-guided);
   }
 

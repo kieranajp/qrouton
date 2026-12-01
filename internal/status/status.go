@@ -126,7 +126,7 @@ func EmptyFields() Fields {
 }
 
 // SessionRow is one session under the sessions root. A Terminal means this
-// workbench holds a conversation for it; Activity and Unseen are all a row claims
+// workbench holds a conversation for it; Activity and Docs are all a row claims
 // about a session that is not on screen.
 type SessionRow struct {
 	Name     string        `json:"name"`
@@ -137,7 +137,7 @@ type SessionRow struct {
 	Terminal string        `json:"terminal"`
 	Activity string        `json:"activity"`
 	Summary  AgentSummary  `json:"summary"`
-	Unseen   int           `json:"unseen"`
+	Docs     int           `json:"docs"`
 	Todos    TodoRollup    `json:"todos"`
 	Opened   time.Time     `json:"opened"`
 	Sticker  string        `json:"sticker"`
@@ -381,52 +381,18 @@ func Sessions(root string) []SessionRow {
 	return rows
 }
 
-// Unseen counts the documents each session has written since it was last shown.
-// One never opened reports none: everything it holds would otherwise count.
-func Unseen(root string) map[string]int {
+// DocumentCounts counts the documents each session holds, by the same listing
+// the document menu is drawn from.
+func DocumentCounts(root string) map[string]int {
 	found, err := session.Scan(root)
 	if err != nil {
 		return map[string]int{}
 	}
 	out := make(map[string]int, len(found))
 	for _, m := range found {
-		if count, shown := UnseenIn(filepath.Join(root, m.Slug)); shown {
-			out[m.Slug] = count
-		}
+		out[m.Slug] = len(documents(filepath.Join(root, m.Slug)))
 	}
 	return out
-}
-
-// UnseenIn counts one session's documents written since it was last shown, and
-// reports false for a session never shown. Arriving at a session recounts it
-// without rereading every other one's tree.
-func UnseenIn(sessionRoot string) (int, bool) {
-	since, ok := session.LastOpened(sessionRoot)
-	if !ok {
-		return 0, false
-	}
-	return writtenSince(sessionRoot, since), true
-}
-
-func writtenSince(root string, since time.Time) int {
-	count := 0
-	thoughts := sessionpaths.Thoughts(root)
-	_ = filepath.WalkDir(thoughts, func(path string, entry fs.DirEntry, err error) error {
-		if err != nil {
-			return nil
-		}
-		if path != thoughts && ignoredName(entry.Name()) {
-			return skipEntry(entry)
-		}
-		if entry.IsDir() || !markdown.IsFilename(entry.Name()) {
-			return nil
-		}
-		if info, err := entry.Info(); err == nil && info.ModTime().After(since) {
-			count++
-		}
-		return nil
-	})
-	return count
 }
 
 func sessionRepos(m session.Manifest) []SessionRepo {
