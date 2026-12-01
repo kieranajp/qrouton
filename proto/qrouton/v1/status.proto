@@ -33,6 +33,8 @@ message ChromeFields {
   SessionDigest session_digest = 23;
   string picker_id = 24 [json_name = "pickerID"];
   repeated RunnerProfiles profiles = 25;
+  repeated TodoItem todos = 26;
+  repeated TodoDocument todo_documents = 27;
 }
 
 message SessionSummary {
@@ -72,11 +74,32 @@ message SessionRow {
   string terminal = 6;
   string activity = 7;
   AgentSummary summary = 8;
-  int32 unseen = 9;
+  reserved 9;
+  reserved "unseen";
   google.protobuf.Timestamp opened = 10;
   string sticker = 11;
   string runner = 12;
   string profile = 13;
+  int32 docs = 14;
+  TodoRollup todos = 15;
+}
+
+message TodoItem {
+  string text = 1;
+  string path = 2;
+  int32 line = 3;
+}
+
+message TodoDocument {
+  string path = 1;
+  string title = 2;
+  int32 open = 3;
+}
+
+// TodoRollup is a session row's open todo count and its next open item.
+message TodoRollup {
+  int32 open = 1;
+  repeated TodoItem items = 2;
 }
 
 // RunnerProfiles is one runner's named profiles, for the sessions that can switch between them.

@@ -3,7 +3,8 @@ import { stateWords } from "../overview/tree.js";
 
 /** @typedef {{attention?: string, active?: number, coverage?: string, running?: boolean, tools?: boolean,
  * state?: string, reason?: string, tool?: string, stage?: string}} Summary */
-/** @typedef {{kind: string, label: string, active?: boolean, stage?: string, title?: string}} Fact */
+/** @typedef {{kind: string, label: string, active?: boolean, stage?: string, title?: string, count?: number, mark?: "dot" | "alert", icon?: import("../core/icons.js").IconName}} Fact */
+/** @typedef {{open?: number}} Todos */
 
 /** @type {string[]} */
 const BUSY = [AGENT_STATES.WORKING, AGENT_STATES.WAITING_AGENTS];
@@ -11,34 +12,55 @@ const BUSY = [AGENT_STATES.WORKING, AGENT_STATES.WAITING_AGENTS];
 /** @param {string} words */
 const capital = (words) => words.charAt(0).toUpperCase() + words.slice(1);
 
-/** A row's headline: root state, live agents, unseen documents.
- * @param {Summary} summary @param {number} unseen @param {string} [idleAge] @returns {Fact[]} */
-export function summaryFacts(summary = {}, unseen = 0, idleAge = "") {
+/** @param {number} open */
+export const todoLabel = (open) => `${open} ${open === 1 ? "todo" : "todos"}`;
+
+/** @param {number} count */
+const agentsLabel = (count) => `${count} ${count === 1 ? "agent" : "agents"}`;
+
+/** @param {number} docs */
+export const docsLabel = (docs) => `${docs} ${docs === 1 ? "doc" : "docs"}`;
+
+/** The one description of the open-todo count, drawn alike by the rail, the cards and the overview.
+ * @param {number | undefined} open @returns {Fact | null} */
+export const todoFact = (open = 0) =>
+  open > 0 ? { kind: "todos", label: todoLabel(open), count: open, icon: "clipboard" } : null;
+
+/** A row's headline: root state or live subagent count, documents, open todos.
+ * @param {Summary} summary @param {number} docs @param {string} [idleAge] @param {Todos} [todos] @returns {Fact[]} */
+export function summaryFacts(summary = {}, docs = 0, idleAge = "", todos = {}) {
   /** @type {Fact[]} */
   const facts = [];
   const state = summary.running ? (summary.state ?? "") : "";
   if (state === AGENT_STATES.NEEDS_YOU) {
-    facts.push({ kind: "attention", label: "Needs you", title: summary.reason || undefined });
+    facts.push({
+      kind: "attention",
+      label: "Needs you",
+      mark: "alert",
+      title: summary.reason ? `Needs you: ${summary.reason}` : "Needs you",
+    });
   } else if (summary.running && summary.attention === AGENT_ATTENTION.UNREAD) {
-    facts.push({ kind: "attention", label: "Unread" });
+    facts.push({ kind: "unread", label: "Unread", mark: "dot" });
   }
 
   if (!summary.running) {
     facts.push({ kind: "agents", label: idleAge ? `Idle · ${idleAge}` : "Idle" });
   } else if (state && state !== AGENT_STATES.NEEDS_YOU) {
-    const agents = Math.max(0, (summary.active ?? 0) - 1);
-    const count = summary.coverage === AGENT_COVERAGE.FULL && agents ? ` · ${agents} ${agents === 1 ? "agent" : "agents"}` : "";
+    const subagents = Math.max(0, (summary.active ?? 0) - 1);
+    const known = summary.coverage === AGENT_COVERAGE.FULL && subagents > 0;
+    const words = capital(stateWords({ state, tool: summary.tool }, summary.tools ?? true));
     const active = BUSY.includes(state);
     facts.push({
       kind: "agents",
-      label: capital(stateWords({ state, tool: summary.tool }, summary.tools ?? true)) + count,
+      label: known && active ? agentsLabel(subagents) : words,
       active,
       ...(active && summary.stage ? { stage: summary.stage } : {}),
     });
   } else if (!state && summary.coverage === AGENT_COVERAGE.FULL) {
+    const subagents = Math.max(0, (summary.active ?? 0) - 1);
     facts.push({
       kind: "agents",
-      label: `${Math.max(0, summary.active ?? 0)} active`,
+      label: subagents > 0 ? agentsLabel(subagents) : "Working",
       active: true,
       ...(summary.stage ? { stage: summary.stage } : {}),
     });
@@ -51,7 +73,9 @@ export function summaryFacts(summary = {}, unseen = 0, idleAge = "") {
     });
   }
 
-  if (unseen > 0) facts.push({ kind: "unseen", label: `${unseen} new ${unseen === 1 ? "doc" : "docs"}` });
+  if (docs > 0) facts.push({ kind: "docs", label: docsLabel(docs), count: docs, icon: "document" });
+  const todo = todoFact(todos.open);
+  if (todo) facts.push(todo);
   return facts;
 }
 

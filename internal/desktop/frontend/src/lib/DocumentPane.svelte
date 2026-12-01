@@ -17,7 +17,7 @@
     onFindAdapter,
   } = $props();
 
-  /** @type {{text: string, hash?: string, format: string, source: string, path?: string, kind?: string, deck?: boolean, assetToken?: string, line: number, to: number, viewportEpoch?: number, assets?: {source: string, path?: string, url: string, kind: import("./bridge/generated.js").MediaKind}[], currentIndex?: number, revision?: number} | undefined} */
+  /** @type {{text: string, hash?: string, format: string, source: string, path?: string, kind?: string, deck?: boolean, assetToken?: string, line: number, to: number, focus?: number, viewportEpoch?: number, assets?: {source: string, path?: string, url: string, kind: import("./bridge/generated.js").MediaKind}[], currentIndex?: number, revision?: number} | undefined} */
   let doc = $state();
   let failure = $state("");
   let windowID = "";
@@ -42,7 +42,10 @@
       settle: async (answer, live) => {
         if (!answer.ok) failure = doc ? "" : String(answer.error?.message ?? answer.error);
         else if (answer.value?.format === DOCUMENT_FORMATS.ASSETS) accept(answer.value);
-        else doc = live && doc ? { ...answer.value, text: doc.text, hash: doc.hash } : answer.value;
+        else if (live && doc) {
+          const aim = (answer.value.focus ?? 0) > (doc.focus ?? 0) ? {} : { line: doc.line, to: doc.to, focus: doc.focus };
+          doc = { ...answer.value, text: doc.text, hash: doc.hash, ...aim };
+        } else doc = answer.value;
         await tick();
         if (!stopped) onReady?.();
       },

@@ -39,6 +39,7 @@ type Document struct {
 	Assets        []*DocumentAsset       `protobuf:"bytes,13,rep,name=assets,proto3" json:"assets,omitempty"`
 	CurrentIndex  int32                  `protobuf:"varint,14,opt,name=current_index,json=currentIndex,proto3" json:"current_index,omitempty"`
 	Revision      uint32                 `protobuf:"varint,15,opt,name=revision,proto3" json:"revision,omitempty"`
+	Focus         uint32                 `protobuf:"varint,16,opt,name=focus,proto3" json:"focus,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -174,6 +175,13 @@ func (x *Document) GetCurrentIndex() int32 {
 func (x *Document) GetRevision() uint32 {
 	if x != nil {
 		return x.Revision
+	}
+	return 0
+}
+
+func (x *Document) GetFocus() uint32 {
+	if x != nil {
+		return x.Focus
 	}
 	return 0
 }
@@ -319,7 +327,7 @@ var File_qrouton_v1_documents_proto protoreflect.FileDescriptor
 const file_qrouton_v1_documents_proto_rawDesc = "" +
 	"\n" +
 	"\x1aqrouton/v1/documents.proto\x12\n" +
-	"qrouton.v1\"\xa2\x03\n" +
+	"qrouton.v1\"\xb8\x03\n" +
 	"\bDocument\x12\x12\n" +
 	"\x04text\x18\x01 \x01(\tR\x04text\x12\x12\n" +
 	"\x04hash\x18\x02 \x01(\tR\x04hash\x12\x16\n" +
@@ -337,7 +345,8 @@ const file_qrouton_v1_documents_proto_rawDesc = "" +
 	"\x0eviewport_epoch\x18\f \x01(\rR\rviewportEpoch\x121\n" +
 	"\x06assets\x18\r \x03(\v2\x19.qrouton.v1.DocumentAssetR\x06assets\x12#\n" +
 	"\rcurrent_index\x18\x0e \x01(\x05R\fcurrentIndex\x12\x1a\n" +
-	"\brevision\x18\x0f \x01(\rR\brevisionB\a\n" +
+	"\brevision\x18\x0f \x01(\rR\brevision\x12\x14\n" +
+	"\x05focus\x18\x10 \x01(\rR\x05focusB\a\n" +
 	"\x05_kind\"a\n" +
 	"\rDocumentAsset\x12\x16\n" +
 	"\x06source\x18\x01 \x01(\tR\x06source\x12\x12\n" +

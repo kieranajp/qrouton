@@ -8,7 +8,7 @@
   import { render } from "./markdown.js";
   import "./markdown.css";
 
-  /** @type {{doc: {text: string, format: string, source: string, path?: string, kind?: string, line?: number, to?: number, viewportEpoch?: number}, id: string, active?: boolean, scrollRoot?: HTMLElement, bare?: boolean, onMeasure?: (state: any) => unknown, onScroller?: (element: HTMLElement | null) => void}} */
+  /** @type {{doc: {text: string, format: string, source: string, path?: string, kind?: string, line?: number, to?: number, viewportEpoch?: number, focus?: number}, id: string, active?: boolean, scrollRoot?: HTMLElement, bare?: boolean, onMeasure?: (state: any) => unknown, onScroller?: (element: HTMLElement | null) => void}} */
   let { doc, id, active = false, scrollRoot, bare = false, onMeasure, onScroller: _onScroller } = $props();
 
   let rendered = $derived(render(doc.text));
@@ -28,7 +28,7 @@
     data-document-source={doc.source}
     use:links={doc.source}
     use:diagrams={{ id, text: doc.text }}
-    use:port={{ id, active, scrollRoot, request: doc.viewportEpoch }}>
+    use:port={{ id, active, scrollRoot, request: `${doc.viewportEpoch}:${doc.focus ?? 0}` }}>
     {@html rendered.body}
   </div>
 {/snippet}

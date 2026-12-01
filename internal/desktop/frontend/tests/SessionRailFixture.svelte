@@ -15,7 +15,7 @@
       { name: "acme/a-very-long-editing-repository-name", role: "editing" },
     ],
     summary: { attention: "unread", active: 2, coverage: "full", running: true },
-    unseen: 3,
+    docs: 3,
     opened: new Date(Date.now() - 120000).toISOString(),
     sticker: "",
     runner: "claude",
@@ -29,7 +29,8 @@
       initials: `S${index + 2}`,
       repos: [],
       summary: { attention: "none", active: 0, coverage: "none", running: false },
-      unseen: 0,
+      docs: 0,
+      todos: index === 0 ? { open: 7 } : undefined,
       opened: new Date(Date.now() - (index + 1) * 86400000).toISOString(),
       sticker: "",
       runner: index === 0 ? "codex" : "claude",
@@ -53,7 +54,7 @@
   function stateless() {
     sessions = sessions.map((session) =>
       session.slug === "checkout"
-        ? { ...session, summary: { attention: "unknown", active: 1, coverage: "full", running: true } }
+        ? { ...session, summary: { attention: "unknown", active: 2, coverage: "full", running: true } }
         : session,
     );
   }
@@ -62,6 +63,10 @@
     sessions = sessions.map((session) =>
       session.slug === "checkout" ? { ...session, summary: { coverage: "full", running: true, ...summary } } : session,
     );
+  }
+
+  function counts(docs, open) {
+    sessions = sessions.map((session) => (session.slug === "checkout" ? { ...session, docs, todos: { open } } : session));
   }
 
   function load(slug) {
@@ -80,6 +85,7 @@
     setProfiles: (groups) => (profiles = groups),
     stateless,
     headline,
+    counts,
     shown: (slug) => {
       selected = slug;
       load(slug);

@@ -260,7 +260,7 @@ func TestBugReportChromeHydratesAndExpiresOnlyOwnedPreview(t *testing.T) {
 	reg.reveal(second)
 	chrome := newChrome(emitFunc(func(string, any) {}))
 	push := func() status.Fields {
-		pushChrome(reg, root, nil, nil, nil, nil, chrome.publishFields)
+		pushChrome(reg, root, nil, nil, nil, railFacts{}, chrome.publishFields)
 		return chrome.Snapshot()
 	}
 	if push().BugReportID != "" {

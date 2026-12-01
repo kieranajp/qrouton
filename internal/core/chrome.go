@@ -50,15 +50,20 @@ func (c *Chrome) publishFields(fields status.Fields) {
 // re-reading it on a poll is what keeps the window agreeing with the session.
 func watchChrome(ctx context.Context, reg *Sessions, root string, cfg *config.Config, publish func(status.Fields), pulls pullRequestSource) {
 	watch(ctx, reg, root, cfg, publish, chromeInterval, repoStatInterval,
-		unseenCounts{all: status.Unseen, in: status.UnseenIn}, pulls)
+		railCounts{docs: status.DocumentCounts, todos: status.Todos}, pulls)
 }
 
-// unseenCounts is what the rail knows about documents nobody has looked at: every
-// session's, which is what rides the slow ticker, and one session's, which is
-// cheap enough to run the moment the user arrives at it.
-type unseenCounts struct {
-	all func(root string) map[string]int
-	in  func(sessionRoot string) (int, bool)
+// railCounts is what the rail counts per session. Every session's documents and
+// open todos ride the slow ticker.
+type railCounts struct {
+	docs  func(root string) map[string]int
+	todos func(root string) map[string]status.TodoRollup
+}
+
+// railFacts are the per-session counts a push copies onto the rail's rows.
+type railFacts struct {
+	docs  map[string]int
+	todos map[string]status.TodoRollup
 }
 
 // pullRequestSource is the Dashboard as the chrome loop sees it.
@@ -74,17 +79,17 @@ type measurement struct {
 	stats []status.RepoStat
 }
 
-// watch takes its intervals, its unseen count and its pull requests so a test
+// watch takes its intervals, its rail counts and its pull requests so a test
 // can drive the tickers apart. Everything a background session costs rides the
 // slow one.
-func watch(ctx context.Context, reg *Sessions, root string, cfg *config.Config, publish func(status.Fields), field, slow time.Duration, count unseenCounts, pulls pullRequestSource) {
+func watch(ctx context.Context, reg *Sessions, root string, cfg *config.Config, publish func(status.Fields), field, slow time.Duration, count railCounts, pulls pullRequestSource) {
 	fields := time.NewTicker(field)
 	defer fields.Stop()
 	stats := time.NewTicker(slow)
 	defer stats.Stop()
 
 	measured := map[string][]status.RepoStat{}
-	unseen := count.all(root)
+	rail := railFacts{docs: count.docs(root), todos: count.todos(root)}
 	result := make(chan measurement, 1)
 	// A refresh runs off this loop so a wedged git cannot stall the field ticker;
 	// pending guards against a second one starting before it answers.
@@ -117,7 +122,7 @@ func watch(ctx context.Context, reg *Sessions, root string, cfg *config.Config, 
 
 	refresh()
 	request()
-	pushChrome(reg, root, cfg, measured, pulls, unseen, publish)
+	pushChrome(reg, root, cfg, measured, pulls, rail, publish)
 	for {
 		select {
 		case <-ctx.Done():
@@ -129,7 +134,8 @@ func watch(ctx context.Context, reg *Sessions, root string, cfg *config.Config, 
 		case <-stats.C:
 			delete(measured, reg.Current().Root())
 			refresh()
-			unseen = count.all(root)
+			rail.docs = count.docs(root)
+			rail.todos = count.todos(root)
 		case <-reg.touched:
 			for _, root := range reg.takeRepositoryChanges() {
 				delete(measured, root)
@@ -142,16 +148,9 @@ func watch(ctx context.Context, reg *Sessions, root string, cfg *config.Config, 
 			}
 			refresh()
 			request()
-			// Arriving at a session is looking at what it wrote, and a marker still
-			// lit after that is a marker nobody reads.
-			if shown := reg.Current().Root(); shown != "" {
-				if at, ok := count.in(shown); ok {
-					unseen[slugFor(shown)] = at
-				}
-			}
 		case <-fields.C:
 		}
-		pushChrome(reg, root, cfg, measured, pulls, unseen, publish)
+		pushChrome(reg, root, cfg, measured, pulls, rail, publish)
 		if reg.trees != nil {
 			reg.trees.schedule(reg.Current())
 		}
@@ -160,7 +159,7 @@ func watch(ctx context.Context, reg *Sessions, root string, cfg *config.Config, 
 
 // pushChrome emits even with the session-level fields empty: the page cannot
 // attach to a conversation whose terminal id it has not been told.
-func pushChrome(reg *Sessions, root string, cfg *config.Config, measured map[string][]status.RepoStat, pulls pullRequestSource, unseen map[string]int, publish func(status.Fields)) {
+func pushChrome(reg *Sessions, root string, cfg *config.Config, measured map[string][]status.RepoStat, pulls pullRequestSource, rail railFacts, publish func(status.Fields)) {
 	for _, state := range reg.all() {
 		state.mu.Lock()
 		state.pruneBugReports(reg.now())
@@ -221,7 +220,22 @@ func pushChrome(reg *Sessions, root string, cfg *config.Config, measured map[str
 		if snapshot, ok := agentSnapshots[row.Slug]; ok {
 			fields.Sessions[i].Summary = agentSummary(snapshot)
 		}
-		fields.Sessions[i].Unseen = unseen[row.Slug]
+		fields.Sessions[i].Docs = rail.docs[row.Slug]
+		if row.Slug == fields.Slug {
+			// The shown row counts the very list the document menu is drawn from, and
+			// agrees with the Overview, and keeps both counts once the user moves on.
+			fields.Sessions[i].Docs = len(fields.Documents)
+			if rail.docs != nil {
+				rail.docs[row.Slug] = len(fields.Documents)
+			}
+			shownTodos := status.Rollup(fields.Todos)
+			fields.Sessions[i].Todos = shownTodos
+			if rail.todos != nil {
+				rail.todos[row.Slug] = shownTodos
+			}
+		} else if rollup, ok := rail.todos[row.Slug]; ok {
+			fields.Sessions[i].Todos = rollup
+		}
 	}
 	publish(fields)
 }

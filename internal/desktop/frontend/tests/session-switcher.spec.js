@@ -14,6 +14,25 @@ async function setup(page) {
   await expect.poll(() => page.evaluate(() => window.shell.started())).toContainEqual(["Windows", "dock"]);
 }
 const query = (page) => page.getByRole("combobox");
+// Catches the switcher falling back to word facts, or dropping the number or icon the rail shows.
+test("a switcher row shows doc and todo as icon counts, labelled in full", async ({ page }) => {
+  await setup(page);
+  await page.evaluate((sessions) => window.shell.snapshot({ sessions: sessions.map((row) => (row.slug === "switcher" ? { ...row, docs: 1, todos: { open: 7 } } : row)) }), rows);
+  await page.keyboard.press("Control+k");
+  const option = page.getByRole("option", { name: /Session Switcher .* 1 doc · 7 todos/ });
+  await expect(option.locator(".fact.docs")).toHaveText("1");
+  await expect(option.locator('.fact.docs [data-icon="document"]')).toHaveCount(1);
+  await expect(option.locator(".fact.todos")).toHaveText("7");
+  await expect(option.locator('.fact.todos [data-icon="clipboard"]')).toHaveCount(1);
+  await expect(option.getByRole("img", { name: "7 todos" })).toHaveAttribute("title", "7 todos");
+  await expect(option.getByRole("img", { name: "1 doc" })).toHaveAttribute("title", "1 doc");
+  const edges = await option.evaluate((el) => ({
+    last: Math.max(...[...el.querySelectorAll(".facts .count-icon")].map((count) => count.getBoundingClientRect().right)),
+    text: el.querySelector(".text").getBoundingClientRect().right,
+  }));
+  expect(Math.abs(edges.last - edges.text)).toBeLessThanOrEqual(0.5);
+});
+
 for (const mac of [true, false]) {
   test.describe(mac ? "macOS" : "Linux", () => {
     test.use({ userAgent: mac ? "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7)" : "Mozilla/5.0 (X11; Linux x86_64)" });
@@ -289,4 +308,33 @@ test("leaving a session with its menu open closes the menu, so ⌘K opens and no
   await page.evaluate(() => window.shell.snapshot({ slug: "octopus", terminal: "term-1" }));
   await expect(page.locator(".titlebar").getByRole("button", { name: "Octopus" })).toHaveAttribute("aria-expanded", "false");
   await expect(page.locator(".titlebar .menu")).toHaveCount(0);
+});
+
+async function longList(page) {
+  const many = Array.from({ length: 14 }, (_, at) => ({ slug: `s${at}`, name: `Session ${at}`, initials: "S", repos: [{ name: "web" }], docs: 2, todos: { open: 3 } }));
+  await setup(page);
+  await page.evaluate((sessions) => window.shell.snapshot({ slug: "s0", sessions }), many);
+  await page.keyboard.press("Control+k");
+  await expect(page.getByRole("option")).toHaveCount(15);
+}
+
+// Catches rows, their highlight or the sticker column running under the list's scrollbar.
+test("a scrolling switcher list keeps every row and sticker clear of the scrollbar", async ({ page }) => {
+  await longList(page);
+  const gap = await page.locator(".results").evaluate((list) => {
+    const edge = list.getBoundingClientRect().left + list.clientWidth;
+    const scrolls = list.scrollHeight > list.clientHeight;
+    return { scrolls, gutter: list.offsetWidth - list.clientWidth, worst: Math.min(...[...list.querySelectorAll(".option:not(:has(.home)), .sticker-display")].map((node) => edge - node.getBoundingClientRect().right)) };
+  });
+  expect(gap.scrolls).toBe(true);
+  expect(gap.worst).toBeGreaterThan(0);
+});
+
+// Catches the Current label pushing that row's counts left of every other row's.
+test("the current row's counts end where every other row's do", async ({ page }) => {
+  await longList(page);
+  const ends = await page.locator(".option").evaluateAll((rows) => rows.filter((row) => row.querySelector(".facts")).map((row) => ({ current: row.getAttribute("aria-label").endsWith("Current"), right: Math.max(...[...row.querySelectorAll(".facts .count-icon")].map((count) => count.getBoundingClientRect().right)) })));
+  const current = ends.filter((end) => end.current);
+  expect(current).toHaveLength(1);
+  for (const end of ends) expect(Math.abs(end.right - current[0].right)).toBeLessThanOrEqual(0.5);
 });
