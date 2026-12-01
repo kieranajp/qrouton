@@ -50,6 +50,8 @@ func chromeFields(f status.Fields) *qroutonv1.ChromeFields {
 		SessionDigest:       &qroutonv1.SessionDigest{Text: f.SessionDigest.Text, At: f.SessionDigest.At},
 		PickerId:            f.PickerID,
 		Profiles:            each(f.Profiles, runnerProfiles),
+		Todos:               each(f.Todos, todoItem),
+		TodoDocuments:       each(f.TodoDocuments, todoDocument),
 	}
 }
 
@@ -88,12 +90,21 @@ func sessionRow(r status.SessionRow) *qroutonv1.SessionRow {
 		Terminal: r.Terminal,
 		Activity: r.Activity,
 		Summary:  agentSummary(r.Summary),
-		Unseen:   int32(r.Unseen),
 		Opened:   timestamp(r.Opened),
 		Sticker:  r.Sticker,
 		Runner:   r.Runner,
 		Profile:  r.Profile,
+		Docs:     int32(r.Docs),
+		Todos:    &qroutonv1.TodoRollup{Open: int32(r.Todos.Open), Items: each(r.Todos.Items, todoItem)},
 	}
+}
+
+func todoItem(i status.TodoItem) *qroutonv1.TodoItem {
+	return &qroutonv1.TodoItem{Text: i.Text, Path: i.Path, Line: int32(i.Line)}
+}
+
+func todoDocument(d status.TodoDocument) *qroutonv1.TodoDocument {
+	return &qroutonv1.TodoDocument{Path: d.Path, Title: d.Title, Open: int32(d.Open)}
 }
 
 func agentSummary(s status.AgentSummary) *qroutonv1.AgentSummary {

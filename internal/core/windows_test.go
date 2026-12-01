@@ -1686,6 +1686,155 @@ func TestConcurrentLaunchAndMountStartOnlyOneTerminalProcess(t *testing.T) {
 	}
 }
 
+// Catches a tab already open on the document left where it was, or a second
+// click on the same item that no longer scrolls.
+func TestOpeningADocumentAtALineMovesTheOpenTabThere(t *testing.T) {
+	w, r := testWindows(t)
+	const doc = "thoughts/shared/todos/T1-rollout.md"
+	id, err := w.openStructural(w.shown(), workbench.WindowOptions{
+		Kind: workbench.KindDocument, Label: "Rollout", Source: doc, Content: "- [ ] Merge\n",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	w.newDocument = func(*SessionState, string) (workbench.WindowOptions, error) {
+		t.Fatal("a second tab opened on a document already up")
+		return workbench.WindowOptions{}, nil
+	}
+	pushed := func() Document {
+		t.Helper()
+		r.mu.Lock()
+		defer r.mu.Unlock()
+		got, ok := r.events[windowContentName+id].(Document)
+		if !ok {
+			t.Fatalf("no document pushed at %s: %v", id, r.events)
+		}
+		return got
+	}
+
+	for want := uint64(1); want <= 2; want++ {
+		got, err := w.OpenDocumentAt(w.shown().Slug(), doc, 7)
+		if err != nil || got != id {
+			t.Fatalf("OpenDocumentAt = %q, %v; want the open tab %q", got, err, id)
+		}
+		if sent := pushed(); sent.Line != 7 || sent.Focus != want {
+			t.Fatalf("pushed line %d focus %d, want line 7 focus %d", sent.Line, sent.Focus, want)
+		}
+	}
+	if selected := w.Surfaces(w.shown().Slug()).Selected; selected != id {
+		t.Fatalf("selected %q, want the document %q", selected, id)
+	}
+}
+
+// Catches a new tab announced before its line is set, so the page's first read
+// of it has no item to mark.
+func TestADocumentOpenedAtALineCarriesItInItsFirstContent(t *testing.T) {
+	const doc = "thoughts/shared/todos/T1-rollout.md"
+	var mu sync.Mutex
+	var w *Windows
+	first := map[string]Document{}
+	w = newWindows(emitFunc(func(event string, payload any) {
+		mu.Lock()
+		defer mu.Unlock()
+		surfaces, ok := payload.(Surfaces)
+		if event != windowsName || !ok || w == nil {
+			return
+		}
+		for _, tab := range surfaces.Tabs {
+			if _, seen := first[tab.ID]; seen || tab.Kind != string(workbench.KindDocument) {
+				continue
+			}
+			if got, err := w.Content(tab.ID); err == nil {
+				first[tab.ID] = got
+			}
+		}
+	}), testRegistry(t, t.TempDir()))
+	t.Cleanup(w.stopAll)
+	w.newDocument = func(*SessionState, string) (workbench.WindowOptions, error) {
+		return workbench.WindowOptions{Kind: workbench.KindDocument, Label: "Rollout", Source: doc, Content: "- [ ] Merge\n"}, nil
+	}
+
+	id, err := w.OpenDocumentAt(w.shown().Slug(), doc, 7)
+	if err != nil {
+		t.Fatal(err)
+	}
+	mu.Lock()
+	defer mu.Unlock()
+	got, ok := first[id]
+	if !ok {
+		t.Fatalf("the new tab %q was never announced", id)
+	}
+	if got.Line != 7 {
+		t.Fatalf("the first content read line %d, want 7", got.Line)
+	}
+}
+
+// Catches an open tab selected before it is aimed, so a page mounting on the
+// selection can read it unaimed.
+func TestADocumentAlreadyOpenIsAimedBeforeItIsSelected(t *testing.T) {
+	const doc = "thoughts/shared/todos/T1-rollout.md"
+	var mu sync.Mutex
+	var order []string
+	w := newWindows(emitFunc(func(event string, payload any) {
+		mu.Lock()
+		defer mu.Unlock()
+		switch got := payload.(type) {
+		case Document:
+			if got.Line == 7 {
+				order = append(order, "aimed")
+			}
+		case Surfaces:
+			if got.Selected != "" {
+				order = append(order, "selected "+got.Selected)
+			}
+		}
+	}), testRegistry(t, t.TempDir()))
+	t.Cleanup(w.stopAll)
+	id, err := w.openStructural(w.shown(), workbench.WindowOptions{
+		Kind: workbench.KindDocument, Label: "Rollout", Source: doc, Content: "- [ ] Merge\n",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	mu.Lock()
+	order = nil
+	mu.Unlock()
+
+	if _, err := w.OpenDocumentAt(w.shown().Slug(), doc, 7); err != nil {
+		t.Fatal(err)
+	}
+	mu.Lock()
+	defer mu.Unlock()
+	if want := []string{"aimed", "selected " + id}; !reflect.DeepEqual(order, want) {
+		t.Fatalf("events %q, want %q", order, want)
+	}
+}
+
+// Catches a todo opened from the dashboard landing in whichever session happens
+// to be on screen.
+func TestOpeningADocumentAtALineOpensItInTheNamedSession(t *testing.T) {
+	root := t.TempDir()
+	reg := testRegistry(t, sessionDir(t, root, "onscreen"))
+	other := reg.add(sessionDir(t, root, "elsewhere"), []string{"/bin/cat"}, os.Environ())
+	w := newWindows(emitFunc(newFakeClient().Emit), reg)
+	t.Cleanup(w.stopAll)
+	var openedIn *SessionState
+	w.newDocument = func(owner *SessionState, name string) (workbench.WindowOptions, error) {
+		openedIn = owner
+		return workbench.WindowOptions{Kind: workbench.KindDocument, Label: "Rollout", Source: name}, nil
+	}
+
+	if _, err := w.OpenDocumentAt("elsewhere", "thoughts/shared/todos/T1-rollout.md", 3); err != nil {
+		t.Fatal(err)
+	}
+	if openedIn != other {
+		t.Fatalf("the document opened in %v, want the named session", openedIn)
+	}
+	if _, err := w.OpenDocumentAt("nowhere", "thoughts/shared/todos/T1-rollout.md", 3); err == nil {
+		t.Fatal("a session that is not loaded opened a document")
+	}
+}
+
 // Catches a terminal left out of the set a client re-attaches after a stream
 // break, or one listed with a size before it has started.
 func TestTerminalsListsEachSessionsConversationAndTerminalTabs(t *testing.T) {

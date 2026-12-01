@@ -1,19 +1,19 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { repositoryLine, rowLabel, summaryFacts } from "./rail.js";
+import { docsLabel, repositoryLine, rowLabel, summaryFacts } from "./rail.js";
 
-test("summary facts preserve attention, agent, and unseen order", () => {
+test("summary facts preserve attention, agent, and document order", () => {
   const facts = summaryFacts(
     { attention: "unread", active: 3, coverage: "full", running: true },
     2,
   );
   assert.deepEqual(facts, [
-    { kind: "attention", label: "Unread" },
-    { kind: "agents", label: "3 active", active: true },
-    { kind: "unseen", label: "2 new docs" },
+    { kind: "unread", label: "Unread", mark: "dot" },
+    { kind: "agents", label: "2 agents", active: true },
+    { kind: "docs", label: "2 docs", count: 2, icon: "document" },
   ]);
   assert.equal(rowLabel("Checkout", [{ name: "acme/web" }], facts),
-    "Checkout · acme/web · Unread · 3 active · 2 new docs");
+    "Checkout · acme/web · Unread · 2 agents · 2 docs");
 });
 
 test("unsupported attention stays quiet while root activity remains explicit", () => {
@@ -49,16 +49,22 @@ test("one repository is named and the rest are counted", () => {
 test("a row's headline names the root's state, and its live agents", () => {
   const running = { running: true, coverage: "full", attention: "none" };
   assert.deepEqual(summaryFacts({ ...running, state: "working", active: 3, tool: "Bash" }), [
-    { kind: "agents", label: "Working · 2 agents", active: true },
+    { kind: "agents", label: "2 agents", active: true },
   ]);
   assert.deepEqual(summaryFacts({ ...running, state: "working", active: 1 }), [
     { kind: "agents", label: "Thinking", active: true },
   ]);
   assert.deepEqual(summaryFacts({ ...running, state: "waiting_agents", active: 2 }), [
-    { kind: "agents", label: "Waiting on agents · 1 agent", active: true },
+    { kind: "agents", label: "1 agent", active: true },
+  ]);
+  assert.deepEqual(summaryFacts({ ...running, state: "waiting_agents", active: 3 }), [
+    { kind: "agents", label: "2 agents", active: true },
+  ]);
+  assert.deepEqual(summaryFacts({ running: true, coverage: "root", state: "waiting_agents", active: 3 }), [
+    { kind: "agents", label: "Waiting on agents", active: true },
   ]);
   assert.deepEqual(summaryFacts({ ...running, state: "your_turn", active: 1, attention: "unread" }), [
-    { kind: "attention", label: "Unread" },
+    { kind: "unread", label: "Unread", mark: "dot" },
     { kind: "agents", label: "Your turn", active: false },
   ]);
   assert.deepEqual(summaryFacts({ running: true, coverage: "root", state: "idle", active: 1 }), [
@@ -66,16 +72,16 @@ test("a row's headline names the root's state, and its live agents", () => {
   ]);
 });
 
-test("needs you takes the attention treatment with the reason as its title", () => {
+test("needs you is an alert mark whose title carries the reason", () => {
   assert.deepEqual(
     summaryFacts({ running: true, coverage: "full", attention: "unread", state: "needs_you", reason: "Which branch?", active: 1 }),
-    [{ kind: "attention", label: "Needs you", title: "Which branch?" }],
+    [{ kind: "attention", label: "Needs you", mark: "alert", title: "Needs you: Which branch?" }],
   );
 });
 
 test("a runner without tool hooks reads working, never thinking", () => {
   assert.deepEqual(summaryFacts({ running: true, coverage: "full", attention: "unknown", state: "working", active: 2, tools: false }), [
-    { kind: "agents", label: "Working · 1 agent", active: true },
+    { kind: "agents", label: "1 agent", active: true },
   ]);
 });
 
@@ -98,4 +104,47 @@ test("rows that are not busy drop a stage they were given", () => {
   ]) {
     for (const fact of summaryFacts(summary)) assert.equal("stage" in fact, false);
   }
+});
+
+// Catches the todo fact going missing, or sitting before the docs.
+test("open todos sit after the docs", () => {
+  assert.deepEqual(summaryFacts({ running: false }, 2, "", { open: 3 }), [
+    { kind: "agents", label: "Idle" },
+    { kind: "docs", label: "2 docs", count: 2, icon: "document" },
+    { kind: "todos", label: "3 todos", count: 3, icon: "clipboard" },
+  ]);
+  assert.deepEqual(summaryFacts({ running: false }, 0, "", { open: 1 }), [
+    { kind: "agents", label: "Idle" },
+    { kind: "todos", label: "1 todo", count: 1, icon: "clipboard" },
+  ]);
+});
+
+// Catches a fact for a session whose todos are all done, or a row without todos throwing.
+test("a session with no open todos, or none reported, has no todo fact", () => {
+  assert.deepEqual(summaryFacts({ running: false }, 0, "", { open: 0 }), [{ kind: "agents", label: "Idle" }]);
+  assert.deepEqual(summaryFacts({ running: false }, 0, ""), [{ kind: "agents", label: "Idle" }]);
+});
+
+// Catches the label regressing to "new docs", the singular breaking, or a
+// zero count drawing a fact.
+test("the document count reads 'N docs', singular for one, and hides at zero", () => {
+  assert.equal(docsLabel(1), "1 doc");
+  assert.equal(docsLabel(12), "12 docs");
+  assert.deepEqual(summaryFacts({}, 1).filter((fact) => fact.kind === "docs"), [{ kind: "docs", label: "1 doc", count: 1, icon: "document" }]);
+  assert.equal(summaryFacts({}, 0).some((fact) => fact.kind === "docs"), false);
+});
+
+// Catches the count flipping between subagents and all active agents depending on whether the root state is known,
+// or a zero count leaving the pulse with no word beside it.
+test("the agent words count subagents only, known state or not, and fall back to a state word at zero", () => {
+  const label = (summary) => summaryFacts({ running: true, coverage: "full", ...summary })[0].label;
+  assert.equal(label({ state: "working", active: 3 }), "2 agents");
+  assert.equal(label({ active: 3 }), "2 agents");
+  assert.equal(label({ active: 2 }), "1 agent");
+  assert.equal(label({ state: "waiting_agents", active: 2 }), "1 agent");
+  assert.equal(label({ state: "working", active: 1, tool: "Bash" }), "Working");
+  assert.equal(label({ state: "working", active: 1 }), "Thinking");
+  assert.equal(label({ state: "waiting_agents", active: 1 }), "Waiting on agents");
+  assert.equal(label({ active: 1 }), "Working");
+  assert.equal(summaryFacts({ running: true, coverage: "full", active: 3 }).some((f) => f.icon === "agent"), false);
 });

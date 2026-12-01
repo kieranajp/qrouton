@@ -56,6 +56,8 @@ type documentContent struct {
 	assets        []workbench.AssetRef
 	currentAsset  int
 	assetRevision uint64
+	// focus counts the times the user asked for a line, so asking again for the same one still scrolls.
+	focus uint64
 	// read is the file as the window last saw it, so a rescan can tell a
 	// rewritten document from an untouched one.
 	read struct {
@@ -183,10 +185,17 @@ func (r *registry) openOwned(owner *SessionState, opts workbench.WindowOptions, 
 	return r.spawn(owner, opts, false, foreground)
 }
 
-func (r *registry) showOrOpen(owner *SessionState, source string, open func() (string, error)) (string, error) {
+// showOrOpen runs aim, when given, on a tab already showing source before
+// selecting it.
+func (r *registry) showOrOpen(owner *SessionState, source string, aim func(id string) error, open func() (string, error)) (string, error) {
 	r.sourceMu.Lock()
 	defer r.sourceMu.Unlock()
 	if id, ok := r.showing(owner, source); ok {
+		if aim != nil {
+			if err := aim(id); err != nil {
+				return "", err
+			}
+		}
 		return id, r.selectWindow(owner, id)
 	}
 	id, err := open()

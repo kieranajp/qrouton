@@ -167,6 +167,8 @@
     "stagesLive": null,
     "stickers": [],
     "terminal": "",
+    "todoDocuments": [],
+    "todos": [],
     "welcoming": false
   },
   "ChromeServiceAgentTreeRequest": {
@@ -204,6 +206,7 @@
     "assets": [],
     "currentIndex": 0,
     "deck": false,
+    "focus": 0,
     "format": "",
     "hash": "",
     "line": 0,
@@ -344,6 +347,7 @@
   },
   "SessionRow": {
     "activity": "",
+    "docs": 0,
     "initials": "",
     "mode": "",
     "name": "",
@@ -355,7 +359,7 @@
     "sticker": "",
     "summary": null,
     "terminal": "",
-    "unseen": 0
+    "todos": null
   },
   "SessionServiceCleanupRequest": {
     "slug": ""
@@ -471,6 +475,20 @@
     "cols": 0,
     "rows": 0
   },
+  "TodoDocument": {
+    "open": 0,
+    "path": "",
+    "title": ""
+  },
+  "TodoItem": {
+    "line": 0,
+    "path": "",
+    "text": ""
+  },
+  "TodoRollup": {
+    "items": [],
+    "open": 0
+  },
   "UIScaleChanged": {
     "scale": 0
   },
@@ -506,6 +524,14 @@
   },
   "WindowServiceFocusAssetResponse": {
     "selection": null
+  },
+  "WindowServiceOpenDocumentAtRequest": {
+    "line": 0,
+    "name": "",
+    "session": ""
+  },
+  "WindowServiceOpenDocumentAtResponse": {
+    "windowId": ""
   },
   "WindowServiceOpenDocumentRequest": {
     "name": ""
@@ -556,6 +582,10 @@
     "windowId": ""
   },
   "WindowServiceSendSpecAnswersResponse": {},
+  "WindowServiceSendTodoUpdateRequest": {
+    "windowId": ""
+  },
+  "WindowServiceSendTodoUpdateResponse": {},
   "WindowServiceSurfacesRequest": {
     "session": ""
   },

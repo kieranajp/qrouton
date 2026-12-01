@@ -196,6 +196,11 @@ func (w *Windows) OpenDocument(name string) (string, error) {
 	return resp.GetWindowId(), api.FromStatus(err)
 }
 
+func (w *Windows) OpenDocumentAt(slug, name string, line int) (string, error) {
+	resp, err := w.windows.OpenDocumentAt(context.Background(), &qroutonv1.WindowServiceOpenDocumentAtRequest{Session: slug, Name: name, Line: int32(line)})
+	return resp.GetWindowId(), api.FromStatus(err)
+}
+
 func (w *Windows) Select(slug, id string) error {
 	_, err := w.windows.Select(context.Background(), &qroutonv1.WindowServiceSelectRequest{Session: slug, WindowId: id})
 	return api.FromStatus(err)
@@ -261,6 +266,11 @@ func (w *Windows) SendSpecAnswers(id string) error {
 
 func (w *Windows) SendAuditTriage(id string) error {
 	_, err := w.windows.SendAuditTriage(context.Background(), &qroutonv1.WindowServiceSendAuditTriageRequest{WindowId: id})
+	return api.FromStatus(err)
+}
+
+func (w *Windows) SendTodoUpdate(id string) error {
+	_, err := w.windows.SendTodoUpdate(context.Background(), &qroutonv1.WindowServiceSendTodoUpdateRequest{WindowId: id})
 	return api.FromStatus(err)
 }
 

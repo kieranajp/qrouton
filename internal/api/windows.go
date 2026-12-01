@@ -99,3 +99,15 @@ func (w *windowService) SendSpecAnswers(_ context.Context, req *qroutonv1.Window
 func (w *windowService) SendAuditTriage(_ context.Context, req *qroutonv1.WindowServiceSendAuditTriageRequest) (*qroutonv1.WindowServiceSendAuditTriageResponse, error) {
 	return &qroutonv1.WindowServiceSendAuditTriageResponse{}, w.windows.SendAuditTriage(req.GetWindowId())
 }
+
+func (w *windowService) OpenDocumentAt(_ context.Context, req *qroutonv1.WindowServiceOpenDocumentAtRequest) (*qroutonv1.WindowServiceOpenDocumentAtResponse, error) {
+	id, err := w.windows.OpenDocumentAt(req.GetSession(), req.GetName(), int(req.GetLine()))
+	if err != nil {
+		return nil, err
+	}
+	return &qroutonv1.WindowServiceOpenDocumentAtResponse{WindowId: id}, nil
+}
+
+func (w *windowService) SendTodoUpdate(_ context.Context, req *qroutonv1.WindowServiceSendTodoUpdateRequest) (*qroutonv1.WindowServiceSendTodoUpdateResponse, error) {
+	return &qroutonv1.WindowServiceSendTodoUpdateResponse{}, w.windows.SendTodoUpdate(req.GetWindowId())
+}

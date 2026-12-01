@@ -1,11 +1,12 @@
 <script>
+  import CountIcon from "../core/CountIcon.svelte";
   import Icon from "../core/Icon.svelte";
   import StageSquare from "../overview/StageSquare.svelte";
   import { stageTone } from "../workflow.js";
   import { repositoryLine, summaryFacts } from "./rail.js";
-  let { initials = "", shortcut = "", name = "", repos = [], summary = {}, unseen = 0, idle = "", selected = false, context = "" } = $props();
+  let { initials = "", shortcut = "", name = "", repos = [], summary = {}, docs = 0, todos = {}, idle = "", selected = false, context = "", marker = "" } = $props();
   let repository = $derived(repositoryLine(repos));
-  let facts = $derived(summaryFacts(summary, unseen, idle));
+  let facts = $derived(summaryFacts(summary, docs, idle, todos));
 </script>
 <div class="identity" class:selected class:running={Boolean(summary.running)}>
     <div class="avatar" class:keyed={shortcut}>
@@ -13,17 +14,23 @@
     </div>
 
     <div class="text">
-      <div class="name">{name}</div>
+      <div class="title-line"><div class="name">{name}</div>{#if marker}<span class="marker">{marker}</span>{/if}</div>
       <div class="repositories" title={[repository.name, repository.extra].filter(Boolean).join(" ")}>
         {repository.name}{#if repository.extra}<span class="extra">{repository.extra}</span>{/if}
       </div>
       <div class="facts">
-        {#each facts as fact (fact.kind)}
-          <span class="fact {fact.kind}" title={fact.title}>
-            {#if fact.kind === "agents" && fact.stage}
+        {#each facts as fact, at (fact.kind)}
+          <span class="fact {fact.kind}" class:pushed={fact.icon && !facts.slice(0, at).some((earlier) => earlier.icon)} class:worded={!fact.icon && !fact.mark && fact.label} class:marked={fact.stage || fact.active} title={fact.mark ? (fact.title ?? fact.label) : fact.title}>
+            {#if fact.mark === "dot"}
+              <span class="unread-dot" role="img" aria-label={fact.label}></span>
+            {:else if fact.mark === "alert"}
+              <span class="alert" role="img" aria-label={fact.label}><Icon name="alert" inherit /></span>
+            {:else if fact.icon}
+              <CountIcon count={fact.count ?? 0} icon={fact.icon} label={fact.label} />
+            {:else if fact.kind === "agents" && fact.stage}
               <span class="stage"><StageSquare tone={stageTone(fact.stage)} done live /></span>
             {:else if fact.kind === "agents" && fact.active}<Icon name="running" />{/if}
-            {fact.label}
+            {#if !fact.icon && !fact.mark && fact.label}<span class="label">{fact.label}</span>{/if}
           </span>
         {/each}
       </div>
@@ -70,6 +77,20 @@
     flex: 1;
   }
 
+  .title-line {
+    display: flex;
+    align-items: baseline;
+    gap: calc(8px * var(--ui-scale));
+    min-width: 0;
+  }
+
+  .marker {
+    flex: none;
+    margin-left: auto;
+    font: var(--machine-xs);
+    color: var(--text-muted);
+  }
+
   .name,
   .repositories {
     white-space: nowrap;
@@ -78,6 +99,7 @@
   }
 
   .name {
+    min-width: 0;
     font: var(--machine-md);
     font-size: calc(11px * var(--ui-scale));
     line-height: 1.35;
@@ -115,9 +137,13 @@
 
   .facts {
     display: flex;
-    flex-wrap: wrap;
-    column-gap: calc(6px * var(--ui-scale));
-    row-gap: 1px;
+    flex-wrap: nowrap;
+    column-gap: calc(4px * var(--ui-scale));
+    margin-right: calc(-1 * var(--facts-bleed, 0px));
+  }
+
+  .fact.pushed {
+    margin-left: auto;
   }
 
   .fact {
@@ -128,20 +154,66 @@
     gap: calc(3px * var(--ui-scale));
   }
 
+  /* Only words give way; a mark or a count keeps its width. */
+  .fact.worded {
+    flex: 0 1 auto;
+    min-width: 0;
+  }
+
+  .fact.worded.marked {
+    min-width: calc(12px * var(--ui-scale));
+  }
+
+  .fact.agents > :global(.icon) {
+    width: calc(12px * var(--ui-scale));
+    height: calc(12px * var(--ui-scale));
+  }
+
+  .label {
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+
   .stage {
     flex: none;
     display: grid;
     place-items: center;
-    width: calc(16px * var(--ui-scale));
-    height: calc(16px * var(--ui-scale));
+    width: calc(12px * var(--ui-scale));
+    height: calc(12px * var(--ui-scale));
   }
 
   .fact.attention {
-    color: var(--state-waiting);
+    color: var(--attention-needs-you);
   }
 
-  .fact.unseen {
+  .fact.unread {
+    color: var(--attention-unread);
+  }
+
+  .unread-dot {
+    flex: none;
+    width: calc(6px * var(--ui-scale));
+    height: calc(6px * var(--ui-scale));
+    background: currentColor;
+  }
+
+  .alert {
+    flex: none;
+    display: inline-flex;
+  }
+
+  .alert :global(.icon) {
+    width: calc(12px * var(--ui-scale));
+    height: calc(12px * var(--ui-scale));
+  }
+
+  .fact.docs {
     color: var(--state-guided);
+  }
+
+  .fact.todos {
+    color: var(--artifact-todo);
   }
 
 </style>

@@ -22,6 +22,7 @@ const (
 	WindowService_ListTerminals_FullMethodName   = "/qrouton.v1.WindowService/ListTerminals"
 	WindowService_OpenShell_FullMethodName       = "/qrouton.v1.WindowService/OpenShell"
 	WindowService_OpenDocument_FullMethodName    = "/qrouton.v1.WindowService/OpenDocument"
+	WindowService_OpenDocumentAt_FullMethodName  = "/qrouton.v1.WindowService/OpenDocumentAt"
 	WindowService_Select_FullMethodName          = "/qrouton.v1.WindowService/Select"
 	WindowService_Reorder_FullMethodName         = "/qrouton.v1.WindowService/Reorder"
 	WindowService_Content_FullMethodName         = "/qrouton.v1.WindowService/Content"
@@ -33,6 +34,7 @@ const (
 	WindowService_SaveAnswers_FullMethodName     = "/qrouton.v1.WindowService/SaveAnswers"
 	WindowService_SendSpecAnswers_FullMethodName = "/qrouton.v1.WindowService/SendSpecAnswers"
 	WindowService_SendAuditTriage_FullMethodName = "/qrouton.v1.WindowService/SendAuditTriage"
+	WindowService_SendTodoUpdate_FullMethodName  = "/qrouton.v1.WindowService/SendTodoUpdate"
 )
 
 // WindowServiceClient is the client API for WindowService service.
@@ -46,6 +48,8 @@ type WindowServiceClient interface {
 	ListTerminals(ctx context.Context, in *ListTerminalsRequest, opts ...grpc.CallOption) (*ListTerminalsResponse, error)
 	OpenShell(ctx context.Context, in *WindowServiceOpenShellRequest, opts ...grpc.CallOption) (*WindowServiceOpenShellResponse, error)
 	OpenDocument(ctx context.Context, in *WindowServiceOpenDocumentRequest, opts ...grpc.CallOption) (*WindowServiceOpenDocumentResponse, error)
+	// OpenDocumentAt opens a session's document at a line from 1, or moves the tab already showing it there.
+	OpenDocumentAt(ctx context.Context, in *WindowServiceOpenDocumentAtRequest, opts ...grpc.CallOption) (*WindowServiceOpenDocumentAtResponse, error)
 	Select(ctx context.Context, in *WindowServiceSelectRequest, opts ...grpc.CallOption) (*WindowServiceSelectResponse, error)
 	Reorder(ctx context.Context, in *WindowServiceReorderRequest, opts ...grpc.CallOption) (*WindowServiceReorderResponse, error)
 	Content(ctx context.Context, in *WindowServiceContentRequest, opts ...grpc.CallOption) (*WindowServiceContentResponse, error)
@@ -58,6 +62,7 @@ type WindowServiceClient interface {
 	SaveAnswers(ctx context.Context, in *WindowServiceSaveAnswersRequest, opts ...grpc.CallOption) (*WindowServiceSaveAnswersResponse, error)
 	SendSpecAnswers(ctx context.Context, in *WindowServiceSendSpecAnswersRequest, opts ...grpc.CallOption) (*WindowServiceSendSpecAnswersResponse, error)
 	SendAuditTriage(ctx context.Context, in *WindowServiceSendAuditTriageRequest, opts ...grpc.CallOption) (*WindowServiceSendAuditTriageResponse, error)
+	SendTodoUpdate(ctx context.Context, in *WindowServiceSendTodoUpdateRequest, opts ...grpc.CallOption) (*WindowServiceSendTodoUpdateResponse, error)
 }
 
 type windowServiceClient struct {
@@ -92,6 +97,16 @@ func (c *windowServiceClient) OpenDocument(ctx context.Context, in *WindowServic
 	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
 	out := new(WindowServiceOpenDocumentResponse)
 	err := c.cc.Invoke(ctx, WindowService_OpenDocument_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *windowServiceClient) OpenDocumentAt(ctx context.Context, in *WindowServiceOpenDocumentAtRequest, opts ...grpc.CallOption) (*WindowServiceOpenDocumentAtResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(WindowServiceOpenDocumentAtResponse)
+	err := c.cc.Invoke(ctx, WindowService_OpenDocumentAt_FullMethodName, in, out, cOpts...)
 	if err != nil {
 		return nil, err
 	}
@@ -208,6 +223,16 @@ func (c *windowServiceClient) SendAuditTriage(ctx context.Context, in *WindowSer
 	return out, nil
 }
 
+func (c *windowServiceClient) SendTodoUpdate(ctx context.Context, in *WindowServiceSendTodoUpdateRequest, opts ...grpc.CallOption) (*WindowServiceSendTodoUpdateResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(WindowServiceSendTodoUpdateResponse)
+	err := c.cc.Invoke(ctx, WindowService_SendTodoUpdate_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
 // WindowServiceServer is the server API for WindowService service.
 // All implementations must embed UnimplementedWindowServiceServer
 // for forward compatibility.
@@ -219,6 +244,8 @@ type WindowServiceServer interface {
 	ListTerminals(context.Context, *ListTerminalsRequest) (*ListTerminalsResponse, error)
 	OpenShell(context.Context, *WindowServiceOpenShellRequest) (*WindowServiceOpenShellResponse, error)
 	OpenDocument(context.Context, *WindowServiceOpenDocumentRequest) (*WindowServiceOpenDocumentResponse, error)
+	// OpenDocumentAt opens a session's document at a line from 1, or moves the tab already showing it there.
+	OpenDocumentAt(context.Context, *WindowServiceOpenDocumentAtRequest) (*WindowServiceOpenDocumentAtResponse, error)
 	Select(context.Context, *WindowServiceSelectRequest) (*WindowServiceSelectResponse, error)
 	Reorder(context.Context, *WindowServiceReorderRequest) (*WindowServiceReorderResponse, error)
 	Content(context.Context, *WindowServiceContentRequest) (*WindowServiceContentResponse, error)
@@ -231,6 +258,7 @@ type WindowServiceServer interface {
 	SaveAnswers(context.Context, *WindowServiceSaveAnswersRequest) (*WindowServiceSaveAnswersResponse, error)
 	SendSpecAnswers(context.Context, *WindowServiceSendSpecAnswersRequest) (*WindowServiceSendSpecAnswersResponse, error)
 	SendAuditTriage(context.Context, *WindowServiceSendAuditTriageRequest) (*WindowServiceSendAuditTriageResponse, error)
+	SendTodoUpdate(context.Context, *WindowServiceSendTodoUpdateRequest) (*WindowServiceSendTodoUpdateResponse, error)
 	mustEmbedUnimplementedWindowServiceServer()
 }
 
@@ -249,6 +277,9 @@ func (UnimplementedWindowServiceServer) OpenShell(context.Context, *WindowServic
 }
 func (UnimplementedWindowServiceServer) OpenDocument(context.Context, *WindowServiceOpenDocumentRequest) (*WindowServiceOpenDocumentResponse, error) {
 	return nil, status.Error(codes.Unimplemented, "method OpenDocument not implemented")
+}
+func (UnimplementedWindowServiceServer) OpenDocumentAt(context.Context, *WindowServiceOpenDocumentAtRequest) (*WindowServiceOpenDocumentAtResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method OpenDocumentAt not implemented")
 }
 func (UnimplementedWindowServiceServer) Select(context.Context, *WindowServiceSelectRequest) (*WindowServiceSelectResponse, error) {
 	return nil, status.Error(codes.Unimplemented, "method Select not implemented")
@@ -282,6 +313,9 @@ func (UnimplementedWindowServiceServer) SendSpecAnswers(context.Context, *Window
 }
 func (UnimplementedWindowServiceServer) SendAuditTriage(context.Context, *WindowServiceSendAuditTriageRequest) (*WindowServiceSendAuditTriageResponse, error) {
 	return nil, status.Error(codes.Unimplemented, "method SendAuditTriage not implemented")
+}
+func (UnimplementedWindowServiceServer) SendTodoUpdate(context.Context, *WindowServiceSendTodoUpdateRequest) (*WindowServiceSendTodoUpdateResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method SendTodoUpdate not implemented")
 }
 func (UnimplementedWindowServiceServer) mustEmbedUnimplementedWindowServiceServer() {}
 func (UnimplementedWindowServiceServer) testEmbeddedByValue()                       {}
@@ -354,6 +388,24 @@ func _WindowService_OpenDocument_Handler(srv interface{}, ctx context.Context, d
 	}
 	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
 		return srv.(WindowServiceServer).OpenDocument(ctx, req.(*WindowServiceOpenDocumentRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _WindowService_OpenDocumentAt_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(WindowServiceOpenDocumentAtRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(WindowServiceServer).OpenDocumentAt(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: WindowService_OpenDocumentAt_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(WindowServiceServer).OpenDocumentAt(ctx, req.(*WindowServiceOpenDocumentAtRequest))
 	}
 	return interceptor(ctx, in, info, handler)
 }
@@ -556,6 +608,24 @@ func _WindowService_SendAuditTriage_Handler(srv interface{}, ctx context.Context
 	return interceptor(ctx, in, info, handler)
 }
 
+func _WindowService_SendTodoUpdate_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(WindowServiceSendTodoUpdateRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(WindowServiceServer).SendTodoUpdate(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: WindowService_SendTodoUpdate_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(WindowServiceServer).SendTodoUpdate(ctx, req.(*WindowServiceSendTodoUpdateRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
 // WindowService_ServiceDesc is the grpc.ServiceDesc for WindowService service.
 // It's only intended for direct use with grpc.RegisterService,
 // and not to be introspected or modified (even as a copy)
@@ -574,6 +644,10 @@ var WindowService_ServiceDesc = grpc.ServiceDesc{
 		{
 			MethodName: "OpenDocument",
 			Handler:    _WindowService_OpenDocument_Handler,
+		},
+		{
+			MethodName: "OpenDocumentAt",
+			Handler:    _WindowService_OpenDocumentAt_Handler,
 		},
 		{
 			MethodName: "Select",
@@ -618,6 +692,10 @@ var WindowService_ServiceDesc = grpc.ServiceDesc{
 		{
 			MethodName: "SendAuditTriage",
 			Handler:    _WindowService_SendAuditTriage_Handler,
+		},
+		{
+			MethodName: "SendTodoUpdate",
+			Handler:    _WindowService_SendTodoUpdate_Handler,
 		},
 	},
 	Streams:  []grpc.StreamDesc{},

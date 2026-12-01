@@ -50,6 +50,8 @@ type ChromeFields struct {
 	SessionDigest       *SessionDigest         `protobuf:"bytes,23,opt,name=session_digest,json=sessionDigest,proto3" json:"session_digest,omitempty"`
 	PickerId            string                 `protobuf:"bytes,24,opt,name=picker_id,json=pickerID,proto3" json:"picker_id,omitempty"`
 	Profiles            []*RunnerProfiles      `protobuf:"bytes,25,rep,name=profiles,proto3" json:"profiles,omitempty"`
+	Todos               []*TodoItem            `protobuf:"bytes,26,rep,name=todos,proto3" json:"todos,omitempty"`
+	TodoDocuments       []*TodoDocument        `protobuf:"bytes,27,rep,name=todo_documents,json=todoDocuments,proto3" json:"todo_documents,omitempty"`
 	unknownFields       protoimpl.UnknownFields
 	sizeCache           protoimpl.SizeCache
 }
@@ -255,6 +257,20 @@ func (x *ChromeFields) GetPickerId() string {
 func (x *ChromeFields) GetProfiles() []*RunnerProfiles {
 	if x != nil {
 		return x.Profiles
+	}
+	return nil
+}
+
+func (x *ChromeFields) GetTodos() []*TodoItem {
+	if x != nil {
+		return x.Todos
+	}
+	return nil
+}
+
+func (x *ChromeFields) GetTodoDocuments() []*TodoDocument {
+	if x != nil {
+		return x.TodoDocuments
 	}
 	return nil
 }
@@ -541,11 +557,12 @@ type SessionRow struct {
 	Terminal      string                 `protobuf:"bytes,6,opt,name=terminal,proto3" json:"terminal,omitempty"`
 	Activity      string                 `protobuf:"bytes,7,opt,name=activity,proto3" json:"activity,omitempty"`
 	Summary       *AgentSummary          `protobuf:"bytes,8,opt,name=summary,proto3" json:"summary,omitempty"`
-	Unseen        int32                  `protobuf:"varint,9,opt,name=unseen,proto3" json:"unseen,omitempty"`
 	Opened        *timestamppb.Timestamp `protobuf:"bytes,10,opt,name=opened,proto3" json:"opened,omitempty"`
 	Sticker       string                 `protobuf:"bytes,11,opt,name=sticker,proto3" json:"sticker,omitempty"`
 	Runner        string                 `protobuf:"bytes,12,opt,name=runner,proto3" json:"runner,omitempty"`
 	Profile       string                 `protobuf:"bytes,13,opt,name=profile,proto3" json:"profile,omitempty"`
+	Docs          int32                  `protobuf:"varint,14,opt,name=docs,proto3" json:"docs,omitempty"`
+	Todos         *TodoRollup            `protobuf:"bytes,15,opt,name=todos,proto3" json:"todos,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -636,13 +653,6 @@ func (x *SessionRow) GetSummary() *AgentSummary {
 	return nil
 }
 
-func (x *SessionRow) GetUnseen() int32 {
-	if x != nil {
-		return x.Unseen
-	}
-	return 0
-}
-
 func (x *SessionRow) GetOpened() *timestamppb.Timestamp {
 	if x != nil {
 		return x.Opened
@@ -671,6 +681,193 @@ func (x *SessionRow) GetProfile() string {
 	return ""
 }
 
+func (x *SessionRow) GetDocs() int32 {
+	if x != nil {
+		return x.Docs
+	}
+	return 0
+}
+
+func (x *SessionRow) GetTodos() *TodoRollup {
+	if x != nil {
+		return x.Todos
+	}
+	return nil
+}
+
+type TodoItem struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Text          string                 `protobuf:"bytes,1,opt,name=text,proto3" json:"text,omitempty"`
+	Path          string                 `protobuf:"bytes,2,opt,name=path,proto3" json:"path,omitempty"`
+	Line          int32                  `protobuf:"varint,3,opt,name=line,proto3" json:"line,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *TodoItem) Reset() {
+	*x = TodoItem{}
+	mi := &file_qrouton_v1_status_proto_msgTypes[6]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *TodoItem) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*TodoItem) ProtoMessage() {}
+
+func (x *TodoItem) ProtoReflect() protoreflect.Message {
+	mi := &file_qrouton_v1_status_proto_msgTypes[6]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use TodoItem.ProtoReflect.Descriptor instead.
+func (*TodoItem) Descriptor() ([]byte, []int) {
+	return file_qrouton_v1_status_proto_rawDescGZIP(), []int{6}
+}
+
+func (x *TodoItem) GetText() string {
+	if x != nil {
+		return x.Text
+	}
+	return ""
+}
+
+func (x *TodoItem) GetPath() string {
+	if x != nil {
+		return x.Path
+	}
+	return ""
+}
+
+func (x *TodoItem) GetLine() int32 {
+	if x != nil {
+		return x.Line
+	}
+	return 0
+}
+
+type TodoDocument struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Path          string                 `protobuf:"bytes,1,opt,name=path,proto3" json:"path,omitempty"`
+	Title         string                 `protobuf:"bytes,2,opt,name=title,proto3" json:"title,omitempty"`
+	Open          int32                  `protobuf:"varint,3,opt,name=open,proto3" json:"open,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *TodoDocument) Reset() {
+	*x = TodoDocument{}
+	mi := &file_qrouton_v1_status_proto_msgTypes[7]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *TodoDocument) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*TodoDocument) ProtoMessage() {}
+
+func (x *TodoDocument) ProtoReflect() protoreflect.Message {
+	mi := &file_qrouton_v1_status_proto_msgTypes[7]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use TodoDocument.ProtoReflect.Descriptor instead.
+func (*TodoDocument) Descriptor() ([]byte, []int) {
+	return file_qrouton_v1_status_proto_rawDescGZIP(), []int{7}
+}
+
+func (x *TodoDocument) GetPath() string {
+	if x != nil {
+		return x.Path
+	}
+	return ""
+}
+
+func (x *TodoDocument) GetTitle() string {
+	if x != nil {
+		return x.Title
+	}
+	return ""
+}
+
+func (x *TodoDocument) GetOpen() int32 {
+	if x != nil {
+		return x.Open
+	}
+	return 0
+}
+
+// TodoRollup is a session row's open todo count and its next open item.
+type TodoRollup struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Open          int32                  `protobuf:"varint,1,opt,name=open,proto3" json:"open,omitempty"`
+	Items         []*TodoItem            `protobuf:"bytes,2,rep,name=items,proto3" json:"items,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *TodoRollup) Reset() {
+	*x = TodoRollup{}
+	mi := &file_qrouton_v1_status_proto_msgTypes[8]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *TodoRollup) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*TodoRollup) ProtoMessage() {}
+
+func (x *TodoRollup) ProtoReflect() protoreflect.Message {
+	mi := &file_qrouton_v1_status_proto_msgTypes[8]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use TodoRollup.ProtoReflect.Descriptor instead.
+func (*TodoRollup) Descriptor() ([]byte, []int) {
+	return file_qrouton_v1_status_proto_rawDescGZIP(), []int{8}
+}
+
+func (x *TodoRollup) GetOpen() int32 {
+	if x != nil {
+		return x.Open
+	}
+	return 0
+}
+
+func (x *TodoRollup) GetItems() []*TodoItem {
+	if x != nil {
+		return x.Items
+	}
+	return nil
+}
+
 // RunnerProfiles is one runner's named profiles, for the sessions that can switch between them.
 type RunnerProfiles struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
@@ -682,7 +879,7 @@ type RunnerProfiles struct {
 
 func (x *RunnerProfiles) Reset() {
 	*x = RunnerProfiles{}
-	mi := &file_qrouton_v1_status_proto_msgTypes[6]
+	mi := &file_qrouton_v1_status_proto_msgTypes[9]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -694,7 +891,7 @@ func (x *RunnerProfiles) String() string {
 func (*RunnerProfiles) ProtoMessage() {}
 
 func (x *RunnerProfiles) ProtoReflect() protoreflect.Message {
-	mi := &file_qrouton_v1_status_proto_msgTypes[6]
+	mi := &file_qrouton_v1_status_proto_msgTypes[9]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -707,7 +904,7 @@ func (x *RunnerProfiles) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use RunnerProfiles.ProtoReflect.Descriptor instead.
 func (*RunnerProfiles) Descriptor() ([]byte, []int) {
-	return file_qrouton_v1_status_proto_rawDescGZIP(), []int{6}
+	return file_qrouton_v1_status_proto_rawDescGZIP(), []int{9}
 }
 
 func (x *RunnerProfiles) GetRunner() string {
@@ -734,7 +931,7 @@ type Profile struct {
 
 func (x *Profile) Reset() {
 	*x = Profile{}
-	mi := &file_qrouton_v1_status_proto_msgTypes[7]
+	mi := &file_qrouton_v1_status_proto_msgTypes[10]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -746,7 +943,7 @@ func (x *Profile) String() string {
 func (*Profile) ProtoMessage() {}
 
 func (x *Profile) ProtoReflect() protoreflect.Message {
-	mi := &file_qrouton_v1_status_proto_msgTypes[7]
+	mi := &file_qrouton_v1_status_proto_msgTypes[10]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -759,7 +956,7 @@ func (x *Profile) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Profile.ProtoReflect.Descriptor instead.
 func (*Profile) Descriptor() ([]byte, []int) {
-	return file_qrouton_v1_status_proto_rawDescGZIP(), []int{7}
+	return file_qrouton_v1_status_proto_rawDescGZIP(), []int{10}
 }
 
 func (x *Profile) GetId() string {
@@ -788,7 +985,7 @@ type Sticker struct {
 
 func (x *Sticker) Reset() {
 	*x = Sticker{}
-	mi := &file_qrouton_v1_status_proto_msgTypes[8]
+	mi := &file_qrouton_v1_status_proto_msgTypes[11]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -800,7 +997,7 @@ func (x *Sticker) String() string {
 func (*Sticker) ProtoMessage() {}
 
 func (x *Sticker) ProtoReflect() protoreflect.Message {
-	mi := &file_qrouton_v1_status_proto_msgTypes[8]
+	mi := &file_qrouton_v1_status_proto_msgTypes[11]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -813,7 +1010,7 @@ func (x *Sticker) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Sticker.ProtoReflect.Descriptor instead.
 func (*Sticker) Descriptor() ([]byte, []int) {
-	return file_qrouton_v1_status_proto_rawDescGZIP(), []int{8}
+	return file_qrouton_v1_status_proto_rawDescGZIP(), []int{11}
 }
 
 func (x *Sticker) GetId() string {
@@ -855,7 +1052,7 @@ type Stages struct {
 
 func (x *Stages) Reset() {
 	*x = Stages{}
-	mi := &file_qrouton_v1_status_proto_msgTypes[9]
+	mi := &file_qrouton_v1_status_proto_msgTypes[12]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -867,7 +1064,7 @@ func (x *Stages) String() string {
 func (*Stages) ProtoMessage() {}
 
 func (x *Stages) ProtoReflect() protoreflect.Message {
-	mi := &file_qrouton_v1_status_proto_msgTypes[9]
+	mi := &file_qrouton_v1_status_proto_msgTypes[12]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -880,7 +1077,7 @@ func (x *Stages) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Stages.ProtoReflect.Descriptor instead.
 func (*Stages) Descriptor() ([]byte, []int) {
-	return file_qrouton_v1_status_proto_rawDescGZIP(), []int{9}
+	return file_qrouton_v1_status_proto_rawDescGZIP(), []int{12}
 }
 
 func (x *Stages) GetResearch() bool {
@@ -921,7 +1118,7 @@ type AgentSummary struct {
 
 func (x *AgentSummary) Reset() {
 	*x = AgentSummary{}
-	mi := &file_qrouton_v1_status_proto_msgTypes[10]
+	mi := &file_qrouton_v1_status_proto_msgTypes[13]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -933,7 +1130,7 @@ func (x *AgentSummary) String() string {
 func (*AgentSummary) ProtoMessage() {}
 
 func (x *AgentSummary) ProtoReflect() protoreflect.Message {
-	mi := &file_qrouton_v1_status_proto_msgTypes[10]
+	mi := &file_qrouton_v1_status_proto_msgTypes[13]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -946,7 +1143,7 @@ func (x *AgentSummary) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use AgentSummary.ProtoReflect.Descriptor instead.
 func (*AgentSummary) Descriptor() ([]byte, []int) {
-	return file_qrouton_v1_status_proto_rawDescGZIP(), []int{10}
+	return file_qrouton_v1_status_proto_rawDescGZIP(), []int{13}
 }
 
 func (x *AgentSummary) GetAttention() string {
@@ -1022,7 +1219,7 @@ type SessionRepo struct {
 
 func (x *SessionRepo) Reset() {
 	*x = SessionRepo{}
-	mi := &file_qrouton_v1_status_proto_msgTypes[11]
+	mi := &file_qrouton_v1_status_proto_msgTypes[14]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1034,7 +1231,7 @@ func (x *SessionRepo) String() string {
 func (*SessionRepo) ProtoMessage() {}
 
 func (x *SessionRepo) ProtoReflect() protoreflect.Message {
-	mi := &file_qrouton_v1_status_proto_msgTypes[11]
+	mi := &file_qrouton_v1_status_proto_msgTypes[14]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1047,7 +1244,7 @@ func (x *SessionRepo) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use SessionRepo.ProtoReflect.Descriptor instead.
 func (*SessionRepo) Descriptor() ([]byte, []int) {
-	return file_qrouton_v1_status_proto_rawDescGZIP(), []int{11}
+	return file_qrouton_v1_status_proto_rawDescGZIP(), []int{14}
 }
 
 func (x *SessionRepo) GetName() string {
@@ -1078,7 +1275,7 @@ type SessionDocument struct {
 
 func (x *SessionDocument) Reset() {
 	*x = SessionDocument{}
-	mi := &file_qrouton_v1_status_proto_msgTypes[12]
+	mi := &file_qrouton_v1_status_proto_msgTypes[15]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1090,7 +1287,7 @@ func (x *SessionDocument) String() string {
 func (*SessionDocument) ProtoMessage() {}
 
 func (x *SessionDocument) ProtoReflect() protoreflect.Message {
-	mi := &file_qrouton_v1_status_proto_msgTypes[12]
+	mi := &file_qrouton_v1_status_proto_msgTypes[15]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1103,7 +1300,7 @@ func (x *SessionDocument) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use SessionDocument.ProtoReflect.Descriptor instead.
 func (*SessionDocument) Descriptor() ([]byte, []int) {
-	return file_qrouton_v1_status_proto_rawDescGZIP(), []int{12}
+	return file_qrouton_v1_status_proto_rawDescGZIP(), []int{15}
 }
 
 func (x *SessionDocument) GetName() string {
@@ -1151,7 +1348,7 @@ type RepositoryDocuments struct {
 
 func (x *RepositoryDocuments) Reset() {
 	*x = RepositoryDocuments{}
-	mi := &file_qrouton_v1_status_proto_msgTypes[13]
+	mi := &file_qrouton_v1_status_proto_msgTypes[16]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1163,7 +1360,7 @@ func (x *RepositoryDocuments) String() string {
 func (*RepositoryDocuments) ProtoMessage() {}
 
 func (x *RepositoryDocuments) ProtoReflect() protoreflect.Message {
-	mi := &file_qrouton_v1_status_proto_msgTypes[13]
+	mi := &file_qrouton_v1_status_proto_msgTypes[16]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1176,7 +1373,7 @@ func (x *RepositoryDocuments) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use RepositoryDocuments.ProtoReflect.Descriptor instead.
 func (*RepositoryDocuments) Descriptor() ([]byte, []int) {
-	return file_qrouton_v1_status_proto_rawDescGZIP(), []int{13}
+	return file_qrouton_v1_status_proto_rawDescGZIP(), []int{16}
 }
 
 func (x *RepositoryDocuments) GetName() string {
@@ -1208,7 +1405,7 @@ type RepoStat struct {
 
 func (x *RepoStat) Reset() {
 	*x = RepoStat{}
-	mi := &file_qrouton_v1_status_proto_msgTypes[14]
+	mi := &file_qrouton_v1_status_proto_msgTypes[17]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1220,7 +1417,7 @@ func (x *RepoStat) String() string {
 func (*RepoStat) ProtoMessage() {}
 
 func (x *RepoStat) ProtoReflect() protoreflect.Message {
-	mi := &file_qrouton_v1_status_proto_msgTypes[14]
+	mi := &file_qrouton_v1_status_proto_msgTypes[17]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1233,7 +1430,7 @@ func (x *RepoStat) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use RepoStat.ProtoReflect.Descriptor instead.
 func (*RepoStat) Descriptor() ([]byte, []int) {
-	return file_qrouton_v1_status_proto_rawDescGZIP(), []int{14}
+	return file_qrouton_v1_status_proto_rawDescGZIP(), []int{17}
 }
 
 func (x *RepoStat) GetName() string {
@@ -1300,7 +1497,7 @@ type AgentTree struct {
 
 func (x *AgentTree) Reset() {
 	*x = AgentTree{}
-	mi := &file_qrouton_v1_status_proto_msgTypes[15]
+	mi := &file_qrouton_v1_status_proto_msgTypes[18]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1312,7 +1509,7 @@ func (x *AgentTree) String() string {
 func (*AgentTree) ProtoMessage() {}
 
 func (x *AgentTree) ProtoReflect() protoreflect.Message {
-	mi := &file_qrouton_v1_status_proto_msgTypes[15]
+	mi := &file_qrouton_v1_status_proto_msgTypes[18]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1325,7 +1522,7 @@ func (x *AgentTree) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use AgentTree.ProtoReflect.Descriptor instead.
 func (*AgentTree) Descriptor() ([]byte, []int) {
-	return file_qrouton_v1_status_proto_rawDescGZIP(), []int{15}
+	return file_qrouton_v1_status_proto_rawDescGZIP(), []int{18}
 }
 
 func (x *AgentTree) GetProvider() string {
@@ -1399,7 +1596,7 @@ type AgentNode struct {
 
 func (x *AgentNode) Reset() {
 	*x = AgentNode{}
-	mi := &file_qrouton_v1_status_proto_msgTypes[16]
+	mi := &file_qrouton_v1_status_proto_msgTypes[19]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1411,7 +1608,7 @@ func (x *AgentNode) String() string {
 func (*AgentNode) ProtoMessage() {}
 
 func (x *AgentNode) ProtoReflect() protoreflect.Message {
-	mi := &file_qrouton_v1_status_proto_msgTypes[16]
+	mi := &file_qrouton_v1_status_proto_msgTypes[19]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1424,7 +1621,7 @@ func (x *AgentNode) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use AgentNode.ProtoReflect.Descriptor instead.
 func (*AgentNode) Descriptor() ([]byte, []int) {
-	return file_qrouton_v1_status_proto_rawDescGZIP(), []int{16}
+	return file_qrouton_v1_status_proto_rawDescGZIP(), []int{19}
 }
 
 func (x *AgentNode) GetId() string {
@@ -1588,7 +1785,7 @@ type AgentToolEvent struct {
 
 func (x *AgentToolEvent) Reset() {
 	*x = AgentToolEvent{}
-	mi := &file_qrouton_v1_status_proto_msgTypes[17]
+	mi := &file_qrouton_v1_status_proto_msgTypes[20]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1600,7 +1797,7 @@ func (x *AgentToolEvent) String() string {
 func (*AgentToolEvent) ProtoMessage() {}
 
 func (x *AgentToolEvent) ProtoReflect() protoreflect.Message {
-	mi := &file_qrouton_v1_status_proto_msgTypes[17]
+	mi := &file_qrouton_v1_status_proto_msgTypes[20]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1613,7 +1810,7 @@ func (x *AgentToolEvent) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use AgentToolEvent.ProtoReflect.Descriptor instead.
 func (*AgentToolEvent) Descriptor() ([]byte, []int) {
-	return file_qrouton_v1_status_proto_rawDescGZIP(), []int{17}
+	return file_qrouton_v1_status_proto_rawDescGZIP(), []int{20}
 }
 
 func (x *AgentToolEvent) GetTool() string {
@@ -1663,7 +1860,7 @@ var File_qrouton_v1_status_proto protoreflect.FileDescriptor
 const file_qrouton_v1_status_proto_rawDesc = "" +
 	"\n" +
 	"\x17qrouton/v1/status.proto\x12\n" +
-	"qrouton.v1\x1a\x1fgoogle/protobuf/timestamp.proto\"\x9f\b\n" +
+	"qrouton.v1\x1a\x1fgoogle/protobuf/timestamp.proto\"\x8c\t\n" +
 	"\fChromeFields\x12\"\n" +
 	"\rbug_report_id\x18\x01 \x01(\tR\vbugReportID\x12*\n" +
 	"\x11bug_report_status\x18\x02 \x01(\tR\x0fbugReportStatus\x12(\n" +
@@ -1691,7 +1888,9 @@ const file_qrouton_v1_status_proto_rawDesc = "" +
 	"\rpull_requests\x18\x16 \x01(\v2\x1b.qrouton.v1.PullRequestListR\fpullRequests\x12@\n" +
 	"\x0esession_digest\x18\x17 \x01(\v2\x19.qrouton.v1.SessionDigestR\rsessionDigest\x12\x1b\n" +
 	"\tpicker_id\x18\x18 \x01(\tR\bpickerID\x126\n" +
-	"\bprofiles\x18\x19 \x03(\v2\x1a.qrouton.v1.RunnerProfilesR\bprofiles\"J\n" +
+	"\bprofiles\x18\x19 \x03(\v2\x1a.qrouton.v1.RunnerProfilesR\bprofiles\x12*\n" +
+	"\x05todos\x18\x1a \x03(\v2\x14.qrouton.v1.TodoItemR\x05todos\x12?\n" +
+	"\x0etodo_documents\x18\x1b \x03(\v2\x18.qrouton.v1.TodoDocumentR\rtodoDocuments\"J\n" +
 	"\x0eSessionSummary\x12\x12\n" +
 	"\x04text\x18\x01 \x01(\tR\x04text\x12\x14\n" +
 	"\x05stage\x18\x02 \x01(\tR\x05stage\x12\x0e\n" +
@@ -1713,7 +1912,7 @@ const file_qrouton_v1_status_proto_rawDesc = "" +
 	"\x06review\x18\a \x01(\tR\x06review\x12%\n" +
 	"\x0echecks_failing\x18\b \x01(\bR\rchecksFailing\x129\n" +
 	"\n" +
-	"updated_at\x18\t \x01(\v2\x1a.google.protobuf.TimestampR\tupdatedAt\"\x97\x03\n" +
+	"updated_at\x18\t \x01(\v2\x1a.google.protobuf.TimestampR\tupdatedAt\"\xcf\x03\n" +
 	"\n" +
 	"SessionRow\x12\x12\n" +
 	"\x04name\x18\x01 \x01(\tR\x04name\x12\x12\n" +
@@ -1723,13 +1922,27 @@ const file_qrouton_v1_status_proto_rawDesc = "" +
 	"\x05repos\x18\x05 \x03(\v2\x17.qrouton.v1.SessionRepoR\x05repos\x12\x1a\n" +
 	"\bterminal\x18\x06 \x01(\tR\bterminal\x12\x1a\n" +
 	"\bactivity\x18\a \x01(\tR\bactivity\x122\n" +
-	"\asummary\x18\b \x01(\v2\x18.qrouton.v1.AgentSummaryR\asummary\x12\x16\n" +
-	"\x06unseen\x18\t \x01(\x05R\x06unseen\x122\n" +
+	"\asummary\x18\b \x01(\v2\x18.qrouton.v1.AgentSummaryR\asummary\x122\n" +
 	"\x06opened\x18\n" +
 	" \x01(\v2\x1a.google.protobuf.TimestampR\x06opened\x12\x18\n" +
 	"\asticker\x18\v \x01(\tR\asticker\x12\x16\n" +
 	"\x06runner\x18\f \x01(\tR\x06runner\x12\x18\n" +
-	"\aprofile\x18\r \x01(\tR\aprofile\"Y\n" +
+	"\aprofile\x18\r \x01(\tR\aprofile\x12\x12\n" +
+	"\x04docs\x18\x0e \x01(\x05R\x04docs\x12,\n" +
+	"\x05todos\x18\x0f \x01(\v2\x16.qrouton.v1.TodoRollupR\x05todosJ\x04\b\t\x10\n" +
+	"R\x06unseen\"F\n" +
+	"\bTodoItem\x12\x12\n" +
+	"\x04text\x18\x01 \x01(\tR\x04text\x12\x12\n" +
+	"\x04path\x18\x02 \x01(\tR\x04path\x12\x12\n" +
+	"\x04line\x18\x03 \x01(\x05R\x04line\"L\n" +
+	"\fTodoDocument\x12\x12\n" +
+	"\x04path\x18\x01 \x01(\tR\x04path\x12\x14\n" +
+	"\x05title\x18\x02 \x01(\tR\x05title\x12\x12\n" +
+	"\x04open\x18\x03 \x01(\x05R\x04open\"L\n" +
+	"\n" +
+	"TodoRollup\x12\x12\n" +
+	"\x04open\x18\x01 \x01(\x05R\x04open\x12*\n" +
+	"\x05items\x18\x02 \x03(\v2\x14.qrouton.v1.TodoItemR\x05items\"Y\n" +
 	"\x0eRunnerProfiles\x12\x16\n" +
 	"\x06runner\x18\x01 \x01(\tR\x06runner\x12/\n" +
 	"\bprofiles\x18\x02 \x03(\v2\x13.qrouton.v1.ProfileR\bprofiles\"/\n" +
@@ -1828,7 +2041,7 @@ func file_qrouton_v1_status_proto_rawDescGZIP() []byte {
 	return file_qrouton_v1_status_proto_rawDescData
 }
 
-var file_qrouton_v1_status_proto_msgTypes = make([]protoimpl.MessageInfo, 18)
+var file_qrouton_v1_status_proto_msgTypes = make([]protoimpl.MessageInfo, 21)
 var file_qrouton_v1_status_proto_goTypes = []any{
 	(*ChromeFields)(nil),          // 0: qrouton.v1.ChromeFields
 	(*SessionSummary)(nil),        // 1: qrouton.v1.SessionSummary
@@ -1836,52 +2049,59 @@ var file_qrouton_v1_status_proto_goTypes = []any{
 	(*PullRequestList)(nil),       // 3: qrouton.v1.PullRequestList
 	(*GitHubPullRequest)(nil),     // 4: qrouton.v1.GitHubPullRequest
 	(*SessionRow)(nil),            // 5: qrouton.v1.SessionRow
-	(*RunnerProfiles)(nil),        // 6: qrouton.v1.RunnerProfiles
-	(*Profile)(nil),               // 7: qrouton.v1.Profile
-	(*Sticker)(nil),               // 8: qrouton.v1.Sticker
-	(*Stages)(nil),                // 9: qrouton.v1.Stages
-	(*AgentSummary)(nil),          // 10: qrouton.v1.AgentSummary
-	(*SessionRepo)(nil),           // 11: qrouton.v1.SessionRepo
-	(*SessionDocument)(nil),       // 12: qrouton.v1.SessionDocument
-	(*RepositoryDocuments)(nil),   // 13: qrouton.v1.RepositoryDocuments
-	(*RepoStat)(nil),              // 14: qrouton.v1.RepoStat
-	(*AgentTree)(nil),             // 15: qrouton.v1.AgentTree
-	(*AgentNode)(nil),             // 16: qrouton.v1.AgentNode
-	(*AgentToolEvent)(nil),        // 17: qrouton.v1.AgentToolEvent
-	(*timestamppb.Timestamp)(nil), // 18: google.protobuf.Timestamp
+	(*TodoItem)(nil),              // 6: qrouton.v1.TodoItem
+	(*TodoDocument)(nil),          // 7: qrouton.v1.TodoDocument
+	(*TodoRollup)(nil),            // 8: qrouton.v1.TodoRollup
+	(*RunnerProfiles)(nil),        // 9: qrouton.v1.RunnerProfiles
+	(*Profile)(nil),               // 10: qrouton.v1.Profile
+	(*Sticker)(nil),               // 11: qrouton.v1.Sticker
+	(*Stages)(nil),                // 12: qrouton.v1.Stages
+	(*AgentSummary)(nil),          // 13: qrouton.v1.AgentSummary
+	(*SessionRepo)(nil),           // 14: qrouton.v1.SessionRepo
+	(*SessionDocument)(nil),       // 15: qrouton.v1.SessionDocument
+	(*RepositoryDocuments)(nil),   // 16: qrouton.v1.RepositoryDocuments
+	(*RepoStat)(nil),              // 17: qrouton.v1.RepoStat
+	(*AgentTree)(nil),             // 18: qrouton.v1.AgentTree
+	(*AgentNode)(nil),             // 19: qrouton.v1.AgentNode
+	(*AgentToolEvent)(nil),        // 20: qrouton.v1.AgentToolEvent
+	(*timestamppb.Timestamp)(nil), // 21: google.protobuf.Timestamp
 }
 var file_qrouton_v1_status_proto_depIdxs = []int32{
 	5,  // 0: qrouton.v1.ChromeFields.sessions:type_name -> qrouton.v1.SessionRow
-	12, // 1: qrouton.v1.ChromeFields.documents:type_name -> qrouton.v1.SessionDocument
-	13, // 2: qrouton.v1.ChromeFields.repository_documents:type_name -> qrouton.v1.RepositoryDocuments
-	14, // 3: qrouton.v1.ChromeFields.repos:type_name -> qrouton.v1.RepoStat
-	9,  // 4: qrouton.v1.ChromeFields.stages:type_name -> qrouton.v1.Stages
-	9,  // 5: qrouton.v1.ChromeFields.stages_live:type_name -> qrouton.v1.Stages
-	8,  // 6: qrouton.v1.ChromeFields.stickers:type_name -> qrouton.v1.Sticker
+	15, // 1: qrouton.v1.ChromeFields.documents:type_name -> qrouton.v1.SessionDocument
+	16, // 2: qrouton.v1.ChromeFields.repository_documents:type_name -> qrouton.v1.RepositoryDocuments
+	17, // 3: qrouton.v1.ChromeFields.repos:type_name -> qrouton.v1.RepoStat
+	12, // 4: qrouton.v1.ChromeFields.stages:type_name -> qrouton.v1.Stages
+	12, // 5: qrouton.v1.ChromeFields.stages_live:type_name -> qrouton.v1.Stages
+	11, // 6: qrouton.v1.ChromeFields.stickers:type_name -> qrouton.v1.Sticker
 	1,  // 7: qrouton.v1.ChromeFields.session_summary:type_name -> qrouton.v1.SessionSummary
 	3,  // 8: qrouton.v1.ChromeFields.pull_requests:type_name -> qrouton.v1.PullRequestList
 	2,  // 9: qrouton.v1.ChromeFields.session_digest:type_name -> qrouton.v1.SessionDigest
-	6,  // 10: qrouton.v1.ChromeFields.profiles:type_name -> qrouton.v1.RunnerProfiles
-	4,  // 11: qrouton.v1.PullRequestList.items:type_name -> qrouton.v1.GitHubPullRequest
-	18, // 12: qrouton.v1.GitHubPullRequest.updated_at:type_name -> google.protobuf.Timestamp
-	11, // 13: qrouton.v1.SessionRow.repos:type_name -> qrouton.v1.SessionRepo
-	10, // 14: qrouton.v1.SessionRow.summary:type_name -> qrouton.v1.AgentSummary
-	18, // 15: qrouton.v1.SessionRow.opened:type_name -> google.protobuf.Timestamp
-	7,  // 16: qrouton.v1.RunnerProfiles.profiles:type_name -> qrouton.v1.Profile
-	18, // 17: qrouton.v1.SessionDocument.at:type_name -> google.protobuf.Timestamp
-	12, // 18: qrouton.v1.RepositoryDocuments.documents:type_name -> qrouton.v1.SessionDocument
-	16, // 19: qrouton.v1.AgentTree.nodes:type_name -> qrouton.v1.AgentNode
-	18, // 20: qrouton.v1.AgentNode.started:type_name -> google.protobuf.Timestamp
-	18, // 21: qrouton.v1.AgentNode.finished:type_name -> google.protobuf.Timestamp
-	12, // 22: qrouton.v1.AgentNode.documents:type_name -> qrouton.v1.SessionDocument
-	17, // 23: qrouton.v1.AgentNode.tools:type_name -> qrouton.v1.AgentToolEvent
-	18, // 24: qrouton.v1.AgentToolEvent.start:type_name -> google.protobuf.Timestamp
-	18, // 25: qrouton.v1.AgentToolEvent.end:type_name -> google.protobuf.Timestamp
-	26, // [26:26] is the sub-list for method output_type
-	26, // [26:26] is the sub-list for method input_type
-	26, // [26:26] is the sub-list for extension type_name
-	26, // [26:26] is the sub-list for extension extendee
-	0,  // [0:26] is the sub-list for field type_name
+	9,  // 10: qrouton.v1.ChromeFields.profiles:type_name -> qrouton.v1.RunnerProfiles
+	6,  // 11: qrouton.v1.ChromeFields.todos:type_name -> qrouton.v1.TodoItem
+	7,  // 12: qrouton.v1.ChromeFields.todo_documents:type_name -> qrouton.v1.TodoDocument
+	4,  // 13: qrouton.v1.PullRequestList.items:type_name -> qrouton.v1.GitHubPullRequest
+	21, // 14: qrouton.v1.GitHubPullRequest.updated_at:type_name -> google.protobuf.Timestamp
+	14, // 15: qrouton.v1.SessionRow.repos:type_name -> qrouton.v1.SessionRepo
+	13, // 16: qrouton.v1.SessionRow.summary:type_name -> qrouton.v1.AgentSummary
+	21, // 17: qrouton.v1.SessionRow.opened:type_name -> google.protobuf.Timestamp
+	8,  // 18: qrouton.v1.SessionRow.todos:type_name -> qrouton.v1.TodoRollup
+	6,  // 19: qrouton.v1.TodoRollup.items:type_name -> qrouton.v1.TodoItem
+	10, // 20: qrouton.v1.RunnerProfiles.profiles:type_name -> qrouton.v1.Profile
+	21, // 21: qrouton.v1.SessionDocument.at:type_name -> google.protobuf.Timestamp
+	15, // 22: qrouton.v1.RepositoryDocuments.documents:type_name -> qrouton.v1.SessionDocument
+	19, // 23: qrouton.v1.AgentTree.nodes:type_name -> qrouton.v1.AgentNode
+	21, // 24: qrouton.v1.AgentNode.started:type_name -> google.protobuf.Timestamp
+	21, // 25: qrouton.v1.AgentNode.finished:type_name -> google.protobuf.Timestamp
+	15, // 26: qrouton.v1.AgentNode.documents:type_name -> qrouton.v1.SessionDocument
+	20, // 27: qrouton.v1.AgentNode.tools:type_name -> qrouton.v1.AgentToolEvent
+	21, // 28: qrouton.v1.AgentToolEvent.start:type_name -> google.protobuf.Timestamp
+	21, // 29: qrouton.v1.AgentToolEvent.end:type_name -> google.protobuf.Timestamp
+	30, // [30:30] is the sub-list for method output_type
+	30, // [30:30] is the sub-list for method input_type
+	30, // [30:30] is the sub-list for extension type_name
+	30, // [30:30] is the sub-list for extension extendee
+	0,  // [0:30] is the sub-list for field type_name
 }
 
 func init() { file_qrouton_v1_status_proto_init() }
@@ -1895,7 +2115,7 @@ func file_qrouton_v1_status_proto_init() {
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_qrouton_v1_status_proto_rawDesc), len(file_qrouton_v1_status_proto_rawDesc)),
 			NumEnums:      0,
-			NumMessages:   18,
+			NumMessages:   21,
 			NumExtensions: 0,
 			NumServices:   0,
 		},

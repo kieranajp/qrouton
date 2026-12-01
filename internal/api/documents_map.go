@@ -20,6 +20,7 @@ func document(d core.Document) *qroutonv1.Document {
 		ViewportEpoch: uint32(d.ViewportEpoch),
 		CurrentIndex:  int32(d.CurrentIndex),
 		Revision:      uint32(d.Revision),
+		Focus:         uint32(d.Focus),
 	}
 	if d.Kind != "" {
 		out.Kind = &d.Kind

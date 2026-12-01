@@ -1682,6 +1682,190 @@ func (*WindowServiceSendAuditTriageResponse) Descriptor() ([]byte, []int) {
 	return file_qrouton_v1_windows_proto_rawDescGZIP(), []int{33}
 }
 
+type WindowServiceOpenDocumentAtRequest struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Session       string                 `protobuf:"bytes,1,opt,name=session,proto3" json:"session,omitempty"`
+	Name          string                 `protobuf:"bytes,2,opt,name=name,proto3" json:"name,omitempty"`
+	Line          int32                  `protobuf:"varint,3,opt,name=line,proto3" json:"line,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *WindowServiceOpenDocumentAtRequest) Reset() {
+	*x = WindowServiceOpenDocumentAtRequest{}
+	mi := &file_qrouton_v1_windows_proto_msgTypes[34]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *WindowServiceOpenDocumentAtRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*WindowServiceOpenDocumentAtRequest) ProtoMessage() {}
+
+func (x *WindowServiceOpenDocumentAtRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_qrouton_v1_windows_proto_msgTypes[34]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use WindowServiceOpenDocumentAtRequest.ProtoReflect.Descriptor instead.
+func (*WindowServiceOpenDocumentAtRequest) Descriptor() ([]byte, []int) {
+	return file_qrouton_v1_windows_proto_rawDescGZIP(), []int{34}
+}
+
+func (x *WindowServiceOpenDocumentAtRequest) GetSession() string {
+	if x != nil {
+		return x.Session
+	}
+	return ""
+}
+
+func (x *WindowServiceOpenDocumentAtRequest) GetName() string {
+	if x != nil {
+		return x.Name
+	}
+	return ""
+}
+
+func (x *WindowServiceOpenDocumentAtRequest) GetLine() int32 {
+	if x != nil {
+		return x.Line
+	}
+	return 0
+}
+
+type WindowServiceOpenDocumentAtResponse struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	WindowId      string                 `protobuf:"bytes,1,opt,name=window_id,json=windowId,proto3" json:"window_id,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *WindowServiceOpenDocumentAtResponse) Reset() {
+	*x = WindowServiceOpenDocumentAtResponse{}
+	mi := &file_qrouton_v1_windows_proto_msgTypes[35]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *WindowServiceOpenDocumentAtResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*WindowServiceOpenDocumentAtResponse) ProtoMessage() {}
+
+func (x *WindowServiceOpenDocumentAtResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_qrouton_v1_windows_proto_msgTypes[35]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use WindowServiceOpenDocumentAtResponse.ProtoReflect.Descriptor instead.
+func (*WindowServiceOpenDocumentAtResponse) Descriptor() ([]byte, []int) {
+	return file_qrouton_v1_windows_proto_rawDescGZIP(), []int{35}
+}
+
+func (x *WindowServiceOpenDocumentAtResponse) GetWindowId() string {
+	if x != nil {
+		return x.WindowId
+	}
+	return ""
+}
+
+type WindowServiceSendTodoUpdateRequest struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	WindowId      string                 `protobuf:"bytes,1,opt,name=window_id,json=windowId,proto3" json:"window_id,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *WindowServiceSendTodoUpdateRequest) Reset() {
+	*x = WindowServiceSendTodoUpdateRequest{}
+	mi := &file_qrouton_v1_windows_proto_msgTypes[36]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *WindowServiceSendTodoUpdateRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*WindowServiceSendTodoUpdateRequest) ProtoMessage() {}
+
+func (x *WindowServiceSendTodoUpdateRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_qrouton_v1_windows_proto_msgTypes[36]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use WindowServiceSendTodoUpdateRequest.ProtoReflect.Descriptor instead.
+func (*WindowServiceSendTodoUpdateRequest) Descriptor() ([]byte, []int) {
+	return file_qrouton_v1_windows_proto_rawDescGZIP(), []int{36}
+}
+
+func (x *WindowServiceSendTodoUpdateRequest) GetWindowId() string {
+	if x != nil {
+		return x.WindowId
+	}
+	return ""
+}
+
+type WindowServiceSendTodoUpdateResponse struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *WindowServiceSendTodoUpdateResponse) Reset() {
+	*x = WindowServiceSendTodoUpdateResponse{}
+	mi := &file_qrouton_v1_windows_proto_msgTypes[37]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *WindowServiceSendTodoUpdateResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*WindowServiceSendTodoUpdateResponse) ProtoMessage() {}
+
+func (x *WindowServiceSendTodoUpdateResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_qrouton_v1_windows_proto_msgTypes[37]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use WindowServiceSendTodoUpdateResponse.ProtoReflect.Descriptor instead.
+func (*WindowServiceSendTodoUpdateResponse) Descriptor() ([]byte, []int) {
+	return file_qrouton_v1_windows_proto_rawDescGZIP(), []int{37}
+}
+
 var File_qrouton_v1_windows_proto protoreflect.FileDescriptor
 
 const file_qrouton_v1_windows_proto_rawDesc = "" +
@@ -1776,11 +1960,21 @@ const file_qrouton_v1_windows_proto_rawDesc = "" +
 	"$WindowServiceSendSpecAnswersResponse\"B\n" +
 	"#WindowServiceSendAuditTriageRequest\x12\x1b\n" +
 	"\twindow_id\x18\x01 \x01(\tR\bwindowId\"&\n" +
-	"$WindowServiceSendAuditTriageResponse2\xa9\v\n" +
+	"$WindowServiceSendAuditTriageResponse\"f\n" +
+	"\"WindowServiceOpenDocumentAtRequest\x12\x18\n" +
+	"\asession\x18\x01 \x01(\tR\asession\x12\x12\n" +
+	"\x04name\x18\x02 \x01(\tR\x04name\x12\x12\n" +
+	"\x04line\x18\x03 \x01(\x05R\x04line\"B\n" +
+	"#WindowServiceOpenDocumentAtResponse\x12\x1b\n" +
+	"\twindow_id\x18\x01 \x01(\tR\bwindowId\"A\n" +
+	"\"WindowServiceSendTodoUpdateRequest\x12\x1b\n" +
+	"\twindow_id\x18\x01 \x01(\tR\bwindowId\"%\n" +
+	"#WindowServiceSendTodoUpdateResponse2\x8f\r\n" +
 	"\rWindowService\x12T\n" +
 	"\rListTerminals\x12 .qrouton.v1.ListTerminalsRequest\x1a!.qrouton.v1.ListTerminalsResponse\x12b\n" +
 	"\tOpenShell\x12).qrouton.v1.WindowServiceOpenShellRequest\x1a*.qrouton.v1.WindowServiceOpenShellResponse\x12k\n" +
-	"\fOpenDocument\x12,.qrouton.v1.WindowServiceOpenDocumentRequest\x1a-.qrouton.v1.WindowServiceOpenDocumentResponse\x12Y\n" +
+	"\fOpenDocument\x12,.qrouton.v1.WindowServiceOpenDocumentRequest\x1a-.qrouton.v1.WindowServiceOpenDocumentResponse\x12q\n" +
+	"\x0eOpenDocumentAt\x12..qrouton.v1.WindowServiceOpenDocumentAtRequest\x1a/.qrouton.v1.WindowServiceOpenDocumentAtResponse\x12Y\n" +
 	"\x06Select\x12&.qrouton.v1.WindowServiceSelectRequest\x1a'.qrouton.v1.WindowServiceSelectResponse\x12\\\n" +
 	"\aReorder\x12'.qrouton.v1.WindowServiceReorderRequest\x1a(.qrouton.v1.WindowServiceReorderResponse\x12\\\n" +
 	"\aContent\x12'.qrouton.v1.WindowServiceContentRequest\x1a(.qrouton.v1.WindowServiceContentResponse\x12q\n" +
@@ -1792,7 +1986,8 @@ const file_qrouton_v1_windows_proto_rawDesc = "" +
 	"FocusAsset\x12*.qrouton.v1.WindowServiceFocusAssetRequest\x1a+.qrouton.v1.WindowServiceFocusAssetResponse\x12h\n" +
 	"\vSaveAnswers\x12+.qrouton.v1.WindowServiceSaveAnswersRequest\x1a,.qrouton.v1.WindowServiceSaveAnswersResponse\x12t\n" +
 	"\x0fSendSpecAnswers\x12/.qrouton.v1.WindowServiceSendSpecAnswersRequest\x1a0.qrouton.v1.WindowServiceSendSpecAnswersResponse\x12t\n" +
-	"\x0fSendAuditTriage\x12/.qrouton.v1.WindowServiceSendAuditTriageRequest\x1a0.qrouton.v1.WindowServiceSendAuditTriageResponseBDZBgithub.com/kieranajp/qrouton/internal/api/gen/qrouton/v1;qroutonv1b\x06proto3"
+	"\x0fSendAuditTriage\x12/.qrouton.v1.WindowServiceSendAuditTriageRequest\x1a0.qrouton.v1.WindowServiceSendAuditTriageResponse\x12q\n" +
+	"\x0eSendTodoUpdate\x12..qrouton.v1.WindowServiceSendTodoUpdateRequest\x1a/.qrouton.v1.WindowServiceSendTodoUpdateResponseBDZBgithub.com/kieranajp/qrouton/internal/api/gen/qrouton/v1;qroutonv1b\x06proto3"
 
 var (
 	file_qrouton_v1_windows_proto_rawDescOnce sync.Once
@@ -1806,7 +2001,7 @@ func file_qrouton_v1_windows_proto_rawDescGZIP() []byte {
 	return file_qrouton_v1_windows_proto_rawDescData
 }
 
-var file_qrouton_v1_windows_proto_msgTypes = make([]protoimpl.MessageInfo, 34)
+var file_qrouton_v1_windows_proto_msgTypes = make([]protoimpl.MessageInfo, 38)
 var file_qrouton_v1_windows_proto_goTypes = []any{
 	(*Surfaces)(nil),                             // 0: qrouton.v1.Surfaces
 	(*Tab)(nil),                                  // 1: qrouton.v1.Tab
@@ -1842,52 +2037,60 @@ var file_qrouton_v1_windows_proto_goTypes = []any{
 	(*WindowServiceSendSpecAnswersResponse)(nil), // 31: qrouton.v1.WindowServiceSendSpecAnswersResponse
 	(*WindowServiceSendAuditTriageRequest)(nil),  // 32: qrouton.v1.WindowServiceSendAuditTriageRequest
 	(*WindowServiceSendAuditTriageResponse)(nil), // 33: qrouton.v1.WindowServiceSendAuditTriageResponse
-	(TerminalKind)(0),                            // 34: qrouton.v1.TerminalKind
-	(*TerminalSize)(nil),                         // 35: qrouton.v1.TerminalSize
-	(*Document)(nil),                             // 36: qrouton.v1.Document
-	(*RenderedDiagram)(nil),                      // 37: qrouton.v1.RenderedDiagram
+	(*WindowServiceOpenDocumentAtRequest)(nil),   // 34: qrouton.v1.WindowServiceOpenDocumentAtRequest
+	(*WindowServiceOpenDocumentAtResponse)(nil),  // 35: qrouton.v1.WindowServiceOpenDocumentAtResponse
+	(*WindowServiceSendTodoUpdateRequest)(nil),   // 36: qrouton.v1.WindowServiceSendTodoUpdateRequest
+	(*WindowServiceSendTodoUpdateResponse)(nil),  // 37: qrouton.v1.WindowServiceSendTodoUpdateResponse
+	(TerminalKind)(0),                            // 38: qrouton.v1.TerminalKind
+	(*TerminalSize)(nil),                         // 39: qrouton.v1.TerminalSize
+	(*Document)(nil),                             // 40: qrouton.v1.Document
+	(*RenderedDiagram)(nil),                      // 41: qrouton.v1.RenderedDiagram
 }
 var file_qrouton_v1_windows_proto_depIdxs = []int32{
 	1,  // 0: qrouton.v1.Surfaces.tabs:type_name -> qrouton.v1.Tab
 	4,  // 1: qrouton.v1.ListTerminalsResponse.terminals:type_name -> qrouton.v1.SessionTerminal
-	34, // 2: qrouton.v1.SessionTerminal.kind:type_name -> qrouton.v1.TerminalKind
-	35, // 3: qrouton.v1.SessionTerminal.size:type_name -> qrouton.v1.TerminalSize
+	38, // 2: qrouton.v1.SessionTerminal.kind:type_name -> qrouton.v1.TerminalKind
+	39, // 3: qrouton.v1.SessionTerminal.size:type_name -> qrouton.v1.TerminalSize
 	6,  // 4: qrouton.v1.ViewportReport.intervals:type_name -> qrouton.v1.LineInterval
-	36, // 5: qrouton.v1.WindowServiceContentResponse.document:type_name -> qrouton.v1.Document
-	37, // 6: qrouton.v1.WindowServiceRenderDiagramsResponse.diagrams:type_name -> qrouton.v1.RenderedDiagram
+	40, // 5: qrouton.v1.WindowServiceContentResponse.document:type_name -> qrouton.v1.Document
+	41, // 6: qrouton.v1.WindowServiceRenderDiagramsResponse.diagrams:type_name -> qrouton.v1.RenderedDiagram
 	5,  // 7: qrouton.v1.WindowServiceReportViewportRequest.report:type_name -> qrouton.v1.ViewportReport
 	0,  // 8: qrouton.v1.WindowServiceSurfacesResponse.surfaces:type_name -> qrouton.v1.Surfaces
 	7,  // 9: qrouton.v1.WindowServiceFocusAssetResponse.selection:type_name -> qrouton.v1.AssetSelection
 	2,  // 10: qrouton.v1.WindowService.ListTerminals:input_type -> qrouton.v1.ListTerminalsRequest
 	8,  // 11: qrouton.v1.WindowService.OpenShell:input_type -> qrouton.v1.WindowServiceOpenShellRequest
 	10, // 12: qrouton.v1.WindowService.OpenDocument:input_type -> qrouton.v1.WindowServiceOpenDocumentRequest
-	12, // 13: qrouton.v1.WindowService.Select:input_type -> qrouton.v1.WindowServiceSelectRequest
-	14, // 14: qrouton.v1.WindowService.Reorder:input_type -> qrouton.v1.WindowServiceReorderRequest
-	16, // 15: qrouton.v1.WindowService.Content:input_type -> qrouton.v1.WindowServiceContentRequest
-	18, // 16: qrouton.v1.WindowService.RenderDiagrams:input_type -> qrouton.v1.WindowServiceRenderDiagramsRequest
-	20, // 17: qrouton.v1.WindowService.ReportViewport:input_type -> qrouton.v1.WindowServiceReportViewportRequest
-	22, // 18: qrouton.v1.WindowService.Close:input_type -> qrouton.v1.WindowServiceCloseRequest
-	24, // 19: qrouton.v1.WindowService.Surfaces:input_type -> qrouton.v1.WindowServiceSurfacesRequest
-	26, // 20: qrouton.v1.WindowService.FocusAsset:input_type -> qrouton.v1.WindowServiceFocusAssetRequest
-	28, // 21: qrouton.v1.WindowService.SaveAnswers:input_type -> qrouton.v1.WindowServiceSaveAnswersRequest
-	30, // 22: qrouton.v1.WindowService.SendSpecAnswers:input_type -> qrouton.v1.WindowServiceSendSpecAnswersRequest
-	32, // 23: qrouton.v1.WindowService.SendAuditTriage:input_type -> qrouton.v1.WindowServiceSendAuditTriageRequest
-	3,  // 24: qrouton.v1.WindowService.ListTerminals:output_type -> qrouton.v1.ListTerminalsResponse
-	9,  // 25: qrouton.v1.WindowService.OpenShell:output_type -> qrouton.v1.WindowServiceOpenShellResponse
-	11, // 26: qrouton.v1.WindowService.OpenDocument:output_type -> qrouton.v1.WindowServiceOpenDocumentResponse
-	13, // 27: qrouton.v1.WindowService.Select:output_type -> qrouton.v1.WindowServiceSelectResponse
-	15, // 28: qrouton.v1.WindowService.Reorder:output_type -> qrouton.v1.WindowServiceReorderResponse
-	17, // 29: qrouton.v1.WindowService.Content:output_type -> qrouton.v1.WindowServiceContentResponse
-	19, // 30: qrouton.v1.WindowService.RenderDiagrams:output_type -> qrouton.v1.WindowServiceRenderDiagramsResponse
-	21, // 31: qrouton.v1.WindowService.ReportViewport:output_type -> qrouton.v1.WindowServiceReportViewportResponse
-	23, // 32: qrouton.v1.WindowService.Close:output_type -> qrouton.v1.WindowServiceCloseResponse
-	25, // 33: qrouton.v1.WindowService.Surfaces:output_type -> qrouton.v1.WindowServiceSurfacesResponse
-	27, // 34: qrouton.v1.WindowService.FocusAsset:output_type -> qrouton.v1.WindowServiceFocusAssetResponse
-	29, // 35: qrouton.v1.WindowService.SaveAnswers:output_type -> qrouton.v1.WindowServiceSaveAnswersResponse
-	31, // 36: qrouton.v1.WindowService.SendSpecAnswers:output_type -> qrouton.v1.WindowServiceSendSpecAnswersResponse
-	33, // 37: qrouton.v1.WindowService.SendAuditTriage:output_type -> qrouton.v1.WindowServiceSendAuditTriageResponse
-	24, // [24:38] is the sub-list for method output_type
-	10, // [10:24] is the sub-list for method input_type
+	34, // 13: qrouton.v1.WindowService.OpenDocumentAt:input_type -> qrouton.v1.WindowServiceOpenDocumentAtRequest
+	12, // 14: qrouton.v1.WindowService.Select:input_type -> qrouton.v1.WindowServiceSelectRequest
+	14, // 15: qrouton.v1.WindowService.Reorder:input_type -> qrouton.v1.WindowServiceReorderRequest
+	16, // 16: qrouton.v1.WindowService.Content:input_type -> qrouton.v1.WindowServiceContentRequest
+	18, // 17: qrouton.v1.WindowService.RenderDiagrams:input_type -> qrouton.v1.WindowServiceRenderDiagramsRequest
+	20, // 18: qrouton.v1.WindowService.ReportViewport:input_type -> qrouton.v1.WindowServiceReportViewportRequest
+	22, // 19: qrouton.v1.WindowService.Close:input_type -> qrouton.v1.WindowServiceCloseRequest
+	24, // 20: qrouton.v1.WindowService.Surfaces:input_type -> qrouton.v1.WindowServiceSurfacesRequest
+	26, // 21: qrouton.v1.WindowService.FocusAsset:input_type -> qrouton.v1.WindowServiceFocusAssetRequest
+	28, // 22: qrouton.v1.WindowService.SaveAnswers:input_type -> qrouton.v1.WindowServiceSaveAnswersRequest
+	30, // 23: qrouton.v1.WindowService.SendSpecAnswers:input_type -> qrouton.v1.WindowServiceSendSpecAnswersRequest
+	32, // 24: qrouton.v1.WindowService.SendAuditTriage:input_type -> qrouton.v1.WindowServiceSendAuditTriageRequest
+	36, // 25: qrouton.v1.WindowService.SendTodoUpdate:input_type -> qrouton.v1.WindowServiceSendTodoUpdateRequest
+	3,  // 26: qrouton.v1.WindowService.ListTerminals:output_type -> qrouton.v1.ListTerminalsResponse
+	9,  // 27: qrouton.v1.WindowService.OpenShell:output_type -> qrouton.v1.WindowServiceOpenShellResponse
+	11, // 28: qrouton.v1.WindowService.OpenDocument:output_type -> qrouton.v1.WindowServiceOpenDocumentResponse
+	35, // 29: qrouton.v1.WindowService.OpenDocumentAt:output_type -> qrouton.v1.WindowServiceOpenDocumentAtResponse
+	13, // 30: qrouton.v1.WindowService.Select:output_type -> qrouton.v1.WindowServiceSelectResponse
+	15, // 31: qrouton.v1.WindowService.Reorder:output_type -> qrouton.v1.WindowServiceReorderResponse
+	17, // 32: qrouton.v1.WindowService.Content:output_type -> qrouton.v1.WindowServiceContentResponse
+	19, // 33: qrouton.v1.WindowService.RenderDiagrams:output_type -> qrouton.v1.WindowServiceRenderDiagramsResponse
+	21, // 34: qrouton.v1.WindowService.ReportViewport:output_type -> qrouton.v1.WindowServiceReportViewportResponse
+	23, // 35: qrouton.v1.WindowService.Close:output_type -> qrouton.v1.WindowServiceCloseResponse
+	25, // 36: qrouton.v1.WindowService.Surfaces:output_type -> qrouton.v1.WindowServiceSurfacesResponse
+	27, // 37: qrouton.v1.WindowService.FocusAsset:output_type -> qrouton.v1.WindowServiceFocusAssetResponse
+	29, // 38: qrouton.v1.WindowService.SaveAnswers:output_type -> qrouton.v1.WindowServiceSaveAnswersResponse
+	31, // 39: qrouton.v1.WindowService.SendSpecAnswers:output_type -> qrouton.v1.WindowServiceSendSpecAnswersResponse
+	33, // 40: qrouton.v1.WindowService.SendAuditTriage:output_type -> qrouton.v1.WindowServiceSendAuditTriageResponse
+	37, // 41: qrouton.v1.WindowService.SendTodoUpdate:output_type -> qrouton.v1.WindowServiceSendTodoUpdateResponse
+	26, // [26:42] is the sub-list for method output_type
+	10, // [10:26] is the sub-list for method input_type
 	10, // [10:10] is the sub-list for extension type_name
 	10, // [10:10] is the sub-list for extension extendee
 	0,  // [0:10] is the sub-list for field type_name
@@ -1906,7 +2109,7 @@ func file_qrouton_v1_windows_proto_init() {
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_qrouton_v1_windows_proto_rawDesc), len(file_qrouton_v1_windows_proto_rawDesc)),
 			NumEnums:      0,
-			NumMessages:   34,
+			NumMessages:   38,
 			NumExtensions: 0,
 			NumServices:   1,
 		},

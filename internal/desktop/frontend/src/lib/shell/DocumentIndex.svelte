@@ -3,8 +3,8 @@
   import Icon from "../core/Icon.svelte";
 
   /** Counts every session-written document without implying authorship.
-   * @type {{count?: number, open?: boolean, unseen?: boolean, onToggle?: () => void, children?: import('svelte').Snippet, [attribute: string]: any}} */
-  let { count = 0, open = false, unseen = false, onToggle, children, ...rest } = $props();
+   * @type {{count?: number, open?: boolean, onToggle?: () => void, children?: import('svelte').Snippet, [attribute: string]: any}} */
+  let { count = 0, open = false, onToggle, children, ...rest } = $props();
 
   const dismiss = () => open && onToggle?.();
 </script>
@@ -12,7 +12,7 @@
 <div class="index" use:dismissible={dismiss} {...rest}>
   <button
     class="chip"
-    class:lit={open || unseen}
+    class:lit={open}
     disabled={!onToggle}
     aria-expanded={open}
     onclick={onToggle}>

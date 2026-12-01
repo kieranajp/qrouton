@@ -619,9 +619,9 @@ func TestALeadBadgePathOpensItsDocument(t *testing.T) {
 // that window rather than stack a second copy beside it.
 func TestTheDocumentChipSelectsTheWindowTheAgentOpened(t *testing.T) {
 	w, _ := testWindows(t)
-	w.newDocument = func(string) (string, error) {
+	w.newDocument = func(*SessionState, string) (workbench.WindowOptions, error) {
 		t.Fatal("the chip opened a second window on a document already up")
-		return "", nil
+		return workbench.WindowOptions{}, nil
 	}
 
 	const doc = "thoughts/shared/plans/P006.md"
@@ -752,7 +752,7 @@ func TestChromePushesTheManifestsModePhaseAndName(t *testing.T) {
 
 	reg := testRegistry(t, dir)
 	state := reg.Current()
-	pushChrome(reg, root, nil, nil, nil, nil, emitFunc(r.Emit).Chrome)
+	pushChrome(reg, root, nil, nil, nil, railFacts{}, emitFunc(r.Emit).Chrome)
 
 	r.mu.Lock()
 	defer r.mu.Unlock()
@@ -773,7 +773,7 @@ func TestChromePushesTheManifestsModePhaseAndName(t *testing.T) {
 func welcomingFor(t *testing.T, reg *Sessions, root string, cfg *config.Config) bool {
 	t.Helper()
 	r := newFakeClient()
-	pushChrome(reg, root, cfg, nil, nil, nil, emitFunc(r.Emit).Chrome)
+	pushChrome(reg, root, cfg, nil, nil, railFacts{}, emitFunc(r.Emit).Chrome)
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	fields, ok := r.events[chromeName].(status.Fields)
@@ -851,7 +851,7 @@ func TestChromeNamesTheTerminalOfEveryBootedSessionAndTheSlugOnScreen(t *testing
 	}
 
 	reg := testRegistry(t, filepath.Join(root, "octopus"))
-	pushChrome(reg, root, nil, nil, nil, nil, emitFunc(r.Emit).Chrome)
+	pushChrome(reg, root, nil, nil, nil, railFacts{}, emitFunc(r.Emit).Chrome)
 
 	r.mu.Lock()
 	defer r.mu.Unlock()
@@ -898,7 +898,7 @@ func TestAttentionOnABackgroundSessionsListenerMarksOnlyItsRow(t *testing.T) {
 	if err := handle.Attention(context.Background(), status.ActivityWaiting, 1); err != nil {
 		t.Fatal(err)
 	}
-	pushChrome(reg, root, nil, nil, nil, nil, emitFunc(r.Emit).Chrome)
+	pushChrome(reg, root, nil, nil, nil, railFacts{}, emitFunc(r.Emit).Chrome)
 
 	r.mu.Lock()
 	defer r.mu.Unlock()
@@ -934,7 +934,7 @@ func TestOnlyTheSessionOnScreenCarriesMeasuredRepos(t *testing.T) {
 	}
 
 	measured := status.RepoStat{Name: "lifesum/svc", Role: "editing", Commits: 3, Measured: true}
-	pushChrome(testRegistry(t, shown), root, nil, map[string][]status.RepoStat{shown: {measured}}, nil, nil, emitFunc(r.Emit).Chrome)
+	pushChrome(testRegistry(t, shown), root, nil, map[string][]status.RepoStat{shown: {measured}}, nil, railFacts{}, emitFunc(r.Emit).Chrome)
 
 	r.mu.Lock()
 	defer r.mu.Unlock()
@@ -1007,38 +1007,37 @@ func TestSwitchingSessionsDropsThePreviousSessionsRepos(t *testing.T) {
 	}
 
 	reg := testRegistry(t, first)
-	pushChrome(reg, root, nil, measured, nil, nil, emitFunc(r.Emit).Chrome)
+	pushChrome(reg, root, nil, measured, nil, railFacts{}, emitFunc(r.Emit).Chrome)
 	if repos := pushedChrome(t, r).Repos; len(repos) != 1 || repos[0].Name != "lifesum/svc" {
 		t.Fatalf("chrome repos = %+v, want what was measured for the session on screen", repos)
 	}
 
 	reg.reveal(reg.add(second, []string{"/bin/cat"}, os.Environ()))
-	pushChrome(reg, root, nil, measured, nil, nil, emitFunc(r.Emit).Chrome)
+	pushChrome(reg, root, nil, measured, nil, railFacts{}, emitFunc(r.Emit).Chrome)
 	if repos := pushedChrome(t, r).Repos; len(repos) != 0 {
 		t.Fatalf("chrome repos = %+v after the switch, want none of the previous session's", repos)
 	}
 }
 
 // Every session's documents are ×N directory reads, so that count rides the slow
-// ticker. Arriving at one session is a single read on a deliberate act, so it
-// happens at once: a marker still lit after you have looked is one nobody reads.
-func TestUnseenIsRecountedForTheArrivedSessionAndOtherwiseOnlySlowly(t *testing.T) {
+// ticker and neither the fast one nor a switch repeats it.
+func TestDocumentCountsRideTheSlowTickerOnly(t *testing.T) {
 	root := t.TempDir()
 	reg := testRegistry(t, sessionDir(t, root, "octopus"))
-	var pushes, all, arrivals atomic.Int64
+	var pushes, docs, todos atomic.Int64
 	emit := func(event string, _ any) {
 		if event == chromeName {
 			pushes.Add(1)
 		}
 	}
-	counts := unseenCounts{
-		all: func(string) map[string]int {
-			all.Add(1)
+	counts := railCounts{
+		docs: func(string) map[string]int {
+			docs.Add(1)
 			return map[string]int{}
 		},
-		in: func(string) (int, bool) {
-			arrivals.Add(1)
-			return 0, true
+		todos: func(string) map[string]status.TodoRollup {
+			todos.Add(1)
+			return map[string]status.TodoRollup{}
 		},
 	}
 
@@ -1050,18 +1049,22 @@ func TestUnseenIsRecountedForTheArrivedSessionAndOtherwiseOnlySlowly(t *testing.
 	go watch(ctx, reg, root, nil, emitFunc(emit).Chrome, time.Millisecond, time.Hour, counts, newFakePulls())
 
 	waitFor(t, "the fast ticker to push repeatedly", func() bool { return pushes.Load() > 20 })
-	if got := all.Load(); got != 1 {
-		t.Fatalf("every session's unseen count ran %d times over %d pushes, want the one before the loop",
+	if got := docs.Load(); got != 1 {
+		t.Fatalf("every session's document count ran %d times over %d pushes, want the one before the loop",
 			got, pushes.Load())
 	}
-	if got := arrivals.Load(); got != 0 {
-		t.Fatalf("the fast ticker recounted an arrival %d times", got)
+	if got := todos.Load(); got != 1 {
+		t.Fatalf("every session's todos were read %d times over %d pushes, want the one before the loop", got, pushes.Load())
 	}
 
 	reg.reveal(reg.add(sessionDir(t, root, "kraken"), []string{"/bin/cat"}, os.Environ()))
-	waitFor(t, "the arrival to be recounted", func() bool { return arrivals.Load() == 1 })
-	if got := all.Load(); got != 1 {
-		t.Fatalf("switching recounted every session's unseen documents, %d counts in all", got)
+	before := pushes.Load()
+	waitFor(t, "pushes after the switch", func() bool { return pushes.Load() > before+5 })
+	if got := docs.Load(); got != 1 {
+		t.Fatalf("switching recounted every session's documents, %d counts in all", got)
+	}
+	if got := todos.Load(); got != 1 {
+		t.Fatalf("switching reread every session's todos, %d reads in all", got)
 	}
 }
 
@@ -1224,7 +1227,7 @@ func TestADeadSupervisorUnloadsItsRowAndShowBootsAReplacement(t *testing.T) {
 	}
 	waitFor(t, "the supervisor to fail", func() bool { return !dead.alive() })
 
-	pushChrome(reg, root, nil, nil, nil, nil, emitFunc(r.Emit).Chrome)
+	pushChrome(reg, root, nil, nil, nil, railFacts{}, emitFunc(r.Emit).Chrome)
 	crashed := pushedChrome(t, r)
 	if crashed.Terminal != "" {
 		t.Fatalf("the session on screen still names terminal %q after its supervisor died", crashed.Terminal)
@@ -1249,7 +1252,7 @@ func TestADeadSupervisorUnloadsItsRowAndShowBootsAReplacement(t *testing.T) {
 	if tabs := windows.surfaces(dead).Tabs; len(tabs) != 0 {
 		t.Fatalf("the reboot left the dead session's tabs open: %+v", tabs)
 	}
-	pushChrome(reg, root, nil, nil, nil, nil, emitFunc(r.Emit).Chrome)
+	pushChrome(reg, root, nil, nil, nil, railFacts{}, emitFunc(r.Emit).Chrome)
 	if got := rowTerminal(t, pushedChrome(t, r), "octopus"); got != booted.terminal {
 		t.Fatalf("the row names terminal %q, want the session just booted %q", got, booted.terminal)
 	}
@@ -1386,7 +1389,7 @@ func TestUnloadStopsOwnedResourcesAndRetainsAResumableRow(t *testing.T) {
 	if content, err := os.ReadFile(marker); err != nil || string(content) != "retained" {
 		t.Fatalf("Unload changed session files: %q, %v", content, err)
 	}
-	pushChrome(reg, root, nil, nil, nil, nil, emitFunc(r.Emit).Chrome)
+	pushChrome(reg, root, nil, nil, nil, railFacts{}, emitFunc(r.Emit).Chrome)
 	fields := pushedChrome(t, r)
 	if len(fields.Sessions) != 1 || fields.Slug != "" || fields.Terminal != "" ||
 		rowTerminal(t, fields, "octopus") != "" || fields.Sessions[0].Activity != "" {
@@ -2771,9 +2774,9 @@ func TestUncommittedAnswersAClickAndNeverATicker(t *testing.T) {
 			pushes.Add(1)
 		}
 	}
-	counts := unseenCounts{
-		all: func(string) map[string]int { return map[string]int{} },
-		in:  func(string) (int, bool) { return 0, true },
+	counts := railCounts{
+		docs:  func(string) map[string]int { return map[string]int{} },
+		todos: func(string) map[string]status.TodoRollup { return map[string]status.TodoRollup{} },
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
@@ -2923,7 +2926,7 @@ func TestCleanupRefusesADirectoryHoldingAnotherSessionsManifest(t *testing.T) {
 // does not race the background poller's own tick.
 func polledRail(t *testing.T, r *fakeClient, reg *Sessions, root string) []string {
 	t.Helper()
-	pushChrome(reg, root, nil, nil, nil, nil, emitFunc(r.Emit).Chrome)
+	pushChrome(reg, root, nil, nil, nil, railFacts{}, emitFunc(r.Emit).Chrome)
 	var slugs []string
 	for _, row := range lastChrome(t, r).Sessions {
 		slugs = append(slugs, row.Slug)

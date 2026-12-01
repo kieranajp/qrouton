@@ -226,8 +226,11 @@ func (c *Core) wire(events Events) {
 	})
 
 	windows.newShell = func() (string, error) { return shell.another(reg.Current()) }
-	windows.newDocument = func(name string) (string, error) {
-		return openDocument(windows, reg.Current(), launcher, name)
+	windows.newDocument = func(owner *SessionState, name string) (workbench.WindowOptions, error) {
+		if owner == nil || launcher == nil {
+			return workbench.WindowOptions{}, ErrNoEditorCommand
+		}
+		return launcher.Document(owner.Root(), name)
 	}
 }
 
@@ -423,17 +426,6 @@ func (s *shellWindow) spawn(owner *SessionState) (string, error) {
 		Command:     argv,
 		CloseOnExit: true,
 	})
-}
-
-func openDocument(windows *Windows, owner *SessionState, launcher Launcher, name string) (string, error) {
-	if owner == nil || launcher == nil {
-		return "", ErrNoEditorCommand
-	}
-	opts, err := launcher.Document(owner.Root(), name)
-	if err != nil {
-		return "", err
-	}
-	return windows.openStructural(owner, opts)
 }
 
 func shellLabel(n int) string {

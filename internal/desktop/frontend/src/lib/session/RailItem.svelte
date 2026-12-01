@@ -5,7 +5,7 @@
   import { rowLabel, summaryFacts } from "./rail.js";
   import { sticker, stickerControlLabel, stickerCss, stickerTitle } from "./stickers.js";
 
-  /** @type {{slug?: string, initials?: string, shortcut?: string, name?: string, repos?: {name: string}[], summary?: import("./rail.js").Summary, unseen?: number, idle?: string, selected?: boolean, dragging?: boolean, over?: boolean, onPointerDown?: (event: PointerEvent) => void, onPointerMove?: (event: PointerEvent) => void, onPointerUp?: (event: PointerEvent) => void, onPointerCancel?: (event: PointerEvent) => void, stickerId?: string, stickers?: import("./stickers.js").Sticker[], stickerBusy?: boolean, feedback?: {sequence: number, text: string, failed: boolean} | null, onSelect?: () => void, onSticker?: (event: MouseEvent) => void, onContextMenu?: (event: MouseEvent) => void}} */
+  /** @type {{slug?: string, initials?: string, shortcut?: string, name?: string, repos?: {name: string}[], summary?: import("./rail.js").Summary, docs?: number, todos?: import("./rail.js").Todos, idle?: string, selected?: boolean, dragging?: boolean, over?: boolean, onPointerDown?: (event: PointerEvent) => void, onPointerMove?: (event: PointerEvent) => void, onPointerUp?: (event: PointerEvent) => void, onPointerCancel?: (event: PointerEvent) => void, stickerId?: string, stickers?: import("./stickers.js").Sticker[], stickerBusy?: boolean, feedback?: {sequence: number, text: string, failed: boolean} | null, onSelect?: () => void, onSticker?: (event: MouseEvent) => void, onContextMenu?: (event: MouseEvent) => void}} */
   let {
     slug = "",
     initials,
@@ -13,7 +13,8 @@
     name = "",
     repos = [],
     summary = {},
-    unseen = 0,
+    docs = 0,
+    todos = {},
     idle = "",
     selected = false,
     dragging = false,
@@ -31,7 +32,7 @@
     onContextMenu,
   } = $props();
 
-  let facts = $derived(summaryFacts(summary, unseen, idle));
+  let facts = $derived(summaryFacts(summary, docs, idle, todos));
   let label = $derived(rowLabel(name, repos, facts));
   let running = $derived(Boolean(summary.running));
   let stickerItem = $derived(sticker(stickerId, stickers));
@@ -72,6 +73,8 @@
   class:running
   class:dragging
   class:over
+  class:tinted={Boolean(stickerItem)}
+  style:--sticker-tint={stickerItem ? stickerCss(stickerItem.colour) : undefined}
   data-session-slug={slug}
   role="group"
   aria-label="{name} actions"
@@ -91,7 +94,7 @@
     onclick={(event) => {
       if (event.detail === 0) onSelect?.();
     }}>
-    <SessionIdentity {initials} {shortcut} {name} {repos} {summary} {unseen} {idle} {selected} />
+    <SessionIdentity {initials} {shortcut} {name} {repos} {summary} {docs} {todos} {idle} {selected} />
   </button>
 
   <button
@@ -131,17 +134,22 @@
     box-sizing: border-box;
     flex: none;
     border: 1px solid transparent;
-    background: transparent;
+    background-color: transparent;
+  }
+
+  .tinted {
+    --tint: color-mix(in srgb, var(--sticker-tint) 9%, transparent);
+    background-image: linear-gradient(var(--tint), var(--tint));
   }
 
   .row:hover:not(.selected) {
     border-color: var(--border-default);
-    background: var(--surface-raised);
+    background-color: var(--surface-raised);
   }
 
   .selected {
     border-color: var(--accent-action);
-    background: var(--surface-raised);
+    background-color: var(--surface-raised);
     box-shadow: var(--shadow-focus);
   }
 
@@ -162,6 +170,7 @@
     min-width: 0;
     flex: 1;
     padding: calc(6px * var(--ui-scale)) calc(4px * var(--ui-scale)) calc(6px * var(--ui-scale)) calc(8px * var(--ui-scale));
+    --facts-bleed: calc(28px * var(--ui-scale));
     cursor: pointer;
     border: 0;
     background: transparent;

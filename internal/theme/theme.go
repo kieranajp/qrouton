@@ -49,6 +49,8 @@ var Roles = map[string]string{
 	RoleStateFailed:       Red,
 	RoleStateWaiting:      Peach,
 	RoleStateGuided:       Mauve,
+	RoleAttentionUnread:   Yellow,
+	RoleAttentionNeedsYou: Red,
 	RoleRepoEditing:       Green,
 	RoleRepoReference:     Blue,
 	RoleRepoOff:           Overlay1,
@@ -58,6 +60,7 @@ var Roles = map[string]string{
 	RoleArtifactNote:      Flamingo,
 	RoleArtifactExplainer: Maroon,
 	RoleArtifactAudit:     Rosewater,
+	RoleArtifactTodo:      Peach,
 	RolePullOpen:          Green,
 	RolePullMerged:        Mauve,
 	RolePullClosed:        Red,
@@ -69,9 +72,10 @@ var roleOrder = []string{
 	RoleAccentAction, RoleAccentLabel, RoleAccentLiteral, RoleActionDestructive,
 	RoleStateSelected, RoleStateSuccess, RoleStateRunning,
 	RoleStateFailed, RoleStateWaiting, RoleStateGuided,
+	RoleAttentionUnread, RoleAttentionNeedsYou,
 	RoleRepoEditing, RoleRepoReference, RoleRepoOff,
 	RoleArtifactPlan, RoleArtifactSpec, RoleArtifactResearch, RoleArtifactNote, RoleArtifactExplainer,
-	RoleArtifactAudit,
+	RoleArtifactAudit, RoleArtifactTodo,
 	RolePullOpen, RolePullMerged, RolePullClosed, RolePullDraft,
 }
 
