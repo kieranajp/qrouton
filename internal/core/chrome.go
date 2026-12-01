@@ -233,9 +233,12 @@ func pushChrome(reg *Sessions, root string, cfg *config.Config, measured map[str
 		}
 		fields.Sessions[i].Docs = rail.docs[row.Slug]
 		if row.Slug == fields.Slug {
-			// The shown row counts the very list the document menu is drawn from.
+			// The shown row counts the very list the document menu is drawn from, and
+			// agrees with the Overview, and keeps both counts once the user moves on.
 			fields.Sessions[i].Docs = len(fields.Documents)
-			// The shown row agrees with the Overview, and keeps that count once the user moves on.
+			if rail.docs != nil {
+				rail.docs[row.Slug] = len(fields.Documents)
+			}
 			shownTodos := status.Rollup(fields.Todos)
 			fields.Sessions[i].Todos = shownTodos
 			if rail.todos != nil {

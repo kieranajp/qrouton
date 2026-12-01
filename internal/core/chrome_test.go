@@ -734,12 +734,17 @@ func TestShownSessionRowCountsTheDocumentMenuList(t *testing.T) {
 	reg.reveal(reg.add(shownRoot, []string{"/bin/cat"}, os.Environ()))
 
 	renderer := newFakeClient()
-	pushChrome(reg, root, nil, map[string][]status.RepoStat{}, nil, railFacts{docs: map[string]int{"onscreen": 99}}, renderer.Emit)
+	rail := railFacts{docs: map[string]int{"onscreen": 99}}
+	pushChrome(reg, root, nil, map[string][]status.RepoStat{}, nil, rail, renderer.Emit)
 	fields := pushedChrome(t, renderer)
 	if len(fields.Documents) != 2 {
 		t.Fatalf("menu lists %d documents, want 2", len(fields.Documents))
 	}
 	if got := fields.Sessions[0].Docs; got != len(fields.Documents) {
 		t.Fatalf("shown row counts %d, menu lists %d", got, len(fields.Documents))
+	}
+	// Leaving the session must not roll its row back to the slow count.
+	if got := rail.docs["onscreen"]; got != 2 {
+		t.Fatalf("the slow count still holds %d for the shown session", got)
 	}
 }
