@@ -34,7 +34,8 @@ func Available() bool {
 // Wrap prefixes argv so systemd-run creates the scope around itself and then
 // execs argv in place, keeping its pid. --collect unloads a failed scope too.
 func Wrap(argv []string, unit string, properties ...string) []string {
-	out := append(prefix(), unitFlagPrefix+unit)
+	// systemd-run uses the full command line as the journaled description by default.
+	out := append(prefix(), unitFlagPrefix+unit, descriptionPrefix+unit)
 	for _, p := range properties {
 		out = append(out, propertyFlag, p)
 	}

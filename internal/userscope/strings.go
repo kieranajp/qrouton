@@ -11,6 +11,7 @@ const (
 	noExpandFlag        = "--expand-environment=no"
 	collectFlag         = "--collect"
 	unitFlagPrefix      = "--unit="
+	descriptionPrefix   = "--description="
 	propertyFlag        = "-p"
 	endOfFlags          = "--"
 	probeCommand        = "true"

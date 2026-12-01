@@ -13,7 +13,7 @@ import (
 func TestWrapPrefixIsExact(t *testing.T) {
 	got := Wrap([]string{"sh", "-c", "echo $HOME"}, "qrouton-tab-1.scope", "A=1")
 	want := []string{"systemd-run", "--user", "--scope", "--quiet", "--expand-environment=no", "--collect",
-		"--unit=qrouton-tab-1.scope", "-p", "A=1", "--", "sh", "-c", "echo $HOME"}
+		"--unit=qrouton-tab-1.scope", "--description=qrouton-tab-1.scope", "-p", "A=1", "--", "sh", "-c", "echo $HOME"}
 	if !reflect.DeepEqual(got, want) {
 		t.Fatalf("Wrap = %q, want %q", got, want)
 	}
