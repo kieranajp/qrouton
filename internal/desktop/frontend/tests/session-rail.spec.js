@@ -656,6 +656,18 @@ test("attention is an alert mark and docs an icon count that share a line a norm
   expect(layout.facts[1].left - layout.facts[0].right).toBeCloseTo(4, 0);
 });
 
+// Catches the unread dot crowding the status word again (a negative margin once left it 2px away).
+test("the unread dot sits 4px before the status word", async ({ page }) => {
+  const row = page.getByRole("button", { name: /^Checkout migration/ });
+  await page.evaluate(() => window.sessionRail.headline({ state: "your_turn", active: 0, attention: "unread" }));
+  const gap = await row.locator(".facts").evaluate((facts) => {
+    const dot = facts.querySelector(".unread-dot").getBoundingClientRect();
+    const word = facts.querySelector(".fact.agents .label").getBoundingClientRect();
+    return word.left - dot.right;
+  });
+  expect(gap).toBeCloseTo(4, 0);
+});
+
 test("a user-defined sticker draws its own colour and symbol, and a removed one draws none", async ({ page }) => {
   await page.evaluate(() => {
     window.sessionRailBridge.saveStickers([{ id: "a1b2c3d4", colour: "pink", symbol: "heart", label: "Ship it" }]);
