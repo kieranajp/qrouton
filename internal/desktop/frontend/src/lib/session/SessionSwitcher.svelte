@@ -46,11 +46,10 @@
         {@const row = match.row}
         <div class="option" class:active={controller.active === row.slug} id={optionID(row.slug)} role="option" aria-selected={controller.active === row.slug} aria-label={[row.dashboard ? row.name : rowLabel(row.name, row.repos, summaryFacts(row.summary, row.docs, "", row.todos)), match.context, row.slug === currentKey ? SWITCHER_CURRENT : ""].filter(Boolean).join(" · ")} onclick={() => controller.activate(row.slug)} onkeydown={(event) => { if (event.key === "Enter" || event.key === " ") { event.preventDefault(); controller.activate(row.slug); } }} onmousedown={(event) => event.preventDefault()} tabindex="-1">
           {#if row.dashboard}
-            <div class="home"><span class="tile"><Icon name="dashboard" inherit /></span><span class="title">{row.name}</span></div>
+            <div class="home"><span class="tile"><Icon name="dashboard" inherit /></span><span class="title">{row.name}</span>{#if row.slug === currentKey}<span class="current">{SWITCHER_CURRENT}</span>{/if}</div>
           {:else}
-            <SessionIdentity initials={row.initials} name={row.name} repos={row.repos} summary={row.summary} docs={row.docs} todos={row.todos} idle={row.summary?.running ? "" : age(row.opened)} context={match.context} />
+            <SessionIdentity initials={row.initials} name={row.name} repos={row.repos} summary={row.summary} docs={row.docs} todos={row.todos} idle={row.summary?.running ? "" : age(row.opened)} context={match.context} marker={row.slug === currentKey ? SWITCHER_CURRENT : ""} />
           {/if}
-          {#if row.slug === currentKey}<span class="current">{SWITCHER_CURRENT}</span>{/if}
           {#if !row.dashboard}<SessionSticker id={row.sticker} {stickers} />{/if}
         </div>
       {/each}
@@ -67,11 +66,12 @@ header { display:flex; align-items:center; justify-content:space-between; }
 h2 { margin:0; font:var(--display-xs); }
 button { background:transparent; border:1px solid var(--border-subtle); color:inherit; font:inherit; cursor:pointer; }
 input { width:100%; box-sizing:border-box; padding:calc(10px * var(--ui-scale)); background:var(--surface-app); color:inherit; border:1px solid var(--accent-action); font:inherit; }
-.results { overflow:auto; min-height:0; display:flex; flex-direction:column; gap:calc(4px * var(--ui-scale)); }
+.results { overflow:auto; scrollbar-gutter:stable; padding-right:calc(10px * var(--ui-scale)); min-height:0; display:flex; flex-direction:column; gap:calc(4px * var(--ui-scale)); }
 .option { display:flex; align-items:center; gap:calc(10px * var(--ui-scale)); border:1px solid transparent; padding:calc(8px * var(--ui-scale)); cursor:pointer; }
 .option.active { border-color:var(--accent-action); background:var(--surface-raised); }
 .option:hover { background:var(--surface-raised); }
 .current, footer { font:var(--machine-xs); color:var(--text-muted); }
+.current { margin-left:auto; }
 .error { color:var(--state-failed); }
 .home { display:flex; align-items:center; gap:calc(10px * var(--ui-scale)); min-width:0; flex:1; }
 .tile { width:calc(30px * var(--ui-scale)); height:calc(30px * var(--ui-scale)); flex:none; display:flex; align-items:center; justify-content:center; border:1px solid var(--border-subtle); color:var(--accent-action); }

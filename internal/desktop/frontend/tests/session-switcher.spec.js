@@ -309,3 +309,32 @@ test("leaving a session with its menu open closes the menu, so ⌘K opens and no
   await expect(page.locator(".titlebar").getByRole("button", { name: "Octopus" })).toHaveAttribute("aria-expanded", "false");
   await expect(page.locator(".titlebar .menu")).toHaveCount(0);
 });
+
+async function longList(page) {
+  const many = Array.from({ length: 14 }, (_, at) => ({ slug: `s${at}`, name: `Session ${at}`, initials: "S", repos: [{ name: "web" }], docs: 2, todos: { open: 3 } }));
+  await setup(page);
+  await page.evaluate((sessions) => window.shell.snapshot({ slug: "s0", sessions }), many);
+  await page.keyboard.press("Control+k");
+  await expect(page.getByRole("option")).toHaveCount(15);
+}
+
+// Catches rows, their highlight or the sticker column running under the list's scrollbar.
+test("a scrolling switcher list keeps every row and sticker clear of the scrollbar", async ({ page }) => {
+  await longList(page);
+  const gap = await page.locator(".results").evaluate((list) => {
+    const edge = list.getBoundingClientRect().left + list.clientWidth;
+    const scrolls = list.scrollHeight > list.clientHeight;
+    return { scrolls, gutter: list.offsetWidth - list.clientWidth, worst: Math.min(...[...list.querySelectorAll(".option:not(:has(.home)), .sticker-display")].map((node) => edge - node.getBoundingClientRect().right)) };
+  });
+  expect(gap.scrolls).toBe(true);
+  expect(gap.worst).toBeGreaterThan(0);
+});
+
+// Catches the Current label pushing that row's counts left of every other row's.
+test("the current row's counts end where every other row's do", async ({ page }) => {
+  await longList(page);
+  const ends = await page.locator(".option").evaluateAll((rows) => rows.filter((row) => row.querySelector(".facts")).map((row) => ({ current: row.getAttribute("aria-label").endsWith("Current"), right: Math.max(...[...row.querySelectorAll(".facts .count-icon")].map((count) => count.getBoundingClientRect().right)) })));
+  const current = ends.filter((end) => end.current);
+  expect(current).toHaveLength(1);
+  for (const end of ends) expect(Math.abs(end.right - current[0].right)).toBeLessThanOrEqual(0.5);
+});

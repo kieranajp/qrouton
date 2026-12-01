@@ -4,7 +4,7 @@
   import StageSquare from "../overview/StageSquare.svelte";
   import { stageTone } from "../workflow.js";
   import { repositoryLine, summaryFacts } from "./rail.js";
-  let { initials = "", shortcut = "", name = "", repos = [], summary = {}, docs = 0, todos = {}, idle = "", selected = false, context = "" } = $props();
+  let { initials = "", shortcut = "", name = "", repos = [], summary = {}, docs = 0, todos = {}, idle = "", selected = false, context = "", marker = "" } = $props();
   let repository = $derived(repositoryLine(repos));
   let facts = $derived(summaryFacts(summary, docs, idle, todos));
 </script>
@@ -14,7 +14,7 @@
     </div>
 
     <div class="text">
-      <div class="name">{name}</div>
+      <div class="title-line"><div class="name">{name}</div>{#if marker}<span class="marker">{marker}</span>{/if}</div>
       <div class="repositories" title={[repository.name, repository.extra].filter(Boolean).join(" ")}>
         {repository.name}{#if repository.extra}<span class="extra">{repository.extra}</span>{/if}
       </div>
@@ -77,6 +77,20 @@
     flex: 1;
   }
 
+  .title-line {
+    display: flex;
+    align-items: baseline;
+    gap: calc(8px * var(--ui-scale));
+    min-width: 0;
+  }
+
+  .marker {
+    flex: none;
+    margin-left: auto;
+    font: var(--machine-xs);
+    color: var(--text-muted);
+  }
+
   .name,
   .repositories {
     white-space: nowrap;
@@ -85,6 +99,7 @@
   }
 
   .name {
+    min-width: 0;
     font: var(--machine-md);
     font-size: calc(11px * var(--ui-scale));
     line-height: 1.35;
