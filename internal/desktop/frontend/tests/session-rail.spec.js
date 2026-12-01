@@ -653,7 +653,29 @@ test("attention is an alert mark and docs an icon count that share a line a norm
   }
   expect(layout.facts[0].left).toBeCloseTo(layout.left, 0);
   expect(layout.facts[1].top).toBeCloseTo(layout.facts[0].top, 0);
-  expect(layout.facts[1].left - layout.facts[0].right).toBeCloseTo(4, 0);
+  expect(layout.facts[1].left - layout.facts[0].right).toBeGreaterThanOrEqual(3.5);
+});
+
+// Catches counts left-packing after the status word, which starts them at a different x on every row.
+test("each row's count group ends flush with the sticker's right edge", async ({ page }) => {
+  const row = page.getByRole("button", { name: /^Checkout migration/ });
+  for (const [docs, todos] of [[1, 0], [4, 6], [7, 10], [14, 12], [3, 0]]) {
+    await page.evaluate(([docs, todos]) => window.sessionRail.counts(docs, todos), [docs, todos]);
+    await expect(row.getByRole("img", { name: `${docs} ${docs === 1 ? "doc" : "docs"}` })).toBeVisible();
+    const edges = await row.evaluate((item) => {
+      const group = item.closest(".row");
+      const counts = [...item.querySelectorAll(".facts .count-icon")].map((count) => count.getBoundingClientRect().right);
+      const word = item.querySelector(".facts .fact.agents .label, .facts .fact.unread");
+      return {
+        last: Math.max(...counts),
+        sticker: group.querySelector(".sticker").getBoundingClientRect().right,
+        wordRight: word ? word.getBoundingClientRect().right : 0,
+        firstCount: Math.min(...[...item.querySelectorAll(".facts .count-icon")].map((count) => count.getBoundingClientRect().left)),
+      };
+    });
+    expect(Math.abs(edges.last - edges.sticker), `${docs}/${todos}`).toBeLessThanOrEqual(0.5);
+    expect(edges.firstCount - edges.wordRight, `${docs}/${todos}`).toBeGreaterThanOrEqual(3.5);
+  }
 });
 
 // Catches the unread dot crowding the status word again (a negative margin once left it 2px away).

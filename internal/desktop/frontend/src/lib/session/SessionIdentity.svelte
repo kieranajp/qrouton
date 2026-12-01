@@ -19,8 +19,8 @@
         {repository.name}{#if repository.extra}<span class="extra">{repository.extra}</span>{/if}
       </div>
       <div class="facts">
-        {#each facts as fact (fact.kind)}
-          <span class="fact {fact.kind}" class:worded={!fact.icon && !fact.mark && fact.label} class:marked={fact.stage || fact.active} title={fact.mark ? (fact.title ?? fact.label) : fact.title}>
+        {#each facts as fact, at (fact.kind)}
+          <span class="fact {fact.kind}" class:pushed={fact.icon && !facts.slice(0, at).some((earlier) => earlier.icon)} class:worded={!fact.icon && !fact.mark && fact.label} class:marked={fact.stage || fact.active} title={fact.mark ? (fact.title ?? fact.label) : fact.title}>
             {#if fact.mark === "dot"}
               <span class="unread-dot" role="img" aria-label={fact.label}></span>
             {:else if fact.mark === "alert"}
@@ -124,6 +124,11 @@
     display: flex;
     flex-wrap: nowrap;
     column-gap: calc(4px * var(--ui-scale));
+    margin-right: calc(-1 * var(--facts-bleed, 0px));
+  }
+
+  .fact.pushed {
+    margin-left: auto;
   }
 
   .fact {

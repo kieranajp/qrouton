@@ -163,6 +163,7 @@
     min-width: 0;
     flex: 1;
     padding: calc(6px * var(--ui-scale)) calc(4px * var(--ui-scale)) calc(6px * var(--ui-scale)) calc(8px * var(--ui-scale));
+    --facts-bleed: calc(28px * var(--ui-scale));
     cursor: pointer;
     border: 0;
     background: transparent;

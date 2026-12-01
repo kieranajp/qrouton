@@ -26,6 +26,11 @@ test("a switcher row shows doc and todo as icon counts, labelled in full", async
   await expect(option.locator('.fact.todos [data-icon="clipboard"]')).toHaveCount(1);
   await expect(option.getByRole("img", { name: "7 todos" })).toHaveAttribute("title", "7 todos");
   await expect(option.getByRole("img", { name: "1 doc" })).toHaveAttribute("title", "1 doc");
+  const edges = await option.evaluate((el) => ({
+    last: Math.max(...[...el.querySelectorAll(".facts .count-icon")].map((count) => count.getBoundingClientRect().right)),
+    text: el.querySelector(".text").getBoundingClientRect().right,
+  }));
+  expect(Math.abs(edges.last - edges.text)).toBeLessThanOrEqual(0.5);
 });
 
 for (const mac of [true, false]) {
