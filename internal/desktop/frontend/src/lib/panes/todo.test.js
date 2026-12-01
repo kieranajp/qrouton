@@ -77,11 +77,15 @@ test("a splice refuses a line that no longer holds the item", () => {
   assert.equal(setState(TODO.replace("- [ ] Apply the migration\n", "\n- [ ] Apply the migration"), apply, "done"), null);
 });
 
-test("pending changes reattach by section and text, and the rest detach", () => {
+const OPEN = /** @type {const} */ ("open");
+const DONE = /** @type {const} */ ("done");
+const at = (section, text, where = "") => ({ section, text, where, check: "", run: "", nth: 0, twins: 1 });
+
+test("pending changes reattach by section, text and fields, and the rest detach", () => {
   const parsed = parseTodo(TODO);
   const [apply] = parsed.items;
-  const kept = { key: todoKey(apply), section: apply.section, text: apply.text, state: /** @type {const} */ ("done"), note: "" };
-  const gone = { key: todoKey({ section: "Before merge", text: "Old text", nth: 0 }), section: "Before merge", text: "Old text", state: /** @type {const} */ ("done"), note: "" };
+  const kept = { key: todoKey(apply), section: apply.section, text: apply.text, was: OPEN, state: DONE, note: "" };
+  const gone = { key: todoKey(at("Before merge", "Old text")), section: "Before merge", text: "Old text", was: OPEN, state: DONE, note: "" };
   const laid = reapply(parsed, new Map([[kept.key, kept], [gone.key, gone]]));
   assert.equal(laid.items[0].draft, kept);
   assert.equal(laid.items[1].draft, null);
@@ -90,7 +94,18 @@ test("pending changes reattach by section and text, and the rest detach", () => 
 
 // The same text under another section is another item, so it must not take the draft.
 test("a key names the section as well as the text", () => {
-  assert.notEqual(todoKey({ section: "A", text: "Ship", nth: 0 }), todoKey({ section: "B", text: "Ship", nth: 0 }));
+  assert.notEqual(todoKey(at("A", "Ship")), todoKey(at("B", "Ship")));
+});
+
+// Catches a draft following its place among same-label items onto one bound for another repository.
+test("a key tells same-label items apart by their fields, and by place only among exact twins", () => {
+  const twins = doc("- [ ] Merge", "  - Where: api", "- [ ] Merge", "  - Where: web", "- [ ] Merge", "  - Where: web", "");
+  const [api, web, again] = parseTodo(twins).items;
+  assert.notEqual(todoKey(api), todoKey(web));
+  assert.deepEqual([web.nth, web.twins, again.nth, again.twins], [0, 2, 1, 2]);
+  const swapped = doc("- [ ] Merge", "  - Where: web", "- [ ] Merge", "  - Where: api", "");
+  assert.equal(parseTodo(swapped).items.filter((item) => todoKey(item) === todoKey(api)).length, 1);
+  assert.equal(parseTodo(swapped).items.some((item) => todoKey(item) === todoKey(web)), false);
 });
 
 // Catches a PR shown twice, a bare #n linked to a guessed repository, or a tracked PR missing its state.
@@ -157,16 +172,23 @@ test("ticking the second of two items with the same text writes the second line"
   const text = doc("## Deploy", "- [ ] Restart the worker", "  - Where: eu", "- [ ] Restart the worker", "  - Where: us", "");
   const second = parseTodo(text).items[1];
   assert.equal(second.where, "us");
-  const draft = { key: todoKey(second), section: second.section, text: second.text, state: /** @type {const} */ ("done") };
+  const draft = { key: todoKey(second), section: second.section, text: second.text, was: OPEN, state: DONE };
   assert.equal(spliceDraft(text, draft), text.replace("- [ ] Restart the worker\n  - Where: us", "- [x] Restart the worker\n  - Where: us"));
 });
 
 // A tick saved after the agent wrote a note must not wipe that note.
 test("a tick with no typed note keeps the note on disk, and a typed one replaces it", () => {
   const [merge] = parseTodo(doc("- [ ] Merge", "")).items;
-  const tick = { key: todoKey(merge), section: merge.section, text: merge.text, state: /** @type {const} */ ("done") };
+  const tick = { key: todoKey(merge), section: merge.section, text: merge.text, was: OPEN, state: DONE };
   const agent = doc("- [x] Merge — live as v2.94.0", "");
   assert.equal(spliceDraft(agent, tick), agent);
   assert.equal(spliceDraft(agent, { ...tick, note: "" }), doc("- [x] Merge", ""));
   assert.equal(spliceDraft(agent, { ...tick, note: "shipped" }), doc("- [x] Merge — shipped", ""));
+});
+
+// Catches a note-only draft writing back the box it was typed against, reopening what the agent ticked.
+test("a note with no box of its own keeps the box on disk", () => {
+  const [merge] = parseTodo(doc("- [ ] Merge", "")).items;
+  const note = { key: todoKey(merge), section: merge.section, text: merge.text, was: OPEN, note: "shipped" };
+  assert.equal(spliceDraft(doc("- [x] Merge", ""), note), doc("- [x] Merge — shipped", ""));
 });

@@ -109,8 +109,8 @@
     sent = null;
     const key = todoKey(row.item);
     /** @type {Draft} */
-    // A note rides along only once typed, so a tick keeps whatever note is on disk when it saves.
-    const draft = { ...pending.get(key), key, section: row.item.section, text: row.item.text, state: row.state, ...change };
+    // Box and note ride along only once the user sets them, so a save keeps the rest as it is on disk.
+    const draft = { was: row.state, ...pending.get(key), key, section: row.item.section, text: row.item.text, ...change };
     if (typed) answers.type(key, draft);
     else answers.put(key, draft);
   }
@@ -122,7 +122,7 @@
   }
 
   /** @param {Draft} draft */
-  const written = (draft) => `- ${BOXES[draft.state]} ${draft.text}${draft.note ? ` — ${draft.note}` : ""}`;
+  const written = (draft) => `- ${BOXES[draft.state ?? draft.was]} ${draft.text}${draft.note ? ` — ${draft.note}` : ""}`;
 
   let blocked = $derived.by(() => {
     const waiting = answers.waiting;
@@ -166,8 +166,29 @@
 
 {#snippet done(of)}{of.done} of {of.total} done{/snippet}
 
+{#snippet orphans()}
+  {#if laid.detached.length > 0}
+    <div class="detached" data-detached>
+      <CapsLabel>Detached changes</CapsLabel>
+      <p class="hint">These items changed or went away while you were editing. Your change is kept here to redo.</p>
+      {#each laid.detached as draft (draft.key)}
+        <div class="orphan" data-orphan={draft.text}>
+          <p class="kept">{written(draft)}</p>
+          <div class="actions">
+            <Button variant="outline" size="sm" onclick={() => copyText(written(draft))}>Copy</Button>
+            <Button variant="ghost" size="sm" onclick={() => answers.discard(draft.key)}>Discard</Button>
+          </div>
+        </div>
+      {/each}
+    </div>
+  {/if}
+{/snippet}
+
 {#if !todo.isTodo}
   <MarkdownPane doc={shown} {id} {active} {scrollRoot} />
+  {#if laid.detached.length > 0}
+    <div class="aside">{@render orphans()}</div>
+  {/if}
 {:else}
   <ArtifactPane
     {doc}
@@ -306,21 +327,7 @@
               {/if}
             </section>
           {/each}
-          {#if laid.detached.length > 0}
-            <div class="detached" data-detached>
-              <CapsLabel>Detached changes</CapsLabel>
-              <p class="hint">These items changed or went away while you were editing. Your change is kept here to redo.</p>
-              {#each laid.detached as draft (draft.key)}
-                <div class="orphan" data-orphan={draft.text}>
-                  <p class="kept">{written(draft)}</p>
-                  <div class="actions">
-                    <Button variant="outline" size="sm" onclick={() => copyText(written(draft))}>Copy</Button>
-                    <Button variant="ghost" size="sm" onclick={() => answers.discard(draft.key)}>Discard</Button>
-                  </div>
-                </div>
-              {/each}
-            </div>
-          {/if}
+          {@render orphans()}
         </div>
       {/if}
     {/snippet}
@@ -568,6 +575,10 @@
 
   .why.failed {
     color: var(--state-failed);
+  }
+
+  .aside {
+    padding: 0 calc(34px * var(--ui-scale)) calc(26px * var(--ui-scale));
   }
 
   .detached {

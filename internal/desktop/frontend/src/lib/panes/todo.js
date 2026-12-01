@@ -17,8 +17,9 @@ const KEYS = { Where: "where", Check: "check", Run: "run" };
 const CONTAINERS = new Set(["list", "blockquote"]);
 
 /** @typedef {"open" | "done" | "skipped"} State */
-/** @typedef {{section: string, text: string, nth: number, note: string, state: State, line: number, to: number, where: string, check: string, run: string, prose: string}} Item */
-/** @typedef {{key: string, section: string, text: string, state: State, note?: string}} Draft */
+/** @typedef {{section: string, text: string, nth: number, twins: number, note: string, state: State, line: number, to: number, where: string, check: string, run: string, prose: string}} Item */
+/** A draft carries only what the user changed; `was` is the box the item showed, for writing a detached draft out.
+ * @typedef {{key: string, section: string, text: string, was: State, state?: State, note?: string}} Draft */
 
 /** @param {string} box @returns {State} */
 const stateOf = (box) => (box === "x" || box === "X" ? "done" : box === "-" ? "skipped" : "open");
@@ -61,10 +62,8 @@ export function parseTodo(text) {
     const code = [];
     visit(node, "code", (block) => void code.push({ from: block.position.start.line, to: block.position.end.line }));
     const { text: said, note } = split(found[2]);
-    const section = sectionOf(line);
-    const nth = items.filter((earlier) => earlier.section === section && earlier.text === said).length;
     /** @type {Item} */
-    const item = { section, text: said, nth, note, state: stateOf(found[1]), line, to, where: "", check: "", run: "", prose: "" };
+    const item = { section: sectionOf(line), text: said, nth: 0, twins: 1, note, state: stateOf(found[1]), line, to, where: "", check: "", run: "", prose: "" };
     const indent = new RegExp(`^ {0,${LEAD.exec(lines[line - 1])?.[0].length ?? 0}}`);
     const prose = [];
     for (let at = line + 1; at <= to; at++) {
@@ -78,6 +77,11 @@ export function parseTodo(text) {
     item.prose = prose.join("\n").replace(/^\n+/, "").trimEnd();
     items.push(item);
   });
+  for (const item of items) {
+    const twins = items.filter((other) => identity(other) === identity(item));
+    item.nth = twins.indexOf(item);
+    item.twins = twins.length;
+  }
 
   return {
     title,
@@ -87,15 +91,19 @@ export function parseTodo(text) {
   };
 }
 
-/** Items sharing a section and text are told apart by how many came before them.
- * @param {{section: string, text: string, nth: number}} item */
-export const todoKey = (item) => `${item.section}\u0000${item.text}\u0000${item.nth}`;
+/** @param {{section: string, text: string, where: string, check: string, run: string}} item */
+const identity = (item) => [item.section, item.text, item.where, item.check, item.run].join("\u0000");
+
+/** Items alike in section, text and fields are told apart by place among however many there are,
+ * so a change in that number detaches a draft rather than moving it to a twin.
+ * @param {{section: string, text: string, where: string, check: string, run: string, nth: number, twins: number}} item */
+export const todoKey = (item) => `${identity(item)}\u0000${item.nth}/${item.twins}`;
 
 /** A draft written into the text, or null once its item is gone.
  * @param {string} text @param {Draft} draft */
 export function spliceDraft(text, draft) {
   const item = parseTodo(text).items.find((item) => todoKey(item) === draft.key);
-  return item ? setState(text, item, draft.state, draft.note) : null;
+  return item ? setState(text, item, draft.state ?? item.state, draft.note) : null;
 }
 
 /** One item's line rewritten with a new box and note; undefined keeps the note it has.
@@ -113,7 +121,7 @@ export function setState(text, item, state, note) {
 }
 
 /** Lays unsaved changes back over a freshly parsed todo list. A draft whose item is
- * gone, or has new text, is detached rather than dropped.
+ * gone, or has new text or fields, is detached rather than dropped.
  * @template {Draft} D
  * @param {{items: Item[]}} parsed @param {Map<string, D>} pending */
 export function reapply(parsed, pending) {

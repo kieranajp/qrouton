@@ -224,3 +224,67 @@ test("an open at a line scrolls Document view to that item too", async ({ page }
   await page.evaluate((at) => window.focusLine(at, 1), line);
   await expect(announce).toBeInViewport();
 });
+
+const TWINS = ["# Rollout", "", "## Ship", "", "- [ ] Merge the PR", "  - Where: backend", "- [ ] Merge the PR", "  - Where: frontend", ""].join("\n");
+const twin = (page, where) => item(page, "Merge the PR").filter({ has: page.locator("[data-where]", { hasText: where }) });
+
+// Catches a pending tick following the occurrence number onto a same-label item for another repo.
+test("a tick stays on its item when the agent swaps two items with the same label", async ({ page }) => {
+  await open(page);
+  await page.evaluate((text) => window.pushContent(text), TWINS);
+  const swapped = TWINS.replace("Where: backend", "Where: @@").replace("Where: frontend", "Where: backend").replace("Where: @@", "Where: frontend");
+  await page.evaluate((text) => window.staleOnce(text), swapped);
+
+  await twin(page, "backend").getByRole("checkbox").click();
+  await expect(twin(page, "backend").locator(".message")).toContainText("changed on disk");
+  await expect(twin(page, "backend").getByRole("checkbox")).toBeChecked();
+  await expect(twin(page, "frontend").getByRole("checkbox")).not.toBeChecked();
+
+  await twin(page, "backend").locator("[data-retry]").click();
+  await expect.poll(async () => (await saves(page)).length).toBe(2);
+  expect((await saves(page))[1][2]).toBe(swapped.replace("- [ ] Merge the PR\n  - Where: backend", "- [x] Merge the PR\n  - Where: backend"));
+});
+
+// Catches a pending tick landing on whichever same-label item now holds its place once its own fields changed.
+test("a tick is detached when its item's fields changed and no item matches it", async ({ page }) => {
+  await open(page);
+  await page.evaluate((text) => window.pushContent(text), TWINS);
+  await page.evaluate((text) => window.staleOnce(text), TWINS.replace("Where: backend", "Where: api"));
+
+  await twin(page, "backend").getByRole("checkbox").click();
+  await expect(page.locator('[data-orphan="Merge the PR"]')).toHaveText(/- \[x\] Merge the PR/);
+  await expect(twin(page, "api").getByRole("checkbox")).not.toBeChecked();
+  await expect(twin(page, "frontend").getByRole("checkbox")).not.toBeChecked();
+});
+
+// Catches a retried note writing back the state the item had when typing began, reopening what the agent closed.
+test("saving a note again keeps the tick the agent made meanwhile", async ({ page }) => {
+  await open(page);
+  const ticked = await page.evaluate(() => window.TODO.replace("- [ ] Announce in the channel", "- [x] Announce in the channel"));
+  await page.evaluate((text) => window.staleOnce(text), ticked);
+
+  const announce = item(page, "Announce in the channel");
+  await announce.locator("input.note").fill("posted at noon");
+  await page.locator("[data-tally]").click();
+  await expect(announce.locator(".message")).toContainText("changed on disk");
+  await expect(announce.getByRole("checkbox")).toBeChecked();
+
+  await announce.locator("[data-retry]").click();
+  await expect.poll(async () => (await saves(page)).length).toBe(2);
+  expect((await saves(page))[1][2]).toBe(ticked.replace("- [x] Announce in the channel", "- [x] Announce in the channel — posted at noon"));
+});
+
+// Catches the copy and discard controls vanishing with the item list when the agent removes the last item.
+test("a tick detached by the last item going away can still be copied or discarded", async ({ page }) => {
+  await open(page);
+  await page.evaluate((text) => window.pushContent(text), "# Rollout\n\n- [ ] Ship it\n");
+  await page.evaluate((text) => window.staleOnce(text), "# Rollout\n\nNothing left to do.\n");
+
+  await item(page, "Ship it").getByRole("checkbox").click();
+  const orphan = page.locator('[data-orphan="Ship it"]');
+  await expect(orphan).toHaveText(/- \[x\] Ship it/);
+  await orphan.getByRole("button", { name: "Copy" }).click();
+  expect(await page.evaluate(() => window.clipboardText)).toBe("- [x] Ship it");
+  await orphan.getByRole("button", { name: "Discard" }).click();
+  await expect(page.locator("[data-detached]")).toHaveCount(0);
+});
