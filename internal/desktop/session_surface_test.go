@@ -11,6 +11,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 
@@ -252,7 +253,11 @@ func TestADeckPictureWhoseNameIsNotUTF8IsServed(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(decks, "deck.md"), []byte("---\nmarp: true\n---\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(filepath.Join(decks, "image-\xff.png"), []byte("\x89PNG picture"), 0o644); err != nil {
+	err := os.WriteFile(filepath.Join(decks, "image-\xff.png"), []byte("\x89PNG picture"), 0o644)
+	if errors.Is(err, syscall.EILSEQ) {
+		t.Skip("this filesystem only stores UTF-8 names, as APFS does")
+	}
+	if err != nil {
 		t.Fatal(err)
 	}
 	id := a.open(t, workbench.WindowOptions{Kind: workbench.KindDocument, Format: workbench.FormatMarkdown, Deck: true,
