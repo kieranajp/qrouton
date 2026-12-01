@@ -524,6 +524,12 @@ test("a row's headline says what its root is doing", async ({ page }) => {
   await expect(row().locator(".fact.tool")).toHaveCount(0);
   await expect(row()).not.toContainText("Bash");
 
+  await headline({ state: "waiting_agents", active: 3 });
+  await expect(row().locator(".fact.agents")).toHaveText("2 agents");
+  await expect(row()).not.toContainText("Waiting on agents");
+  await headline({ state: "waiting_agents", active: 2 });
+  await expect(row().locator(".fact.agents")).toHaveText("1 agent");
+
   await headline({ state: "needs_you", reason: "Which branch should I cut from?", active: 1, attention: "unread" });
   const attention = row().locator(".fact.attention");
   await expect(attention).toHaveText(/Needs you/);
@@ -538,8 +544,30 @@ test("a row's headline says what its root is doing", async ({ page }) => {
   await expect(row().locator(".fact.agents")).toHaveText(/Idle/);
 });
 
-// Catches the new-docs fact reverting to words, losing its token colour, or the icon drifting from its number.
-test("the new-docs fact is a number then a document icon in the guided colour, tight together", async ({ page }) => {
+// Catches the status wrapping the doc or todo count onto a second line, or a long status squeezing them out.
+test("the agent status, doc count and todo count share one line at the rail's width", async ({ page }) => {
+  const row = page.getByRole("button", { name: /^Checkout migration/ });
+  await page.evaluate(() => {
+    window.sessionRail.headline({ state: "waiting_agents", active: 12345678 });
+    window.sessionRail.counts(14, 27);
+  });
+  const lines = await row.locator(".facts").evaluate((facts) => {
+    const box = (node) => node.getBoundingClientRect();
+    const parts = [...facts.querySelectorAll(".fact")].map((fact) => ({ kind: fact.classList[1], ...box(fact).toJSON() }));
+    return { facts: box(facts).toJSON(), parts };
+  });
+  expect(lines.parts.map((part) => part.kind)).toEqual(["agents", "docs", "todos"]);
+  for (const part of lines.parts) {
+    expect(part.top).toBe(lines.parts[0].top);
+    expect(part.right).toBeLessThanOrEqual(lines.facts.right + 0.5);
+    expect(part.width).toBeGreaterThan(0);
+  }
+  await expect(row.locator(".fact.docs")).toBeVisible();
+  await expect(row.locator(".fact.todos")).toBeVisible();
+});
+
+// Catches the new-docs fact reverting to words, losing its token colour, or the icon drifting from its number or trailing it.
+test("the new-docs fact is a document icon then a number in the guided colour, tight together", async ({ page }) => {
   const fact = page.getByRole("button", { name: /^Checkout migration/ }).locator(".fact.docs");
   await expect(fact).toHaveCSS("color", await token(page, "--state-guided"));
   await expect(fact.locator("svg")).toHaveCSS("color", await token(page, "--state-guided"));
@@ -547,16 +575,16 @@ test("the new-docs fact is a number then a document icon in the guided colour, t
     const number = el.querySelector(".number").getBoundingClientRect();
     const icon = el.querySelector("svg").getBoundingClientRect();
     const box = el.getBoundingClientRect();
-    return { gap: icon.left - number.right, numberFirst: number.left < icon.left, centre: Math.abs((number.top + number.bottom) / 2 - (icon.top + icon.bottom) / 2), size: icon.width, height: box.height };
+    return { gap: number.left - icon.right, iconFirst: icon.left < number.left, centre: Math.abs((number.top + number.bottom) / 2 - (icon.top + icon.bottom) / 2), size: icon.width, height: box.height };
   });
-  expect(geometry.numberFirst).toBe(true);
+  expect(geometry.iconFirst).toBe(true);
   expect(geometry.gap).toBeLessThanOrEqual(3);
   expect(geometry.centre).toBeLessThanOrEqual(2);
   expect(geometry.size).toBe(12);
 });
 
 // Catches the todo fact reverting to words, drifting off the todo token, or the cards and rail disagreeing on its look.
-test("the todo fact is a number then a clipboard icon in the todo colour, labelled in full", async ({ page }) => {
+test("the todo fact is a clipboard icon then a number in the todo colour, labelled in full", async ({ page }) => {
   const row = page.getByRole("button", { name: /^Session 2 · .* 7 todos$/ });
   const fact = row.locator(".fact.todos");
   await expect(fact).toHaveText("7");

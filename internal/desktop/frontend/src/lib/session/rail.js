@@ -39,11 +39,13 @@ export function summaryFacts(summary = {}, docs = 0, idleAge = "", todos = {}) {
     facts.push({ kind: "agents", label: idleAge ? `Idle · ${idleAge}` : "Idle" });
   } else if (state && state !== AGENT_STATES.NEEDS_YOU) {
     const agents = Math.max(0, (summary.active ?? 0) - 1);
-    const count = summary.coverage === AGENT_COVERAGE.FULL && agents ? ` · ${agents} ${agents === 1 ? "agent" : "agents"}` : "";
+    const known = summary.coverage === AGENT_COVERAGE.FULL && agents > 0;
+    const count = `${agents} ${agents === 1 ? "agent" : "agents"}`;
+    const words = capital(stateWords({ state, tool: summary.tool }, summary.tools ?? true));
     const active = BUSY.includes(state);
     facts.push({
       kind: "agents",
-      label: capital(stateWords({ state, tool: summary.tool }, summary.tools ?? true)) + count,
+      label: !known ? words : state === AGENT_STATES.WAITING_AGENTS ? count : `${words} · ${count}`,
       active,
       ...(active && summary.stage ? { stage: summary.stage } : {}),
     });

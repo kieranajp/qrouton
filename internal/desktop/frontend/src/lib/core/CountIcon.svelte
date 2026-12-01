@@ -6,7 +6,7 @@
 </script>
 
 <span class="count-icon" role="img" aria-label={label} title={label}>
-  <span class="number">{count}</span><Icon name={icon} inherit />
+  <Icon name={icon} inherit /><span class="number">{count}</span>
 </span>
 
 <style>

@@ -26,7 +26,7 @@
             {:else if fact.kind === "agents" && fact.stage}
               <span class="stage"><StageSquare tone={stageTone(fact.stage)} done live /></span>
             {:else if fact.kind === "agents" && fact.active}<Icon name="running" />{/if}
-            {#if !fact.icon}{fact.label}{/if}
+            {#if !fact.icon}<span class="label">{fact.label}</span>{/if}
           </span>
         {/each}
       </div>
@@ -118,9 +118,8 @@
 
   .facts {
     display: flex;
-    flex-wrap: wrap;
+    flex-wrap: nowrap;
     column-gap: calc(6px * var(--ui-scale));
-    row-gap: 1px;
   }
 
   .fact {
@@ -129,6 +128,17 @@
     display: inline-flex;
     align-items: center;
     gap: calc(3px * var(--ui-scale));
+  }
+
+  .fact.agents {
+    flex: 0 1 auto;
+    min-width: 0;
+  }
+
+  .label {
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
   }
 
   .stage {

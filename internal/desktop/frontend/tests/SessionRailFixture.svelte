@@ -65,6 +65,10 @@
     );
   }
 
+  function counts(docs, open) {
+    sessions = sessions.map((session) => (session.slug === "checkout" ? { ...session, docs, todos: { open } } : session));
+  }
+
   function load(slug) {
     sessions = sessions.map((session) =>
       session.slug === slug
@@ -81,6 +85,7 @@
     setProfiles: (groups) => (profiles = groups),
     stateless,
     headline,
+    counts,
     shown: (slug) => {
       selected = slug;
       load(slug);

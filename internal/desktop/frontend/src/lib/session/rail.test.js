@@ -55,7 +55,13 @@ test("a row's headline names the root's state, and its live agents", () => {
     { kind: "agents", label: "Thinking", active: true },
   ]);
   assert.deepEqual(summaryFacts({ ...running, state: "waiting_agents", active: 2 }), [
-    { kind: "agents", label: "Waiting on agents · 1 agent", active: true },
+    { kind: "agents", label: "1 agent", active: true },
+  ]);
+  assert.deepEqual(summaryFacts({ ...running, state: "waiting_agents", active: 3 }), [
+    { kind: "agents", label: "2 agents", active: true },
+  ]);
+  assert.deepEqual(summaryFacts({ running: true, coverage: "root", state: "waiting_agents", active: 3 }), [
+    { kind: "agents", label: "Waiting on agents", active: true },
   ]);
   assert.deepEqual(summaryFacts({ ...running, state: "your_turn", active: 1, attention: "unread" }), [
     { kind: "attention", label: "Unread" },
