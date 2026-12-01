@@ -195,7 +195,6 @@
     flex: none;
     width: calc(6px * var(--ui-scale));
     height: calc(6px * var(--ui-scale));
-    border-radius: 50%;
     background: currentColor;
   }
 
