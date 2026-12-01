@@ -14,6 +14,20 @@ async function setup(page) {
   await expect.poll(() => page.evaluate(() => window.shell.started())).toContainEqual(["Windows", "dock"]);
 }
 const query = (page) => page.getByRole("combobox");
+// Catches the switcher falling back to word facts, or dropping the number or icon the rail shows.
+test("a switcher row shows new docs and todos as icon counts, labelled in full", async ({ page }) => {
+  await setup(page);
+  await page.evaluate((sessions) => window.shell.snapshot({ sessions: sessions.map((row) => (row.slug === "switcher" ? { ...row, unseen: 1, todos: { open: 7 } } : row)) }), rows);
+  await page.keyboard.press("Control+k");
+  const option = page.getByRole("option", { name: /Session Switcher .* 1 new doc · 7 todos/ });
+  await expect(option.locator(".fact.unseen")).toHaveText("1");
+  await expect(option.locator('.fact.unseen [data-icon="document"]')).toHaveCount(1);
+  await expect(option.locator(".fact.todos")).toHaveText("7");
+  await expect(option.locator('.fact.todos [data-icon="clipboard"]')).toHaveCount(1);
+  await expect(option.getByRole("img", { name: "7 todos" })).toHaveAttribute("title", "7 todos");
+  await expect(option.getByRole("img", { name: "1 new doc" })).toHaveAttribute("title", "1 new doc");
+});
+
 for (const mac of [true, false]) {
   test.describe(mac ? "macOS" : "Linux", () => {
     test.use({ userAgent: mac ? "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7)" : "Mozilla/5.0 (X11; Linux x86_64)" });

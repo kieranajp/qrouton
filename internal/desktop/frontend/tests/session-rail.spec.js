@@ -27,7 +27,10 @@ test("rows name one repository, count the rest, and state their facts at once", 
   await expect(selected).not.toContainText("a-very-long-editing-repository-name");
   await expect(selected).toContainText("Unread");
   await expect(selected).toContainText("2 active");
-  await expect(selected).toContainText("3 new docs");
+  const docs = selected.locator(".fact.unseen");
+  await expect(docs).toHaveText("3");
+  await expect(docs.locator('[data-icon="document"]')).toHaveCount(1);
+  await expect(docs.getByRole("img", { name: "3 new docs" })).toHaveAttribute("title", "3 new docs");
 
   await expect(page.getByRole("button", { name: /Session 2 · No editing repositories/ })).toContainText(
     "No editing repositories",
@@ -535,14 +538,44 @@ test("a row's headline says what its root is doing", async ({ page }) => {
   await expect(row().locator(".fact.agents")).toHaveText(/Idle/);
 });
 
-test("attention and new docs are text facts that wrap whole inside a growing row", async ({ page }) => {
+// Catches the new-docs fact reverting to words, losing its token colour, or the icon drifting from its number.
+test("the new-docs fact is a number then a document icon in the guided colour, tight together", async ({ page }) => {
+  const fact = page.getByRole("button", { name: /^Checkout migration/ }).locator(".fact.unseen");
+  await expect(fact).toHaveCSS("color", await token(page, "--state-guided"));
+  await expect(fact.locator("svg")).toHaveCSS("color", await token(page, "--state-guided"));
+  const geometry = await fact.evaluate((el) => {
+    const number = el.querySelector(".number").getBoundingClientRect();
+    const icon = el.querySelector("svg").getBoundingClientRect();
+    const box = el.getBoundingClientRect();
+    return { gap: icon.left - number.right, numberFirst: number.left < icon.left, centre: Math.abs((number.top + number.bottom) / 2 - (icon.top + icon.bottom) / 2), size: icon.width, height: box.height };
+  });
+  expect(geometry.numberFirst).toBe(true);
+  expect(geometry.gap).toBeLessThanOrEqual(3);
+  expect(geometry.centre).toBeLessThanOrEqual(2);
+  expect(geometry.size).toBe(12);
+});
+
+// Catches the todo fact reverting to words, drifting off the todo token, or the cards and rail disagreeing on its look.
+test("the todo fact is a number then a clipboard icon in the todo colour, labelled in full", async ({ page }) => {
+  const row = page.getByRole("button", { name: /^Session 2 · .* 7 todos$/ });
+  const fact = row.locator(".fact.todos");
+  await expect(fact).toHaveText("7");
+  await expect(fact.locator('[data-icon="clipboard"]')).toHaveCount(1);
+  await expect(fact.getByRole("img", { name: "7 todos" })).toHaveAttribute("title", "7 todos");
+  await expect(fact).toHaveCSS("color", await token(page, "--artifact-todo"));
+  await expect(fact.locator("svg")).toHaveCSS("color", await token(page, "--artifact-todo"));
+  await expect(page.getByRole("button", { name: /^Checkout migration/ }).locator(".fact.todos")).toHaveCount(0);
+});
+
+test("attention is a text fact and new docs an icon count that share a line a normal gap apart", async ({ page }) => {
   const row = () => page.getByRole("button", { name: /^Checkout migration/ });
   const headline = (summary) => page.evaluate((s) => window.sessionRail.headline(s), summary);
   await expect.poll(() => page.locator(".rail").evaluate((el) => el.getBoundingClientRect().width)).toBe(200);
   await headline({ state: "needs_you", active: 1, attention: "unread" });
   const facts = row().locator(".facts");
-  await expect(facts.locator(".fact")).toHaveText(["Needs you", "3 new docs"]);
-  await expect(facts.locator(".fact.attention [data-icon], .fact.unseen [data-icon]")).toHaveCount(0);
+  await expect(facts.locator(".fact")).toHaveText(["Needs you", "3"]);
+  await expect(facts.locator(".fact.attention [data-icon]")).toHaveCount(0);
+  await expect(facts.locator(".fact.unseen [data-icon]")).toHaveCount(1);
 
   const layout = await facts.evaluate((el) => {
     const line = parseFloat(getComputedStyle(el).fontSize) * 2;
@@ -553,17 +586,18 @@ test("attention and new docs are text facts that wrap whole inside a growing row
       item,
       facts: [...el.querySelectorAll(".fact")].map((fact) => {
         const box = fact.getBoundingClientRect();
-        return { left: box.left, top: box.top, bottom: box.bottom, height: box.height, clipped: fact.scrollWidth > fact.clientWidth };
+        return { left: box.left, right: box.right, top: box.top, bottom: box.bottom, height: box.height, clipped: fact.scrollWidth > fact.clientWidth };
       }),
     };
   });
   for (const fact of layout.facts) {
     expect(fact.height).toBeLessThan(layout.line);
     expect(fact.clipped).toBe(false);
-    expect(fact.left).toBeCloseTo(layout.left, 0);
     expect(fact.bottom).toBeLessThanOrEqual(layout.item.bottom);
   }
-  expect(layout.facts[1].top).toBeGreaterThan(layout.facts[0].top);
+  expect(layout.facts[0].left).toBeCloseTo(layout.left, 0);
+  expect(layout.facts[1].top).toBeCloseTo(layout.facts[0].top, 0);
+  expect(layout.facts[1].left - layout.facts[0].right).toBeCloseTo(6, 0);
 });
 
 test("a user-defined sticker draws its own colour and symbol, and a removed one draws none", async ({ page }) => {

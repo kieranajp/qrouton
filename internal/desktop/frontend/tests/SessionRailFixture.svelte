@@ -30,6 +30,7 @@
       repos: [],
       summary: { attention: "none", active: 0, coverage: "none", running: false },
       unseen: 0,
+      todos: index === 0 ? { open: 7 } : undefined,
       opened: new Date(Date.now() - (index + 1) * 86400000).toISOString(),
       sticker: "",
       runner: index === 0 ? "codex" : "claude",

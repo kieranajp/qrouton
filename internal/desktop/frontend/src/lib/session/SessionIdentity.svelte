@@ -1,4 +1,5 @@
 <script>
+  import CountIcon from "../core/CountIcon.svelte";
   import Icon from "../core/Icon.svelte";
   import StageSquare from "../overview/StageSquare.svelte";
   import { stageTone } from "../workflow.js";
@@ -20,10 +21,12 @@
       <div class="facts">
         {#each facts as fact (fact.kind)}
           <span class="fact {fact.kind}" title={fact.title}>
-            {#if fact.kind === "agents" && fact.stage}
+            {#if fact.icon}
+              <CountIcon count={fact.count ?? 0} icon={fact.icon} label={fact.label} />
+            {:else if fact.kind === "agents" && fact.stage}
               <span class="stage"><StageSquare tone={stageTone(fact.stage)} done live /></span>
             {:else if fact.kind === "agents" && fact.active}<Icon name="running" />{/if}
-            {fact.label}
+            {#if !fact.icon}{fact.label}{/if}
           </span>
         {/each}
       </div>

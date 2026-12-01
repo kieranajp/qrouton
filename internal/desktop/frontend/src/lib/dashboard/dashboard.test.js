@@ -251,17 +251,17 @@ const todo = (text, line) => ({ text, section: "Ship", where: "", path: "thought
 
 // Catches a todo line on a card whose todos are all done.
 test("a card's todo line counts the open items", () => {
-  assert.equal(todoLine({ open: 3, items: [] }), "3 todos");
-  assert.equal(todoLine({ open: 1, items: [] }), "1 todo");
-  assert.equal(todoLine({ open: 0, items: [] }), "");
-  assert.equal(todoLine(undefined), "");
+  assert.deepEqual(todoLine({ open: 3, items: [] }), { kind: "todos", label: "3 todos", count: 3, icon: "clipboard" });
+  assert.equal(todoLine({ open: 1, items: [] })?.label, "1 todo");
+  assert.equal(todoLine({ open: 0, items: [] }), null);
+  assert.equal(todoLine(undefined), null);
 });
 
-// Catches the card and the rail drifting apart on wording for the same roll-up.
-test("a card's todo line reads as the rail's todo fact for the same roll-up", () => {
+// Catches the card and the rail drifting apart on number, icon or wording for the same roll-up.
+test("a card's todo line is the rail's todo fact for the same roll-up", () => {
   for (const open of [1, 3]) {
     const fact = summaryFacts({ running: false }, 0, "", { open }).find((f) => f.kind === "todos");
-    assert.equal(todoLine({ open, items: [] }), fact?.label);
+    assert.deepEqual(todoLine({ open, items: [] }), fact);
   }
 });
 

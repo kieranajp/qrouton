@@ -261,7 +261,9 @@ test.describe("the header line", () => {
 // Catches a card that hides its todos, colours the count off the rail's todo token, or lists more than the next open item.
 test("a card with open todos counts them, then lists the next one on a line", async ({ page }) => {
   const todos = card(page, "session-2").locator(".todos");
-  await expect(todos.locator(".tally")).toHaveText("3 todos");
+  await expect(todos.locator(".tally")).toHaveText("3");
+  await expect(todos.locator('.tally [data-icon="clipboard"]')).toHaveCount(1);
+  await expect(todos.locator(".tally").getByRole("img", { name: "3 todos" })).toHaveAttribute("title", "3 todos");
   await expect(todos.locator(".tally")).toHaveCSS("color", await page.evaluate(() => {
     const probe = document.createElement("span");
     probe.style.color = "var(--artifact-todo)";

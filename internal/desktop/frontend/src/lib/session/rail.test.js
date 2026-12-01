@@ -10,7 +10,7 @@ test("summary facts preserve attention, agent, and unseen order", () => {
   assert.deepEqual(facts, [
     { kind: "attention", label: "Unread" },
     { kind: "agents", label: "3 active", active: true },
-    { kind: "unseen", label: "2 new docs" },
+    { kind: "unseen", label: "2 new docs", count: 2, icon: "document" },
   ]);
   assert.equal(rowLabel("Checkout", [{ name: "acme/web" }], facts),
     "Checkout · acme/web · Unread · 3 active · 2 new docs");
@@ -104,12 +104,12 @@ test("rows that are not busy drop a stage they were given", () => {
 test("open todos sit after the new docs", () => {
   assert.deepEqual(summaryFacts({ running: false }, 2, "", { open: 3 }), [
     { kind: "agents", label: "Idle" },
-    { kind: "unseen", label: "2 new docs" },
-    { kind: "todos", label: "3 todos" },
+    { kind: "unseen", label: "2 new docs", count: 2, icon: "document" },
+    { kind: "todos", label: "3 todos", count: 3, icon: "clipboard" },
   ]);
   assert.deepEqual(summaryFacts({ running: false }, 0, "", { open: 1 }), [
     { kind: "agents", label: "Idle" },
-    { kind: "todos", label: "1 todo" },
+    { kind: "todos", label: "1 todo", count: 1, icon: "clipboard" },
   ]);
 });
 

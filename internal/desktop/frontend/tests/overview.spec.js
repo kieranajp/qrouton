@@ -445,8 +445,11 @@ test("one button per todo document, titled and counted like the rail, with no co
   expect(await page.locator(".summary").evaluate((el) => el.nextElementSibling?.classList.contains("todos"))).toBe(true);
   const buttons = page.locator(".todos").getByRole("button");
   await expect(buttons).toHaveCount(3);
-  await expect(buttons.nth(0)).toHaveText(/^\s*Rollout\s+3 todos\s*$/);
-  await expect(buttons.nth(1)).toHaveText(/^\s*Keys\s+1 todo\s*$/);
+  await expect(buttons.nth(0)).toHaveText(/^\s*Rollout\s+3\s*$/);
+  await expect(buttons.nth(1)).toHaveText(/^\s*Keys\s+1\s*$/);
+  await expect(buttons.nth(0).locator('[data-icon="clipboard"]')).toHaveCount(1);
+  await expect(buttons.nth(0).getByRole("img", { name: "3 todos" })).toHaveAttribute("title", "3 todos");
+  await expect(buttons.nth(1).getByRole("img", { name: "1 todo" })).toHaveAttribute("title", "1 todo");
   await expect(buttons.nth(2)).toHaveText("Wrapped up");
   await expect(buttons.nth(2).locator(".count")).toHaveCount(0);
   await expect(buttons.nth(0).locator(".count")).toHaveCSS("color", await page.evaluate(() => {

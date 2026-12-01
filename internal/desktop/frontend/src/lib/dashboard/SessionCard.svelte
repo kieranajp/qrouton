@@ -1,6 +1,7 @@
 <script>
   import { tick } from "svelte";
   import { age } from "../relative.js";
+  import CountIcon from "../core/CountIcon.svelte";
   import { shortcut } from "../shortcuts.js";
   import { SHOWN_PULLS, repoList, showMore, showMoreLabel, todoItems, todoLine } from "./dashboard.js";
   import PullBlock from "./PullBlock.svelte";
@@ -39,7 +40,7 @@
   </button>
   {#if todos}
     <div class="todos">
-      <p class="tally">{todos}</p>
+      <p class="tally"><CountIcon count={todos.count ?? 0} icon={todos.icon ?? "clipboard"} label={todos.label} /></p>
       {#each items as item (`${item.path}:${item.line}`)}
         <button
           type="button"
