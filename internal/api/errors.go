@@ -42,6 +42,11 @@ var wireErrors = []struct {
 	{core.ErrNoConversation, codes.FailedPrecondition, "NO_CONVERSATION"},
 	{core.ErrProfileUnswitchable, codes.FailedPrecondition, "PROFILE_UNSWITCHABLE"},
 	{core.ErrGroupNotDrained, codes.Aborted, "GROUP_NOT_DRAINED"},
+	{core.ErrNoEditorCommand, codes.FailedPrecondition, "NO_EDITOR_COMMAND"},
+	{core.ErrNoViewport, codes.FailedPrecondition, "NO_VIEWPORT"},
+	{core.ErrDocumentChanged, codes.Aborted, "DOCUMENT_CHANGED"},
+	{core.ErrWrongSend, codes.InvalidArgument, "WRONG_SEND"},
+	{core.ErrBugReportStale, codes.FailedPrecondition, "BUG_REPORT_STALE"},
 	{ErrNoSubscriber, codes.FailedPrecondition, "NO_SUBSCRIBER"},
 	{ErrAssetChanged, codes.Aborted, "ASSET_CHANGED"},
 }

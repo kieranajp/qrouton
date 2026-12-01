@@ -510,7 +510,7 @@ func windowsRows() []adapterRow {
 		{"Windows.OpenDocument", func(t *testing.T) {
 			a := newAdapterWorkbench(t)
 			_, err := (&Windows{windows: a.in.windows}).OpenDocument("thoughts/notes.md")
-			if !refusedWith(err, core.ErrNoEditorCommand) {
+			if !errors.Is(err, core.ErrNoEditorCommand) {
 				t.Fatalf("OpenDocument with no editor = %v", err)
 			}
 		}},
@@ -606,7 +606,7 @@ func windowsRows() []adapterRow {
 		{"Windows.ReportViewport", func(t *testing.T) {
 			a := newAdapterWorkbench(t)
 			id := a.terminal(t, "exec cat")
-			if err := (&Windows{windows: a.in.windows}).ReportViewport(id, json.RawMessage(`{"epoch":0,"seq":1,"available":false,"selected":false,"intervals":[]}`)); !refusedWith(err, core.ErrNoViewport) {
+			if err := (&Windows{windows: a.in.windows}).ReportViewport(id, json.RawMessage(`{"epoch":0,"seq":1,"available":false,"selected":false,"intervals":[]}`)); !errors.Is(err, core.ErrNoViewport) {
 				t.Fatalf("a terminal's viewport report = %v, want ErrNoViewport", err)
 			}
 		}},
@@ -644,21 +644,21 @@ func windowsRows() []adapterRow {
 		{"Windows.SaveAnswers", func(t *testing.T) {
 			a := newAdapterWorkbench(t)
 			id := a.document(t, "thoughts/shared/specs/S1-x.md", "# spec")
-			if _, err := (&Windows{windows: a.in.windows}).SaveAnswers(id, "stale", "# answered"); !refusedWith(err, core.ErrDocumentChanged) {
+			if _, err := (&Windows{windows: a.in.windows}).SaveAnswers(id, "stale", "# answered"); !errors.Is(err, core.ErrDocumentChanged) {
 				t.Fatalf("a save against a stale hash = %v, want ErrDocumentChanged", err)
 			}
 		}},
 		{"Windows.SendSpecAnswers", func(t *testing.T) {
 			a := newAdapterWorkbench(t)
 			id := a.document(t, "thoughts/shared/audits/A1-x.md", "# audit")
-			if err := (&Windows{windows: a.in.windows}).SendSpecAnswers(id); !refusedWith(err, core.ErrWrongSend) {
+			if err := (&Windows{windows: a.in.windows}).SendSpecAnswers(id); !errors.Is(err, core.ErrWrongSend) {
 				t.Fatalf("sending spec answers from an audit = %v, want ErrWrongSend", err)
 			}
 		}},
 		{"Windows.SendAuditTriage", func(t *testing.T) {
 			a := newAdapterWorkbench(t)
 			id := a.document(t, "thoughts/shared/specs/S1-x.md", "# spec")
-			if err := (&Windows{windows: a.in.windows}).SendAuditTriage(id); !refusedWith(err, core.ErrWrongSend) {
+			if err := (&Windows{windows: a.in.windows}).SendAuditTriage(id); !errors.Is(err, core.ErrWrongSend) {
 				t.Fatalf("sending audit triage from a spec = %v, want ErrWrongSend", err)
 			}
 		}},
@@ -666,7 +666,7 @@ func windowsRows() []adapterRow {
 			a := newAdapterWorkbench(t)
 			for _, source := range []string{"thoughts/shared/specs/S1-x.md", "thoughts/shared/audits/A1-x.md"} {
 				id := a.document(t, source, "# x")
-				if err := (&Windows{windows: a.in.windows}).SendTodoUpdate(id); !refusedWith(err, core.ErrWrongSend) {
+				if err := (&Windows{windows: a.in.windows}).SendTodoUpdate(id); !errors.Is(err, core.ErrWrongSend) {
 					t.Fatalf("sending a todo update from %s = %v, want ErrWrongSend", source, err)
 				}
 			}
@@ -710,7 +710,7 @@ func bugReportRows() []adapterRow {
 				t.Fatal(err)
 			}
 			a.queueBugReport(t, "two")
-			if _, err := (&BugReports{reports: a.in.bugReports}).Confirm(a.slug(), "one"); !refusedWith(err, core.ErrBugReportStale) {
+			if _, err := (&BugReports{reports: a.in.bugReports}).Confirm(a.slug(), "one"); !errors.Is(err, core.ErrBugReportStale) {
 				t.Fatalf("confirming a superseded report = %v, want ErrBugReportStale", err)
 			}
 		}},
@@ -1394,10 +1394,4 @@ func pageOf(t *testing.T) func(json.RawMessage, error) map[string]any {
 		}
 		return got
 	}
-}
-
-// refusedWith reports a refusal carrying the sentinel's text, which is all of
-// a core error that crosses the wire unless the error table names it.
-func refusedWith(err, sentinel error) bool {
-	return err != nil && strings.Contains(err.Error(), sentinel.Error())
 }
