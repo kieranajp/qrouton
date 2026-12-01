@@ -550,11 +550,11 @@ test("a row's headline says what its root is doing", async ({ page }) => {
 // wrapping onto a second line when unread, agents, docs and todos all show at the default rail width.
 test("unread, agents, docs and todos share one line at the rail's width with every count whole", async ({ page }) => {
   const row = page.getByRole("button", { name: /^Checkout migration/ });
-  for (const [docs, todos] of [[3, 5], [14, 12]]) {
-    await page.evaluate(([docs, todos]) => {
-      window.sessionRail.headline({ state: "waiting_agents", active: 3, attention: "unread" });
+  for (const [state, docs, todos] of [["waiting_agents", 3, 5], ["waiting_agents", 14, 12], ["working", 14, 12]]) {
+    await page.evaluate(([state, docs, todos]) => {
+      window.sessionRail.headline({ state, active: 3, attention: "unread" });
       window.sessionRail.counts(docs, todos);
-    }, [docs, todos]);
+    }, [state, docs, todos]);
     await expect(row.getByRole("img", { name: "2 agents" })).toHaveText("2");
     await expect(row.getByRole("img", { name: `${docs} docs` })).toHaveText(String(docs));
     await expect(row.getByRole("img", { name: `${todos} todos` })).toHaveText(String(todos));

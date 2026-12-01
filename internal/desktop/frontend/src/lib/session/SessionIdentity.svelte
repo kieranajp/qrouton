@@ -137,7 +137,7 @@
   }
 
   .fact.worded.marked {
-    min-width: calc(19px * var(--ui-scale));
+    min-width: calc(16px * var(--ui-scale));
   }
 
   .label {
