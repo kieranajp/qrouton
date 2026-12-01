@@ -12,6 +12,7 @@
 <style>
   .count-icon {
     display: inline-flex;
+    flex: none;
     align-items: center;
     gap: calc(1px * var(--ui-scale));
     white-space: nowrap;

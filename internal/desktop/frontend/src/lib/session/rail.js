@@ -15,6 +15,9 @@ const capital = (words) => words.charAt(0).toUpperCase() + words.slice(1);
 /** @param {number} open */
 export const todoLabel = (open) => `${open} ${open === 1 ? "todo" : "todos"}`;
 
+/** @param {number} count @param {string} label @returns {Fact} */
+const agentsFact = (count, label) => ({ kind: "subagents", label, count, icon: "agent" });
+
 /** @param {number} docs */
 export const docsLabel = (docs) => `${docs} ${docs === 1 ? "doc" : "docs"}`;
 
@@ -40,22 +43,19 @@ export function summaryFacts(summary = {}, docs = 0, idleAge = "", todos = {}) {
   } else if (state && state !== AGENT_STATES.NEEDS_YOU) {
     const agents = Math.max(0, (summary.active ?? 0) - 1);
     const known = summary.coverage === AGENT_COVERAGE.FULL && agents > 0;
-    const count = `${agents} ${agents === 1 ? "agent" : "agents"}`;
     const words = capital(stateWords({ state, tool: summary.tool }, summary.tools ?? true));
     const active = BUSY.includes(state);
     facts.push({
       kind: "agents",
-      label: !known ? words : state === AGENT_STATES.WAITING_AGENTS ? count : `${words} · ${count}`,
+      label: known && state === AGENT_STATES.WAITING_AGENTS ? "" : words,
       active,
       ...(active && summary.stage ? { stage: summary.stage } : {}),
     });
+    if (known) facts.push(agentsFact(agents, `${agents} ${agents === 1 ? "agent" : "agents"}`));
   } else if (!state && summary.coverage === AGENT_COVERAGE.FULL) {
-    facts.push({
-      kind: "agents",
-      label: `${Math.max(0, summary.active ?? 0)} active`,
-      active: true,
-      ...(summary.stage ? { stage: summary.stage } : {}),
-    });
+    const active = Math.max(0, summary.active ?? 0);
+    facts.push({ kind: "agents", label: "", active: true, ...(summary.stage ? { stage: summary.stage } : {}) });
+    facts.push(agentsFact(active, `${active} active`));
   } else if (!state && summary.coverage === AGENT_COVERAGE.ROOT) {
     facts.push({
       kind: "agents",

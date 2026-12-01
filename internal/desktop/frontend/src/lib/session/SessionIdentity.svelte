@@ -20,13 +20,13 @@
       </div>
       <div class="facts">
         {#each facts as fact (fact.kind)}
-          <span class="fact {fact.kind}" title={fact.title}>
+          <span class="fact {fact.kind}" class:worded={!fact.icon && fact.label} class:marked={fact.stage || fact.active} title={fact.title}>
             {#if fact.icon}
               <CountIcon count={fact.count ?? 0} icon={fact.icon} label={fact.label} />
             {:else if fact.kind === "agents" && fact.stage}
               <span class="stage"><StageSquare tone={stageTone(fact.stage)} done live /></span>
             {:else if fact.kind === "agents" && fact.active}<Icon name="running" />{/if}
-            {#if !fact.icon}<span class="label">{fact.label}</span>{/if}
+            {#if !fact.icon && fact.label}<span class="label">{fact.label}</span>{/if}
           </span>
         {/each}
       </div>
@@ -119,7 +119,7 @@
   .facts {
     display: flex;
     flex-wrap: nowrap;
-    column-gap: calc(6px * var(--ui-scale));
+    column-gap: calc(4px * var(--ui-scale));
   }
 
   .fact {
@@ -130,9 +130,14 @@
     gap: calc(3px * var(--ui-scale));
   }
 
-  .fact.agents {
+  /* Only words give way; a mark or a count keeps its width. */
+  .fact.worded {
     flex: 0 1 auto;
     min-width: 0;
+  }
+
+  .fact.worded.marked {
+    min-width: calc(19px * var(--ui-scale));
   }
 
   .label {

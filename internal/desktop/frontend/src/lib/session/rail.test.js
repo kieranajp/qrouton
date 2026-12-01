@@ -9,7 +9,8 @@ test("summary facts preserve attention, agent, and document order", () => {
   );
   assert.deepEqual(facts, [
     { kind: "attention", label: "Unread" },
-    { kind: "agents", label: "3 active", active: true },
+    { kind: "agents", label: "", active: true },
+    { kind: "subagents", label: "3 active", count: 3, icon: "agent" },
     { kind: "docs", label: "2 docs", count: 2, icon: "document" },
   ]);
   assert.equal(rowLabel("Checkout", [{ name: "acme/web" }], facts),
@@ -49,16 +50,19 @@ test("one repository is named and the rest are counted", () => {
 test("a row's headline names the root's state, and its live agents", () => {
   const running = { running: true, coverage: "full", attention: "none" };
   assert.deepEqual(summaryFacts({ ...running, state: "working", active: 3, tool: "Bash" }), [
-    { kind: "agents", label: "Working · 2 agents", active: true },
+    { kind: "agents", label: "Working", active: true },
+    { kind: "subagents", label: "2 agents", count: 2, icon: "agent" },
   ]);
   assert.deepEqual(summaryFacts({ ...running, state: "working", active: 1 }), [
     { kind: "agents", label: "Thinking", active: true },
   ]);
   assert.deepEqual(summaryFacts({ ...running, state: "waiting_agents", active: 2 }), [
-    { kind: "agents", label: "1 agent", active: true },
+    { kind: "agents", label: "", active: true },
+    { kind: "subagents", label: "1 agent", count: 1, icon: "agent" },
   ]);
   assert.deepEqual(summaryFacts({ ...running, state: "waiting_agents", active: 3 }), [
-    { kind: "agents", label: "2 agents", active: true },
+    { kind: "agents", label: "", active: true },
+    { kind: "subagents", label: "2 agents", count: 2, icon: "agent" },
   ]);
   assert.deepEqual(summaryFacts({ running: true, coverage: "root", state: "waiting_agents", active: 3 }), [
     { kind: "agents", label: "Waiting on agents", active: true },
@@ -81,7 +85,8 @@ test("needs you takes the attention treatment with the reason as its title", () 
 
 test("a runner without tool hooks reads working, never thinking", () => {
   assert.deepEqual(summaryFacts({ running: true, coverage: "full", attention: "unknown", state: "working", active: 2, tools: false }), [
-    { kind: "agents", label: "Working · 1 agent", active: true },
+    { kind: "agents", label: "Working", active: true },
+    { kind: "subagents", label: "1 agent", count: 1, icon: "agent" },
   ]);
 });
 
