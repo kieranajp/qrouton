@@ -1104,3 +1104,34 @@ test("the Dashboard row neither starts a drag nor takes a drop", async ({ page }
   expect((await page.evaluate(() => window.sessionRailBridge.calls())).filter((call) => call.method === "reorder")).toEqual([]);
   expect((await railOrder(page)).slice(0, 3)).toEqual(["Checkout migration", "Session 2", "Session 3"]);
 });
+
+test("a stickered row is tinted by its sticker colour, an unstickered one is not, and selection keeps its border", async ({ page }) => {
+  const tint = (row, name) =>
+    row.evaluate((node, name) => {
+      const probe = document.createElement("span");
+      const colour = getComputedStyle(node).getPropertyValue("--sticker-tint");
+      probe.style.backgroundColor = name ? `color-mix(in srgb, var(--sticker-${name}) 9%, transparent)` : "transparent";
+      document.body.append(probe);
+      const expected = getComputedStyle(probe).backgroundColor;
+      probe.remove();
+      const style = getComputedStyle(node);
+      return { image: style.backgroundImage, expected, border: style.borderTopColor, colour };
+    }, name);
+
+  const row = page.locator(".row").first();
+  expect((await tint(row)).image).toBe("none");
+
+  for (const [colour, id] of [["blue", "star"], ["green", "bookmark"], ["orange", "question"], ["red", "exclamation"]]) {
+    await row.locator(".sticker").click();
+    await expect(row.locator(".sticker svg")).toHaveAttribute("data-sticker", id);
+    const state = await tint(row, colour);
+    expect(state.colour.trim()).not.toBe("");
+    expect(state.expected).not.toBe("rgba(0, 0, 0, 0)");
+    expect(state.image).toContain(state.expected);
+    expect(state.border).toBe(await token(page, "--accent-action"));
+  }
+
+  await row.locator(".sticker").click();
+  await expect(row.locator(".sticker svg")).toHaveAttribute("data-sticker", "none");
+  expect((await tint(row)).image).toBe("none");
+});

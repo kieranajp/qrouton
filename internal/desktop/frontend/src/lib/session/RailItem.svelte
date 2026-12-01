@@ -73,6 +73,8 @@
   class:running
   class:dragging
   class:over
+  class:tinted={Boolean(stickerItem)}
+  style:--sticker-tint={stickerItem ? stickerCss(stickerItem.colour) : undefined}
   data-session-slug={slug}
   role="group"
   aria-label="{name} actions"
@@ -132,17 +134,22 @@
     box-sizing: border-box;
     flex: none;
     border: 1px solid transparent;
-    background: transparent;
+    background-color: transparent;
+  }
+
+  .tinted {
+    --tint: color-mix(in srgb, var(--sticker-tint) 9%, transparent);
+    background-image: linear-gradient(var(--tint), var(--tint));
   }
 
   .row:hover:not(.selected) {
     border-color: var(--border-default);
-    background: var(--surface-raised);
+    background-color: var(--surface-raised);
   }
 
   .selected {
     border-color: var(--accent-action);
-    background: var(--surface-raised);
+    background-color: var(--surface-raised);
     box-shadow: var(--shadow-focus);
   }
 
