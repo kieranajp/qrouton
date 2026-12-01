@@ -1,0 +1,483 @@
+package desktop
+
+import (
+	"context"
+	"encoding/base64"
+	"encoding/json"
+	"fmt"
+	"path/filepath"
+	"strings"
+	"sync"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	"github.com/kieranajp/qrouton/internal/api"
+	qroutonv1 "github.com/kieranajp/qrouton/internal/api/gen/qrouton/v1"
+	"google.golang.org/grpc"
+	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/status"
+)
+
+// stall stops the page taking events, as a page too busy to keep up does, so
+// the translator stops reading its stream. The returned func lets it go.
+func stall(t *testing.T, r *fakeRenderer) func() {
+	t.Helper()
+	r.mu.Lock()
+	release := sync.OnceFunc(r.mu.Unlock)
+	t.Cleanup(release)
+	return release
+}
+
+// overflow ends a stalled translator's stream by filling its queue.
+func overflow(a *adapterWorkbench) {
+	for range 8 * 4096 {
+		a.opts.hub.AssemblyRequested("flood")
+	}
+}
+
+// painted waits for the page's latest data event under name to hold want, as a
+// replay when replay is set, and returns it.
+func painted(t *testing.T, a *adapterWorkbench, name, want string, replay bool) map[string]any {
+	t.Helper()
+	var got map[string]any
+	waitFor(t, name+" to paint "+want, func() bool {
+		got = nil
+		_ = json.Unmarshal(emitted(t, a.r, name), &got)
+		data, _ := base64.StdEncoding.DecodeString(fmt.Sprint(got["encoded"]))
+		return got["replay"] == replay && strings.Contains(string(data), want)
+	})
+	return got
+}
+
+// held waits until the core's own copy of a tab holds want.
+func held(t *testing.T, a *adapterWorkbench, id, want string) {
+	t.Helper()
+	waitFor(t, id+" to hold "+want, func() bool {
+		read, err := a.host.Read(context.Background(), id, true)
+		return err == nil && strings.Contains(read.Text, want)
+	})
+}
+
+// Catches output lost in a stream break: a tab flooding a stalled page breaks
+// its stream, and what it wrote after that must still reach the page, followed
+// by live output. The hub flood makes the break certain where the transport
+// would absorb the tab's.
+func TestAFloodedTabReplaysItsRingAfterTheResubscribe(t *testing.T) {
+	a := newAdapterWorkbench(t)
+	windows := &Windows{windows: a.kernel.Windows, terminals: a.in.terminals}
+	id := a.shell(t, `read go; seq 1 200000; read go; echo flood-done; exec cat`)
+	if err := windows.Start(id, 80, 24); err != nil {
+		t.Fatal(err)
+	}
+	release := stall(t, a.r)
+	if err := windows.Write(id, encoded("go\n")); err != nil {
+		t.Fatal(err)
+	}
+	held(t, a, id, "200000")
+	overflow(a)
+	if err := windows.Write(id, encoded("go\n")); err != nil {
+		t.Fatal(err)
+	}
+	held(t, a, id, "flood-done")
+	release()
+
+	painted(t, a, windowDataEvent+id, "flood-done", true)
+	if err := windows.Write(id, encoded("live-after\n")); err != nil {
+		t.Fatal(err)
+	}
+	painted(t, a, windowDataEvent+id, "live-after", false)
+}
+
+// Catches a tab stuck open: its exit during a stream break must still end it
+// on the page once the stream is back.
+func TestATabThatExitsInAStreamBreakEndsAfterTheResubscribe(t *testing.T) {
+	a := newAdapterWorkbench(t)
+	windows := &Windows{windows: a.kernel.Windows, terminals: a.in.terminals}
+	id := a.shell(t, `read go; echo exiting; exit 3`)
+	if err := windows.Start(id, 80, 24); err != nil {
+		t.Fatal(err)
+	}
+	release := stall(t, a.r)
+	overflow(a)
+	if err := windows.Write(id, encoded("go\n")); err != nil {
+		t.Fatal(err)
+	}
+	waitFor(t, "the tab to exit", func() bool {
+		read, err := a.host.Read(context.Background(), id, false)
+		return err == nil && read.Terminal != nil && read.Terminal.ExitCode != nil
+	})
+	release()
+
+	if got := painted(t, a, windowDataEvent+id, "exiting", true); got["exit_code"] != float64(3) {
+		t.Fatalf("the replay carried exit_code %v, want 3", got["exit_code"])
+	}
+}
+
+// Catches a silent drop: a replay to a client with no live stream reaches
+// nobody, so the attach must say so rather than succeed.
+func TestAttachWithNoLiveSubscriberFailsFailedPrecondition(t *testing.T) {
+	a := newAdapterWorkbench(t)
+	id := a.conversation(t)
+	if err := (&Term{terminals: a.in.terminals}).Start(id, 80, 24); err != nil {
+		t.Fatal(err)
+	}
+	resp, err := qroutonv1.NewWorkbenchServiceClient(a.in.Conn).Hello(context.Background(),
+		&qroutonv1.HelloRequest{Protocol: api.ProtocolVersion, ClientName: "unsubscribed"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	unsubscribed := qroutonv1.NewTerminalServiceClient(api.Identified(a.in.Conn, resp.GetClientId()))
+	_, err = unsubscribed.Attach(context.Background(), &qroutonv1.AttachRequest{TerminalId: id})
+	if status.Code(err) != codes.FailedPrecondition {
+		t.Fatalf("an attach with no live stream = %v, want FailedPrecondition", err)
+	}
+}
+
+// Catches a page mount during a stream break that fails, or that never
+// paints: the mount must succeed and the terminal paint once the stream is back.
+func TestATermStartInAStreamBreakPaintsAfterTheResubscribe(t *testing.T) {
+	a := newAdapterWorkbench(t, "/bin/sh", "-c", `printf 'scrollback-marker\n'; exec cat`)
+	id := a.conversation(t)
+	term := &Term{terminals: a.in.terminals}
+	if err := term.Start(id, 80, 24); err != nil {
+		t.Fatal(err)
+	}
+	painted(t, a, ptyDataEvent+id, "scrollback-marker", false)
+	release := stall(t, a.r)
+	overflow(a)
+	if err := term.Start(id, 100, 30); err != nil {
+		t.Fatalf("a Start during a stream break = %v, want nil", err)
+	}
+	release()
+
+	painted(t, a, ptyDataEvent+id, "scrollback-marker", true)
+}
+
+// pausedAttach holds the first attach made once armed until released.
+type pausedAttach struct {
+	qroutonv1.TerminalServiceClient
+
+	armed    atomic.Bool
+	inflight chan struct{}
+	release  chan struct{}
+}
+
+func (p *pausedAttach) Attach(ctx context.Context, req *qroutonv1.AttachRequest, opts ...grpc.CallOption) (*qroutonv1.AttachResponse, error) {
+	if p.armed.CompareAndSwap(true, false) {
+		close(p.inflight)
+		<-p.release
+	}
+	return p.TerminalServiceClient.Attach(ctx, req, opts...)
+}
+
+// Catches a re-attach that undoes a resize that succeeded while it was paused:
+// the page resizes after the stream is back but before the re-attach's replay
+// lands, and the terminal must keep that newer size.
+func TestAReattachDoesNotUndoAResizeMadeBeforeItsReplay(t *testing.T) {
+	marker := filepath.Join(t.TempDir(), "size")
+	a := newAdapterWorkbench(t, "/bin/sh", "-c", `printf 'resize-marker\n'; `+sizeToMarker, "sh", marker)
+	id := a.conversation(t)
+	term := &Term{terminals: a.in.terminals}
+	if err := term.Start(id, 80, 24); err != nil {
+		t.Fatal(err)
+	}
+	gate := &pausedAttach{TerminalServiceClient: a.in.terminals.TerminalServiceClient, inflight: make(chan struct{}), release: make(chan struct{})}
+	a.in.terminals.TerminalServiceClient = gate
+	release := stall(t, a.r)
+	overflow(a)
+	if err := term.Start(id, 100, 30); err != nil {
+		t.Fatal(err)
+	}
+	gate.armed.Store(true)
+	release()
+	select {
+	case <-gate.inflight:
+	case <-time.After(5 * time.Second):
+		t.Fatal("the re-attach never reached its attach")
+	}
+	if err := term.Resize(id, 132, 50); err != nil {
+		t.Fatal(err)
+	}
+	markedFile(t, marker, "50 132")
+	close(gate.release)
+
+	painted(t, a, ptyDataEvent+id, "resize-marker", true)
+	time.Sleep(200 * time.Millisecond)
+	markedFile(t, marker, "50 132")
+}
+
+// firstMount waits for the page's replay of an agent tab the page mounts after
+// a stream break, and reports whether it came marked first.
+func firstMount(t *testing.T, a *adapterWorkbench, id string) bool {
+	t.Helper()
+	return painted(t, a, windowDataEvent+id, "agent-tab", true)["first"] == true
+}
+
+// passMount waits until the page has taken a hub event published now, which
+// reaches it behind every replay queued before, so the tab's latest replay is
+// the last one either attach produced.
+func passMount(t *testing.T, a *adapterWorkbench) {
+	t.Helper()
+	a.opts.hub.AssemblyRequested("after-mount")
+	waitFor(t, "the page to pass the mount", func() bool {
+		a.r.mu.Lock()
+		defer a.r.mu.Unlock()
+		return a.r.events[assemblyRequestedEvent] == "after-mount"
+	})
+}
+
+// Catches a re-attach that consumes an unmounted tab's first mount: the page
+// would then swallow the terminal queries in that tab's replay, and a program
+// waiting on a reply would hang.
+func TestAReattachLeavesATabThePageNeverMountedFirst(t *testing.T) {
+	a := newAdapterWorkbench(t, "/bin/sh", "-c", `printf 'reattached\n'; exec cat`)
+	windows := &Windows{windows: a.kernel.Windows, terminals: a.in.terminals}
+	conversation := a.conversation(t)
+	if err := (&Term{terminals: a.in.terminals}).Start(conversation, 80, 24); err != nil {
+		t.Fatal(err)
+	}
+	painted(t, a, ptyDataEvent+conversation, "reattached", false)
+	tab := a.terminal(t, `printf 'agent-tab\n'; exec cat`)
+	held(t, a, tab, "agent-tab")
+	release := stall(t, a.r)
+	overflow(a)
+	release()
+	painted(t, a, ptyDataEvent+conversation, "reattached", true)
+
+	if err := windows.Start(tab, 80, 24); err != nil {
+		t.Fatal(err)
+	}
+	passMount(t, a)
+	if !firstMount(t, a, tab) {
+		t.Fatal("the page's first mount of the tab replayed without first")
+	}
+}
+
+// Catches a replay that reached no stream counting as the tab's first mount:
+// the mount during the break must still paint as first once the stream is back.
+func TestAMountInAStreamBreakStaysFirstAfterTheResubscribe(t *testing.T) {
+	a := newAdapterWorkbench(t)
+	windows := &Windows{windows: a.kernel.Windows, terminals: a.in.terminals}
+	tab := a.terminal(t, `printf 'agent-tab\n'; exec cat`)
+	held(t, a, tab, "agent-tab")
+	release := stall(t, a.r)
+	overflow(a)
+	if err := windows.Start(tab, 80, 24); err != nil {
+		t.Fatal(err)
+	}
+	release()
+
+	if !firstMount(t, a, tab) {
+		t.Fatal("the re-attach replayed the tab without first")
+	}
+}
+
+type listedTerminals struct {
+	qroutonv1.WindowServiceClient
+	terminals []*qroutonv1.SessionTerminal
+}
+
+func (l listedTerminals) ListTerminals(context.Context, *qroutonv1.ListTerminalsRequest, ...grpc.CallOption) (*qroutonv1.ListTerminalsResponse, error) {
+	return &qroutonv1.ListTerminalsResponse{Terminals: l.terminals}, nil
+}
+
+type goneTerminals struct {
+	qroutonv1.TerminalServiceClient
+}
+
+func (goneTerminals) Attach(context.Context, *qroutonv1.AttachRequest, ...grpc.CallOption) (*qroutonv1.AttachResponse, error) {
+	return nil, status.Error(codes.NotFound, "gone")
+}
+
+// Catches a terminal that ended between the listing and its re-attach staying
+// open on the page.
+func TestAReattachThatFindsNoTerminalEndsIt(t *testing.T) {
+	size := &qroutonv1.TerminalSize{Cols: 80, Rows: 24}
+	var mu sync.Mutex
+	got := map[string]any{}
+	tr := &translator{
+		windows: listedTerminals{terminals: []*qroutonv1.SessionTerminal{
+			{TerminalId: "term-1", Kind: qroutonv1.TerminalKind_TERMINAL_KIND_CONVERSATION, Size: size},
+			{TerminalId: "window-2", Kind: qroutonv1.TerminalKind_TERMINAL_KIND_TAB, Size: size},
+		}},
+		terminals: newTerminals(goneTerminals{}),
+		emit: func(event string, payload any) {
+			mu.Lock()
+			defer mu.Unlock()
+			got[event] = payload
+		},
+	}
+	tr.terminals.mount("term-1")
+	tr.terminals.mount("window-2")
+	tr.reattach(context.Background())
+	for _, name := range []string{ptyExitEvent + "term-1", windowExitEvent + "window-2"} {
+		if got[name] != -1 {
+			t.Fatalf("%s = %v, want -1 in %v", name, got[name], got)
+		}
+	}
+}
+
+// gatedTerminals answers the first attach as a client with no live stream,
+// but only once the test lets it, and takes every later attach.
+type gatedTerminals struct {
+	qroutonv1.TerminalServiceClient
+
+	mu       sync.Mutex
+	calls    int
+	inflight chan struct{}
+	release  chan struct{}
+	attached []*qroutonv1.AttachRequest
+}
+
+func (g *gatedTerminals) Attach(_ context.Context, req *qroutonv1.AttachRequest, _ ...grpc.CallOption) (*qroutonv1.AttachResponse, error) {
+	g.mu.Lock()
+	g.calls++
+	first := g.calls == 1
+	if !first {
+		g.attached = append(g.attached, req)
+	}
+	g.mu.Unlock()
+	if first {
+		close(g.inflight)
+		<-g.release
+		return nil, status.Error(codes.FailedPrecondition, "no stream")
+	}
+	return &qroutonv1.AttachResponse{}, nil
+}
+
+// Catches a mount recorded only after its attach returns: a re-attach running
+// while Start's attach is in flight would skip the terminal, and nothing would
+// paint it once Start reported NoSubscriber.
+func TestAReattachDuringAStartsAttachStillMountsIt(t *testing.T) {
+	size := &qroutonv1.TerminalSize{Cols: 80, Rows: 24}
+	gate := &gatedTerminals{inflight: make(chan struct{}), release: make(chan struct{})}
+	terminals := newTerminals(gate)
+	tr := &translator{
+		windows: listedTerminals{terminals: []*qroutonv1.SessionTerminal{
+			{TerminalId: "window-1", Kind: qroutonv1.TerminalKind_TERMINAL_KIND_TAB, Size: size},
+		}},
+		terminals: terminals,
+		emit:      func(string, any) {},
+	}
+	started := make(chan error, 1)
+	go func() { started <- terminals.start("window-1", 100, 30) }()
+	<-gate.inflight
+	tr.reattach(context.Background())
+	close(gate.release)
+	if err := <-started; err != nil {
+		t.Fatalf("a Start with no live stream = %v, want nil", err)
+	}
+
+	gate.mu.Lock()
+	defer gate.mu.Unlock()
+	if len(gate.attached) != 1 {
+		t.Fatalf("the re-attach attached %d times, want 1", len(gate.attached))
+	}
+	if got := gate.attached[0].GetSize(); got != nil {
+		t.Fatalf("the re-attach carried size %v, want none", got)
+	}
+}
+
+// scriptedListing answers each listing from a function, which may mount
+// terminals after it has taken its snapshot.
+type scriptedListing struct {
+	qroutonv1.WindowServiceClient
+	list func() []*qroutonv1.SessionTerminal
+}
+
+func (s scriptedListing) ListTerminals(context.Context, *qroutonv1.ListTerminalsRequest, ...grpc.CallOption) (*qroutonv1.ListTerminalsResponse, error) {
+	return &qroutonv1.ListTerminalsResponse{Terminals: s.list()}, nil
+}
+
+type recordingTerminals struct {
+	qroutonv1.TerminalServiceClient
+
+	mu       sync.Mutex
+	attached []string
+}
+
+func (r *recordingTerminals) Attach(_ context.Context, req *qroutonv1.AttachRequest, _ ...grpc.CallOption) (*qroutonv1.AttachResponse, error) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.attached = append(r.attached, req.GetTerminalId())
+	return &qroutonv1.AttachResponse{}, nil
+}
+
+func listedTab(id string) *qroutonv1.SessionTerminal {
+	return &qroutonv1.SessionTerminal{TerminalId: id, Kind: qroutonv1.TerminalKind_TERMINAL_KIND_TAB, Size: &qroutonv1.TerminalSize{Cols: 80, Rows: 24}}
+}
+
+// Catches a prune that treats a terminal missing from a stale listing as
+// closed: B, mounted after listing {A}, would never be re-attached again.
+func TestAReattachKeepsAMountNewerThanItsListing(t *testing.T) {
+	rec := &recordingTerminals{}
+	terminals := newTerminals(rec)
+	terminals.mount("A")
+	stale := true
+	tr := &translator{
+		windows: scriptedListing{list: func() []*qroutonv1.SessionTerminal {
+			if stale {
+				stale = false
+				listing := []*qroutonv1.SessionTerminal{listedTab("A")}
+				terminals.mount("B")
+				return listing
+			}
+			return []*qroutonv1.SessionTerminal{listedTab("A"), listedTab("B")}
+		}},
+		terminals: terminals,
+		emit:      func(string, any) {},
+	}
+	tr.reattach(context.Background())
+	rec.mu.Lock()
+	rec.attached = nil
+	rec.mu.Unlock()
+	tr.reattach(context.Background())
+
+	rec.mu.Lock()
+	defer rec.mu.Unlock()
+	if got := strings.Join(rec.attached, ","); got != "A,B" && got != "B,A" {
+		t.Fatalf("the second re-attach attached %q, want A and B", got)
+	}
+}
+
+// Catches mount tracking read outside its lock: the map a re-attach iterates
+// must not be the one a page Start or a failed Start writes.
+func TestAReattachReadsNoMountTrackingWhileThePageMounts(t *testing.T) {
+	var listing []*qroutonv1.SessionTerminal
+	for i := 0; i < 20; i++ {
+		listing = append(listing, listedTab(fmt.Sprintf("window-%d", i)))
+	}
+	terminals := newTerminals(&recordingTerminals{})
+	tr := &translator{
+		windows:   scriptedListing{list: func() []*qroutonv1.SessionTerminal { return listing }},
+		terminals: terminals,
+		emit:      func(string, any) {},
+	}
+	for _, terminal := range listing {
+		terminals.mount(terminal.GetTerminalId())
+	}
+	done := make(chan struct{})
+	var wg sync.WaitGroup
+	for w := 0; w < 4; w++ {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			for i := 0; ; i++ {
+				select {
+				case <-done:
+					return
+				default:
+				}
+				id := listing[i%len(listing)].GetTerminalId()
+				terminals.mount(id)
+				terminals.unmount(id)
+			}
+		}()
+	}
+	for i := 0; i < 200; i++ {
+		tr.reattach(context.Background())
+	}
+	close(done)
+	wg.Wait()
+}

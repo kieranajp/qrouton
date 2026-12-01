@@ -5,10 +5,12 @@ import (
 	"os"
 	"os/exec"
 	"sync"
+	"sync/atomic"
 	"syscall"
 	"time"
 
 	"github.com/creack/pty"
+	"github.com/kieranajp/qrouton/internal/userscope"
 	"golang.org/x/sys/unix"
 )
 
@@ -23,9 +25,15 @@ type PTY struct {
 	// drain bounds the wait for a killed group to go.
 	drain  time.Duration
 	signal func(pid int, sig syscall.Signal) error
+	// size is read without mu, which a blocked Write holds.
+	size atomic.Pointer[Size]
 }
 
-func StartPTY(argv, env []string, dir string, cols, rows int) (*PTY, error) {
+// StartPTY starts argv in a systemd scope named unit, or as given when unit is empty.
+func StartPTY(argv, env []string, dir, unit string, cols, rows int) (*PTY, error) {
+	if unit != "" {
+		argv = userscope.Wrap(argv, unit)
+	}
 	cmd := exec.Command(argv[0], argv[1:]...)
 	cmd.Dir, cmd.Env = dir, env
 	file, err := pty.StartWithSize(cmd, &pty.Winsize{Cols: uint16(cols), Rows: uint16(rows)})
@@ -33,6 +41,7 @@ func StartPTY(argv, env []string, dir string, cols, rows int) (*PTY, error) {
 		return nil, err
 	}
 	p := &PTY{file: file, cmd: cmd, exited: make(chan struct{}), grace: terminateGrace, drain: terminateGrace, signal: syscall.Kill}
+	p.size.Store(&Size{Cols: cols, Rows: rows})
 	go func() {
 		err := cmd.Wait()
 		p.mu.Lock()
@@ -111,7 +120,19 @@ func (p *PTY) Resize(cols, rows int) error {
 	if p.file == nil {
 		return nil
 	}
-	return pty.Setsize(p.file, &pty.Winsize{Cols: uint16(cols), Rows: uint16(rows)})
+	if err := pty.Setsize(p.file, &pty.Winsize{Cols: uint16(cols), Rows: uint16(rows)}); err != nil {
+		return err
+	}
+	p.size.Store(&Size{Cols: cols, Rows: rows})
+	return nil
+}
+
+// Size is what the terminal was last sized to.
+func (p *PTY) Size() *Size {
+	if size := p.size.Load(); size != nil {
+		return &Size{Cols: size.Cols, Rows: size.Rows}
+	}
+	return nil
 }
 
 // Stop ends the process tree. pty.Start puts the child in a session of its own,

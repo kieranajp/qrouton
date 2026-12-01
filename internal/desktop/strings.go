@@ -68,7 +68,34 @@ const (
 	presenterClosedEvent = "presenter:closed"
 
 	updateEvent = "update:status"
+
+	ollamaEvent        = "ollama:status"
+	dashboardEvent     = "dashboard:update"
+	chromeEvent        = "chrome:update"
+	agentTreeEvent     = "agents:tree:"
+	ptyDataEvent       = "pty:data:"
+	ptyExitEvent       = "pty:exit:"
+	windowDataEvent    = "window:data:"
+	windowExitEvent    = "window:exit:"
+	windowDiagramEvent = "window:diagram:"
+	windowContentEvent = "window:content:"
+	windowsEvent       = "window:open"
+
+	reposRefreshEvent      = "repos:refresh"
+	assemblyProgressEvent  = "assembly:progress"
+	assemblyRequestedEvent = "assembly:requested"
+	orgsChangedEvent       = "orgs:changed"
+	uiScaleEvent           = "ui:scale"
 )
+
+// resubscribeDelay paces the translator's resubscribes, so a stream that keeps
+// ending cannot spin.
+const resubscribeDelay = 50 * time.Millisecond
+
+// resyncLogFormat notes a resubscribe that came back too late to resume.
+const resyncLogFormat = "event stream: resumed past the backlog at seq %d; events were missed"
+
+const reattachLogFormat = "event stream: cannot list terminals to attach again: %v"
 
 const viewMenuLabel = "View"
 
