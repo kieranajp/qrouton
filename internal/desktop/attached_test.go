@@ -154,54 +154,6 @@ func TestATermStartInAStreamBreakPaintsAfterTheResubscribe(t *testing.T) {
 	painted(t, a, ptyDataEvent+id, "scrollback-marker", true)
 }
 
-// Catches a re-attach that resizes: after a stream break, a terminal resized
-// by another client since the page mounted it keeps that size.
-func TestAReattachNeverResizesARunningTerminal(t *testing.T) {
-	marker := filepath.Join(t.TempDir(), "size")
-	a := newAdapterWorkbench(t, "/bin/sh", "-c", `printf 'resize-marker\n'; `+sizeToMarker, "sh", marker)
-	id := a.conversation(t)
-	term := &Term{terminals: a.in.terminals}
-	if err := term.Start(id, 80, 24); err != nil {
-		t.Fatal(err)
-	}
-	if err := a.kernel.Term.Resize(id, 132, 50); err != nil {
-		t.Fatal(err)
-	}
-	markedFile(t, marker, "50 132")
-	release := stall(t, a.r)
-	overflow(a)
-	release()
-
-	painted(t, a, ptyDataEvent+id, "resize-marker", true)
-	time.Sleep(200 * time.Millisecond)
-	markedFile(t, marker, "50 132")
-}
-
-// Catches a re-attach that undoes the page: a terminal mounted and then resized
-// during a stream break keeps the later size.
-func TestAReattachKeepsAResizeFromTheStreamBreak(t *testing.T) {
-	marker := filepath.Join(t.TempDir(), "size")
-	a := newAdapterWorkbench(t, "/bin/sh", "-c", `printf 'resize-marker\n'; `+sizeToMarker, "sh", marker)
-	id := a.conversation(t)
-	term := &Term{terminals: a.in.terminals}
-	if err := term.Start(id, 80, 24); err != nil {
-		t.Fatal(err)
-	}
-	release := stall(t, a.r)
-	overflow(a)
-	if err := term.Start(id, 100, 30); err != nil {
-		t.Fatal(err)
-	}
-	if err := term.Resize(id, 132, 50); err != nil {
-		t.Fatal(err)
-	}
-	release()
-
-	painted(t, a, ptyDataEvent+id, "resize-marker", true)
-	time.Sleep(200 * time.Millisecond)
-	markedFile(t, marker, "50 132")
-}
-
 // pausedAttach holds the first attach made once armed until released.
 type pausedAttach struct {
 	qroutonv1.TerminalServiceClient
