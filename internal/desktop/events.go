@@ -79,6 +79,7 @@ func (t *translator) run(ctx context.Context, stream eventStream) {
 // mounted, since output and exits during the break reached no stream. Only a
 // pending mount passes a size.
 func (t *translator) reattach(ctx context.Context) {
+	mark := t.terminals.mountMark()
 	listed, err := t.windows.ListTerminals(ctx, &qroutonv1.ListTerminalsRequest{})
 	if err != nil {
 		if ctx.Err() == nil {
@@ -87,7 +88,7 @@ func (t *translator) reattach(ctx context.Context) {
 		return
 	}
 	pending := t.terminals.takePending()
-	mounted := t.terminals.mountedOf(listed.GetTerminals())
+	mounted := t.terminals.mountedOf(mark, listed.GetTerminals())
 	for _, terminal := range listed.GetTerminals() {
 		id := terminal.GetTerminalId()
 		size := pending[id]

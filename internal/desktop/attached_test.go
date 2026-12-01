@@ -372,3 +372,106 @@ func TestAReattachDuringAStartsAttachStillMountsIt(t *testing.T) {
 		t.Fatalf("the re-attach carried size %v, want the mount's 100x30", got)
 	}
 }
+
+// scriptedListing answers each listing from a function, which may mount
+// terminals after it has taken its snapshot.
+type scriptedListing struct {
+	qroutonv1.WindowServiceClient
+	list func() []*qroutonv1.SessionTerminal
+}
+
+func (s scriptedListing) ListTerminals(context.Context, *qroutonv1.ListTerminalsRequest, ...grpc.CallOption) (*qroutonv1.ListTerminalsResponse, error) {
+	return &qroutonv1.ListTerminalsResponse{Terminals: s.list()}, nil
+}
+
+type recordingTerminals struct {
+	qroutonv1.TerminalServiceClient
+
+	mu       sync.Mutex
+	attached []string
+}
+
+func (r *recordingTerminals) Attach(_ context.Context, req *qroutonv1.AttachRequest, _ ...grpc.CallOption) (*qroutonv1.AttachResponse, error) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.attached = append(r.attached, req.GetTerminalId())
+	return &qroutonv1.AttachResponse{}, nil
+}
+
+func listedTab(id string) *qroutonv1.SessionTerminal {
+	return &qroutonv1.SessionTerminal{TerminalId: id, Kind: qroutonv1.TerminalKind_TERMINAL_KIND_TAB, Size: &qroutonv1.TerminalSize{Cols: 80, Rows: 24}}
+}
+
+// Catches a prune that treats a terminal missing from a stale listing as
+// closed: B, mounted after listing {A}, would never be re-attached again.
+func TestAReattachKeepsAMountNewerThanItsListing(t *testing.T) {
+	rec := &recordingTerminals{}
+	terminals := newTerminals(rec)
+	terminals.mount("A")
+	stale := true
+	tr := &translator{
+		windows: scriptedListing{list: func() []*qroutonv1.SessionTerminal {
+			if stale {
+				stale = false
+				listing := []*qroutonv1.SessionTerminal{listedTab("A")}
+				terminals.mount("B")
+				return listing
+			}
+			return []*qroutonv1.SessionTerminal{listedTab("A"), listedTab("B")}
+		}},
+		terminals: terminals,
+		emit:      func(string, any) {},
+	}
+	tr.reattach(context.Background())
+	rec.mu.Lock()
+	rec.attached = nil
+	rec.mu.Unlock()
+	tr.reattach(context.Background())
+
+	rec.mu.Lock()
+	defer rec.mu.Unlock()
+	if got := strings.Join(rec.attached, ","); got != "A,B" && got != "B,A" {
+		t.Fatalf("the second re-attach attached %q, want A and B", got)
+	}
+}
+
+// Catches mount tracking read outside its lock: the map a re-attach iterates
+// must not be the one a page Start or a failed Start writes.
+func TestAReattachReadsNoMountTrackingWhileThePageMounts(t *testing.T) {
+	var listing []*qroutonv1.SessionTerminal
+	for i := 0; i < 20; i++ {
+		listing = append(listing, listedTab(fmt.Sprintf("window-%d", i)))
+	}
+	terminals := newTerminals(&recordingTerminals{})
+	tr := &translator{
+		windows:   scriptedListing{list: func() []*qroutonv1.SessionTerminal { return listing }},
+		terminals: terminals,
+		emit:      func(string, any) {},
+	}
+	for _, terminal := range listing {
+		terminals.mount(terminal.GetTerminalId())
+	}
+	done := make(chan struct{})
+	var wg sync.WaitGroup
+	for w := 0; w < 4; w++ {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			for i := 0; ; i++ {
+				select {
+				case <-done:
+					return
+				default:
+				}
+				id := listing[i%len(listing)].GetTerminalId()
+				terminals.mount(id)
+				terminals.unmount(id)
+			}
+		}()
+	}
+	for i := 0; i < 200; i++ {
+		tr.reattach(context.Background())
+	}
+	close(done)
+	wg.Wait()
+}
