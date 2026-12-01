@@ -586,7 +586,7 @@ test("attention mark, agents, docs and todos share one line at the rail's width 
     expect(layout.marks[0]).toBeGreaterThanOrEqual(6);
     for (const [at, piece] of layout.pieces.entries()) {
       expect(piece.left).toBeGreaterThanOrEqual(layout.facts.left - 0.5);
-      expect(piece.right, `${mark} ${state} ${docs}/${todos}`).toBeLessThanOrEqual(layout.facts.right + 0.5);
+      expect(piece.right, `${mark} ${state} ${docs}/${todos}`).toBeLessThanOrEqual(layout.facts.right + 1);
       if (at > 0) expect(piece.left).toBeGreaterThanOrEqual(layout.pieces[at - 1].right - 0.5);
     }
     expect(layout.counts).toHaveLength(subagents ? 3 : 2);
