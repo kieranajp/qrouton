@@ -9,15 +9,19 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/kieranajp/qrouton/internal/api"
+	qroutonv1 "github.com/kieranajp/qrouton/internal/api/gen/qrouton/v1"
 	"github.com/kieranajp/qrouton/internal/config"
 	"github.com/kieranajp/qrouton/internal/core"
 	"github.com/kieranajp/qrouton/internal/session"
 	"github.com/kieranajp/qrouton/internal/workbench"
+	"google.golang.org/genproto/googleapis/rpc/errdetails"
+	"google.golang.org/grpc/status"
 )
 
 const switchConversation = "b8aaffa4-120a-4a6d-bf40-cc703dc147b8"
@@ -262,5 +266,73 @@ func TestADeckPictureWhoseNameIsNotUTF8IsServed(t *testing.T) {
 	deckAsset(decksOpener).ServeHTTP(response, httptest.NewRequest(http.MethodGet, deckAssetPath+doc.AssetToken+"/image-%FF.png", nil))
 	if response.Code != http.StatusOK || response.Body.String() != "\x89PNG picture" {
 		t.Fatalf("the picture answered %d %q", response.Code, response.Body.String())
+	}
+}
+
+// Catches an expected refusal reaching the page as Unknown with no reason, so a
+// caller cannot tell a pinned tab or a stale index from any other failure.
+func TestExpectedSessionSurfaceRefusalsCarryTheirReasonOverTheWire(t *testing.T) {
+	a := newAdapterWorkbench(t)
+	if err := os.WriteFile(filepath.Join(a.opts.SessionRoot, "sim.mov"), []byte("video"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	gallery := a.open(t, workbench.WindowOptions{Kind: workbench.KindDocument, Format: workbench.FormatAssets,
+		Assets: []workbench.AssetRef{{Source: "sim.mov"}}})
+	notes := a.document(t, "notes.md", "# plain")
+	var overview string
+	for _, tab := range a.kernel.Windows.Surfaces(a.slug()).Tabs {
+		if tab.Pinned {
+			overview = tab.ID
+		}
+	}
+	if overview == "" {
+		t.Fatal("the session has no Overview tab")
+	}
+	ctx := t.Context()
+	for _, tc := range []struct {
+		name     string
+		call     func() error
+		sentinel error
+		reason   string
+	}{
+		{"closing the Overview tab", func() error {
+			_, err := a.in.windows.Close(ctx, &qroutonv1.WindowServiceCloseRequest{WindowId: overview})
+			return err
+		}, core.ErrOverviewWindowPinned, "OVERVIEW_WINDOW_PINNED"},
+		{"focusing past the gallery's end", func() error {
+			_, err := a.in.windows.FocusAsset(ctx, &qroutonv1.WindowServiceFocusAssetRequest{Session: a.slug(), WindowId: gallery, Index: 2})
+			return err
+		}, core.ErrAssetIndex, "ASSET_INDEX"},
+		{"focusing an asset of a plain document", func() error {
+			_, err := a.in.windows.FocusAsset(ctx, &qroutonv1.WindowServiceFocusAssetRequest{Session: a.slug(), WindowId: notes, Index: 1})
+			return err
+		}, core.ErrNotAssetGallery, "NOT_ASSET_GALLERY"},
+		{"answering a plain document", func() error {
+			_, err := a.in.windows.SaveAnswers(ctx, &qroutonv1.WindowServiceSaveAnswersRequest{WindowId: notes, Text: "answer"})
+			return err
+		}, core.ErrNotAnswerable, "NOT_ANSWERABLE"},
+		{"revealing a path outside the session", func() error {
+			_, err := a.in.sessions.RevealPath(ctx, &qroutonv1.SessionServiceRevealPathRequest{Slug: a.slug(), Path: "/"})
+			return err
+		}, core.ErrPathOutsideSession, "PATH_OUTSIDE_SESSION"},
+		{"loading a bug report of no session", func() error {
+			_, err := a.in.bugReports.Load(ctx, &qroutonv1.BugReportServiceLoadRequest{Slug: "nosuchsession", RequestId: "r"})
+			return err
+		}, core.ErrNoSession, "NO_SESSION"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			err := tc.call()
+			var reasons []string
+			if s, ok := status.FromError(err); ok {
+				for _, detail := range s.Details() {
+					if info, ok := detail.(*errdetails.ErrorInfo); ok {
+						reasons = append(reasons, info.GetReason())
+					}
+				}
+			}
+			if !slices.Contains(reasons, tc.reason) || !errors.Is(api.FromStatus(err), tc.sentinel) {
+				t.Fatalf("%v arrived with reasons %v, want %s", err, reasons, tc.reason)
+			}
+		})
 	}
 }
