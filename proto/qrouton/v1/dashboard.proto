@@ -23,3 +23,20 @@ message DashboardSession {
   string pull_state = 2;
   repeated RepoStat repos = 3;
 }
+
+// DashboardService answers the dashboard event's status, and asks for a fresh one.
+service DashboardService {
+  rpc Snapshot(DashboardServiceSnapshotRequest) returns (DashboardServiceSnapshotResponse);
+  // Refresh asks GitHub for every session's pull requests and measures git again.
+  rpc Refresh(DashboardServiceRefreshRequest) returns (DashboardServiceRefreshResponse);
+}
+
+message DashboardServiceSnapshotRequest {}
+
+message DashboardServiceSnapshotResponse {
+  DashboardStatus status = 1;
+}
+
+message DashboardServiceRefreshRequest {}
+
+message DashboardServiceRefreshResponse {}

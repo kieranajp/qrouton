@@ -66,11 +66,76 @@
   "AssemblyRequested": {
     "ticket": ""
   },
+  "AssetRef": {
+    "token": ""
+  },
+  "AssetSelection": {
+    "count": 0,
+    "currentIndex": 0,
+    "revision": 0
+  },
+  "AssetServiceReadRequest": {
+    "asset": null,
+    "length": 0,
+    "offset": "0",
+    "version": ""
+  },
+  "AssetServiceReadResponse": {
+    "data": ""
+  },
+  "AssetServiceStatRequest": {
+    "asset": null
+  },
+  "AssetServiceStatResponse": {
+    "mediaType": "",
+    "modified": null,
+    "size": "0",
+    "version": ""
+  },
   "AttachRequest": {
     "size": null,
     "terminalId": ""
   },
   "AttachResponse": {},
+  "BugReport": {
+    "id": "",
+    "message": "",
+    "number": 0,
+    "status": "",
+    "url": ""
+  },
+  "BugReportPreview": {
+    "body": "",
+    "cancelLabel": "",
+    "closeLabel": "",
+    "createLabel": "",
+    "destination": "",
+    "report": null,
+    "reviewLabel": "",
+    "title": "",
+    "unknownMessage": ""
+  },
+  "BugReportServiceCancelRequest": {
+    "requestId": "",
+    "slug": ""
+  },
+  "BugReportServiceCancelResponse": {
+    "report": null
+  },
+  "BugReportServiceConfirmRequest": {
+    "requestId": "",
+    "slug": ""
+  },
+  "BugReportServiceConfirmResponse": {
+    "report": null
+  },
+  "BugReportServiceLoadRequest": {
+    "requestId": "",
+    "slug": ""
+  },
+  "BugReportServiceLoadResponse": {
+    "preview": null
+  },
   "CancelPullRequest": {},
   "CancelPullResponse": {},
   "CheckRequest": {},
@@ -105,6 +170,22 @@
     "todoDocuments": [],
     "todos": [],
     "welcoming": false
+  },
+  "ChromeServiceAgentTreeRequest": {
+    "slug": ""
+  },
+  "ChromeServiceAgentTreeResponse": {
+    "tree": null
+  },
+  "ChromeServiceSnapshotRequest": {},
+  "ChromeServiceSnapshotResponse": {
+    "fields": null
+  },
+  "DashboardServiceRefreshRequest": {},
+  "DashboardServiceRefreshResponse": {},
+  "DashboardServiceSnapshotRequest": {},
+  "DashboardServiceSnapshotResponse": {
+    "status": null
   },
   "DashboardSession": {
     "pullRequests": [],
@@ -167,6 +248,10 @@
     "build": "",
     "clientId": "",
     "protocol": 0
+  },
+  "LineInterval": {
+    "line": 0,
+    "to": 0
   },
   "ListTerminalsRequest": {
     "session": ""
@@ -276,6 +361,60 @@
     "terminal": "",
     "todos": null
   },
+  "SessionServiceCleanupRequest": {
+    "slug": ""
+  },
+  "SessionServiceCleanupResponse": {},
+  "SessionServiceCopyAssetRequest": {
+    "path": "",
+    "slug": ""
+  },
+  "SessionServiceCopyAssetResponse": {},
+  "SessionServiceCycleStickerRequest": {
+    "slug": ""
+  },
+  "SessionServiceCycleStickerResponse": {
+    "sticker": ""
+  },
+  "SessionServiceReloadRequest": {
+    "slug": ""
+  },
+  "SessionServiceReloadResponse": {},
+  "SessionServiceReorderRequest": {
+    "slug": "",
+    "targetSlug": ""
+  },
+  "SessionServiceReorderResponse": {},
+  "SessionServiceRevealPathRequest": {
+    "path": "",
+    "slug": ""
+  },
+  "SessionServiceRevealPathResponse": {},
+  "SessionServiceRevealRequest": {
+    "slug": ""
+  },
+  "SessionServiceRevealResponse": {},
+  "SessionServiceShowDashboardRequest": {},
+  "SessionServiceShowDashboardResponse": {},
+  "SessionServiceShowRequest": {
+    "slug": ""
+  },
+  "SessionServiceShowResponse": {},
+  "SessionServiceSwitchProfileRequest": {
+    "profile": "",
+    "slug": ""
+  },
+  "SessionServiceSwitchProfileResponse": {},
+  "SessionServiceUncommittedRequest": {
+    "slug": ""
+  },
+  "SessionServiceUncommittedResponse": {
+    "repositories": []
+  },
+  "SessionServiceUnloadRequest": {
+    "slug": ""
+  },
+  "SessionServiceUnloadResponse": {},
   "SessionSummary": {
     "at": "",
     "stage": "",
@@ -353,6 +492,13 @@
   "UIScaleChanged": {
     "scale": 0
   },
+  "ViewportReport": {
+    "available": false,
+    "epoch": 0,
+    "intervals": [],
+    "selected": false,
+    "seq": "0"
+  },
   "WindowContent": {
     "document": null,
     "id": ""
@@ -360,6 +506,91 @@
   "WindowDiagram": {
     "diagram": null,
     "id": ""
+  },
+  "WindowServiceCloseRequest": {
+    "windowId": ""
+  },
+  "WindowServiceCloseResponse": {},
+  "WindowServiceContentRequest": {
+    "windowId": ""
+  },
+  "WindowServiceContentResponse": {
+    "document": null
+  },
+  "WindowServiceFocusAssetRequest": {
+    "index": 0,
+    "session": "",
+    "windowId": ""
+  },
+  "WindowServiceFocusAssetResponse": {
+    "selection": null
+  },
+  "WindowServiceOpenDocumentAtRequest": {
+    "line": 0,
+    "name": "",
+    "session": ""
+  },
+  "WindowServiceOpenDocumentAtResponse": {
+    "windowId": ""
+  },
+  "WindowServiceOpenDocumentRequest": {
+    "name": ""
+  },
+  "WindowServiceOpenDocumentResponse": {
+    "windowId": ""
+  },
+  "WindowServiceOpenShellRequest": {},
+  "WindowServiceOpenShellResponse": {
+    "windowId": ""
+  },
+  "WindowServiceRenderDiagramsRequest": {
+    "request": "0",
+    "windowId": ""
+  },
+  "WindowServiceRenderDiagramsResponse": {
+    "diagrams": []
+  },
+  "WindowServiceReorderRequest": {
+    "session": "",
+    "to": 0,
+    "windowId": ""
+  },
+  "WindowServiceReorderResponse": {},
+  "WindowServiceReportViewportRequest": {
+    "report": null,
+    "windowId": ""
+  },
+  "WindowServiceReportViewportResponse": {},
+  "WindowServiceSaveAnswersRequest": {
+    "hash": "",
+    "text": "",
+    "windowId": ""
+  },
+  "WindowServiceSaveAnswersResponse": {
+    "hash": ""
+  },
+  "WindowServiceSelectRequest": {
+    "session": "",
+    "windowId": ""
+  },
+  "WindowServiceSelectResponse": {},
+  "WindowServiceSendAuditTriageRequest": {
+    "windowId": ""
+  },
+  "WindowServiceSendAuditTriageResponse": {},
+  "WindowServiceSendSpecAnswersRequest": {
+    "windowId": ""
+  },
+  "WindowServiceSendSpecAnswersResponse": {},
+  "WindowServiceSendTodoUpdateRequest": {
+    "windowId": ""
+  },
+  "WindowServiceSendTodoUpdateResponse": {},
+  "WindowServiceSurfacesRequest": {
+    "session": ""
+  },
+  "WindowServiceSurfacesResponse": {
+    "surfaces": null
   },
   "WriteRequest": {
     "data": "",

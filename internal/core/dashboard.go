@@ -46,7 +46,7 @@ type dashboardAPI struct {
 	measure    func(ctx context.Context, root string) []status.RepoStat
 }
 
-func liveDashboardAPI() dashboardAPI {
+func liveDashboardAPI(client *http.Client) dashboardAPI {
 	return dashboardAPI{
 		credential: func(ctx context.Context) (github.Credential, string) {
 			ctx, cancel := context.WithTimeout(ctx, dashboardTimeout)
@@ -56,7 +56,7 @@ func liveDashboardAPI() dashboardAPI {
 		pulls: func(ctx context.Context, token string, targets []github.BranchTarget) (string, []github.BranchResult, error) {
 			ctx, cancel := context.WithTimeout(ctx, dashboardTimeout)
 			defer cancel()
-			return github.BranchPullRequests(ctx, http.DefaultClient, token, targets)
+			return github.BranchPullRequests(ctx, client, token, targets)
 		},
 		measure: status.Repos,
 	}

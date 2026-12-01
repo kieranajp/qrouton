@@ -32,8 +32,6 @@ import (
 	"github.com/kieranajp/qrouton/internal/ticket"
 	"github.com/kieranajp/qrouton/internal/vault"
 	"github.com/kieranajp/qrouton/internal/workbench"
-	"google.golang.org/grpc/codes"
-	grpcstatus "google.golang.org/grpc/status"
 )
 
 // adapterOllama records which core calls reached the client behind it.
@@ -118,7 +116,7 @@ func ollamaRows() []adapterRow {
 // error, rather than the text the core refused with.
 func TestAnOllamaErrorReachesThePageWithItsOwnText(t *testing.T) {
 	rec, conn := recorded(t)
-	rec.err = grpcstatus.Error(codes.Unimplemented, core.ErrNoRevealCommand.Error())
+	rec.err = api.ToStatus(core.ErrNoRevealCommand)
 	adapter := &Ollama{ollama: qroutonv1.NewOllamaServiceClient(conn)}
 	_, checkErr := adapter.Check()
 	for name, err := range map[string]error{"Check": checkErr, "Pull": adapter.Pull(), "CancelPull": adapter.CancelPull()} {
@@ -155,8 +153,9 @@ func dashboardRows() []adapterRow {
 	return []adapterRow{
 		{"Dashboard.Snapshot", func(t *testing.T) {
 			a := newAdapterWorkbench(t)
-			if got := (&Dashboard{dashboard: a.kernel.Dashboard}).Snapshot(); got.Sessions[a.slug()].PullRequests == nil {
-				t.Fatalf("Snapshot has no card for %s: %+v", a.slug(), got)
+			got := pageOf(t)((&Dashboard{dashboard: a.in.dashboard}).Snapshot())
+			if card, _ := got["sessions"].(map[string]any)[a.slug()].(map[string]any); card["pullRequests"] == nil {
+				t.Fatalf("Snapshot has no card for %s: %v", a.slug(), got)
 			}
 		}},
 		// Only Refresh can measure the second manifest: the startup measurement has already answered the first.
@@ -177,13 +176,14 @@ func dashboardRows() []adapterRow {
 				return func() bool { return len(kernel.Dashboard.Snapshot().Sessions[slug].Repos) == want }
 			}
 			write("docs")
-			kernel := testWorkbench(t, newFakeRenderer(), &opts)
-			if err := kernel.Start(opts.Socket); err != nil {
-				t.Fatal(err)
-			}
+			r := newFakeRenderer()
+			kernel := testWorkbench(t, r, &opts)
+			in := translate(t, kernel, &opts, r)
 			waitFor(t, "the startup measurement", measured(kernel, 1))
 			write("docs", "web")
-			(&Dashboard{dashboard: kernel.Dashboard}).Refresh()
+			if err := (&Dashboard{dashboard: in.dashboard}).Refresh(); err != nil {
+				t.Fatal(err)
+			}
 			waitFor(t, "Refresh to measure git", measured(kernel, 2))
 		}},
 	}
@@ -321,7 +321,7 @@ func sessionsRows() []adapterRow {
 		{"Sessions.Show", func(t *testing.T) {
 			a := newAdapterWorkbench(t)
 			sessionDir(t, a.opts.Root, "kraken")
-			if err := (&Sessions{sessions: a.kernel.Sessions}).Show("kraken"); err != nil {
+			if err := (&Sessions{sessions: a.in.sessions}).Show("kraken"); err != nil {
 				t.Fatal(err)
 			}
 			if got := a.kernel.Sessions.Current().Slug(); got != "kraken" {
@@ -331,7 +331,7 @@ func sessionsRows() []adapterRow {
 		{"Sessions.Reload", func(t *testing.T) {
 			a := newAdapterWorkbench(t)
 			before, _ := a.boot.counts()
-			if err := (&Sessions{sessions: a.kernel.Sessions}).Reload(a.slug()); err != nil {
+			if err := (&Sessions{sessions: a.in.sessions}).Reload(a.slug()); err != nil {
 				t.Fatal(err)
 			}
 			if after, _ := a.boot.counts(); after != before+1 || !a.boot.resumed(a.opts.SessionRoot) {
@@ -341,7 +341,7 @@ func sessionsRows() []adapterRow {
 		{"Sessions.SwitchProfile", func(t *testing.T) {
 			a := newAdapterWorkbench(t)
 			before, _ := a.boot.counts()
-			err := (&Sessions{sessions: a.kernel.Sessions}).SwitchProfile(a.slug(), "work")
+			err := (&Sessions{sessions: a.in.sessions}).SwitchProfile(a.slug(), "work")
 			if !errors.Is(err, core.ErrProfileUnswitchable) {
 				t.Fatalf("SwitchProfile of a session with no claude runner = %v, want the core's refusal", err)
 			}
@@ -351,7 +351,9 @@ func sessionsRows() []adapterRow {
 		}},
 		{"Sessions.ShowDashboard", func(t *testing.T) {
 			a := newAdapterWorkbench(t)
-			(&Sessions{sessions: a.kernel.Sessions}).ShowDashboard()
+			if err := (&Sessions{sessions: a.in.sessions}).ShowDashboard(); err != nil {
+				t.Fatal(err)
+			}
 			if shown := a.kernel.Sessions.Current(); shown != nil {
 				t.Fatalf("ShowDashboard left %q on screen", shown.Slug())
 			}
@@ -361,7 +363,7 @@ func sessionsRows() []adapterRow {
 		}},
 		{"Sessions.Unload", func(t *testing.T) {
 			a := newAdapterWorkbench(t)
-			if err := (&Sessions{sessions: a.kernel.Sessions}).Unload(a.slug()); err != nil {
+			if err := (&Sessions{sessions: a.in.sessions}).Unload(a.slug()); err != nil {
 				t.Fatal(err)
 			}
 			if a.kernel.Sessions.BySlug(a.slug()) != nil {
@@ -382,7 +384,7 @@ func sessionsRows() []adapterRow {
 				return slugs
 			}
 			first := rail(chromeOf(t, a.kernel, func(f status.Fields) bool { return len(f.Sessions) == 2 }))
-			if err := (&Sessions{sessions: a.kernel.Sessions}).Reorder(first[1], first[0]); err != nil {
+			if err := (&Sessions{sessions: a.in.sessions}).Reorder(first[1], first[0]); err != nil {
 				t.Fatal(err)
 			}
 			a.kernel.Sessions.Touch()
@@ -393,17 +395,17 @@ func sessionsRows() []adapterRow {
 		}},
 		{"Sessions.CycleSticker", func(t *testing.T) {
 			a := newAdapterWorkbench(t)
-			sticker, err := (&Sessions{sessions: a.kernel.Sessions}).CycleSticker(a.slug())
+			sticker, err := (&Sessions{sessions: a.in.sessions}).CycleSticker(a.slug())
 			if err != nil {
 				t.Fatal(err)
 			}
-			if m, err := session.Load(a.opts.SessionRoot); err != nil || m.Sticker != sticker {
+			if m, err := session.Load(a.opts.SessionRoot); err != nil || string(m.Sticker) != sticker {
 				t.Fatalf("CycleSticker answered %q, manifest holds %q (%v)", sticker, m.Sticker, err)
 			}
 		}},
 		{"Sessions.Reveal", func(t *testing.T) {
 			a := newAdapterWorkbench(t)
-			if err := (&Sessions{sessions: a.kernel.Sessions}).Reveal(a.slug()); err != nil {
+			if err := (&Sessions{sessions: a.in.sessions}).Reveal(a.slug()); err != nil {
 				t.Fatal(err)
 			}
 			a.marked(t, a.opts.SessionRoot)
@@ -414,7 +416,7 @@ func sessionsRows() []adapterRow {
 			if err := os.MkdirAll(inside, 0o755); err != nil {
 				t.Fatal(err)
 			}
-			if err := (&Sessions{sessions: a.kernel.Sessions}).RevealPath(a.slug(), inside); err != nil {
+			if err := (&Sessions{sessions: a.in.sessions}).RevealPath(a.slug(), inside); err != nil {
 				t.Fatal(err)
 			}
 			a.marked(t, inside)
@@ -425,24 +427,25 @@ func sessionsRows() []adapterRow {
 			if err := os.WriteFile(shot, []byte("x"), 0o644); err != nil {
 				t.Fatal(err)
 			}
-			if err := (&Sessions{sessions: a.kernel.Sessions}).CopyAsset(a.slug(), shot); err != nil {
+			if err := (&Sessions{sessions: a.in.sessions}).CopyAsset(a.slug(), shot); err != nil {
 				t.Fatal(err)
 			}
 			a.marked(t, "image")
 		}},
 		{"Sessions.Uncommitted", func(t *testing.T) {
 			a := newAdapterWorkbench(t)
-			dirty, err := (&Sessions{sessions: a.kernel.Sessions}).Uncommitted(a.slug())
-			if err != nil || len(dirty) != 0 {
-				t.Fatalf("a session holding no repositories reported %v, %v", dirty, err)
+			dirty, err := (&Sessions{sessions: a.in.sessions}).Uncommitted(a.slug())
+			// nil would reach the page as null, which has no length.
+			if err != nil || dirty == nil || len(dirty) != 0 {
+				t.Fatalf("a session holding no repositories reported %#v, %v", dirty, err)
 			}
-			if _, err := (&Sessions{sessions: a.kernel.Sessions}).Uncommitted("kraken"); err == nil {
+			if _, err := (&Sessions{sessions: a.in.sessions}).Uncommitted("kraken"); err == nil {
 				t.Fatal("Uncommitted answered for a session that does not exist")
 			}
 		}},
 		{"Sessions.Cleanup", func(t *testing.T) {
 			a := newAdapterWorkbench(t)
-			if err := (&Sessions{sessions: a.kernel.Sessions}).Cleanup(a.slug()); err != nil {
+			if err := (&Sessions{sessions: a.in.sessions}).Cleanup(a.slug()); err != nil {
 				t.Fatal(err)
 			}
 			if _, err := os.Stat(a.opts.SessionRoot); !os.IsNotExist(err) {
@@ -499,14 +502,14 @@ func windowsRows() []adapterRow {
 		{"Windows.OpenShell", func(t *testing.T) {
 			a := newAdapterWorkbench(t)
 			a.boot.shell = func(string) []string { return []string{"/bin/cat"} }
-			id, err := (&Windows{windows: a.kernel.Windows}).OpenShell()
+			id, err := (&Windows{windows: a.in.windows}).OpenShell()
 			if err != nil || !slices.Contains(a.tabs(a.slug()), id) {
 				t.Fatalf("OpenShell = %q, %v; tabs %v", id, err, a.tabs(a.slug()))
 			}
 		}},
 		{"Windows.OpenDocument", func(t *testing.T) {
 			a := newAdapterWorkbench(t)
-			_, err := (&Windows{windows: a.kernel.Windows}).OpenDocument("thoughts/notes.md")
+			_, err := (&Windows{windows: a.in.windows}).OpenDocument("thoughts/notes.md")
 			if !errors.Is(err, core.ErrNoEditorCommand) {
 				t.Fatalf("OpenDocument with no editor = %v", err)
 			}
@@ -514,7 +517,7 @@ func windowsRows() []adapterRow {
 		{"Windows.OpenDocumentAt", func(t *testing.T) {
 			a := newAdapterWorkbench(t)
 			id := a.document(t, "thoughts/shared/todos/T1-x.md", "- [ ] Merge")
-			got, err := (&Windows{windows: a.kernel.Windows}).OpenDocumentAt(a.slug(), "thoughts/shared/todos/T1-x.md", 1)
+			got, err := (&Windows{windows: a.in.windows}).OpenDocumentAt(a.slug(), "thoughts/shared/todos/T1-x.md", 1)
 			if err != nil || got != id {
 				t.Fatalf("OpenDocumentAt = %q, %v; want the open tab %q", got, err, id)
 			}
@@ -523,7 +526,7 @@ func windowsRows() []adapterRow {
 			a := newAdapterWorkbench(t)
 			first := a.document(t, "one.md", "# one")
 			a.document(t, "two.md", "# two")
-			if err := (&Windows{windows: a.kernel.Windows}).Select(a.slug(), first); err != nil {
+			if err := (&Windows{windows: a.in.windows}).Select(a.slug(), first); err != nil {
 				t.Fatal(err)
 			}
 			if got := a.kernel.Windows.Surfaces(a.slug()).Selected; got != first {
@@ -534,7 +537,7 @@ func windowsRows() []adapterRow {
 			a := newAdapterWorkbench(t)
 			a.document(t, "one.md", "# one")
 			last := a.document(t, "two.md", "# two")
-			if err := (&Windows{windows: a.kernel.Windows}).Reorder(a.slug(), last, 1); err != nil {
+			if err := (&Windows{windows: a.in.windows}).Reorder(a.slug(), last, 1); err != nil {
 				t.Fatal(err)
 			}
 			if tabs := a.tabs(a.slug()); len(tabs) != 3 || tabs[1] != last {
@@ -547,7 +550,7 @@ func windowsRows() []adapterRow {
 			if _, err := os.Stat(a.marker); !os.IsNotExist(err) {
 				t.Fatalf("the shell ran before the page started it: %v", err)
 			}
-			if err := (&Windows{windows: a.kernel.Windows, terminals: a.in.terminals}).Start(id, 80, 24); err != nil {
+			if err := (&Windows{windows: a.in.windows, terminals: a.in.terminals}).Start(id, 80, 24); err != nil {
 				t.Fatal(err)
 			}
 			a.marked(t, "started")
@@ -558,7 +561,7 @@ func windowsRows() []adapterRow {
 			if err := a.kernel.Windows.Attach(id, &core.Size{Cols: 80, Rows: 24}, nil, discard); err != nil {
 				t.Fatal(err)
 			}
-			if err := (&Windows{windows: a.kernel.Windows, terminals: a.in.terminals}).Write(id, encoded("typed\n")); err != nil {
+			if err := (&Windows{windows: a.in.windows, terminals: a.in.terminals}).Write(id, encoded("typed\n")); err != nil {
 				t.Fatal(err)
 			}
 			a.marked(t, "typed")
@@ -566,7 +569,7 @@ func windowsRows() []adapterRow {
 		{"Windows.Resize", func(t *testing.T) {
 			a := newAdapterWorkbench(t)
 			id := a.shell(t, `while :; do stty size >> "$1"; sleep 0.05; done`)
-			adapter := &Windows{windows: a.kernel.Windows, terminals: a.in.terminals}
+			adapter := &Windows{windows: a.in.windows, terminals: a.in.terminals}
 			if err := adapter.Resize(id, 100, 40); err != nil {
 				t.Fatalf("resizing a shell the page has not started = %v", err)
 			}
@@ -588,30 +591,29 @@ func windowsRows() []adapterRow {
 		{"Windows.Content", func(t *testing.T) {
 			a := newAdapterWorkbench(t)
 			id := a.document(t, "one.md", "# only here")
-			page, err := (&Windows{windows: a.kernel.Windows}).Content(id)
-			if err != nil || !strings.Contains(page.Text, "only here") {
-				t.Fatalf("Content = %+v, %v", page, err)
+			if got := pageOf(t)((&Windows{windows: a.in.windows}).Content(id)); !strings.Contains(fmt.Sprint(got["text"]), "only here") {
+				t.Fatalf("Content = %v", got)
 			}
 		}},
 		{"Windows.RenderDiagrams", func(t *testing.T) {
 			a := newAdapterWorkbench(t)
 			id := a.document(t, "one.md", "# no diagrams")
-			drawn, err := (&Windows{windows: a.kernel.Windows}).RenderDiagrams(id, 1)
-			if err != nil || len(drawn) != 0 {
+			drawn, err := (&Windows{windows: a.in.windows}).RenderDiagrams(id, 1)
+			if err != nil || string(drawn) != "[]" {
 				t.Fatalf("RenderDiagrams of a page with none = %v, %v", drawn, err)
 			}
 		}},
 		{"Windows.ReportViewport", func(t *testing.T) {
 			a := newAdapterWorkbench(t)
 			id := a.terminal(t, "exec cat")
-			if err := (&Windows{windows: a.kernel.Windows}).ReportViewport(id, core.ViewportReport{}); !errors.Is(err, core.ErrNoViewport) {
+			if err := (&Windows{windows: a.in.windows}).ReportViewport(id, json.RawMessage(`{"epoch":0,"seq":1,"available":false,"selected":false,"intervals":[]}`)); !errors.Is(err, core.ErrNoViewport) {
 				t.Fatalf("a terminal's viewport report = %v, want ErrNoViewport", err)
 			}
 		}},
 		{"Windows.Close", func(t *testing.T) {
 			a := newAdapterWorkbench(t)
 			id := a.document(t, "one.md", "# one")
-			if err := (&Windows{windows: a.kernel.Windows}).Close(id); err != nil {
+			if err := (&Windows{windows: a.in.windows}).Close(id); err != nil {
 				t.Fatal(err)
 			}
 			if slices.Contains(a.tabs(a.slug()), id) {
@@ -621,9 +623,9 @@ func windowsRows() []adapterRow {
 		{"Windows.Surfaces", func(t *testing.T) {
 			a := newAdapterWorkbench(t)
 			id := a.document(t, "one.md", "# one")
-			got := (&Windows{windows: a.kernel.Windows}).Surfaces(a.slug())
-			if got.Session != a.slug() || len(got.Tabs) != 2 || got.Tabs[1].ID != id {
-				t.Fatalf("Surfaces = %+v", got)
+			got := pageOf(t)((&Windows{windows: a.in.windows}).Surfaces(a.slug()))
+			if tabs, _ := got["tabs"].([]any); got["session"] != a.slug() || len(tabs) != 2 || tabs[1].(map[string]any)["id"] != id {
+				t.Fatalf("Surfaces = %v", got)
 			}
 		}},
 		{"Windows.FocusAsset", func(t *testing.T) {
@@ -635,29 +637,28 @@ func windowsRows() []adapterRow {
 			}
 			id := a.open(t, workbench.WindowOptions{Kind: workbench.KindDocument, Format: workbench.FormatAssets,
 				Assets: []workbench.AssetRef{{Source: "a.png"}, {Source: "b.png"}}})
-			got, err := (&Windows{windows: a.kernel.Windows}).FocusAsset(a.slug(), id, 2)
-			if err != nil || got.CurrentIndex != 2 {
-				t.Fatalf("FocusAsset = %+v, %v", got, err)
+			if got := pageOf(t)((&Windows{windows: a.in.windows}).FocusAsset(a.slug(), id, 2)); got["currentIndex"] != float64(2) {
+				t.Fatalf("FocusAsset = %v", got)
 			}
 		}},
 		{"Windows.SaveAnswers", func(t *testing.T) {
 			a := newAdapterWorkbench(t)
 			id := a.document(t, "thoughts/shared/specs/S1-x.md", "# spec")
-			if _, err := (&Windows{windows: a.kernel.Windows}).SaveAnswers(id, "stale", "# answered"); !errors.Is(err, core.ErrDocumentChanged) {
+			if _, err := (&Windows{windows: a.in.windows}).SaveAnswers(id, "stale", "# answered"); !errors.Is(err, core.ErrDocumentChanged) {
 				t.Fatalf("a save against a stale hash = %v, want ErrDocumentChanged", err)
 			}
 		}},
 		{"Windows.SendSpecAnswers", func(t *testing.T) {
 			a := newAdapterWorkbench(t)
 			id := a.document(t, "thoughts/shared/audits/A1-x.md", "# audit")
-			if err := (&Windows{windows: a.kernel.Windows}).SendSpecAnswers(id); !errors.Is(err, core.ErrWrongSend) {
+			if err := (&Windows{windows: a.in.windows}).SendSpecAnswers(id); !errors.Is(err, core.ErrWrongSend) {
 				t.Fatalf("sending spec answers from an audit = %v, want ErrWrongSend", err)
 			}
 		}},
 		{"Windows.SendAuditTriage", func(t *testing.T) {
 			a := newAdapterWorkbench(t)
 			id := a.document(t, "thoughts/shared/specs/S1-x.md", "# spec")
-			if err := (&Windows{windows: a.kernel.Windows}).SendAuditTriage(id); !errors.Is(err, core.ErrWrongSend) {
+			if err := (&Windows{windows: a.in.windows}).SendAuditTriage(id); !errors.Is(err, core.ErrWrongSend) {
 				t.Fatalf("sending audit triage from a spec = %v, want ErrWrongSend", err)
 			}
 		}},
@@ -665,7 +666,7 @@ func windowsRows() []adapterRow {
 			a := newAdapterWorkbench(t)
 			for _, source := range []string{"thoughts/shared/specs/S1-x.md", "thoughts/shared/audits/A1-x.md"} {
 				id := a.document(t, source, "# x")
-				if err := (&Windows{windows: a.kernel.Windows}).SendTodoUpdate(id); !errors.Is(err, core.ErrWrongSend) {
+				if err := (&Windows{windows: a.in.windows}).SendTodoUpdate(id); !errors.Is(err, core.ErrWrongSend) {
 					t.Fatalf("sending a todo update from %s = %v, want ErrWrongSend", source, err)
 				}
 			}
@@ -689,17 +690,15 @@ func bugReportRows() []adapterRow {
 		{"BugReports.Load", func(t *testing.T) {
 			a := newAdapterWorkbench(t)
 			a.queueBugReport(t, "one")
-			preview, err := (&BugReports{reports: a.kernel.BugReports}).Load(a.slug(), "one")
-			if err != nil || preview.Title != "title one" {
-				t.Fatalf("Load = %+v, %v", preview, err)
+			if got := pageOf(t)((&BugReports{reports: a.in.bugReports}).Load(a.slug(), "one")); got["title"] != "title one" {
+				t.Fatalf("Load = %v", got)
 			}
 		}},
 		{"BugReports.Cancel", func(t *testing.T) {
 			a := newAdapterWorkbench(t)
 			a.queueBugReport(t, "one")
-			report, err := (&BugReports{reports: a.kernel.BugReports}).Cancel(a.slug(), "one")
-			if err != nil || report.Status != workbench.BugReportCancelled {
-				t.Fatalf("Cancel = %+v, %v", report, err)
+			if got := pageOf(t)((&BugReports{reports: a.in.bugReports}).Cancel(a.slug(), "one")); got["status"] != workbench.BugReportCancelled {
+				t.Fatalf("Cancel = %v", got)
 			}
 		}},
 		{"BugReports.Confirm", func(t *testing.T) {
@@ -711,7 +710,7 @@ func bugReportRows() []adapterRow {
 				t.Fatal(err)
 			}
 			a.queueBugReport(t, "two")
-			if _, err := (&BugReports{reports: a.kernel.BugReports}).Confirm(a.slug(), "one"); !errors.Is(err, core.ErrBugReportStale) {
+			if _, err := (&BugReports{reports: a.in.bugReports}).Confirm(a.slug(), "one"); !errors.Is(err, core.ErrBugReportStale) {
 				t.Fatalf("confirming a superseded report = %v, want ErrBugReportStale", err)
 			}
 		}},
@@ -726,15 +725,15 @@ func chromeRows() []adapterRow {
 			if err := session.WriteManifest(kraken, session.Manifest{Slug: "kraken", Mode: session.ModeAssistant, Runner: "codex"}); err != nil {
 				t.Fatal(err)
 			}
-			if got := (&Chrome{chrome: a.kernel.Chrome}).AgentTree("kraken"); got.Provider != "codex" {
-				t.Fatalf("AgentTree of an unbooted session = %+v, want its manifest's runner", got)
+			if got := pageOf(t)((&Chrome{chrome: a.in.chrome}).AgentTree("kraken")); got["provider"] != "codex" {
+				t.Fatalf("AgentTree of an unbooted session = %v, want its manifest's runner", got)
 			}
 		}},
 		{"Chrome.Snapshot", func(t *testing.T) {
 			a := newAdapterWorkbench(t)
 			want := chromeOf(t, a.kernel, func(f status.Fields) bool { return f.Slug == a.slug() })
-			if got := (&Chrome{chrome: a.kernel.Chrome}).Snapshot(); got.Slug != want.Slug {
-				t.Fatalf("Snapshot = %q, want the published %q", got.Slug, want.Slug)
+			if got := pageOf(t)((&Chrome{chrome: a.in.chrome}).Snapshot()); got["slug"] != want.Slug {
+				t.Fatalf("Snapshot = %v, want the published %q", got["slug"], want.Slug)
 			}
 		}},
 	}
@@ -1292,7 +1291,7 @@ func TestAPageReloadKeepsEveryTabItsProcessesAndTheConversation(t *testing.T) {
 	a := newAdapterWorkbench(t, "/bin/sh", "-c", `echo $$ > "$0"; exec cat`, conversationPID)
 	a.boot.shell = func(string) []string { return []string{"/bin/sh", "-c", "echo shell-live; exec cat"} }
 	term := &Term{terminals: a.in.terminals}
-	windows := &Windows{windows: a.kernel.Windows, terminals: a.in.terminals}
+	windows := &Windows{windows: a.in.windows, terminals: a.in.terminals}
 	conversation := a.conversation(t)
 	failed := a.terminal(t, `echo failed-output; exit 7`)
 	loop := a.terminal(t, `echo $$ > "$1.loop"; sleep 600 & echo $! > "$1.child"; echo loop-live; wait`)
@@ -1302,7 +1301,7 @@ func TestAPageReloadKeepsEveryTabItsProcessesAndTheConversation(t *testing.T) {
 	}
 	mount := func(cols, rows int) {
 		t.Helper()
-		_ = windows.Surfaces(a.slug())
+		_, _ = windows.Surfaces(a.slug())
 		if err := term.Start(conversation, cols, rows); err != nil {
 			t.Fatal(err)
 		}
@@ -1380,4 +1379,19 @@ func readPID(t *testing.T, path string) int {
 		return err == nil && pid > 0
 	})
 	return pid
+}
+
+// pageOf parses what an adapter handed the page, failing on the call's error.
+func pageOf(t *testing.T) func(json.RawMessage, error) map[string]any {
+	return func(raw json.RawMessage, err error) map[string]any {
+		t.Helper()
+		if err != nil {
+			t.Fatal(err)
+		}
+		var got map[string]any
+		if err := json.Unmarshal(raw, &got); err != nil {
+			t.Fatal(err)
+		}
+		return got
+	}
 }

@@ -1,0 +1,100 @@
+syntax = "proto3";
+
+package qrouton.v1;
+
+option go_package = "github.com/kieranajp/qrouton/internal/api/gen/qrouton/v1;qroutonv1";
+
+// SessionService boots, shows and tidies the sessions under the sessions root, by slug.
+service SessionService {
+  rpc Show(SessionServiceShowRequest) returns (SessionServiceShowResponse);
+  rpc Reload(SessionServiceReloadRequest) returns (SessionServiceReloadResponse);
+  rpc Unload(SessionServiceUnloadRequest) returns (SessionServiceUnloadResponse);
+  rpc ShowDashboard(SessionServiceShowDashboardRequest) returns (SessionServiceShowDashboardResponse);
+  // SwitchProfile drains the session's agent and boots it again on the profile.
+  rpc SwitchProfile(SessionServiceSwitchProfileRequest) returns (SessionServiceSwitchProfileResponse);
+  rpc Reorder(SessionServiceReorderRequest) returns (SessionServiceReorderResponse);
+  rpc CycleSticker(SessionServiceCycleStickerRequest) returns (SessionServiceCycleStickerResponse);
+  rpc Reveal(SessionServiceRevealRequest) returns (SessionServiceRevealResponse);
+  rpc RevealPath(SessionServiceRevealPathRequest) returns (SessionServiceRevealPathResponse);
+  rpc CopyAsset(SessionServiceCopyAssetRequest) returns (SessionServiceCopyAssetResponse);
+  rpc Uncommitted(SessionServiceUncommittedRequest) returns (SessionServiceUncommittedResponse);
+  rpc Cleanup(SessionServiceCleanupRequest) returns (SessionServiceCleanupResponse);
+}
+
+message SessionServiceShowRequest {
+  string slug = 1;
+}
+
+message SessionServiceShowResponse {}
+
+message SessionServiceReloadRequest {
+  string slug = 1;
+}
+
+message SessionServiceReloadResponse {}
+
+message SessionServiceUnloadRequest {
+  string slug = 1;
+}
+
+message SessionServiceUnloadResponse {}
+
+message SessionServiceShowDashboardRequest {}
+
+message SessionServiceShowDashboardResponse {}
+
+message SessionServiceSwitchProfileRequest {
+  string slug = 1;
+  string profile = 2;
+}
+
+message SessionServiceSwitchProfileResponse {}
+
+message SessionServiceReorderRequest {
+  string slug = 1;
+  string target_slug = 2;
+}
+
+message SessionServiceReorderResponse {}
+
+message SessionServiceCycleStickerRequest {
+  string slug = 1;
+}
+
+message SessionServiceCycleStickerResponse {
+  string sticker = 1;
+}
+
+message SessionServiceRevealRequest {
+  string slug = 1;
+}
+
+message SessionServiceRevealResponse {}
+
+message SessionServiceRevealPathRequest {
+  string slug = 1;
+  string path = 2;
+}
+
+message SessionServiceRevealPathResponse {}
+
+message SessionServiceCopyAssetRequest {
+  string slug = 1;
+  string path = 2;
+}
+
+message SessionServiceCopyAssetResponse {}
+
+message SessionServiceUncommittedRequest {
+  string slug = 1;
+}
+
+message SessionServiceUncommittedResponse {
+  repeated string repositories = 1;
+}
+
+message SessionServiceCleanupRequest {
+  string slug = 1;
+}
+
+message SessionServiceCleanupResponse {}

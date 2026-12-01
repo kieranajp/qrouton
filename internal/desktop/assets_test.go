@@ -1,6 +1,8 @@
 package desktop
 
 import (
+	"bytes"
+	"context"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -47,27 +49,27 @@ func deckSession(t *testing.T) (root, outside string) {
 
 // sessionFile stands in for the core's opener: the file at source inside root,
 // or nothing when it resolves outside or is a directory.
-func sessionFile(root, source string) (*os.File, error) {
+func sessionFile(root, source string) (asset, error) {
 	name, err := launch.ResolveSessionFile(root, source)
 	if err != nil {
-		return nil, err
+		return asset{}, err
 	}
-	file, err := os.Open(name)
+	if info, err := os.Stat(name); err != nil || !info.Mode().IsRegular() {
+		return asset{}, core.ErrNoSuchAsset
+	}
+	data, err := os.ReadFile(name)
 	if err != nil {
-		return nil, err
+		return asset{}, err
 	}
-	if info, err := file.Stat(); err != nil || !info.Mode().IsRegular() {
-		_ = file.Close()
-		return nil, core.ErrNoSuchAsset
-	}
-	return file, nil
+	media, _ := workbench.AssetMedia(name)
+	return asset{content: bytes.NewReader(data), media: media.Type}, nil
 }
 
 // deckOpenerAt opens files beside the deck in root's thoughts for goodtoken.
 func deckOpenerAt(root string) deckOpener {
-	return func(token, rel string) (*os.File, error) {
+	return func(_ context.Context, token, rel string) (asset, error) {
 		if token != "goodtoken" {
-			return nil, core.ErrNoSuchAsset
+			return asset{}, core.ErrNoSuchAsset
 		}
 		return sessionFile(root, path.Join("thoughts/decks", rel))
 	}
@@ -76,20 +78,15 @@ func deckOpenerAt(root string) deckOpener {
 // galleryOpenerOf opens the index'th of sources inside root, refusing what is
 // not gallery media.
 func galleryOpenerOf(root string, sources ...string) galleryOpener {
-	return func(_ string, index int) (*os.File, string, error) {
+	return func(_ context.Context, _ string, index int) (asset, error) {
 		if index < 1 || index > len(sources) {
-			return nil, "", core.ErrNoSuchAsset
+			return asset{}, core.ErrNoSuchAsset
 		}
-		file, err := sessionFile(root, sources[index-1])
-		if err != nil {
-			return nil, "", err
+		opened, err := sessionFile(root, sources[index-1])
+		if err == nil && opened.media == "" {
+			return asset{}, core.ErrNoSuchAsset
 		}
-		media, known := workbench.AssetMedia(file.Name())
-		if !known {
-			_ = file.Close()
-			return nil, "", core.ErrNoSuchAsset
-		}
-		return file, media.Type, nil
+		return opened, err
 	}
 }
 
@@ -154,7 +151,7 @@ func TestADeckAddressesItsOwnWindowAndNoOther(t *testing.T) {
 	recorder := httptest.NewRecorder()
 	// A handler whose lookup answers nothing is every window that is not an open
 	// deck: another session's tab, a terminal, a plain markdown document.
-	assetHandler(fstest.MapFS{}, nil, func(string, string) (*os.File, error) { return nil, core.ErrNoSuchAsset }).
+	assetHandler(fstest.MapFS{}, nil, func(context.Context, string, string) (asset, error) { return asset{}, core.ErrNoSuchAsset }).
 		ServeHTTP(recorder, httptest.NewRequest(http.MethodGet, "/deck/goodtoken/shot.png", nil))
 	if recorder.Code != http.StatusNotFound {
 		t.Fatalf("a window that is no deck served its neighbours: %d", recorder.Code)

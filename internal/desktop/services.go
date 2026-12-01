@@ -14,8 +14,7 @@ import (
 	"github.com/kieranajp/qrouton/internal/github"
 	"github.com/kieranajp/qrouton/internal/placement"
 	"github.com/kieranajp/qrouton/internal/session"
-	"github.com/kieranajp/qrouton/internal/status"
-	"github.com/kieranajp/qrouton/internal/workbench"
+	"google.golang.org/protobuf/proto"
 )
 
 type Ollama struct{ ollama qroutonv1.OllamaServiceClient }
@@ -38,43 +37,95 @@ func (o *Ollama) CancelPull() error {
 	return api.FromStatus(err)
 }
 
-type Dashboard struct{ dashboard *core.Dashboard }
+// pageReply is a reply's message as the page reads it, or the core's refusal.
+func pageReply(m proto.Message, err error) (json.RawMessage, error) {
+	if err != nil {
+		return nil, api.FromStatus(err)
+	}
+	return pagejson.Marshal(m), nil
+}
 
-func (d *Dashboard) Snapshot() core.DashboardStatus { return d.dashboard.Snapshot() }
+type Dashboard struct {
+	dashboard qroutonv1.DashboardServiceClient
+}
 
-func (d *Dashboard) Refresh() { d.dashboard.Refresh() }
+func (d *Dashboard) Snapshot() (json.RawMessage, error) {
+	resp, err := d.dashboard.Snapshot(context.Background(), &qroutonv1.DashboardServiceSnapshotRequest{})
+	return pageReply(resp.GetStatus(), err)
+}
 
-type Sessions struct{ sessions *core.Sessions }
+func (d *Dashboard) Refresh() error {
+	_, err := d.dashboard.Refresh(context.Background(), &qroutonv1.DashboardServiceRefreshRequest{})
+	return api.FromStatus(err)
+}
 
-func (s *Sessions) Show(slug string) error { return s.sessions.Show(slug) }
+type Sessions struct {
+	sessions qroutonv1.SessionServiceClient
+}
 
-func (s *Sessions) Reload(slug string) error { return s.sessions.Reload(slug) }
+func (s *Sessions) Show(slug string) error {
+	_, err := s.sessions.Show(context.Background(), &qroutonv1.SessionServiceShowRequest{Slug: slug})
+	return api.FromStatus(err)
+}
 
-func (s *Sessions) Unload(slug string) error { return s.sessions.Unload(slug) }
+func (s *Sessions) Reload(slug string) error {
+	_, err := s.sessions.Reload(context.Background(), &qroutonv1.SessionServiceReloadRequest{Slug: slug})
+	return api.FromStatus(err)
+}
 
-func (s *Sessions) ShowDashboard() { s.sessions.ShowDashboard() }
+func (s *Sessions) Unload(slug string) error {
+	_, err := s.sessions.Unload(context.Background(), &qroutonv1.SessionServiceUnloadRequest{Slug: slug})
+	return api.FromStatus(err)
+}
+
+func (s *Sessions) ShowDashboard() error {
+	_, err := s.sessions.ShowDashboard(context.Background(), &qroutonv1.SessionServiceShowDashboardRequest{})
+	return api.FromStatus(err)
+}
 
 func (s *Sessions) SwitchProfile(slug, profile string) error {
-	return s.sessions.SwitchProfile(slug, profile)
+	_, err := s.sessions.SwitchProfile(context.Background(), &qroutonv1.SessionServiceSwitchProfileRequest{Slug: slug, Profile: profile})
+	return api.FromStatus(err)
 }
 
 func (s *Sessions) Reorder(slug, targetSlug string) error {
-	return s.sessions.Reorder(slug, targetSlug)
+	_, err := s.sessions.Reorder(context.Background(), &qroutonv1.SessionServiceReorderRequest{Slug: slug, TargetSlug: targetSlug})
+	return api.FromStatus(err)
 }
 
-func (s *Sessions) CycleSticker(slug string) (session.Sticker, error) {
-	return s.sessions.CycleSticker(slug)
+func (s *Sessions) CycleSticker(slug string) (string, error) {
+	resp, err := s.sessions.CycleSticker(context.Background(), &qroutonv1.SessionServiceCycleStickerRequest{Slug: slug})
+	return resp.GetSticker(), api.FromStatus(err)
 }
 
-func (s *Sessions) Reveal(slug string) error { return s.sessions.Reveal(slug) }
+func (s *Sessions) Reveal(slug string) error {
+	_, err := s.sessions.Reveal(context.Background(), &qroutonv1.SessionServiceRevealRequest{Slug: slug})
+	return api.FromStatus(err)
+}
 
-func (s *Sessions) RevealPath(slug, path string) error { return s.sessions.RevealPath(slug, path) }
+func (s *Sessions) RevealPath(slug, path string) error {
+	_, err := s.sessions.RevealPath(context.Background(), &qroutonv1.SessionServiceRevealPathRequest{Slug: slug, Path: path})
+	return api.FromStatus(err)
+}
 
-func (s *Sessions) CopyAsset(slug, path string) error { return s.sessions.CopyAsset(slug, path) }
+func (s *Sessions) CopyAsset(slug, path string) error {
+	_, err := s.sessions.CopyAsset(context.Background(), &qroutonv1.SessionServiceCopyAssetRequest{Slug: slug, Path: path})
+	return api.FromStatus(err)
+}
 
-func (s *Sessions) Uncommitted(slug string) ([]string, error) { return s.sessions.Uncommitted(slug) }
+// Uncommitted answers an array even for a clean session, since the page reads its length.
+func (s *Sessions) Uncommitted(slug string) ([]string, error) {
+	resp, err := s.sessions.Uncommitted(context.Background(), &qroutonv1.SessionServiceUncommittedRequest{Slug: slug})
+	if err != nil {
+		return nil, api.FromStatus(err)
+	}
+	return append([]string{}, resp.GetRepositories()...), nil
+}
 
-func (s *Sessions) Cleanup(slug string) error { return s.sessions.Cleanup(slug) }
+func (s *Sessions) Cleanup(slug string) error {
+	_, err := s.sessions.Cleanup(context.Background(), &qroutonv1.SessionServiceCleanupRequest{Slug: slug})
+	return api.FromStatus(err)
+}
 
 type Term struct {
 	terminals *terminals
@@ -131,21 +182,34 @@ func decodeInput(encoded string) ([]byte, error) {
 }
 
 type Windows struct {
-	windows   *core.Windows
+	windows   qroutonv1.WindowServiceClient
 	terminals *terminals
 }
 
-func (w *Windows) OpenShell() (string, error) { return w.windows.OpenShell() }
-
-func (w *Windows) OpenDocument(name string) (string, error) { return w.windows.OpenDocument(name) }
-
-func (w *Windows) OpenDocumentAt(slug, name string, line int) (string, error) {
-	return w.windows.OpenDocumentAt(slug, name, line)
+func (w *Windows) OpenShell() (string, error) {
+	resp, err := w.windows.OpenShell(context.Background(), &qroutonv1.WindowServiceOpenShellRequest{})
+	return resp.GetWindowId(), api.FromStatus(err)
 }
 
-func (w *Windows) Select(slug, id string) error { return w.windows.Select(slug, id) }
+func (w *Windows) OpenDocument(name string) (string, error) {
+	resp, err := w.windows.OpenDocument(context.Background(), &qroutonv1.WindowServiceOpenDocumentRequest{Name: name})
+	return resp.GetWindowId(), api.FromStatus(err)
+}
 
-func (w *Windows) Reorder(slug, id string, to int) error { return w.windows.Reorder(slug, id, to) }
+func (w *Windows) OpenDocumentAt(slug, name string, line int) (string, error) {
+	resp, err := w.windows.OpenDocumentAt(context.Background(), &qroutonv1.WindowServiceOpenDocumentAtRequest{Session: slug, Name: name, Line: int32(line)})
+	return resp.GetWindowId(), api.FromStatus(err)
+}
+
+func (w *Windows) Select(slug, id string) error {
+	_, err := w.windows.Select(context.Background(), &qroutonv1.WindowServiceSelectRequest{Session: slug, WindowId: id})
+	return api.FromStatus(err)
+}
+
+func (w *Windows) Reorder(slug, id string, to int) error {
+	_, err := w.windows.Reorder(context.Background(), &qroutonv1.WindowServiceReorderRequest{Session: slug, WindowId: id, To: int32(to)})
+	return api.FromStatus(err)
+}
 
 func (w *Windows) Start(id string, cols, rows int) error { return w.terminals.start(id, cols, rows) }
 
@@ -153,53 +217,93 @@ func (w *Windows) Write(id, encoded string) error { return write(w.terminals, id
 
 func (w *Windows) Resize(id string, cols, rows int) error { return w.terminals.resize(id, cols, rows) }
 
-func (w *Windows) Content(id string) (core.Document, error) { return w.windows.Content(id) }
-
-func (w *Windows) RenderDiagrams(id string, request uint64) ([]core.RenderedDiagram, error) {
-	return w.windows.RenderDiagrams(id, request)
+func (w *Windows) Content(id string) (json.RawMessage, error) {
+	resp, err := w.windows.Content(context.Background(), &qroutonv1.WindowServiceContentRequest{WindowId: id})
+	return pageReply(resp.GetDocument(), err)
 }
 
-func (w *Windows) ReportViewport(id string, report core.ViewportReport) error {
-	return w.windows.ReportViewport(id, report)
+func (w *Windows) RenderDiagrams(id string, request uint64) (json.RawMessage, error) {
+	resp, err := w.windows.RenderDiagrams(context.Background(), &qroutonv1.WindowServiceRenderDiagramsRequest{WindowId: id, Request: request})
+	if err != nil {
+		return nil, api.FromStatus(err)
+	}
+	return pagejson.List(resp.GetDiagrams()), nil
 }
 
-func (w *Windows) Close(id string) error { return w.windows.Close(id) }
+func (w *Windows) ReportViewport(id string, report json.RawMessage) error {
+	var parsed qroutonv1.ViewportReport
+	if err := pagejson.Unmarshal(report, &parsed); err != nil {
+		return err
+	}
+	_, err := w.windows.ReportViewport(context.Background(), &qroutonv1.WindowServiceReportViewportRequest{WindowId: id, Report: &parsed})
+	return api.FromStatus(err)
+}
 
-func (w *Windows) Surfaces(slug string) core.Surfaces { return w.windows.Surfaces(slug) }
+func (w *Windows) Close(id string) error {
+	_, err := w.windows.Close(context.Background(), &qroutonv1.WindowServiceCloseRequest{WindowId: id})
+	return api.FromStatus(err)
+}
 
-func (w *Windows) FocusAsset(slug, id string, index int) (workbench.AssetSelection, error) {
-	return w.windows.FocusAsset(slug, id, index)
+func (w *Windows) Surfaces(slug string) (json.RawMessage, error) {
+	resp, err := w.windows.Surfaces(context.Background(), &qroutonv1.WindowServiceSurfacesRequest{Session: slug})
+	return pageReply(resp.GetSurfaces(), err)
+}
+
+func (w *Windows) FocusAsset(slug, id string, index int) (json.RawMessage, error) {
+	resp, err := w.windows.FocusAsset(context.Background(), &qroutonv1.WindowServiceFocusAssetRequest{Session: slug, WindowId: id, Index: int32(index)})
+	return pageReply(resp.GetSelection(), err)
 }
 
 func (w *Windows) SaveAnswers(id, hash, text string) (string, error) {
-	return w.windows.SaveAnswers(id, hash, text)
+	resp, err := w.windows.SaveAnswers(context.Background(), &qroutonv1.WindowServiceSaveAnswersRequest{WindowId: id, Hash: hash, Text: text})
+	return resp.GetHash(), api.FromStatus(err)
 }
 
-func (w *Windows) SendSpecAnswers(id string) error { return w.windows.SendSpecAnswers(id) }
-
-func (w *Windows) SendAuditTriage(id string) error { return w.windows.SendAuditTriage(id) }
-
-func (w *Windows) SendTodoUpdate(id string) error { return w.windows.SendTodoUpdate(id) }
-
-type BugReports struct{ reports *core.BugReports }
-
-func (b *BugReports) Load(slug, requestID string) (core.BugReportPreview, error) {
-	return b.reports.Load(slug, requestID)
+func (w *Windows) SendSpecAnswers(id string) error {
+	_, err := w.windows.SendSpecAnswers(context.Background(), &qroutonv1.WindowServiceSendSpecAnswersRequest{WindowId: id})
+	return api.FromStatus(err)
 }
 
-func (b *BugReports) Cancel(slug, requestID string) (workbench.BugReport, error) {
-	return b.reports.Cancel(slug, requestID)
+func (w *Windows) SendAuditTriage(id string) error {
+	_, err := w.windows.SendAuditTriage(context.Background(), &qroutonv1.WindowServiceSendAuditTriageRequest{WindowId: id})
+	return api.FromStatus(err)
 }
 
-func (b *BugReports) Confirm(slug, requestID string) (workbench.BugReport, error) {
-	return b.reports.Confirm(slug, requestID)
+func (w *Windows) SendTodoUpdate(id string) error {
+	_, err := w.windows.SendTodoUpdate(context.Background(), &qroutonv1.WindowServiceSendTodoUpdateRequest{WindowId: id})
+	return api.FromStatus(err)
 }
 
-type Chrome struct{ chrome *core.Chrome }
+type BugReports struct {
+	reports qroutonv1.BugReportServiceClient
+}
 
-func (c *Chrome) AgentTree(slug string) status.AgentTree { return c.chrome.AgentTree(slug) }
+func (b *BugReports) Load(slug, requestID string) (json.RawMessage, error) {
+	resp, err := b.reports.Load(context.Background(), &qroutonv1.BugReportServiceLoadRequest{Slug: slug, RequestId: requestID})
+	return pageReply(resp.GetPreview(), err)
+}
 
-func (c *Chrome) Snapshot() status.Fields { return c.chrome.Snapshot() }
+func (b *BugReports) Cancel(slug, requestID string) (json.RawMessage, error) {
+	resp, err := b.reports.Cancel(context.Background(), &qroutonv1.BugReportServiceCancelRequest{Slug: slug, RequestId: requestID})
+	return pageReply(resp.GetReport(), err)
+}
+
+func (b *BugReports) Confirm(slug, requestID string) (json.RawMessage, error) {
+	resp, err := b.reports.Confirm(context.Background(), &qroutonv1.BugReportServiceConfirmRequest{Slug: slug, RequestId: requestID})
+	return pageReply(resp.GetReport(), err)
+}
+
+type Chrome struct{ chrome qroutonv1.ChromeServiceClient }
+
+func (c *Chrome) AgentTree(slug string) (json.RawMessage, error) {
+	resp, err := c.chrome.AgentTree(context.Background(), &qroutonv1.ChromeServiceAgentTreeRequest{Slug: slug})
+	return pageReply(resp.GetTree(), err)
+}
+
+func (c *Chrome) Snapshot() (json.RawMessage, error) {
+	resp, err := c.chrome.Snapshot(context.Background(), &qroutonv1.ChromeServiceSnapshotRequest{})
+	return pageReply(resp.GetFields(), err)
+}
 
 type Assembly struct{ assembly *core.Assembly }
 

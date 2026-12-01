@@ -94,14 +94,14 @@ func (c *clients) unary(ctx context.Context, req any, info *grpc.UnaryServerInfo
 		return nil, status.Error(codes.Unauthenticated, ErrNoClient.Error())
 	}
 	resp, err := handler(ctx, req)
-	return resp, toStatus(err)
+	return resp, ToStatus(err)
 }
 
 func (c *clients) stream(srv any, ss grpc.ServerStream, _ *grpc.StreamServerInfo, handler grpc.StreamHandler) error {
 	if !c.known(ss.Context()) {
 		return status.Error(codes.Unauthenticated, ErrNoClient.Error())
 	}
-	return toStatus(handler(srv, ss))
+	return ToStatus(handler(srv, ss))
 }
 
 // Identified sends the client id Hello issued with every call made through conn.

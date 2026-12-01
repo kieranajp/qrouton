@@ -1,0 +1,60 @@
+syntax = "proto3";
+
+package qrouton.v1;
+
+option go_package = "github.com/kieranajp/qrouton/internal/api/gen/qrouton/v1;qroutonv1";
+
+// BugReportService answers the bug report an agent queued for review, by its session and request id.
+service BugReportService {
+  rpc Load(BugReportServiceLoadRequest) returns (BugReportServiceLoadResponse);
+  rpc Cancel(BugReportServiceCancelRequest) returns (BugReportServiceCancelResponse);
+  rpc Confirm(BugReportServiceConfirmRequest) returns (BugReportServiceConfirmResponse);
+}
+
+message BugReport {
+  string id = 1;
+  string status = 2;
+  string message = 3;
+  string url = 4;
+  int32 number = 5;
+}
+
+// BugReportPreview is the report under review and the words its panel shows.
+message BugReportPreview {
+  BugReport report = 1;
+  string title = 2;
+  string body = 3;
+  string destination = 4;
+  string review_label = 5;
+  string create_label = 6;
+  string cancel_label = 7;
+  string close_label = 8;
+  string unknown_message = 9;
+}
+
+message BugReportServiceLoadRequest {
+  string slug = 1;
+  string request_id = 2;
+}
+
+message BugReportServiceLoadResponse {
+  BugReportPreview preview = 1;
+}
+
+message BugReportServiceCancelRequest {
+  string slug = 1;
+  string request_id = 2;
+}
+
+message BugReportServiceCancelResponse {
+  BugReport report = 1;
+}
+
+message BugReportServiceConfirmRequest {
+  string slug = 1;
+  string request_id = 2;
+}
+
+message BugReportServiceConfirmResponse {
+  BugReport report = 1;
+}

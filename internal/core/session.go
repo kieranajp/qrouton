@@ -743,15 +743,7 @@ func (s *Sessions) Uncommitted(slug string) ([]string, error) {
 	if root == "" {
 		return nil, UnknownSession(slug)
 	}
-	dirty, err := s.boot.uncommitted(root)
-	if err != nil {
-		return nil, err
-	}
-	if dirty == nil {
-		// A nil slice marshals as JSON null, which reaches a .length on the page.
-		return []string{}, nil
-	}
-	return dirty, nil
+	return s.boot.uncommitted(root)
 }
 
 // Cleanup ends a session and removes it from disk: its worktrees and its

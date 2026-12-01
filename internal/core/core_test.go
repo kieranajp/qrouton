@@ -2794,17 +2794,6 @@ func TestUncommittedAnswersAClickAndNeverATicker(t *testing.T) {
 		t.Fatalf("uncommitted = %v, want the repositories the check named", got)
 	}
 
-	dirty = nil
-	if got, err = reg.Uncommitted("octopus"); err != nil {
-		t.Fatal(err)
-	}
-	if got == nil {
-		t.Fatal("a clean session answered nil, which marshals as JSON null and reaches a .length on the page")
-	}
-	if len(got) != 0 {
-		t.Fatalf("a clean session answered %v", got)
-	}
-
 	before := checks.Load()
 	if _, err := reg.Uncommitted("ghost"); err == nil {
 		t.Fatal("a slug with no session under the root was checked anyway")

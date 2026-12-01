@@ -175,6 +175,158 @@ func (x *DashboardSession) GetRepos() []*RepoStat {
 	return nil
 }
 
+type DashboardServiceSnapshotRequest struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *DashboardServiceSnapshotRequest) Reset() {
+	*x = DashboardServiceSnapshotRequest{}
+	mi := &file_qrouton_v1_dashboard_proto_msgTypes[2]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *DashboardServiceSnapshotRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*DashboardServiceSnapshotRequest) ProtoMessage() {}
+
+func (x *DashboardServiceSnapshotRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_qrouton_v1_dashboard_proto_msgTypes[2]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use DashboardServiceSnapshotRequest.ProtoReflect.Descriptor instead.
+func (*DashboardServiceSnapshotRequest) Descriptor() ([]byte, []int) {
+	return file_qrouton_v1_dashboard_proto_rawDescGZIP(), []int{2}
+}
+
+type DashboardServiceSnapshotResponse struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Status        *DashboardStatus       `protobuf:"bytes,1,opt,name=status,proto3" json:"status,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *DashboardServiceSnapshotResponse) Reset() {
+	*x = DashboardServiceSnapshotResponse{}
+	mi := &file_qrouton_v1_dashboard_proto_msgTypes[3]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *DashboardServiceSnapshotResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*DashboardServiceSnapshotResponse) ProtoMessage() {}
+
+func (x *DashboardServiceSnapshotResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_qrouton_v1_dashboard_proto_msgTypes[3]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use DashboardServiceSnapshotResponse.ProtoReflect.Descriptor instead.
+func (*DashboardServiceSnapshotResponse) Descriptor() ([]byte, []int) {
+	return file_qrouton_v1_dashboard_proto_rawDescGZIP(), []int{3}
+}
+
+func (x *DashboardServiceSnapshotResponse) GetStatus() *DashboardStatus {
+	if x != nil {
+		return x.Status
+	}
+	return nil
+}
+
+type DashboardServiceRefreshRequest struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *DashboardServiceRefreshRequest) Reset() {
+	*x = DashboardServiceRefreshRequest{}
+	mi := &file_qrouton_v1_dashboard_proto_msgTypes[4]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *DashboardServiceRefreshRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*DashboardServiceRefreshRequest) ProtoMessage() {}
+
+func (x *DashboardServiceRefreshRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_qrouton_v1_dashboard_proto_msgTypes[4]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use DashboardServiceRefreshRequest.ProtoReflect.Descriptor instead.
+func (*DashboardServiceRefreshRequest) Descriptor() ([]byte, []int) {
+	return file_qrouton_v1_dashboard_proto_rawDescGZIP(), []int{4}
+}
+
+type DashboardServiceRefreshResponse struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *DashboardServiceRefreshResponse) Reset() {
+	*x = DashboardServiceRefreshResponse{}
+	mi := &file_qrouton_v1_dashboard_proto_msgTypes[5]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *DashboardServiceRefreshResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*DashboardServiceRefreshResponse) ProtoMessage() {}
+
+func (x *DashboardServiceRefreshResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_qrouton_v1_dashboard_proto_msgTypes[5]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use DashboardServiceRefreshResponse.ProtoReflect.Descriptor instead.
+func (*DashboardServiceRefreshResponse) Descriptor() ([]byte, []int) {
+	return file_qrouton_v1_dashboard_proto_rawDescGZIP(), []int{5}
+}
+
 var File_qrouton_v1_dashboard_proto protoreflect.FileDescriptor
 
 const file_qrouton_v1_dashboard_proto_rawDesc = "" +
@@ -200,7 +352,15 @@ const file_qrouton_v1_dashboard_proto_rawDesc = "" +
 	"\rpull_requests\x18\x01 \x03(\v2\x1d.qrouton.v1.GitHubPullRequestR\fpullRequests\x12\x1d\n" +
 	"\n" +
 	"pull_state\x18\x02 \x01(\tR\tpullState\x12*\n" +
-	"\x05repos\x18\x03 \x03(\v2\x14.qrouton.v1.RepoStatR\x05reposBDZBgithub.com/kieranajp/qrouton/internal/api/gen/qrouton/v1;qroutonv1b\x06proto3"
+	"\x05repos\x18\x03 \x03(\v2\x14.qrouton.v1.RepoStatR\x05repos\"!\n" +
+	"\x1fDashboardServiceSnapshotRequest\"W\n" +
+	" DashboardServiceSnapshotResponse\x123\n" +
+	"\x06status\x18\x01 \x01(\v2\x1b.qrouton.v1.DashboardStatusR\x06status\" \n" +
+	"\x1eDashboardServiceRefreshRequest\"!\n" +
+	"\x1fDashboardServiceRefreshResponse2\xdd\x01\n" +
+	"\x10DashboardService\x12e\n" +
+	"\bSnapshot\x12+.qrouton.v1.DashboardServiceSnapshotRequest\x1a,.qrouton.v1.DashboardServiceSnapshotResponse\x12b\n" +
+	"\aRefresh\x12*.qrouton.v1.DashboardServiceRefreshRequest\x1a+.qrouton.v1.DashboardServiceRefreshResponseBDZBgithub.com/kieranajp/qrouton/internal/api/gen/qrouton/v1;qroutonv1b\x06proto3"
 
 var (
 	file_qrouton_v1_dashboard_proto_rawDescOnce sync.Once
@@ -214,27 +374,36 @@ func file_qrouton_v1_dashboard_proto_rawDescGZIP() []byte {
 	return file_qrouton_v1_dashboard_proto_rawDescData
 }
 
-var file_qrouton_v1_dashboard_proto_msgTypes = make([]protoimpl.MessageInfo, 3)
+var file_qrouton_v1_dashboard_proto_msgTypes = make([]protoimpl.MessageInfo, 7)
 var file_qrouton_v1_dashboard_proto_goTypes = []any{
-	(*DashboardStatus)(nil),       // 0: qrouton.v1.DashboardStatus
-	(*DashboardSession)(nil),      // 1: qrouton.v1.DashboardSession
-	nil,                           // 2: qrouton.v1.DashboardStatus.SessionsEntry
-	(*timestamppb.Timestamp)(nil), // 3: google.protobuf.Timestamp
-	(*GitHubPullRequest)(nil),     // 4: qrouton.v1.GitHubPullRequest
-	(*RepoStat)(nil),              // 5: qrouton.v1.RepoStat
+	(*DashboardStatus)(nil),                  // 0: qrouton.v1.DashboardStatus
+	(*DashboardSession)(nil),                 // 1: qrouton.v1.DashboardSession
+	(*DashboardServiceSnapshotRequest)(nil),  // 2: qrouton.v1.DashboardServiceSnapshotRequest
+	(*DashboardServiceSnapshotResponse)(nil), // 3: qrouton.v1.DashboardServiceSnapshotResponse
+	(*DashboardServiceRefreshRequest)(nil),   // 4: qrouton.v1.DashboardServiceRefreshRequest
+	(*DashboardServiceRefreshResponse)(nil),  // 5: qrouton.v1.DashboardServiceRefreshResponse
+	nil,                                      // 6: qrouton.v1.DashboardStatus.SessionsEntry
+	(*timestamppb.Timestamp)(nil),            // 7: google.protobuf.Timestamp
+	(*GitHubPullRequest)(nil),                // 8: qrouton.v1.GitHubPullRequest
+	(*RepoStat)(nil),                         // 9: qrouton.v1.RepoStat
 }
 var file_qrouton_v1_dashboard_proto_depIdxs = []int32{
-	3, // 0: qrouton.v1.DashboardStatus.checked_at:type_name -> google.protobuf.Timestamp
-	3, // 1: qrouton.v1.DashboardStatus.paused_until:type_name -> google.protobuf.Timestamp
-	2, // 2: qrouton.v1.DashboardStatus.sessions:type_name -> qrouton.v1.DashboardStatus.SessionsEntry
-	4, // 3: qrouton.v1.DashboardSession.pull_requests:type_name -> qrouton.v1.GitHubPullRequest
-	5, // 4: qrouton.v1.DashboardSession.repos:type_name -> qrouton.v1.RepoStat
-	1, // 5: qrouton.v1.DashboardStatus.SessionsEntry.value:type_name -> qrouton.v1.DashboardSession
-	6, // [6:6] is the sub-list for method output_type
-	6, // [6:6] is the sub-list for method input_type
-	6, // [6:6] is the sub-list for extension type_name
-	6, // [6:6] is the sub-list for extension extendee
-	0, // [0:6] is the sub-list for field type_name
+	7, // 0: qrouton.v1.DashboardStatus.checked_at:type_name -> google.protobuf.Timestamp
+	7, // 1: qrouton.v1.DashboardStatus.paused_until:type_name -> google.protobuf.Timestamp
+	6, // 2: qrouton.v1.DashboardStatus.sessions:type_name -> qrouton.v1.DashboardStatus.SessionsEntry
+	8, // 3: qrouton.v1.DashboardSession.pull_requests:type_name -> qrouton.v1.GitHubPullRequest
+	9, // 4: qrouton.v1.DashboardSession.repos:type_name -> qrouton.v1.RepoStat
+	0, // 5: qrouton.v1.DashboardServiceSnapshotResponse.status:type_name -> qrouton.v1.DashboardStatus
+	1, // 6: qrouton.v1.DashboardStatus.SessionsEntry.value:type_name -> qrouton.v1.DashboardSession
+	2, // 7: qrouton.v1.DashboardService.Snapshot:input_type -> qrouton.v1.DashboardServiceSnapshotRequest
+	4, // 8: qrouton.v1.DashboardService.Refresh:input_type -> qrouton.v1.DashboardServiceRefreshRequest
+	3, // 9: qrouton.v1.DashboardService.Snapshot:output_type -> qrouton.v1.DashboardServiceSnapshotResponse
+	5, // 10: qrouton.v1.DashboardService.Refresh:output_type -> qrouton.v1.DashboardServiceRefreshResponse
+	9, // [9:11] is the sub-list for method output_type
+	7, // [7:9] is the sub-list for method input_type
+	7, // [7:7] is the sub-list for extension type_name
+	7, // [7:7] is the sub-list for extension extendee
+	0, // [0:7] is the sub-list for field type_name
 }
 
 func init() { file_qrouton_v1_dashboard_proto_init() }
@@ -249,9 +418,9 @@ func file_qrouton_v1_dashboard_proto_init() {
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_qrouton_v1_dashboard_proto_rawDesc), len(file_qrouton_v1_dashboard_proto_rawDesc)),
 			NumEnums:      0,
-			NumMessages:   3,
+			NumMessages:   7,
 			NumExtensions: 0,
-			NumServices:   0,
+			NumServices:   1,
 		},
 		GoTypes:           file_qrouton_v1_dashboard_proto_goTypes,
 		DependencyIndexes: file_qrouton_v1_dashboard_proto_depIdxs,

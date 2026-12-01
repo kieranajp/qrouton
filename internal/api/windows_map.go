@@ -3,6 +3,7 @@ package api
 import (
 	qroutonv1 "github.com/kieranajp/qrouton/internal/api/gen/qrouton/v1"
 	"github.com/kieranajp/qrouton/internal/core"
+	"github.com/kieranajp/qrouton/internal/workbench"
 )
 
 func surfaces(s core.Surfaces) *qroutonv1.Surfaces {
@@ -20,4 +21,17 @@ func surfaces(s core.Surfaces) *qroutonv1.Surfaces {
 		})
 	}
 	return out
+}
+
+func viewportReport(r *qroutonv1.ViewportReport) core.ViewportReport {
+	out := core.ViewportReport{Epoch: uint64(r.GetEpoch()), Seq: r.GetSeq(), Available: r.GetAvailable(), Selected: r.GetSelected(),
+		Intervals: make([]workbench.LineInterval, 0, len(r.GetIntervals()))}
+	for _, interval := range r.GetIntervals() {
+		out.Intervals = append(out.Intervals, workbench.LineInterval{Line: int(interval.GetLine()), To: int(interval.GetTo())})
+	}
+	return out
+}
+
+func assetSelection(s workbench.AssetSelection) *qroutonv1.AssetSelection {
+	return &qroutonv1.AssetSelection{CurrentIndex: int32(s.CurrentIndex), Count: int32(s.Count), Revision: uint32(s.Revision)}
 }

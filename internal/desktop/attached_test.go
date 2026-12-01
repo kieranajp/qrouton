@@ -65,7 +65,7 @@ func held(t *testing.T, a *adapterWorkbench, id, want string) {
 // would absorb the tab's.
 func TestAFloodedTabReplaysItsRingAfterTheResubscribe(t *testing.T) {
 	a := newAdapterWorkbench(t)
-	windows := &Windows{windows: a.kernel.Windows, terminals: a.in.terminals}
+	windows := &Windows{windows: a.in.windows, terminals: a.in.terminals}
 	id := a.shell(t, `read go; seq 1 200000; read go; echo flood-done; exec cat`)
 	if err := windows.Start(id, 80, 24); err != nil {
 		t.Fatal(err)
@@ -93,7 +93,7 @@ func TestAFloodedTabReplaysItsRingAfterTheResubscribe(t *testing.T) {
 // on the page once the stream is back.
 func TestATabThatExitsInAStreamBreakEndsAfterTheResubscribe(t *testing.T) {
 	a := newAdapterWorkbench(t)
-	windows := &Windows{windows: a.kernel.Windows, terminals: a.in.terminals}
+	windows := &Windows{windows: a.in.windows, terminals: a.in.terminals}
 	id := a.shell(t, `read go; echo exiting; exit 3`)
 	if err := windows.Start(id, 80, 24); err != nil {
 		t.Fatal(err)
@@ -232,7 +232,7 @@ func passMount(t *testing.T, a *adapterWorkbench) {
 // waiting on a reply would hang.
 func TestAReattachLeavesATabThePageNeverMountedFirst(t *testing.T) {
 	a := newAdapterWorkbench(t, "/bin/sh", "-c", `printf 'reattached\n'; exec cat`)
-	windows := &Windows{windows: a.kernel.Windows, terminals: a.in.terminals}
+	windows := &Windows{windows: a.in.windows, terminals: a.in.terminals}
 	conversation := a.conversation(t)
 	if err := (&Term{terminals: a.in.terminals}).Start(conversation, 80, 24); err != nil {
 		t.Fatal(err)
@@ -258,7 +258,7 @@ func TestAReattachLeavesATabThePageNeverMountedFirst(t *testing.T) {
 // the mount during the break must still paint as first once the stream is back.
 func TestAMountInAStreamBreakStaysFirstAfterTheResubscribe(t *testing.T) {
 	a := newAdapterWorkbench(t)
-	windows := &Windows{windows: a.kernel.Windows, terminals: a.in.terminals}
+	windows := &Windows{windows: a.in.windows, terminals: a.in.terminals}
 	tab := a.terminal(t, `printf 'agent-tab\n'; exec cat`)
 	held(t, a, tab, "agent-tab")
 	release := stall(t, a.r)
@@ -341,7 +341,7 @@ func (g *gatedTerminals) Attach(_ context.Context, req *qroutonv1.AttachRequest,
 	if first {
 		close(g.inflight)
 		<-g.release
-		return nil, status.Error(codes.FailedPrecondition, "no stream")
+		return nil, api.ToStatus(api.ErrNoSubscriber)
 	}
 	return &qroutonv1.AttachResponse{}, nil
 }

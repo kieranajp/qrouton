@@ -1,11 +1,24 @@
 package api
 
 import (
+	"context"
 	"strings"
 	"unicode/utf8"
 
+	"google.golang.org/grpc"
+	"google.golang.org/protobuf/proto"
 	"google.golang.org/protobuf/reflect/protoreflect"
 )
+
+// validReplies repairs every string a reply holds, so a file name or a
+// document that is not UTF-8 still crosses the wire.
+func validReplies(ctx context.Context, req any, _ *grpc.UnaryServerInfo, handler grpc.UnaryHandler) (any, error) {
+	resp, err := handler(ctx, req)
+	if reply, ok := resp.(proto.Message); ok && err == nil {
+		validStrings(reply.ProtoReflect())
+	}
+	return resp, err
+}
 
 // validStrings repairs every string m holds. proto refuses to marshal invalid
 // UTF-8, and one such event would end every stream it reached.
@@ -15,17 +28,14 @@ func validStrings(m protoreflect.Message) {
 		switch {
 		case fd.IsMap():
 			repairs = append(repairs, validMap(fd, v.Map())...)
-		case fd.IsList():
+		case fd.IsList() && fd.Kind() == protoreflect.StringKind:
+			if repaired, ok := validList(m, fd, v.List()); !ok {
+				repairs = append(repairs, func() { m.Set(fd, repaired) })
+			}
+		case fd.IsList() && fd.Kind() == protoreflect.MessageKind:
 			list := v.List()
 			for i := range list.Len() {
-				switch fd.Kind() {
-				case protoreflect.StringKind:
-					if s := list.Get(i).String(); !utf8.ValidString(s) {
-						repairs = append(repairs, func() { list.Set(i, protoreflect.ValueOfString(validUTF8(s))) })
-					}
-				case protoreflect.MessageKind:
-					validStrings(list.Get(i).Message())
-				}
+				validStrings(list.Get(i).Message())
 			}
 		case fd.Kind() == protoreflect.StringKind:
 			if s := v.String(); !utf8.ValidString(s) {
@@ -39,6 +49,24 @@ func validStrings(m protoreflect.Message) {
 	for _, repair := range repairs {
 		repair()
 	}
+}
+
+// validList answers a repaired copy of a string list, and false, when any of
+// its strings is invalid. The list may share its array with the core's own
+// slice, so it is never written in place.
+func validList(m protoreflect.Message, fd protoreflect.FieldDescriptor, list protoreflect.List) (protoreflect.Value, bool) {
+	valid := true
+	for i := range list.Len() {
+		valid = valid && utf8.ValidString(list.Get(i).String())
+	}
+	if valid {
+		return protoreflect.Value{}, true
+	}
+	repaired := m.NewField(fd).List()
+	for i := range list.Len() {
+		repaired.Append(protoreflect.ValueOfString(validUTF8(list.Get(i).String())))
+	}
+	return protoreflect.ValueOfList(repaired), false
 }
 
 // validMap repairs a map's string keys and values in place, and walks its message values.

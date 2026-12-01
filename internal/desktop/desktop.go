@@ -7,7 +7,6 @@ import (
 	"context"
 	"io/fs"
 	"net/http"
-	"os"
 	"path/filepath"
 	"sync"
 	"sync/atomic"
@@ -86,26 +85,16 @@ func Run(opts Options) error {
 		return err
 	}
 	// The asset routes are built into the renderer, which is built before the
-	// core they read through: they hold the variable rather than the core.
-	var kernel *core.Core
-	r := newWailsRenderer(assets, opts.Icon, opts.Config.EffectiveUIScale, func(token, rel string) (*os.File, error) {
-		if kernel == nil {
-			return nil, core.ErrNoSuchAsset
-		}
-		return kernel.Windows.OpenDeckAsset(token, rel)
-	}, func(token string, index int) (*os.File, string, error) {
-		if kernel == nil {
-			return nil, "", core.ErrNoSuchAsset
-		}
-		return kernel.Windows.OpenGalleryAsset(token, index)
-	})
+	// server they read through: they hold the variable rather than the server.
+	var served atomic.Pointer[inProcess]
+	decks, galleries := coreAssets(served.Load)
+	r := newWailsRenderer(assets, opts.Icon, opts.Config.EffectiveUIScale, decks, galleries)
 	client := newLocalClient(r, opts.Launcher, r.chooseDirectory)
 	var quit func()
 	options := coreOptions(opts, func() { quit() })
 	options.Vault, options.Ollama = core.OpenVault(opts.Config), vault.NewOllama()
 	opts.hub = api.NewHub()
-	kernel = core.New(options, client, opts.hub)
-	var served atomic.Pointer[inProcess]
+	kernel := core.New(options, client, opts.hub)
 	quit = quitter(func() {
 		if in := served.Load(); in != nil {
 			in.Close()
@@ -113,11 +102,8 @@ func Run(opts Options) error {
 		}
 		kernel.Shutdown()
 	}, r)
-	r.register(application.NewService(&BugReports{reports: kernel.BugReports}))
-	r.register(application.NewService(&Sessions{sessions: kernel.Sessions}))
 	r.register(application.NewService(&Repositories{repos: kernel.Repositories}))
 	r.register(application.NewService(&Orgs{orgs: kernel.Orgs}))
-	r.register(application.NewService(&Chrome{chrome: kernel.Chrome}))
 	updates := newUpdates(opts.Version, r.Emit, http.DefaultClient, updateEndpoint)
 	opts.updates = updates
 	r.register(application.NewService(updates))
@@ -125,10 +111,13 @@ func Run(opts Options) error {
 		served.Store(in)
 		r.register(application.NewService(&Ollama{ollama: in.ollama}))
 		r.register(application.NewService(&Term{terminals: in.terminals}))
-		r.register(application.NewService(&Windows{windows: kernel.Windows, terminals: in.terminals}))
+		r.register(application.NewService(&Windows{windows: in.windows, terminals: in.terminals}))
+		r.register(application.NewService(&Sessions{sessions: in.sessions}))
+		r.register(application.NewService(&BugReports{reports: in.bugReports}))
+		r.register(application.NewService(&Chrome{chrome: in.chrome}))
+		r.register(application.NewService(&Dashboard{dashboard: in.dashboard}))
 		r.register(application.NewService(newWebGLLog(webglLogPath(opts.Inspect), in.terminalSession)))
 	}
-	r.register(application.NewService(&Dashboard{dashboard: kernel.Dashboard}))
 	r.register(application.NewService(&Assembly{assembly: kernel.Assembly}))
 	r.register(application.NewService(&Picker{picker: kernel.Picker}))
 	r.register(application.NewService(newPresenter(r, r.Emit)))
