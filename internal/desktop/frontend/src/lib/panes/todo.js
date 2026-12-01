@@ -91,12 +91,12 @@ export function parseTodo(text) {
   };
 }
 
-/** @param {{section: string, text: string, where: string, check: string, run: string}} item */
-const identity = (item) => [item.section, item.text, item.where, item.check, item.run].join("\u0000");
+/** @param {{section: string, text: string, where: string, check: string, run: string, prose: string}} item */
+const identity = (item) => [item.section, item.text, item.where, item.check, item.run, item.prose.replace(/\s+/g, " ").trim()].join("\u0000");
 
-/** Items alike in section, text and fields are told apart by place among however many there are,
+/** Items alike in section, text, fields and prose are told apart by place among however many there are,
  * so a change in that number detaches a draft rather than moving it to a twin.
- * @param {{section: string, text: string, where: string, check: string, run: string, nth: number, twins: number}} item */
+ * @param {{section: string, text: string, where: string, check: string, run: string, prose: string, nth: number, twins: number}} item */
 export const todoKey = (item) => `${identity(item)}\u0000${item.nth}/${item.twins}`;
 
 /** A draft written into the text, or null once its item is gone.
@@ -121,7 +121,7 @@ export function setState(text, item, state, note) {
 }
 
 /** Lays unsaved changes back over a freshly parsed todo list. A draft whose item is
- * gone, or has new text or fields, is detached rather than dropped.
+ * gone, or has new text, fields or prose, is detached rather than dropped.
  * @template {Draft} D
  * @param {{items: Item[]}} parsed @param {Map<string, D>} pending */
 export function reapply(parsed, pending) {

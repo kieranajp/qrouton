@@ -259,6 +259,59 @@ test("a tick stays on its item when the agent swaps two items with the same labe
   expect((await saves(page))[1][2]).toBe(swapped.replace("- [ ] Merge the PR\n  - Where: backend", "- [x] Merge the PR\n  - Where: backend"));
 });
 
+const prosed = (label, first, second) => ["# Rollout", "", "## Ship", "", `- [ ] ${label}`, `  ${first}`, `- [ ] ${label}`, `  ${second}`, ""].join("\n");
+
+for (const [label, chosen, other] of [
+  ["Apply the deploy credential", "For the API service.", "For the web service."],
+  ["Rotate the key", "Staging only.", "Production only."],
+]) {
+  // Catches a pending tick following its place onto a same-label item told apart only by its prose.
+  test(`a tick stays on "${chosen}" when the agent swaps it with a same-label item`, async ({ page }) => {
+    await open(page);
+    const original = prosed(label, chosen, other);
+    const swapped = prosed(label, other, chosen);
+    await page.evaluate((text) => window.pushContent(text), original);
+    await page.evaluate((text) => window.staleOnce(text), swapped);
+    const pick = (prose) => item(page, label).filter({ hasText: prose });
+
+    await pick(chosen).getByRole("checkbox").click();
+    await expect(pick(chosen).locator(".message")).toContainText("changed on disk");
+    await expect(pick(chosen).getByRole("checkbox")).toBeChecked();
+    await expect(pick(other).getByRole("checkbox")).not.toBeChecked();
+
+    await pick(chosen).locator("[data-retry]").click();
+    await expect.poll(async () => (await saves(page)).length).toBe(2);
+    expect((await saves(page))[1][2]).toBe(swapped.replace(`- [ ] ${label}\n  ${chosen}`, `- [x] ${label}\n  ${chosen}`));
+  });
+}
+
+// Catches a tick on one of two identical items detaching, or moving to the other, when the agent only adds an item above.
+test("a tick on the second of two identical items stays there while their count holds", async ({ page }) => {
+  await open(page);
+  const same = ["# Rollout", "", "## Ship", "", "- [ ] Restart the worker", "- [ ] Restart the worker", ""].join("\n");
+  const moved = same.replace("## Ship\n\n", "## Ship\n\n- [ ] Drain the queue\n");
+  await page.evaluate((text) => window.pushContent(text), same);
+  await page.evaluate((text) => window.staleOnce(text), moved);
+
+  await item(page, "Restart the worker").nth(1).getByRole("checkbox").click();
+  await expect(item(page, "Restart the worker").nth(1).locator(".message")).toContainText("changed on disk");
+  await item(page, "Restart the worker").nth(1).locator("[data-retry]").click();
+  await expect.poll(async () => (await saves(page)).length).toBe(2);
+  expect((await saves(page))[1][2]).toBe(moved.replace("- [ ] Restart the worker\n- [ ] Restart the worker\n", "- [ ] Restart the worker\n- [x] Restart the worker\n"));
+});
+
+// Catches a tick on one of two identical items guessing a place once the agent adds a third.
+test("a tick on one of identical items is detached when their count changes", async ({ page }) => {
+  await open(page);
+  const same = ["# Rollout", "", "## Ship", "", "- [ ] Restart the worker", "- [ ] Restart the worker", ""].join("\n");
+  await page.evaluate((text) => window.pushContent(text), same);
+  await page.evaluate((text) => window.staleOnce(text), same.replace("- [ ] Restart the worker\n", "- [ ] Restart the worker\n- [ ] Restart the worker\n"));
+
+  await item(page, "Restart the worker").nth(1).getByRole("checkbox").click();
+  await expect(page.locator('[data-orphan="Restart the worker"]')).toHaveText(/- \[x\] Restart the worker/);
+  await expect(item(page, "Restart the worker").getByRole("checkbox", { checked: true })).toHaveCount(0);
+});
+
 // Catches a pending tick landing on whichever same-label item now holds its place once its own fields changed.
 test("a tick is detached when its item's fields changed and no item matches it", async ({ page }) => {
   await open(page);

@@ -79,7 +79,7 @@ test("a splice refuses a line that no longer holds the item", () => {
 
 const OPEN = /** @type {const} */ ("open");
 const DONE = /** @type {const} */ ("done");
-const at = (section, text, where = "") => ({ section, text, where, check: "", run: "", nth: 0, twins: 1 });
+const at = (section, text, where = "") => ({ section, text, where, check: "", run: "", prose: "", nth: 0, twins: 1 });
 
 test("pending changes reattach by section, text and fields, and the rest detach", () => {
   const parsed = parseTodo(TODO);
@@ -106,6 +106,17 @@ test("a key tells same-label items apart by their fields, and by place only amon
   const swapped = doc("- [ ] Merge", "  - Where: web", "- [ ] Merge", "  - Where: api", "");
   assert.equal(parseTodo(swapped).items.filter((item) => todoKey(item) === todoKey(api)).length, 1);
   assert.equal(parseTodo(swapped).items.some((item) => todoKey(item) === todoKey(web)), false);
+});
+
+// Catches a draft following its place among same-label items told apart only by their prose.
+test("a key tells same-label items apart by their prose, whatever its spacing, and loses an item whose prose changed", () => {
+  const [staging, production] = parseTodo(doc("- [ ] Rotate the key", "  Staging only.", "- [ ] Rotate the key", "  Production only.", "")).items;
+  assert.notEqual(todoKey(staging), todoKey(production));
+  assert.deepEqual([staging.twins, production.twins], [1, 1]);
+  const swapped = parseTodo(doc("- [ ] Rotate the key", "  Production only.", "- [ ] Rotate the key", "  Staging   only.  ", "")).items;
+  assert.deepEqual(swapped.map((item) => todoKey(item) === todoKey(staging)), [false, true]);
+  const [edited] = parseTodo(doc("- [ ] Rotate the key", "  Staging and production.", "")).items;
+  assert.notEqual(todoKey(edited), todoKey(staging));
 });
 
 // Catches a PR shown twice, a bare #n linked to a guessed repository, or a tracked PR missing its state.
