@@ -127,8 +127,8 @@
   let blocked = $derived.by(() => {
     const waiting = answers.waiting;
     if (waiting === "saving") return "Wait for the save to finish.";
-    if (waiting === "failed") return "A change did not save. Save it again first.";
     if (laid.detached.length > 0) return "Copy or discard the detached changes first.";
+    if (waiting === "failed") return "A change did not save. Save it again first.";
     if (waiting === "typed") return "Save your typed note first: click outside the field or press ⌘↵.";
     return "";
   });

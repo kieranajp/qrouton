@@ -253,6 +253,7 @@ test("a tick is detached when its item's fields changed and no item matches it",
 
   await twin(page, "backend").getByRole("checkbox").click();
   await expect(page.locator('[data-orphan="Merge the PR"]')).toHaveText(/- \[x\] Merge the PR/);
+  await expect(why(page)).toHaveText("Copy or discard the detached changes first.");
   await expect(twin(page, "api").getByRole("checkbox")).not.toBeChecked();
   await expect(twin(page, "frontend").getByRole("checkbox")).not.toBeChecked();
 });
