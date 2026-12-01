@@ -235,7 +235,7 @@ test("an open at a line keeps its item marked when the first read lands after it
   const announce = item(page, "Announce in the channel");
   await expect(announce).toHaveClass(/marked/);
   await page.evaluate(() => window.releaseContent());
-  await page.waitForTimeout(100);
+  await expect(page.locator('[data-document-source$="T1-held.md"]')).toHaveCount(1);
   await expect(announce).toHaveClass(/marked/);
 });
 

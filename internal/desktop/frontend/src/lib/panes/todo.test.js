@@ -113,7 +113,7 @@ test("a key tells same-label items apart by their prose, whatever its spacing, a
   const [staging, production] = parseTodo(doc("- [ ] Rotate the key", "  Staging only.", "- [ ] Rotate the key", "  Production only.", "")).items;
   assert.notEqual(todoKey(staging), todoKey(production));
   assert.deepEqual([staging.twins, production.twins], [1, 1]);
-  const swapped = parseTodo(doc("- [ ] Rotate the key", "  Production only.", "- [ ] Rotate the key", "  Staging   only.  ", "")).items;
+  const swapped = parseTodo(doc("- [ ] Rotate the key", "  Production only.", "- [ ] Rotate the key", "    Staging   only.  ", "")).items;
   assert.deepEqual(swapped.map((item) => todoKey(item) === todoKey(staging)), [false, true]);
   const [edited] = parseTodo(doc("- [ ] Rotate the key", "  Staging and production.", "")).items;
   assert.notEqual(todoKey(edited), todoKey(staging));

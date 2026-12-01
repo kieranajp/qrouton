@@ -67,7 +67,7 @@ const DASHBOARD = {
 };
 
 window.calls = [];
-// With ?hold the first Content read answers with the document as it was asked for, once released.
+// With ?hold the first Content read answers with the document as it was asked for, once released, under a source the merge shows.
 let heldContent = new URLSearchParams(location.search).has("hold") ? new Promise((resolve) => (window.releaseContent = resolve)) : null;
 window.wailsCall = async (name, ...args) => {
   window.calls.push({ name, args });
@@ -76,6 +76,7 @@ window.wailsCall = async (name, ...args) => {
     if (heldContent) {
       await heldContent;
       heldContent = null;
+      return { ...read, source: "thoughts/shared/todos/T1-held.md" };
     }
     return read;
   }

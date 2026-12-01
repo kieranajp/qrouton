@@ -1769,6 +1769,47 @@ func TestADocumentOpenedAtALineCarriesItInItsFirstContent(t *testing.T) {
 	}
 }
 
+// Catches an open tab selected before it is aimed, so a page mounting on the
+// selection can read it unaimed.
+func TestADocumentAlreadyOpenIsAimedBeforeItIsSelected(t *testing.T) {
+	const doc = "thoughts/shared/todos/T1-rollout.md"
+	var mu sync.Mutex
+	var order []string
+	w := newWindows(emitFunc(func(event string, payload any) {
+		mu.Lock()
+		defer mu.Unlock()
+		switch got := payload.(type) {
+		case Document:
+			if got.Line == 7 {
+				order = append(order, "aimed")
+			}
+		case Surfaces:
+			if got.Selected != "" {
+				order = append(order, "selected "+got.Selected)
+			}
+		}
+	}), testRegistry(t, t.TempDir()))
+	t.Cleanup(w.stopAll)
+	id, err := w.openStructural(w.shown(), workbench.WindowOptions{
+		Kind: workbench.KindDocument, Label: "Rollout", Source: doc, Content: "- [ ] Merge\n",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	mu.Lock()
+	order = nil
+	mu.Unlock()
+
+	if _, err := w.OpenDocumentAt(w.shown().Slug(), doc, 7); err != nil {
+		t.Fatal(err)
+	}
+	mu.Lock()
+	defer mu.Unlock()
+	if want := []string{"aimed", "selected " + id}; !reflect.DeepEqual(order, want) {
+		t.Fatalf("events %q, want %q", order, want)
+	}
+}
+
 // Catches a todo opened from the dashboard landing in whichever session happens
 // to be on screen.
 func TestOpeningADocumentAtALineOpensItInTheNamedSession(t *testing.T) {
