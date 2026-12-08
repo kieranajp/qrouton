@@ -106,7 +106,7 @@ func TestAStartAssemblesTheSpecsDraftOnTheFirstInstalledRunner(t *testing.T) {
 	if got.Branch != "chore/"+got.Slug || len(m.Repos) != 1 || m.Repos[0].Branch != got.Branch || m.Repos[0].Role != session.RepoRoleEditing {
 		t.Fatalf("branch = %q, manifest repos %+v", got.Branch, m.Repos)
 	}
-	if m.EffectiveMode() != session.ModeAssistant || m.Runner != "claude" || m.Profile != "" {
+	if m.EffectiveMode() != session.ModeRPI || m.Runner != "claude" || m.Profile != "" {
 		t.Fatalf("manifest mode %q runner %q profile %q", m.Mode, m.Runner, m.Profile)
 	}
 	if !strings.Contains(m.Description, "internal/foo") || !strings.Contains(m.Description, "abc1234") {
@@ -460,12 +460,12 @@ func TestShutdownDuringAStartCancelsItAndBootsNothing(t *testing.T) {
 
 // Catches a mode default in config that drifts from the session mode it names:
 // config sits below session in the import graph, so the two cannot share it.
-func TestAConfigWithoutBrowserStartIsOffOnPort7477InAssistantMode(t *testing.T) {
+func TestAConfigWithoutBrowserStartIsOffOnPort7477InRPIMode(t *testing.T) {
 	var cfg config.Config
 	if cfg.BrowserStart.Enabled() || cfg.BrowserStart.EffectivePort() != 7477 {
 		t.Fatalf("empty browserStart = enabled %v port %d", cfg.BrowserStart.Enabled(), cfg.BrowserStart.EffectivePort())
 	}
-	if mode, err := session.ParseMode(cfg.BrowserStart.EffectiveMode()); err != nil || mode != session.ModeAssistant {
+	if mode, err := session.ParseMode(cfg.BrowserStart.EffectiveMode()); err != nil || mode != session.ModeRPI {
 		t.Fatalf("empty browserStart mode = %q, %v", mode, err)
 	}
 }
