@@ -503,13 +503,13 @@ func TestWriteRepoCacheStampsEveryListedOwner(t *testing.T) {
 func TestTokenFallsBackToTheEnvironmentWhenGhCannotAnswer(t *testing.T) {
 	t.Setenv("PATH", "")
 	t.Setenv("GITHUB_TOKEN", "env-token")
-	got, err := Token()
+	got, err := TokenContext(t.Context())
 	if err != nil || got != "env-token" {
-		t.Fatalf("Token() = %q, %v; want %q", got, err, "env-token")
+		t.Fatalf("TokenContext() = %q, %v; want %q", got, err, "env-token")
 	}
 	t.Setenv("GITHUB_TOKEN", "")
-	if got, err := Token(); !errors.Is(err, ErrNoToken) {
-		t.Fatalf("Token() = %q, %v; want %v", got, err, ErrNoToken)
+	if got, err := TokenContext(t.Context()); !errors.Is(err, ErrNoToken) {
+		t.Fatalf("TokenContext() = %q, %v; want %v", got, err, ErrNoToken)
 	}
 }
 

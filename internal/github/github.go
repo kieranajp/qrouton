@@ -227,11 +227,8 @@ func ownerRepos(repos []Repo, owner string) []Repo {
 
 func cacheKey(owner string) string { return strings.ToLower(owner) }
 
-// Token resolves credentials: gh auth token, then the environment.
-func Token() (string, error) {
-	return TokenContext(context.Background())
-}
-
+// TokenContext resolves credentials: gh auth token, then the environment. gh
+// runs on ctx, so a held credential helper ends with the call that asked.
 func TokenContext(ctx context.Context) (string, error) {
 	if _, t := ResolveCredential(ctx); t != "" {
 		return t, nil
@@ -239,7 +236,7 @@ func TokenContext(ctx context.Context) (string, error) {
 	return "", ErrNoToken
 }
 
-// Credential says where the token Token would use comes from, or why there is none.
+// Credential says where the token TokenContext would use comes from, or why there is none.
 type Credential string
 
 const (

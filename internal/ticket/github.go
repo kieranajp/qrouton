@@ -16,7 +16,7 @@ import (
 // holds: `gh auth token`, then GITHUB_TOKEN.
 var (
 	githubAPI   = githubAPIDefault
-	githubToken = gh.Token
+	githubToken = gh.TokenContext
 )
 
 var (
@@ -61,7 +61,7 @@ func (github) Parse(u *url.URL) (Reference, error) {
 }
 
 func (g github) Fetch(ctx context.Context, client *http.Client, ref Reference) (Ticket, error) {
-	token, err := githubToken()
+	token, err := githubToken(ctx)
 	if err != nil {
 		return Ticket{}, err
 	}

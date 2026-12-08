@@ -32,12 +32,12 @@ func newFirstRun(cfg *config.Config, touch func(), relaunch func() error, quit f
 // rather than an error: the screen has a sentence for it, and a wrong or absent
 // account is exactly how the owners silently fail to resolve.
 func (f *FirstRun) Login(ctx context.Context) string {
-	token, err := github.Token()
+	ctx, cancel := context.WithTimeout(ctx, loginTimeout)
+	defer cancel()
+	token, err := github.TokenContext(ctx)
 	if err != nil {
 		return ""
 	}
-	ctx, cancel := context.WithTimeout(ctx, loginTimeout)
-	defer cancel()
 	login, err := github.AuthenticatedLogin(ctx, f.githubAPI, token)
 	if err != nil {
 		return ""
