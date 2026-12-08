@@ -44,7 +44,7 @@ const (
 	UIScaleDefault = 100
 
 	BrowserStartDefaultPort = 7477
-	BrowserStartDefaultMode = "assistant"
+	BrowserStartDefaultMode = "rpi"
 )
 
 // Session manifests written before stickers were user-defined carry these ids,
