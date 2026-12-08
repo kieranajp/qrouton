@@ -89,7 +89,7 @@ func (s *sessionService) Start(ctx context.Context, req *qroutonv1.SessionServic
 
 func startRequest(req *qroutonv1.SessionServiceStartRequest) (core.StartRequest, error) {
 	in := core.StartRequest{Repo: req.GetRepo(), Path: req.GetPath(), Commit: req.GetCommit(), Prompt: req.GetPrompt(),
-		Branch: req.GetBranch(), Via: session.StartViaAPI}
+		Branch: req.GetBranch(), Tag: req.GetTag(), Via: session.StartViaAPI}
 	if req.GetContext() != nil {
 		data, err := protojson.Marshal(req.GetContext())
 		if err != nil {
@@ -127,7 +127,7 @@ func startedScope(origin *string) core.StartedScope {
 
 func startedSession(s core.StartedSession) *qroutonv1.StartedSession {
 	out := &qroutonv1.StartedSession{Slug: s.Slug, Name: s.Name, Repo: s.Repo, Path: s.Path, Commit: s.Commit,
-		Branch: s.Branch, CreatedAt: timestamp(s.CreatedAt), State: s.State, Stage: s.Stage, Unread: s.Unread}
+		Branch: s.Branch, CreatedAt: timestamp(s.CreatedAt), State: s.State, Stage: s.Stage, Unread: s.Unread, Tag: s.Tag}
 	if s.PullRequest != nil {
 		out.PullRequest = pullRequest(*s.PullRequest)
 	}

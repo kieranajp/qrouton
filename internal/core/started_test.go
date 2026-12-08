@@ -1,6 +1,7 @@
 package core
 
 import (
+	"bytes"
 	"errors"
 	"os"
 	"path/filepath"
@@ -322,5 +323,22 @@ func TestAStartRecordsWhoAskedInItsManifest(t *testing.T) {
 	want := session.StartRecord{Via: session.StartViaBrowser, Origin: originA, Path: "internal/foo", Commit: "abc1234"}
 	if m.Start == nil || *m.Start != want {
 		t.Fatalf("the manifest records %+v, want %+v", m.Start, want)
+	}
+}
+
+// Catches a manifest written before tags existing being listed with anything
+// but no tag, or a record that always writes the key.
+func TestAnOldManifestWithoutATagListsAsUntagged(t *testing.T) {
+	f := newStartedFixture(t)
+	dir := f.seed(t, "old-one", 0, browserStart(""))
+	raw, err := os.ReadFile(filepath.Join(dir, sessionpaths.ManifestName))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if bytes.Contains(raw, []byte(`"tag"`)) {
+		t.Fatalf("an untagged start writes a tag key: %s", raw)
+	}
+	if got := f.get(t, "old-one"); got.Tag != "" {
+		t.Fatalf("an old manifest lists as tagged %q", got.Tag)
 	}
 }

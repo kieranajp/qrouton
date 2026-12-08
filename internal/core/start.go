@@ -33,6 +33,8 @@ type StartRequest struct {
 	// Via and Origin record who asked, so the browser endpoint lists only its own.
 	Via    session.StartVia
 	Origin string
+	// Tag is an opaque caller label, stored and listed back as sent.
+	Tag string
 }
 
 type StartResult struct {
@@ -116,7 +118,7 @@ func (a *Assembly) planStart(req StartRequest) (startPlan, error) {
 		message += fmt.Sprintf(startContextLineFormat, path.Join(sessionpaths.ThoughtsDirName, sessionpaths.StartContextName))
 	}
 	return startPlan{cfg: cfg, draft: draft, runner: runner, profile: profile, message: message, context: data, branch: req.Branch,
-		record: session.StartRecord{Via: req.Via, Origin: req.Origin, Path: req.Path, Commit: req.Commit}}, nil
+		record: session.StartRecord{Via: req.Via, Origin: req.Origin, Path: req.Path, Commit: req.Commit, Tag: req.Tag}}, nil
 }
 
 func (r StartRequest) validate() (json.RawMessage, error) {
@@ -135,7 +137,14 @@ func (r StartRequest) validate() (json.RawMessage, error) {
 	if r.Branch != "" && !session.ValidBranchName(r.Branch) {
 		return nil, invalidStart(startFieldBranch, startRuleBranch)
 	}
+	if !startTagValid(r.Tag) {
+		return nil, invalidStart(startFieldTag, startRuleTag)
+	}
 	return compactStartContext(r.Context)
+}
+
+func startTagValid(tag string) bool {
+	return len(tag) <= startTagLimit && utf8.ValidString(tag) && !strings.ContainsFunc(tag, unicode.IsControl)
 }
 
 func startPathLocal(p string) bool {

@@ -286,11 +286,13 @@ const (
 	startFieldPrompt     = "prompt"
 	startFieldContext    = "context"
 	startFieldBranch     = "branch"
+	startFieldTag        = "tag"
 	startRuleRepo        = "must be org/name"
 	startRulePath        = "must be a relative path of at most 1 KiB with no .. segment"
 	startRuleCommit      = "must be 7 to 40 hex characters"
 	startRulePrompt      = "must be non-blank and at most 8 KiB"
 	startRuleBranch      = "must be a valid git branch name of at most 200 bytes"
+	startRuleTag         = "must be at most 512 bytes of UTF-8 with no control characters"
 	startRuleContextJSON = "must be JSON"
 	startRuleContextSize = "must be at most 64 KiB once compacted"
 
@@ -300,6 +302,7 @@ const (
 	startSegmentLimit = 48
 	startPromptLimit  = 8 << 10
 	startContextLimit = 64 << 10
+	startTagLimit     = 512
 	// startAttempts is how many entropy suffixes a start tries before it gives up.
 	startAttempts = 5
 	// startsQueued is how many starts may wait behind the one running.

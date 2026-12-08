@@ -13,6 +13,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"unicode/utf8"
 
 	"github.com/kieranajp/qrouton/internal/config"
 	"github.com/kieranajp/qrouton/internal/core"
@@ -102,6 +103,7 @@ type browserStart struct {
 	Prompt  string          `json:"prompt"`
 	Context json.RawMessage `json:"context"`
 	Branch  string          `json:"branch"`
+	Tag     json.RawMessage `json:"tag"`
 }
 
 type browserStarted struct {
@@ -131,7 +133,7 @@ func (h *browserHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		refuse(w, http.StatusForbidden, reasonForbiddenHost, msgForbiddenHost)
 		return
 	}
-	scope := core.StartedScope{AnyOrigin: true}
+	var scope core.StartedScope
 	origin := ""
 	if origins := r.Header.Values(headerOrigin); len(origins) > 0 {
 		if len(origins) != 1 || !h.allowed(origins[0]) {
@@ -244,7 +246,27 @@ func decodeBrowserStart(body io.Reader) (core.StartRequest, error) {
 		}
 		return core.StartRequest{}, err
 	}
-	return core.StartRequest{Repo: in.Repo, Path: in.Path, Commit: in.Commit, Prompt: in.Prompt, Context: in.Context, Branch: in.Branch}, nil
+	tag, err := decodeBrowserTag(in.Tag)
+	if err != nil {
+		return core.StartRequest{}, err
+	}
+	return core.StartRequest{Repo: in.Repo, Path: in.Path, Commit: in.Commit, Prompt: in.Prompt, Context: in.Context, Branch: in.Branch, Tag: tag}, nil
+}
+
+// decodeBrowserTag reads the raw value because encoding/json would turn invalid
+// UTF-8 into U+FFFD, and the tag must reach the core as sent.
+func decodeBrowserTag(raw json.RawMessage) (string, error) {
+	if len(raw) == 0 {
+		return "", nil
+	}
+	if !utf8.Valid(raw) {
+		return "", ErrTagNotUTF8
+	}
+	var tag string
+	if err := json.Unmarshal(raw, &tag); err != nil {
+		return "", ErrTagNotString
+	}
+	return tag, nil
 }
 
 // statusOf is the code, the first reason and the text err reaches a gRPC client with.

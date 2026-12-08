@@ -49,6 +49,13 @@ func (f *fakeLauncher) ProbeSignIn(context.Context, string, config.RunnerProfile
 // create standing in for session.Create when it is set.
 func serveStarts(t *testing.T, runners []assembly.Runner, create func(context.Context, *config.Config, session.CreateRequest, session.ProgressFunc) (string, error)) (*InProcess, string) {
 	t.Helper()
+	p, root, _ := serveStartsOver(t, runners, create)
+	return p, root
+}
+
+// serveStartsOver is serveStarts that also hands back the core it serves.
+func serveStartsOver(t *testing.T, runners []assembly.Runner, create func(context.Context, *config.Config, session.CreateRequest, session.ProgressFunc) (string, error)) (*InProcess, string, *core.Core) {
+	t.Helper()
 	t.Setenv("XDG_CACHE_HOME", t.TempDir())
 	if err := github.WriteRepoCache([]string{"acme"}, []github.Repo{
 		{Org: "acme", Name: "api", SSHURL: gittest.Origin(t, "api"), DefaultBranch: "main"},
@@ -69,7 +76,7 @@ func serveStarts(t *testing.T, runners []assembly.Runner, create func(context.Co
 		t.Fatal(err)
 	}
 	t.Cleanup(p.Close)
-	return p, root
+	return p, root, kernel
 }
 
 var installed = []assembly.Runner{{ID: "claude", Installed: true}}

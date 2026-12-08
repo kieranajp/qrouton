@@ -416,7 +416,8 @@
     "context": null,
     "path": "",
     "prompt": "",
-    "repo": ""
+    "repo": "",
+    "tag": ""
   },
   "SessionServiceStartResponse": {
     "branch": "",
@@ -464,6 +465,7 @@
     "slug": "",
     "stage": "",
     "state": "",
+    "tag": "",
     "unread": false
   },
   "Sticker": {

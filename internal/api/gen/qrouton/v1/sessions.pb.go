@@ -1034,7 +1034,10 @@ type SessionServiceStartRequest struct {
 	Context *structpb.Value `protobuf:"bytes,5,opt,name=context,proto3" json:"context,omitempty"`
 	// branch, when set, is the session branch instead of a generated one. It must
 	// be a valid git branch name that no branch of the repository already has.
-	Branch        string `protobuf:"bytes,6,opt,name=branch,proto3" json:"branch,omitempty"`
+	Branch string `protobuf:"bytes,6,opt,name=branch,proto3" json:"branch,omitempty"`
+	// tag is an opaque label the caller reads back from the started list. At most
+	// 512 bytes of UTF-8 with no control characters; empty means untagged.
+	Tag           string `protobuf:"bytes,7,opt,name=tag,proto3" json:"tag,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -1111,6 +1114,13 @@ func (x *SessionServiceStartRequest) GetBranch() string {
 	return ""
 }
 
+func (x *SessionServiceStartRequest) GetTag() string {
+	if x != nil {
+		return x.Tag
+	}
+	return ""
+}
+
 type SessionServiceStartResponse struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	Session       string                 `protobuf:"bytes,1,opt,name=session,proto3" json:"session,omitempty"`
@@ -1173,7 +1183,8 @@ func (x *SessionServiceStartResponse) GetBranch() string {
 
 type SessionServiceListStartedRequest struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	// origin limits the list to starts sent from that Origin; unset lists them all.
+	// origin limits the list to starts sent from that Origin, where empty means
+	// starts that sent none; unset lists every origin's.
 	Origin        *string `protobuf:"bytes,1,opt,name=origin,proto3,oneof" json:"origin,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -1369,9 +1380,11 @@ type StartedSession struct {
 	// state is unloaded, stopped, idle, working, needs_you or your_turn.
 	State string `protobuf:"bytes,8,opt,name=state,proto3" json:"state,omitempty"`
 	// stage is research, plan, implement or empty.
-	Stage         string             `protobuf:"bytes,9,opt,name=stage,proto3" json:"stage,omitempty"`
-	Unread        bool               `protobuf:"varint,10,opt,name=unread,proto3" json:"unread,omitempty"`
-	PullRequest   *GitHubPullRequest `protobuf:"bytes,11,opt,name=pull_request,json=pullRequest,proto3" json:"pull_request,omitempty"`
+	Stage       string             `protobuf:"bytes,9,opt,name=stage,proto3" json:"stage,omitempty"`
+	Unread      bool               `protobuf:"varint,10,opt,name=unread,proto3" json:"unread,omitempty"`
+	PullRequest *GitHubPullRequest `protobuf:"bytes,11,opt,name=pull_request,json=pullRequest,proto3" json:"pull_request,omitempty"`
+	// tag is the caller's label from Start, or empty when it sent none.
+	Tag           string `protobuf:"bytes,12,opt,name=tag,proto3" json:"tag,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -1483,6 +1496,13 @@ func (x *StartedSession) GetPullRequest() *GitHubPullRequest {
 	return nil
 }
 
+func (x *StartedSession) GetTag() string {
+	if x != nil {
+		return x.Tag
+	}
+	return ""
+}
+
 var File_qrouton_v1_sessions_proto protoreflect.FileDescriptor
 
 const file_qrouton_v1_sessions_proto_rawDesc = "" +
@@ -1530,14 +1550,15 @@ const file_qrouton_v1_sessions_proto_rawDesc = "" +
 	"\frepositories\x18\x01 \x03(\tR\frepositories\"2\n" +
 	"\x1cSessionServiceCleanupRequest\x12\x12\n" +
 	"\x04slug\x18\x01 \x01(\tR\x04slug\"\x1f\n" +
-	"\x1dSessionServiceCleanupResponse\"\xbe\x01\n" +
+	"\x1dSessionServiceCleanupResponse\"\xd0\x01\n" +
 	"\x1aSessionServiceStartRequest\x12\x12\n" +
 	"\x04repo\x18\x01 \x01(\tR\x04repo\x12\x12\n" +
 	"\x04path\x18\x02 \x01(\tR\x04path\x12\x16\n" +
 	"\x06commit\x18\x03 \x01(\tR\x06commit\x12\x16\n" +
 	"\x06prompt\x18\x04 \x01(\tR\x06prompt\x120\n" +
 	"\acontext\x18\x05 \x01(\v2\x16.google.protobuf.ValueR\acontext\x12\x16\n" +
-	"\x06branch\x18\x06 \x01(\tR\x06branch\"c\n" +
+	"\x06branch\x18\x06 \x01(\tR\x06branch\x12\x10\n" +
+	"\x03tag\x18\a \x01(\tR\x03tag\"c\n" +
 	"\x1bSessionServiceStartResponse\x12\x18\n" +
 	"\asession\x18\x01 \x01(\tR\asession\x12\x12\n" +
 	"\x04name\x18\x02 \x01(\tR\x04name\x12\x16\n" +
@@ -1552,7 +1573,7 @@ const file_qrouton_v1_sessions_proto_rawDesc = "" +
 	"\x06origin\x18\x02 \x01(\tH\x00R\x06origin\x88\x01\x01B\t\n" +
 	"\a_origin\"X\n" +
 	" SessionServiceGetStartedResponse\x124\n" +
-	"\asession\x18\x01 \x01(\v2\x1a.qrouton.v1.StartedSessionR\asession\"\xd1\x02\n" +
+	"\asession\x18\x01 \x01(\v2\x1a.qrouton.v1.StartedSessionR\asession\"\xe3\x02\n" +
 	"\x0eStartedSession\x12\x12\n" +
 	"\x04slug\x18\x01 \x01(\tR\x04slug\x12\x12\n" +
 	"\x04name\x18\x02 \x01(\tR\x04name\x12\x12\n" +
@@ -1566,7 +1587,8 @@ const file_qrouton_v1_sessions_proto_rawDesc = "" +
 	"\x05stage\x18\t \x01(\tR\x05stage\x12\x16\n" +
 	"\x06unread\x18\n" +
 	" \x01(\bR\x06unread\x12@\n" +
-	"\fpull_request\x18\v \x01(\v2\x1d.qrouton.v1.GitHubPullRequestR\vpullRequest2\xfb\v\n" +
+	"\fpull_request\x18\v \x01(\v2\x1d.qrouton.v1.GitHubPullRequestR\vpullRequest\x12\x10\n" +
+	"\x03tag\x18\f \x01(\tR\x03tag2\xfb\v\n" +
 	"\x0eSessionService\x12U\n" +
 	"\x04Show\x12%.qrouton.v1.SessionServiceShowRequest\x1a&.qrouton.v1.SessionServiceShowResponse\x12[\n" +
 	"\x06Reload\x12'.qrouton.v1.SessionServiceReloadRequest\x1a(.qrouton.v1.SessionServiceReloadResponse\x12[\n" +

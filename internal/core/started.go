@@ -35,6 +35,7 @@ type StartedSession struct {
 	Stage       string              `json:"stage"`
 	Unread      bool                `json:"unread"`
 	PullRequest *status.PullRequest `json:"pullRequest"`
+	Tag         string              `json:"tag"`
 }
 
 // startedPulls has no way to ask GitHub, so a poll can never cost a refresh.
@@ -90,7 +91,7 @@ func (a *Assembly) startedSession(slug string, scope StartedScope, snapshots map
 	if err != nil || m.Slug != slug || !scope.sees(m.Start) {
 		return StartedSession{}, UnknownSession(slug)
 	}
-	out := StartedSession{Slug: m.Slug, Name: m.DisplayName(), Path: m.Start.Path, Commit: m.Start.Commit,
+	out := StartedSession{Slug: m.Slug, Name: m.DisplayName(), Path: m.Start.Path, Commit: m.Start.Commit, Tag: m.Start.Tag,
 		Branch: m.Branch(), CreatedAt: m.CreatedAt.UTC(), State: startedUnloaded}
 	if len(m.Repos) > 0 {
 		out.Repo = m.Repos[0].ID()

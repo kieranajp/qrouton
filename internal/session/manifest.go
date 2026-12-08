@@ -71,12 +71,14 @@ const (
 )
 
 // StartRecord marks a session a client started with no form. Origin is the
-// browser page's, and empty when the request sent none.
+// browser page's, and empty when the request sent none. Tag is the caller's
+// own label, never interpreted.
 type StartRecord struct {
 	Via    StartVia `json:"via"`
 	Origin string   `json:"origin"`
 	Path   string   `json:"path"`
 	Commit string   `json:"commit"`
+	Tag    string   `json:"tag,omitempty"`
 }
 
 // effective treats an unset or unknown mode as RPI, keeping manifests written

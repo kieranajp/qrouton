@@ -1,11 +1,14 @@
 package api
 
 import (
+	"encoding/json"
+	"io"
 	"maps"
 	"net/http"
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -63,8 +66,9 @@ func listedSlugs(t *testing.T, r reply) []string {
 }
 
 // Catches the endpoint scoping by anything but the caller's own Origin: each
-// listed page sees only its starts, and curl with the token sees every one.
-func TestEachOriginListsOnlyItsOwnStartsAndNoOriginListsThemAll(t *testing.T) {
+// listed page sees only its starts, and a caller with the token and no Origin
+// sees only the starts made with none.
+func TestEachOriginListsOnlyItsOwnStartsAndNoOriginListsOnlyNoOriginStarts(t *testing.T) {
 	f, root := serveStarted(t)
 	seedStarted(t, root, "from-listed", 0, startedBy(session.StartViaBrowser, listedOrigin))
 	seedStarted(t, root, "from-other", 1, startedBy(session.StartViaBrowser, otherOrigin))
@@ -72,7 +76,7 @@ func TestEachOriginListsOnlyItsOwnStartsAndNoOriginListsThemAll(t *testing.T) {
 	for origin, want := range map[string][]string{
 		listedOrigin: {"from-listed"},
 		otherOrigin:  {"from-other"},
-		"":           {"from-curl", "from-other", "from-listed"},
+		"":           {"from-curl"},
 	} {
 		r := send(t, f.read(t, browserListPath, func(req *http.Request) {
 			if origin != "" {
@@ -90,7 +94,7 @@ func TestEachOriginListsOnlyItsOwnStartsAndNoOriginListsThemAll(t *testing.T) {
 func TestAStartedSessionCarriesExactlyTheSpecsKeys(t *testing.T) {
 	f, root := serveStarted(t)
 	seedStarted(t, root, "cleanup-foo-1a2b", 0, startedBy(session.StartViaBrowser, ""))
-	keys := []string{"branch", "commit", "createdAt", "name", "path", "pullRequest", "repo", "slug", "stage", "state", "unread"}
+	keys := []string{"branch", "commit", "createdAt", "name", "path", "pullRequest", "repo", "slug", "stage", "state", "tag", "unread"}
 	list := send(t, f.read(t, browserListPath, nil))
 	if got := listedSlugs(t, list); len(got) != 1 {
 		t.Fatalf("the list holds %v", got)
@@ -103,7 +107,7 @@ func TestAStartedSessionCarriesExactlyTheSpecsKeys(t *testing.T) {
 		if got := slices.Sorted(maps.Keys(entry)); !slices.Equal(got, keys) {
 			t.Fatalf("the %s session's keys are %v, want %v", name, got, keys)
 		}
-		if entry["pullRequest"] != nil || entry["state"] != "unloaded" || entry["createdAt"] != "2026-12-08T16:00:00Z" {
+		if entry["tag"] != "" || entry["pullRequest"] != nil || entry["state"] != "unloaded" || entry["createdAt"] != "2026-12-08T16:00:00Z" {
 			t.Fatalf("the %s session = %v", name, entry)
 		}
 	}
@@ -195,7 +199,8 @@ func TestTheStartedRPCsScopeByOptionalOriginAndNeverListAPIStarts(t *testing.T) 
 	if want := (session.StartRecord{Via: session.StartViaAPI, Path: "internal/foo", Commit: "abc1234"}); m.Start == nil || *m.Start != want {
 		t.Fatalf("a gRPC start records %+v, want %+v", m.Start, want)
 	}
-	seedStarted(t, root, "from-listed", 0, startedBy(session.StartViaBrowser, listedOrigin))
+	tagged := &session.StartRecord{Via: session.StartViaBrowser, Origin: listedOrigin, Path: "internal/foo", Commit: "abc1234", Tag: buildingTag}
+	seedStarted(t, root, "from-listed", 0, tagged)
 	seedStarted(t, root, "from-curl", 1, startedBy(session.StartViaBrowser, ""))
 
 	all, err := sessions.ListStarted(t.Context(), &qroutonv1.SessionServiceListStartedRequest{})
@@ -220,10 +225,179 @@ func TestTheStartedRPCsScopeByOptionalOriginAndNeverListAPIStarts(t *testing.T) 
 	}
 	got := one.GetSession()
 	if got.GetSlug() != "from-listed" || got.GetName() != "from-listed" || got.GetPath() != "internal/foo" || got.GetCommit() != "abc1234" ||
-		got.GetState() != "unloaded" || !got.GetCreatedAt().AsTime().Equal(time.Date(2026, 12, 8, 16, 0, 0, 0, time.UTC)) || got.GetPullRequest() != nil {
+		got.GetState() != "unloaded" || got.GetTag() != buildingTag || !got.GetCreatedAt().AsTime().Equal(time.Date(2026, 12, 8, 16, 0, 0, 0, time.UTC)) || got.GetPullRequest() != nil {
 		t.Fatalf("GetStarted = %v", got)
 	}
 	listed := listedOrigin
 	_, err = sessions.GetStarted(t.Context(), &qroutonv1.SessionServiceGetStartedRequest{Slug: started.GetSession(), Origin: &listed})
 	refusedWith(t, err, codes.NotFound, "NOT_FOUND", core.ErrNotFound)
+}
+
+// Catches a no-Origin caller probing for another origin's session: its 404 must
+// match a missing slug's in status, headers and bytes.
+func TestANoOriginGetOfAnOtherOriginsSessionAnswersTheMissingSessions404(t *testing.T) {
+	f, root := serveStarted(t)
+	seedStarted(t, root, "from-listed", 0, startedBy(session.StartViaBrowser, listedOrigin))
+	hidden := send(t, f.read(t, browserGetPrefix+"from-listed", nil))
+	hidden.refused(t, http.StatusNotFound, "NOT_FOUND")
+	if err := os.RemoveAll(filepath.Join(root, "from-listed")); err != nil {
+		t.Fatal(err)
+	}
+	missing := send(t, f.read(t, browserGetPrefix+"from-listed", nil))
+	hidden.header.Del("Date")
+	missing.header.Del("Date")
+	if missing.status != hidden.status || missing.raw != hidden.raw || !maps.EqualFunc(missing.header, hidden.header, slices.Equal) {
+		t.Fatalf("hidden answered %d %v %q, missing %d %v %q", hidden.status, hidden.header, hidden.raw, missing.status, missing.header, missing.raw)
+	}
+}
+
+const buildingTag = "web-python:http:public:GET /v1/foods/{id}"
+
+// startBody is a valid start body carrying the given JSON for tag, or none when
+// tag is empty.
+func startBody(tag string) string {
+	body := `{"repo":"acme/api","path":"internal/foo","commit":"abc1234","prompt":"Tidy this package"`
+	if tag != "" {
+		body += `,"tag":` + tag
+	}
+	return body + "}"
+}
+
+func withBody(body string, origin string) func(*http.Request) {
+	return func(req *http.Request) {
+		req.Body, req.ContentLength = io.NopCloser(strings.NewReader(body)), int64(len(body))
+		if origin != "" {
+			req.Header.Set("Origin", origin)
+		}
+	}
+}
+
+// Catches the tag dropped or altered anywhere from the start body to the list
+// and the get, and an untagged start not coming back as "".
+func TestATagRoundTripsThroughHTTPStartListAndGet(t *testing.T) {
+	_, root, kernel := serveStartsOver(t, installed, nil)
+	f := serveBrowserOver(t, &fakeStarter{}, kernel.Assembly)
+	tagJSON, err := json.Marshal(buildingTag)
+	if err != nil {
+		t.Fatal(err)
+	}
+	tagged := send(t, f.request(t, withBody(startBody(string(tagJSON)), "")))
+	untagged := send(t, f.request(t, withBody(startBody(""), "")))
+	empty := send(t, f.request(t, withBody(startBody(`""`), "")))
+	for _, r := range []reply{tagged, untagged, empty} {
+		if r.status != http.StatusCreated {
+			t.Fatalf("start = %d: %s", r.status, r.raw)
+		}
+	}
+	if m, err := session.Load(filepath.Join(root, tagged.body["session"].(string))); err != nil || m.Start == nil || m.Start.Tag != buildingTag {
+		t.Fatalf("the manifest records %+v, %v", m.Start, err)
+	}
+	want := map[string]string{tagged.body["session"].(string): buildingTag, untagged.body["session"].(string): "", empty.body["session"].(string): ""}
+	list := send(t, f.read(t, browserListPath, nil))
+	entries, _ := list.body["sessions"].([]any)
+	if len(entries) != len(want) {
+		t.Fatalf("the list = %s", list.raw)
+	}
+	for _, e := range entries {
+		entry := e.(map[string]any)
+		tag, present := entry["tag"]
+		if !present || tag != want[entry["slug"].(string)] {
+			t.Fatalf("listed %v with tag %v, want %q", entry["slug"], tag, want[entry["slug"].(string)])
+		}
+	}
+	for slug, tag := range want {
+		one := send(t, f.read(t, browserGetPrefix+slug, nil))
+		if got, present := one.body["tag"]; !present || got != tag {
+			t.Fatalf("GET %s tag = %v, want %q: %s", slug, got, tag, one.raw)
+		}
+	}
+}
+
+// Catches a no-Origin start landing in a page's list or the reverse, with real
+// starts rather than seeded manifests, and the page's own scope shifting.
+func TestStartsFromAnOriginAndFromNoneAreScopedApartThroughTheEndpoint(t *testing.T) {
+	_, _, kernel := serveStartsOver(t, installed, nil)
+	f := serveBrowserOver(t, &fakeStarter{}, kernel.Assembly)
+	next := f.cfg.Snapshot()
+	next.BrowserStart.Origins = []string{listedOrigin, otherOrigin}
+	f.cfg.Replace(next)
+	page := send(t, f.request(t, withBody(startBody(`"page"`), listedOrigin)))
+	curl := send(t, f.request(t, withBody(startBody(`"curl"`), "")))
+	if page.status != http.StatusCreated || curl.status != http.StatusCreated {
+		t.Fatalf("starts = %d, %d: %s %s", page.status, curl.status, page.raw, curl.raw)
+	}
+	pageSlug, curlSlug := page.body["session"].(string), curl.body["session"].(string)
+	for origin, want := range map[string][]string{listedOrigin: {pageSlug}, otherOrigin: {}, "": {curlSlug}} {
+		got := listedSlugs(t, send(t, f.read(t, browserListPath, func(req *http.Request) {
+			if origin != "" {
+				req.Header.Set("Origin", origin)
+			}
+		})))
+		if !slices.Equal(got, want) {
+			t.Fatalf("Origin %q lists %v, want %v", origin, got, want)
+		}
+	}
+	send(t, f.read(t, browserGetPrefix+pageSlug, nil)).refused(t, http.StatusNotFound, "NOT_FOUND")
+	if one := send(t, f.read(t, browserGetPrefix+pageSlug, func(req *http.Request) { req.Header.Set("Origin", listedOrigin) })); one.status != http.StatusOK || one.body["tag"] != "page" {
+		t.Fatalf("the page fetching its own start = %d: %s", one.status, one.raw)
+	}
+}
+
+// Catches a tag the core's rules refuse, or that is not a string, getting past
+// the endpoint, or an invalid one not naming the field.
+func TestAnInvalidTagIsA400NamingTag(t *testing.T) {
+	f, _ := serveStarted(t)
+	long, _ := json.Marshal(strings.Repeat("a", 513))
+	for name, tag := range map[string]string{
+		"513 bytes":     string(long),
+		"NUL":           `"a\u0000b"`,
+		"newline":       `"a\nb"`,
+		"DEL":           `"a\u007fb"`,
+		"C1 control":    `"a\u0085b"`,
+		"invalid UTF-8": "\"a\xffb\"",
+		"a number":      `7`,
+		"an object":     `{}`,
+	} {
+		r := send(t, f.request(t, withBody(startBody(tag), "")))
+		r.refused(t, http.StatusBadRequest, "INVALID_REQUEST")
+		if msg := r.body["error"].(map[string]any)["message"].(string); !strings.Contains(msg, "tag") {
+			t.Errorf("%s: the refusal does not name tag: %s", name, r.raw)
+		}
+	}
+}
+
+// Catches the endpoint cutting a tag at the limit or reading an absent one as
+// something other than empty.
+func TestATagOf512BytesReachesTheCoreAndAnAbsentOrEmptyOneIsEmpty(t *testing.T) {
+	start := &fakeStarter{got: make(chan core.StartRequest, 3)}
+	f := serveBrowserHandler(t, start)
+	limit, _ := json.Marshal(strings.Repeat("a", 512))
+	for tag, want := range map[string]string{string(limit): strings.Repeat("a", 512), "": "", `""`: "", "null": ""} {
+		if r := send(t, f.request(t, withBody(startBody(tag), ""))); r.status != http.StatusCreated {
+			t.Fatalf("tag %.20s = %d: %s", tag, r.status, r.raw)
+		}
+		if got := <-start.got; got.Tag != want {
+			t.Fatalf("tag %.20s reached the core as %q", tag, got.Tag)
+		}
+	}
+}
+
+// Catches the gRPC request's tag being dropped before the core, and an invalid
+// one getting past it.
+func TestAGRPCStartStoresItsTagAndRefusesAnInvalidOne(t *testing.T) {
+	p, root := serveStarts(t, installed, nil)
+	sessions := qroutonv1.NewSessionServiceClient(hello(t, p))
+	req := validStartRequest(t)
+	req.Tag = buildingTag
+	started, err := sessions.Start(t.Context(), req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	m, err := session.Load(filepath.Join(root, started.GetSession()))
+	if err != nil || m.Start == nil || m.Start.Tag != buildingTag || m.Start.Via != session.StartViaAPI {
+		t.Fatalf("a gRPC start records %+v, %v", m.Start, err)
+	}
+	req.Tag = "a\x00b"
+	_, err = sessions.Start(t.Context(), req)
+	refusedWith(t, err, codes.InvalidArgument, "INVALID_REQUEST", core.ErrInvalidStart)
 }
