@@ -115,6 +115,9 @@ message SessionServiceStartRequest {
   // branch, when set, is the session branch instead of a generated one. It must
   // be a valid git branch name that no branch of the repository already has.
   string branch = 6;
+  // name, when set, is the session's display name instead of the generated one.
+  // It changes neither the slug nor the branch.
+  string name = 7;
 }
 
 message SessionServiceStartResponse {
