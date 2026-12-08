@@ -99,6 +99,14 @@ const reattachLogFormat = "event stream: cannot list terminals to attach again: 
 
 const browserStartLogFormat = "browser start: not serving: %v"
 
+const (
+	// openTextGrace is how long OpenText waits for an opener to answer. One that
+	// fails says so well within it; one still running stays with its editor.
+	openTextGrace = 2 * time.Second
+	// openerOutputLimit bounds what OpenText keeps of an opener's output.
+	openerOutputLimit = 64 << 10
+)
+
 const viewMenuLabel = "View"
 
 const (

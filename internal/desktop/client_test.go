@@ -4,7 +4,11 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"strconv"
+	"strings"
+	"syscall"
 	"testing"
+	"time"
 
 	"github.com/kieranajp/qrouton/internal/config"
 	"github.com/kieranajp/qrouton/internal/core"
@@ -147,5 +151,44 @@ func TestAFailedOpenConfigCarriesWhatTheToolSaid(t *testing.T) {
 	err := s.OpenConfig()
 	if !errors.Is(err, core.ErrOpenConfig) || err.Error() != "config.json could not be opened: no application knows .json" {
 		t.Fatalf("OpenConfig = %v", err)
+	}
+}
+
+// Catches OpenConfig waiting on an opener that stays with its editor, as
+// xdg-open does with no desktop environment: the RPC, and with it Close's wait
+// for every handler, would last until the editor closed.
+func TestAnOpenerThatStaysWithItsEditorDoesNotHoldClose(t *testing.T) {
+	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
+	pid := filepath.Join(t.TempDir(), "pid")
+	boot := newStubBoot()
+	boot.openText = func(string) []string {
+		return []string{"/bin/sh", "-c", "echo $$ > " + pid + "; exec /bin/sleep 20"}
+	}
+	r := newFakeRenderer()
+	opts := &Options{Config: &config.Config{}, Launcher: boot}
+	in := translate(t, testWorkbench(t, r, opts), opts, r)
+	s := &Settings{settings: in.settings}
+
+	go func() { _ = s.OpenConfig() }()
+	var editor int
+	waitFor(t, "the opener to start", func() bool {
+		b, err := os.ReadFile(pid)
+		if err != nil || !strings.HasSuffix(string(b), "\n") {
+			return false
+		}
+		editor, err = strconv.Atoi(strings.TrimSpace(string(b)))
+		return err == nil
+	})
+	t.Cleanup(func() { _ = syscall.Kill(editor, syscall.SIGKILL) })
+
+	closed := make(chan struct{})
+	go func() {
+		in.Close()
+		close(closed)
+	}()
+	select {
+	case <-closed:
+	case <-time.After(openTextGrace + 5*time.Second):
+		t.Fatal("Close waited for the editor the opener stayed with")
 	}
 }
