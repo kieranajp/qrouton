@@ -3,52 +3,13 @@ package core
 import (
 	"context"
 	"net/http"
-	"sync"
 
+	qroutonv1 "github.com/kieranajp/qrouton/internal/api/gen/qrouton/v1"
 	"github.com/kieranajp/qrouton/internal/assembly"
 	"github.com/kieranajp/qrouton/internal/config"
 	"github.com/kieranajp/qrouton/internal/session"
 	"github.com/kieranajp/qrouton/internal/ticket"
 )
-
-// DraftInput is the overlay's form on the wire. Repos names repositories rather
-// than carrying them, so resolving the names against the live list is what drops
-// anything a refresh has taken away.
-type DraftInput struct {
-	Name              string     `json:"name"`
-	BranchDescription string     `json:"branchDescription"`
-	Entropy           string     `json:"entropy"`
-	Description       string     `json:"description"`
-	Ticket            string     `json:"ticket"`
-	Prefix            string     `json:"prefix"`
-	Mode              string     `json:"mode"`
-	Runner            string     `json:"runner"`
-	Profile           string     `json:"profile"`
-	Repos             []RepoPick `json:"repos"`
-}
-
-// RepoPick is one row's answer, in the order it was picked: first picked means
-// worked in most. Base names the branch to cut from; absent takes the
-// repository's default.
-type RepoPick struct {
-	ID   string `json:"id"`
-	Role string `json:"role"`
-	Base string `json:"base,omitempty"`
-}
-
-// TicketFields is a fetched ticket on the wire. The domain type knows nothing
-// about pages and keeps it that way.
-type TicketFields struct {
-	Title             string `json:"title"`
-	Body              string `json:"body"`
-	BranchDescription string `json:"branchDescription"`
-}
-
-type AssemblySeed struct {
-	Ticket     string `json:"ticket"`
-	Entropy    string `json:"entropy"`
-	Generation uint64 `json:"generation"`
-}
 
 type Assembly struct {
 	cfg       *config.Config
@@ -65,13 +26,12 @@ type Assembly struct {
 	// boot starts a created session's agent without showing it.
 	boot func(root, runnerID, profileID string) error
 
-	startCtx     context.Context
-	stopStarts   context.CancelFunc
-	startQueue   chan struct{}
-	startTurn    chan struct{}
-	starts       sync.WaitGroup
-	startMu      sync.Mutex
-	startsClosed bool
+	startCtx   context.Context
+	stopStarts context.CancelFunc
+	startQueue chan struct{}
+	startTurn  chan struct{}
+	// starts counts the starts and creates running on startCtx.
+	starts tracker
 }
 
 func newAssembly(ctx context.Context, cfg *config.Config, repos *Repositories, reg *Sessions, events Events,
@@ -100,26 +60,28 @@ func (a *Assembly) Runners() ([]assembly.Runner, error) {
 	return assembly.Installed(all), nil
 }
 
-func (a *Assembly) Check(in DraftInput) []assembly.Problem {
+func (a *Assembly) Check(in *qroutonv1.DraftInput) []assembly.Problem {
 	return assembly.Check(a.draft(in))
 }
 
-func (a *Assembly) CheckSlug(in DraftInput) []assembly.Problem {
+func (a *Assembly) CheckSlug(in *qroutonv1.DraftInput) []assembly.Problem {
 	assembler := a.assembler
 	assembler.Cfg = a.cfg.Snapshot()
 	return assembler.CheckSlug(a.draft(in))
 }
 
-func (a *Assembly) Preview(in DraftInput) string { return assembly.Preview(a.draft(in)) }
+func (a *Assembly) Preview(in *qroutonv1.DraftInput) string { return assembly.Preview(a.draft(in)) }
 
-func (a *Assembly) Fetch(url string) (TicketFields, error) {
-	ctx, cancel := context.WithTimeout(context.Background(), ticketFetchTimeout)
+// Fetch loads a ticket's fields for the form. It writes nothing, so its
+// caller's context bounds it.
+func (a *Assembly) Fetch(ctx context.Context, url string) (*qroutonv1.TicketFields, error) {
+	ctx, cancel := context.WithTimeout(ctx, ticketFetchTimeout)
 	defer cancel()
 	loaded, err := a.fetch(ctx, url)
 	if err != nil {
-		return TicketFields{}, err
+		return nil, err
 	}
-	return TicketFields{Title: loaded.Title, Body: loaded.Body,
+	return &qroutonv1.TicketFields{Title: loaded.Title, Body: loaded.Body,
 		BranchDescription: assembly.SuggestBranchDescription(loaded.Title)}, nil
 }
 
@@ -133,9 +95,9 @@ func (a *Assembly) pendingTicket() (string, string) {
 	return pending.Ticket, pending.Prompt
 }
 
-func (a *Assembly) Begin() AssemblySeed {
+func (a *Assembly) Begin() *qroutonv1.AssemblySeed {
 	claim := a.offers.Begin()
-	return AssemblySeed{Ticket: claim.Seed.Ticket, Entropy: claim.Entropy, Generation: claim.Generation}
+	return &qroutonv1.AssemblySeed{Ticket: claim.Seed.Ticket, Entropy: claim.Entropy, Generation: int32(claim.Generation)}
 }
 
 func (a *Assembly) End(generation uint64) { a.offers.End(generation) }
@@ -173,7 +135,14 @@ func (a *Assembly) offer(raw, prompt string) (string, error) {
 	return outcome, nil
 }
 
-func (a *Assembly) Create(in DraftInput) error {
+// Create clones on the core's context, beside the starts, so Close cancels it
+// first rather than waiting out the clone.
+func (a *Assembly) Create(in *qroutonv1.DraftInput) error {
+	release, err := a.starts.track()
+	if err != nil {
+		return err
+	}
+	defer release()
 	cfg := a.cfg.Snapshot()
 	draft := a.draft(in)
 	if draft.Entropy == "" {
@@ -182,9 +151,9 @@ func (a *Assembly) Create(in DraftInput) error {
 	if problems := assembly.Check(draft); len(problems) > 0 {
 		return draftRefused(problems[0])
 	}
-	if in.Profile != "" {
-		if _, ok := cfg.Profile(in.Runner, in.Profile); !ok {
-			return missingProfile(in.Runner, in.Profile)
+	if in.GetProfile() != "" {
+		if _, ok := cfg.Profile(in.GetRunner(), in.GetProfile()); !ok {
+			return missingProfile(in.GetRunner(), in.GetProfile())
 		}
 	}
 	assembler := a.assembler
@@ -192,24 +161,27 @@ func (a *Assembly) Create(in DraftInput) error {
 	if problems := assembler.CheckSlug(draft); len(problems) > 0 {
 		return draftRefused(problems[0])
 	}
-	mode, err := session.ParseMode(in.Mode)
+	mode, err := session.ParseMode(in.GetMode())
 	if err != nil {
 		return err
 	}
 	slug := draft.Slug()
-	root, err := session.Create(context.Background(), cfg, session.CreateRequest{
+	root, err := session.Create(a.startCtx, cfg, session.CreateRequest{
 		Name: draft.Name, Slug: slug, Description: draft.Description, Ticket: draft.Ticket,
-		InitialPrompt: a.offers.Prompt(), Prefix: draft.Prefix, Mode: mode, Runner: in.Runner, Profile: in.Profile,
+		InitialPrompt: a.offers.Prompt(), Prefix: draft.Prefix, Mode: mode, Runner: in.GetRunner(), Profile: in.GetProfile(),
 		Repos: draft.Repos, Entropy: draft.Entropy,
 	}, progressTo(a.events, slug))
+	if a.startCtx.Err() != nil {
+		return ErrShuttingDown
+	}
 	if err != nil {
 		return err
 	}
-	return a.sessions.Adopt(root, in.Runner, in.Profile)
+	return a.sessions.Adopt(root, in.GetRunner(), in.GetProfile())
 }
 
-func (a *Assembly) draft(in DraftInput) assembly.Draft {
-	return assembly.Draft{Name: in.Name, BranchDescription: in.BranchDescription, Entropy: in.Entropy,
-		Description: in.Description, Ticket: in.Ticket, Prefix: in.Prefix,
-		Mode: session.SessionMode(in.Mode), Repos: a.repos.Select(in.Repos)}
+func (a *Assembly) draft(in *qroutonv1.DraftInput) assembly.Draft {
+	return assembly.Draft{Name: in.GetName(), BranchDescription: in.GetBranchDescription(), Entropy: in.GetEntropy(),
+		Description: in.GetDescription(), Ticket: in.GetTicket(), Prefix: in.GetPrefix(),
+		Mode: session.SessionMode(in.GetMode()), Repos: a.repos.Select(in.GetRepos())}
 }

@@ -1,0 +1,56 @@
+{
+  "leavingNote": "leavingNote",
+  "misplaced": [
+    {
+      "detail": "misplaced.detail",
+      "from": {
+        "id": "misplaced.from.id",
+        "path": "misplaced.from.path"
+      },
+      "leaving": true,
+      "name": "misplaced.name",
+      "reason": "misplaced.reason",
+      "slug": "misplaced.slug",
+      "state": "misplaced.state",
+      "to": {
+        "id": "misplaced.to.id",
+        "path": "misplaced.to.path"
+      }
+    }
+  ],
+  "pending": [
+    {
+      "detail": "pending.detail",
+      "from": {
+        "id": "pending.from.id",
+        "path": "pending.from.path"
+      },
+      "name": "pending.name",
+      "reason": "pending.reason",
+      "slug": "pending.slug",
+      "state": "pending.state",
+      "to": {
+        "id": "pending.to.id",
+        "path": "pending.to.path"
+      }
+    }
+  ],
+  "relaunchNote": "relaunchNote",
+  "skipped": [
+    {
+      "detail": "skipped.detail",
+      "from": {
+        "id": "skipped.from.id",
+        "path": "skipped.from.path"
+      },
+      "name": "skipped.name",
+      "reason": "skipped.reason",
+      "slug": "skipped.slug",
+      "state": "skipped.state",
+      "to": {
+        "id": "skipped.to.id",
+        "path": "skipped.to.path"
+      }
+    }
+  ]
+}

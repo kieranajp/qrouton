@@ -1,0 +1,49 @@
+{
+  "chime": true,
+  "editor": "editor",
+  "launch": "launch",
+  "linear": {
+    "error": "linear.error",
+    "path": "linear.path",
+    "replaces": true,
+    "snippet": "linear.snippet"
+  },
+  "orgs": [
+    "orgs"
+  ],
+  "pinned": {
+    "orgs": true,
+    "root": true
+  },
+  "root": "root",
+  "runners": [
+    {
+      "id": "runners.id",
+      "label": "runners.label"
+    }
+  ],
+  "stickers": [
+    {
+      "colour": "stickers.colour",
+      "id": "stickers.id",
+      "label": "stickers.label",
+      "symbol": "stickers.symbol"
+    }
+  ],
+  "thoughts": {
+    "default": "thoughts.default",
+    "derived": "thoughts.derived",
+    "roots": [
+      {
+        "id": "thoughts.roots.id",
+        "missing": true,
+        "orgs": "thoughts.roots.orgs",
+        "path": "thoughts.roots.path"
+      }
+    ]
+  },
+  "uiScale": 91,
+  "uiScaleSteps": [
+    41
+  ]
+}

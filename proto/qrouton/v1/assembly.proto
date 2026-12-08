@@ -2,7 +2,25 @@ syntax = "proto3";
 
 package qrouton.v1;
 
+import "qrouton/v1/repositories.proto";
+
 option go_package = "github.com/kieranajp/qrouton/internal/api/gen/qrouton/v1;qroutonv1";
+
+// AssemblyService drives the overlay that assembles a new session.
+service AssemblyService {
+  rpc Prefixes(AssemblyServicePrefixesRequest) returns (AssemblyServicePrefixesResponse);
+  rpc Runners(AssemblyServiceRunnersRequest) returns (AssemblyServiceRunnersResponse);
+  rpc Check(AssemblyServiceCheckRequest) returns (AssemblyServiceCheckResponse);
+  // CheckSlug is the half of Check that reads the disk.
+  rpc CheckSlug(AssemblyServiceCheckSlugRequest) returns (AssemblyServiceCheckSlugResponse);
+  rpc Preview(AssemblyServicePreviewRequest) returns (AssemblyServicePreviewResponse);
+  rpc Fetch(AssemblyServiceFetchRequest) returns (AssemblyServiceFetchResponse);
+  rpc Pending(AssemblyServicePendingRequest) returns (AssemblyServicePendingResponse);
+  rpc Begin(AssemblyServiceBeginRequest) returns (AssemblyServiceBeginResponse);
+  rpc End(AssemblyServiceEndRequest) returns (AssemblyServiceEndResponse);
+  // Create clones and boots the session, and shows it.
+  rpc Create(AssemblyServiceCreateRequest) returns (AssemblyServiceCreateResponse);
+}
 
 // AssemblyProgress is one step of one session's assembly.
 message AssemblyProgress {
@@ -15,3 +33,112 @@ message AssemblyProgress {
   int32 percent = 7;
   string error = 8;
 }
+
+// DraftInput is the overlay's form. Repos name repositories in the order they
+// were picked.
+message DraftInput {
+  string name = 1;
+  string branch_description = 2;
+  string entropy = 3;
+  string description = 4;
+  string ticket = 5;
+  string prefix = 6;
+  string mode = 7;
+  string runner = 8;
+  string profile = 9;
+  repeated RepoPick repos = 10;
+}
+
+message DraftProblem {
+  string field = 1;
+  string message = 2;
+}
+
+// Runner is one agent account the overlay offers.
+message Runner {
+  string id = 1;
+  string label = 2;
+  string profile = 3;
+  string profile_label = 4;
+  bool installed = 5;
+}
+
+message TicketFields {
+  string title = 1;
+  string body = 2;
+  string branch_description = 3;
+}
+
+message AssemblySeed {
+  string ticket = 1;
+  string entropy = 2;
+  int32 generation = 3;
+}
+
+message AssemblyServicePrefixesRequest {}
+
+message AssemblyServicePrefixesResponse {
+  repeated string prefixes = 1;
+}
+
+message AssemblyServiceRunnersRequest {}
+
+message AssemblyServiceRunnersResponse {
+  repeated Runner runners = 1;
+}
+
+message AssemblyServiceCheckRequest {
+  DraftInput draft = 1;
+}
+
+message AssemblyServiceCheckResponse {
+  repeated DraftProblem problems = 1;
+}
+
+message AssemblyServiceCheckSlugRequest {
+  DraftInput draft = 1;
+}
+
+message AssemblyServiceCheckSlugResponse {
+  repeated DraftProblem problems = 1;
+}
+
+message AssemblyServicePreviewRequest {
+  DraftInput draft = 1;
+}
+
+message AssemblyServicePreviewResponse {
+  string branch = 1;
+}
+
+message AssemblyServiceFetchRequest {
+  string url = 1;
+}
+
+message AssemblyServiceFetchResponse {
+  TicketFields ticket = 1;
+}
+
+message AssemblyServicePendingRequest {}
+
+message AssemblyServicePendingResponse {
+  string ticket = 1;
+}
+
+message AssemblyServiceBeginRequest {}
+
+message AssemblyServiceBeginResponse {
+  AssemblySeed seed = 1;
+}
+
+message AssemblyServiceEndRequest {
+  uint64 generation = 1;
+}
+
+message AssemblyServiceEndResponse {}
+
+message AssemblyServiceCreateRequest {
+  DraftInput draft = 1;
+}
+
+message AssemblyServiceCreateResponse {}

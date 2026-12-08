@@ -122,12 +122,1211 @@ func (x *AssemblyProgress) GetError() string {
 	return ""
 }
 
+// DraftInput is the overlay's form. Repos name repositories in the order they
+// were picked.
+type DraftInput struct {
+	state             protoimpl.MessageState `protogen:"open.v1"`
+	Name              string                 `protobuf:"bytes,1,opt,name=name,proto3" json:"name,omitempty"`
+	BranchDescription string                 `protobuf:"bytes,2,opt,name=branch_description,json=branchDescription,proto3" json:"branch_description,omitempty"`
+	Entropy           string                 `protobuf:"bytes,3,opt,name=entropy,proto3" json:"entropy,omitempty"`
+	Description       string                 `protobuf:"bytes,4,opt,name=description,proto3" json:"description,omitempty"`
+	Ticket            string                 `protobuf:"bytes,5,opt,name=ticket,proto3" json:"ticket,omitempty"`
+	Prefix            string                 `protobuf:"bytes,6,opt,name=prefix,proto3" json:"prefix,omitempty"`
+	Mode              string                 `protobuf:"bytes,7,opt,name=mode,proto3" json:"mode,omitempty"`
+	Runner            string                 `protobuf:"bytes,8,opt,name=runner,proto3" json:"runner,omitempty"`
+	Profile           string                 `protobuf:"bytes,9,opt,name=profile,proto3" json:"profile,omitempty"`
+	Repos             []*RepoPick            `protobuf:"bytes,10,rep,name=repos,proto3" json:"repos,omitempty"`
+	unknownFields     protoimpl.UnknownFields
+	sizeCache         protoimpl.SizeCache
+}
+
+func (x *DraftInput) Reset() {
+	*x = DraftInput{}
+	mi := &file_qrouton_v1_assembly_proto_msgTypes[1]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *DraftInput) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*DraftInput) ProtoMessage() {}
+
+func (x *DraftInput) ProtoReflect() protoreflect.Message {
+	mi := &file_qrouton_v1_assembly_proto_msgTypes[1]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use DraftInput.ProtoReflect.Descriptor instead.
+func (*DraftInput) Descriptor() ([]byte, []int) {
+	return file_qrouton_v1_assembly_proto_rawDescGZIP(), []int{1}
+}
+
+func (x *DraftInput) GetName() string {
+	if x != nil {
+		return x.Name
+	}
+	return ""
+}
+
+func (x *DraftInput) GetBranchDescription() string {
+	if x != nil {
+		return x.BranchDescription
+	}
+	return ""
+}
+
+func (x *DraftInput) GetEntropy() string {
+	if x != nil {
+		return x.Entropy
+	}
+	return ""
+}
+
+func (x *DraftInput) GetDescription() string {
+	if x != nil {
+		return x.Description
+	}
+	return ""
+}
+
+func (x *DraftInput) GetTicket() string {
+	if x != nil {
+		return x.Ticket
+	}
+	return ""
+}
+
+func (x *DraftInput) GetPrefix() string {
+	if x != nil {
+		return x.Prefix
+	}
+	return ""
+}
+
+func (x *DraftInput) GetMode() string {
+	if x != nil {
+		return x.Mode
+	}
+	return ""
+}
+
+func (x *DraftInput) GetRunner() string {
+	if x != nil {
+		return x.Runner
+	}
+	return ""
+}
+
+func (x *DraftInput) GetProfile() string {
+	if x != nil {
+		return x.Profile
+	}
+	return ""
+}
+
+func (x *DraftInput) GetRepos() []*RepoPick {
+	if x != nil {
+		return x.Repos
+	}
+	return nil
+}
+
+type DraftProblem struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Field         string                 `protobuf:"bytes,1,opt,name=field,proto3" json:"field,omitempty"`
+	Message       string                 `protobuf:"bytes,2,opt,name=message,proto3" json:"message,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *DraftProblem) Reset() {
+	*x = DraftProblem{}
+	mi := &file_qrouton_v1_assembly_proto_msgTypes[2]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *DraftProblem) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*DraftProblem) ProtoMessage() {}
+
+func (x *DraftProblem) ProtoReflect() protoreflect.Message {
+	mi := &file_qrouton_v1_assembly_proto_msgTypes[2]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use DraftProblem.ProtoReflect.Descriptor instead.
+func (*DraftProblem) Descriptor() ([]byte, []int) {
+	return file_qrouton_v1_assembly_proto_rawDescGZIP(), []int{2}
+}
+
+func (x *DraftProblem) GetField() string {
+	if x != nil {
+		return x.Field
+	}
+	return ""
+}
+
+func (x *DraftProblem) GetMessage() string {
+	if x != nil {
+		return x.Message
+	}
+	return ""
+}
+
+// Runner is one agent account the overlay offers.
+type Runner struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Id            string                 `protobuf:"bytes,1,opt,name=id,proto3" json:"id,omitempty"`
+	Label         string                 `protobuf:"bytes,2,opt,name=label,proto3" json:"label,omitempty"`
+	Profile       string                 `protobuf:"bytes,3,opt,name=profile,proto3" json:"profile,omitempty"`
+	ProfileLabel  string                 `protobuf:"bytes,4,opt,name=profile_label,json=profileLabel,proto3" json:"profile_label,omitempty"`
+	Installed     bool                   `protobuf:"varint,5,opt,name=installed,proto3" json:"installed,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *Runner) Reset() {
+	*x = Runner{}
+	mi := &file_qrouton_v1_assembly_proto_msgTypes[3]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *Runner) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*Runner) ProtoMessage() {}
+
+func (x *Runner) ProtoReflect() protoreflect.Message {
+	mi := &file_qrouton_v1_assembly_proto_msgTypes[3]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use Runner.ProtoReflect.Descriptor instead.
+func (*Runner) Descriptor() ([]byte, []int) {
+	return file_qrouton_v1_assembly_proto_rawDescGZIP(), []int{3}
+}
+
+func (x *Runner) GetId() string {
+	if x != nil {
+		return x.Id
+	}
+	return ""
+}
+
+func (x *Runner) GetLabel() string {
+	if x != nil {
+		return x.Label
+	}
+	return ""
+}
+
+func (x *Runner) GetProfile() string {
+	if x != nil {
+		return x.Profile
+	}
+	return ""
+}
+
+func (x *Runner) GetProfileLabel() string {
+	if x != nil {
+		return x.ProfileLabel
+	}
+	return ""
+}
+
+func (x *Runner) GetInstalled() bool {
+	if x != nil {
+		return x.Installed
+	}
+	return false
+}
+
+type TicketFields struct {
+	state             protoimpl.MessageState `protogen:"open.v1"`
+	Title             string                 `protobuf:"bytes,1,opt,name=title,proto3" json:"title,omitempty"`
+	Body              string                 `protobuf:"bytes,2,opt,name=body,proto3" json:"body,omitempty"`
+	BranchDescription string                 `protobuf:"bytes,3,opt,name=branch_description,json=branchDescription,proto3" json:"branch_description,omitempty"`
+	unknownFields     protoimpl.UnknownFields
+	sizeCache         protoimpl.SizeCache
+}
+
+func (x *TicketFields) Reset() {
+	*x = TicketFields{}
+	mi := &file_qrouton_v1_assembly_proto_msgTypes[4]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *TicketFields) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*TicketFields) ProtoMessage() {}
+
+func (x *TicketFields) ProtoReflect() protoreflect.Message {
+	mi := &file_qrouton_v1_assembly_proto_msgTypes[4]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use TicketFields.ProtoReflect.Descriptor instead.
+func (*TicketFields) Descriptor() ([]byte, []int) {
+	return file_qrouton_v1_assembly_proto_rawDescGZIP(), []int{4}
+}
+
+func (x *TicketFields) GetTitle() string {
+	if x != nil {
+		return x.Title
+	}
+	return ""
+}
+
+func (x *TicketFields) GetBody() string {
+	if x != nil {
+		return x.Body
+	}
+	return ""
+}
+
+func (x *TicketFields) GetBranchDescription() string {
+	if x != nil {
+		return x.BranchDescription
+	}
+	return ""
+}
+
+type AssemblySeed struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Ticket        string                 `protobuf:"bytes,1,opt,name=ticket,proto3" json:"ticket,omitempty"`
+	Entropy       string                 `protobuf:"bytes,2,opt,name=entropy,proto3" json:"entropy,omitempty"`
+	Generation    int32                  `protobuf:"varint,3,opt,name=generation,proto3" json:"generation,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *AssemblySeed) Reset() {
+	*x = AssemblySeed{}
+	mi := &file_qrouton_v1_assembly_proto_msgTypes[5]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *AssemblySeed) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*AssemblySeed) ProtoMessage() {}
+
+func (x *AssemblySeed) ProtoReflect() protoreflect.Message {
+	mi := &file_qrouton_v1_assembly_proto_msgTypes[5]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use AssemblySeed.ProtoReflect.Descriptor instead.
+func (*AssemblySeed) Descriptor() ([]byte, []int) {
+	return file_qrouton_v1_assembly_proto_rawDescGZIP(), []int{5}
+}
+
+func (x *AssemblySeed) GetTicket() string {
+	if x != nil {
+		return x.Ticket
+	}
+	return ""
+}
+
+func (x *AssemblySeed) GetEntropy() string {
+	if x != nil {
+		return x.Entropy
+	}
+	return ""
+}
+
+func (x *AssemblySeed) GetGeneration() int32 {
+	if x != nil {
+		return x.Generation
+	}
+	return 0
+}
+
+type AssemblyServicePrefixesRequest struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *AssemblyServicePrefixesRequest) Reset() {
+	*x = AssemblyServicePrefixesRequest{}
+	mi := &file_qrouton_v1_assembly_proto_msgTypes[6]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *AssemblyServicePrefixesRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*AssemblyServicePrefixesRequest) ProtoMessage() {}
+
+func (x *AssemblyServicePrefixesRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_qrouton_v1_assembly_proto_msgTypes[6]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use AssemblyServicePrefixesRequest.ProtoReflect.Descriptor instead.
+func (*AssemblyServicePrefixesRequest) Descriptor() ([]byte, []int) {
+	return file_qrouton_v1_assembly_proto_rawDescGZIP(), []int{6}
+}
+
+type AssemblyServicePrefixesResponse struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Prefixes      []string               `protobuf:"bytes,1,rep,name=prefixes,proto3" json:"prefixes,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *AssemblyServicePrefixesResponse) Reset() {
+	*x = AssemblyServicePrefixesResponse{}
+	mi := &file_qrouton_v1_assembly_proto_msgTypes[7]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *AssemblyServicePrefixesResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*AssemblyServicePrefixesResponse) ProtoMessage() {}
+
+func (x *AssemblyServicePrefixesResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_qrouton_v1_assembly_proto_msgTypes[7]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use AssemblyServicePrefixesResponse.ProtoReflect.Descriptor instead.
+func (*AssemblyServicePrefixesResponse) Descriptor() ([]byte, []int) {
+	return file_qrouton_v1_assembly_proto_rawDescGZIP(), []int{7}
+}
+
+func (x *AssemblyServicePrefixesResponse) GetPrefixes() []string {
+	if x != nil {
+		return x.Prefixes
+	}
+	return nil
+}
+
+type AssemblyServiceRunnersRequest struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *AssemblyServiceRunnersRequest) Reset() {
+	*x = AssemblyServiceRunnersRequest{}
+	mi := &file_qrouton_v1_assembly_proto_msgTypes[8]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *AssemblyServiceRunnersRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*AssemblyServiceRunnersRequest) ProtoMessage() {}
+
+func (x *AssemblyServiceRunnersRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_qrouton_v1_assembly_proto_msgTypes[8]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use AssemblyServiceRunnersRequest.ProtoReflect.Descriptor instead.
+func (*AssemblyServiceRunnersRequest) Descriptor() ([]byte, []int) {
+	return file_qrouton_v1_assembly_proto_rawDescGZIP(), []int{8}
+}
+
+type AssemblyServiceRunnersResponse struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Runners       []*Runner              `protobuf:"bytes,1,rep,name=runners,proto3" json:"runners,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *AssemblyServiceRunnersResponse) Reset() {
+	*x = AssemblyServiceRunnersResponse{}
+	mi := &file_qrouton_v1_assembly_proto_msgTypes[9]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *AssemblyServiceRunnersResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*AssemblyServiceRunnersResponse) ProtoMessage() {}
+
+func (x *AssemblyServiceRunnersResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_qrouton_v1_assembly_proto_msgTypes[9]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use AssemblyServiceRunnersResponse.ProtoReflect.Descriptor instead.
+func (*AssemblyServiceRunnersResponse) Descriptor() ([]byte, []int) {
+	return file_qrouton_v1_assembly_proto_rawDescGZIP(), []int{9}
+}
+
+func (x *AssemblyServiceRunnersResponse) GetRunners() []*Runner {
+	if x != nil {
+		return x.Runners
+	}
+	return nil
+}
+
+type AssemblyServiceCheckRequest struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Draft         *DraftInput            `protobuf:"bytes,1,opt,name=draft,proto3" json:"draft,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *AssemblyServiceCheckRequest) Reset() {
+	*x = AssemblyServiceCheckRequest{}
+	mi := &file_qrouton_v1_assembly_proto_msgTypes[10]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *AssemblyServiceCheckRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*AssemblyServiceCheckRequest) ProtoMessage() {}
+
+func (x *AssemblyServiceCheckRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_qrouton_v1_assembly_proto_msgTypes[10]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use AssemblyServiceCheckRequest.ProtoReflect.Descriptor instead.
+func (*AssemblyServiceCheckRequest) Descriptor() ([]byte, []int) {
+	return file_qrouton_v1_assembly_proto_rawDescGZIP(), []int{10}
+}
+
+func (x *AssemblyServiceCheckRequest) GetDraft() *DraftInput {
+	if x != nil {
+		return x.Draft
+	}
+	return nil
+}
+
+type AssemblyServiceCheckResponse struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Problems      []*DraftProblem        `protobuf:"bytes,1,rep,name=problems,proto3" json:"problems,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *AssemblyServiceCheckResponse) Reset() {
+	*x = AssemblyServiceCheckResponse{}
+	mi := &file_qrouton_v1_assembly_proto_msgTypes[11]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *AssemblyServiceCheckResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*AssemblyServiceCheckResponse) ProtoMessage() {}
+
+func (x *AssemblyServiceCheckResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_qrouton_v1_assembly_proto_msgTypes[11]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use AssemblyServiceCheckResponse.ProtoReflect.Descriptor instead.
+func (*AssemblyServiceCheckResponse) Descriptor() ([]byte, []int) {
+	return file_qrouton_v1_assembly_proto_rawDescGZIP(), []int{11}
+}
+
+func (x *AssemblyServiceCheckResponse) GetProblems() []*DraftProblem {
+	if x != nil {
+		return x.Problems
+	}
+	return nil
+}
+
+type AssemblyServiceCheckSlugRequest struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Draft         *DraftInput            `protobuf:"bytes,1,opt,name=draft,proto3" json:"draft,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *AssemblyServiceCheckSlugRequest) Reset() {
+	*x = AssemblyServiceCheckSlugRequest{}
+	mi := &file_qrouton_v1_assembly_proto_msgTypes[12]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *AssemblyServiceCheckSlugRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*AssemblyServiceCheckSlugRequest) ProtoMessage() {}
+
+func (x *AssemblyServiceCheckSlugRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_qrouton_v1_assembly_proto_msgTypes[12]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use AssemblyServiceCheckSlugRequest.ProtoReflect.Descriptor instead.
+func (*AssemblyServiceCheckSlugRequest) Descriptor() ([]byte, []int) {
+	return file_qrouton_v1_assembly_proto_rawDescGZIP(), []int{12}
+}
+
+func (x *AssemblyServiceCheckSlugRequest) GetDraft() *DraftInput {
+	if x != nil {
+		return x.Draft
+	}
+	return nil
+}
+
+type AssemblyServiceCheckSlugResponse struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Problems      []*DraftProblem        `protobuf:"bytes,1,rep,name=problems,proto3" json:"problems,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *AssemblyServiceCheckSlugResponse) Reset() {
+	*x = AssemblyServiceCheckSlugResponse{}
+	mi := &file_qrouton_v1_assembly_proto_msgTypes[13]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *AssemblyServiceCheckSlugResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*AssemblyServiceCheckSlugResponse) ProtoMessage() {}
+
+func (x *AssemblyServiceCheckSlugResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_qrouton_v1_assembly_proto_msgTypes[13]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use AssemblyServiceCheckSlugResponse.ProtoReflect.Descriptor instead.
+func (*AssemblyServiceCheckSlugResponse) Descriptor() ([]byte, []int) {
+	return file_qrouton_v1_assembly_proto_rawDescGZIP(), []int{13}
+}
+
+func (x *AssemblyServiceCheckSlugResponse) GetProblems() []*DraftProblem {
+	if x != nil {
+		return x.Problems
+	}
+	return nil
+}
+
+type AssemblyServicePreviewRequest struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Draft         *DraftInput            `protobuf:"bytes,1,opt,name=draft,proto3" json:"draft,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *AssemblyServicePreviewRequest) Reset() {
+	*x = AssemblyServicePreviewRequest{}
+	mi := &file_qrouton_v1_assembly_proto_msgTypes[14]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *AssemblyServicePreviewRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*AssemblyServicePreviewRequest) ProtoMessage() {}
+
+func (x *AssemblyServicePreviewRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_qrouton_v1_assembly_proto_msgTypes[14]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use AssemblyServicePreviewRequest.ProtoReflect.Descriptor instead.
+func (*AssemblyServicePreviewRequest) Descriptor() ([]byte, []int) {
+	return file_qrouton_v1_assembly_proto_rawDescGZIP(), []int{14}
+}
+
+func (x *AssemblyServicePreviewRequest) GetDraft() *DraftInput {
+	if x != nil {
+		return x.Draft
+	}
+	return nil
+}
+
+type AssemblyServicePreviewResponse struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Branch        string                 `protobuf:"bytes,1,opt,name=branch,proto3" json:"branch,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *AssemblyServicePreviewResponse) Reset() {
+	*x = AssemblyServicePreviewResponse{}
+	mi := &file_qrouton_v1_assembly_proto_msgTypes[15]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *AssemblyServicePreviewResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*AssemblyServicePreviewResponse) ProtoMessage() {}
+
+func (x *AssemblyServicePreviewResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_qrouton_v1_assembly_proto_msgTypes[15]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use AssemblyServicePreviewResponse.ProtoReflect.Descriptor instead.
+func (*AssemblyServicePreviewResponse) Descriptor() ([]byte, []int) {
+	return file_qrouton_v1_assembly_proto_rawDescGZIP(), []int{15}
+}
+
+func (x *AssemblyServicePreviewResponse) GetBranch() string {
+	if x != nil {
+		return x.Branch
+	}
+	return ""
+}
+
+type AssemblyServiceFetchRequest struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Url           string                 `protobuf:"bytes,1,opt,name=url,proto3" json:"url,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *AssemblyServiceFetchRequest) Reset() {
+	*x = AssemblyServiceFetchRequest{}
+	mi := &file_qrouton_v1_assembly_proto_msgTypes[16]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *AssemblyServiceFetchRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*AssemblyServiceFetchRequest) ProtoMessage() {}
+
+func (x *AssemblyServiceFetchRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_qrouton_v1_assembly_proto_msgTypes[16]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use AssemblyServiceFetchRequest.ProtoReflect.Descriptor instead.
+func (*AssemblyServiceFetchRequest) Descriptor() ([]byte, []int) {
+	return file_qrouton_v1_assembly_proto_rawDescGZIP(), []int{16}
+}
+
+func (x *AssemblyServiceFetchRequest) GetUrl() string {
+	if x != nil {
+		return x.Url
+	}
+	return ""
+}
+
+type AssemblyServiceFetchResponse struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Ticket        *TicketFields          `protobuf:"bytes,1,opt,name=ticket,proto3" json:"ticket,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *AssemblyServiceFetchResponse) Reset() {
+	*x = AssemblyServiceFetchResponse{}
+	mi := &file_qrouton_v1_assembly_proto_msgTypes[17]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *AssemblyServiceFetchResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*AssemblyServiceFetchResponse) ProtoMessage() {}
+
+func (x *AssemblyServiceFetchResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_qrouton_v1_assembly_proto_msgTypes[17]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use AssemblyServiceFetchResponse.ProtoReflect.Descriptor instead.
+func (*AssemblyServiceFetchResponse) Descriptor() ([]byte, []int) {
+	return file_qrouton_v1_assembly_proto_rawDescGZIP(), []int{17}
+}
+
+func (x *AssemblyServiceFetchResponse) GetTicket() *TicketFields {
+	if x != nil {
+		return x.Ticket
+	}
+	return nil
+}
+
+type AssemblyServicePendingRequest struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *AssemblyServicePendingRequest) Reset() {
+	*x = AssemblyServicePendingRequest{}
+	mi := &file_qrouton_v1_assembly_proto_msgTypes[18]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *AssemblyServicePendingRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*AssemblyServicePendingRequest) ProtoMessage() {}
+
+func (x *AssemblyServicePendingRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_qrouton_v1_assembly_proto_msgTypes[18]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use AssemblyServicePendingRequest.ProtoReflect.Descriptor instead.
+func (*AssemblyServicePendingRequest) Descriptor() ([]byte, []int) {
+	return file_qrouton_v1_assembly_proto_rawDescGZIP(), []int{18}
+}
+
+type AssemblyServicePendingResponse struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Ticket        string                 `protobuf:"bytes,1,opt,name=ticket,proto3" json:"ticket,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *AssemblyServicePendingResponse) Reset() {
+	*x = AssemblyServicePendingResponse{}
+	mi := &file_qrouton_v1_assembly_proto_msgTypes[19]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *AssemblyServicePendingResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*AssemblyServicePendingResponse) ProtoMessage() {}
+
+func (x *AssemblyServicePendingResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_qrouton_v1_assembly_proto_msgTypes[19]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use AssemblyServicePendingResponse.ProtoReflect.Descriptor instead.
+func (*AssemblyServicePendingResponse) Descriptor() ([]byte, []int) {
+	return file_qrouton_v1_assembly_proto_rawDescGZIP(), []int{19}
+}
+
+func (x *AssemblyServicePendingResponse) GetTicket() string {
+	if x != nil {
+		return x.Ticket
+	}
+	return ""
+}
+
+type AssemblyServiceBeginRequest struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *AssemblyServiceBeginRequest) Reset() {
+	*x = AssemblyServiceBeginRequest{}
+	mi := &file_qrouton_v1_assembly_proto_msgTypes[20]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *AssemblyServiceBeginRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*AssemblyServiceBeginRequest) ProtoMessage() {}
+
+func (x *AssemblyServiceBeginRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_qrouton_v1_assembly_proto_msgTypes[20]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use AssemblyServiceBeginRequest.ProtoReflect.Descriptor instead.
+func (*AssemblyServiceBeginRequest) Descriptor() ([]byte, []int) {
+	return file_qrouton_v1_assembly_proto_rawDescGZIP(), []int{20}
+}
+
+type AssemblyServiceBeginResponse struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Seed          *AssemblySeed          `protobuf:"bytes,1,opt,name=seed,proto3" json:"seed,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *AssemblyServiceBeginResponse) Reset() {
+	*x = AssemblyServiceBeginResponse{}
+	mi := &file_qrouton_v1_assembly_proto_msgTypes[21]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *AssemblyServiceBeginResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*AssemblyServiceBeginResponse) ProtoMessage() {}
+
+func (x *AssemblyServiceBeginResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_qrouton_v1_assembly_proto_msgTypes[21]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use AssemblyServiceBeginResponse.ProtoReflect.Descriptor instead.
+func (*AssemblyServiceBeginResponse) Descriptor() ([]byte, []int) {
+	return file_qrouton_v1_assembly_proto_rawDescGZIP(), []int{21}
+}
+
+func (x *AssemblyServiceBeginResponse) GetSeed() *AssemblySeed {
+	if x != nil {
+		return x.Seed
+	}
+	return nil
+}
+
+type AssemblyServiceEndRequest struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Generation    uint64                 `protobuf:"varint,1,opt,name=generation,proto3" json:"generation,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *AssemblyServiceEndRequest) Reset() {
+	*x = AssemblyServiceEndRequest{}
+	mi := &file_qrouton_v1_assembly_proto_msgTypes[22]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *AssemblyServiceEndRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*AssemblyServiceEndRequest) ProtoMessage() {}
+
+func (x *AssemblyServiceEndRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_qrouton_v1_assembly_proto_msgTypes[22]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use AssemblyServiceEndRequest.ProtoReflect.Descriptor instead.
+func (*AssemblyServiceEndRequest) Descriptor() ([]byte, []int) {
+	return file_qrouton_v1_assembly_proto_rawDescGZIP(), []int{22}
+}
+
+func (x *AssemblyServiceEndRequest) GetGeneration() uint64 {
+	if x != nil {
+		return x.Generation
+	}
+	return 0
+}
+
+type AssemblyServiceEndResponse struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *AssemblyServiceEndResponse) Reset() {
+	*x = AssemblyServiceEndResponse{}
+	mi := &file_qrouton_v1_assembly_proto_msgTypes[23]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *AssemblyServiceEndResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*AssemblyServiceEndResponse) ProtoMessage() {}
+
+func (x *AssemblyServiceEndResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_qrouton_v1_assembly_proto_msgTypes[23]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use AssemblyServiceEndResponse.ProtoReflect.Descriptor instead.
+func (*AssemblyServiceEndResponse) Descriptor() ([]byte, []int) {
+	return file_qrouton_v1_assembly_proto_rawDescGZIP(), []int{23}
+}
+
+type AssemblyServiceCreateRequest struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Draft         *DraftInput            `protobuf:"bytes,1,opt,name=draft,proto3" json:"draft,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *AssemblyServiceCreateRequest) Reset() {
+	*x = AssemblyServiceCreateRequest{}
+	mi := &file_qrouton_v1_assembly_proto_msgTypes[24]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *AssemblyServiceCreateRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*AssemblyServiceCreateRequest) ProtoMessage() {}
+
+func (x *AssemblyServiceCreateRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_qrouton_v1_assembly_proto_msgTypes[24]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use AssemblyServiceCreateRequest.ProtoReflect.Descriptor instead.
+func (*AssemblyServiceCreateRequest) Descriptor() ([]byte, []int) {
+	return file_qrouton_v1_assembly_proto_rawDescGZIP(), []int{24}
+}
+
+func (x *AssemblyServiceCreateRequest) GetDraft() *DraftInput {
+	if x != nil {
+		return x.Draft
+	}
+	return nil
+}
+
+type AssemblyServiceCreateResponse struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *AssemblyServiceCreateResponse) Reset() {
+	*x = AssemblyServiceCreateResponse{}
+	mi := &file_qrouton_v1_assembly_proto_msgTypes[25]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *AssemblyServiceCreateResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*AssemblyServiceCreateResponse) ProtoMessage() {}
+
+func (x *AssemblyServiceCreateResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_qrouton_v1_assembly_proto_msgTypes[25]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use AssemblyServiceCreateResponse.ProtoReflect.Descriptor instead.
+func (*AssemblyServiceCreateResponse) Descriptor() ([]byte, []int) {
+	return file_qrouton_v1_assembly_proto_rawDescGZIP(), []int{25}
+}
+
 var File_qrouton_v1_assembly_proto protoreflect.FileDescriptor
 
 const file_qrouton_v1_assembly_proto_rawDesc = "" +
 	"\n" +
 	"\x19qrouton/v1/assembly.proto\x12\n" +
-	"qrouton.v1\"\xc6\x01\n" +
+	"qrouton.v1\x1a\x1dqrouton/v1/repositories.proto\"\xc6\x01\n" +
 	"\x10AssemblyProgress\x12\x18\n" +
 	"\asession\x18\x01 \x01(\tR\asession\x12\x12\n" +
 	"\x04step\x18\x02 \x01(\tR\x04step\x12\x16\n" +
@@ -136,7 +1335,86 @@ const file_qrouton_v1_assembly_proto_rawDesc = "" +
 	"\x04role\x18\x05 \x01(\tR\x04role\x12\x14\n" +
 	"\x05phase\x18\x06 \x01(\tR\x05phase\x12\x18\n" +
 	"\apercent\x18\a \x01(\x05R\apercent\x12\x14\n" +
-	"\x05error\x18\b \x01(\tR\x05errorBDZBgithub.com/kieranajp/qrouton/internal/api/gen/qrouton/v1;qroutonv1b\x06proto3"
+	"\x05error\x18\b \x01(\tR\x05error\"\xad\x02\n" +
+	"\n" +
+	"DraftInput\x12\x12\n" +
+	"\x04name\x18\x01 \x01(\tR\x04name\x12-\n" +
+	"\x12branch_description\x18\x02 \x01(\tR\x11branchDescription\x12\x18\n" +
+	"\aentropy\x18\x03 \x01(\tR\aentropy\x12 \n" +
+	"\vdescription\x18\x04 \x01(\tR\vdescription\x12\x16\n" +
+	"\x06ticket\x18\x05 \x01(\tR\x06ticket\x12\x16\n" +
+	"\x06prefix\x18\x06 \x01(\tR\x06prefix\x12\x12\n" +
+	"\x04mode\x18\a \x01(\tR\x04mode\x12\x16\n" +
+	"\x06runner\x18\b \x01(\tR\x06runner\x12\x18\n" +
+	"\aprofile\x18\t \x01(\tR\aprofile\x12*\n" +
+	"\x05repos\x18\n" +
+	" \x03(\v2\x14.qrouton.v1.RepoPickR\x05repos\">\n" +
+	"\fDraftProblem\x12\x14\n" +
+	"\x05field\x18\x01 \x01(\tR\x05field\x12\x18\n" +
+	"\amessage\x18\x02 \x01(\tR\amessage\"\x8b\x01\n" +
+	"\x06Runner\x12\x0e\n" +
+	"\x02id\x18\x01 \x01(\tR\x02id\x12\x14\n" +
+	"\x05label\x18\x02 \x01(\tR\x05label\x12\x18\n" +
+	"\aprofile\x18\x03 \x01(\tR\aprofile\x12#\n" +
+	"\rprofile_label\x18\x04 \x01(\tR\fprofileLabel\x12\x1c\n" +
+	"\tinstalled\x18\x05 \x01(\bR\tinstalled\"g\n" +
+	"\fTicketFields\x12\x14\n" +
+	"\x05title\x18\x01 \x01(\tR\x05title\x12\x12\n" +
+	"\x04body\x18\x02 \x01(\tR\x04body\x12-\n" +
+	"\x12branch_description\x18\x03 \x01(\tR\x11branchDescription\"`\n" +
+	"\fAssemblySeed\x12\x16\n" +
+	"\x06ticket\x18\x01 \x01(\tR\x06ticket\x12\x18\n" +
+	"\aentropy\x18\x02 \x01(\tR\aentropy\x12\x1e\n" +
+	"\n" +
+	"generation\x18\x03 \x01(\x05R\n" +
+	"generation\" \n" +
+	"\x1eAssemblyServicePrefixesRequest\"=\n" +
+	"\x1fAssemblyServicePrefixesResponse\x12\x1a\n" +
+	"\bprefixes\x18\x01 \x03(\tR\bprefixes\"\x1f\n" +
+	"\x1dAssemblyServiceRunnersRequest\"N\n" +
+	"\x1eAssemblyServiceRunnersResponse\x12,\n" +
+	"\arunners\x18\x01 \x03(\v2\x12.qrouton.v1.RunnerR\arunners\"K\n" +
+	"\x1bAssemblyServiceCheckRequest\x12,\n" +
+	"\x05draft\x18\x01 \x01(\v2\x16.qrouton.v1.DraftInputR\x05draft\"T\n" +
+	"\x1cAssemblyServiceCheckResponse\x124\n" +
+	"\bproblems\x18\x01 \x03(\v2\x18.qrouton.v1.DraftProblemR\bproblems\"O\n" +
+	"\x1fAssemblyServiceCheckSlugRequest\x12,\n" +
+	"\x05draft\x18\x01 \x01(\v2\x16.qrouton.v1.DraftInputR\x05draft\"X\n" +
+	" AssemblyServiceCheckSlugResponse\x124\n" +
+	"\bproblems\x18\x01 \x03(\v2\x18.qrouton.v1.DraftProblemR\bproblems\"M\n" +
+	"\x1dAssemblyServicePreviewRequest\x12,\n" +
+	"\x05draft\x18\x01 \x01(\v2\x16.qrouton.v1.DraftInputR\x05draft\"8\n" +
+	"\x1eAssemblyServicePreviewResponse\x12\x16\n" +
+	"\x06branch\x18\x01 \x01(\tR\x06branch\"/\n" +
+	"\x1bAssemblyServiceFetchRequest\x12\x10\n" +
+	"\x03url\x18\x01 \x01(\tR\x03url\"P\n" +
+	"\x1cAssemblyServiceFetchResponse\x120\n" +
+	"\x06ticket\x18\x01 \x01(\v2\x18.qrouton.v1.TicketFieldsR\x06ticket\"\x1f\n" +
+	"\x1dAssemblyServicePendingRequest\"8\n" +
+	"\x1eAssemblyServicePendingResponse\x12\x16\n" +
+	"\x06ticket\x18\x01 \x01(\tR\x06ticket\"\x1d\n" +
+	"\x1bAssemblyServiceBeginRequest\"L\n" +
+	"\x1cAssemblyServiceBeginResponse\x12,\n" +
+	"\x04seed\x18\x01 \x01(\v2\x18.qrouton.v1.AssemblySeedR\x04seed\";\n" +
+	"\x19AssemblyServiceEndRequest\x12\x1e\n" +
+	"\n" +
+	"generation\x18\x01 \x01(\x04R\n" +
+	"generation\"\x1c\n" +
+	"\x1aAssemblyServiceEndResponse\"L\n" +
+	"\x1cAssemblyServiceCreateRequest\x12,\n" +
+	"\x05draft\x18\x01 \x01(\v2\x16.qrouton.v1.DraftInputR\x05draft\"\x1f\n" +
+	"\x1dAssemblyServiceCreateResponse2\xcd\a\n" +
+	"\x0fAssemblyService\x12c\n" +
+	"\bPrefixes\x12*.qrouton.v1.AssemblyServicePrefixesRequest\x1a+.qrouton.v1.AssemblyServicePrefixesResponse\x12`\n" +
+	"\aRunners\x12).qrouton.v1.AssemblyServiceRunnersRequest\x1a*.qrouton.v1.AssemblyServiceRunnersResponse\x12Z\n" +
+	"\x05Check\x12'.qrouton.v1.AssemblyServiceCheckRequest\x1a(.qrouton.v1.AssemblyServiceCheckResponse\x12f\n" +
+	"\tCheckSlug\x12+.qrouton.v1.AssemblyServiceCheckSlugRequest\x1a,.qrouton.v1.AssemblyServiceCheckSlugResponse\x12`\n" +
+	"\aPreview\x12).qrouton.v1.AssemblyServicePreviewRequest\x1a*.qrouton.v1.AssemblyServicePreviewResponse\x12Z\n" +
+	"\x05Fetch\x12'.qrouton.v1.AssemblyServiceFetchRequest\x1a(.qrouton.v1.AssemblyServiceFetchResponse\x12`\n" +
+	"\aPending\x12).qrouton.v1.AssemblyServicePendingRequest\x1a*.qrouton.v1.AssemblyServicePendingResponse\x12Z\n" +
+	"\x05Begin\x12'.qrouton.v1.AssemblyServiceBeginRequest\x1a(.qrouton.v1.AssemblyServiceBeginResponse\x12T\n" +
+	"\x03End\x12%.qrouton.v1.AssemblyServiceEndRequest\x1a&.qrouton.v1.AssemblyServiceEndResponse\x12]\n" +
+	"\x06Create\x12(.qrouton.v1.AssemblyServiceCreateRequest\x1a).qrouton.v1.AssemblyServiceCreateResponseBDZBgithub.com/kieranajp/qrouton/internal/api/gen/qrouton/v1;qroutonv1b\x06proto3"
 
 var (
 	file_qrouton_v1_assembly_proto_rawDescOnce sync.Once
@@ -150,16 +1428,72 @@ func file_qrouton_v1_assembly_proto_rawDescGZIP() []byte {
 	return file_qrouton_v1_assembly_proto_rawDescData
 }
 
-var file_qrouton_v1_assembly_proto_msgTypes = make([]protoimpl.MessageInfo, 1)
+var file_qrouton_v1_assembly_proto_msgTypes = make([]protoimpl.MessageInfo, 26)
 var file_qrouton_v1_assembly_proto_goTypes = []any{
-	(*AssemblyProgress)(nil), // 0: qrouton.v1.AssemblyProgress
+	(*AssemblyProgress)(nil),                 // 0: qrouton.v1.AssemblyProgress
+	(*DraftInput)(nil),                       // 1: qrouton.v1.DraftInput
+	(*DraftProblem)(nil),                     // 2: qrouton.v1.DraftProblem
+	(*Runner)(nil),                           // 3: qrouton.v1.Runner
+	(*TicketFields)(nil),                     // 4: qrouton.v1.TicketFields
+	(*AssemblySeed)(nil),                     // 5: qrouton.v1.AssemblySeed
+	(*AssemblyServicePrefixesRequest)(nil),   // 6: qrouton.v1.AssemblyServicePrefixesRequest
+	(*AssemblyServicePrefixesResponse)(nil),  // 7: qrouton.v1.AssemblyServicePrefixesResponse
+	(*AssemblyServiceRunnersRequest)(nil),    // 8: qrouton.v1.AssemblyServiceRunnersRequest
+	(*AssemblyServiceRunnersResponse)(nil),   // 9: qrouton.v1.AssemblyServiceRunnersResponse
+	(*AssemblyServiceCheckRequest)(nil),      // 10: qrouton.v1.AssemblyServiceCheckRequest
+	(*AssemblyServiceCheckResponse)(nil),     // 11: qrouton.v1.AssemblyServiceCheckResponse
+	(*AssemblyServiceCheckSlugRequest)(nil),  // 12: qrouton.v1.AssemblyServiceCheckSlugRequest
+	(*AssemblyServiceCheckSlugResponse)(nil), // 13: qrouton.v1.AssemblyServiceCheckSlugResponse
+	(*AssemblyServicePreviewRequest)(nil),    // 14: qrouton.v1.AssemblyServicePreviewRequest
+	(*AssemblyServicePreviewResponse)(nil),   // 15: qrouton.v1.AssemblyServicePreviewResponse
+	(*AssemblyServiceFetchRequest)(nil),      // 16: qrouton.v1.AssemblyServiceFetchRequest
+	(*AssemblyServiceFetchResponse)(nil),     // 17: qrouton.v1.AssemblyServiceFetchResponse
+	(*AssemblyServicePendingRequest)(nil),    // 18: qrouton.v1.AssemblyServicePendingRequest
+	(*AssemblyServicePendingResponse)(nil),   // 19: qrouton.v1.AssemblyServicePendingResponse
+	(*AssemblyServiceBeginRequest)(nil),      // 20: qrouton.v1.AssemblyServiceBeginRequest
+	(*AssemblyServiceBeginResponse)(nil),     // 21: qrouton.v1.AssemblyServiceBeginResponse
+	(*AssemblyServiceEndRequest)(nil),        // 22: qrouton.v1.AssemblyServiceEndRequest
+	(*AssemblyServiceEndResponse)(nil),       // 23: qrouton.v1.AssemblyServiceEndResponse
+	(*AssemblyServiceCreateRequest)(nil),     // 24: qrouton.v1.AssemblyServiceCreateRequest
+	(*AssemblyServiceCreateResponse)(nil),    // 25: qrouton.v1.AssemblyServiceCreateResponse
+	(*RepoPick)(nil),                         // 26: qrouton.v1.RepoPick
 }
 var file_qrouton_v1_assembly_proto_depIdxs = []int32{
-	0, // [0:0] is the sub-list for method output_type
-	0, // [0:0] is the sub-list for method input_type
-	0, // [0:0] is the sub-list for extension type_name
-	0, // [0:0] is the sub-list for extension extendee
-	0, // [0:0] is the sub-list for field type_name
+	26, // 0: qrouton.v1.DraftInput.repos:type_name -> qrouton.v1.RepoPick
+	3,  // 1: qrouton.v1.AssemblyServiceRunnersResponse.runners:type_name -> qrouton.v1.Runner
+	1,  // 2: qrouton.v1.AssemblyServiceCheckRequest.draft:type_name -> qrouton.v1.DraftInput
+	2,  // 3: qrouton.v1.AssemblyServiceCheckResponse.problems:type_name -> qrouton.v1.DraftProblem
+	1,  // 4: qrouton.v1.AssemblyServiceCheckSlugRequest.draft:type_name -> qrouton.v1.DraftInput
+	2,  // 5: qrouton.v1.AssemblyServiceCheckSlugResponse.problems:type_name -> qrouton.v1.DraftProblem
+	1,  // 6: qrouton.v1.AssemblyServicePreviewRequest.draft:type_name -> qrouton.v1.DraftInput
+	4,  // 7: qrouton.v1.AssemblyServiceFetchResponse.ticket:type_name -> qrouton.v1.TicketFields
+	5,  // 8: qrouton.v1.AssemblyServiceBeginResponse.seed:type_name -> qrouton.v1.AssemblySeed
+	1,  // 9: qrouton.v1.AssemblyServiceCreateRequest.draft:type_name -> qrouton.v1.DraftInput
+	6,  // 10: qrouton.v1.AssemblyService.Prefixes:input_type -> qrouton.v1.AssemblyServicePrefixesRequest
+	8,  // 11: qrouton.v1.AssemblyService.Runners:input_type -> qrouton.v1.AssemblyServiceRunnersRequest
+	10, // 12: qrouton.v1.AssemblyService.Check:input_type -> qrouton.v1.AssemblyServiceCheckRequest
+	12, // 13: qrouton.v1.AssemblyService.CheckSlug:input_type -> qrouton.v1.AssemblyServiceCheckSlugRequest
+	14, // 14: qrouton.v1.AssemblyService.Preview:input_type -> qrouton.v1.AssemblyServicePreviewRequest
+	16, // 15: qrouton.v1.AssemblyService.Fetch:input_type -> qrouton.v1.AssemblyServiceFetchRequest
+	18, // 16: qrouton.v1.AssemblyService.Pending:input_type -> qrouton.v1.AssemblyServicePendingRequest
+	20, // 17: qrouton.v1.AssemblyService.Begin:input_type -> qrouton.v1.AssemblyServiceBeginRequest
+	22, // 18: qrouton.v1.AssemblyService.End:input_type -> qrouton.v1.AssemblyServiceEndRequest
+	24, // 19: qrouton.v1.AssemblyService.Create:input_type -> qrouton.v1.AssemblyServiceCreateRequest
+	7,  // 20: qrouton.v1.AssemblyService.Prefixes:output_type -> qrouton.v1.AssemblyServicePrefixesResponse
+	9,  // 21: qrouton.v1.AssemblyService.Runners:output_type -> qrouton.v1.AssemblyServiceRunnersResponse
+	11, // 22: qrouton.v1.AssemblyService.Check:output_type -> qrouton.v1.AssemblyServiceCheckResponse
+	13, // 23: qrouton.v1.AssemblyService.CheckSlug:output_type -> qrouton.v1.AssemblyServiceCheckSlugResponse
+	15, // 24: qrouton.v1.AssemblyService.Preview:output_type -> qrouton.v1.AssemblyServicePreviewResponse
+	17, // 25: qrouton.v1.AssemblyService.Fetch:output_type -> qrouton.v1.AssemblyServiceFetchResponse
+	19, // 26: qrouton.v1.AssemblyService.Pending:output_type -> qrouton.v1.AssemblyServicePendingResponse
+	21, // 27: qrouton.v1.AssemblyService.Begin:output_type -> qrouton.v1.AssemblyServiceBeginResponse
+	23, // 28: qrouton.v1.AssemblyService.End:output_type -> qrouton.v1.AssemblyServiceEndResponse
+	25, // 29: qrouton.v1.AssemblyService.Create:output_type -> qrouton.v1.AssemblyServiceCreateResponse
+	20, // [20:30] is the sub-list for method output_type
+	10, // [10:20] is the sub-list for method input_type
+	10, // [10:10] is the sub-list for extension type_name
+	10, // [10:10] is the sub-list for extension extendee
+	0,  // [0:10] is the sub-list for field type_name
 }
 
 func init() { file_qrouton_v1_assembly_proto_init() }
@@ -167,15 +1501,16 @@ func file_qrouton_v1_assembly_proto_init() {
 	if File_qrouton_v1_assembly_proto != nil {
 		return
 	}
+	file_qrouton_v1_repositories_proto_init()
 	type x struct{}
 	out := protoimpl.TypeBuilder{
 		File: protoimpl.DescBuilder{
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_qrouton_v1_assembly_proto_rawDesc), len(file_qrouton_v1_assembly_proto_rawDesc)),
 			NumEnums:      0,
-			NumMessages:   1,
+			NumMessages:   26,
 			NumExtensions: 0,
-			NumServices:   0,
+			NumServices:   1,
 		},
 		GoTypes:           file_qrouton_v1_assembly_proto_goTypes,
 		DependencyIndexes: file_qrouton_v1_assembly_proto_depIdxs,

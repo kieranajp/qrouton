@@ -3,12 +3,15 @@ package core
 import (
 	"context"
 	"net/http"
+	"slices"
 	"sync"
 	"time"
 
+	qroutonv1 "github.com/kieranajp/qrouton/internal/api/gen/qrouton/v1"
 	"github.com/kieranajp/qrouton/internal/config"
 	"github.com/kieranajp/qrouton/internal/github"
 	"github.com/kieranajp/qrouton/internal/session"
+	"google.golang.org/protobuf/proto"
 )
 
 // gh is the GitHub work a refresh does, as fields so a test drives the rules
@@ -43,6 +46,8 @@ type Repositories struct {
 	cfg    *config.Config
 	events Events
 	gh     gh
+	// ctx is the core's: a fetch or refresh ends when the core does.
+	ctx context.Context
 
 	mu    sync.Mutex
 	repos []github.Repo
@@ -52,7 +57,7 @@ type Repositories struct {
 	// branchLists is this workbench's memo of what a repository's branches are,
 	// held only in memory: the on-disk repository cache is owner-keyed and
 	// version-gated, so a branch list has no business in it.
-	branchLists map[string]BranchList
+	branchLists map[string]*qroutonv1.BranchList
 	gen         int
 	cancel      context.CancelFunc
 	runs        sync.WaitGroup
@@ -62,12 +67,12 @@ type Repositories struct {
 	done func(generation int)
 }
 
-func newRepositories(cfg *config.Config, events Events) *Repositories {
+func newRepositories(ctx context.Context, cfg *config.Config, events Events) *Repositories {
 	var repos []github.Repo
 	if cfg != nil {
 		repos, _, _ = github.CachedRepos(cfg.Snapshot().Orgs)
 	}
-	return &Repositories{cfg: cfg, events: events, gh: liveGitHub(), repos: repos, errs: map[string]error{}, ownerTimeout: repoRefreshTimeout}
+	return &Repositories{cfg: cfg, events: events, gh: liveGitHub(), ctx: ctx, repos: repos, errs: map[string]error{}, ownerTimeout: repoRefreshTimeout}
 }
 
 // Cached answers from the cache without touching the network, so the step draws
@@ -82,22 +87,22 @@ func (r *Repositories) Cached() []github.Repo {
 // order they were picked. A repository a refresh has dropped simply is not there
 // any more. A base naming the repository's own default branch is cleared here,
 // so a session nobody chose a branch for records none.
-func (r *Repositories) Select(picks []RepoPick) []session.RepoSelection {
+func (r *Repositories) Select(picks []*qroutonv1.RepoPick) []session.RepoSelection {
 	byID := make(map[string]github.Repo)
 	for _, repo := range r.Cached() {
 		byID[repo.ID()] = repo
 	}
 	out := make([]session.RepoSelection, 0, len(picks))
 	for _, pick := range picks {
-		repo, ok := byID[pick.ID]
+		repo, ok := byID[pick.GetId()]
 		if !ok {
 			continue
 		}
-		base := pick.Base
+		base := pick.GetBase()
 		if base == repo.DefaultBranch {
 			base = ""
 		}
-		out = append(out, session.RepoSelection{Repo: repo, Role: session.RepoRole(pick.Role), Base: base})
+		out = append(out, session.RepoSelection{Repo: repo, Role: session.RepoRole(pick.GetRole()), Base: base})
 	}
 	return out
 }
@@ -105,35 +110,37 @@ func (r *Repositories) Select(picks []RepoPick) []session.RepoSelection {
 // Branches names what a repository's work can be cut from, the default branch
 // first. A failure arrives inside the payload rather than as a Go error, and is
 // not memoised, so an unreachable GitHub leaves the menu the default branch to
-// offer and the next open tries again.
-func (r *Repositories) Branches(id string) BranchList {
+// offer and the next open tries again. The fetch ends with the core, or with ctx.
+func (r *Repositories) Branches(ctx context.Context, id string) *qroutonv1.BranchList {
 	repo, ok := r.byID(id)
 	if !ok {
-		return BranchList{}
+		return &qroutonv1.BranchList{Branches: []string{}}
 	}
 	if memo, ok := r.memoisedBranches(id); ok {
 		return memo
 	}
-	list, ok := r.fetchBranches(repo)
+	ctx, cancel := withinCore(r.ctx, ctx)
+	defer cancel()
+	list, ok := r.fetchBranches(ctx, repo)
 	if ok {
 		r.memoiseBranches(id, list)
 	}
 	return list
 }
 
-func (r *Repositories) fetchBranches(repo github.Repo) (BranchList, bool) {
-	fallback := BranchList{Default: repo.DefaultBranch, Branches: defaultFirst(nil, repo.DefaultBranch)}
-	token, err := r.gh.token(context.Background())
+func (r *Repositories) fetchBranches(ctx context.Context, repo github.Repo) (*qroutonv1.BranchList, bool) {
+	fallback := &qroutonv1.BranchList{DefaultBranch: repo.DefaultBranch, Branches: defaultFirst(nil, repo.DefaultBranch)}
+	token, err := r.gh.token(ctx)
 	if err != nil {
 		fallback.Error = errorText(err)
 		return fallback, false
 	}
-	names, err := r.gh.branches(context.Background(), token, repo.Org, repo.Name)
+	names, err := r.gh.branches(ctx, token, repo.Org, repo.Name)
 	if err != nil {
 		fallback.Error = errorText(err)
 		return fallback, false
 	}
-	return BranchList{Default: repo.DefaultBranch, Branches: defaultFirst(names, repo.DefaultBranch)}, true
+	return &qroutonv1.BranchList{DefaultBranch: repo.DefaultBranch, Branches: defaultFirst(names, repo.DefaultBranch)}, true
 }
 
 // defaultFirst leads with the branch a session would take anyway.
@@ -159,20 +166,24 @@ func (r *Repositories) byID(id string) (github.Repo, bool) {
 	return github.Repo{}, false
 }
 
-func (r *Repositories) memoisedBranches(id string) (BranchList, bool) {
+// memoisedBranches answers a copy, so no caller holds the memo itself.
+func (r *Repositories) memoisedBranches(id string) (*qroutonv1.BranchList, bool) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	list, ok := r.branchLists[id]
-	return list, ok
+	if !ok {
+		return nil, false
+	}
+	return proto.CloneOf(list), true
 }
 
-func (r *Repositories) memoiseBranches(id string, list BranchList) {
+func (r *Repositories) memoiseBranches(id string, list *qroutonv1.BranchList) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	if r.branchLists == nil {
-		r.branchLists = map[string]BranchList{}
+		r.branchLists = map[string]*qroutonv1.BranchList{}
 	}
-	r.branchLists[id] = list
+	r.branchLists[id] = proto.CloneOf(list)
 }
 
 // Refresh refetches the owners whose last attempt failed if any did, and every
@@ -186,7 +197,7 @@ func (r *Repositories) Refresh() int {
 	}
 	r.gen++
 	gen := r.gen
-	ctx, cancel := context.WithCancel(context.Background())
+	ctx, cancel := context.WithCancel(r.ctx)
 	r.cancel = cancel
 	var failed []string
 	for _, owner := range owners {
@@ -309,5 +320,5 @@ func (r *Repositories) clean() bool {
 type Orgs struct{ cfg *config.Config }
 
 func (o *Orgs) List() []string {
-	return o.cfg.Snapshot().Orgs
+	return slices.Clone(o.cfg.Snapshot().Orgs)
 }

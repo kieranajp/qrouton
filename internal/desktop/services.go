@@ -9,11 +9,7 @@ import (
 	"github.com/kieranajp/qrouton/internal/api"
 	qroutonv1 "github.com/kieranajp/qrouton/internal/api/gen/qrouton/v1"
 	"github.com/kieranajp/qrouton/internal/api/pagejson"
-	"github.com/kieranajp/qrouton/internal/assembly"
 	"github.com/kieranajp/qrouton/internal/core"
-	"github.com/kieranajp/qrouton/internal/github"
-	"github.com/kieranajp/qrouton/internal/placement"
-	"github.com/kieranajp/qrouton/internal/session"
 	"google.golang.org/protobuf/proto"
 )
 
@@ -43,6 +39,23 @@ func pageReply(m proto.Message, err error) (json.RawMessage, error) {
 		return nil, api.FromStatus(err)
 	}
 	return pagejson.Marshal(m), nil
+}
+
+// pageList is a reply's repeated field as the bare array the page reads.
+func pageList[M proto.Message](items []M, err error) (json.RawMessage, error) {
+	if err != nil {
+		return nil, api.FromStatus(err)
+	}
+	return pagejson.List(items), nil
+}
+
+// pageInput parses what the page sent into m, refusing a key the schema lacks.
+func pageInput[M proto.Message](in json.RawMessage, m M) (M, error) {
+	if err := pagejson.Unmarshal(in, m); err != nil {
+		var zero M
+		return zero, err
+	}
+	return m, nil
 }
 
 type Dashboard struct {
@@ -305,116 +318,292 @@ func (c *Chrome) Snapshot() (json.RawMessage, error) {
 	return pageReply(resp.GetFields(), err)
 }
 
-type Assembly struct{ assembly *core.Assembly }
-
-func (a *Assembly) Prefixes() []string { return a.assembly.Prefixes() }
-
-func (a *Assembly) Runners() ([]assembly.Runner, error) { return a.assembly.Runners() }
-
-func (a *Assembly) Check(in core.DraftInput) []assembly.Problem { return a.assembly.Check(in) }
-
-func (a *Assembly) CheckSlug(in core.DraftInput) []assembly.Problem { return a.assembly.CheckSlug(in) }
-
-func (a *Assembly) Preview(in core.DraftInput) string { return a.assembly.Preview(in) }
-
-func (a *Assembly) Fetch(url string) (core.TicketFields, error) { return a.assembly.Fetch(url) }
-
-func (a *Assembly) Pending() string { return a.assembly.Pending() }
-
-func (a *Assembly) Begin() core.AssemblySeed { return a.assembly.Begin() }
-
-func (a *Assembly) End(generation uint64) { a.assembly.End(generation) }
-
-func (a *Assembly) Create(in core.DraftInput) error { return a.assembly.Create(in) }
-
-type Repositories struct{ repos *core.Repositories }
-
-func (r *Repositories) Cached() []github.Repo { return r.repos.Cached() }
-
-func (r *Repositories) Select(picks []core.RepoPick) []session.RepoSelection {
-	return r.repos.Select(picks)
+type Assembly struct {
+	assembly qroutonv1.AssemblyServiceClient
 }
 
-func (r *Repositories) Branches(id string) core.BranchList { return r.repos.Branches(id) }
-
-func (r *Repositories) Refresh() int { return r.repos.Refresh() }
-
-type Orgs struct{ orgs *core.Orgs }
-
-func (o *Orgs) List() []string { return o.orgs.List() }
-
-type Picker struct{ picker *core.Picker }
-
-func (p *Picker) Escalate(slug string) error { return p.picker.Escalate(slug) }
-
-func (p *Picker) Load(slug string) (core.PickerFields, error) { return p.picker.Load(slug) }
-
-func (p *Picker) Confirm(ctx context.Context, slug, requestID string, in core.PickerInput) error {
-	return p.picker.Confirm(ctx, slug, requestID, in)
+func (a *Assembly) Prefixes() ([]string, error) {
+	resp, err := a.assembly.Prefixes(context.Background(), &qroutonv1.AssemblyServicePrefixesRequest{})
+	return resp.GetPrefixes(), api.FromStatus(err)
 }
 
-func (p *Picker) Cancel(slug, requestID string) error { return p.picker.Cancel(slug, requestID) }
-
-func (p *Picker) Abort(slug string) (bool, error) { return p.picker.Abort(slug) }
-
-type Settings struct{ settings *core.Settings }
-
-func (s *Settings) Load() core.SettingsView { return s.settings.Load() }
-
-func (s *Settings) Save(in core.SettingsInput) (core.SaveResult, error) { return s.settings.Save(in) }
-
-func (s *Settings) AdjustUIScale(action string) (int, error) { return s.settings.AdjustUIScale(action) }
-
-func (s *Settings) GitHubStatus() core.GitHubStatus { return s.settings.GitHubStatus() }
-
-func (s *Settings) Relaunch() error { return s.settings.Relaunch() }
-
-func (s *Settings) OpenConfig() error { return s.settings.OpenConfig() }
-
-func (s *Settings) InstallLinear() (core.LinearView, error) { return s.settings.InstallLinear() }
-
-type Profiles struct{ profiles *core.Profiles }
-
-func (p *Profiles) View() (core.ProfilesView, error) { return p.profiles.View() }
-
-func (p *Profiles) Suggest(runner, label string) core.ProfileSuggestion {
-	return p.profiles.Suggest(runner, label)
+func (a *Assembly) Runners() (json.RawMessage, error) {
+	resp, err := a.assembly.Runners(context.Background(), &qroutonv1.AssemblyServiceRunnersRequest{})
+	return pageList(resp.GetRunners(), err)
 }
 
-func (p *Profiles) Add(in core.ProfileInput) (core.ProfilesView, error) { return p.profiles.Add(in) }
-
-func (p *Profiles) Rename(runner, id, label string) (core.ProfilesView, error) {
-	return p.profiles.Rename(runner, id, label)
+func (a *Assembly) Check(in json.RawMessage) (json.RawMessage, error) {
+	draft, err := pageInput(in, &qroutonv1.DraftInput{})
+	if err != nil {
+		return nil, err
+	}
+	resp, err := a.assembly.Check(context.Background(), &qroutonv1.AssemblyServiceCheckRequest{Draft: draft})
+	return pageList(resp.GetProblems(), err)
 }
 
-func (p *Profiles) Delete(runner, id string) (core.ProfilesView, error) {
-	return p.profiles.Delete(runner, id)
+func (a *Assembly) CheckSlug(in json.RawMessage) (json.RawMessage, error) {
+	draft, err := pageInput(in, &qroutonv1.DraftInput{})
+	if err != nil {
+		return nil, err
+	}
+	resp, err := a.assembly.CheckSlug(context.Background(), &qroutonv1.AssemblyServiceCheckSlugRequest{Draft: draft})
+	return pageList(resp.GetProblems(), err)
 }
 
-func (p *Profiles) Status() ([]core.ProfileStatus, error) { return p.profiles.Status() }
-
-func (p *Profiles) SignIn(runner, id string) (string, error) { return p.profiles.SignIn(runner, id) }
-
-func (p *Profiles) ChooseFolder() (string, error) { return p.profiles.ChooseFolder() }
-
-type FirstRun struct{ firstRun *core.FirstRun }
-
-func (f *FirstRun) Login() string { return f.firstRun.Login() }
-
-func (f *FirstRun) ChooseRoot() (string, error) { return f.firstRun.ChooseRoot() }
-
-func (f *FirstRun) ThoughtsDefault(root string) string { return f.firstRun.ThoughtsDefault(root) }
-
-func (f *FirstRun) Save(in core.FirstRunInput) (core.FirstRunResult, error) {
-	return f.firstRun.Save(in)
+func (a *Assembly) Preview(in json.RawMessage) (string, error) {
+	draft, err := pageInput(in, &qroutonv1.DraftInput{})
+	if err != nil {
+		return "", err
+	}
+	resp, err := a.assembly.Preview(context.Background(), &qroutonv1.AssemblyServicePreviewRequest{Draft: draft})
+	return resp.GetBranch(), api.FromStatus(err)
 }
 
-type Placement struct{ placement *core.Placement }
+func (a *Assembly) Fetch(url string) (json.RawMessage, error) {
+	resp, err := a.assembly.Fetch(context.Background(), &qroutonv1.AssemblyServiceFetchRequest{Url: url})
+	return pageReply(resp.GetTicket(), err)
+}
 
-func (p *Placement) Check() error { return p.placement.Check() }
+func (a *Assembly) Pending() (string, error) {
+	resp, err := a.assembly.Pending(context.Background(), &qroutonv1.AssemblyServicePendingRequest{})
+	return resp.GetTicket(), api.FromStatus(err)
+}
 
-func (p *Placement) Report() core.PlacementView { return p.placement.Report() }
+func (a *Assembly) Begin() (json.RawMessage, error) {
+	resp, err := a.assembly.Begin(context.Background(), &qroutonv1.AssemblyServiceBeginRequest{})
+	return pageReply(resp.GetSeed(), err)
+}
 
-func (p *Placement) Move(slugs []string) []placement.Outcome { return p.placement.Move(slugs) }
+func (a *Assembly) End(generation uint64) error {
+	_, err := a.assembly.End(context.Background(), &qroutonv1.AssemblyServiceEndRequest{Generation: generation})
+	return api.FromStatus(err)
+}
 
-func (p *Placement) Close() error { return p.placement.Close() }
+func (a *Assembly) Create(in json.RawMessage) error {
+	draft, err := pageInput(in, &qroutonv1.DraftInput{})
+	if err != nil {
+		return err
+	}
+	_, err = a.assembly.Create(context.Background(), &qroutonv1.AssemblyServiceCreateRequest{Draft: draft})
+	return api.FromStatus(err)
+}
+
+type Repositories struct {
+	repos qroutonv1.RepositoryServiceClient
+}
+
+func (r *Repositories) Cached() (json.RawMessage, error) {
+	resp, err := r.repos.Cached(context.Background(), &qroutonv1.RepositoryServiceCachedRequest{})
+	return pageList(resp.GetRepos(), err)
+}
+
+func (r *Repositories) Select(picks json.RawMessage) (json.RawMessage, error) {
+	parsed, err := pagejson.UnmarshalList(picks, func() *qroutonv1.RepoPick { return &qroutonv1.RepoPick{} })
+	if err != nil {
+		return nil, err
+	}
+	resp, err := r.repos.Select(context.Background(), &qroutonv1.RepositoryServiceSelectRequest{Picks: parsed})
+	return pageList(resp.GetSelections(), err)
+}
+
+func (r *Repositories) Branches(id string) (json.RawMessage, error) {
+	resp, err := r.repos.Branches(context.Background(), &qroutonv1.RepositoryServiceBranchesRequest{Id: id})
+	return pageReply(resp.GetBranches(), err)
+}
+
+func (r *Repositories) Refresh() (int, error) {
+	resp, err := r.repos.Refresh(context.Background(), &qroutonv1.RepositoryServiceRefreshRequest{})
+	return int(resp.GetGeneration()), api.FromStatus(err)
+}
+
+type Orgs struct {
+	repos qroutonv1.RepositoryServiceClient
+}
+
+func (o *Orgs) List() ([]string, error) {
+	resp, err := o.repos.ListOrgs(context.Background(), &qroutonv1.RepositoryServiceListOrgsRequest{})
+	return resp.GetOrgs(), api.FromStatus(err)
+}
+
+type Picker struct {
+	picker qroutonv1.PickerServiceClient
+}
+
+func (p *Picker) Escalate(slug string) error {
+	_, err := p.picker.Escalate(context.Background(), &qroutonv1.PickerServiceEscalateRequest{Slug: slug})
+	return api.FromStatus(err)
+}
+
+func (p *Picker) Load(slug string) (json.RawMessage, error) {
+	resp, err := p.picker.Load(context.Background(), &qroutonv1.PickerServiceLoadRequest{Slug: slug})
+	return pageReply(resp.GetFields(), err)
+}
+
+// Confirm passes the page's call context on, so an add ends with the call.
+func (p *Picker) Confirm(ctx context.Context, slug, requestID string, in json.RawMessage) error {
+	input, err := pageInput(in, &qroutonv1.PickerInput{})
+	if err != nil {
+		return err
+	}
+	_, err = p.picker.Confirm(ctx, &qroutonv1.PickerServiceConfirmRequest{Slug: slug, RequestId: requestID, Input: input})
+	return api.FromStatus(err)
+}
+
+func (p *Picker) Cancel(slug, requestID string) error {
+	_, err := p.picker.Cancel(context.Background(), &qroutonv1.PickerServiceCancelRequest{Slug: slug, RequestId: requestID})
+	return api.FromStatus(err)
+}
+
+func (p *Picker) Abort(slug string) (bool, error) {
+	resp, err := p.picker.Abort(context.Background(), &qroutonv1.PickerServiceAbortRequest{Slug: slug})
+	return resp.GetRunning(), api.FromStatus(err)
+}
+
+type Settings struct {
+	settings qroutonv1.SettingsServiceClient
+	quit     *askedQuit
+}
+
+func (s *Settings) Load() (json.RawMessage, error) {
+	resp, err := s.settings.Load(context.Background(), &qroutonv1.SettingsServiceLoadRequest{})
+	return pageReply(resp.GetView(), err)
+}
+
+func (s *Settings) Save(in json.RawMessage) (json.RawMessage, error) {
+	input, err := pageInput(in, &qroutonv1.SettingsInput{})
+	if err != nil {
+		return nil, err
+	}
+	resp, err := s.settings.Save(context.Background(), &qroutonv1.SettingsServiceSaveRequest{Input: input})
+	return pageReply(resp.GetResult(), err)
+}
+
+func (s *Settings) AdjustUIScale(action string) (int, error) {
+	resp, err := s.settings.AdjustUIScale(context.Background(), &qroutonv1.SettingsServiceAdjustUIScaleRequest{Action: action})
+	return int(resp.GetScale()), api.FromStatus(err)
+}
+
+func (s *Settings) GitHubStatus() (json.RawMessage, error) {
+	resp, err := s.settings.GitHubStatus(context.Background(), &qroutonv1.SettingsServiceGitHubStatusRequest{})
+	return pageReply(resp.GetStatus(), err)
+}
+
+func (s *Settings) Relaunch() error {
+	_, err := s.settings.Relaunch(context.Background(), &qroutonv1.SettingsServiceRelaunchRequest{})
+	s.quit.honour()
+	return api.FromStatus(err)
+}
+
+func (s *Settings) OpenConfig() error {
+	_, err := s.settings.OpenConfig(context.Background(), &qroutonv1.SettingsServiceOpenConfigRequest{})
+	return api.FromStatus(err)
+}
+
+func (s *Settings) InstallLinear() (json.RawMessage, error) {
+	resp, err := s.settings.InstallLinear(context.Background(), &qroutonv1.SettingsServiceInstallLinearRequest{})
+	return pageReply(resp.GetLinear(), err)
+}
+
+// chooser asks this machine for a directory, hidden ones shown or not.
+// Cancelling answers the empty string, so the field keeps what it had.
+type chooser func(showHidden bool) (string, error)
+
+type Profiles struct {
+	profiles qroutonv1.ProfileServiceClient
+	choose   chooser
+}
+
+func (p *Profiles) View() (json.RawMessage, error) {
+	resp, err := p.profiles.View(context.Background(), &qroutonv1.ProfileServiceViewRequest{})
+	return pageReply(resp.GetView(), err)
+}
+
+func (p *Profiles) Suggest(runner, label string) (json.RawMessage, error) {
+	resp, err := p.profiles.Suggest(context.Background(), &qroutonv1.ProfileServiceSuggestRequest{Runner: runner, Label: label})
+	return pageReply(resp.GetSuggestion(), err)
+}
+
+func (p *Profiles) Add(in json.RawMessage) (json.RawMessage, error) {
+	input, err := pageInput(in, &qroutonv1.ProfileInput{})
+	if err != nil {
+		return nil, err
+	}
+	resp, err := p.profiles.Add(context.Background(), &qroutonv1.ProfileServiceAddRequest{Input: input})
+	return pageReply(resp.GetView(), err)
+}
+
+func (p *Profiles) Rename(runner, id, label string) (json.RawMessage, error) {
+	resp, err := p.profiles.Rename(context.Background(), &qroutonv1.ProfileServiceRenameRequest{Runner: runner, Id: id, Label: label})
+	return pageReply(resp.GetView(), err)
+}
+
+func (p *Profiles) Delete(runner, id string) (json.RawMessage, error) {
+	resp, err := p.profiles.Delete(context.Background(), &qroutonv1.ProfileServiceDeleteRequest{Runner: runner, Id: id})
+	return pageReply(resp.GetView(), err)
+}
+
+func (p *Profiles) Status() (json.RawMessage, error) {
+	resp, err := p.profiles.Status(context.Background(), &qroutonv1.ProfileServiceStatusRequest{})
+	return pageList(resp.GetStatuses(), err)
+}
+
+func (p *Profiles) SignIn(runner, id string) (string, error) {
+	resp, err := p.profiles.SignIn(context.Background(), &qroutonv1.ProfileServiceSignInRequest{Runner: runner, Id: id})
+	return resp.GetWindowId(), api.FromStatus(err)
+}
+
+// ChooseFolder opens this machine's picker, hidden folders shown, since a
+// runner's own folder is a dot-folder.
+func (p *Profiles) ChooseFolder() (string, error) { return p.choose(true) }
+
+type FirstRun struct {
+	firstRun qroutonv1.FirstRunServiceClient
+	choose   chooser
+	quit     *askedQuit
+}
+
+func (f *FirstRun) Login() (string, error) {
+	resp, err := f.firstRun.Login(context.Background(), &qroutonv1.FirstRunServiceLoginRequest{})
+	return resp.GetLogin(), api.FromStatus(err)
+}
+
+func (f *FirstRun) ChooseRoot() (string, error) { return f.choose(false) }
+
+func (f *FirstRun) ThoughtsDefault(root string) (string, error) {
+	resp, err := f.firstRun.ThoughtsDefault(context.Background(), &qroutonv1.FirstRunServiceThoughtsDefaultRequest{Root: root})
+	return resp.GetThoughts(), api.FromStatus(err)
+}
+
+func (f *FirstRun) Save(in json.RawMessage) (json.RawMessage, error) {
+	input, err := pageInput(in, &qroutonv1.FirstRunInput{})
+	if err != nil {
+		return nil, err
+	}
+	resp, err := f.firstRun.Save(context.Background(), &qroutonv1.FirstRunServiceSaveRequest{Input: input})
+	f.quit.honour()
+	return pageReply(resp.GetResult(), err)
+}
+
+type Placement struct {
+	placement qroutonv1.PlacementServiceClient
+}
+
+func (p *Placement) Check() error {
+	_, err := p.placement.Check(context.Background(), &qroutonv1.PlacementServiceCheckRequest{})
+	return api.FromStatus(err)
+}
+
+func (p *Placement) Report() (json.RawMessage, error) {
+	resp, err := p.placement.Report(context.Background(), &qroutonv1.PlacementServiceReportRequest{})
+	return pageReply(resp.GetView(), err)
+}
+
+func (p *Placement) Move(slugs []string) (json.RawMessage, error) {
+	resp, err := p.placement.Move(context.Background(), &qroutonv1.PlacementServiceMoveRequest{Slugs: slugs})
+	return pageList(resp.GetOutcomes(), err)
+}
+
+func (p *Placement) Close() error {
+	_, err := p.placement.Close(context.Background(), &qroutonv1.PlacementServiceCloseRequest{})
+	return api.FromStatus(err)
+}

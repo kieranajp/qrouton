@@ -1,0 +1,23 @@
+{
+  "canChooseFolder": true,
+  "runners": [
+    {
+      "credentials": [
+        "runners.credentials"
+      ],
+      "id": "runners.id",
+      "label": "runners.label",
+      "profiles": [
+        {
+          "dir": "runners.profiles.dir",
+          "id": "runners.profiles.id",
+          "label": "runners.profiles.label",
+          "sessions": 71,
+          "uncounted": true
+        }
+      ],
+      "warning": "runners.warning"
+    }
+  ],
+  "sessionShown": true
+}

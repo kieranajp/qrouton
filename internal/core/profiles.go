@@ -9,6 +9,7 @@ import (
 	"strings"
 	"time"
 
+	qroutonv1 "github.com/kieranajp/qrouton/internal/api/gen/qrouton/v1"
 	"github.com/kieranajp/qrouton/internal/assembly"
 	"github.com/kieranajp/qrouton/internal/config"
 	"github.com/kieranajp/qrouton/internal/launch"
@@ -16,55 +17,11 @@ import (
 	"github.com/kieranajp/qrouton/internal/workbench"
 )
 
-// ProfilesView lists each installed runner that has profiles. SessionShown is
-// whether Sign in has a pane to open its tab in.
-type ProfilesView struct {
-	Runners         []RunnerProfiles `json:"runners"`
-	SessionShown    bool             `json:"sessionShown"`
-	CanChooseFolder bool             `json:"canChooseFolder"`
-}
-
-// RunnerProfiles lists the named profiles only; every runner also has its default.
-type RunnerProfiles struct {
-	ID          string       `json:"id"`
-	Label       string       `json:"label"`
-	Credentials []string     `json:"credentials"`
-	Warning     string       `json:"warning,omitempty"`
-	Profiles    []ProfileRow `json:"profiles"`
-}
-
-// ProfileRow counts the sessions whose manifest names this profile. Uncounted
-// means the sessions root could not be read, so Sessions is not a count.
-type ProfileRow struct {
-	ID        string `json:"id"`
-	Label     string `json:"label"`
-	Dir       string `json:"dir"`
-	Sessions  int    `json:"sessions"`
-	Uncounted bool   `json:"uncounted,omitempty"`
-}
-
-type ProfileInput struct {
-	Runner string `json:"runner"`
-	Label  string `json:"label"`
-	Dir    string `json:"dir"`
-}
-
-type ProfileSuggestion struct {
-	ID  string `json:"id"`
-	Dir string `json:"dir"`
-}
-
-// ProfileStatus is one probe; an empty Profile is the runner's default.
-type ProfileStatus struct {
-	Runner  string             `json:"runner"`
-	Profile string             `json:"profile"`
-	State   launch.SignInState `json:"state"`
-	Email   string             `json:"email,omitempty"`
-}
-
 // Profiles edits the runner account profiles. Every edit saves at once, since
 // Sign in needs the profile's folder before the form is saved.
 type Profiles struct {
+	// ctx is the core's: Status stops its probes when the core ends.
+	ctx          context.Context
 	cfg          *config.Config
 	pinnedRoot   string
 	reconfigure  func(*config.Config) error
@@ -75,11 +32,13 @@ type Profiles struct {
 	environ      func() []string
 	probeTimeout time.Duration
 	client       Client
+	probing      tracker
 }
 
-func newProfiles(cfg *config.Config, reconfigure func(*config.Config) error, runners func() ([]assembly.Runner, error),
+func newProfiles(ctx context.Context, cfg *config.Config, reconfigure func(*config.Config) error, runners func() ([]assembly.Runner, error),
 	launcher Launcher, sessions *Sessions, windows *Windows, client Client) *Profiles {
 	return &Profiles{
+		ctx:          ctx,
 		cfg:          cfg,
 		pinnedRoot:   pinnedFileRoot(),
 		reconfigure:  reconfigure,
@@ -93,24 +52,27 @@ func newProfiles(cfg *config.Config, reconfigure func(*config.Config) error, run
 	}
 }
 
-func (p *Profiles) View() (ProfilesView, error) {
+// View lists each installed runner that has profiles, and its named profiles;
+// every runner also has its default. A row is uncounted when the sessions root
+// could not be read, so its sessions are no count.
+func (p *Profiles) View() (*qroutonv1.ProfilesView, error) {
 	runners, err := p.profiled()
 	if err != nil {
-		return ProfilesView{}, err
+		return nil, err
 	}
 	cfg := p.cfg.Snapshot()
 	manifests, scanErr := session.Scan(cfg.Root)
-	view := ProfilesView{Runners: []RunnerProfiles{}, SessionShown: p.sessions.Current() != nil,
+	view := &qroutonv1.ProfilesView{Runners: []*qroutonv1.ProfileRunner{}, SessionShown: p.sessions.Current() != nil,
 		CanChooseFolder: p.client.Supports(CapabilityChooseDirectory)}
 	for _, r := range runners {
-		group := RunnerProfiles{ID: r.ID, Label: r.Label, Credentials: launch.CredentialsSet(r.ID, p.environ()),
-			Profiles: []ProfileRow{}}
+		group := &qroutonv1.ProfileRunner{Id: r.ID, Label: r.Label, Credentials: launch.CredentialsSet(r.ID, p.environ()),
+			Profiles: []*qroutonv1.ProfileRow{}}
 		if len(group.Credentials) > 0 {
 			group.Warning = fmt.Sprintf(credentialWarningFormat, strings.Join(group.Credentials, credentialJoin), r.Label)
 		}
 		for _, profile := range cfg.Profiles[r.ID] {
-			group.Profiles = append(group.Profiles, ProfileRow{ID: profile.ID, Label: profile.Label, Dir: profile.Dir,
-				Sessions: pinnedSessions(manifests, r.ID, profile.ID), Uncounted: scanErr != nil})
+			group.Profiles = append(group.Profiles, &qroutonv1.ProfileRow{Id: profile.ID, Label: profile.Label, Dir: profile.Dir,
+				Sessions: int32(pinnedSessions(manifests, r.ID, profile.ID)), Uncounted: scanErr != nil})
 		}
 		view.Runners = append(view.Runners, group)
 	}
@@ -140,45 +102,40 @@ func (p *Profiles) profiled() ([]assembly.Runner, error) {
 	}), nil
 }
 
-func (p *Profiles) Suggest(runner, label string) ProfileSuggestion {
+func (p *Profiles) Suggest(runner, label string) *qroutonv1.ProfileSuggestion {
 	id := session.Slugify(label)
 	if id == "" {
-		return ProfileSuggestion{}
+		return &qroutonv1.ProfileSuggestion{}
 	}
-	return ProfileSuggestion{ID: id, Dir: launch.DefaultProfileDir(runner, id)}
-}
-
-// ChooseFolder asks for a profile's folder. Cancelling answers the empty string,
-// so the form keeps the folder it had.
-func (p *Profiles) ChooseFolder() (string, error) {
-	return p.client.ChooseDirectory(true)
+	return &qroutonv1.ProfileSuggestion{Id: id, Dir: launch.DefaultProfileDir(runner, id)}
 }
 
 // Add derives the id from the label, fixed for the profile's life, and creates
 // its folder before saving.
-func (p *Profiles) Add(in ProfileInput) (ProfilesView, error) {
-	if !launch.SupportsProfiles(in.Runner) {
-		return ProfilesView{}, fmt.Errorf("%w: %q", launch.ErrProfilesUnsupported, in.Runner)
+func (p *Profiles) Add(in *qroutonv1.ProfileInput) (*qroutonv1.ProfilesView, error) {
+	runner := in.GetRunner()
+	if !launch.SupportsProfiles(runner) {
+		return nil, fmt.Errorf("%w: %q", launch.ErrProfilesUnsupported, runner)
 	}
-	label := strings.TrimSpace(in.Label)
+	label := strings.TrimSpace(in.GetLabel())
 	id := session.Slugify(label)
 	if id == "" {
-		return ProfilesView{}, ErrProfileLabel
+		return nil, ErrProfileLabel
 	}
-	if _, taken := p.cfg.Profile(in.Runner, id); taken {
-		return ProfilesView{}, fmt.Errorf(profileTakenFormat, ErrProfileTaken, id)
+	if _, taken := p.cfg.Profile(runner, id); taken {
+		return nil, fmt.Errorf(profileTakenFormat, ErrProfileTaken, id)
 	}
-	dir := in.Dir
+	dir := in.GetDir()
 	if dir == "" {
-		dir = launch.DefaultProfileDir(in.Runner, id)
+		dir = launch.DefaultProfileDir(runner, id)
 	}
 	dir = config.ExpandHome(dir)
 	if !filepath.IsAbs(dir) {
-		return ProfilesView{}, fmt.Errorf(profileFolderFormat, ErrProfileFolder, in.Dir)
+		return nil, fmt.Errorf(profileFolderFormat, ErrProfileFolder, in.GetDir())
 	}
 	dir = filepath.Clean(dir)
 	if err := launch.PrepareProfileDir(dir); err != nil {
-		return ProfilesView{}, err
+		return nil, err
 	}
 	profile := config.RunnerProfile{ID: id, Label: label, Dir: dir}
 	return p.save(func(profiles []config.RunnerProfile) []config.RunnerProfile {
@@ -186,18 +143,18 @@ func (p *Profiles) Add(in ProfileInput) (ProfilesView, error) {
 			return profiles
 		}
 		return append(profiles, profile)
-	}, in.Runner)
+	}, runner)
 }
 
 // Rename changes the label only: the id and the folder stay, so pinned
 // sessions and the stored login do too.
-func (p *Profiles) Rename(runner, id, label string) (ProfilesView, error) {
+func (p *Profiles) Rename(runner, id, label string) (*qroutonv1.ProfilesView, error) {
 	label = strings.TrimSpace(label)
 	if label == "" {
-		return ProfilesView{}, ErrProfileLabel
+		return nil, ErrProfileLabel
 	}
 	if _, ok := p.cfg.Profile(runner, id); !ok {
-		return ProfilesView{}, missingProfile(runner, id)
+		return nil, missingProfile(runner, id)
 	}
 	return p.save(func(profiles []config.RunnerProfile) []config.RunnerProfile {
 		if at := indexProfile(profiles, id); at >= 0 {
@@ -209,9 +166,9 @@ func (p *Profiles) Rename(runner, id, label string) (ProfilesView, error) {
 
 // Delete forgets the profile and leaves its folder, which holds the login and
 // the history of every session pinned to it.
-func (p *Profiles) Delete(runner, id string) (ProfilesView, error) {
+func (p *Profiles) Delete(runner, id string) (*qroutonv1.ProfilesView, error) {
 	if _, ok := p.cfg.Profile(runner, id); !ok {
-		return ProfilesView{}, missingProfile(runner, id)
+		return nil, missingProfile(runner, id)
 	}
 	return p.save(func(profiles []config.RunnerProfile) []config.RunnerProfile {
 		if at := indexProfile(profiles, id); at >= 0 {
@@ -225,13 +182,9 @@ func indexProfile(profiles []config.RunnerProfile, id string) int {
 	return slices.IndexFunc(profiles, func(existing config.RunnerProfile) bool { return existing.ID == id })
 }
 
-func missingProfile(runner, id string) error {
-	return fmt.Errorf(profileMissingFormat, launch.ErrProfileUnavailable, runner, id)
-}
-
 // save applies edit to the runner's profiles in config.json as written and in
 // the running config alike.
-func (p *Profiles) save(edit func([]config.RunnerProfile) []config.RunnerProfile, runner string) (ProfilesView, error) {
+func (p *Profiles) save(edit func([]config.RunnerProfile) []config.RunnerProfile, runner string) (*qroutonv1.ProfilesView, error) {
 	err := saveConfig(p.cfg, p.pinnedRoot, func(next, live *config.Config) {
 		for _, c := range []*config.Config{next, live} {
 			profiles := edit(slices.Clone(c.Profiles[runner]))
@@ -248,49 +201,58 @@ func (p *Profiles) save(edit func([]config.RunnerProfile) []config.RunnerProfile
 		}
 	}, p.reconfigure, nil)
 	if err != nil {
-		return ProfilesView{}, err
+		return nil, err
 	}
 	return p.View()
 }
 
 // Status probes every profile of every listed runner at once, the defaults
-// included. A probe still running at the deadline reads Unknown.
-func (p *Profiles) Status() ([]ProfileStatus, error) {
+// included; an empty profile is the runner's default. A probe still running at
+// the deadline reads unknown and is cancelled; Shutdown waits for it.
+func (p *Profiles) Status(ctx context.Context) ([]*qroutonv1.ProfileStatus, error) {
 	runners, err := p.profiled()
 	if err != nil {
 		return nil, err
 	}
 	cfg := p.cfg.Snapshot()
-	var probes []ProfileStatus
+	var probes []*qroutonv1.ProfileStatus
 	var profiles []config.RunnerProfile
 	for _, r := range runners {
-		probes = append(probes, ProfileStatus{Runner: r.ID, State: launch.SignInUnknown})
+		probes = append(probes, &qroutonv1.ProfileStatus{Runner: r.ID, State: string(launch.SignInUnknown)})
 		profiles = append(profiles, config.RunnerProfile{})
 		for _, profile := range cfg.Profiles[r.ID] {
-			probes = append(probes, ProfileStatus{Runner: r.ID, Profile: profile.ID, State: launch.SignInUnknown})
+			probes = append(probes, &qroutonv1.ProfileStatus{Runner: r.ID, Profile: profile.ID, State: string(launch.SignInUnknown)})
 			profiles = append(profiles, profile)
 		}
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), p.probeTimeout)
+	ctx, cancel := withinCore(p.ctx, ctx)
 	defer cancel()
+	ctx, stop := context.WithTimeout(ctx, p.probeTimeout)
+	defer stop()
 	type probed struct {
 		at     int
 		signIn launch.SignIn
 	}
 	results := make(chan probed, len(probes))
-	for i := range probes {
-		go func() { results <- probed{i, p.launcher.ProbeSignIn(ctx, probes[i].Runner, profiles[i])} }()
+	for i, probe := range probes {
+		runner, profile := probe.GetRunner(), profiles[i]
+		if err := p.probing.Go(func() { results <- probed{i, p.launcher.ProbeSignIn(ctx, runner, profile)} }); err != nil {
+			return nil, err
+		}
 	}
 	for range probes {
 		select {
 		case r := <-results:
-			probes[r.at].State, probes[r.at].Email = r.signIn.State, r.signIn.Email
+			probes[r.at].State, probes[r.at].Email = string(r.signIn.State), r.signIn.Email
 		case <-ctx.Done():
 			return probes, nil
 		}
 	}
 	return probes, nil
 }
+
+// stop waits for every probe, once the core's context has cancelled them.
+func (p *Profiles) stop() { p.probing.close(nil) }
 
 // SignIn opens the runner's login in a tab of the session on screen and
 // answers the tab's id, whose exit says the login has finished.

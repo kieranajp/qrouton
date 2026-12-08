@@ -58,6 +58,7 @@ func (s *Set) warmLocked() {
 		if s.stops[id] == nil {
 			ctx, stop := context.WithCancel(s.warm)
 			s.stops[id] = stop
+			service.runIn(ctx, &s.warming)
 			s.warming.Go(func() { service.Warm(ctx) })
 		}
 	}
@@ -70,8 +71,8 @@ func (s *Set) Warm(ctx context.Context) {
 	s.warmLocked()
 }
 
-// Wait returns once every warm has finished. Cancel the context Warm was given
-// first, or it waits out the whole build.
+// Wait returns once every warm, and every build a search started, has
+// finished. Cancel the context Warm was given first, or it waits out the build.
 func (s *Set) Wait() { s.warming.Wait() }
 
 // ForPath answers the root containing an already resolved path, or nil.

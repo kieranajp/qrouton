@@ -13,11 +13,13 @@ import (
 	"testing"
 	"time"
 
+	qroutonv1 "github.com/kieranajp/qrouton/internal/api/gen/qrouton/v1"
 	"github.com/kieranajp/qrouton/internal/assembly"
 	"github.com/kieranajp/qrouton/internal/config"
 	"github.com/kieranajp/qrouton/internal/github"
 	"github.com/kieranajp/qrouton/internal/lineartools"
 	"github.com/kieranajp/qrouton/internal/vault"
+	"google.golang.org/protobuf/proto"
 )
 
 func testSettings(t *testing.T, cfg *config.Config, validateEditor func([]string) error,
@@ -94,7 +96,7 @@ func TestSettingsPreserveEditorArgumentsWhenSaving(t *testing.T) {
 	writeConfigFile(t, cfg)
 	s := testSettings(t, cfg, nil, nil, nil)
 	loaded := s.Load()
-	_, err := s.Save(SettingsInput{
+	_, err := s.Save(&qroutonv1.SettingsInput{
 		Orgs: loaded.Orgs, Root: loaded.Root, Editor: loaded.Editor,
 		Launch: loaded.Launch, Stickers: loaded.Stickers,
 	})
@@ -109,11 +111,11 @@ func TestSettingsPreserveEditorArgumentsWhenSaving(t *testing.T) {
 func defaultStickers() []config.Sticker { return (&config.Config{}).EffectiveStickers() }
 
 func TestSettingsLoadAnswersTheEffectiveStickers(t *testing.T) {
-	if got := testSettings(t, &config.Config{}, nil, nil, nil).Load().Stickers; !reflect.DeepEqual(got, defaultStickers()) {
+	if got := testSettings(t, &config.Config{}, nil, nil, nil).Load().Stickers; !slices.Equal(stickersFrom(got), defaultStickers()) {
 		t.Fatalf("default stickers = %#v", got)
 	}
 	listed := []config.Sticker{{ID: "a1b2c3d4", Colour: "pink", Symbol: "heart", Label: "Ship it"}}
-	if got := testSettings(t, &config.Config{Stickers: &listed}, nil, nil, nil).Load().Stickers; !reflect.DeepEqual(got, listed) {
+	if got := testSettings(t, &config.Config{Stickers: &listed}, nil, nil, nil).Load().Stickers; !slices.Equal(stickersFrom(got), listed) {
 		t.Fatalf("listed stickers = %#v", got)
 	}
 }
@@ -126,7 +128,7 @@ func TestSettingsLoadListsTheRunnerIdsLaunchKnows(t *testing.T) {
 	s.runners = func() ([]assembly.Runner, error) {
 		return []assembly.Runner{{ID: "claude", Label: "Claude Code", Installed: true}, {ID: "agy", Label: "Antigravity"}}, nil
 	}
-	want := []RunnerLegend{{ID: "claude", Label: "Claude Code"}, {ID: "agy", Label: "Antigravity"}}
+	want := []*qroutonv1.RunnerLegend{{Id: "claude", Label: "Claude Code"}, {Id: "agy", Label: "Antigravity"}}
 	if got := s.Load().Runners; !reflect.DeepEqual(got, want) {
 		t.Fatalf("runners = %#v, want %#v", got, want)
 	}
@@ -183,7 +185,7 @@ func TestSettingsSaveLeavesTheLinearFileAlone(t *testing.T) {
 	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
 	cfg := &config.Config{Orgs: []string{"acme"}, Root: t.TempDir()}
 	s := testSettings(t, cfg, nil, nil, nil)
-	if _, err := s.Save(SettingsInput{Orgs: cfg.Orgs, Root: cfg.Root, Stickers: defaultStickers()}); err != nil {
+	if _, err := s.Save(&qroutonv1.SettingsInput{Orgs: cfg.Orgs, Root: cfg.Root, Stickers: stickerMessages(defaultStickers())}); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := os.Stat(s.linear.File); !os.IsNotExist(err) {
@@ -236,42 +238,42 @@ func TestSettingsSaveRefusesTheFirstInvalidFieldAndWritesNothing(t *testing.T) {
 
 	cases := []struct {
 		name           string
-		in             SettingsInput
+		in             *qroutonv1.SettingsInput
 		validateEditor func([]string) error
 		validateLaunch func(map[string][]string) error
 		wantField      string
 	}{
-		{name: "no orgs", in: SettingsInput{Root: t.TempDir()}, wantField: "orgs"},
+		{name: "no orgs", in: &qroutonv1.SettingsInput{Root: t.TempDir()}, wantField: "orgs"},
 		{
 			name:      "orgs are all blank",
-			in:        SettingsInput{Orgs: []string{"", "   "}, Root: t.TempDir()},
+			in:        &qroutonv1.SettingsInput{Orgs: []string{"", "   "}, Root: t.TempDir()},
 			wantField: "orgs",
 		},
-		{name: "empty root", in: SettingsInput{Orgs: []string{"acme"}, Root: "   "}, wantField: "root"},
+		{name: "empty root", in: &qroutonv1.SettingsInput{Orgs: []string{"acme"}, Root: "   "}, wantField: "root"},
 		{
 			name:      "root cannot be created",
-			in:        SettingsInput{Orgs: []string{"acme"}, Root: filepath.Join(unwritable, "sub")},
+			in:        &qroutonv1.SettingsInput{Orgs: []string{"acme"}, Root: filepath.Join(unwritable, "sub")},
 			wantField: "root",
 		},
 		{
 			name:      "editor does not shlex-split",
-			in:        SettingsInput{Orgs: []string{"acme"}, Root: t.TempDir(), Editor: `vim "`},
+			in:        &qroutonv1.SettingsInput{Orgs: []string{"acme"}, Root: t.TempDir(), Editor: `vim "`},
 			wantField: "editor",
 		},
 		{
 			name:           "editor refused by validateEditor",
-			in:             SettingsInput{Orgs: []string{"acme"}, Root: t.TempDir(), Editor: "vim {}"},
+			in:             &qroutonv1.SettingsInput{Orgs: []string{"acme"}, Root: t.TempDir(), Editor: "vim {}"},
 			validateEditor: func([]string) error { return errors.New("vim is not installed") },
 			wantField:      "editor",
 		},
 		{
 			name:      "launch is not valid json",
-			in:        SettingsInput{Orgs: []string{"acme"}, Root: t.TempDir(), Launch: "{not json"},
+			in:        &qroutonv1.SettingsInput{Orgs: []string{"acme"}, Root: t.TempDir(), Launch: "{not json"},
 			wantField: "launch",
 		},
 		{
 			name:           "launch refused by validateLaunch",
-			in:             SettingsInput{Orgs: []string{"acme"}, Root: t.TempDir(), Launch: `{"claude": ["claude"]}`},
+			in:             &qroutonv1.SettingsInput{Orgs: []string{"acme"}, Root: t.TempDir(), Launch: `{"claude": ["claude"]}`},
 			validateLaunch: func(map[string][]string) error { return errors.New("nope") },
 			wantField:      "launch",
 		},
@@ -307,7 +309,7 @@ func TestSettingsSaveRefusesAnEmptyOwnerListAndWritesNothing(t *testing.T) {
 
 	root := filepath.Join(t.TempDir(), "sessions")
 	for _, orgs := range [][]string{nil, {}, {"", "   "}} {
-		_, err := s.Save(SettingsInput{Orgs: orgs, Root: root})
+		_, err := s.Save(&qroutonv1.SettingsInput{Orgs: orgs, Root: root})
 		if !errors.Is(err, ErrNoOwners) {
 			t.Fatalf("Save(%q) error = %v, want ErrNoOwners", orgs, err)
 		}
@@ -343,7 +345,7 @@ func TestSettingsSaveKeepsTheJSONErrorMessageVerbatim(t *testing.T) {
 		t.Fatal("test fixture is valid JSON; pick a genuinely malformed one")
 	}
 
-	_, err := s.Save(SettingsInput{Orgs: []string{"acme"}, Root: t.TempDir(), Launch: "{not json"})
+	_, err := s.Save(&qroutonv1.SettingsInput{Orgs: []string{"acme"}, Root: t.TempDir(), Launch: "{not json"})
 	if err == nil {
 		t.Fatal("Save accepted malformed JSON")
 	}
@@ -371,8 +373,8 @@ func TestSettingsSaveRefusesAnInvalidStickerBeforeWritingEitherFile(t *testing.T
 			cfg := &config.Config{Orgs: []string{"acme"}, Root: t.TempDir()}
 			s := testSettings(t, cfg, nil, nil, nil)
 
-			_, err := s.Save(SettingsInput{
-				Orgs: cfg.Orgs, Root: cfg.Root, Stickers: tc.edit(defaultStickers()),
+			_, err := s.Save(&qroutonv1.SettingsInput{
+				Orgs: cfg.Orgs, Root: cfg.Root, Stickers: stickerMessages(tc.edit(defaultStickers())),
 			})
 			if err == nil || !strings.HasPrefix(err.Error(), tc.field) {
 				t.Fatalf("Save error = %v, want %q", err, tc.field)
@@ -392,7 +394,7 @@ func TestSettingsSaveGivesNewStickersAnIdAndKeepsExistingOnes(t *testing.T) {
 	cfg := &config.Config{Orgs: []string{"acme"}, Root: t.TempDir()}
 	s := testSettings(t, cfg, nil, nil, nil)
 	in := append(defaultStickers(), config.Sticker{Colour: "pink", Symbol: "heart", Label: " Ship it "})
-	if _, err := s.Save(SettingsInput{Orgs: cfg.Orgs, Root: cfg.Root, Stickers: in}); err != nil {
+	if _, err := s.Save(&qroutonv1.SettingsInput{Orgs: cfg.Orgs, Root: cfg.Root, Stickers: stickerMessages(in)}); err != nil {
 		t.Fatal(err)
 	}
 	onDisk, err := config.ReadFile()
@@ -418,7 +420,7 @@ func TestSettingsSaveKeepsAnEmptyStickerList(t *testing.T) {
 	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
 	cfg := &config.Config{Orgs: []string{"acme"}, Root: t.TempDir()}
 	s := testSettings(t, cfg, nil, nil, nil)
-	if _, err := s.Save(SettingsInput{Orgs: cfg.Orgs, Root: cfg.Root, Stickers: []config.Sticker{}}); err != nil {
+	if _, err := s.Save(&qroutonv1.SettingsInput{Orgs: cfg.Orgs, Root: cfg.Root, Stickers: stickerMessages([]config.Sticker{})}); err != nil {
 		t.Fatal(err)
 	}
 	reloaded, err := config.ReadFile()
@@ -439,12 +441,12 @@ func TestSettingsSaveWritesTheFileAndUpdatesEveryLiveFieldExceptRoot(t *testing.
 	s := testSettings(t, cfg, nil, nil, nil)
 
 	newRoot := t.TempDir()
-	result, err := s.Save(SettingsInput{
+	result, err := s.Save(&qroutonv1.SettingsInput{
 		Orgs:     []string{" acme ", "acme", "", "second-org"},
 		Root:     newRoot,
 		Editor:   "code --wait {}",
 		Launch:   `{"claude": ["claude", "--verbose"]}`,
-		Stickers: []config.Sticker{{ID: "star", Colour: "blue", Symbol: "star", Label: " Priority "}},
+		Stickers: stickerMessages([]config.Sticker{{ID: "star", Colour: "blue", Symbol: "star", Label: " Priority "}}),
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -505,10 +507,10 @@ func TestSettingsSaveWakesChromeOnceOnlyWhenNormalisedStickersChange(t *testing.
 	wakes := 0
 	s.wakeChrome = func() { wakes++ }
 
-	save := func(stickers []config.Sticker) SaveResult {
+	save := func(stickers []config.Sticker) *qroutonv1.SaveResult {
 		t.Helper()
-		result, err := s.Save(SettingsInput{
-			Orgs: cfg.Orgs, Root: root, Stickers: stickers,
+		result, err := s.Save(&qroutonv1.SettingsInput{
+			Orgs: cfg.Orgs, Root: root, Stickers: stickerMessages(stickers),
 		})
 		if err != nil {
 			t.Fatal(err)
@@ -560,8 +562,8 @@ func TestSettingsSaveDoesNotWakeChromeWhenConfigWriteFails(t *testing.T) {
 
 	stickers := defaultStickers()
 	stickers[0].Label = "Priority"
-	if _, err := s.Save(SettingsInput{
-		Orgs: []string{"acme", "other"}, Root: root, Stickers: stickers,
+	if _, err := s.Save(&qroutonv1.SettingsInput{
+		Orgs: []string{"acme", "other"}, Root: root, Stickers: stickerMessages(stickers),
 	}); err == nil {
 		t.Fatal("Save succeeded despite an unwritable config path")
 	}
@@ -636,8 +638,8 @@ func TestSettingsSaveKeepsTheWelcomedMarker(t *testing.T) {
 	writeConfigFile(t, cfg)
 	s := testSettings(t, cfg, nil, nil, nil)
 
-	if _, err := s.Save(SettingsInput{
-		Orgs: []string{"acme"}, Root: root, Stickers: defaultStickers(),
+	if _, err := s.Save(&qroutonv1.SettingsInput{
+		Orgs: []string{"acme"}, Root: root, Stickers: stickerMessages(defaultStickers()),
 	}); err != nil {
 		t.Fatal(err)
 	}
@@ -666,7 +668,7 @@ func TestSettingsSaveKeepsBrowserStart(t *testing.T) {
 	writeConfigFile(t, cfg)
 	s := testSettings(t, cfg, nil, nil, nil)
 
-	if _, err := s.Save(SettingsInput{Orgs: []string{"acme"}, Root: root, Stickers: defaultStickers()}); err != nil {
+	if _, err := s.Save(&qroutonv1.SettingsInput{Orgs: []string{"acme"}, Root: root, Stickers: stickerMessages(defaultStickers())}); err != nil {
 		t.Fatal(err)
 	}
 	raw, err := os.ReadFile(config.Path())
@@ -698,8 +700,8 @@ func TestSettingsSaveRestartRequiredComparesNormalisedRootsAndClearsOnRevert(t *
 	cfg := &config.Config{Root: liveRoot}
 	s := testSettings(t, cfg, nil, nil, nil)
 
-	result, err := s.Save(SettingsInput{
-		Orgs: []string{"acme"}, Root: "~/work/", Stickers: defaultStickers(),
+	result, err := s.Save(&qroutonv1.SettingsInput{
+		Orgs: []string{"acme"}, Root: "~/work/", Stickers: stickerMessages(defaultStickers()),
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -708,8 +710,8 @@ func TestSettingsSaveRestartRequiredComparesNormalisedRootsAndClearsOnRevert(t *
 		t.Fatal("retyping the live root with ~ and a trailing slash asked for a restart")
 	}
 
-	result, err = s.Save(SettingsInput{
-		Root: liveRoot, Orgs: []string{"acme"}, Stickers: defaultStickers(),
+	result, err = s.Save(&qroutonv1.SettingsInput{
+		Root: liveRoot, Orgs: []string{"acme"}, Stickers: stickerMessages(defaultStickers()),
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -719,8 +721,8 @@ func TestSettingsSaveRestartRequiredComparesNormalisedRootsAndClearsOnRevert(t *
 	}
 
 	otherRoot := t.TempDir()
-	result, err = s.Save(SettingsInput{
-		Orgs: []string{"acme"}, Root: otherRoot, Stickers: defaultStickers(),
+	result, err = s.Save(&qroutonv1.SettingsInput{
+		Orgs: []string{"acme"}, Root: otherRoot, Stickers: stickerMessages(defaultStickers()),
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -732,8 +734,8 @@ func TestSettingsSaveRestartRequiredComparesNormalisedRootsAndClearsOnRevert(t *
 		t.Fatalf("live root mutated to %q", cfg.Root)
 	}
 
-	result, err = s.Save(SettingsInput{
-		Orgs: []string{"acme"}, Root: liveRoot, Stickers: defaultStickers(),
+	result, err = s.Save(&qroutonv1.SettingsInput{
+		Orgs: []string{"acme"}, Root: liveRoot, Stickers: stickerMessages(defaultStickers()),
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -754,13 +756,13 @@ func TestSettingsSaveAnnouncesOrgsThatChanged(t *testing.T) {
 		}
 	})
 
-	if _, err := s.Save(SettingsInput{
-		Orgs: []string{"acme", "other"}, Root: cfg.Root, Stickers: defaultStickers(),
+	if _, err := s.Save(&qroutonv1.SettingsInput{
+		Orgs: []string{"acme", "other"}, Root: cfg.Root, Stickers: stickerMessages(defaultStickers()),
 	}); err != nil {
 		t.Fatalf("Save: %v", err)
 	}
-	if _, err := s.Save(SettingsInput{
-		Orgs: []string{"acme", "other"}, Root: cfg.Root, Stickers: defaultStickers(),
+	if _, err := s.Save(&qroutonv1.SettingsInput{
+		Orgs: []string{"acme", "other"}, Root: cfg.Root, Stickers: stickerMessages(defaultStickers()),
 	}); err != nil {
 		t.Fatalf("Save: %v", err)
 	}
@@ -806,18 +808,18 @@ func TestOverlappingSettingsSavesAnnounceOrgsInCommitOrder(t *testing.T) {
 
 	firstDone := make(chan error, 1)
 	go func() {
-		_, err := first.Save(SettingsInput{
+		_, err := first.Save(&qroutonv1.SettingsInput{
 			Orgs: []string{"first"}, Root: root,
-			Stickers: defaultStickers(),
+			Stickers: stickerMessages(defaultStickers()),
 		})
 		firstDone <- err
 	}()
 	<-firstEmitting
 	secondDone := make(chan error, 1)
 	go func() {
-		_, err := second.Save(SettingsInput{
+		_, err := second.Save(&qroutonv1.SettingsInput{
 			Orgs: []string{"second"}, Root: root, Editor: "code",
-			Stickers: defaultStickers(),
+			Stickers: stickerMessages(defaultStickers()),
 		})
 		secondDone <- err
 	}()
@@ -869,8 +871,8 @@ func TestSettingsChimeReadsOnForAnUntouchedConfigAndSavesAsQuiet(t *testing.T) {
 		t.Fatal("a config that never mentioned the chime loads it as off")
 	}
 
-	input := SettingsInput{
-		Orgs: cfg.Orgs, Root: cfg.Root, Stickers: defaultStickers(),
+	input := &qroutonv1.SettingsInput{
+		Orgs: cfg.Orgs, Root: cfg.Root, Stickers: stickerMessages(defaultStickers()),
 	}
 	if _, err := s.Save(input); err != nil {
 		t.Fatal(err)
@@ -895,11 +897,11 @@ func TestSettingsChimeReadsOnForAnUntouchedConfigAndSavesAsQuiet(t *testing.T) {
 func TestSettingsLoadAnswersTheEffectiveUIScaleAndItsSteps(t *testing.T) {
 	for _, tc := range []struct{ stored, want int }{{0, 100}, {130, 130}, {85, 100}} {
 		view := testSettings(t, &config.Config{UIScale: tc.stored}, nil, nil, nil).Load()
-		if view.UIScale != tc.want {
-			t.Fatalf("stored %d loads as %d, want %d", tc.stored, view.UIScale, tc.want)
+		if int(view.UiScale) != tc.want {
+			t.Fatalf("stored %d loads as %d, want %d", tc.stored, view.UiScale, tc.want)
 		}
-		if !reflect.DeepEqual(view.UIScaleSteps, config.UIScaleSteps()) {
-			t.Fatalf("steps = %v", view.UIScaleSteps)
+		if !slices.Equal(view.UiScaleSteps, int32s(config.UIScaleSteps())) {
+			t.Fatalf("steps = %v", view.UiScaleSteps)
 		}
 	}
 }
@@ -909,8 +911,8 @@ func TestSettingsSaveRefusesAnOffGridUIScaleAndWritesNothing(t *testing.T) {
 		t.Setenv("XDG_CONFIG_HOME", t.TempDir())
 		cfg := &config.Config{Orgs: []string{"acme"}, Root: t.TempDir()}
 		s := testSettings(t, cfg, nil, nil, nil)
-		_, err := s.Save(SettingsInput{
-			Orgs: cfg.Orgs, Root: cfg.Root, Stickers: defaultStickers(), UIScale: scale,
+		_, err := s.Save(&qroutonv1.SettingsInput{
+			Orgs: cfg.Orgs, Root: cfg.Root, Stickers: stickerMessages(defaultStickers()), UiScale: int32(scale),
 		})
 		if !errors.Is(err, ErrUIScale) || !strings.HasPrefix(err.Error(), settingsFieldUIScale+": ") {
 			t.Fatalf("scale %d: error = %v", scale, err)
@@ -931,9 +933,9 @@ func TestSettingsSaveAnnouncesTheUIScaleOnlyWhenItChanges(t *testing.T) {
 			announced = append(announced, payload.(int))
 		}
 	})
-	input := SettingsInput{Orgs: cfg.Orgs, Root: cfg.Root, Stickers: defaultStickers()}
+	input := &qroutonv1.SettingsInput{Orgs: cfg.Orgs, Root: cfg.Root, Stickers: stickerMessages(defaultStickers())}
 	for _, scale := range []int{100, 150, 150, 0} {
-		input.UIScale = scale
+		input.UiScale = int32(scale)
 		if _, err := s.Save(input); err != nil {
 			t.Fatalf("Save(%d): %v", scale, err)
 		}
@@ -947,8 +949,8 @@ func TestSettingsSaveStoresTheUIScaleAndDropsItAtTheDefault(t *testing.T) {
 	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
 	cfg := &config.Config{Orgs: []string{"acme"}, Root: t.TempDir()}
 	s := testSettings(t, cfg, nil, nil, nil)
-	input := SettingsInput{
-		Orgs: cfg.Orgs, Root: cfg.Root, Stickers: defaultStickers(), UIScale: 150,
+	input := &qroutonv1.SettingsInput{
+		Orgs: cfg.Orgs, Root: cfg.Root, Stickers: stickerMessages(defaultStickers()), UiScale: 150,
 	}
 	if _, err := s.Save(input); err != nil {
 		t.Fatal(err)
@@ -960,7 +962,7 @@ func TestSettingsSaveStoresTheUIScaleAndDropsItAtTheDefault(t *testing.T) {
 	if !strings.Contains(string(b), `"uiScale": 150`) || cfg.EffectiveUIScale() != 150 {
 		t.Fatalf("150 left live %d and wrote %s", cfg.EffectiveUIScale(), b)
 	}
-	input.UIScale = 100
+	input.UiScale = 100
 	if _, err := s.Save(input); err != nil {
 		t.Fatal(err)
 	}
@@ -1033,9 +1035,9 @@ func TestAdjustUIScaleStepsClampsAndResets(t *testing.T) {
 	}
 }
 
-func thoughtsInput(rows ...ThoughtsRow) SettingsInput {
-	return SettingsInput{Orgs: []string{"acme"}, Stickers: defaultStickers(),
-		Thoughts: ThoughtsInput{Roots: rows}}
+func thoughtsInput(rows ...*qroutonv1.ThoughtsRow) *qroutonv1.SettingsInput {
+	return &qroutonv1.SettingsInput{Orgs: []string{"acme"}, Stickers: stickerMessages(defaultStickers()),
+		Thoughts: &qroutonv1.ThoughtsInput{Roots: rows}}
 }
 
 func TestSettingsLoadAnswersTheThoughtsFoldersAndTheDerivedDefault(t *testing.T) {
@@ -1044,19 +1046,19 @@ func TestSettingsLoadAnswersTheThoughtsFoldersAndTheDerivedDefault(t *testing.T)
 	}}}
 	writeConfigFile(t, cfg)
 	got := testSettings(t, cfg, nil, nil, nil).Load().Thoughts
-	want := ThoughtsView{Derived: "/sessions/thoughts", Roots: []ThoughtsRow{{ID: "work", Path: "/sync/work", Orgs: "acme, acme-labs", Missing: true}}}
-	if !reflect.DeepEqual(got, want) {
+	want := &qroutonv1.ThoughtsView{Derived: "/sessions/thoughts", Roots: []*qroutonv1.ThoughtsRow{{Id: "work", Path: "/sync/work", Orgs: "acme, acme-labs", Missing: true}}}
+	if !proto.Equal(got, want) {
 		t.Fatalf("thoughts = %+v, want %+v", got, want)
 	}
 }
 
 func TestSettingsSaveRefusesThoughtsFoldersThatCouldMixMaterialBeforeWritingEitherFile(t *testing.T) {
 	shared := t.TempDir()
-	for name, rows := range map[string][]ThoughtsRow{
-		"org on two folders":  {{ID: "a", Path: shared + "/a", Orgs: "acme"}, {ID: "b", Path: shared + "/b", Orgs: "other, ACME"}},
-		"overlapping folders": {{ID: "a", Path: shared, Orgs: "acme"}, {ID: "b", Path: shared + "/b", Orgs: "other"}},
-		"reserved id":         {{ID: "default", Path: shared, Orgs: "acme"}},
-		"bad id":              {{ID: "no spaces", Path: shared, Orgs: "acme"}},
+	for name, rows := range map[string][]*qroutonv1.ThoughtsRow{
+		"org on two folders":  {{Id: "a", Path: shared + "/a", Orgs: "acme"}, {Id: "b", Path: shared + "/b", Orgs: "other, ACME"}},
+		"overlapping folders": {{Id: "a", Path: shared, Orgs: "acme"}, {Id: "b", Path: shared + "/b", Orgs: "other"}},
+		"reserved id":         {{Id: "default", Path: shared, Orgs: "acme"}},
+		"bad id":              {{Id: "no spaces", Path: shared, Orgs: "acme"}},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Setenv("XDG_CONFIG_HOME", t.TempDir())
@@ -1182,9 +1184,9 @@ func TestSettingsSaveUnderOverridesWritesTheFileAsTypedAndKeepsTheOverridesLive(
 	s, cfg, override := overriddenSettings(t)
 	view := s.Load()
 
-	res, err := s.Save(SettingsInput{
+	res, err := s.Save(&qroutonv1.SettingsInput{
 		Orgs: view.Orgs, Root: view.Root, Stickers: view.Stickers, Chime: false,
-		Thoughts: ThoughtsInput{Default: view.Thoughts.Default, Roots: view.Thoughts.Roots},
+		Thoughts: &qroutonv1.ThoughtsInput{DefaultRoot: view.Thoughts.DefaultRoot, Roots: view.Thoughts.Roots},
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -1214,9 +1216,9 @@ func TestSettingsSaveUnderOverridesWritesTheFileAsTypedAndKeepsTheOverridesLive(
 func TestSettingsSaveUnderAnOverrideAsksForARestartWhenTheFileRootChanges(t *testing.T) {
 	s, _, _ := overriddenSettings(t)
 	view := s.Load()
-	res, err := s.Save(SettingsInput{
+	res, err := s.Save(&qroutonv1.SettingsInput{
 		Orgs: view.Orgs, Root: t.TempDir(), Stickers: view.Stickers,
-		Thoughts: ThoughtsInput{Default: view.Thoughts.Default, Roots: view.Thoughts.Roots},
+		Thoughts: &qroutonv1.ThoughtsInput{DefaultRoot: view.Thoughts.DefaultRoot, Roots: view.Thoughts.Roots},
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -1229,8 +1231,8 @@ func TestSettingsSaveUnderAnOverrideAsksForARestartWhenTheFileRootChanges(t *tes
 func TestSettingsSaveUnderAnOverrideKeepsTheRestartUntilTheRootIsTypedBack(t *testing.T) {
 	s, _, _ := overriddenSettings(t)
 	view := s.Load()
-	in := SettingsInput{Orgs: view.Orgs, Root: t.TempDir(), Stickers: view.Stickers,
-		Thoughts: ThoughtsInput{Default: view.Thoughts.Default, Roots: view.Thoughts.Roots}}
+	in := &qroutonv1.SettingsInput{Orgs: view.Orgs, Root: t.TempDir(), Stickers: view.Stickers,
+		Thoughts: &qroutonv1.ThoughtsInput{DefaultRoot: view.Thoughts.DefaultRoot, Roots: view.Thoughts.Roots}}
 	for _, step := range []struct {
 		root string
 		want bool
@@ -1255,7 +1257,7 @@ func TestSettingsSaveAcceptsNoOrgsWhileQROUTONORGSSuppliesThem(t *testing.T) {
 	}
 	s := testSettings(t, cfg, nil, nil, nil)
 	view := s.Load()
-	if _, err := s.Save(SettingsInput{Orgs: view.Orgs, Root: view.Root, Stickers: view.Stickers}); err != nil {
+	if _, err := s.Save(&qroutonv1.SettingsInput{Orgs: view.Orgs, Root: view.Root, Stickers: view.Stickers}); err != nil {
 		t.Fatalf("Save with orgs only from the env = %v", err)
 	}
 	if onDisk, _ := config.ReadFile(); len(onDisk.Orgs) != 0 {
@@ -1277,7 +1279,7 @@ func TestSettingsSaveLeavesAnUnsetRootUnsetWhenTheDefaultIsKept(t *testing.T) {
 	}
 	s := testSettings(t, cfg, nil, nil, nil)
 	view := s.Load()
-	res, err := s.Save(SettingsInput{Orgs: view.Orgs, Root: view.Root, Stickers: view.Stickers})
+	res, err := s.Save(&qroutonv1.SettingsInput{Orgs: view.Orgs, Root: view.Root, Stickers: view.Stickers})
 	if err != nil || res.RestartRequired {
 		t.Fatalf("Save = %+v, %v", res, err)
 	}
@@ -1294,7 +1296,7 @@ func TestSettingsSaveThatAddsAThoughtsFolderAsksForARelaunchAndHoldsItBack(t *te
 	s := testSettings(t, cfg, nil, nil, nil)
 	s.reconfigure = func(*config.Config) error { reconfigures++; return nil }
 
-	in := thoughtsInput(ThoughtsRow{ID: "work", Path: shared, Orgs: "acme"})
+	in := thoughtsInput(&qroutonv1.ThoughtsRow{Id: "work", Path: shared, Orgs: "acme"})
 	in.Root = root
 	res, err := s.Save(in)
 	if err != nil {
@@ -1324,8 +1326,8 @@ func TestSettingsSaveThatChangesTheDefaultThoughtsFolderAsksForARelaunch(t *test
 	root := t.TempDir()
 	cfg := &config.Config{Root: root}
 	s := testSettings(t, cfg, nil, nil, nil)
-	in := SettingsInput{Root: root, Orgs: []string{"acme"}, Stickers: defaultStickers(),
-		Thoughts: ThoughtsInput{Default: t.TempDir()}}
+	in := &qroutonv1.SettingsInput{Root: root, Orgs: []string{"acme"}, Stickers: stickerMessages(defaultStickers()),
+		Thoughts: &qroutonv1.ThoughtsInput{DefaultRoot: t.TempDir()}}
 	res, err := s.Save(in)
 	if err != nil || !res.RestartRequired {
 		t.Fatalf("Save = %+v, %v", res, err)
@@ -1343,8 +1345,8 @@ func TestSettingsSaveThatLeavesThoughtsAloneDoesNotReconfigureSearch(t *testing.
 	s := testSettings(t, cfg, nil, nil, nil)
 	s.reconfigure = func(*config.Config) error { reconfigures++; return nil }
 	view := s.Load()
-	in := SettingsInput{Orgs: []string{"other"}, Root: root, Stickers: defaultStickers(),
-		Thoughts: ThoughtsInput{Default: view.Thoughts.Default, Roots: view.Thoughts.Roots}}
+	in := &qroutonv1.SettingsInput{Orgs: []string{"other"}, Root: root, Stickers: stickerMessages(defaultStickers()),
+		Thoughts: &qroutonv1.ThoughtsInput{DefaultRoot: view.Thoughts.DefaultRoot, Roots: view.Thoughts.Roots}}
 	if _, err := s.Save(in); err != nil {
 		t.Fatal(err)
 	}
@@ -1375,7 +1377,7 @@ func TestSettingsSaveThatChangesTheRootHoldsBackItsThoughtsFoldersUntilTheRelaun
 	s := testSettings(t, cfg, nil, nil, nil)
 	s.reconfigure = func(c *config.Config) error { reconfigures++; return ReconfigureVault(set)(c) }
 
-	in := thoughtsInput(ThoughtsRow{ID: "work", Path: shared, Orgs: "acme"})
+	in := thoughtsInput(&qroutonv1.ThoughtsRow{Id: "work", Path: shared, Orgs: "acme"})
 	in.Root = newRoot
 	res, err := s.Save(in)
 	if err != nil || !res.RestartRequired {
@@ -1419,15 +1421,15 @@ func fakeGitHubCLI(t *testing.T, script string) {
 func TestSettingsGitHubStatusReportsEachCredentialStateAndWhatGitHubSaid(t *testing.T) {
 	cases := []struct {
 		name, script, env string
-		want              GitHubStatus
+		want              *qroutonv1.GitHubStatus
 	}{
-		{"cli", "echo gho_cli", "", GitHubStatus{State: github.CredentialCLI, Check: github.TokenValid, Login: "gho_cli-user", Variable: "GITHUB_TOKEN"}},
-		{"env", "exit 1", "ghp_env", GitHubStatus{State: github.CredentialEnv, Check: github.TokenValid, Login: "ghp_env-user", Variable: "GITHUB_TOKEN"}},
-		{"cli rejected", "echo gho_revoked", "", GitHubStatus{State: github.CredentialCLI, Check: github.TokenRejected, Variable: "GITHUB_TOKEN"}},
-		{"env rejected", "exit 1", "ghp_revoked", GitHubStatus{State: github.CredentialEnv, Check: github.TokenRejected, Variable: "GITHUB_TOKEN"}},
-		{"unreachable", "echo gho_offline", "", GitHubStatus{State: github.CredentialCLI, Check: github.TokenUnreachable, Variable: "GITHUB_TOKEN"}},
-		{"missing", "", "", GitHubStatus{State: github.CredentialMissing, Variable: "GITHUB_TOKEN"}},
-		{"signed out", "exit 1", "", GitHubStatus{State: github.CredentialSignedOut, Variable: "GITHUB_TOKEN"}},
+		{"cli", "echo gho_cli", "", &qroutonv1.GitHubStatus{State: string(github.CredentialCLI), Check: string(github.TokenValid), Login: "gho_cli-user", Variable: "GITHUB_TOKEN"}},
+		{"env", "exit 1", "ghp_env", &qroutonv1.GitHubStatus{State: string(github.CredentialEnv), Check: string(github.TokenValid), Login: "ghp_env-user", Variable: "GITHUB_TOKEN"}},
+		{"cli rejected", "echo gho_revoked", "", &qroutonv1.GitHubStatus{State: string(github.CredentialCLI), Check: string(github.TokenRejected), Variable: "GITHUB_TOKEN"}},
+		{"env rejected", "exit 1", "ghp_revoked", &qroutonv1.GitHubStatus{State: string(github.CredentialEnv), Check: string(github.TokenRejected), Variable: "GITHUB_TOKEN"}},
+		{"unreachable", "echo gho_offline", "", &qroutonv1.GitHubStatus{State: string(github.CredentialCLI), Check: string(github.TokenUnreachable), Variable: "GITHUB_TOKEN"}},
+		{"missing", "", "", &qroutonv1.GitHubStatus{State: string(github.CredentialMissing), Variable: "GITHUB_TOKEN"}},
+		{"signed out", "exit 1", "", &qroutonv1.GitHubStatus{State: string(github.CredentialSignedOut), Variable: "GITHUB_TOKEN"}},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -1445,7 +1447,7 @@ func TestSettingsGitHubStatusReportsEachCredentialStateAndWhatGitHubSaid(t *test
 				}
 				return github.TokenValid, token + "-user"
 			}
-			if got := s.GitHubStatus(); got != tc.want {
+			if got := s.GitHubStatus(t.Context()); !proto.Equal(got, tc.want) {
 				t.Fatalf("GitHubStatus() = %+v, want %+v", got, tc.want)
 			}
 			if hasToken := tc.want.Check != ""; hasToken != (asked == 1) {
@@ -1460,7 +1462,7 @@ func TestSettingsGitHubStatusRunsGHOnce(t *testing.T) {
 	fakeGitHubCLI(t, "echo run >> "+calls+"\necho gho_cli")
 	s := testSettings(t, &config.Config{}, nil, nil, nil)
 	s.checkToken = func(context.Context, string) (github.TokenCheck, string) { return github.TokenValid, "octocat" }
-	s.GitHubStatus()
+	s.GitHubStatus(t.Context())
 	got, err := os.ReadFile(calls)
 	if err != nil {
 		t.Fatal(err)

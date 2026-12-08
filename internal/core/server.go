@@ -21,8 +21,10 @@ type controlHooks struct {
 	bugReports *BugReports
 	vault      *vault.Set
 	thoughts   func() []config.ThoughtsRoot
-	picker     func(req workbench.PickerRequest) error
-	attention  func(activity string, generation uint64)
+	// search lends a vault search its context, and its release.
+	search    func() (context.Context, func(), error)
+	picker    func(req workbench.PickerRequest) error
+	attention func(activity string, generation uint64)
 	// ring asks for the session's chime, which it may already have had.
 	ring       func()
 	generation func(req workbench.RunnerGenerationRequest)
@@ -238,8 +240,11 @@ var handlers = map[string]handler{
 			if err != nil {
 				return workbench.Response{}, err
 			}
-			ctx, cancel := context.WithTimeout(context.Background(), vaultTimeout)
-			defer cancel()
+			ctx, release, err := c.hooks.search()
+			if err != nil {
+				return workbench.Response{}, err
+			}
+			defer release()
 			res, err := thoughts.Search(ctx, *req.VaultSearch)
 			return workbench.Response{VaultResult: &res}, err
 		},
@@ -289,7 +294,7 @@ func needsBugReports(c *control, _ workbench.Request) error {
 }
 
 func needsVault(c *control, _ workbench.Request) error {
-	if c.hooks.vault == nil || c.hooks.thoughts == nil {
+	if c.hooks.vault == nil || c.hooks.thoughts == nil || c.hooks.search == nil {
 		return ErrNoVault
 	}
 	return nil

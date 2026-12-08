@@ -1,0 +1,12 @@
+{
+  "repos": [
+    {
+      "base": "repos.base",
+      "id": "repos.id",
+      "role": "repos.role"
+    }
+  ],
+  "upgrades": [
+    "upgrades"
+  ]
+}

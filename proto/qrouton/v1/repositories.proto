@@ -6,6 +6,17 @@ import "google/protobuf/timestamp.proto";
 
 option go_package = "github.com/kieranajp/qrouton/internal/api/gen/qrouton/v1;qroutonv1";
 
+// RepositoryService answers the repositories the configured owners hold, and
+// the owners themselves.
+service RepositoryService {
+  rpc Cached(RepositoryServiceCachedRequest) returns (RepositoryServiceCachedResponse);
+  rpc Select(RepositoryServiceSelectRequest) returns (RepositoryServiceSelectResponse);
+  rpc Branches(RepositoryServiceBranchesRequest) returns (RepositoryServiceBranchesResponse);
+  // Refresh answers the generation its RepositoryRefresh events carry.
+  rpc Refresh(RepositoryServiceRefreshRequest) returns (RepositoryServiceRefreshResponse);
+  rpc ListOrgs(RepositoryServiceListOrgsRequest) returns (RepositoryServiceListOrgsResponse);
+}
+
 message Repository {
   string name = 1;
   string org = 2;
@@ -21,4 +32,61 @@ message RepositoryRefresh {
   string state = 3;
   repeated Repository repos = 4;
   string error = 5;
+}
+
+// RepoPick is one picked row, by id. An empty base takes the default branch.
+message RepoPick {
+  string id = 1;
+  string role = 2;
+  string base = 3;
+}
+
+// RepoSelection is a pick resolved against the cached list. Its keys are the
+// untagged Go field names the page has always read.
+message RepoSelection {
+  Repository repo = 1 [json_name = "Repo"];
+  string role = 2 [json_name = "Role"];
+  string base = 3 [json_name = "Base"];
+}
+
+// BranchList is a repository's branches, the default first. A failed listing
+// holds the default alone and says why in error.
+message BranchList {
+  repeated string branches = 1;
+  string default_branch = 2 [json_name = "default"];
+  string error = 3;
+}
+
+message RepositoryServiceCachedRequest {}
+
+message RepositoryServiceCachedResponse {
+  repeated Repository repos = 1;
+}
+
+message RepositoryServiceSelectRequest {
+  repeated RepoPick picks = 1;
+}
+
+message RepositoryServiceSelectResponse {
+  repeated RepoSelection selections = 1;
+}
+
+message RepositoryServiceBranchesRequest {
+  string id = 1;
+}
+
+message RepositoryServiceBranchesResponse {
+  BranchList branches = 1;
+}
+
+message RepositoryServiceRefreshRequest {}
+
+message RepositoryServiceRefreshResponse {
+  int32 generation = 1;
+}
+
+message RepositoryServiceListOrgsRequest {}
+
+message RepositoryServiceListOrgsResponse {
+  repeated string orgs = 1;
 }

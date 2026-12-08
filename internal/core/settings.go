@@ -13,6 +13,7 @@ import (
 	"strings"
 
 	"github.com/google/shlex"
+	qroutonv1 "github.com/kieranajp/qrouton/internal/api/gen/qrouton/v1"
 	"github.com/kieranajp/qrouton/internal/assembly"
 	"github.com/kieranajp/qrouton/internal/config"
 	"github.com/kieranajp/qrouton/internal/github"
@@ -20,90 +21,6 @@ import (
 	"github.com/kieranajp/qrouton/internal/lineartools"
 	"github.com/kieranajp/qrouton/internal/randomid"
 )
-
-// SettingsView carries the editable config, and what Install would write for Linear.
-type SettingsView struct {
-	Orgs         []string         `json:"orgs"`
-	Root         string           `json:"root"`
-	Editor       string           `json:"editor"`
-	Launch       string           `json:"launch"`
-	Linear       LinearView       `json:"linear"`
-	Stickers     []config.Sticker `json:"stickers"`
-	Chime        bool             `json:"chime"`
-	UIScale      int              `json:"uiScale"`
-	UIScaleSteps []int            `json:"uiScaleSteps"`
-	Thoughts     ThoughtsView     `json:"thoughts"`
-	Pinned       SettingsPinned   `json:"pinned"`
-	Runners      []RunnerLegend   `json:"runners"`
-}
-
-// LinearView is the coding-tools.json entry Install writes. Replaces means the
-// file already holds a different one; Error says why neither could be read.
-type LinearView struct {
-	Path     string `json:"path"`
-	Snippet  string `json:"snippet"`
-	Replaces bool   `json:"replaces"`
-	Error    string `json:"error,omitempty"`
-}
-
-// RunnerLegend names a runner id the launch overrides may key on.
-type RunnerLegend struct {
-	ID    string `json:"id"`
-	Label string `json:"label"`
-}
-
-// SettingsPinned names the fields an environment variable overrides for this run.
-type SettingsPinned struct {
-	Root bool `json:"root"`
-	Orgs bool `json:"orgs"`
-}
-
-type ThoughtsView struct {
-	Default string        `json:"default"`
-	Derived string        `json:"derived"`
-	Roots   []ThoughtsRow `json:"roots"`
-}
-
-type ThoughtsInput struct {
-	Default string        `json:"default"`
-	Roots   []ThoughtsRow `json:"roots"`
-}
-
-// ThoughtsRow carries a shared folder's orgs as the comma-separated text the
-// panel edits. Missing reports on Load only, and Save ignores it.
-type ThoughtsRow struct {
-	ID      string `json:"id"`
-	Path    string `json:"path"`
-	Orgs    string `json:"orgs"`
-	Missing bool   `json:"missing,omitempty"`
-}
-
-// GitHubStatus is the credential the app would use and what GitHub said about
-// it. Check is empty when there is no token to ask about.
-type GitHubStatus struct {
-	State    github.Credential `json:"state"`
-	Check    github.TokenCheck `json:"check"`
-	Login    string            `json:"login"`
-	Variable string            `json:"variable"`
-}
-
-type SettingsInput struct {
-	Orgs     []string         `json:"orgs"`
-	Root     string           `json:"root"`
-	Editor   string           `json:"editor"`
-	Launch   string           `json:"launch"`
-	Stickers []config.Sticker `json:"stickers"`
-	Chime    bool             `json:"chime"`
-	UIScale  int              `json:"uiScale"`
-	Thoughts ThoughtsInput    `json:"thoughts"`
-}
-
-// SaveResult reports whether the process needs to end for a changed Root or
-// changed thoughts folders to take effect. Nothing else Settings saves needs a
-// restart.
-type SaveResult struct {
-	RestartRequired bool `json:"restartRequired"`
-}
 
 type Settings struct {
 	cfg            *config.Config
@@ -146,7 +63,7 @@ func newSettings(cfg *config.Config, events Events, validateEditor func([]string
 
 // Load shows root, orgs and thoughts as config.json holds them, so a Save
 // never writes back an environment override or an expanded ~.
-func (s *Settings) Load() SettingsView {
+func (s *Settings) Load() *qroutonv1.SettingsView {
 	cfg := s.cfg.Snapshot()
 	file, err := config.ReadFile()
 	if err != nil {
@@ -162,24 +79,24 @@ func (s *Settings) Load() SettingsView {
 			launch = string(b)
 		}
 	}
-	return SettingsView{
-		Orgs:         file.Orgs,
+	return &qroutonv1.SettingsView{
+		Orgs:         slices.Clone(file.Orgs),
 		Root:         root,
 		Editor:       editorCommand(cfg.Editor),
 		Launch:       launch,
 		Linear:       s.linearView(),
-		Stickers:     cfg.EffectiveStickers(),
+		Stickers:     stickerMessages(cfg.EffectiveStickers()),
 		Chime:        !cfg.Quiet,
-		UIScale:      cfg.EffectiveUIScale(),
-		UIScaleSteps: config.UIScaleSteps(),
+		UiScale:      int32(cfg.EffectiveUIScale()),
+		UiScaleSteps: int32s(config.UIScaleSteps()),
 		Thoughts:     thoughtsView(file.Thoughts, root),
-		Pinned:       SettingsPinned{Root: config.RootOverridden(), Orgs: config.OrgsOverridden()},
+		Pinned:       &qroutonv1.SettingsPinned{Root: config.RootOverridden(), Orgs: config.OrgsOverridden()},
 		Runners:      s.runnerLegend(),
 	}
 }
 
-func (s *Settings) runnerLegend() []RunnerLegend {
-	legend := []RunnerLegend{}
+func (s *Settings) runnerLegend() []*qroutonv1.RunnerLegend {
+	legend := []*qroutonv1.RunnerLegend{}
 	if s.runners == nil {
 		return legend
 	}
@@ -188,33 +105,33 @@ func (s *Settings) runnerLegend() []RunnerLegend {
 		return legend
 	}
 	for _, r := range runners {
-		legend = append(legend, RunnerLegend{ID: r.ID, Label: r.Label})
+		legend = append(legend, &qroutonv1.RunnerLegend{Id: r.ID, Label: r.Label})
 	}
 	return legend
 }
 
-func thoughtsView(thoughts config.Thoughts, root string) ThoughtsView {
-	view := ThoughtsView{
-		Default: thoughts.Default,
-		Derived: config.DefaultThoughtsRoot(root),
-		Roots:   []ThoughtsRow{},
+func thoughtsView(thoughts config.Thoughts, root string) *qroutonv1.ThoughtsView {
+	view := &qroutonv1.ThoughtsView{
+		DefaultRoot: thoughts.Default,
+		Derived:     config.DefaultThoughtsRoot(root),
+		Roots:       []*qroutonv1.ThoughtsRow{},
 	}
 	for _, r := range thoughts.Roots {
 		_, err := os.Stat(config.ExpandHome(r.Path))
-		view.Roots = append(view.Roots, ThoughtsRow{
-			ID: r.ID, Path: r.Path, Orgs: strings.Join(r.Orgs, thoughtsOrgJoin), Missing: errors.Is(err, fs.ErrNotExist),
+		view.Roots = append(view.Roots, &qroutonv1.ThoughtsRow{
+			Id: r.ID, Path: r.Path, Orgs: strings.Join(r.Orgs, thoughtsOrgJoin), Missing: errors.Is(err, fs.ErrNotExist),
 		})
 	}
 	return view
 }
 
-func thoughtsFromInput(in ThoughtsInput) config.Thoughts {
-	out := config.Thoughts{Default: strings.TrimSpace(in.Default)}
-	for _, row := range in.Roots {
+func thoughtsFromInput(in *qroutonv1.ThoughtsInput) config.Thoughts {
+	out := config.Thoughts{Default: strings.TrimSpace(in.GetDefaultRoot())}
+	for _, row := range in.GetRoots() {
 		out.Roots = append(out.Roots, config.ThoughtsRoot{
-			ID:   strings.TrimSpace(row.ID),
-			Path: strings.TrimSpace(row.Path),
-			Orgs: config.NormaliseOrgs(strings.Split(row.Orgs, thoughtsOrgSplit)),
+			ID:   strings.TrimSpace(row.GetId()),
+			Path: strings.TrimSpace(row.GetPath()),
+			Orgs: config.NormaliseOrgs(strings.Split(row.GetOrgs(), thoughtsOrgSplit)),
 		})
 	}
 	return out
@@ -240,56 +157,56 @@ func editorCommand(argv []string) string {
 	return strings.Join(words, " ")
 }
 
-func (s *Settings) Save(in SettingsInput) (SaveResult, error) {
+func (s *Settings) Save(in *qroutonv1.SettingsInput) (*qroutonv1.SaveResult, error) {
 	var orgs []string
 	var root string
 	var err error
-	if config.OrgsOverridden() && len(config.NormaliseOrgs(in.Orgs)) == 0 {
-		root, _, err = validateRoot(in.Root)
+	if config.OrgsOverridden() && len(config.NormaliseOrgs(in.GetOrgs())) == 0 {
+		root, _, err = validateRoot(in.GetRoot())
 	} else {
-		orgs, root, _, err = validateOwnersAndRoot(in.Orgs, in.Root)
+		orgs, root, _, err = validateOwnersAndRoot(in.GetOrgs(), in.GetRoot())
 	}
 	if err != nil {
-		return SaveResult{}, err
+		return nil, err
 	}
 
-	editor, err := shlex.Split(in.Editor)
+	editor, err := shlex.Split(in.GetEditor())
 	if err != nil {
-		return SaveResult{}, fmt.Errorf(settingsRefusalFormat, settingsFieldEditor, err)
+		return nil, settingsRefused(settingsFieldEditor, err)
 	}
 	if len(editor) > 0 && s.validateEditor != nil {
 		if err := s.validateEditor(editor); err != nil {
-			return SaveResult{}, fmt.Errorf(settingsRefusalFormat, settingsFieldEditor, err)
+			return nil, settingsRefused(settingsFieldEditor, err)
 		}
 	}
 
 	var launch map[string][]string
-	if trimmed := strings.TrimSpace(in.Launch); trimmed != "" {
+	if trimmed := strings.TrimSpace(in.GetLaunch()); trimmed != "" {
 		if err := json.Unmarshal([]byte(trimmed), &launch); err != nil {
-			return SaveResult{}, fmt.Errorf(settingsRefusalFormat, settingsFieldLaunch, err)
+			return nil, settingsRefused(settingsFieldLaunch, err)
 		}
 		if s.validateLaunch != nil {
 			if err := s.validateLaunch(launch); err != nil {
-				return SaveResult{}, fmt.Errorf(settingsRefusalFormat, settingsFieldLaunch, err)
+				return nil, settingsRefused(settingsFieldLaunch, err)
 			}
 		}
 	}
-	stickers, err := validateStickers(in.Stickers)
+	stickers, err := validateStickers(stickersFrom(in.GetStickers()))
 	if err != nil {
-		return SaveResult{}, err
+		return nil, err
 	}
-	uiScale, err := validateUIScale(in.UIScale)
+	uiScale, err := validateUIScale(int(in.GetUiScale()))
 	if err != nil {
-		return SaveResult{}, err
+		return nil, err
 	}
 
-	thoughts := thoughtsFromInput(in.Thoughts)
+	thoughts := thoughtsFromInput(in.GetThoughts())
 	candidate := s.cfg.Snapshot()
 	candidate.Root, candidate.Thoughts = root, thoughts
 	if err := config.CheckThoughts(candidate); err != nil {
-		return SaveResult{}, fmt.Errorf(settingsWrappedFormat, settingsFieldThoughts, err)
+		return nil, settingsRefused(settingsFieldThoughts, err)
 	}
-	result := SaveResult{}
+	result := &qroutonv1.SaveResult{}
 	err = saveConfig(s.cfg, s.pinnedRoot, func(next, live *config.Config) {
 		if next.Root != "" || root != config.DefaultRoot() {
 			next.Root = root
@@ -302,7 +219,7 @@ func (s *Settings) Save(in SettingsInput) (SaveResult, error) {
 		for _, c := range []*config.Config{next, live} {
 			c.Editor, c.Launch = editor, launch
 			c.Stickers, c.StickerLabels = &stickers, nil
-			c.Quiet = !in.Chime
+			c.Quiet = !in.GetChime()
 			c.UIScale = storedUIScale(uiScale)
 		}
 	}, s.reconfigure, func(current, live *config.Config, restart bool) {
@@ -320,7 +237,7 @@ func (s *Settings) Save(in SettingsInput) (SaveResult, error) {
 		}
 	})
 	if err != nil {
-		return SaveResult{}, err
+		return nil, err
 	}
 	return result, nil
 }
@@ -334,14 +251,14 @@ func validateStickers(in []config.Sticker) ([]config.Sticker, error) {
 		field := fmt.Sprintf(stickerFieldFormat, settingsFieldStickers, i)
 		s.Label = strings.TrimSpace(s.Label)
 		if s.Label == "" {
-			return nil, fmt.Errorf(settingsRefusalFormat, field, settingsEmpty)
+			return nil, settingsRefusedText(field, settingsEmpty)
 		}
 		if err := config.CheckSticker(s); err != nil {
-			return nil, fmt.Errorf(settingsWrappedFormat, field, err)
+			return nil, settingsRefused(field, err)
 		}
 		pair := [2]string{s.Colour, s.Symbol}
 		if seen[pair] {
-			return nil, fmt.Errorf(settingsWrappedFormat, field, ErrStickerDuplicate)
+			return nil, settingsRefused(field, ErrStickerDuplicate)
 		}
 		seen[pair] = true
 		if s.ID == "" {
@@ -358,7 +275,7 @@ func validateUIScale(percent int) (int, error) {
 		return config.UIScaleDefault, nil
 	}
 	if !config.ValidUIScale(percent) {
-		return 0, fmt.Errorf(settingsWrappedFormat, settingsFieldUIScale, ErrUIScale)
+		return 0, settingsRefused(settingsFieldUIScale, ErrUIScale)
 	}
 	return percent, nil
 }
@@ -411,15 +328,16 @@ func (s *Settings) AdjustUIScale(action string) (int, error) {
 
 // GitHubStatus checks the credential each time it is asked, so Check again sees
 // a gh install or sign-in that happened since.
-func (s *Settings) GitHubStatus() GitHubStatus {
-	ctx, cancel := context.WithTimeout(context.Background(), githubCheckTimeout)
+func (s *Settings) GitHubStatus(ctx context.Context) *qroutonv1.GitHubStatus {
+	ctx, cancel := context.WithTimeout(ctx, githubCheckTimeout)
 	defer cancel()
 	state, token := github.ResolveCredential(ctx)
-	status := GitHubStatus{State: state, Variable: github.TokenEnvVar()}
+	status := &qroutonv1.GitHubStatus{State: string(state), Variable: github.TokenEnvVar()}
 	if token == "" {
 		return status
 	}
-	status.Check, status.Login = s.checkToken(ctx, token)
+	check, login := s.checkToken(ctx, token)
+	status.Check, status.Login = string(check), login
 	return status
 }
 
@@ -461,15 +379,15 @@ func (s *Settings) OpenConfig() error {
 }
 
 // InstallLinear writes qrouton's openIssue entry at once; Cancel does not undo it.
-func (s *Settings) InstallLinear() (LinearView, error) {
+func (s *Settings) InstallLinear() (*qroutonv1.LinearView, error) {
 	if err := s.linear.Install(); err != nil {
 		return s.linearView(), err
 	}
 	return s.linearView(), nil
 }
 
-func (s *Settings) linearView() LinearView {
-	view := LinearView{Path: lineartools.ConfigPath}
+func (s *Settings) linearView() *qroutonv1.LinearView {
+	view := &qroutonv1.LinearView{Path: lineartools.ConfigPath}
 	snippet, err := s.linear.Snippet()
 	if err != nil {
 		view.Error = err.Error()
@@ -510,7 +428,7 @@ func saveConfig(cfg *config.Config, pinnedRoot string, mutate func(next, live *c
 
 func checkLiveThoughts(live *config.Config) error {
 	if err := config.CheckThoughts(live); err != nil {
-		return fmt.Errorf(settingsWrappedFormat, settingsFieldThoughts, err)
+		return settingsRefused(settingsFieldThoughts, err)
 	}
 	return nil
 }
@@ -538,7 +456,7 @@ func commitLive(cfg, current, next, live *config.Config, reconfigure func(*confi
 	reindex := reconfigure != nil && !slices.Equal(ThoughtsProfiles(current), ThoughtsProfiles(live))
 	if reindex {
 		if err := reconfigure(live); err != nil {
-			return fmt.Errorf(settingsWrappedFormat, settingsFieldThoughts, err)
+			return settingsRefused(settingsFieldThoughts, err)
 		}
 	}
 	if err := config.Save(next); err != nil {
@@ -591,7 +509,7 @@ func resolvedRoot(root string) string {
 func validateOwnersAndRoot(owners []string, rawRoot string) (orgs []string, root, expanded string, err error) {
 	orgs = config.NormaliseOrgs(owners)
 	if len(orgs) == 0 {
-		return nil, "", "", fmt.Errorf(settingsWrappedFormat, settingsFieldOrgs, ErrNoOwners)
+		return nil, "", "", settingsRefused(settingsFieldOrgs, ErrNoOwners)
 	}
 	root, expanded, err = validateRoot(rawRoot)
 	return orgs, root, expanded, err
@@ -603,11 +521,11 @@ func validateOwnersAndRoot(owners []string, rawRoot string) (orgs []string, root
 func validateRoot(raw string) (stored, expanded string, err error) {
 	stored = strings.TrimSpace(raw)
 	if stored == "" {
-		return "", "", fmt.Errorf(settingsRefusalFormat, settingsFieldRoot, settingsEmpty)
+		return "", "", settingsRefusedText(settingsFieldRoot, settingsEmpty)
 	}
 	expanded = filepath.Clean(config.ExpandHome(stored))
 	if err := os.MkdirAll(expanded, 0o755); err != nil {
-		return "", "", fmt.Errorf(settingsRefusalFormat, settingsFieldRoot, err)
+		return "", "", settingsRefused(settingsFieldRoot, err)
 	}
 	return stored, expanded, nil
 }

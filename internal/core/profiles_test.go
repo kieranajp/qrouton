@@ -13,11 +13,13 @@ import (
 	"testing"
 	"time"
 
+	qroutonv1 "github.com/kieranajp/qrouton/internal/api/gen/qrouton/v1"
 	"github.com/kieranajp/qrouton/internal/assembly"
 	"github.com/kieranajp/qrouton/internal/config"
 	"github.com/kieranajp/qrouton/internal/launch"
 	"github.com/kieranajp/qrouton/internal/session"
 	"github.com/kieranajp/qrouton/internal/sessionpaths"
+	"google.golang.org/protobuf/proto"
 )
 
 func profiledSession(t *testing.T, root, slug, runner, profile string) string {
@@ -182,7 +184,7 @@ func testProfilesClient(t *testing.T, cfg *config.Config) (*Profiles, *stubBoot,
 	runners := func() ([]assembly.Runner, error) {
 		return assembly.WithProfiles(claudeAndCodex, cfg.Snapshot().Profiles), nil
 	}
-	return newProfiles(cfg, nil, runners, boot, reg, windows, client), boot, client
+	return newProfiles(context.Background(), cfg, nil, runners, boot, reg, windows, client), boot, client
 }
 
 func savedProfiles(t *testing.T) map[string][]config.RunnerProfile {
@@ -198,11 +200,11 @@ func TestAddDerivesTheIDAndCreatesThePrivateFolder(t *testing.T) {
 	cfg := &config.Config{}
 	profiles, _ := testProfiles(t, cfg)
 	home, _ := os.UserHomeDir()
-	if got := profiles.Suggest("claude", "Lifesum Work"); got != (ProfileSuggestion{ID: "lifesum-work", Dir: "~/.claude-lifesum-work"}) {
+	if got := profiles.Suggest("claude", "Lifesum Work"); !proto.Equal(got, &qroutonv1.ProfileSuggestion{Id: "lifesum-work", Dir: "~/.claude-lifesum-work"}) {
 		t.Fatalf("Suggest = %+v", got)
 	}
 
-	view, err := profiles.Add(ProfileInput{Runner: "claude", Label: " Lifesum Work "})
+	view, err := profiles.Add(&qroutonv1.ProfileInput{Runner: "claude", Label: " Lifesum Work "})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -218,17 +220,17 @@ func TestAddDerivesTheIDAndCreatesThePrivateFolder(t *testing.T) {
 	if err != nil || !info.IsDir() || info.Mode().Perm() != 0o700 {
 		t.Fatalf("profile folder = %v, %v; want a directory at 0700", info, err)
 	}
-	if len(view.Runners) != 2 || view.Runners[0].ID != "claude" || len(view.Runners[0].Profiles) != 1 {
+	if len(view.Runners) != 2 || view.Runners[0].Id != "claude" || len(view.Runners[0].Profiles) != 1 {
 		t.Fatalf("view after Add = %+v, want claude holding the profile and codex beside it", view)
 	}
 
-	if _, err := profiles.Add(ProfileInput{Runner: "claude", Label: "lifesum work"}); !errors.Is(err, ErrProfileTaken) {
+	if _, err := profiles.Add(&qroutonv1.ProfileInput{Runner: "claude", Label: "lifesum work"}); !errors.Is(err, ErrProfileTaken) {
 		t.Fatalf("adding a taken id = %v, want %v", err, ErrProfileTaken)
 	}
-	if _, err := profiles.Add(ProfileInput{Runner: "claude", Label: "Other", Dir: "relative/dir"}); !errors.Is(err, ErrProfileFolder) {
+	if _, err := profiles.Add(&qroutonv1.ProfileInput{Runner: "claude", Label: "Other", Dir: "relative/dir"}); !errors.Is(err, ErrProfileFolder) {
 		t.Fatalf("adding a relative folder = %v, want %v", err, ErrProfileFolder)
 	}
-	if _, err := profiles.Add(ProfileInput{Runner: "opencode", Label: "Other"}); !errors.Is(err, launch.ErrProfilesUnsupported) {
+	if _, err := profiles.Add(&qroutonv1.ProfileInput{Runner: "opencode", Label: "Other"}); !errors.Is(err, launch.ErrProfilesUnsupported) {
 		t.Fatalf("adding an OpenCode profile = %v, want %v", err, launch.ErrProfilesUnsupported)
 	}
 }
@@ -243,14 +245,14 @@ func TestAddKeepsThePickedFolderExactly(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	view, err := profiles.Add(ProfileInput{Runner: "claude", Label: "Spaced", Dir: spaced})
+	view, err := profiles.Add(&qroutonv1.ProfileInput{Runner: "claude", Label: "Spaced", Dir: spaced})
 	if err != nil {
 		t.Fatal(err)
 	}
 	if got := view.Runners[0].Profiles; len(got) != 1 || got[0].Dir != spaced {
 		t.Fatalf("claude's profiles = %+v, want the folder %q byte for byte", got, spaced)
 	}
-	if _, err := profiles.Add(ProfileInput{Runner: "claude", Label: "Blank", Dir: "  "}); !errors.Is(err, ErrProfileFolder) {
+	if _, err := profiles.Add(&qroutonv1.ProfileInput{Runner: "claude", Label: "Blank", Dir: "  "}); !errors.Is(err, ErrProfileFolder) {
 		t.Fatalf("adding a blank folder = %v, want %v", err, ErrProfileFolder)
 	}
 }
@@ -359,16 +361,16 @@ func TestStatusProbesTheDefaultAndEveryNamedProfile(t *testing.T) {
 		}
 		return launch.SignIn{State: launch.SignInSignedOut}
 	}
-	got, err := profiles.Status()
+	got, err := profiles.Status(t.Context())
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := []ProfileStatus{
-		{Runner: "claude", State: launch.SignInSignedOut},
-		{Runner: "claude", Profile: "work", State: launch.SignInSignedIn, Email: "k@example.com"},
-		{Runner: "codex", State: launch.SignInSignedOut},
+	want := []*qroutonv1.ProfileStatus{
+		{Runner: "claude", State: string(launch.SignInSignedOut)},
+		{Runner: "claude", Profile: "work", State: string(launch.SignInSignedIn), Email: "k@example.com"},
+		{Runner: "codex", State: string(launch.SignInSignedOut)},
 	}
-	if !slices.Equal(got, want) {
+	if !slices.EqualFunc(got, want, func(a, b *qroutonv1.ProfileStatus) bool { return proto.Equal(a, b) }) {
 		t.Fatalf("Status = %+v, want %+v", got, want)
 	}
 }
@@ -395,10 +397,10 @@ func TestSettingsSaveKeepsProfilesAddedSinceLoad(t *testing.T) {
 	settings := testSettings(t, cfg, nil, nil, nil)
 	loaded := settings.Load()
 
-	if _, err := profiles.Add(ProfileInput{Runner: "claude", Label: "Lifesum"}); err != nil {
+	if _, err := profiles.Add(&qroutonv1.ProfileInput{Runner: "claude", Label: "Lifesum"}); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := settings.Save(SettingsInput{Orgs: loaded.Orgs, Root: loaded.Root, Editor: "vim"}); err != nil {
+	if _, err := settings.Save(&qroutonv1.SettingsInput{Orgs: loaded.Orgs, Root: loaded.Root, Editor: "vim"}); err != nil {
 		t.Fatal(err)
 	}
 	if _, ok := cfg.Profile("claude", "lifesum"); !ok {
@@ -435,7 +437,7 @@ func TestStatusReadsAProbeStillRunningAtTheDeadlineAsUnknown(t *testing.T) {
 	}
 
 	started := time.Now()
-	got, err := profiles.Status()
+	got, err := profiles.Status(t.Context())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -446,7 +448,7 @@ func TestStatusReadsAProbeStillRunningAtTheDeadlineAsUnknown(t *testing.T) {
 		t.Fatalf("Status = %+v, want three probes", got)
 	}
 	for _, status := range got {
-		if status.State != launch.SignInUnknown {
+		if status.State != string(launch.SignInUnknown) {
 			t.Fatalf("a probe still running at the deadline read %+v, want unknown", status)
 		}
 	}
@@ -464,12 +466,12 @@ func TestStatusProbesConcurrentlyWithinOneDeadline(t *testing.T) {
 		}
 	}
 
-	got, err := profiles.Status()
+	got, err := profiles.Status(t.Context())
 	if err != nil {
 		t.Fatal(err)
 	}
 	for _, status := range got {
-		if status.State != launch.SignInSignedIn {
+		if status.State != string(launch.SignInSignedIn) {
 			t.Fatalf("three %s probes under a %s deadline read %+v: they ran one after another", each, deadline, got)
 		}
 	}
@@ -512,12 +514,12 @@ func TestViewAndStatusListEachRunnerOnceWhenItHasProfiles(t *testing.T) {
 	}
 	var groups []string
 	for _, g := range view.Runners {
-		groups = append(groups, fmt.Sprintf("%s:%d", g.ID, len(g.Profiles)))
+		groups = append(groups, fmt.Sprintf("%s:%d", g.Id, len(g.Profiles)))
 	}
 	if want := []string{"claude:2", "codex:0"}; !slices.Equal(groups, want) {
 		t.Fatalf("View groups = %q, want %q", groups, want)
 	}
-	got, err := profiles.Status()
+	got, err := profiles.Status(t.Context())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -534,25 +536,5 @@ func TestViewOffersTheFolderPickerOnlyWhereTheClientHasOne(t *testing.T) {
 	client.choose = func(bool) (string, error) { return "/picked", nil }
 	if view, _ := profiles.View(); !view.CanChooseFolder {
 		t.Fatal("the view hides the folder picker the client has")
-	}
-}
-
-func TestChooseFolderPassesTheClientsAnswerAndACancelThrough(t *testing.T) {
-	profiles, _, client := testProfilesClient(t, &config.Config{})
-	answers := []string{"/Volumes/work/claude", ""}
-	client.choose = func(bool) (string, error) {
-		answer := answers[0]
-		answers = answers[1:]
-		return answer, nil
-	}
-	if got, err := profiles.ChooseFolder(); err != nil || got != "/Volumes/work/claude" {
-		t.Fatalf("ChooseFolder = %q, %v; want the picked folder", got, err)
-	}
-	if got, err := profiles.ChooseFolder(); err != nil || got != "" {
-		t.Fatalf("a cancelled ChooseFolder = %q, %v; want the empty string", got, err)
-	}
-	client.choose = nil
-	if _, err := profiles.ChooseFolder(); !errors.Is(err, ErrUnavailable) {
-		t.Fatalf("ChooseFolder without a picker = %v, want %v", err, ErrUnavailable)
 	}
 }

@@ -1,0 +1,11 @@
+{
+  "branch": "branch",
+  "repos": [
+    {
+      "base": "repos.base",
+      "id": "repos.id",
+      "locked": true,
+      "role": "repos.role"
+    }
+  ]
+}

@@ -40,3 +40,19 @@ func List[M proto.Message](items []M) json.RawMessage {
 func Unmarshal(data json.RawMessage, m proto.Message) error {
 	return protojson.Unmarshal(data, m)
 }
+
+// UnmarshalList reads a bare array the page sends, each element as strictly as Unmarshal.
+func UnmarshalList[M proto.Message](data json.RawMessage, fresh func() M) ([]M, error) {
+	var items []json.RawMessage
+	if err := json.Unmarshal(data, &items); err != nil {
+		return nil, err
+	}
+	out := make([]M, len(items))
+	for i, item := range items {
+		out[i] = fresh()
+		if err := Unmarshal(item, out[i]); err != nil {
+			return nil, err
+		}
+	}
+	return out, nil
+}

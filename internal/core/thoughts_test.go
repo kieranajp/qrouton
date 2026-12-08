@@ -30,7 +30,14 @@ func thoughtsHost(t *testing.T, own, other, target string) workbench.VaultHost {
 	if err != nil {
 		t.Fatal(err)
 	}
-	server, err := serveControl(socket, windows, &SessionState{sessionRoot: sessionDir}, controlHooks{vault: set, thoughts: func() []config.ThoughtsRoot { return roots }})
+	server, err := serveControl(socket, windows, &SessionState{sessionRoot: sessionDir}, controlHooks{
+		vault:    set,
+		thoughts: func() []config.ThoughtsRoot { return roots },
+		search: func() (context.Context, func(), error) {
+			ctx, cancel := context.WithTimeout(context.Background(), vaultTimeout)
+			return ctx, cancel, nil
+		},
+	})
 	if err != nil {
 		t.Fatal(err)
 	}

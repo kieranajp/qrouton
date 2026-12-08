@@ -1,0 +1,29 @@
+{
+  "chime": true,
+  "editor": "editor",
+  "launch": "launch",
+  "orgs": [
+    "orgs"
+  ],
+  "root": "root",
+  "stickers": [
+    {
+      "colour": "stickers.colour",
+      "id": "stickers.id",
+      "label": "stickers.label",
+      "symbol": "stickers.symbol"
+    }
+  ],
+  "thoughts": {
+    "default": "thoughts.default",
+    "roots": [
+      {
+        "id": "thoughts.roots.id",
+        "missing": true,
+        "orgs": "thoughts.roots.orgs",
+        "path": "thoughts.roots.path"
+      }
+    ]
+  },
+  "uiScale": 91
+}

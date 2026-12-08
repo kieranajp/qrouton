@@ -35,7 +35,8 @@ type Options struct {
 	// Relaunch replaces the workbench with one reading config.json afresh, carrying
 	// the ticket pending supplies. Nil leaves settings and first run unable to.
 	Relaunch func(pending func() (url, prompt string)) error
-	// Quit tears the workbench down once a relaunch has a successor.
+	// Quit asks for the workbench to go once a relaunch has a successor. The core
+	// calls it from inside a call, so it must not wait for that call to return.
 	Quit func()
 	// LinearCommand and LinearEnvironment are what Settings installs for Linear.
 	LinearCommand     []string
@@ -76,6 +77,8 @@ type Core struct {
 	cancel context.CancelFunc
 	server io.Closer
 	once   sync.Once
+	// searches are the socket's vault searches, which write the vault's cache.
+	searches tracker
 }
 
 func New(opts Options, client Client, events Events) *Core {
@@ -103,7 +106,7 @@ func New(opts Options, client Client, events Events) *Core {
 	if opts.Launcher != nil {
 		signal, runners = opts.Launcher.Signal, opts.Launcher.Runners
 	}
-	c.Repositories = newRepositories(opts.Config, events)
+	c.Repositories = newRepositories(ctx, opts.Config, events)
 	githubClient := opts.GitHubClient
 	if githubClient == nil {
 		githubClient = http.DefaultClient
@@ -126,13 +129,77 @@ func New(opts Options, client Client, events Events) *Core {
 	c.Picker = newPicker(ctx, opts.Config, reg, c.Repositories, events, signal)
 	c.Settings = newSettings(opts.Config, events, opts.ValidateEditor, opts.ValidateLaunch, opts.LinearCommand,
 		opts.LinearEnvironment, withoutTicket(opts.Relaunch), opts.Quit, reg.Touch, ReconfigureVault(c.Vault), runners, client)
-	c.Profiles = newProfiles(opts.Config, ReconfigureVault(c.Vault), runners, opts.Launcher, reg, windows, client)
+	c.Profiles = newProfiles(ctx, opts.Config, ReconfigureVault(c.Vault), runners, opts.Launcher, reg, windows, client)
 	c.FirstRun = newFirstRun(opts.Config, reg.Touch, pendingRelaunch(opts.Relaunch, c.PendingTicket), opts.Quit,
-		func() (string, error) { return client.ChooseDirectory(false) }, ReconfigureVault(c.Vault))
+		ReconfigureVault(c.Vault))
 	c.Placement = newPlacement(opts.Config, reg)
 	c.FirstRun.onWelcomed = c.Placement.CheckInBackground
 	c.wire(events)
 	return c
+}
+
+// vaultSearch lends a socket search the core's context, bounded under the
+// socket's deadline, and counts it so Shutdown waits for it.
+func (c *Core) vaultSearch() (context.Context, func(), error) {
+	done, err := c.searches.track()
+	if err != nil {
+		return nil, nil, err
+	}
+	ctx, cancel := context.WithTimeout(c.ctx, vaultTimeout)
+	return ctx, func() {
+		cancel()
+		done()
+	}, nil
+}
+
+// tracker counts work Shutdown waits for, and refuses more once closed.
+type tracker struct {
+	mu      sync.Mutex
+	closed  bool
+	running sync.WaitGroup
+}
+
+// Go runs f counted, unless the tracker has closed.
+func (t *tracker) Go(f func()) error {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	if t.closed {
+		return ErrShuttingDown
+	}
+	t.running.Go(f)
+	return nil
+}
+
+func (t *tracker) track() (func(), error) {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	if t.closed {
+		return nil, ErrShuttingDown
+	}
+	t.running.Add(1)
+	return t.running.Done, nil
+}
+
+// close refuses new work, runs cancel when there is one, and waits for what runs.
+func (t *tracker) close(cancel func()) {
+	t.mu.Lock()
+	t.closed = true
+	t.mu.Unlock()
+	if cancel != nil {
+		cancel()
+	}
+	t.running.Wait()
+}
+
+// withinCore derives a context from the core's that also ends with the caller's,
+// so neither a quit nor a caller that leaves waits out a call to the network.
+func withinCore(core, caller context.Context) (context.Context, context.CancelFunc) {
+	ctx, cancel := context.WithCancel(core)
+	stop := context.AfterFunc(caller, cancel)
+	return ctx, func() {
+		stop()
+		cancel()
+	}
 }
 
 func (c *Core) wire(events Events) {
@@ -160,6 +227,7 @@ func (c *Core) wire(events Events) {
 				bugReports: c.BugReports,
 				vault:      c.Vault,
 				thoughts:   opts.Config.ThoughtsRoots,
+				search:     c.vaultSearch,
 				attention: func(value string, generation uint64) {
 					notify(state.agents.attention(generation, value))
 				},
@@ -283,8 +351,8 @@ func (c *Core) OpenSession(root string, resume bool) error {
 	return nil
 }
 
-// CancelStarts refuses new session starts, cancels the running one and waits
-// for every start to return. Calling it again does nothing more.
+// CancelStarts refuses new session starts and creates, cancels the running
+// ones and waits for each to return. Calling it again does nothing more.
 func (c *Core) CancelStarts() { c.Assembly.closeStarts() }
 
 // Shutdown ends the session starts, then stops every tab while its session is
@@ -298,7 +366,8 @@ func (c *Core) Shutdown() {
 		if c.server != nil {
 			_ = c.server.Close()
 		}
-		c.cancel()
+		c.searches.close(c.cancel)
+		c.Profiles.stop()
 		c.Picker.stop()
 		c.Repositories.stop()
 		c.Dashboard.stop()

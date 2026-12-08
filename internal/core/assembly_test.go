@@ -14,6 +14,7 @@ import (
 	"testing"
 	"time"
 
+	qroutonv1 "github.com/kieranajp/qrouton/internal/api/gen/qrouton/v1"
 	"github.com/kieranajp/qrouton/internal/assembly"
 	"github.com/kieranajp/qrouton/internal/config"
 	"github.com/kieranajp/qrouton/internal/github"
@@ -21,6 +22,7 @@ import (
 	"github.com/kieranajp/qrouton/internal/launch"
 	"github.com/kieranajp/qrouton/internal/session"
 	"github.com/kieranajp/qrouton/internal/ticket"
+	"google.golang.org/protobuf/proto"
 )
 
 // Neither domain type is emittable as written: an error marshals to {} and an
@@ -90,9 +92,9 @@ func TestADraftDropsRepositoriesTheListNoLongerHolds(t *testing.T) {
 		repos: []github.Repo{{Org: "acme", Name: "api", DefaultBranch: "main"}}}
 	a := &Assembly{cfg: &config.Config{}, repos: repos}
 
-	in := DraftInput{Name: "Cleanup", Prefix: "feat", Repos: []RepoPick{
-		{ID: "acme/api", Role: "editing"},
-		{ID: "acme/gone", Role: "editing"},
+	in := &qroutonv1.DraftInput{Name: "Cleanup", Prefix: "feat", Repos: []*qroutonv1.RepoPick{
+		{Id: "acme/api", Role: "editing"},
+		{Id: "acme/gone", Role: "editing"},
 	}}
 	if got := a.draft(in); len(got.Repos) != 1 || got.Repos[0].Repo.Name != "api" {
 		t.Fatalf("draft repos = %+v", got.Repos)
@@ -101,7 +103,7 @@ func TestADraftDropsRepositoriesTheListNoLongerHolds(t *testing.T) {
 		t.Fatalf("a draft keeping one editing repo was refused: %+v", problems)
 	}
 
-	in.Repos = []RepoPick{{ID: "acme/gone", Role: "editing"}}
+	in.Repos = []*qroutonv1.RepoPick{{Id: "acme/gone", Role: "editing"}}
 	problems := a.Check(in)
 	if len(problems) != 1 || problems[0].Field != assembly.FieldRepos {
 		t.Fatalf("problems = %+v", problems)
@@ -110,10 +112,10 @@ func TestADraftDropsRepositoriesTheListNoLongerHolds(t *testing.T) {
 
 func TestPreviewAndPrefixesReachThePageThroughTheBinding(t *testing.T) {
 	a := &Assembly{cfg: &config.Config{}, repos: &Repositories{cfg: &config.Config{}, errs: map[string]error{}}}
-	if got := a.Preview(DraftInput{Name: "API Cleanup!", Entropy: "4f3a", Prefix: "fix"}); got != "fix/api-cleanup-4f3a" {
+	if got := a.Preview(&qroutonv1.DraftInput{Name: "API Cleanup!", Entropy: "4f3a", Prefix: "fix"}); got != "fix/api-cleanup-4f3a" {
 		t.Fatalf("preview = %q", got)
 	}
-	if got := a.Preview(DraftInput{Name: "Full ticket title", BranchDescription: "short title", Entropy: "4f3a",
+	if got := a.Preview(&qroutonv1.DraftInput{Name: "Full ticket title", BranchDescription: "short title", Entropy: "4f3a",
 		Ticket: "https://linear.app/issue/LIF-2841", Prefix: "fix"}); got != "fix/lif-2841-short-title" {
 		t.Fatalf("Linear preview = %q", got)
 	}
@@ -156,7 +158,7 @@ func TestAssemblyManualDraftIsNeverTakenOver(t *testing.T) {
 	if _, err := a.offer("LIF-2841", ""); !errors.Is(err, assembly.ErrDraftConflict) {
 		t.Fatalf("external issue took over a manual draft: %v", err)
 	}
-	a.End(manual.Generation)
+	a.End(uint64(manual.Generation))
 	if got, err := a.offer("LIF-2841", ""); err != nil || got != assembly.OutcomeQueued {
 		t.Fatalf("offer after cancel = %q, %v", got, err)
 	}
@@ -172,11 +174,11 @@ func TestAssemblyEndCannotCloseAReplacementGeneration(t *testing.T) {
 	if replacement.Generation <= first.Generation || replacement.Ticket != first.Ticket {
 		t.Fatalf("replacement = %+v after %+v", replacement, first)
 	}
-	a.End(first.Generation)
+	a.End(uint64(first.Generation))
 	if got, err := a.offer("LIF-2842", ""); !errors.Is(err, assembly.ErrDraftConflict) || got != "" {
 		t.Fatalf("late End closed the replacement: %q, %v", got, err)
 	}
-	a.End(replacement.Generation)
+	a.End(uint64(replacement.Generation))
 	if got, err := a.offer("LIF-2842", ""); err != nil || got != assembly.OutcomeQueued {
 		t.Fatalf("current End did not release the draft: %q, %v", got, err)
 	}
@@ -316,8 +318,8 @@ func TestCreateAssemblesTheSessionAndBootsItOnItsOwnSocket(t *testing.T) {
 		}
 	}), nil, nil)
 
-	in := DraftInput{Name: "API Cleanup", Entropy: "4f3a", Description: "tidy", Prefix: "fix", Mode: "rpi",
-		Runner: "codex", Repos: []RepoPick{{ID: "acme/api", Role: "editing"}}}
+	in := &qroutonv1.DraftInput{Name: "API Cleanup", Entropy: "4f3a", Description: "tidy", Prefix: "fix", Mode: "rpi",
+		Runner: "codex", Repos: []*qroutonv1.RepoPick{{Id: "acme/api", Role: "editing"}}}
 	if err := a.Create(in); err != nil {
 		t.Fatal(err)
 	}
@@ -371,8 +373,8 @@ func TestCreateRefusesAModeTheSessionDoesNotHave(t *testing.T) {
 	repos := &Repositories{cfg: cfg, errs: map[string]error{},
 		repos: []github.Repo{{Org: "acme", Name: "api", DefaultBranch: "main"}}}
 	a := newAssembly(t.Context(), cfg, repos, nil, nil, nil, nil)
-	err := a.Create(DraftInput{Name: "Cleanup", Entropy: "4f3a", Prefix: "feat", Mode: "assistent",
-		Repos: []RepoPick{{ID: "acme/api", Role: "editing"}}})
+	err := a.Create(&qroutonv1.DraftInput{Name: "Cleanup", Entropy: "4f3a", Prefix: "feat", Mode: "assistent",
+		Repos: []*qroutonv1.RepoPick{{Id: "acme/api", Role: "editing"}}})
 	if !errors.Is(err, session.ErrInvalidMode) {
 		t.Fatalf("Create with an unknown mode answered %v", err)
 	}
@@ -384,7 +386,7 @@ func TestCreateRefusesAModeTheSessionDoesNotHave(t *testing.T) {
 func TestCreateRefusesADraftItsOwnRulesReject(t *testing.T) {
 	cfg := &config.Config{Root: t.TempDir()}
 	a := newAssembly(t.Context(), cfg, &Repositories{cfg: cfg, errs: map[string]error{}}, nil, nil, nil, nil)
-	err := a.Create(DraftInput{Name: "Cleanup", Prefix: "feat"})
+	err := a.Create(&qroutonv1.DraftInput{Name: "Cleanup", Prefix: "feat"})
 	if err == nil || !strings.Contains(err.Error(), "editing") {
 		t.Fatalf("Create with no editing repo answered %v", err)
 	}
@@ -402,8 +404,8 @@ func TestABootAfterTheFirstStartsTheAgentTheSessionRecords(t *testing.T) {
 	repos := &Repositories{cfg: cfg, errs: map[string]error{}, repos: []github.Repo{repo}}
 	a := newAssembly(t.Context(), cfg, repos, reg, emitFunc(func(event string, payload any) {}), nil, nil)
 
-	in := DraftInput{Name: "API Cleanup", Entropy: "4f3a", Prefix: "fix", Mode: "rpi", Runner: "codex",
-		Repos: []RepoPick{{ID: "acme/api", Role: "editing"}}}
+	in := &qroutonv1.DraftInput{Name: "API Cleanup", Entropy: "4f3a", Prefix: "fix", Mode: "rpi", Runner: "codex",
+		Repos: []*qroutonv1.RepoPick{{Id: "acme/api", Role: "editing"}}}
 	if err := a.Create(in); err != nil {
 		t.Fatal(err)
 	}
@@ -471,9 +473,9 @@ func TestABaseReachesTheSelectionUnlessItNamesTheDefaultBranch(t *testing.T) {
 		}}
 	a := &Assembly{cfg: &config.Config{}, repos: repos}
 
-	got := a.draft(DraftInput{Name: "Cleanup", Prefix: "feat", Repos: []RepoPick{
-		{ID: "acme/api", Role: "editing", Base: "release/24.4"},
-		{ID: "acme/web", Role: "reference", Base: "main"},
+	got := a.draft(&qroutonv1.DraftInput{Name: "Cleanup", Prefix: "feat", Repos: []*qroutonv1.RepoPick{
+		{Id: "acme/api", Role: "editing", Base: "release/24.4"},
+		{Id: "acme/web", Role: "reference", Base: "main"},
 	}})
 	if len(got.Repos) != 2 {
 		t.Fatalf("draft repos = %+v", got.Repos)
@@ -493,8 +495,8 @@ func TestCheckSlugReturnsTheAssemblersProblemsForTheDraftsSlug(t *testing.T) {
 	root := t.TempDir()
 	cfg := &config.Config{Root: root}
 	a := newAssembly(t.Context(), cfg, &Repositories{cfg: cfg, errs: map[string]error{}}, nil, nil, nil, nil)
-	named := DraftInput{Name: "Cleanup", Entropy: "4f3a", Prefix: "feat"}
-	ticketed := DraftInput{Name: "Full title", BranchDescription: "short title", Entropy: "4f3a",
+	named := &qroutonv1.DraftInput{Name: "Cleanup", Entropy: "4f3a", Prefix: "feat"}
+	ticketed := &qroutonv1.DraftInput{Name: "Full title", BranchDescription: "short title", Entropy: "4f3a",
 		Ticket: "https://linear.app/issue/LIF-2841", Prefix: "fix"}
 
 	if problems := a.CheckSlug(named); len(problems) != 0 {
@@ -524,13 +526,13 @@ func TestFetchTurnsATicketIntoItsFieldsAndPassesAFetchErrorThrough(t *testing.T)
 		_, bounded = ctx.Deadline()
 		return ticket.Ticket{Title: "Fix the webhook retry storm", Body: "It retries forever."}, nil
 	}
-	got, err := a.Fetch("https://linear.app/issue/LIF-2841")
+	got, err := a.Fetch(t.Context(), "https://linear.app/issue/LIF-2841")
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := TicketFields{Title: "Fix the webhook retry storm", Body: "It retries forever.",
+	want := &qroutonv1.TicketFields{Title: "Fix the webhook retry storm", Body: "It retries forever.",
 		BranchDescription: assembly.SuggestBranchDescription("Fix the webhook retry storm")}
-	if got != want || want.BranchDescription == "" {
+	if !proto.Equal(got, want) || want.BranchDescription == "" {
 		t.Fatalf("Fetch = %+v, want %+v", got, want)
 	}
 	if asked != "https://linear.app/issue/LIF-2841" || !bounded {
@@ -538,7 +540,7 @@ func TestFetchTurnsATicketIntoItsFieldsAndPassesAFetchErrorThrough(t *testing.T)
 	}
 
 	a.fetch = func(context.Context, string) (ticket.Ticket, error) { return ticket.Ticket{}, ticket.ErrTicketNotFound }
-	if got, err := a.Fetch("https://linear.app/issue/LIF-2841"); !errors.Is(err, ticket.ErrTicketNotFound) || got != (TicketFields{}) {
+	if got, err := a.Fetch(t.Context(), "https://linear.app/issue/LIF-2841"); !errors.Is(err, ticket.ErrTicketNotFound) || got != nil {
 		t.Fatalf("a failed fetch = %+v, %v", got, err)
 	}
 }
@@ -553,8 +555,8 @@ func TestCreateRefusesAnUnknownProfile(t *testing.T) {
 	repos := &Repositories{cfg: cfg, errs: map[string]error{},
 		repos: []github.Repo{{Org: "acme", Name: "api", DefaultBranch: "main"}}}
 	a := newAssembly(t.Context(), cfg, repos, nil, emitFunc(func(string, any) {}), nil, nil)
-	err := a.Create(DraftInput{Name: "Cleanup", Entropy: "4f3a", Prefix: "feat", Mode: "rpi",
-		Runner: "claude", Profile: "gone", Repos: []RepoPick{{ID: "acme/api", Role: "editing"}}})
+	err := a.Create(&qroutonv1.DraftInput{Name: "Cleanup", Entropy: "4f3a", Prefix: "feat", Mode: "rpi",
+		Runner: "claude", Profile: "gone", Repos: []*qroutonv1.RepoPick{{Id: "acme/api", Role: "editing"}}})
 	if !errors.Is(err, launch.ErrProfileUnavailable) {
 		t.Fatalf("Create on a missing profile answered %v, want %v", err, launch.ErrProfileUnavailable)
 	}
@@ -577,8 +579,8 @@ func TestCreateRecordsTheProfileInTheManifest(t *testing.T) {
 	repos := &Repositories{cfg: cfg, errs: map[string]error{}, repos: []github.Repo{repo}}
 	a := newAssembly(t.Context(), cfg, repos, reg, emitFunc(func(string, any) {}), nil, nil)
 
-	if err := a.Create(DraftInput{Name: "API Cleanup", Entropy: "4f3a", Prefix: "fix", Mode: "rpi",
-		Runner: "claude", Profile: "lifesum", Repos: []RepoPick{{ID: "acme/api", Role: "editing"}}}); err != nil {
+	if err := a.Create(&qroutonv1.DraftInput{Name: "API Cleanup", Entropy: "4f3a", Prefix: "fix", Mode: "rpi",
+		Runner: "claude", Profile: "lifesum", Repos: []*qroutonv1.RepoPick{{Id: "acme/api", Role: "editing"}}}); err != nil {
 		t.Fatal(err)
 	}
 	dir := filepath.Join(root, "api-cleanup-4f3a")

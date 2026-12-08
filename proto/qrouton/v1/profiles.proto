@@ -1,0 +1,118 @@
+syntax = "proto3";
+
+package qrouton.v1;
+
+option go_package = "github.com/kieranajp/qrouton/internal/api/gen/qrouton/v1;qroutonv1";
+
+// ProfileService keeps each runner's accounts: the folders a runner signs in
+// from.
+service ProfileService {
+  rpc View(ProfileServiceViewRequest) returns (ProfileServiceViewResponse);
+  rpc Suggest(ProfileServiceSuggestRequest) returns (ProfileServiceSuggestResponse);
+  rpc Add(ProfileServiceAddRequest) returns (ProfileServiceAddResponse);
+  rpc Rename(ProfileServiceRenameRequest) returns (ProfileServiceRenameResponse);
+  rpc Delete(ProfileServiceDeleteRequest) returns (ProfileServiceDeleteResponse);
+  // Status probes every profile's sign-in at once. A probe still running at
+  // the deadline reads unknown.
+  rpc Status(ProfileServiceStatusRequest) returns (ProfileServiceStatusResponse);
+  // SignIn opens the runner's login as a tab of the session on screen and
+  // answers the tab's id.
+  rpc SignIn(ProfileServiceSignInRequest) returns (ProfileServiceSignInResponse);
+}
+
+message ProfilesView {
+  repeated ProfileRunner runners = 1;
+  bool session_shown = 2;
+  bool can_choose_folder = 3;
+}
+
+message ProfileRunner {
+  string id = 1;
+  string label = 2;
+  repeated string credentials = 3;
+  string warning = 4;
+  repeated ProfileRow profiles = 5;
+}
+
+message ProfileRow {
+  string id = 1;
+  string label = 2;
+  string dir = 3;
+  int32 sessions = 4;
+  bool uncounted = 5;
+}
+
+message ProfileInput {
+  string runner = 1;
+  string label = 2;
+  string dir = 3;
+}
+
+message ProfileSuggestion {
+  string id = 1;
+  string dir = 2;
+}
+
+message ProfileStatus {
+  string runner = 1;
+  string profile = 2;
+  string state = 3;
+  string email = 4;
+}
+
+message ProfileServiceViewRequest {}
+
+message ProfileServiceViewResponse {
+  ProfilesView view = 1;
+}
+
+message ProfileServiceSuggestRequest {
+  string runner = 1;
+  string label = 2;
+}
+
+message ProfileServiceSuggestResponse {
+  ProfileSuggestion suggestion = 1;
+}
+
+message ProfileServiceAddRequest {
+  ProfileInput input = 1;
+}
+
+message ProfileServiceAddResponse {
+  ProfilesView view = 1;
+}
+
+message ProfileServiceRenameRequest {
+  string runner = 1;
+  string id = 2;
+  string label = 3;
+}
+
+message ProfileServiceRenameResponse {
+  ProfilesView view = 1;
+}
+
+message ProfileServiceDeleteRequest {
+  string runner = 1;
+  string id = 2;
+}
+
+message ProfileServiceDeleteResponse {
+  ProfilesView view = 1;
+}
+
+message ProfileServiceStatusRequest {}
+
+message ProfileServiceStatusResponse {
+  repeated ProfileStatus statuses = 1;
+}
+
+message ProfileServiceSignInRequest {
+  string runner = 1;
+  string id = 2;
+}
+
+message ProfileServiceSignInResponse {
+  string window_id = 1;
+}

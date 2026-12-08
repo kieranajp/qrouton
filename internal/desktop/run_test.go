@@ -3,6 +3,7 @@ package desktop
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"log"
@@ -19,6 +20,7 @@ import (
 	"time"
 
 	"github.com/kieranajp/qrouton/internal/api"
+	qroutonv1 "github.com/kieranajp/qrouton/internal/api/gen/qrouton/v1"
 	"github.com/kieranajp/qrouton/internal/assembly"
 	"github.com/kieranajp/qrouton/internal/config"
 	"github.com/kieranajp/qrouton/internal/core"
@@ -270,12 +272,13 @@ func testOptions(t *testing.T) (Options, *stubBoot) {
 // testWorkbench builds the core as Run does, over a local client on r.
 func testWorkbench(t *testing.T, r *fakeRenderer, opts *Options) *core.Core {
 	t.Helper()
-	var quit func()
-	coreOpts := coreOptions(*opts, func() { quit() })
+	opts.asked = &askedQuit{}
+	coreOpts := coreOptions(*opts, opts.asked.ask)
 	coreOpts.GitHubCredential = signedOut
 	opts.hub = api.NewHub()
+	opts.served = &atomic.Pointer[inProcess]{}
 	kernel := core.New(coreOpts, newLocalClient(r, opts.Launcher, nil), opts.hub)
-	quit = quitter(kernel.Shutdown, r)
+	opts.asked.quit = quitter(stack(opts.served, kernel), r)
 	t.Cleanup(kernel.Shutdown)
 	return kernel
 }
@@ -582,7 +585,7 @@ func TestTheProcessSocketQueuesLinearAssemblyWithoutTouchingTheRunningAgent(t *t
 	if _, err = workbench.OpenTicket(context.Background(), opts.Socket, "LIF-2842", ""); err == nil {
 		t.Fatal("different issue replaced the open draft")
 	}
-	kernel.Assembly.End(seed.Generation)
+	kernel.Assembly.End(uint64(seed.Generation))
 }
 
 func TestAColdTicketIsPendingBeforeTheWindowOpens(t *testing.T) {
@@ -749,7 +752,7 @@ func TestTheRelauncherReachesASettingsRestartWithoutATicket(t *testing.T) {
 	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
 	cfg := &config.Config{Root: t.TempDir()}
 	kernel := testWorkbench(t, newFakeRenderer(), &Options{Config: cfg})
-	if err := (&Settings{settings: kernel.Settings}).Relaunch(); !errors.Is(err, core.ErrNoRelaunch) {
+	if err := kernel.Settings.Relaunch(); !errors.Is(err, core.ErrNoRelaunch) {
 		t.Fatalf("Relaunch with no Relauncher = %v, want ErrNoRelaunch", err)
 	}
 
@@ -758,7 +761,7 @@ func TestTheRelauncherReachesASettingsRestartWithoutATicket(t *testing.T) {
 	if _, err := kernel.Offer("LIF-2841", ""); err != nil {
 		t.Fatal(err)
 	}
-	if err := (&Settings{settings: kernel.Settings}).Relaunch(); err != nil {
+	if err := kernel.Settings.Relaunch(); err != nil {
 		t.Fatal(err)
 	}
 	if relauncher.calls != 1 || relauncher.pending != nil {
@@ -790,7 +793,7 @@ func (v refusingValidator) ValidateLaunch(map[string][]string) error {
 // half of a non-nil one never reaching the settings panel.
 func TestANilValidatorAcceptsTheEditorAndTheLaunchTable(t *testing.T) {
 	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
-	in := core.SettingsInput{Orgs: []string{"acme"}, Root: t.TempDir(), Editor: "vim",
+	in := &qroutonv1.SettingsInput{Orgs: []string{"acme"}, Root: t.TempDir(), Editor: "vim",
 		Launch: `{"claude": ["claude", "--verbose"]}`}
 	for _, tc := range []struct {
 		validator Validator
@@ -800,9 +803,9 @@ func TestANilValidatorAcceptsTheEditorAndTheLaunchTable(t *testing.T) {
 		{refusingValidator{field: "editor"}, "editor: refused"},
 		{refusingValidator{field: "launch"}, "launch: refused"},
 	} {
-		cfg := &config.Config{Root: in.Root}
+		cfg := &config.Config{Root: in.GetRoot()}
 		kernel := testWorkbench(t, newFakeRenderer(), &Options{Config: cfg, Validator: tc.validator})
-		_, err := (&Settings{settings: kernel.Settings}).Save(in)
+		_, err := kernel.Settings.Save(in)
 		if got := fmt.Sprint(err); (tc.refusal == "" && err != nil) || (tc.refusal != "" && got != tc.refusal) {
 			t.Fatalf("Save with Validator %+v = %v, want refusal %q", tc.validator, err, tc.refusal)
 		}
@@ -812,54 +815,111 @@ func TestANilValidatorAcceptsTheEditorAndTheLaunchTable(t *testing.T) {
 	}
 }
 
-// Settings.Relaunch must run the exact teardown closing the conversation window
-// runs, not a bare renderer Quit: every open session ends and the renderer's
-// own Quit is reached only after that teardown completes.
-func TestSettingsRelaunchRunsTheSameTeardownClosingTheWindowRuns(t *testing.T) {
+// runServed runs the workbench and hands back the in-process server run binds
+// the page's adapters to, once the window is open.
+func runServed(t *testing.T, r *fakeRenderer, kernel *core.Core, opts Options) (*inProcess, <-chan error) {
+	t.Helper()
+	bound := make(chan *inProcess, 1)
+	opts.bind = func(in *inProcess) { bound <- in }
+	done := startWorkbench(t, r, kernel, opts)
+	<-r.opened
+	return <-bound, done
+}
+
+// returns waits for a call the page made, failing if it never comes back.
+func returns(t *testing.T, call func() error, what string) error {
+	t.Helper()
+	answered := make(chan error, 1)
+	go func() { answered <- call() }()
+	select {
+	case err := <-answered:
+		return err
+	case <-time.After(waitCeiling):
+		t.Fatalf("%s never returned: a quit from inside the call waits on itself", what)
+		return nil
+	}
+}
+
+// Catches the deadlock of a quit run from inside a call: Close waits for every
+// handler, so a relaunch that tore the stack down from its own handler would
+// never return. Also catches a teardown left until after the toolkit's quit,
+// which on macOS exits the process first.
+func TestASettingsRelaunchReturnsThroughTheServerAndTheWorkbenchCloses(t *testing.T) {
 	r := newFakeRenderer()
 	opts, boot := testOptions(t)
 	relauncher := &recordingRelauncher{}
 	opts.Relauncher = relauncher
 	opts.Config = &config.Config{}
 	kernel := testWorkbench(t, r, &opts)
-	reg := kernel.Sessions
-
-	quit := quitter(kernel.Shutdown, r)
-	settings := &Settings{settings: kernel.Settings}
-
-	done := make(chan error, 1)
-	stopped := make(chan struct{})
-	go func() {
-		defer close(stopped)
-		done <- run(r, kernel, opts, quit)
-	}()
-	t.Cleanup(func() {
-		r.Quit()
-		<-stopped
-	})
-
-	<-r.opened
-	shownSession(t, reg)
+	in, done := runServed(t, r, kernel, opts)
+	answeredAtQuit := socketAtQuit(r, opts.Socket)
+	shownSession(t, kernel.Sessions)
 	waitFor(t, "the session's listener", func() bool { _, serves := boot.counts(); return serves == 1 })
 
-	if err := settings.Relaunch(); err != nil {
+	if err := returns(t, (&Settings{settings: in.settings, quit: opts.asked}).Relaunch, "Settings.Relaunch"); err != nil {
 		t.Fatal(err)
 	}
 	if relauncher.calls != 1 {
 		t.Fatal("Settings.Relaunch quit without starting a successor")
 	}
+	closed(t, done)
+	if _, serves := boot.counts(); serves != 0 {
+		t.Fatal("the relaunched workbench closed with a session still serving")
+	}
+	if answeredAtQuit.Load() {
+		t.Fatal("the process socket still answered when the toolkit was told to quit")
+	}
+}
 
-	if err := <-done; err != nil {
+// socketAtQuit records whether the process socket answered as the toolkit was told to quit.
+func socketAtQuit(r *fakeRenderer, socket string) *atomic.Bool {
+	var answered atomic.Bool
+	r.atQuit = func() { answered.Store(workbench.Answered(socket)) }
+	return &answered
+}
+
+// Catches the same deadlock from the welcome screens, whose Save relaunches
+// when it moves the sessions root.
+func TestAFirstRunSaveThatRelaunchesReturnsThroughTheServerAndTheWorkbenchCloses(t *testing.T) {
+	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
+	r := newFakeRenderer()
+	opts, _ := testOptions(t)
+	opts.SessionRoot = ""
+	relauncher := &recordingRelauncher{}
+	opts.Relauncher = relauncher
+	opts.Config = &config.Config{Root: opts.Root}
+	kernel := testWorkbench(t, r, &opts)
+	in, done := runServed(t, r, kernel, opts)
+	answeredAtQuit := socketAtQuit(r, opts.Socket)
+
+	var page json.RawMessage
+	save := func() (err error) {
+		page, err = (&FirstRun{firstRun: in.firstRun, quit: opts.asked}).Save(json.RawMessage(
+			`{"orgs":["acme"],"root":` + strconv.Quote(filepath.Join(t.TempDir(), "elsewhere")) + `,"thoughts":""}`))
+		return err
+	}
+	if err := returns(t, save, "FirstRun.Save"); err != nil {
 		t.Fatal(err)
 	}
-	r.mu.Lock()
-	quitReached := r.quit
-	r.mu.Unlock()
-	if !quitReached {
-		t.Fatal("Settings.Relaunch did not reach the renderer's own Quit")
+	if relauncher.calls != 1 || !strings.Contains(string(page), `"relaunching":true`) {
+		t.Fatalf("Save answered %s after %d relaunches, want one relaunch", page, relauncher.calls)
 	}
-	if _, serves := boot.counts(); serves != 0 {
-		t.Fatal("Settings.Relaunch did not stop the session registry")
+	closed(t, done)
+	if answeredAtQuit.Load() {
+		t.Fatal("the process socket still answered when the toolkit was told to quit")
+	}
+}
+
+// closed waits for run to return cleanly, as it does once the quit has torn the stack down.
+func closed(t *testing.T, done <-chan error) {
+	t.Helper()
+	select {
+	case err := <-done:
+		if err != nil {
+			t.Fatal(err)
+		}
+	case <-time.After(waitCeiling):
+		t.Fatal("the workbench never closed after its quit")
 	}
 }
 

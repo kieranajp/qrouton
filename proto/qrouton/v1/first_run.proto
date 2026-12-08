@@ -1,0 +1,46 @@
+syntax = "proto3";
+
+package qrouton.v1;
+
+option go_package = "github.com/kieranajp/qrouton/internal/api/gen/qrouton/v1;qroutonv1";
+
+// FirstRunService answers the welcome screens.
+service FirstRunService {
+  rpc Login(FirstRunServiceLoginRequest) returns (FirstRunServiceLoginResponse);
+  rpc ThoughtsDefault(FirstRunServiceThoughtsDefaultRequest) returns (FirstRunServiceThoughtsDefaultResponse);
+  // Save writes the answers. One that moves the sessions root starts a
+  // successor and asks this workbench to quit, after Save returns.
+  rpc Save(FirstRunServiceSaveRequest) returns (FirstRunServiceSaveResponse);
+}
+
+message FirstRunInput {
+  repeated string orgs = 1;
+  string root = 2;
+  string thoughts = 3;
+}
+
+message FirstRunResult {
+  bool relaunching = 1;
+}
+
+message FirstRunServiceLoginRequest {}
+
+message FirstRunServiceLoginResponse {
+  string login = 1;
+}
+
+message FirstRunServiceThoughtsDefaultRequest {
+  string root = 1;
+}
+
+message FirstRunServiceThoughtsDefaultResponse {
+  string thoughts = 1;
+}
+
+message FirstRunServiceSaveRequest {
+  FirstRunInput input = 1;
+}
+
+message FirstRunServiceSaveResponse {
+  FirstRunResult result = 1;
+}
