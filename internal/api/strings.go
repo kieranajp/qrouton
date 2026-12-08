@@ -11,6 +11,7 @@ const (
 	browserHeaderTimeout = 10 * time.Second
 	browserReadTimeout   = 30 * time.Second
 	browserIdleTimeout   = 60 * time.Second
+	browserShutdownGrace = 5 * time.Second
 
 	headerOrigin       = "Origin"
 	headerToken        = "X-Qrouton-Token"

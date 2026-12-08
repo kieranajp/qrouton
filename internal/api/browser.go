@@ -65,8 +65,8 @@ func (p *InProcess) serveBrowser(listener net.Listener, handler http.Handler) er
 	return nil
 }
 
-// closeBrowser stops accepting and waits for every request in flight, so a
-// start cancelled before it answers its 503 before the listener goes.
+// closeBrowser stops accepting and waits out the grace for every request in
+// flight, so a cancelled start answers its 503, then drops what is left.
 func (p *InProcess) closeBrowser() {
 	p.mu.Lock()
 	p.closed = true
@@ -75,7 +75,11 @@ func (p *InProcess) closeBrowser() {
 	if server == nil {
 		return
 	}
-	_ = server.Shutdown(context.Background())
+	ctx, cancel := context.WithTimeout(context.Background(), p.browserGrace)
+	defer cancel()
+	if err := server.Shutdown(ctx); err != nil {
+		_ = server.Close()
+	}
 	<-done
 }
 
