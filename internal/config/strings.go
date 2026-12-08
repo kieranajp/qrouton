@@ -9,6 +9,14 @@ const (
 	pullsCacheFileName = "pulls.json"
 	webglLogFileName   = "webgl.jsonl"
 
+	browserTokenFileName = "browser-token"
+	browserTokenFileMode = 0o600
+	browserTokenBytes    = 32
+	// browserTokenReadLimit is well past a token and its newline, so a huge file is not read whole.
+	browserTokenReadLimit = 4096
+	// browserTokenForbiddenBits are the permissions group and others must not hold on the token file.
+	browserTokenForbiddenBits = 0o077
+
 	// XDG bases, with the fallbacks the design pinned. Not os.UserConfigDir: on
 	// darwin that is ~/Library/Application Support, and qrouton follows XDG on
 	// every platform so one config path documents them all.

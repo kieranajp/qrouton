@@ -1,0 +1,490 @@
+package api
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"net"
+	"net/http"
+	"os"
+	"path/filepath"
+	"strconv"
+	"strings"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	"github.com/kieranajp/qrouton/internal/config"
+	"github.com/kieranajp/qrouton/internal/core"
+	"github.com/kieranajp/qrouton/internal/launch"
+	"go.uber.org/goleak"
+)
+
+const testToken = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
+
+const listedOrigin = "http://localhost:5173"
+
+// fakeStarter records each start and answers with err, or a session.
+type fakeStarter struct {
+	calls atomic.Int32
+	err   error
+	got   chan core.StartRequest
+}
+
+func (f *fakeStarter) Start(_ context.Context, req core.StartRequest) (core.StartResult, error) {
+	f.calls.Add(1)
+	if f.got != nil {
+		f.got <- req
+	}
+	if f.err != nil {
+		return core.StartResult{}, f.err
+	}
+	return core.StartResult{Slug: "cleanup-foo-4f3a", Name: "foo (api)", Branch: "chore/cleanup-foo-4f3a"}, nil
+}
+
+// browserFixture serves the handler over start on a loopback port of its own.
+type browserFixture struct {
+	cfg   *config.Config
+	start *fakeStarter
+	port  int
+}
+
+func serveBrowserHandler(t *testing.T, start *fakeStarter) *browserFixture {
+	t.Helper()
+	listener, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	f := &browserFixture{cfg: &config.Config{BrowserStart: config.BrowserStart{Origins: []string{listedOrigin}}},
+		start: start, port: listener.Addr().(*net.TCPAddr).Port}
+	server := &http.Server{Handler: &browserHandler{cfg: f.cfg, token: []byte(testToken), port: f.port, start: start}}
+	go func() { _ = server.Serve(listener) }()
+	t.Cleanup(func() { _ = server.Close() })
+	return f
+}
+
+const goodBody = `{"repo":"acme/api","path":"internal/foo","commit":"abc1234","prompt":"Tidy this package","context":{"errors":["boom"]}}`
+
+// request is a valid start, with edit applied before it is sent.
+func (f *browserFixture) request(t *testing.T, edit func(*http.Request)) *http.Request {
+	t.Helper()
+	req, err := http.NewRequest(http.MethodPost, "http://127.0.0.1:"+strconv.Itoa(f.port)+browserStartPath, strings.NewReader(goodBody))
+	if err != nil {
+		t.Fatal(err)
+	}
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("X-Qrouton-Token", testToken)
+	if edit != nil {
+		edit(req)
+	}
+	return req
+}
+
+type reply struct {
+	status int
+	header http.Header
+	body   map[string]any
+	raw    string
+}
+
+func send(t *testing.T, req *http.Request) reply {
+	t.Helper()
+	resp, err := http.DefaultTransport.RoundTrip(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer resp.Body.Close()
+	raw, _ := io.ReadAll(resp.Body)
+	r := reply{status: resp.StatusCode, header: resp.Header, raw: string(raw)}
+	if len(raw) > 0 {
+		if err := json.Unmarshal(raw, &r.body); err != nil {
+			t.Fatalf("body %q is not JSON: %v", raw, err)
+		}
+	}
+	return r
+}
+
+func (r reply) refused(t *testing.T, status int, reason string) {
+	t.Helper()
+	if r.status != status {
+		t.Fatalf("status %d, want %d: %s", r.status, status, r.raw)
+	}
+	refusal, _ := r.body["error"].(map[string]any)
+	if len(r.body) != 1 || len(refusal) != 2 || refusal["reason"] != reason || refusal["message"] == "" {
+		t.Fatalf("body %s, want only error.reason %s and error.message", r.raw, reason)
+	}
+}
+
+func (r reply) corsHeaders() []string {
+	var names []string
+	for name := range r.header {
+		if strings.HasPrefix(name, "Access-Control-") {
+			names = append(names, name)
+		}
+	}
+	return names
+}
+
+// Catches DNS rebinding: a page on another name that resolves to loopback must
+// not reach the starter, whatever else it sends.
+func TestAHostOtherThanLoopbackAndThisPortIsForbidden(t *testing.T) {
+	f := serveBrowserHandler(t, &fakeStarter{})
+	p := strconv.Itoa(f.port)
+	for _, host := range []string{"localhost:" + p, "127.0.0.1:" + p} {
+		if r := send(t, f.request(t, func(req *http.Request) { req.Host = host })); r.status != http.StatusCreated {
+			t.Fatalf("Host %q = %d: %s", host, r.status, r.raw)
+		}
+	}
+	calls := f.start.calls.Load()
+	other := strconv.Itoa(f.port + 1)
+	for _, host := range []string{"evil.example:" + p, "localhost.evil.example:" + p, "127.0.0.1.nip.io:" + p,
+		"localhost:" + other, "[::1]:" + p, "localhost", "LOCALHOST:" + p} {
+		send(t, f.request(t, func(req *http.Request) { req.Host = host })).refused(t, http.StatusForbidden, "FORBIDDEN_HOST")
+	}
+	if f.start.calls.Load() != calls {
+		t.Fatal("a forbidden Host reached the starter")
+	}
+}
+
+// Catches an empty Host passing: HTTP/1.0 lets a request leave it out.
+func TestAnEmptyHostIsForbidden(t *testing.T) {
+	f := serveBrowserHandler(t, &fakeStarter{})
+	conn, err := net.Dial("tcp", "127.0.0.1:"+strconv.Itoa(f.port))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer conn.Close()
+	fmt.Fprintf(conn, "POST %s HTTP/1.0\r\nContent-Type: application/json\r\nX-Qrouton-Token: %s\r\nContent-Length: %d\r\n\r\n%s",
+		browserStartPath, testToken, len(goodBody), goodBody)
+	head, _ := io.ReadAll(conn)
+	if !strings.HasPrefix(string(head), "HTTP/1.0 403") || !strings.Contains(string(head), "FORBIDDEN_HOST") || f.start.calls.Load() != 0 {
+		t.Fatalf("an empty Host got %q", head)
+	}
+}
+
+// Catches the checks running out of order: a bad Host with no token must say
+// Host, so nothing about the token leaks to a rebinding page.
+func TestABadHostWithNoTokenIsForbiddenNotUnauthenticated(t *testing.T) {
+	f := serveBrowserHandler(t, &fakeStarter{})
+	send(t, f.request(t, func(req *http.Request) {
+		req.Host = "evil.example:" + strconv.Itoa(f.port)
+		req.Header.Del("X-Qrouton-Token")
+	})).refused(t, http.StatusForbidden, "FORBIDDEN_HOST")
+}
+
+// Catches a page off the list reading a response, or getting a preflight
+// through: it gets no CORS header at all.
+func TestAnUnlistedOriginIsForbiddenWithNoCORSHeaders(t *testing.T) {
+	f := serveBrowserHandler(t, &fakeStarter{})
+	for _, origin := range []string{"https://evil.example", "null", "http://localhost:5174"} {
+		for _, method := range []string{http.MethodPost, http.MethodOptions} {
+			r := send(t, f.request(t, func(req *http.Request) {
+				req.Method = method
+				req.Header.Set("Origin", origin)
+			}))
+			r.refused(t, http.StatusForbidden, "FORBIDDEN_ORIGIN")
+			if names := r.corsHeaders(); len(names) != 0 {
+				t.Fatalf("%s from %q carried %v", method, origin, names)
+			}
+		}
+	}
+	r := send(t, f.request(t, func(req *http.Request) { req.Header["Origin"] = []string{listedOrigin, "https://evil.example"} }))
+	r.refused(t, http.StatusForbidden, "FORBIDDEN_ORIGIN")
+	if f.start.calls.Load() != 0 {
+		t.Fatal("an unlisted origin reached the starter")
+	}
+}
+
+// Catches a preflight that grants more than the spec's four headers, or one
+// that needs the token a browser never sends on a preflight.
+func TestAListedPreflightGetsExactlyTheFourHeaders(t *testing.T) {
+	f := serveBrowserHandler(t, &fakeStarter{})
+	r := send(t, f.request(t, func(req *http.Request) {
+		req.Method = http.MethodOptions
+		req.Header.Set("Origin", listedOrigin)
+		req.Header.Del("X-Qrouton-Token")
+		req.Header.Set("Access-Control-Request-Method", "POST")
+	}))
+	if r.status != http.StatusNoContent {
+		t.Fatalf("preflight = %d: %s", r.status, r.raw)
+	}
+	want := map[string]string{
+		"Access-Control-Allow-Origin":  listedOrigin,
+		"Access-Control-Allow-Methods": "POST",
+		"Access-Control-Allow-Headers": "Content-Type, X-Qrouton-Token",
+		"Vary":                         "Origin",
+	}
+	for name, value := range want {
+		if got := r.header.Values(name); len(got) != 1 || got[0] != value {
+			t.Fatalf("%s = %v, want %q", name, got, value)
+		}
+	}
+	if names := r.corsHeaders(); len(names) != 3 {
+		t.Fatalf("preflight carried %v", names)
+	}
+}
+
+// Catches the token check being skipped for a request with no Origin, such as curl.
+func TestARequestWithoutOriginStillNeedsTheToken(t *testing.T) {
+	f := serveBrowserHandler(t, &fakeStarter{})
+	send(t, f.request(t, func(req *http.Request) { req.Header.Del("X-Qrouton-Token") })).
+		refused(t, http.StatusUnauthorized, "UNAUTHENTICATED")
+}
+
+// Catches a token check that a missing, wrong or same-length forgery passes.
+func TestAMissingOrWrongTokenIsUnauthenticated(t *testing.T) {
+	f := serveBrowserHandler(t, &fakeStarter{})
+	sameLength := strings.Repeat("f", len(testToken))
+	for name, edit := range map[string]func(*http.Request){
+		"missing":     func(req *http.Request) { req.Header.Del("X-Qrouton-Token") },
+		"empty":       func(req *http.Request) { req.Header.Set("X-Qrouton-Token", "") },
+		"wrong":       func(req *http.Request) { req.Header.Set("X-Qrouton-Token", "guess") },
+		"same length": func(req *http.Request) { req.Header.Set("X-Qrouton-Token", sameLength) },
+		"prefix":      func(req *http.Request) { req.Header.Set("X-Qrouton-Token", testToken[:32]) },
+		"twice":       func(req *http.Request) { req.Header.Add("X-Qrouton-Token", testToken) },
+	} {
+		r := send(t, f.request(t, edit))
+		r.refused(t, http.StatusUnauthorized, "UNAUTHENTICATED")
+		if strings.Contains(r.raw, testToken) {
+			t.Fatalf("%s: the refusal names the token", name)
+		}
+	}
+	if f.start.calls.Load() != 0 {
+		t.Fatal("a bad token reached the starter")
+	}
+}
+
+// Catches a request the endpoint should refuse before it reaches the core.
+func TestTheRequestItselfIsCheckedAfterTheToken(t *testing.T) {
+	f := serveBrowserHandler(t, &fakeStarter{})
+	r := send(t, f.request(t, func(req *http.Request) { req.Method = http.MethodGet; req.Body = http.NoBody }))
+	r.refused(t, http.StatusMethodNotAllowed, "METHOD_NOT_ALLOWED")
+	if r.header.Get("Allow") != "POST, OPTIONS" {
+		t.Fatalf("Allow = %q", r.header.Get("Allow"))
+	}
+	send(t, f.request(t, func(req *http.Request) { req.URL.Path = "/v1/sessions" })).refused(t, http.StatusNotFound, "NOT_FOUND")
+	send(t, f.request(t, func(req *http.Request) { req.Header.Set("Content-Type", "text/plain") })).
+		refused(t, http.StatusUnsupportedMediaType, "UNSUPPORTED_MEDIA_TYPE")
+	big := `{"repo":"acme/api","prompt":"` + strings.Repeat("a", 129<<10) + `"}`
+	send(t, f.request(t, func(req *http.Request) {
+		req.Body, req.ContentLength = io.NopCloser(strings.NewReader(big)), int64(len(big))
+	})).refused(t, http.StatusRequestEntityTooLarge, "BODY_TOO_LARGE")
+	send(t, f.request(t, func(req *http.Request) {
+		req.Body, req.ContentLength = io.NopCloser(strings.NewReader(big)), -1
+	})).refused(t, http.StatusRequestEntityTooLarge, "BODY_TOO_LARGE")
+	for name, body := range map[string]string{
+		"unknown key":   `{"repo":"acme/api","extra":1}`,
+		"trailing data": goodBody + `{}`,
+		"not JSON":      `{"repo":`,
+	} {
+		t.Run(name, func(t *testing.T) {
+			send(t, f.request(t, func(req *http.Request) {
+				req.Body, req.ContentLength = io.NopCloser(strings.NewReader(body)), int64(len(body))
+			})).refused(t, http.StatusBadRequest, "INVALID_REQUEST")
+		})
+	}
+	if f.start.calls.Load() != 0 {
+		t.Fatal("a refused request reached the starter")
+	}
+	if r := send(t, f.request(t, func(req *http.Request) { req.Header.Set("Content-Type", "application/json; charset=utf-8") })); r.status != http.StatusCreated {
+		t.Fatalf("JSON with a charset = %d: %s", r.status, r.raw)
+	}
+}
+
+// Catches a body that reaches the core with a field dropped or renamed.
+func TestAStartReachesTheCoreAndAnswers201(t *testing.T) {
+	start := &fakeStarter{got: make(chan core.StartRequest, 1)}
+	f := serveBrowserHandler(t, start)
+	r := send(t, f.request(t, nil))
+	if r.status != http.StatusCreated || len(r.body) != 3 || r.body["session"] != "cleanup-foo-4f3a" ||
+		r.body["name"] != "foo (api)" || r.body["branch"] != "chore/cleanup-foo-4f3a" {
+		t.Fatalf("start = %d: %s", r.status, r.raw)
+	}
+	got := <-start.got
+	if got.Repo != "acme/api" || got.Path != "internal/foo" || got.Commit != "abc1234" || got.Prompt != "Tidy this package" ||
+		!bytes.Equal(got.Context, []byte(`{"errors":["boom"]}`)) {
+		t.Fatalf("the core got %+v (context %s)", got, got.Context)
+	}
+}
+
+// Catches a refusal whose status or body drifts from the spec's table, or an
+// unmapped failure that loses the core's text.
+func TestEachCoreRefusalGetsItsStatusAndBody(t *testing.T) {
+	for _, tc := range []struct {
+		err    error
+		status int
+		reason string
+	}{
+		{fmt.Errorf("%w: prompt too long", core.ErrInvalidStart), http.StatusBadRequest, "INVALID_REQUEST"},
+		{core.ErrUnknownRepository, http.StatusBadRequest, "UNKNOWN_REPOSITORY"},
+		{core.ErrSessionExists, http.StatusConflict, "SESSION_EXISTS"},
+		{launch.ErrNoRunnerInstalled, http.StatusConflict, "NO_RUNNER"},
+		{core.ErrStartBusy, http.StatusTooManyRequests, "START_BUSY"},
+		{core.ErrShuttingDown, http.StatusServiceUnavailable, "SHUTTING_DOWN"},
+		{core.UnknownSession("gone"), http.StatusNotFound, "NOT_FOUND"},
+		{errors.New("git clone failed: exit status 128"), http.StatusInternalServerError, "UNKNOWN"},
+	} {
+		f := serveBrowserHandler(t, &fakeStarter{err: tc.err})
+		r := send(t, f.request(t, nil))
+		r.refused(t, tc.status, tc.reason)
+		if msg := r.body["error"].(map[string]any)["message"]; msg != tc.err.Error() {
+			t.Fatalf("%v reached the page as %q", tc.err, msg)
+		}
+	}
+}
+
+// Catches a 9 KiB prompt refused by the HTTP layer rather than the core's rule.
+func TestAPromptOverTheCoresLimitReachesTheCore(t *testing.T) {
+	start := &fakeStarter{err: fmt.Errorf("%w: prompt must be at most 8 KiB", core.ErrInvalidStart)}
+	f := serveBrowserHandler(t, start)
+	body := `{"repo":"acme/api","path":"x","commit":"abc1234","prompt":"` + strings.Repeat("a", 9<<10) + `"}`
+	send(t, f.request(t, func(req *http.Request) {
+		req.Body, req.ContentLength = io.NopCloser(strings.NewReader(body)), int64(len(body))
+	})).refused(t, http.StatusBadRequest, "INVALID_REQUEST")
+	if start.calls.Load() != 1 {
+		t.Fatal("a 9 KiB prompt did not reach the core")
+	}
+}
+
+// Catches a listed page that cannot read its answer: success and refusal alike
+// carry the origin it was sent from.
+func TestAListedOriginCanReadEveryAnswer(t *testing.T) {
+	for _, start := range []*fakeStarter{{}, {err: core.ErrSessionExists}} {
+		f := serveBrowserHandler(t, start)
+		r := send(t, f.request(t, func(req *http.Request) { req.Header.Set("Origin", listedOrigin) }))
+		if r.header.Get("Access-Control-Allow-Origin") != listedOrigin || r.header.Get("Vary") != "Origin" {
+			t.Fatalf("%d from a listed origin carried %v", r.status, r.header)
+		}
+	}
+}
+
+// Catches origins cached at listen time: removing one from the live config
+// refuses it on the very next request.
+func TestAnOriginRemovedFromTheLiveConfigIsRefusedNext(t *testing.T) {
+	f := serveBrowserHandler(t, &fakeStarter{})
+	withOrigin := func(req *http.Request) { req.Header.Set("Origin", listedOrigin) }
+	if r := send(t, f.request(t, withOrigin)); r.status != http.StatusCreated {
+		t.Fatalf("listed origin = %d", r.status)
+	}
+	next := f.cfg.Snapshot()
+	next.BrowserStart.Origins = []string{"http://localhost:9999"}
+	f.cfg.Replace(next)
+	send(t, f.request(t, withOrigin)).refused(t, http.StatusForbidden, "FORBIDDEN_ORIGIN")
+}
+
+// Catches a listener reachable from the network, or a missing token file that
+// is not made private and reused.
+func TestServeBrowserListensOnLoopbackWithAPrivateReusedToken(t *testing.T) {
+	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
+	p := serve(t, nil)
+	if err := p.ServeBrowser(&config.Config{BrowserStart: config.BrowserStart{Origins: []string{listedOrigin}}}, 0); err != nil {
+		t.Fatal(err)
+	}
+	addr := p.browserAddress().(*net.TCPAddr)
+	if !addr.IP.Equal(net.IPv4(127, 0, 0, 1)) || addr.Port == 0 {
+		t.Fatalf("the endpoint listens on %v", addr)
+	}
+	info, err := os.Stat(config.BrowserTokenPath())
+	if err != nil {
+		t.Fatal(err)
+	}
+	written, _ := os.ReadFile(config.BrowserTokenPath())
+	if info.Mode().Perm() != 0o600 || !browserTokenShape(string(written)) {
+		t.Fatalf("token file %v holds %q", info.Mode().Perm(), written)
+	}
+	again, err := config.BrowserToken()
+	if err != nil || again != string(written) {
+		t.Fatalf("the next start read %q, %v", again, err)
+	}
+}
+
+func browserTokenShape(s string) bool {
+	if len(s) != 64 {
+		return false
+	}
+	for _, c := range s {
+		if !strings.ContainsRune("0123456789abcdef", c) {
+			return false
+		}
+	}
+	return true
+}
+
+// Catches a token file another user can read being served anyway.
+func TestServeBrowserRefusesATokenFileOthersCanRead(t *testing.T) {
+	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
+	if err := os.MkdirAll(filepath.Dir(config.BrowserTokenPath()), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(config.BrowserTokenPath(), []byte(testToken), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	p := serve(t, nil)
+	err := p.ServeBrowser(&config.Config{BrowserStart: config.BrowserStart{Origins: []string{listedOrigin}}}, 0)
+	if !errors.Is(err, config.ErrBrowserTokenMode) || !strings.Contains(err.Error(), "644") || strings.Contains(err.Error(), testToken) {
+		t.Fatalf("ServeBrowser over a 0644 token = %v", err)
+	}
+	if p.browserAddress() != nil {
+		t.Fatal("something listens after a refused token")
+	}
+}
+
+// Catches Close tearing the listener down under a request it has not answered,
+// or leaving the port or a goroutine behind.
+func TestCloseAnswersABlockedStartWith503AndFreesThePort(t *testing.T) {
+	defer goleak.VerifyNone(t, goleak.IgnoreCurrent())
+	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
+	entered := make(chan struct{}, 1)
+	p, _ := serveStarts(t, installed, blockedCreate(entered))
+	if err := p.ServeBrowser(&config.Config{BrowserStart: config.BrowserStart{Origins: []string{listedOrigin}}}, 0); err != nil {
+		t.Fatal(err)
+	}
+	port := p.browserAddress().(*net.TCPAddr).Port
+	token, err := config.BrowserToken()
+	if err != nil {
+		t.Fatal(err)
+	}
+	f := &browserFixture{port: port}
+	req := f.request(t, func(req *http.Request) { req.Header.Set("X-Qrouton-Token", token) })
+	answered := make(chan reply, 1)
+	go func() {
+		resp, err := http.DefaultTransport.RoundTrip(req)
+		if err != nil {
+			answered <- reply{status: -1, raw: err.Error()}
+			return
+		}
+		defer resp.Body.Close()
+		raw, _ := io.ReadAll(resp.Body)
+		answered <- reply{status: resp.StatusCode, raw: string(raw)}
+	}()
+	arrives(t, entered, "the POST never reached create")
+	closed := make(chan struct{})
+	go func() {
+		p.Close()
+		close(closed)
+	}()
+	select {
+	case <-closed:
+	case <-time.After(5 * time.Second):
+		p.Core.CancelStarts()
+		<-closed
+		t.Fatal("Close waited on a POST in flight")
+	}
+	select {
+	case r := <-answered:
+		if r.status != http.StatusServiceUnavailable || !strings.Contains(r.raw, "SHUTTING_DOWN") {
+			t.Fatalf("the blocked POST got %d: %s", r.status, r.raw)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("the blocked POST was never answered")
+	}
+	listener, err := net.Listen("tcp", "127.0.0.1:"+strconv.Itoa(port))
+	if err != nil {
+		t.Fatalf("Close left the port taken: %v", err)
+	}
+	_ = listener.Close()
+	http.DefaultTransport.(*http.Transport).CloseIdleConnections()
+}

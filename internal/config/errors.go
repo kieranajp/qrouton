@@ -11,4 +11,7 @@ var (
 	ErrProfileID         = errors.New("each runner profile needs an id and a label")
 	ErrProfileDuplicate  = errors.New("a runner has two profiles with one id")
 	ErrProfileDir        = errors.New("a runner profile's folder must be an absolute, clean path")
+
+	ErrBrowserTokenMode    = errors.New("the browser token file must be a regular file only its owner can read; fix its mode or delete it")
+	ErrBrowserTokenInvalid = errors.New("the browser token file must hold 64 lowercase hex characters; delete it for a new one")
 )
