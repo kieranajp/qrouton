@@ -392,6 +392,36 @@ func TestABranchInTheBodyReachesTheCoreAndAnInvalidOneIsA400(t *testing.T) {
 	}
 }
 
+// Catches a name that is dropped between the JSON and the core, and one the
+// core's own rules refuse that does not come back as a 400 naming the field.
+func TestANameInTheBodyReachesTheCoreAndAnInvalidOneIsA400(t *testing.T) {
+	start := &fakeStarter{got: make(chan core.StartRequest, 1)}
+	f := serveBrowserHandler(t, start)
+	body := `{"repo":"acme/api","path":"internal/foo","commit":"abc1234","prompt":"Tidy","name":"Tidy foo"}`
+	r := send(t, f.request(t, func(req *http.Request) {
+		req.Body, req.ContentLength = io.NopCloser(strings.NewReader(body)), int64(len(body))
+	}))
+	if r.status != http.StatusCreated {
+		t.Fatalf("a name in the body = %d: %s", r.status, r.raw)
+	}
+	if got := <-start.got; got.Name != "Tidy foo" {
+		t.Fatalf("the core got name %q", got.Name)
+	}
+
+	root := t.TempDir()
+	kernel := core.New(core.Options{Root: root, Config: &config.Config{Root: root}}, &fakeClient{}, NewHub())
+	t.Cleanup(kernel.Shutdown)
+	validating := serveBrowserOver(t, &fakeStarter{}, kernel.Assembly)
+	bad := `{"repo":"acme/api","path":"internal/foo","commit":"abc1234","prompt":"Tidy","name":"a\u0001b"}`
+	r = send(t, validating.request(t, func(req *http.Request) {
+		req.Body, req.ContentLength = io.NopCloser(strings.NewReader(bad)), int64(len(bad))
+	}))
+	r.refused(t, http.StatusBadRequest, "INVALID_REQUEST")
+	if msg, _ := r.body["error"].(map[string]any)["message"].(string); !strings.Contains(msg, "name") {
+		t.Fatalf("the refusal does not name the field: %q", msg)
+	}
+}
+
 // Catches a refusal whose status or body drifts from the spec's table, or an
 // unmapped failure that loses the core's text.
 func TestEachCoreRefusalGetsItsStatusAndBody(t *testing.T) {

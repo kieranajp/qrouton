@@ -179,6 +179,7 @@ type browserStart struct {
 	Context json.RawMessage `json:"context"`
 	Branch  string          `json:"branch"`
 	Tag     json.RawMessage `json:"tag"`
+	Name    string          `json:"name"`
 }
 
 type browserStarted struct {
@@ -327,7 +328,7 @@ func decodeBrowserStart(body io.Reader) (core.StartRequest, error) {
 	if err != nil {
 		return core.StartRequest{}, err
 	}
-	return core.StartRequest{Repo: in.Repo, Path: in.Path, Commit: in.Commit, Prompt: in.Prompt, Context: in.Context, Branch: in.Branch, Tag: tag}, nil
+	return core.StartRequest{Repo: in.Repo, Path: in.Path, Commit: in.Commit, Prompt: in.Prompt, Context: in.Context, Branch: in.Branch, Name: in.Name, Tag: tag}, nil
 }
 
 // decodeBrowserTag reads the raw value because encoding/json would turn invalid

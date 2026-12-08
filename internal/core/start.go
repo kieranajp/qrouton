@@ -30,6 +30,9 @@ type StartRequest struct {
 	Context json.RawMessage
 	// Branch, when set, replaces the generated session branch.
 	Branch string
+	// Name, when set, is the session's display name. The slug and branch never
+	// derive from it.
+	Name string
 	// Via and Origin record who asked, so the browser endpoint lists only its own.
 	Via    session.StartVia
 	Origin string
@@ -102,8 +105,9 @@ func (a *Assembly) planStart(req StartRequest) (startPlan, error) {
 	if runes := []rune(segment); len(runes) > startSegmentLimit {
 		segment = string(runes[:startSegmentLimit])
 	}
+	generated := fmt.Sprintf(startNameFormat, segment, repo.Name)
 	draft := assembly.Draft{
-		Name:              fmt.Sprintf(startNameFormat, segment, repo.Name),
+		Name:              generated,
 		BranchDescription: fmt.Sprintf(startBranchFormat, segment),
 		Description:       fmt.Sprintf(startDescriptionFormat, req.Path, req.Commit),
 		Prefix:            startPrefix,
@@ -112,6 +116,10 @@ func (a *Assembly) planStart(req StartRequest) (startPlan, error) {
 	}
 	if problems := assembly.Check(draft); len(problems) > 0 {
 		return startPlan{}, draftRefused(problems[0])
+	}
+	// After Check, which wants a name that slugifies; a client's may not.
+	if name := req.name(); name != "" {
+		draft.Name = name
 	}
 	message := fmt.Sprintf(startMessageFormat, req.Prompt, req.Path, repo.ID(), req.Commit, repo.DefaultBranch)
 	if data != nil {
@@ -140,11 +148,18 @@ func (r StartRequest) validate() (json.RawMessage, error) {
 	if !startTagValid(r.Tag) {
 		return nil, invalidStart(startFieldTag, startRuleTag)
 	}
+	if name := r.name(); len(name) > startNameLimit || !utf8.ValidString(name) || strings.ContainsFunc(name, unicode.IsControl) {
+		return nil, invalidStart(startFieldName, startRuleName)
+	}
 	return compactStartContext(r.Context)
 }
 
 func startTagValid(tag string) bool {
 	return len(tag) <= startTagLimit && utf8.ValidString(tag) && !strings.ContainsFunc(tag, unicode.IsControl)
+}
+
+func (r StartRequest) name() string {
+	return strings.TrimSpace(r.Name)
 }
 
 func startPathLocal(p string) bool {
