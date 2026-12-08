@@ -29,6 +29,8 @@ type StartRequest struct {
 	Commit  string
 	Prompt  string
 	Context json.RawMessage
+	// Branch, when set, replaces the generated session branch.
+	Branch string
 }
 
 type StartResult struct {
@@ -51,6 +53,7 @@ type startPlan struct {
 	profile string
 	message string
 	context json.RawMessage
+	branch  string
 }
 
 // Start assembles a session and boots its agent without showing it. The
@@ -109,7 +112,7 @@ func (a *Assembly) planStart(req StartRequest) (startPlan, error) {
 	if data != nil {
 		message += fmt.Sprintf(startContextLineFormat, path.Join(sessionpaths.ThoughtsDirName, sessionpaths.StartContextName))
 	}
-	return startPlan{cfg: cfg, draft: draft, runner: runner, profile: profile, message: message, context: data}, nil
+	return startPlan{cfg: cfg, draft: draft, runner: runner, profile: profile, message: message, context: data, branch: req.Branch}, nil
 }
 
 func (r StartRequest) validate() (json.RawMessage, error) {
@@ -124,6 +127,9 @@ func (r StartRequest) validate() (json.RawMessage, error) {
 	}
 	if strings.TrimSpace(r.Prompt) == "" || len(r.Prompt) > startPromptLimit {
 		return nil, invalidStart(startFieldPrompt, startRulePrompt)
+	}
+	if r.Branch != "" && !session.ValidBranchName(r.Branch) {
+		return nil, invalidStart(startFieldBranch, startRuleBranch)
 	}
 	return compactStartContext(r.Context)
 }
@@ -240,7 +246,7 @@ func (a *Assembly) runStart(plan startPlan) (StartResult, error) {
 	}
 	root, err := a.create(a.startCtx, plan.cfg, session.CreateRequest{
 		Name: draft.Name, Slug: draft.Slug(), Description: draft.Description, InitialPrompt: plan.message,
-		Prefix: draft.Prefix, Mode: draft.Mode, Runner: plan.runner, Profile: plan.profile,
+		Prefix: draft.Prefix, Branch: plan.branch, Mode: draft.Mode, Runner: plan.runner, Profile: plan.profile,
 		Repos: draft.Repos, Entropy: draft.Entropy,
 	}, nil)
 	if a.startCtx.Err() != nil {

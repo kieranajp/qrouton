@@ -57,6 +57,9 @@ type CreateRequest struct {
 	Ticket string
 	// Prefix is the branch prefix editing repositories are cut with.
 	Prefix string
+	// Branch names the session branch outright and must be new to every
+	// editing repository, where otherwise Prefix and the slug make one.
+	Branch string
 	// Mode selects the runner's starting system prompt.
 	Mode SessionMode
 	// Runner is the coding agent this session is assembled with, so every later
@@ -121,7 +124,11 @@ func Create(ctx context.Context, cfg *config.Config, req CreateRequest, progress
 	m := Manifest{SchemaVersion: manifestSchemaVersion, Name: req.Name, Slug: slug, Description: req.Description,
 		TicketURL: req.Ticket, Mode: req.Mode.effective(), Runner: req.Runner, Profile: req.Profile, CreatedAt: time.Now(), ThoughtsRoot: thoughts.ID}
 	var err error
-	if m, err = ComposeRepos(ctx, cfg, m, req.Repos, req.Prefix+branchSeparator+slug, progress); err != nil {
+	branch, newBranch := req.Prefix+branchSeparator+slug, req.Branch != ""
+	if newBranch {
+		branch = req.Branch
+	}
+	if m, err = composeRepos(ctx, cfg, m, req.Repos, branch, newBranch, progress); err != nil {
 		return "", err
 	}
 
@@ -203,7 +210,7 @@ func within(parent, path string) bool {
 	return err == nil && filepath.IsLocal(rel)
 }
 
-func materialise(ctx context.Context, cfg *config.Config, dir string, sel RepoSelection, branch, worktreePath string, progress ProgressFunc) (ManifestRepo, error) {
+func materialise(ctx context.Context, cfg *config.Config, dir string, sel RepoSelection, branch string, newBranch bool, worktreePath string, progress ProgressFunc) (ManifestRepo, error) {
 	r := sel.Repo
 	role := sel.Role.Effective()
 	if role != RepoRoleEditing && role != RepoRoleReference {
@@ -229,6 +236,9 @@ func materialise(ctx context.Context, cfg *config.Config, dir string, sel RepoSe
 	fresh := os.IsNotExist(statErr)
 	err := rep.step(ProgressWorktree, func(func(string, int)) error {
 		if role != RepoRoleReference {
+			if newBranch && branchTaken(ctx, mirror, branch) {
+				return refuseRepo(ErrBranchExists, r.Org, r.Name)
+			}
 			mr.Branch = branch
 			return addWorktree(ctx, mirror, path, branch, from)
 		}
@@ -253,6 +263,10 @@ func materialise(ctx context.Context, cfg *config.Config, dir string, sel RepoSe
 // fold repos, mode, and an escalation outcome into one atomic write. branch is
 // the session branch editing repositories are cut on.
 func ComposeRepos(ctx context.Context, cfg *config.Config, m Manifest, sels []RepoSelection, branch string, progress ProgressFunc) (Manifest, error) {
+	return composeRepos(ctx, cfg, m, sels, branch, false, progress)
+}
+
+func composeRepos(ctx context.Context, cfg *config.Config, m Manifest, sels []RepoSelection, branch string, newBranch bool, progress ProgressFunc) (Manifest, error) {
 	dir := filepath.Join(cfg.Root, m.Slug)
 	if err := os.MkdirAll(sessionpaths.Src(dir), dirMode); err != nil {
 		return m, err
@@ -274,7 +288,7 @@ func ComposeRepos(ctx context.Context, cfg *config.Config, m Manifest, sels []Re
 		if nameCounts[sel.Repo.Name] > 1 {
 			worktreePath = filepath.Join(sessionpaths.SrcDirName, Slugify(sel.Repo.Org+slugSeparator+sel.Repo.Name))
 		}
-		mr, err := materialise(ctx, cfg, dir, sel, branch, worktreePath, progress)
+		mr, err := materialise(ctx, cfg, dir, sel, branch, newBranch, worktreePath, progress)
 		if err != nil {
 			return m, err
 		}
