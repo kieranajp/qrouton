@@ -129,7 +129,7 @@ func Create(ctx context.Context, cfg *config.Config, req CreateRequest, progress
 	m := Manifest{SchemaVersion: manifestSchemaVersion, Name: req.Name, Slug: slug, Description: req.Description,
 		TicketURL: req.Ticket, Mode: req.Mode.effective(), Runner: req.Runner, Profile: req.Profile, CreatedAt: time.Now(), ThoughtsRoot: thoughts.ID}
 	var err error
-	branch, newBranch := req.Prefix+branchSeparator+slug, req.Branch != ""
+	branch, newBranch := GeneratedBranch(req.Prefix, slug), req.Branch != ""
 	if newBranch {
 		branch = req.Branch
 	}
@@ -167,6 +167,27 @@ func Create(ctx context.Context, cfg *config.Config, req CreateRequest, progress
 		return "", err
 	}
 	return dir, nil
+}
+
+// GeneratedBranch is the session branch when the caller chooses none.
+func GeneratedBranch(prefix, slug string) string { return prefix + branchSeparator + slug }
+
+// ThoughtsHeld reports whether the thoughts home a session with this slug would
+// link to already exists, such as one a removed session left behind.
+func ThoughtsHeld(cfg *config.Config, sels []RepoSelection, slug string) bool {
+	thoughts, _ := routeThoughts(cfg, sels)
+	return taken(filepath.Join(thoughts.Path, slug))
+}
+
+// BranchHeld reports whether any editing repository's mirror already holds the
+// branch, locally or as of its last fetch. A mirror not yet cloned holds none.
+func BranchHeld(ctx context.Context, cfg *config.Config, sels []RepoSelection, branch string) bool {
+	for _, sel := range sels {
+		if sel.Role.IsEditing() && branchTaken(ctx, mirrorPath(cfg.Root, sel.Repo.Org, sel.Repo.Name), branch) {
+			return true
+		}
+	}
+	return false
 }
 
 // routeThoughts falls back to the default root, with a notice for the agent,

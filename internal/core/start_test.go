@@ -692,3 +692,64 @@ func TestAStartsContextIsOnDiskBeforeItsManifest(t *testing.T) {
 		t.Fatalf("the manifest landed before the context file: %v", atPublish)
 	}
 }
+
+func rollFrom(suffixes ...string) func() string {
+	i := 0
+	return func() string { i++; return suffixes[min(i, len(suffixes))-1] }
+}
+
+// Catches a start that rolls the suffix of a removed session and inherits its
+// branch, its commits and its context file, though it sent none.
+func TestAStartNeverInheritsWhatARemovedSessionLeft(t *testing.T) {
+	f := newStartFixture(t)
+	origin := f.core.Repositories.repos[0].SSHURL
+	f.core.Assembly.entropy = rollFrom("aaaa")
+	req := validStart()
+	req.Context = []byte(`{"from":"the removed session"}`)
+	old, err := f.core.Assembly.Start(t.Context(), req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	gittest.Run(t, filepath.Join(f.root, old.Slug, "src", "api"), "commit", "--allow-empty", "-m", "earlier work")
+	if err := f.core.Sessions.Cleanup(old.Slug); err != nil {
+		t.Fatal(err)
+	}
+
+	f.core.Assembly.entropy = rollFrom("aaaa", "bbbb")
+	got, err := f.core.Assembly.Start(t.Context(), validStart())
+	if err != nil {
+		t.Fatal(err)
+	}
+	dir := filepath.Join(f.root, got.Slug)
+	if got.Slug != "cleanup-foo-bbbb" || got.Branch != "chore/cleanup-foo-bbbb" {
+		t.Fatalf("start after a removed session = %+v", got)
+	}
+	if _, err := os.Stat(sessionpaths.StartContext(dir)); !os.IsNotExist(err) {
+		t.Fatalf("the new session inherited a context file: %v", err)
+	}
+	if head := gittest.Head(t, filepath.Join(dir, "src", "api")); head != gittest.Head(t, origin) {
+		t.Fatalf("the new session is at %s, not the default branch's tip", head)
+	}
+
+	if err := os.RemoveAll(filepath.Join(f.root, sessionpaths.ThoughtsDirName, old.Slug)); err != nil {
+		t.Fatal(err)
+	}
+	f.core.Assembly.entropy = rollFrom("aaaa", "cccc")
+	if got, err := f.core.Assembly.Start(t.Context(), validStart()); err != nil || got.Slug != "cleanup-foo-cccc" {
+		t.Fatalf("a slug whose branch alone remains = %+v, %v", got, err)
+	}
+}
+
+// Catches a generated branch that is reused because it reached the remote after
+// the mirror's last fetch, where no roll could see it.
+func TestAStartRefusesAGeneratedBranchTheRemoteAlreadyHas(t *testing.T) {
+	f := newStartFixture(t)
+	gittest.Run(t, f.core.Repositories.repos[0].SSHURL, "branch", "chore/cleanup-foo-aaaa")
+	f.core.Assembly.entropy = rollFrom("aaaa")
+	if _, err := f.core.Assembly.Start(t.Context(), validStart()); !errors.Is(err, session.ErrBranchExists) {
+		t.Fatalf("a generated branch on the remote = %v", err)
+	}
+	if dirs := f.sessionDirs(t); len(dirs) != 0 {
+		t.Fatalf("a refused start left %v", dirs)
+	}
+}
