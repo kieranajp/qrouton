@@ -142,6 +142,33 @@ func TestUntaggedAndAPIStartsAreNeverListedOrFetched(t *testing.T) {
 	}
 }
 
+// Catches a lookup copying the agents of sessions it is not answering for: a
+// missing slug, one its scope hides, or one its list leaves out.
+func TestAStartedLookupCopiesOnlyTheSessionItAnswersFor(t *testing.T) {
+	f := newStartedFixture(t)
+	reg := f.core.Sessions
+	other := reg.add(f.seed(t, "other-origin", 0, browserStart(originB)), []string{"/bin/cat"}, os.Environ())
+	other.agents.begin(agentProviderClaude, 1)
+	other.agents.mu.Lock()
+	other.agents.now = func() time.Time {
+		t.Error("a lookup copied the agents of a session it does not answer for")
+		return f.at
+	}
+	other.agents.mu.Unlock()
+	reg.add(f.seed(t, "mine", 1, browserStart(originA)), []string{"/bin/cat"}, os.Environ()).agents.begin(agentProviderClaude, 1)
+	for _, slug := range []string{"no-such-session", "other-origin"} {
+		if _, err := f.core.Assembly.GetStarted(slug, StartedScope{Origin: originA}); !errors.Is(err, ErrNotFound) {
+			t.Fatalf("GetStarted(%q) = %v, want not found", slug, err)
+		}
+	}
+	if got, err := f.core.Assembly.GetStarted("mine", StartedScope{Origin: originA}); err != nil || got.State != startedYourTurn {
+		t.Fatalf("GetStarted(mine) = %+v, %v", got, err)
+	}
+	if got := f.slugs(t, StartedScope{Origin: originA}); !slices.Equal(got, []string{"mine"}) {
+		t.Fatalf("origin A lists %v", got)
+	}
+}
+
 // Catches a field read from the wrong source, such as the path parsed out of
 // the description or the repository's default branch.
 func TestEachStartedFieldComesFromItsManifest(t *testing.T) {

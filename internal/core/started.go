@@ -53,7 +53,6 @@ func (a *Assembly) ListStarted(scope StartedScope) ([]StartedSession, error) {
 	if err != nil {
 		return nil, err
 	}
-	snapshots := a.sessions.agentActivitySnapshots()
 	out := []StartedSession{}
 	seen := map[string]bool{}
 	for _, m := range manifests {
@@ -61,7 +60,7 @@ func (a *Assembly) ListStarted(scope StartedScope) ([]StartedSession, error) {
 			continue
 		}
 		seen[m.Slug] = true
-		if started, err := a.startedSession(m.Slug, scope, snapshots); err == nil {
+		if started, err := a.startedSession(m.Slug, scope); err == nil {
 			out = append(out, started)
 		}
 	}
@@ -79,10 +78,12 @@ func newestFirst(x, y StartedSession) int {
 // GetStarted is one started session. A slug scope cannot see fails exactly as
 // one that does not exist, so a listed origin cannot probe for another's.
 func (a *Assembly) GetStarted(slug string, scope StartedScope) (StartedSession, error) {
-	return a.startedSession(slug, scope, a.sessions.agentActivitySnapshots())
+	return a.startedSession(slug, scope)
 }
 
-func (a *Assembly) startedSession(slug string, scope StartedScope, snapshots map[string]agentActivitySnapshot) (StartedSession, error) {
+// startedSession checks the manifest and the scope before it copies anything of
+// the session's agents, and then copies only this session's.
+func (a *Assembly) startedSession(slug string, scope StartedScope) (StartedSession, error) {
 	root, err := a.sessions.validatedRoot(slug)
 	if err != nil {
 		return StartedSession{}, UnknownSession(slug)
@@ -100,7 +101,7 @@ func (a *Assembly) startedSession(slug string, scope StartedScope, snapshots map
 	if state := a.sessions.BySlug(slug); state != nil {
 		out.State = startedStopped
 		if state.alive() {
-			snapshot := snapshots[slug]
+			snapshot := a.sessions.agentActivitySnapshot(slug)
 			summary := agentSummary(snapshot)
 			out.State = startedState(summary)
 			out.Unread = summary.Attention == status.AgentAttentionUnread
