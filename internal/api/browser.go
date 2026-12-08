@@ -173,6 +173,7 @@ type browserStart struct {
 	Prompt  string          `json:"prompt"`
 	Context json.RawMessage `json:"context"`
 	Branch  string          `json:"branch"`
+	Name    string          `json:"name"`
 }
 
 type browserStarted struct {
@@ -278,7 +279,7 @@ func decodeBrowserStart(body io.Reader) (core.StartRequest, error) {
 		}
 		return core.StartRequest{}, err
 	}
-	return core.StartRequest{Repo: in.Repo, Path: in.Path, Commit: in.Commit, Prompt: in.Prompt, Context: in.Context, Branch: in.Branch}, nil
+	return core.StartRequest{Repo: in.Repo, Path: in.Path, Commit: in.Commit, Prompt: in.Prompt, Context: in.Context, Branch: in.Branch, Name: in.Name}, nil
 }
 
 // statusOf is the code, the first reason and the text err reaches a gRPC client with.
