@@ -20,7 +20,7 @@ var (
 	ErrAssetChanged     = errors.New("the asset changed on disk since it was first read")
 	ErrBrowserServing   = errors.New("the browser endpoint is already serving, or this server has closed")
 	ErrTrailingData     = errors.New("the body holds more than one JSON value")
-	ErrTagNotUTF8       = errors.New("tag must be valid UTF-8")
+	ErrTagNotUTF8       = errors.New("tag must be valid UTF-8 with no unpaired surrogate escape")
 	ErrTagNotString     = errors.New("tag must be a string")
 )
 

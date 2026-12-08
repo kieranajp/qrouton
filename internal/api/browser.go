@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/subtle"
 	"encoding/json"
+	"encoding/json/jsontext"
 	"errors"
 	"fmt"
 	"io"
@@ -13,7 +14,6 @@ import (
 	"slices"
 	"strconv"
 	"strings"
-	"unicode/utf8"
 
 	"github.com/kieranajp/qrouton/internal/config"
 	"github.com/kieranajp/qrouton/internal/core"
@@ -254,17 +254,18 @@ func decodeBrowserStart(body io.Reader) (core.StartRequest, error) {
 }
 
 // decodeBrowserTag reads the raw value because encoding/json would turn invalid
-// UTF-8 into U+FFFD, and the tag must reach the core as sent.
+// UTF-8 or an unpaired surrogate escape into U+FFFD, and the tag must reach the
+// core as sent. jsontext holds a string to RFC 7493, which refuses both.
 func decodeBrowserTag(raw json.RawMessage) (string, error) {
 	if len(raw) == 0 {
 		return "", nil
 	}
-	if !utf8.Valid(raw) {
-		return "", ErrTagNotUTF8
-	}
 	var tag string
 	if err := json.Unmarshal(raw, &tag); err != nil {
 		return "", ErrTagNotString
+	}
+	if !jsontext.Value(raw).IsValid() {
+		return "", ErrTagNotUTF8
 	}
 	return tag, nil
 }

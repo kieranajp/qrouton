@@ -349,14 +349,17 @@ func TestAnInvalidTagIsA400NamingTag(t *testing.T) {
 	f, _ := serveStarted(t)
 	long, _ := json.Marshal(strings.Repeat("a", 513))
 	for name, tag := range map[string]string{
-		"513 bytes":     string(long),
-		"NUL":           `"a\u0000b"`,
-		"newline":       `"a\nb"`,
-		"DEL":           `"a\u007fb"`,
-		"C1 control":    `"a\u0085b"`,
-		"invalid UTF-8": "\"a\xffb\"",
-		"a number":      `7`,
-		"an object":     `{}`,
+		"513 bytes":                    string(long),
+		"NUL":                          `"a\u0000b"`,
+		"newline":                      `"a\nb"`,
+		"DEL":                          `"a\u007fb"`,
+		"C1 control":                   `"a\u0085b"`,
+		"invalid UTF-8":                "\"a\xffb\"",
+		"lone high surrogate":          `"a\ud800b"`,
+		"lone low surrogate":           `"\udc00"`,
+		"high surrogate then a letter": `"\ud800\u0041"`,
+		"a number":                     `7`,
+		"an object":                    `{}`,
 	} {
 		r := send(t, f.request(t, withBody(startBody(tag), "")))
 		r.refused(t, http.StatusBadRequest, "INVALID_REQUEST")
@@ -366,13 +369,15 @@ func TestAnInvalidTagIsA400NamingTag(t *testing.T) {
 	}
 }
 
-// Catches the endpoint cutting a tag at the limit or reading an absent one as
-// something other than empty.
+// Catches the endpoint cutting a tag at the limit, reading an absent one as
+// something other than empty, or refusing a paired surrogate escape or a U+FFFD
+// the caller meant.
 func TestATagOf512BytesReachesTheCoreAndAnAbsentOrEmptyOneIsEmpty(t *testing.T) {
 	start := &fakeStarter{got: make(chan core.StartRequest, 3)}
 	f := serveBrowserHandler(t, start)
 	limit, _ := json.Marshal(strings.Repeat("a", 512))
-	for tag, want := range map[string]string{string(limit): strings.Repeat("a", 512), "": "", `""`: "", "null": ""} {
+	for tag, want := range map[string]string{string(limit): strings.Repeat("a", 512), "": "", `""`: "", "null": "",
+		`"\ud83d\ude00"`: "\U0001F600", `"\ufffd"`: "\uFFFD"} {
 		if r := send(t, f.request(t, withBody(startBody(tag), ""))); r.status != http.StatusCreated {
 			t.Fatalf("tag %.20s = %d: %s", tag, r.status, r.raw)
 		}
