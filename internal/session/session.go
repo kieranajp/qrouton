@@ -74,7 +74,7 @@ type CreateRequest struct {
 
 // Create is the role-aware assembly entry point. Progress reports the start and
 // outcome of each real mirror, worktree, scaffold, and manifest operation.
-func Create(cfg *config.Config, req CreateRequest, progress ProgressFunc) (string, error) {
+func Create(ctx context.Context, cfg *config.Config, req CreateRequest, progress ProgressFunc) (string, error) {
 	slug := Slugify(req.Slug)
 	if slug == "" {
 		slug = Slugify(req.Name)
@@ -121,7 +121,7 @@ func Create(cfg *config.Config, req CreateRequest, progress ProgressFunc) (strin
 	m := Manifest{SchemaVersion: manifestSchemaVersion, Name: req.Name, Slug: slug, Description: req.Description,
 		TicketURL: req.Ticket, Mode: req.Mode.effective(), Runner: req.Runner, Profile: req.Profile, CreatedAt: time.Now(), ThoughtsRoot: thoughts.ID}
 	var err error
-	if m, err = ComposeRepos(context.Background(), cfg, m, req.Repos, req.Prefix+branchSeparator+slug, progress); err != nil {
+	if m, err = ComposeRepos(ctx, cfg, m, req.Repos, req.Prefix+branchSeparator+slug, progress); err != nil {
 		return "", err
 	}
 

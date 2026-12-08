@@ -31,6 +31,7 @@ const (
 	SessionService_CopyAsset_FullMethodName     = "/qrouton.v1.SessionService/CopyAsset"
 	SessionService_Uncommitted_FullMethodName   = "/qrouton.v1.SessionService/Uncommitted"
 	SessionService_Cleanup_FullMethodName       = "/qrouton.v1.SessionService/Cleanup"
+	SessionService_Start_FullMethodName         = "/qrouton.v1.SessionService/Start"
 )
 
 // SessionServiceClient is the client API for SessionService service.
@@ -52,6 +53,9 @@ type SessionServiceClient interface {
 	CopyAsset(ctx context.Context, in *SessionServiceCopyAssetRequest, opts ...grpc.CallOption) (*SessionServiceCopyAssetResponse, error)
 	Uncommitted(ctx context.Context, in *SessionServiceUncommittedRequest, opts ...grpc.CallOption) (*SessionServiceUncommittedResponse, error)
 	Cleanup(ctx context.Context, in *SessionServiceCleanupRequest, opts ...grpc.CallOption) (*SessionServiceCleanupResponse, error)
+	// Start assembles a session on a repository's default branch and boots its
+	// agent without showing it. It returns once the agent's process runs.
+	Start(ctx context.Context, in *SessionServiceStartRequest, opts ...grpc.CallOption) (*SessionServiceStartResponse, error)
 }
 
 type sessionServiceClient struct {
@@ -182,6 +186,16 @@ func (c *sessionServiceClient) Cleanup(ctx context.Context, in *SessionServiceCl
 	return out, nil
 }
 
+func (c *sessionServiceClient) Start(ctx context.Context, in *SessionServiceStartRequest, opts ...grpc.CallOption) (*SessionServiceStartResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(SessionServiceStartResponse)
+	err := c.cc.Invoke(ctx, SessionService_Start_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
 // SessionServiceServer is the server API for SessionService service.
 // All implementations must embed UnimplementedSessionServiceServer
 // for forward compatibility.
@@ -201,6 +215,9 @@ type SessionServiceServer interface {
 	CopyAsset(context.Context, *SessionServiceCopyAssetRequest) (*SessionServiceCopyAssetResponse, error)
 	Uncommitted(context.Context, *SessionServiceUncommittedRequest) (*SessionServiceUncommittedResponse, error)
 	Cleanup(context.Context, *SessionServiceCleanupRequest) (*SessionServiceCleanupResponse, error)
+	// Start assembles a session on a repository's default branch and boots its
+	// agent without showing it. It returns once the agent's process runs.
+	Start(context.Context, *SessionServiceStartRequest) (*SessionServiceStartResponse, error)
 	mustEmbedUnimplementedSessionServiceServer()
 }
 
@@ -246,6 +263,9 @@ func (UnimplementedSessionServiceServer) Uncommitted(context.Context, *SessionSe
 }
 func (UnimplementedSessionServiceServer) Cleanup(context.Context, *SessionServiceCleanupRequest) (*SessionServiceCleanupResponse, error) {
 	return nil, status.Error(codes.Unimplemented, "method Cleanup not implemented")
+}
+func (UnimplementedSessionServiceServer) Start(context.Context, *SessionServiceStartRequest) (*SessionServiceStartResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method Start not implemented")
 }
 func (UnimplementedSessionServiceServer) mustEmbedUnimplementedSessionServiceServer() {}
 func (UnimplementedSessionServiceServer) testEmbeddedByValue()                        {}
@@ -484,6 +504,24 @@ func _SessionService_Cleanup_Handler(srv interface{}, ctx context.Context, dec f
 	return interceptor(ctx, in, info, handler)
 }
 
+func _SessionService_Start_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(SessionServiceStartRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(SessionServiceServer).Start(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: SessionService_Start_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(SessionServiceServer).Start(ctx, req.(*SessionServiceStartRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
 // SessionService_ServiceDesc is the grpc.ServiceDesc for SessionService service.
 // It's only intended for direct use with grpc.RegisterService,
 // and not to be introspected or modified (even as a copy)
@@ -538,6 +576,10 @@ var SessionService_ServiceDesc = grpc.ServiceDesc{
 		{
 			MethodName: "Cleanup",
 			Handler:    _SessionService_Cleanup_Handler,
+		},
+		{
+			MethodName: "Start",
+			Handler:    _SessionService_Start_Handler,
 		},
 	},
 	Streams:  []grpc.StreamDesc{},

@@ -52,7 +52,7 @@ func Start(kernel *core.Core, hub *Hub, socket, build string) (*InProcess, error
 	qroutonv1.RegisterTerminalServiceServer(server, &terminalService{core: kernel, hub: hub})
 	qroutonv1.RegisterWindowServiceServer(server, &windowService{windows: kernel.Windows})
 	qroutonv1.RegisterAssetServiceServer(server, &assetService{windows: kernel.Windows})
-	qroutonv1.RegisterSessionServiceServer(server, &sessionService{sessions: kernel.Sessions})
+	qroutonv1.RegisterSessionServiceServer(server, &sessionService{sessions: kernel.Sessions, assembly: kernel.Assembly})
 	qroutonv1.RegisterBugReportServiceServer(server, &bugReportService{reports: kernel.BugReports})
 	qroutonv1.RegisterChromeServiceServer(server, &chromeService{chrome: kernel.Chrome})
 	qroutonv1.RegisterDashboardServiceServer(server, &dashboardService{dashboard: kernel.Dashboard})
@@ -78,9 +78,12 @@ func Start(kernel *core.Core, hub *Hub, socket, build string) (*InProcess, error
 }
 
 // Close stops serving before it stops the core, so no call lands on a core
-// that has gone. Only the first call does anything.
+// that has gone. It cancels session starts first: the server waits for every
+// handler, and a start mid-clone would hold it for the whole clone. Only the
+// first call does anything.
 func (p *InProcess) Close() {
 	p.once.Do(func() {
+		p.Core.CancelStarts()
 		if p.Conn != nil {
 			_ = p.Conn.Close()
 		}

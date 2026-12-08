@@ -2,14 +2,17 @@ package api
 
 import (
 	"context"
+	"fmt"
 
 	qroutonv1 "github.com/kieranajp/qrouton/internal/api/gen/qrouton/v1"
 	"github.com/kieranajp/qrouton/internal/core"
+	"google.golang.org/protobuf/encoding/protojson"
 )
 
 type sessionService struct {
 	qroutonv1.UnimplementedSessionServiceServer
 	sessions *core.Sessions
+	assembly *core.Assembly
 }
 
 func (s *sessionService) Show(_ context.Context, req *qroutonv1.SessionServiceShowRequest) (*qroutonv1.SessionServiceShowResponse, error) {
@@ -69,4 +72,28 @@ func (s *sessionService) Uncommitted(_ context.Context, req *qroutonv1.SessionSe
 
 func (s *sessionService) Cleanup(_ context.Context, req *qroutonv1.SessionServiceCleanupRequest) (*qroutonv1.SessionServiceCleanupResponse, error) {
 	return &qroutonv1.SessionServiceCleanupResponse{}, s.sessions.Cleanup(req.GetSlug())
+}
+
+func (s *sessionService) Start(ctx context.Context, req *qroutonv1.SessionServiceStartRequest) (*qroutonv1.SessionServiceStartResponse, error) {
+	in, err := startRequest(req)
+	if err != nil {
+		return nil, err
+	}
+	started, err := s.assembly.Start(ctx, in)
+	if err != nil {
+		return nil, err
+	}
+	return &qroutonv1.SessionServiceStartResponse{Session: started.Slug, Name: started.Name, Branch: started.Branch}, nil
+}
+
+func startRequest(req *qroutonv1.SessionServiceStartRequest) (core.StartRequest, error) {
+	in := core.StartRequest{Repo: req.GetRepo(), Path: req.GetPath(), Commit: req.GetCommit(), Prompt: req.GetPrompt()}
+	if req.GetContext() != nil {
+		data, err := protojson.Marshal(req.GetContext())
+		if err != nil {
+			return core.StartRequest{}, fmt.Errorf("%w: %w", core.ErrInvalidStart, err)
+		}
+		in.Context = data
+	}
+	return in, nil
 }

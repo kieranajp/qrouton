@@ -614,3 +614,67 @@ func TestSaveRejectsAnInvalidProfile(t *testing.T) {
 		t.Fatalf("Save with a ~ folder: %v", err)
 	}
 }
+
+// Catches a browserStart whose origin list a snapshot or a replacement shares,
+// so a later edit to one reaches the live config.
+func TestSnapshotAndReplaceOwnTheBrowserStartOrigins(t *testing.T) {
+	cfg := &Config{BrowserStart: BrowserStart{Origins: []string{"http://localhost:5173"}, Port: 9000, Runner: "claude", Profile: "work", Mode: "rpi"}}
+	snapshot := cfg.Snapshot()
+	cfg.BrowserStart.Origins[0] = "changed"
+	if snapshot.BrowserStart.Origins[0] != "http://localhost:5173" {
+		t.Fatalf("snapshot shares the origins: %v", snapshot.BrowserStart.Origins)
+	}
+	cfg.Replace(snapshot)
+	snapshot.BrowserStart.Origins[0] = "mutated snapshot"
+	if got := cfg.Snapshot().BrowserStart; got.Origins[0] != "http://localhost:5173" || got.Port != 9000 || got.Runner != "claude" || got.Profile != "work" || got.Mode != "rpi" {
+		t.Fatalf("replacement shares or drops the block: %+v", got)
+	}
+}
+
+// Catches the next field Replace forgets, since it lists fields by hand.
+func TestReplaceCarriesEveryExportedField(t *testing.T) {
+	src := &Config{}
+	fill(reflect.ValueOf(src).Elem(), "config")
+	dst := &Config{}
+	dst.Replace(src)
+	typ := reflect.TypeFor[Config]()
+	for i := range typ.NumField() {
+		field := typ.Field(i)
+		if !field.IsExported() {
+			continue
+		}
+		want, got := reflect.ValueOf(src).Elem().Field(i).Interface(), reflect.ValueOf(dst).Elem().Field(i).Interface()
+		if reflect.ValueOf(want).IsZero() || !reflect.DeepEqual(got, want) {
+			t.Errorf("Replace carried %s as %#v, want %#v", field.Name, got, want)
+		}
+	}
+}
+
+// fill gives every exported value under v something other than its zero.
+func fill(v reflect.Value, path string) {
+	switch v.Kind() {
+	case reflect.String:
+		v.SetString(path)
+	case reflect.Int:
+		v.SetInt(7)
+	case reflect.Bool:
+		v.SetBool(true)
+	case reflect.Pointer:
+		v.Set(reflect.New(v.Type().Elem()))
+		fill(v.Elem(), path)
+	case reflect.Slice:
+		v.Set(reflect.MakeSlice(v.Type(), 1, 1))
+		fill(v.Index(0), path+"[0]")
+	case reflect.Map:
+		v.Set(reflect.MakeMap(v.Type()))
+		value := reflect.New(v.Type().Elem()).Elem()
+		fill(value, path+"[k]")
+		v.SetMapIndex(reflect.ValueOf("k"), value)
+	case reflect.Struct:
+		for i := range v.NumField() {
+			if v.Type().Field(i).IsExported() {
+				fill(v.Field(i), path+"."+v.Type().Field(i).Name)
+			}
+		}
+	}
+}

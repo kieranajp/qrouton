@@ -9,6 +9,7 @@ package qroutonv1
 import (
 	protoreflect "google.golang.org/protobuf/reflect/protoreflect"
 	protoimpl "google.golang.org/protobuf/runtime/protoimpl"
+	structpb "google.golang.org/protobuf/types/known/structpb"
 	reflect "reflect"
 	sync "sync"
 	unsafe "unsafe"
@@ -1021,12 +1022,150 @@ func (*SessionServiceCleanupResponse) Descriptor() ([]byte, []int) {
 	return file_qrouton_v1_sessions_proto_rawDescGZIP(), []int{23}
 }
 
+type SessionServiceStartRequest struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// repo is the GitHub org/name, as the cached repository list holds it.
+	Repo   string `protobuf:"bytes,1,opt,name=repo,proto3" json:"repo,omitempty"`
+	Path   string `protobuf:"bytes,2,opt,name=path,proto3" json:"path,omitempty"`
+	Commit string `protobuf:"bytes,3,opt,name=commit,proto3" json:"commit,omitempty"`
+	Prompt string `protobuf:"bytes,4,opt,name=prompt,proto3" json:"prompt,omitempty"`
+	// context is any JSON value, written to the session's thoughts for the agent to read.
+	Context       *structpb.Value `protobuf:"bytes,5,opt,name=context,proto3" json:"context,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *SessionServiceStartRequest) Reset() {
+	*x = SessionServiceStartRequest{}
+	mi := &file_qrouton_v1_sessions_proto_msgTypes[24]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *SessionServiceStartRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*SessionServiceStartRequest) ProtoMessage() {}
+
+func (x *SessionServiceStartRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_qrouton_v1_sessions_proto_msgTypes[24]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use SessionServiceStartRequest.ProtoReflect.Descriptor instead.
+func (*SessionServiceStartRequest) Descriptor() ([]byte, []int) {
+	return file_qrouton_v1_sessions_proto_rawDescGZIP(), []int{24}
+}
+
+func (x *SessionServiceStartRequest) GetRepo() string {
+	if x != nil {
+		return x.Repo
+	}
+	return ""
+}
+
+func (x *SessionServiceStartRequest) GetPath() string {
+	if x != nil {
+		return x.Path
+	}
+	return ""
+}
+
+func (x *SessionServiceStartRequest) GetCommit() string {
+	if x != nil {
+		return x.Commit
+	}
+	return ""
+}
+
+func (x *SessionServiceStartRequest) GetPrompt() string {
+	if x != nil {
+		return x.Prompt
+	}
+	return ""
+}
+
+func (x *SessionServiceStartRequest) GetContext() *structpb.Value {
+	if x != nil {
+		return x.Context
+	}
+	return nil
+}
+
+type SessionServiceStartResponse struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Session       string                 `protobuf:"bytes,1,opt,name=session,proto3" json:"session,omitempty"`
+	Name          string                 `protobuf:"bytes,2,opt,name=name,proto3" json:"name,omitempty"`
+	Branch        string                 `protobuf:"bytes,3,opt,name=branch,proto3" json:"branch,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *SessionServiceStartResponse) Reset() {
+	*x = SessionServiceStartResponse{}
+	mi := &file_qrouton_v1_sessions_proto_msgTypes[25]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *SessionServiceStartResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*SessionServiceStartResponse) ProtoMessage() {}
+
+func (x *SessionServiceStartResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_qrouton_v1_sessions_proto_msgTypes[25]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use SessionServiceStartResponse.ProtoReflect.Descriptor instead.
+func (*SessionServiceStartResponse) Descriptor() ([]byte, []int) {
+	return file_qrouton_v1_sessions_proto_rawDescGZIP(), []int{25}
+}
+
+func (x *SessionServiceStartResponse) GetSession() string {
+	if x != nil {
+		return x.Session
+	}
+	return ""
+}
+
+func (x *SessionServiceStartResponse) GetName() string {
+	if x != nil {
+		return x.Name
+	}
+	return ""
+}
+
+func (x *SessionServiceStartResponse) GetBranch() string {
+	if x != nil {
+		return x.Branch
+	}
+	return ""
+}
+
 var File_qrouton_v1_sessions_proto protoreflect.FileDescriptor
 
 const file_qrouton_v1_sessions_proto_rawDesc = "" +
 	"\n" +
 	"\x19qrouton/v1/sessions.proto\x12\n" +
-	"qrouton.v1\"/\n" +
+	"qrouton.v1\x1a\x1cgoogle/protobuf/struct.proto\"/\n" +
 	"\x19SessionServiceShowRequest\x12\x12\n" +
 	"\x04slug\x18\x01 \x01(\tR\x04slug\"\x1c\n" +
 	"\x1aSessionServiceShowResponse\"1\n" +
@@ -1068,7 +1207,18 @@ const file_qrouton_v1_sessions_proto_rawDesc = "" +
 	"\frepositories\x18\x01 \x03(\tR\frepositories\"2\n" +
 	"\x1cSessionServiceCleanupRequest\x12\x12\n" +
 	"\x04slug\x18\x01 \x01(\tR\x04slug\"\x1f\n" +
-	"\x1dSessionServiceCleanupResponse2\xcc\t\n" +
+	"\x1dSessionServiceCleanupResponse\"\xa6\x01\n" +
+	"\x1aSessionServiceStartRequest\x12\x12\n" +
+	"\x04repo\x18\x01 \x01(\tR\x04repo\x12\x12\n" +
+	"\x04path\x18\x02 \x01(\tR\x04path\x12\x16\n" +
+	"\x06commit\x18\x03 \x01(\tR\x06commit\x12\x16\n" +
+	"\x06prompt\x18\x04 \x01(\tR\x06prompt\x120\n" +
+	"\acontext\x18\x05 \x01(\v2\x16.google.protobuf.ValueR\acontext\"c\n" +
+	"\x1bSessionServiceStartResponse\x12\x18\n" +
+	"\asession\x18\x01 \x01(\tR\asession\x12\x12\n" +
+	"\x04name\x18\x02 \x01(\tR\x04name\x12\x16\n" +
+	"\x06branch\x18\x03 \x01(\tR\x06branch2\xa6\n" +
+	"\n" +
 	"\x0eSessionService\x12U\n" +
 	"\x04Show\x12%.qrouton.v1.SessionServiceShowRequest\x1a&.qrouton.v1.SessionServiceShowResponse\x12[\n" +
 	"\x06Reload\x12'.qrouton.v1.SessionServiceReloadRequest\x1a(.qrouton.v1.SessionServiceReloadResponse\x12[\n" +
@@ -1082,7 +1232,8 @@ const file_qrouton_v1_sessions_proto_rawDesc = "" +
 	"RevealPath\x12+.qrouton.v1.SessionServiceRevealPathRequest\x1a,.qrouton.v1.SessionServiceRevealPathResponse\x12d\n" +
 	"\tCopyAsset\x12*.qrouton.v1.SessionServiceCopyAssetRequest\x1a+.qrouton.v1.SessionServiceCopyAssetResponse\x12j\n" +
 	"\vUncommitted\x12,.qrouton.v1.SessionServiceUncommittedRequest\x1a-.qrouton.v1.SessionServiceUncommittedResponse\x12^\n" +
-	"\aCleanup\x12(.qrouton.v1.SessionServiceCleanupRequest\x1a).qrouton.v1.SessionServiceCleanupResponseBDZBgithub.com/kieranajp/qrouton/internal/api/gen/qrouton/v1;qroutonv1b\x06proto3"
+	"\aCleanup\x12(.qrouton.v1.SessionServiceCleanupRequest\x1a).qrouton.v1.SessionServiceCleanupResponse\x12X\n" +
+	"\x05Start\x12&.qrouton.v1.SessionServiceStartRequest\x1a'.qrouton.v1.SessionServiceStartResponseBDZBgithub.com/kieranajp/qrouton/internal/api/gen/qrouton/v1;qroutonv1b\x06proto3"
 
 var (
 	file_qrouton_v1_sessions_proto_rawDescOnce sync.Once
@@ -1096,7 +1247,7 @@ func file_qrouton_v1_sessions_proto_rawDescGZIP() []byte {
 	return file_qrouton_v1_sessions_proto_rawDescData
 }
 
-var file_qrouton_v1_sessions_proto_msgTypes = make([]protoimpl.MessageInfo, 24)
+var file_qrouton_v1_sessions_proto_msgTypes = make([]protoimpl.MessageInfo, 26)
 var file_qrouton_v1_sessions_proto_goTypes = []any{
 	(*SessionServiceShowRequest)(nil),           // 0: qrouton.v1.SessionServiceShowRequest
 	(*SessionServiceShowResponse)(nil),          // 1: qrouton.v1.SessionServiceShowResponse
@@ -1122,37 +1273,43 @@ var file_qrouton_v1_sessions_proto_goTypes = []any{
 	(*SessionServiceUncommittedResponse)(nil),   // 21: qrouton.v1.SessionServiceUncommittedResponse
 	(*SessionServiceCleanupRequest)(nil),        // 22: qrouton.v1.SessionServiceCleanupRequest
 	(*SessionServiceCleanupResponse)(nil),       // 23: qrouton.v1.SessionServiceCleanupResponse
+	(*SessionServiceStartRequest)(nil),          // 24: qrouton.v1.SessionServiceStartRequest
+	(*SessionServiceStartResponse)(nil),         // 25: qrouton.v1.SessionServiceStartResponse
+	(*structpb.Value)(nil),                      // 26: google.protobuf.Value
 }
 var file_qrouton_v1_sessions_proto_depIdxs = []int32{
-	0,  // 0: qrouton.v1.SessionService.Show:input_type -> qrouton.v1.SessionServiceShowRequest
-	2,  // 1: qrouton.v1.SessionService.Reload:input_type -> qrouton.v1.SessionServiceReloadRequest
-	4,  // 2: qrouton.v1.SessionService.Unload:input_type -> qrouton.v1.SessionServiceUnloadRequest
-	6,  // 3: qrouton.v1.SessionService.ShowDashboard:input_type -> qrouton.v1.SessionServiceShowDashboardRequest
-	8,  // 4: qrouton.v1.SessionService.SwitchProfile:input_type -> qrouton.v1.SessionServiceSwitchProfileRequest
-	10, // 5: qrouton.v1.SessionService.Reorder:input_type -> qrouton.v1.SessionServiceReorderRequest
-	12, // 6: qrouton.v1.SessionService.CycleSticker:input_type -> qrouton.v1.SessionServiceCycleStickerRequest
-	14, // 7: qrouton.v1.SessionService.Reveal:input_type -> qrouton.v1.SessionServiceRevealRequest
-	16, // 8: qrouton.v1.SessionService.RevealPath:input_type -> qrouton.v1.SessionServiceRevealPathRequest
-	18, // 9: qrouton.v1.SessionService.CopyAsset:input_type -> qrouton.v1.SessionServiceCopyAssetRequest
-	20, // 10: qrouton.v1.SessionService.Uncommitted:input_type -> qrouton.v1.SessionServiceUncommittedRequest
-	22, // 11: qrouton.v1.SessionService.Cleanup:input_type -> qrouton.v1.SessionServiceCleanupRequest
-	1,  // 12: qrouton.v1.SessionService.Show:output_type -> qrouton.v1.SessionServiceShowResponse
-	3,  // 13: qrouton.v1.SessionService.Reload:output_type -> qrouton.v1.SessionServiceReloadResponse
-	5,  // 14: qrouton.v1.SessionService.Unload:output_type -> qrouton.v1.SessionServiceUnloadResponse
-	7,  // 15: qrouton.v1.SessionService.ShowDashboard:output_type -> qrouton.v1.SessionServiceShowDashboardResponse
-	9,  // 16: qrouton.v1.SessionService.SwitchProfile:output_type -> qrouton.v1.SessionServiceSwitchProfileResponse
-	11, // 17: qrouton.v1.SessionService.Reorder:output_type -> qrouton.v1.SessionServiceReorderResponse
-	13, // 18: qrouton.v1.SessionService.CycleSticker:output_type -> qrouton.v1.SessionServiceCycleStickerResponse
-	15, // 19: qrouton.v1.SessionService.Reveal:output_type -> qrouton.v1.SessionServiceRevealResponse
-	17, // 20: qrouton.v1.SessionService.RevealPath:output_type -> qrouton.v1.SessionServiceRevealPathResponse
-	19, // 21: qrouton.v1.SessionService.CopyAsset:output_type -> qrouton.v1.SessionServiceCopyAssetResponse
-	21, // 22: qrouton.v1.SessionService.Uncommitted:output_type -> qrouton.v1.SessionServiceUncommittedResponse
-	23, // 23: qrouton.v1.SessionService.Cleanup:output_type -> qrouton.v1.SessionServiceCleanupResponse
-	12, // [12:24] is the sub-list for method output_type
-	0,  // [0:12] is the sub-list for method input_type
-	0,  // [0:0] is the sub-list for extension type_name
-	0,  // [0:0] is the sub-list for extension extendee
-	0,  // [0:0] is the sub-list for field type_name
+	26, // 0: qrouton.v1.SessionServiceStartRequest.context:type_name -> google.protobuf.Value
+	0,  // 1: qrouton.v1.SessionService.Show:input_type -> qrouton.v1.SessionServiceShowRequest
+	2,  // 2: qrouton.v1.SessionService.Reload:input_type -> qrouton.v1.SessionServiceReloadRequest
+	4,  // 3: qrouton.v1.SessionService.Unload:input_type -> qrouton.v1.SessionServiceUnloadRequest
+	6,  // 4: qrouton.v1.SessionService.ShowDashboard:input_type -> qrouton.v1.SessionServiceShowDashboardRequest
+	8,  // 5: qrouton.v1.SessionService.SwitchProfile:input_type -> qrouton.v1.SessionServiceSwitchProfileRequest
+	10, // 6: qrouton.v1.SessionService.Reorder:input_type -> qrouton.v1.SessionServiceReorderRequest
+	12, // 7: qrouton.v1.SessionService.CycleSticker:input_type -> qrouton.v1.SessionServiceCycleStickerRequest
+	14, // 8: qrouton.v1.SessionService.Reveal:input_type -> qrouton.v1.SessionServiceRevealRequest
+	16, // 9: qrouton.v1.SessionService.RevealPath:input_type -> qrouton.v1.SessionServiceRevealPathRequest
+	18, // 10: qrouton.v1.SessionService.CopyAsset:input_type -> qrouton.v1.SessionServiceCopyAssetRequest
+	20, // 11: qrouton.v1.SessionService.Uncommitted:input_type -> qrouton.v1.SessionServiceUncommittedRequest
+	22, // 12: qrouton.v1.SessionService.Cleanup:input_type -> qrouton.v1.SessionServiceCleanupRequest
+	24, // 13: qrouton.v1.SessionService.Start:input_type -> qrouton.v1.SessionServiceStartRequest
+	1,  // 14: qrouton.v1.SessionService.Show:output_type -> qrouton.v1.SessionServiceShowResponse
+	3,  // 15: qrouton.v1.SessionService.Reload:output_type -> qrouton.v1.SessionServiceReloadResponse
+	5,  // 16: qrouton.v1.SessionService.Unload:output_type -> qrouton.v1.SessionServiceUnloadResponse
+	7,  // 17: qrouton.v1.SessionService.ShowDashboard:output_type -> qrouton.v1.SessionServiceShowDashboardResponse
+	9,  // 18: qrouton.v1.SessionService.SwitchProfile:output_type -> qrouton.v1.SessionServiceSwitchProfileResponse
+	11, // 19: qrouton.v1.SessionService.Reorder:output_type -> qrouton.v1.SessionServiceReorderResponse
+	13, // 20: qrouton.v1.SessionService.CycleSticker:output_type -> qrouton.v1.SessionServiceCycleStickerResponse
+	15, // 21: qrouton.v1.SessionService.Reveal:output_type -> qrouton.v1.SessionServiceRevealResponse
+	17, // 22: qrouton.v1.SessionService.RevealPath:output_type -> qrouton.v1.SessionServiceRevealPathResponse
+	19, // 23: qrouton.v1.SessionService.CopyAsset:output_type -> qrouton.v1.SessionServiceCopyAssetResponse
+	21, // 24: qrouton.v1.SessionService.Uncommitted:output_type -> qrouton.v1.SessionServiceUncommittedResponse
+	23, // 25: qrouton.v1.SessionService.Cleanup:output_type -> qrouton.v1.SessionServiceCleanupResponse
+	25, // 26: qrouton.v1.SessionService.Start:output_type -> qrouton.v1.SessionServiceStartResponse
+	14, // [14:27] is the sub-list for method output_type
+	1,  // [1:14] is the sub-list for method input_type
+	1,  // [1:1] is the sub-list for extension type_name
+	1,  // [1:1] is the sub-list for extension extendee
+	0,  // [0:1] is the sub-list for field type_name
 }
 
 func init() { file_qrouton_v1_sessions_proto_init() }
@@ -1166,7 +1323,7 @@ func file_qrouton_v1_sessions_proto_init() {
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_qrouton_v1_sessions_proto_rawDesc), len(file_qrouton_v1_sessions_proto_rawDesc)),
 			NumEnums:      0,
-			NumMessages:   24,
+			NumMessages:   26,
 			NumExtensions: 0,
 			NumServices:   1,
 		},

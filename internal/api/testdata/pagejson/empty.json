@@ -400,6 +400,18 @@
     "slug": ""
   },
   "SessionServiceShowResponse": {},
+  "SessionServiceStartRequest": {
+    "commit": "",
+    "context": null,
+    "path": "",
+    "prompt": "",
+    "repo": ""
+  },
+  "SessionServiceStartResponse": {
+    "branch": "",
+    "name": "",
+    "session": ""
+  },
   "SessionServiceSwitchProfileRequest": {
     "profile": "",
     "slug": ""

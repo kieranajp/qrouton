@@ -41,3 +41,9 @@ func (t *Term) Resize(id string, cols, rows int) error {
 	}
 	return state.resize(cols, rows)
 }
+
+// startHidden starts a session's agent at the default size, for a session no
+// page shows yet. The first page to attach sizes it.
+func (t *Term) startHidden(state *SessionState) error {
+	return state.startIdle(t.events, t.exited, DefaultSize)
+}

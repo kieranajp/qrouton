@@ -46,6 +46,8 @@ type Options struct {
 	GitHubClient *http.Client
 	// Scoped starts every session and tab in a systemd user scope of its own.
 	Scoped bool
+	// CreateSession assembles a started session on disk; nil is session.Create.
+	CreateSession func(context.Context, *config.Config, session.CreateRequest, session.ProgressFunc) (string, error)
 }
 
 type Core struct {
@@ -113,7 +115,13 @@ func New(opts Options, client Client, events Events) *Core {
 	c.Dashboard = newDashboard(opts.Root, func() bool { return reg.Current() != nil }, events,
 		dashboardAPI, time.Now, config.PullsCachePath())
 	c.Orgs = &Orgs{cfg: opts.Config}
-	c.Assembly = newAssembly(opts.Config, c.Repositories, reg, events, signal, runners)
+	c.Assembly = newAssembly(ctx, opts.Config, c.Repositories, reg, events, signal, runners)
+	if opts.CreateSession != nil {
+		c.Assembly.create = opts.CreateSession
+	}
+	c.Assembly.boot = func(root, runnerID, profileID string) error {
+		return reg.startHidden(root, runnerID, profileID, c.Term.startHidden)
+	}
 	c.Picker = newPicker(ctx, opts.Config, reg, c.Repositories, events, signal)
 	c.Settings = newSettings(opts.Config, events, opts.ValidateEditor, opts.ValidateLaunch, opts.LinearCommand,
 		opts.LinearEnvironment, withoutTicket(opts.Relaunch), opts.Quit, reg.Touch, ReconfigureVault(c.Vault), runners, client)
@@ -274,11 +282,16 @@ func (c *Core) OpenSession(root string, resume bool) error {
 	return nil
 }
 
-// Shutdown stops every tab while its session is still there, then every
-// session, then the process socket and the watchers. Only the first call does
-// anything.
+// CancelStarts refuses new session starts, cancels the running one and waits
+// for every start to return. Calling it again does nothing more.
+func (c *Core) CancelStarts() { c.Assembly.closeStarts() }
+
+// Shutdown ends the session starts, then stops every tab while its session is
+// still there, then every session, then the process socket and the watchers.
+// Only the first call does anything.
 func (c *Core) Shutdown() {
 	c.once.Do(func() {
+		c.CancelStarts()
 		c.Windows.stopAll()
 		c.Sessions.stopAll()
 		if c.server != nil {

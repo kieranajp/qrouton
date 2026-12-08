@@ -657,6 +657,31 @@ func TestSettingsSaveKeepsTheWelcomedMarker(t *testing.T) {
 	}
 }
 
+// Catches a settings save that drops the hand-written browserStart block, which
+// no settings field shows.
+func TestSettingsSaveKeepsBrowserStart(t *testing.T) {
+	root := t.TempDir()
+	block := config.BrowserStart{Origins: []string{"http://localhost:5173"}, Port: 9000, Runner: "claude", Mode: "rpi"}
+	cfg := &config.Config{Root: root, BrowserStart: block}
+	writeConfigFile(t, cfg)
+	s := testSettings(t, cfg, nil, nil, nil)
+
+	if _, err := s.Save(SettingsInput{Orgs: []string{"acme"}, Root: root, Stickers: defaultStickers()}); err != nil {
+		t.Fatal(err)
+	}
+	raw, err := os.ReadFile(config.Path())
+	if err != nil {
+		t.Fatal(err)
+	}
+	var onDisk config.Config
+	if err := json.Unmarshal(raw, &onDisk); err != nil {
+		t.Fatal(err)
+	}
+	if !reflect.DeepEqual(onDisk.BrowserStart, block) || !reflect.DeepEqual(cfg.Snapshot().BrowserStart, block) {
+		t.Fatalf("a save changed browserStart: on disk %+v, live %+v", onDisk.BrowserStart, cfg.Snapshot().BrowserStart)
+	}
+}
+
 // RestartRequired compares the expanded, cleaned input Root against the live
 // one: a no-op retype (leading ~, trailing slash) never claims a restart, an
 // unrelated field change never claims one either, a genuinely different root

@@ -2,6 +2,8 @@ syntax = "proto3";
 
 package qrouton.v1;
 
+import "google/protobuf/struct.proto";
+
 option go_package = "github.com/kieranajp/qrouton/internal/api/gen/qrouton/v1;qroutonv1";
 
 // SessionService boots, shows and tidies the sessions under the sessions root, by slug.
@@ -19,6 +21,9 @@ service SessionService {
   rpc CopyAsset(SessionServiceCopyAssetRequest) returns (SessionServiceCopyAssetResponse);
   rpc Uncommitted(SessionServiceUncommittedRequest) returns (SessionServiceUncommittedResponse);
   rpc Cleanup(SessionServiceCleanupRequest) returns (SessionServiceCleanupResponse);
+  // Start assembles a session on a repository's default branch and boots its
+  // agent without showing it. It returns once the agent's process runs.
+  rpc Start(SessionServiceStartRequest) returns (SessionServiceStartResponse);
 }
 
 message SessionServiceShowRequest {
@@ -98,3 +103,19 @@ message SessionServiceCleanupRequest {
 }
 
 message SessionServiceCleanupResponse {}
+
+message SessionServiceStartRequest {
+  // repo is the GitHub org/name, as the cached repository list holds it.
+  string repo = 1;
+  string path = 2;
+  string commit = 3;
+  string prompt = 4;
+  // context is any JSON value, written to the session's thoughts for the agent to read.
+  google.protobuf.Value context = 5;
+}
+
+message SessionServiceStartResponse {
+  string session = 1;
+  string name = 2;
+  string branch = 3;
+}

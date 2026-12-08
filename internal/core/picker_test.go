@@ -194,7 +194,7 @@ func TestConfirmAndCancelRefuseASessionThisWorkbenchIsNotRunning(t *testing.T) {
 func TestConfirmTakesUpAHeldReferenceRepoAndIgnoresTheRest(t *testing.T) {
 	root := t.TempDir()
 	cfg := &config.Config{Root: root}
-	dir, err := session.Create(cfg, session.CreateRequest{
+	dir, err := session.Create(t.Context(), cfg, session.CreateRequest{
 		Name: "reading", Prefix: "feat", Mode: session.ModeAssistant,
 		Repos: []session.RepoSelection{{
 			Role: session.RepoRoleReference,

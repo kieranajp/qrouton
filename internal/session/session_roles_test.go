@@ -1,6 +1,7 @@
 package session
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"os"
@@ -37,7 +38,7 @@ func TestCreatePersistsSessionMode(t *testing.T) {
 	}
 	origin, _ := makeOrigin(t, "svc")
 	repos := []RepoSelection{{Repo: github.Repo{Name: "svc", Org: "org", SSHURL: origin, DefaultBranch: "main"}, Role: RepoRoleEditing}}
-	dir, err := Create(&config.Config{Root: root}, CreateRequest{
+	dir, err := Create(t.Context(), &config.Config{Root: root}, CreateRequest{
 		Name: "Assistant sesh", Prefix: "feat", Mode: ModeAssistant, Repos: repos,
 	}, nil)
 	if err != nil {
@@ -71,7 +72,7 @@ func TestCreateSessionWithEditingAndPinnedReference(t *testing.T) {
 	editingOrigin, _ := makeOrigin(t, "editing")
 	referenceOrigin, pinned := makeOrigin(t, "reference")
 	cfg := &config.Config{Root: root}
-	dir, err := Create(cfg, CreateRequest{Name: "Role test", Prefix: "feat", Mode: ModeRPI, Repos: []RepoSelection{
+	dir, err := Create(t.Context(), cfg, CreateRequest{Name: "Role test", Prefix: "feat", Mode: ModeRPI, Repos: []RepoSelection{
 		{Repo: github.Repo{Name: "editing", Org: "org", SSHURL: editingOrigin, DefaultBranch: "main"}, Role: RepoRoleEditing},
 		{Repo: github.Repo{Name: "reference", Org: "org", SSHURL: referenceOrigin, DefaultBranch: "main"}, Role: RepoRoleReference},
 	}}, nil)
@@ -109,7 +110,7 @@ func TestCreateEditingRepoCutFromANonDefaultBase(t *testing.T) {
 		t.Fatal(err)
 	}
 	origin, mainTip, branchTip := makeOriginWithBranch(t, "svc", "develop")
-	dir, err := Create(&config.Config{Root: root}, CreateRequest{
+	dir, err := Create(t.Context(), &config.Config{Root: root}, CreateRequest{
 		Name: "Based", Prefix: "feat", Mode: ModeRPI,
 		Repos: []RepoSelection{{Repo: github.Repo{Name: "svc", Org: "org", SSHURL: origin, DefaultBranch: "main"},
 			Role: RepoRoleEditing, Base: "develop"}},
@@ -136,7 +137,7 @@ func TestCreateReferenceRepoPinnedToANonDefaultBase(t *testing.T) {
 		t.Fatal(err)
 	}
 	origin, mainTip, branchTip := makeOriginWithBranch(t, "docs", "release")
-	dir, err := Create(&config.Config{Root: root}, CreateRequest{
+	dir, err := Create(t.Context(), &config.Config{Root: root}, CreateRequest{
 		Name: "Based ref", Prefix: "feat", Mode: ModeRPI,
 		Repos: []RepoSelection{{Repo: github.Repo{Name: "docs", Org: "org", SSHURL: origin, DefaultBranch: "main"},
 			Role: RepoRoleReference, Base: "release"}},
@@ -170,7 +171,7 @@ func TestCreateRefusesARepoWithNoBaseAndNoDefaultBranch(t *testing.T) {
 	if err := os.MkdirAll(root, 0o755); err != nil {
 		t.Fatal(err)
 	}
-	_, err := Create(&config.Config{Root: root}, CreateRequest{
+	_, err := Create(t.Context(), &config.Config{Root: root}, CreateRequest{
 		Name: "No base", Prefix: "feat", Mode: ModeRPI,
 		Repos: []RepoSelection{{Repo: github.Repo{Name: "svc", Org: "org", SSHURL: "irrelevant", DefaultBranch: ""},
 			Role: RepoRoleEditing}},
@@ -240,7 +241,7 @@ func TestCreateFailureCleansNewSessionDirectoryAndAllowsRetry(t *testing.T) {
 	origin, _ := makeOrigin(t, "retry")
 	repo := github.Repo{Name: "retry", Org: "org", SSHURL: origin, DefaultBranch: "main"}
 	bad := []RepoSelection{{Repo: repo, Role: RepoRole("invalid")}}
-	if _, err := Create(&config.Config{Root: root}, CreateRequest{
+	if _, err := Create(t.Context(), &config.Config{Root: root}, CreateRequest{
 		Name: "Retry me", Prefix: "feat", Mode: ModeRPI, Repos: bad,
 	}, nil); err == nil {
 		t.Fatal("invalid role unexpectedly succeeded")
@@ -249,7 +250,7 @@ func TestCreateFailureCleansNewSessionDirectoryAndAllowsRetry(t *testing.T) {
 	if _, err := os.Stat(dir); !os.IsNotExist(err) {
 		t.Fatalf("failed session directory was not cleaned up: %v", err)
 	}
-	if _, err := Create(&config.Config{Root: root}, CreateRequest{
+	if _, err := Create(t.Context(), &config.Config{Root: root}, CreateRequest{
 		Name: "Retry me", Prefix: "feat", Mode: ModeRPI,
 		Repos: []RepoSelection{{Repo: repo, Role: RepoRoleEditing}},
 	}, nil); err != nil {
@@ -274,7 +275,7 @@ func TestCreateReclaimsAbandonedAssemblyDirectory(t *testing.T) {
 	}
 
 	repo := github.Repo{Name: "reclaim", Org: "org", SSHURL: origin, DefaultBranch: "main"}
-	created, err := Create(&config.Config{Root: root}, CreateRequest{
+	created, err := Create(t.Context(), &config.Config{Root: root}, CreateRequest{
 		Name: "Reclaim me", Prefix: "feat", Mode: ModeRPI,
 		Repos: []RepoSelection{{Repo: repo, Role: RepoRoleEditing}},
 	}, nil)
@@ -306,7 +307,7 @@ func TestCreateRefusesToReclaimUnmarkedDirectory(t *testing.T) {
 	}
 
 	repo := github.Repo{Name: "keep", Org: "org", SSHURL: origin, DefaultBranch: "main"}
-	if _, err := Create(&config.Config{Root: root}, CreateRequest{
+	if _, err := Create(t.Context(), &config.Config{Root: root}, CreateRequest{
 		Name: "Keep me", Prefix: "feat", Mode: ModeRPI,
 		Repos: []RepoSelection{{Repo: repo, Role: RepoRoleEditing}},
 	}, nil); err == nil {
@@ -325,7 +326,7 @@ func TestCreateRecordsTheCloneURLItAssembledFrom(t *testing.T) {
 		t.Fatal(err)
 	}
 	origin, _ := makeOrigin(t, "custom")
-	dir, err := Create(&config.Config{Root: root}, CreateRequest{
+	dir, err := Create(t.Context(), &config.Config{Root: root}, CreateRequest{
 		Name: "Custom origin", Prefix: "feat", Mode: ModeRPI,
 		Repos: []RepoSelection{{Repo: github.Repo{Name: "custom", Org: "org", SSHURL: origin, DefaultBranch: "main"}, Role: RepoRoleEditing}},
 	}, nil)
@@ -354,7 +355,7 @@ func TestComposeReposAssemblesIntoZeroRepoSession(t *testing.T) {
 		t.Fatal(err)
 	}
 	cfg := &config.Config{Root: root}
-	dir, err := Create(cfg, CreateRequest{Name: "Scratch pad", Mode: ModeAssistant}, nil)
+	dir, err := Create(t.Context(), cfg, CreateRequest{Name: "Scratch pad", Mode: ModeAssistant}, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -401,7 +402,7 @@ func TestSetModePersistsAcrossReread(t *testing.T) {
 	if err := os.MkdirAll(root, 0o755); err != nil {
 		t.Fatal(err)
 	}
-	dir, err := Create(&config.Config{Root: root}, CreateRequest{
+	dir, err := Create(t.Context(), &config.Config{Root: root}, CreateRequest{
 		Name: "Modal", Mode: ModeAssistant,
 	}, nil)
 	if err != nil {
@@ -428,7 +429,7 @@ func TestWriteManifestMarksOnlyTheEscalationHandoff(t *testing.T) {
 	if err := os.MkdirAll(root, 0o755); err != nil {
 		t.Fatal(err)
 	}
-	dir, err := Create(&config.Config{Root: root}, CreateRequest{
+	dir, err := Create(t.Context(), &config.Config{Root: root}, CreateRequest{
 		Name: "Modal", Mode: ModeAssistant,
 	}, nil)
 	if err != nil {
@@ -469,7 +470,7 @@ func TestSessionProgressReportsAssemblyOperations(t *testing.T) {
 	}
 	origin, _ := makeOrigin(t, "progress")
 	var events []Progress
-	_, err := Create(&config.Config{Root: root}, CreateRequest{
+	_, err := Create(t.Context(), &config.Config{Root: root}, CreateRequest{
 		Name: "Progress", Prefix: "feat", Mode: ModeRPI,
 		Repos: []RepoSelection{{Repo: github.Repo{Name: "progress", Org: "org", SSHURL: origin, DefaultBranch: "main"}, Role: RepoRoleEditing}},
 	}, func(event Progress) { events = append(events, event) })
@@ -509,7 +510,7 @@ func TestComposeReposSkipsRepositoriesAlreadyInTheSession(t *testing.T) {
 	cfg := &config.Config{Root: root}
 	origin, _ := makeOrigin(t, "repo123")
 	repo := github.Repo{Name: "repo123", Org: "kieranajp", SSHURL: origin, DefaultBranch: "main"}
-	dir, err := Create(cfg, CreateRequest{
+	dir, err := Create(t.Context(), cfg, CreateRequest{
 		Name: "repo123", Prefix: "feat", Mode: ModeAssistant,
 		Repos: []RepoSelection{{Repo: repo, Role: RepoRoleEditing}},
 	}, nil)
@@ -560,5 +561,24 @@ func TestParseModeTakesOnlyTheModesASessionHas(t *testing.T) {
 		if _, err := ParseMode(bad); !errors.Is(err, ErrInvalidMode) {
 			t.Errorf("ParseMode(%q) answered %v, want ErrInvalidMode", bad, err)
 		}
+	}
+}
+
+// Catches a create that ignores its context and clones on for a caller that has
+// gone, or that leaves the half-made directory behind when it stops.
+func TestCreateWithACancelledContextFailsAndLeavesNoDirectory(t *testing.T) {
+	root := t.TempDir()
+	origin, _ := makeOrigin(t, "svc")
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	_, err := Create(ctx, &config.Config{Root: root}, CreateRequest{
+		Name: "Cancelled", Prefix: "feat", Mode: ModeAssistant,
+		Repos: []RepoSelection{{Repo: github.Repo{Name: "svc", Org: "org", SSHURL: origin, DefaultBranch: "main"}, Role: RepoRoleEditing}},
+	}, nil)
+	if err == nil {
+		t.Fatal("a create with a cancelled context succeeded")
+	}
+	if _, err := os.Stat(filepath.Join(root, "cancelled")); !os.IsNotExist(err) {
+		t.Fatalf("the cancelled create left its directory: %v", err)
 	}
 }

@@ -44,7 +44,7 @@ func loadManifest(t *testing.T, dir string) Manifest {
 
 func TestCreateRoutesASessionWhoseReposAllMapToOneRoot(t *testing.T) {
 	cfg, shared := routedConfig(t)
-	dir, err := Create(cfg, CreateRequest{Name: "Routed", Slug: "routed", Prefix: "feat",
+	dir, err := Create(t.Context(), cfg, CreateRequest{Name: "Routed", Slug: "routed", Prefix: "feat",
 		Repos: []RepoSelection{orgRepo(t, "acme", "api"), orgRepo(t, "ACME", "web")}}, nil)
 	if err != nil {
 		t.Fatal(err)
@@ -71,7 +71,7 @@ func TestCreateKeepsMixedAndUnmappedSessionsInTheDefaultRoot(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			cfg, shared := routedConfig(t)
-			dir, err := Create(cfg, CreateRequest{Name: name, Prefix: "feat", Repos: repos(t)}, nil)
+			dir, err := Create(t.Context(), cfg, CreateRequest{Name: name, Prefix: "feat", Repos: repos(t)}, nil)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -94,7 +94,7 @@ func TestCreateFallsBackToTheDefaultRootWhenTheMappedOneIsMissing(t *testing.T) 
 	if err := os.Remove(shared); err != nil {
 		t.Fatal(err)
 	}
-	dir, err := Create(cfg, CreateRequest{Name: "Fallback", Slug: "fallback", Prefix: "feat",
+	dir, err := Create(t.Context(), cfg, CreateRequest{Name: "Fallback", Slug: "fallback", Prefix: "feat",
 		Repos: []RepoSelection{orgRepo(t, "acme", "api")}}, nil)
 	if err != nil {
 		t.Fatal(err)
@@ -125,7 +125,7 @@ func TestCreateRerollsASlugTheMappedRootAlreadyHolds(t *testing.T) {
 		if err := os.Mkdir(filepath.Join(shared, tc.slug), 0o755); err != nil {
 			t.Fatal(err)
 		}
-		dir, err := Create(cfg, CreateRequest{Name: "Fix login", Slug: tc.slug, Entropy: tc.entropy, Prefix: "fix",
+		dir, err := Create(t.Context(), cfg, CreateRequest{Name: "Fix login", Slug: tc.slug, Entropy: tc.entropy, Prefix: "fix",
 			Repos: []RepoSelection{orgRepo(t, "acme", "api")}}, nil)
 		if err != nil {
 			t.Fatal(err)
@@ -147,7 +147,7 @@ func TestCreateRerollsASlugTheMappedRootAlreadyHolds(t *testing.T) {
 func TestCreateLinksAThoughtsRootBesideTheSessionsRootRelativelyUnderHome(t *testing.T) {
 	cfg, shared := routedConfig(t)
 	t.Setenv("HOME", filepath.Dir(shared))
-	dir, err := Create(cfg, CreateRequest{Name: "Routed", Slug: "routed", Prefix: "feat",
+	dir, err := Create(t.Context(), cfg, CreateRequest{Name: "Routed", Slug: "routed", Prefix: "feat",
 		Repos: []RepoSelection{orgRepo(t, "acme", "api")}}, nil)
 	if err != nil {
 		t.Fatal(err)
@@ -159,7 +159,7 @@ func TestCreateLinksAThoughtsRootBesideTheSessionsRootRelativelyUnderHome(t *tes
 
 func TestCreateRecordsWorktreePathsRelatively(t *testing.T) {
 	cfg, _ := routedConfig(t)
-	dir, err := Create(cfg, CreateRequest{Name: "Relative", Slug: "relative", Prefix: "feat",
+	dir, err := Create(t.Context(), cfg, CreateRequest{Name: "Relative", Slug: "relative", Prefix: "feat",
 		Repos: []RepoSelection{orgRepo(t, "acme", "api")}}, nil)
 	if err != nil {
 		t.Fatal(err)

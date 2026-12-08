@@ -5,6 +5,7 @@ import (
 	"fmt"
 
 	"github.com/kieranajp/qrouton/internal/core"
+	"github.com/kieranajp/qrouton/internal/launch"
 	"google.golang.org/genproto/googleapis/rpc/errdetails"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
@@ -60,6 +61,12 @@ var wireErrors = []struct {
 	{core.ErrTerminalNotStarted, codes.FailedPrecondition, "TERMINAL_NOT_STARTED"},
 	{core.ErrNotAssetGallery, codes.FailedPrecondition, "NOT_ASSET_GALLERY"},
 	{core.ErrAssetIndex, codes.OutOfRange, "ASSET_INDEX"},
+	{core.ErrInvalidStart, codes.InvalidArgument, "INVALID_REQUEST"},
+	{core.ErrUnknownRepository, codes.InvalidArgument, "UNKNOWN_REPOSITORY"},
+	{core.ErrSessionExists, codes.FailedPrecondition, "SESSION_EXISTS"},
+	{launch.ErrNoRunnerInstalled, codes.FailedPrecondition, "NO_RUNNER"},
+	{core.ErrStartBusy, codes.ResourceExhausted, "START_BUSY"},
+	{core.ErrShuttingDown, codes.Unavailable, "SHUTTING_DOWN"},
 	{ErrNoSubscriber, codes.FailedPrecondition, "NO_SUBSCRIBER"},
 	{ErrAssetChanged, codes.Aborted, "ASSET_CHANGED"},
 }
