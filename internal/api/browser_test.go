@@ -260,6 +260,11 @@ func TestAMissingOrWrongTokenIsUnauthenticated(t *testing.T) {
 // Catches a request the endpoint should refuse before it reaches the core.
 func TestTheRequestItselfIsCheckedAfterTheToken(t *testing.T) {
 	f := serveBrowserHandler(t, &fakeStarter{})
+	send(t, f.request(t, func(req *http.Request) {
+		req.Method, req.Body, req.URL.Path = http.MethodGet, http.NoBody, "/elsewhere"
+		req.Header.Set("Content-Type", "text/plain")
+		req.Header.Del("X-Qrouton-Token")
+	})).refused(t, http.StatusUnauthorized, "UNAUTHENTICATED")
 	r := send(t, f.request(t, func(req *http.Request) { req.Method = http.MethodGet; req.Body = http.NoBody }))
 	r.refused(t, http.StatusMethodNotAllowed, "METHOD_NOT_ALLOWED")
 	if r.header.Get("Allow") != "POST, OPTIONS" {

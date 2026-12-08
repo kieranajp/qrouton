@@ -23,10 +23,17 @@ func BrowserTokenPath() string {
 // start agents with it.
 func BrowserToken() (string, error) {
 	path := BrowserTokenPath()
-	f, err := os.Open(path)
+	link, err := os.Lstat(path)
 	if os.IsNotExist(err) {
 		return newBrowserToken(path)
 	}
+	if err != nil {
+		return "", err
+	}
+	if !link.Mode().IsRegular() {
+		return "", fmt.Errorf("%w: %s has mode %v", ErrBrowserTokenMode, path, link.Mode())
+	}
+	f, err := os.Open(path)
 	if err != nil {
 		return "", err
 	}
