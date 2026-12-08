@@ -531,3 +531,48 @@ func TestCloseAnswersABlockedStartWith503AndFreesThePort(t *testing.T) {
 	_ = listener.Close()
 	http.DefaultTransport.(*http.Transport).CloseIdleConnections()
 }
+
+// Catches a Close that waits on a response the client has stopped reading, which
+// would hold the workbench open until the client hangs up.
+func TestCloseDropsAResponseStalledPastTheGrace(t *testing.T) {
+	listener, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	writing := make(chan struct{}, 1)
+	stalled := http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		writing <- struct{}{}
+		chunk := make([]byte, 64<<10)
+		for {
+			if _, err := w.Write(chunk); err != nil {
+				return
+			}
+		}
+	})
+	p := &InProcess{browserGrace: 50 * time.Millisecond}
+	if err := p.serveBrowser(listener, stalled); err != nil {
+		t.Fatal(err)
+	}
+	peer, err := net.Dial("tcp", listener.Addr().String())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer peer.Close()
+	if _, err := fmt.Fprint(peer, "GET / HTTP/1.1\r\nHost: 127.0.0.1\r\n\r\n"); err != nil {
+		t.Fatal(err)
+	}
+	arrives(t, writing, "the request never reached the handler")
+
+	closed := make(chan struct{})
+	go func() {
+		p.closeBrowser()
+		close(closed)
+	}()
+	select {
+	case <-closed:
+	case <-time.After(5 * time.Second):
+		_ = peer.Close()
+		<-closed
+		t.Fatal("Close waited on a client that stopped reading")
+	}
+}

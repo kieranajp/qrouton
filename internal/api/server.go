@@ -6,6 +6,7 @@ import (
 	"net"
 	"net/http"
 	"sync"
+	"time"
 
 	qroutonv1 "github.com/kieranajp/qrouton/internal/api/gen/qrouton/v1"
 	"github.com/kieranajp/qrouton/internal/core"
@@ -36,6 +37,9 @@ type InProcess struct {
 	browser     *http.Server
 	browserAddr net.Addr
 	browserDone chan struct{}
+	// browserGrace bounds how long Close waits for a request in flight, since a
+	// client that stops reading can stall its response forever.
+	browserGrace time.Duration
 }
 
 // Start starts the core on the process socket and serves it, with hub as the
@@ -66,7 +70,7 @@ func Start(kernel *core.Core, hub *Hub, socket, build string) (*InProcess, error
 	if kernel.Ollama != nil {
 		qroutonv1.RegisterOllamaServiceServer(server, &ollamaService{ollama: kernel.Ollama})
 	}
-	p := &InProcess{Core: kernel, hub: hub, server: server, served: make(chan struct{})}
+	p := &InProcess{Core: kernel, hub: hub, server: server, served: make(chan struct{}), browserGrace: browserShutdownGrace}
 	go func() {
 		defer close(p.served)
 		_ = server.Serve(listener)
