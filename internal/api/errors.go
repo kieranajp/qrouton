@@ -5,6 +5,7 @@ import (
 	"fmt"
 
 	"github.com/kieranajp/qrouton/internal/core"
+	"github.com/kieranajp/qrouton/internal/github"
 	"github.com/kieranajp/qrouton/internal/launch"
 	"github.com/kieranajp/qrouton/internal/session"
 	"github.com/kieranajp/qrouton/internal/ticket"
@@ -93,6 +94,7 @@ var wireErrors = []struct {
 	{ticket.ErrNotGitHubIssue, codes.InvalidArgument, "TICKET_NOT_GITHUB_ISSUE"},
 	{ticket.ErrNoLinearToken, codes.FailedPrecondition, "TICKET_NO_LINEAR_TOKEN"},
 	{ticket.ErrNoAsanaToken, codes.FailedPrecondition, "TICKET_NO_ASANA_TOKEN"},
+	{github.ErrNoToken, codes.FailedPrecondition, "GITHUB_NO_TOKEN"},
 	{ticket.ErrTicketNotFound, codes.NotFound, "TICKET_NOT_FOUND"},
 	{ticket.ErrTokenRejected, codes.FailedPrecondition, "TICKET_TOKEN_REJECTED"},
 	{ErrNoSubscriber, codes.FailedPrecondition, "NO_SUBSCRIBER"},
