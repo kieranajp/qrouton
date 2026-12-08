@@ -80,6 +80,7 @@ const (
 	forceFlag    = "--force"
 	verifyFlag   = "--verify"
 	branchFlag   = "-b"
+	deleteFlag   = "-d"
 	quietFlag    = "-q"
 	shortFlag    = "--short"
 	pruneFlag    = "--prune"

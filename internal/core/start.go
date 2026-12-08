@@ -5,7 +5,6 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"os"
 	"path"
 	"regexp"
 	"slices"
@@ -217,10 +216,16 @@ func (a *Assembly) admit(ctx context.Context) (func(), error) {
 		leave()
 		return nil, ErrShuttingDown
 	}
-	return func() {
+	release := func() {
 		<-a.startTurn
 		leave()
-	}, nil
+	}
+	// select picks at random among ready cases, so a caller already gone can win the turn.
+	if err := ctx.Err(); err != nil {
+		release()
+		return nil, err
+	}
+	return release, nil
 }
 
 // closeStarts refuses new starts and creates, cancels the running ones and
@@ -231,29 +236,20 @@ func (a *Assembly) runStart(plan startPlan) (StartResult, error) {
 	if a.startCtx.Err() != nil {
 		return StartResult{}, ErrShuttingDown
 	}
-	draft, err := a.freeDraft(plan)
+	draft, branch, err := a.freeDraft(plan)
 	if err != nil {
 		return StartResult{}, err
 	}
 	root, err := a.create(a.startCtx, plan.cfg, session.CreateRequest{
 		Name: draft.Name, Slug: draft.Slug(), Description: draft.Description, InitialPrompt: plan.message,
-		Prefix: draft.Prefix, Branch: plan.branch, Mode: draft.Mode, Runner: plan.runner, Profile: plan.profile,
-		Repos: draft.Repos, Entropy: draft.Entropy,
+		Prefix: draft.Prefix, Branch: branch, Mode: draft.Mode, Runner: plan.runner, Profile: plan.profile,
+		Repos: draft.Repos, Entropy: draft.Entropy, Context: plan.context,
 	}, nil)
 	if a.startCtx.Err() != nil {
 		return StartResult{}, ErrShuttingDown
 	}
 	if err != nil {
 		return StartResult{}, err
-	}
-	if plan.context != nil {
-		var indented bytes.Buffer
-		if err := json.Indent(&indented, plan.context, "", startContextIndent); err != nil {
-			return StartResult{}, err
-		}
-		if err := os.WriteFile(sessionpaths.StartContext(root), indented.Bytes(), startContextFileMode); err != nil {
-			return StartResult{}, err
-		}
 	}
 	m, err := session.Load(root)
 	if err != nil {
@@ -265,20 +261,28 @@ func (a *Assembly) runStart(plan startPlan) (StartResult, error) {
 	return StartResult{Slug: slugFor(root), Name: m.Name, Branch: m.Repos[0].Branch}, nil
 }
 
-// freeDraft rolls entropy until the draft's slug names no session.
-func (a *Assembly) freeDraft(plan startPlan) (assembly.Draft, error) {
+// freeDraft rolls entropy past a slug whose session, thoughts or generated branch
+// exists, since a removed session keeps the last two for a new one to inherit.
+func (a *Assembly) freeDraft(plan startPlan) (assembly.Draft, string, error) {
 	assembler := a.assembler
 	assembler.Cfg = plan.cfg
 	draft := plan.draft
 	for range startAttempts {
 		draft.Entropy = a.entropy()
 		problems := assembler.CheckSlug(draft)
-		if len(problems) == 0 {
-			return draft, nil
+		if len(problems) > 0 && !problems[0].Taken() {
+			return draft, "", draftProblem(problems[0])
 		}
-		if !problems[0].Taken() {
-			return draft, draftProblem(problems[0])
+		if len(problems) > 0 || session.ThoughtsHeld(plan.cfg, draft.Repos, draft.Slug()) {
+			continue
+		}
+		if plan.branch != "" {
+			return draft, plan.branch, nil
+		}
+		branch := session.GeneratedBranch(draft.Prefix, draft.Slug())
+		if !session.BranchHeld(a.startCtx, plan.cfg, draft.Repos, branch) {
+			return draft, branch, nil
 		}
 	}
-	return draft, ErrSessionExists
+	return draft, "", ErrSessionExists
 }

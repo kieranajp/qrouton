@@ -129,7 +129,7 @@ func TestStartOverTheWireAnswersTheSessionAndCarriesTheContext(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if string(written) != "{\n  \"errors\": [\n    \"boom\"\n  ]\n}" {
+	if string(written) != `{"errors":["boom"]}` {
 		t.Fatalf("context file = %q", written)
 	}
 }
