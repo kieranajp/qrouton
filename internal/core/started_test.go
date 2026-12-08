@@ -8,6 +8,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/kieranajp/qrouton/internal/agentevent"
 	"github.com/kieranajp/qrouton/internal/config"
 	"github.com/kieranajp/qrouton/internal/session"
 	"github.com/kieranajp/qrouton/internal/sessionpaths"
@@ -236,22 +237,40 @@ func TestAStartedStageIsTheFurthestOfTheLiveLeadAndTheMarks(t *testing.T) {
 	}
 }
 
-// Catches unread read from anything but the rail's own attention, or kept once
-// the agent stops.
-func TestStartedUnreadFollowsTheSnapshotOnlyWhileRunning(t *testing.T) {
+// Catches unread read from anything but the rail's own attention, kept once the
+// agent stops, or a live agent's state lost between the registry and the list.
+func TestStartedUnreadAndStateFollowTheSnapshotWhileRunning(t *testing.T) {
 	f := newStartedFixture(t)
 	state := f.core.Sessions.add(f.seed(t, "waiting", 0, browserStart("")), []string{"/bin/cat"}, os.Environ())
-	if f.get(t, "waiting").Unread {
-		t.Fatal("a session nothing has happened in reads unread")
+	check := func(step, wantState string, wantUnread bool) {
+		t.Helper()
+		if got := f.get(t, "waiting"); got.State != wantState || got.Unread != wantUnread {
+			t.Fatalf("%s: state %q unread %v, want %q %v", step, got.State, got.Unread, wantState, wantUnread)
+		}
 	}
+	check("before the agent starts", "idle", false)
 	state.agents.begin(agentProviderClaude, 1)
+	check("a new agent", "your_turn", false)
+	state.agents.apply(workbench.AgentEventRequest{Provider: agentProviderClaude, Generation: 1,
+		Hook: agentevent.HookStopFailure, Message: "rate limited"})
 	state.agents.attention(1, status.ActivityWaiting)
-	if !f.get(t, "waiting").Unread {
-		t.Fatal("an agent waiting on the user does not read unread")
-	}
+	check("an agent waiting on the user", "needs_you", true)
 	state.agents.exitWithProvider(agentProviderClaude, 0)
-	if f.get(t, "waiting").Unread {
-		t.Fatal("an agent that has exited still reads unread")
+	check("an agent that has exited", "idle", false)
+
+	delegating := f.core.Sessions.add(f.seed(t, "delegating", 1, browserStart("")), []string{"/bin/cat"}, os.Environ())
+	delegating.agents.begin(agentProviderClaude, 1)
+	delegating.agents.lifecycle(workbench.DelegatedLifecycleRequest{Provider: agentProviderClaude, Generation: 1,
+		Kind: workbench.LifecycleStart, ID: "lead-1", Type: prompts.ResearchLead})
+	if got := f.get(t, "delegating").State; got != "working" {
+		t.Fatalf("an agent waiting on its lead reads %q", got)
+	}
+
+	codex := f.core.Sessions.add(f.seed(t, "codex", 2, browserStart("")), []string{"/bin/cat"}, os.Environ())
+	codex.agents.begin(agentProviderCodex, 1)
+	codex.agents.attention(1, status.ActivityWaiting)
+	if f.get(t, "codex").Unread {
+		t.Fatal("a runner that reports no attention reads unread")
 	}
 }
 
@@ -279,6 +298,11 @@ func TestStartedSessionsAreNewestFirstWithTheSlugBreakingTies(t *testing.T) {
 	f.seed(t, "middle", 3, browserStart(""))
 	if got := f.slugs(t, StartedScope{AnyOrigin: true}); !slices.Equal(got, []string{"tie-a", "tie-b", "middle", "oldest"}) {
 		t.Fatalf("the list runs %v", got)
+	}
+	tied := []StartedSession{{Slug: "tie-b", CreatedAt: f.at}, {Slug: "tie-a", CreatedAt: f.at}}
+	slices.SortFunc(tied, newestFirst)
+	if tied[0].Slug != "tie-a" {
+		t.Fatalf("a tie scanned in reverse sorts %v", tied)
 	}
 }
 

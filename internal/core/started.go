@@ -23,7 +23,6 @@ func (s StartedScope) sees(record *session.StartRecord) bool {
 	return s.AnyOrigin || record.Origin == s.Origin
 }
 
-// StartedSession is one session the browser endpoint started, as its client reads it.
 type StartedSession struct {
 	Slug        string              `json:"slug"`
 	Name        string              `json:"name"`
@@ -48,7 +47,6 @@ type startedSources struct {
 	pulls startedPulls
 }
 
-// ListStarted is every started session scope sees, newest first.
 func (a *Assembly) ListStarted(scope StartedScope) ([]StartedSession, error) {
 	manifests, err := session.Scan(a.started.root)
 	if err != nil {
@@ -66,13 +64,15 @@ func (a *Assembly) ListStarted(scope StartedScope) ([]StartedSession, error) {
 			out = append(out, started)
 		}
 	}
-	slices.SortFunc(out, func(x, y StartedSession) int {
-		if c := y.CreatedAt.Compare(x.CreatedAt); c != 0 {
-			return c
-		}
-		return cmp.Compare(x.Slug, y.Slug)
-	})
+	slices.SortFunc(out, newestFirst)
 	return out, nil
+}
+
+func newestFirst(x, y StartedSession) int {
+	if c := y.CreatedAt.Compare(x.CreatedAt); c != 0 {
+		return c
+	}
+	return cmp.Compare(x.Slug, y.Slug)
 }
 
 // GetStarted is one started session. A slug scope cannot see fails exactly as
@@ -93,7 +93,7 @@ func (a *Assembly) startedSession(slug string, scope StartedScope, snapshots map
 	out := StartedSession{Slug: m.Slug, Name: m.DisplayName(), Path: m.Start.Path, Commit: m.Start.Commit,
 		Branch: m.Branch(), CreatedAt: m.CreatedAt.UTC(), State: startedUnloaded}
 	if len(m.Repos) > 0 {
-		out.Repo = m.Repos[0].Org + "/" + m.Repos[0].Name
+		out.Repo = m.Repos[0].ID()
 	}
 	var live status.Stages
 	if state := a.sessions.BySlug(slug); state != nil {
@@ -103,9 +103,7 @@ func (a *Assembly) startedSession(slug string, scope StartedScope, snapshots map
 			summary := agentSummary(snapshot)
 			out.State = startedState(summary)
 			out.Unread = summary.Attention == status.AgentAttentionUnread
-			if summary.Running {
-				live = status.StagesFor(snapshot.LiveTypes)
-			}
+			live = status.StagesFor(snapshot.LiveTypes)
 		}
 	}
 	marks := status.StagesOf(root, m)

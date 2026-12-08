@@ -123,8 +123,10 @@ func TestAHiddenAndAMissingSessionAnswerTheSame404(t *testing.T) {
 		t.Fatal(err)
 	}
 	missing := send(t, f.read(t, browserGetPrefix+"from-listed", fromOther))
-	if missing.status != hidden.status || missing.raw != hidden.raw {
-		t.Fatalf("hidden answered %d %q, missing %d %q", hidden.status, hidden.raw, missing.status, missing.raw)
+	hidden.header.Del("Date")
+	missing.header.Del("Date")
+	if missing.status != hidden.status || missing.raw != hidden.raw || !maps.EqualFunc(missing.header, hidden.header, slices.Equal) {
+		t.Fatalf("hidden answered %d %v %q, missing %d %v %q", hidden.status, hidden.header, hidden.raw, missing.status, missing.header, missing.raw)
 	}
 	for _, slug := range []string{"from-window", "from-api"} {
 		send(t, f.read(t, browserGetPrefix+slug, nil)).refused(t, http.StatusNotFound, "NOT_FOUND")
@@ -177,8 +179,8 @@ func TestEachRouteRefusesAnotherMethodWithItsOwnAllow(t *testing.T) {
 	}
 }
 
-// Catches the RPCs scoping an unset origin as the zero scope, a field the
-// mapper drops, or a gRPC start tagged as the browser's.
+// Catches the RPCs scoping an unset origin as the zero scope, or a gRPC start
+// tagged as the browser's.
 func TestTheStartedRPCsScopeByOptionalOriginAndNeverListAPIStarts(t *testing.T) {
 	p, root := serveStarts(t, installed, nil)
 	sessions := qroutonv1.NewSessionServiceClient(hello(t, p))

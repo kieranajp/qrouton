@@ -14,6 +14,7 @@ const (
 	// branch prefix from its slug.
 	slugSeparator   = "-"
 	branchSeparator = "/"
+	repoIDSeparator = "/"
 
 	dirMode         = 0o755
 	fileMode        = 0o644

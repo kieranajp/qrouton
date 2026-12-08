@@ -233,6 +233,9 @@ type ManifestRepo struct {
 	SSHURL       string `json:"sshUrl,omitempty"` // clone URL for mirror re-creation on resume
 }
 
+// ID is the repository's GitHub org/name.
+func (r ManifestRepo) ID() string { return r.Org + repoIDSeparator + r.Name }
+
 // Dir is the repository's checkout under the session root.
 func (r ManifestRepo) Dir(root string) string {
 	return filepath.Join(root, r.WorktreePath)

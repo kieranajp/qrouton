@@ -29,6 +29,7 @@ func TestEveryServiceReplyPageJSONMatchesTheCoreType(t *testing.T) {
 	fields, tree, dashboard := filled[status.Fields](), filled[status.AgentTree](), filled[core.DashboardStatus]()
 	surfacesOf, doc, diagram := filled[core.Surfaces](), filled[core.Document](), filled[core.RenderedDiagram]()
 	selection, preview, report := filled[workbench.AssetSelection](), filled[core.BugReportPreview](), filled[workbench.BugReport]()
+	started := filled[core.StartedSession]()
 	for _, tc := range []struct {
 		name string
 		got  json.RawMessage
@@ -43,6 +44,7 @@ func TestEveryServiceReplyPageJSONMatchesTheCoreType(t *testing.T) {
 		{"Windows.FocusAsset", pagejson.Marshal(assetSelection(selection)), selection},
 		{"BugReports.Load", pagejson.Marshal(bugReportPreview(preview)), preview},
 		{"BugReports.Confirm", pagejson.Marshal(bugReport(report)), report},
+		{"SessionService.GetStarted", pagejson.Marshal(startedSession(started)), started},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			want, err := json.Marshal(tc.want)
