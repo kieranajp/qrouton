@@ -220,10 +220,16 @@ func (a *Assembly) admit(ctx context.Context) (func(), error) {
 		leave()
 		return nil, ErrShuttingDown
 	}
-	return func() {
+	release := func() {
 		<-a.startTurn
 		leave()
-	}, nil
+	}
+	// select picks at random among ready cases, so a caller already gone can win the turn.
+	if err := ctx.Err(); err != nil {
+		release()
+		return nil, err
+	}
+	return release, nil
 }
 
 // closeStarts refuses new starts, cancels the running one and waits for every

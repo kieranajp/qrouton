@@ -629,3 +629,22 @@ func TestALongLastSegmentStillStarts(t *testing.T) {
 		t.Fatalf("slug = %q", got.Slug)
 	}
 }
+
+// Catches a caller that left before its turn still being let in when the turn
+// and its cancellation are ready together.
+func TestACallerThatLeftBeforeItsTurnIsNeverAdmitted(t *testing.T) {
+	f := newStartFixture(t)
+	gone, cancel := context.WithCancel(t.Context())
+	cancel()
+	for range 64 {
+		if _, err := f.core.Assembly.Start(gone, validStart()); !errors.Is(err, context.Canceled) {
+			t.Fatalf("a cancelled caller = %v", err)
+		}
+	}
+	if queued, turn := len(f.core.Assembly.startQueue), len(f.core.Assembly.startTurn); queued != 0 || turn != 0 {
+		t.Fatalf("queue %d, turn %d after refusing cancelled callers", queued, turn)
+	}
+	if dirs := f.sessionDirs(t); len(dirs) != 0 {
+		t.Fatalf("a cancelled caller made %v", dirs)
+	}
+}
