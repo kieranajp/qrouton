@@ -61,7 +61,35 @@ type Config struct {
 	// A whole percent. Absent reads as 100.
 	UIScale int `json:"uiScale,omitempty"`
 
+	BrowserStart BrowserStart `json:"browserStart,omitzero"`
+
 	warnings []string
+}
+
+// BrowserStart lets a page on this machine start sessions. It is off until
+// Origins names at least one page origin.
+type BrowserStart struct {
+	Origins []string `json:"origins,omitempty"`
+	Port    int      `json:"port,omitempty"`
+	Runner  string   `json:"runner,omitempty"`
+	Profile string   `json:"profile,omitempty"`
+	Mode    string   `json:"mode,omitempty"`
+}
+
+func (b BrowserStart) Enabled() bool { return len(b.Origins) > 0 }
+
+func (b BrowserStart) EffectivePort() int {
+	if b.Port == 0 {
+		return BrowserStartDefaultPort
+	}
+	return b.Port
+}
+
+func (b BrowserStart) EffectiveMode() string {
+	if b.Mode == "" {
+		return BrowserStartDefaultMode
+	}
+	return b.Mode
 }
 
 // Warnings lists the non-fatal problems Load found. They describe that load, so
@@ -162,6 +190,7 @@ func (c *Config) Replace(next *Config) {
 	c.StickerLabels = replacement.StickerLabels
 	c.Thoughts = replacement.Thoughts
 	c.UIScale = replacement.UIScale
+	c.BrowserStart = replacement.BrowserStart
 }
 
 func clone(c *Config) *Config {
@@ -201,6 +230,8 @@ func clone(c *Config) *Config {
 		labels := *c.StickerLabels
 		out.StickerLabels = &labels
 	}
+	out.BrowserStart = c.BrowserStart
+	out.BrowserStart.Origins = slices.Clone(c.BrowserStart.Origins)
 	out.Thoughts = Thoughts{Default: c.Thoughts.Default}
 	for _, r := range c.Thoughts.Roots {
 		out.Thoughts.Roots = append(out.Thoughts.Roots, ThoughtsRoot{ID: r.ID, Path: r.Path, Orgs: slices.Clone(r.Orgs)})

@@ -30,7 +30,7 @@ func referenceSession(t *testing.T, names ...string) (*config.Config, string, []
 			Repo: github.Repo{Name: name, Org: "org", SSHURL: origin, DefaultBranch: "main"}})
 	}
 	cfg := &config.Config{Root: root}
-	dir, err := Create(cfg, CreateRequest{
+	dir, err := Create(t.Context(), cfg, CreateRequest{
 		Name: strings.Join(names, "-"), Prefix: "feat", Mode: ModeAssistant, Repos: sels,
 	}, nil)
 	if err != nil {
@@ -111,7 +111,7 @@ func TestUpgradeReposCutsFromTheRecordedBaseBranch(t *testing.T) {
 	}
 	origin, _, branchTip := makeOriginWithBranch(t, "docs", "release")
 	cfg := &config.Config{Root: root}
-	dir, err := Create(cfg, CreateRequest{
+	dir, err := Create(t.Context(), cfg, CreateRequest{
 		Name: "Based take-up", Prefix: "feat", Mode: ModeAssistant,
 		Repos: []RepoSelection{{Repo: github.Repo{Name: "docs", Org: "org", SSHURL: origin, DefaultBranch: "main"},
 			Role: RepoRoleReference, Base: "release"}},
@@ -236,7 +236,7 @@ func TestUpgradeReposRefusesAnythingButAReferenceRepoItHolds(t *testing.T) {
 	}
 	origin, _ := makeOrigin(t, "svc")
 	cfg := &config.Config{Root: root}
-	dir, err := Create(cfg, CreateRequest{Name: "Held", Prefix: "feat", Mode: ModeRPI, Repos: []RepoSelection{
+	dir, err := Create(t.Context(), cfg, CreateRequest{Name: "Held", Prefix: "feat", Mode: ModeRPI, Repos: []RepoSelection{
 		{Repo: github.Repo{Name: "svc", Org: "org", SSHURL: origin, DefaultBranch: "main"}, Role: RepoRoleEditing},
 	}}, nil)
 	if err != nil {

@@ -21,7 +21,7 @@ func TestRepoStatsMeasuresMirrorBackedWorktrees(t *testing.T) {
 	requireGit(t)
 	root := sessionsRoot(t)
 	cfg := &config.Config{Root: root}
-	dir, err := Create(cfg, CreateRequest{Name: "Webhook retry", Prefix: "fix", Mode: ModeRPI, Repos: []RepoSelection{
+	dir, err := Create(t.Context(), cfg, CreateRequest{Name: "Webhook retry", Prefix: "fix", Mode: ModeRPI, Repos: []RepoSelection{
 		selection(t, "svc", RepoRoleEditing),
 		selection(t, "quiet", RepoRoleEditing),
 		selection(t, "level", RepoRoleEditing),
@@ -83,7 +83,7 @@ func TestRepoStatsIgnoresCommitsTheBaseBranchGainedAfterwards(t *testing.T) {
 	root := sessionsRoot(t)
 	cfg := &config.Config{Root: root}
 	origin := localOrigin(t, "svc")
-	dir, err := Create(cfg, CreateRequest{Name: "Moved base", Prefix: "fix", Mode: ModeRPI, Repos: []RepoSelection{
+	dir, err := Create(t.Context(), cfg, CreateRequest{Name: "Moved base", Prefix: "fix", Mode: ModeRPI, Repos: []RepoSelection{
 		{Repo: github.Repo{Name: "svc", Org: "org", SSHURL: origin, DefaultBranch: "main"}, Role: RepoRoleEditing},
 	}}, nil)
 	if err != nil {
@@ -162,7 +162,7 @@ func TestRepoStatsLeavesAnEmptyDefaultBranchUnmeasured(t *testing.T) {
 	requireGit(t)
 	root := sessionsRoot(t)
 	cfg := &config.Config{Root: root}
-	dir, err := Create(cfg, CreateRequest{Name: "No base branch", Prefix: "fix", Mode: ModeRPI, Repos: []RepoSelection{
+	dir, err := Create(t.Context(), cfg, CreateRequest{Name: "No base branch", Prefix: "fix", Mode: ModeRPI, Repos: []RepoSelection{
 		selection(t, "svc", RepoRoleEditing),
 	}}, nil)
 	if err != nil {

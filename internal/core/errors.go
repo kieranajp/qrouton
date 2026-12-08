@@ -5,6 +5,7 @@ import (
 	"fmt"
 
 	"github.com/kieranajp/qrouton/internal/assembly"
+	"github.com/kieranajp/qrouton/internal/launch"
 )
 
 var ErrUnavailable = errors.New("this client cannot do that")
@@ -81,6 +82,11 @@ var (
 	ErrPickerStale            = errors.New("that escalation has already been answered or has expired")
 	ErrProfileUnswitchable    = errors.New("this session's runner cannot switch profile")
 	ErrGroupNotDrained        = errors.New("a process the session started outlived being killed")
+	ErrInvalidStart           = errors.New("the start request is invalid")
+	ErrUnknownRepository      = errors.New("qrouton does not list that repository; add its owner in Settings or refresh the repository list")
+	ErrSessionExists          = errors.New("a session already holds every folder name tried for this start")
+	ErrStartBusy              = errors.New("too many session starts are already waiting")
+	ErrShuttingDown           = errors.New("qrouton is shutting down")
 	// ErrNoConversation means no hook has named the session's conversation yet,
 	// which any prompt fixes.
 	ErrNoConversation = errors.New(noConversationRefusal)
@@ -133,6 +139,14 @@ func unknownOperation(op string) error {
 // rejects with, so pressing Create on an invalid form says which field.
 func draftRefused(p assembly.Problem) error {
 	return fmt.Errorf("%s: %s", p.Field, p.Message)
+}
+
+func invalidStart(field, rule string) error {
+	return fmt.Errorf("%w: %s %s", ErrInvalidStart, field, rule)
+}
+
+func runnerNotInstalled(id string) error {
+	return fmt.Errorf("%w: browserStart.runner names %q", launch.ErrNoRunnerInstalled, id)
 }
 
 func manifestUnreadable(path string, err error) error {

@@ -165,7 +165,7 @@ func TestFirstRunConfigLoadsAndRoutesSessionsToTheDerivedDefaultRoot(t *testing.
 	if err != nil {
 		t.Fatal(err)
 	}
-	dir, err := session.Create(cfg, session.CreateRequest{Name: "Scratch"}, nil)
+	dir, err := session.Create(t.Context(), cfg, session.CreateRequest{Name: "Scratch"}, nil)
 	if err != nil {
 		t.Fatal(err)
 	}

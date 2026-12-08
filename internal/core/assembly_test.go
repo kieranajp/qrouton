@@ -124,7 +124,7 @@ func TestPreviewAndPrefixesReachThePageThroughTheBinding(t *testing.T) {
 
 func TestAssemblyOfferQueuesAndClaimsOneCanonicalSeed(t *testing.T) {
 	root := t.TempDir()
-	a := newAssembly(&config.Config{Root: root}, nil, newSessions(), nil, nil, nil)
+	a := newAssembly(t.Context(), &config.Config{Root: root}, nil, newSessions(), nil, nil, nil)
 	got, err := a.offer("lif-2841", "Fix the regression")
 	if err != nil || got != assembly.OutcomeQueued {
 		t.Fatalf("offer = %q, %v", got, err)
@@ -148,7 +148,7 @@ func TestAssemblyOfferQueuesAndClaimsOneCanonicalSeed(t *testing.T) {
 }
 
 func TestAssemblyManualDraftIsNeverTakenOver(t *testing.T) {
-	a := newAssembly(&config.Config{Root: t.TempDir()}, nil, newSessions(), nil, nil, nil)
+	a := newAssembly(t.Context(), &config.Config{Root: t.TempDir()}, nil, newSessions(), nil, nil, nil)
 	manual := a.Begin()
 	if manual.Ticket != "" {
 		t.Fatalf("manual Begin = %+v", manual)
@@ -163,7 +163,7 @@ func TestAssemblyManualDraftIsNeverTakenOver(t *testing.T) {
 }
 
 func TestAssemblyEndCannotCloseAReplacementGeneration(t *testing.T) {
-	a := newAssembly(&config.Config{Root: t.TempDir()}, nil, newSessions(), nil, nil, nil)
+	a := newAssembly(t.Context(), &config.Config{Root: t.TempDir()}, nil, newSessions(), nil, nil, nil)
 	if _, err := a.offer("LIF-2841", ""); err != nil {
 		t.Fatal(err)
 	}
@@ -198,7 +198,7 @@ func TestAssemblyOfferRevealsThePreferredMatchingSessionOnce(t *testing.T) {
 	if err := session.MarkOpened(filepath.Join(root, "shown"), created.Add(4*time.Hour)); err != nil {
 		t.Fatal(err)
 	}
-	a := newAssembly(&config.Config{Root: root}, nil, reg, nil, nil, nil)
+	a := newAssembly(t.Context(), &config.Config{Root: root}, nil, reg, nil, nil, nil)
 	for range 2 {
 		if got, err := a.offer("LIF-2841", ""); err != nil || got != assembly.OutcomeExisting {
 			t.Fatalf("matching offer = %q, %v", got, err)
@@ -213,7 +213,7 @@ func TestAssemblyOfferRevealsThePreferredMatchingSessionOnce(t *testing.T) {
 }
 
 func TestAssemblyOfferSerializesDifferentSimultaneousIssues(t *testing.T) {
-	a := newAssembly(&config.Config{Root: t.TempDir()}, nil, newSessions(), nil, nil, nil)
+	a := newAssembly(t.Context(), &config.Config{Root: t.TempDir()}, nil, newSessions(), nil, nil, nil)
 	start := make(chan struct{})
 	type answer struct {
 		issue string
@@ -267,7 +267,7 @@ func TestAssemblyOfferLeavesTheDraftFreeWhileAMatchingSessionBoots(t *testing.T)
 		CreatedAt: time.Now()}); err != nil {
 		t.Fatal(err)
 	}
-	a := newAssembly(&config.Config{Root: root}, nil, reg, nil, nil, nil)
+	a := newAssembly(t.Context(), &config.Config{Root: root}, nil, reg, nil, nil, nil)
 
 	during := make(chan error, 1)
 	boot.booting = func(req AgentRequest) {
@@ -310,7 +310,7 @@ func TestCreateAssemblesTheSessionAndBootsItOnItsOwnSocket(t *testing.T) {
 	repos := &Repositories{cfg: cfg, errs: map[string]error{}, repos: []github.Repo{repo}}
 
 	var steps []ProgressEvent
-	a := newAssembly(cfg, repos, reg, emitFunc(func(event string, payload any) {
+	a := newAssembly(t.Context(), cfg, repos, reg, emitFunc(func(event string, payload any) {
 		if event == assemblyProgressName {
 			steps = append(steps, payload.(ProgressEvent))
 		}
@@ -370,7 +370,7 @@ func TestCreateRefusesAModeTheSessionDoesNotHave(t *testing.T) {
 	cfg := &config.Config{Root: root}
 	repos := &Repositories{cfg: cfg, errs: map[string]error{},
 		repos: []github.Repo{{Org: "acme", Name: "api", DefaultBranch: "main"}}}
-	a := newAssembly(cfg, repos, nil, nil, nil, nil)
+	a := newAssembly(t.Context(), cfg, repos, nil, nil, nil, nil)
 	err := a.Create(DraftInput{Name: "Cleanup", Entropy: "4f3a", Prefix: "feat", Mode: "assistent",
 		Repos: []RepoPick{{ID: "acme/api", Role: "editing"}}})
 	if !errors.Is(err, session.ErrInvalidMode) {
@@ -383,7 +383,7 @@ func TestCreateRefusesAModeTheSessionDoesNotHave(t *testing.T) {
 
 func TestCreateRefusesADraftItsOwnRulesReject(t *testing.T) {
 	cfg := &config.Config{Root: t.TempDir()}
-	a := newAssembly(cfg, &Repositories{cfg: cfg, errs: map[string]error{}}, nil, nil, nil, nil)
+	a := newAssembly(t.Context(), cfg, &Repositories{cfg: cfg, errs: map[string]error{}}, nil, nil, nil, nil)
 	err := a.Create(DraftInput{Name: "Cleanup", Prefix: "feat"})
 	if err == nil || !strings.Contains(err.Error(), "editing") {
 		t.Fatalf("Create with no editing repo answered %v", err)
@@ -400,7 +400,7 @@ func TestABootAfterTheFirstStartsTheAgentTheSessionRecords(t *testing.T) {
 	cfg := &config.Config{Root: root, Orgs: []string{"acme"}}
 	repo := github.Repo{Org: "acme", Name: "api", SSHURL: gittest.Origin(t, "api"), DefaultBranch: "main"}
 	repos := &Repositories{cfg: cfg, errs: map[string]error{}, repos: []github.Repo{repo}}
-	a := newAssembly(cfg, repos, reg, emitFunc(func(event string, payload any) {}), nil, nil)
+	a := newAssembly(t.Context(), cfg, repos, reg, emitFunc(func(event string, payload any) {}), nil, nil)
 
 	in := DraftInput{Name: "API Cleanup", Entropy: "4f3a", Prefix: "fix", Mode: "rpi", Runner: "codex",
 		Repos: []RepoPick{{ID: "acme/api", Role: "editing"}}}
@@ -439,7 +439,7 @@ func TestAssemblyOfferRevealsTheSessionHoldingAGitHubIssue(t *testing.T) {
 		CreatedAt: time.Now()}); err != nil {
 		t.Fatal(err)
 	}
-	a := newAssembly(&config.Config{Root: root}, nil, reg, nil, nil, nil)
+	a := newAssembly(t.Context(), &config.Config{Root: root}, nil, reg, nil, nil, nil)
 	if got, err := a.offer("https://github.com/acme/api/issues/42?utm=x", ""); err != nil ||
 		got != assembly.OutcomeExisting {
 		t.Fatalf("matching offer = %q, %v", got, err)
@@ -450,7 +450,7 @@ func TestAssemblyOfferRevealsTheSessionHoldingAGitHubIssue(t *testing.T) {
 }
 
 func TestAssemblyOfferQueuesAnUnmatchedGitHubIssue(t *testing.T) {
-	a := newAssembly(&config.Config{Root: t.TempDir()}, nil, newSessions(), nil, nil, nil)
+	a := newAssembly(t.Context(), &config.Config{Root: t.TempDir()}, nil, newSessions(), nil, nil, nil)
 	if got, err := a.offer("https://github.com/Acme/API/issues/42", ""); err != nil ||
 		got != assembly.OutcomeQueued {
 		t.Fatalf("offer = %q, %v", got, err)
@@ -492,7 +492,7 @@ func TestABaseReachesTheSelectionUnlessItNamesTheDefaultBranch(t *testing.T) {
 func TestCheckSlugReturnsTheAssemblersProblemsForTheDraftsSlug(t *testing.T) {
 	root := t.TempDir()
 	cfg := &config.Config{Root: root}
-	a := newAssembly(cfg, &Repositories{cfg: cfg, errs: map[string]error{}}, nil, nil, nil, nil)
+	a := newAssembly(t.Context(), cfg, &Repositories{cfg: cfg, errs: map[string]error{}}, nil, nil, nil, nil)
 	named := DraftInput{Name: "Cleanup", Entropy: "4f3a", Prefix: "feat"}
 	ticketed := DraftInput{Name: "Full title", BranchDescription: "short title", Entropy: "4f3a",
 		Ticket: "https://linear.app/issue/LIF-2841", Prefix: "fix"}
@@ -516,7 +516,7 @@ func TestCheckSlugReturnsTheAssemblersProblemsForTheDraftsSlug(t *testing.T) {
 // Catches Fetch dropping a field, deriving the branch description from anything
 // but the title, or swallowing the fetch's error.
 func TestFetchTurnsATicketIntoItsFieldsAndPassesAFetchErrorThrough(t *testing.T) {
-	a := newAssembly(&config.Config{}, nil, nil, nil, nil, nil)
+	a := newAssembly(t.Context(), &config.Config{}, nil, nil, nil, nil, nil)
 	var asked string
 	var bounded bool
 	a.fetch = func(ctx context.Context, url string) (ticket.Ticket, error) {
@@ -552,7 +552,7 @@ func TestCreateRefusesAnUnknownProfile(t *testing.T) {
 	}}
 	repos := &Repositories{cfg: cfg, errs: map[string]error{},
 		repos: []github.Repo{{Org: "acme", Name: "api", DefaultBranch: "main"}}}
-	a := newAssembly(cfg, repos, nil, emitFunc(func(string, any) {}), nil, nil)
+	a := newAssembly(t.Context(), cfg, repos, nil, emitFunc(func(string, any) {}), nil, nil)
 	err := a.Create(DraftInput{Name: "Cleanup", Entropy: "4f3a", Prefix: "feat", Mode: "rpi",
 		Runner: "claude", Profile: "gone", Repos: []RepoPick{{ID: "acme/api", Role: "editing"}}})
 	if !errors.Is(err, launch.ErrProfileUnavailable) {
@@ -575,7 +575,7 @@ func TestCreateRecordsTheProfileInTheManifest(t *testing.T) {
 	}}
 	repo := github.Repo{Org: "acme", Name: "api", SSHURL: gittest.Origin(t, "api"), DefaultBranch: "main"}
 	repos := &Repositories{cfg: cfg, errs: map[string]error{}, repos: []github.Repo{repo}}
-	a := newAssembly(cfg, repos, reg, emitFunc(func(string, any) {}), nil, nil)
+	a := newAssembly(t.Context(), cfg, repos, reg, emitFunc(func(string, any) {}), nil, nil)
 
 	if err := a.Create(DraftInput{Name: "API Cleanup", Entropy: "4f3a", Prefix: "fix", Mode: "rpi",
 		Runner: "claude", Profile: "lifesum", Repos: []RepoPick{{ID: "acme/api", Role: "editing"}}}); err != nil {

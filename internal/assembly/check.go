@@ -24,7 +24,13 @@ const (
 type Problem struct {
 	Field   Field  `json:"field"`
 	Message string `json:"message"`
+
+	taken bool
 }
+
+// Taken reports a slug another session's directory already holds, which a new
+// entropy suffix can get past.
+func (p Problem) Taken() bool { return p.taken }
 
 // Check is everything a draft can be judged on without touching disk, so it can
 // run on every keystroke.
@@ -71,7 +77,7 @@ func (a Assembler) CheckSlug(d Draft) []Problem {
 		if session.Slugify(d.BranchDescription) != "" || ticket.Key(d.Ticket) != "" {
 			field = FieldBranchDescription
 		}
-		return []Problem{{Field: field, Message: msgSessionExists}}
+		return []Problem{{Field: field, Message: msgSessionExists, taken: true}}
 	}
 	return nil
 }

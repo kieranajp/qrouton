@@ -3,6 +3,7 @@ package core
 import (
 	"context"
 	"net/http"
+	"sync"
 
 	"github.com/kieranajp/qrouton/internal/assembly"
 	"github.com/kieranajp/qrouton/internal/config"
@@ -58,12 +59,27 @@ type Assembly struct {
 	runners   func() ([]assembly.Runner, error)
 	offers    assembly.Offers
 	fetch     func(ctx context.Context, url string) (ticket.Ticket, error)
+	create    func(context.Context, *config.Config, session.CreateRequest, session.ProgressFunc) (string, error)
+	entropy   func() string
+	// boot starts a created session's agent without showing it.
+	boot func(root, runnerID, profileID string) error
+
+	startCtx     context.Context
+	stopStarts   context.CancelFunc
+	startQueue   chan struct{}
+	startTurn    chan struct{}
+	starts       sync.WaitGroup
+	startMu      sync.Mutex
+	startsClosed bool
 }
 
-func newAssembly(cfg *config.Config, repos *Repositories, reg *Sessions, events Events,
+func newAssembly(ctx context.Context, cfg *config.Config, repos *Repositories, reg *Sessions, events Events,
 	signal func(string), runners func() ([]assembly.Runner, error)) *Assembly {
+	startCtx, stopStarts := context.WithCancel(ctx)
 	return &Assembly{cfg: cfg, repos: repos, sessions: reg, events: events,
-		assembler: assembly.Assembler{Cfg: cfg, Signal: signal}, runners: runners, fetch: fetchTicket}
+		assembler: assembly.Assembler{Cfg: cfg, Signal: signal}, runners: runners, fetch: fetchTicket,
+		create: session.Create, entropy: session.NewEntropy, startCtx: startCtx, stopStarts: stopStarts,
+		startQueue: make(chan struct{}, startsQueued+1), startTurn: make(chan struct{}, 1)}
 }
 
 func fetchTicket(ctx context.Context, url string) (ticket.Ticket, error) {
@@ -180,7 +196,7 @@ func (a *Assembly) Create(in DraftInput) error {
 		return err
 	}
 	slug := draft.Slug()
-	root, err := session.Create(cfg, session.CreateRequest{
+	root, err := session.Create(context.Background(), cfg, session.CreateRequest{
 		Name: draft.Name, Slug: slug, Description: draft.Description, Ticket: draft.Ticket,
 		InitialPrompt: a.offers.Prompt(), Prefix: draft.Prefix, Mode: mode, Runner: in.Runner, Profile: in.Profile,
 		Repos: draft.Repos, Entropy: draft.Entropy,

@@ -67,6 +67,12 @@ func Src(root string) string { return filepath.Join(root, SrcDirName) }
 // ThoughtsLink is the session's thoughts symlink.
 func ThoughtsLink(root string) string { return filepath.Join(root, ThoughtsDirName) }
 
+// StartContextName is the file in a session's thoughts that holds the context a
+// browser start sent.
+const StartContextName = "start-context.json"
+
+func StartContext(root string) string { return filepath.Join(root, ThoughtsDirName, StartContextName) }
+
 // Thoughts is the shared artifact directory the workflow writes into.
 func Thoughts(root string) string {
 	return filepath.Join(root, ThoughtsDirName, SharedDirName)

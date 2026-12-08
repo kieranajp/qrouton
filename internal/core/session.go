@@ -197,6 +197,17 @@ func (s *SessionState) attach(events Events, exited func(*SessionState, int), si
 	})
 }
 
+// startIdle starts the supervisor at size unless one already runs, and never
+// resizes a PTY a page may have sized first.
+func (s *SessionState) startIdle(events Events, exited func(*SessionState, int), size Size) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.stopped || s.process != nil {
+		return nil
+	}
+	return s.startLocked(events, exited, size)
+}
+
 func (s *SessionState) startLocked(events Events, exited func(*SessionState, int), size Size) error {
 	unit := ""
 	if s.scoped {
@@ -829,6 +840,29 @@ func (s *Sessions) Adopt(root, runnerID, profileID string) error {
 		state = booted
 	}
 	s.reveal(state)
+	return nil
+}
+
+// startHidden boots a freshly assembled session and its agent without putting
+// it on screen. An agent that cannot start leaves the session unloaded.
+func (s *Sessions) startHidden(root, runnerID, profileID string, run func(*SessionState) error) error {
+	s.showMu.Lock()
+	defer s.showMu.Unlock()
+	state := s.BySlug(slugFor(root))
+	booted := state == nil
+	if booted {
+		var err error
+		if state, err = s.start(root, runnerID, profileID, false); err != nil {
+			return err
+		}
+	}
+	if err := run(state); err != nil {
+		if booted {
+			s.recycle(state)
+		}
+		return err
+	}
+	s.Touch()
 	return nil
 }
 
