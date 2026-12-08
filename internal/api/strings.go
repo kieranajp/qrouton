@@ -14,6 +14,13 @@ const (
 	browserReadTimeout   = 30 * time.Second
 	browserIdleTimeout   = 60 * time.Second
 	browserShutdownGrace = 5 * time.Second
+	// browserRetryFirst and browserRetryCap pace the retries for a taken port.
+	browserRetryFirst = 100 * time.Millisecond
+	browserRetryCap   = 2 * time.Second
+
+	browserTakenLogFormat      = "browser start: port taken, retrying until it frees: %v"
+	browserServingLogFormat    = "browser start: serving on %s"
+	browserNotServingLogFormat = "browser start: not serving: %v"
 
 	headerOrigin       = "Origin"
 	headerToken        = "X-Qrouton-Token"

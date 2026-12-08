@@ -954,8 +954,10 @@ func TestRunServesNoBrowserEndpointWithoutOrigins(t *testing.T) {
 	}
 }
 
-// Catches a taken port ending the workbench: it logs one line and runs on.
-func TestRunLogsATakenBrowserPortAndCarriesOn(t *testing.T) {
+// Catches a taken port ending the workbench, or leaving the endpoint down once
+// the workbench a relaunch replaces lets it go: it logs the wait, runs on, and
+// serves when the port frees.
+func TestRunWaitsForATakenBrowserPortAndServesOnceItFrees(t *testing.T) {
 	taken, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
 		t.Fatal(err)
@@ -967,20 +969,28 @@ func TestRunLogsATakenBrowserPortAndCarriesOn(t *testing.T) {
 
 	r := newFakeRenderer()
 	opts, _ := testOptions(t)
+	port := taken.Addr().(*net.TCPAddr).Port
 	opts.Config = &config.Config{Root: opts.Root, BrowserStart: config.BrowserStart{
-		Origins: []string{"http://localhost:5173"}, Port: taken.Addr().(*net.TCPAddr).Port}}
+		Origins: []string{"http://localhost:5173"}, Port: port}}
 	kernel := testWorkbench(t, r, &opts)
 	startWorkbench(t, r, kernel, opts)
 	<-r.opened
 	shownSession(t, kernel.Sessions)
+	_ = taken.Close()
+	serving := "serving on 127.0.0.1:" + strconv.Itoa(port)
+	for deadline := time.Now().Add(5 * time.Second); !strings.Contains(logged.String(), serving); time.Sleep(10 * time.Millisecond) {
+		if time.Now().After(deadline) {
+			t.Fatalf("the endpoint never came up once its port freed: %q", logged.String())
+		}
+	}
 	var lines []string
 	for _, line := range strings.Split(logged.String(), "\n") {
 		if strings.Contains(line, "browser start:") {
 			lines = append(lines, line)
 		}
 	}
-	if len(lines) != 1 || !strings.Contains(lines[0], "not serving") || !strings.Contains(lines[0], "address already in use") {
-		t.Fatalf("logged %q", logged.String())
+	if len(lines) != 2 || !strings.Contains(lines[0], "address already in use") || !strings.Contains(lines[1], serving) {
+		t.Fatalf("logged %q", lines)
 	}
 }
 
