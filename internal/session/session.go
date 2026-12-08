@@ -71,6 +71,9 @@ type CreateRequest struct {
 	// is carried in a private one-shot file rather than becoming durable
 	// manifest state, so the runner consumes it exactly once.
 	InitialPrompt string
+	// Context, when set, is written privately to the session's start context
+	// file before the manifest, so a resumable session never lacks it.
+	Context []byte
 	// Entropy is the suffix Slug ends with, if any, which a collision re-rolls.
 	Entropy string
 }
@@ -101,8 +104,10 @@ func Create(ctx context.Context, cfg *config.Config, req CreateRequest, progress
 		}
 	}
 	manifestComplete := false
+	var made undo
 	defer func() {
 		if !manifestComplete {
+			made.run()
 			_ = os.RemoveAll(dir)
 		}
 	}()
@@ -124,11 +129,11 @@ func Create(ctx context.Context, cfg *config.Config, req CreateRequest, progress
 	m := Manifest{SchemaVersion: manifestSchemaVersion, Name: req.Name, Slug: slug, Description: req.Description,
 		TicketURL: req.Ticket, Mode: req.Mode.effective(), Runner: req.Runner, Profile: req.Profile, CreatedAt: time.Now(), ThoughtsRoot: thoughts.ID}
 	var err error
-	branch, newBranch := req.Prefix+branchSeparator+slug, req.Branch != ""
+	branch, newBranch := GeneratedBranch(req.Prefix, slug), req.Branch != ""
 	if newBranch {
 		branch = req.Branch
 	}
-	if m, err = composeRepos(ctx, cfg, m, req.Repos, branch, newBranch, progress); err != nil {
+	if m, err = composeRepos(ctx, cfg, m, req.Repos, branch, newBranch, progress, &made); err != nil {
 		return "", err
 	}
 
@@ -140,7 +145,13 @@ func Create(ctx context.Context, cfg *config.Config, req CreateRequest, progress
 				return err
 			}
 		}
-		return os.Symlink(ThoughtsLink(cfg.Root, dir, home), sessionpaths.ThoughtsLink(dir))
+		if err := os.Symlink(ThoughtsLink(cfg.Root, dir, home), sessionpaths.ThoughtsLink(dir)); err != nil {
+			return err
+		}
+		if req.Context == nil {
+			return nil
+		}
+		return os.WriteFile(sessionpaths.StartContext(dir), req.Context, privateFileMode)
 	}); err != nil {
 		return "", err
 	}
@@ -156,6 +167,27 @@ func Create(ctx context.Context, cfg *config.Config, req CreateRequest, progress
 		return "", err
 	}
 	return dir, nil
+}
+
+// GeneratedBranch is the session branch when the caller chooses none.
+func GeneratedBranch(prefix, slug string) string { return prefix + branchSeparator + slug }
+
+// ThoughtsHeld reports whether the thoughts home a session with this slug would
+// link to already exists, such as one a removed session left behind.
+func ThoughtsHeld(cfg *config.Config, sels []RepoSelection, slug string) bool {
+	thoughts, _ := routeThoughts(cfg, sels)
+	return taken(filepath.Join(thoughts.Path, slug))
+}
+
+// BranchHeld reports whether any editing repository's mirror already holds the
+// branch, locally or as of its last fetch. A mirror not yet cloned holds none.
+func BranchHeld(ctx context.Context, cfg *config.Config, sels []RepoSelection, branch string) bool {
+	for _, sel := range sels {
+		if sel.Role.IsEditing() && branchTaken(ctx, mirrorPath(cfg.Root, sel.Repo.Org, sel.Repo.Name), branch) {
+			return true
+		}
+	}
+	return false
 }
 
 // routeThoughts falls back to the default root, with a notice for the agent,
@@ -210,7 +242,7 @@ func within(parent, path string) bool {
 	return err == nil && filepath.IsLocal(rel)
 }
 
-func materialise(ctx context.Context, cfg *config.Config, dir string, sel RepoSelection, branch string, newBranch bool, worktreePath string, progress ProgressFunc) (ManifestRepo, error) {
+func materialise(ctx context.Context, cfg *config.Config, dir string, sel RepoSelection, branch string, newBranch bool, worktreePath string, progress ProgressFunc, made *undo) (ManifestRepo, error) {
 	r := sel.Repo
 	role := sel.Role.Effective()
 	if role != RepoRoleEditing && role != RepoRoleReference {
@@ -240,6 +272,13 @@ func materialise(ctx context.Context, cfg *config.Config, dir string, sel RepoSe
 				return refuseRepo(ErrBranchExists, r.Org, r.Name)
 			}
 			mr.Branch = branch
+			cut := !mirrorHasBranch(ctx, mirror, branch)
+			made.add(func() {
+				removeHalfMadeWorktree(mirror, path)
+				if cut {
+					deleteBranch(mirror, branch)
+				}
+			})
 			return addWorktree(ctx, mirror, path, branch, from)
 		}
 		revision, err := resolveRevision(ctx, mirror, from)
@@ -247,6 +286,7 @@ func materialise(ctx context.Context, cfg *config.Config, dir string, sel RepoSe
 			return err
 		}
 		mr.Revision = revision
+		made.add(func() { removeHalfMadeWorktree(mirror, path) })
 		return addDetachedWorktree(ctx, mirror, path, revision)
 	})
 	if err != nil {
@@ -263,10 +303,26 @@ func materialise(ctx context.Context, cfg *config.Config, dir string, sel RepoSe
 // fold repos, mode, and an escalation outcome into one atomic write. branch is
 // the session branch editing repositories are cut on.
 func ComposeRepos(ctx context.Context, cfg *config.Config, m Manifest, sels []RepoSelection, branch string, progress ProgressFunc) (Manifest, error) {
-	return composeRepos(ctx, cfg, m, sels, branch, false, progress)
+	return composeRepos(ctx, cfg, m, sels, branch, false, progress, nil)
 }
 
-func composeRepos(ctx context.Context, cfg *config.Config, m Manifest, sels []RepoSelection, branch string, newBranch bool, progress ProgressFunc) (Manifest, error) {
+// undo takes back what an assembly made in the shared mirrors before its
+// manifest landed: the worktrees it registered and the branches it cut.
+type undo []func()
+
+func (u *undo) add(f func()) {
+	if u != nil {
+		*u = append(*u, f)
+	}
+}
+
+func (u undo) run() {
+	for i := len(u) - 1; i >= 0; i-- {
+		u[i]()
+	}
+}
+
+func composeRepos(ctx context.Context, cfg *config.Config, m Manifest, sels []RepoSelection, branch string, newBranch bool, progress ProgressFunc, made *undo) (Manifest, error) {
 	dir := filepath.Join(cfg.Root, m.Slug)
 	if err := os.MkdirAll(sessionpaths.Src(dir), dirMode); err != nil {
 		return m, err
@@ -288,7 +344,7 @@ func composeRepos(ctx context.Context, cfg *config.Config, m Manifest, sels []Re
 		if nameCounts[sel.Repo.Name] > 1 {
 			worktreePath = filepath.Join(sessionpaths.SrcDirName, Slugify(sel.Repo.Org+slugSeparator+sel.Repo.Name))
 		}
-		mr, err := materialise(ctx, cfg, dir, sel, branch, newBranch, worktreePath, progress)
+		mr, err := materialise(ctx, cfg, dir, sel, branch, newBranch, worktreePath, progress, made)
 		if err != nil {
 			return m, err
 		}

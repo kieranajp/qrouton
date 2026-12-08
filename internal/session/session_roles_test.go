@@ -582,3 +582,56 @@ func TestCreateWithACancelledContextFailsAndLeavesNoDirectory(t *testing.T) {
 		t.Fatalf("the cancelled create left its directory: %v", err)
 	}
 }
+
+// Catches an assembly that fails before its manifest yet keeps the branch it
+// cut, so a retry is refused as BRANCH_EXISTS; and one that, cleaning up, deletes
+// a branch that was there before it.
+func TestCreateThatFailsBeforeItsManifestGivesBackOnlyTheBranchesItCut(t *testing.T) {
+	root := filepath.Join(t.TempDir(), "sessions")
+	if err := os.MkdirAll(filepath.Join(root, sessionpaths.ThoughtsDirName), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	origin, _ := makeOrigin(t, "svc")
+	repos := []RepoSelection{{Repo: github.Repo{Name: "svc", Org: "org", SSHURL: origin, DefaultBranch: "main"}, Role: RepoRoleEditing}}
+	cfg := &config.Config{Root: root}
+	mirror := mirrorPath(root, "org", "svc")
+	obstruct := func(slug string) func() {
+		home := filepath.Join(root, sessionpaths.ThoughtsDirName, slug)
+		if err := os.WriteFile(home, nil, 0o644); err != nil {
+			t.Fatal(err)
+		}
+		return func() { _ = os.Remove(home) }
+	}
+
+	worktrees := func() int { return strings.Count(gitIn(t, mirror, "worktree", "list", "--porcelain"), "worktree ") }
+	for made, req := range []CreateRequest{
+		{Name: "chosen", Prefix: "feat", Branch: "feat/chosen", Repos: repos},
+		{Name: "generated", Prefix: "feat", Repos: repos},
+	} {
+		name := req.Name
+		clear := obstruct(name)
+		if _, err := Create(t.Context(), cfg, req, nil); err == nil {
+			t.Fatalf("%s: an obstructed scaffold succeeded", name)
+		}
+		branch := "feat/" + name
+		if mirrorHasBranch(t.Context(), mirror, branch) {
+			t.Fatalf("%s: the failed create kept %s", name, branch)
+		}
+		if got, want := worktrees(), 1+made; got != want {
+			t.Fatalf("%s: the failed create left %d worktrees registered, want %d", name, got, want)
+		}
+		clear()
+		if _, err := Create(t.Context(), cfg, req, nil); err != nil {
+			t.Fatalf("%s: retry = %v", name, err)
+		}
+	}
+
+	gitIn(t, mirror, "branch", "feat/kept", "main")
+	defer obstruct("kept")()
+	if _, err := Create(t.Context(), cfg, CreateRequest{Name: "kept", Prefix: "feat", Repos: repos}, nil); err == nil {
+		t.Fatal("an obstructed scaffold succeeded")
+	}
+	if !mirrorHasBranch(t.Context(), mirror, "feat/kept") {
+		t.Fatal("the failed create deleted a branch it did not cut")
+	}
+}

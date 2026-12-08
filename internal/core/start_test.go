@@ -127,8 +127,8 @@ func TestAStartAssemblesTheSpecsDraftOnTheFirstInstalledRunner(t *testing.T) {
 	}
 }
 
-// Catches a context file that leaks to group or others, loses its indentation,
-// goes unnamed in the message, or appears when the client sent none.
+// Catches a context file that leaks to group or others, differs from the JSON
+// sent, goes unnamed in the message, or appears when the client sent none.
 func TestAStartWritesItsContextPrivatelyAndNamesItOnlyWhenSent(t *testing.T) {
 	f := newStartFixture(t)
 	req := validStart()
@@ -147,7 +147,7 @@ func TestAStartWritesItsContextPrivatelyAndNamesItOnlyWhenSent(t *testing.T) {
 		t.Fatalf("context file mode = %v", info.Mode().Perm())
 	}
 	written, _ := os.ReadFile(file)
-	if string(written) != "{\n  \"errors\": [\n    \"boom\"\n  ]\n}" {
+	if string(written) != `{"errors":["boom"]}` {
 		t.Fatalf("context file = %q", written)
 	}
 	prompt, _ := os.ReadFile(sessionpaths.InitialPrompt(dir))
@@ -627,5 +627,129 @@ func TestALongLastSegmentStillStarts(t *testing.T) {
 	}
 	if want := "cleanup-" + strings.Repeat("x", 48) + "-"; !strings.HasPrefix(got.Slug, want) || len(got.Slug) != len(want)+4 {
 		t.Fatalf("slug = %q", got.Slug)
+	}
+}
+
+// Catches a caller that left before its turn still being let in when the turn
+// and its cancellation are ready together.
+func TestACallerThatLeftBeforeItsTurnIsNeverAdmitted(t *testing.T) {
+	f := newStartFixture(t)
+	gone, cancel := context.WithCancel(t.Context())
+	cancel()
+	for range 64 {
+		if _, err := f.core.Assembly.Start(gone, validStart()); !errors.Is(err, context.Canceled) {
+			t.Fatalf("a cancelled caller = %v", err)
+		}
+	}
+	if queued, turn := len(f.core.Assembly.startQueue), len(f.core.Assembly.startTurn); queued != 0 || turn != 0 {
+		t.Fatalf("queue %d, turn %d after refusing cancelled callers", queued, turn)
+	}
+	if dirs := f.sessionDirs(t); len(dirs) != 0 {
+		t.Fatalf("a cancelled caller made %v", dirs)
+	}
+}
+
+// Catches a context file that grows past what the size limit admitted: indenting
+// deeply nested JSON writes quadratically more than was sent.
+func TestADeeplyNestedContextIsWrittenNoLargerThanSent(t *testing.T) {
+	f := newStartFixture(t)
+	req := validStart()
+	req.Context = []byte(strings.Repeat("[", 1000) + "1" + strings.Repeat("]", 1000))
+	got, err := f.core.Assembly.Start(t.Context(), req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	info, err := os.Stat(sessionpaths.StartContext(filepath.Join(f.root, got.Slug)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if info.Size() > int64(len(req.Context)) {
+		t.Fatalf("context file is %d bytes for %d sent", info.Size(), len(req.Context))
+	}
+}
+
+// Catches a session that becomes resumable before its context is on disk, which
+// a failed write or a shutdown would leave pointing at a missing file.
+func TestAStartsContextIsOnDiskBeforeItsManifest(t *testing.T) {
+	f := newStartFixture(t)
+	var atPublish error
+	f.core.Assembly.create = func(ctx context.Context, cfg *config.Config, req session.CreateRequest, progress session.ProgressFunc) (string, error) {
+		return session.Create(ctx, cfg, req, func(p session.Progress) {
+			if p.Step == session.ProgressManifest && p.Status == session.ProgressCompleted {
+				_, atPublish = os.Stat(sessionpaths.StartContext(filepath.Join(cfg.Root, req.Slug)))
+			}
+			if progress != nil {
+				progress(p)
+			}
+		})
+	}
+	req := validStart()
+	req.Context = []byte(`{"errors":["boom"]}`)
+	if _, err := f.core.Assembly.Start(t.Context(), req); err != nil {
+		t.Fatal(err)
+	}
+	if atPublish != nil {
+		t.Fatalf("the manifest landed before the context file: %v", atPublish)
+	}
+}
+
+func rollFrom(suffixes ...string) func() string {
+	i := 0
+	return func() string { i++; return suffixes[min(i, len(suffixes))-1] }
+}
+
+// Catches a start that rolls the suffix of a removed session and inherits its
+// branch, its commits and its context file, though it sent none.
+func TestAStartNeverInheritsWhatARemovedSessionLeft(t *testing.T) {
+	f := newStartFixture(t)
+	origin := f.core.Repositories.repos[0].SSHURL
+	f.core.Assembly.entropy = rollFrom("aaaa")
+	req := validStart()
+	req.Context = []byte(`{"from":"the removed session"}`)
+	old, err := f.core.Assembly.Start(t.Context(), req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	gittest.Run(t, filepath.Join(f.root, old.Slug, "src", "api"), "commit", "--allow-empty", "-m", "earlier work")
+	if err := f.core.Sessions.Cleanup(old.Slug); err != nil {
+		t.Fatal(err)
+	}
+
+	f.core.Assembly.entropy = rollFrom("aaaa", "bbbb")
+	got, err := f.core.Assembly.Start(t.Context(), validStart())
+	if err != nil {
+		t.Fatal(err)
+	}
+	dir := filepath.Join(f.root, got.Slug)
+	if got.Slug != "cleanup-foo-bbbb" || got.Branch != "chore/cleanup-foo-bbbb" {
+		t.Fatalf("start after a removed session = %+v", got)
+	}
+	if _, err := os.Stat(sessionpaths.StartContext(dir)); !os.IsNotExist(err) {
+		t.Fatalf("the new session inherited a context file: %v", err)
+	}
+	if head := gittest.Head(t, filepath.Join(dir, "src", "api")); head != gittest.Head(t, origin) {
+		t.Fatalf("the new session is at %s, not the default branch's tip", head)
+	}
+
+	if err := os.RemoveAll(filepath.Join(f.root, sessionpaths.ThoughtsDirName, old.Slug)); err != nil {
+		t.Fatal(err)
+	}
+	f.core.Assembly.entropy = rollFrom("aaaa", "cccc")
+	if got, err := f.core.Assembly.Start(t.Context(), validStart()); err != nil || got.Slug != "cleanup-foo-cccc" {
+		t.Fatalf("a slug whose branch alone remains = %+v, %v", got, err)
+	}
+}
+
+// Catches a generated branch that is reused because it reached the remote after
+// the mirror's last fetch, where no roll could see it.
+func TestAStartRefusesAGeneratedBranchTheRemoteAlreadyHas(t *testing.T) {
+	f := newStartFixture(t)
+	gittest.Run(t, f.core.Repositories.repos[0].SSHURL, "branch", "chore/cleanup-foo-aaaa")
+	f.core.Assembly.entropy = rollFrom("aaaa")
+	if _, err := f.core.Assembly.Start(t.Context(), validStart()); !errors.Is(err, session.ErrBranchExists) {
+		t.Fatalf("a generated branch on the remote = %v", err)
+	}
+	if dirs := f.sessionDirs(t); len(dirs) != 0 {
+		t.Fatalf("a refused start left %v", dirs)
 	}
 }

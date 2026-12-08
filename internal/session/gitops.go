@@ -275,6 +275,14 @@ func removeHalfMadeWorktree(mirror, path string) {
 	_ = git(ctx, dirFlag, mirror, worktreeCmd, worktreePrune)
 }
 
+// deleteBranch runs on a context of its own, since the assembly's may be the
+// one that was cancelled.
+func deleteBranch(mirror, branch string) {
+	ctx, cancel := context.WithTimeout(context.Background(), worktreeCleanupTimeout)
+	defer cancel()
+	_ = git(ctx, dirFlag, mirror, updateRefCmd, deleteFlag, localBranchRef+branch)
+}
+
 // mirrorHasBranch reports whether qrouton has already cut this session branch in
 // the mirror, which is what a resume after a prune finds.
 func mirrorHasBranch(ctx context.Context, mirror, branch string) bool {
