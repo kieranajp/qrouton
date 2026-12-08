@@ -1,9 +1,12 @@
 package desktop
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
+	"log"
+	"net"
 	"os"
 	"path/filepath"
 	"slices"
@@ -931,3 +934,52 @@ func TestARunWhoseStartFailsWaitsForThePlacementCheck(t *testing.T) {
 
 // signedOut keeps a test's dashboard off GitHub when a session it writes has a branch.
 func signedOut(context.Context) (github.Credential, string) { return github.CredentialSignedOut, "" }
+
+// Catches the endpoint opening for a config that never asked for it.
+func TestRunServesNoBrowserEndpointWithoutOrigins(t *testing.T) {
+	r := newFakeRenderer()
+	opts, _ := testOptions(t)
+	opts.Config = &config.Config{Root: opts.Root}
+	var called atomic.Bool
+	opts.serveBrowser = func(*config.Config, int) error {
+		called.Store(true)
+		return nil
+	}
+	kernel := testWorkbench(t, r, &opts)
+	startWorkbench(t, r, kernel, opts)
+	<-r.opened
+	shownSession(t, kernel.Sessions)
+	if called.Load() {
+		t.Fatal("run served the browser endpoint with no origins configured")
+	}
+}
+
+// Catches a taken port ending the workbench: it logs one line and runs on.
+func TestRunLogsATakenBrowserPortAndCarriesOn(t *testing.T) {
+	taken, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer taken.Close()
+	var logged bytes.Buffer
+	log.SetOutput(&logged)
+	t.Cleanup(func() { log.SetOutput(os.Stderr) })
+
+	r := newFakeRenderer()
+	opts, _ := testOptions(t)
+	opts.Config = &config.Config{Root: opts.Root, BrowserStart: config.BrowserStart{
+		Origins: []string{"http://localhost:5173"}, Port: taken.Addr().(*net.TCPAddr).Port}}
+	kernel := testWorkbench(t, r, &opts)
+	startWorkbench(t, r, kernel, opts)
+	<-r.opened
+	shownSession(t, kernel.Sessions)
+	var lines []string
+	for _, line := range strings.Split(logged.String(), "\n") {
+		if strings.Contains(line, "browser start:") {
+			lines = append(lines, line)
+		}
+	}
+	if len(lines) != 1 || !strings.Contains(lines[0], "not serving") || !strings.Contains(lines[0], "address already in use") {
+		t.Fatalf("logged %q", logged.String())
+	}
+}

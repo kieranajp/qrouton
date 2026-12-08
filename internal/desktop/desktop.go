@@ -64,6 +64,8 @@ type Options struct {
 	bind func(*inProcess)
 	// hub is the core's Events, served to the translator.
 	hub *api.Hub
+	// serveBrowser opens the session start endpoint; nil is the in-process server's own.
+	serveBrowser func(cfg *config.Config, port int) error
 }
 
 // Run opens the workbench and blocks until the window closes. Every session it
@@ -192,6 +194,7 @@ func run(r renderer, kernel *core.Core, opts Options, quit func()) error {
 	if opts.bind != nil {
 		opts.bind(in)
 	}
+	in.serveBrowser(opts.Config, opts.serveBrowser)
 	if opts.Ticket != "" {
 		if _, err := kernel.Offer(opts.Ticket, opts.TicketPrompt); err != nil {
 			return err

@@ -18,6 +18,8 @@ var (
 	ErrNoSize           = errors.New("a resize names no size")
 	ErrNoSubscriber     = errors.New("this client has no live event stream to replay to; subscribe first")
 	ErrAssetChanged     = errors.New("the asset changed on disk since it was first read")
+	ErrBrowserServing   = errors.New("the browser endpoint is already serving, or this server has closed")
+	ErrTrailingData     = errors.New("the body holds more than one JSON value")
 )
 
 // errorDomain names qrouton as the owner of every ErrorInfo reason below.

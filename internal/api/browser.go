@@ -1,0 +1,239 @@
+package api
+
+import (
+	"context"
+	"crypto/subtle"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"mime"
+	"net"
+	"net/http"
+	"slices"
+	"strconv"
+
+	"github.com/kieranajp/qrouton/internal/config"
+	"github.com/kieranajp/qrouton/internal/core"
+	"google.golang.org/genproto/googleapis/rpc/errdetails"
+	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/status"
+)
+
+// starter is the one core call the browser endpoint makes.
+type starter interface {
+	Start(context.Context, core.StartRequest) (core.StartResult, error)
+}
+
+// ServeBrowser serves the session start endpoint on loopback at port, reading
+// the allowed origins from cfg on every request.
+func (p *InProcess) ServeBrowser(cfg *config.Config, port int) error {
+	token, err := config.BrowserToken()
+	if err != nil {
+		return err
+	}
+	listener, err := net.Listen("tcp", net.JoinHostPort(browserHost, strconv.Itoa(port)))
+	if err != nil {
+		return err
+	}
+	handler := &browserHandler{cfg: cfg, token: []byte(token), port: listener.Addr().(*net.TCPAddr).Port, start: p.Core.Assembly}
+	return p.serveBrowser(listener, handler)
+}
+
+// browserAddress is where the endpoint listens, or nil when it does not.
+func (p *InProcess) browserAddress() net.Addr {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	return p.browserAddr
+}
+
+func (p *InProcess) serveBrowser(listener net.Listener, handler http.Handler) error {
+	server := &http.Server{Handler: handler, ReadHeaderTimeout: browserHeaderTimeout,
+		ReadTimeout: browserReadTimeout, IdleTimeout: browserIdleTimeout}
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if p.closed || p.browser != nil {
+		_ = listener.Close()
+		return ErrBrowserServing
+	}
+	done := make(chan struct{})
+	p.browser, p.browserAddr, p.browserDone = server, listener.Addr(), done
+	go func() {
+		defer close(done)
+		_ = server.Serve(listener)
+	}()
+	return nil
+}
+
+// closeBrowser stops accepting and waits for every request in flight, so a
+// start cancelled before it answers its 503 before the listener goes.
+func (p *InProcess) closeBrowser() {
+	p.mu.Lock()
+	p.closed = true
+	server, done := p.browser, p.browserDone
+	p.mu.Unlock()
+	if server == nil {
+		return
+	}
+	_ = server.Shutdown(context.Background())
+	<-done
+}
+
+type browserHandler struct {
+	cfg   *config.Config
+	token []byte
+	port  int
+	start starter
+}
+
+// browserStart is the request body. Its keys are the only ones accepted.
+type browserStart struct {
+	Repo    string          `json:"repo"`
+	Path    string          `json:"path"`
+	Commit  string          `json:"commit"`
+	Prompt  string          `json:"prompt"`
+	Context json.RawMessage `json:"context"`
+}
+
+type browserStarted struct {
+	Session string `json:"session"`
+	Name    string `json:"name"`
+	Branch  string `json:"branch"`
+}
+
+type browserError struct {
+	Error browserRefusal `json:"error"`
+}
+
+type browserRefusal struct {
+	Reason  string `json:"reason"`
+	Message string `json:"message"`
+}
+
+// ServeHTTP runs every check in a fixed order: Host, then Origin, then the
+// token, then the request itself. Each refusal stops at the first check it fails.
+func (h *browserHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	if r.Host != net.JoinHostPort(browserLocalhost, strconv.Itoa(h.port)) && r.Host != net.JoinHostPort(browserHost, strconv.Itoa(h.port)) {
+		refuse(w, http.StatusForbidden, reasonForbiddenHost, msgForbiddenHost)
+		return
+	}
+	if origins := r.Header.Values(headerOrigin); len(origins) > 0 {
+		if len(origins) != 1 || !h.allowed(origins[0]) {
+			refuse(w, http.StatusForbidden, reasonForbiddenOrigin, msgForbiddenOrigin)
+			return
+		}
+		w.Header().Set(headerAllowOrigin, origins[0])
+		w.Header().Set(headerVary, headerOrigin)
+		if r.Method == http.MethodOptions {
+			w.Header().Set(headerAllowMethods, http.MethodPost)
+			w.Header().Set(headerAllowHeaders, allowedRequestHeaders)
+			w.WriteHeader(http.StatusNoContent)
+			return
+		}
+	}
+	tokens := r.Header.Values(headerToken)
+	if len(tokens) != 1 || subtle.ConstantTimeCompare([]byte(tokens[0]), h.token) != 1 {
+		refuse(w, http.StatusUnauthorized, reasonUnauthenticated, msgUnauthenticated)
+		return
+	}
+	if r.URL.Path != browserStartPath {
+		refuse(w, http.StatusNotFound, reasonNotFound, msgNotFound)
+		return
+	}
+	if r.Method == http.MethodOptions {
+		w.Header().Set(headerAllow, allowedMethods)
+		w.WriteHeader(http.StatusNoContent)
+		return
+	}
+	if r.Method != http.MethodPost {
+		w.Header().Set(headerAllow, allowedMethods)
+		refuse(w, http.StatusMethodNotAllowed, reasonMethodNotAllowed, msgMethodNotAllowed)
+		return
+	}
+	if media, _, err := mime.ParseMediaType(r.Header.Get(headerContentType)); err != nil || media != mediaJSON {
+		refuse(w, http.StatusUnsupportedMediaType, reasonUnsupportedMediaType, msgUnsupportedMediaType)
+		return
+	}
+	if r.ContentLength > browserBodyLimit {
+		refuse(w, http.StatusRequestEntityTooLarge, reasonBodyTooLarge, msgBodyTooLarge)
+		return
+	}
+	req, err := decodeBrowserStart(http.MaxBytesReader(w, r.Body, browserBodyLimit))
+	if err != nil {
+		var tooLarge *http.MaxBytesError
+		if errors.As(err, &tooLarge) {
+			refuse(w, http.StatusRequestEntityTooLarge, reasonBodyTooLarge, msgBodyTooLarge)
+			return
+		}
+		code, reason, message := statusOf(fmt.Errorf("%w: %w", core.ErrInvalidStart, err))
+		refuse(w, httpStatus(code), reason, message)
+		return
+	}
+	started, err := h.start.Start(r.Context(), req)
+	if err != nil {
+		code, reason, message := statusOf(err)
+		refuse(w, httpStatus(code), reason, message)
+		return
+	}
+	answer(w, http.StatusCreated, browserStarted{Session: started.Slug, Name: started.Name, Branch: started.Branch})
+}
+
+func (h *browserHandler) allowed(origin string) bool {
+	if origin == originNull {
+		return false
+	}
+	return slices.Contains(h.cfg.Snapshot().BrowserStart.Origins, origin)
+}
+
+func decodeBrowserStart(body io.Reader) (core.StartRequest, error) {
+	decoder := json.NewDecoder(body)
+	decoder.DisallowUnknownFields()
+	var in browserStart
+	if err := decoder.Decode(&in); err != nil {
+		return core.StartRequest{}, err
+	}
+	if _, err := decoder.Token(); !errors.Is(err, io.EOF) {
+		if err == nil {
+			err = ErrTrailingData
+		}
+		return core.StartRequest{}, err
+	}
+	return core.StartRequest{Repo: in.Repo, Path: in.Path, Commit: in.Commit, Prompt: in.Prompt, Context: in.Context}, nil
+}
+
+// statusOf is the code, the first reason and the text err reaches a gRPC client with.
+func statusOf(err error) (codes.Code, string, string) {
+	s := status.Convert(ToStatus(err))
+	for _, detail := range s.Details() {
+		if info, ok := detail.(*errdetails.ErrorInfo); ok && info.GetDomain() == errorDomain {
+			return s.Code(), info.GetReason(), s.Message()
+		}
+	}
+	return s.Code(), reasonUnknown, s.Message()
+}
+
+func httpStatus(code codes.Code) int {
+	switch code {
+	case codes.InvalidArgument:
+		return http.StatusBadRequest
+	case codes.FailedPrecondition:
+		return http.StatusConflict
+	case codes.ResourceExhausted:
+		return http.StatusTooManyRequests
+	case codes.Unavailable:
+		return http.StatusServiceUnavailable
+	case codes.NotFound:
+		return http.StatusNotFound
+	}
+	return http.StatusInternalServerError
+}
+
+func refuse(w http.ResponseWriter, code int, reason, message string) {
+	answer(w, code, browserError{Error: browserRefusal{Reason: reason, Message: message}})
+}
+
+func answer(w http.ResponseWriter, code int, body any) {
+	w.Header().Set(headerContentType, mediaJSON)
+	w.WriteHeader(code)
+	_ = json.NewEncoder(w).Encode(body)
+}

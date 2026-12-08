@@ -2,9 +2,11 @@ package desktop
 
 import (
 	"context"
+	"log"
 
 	"github.com/kieranajp/qrouton/internal/api"
 	qroutonv1 "github.com/kieranajp/qrouton/internal/api/gen/qrouton/v1"
+	"github.com/kieranajp/qrouton/internal/config"
 	"github.com/kieranajp/qrouton/internal/core"
 )
 
@@ -82,6 +84,21 @@ func (in *inProcess) Close() {
 	in.stop()
 	<-in.translated
 	in.InProcess.Close()
+}
+
+// serveBrowser opens the session start endpoint when config lists an origin. A
+// failure leaves the workbench running without it.
+func (in *inProcess) serveBrowser(cfg *config.Config, serve func(*config.Config, int) error) {
+	snapshot := cfg.Snapshot()
+	if snapshot == nil || !snapshot.BrowserStart.Enabled() {
+		return
+	}
+	if serve == nil {
+		serve = in.ServeBrowser
+	}
+	if err := serve(cfg, snapshot.BrowserStart.EffectivePort()); err != nil {
+		log.Printf(browserStartLogFormat, err)
+	}
 }
 
 // terminalSession names the session a terminal belongs to, or "" when none does.
