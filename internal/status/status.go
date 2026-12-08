@@ -282,7 +282,7 @@ func Read(root string) Fields {
 		return fields
 	}
 	fields.Mode = modeLabel(m)
-	fields.Stages = stages(root, m)
+	fields.Stages = StagesOf(root, m)
 	fields.Identity = m.DisplayName()
 	fields.Branch = m.Branch()
 	fields.Slug = m.Slug

@@ -32,6 +32,8 @@ const (
 	SessionService_Uncommitted_FullMethodName   = "/qrouton.v1.SessionService/Uncommitted"
 	SessionService_Cleanup_FullMethodName       = "/qrouton.v1.SessionService/Cleanup"
 	SessionService_Start_FullMethodName         = "/qrouton.v1.SessionService/Start"
+	SessionService_ListStarted_FullMethodName   = "/qrouton.v1.SessionService/ListStarted"
+	SessionService_GetStarted_FullMethodName    = "/qrouton.v1.SessionService/GetStarted"
 )
 
 // SessionServiceClient is the client API for SessionService service.
@@ -56,6 +58,10 @@ type SessionServiceClient interface {
 	// Start assembles a session on a repository's default branch and boots its
 	// agent without showing it. It returns once the agent's process runs.
 	Start(ctx context.Context, in *SessionServiceStartRequest, opts ...grpc.CallOption) (*SessionServiceStartResponse, error)
+	// ListStarted lists the sessions the browser endpoint started, newest first.
+	ListStarted(ctx context.Context, in *SessionServiceListStartedRequest, opts ...grpc.CallOption) (*SessionServiceListStartedResponse, error)
+	// GetStarted answers NotFound alike for a session that is missing and one the origin cannot see.
+	GetStarted(ctx context.Context, in *SessionServiceGetStartedRequest, opts ...grpc.CallOption) (*SessionServiceGetStartedResponse, error)
 }
 
 type sessionServiceClient struct {
@@ -196,6 +202,26 @@ func (c *sessionServiceClient) Start(ctx context.Context, in *SessionServiceStar
 	return out, nil
 }
 
+func (c *sessionServiceClient) ListStarted(ctx context.Context, in *SessionServiceListStartedRequest, opts ...grpc.CallOption) (*SessionServiceListStartedResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(SessionServiceListStartedResponse)
+	err := c.cc.Invoke(ctx, SessionService_ListStarted_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *sessionServiceClient) GetStarted(ctx context.Context, in *SessionServiceGetStartedRequest, opts ...grpc.CallOption) (*SessionServiceGetStartedResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(SessionServiceGetStartedResponse)
+	err := c.cc.Invoke(ctx, SessionService_GetStarted_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
 // SessionServiceServer is the server API for SessionService service.
 // All implementations must embed UnimplementedSessionServiceServer
 // for forward compatibility.
@@ -218,6 +244,10 @@ type SessionServiceServer interface {
 	// Start assembles a session on a repository's default branch and boots its
 	// agent without showing it. It returns once the agent's process runs.
 	Start(context.Context, *SessionServiceStartRequest) (*SessionServiceStartResponse, error)
+	// ListStarted lists the sessions the browser endpoint started, newest first.
+	ListStarted(context.Context, *SessionServiceListStartedRequest) (*SessionServiceListStartedResponse, error)
+	// GetStarted answers NotFound alike for a session that is missing and one the origin cannot see.
+	GetStarted(context.Context, *SessionServiceGetStartedRequest) (*SessionServiceGetStartedResponse, error)
 	mustEmbedUnimplementedSessionServiceServer()
 }
 
@@ -266,6 +296,12 @@ func (UnimplementedSessionServiceServer) Cleanup(context.Context, *SessionServic
 }
 func (UnimplementedSessionServiceServer) Start(context.Context, *SessionServiceStartRequest) (*SessionServiceStartResponse, error) {
 	return nil, status.Error(codes.Unimplemented, "method Start not implemented")
+}
+func (UnimplementedSessionServiceServer) ListStarted(context.Context, *SessionServiceListStartedRequest) (*SessionServiceListStartedResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method ListStarted not implemented")
+}
+func (UnimplementedSessionServiceServer) GetStarted(context.Context, *SessionServiceGetStartedRequest) (*SessionServiceGetStartedResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method GetStarted not implemented")
 }
 func (UnimplementedSessionServiceServer) mustEmbedUnimplementedSessionServiceServer() {}
 func (UnimplementedSessionServiceServer) testEmbeddedByValue()                        {}
@@ -522,6 +558,42 @@ func _SessionService_Start_Handler(srv interface{}, ctx context.Context, dec fun
 	return interceptor(ctx, in, info, handler)
 }
 
+func _SessionService_ListStarted_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(SessionServiceListStartedRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(SessionServiceServer).ListStarted(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: SessionService_ListStarted_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(SessionServiceServer).ListStarted(ctx, req.(*SessionServiceListStartedRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _SessionService_GetStarted_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(SessionServiceGetStartedRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(SessionServiceServer).GetStarted(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: SessionService_GetStarted_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(SessionServiceServer).GetStarted(ctx, req.(*SessionServiceGetStartedRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
 // SessionService_ServiceDesc is the grpc.ServiceDesc for SessionService service.
 // It's only intended for direct use with grpc.RegisterService,
 // and not to be introspected or modified (even as a copy)
@@ -580,6 +652,14 @@ var SessionService_ServiceDesc = grpc.ServiceDesc{
 		{
 			MethodName: "Start",
 			Handler:    _SessionService_Start_Handler,
+		},
+		{
+			MethodName: "ListStarted",
+			Handler:    _SessionService_ListStarted_Handler,
+		},
+		{
+			MethodName: "GetStarted",
+			Handler:    _SessionService_GetStarted_Handler,
 		},
 	},
 	Streams:  []grpc.StreamDesc{},
