@@ -47,6 +47,8 @@ type fakeRenderer struct {
 	quit    bool
 	block   chan struct{}
 	once    sync.Once
+	// atQuit runs as the application is told to quit, before the event loop ends.
+	atQuit func()
 	// openErr is what every Open answers, once set.
 	openErr error
 }
@@ -111,6 +113,9 @@ func (f *fakeRenderer) Run() error {
 func (f *fakeRenderer) Quit() {
 	f.quits.Add(1)
 	f.once.Do(func() {
+		if f.atQuit != nil {
+			f.atQuit()
+		}
 		f.mu.Lock()
 		f.quit = true
 		f.mu.Unlock()
@@ -267,12 +272,13 @@ func testOptions(t *testing.T) (Options, *stubBoot) {
 // testWorkbench builds the core as Run does, over a local client on r.
 func testWorkbench(t *testing.T, r *fakeRenderer, opts *Options) *core.Core {
 	t.Helper()
-	var quit func()
-	coreOpts := coreOptions(*opts, func() { quit() })
+	opts.asked = &askedQuit{}
+	coreOpts := coreOptions(*opts, opts.asked.ask)
 	coreOpts.GitHubCredential = signedOut
 	opts.hub = api.NewHub()
+	opts.served = &atomic.Pointer[inProcess]{}
 	kernel := core.New(coreOpts, newLocalClient(r, opts.Launcher, nil), opts.hub)
-	quit = quitter(r)
+	opts.asked.quit = quitter(stack(opts.served, kernel), r)
 	t.Cleanup(kernel.Shutdown)
 	return kernel
 }
@@ -309,7 +315,7 @@ func startWorkbench(t *testing.T, r *fakeRenderer, kernel *core.Core, opts Optio
 	stopped := make(chan struct{})
 	go func() {
 		defer close(stopped)
-		done <- run(r, kernel, opts, quitter(r))
+		done <- run(r, kernel, opts, quitter(kernel.Shutdown, r))
 	}()
 	t.Cleanup(func() {
 		r.Quit()
@@ -465,20 +471,25 @@ func TestClosingTheConversationWindowQuits(t *testing.T) {
 		pid, err = strconv.Atoi(strings.TrimSpace(string(data)))
 		return err == nil
 	})
+	// The core goes down before the application does, so nothing outlives the
+	// event loop that Run returns from.
+	var socketAtQuit, supervisorAtQuit bool
+	r.atQuit = func() {
+		socketAtQuit = workbench.Answered(opts.Socket)
+		supervisorAtQuit = syscall.Kill(pid, 0) == nil
+	}
 	conversation.OnClose()
 
-	// The core goes down before run returns, so nothing outlives the workbench.
 	if err := <-done; err != nil {
 		t.Fatal(err)
 	}
 	r.mu.Lock()
-	quit := r.quit
-	r.mu.Unlock()
-	if !quit {
+	defer r.mu.Unlock()
+	if !r.quit {
 		t.Fatal("closing the conversation window left the application running")
 	}
-	if workbench.Answered(opts.Socket) || syscall.Kill(pid, 0) == nil {
-		t.Fatal("run returned with the process socket answering or the supervisor alive")
+	if socketAtQuit || supervisorAtQuit {
+		t.Fatalf("at Quit the process socket answered %v and the supervisor was alive %v; the core must be down first", socketAtQuit, supervisorAtQuit)
 	}
 }
 
@@ -624,7 +635,7 @@ func TestAColdTicketIsInstalledBeforeTheProcessEndpointIsPublished(t *testing.T)
 	held.Hub = opts.hub
 	var quit func()
 	kernel := core.New(coreOptions(opts, func() { quit() }), newLocalClient(r, opts.Launcher, nil), held)
-	quit = quitter(r)
+	quit = quitter(kernel.Shutdown, r)
 	t.Cleanup(kernel.Shutdown)
 
 	startWorkbench(t, r, kernel, opts)
@@ -831,7 +842,8 @@ func returns(t *testing.T, call func() error, what string) error {
 
 // Catches the deadlock of a quit run from inside a call: Close waits for every
 // handler, so a relaunch that tore the stack down from its own handler would
-// never return, and the workbench would never close.
+// never return. Also catches a teardown left until after the toolkit's quit,
+// which on macOS exits the process first.
 func TestASettingsRelaunchReturnsThroughTheServerAndTheWorkbenchCloses(t *testing.T) {
 	r := newFakeRenderer()
 	opts, boot := testOptions(t)
@@ -840,10 +852,11 @@ func TestASettingsRelaunchReturnsThroughTheServerAndTheWorkbenchCloses(t *testin
 	opts.Config = &config.Config{}
 	kernel := testWorkbench(t, r, &opts)
 	in, done := runServed(t, r, kernel, opts)
+	answeredAtQuit := socketAtQuit(r, opts.Socket)
 	shownSession(t, kernel.Sessions)
 	waitFor(t, "the session's listener", func() bool { _, serves := boot.counts(); return serves == 1 })
 
-	if err := returns(t, (&Settings{settings: in.settings}).Relaunch, "Settings.Relaunch"); err != nil {
+	if err := returns(t, (&Settings{settings: in.settings, quit: opts.asked}).Relaunch, "Settings.Relaunch"); err != nil {
 		t.Fatal(err)
 	}
 	if relauncher.calls != 1 {
@@ -853,6 +866,16 @@ func TestASettingsRelaunchReturnsThroughTheServerAndTheWorkbenchCloses(t *testin
 	if _, serves := boot.counts(); serves != 0 {
 		t.Fatal("the relaunched workbench closed with a session still serving")
 	}
+	if answeredAtQuit.Load() {
+		t.Fatal("the process socket still answered when the toolkit was told to quit")
+	}
+}
+
+// socketAtQuit records whether the process socket answered as the toolkit was told to quit.
+func socketAtQuit(r *fakeRenderer, socket string) *atomic.Bool {
+	var answered atomic.Bool
+	r.atQuit = func() { answered.Store(workbench.Answered(socket)) }
+	return &answered
 }
 
 // Catches the same deadlock from the welcome screens, whose Save relaunches
@@ -867,10 +890,11 @@ func TestAFirstRunSaveThatRelaunchesReturnsThroughTheServerAndTheWorkbenchCloses
 	opts.Config = &config.Config{Root: opts.Root}
 	kernel := testWorkbench(t, r, &opts)
 	in, done := runServed(t, r, kernel, opts)
+	answeredAtQuit := socketAtQuit(r, opts.Socket)
 
 	var page json.RawMessage
 	save := func() (err error) {
-		page, err = (&FirstRun{firstRun: in.firstRun}).Save(json.RawMessage(
+		page, err = (&FirstRun{firstRun: in.firstRun, quit: opts.asked}).Save(json.RawMessage(
 			`{"orgs":["acme"],"root":` + strconv.Quote(filepath.Join(t.TempDir(), "elsewhere")) + `,"thoughts":""}`))
 		return err
 	}
@@ -881,6 +905,9 @@ func TestAFirstRunSaveThatRelaunchesReturnsThroughTheServerAndTheWorkbenchCloses
 		t.Fatalf("Save answered %s after %d relaunches, want one relaunch", page, relauncher.calls)
 	}
 	closed(t, done)
+	if answeredAtQuit.Load() {
+		t.Fatal("the process socket still answered when the toolkit was told to quit")
+	}
 }
 
 // closed waits for run to return cleanly, as it does once the quit has torn the stack down.
@@ -903,7 +930,7 @@ func TestARunWhoseWindowFailsToOpenStopsTheCore(t *testing.T) {
 	r.openErr = errors.New("no display")
 	opts, _ := testOptions(t)
 	kernel := testWorkbench(t, r, &opts)
-	if err := run(r, kernel, opts, quitter(r)); !errors.Is(err, r.openErr) {
+	if err := run(r, kernel, opts, quitter(kernel.Shutdown, r)); !errors.Is(err, r.openErr) {
 		t.Fatalf("run = %v, want the window's own error", err)
 	}
 	if workbench.Answered(opts.Socket) {
@@ -940,7 +967,7 @@ func TestARunWhoseStartFailsWaitsForThePlacementCheck(t *testing.T) {
 	t.Cleanup(unblock)
 
 	done := make(chan error, 1)
-	go func() { done <- run(r, kernel, opts, quitter(r)) }()
+	go func() { done <- run(r, kernel, opts, quitter(kernel.Shutdown, r)) }()
 	stopping := make(chan struct{})
 	go func() {
 		defer close(stopping)

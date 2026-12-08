@@ -35,7 +35,8 @@ type Options struct {
 	// Relaunch replaces the workbench with one reading config.json afresh, carrying
 	// the ticket pending supplies. Nil leaves settings and first run unable to.
 	Relaunch func(pending func() (url, prompt string)) error
-	// Quit tears the workbench down once a relaunch has a successor.
+	// Quit asks for the workbench to go once a relaunch has a successor. The core
+	// calls it from inside a call, so it must not wait for that call to return.
 	Quit func()
 	// LinearCommand and LinearEnvironment are what Settings installs for Linear.
 	LinearCommand     []string

@@ -62,6 +62,10 @@ type Options struct {
 	placement *core.Placement
 	// bind registers the adapters that call the core through the in-process server.
 	bind func(*inProcess)
+	// served is the in-process server once run has started it.
+	served *atomic.Pointer[inProcess]
+	// asked is the quit the core asks for, which the asking call's adapter runs.
+	asked *askedQuit
 	// hub is the core's Events, served to the translator.
 	hub *api.Hub
 	// serveBrowser opens the session start endpoint; nil is the in-process server's own.
@@ -89,19 +93,21 @@ func Run(opts Options) error {
 	// The asset routes are built into the renderer, which is built before the
 	// server they read through: they hold the variable rather than the server.
 	var served atomic.Pointer[inProcess]
+	opts.served = &served
 	decks, galleries := coreAssets(served.Load)
 	r := newWailsRenderer(assets, opts.Icon, opts.Config.EffectiveUIScale, decks, galleries)
 	client := newLocalClient(r, opts.Launcher, r.chooseDirectory)
-	quit := quitter(r)
-	options := coreOptions(opts, quit)
+	opts.asked = &askedQuit{}
+	options := coreOptions(opts, opts.asked.ask)
 	options.Vault, options.Ollama = core.OpenVault(opts.Config), vault.NewOllama()
 	opts.hub = api.NewHub()
 	kernel := core.New(options, client, opts.hub)
+	quit := quitter(stack(&served, kernel), r)
+	opts.asked.quit = quit
 	updates := newUpdates(opts.Version, r.Emit, http.DefaultClient, updateEndpoint)
 	opts.updates = updates
 	r.register(application.NewService(updates))
 	opts.bind = func(in *inProcess) {
-		served.Store(in)
 		r.register(application.NewService(&Ollama{ollama: in.ollama}))
 		r.register(application.NewService(&Term{terminals: in.terminals}))
 		r.register(application.NewService(&Windows{windows: in.windows, terminals: in.terminals}))
@@ -114,9 +120,9 @@ func Run(opts Options) error {
 		r.register(application.NewService(&Orgs{repos: in.repos}))
 		r.register(application.NewService(&Assembly{assembly: in.assembly}))
 		r.register(application.NewService(&Picker{picker: in.picker}))
-		r.register(application.NewService(&Settings{settings: in.settings}))
+		r.register(application.NewService(&Settings{settings: in.settings, quit: opts.asked}))
 		r.register(application.NewService(&Profiles{profiles: in.profiles, choose: client.ChooseDirectory}))
-		r.register(application.NewService(&FirstRun{firstRun: in.firstRun, choose: client.ChooseDirectory}))
+		r.register(application.NewService(&FirstRun{firstRun: in.firstRun, choose: client.ChooseDirectory, quit: opts.asked}))
 		r.register(application.NewService(&Placement{placement: in.placement}))
 	}
 	r.register(application.NewService(newPresenter(r, r.Emit)))
@@ -124,10 +130,43 @@ func Run(opts Options) error {
 	return run(r, kernel, opts, quit)
 }
 
-// quitter is what closing the main window, the menu and the core's own quit
-// all run. It only asks the toolkit to quit: the teardown is run's deferred
-// Close, since a quit from inside a call would otherwise wait on itself.
-func quitter(r renderer) func() { return sync.OnceFunc(r.Quit) }
+// quitter is the teardown the main window's OnClose runs, shared with the core's
+// own quit. stop must come before the toolkit's quit, which on macOS exits the
+// process.
+func quitter(stop func(), r renderer) func() {
+	return sync.OnceFunc(func() {
+		stop()
+		r.Quit()
+	})
+}
+
+// stack takes the core down, after the server once one is serving it.
+func stack(served *atomic.Pointer[inProcess], kernel *core.Core) func() {
+	return func() {
+		if in := served.Load(); in != nil {
+			in.Close()
+			return
+		}
+		kernel.Shutdown()
+	}
+}
+
+// askedQuit is a quit the core asks for from inside a call. Close waits for
+// that call and closes its connection, so the call's adapter quits once the
+// reply is in.
+type askedQuit struct {
+	asked atomic.Bool
+	quit  func()
+}
+
+func (a *askedQuit) ask() { a.asked.Store(true) }
+
+// honour runs the quit when the core asked for one.
+func (a *askedQuit) honour() {
+	if a != nil && a.asked.Load() {
+		a.quit()
+	}
+}
 
 // coreOptions is the core's share of opts. quit is the workbench's teardown.
 func coreOptions(opts Options, quit func()) core.Options {
@@ -179,6 +218,9 @@ func run(r renderer, kernel *core.Core, opts Options, quit func()) error {
 		return err
 	}
 	defer in.Close()
+	if opts.served != nil {
+		opts.served.Store(in)
+	}
 	if opts.bind != nil {
 		opts.bind(in)
 	}

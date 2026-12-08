@@ -73,17 +73,19 @@ func TestShutdownWaitsForAProbeStatusLeftRunningAtItsDeadline(t *testing.T) {
 	}
 }
 
-// heldEmbedder has no model until ready, then holds every batch until its
-// context ends or the test releases it, so a search leaves a build running.
+// heldEmbedder has no model for the warm's first probe, so only a search
+// embeds, then holds every batch until its context ends or the test releases it.
 type heldEmbedder struct {
-	ready    atomic.Bool
+	probes   atomic.Int32
 	batching chan struct{}
 	release  chan struct{}
 	once     sync.Once
+	// held is true while a batch waits.
+	held atomic.Bool
 }
 
 func (e *heldEmbedder) Model(context.Context) (vault.Model, error) {
-	if !e.ready.Load() {
+	if e.probes.Add(1) == 1 {
 		return vault.Model{}, vault.ErrModelMissing
 	}
 	return vault.Model{Name: vault.OllamaModel, Digest: "held"}, nil
@@ -91,6 +93,8 @@ func (e *heldEmbedder) Model(context.Context) (vault.Model, error) {
 
 func (e *heldEmbedder) Embed(ctx context.Context, inputs []string) ([][]float32, error) {
 	if len(inputs) > 1 {
+		e.held.Store(true)
+		defer e.held.Store(false)
 		e.once.Do(func() { close(e.batching) })
 		select {
 		case <-e.release:
@@ -105,14 +109,14 @@ func (e *heldEmbedder) Embed(ctx context.Context, inputs []string) ([][]float32,
 	return vectors, nil
 }
 
-// Catches a socket search, or the index build it hands a large backlog to,
-// running on a context the core does not own: either would write the vault's
-// cache after Shutdown has returned.
-func TestASocketSearchAndItsBuildWriteNothingAfterShutdown(t *testing.T) {
+// searchedVault is a started core whose vault indexes notes notes, and a socket
+// host searching it, with an embedder that holds every batch.
+func searchedVault(t *testing.T, notes int) (*Core, workbench.VaultHost, *heldEmbedder, string) {
+	t.Helper()
 	opts, _ := testOptions(t)
 	opts.SessionRoot = ""
 	own := t.TempDir()
-	for i := range 80 {
+	for i := range notes {
 		note := filepath.Join(own, "s1", fmt.Sprintf("note-%02d.md", i))
 		if err := os.MkdirAll(filepath.Dir(note), 0o755); err != nil {
 			t.Fatal(err)
@@ -131,7 +135,7 @@ func TestASocketSearchAndItsBuildWriteNothingAfterShutdown(t *testing.T) {
 	opts.Vault = set
 	kernel := testWorkbench(t, newFakeClient(), opts)
 	startWorkbench(t, kernel, opts)
-	embedder.ready.Store(true)
+	waitFor(t, "the warm to find no model", func() bool { return embedder.probes.Load() > 0 })
 
 	sessionDir := t.TempDir()
 	if err := os.Symlink(filepath.Join(own, "s1"), filepath.Join(sessionDir, "thoughts")); err != nil {
@@ -148,7 +152,14 @@ func TestASocketSearchAndItsBuildWriteNothingAfterShutdown(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = server.Close() })
-	host := (workbench.Handle{Socket: socket, SessionRoot: sessionDir}).WindowHost().(workbench.VaultHost)
+	return kernel, (workbench.Handle{Socket: socket, SessionRoot: sessionDir}).WindowHost().(workbench.VaultHost), embedder, cache
+}
+
+// Catches the index build a search hands a large backlog to running on a
+// context the core does not own: it would write the vault's cache after
+// Shutdown has returned.
+func TestASocketSearchAndItsBuildWriteNothingAfterShutdown(t *testing.T) {
+	kernel, host, embedder, cache := searchedVault(t, 80)
 	if _, err := host.SearchVault(t.Context(), vault.Query{Text: "wombat burrows"}); err != nil {
 		t.Fatal(err)
 	}
@@ -159,5 +170,26 @@ func TestASocketSearchAndItsBuildWriteNothingAfterShutdown(t *testing.T) {
 	time.Sleep(200 * time.Millisecond)
 	if entries, _ := os.ReadDir(cache); len(entries) != 0 {
 		t.Fatalf("the vault's cache was written after Shutdown: %v", entries)
+	}
+}
+
+// Catches a socket search Shutdown neither cancels nor waits for: still
+// embedding a small backlog itself, it would go on to save the vault's cache
+// after Shutdown has returned.
+func TestShutdownCancelsAndWaitsForASocketSearchStillEmbedding(t *testing.T) {
+	kernel, host, embedder, _ := searchedVault(t, 10)
+	searched := make(chan error, 1)
+	go func() {
+		_, err := host.SearchVault(context.Background(), vault.Query{Text: "wombat burrows"})
+		searched <- err
+	}()
+	<-embedder.batching
+
+	kernel.Shutdown()
+	stillEmbedding := embedder.held.Load()
+	close(embedder.release)
+	<-searched
+	if stillEmbedding {
+		t.Fatal("Shutdown returned with a socket search still embedding")
 	}
 }

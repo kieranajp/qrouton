@@ -461,6 +461,7 @@ func (p *Picker) Abort(slug string) (bool, error) {
 
 type Settings struct {
 	settings qroutonv1.SettingsServiceClient
+	quit     *askedQuit
 }
 
 func (s *Settings) Load() (json.RawMessage, error) {
@@ -489,6 +490,7 @@ func (s *Settings) GitHubStatus() (json.RawMessage, error) {
 
 func (s *Settings) Relaunch() error {
 	_, err := s.settings.Relaunch(context.Background(), &qroutonv1.SettingsServiceRelaunchRequest{})
+	s.quit.honour()
 	return api.FromStatus(err)
 }
 
@@ -557,6 +559,7 @@ func (p *Profiles) ChooseFolder() (string, error) { return p.choose(true) }
 type FirstRun struct {
 	firstRun qroutonv1.FirstRunServiceClient
 	choose   chooser
+	quit     *askedQuit
 }
 
 func (f *FirstRun) Login() (string, error) {
@@ -577,6 +580,7 @@ func (f *FirstRun) Save(in json.RawMessage) (json.RawMessage, error) {
 		return nil, err
 	}
 	resp, err := f.firstRun.Save(context.Background(), &qroutonv1.FirstRunServiceSaveRequest{Input: input})
+	f.quit.honour()
 	return pageReply(resp.GetResult(), err)
 }
 

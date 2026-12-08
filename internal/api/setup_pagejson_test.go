@@ -20,8 +20,7 @@ import (
 )
 
 // Catches a schema edit to a setup message that changes a key or value the
-// page reads or sends. Each golden was written from the Go type the message
-// replaced, so a later edit fails until its golden changes in review.
+// page reads or sends: the edit fails until its golden changes in review.
 func TestEverySetupMessagePageJSONMatchesItsFrozenGolden(t *testing.T) {
 	for name, message := range map[string]proto.Message{
 		"SettingsView":      &qroutonv1.SettingsView{},

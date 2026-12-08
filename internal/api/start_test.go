@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"strings"
 	"testing"
 	"time"
 
@@ -263,5 +264,36 @@ func TestCloseWithAStartInFlightReturns(t *testing.T) {
 		if e.Name() != ".mirrors" {
 			t.Fatalf("the cancelled start left %s", e.Name())
 		}
+	}
+}
+
+// Catches a start refusal that took on an overlay classification: a missing
+// browserStart profile is a setup fault the HTTP endpoint answers with 500,
+// not the 409 a page's stale profile gets.
+func TestAStartOnAMissingProfileStaysUnclassified(t *testing.T) {
+	t.Setenv("XDG_CACHE_HOME", t.TempDir())
+	if err := github.WriteRepoCache([]string{"acme"}, []github.Repo{{Org: "acme", Name: "api", DefaultBranch: "main"}}); err != nil {
+		t.Fatal(err)
+	}
+	socket, err := workbench.NewSocketPath()
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.Remove(socket) })
+	root := t.TempDir()
+	hub := NewHub()
+	cfg := &config.Config{Root: root, Orgs: []string{"acme"}, BrowserStart: config.BrowserStart{Runner: "claude", Profile: "ghost"}}
+	kernel := core.New(core.Options{Root: root, Config: cfg, Launcher: &fakeLauncher{runners: installed}}, &fakeClient{}, hub)
+	p, err := Start(kernel, hub, socket, "test-build")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(p.Close)
+	_, err = qroutonv1.NewSessionServiceClient(hello(t, p)).Start(context.Background(), validStartRequest(t))
+	if status.Code(err) != codes.Unknown || len(status.Convert(err).Details()) != 0 {
+		t.Fatalf("a start on a missing profile = %v with %v, want Unknown and no reason", err, status.Convert(err).Details())
+	}
+	if !strings.Contains(err.Error(), launch.ErrProfileUnavailable.Error()) {
+		t.Fatalf("a start on a missing profile lost its text: %v", err)
 	}
 }
