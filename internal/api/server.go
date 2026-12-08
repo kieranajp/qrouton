@@ -4,7 +4,9 @@ package api
 import (
 	"context"
 	"net"
+	"net/http"
 	"sync"
+	"time"
 
 	qroutonv1 "github.com/kieranajp/qrouton/internal/api/gen/qrouton/v1"
 	"github.com/kieranajp/qrouton/internal/core"
@@ -29,6 +31,19 @@ type InProcess struct {
 	server *grpc.Server
 	served chan struct{}
 	once   sync.Once
+
+	mu          sync.Mutex
+	closed      bool
+	browser     *http.Server
+	browserAddr net.Addr
+	browserDone chan struct{}
+	// browserRetry stops the wait for a taken port; browserRetried closes when
+	// that wait has ended.
+	browserRetry   context.CancelFunc
+	browserRetried chan struct{}
+	// browserGrace bounds how long Close waits for a request in flight, since a
+	// client that stops reading can stall its response forever.
+	browserGrace time.Duration
 }
 
 // Start starts the core on the process socket and serves it, with hub as the
@@ -59,7 +74,7 @@ func Start(kernel *core.Core, hub *Hub, socket, build string) (*InProcess, error
 	if kernel.Ollama != nil {
 		qroutonv1.RegisterOllamaServiceServer(server, &ollamaService{ollama: kernel.Ollama})
 	}
-	p := &InProcess{Core: kernel, hub: hub, server: server, served: make(chan struct{})}
+	p := &InProcess{Core: kernel, hub: hub, server: server, served: make(chan struct{}), browserGrace: browserShutdownGrace}
 	go func() {
 		defer close(p.served)
 		_ = server.Serve(listener)
@@ -78,12 +93,13 @@ func Start(kernel *core.Core, hub *Hub, socket, build string) (*InProcess, error
 }
 
 // Close stops serving before it stops the core, so no call lands on a core
-// that has gone. It cancels session starts first: the server waits for every
-// handler, and a start mid-clone would hold it for the whole clone. Only the
+// that has gone. It cancels session starts first: both servers wait for every
+// request, and a start mid-clone would hold them for the whole clone. Only the
 // first call does anything.
 func (p *InProcess) Close() {
 	p.once.Do(func() {
 		p.Core.CancelStarts()
+		p.closeBrowser()
 		if p.Conn != nil {
 			_ = p.Conn.Close()
 		}

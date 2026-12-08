@@ -1,9 +1,12 @@
 package desktop
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
+	"log"
+	"net"
 	"os"
 	"path/filepath"
 	"slices"
@@ -931,3 +934,80 @@ func TestARunWhoseStartFailsWaitsForThePlacementCheck(t *testing.T) {
 
 // signedOut keeps a test's dashboard off GitHub when a session it writes has a branch.
 func signedOut(context.Context) (github.Credential, string) { return github.CredentialSignedOut, "" }
+
+// Catches the endpoint opening for a config that never asked for it.
+func TestRunServesNoBrowserEndpointWithoutOrigins(t *testing.T) {
+	r := newFakeRenderer()
+	opts, _ := testOptions(t)
+	opts.Config = &config.Config{Root: opts.Root}
+	var called atomic.Bool
+	opts.serveBrowser = func(*config.Config, int) error {
+		called.Store(true)
+		return nil
+	}
+	kernel := testWorkbench(t, r, &opts)
+	startWorkbench(t, r, kernel, opts)
+	<-r.opened
+	shownSession(t, kernel.Sessions)
+	if called.Load() {
+		t.Fatal("run served the browser endpoint with no origins configured")
+	}
+}
+
+// Catches a taken port ending the workbench, or leaving the endpoint down once
+// the workbench a relaunch replaces lets it go: it logs the wait, runs on, and
+// serves when the port frees.
+func TestRunWaitsForATakenBrowserPortAndServesOnceItFrees(t *testing.T) {
+	taken, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer taken.Close()
+	logged := &lockedBuffer{}
+	log.SetOutput(logged)
+	t.Cleanup(func() { log.SetOutput(os.Stderr) })
+
+	r := newFakeRenderer()
+	opts, _ := testOptions(t)
+	port := taken.Addr().(*net.TCPAddr).Port
+	opts.Config = &config.Config{Root: opts.Root, BrowserStart: config.BrowserStart{
+		Origins: []string{"http://localhost:5173"}, Port: port}}
+	kernel := testWorkbench(t, r, &opts)
+	startWorkbench(t, r, kernel, opts)
+	<-r.opened
+	shownSession(t, kernel.Sessions)
+	_ = taken.Close()
+	serving := "serving on 127.0.0.1:" + strconv.Itoa(port)
+	for deadline := time.Now().Add(5 * time.Second); !strings.Contains(logged.String(), serving); time.Sleep(10 * time.Millisecond) {
+		if time.Now().After(deadline) {
+			t.Fatalf("the endpoint never came up once its port freed: %q", logged.String())
+		}
+	}
+	var lines []string
+	for _, line := range strings.Split(logged.String(), "\n") {
+		if strings.Contains(line, "browser start:") {
+			lines = append(lines, line)
+		}
+	}
+	if len(lines) != 2 || !strings.Contains(lines[0], "address already in use") || !strings.Contains(lines[1], serving) {
+		t.Fatalf("logged %q", lines)
+	}
+}
+
+// lockedBuffer is a log destination a test can read while loggers still write.
+type lockedBuffer struct {
+	mu  sync.Mutex
+	buf bytes.Buffer
+}
+
+func (b *lockedBuffer) Write(p []byte) (int, error) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.buf.Write(p)
+}
+
+func (b *lockedBuffer) String() string {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.buf.String()
+}
