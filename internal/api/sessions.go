@@ -6,6 +6,7 @@ import (
 
 	qroutonv1 "github.com/kieranajp/qrouton/internal/api/gen/qrouton/v1"
 	"github.com/kieranajp/qrouton/internal/core"
+	"github.com/kieranajp/qrouton/internal/session"
 	"google.golang.org/protobuf/encoding/protojson"
 )
 
@@ -87,7 +88,8 @@ func (s *sessionService) Start(ctx context.Context, req *qroutonv1.SessionServic
 }
 
 func startRequest(req *qroutonv1.SessionServiceStartRequest) (core.StartRequest, error) {
-	in := core.StartRequest{Repo: req.GetRepo(), Path: req.GetPath(), Commit: req.GetCommit(), Prompt: req.GetPrompt(), Branch: req.GetBranch(), Name: req.GetName()}
+	in := core.StartRequest{Repo: req.GetRepo(), Path: req.GetPath(), Commit: req.GetCommit(), Prompt: req.GetPrompt(),
+		Branch: req.GetBranch(), Name: req.GetName(), Tag: req.GetTag(), Via: session.StartViaAPI}
 	if req.GetContext() != nil {
 		data, err := protojson.Marshal(req.GetContext())
 		if err != nil {
@@ -96,4 +98,38 @@ func startRequest(req *qroutonv1.SessionServiceStartRequest) (core.StartRequest,
 		in.Context = data
 	}
 	return in, nil
+}
+
+func (s *sessionService) ListStarted(_ context.Context, req *qroutonv1.SessionServiceListStartedRequest) (*qroutonv1.SessionServiceListStartedResponse, error) {
+	started, err := s.assembly.ListStarted(startedScope(req.Origin))
+	if err != nil {
+		return nil, err
+	}
+	return &qroutonv1.SessionServiceListStartedResponse{Sessions: each(started, startedSession)}, nil
+}
+
+func (s *sessionService) GetStarted(_ context.Context, req *qroutonv1.SessionServiceGetStartedRequest) (*qroutonv1.SessionServiceGetStartedResponse, error) {
+	started, err := s.assembly.GetStarted(req.GetSlug(), startedScope(req.Origin))
+	if err != nil {
+		return nil, err
+	}
+	return &qroutonv1.SessionServiceGetStartedResponse{Session: startedSession(started)}, nil
+}
+
+// startedScope sees every origin when the caller names none, since holding the
+// API socket is holding the token.
+func startedScope(origin *string) core.StartedScope {
+	if origin == nil {
+		return core.StartedScope{AnyOrigin: true}
+	}
+	return core.StartedScope{Origin: *origin}
+}
+
+func startedSession(s core.StartedSession) *qroutonv1.StartedSession {
+	out := &qroutonv1.StartedSession{Slug: s.Slug, Name: s.Name, Repo: s.Repo, Path: s.Path, Commit: s.Commit,
+		Branch: s.Branch, CreatedAt: timestamp(s.CreatedAt), State: s.State, Stage: s.Stage, Unread: s.Unread, Tag: s.Tag}
+	if s.PullRequest != nil {
+		out.PullRequest = pullRequest(*s.PullRequest)
+	}
+	return out
 }

@@ -827,3 +827,83 @@ func TestAStartRefusesAGeneratedBranchTheRemoteAlreadyHas(t *testing.T) {
 		t.Fatalf("a refused start left %v", dirs)
 	}
 }
+
+const foodsTag = "web-python:http:public:GET /v1/foods/{id}"
+
+// Catches a tag rule that lets through what could inject into a log or the
+// manifest, or one that refuses what a building id needs.
+func TestAStartTagIsAtMost512BytesOfUTF8WithNoControlCharacters(t *testing.T) {
+	f := newStartFixture(t)
+	refused := map[string]string{
+		"513 bytes":          strings.Repeat("a", 513),
+		"513 bytes of runes": strings.Repeat("\u00e9", 256) + "a",
+		"NUL":                "a\x00b",
+		"newline":            "a\nb",
+		"tab":                "a\tb",
+		"escape":             "a\x1bb",
+		"DEL":                "a\x7fb",
+		"C1 control":         "a\u0085b",
+		"invalid UTF-8":      "a\xffb",
+		"truncated rune":     "a\xe2\x82",
+	}
+	for name, tag := range refused {
+		req := validStart()
+		req.Tag = tag
+		_, err := f.core.Assembly.Start(t.Context(), req)
+		if !errors.Is(err, ErrInvalidStart) || !strings.Contains(err.Error(), startFieldTag) {
+			t.Errorf("%s = %v, want an invalid start naming tag", name, err)
+		}
+	}
+	accepted := map[string]string{
+		"empty":              "",
+		"a building id":      foodsTag,
+		"512 bytes":          strings.Repeat("a", 512),
+		"512 bytes of runes": strings.Repeat("\U0001F355", 128),
+		"non-ASCII text":     "caf\u00e9 \u2603",
+	}
+	for name, tag := range accepted {
+		req := validStart()
+		req.Tag = tag
+		if _, err := req.validate(); err != nil {
+			t.Errorf("%s = %v, want accepted", name, err)
+		}
+	}
+}
+
+// Catches a tag dropped between the request and the manifest, or changed on the
+// way, and an untagged start coming back with anything.
+func TestAStartStoresItsTagAsSentAndListsItBack(t *testing.T) {
+	f := newStartFixture(t)
+	for _, tag := range []string{foodsTag, ""} {
+		req := validStart()
+		req.Via, req.Tag = session.StartViaBrowser, tag
+		got, err := f.core.Assembly.Start(t.Context(), req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		m, err := session.Load(filepath.Join(f.root, got.Slug))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if m.Start == nil || m.Start.Tag != tag {
+			t.Fatalf("the manifest records %+v, want tag %q", m.Start, tag)
+		}
+		listed, err := f.core.Assembly.GetStarted(got.Slug, StartedScope{})
+		if err != nil || listed.Tag != tag {
+			t.Fatalf("GetStarted(tag %q) = %+v, %v", tag, listed, err)
+		}
+	}
+}
+
+// Catches the tag reaching the agent: it is the client's label, not part of the task.
+func TestAStartsOpeningPromptNeverMentionsItsTag(t *testing.T) {
+	req := validStart()
+	req.Tag = foodsTag
+	plan, err := newStartFixture(t).core.Assembly.planStart(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(plan.message, foodsTag) || strings.Contains(plan.message, "foods") {
+		t.Fatalf("the opening prompt mentions the tag: %q", plan.message)
+	}
+}

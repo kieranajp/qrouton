@@ -33,6 +33,11 @@ type StartRequest struct {
 	// Name, when set, is the session's display name. The slug and branch never
 	// derive from it.
 	Name string
+	// Via and Origin record who asked, so the browser endpoint lists only its own.
+	Via    session.StartVia
+	Origin string
+	// Tag is an opaque caller label, stored and listed back as sent.
+	Tag string
 }
 
 type StartResult struct {
@@ -56,6 +61,7 @@ type startPlan struct {
 	message string
 	context json.RawMessage
 	branch  string
+	record  session.StartRecord
 }
 
 // Start assembles a session and boots its agent without showing it. The
@@ -119,7 +125,8 @@ func (a *Assembly) planStart(req StartRequest) (startPlan, error) {
 	if data != nil {
 		message += fmt.Sprintf(startContextLineFormat, path.Join(sessionpaths.ThoughtsDirName, sessionpaths.StartContextName))
 	}
-	return startPlan{cfg: cfg, draft: draft, runner: runner, profile: profile, message: message, context: data, branch: req.Branch}, nil
+	return startPlan{cfg: cfg, draft: draft, runner: runner, profile: profile, message: message, context: data, branch: req.Branch,
+		record: session.StartRecord{Via: req.Via, Origin: req.Origin, Path: req.Path, Commit: req.Commit, Tag: req.Tag}}, nil
 }
 
 func (r StartRequest) validate() (json.RawMessage, error) {
@@ -138,10 +145,17 @@ func (r StartRequest) validate() (json.RawMessage, error) {
 	if r.Branch != "" && !session.ValidBranchName(r.Branch) {
 		return nil, invalidStart(startFieldBranch, startRuleBranch)
 	}
+	if !startTagValid(r.Tag) {
+		return nil, invalidStart(startFieldTag, startRuleTag)
+	}
 	if name := r.name(); len(name) > startNameLimit || !utf8.ValidString(name) || strings.ContainsFunc(name, unicode.IsControl) {
 		return nil, invalidStart(startFieldName, startRuleName)
 	}
 	return compactStartContext(r.Context)
+}
+
+func startTagValid(tag string) bool {
+	return len(tag) <= startTagLimit && utf8.ValidString(tag) && !strings.ContainsFunc(tag, unicode.IsControl)
 }
 
 func (r StartRequest) name() string {
@@ -258,7 +272,7 @@ func (a *Assembly) runStart(plan startPlan) (StartResult, error) {
 	root, err := a.create(a.startCtx, plan.cfg, session.CreateRequest{
 		Name: draft.Name, Slug: draft.Slug(), Description: draft.Description, InitialPrompt: plan.message,
 		Prefix: draft.Prefix, Branch: branch, Mode: draft.Mode, Runner: plan.runner, Profile: plan.profile,
-		Repos: draft.Repos, Entropy: draft.Entropy, Context: plan.context,
+		Repos: draft.Repos, Entropy: draft.Entropy, Context: plan.context, Start: &plan.record,
 	}, nil)
 	if a.startCtx.Err() != nil {
 		return StartResult{}, ErrShuttingDown

@@ -25,7 +25,9 @@ var (
 	ErrNoAnswer         = errors.New("the client did not answer in time")
 	ErrNoCall           = errors.New("no call awaits this client's answer with that id")
 	// ErrNoStream is a call whose clients took no request, such as one whose stream is reconnecting.
-	ErrNoStream = core.Unavailable("no client that can do this is listening right now; try again")
+	ErrNoStream     = core.Unavailable("no client that can do this is listening right now; try again")
+	ErrTagNotUTF8   = errors.New("tag must be valid UTF-8 with no unpaired surrogate escape")
+	ErrTagNotString = errors.New("tag must be a string")
 )
 
 // errorDomain names qrouton as the owner of every ErrorInfo reason below.

@@ -14,10 +14,10 @@ import (
 	"go.yaml.in/yaml/v3"
 )
 
-// stages reads the R, P and I marks from the session's own thoughts. Each mark
+// StagesOf reads the R, P and I marks from the session's own thoughts. Each mark
 // says what the latest artifact of its kind says, read fresh on every call so
 // it survives a restart.
-func stages(root string, m session.Manifest) Stages {
+func StagesOf(root string, m session.Manifest) Stages {
 	if len(m.Repos) == 0 {
 		return Stages{}
 	}
