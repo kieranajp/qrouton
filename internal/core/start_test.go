@@ -667,3 +667,28 @@ func TestADeeplyNestedContextIsWrittenNoLargerThanSent(t *testing.T) {
 		t.Fatalf("context file is %d bytes for %d sent", info.Size(), len(req.Context))
 	}
 }
+
+// Catches a session that becomes resumable before its context is on disk, which
+// a failed write or a shutdown would leave pointing at a missing file.
+func TestAStartsContextIsOnDiskBeforeItsManifest(t *testing.T) {
+	f := newStartFixture(t)
+	var atPublish error
+	f.core.Assembly.create = func(ctx context.Context, cfg *config.Config, req session.CreateRequest, progress session.ProgressFunc) (string, error) {
+		return session.Create(ctx, cfg, req, func(p session.Progress) {
+			if p.Step == session.ProgressManifest && p.Status == session.ProgressCompleted {
+				_, atPublish = os.Stat(sessionpaths.StartContext(filepath.Join(cfg.Root, req.Slug)))
+			}
+			if progress != nil {
+				progress(p)
+			}
+		})
+	}
+	req := validStart()
+	req.Context = []byte(`{"errors":["boom"]}`)
+	if _, err := f.core.Assembly.Start(t.Context(), req); err != nil {
+		t.Fatal(err)
+	}
+	if atPublish != nil {
+		t.Fatalf("the manifest landed before the context file: %v", atPublish)
+	}
+}

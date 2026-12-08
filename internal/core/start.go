@@ -5,7 +5,6 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"os"
 	"path"
 	"regexp"
 	"slices"
@@ -253,19 +252,13 @@ func (a *Assembly) runStart(plan startPlan) (StartResult, error) {
 	root, err := a.create(a.startCtx, plan.cfg, session.CreateRequest{
 		Name: draft.Name, Slug: draft.Slug(), Description: draft.Description, InitialPrompt: plan.message,
 		Prefix: draft.Prefix, Branch: plan.branch, Mode: draft.Mode, Runner: plan.runner, Profile: plan.profile,
-		Repos: draft.Repos, Entropy: draft.Entropy,
+		Repos: draft.Repos, Entropy: draft.Entropy, Context: plan.context,
 	}, nil)
 	if a.startCtx.Err() != nil {
 		return StartResult{}, ErrShuttingDown
 	}
 	if err != nil {
 		return StartResult{}, err
-	}
-	if plan.context != nil {
-		// Compact, because indenting deep nesting grows quadratically past the size limit.
-		if err := os.WriteFile(sessionpaths.StartContext(root), plan.context, startContextFileMode); err != nil {
-			return StartResult{}, err
-		}
 	}
 	m, err := session.Load(root)
 	if err != nil {

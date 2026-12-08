@@ -71,6 +71,9 @@ type CreateRequest struct {
 	// is carried in a private one-shot file rather than becoming durable
 	// manifest state, so the runner consumes it exactly once.
 	InitialPrompt string
+	// Context, when set, is written privately to the session's start context
+	// file before the manifest, so a resumable session never lacks it.
+	Context []byte
 	// Entropy is the suffix Slug ends with, if any, which a collision re-rolls.
 	Entropy string
 }
@@ -140,7 +143,13 @@ func Create(ctx context.Context, cfg *config.Config, req CreateRequest, progress
 				return err
 			}
 		}
-		return os.Symlink(ThoughtsLink(cfg.Root, dir, home), sessionpaths.ThoughtsLink(dir))
+		if err := os.Symlink(ThoughtsLink(cfg.Root, dir, home), sessionpaths.ThoughtsLink(dir)); err != nil {
+			return err
+		}
+		if req.Context == nil {
+			return nil
+		}
+		return os.WriteFile(sessionpaths.StartContext(dir), req.Context, privateFileMode)
 	}); err != nil {
 		return "", err
 	}
