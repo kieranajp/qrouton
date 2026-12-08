@@ -7,11 +7,14 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log"
 	"mime"
 	"net"
 	"net/http"
 	"slices"
 	"strconv"
+	"syscall"
+	"time"
 
 	"github.com/kieranajp/qrouton/internal/config"
 	"github.com/kieranajp/qrouton/internal/core"
@@ -26,18 +29,81 @@ type starter interface {
 }
 
 // ServeBrowser serves the session start endpoint on loopback at port, reading
-// the allowed origins from cfg on every request.
+// the allowed origins from cfg on every request. A port another process holds,
+// as the workbench a relaunch replaces does until it exits, is retried in the
+// background until it frees or Close stops it; every other failure returns.
 func (p *InProcess) ServeBrowser(cfg *config.Config, port int) error {
 	token, err := config.BrowserToken()
 	if err != nil {
 		return err
 	}
-	listener, err := net.Listen("tcp", net.JoinHostPort(browserHost, strconv.Itoa(port)))
+	handler := func(listener net.Listener) http.Handler {
+		return &browserHandler{cfg: cfg, token: []byte(token), port: listener.Addr().(*net.TCPAddr).Port, start: p.Core.Assembly}
+	}
+	address := net.JoinHostPort(browserHost, strconv.Itoa(port))
+	listener, err := net.Listen("tcp", address)
+	if errors.Is(err, syscall.EADDRINUSE) {
+		return p.awaitBrowserPort(address, handler, err)
+	}
 	if err != nil {
 		return err
 	}
-	handler := &browserHandler{cfg: cfg, token: []byte(token), port: listener.Addr().(*net.TCPAddr).Port, start: p.Core.Assembly}
-	return p.serveBrowser(listener, handler)
+	return p.serveBrowser(listener, handler(listener))
+}
+
+// awaitBrowserPort retries address until it binds, then serves it. It logs the
+// taken port and the bind once each, not every attempt.
+func (p *InProcess) awaitBrowserPort(address string, handler func(net.Listener) http.Handler, taken error) error {
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan struct{})
+	p.mu.Lock()
+	if p.closed || p.browser != nil || p.browserRetry != nil {
+		p.mu.Unlock()
+		cancel()
+		return ErrBrowserServing
+	}
+	p.browserRetry, p.browserRetried = cancel, done
+	p.mu.Unlock()
+	log.Printf(browserTakenLogFormat, taken)
+	go func() {
+		defer close(done)
+		defer cancel()
+		listener, err := retryListen(ctx, address)
+		if err != nil {
+			if ctx.Err() == nil {
+				log.Printf(browserNotServingLogFormat, err)
+			}
+			return
+		}
+		// A Close that came first has marked the server closed, so this
+		// closes the listener rather than serving it.
+		if err := p.serveBrowser(listener, handler(listener)); err != nil {
+			return
+		}
+		log.Printf(browserServingLogFormat, listener.Addr())
+	}()
+	return nil
+}
+
+// retryListen binds address, backing off from browserRetryFirst to
+// browserRetryCap while it is taken, until it binds, fails another way or ctx ends.
+func retryListen(ctx context.Context, address string) (net.Listener, error) {
+	delay := browserRetryFirst
+	timer := time.NewTimer(delay)
+	defer timer.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		case <-timer.C:
+		}
+		listener, err := net.Listen("tcp", address)
+		if !errors.Is(err, syscall.EADDRINUSE) {
+			return listener, err
+		}
+		delay = min(2*delay, browserRetryCap)
+		timer.Reset(delay)
+	}
 }
 
 // browserAddress is where the endpoint listens, or nil when it does not.
@@ -65,11 +131,20 @@ func (p *InProcess) serveBrowser(listener net.Listener, handler http.Handler) er
 	return nil
 }
 
-// closeBrowser stops accepting and waits out the grace for every request in
-// flight, so a cancelled start answers its 503, then drops what is left.
+// closeBrowser stops any retry for a taken port, then stops accepting and
+// waits out the grace for every request in flight, so a cancelled start
+// answers its 503, then drops what is left.
 func (p *InProcess) closeBrowser() {
 	p.mu.Lock()
 	p.closed = true
+	stopRetry, retried := p.browserRetry, p.browserRetried
+	p.mu.Unlock()
+	if stopRetry != nil {
+		stopRetry()
+		<-retried
+	}
+	// A retry that bound before closed was set is serving now; read it after.
+	p.mu.Lock()
 	server, done := p.browser, p.browserDone
 	p.mu.Unlock()
 	if server == nil {
