@@ -13,6 +13,7 @@ import (
 	"strings"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	qroutonv1 "github.com/kieranajp/qrouton/internal/api/gen/qrouton/v1"
 	"github.com/kieranajp/qrouton/internal/config"
@@ -395,6 +396,26 @@ func TestFirstRunLoginNamesTheTokensAccountAndNothingWhenTheLookupFails(t *testi
 	t.Setenv("GITHUB_TOKEN", "revoked-token")
 	if got := f.Login(t.Context()); got != "" || lookups.Load() != 2 {
 		t.Fatalf("Login() after a refused lookup = %q after %d lookups, want no account named", got, lookups.Load())
+	}
+}
+
+// Catches Login resolving the credential outside its call: a gh auth token that
+// hangs would hold the RPC, and with it the server's shutdown, until gh exits.
+func TestFirstRunLoginEndsWithItsCallWhileGhHangs(t *testing.T) {
+	fakeGitHubCLI(t, "exec /bin/sleep 20")
+	t.Setenv("GITHUB_TOKEN", "")
+	f := newFirstRun(&config.Config{}, func() {}, nil, nil, nil)
+	ctx, cancel := context.WithTimeout(t.Context(), 100*time.Millisecond)
+	defer cancel()
+	done := make(chan string, 1)
+	go func() { done <- f.Login(ctx) }()
+	select {
+	case got := <-done:
+		if got != "" {
+			t.Fatalf("Login() = %q, want no account named", got)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("Login outlived its call while gh hung")
 	}
 }
 

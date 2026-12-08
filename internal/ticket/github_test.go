@@ -4,8 +4,11 @@ import (
 	"context"
 	"errors"
 	"net/http"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	gh "github.com/kieranajp/qrouton/internal/github"
 )
@@ -13,7 +16,7 @@ import (
 func stubGitHubToken(t *testing.T, token string, err error) {
 	t.Helper()
 	previous := githubToken
-	githubToken = func() (string, error) { return token, err }
+	githubToken = func(context.Context) (string, error) { return token, err }
 	t.Cleanup(func() { githubToken = previous })
 }
 
@@ -133,5 +136,35 @@ func TestFetchGitHubWithoutACredentialAsksForOne(t *testing.T) {
 	})}
 	if _, err := Fetch(context.Background(), client, "https://github.com/acme/api/issues/42"); err != gh.ErrNoToken {
 		t.Fatalf("Fetch() = %v, want %v", err, gh.ErrNoToken)
+	}
+}
+
+// Catches the credential lookup running outside the fetch's context: a gh auth
+// token that hangs would hold the fetch, and the RPC serving it, until gh exits.
+func TestFetchGitHubEndsWithItsContextWhileGhHangs(t *testing.T) {
+	bin := t.TempDir()
+	if err := os.WriteFile(filepath.Join(bin, "gh"), []byte("#!/bin/sh\nexec /bin/sleep 20\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", bin)
+	t.Setenv("GITHUB_TOKEN", "")
+	client := &http.Client{Transport: roundTripFunc(func(*http.Request) (*http.Response, error) {
+		t.Error("request issued without a credential")
+		return nil, errors.New("unexpected request")
+	})}
+	ctx, cancel := context.WithTimeout(t.Context(), 100*time.Millisecond)
+	defer cancel()
+	done := make(chan error, 1)
+	go func() {
+		_, err := Fetch(ctx, client, "https://github.com/acme/api/issues/42")
+		done <- err
+	}()
+	select {
+	case err := <-done:
+		if err == nil {
+			t.Fatal("Fetch() succeeded with no credential")
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("Fetch outlived its context while gh hung")
 	}
 }

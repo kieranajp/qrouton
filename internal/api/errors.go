@@ -5,6 +5,7 @@ import (
 	"fmt"
 
 	"github.com/kieranajp/qrouton/internal/core"
+	"github.com/kieranajp/qrouton/internal/github"
 	"github.com/kieranajp/qrouton/internal/launch"
 	"github.com/kieranajp/qrouton/internal/session"
 	"github.com/kieranajp/qrouton/internal/ticket"
@@ -19,7 +20,7 @@ var (
 	ErrNoSize           = errors.New("a resize names no size")
 	ErrNoSubscriber     = errors.New("this client has no live event stream to replay to; subscribe first")
 	ErrAssetChanged     = errors.New("the asset changed on disk since it was first read")
-	ErrBrowserServing   = errors.New("the browser endpoint is already serving, or this server has closed")
+	ErrBrowserServing   = errors.New("the browser endpoint is already serving or waiting for its port, or this server has closed")
 	ErrTrailingData     = errors.New("the body holds more than one JSON value")
 	ErrNoAnswer         = errors.New("the client did not answer in time")
 	ErrNoCall           = errors.New("no call awaits this client's answer with that id")
@@ -97,6 +98,7 @@ var wireErrors = []struct {
 	{ticket.ErrNotGitHubIssue, codes.InvalidArgument, "TICKET_NOT_GITHUB_ISSUE"},
 	{ticket.ErrNoLinearToken, codes.FailedPrecondition, "TICKET_NO_LINEAR_TOKEN"},
 	{ticket.ErrNoAsanaToken, codes.FailedPrecondition, "TICKET_NO_ASANA_TOKEN"},
+	{github.ErrNoToken, codes.FailedPrecondition, "GITHUB_NO_TOKEN"},
 	{ticket.ErrTicketNotFound, codes.NotFound, "TICKET_NOT_FOUND"},
 	{ticket.ErrTokenRejected, codes.FailedPrecondition, "TICKET_TOKEN_REJECTED"},
 	{ErrNoSubscriber, codes.FailedPrecondition, "NO_SUBSCRIBER"},

@@ -36,6 +36,10 @@ type InProcess struct {
 	browser     *http.Server
 	browserAddr net.Addr
 	browserDone chan struct{}
+	// browserRetry stops the wait for a taken port; browserRetried closes when
+	// that wait has ended.
+	browserRetry   context.CancelFunc
+	browserRetried chan struct{}
 	// browserGrace bounds how long Close waits for a request in flight, since a
 	// client that stops reading can stall its response forever.
 	browserGrace time.Duration

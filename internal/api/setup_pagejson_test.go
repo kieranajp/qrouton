@@ -3,6 +3,7 @@ package api
 import (
 	"context"
 	"encoding/json"
+	"os"
 	"path/filepath"
 	"testing"
 
@@ -125,6 +126,13 @@ func TestEveryExpectedSetupRefusalArrivesWithItsReason(t *testing.T) {
 	firstRun, profiles := qroutonv1.NewFirstRunServiceClient(conn), qroutonv1.NewProfileServiceClient(conn)
 	picker := qroutonv1.NewPickerServiceClient(conn)
 	refusal := func(_ any, err error) error { return err }
+	// A signed-out gh and no environment token; PATH goes back before the
+	// other cases, which may run git.
+	path := os.Getenv("PATH")
+	t.Setenv("PATH", t.TempDir())
+	t.Setenv("GITHUB_TOKEN", "")
+	signedOut := refusal(assembler.Fetch(ctx, &qroutonv1.AssemblyServiceFetchRequest{Url: "https://github.com/acme/api/issues/42"}))
+	t.Setenv("PATH", path)
 	for _, tc := range []struct {
 		name     string
 		err      error
@@ -138,6 +146,8 @@ func TestEveryExpectedSetupRefusalArrivesWithItsReason(t *testing.T) {
 			codes.InvalidArgument, "DRAFT_REFUSED", core.ErrDraftRefused},
 		{"Assembly.Fetch of no ticket", refusal(assembler.Fetch(ctx, &qroutonv1.AssemblyServiceFetchRequest{Url: "not a ticket"})),
 			codes.InvalidArgument, "TICKET_UNSUPPORTED", ticket.ErrUnsupportedProvider},
+		{"Assembly.Fetch of a GitHub issue signed out", signedOut,
+			codes.FailedPrecondition, "GITHUB_NO_TOKEN", github.ErrNoToken},
 		{"Settings.AdjustUIScale sideways", refusal(settings.AdjustUIScale(ctx, &qroutonv1.SettingsServiceAdjustUIScaleRequest{Action: "sideways"})),
 			codes.InvalidArgument, "UI_SCALE_ACTION", core.ErrUIScaleAction},
 		{"Settings.Save with no owners", refusal(settings.Save(ctx, &qroutonv1.SettingsServiceSaveRequest{Input: &qroutonv1.SettingsInput{Root: t.TempDir()}})),

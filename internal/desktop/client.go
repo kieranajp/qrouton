@@ -1,8 +1,10 @@
 package desktop
 
 import (
+	"bytes"
 	"os/exec"
 	"strings"
+	"time"
 
 	"github.com/kieranajp/qrouton/internal/core"
 	"github.com/kieranajp/qrouton/internal/sessionpaths"
@@ -55,17 +57,45 @@ func (c *localClient) Reveal(path string) error {
 	return runLocal(c.launcher.Reveal(path), core.ErrNoRevealCommand)
 }
 
-// OpenText answers a failure with what the tool printed, which is the only
-// account of it the page gets.
+// OpenText answers a failure with what the tool printed, the page's only account
+// of it. xdg-open with no desktop environment runs as long as the editor, so an
+// opener still running after openTextGrace counts as opened, and the core's
+// shutdown never waits on the editor.
 func (c *localClient) OpenText(path string) error {
 	argv := c.launcher.OpenText(path)
 	if len(argv) == 0 {
 		return core.ErrNoOpenTextCommand
 	}
-	if out, err := exec.Command(argv[0], argv[1:]...).CombinedOutput(); err != nil {
-		return &toolFailed{output: strings.TrimSpace(string(out)), err: err}
+	var out openerOutput
+	cmd := exec.Command(argv[0], argv[1:]...)
+	cmd.Stdout, cmd.Stderr = &out, &out
+	if err := cmd.Start(); err != nil {
+		return &toolFailed{err: err}
 	}
-	return nil
+	exited := make(chan error, 1)
+	go func() { exited <- cmd.Wait() }()
+	timer := time.NewTimer(openTextGrace)
+	defer timer.Stop()
+	select {
+	case err := <-exited:
+		if err != nil {
+			return &toolFailed{output: strings.TrimSpace(out.String()), err: err}
+		}
+		return nil
+	case <-timer.C:
+		return nil
+	}
+}
+
+// openerOutput keeps the start of what an opener prints, since one that stays
+// with its editor may write for as long as the editor runs.
+type openerOutput struct{ bytes.Buffer }
+
+func (o *openerOutput) Write(p []byte) (int, error) {
+	if room := openerOutputLimit - o.Len(); room > 0 {
+		o.Buffer.Write(p[:min(len(p), room)])
+	}
+	return len(p), nil
 }
 
 // CopyImage puts a picture on the clipboard. The conversion runs while the
