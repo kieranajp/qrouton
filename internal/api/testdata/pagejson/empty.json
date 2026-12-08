@@ -196,9 +196,21 @@
   },
   "CancelPullRequest": {},
   "CancelPullResponse": {},
+  "CapabilityRequest": {
+    "id": "0"
+  },
+  "CapabilityServiceAnswerRequest": {
+    "focused": false,
+    "id": "0",
+    "unavailable": false
+  },
+  "CapabilityServiceAnswerResponse": {},
   "CheckRequest": {},
   "CheckResponse": {
     "status": null
+  },
+  "ChimeCall": {
+    "sessionRoot": ""
   },
   "ChromeFields": {
     "activity": "",
@@ -238,6 +250,12 @@
   "ChromeServiceSnapshotRequest": {},
   "ChromeServiceSnapshotResponse": {
     "fields": null
+  },
+  "CopyFileCall": {
+    "path": ""
+  },
+  "CopyImageCall": {
+    "path": ""
   },
   "DashboardServiceRefreshRequest": {},
   "DashboardServiceRefreshResponse": {},
@@ -325,6 +343,7 @@
   "FirstRunServiceThoughtsDefaultResponse": {
     "thoughts": ""
   },
+  "FocusedCall": {},
   "GitHubPullRequest": {
     "author": "",
     "checksFailing": false,
@@ -383,6 +402,9 @@
     "reason": "",
     "state": "",
     "total": 0
+  },
+  "OpenTextCall": {
+    "path": ""
   },
   "OrgsChanged": {
     "orgs": []
@@ -558,6 +580,7 @@
     "signedOut": false
   },
   "PullResponse": {},
+  "RaiseCall": {},
   "RenderedDiagram": {
     "error": "",
     "line": 0,
@@ -631,6 +654,9 @@
   },
   "ResizeResponse": {},
   "Resync": {},
+  "RevealCall": {
+    "path": ""
+  },
   "Runner": {
     "id": "",
     "installed": false,
@@ -753,6 +779,9 @@
     "slug": ""
   },
   "SessionServiceUnloadResponse": {},
+  "SessionShownCall": {
+    "root": ""
+  },
   "SessionSummary": {
     "at": "",
     "stage": "",
@@ -1006,6 +1035,24 @@
   "WindowServiceSurfacesResponse": {
     "surfaces": null
   },
+  "WorkbenchServiceCheckPlacementRequest": {},
+  "WorkbenchServiceCheckPlacementResponse": {},
+  "WorkbenchServiceCurrentSessionRequest": {},
+  "WorkbenchServiceCurrentSessionResponse": {
+    "root": ""
+  },
+  "WorkbenchServiceOfferRequest": {
+    "prompt": "",
+    "url": ""
+  },
+  "WorkbenchServiceOfferResponse": {
+    "outcome": ""
+  },
+  "WorkbenchServiceOpenSessionRequest": {
+    "resume": false,
+    "root": ""
+  },
+  "WorkbenchServiceOpenSessionResponse": {},
   "WriteRequest": {
     "data": "",
     "terminalId": ""

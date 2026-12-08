@@ -19,17 +19,30 @@ import (
 const _ = grpc.SupportPackageIsVersion9
 
 const (
-	WorkbenchService_Hello_FullMethodName = "/qrouton.v1.WorkbenchService/Hello"
+	WorkbenchService_Hello_FullMethodName          = "/qrouton.v1.WorkbenchService/Hello"
+	WorkbenchService_Offer_FullMethodName          = "/qrouton.v1.WorkbenchService/Offer"
+	WorkbenchService_CurrentSession_FullMethodName = "/qrouton.v1.WorkbenchService/CurrentSession"
+	WorkbenchService_OpenSession_FullMethodName    = "/qrouton.v1.WorkbenchService/OpenSession"
+	WorkbenchService_CheckPlacement_FullMethodName = "/qrouton.v1.WorkbenchService/CheckPlacement"
 )
 
 // WorkbenchServiceClient is the client API for WorkbenchService service.
 //
 // For semantics around ctx use and closing/ending streaming RPCs, please refer to https://pkg.go.dev/google.golang.org/grpc/?tab=doc#ClientConn.NewStream.
 //
-// WorkbenchService opens a client's conversation with the core.
+// WorkbenchService opens a client's conversation with the core, and carries
+// the calls a client makes once, as it starts.
 type WorkbenchServiceClient interface {
 	// Hello must come first. Every other call carries the client id it returns.
 	Hello(ctx context.Context, in *HelloRequest, opts ...grpc.CallOption) (*HelloResponse, error)
+	// Offer routes a ticket opened from outside the window.
+	Offer(ctx context.Context, in *WorkbenchServiceOfferRequest, opts ...grpc.CallOption) (*WorkbenchServiceOfferResponse, error)
+	// CurrentSession names the root of the session on screen, or none.
+	CurrentSession(ctx context.Context, in *WorkbenchServiceCurrentSessionRequest, opts ...grpc.CallOption) (*WorkbenchServiceCurrentSessionResponse, error)
+	// OpenSession boots the session at root and puts it on screen.
+	OpenSession(ctx context.Context, in *WorkbenchServiceOpenSessionRequest, opts ...grpc.CallOption) (*WorkbenchServiceOpenSessionResponse, error)
+	// CheckPlacement looks for misplaced thoughts folders in the background.
+	CheckPlacement(ctx context.Context, in *WorkbenchServiceCheckPlacementRequest, opts ...grpc.CallOption) (*WorkbenchServiceCheckPlacementResponse, error)
 }
 
 type workbenchServiceClient struct {
@@ -50,14 +63,63 @@ func (c *workbenchServiceClient) Hello(ctx context.Context, in *HelloRequest, op
 	return out, nil
 }
 
+func (c *workbenchServiceClient) Offer(ctx context.Context, in *WorkbenchServiceOfferRequest, opts ...grpc.CallOption) (*WorkbenchServiceOfferResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(WorkbenchServiceOfferResponse)
+	err := c.cc.Invoke(ctx, WorkbenchService_Offer_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *workbenchServiceClient) CurrentSession(ctx context.Context, in *WorkbenchServiceCurrentSessionRequest, opts ...grpc.CallOption) (*WorkbenchServiceCurrentSessionResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(WorkbenchServiceCurrentSessionResponse)
+	err := c.cc.Invoke(ctx, WorkbenchService_CurrentSession_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *workbenchServiceClient) OpenSession(ctx context.Context, in *WorkbenchServiceOpenSessionRequest, opts ...grpc.CallOption) (*WorkbenchServiceOpenSessionResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(WorkbenchServiceOpenSessionResponse)
+	err := c.cc.Invoke(ctx, WorkbenchService_OpenSession_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *workbenchServiceClient) CheckPlacement(ctx context.Context, in *WorkbenchServiceCheckPlacementRequest, opts ...grpc.CallOption) (*WorkbenchServiceCheckPlacementResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(WorkbenchServiceCheckPlacementResponse)
+	err := c.cc.Invoke(ctx, WorkbenchService_CheckPlacement_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
 // WorkbenchServiceServer is the server API for WorkbenchService service.
 // All implementations must embed UnimplementedWorkbenchServiceServer
 // for forward compatibility.
 //
-// WorkbenchService opens a client's conversation with the core.
+// WorkbenchService opens a client's conversation with the core, and carries
+// the calls a client makes once, as it starts.
 type WorkbenchServiceServer interface {
 	// Hello must come first. Every other call carries the client id it returns.
 	Hello(context.Context, *HelloRequest) (*HelloResponse, error)
+	// Offer routes a ticket opened from outside the window.
+	Offer(context.Context, *WorkbenchServiceOfferRequest) (*WorkbenchServiceOfferResponse, error)
+	// CurrentSession names the root of the session on screen, or none.
+	CurrentSession(context.Context, *WorkbenchServiceCurrentSessionRequest) (*WorkbenchServiceCurrentSessionResponse, error)
+	// OpenSession boots the session at root and puts it on screen.
+	OpenSession(context.Context, *WorkbenchServiceOpenSessionRequest) (*WorkbenchServiceOpenSessionResponse, error)
+	// CheckPlacement looks for misplaced thoughts folders in the background.
+	CheckPlacement(context.Context, *WorkbenchServiceCheckPlacementRequest) (*WorkbenchServiceCheckPlacementResponse, error)
 	mustEmbedUnimplementedWorkbenchServiceServer()
 }
 
@@ -70,6 +132,18 @@ type UnimplementedWorkbenchServiceServer struct{}
 
 func (UnimplementedWorkbenchServiceServer) Hello(context.Context, *HelloRequest) (*HelloResponse, error) {
 	return nil, status.Error(codes.Unimplemented, "method Hello not implemented")
+}
+func (UnimplementedWorkbenchServiceServer) Offer(context.Context, *WorkbenchServiceOfferRequest) (*WorkbenchServiceOfferResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method Offer not implemented")
+}
+func (UnimplementedWorkbenchServiceServer) CurrentSession(context.Context, *WorkbenchServiceCurrentSessionRequest) (*WorkbenchServiceCurrentSessionResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method CurrentSession not implemented")
+}
+func (UnimplementedWorkbenchServiceServer) OpenSession(context.Context, *WorkbenchServiceOpenSessionRequest) (*WorkbenchServiceOpenSessionResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method OpenSession not implemented")
+}
+func (UnimplementedWorkbenchServiceServer) CheckPlacement(context.Context, *WorkbenchServiceCheckPlacementRequest) (*WorkbenchServiceCheckPlacementResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method CheckPlacement not implemented")
 }
 func (UnimplementedWorkbenchServiceServer) mustEmbedUnimplementedWorkbenchServiceServer() {}
 func (UnimplementedWorkbenchServiceServer) testEmbeddedByValue()                          {}
@@ -110,6 +184,78 @@ func _WorkbenchService_Hello_Handler(srv interface{}, ctx context.Context, dec f
 	return interceptor(ctx, in, info, handler)
 }
 
+func _WorkbenchService_Offer_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(WorkbenchServiceOfferRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(WorkbenchServiceServer).Offer(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: WorkbenchService_Offer_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(WorkbenchServiceServer).Offer(ctx, req.(*WorkbenchServiceOfferRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _WorkbenchService_CurrentSession_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(WorkbenchServiceCurrentSessionRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(WorkbenchServiceServer).CurrentSession(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: WorkbenchService_CurrentSession_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(WorkbenchServiceServer).CurrentSession(ctx, req.(*WorkbenchServiceCurrentSessionRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _WorkbenchService_OpenSession_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(WorkbenchServiceOpenSessionRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(WorkbenchServiceServer).OpenSession(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: WorkbenchService_OpenSession_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(WorkbenchServiceServer).OpenSession(ctx, req.(*WorkbenchServiceOpenSessionRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _WorkbenchService_CheckPlacement_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(WorkbenchServiceCheckPlacementRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(WorkbenchServiceServer).CheckPlacement(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: WorkbenchService_CheckPlacement_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(WorkbenchServiceServer).CheckPlacement(ctx, req.(*WorkbenchServiceCheckPlacementRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
 // WorkbenchService_ServiceDesc is the grpc.ServiceDesc for WorkbenchService service.
 // It's only intended for direct use with grpc.RegisterService,
 // and not to be introspected or modified (even as a copy)
@@ -120,6 +266,22 @@ var WorkbenchService_ServiceDesc = grpc.ServiceDesc{
 		{
 			MethodName: "Hello",
 			Handler:    _WorkbenchService_Hello_Handler,
+		},
+		{
+			MethodName: "Offer",
+			Handler:    _WorkbenchService_Offer_Handler,
+		},
+		{
+			MethodName: "CurrentSession",
+			Handler:    _WorkbenchService_CurrentSession_Handler,
+		},
+		{
+			MethodName: "OpenSession",
+			Handler:    _WorkbenchService_OpenSession_Handler,
+		},
+		{
+			MethodName: "CheckPlacement",
+			Handler:    _WorkbenchService_CheckPlacement_Handler,
 		},
 	},
 	Streams:  []grpc.StreamDesc{},

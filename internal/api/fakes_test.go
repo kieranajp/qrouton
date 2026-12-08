@@ -14,19 +14,6 @@ import (
 	"google.golang.org/grpc"
 )
 
-type fakeClient struct{}
-
-func (f *fakeClient) Focused() bool                        { return false }
-func (f *fakeClient) Raise()                               {}
-func (f *fakeClient) SessionShown(string)                  {}
-func (f *fakeClient) Supports(core.Capability) bool        { return false }
-func (f *fakeClient) Reveal(string) error                  { return core.ErrNoRevealCommand }
-func (f *fakeClient) OpenText(string) error                { return core.ErrNoOpenTextCommand }
-func (f *fakeClient) CopyImage(string) error               { return core.ErrNoCopyImageCommand }
-func (f *fakeClient) CopyFile(string) error                { return core.ErrNoCopyFileCommand }
-func (f *fakeClient) ChooseDirectory(bool) (string, error) { return "", core.ErrNoDirectoryPicker }
-func (f *fakeClient) Chime(string)                         {}
-
 // fakeOllama has no model and holds a pull open until its context ends.
 type fakeOllama struct {
 	probes atomic.Int32
@@ -67,8 +54,8 @@ func serveHub(t *testing.T, ollama core.OllamaClient, events core.Events, hub *H
 	}
 	t.Cleanup(func() { _ = os.Remove(socket) })
 	root := t.TempDir()
-	kernel := core.New(core.Options{Root: root, Config: &config.Config{Root: root}, Ollama: ollama}, &fakeClient{}, events)
-	p, err := Start(kernel, hub, socket, "test-build")
+	remote := NewRemote(hub)
+	p, err := Serve(core.New(core.Options{Root: root, Config: &config.Config{Root: root}, Ollama: ollama}, remote, events), remote, socket, "test-build")
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -533,7 +533,7 @@ func TestViewOffersTheFolderPickerOnlyWhereTheClientHasOne(t *testing.T) {
 	if view, _ := profiles.View(); view.CanChooseFolder {
 		t.Fatal("the view offers a folder picker the client cannot show")
 	}
-	client.choose = func(bool) (string, error) { return "/picked", nil }
+	client.canChoose = true
 	if view, _ := profiles.View(); !view.CanChooseFolder {
 		t.Fatal("the view hides the folder picker the client has")
 	}

@@ -121,6 +121,18 @@ func (h *Hub) subscribe(client string, after uint64) (sub *subscriber, missed []
 	return sub, missed, resync, h.seq
 }
 
+// live reports whether client has a stream subscribed.
+func (h *Hub) live(client string) bool {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	for sub := range h.subs {
+		if sub.client == client {
+			return true
+		}
+	}
+	return false
+}
+
 func (h *Hub) unsubscribe(sub *subscriber) {
 	h.mu.Lock()
 	defer h.mu.Unlock()

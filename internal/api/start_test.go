@@ -62,10 +62,8 @@ func serveStarts(t *testing.T, runners []assembly.Runner, create func(context.Co
 	}
 	t.Cleanup(func() { _ = os.Remove(socket) })
 	root := t.TempDir()
-	hub := NewHub()
-	kernel := core.New(core.Options{Root: root, Config: &config.Config{Root: root, Orgs: []string{"acme"}},
-		Launcher: &fakeLauncher{runners: runners}, CreateSession: create}, &fakeClient{}, hub)
-	p, err := Start(kernel, hub, socket, "test-build")
+	p, err := Start(core.Options{Root: root, Config: &config.Config{Root: root, Orgs: []string{"acme"}},
+		Launcher: &fakeLauncher{runners: runners}, CreateSession: create}, socket, "test-build")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -198,7 +196,7 @@ func TestEachStartRefusalCrossesTheWireWithItsReasonAndCode(t *testing.T) {
 	}
 	refusedWith(t, err, codes.ResourceExhausted, "START_BUSY", core.ErrStartBusy)
 
-	p.Core.CancelStarts()
+	p.core.CancelStarts()
 	for range 5 {
 		refusedWith(t, <-results, codes.Unavailable, "SHUTTING_DOWN", core.ErrShuttingDown)
 	}
@@ -252,7 +250,7 @@ func TestCloseWithAStartInFlightReturns(t *testing.T) {
 	select {
 	case <-closed:
 	case <-time.After(5 * time.Second):
-		p.Core.CancelStarts()
+		p.core.CancelStarts()
 		<-closed
 		t.Fatal("Close waited on a start in flight")
 	}
@@ -281,10 +279,8 @@ func TestAStartOnAMissingProfileStaysUnclassified(t *testing.T) {
 	}
 	t.Cleanup(func() { _ = os.Remove(socket) })
 	root := t.TempDir()
-	hub := NewHub()
 	cfg := &config.Config{Root: root, Orgs: []string{"acme"}, BrowserStart: config.BrowserStart{Runner: "claude", Profile: "ghost"}}
-	kernel := core.New(core.Options{Root: root, Config: cfg, Launcher: &fakeLauncher{runners: installed}}, &fakeClient{}, hub)
-	p, err := Start(kernel, hub, socket, "test-build")
+	p, err := Start(core.Options{Root: root, Config: cfg, Launcher: &fakeLauncher{runners: installed}}, socket, "test-build")
 	if err != nil {
 		t.Fatal(err)
 	}

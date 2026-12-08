@@ -10,11 +10,15 @@ import (
 	"github.com/kieranajp/qrouton/internal/core"
 )
 
+// server starts the core on socket and serves it in this process.
+type server func(socket, build string) (*api.InProcess, error)
+
 // inProcess is the core served in this process, the clients the adapters call
 // it through once Hello has named this client, and the translator that carries
 // its events to the pages.
 type inProcess struct {
 	*api.InProcess
+	workbench  qroutonv1.WorkbenchServiceClient
 	ollama     qroutonv1.OllamaServiceClient
 	terminals  *terminals
 	sessions   qroutonv1.SessionServiceClient
@@ -35,15 +39,18 @@ type inProcess struct {
 	translated chan struct{}
 }
 
-func startInProcess(kernel *core.Core, hub *api.Hub, socket, version string, emit emitter) (*inProcess, error) {
-	served, err := api.Start(kernel, hub, socket, api.Build(version))
+// startInProcess serves the core, says Hello with what local can answer, and
+// answers the core's calls with local from then on.
+func startInProcess(serve server, socket, version string, emit emitter, local core.Client) (*inProcess, error) {
+	served, err := serve(socket, api.Build(version))
 	if err != nil {
 		return nil, err
 	}
 	hello, err := qroutonv1.NewWorkbenchServiceClient(served.Conn).Hello(context.Background(), &qroutonv1.HelloRequest{
-		Protocol:   api.ProtocolVersion,
-		Build:      api.Build(version),
-		ClientName: applicationName,
+		Protocol:     api.ProtocolVersion,
+		Build:        api.Build(version),
+		ClientName:   applicationName,
+		Capabilities: advertised(local),
 	})
 	if err != nil {
 		served.Close()
@@ -54,10 +61,11 @@ func startInProcess(kernel *core.Core, hub *api.Hub, socket, version string, emi
 	terminals := newTerminals(qroutonv1.NewTerminalServiceClient(conn))
 	windows := qroutonv1.NewWindowServiceClient(conn)
 	events := &translator{
-		events:    qroutonv1.NewEventServiceClient(conn),
-		windows:   windows,
-		terminals: terminals,
-		emit:      emit,
+		events:       qroutonv1.NewEventServiceClient(conn),
+		windows:      windows,
+		terminals:    terminals,
+		emit:         emit,
+		capabilities: &answerer{ctx: ctx, local: local, answers: qroutonv1.NewCapabilityServiceClient(conn)},
 	}
 	stream, err := events.subscribe(ctx)
 	if err != nil {
@@ -67,6 +75,7 @@ func startInProcess(kernel *core.Core, hub *api.Hub, socket, version string, emi
 	}
 	in := &inProcess{
 		InProcess:  served,
+		workbench:  qroutonv1.NewWorkbenchServiceClient(conn),
 		ollama:     qroutonv1.NewOllamaServiceClient(conn),
 		terminals:  terminals,
 		sessions:   qroutonv1.NewSessionServiceClient(conn),

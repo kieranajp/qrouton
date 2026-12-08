@@ -32,7 +32,7 @@ func stall(t *testing.T, r *fakeRenderer) func() {
 // overflow ends a stalled translator's stream by filling its queue.
 func overflow(a *adapterWorkbench) {
 	for range 8 * 4096 {
-		a.opts.hub.AssemblyRequested("flood")
+		hubOf(a.kernel).AssemblyRequested("flood")
 	}
 }
 
@@ -219,7 +219,7 @@ func firstMount(t *testing.T, a *adapterWorkbench, id string) bool {
 // the last one either attach produced.
 func passMount(t *testing.T, a *adapterWorkbench) {
 	t.Helper()
-	a.opts.hub.AssemblyRequested("after-mount")
+	hubOf(a.kernel).AssemblyRequested("after-mount")
 	waitFor(t, "the page to pass the mount", func() bool {
 		a.r.mu.Lock()
 		defer a.r.mu.Unlock()

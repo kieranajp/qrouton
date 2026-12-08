@@ -32,15 +32,15 @@ import (
 // core asked of it. Its local actions are unset until a test sets one, which is
 // the client that cannot do that thing.
 type fakeClient struct {
-	mu       sync.Mutex
-	events   map[string]any
-	shown    []string
-	raised   int
-	inFront  atomic.Bool
-	reveal   func(path string) error
-	openText func(path string) error
-	choose   func(showHidden bool) (string, error)
-	rung     []string
+	mu        sync.Mutex
+	events    map[string]any
+	shown     []string
+	raised    int
+	inFront   atomic.Bool
+	reveal    func(path string) error
+	openText  func(path string) error
+	canChoose bool
+	rung      []string
 }
 
 func newFakeClient() *fakeClient {
@@ -68,7 +68,7 @@ func (f *fakeClient) SessionShown(root string) {
 }
 
 func (f *fakeClient) Supports(c Capability) bool {
-	return (c == CapabilityOpenText && f.openText != nil) || (c == CapabilityChooseDirectory && f.choose != nil)
+	return (c == CapabilityOpenText && f.openText != nil) || (c == CapabilityChooseDirectory && f.canChoose)
 }
 
 func (f *fakeClient) Reveal(path string) error {
@@ -88,13 +88,6 @@ func (f *fakeClient) OpenText(path string) error {
 func (f *fakeClient) CopyImage(string) error { return ErrUnavailable }
 
 func (f *fakeClient) CopyFile(string) error { return ErrUnavailable }
-
-func (f *fakeClient) ChooseDirectory(showHidden bool) (string, error) {
-	if f.choose == nil {
-		return "", ErrUnavailable
-	}
-	return f.choose(showHidden)
-}
 
 func (f *fakeClient) Chime(sessionRoot string) {
 	f.mu.Lock()

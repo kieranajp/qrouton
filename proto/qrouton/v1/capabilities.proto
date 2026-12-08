@@ -1,0 +1,68 @@
+syntax = "proto3";
+
+package qrouton.v1;
+
+option go_package = "github.com/kieranajp/qrouton/internal/api/gen/qrouton/v1;qroutonv1";
+
+// CapabilityService carries a client's replies to the calls the core makes on
+// the machine the human sits at.
+service CapabilityService {
+  // Answer replies to the CapabilityRequest with the same id. Only the client
+  // the request went to may answer it, and only while the core still waits.
+  rpc Answer(CapabilityServiceAnswerRequest) returns (CapabilityServiceAnswerResponse);
+}
+
+message CapabilityServiceAnswerRequest {
+  uint64 id = 1;
+  // error is set when the call failed, even with empty text.
+  optional string error = 2;
+  // unavailable says the client cannot make this call at all.
+  bool unavailable = 3;
+  bool focused = 4;
+}
+
+message CapabilityServiceAnswerResponse {}
+
+// CapabilityRequest is a call the core makes on one client. An id of zero
+// takes no answer. Paths are bytes, since a filename need not be UTF-8.
+message CapabilityRequest {
+  uint64 id = 1;
+  oneof call {
+    FocusedCall focused = 2;
+    RaiseCall raise = 3;
+    SessionShownCall session_shown = 4;
+    RevealCall reveal = 5;
+    OpenTextCall open_text = 6;
+    CopyImageCall copy_image = 7;
+    CopyFileCall copy_file = 8;
+    ChimeCall chime = 9;
+  }
+}
+
+message FocusedCall {}
+
+message RaiseCall {}
+
+message SessionShownCall {
+  bytes root = 1;
+}
+
+message RevealCall {
+  bytes path = 1;
+}
+
+message OpenTextCall {
+  bytes path = 1;
+}
+
+message CopyImageCall {
+  bytes path = 1;
+}
+
+message CopyFileCall {
+  bytes path = 1;
+}
+
+message ChimeCall {
+  bytes session_root = 1;
+}

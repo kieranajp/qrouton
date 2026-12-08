@@ -21,6 +21,10 @@ var (
 	ErrAssetChanged     = errors.New("the asset changed on disk since it was first read")
 	ErrBrowserServing   = errors.New("the browser endpoint is already serving, or this server has closed")
 	ErrTrailingData     = errors.New("the body holds more than one JSON value")
+	ErrNoAnswer         = errors.New("the client did not answer in time")
+	ErrNoCall           = errors.New("no call awaits this client's answer with that id")
+	// ErrNoStream is a call whose clients took no request, such as one whose stream is reconnecting.
+	ErrNoStream = core.Unavailable("no client that can do this is listening right now; try again")
 )
 
 // errorDomain names qrouton as the owner of every ErrorInfo reason below.
@@ -97,6 +101,8 @@ var wireErrors = []struct {
 	{ticket.ErrTokenRejected, codes.FailedPrecondition, "TICKET_TOKEN_REJECTED"},
 	{ErrNoSubscriber, codes.FailedPrecondition, "NO_SUBSCRIBER"},
 	{ErrAssetChanged, codes.Aborted, "ASSET_CHANGED"},
+	{ErrNoAnswer, codes.DeadlineExceeded, "NO_ANSWER"},
+	{ErrNoCall, codes.NotFound, "NO_CALL"},
 }
 
 // ToStatus is the status a call fails with for err, carrying the reason of

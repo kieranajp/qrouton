@@ -72,14 +72,12 @@ func TestCloseDuringADashboardRefreshWritesNoPullsCacheAfterwards(t *testing.T) 
 		t.Fatal(err)
 	}
 	defer os.Remove(socket)
-	hub := NewHub()
-	kernel := core.New(core.Options{
+	p, err := Start(core.Options{
 		Root:             root,
 		Config:           &config.Config{Root: root},
 		GitHubCredential: func(context.Context) (github.Credential, string) { return github.CredentialCLI, "token" },
 		GitHubClient:     &http.Client{Transport: toServer{server: server, next: transport}},
-	}, &fakeClient{}, hub)
-	p, err := Start(kernel, hub, socket, "test-build")
+	}, socket, "test-build")
 	if err != nil {
 		t.Fatal(err)
 	}

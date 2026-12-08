@@ -42,6 +42,8 @@ func (c *localClient) Supports(capability core.Capability) bool {
 		return len(c.launcher.CopyFile("")) > 0
 	case core.CapabilityChooseDirectory:
 		return c.choose != nil
+	case core.CapabilityWindow, core.CapabilityChime:
+		return true
 	}
 	return false
 }

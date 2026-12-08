@@ -13,7 +13,6 @@ type Client interface {
 	OpenText(path string) error
 	CopyImage(path string) error
 	CopyFile(path string) error
-	ChooseDirectory(showHidden bool) (string, error)
 	// Chime takes the session root because the local client rings that
 	// session's own notify script.
 	Chime(sessionRoot string)
@@ -23,9 +22,33 @@ type Client interface {
 type Capability string
 
 const (
-	CapabilityReveal          Capability = "reveal"
-	CapabilityOpenText        Capability = "openText"
-	CapabilityCopyImage       Capability = "copyImage"
-	CapabilityCopyFile        Capability = "copyFile"
+	CapabilityReveal    Capability = "reveal"
+	CapabilityOpenText  Capability = "openText"
+	CapabilityCopyImage Capability = "copyImage"
+	CapabilityCopyFile  Capability = "copyFile"
+	// CapabilityChooseDirectory is a picker the page opens on its own client;
+	// the core only asks whether one exists.
 	CapabilityChooseDirectory Capability = "chooseDirectory"
+	// CapabilityWindow is Focused, Raise and SessionShown: a window a human watches.
+	CapabilityWindow Capability = "window"
+	CapabilityChime  Capability = "chime"
 )
+
+// Capabilities is every capability a client may advertise.
+var Capabilities = []Capability{CapabilityReveal, CapabilityOpenText, CapabilityCopyImage, CapabilityCopyFile,
+	CapabilityChooseDirectory, CapabilityWindow, CapabilityChime}
+
+// Unsupported is the refusal of a call no client can make.
+func (c Capability) Unsupported() error {
+	switch c {
+	case CapabilityReveal:
+		return ErrNoRevealCommand
+	case CapabilityOpenText:
+		return ErrNoOpenTextCommand
+	case CapabilityCopyImage:
+		return ErrNoCopyImageCommand
+	case CapabilityCopyFile:
+		return ErrNoCopyFileCommand
+	}
+	return ErrUnavailable
+}

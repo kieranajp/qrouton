@@ -36,7 +36,7 @@ func (p *InProcess) ServeBrowser(cfg *config.Config, port int) error {
 	if err != nil {
 		return err
 	}
-	handler := &browserHandler{cfg: cfg, token: []byte(token), port: listener.Addr().(*net.TCPAddr).Port, start: p.Core.Assembly}
+	handler := &browserHandler{cfg: cfg, token: []byte(token), port: listener.Addr().(*net.TCPAddr).Port, start: p.core.Assembly}
 	return p.serveBrowser(listener, handler)
 }
 

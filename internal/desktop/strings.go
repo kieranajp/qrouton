@@ -99,6 +99,8 @@ const reattachLogFormat = "event stream: cannot list terminals to attach again: 
 
 const browserStartLogFormat = "browser start: not serving: %v"
 
+const answerLogFormat = "capability: cannot answer the core: %v"
+
 const viewMenuLabel = "View"
 
 const (

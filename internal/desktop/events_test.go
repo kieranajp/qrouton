@@ -30,7 +30,7 @@ func translated(t *testing.T) (*api.Hub, *fakeRenderer) {
 	r := newFakeRenderer()
 	kernel := testWorkbench(t, r, &opts)
 	translate(t, kernel, &opts, r)
-	return opts.hub, r
+	return hubOf(kernel), r
 }
 
 func emitted(t *testing.T, r *fakeRenderer, name string) []byte {
@@ -157,13 +157,15 @@ func TestClosingWithALiveTranslatorLeavesNoGoroutine(t *testing.T) {
 	opts, _ := testOptions(t)
 	opts.Config = &config.Config{Root: opts.Root}
 	r := newFakeRenderer()
-	opts.hub = api.NewHub()
-	kernel := core.New(coreOptions(opts, func() {}), newLocalClient(r, opts.Launcher, nil), opts.hub)
-	in, err := startInProcess(kernel, opts.hub, opts.Socket, "", r.Emit)
+	hub := api.NewHub()
+	remote := api.NewRemote(hub)
+	kernel := core.New(coreOptions(opts, func() {}), remote, hub)
+	in, err := startInProcess(func(socket, build string) (*api.InProcess, error) { return api.Serve(kernel, remote, socket, build) },
+		opts.Socket, "", r.Emit, newLocalClient(r, opts.Launcher, nil))
 	if err != nil {
 		t.Fatal(err)
 	}
-	opts.hub.UIScale(90)
+	hub.UIScale(90)
 	emitted(t, r, uiScaleEvent)
 	in.Close()
 }

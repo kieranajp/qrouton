@@ -1,12 +1,14 @@
 package api
 
 import (
+	"cmp"
 	"context"
 	"runtime/debug"
 	"slices"
 	"sync"
 
 	qroutonv1 "github.com/kieranajp/qrouton/internal/api/gen/qrouton/v1"
+	"github.com/kieranajp/qrouton/internal/core"
 	"github.com/kieranajp/qrouton/internal/randomid"
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/codes"
@@ -44,19 +46,50 @@ type client struct {
 	name         string
 	build        string
 	capabilities []string
+	// hello orders clients by when they said Hello.
+	hello uint64
 }
 
 type clients struct {
-	mu   sync.Mutex
-	byID map[string]client
+	mu    sync.Mutex
+	byID  map[string]client
+	hello uint64
+}
+
+func newClients() *clients {
+	return &clients{byID: map[string]client{}}
 }
 
 func (c *clients) add(next client) string {
 	id := randomid.Hex(16)
 	c.mu.Lock()
 	defer c.mu.Unlock()
+	c.hello++
+	next.hello = c.hello
 	c.byID[id] = next
 	return id
+}
+
+// advertising names every client that advertised capability, newest first.
+func (c *clients) advertising(capability core.Capability) []string {
+	type ranked struct {
+		id    string
+		hello uint64
+	}
+	c.mu.Lock()
+	var found []ranked
+	for id, known := range c.byID {
+		if slices.Contains(known.capabilities, string(capability)) {
+			found = append(found, ranked{id: id, hello: known.hello})
+		}
+	}
+	c.mu.Unlock()
+	slices.SortFunc(found, func(a, b ranked) int { return cmp.Compare(b.hello, a.hello) })
+	ids := make([]string, len(found))
+	for i, known := range found {
+		ids[i] = known.id
+	}
+	return ids
 }
 
 func clientID(ctx context.Context) string {
@@ -78,6 +111,7 @@ type workbenchService struct {
 	qroutonv1.UnimplementedWorkbenchServiceServer
 	build   string
 	clients *clients
+	core    *core.Core
 }
 
 // Hello accepts a different build, which the client reports, but not a different protocol.
@@ -120,4 +154,32 @@ func (i identified) Invoke(ctx context.Context, method string, args, reply any, 
 
 func (i identified) NewStream(ctx context.Context, desc *grpc.StreamDesc, method string, opts ...grpc.CallOption) (grpc.ClientStream, error) {
 	return i.conn.NewStream(metadata.AppendToOutgoingContext(ctx, ClientHeader, i.id), desc, method, opts...)
+}
+
+func (w *workbenchService) Offer(_ context.Context, req *qroutonv1.WorkbenchServiceOfferRequest) (*qroutonv1.WorkbenchServiceOfferResponse, error) {
+	outcome, err := w.core.Offer(req.GetUrl(), req.GetPrompt())
+	if err != nil {
+		return nil, err
+	}
+	return &qroutonv1.WorkbenchServiceOfferResponse{Outcome: outcome}, nil
+}
+
+func (w *workbenchService) CurrentSession(context.Context, *qroutonv1.WorkbenchServiceCurrentSessionRequest) (*qroutonv1.WorkbenchServiceCurrentSessionResponse, error) {
+	resp := &qroutonv1.WorkbenchServiceCurrentSessionResponse{}
+	if shown := w.core.Sessions.Current(); shown != nil {
+		resp.Root = []byte(shown.Root())
+	}
+	return resp, nil
+}
+
+func (w *workbenchService) OpenSession(_ context.Context, req *qroutonv1.WorkbenchServiceOpenSessionRequest) (*qroutonv1.WorkbenchServiceOpenSessionResponse, error) {
+	if err := w.core.OpenSession(string(req.GetRoot()), req.GetResume()); err != nil {
+		return nil, err
+	}
+	return &qroutonv1.WorkbenchServiceOpenSessionResponse{}, nil
+}
+
+func (w *workbenchService) CheckPlacement(context.Context, *qroutonv1.WorkbenchServiceCheckPlacementRequest) (*qroutonv1.WorkbenchServiceCheckPlacementResponse, error) {
+	w.core.Placement.CheckInBackground()
+	return &qroutonv1.WorkbenchServiceCheckPlacementResponse{}, nil
 }
