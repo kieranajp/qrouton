@@ -66,6 +66,59 @@
   "AssemblyRequested": {
     "ticket": ""
   },
+  "AssemblySeed": {
+    "entropy": "",
+    "generation": 0,
+    "ticket": ""
+  },
+  "AssemblyServiceBeginRequest": {},
+  "AssemblyServiceBeginResponse": {
+    "seed": null
+  },
+  "AssemblyServiceCheckRequest": {
+    "draft": null
+  },
+  "AssemblyServiceCheckResponse": {
+    "problems": []
+  },
+  "AssemblyServiceCheckSlugRequest": {
+    "draft": null
+  },
+  "AssemblyServiceCheckSlugResponse": {
+    "problems": []
+  },
+  "AssemblyServiceCreateRequest": {
+    "draft": null
+  },
+  "AssemblyServiceCreateResponse": {},
+  "AssemblyServiceEndRequest": {
+    "generation": "0"
+  },
+  "AssemblyServiceEndResponse": {},
+  "AssemblyServiceFetchRequest": {
+    "url": ""
+  },
+  "AssemblyServiceFetchResponse": {
+    "ticket": null
+  },
+  "AssemblyServicePendingRequest": {},
+  "AssemblyServicePendingResponse": {
+    "ticket": ""
+  },
+  "AssemblyServicePrefixesRequest": {},
+  "AssemblyServicePrefixesResponse": {
+    "prefixes": []
+  },
+  "AssemblyServicePreviewRequest": {
+    "draft": null
+  },
+  "AssemblyServicePreviewResponse": {
+    "branch": ""
+  },
+  "AssemblyServiceRunnersRequest": {},
+  "AssemblyServiceRunnersResponse": {
+    "runners": []
+  },
   "AssetRef": {
     "token": ""
   },
@@ -97,6 +150,11 @@
     "terminalId": ""
   },
   "AttachResponse": {},
+  "BranchList": {
+    "branches": [],
+    "default": "",
+    "error": ""
+  },
   "BugReport": {
     "id": "",
     "message": "",
@@ -224,8 +282,48 @@
     "source": "",
     "url": ""
   },
+  "DraftInput": {
+    "branchDescription": "",
+    "description": "",
+    "entropy": "",
+    "mode": "",
+    "name": "",
+    "prefix": "",
+    "profile": "",
+    "repos": [],
+    "runner": "",
+    "ticket": ""
+  },
+  "DraftProblem": {
+    "field": "",
+    "message": ""
+  },
   "Event": {
     "seq": "0"
+  },
+  "FirstRunInput": {
+    "orgs": [],
+    "root": "",
+    "thoughts": ""
+  },
+  "FirstRunResult": {
+    "relaunching": false
+  },
+  "FirstRunServiceLoginRequest": {},
+  "FirstRunServiceLoginResponse": {
+    "login": ""
+  },
+  "FirstRunServiceSaveRequest": {
+    "input": null
+  },
+  "FirstRunServiceSaveResponse": {
+    "result": null
+  },
+  "FirstRunServiceThoughtsDefaultRequest": {
+    "root": ""
+  },
+  "FirstRunServiceThoughtsDefaultResponse": {
+    "thoughts": ""
   },
   "GitHubPullRequest": {
     "author": "",
@@ -237,6 +335,18 @@
     "title": "",
     "updatedAt": null,
     "url": ""
+  },
+  "GitHubStatus": {
+    "check": "",
+    "login": "",
+    "state": "",
+    "variable": ""
+  },
+  "HeldRepo": {
+    "base": "",
+    "id": "",
+    "locked": false,
+    "role": ""
   },
   "HelloRequest": {
     "build": "",
@@ -252,6 +362,12 @@
   "LineInterval": {
     "line": 0,
     "to": 0
+  },
+  "LinearView": {
+    "error": "",
+    "path": "",
+    "replaces": false,
+    "snippet": ""
   },
   "ListTerminalsRequest": {
     "session": ""
@@ -271,9 +387,170 @@
   "OrgsChanged": {
     "orgs": []
   },
+  "PickerFields": {
+    "branch": "",
+    "repos": []
+  },
+  "PickerInput": {
+    "repos": [],
+    "upgrades": []
+  },
+  "PickerServiceAbortRequest": {
+    "slug": ""
+  },
+  "PickerServiceAbortResponse": {
+    "running": false
+  },
+  "PickerServiceCancelRequest": {
+    "requestId": "",
+    "slug": ""
+  },
+  "PickerServiceCancelResponse": {},
+  "PickerServiceConfirmRequest": {
+    "input": null,
+    "requestId": "",
+    "slug": ""
+  },
+  "PickerServiceConfirmResponse": {},
+  "PickerServiceEscalateRequest": {
+    "slug": ""
+  },
+  "PickerServiceEscalateResponse": {},
+  "PickerServiceLoadRequest": {
+    "slug": ""
+  },
+  "PickerServiceLoadResponse": {
+    "fields": null
+  },
+  "PlacementItem": {
+    "detail": "",
+    "from": null,
+    "name": "",
+    "reason": "",
+    "slug": "",
+    "state": "",
+    "to": null
+  },
+  "PlacementOutcome": {
+    "detail": "",
+    "result": "",
+    "slug": ""
+  },
+  "PlacementRoot": {
+    "id": "",
+    "path": ""
+  },
+  "PlacementRow": {
+    "detail": "",
+    "from": null,
+    "leaving": false,
+    "name": "",
+    "reason": "",
+    "slug": "",
+    "state": "",
+    "to": null
+  },
+  "PlacementServiceCheckRequest": {},
+  "PlacementServiceCheckResponse": {},
+  "PlacementServiceCloseRequest": {},
+  "PlacementServiceCloseResponse": {},
+  "PlacementServiceMoveRequest": {
+    "slugs": []
+  },
+  "PlacementServiceMoveResponse": {
+    "outcomes": []
+  },
+  "PlacementServiceReportRequest": {},
+  "PlacementServiceReportResponse": {
+    "view": null
+  },
+  "PlacementView": {
+    "leavingNote": "",
+    "misplaced": [],
+    "pending": [],
+    "relaunchNote": "",
+    "skipped": []
+  },
   "Profile": {
     "id": "",
     "label": ""
+  },
+  "ProfileInput": {
+    "dir": "",
+    "label": "",
+    "runner": ""
+  },
+  "ProfileRow": {
+    "dir": "",
+    "id": "",
+    "label": "",
+    "sessions": 0,
+    "uncounted": false
+  },
+  "ProfileRunner": {
+    "credentials": [],
+    "id": "",
+    "label": "",
+    "profiles": [],
+    "warning": ""
+  },
+  "ProfileServiceAddRequest": {
+    "input": null
+  },
+  "ProfileServiceAddResponse": {
+    "view": null
+  },
+  "ProfileServiceDeleteRequest": {
+    "id": "",
+    "runner": ""
+  },
+  "ProfileServiceDeleteResponse": {
+    "view": null
+  },
+  "ProfileServiceRenameRequest": {
+    "id": "",
+    "label": "",
+    "runner": ""
+  },
+  "ProfileServiceRenameResponse": {
+    "view": null
+  },
+  "ProfileServiceSignInRequest": {
+    "id": "",
+    "runner": ""
+  },
+  "ProfileServiceSignInResponse": {
+    "windowId": ""
+  },
+  "ProfileServiceStatusRequest": {},
+  "ProfileServiceStatusResponse": {
+    "statuses": []
+  },
+  "ProfileServiceSuggestRequest": {
+    "label": "",
+    "runner": ""
+  },
+  "ProfileServiceSuggestResponse": {
+    "suggestion": null
+  },
+  "ProfileServiceViewRequest": {},
+  "ProfileServiceViewResponse": {
+    "view": null
+  },
+  "ProfileStatus": {
+    "email": "",
+    "profile": "",
+    "runner": "",
+    "state": ""
+  },
+  "ProfileSuggestion": {
+    "dir": "",
+    "id": ""
+  },
+  "ProfilesView": {
+    "canChooseFolder": false,
+    "runners": [],
+    "sessionShown": false
   },
   "PullRequest": {},
   "PullRequestList": {
@@ -286,6 +563,16 @@
     "line": 0,
     "request": 0,
     "svg": ""
+  },
+  "RepoPick": {
+    "base": "",
+    "id": "",
+    "role": ""
+  },
+  "RepoSelection": {
+    "Base": "",
+    "Repo": null,
+    "Role": ""
   },
   "RepoStat": {
     "commits": 0,
@@ -314,15 +601,53 @@
     "repos": [],
     "state": ""
   },
+  "RepositoryServiceBranchesRequest": {
+    "id": ""
+  },
+  "RepositoryServiceBranchesResponse": {
+    "branches": null
+  },
+  "RepositoryServiceCachedRequest": {},
+  "RepositoryServiceCachedResponse": {
+    "repos": []
+  },
+  "RepositoryServiceListOrgsRequest": {},
+  "RepositoryServiceListOrgsResponse": {
+    "orgs": []
+  },
+  "RepositoryServiceRefreshRequest": {},
+  "RepositoryServiceRefreshResponse": {
+    "generation": 0
+  },
+  "RepositoryServiceSelectRequest": {
+    "picks": []
+  },
+  "RepositoryServiceSelectResponse": {
+    "selections": []
+  },
   "ResizeRequest": {
     "size": null,
     "terminalId": ""
   },
   "ResizeResponse": {},
   "Resync": {},
+  "Runner": {
+    "id": "",
+    "installed": false,
+    "label": "",
+    "profile": "",
+    "profileLabel": ""
+  },
+  "RunnerLegend": {
+    "id": "",
+    "label": ""
+  },
   "RunnerProfiles": {
     "profiles": [],
     "runner": ""
+  },
+  "SaveResult": {
+    "restartRequired": false
   },
   "SessionDigest": {
     "at": "",
@@ -438,6 +763,62 @@
     "size": null,
     "terminalId": ""
   },
+  "SettingsInput": {
+    "chime": false,
+    "editor": "",
+    "launch": "",
+    "orgs": [],
+    "root": "",
+    "stickers": [],
+    "thoughts": null,
+    "uiScale": 0
+  },
+  "SettingsPinned": {
+    "orgs": false,
+    "root": false
+  },
+  "SettingsServiceAdjustUIScaleRequest": {
+    "action": ""
+  },
+  "SettingsServiceAdjustUIScaleResponse": {
+    "scale": 0
+  },
+  "SettingsServiceGitHubStatusRequest": {},
+  "SettingsServiceGitHubStatusResponse": {
+    "status": null
+  },
+  "SettingsServiceInstallLinearRequest": {},
+  "SettingsServiceInstallLinearResponse": {
+    "linear": null
+  },
+  "SettingsServiceLoadRequest": {},
+  "SettingsServiceLoadResponse": {
+    "view": null
+  },
+  "SettingsServiceOpenConfigRequest": {},
+  "SettingsServiceOpenConfigResponse": {},
+  "SettingsServiceRelaunchRequest": {},
+  "SettingsServiceRelaunchResponse": {},
+  "SettingsServiceSaveRequest": {
+    "input": null
+  },
+  "SettingsServiceSaveResponse": {
+    "result": null
+  },
+  "SettingsView": {
+    "chime": false,
+    "editor": "",
+    "launch": "",
+    "linear": null,
+    "orgs": [],
+    "pinned": null,
+    "root": "",
+    "runners": [],
+    "stickers": [],
+    "thoughts": null,
+    "uiScale": 0,
+    "uiScaleSteps": []
+  },
   "Stages": {
     "implement": false,
     "plan": false,
@@ -487,6 +868,26 @@
   "TerminalSize": {
     "cols": 0,
     "rows": 0
+  },
+  "ThoughtsInput": {
+    "default": "",
+    "roots": []
+  },
+  "ThoughtsRow": {
+    "id": "",
+    "missing": false,
+    "orgs": "",
+    "path": ""
+  },
+  "ThoughtsView": {
+    "default": "",
+    "derived": "",
+    "roots": []
+  },
+  "TicketFields": {
+    "body": "",
+    "branchDescription": "",
+    "title": ""
   },
   "TodoDocument": {
     "open": 0,

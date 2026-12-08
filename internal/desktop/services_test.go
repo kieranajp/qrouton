@@ -739,97 +739,131 @@ func chromeRows() []adapterRow {
 	}
 }
 
-// assemblyCore is a core over an empty sessions root, with no launcher.
-func assemblyCore(t *testing.T) (*core.Core, string) {
+// assemblyCore is a core over an empty sessions root, with no launcher, served
+// in process.
+func assemblyCore(t *testing.T) (*core.Core, *inProcess, string) {
 	t.Helper()
 	t.Setenv("XDG_CACHE_HOME", t.TempDir())
 	root := t.TempDir()
-	return testWorkbench(t, newFakeRenderer(), &Options{Root: root, Config: &config.Config{Root: root}}), root
+	r := newFakeRenderer()
+	opts := &Options{Root: root, Config: &config.Config{Root: root}}
+	kernel := testWorkbench(t, r, opts)
+	return kernel, translate(t, kernel, opts, r), root
 }
 
 const offeredTicket = "https://linear.app/issue/LIF-2841"
 
 // unslugged is a draft with a name and no repositories, which Check refuses
 // for its repositories and CheckSlug passes unless its slug is taken.
-var unslugged = core.DraftInput{Name: "Cleanup", Entropy: "4f3a", Prefix: "feat"}
+var unslugged = json.RawMessage(`{"name":"Cleanup","entropy":"4f3a","prefix":"feat"}`)
 
 func refusedFor(err error, field assembly.Field) bool {
-	return err != nil && strings.HasPrefix(err.Error(), string(field)+":")
+	return err != nil && errors.Is(err, core.ErrDraftRefused) && strings.HasPrefix(err.Error(), string(field)+":")
+}
+
+// listOf parses the bare array an adapter handed the page, failing on the call's error.
+func listOf(t *testing.T) func(json.RawMessage, error) []any {
+	return func(raw json.RawMessage, err error) []any {
+		t.Helper()
+		if err != nil {
+			t.Fatal(err)
+		}
+		var got []any
+		if err := json.Unmarshal(raw, &got); err != nil {
+			t.Fatal(err)
+		}
+		return got
+	}
+}
+
+// entry is the i'th object of a page array.
+func entry(t *testing.T, list []any, i int) map[string]any {
+	t.Helper()
+	if i >= len(list) {
+		t.Fatalf("page array %v has no entry %d", list, i)
+	}
+	got, ok := list[i].(map[string]any)
+	if !ok {
+		t.Fatalf("page array entry %d = %v, want an object", i, list[i])
+	}
+	return got
 }
 
 func assemblyRows() []adapterRow {
 	return []adapterRow{
 		{"Assembly.Prefixes", func(t *testing.T) {
-			kernel, _ := assemblyCore(t)
-			if got := (&Assembly{assembly: kernel.Assembly}).Prefixes(); len(got) == 0 || !slices.Equal(got, assembly.Prefixes()) {
-				t.Fatalf("Prefixes = %v", got)
+			_, in, _ := assemblyCore(t)
+			if got, err := (&Assembly{assembly: in.assembly}).Prefixes(); err != nil || len(got) == 0 || !slices.Equal(got, assembly.Prefixes()) {
+				t.Fatalf("Prefixes = %v, %v", got, err)
 			}
 		}},
 		{"Assembly.Runners", func(t *testing.T) {
-			kernel, _ := assemblyCore(t)
-			if _, err := (&Assembly{assembly: kernel.Assembly}).Runners(); !errors.Is(err, core.ErrNoAgentCommand) {
+			_, in, _ := assemblyCore(t)
+			if _, err := (&Assembly{assembly: in.assembly}).Runners(); !errors.Is(err, core.ErrNoAgentCommand) {
 				t.Fatalf("Runners with no launcher = %v, want ErrNoAgentCommand", err)
 			}
 		}},
 		{"Assembly.Check", func(t *testing.T) {
-			kernel, _ := assemblyCore(t)
-			problems := (&Assembly{assembly: kernel.Assembly}).Check(unslugged)
-			if len(problems) != 1 || problems[0].Field != assembly.FieldRepos {
+			_, in, _ := assemblyCore(t)
+			problems := listOf(t)((&Assembly{assembly: in.assembly}).Check(unslugged))
+			if len(problems) != 1 || entry(t, problems, 0)["field"] != string(assembly.FieldRepos) {
 				t.Fatalf("Check of a draft with no repositories = %+v", problems)
 			}
 		}},
 		{"Assembly.CheckSlug", func(t *testing.T) {
-			kernel, root := assemblyCore(t)
+			_, in, root := assemblyCore(t)
 			if err := os.MkdirAll(filepath.Join(root, "cleanup-4f3a"), 0o755); err != nil {
 				t.Fatal(err)
 			}
-			problems := (&Assembly{assembly: kernel.Assembly}).CheckSlug(unslugged)
-			if len(problems) != 1 || problems[0].Field != assembly.FieldName {
+			problems := listOf(t)((&Assembly{assembly: in.assembly}).CheckSlug(unslugged))
+			if len(problems) != 1 || entry(t, problems, 0)["field"] != string(assembly.FieldName) {
 				t.Fatalf("CheckSlug of a taken slug = %+v", problems)
 			}
 		}},
 		{"Assembly.Preview", func(t *testing.T) {
-			kernel, _ := assemblyCore(t)
-			if got := (&Assembly{assembly: kernel.Assembly}).Preview(unslugged); got != "feat/cleanup-4f3a" {
-				t.Fatalf("Preview = %q", got)
+			_, in, _ := assemblyCore(t)
+			if got, err := (&Assembly{assembly: in.assembly}).Preview(unslugged); err != nil || got != "feat/cleanup-4f3a" {
+				t.Fatalf("Preview = %q, %v", got, err)
 			}
 		}},
 		{"Assembly.Fetch", func(t *testing.T) {
-			kernel, _ := assemblyCore(t)
-			if _, err := (&Assembly{assembly: kernel.Assembly}).Fetch("not a ticket"); !errors.Is(err, ticket.ErrUnsupportedProvider) {
+			_, in, _ := assemblyCore(t)
+			if _, err := (&Assembly{assembly: in.assembly}).Fetch("not a ticket"); !errors.Is(err, ticket.ErrUnsupportedProvider) {
 				t.Fatalf("Fetch of no ticket = %v, want ErrUnsupportedProvider", err)
 			}
 		}},
 		{"Assembly.Pending", func(t *testing.T) {
-			kernel, _ := assemblyCore(t)
+			kernel, in, _ := assemblyCore(t)
 			if _, err := kernel.Offer("lif-2841", ""); err != nil {
 				t.Fatal(err)
 			}
-			if got := (&Assembly{assembly: kernel.Assembly}).Pending(); got != offeredTicket {
-				t.Fatalf("Pending = %q", got)
+			if got, err := (&Assembly{assembly: in.assembly}).Pending(); err != nil || got != offeredTicket {
+				t.Fatalf("Pending = %q, %v", got, err)
 			}
 		}},
 		{"Assembly.Begin", func(t *testing.T) {
-			kernel, _ := assemblyCore(t)
+			kernel, in, _ := assemblyCore(t)
 			if _, err := kernel.Offer("lif-2841", ""); err != nil {
 				t.Fatal(err)
 			}
-			seed := (&Assembly{assembly: kernel.Assembly}).Begin()
-			if seed.Ticket != offeredTicket || seed.Generation == 0 || kernel.Assembly.Pending() != "" {
+			seed := pageOf(t)((&Assembly{assembly: in.assembly}).Begin())
+			if seed["ticket"] != offeredTicket || seed["generation"] == nil || seed["generation"] == float64(0) || kernel.Assembly.Pending() != "" {
 				t.Fatalf("Begin = %+v, pending %q", seed, kernel.Assembly.Pending())
 			}
 		}},
 		{"Assembly.End", func(t *testing.T) {
-			kernel, _ := assemblyCore(t)
+			kernel, in, _ := assemblyCore(t)
 			seed := kernel.Assembly.Begin()
-			(&Assembly{assembly: kernel.Assembly}).End(seed.Generation)
+			if err := (&Assembly{assembly: in.assembly}).End(uint64(seed.GetGeneration())); err != nil {
+				t.Fatal(err)
+			}
 			if outcome, err := kernel.Offer("lif-2841", ""); err != nil || outcome != assembly.OutcomeQueued {
 				t.Fatalf("an offer after End = %q, %v", outcome, err)
 			}
 		}},
 		{"Assembly.Create", func(t *testing.T) {
-			kernel, root := assemblyCore(t)
-			if err := (&Assembly{assembly: kernel.Assembly}).Create(unslugged); !refusedFor(err, assembly.FieldRepos) {
+			_, in, root := assemblyCore(t)
+			if err := (&Assembly{assembly: in.assembly}).Create(unslugged); !refusedFor(err, assembly.FieldRepos) {
 				t.Fatalf("Create with no editing repository = %v", err)
 			}
 			if _, err := os.Stat(filepath.Join(root, "cleanup-4f3a")); !os.IsNotExist(err) {
@@ -841,7 +875,7 @@ func assemblyRows() []adapterRow {
 
 // repositoriesCore is a core whose cached list holds acme/api, on a machine
 // with no GitHub credential, so nothing reaches the network.
-func repositoriesCore(t *testing.T) (*core.Core, *fakeRenderer) {
+func repositoriesCore(t *testing.T) (*inProcess, *fakeRenderer) {
 	t.Helper()
 	t.Setenv("XDG_CACHE_HOME", t.TempDir())
 	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
@@ -854,37 +888,41 @@ func repositoriesCore(t *testing.T) (*core.Core, *fakeRenderer) {
 	r := newFakeRenderer()
 	opts := &Options{Root: cfg.Root, Config: cfg}
 	kernel := testWorkbench(t, r, opts)
-	translate(t, kernel, opts, r)
-	return kernel, r
+	return translate(t, kernel, opts, r), r
 }
 
 func repositoriesRows() []adapterRow {
 	return []adapterRow{
 		{"Repositories.Cached", func(t *testing.T) {
-			kernel, _ := repositoriesCore(t)
-			if got := (&Repositories{repos: kernel.Repositories}).Cached(); len(got) != 1 || got[0].ID() != "acme/api" {
+			in, _ := repositoriesCore(t)
+			got := listOf(t)((&Repositories{repos: in.repos}).Cached())
+			if len(got) != 1 || entry(t, got, 0)["org"] != "acme" || entry(t, got, 0)["name"] != "api" {
 				t.Fatalf("Cached = %+v", got)
 			}
 		}},
 		{"Repositories.Select", func(t *testing.T) {
-			kernel, _ := repositoriesCore(t)
-			got := (&Repositories{repos: kernel.Repositories}).Select([]core.RepoPick{
-				{ID: "acme/api", Role: "editing", Base: "main"}, {ID: "acme/gone", Role: "editing"}})
-			if len(got) != 1 || got[0].Repo.ID() != "acme/api" || got[0].Base != "" {
+			in, _ := repositoriesCore(t)
+			got := listOf(t)((&Repositories{repos: in.repos}).Select(json.RawMessage(
+				`[{"id":"acme/api","role":"editing","base":"main"},{"id":"acme/gone","role":"editing"}]`)))
+			if len(got) != 1 {
+				t.Fatalf("Select = %+v", got)
+			}
+			repo, _ := entry(t, got, 0)["Repo"].(map[string]any)
+			if base, _ := entry(t, got, 0)["Base"].(string); repo["name"] != "api" || base != "" {
 				t.Fatalf("Select = %+v", got)
 			}
 		}},
 		{"Repositories.Branches", func(t *testing.T) {
-			kernel, _ := repositoriesCore(t)
-			got := (&Repositories{repos: kernel.Repositories}).Branches("acme/api")
-			if got.Default != "main" || !slices.Equal(got.Branches, []string{"main"}) || got.Error == "" {
+			in, _ := repositoriesCore(t)
+			got := pageOf(t)((&Repositories{repos: in.repos}).Branches("acme/api"))
+			if got["default"] != "main" || !slices.Equal(anyStrings(got["branches"]), []string{"main"}) || got["error"] == "" || got["error"] == nil {
 				t.Fatalf("Branches with no credential = %+v", got)
 			}
 		}},
 		{"Repositories.Refresh", func(t *testing.T) {
-			kernel, r := repositoriesCore(t)
-			if gen := (&Repositories{repos: kernel.Repositories}).Refresh(); gen != 1 {
-				t.Fatalf("Refresh answered generation %d", gen)
+			in, r := repositoriesCore(t)
+			if gen, err := (&Repositories{repos: in.repos}).Refresh(); err != nil || gen != 1 {
+				t.Fatalf("Refresh answered generation %d, %v", gen, err)
 			}
 			waitFor(t, "the refresh to complete", func() bool {
 				r.mu.Lock()
@@ -897,14 +935,27 @@ func repositoriesRows() []adapterRow {
 	}
 }
 
+// anyStrings is a page array of strings.
+func anyStrings(v any) []string {
+	var out []string
+	items, _ := v.([]any)
+	for _, item := range items {
+		s, _ := item.(string)
+		out = append(out, s)
+	}
+	return out
+}
+
 func orgsRows() []adapterRow {
 	return []adapterRow{
 		{"Orgs.List", func(t *testing.T) {
 			t.Setenv("XDG_CACHE_HOME", t.TempDir())
 			cfg := &config.Config{Root: t.TempDir(), Orgs: []string{"acme", "beta"}}
-			kernel := testWorkbench(t, newFakeRenderer(), &Options{Root: cfg.Root, Config: cfg})
-			if got := (&Orgs{orgs: kernel.Orgs}).List(); !slices.Equal(got, cfg.Orgs) {
-				t.Fatalf("List = %v", got)
+			r := newFakeRenderer()
+			opts := &Options{Root: cfg.Root, Config: cfg}
+			in := translate(t, testWorkbench(t, r, opts), opts, r)
+			if got, err := (&Orgs{repos: in.repos}).List(); err != nil || !slices.Equal(got, cfg.Orgs) {
+				t.Fatalf("List = %v, %v", got, err)
 			}
 		}},
 	}
@@ -914,7 +965,7 @@ func pickerRows() []adapterRow {
 	return []adapterRow{
 		{"Picker.Escalate", func(t *testing.T) {
 			a := newAdapterWorkbench(t)
-			if err := (&Picker{picker: a.kernel.Picker}).Escalate(a.slug()); err != nil {
+			if err := (&Picker{picker: a.in.picker}).Escalate(a.slug()); err != nil {
 				t.Fatal(err)
 			}
 			if a.kernel.Sessions.Current().PendingPicker() == nil {
@@ -927,15 +978,15 @@ func pickerRows() []adapterRow {
 				Repos: []session.ManifestRepo{{Org: "acme", Name: "x", Role: session.RepoRoleEditing, Branch: "feat/x"}}}); err != nil {
 				t.Fatal(err)
 			}
-			fields, err := (&Picker{picker: a.kernel.Picker}).Load(a.slug())
-			if err != nil || fields.Branch != "feat/x" || len(fields.Repos) != 1 ||
-				fields.Repos[0].ID != "acme/x" || !fields.Repos[0].Locked {
-				t.Fatalf("Load of a session holding acme/x = %+v, %v", fields, err)
+			fields := pageOf(t)((&Picker{picker: a.in.picker}).Load(a.slug()))
+			repos, _ := fields["repos"].([]any)
+			if fields["branch"] != "feat/x" || len(repos) != 1 || entry(t, repos, 0)["id"] != "acme/x" || entry(t, repos, 0)["locked"] != true {
+				t.Fatalf("Load of a session holding acme/x = %+v", fields)
 			}
 		}},
 		{"Picker.Confirm", func(t *testing.T) {
 			a := newAdapterWorkbench(t)
-			if err := (&Picker{picker: a.kernel.Picker}).Confirm(t.Context(), a.slug(), "", core.PickerInput{}); !refusedFor(err, assembly.FieldRepos) {
+			if err := (&Picker{picker: a.in.picker}).Confirm(t.Context(), a.slug(), "", json.RawMessage(`{}`)); !refusedFor(err, assembly.FieldRepos) {
 				t.Fatalf("confirming no editing repository = %v", err)
 			}
 		}},
@@ -945,7 +996,7 @@ func pickerRows() []adapterRow {
 				t.Fatal(err)
 			}
 			id := a.kernel.Sessions.Current().PendingPicker().ID
-			if err := (&Picker{picker: a.kernel.Picker}).Cancel(a.slug(), id); err != nil {
+			if err := (&Picker{picker: a.in.picker}).Cancel(a.slug(), id); err != nil {
 				t.Fatal(err)
 			}
 			if a.kernel.Sessions.Current().PendingPicker() != nil {
@@ -954,26 +1005,27 @@ func pickerRows() []adapterRow {
 		}},
 		{"Picker.Abort", func(t *testing.T) {
 			a := newAdapterWorkbench(t)
-			if err := (&Picker{picker: a.kernel.Picker}).Escalate(a.slug()); err != nil {
+			if err := (&Picker{picker: a.in.picker}).Escalate(a.slug()); err != nil {
 				t.Fatal(err)
 			}
 			// Abort stops an add and answers nothing, so a waiting escalation survives it.
-			if ran, err := (&Picker{picker: a.kernel.Picker}).Abort(a.slug()); ran || err != nil {
+			if ran, err := (&Picker{picker: a.in.picker}).Abort(a.slug()); ran || err != nil {
 				t.Fatalf("aborting with no add running = %v, %v", ran, err)
 			}
 			if a.kernel.Sessions.Current().PendingPicker() == nil {
 				t.Fatal("Abort answered the pending escalation")
 			}
-			if _, err := (&Picker{picker: a.kernel.Picker}).Abort("kraken"); err == nil {
+			if _, err := (&Picker{picker: a.in.picker}).Abort("kraken"); err == nil {
 				t.Fatal("aborted an add for a session this workbench is not running")
 			}
 		}},
 	}
 }
 
-// settingsCore is a core over a config.json of its own, on a machine whose gh is
-// signed out and appends to the returned marker each time it runs.
-func settingsCore(t *testing.T, opts Options) (*core.Core, *config.Config, string) {
+// settingsCore is a core over a config.json of its own, served in process, on
+// a machine whose gh is signed out and appends to the returned marker each
+// time it runs.
+func settingsCore(t *testing.T, opts Options) (*core.Core, *inProcess, *config.Config, string) {
 	t.Helper()
 	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
 	t.Setenv("XDG_CACHE_HOME", t.TempDir())
@@ -992,43 +1044,50 @@ func settingsCore(t *testing.T, opts Options) (*core.Core, *config.Config, strin
 	if opts.Launcher == nil {
 		opts.Launcher = newStubBoot()
 	}
-	return testWorkbench(t, newFakeRenderer(), &opts), cfg, marker
+	r := newFakeRenderer()
+	kernel := testWorkbench(t, r, &opts)
+	return kernel, translate(t, kernel, &opts, r), cfg, marker
 }
 
 func settingsRows() []adapterRow {
 	return []adapterRow{
 		{"Settings.Load", func(t *testing.T) {
-			kernel, _, _ := settingsCore(t, Options{})
-			if got := (&Settings{settings: kernel.Settings}).Load(); got.Editor != "code --wait" || len(got.UIScaleSteps) == 0 {
+			_, in, _, _ := settingsCore(t, Options{})
+			got := pageOf(t)((&Settings{settings: in.settings}).Load())
+			if steps, _ := got["uiScaleSteps"].([]any); got["editor"] != "code --wait" || len(steps) == 0 {
 				t.Fatalf("Load = %+v", got)
 			}
 		}},
 		{"Settings.Save", func(t *testing.T) {
-			kernel, cfg, _ := settingsCore(t, Options{})
-			_, err := (&Settings{settings: kernel.Settings}).Save(core.SettingsInput{Orgs: []string{"acme"}, Root: cfg.Root, Editor: "vim"})
+			_, in, cfg, _ := settingsCore(t, Options{})
+			input, err := json.Marshal(map[string]any{"orgs": []string{"acme"}, "root": cfg.Root, "editor": "vim"})
+			if err != nil {
+				t.Fatal(err)
+			}
+			_, err = (&Settings{settings: in.settings}).Save(input)
 			file, readErr := config.ReadFile()
 			if err != nil || readErr != nil || !slices.Equal(file.Editor, []string{"vim"}) {
 				t.Fatalf("Save = %v, config.json editor %q (%v)", err, file.Editor, readErr)
 			}
 		}},
 		{"Settings.AdjustUIScale", func(t *testing.T) {
-			kernel, cfg, _ := settingsCore(t, Options{})
-			if got, err := (&Settings{settings: kernel.Settings}).AdjustUIScale("in"); err != nil || got != 110 || cfg.EffectiveUIScale() != 110 {
+			_, in, cfg, _ := settingsCore(t, Options{})
+			if got, err := (&Settings{settings: in.settings}).AdjustUIScale("in"); err != nil || got != 110 || cfg.EffectiveUIScale() != 110 {
 				t.Fatalf("AdjustUIScale(in) = %d, %v; live scale %d", got, err, cfg.EffectiveUIScale())
 			}
 		}},
 		{"Settings.GitHubStatus", func(t *testing.T) {
-			kernel, _, marker := settingsCore(t, Options{})
-			got := (&Settings{settings: kernel.Settings}).GitHubStatus()
-			if got.State != github.CredentialSignedOut || got.Variable != github.TokenEnvVar() {
+			_, in, _, marker := settingsCore(t, Options{})
+			got := pageOf(t)((&Settings{settings: in.settings}).GitHubStatus())
+			if got["state"] != string(github.CredentialSignedOut) || got["variable"] != github.TokenEnvVar() {
 				t.Fatalf("GitHubStatus with gh signed out = %+v", got)
 			}
 			markedFile(t, marker, "ran")
 		}},
 		{"Settings.Relaunch", func(t *testing.T) {
 			relauncher := &recordingRelauncher{}
-			kernel, _, _ := settingsCore(t, Options{Relauncher: relauncher})
-			if err := (&Settings{settings: kernel.Settings}).Relaunch(); err != nil || relauncher.calls != 1 {
+			_, in, _, _ := settingsCore(t, Options{Relauncher: relauncher})
+			if err := (&Settings{settings: in.settings}).Relaunch(); err != nil || relauncher.calls != 1 {
 				t.Fatalf("Relaunch = %v after %d relaunches", err, relauncher.calls)
 			}
 		}},
@@ -1038,17 +1097,17 @@ func settingsRows() []adapterRow {
 			boot.openText = func(path string) []string {
 				return []string{"/bin/sh", "-c", `printf %s "$1" > "$2"`, "sh", path, opened}
 			}
-			kernel, _, _ := settingsCore(t, Options{Launcher: boot})
-			if err := (&Settings{settings: kernel.Settings}).OpenConfig(); err != nil {
+			_, in, _, _ := settingsCore(t, Options{Launcher: boot})
+			if err := (&Settings{settings: in.settings}).OpenConfig(); err != nil {
 				t.Fatal(err)
 			}
 			markedFile(t, opened, config.Path())
 		}},
 		{"Settings.InstallLinear", func(t *testing.T) {
-			kernel, _, _ := settingsCore(t, Options{LinearCommand: []string{"/bin/qrouton", "--linear-issue"}})
-			view, err := (&Settings{settings: kernel.Settings}).InstallLinear()
-			if err != nil || view.Snippet == "" || view.Replaces {
-				t.Fatalf("InstallLinear = %+v, %v", view, err)
+			_, in, _, _ := settingsCore(t, Options{LinearCommand: []string{"/bin/qrouton", "--linear-issue"}})
+			view := pageOf(t)((&Settings{settings: in.settings}).InstallLinear())
+			if snippet, _ := view["snippet"].(string); snippet == "" || view["replaces"] == true {
+				t.Fatalf("InstallLinear = %+v", view)
 			}
 			markedFile(t, config.ExpandHome(lineartools.ConfigPath), "--linear-issue")
 		}},
@@ -1056,32 +1115,33 @@ func settingsRows() []adapterRow {
 }
 
 // profilesCore is a settings core whose launcher lists Claude Code as installed.
-func profilesCore(t *testing.T) (*core.Core, *config.Config, *stubBoot) {
+func profilesCore(t *testing.T) (*core.Core, *inProcess, *config.Config, *stubBoot) {
 	t.Helper()
 	boot := newStubBoot()
 	boot.listed = []assembly.Runner{{ID: "claude", Label: "Claude Code", Installed: true}}
-	kernel, cfg, _ := settingsCore(t, Options{Launcher: boot})
-	return kernel, cfg, boot
+	kernel, in, cfg, _ := settingsCore(t, Options{Launcher: boot})
+	return kernel, in, cfg, boot
 }
 
 func profilesRows() []adapterRow {
 	return []adapterRow{
 		{"Profiles.View", func(t *testing.T) {
-			kernel, _, _ := profilesCore(t)
-			view, err := (&Profiles{profiles: kernel.Profiles}).View()
-			if err != nil || len(view.Runners) != 1 || view.Runners[0].ID != "claude" {
-				t.Fatalf("View = %+v, %v", view, err)
+			_, in, _, _ := profilesCore(t)
+			view := pageOf(t)((&Profiles{profiles: in.profiles}).View())
+			runners, _ := view["runners"].([]any)
+			if len(runners) != 1 || entry(t, runners, 0)["id"] != "claude" {
+				t.Fatalf("View = %+v", view)
 			}
 		}},
 		{"Profiles.Suggest", func(t *testing.T) {
-			kernel, _, _ := profilesCore(t)
-			if got := (&Profiles{profiles: kernel.Profiles}).Suggest("claude", "Work"); got.Dir != "~/.claude-work" {
+			_, in, _, _ := profilesCore(t)
+			if got := pageOf(t)((&Profiles{profiles: in.profiles}).Suggest("claude", "Work")); got["dir"] != "~/.claude-work" {
 				t.Fatalf("Suggest = %+v", got)
 			}
 		}},
 		{"Profiles.Add", func(t *testing.T) {
-			kernel, cfg, _ := profilesCore(t)
-			if _, err := (&Profiles{profiles: kernel.Profiles}).Add(core.ProfileInput{Runner: "claude", Label: "Work"}); err != nil {
+			_, in, cfg, _ := profilesCore(t)
+			if _, err := (&Profiles{profiles: in.profiles}).Add(json.RawMessage(`{"runner":"claude","label":"Work"}`)); err != nil {
 				t.Fatal(err)
 			}
 			if _, ok := cfg.Profile("claude", "work"); !ok {
@@ -1089,11 +1149,11 @@ func profilesRows() []adapterRow {
 			}
 		}},
 		{"Profiles.Rename", func(t *testing.T) {
-			kernel, cfg, _ := profilesCore(t)
-			if _, err := kernel.Profiles.Add(core.ProfileInput{Runner: "claude", Label: "Work"}); err != nil {
+			kernel, in, cfg, _ := profilesCore(t)
+			if _, err := kernel.Profiles.Add(&qroutonv1.ProfileInput{Runner: "claude", Label: "Work"}); err != nil {
 				t.Fatal(err)
 			}
-			if _, err := (&Profiles{profiles: kernel.Profiles}).Rename("claude", "work", "Day job"); err != nil {
+			if _, err := (&Profiles{profiles: in.profiles}).Rename("claude", "work", "Day job"); err != nil {
 				t.Fatal(err)
 			}
 			if got, _ := cfg.Profile("claude", "work"); got.Label != "Day job" {
@@ -1101,11 +1161,11 @@ func profilesRows() []adapterRow {
 			}
 		}},
 		{"Profiles.Delete", func(t *testing.T) {
-			kernel, cfg, _ := profilesCore(t)
-			if _, err := kernel.Profiles.Add(core.ProfileInput{Runner: "claude", Label: "Work"}); err != nil {
+			kernel, in, cfg, _ := profilesCore(t)
+			if _, err := kernel.Profiles.Add(&qroutonv1.ProfileInput{Runner: "claude", Label: "Work"}); err != nil {
 				t.Fatal(err)
 			}
-			if _, err := (&Profiles{profiles: kernel.Profiles}).Delete("claude", "work"); err != nil {
+			if _, err := (&Profiles{profiles: in.profiles}).Delete("claude", "work"); err != nil {
 				t.Fatal(err)
 			}
 			if _, ok := cfg.Profile("claude", "work"); ok {
@@ -1113,22 +1173,29 @@ func profilesRows() []adapterRow {
 			}
 		}},
 		{"Profiles.Status", func(t *testing.T) {
-			kernel, _, boot := profilesCore(t)
+			_, in, _, boot := profilesCore(t)
 			boot.probe = func(string, config.RunnerProfile) launch.SignIn {
 				return launch.SignIn{State: launch.SignInSignedIn}
 			}
-			got, err := (&Profiles{profiles: kernel.Profiles}).Status()
-			if err != nil || len(got) != 1 || got[0].State != launch.SignInSignedIn {
-				t.Fatalf("Status = %+v, %v", got, err)
+			got := listOf(t)((&Profiles{profiles: in.profiles}).Status())
+			if len(got) != 1 || entry(t, got, 0)["state"] != string(launch.SignInSignedIn) {
+				t.Fatalf("Status = %+v", got)
 			}
 		}},
 		{"Profiles.ChooseFolder", func(t *testing.T) {
-			t.Setenv("XDG_CACHE_HOME", t.TempDir())
-			kernel := core.New(coreOptions(Options{Config: &config.Config{}}, nil),
-				newLocalClient(newFakeRenderer(), newStubBoot(), func(bool) (string, error) { return "/picked", nil }), api.NewHub())
-			t.Cleanup(kernel.Shutdown)
-			if got, err := (&Profiles{profiles: kernel.Profiles}).ChooseFolder(); err != nil || got != "/picked" {
+			// Catches a picker that goes through the core, or the wrong hidden-folder setting.
+			rec, conn := recorded(t)
+			var hidden []bool
+			choose := func(showHidden bool) (string, error) {
+				hidden = append(hidden, showHidden)
+				return "/picked", nil
+			}
+			adapter := &Profiles{profiles: qroutonv1.NewProfileServiceClient(conn), choose: choose}
+			if got, err := adapter.ChooseFolder(); err != nil || got != "/picked" {
 				t.Fatalf("ChooseFolder = %q, %v", got, err)
+			}
+			if !slices.Equal(hidden, []bool{true}) || len(rec.calls) != 0 {
+				t.Fatalf("ChooseFolder passed showHidden %v and reached %v", hidden, rec.calls)
 			}
 		}},
 		{"Profiles.SignIn", func(t *testing.T) {
@@ -1136,7 +1203,7 @@ func profilesRows() []adapterRow {
 			a.boot.signIn = func(string, config.RunnerProfile) ([]string, error) {
 				return []string{"/bin/sh", "-c", `printf signed > "$1"`, "sh", a.marker}, nil
 			}
-			if _, err := (&Profiles{profiles: a.kernel.Profiles}).SignIn("claude", ""); err != nil {
+			if _, err := (&Profiles{profiles: a.in.profiles}).SignIn("claude", ""); err != nil {
 				t.Fatal(err)
 			}
 			a.marked(t, "signed")
@@ -1147,33 +1214,48 @@ func profilesRows() []adapterRow {
 func firstRunRows() []adapterRow {
 	return []adapterRow{
 		{"FirstRun.Login", func(t *testing.T) {
-			kernel, _, marker := settingsCore(t, Options{})
-			if got := (&FirstRun{firstRun: kernel.FirstRun}).Login(); got != "" {
-				t.Fatalf("Login with gh signed out = %q", got)
+			_, in, _, marker := settingsCore(t, Options{})
+			if got, err := (&FirstRun{firstRun: in.firstRun}).Login(); err != nil || got != "" {
+				t.Fatalf("Login with gh signed out = %q, %v", got, err)
 			}
 			markedFile(t, marker, "ran")
 		}},
 		{"FirstRun.ChooseRoot", func(t *testing.T) {
-			t.Setenv("XDG_CACHE_HOME", t.TempDir())
-			kernel := core.New(coreOptions(Options{Config: &config.Config{}}, nil),
-				newLocalClient(newFakeRenderer(), newStubBoot(), func(bool) (string, error) { return "/picked", nil }), api.NewHub())
-			t.Cleanup(kernel.Shutdown)
-			if got, err := (&FirstRun{firstRun: kernel.FirstRun}).ChooseRoot(); err != nil || got != "/picked" {
+			// Catches a picker that goes through the core, or the wrong hidden-folder setting.
+			rec, conn := recorded(t)
+			var hidden []bool
+			choose := func(showHidden bool) (string, error) {
+				hidden = append(hidden, showHidden)
+				return "/picked", nil
+			}
+			adapter := &FirstRun{firstRun: qroutonv1.NewFirstRunServiceClient(conn), choose: choose}
+			if got, err := adapter.ChooseRoot(); err != nil || got != "/picked" {
 				t.Fatalf("ChooseRoot = %q, %v", got, err)
+			}
+			if !slices.Equal(hidden, []bool{false}) || len(rec.calls) != 0 {
+				t.Fatalf("ChooseRoot passed showHidden %v and reached %v", hidden, rec.calls)
 			}
 		}},
 		{"FirstRun.ThoughtsDefault", func(t *testing.T) {
-			kernel, _, _ := settingsCore(t, Options{})
+			_, in, _, _ := settingsCore(t, Options{})
 			want := config.DefaultThoughtsRoot("/srv/sessions")
-			if got := (&FirstRun{firstRun: kernel.FirstRun}).ThoughtsDefault("/srv/sessions"); got != want {
-				t.Fatalf("ThoughtsDefault = %q, want %q", got, want)
+			if got, err := (&FirstRun{firstRun: in.firstRun}).ThoughtsDefault("/srv/sessions"); err != nil || got != want {
+				t.Fatalf("ThoughtsDefault = %q, %v, want %q", got, err, want)
 			}
 		}},
 		{"FirstRun.Save", func(t *testing.T) {
-			kernel, cfg, _ := settingsCore(t, Options{})
-			result, err := (&FirstRun{firstRun: kernel.FirstRun}).Save(core.FirstRunInput{Orgs: []string{"acme"}, Root: cfg.Root})
-			if err != nil || result.Relaunching || !cfg.Snapshot().Welcomed {
-				t.Fatalf("Save = %+v, %v; welcomed %v", result, err, cfg.Snapshot().Welcomed)
+			kernel, in, cfg, _ := settingsCore(t, Options{})
+			input, err := json.Marshal(map[string]any{"orgs": []string{"acme"}, "root": cfg.Root})
+			if err != nil {
+				t.Fatal(err)
+			}
+			result, err := (&FirstRun{firstRun: in.firstRun}).Save(input)
+			var got map[string]any
+			if err == nil {
+				err = json.Unmarshal(result, &got)
+			}
+			if err != nil || got["relaunching"] == true || !cfg.Snapshot().Welcomed {
+				t.Fatalf("Save = %s, %v; welcomed %v", result, err, cfg.Snapshot().Welcomed)
 			}
 			// The welcome starts a placement check; it must land in this test's config.json, not the user's.
 			kernel.Shutdown()
@@ -1187,30 +1269,31 @@ func firstRunRows() []adapterRow {
 func placementRows() []adapterRow {
 	return []adapterRow{
 		{"Placement.Check", func(t *testing.T) {
-			kernel, _, _ := settingsCore(t, Options{})
-			if err := (&Placement{placement: kernel.Placement}).Check(); err != nil || !kernel.Sessions.Placing() {
+			kernel, in, _, _ := settingsCore(t, Options{})
+			if err := (&Placement{placement: in.placement}).Check(); err != nil || !kernel.Sessions.Placing() {
 				t.Fatalf("Check = %v, placing %v", err, kernel.Sessions.Placing())
 			}
 		}},
 		{"Placement.Report", func(t *testing.T) {
-			kernel, _, _ := settingsCore(t, Options{})
-			if got := (&Placement{placement: kernel.Placement}).Report(); got.Misplaced == nil || got.Skipped == nil || got.Pending == nil {
+			_, in, _, _ := settingsCore(t, Options{})
+			got := pageOf(t)((&Placement{placement: in.placement}).Report())
+			if got["misplaced"] == nil || got["skipped"] == nil || got["pending"] == nil {
 				t.Fatalf("Report = %+v, want empty lists the page can range over", got)
 			}
 		}},
 		{"Placement.Move", func(t *testing.T) {
-			kernel, _, _ := settingsCore(t, Options{})
-			got := (&Placement{placement: kernel.Placement}).Move([]string{"ghost"})
-			if len(got) != 1 || got[0].Slug != "ghost" || got[0].Result != placement.ResultRefused {
+			_, in, _, _ := settingsCore(t, Options{})
+			got := listOf(t)((&Placement{placement: in.placement}).Move([]string{"ghost"}))
+			if len(got) != 1 || entry(t, got, 0)["slug"] != "ghost" || entry(t, got, 0)["result"] != string(placement.ResultRefused) {
 				t.Fatalf("Move of no session = %+v", got)
 			}
 		}},
 		{"Placement.Close", func(t *testing.T) {
-			kernel, _, _ := settingsCore(t, Options{})
+			kernel, in, _, _ := settingsCore(t, Options{})
 			if err := kernel.Placement.Check(); err != nil {
 				t.Fatal(err)
 			}
-			if err := (&Placement{placement: kernel.Placement}).Close(); err != nil || kernel.Sessions.Placing() {
+			if err := (&Placement{placement: in.placement}).Close(); err != nil || kernel.Sessions.Placing() {
 				t.Fatalf("Close = %v, placing %v", err, kernel.Sessions.Placing())
 			}
 		}},

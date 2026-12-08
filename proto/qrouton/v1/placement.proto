@@ -1,0 +1,77 @@
+syntax = "proto3";
+
+package qrouton.v1;
+
+option go_package = "github.com/kieranajp/qrouton/internal/api/gen/qrouton/v1;qroutonv1";
+
+// PlacementService moves sessions whose thoughts sit in the wrong folder.
+service PlacementService {
+  rpc Check(PlacementServiceCheckRequest) returns (PlacementServiceCheckResponse);
+  rpc Report(PlacementServiceReportRequest) returns (PlacementServiceReportResponse);
+  rpc Move(PlacementServiceMoveRequest) returns (PlacementServiceMoveResponse);
+  rpc Close(PlacementServiceCloseRequest) returns (PlacementServiceCloseResponse);
+}
+
+message PlacementRoot {
+  string id = 1;
+  string path = 2;
+}
+
+message PlacementItem {
+  string slug = 1;
+  string name = 2;
+  string state = 3;
+  string reason = 4;
+  string detail = 5;
+  PlacementRoot from = 6;
+  PlacementRoot to = 7;
+}
+
+// PlacementRow is a PlacementItem with leaving: a session moving out of a
+// shared folder.
+message PlacementRow {
+  string slug = 1;
+  string name = 2;
+  string state = 3;
+  string reason = 4;
+  string detail = 5;
+  PlacementRoot from = 6;
+  PlacementRoot to = 7;
+  bool leaving = 8;
+}
+
+message PlacementView {
+  repeated PlacementRow misplaced = 1;
+  repeated PlacementItem skipped = 2;
+  repeated PlacementItem pending = 3;
+  string leaving_note = 4;
+  string relaunch_note = 5;
+}
+
+message PlacementOutcome {
+  string slug = 1;
+  string result = 2;
+  string detail = 3;
+}
+
+message PlacementServiceCheckRequest {}
+
+message PlacementServiceCheckResponse {}
+
+message PlacementServiceReportRequest {}
+
+message PlacementServiceReportResponse {
+  PlacementView view = 1;
+}
+
+message PlacementServiceMoveRequest {
+  repeated string slugs = 1;
+}
+
+message PlacementServiceMoveResponse {
+  repeated PlacementOutcome outcomes = 1;
+}
+
+message PlacementServiceCloseRequest {}
+
+message PlacementServiceCloseResponse {}

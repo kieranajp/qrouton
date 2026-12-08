@@ -23,6 +23,13 @@ type inProcess struct {
 	bugReports qroutonv1.BugReportServiceClient
 	chrome     qroutonv1.ChromeServiceClient
 	dashboard  qroutonv1.DashboardServiceClient
+	repos      qroutonv1.RepositoryServiceClient
+	assembly   qroutonv1.AssemblyServiceClient
+	picker     qroutonv1.PickerServiceClient
+	settings   qroutonv1.SettingsServiceClient
+	profiles   qroutonv1.ProfileServiceClient
+	firstRun   qroutonv1.FirstRunServiceClient
+	placement  qroutonv1.PlacementServiceClient
 
 	stop       context.CancelFunc
 	translated chan struct{}
@@ -68,6 +75,13 @@ func startInProcess(kernel *core.Core, hub *api.Hub, socket, version string, emi
 		bugReports: qroutonv1.NewBugReportServiceClient(conn),
 		chrome:     qroutonv1.NewChromeServiceClient(conn),
 		dashboard:  qroutonv1.NewDashboardServiceClient(conn),
+		repos:      qroutonv1.NewRepositoryServiceClient(conn),
+		assembly:   qroutonv1.NewAssemblyServiceClient(conn),
+		picker:     qroutonv1.NewPickerServiceClient(conn),
+		settings:   qroutonv1.NewSettingsServiceClient(conn),
+		profiles:   qroutonv1.NewProfileServiceClient(conn),
+		firstRun:   qroutonv1.NewFirstRunServiceClient(conn),
+		placement:  qroutonv1.NewPlacementServiceClient(conn),
 		stop:       stop,
 		translated: make(chan struct{}),
 	}

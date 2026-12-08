@@ -8,6 +8,7 @@ import (
 	"testing"
 	"time"
 
+	qroutonv1 "github.com/kieranajp/qrouton/internal/api/gen/qrouton/v1"
 	"github.com/kieranajp/qrouton/internal/config"
 	"github.com/kieranajp/qrouton/internal/placement"
 	"github.com/kieranajp/qrouton/internal/session"
@@ -62,9 +63,9 @@ func TestFinishingFirstRunRunsThePlacementCheckWithoutARelaunch(t *testing.T) {
 	root := t.TempDir()
 	cfg := &config.Config{Root: root}
 	p, reg, _ := newTestPlacement(t, cfg, misplacedReport())
-	f := newFirstRun(cfg, reg.Touch, nil, nil, nil, nil)
+	f := newFirstRun(cfg, reg.Touch, nil, nil, nil)
 	f.onWelcomed = p.CheckOnce
-	result, err := f.Save(FirstRunInput{Orgs: []string{"acme"}, Root: root})
+	result, err := f.Save(&qroutonv1.FirstRunInput{Orgs: []string{"acme"}, Root: root})
 	if err != nil || result.Relaunching {
 		t.Fatalf("Save = %+v, %v", result, err)
 	}
@@ -84,7 +85,7 @@ func TestACoresFirstRunRunsItsPlacementCheck(t *testing.T) {
 	}
 	kernel := testWorkbench(t, newFakeClient(), workbenchOptions{Options: Options{Root: root, Config: cfg}})
 	kernel.Placement.scan = func(*config.Config) (placement.Report, error) { return misplacedReport(), nil }
-	if result, err := kernel.FirstRun.Save(FirstRunInput{Orgs: []string{"acme"}, Root: root}); err != nil || result.Relaunching {
+	if result, err := kernel.FirstRun.Save(&qroutonv1.FirstRunInput{Orgs: []string{"acme"}, Root: root}); err != nil || result.Relaunching {
 		t.Fatalf("Save = %+v, %v", result, err)
 	}
 	waitFor(t, "the placement popup", kernel.Sessions.Placing)

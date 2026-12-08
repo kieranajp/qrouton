@@ -3,24 +3,10 @@ package core
 import (
 	"sync"
 
+	qroutonv1 "github.com/kieranajp/qrouton/internal/api/gen/qrouton/v1"
 	"github.com/kieranajp/qrouton/internal/config"
 	"github.com/kieranajp/qrouton/internal/placement"
 )
-
-type PlacementRow struct {
-	placement.Item
-	Leaving bool `json:"leaving"`
-}
-
-// PlacementView is what the overlay shows. LeavingNote and RelaunchNote are
-// empty when they do not apply.
-type PlacementView struct {
-	Misplaced    []PlacementRow   `json:"misplaced"`
-	Skipped      []placement.Item `json:"skipped"`
-	Pending      []placement.Item `json:"pending"`
-	LeavingNote  string           `json:"leavingNote"`
-	RelaunchNote string           `json:"relaunchNote"`
-}
 
 // Placement checks where sessions keep their thoughts and moves the ones kept
 // in the wrong root.
@@ -98,20 +84,18 @@ func (p *Placement) show(report placement.Report, manual bool) {
 	p.reg.SetPlacing(true)
 }
 
-func (p *Placement) Report() PlacementView {
+// Report is what the overlay shows. Its notes are empty when they do not apply.
+func (p *Placement) Report() *qroutonv1.PlacementView {
 	p.mu.Lock()
 	report := p.report
 	p.mu.Unlock()
-	view := PlacementView{Misplaced: []PlacementRow{}, Skipped: report.Skipped(), Pending: report.PendingItems()}
-	if view.Skipped == nil {
-		view.Skipped = []placement.Item{}
-	}
-	if view.Pending == nil {
-		view.Pending = []placement.Item{}
-	}
+	view := &qroutonv1.PlacementView{Misplaced: []*qroutonv1.PlacementRow{},
+		Skipped: placementItems(report.Skipped()), Pending: placementItems(report.PendingItems())}
 	for _, item := range report.Misplaced() {
 		leaving := item.From.ID != config.DefaultThoughtsID
-		view.Misplaced = append(view.Misplaced, PlacementRow{Item: item, Leaving: leaving})
+		view.Misplaced = append(view.Misplaced, &qroutonv1.PlacementRow{Slug: item.Slug, Name: item.Name,
+			State: string(item.State), Reason: string(item.Reason), Detail: item.Detail,
+			From: placementRoot(item.From), To: placementRoot(item.To), Leaving: leaving})
 		if leaving {
 			view.LeavingNote = placementLeavingNote
 		}

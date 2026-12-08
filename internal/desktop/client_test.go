@@ -68,9 +68,11 @@ func TestShowingASessionRetitlesTheWindow(t *testing.T) {
 // that did nothing.
 func TestOpenConfigWithNoOpenTextCommandWritesNothing(t *testing.T) {
 	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
-	s := &Settings{settings: testWorkbench(t, newFakeRenderer(), &Options{Config: &config.Config{}, Launcher: newStubBoot()}).Settings}
-	if err := s.OpenConfig(); !errors.Is(err, core.ErrNoOpenTextCommand) {
-		t.Fatalf("OpenConfig without a command = %v, want ErrNoOpenTextCommand", err)
+	r := newFakeRenderer()
+	opts := &Options{Config: &config.Config{}, Launcher: newStubBoot()}
+	s := &Settings{settings: translate(t, testWorkbench(t, r, opts), opts, r).settings}
+	if err := s.OpenConfig(); !errors.Is(err, core.ErrUnavailable) || err.Error() != core.ErrNoOpenTextCommand.Error() {
+		t.Fatalf("OpenConfig without a command = %v, want ErrNoOpenTextCommand's text and ErrUnavailable", err)
 	}
 	if _, err := os.Stat(config.Path()); !errors.Is(err, os.ErrNotExist) {
 		t.Fatalf("a refused OpenConfig left config.json behind: %v", err)
@@ -138,7 +140,9 @@ func TestAFailedOpenConfigCarriesWhatTheToolSaid(t *testing.T) {
 	boot.openText = func(string) []string {
 		return []string{"/bin/sh", "-c", "echo no application knows .json >&2; exit 4"}
 	}
-	s := &Settings{settings: testWorkbench(t, newFakeRenderer(), &Options{Config: &config.Config{}, Launcher: boot}).Settings}
+	r := newFakeRenderer()
+	opts := &Options{Config: &config.Config{}, Launcher: boot}
+	s := &Settings{settings: translate(t, testWorkbench(t, r, opts), opts, r).settings}
 
 	err := s.OpenConfig()
 	if !errors.Is(err, core.ErrOpenConfig) || err.Error() != "config.json could not be opened: no application knows .json" {

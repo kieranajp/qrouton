@@ -1,0 +1,53 @@
+package api
+
+import (
+	"context"
+
+	qroutonv1 "github.com/kieranajp/qrouton/internal/api/gen/qrouton/v1"
+	"github.com/kieranajp/qrouton/internal/core"
+)
+
+type settingsService struct {
+	qroutonv1.UnimplementedSettingsServiceServer
+	settings *core.Settings
+}
+
+func (s *settingsService) Load(context.Context, *qroutonv1.SettingsServiceLoadRequest) (*qroutonv1.SettingsServiceLoadResponse, error) {
+	return &qroutonv1.SettingsServiceLoadResponse{View: s.settings.Load()}, nil
+}
+
+func (s *settingsService) Save(_ context.Context, req *qroutonv1.SettingsServiceSaveRequest) (*qroutonv1.SettingsServiceSaveResponse, error) {
+	result, err := s.settings.Save(req.GetInput())
+	if err != nil {
+		return nil, err
+	}
+	return &qroutonv1.SettingsServiceSaveResponse{Result: result}, nil
+}
+
+func (s *settingsService) AdjustUIScale(_ context.Context, req *qroutonv1.SettingsServiceAdjustUIScaleRequest) (*qroutonv1.SettingsServiceAdjustUIScaleResponse, error) {
+	scale, err := s.settings.AdjustUIScale(req.GetAction())
+	if err != nil {
+		return nil, err
+	}
+	return &qroutonv1.SettingsServiceAdjustUIScaleResponse{Scale: int32(scale)}, nil
+}
+
+func (s *settingsService) GitHubStatus(ctx context.Context, _ *qroutonv1.SettingsServiceGitHubStatusRequest) (*qroutonv1.SettingsServiceGitHubStatusResponse, error) {
+	return &qroutonv1.SettingsServiceGitHubStatusResponse{Status: s.settings.GitHubStatus(ctx)}, nil
+}
+
+func (s *settingsService) Relaunch(context.Context, *qroutonv1.SettingsServiceRelaunchRequest) (*qroutonv1.SettingsServiceRelaunchResponse, error) {
+	return &qroutonv1.SettingsServiceRelaunchResponse{}, s.settings.Relaunch()
+}
+
+func (s *settingsService) OpenConfig(context.Context, *qroutonv1.SettingsServiceOpenConfigRequest) (*qroutonv1.SettingsServiceOpenConfigResponse, error) {
+	return &qroutonv1.SettingsServiceOpenConfigResponse{}, s.settings.OpenConfig()
+}
+
+func (s *settingsService) InstallLinear(context.Context, *qroutonv1.SettingsServiceInstallLinearRequest) (*qroutonv1.SettingsServiceInstallLinearResponse, error) {
+	linear, err := s.settings.InstallLinear()
+	if err != nil {
+		return nil, err
+	}
+	return &qroutonv1.SettingsServiceInstallLinearResponse{Linear: linear}, nil
+}

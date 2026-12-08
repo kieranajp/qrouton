@@ -5,39 +5,13 @@ import (
 	"strings"
 	"sync"
 
+	qroutonv1 "github.com/kieranajp/qrouton/internal/api/gen/qrouton/v1"
 	"github.com/kieranajp/qrouton/internal/assembly"
 	"github.com/kieranajp/qrouton/internal/config"
 	"github.com/kieranajp/qrouton/internal/github"
 	"github.com/kieranajp/qrouton/internal/session"
 	"github.com/kieranajp/qrouton/internal/workbench"
 )
-
-// HeldRepo is one repository the session already holds, wearing the role it holds
-// it in. A held row is not composed again — that would clone a repo the agent is
-// working in a second time — but a reference one can be named in Upgrades.
-type HeldRepo struct {
-	ID   string `json:"id"`
-	Role string `json:"role"`
-	// Base is the branch this repository was cut from, absent for the default one.
-	Base   string `json:"base,omitempty"`
-	Locked bool   `json:"locked"`
-}
-
-// PickerFields is what the picker draws itself from: the branch anything added
-// joins, and the rows the session already holds. Branch is empty for a session
-// with no repositories yet, which is the escalation that acquires its first ones.
-type PickerFields struct {
-	Branch string     `json:"branch"`
-	Repos  []HeldRepo `json:"repos"`
-}
-
-// PickerInput is the picker's answer. Repos are rows to acquire; Upgrades name
-// rows the session already reads, to be checked out for editing instead — the
-// two reach the session by different routes, so they arrive apart.
-type PickerInput struct {
-	Repos    []RepoPick `json:"repos"`
-	Upgrades []string   `json:"upgrades"`
-}
 
 // Picker is the second step over a live session, serving the agent and header
 // escalation actions as well as the add-repos button.
@@ -80,30 +54,33 @@ func (p *Picker) Escalate(slug string) error {
 	return nil
 }
 
-func (p *Picker) Load(slug string) (PickerFields, error) {
+// Load is what the picker draws itself from: the branch anything added joins,
+// and the rows the session holds. A held row is never composed again, but a
+// reference one can be named in the answer's upgrades.
+func (p *Picker) Load(slug string) (*qroutonv1.PickerFields, error) {
 	_, root, err := p.root(slug)
 	if err != nil {
-		return PickerFields{}, err
+		return nil, err
 	}
 	m, err := session.Load(root)
 	if err != nil {
-		return PickerFields{}, err
+		return nil, err
 	}
-	held := make([]HeldRepo, 0, len(m.Repos))
+	held := make([]*qroutonv1.HeldRepo, 0, len(m.Repos))
 	for _, r := range m.Repos {
-		held = append(held, HeldRepo{
-			ID:     (github.Repo{Org: r.Org, Name: r.Name}).ID(),
+		held = append(held, &qroutonv1.HeldRepo{
+			Id:     (github.Repo{Org: r.Org, Name: r.Name}).ID(),
 			Role:   string(r.Role.Effective()),
 			Base:   r.BaseBranch,
 			Locked: true,
 		})
 	}
-	return PickerFields{Branch: m.Branch(), Repos: held}, nil
+	return &qroutonv1.PickerFields{Branch: m.Branch(), Repos: held}, nil
 }
 
 // Confirm answers the escalation requestID names, or makes a plain add when it
 // is empty, even while an escalation waits on the session.
-func (p *Picker) Confirm(ctx context.Context, slug, requestID string, in PickerInput) error {
+func (p *Picker) Confirm(ctx context.Context, slug, requestID string, in *qroutonv1.PickerInput) error {
 	state, root, err := p.root(slug)
 	if err != nil {
 		return err
@@ -222,10 +199,10 @@ func (p *Picker) Cancel(slug, requestID string) error {
 // picker has no name, ticket or mode field, so those come from the manifest. An
 // escalation is the exception — it proposes a name for the work it is escalating
 // to, and the prefix a first branch is cut with.
-func (p *Picker) draft(m session.Manifest, escalation *workbench.PickerRequest, in PickerInput) assembly.Draft {
-	repos := p.repos.Select(in.Repos)
+func (p *Picker) draft(m session.Manifest, escalation *workbench.PickerRequest, in *qroutonv1.PickerInput) assembly.Draft {
+	repos := p.repos.Select(in.GetRepos())
 	name, prefix := m.DisplayName(), assembly.Prefixes()[0]
-	upgrades := heldRefs(m, in.Upgrades)
+	upgrades := heldRefs(m, in.GetUpgrades())
 	if escalation != nil {
 		if proposed := strings.TrimSpace(escalation.Name); proposed != "" {
 			name = proposed

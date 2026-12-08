@@ -63,6 +63,13 @@ func Start(kernel *core.Core, hub *Hub, socket, build string) (*InProcess, error
 	qroutonv1.RegisterBugReportServiceServer(server, &bugReportService{reports: kernel.BugReports})
 	qroutonv1.RegisterChromeServiceServer(server, &chromeService{chrome: kernel.Chrome})
 	qroutonv1.RegisterDashboardServiceServer(server, &dashboardService{dashboard: kernel.Dashboard})
+	qroutonv1.RegisterAssemblyServiceServer(server, &assemblyService{assembly: kernel.Assembly})
+	qroutonv1.RegisterRepositoryServiceServer(server, &repositoryService{repos: kernel.Repositories, orgs: kernel.Orgs})
+	qroutonv1.RegisterPickerServiceServer(server, &pickerService{picker: kernel.Picker})
+	qroutonv1.RegisterSettingsServiceServer(server, &settingsService{settings: kernel.Settings})
+	qroutonv1.RegisterFirstRunServiceServer(server, &firstRunService{firstRun: kernel.FirstRun})
+	qroutonv1.RegisterPlacementServiceServer(server, &placementService{placement: kernel.Placement})
+	qroutonv1.RegisterProfileServiceServer(server, &profileService{profiles: kernel.Profiles})
 	if kernel.Ollama != nil {
 		qroutonv1.RegisterOllamaServiceServer(server, &ollamaService{ollama: kernel.Ollama})
 	}

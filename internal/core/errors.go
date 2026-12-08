@@ -87,6 +87,9 @@ var (
 	ErrSessionExists          = errors.New("a session already holds every folder name tried for this start")
 	ErrStartBusy              = errors.New("too many session starts are already waiting")
 	ErrShuttingDown           = errors.New("qrouton is shutting down")
+	ErrDraftRefused           = errors.New("the draft has a field to fix")
+	ErrSettingsRefused        = errors.New("the settings have a field to fix")
+	ErrProfileMissing         = errors.New("that profile is no longer configured")
 	// ErrNoConversation means no hook has named the session's conversation yet,
 	// which any prompt fixes.
 	ErrNoConversation = errors.New(noConversationRefusal)
@@ -135,10 +138,31 @@ func unknownOperation(op string) error {
 	return fmt.Errorf("unknown workbench operation %q", op)
 }
 
+// refused keeps err's text, which the page reads, and also matches sentinel.
+func refused(sentinel, err error) error { return &refusal{sentinel: sentinel, err: err} }
+
+type refusal struct{ sentinel, err error }
+
+func (r *refusal) Error() string { return r.err.Error() }
+
+func (r *refusal) Unwrap() []error { return []error{r.sentinel, r.err} }
+
 // draftRefused turns a validation problem into the refusal the page's promise
 // rejects with, so pressing Create on an invalid form says which field.
-func draftRefused(p assembly.Problem) error {
+func draftRefused(p assembly.Problem) error { return refused(ErrDraftRefused, draftProblem(p)) }
+
+// draftProblem is a start's refusal, which keeps the status its HTTP callers know.
+func draftProblem(p assembly.Problem) error {
 	return fmt.Errorf("%s: %s", p.Field, p.Message)
+}
+
+// settingsRefused names the field a settings or first-run answer must fix.
+func settingsRefused(field string, err error) error {
+	return refused(ErrSettingsRefused, fmt.Errorf(settingsWrappedFormat, field, err))
+}
+
+func settingsRefusedText(field, text string) error {
+	return refused(ErrSettingsRefused, fmt.Errorf(settingsRefusalFormat, field, text))
 }
 
 func invalidStart(field, rule string) error {
@@ -147,6 +171,16 @@ func invalidStart(field, rule string) error {
 
 func runnerNotInstalled(id string) error {
 	return fmt.Errorf("%w: browserStart.runner names %q", launch.ErrNoRunnerInstalled, id)
+}
+
+// missingProfile is a profile the page named that config no longer holds.
+func missingProfile(runner, id string) error {
+	return refused(ErrProfileMissing, profileUnavailable(runner, id))
+}
+
+// profileUnavailable is a start's missing profile, which keeps the status its HTTP callers know.
+func profileUnavailable(runner, id string) error {
+	return fmt.Errorf(profileMissingFormat, launch.ErrProfileUnavailable, runner, id)
 }
 
 func manifestUnreadable(path string, err error) error {

@@ -65,6 +65,10 @@ type Service struct {
 	vectors  map[string][][]float32
 	failures map[string]int
 	building bool
+	// life ends the builds a search starts, and group counts them.
+	life   context.Context
+	group  *sync.WaitGroup
+	builds sync.WaitGroup
 }
 
 var profileID = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]*$`)
@@ -73,7 +77,7 @@ func New(profile Profile, embedder Embedder, cacheDir string) (*Service, error) 
 	if !profileID.MatchString(profile.ID) || !filepath.IsAbs(profile.Root) {
 		return nil, ErrInvalidProfile
 	}
-	return &Service{
+	s := &Service{
 		profile:  profile,
 		embedder: embedder,
 		cache:    filepath.Join(cacheDir, profile.ID+cacheExtension),
@@ -82,7 +86,18 @@ func New(profile Profile, embedder Embedder, cacheDir string) (*Service, error) 
 		byName:   map[string]*entry{},
 		vectors:  map[string][][]float32{},
 		failures: map[string]int{},
-	}, nil
+		life:     context.Background(),
+	}
+	s.group = &s.builds
+	return s, nil
+}
+
+// runIn gives the builds a search starts ctx, and counts them in group, so
+// their owner can stop them and wait for them.
+func (s *Service) runIn(ctx context.Context, group *sync.WaitGroup) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.life, s.group = ctx, group
 }
 
 // Warm indexes the vault and embeds its whole backlog, so the first search
@@ -332,9 +347,11 @@ func (s *Service) semantic(ctx context.Context) Status {
 	switch {
 	case len(pending) == 0:
 	case s.building:
+	case s.life.Err() != nil:
 	case len(pending) > embedBatch:
 		s.building = true
-		go s.build(context.Background())
+		life := s.life
+		s.group.Go(func() { s.build(life) })
 	default:
 		s.mu.Unlock()
 		err := s.embed(ctx, pending)

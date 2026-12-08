@@ -8,8 +8,10 @@ import (
 	"testing"
 	"time"
 
+	qroutonv1 "github.com/kieranajp/qrouton/internal/api/gen/qrouton/v1"
 	"github.com/kieranajp/qrouton/internal/config"
 	"github.com/kieranajp/qrouton/internal/github"
+	"google.golang.org/protobuf/proto"
 )
 
 // fakeGitHub records which owners a refresh asked for and answers each with one
@@ -108,6 +110,7 @@ func testRepositories(t *testing.T, orgs []string, fake *fakeGitHub) (*Repositor
 	var events []RefreshEvent
 	finished := make(chan int, 8)
 	r := &Repositories{
+		ctx: t.Context(),
 		cfg: &config.Config{Orgs: orgs},
 		events: emitFunc(func(event string, payload any) {
 			if event != reposRefreshName {
@@ -374,8 +377,8 @@ func TestBranchesPutsTheDefaultFirstAndDropsItFromTheRest(t *testing.T) {
 	repos.repos = []github.Repo{{Org: "acme", Name: "api", DefaultBranch: "main"}}
 	repos.mu.Unlock()
 
-	got := repos.Branches("acme/api")
-	if got.Default != "main" || got.Error != "" {
+	got := repos.Branches(t.Context(), "acme/api")
+	if got.DefaultBranch != "main" || got.Error != "" {
 		t.Fatalf("Branches = %+v", got)
 	}
 	if want := []string{"main", "feature-a"}; !reflect.DeepEqual(got.Branches, want) {
@@ -391,9 +394,9 @@ func TestBranchesMemoisesASuccessfulFetch(t *testing.T) {
 	repos.repos = []github.Repo{{Org: "acme", Name: "api", DefaultBranch: "main"}}
 	repos.mu.Unlock()
 
-	first := repos.Branches("acme/api")
-	second := repos.Branches("acme/api")
-	if !reflect.DeepEqual(first, second) {
+	first := repos.Branches(t.Context(), "acme/api")
+	second := repos.Branches(t.Context(), "acme/api")
+	if !proto.Equal(first, second) {
 		t.Fatalf("Branches = %+v, then %+v", first, second)
 	}
 	if got := fake.branchFetches(); len(got) != 1 {
@@ -409,15 +412,15 @@ func TestBranchesFailureIsNotMemoisedAndRetries(t *testing.T) {
 	repos.repos = []github.Repo{{Org: "acme", Name: "api", DefaultBranch: "main"}}
 	repos.mu.Unlock()
 
-	got := repos.Branches("acme/api")
-	if got.Default != "main" || got.Error == "" {
+	got := repos.Branches(t.Context(), "acme/api")
+	if got.DefaultBranch != "main" || got.Error == "" {
 		t.Fatalf("Branches = %+v, want the default branch alone and a non-empty error", got)
 	}
 	if want := []string{"main"}; !reflect.DeepEqual(got.Branches, want) {
 		t.Fatalf("branches = %v, want %v", got.Branches, want)
 	}
 
-	repos.Branches("acme/api")
+	repos.Branches(t.Context(), "acme/api")
 	if got := fake.branchFetches(); len(got) != 2 {
 		t.Fatalf("branches fetched %v, want a retry on the next call", got)
 	}
@@ -427,8 +430,8 @@ func TestBranchesOfAnUnknownIDIsNotFetched(t *testing.T) {
 	fake := newFakeGitHub()
 	repos, _, _ := testRepositories(t, nil, fake)
 
-	got := repos.Branches("acme/api")
-	if !reflect.DeepEqual(got, BranchList{}) {
+	got := repos.Branches(t.Context(), "acme/api")
+	if !proto.Equal(got, &qroutonv1.BranchList{}) {
 		t.Fatalf("Branches = %+v, want a zero value for an unknown id", got)
 	}
 	if got := fake.branchFetches(); len(got) != 0 {

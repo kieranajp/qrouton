@@ -106,7 +106,7 @@ func (a *Assembly) planStart(req StartRequest) (startPlan, error) {
 		Repos:             []session.RepoSelection{{Repo: repo, Role: session.RepoRoleEditing}},
 	}
 	if problems := assembly.Check(draft); len(problems) > 0 {
-		return startPlan{}, draftRefused(problems[0])
+		return startPlan{}, draftProblem(problems[0])
 	}
 	message := fmt.Sprintf(startMessageFormat, req.Prompt, req.Path, repo.ID(), req.Commit, repo.DefaultBranch)
 	if data != nil {
@@ -186,7 +186,7 @@ func (a *Assembly) startRunner(cfg *config.Config) (string, string, error) {
 	}
 	if profile != "" {
 		if _, ok := cfg.Profile(id, profile); !ok {
-			return "", "", missingProfile(id, profile)
+			return "", "", profileUnavailable(id, profile)
 		}
 	}
 	return id, profile, nil
@@ -194,22 +194,19 @@ func (a *Assembly) startRunner(cfg *config.Config) (string, string, error) {
 
 // admit lets one start run and startsQueued wait, and refuses the rest at once.
 func (a *Assembly) admit(ctx context.Context) (func(), error) {
-	a.startMu.Lock()
-	if a.startsClosed {
-		a.startMu.Unlock()
-		return nil, ErrShuttingDown
+	done, err := a.starts.track()
+	if err != nil {
+		return nil, err
 	}
-	a.starts.Add(1)
-	a.startMu.Unlock()
 	select {
 	case a.startQueue <- struct{}{}:
 	default:
-		a.starts.Done()
+		done()
 		return nil, ErrStartBusy
 	}
 	leave := func() {
 		<-a.startQueue
-		a.starts.Done()
+		done()
 	}
 	select {
 	case a.startTurn <- struct{}{}:
@@ -226,15 +223,9 @@ func (a *Assembly) admit(ctx context.Context) (func(), error) {
 	}, nil
 }
 
-// closeStarts refuses new starts, cancels the running one and waits for every
-// start to return. Calling it again does nothing more.
-func (a *Assembly) closeStarts() {
-	a.startMu.Lock()
-	a.startsClosed = true
-	a.startMu.Unlock()
-	a.stopStarts()
-	a.starts.Wait()
-}
+// closeStarts refuses new starts and creates, cancels the running ones and
+// waits for each to return. Calling it again does nothing more.
+func (a *Assembly) closeStarts() { a.starts.close(a.stopStarts) }
 
 func (a *Assembly) runStart(plan startPlan) (StartResult, error) {
 	if a.startCtx.Err() != nil {
@@ -286,7 +277,7 @@ func (a *Assembly) freeDraft(plan startPlan) (assembly.Draft, error) {
 			return draft, nil
 		}
 		if !problems[0].Taken() {
-			return draft, draftRefused(problems[0])
+			return draft, draftProblem(problems[0])
 		}
 	}
 	return draft, ErrSessionExists

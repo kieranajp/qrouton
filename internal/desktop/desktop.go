@@ -92,20 +92,11 @@ func Run(opts Options) error {
 	decks, galleries := coreAssets(served.Load)
 	r := newWailsRenderer(assets, opts.Icon, opts.Config.EffectiveUIScale, decks, galleries)
 	client := newLocalClient(r, opts.Launcher, r.chooseDirectory)
-	var quit func()
-	options := coreOptions(opts, func() { quit() })
+	quit := quitter(r)
+	options := coreOptions(opts, quit)
 	options.Vault, options.Ollama = core.OpenVault(opts.Config), vault.NewOllama()
 	opts.hub = api.NewHub()
 	kernel := core.New(options, client, opts.hub)
-	quit = quitter(func() {
-		if in := served.Load(); in != nil {
-			in.Close()
-			return
-		}
-		kernel.Shutdown()
-	}, r)
-	r.register(application.NewService(&Repositories{repos: kernel.Repositories}))
-	r.register(application.NewService(&Orgs{orgs: kernel.Orgs}))
 	updates := newUpdates(opts.Version, r.Emit, http.DefaultClient, updateEndpoint)
 	opts.updates = updates
 	r.register(application.NewService(updates))
@@ -119,27 +110,24 @@ func Run(opts Options) error {
 		r.register(application.NewService(&Chrome{chrome: in.chrome}))
 		r.register(application.NewService(&Dashboard{dashboard: in.dashboard}))
 		r.register(application.NewService(newWebGLLog(webglLogPath(opts.Inspect), in.terminalSession)))
+		r.register(application.NewService(&Repositories{repos: in.repos}))
+		r.register(application.NewService(&Orgs{repos: in.repos}))
+		r.register(application.NewService(&Assembly{assembly: in.assembly}))
+		r.register(application.NewService(&Picker{picker: in.picker}))
+		r.register(application.NewService(&Settings{settings: in.settings}))
+		r.register(application.NewService(&Profiles{profiles: in.profiles, choose: client.ChooseDirectory}))
+		r.register(application.NewService(&FirstRun{firstRun: in.firstRun, choose: client.ChooseDirectory}))
+		r.register(application.NewService(&Placement{placement: in.placement}))
 	}
-	r.register(application.NewService(&Assembly{assembly: kernel.Assembly}))
-	r.register(application.NewService(&Picker{picker: kernel.Picker}))
 	r.register(application.NewService(newPresenter(r, r.Emit)))
-	r.register(application.NewService(&Settings{settings: kernel.Settings}))
-	r.register(application.NewService(&Profiles{profiles: kernel.Profiles}))
-	r.register(application.NewService(&FirstRun{firstRun: kernel.FirstRun}))
 	opts.placement = kernel.Placement
-	r.register(application.NewService(&Placement{placement: kernel.Placement}))
 	return run(r, kernel, opts, quit)
 }
 
-// quitter is the teardown the main window's OnClose runs, shared with
-// Settings.Quit so quitting from the panel is no worse than closing the window.
-// stop takes the core down, after the server once one is serving it.
-func quitter(stop func(), r renderer) func() {
-	return sync.OnceFunc(func() {
-		stop()
-		r.Quit()
-	})
-}
+// quitter is what closing the main window, the menu and the core's own quit
+// all run. It only asks the toolkit to quit: the teardown is run's deferred
+// Close, since a quit from inside a call would otherwise wait on itself.
+func quitter(r renderer) func() { return sync.OnceFunc(r.Quit) }
 
 // coreOptions is the core's share of opts. quit is the workbench's teardown.
 func coreOptions(opts Options, quit func()) core.Options {

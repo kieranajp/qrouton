@@ -10,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	qroutonv1 "github.com/kieranajp/qrouton/internal/api/gen/qrouton/v1"
 	"github.com/kieranajp/qrouton/internal/config"
 	"github.com/kieranajp/qrouton/internal/github"
 	"github.com/kieranajp/qrouton/internal/gittest"
@@ -75,10 +76,10 @@ func TestPickerLoadReportsTheSessionsBranchAndLocksWhatItHolds(t *testing.T) {
 	}
 	for _, held := range fields.Repos {
 		if !held.Locked {
-			t.Fatalf("%s is not locked; a repo the session holds is not composed again", held.ID)
+			t.Fatalf("%s is not locked; a repo the session holds is not composed again", held.Id)
 		}
 	}
-	if fields.Repos[0].ID != "org/svc" || fields.Repos[0].Role != "editing" {
+	if fields.Repos[0].Id != "org/svc" || fields.Repos[0].Role != "editing" {
 		t.Fatalf("held repo = %+v", fields.Repos[0])
 	}
 	if fields.Repos[0].Base != "release/24.4" {
@@ -153,7 +154,7 @@ func TestConfirmAndCancelClearThePendingPicker(t *testing.T) {
 	if err := reg.QueuePicker(workbench.PickerRequest{SessionRoot: shown, Deadline: time.Now().Add(time.Minute)}); err != nil {
 		t.Fatal(err)
 	}
-	in := PickerInput{Repos: []RepoPick{{ID: "org/svc", Role: "editing"}}}
+	in := &qroutonv1.PickerInput{Repos: []*qroutonv1.RepoPick{{Id: "org/svc", Role: "editing"}}}
 	if err := p.Confirm(t.Context(), "shown", reg.Current().PendingPicker().ID, in); err != nil {
 		t.Fatal(err)
 	}
@@ -180,7 +181,7 @@ func TestConfirmAndCancelRefuseASessionThisWorkbenchIsNotRunning(t *testing.T) {
 	cfg := &config.Config{Root: filepath.Dir(shown)}
 	p := newPicker(context.Background(), cfg, reg, &Repositories{cfg: cfg, errs: map[string]error{}}, nil, nil)
 
-	if err := p.Confirm(t.Context(), "kraken", "", PickerInput{}); err == nil {
+	if err := p.Confirm(t.Context(), "kraken", "", &qroutonv1.PickerInput{}); err == nil {
 		t.Fatal("a picker confirmed for a session this workbench is not running")
 	}
 	if err := p.Cancel("kraken", ""); err == nil {
@@ -210,7 +211,7 @@ func TestConfirmTakesUpAHeldReferenceRepoAndIgnoresTheRest(t *testing.T) {
 	}
 	p := newPicker(context.Background(), cfg, reg, &Repositories{cfg: cfg, errs: map[string]error{}}, emitFunc(func(string, any) {}), nil)
 
-	in := PickerInput{Upgrades: []string{"org/docs", "org/docs", "org/kraken"}}
+	in := &qroutonv1.PickerInput{Upgrades: []string{"org/docs", "org/docs", "org/kraken"}}
 	if err := p.Confirm(t.Context(), "reading", "", in); err != nil {
 		t.Fatal(err)
 	}
@@ -248,7 +249,7 @@ func TestAPickerRowCarriesItsChosenBaseIntoTheDraft(t *testing.T) {
 	p := newPicker(context.Background(), cfg, nil, repos, nil, nil)
 
 	got := p.draft(session.Manifest{Slug: "shown", Name: "Webhook retry"}, nil,
-		PickerInput{Repos: []RepoPick{{ID: "org/svc", Role: "editing", Base: "release/24.4"}}})
+		&qroutonv1.PickerInput{Repos: []*qroutonv1.RepoPick{{Id: "org/svc", Role: "editing", Base: "release/24.4"}}})
 	if len(got.Repos) != 1 || got.Repos[0].Base != "release/24.4" {
 		t.Fatalf("draft repos = %+v", got.Repos)
 	}
@@ -278,7 +279,7 @@ func addingPicker(ctx context.Context, kernel *Core, shown string) *Picker {
 	return newPicker(ctx, cfg, kernel.Sessions, &Repositories{cfg: cfg, errs: map[string]error{}, repos: []github.Repo{repo}}, emitFunc(func(string, any) {}), nil)
 }
 
-var pickSvc = PickerInput{Repos: []RepoPick{{ID: "org/svc", Role: "editing"}}}
+var pickSvc = &qroutonv1.PickerInput{Repos: []*qroutonv1.RepoPick{{Id: "org/svc", Role: "editing"}}}
 
 func TestASecondAddForTheSameSessionIsRefused(t *testing.T) {
 	cloning := holdClones(t)

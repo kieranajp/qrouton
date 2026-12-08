@@ -1,0 +1,142 @@
+syntax = "proto3";
+
+package qrouton.v1;
+
+import "qrouton/v1/status.proto";
+
+option go_package = "github.com/kieranajp/qrouton/internal/api/gen/qrouton/v1;qroutonv1";
+
+// SettingsService reads and writes config.json for the settings panel.
+service SettingsService {
+  rpc Load(SettingsServiceLoadRequest) returns (SettingsServiceLoadResponse);
+  rpc Save(SettingsServiceSaveRequest) returns (SettingsServiceSaveResponse);
+  // AdjustUIScale steps the scale "in", "out" or "reset" and answers it.
+  rpc AdjustUIScale(SettingsServiceAdjustUIScaleRequest) returns (SettingsServiceAdjustUIScaleResponse);
+  rpc GitHubStatus(SettingsServiceGitHubStatusRequest) returns (SettingsServiceGitHubStatusResponse);
+  // Relaunch starts a successor and asks this workbench to quit. It returns
+  // before the quit, which waits for it.
+  rpc Relaunch(SettingsServiceRelaunchRequest) returns (SettingsServiceRelaunchResponse);
+  rpc OpenConfig(SettingsServiceOpenConfigRequest) returns (SettingsServiceOpenConfigResponse);
+  rpc InstallLinear(SettingsServiceInstallLinearRequest) returns (SettingsServiceInstallLinearResponse);
+}
+
+message SettingsView {
+  repeated string orgs = 1;
+  string root = 2;
+  string editor = 3;
+  string launch = 4;
+  LinearView linear = 5;
+  repeated Sticker stickers = 6;
+  bool chime = 7;
+  int32 ui_scale = 8;
+  repeated int32 ui_scale_steps = 9;
+  ThoughtsView thoughts = 10;
+  SettingsPinned pinned = 11;
+  repeated RunnerLegend runners = 12;
+}
+
+// LinearView is what Install would write for Linear, and where.
+message LinearView {
+  string path = 1;
+  string snippet = 2;
+  bool replaces = 3;
+  string error = 4;
+}
+
+message RunnerLegend {
+  string id = 1;
+  string label = 2;
+}
+
+// SettingsPinned names the fields an environment variable overrides.
+message SettingsPinned {
+  bool root = 1;
+  bool orgs = 2;
+}
+
+message ThoughtsView {
+  string default_root = 1 [json_name = "default"];
+  string derived = 2;
+  repeated ThoughtsRow roots = 3;
+}
+
+message ThoughtsInput {
+  string default_root = 1 [json_name = "default"];
+  repeated ThoughtsRow roots = 2;
+}
+
+// ThoughtsRow carries a shared folder's orgs as the comma-separated text the
+// panel edits. Missing reports on Load only, and Save ignores it.
+message ThoughtsRow {
+  string id = 1;
+  string path = 2;
+  string orgs = 3;
+  bool missing = 4;
+}
+
+// GitHubStatus is the credential the app would use and what GitHub said about
+// it. Check is empty when there is no token to ask about.
+message GitHubStatus {
+  string state = 1;
+  string check = 2;
+  string login = 3;
+  string variable = 4;
+}
+
+message SettingsInput {
+  repeated string orgs = 1;
+  string root = 2;
+  string editor = 3;
+  string launch = 4;
+  repeated Sticker stickers = 5;
+  bool chime = 6;
+  int32 ui_scale = 7;
+  ThoughtsInput thoughts = 8;
+}
+
+// SaveResult says whether a changed root or changed thoughts folders wait for a restart.
+message SaveResult {
+  bool restart_required = 1;
+}
+
+message SettingsServiceLoadRequest {}
+
+message SettingsServiceLoadResponse {
+  SettingsView view = 1;
+}
+
+message SettingsServiceSaveRequest {
+  SettingsInput input = 1;
+}
+
+message SettingsServiceSaveResponse {
+  SaveResult result = 1;
+}
+
+message SettingsServiceAdjustUIScaleRequest {
+  string action = 1;
+}
+
+message SettingsServiceAdjustUIScaleResponse {
+  int32 scale = 1;
+}
+
+message SettingsServiceGitHubStatusRequest {}
+
+message SettingsServiceGitHubStatusResponse {
+  GitHubStatus status = 1;
+}
+
+message SettingsServiceRelaunchRequest {}
+
+message SettingsServiceRelaunchResponse {}
+
+message SettingsServiceOpenConfigRequest {}
+
+message SettingsServiceOpenConfigResponse {}
+
+message SettingsServiceInstallLinearRequest {}
+
+message SettingsServiceInstallLinearResponse {
+  LinearView linear = 1;
+}

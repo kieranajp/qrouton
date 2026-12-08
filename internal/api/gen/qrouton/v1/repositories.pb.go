@@ -175,6 +175,607 @@ func (x *RepositoryRefresh) GetError() string {
 	return ""
 }
 
+// RepoPick is one picked row, by id. An empty base takes the default branch.
+type RepoPick struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Id            string                 `protobuf:"bytes,1,opt,name=id,proto3" json:"id,omitempty"`
+	Role          string                 `protobuf:"bytes,2,opt,name=role,proto3" json:"role,omitempty"`
+	Base          string                 `protobuf:"bytes,3,opt,name=base,proto3" json:"base,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *RepoPick) Reset() {
+	*x = RepoPick{}
+	mi := &file_qrouton_v1_repositories_proto_msgTypes[2]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *RepoPick) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*RepoPick) ProtoMessage() {}
+
+func (x *RepoPick) ProtoReflect() protoreflect.Message {
+	mi := &file_qrouton_v1_repositories_proto_msgTypes[2]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use RepoPick.ProtoReflect.Descriptor instead.
+func (*RepoPick) Descriptor() ([]byte, []int) {
+	return file_qrouton_v1_repositories_proto_rawDescGZIP(), []int{2}
+}
+
+func (x *RepoPick) GetId() string {
+	if x != nil {
+		return x.Id
+	}
+	return ""
+}
+
+func (x *RepoPick) GetRole() string {
+	if x != nil {
+		return x.Role
+	}
+	return ""
+}
+
+func (x *RepoPick) GetBase() string {
+	if x != nil {
+		return x.Base
+	}
+	return ""
+}
+
+// RepoSelection is a pick resolved against the cached list. Its keys are the
+// untagged Go field names the page has always read.
+type RepoSelection struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Repo          *Repository            `protobuf:"bytes,1,opt,name=repo,json=Repo,proto3" json:"repo,omitempty"`
+	Role          string                 `protobuf:"bytes,2,opt,name=role,json=Role,proto3" json:"role,omitempty"`
+	Base          string                 `protobuf:"bytes,3,opt,name=base,json=Base,proto3" json:"base,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *RepoSelection) Reset() {
+	*x = RepoSelection{}
+	mi := &file_qrouton_v1_repositories_proto_msgTypes[3]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *RepoSelection) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*RepoSelection) ProtoMessage() {}
+
+func (x *RepoSelection) ProtoReflect() protoreflect.Message {
+	mi := &file_qrouton_v1_repositories_proto_msgTypes[3]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use RepoSelection.ProtoReflect.Descriptor instead.
+func (*RepoSelection) Descriptor() ([]byte, []int) {
+	return file_qrouton_v1_repositories_proto_rawDescGZIP(), []int{3}
+}
+
+func (x *RepoSelection) GetRepo() *Repository {
+	if x != nil {
+		return x.Repo
+	}
+	return nil
+}
+
+func (x *RepoSelection) GetRole() string {
+	if x != nil {
+		return x.Role
+	}
+	return ""
+}
+
+func (x *RepoSelection) GetBase() string {
+	if x != nil {
+		return x.Base
+	}
+	return ""
+}
+
+// BranchList is a repository's branches, the default first. A failed listing
+// holds the default alone and says why in error.
+type BranchList struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Branches      []string               `protobuf:"bytes,1,rep,name=branches,proto3" json:"branches,omitempty"`
+	DefaultBranch string                 `protobuf:"bytes,2,opt,name=default_branch,json=default,proto3" json:"default_branch,omitempty"`
+	Error         string                 `protobuf:"bytes,3,opt,name=error,proto3" json:"error,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *BranchList) Reset() {
+	*x = BranchList{}
+	mi := &file_qrouton_v1_repositories_proto_msgTypes[4]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *BranchList) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*BranchList) ProtoMessage() {}
+
+func (x *BranchList) ProtoReflect() protoreflect.Message {
+	mi := &file_qrouton_v1_repositories_proto_msgTypes[4]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use BranchList.ProtoReflect.Descriptor instead.
+func (*BranchList) Descriptor() ([]byte, []int) {
+	return file_qrouton_v1_repositories_proto_rawDescGZIP(), []int{4}
+}
+
+func (x *BranchList) GetBranches() []string {
+	if x != nil {
+		return x.Branches
+	}
+	return nil
+}
+
+func (x *BranchList) GetDefaultBranch() string {
+	if x != nil {
+		return x.DefaultBranch
+	}
+	return ""
+}
+
+func (x *BranchList) GetError() string {
+	if x != nil {
+		return x.Error
+	}
+	return ""
+}
+
+type RepositoryServiceCachedRequest struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *RepositoryServiceCachedRequest) Reset() {
+	*x = RepositoryServiceCachedRequest{}
+	mi := &file_qrouton_v1_repositories_proto_msgTypes[5]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *RepositoryServiceCachedRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*RepositoryServiceCachedRequest) ProtoMessage() {}
+
+func (x *RepositoryServiceCachedRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_qrouton_v1_repositories_proto_msgTypes[5]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use RepositoryServiceCachedRequest.ProtoReflect.Descriptor instead.
+func (*RepositoryServiceCachedRequest) Descriptor() ([]byte, []int) {
+	return file_qrouton_v1_repositories_proto_rawDescGZIP(), []int{5}
+}
+
+type RepositoryServiceCachedResponse struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Repos         []*Repository          `protobuf:"bytes,1,rep,name=repos,proto3" json:"repos,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *RepositoryServiceCachedResponse) Reset() {
+	*x = RepositoryServiceCachedResponse{}
+	mi := &file_qrouton_v1_repositories_proto_msgTypes[6]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *RepositoryServiceCachedResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*RepositoryServiceCachedResponse) ProtoMessage() {}
+
+func (x *RepositoryServiceCachedResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_qrouton_v1_repositories_proto_msgTypes[6]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use RepositoryServiceCachedResponse.ProtoReflect.Descriptor instead.
+func (*RepositoryServiceCachedResponse) Descriptor() ([]byte, []int) {
+	return file_qrouton_v1_repositories_proto_rawDescGZIP(), []int{6}
+}
+
+func (x *RepositoryServiceCachedResponse) GetRepos() []*Repository {
+	if x != nil {
+		return x.Repos
+	}
+	return nil
+}
+
+type RepositoryServiceSelectRequest struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Picks         []*RepoPick            `protobuf:"bytes,1,rep,name=picks,proto3" json:"picks,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *RepositoryServiceSelectRequest) Reset() {
+	*x = RepositoryServiceSelectRequest{}
+	mi := &file_qrouton_v1_repositories_proto_msgTypes[7]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *RepositoryServiceSelectRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*RepositoryServiceSelectRequest) ProtoMessage() {}
+
+func (x *RepositoryServiceSelectRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_qrouton_v1_repositories_proto_msgTypes[7]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use RepositoryServiceSelectRequest.ProtoReflect.Descriptor instead.
+func (*RepositoryServiceSelectRequest) Descriptor() ([]byte, []int) {
+	return file_qrouton_v1_repositories_proto_rawDescGZIP(), []int{7}
+}
+
+func (x *RepositoryServiceSelectRequest) GetPicks() []*RepoPick {
+	if x != nil {
+		return x.Picks
+	}
+	return nil
+}
+
+type RepositoryServiceSelectResponse struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Selections    []*RepoSelection       `protobuf:"bytes,1,rep,name=selections,proto3" json:"selections,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *RepositoryServiceSelectResponse) Reset() {
+	*x = RepositoryServiceSelectResponse{}
+	mi := &file_qrouton_v1_repositories_proto_msgTypes[8]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *RepositoryServiceSelectResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*RepositoryServiceSelectResponse) ProtoMessage() {}
+
+func (x *RepositoryServiceSelectResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_qrouton_v1_repositories_proto_msgTypes[8]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use RepositoryServiceSelectResponse.ProtoReflect.Descriptor instead.
+func (*RepositoryServiceSelectResponse) Descriptor() ([]byte, []int) {
+	return file_qrouton_v1_repositories_proto_rawDescGZIP(), []int{8}
+}
+
+func (x *RepositoryServiceSelectResponse) GetSelections() []*RepoSelection {
+	if x != nil {
+		return x.Selections
+	}
+	return nil
+}
+
+type RepositoryServiceBranchesRequest struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Id            string                 `protobuf:"bytes,1,opt,name=id,proto3" json:"id,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *RepositoryServiceBranchesRequest) Reset() {
+	*x = RepositoryServiceBranchesRequest{}
+	mi := &file_qrouton_v1_repositories_proto_msgTypes[9]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *RepositoryServiceBranchesRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*RepositoryServiceBranchesRequest) ProtoMessage() {}
+
+func (x *RepositoryServiceBranchesRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_qrouton_v1_repositories_proto_msgTypes[9]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use RepositoryServiceBranchesRequest.ProtoReflect.Descriptor instead.
+func (*RepositoryServiceBranchesRequest) Descriptor() ([]byte, []int) {
+	return file_qrouton_v1_repositories_proto_rawDescGZIP(), []int{9}
+}
+
+func (x *RepositoryServiceBranchesRequest) GetId() string {
+	if x != nil {
+		return x.Id
+	}
+	return ""
+}
+
+type RepositoryServiceBranchesResponse struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Branches      *BranchList            `protobuf:"bytes,1,opt,name=branches,proto3" json:"branches,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *RepositoryServiceBranchesResponse) Reset() {
+	*x = RepositoryServiceBranchesResponse{}
+	mi := &file_qrouton_v1_repositories_proto_msgTypes[10]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *RepositoryServiceBranchesResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*RepositoryServiceBranchesResponse) ProtoMessage() {}
+
+func (x *RepositoryServiceBranchesResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_qrouton_v1_repositories_proto_msgTypes[10]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use RepositoryServiceBranchesResponse.ProtoReflect.Descriptor instead.
+func (*RepositoryServiceBranchesResponse) Descriptor() ([]byte, []int) {
+	return file_qrouton_v1_repositories_proto_rawDescGZIP(), []int{10}
+}
+
+func (x *RepositoryServiceBranchesResponse) GetBranches() *BranchList {
+	if x != nil {
+		return x.Branches
+	}
+	return nil
+}
+
+type RepositoryServiceRefreshRequest struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *RepositoryServiceRefreshRequest) Reset() {
+	*x = RepositoryServiceRefreshRequest{}
+	mi := &file_qrouton_v1_repositories_proto_msgTypes[11]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *RepositoryServiceRefreshRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*RepositoryServiceRefreshRequest) ProtoMessage() {}
+
+func (x *RepositoryServiceRefreshRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_qrouton_v1_repositories_proto_msgTypes[11]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use RepositoryServiceRefreshRequest.ProtoReflect.Descriptor instead.
+func (*RepositoryServiceRefreshRequest) Descriptor() ([]byte, []int) {
+	return file_qrouton_v1_repositories_proto_rawDescGZIP(), []int{11}
+}
+
+type RepositoryServiceRefreshResponse struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Generation    int32                  `protobuf:"varint,1,opt,name=generation,proto3" json:"generation,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *RepositoryServiceRefreshResponse) Reset() {
+	*x = RepositoryServiceRefreshResponse{}
+	mi := &file_qrouton_v1_repositories_proto_msgTypes[12]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *RepositoryServiceRefreshResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*RepositoryServiceRefreshResponse) ProtoMessage() {}
+
+func (x *RepositoryServiceRefreshResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_qrouton_v1_repositories_proto_msgTypes[12]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use RepositoryServiceRefreshResponse.ProtoReflect.Descriptor instead.
+func (*RepositoryServiceRefreshResponse) Descriptor() ([]byte, []int) {
+	return file_qrouton_v1_repositories_proto_rawDescGZIP(), []int{12}
+}
+
+func (x *RepositoryServiceRefreshResponse) GetGeneration() int32 {
+	if x != nil {
+		return x.Generation
+	}
+	return 0
+}
+
+type RepositoryServiceListOrgsRequest struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *RepositoryServiceListOrgsRequest) Reset() {
+	*x = RepositoryServiceListOrgsRequest{}
+	mi := &file_qrouton_v1_repositories_proto_msgTypes[13]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *RepositoryServiceListOrgsRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*RepositoryServiceListOrgsRequest) ProtoMessage() {}
+
+func (x *RepositoryServiceListOrgsRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_qrouton_v1_repositories_proto_msgTypes[13]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use RepositoryServiceListOrgsRequest.ProtoReflect.Descriptor instead.
+func (*RepositoryServiceListOrgsRequest) Descriptor() ([]byte, []int) {
+	return file_qrouton_v1_repositories_proto_rawDescGZIP(), []int{13}
+}
+
+type RepositoryServiceListOrgsResponse struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Orgs          []string               `protobuf:"bytes,1,rep,name=orgs,proto3" json:"orgs,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *RepositoryServiceListOrgsResponse) Reset() {
+	*x = RepositoryServiceListOrgsResponse{}
+	mi := &file_qrouton_v1_repositories_proto_msgTypes[14]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *RepositoryServiceListOrgsResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*RepositoryServiceListOrgsResponse) ProtoMessage() {}
+
+func (x *RepositoryServiceListOrgsResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_qrouton_v1_repositories_proto_msgTypes[14]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use RepositoryServiceListOrgsResponse.ProtoReflect.Descriptor instead.
+func (*RepositoryServiceListOrgsResponse) Descriptor() ([]byte, []int) {
+	return file_qrouton_v1_repositories_proto_rawDescGZIP(), []int{14}
+}
+
+func (x *RepositoryServiceListOrgsResponse) GetOrgs() []string {
+	if x != nil {
+		return x.Orgs
+	}
+	return nil
+}
+
 var File_qrouton_v1_repositories_proto protoreflect.FileDescriptor
 
 const file_qrouton_v1_repositories_proto_rawDesc = "" +
@@ -195,7 +796,47 @@ const file_qrouton_v1_repositories_proto_rawDesc = "" +
 	"\x05owner\x18\x02 \x01(\tR\x05owner\x12\x14\n" +
 	"\x05state\x18\x03 \x01(\tR\x05state\x12,\n" +
 	"\x05repos\x18\x04 \x03(\v2\x16.qrouton.v1.RepositoryR\x05repos\x12\x14\n" +
-	"\x05error\x18\x05 \x01(\tR\x05errorBDZBgithub.com/kieranajp/qrouton/internal/api/gen/qrouton/v1;qroutonv1b\x06proto3"
+	"\x05error\x18\x05 \x01(\tR\x05error\"B\n" +
+	"\bRepoPick\x12\x0e\n" +
+	"\x02id\x18\x01 \x01(\tR\x02id\x12\x12\n" +
+	"\x04role\x18\x02 \x01(\tR\x04role\x12\x12\n" +
+	"\x04base\x18\x03 \x01(\tR\x04base\"c\n" +
+	"\rRepoSelection\x12*\n" +
+	"\x04repo\x18\x01 \x01(\v2\x16.qrouton.v1.RepositoryR\x04Repo\x12\x12\n" +
+	"\x04role\x18\x02 \x01(\tR\x04Role\x12\x12\n" +
+	"\x04base\x18\x03 \x01(\tR\x04Base\"_\n" +
+	"\n" +
+	"BranchList\x12\x1a\n" +
+	"\bbranches\x18\x01 \x03(\tR\bbranches\x12\x1f\n" +
+	"\x0edefault_branch\x18\x02 \x01(\tR\adefault\x12\x14\n" +
+	"\x05error\x18\x03 \x01(\tR\x05error\" \n" +
+	"\x1eRepositoryServiceCachedRequest\"O\n" +
+	"\x1fRepositoryServiceCachedResponse\x12,\n" +
+	"\x05repos\x18\x01 \x03(\v2\x16.qrouton.v1.RepositoryR\x05repos\"L\n" +
+	"\x1eRepositoryServiceSelectRequest\x12*\n" +
+	"\x05picks\x18\x01 \x03(\v2\x14.qrouton.v1.RepoPickR\x05picks\"\\\n" +
+	"\x1fRepositoryServiceSelectResponse\x129\n" +
+	"\n" +
+	"selections\x18\x01 \x03(\v2\x19.qrouton.v1.RepoSelectionR\n" +
+	"selections\"2\n" +
+	" RepositoryServiceBranchesRequest\x12\x0e\n" +
+	"\x02id\x18\x01 \x01(\tR\x02id\"W\n" +
+	"!RepositoryServiceBranchesResponse\x122\n" +
+	"\bbranches\x18\x01 \x01(\v2\x16.qrouton.v1.BranchListR\bbranches\"!\n" +
+	"\x1fRepositoryServiceRefreshRequest\"B\n" +
+	" RepositoryServiceRefreshResponse\x12\x1e\n" +
+	"\n" +
+	"generation\x18\x01 \x01(\x05R\n" +
+	"generation\"\"\n" +
+	" RepositoryServiceListOrgsRequest\"7\n" +
+	"!RepositoryServiceListOrgsResponse\x12\x12\n" +
+	"\x04orgs\x18\x01 \x03(\tR\x04orgs2\x91\x04\n" +
+	"\x11RepositoryService\x12a\n" +
+	"\x06Cached\x12*.qrouton.v1.RepositoryServiceCachedRequest\x1a+.qrouton.v1.RepositoryServiceCachedResponse\x12a\n" +
+	"\x06Select\x12*.qrouton.v1.RepositoryServiceSelectRequest\x1a+.qrouton.v1.RepositoryServiceSelectResponse\x12g\n" +
+	"\bBranches\x12,.qrouton.v1.RepositoryServiceBranchesRequest\x1a-.qrouton.v1.RepositoryServiceBranchesResponse\x12d\n" +
+	"\aRefresh\x12+.qrouton.v1.RepositoryServiceRefreshRequest\x1a,.qrouton.v1.RepositoryServiceRefreshResponse\x12g\n" +
+	"\bListOrgs\x12,.qrouton.v1.RepositoryServiceListOrgsRequest\x1a-.qrouton.v1.RepositoryServiceListOrgsResponseBDZBgithub.com/kieranajp/qrouton/internal/api/gen/qrouton/v1;qroutonv1b\x06proto3"
 
 var (
 	file_qrouton_v1_repositories_proto_rawDescOnce sync.Once
@@ -209,20 +850,48 @@ func file_qrouton_v1_repositories_proto_rawDescGZIP() []byte {
 	return file_qrouton_v1_repositories_proto_rawDescData
 }
 
-var file_qrouton_v1_repositories_proto_msgTypes = make([]protoimpl.MessageInfo, 2)
+var file_qrouton_v1_repositories_proto_msgTypes = make([]protoimpl.MessageInfo, 15)
 var file_qrouton_v1_repositories_proto_goTypes = []any{
-	(*Repository)(nil),            // 0: qrouton.v1.Repository
-	(*RepositoryRefresh)(nil),     // 1: qrouton.v1.RepositoryRefresh
-	(*timestamppb.Timestamp)(nil), // 2: google.protobuf.Timestamp
+	(*Repository)(nil),                        // 0: qrouton.v1.Repository
+	(*RepositoryRefresh)(nil),                 // 1: qrouton.v1.RepositoryRefresh
+	(*RepoPick)(nil),                          // 2: qrouton.v1.RepoPick
+	(*RepoSelection)(nil),                     // 3: qrouton.v1.RepoSelection
+	(*BranchList)(nil),                        // 4: qrouton.v1.BranchList
+	(*RepositoryServiceCachedRequest)(nil),    // 5: qrouton.v1.RepositoryServiceCachedRequest
+	(*RepositoryServiceCachedResponse)(nil),   // 6: qrouton.v1.RepositoryServiceCachedResponse
+	(*RepositoryServiceSelectRequest)(nil),    // 7: qrouton.v1.RepositoryServiceSelectRequest
+	(*RepositoryServiceSelectResponse)(nil),   // 8: qrouton.v1.RepositoryServiceSelectResponse
+	(*RepositoryServiceBranchesRequest)(nil),  // 9: qrouton.v1.RepositoryServiceBranchesRequest
+	(*RepositoryServiceBranchesResponse)(nil), // 10: qrouton.v1.RepositoryServiceBranchesResponse
+	(*RepositoryServiceRefreshRequest)(nil),   // 11: qrouton.v1.RepositoryServiceRefreshRequest
+	(*RepositoryServiceRefreshResponse)(nil),  // 12: qrouton.v1.RepositoryServiceRefreshResponse
+	(*RepositoryServiceListOrgsRequest)(nil),  // 13: qrouton.v1.RepositoryServiceListOrgsRequest
+	(*RepositoryServiceListOrgsResponse)(nil), // 14: qrouton.v1.RepositoryServiceListOrgsResponse
+	(*timestamppb.Timestamp)(nil),             // 15: google.protobuf.Timestamp
 }
 var file_qrouton_v1_repositories_proto_depIdxs = []int32{
-	2, // 0: qrouton.v1.Repository.pushed_at:type_name -> google.protobuf.Timestamp
-	0, // 1: qrouton.v1.RepositoryRefresh.repos:type_name -> qrouton.v1.Repository
-	2, // [2:2] is the sub-list for method output_type
-	2, // [2:2] is the sub-list for method input_type
-	2, // [2:2] is the sub-list for extension type_name
-	2, // [2:2] is the sub-list for extension extendee
-	0, // [0:2] is the sub-list for field type_name
+	15, // 0: qrouton.v1.Repository.pushed_at:type_name -> google.protobuf.Timestamp
+	0,  // 1: qrouton.v1.RepositoryRefresh.repos:type_name -> qrouton.v1.Repository
+	0,  // 2: qrouton.v1.RepoSelection.repo:type_name -> qrouton.v1.Repository
+	0,  // 3: qrouton.v1.RepositoryServiceCachedResponse.repos:type_name -> qrouton.v1.Repository
+	2,  // 4: qrouton.v1.RepositoryServiceSelectRequest.picks:type_name -> qrouton.v1.RepoPick
+	3,  // 5: qrouton.v1.RepositoryServiceSelectResponse.selections:type_name -> qrouton.v1.RepoSelection
+	4,  // 6: qrouton.v1.RepositoryServiceBranchesResponse.branches:type_name -> qrouton.v1.BranchList
+	5,  // 7: qrouton.v1.RepositoryService.Cached:input_type -> qrouton.v1.RepositoryServiceCachedRequest
+	7,  // 8: qrouton.v1.RepositoryService.Select:input_type -> qrouton.v1.RepositoryServiceSelectRequest
+	9,  // 9: qrouton.v1.RepositoryService.Branches:input_type -> qrouton.v1.RepositoryServiceBranchesRequest
+	11, // 10: qrouton.v1.RepositoryService.Refresh:input_type -> qrouton.v1.RepositoryServiceRefreshRequest
+	13, // 11: qrouton.v1.RepositoryService.ListOrgs:input_type -> qrouton.v1.RepositoryServiceListOrgsRequest
+	6,  // 12: qrouton.v1.RepositoryService.Cached:output_type -> qrouton.v1.RepositoryServiceCachedResponse
+	8,  // 13: qrouton.v1.RepositoryService.Select:output_type -> qrouton.v1.RepositoryServiceSelectResponse
+	10, // 14: qrouton.v1.RepositoryService.Branches:output_type -> qrouton.v1.RepositoryServiceBranchesResponse
+	12, // 15: qrouton.v1.RepositoryService.Refresh:output_type -> qrouton.v1.RepositoryServiceRefreshResponse
+	14, // 16: qrouton.v1.RepositoryService.ListOrgs:output_type -> qrouton.v1.RepositoryServiceListOrgsResponse
+	12, // [12:17] is the sub-list for method output_type
+	7,  // [7:12] is the sub-list for method input_type
+	7,  // [7:7] is the sub-list for extension type_name
+	7,  // [7:7] is the sub-list for extension extendee
+	0,  // [0:7] is the sub-list for field type_name
 }
 
 func init() { file_qrouton_v1_repositories_proto_init() }
@@ -236,9 +905,9 @@ func file_qrouton_v1_repositories_proto_init() {
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_qrouton_v1_repositories_proto_rawDesc), len(file_qrouton_v1_repositories_proto_rawDesc)),
 			NumEnums:      0,
-			NumMessages:   2,
+			NumMessages:   15,
 			NumExtensions: 0,
-			NumServices:   0,
+			NumServices:   1,
 		},
 		GoTypes:           file_qrouton_v1_repositories_proto_goTypes,
 		DependencyIndexes: file_qrouton_v1_repositories_proto_depIdxs,

@@ -7,6 +7,7 @@ import (
 	"github.com/kieranajp/qrouton/internal/core"
 	"github.com/kieranajp/qrouton/internal/launch"
 	"github.com/kieranajp/qrouton/internal/session"
+	"github.com/kieranajp/qrouton/internal/ticket"
 	"google.golang.org/genproto/googleapis/rpc/errdetails"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
@@ -71,6 +72,29 @@ var wireErrors = []struct {
 	{launch.ErrNoRunnerInstalled, codes.FailedPrecondition, "NO_RUNNER"},
 	{core.ErrStartBusy, codes.ResourceExhausted, "START_BUSY"},
 	{core.ErrShuttingDown, codes.Unavailable, "SHUTTING_DOWN"},
+	{core.ErrNoAgentCommand, codes.Internal, "NO_AGENT_COMMAND"},
+	{core.ErrNoConfig, codes.Internal, "NO_CONFIG"},
+	{core.ErrNoRelaunch, codes.Internal, "NO_RELAUNCH"},
+	{core.ErrOpenConfig, codes.Internal, "OPEN_CONFIG"},
+	{core.ErrDraftRefused, codes.InvalidArgument, "DRAFT_REFUSED"},
+	{core.ErrSettingsRefused, codes.InvalidArgument, "SETTINGS_REFUSED"},
+	{core.ErrUIScaleAction, codes.InvalidArgument, "UI_SCALE_ACTION"},
+	{core.ErrAddRunning, codes.FailedPrecondition, "ADD_RUNNING"},
+	{core.ErrAddCancelled, codes.Aborted, "ADD_CANCELLED"},
+	{core.ErrPickerStale, codes.FailedPrecondition, "PICKER_STALE"},
+	{core.ErrNoSessionShown, codes.FailedPrecondition, "NO_SESSION_SHOWN"},
+	{core.ErrProfileMissing, codes.FailedPrecondition, "PROFILE_MISSING"},
+	{core.ErrProfileLabel, codes.InvalidArgument, "PROFILE_LABEL"},
+	{core.ErrProfileTaken, codes.AlreadyExists, "PROFILE_TAKEN"},
+	{core.ErrProfileFolder, codes.InvalidArgument, "PROFILE_FOLDER"},
+	{ticket.ErrUnsupportedProvider, codes.InvalidArgument, "TICKET_UNSUPPORTED"},
+	{ticket.ErrNotLinearIssue, codes.InvalidArgument, "TICKET_NOT_LINEAR_ISSUE"},
+	{ticket.ErrNotAsanaTask, codes.InvalidArgument, "TICKET_NOT_ASANA_TASK"},
+	{ticket.ErrNotGitHubIssue, codes.InvalidArgument, "TICKET_NOT_GITHUB_ISSUE"},
+	{ticket.ErrNoLinearToken, codes.FailedPrecondition, "TICKET_NO_LINEAR_TOKEN"},
+	{ticket.ErrNoAsanaToken, codes.FailedPrecondition, "TICKET_NO_ASANA_TOKEN"},
+	{ticket.ErrTicketNotFound, codes.NotFound, "TICKET_NOT_FOUND"},
+	{ticket.ErrTokenRejected, codes.FailedPrecondition, "TICKET_TOKEN_REJECTED"},
 	{ErrNoSubscriber, codes.FailedPrecondition, "NO_SUBSCRIBER"},
 	{ErrAssetChanged, codes.Aborted, "ASSET_CHANGED"},
 }
