@@ -87,7 +87,7 @@ func (s *sessionService) Start(ctx context.Context, req *qroutonv1.SessionServic
 }
 
 func startRequest(req *qroutonv1.SessionServiceStartRequest) (core.StartRequest, error) {
-	in := core.StartRequest{Repo: req.GetRepo(), Path: req.GetPath(), Commit: req.GetCommit(), Prompt: req.GetPrompt()}
+	in := core.StartRequest{Repo: req.GetRepo(), Path: req.GetPath(), Commit: req.GetCommit(), Prompt: req.GetPrompt(), Branch: req.GetBranch()}
 	if req.GetContext() != nil {
 		data, err := protojson.Marshal(req.GetContext())
 		if err != nil {

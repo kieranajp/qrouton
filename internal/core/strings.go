@@ -279,10 +279,12 @@ const (
 	startFieldCommit     = "commit"
 	startFieldPrompt     = "prompt"
 	startFieldContext    = "context"
+	startFieldBranch     = "branch"
 	startRuleRepo        = "must be org/name"
 	startRulePath        = "must be a relative path of at most 1 KiB with no .. segment"
 	startRuleCommit      = "must be 7 to 40 hex characters"
 	startRulePrompt      = "must be non-blank and at most 8 KiB"
+	startRuleBranch      = "must be a valid git branch name of at most 200 bytes"
 	startRuleContextJSON = "must be JSON"
 	startRuleContextSize = "must be at most 64 KiB once compacted"
 

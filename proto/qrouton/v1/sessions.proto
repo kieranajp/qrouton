@@ -112,6 +112,9 @@ message SessionServiceStartRequest {
   string prompt = 4;
   // context is any JSON value, written to the session's thoughts for the agent to read.
   google.protobuf.Value context = 5;
+  // branch, when set, is the session branch instead of a generated one. It must
+  // be a valid git branch name that no branch of the repository already has.
+  string branch = 6;
 }
 
 message SessionServiceStartResponse {

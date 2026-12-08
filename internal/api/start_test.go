@@ -133,6 +133,24 @@ func TestStartOverTheWireAnswersTheSessionAndCarriesTheContext(t *testing.T) {
 	}
 }
 
+// Catches a branch the mapper drops on the way in, and a taken one that reaches
+// the client without its reason.
+func TestAChosenBranchCrossesTheWireAndATakenOneIsRefusedAsBranchExists(t *testing.T) {
+	p, _ := serveStarts(t, installed, nil)
+	sessions := qroutonv1.NewSessionServiceClient(hello(t, p))
+	req := validStartRequest(t)
+	req.Branch = "feat/tidy-foo"
+	got, err := sessions.Start(t.Context(), req)
+	if err != nil || got.GetBranch() != "feat/tidy-foo" {
+		t.Fatalf("Start = %+v, %v", got, err)
+	}
+	_, err = sessions.Start(t.Context(), req)
+	refusedWith(t, err, codes.FailedPrecondition, "BRANCH_EXISTS", session.ErrBranchExists)
+	req.Branch = "feat/a..b"
+	_, err = sessions.Start(t.Context(), req)
+	refusedWith(t, err, codes.InvalidArgument, "INVALID_REQUEST", core.ErrInvalidStart)
+}
+
 // Catches a start refusal that reaches a client as Unknown, or without the
 // reason it branches on.
 func TestEachStartRefusalCrossesTheWireWithItsReasonAndCode(t *testing.T) {
@@ -201,6 +219,7 @@ func TestEachStartSentinelHasTheSpecsCode(t *testing.T) {
 		core.ErrInvalidStart:        codes.InvalidArgument,
 		core.ErrUnknownRepository:   codes.InvalidArgument,
 		core.ErrSessionExists:       codes.FailedPrecondition,
+		session.ErrBranchExists:     codes.FailedPrecondition,
 		launch.ErrNoRunnerInstalled: codes.FailedPrecondition,
 		core.ErrStartBusy:           codes.ResourceExhausted,
 		core.ErrShuttingDown:        codes.Unavailable,

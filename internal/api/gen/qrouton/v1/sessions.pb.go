@@ -1030,7 +1030,10 @@ type SessionServiceStartRequest struct {
 	Commit string `protobuf:"bytes,3,opt,name=commit,proto3" json:"commit,omitempty"`
 	Prompt string `protobuf:"bytes,4,opt,name=prompt,proto3" json:"prompt,omitempty"`
 	// context is any JSON value, written to the session's thoughts for the agent to read.
-	Context       *structpb.Value `protobuf:"bytes,5,opt,name=context,proto3" json:"context,omitempty"`
+	Context *structpb.Value `protobuf:"bytes,5,opt,name=context,proto3" json:"context,omitempty"`
+	// branch, when set, is the session branch instead of a generated one. It must
+	// be a valid git branch name that no branch of the repository already has.
+	Branch        string `protobuf:"bytes,6,opt,name=branch,proto3" json:"branch,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -1098,6 +1101,13 @@ func (x *SessionServiceStartRequest) GetContext() *structpb.Value {
 		return x.Context
 	}
 	return nil
+}
+
+func (x *SessionServiceStartRequest) GetBranch() string {
+	if x != nil {
+		return x.Branch
+	}
+	return ""
 }
 
 type SessionServiceStartResponse struct {
@@ -1207,13 +1217,14 @@ const file_qrouton_v1_sessions_proto_rawDesc = "" +
 	"\frepositories\x18\x01 \x03(\tR\frepositories\"2\n" +
 	"\x1cSessionServiceCleanupRequest\x12\x12\n" +
 	"\x04slug\x18\x01 \x01(\tR\x04slug\"\x1f\n" +
-	"\x1dSessionServiceCleanupResponse\"\xa6\x01\n" +
+	"\x1dSessionServiceCleanupResponse\"\xbe\x01\n" +
 	"\x1aSessionServiceStartRequest\x12\x12\n" +
 	"\x04repo\x18\x01 \x01(\tR\x04repo\x12\x12\n" +
 	"\x04path\x18\x02 \x01(\tR\x04path\x12\x16\n" +
 	"\x06commit\x18\x03 \x01(\tR\x06commit\x12\x16\n" +
 	"\x06prompt\x18\x04 \x01(\tR\x06prompt\x120\n" +
-	"\acontext\x18\x05 \x01(\v2\x16.google.protobuf.ValueR\acontext\"c\n" +
+	"\acontext\x18\x05 \x01(\v2\x16.google.protobuf.ValueR\acontext\x12\x16\n" +
+	"\x06branch\x18\x06 \x01(\tR\x06branch\"c\n" +
 	"\x1bSessionServiceStartResponse\x12\x18\n" +
 	"\asession\x18\x01 \x01(\tR\asession\x12\x12\n" +
 	"\x04name\x18\x02 \x01(\tR\x04name\x12\x16\n" +

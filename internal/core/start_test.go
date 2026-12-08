@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"regexp"
 	"strings"
@@ -334,6 +335,114 @@ func TestAStartRefusesEachBadField(t *testing.T) {
 	req.Context = fmt.Appendf(nil, "%q", strings.Repeat("a", 64<<10-2))
 	if _, err := f.core.Assembly.Start(t.Context(), req); err != nil {
 		t.Fatalf("a prompt and context at their limits = %v", err)
+	}
+}
+
+// Catches a chosen branch that is ignored, or that moves the slug or the name.
+func TestAStartCutsTheSessionOnTheBranchTheClientChose(t *testing.T) {
+	f := newStartFixture(t)
+	req := validStart()
+	req.Branch = "feat/tidy-foo"
+	got, err := f.core.Assembly.Start(t.Context(), req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	m, err := session.Load(filepath.Join(f.root, got.Slug))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.Branch != "feat/tidy-foo" || len(m.Repos) != 1 || m.Repos[0].Branch != "feat/tidy-foo" || m.Repos[0].Role != session.RepoRoleEditing {
+		t.Fatalf("branch = %q, manifest repos %+v", got.Branch, m.Repos)
+	}
+	if !regexp.MustCompile(`^cleanup-foo-[0-9a-f]{4}$`).MatchString(got.Slug) || got.Name != "foo (api)" {
+		t.Fatalf("slug %q name %q moved with the branch", got.Slug, got.Name)
+	}
+	wt := filepath.Join(f.root, got.Slug, "src", "api")
+	on, err := exec.Command("git", "-C", wt, "branch", "--show-current").Output()
+	if err != nil || strings.TrimSpace(string(on)) != "feat/tidy-foo" {
+		t.Fatalf("worktree is on %q, %v", on, err)
+	}
+}
+
+// Catches a branch check looser than git's own rules.
+func TestAStartRefusesEachInvalidBranch(t *testing.T) {
+	f := newStartFixture(t)
+	for name, branch := range map[string]string{
+		"double dot":     "feat/a..b",
+		"control char":   "feat/a\x01b",
+		"delete char":    "feat/a\x7fb",
+		"space":          "feat/a b",
+		"tilde":          "feat/a~b",
+		"caret":          "feat/a^b",
+		"colon":          "feat/a:b",
+		"question mark":  "feat/a?b",
+		"star":           "feat/a*b",
+		"open bracket":   "feat/a[b",
+		"backslash":      "feat/a\\b",
+		"leading dash":   "-feat",
+		"leading slash":  "/feat",
+		"trailing slash": "feat/",
+		"trailing dot":   "feat.",
+		"trailing lock":  "feat/a.lock",
+		"component lock": "feat.lock/a",
+		"component dot":  "feat/.a",
+		"reflog syntax":  "feat/a@{b",
+		"double slash":   "feat//a",
+		"lone at":        "@",
+		"over 200 bytes": strings.Repeat("a", 201),
+		"invalid UTF-8":  "feat/\xff",
+	} {
+		req := validStart()
+		req.Branch = branch
+		if _, err := f.core.Assembly.Start(t.Context(), req); !errors.Is(err, ErrInvalidStart) || !strings.Contains(err.Error(), "branch") {
+			t.Errorf("%s = %v", name, err)
+		}
+	}
+	for name, branch := range map[string]string{"200 bytes": strings.Repeat("a", 200), "at in a name": "feat/a@b", "nested": "feat/x/y-z_1.2"} {
+		req := validStart()
+		req.Branch = branch
+		if _, err := f.core.Assembly.planStart(req); err != nil {
+			t.Errorf("%s = %v", name, err)
+		}
+	}
+	if dirs := f.sessionDirs(t); len(dirs) != 0 {
+		t.Fatalf("a refused start left %v", dirs)
+	}
+}
+
+// Catches a start that reuses a branch it did not make, or leaves a directory
+// after refusing one.
+func TestAStartRefusesABranchTheRepositoryAlreadyHas(t *testing.T) {
+	f := newStartFixture(t)
+	origin := f.core.Repositories.repos[0].SSHURL
+	gittest.Run(t, origin, "branch", "feat/remote-one")
+
+	req := validStart()
+	req.Branch = "feat/remote-one"
+	if _, err := f.core.Assembly.Start(t.Context(), req); !errors.Is(err, session.ErrBranchExists) {
+		t.Fatalf("a branch on the remote = %v", err)
+	}
+	req.Branch = "feat/local-one"
+	if _, err := f.core.Assembly.Start(t.Context(), req); err != nil {
+		t.Fatal(err)
+	}
+	before := f.sessionDirs(t)
+	if _, err := f.core.Assembly.Start(t.Context(), req); !errors.Is(err, session.ErrBranchExists) {
+		t.Fatalf("a branch the mirror holds locally = %v", err)
+	}
+	if after := f.sessionDirs(t); len(after) != len(before) || len(before) != 1 {
+		t.Fatalf("session dirs before %v, after %v", before, after)
+	}
+}
+
+// Catches a start that changes behaviour when no branch is sent.
+func TestAStartWithAnEmptyBranchKeepsTheGeneratedOne(t *testing.T) {
+	f := newStartFixture(t)
+	req := validStart()
+	req.Branch = ""
+	got, err := f.core.Assembly.Start(t.Context(), req)
+	if err != nil || got.Branch != "chore/"+got.Slug {
+		t.Fatalf("Start = %+v, %v", got, err)
 	}
 }
 

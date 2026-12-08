@@ -34,6 +34,10 @@ var ErrReferenceMoved = errors.New("reference checkout has moved off its pinned 
 // without commits looks like.
 var ErrNoBaseBranch = errors.New("repository has no branch to work from")
 
+// ErrBranchExists means a branch the caller chose is already in the mirror,
+// locally or on the remote. Reusing it would put the session on someone's work.
+var ErrBranchExists = errors.New("that branch already exists in the repository")
+
 func invalidRole(role RepoRole, org, name string) error {
 	return fmt.Errorf("%w %q for %s/%s", ErrInvalidRole, role, org, name)
 }

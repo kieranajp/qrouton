@@ -118,6 +118,9 @@ const (
 
 	// localBranchRef addresses a branch qrouton created in the mirror.
 	localBranchRef = "refs/heads/"
+
+	// remoteBranchRef addresses a branch as the mirror's fetch left it.
+	remoteBranchRef = "refs/remotes/origin/"
 )
 
 // Reading git's progress off a pipe. Nothing is printed from here any more:
