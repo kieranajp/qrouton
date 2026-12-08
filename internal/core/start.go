@@ -91,6 +91,9 @@ func (a *Assembly) planStart(req StartRequest) (startPlan, error) {
 	if segment == "." {
 		segment = repo.Name
 	}
+	if runes := []rune(segment); len(runes) > startSegmentLimit {
+		segment = string(runes[:startSegmentLimit])
+	}
 	draft := assembly.Draft{
 		Name:              fmt.Sprintf(startNameFormat, segment, repo.Name),
 		BranchDescription: fmt.Sprintf(startBranchFormat, segment),
@@ -126,7 +129,7 @@ func (r StartRequest) validate() (json.RawMessage, error) {
 }
 
 func startPathLocal(p string) bool {
-	if p == "" || path.IsAbs(p) || strings.Contains(p, `\`) || !utf8.ValidString(p) || strings.ContainsFunc(p, unicode.IsControl) {
+	if p == "" || len(p) > startPathLimit || path.IsAbs(p) || strings.Contains(p, `\`) || !utf8.ValidString(p) || strings.ContainsFunc(p, unicode.IsControl) {
 		return false
 	}
 	return !slices.Contains(strings.Split(p, "/"), "..")

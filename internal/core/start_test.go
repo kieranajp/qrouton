@@ -313,6 +313,7 @@ func TestAStartRefusesEachBadField(t *testing.T) {
 		"absolute path":         func(r *StartRequest) { r.Path = "/etc" },
 		"path climbing out":     func(r *StartRequest) { r.Path = "internal/../../x" },
 		"path of dotdot":        func(r *StartRequest) { r.Path = ".." },
+		"path over 1 KiB":       func(r *StartRequest) { r.Path = strings.Repeat("a/", 512) + "b" },
 		"short commit":          func(r *StartRequest) { r.Commit = "abc123" },
 		"long commit":           func(r *StartRequest) { r.Commit = strings.Repeat("a", 41) },
 		"commit not hex":        func(r *StartRequest) { r.Commit = "abcdefg" },
@@ -502,5 +503,20 @@ func TestShutdownWaitsForABootingStartAndStopsItsAgent(t *testing.T) {
 		if state.alive() {
 			t.Fatalf("session %q still has a live agent after Shutdown", state.Slug())
 		}
+	}
+}
+
+// Catches a long last path segment that names a session directory past the
+// filesystem's 255-byte limit, which would fail as an unknown error.
+func TestALongLastSegmentStillStarts(t *testing.T) {
+	f := newStartFixture(t)
+	req := validStart()
+	req.Path = "internal/" + strings.Repeat("x", 300)
+	got, err := f.core.Assembly.Start(t.Context(), req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := "cleanup-" + strings.Repeat("x", 48) + "-"; !strings.HasPrefix(got.Slug, want) || len(got.Slug) != len(want)+4 {
+		t.Fatalf("slug = %q", got.Slug)
 	}
 }

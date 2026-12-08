@@ -154,12 +154,20 @@ func TestEachStartRefusalCrossesTheWireWithItsReasonAndCode(t *testing.T) {
 	req := validStartRequest(t)
 	for range 5 {
 		go func() {
-			_, err := sessions.Start(context.Background(), req)
-			results <- err
+			for {
+				_, err := sessions.Start(context.Background(), req)
+				if status.Code(err) != codes.ResourceExhausted {
+					results <- err
+					return
+				}
+				time.Sleep(10 * time.Millisecond)
+			}
 		}()
 	}
 	arrives(t, entered, "no start ran")
-	deadline := time.Now().Add(5 * time.Second)
+	// A probe that queues holds a place until it times out; the pause lets a
+	// waiter it bumped take that place back.
+	deadline := time.Now().Add(10 * time.Second)
 	for {
 		ctx, cancel := context.WithTimeout(t.Context(), 100*time.Millisecond)
 		_, err = sessions.Start(ctx, req)
@@ -167,6 +175,7 @@ func TestEachStartRefusalCrossesTheWireWithItsReasonAndCode(t *testing.T) {
 		if status.Code(err) != codes.DeadlineExceeded || time.Now().After(deadline) {
 			break
 		}
+		time.Sleep(50 * time.Millisecond)
 	}
 	refusedWith(t, err, codes.ResourceExhausted, "START_BUSY", core.ErrStartBusy)
 
