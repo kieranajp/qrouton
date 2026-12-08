@@ -20,6 +20,7 @@ import (
 	"github.com/kieranajp/qrouton/internal/config"
 	"github.com/kieranajp/qrouton/internal/core"
 	"github.com/kieranajp/qrouton/internal/launch"
+	"github.com/kieranajp/qrouton/internal/session"
 	"go.uber.org/goleak"
 )
 
@@ -54,13 +55,19 @@ type browserFixture struct {
 
 func serveBrowserHandler(t *testing.T, start *fakeStarter) *browserFixture {
 	t.Helper()
+	return serveBrowserOver(t, start, start)
+}
+
+// serveBrowserOver serves the handler over over, with recorder the fixture's start.
+func serveBrowserOver(t *testing.T, recorder *fakeStarter, over starter) *browserFixture {
+	t.Helper()
 	listener, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
 		t.Fatal(err)
 	}
 	f := &browserFixture{cfg: &config.Config{BrowserStart: config.BrowserStart{Origins: []string{listedOrigin}}},
-		start: start, port: listener.Addr().(*net.TCPAddr).Port}
-	server := &http.Server{Handler: &browserHandler{cfg: f.cfg, token: []byte(testToken), port: f.port, start: start}}
+		start: recorder, port: listener.Addr().(*net.TCPAddr).Port}
+	server := &http.Server{Handler: &browserHandler{cfg: f.cfg, token: []byte(testToken), port: f.port, start: over}}
 	go func() { _ = server.Serve(listener) }()
 	t.Cleanup(func() { _ = server.Close() })
 	return f
@@ -315,6 +322,36 @@ func TestAStartReachesTheCoreAndAnswers201(t *testing.T) {
 	}
 }
 
+// Catches a branch that is dropped between the JSON and the core, and one the
+// core's own rules refuse that does not come back as a 400 naming the field.
+func TestABranchInTheBodyReachesTheCoreAndAnInvalidOneIsA400(t *testing.T) {
+	start := &fakeStarter{got: make(chan core.StartRequest, 1)}
+	f := serveBrowserHandler(t, start)
+	body := `{"repo":"acme/api","path":"internal/foo","commit":"abc1234","prompt":"Tidy","branch":"feat/tidy-foo"}`
+	r := send(t, f.request(t, func(req *http.Request) {
+		req.Body, req.ContentLength = io.NopCloser(strings.NewReader(body)), int64(len(body))
+	}))
+	if r.status != http.StatusCreated {
+		t.Fatalf("a branch in the body = %d: %s", r.status, r.raw)
+	}
+	if got := <-start.got; got.Branch != "feat/tidy-foo" {
+		t.Fatalf("the core got branch %q", got.Branch)
+	}
+
+	root := t.TempDir()
+	kernel := core.New(core.Options{Root: root, Config: &config.Config{Root: root}}, &fakeClient{}, NewHub())
+	t.Cleanup(kernel.Shutdown)
+	validating := serveBrowserOver(t, &fakeStarter{}, kernel.Assembly)
+	bad := `{"repo":"acme/api","path":"internal/foo","commit":"abc1234","prompt":"Tidy","branch":"feat/a..b"}`
+	r = send(t, validating.request(t, func(req *http.Request) {
+		req.Body, req.ContentLength = io.NopCloser(strings.NewReader(bad)), int64(len(bad))
+	}))
+	r.refused(t, http.StatusBadRequest, "INVALID_REQUEST")
+	if msg, _ := r.body["error"].(map[string]any)["message"].(string); !strings.Contains(msg, "branch") {
+		t.Fatalf("the refusal does not name the field: %q", msg)
+	}
+}
+
 // Catches a refusal whose status or body drifts from the spec's table, or an
 // unmapped failure that loses the core's text.
 func TestEachCoreRefusalGetsItsStatusAndBody(t *testing.T) {
@@ -326,6 +363,7 @@ func TestEachCoreRefusalGetsItsStatusAndBody(t *testing.T) {
 		{fmt.Errorf("%w: prompt too long", core.ErrInvalidStart), http.StatusBadRequest, "INVALID_REQUEST"},
 		{core.ErrUnknownRepository, http.StatusBadRequest, "UNKNOWN_REPOSITORY"},
 		{core.ErrSessionExists, http.StatusConflict, "SESSION_EXISTS"},
+		{fmt.Errorf("acme/api: %w", session.ErrBranchExists), http.StatusConflict, "BRANCH_EXISTS"},
 		{launch.ErrNoRunnerInstalled, http.StatusConflict, "NO_RUNNER"},
 		{core.ErrStartBusy, http.StatusTooManyRequests, "START_BUSY"},
 		{core.ErrShuttingDown, http.StatusServiceUnavailable, "SHUTTING_DOWN"},
