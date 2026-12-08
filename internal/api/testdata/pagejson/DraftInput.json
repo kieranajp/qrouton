@@ -1,0 +1,18 @@
+{
+  "branchDescription": "branchDescription",
+  "description": "description",
+  "entropy": "entropy",
+  "mode": "mode",
+  "name": "name",
+  "prefix": "prefix",
+  "profile": "profile",
+  "repos": [
+    {
+      "base": "repos.base",
+      "id": "repos.id",
+      "role": "repos.role"
+    }
+  ],
+  "runner": "runner",
+  "ticket": "ticket"
+}
