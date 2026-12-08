@@ -262,11 +262,8 @@ func (a *Assembly) runStart(plan startPlan) (StartResult, error) {
 		return StartResult{}, err
 	}
 	if plan.context != nil {
-		var indented bytes.Buffer
-		if err := json.Indent(&indented, plan.context, "", startContextIndent); err != nil {
-			return StartResult{}, err
-		}
-		if err := os.WriteFile(sessionpaths.StartContext(root), indented.Bytes(), startContextFileMode); err != nil {
+		// Compact, because indenting deep nesting grows quadratically past the size limit.
+		if err := os.WriteFile(sessionpaths.StartContext(root), plan.context, startContextFileMode); err != nil {
 			return StartResult{}, err
 		}
 	}

@@ -127,8 +127,8 @@ func TestAStartAssemblesTheSpecsDraftOnTheFirstInstalledRunner(t *testing.T) {
 	}
 }
 
-// Catches a context file that leaks to group or others, loses its indentation,
-// goes unnamed in the message, or appears when the client sent none.
+// Catches a context file that leaks to group or others, differs from the JSON
+// sent, goes unnamed in the message, or appears when the client sent none.
 func TestAStartWritesItsContextPrivatelyAndNamesItOnlyWhenSent(t *testing.T) {
 	f := newStartFixture(t)
 	req := validStart()
@@ -147,7 +147,7 @@ func TestAStartWritesItsContextPrivatelyAndNamesItOnlyWhenSent(t *testing.T) {
 		t.Fatalf("context file mode = %v", info.Mode().Perm())
 	}
 	written, _ := os.ReadFile(file)
-	if string(written) != "{\n  \"errors\": [\n    \"boom\"\n  ]\n}" {
+	if string(written) != `{"errors":["boom"]}` {
 		t.Fatalf("context file = %q", written)
 	}
 	prompt, _ := os.ReadFile(sessionpaths.InitialPrompt(dir))
@@ -646,5 +646,24 @@ func TestACallerThatLeftBeforeItsTurnIsNeverAdmitted(t *testing.T) {
 	}
 	if dirs := f.sessionDirs(t); len(dirs) != 0 {
 		t.Fatalf("a cancelled caller made %v", dirs)
+	}
+}
+
+// Catches a context file that grows past what the size limit admitted: indenting
+// deeply nested JSON writes quadratically more than was sent.
+func TestADeeplyNestedContextIsWrittenNoLargerThanSent(t *testing.T) {
+	f := newStartFixture(t)
+	req := validStart()
+	req.Context = []byte(strings.Repeat("[", 1000) + "1" + strings.Repeat("]", 1000))
+	got, err := f.core.Assembly.Start(t.Context(), req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	info, err := os.Stat(sessionpaths.StartContext(filepath.Join(f.root, got.Slug)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if info.Size() > int64(len(req.Context)) {
+		t.Fatalf("context file is %d bytes for %d sent", info.Size(), len(req.Context))
 	}
 }
