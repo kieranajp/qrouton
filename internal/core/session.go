@@ -956,6 +956,17 @@ func (s *Sessions) agentActivitySnapshots() map[string]agentActivitySnapshot {
 	return snapshots
 }
 
+// agentActivitySnapshot copies one session's records and no other's.
+func (s *Sessions) agentActivitySnapshot(slug string) agentActivitySnapshot {
+	s.mu.Lock()
+	tracker := s.agents[slug]
+	s.mu.Unlock()
+	if tracker == nil {
+		return agentActivitySnapshot{}
+	}
+	return tracker.snapshot()
+}
+
 func (s *Sessions) dropAgentActivity(slug string) {
 	s.mu.Lock()
 	defer s.mu.Unlock()

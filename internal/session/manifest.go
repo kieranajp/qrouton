@@ -62,6 +62,25 @@ const (
 	ModeAssistant SessionMode = "assistant"
 )
 
+// StartVia names the endpoint that started a session.
+type StartVia string
+
+const (
+	StartViaBrowser StartVia = "browser"
+	StartViaAPI     StartVia = "api"
+)
+
+// StartRecord marks a session a client started with no form. Origin is the
+// browser page's, and empty when the request sent none. Tag is the caller's
+// own label, never interpreted.
+type StartRecord struct {
+	Via    StartVia `json:"via"`
+	Origin string   `json:"origin"`
+	Path   string   `json:"path"`
+	Commit string   `json:"commit"`
+	Tag    string   `json:"tag,omitempty"`
+}
+
 // effective treats an unset or unknown mode as RPI, keeping manifests written
 // before the field existed on the default workflow.
 func (m SessionMode) effective() SessionMode {
@@ -136,6 +155,7 @@ type Manifest struct {
 	// boot starts the one that was chosen rather than the workbench's default.
 	Runner     string             `json:"runner,omitempty"`
 	Profile    string             `json:"profile,omitempty"` // empty launches on the runner's default profile
+	Start      *StartRecord       `json:"start,omitempty"`
 	CreatedAt  time.Time          `json:"createdAt"`
 	Repos      []ManifestRepo     `json:"repos"`
 	Escalation *EscalationOutcome `json:"escalation,omitempty"`
@@ -214,6 +234,9 @@ type ManifestRepo struct {
 	WorktreePath string `json:"worktreePath"`
 	SSHURL       string `json:"sshUrl,omitempty"` // clone URL for mirror re-creation on resume
 }
+
+// ID is the repository's GitHub org/name.
+func (r ManifestRepo) ID() string { return r.Org + repoIDSeparator + r.Name }
 
 // Dir is the repository's checkout under the session root.
 func (r ManifestRepo) Dir(root string) string {

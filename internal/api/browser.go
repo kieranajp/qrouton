@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/subtle"
 	"encoding/json"
+	"encoding/json/jsontext"
 	"errors"
 	"fmt"
 	"io"
@@ -13,19 +14,23 @@ import (
 	"net/http"
 	"slices"
 	"strconv"
+	"strings"
 	"syscall"
 	"time"
 
 	"github.com/kieranajp/qrouton/internal/config"
 	"github.com/kieranajp/qrouton/internal/core"
+	"github.com/kieranajp/qrouton/internal/session"
 	"google.golang.org/genproto/googleapis/rpc/errdetails"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
 )
 
-// starter is the one core call the browser endpoint makes.
-type starter interface {
+// browserCore is every core call the browser endpoint makes.
+type browserCore interface {
 	Start(context.Context, core.StartRequest) (core.StartResult, error)
+	ListStarted(core.StartedScope) ([]core.StartedSession, error)
+	GetStarted(string, core.StartedScope) (core.StartedSession, error)
 }
 
 // ServeBrowser serves the session start endpoint on loopback at port, reading
@@ -38,7 +43,7 @@ func (p *InProcess) ServeBrowser(cfg *config.Config, port int) error {
 		return err
 	}
 	handler := func(listener net.Listener) http.Handler {
-		return &browserHandler{cfg: cfg, token: []byte(token), port: listener.Addr().(*net.TCPAddr).Port, start: p.Core.Assembly}
+		return &browserHandler{cfg: cfg, token: []byte(token), port: listener.Addr().(*net.TCPAddr).Port, core: p.Core.Assembly}
 	}
 	address := net.JoinHostPort(browserHost, strconv.Itoa(port))
 	listener, err := net.Listen("tcp", address)
@@ -162,7 +167,7 @@ type browserHandler struct {
 	cfg   *config.Config
 	token []byte
 	port  int
-	start starter
+	core  browserCore
 }
 
 // browserStart is the request body. Its keys are the only ones accepted.
@@ -173,6 +178,7 @@ type browserStart struct {
 	Prompt  string          `json:"prompt"`
 	Context json.RawMessage `json:"context"`
 	Branch  string          `json:"branch"`
+	Tag     json.RawMessage `json:"tag"`
 	Name    string          `json:"name"`
 }
 
@@ -180,6 +186,10 @@ type browserStarted struct {
 	Session string `json:"session"`
 	Name    string `json:"name"`
 	Branch  string `json:"branch"`
+}
+
+type browserSessions struct {
+	Sessions []core.StartedSession `json:"sessions"`
 }
 
 type browserError struct {
@@ -192,21 +202,27 @@ type browserRefusal struct {
 }
 
 // ServeHTTP runs every check in a fixed order: Host, then Origin, then the
-// token, then the request itself. Each refusal stops at the first check it fails.
+// token, then the route and the request itself. Each refusal stops at the first
+// check it fails. No answer may be stored: each is live state behind a token
+// header no cache keys on, and each depends on the Origin.
 func (h *browserHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set(headerCacheControl, cacheNoStore)
+	w.Header().Set(headerVary, headerOrigin)
 	if r.Host != net.JoinHostPort(browserLocalhost, strconv.Itoa(h.port)) && r.Host != net.JoinHostPort(browserHost, strconv.Itoa(h.port)) {
 		refuse(w, http.StatusForbidden, reasonForbiddenHost, msgForbiddenHost)
 		return
 	}
+	var scope core.StartedScope
+	origin := ""
 	if origins := r.Header.Values(headerOrigin); len(origins) > 0 {
 		if len(origins) != 1 || !h.allowed(origins[0]) {
 			refuse(w, http.StatusForbidden, reasonForbiddenOrigin, msgForbiddenOrigin)
 			return
 		}
-		w.Header().Set(headerAllowOrigin, origins[0])
-		w.Header().Set(headerVary, headerOrigin)
+		origin, scope = origins[0], core.StartedScope{Origin: origins[0]}
+		w.Header().Set(headerAllowOrigin, origin)
 		if r.Method == http.MethodOptions {
-			w.Header().Set(headerAllowMethods, http.MethodPost)
+			w.Header().Set(headerAllowMethods, preflightMethods)
 			w.Header().Set(headerAllowHeaders, allowedRequestHeaders)
 			w.WriteHeader(http.StatusNoContent)
 			return
@@ -217,20 +233,50 @@ func (h *browserHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		refuse(w, http.StatusUnauthorized, reasonUnauthenticated, msgUnauthenticated)
 		return
 	}
-	if r.URL.Path != browserStartPath {
+	switch {
+	case r.URL.Path == browserStartPath:
+		if method(w, r, http.MethodPost, startAllow, msgMethodNotAllowed) {
+			h.start(w, r, origin)
+		}
+	case r.URL.Path == browserListPath:
+		if method(w, r, http.MethodGet, readAllow, msgReadMethodNotAllowed) {
+			started, err := h.core.ListStarted(scope)
+			if err != nil {
+				refuseWith(w, err)
+				return
+			}
+			answer(w, http.StatusOK, browserSessions{Sessions: started})
+		}
+	case strings.HasPrefix(r.URL.Path, browserGetPrefix):
+		if method(w, r, http.MethodGet, readAllow, msgReadMethodNotAllowed) {
+			started, err := h.core.GetStarted(strings.TrimPrefix(r.URL.Path, browserGetPrefix), scope)
+			if err != nil {
+				refuseWith(w, err)
+				return
+			}
+			answer(w, http.StatusOK, started)
+		}
+	default:
 		refuse(w, http.StatusNotFound, reasonNotFound, msgNotFound)
-		return
 	}
+}
+
+// method answers an OPTIONS or a wrong method with the route's own Allow, and
+// reports whether the request is the route's method.
+func method(w http.ResponseWriter, r *http.Request, want, allow, refusal string) bool {
+	if r.Method == want {
+		return true
+	}
+	w.Header().Set(headerAllow, allow)
 	if r.Method == http.MethodOptions {
-		w.Header().Set(headerAllow, allowedMethods)
 		w.WriteHeader(http.StatusNoContent)
-		return
+		return false
 	}
-	if r.Method != http.MethodPost {
-		w.Header().Set(headerAllow, allowedMethods)
-		refuse(w, http.StatusMethodNotAllowed, reasonMethodNotAllowed, msgMethodNotAllowed)
-		return
-	}
+	refuse(w, http.StatusMethodNotAllowed, reasonMethodNotAllowed, refusal)
+	return false
+}
+
+func (h *browserHandler) start(w http.ResponseWriter, r *http.Request, origin string) {
 	if media, _, err := mime.ParseMediaType(r.Header.Get(headerContentType)); err != nil || media != mediaJSON {
 		refuse(w, http.StatusUnsupportedMediaType, reasonUnsupportedMediaType, msgUnsupportedMediaType)
 		return
@@ -246,14 +292,13 @@ func (h *browserHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			refuse(w, http.StatusRequestEntityTooLarge, reasonBodyTooLarge, msgBodyTooLarge)
 			return
 		}
-		code, reason, message := statusOf(fmt.Errorf("%w: %w", core.ErrInvalidStart, err))
-		refuse(w, httpStatus(code), reason, message)
+		refuseWith(w, fmt.Errorf("%w: %w", core.ErrInvalidStart, err))
 		return
 	}
-	started, err := h.start.Start(r.Context(), req)
+	req.Via, req.Origin = session.StartViaBrowser, origin
+	started, err := h.core.Start(r.Context(), req)
 	if err != nil {
-		code, reason, message := statusOf(err)
-		refuse(w, httpStatus(code), reason, message)
+		refuseWith(w, err)
 		return
 	}
 	answer(w, http.StatusCreated, browserStarted{Session: started.Slug, Name: started.Name, Branch: started.Branch})
@@ -279,7 +324,28 @@ func decodeBrowserStart(body io.Reader) (core.StartRequest, error) {
 		}
 		return core.StartRequest{}, err
 	}
-	return core.StartRequest{Repo: in.Repo, Path: in.Path, Commit: in.Commit, Prompt: in.Prompt, Context: in.Context, Branch: in.Branch, Name: in.Name}, nil
+	tag, err := decodeBrowserTag(in.Tag)
+	if err != nil {
+		return core.StartRequest{}, err
+	}
+	return core.StartRequest{Repo: in.Repo, Path: in.Path, Commit: in.Commit, Prompt: in.Prompt, Context: in.Context, Branch: in.Branch, Name: in.Name, Tag: tag}, nil
+}
+
+// decodeBrowserTag reads the raw value because encoding/json would turn invalid
+// UTF-8 or an unpaired surrogate escape into U+FFFD, and the tag must reach the
+// core as sent. jsontext holds a string to RFC 7493, which refuses both.
+func decodeBrowserTag(raw json.RawMessage) (string, error) {
+	if len(raw) == 0 {
+		return "", nil
+	}
+	var tag string
+	if err := json.Unmarshal(raw, &tag); err != nil {
+		return "", ErrTagNotString
+	}
+	if !jsontext.Value(raw).IsValid() {
+		return "", ErrTagNotUTF8
+	}
+	return tag, nil
 }
 
 // statusOf is the code, the first reason and the text err reaches a gRPC client with.
@@ -307,6 +373,11 @@ func httpStatus(code codes.Code) int {
 		return http.StatusNotFound
 	}
 	return http.StatusInternalServerError
+}
+
+func refuseWith(w http.ResponseWriter, err error) {
+	code, reason, message := statusOf(err)
+	refuse(w, httpStatus(code), reason, message)
 }
 
 func refuse(w http.ResponseWriter, code int, reason, message string) {

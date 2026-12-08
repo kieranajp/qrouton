@@ -122,6 +122,7 @@ func New(opts Options, client Client, events Events) *Core {
 	if opts.CreateSession != nil {
 		c.Assembly.create = opts.CreateSession
 	}
+	c.Assembly.started = startedSources{root: opts.Root, pulls: c.Dashboard}
 	c.Assembly.boot = func(root, runnerID, profileID string) error {
 		return reg.startHidden(root, runnerID, profileID, c.Term.startHidden)
 	}

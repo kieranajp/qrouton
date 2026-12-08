@@ -31,11 +31,23 @@ const testToken = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abc
 
 const listedOrigin = "http://localhost:5173"
 
-// fakeStarter records each start and answers with err, or a session.
+// fakeStarter records each start and answers with err, or a session. It lists
+// nothing and counts each read.
 type fakeStarter struct {
 	calls atomic.Int32
+	reads atomic.Int32
 	err   error
 	got   chan core.StartRequest
+}
+
+func (f *fakeStarter) ListStarted(core.StartedScope) ([]core.StartedSession, error) {
+	f.reads.Add(1)
+	return []core.StartedSession{}, nil
+}
+
+func (f *fakeStarter) GetStarted(slug string, _ core.StartedScope) (core.StartedSession, error) {
+	f.reads.Add(1)
+	return core.StartedSession{}, core.UnknownSession(slug)
 }
 
 func (f *fakeStarter) Start(_ context.Context, req core.StartRequest) (core.StartResult, error) {
@@ -62,7 +74,7 @@ func serveBrowserHandler(t *testing.T, start *fakeStarter) *browserFixture {
 }
 
 // serveBrowserOver serves the handler over over, with recorder the fixture's start.
-func serveBrowserOver(t *testing.T, recorder *fakeStarter, over starter) *browserFixture {
+func serveBrowserOver(t *testing.T, recorder *fakeStarter, over browserCore) *browserFixture {
 	t.Helper()
 	listener, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
@@ -70,7 +82,7 @@ func serveBrowserOver(t *testing.T, recorder *fakeStarter, over starter) *browse
 	}
 	f := &browserFixture{cfg: &config.Config{BrowserStart: config.BrowserStart{Origins: []string{listedOrigin}}},
 		start: recorder, port: listener.Addr().(*net.TCPAddr).Port}
-	server := &http.Server{Handler: &browserHandler{cfg: f.cfg, token: []byte(testToken), port: f.port, start: over}}
+	server := &http.Server{Handler: &browserHandler{cfg: f.cfg, token: []byte(testToken), port: f.port, core: over}}
 	go func() { _ = server.Serve(listener) }()
 	t.Cleanup(func() { _ = server.Close() })
 	return f
@@ -86,6 +98,20 @@ func (f *browserFixture) request(t *testing.T, edit func(*http.Request)) *http.R
 		t.Fatal(err)
 	}
 	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("X-Qrouton-Token", testToken)
+	if edit != nil {
+		edit(req)
+	}
+	return req
+}
+
+// read is a GET of path with the token, with edit applied before it is sent.
+func (f *browserFixture) read(t *testing.T, path string, edit func(*http.Request)) *http.Request {
+	t.Helper()
+	req, err := http.NewRequest(http.MethodGet, "http://127.0.0.1:"+strconv.Itoa(f.port)+path, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
 	req.Header.Set("X-Qrouton-Token", testToken)
 	if edit != nil {
 		edit(req)
@@ -185,15 +211,18 @@ func TestABadHostWithNoTokenIsForbiddenNotUnauthenticated(t *testing.T) {
 	})).refused(t, http.StatusForbidden, "FORBIDDEN_HOST")
 }
 
-// Catches a page off the list reading a response, or getting a preflight
-// through: it gets no CORS header at all.
+// Catches a page off the list reading a response, reading the session list, or
+// getting a preflight through: it gets no CORS header at all.
 func TestAnUnlistedOriginIsForbiddenWithNoCORSHeaders(t *testing.T) {
 	f := serveBrowserHandler(t, &fakeStarter{})
 	for _, origin := range []string{"https://evil.example", "null", "http://localhost:5174"} {
-		for _, method := range []string{http.MethodPost, http.MethodOptions} {
+		for _, method := range []string{http.MethodPost, http.MethodOptions, http.MethodGet} {
 			r := send(t, f.request(t, func(req *http.Request) {
 				req.Method = method
 				req.Header.Set("Origin", origin)
+				if method == http.MethodGet {
+					req.URL.Path, req.Body = browserListPath, http.NoBody
+				}
 			}))
 			r.refused(t, http.StatusForbidden, "FORBIDDEN_ORIGIN")
 			if names := r.corsHeaders(); len(names) != 0 {
@@ -203,37 +232,40 @@ func TestAnUnlistedOriginIsForbiddenWithNoCORSHeaders(t *testing.T) {
 	}
 	r := send(t, f.request(t, func(req *http.Request) { req.Header["Origin"] = []string{listedOrigin, "https://evil.example"} }))
 	r.refused(t, http.StatusForbidden, "FORBIDDEN_ORIGIN")
-	if f.start.calls.Load() != 0 {
-		t.Fatal("an unlisted origin reached the starter")
+	if f.start.calls.Load() != 0 || f.start.reads.Load() != 0 {
+		t.Fatal("an unlisted origin reached the core")
 	}
 }
 
-// Catches a preflight that grants more than the spec's four headers, or one
-// that needs the token a browser never sends on a preflight.
+// Catches a preflight that grants more than the spec's four headers, one that
+// leaves out GET so the game cannot list, or one that needs the token or a
+// known path, neither of which a preflight's answer may depend on.
 func TestAListedPreflightGetsExactlyTheFourHeaders(t *testing.T) {
 	f := serveBrowserHandler(t, &fakeStarter{})
-	r := send(t, f.request(t, func(req *http.Request) {
-		req.Method = http.MethodOptions
-		req.Header.Set("Origin", listedOrigin)
-		req.Header.Del("X-Qrouton-Token")
-		req.Header.Set("Access-Control-Request-Method", "POST")
-	}))
-	if r.status != http.StatusNoContent {
-		t.Fatalf("preflight = %d: %s", r.status, r.raw)
-	}
-	want := map[string]string{
-		"Access-Control-Allow-Origin":  listedOrigin,
-		"Access-Control-Allow-Methods": "POST",
-		"Access-Control-Allow-Headers": "Content-Type, X-Qrouton-Token",
-		"Vary":                         "Origin",
-	}
-	for name, value := range want {
-		if got := r.header.Values(name); len(got) != 1 || got[0] != value {
-			t.Fatalf("%s = %v, want %q", name, got, value)
+	for _, path := range []string{browserStartPath, browserListPath, browserGetPrefix + "cleanup-foo-4f3a", "/elsewhere"} {
+		r := send(t, f.request(t, func(req *http.Request) {
+			req.Method, req.URL.Path = http.MethodOptions, path
+			req.Header.Set("Origin", listedOrigin)
+			req.Header.Del("X-Qrouton-Token")
+			req.Header.Set("Access-Control-Request-Method", "GET")
+		}))
+		if r.status != http.StatusNoContent {
+			t.Fatalf("preflight to %s = %d: %s", path, r.status, r.raw)
 		}
-	}
-	if names := r.corsHeaders(); len(names) != 3 {
-		t.Fatalf("preflight carried %v", names)
+		want := map[string]string{
+			"Access-Control-Allow-Origin":  listedOrigin,
+			"Access-Control-Allow-Methods": "GET, POST",
+			"Access-Control-Allow-Headers": "Content-Type, X-Qrouton-Token",
+			"Vary":                         "Origin",
+		}
+		for name, value := range want {
+			if got := r.header.Values(name); len(got) != 1 || got[0] != value {
+				t.Fatalf("%s: %s = %v, want %q", path, name, got, value)
+			}
+		}
+		if names := r.corsHeaders(); len(names) != 3 {
+			t.Fatalf("preflight to %s carried %v", path, names)
+		}
 	}
 }
 
@@ -280,7 +312,7 @@ func TestTheRequestItselfIsCheckedAfterTheToken(t *testing.T) {
 	if r.header.Get("Allow") != "POST, OPTIONS" {
 		t.Fatalf("Allow = %q", r.header.Get("Allow"))
 	}
-	send(t, f.request(t, func(req *http.Request) { req.URL.Path = "/v1/sessions" })).refused(t, http.StatusNotFound, "NOT_FOUND")
+	send(t, f.request(t, func(req *http.Request) { req.URL.Path = "/elsewhere" })).refused(t, http.StatusNotFound, "NOT_FOUND")
 	send(t, f.request(t, func(req *http.Request) { req.Header.Set("Content-Type", "text/plain") })).
 		refused(t, http.StatusUnsupportedMediaType, "UNSUPPORTED_MEDIA_TYPE")
 	big := `{"repo":"acme/api","prompt":"` + strings.Repeat("a", 129<<10) + `"}`
@@ -309,7 +341,8 @@ func TestTheRequestItselfIsCheckedAfterTheToken(t *testing.T) {
 	}
 }
 
-// Catches a body that reaches the core with a field dropped or renamed.
+// Catches a body that reaches the core with a field dropped or renamed, or a
+// start the core cannot tag as the browser's and its page's.
 func TestAStartReachesTheCoreAndAnswers201(t *testing.T) {
 	start := &fakeStarter{got: make(chan core.StartRequest, 1)}
 	f := serveBrowserHandler(t, start)
@@ -320,8 +353,12 @@ func TestAStartReachesTheCoreAndAnswers201(t *testing.T) {
 	}
 	got := <-start.got
 	if got.Repo != "acme/api" || got.Path != "internal/foo" || got.Commit != "abc1234" || got.Prompt != "Tidy this package" ||
-		!bytes.Equal(got.Context, []byte(`{"errors":["boom"]}`)) {
+		!bytes.Equal(got.Context, []byte(`{"errors":["boom"]}`)) || got.Via != session.StartViaBrowser || got.Origin != "" {
 		t.Fatalf("the core got %+v (context %s)", got, got.Context)
+	}
+	send(t, f.request(t, func(req *http.Request) { req.Header.Set("Origin", listedOrigin) }))
+	if got := <-start.got; got.Via != session.StartViaBrowser || got.Origin != listedOrigin {
+		t.Fatalf("a start from %s reached the core as %q from %q", listedOrigin, got.Via, got.Origin)
 	}
 }
 
@@ -425,14 +462,21 @@ func TestAPromptOverTheCoresLimitReachesTheCore(t *testing.T) {
 	}
 }
 
-// Catches a listed page that cannot read its answer: success and refusal alike
-// carry the origin it was sent from.
+// Catches a listed page that cannot read its answer: success and refusal alike,
+// and the list and one session, carry the origin it was sent from.
 func TestAListedOriginCanReadEveryAnswer(t *testing.T) {
 	for _, start := range []*fakeStarter{{}, {err: core.ErrSessionExists}} {
 		f := serveBrowserHandler(t, start)
 		r := send(t, f.request(t, func(req *http.Request) { req.Header.Set("Origin", listedOrigin) }))
 		if r.header.Get("Access-Control-Allow-Origin") != listedOrigin || r.header.Get("Vary") != "Origin" {
 			t.Fatalf("%d from a listed origin carried %v", r.status, r.header)
+		}
+	}
+	f := serveBrowserHandler(t, &fakeStarter{})
+	for _, path := range []string{browserListPath, browserGetPrefix + "cleanup-foo-4f3a"} {
+		r := send(t, f.read(t, path, func(req *http.Request) { req.Header.Set("Origin", listedOrigin) }))
+		if r.header.Get("Access-Control-Allow-Origin") != listedOrigin || r.header.Get("Vary") != "Origin" {
+			t.Fatalf("GET %s = %d from a listed origin carried %v", path, r.status, r.header)
 		}
 	}
 }

@@ -701,6 +701,16 @@
   "SessionServiceCycleStickerResponse": {
     "sticker": ""
   },
+  "SessionServiceGetStartedRequest": {
+    "slug": ""
+  },
+  "SessionServiceGetStartedResponse": {
+    "session": null
+  },
+  "SessionServiceListStartedRequest": {},
+  "SessionServiceListStartedResponse": {
+    "sessions": []
+  },
   "SessionServiceReloadRequest": {
     "slug": ""
   },
@@ -732,7 +742,8 @@
     "name": "",
     "path": "",
     "prompt": "",
-    "repo": ""
+    "repo": "",
+    "tag": ""
   },
   "SessionServiceStartResponse": {
     "branch": "",
@@ -824,6 +835,20 @@
     "implement": false,
     "plan": false,
     "research": false
+  },
+  "StartedSession": {
+    "branch": "",
+    "commit": "",
+    "createdAt": null,
+    "name": "",
+    "path": "",
+    "pullRequest": null,
+    "repo": "",
+    "slug": "",
+    "stage": "",
+    "state": "",
+    "tag": "",
+    "unread": false
   },
   "Sticker": {
     "colour": "",

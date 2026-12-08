@@ -19,11 +19,11 @@ func repositoryNotice(before, after session.Manifest) string {
 		previous, ok := held[repositoryKey(repo)]
 		switch {
 		case !ok && repo.Role.Effective() == session.RepoRoleReference:
-			changes = append(changes, fmt.Sprintf(repositoryNoticeAddedReference, repositoryID(repo), repo.WorktreePath))
+			changes = append(changes, fmt.Sprintf(repositoryNoticeAddedReference, repo.ID(), repo.WorktreePath))
 		case !ok:
-			changes = append(changes, fmt.Sprintf(repositoryNoticeAddedEditing, repositoryID(repo), repo.WorktreePath))
+			changes = append(changes, fmt.Sprintf(repositoryNoticeAddedEditing, repo.ID(), repo.WorktreePath))
 		case previous.Role.Effective() == session.RepoRoleReference && repo.Role.Effective() == session.RepoRoleEditing:
-			changes = append(changes, fmt.Sprintf(repositoryNoticePromotedEditing, repositoryID(repo), repo.WorktreePath))
+			changes = append(changes, fmt.Sprintf(repositoryNoticePromotedEditing, repo.ID(), repo.WorktreePath))
 		}
 	}
 	if len(changes) == 0 {
@@ -42,7 +42,7 @@ func unroutedNotice(cfg *config.Config, before, after session.Manifest) string {
 	for _, repo := range after.Repos {
 		if !slices.ContainsFunc(before.Repos, func(r session.ManifestRepo) bool { return repositoryKey(r) == repositoryKey(repo) }) &&
 			cfg.RouteThoughts([]string{repo.Org}).ID != after.ThoughtsRoot {
-			unrouted = append(unrouted, repositoryID(repo))
+			unrouted = append(unrouted, repo.ID())
 		}
 	}
 	if len(unrouted) == 0 {
@@ -52,9 +52,5 @@ func unroutedNotice(cfg *config.Config, before, after session.Manifest) string {
 }
 
 func repositoryKey(repo session.ManifestRepo) string {
-	return strings.ToLower(repositoryID(repo))
-}
-
-func repositoryID(repo session.ManifestRepo) string {
-	return repo.Org + "/" + repo.Name
+	return strings.ToLower(repo.ID())
 }

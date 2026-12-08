@@ -162,6 +162,14 @@ const (
 	// agentLive marks a record still running; its shown state is derived.
 	agentLive = "live"
 
+	// A started session's state as its client reads it.
+	startedUnloaded = "unloaded"
+	startedStopped  = "stopped"
+	startedIdle     = agentStateIdle
+	startedWorking  = agentStateWorking
+	startedNeedsYou = agentStateNeedsYou
+	startedYourTurn = agentStateYourTurn
+
 	// agentTreeInterval coalesces tree pushes; tool calls arrive several a second.
 	agentTreeInterval = 250 * time.Millisecond
 	agentFileLimit    = 50
@@ -279,12 +287,14 @@ const (
 	startFieldContext    = "context"
 	startFieldBranch     = "branch"
 	startFieldName       = "name"
+	startFieldTag        = "tag"
 	startRuleRepo        = "must be org/name"
 	startRulePath        = "must be a relative path of at most 1 KiB with no .. segment"
 	startRuleCommit      = "must be 7 to 40 hex characters"
 	startRulePrompt      = "must be non-blank and at most 8 KiB"
 	startRuleBranch      = "must be a valid git branch name of at most 200 bytes"
 	startRuleName        = "must be valid UTF-8 with no control characters, at most 200 bytes"
+	startRuleTag         = "must be at most 512 bytes of UTF-8 with no control characters"
 	startRuleContextJSON = "must be JSON"
 	startRuleContextSize = "must be at most 64 KiB once compacted"
 
@@ -295,6 +305,7 @@ const (
 	startPromptLimit  = 8 << 10
 	startNameLimit    = 200
 	startContextLimit = 64 << 10
+	startTagLimit     = 512
 	// startAttempts is how many entropy suffixes a start tries before it gives up.
 	startAttempts = 5
 	// startsQueued is how many starts may wait behind the one running.
