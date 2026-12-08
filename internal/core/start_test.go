@@ -446,6 +446,80 @@ func TestAStartWithAnEmptyBranchKeepsTheGeneratedOne(t *testing.T) {
 	}
 }
 
+// Catches a custom name that is dropped, or that moves the slug, the branch or
+// the opening message.
+func TestAStartNamesTheSessionWhatTheClientChoseAndNothingElse(t *testing.T) {
+	f := newStartFixture(t)
+	req := validStart()
+	req.Name = "  Tidy the foo package \n"
+	got, err := f.core.Assembly.Start(t.Context(), req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	dir := filepath.Join(f.root, got.Slug)
+	m, err := session.Load(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.Name != "Tidy the foo package" || m.Name != got.Name {
+		t.Fatalf("name = %q, manifest %q", got.Name, m.Name)
+	}
+	if !regexp.MustCompile(`^cleanup-foo-[0-9a-f]{4}$`).MatchString(got.Slug) || got.Branch != "chore/"+got.Slug || m.Repos[0].Branch != got.Branch {
+		t.Fatalf("slug %q branch %q moved with the name", got.Slug, got.Branch)
+	}
+	prompt, err := os.ReadFile(sessionpaths.InitialPrompt(dir))
+	if err != nil || strings.Contains(string(prompt), "Tidy the foo package") {
+		t.Fatalf("opening message = %q, %v", prompt, err)
+	}
+}
+
+// Catches a blank name that replaces the generated one, and a name with no
+// letters that the draft check refuses.
+func TestAStartWithABlankNameKeepsTheGeneratedOneAndAnyNameIsAccepted(t *testing.T) {
+	f := newStartFixture(t)
+	for _, name := range []string{"", " \t "} {
+		req := validStart()
+		req.Name = name
+		got, err := f.core.Assembly.Start(t.Context(), req)
+		if err != nil || got.Name != "foo (api)" {
+			t.Fatalf("name %q: Start = %+v, %v", name, got, err)
+		}
+	}
+	req := validStart()
+	req.Name = "日本語 !!!"
+	got, err := f.core.Assembly.Start(t.Context(), req)
+	if err != nil || got.Name != req.Name || !regexp.MustCompile(`^cleanup-foo-[0-9a-f]{4}$`).MatchString(got.Slug) {
+		t.Fatalf("a name with no ASCII letters = %+v, %v", got, err)
+	}
+}
+
+// Catches a name check looser than the other text fields'.
+func TestAStartRefusesEachInvalidName(t *testing.T) {
+	f := newStartFixture(t)
+	for name, value := range map[string]string{
+		"control char":   "a\x01b",
+		"newline":        "a\nb",
+		"delete char":    "a\x7fb",
+		"C1 control":     "a\u0085b",
+		"invalid UTF-8":  "a\xffb",
+		"over 200 bytes": strings.Repeat("a", 201),
+	} {
+		req := validStart()
+		req.Name = value
+		if _, err := f.core.Assembly.Start(t.Context(), req); !errors.Is(err, ErrInvalidStart) || !strings.Contains(err.Error(), "name") {
+			t.Errorf("%s = %v", name, err)
+		}
+	}
+	req := validStart()
+	req.Name = strings.Repeat("a", 200)
+	if _, err := f.core.Assembly.planStart(req); err != nil {
+		t.Errorf("200 bytes = %v", err)
+	}
+	if dirs := f.sessionDirs(t); len(dirs) != 0 {
+		t.Fatalf("a refused start left %v", dirs)
+	}
+}
+
 // Catches a runaway caller filling the machine with clones: one start runs, four
 // wait, the next is refused at once, and a waiter whose caller leaves frees its place.
 func TestStartsRunOneAtATimeWithFourWaiting(t *testing.T) {

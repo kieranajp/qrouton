@@ -151,6 +151,22 @@ func TestAChosenBranchCrossesTheWireAndATakenOneIsRefusedAsBranchExists(t *testi
 	refusedWith(t, err, codes.InvalidArgument, "INVALID_REQUEST", core.ErrInvalidStart)
 }
 
+// Catches a name the mapper drops on the way in, and an invalid one that
+// reaches the client without its reason.
+func TestAChosenNameCrossesTheWireAndAnInvalidOneIsRefusedAsInvalidRequest(t *testing.T) {
+	p, _ := serveStarts(t, installed, nil)
+	sessions := qroutonv1.NewSessionServiceClient(hello(t, p))
+	req := validStartRequest(t)
+	req.Name = "Tidy foo"
+	got, err := sessions.Start(t.Context(), req)
+	if err != nil || got.GetName() != "Tidy foo" || got.GetBranch() != "chore/"+got.GetSession() {
+		t.Fatalf("Start = %+v, %v", got, err)
+	}
+	req.Name = "a\x01b"
+	_, err = sessions.Start(t.Context(), req)
+	refusedWith(t, err, codes.InvalidArgument, "INVALID_REQUEST", core.ErrInvalidStart)
+}
+
 // Catches a start refusal that reaches a client as Unknown, or without the
 // reason it branches on.
 func TestEachStartRefusalCrossesTheWireWithItsReasonAndCode(t *testing.T) {
