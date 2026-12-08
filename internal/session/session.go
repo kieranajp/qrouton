@@ -76,6 +76,7 @@ type CreateRequest struct {
 	Context []byte
 	// Entropy is the suffix Slug ends with, if any, which a collision re-rolls.
 	Entropy string
+	Start   *StartRecord
 }
 
 // Create is the role-aware assembly entry point. Progress reports the start and
@@ -128,6 +129,10 @@ func Create(ctx context.Context, cfg *config.Config, req CreateRequest, progress
 
 	m := Manifest{SchemaVersion: manifestSchemaVersion, Name: req.Name, Slug: slug, Description: req.Description,
 		TicketURL: req.Ticket, Mode: req.Mode.effective(), Runner: req.Runner, Profile: req.Profile, CreatedAt: time.Now(), ThoughtsRoot: thoughts.ID}
+	if req.Start != nil {
+		record := *req.Start
+		m.Start = &record
+	}
 	var err error
 	branch, newBranch := GeneratedBranch(req.Prefix, slug), req.Branch != ""
 	if newBranch {

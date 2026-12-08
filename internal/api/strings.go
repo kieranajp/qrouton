@@ -6,6 +6,8 @@ const (
 	browserHost      = "127.0.0.1"
 	browserLocalhost = "localhost"
 	browserStartPath = "/v1/sessions:start"
+	browserListPath  = "/v1/sessions"
+	browserGetPrefix = "/v1/sessions/"
 	browserBodyLimit = 128 << 10
 
 	browserHeaderTimeout = 10 * time.Second
@@ -22,7 +24,9 @@ const (
 	headerAllowMethods = "Access-Control-Allow-Methods"
 	headerAllowHeaders = "Access-Control-Allow-Headers"
 
-	allowedMethods        = "POST, OPTIONS"
+	startAllow            = "POST, OPTIONS"
+	readAllow             = "GET, OPTIONS"
+	preflightMethods      = "GET, POST"
 	allowedRequestHeaders = "Content-Type, X-Qrouton-Token"
 	mediaJSON             = "application/json"
 	originNull            = "null"
@@ -42,8 +46,9 @@ const (
 	msgForbiddenHost        = "the Host header must name this machine's loopback address and port"
 	msgForbiddenOrigin      = "this origin is not in browserStart.origins"
 	msgUnauthenticated      = "a valid X-Qrouton-Token header is required"
-	msgNotFound             = "the only endpoint is POST /v1/sessions:start"
+	msgNotFound             = "the endpoints are GET /v1/sessions, GET /v1/sessions/{slug} and POST /v1/sessions:start"
 	msgMethodNotAllowed     = "only POST starts a session"
+	msgReadMethodNotAllowed = "only GET reads sessions"
 	msgUnsupportedMediaType = "the body must be application/json"
 	msgBodyTooLarge         = "the body must be at most 128 KiB"
 )

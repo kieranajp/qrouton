@@ -30,6 +30,9 @@ type StartRequest struct {
 	Context json.RawMessage
 	// Branch, when set, replaces the generated session branch.
 	Branch string
+	// Via and Origin record who asked, so the browser endpoint lists only its own.
+	Via    session.StartVia
+	Origin string
 }
 
 type StartResult struct {
@@ -53,6 +56,7 @@ type startPlan struct {
 	message string
 	context json.RawMessage
 	branch  string
+	record  session.StartRecord
 }
 
 // Start assembles a session and boots its agent without showing it. The
@@ -111,7 +115,8 @@ func (a *Assembly) planStart(req StartRequest) (startPlan, error) {
 	if data != nil {
 		message += fmt.Sprintf(startContextLineFormat, path.Join(sessionpaths.ThoughtsDirName, sessionpaths.StartContextName))
 	}
-	return startPlan{cfg: cfg, draft: draft, runner: runner, profile: profile, message: message, context: data, branch: req.Branch}, nil
+	return startPlan{cfg: cfg, draft: draft, runner: runner, profile: profile, message: message, context: data, branch: req.Branch,
+		record: session.StartRecord{Via: req.Via, Origin: req.Origin, Path: req.Path, Commit: req.Commit}}, nil
 }
 
 func (r StartRequest) validate() (json.RawMessage, error) {
@@ -252,7 +257,7 @@ func (a *Assembly) runStart(plan startPlan) (StartResult, error) {
 	root, err := a.create(a.startCtx, plan.cfg, session.CreateRequest{
 		Name: draft.Name, Slug: draft.Slug(), Description: draft.Description, InitialPrompt: plan.message,
 		Prefix: draft.Prefix, Branch: branch, Mode: draft.Mode, Runner: plan.runner, Profile: plan.profile,
-		Repos: draft.Repos, Entropy: draft.Entropy, Context: plan.context,
+		Repos: draft.Repos, Entropy: draft.Entropy, Context: plan.context, Start: &plan.record,
 	}, nil)
 	if a.startCtx.Err() != nil {
 		return StartResult{}, ErrShuttingDown

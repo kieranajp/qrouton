@@ -244,3 +244,33 @@ func TestManifestReadsTheProfileKey(t *testing.T) {
 		t.Fatalf("profile = %q, want work from the manifest's profile key", m.Profile)
 	}
 }
+
+// Catches a manifest from before the start record decoding as tagged, or a
+// mode write that drops a record a started session carries.
+func TestAManifestWithoutStartIsUntaggedAndSetModeKeepsTheRecord(t *testing.T) {
+	dir := t.TempDir()
+	if err := WriteManifest(dir, Manifest{Slug: "s"}); err != nil {
+		t.Fatal(err)
+	}
+	raw, err := os.ReadFile(sessionpaths.Manifest(dir))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(raw), `"start"`) {
+		t.Fatalf("an untagged manifest carries a start key: %s", raw)
+	}
+	if m, err := Load(dir); err != nil || m.Start != nil {
+		t.Fatalf("an untagged manifest loads start %+v, %v", m.Start, err)
+	}
+	record := StartRecord{Via: StartViaBrowser, Origin: "http://localhost:5173", Path: "internal/foo", Commit: "abc1234"}
+	if err := WriteManifest(dir, Manifest{Slug: "s", Start: &record}); err != nil {
+		t.Fatal(err)
+	}
+	if err := SetMode(dir, ModeAssistant); err != nil {
+		t.Fatal(err)
+	}
+	m, err := Load(dir)
+	if err != nil || m.Mode != ModeAssistant || m.Start == nil || *m.Start != record {
+		t.Fatalf("after SetMode the manifest holds mode %q start %+v, %v", m.Mode, m.Start, err)
+	}
+}

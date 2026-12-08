@@ -162,6 +162,14 @@ const (
 	// agentLive marks a record still running; its shown state is derived.
 	agentLive = "live"
 
+	// A started session's state as its client reads it.
+	startedUnloaded = "unloaded"
+	startedStopped  = "stopped"
+	startedIdle     = agentStateIdle
+	startedWorking  = agentStateWorking
+	startedNeedsYou = agentStateNeedsYou
+	startedYourTurn = agentStateYourTurn
+
 	// agentTreeInterval coalesces tree pushes; tool calls arrive several a second.
 	agentTreeInterval = 250 * time.Millisecond
 	agentFileLimit    = 50

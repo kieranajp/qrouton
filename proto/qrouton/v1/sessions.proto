@@ -3,6 +3,8 @@ syntax = "proto3";
 package qrouton.v1;
 
 import "google/protobuf/struct.proto";
+import "google/protobuf/timestamp.proto";
+import "qrouton/v1/status.proto";
 
 option go_package = "github.com/kieranajp/qrouton/internal/api/gen/qrouton/v1;qroutonv1";
 
@@ -24,6 +26,10 @@ service SessionService {
   // Start assembles a session on a repository's default branch and boots its
   // agent without showing it. It returns once the agent's process runs.
   rpc Start(SessionServiceStartRequest) returns (SessionServiceStartResponse);
+  // ListStarted lists the sessions the browser endpoint started, newest first.
+  rpc ListStarted(SessionServiceListStartedRequest) returns (SessionServiceListStartedResponse);
+  // GetStarted answers NotFound alike for a session that is missing and one the origin cannot see.
+  rpc GetStarted(SessionServiceGetStartedRequest) returns (SessionServiceGetStartedResponse);
 }
 
 message SessionServiceShowRequest {
@@ -121,4 +127,39 @@ message SessionServiceStartResponse {
   string session = 1;
   string name = 2;
   string branch = 3;
+}
+
+message SessionServiceListStartedRequest {
+  // origin limits the list to starts sent from that Origin; unset lists them all.
+  optional string origin = 1;
+}
+
+message SessionServiceListStartedResponse {
+  repeated StartedSession sessions = 1;
+}
+
+message SessionServiceGetStartedRequest {
+  string slug = 1;
+  // origin limits the answer to starts sent from that Origin; unset sees them all.
+  optional string origin = 2;
+}
+
+message SessionServiceGetStartedResponse {
+  StartedSession session = 1;
+}
+
+message StartedSession {
+  string slug = 1;
+  string name = 2;
+  string repo = 3;
+  string path = 4;
+  string commit = 5;
+  string branch = 6;
+  google.protobuf.Timestamp created_at = 7;
+  // state is unloaded, stopped, idle, working, needs_you or your_turn.
+  string state = 8;
+  // stage is research, plan, implement or empty.
+  string stage = 9;
+  bool unread = 10;
+  GitHubPullRequest pull_request = 11;
 }

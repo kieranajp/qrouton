@@ -61,6 +61,7 @@ type Assembly struct {
 	fetch     func(ctx context.Context, url string) (ticket.Ticket, error)
 	create    func(context.Context, *config.Config, session.CreateRequest, session.ProgressFunc) (string, error)
 	entropy   func() string
+	started   startedSources
 	// boot starts a created session's agent without showing it.
 	boot func(root, runnerID, profileID string) error
 

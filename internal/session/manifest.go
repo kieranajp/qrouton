@@ -62,6 +62,23 @@ const (
 	ModeAssistant SessionMode = "assistant"
 )
 
+// StartVia names the endpoint that started a session.
+type StartVia string
+
+const (
+	StartViaBrowser StartVia = "browser"
+	StartViaAPI     StartVia = "api"
+)
+
+// StartRecord marks a session a client started with no form. Origin is the
+// browser page's, and empty when the request sent none.
+type StartRecord struct {
+	Via    StartVia `json:"via"`
+	Origin string   `json:"origin"`
+	Path   string   `json:"path"`
+	Commit string   `json:"commit"`
+}
+
 // effective treats an unset or unknown mode as RPI, keeping manifests written
 // before the field existed on the default workflow.
 func (m SessionMode) effective() SessionMode {
@@ -136,6 +153,7 @@ type Manifest struct {
 	// boot starts the one that was chosen rather than the workbench's default.
 	Runner     string             `json:"runner,omitempty"`
 	Profile    string             `json:"profile,omitempty"` // empty launches on the runner's default profile
+	Start      *StartRecord       `json:"start,omitempty"`
 	CreatedAt  time.Time          `json:"createdAt"`
 	Repos      []ManifestRepo     `json:"repos"`
 	Escalation *EscalationOutcome `json:"escalation,omitempty"`
