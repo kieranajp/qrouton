@@ -7,13 +7,16 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log"
 	"net"
 	"net/http"
 	"os"
 	"path/filepath"
 	"strconv"
 	"strings"
+	"sync"
 	"sync/atomic"
+	"syscall"
 	"testing"
 	"time"
 
@@ -473,6 +476,161 @@ func TestServeBrowserRefusesATokenFileOthersCanRead(t *testing.T) {
 	if p.browserAddress() != nil {
 		t.Fatal("something listens after a refused token")
 	}
+}
+
+// Catches a relaunch leaving the endpoint down: the workbench it replaces still
+// holds the port when this one starts, and lets it go a moment later. Also
+// catches a log line for every retry rather than one for the wait.
+func TestServeBrowserWaitsForATakenPortAndServesOnceItFrees(t *testing.T) {
+	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
+	logged := captureLog(t)
+	taken := listenLoopback(t)
+	port := taken.Addr().(*net.TCPAddr).Port
+	p := serve(t, nil)
+	if err := p.ServeBrowser(browserConfig(), port); err != nil {
+		t.Fatalf("ServeBrowser over a taken port = %v", err)
+	}
+	time.Sleep(4 * browserRetryFirst)
+	if p.browserAddress() != nil {
+		t.Fatal("the endpoint serves while another listener holds its port")
+	}
+	_ = taken.Close()
+	for deadline := time.Now().Add(5 * time.Second); p.browserAddress() == nil; time.Sleep(10 * time.Millisecond) {
+		if time.Now().After(deadline) {
+			t.Fatal("the endpoint never came up once its port freed")
+		}
+	}
+	token, err := config.BrowserToken()
+	if err != nil {
+		t.Fatal(err)
+	}
+	f := &browserFixture{port: port}
+	r := send(t, f.request(t, func(req *http.Request) {
+		req.Method = http.MethodOptions
+		req.Header.Set("X-Qrouton-Token", token)
+	}))
+	http.DefaultTransport.(*http.Transport).CloseIdleConnections()
+	if r.status != http.StatusNoContent {
+		t.Fatalf("the endpoint answered %d: %s", r.status, r.raw)
+	}
+	lines := browserLogLines(logged.String())
+	if len(lines) != 2 || !strings.Contains(lines[0], "retrying") || !strings.Contains(lines[0], "address already in use") ||
+		!strings.Contains(lines[1], "serving on 127.0.0.1:"+strconv.Itoa(port)) {
+		t.Fatalf("logged %q", lines)
+	}
+}
+
+// Catches Close waiting out the retries, or leaving their goroutine or a
+// listener behind, including one a retry binds as Close runs.
+func TestCloseStopsWaitingForATakenPortAndLeavesItFree(t *testing.T) {
+	defer goleak.VerifyNone(t, goleak.IgnoreCurrent())
+	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
+	captureLog(t)
+	for i := range 8 {
+		before := goleak.IgnoreCurrent()
+		taken := listenLoopback(t)
+		port := taken.Addr().(*net.TCPAddr).Port
+		p := serve(t, nil)
+		if err := p.ServeBrowser(browserConfig(), port); err != nil {
+			t.Fatalf("ServeBrowser over a taken port = %v", err)
+		}
+		// Odd rounds free the port so a retry can bind as Close runs; the
+		// pause moves Close across the first retry.
+		if i%2 == 1 {
+			_ = taken.Close()
+		}
+		time.Sleep(time.Duration(i) * browserRetryFirst / 4)
+		closed := make(chan struct{})
+		go func() {
+			p.Close()
+			close(closed)
+		}()
+		select {
+		case <-closed:
+		case <-time.After(time.Second):
+			t.Fatalf("round %d: Close waited on the retries", i)
+		}
+		// Checked before the port frees, since a retry left running would
+		// bind it then, find the server closed and end on its own.
+		if err := goleak.Find(before); err != nil {
+			t.Fatalf("round %d: Close left a goroutine behind: %v", i, err)
+		}
+		_ = taken.Close()
+		listener, err := net.Listen("tcp", "127.0.0.1:"+strconv.Itoa(port))
+		if err != nil {
+			t.Fatalf("round %d: Close left the port taken: %v", i, err)
+		}
+		_ = listener.Close()
+	}
+}
+
+// Catches a failure other than a taken port being retried: it returns at once,
+// as it always has, and nothing waits on it.
+func TestServeBrowserFailsAtOnceOnAnyOtherListenError(t *testing.T) {
+	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
+	logged := captureLog(t)
+	p := serve(t, nil)
+	if err := p.ServeBrowser(browserConfig(), 65536); err == nil || errors.Is(err, syscall.EADDRINUSE) {
+		t.Fatalf("ServeBrowser on an invalid port = %v", err)
+	}
+	p.mu.Lock()
+	retrying := p.browserRetry != nil
+	p.mu.Unlock()
+	if retrying || p.browserAddress() != nil || logged.String() != "" {
+		t.Fatalf("a failed listen left a retry %v, an address %v, a log %q", retrying, p.browserAddress(), logged.String())
+	}
+}
+
+func browserConfig() *config.Config {
+	return &config.Config{BrowserStart: config.BrowserStart{Origins: []string{listedOrigin}}}
+}
+
+// listenLoopback holds a loopback port of its own until the test closes it or ends.
+func listenLoopback(t *testing.T) net.Listener {
+	t.Helper()
+	listener, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = listener.Close() })
+	return listener
+}
+
+func browserLogLines(logged string) []string {
+	var lines []string
+	for _, line := range strings.Split(logged, "\n") {
+		if strings.Contains(line, "browser start:") {
+			lines = append(lines, line)
+		}
+	}
+	return lines
+}
+
+// captureLog sends the standard logger to a buffer until the test ends.
+func captureLog(t *testing.T) *lockedBuffer {
+	t.Helper()
+	logged := &lockedBuffer{}
+	log.SetOutput(logged)
+	t.Cleanup(func() { log.SetOutput(os.Stderr) })
+	return logged
+}
+
+// lockedBuffer is a log destination a test can read while loggers still write.
+type lockedBuffer struct {
+	mu  sync.Mutex
+	buf bytes.Buffer
+}
+
+func (b *lockedBuffer) Write(p []byte) (int, error) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.buf.Write(p)
+}
+
+func (b *lockedBuffer) String() string {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.buf.String()
 }
 
 // Catches Close tearing the listener down under a request it has not answered,
