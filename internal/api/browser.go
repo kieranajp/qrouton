@@ -127,8 +127,11 @@ type browserRefusal struct {
 
 // ServeHTTP runs every check in a fixed order: Host, then Origin, then the
 // token, then the route and the request itself. Each refusal stops at the first
-// check it fails.
+// check it fails. No answer may be stored: each is live state behind a token
+// header no cache keys on, and each depends on the Origin.
 func (h *browserHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set(headerCacheControl, cacheNoStore)
+	w.Header().Set(headerVary, headerOrigin)
 	if r.Host != net.JoinHostPort(browserLocalhost, strconv.Itoa(h.port)) && r.Host != net.JoinHostPort(browserHost, strconv.Itoa(h.port)) {
 		refuse(w, http.StatusForbidden, reasonForbiddenHost, msgForbiddenHost)
 		return
@@ -142,7 +145,6 @@ func (h *browserHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		}
 		origin, scope = origins[0], core.StartedScope{Origin: origins[0]}
 		w.Header().Set(headerAllowOrigin, origin)
-		w.Header().Set(headerVary, headerOrigin)
 		if r.Method == http.MethodOptions {
 			w.Header().Set(headerAllowMethods, preflightMethods)
 			w.Header().Set(headerAllowHeaders, allowedRequestHeaders)

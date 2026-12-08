@@ -137,6 +137,51 @@ func TestAHiddenAndAMissingSessionAnswerTheSame404(t *testing.T) {
 	}
 }
 
+// Catches a reply a cache may store, which could hide a state change from the
+// next poll or answer a request carrying another token or another Origin.
+func TestEveryReplyForbidsStorageAndVariesOnOrigin(t *testing.T) {
+	f, root := serveStarted(t)
+	seedStarted(t, root, "from-listed", 0, startedBy(session.StartViaBrowser, listedOrigin))
+	seedStarted(t, root, "from-curl", 1, startedBy(session.StartViaBrowser, ""))
+	statuses := map[int]bool{}
+	for _, origin := range []string{"", listedOrigin, "https://evil.example"} {
+		for _, tc := range []struct {
+			name, method, path string
+			token              bool
+		}{
+			{"list", http.MethodGet, browserListPath, true},
+			{"get own", http.MethodGet, browserGetPrefix + "from-curl", true},
+			{"get own", http.MethodGet, browserGetPrefix + "from-listed", true},
+			{"get missing", http.MethodGet, browserGetPrefix + "no-such-session", true},
+			{"no token", http.MethodGet, browserListPath, false},
+			{"wrong method", http.MethodPost, browserListPath, true},
+			{"preflight", http.MethodOptions, browserListPath, false},
+			{"no route", http.MethodGet, "/elsewhere", true},
+		} {
+			r := send(t, f.read(t, tc.path, func(req *http.Request) {
+				req.Method = tc.method
+				if !tc.token {
+					req.Header.Del("X-Qrouton-Token")
+				}
+				if origin != "" {
+					req.Header.Set("Origin", origin)
+				}
+			}))
+			statuses[r.status] = true
+			for name, want := range map[string]string{"Cache-Control": "no-store", "Vary": "Origin"} {
+				if got := r.header.Values(name); len(got) != 1 || got[0] != want {
+					t.Fatalf("%s %s from %q answered %d with %s %v, want %q", tc.method, tc.path, origin, r.status, name, got, want)
+				}
+			}
+		}
+	}
+	for _, want := range []int{http.StatusOK, http.StatusNoContent, http.StatusUnauthorized, http.StatusForbidden, http.StatusNotFound, http.StatusMethodNotAllowed} {
+		if !statuses[want] {
+			t.Fatalf("no case answered %d; answered %v", want, slices.Sorted(maps.Keys(statuses)))
+		}
+	}
+}
+
 // Catches a read routed before the token, which would hand any page that passes
 // the Origin check, or none at all, the session list.
 func TestAReadWithoutTheTokenIsUnauthenticated(t *testing.T) {

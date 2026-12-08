@@ -20,6 +20,7 @@ const (
 	headerContentType  = "Content-Type"
 	headerAllow        = "Allow"
 	headerVary         = "Vary"
+	headerCacheControl = "Cache-Control"
 	headerAllowOrigin  = "Access-Control-Allow-Origin"
 	headerAllowMethods = "Access-Control-Allow-Methods"
 	headerAllowHeaders = "Access-Control-Allow-Headers"
@@ -29,6 +30,7 @@ const (
 	preflightMethods      = "GET, POST"
 	allowedRequestHeaders = "Content-Type, X-Qrouton-Token"
 	mediaJSON             = "application/json"
+	cacheNoStore          = "no-store"
 	originNull            = "null"
 )
 
