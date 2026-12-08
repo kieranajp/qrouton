@@ -269,18 +269,51 @@ func testOptions(t *testing.T) (Options, *stubBoot) {
 	}, boot
 }
 
-// testWorkbench builds the core as Run does, over a local client on r.
+// testWorkbench builds the core as Run does, over the client its page's
+// translator answers for.
 func testWorkbench(t *testing.T, r *fakeRenderer, opts *Options) *core.Core {
 	t.Helper()
 	opts.asked = &askedQuit{}
 	coreOpts := coreOptions(*opts, opts.asked.ask)
 	coreOpts.GitHubCredential = signedOut
-	opts.hub = api.NewHub()
 	opts.served = &atomic.Pointer[inProcess]{}
-	kernel := core.New(coreOpts, newLocalClient(r, opts.Launcher, nil), opts.hub)
-	opts.asked.quit = quitter(stack(opts.served, kernel), r)
+	hub := api.NewHub()
+	remote := api.NewRemote(hub)
+	kernel := core.New(coreOpts, remote, hub)
+	wire(t, kernel, remote, hub)
+	opts.asked.quit = quitter(stack(opts.served), r)
 	t.Cleanup(kernel.Shutdown)
 	return kernel
+}
+
+// wirings holds the client and hub each test core was built over, so a test
+// can serve the core it holds and publish into its hub.
+var wirings sync.Map
+
+type wiring struct {
+	remote *api.Remote
+	hub    *api.Hub
+}
+
+func wire(t *testing.T, kernel *core.Core, remote *api.Remote, hub *api.Hub) {
+	wirings.Store(kernel, wiring{remote: remote, hub: hub})
+	t.Cleanup(func() { wirings.Delete(kernel) })
+}
+
+func wiringOf(kernel *core.Core) wiring {
+	w, ok := wirings.Load(kernel)
+	if !ok {
+		panic("a test core built without wire")
+	}
+	return w.(wiring)
+}
+
+func hubOf(kernel *core.Core) *api.Hub { return wiringOf(kernel).hub }
+
+// serverOf serves kernel as Run's server serves the core it builds.
+func serverOf(kernel *core.Core) server {
+	remote := wiringOf(kernel).remote
+	return func(socket, build string) (*api.InProcess, error) { return api.Serve(kernel, remote, socket, build) }
 }
 
 // discard is a replay nobody draws.
@@ -297,7 +330,11 @@ func translate(t *testing.T, kernel *core.Core, opts *Options, r *fakeRenderer) 
 		}
 		t.Cleanup(func() { _ = os.Remove(socket) })
 	}
-	in, err := startInProcess(kernel, opts.hub, socket, "", r.Emit)
+	var launcher Launcher = &stubBoot{}
+	if opts.Launcher != nil {
+		launcher = opts.Launcher
+	}
+	in, err := startInProcess(serverOf(kernel), socket, "", r.Emit, newLocalClient(r, launcher, nil))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -313,9 +350,10 @@ func startWorkbench(t *testing.T, r *fakeRenderer, kernel *core.Core, opts Optio
 	t.Helper()
 	done := make(chan error, 1)
 	stopped := make(chan struct{})
+	opts.serve = serverOf(kernel)
 	go func() {
 		defer close(stopped)
-		done <- run(r, kernel, opts, quitter(kernel.Shutdown, r))
+		done <- run(r, opts, quitter(kernel.Shutdown, r))
 	}()
 	t.Cleanup(func() {
 		r.Quit()
@@ -631,10 +669,11 @@ func TestAColdTicketIsInstalledBeforeTheProcessEndpointIsPublished(t *testing.T)
 	opts.Config = &config.Config{Root: opts.Root}
 	held := &heldOffer{offered: make(chan struct{}), release: make(chan struct{})}
 	release := sync.OnceFunc(func() { close(held.release) })
-	opts.hub = api.NewHub()
-	held.Hub = opts.hub
+	held.Hub = api.NewHub()
+	remote := api.NewRemote(held.Hub)
 	var quit func()
-	kernel := core.New(coreOptions(opts, func() { quit() }), newLocalClient(r, opts.Launcher, nil), held)
+	kernel := core.New(coreOptions(opts, func() { quit() }), remote, held)
+	wire(t, kernel, remote, held.Hub)
 	quit = quitter(kernel.Shutdown, r)
 	t.Cleanup(kernel.Shutdown)
 
@@ -930,7 +969,8 @@ func TestARunWhoseWindowFailsToOpenStopsTheCore(t *testing.T) {
 	r.openErr = errors.New("no display")
 	opts, _ := testOptions(t)
 	kernel := testWorkbench(t, r, &opts)
-	if err := run(r, kernel, opts, quitter(kernel.Shutdown, r)); !errors.Is(err, r.openErr) {
+	opts.serve = serverOf(kernel)
+	if err := run(r, opts, quitter(kernel.Shutdown, r)); !errors.Is(err, r.openErr) {
 		t.Fatalf("run = %v, want the window's own error", err)
 	}
 	if workbench.Answered(opts.Socket) {
@@ -938,21 +978,17 @@ func TestARunWhoseWindowFailsToOpenStopsTheCore(t *testing.T) {
 	}
 }
 
-// Catches a run whose Start fails returning while its placement check still
-// runs, free to write config.json after the workbench, or its test, has gone.
-func TestARunWhoseStartFailsWaitsForThePlacementCheck(t *testing.T) {
+// Catches a run that fails returning while the placement check it asked for
+// still runs, free to write config.json after the workbench, or its test, has gone.
+func TestARunWhoseWindowFailsWaitsForThePlacementCheck(t *testing.T) {
 	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
 	t.Setenv("HOME", t.TempDir())
 	r := newFakeRenderer()
+	r.openErr = errors.New("no display")
 	opts, boot := testOptions(t)
-	notADir := filepath.Join(t.TempDir(), "file")
-	if err := os.WriteFile(notADir, nil, 0o644); err != nil {
-		t.Fatal(err)
-	}
-	opts.Socket = filepath.Join(notADir, "qrouton.sock")
 	opts.Config = &config.Config{Root: t.TempDir(), Welcomed: true}
 	kernel := testWorkbench(t, r, &opts)
-	opts.placement = kernel.Placement
+	opts.serve, opts.checkPlacement = serverOf(kernel), true
 	// Shutdown stops sessions before it waits for the check, so a booted one shows it has begun.
 	if err := kernel.OpenSession(opts.SessionRoot, false); err != nil {
 		t.Fatal(err)
@@ -967,7 +1003,7 @@ func TestARunWhoseStartFailsWaitsForThePlacementCheck(t *testing.T) {
 	t.Cleanup(unblock)
 
 	done := make(chan error, 1)
-	go func() { done <- run(r, kernel, opts, quitter(kernel.Shutdown, r)) }()
+	go func() { done <- run(r, opts, quitter(kernel.Shutdown, r)) }()
 	stopping := make(chan struct{})
 	go func() {
 		defer close(stopping)
@@ -984,8 +1020,8 @@ func TestARunWhoseStartFailsWaitsForThePlacementCheck(t *testing.T) {
 	case <-stopping:
 	}
 	unblock()
-	if err := <-done; err == nil {
-		t.Fatal("run with a socket under a regular file succeeded")
+	if err := <-done; !errors.Is(err, r.openErr) {
+		t.Fatalf("run = %v, want the window's own error", err)
 	}
 	if file, err := config.ReadFile(); err != nil || file.ThoughtsPlacement == "" {
 		t.Fatalf("placement check unfinished when run returned: %+v, %v", file, err)

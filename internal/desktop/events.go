@@ -20,11 +20,12 @@ type emitter func(event string, payload any)
 // translator turns the core's event stream back into the page's named events.
 // It owns those names, and remembers the last event so a resubscribe resumes.
 type translator struct {
-	events    qroutonv1.EventServiceClient
-	windows   qroutonv1.WindowServiceClient
-	terminals *terminals
-	emit      emitter
-	after     uint64
+	events       qroutonv1.EventServiceClient
+	windows      qroutonv1.WindowServiceClient
+	terminals    *terminals
+	emit         emitter
+	capabilities *answerer
+	after        uint64
 }
 
 type eventStream = grpc.ServerStreamingClient[qroutonv1.SubscribeResponse]
@@ -135,6 +136,10 @@ func (t *translator) deliver(event *qroutonv1.Event) {
 		t.emit(orgsChangedEvent, payload.OrgsChanged.GetOrgs())
 	case *qroutonv1.Event_UiScale:
 		t.emit(uiScaleEvent, int(payload.UiScale.GetScale()))
+	case *qroutonv1.Event_CapabilityRequest:
+		if t.capabilities != nil {
+			t.capabilities.handle(event.GetSeq(), payload.CapabilityRequest)
+		}
 	case *qroutonv1.Event_Resync:
 		log.Printf(resyncLogFormat, event.GetSeq())
 	}

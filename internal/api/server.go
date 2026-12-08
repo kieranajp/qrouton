@@ -22,12 +22,11 @@ const (
 )
 
 // InProcess is the core served on an in-memory listener and a connection to it.
-// Core stays reachable for the adapters that do not call through Conn yet.
 type InProcess struct {
-	Core *core.Core
 	Conn *grpc.ClientConn
 
-	hub    *Hub
+	core   *core.Core
+	remote *Remote
 	server *grpc.Server
 	served chan struct{}
 	once   sync.Once
@@ -46,15 +45,24 @@ type InProcess struct {
 	browserGrace time.Duration
 }
 
-// Start starts the core on the process socket and serves it, with hub as the
-// core's Events. A core that fails to start is shut down before Start returns.
-func Start(kernel *core.Core, hub *Hub, socket, build string) (*InProcess, error) {
+// Start builds a core whose client is whoever attaches, starts it on the
+// process socket and serves it.
+func Start(opts core.Options, socket, build string) (*InProcess, error) {
+	hub := NewHub()
+	remote := NewRemote(hub)
+	return Serve(core.New(opts, remote, hub), remote, socket, build)
+}
+
+// Serve starts kernel on the process socket and serves it to the clients
+// remote reaches, streaming the events of remote's hub. A core that fails to
+// start is shut down before Serve returns.
+func Serve(kernel *core.Core, remote *Remote, socket, build string) (*InProcess, error) {
 	if err := kernel.Start(socket); err != nil {
 		kernel.Shutdown()
 		return nil, err
 	}
 	listener := bufconn.Listen(bufferSize)
-	ids := &clients{byID: map[string]client{}}
+	hub, ids := remote.hub, remote.clients
 	server := grpc.NewServer(
 		grpc.WaitForHandlers(true),
 		grpc.MaxRecvMsgSize(maxMessage),
@@ -62,8 +70,9 @@ func Start(kernel *core.Core, hub *Hub, socket, build string) (*InProcess, error
 		grpc.ChainUnaryInterceptor(ids.unary, validReplies),
 		grpc.StreamInterceptor(ids.stream),
 	)
-	qroutonv1.RegisterWorkbenchServiceServer(server, &workbenchService{build: build, clients: ids})
+	qroutonv1.RegisterWorkbenchServiceServer(server, &workbenchService{build: build, clients: ids, core: kernel})
 	qroutonv1.RegisterEventServiceServer(server, &eventService{hub: hub})
+	qroutonv1.RegisterCapabilityServiceServer(server, &capabilityService{remote: remote})
 	qroutonv1.RegisterTerminalServiceServer(server, &terminalService{core: kernel, hub: hub})
 	qroutonv1.RegisterWindowServiceServer(server, &windowService{windows: kernel.Windows})
 	qroutonv1.RegisterAssetServiceServer(server, &assetService{windows: kernel.Windows})
@@ -81,7 +90,7 @@ func Start(kernel *core.Core, hub *Hub, socket, build string) (*InProcess, error
 	if kernel.Ollama != nil {
 		qroutonv1.RegisterOllamaServiceServer(server, &ollamaService{ollama: kernel.Ollama})
 	}
-	p := &InProcess{Core: kernel, hub: hub, server: server, served: make(chan struct{}), browserGrace: browserShutdownGrace}
+	p := &InProcess{core: kernel, remote: remote, server: server, served: make(chan struct{}), browserGrace: browserShutdownGrace}
 	go func() {
 		defer close(p.served)
 		_ = server.Serve(listener)
@@ -100,18 +109,19 @@ func Start(kernel *core.Core, hub *Hub, socket, build string) (*InProcess, error
 }
 
 // Close stops serving before it stops the core, so no call lands on a core
-// that has gone. It cancels session starts first: both servers wait for every
-// request, and a start mid-clone would hold them for the whole clone. Only the
-// first call does anything.
+// that has gone. It fails the calls waiting on a client and cancels session
+// starts first: both servers wait for every request, and a start mid-clone
+// would hold them for the whole clone. Only the first call does anything.
 func (p *InProcess) Close() {
 	p.once.Do(func() {
-		p.Core.CancelStarts()
+		p.remote.close()
+		p.core.CancelStarts()
 		p.closeBrowser()
 		if p.Conn != nil {
 			_ = p.Conn.Close()
 		}
 		p.server.Stop()
 		<-p.served
-		p.Core.Shutdown()
+		p.core.Shutdown()
 	})
 }

@@ -3,6 +3,7 @@ syntax = "proto3";
 package qrouton.v1;
 
 import "qrouton/v1/assembly.proto";
+import "qrouton/v1/capabilities.proto";
 import "qrouton/v1/dashboard.proto";
 import "qrouton/v1/documents.proto";
 import "qrouton/v1/ollama.proto";
@@ -46,6 +47,7 @@ message Event {
     UIScaleChanged ui_scale = 14;
     Resync resync = 15;
     DashboardStatus dashboard = 16;
+    CapabilityRequest capability_request = 17;
   }
 }
 

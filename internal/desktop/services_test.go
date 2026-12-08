@@ -136,9 +136,9 @@ func TestTheOllamaAdapterReachesTheCoreAfterHello(t *testing.T) {
 	ollama := newAdapterOllama()
 	defer close(ollama.released)
 	options.Ollama = ollama
-	hub := api.NewHub()
 	r := newFakeRenderer()
-	in, err := startInProcess(core.New(options, newLocalClient(r, opts.Launcher, nil), hub), hub, opts.Socket, "", r.Emit)
+	in, err := startInProcess(func(socket, build string) (*api.InProcess, error) { return api.Start(options, socket, build) },
+		opts.Socket, "", r.Emit, newLocalClient(r, opts.Launcher, nil))
 	if err != nil {
 		t.Fatal(err)
 	}

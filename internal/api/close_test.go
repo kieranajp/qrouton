@@ -23,9 +23,7 @@ func TestCloseLeavesNoGoroutineBehind(t *testing.T) {
 	defer os.Remove(socket)
 	root := t.TempDir()
 	ollama := newFakeOllama()
-	hub := NewHub()
-	kernel := core.New(core.Options{Root: root, Config: &config.Config{Root: root}, Ollama: ollama}, &fakeClient{}, hub)
-	p, err := Start(kernel, hub, socket, "test-build")
+	p, err := Start(core.Options{Root: root, Config: &config.Config{Root: root}, Ollama: ollama}, socket, "test-build")
 	if err != nil {
 		t.Fatal(err)
 	}

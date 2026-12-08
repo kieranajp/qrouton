@@ -43,7 +43,7 @@ func (p *InProcess) ServeBrowser(cfg *config.Config, port int) error {
 		return err
 	}
 	handler := func(listener net.Listener) http.Handler {
-		return &browserHandler{cfg: cfg, token: []byte(token), port: listener.Addr().(*net.TCPAddr).Port, core: p.Core.Assembly}
+		return &browserHandler{cfg: cfg, token: []byte(token), port: listener.Addr().(*net.TCPAddr).Port, core: p.core.Assembly}
 	}
 	address := net.JoinHostPort(browserHost, strconv.Itoa(port))
 	listener, err := net.Listen("tcp", address)

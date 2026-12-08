@@ -99,6 +99,8 @@ const reattachLogFormat = "event stream: cannot list terminals to attach again: 
 
 const browserStartLogFormat = "browser start: not serving: %v"
 
+const answerLogFormat = "capability: cannot answer the core: %v"
+
 const (
 	// openTextGrace is how long OpenText waits for an opener to answer. One that
 	// fails says so well within it; one still running stays with its editor.

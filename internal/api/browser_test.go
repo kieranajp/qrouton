@@ -379,7 +379,8 @@ func TestABranchInTheBodyReachesTheCoreAndAnInvalidOneIsA400(t *testing.T) {
 	}
 
 	root := t.TempDir()
-	kernel := core.New(core.Options{Root: root, Config: &config.Config{Root: root}}, &fakeClient{}, NewHub())
+	hub := NewHub()
+	kernel := core.New(core.Options{Root: root, Config: &config.Config{Root: root}}, NewRemote(hub), hub)
 	t.Cleanup(kernel.Shutdown)
 	validating := serveBrowserOver(t, &fakeStarter{}, kernel.Assembly)
 	bad := `{"repo":"acme/api","path":"internal/foo","commit":"abc1234","prompt":"Tidy","branch":"feat/a..b"}`
@@ -409,7 +410,8 @@ func TestANameInTheBodyReachesTheCoreAndAnInvalidOneIsA400(t *testing.T) {
 	}
 
 	root := t.TempDir()
-	kernel := core.New(core.Options{Root: root, Config: &config.Config{Root: root}}, &fakeClient{}, NewHub())
+	hub := NewHub()
+	kernel := core.New(core.Options{Root: root, Config: &config.Config{Root: root}}, NewRemote(hub), hub)
 	t.Cleanup(kernel.Shutdown)
 	validating := serveBrowserOver(t, &fakeStarter{}, kernel.Assembly)
 	bad := `{"repo":"acme/api","path":"internal/foo","commit":"abc1234","prompt":"Tidy","name":"a\u0001b"}`
@@ -744,7 +746,7 @@ func TestCloseAnswersABlockedStartWith503AndFreesThePort(t *testing.T) {
 	select {
 	case <-closed:
 	case <-time.After(5 * time.Second):
-		p.Core.CancelStarts()
+		p.core.CancelStarts()
 		<-closed
 		t.Fatal("Close waited on a POST in flight")
 	}

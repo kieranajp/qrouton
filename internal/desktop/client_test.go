@@ -155,8 +155,8 @@ func TestAFailedOpenConfigCarriesWhatTheToolSaid(t *testing.T) {
 }
 
 // Catches OpenConfig waiting on an opener that stays with its editor, as
-// xdg-open does with no desktop environment: the RPC, and with it Close's wait
-// for every handler, would last until the editor closed.
+// xdg-open does with no desktop environment: the call through the stream, and
+// Close's wait for every handler, would last until the editor or the answer bound.
 func TestAnOpenerThatStaysWithItsEditorDoesNotHoldClose(t *testing.T) {
 	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
 	pid := filepath.Join(t.TempDir(), "pid")
@@ -169,7 +169,8 @@ func TestAnOpenerThatStaysWithItsEditorDoesNotHoldClose(t *testing.T) {
 	in := translate(t, testWorkbench(t, r, opts), opts, r)
 	s := &Settings{settings: in.settings}
 
-	go func() { _ = s.OpenConfig() }()
+	opened := make(chan error, 1)
+	go func() { opened <- s.OpenConfig() }()
 	var editor int
 	waitFor(t, "the opener to start", func() bool {
 		b, err := os.ReadFile(pid)
@@ -180,6 +181,14 @@ func TestAnOpenerThatStaysWithItsEditorDoesNotHoldClose(t *testing.T) {
 		return err == nil
 	})
 	t.Cleanup(func() { _ = syscall.Kill(editor, syscall.SIGKILL) })
+	select {
+	case err := <-opened:
+		if err != nil {
+			t.Fatalf("OpenConfig with the opener still running = %v, want opened", err)
+		}
+	case <-time.After(openTextGrace + 5*time.Second):
+		t.Fatal("OpenConfig waited for the editor the opener stayed with")
+	}
 
 	closed := make(chan struct{})
 	go func() {

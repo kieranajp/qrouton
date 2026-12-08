@@ -26,7 +26,8 @@ const otherOrigin = "http://127.0.0.1:5173"
 func serveStarted(t *testing.T) (*browserFixture, string) {
 	t.Helper()
 	root := t.TempDir()
-	kernel := core.New(core.Options{Root: root, Config: &config.Config{Root: root}}, &fakeClient{}, NewHub())
+	hub := NewHub()
+	kernel := core.New(core.Options{Root: root, Config: &config.Config{Root: root}}, NewRemote(hub), hub)
 	t.Cleanup(kernel.Shutdown)
 	f := serveBrowserOver(t, &fakeStarter{}, kernel.Assembly)
 	next := f.cfg.Snapshot()

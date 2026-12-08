@@ -4,16 +4,27 @@ package qrouton.v1;
 
 option go_package = "github.com/kieranajp/qrouton/internal/api/gen/qrouton/v1;qroutonv1";
 
-// WorkbenchService opens a client's conversation with the core.
+// WorkbenchService opens a client's conversation with the core, and carries
+// the calls a client makes once, as it starts.
 service WorkbenchService {
   // Hello must come first. Every other call carries the client id it returns.
   rpc Hello(HelloRequest) returns (HelloResponse);
+  // Offer routes a ticket opened from outside the window.
+  rpc Offer(WorkbenchServiceOfferRequest) returns (WorkbenchServiceOfferResponse);
+  // CurrentSession names the root of the session on screen, or none.
+  rpc CurrentSession(WorkbenchServiceCurrentSessionRequest) returns (WorkbenchServiceCurrentSessionResponse);
+  // OpenSession boots the session at root and puts it on screen.
+  rpc OpenSession(WorkbenchServiceOpenSessionRequest) returns (WorkbenchServiceOpenSessionResponse);
+  // CheckPlacement looks for misplaced thoughts folders in the background.
+  rpc CheckPlacement(WorkbenchServiceCheckPlacementRequest) returns (WorkbenchServiceCheckPlacementResponse);
 }
 
 message HelloRequest {
   uint32 protocol = 1;
   string build = 2;
   string client_name = 3;
+  // capabilities are the calls this client answers. The core routes each one
+  // to the most recent client that advertised it.
   repeated string capabilities = 4;
 }
 
@@ -22,3 +33,29 @@ message HelloResponse {
   uint32 protocol = 2;
   string build = 3;
 }
+
+message WorkbenchServiceOfferRequest {
+  string url = 1;
+  string prompt = 2;
+}
+
+message WorkbenchServiceOfferResponse {
+  string outcome = 1;
+}
+
+message WorkbenchServiceCurrentSessionRequest {}
+
+message WorkbenchServiceCurrentSessionResponse {
+  bytes root = 1;
+}
+
+message WorkbenchServiceOpenSessionRequest {
+  bytes root = 1;
+  bool resume = 2;
+}
+
+message WorkbenchServiceOpenSessionResponse {}
+
+message WorkbenchServiceCheckPlacementRequest {}
+
+message WorkbenchServiceCheckPlacementResponse {}

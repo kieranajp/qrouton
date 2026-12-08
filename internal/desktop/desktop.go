@@ -12,6 +12,7 @@ import (
 	"sync/atomic"
 
 	"github.com/kieranajp/qrouton/internal/api"
+	qroutonv1 "github.com/kieranajp/qrouton/internal/api/gen/qrouton/v1"
 	"github.com/kieranajp/qrouton/internal/config"
 	"github.com/kieranajp/qrouton/internal/core"
 	"github.com/kieranajp/qrouton/internal/vault"
@@ -58,16 +59,18 @@ type Options struct {
 	Validator  Validator
 	Relauncher Relauncher
 
-	updates   *Updates
-	placement *core.Placement
+	updates *Updates
+	// checkPlacement looks for misplaced thoughts folders once the core serves.
+	checkPlacement bool
 	// bind registers the adapters that call the core through the in-process server.
 	bind func(*inProcess)
 	// served is the in-process server once run has started it.
 	served *atomic.Pointer[inProcess]
 	// asked is the quit the core asks for, which the asking call's adapter runs.
 	asked *askedQuit
-	// hub is the core's Events, served to the translator.
-	hub *api.Hub
+	// serve builds the core and serves it; local answers the calls it makes on this machine.
+	serve server
+	local *localClient
 	// serveBrowser opens the session start endpoint; nil is the in-process server's own.
 	serveBrowser func(cfg *config.Config, port int) error
 }
@@ -97,12 +100,12 @@ func Run(opts Options) error {
 	decks, galleries := coreAssets(served.Load)
 	r := newWailsRenderer(assets, opts.Icon, opts.Config.EffectiveUIScale, decks, galleries)
 	client := newLocalClient(r, opts.Launcher, r.chooseDirectory)
+	opts.local = client
 	opts.asked = &askedQuit{}
 	options := coreOptions(opts, opts.asked.ask)
 	options.Vault, options.Ollama = core.OpenVault(opts.Config), vault.NewOllama()
-	opts.hub = api.NewHub()
-	kernel := core.New(options, client, opts.hub)
-	quit := quitter(stack(&served, kernel), r)
+	opts.serve = func(socket, build string) (*api.InProcess, error) { return api.Start(options, socket, build) }
+	quit := quitter(stack(&served), r)
 	opts.asked.quit = quit
 	updates := newUpdates(opts.Version, r.Emit, http.DefaultClient, updateEndpoint)
 	opts.updates = updates
@@ -126,8 +129,8 @@ func Run(opts Options) error {
 		r.register(application.NewService(&Placement{placement: in.placement}))
 	}
 	r.register(application.NewService(newPresenter(r, r.Emit)))
-	opts.placement = kernel.Placement
-	return run(r, kernel, opts, quit)
+	opts.checkPlacement = true
+	return run(r, opts, quit)
 }
 
 // quitter is the teardown the main window's OnClose runs, shared with the core's
@@ -140,14 +143,13 @@ func quitter(stop func(), r renderer) func() {
 	})
 }
 
-// stack takes the core down, after the server once one is serving it.
-func stack(served *atomic.Pointer[inProcess], kernel *core.Core) func() {
+// stack takes the server and its core down once one is serving; before then
+// there is no core to stop.
+func stack(served *atomic.Pointer[inProcess]) func() {
 	return func() {
 		if in := served.Load(); in != nil {
 			in.Close()
-			return
 		}
-		kernel.Shutdown()
 	}
 }
 
@@ -199,21 +201,21 @@ func relaunchWith(r Relauncher) func(func() (string, string)) error {
 	return r.Relaunch
 }
 
-// run is Run with the renderer and the core already built, so the window
+// run is Run with the renderer and the server already chosen, so the window
 // lifecycle and the control socket are exercised against a double instead of a
 // display.
-func run(r renderer, kernel *core.Core, opts Options, quit func()) error {
+func run(r renderer, opts Options, quit func()) error {
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 
 	if opts.updates != nil {
 		go opts.updates.watch(ctx, updateInterval)
 	}
-	if opts.placement != nil {
-		opts.placement.CheckInBackground()
+	local := opts.local
+	if local == nil {
+		local = newLocalClient(r, opts.Launcher, nil)
 	}
-	// A core that fails to start is shut down first, which waits for the placement check.
-	in, err := startInProcess(kernel, opts.hub, opts.Socket, opts.Version, r.Emit)
+	in, err := startInProcess(opts.serve, opts.Socket, opts.Version, r.Emit, local)
 	if err != nil {
 		return err
 	}
@@ -224,10 +226,15 @@ func run(r renderer, kernel *core.Core, opts Options, quit func()) error {
 	if opts.bind != nil {
 		opts.bind(in)
 	}
+	if opts.checkPlacement {
+		if _, err := in.workbench.CheckPlacement(ctx, &qroutonv1.WorkbenchServiceCheckPlacementRequest{}); err != nil {
+			return api.FromStatus(err)
+		}
+	}
 	in.serveBrowser(opts.Config, opts.serveBrowser)
 	if opts.Ticket != "" {
-		if _, err := kernel.Offer(opts.Ticket, opts.TicketPrompt); err != nil {
-			return err
+		if _, err := in.workbench.Offer(ctx, &qroutonv1.WorkbenchServiceOfferRequest{Url: opts.Ticket, Prompt: opts.TicketPrompt}); err != nil {
+			return api.FromStatus(err)
 		}
 	}
 	if err := workbench.Publish(opts.Socket); err != nil {
@@ -235,8 +242,12 @@ func run(r renderer, kernel *core.Core, opts Options, quit func()) error {
 	}
 	defer workbench.Unpublish(opts.Socket)
 	titleRoot := opts.SessionRoot
-	if shown := kernel.Sessions.Current(); shown != nil {
-		titleRoot = shown.Root()
+	current, err := in.workbench.CurrentSession(ctx, &qroutonv1.WorkbenchServiceCurrentSessionRequest{})
+	if err != nil {
+		return api.FromStatus(err)
+	}
+	if shown := string(current.GetRoot()); shown != "" {
+		titleRoot = shown
 	}
 
 	// Closing the conversation window ends the app.
@@ -252,8 +263,8 @@ func run(r renderer, kernel *core.Core, opts Options, quit func()) error {
 		return err
 	}
 	if opts.Ticket == "" && opts.SessionRoot != "" {
-		if err := kernel.OpenSession(opts.SessionRoot, opts.Resume); err != nil {
-			return err
+		if _, err := in.workbench.OpenSession(ctx, &qroutonv1.WorkbenchServiceOpenSessionRequest{Root: []byte(opts.SessionRoot), Resume: opts.Resume}); err != nil {
+			return api.FromStatus(err)
 		}
 	}
 	return r.Run()
