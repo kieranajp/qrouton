@@ -132,7 +132,7 @@ func (h *browserHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	tokens := r.Header.Values(headerToken)
-	if len(tokens) != 1 || subtle.ConstantTimeCompare([]byte(tokens[0]), h.token) != 1 {
+	if len(h.token) == 0 || len(tokens) != 1 || subtle.ConstantTimeCompare([]byte(tokens[0]), h.token) != 1 {
 		refuse(w, http.StatusUnauthorized, reasonUnauthenticated, msgUnauthenticated)
 		return
 	}

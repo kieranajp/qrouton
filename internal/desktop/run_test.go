@@ -961,8 +961,8 @@ func TestRunLogsATakenBrowserPortAndCarriesOn(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer taken.Close()
-	var logged bytes.Buffer
-	log.SetOutput(&logged)
+	logged := &lockedBuffer{}
+	log.SetOutput(logged)
 	t.Cleanup(func() { log.SetOutput(os.Stderr) })
 
 	r := newFakeRenderer()
@@ -982,4 +982,22 @@ func TestRunLogsATakenBrowserPortAndCarriesOn(t *testing.T) {
 	if len(lines) != 1 || !strings.Contains(lines[0], "not serving") || !strings.Contains(lines[0], "address already in use") {
 		t.Fatalf("logged %q", logged.String())
 	}
+}
+
+// lockedBuffer is a log destination a test can read while loggers still write.
+type lockedBuffer struct {
+	mu  sync.Mutex
+	buf bytes.Buffer
+}
+
+func (b *lockedBuffer) Write(p []byte) (int, error) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.buf.Write(p)
+}
+
+func (b *lockedBuffer) String() string {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.buf.String()
 }
