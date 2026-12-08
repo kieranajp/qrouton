@@ -729,6 +729,7 @@
     "branch": "",
     "commit": "",
     "context": null,
+    "name": "",
     "path": "",
     "prompt": "",
     "repo": ""
