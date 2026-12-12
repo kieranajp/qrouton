@@ -18,7 +18,7 @@ type Windows struct {
 	documents   *documents
 	terminals   *terminals
 	diagrams    *diagramWorker
-	newShell    func() (string, error)
+	newShell    func(owner *SessionState) (string, error)
 	newDocument func(owner *SessionState, name string) (workbench.WindowOptions, error)
 	stopFollow  context.CancelFunc
 }
@@ -40,25 +40,32 @@ func newWindows(events Events, sessions *Sessions) *Windows {
 
 // OpenShell opens another terminal in the session's right pane and returns its
 // id, so the page can select the tab the user just asked for.
-func (w *Windows) OpenShell() (string, error) {
+func (w *Windows) OpenShell(slug string) (string, error) {
+	owner := w.sessions.BySlug(slug)
+	if owner == nil {
+		return "", UnknownSession(slug)
+	}
 	if w.newShell == nil {
 		return "", ErrNoShellCommand
 	}
-	return w.newShell()
+	return w.newShell(owner)
 }
 
 // OpenDocument returns the window already showing the named document, or opens
 // one. The name is session-relative.
-func (w *Windows) OpenDocument(name string) (string, error) {
-	if name == "" {
-		return "", ErrNoDocumentName
-	}
-	return w.showDocument(w.shown(), name, workbench.LineSpan{}, nil)
+func (w *Windows) OpenDocument(slug, name string) (string, error) {
+	return w.showDocument(slug, name, workbench.LineSpan{}, nil)
 }
 
 // OpenDocumentAt opens a session's document at a one-based line, or moves the
 // tab already showing it there. The session need not be on screen.
 func (w *Windows) OpenDocumentAt(slug, name string, line int) (string, error) {
+	return w.showDocument(slug, name, workbench.LineSpan{Line: line}, func(id string) error { return w.focusLine(id, line) })
+}
+
+// showDocument selects the tab showing a document, aiming it first, or opens
+// one already at span, so a page loading it never reads it unaimed.
+func (w *Windows) showDocument(slug, name string, span workbench.LineSpan, aim func(id string) error) (string, error) {
 	if name == "" {
 		return "", ErrNoDocumentName
 	}
@@ -66,12 +73,6 @@ func (w *Windows) OpenDocumentAt(slug, name string, line int) (string, error) {
 	if owner == nil {
 		return "", UnknownSession(slug)
 	}
-	return w.showDocument(owner, name, workbench.LineSpan{Line: line}, func(id string) error { return w.focusLine(id, line) })
-}
-
-// showDocument selects the tab showing a document, aiming it first, or opens
-// one already at span, so a page loading it never reads it unaimed.
-func (w *Windows) showDocument(owner *SessionState, name string, span workbench.LineSpan, aim func(id string) error) (string, error) {
 	return w.showOrOpen(owner, name, aim, func() (string, error) {
 		if w.newDocument == nil {
 			return "", ErrNoEditorCommand

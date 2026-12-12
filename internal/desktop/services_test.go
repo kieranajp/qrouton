@@ -275,7 +275,7 @@ func (a *adapterWorkbench) document(t *testing.T, source, text string) string {
 func (a *adapterWorkbench) shell(t *testing.T, script string) string {
 	t.Helper()
 	a.boot.shell = func(string) []string { return []string{"/bin/sh", "-c", script, "sh", a.marker} }
-	id, err := a.kernel.Windows.OpenShell()
+	id, err := a.kernel.Windows.OpenShell(a.slug())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -502,14 +502,14 @@ func windowsRows() []adapterRow {
 		{"Windows.OpenShell", func(t *testing.T) {
 			a := newAdapterWorkbench(t)
 			a.boot.shell = func(string) []string { return []string{"/bin/cat"} }
-			id, err := (&Windows{windows: a.in.windows}).OpenShell()
+			id, err := a.pageWindows(t).OpenShell()
 			if err != nil || !slices.Contains(a.tabs(a.slug()), id) {
 				t.Fatalf("OpenShell = %q, %v; tabs %v", id, err, a.tabs(a.slug()))
 			}
 		}},
 		{"Windows.OpenDocument", func(t *testing.T) {
 			a := newAdapterWorkbench(t)
-			_, err := (&Windows{windows: a.in.windows}).OpenDocument("thoughts/notes.md")
+			_, err := a.pageWindows(t).OpenDocument("thoughts/notes.md")
 			if !errors.Is(err, core.ErrNoEditorCommand) {
 				t.Fatalf("OpenDocument with no editor = %v", err)
 			}
@@ -725,14 +725,14 @@ func chromeRows() []adapterRow {
 			if err := session.WriteManifest(kraken, session.Manifest{Slug: "kraken", Mode: session.ModeAssistant, Runner: "codex"}); err != nil {
 				t.Fatal(err)
 			}
-			if got := pageOf(t)((&Chrome{chrome: a.in.chrome}).AgentTree("kraken")); got["provider"] != "codex" {
+			if got := pageOf(t)(a.in.chrome.AgentTree("kraken")); got["provider"] != "codex" {
 				t.Fatalf("AgentTree of an unbooted session = %v, want its manifest's runner", got)
 			}
 		}},
 		{"Chrome.Snapshot", func(t *testing.T) {
 			a := newAdapterWorkbench(t)
 			want := chromeOf(t, a.kernel, func(f status.Fields) bool { return f.Slug == a.slug() })
-			if got := pageOf(t)((&Chrome{chrome: a.in.chrome}).Snapshot()); got["slug"] != want.Slug {
+			if got := pageOf(t)(a.in.chrome.Snapshot()); got["slug"] != want.Slug {
 				t.Fatalf("Snapshot = %v, want the published %q", got["slug"], want.Slug)
 			}
 		}},
@@ -1374,7 +1374,7 @@ func TestAPageReloadKeepsEveryTabItsProcessesAndTheConversation(t *testing.T) {
 	a := newAdapterWorkbench(t, "/bin/sh", "-c", `echo $$ > "$0"; exec cat`, conversationPID)
 	a.boot.shell = func(string) []string { return []string{"/bin/sh", "-c", "echo shell-live; exec cat"} }
 	term := &Term{terminals: a.in.terminals}
-	windows := &Windows{windows: a.in.windows, terminals: a.in.terminals}
+	windows := a.pageWindows(t)
 	conversation := a.conversation(t)
 	failed := a.terminal(t, `echo failed-output; exit 7`)
 	loop := a.terminal(t, `echo $$ > "$1.loop"; sleep 600 & echo $! > "$1.child"; echo loop-live; wait`)
