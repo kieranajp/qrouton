@@ -229,7 +229,7 @@
     "repos": [],
     "repositoryDocuments": [],
     "root": "",
-    "sessionDigest": null,
+    "sessionBrief": null,
     "sessionSummary": null,
     "sessions": [],
     "slug": "",
@@ -675,7 +675,7 @@
   "SaveResult": {
     "restartRequired": false
   },
-  "SessionDigest": {
+  "SessionBrief": {
     "at": "",
     "text": ""
   },

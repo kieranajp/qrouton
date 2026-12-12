@@ -47,7 +47,7 @@ func chromeFields(f status.Fields) *qroutonv1.ChromeFields {
 		Stickers:            each(f.Stickers, sticker),
 		SessionSummary:      &qroutonv1.SessionSummary{Text: f.SessionSummary.Text, Stage: f.SessionSummary.Stage, At: f.SessionSummary.At},
 		PullRequests:        &qroutonv1.PullRequestList{Items: each(f.PullRequests.Items, pullRequest), SignedOut: f.PullRequests.SignedOut},
-		SessionDigest:       &qroutonv1.SessionDigest{Text: f.SessionDigest.Text, At: f.SessionDigest.At},
+		SessionBrief:        &qroutonv1.SessionBrief{Text: f.SessionBrief.Text, At: f.SessionBrief.At},
 		PickerId:            f.PickerID,
 		Profiles:            each(f.Profiles, runnerProfiles),
 		Todos:               each(f.Todos, todoItem),

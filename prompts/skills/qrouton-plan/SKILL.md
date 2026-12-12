@@ -28,6 +28,4 @@ Require this of the lead's return:
 
 After the plan lands, copy into the session's todo document only the lead's `For you` items that clear the `qrouton-todo` bar.
 
-{{session-digest}}
-
 Present consequential scope or sequencing choices for review. Explain what the first incomplete phase delivers and offer to have the implementation lead carry it out. Feedback, even with praise, authorizes plan revisions only. After revisions, renew the offer and wait. Run `qrouton-implement` only on an explicit implementation request or unambiguous acceptance of that offer.

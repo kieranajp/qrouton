@@ -202,7 +202,7 @@
               root={fields.root}
               summary={fields.sessionSummary}
               pullRequests={fields.pullRequests}
-              digest={fields.sessionDigest}
+              brief={fields.sessionBrief}
               todoDocuments={fields.todoDocuments}
               repos={fields.repos}
               onAddRepos={() => (view.added = fields.slug)} />

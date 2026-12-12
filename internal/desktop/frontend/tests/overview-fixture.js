@@ -154,14 +154,14 @@ const pulls = {
   signedout: { items: [], signedOut: true },
 };
 const pullRequests = pulls[params.get("pulls") ?? "none"];
-const digests = {
+const briefs = {
   none: { text: "", at: "" },
   lines: {
-    text: "Research answered how refunds settle.\nPlan written in two phases.\nWaiting on the user to approve it.",
+    text: "## Intent\nPreserve **refunds**.\n\n- Keep retries bounded.\n\n<script>alert(1)</script>\n\n![external](https://example.org/a.png)",
     at: minutesAgo(4),
   },
 };
-const digest = digests[params.get("digest") ?? "none"];
+const brief = briefs[params.get("brief") ?? "none"];
 const todoDocument = (title, open, name) => ({ path: `thoughts/shared/todos/${name}.md`, title, open });
 const todoLists = {
   none: [],
@@ -186,4 +186,4 @@ window.wailsCall = async (name, ...args) => {
 window.pushTree = (key) => emitWailsEvent(AGENT_TREE_EVENT + "fixture", trees[key]);
 window.trees = trees;
 
-mount(OverviewFixture, { target: document.querySelector("#fixture"), props: { summary, pullRequests, digest, todoDocuments } });
+mount(OverviewFixture, { target: document.querySelector("#fixture"), props: { summary, pullRequests, brief, todoDocuments } });

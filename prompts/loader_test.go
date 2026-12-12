@@ -534,13 +534,6 @@ var (
 		ID(skillIDPrefix + "qrouton-plan"),
 		ID(skillIDPrefix + "qrouton-implement"),
 	}
-	sessionDigestHomes = []ID{
-		ID(skillIDPrefix + "qrouton-audit"),
-		ID(skillIDPrefix + "qrouton-research"),
-		ID(skillIDPrefix + "qrouton-spec"),
-		ID(skillIDPrefix + "qrouton-plan"),
-		ID(skillIDPrefix + "qrouton-implement"),
-	}
 
 	scratchCopyHomes = []ID{
 		ID(agentIDPrefix + "qrouton-audit-lead"),
@@ -587,7 +580,6 @@ func TestPartialsReachEveryHomeVerbatim(t *testing.T) {
 		evidenceDisciplineFileName: evidenceDisciplineHomes,
 		returnContractFileName:     returnContractHomes,
 		sessionSummaryFileName:     sessionSummaryHomes,
-		sessionDigestFileName:      sessionDigestHomes,
 		scratchCopyFileName:        scratchCopyHomes,
 		fixDisciplineFileName:      fixDisciplineHomes,
 		runTableFileName:           runTableHomes,
@@ -675,17 +667,36 @@ func TestTodoBarKeepsTodosToConcreteActions(t *testing.T) {
 	}
 }
 
-// The digest is replaced whole, so a second writer would overwrite the
-// orchestrator's; no lead may be told to write it.
-func TestNoLeadWritesTheDigest(t *testing.T) {
+func TestRestampingPreservesSessionBrief(t *testing.T) {
+	dir := t.TempDir()
 	loader := NewEmbeddedLoader()
-	for _, lead := range []string{ResearchLead, AuditLead, PlanningLead, ImplementationLead} {
-		prompt, err := loader.Load(context.Background(), ID(agentIDPrefix+lead))
+	stamp := func() {
+		t.Helper()
+		if err := Stamp(context.Background(), dir, loader, OrchestratorAsset); err != nil {
+			t.Fatal(err)
+		}
+	}
+	stamp()
+	path := sessionpaths.Brief(dir)
+	const correction = "Use the readiness probe's existing contract."
+	if err := os.WriteFile(path, []byte(correction), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	stamp()
+	if got, err := os.ReadFile(path); err != nil || string(got) != correction {
+		t.Fatalf("brief after restart = %q, %v", got, err)
+	}
+}
+
+func TestSessionBriefInstructionsUseTheSessionPath(t *testing.T) {
+	loader := NewEmbeddedLoader()
+	for _, id := range []ID{Orchestrator, ID(agentIDPrefix + ResearchLead)} {
+		prompt, err := loader.Load(context.Background(), id)
 		if err != nil {
 			t.Fatal(err)
 		}
-		if strings.Contains(string(prompt.Content), "set_digest") {
-			t.Errorf("%s is told to call set_digest", lead)
+		if !strings.Contains(string(prompt.Content), filepath.ToSlash(sessionpaths.Brief(""))) {
+			t.Errorf("%s lost its brief instructions", id)
 		}
 	}
 }

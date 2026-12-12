@@ -90,10 +90,6 @@ type setSummaryInput struct {
 	Summary string `json:"summary"`
 }
 
-type setDigestInput struct {
-	Digest string `json:"digest"`
-}
-
 type notifyInput struct {
 	Message    string `json:"message" jsonschema:"Short message to surface to the user, e.g. why you need their attention"`
 	Foreground *bool  `json:"foreground,omitempty" jsonschema:"Sparse logical-selection override: true selects this tab, false keeps it in the background, and omitted uses the tool default"`
@@ -152,10 +148,6 @@ func AddWorkflowTools(server *mcp.Server, root string, templateFor func(string) 
 		messageOnly(func(_ context.Context, input createArtefactInput) (string, error) {
 			return createArtefact(root, input, templateFor)
 		}))
-	addToolWithSchema(server, toolSetDigest, descSetDigest, keyMessage, setDigestSchema(),
-		messageOnly(func(_ context.Context, input setDigestInput) (string, error) {
-			return setDigest(root, input)
-		}))
 }
 
 func setSummarySchema() *jsonschema.Schema {
@@ -173,15 +165,6 @@ func escalateSchema() *jsonschema.Schema {
 		panic(err)
 	}
 	schema.Properties["branch_prefix"].Description = fmt.Sprintf(descBranchPrefix, strings.Join(assembly.Prefixes(), ", "))
-	return schema
-}
-
-func setDigestSchema() *jsonschema.Schema {
-	schema, err := jsonschema.For[setDigestInput](nil)
-	if err != nil {
-		panic(err)
-	}
-	schema.Properties["digest"].Description = fmt.Sprintf(descDigestField, digestLimit)
 	return schema
 }
 

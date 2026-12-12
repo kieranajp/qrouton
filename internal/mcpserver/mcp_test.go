@@ -1572,7 +1572,7 @@ func TestAFailedOpenRegistersNothing(t *testing.T) {
 func TestMCPServerAdvertisesExactlyTheWindowTools(t *testing.T) {
 	window := []string{
 		ToolOpenFile, toolOpenAssets, toolFocusAsset, toolRunCommand, toolReadWindow, toolShowDiff,
-		toolNotify, toolCloseWindow, toolListWindows, toolSharePage, toolSetSummary, toolSetDigest, toolCreateArtefact, toolReportBug,
+		toolNotify, toolCloseWindow, toolListWindows, toolSharePage, toolSetSummary, toolCreateArtefact, toolReportBug,
 	}
 	for _, tc := range []struct {
 		mode session.SessionMode

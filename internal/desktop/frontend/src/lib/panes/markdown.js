@@ -96,10 +96,18 @@ function title() {
 
 // lines runs before the sanitiser, which rebuilds nodes and drops the parser's
 // positions along the way.
-const pipeline = unified().use([
-  remarkParse,
-  remarkFrontmatter,
-  remarkGfm,
+const parser = unified().use([remarkParse, remarkFrontmatter, remarkGfm]);
+
+// Overview is read-only. Keep link labels without navigation or remote embeds.
+const prose = parser().use(remarkRehype).use(rehypeSanitize, {
+  ...SCHEMA,
+  tagNames: SCHEMA.tagNames?.filter((tag) => !["a", "img", "input"].includes(tag)),
+}).use(rehypeStringify);
+
+/** @param {string} markdown */
+export const renderProse = (markdown) => String(prose.processSync(markdown));
+
+const pipeline = parser().use([
   fences,
   remarkSugarHigh,
   title,

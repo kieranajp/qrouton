@@ -401,26 +401,32 @@ test("without a working GitHub credential the tier says so in one faint line", a
   expect(await ink(".pulls .note")).toBe(await ink(".summary .meta"));
 });
 
-test("the digest sits under the pull requests and above the orchestrator", async ({ page }) => {
-  await open(page, "?pulls=rows&digest=lines");
-  await expect(page.locator(".tier .label")).toHaveText(["Pull requests", "So far", "Orchestrator", "Leads", "This session"]);
-  expect(await page.locator(".summary").evaluate((el) => el.nextElementSibling?.classList.contains("pulls"))).toBe(true);
-  expect(await page.locator(".pulls").evaluate((el) => el.nextElementSibling?.classList.contains("digest"))).toBe(true);
-  expect(await page.locator(".digest").evaluate((el) => el.nextElementSibling?.classList.contains("orchestrator"))).toBe(true);
+test("the brief below the headline renders safe Markdown and collapses", async ({ page }) => {
+  await open(page, "?pulls=rows&brief=lines");
+  const brief = page.locator(".summary + .brief");
+  await expect(page.locator(".brief + .pulls")).toHaveCount(1);
+  await expect(brief.locator("h2")).toHaveText("Intent");
+  await expect(brief.locator("strong")).toHaveText("refunds");
+  await expect(brief.locator("li")).toHaveText("Keep retries bounded.");
+  await expect(brief.locator("script, img")).toHaveCount(0);
+  await expect(brief.locator(".meta")).toHaveText(/^\d+m ago$/);
+  await brief.locator("summary").click();
+  await expect(brief.locator("h2")).toBeHidden();
+  await brief.locator("summary").click();
+  await expect(brief.locator("h2")).toBeVisible();
 });
 
-test("the digest keeps its line breaks and says how old it is", async ({ page }) => {
-  await open(page, "?digest=lines");
-  const text = page.locator(".digest .text");
-  await expect(text).toHaveText(/^Research answered how refunds settle\.\nPlan written in two phases\.\nWaiting on the user to approve it\.$/);
-  const lineHeight = parseFloat(await text.evaluate((el) => getComputedStyle(el).lineHeight));
-  expect((await box(text)).height).toBeGreaterThanOrEqual(lineHeight * 3 - 1);
-  await expect(page.locator(".digest .meta")).toHaveText(/^\d+m ago$/);
-});
-
-test("a session with no digest has no So far tier", async ({ page }) => {
+test("the brief follows status updates without reopening a collapsed section", async ({ page }) => {
   await open(page);
-  await expect(page.locator(".digest")).toHaveCount(0);
+  const brief = page.locator(".brief");
+  await expect(brief).toHaveCount(0);
+  await page.evaluate(() => window.pushBrief("First"));
+  await brief.locator("summary").click();
+  await page.evaluate(() => window.pushBrief("Revised"));
+  await expect(brief.locator("p")).toHaveText("Revised");
+  await expect(brief.locator("p")).toBeHidden();
+  await page.evaluate(() => window.pushBrief(""));
+  await expect(brief).toHaveCount(0);
 });
 
 test("the orchestrator names its profile beside the runner, and the default profile names the runner alone", async ({ page }) => {

@@ -33,13 +33,9 @@ const (
 	toolSharePage      = "share_page"
 	toolSetSummary     = "set_summary"
 	toolCreateArtefact = "create_artefact"
-	toolSetDigest      = "set_digest"
 )
 
-const (
-	summaryLimit = prompts.SummaryLimit
-	digestLimit  = prompts.DigestLimit
-)
+const summaryLimit = prompts.SummaryLimit
 
 const (
 	descOpenFile   = "Show the user an existing session file. A markdown file is rendered as a formatted pane — headings, task lists, highlighted code, and its source line numbers down the left — and anything else opens in their configured terminal editor at the given line. The keyboard stays with the conversation. A rendered document stays open for reference; an editor's tab closes when the user quits it. Set line (and through, for a range) to mark a passage. The result reports measured visible source-block intervals and only claims scrolling when one intersects the request. Use " + toolReadWindow + " on " + editorWindowName + " to verify the current viewport later. Tabs begin in the background except thoughts/ artifacts, which select by default; foreground overrides either default without taking the keyboard."
@@ -78,10 +74,6 @@ var descReadThoughts = fmt.Sprintf("Read a thoughts document by the ref or artif
 const descArtefactKind = "The kind of document to create: "
 
 var descCreateArtefact = fmt.Sprintf("Create a new %s document in this session's thoughts folder. qrouton picks the number and filename, stamps who made it, when, in which session and against which repository revisions, and writes the template's skeleton. kind must be one of %s. Returns the session-relative path of the new file. Fill that file in place; never name or write a new artefact by hand, and leave its author, created, session and revisions fields alone.", orList(artefact.Kinds), strings.Join(artefact.Kinds, ", "))
-
-const descDigestField = "The whole digest, rewritten: a few plain past-tense lines, at most %d characters, on what is done, in progress and waiting on the user"
-
-var descSetDigest = fmt.Sprintf("Write the So far digest the user sees under the summary in the Overview tab: where this session stands. Call it after each lead returns and after the user settles a decision. Each call replaces the whole digest, so pass all of it, rewritten. Give a few plain past-tense lines, at most %d characters, on what is done, what is in progress and what waits on the user. Line breaks are kept. Longer text is rejected, never truncated: shorten it and call again.", digestLimit)
 
 var descSetSummary = fmt.Sprintf("Write the session summary the user sees at the top of the Overview tab. Call it when you start a stage's lead, passing stage as research, plan or implement for the lead you are about to spawn (spec work is plan, and audit work is research). Give one or two plain sentences, at most %d characters, on what this session is building and where. Use no marketing words, no progress report and no stage name; qrouton adds the stage itself. An unknown stage is rejected. Longer text is rejected, never truncated: shorten it and call again. The session description is left alone.", summaryLimit)
 
