@@ -8,14 +8,18 @@ import (
 )
 
 type profileService struct {
+	hub *Hub
 	qroutonv1.UnimplementedProfileServiceServer
 	profiles *core.Profiles
 }
 
-func (p *profileService) View(context.Context, *qroutonv1.ProfileServiceViewRequest) (*qroutonv1.ProfileServiceViewResponse, error) {
+func (p *profileService) View(ctx context.Context, _ *qroutonv1.ProfileServiceViewRequest) (*qroutonv1.ProfileServiceViewResponse, error) {
 	view, err := p.profiles.View()
 	if err != nil {
 		return nil, err
+	}
+	if slug, ok := p.hub.target(ctx); ok {
+		view.SessionShown = slug != ""
 	}
 	return &qroutonv1.ProfileServiceViewResponse{View: view}, nil
 }
@@ -56,10 +60,25 @@ func (p *profileService) Status(ctx context.Context, _ *qroutonv1.ProfileService
 	return &qroutonv1.ProfileServiceStatusResponse{Statuses: statuses}, nil
 }
 
-func (p *profileService) SignIn(_ context.Context, req *qroutonv1.ProfileServiceSignInRequest) (*qroutonv1.ProfileServiceSignInResponse, error) {
-	id, err := p.profiles.SignIn(req.GetRunner(), req.GetId())
+func (p *profileService) SignIn(ctx context.Context, req *qroutonv1.ProfileServiceSignInRequest) (*qroutonv1.ProfileServiceSignInResponse, error) {
+	slug, view := p.hub.target(ctx)
+	if req.Session != nil {
+		slug = req.GetSession()
+	}
+	var id string
+	var err error
+	if view || req.Session != nil {
+		id, err = p.profiles.SignInFor(slug, req.GetRunner(), req.GetId())
+	} else {
+		id, err = p.profiles.SignIn(req.GetRunner(), req.GetId())
+	}
 	if err != nil {
 		return nil, err
+	}
+	if view {
+		if err := p.hub.selectTab(ctx, slug, id); err != nil {
+			return nil, err
+		}
 	}
 	return &qroutonv1.ProfileServiceSignInResponse{WindowId: id}, nil
 }

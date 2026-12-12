@@ -319,6 +319,13 @@
   "Event": {
     "seq": "0"
   },
+  "EventServiceSnapshotRequest": {},
+  "EventServiceSnapshotResponse": {
+    "chrome": null,
+    "seq": "0",
+    "surfaces": null,
+    "tree": null
+  },
   "FirstRunInput": {
     "orgs": [],
     "root": "",
@@ -888,7 +895,8 @@
     "symbol": ""
   },
   "SubscribeRequest": {
-    "afterSeq": "0"
+    "afterSeq": "0",
+    "followHost": false
   },
   "SubscribeResponse": {
     "event": null

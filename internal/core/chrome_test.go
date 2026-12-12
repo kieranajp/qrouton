@@ -18,6 +18,23 @@ import (
 	"github.com/kieranajp/qrouton/internal/workbench"
 )
 
+func watchChrome(ctx context.Context, reg *Sessions, root string, cfg *config.Config, publish func(status.Fields), pulls pullRequestSource) {
+	watch(ctx, reg, root, cfg, publish, chromeInterval, repoStatInterval,
+		railCounts{docs: status.DocumentCounts, todos: status.Todos}, pulls)
+}
+
+func watch(ctx context.Context, reg *Sessions, root string, cfg *config.Config, publish func(status.Fields), field, slow time.Duration, count railCounts, pulls pullRequestSource) {
+	chrome := newChrome(nil)
+	chrome.bindSessions(reg, root, cfg, pulls)
+	chrome.poll(ctx, field, slow, count, publish)
+}
+
+func pushChrome(reg *Sessions, root string, cfg *config.Config, measured map[string][]status.RepoStat, pulls pullRequestSource, rail railFacts, publish func(status.Fields)) {
+	chrome := newChrome(nil)
+	chrome.bindSessions(reg, root, cfg, pulls)
+	chrome.push(reg.watched(), measured, rail, publish)
+}
+
 func TestChromeKeepsAttentionActiveAgentsAndDocCountIndependent(t *testing.T) {
 	clock := &activityClock{at: time.Now()}
 	root := t.TempDir()
@@ -736,5 +753,61 @@ func TestShownSessionRowCountsTheDocumentMenuList(t *testing.T) {
 	// Leaving the session must not roll its row back to the slow count.
 	if got := rail.docs["onscreen"]; got != 2 {
 		t.Fatalf("the slow count still holds %d for the shown session", got)
+	}
+}
+
+type watchingViews struct {
+	sessionViews
+	Events
+	slugs   []string
+	updates map[string][]status.Fields
+}
+
+func (v *watchingViews) Interests() []string { return v.slugs }
+func (v *watchingViews) WatchedChrome(slug string, fields status.Fields) {
+	v.updates[slug] = append(v.updates[slug], fields)
+}
+
+func TestWatchedChromeSharesOnlyTheRailAndDropsRetiredTerminals(t *testing.T) {
+	root := t.TempDir()
+	reg := newSessions()
+	alpha := reg.add(sessionDir(t, root, "alpha"), []string{"/bin/cat"}, nil)
+	beta := reg.add(sessionDir(t, root, "beta"), []string{"/bin/cat"}, nil)
+	reg.reveal(alpha)
+	writeTodo(t, beta.Root(), "T1-ship.md", "- [ ] Ship")
+	views := &watchingViews{Events: emitFunc(func(string, any) {}), slugs: []string{"beta", "beta", "", "missing"}, updates: map[string][]status.Fields{}}
+	reg.views = views
+	c := newChrome(views)
+	c.bindSessions(reg, root, nil, newFakePulls())
+	if got := c.SnapshotFor("beta"); got.Terminal != beta.terminal || got.Slug != "beta" || len(got.Todos) != 1 {
+		t.Fatalf("first snapshot before the poll = %+v", got)
+	}
+	for range 2 {
+		c.push(reg.watched(), nil, railFacts{}, c.publishFields)
+	}
+	if len(views.updates) != 3 || c.Snapshot().Slug != "alpha" {
+		t.Fatalf("watched %v, primary %q", views.updates, c.Snapshot().Slug)
+	}
+	for _, state := range []*SessionState{alpha, beta, nil} {
+		slug := state.Slug()
+		updates := views.updates[slug]
+		if len(updates) != 1 || updates[0].Slug != slug || !reflect.DeepEqual(updates[0].Sessions, c.Snapshot().Sessions) {
+			t.Fatalf("events for %q = %+v", slug, updates)
+		}
+		if state == beta {
+			if updates[0].Terminal != beta.terminal || len(updates[0].Todos) != 1 {
+				t.Fatalf("missing beta details: %+v", updates[0])
+			}
+		} else if updates[0].Terminal == beta.terminal || len(updates[0].Todos) != 0 {
+			t.Fatalf("beta leaked to %q", slug)
+		}
+	}
+	reg.forget(beta)
+	if got := c.SnapshotFor("beta"); got.Terminal != "" || got.Slug != "" {
+		t.Fatalf("retired snapshot = %+v", got)
+	}
+	second := reg.add(beta.Root(), []string{"/bin/cat"}, nil)
+	if got := c.SnapshotFor("beta"); got.Terminal != second.terminal {
+		t.Fatalf("reopened terminal = %q, want %q", got.Terminal, second.terminal)
 	}
 }

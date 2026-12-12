@@ -105,6 +105,10 @@ func (a *Assembly) End(generation uint64) { a.offers.End(generation) }
 // offer routes an externally opened ticket: to the session that already holds
 // it, or into the overlay's queue for a session that does not exist yet.
 func (a *Assembly) offer(raw, prompt string) (string, error) {
+	return a.OfferFor(raw, prompt, nil)
+}
+
+func (a *Assembly) OfferFor(raw, prompt string, view SessionView) (string, error) {
 	canonical, err := ticket.Canonical(raw)
 	if err != nil {
 		return "", err
@@ -120,7 +124,7 @@ func (a *Assembly) offer(raw, prompt string) (string, error) {
 		return "", err
 	}
 	if found {
-		if err := a.sessions.Show(preferred.Slug); err != nil {
+		if err := a.sessions.ShowFor(preferred.Slug, view); err != nil {
 			return "", err
 		}
 		return assembly.OutcomeExisting, nil
@@ -137,7 +141,9 @@ func (a *Assembly) offer(raw, prompt string) (string, error) {
 
 // Create clones on the core's context, beside the starts, so Close cancels it
 // first rather than waiting out the clone.
-func (a *Assembly) Create(in *qroutonv1.DraftInput) error {
+func (a *Assembly) Create(in *qroutonv1.DraftInput) error { return a.CreateFor(in, nil) }
+
+func (a *Assembly) CreateFor(in *qroutonv1.DraftInput, view SessionView) error {
 	release, err := a.starts.track()
 	if err != nil {
 		return err
@@ -177,7 +183,7 @@ func (a *Assembly) Create(in *qroutonv1.DraftInput) error {
 	if err != nil {
 		return err
 	}
-	return a.sessions.Adopt(root, in.GetRunner(), in.GetProfile())
+	return a.sessions.adopt(root, in.GetRunner(), in.GetProfile(), false, view)
 }
 
 func (a *Assembly) draft(in *qroutonv1.DraftInput) assembly.Draft {

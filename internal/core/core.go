@@ -6,6 +6,7 @@ import (
 	"io"
 	"net/http"
 	"os"
+	"slices"
 	"sync"
 	"time"
 
@@ -117,6 +118,8 @@ func New(opts Options, client WorkbenchClient, events Events) *Core {
 	}
 	c.Dashboard = newDashboard(opts.Root, func() bool { return reg.Current() != nil }, events,
 		dashboardAPI, time.Now, config.PullsCachePath())
+	reg.views, _ = client.(sessionViews)
+	c.Chrome.bindSessions(reg, opts.Root, opts.Config, c.Dashboard)
 	c.Orgs = &Orgs{cfg: opts.Config}
 	c.Assembly = newAssembly(ctx, opts.Config, c.Repositories, reg, events, signal, runners)
 	if opts.CreateSession != nil {
@@ -220,9 +223,17 @@ func (c *Core) wire(events Events) {
 		agent: agentCommand(launcher),
 		serve: func(state *SessionState, socket string) (io.Closer, error) {
 			ring := ringer(opts.Config, client, state, func(s *SessionState) bool {
+				if reg.views != nil {
+					return reg.views.FocusedOn(s.Slug(), reg.Current() == s)
+				}
 				return reg.Current() == s && client.Focused()
 			})
-			notify := attend(state, reg.Current, reg.Touch, ring)
+			notify := attend(state, func() *SessionState {
+				if slices.Contains(reg.watched(), state) {
+					return state
+				}
+				return nil
+			}, reg.Touch, ring)
 			return serveControl(socket, windows, state, controlHooks{
 				bugReports: c.BugReports,
 				vault:      c.Vault,
@@ -258,9 +269,8 @@ func (c *Core) wire(events Events) {
 		},
 		shown: func(state *SessionState) {
 			client.SessionShown(state.Root())
-			if state == nil {
-				return
-			}
+		},
+		presented: func(state *SessionState) {
 			if root := state.Root(); root != "" {
 				_ = session.MarkOpened(root, time.Now())
 			}
@@ -280,7 +290,7 @@ func (c *Core) wire(events Events) {
 		environ: os.Environ,
 	}
 	tree := func(state *SessionState) status.AgentTree { return sessionTree(opts.Config, state) }
-	reg.trees = newAgentTrees(events, agentTreeInterval, reg.Current, tree)
+	reg.trees = newAgentTrees(events, agentTreeInterval, reg.watched, tree)
 	c.Chrome.answerTrees(func(slug string) status.AgentTree {
 		if state := reg.BySlug(slug); state != nil {
 			return tree(state)
@@ -321,7 +331,7 @@ func (c *Core) Start(socket string) error {
 	}
 	c.server = server
 	c.Dashboard.start(c.ctx)
-	go watchChrome(c.ctx, c.Sessions, c.opts.Root, c.opts.Config, c.Chrome.publishFields, c.Dashboard)
+	go c.Chrome.watch(c.ctx)
 	if c.Vault != nil {
 		c.Vault.Warm(c.ctx)
 	}
@@ -340,12 +350,11 @@ func (c *Core) PendingTicket() (string, string) { return c.Assembly.pendingTicke
 
 // OpenSession boots the session at root and puts it on screen.
 func (c *Core) OpenSession(root string, resume bool) error {
-	opened, err := c.Sessions.start(root, "", "", resume)
-	if err != nil {
-		return err
-	}
-	c.Sessions.reveal(opened)
-	return nil
+	return c.OpenSessionFor(root, resume, nil)
+}
+
+func (c *Core) OpenSessionFor(root string, resume bool, view SessionView) error {
+	return c.Sessions.adopt(root, "", "", resume, view)
 }
 
 // CancelStarts refuses new session starts and creates, cancels the running

@@ -28,6 +28,7 @@ type translator struct {
 	emit         emitter
 	capabilities *answerer
 	after        uint64
+	covered      uint64
 }
 
 type eventStream = grpc.ServerStreamingClient[qroutonv1.SubscribeResponse]
@@ -50,7 +51,11 @@ func (t *translator) subscribe(ctx context.Context) (eventStream, error) {
 }
 
 func (t *translator) openStream(ctx context.Context) (eventStream, error) {
-	stream, err := t.events.Subscribe(ctx, &qroutonv1.SubscribeRequest{AfterSeq: t.after})
+	req := &qroutonv1.SubscribeRequest{AfterSeq: t.after}
+	if t.chrome != nil {
+		req.Session, req.FollowHost = t.chrome.target(), true
+	}
+	stream, err := t.events.Subscribe(ctx, req)
 	if err != nil {
 		return nil, err
 	}
@@ -74,13 +79,29 @@ func (t *translator) openStream(ctx context.Context) (eventStream, error) {
 // run delivers stream until it ends, then resubscribes until ctx is done.
 func (t *translator) run(ctx context.Context, stream eventStream) {
 	for {
-		for {
-			resp, err := stream.Recv()
+		// The stream is already registered, so it buffers events while the snapshot is in flight.
+		err := t.snapshot(ctx)
+		for err == nil {
+			var resp *qroutonv1.SubscribeResponse
+			resp, err = stream.Recv()
 			if err != nil {
 				break
 			}
 			t.after = resp.GetEvent().GetSeq()
-			t.deliver(resp.GetEvent())
+			event := resp.GetEvent()
+			if event.GetResync() != nil {
+				log.Printf(resyncLogFormat, event.GetSeq())
+				err = t.snapshot(ctx)
+				continue
+			}
+			if t.coveredBySnapshot(event) {
+				continue
+			}
+			if chrome := event.GetChrome(); chrome != nil && t.chrome != nil && chrome.GetSlug() != *t.chrome.target() {
+				err = t.snapshot(ctx)
+			} else {
+				t.deliver(event)
+			}
 		}
 		for {
 			select {
@@ -96,6 +117,28 @@ func (t *translator) run(ctx context.Context, stream eventStream) {
 			}
 		}
 	}
+}
+
+func (t *translator) coveredBySnapshot(event *qroutonv1.Event) bool {
+	return event.GetSeq() <= t.covered && (event.GetChrome() != nil || event.GetWindowsOpened() != nil || event.GetAgentTree() != nil)
+}
+
+func (t *translator) snapshot(ctx context.Context) error {
+	view, err := t.events.Snapshot(ctx, &qroutonv1.EventServiceSnapshotRequest{})
+	if err != nil {
+		return err
+	}
+	t.covered = view.GetSeq()
+	if chrome := view.GetChrome(); chrome != nil {
+		t.deliver(&qroutonv1.Event{Payload: &qroutonv1.Event_Chrome{Chrome: chrome}})
+	}
+	if tabs := view.GetSurfaces(); tabs != nil {
+		t.deliver(&qroutonv1.Event{Payload: &qroutonv1.Event_WindowsOpened{WindowsOpened: tabs}})
+	}
+	if tree := view.GetTree(); tree != nil {
+		t.deliver(&qroutonv1.Event{Payload: &qroutonv1.Event_AgentTree{AgentTree: &qroutonv1.AgentTreeChanged{Slug: view.GetChrome().GetSlug(), Tree: tree}}})
+	}
+	return nil
 }
 
 // reattach replays the whole ring of every started terminal the page has
@@ -166,8 +209,6 @@ func (t *translator) deliver(event *qroutonv1.Event) {
 		if t.capabilities != nil {
 			t.capabilities.handle(event.GetSeq(), payload.CapabilityRequest)
 		}
-	case *qroutonv1.Event_Resync:
-		log.Printf(resyncLogFormat, event.GetSeq())
 	}
 }
 

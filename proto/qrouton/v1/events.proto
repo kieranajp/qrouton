@@ -17,12 +17,34 @@ option go_package = "github.com/kieranajp/qrouton/internal/api/gen/qrouton/v1;qr
 // EventService is the one ordered stream of everything the core tells a client.
 service EventService {
   // Subscribe resumes after after_seq from the backlog, or sends Resync first
-  // when after_seq has fallen out of it. Zero starts from now.
+  // when after_seq has fallen out of it. Zero starts from now. Sequence gaps
+  // are expected, since some events go to other clients only.
   rpc Subscribe(SubscribeRequest) returns (stream SubscribeResponse);
+  // Snapshot reads this stream's view and optionally changes its interest.
+  rpc Snapshot(EventServiceSnapshotRequest) returns (EventServiceSnapshotResponse);
 }
 
 message SubscribeRequest {
   uint64 after_seq = 1;
+  // Restore this interest before replay. Empty watches the dashboard.
+  // Omission retains legacy workbench-wide navigation.
+  optional string session = 2;
+  // A single desktop may follow navigation initiated on the host.
+  bool follow_host = 3;
+}
+
+message EventServiceSnapshotRequest {
+  // Omit to keep the current view. An explicit slug must already be loaded.
+  optional string session = 1;
+}
+
+message EventServiceSnapshotResponse {
+  // Discard buffered chrome, surfaces and tree updates through this sequence.
+  // Calls and terminal bytes have their own lifetimes.
+  uint64 seq = 1;
+  ChromeFields chrome = 2;
+  Surfaces surfaces = 3;
+  AgentTree tree = 4;
 }
 
 message SubscribeResponse {

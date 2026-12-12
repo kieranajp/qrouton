@@ -4,6 +4,7 @@ import (
 	"strconv"
 
 	qroutonv1 "github.com/kieranajp/qrouton/internal/api/gen/qrouton/v1"
+	"github.com/kieranajp/qrouton/internal/core"
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/metadata"
@@ -12,6 +13,7 @@ import (
 )
 
 type eventService struct {
+	core *core.Core
 	qroutonv1.UnimplementedEventServiceServer
 	hub *Hub
 }
@@ -19,11 +21,17 @@ type eventService struct {
 // Subscribe sends its header, naming the seq it resumes after, once the queue
 // is registered, so a client that waits for the header misses nothing after it.
 func (e *eventService) Subscribe(req *qroutonv1.SubscribeRequest, stream grpc.ServerStreamingServer[qroutonv1.SubscribeResponse]) error {
-	sub, missed, resync, now := e.hub.subscribe(clientID(stream.Context()), req.GetAfterSeq())
+	// A session can disappear while the client is reconnecting.
+	if slug := req.GetSession(); slug != "" && e.core.Sessions.BySlug(slug) == nil {
+		req = proto.CloneOf(req)
+		req.Session = proto.String("")
+	}
+	sub, missed, resync, now := e.hub.subscribeView(clientID(stream.Context()), req)
 	if sub == nil {
 		return status.Error(codes.Unauthenticated, ErrNoClient.Error())
 	}
 	defer e.hub.unsubscribe(sub)
+	e.core.Sessions.Touch()
 	if err := stream.SendHeader(metadata.Pairs(SeqHeader, strconv.FormatUint(now, 10))); err != nil {
 		return err
 	}
@@ -55,10 +63,12 @@ func (e *eventService) Subscribe(req *qroutonv1.SubscribeRequest, stream grpc.Se
 				return nil
 			}
 		}
-		event, held = coalesce(event, sub.queue)
+		var charge int64
+		event, held, charge = mergeQueued(event, sub.queue)
 		if err := send(event); err != nil {
 			return err
 		}
+		sub.queued.Add(-charge)
 	}
 }
 
@@ -73,6 +83,12 @@ func (s *subscriber) streamError() error {
 // terminal, up to the size cap, and hands back the event that stopped it.
 // Events are shared between subscribers, so a merge builds a new one.
 func coalesce(first *qroutonv1.Event, queue <-chan *qroutonv1.Event) (event, held *qroutonv1.Event) {
+	event, held, _ = mergeQueued(first, queue)
+	return event, held
+}
+
+func mergeQueued(first *qroutonv1.Event, queue <-chan *qroutonv1.Event) (event, held *qroutonv1.Event, charge int64) {
+	charge = int64(proto.Size(first))
 	event = first
 	var merged *qroutonv1.TerminalOutput
 	for mergeable(event.GetTerminalOutput()) {
@@ -80,20 +96,21 @@ func coalesce(first *qroutonv1.Event, queue <-chan *qroutonv1.Event) (event, hel
 		select {
 		case next = <-queue:
 		default:
-			return event, nil
+			return event, nil, charge
 		}
 		a, b := event.GetTerminalOutput(), next.GetTerminalOutput()
 		if !mergeable(b) || b.GetTerminalId() != a.GetTerminalId() || b.GetOffset() != a.GetOffset()+uint64(len(a.GetData())) ||
 			len(a.GetData())+len(b.GetData()) > coalesceLimit {
-			return event, next
+			return event, next, charge
 		}
 		if merged == nil {
 			merged = proto.Clone(a).(*qroutonv1.TerminalOutput)
 		}
+		charge += int64(proto.Size(next))
 		merged.Data = append(merged.Data, b.GetData()...)
 		event = &qroutonv1.Event{Seq: next.GetSeq(), Payload: &qroutonv1.Event_TerminalOutput{TerminalOutput: merged}}
 	}
-	return event, nil
+	return event, nil, charge
 }
 
 // mergeable is live output: a replay or an exit marks a boundary the page draws.

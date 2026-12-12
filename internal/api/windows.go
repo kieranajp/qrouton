@@ -5,13 +5,57 @@ import (
 
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
+	"google.golang.org/protobuf/proto"
 
 	qroutonv1 "github.com/kieranajp/qrouton/internal/api/gen/qrouton/v1"
 	"github.com/kieranajp/qrouton/internal/core"
 )
 
+// A client keeps its choices across reconnects. Only live changes can
+// discard a choice. A replay may predate the tab it chose.
+type viewState struct {
+	selected map[string]string
+}
+
+func hasTab(tabs *qroutonv1.Surfaces, id string) bool {
+	for _, tab := range tabs.GetTabs() {
+		if tab.GetId() == id {
+			return true
+		}
+	}
+	return false
+}
+
+func (v *viewState) forgetTabs(tabs *qroutonv1.Surfaces) {
+	slug := tabs.GetSession()
+	if id := v.selected[slug]; id != "" && !hasTab(tabs, id) {
+		delete(v.selected, slug)
+	}
+}
+
+func (v *viewState) tabs(tabs *qroutonv1.Surfaces) *qroutonv1.Surfaces {
+	if v == nil {
+		return tabs
+	}
+	id := v.selected[tabs.GetSession()]
+	if id == "" || !hasTab(tabs, id) {
+		return tabs
+	}
+	return &qroutonv1.Surfaces{Session: tabs.Session, Tabs: tabs.Tabs, Selected: id}
+}
+
+func (h *Hub) projectTabs(ctx context.Context, tabs *qroutonv1.Surfaces) *qroutonv1.Surfaces {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	if known := h.byID[clientID(ctx)]; known != nil && known.view {
+		return known.tabs(tabs)
+	}
+	return tabs
+}
+
 type windowService struct {
 	qroutonv1.UnimplementedWindowServiceServer
+	hub      *Hub
 	windows  *core.Windows
 	sessions *core.Sessions
 }
@@ -29,39 +73,110 @@ func (w *windowService) ListTerminals(_ context.Context, req *qroutonv1.ListTerm
 }
 
 // Protocol 1 clients predating session targets omit the slug.
-func (w *windowService) target(session *string) string {
-	if session == nil {
-		return w.sessions.Current().Slug()
+func (w *windowService) target(ctx context.Context, session *string) string {
+	if session != nil {
+		return *session
 	}
-	return *session
+	if slug, view := w.hub.target(ctx); view {
+		return slug
+	}
+	return w.sessions.Current().Slug()
 }
 
-func (w *windowService) OpenShell(_ context.Context, req *qroutonv1.WindowServiceOpenShellRequest) (*qroutonv1.WindowServiceOpenShellResponse, error) {
-	id, err := w.windows.OpenShell(w.target(req.Session))
+func (w *windowService) OpenShell(ctx context.Context, req *qroutonv1.WindowServiceOpenShellRequest) (*qroutonv1.WindowServiceOpenShellResponse, error) {
+	id, err := w.windows.OpenShell(w.target(ctx, req.Session))
 	if err != nil {
 		return nil, err
 	}
 	return &qroutonv1.WindowServiceOpenShellResponse{WindowId: id}, nil
 }
 
-func (w *windowService) OpenDocument(_ context.Context, req *qroutonv1.WindowServiceOpenDocumentRequest) (*qroutonv1.WindowServiceOpenDocumentResponse, error) {
-	slug := w.target(req.Session)
-	var id string
-	var err error
-	if req.Line == nil {
-		id, err = w.windows.OpenDocument(slug, req.GetName())
-	} else if req.GetLine() < 1 {
+func (w *windowService) OpenDocument(ctx context.Context, req *qroutonv1.WindowServiceOpenDocumentRequest) (*qroutonv1.WindowServiceOpenDocumentResponse, error) {
+	if req.Line != nil && req.GetLine() < 1 {
 		return nil, status.Error(codes.InvalidArgument, ErrInvalidLine.Error())
-	} else {
-		id, err = w.windows.OpenDocumentAt(slug, req.GetName(), int(req.GetLine()))
 	}
+	id, err := w.openDocument(ctx, w.target(ctx, req.Session), req.GetName(), req.GetLine())
 	if err != nil {
 		return nil, err
 	}
 	return &qroutonv1.WindowServiceOpenDocumentResponse{WindowId: id}, nil
 }
 
-func (w *windowService) Select(_ context.Context, req *qroutonv1.WindowServiceSelectRequest) (*qroutonv1.WindowServiceSelectResponse, error) {
+func (w *windowService) openDocument(ctx context.Context, slug, name string, line int32) (string, error) {
+	if !w.hub.isView(ctx) {
+		return w.windows.OpenDocumentAt(slug, name, int(line))
+	}
+	return w.windows.OpenDocumentInView(slug, name, int(line), func(id string, doc *core.Document) error {
+		if doc != nil {
+			return w.hub.showTab(ctx, slug, id, line, document(*doc))
+		}
+		return w.hub.selectTab(ctx, slug, id)
+	})
+}
+
+type viewAim struct {
+	line  int32
+	focus uint32
+}
+
+// A tab's content is shared, but only the caller asked to scroll to a line.
+func (s *subscriber) aimDocument(id string, doc *qroutonv1.Document) *qroutonv1.Document {
+	if aim, ok := s.aims[id]; ok {
+		doc = proto.CloneOf(doc)
+		doc.Line, doc.To, doc.Focus = aim.line, aim.line, aim.focus
+	}
+	return doc
+}
+
+func (h *Hub) selectTab(ctx context.Context, slug, id string) error {
+	return h.showTab(ctx, slug, id, 0, nil)
+}
+
+// Aim and select together, so a client loading the selected tab cannot
+// read the old position. The other views keep their own positions.
+func (h *Hub) showTab(ctx context.Context, slug, id string, line int32, doc *qroutonv1.Document) error {
+	if doc != nil {
+		validStrings(doc.ProtoReflect())
+	}
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	sub := h.subs[clientID(ctx)]
+	if sub == nil || sub.viewState == nil {
+		return ErrNoStream
+	}
+	tabs := h.cachedTabs[slug]
+	if !hasTab(tabs, id) {
+		return core.ErrNotFound
+	}
+	if sub.selected == nil {
+		sub.selected = map[string]string{}
+	}
+	sub.selected[slug] = id
+	if doc != nil {
+		if sub.aims == nil {
+			sub.aims = map[string]viewAim{}
+		}
+		sub.aims[id] = viewAim{line: line, focus: max(sub.aims[id].focus, doc.GetFocus()) + 1}
+	}
+	if sub.slug != slug {
+		return nil
+	}
+	if doc != nil {
+		content := &qroutonv1.WindowContent{Id: id, Document: sub.aimDocument(id, doc)}
+		if !h.deliverLocked(sub, &qroutonv1.Event{Payload: &qroutonv1.Event_WindowContent{WindowContent: content}}) {
+			return ErrNoStream
+		}
+	}
+	if !h.deliverLocked(sub, &qroutonv1.Event{Payload: &qroutonv1.Event_WindowsOpened{WindowsOpened: sub.tabs(tabs)}}) {
+		return ErrNoStream
+	}
+	return nil
+}
+
+func (w *windowService) Select(ctx context.Context, req *qroutonv1.WindowServiceSelectRequest) (*qroutonv1.WindowServiceSelectResponse, error) {
+	if w.hub.isView(ctx) {
+		return &qroutonv1.WindowServiceSelectResponse{}, w.hub.selectTab(ctx, req.GetSession(), req.GetWindowId())
+	}
 	return &qroutonv1.WindowServiceSelectResponse{}, w.windows.Select(req.GetSession(), req.GetWindowId())
 }
 
@@ -69,12 +184,18 @@ func (w *windowService) Reorder(_ context.Context, req *qroutonv1.WindowServiceR
 	return &qroutonv1.WindowServiceReorderResponse{}, w.windows.Reorder(req.GetSession(), req.GetWindowId(), int(req.GetTo()))
 }
 
-func (w *windowService) Content(_ context.Context, req *qroutonv1.WindowServiceContentRequest) (*qroutonv1.WindowServiceContentResponse, error) {
+func (w *windowService) Content(ctx context.Context, req *qroutonv1.WindowServiceContentRequest) (*qroutonv1.WindowServiceContentResponse, error) {
 	doc, err := w.windows.Content(req.GetWindowId())
 	if err != nil {
 		return nil, err
 	}
-	return &qroutonv1.WindowServiceContentResponse{Document: document(doc)}, nil
+	content := document(doc)
+	w.hub.mu.Lock()
+	if sub := w.hub.subs[clientID(ctx)]; sub != nil {
+		content = sub.aimDocument(req.GetWindowId(), content)
+	}
+	w.hub.mu.Unlock()
+	return &qroutonv1.WindowServiceContentResponse{Document: content}, nil
 }
 
 func (w *windowService) RenderDiagrams(_ context.Context, req *qroutonv1.WindowServiceRenderDiagramsRequest) (*qroutonv1.WindowServiceRenderDiagramsResponse, error) {
@@ -93,8 +214,9 @@ func (w *windowService) Close(_ context.Context, req *qroutonv1.WindowServiceClo
 	return &qroutonv1.WindowServiceCloseResponse{}, w.windows.Close(req.GetWindowId())
 }
 
-func (w *windowService) Surfaces(_ context.Context, req *qroutonv1.WindowServiceSurfacesRequest) (*qroutonv1.WindowServiceSurfacesResponse, error) {
-	return &qroutonv1.WindowServiceSurfacesResponse{Surfaces: surfaces(w.windows.Surfaces(req.GetSession()))}, nil
+func (w *windowService) Surfaces(ctx context.Context, req *qroutonv1.WindowServiceSurfacesRequest) (*qroutonv1.WindowServiceSurfacesResponse, error) {
+	tabs := surfaces(w.windows.Surfaces(req.GetSession()))
+	return &qroutonv1.WindowServiceSurfacesResponse{Surfaces: w.hub.projectTabs(ctx, tabs)}, nil
 }
 
 func (w *windowService) FocusAsset(_ context.Context, req *qroutonv1.WindowServiceFocusAssetRequest) (*qroutonv1.WindowServiceFocusAssetResponse, error) {
@@ -121,8 +243,8 @@ func (w *windowService) SendAuditTriage(_ context.Context, req *qroutonv1.Window
 	return &qroutonv1.WindowServiceSendAuditTriageResponse{}, w.windows.SendAuditTriage(req.GetWindowId())
 }
 
-func (w *windowService) OpenDocumentAt(_ context.Context, req *qroutonv1.WindowServiceOpenDocumentAtRequest) (*qroutonv1.WindowServiceOpenDocumentAtResponse, error) {
-	id, err := w.windows.OpenDocumentAt(req.GetSession(), req.GetName(), int(req.GetLine()))
+func (w *windowService) OpenDocumentAt(ctx context.Context, req *qroutonv1.WindowServiceOpenDocumentAtRequest) (*qroutonv1.WindowServiceOpenDocumentAtResponse, error) {
+	id, err := w.openDocument(ctx, req.GetSession(), req.GetName(), req.GetLine())
 	if err != nil {
 		return nil, err
 	}

@@ -1,6 +1,8 @@
 package api
 
 import (
+	"sync/atomic"
+
 	"google.golang.org/protobuf/proto"
 
 	qroutonv1 "github.com/kieranajp/qrouton/internal/api/gen/qrouton/v1"
@@ -13,12 +15,18 @@ const (
 	backlogSize   = 1024
 	backlogBytes  = 16 << 20
 	queueSize     = 4096
+	queueBytes    = 32 << 20
 	coalesceLimit = 64 << 10
 )
 
 // Hub numbers every core event and fans it out to each subscriber's queue.
 // Terminal events stay out of the backlog: a terminal resumes by offset.
 type Hub struct {
+	host         string
+	cachedChrome map[string]*qroutonv1.ChromeFields
+	cachedTabs   map[string]*qroutonv1.Surfaces
+	cachedTrees  map[string]*qroutonv1.AgentTreeChanged
+	tabOwners    map[string]string
 	clients
 	seq     uint64
 	backlog []backlogged
@@ -29,11 +37,18 @@ type Hub struct {
 }
 
 type backlogged struct {
+	view  *string
+	owner string
 	event *qroutonv1.Event
 	size  int
 }
 
 type subscriber struct {
+	*viewState
+	slug         string
+	follow       bool
+	aims         map[string]viewAim
+	queued       atomic.Int64
 	capabilities []string
 	client       string
 	queue        chan *qroutonv1.Event
@@ -46,12 +61,18 @@ var _ core.Events = (*Hub)(nil)
 
 func NewHub() *Hub {
 	return &Hub{
-		clients: clients{instance: randomid.Hex(16), byID: map[string]*client{}},
-		subs:    map[string]*subscriber{},
+		cachedChrome: map[string]*qroutonv1.ChromeFields{},
+		cachedTabs:   map[string]*qroutonv1.Surfaces{},
+		cachedTrees:  map[string]*qroutonv1.AgentTreeChanged{},
+		tabOwners:    map[string]string{},
+		clients:      clients{instance: randomid.Hex(16), byID: map[string]*client{}},
+		subs:         map[string]*subscriber{},
 	}
 }
 
-func (h *Hub) publish(event *qroutonv1.Event) {
+func (h *Hub) publish(event *qroutonv1.Event) { h.publishFor(event, nil) }
+
+func (h *Hub) publishFor(event *qroutonv1.Event, view *string) {
 	validStrings(event.ProtoReflect())
 	terminal := event.GetTerminalOutput() != nil || event.GetTerminalExit() != nil
 	size := 0
@@ -62,8 +83,10 @@ func (h *Hub) publish(event *qroutonv1.Event) {
 	defer h.mu.Unlock()
 	h.seq++
 	event.Seq = h.seq
+	item := backlogged{event: event, size: size, view: view}
 	if !terminal {
-		h.backlog = append(h.backlog, backlogged{event: event, size: size})
+		h.rememberLocked(&item)
+		h.backlog = append(h.backlog, item)
 		h.held += size
 		for len(h.backlog) > backlogSize || h.held > backlogBytes {
 			h.evicted = h.backlog[0].event.Seq
@@ -72,7 +95,9 @@ func (h *Hub) publish(event *qroutonv1.Event) {
 		}
 	}
 	for _, sub := range h.subs {
-		h.enqueueLocked(sub, event)
+		if projected := sub.project(item); projected != nil {
+			h.enqueueLocked(sub, projected)
+		}
 	}
 }
 
@@ -94,6 +119,10 @@ func (h *Hub) deliverLocked(sub *subscriber, event *qroutonv1.Event) bool {
 }
 
 func (h *Hub) enqueueLocked(sub *subscriber, event *qroutonv1.Event) bool {
+	if sub.queued.Add(int64(proto.Size(event))) > queueBytes {
+		h.dropLocked(sub, ErrSubscriberBehind)
+		return false
+	}
 	select {
 	case sub.queue <- event:
 		return true
@@ -103,10 +132,15 @@ func (h *Hub) enqueueLocked(sub *subscriber, event *qroutonv1.Event) bool {
 	}
 }
 
+func (h *Hub) subscribe(client string, after uint64) (*subscriber, []*qroutonv1.Event, *qroutonv1.Event, uint64) {
+	return h.subscribeView(client, &qroutonv1.SubscribeRequest{AfterSeq: after})
+}
+
 // subscribe registers a queue and, under the same lock, takes what it missed
 // after after, so nothing falls between the backlog and the queue. now is the
 // last seq the queue will not carry.
-func (h *Hub) subscribe(client string, after uint64) (sub *subscriber, missed []*qroutonv1.Event, resync *qroutonv1.Event, now uint64) {
+func (h *Hub) subscribeView(client string, req *qroutonv1.SubscribeRequest) (sub *subscriber, missed []*qroutonv1.Event, resync *qroutonv1.Event, now uint64) {
+	after := req.GetAfterSeq()
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	known := h.byID[client]
@@ -123,6 +157,23 @@ func (h *Hub) subscribe(client string, after uint64) (sub *subscriber, missed []
 	sub = &subscriber{client: client, capabilities: known.capabilities, queue: make(chan *qroutonv1.Event, queueSize), done: make(chan struct{}),
 		pending: map[uint64]chan *qroutonv1.CapabilityServiceAnswerRequest{}}
 	h.subs[client] = sub
+	if req.Session != nil || known.view {
+		known.view = true
+		sub.viewState = &known.viewState
+		sub.slug = req.GetSession()
+		if req.GetFollowHost() {
+			sub.follow = true
+			for _, other := range h.subs {
+				if other != sub && other.follow {
+					sub.follow = false
+					break
+				}
+			}
+			if sub.follow {
+				sub.slug = h.host
+			}
+		}
+	}
 	switch {
 	case after == 0 || after == h.seq:
 	case after > h.seq || after < h.evicted:
@@ -130,7 +181,9 @@ func (h *Hub) subscribe(client string, after uint64) (sub *subscriber, missed []
 	default:
 		for _, held := range h.backlog {
 			if held.event.Seq > after {
-				missed = append(missed, held.event)
+				if ev := sub.project(held); ev != nil {
+					missed = append(missed, ev)
+				}
 			}
 		}
 	}

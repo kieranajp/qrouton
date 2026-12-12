@@ -105,6 +105,7 @@ type registry struct {
 	// sourceMu serialises the check and open for windows with a Source.
 	sourceMu     sync.Mutex
 	assetFocusMu sync.Mutex
+	announceMu   sync.Mutex
 
 	mu       sync.Mutex
 	seq      int
@@ -183,26 +184,6 @@ func (r *registry) openOwned(owner *SessionState, opts workbench.WindowOptions, 
 		return "", err
 	}
 	return r.spawn(owner, opts, false, foreground)
-}
-
-// showOrOpen runs aim, when given, on a tab already showing source before
-// selecting it.
-func (r *registry) showOrOpen(owner *SessionState, source string, aim func(id string) error, open func() (string, error)) (string, error) {
-	r.sourceMu.Lock()
-	defer r.sourceMu.Unlock()
-	if id, ok := r.showing(owner, source); ok {
-		if aim != nil {
-			if err := aim(id); err != nil {
-				return "", err
-			}
-		}
-		return id, r.selectWindow(owner, id)
-	}
-	id, err := open()
-	if err != nil {
-		return "", err
-	}
-	return id, r.selectWindow(owner, id)
 }
 
 func (r *registry) selectBySlug(slug, id string) error {
@@ -480,6 +461,10 @@ func (r *registry) stopAll() {
 // announce tells every page what one session has open. The payload names that
 // session, and a page draws only the tab strip of the one it is showing.
 func (r *registry) announce(owner *SessionState) {
+	// A slower announcement must not put an already closed tab back in
+	// the hub's cache. Leave mu free for a page reading its contents.
+	r.announceMu.Lock()
+	defer r.announceMu.Unlock()
 	r.events.WindowsOpened(r.surfaces(owner))
 }
 
