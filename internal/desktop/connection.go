@@ -2,23 +2,21 @@ package desktop
 
 import (
 	"context"
-	"log"
+	"sync"
 	"sync/atomic"
+	"time"
 
 	"github.com/kieranajp/qrouton/internal/api"
 	qroutonv1 "github.com/kieranajp/qrouton/internal/api/gen/qrouton/v1"
-	"github.com/kieranajp/qrouton/internal/config"
 	"github.com/kieranajp/qrouton/internal/core"
+	"github.com/kieranajp/qrouton/internal/workbench"
+	"google.golang.org/grpc"
 )
 
-// server starts the core on socket and serves it in this process.
-type server func(socket, build string) (*api.InProcess, error)
-
-// inProcess is the core served in this process, the clients the adapters call
-// it through once Hello has named this client, and the translator that carries
-// its events to the pages.
-type inProcess struct {
-	*api.InProcess
+// workbenchClient holds the named client's adapters and event translator.
+type workbenchClient struct {
+	Conn       *grpc.ClientConn
+	disconnect func()
 	workbench  qroutonv1.WorkbenchServiceClient
 	ollama     qroutonv1.OllamaServiceClient
 	terminals  *terminals
@@ -35,9 +33,6 @@ type inProcess struct {
 	profiles   qroutonv1.ProfileServiceClient
 	firstRun   qroutonv1.FirstRunServiceClient
 	placement  qroutonv1.PlacementServiceClient
-
-	stop       context.CancelFunc
-	translated chan struct{}
 }
 
 // One handshake renews the id for all adapters after a long disconnect.
@@ -58,24 +53,28 @@ func (r *registration) hello(ctx context.Context) (changed bool, err error) {
 	return prev != nil && next.GetInstanceId() != prev.GetInstanceId(), nil
 }
 
-// startInProcess serves the core, says Hello with what local can answer, and
-// answers the core's calls with local from then on.
-func startInProcess(serve server, socket, version string, emit emitter, local core.Client) (*inProcess, error) {
-	served, err := serve(socket, api.Build(version))
+func dialDaemon(socket, version string, emit emitter, local core.Client) (*workbenchClient, error) {
+	conn, err := api.DialUnix(workbench.GRPCPath(socket))
 	if err != nil {
 		return nil, err
 	}
-	reg := &registration{workbench: qroutonv1.NewWorkbenchServiceClient(served.Conn), request: &qroutonv1.HelloRequest{
+	return attachClient(conn, func() { _ = conn.Close() }, version, emit, local)
+}
+
+func attachClient(raw *grpc.ClientConn, closeConn func(), version string, emit emitter, local core.Client) (*workbenchClient, error) {
+	reg := &registration{workbench: qroutonv1.NewWorkbenchServiceClient(raw), request: &qroutonv1.HelloRequest{
 		Protocol:     api.ProtocolVersion,
 		Build:        api.Build(version),
 		ClientName:   applicationName,
 		Capabilities: advertised(local),
 	}}
-	if _, err := reg.hello(context.Background()); err != nil {
-		served.Close()
+	hello, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	if _, err := reg.hello(hello); err != nil {
+		closeConn()
 		return nil, api.FromStatus(err)
 	}
-	conn := api.IdentifiedBy(served.Conn, reg.id)
+	conn := api.IdentifiedBy(raw, reg.id)
 	ctx, stop := context.WithCancel(context.Background())
 	terminals := newTerminals(qroutonv1.NewTerminalServiceClient(conn))
 	windows := qroutonv1.NewWindowServiceClient(conn)
@@ -92,11 +91,11 @@ func startInProcess(serve server, socket, version string, emit emitter, local co
 	stream, err := events.subscribe(ctx)
 	if err != nil {
 		stop()
-		served.Close()
+		closeConn()
 		return nil, api.FromStatus(err)
 	}
-	in := &inProcess{
-		InProcess:  served,
+	in := &workbenchClient{
+		Conn:       raw,
 		workbench:  qroutonv1.NewWorkbenchServiceClient(conn),
 		ollama:     qroutonv1.NewOllamaServiceClient(conn),
 		terminals:  terminals,
@@ -113,41 +112,28 @@ func startInProcess(serve server, socket, version string, emit emitter, local co
 		profiles:   qroutonv1.NewProfileServiceClient(conn),
 		firstRun:   qroutonv1.NewFirstRunServiceClient(conn),
 		placement:  qroutonv1.NewPlacementServiceClient(conn),
-		stop:       stop,
-		translated: make(chan struct{}),
 	}
+	translated := make(chan struct{})
+	in.disconnect = sync.OnceFunc(func() {
+		terminals.detachAll()
+		stop()
+		<-translated
+		closeConn()
+	})
 	go func() {
-		defer close(in.translated)
+		defer close(translated)
 		events.run(ctx, stream)
 	}()
 	return in, nil
 }
 
-// Close ends the translator before the server and the core go, so it never
-// resubscribes to a server that is stopping.
-func (in *inProcess) Close() {
-	in.stop()
-	<-in.translated
-	in.InProcess.Close()
-}
-
-// serveBrowser opens the session start endpoint when config lists an origin. A
-// failure leaves the workbench running without it.
-func (in *inProcess) serveBrowser(cfg *config.Config, serve func(*config.Config, int) error) {
-	snapshot := cfg.Snapshot()
-	if snapshot == nil || !snapshot.BrowserStart.Enabled() {
-		return
-	}
-	if serve == nil {
-		serve = in.ServeBrowser
-	}
-	if err := serve(cfg, snapshot.BrowserStart.EffectivePort()); err != nil {
-		log.Printf(browserStartLogFormat, err)
-	}
+// Close ends the translator before closing this client's connection.
+func (in *workbenchClient) Close() {
+	in.disconnect()
 }
 
 // terminalSession names the session a terminal belongs to, or "" when none does.
-func (in *inProcess) terminalSession(terminal string) string {
+func (in *workbenchClient) terminalSession(terminal string) string {
 	resp, err := in.terminals.Session(context.Background(), &qroutonv1.SessionRequest{TerminalId: terminal})
 	if err != nil {
 		return ""

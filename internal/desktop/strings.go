@@ -97,8 +97,6 @@ const resyncLogFormat = "event stream: resumed past the backlog at seq %d; event
 
 const reattachLogFormat = "event stream: cannot list terminals to attach again: %v"
 
-const browserStartLogFormat = "browser start: not serving: %v"
-
 const answerLogFormat = "capability: cannot answer the core: %v"
 
 const (

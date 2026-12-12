@@ -1,13 +1,10 @@
 package desktop
 
 import (
-	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
-	"log"
-	"net"
 	"os"
 	"path/filepath"
 	"slices"
@@ -276,7 +273,7 @@ func testWorkbench(t *testing.T, r *fakeRenderer, opts *Options) *core.Core {
 	opts.asked = &askedQuit{}
 	coreOpts := coreOptions(*opts, opts.asked.ask)
 	coreOpts.GitHubCredential = signedOut
-	opts.served = &atomic.Pointer[inProcess]{}
+	opts.served = &atomic.Pointer[workbenchClient]{}
 	hub := api.NewHub()
 	remote := api.NewRemote(hub)
 	kernel := core.New(coreOpts, remote, hub)
@@ -291,6 +288,7 @@ func testWorkbench(t *testing.T, r *fakeRenderer, opts *Options) *core.Core {
 var wirings sync.Map
 
 type wiring struct {
+	host   *api.InProcess
 	remote *api.Remote
 	hub    *api.Hub
 }
@@ -312,14 +310,19 @@ func hubOf(kernel *core.Core) *api.Hub { return wiringOf(kernel).hub }
 
 // serverOf serves kernel as Run's server serves the core it builds.
 func serverOf(kernel *core.Core) server {
-	remote := wiringOf(kernel).remote
-	return func(socket, build string) (*api.InProcess, error) { return api.Serve(kernel, remote, socket, build) }
+	return func(socket, build string) (*api.InProcess, error) {
+		w := wiringOf(kernel)
+		host, err := api.Serve(kernel, w.remote, socket, build)
+		w.host = host
+		wirings.Store(kernel, w)
+		return host, err
+	}
 }
 
 // discard is a replay nobody draws.
 
 // translate serves kernel in process and carries its events to r, as run does.
-func translate(t *testing.T, kernel *core.Core, opts *Options, r *fakeRenderer) *inProcess {
+func translate(t *testing.T, kernel *core.Core, opts *Options, r *fakeRenderer) *workbenchClient {
 	t.Helper()
 	socket := opts.Socket
 	if socket == "" {
@@ -349,7 +352,7 @@ func startWorkbench(t *testing.T, r *fakeRenderer, kernel *core.Core, opts Optio
 	t.Helper()
 	done := make(chan error, 1)
 	stopped := make(chan struct{})
-	opts.serve = serverOf(kernel)
+	opts.connect = localServer(kernel)
 	go func() {
 		defer close(stopped)
 		done <- run(r, opts, quitter(kernel.Shutdown, r))
@@ -485,9 +488,7 @@ func TestRunAsksThePageToLeaveRightClicksToTheWebviewWhenInspecting(t *testing.T
 	}
 }
 
-// Closing the conversation window ends the session: no detached server, and
-// nothing surviving in the background.
-func TestClosingTheConversationWindowQuits(t *testing.T) {
+func TestClosingTheConversationWindowLeavesTheDaemonAndAgentRunning(t *testing.T) {
 	r := newFakeRenderer()
 	opts, _ := testOptions(t)
 	pidFile := filepath.Join(t.TempDir(), "pid")
@@ -495,7 +496,16 @@ func TestClosingTheConversationWindowQuits(t *testing.T) {
 	kernel := testWorkbench(t, r, &opts)
 	reg := kernel.Sessions
 
-	done := startWorkbench(t, r, kernel, opts)
+	host, err := serverOf(kernel)(opts.Socket, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer host.Close()
+	if err := host.ServeUnix(workbench.GRPCPath(opts.Socket)); err != nil {
+		t.Fatal(err)
+	}
+	done := make(chan error, 1)
+	go func() { done <- run(r, opts, quitter(stack(opts.served), r)) }()
 
 	conversation := <-r.opened
 	shownSession(t, reg)
@@ -508,8 +518,6 @@ func TestClosingTheConversationWindowQuits(t *testing.T) {
 		pid, err = strconv.Atoi(strings.TrimSpace(string(data)))
 		return err == nil
 	})
-	// The core goes down before the application does, so nothing outlives the
-	// event loop that Run returns from.
 	var socketAtQuit, supervisorAtQuit bool
 	r.atQuit = func() {
 		socketAtQuit = workbench.Answered(opts.Socket)
@@ -525,8 +533,8 @@ func TestClosingTheConversationWindowQuits(t *testing.T) {
 	if !r.quit {
 		t.Fatal("closing the conversation window left the application running")
 	}
-	if socketAtQuit || supervisorAtQuit {
-		t.Fatalf("at Quit the process socket answered %v and the supervisor was alive %v; the core must be down first", socketAtQuit, supervisorAtQuit)
+	if !socketAtQuit || !supervisorAtQuit {
+		t.Fatalf("at Quit the process socket answered %v and the supervisor was alive %v", socketAtQuit, supervisorAtQuit)
 	}
 }
 
@@ -660,7 +668,7 @@ func (h *heldOffer) AssemblyRequested(ticket string) {
 	h.Hub.AssemblyRequested(ticket)
 }
 
-func TestAColdTicketIsInstalledBeforeTheProcessEndpointIsPublished(t *testing.T) {
+func TestAColdTicketIsInstalledBeforeTheWindowIsReady(t *testing.T) {
 	r := newFakeRenderer()
 	opts, _ := testOptions(t)
 	opts.SessionRoot = ""
@@ -676,19 +684,25 @@ func TestAColdTicketIsInstalledBeforeTheProcessEndpointIsPublished(t *testing.T)
 	quit = quitter(kernel.Shutdown, r)
 	t.Cleanup(kernel.Shutdown)
 
+	ready := make(chan struct{})
+	opts.Ready = func() error { close(ready); return nil }
 	startWorkbench(t, r, kernel, opts)
 	t.Cleanup(release)
 	<-held.offered
-	if workbench.Published(opts.Socket) {
-		t.Fatal("the process endpoint was published before its cold Linear issue was installed")
+	select {
+	case <-ready:
+		t.Fatal("window ready before its cold Linear issue was installed")
+	default:
 	}
 	if pending := kernel.Assembly.Pending(); pending != opts.Ticket {
 		t.Fatalf("pending during publication handoff = %q, want %q", pending, opts.Ticket)
 	}
 	release()
-	waitFor(t, "the seeded process endpoint to be published", func() bool {
-		return workbench.Published(opts.Socket)
-	})
+	select {
+	case <-ready:
+	case <-time.After(5 * time.Second):
+		t.Fatal("window never ready")
+	}
 }
 
 func TestAWorkbenchWithNoRevealCommandRefuses(t *testing.T) {
@@ -855,14 +869,19 @@ func TestANilValidatorAcceptsTheEditorAndTheLaunchTable(t *testing.T) {
 	}
 }
 
-// runServed runs the workbench and hands back the in-process server run binds
-// the page's adapters to, once the window is open.
-func runServed(t *testing.T, r *fakeRenderer, kernel *core.Core, opts Options) (*inProcess, <-chan error) {
+// Wait for the startup RPC to return before a test can close the connection.
+func runServed(t *testing.T, r *fakeRenderer, kernel *core.Core, opts Options) (*workbenchClient, <-chan error) {
 	t.Helper()
-	bound := make(chan *inProcess, 1)
-	opts.bind = func(in *inProcess) { bound <- in }
+	bound := make(chan *workbenchClient, 1)
+	opts.bind = func(in *workbenchClient) { bound <- in }
+	ready := make(chan struct{})
+	opts.Ready = func() error { close(ready); return nil }
 	done := startWorkbench(t, r, kernel, opts)
-	<-r.opened
+	select {
+	case <-ready:
+	case err := <-done:
+		t.Fatalf("window closed before startup finished: %v", err)
+	}
 	return <-bound, done
 }
 
@@ -970,7 +989,7 @@ func TestARunWhoseWindowFailsToOpenStopsTheCore(t *testing.T) {
 	r.openErr = errors.New("no display")
 	opts, _ := testOptions(t)
 	kernel := testWorkbench(t, r, &opts)
-	opts.serve = serverOf(kernel)
+	opts.connect = localServer(kernel)
 	if err := run(r, opts, quitter(kernel.Shutdown, r)); !errors.Is(err, r.openErr) {
 		t.Fatalf("run = %v, want the window's own error", err)
 	}
@@ -989,7 +1008,7 @@ func TestARunWhoseWindowFailsWaitsForThePlacementCheck(t *testing.T) {
 	opts, boot := testOptions(t)
 	opts.Config = &config.Config{Root: t.TempDir(), Welcomed: true}
 	kernel := testWorkbench(t, r, &opts)
-	opts.serve, opts.checkPlacement = serverOf(kernel), true
+	opts.connect, opts.checkPlacement = localServer(kernel), true
 	// Shutdown stops sessions before it waits for the check, so a booted one shows it has begun.
 	if err := kernel.OpenSession(opts.SessionRoot, false); err != nil {
 		t.Fatal(err)
@@ -1032,79 +1051,50 @@ func TestARunWhoseWindowFailsWaitsForThePlacementCheck(t *testing.T) {
 // signedOut keeps a test's dashboard off GitHub when a session it writes has a branch.
 func signedOut(context.Context) (github.Credential, string) { return github.CredentialSignedOut, "" }
 
-// Catches the endpoint opening for a config that never asked for it.
-func TestRunServesNoBrowserEndpointWithoutOrigins(t *testing.T) {
-	r := newFakeRenderer()
-	opts, _ := testOptions(t)
-	opts.Config = &config.Config{Root: opts.Root}
-	var called atomic.Bool
-	opts.serveBrowser = func(*config.Config, int) error {
-		called.Store(true)
+// server starts the core on socket and serves it in this process.
+type server func(socket, build string) (*api.InProcess, error)
+
+// coreOptions is the core's share of opts. quit is the workbench's teardown.
+func coreOptions(opts Options, quit func()) core.Options {
+	validateEditor, validateLaunch := validators(opts.Validator)
+	return core.Options{
+		Root:              opts.Root,
+		Config:            opts.Config,
+		Launcher:          opts.Launcher,
+		ValidateEditor:    validateEditor,
+		ValidateLaunch:    validateLaunch,
+		Relaunch:          relaunchWith(opts.Relauncher),
+		Quit:              quit,
+		LinearCommand:     opts.LinearCommand,
+		LinearEnvironment: opts.LinearEnvironment,
+		Scoped:            opts.Scoped,
+	}
+}
+
+func validators(v Validator) (func([]string) error, func(map[string][]string) error) {
+	if v == nil {
+		return nil, nil
+	}
+	return v.ValidateEditor, v.ValidateLaunch
+}
+
+func relaunchWith(r Relauncher) func(func() (string, string)) error {
+	if r == nil {
 		return nil
 	}
-	kernel := testWorkbench(t, r, &opts)
-	startWorkbench(t, r, kernel, opts)
-	<-r.opened
-	shownSession(t, kernel.Sessions)
-	if called.Load() {
-		t.Fatal("run served the browser endpoint with no origins configured")
-	}
+	return r.Relaunch
 }
 
-// Catches a taken port ending the workbench, or leaving the endpoint down once
-// the workbench a relaunch replaces lets it go: it logs the wait, runs on, and
-// serves when the port frees.
-func TestRunWaitsForATakenBrowserPortAndServesOnceItFrees(t *testing.T) {
-	taken, err := net.Listen("tcp", "127.0.0.1:0")
+func startInProcess(serve server, socket, version string, emit emitter, local core.Client) (*workbenchClient, error) {
+	served, err := serve(socket, api.Build(version))
 	if err != nil {
-		t.Fatal(err)
+		return nil, err
 	}
-	defer taken.Close()
-	logged := &lockedBuffer{}
-	log.SetOutput(logged)
-	t.Cleanup(func() { log.SetOutput(os.Stderr) })
-
-	r := newFakeRenderer()
-	opts, _ := testOptions(t)
-	port := taken.Addr().(*net.TCPAddr).Port
-	opts.Config = &config.Config{Root: opts.Root, BrowserStart: config.BrowserStart{
-		Origins: []string{"http://localhost:5173"}, Port: port}}
-	kernel := testWorkbench(t, r, &opts)
-	startWorkbench(t, r, kernel, opts)
-	<-r.opened
-	shownSession(t, kernel.Sessions)
-	_ = taken.Close()
-	serving := "serving on 127.0.0.1:" + strconv.Itoa(port)
-	for deadline := time.Now().Add(5 * time.Second); !strings.Contains(logged.String(), serving); time.Sleep(10 * time.Millisecond) {
-		if time.Now().After(deadline) {
-			t.Fatalf("the endpoint never came up once its port freed: %q", logged.String())
-		}
-	}
-	var lines []string
-	for _, line := range strings.Split(logged.String(), "\n") {
-		if strings.Contains(line, "browser start:") {
-			lines = append(lines, line)
-		}
-	}
-	if len(lines) != 2 || !strings.Contains(lines[0], "address already in use") || !strings.Contains(lines[1], serving) {
-		t.Fatalf("logged %q", lines)
-	}
+	return attachClient(served.Conn, served.Close, version, emit, local)
 }
 
-// lockedBuffer is a log destination a test can read while loggers still write.
-type lockedBuffer struct {
-	mu  sync.Mutex
-	buf bytes.Buffer
-}
-
-func (b *lockedBuffer) Write(p []byte) (int, error) {
-	b.mu.Lock()
-	defer b.mu.Unlock()
-	return b.buf.Write(p)
-}
-
-func (b *lockedBuffer) String() string {
-	b.mu.Lock()
-	defer b.mu.Unlock()
-	return b.buf.String()
+func localServer(kernel *core.Core) func(string, string, emitter, core.Client) (*workbenchClient, error) {
+	return func(socket, version string, emit emitter, local core.Client) (*workbenchClient, error) {
+		return startInProcess(serverOf(kernel), socket, version, emit, local)
+	}
 }

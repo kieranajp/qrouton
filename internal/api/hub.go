@@ -48,6 +48,7 @@ type subscriber struct {
 	*viewState
 	slug         string
 	follow       bool
+	wantsHost    bool
 	aims         map[string]viewAim
 	queued       atomic.Int64
 	attached     map[string]bool
@@ -174,7 +175,7 @@ func (h *Hub) subscribeView(client string, req *qroutonv1.SubscribeRequest) (sub
 		sub.viewState = &known.viewState
 		sub.slug = req.GetSession()
 		if req.GetFollowHost() {
-			sub.follow = true
+			sub.wantsHost, sub.follow = true, true
 			for _, other := range h.subs {
 				if other != sub && other.follow {
 					sub.follow = false

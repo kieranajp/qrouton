@@ -38,6 +38,8 @@ message HelloResponse {
   string instance_id = 4;
   // How long the server keeps an id without an event stream.
   uint32 grace_seconds = 5;
+  // Live desktop streams, excluding disconnected clients in grace.
+  uint32 window_count = 6;
 }
 
 message WorkbenchServiceOfferRequest {

@@ -577,3 +577,37 @@ func TestTakeoverFencesTheDesktopAndItsDocumentButtons(t *testing.T) {
 		t.Fatalf("observer resized to %v", size)
 	}
 }
+
+func TestAReopenedDesktopCanDriveImmediatelyAfterANormalQuit(t *testing.T) {
+	const child = "stty -echo; echo ready; read one; echo first:$one; read two; echo second:$two; exec cat"
+	a := newAdapterWorkbench(t, "/bin/sh", "-c", child)
+	terms := map[string]string{a.conversation(t): ptyDataEvent, a.shell(t, child): windowDataEvent}
+	r := newFakeRenderer()
+	other, err := attachClient(a.in.Conn, func() {}, "", r.Emit, newLocalClient(r, a.boot, nil))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer other.Close()
+	first := &adapterWorkbench{r: r}
+	for id, event := range terms {
+		if err := other.terminals.start(id, 80, 24); err != nil {
+			t.Fatal(err)
+		}
+		painted(t, first, event+id, "ready", false)
+		if err := write(other.terminals, id, encoded("before\n")); err != nil {
+			t.Fatal(err)
+		}
+		painted(t, first, event+id, "first:before", false)
+	}
+	other.Close()
+	for id, event := range terms {
+		if err := a.in.terminals.start(id, 80, 24); err != nil {
+			t.Fatal(err)
+		}
+		painted(t, a, event+id, "first:before", true)
+		if err := write(a.in.terminals, id, encoded("after\n")); err != nil {
+			t.Fatal(err)
+		}
+		painted(t, a, event+id, "second:after", false)
+	}
+}

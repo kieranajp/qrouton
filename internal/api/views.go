@@ -136,14 +136,23 @@ func (r *Remote) SessionShown(root string) {
 		slug = filepath.Base(root)
 	}
 	h.host = slug
-	var legacy *subscriber
+	var legacy, primary, next *subscriber
 	for _, sub := range h.subs {
 		if sub.follow {
-			h.navigateLocked(sub, slug, root)
+			primary = sub
+		} else if sub.wantsHost && (next == nil || h.byID[sub.client].hello > h.byID[next.client].hello) {
+			next = sub
 		}
 		if sub.viewState == nil && slices.Contains(sub.capabilities, string(core.CapabilityWindow)) && (legacy == nil || h.byID[sub.client].hello > h.byID[legacy.client].hello) {
 			legacy = sub
 		}
+	}
+	if primary == nil {
+		primary = next
+	}
+	if primary != nil {
+		primary.follow = true
+		h.navigateLocked(primary, slug, root)
 	}
 	if legacy != nil {
 		h.deliverLocked(legacy, shownEvent(root))
@@ -271,7 +280,7 @@ func (e *eventService) Snapshot(ctx context.Context, req *qroutonv1.EventService
 		sub.viewState = &h.byID[sub.client].viewState
 		h.byID[sub.client].view = true
 		sub.slug = req.GetSession()
-		sub.follow = false
+		sub.wantsHost, sub.follow = false, false
 	}
 	slug := sub.slug
 	if sub.viewState == nil {

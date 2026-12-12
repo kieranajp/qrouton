@@ -84,6 +84,7 @@ var wireErrors = []struct {
 	{session.ErrBranchExists, codes.FailedPrecondition, "BRANCH_EXISTS"},
 	{launch.ErrNoRunnerInstalled, codes.FailedPrecondition, "NO_RUNNER"},
 	{core.ErrStartBusy, codes.ResourceExhausted, "START_BUSY"},
+	{core.ErrHostBusy, codes.FailedPrecondition, "HOST_BUSY"},
 	{core.ErrShuttingDown, codes.Unavailable, "SHUTTING_DOWN"},
 	{core.ErrNoAgentCommand, codes.Internal, "NO_AGENT_COMMAND"},
 	{core.ErrNoConfig, codes.Internal, "NO_CONFIG"},

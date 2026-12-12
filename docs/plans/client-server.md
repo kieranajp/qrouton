@@ -160,9 +160,11 @@ Move ownership once the two-client test passes. Publish readiness after both soc
 
 ### Verify
 
-- [ ] `make front && go test -race ./internal/workbench ./internal/api ./internal/desktop .`
-- [ ] `cargo build --locked --manifest-path probe/Cargo.toml && QROUTON_TEST_PROBE="$PWD/probe/target/debug/qrouton-probe" go test -count=1 -v -run '^TestDaemonSurvivesDesktop$' .` — require the original child to accept input after takeover.
+- [x] `make front && go test -race ./internal/workbench ./internal/api ./internal/desktop .`
+- [x] `cargo build --locked --manifest-path probe/Cargo.toml && QROUTON_TEST_PROBE="$PWD/probe/target/debug/qrouton-probe" go test -count=1 -v -run '^TestDaemonSurvivesDesktop$' .` — require the original child to accept input after takeover.
 - [ ] `GOCACHE=/tmp/qrouton-go-cache make check`
+
+Verified on Linux with the real Rust process and a headless desktop. Killing the desktop left the original child accepting input after takeover and reconnect. Quitting normally let another desktop type into both the conversation and the shell without waiting for grace. The daemon refuses to replace itself with another desktop attached or a session running or starting.
 
 ### See
 
@@ -170,9 +172,9 @@ Move ownership once the two-client test passes. Publish readiness after both soc
 
 ## Closing checklist
 
-- [ ] Run `git diff --check` and confirm no changes under `internal/desktop/frontend/`.
-- [ ] Check the probe build directory is ignored, the lockfile is tracked and the fixture left no listeners or children.
-- [ ] Update the lifecycle and dependency notes in `AGENTS.md` to match what ships.
+- [x] Run `git diff --check` and confirm no changes under `internal/desktop/frontend/`.
+- [x] Check the probe build directory is ignored, the lockfile is tracked and the fixture left no listeners or children.
+- [x] Update the lifecycle and dependency notes in `AGENTS.md` to match what ships.
 
 ## Blockers
 

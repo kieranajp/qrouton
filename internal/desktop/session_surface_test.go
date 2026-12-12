@@ -126,7 +126,7 @@ func TestARangeRequestAcrossAReadBoundaryOfAGalleryVideoReturnsItsBytes(t *testi
 	if err != nil || len(doc.Assets) != 1 {
 		t.Fatalf("the gallery holds %+v, %v", doc.Assets, err)
 	}
-	_, galleries := coreAssets(func() *inProcess { return a.in })
+	_, galleries := coreAssets(func() *workbenchClient { return a.in })
 	handler := galleryAsset(galleries)
 
 	from, to := 100, 1<<20+200
@@ -167,7 +167,7 @@ func TestAGalleryVideoReplacedMidReadEndsTheReadRatherThanSplicing(t *testing.T)
 		t.Fatalf("the gallery holds %+v, %v", doc.Assets, err)
 	}
 	token := strings.Split(strings.TrimPrefix(doc.Assets[0].URL, galleryAssetPath), "/")[0]
-	_, galleries := coreAssets(func() *inProcess { return a.in })
+	_, galleries := coreAssets(func() *workbenchClient { return a.in })
 	opened, err := galleries(t.Context(), token, 1)
 	if err != nil {
 		t.Fatal(err)
@@ -201,7 +201,7 @@ func TestAGalleryVideoSwappedForATwinMidReadEndsTheReadRatherThanSplicing(t *tes
 		t.Fatalf("the gallery holds %+v, %v", doc.Assets, err)
 	}
 	token := strings.Split(strings.TrimPrefix(doc.Assets[0].URL, galleryAssetPath), "/")[0]
-	_, galleries := coreAssets(func() *inProcess { return a.in })
+	_, galleries := coreAssets(func() *workbenchClient { return a.in })
 	opened, err := galleries(t.Context(), token, 1)
 	if err != nil {
 		t.Fatal(err)
@@ -269,7 +269,7 @@ func TestADeckPictureWhoseNameIsNotUTF8IsServed(t *testing.T) {
 	if err != nil || doc.AssetToken == "" {
 		t.Fatalf("the deck carries token %q, %v", doc.AssetToken, err)
 	}
-	decksOpener, _ := coreAssets(func() *inProcess { return a.in })
+	decksOpener, _ := coreAssets(func() *workbenchClient { return a.in })
 	response := httptest.NewRecorder()
 	deckAsset(decksOpener).ServeHTTP(response, httptest.NewRequest(http.MethodGet, deckAssetPath+doc.AssetToken+"/image-%FF.png", nil))
 	if response.Code != http.StatusOK || response.Body.String() != "\x89PNG picture" {

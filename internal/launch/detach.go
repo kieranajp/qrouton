@@ -6,6 +6,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strings"
 	"sync/atomic"
 	"syscall"
 	"time"
@@ -26,6 +27,8 @@ const (
 // SessionRoot opens on no session at all, which is where the assembly overlay
 // draws.
 type WorkbenchSpec struct {
+	Daemon       bool   `json:"daemon,omitempty"`
+	Ready        string `json:"ready,omitempty"`
 	SessionRoot  string `json:"session_root,omitempty"`
 	Socket       string `json:"socket"`
 	Runner       string `json:"runner,omitempty"`
@@ -72,6 +75,41 @@ func WorkbenchArgv(qroutonBin string, spec WorkbenchSpec) []string {
 // to log for the same reason.
 func Detach(argv, env []string, socket, log string) error {
 	return detach(argv, env, socket, log, readyTimeout, readyInterval, workbench.Published)
+}
+
+// DetachDesktop waits for this window. A daemon can have answered for days
+// before the new client even tries to attach.
+func DetachDesktop(bin string, spec WorkbenchSpec, env []string, log string) error {
+	file, err := os.CreateTemp(filepath.Dir(spec.Socket), "window-")
+	if err != nil {
+		return err
+	}
+	defer os.Remove(file.Name())
+	if err := file.Close(); err != nil {
+		return err
+	}
+	spec.Ready = filepath.Base(file.Name())
+	return detach(WorkbenchArgv(bin, spec), env, file.Name(), log, readyTimeout, readyInterval, func(path string) bool {
+		info, err := os.Stat(path)
+		return err == nil && info.Size() > 0
+	})
+}
+
+// WindowReady acknowledges the launcher's one-use file in the socket directory.
+func (s WorkbenchSpec) WindowReady() error {
+	if s.Ready == "" {
+		return nil
+	}
+	if filepath.Base(s.Ready) != s.Ready || !strings.HasPrefix(s.Ready, "window-") {
+		return ErrWorkbenchSpecIncomplete
+	}
+	f, err := os.OpenFile(filepath.Join(filepath.Dir(s.Socket), s.Ready), os.O_WRONLY|syscall.O_NOFOLLOW, 0)
+	if err != nil {
+		return err
+	}
+	defer f.Close()
+	_, err = f.Write([]byte{1})
+	return err
 }
 
 func detach(argv, env []string, socket, log string, timeout, interval time.Duration,

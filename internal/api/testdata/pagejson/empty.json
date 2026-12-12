@@ -404,7 +404,8 @@
     "clientId": "",
     "graceSeconds": 0,
     "instanceId": "",
-    "protocol": 0
+    "protocol": 0,
+    "windowCount": 0
   },
   "LineInterval": {
     "line": 0,

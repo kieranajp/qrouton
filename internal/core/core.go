@@ -36,6 +36,8 @@ type Options struct {
 	// Relaunch replaces the workbench with one reading config.json afresh, carrying
 	// the ticket pending supplies. Nil leaves settings and first run unable to.
 	Relaunch func(pending func() (url, prompt string)) error
+	// ReplaceHost transfers host-only settings and a pending offer to a fresh daemon.
+	ReplaceHost func(pending func() (url, prompt string)) error
 	// Quit asks for the workbench to go once a relaunch has a successor. The core
 	// calls it from inside a call, so it must not wait for that call to return.
 	Quit func()
@@ -135,6 +137,10 @@ func New(opts Options, client WorkbenchClient, events Events) *Core {
 	c.Profiles = newProfiles(ctx, opts.Config, ReconfigureVault(c.Vault), runners, opts.Launcher, reg, windows, client)
 	c.FirstRun = newFirstRun(opts.Config, reg.Touch, pendingRelaunch(opts.Relaunch, c.PendingTicket), opts.Quit,
 		ReconfigureVault(c.Vault))
+	if opts.ReplaceHost != nil {
+		c.Settings.applyHost = c.replaceHost
+		c.FirstRun.applyHost = c.replaceHost
+	}
 	c.Placement = newPlacement(opts.Config, reg)
 	c.FirstRun.onWelcomed = c.Placement.CheckInBackground
 	c.wire(events)
@@ -157,30 +163,37 @@ func (c *Core) vaultSearch() (context.Context, func(), error) {
 
 // tracker counts work Shutdown waits for, and refuses more once closed.
 type tracker struct {
-	mu      sync.Mutex
-	closed  bool
-	running sync.WaitGroup
+	mu       sync.Mutex
+	closed   bool
+	running  sync.WaitGroup
+	tracked  int
+	retiring bool
 }
 
 // Go runs f counted, unless the tracker has closed.
 func (t *tracker) Go(f func()) error {
-	t.mu.Lock()
-	defer t.mu.Unlock()
-	if t.closed {
-		return ErrShuttingDown
+	done, err := t.track()
+	if err != nil {
+		return err
 	}
-	t.running.Go(f)
+	go func() { defer done(); f() }()
 	return nil
 }
 
 func (t *tracker) track() (func(), error) {
 	t.mu.Lock()
 	defer t.mu.Unlock()
-	if t.closed {
+	if t.closed || t.retiring {
 		return nil, ErrShuttingDown
 	}
 	t.running.Add(1)
-	return t.running.Done, nil
+	t.tracked++
+	return func() {
+		t.mu.Lock()
+		t.tracked--
+		t.mu.Unlock()
+		t.running.Done()
+	}, nil
 }
 
 // close refuses new work, runs cancel when there is one, and waits for what runs.
@@ -545,4 +558,36 @@ func withoutTicket(relaunch func(func() (string, string)) error) func() error {
 		return nil
 	}
 	return func() error { return relaunch(nil) }
+}
+
+// replaceHost closes admission before testing for work. A concurrent Show,
+// Start or Create must either keep this daemon alive or meet a closed gate.
+func (c *Core) replaceHost() error {
+	s, starts := c.Sessions, &c.Assembly.starts
+	if !s.showMu.TryLock() {
+		return ErrHostBusy
+	}
+	s.mu.Lock()
+	busy := len(s.slugs) != 0
+	s.mu.Unlock()
+	starts.mu.Lock()
+	if busy || starts.closed || starts.retiring || starts.tracked != 0 {
+		starts.mu.Unlock()
+		s.showMu.Unlock()
+		return ErrHostBusy
+	}
+	s.retiring, starts.retiring = true, true
+	starts.mu.Unlock()
+	s.showMu.Unlock()
+
+	// A ticket can hold the launch lock while waiting for Show.
+	if err := c.opts.ReplaceHost(c.PendingTicket); err != nil {
+		s.showMu.Lock()
+		starts.mu.Lock()
+		s.retiring, starts.retiring = false, false
+		starts.mu.Unlock()
+		s.showMu.Unlock()
+		return err
+	}
+	return nil
 }

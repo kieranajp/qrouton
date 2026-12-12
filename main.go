@@ -86,48 +86,46 @@ func offeredTicket(c *cli.Context) (string, string, error) {
 
 func openLocked(c *cli.Context, offered, prompt string) error {
 	discovery := discoverProcess()
-	if offered != "" {
-		if discovery.Socket != "" {
-			_, err := workbench.OpenTicket(
-				context.Background(), discovery.Socket, offered, prompt,
-			)
-			return err
-		}
-		if discovery.Legacy {
+	if discovery.Legacy {
+		if offered != "" {
 			return errLegacyWorkbench
 		}
-		cfg, err := config.Load()
-		if err != nil {
-			return err
-		}
-		warnConfig(cfg)
-		socket, err := workbench.NewSocketPath()
-		if err != nil {
-			return err
-		}
-		return detachProcess(launch.WorkbenchSpec{
-			Socket: socket, Runner: c.String(runnerFlag), Editor: editorFor(cfg),
-			Ticket: offered, TicketPrompt: prompt,
-		}, os.Environ())
-	}
-	// There is one workbench: two of them would each believe they were the only
-	// one holding a session's supervisor.
-	if discovery.Socket != "" || discovery.Legacy {
 		return errWorkbenchRunning
+	}
+	socket := discovery.Socket
+	if socket != "" {
+		windows := uint32(1)
+		if discovery.GRPC != "" {
+			var err error
+			windows, err = daemonWindows(discovery.GRPC)
+			if err != nil {
+				return err
+			}
+		} else if offered == "" {
+			return errWorkbenchRunning
+		}
+		if offered != "" {
+			if _, err := workbench.OpenTicket(context.Background(), socket, offered, prompt); err != nil {
+				return err
+			}
+			if windows != 0 {
+				return nil
+			}
+		}
+		return detachProcess(launch.WorkbenchSpec{Socket: socket}, os.Environ())
 	}
 	cfg, err := config.Load()
 	if err != nil {
 		return err
 	}
 	warnConfig(cfg)
-	socket, err := workbench.NewSocketPath()
+	socket, err = workbench.NewSocketPath()
 	if err != nil {
 		return err
 	}
 	return detachProcess(launch.WorkbenchSpec{
-		Socket: socket,
-		Runner: c.String(runnerFlag),
-		Editor: editorFor(cfg),
+		Daemon: true, Socket: socket, Runner: c.String(runnerFlag), Editor: editorFor(cfg),
+		Ticket: offered, TicketPrompt: prompt,
 	}, os.Environ())
 }
 
@@ -151,27 +149,27 @@ func editorFor(cfg *config.Config) launch.EditorCommand {
 	return editor
 }
 
-// detach hands the workbench to a process of its own and returns as soon as it
-// is serving, so the terminal comes back with the windows still up. Assembly has
-// already narrated to this terminal by the time we get here; the workbench's own
-// output has nowhere to go but its log.
+// The daemon and each window have separate process groups and readiness checks.
 func detach(spec launch.WorkbenchSpec, env []string) error {
 	bin, err := os.Executable()
 	if err != nil {
 		return err
 	}
 	spec.Scoped = userscope.Available()
-	log := workbenchLog(spec)
-	if err := launch.Detach(launch.WorkbenchArgv(bin, spec), env, spec.Socket, log); err != nil {
+	if spec.Daemon {
+		if err := launch.Detach(launch.WorkbenchArgv(bin, spec), env, spec.Socket, workbenchLog(spec)); err != nil {
+			return err
+		}
+		spec.Daemon, spec.Ticket, spec.TicketPrompt = false, "", ""
+	}
+	log := workbenchLog(spec) + ".desktop"
+	if err := launch.DetachDesktop(bin, spec, env, log); err != nil {
 		return err
 	}
 	fmt.Fprintf(os.Stdout, openedFormat, subject(spec.SessionRoot), log)
 	return nil
 }
 
-// workbenchProcess is the detached process's own entry: the event loop, until its
-// window closes. It reads the config because it can boot any session under the
-// root, each needing a runner and a socket of its own.
 func workbenchProcess(marshalled string) error {
 	spec, err := launch.ParseWorkbenchSpec(marshalled)
 	if err != nil {
@@ -190,27 +188,22 @@ func workbenchProcess(marshalled string) error {
 		fmt.Fprintln(os.Stderr, logPrefix, unscopedNotice)
 	}
 	ports := workbenchPorts{cfg: cfg, bin: bin, spec: spec, env: os.Environ()}
+	if spec.Daemon {
+		return ports.daemon()
+	}
 	return desktop.Run(desktop.Options{
+		Ready:        spec.WindowReady,
 		Icon:         applicationIcon,
 		Version:      version,
 		SessionRoot:  spec.SessionRoot,
 		Resume:       spec.Resume,
-		Root:         cfg.Root,
 		Socket:       spec.Socket,
 		Inspect:      os.Getenv(inspectEnvVar) == "1",
-		Scoped:       spec.Scoped,
 		Ticket:       spec.Ticket,
 		TicketPrompt: spec.TicketPrompt,
-		LinearCommand: []string{
-			bin,
-			"--" + linearIssueFlag,
-		},
-		LinearEnvironment: []string{linearPromptEnvVar},
-		Env:               os.Environ(),
-		Config:            cfg,
-		Launcher:          ports,
-		Validator:         ports,
-		Relauncher:        ports,
+		Config:       cfg,
+		Launcher:     ports,
+		Relauncher:   ports,
 	})
 }
 
@@ -242,7 +235,7 @@ func (p workbenchPorts) Agent(req core.AgentRequest) (core.AgentCommand, error) 
 	if err != nil {
 		return core.AgentCommand{}, err
 	}
-	argv, env, err := launch.Launch(req.SessionRoot, runner, p.bin, req.Socket, p.spec.Editor, req.Resume)
+	argv, env, err := launch.Launch(req.SessionRoot, runner, p.bin, req.Socket, editorFor(cfg), req.Resume)
 	if err != nil {
 		return core.AgentCommand{}, err
 	}
@@ -265,7 +258,7 @@ func (p workbenchPorts) CopyFile(path string) []string { return launch.CopyFileA
 
 // Document reaches the same decision the agent's file tool does.
 func (p workbenchPorts) Document(sessionRoot, name string) (workbench.WindowOptions, error) {
-	return launch.DocumentWindow(sessionRoot, name, p.spec.Editor, workbench.LineSpan{})
+	return launch.DocumentWindow(sessionRoot, name, editorFor(p.cfg.Snapshot()), workbench.LineSpan{})
 }
 
 // Runners lists each runner's default account, then its named profiles in
@@ -316,23 +309,18 @@ func (p workbenchPorts) ValidateLaunch(overrides map[string][]string) error {
 	return err
 }
 
-// Relaunch replaces this workbench with one that loads the config again, on no
-// session. Detach returns only once the child answers, so the two overlap for
-// that wait — safe because the successor holds no session, and so claims no
-// supervisor the caller might still own.
-func (p workbenchPorts) Relaunch(pending func() (string, string)) error {
+// Relaunch runs in the requesting desktop after the host has applied settings.
+func (p workbenchPorts) Relaunch(_ func() (string, string)) error {
 	return workbench.WithLaunchLock(func() error {
-		socket, err := workbench.NewSocketPath()
-		if err != nil {
+		d := workbench.Discover()
+		if d.GRPC == "" {
+			return workbench.ErrWorkbenchUnreachable
+		}
+		if _, err := daemonWindows(d.GRPC); err != nil {
 			return err
 		}
-		next := p.spec
-		next.SessionRoot, next.Resume, next.Socket = "", false, socket
-		if pending != nil {
-			next.Ticket, next.TicketPrompt = pending()
-		}
-		return launch.Detach(launch.WorkbenchArgv(p.bin, next), config.WithoutOverrides(p.env),
-			socket, workbenchLog(next))
+		next := launch.WorkbenchSpec{Socket: d.Socket, Scoped: p.spec.Scoped}
+		return launch.DetachDesktop(p.bin, next, config.WithoutOverrides(p.env), workbenchLog(next)+".desktop")
 	})
 }
 
