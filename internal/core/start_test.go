@@ -221,10 +221,13 @@ func TestTheFirstAttachSizesAHiddenAgentAndReplaysItsOutput(t *testing.T) {
 	waitFor(t, "the agent's output", func() bool { return strings.Contains(state.output.ring.Text(true), "hello") })
 
 	var replay []byte
-	if err := f.core.Term.Attach(state.terminal, &Size{Cols: 100, Rows: 30}, nil, func(out Output) bool {
+	if err := f.core.Term.Attach(state.terminal, nil, func(out Output) bool {
 		replay = append(replay, out.Data...)
 		return true
 	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.core.Term.Drive(state.terminal, Size{Cols: 100, Rows: 30}); err != nil {
 		t.Fatal(err)
 	}
 	if !bytes.Contains(replay, []byte("hello")) {

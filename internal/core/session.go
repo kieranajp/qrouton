@@ -162,36 +162,34 @@ func (s *SessionState) admissionClosed() bool {
 	return s.windowsClosed.Load()
 }
 
-// attach launches the supervisor under a PTY sized to the terminal displaying
-// it. The page attaches on every load, so a reload replays the conversation
-// rather than forking a second agent.
-func (s *SessionState) attach(events Events, exited func(*SessionState, int), size *Size, from *uint64, deliver Deliver) error {
+// drive sizes a running conversation, or starts it at the driver's size.
+func (s *SessionState) drive(events Events, exited func(*SessionState, int), size Size) error {
 	s.mu.Lock()
+	defer s.mu.Unlock()
 	if s.stopped {
-		s.mu.Unlock()
-		return nil
+		return noSuchTerminal(s.terminal)
 	}
 	if s.process == nil {
-		defer s.mu.Unlock()
-		if size == nil {
-			return ErrTerminalNotStarted
-		}
-		return s.startLocked(events, exited, *size)
+		return s.startLocked(events, exited, size)
 	}
-	s.mu.Unlock()
+	if s.exit != nil || s.process.Done() {
+		return nil
+	}
+	return s.process.Resize(size.Cols, size.Rows)
+}
+
+func (s *SessionState) attach(from *uint64, deliver Deliver) error {
 	return s.output.attach(from, func(out Output) error {
 		s.mu.Lock()
-		process := s.process
+		if s.stopped {
+			s.mu.Unlock()
+			return noSuchTerminal(s.terminal)
+		}
 		if s.exit != nil {
 			code := *s.exit
 			out.ExitCode = &code
 		}
 		s.mu.Unlock()
-		if size != nil && out.ExitCode == nil && process != nil && !process.Done() {
-			if err := process.Resize(size.Cols, size.Rows); err != nil {
-				return err
-			}
-		}
 		deliver(out)
 		return nil
 	})

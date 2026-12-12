@@ -32,8 +32,9 @@ type Hub struct {
 	backlog []backlogged
 	held    int
 	// evicted is the newest sequence number the backlog no longer holds.
-	evicted uint64
-	subs    map[string]*subscriber
+	evicted  uint64
+	subs     map[string]*subscriber
+	controls map[string]*control
 }
 
 type backlogged struct {
@@ -49,6 +50,7 @@ type subscriber struct {
 	follow       bool
 	aims         map[string]viewAim
 	queued       atomic.Int64
+	attached     map[string]bool
 	capabilities []string
 	client       string
 	queue        chan *qroutonv1.Event
@@ -60,7 +62,8 @@ type subscriber struct {
 var _ core.Events = (*Hub)(nil)
 
 func NewHub() *Hub {
-	return &Hub{
+	h := &Hub{
+		controls:     map[string]*control{},
 		cachedChrome: map[string]*qroutonv1.ChromeFields{},
 		cachedTabs:   map[string]*qroutonv1.Surfaces{},
 		cachedTrees:  map[string]*qroutonv1.AgentTreeChanged{},
@@ -68,13 +71,19 @@ func NewHub() *Hub {
 		clients:      clients{instance: randomid.Hex(16), byID: map[string]*client{}},
 		subs:         map[string]*subscriber{},
 	}
+	h.expiredLocked = h.releaseExpiredLocked
+	return h
 }
 
 func (h *Hub) publish(event *qroutonv1.Event) { h.publishFor(event, nil) }
 
 func (h *Hub) publishFor(event *qroutonv1.Event, view *string) {
 	validStrings(event.ProtoReflect())
-	terminal := event.GetTerminalOutput() != nil || event.GetTerminalExit() != nil
+	id := event.GetTerminalOutput().GetTerminalId()
+	if exit := event.GetTerminalExit(); exit != nil {
+		id = exit.GetTerminalId()
+	}
+	terminal := id != ""
 	size := 0
 	if !terminal {
 		size = proto.Size(event)
@@ -95,6 +104,9 @@ func (h *Hub) publishFor(event *qroutonv1.Event, view *string) {
 		}
 	}
 	for _, sub := range h.subs {
+		if terminal && !sub.attached[id] {
+			continue
+		}
 		if projected := sub.project(item); projected != nil {
 			h.enqueueLocked(sub, projected)
 		}
@@ -154,7 +166,7 @@ func (h *Hub) subscribeView(client string, req *qroutonv1.SubscribeRequest) (sub
 	if old := h.subs[client]; old != nil {
 		old.end(ErrStreamReplaced)
 	}
-	sub = &subscriber{client: client, capabilities: known.capabilities, queue: make(chan *qroutonv1.Event, queueSize), done: make(chan struct{}),
+	sub = &subscriber{attached: map[string]bool{}, client: client, capabilities: known.capabilities, queue: make(chan *qroutonv1.Event, queueSize), done: make(chan struct{}),
 		pending: map[uint64]chan *qroutonv1.CapabilityServiceAnswerRequest{}}
 	h.subs[client] = sub
 	if req.Session != nil || known.view {
@@ -246,11 +258,13 @@ func (h *Hub) WindowDiagram(id string, diagram core.RenderedDiagram) {
 }
 
 func (h *Hub) TerminalOutput(kind core.TerminalKind, id string, out core.Output) {
-	h.publish(terminalOutput(kind, id, out))
+	event := terminalOutput(kind, id, out)
+	event.GetTerminalOutput().Lifetime = h.lifetime(id)
+	h.publish(event)
 }
 
 func (h *Hub) TerminalExit(kind core.TerminalKind, id string, code int) {
-	h.publish(&qroutonv1.Event{Payload: &qroutonv1.Event_TerminalExit{TerminalExit: &qroutonv1.TerminalExit{TerminalId: id, Kind: terminalKind(kind), Code: int32(code)}}})
+	h.publish(&qroutonv1.Event{Payload: &qroutonv1.Event_TerminalExit{TerminalExit: &qroutonv1.TerminalExit{Lifetime: h.lifetime(id), TerminalId: id, Kind: terminalKind(kind), Code: int32(code)}}})
 }
 
 func (h *Hub) RepositoryRefresh(e core.RefreshEvent) {
@@ -271,4 +285,13 @@ func (h *Hub) OrgsChanged(orgs []string) {
 
 func (h *Hub) UIScale(scale int) {
 	h.publish(&qroutonv1.Event{Payload: &qroutonv1.Event_UiScale{UiScale: &qroutonv1.UIScaleChanged{Scale: int32(scale)}}})
+}
+
+func (h *Hub) TerminalRetired(id string) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	delete(h.controls, id)
+	for _, sub := range h.subs {
+		delete(sub.attached, id)
+	}
 }

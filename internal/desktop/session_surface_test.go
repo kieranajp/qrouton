@@ -81,7 +81,7 @@ func TestCloseDuringASwitchProfileDrainWaitsForTheSwitch(t *testing.T) {
 	if err := session.RecordConversation(a.opts.SessionRoot, session.Conversation{ID: switchConversation, Transcript: transcript}); err != nil {
 		t.Fatal(err)
 	}
-	if err := a.kernel.Term.Attach(a.conversation(t), &core.Size{Cols: 80, Rows: 24}, nil, discard); err != nil {
+	if err := a.kernel.Term.Drive(a.conversation(t), core.Size{Cols: 80, Rows: 24}); err != nil {
 		t.Fatal(err)
 	}
 	markedFile(t, signalled, "ready")
@@ -416,29 +416,26 @@ func TestWindowClicksKeepTheirSessionThroughDispatch(t *testing.T) {
 	}
 }
 
-func TestWindowTargetsDistinguishAbsentFromEmpty(t *testing.T) {
+func TestWindowTargetsRequireASession(t *testing.T) {
 	a := newAdapterWorkbench(t)
 	a.boot.shell = func(string) []string { return []string{"/bin/cat"} }
 	const name = "notes.md"
 	doc := a.document(t, name, "one\ntwo")
 	ctx := t.Context()
 	w := a.in.windows
-	if _, err := w.OpenShell(ctx, &qroutonv1.WindowServiceOpenShellRequest{}); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := w.OpenShell(ctx, &qroutonv1.WindowServiceOpenShellRequest{Session: new(string)}); status.Code(err) != codes.NotFound {
+	if _, err := w.OpenShell(ctx, &qroutonv1.WindowServiceOpenShellRequest{Session: ""}); status.Code(err) != codes.NotFound {
 		t.Fatalf("empty session opened shell: %v", err)
 	}
-	if _, err := w.OpenDocument(ctx, &qroutonv1.WindowServiceOpenDocumentRequest{Session: new(string), Name: name}); status.Code(err) != codes.NotFound {
+	if _, err := w.OpenDocument(ctx, &qroutonv1.WindowServiceOpenDocumentRequest{Session: "", Name: name}); status.Code(err) != codes.NotFound {
 		t.Fatalf("empty session opened document: %v", err)
 	}
 	slug, line := a.slug(), int32(2)
-	req := &qroutonv1.WindowServiceOpenDocumentRequest{Name: name, Session: &slug, Line: &line}
+	req := &qroutonv1.WindowServiceOpenDocumentRequest{Name: name, Session: slug, Line: &line}
 	if _, err := w.OpenDocument(ctx, req); err != nil {
 		t.Fatal(err)
 	}
-	if got, err := w.OpenDocument(ctx, &qroutonv1.WindowServiceOpenDocumentRequest{Name: name}); err != nil || got.GetWindowId() != doc {
-		t.Fatalf("legacy open = %v, %v", got, err)
+	if got, err := w.OpenDocument(ctx, &qroutonv1.WindowServiceOpenDocumentRequest{Name: name}); status.Code(err) != codes.NotFound {
+		t.Fatalf("untargeted open = %v, %v", got, err)
 	}
 	if got, err := w.Content(ctx, &qroutonv1.WindowServiceContentRequest{WindowId: doc}); err != nil || got.GetDocument().GetLine() != line || got.GetDocument().GetFocus() != 1 {
 		t.Fatalf("reopened at %v, %v", got, err)

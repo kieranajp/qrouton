@@ -384,15 +384,16 @@ func (c *Core) Shutdown() {
 	})
 }
 
-// TerminalSession names the session a conversation or terminal tab belongs to.
-func (c *Core) TerminalSession(terminal string) string {
-	if state, ok := c.Sessions.ByTerminal(terminal); ok {
-		return state.Slug()
+// TerminalSession identifies the session and its conversation for a terminal
+// or a document whose fixed line goes to that conversation.
+func (c *Core) TerminalSession(id string) (slug, conversation string) {
+	if state, ok := c.Sessions.ByTerminal(id); ok {
+		return state.Slug(), id
 	}
-	if window, ok := c.Windows.window(terminal); ok && window.session != nil {
-		return window.session.Slug()
+	if window, ok := c.Windows.window(id); ok && window.session != nil {
+		return window.session.Slug(), window.session.terminal
 	}
-	return ""
+	return "", ""
 }
 
 // ringer is the one place a session's chime is rung from, so the setting, the

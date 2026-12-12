@@ -99,7 +99,7 @@ func mergeQueued(first *qroutonv1.Event, queue <-chan *qroutonv1.Event) (event, 
 			return event, nil, charge
 		}
 		a, b := event.GetTerminalOutput(), next.GetTerminalOutput()
-		if !mergeable(b) || b.GetTerminalId() != a.GetTerminalId() || b.GetOffset() != a.GetOffset()+uint64(len(a.GetData())) ||
+		if !mergeable(b) || b.GetTerminalId() != a.GetTerminalId() || b.GetLifetime() != a.GetLifetime() || b.GetOffset() != a.GetOffset()+uint64(len(a.GetData())) ||
 			len(a.GetData())+len(b.GetData()) > coalesceLimit {
 			return event, next, charge
 		}

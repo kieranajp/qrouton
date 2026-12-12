@@ -45,6 +45,7 @@ func (e emitFunc) TerminalOutput(kind TerminalKind, id string, out Output) {
 	}
 	e(windowDataName+id, out)
 }
+func (e emitFunc) TerminalRetired(string) {}
 func (e emitFunc) TerminalExit(kind TerminalKind, id string, code int) {
 	if kind == TerminalConversation {
 		e(ptyExitName+id, code)
@@ -58,18 +59,21 @@ func (e emitFunc) AssemblyRequested(ticket string)  { e(assemblyRequestedName, t
 func (e emitFunc) OrgsChanged(orgs []string)        { e(orgsChangedName, orgs) }
 func (e emitFunc) UIScale(scale int)                { e(uiScaleName, scale) }
 
-// startTerm is a page's first attach, which starts the conversation at its size.
 func startTerm(term *Term, id string, cols, rows int) error {
-	return term.Attach(id, &Size{Cols: cols, Rows: rows}, nil, func(Output) bool { return true })
+	return term.Drive(id, Size{Cols: cols, Rows: rows})
 }
 
 // attachTab is a page attaching to a tab at its size. The replay lands in r
 // under the tab's data event, as the old replay did.
 func attachTab(w *Windows, r *fakeClient, id string, cols, rows int) error {
-	return w.Attach(id, &Size{Cols: cols, Rows: rows}, nil, func(out Output) bool {
-		if r != nil {
+	err := w.Attach(id, nil, func(out Output) bool {
+		if r != nil && (out.First || len(out.Data) > 0 || out.ExitCode != nil) {
 			r.Emit(windowDataName+id, out)
 		}
 		return true
 	})
+	if err != nil {
+		return err
+	}
+	return w.Drive(id, Size{Cols: cols, Rows: rows})
 }

@@ -19,7 +19,10 @@ var (
 	ErrStreamReplaced   = errors.New("another subscription replaced this event stream")
 	ErrSubscriberBehind = errors.New("this subscriber fell too far behind the event stream; subscribe again")
 	ErrInvalidLine      = errors.New("document lines start at one")
-	ErrNoSize           = errors.New("a resize names no size")
+	ErrNoSize           = errors.New("a terminal needs a positive size")
+	ErrTerminalBusy     = errors.New("another client drives this terminal")
+	ErrNoControl        = errors.New("this client has no current grant for this terminal")
+	ErrLifetime         = errors.New("this terminal belongs to a different lifetime")
 	ErrNoSubscriber     = errors.New("this client has no live event stream to replay to; subscribe first")
 	ErrAssetChanged     = errors.New("the asset changed on disk since it was first read")
 	ErrBrowserServing   = errors.New("the browser endpoint is already serving or waiting for its port, or this server has closed")
@@ -105,6 +108,10 @@ var wireErrors = []struct {
 	{github.ErrNoToken, codes.FailedPrecondition, "GITHUB_NO_TOKEN"},
 	{ticket.ErrTicketNotFound, codes.NotFound, "TICKET_NOT_FOUND"},
 	{ticket.ErrTokenRejected, codes.FailedPrecondition, "TICKET_TOKEN_REJECTED"},
+	{ErrNoSize, codes.InvalidArgument, "NO_SIZE"},
+	{ErrTerminalBusy, codes.AlreadyExists, "TERMINAL_BUSY"},
+	{ErrNoControl, codes.FailedPrecondition, "NO_CONTROL"},
+	{ErrLifetime, codes.FailedPrecondition, "TERMINAL_LIFETIME"},
 	{ErrNoSubscriber, codes.FailedPrecondition, "NO_SUBSCRIBER"},
 	{ErrAssetChanged, codes.Aborted, "ASSET_CHANGED"},
 	{ErrNoAnswer, codes.DeadlineExceeded, "NO_ANSWER"},

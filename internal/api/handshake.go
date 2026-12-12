@@ -18,7 +18,7 @@ import (
 )
 
 // ProtocolVersion is the one number both ends must agree on.
-const ProtocolVersion uint32 = 1
+const ProtocolVersion uint32 = 2
 
 // ClientHeader carries the id Hello issued on every later call.
 const ClientHeader = "x-qrouton-client"
@@ -58,10 +58,11 @@ type client struct {
 }
 
 type clients struct {
-	mu       sync.Mutex
-	byID     map[string]*client
-	instance string
-	hello    uint64
+	expiredLocked func(string)
+	mu            sync.Mutex
+	byID          map[string]*client
+	instance      string
+	hello         uint64
 }
 
 func (c *clients) add(next client) string {
@@ -87,6 +88,9 @@ func (c *clients) expireLocked(id string) {
 		defer c.mu.Unlock()
 		if known.expiry == timer {
 			delete(c.byID, id)
+			if c.expiredLocked != nil {
+				c.expiredLocked(id)
+			}
 		}
 	})
 	known.expiry = timer

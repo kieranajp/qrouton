@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/base64"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"path/filepath"
 	"strings"
@@ -76,7 +77,7 @@ func TestAFloodedTabReplaysItsRingAfterTheResubscribe(t *testing.T) {
 	}
 	held(t, a, id, "200000")
 	overflow(a)
-	if err := windows.Write(id, encoded("go\n")); err != nil {
+	if err := a.kernel.Windows.Write(id, []byte("go\n")); err != nil {
 		t.Fatal(err)
 	}
 	held(t, a, id, "flood-done")
@@ -100,7 +101,7 @@ func TestATabThatExitsInAStreamBreakEndsAfterTheResubscribe(t *testing.T) {
 	}
 	release := stall(t, a.r)
 	overflow(a)
-	if err := windows.Write(id, encoded("go\n")); err != nil {
+	if err := a.kernel.Windows.Write(id, []byte("go\n")); err != nil {
 		t.Fatal(err)
 	}
 	waitFor(t, "the tab to exit", func() bool {
@@ -346,6 +347,10 @@ func (g *gatedTerminals) Attach(_ context.Context, req *qroutonv1.AttachRequest,
 	return &qroutonv1.AttachResponse{}, nil
 }
 
+func (g *gatedTerminals) AcquireControl(context.Context, *qroutonv1.AcquireControlRequest, ...grpc.CallOption) (*qroutonv1.AcquireControlResponse, error) {
+	return &qroutonv1.AcquireControlResponse{Generation: 1, Revision: 1}, nil
+}
+
 // Catches a mount recorded only after its attach returns: a re-attach running
 // while Start's attach is in flight would skip the terminal, and nothing would
 // paint it once Start reported NoSubscriber.
@@ -374,8 +379,8 @@ func TestAReattachDuringAStartsAttachStillMountsIt(t *testing.T) {
 	if len(gate.attached) != 1 {
 		t.Fatalf("the re-attach attached %d times, want 1", len(gate.attached))
 	}
-	if got := gate.attached[0].GetSize(); got != nil {
-		t.Fatalf("the re-attach carried size %v, want none", got)
+	if got := gate.attached[0].FromOffset; got != nil {
+		t.Fatalf("the re-attach carried offset %v, want none", got)
 	}
 }
 
@@ -509,5 +514,66 @@ func TestResubscribeRenewsAnExpiredIDForExistingAdapters(t *testing.T) {
 		if _, err := windows.ListTerminals(ctx, &qroutonv1.ListTerminalsRequest{}); err != nil {
 			t.Fatalf("existing adapter still refused: %v", err)
 		}
+	}
+}
+
+// A reload while another client drives the conversation may only watch.
+// Fixed sends are input too, even though the page only hands over a window id.
+func TestTakeoverFencesTheDesktopAndItsDocumentButtons(t *testing.T) {
+	a := newAdapterWorkbench(t)
+	page := a.pageWindows(t)
+	id := a.conversation(t)
+	term := &Term{terminals: a.in.terminals}
+	if err := term.Start(id, 80, 24); err != nil {
+		t.Fatal(err)
+	}
+	buttons := map[string]func(string) error{
+		"thoughts/shared/specs/S1-retry.md":   page.SendSpecAnswers,
+		"thoughts/shared/audits/A1-tells.md":  page.SendAuditTriage,
+		"thoughts/shared/todos/T1-rollout.md": page.SendTodoUpdate,
+	}
+	docs := map[string]string{}
+	for name, send := range buttons {
+		docs[name] = a.document(t, name, "# Notes")
+		if err := send(docs[name]); err != nil {
+			t.Fatalf("%s: %v", name, err)
+		}
+	}
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancel()
+	hello, err := qroutonv1.NewWorkbenchServiceClient(a.in.Conn).Hello(ctx, &qroutonv1.HelloRequest{Protocol: api.ProtocolVersion, ClientName: "other"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	conn := api.Identified(a.in.Conn, hello.GetClientId())
+	events, err := qroutonv1.NewEventServiceClient(conn).Subscribe(ctx, &qroutonv1.SubscribeRequest{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := events.Header(); err != nil {
+		t.Fatal(err)
+	}
+	other := qroutonv1.NewTerminalServiceClient(conn)
+	attached, err := other.Attach(ctx, &qroutonv1.AttachRequest{TerminalId: id})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := other.AcquireControl(ctx, &qroutonv1.AcquireControlRequest{TerminalId: id, Lifetime: attached.GetLifetime(), Size: terminalSize(60, 20), Takeover: true}); err != nil {
+		t.Fatal(err)
+	}
+	waitFor(t, "loss of control", func() bool { return a.in.terminals.current(id).generation == 0 })
+	if err := term.Start(id, 100, 30); err != nil {
+		t.Fatal(err)
+	}
+	if err := term.Write(id, encoded("late")); !errors.Is(err, api.ErrNoControl) {
+		t.Fatalf("observer write = %v", err)
+	}
+	for name, send := range buttons {
+		if err := send(docs[name]); !errors.Is(err, api.ErrNoControl) {
+			t.Fatalf("%s as observer: %v", name, err)
+		}
+	}
+	if size := a.kernel.Windows.Terminals(a.slug())[0].Size; size == nil || size.Cols != 60 || size.Rows != 20 {
+		t.Fatalf("observer resized to %v", size)
 	}
 }

@@ -172,14 +172,14 @@ func TestSendSpecAnswersPastesTheFixedLineIntoTheConversation(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := w.SendSpecAnswers(spec); !errors.Is(err, ErrTerminalNotStarted) {
+	if err := w.SendSpecAnswers(spec, term.Write); !errors.Is(err, ErrTerminalNotStarted) {
 		t.Fatalf("SendSpecAnswers before the conversation started returned %v, want ErrTerminalNotStarted", err)
 	}
 
 	if err := startTerm(term, state.terminal, 80, 24); err != nil {
 		t.Fatal(err)
 	}
-	if err := w.SendSpecAnswers(spec); err != nil {
+	if err := w.SendSpecAnswers(spec, term.Write); err != nil {
 		t.Fatal(err)
 	}
 	line := fmt.Sprintf(specAnswersInFormat, specSource)
@@ -197,7 +197,7 @@ func TestSendSpecAnswersPastesTheFixedLineIntoTheConversation(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := w.SendSpecAnswers(plan); !errors.Is(err, ErrNotAnswerable) {
+	if err := w.SendSpecAnswers(plan, term.Write); !errors.Is(err, ErrNotAnswerable) {
 		t.Fatalf("SendSpecAnswers on a plan returned %v, want ErrNotAnswerable", err)
 	}
 }
@@ -235,13 +235,13 @@ func TestSendAuditTriagePastesItsOwnLineAndEachSendKeepsToItsKind(t *testing.T) 
 	if err := startTerm(term, state.terminal, 80, 24); err != nil {
 		t.Fatal(err)
 	}
-	if err := w.SendAuditTriage(spec); !errors.Is(err, ErrWrongSend) {
+	if err := w.SendAuditTriage(spec, term.Write); !errors.Is(err, ErrWrongSend) {
 		t.Fatalf("SendAuditTriage on a spec returned %v, want ErrWrongSend", err)
 	}
-	if err := w.SendSpecAnswers(audit); !errors.Is(err, ErrWrongSend) {
+	if err := w.SendSpecAnswers(audit, term.Write); !errors.Is(err, ErrWrongSend) {
 		t.Fatalf("SendSpecAnswers on an audit returned %v, want ErrWrongSend", err)
 	}
-	if err := w.SendAuditTriage(audit); err != nil {
+	if err := w.SendAuditTriage(audit, term.Write); err != nil {
 		t.Fatal(err)
 	}
 	line := fmt.Sprintf(auditTriageInFormat, auditSource)
@@ -278,13 +278,13 @@ func TestSendTodoUpdatePastesItsOwnLineAndRefusesOtherKinds(t *testing.T) {
 	if err := startTerm(term, state.terminal, 80, 24); err != nil {
 		t.Fatal(err)
 	}
-	if err := w.SendTodoUpdate(spec); !errors.Is(err, ErrWrongSend) {
+	if err := w.SendTodoUpdate(spec, term.Write); !errors.Is(err, ErrWrongSend) {
 		t.Fatalf("SendTodoUpdate on a spec returned %v, want ErrWrongSend", err)
 	}
-	if err := w.SendAuditTriage(todo); !errors.Is(err, ErrWrongSend) {
+	if err := w.SendAuditTriage(todo, term.Write); !errors.Is(err, ErrWrongSend) {
 		t.Fatalf("SendAuditTriage on a todo returned %v, want ErrWrongSend", err)
 	}
-	if err := w.SendTodoUpdate(todo); err != nil {
+	if err := w.SendTodoUpdate(todo, term.Write); err != nil {
 		t.Fatal(err)
 	}
 	line := fmt.Sprintf(todoUpdatedFormat, todoSource)

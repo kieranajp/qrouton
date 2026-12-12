@@ -6,10 +6,14 @@ option go_package = "github.com/kieranajp/qrouton/internal/api/gen/qrouton/v1;qr
 
 // TerminalService drives the conversation and tab terminals alike, by id.
 service TerminalService {
-  // Attach starts a terminal that is not running when given a size. Otherwise
-  // it replays from from_offset to this client alone, or the whole ring with
-  // reset when that offset has fallen out. It never resizes without a size.
+  // Attach observes from an offset, or replays the ring with reset when the
+  // offset fell out. It never starts or resizes a PTY.
   rpc Attach(AttachRequest) returns (AttachResponse);
+  rpc Detach(DetachRequest) returns (DetachResponse);
+  // AcquireControl starts an idle PTY. An attached observer may take over
+  // explicitly. The grant belongs to this client and this terminal alone.
+  rpc AcquireControl(AcquireControlRequest) returns (AcquireControlResponse);
+  rpc ReleaseControl(ReleaseControlRequest) returns (ReleaseControlResponse);
   rpc Write(WriteRequest) returns (WriteResponse);
   rpc Resize(ResizeRequest) returns (ResizeResponse);
   // Session names the session a terminal belongs to.
@@ -23,15 +27,63 @@ message TerminalSize {
 
 message AttachRequest {
   string terminal_id = 1;
-  TerminalSize size = 2;
+  reserved 2;
+  reserved "size";
   optional uint64 from_offset = 3;
+  // Required when resuming by offset. A fresh attach can omit it.
+  string lifetime = 4;
 }
 
-message AttachResponse {}
+message AttachResponse {
+  string lifetime = 1;
+  // Zero for an observer. A driver may resume during the reconnect grace.
+  uint64 generation = 2;
+  uint64 revision = 3;
+}
+
+message DetachRequest {
+  string terminal_id = 1;
+  string lifetime = 2;
+}
+
+message DetachResponse {}
+
+message AcquireControlRequest {
+  string terminal_id = 1;
+  TerminalSize size = 2;
+  bool takeover = 3;
+  string lifetime = 4;
+}
+
+message AcquireControlResponse {
+  uint64 generation = 1;
+  uint64 revision = 2;
+}
+
+message ReleaseControlRequest {
+  string terminal_id = 1;
+  string lifetime = 2;
+  uint64 generation = 3;
+}
+
+message ReleaseControlResponse {}
+
+// TerminalControl is private to the receiving stream. Generation is zero
+// unless this client drives the terminal. Controlled says anyone drives it.
+message TerminalControl {
+  string terminal_id = 1;
+  string lifetime = 2;
+  uint64 generation = 3;
+  bool controlled = 4;
+  // Order notifications against Attach and AcquireControl replies.
+  uint64 revision = 5;
+}
 
 message WriteRequest {
   string terminal_id = 1;
   bytes data = 2;
+  string lifetime = 3;
+  uint64 generation = 4;
 }
 
 message WriteResponse {}
@@ -39,6 +91,8 @@ message WriteResponse {}
 message ResizeRequest {
   string terminal_id = 1;
   TerminalSize size = 2;
+  string lifetime = 3;
+  uint64 generation = 4;
 }
 
 message ResizeResponse {}
@@ -49,6 +103,7 @@ message SessionRequest {
 
 message SessionResponse {
   string slug = 1;
+  string conversation_id = 2;
 }
 
 enum TerminalKind {
@@ -68,10 +123,12 @@ message TerminalOutput {
   optional int32 exit_code = 6 [json_name = "exit_code"];
   uint64 offset = 7;
   bool reset = 8;
+  string lifetime = 9;
 }
 
 message TerminalExit {
   string terminal_id = 1;
   TerminalKind kind = 2;
   int32 code = 3;
+  string lifetime = 4;
 }

@@ -21,14 +21,12 @@ func newTerminals(events Events, reg *registry) *terminals {
 	return &terminals{events: events, registry: reg, sample: (*PTY).Foreground}
 }
 
-// attach serves the page: it launches the command if nothing has, and otherwise
-// replays the running or finished process to the freshly mounted view.
-func (t *terminals) attach(id string, size *Size, from *uint64, deliver Deliver) error {
-	terminal, started, err := t.fork(id, size, true)
-	if err != nil || started {
+func (t *terminals) drive(id string, size Size) error {
+	terminal, started, err := t.fork(id, &size, true)
+	if err != nil || started || terminal.process.Done() {
 		return err
 	}
-	return t.replay(id, terminal, size, from, deliver)
+	return terminal.process.Resize(size.Cols, size.Rows)
 }
 
 // launch forks a terminal window's command unless it already has a process.
@@ -54,7 +52,7 @@ func (t *terminals) fork(id string, size *Size, served bool) (*terminalContent, 
 			return nil
 		}
 		if size == nil {
-			return ErrTerminalNotStarted
+			return nil
 		}
 		unit := ""
 		if t.scoped {
@@ -81,10 +79,11 @@ func (t *terminals) fork(id string, size *Size, served bool) (*terminalContent, 
 	return terminal, true, nil
 }
 
-// replay resizes under the ordering lock as well: a shell repainting for
-// SIGWINCH must follow the replay. A finished process has no PTY worth
-// resizing, and its output must still replay.
-func (t *terminals) replay(id string, terminal *terminalContent, size *Size, from *uint64, deliver Deliver) error {
+func (t *terminals) attach(id string, from *uint64, deliver Deliver) error {
+	terminal, _, err := t.fork(id, nil, false)
+	if err != nil {
+		return err
+	}
 	return terminal.stream.attach(from, func(out Output) error {
 		var process *PTY
 		var state *workbench.TerminalState
@@ -99,14 +98,9 @@ func (t *terminals) replay(id string, terminal *terminalContent, size *Size, fro
 		}); err != nil {
 			return err
 		}
-		running := !process.Done()
-		if size != nil && state.ExitCode == nil && running {
-			if err := process.Resize(size.Cols, size.Rows); err != nil {
-				return err
-			}
-		}
+		running := process != nil && !process.Done()
 		out.First, out.ExitCode = running && first, state.ExitCode
-		if !deliver(out) {
+		if !deliver(out) || !running {
 			return nil
 		}
 		_ = t.registry.with(id, func(window *agentWindow) error {

@@ -8,8 +8,9 @@ import (
 // outputStream is a terminal's output: what it retains and what it emits, kept
 // in one order so a replay ends exactly where the next live output begins.
 type outputStream struct {
-	mu   sync.Mutex
-	ring *Ring
+	mu      sync.Mutex
+	ring    *Ring
+	retired bool
 }
 
 func newOutputStream(limit int) *outputStream {
@@ -30,6 +31,9 @@ func (s *outputStream) publish(b []byte, emit func(Output)) {
 func (s *outputStream) attach(from *uint64, deliver func(Output) error) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	if s.retired {
+		return ErrNotFound
+	}
 	out := Output{Replay: true}
 	if from == nil {
 		// Since(0) is the whole ring whether or not it has wrapped.
@@ -44,4 +48,13 @@ func (s *outputStream) ordered(f func()) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	f()
+}
+
+// retire closes the same gate as attach. A replay already in flight cannot
+// register a new observer after the hub has forgotten this terminal.
+func (s *outputStream) retire(events Events, id string) {
+	s.ordered(func() {
+		s.retired = true
+		events.TerminalRetired(id)
+	})
 }
