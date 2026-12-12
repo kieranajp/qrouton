@@ -5,7 +5,9 @@ description: Execute the Implement part of qrouton's workflow through a delegate
 
 # Delegate implementation
 
-Enter implementation only when the user explicitly asked to build, fix, finish, implement, or resume the work, or unambiguously accepted an identified offer to proceed with it. A plan's presence, incomplete checkboxes, approval-like wording attached to feedback, or completion of the prior stage is not authorization. Keep using authorization already given in the current conversation; do not request it again for ordinary continuation or resumed work. Strongly discourage implementation without a tactical plan. A generic implementation request does not consent to that exception. Before delegating a request without a tactical plan, obtain explicit user consent to proceed without one unless the user already gave it in the current conversation. Recommend a tactical plan when asking for that consent.
+Require an explicit implementation request or unambiguous acceptance of a specific offer. A plan, unchecked items, prior stage completion or praise accompanying feedback grants no authority. Reuse authorization already given in this conversation, including on resume.
+
+An ordinary request covers the first incomplete phase, including focused fixes and reverification. Completing the whole plan requires a request for all phases or equivalent wording. Without a tactical plan, strongly recommend one and get explicit consent to proceed without it. A generic implementation request is insufficient. With consent, complete the bounded request as one task.
 
 Spawn one `qrouton-implementation-lead` when available, otherwise a capable general implementation agent.
 
@@ -19,11 +21,7 @@ Give the lead:
 - user decisions not already captured in the artifact;
 - the requirement to update durable progress and return a compact result.
 
-The lead owns the implementation context. For a supplied plan, it reads the plan fully and resumes at the first incomplete item. For a bounded concrete request without a tactical plan, the brief must record explicit user consent to that exception; otherwise the lead returns missing consent to the orchestrator without asking the user itself. With that consent, it inspects the files needed to implement and verify the task. It delegates independent exploration, implementation, tests, or review to specialist subagents where useful. It must coordinate shared-file edits to avoid collisions.
-
-An ordinary request to implement a multi-phase plan authorizes only its first incomplete phase. Requests to complete the whole plan, all phases, or run it in one shot authorize every phase. A bounded concrete request without a multi-phase plan is one task; if it has no tactical plan, require explicit user consent to that exception. After consent, complete the bounded task without invented phase gates. Preserve authorization for focused fixes and reverification within the current phase.
-
-For each authorized plan phase, the lead must implement the vertical increment, run that phase's verification, update its checkboxes, and commit the verified work. A phase-only run returns after that phase. The orchestrator presents its outcome and waits for explicit authorization before spawning or resuming a lead for the next phase. If code contradicts a binding decision or the plan needs a materially different direction, the lead returns a blocker for the orchestrator and user instead of forcing the plan.
+Have the lead resume from durable progress, coordinate writers, verify and review each authorized increment, commit verified changes and record results. Return material conflicts with binding decisions to the user. When authorized for one phase only, the lead stops there. The orchestrator presents its outcome and waits for explicit authorization before starting another.
 
 Require this of the lead's return:
 
@@ -38,6 +36,4 @@ Copy into the session's todo document only the lead's `For you` items that clear
 
 {{session-digest}}
 
-Do not repeat the lead's investigation or ingest its raw logs. Resolve blockers, communicate the concise result, and delegate follow-up verification/review if warranted.
-
-`qrouton-implement` is the last skill in the workflow. Say whether one phase or the whole plan completed, report the remaining phases, and stop. Do not resume the lead until the user authorizes more work.
+Report what now works, what proved it and what remains uncertain. Distinguish a completed phase from a completed plan and name pending phases. Resolve blockers or delegate follow-up checks within scope. Leave raw logs and investigation with the lead. Stop at the authorized boundary.

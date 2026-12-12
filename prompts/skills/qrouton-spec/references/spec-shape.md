@@ -1,14 +1,21 @@
 # The shape of a spec document
 
-The workbench reads a spec as a set of questions the user answers in place.
-It finds them by heading, so keep the headings exactly as below. Every
-second-level heading is one screen in the reader.
+Help the user spot a wrong turn while the design is cheap to change. Keep the
+proposal short enough to review in one pass. Consider each area that changes.
 
-`create_artefact` writes the skeleton from `spec-template.md` beside this file:
-the frontmatter with `research:` empty, then `## End state`, `## Scope`,
-`## Open questions` holding `None.`, and `## Decisions`. Keep those headings
-exactly. Set `research:` to the relative path of the research document, and add
-any other section the work needs.
+- **Domain model** — show how entities relate, who owns their state and which invariants matter.
+- **Service methods** — show new or changed signatures. Prefer deep modules with small
+  interfaces and explain what complexity they hide from callers.
+- **Public APIs** — show each new or changed signature as a caller would use it.
+  Flag departures from local conventions and any compatibility cost.
+
+Show only what matters, once, wherever it helps the reader. Include other design
+choices worth challenging, even settled ones. Use a worked example or small
+diagram when it makes the behaviour clearer.
+
+Keep the headings from `spec-template.md` exactly. The workbench gives each
+second-level heading one screen. Add sections as needed. Set `research:` to
+the research document's relative path.
 
 An open question replaces the `None.` and looks like this:
 
@@ -64,15 +71,8 @@ X", record `Answer: B, but only if X`, not `Answer: B`.
 
 ## Diagrams
 
-A top-level d2 fence draws as a diagram in the pane. Use one where a picture explains a concept faster
-than prose: data flow between services, a request path, a state lifecycle, or how options differ in
-shape.
-
-Diagrams are optional. Leave them out when the choice is a value, a name or a wording, or when the
-picture would only repeat a list.
-
-A question's context may hold one. Where options differ in structure, a small diagram per option
-beats paragraphs. Keep each diagram small and label it with real names from the code.
+For diagrams, use a top-level d2 fence with real names from the code. A question's context
+can include a small diagram per option when their structures differ.
 
 ````markdown
 ```d2

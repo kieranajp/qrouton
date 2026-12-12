@@ -14,8 +14,8 @@ Delegate the investigation; keep its exploratory output out of the orchestrator 
    {{session-summary}} Pass `stage` as `research`.
 4. Instruct the lead to split independent questions among ticket-blind leaf specialists, wait for their findings, verify important claims against live code, and synthesize one artifact. Specialists must not spawn agents. The lead must not ask the orchestrator to carry worker details or paste worker reports into the artifact.
 5. Research describes what is; it does not recommend a solution.
-6. Fill in the research document framing created, in place, answering each question under the heading that already carries it, with inline evidence instead of a duplicate Code References catalogue. No second artifact is written. The shape is in `references/research-shape.md` beside this file: the heading convention the workbench builds its accordion from, and how a framed question becomes an answered one. Read it and pass it, or its absolute path, to the lead — the lead starts in a fresh context and cannot resolve a path relative to this file.
-7. Accept a compact return containing the outcome, artifact path, major findings, and unresolved questions. Present the useful conclusions naturally, then invite the user to design the solution next. When the work is small or the user has made every choice explicit, explain that the next step is a tactical plan and invite the user to proceed with it.
+6. Read `references/research-shape.md` and pass its absolute path to the lead. Have it answer in place with inline evidence and a standalone summary.
+7. Accept a compact return with the outcome, artifact path, major findings and unresolved questions. In chat, relate the findings to the original request and flag assumptions the evidence challenges or leaves unverified. Keep that comparison out of the indexed document. Invite the user to design the solution or, for small work or fully explicit choices, to proceed to tactical planning.
 
    {{session-digest}}
 

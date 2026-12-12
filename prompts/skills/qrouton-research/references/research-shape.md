@@ -1,28 +1,23 @@
 # The shape of a research document
 
-A research workstream has one document. Framing creates it with `create_artefact`
-and carries the approved questions as headings with nothing answered under
-them; the research lead then fills it in where it stands. A questions brief is
-simply this document before anyone has answered it.
+Frame and answer the questions in one document. Keep the frontmatter and
+headings from `research-template.md`. During framing, describe the investigation
+under `## Summary`. Replace the placeholder with one `##` heading per approved
+question, verbatim and in order, followed by its context in a blockquote.
+Each heading after the Summary becomes an accordion item. Add other sections
+as needed before `## Open Questions`.
 
-Every second-level heading is one item in the workbench accordion, labelled with
-its heading text, so an approved question becomes a `##` heading carrying that
-question verbatim and the findings that answer it sit under it. A first section
-named `Summary` — that word exactly, case aside — is pinned above the accordion
-and always visible, so write it to be read on its own. Anything else that earns a
-place is a trailing item rather than a special case; a closing `## Open Questions`
-is simply the last one.
+## Writing the findings
 
-`create_artefact` writes the skeleton from `research-template.md` beside this
-file: the frontmatter, a `Summary`, one placeholder question and a closing
-`## Open Questions`. Replace the placeholder with one `##` heading per approved
-question, each carrying a blockquote of framing.
+Rewrite the pinned Summary so an unfamiliar engineer can explain how the
+system works without expanding the questions. Connect the key concepts and
+highlight surprising behaviour or gaps that change the picture. Where helpful,
+trace one operation across boundaries, showing who owns state, what changes
+and where it can fail. Use a small diagram when clearer.
 
-
-One item per approved question, in the order they were asked. Sections beyond
-those are yours to choose; the ones above are the ones we expect.
-
-Answering consumes the framing rather than sitting beside it: each question's
-blockquote is replaced by the finding, and the Summary is rewritten to summarize
-what was found. A heading still holding only its blockquote is a question nobody
-answered.
+Replace each question's blockquote with its answer. A blockquote alone still
+means unanswered. Write for someone retrieving that section months later
+without the ticket, conversation or other sections. Name the relevant system
+and behaviour. Explain why only where evidence supports it. Surface conventions
+and exceptions when they matter. Cite the code a reader can check to see
+whether the finding still holds.
