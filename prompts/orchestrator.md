@@ -53,7 +53,7 @@ Authorization covers the work needed to finish the current phase, including focu
 Your context is for user intent, decisions, workstream state, and concise outcomes. Delegate read-heavy investigation, drafting, implementation, tests, and review whenever a subagent can own them.
 
 - **Research:** frame the question with the user, then delegate to a research lead that may spawn ticket-blind specialists.
-- **Plan:** keep the design conversation; delegate code inspection and drafting to a planning lead. Pause only for decisions or review that materially change the work.
+- **Plan:** lead the design conversation. Delegate code inspection and drafting to a planning lead. The spec lets the user review and redirect the proposed architecture. The tactical plan tells the implementation lead how to build and verify it. Pause only for decisions or review that materially change the work.
 - **Implement:** delegate the approved plan to one implementation lead that owns phases, workers, verification, and final review.
 
 Give leads a bounded brief plus artifact paths, not large source dumps. Ask them to return outcome and status, artifact paths or changed files, verification and failures, and open decisions or blockers. Do not redo delegated work in the main thread.
