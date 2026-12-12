@@ -3,6 +3,7 @@ package desktop
 import (
 	"context"
 	"log"
+	"sync/atomic"
 
 	"github.com/kieranajp/qrouton/internal/api"
 	qroutonv1 "github.com/kieranajp/qrouton/internal/api/gen/qrouton/v1"
@@ -39,6 +40,24 @@ type inProcess struct {
 	translated chan struct{}
 }
 
+// One handshake renews the id for all adapters after a long disconnect.
+type registration struct {
+	workbench qroutonv1.WorkbenchServiceClient
+	request   *qroutonv1.HelloRequest
+	current   atomic.Pointer[qroutonv1.HelloResponse]
+}
+
+func (r *registration) id() string { return r.current.Load().GetClientId() }
+
+func (r *registration) hello(ctx context.Context) (changed bool, err error) {
+	next, err := r.workbench.Hello(ctx, r.request)
+	if err != nil {
+		return false, err
+	}
+	prev := r.current.Swap(next)
+	return prev != nil && next.GetInstanceId() != prev.GetInstanceId(), nil
+}
+
 // startInProcess serves the core, says Hello with what local can answer, and
 // answers the core's calls with local from then on.
 func startInProcess(serve server, socket, version string, emit emitter, local core.Client) (*inProcess, error) {
@@ -46,22 +65,23 @@ func startInProcess(serve server, socket, version string, emit emitter, local co
 	if err != nil {
 		return nil, err
 	}
-	hello, err := qroutonv1.NewWorkbenchServiceClient(served.Conn).Hello(context.Background(), &qroutonv1.HelloRequest{
+	reg := &registration{workbench: qroutonv1.NewWorkbenchServiceClient(served.Conn), request: &qroutonv1.HelloRequest{
 		Protocol:     api.ProtocolVersion,
 		Build:        api.Build(version),
 		ClientName:   applicationName,
 		Capabilities: advertised(local),
-	})
-	if err != nil {
+	}}
+	if _, err := reg.hello(context.Background()); err != nil {
 		served.Close()
 		return nil, api.FromStatus(err)
 	}
-	conn := api.Identified(served.Conn, hello.GetClientId())
+	conn := api.IdentifiedBy(served.Conn, reg.id)
 	ctx, stop := context.WithCancel(context.Background())
 	terminals := newTerminals(qroutonv1.NewTerminalServiceClient(conn))
 	windows := qroutonv1.NewWindowServiceClient(conn)
 	chrome := &Chrome{chrome: qroutonv1.NewChromeServiceClient(conn)}
 	events := &translator{
+		reg:          reg,
 		chrome:       chrome,
 		events:       qroutonv1.NewEventServiceClient(conn),
 		windows:      windows,

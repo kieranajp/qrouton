@@ -6,6 +6,7 @@ import (
 	"runtime/debug"
 	"slices"
 	"sync"
+	"time"
 
 	qroutonv1 "github.com/kieranajp/qrouton/internal/api/gen/qrouton/v1"
 	"github.com/kieranajp/qrouton/internal/core"
@@ -42,7 +43,10 @@ func Build(version string) string {
 	return ""
 }
 
+const clientGrace = 30 * time.Second
+
 type client struct {
+	expiry       *time.Timer
 	name         string
 	build        string
 	capabilities []string
@@ -51,23 +55,38 @@ type client struct {
 }
 
 type clients struct {
-	mu    sync.Mutex
-	byID  map[string]client
-	hello uint64
-}
-
-func newClients() *clients {
-	return &clients{byID: map[string]client{}}
+	mu       sync.Mutex
+	byID     map[string]*client
+	instance string
+	hello    uint64
 }
 
 func (c *clients) add(next client) string {
 	id := randomid.Hex(16)
 	c.mu.Lock()
 	defer c.mu.Unlock()
+	if c.byID == nil {
+		return ""
+	}
 	c.hello++
 	next.hello = c.hello
-	c.byID[id] = next
+	c.byID[id] = &next
+	c.expireLocked(id)
 	return id
+}
+
+// Stop may race a callback that already started before the client reconnected.
+func (c *clients) expireLocked(id string) {
+	known := c.byID[id]
+	var timer *time.Timer
+	timer = time.AfterFunc(clientGrace, func() {
+		c.mu.Lock()
+		defer c.mu.Unlock()
+		if known.expiry == timer {
+			delete(c.byID, id)
+		}
+	})
+	known.expiry = timer
 }
 
 // advertising names every client that advertised capability, newest first.
@@ -120,7 +139,11 @@ func (w *workbenchService) Hello(_ context.Context, req *qroutonv1.HelloRequest)
 		return nil, status.Error(codes.FailedPrecondition, protocolMismatch(req.GetProtocol(), ProtocolVersion).Error())
 	}
 	id := w.clients.add(client{name: req.GetClientName(), build: req.GetBuild(), capabilities: slices.Clone(req.GetCapabilities())})
-	return &qroutonv1.HelloResponse{ClientId: id, Protocol: ProtocolVersion, Build: w.build}, nil
+	if id == "" {
+		return nil, core.ErrShuttingDown
+	}
+	return &qroutonv1.HelloResponse{ClientId: id, Protocol: ProtocolVersion, Build: w.build,
+		InstanceId: w.clients.instance, GraceSeconds: uint32(clientGrace / time.Second)}, nil
 }
 
 func (c *clients) unary(ctx context.Context, req any, info *grpc.UnaryServerInfo, handler grpc.UnaryHandler) (any, error) {
@@ -140,20 +163,25 @@ func (c *clients) stream(srv any, ss grpc.ServerStream, _ *grpc.StreamServerInfo
 
 // Identified sends the client id Hello issued with every call made through conn.
 func Identified(conn grpc.ClientConnInterface, id string) grpc.ClientConnInterface {
+	return IdentifiedBy(conn, func() string { return id })
+}
+
+// IdentifiedBy reads the current client id when each call starts.
+func IdentifiedBy(conn grpc.ClientConnInterface, id func() string) grpc.ClientConnInterface {
 	return identified{conn: conn, id: id}
 }
 
 type identified struct {
 	conn grpc.ClientConnInterface
-	id   string
+	id   func() string
 }
 
 func (i identified) Invoke(ctx context.Context, method string, args, reply any, opts ...grpc.CallOption) error {
-	return i.conn.Invoke(metadata.AppendToOutgoingContext(ctx, ClientHeader, i.id), method, args, reply, opts...)
+	return i.conn.Invoke(metadata.AppendToOutgoingContext(ctx, ClientHeader, i.id()), method, args, reply, opts...)
 }
 
 func (i identified) NewStream(ctx context.Context, desc *grpc.StreamDesc, method string, opts ...grpc.CallOption) (grpc.ClientStream, error) {
-	return i.conn.NewStream(metadata.AppendToOutgoingContext(ctx, ClientHeader, i.id), desc, method, opts...)
+	return i.conn.NewStream(metadata.AppendToOutgoingContext(ctx, ClientHeader, i.id()), desc, method, opts...)
 }
 
 func (w *workbenchService) Offer(_ context.Context, req *qroutonv1.WorkbenchServiceOfferRequest) (*qroutonv1.WorkbenchServiceOfferResponse, error) {

@@ -16,6 +16,7 @@ import (
 
 var (
 	ErrNoClient         = errors.New("this call carries no client id from Hello")
+	ErrStreamReplaced   = errors.New("another subscription replaced this event stream")
 	ErrSubscriberBehind = errors.New("this subscriber fell too far behind the event stream; subscribe again")
 	ErrInvalidLine      = errors.New("document lines start at one")
 	ErrNoSize           = errors.New("a resize names no size")

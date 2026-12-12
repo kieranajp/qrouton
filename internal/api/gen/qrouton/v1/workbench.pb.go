@@ -26,8 +26,8 @@ type HelloRequest struct {
 	Protocol   uint32                 `protobuf:"varint,1,opt,name=protocol,proto3" json:"protocol,omitempty"`
 	Build      string                 `protobuf:"bytes,2,opt,name=build,proto3" json:"build,omitempty"`
 	ClientName string                 `protobuf:"bytes,3,opt,name=client_name,json=clientName,proto3" json:"client_name,omitempty"`
-	// capabilities are the calls this client answers. The core routes each one
-	// to the most recent client that advertised it.
+	// Advertise the calls this client answers. Clipboard, reveal and open-text
+	// actions stay with their caller and require access to the host filesystem.
 	Capabilities  []string `protobuf:"bytes,4,rep,name=capabilities,proto3" json:"capabilities,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -92,10 +92,14 @@ func (x *HelloRequest) GetCapabilities() []string {
 }
 
 type HelloResponse struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	ClientId      string                 `protobuf:"bytes,1,opt,name=client_id,json=clientId,proto3" json:"client_id,omitempty"`
-	Protocol      uint32                 `protobuf:"varint,2,opt,name=protocol,proto3" json:"protocol,omitempty"`
-	Build         string                 `protobuf:"bytes,3,opt,name=build,proto3" json:"build,omitempty"`
+	state    protoimpl.MessageState `protogen:"open.v1"`
+	ClientId string                 `protobuf:"bytes,1,opt,name=client_id,json=clientId,proto3" json:"client_id,omitempty"`
+	Protocol uint32                 `protobuf:"varint,2,opt,name=protocol,proto3" json:"protocol,omitempty"`
+	Build    string                 `protobuf:"bytes,3,opt,name=build,proto3" json:"build,omitempty"`
+	// Event sequences belong to this server lifetime alone.
+	InstanceId string `protobuf:"bytes,4,opt,name=instance_id,json=instanceId,proto3" json:"instance_id,omitempty"`
+	// How long the server keeps an id without an event stream.
+	GraceSeconds  uint32 `protobuf:"varint,5,opt,name=grace_seconds,json=graceSeconds,proto3" json:"grace_seconds,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -149,6 +153,20 @@ func (x *HelloResponse) GetBuild() string {
 		return x.Build
 	}
 	return ""
+}
+
+func (x *HelloResponse) GetInstanceId() string {
+	if x != nil {
+		return x.InstanceId
+	}
+	return ""
+}
+
+func (x *HelloResponse) GetGraceSeconds() uint32 {
+	if x != nil {
+		return x.GraceSeconds
+	}
+	return 0
 }
 
 type WorkbenchServiceOfferRequest struct {
@@ -498,11 +516,14 @@ const file_qrouton_v1_workbench_proto_rawDesc = "" +
 	"\x05build\x18\x02 \x01(\tR\x05build\x12\x1f\n" +
 	"\vclient_name\x18\x03 \x01(\tR\n" +
 	"clientName\x12\"\n" +
-	"\fcapabilities\x18\x04 \x03(\tR\fcapabilities\"^\n" +
+	"\fcapabilities\x18\x04 \x03(\tR\fcapabilities\"\xa4\x01\n" +
 	"\rHelloResponse\x12\x1b\n" +
 	"\tclient_id\x18\x01 \x01(\tR\bclientId\x12\x1a\n" +
 	"\bprotocol\x18\x02 \x01(\rR\bprotocol\x12\x14\n" +
-	"\x05build\x18\x03 \x01(\tR\x05build\"H\n" +
+	"\x05build\x18\x03 \x01(\tR\x05build\x12\x1f\n" +
+	"\vinstance_id\x18\x04 \x01(\tR\n" +
+	"instanceId\x12#\n" +
+	"\rgrace_seconds\x18\x05 \x01(\rR\fgraceSeconds\"H\n" +
 	"\x1cWorkbenchServiceOfferRequest\x12\x10\n" +
 	"\x03url\x18\x01 \x01(\tR\x03url\x12\x16\n" +
 	"\x06prompt\x18\x02 \x01(\tR\x06prompt\"9\n" +

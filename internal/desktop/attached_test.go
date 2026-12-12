@@ -481,3 +481,33 @@ func TestAReattachReadsNoMountTrackingWhileThePageMounts(t *testing.T) {
 	close(done)
 	wg.Wait()
 }
+
+func TestResubscribeRenewsAnExpiredIDForExistingAdapters(t *testing.T) {
+	a := newAdapterWorkbench(t)
+	reg := &registration{
+		workbench: qroutonv1.NewWorkbenchServiceClient(a.in.Conn),
+		request:   &qroutonv1.HelloRequest{Protocol: api.ProtocolVersion, ClientName: "viewer"},
+	}
+	conn := api.IdentifiedBy(a.in.Conn, reg.id)
+	windows := qroutonv1.NewWindowServiceClient(conn)
+	tr := &translator{reg: reg, events: qroutonv1.NewEventServiceClient(conn)}
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancel()
+	for _, changed := range []bool{true, false} {
+		instance := reg.current.Load().GetInstanceId()
+		if changed {
+			instance = "previous"
+		}
+		reg.current.Store(&qroutonv1.HelloResponse{ClientId: "expired", InstanceId: instance})
+		tr.after = ^uint64(0)
+		if _, err := tr.subscribe(ctx); err != nil {
+			t.Fatal(err)
+		}
+		if reg.id() == "expired" || (tr.after != ^uint64(0)) != changed {
+			t.Fatalf("changed instance = %t, resumed with client %q at %d", changed, reg.id(), tr.after)
+		}
+		if _, err := windows.ListTerminals(ctx, &qroutonv1.ListTerminalsRequest{}); err != nil {
+			t.Fatalf("existing adapter still refused: %v", err)
+		}
+	}
+}

@@ -4,6 +4,8 @@ import (
 	"context"
 	"strings"
 	"testing"
+	"testing/synctest"
+	"time"
 
 	qroutonv1 "github.com/kieranajp/qrouton/internal/api/gen/qrouton/v1"
 	"google.golang.org/grpc"
@@ -50,4 +52,62 @@ func TestACallBeforeHelloFailsUnauthenticated(t *testing.T) {
 	if _, err := qroutonv1.NewOllamaServiceClient(hello(t, p)).Check(context.Background(), &qroutonv1.CheckRequest{}); err != nil {
 		t.Fatalf("Check after Hello = %v", err)
 	}
+}
+
+func TestHelloScopesCursorsToOneServerLifetime(t *testing.T) {
+	hello := func(p *InProcess) *qroutonv1.HelloResponse {
+		t.Helper()
+		resp, err := qroutonv1.NewWorkbenchServiceClient(p.Conn).Hello(t.Context(), &qroutonv1.HelloRequest{Protocol: ProtocolVersion})
+		if err != nil || resp.GetInstanceId() == "" || time.Duration(resp.GetGraceSeconds())*time.Second != clientGrace {
+			t.Fatalf("Hello = %v, %v", resp, err)
+		}
+		return resp
+	}
+	p, _ := served(t)
+	a, b := hello(p), hello(p)
+	if a.GetInstanceId() != b.GetInstanceId() || a.GetClientId() == b.GetClientId() {
+		t.Fatalf("unexpected identities: %v, %v", a, b)
+	}
+	other, _ := served(t)
+	if hello(other).GetInstanceId() == a.GetInstanceId() {
+		t.Fatal("two servers shared an instance id")
+	}
+}
+
+func TestClientGraceFollowsOnlyTheCurrentSubscription(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		h := NewHub()
+		unused := h.add(client{})
+		id := h.add(client{})
+		first, _, _, _ := h.subscribe(id, 0)
+		second, _, _, _ := h.subscribe(id, 0)
+		<-first.done
+		if first.reason != ErrStreamReplaced {
+			t.Fatalf("old stream ended with %v", first.reason)
+		}
+		h.unsubscribe(first)
+		advance := func(d time.Duration) { time.Sleep(d); synctest.Wait() }
+		advance(clientGrace)
+		if stale, _, _, _ := h.subscribe(unused, 0); stale != nil {
+			t.Fatal("an unused id never expired")
+		}
+		if h.streamFor(id) != second {
+			t.Fatal("old stream cleanup dropped the replacement")
+		}
+		h.unsubscribe(second)
+		advance(clientGrace / 2)
+		resumed, _, _, _ := h.subscribe(id, 0)
+		if resumed == nil {
+			t.Fatal("a client could not reconnect during grace")
+		}
+		advance(clientGrace)
+		if h.streamFor(id) != resumed {
+			t.Fatal("expiry dropped a live subscription")
+		}
+		h.unsubscribe(resumed)
+		advance(clientGrace)
+		if expired, _, _, _ := h.subscribe(id, 0); expired != nil {
+			t.Fatal("a disconnected client survived grace")
+		}
+	})
 }

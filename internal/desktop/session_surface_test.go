@@ -472,3 +472,52 @@ func TestWindowTargetsFollowPageNavigation(t *testing.T) {
 	}
 	waitFor(t, "dashboard after unload", func() bool { return *page.chrome.target() == "" })
 }
+
+func TestViewerWithoutClipboardReadsVersionedAsset(t *testing.T) {
+	a := newAdapterWorkbench(t)
+	path := filepath.Join(a.opts.SessionRoot, "capture.png")
+	if err := os.WriteFile(path, []byte("first"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	id := a.open(t, workbench.WindowOptions{Kind: workbench.KindDocument, Format: workbench.FormatAssets,
+		Assets: []workbench.AssetRef{{Source: "capture.png"}}})
+	doc, err := a.kernel.Windows.Content(id)
+	if err != nil || len(doc.Assets) != 1 {
+		t.Fatalf("gallery = %+v, %v", doc.Assets, err)
+	}
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancel()
+	hello, err := qroutonv1.NewWorkbenchServiceClient(a.in.Conn).Hello(ctx, &qroutonv1.HelloRequest{Protocol: api.ProtocolVersion})
+	if err != nil {
+		t.Fatal(err)
+	}
+	conn := api.Identified(a.in.Conn, hello.GetClientId())
+	stream, err := qroutonv1.NewEventServiceClient(conn).Subscribe(ctx, &qroutonv1.SubscribeRequest{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if header, err := stream.Header(); err != nil || len(header.Get(api.SeqHeader)) != 1 {
+		t.Fatalf("subscribe = %v, %v", header, err)
+	}
+	_, err = qroutonv1.NewSessionServiceClient(conn).CopyAsset(ctx, &qroutonv1.SessionServiceCopyAssetRequest{Slug: a.slug(), Path: path})
+	if !errors.Is(api.FromStatus(err), core.ErrUnavailable) {
+		t.Fatalf("copy without clipboard = %v", err)
+	}
+	token := strings.Split(strings.TrimPrefix(doc.Assets[0].URL, galleryAssetPath), "/")[0]
+	ref := &qroutonv1.AssetRef{Token: token, Asset: &qroutonv1.AssetRef_GalleryIndex{GalleryIndex: 1}}
+	assets := qroutonv1.NewAssetServiceClient(conn)
+	stat, err := assets.Stat(ctx, &qroutonv1.AssetServiceStatRequest{Asset: ref})
+	if err != nil {
+		t.Fatal(err)
+	}
+	req := &qroutonv1.AssetServiceReadRequest{Asset: ref, Version: stat.GetVersion(), Length: int32(stat.GetSize())}
+	if read, err := assets.Read(ctx, req); err != nil || string(read.GetData()) != "first" {
+		t.Fatalf("read = %q, %v", read.GetData(), err)
+	}
+	if err := os.WriteFile(path, []byte("second"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := assets.Read(ctx, req); !errors.Is(api.FromStatus(err), api.ErrAssetChanged) {
+		t.Fatalf("read after replacement = %v", err)
+	}
+}

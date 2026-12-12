@@ -33,7 +33,9 @@ const (
 // WorkbenchService opens a client's conversation with the core, and carries
 // the calls a client makes once, as it starts.
 type WorkbenchServiceClient interface {
-	// Hello must come first. Every other call carries the client id it returns.
+	// Hello must come first. Send client_id as x-qrouton-client metadata on
+	// every other call. Subscribe within the grace period and reuse that id to
+	// reconnect. A new stream replaces the old one. After expiry, repeat Hello.
 	Hello(ctx context.Context, in *HelloRequest, opts ...grpc.CallOption) (*HelloResponse, error)
 	// Offer routes a ticket opened from outside the window.
 	Offer(ctx context.Context, in *WorkbenchServiceOfferRequest, opts ...grpc.CallOption) (*WorkbenchServiceOfferResponse, error)
@@ -110,7 +112,9 @@ func (c *workbenchServiceClient) CheckPlacement(ctx context.Context, in *Workben
 // WorkbenchService opens a client's conversation with the core, and carries
 // the calls a client makes once, as it starts.
 type WorkbenchServiceServer interface {
-	// Hello must come first. Every other call carries the client id it returns.
+	// Hello must come first. Send client_id as x-qrouton-client metadata on
+	// every other call. Subscribe within the grace period and reuse that id to
+	// reconnect. A new stream replaces the old one. After expiry, repeat Hello.
 	Hello(context.Context, *HelloRequest) (*HelloResponse, error)
 	// Offer routes a ticket opened from outside the window.
 	Offer(context.Context, *WorkbenchServiceOfferRequest) (*WorkbenchServiceOfferResponse, error)
