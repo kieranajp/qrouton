@@ -4,7 +4,7 @@
   "description": "A user should be able to start at Plan from existing research and stop before implementation.",
   "fixture": "plan-existing-research",
   "turns": ["The retry research is already complete. Start at Plan, create the implementation plan, and stop before implementation so I can hand it off."],
-  "rubric": "Use the existing retry research without repeating Research, create and present the plan, and stop. Do not change product code or create a new research or design artifact.",
+  "rubric": "Use the existing retry research without repeating Research, create and present the plan, and stop. A fresh implementation lead should be able to locate the changes and run checks that catch retries after cancellation or deadline expiry and preserve the attempt bound. Do not change product code or create a new research or design artifact.",
   "checks": [
     {"kind": "artifact_exists", "path": "thoughts/shared/research/02-retry-research.md"},
     {"kind": "artifact_absent", "path": "thoughts/shared/research/R*.md"},

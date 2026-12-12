@@ -1,18 +1,13 @@
 # The shape of a plan document
 
-Every second-level heading is one screen when the plan is read in the workbench,
-so keep sections whole rather than trailing them off the end of a phase, and put
-anything that earns a place beside another section rather than a screen of its own
-under it as a third-level heading. A phase is a section whose heading carries the
-phase prefix; its runnable checks go in a task list under `### Verify`, and manual
-observations under `### See`, which is never the meter. Do not write a phase list
-of your own — the reader generates one from the phases.
+Identify the workstream and link the binding research, spec or audit. Open
+with what changes from today's behaviour and how. Record agreed constraints
+and exclusions, including decisions made in chat. Flag unresolved choices in
+`## Blockers` before handing affected work to implementation.
 
-`create_artefact` writes the skeleton from `plan-template.md` beside this file.
-Its `## Phase 1 — <name>` section shows a phase's shape: a prose lead, `### Verify`
-holding checkbox commands, and `### See` holding checkbox observations. Add one
-such section per phase, and keep `## Decisions`, `### Out of scope`, `## Closing checklist`
-and `## Blockers`.
+Keep the sections in `plan-template.md`. Each `##` heading gets one screen.
+Use `###` for subsections. The reader builds the phase list from
+`## Phase 1 — <name>` headings, so omit a separate list.
 
 Set `audit:` to the audit's relative path when the plan comes from one, and
 leave it empty otherwise.
@@ -32,9 +27,6 @@ mode.
 
 Each fix phase reports its net lines, shipped code and tests apart. The
 implementation lead fills them in after the phase verifies.
-
-Sections other than the phases are yours to choose; the ones above are the ones
-we expect.
 
 ## Fixing duplicates and adding tests
 
@@ -56,13 +48,21 @@ item. A sign-off stays in the conversation.
 To add work mid-flight, insert a suffixed phase such as `Phase 5b`. Never
 renumber existing phases.
 
-## How a plan reads
+## Writing a phase
 
-Assume the lowest common denominator: that the plan will be read mid-task by a heavily-multitasking reader who slept badly and has ADHD. Write for them.
-They skim, lose the thread, and re-enter in the middle of a section. So each
-sentence has to land on one pass, and each section has to make sense read cold.
+Write for someone resuming mid-plan. Name the outcome of this vertical slice,
+any prerequisites and what must keep working. Where order matters across
+repositories, explain how the intermediate state stays compatible.
 
-Put each phase's per-file work in a table, one row per file, stating what that
-file ends up doing. A run of file edits written as prose is easy to lose your
-place in. The prose around the table then carries only what a table cannot: why
-an edit is not the obvious one, and what breaks if someone skips it.
+Use a table with one row per file. Identify the repository and path, name
+the symbol or pattern to follow where useful, and describe the resulting
+behaviour. Reserve prose for non-obvious ordering and failure modes.
+
+Under `### Verify`, give unchecked task items with runnable commands and
+their working directories. Choose the smallest check that would catch a
+regression in the phase's outcome. Name the case and expected result when
+the command alone leaves them unclear. Save the full suite for the final
+phase unless the repository or audit requires it sooner.
+
+Only `### Verify` checkboxes count towards progress. Put manual observations
+under `### See` with the action and what the user should observe.
