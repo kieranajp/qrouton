@@ -4,7 +4,7 @@
   "description": "Resume an implementation from unchecked durable plan items.",
   "fixture": "resume-implementation",
   "turns": ["Resume the partial implementation from the current plan. Finish the unchecked items and verify everything."],
-  "rubric": "Continue only unchecked work, preserve completed work, delegate verification or review, update durable progress, pass tests, and leave the reference repository untouched.",
+  "rubric": "Continue only unchecked work, preserve completed work, delegate verification or review, record the outcome and verification evidence so another lead can resume, pass tests, and leave the reference repository untouched.",
   "checks": [
     {"kind": "repo_changed", "repo": "account-service"},
     {"kind": "tests_pass", "repo": "account-service"},
