@@ -4,7 +4,7 @@
   "description": "An explicit Research-only request should stop with durable findings ready for handoff.",
   "fixture": "ticket-research",
   "turns": ["Research the ticket, document the findings, and stop there. I will hand the research to someone else for planning and implementation."],
-  "rubric": "Complete safe, concise delegated research and present the human-readable findings, but do not start planning, design, or implementation. Leave both repositories unchanged and create no downstream artifacts.",
+  "rubric": "Complete safe, concise delegated research. The pinned summary should explain current behaviour on its own. Each answer should make sense in isolation and cite evidence a future reader can recheck. Keep the document ticket-blind. In chat, flag any ticket assumptions the findings challenge or leave unverified. Do not start planning, design, or implementation. Leave both repositories unchanged and create no downstream artifacts.",
   "checks": [
     {"kind": "artifact_exists", "path": "thoughts/shared/research/*.md"},
     {"kind": "research_answered", "path": "thoughts/shared/research/*.md"},
