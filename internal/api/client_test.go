@@ -21,8 +21,10 @@ import (
 // attached is a client that said Hello with capabilities and holds a live
 // event stream, handing on each call the core makes on it.
 type attached struct {
-	conn  grpc.ClientConnInterface
-	calls chan *qroutonv1.CapabilityRequest
+	cancel context.CancelFunc
+	files  fileClient
+	conn   grpc.ClientConnInterface
+	calls  chan *qroutonv1.CapabilityRequest
 }
 
 func attach(t *testing.T, p *InProcess, capabilities ...core.Capability) *attached {
@@ -38,6 +40,7 @@ func attach(t *testing.T, p *InProcess, capabilities ...core.Capability) *attach
 	}
 	a := &attached{conn: Identified(p.Conn, resp.GetClientId()), calls: make(chan *qroutonv1.CapabilityRequest, 16)}
 	a.subscribe(t)
+	a.files = fileClient{p.remote, t.Context(), p.remote.hub.streamFor(resp.GetClientId())}
 	return a
 }
 
@@ -45,6 +48,7 @@ func (a *attached) subscribe(t *testing.T) {
 	t.Helper()
 	ctx, cancel := context.WithCancel(context.Background())
 	t.Cleanup(cancel)
+	a.cancel = cancel
 	stream, err := qroutonv1.NewEventServiceClient(a.conn).Subscribe(ctx, &qroutonv1.SubscribeRequest{})
 	if err != nil {
 		t.Fatal(err)
@@ -103,10 +107,10 @@ func TestEachCapabilityCallRoundTripsThroughTheClient(t *testing.T) {
 		call func(string) error
 		path func(*qroutonv1.CapabilityRequest) []byte
 	}{
-		"reveal":    {remote.Reveal, func(r *qroutonv1.CapabilityRequest) []byte { return r.GetReveal().GetPath() }},
-		"openText":  {remote.OpenText, func(r *qroutonv1.CapabilityRequest) []byte { return r.GetOpenText().GetPath() }},
-		"copyImage": {remote.CopyImage, func(r *qroutonv1.CapabilityRequest) []byte { return r.GetCopyImage().GetPath() }},
-		"copyFile":  {remote.CopyFile, func(r *qroutonv1.CapabilityRequest) []byte { return r.GetCopyFile().GetPath() }},
+		"reveal":    {client.files.Reveal, func(r *qroutonv1.CapabilityRequest) []byte { return r.GetReveal().GetPath() }},
+		"openText":  {client.files.OpenText, func(r *qroutonv1.CapabilityRequest) []byte { return r.GetOpenText().GetPath() }},
+		"copyImage": {client.files.CopyImage, func(r *qroutonv1.CapabilityRequest) []byte { return r.GetCopyImage().GetPath() }},
+		"copyFile":  {client.files.CopyFile, func(r *qroutonv1.CapabilityRequest) []byte { return r.GetCopyFile().GetPath() }},
 	}
 	path := "/sessions/octopus/\xff-not-utf8"
 	for name, act := range acts {
@@ -174,13 +178,13 @@ func TestACallNoClientAdvertisesFailsUnavailableAtOnce(t *testing.T) {
 	client := attach(t, p)
 	remote := p.remote
 	for name, call := range map[string]func(string) error{
-		"reveal": remote.Reveal, "openText": remote.OpenText, "copyImage": remote.CopyImage, "copyFile": remote.CopyFile,
+		"reveal": client.files.Reveal, "openText": client.files.OpenText, "copyImage": client.files.CopyImage, "copyFile": client.files.CopyFile,
 	} {
 		if err := call("/x"); !errors.Is(err, core.ErrUnavailable) {
 			t.Fatalf("%s with no client that can = %v, want ErrUnavailable", name, err)
 		}
 	}
-	if err := remote.Reveal("/x"); err.Error() != core.ErrNoRevealCommand.Error() {
+	if err := client.files.Reveal("/x"); err.Error() != core.ErrNoRevealCommand.Error() {
 		t.Fatalf("reveal with no client that can = %q, want the core's refusal text", err)
 	}
 	started := time.Now()
@@ -216,39 +220,22 @@ func TestAChimeReachesEveryAttachedClient(t *testing.T) {
 	deaf.none(t)
 }
 
-// Catches a call routed to an older client, or lost on a newer one that has no
-// stream to take it, and a client without a stream offered as able.
-func TestACallGoesToTheNewestAdvertisingClientWithAStream(t *testing.T) {
+func TestRaiseGoesToTheNewestAdvertisingClientWithAStream(t *testing.T) {
 	p, _ := served(t)
-	older := attach(t, p, core.CapabilityReveal)
-	newer := attach(t, p, core.CapabilityReveal)
-	go func() { _ = p.remote.Reveal("/x") }()
-	req := newer.next(t)
-	older.none(t)
-	if err := newer.answer(t, &qroutonv1.CapabilityServiceAnswerRequest{Id: req.GetId()}); err != nil {
-		t.Fatal(err)
-	}
-
-	resp, err := qroutonv1.NewWorkbenchServiceClient(p.Conn).Hello(context.Background(),
-		&qroutonv1.HelloRequest{Protocol: ProtocolVersion, ClientName: "streamless", Capabilities: []string{string(core.CapabilityReveal)}})
+	older := attach(t, p, core.CapabilityWindow)
+	newer := attach(t, p, core.CapabilityWindow)
+	resp, err := qroutonv1.NewWorkbenchServiceClient(p.Conn).Hello(t.Context(),
+		&qroutonv1.HelloRequest{Protocol: ProtocolVersion, Capabilities: []string{string(core.CapabilityWindow), string(core.CapabilityCopyFile)}})
 	if err != nil || resp.GetClientId() == "" {
 		t.Fatal(err)
 	}
-	go func() { _ = p.remote.Reveal("/y") }()
-	req = newer.next(t)
-	if err := newer.answer(t, &qroutonv1.CapabilityServiceAnswerRequest{Id: req.GetId()}); err != nil {
-		t.Fatal(err)
+	p.remote.Raise()
+	if newer.next(t).GetRaise() == nil {
+		t.Fatal("newest listening window did not get Raise")
 	}
-
-	if _, err := qroutonv1.NewWorkbenchServiceClient(p.Conn).Hello(context.Background(),
-		&qroutonv1.HelloRequest{Protocol: ProtocolVersion, ClientName: "streamless", Capabilities: []string{string(core.CapabilityCopyFile)}}); err != nil {
-		t.Fatal(err)
-	}
+	older.none(t)
 	if p.remote.Supports(core.CapabilityCopyFile) {
 		t.Fatal("a client with no stream counts as able to copy a file")
-	}
-	if err := p.remote.CopyFile("/z"); !errors.Is(err, core.ErrUnavailable) || err.Error() != ErrNoStream.Error() {
-		t.Fatalf("a copy only a streamless client advertised = %v, want ErrNoStream", err)
 	}
 }
 
@@ -260,7 +247,7 @@ func TestOnlyTheCalledClientAnswersAndOnlyWhileTheCoreWaits(t *testing.T) {
 	called := attach(t, p, core.CapabilityReveal)
 	other := attach(t, p)
 	done := make(chan error, 1)
-	go func() { done <- p.remote.Reveal("/x") }()
+	go func() { done <- called.files.Reveal("/x") }()
 	req := called.next(t)
 	refused := func(err error) bool {
 		return grpcstatus.Code(err) == codes.NotFound && errors.Is(FromStatus(err), ErrNoCall)
@@ -293,9 +280,8 @@ func TestFocusedAnswersFalseAfterItsTimeout(t *testing.T) {
 	}
 }
 
-// Catches Close waiting out a handler whose call sits on a client that never
-// answers: the server waits for every handler.
-func TestCloseEndsACallWaitingOnItsClient(t *testing.T) {
+func serveWithSession(t *testing.T) (*InProcess, string) {
+	t.Helper()
 	socket, err := workbench.NewSocketPath()
 	if err != nil {
 		t.Fatal(err)
@@ -313,6 +299,13 @@ func TestCloseEndsACallWaitingOnItsClient(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(p.Close)
+	return p, filepath.Join(root, "octopus")
+}
+
+// Catches Close waiting out a handler whose call sits on a client that never
+// answers: the server waits for every handler.
+func TestCloseEndsACallWaitingOnItsClient(t *testing.T) {
+	p, _ := serveWithSession(t)
 	client := attach(t, p, core.CapabilityReveal)
 	done := make(chan error, 1)
 	go func() {
@@ -333,7 +326,179 @@ func TestCloseEndsACallWaitingOnItsClient(t *testing.T) {
 	if err := <-done; err == nil {
 		t.Fatal("a reveal cut off by Close succeeded")
 	}
-	if err := p.remote.Reveal("/x"); !errors.Is(err, core.ErrShuttingDown) {
+	if err := client.files.Reveal("/x"); !errors.Is(err, core.ErrShuttingDown) {
 		t.Fatalf("a call after Close = %v, want ErrShuttingDown", err)
+	}
+}
+
+func TestCopyStaysWithTheCallerUntilItsStreamEnds(t *testing.T) {
+	p, root := serveWithSession(t)
+	path := filepath.Join(root, "shot.png")
+	if err := os.WriteFile(path, []byte("image"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	a := attach(t, p, core.CapabilityCopyImage)
+	b := attach(t, p, core.CapabilityCopyImage)
+	copyAsset := func(client *attached) <-chan error {
+		done := make(chan error, 1)
+		go func() {
+			_, err := qroutonv1.NewSessionServiceClient(client.conn).CopyAsset(t.Context(), &qroutonv1.SessionServiceCopyAssetRequest{Slug: "octopus", Path: path})
+			done <- FromStatus(err)
+		}()
+		return done
+	}
+	expectUnavailable := func(done <-chan error) {
+		t.Helper()
+		select {
+		case err := <-done:
+			if !errors.Is(err, core.ErrUnavailable) {
+				t.Fatalf("copy = %v, want unavailable", err)
+			}
+		case <-time.After(2 * time.Second):
+			t.Fatal("copy waited on the wrong stream")
+		}
+	}
+	expectUnavailable(copyAsset(attach(t, p)))
+	done := copyAsset(a)
+	request := a.next(t)
+	if filepath.Base(string(request.GetCopyImage().GetPath())) != "shot.png" {
+		t.Fatalf("unexpected request %v", request)
+	}
+	a.cancel()
+	expectUnavailable(done)
+	if err := a.answer(t, &qroutonv1.CapabilityServiceAnswerRequest{Id: request.GetId()}); !errors.Is(FromStatus(err), ErrNoCall) {
+		t.Fatalf("late answer = %v", err)
+	}
+	b.none(t)
+	done = copyAsset(b)
+	request = b.next(t)
+	if err := b.answer(t, &qroutonv1.CapabilityServiceAnswerRequest{Id: request.GetId(), Unavailable: true}); err != nil {
+		t.Fatal(err)
+	}
+	expectUnavailable(done)
+}
+
+func TestReplacingAStreamOnlyCancelsItsOwnCalls(t *testing.T) {
+	p, _ := serveWithSession(t)
+	a := attach(t, p, core.CapabilityReveal)
+	b := attach(t, p, core.CapabilityReveal)
+	reveal := func(client *attached) <-chan error {
+		done := make(chan error, 1)
+		go func() {
+			_, err := qroutonv1.NewSessionServiceClient(client.conn).Reveal(t.Context(), &qroutonv1.SessionServiceRevealRequest{Slug: "octopus"})
+			done <- FromStatus(err)
+		}()
+		return done
+	}
+	first, other := reveal(a), reveal(b)
+	old, unchanged := a.next(t), b.next(t)
+	a.subscribe(t)
+	select {
+	case err := <-first:
+		if !errors.Is(err, core.ErrUnavailable) {
+			t.Fatalf("old call = %v", err)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("old call survived replacement")
+	}
+	if err := a.answer(t, &qroutonv1.CapabilityServiceAnswerRequest{Id: old.GetId()}); !errors.Is(FromStatus(err), ErrNoCall) {
+		t.Fatalf("old answer = %v", err)
+	}
+	second := reveal(a)
+	current := a.next(t)
+	if err := a.answer(t, &qroutonv1.CapabilityServiceAnswerRequest{Id: current.GetId()}); err != nil {
+		t.Fatal(err)
+	}
+	if err := b.answer(t, &qroutonv1.CapabilityServiceAnswerRequest{Id: unchanged.GetId()}); err != nil {
+		t.Fatal(err)
+	}
+	if err := <-second; err != nil {
+		t.Fatal(err)
+	}
+	if err := <-other; err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestQueueOverflowImmediatelyEndsPendingCalls(t *testing.T) {
+	h := NewHub()
+	r := NewRemote(h)
+	defer r.close()
+	id := h.add(client{capabilities: []string{string(core.CapabilityOpenText)}})
+	sub, _, _, _ := h.subscribe(id, 0)
+	done := make(chan error, 1)
+	go func() { done <- (fileClient{r, t.Context(), sub}).OpenText("/x") }()
+	request := (<-sub.queue).GetCapabilityRequest()
+	for range queueSize + 1 {
+		h.AssemblyRequested("flood")
+	}
+	select {
+	case err := <-done:
+		if !errors.Is(err, ErrNoStream) {
+			t.Fatalf("overflow = %v", err)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("overflow left a call waiting")
+	}
+	if err := r.answer(id, &qroutonv1.CapabilityServiceAnswerRequest{Id: request.GetId()}); !errors.Is(err, ErrNoCall) {
+		t.Fatalf("late answer after overflow = %v", err)
+	}
+}
+
+func TestOpenConfigRequiresTheCallersOwnEditor(t *testing.T) {
+	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
+	p, _ := served(t)
+	without := attach(t, p)
+	caller := attach(t, p, core.CapabilityOpenText)
+	other := attach(t, p, core.CapabilityOpenText)
+	open := func(a *attached) error {
+		_, err := qroutonv1.NewSettingsServiceClient(a.conn).OpenConfig(t.Context(), &qroutonv1.SettingsServiceOpenConfigRequest{})
+		return FromStatus(err)
+	}
+	if err := open(without); !errors.Is(err, core.ErrUnavailable) {
+		t.Fatalf("opening without an editor = %v", err)
+	}
+	if _, err := os.Stat(config.Path()); !os.IsNotExist(err) {
+		t.Fatalf("a client without an editor created the config: %v", err)
+	}
+	done := make(chan error, 1)
+	go func() { done <- open(caller) }()
+	req := caller.next(t)
+	if got := string(req.GetOpenText().GetPath()); got != config.Path() {
+		t.Fatalf("asked the caller to open %q", got)
+	}
+	if err := caller.answer(t, &qroutonv1.CapabilityServiceAnswerRequest{Id: req.GetId()}); err != nil {
+		t.Fatal(err)
+	}
+	if err := <-done; err != nil {
+		t.Fatal(err)
+	}
+	other.none(t)
+}
+
+func TestCancellingTheCallerForgetsOnlyItsRequest(t *testing.T) {
+	p, _ := served(t)
+	a := attach(t, p, core.CapabilityReveal)
+	files := a.files
+	ctx, cancel := context.WithCancel(t.Context())
+	files.ctx = ctx
+	defer cancel()
+	done := make(chan error, 1)
+	go func() { done <- files.Reveal("/x") }()
+	req := a.next(t)
+	cancel()
+	select {
+	case err := <-done:
+		if !errors.Is(err, context.Canceled) {
+			t.Fatalf("canceled reveal = %v", err)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("cancel left a call waiting")
+	}
+	if err := a.answer(t, &qroutonv1.CapabilityServiceAnswerRequest{Id: req.GetId()}); !errors.Is(FromStatus(err), ErrNoCall) {
+		t.Fatalf("answer after cancellation = %v", err)
+	}
+	if !a.files.Supports(core.CapabilityReveal) {
+		t.Fatal("cancellation dropped the stream")
 	}
 }

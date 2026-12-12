@@ -37,10 +37,11 @@ func TestCopyAssetWithNoClipboardCommandReturnsTheSentinel(t *testing.T) {
 	shownSession(t, reg)
 
 	slug := filepath.Base(opts.SessionRoot)
-	if err := reg.CopyAsset(slug, filepath.Join(assets, "shot.png")); !errors.Is(err, core.ErrNoCopyImageCommand) {
+	page := &Sessions{sessions: opts.served.Load().sessions}
+	if err := page.CopyAsset(slug, filepath.Join(assets, "shot.png")); !errors.Is(err, core.ErrUnavailable) || err.Error() != core.ErrNoCopyImageCommand.Error() {
 		t.Fatalf("copying an image with nothing to run = %v, want ErrNoCopyImageCommand", err)
 	}
-	if err := reg.CopyAsset(slug, filepath.Join(assets, "sim.mov")); !errors.Is(err, core.ErrNoCopyFileCommand) {
+	if err := page.CopyAsset(slug, filepath.Join(assets, "sim.mov")); !errors.Is(err, core.ErrUnavailable) || err.Error() != core.ErrNoCopyFileCommand.Error() {
 		t.Fatalf("copying a video with nothing to run = %v, want ErrNoCopyFileCommand", err)
 	}
 }

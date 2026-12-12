@@ -3,12 +3,11 @@ package api
 import (
 	"context"
 	"errors"
-	"sync"
+	"slices"
 	"time"
 
 	qroutonv1 "github.com/kieranajp/qrouton/internal/api/gen/qrouton/v1"
 	"github.com/kieranajp/qrouton/internal/core"
-	"google.golang.org/protobuf/proto"
 )
 
 const (
@@ -18,57 +17,56 @@ const (
 	focusedTimeout = 500 * time.Millisecond
 )
 
-// Remote is the core's Client over the event stream. Each call is a
-// CapabilityRequest on the stream of the newest client that advertised it, and
-// CapabilityService.Answer carries a reply back. A chime goes to every such client.
+// Remote routes host calls to connected clients. The hub lock protects call
+// numbering and the pending replies belonging to each stream.
 type Remote struct {
-	hub     *Hub
-	clients *clients
-
-	mu      sync.Mutex
-	last    uint64
-	pending map[uint64]*pendingCall
-	closed  bool
-	done    chan struct{}
-
+	hub            *Hub
+	last           uint64
 	answerTimeout  time.Duration
 	focusedTimeout time.Duration
 }
 
-type pendingCall struct {
-	client string
-	reply  chan *qroutonv1.CapabilityServiceAnswerRequest
+type fileClient struct {
+	remote *Remote
+	ctx    context.Context
+	stream *subscriber
 }
 
-var _ core.Client = (*Remote)(nil)
+var _ core.WorkbenchClient = (*Remote)(nil)
+var _ core.FileClient = fileClient{}
 
 // NewRemote is the client a core built over hub calls its clients through.
 func NewRemote(hub *Hub) *Remote {
-	return &Remote{
-		hub:            hub,
-		clients:        newClients(),
-		pending:        map[uint64]*pendingCall{},
-		done:           make(chan struct{}),
-		answerTimeout:  answerTimeout,
-		focusedTimeout: focusedTimeout,
-	}
+	return &Remote{hub: hub, answerTimeout: answerTimeout, focusedTimeout: focusedTimeout}
 }
 
-// Supports answers from what the clients with a live stream advertised in
-// Hello, the same clients a call is routed to.
+func (r *Remote) caller(ctx context.Context) fileClient {
+	return fileClient{remote: r, ctx: ctx, stream: r.hub.streamFor(clientID(ctx))}
+}
+
+func (f fileClient) Supports(capability core.Capability) bool {
+	return f.stream != nil && slices.Contains(f.stream.capabilities, string(capability)) &&
+		f.remote.hub.streamFor(f.stream.client) == f.stream
+}
+
 func (r *Remote) Supports(capability core.Capability) bool {
-	for _, client := range r.clients.advertising(capability) {
-		if r.hub.live(client) {
-			return true
+	return r.newest(capability) != nil
+}
+
+func (r *Remote) newest(capability core.Capability) *subscriber {
+	for _, id := range r.hub.advertising(capability) {
+		if sub := r.hub.streamFor(id); sub != nil {
+			return sub
 		}
 	}
-	return false
+	return nil
 }
 
 // Focused answers false when no client answers in time.
 func (r *Remote) Focused() bool {
-	answer, err := r.ask(core.CapabilityWindow, &qroutonv1.CapabilityRequest{Call: &qroutonv1.CapabilityRequest_Focused{Focused: &qroutonv1.FocusedCall{}}}, r.focusedTimeout)
-	return err == nil && answer.GetFocused()
+	req := &qroutonv1.CapabilityRequest{Call: &qroutonv1.CapabilityRequest_Focused{Focused: &qroutonv1.FocusedCall{}}}
+	answer, err := r.ask(context.Background(), r.newest(core.CapabilityWindow), req, r.focusedTimeout)
+	return err == nil && !answer.GetUnavailable() && answer.Error == nil && answer.GetFocused()
 }
 
 func (r *Remote) Raise() {
@@ -85,134 +83,130 @@ func (r *Remote) Chime(sessionRoot string) {
 	r.tell(core.CapabilityChime, &qroutonv1.CapabilityRequest{Call: &qroutonv1.CapabilityRequest_Chime{Chime: &qroutonv1.ChimeCall{SessionRoot: []byte(sessionRoot)}}}, true)
 }
 
-func (r *Remote) Reveal(path string) error {
-	return r.act(core.CapabilityReveal, &qroutonv1.CapabilityRequest{Call: &qroutonv1.CapabilityRequest_Reveal{Reveal: &qroutonv1.RevealCall{Path: []byte(path)}}})
+func (f fileClient) Reveal(path string) error {
+	return f.act(core.CapabilityReveal, &qroutonv1.CapabilityRequest{Call: &qroutonv1.CapabilityRequest_Reveal{Reveal: &qroutonv1.RevealCall{Path: []byte(path)}}})
 }
 
-func (r *Remote) OpenText(path string) error {
-	return r.act(core.CapabilityOpenText, &qroutonv1.CapabilityRequest{Call: &qroutonv1.CapabilityRequest_OpenText{OpenText: &qroutonv1.OpenTextCall{Path: []byte(path)}}})
+func (f fileClient) OpenText(path string) error {
+	return f.act(core.CapabilityOpenText, &qroutonv1.CapabilityRequest{Call: &qroutonv1.CapabilityRequest_OpenText{OpenText: &qroutonv1.OpenTextCall{Path: []byte(path)}}})
 }
 
-func (r *Remote) CopyImage(path string) error {
-	return r.act(core.CapabilityCopyImage, &qroutonv1.CapabilityRequest{Call: &qroutonv1.CapabilityRequest_CopyImage{CopyImage: &qroutonv1.CopyImageCall{Path: []byte(path)}}})
+func (f fileClient) CopyImage(path string) error {
+	return f.act(core.CapabilityCopyImage, &qroutonv1.CapabilityRequest{Call: &qroutonv1.CapabilityRequest_CopyImage{CopyImage: &qroutonv1.CopyImageCall{Path: []byte(path)}}})
 }
 
-func (r *Remote) CopyFile(path string) error {
-	return r.act(core.CapabilityCopyFile, &qroutonv1.CapabilityRequest{Call: &qroutonv1.CapabilityRequest_CopyFile{CopyFile: &qroutonv1.CopyFileCall{Path: []byte(path)}}})
+func (f fileClient) CopyFile(path string) error {
+	return f.act(core.CapabilityCopyFile, &qroutonv1.CapabilityRequest{Call: &qroutonv1.CapabilityRequest_CopyFile{CopyFile: &qroutonv1.CopyFileCall{Path: []byte(path)}}})
 }
 
-func (r *Remote) act(capability core.Capability, req *qroutonv1.CapabilityRequest) error {
-	answer, err := r.ask(capability, req, r.answerTimeout)
+func (f fileClient) act(capability core.Capability, req *qroutonv1.CapabilityRequest) error {
+	if f.stream == nil {
+		return ErrNoStream
+	}
+	if !slices.Contains(f.stream.capabilities, string(capability)) {
+		return capability.Unsupported()
+	}
+	answer, err := f.remote.ask(f.ctx, f.stream, req, f.remote.answerTimeout)
 	if err != nil {
 		return err
 	}
-	if answer.Error == nil {
-		return nil
-	}
 	if answer.GetUnavailable() {
+		if answer.GetError() == "" {
+			return capability.Unsupported()
+		}
 		return core.Unavailable(answer.GetError())
 	}
-	return errors.New(answer.GetError())
+	if answer.Error != nil {
+		return errors.New(answer.GetError())
+	}
+	return nil
 }
 
-// tell sends a call that takes no answer, to the newest client with a live
-// stream, or to every one when every is set.
 func (r *Remote) tell(capability core.Capability, req *qroutonv1.CapabilityRequest, every bool) {
-	if r.isClosed() {
-		return
-	}
-	for _, client := range r.clients.advertising(capability) {
+	for _, client := range r.hub.advertising(capability) {
 		if r.hub.deliver(client, capabilityEvent(req)) && !every {
 			return
 		}
 	}
 }
 
-// ask sends req to the newest client with a live stream that advertised
-// capability, and waits for its answer until timeout or Close.
-func (r *Remote) ask(capability core.Capability, req *qroutonv1.CapabilityRequest, timeout time.Duration) (*qroutonv1.CapabilityServiceAnswerRequest, error) {
-	call := &pendingCall{reply: make(chan *qroutonv1.CapabilityServiceAnswerRequest, 1)}
-	r.mu.Lock()
-	if r.closed {
-		r.mu.Unlock()
+// ask registers the reply and enqueues the request on the same stream before
+// any answer, replacement or disconnection can get in between.
+func (r *Remote) ask(ctx context.Context, sub *subscriber, req *qroutonv1.CapabilityRequest, timeout time.Duration) (*qroutonv1.CapabilityServiceAnswerRequest, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	h := r.hub
+	h.mu.Lock()
+	if h.byID == nil {
+		h.mu.Unlock()
 		return nil, core.ErrShuttingDown
 	}
 	r.last++
-	id := r.last
-	r.pending[id] = call
-	r.mu.Unlock()
-	defer r.forget(id)
-
-	req = proto.CloneOf(req)
-	req.Id = id
-	if err := r.route(capability, call, req); err != nil {
-		return nil, err
+	req.Id = r.last
+	if !h.deliverLocked(sub, capabilityEvent(req)) {
+		h.mu.Unlock()
+		return nil, ErrNoStream
 	}
+	reply := make(chan *qroutonv1.CapabilityServiceAnswerRequest, 1)
+	sub.pending[req.Id] = reply
+	h.mu.Unlock()
 	timer := time.NewTimer(timeout)
 	defer timer.Stop()
+	var err error
 	select {
-	case answer := <-call.reply:
+	case answer := <-reply:
 		return answer, nil
 	case <-timer.C:
-		return nil, ErrNoAnswer
-	case <-r.done:
-		return nil, core.ErrShuttingDown
-	}
-}
-
-// route names each candidate as the call's client before it delivers, so an
-// answer that comes back at once finds it.
-func (r *Remote) route(capability core.Capability, call *pendingCall, req *qroutonv1.CapabilityRequest) error {
-	candidates := r.clients.advertising(capability)
-	for _, client := range candidates {
-		r.mu.Lock()
-		call.client = client
-		r.mu.Unlock()
-		if r.hub.deliver(client, capabilityEvent(req)) {
-			return nil
+		err = ErrNoAnswer
+	case <-ctx.Done():
+		err = ctx.Err()
+	case <-sub.done:
+		err = ErrNoStream
+		if sub.reason == core.ErrShuttingDown {
+			err = core.ErrShuttingDown
 		}
 	}
-	if len(candidates) == 0 {
-		return capability.Unsupported()
+	// Honour a reply already accepted when the stream or deadline ended.
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	delete(sub.pending, req.Id)
+	select {
+	case answer := <-reply:
+		return answer, nil
+	default:
+		return nil, err
 	}
-	return ErrNoStream
 }
 
-func (r *Remote) forget(id uint64) {
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	delete(r.pending, id)
-}
-
-// answer hands a reply to the call waiting on it. Only the client the call
-// went to may answer, and only once.
 func (r *Remote) answer(client string, answer *qroutonv1.CapabilityServiceAnswerRequest) error {
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	call, ok := r.pending[answer.GetId()]
-	if !ok || call.client != client {
+	h := r.hub
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	sub := h.subs[client]
+	if sub == nil || sub.pending[answer.GetId()] == nil {
 		return ErrNoCall
 	}
-	delete(r.pending, answer.GetId())
-	call.reply <- answer
+	reply := sub.pending[answer.GetId()]
+	delete(sub.pending, answer.GetId())
+	reply <- answer
 	return nil
 }
 
-func (r *Remote) isClosed() bool {
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	return r.closed
-}
-
-// close fails every waiting call and every later one, so no handler waits on
-// a client once the server is stopping.
 func (r *Remote) close() {
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	if !r.closed {
-		r.closed = true
-		close(r.done)
+	h := r.hub
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	for _, known := range h.byID {
+		if known.expiry != nil {
+			known.expiry.Stop()
+		}
 	}
+	h.byID = nil
+	for _, sub := range h.subs {
+		sub.end(core.ErrShuttingDown)
+	}
+	clear(h.subs)
 }
 
 // capabilityEvent is a fresh event each time, since the hub numbers what it delivers.

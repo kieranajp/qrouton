@@ -701,8 +701,9 @@ func TestAWorkbenchWithNoRevealCommandRefuses(t *testing.T) {
 	startWorkbench(t, r, kernel, opts)
 	<-r.opened
 	shownSession(t, reg)
+	page := &Sessions{sessions: opts.served.Load().sessions}
 
-	if err := reg.Reveal(filepath.Base(opts.SessionRoot)); !errors.Is(err, core.ErrNoRevealCommand) {
+	if err := page.Reveal(filepath.Base(opts.SessionRoot)); !errors.Is(err, core.ErrUnavailable) || err.Error() != core.ErrNoRevealCommand.Error() {
 		t.Fatalf("reveal with nothing to run = %v, want ErrNoRevealCommand", err)
 	}
 }
@@ -726,14 +727,15 @@ func TestTheWorkbenchRunsTheRevealCommandAndRefusesWithoutOne(t *testing.T) {
 	startWorkbench(t, r, kernel, opts)
 	<-r.opened
 	shownSession(t, reg)
+	page := &Sessions{sessions: opts.served.Load().sessions}
 
-	if err := reg.Reveal(filepath.Base(opts.SessionRoot)); err != nil {
+	if err := page.Reveal(filepath.Base(opts.SessionRoot)); err != nil {
 		t.Fatal(err)
 	}
 	if got, err := os.ReadFile(marker); err != nil || string(got) != opts.SessionRoot {
 		t.Fatalf("the reveal command was run with %q (%v), want the session's root %q", got, err, opts.SessionRoot)
 	}
-	if err := reg.Reveal(filepath.Base(kraken)); err == nil {
+	if err := page.Reveal(filepath.Base(kraken)); err == nil {
 		t.Fatal("a reveal command that failed came back as a success")
 	}
 }

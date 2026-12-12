@@ -72,7 +72,7 @@ type Core struct {
 	Placement *Placement
 
 	opts   Options
-	client Client
+	client WorkbenchClient
 	ctx    context.Context
 	cancel context.CancelFunc
 	server io.Closer
@@ -81,7 +81,7 @@ type Core struct {
 	searches tracker
 }
 
-func New(opts Options, client Client, events Events) *Core {
+func New(opts Options, client WorkbenchClient, events Events) *Core {
 	ctx, cancel := context.WithCancel(context.Background())
 	reg := newSessions()
 	windows := newWindows(events, reg)
@@ -128,7 +128,7 @@ func New(opts Options, client Client, events Events) *Core {
 	}
 	c.Picker = newPicker(ctx, opts.Config, reg, c.Repositories, events, signal)
 	c.Settings = newSettings(opts.Config, events, opts.ValidateEditor, opts.ValidateLaunch, opts.LinearCommand,
-		opts.LinearEnvironment, withoutTicket(opts.Relaunch), opts.Quit, reg.Touch, ReconfigureVault(c.Vault), runners, client)
+		opts.LinearEnvironment, withoutTicket(opts.Relaunch), opts.Quit, reg.Touch, ReconfigureVault(c.Vault), runners)
 	c.Profiles = newProfiles(ctx, opts.Config, ReconfigureVault(c.Vault), runners, opts.Launcher, reg, windows, client)
 	c.FirstRun = newFirstRun(opts.Config, reg.Touch, pendingRelaunch(opts.Relaunch, c.PendingTicket), opts.Quit,
 		ReconfigureVault(c.Vault))
@@ -271,9 +271,6 @@ func (c *Core) wire(events Events) {
 		// manifest's slug, so opts.Root is what they take and not the session's own.
 		uncommitted: func(root string) ([]string, error) { return session.Uncommitted(opts.Root, root) },
 		cleanup:     func(root string) error { return session.Remove(opts.Root, root) },
-		reveal:      client.Reveal,
-		copyImage:   client.CopyImage,
-		copyFile:    client.CopyFile,
 		profile: func(runnerID, profileID string) (config.RunnerProfile, bool) {
 			if opts.Config == nil {
 				return config.RunnerProfile{}, false
@@ -392,7 +389,7 @@ func (c *Core) TerminalSession(terminal string) string {
 // ringer is the one place a session's chime is rung from, so the setting, the
 // session in front of the user, and the once-until-you-type rule cannot be
 // skipped by any caller.
-func ringer(cfg *config.Config, client Client, state *SessionState, watched func(*SessionState) bool) func() {
+func ringer(cfg *config.Config, client WorkbenchClient, state *SessionState, watched func(*SessionState) bool) func() {
 	return func() {
 		if (cfg != nil && cfg.Snapshot().Quiet) || watched(state) || !state.agents.ring() {
 			return

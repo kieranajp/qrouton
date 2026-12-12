@@ -350,9 +350,6 @@ type booting struct {
 	teardown    func(state *SessionState)
 	uncommitted func(sessionRoot string) ([]string, error)
 	cleanup     func(sessionRoot string) error
-	reveal      func(sessionRoot string) error
-	copyImage   func(path string) error
-	copyFile    func(path string) error
 	stickers    func() []session.Sticker
 	profile     func(runnerID, profileID string) (config.RunnerProfile, bool)
 	environ     func() []string
@@ -704,17 +701,17 @@ func directSessionRoot(root, slug string) bool {
 // Reveal shows a session's directory in the file manager. It takes no lock and
 // wakes nothing: which session is on screen and what the rail draws are both
 // unchanged by it.
-func (s *Sessions) Reveal(slug string) error {
+func (s *Sessions) Reveal(client FileClient, slug string) error {
 	root := s.boot.root(slug)
 	if root == "" {
 		return UnknownSession(slug)
 	}
-	return s.boot.reveal(root)
+	return client.Reveal(root)
 }
 
 // RevealPath shows one directory inside a session in the file manager. The path
 // is the page's, so it is refused unless it resolves inside the session it names.
-func (s *Sessions) RevealPath(slug, path string) error {
+func (s *Sessions) RevealPath(client FileClient, slug, path string) error {
 	root := s.boot.root(slug)
 	if root == "" {
 		return UnknownSession(slug)
@@ -722,13 +719,13 @@ func (s *Sessions) RevealPath(slug, path string) error {
 	if _, inside := sessionpaths.Within(root, path); !inside {
 		return ErrPathOutsideSession
 	}
-	return s.boot.reveal(path)
+	return client.Reveal(path)
 }
 
 // CopyAsset puts one of a gallery's assets on the clipboard: an image as a
 // picture, a video as a file. The page's path is refused unless it resolves
 // inside the session, and the resolved target decides the kind.
-func (s *Sessions) CopyAsset(slug, path string) error {
+func (s *Sessions) CopyAsset(client FileClient, slug, path string) error {
 	root := s.boot.root(slug)
 	if root == "" {
 		return UnknownSession(slug)
@@ -742,9 +739,9 @@ func (s *Sessions) CopyAsset(slug, path string) error {
 		return ErrNotAnAsset
 	}
 	if media.Kind == workbench.MediaVideo {
-		return s.boot.copyFile(target)
+		return client.CopyFile(target)
 	}
-	return s.boot.copyImage(target)
+	return client.CopyImage(target)
 }
 
 // Uncommitted names the repositories a cleanup would take changes from. It is a

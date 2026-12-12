@@ -59,7 +59,9 @@ Keep the existing protocol until the terminal calls are ready. Make a second sub
 
 ### Verify
 
-- [ ] `make proto-check front && go test -race ./internal/api ./internal/core`
+- [x] `make proto-check front && go test -race ./internal/api ./internal/core`
+
+Verified on Linux, including `./internal/desktop` under the race detector. Hello advertises 30 seconds of grace. The desktop renews expired ids for all adapters and drops the cursor on a changed server instance. Tests cover two callers, replacement, cancellation, overflow and late answers. A client without a clipboard reads an asset through the existing Stat and Read calls and gets a refusal if its version changes.
 
 ## Phase 3 — Keep each view and its stream independent
 
