@@ -19,10 +19,13 @@ import (
 const _ = grpc.SupportPackageIsVersion9
 
 const (
-	TerminalService_Attach_FullMethodName  = "/qrouton.v1.TerminalService/Attach"
-	TerminalService_Write_FullMethodName   = "/qrouton.v1.TerminalService/Write"
-	TerminalService_Resize_FullMethodName  = "/qrouton.v1.TerminalService/Resize"
-	TerminalService_Session_FullMethodName = "/qrouton.v1.TerminalService/Session"
+	TerminalService_Attach_FullMethodName         = "/qrouton.v1.TerminalService/Attach"
+	TerminalService_Detach_FullMethodName         = "/qrouton.v1.TerminalService/Detach"
+	TerminalService_AcquireControl_FullMethodName = "/qrouton.v1.TerminalService/AcquireControl"
+	TerminalService_ReleaseControl_FullMethodName = "/qrouton.v1.TerminalService/ReleaseControl"
+	TerminalService_Write_FullMethodName          = "/qrouton.v1.TerminalService/Write"
+	TerminalService_Resize_FullMethodName         = "/qrouton.v1.TerminalService/Resize"
+	TerminalService_Session_FullMethodName        = "/qrouton.v1.TerminalService/Session"
 )
 
 // TerminalServiceClient is the client API for TerminalService service.
@@ -31,10 +34,14 @@ const (
 //
 // TerminalService drives the conversation and tab terminals alike, by id.
 type TerminalServiceClient interface {
-	// Attach starts a terminal that is not running when given a size. Otherwise
-	// it replays from from_offset to this client alone, or the whole ring with
-	// reset when that offset has fallen out. It never resizes without a size.
+	// Attach observes from an offset, or replays the ring with reset when the
+	// offset fell out. It never starts or resizes a PTY.
 	Attach(ctx context.Context, in *AttachRequest, opts ...grpc.CallOption) (*AttachResponse, error)
+	Detach(ctx context.Context, in *DetachRequest, opts ...grpc.CallOption) (*DetachResponse, error)
+	// AcquireControl starts an idle PTY. An attached observer may take over
+	// explicitly. The grant belongs to this client and this terminal alone.
+	AcquireControl(ctx context.Context, in *AcquireControlRequest, opts ...grpc.CallOption) (*AcquireControlResponse, error)
+	ReleaseControl(ctx context.Context, in *ReleaseControlRequest, opts ...grpc.CallOption) (*ReleaseControlResponse, error)
 	Write(ctx context.Context, in *WriteRequest, opts ...grpc.CallOption) (*WriteResponse, error)
 	Resize(ctx context.Context, in *ResizeRequest, opts ...grpc.CallOption) (*ResizeResponse, error)
 	// Session names the session a terminal belongs to.
@@ -53,6 +60,36 @@ func (c *terminalServiceClient) Attach(ctx context.Context, in *AttachRequest, o
 	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
 	out := new(AttachResponse)
 	err := c.cc.Invoke(ctx, TerminalService_Attach_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *terminalServiceClient) Detach(ctx context.Context, in *DetachRequest, opts ...grpc.CallOption) (*DetachResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(DetachResponse)
+	err := c.cc.Invoke(ctx, TerminalService_Detach_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *terminalServiceClient) AcquireControl(ctx context.Context, in *AcquireControlRequest, opts ...grpc.CallOption) (*AcquireControlResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(AcquireControlResponse)
+	err := c.cc.Invoke(ctx, TerminalService_AcquireControl_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *terminalServiceClient) ReleaseControl(ctx context.Context, in *ReleaseControlRequest, opts ...grpc.CallOption) (*ReleaseControlResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(ReleaseControlResponse)
+	err := c.cc.Invoke(ctx, TerminalService_ReleaseControl_FullMethodName, in, out, cOpts...)
 	if err != nil {
 		return nil, err
 	}
@@ -95,10 +132,14 @@ func (c *terminalServiceClient) Session(ctx context.Context, in *SessionRequest,
 //
 // TerminalService drives the conversation and tab terminals alike, by id.
 type TerminalServiceServer interface {
-	// Attach starts a terminal that is not running when given a size. Otherwise
-	// it replays from from_offset to this client alone, or the whole ring with
-	// reset when that offset has fallen out. It never resizes without a size.
+	// Attach observes from an offset, or replays the ring with reset when the
+	// offset fell out. It never starts or resizes a PTY.
 	Attach(context.Context, *AttachRequest) (*AttachResponse, error)
+	Detach(context.Context, *DetachRequest) (*DetachResponse, error)
+	// AcquireControl starts an idle PTY. An attached observer may take over
+	// explicitly. The grant belongs to this client and this terminal alone.
+	AcquireControl(context.Context, *AcquireControlRequest) (*AcquireControlResponse, error)
+	ReleaseControl(context.Context, *ReleaseControlRequest) (*ReleaseControlResponse, error)
 	Write(context.Context, *WriteRequest) (*WriteResponse, error)
 	Resize(context.Context, *ResizeRequest) (*ResizeResponse, error)
 	// Session names the session a terminal belongs to.
@@ -115,6 +156,15 @@ type UnimplementedTerminalServiceServer struct{}
 
 func (UnimplementedTerminalServiceServer) Attach(context.Context, *AttachRequest) (*AttachResponse, error) {
 	return nil, status.Error(codes.Unimplemented, "method Attach not implemented")
+}
+func (UnimplementedTerminalServiceServer) Detach(context.Context, *DetachRequest) (*DetachResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method Detach not implemented")
+}
+func (UnimplementedTerminalServiceServer) AcquireControl(context.Context, *AcquireControlRequest) (*AcquireControlResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method AcquireControl not implemented")
+}
+func (UnimplementedTerminalServiceServer) ReleaseControl(context.Context, *ReleaseControlRequest) (*ReleaseControlResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method ReleaseControl not implemented")
 }
 func (UnimplementedTerminalServiceServer) Write(context.Context, *WriteRequest) (*WriteResponse, error) {
 	return nil, status.Error(codes.Unimplemented, "method Write not implemented")
@@ -160,6 +210,60 @@ func _TerminalService_Attach_Handler(srv interface{}, ctx context.Context, dec f
 	}
 	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
 		return srv.(TerminalServiceServer).Attach(ctx, req.(*AttachRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _TerminalService_Detach_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(DetachRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(TerminalServiceServer).Detach(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: TerminalService_Detach_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(TerminalServiceServer).Detach(ctx, req.(*DetachRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _TerminalService_AcquireControl_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(AcquireControlRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(TerminalServiceServer).AcquireControl(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: TerminalService_AcquireControl_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(TerminalServiceServer).AcquireControl(ctx, req.(*AcquireControlRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _TerminalService_ReleaseControl_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(ReleaseControlRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(TerminalServiceServer).ReleaseControl(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: TerminalService_ReleaseControl_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(TerminalServiceServer).ReleaseControl(ctx, req.(*ReleaseControlRequest))
 	}
 	return interceptor(ctx, in, info, handler)
 }
@@ -228,6 +332,18 @@ var TerminalService_ServiceDesc = grpc.ServiceDesc{
 		{
 			MethodName: "Attach",
 			Handler:    _TerminalService_Attach_Handler,
+		},
+		{
+			MethodName: "Detach",
+			Handler:    _TerminalService_Detach_Handler,
+		},
+		{
+			MethodName: "AcquireControl",
+			Handler:    _TerminalService_AcquireControl_Handler,
+		},
+		{
+			MethodName: "ReleaseControl",
+			Handler:    _TerminalService_ReleaseControl_Handler,
 		},
 		{
 			MethodName: "Write",

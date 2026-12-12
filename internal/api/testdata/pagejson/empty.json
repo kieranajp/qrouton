@@ -1,4 +1,14 @@
 {
+  "AcquireControlRequest": {
+    "lifetime": "",
+    "size": null,
+    "takeover": false,
+    "terminalId": ""
+  },
+  "AcquireControlResponse": {
+    "generation": "0",
+    "revision": "0"
+  },
   "AgentNode": {
     "description": "",
     "documents": [],
@@ -146,10 +156,14 @@
     "version": ""
   },
   "AttachRequest": {
-    "size": null,
+    "lifetime": "",
     "terminalId": ""
   },
-  "AttachResponse": {},
+  "AttachResponse": {
+    "generation": "0",
+    "lifetime": "",
+    "revision": "0"
+  },
   "BranchList": {
     "branches": [],
     "default": "",
@@ -277,6 +291,11 @@
     "signedOut": false,
     "viewer": ""
   },
+  "DetachRequest": {
+    "lifetime": "",
+    "terminalId": ""
+  },
+  "DetachResponse": {},
   "Document": {
     "assetToken": "",
     "assets": [],
@@ -590,6 +609,12 @@
   },
   "PullResponse": {},
   "RaiseCall": {},
+  "ReleaseControlRequest": {
+    "generation": "0",
+    "lifetime": "",
+    "terminalId": ""
+  },
+  "ReleaseControlResponse": {},
   "RenderedDiagram": {
     "error": "",
     "line": 0,
@@ -658,6 +683,8 @@
     "selections": []
   },
   "ResizeRequest": {
+    "generation": "0",
+    "lifetime": "",
     "size": null,
     "terminalId": ""
   },
@@ -703,6 +730,7 @@
     "terminalId": ""
   },
   "SessionResponse": {
+    "conversationId": "",
     "slug": ""
   },
   "SessionRow": {
@@ -810,6 +838,7 @@
   },
   "SessionTerminal": {
     "kind": "TERMINAL_KIND_UNSPECIFIED",
+    "lifetime": "",
     "size": null,
     "terminalId": ""
   },
@@ -916,15 +945,24 @@
     "pinned": false,
     "status": ""
   },
+  "TerminalControl": {
+    "controlled": false,
+    "generation": "0",
+    "lifetime": "",
+    "revision": "0",
+    "terminalId": ""
+  },
   "TerminalExit": {
     "code": 0,
     "kind": "TERMINAL_KIND_UNSPECIFIED",
+    "lifetime": "",
     "terminalId": ""
   },
   "TerminalOutput": {
     "encoded": "",
     "first": false,
     "kind": "TERMINAL_KIND_UNSPECIFIED",
+    "lifetime": "",
     "offset": "0",
     "replay": false,
     "reset": false,
@@ -1013,12 +1051,15 @@
     "windowId": ""
   },
   "WindowServiceOpenDocumentRequest": {
-    "name": ""
+    "name": "",
+    "session": ""
   },
   "WindowServiceOpenDocumentResponse": {
     "windowId": ""
   },
-  "WindowServiceOpenShellRequest": {},
+  "WindowServiceOpenShellRequest": {
+    "session": ""
+  },
   "WindowServiceOpenShellResponse": {
     "windowId": ""
   },
@@ -1054,14 +1095,23 @@
   },
   "WindowServiceSelectResponse": {},
   "WindowServiceSendAuditTriageRequest": {
+    "generation": "0",
+    "lifetime": "",
+    "terminalId": "",
     "windowId": ""
   },
   "WindowServiceSendAuditTriageResponse": {},
   "WindowServiceSendSpecAnswersRequest": {
+    "generation": "0",
+    "lifetime": "",
+    "terminalId": "",
     "windowId": ""
   },
   "WindowServiceSendSpecAnswersResponse": {},
   "WindowServiceSendTodoUpdateRequest": {
+    "generation": "0",
+    "lifetime": "",
+    "terminalId": "",
     "windowId": ""
   },
   "WindowServiceSendTodoUpdateResponse": {},
@@ -1091,6 +1141,8 @@
   "WorkbenchServiceOpenSessionResponse": {},
   "WriteRequest": {
     "data": "",
+    "generation": "0",
+    "lifetime": "",
     "terminalId": ""
   },
   "WriteResponse": {}

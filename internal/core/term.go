@@ -18,12 +18,20 @@ func newTerm(reg *Sessions, events Events) *Term {
 // it before the page can call Attach.
 func (t *Term) whenChildExits(f func(state *SessionState, code int)) { t.exited = f }
 
-func (t *Term) Attach(id string, size *Size, from *uint64, deliver Deliver) error {
+func (t *Term) Attach(id string, from *uint64, deliver Deliver) error {
 	state, ok := t.sessions.ByTerminal(id)
 	if !ok {
 		return noSuchTerminal(id)
 	}
-	return state.attach(t.events, t.exited, size, from, deliver)
+	return state.attach(from, deliver)
+}
+
+func (t *Term) Drive(id string, size Size) error {
+	state, ok := t.sessions.ByTerminal(id)
+	if !ok {
+		return noSuchTerminal(id)
+	}
+	return state.drive(t.events, t.exited, size)
 }
 
 func (t *Term) Write(id string, data []byte) error {
@@ -43,7 +51,7 @@ func (t *Term) Resize(id string, cols, rows int) error {
 }
 
 // startHidden starts a session's agent at the default size, for a session no
-// page shows yet. The first page to attach sizes it.
+// page shows yet. The first driver sizes it.
 func (t *Term) startHidden(state *SessionState) error {
 	return state.startIdle(t.events, t.exited, DefaultSize)
 }

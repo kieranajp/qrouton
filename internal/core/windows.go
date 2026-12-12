@@ -166,8 +166,12 @@ func (w *Windows) openAgentWindow(owner *SessionState, opts workbench.WindowOpti
 	return id, nil
 }
 
-func (w *Windows) Attach(id string, size *Size, from *uint64, deliver Deliver) error {
-	return w.terminals.attach(id, size, from, deliver)
+func (w *Windows) Attach(id string, from *uint64, deliver Deliver) error {
+	return w.terminals.attach(id, from, deliver)
+}
+
+func (w *Windows) Drive(id string, size Size) error {
+	return w.terminals.drive(id, size)
 }
 
 // SessionTerminal is one terminal a session holds. Size is nil while it has no process.

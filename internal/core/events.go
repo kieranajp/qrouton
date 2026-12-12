@@ -14,6 +14,7 @@ type Events interface {
 	WindowContent(id string, doc Document)
 	WindowDiagram(id string, diagram RenderedDiagram)
 	TerminalOutput(kind TerminalKind, id string, out Output)
+	TerminalRetired(id string)
 	TerminalExit(kind TerminalKind, id string, code int)
 	RepositoryRefresh(RefreshEvent)
 	AssemblyProgress(ProgressEvent)

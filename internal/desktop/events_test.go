@@ -135,8 +135,6 @@ func TestEveryEventPageJSONMatchesTheCoreType(t *testing.T) {
 		{windowsEvent, func() { hub.WindowsOpened(surfaces) }, surfaces},
 		{windowContentEvent + "window-3", func() { hub.WindowContent("window-3", doc) }, doc},
 		{windowDiagramEvent + "window-4", func() { hub.WindowDiagram("window-4", diagram) }, diagram},
-		{ptyExitEvent + "term-1", func() { hub.TerminalExit(core.TerminalConversation, "term-1", 3) }, 3},
-		{windowExitEvent + "window-5", func() { hub.TerminalExit(core.TerminalTab, "window-5", 4) }, 4},
 		{reposRefreshEvent, func() { hub.RepositoryRefresh(refresh) }, refresh},
 		{assemblyProgressEvent, func() { hub.AssemblyProgress(progress) }, progress},
 		{assemblyRequestedEvent, func() { hub.AssemblyRequested("https://linear.app/x") }, "https://linear.app/x"},
@@ -150,16 +148,37 @@ func TestEveryEventPageJSONMatchesTheCoreType(t *testing.T) {
 	}
 }
 
+func translatedTerminals(t *testing.T) (*api.Hub, *fakeRenderer, string, string) {
+	t.Helper()
+	a := newAdapterWorkbench(t)
+	conversation, tab := a.conversation(t), a.shell(t, "exec cat")
+	for _, id := range []string{conversation, tab} {
+		if _, err := a.in.terminals.Attach(t.Context(), &qroutonv1.AttachRequest{TerminalId: id}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	passMount(t, a)
+	a.r.mu.Lock()
+	delete(a.r.events, ptyDataEvent+conversation)
+	delete(a.r.events, windowDataEvent+tab)
+	a.r.mu.Unlock()
+	return hubOf(a.kernel), a.r, conversation, tab
+}
+
 // Catches a terminal data event whose encoded, replay, first or exit_code
 // differ from what the old Chunk sent for the same bytes, frozen before it went,
 // or that arrives under the other kind of terminal's name.
 func TestTerminalOutputPageJSONMatchesTheOldChunk(t *testing.T) {
-	hub, r := translated(t)
+	hub, r, conversation, tab := translatedTerminals(t)
+	hub.TerminalExit(core.TerminalConversation, conversation, 3)
+	hub.TerminalExit(core.TerminalTab, tab, 4)
+	emittedSame(t, r, ptyExitEvent+conversation, marshalled(t, 3))
+	emittedSame(t, r, windowExitEvent+tab, marshalled(t, 4))
 	code := 2
-	hub.TerminalOutput(core.TerminalTab, "window-1", core.Output{Data: []byte("\x1b[31mred\xff"), Replay: true, First: true, ExitCode: &code})
-	hub.TerminalOutput(core.TerminalConversation, "term-1", core.Output{Data: []byte("live")})
+	hub.TerminalOutput(core.TerminalTab, tab, core.Output{Data: []byte("\x1b[31mred\xff"), Replay: true, First: true, ExitCode: &code})
+	hub.TerminalOutput(core.TerminalConversation, conversation, core.Output{Data: []byte("live")})
 	page := map[string]map[string]any{}
-	for name, event := range map[string]string{"replay": windowDataEvent + "window-1", "live": ptyDataEvent + "term-1"} {
+	for name, event := range map[string]string{"replay": windowDataEvent + tab, "live": ptyDataEvent + conversation} {
 		var got map[string]any
 		if err := json.Unmarshal(emitted(t, r, event), &got); err != nil {
 			t.Fatal(err)

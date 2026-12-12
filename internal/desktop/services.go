@@ -151,13 +151,16 @@ func (t *Term) Write(id, encoded string) error { return write(t.terminals, id, e
 
 func (t *Term) Resize(id string, cols, rows int) error { return t.terminals.resize(id, cols, rows) }
 
-// start is the page mounting a terminal. It starts one nothing has, and
-// otherwise replays the whole ring, since the page keeps no offset. The mount
-// is recorded before the attach so a re-attach running meanwhile cannot skip it.
+// A page mounts as an observer. A driver already on another client keeps
+// control and its PTY size.
 func (t *terminals) start(id string, cols, rows int) error {
-	size := terminalSize(cols, rows)
 	t.mount(id)
-	_, err := t.Attach(context.Background(), &qroutonv1.AttachRequest{TerminalId: id, Size: size})
+	t.mu.Lock()
+	if m := t.mounted[id]; m != nil {
+		m.pending = terminalSize(cols, rows)
+	}
+	t.mu.Unlock()
+	err := t.observe(context.Background(), id, "")
 	if api.NoSubscriber(err) {
 		return nil
 	}
@@ -168,21 +171,61 @@ func (t *terminals) start(id string, cols, rows int) error {
 	return err
 }
 
-func write(terminals qroutonv1.TerminalServiceClient, id, encoded string) error {
+func (t *terminals) observe(ctx context.Context, id, lifetime string) error {
+	a, err := t.Attach(ctx, &qroutonv1.AttachRequest{TerminalId: id, Lifetime: lifetime})
+	if err != nil {
+		return err
+	}
+	t.remember(id, a.GetLifetime(), a.GetGeneration(), a.GetRevision())
+	size := t.current(id).pending
+	if size == nil {
+		return nil
+	}
+	reply, err := t.AcquireControl(ctx, &qroutonv1.AcquireControlRequest{TerminalId: id, Lifetime: a.GetLifetime(), Size: size})
+	if api.NoSubscriber(err) {
+		return err
+	}
+	t.mu.Lock()
+	if m := t.mounted[id]; m != nil && m.pending == size {
+		m.pending = nil
+	}
+	t.mu.Unlock()
+	if errors.Is(api.FromStatus(err), api.ErrTerminalBusy) {
+		return nil
+	}
+	if err == nil {
+		t.remember(id, a.GetLifetime(), reply.GetGeneration(), reply.GetRevision())
+	}
+	return err
+}
+
+func write(t *terminals, id, encoded string) error {
+	g := t.current(id)
 	data, err := decodeInput(encoded)
 	if err != nil {
 		return err
 	}
-	_, err = terminals.Write(context.Background(), &qroutonv1.WriteRequest{TerminalId: id, Data: data})
+	if g.generation == 0 {
+		return api.ErrNoControl
+	}
+	_, err = t.Write(context.Background(), &qroutonv1.WriteRequest{TerminalId: id, Data: data, Lifetime: g.lifetime, Generation: g.generation})
 	return api.FromStatus(err)
 }
 
 func (t *terminals) resize(id string, cols, rows int) error {
-	size := terminalSize(cols, rows)
-	if _, err := t.Resize(context.Background(), &qroutonv1.ResizeRequest{TerminalId: id, Size: size}); err != nil {
-		return api.FromStatus(err)
+	g := t.current(id)
+	if g.generation == 0 {
+		return nil
 	}
-	return nil
+	_, err := t.Resize(context.Background(), &qroutonv1.ResizeRequest{TerminalId: id, Size: terminalSize(cols, rows), Lifetime: g.lifetime, Generation: g.generation})
+	if err == nil {
+		t.mu.Lock()
+		if m := t.mounted[id]; m != nil && m.pending == g.pending {
+			m.pending = nil
+		}
+		t.mu.Unlock()
+	}
+	return api.FromStatus(err)
 }
 
 func terminalSize(cols, rows int) *qroutonv1.TerminalSize {
@@ -202,12 +245,12 @@ type Windows struct {
 }
 
 func (w *Windows) OpenShell() (string, error) {
-	resp, err := w.windows.OpenShell(context.Background(), &qroutonv1.WindowServiceOpenShellRequest{Session: w.chrome.target()})
+	resp, err := w.windows.OpenShell(context.Background(), &qroutonv1.WindowServiceOpenShellRequest{Session: *w.chrome.target()})
 	return resp.GetWindowId(), api.FromStatus(err)
 }
 
 func (w *Windows) OpenDocument(name string) (string, error) {
-	resp, err := w.windows.OpenDocument(context.Background(), &qroutonv1.WindowServiceOpenDocumentRequest{Session: w.chrome.target(), Name: name})
+	resp, err := w.windows.OpenDocument(context.Background(), &qroutonv1.WindowServiceOpenDocumentRequest{Session: *w.chrome.target(), Name: name})
 	return resp.GetWindowId(), api.FromStatus(err)
 }
 
@@ -274,18 +317,44 @@ func (w *Windows) SaveAnswers(id, hash, text string) (string, error) {
 	return resp.GetHash(), api.FromStatus(err)
 }
 
+// Capture the grants at the click, before looking up the document's owner.
+func (w *Windows) conversation(id string) (string, grant, error) {
+	t := w.terminals
+	t.mu.Lock()
+	grants := map[string]grant{}
+	for id, m := range t.mounted {
+		grants[id] = m.grant
+	}
+	t.mu.Unlock()
+	session, err := t.Session(context.Background(), &qroutonv1.SessionRequest{TerminalId: id})
+	terminal := session.GetConversationId()
+	return terminal, grants[terminal], api.FromStatus(err)
+}
+
 func (w *Windows) SendSpecAnswers(id string) error {
-	_, err := w.windows.SendSpecAnswers(context.Background(), &qroutonv1.WindowServiceSendSpecAnswersRequest{WindowId: id})
+	terminal, g, err := w.conversation(id)
+	if err != nil {
+		return err
+	}
+	_, err = w.windows.SendSpecAnswers(context.Background(), &qroutonv1.WindowServiceSendSpecAnswersRequest{WindowId: id, TerminalId: terminal, Lifetime: g.lifetime, Generation: g.generation})
 	return api.FromStatus(err)
 }
 
 func (w *Windows) SendAuditTriage(id string) error {
-	_, err := w.windows.SendAuditTriage(context.Background(), &qroutonv1.WindowServiceSendAuditTriageRequest{WindowId: id})
+	terminal, g, err := w.conversation(id)
+	if err != nil {
+		return err
+	}
+	_, err = w.windows.SendAuditTriage(context.Background(), &qroutonv1.WindowServiceSendAuditTriageRequest{WindowId: id, TerminalId: terminal, Lifetime: g.lifetime, Generation: g.generation})
 	return api.FromStatus(err)
 }
 
 func (w *Windows) SendTodoUpdate(id string) error {
-	_, err := w.windows.SendTodoUpdate(context.Background(), &qroutonv1.WindowServiceSendTodoUpdateRequest{WindowId: id})
+	terminal, g, err := w.conversation(id)
+	if err != nil {
+		return err
+	}
+	_, err = w.windows.SendTodoUpdate(context.Background(), &qroutonv1.WindowServiceSendTodoUpdateRequest{WindowId: id, TerminalId: terminal, Lifetime: g.lifetime, Generation: g.generation})
 	return api.FromStatus(err)
 }
 

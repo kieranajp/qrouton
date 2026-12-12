@@ -71,23 +71,23 @@ func fixedLine(format, source string) []byte {
 
 // SendSpecAnswers pastes one fixed line into the spec's conversation and
 // submits it. Only the window id comes from the page.
-func (w *Windows) SendSpecAnswers(id string) error {
-	return w.sendFixedLine(id, kinds.Spec.Label(), specAnswersInFormat)
+func (w *Windows) SendSpecAnswers(id string, send func(string, []byte) error) error {
+	return w.sendFixedLine(send, id, kinds.Spec.Label(), specAnswersInFormat)
 }
 
 // SendAuditTriage pastes one fixed line into the audit's conversation and
 // submits it. Only the window id comes from the page.
-func (w *Windows) SendAuditTriage(id string) error {
-	return w.sendFixedLine(id, kinds.Audit.Label(), auditTriageInFormat)
+func (w *Windows) SendAuditTriage(id string, send func(string, []byte) error) error {
+	return w.sendFixedLine(send, id, kinds.Audit.Label(), auditTriageInFormat)
 }
 
 // SendTodoUpdate pastes one fixed line into the todo's conversation and
 // submits it. Only the window id comes from the page.
-func (w *Windows) SendTodoUpdate(id string) error {
-	return w.sendFixedLine(id, kinds.Todo.Label(), todoUpdatedFormat)
+func (w *Windows) SendTodoUpdate(id string, send func(string, []byte) error) error {
+	return w.sendFixedLine(send, id, kinds.Todo.Label(), todoUpdatedFormat)
 }
 
-func (w *Windows) sendFixedLine(id, want, format string) error {
+func (w *Windows) sendFixedLine(send func(string, []byte) error, id, want, format string) error {
 	var owner *SessionState
 	var source string
 	err := w.with(id, func(window *agentWindow) error {
@@ -104,5 +104,5 @@ func (w *Windows) sendFixedLine(id, want, format string) error {
 	if err != nil {
 		return err
 	}
-	return owner.write(fixedLine(format, source))
+	return send(owner.terminal, fixedLine(format, source))
 }
