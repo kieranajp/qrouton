@@ -21,7 +21,7 @@ No frontend changes, GPUI or mobile app, remote listener, authentication scheme 
 
 ## Phase 1 — Address the session the user clicked
 
-Give the desktop an explicit target while it still has the only connection. Existing clients can keep calling OpenDocumentAt. A missing or unloaded slug must never fall back to another session.
+Give the desktop an explicit target while it still has the only connection. Existing clients can keep calling OpenDocumentAt. An explicit empty slug or an unloaded target must never fall back to another session.
 
 | qrouton file | Change |
 | --- | --- |
@@ -35,7 +35,9 @@ Give the desktop an explicit target while it still has the only connection. Exis
 
 ### Verify
 
-- [ ] `make proto-check front && go test ./internal/core ./internal/api ./internal/desktop`
+- [x] `make proto-check front && go test ./internal/core ./internal/api ./internal/desktop`
+
+Verified on Linux at `a1ef0b5`. The desktop takes its target from the chrome snapshot and subsequent events. The dispatch tests switch sessions after capturing the slug and before the server sees it. Both calls still land in the original session, or fail if it has unloaded.
 
 ## Phase 2 — Give a connection a lifetime
 
