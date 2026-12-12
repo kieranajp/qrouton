@@ -5,7 +5,10 @@ import (
 	"context"
 	"net"
 	"net/http"
+	"os"
+	"path/filepath"
 	"sync"
+	"syscall"
 	"time"
 
 	qroutonv1 "github.com/kieranajp/qrouton/internal/api/gen/qrouton/v1"
@@ -16,9 +19,9 @@ import (
 )
 
 const (
-	maxMessage     = 32 << 20
-	bufferSize     = 1 << 20
-	inMemoryTarget = "passthrough:///qrouton"
+	maxMessage = 32 << 20
+	bufferSize = 1 << 20
+	rpcTarget  = "passthrough:///qrouton"
 )
 
 // InProcess is the core served on an in-memory listener and a connection to it.
@@ -28,7 +31,7 @@ type InProcess struct {
 	core   *core.Core
 	remote *Remote
 	server *grpc.Server
-	served chan struct{}
+	served sync.WaitGroup
 	once   sync.Once
 
 	mu          sync.Mutex
@@ -91,22 +94,70 @@ func Serve(kernel *core.Core, remote *Remote, socket, build string) (*InProcess,
 	if kernel.Ollama != nil {
 		qroutonv1.RegisterOllamaServiceServer(server, &ollamaService{ollama: kernel.Ollama})
 	}
-	p := &InProcess{core: kernel, remote: remote, server: server, served: make(chan struct{}), browserGrace: browserShutdownGrace}
-	go func() {
-		defer close(p.served)
-		_ = server.Serve(listener)
-	}()
-	conn, err := grpc.NewClient(inMemoryTarget,
-		grpc.WithContextDialer(func(ctx context.Context, _ string) (net.Conn, error) { return listener.DialContext(ctx) }),
-		grpc.WithTransportCredentials(insecure.NewCredentials()),
-		grpc.WithDefaultCallOptions(grpc.MaxCallRecvMsgSize(maxMessage), grpc.MaxCallSendMsgSize(maxMessage)),
-	)
+	p := &InProcess{core: kernel, remote: remote, server: server, browserGrace: browserShutdownGrace}
+	p.serve(listener)
+	conn, err := dial(func(ctx context.Context, _ string) (net.Conn, error) { return listener.DialContext(ctx) })
 	if err != nil {
 		p.Close()
 		return nil, err
 	}
 	p.Conn = conn
 	return p, nil
+}
+
+func (p *InProcess) serve(listener net.Listener) {
+	p.served.Go(func() { _ = p.server.Serve(listener) })
+}
+
+// ServeUnix exposes the same workbench to clients in other processes.
+func (p *InProcess) ServeUnix(path string) error {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if p.closed {
+		return core.ErrShuttingDown
+	}
+	if err := privateSocket(path); err != nil {
+		return err
+	}
+	listener, err := net.Listen("unix", path)
+	if err != nil {
+		return err
+	}
+	if err := os.Chmod(path, 0o600); err != nil {
+		listener.Close()
+		return err
+	}
+	p.serve(listener)
+	return nil
+}
+
+func privateSocket(path string) error {
+	dir, err := os.Lstat(filepath.Dir(path))
+	if err != nil {
+		return err
+	}
+	if !filepath.IsAbs(path) || !dir.IsDir() || dir.Mode().Perm()&0o077 != 0 || dir.Sys().(*syscall.Stat_t).Uid != uint32(os.Getuid()) {
+		return ErrSocketDirectory
+	}
+	return nil
+}
+
+// DialUnix opens a client connection. Hello checks readiness and compatibility.
+func DialUnix(path string) (*grpc.ClientConn, error) {
+	if err := privateSocket(path); err != nil {
+		return nil, err
+	}
+	return dial(func(ctx context.Context, _ string) (net.Conn, error) {
+		return (&net.Dialer{}).DialContext(ctx, "unix", path)
+	})
+}
+
+func dial(connect func(context.Context, string) (net.Conn, error)) (*grpc.ClientConn, error) {
+	return grpc.NewClient(rpcTarget,
+		grpc.WithContextDialer(connect),
+		grpc.WithTransportCredentials(insecure.NewCredentials()),
+		grpc.WithDefaultCallOptions(grpc.MaxCallRecvMsgSize(maxMessage), grpc.MaxCallSendMsgSize(maxMessage)),
+	)
 }
 
 // Close stops serving before it stops the core, so no call lands on a core
@@ -122,7 +173,7 @@ func (p *InProcess) Close() {
 			_ = p.Conn.Close()
 		}
 		p.server.Stop()
-		<-p.served
+		p.served.Wait()
 		p.core.Shutdown()
 	})
 }
