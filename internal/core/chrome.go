@@ -16,6 +16,11 @@ import (
 // Chrome is the current workbench state exposed to a page that subscribes
 // after the initial update.
 type Chrome struct {
+	reg         *Sessions
+	root        string
+	cfg         *config.Config
+	pulls       pullRequestSource
+	cache       map[*SessionState]status.Fields
 	mu          sync.RWMutex
 	fields      status.Fields
 	initialized bool
@@ -45,12 +50,40 @@ func (c *Chrome) publishFields(fields status.Fields) {
 	c.events.Chrome(fields)
 }
 
-// watchChrome pushes what the window can observe about the session on screen
-// until the context is cancelled. Escalation rewrites the manifest, so
-// re-reading it on a poll is what keeps the window agreeing with the session.
-func watchChrome(ctx context.Context, reg *Sessions, root string, cfg *config.Config, publish func(status.Fields), pulls pullRequestSource) {
-	watch(ctx, reg, root, cfg, publish, chromeInterval, repoStatInterval,
-		railCounts{docs: status.DocumentCounts, todos: status.Todos}, pulls)
+type watchedChrome interface {
+	WatchedChrome(slug string, fields status.Fields)
+}
+
+func (c *Chrome) bindSessions(reg *Sessions, root string, cfg *config.Config, pulls pullRequestSource) {
+	c.reg, c.root, c.cfg, c.pulls = reg, root, cfg, pulls
+}
+
+// SnapshotFor may be the first reader of a newly watched session, before
+// the poll has published it. Repository measurements can follow on the stream.
+func (c *Chrome) SnapshotFor(slug string) status.Fields {
+	state := c.reg.BySlug(slug)
+	if state == nil && slug != "" {
+		return status.EmptyFields()
+	}
+	c.mu.RLock()
+	fields, ok := c.cache[state]
+	c.mu.RUnlock()
+	if !ok {
+		rail := railFacts{docs: map[string]int{}, todos: map[string]status.TodoRollup{}}
+		for _, row := range c.Snapshot().Sessions {
+			rail.docs[row.Slug], rail.todos[row.Slug] = row.Docs, row.Todos
+		}
+		fields = c.views([]*SessionState{state}, nil, rail)[state]
+	}
+	if c.reg.BySlug(slug) != state {
+		return status.EmptyFields()
+	}
+	return fields
+}
+
+func (c *Chrome) watch(ctx context.Context) {
+	c.poll(ctx, chromeInterval, repoStatInterval,
+		railCounts{docs: status.DocumentCounts, todos: status.Todos}, c.publishFields)
 }
 
 // railCounts is what the rail counts per session. Every session's documents and
@@ -75,14 +108,15 @@ type pullRequestSource interface {
 // measurement is one session's repository stats, named by the session they were
 // measured for: a switch must not inherit the last session's numbers.
 type measurement struct {
-	root  string
+	owner *SessionState
 	stats []status.RepoStat
 }
 
-// watch takes its intervals, its rail counts and its pull requests so a test
+// poll takes its intervals, its rail counts and its pull requests so a test
 // can drive the tickers apart. Everything a background session costs rides the
 // slow one.
-func watch(ctx context.Context, reg *Sessions, root string, cfg *config.Config, publish func(status.Fields), field, slow time.Duration, count railCounts, pulls pullRequestSource) {
+func (c *Chrome) poll(ctx context.Context, field, slow time.Duration, count railCounts, publish func(status.Fields)) {
+	reg, root, pulls := c.reg, c.root, c.pulls
 	fields := time.NewTicker(field)
 	defer fields.Stop()
 	stats := time.NewTicker(slow)
@@ -91,92 +125,146 @@ func watch(ctx context.Context, reg *Sessions, root string, cfg *config.Config, 
 	measured := map[string][]status.RepoStat{}
 	rail := railFacts{docs: count.docs(root), todos: count.todos(root)}
 	result := make(chan measurement, 1)
-	// A refresh runs off this loop so a wedged git cannot stall the field ticker;
-	// pending guards against a second one starting before it answers.
-	pending := false
-	refresh := func() {
-		shown := reg.Current().Root()
-		if pending || shown == "" {
-			return
+	// Only one git measurement runs at a time. A slow worktree must not delay the rail.
+	var pending *SessionState
+	requested := map[string]bool{}
+	for {
+		watched := reg.watched()
+		watching := make(map[string]bool, len(watched))
+		request := false
+		for _, state := range watched {
+			if state == nil {
+				continue
+			}
+			dir := state.Root()
+			watching[dir] = true
+			if !requested[dir] {
+				request = true
+			}
+			if _, done := measured[dir]; !done && pending == nil {
+				pending = state
+				go func() { result <- measurement{owner: state, stats: status.Repos(ctx, dir)} }()
+			}
+			if reg.trees != nil {
+				reg.trees.schedule(state)
+			}
 		}
-		if _, done := measured[shown]; done {
-			return
-		}
-		pending = true
-		go func() { result <- measurement{root: shown, stats: status.Repos(ctx, shown)} }()
-	}
-
-	// requestedFor is the shown root pull requests were last asked for; clearing
-	// it asks again.
-	requestedFor := ""
-	request := func() {
-		shown := reg.Current().Root()
-		if shown == requestedFor {
-			return
-		}
-		requestedFor = shown
-		if shown != "" {
+		if request {
 			pulls.Request()
 		}
-	}
-
-	refresh()
-	request()
-	pushChrome(reg, root, cfg, measured, pulls, rail, publish)
-	for {
+		requested = watching
+		c.push(watched, measured, rail, publish)
 		select {
 		case <-ctx.Done():
 			return
 		case done := <-result:
-			pending = false
-			measured[done.root] = done.stats
-			refresh()
+			if pending == done.owner && reg.BySlug(done.owner.Slug()) == done.owner {
+				measured[done.owner.Root()] = done.stats
+			}
+			pending = nil
 		case <-stats.C:
-			delete(measured, reg.Current().Root())
-			refresh()
+			clear(measured)
 			rail.docs = count.docs(root)
 			rail.todos = count.todos(root)
 		case <-reg.touched:
-			for _, root := range reg.takeRepositoryChanges() {
-				delete(measured, root)
-				if root == requestedFor {
-					requestedFor = ""
-				}
+			for _, dir := range reg.takeRepositoryChanges() {
+				delete(measured, dir)
+				delete(requested, dir)
 			}
 			if len(reg.takePullRequestChanges()) > 0 {
 				pulls.Request()
 			}
-			refresh()
-			request()
 		case <-fields.C:
-		}
-		pushChrome(reg, root, cfg, measured, pulls, rail, publish)
-		if reg.trees != nil {
-			reg.trees.schedule(reg.Current())
 		}
 	}
 }
 
-// pushChrome emits even with the session-level fields empty: the page cannot
-// attach to a conversation whose terminal id it has not been told.
-func pushChrome(reg *Sessions, root string, cfg *config.Config, measured map[string][]status.RepoStat, pulls pullRequestSource, rail railFacts, publish func(status.Fields)) {
+// A rail is shared by every view. Measure the watched rows before publishing
+// any of them so the dashboard and the session agree even between slow ticks.
+func (c *Chrome) views(watched []*SessionState, measured map[string][]status.RepoStat, rail railFacts) map[*SessionState]status.Fields {
+	reg := c.reg
 	for _, state := range reg.all() {
 		state.mu.Lock()
 		state.pruneBugReports(reg.now())
 		state.mu.Unlock()
 	}
-	shown := reg.Current()
+	configSnapshot := c.cfg.Snapshot()
+	profiles := switchableProfiles(configSnapshot)
+	stickers := []status.Sticker{}
+	for _, s := range configSnapshot.EffectiveStickers() {
+		stickers = append(stickers, status.Sticker{ID: s.ID, Colour: s.Colour, Symbol: s.Symbol, Label: s.Label})
+	}
+	snapshots := reg.agentActivitySnapshots()
+	rows := reg.railOrder(status.Sessions(c.root))
+	if rail.docs == nil {
+		rail.docs = map[string]int{}
+	}
+	if rail.todos == nil {
+		rail.todos = map[string]status.TodoRollup{}
+	}
+	next := make(map[*SessionState]status.Fields, len(watched))
+	for _, state := range watched {
+		fields := sessionFields(state, measured, c.pulls)
+		fields.Stickers, fields.Profiles = stickers, profiles
+		fields.Welcoming = configSnapshot != nil && !configSnapshot.Welcomed && fields.Slug == "" && len(rows) == 0
+		fields.Placing = reg.Placing() && !fields.Welcoming
+		if snapshot, ok := snapshots[fields.Slug]; ok {
+			fields.StagesLive = status.StagesFor(snapshot.LiveTypes)
+		}
+		if fields.Slug != "" {
+			rail.docs[fields.Slug] = len(fields.Documents)
+			rail.todos[fields.Slug] = status.Rollup(fields.Todos)
+		}
+		fields.Sessions = rows
+		next[state] = fields
+	}
+	for i, row := range rows {
+		if state := reg.BySlug(row.Slug); state != nil {
+			if state.alive() {
+				rows[i].Terminal = state.terminal
+			}
+			rows[i].Activity = state.agents.state()
+		}
+		if snapshot, ok := snapshots[row.Slug]; ok {
+			rows[i].Summary = agentSummary(snapshot)
+		}
+		rows[i].Docs = rail.docs[row.Slug]
+		if rollup, ok := rail.todos[row.Slug]; ok {
+			rows[i].Todos = rollup
+		}
+	}
+	return next
+}
+
+func (c *Chrome) push(watched []*SessionState, measured map[string][]status.RepoStat, rail railFacts, publish func(status.Fields)) {
+	next := c.views(watched, measured, rail)
+	c.mu.Lock()
+	last := c.cache
+	c.cache = next
+	c.mu.Unlock()
+	live := c.reg.watched()
+	if watched[0] == live[0] {
+		publish(next[watched[0]])
+	}
+	clients, ok := c.events.(watchedChrome)
+	if !ok {
+		return
+	}
+	for state, fields := range next {
+		if !slices.Contains(live, state) {
+			continue
+		}
+		if previous, ok := last[state]; !ok || !reflect.DeepEqual(previous, fields) {
+			clients.WatchedChrome(state.Slug(), fields)
+		}
+	}
+}
+
+func sessionFields(shown *SessionState, measured map[string][]status.RepoStat, pulls pullRequestSource) status.Fields {
 	shownRoot := shown.Root()
 	fields := status.Read(shownRoot)
-	configSnapshot := cfg.Snapshot()
-	fields.Stickers = []status.Sticker{}
-	for _, s := range configSnapshot.EffectiveStickers() {
-		fields.Stickers = append(fields.Stickers, status.Sticker{ID: s.ID, Colour: s.Colour, Symbol: s.Symbol, Label: s.Label})
-	}
-	fields.Profiles = switchableProfiles(configSnapshot)
 	if shown != nil {
 		shown.mu.Lock()
-		shown.pruneBugReports(reg.now())
 		if report := shown.bugReports[shown.latestBugReport]; report != nil {
 			fields.BugReportID, fields.BugReportStatus, fields.BugReportLabel = report.outcome.ID, report.outcome.Status, bugReportReviewLabel
 		}
@@ -195,49 +283,7 @@ func pushChrome(reg *Sessions, root string, cfg *config.Config, measured map[str
 	if pulls != nil && shownRoot != "" {
 		fields.PullRequests = pulls.rows(shownRoot)
 	}
-	agentSnapshots := reg.agentActivitySnapshots()
-	if snapshot, ok := agentSnapshots[fields.Slug]; ok {
-		fields.StagesLive = status.StagesFor(snapshot.LiveTypes)
-	}
-	// The rail populates with nothing on screen: a window opening on no session at
-	// all still has to offer the ones on disk.
-	fields.Sessions = reg.railOrder(status.Sessions(root))
-	// Dereferenced on every tick: a value captured at wiring time re-raises the
-	// overlay two seconds after it closes. An install with sessions has been set up
-	// already, so only an empty one is asked.
-	fields.Welcoming = configSnapshot != nil && !configSnapshot.Welcomed && fields.Slug == "" && len(fields.Sessions) == 0
-	fields.Placing = reg.Placing() && !fields.Welcoming
-	for i, row := range fields.Sessions {
-		// A terminal id and an activity are this workbench's own knowledge, so only
-		// the sessions it has booted carry them. The id goes when the supervisor
-		// does: a pane drawn against a dead one takes keystrokes nothing reads.
-		if state := reg.BySlug(row.Slug); state != nil {
-			if state.alive() {
-				fields.Sessions[i].Terminal = state.terminal
-			}
-			fields.Sessions[i].Activity = state.agents.state()
-		}
-		if snapshot, ok := agentSnapshots[row.Slug]; ok {
-			fields.Sessions[i].Summary = agentSummary(snapshot)
-		}
-		fields.Sessions[i].Docs = rail.docs[row.Slug]
-		if row.Slug == fields.Slug {
-			// The shown row counts the very list the document menu is drawn from, and
-			// agrees with the Overview, and keeps both counts once the user moves on.
-			fields.Sessions[i].Docs = len(fields.Documents)
-			if rail.docs != nil {
-				rail.docs[row.Slug] = len(fields.Documents)
-			}
-			shownTodos := status.Rollup(fields.Todos)
-			fields.Sessions[i].Todos = shownTodos
-			if rail.todos != nil {
-				rail.todos[row.Slug] = shownTodos
-			}
-		} else if rollup, ok := rail.todos[row.Slug]; ok {
-			fields.Sessions[i].Todos = rollup
-		}
-	}
-	publish(fields)
+	return fields
 }
 
 func switchableProfiles(cfg *config.Config) []status.RunnerProfiles {

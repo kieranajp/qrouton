@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"path/filepath"
 	"reflect"
+	"slices"
 	"sync"
 	"time"
 
@@ -115,26 +116,32 @@ func coverageNote(provider string, caps agentCapabilities) string {
 	}
 }
 
-// agentTrees pushes the shown session's tree, at most once per interval and
+// agentTrees pushes each watched session's tree, at most once per interval and
 // never twice the same. A timer flushes it, so the last change before a quiet
 // spell still draws.
 type agentTrees struct {
 	events   Events
 	interval time.Duration
-	shown    func() *SessionState
+	watched  func() []*SessionState
 	build    func(*SessionState) status.AgentTree
 	after    func(time.Duration, func())
 
 	mu      sync.Mutex
 	pending map[*SessionState]bool
-	last    map[string]status.AgentTree
+	last    map[string]publishedTree
 }
 
-func newAgentTrees(events Events, interval time.Duration, shown func() *SessionState, build func(*SessionState) status.AgentTree) *agentTrees {
+// Reloading a slug clears its published tree, even if the new tree is identical.
+type publishedTree struct {
+	terminal string
+	tree     status.AgentTree
+}
+
+func newAgentTrees(events Events, interval time.Duration, watched func() []*SessionState, build func(*SessionState) status.AgentTree) *agentTrees {
 	return &agentTrees{
-		events: events, interval: interval, shown: shown, build: build,
+		events: events, interval: interval, watched: watched, build: build,
 		after:   func(d time.Duration, f func()) { time.AfterFunc(d, f) },
-		pending: map[*SessionState]bool{}, last: map[string]status.AgentTree{},
+		pending: map[*SessionState]bool{}, last: map[string]publishedTree{},
 	}
 }
 
@@ -155,17 +162,20 @@ func (t *agentTrees) flush(state *SessionState) {
 	t.mu.Lock()
 	delete(t.pending, state)
 	t.mu.Unlock()
-	if t.shown() != state {
+	if !slices.Contains(t.watched(), state) {
 		return
 	}
 	tree := t.build(state)
+	if !slices.Contains(t.watched(), state) {
+		return
+	}
 	slug := state.Slug()
 	t.mu.Lock()
-	if previous, ok := t.last[slug]; ok && reflect.DeepEqual(previous, tree) {
+	if previous, ok := t.last[slug]; ok && previous.terminal == state.terminal && reflect.DeepEqual(previous.tree, tree) {
 		t.mu.Unlock()
 		return
 	}
-	t.last[slug] = tree
+	t.last[slug] = publishedTree{terminal: state.terminal, tree: tree}
 	t.mu.Unlock()
 	t.events.AgentTree(slug, tree)
 }

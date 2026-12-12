@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/kieranajp/qrouton/internal/api"
+	qroutonv1 "github.com/kieranajp/qrouton/internal/api/gen/qrouton/v1"
 	"github.com/kieranajp/qrouton/internal/api/pagetest"
 	"github.com/kieranajp/qrouton/internal/config"
 	"github.com/kieranajp/qrouton/internal/core"
@@ -29,7 +30,30 @@ func translated(t *testing.T) (*api.Hub, *fakeRenderer) {
 	opts.Config = &config.Config{Root: opts.Root}
 	r := newFakeRenderer()
 	kernel := testWorkbench(t, r, &opts)
-	translate(t, kernel, &opts, r)
+	// Synthetic events have no owning session. Subscribe to the whole workbench.
+	served, err := serverOf(kernel)(opts.Socket, api.Build(""))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(served.Close)
+	reg := &registration{workbench: qroutonv1.NewWorkbenchServiceClient(served.Conn), request: &qroutonv1.HelloRequest{Protocol: api.ProtocolVersion, Build: api.Build(""), ClientName: applicationName}}
+	if _, err := reg.hello(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	tr := &translator{reg: reg, events: qroutonv1.NewEventServiceClient(api.IdentifiedBy(served.Conn, reg.id)), emit: r.Emit}
+	stream, err := tr.subscribe(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	go func() {
+		for {
+			resp, err := stream.Recv()
+			if err != nil {
+				return
+			}
+			tr.deliver(resp.GetEvent())
+		}
+	}()
 	return hubOf(kernel), r
 }
 
@@ -168,4 +192,17 @@ func TestClosingWithALiveTranslatorLeavesNoGoroutine(t *testing.T) {
 	hub.UIScale(90)
 	emitted(t, r, uiScaleEvent)
 	in.Close()
+}
+
+func TestSnapshotCoversOnlyStateThroughItsSequence(t *testing.T) {
+	tr := translator{covered: 9}
+	state := &qroutonv1.Event{Seq: 9, Payload: &qroutonv1.Event_Chrome{Chrome: &qroutonv1.ChromeFields{}}}
+	if !tr.coveredBySnapshot(state) {
+		t.Fatal("buffered chrome would overwrite the snapshot")
+	}
+	state.Seq++
+	call := &qroutonv1.Event{Seq: 8, Payload: &qroutonv1.Event_CapabilityRequest{CapabilityRequest: &qroutonv1.CapabilityRequest{}}}
+	if tr.coveredBySnapshot(state) || tr.coveredBySnapshot(call) {
+		t.Fatal("snapshot swallowed new state or an outstanding call")
+	}
 }

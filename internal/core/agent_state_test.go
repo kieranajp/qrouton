@@ -250,7 +250,7 @@ func TestAgentTreeEmitCoalescesABurstAndFlushesAfterIt(t *testing.T) {
 	shown := reg.Current()
 	version := 0
 	out := &emitted{}
-	trees := newAgentTrees(emitFunc(out.emit), 50*time.Millisecond, reg.Current, func(*SessionState) status.AgentTree {
+	trees := newAgentTrees(emitFunc(out.emit), 50*time.Millisecond, reg.watched, func(*SessionState) status.AgentTree {
 		return status.AgentTree{Provider: string(rune('a' + version))}
 	})
 	timers := &armedFlushes{}
@@ -286,7 +286,7 @@ func TestAgentTreeEmitSkipsASessionNotOnScreen(t *testing.T) {
 	reg := testRegistry(t, t.TempDir())
 	hidden := reg.add(t.TempDir(), []string{"/bin/cat"}, nil)
 	out := &emitted{}
-	trees := newAgentTrees(emitFunc(out.emit), time.Millisecond, reg.Current, func(*SessionState) status.AgentTree { return status.AgentTree{} })
+	trees := newAgentTrees(emitFunc(out.emit), time.Millisecond, reg.watched, func(*SessionState) status.AgentTree { return status.AgentTree{} })
 	timers := &armedFlushes{}
 	trees.after = timers.after
 	trees.schedule(hidden)
@@ -399,5 +399,49 @@ func TestAgentStateDropsANotificationForNoKnownAgent(t *testing.T) {
 	})})
 	if kids := children(tracker.snapshot()); len(kids) != 0 {
 		t.Fatalf("a notification for no known agent made %+v", kids)
+	}
+}
+
+func TestAgentTreeFlushChecksTheWatchedInstanceAfterBuilding(t *testing.T) {
+	reg := testRegistry(t, t.TempDir())
+	other := reg.add(t.TempDir(), []string{"/bin/cat"}, nil)
+	reg.views = &watchingViews{slugs: []string{other.Slug()}}
+	out := &emitted{}
+	unload := false
+	trees := newAgentTrees(emitFunc(out.emit), time.Millisecond, reg.watched, func(state *SessionState) status.AgentTree {
+		if unload {
+			reg.forget(state)
+			reg.add(state.Root(), []string{"/bin/cat"}, nil)
+			return status.AgentTree{Provider: "retired"}
+		}
+		return status.AgentTree{Provider: "watched"}
+	})
+	trees.flush(other)
+	if out.count() != 1 || out.last.Provider != "watched" {
+		t.Fatal("the second view received no tree")
+	}
+	unload = true
+	trees.flush(other)
+	if out.count() != 1 {
+		t.Fatal("a tree from the retired instance reached the replacement")
+	}
+}
+
+func TestAgentTreeRepeatsOnceForAReloadedSession(t *testing.T) {
+	reg := testRegistry(t, t.TempDir())
+	dir := t.TempDir()
+	first := reg.add(dir, []string{"/bin/cat"}, nil)
+	reg.views = &watchingViews{slugs: []string{first.Slug()}}
+	out := &emitted{}
+	trees := newAgentTrees(emitFunc(out.emit), time.Millisecond, reg.watched, func(*SessionState) status.AgentTree {
+		return status.AgentTree{Provider: "watched"}
+	})
+	trees.flush(first)
+	reg.forget(first)
+	reloaded := reg.add(dir, []string{"/bin/cat"}, nil)
+	trees.flush(reloaded)
+	trees.flush(reloaded)
+	if got := out.count(); got != 2 {
+		t.Fatalf("tree count = %d, want one apiece for %s and %s", got, first.terminal, reloaded.terminal)
 	}
 }

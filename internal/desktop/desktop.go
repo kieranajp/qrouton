@@ -124,7 +124,7 @@ func Run(opts Options) error {
 		r.register(application.NewService(&Assembly{assembly: in.assembly}))
 		r.register(application.NewService(&Picker{picker: in.picker}))
 		r.register(application.NewService(&Settings{settings: in.settings, quit: opts.asked}))
-		r.register(application.NewService(&Profiles{profiles: in.profiles, choose: client.ChooseDirectory}))
+		r.register(application.NewService(&Profiles{profiles: in.profiles, chrome: in.chrome, choose: client.ChooseDirectory}))
 		r.register(application.NewService(&FirstRun{firstRun: in.firstRun, choose: client.ChooseDirectory, quit: opts.asked}))
 		r.register(application.NewService(&Placement{placement: in.placement}))
 	}

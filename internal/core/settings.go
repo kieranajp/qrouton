@@ -290,15 +290,10 @@ func (s *Settings) AdjustUIScale(action string) (int, error) {
 	var scale int
 	err := s.cfg.Transact(func(snapshot *config.Config) error {
 		current := snapshot.EffectiveUIScale()
-		switch action {
-		case uiScaleActionIn:
-			scale = min(current+config.UIScaleStep, config.UIScaleMax)
-		case uiScaleActionOut:
-			scale = max(current-config.UIScaleStep, config.UIScaleMin)
-		case uiScaleActionReset:
-			scale = config.UIScaleDefault
-		default:
-			return fmt.Errorf("%w: %q", ErrUIScaleAction, action)
+		var err error
+		scale, err = NextUIScale(current, action)
+		if err != nil {
+			return err
 		}
 		if scale == current {
 			return nil
@@ -321,6 +316,19 @@ func (s *Settings) AdjustUIScale(action string) (int, error) {
 		return 0, err
 	}
 	return scale, nil
+}
+
+func NextUIScale(current int, action string) (int, error) {
+	switch action {
+	case uiScaleActionIn:
+		return min(current+config.UIScaleStep, config.UIScaleMax), nil
+	case uiScaleActionOut:
+		return max(current-config.UIScaleStep, config.UIScaleMin), nil
+	case uiScaleActionReset:
+		return config.UIScaleDefault, nil
+	default:
+		return 0, fmt.Errorf("%w: %q", ErrUIScaleAction, action)
+	}
 }
 
 // GitHubStatus checks the credential each time it is asked, so Check again sees

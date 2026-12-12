@@ -111,6 +111,7 @@ message ProfileServiceStatusResponse {
 message ProfileServiceSignInRequest {
   string runner = 1;
   string id = 2;
+  optional string session = 3;
 }
 
 message ProfileServiceSignInResponse {

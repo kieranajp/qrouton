@@ -22,8 +22,13 @@ const (
 )
 
 type SubscribeRequest struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	AfterSeq      uint64                 `protobuf:"varint,1,opt,name=after_seq,json=afterSeq,proto3" json:"after_seq,omitempty"`
+	state    protoimpl.MessageState `protogen:"open.v1"`
+	AfterSeq uint64                 `protobuf:"varint,1,opt,name=after_seq,json=afterSeq,proto3" json:"after_seq,omitempty"`
+	// Restore this interest before replay. Empty watches the dashboard.
+	// Omission retains legacy workbench-wide navigation.
+	Session *string `protobuf:"bytes,2,opt,name=session,proto3,oneof" json:"session,omitempty"`
+	// A single desktop may follow navigation initiated on the host.
+	FollowHost    bool `protobuf:"varint,3,opt,name=follow_host,json=followHost,proto3" json:"follow_host,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -65,6 +70,135 @@ func (x *SubscribeRequest) GetAfterSeq() uint64 {
 	return 0
 }
 
+func (x *SubscribeRequest) GetSession() string {
+	if x != nil && x.Session != nil {
+		return *x.Session
+	}
+	return ""
+}
+
+func (x *SubscribeRequest) GetFollowHost() bool {
+	if x != nil {
+		return x.FollowHost
+	}
+	return false
+}
+
+type EventServiceSnapshotRequest struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Omit to keep the current view. An explicit slug must already be loaded.
+	Session       *string `protobuf:"bytes,1,opt,name=session,proto3,oneof" json:"session,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *EventServiceSnapshotRequest) Reset() {
+	*x = EventServiceSnapshotRequest{}
+	mi := &file_qrouton_v1_events_proto_msgTypes[1]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *EventServiceSnapshotRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*EventServiceSnapshotRequest) ProtoMessage() {}
+
+func (x *EventServiceSnapshotRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_qrouton_v1_events_proto_msgTypes[1]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use EventServiceSnapshotRequest.ProtoReflect.Descriptor instead.
+func (*EventServiceSnapshotRequest) Descriptor() ([]byte, []int) {
+	return file_qrouton_v1_events_proto_rawDescGZIP(), []int{1}
+}
+
+func (x *EventServiceSnapshotRequest) GetSession() string {
+	if x != nil && x.Session != nil {
+		return *x.Session
+	}
+	return ""
+}
+
+type EventServiceSnapshotResponse struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Discard buffered chrome, surfaces and tree updates through this sequence.
+	// Calls and terminal bytes have their own lifetimes.
+	Seq           uint64        `protobuf:"varint,1,opt,name=seq,proto3" json:"seq,omitempty"`
+	Chrome        *ChromeFields `protobuf:"bytes,2,opt,name=chrome,proto3" json:"chrome,omitempty"`
+	Surfaces      *Surfaces     `protobuf:"bytes,3,opt,name=surfaces,proto3" json:"surfaces,omitempty"`
+	Tree          *AgentTree    `protobuf:"bytes,4,opt,name=tree,proto3" json:"tree,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *EventServiceSnapshotResponse) Reset() {
+	*x = EventServiceSnapshotResponse{}
+	mi := &file_qrouton_v1_events_proto_msgTypes[2]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *EventServiceSnapshotResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*EventServiceSnapshotResponse) ProtoMessage() {}
+
+func (x *EventServiceSnapshotResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_qrouton_v1_events_proto_msgTypes[2]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use EventServiceSnapshotResponse.ProtoReflect.Descriptor instead.
+func (*EventServiceSnapshotResponse) Descriptor() ([]byte, []int) {
+	return file_qrouton_v1_events_proto_rawDescGZIP(), []int{2}
+}
+
+func (x *EventServiceSnapshotResponse) GetSeq() uint64 {
+	if x != nil {
+		return x.Seq
+	}
+	return 0
+}
+
+func (x *EventServiceSnapshotResponse) GetChrome() *ChromeFields {
+	if x != nil {
+		return x.Chrome
+	}
+	return nil
+}
+
+func (x *EventServiceSnapshotResponse) GetSurfaces() *Surfaces {
+	if x != nil {
+		return x.Surfaces
+	}
+	return nil
+}
+
+func (x *EventServiceSnapshotResponse) GetTree() *AgentTree {
+	if x != nil {
+		return x.Tree
+	}
+	return nil
+}
+
 type SubscribeResponse struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	Event         *Event                 `protobuf:"bytes,1,opt,name=event,proto3" json:"event,omitempty"`
@@ -74,7 +208,7 @@ type SubscribeResponse struct {
 
 func (x *SubscribeResponse) Reset() {
 	*x = SubscribeResponse{}
-	mi := &file_qrouton_v1_events_proto_msgTypes[1]
+	mi := &file_qrouton_v1_events_proto_msgTypes[3]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -86,7 +220,7 @@ func (x *SubscribeResponse) String() string {
 func (*SubscribeResponse) ProtoMessage() {}
 
 func (x *SubscribeResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_qrouton_v1_events_proto_msgTypes[1]
+	mi := &file_qrouton_v1_events_proto_msgTypes[3]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -99,7 +233,7 @@ func (x *SubscribeResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use SubscribeResponse.ProtoReflect.Descriptor instead.
 func (*SubscribeResponse) Descriptor() ([]byte, []int) {
-	return file_qrouton_v1_events_proto_rawDescGZIP(), []int{1}
+	return file_qrouton_v1_events_proto_rawDescGZIP(), []int{3}
 }
 
 func (x *SubscribeResponse) GetEvent() *Event {
@@ -137,7 +271,7 @@ type Event struct {
 
 func (x *Event) Reset() {
 	*x = Event{}
-	mi := &file_qrouton_v1_events_proto_msgTypes[2]
+	mi := &file_qrouton_v1_events_proto_msgTypes[4]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -149,7 +283,7 @@ func (x *Event) String() string {
 func (*Event) ProtoMessage() {}
 
 func (x *Event) ProtoReflect() protoreflect.Message {
-	mi := &file_qrouton_v1_events_proto_msgTypes[2]
+	mi := &file_qrouton_v1_events_proto_msgTypes[4]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -162,7 +296,7 @@ func (x *Event) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Event.ProtoReflect.Descriptor instead.
 func (*Event) Descriptor() ([]byte, []int) {
-	return file_qrouton_v1_events_proto_rawDescGZIP(), []int{2}
+	return file_qrouton_v1_events_proto_rawDescGZIP(), []int{4}
 }
 
 func (x *Event) GetSeq() uint64 {
@@ -433,7 +567,7 @@ type AgentTreeChanged struct {
 
 func (x *AgentTreeChanged) Reset() {
 	*x = AgentTreeChanged{}
-	mi := &file_qrouton_v1_events_proto_msgTypes[3]
+	mi := &file_qrouton_v1_events_proto_msgTypes[5]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -445,7 +579,7 @@ func (x *AgentTreeChanged) String() string {
 func (*AgentTreeChanged) ProtoMessage() {}
 
 func (x *AgentTreeChanged) ProtoReflect() protoreflect.Message {
-	mi := &file_qrouton_v1_events_proto_msgTypes[3]
+	mi := &file_qrouton_v1_events_proto_msgTypes[5]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -458,7 +592,7 @@ func (x *AgentTreeChanged) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use AgentTreeChanged.ProtoReflect.Descriptor instead.
 func (*AgentTreeChanged) Descriptor() ([]byte, []int) {
-	return file_qrouton_v1_events_proto_rawDescGZIP(), []int{3}
+	return file_qrouton_v1_events_proto_rawDescGZIP(), []int{5}
 }
 
 func (x *AgentTreeChanged) GetSlug() string {
@@ -485,7 +619,7 @@ type WindowContent struct {
 
 func (x *WindowContent) Reset() {
 	*x = WindowContent{}
-	mi := &file_qrouton_v1_events_proto_msgTypes[4]
+	mi := &file_qrouton_v1_events_proto_msgTypes[6]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -497,7 +631,7 @@ func (x *WindowContent) String() string {
 func (*WindowContent) ProtoMessage() {}
 
 func (x *WindowContent) ProtoReflect() protoreflect.Message {
-	mi := &file_qrouton_v1_events_proto_msgTypes[4]
+	mi := &file_qrouton_v1_events_proto_msgTypes[6]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -510,7 +644,7 @@ func (x *WindowContent) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use WindowContent.ProtoReflect.Descriptor instead.
 func (*WindowContent) Descriptor() ([]byte, []int) {
-	return file_qrouton_v1_events_proto_rawDescGZIP(), []int{4}
+	return file_qrouton_v1_events_proto_rawDescGZIP(), []int{6}
 }
 
 func (x *WindowContent) GetId() string {
@@ -537,7 +671,7 @@ type WindowDiagram struct {
 
 func (x *WindowDiagram) Reset() {
 	*x = WindowDiagram{}
-	mi := &file_qrouton_v1_events_proto_msgTypes[5]
+	mi := &file_qrouton_v1_events_proto_msgTypes[7]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -549,7 +683,7 @@ func (x *WindowDiagram) String() string {
 func (*WindowDiagram) ProtoMessage() {}
 
 func (x *WindowDiagram) ProtoReflect() protoreflect.Message {
-	mi := &file_qrouton_v1_events_proto_msgTypes[5]
+	mi := &file_qrouton_v1_events_proto_msgTypes[7]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -562,7 +696,7 @@ func (x *WindowDiagram) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use WindowDiagram.ProtoReflect.Descriptor instead.
 func (*WindowDiagram) Descriptor() ([]byte, []int) {
-	return file_qrouton_v1_events_proto_rawDescGZIP(), []int{5}
+	return file_qrouton_v1_events_proto_rawDescGZIP(), []int{7}
 }
 
 func (x *WindowDiagram) GetId() string {
@@ -588,7 +722,7 @@ type AssemblyRequested struct {
 
 func (x *AssemblyRequested) Reset() {
 	*x = AssemblyRequested{}
-	mi := &file_qrouton_v1_events_proto_msgTypes[6]
+	mi := &file_qrouton_v1_events_proto_msgTypes[8]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -600,7 +734,7 @@ func (x *AssemblyRequested) String() string {
 func (*AssemblyRequested) ProtoMessage() {}
 
 func (x *AssemblyRequested) ProtoReflect() protoreflect.Message {
-	mi := &file_qrouton_v1_events_proto_msgTypes[6]
+	mi := &file_qrouton_v1_events_proto_msgTypes[8]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -613,7 +747,7 @@ func (x *AssemblyRequested) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use AssemblyRequested.ProtoReflect.Descriptor instead.
 func (*AssemblyRequested) Descriptor() ([]byte, []int) {
-	return file_qrouton_v1_events_proto_rawDescGZIP(), []int{6}
+	return file_qrouton_v1_events_proto_rawDescGZIP(), []int{8}
 }
 
 func (x *AssemblyRequested) GetTicket() string {
@@ -632,7 +766,7 @@ type OrgsChanged struct {
 
 func (x *OrgsChanged) Reset() {
 	*x = OrgsChanged{}
-	mi := &file_qrouton_v1_events_proto_msgTypes[7]
+	mi := &file_qrouton_v1_events_proto_msgTypes[9]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -644,7 +778,7 @@ func (x *OrgsChanged) String() string {
 func (*OrgsChanged) ProtoMessage() {}
 
 func (x *OrgsChanged) ProtoReflect() protoreflect.Message {
-	mi := &file_qrouton_v1_events_proto_msgTypes[7]
+	mi := &file_qrouton_v1_events_proto_msgTypes[9]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -657,7 +791,7 @@ func (x *OrgsChanged) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use OrgsChanged.ProtoReflect.Descriptor instead.
 func (*OrgsChanged) Descriptor() ([]byte, []int) {
-	return file_qrouton_v1_events_proto_rawDescGZIP(), []int{7}
+	return file_qrouton_v1_events_proto_rawDescGZIP(), []int{9}
 }
 
 func (x *OrgsChanged) GetOrgs() []string {
@@ -676,7 +810,7 @@ type UIScaleChanged struct {
 
 func (x *UIScaleChanged) Reset() {
 	*x = UIScaleChanged{}
-	mi := &file_qrouton_v1_events_proto_msgTypes[8]
+	mi := &file_qrouton_v1_events_proto_msgTypes[10]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -688,7 +822,7 @@ func (x *UIScaleChanged) String() string {
 func (*UIScaleChanged) ProtoMessage() {}
 
 func (x *UIScaleChanged) ProtoReflect() protoreflect.Message {
-	mi := &file_qrouton_v1_events_proto_msgTypes[8]
+	mi := &file_qrouton_v1_events_proto_msgTypes[10]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -701,7 +835,7 @@ func (x *UIScaleChanged) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use UIScaleChanged.ProtoReflect.Descriptor instead.
 func (*UIScaleChanged) Descriptor() ([]byte, []int) {
-	return file_qrouton_v1_events_proto_rawDescGZIP(), []int{8}
+	return file_qrouton_v1_events_proto_rawDescGZIP(), []int{10}
 }
 
 func (x *UIScaleChanged) GetScale() int32 {
@@ -720,7 +854,7 @@ type Resync struct {
 
 func (x *Resync) Reset() {
 	*x = Resync{}
-	mi := &file_qrouton_v1_events_proto_msgTypes[9]
+	mi := &file_qrouton_v1_events_proto_msgTypes[11]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -732,7 +866,7 @@ func (x *Resync) String() string {
 func (*Resync) ProtoMessage() {}
 
 func (x *Resync) ProtoReflect() protoreflect.Message {
-	mi := &file_qrouton_v1_events_proto_msgTypes[9]
+	mi := &file_qrouton_v1_events_proto_msgTypes[11]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -745,7 +879,7 @@ func (x *Resync) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Resync.ProtoReflect.Descriptor instead.
 func (*Resync) Descriptor() ([]byte, []int) {
-	return file_qrouton_v1_events_proto_rawDescGZIP(), []int{9}
+	return file_qrouton_v1_events_proto_rawDescGZIP(), []int{11}
 }
 
 var File_qrouton_v1_events_proto protoreflect.FileDescriptor
@@ -753,9 +887,23 @@ var File_qrouton_v1_events_proto protoreflect.FileDescriptor
 const file_qrouton_v1_events_proto_rawDesc = "" +
 	"\n" +
 	"\x17qrouton/v1/events.proto\x12\n" +
-	"qrouton.v1\x1a\x19qrouton/v1/assembly.proto\x1a\x1dqrouton/v1/capabilities.proto\x1a\x1aqrouton/v1/dashboard.proto\x1a\x1aqrouton/v1/documents.proto\x1a\x17qrouton/v1/ollama.proto\x1a\x1dqrouton/v1/repositories.proto\x1a\x17qrouton/v1/status.proto\x1a\x1aqrouton/v1/terminals.proto\x1a\x18qrouton/v1/windows.proto\"/\n" +
+	"qrouton.v1\x1a\x19qrouton/v1/assembly.proto\x1a\x1dqrouton/v1/capabilities.proto\x1a\x1aqrouton/v1/dashboard.proto\x1a\x1aqrouton/v1/documents.proto\x1a\x17qrouton/v1/ollama.proto\x1a\x1dqrouton/v1/repositories.proto\x1a\x17qrouton/v1/status.proto\x1a\x1aqrouton/v1/terminals.proto\x1a\x18qrouton/v1/windows.proto\"{\n" +
 	"\x10SubscribeRequest\x12\x1b\n" +
-	"\tafter_seq\x18\x01 \x01(\x04R\bafterSeq\"<\n" +
+	"\tafter_seq\x18\x01 \x01(\x04R\bafterSeq\x12\x1d\n" +
+	"\asession\x18\x02 \x01(\tH\x00R\asession\x88\x01\x01\x12\x1f\n" +
+	"\vfollow_host\x18\x03 \x01(\bR\n" +
+	"followHostB\n" +
+	"\n" +
+	"\b_session\"H\n" +
+	"\x1bEventServiceSnapshotRequest\x12\x1d\n" +
+	"\asession\x18\x01 \x01(\tH\x00R\asession\x88\x01\x01B\n" +
+	"\n" +
+	"\b_session\"\xbf\x01\n" +
+	"\x1cEventServiceSnapshotResponse\x12\x10\n" +
+	"\x03seq\x18\x01 \x01(\x04R\x03seq\x120\n" +
+	"\x06chrome\x18\x02 \x01(\v2\x18.qrouton.v1.ChromeFieldsR\x06chrome\x120\n" +
+	"\bsurfaces\x18\x03 \x01(\v2\x14.qrouton.v1.SurfacesR\bsurfaces\x12)\n" +
+	"\x04tree\x18\x04 \x01(\v2\x15.qrouton.v1.AgentTreeR\x04tree\"<\n" +
 	"\x11SubscribeResponse\x12'\n" +
 	"\x05event\x18\x01 \x01(\v2\x11.qrouton.v1.EventR\x05event\"\xb9\b\n" +
 	"\x05Event\x12\x10\n" +
@@ -794,9 +942,10 @@ const file_qrouton_v1_events_proto_rawDesc = "" +
 	"\x04orgs\x18\x01 \x03(\tR\x04orgs\"&\n" +
 	"\x0eUIScaleChanged\x12\x14\n" +
 	"\x05scale\x18\x01 \x01(\x05R\x05scale\"\b\n" +
-	"\x06Resync2Z\n" +
+	"\x06Resync2\xb9\x01\n" +
 	"\fEventService\x12J\n" +
-	"\tSubscribe\x12\x1c.qrouton.v1.SubscribeRequest\x1a\x1d.qrouton.v1.SubscribeResponse0\x01BDZBgithub.com/kieranajp/qrouton/internal/api/gen/qrouton/v1;qroutonv1b\x06proto3"
+	"\tSubscribe\x12\x1c.qrouton.v1.SubscribeRequest\x1a\x1d.qrouton.v1.SubscribeResponse0\x01\x12]\n" +
+	"\bSnapshot\x12'.qrouton.v1.EventServiceSnapshotRequest\x1a(.qrouton.v1.EventServiceSnapshotResponseBDZBgithub.com/kieranajp/qrouton/internal/api/gen/qrouton/v1;qroutonv1b\x06proto3"
 
 var (
 	file_qrouton_v1_events_proto_rawDescOnce sync.Once
@@ -810,59 +959,66 @@ func file_qrouton_v1_events_proto_rawDescGZIP() []byte {
 	return file_qrouton_v1_events_proto_rawDescData
 }
 
-var file_qrouton_v1_events_proto_msgTypes = make([]protoimpl.MessageInfo, 10)
+var file_qrouton_v1_events_proto_msgTypes = make([]protoimpl.MessageInfo, 12)
 var file_qrouton_v1_events_proto_goTypes = []any{
-	(*SubscribeRequest)(nil),  // 0: qrouton.v1.SubscribeRequest
-	(*SubscribeResponse)(nil), // 1: qrouton.v1.SubscribeResponse
-	(*Event)(nil),             // 2: qrouton.v1.Event
-	(*AgentTreeChanged)(nil),  // 3: qrouton.v1.AgentTreeChanged
-	(*WindowContent)(nil),     // 4: qrouton.v1.WindowContent
-	(*WindowDiagram)(nil),     // 5: qrouton.v1.WindowDiagram
-	(*AssemblyRequested)(nil), // 6: qrouton.v1.AssemblyRequested
-	(*OrgsChanged)(nil),       // 7: qrouton.v1.OrgsChanged
-	(*UIScaleChanged)(nil),    // 8: qrouton.v1.UIScaleChanged
-	(*Resync)(nil),            // 9: qrouton.v1.Resync
-	(*OllamaStatus)(nil),      // 10: qrouton.v1.OllamaStatus
-	(*ChromeFields)(nil),      // 11: qrouton.v1.ChromeFields
-	(*Surfaces)(nil),          // 12: qrouton.v1.Surfaces
-	(*TerminalOutput)(nil),    // 13: qrouton.v1.TerminalOutput
-	(*TerminalExit)(nil),      // 14: qrouton.v1.TerminalExit
-	(*RepositoryRefresh)(nil), // 15: qrouton.v1.RepositoryRefresh
-	(*AssemblyProgress)(nil),  // 16: qrouton.v1.AssemblyProgress
-	(*DashboardStatus)(nil),   // 17: qrouton.v1.DashboardStatus
-	(*CapabilityRequest)(nil), // 18: qrouton.v1.CapabilityRequest
-	(*AgentTree)(nil),         // 19: qrouton.v1.AgentTree
-	(*Document)(nil),          // 20: qrouton.v1.Document
-	(*RenderedDiagram)(nil),   // 21: qrouton.v1.RenderedDiagram
+	(*SubscribeRequest)(nil),             // 0: qrouton.v1.SubscribeRequest
+	(*EventServiceSnapshotRequest)(nil),  // 1: qrouton.v1.EventServiceSnapshotRequest
+	(*EventServiceSnapshotResponse)(nil), // 2: qrouton.v1.EventServiceSnapshotResponse
+	(*SubscribeResponse)(nil),            // 3: qrouton.v1.SubscribeResponse
+	(*Event)(nil),                        // 4: qrouton.v1.Event
+	(*AgentTreeChanged)(nil),             // 5: qrouton.v1.AgentTreeChanged
+	(*WindowContent)(nil),                // 6: qrouton.v1.WindowContent
+	(*WindowDiagram)(nil),                // 7: qrouton.v1.WindowDiagram
+	(*AssemblyRequested)(nil),            // 8: qrouton.v1.AssemblyRequested
+	(*OrgsChanged)(nil),                  // 9: qrouton.v1.OrgsChanged
+	(*UIScaleChanged)(nil),               // 10: qrouton.v1.UIScaleChanged
+	(*Resync)(nil),                       // 11: qrouton.v1.Resync
+	(*ChromeFields)(nil),                 // 12: qrouton.v1.ChromeFields
+	(*Surfaces)(nil),                     // 13: qrouton.v1.Surfaces
+	(*AgentTree)(nil),                    // 14: qrouton.v1.AgentTree
+	(*OllamaStatus)(nil),                 // 15: qrouton.v1.OllamaStatus
+	(*TerminalOutput)(nil),               // 16: qrouton.v1.TerminalOutput
+	(*TerminalExit)(nil),                 // 17: qrouton.v1.TerminalExit
+	(*RepositoryRefresh)(nil),            // 18: qrouton.v1.RepositoryRefresh
+	(*AssemblyProgress)(nil),             // 19: qrouton.v1.AssemblyProgress
+	(*DashboardStatus)(nil),              // 20: qrouton.v1.DashboardStatus
+	(*CapabilityRequest)(nil),            // 21: qrouton.v1.CapabilityRequest
+	(*Document)(nil),                     // 22: qrouton.v1.Document
+	(*RenderedDiagram)(nil),              // 23: qrouton.v1.RenderedDiagram
 }
 var file_qrouton_v1_events_proto_depIdxs = []int32{
-	2,  // 0: qrouton.v1.SubscribeResponse.event:type_name -> qrouton.v1.Event
-	10, // 1: qrouton.v1.Event.ollama:type_name -> qrouton.v1.OllamaStatus
-	11, // 2: qrouton.v1.Event.chrome:type_name -> qrouton.v1.ChromeFields
-	3,  // 3: qrouton.v1.Event.agent_tree:type_name -> qrouton.v1.AgentTreeChanged
-	12, // 4: qrouton.v1.Event.windows_opened:type_name -> qrouton.v1.Surfaces
-	4,  // 5: qrouton.v1.Event.window_content:type_name -> qrouton.v1.WindowContent
-	5,  // 6: qrouton.v1.Event.window_diagram:type_name -> qrouton.v1.WindowDiagram
-	13, // 7: qrouton.v1.Event.terminal_output:type_name -> qrouton.v1.TerminalOutput
-	14, // 8: qrouton.v1.Event.terminal_exit:type_name -> qrouton.v1.TerminalExit
-	15, // 9: qrouton.v1.Event.repository_refresh:type_name -> qrouton.v1.RepositoryRefresh
-	16, // 10: qrouton.v1.Event.assembly_progress:type_name -> qrouton.v1.AssemblyProgress
-	6,  // 11: qrouton.v1.Event.assembly_requested:type_name -> qrouton.v1.AssemblyRequested
-	7,  // 12: qrouton.v1.Event.orgs_changed:type_name -> qrouton.v1.OrgsChanged
-	8,  // 13: qrouton.v1.Event.ui_scale:type_name -> qrouton.v1.UIScaleChanged
-	9,  // 14: qrouton.v1.Event.resync:type_name -> qrouton.v1.Resync
-	17, // 15: qrouton.v1.Event.dashboard:type_name -> qrouton.v1.DashboardStatus
-	18, // 16: qrouton.v1.Event.capability_request:type_name -> qrouton.v1.CapabilityRequest
-	19, // 17: qrouton.v1.AgentTreeChanged.tree:type_name -> qrouton.v1.AgentTree
-	20, // 18: qrouton.v1.WindowContent.document:type_name -> qrouton.v1.Document
-	21, // 19: qrouton.v1.WindowDiagram.diagram:type_name -> qrouton.v1.RenderedDiagram
-	0,  // 20: qrouton.v1.EventService.Subscribe:input_type -> qrouton.v1.SubscribeRequest
-	1,  // 21: qrouton.v1.EventService.Subscribe:output_type -> qrouton.v1.SubscribeResponse
-	21, // [21:22] is the sub-list for method output_type
-	20, // [20:21] is the sub-list for method input_type
-	20, // [20:20] is the sub-list for extension type_name
-	20, // [20:20] is the sub-list for extension extendee
-	0,  // [0:20] is the sub-list for field type_name
+	12, // 0: qrouton.v1.EventServiceSnapshotResponse.chrome:type_name -> qrouton.v1.ChromeFields
+	13, // 1: qrouton.v1.EventServiceSnapshotResponse.surfaces:type_name -> qrouton.v1.Surfaces
+	14, // 2: qrouton.v1.EventServiceSnapshotResponse.tree:type_name -> qrouton.v1.AgentTree
+	4,  // 3: qrouton.v1.SubscribeResponse.event:type_name -> qrouton.v1.Event
+	15, // 4: qrouton.v1.Event.ollama:type_name -> qrouton.v1.OllamaStatus
+	12, // 5: qrouton.v1.Event.chrome:type_name -> qrouton.v1.ChromeFields
+	5,  // 6: qrouton.v1.Event.agent_tree:type_name -> qrouton.v1.AgentTreeChanged
+	13, // 7: qrouton.v1.Event.windows_opened:type_name -> qrouton.v1.Surfaces
+	6,  // 8: qrouton.v1.Event.window_content:type_name -> qrouton.v1.WindowContent
+	7,  // 9: qrouton.v1.Event.window_diagram:type_name -> qrouton.v1.WindowDiagram
+	16, // 10: qrouton.v1.Event.terminal_output:type_name -> qrouton.v1.TerminalOutput
+	17, // 11: qrouton.v1.Event.terminal_exit:type_name -> qrouton.v1.TerminalExit
+	18, // 12: qrouton.v1.Event.repository_refresh:type_name -> qrouton.v1.RepositoryRefresh
+	19, // 13: qrouton.v1.Event.assembly_progress:type_name -> qrouton.v1.AssemblyProgress
+	8,  // 14: qrouton.v1.Event.assembly_requested:type_name -> qrouton.v1.AssemblyRequested
+	9,  // 15: qrouton.v1.Event.orgs_changed:type_name -> qrouton.v1.OrgsChanged
+	10, // 16: qrouton.v1.Event.ui_scale:type_name -> qrouton.v1.UIScaleChanged
+	11, // 17: qrouton.v1.Event.resync:type_name -> qrouton.v1.Resync
+	20, // 18: qrouton.v1.Event.dashboard:type_name -> qrouton.v1.DashboardStatus
+	21, // 19: qrouton.v1.Event.capability_request:type_name -> qrouton.v1.CapabilityRequest
+	14, // 20: qrouton.v1.AgentTreeChanged.tree:type_name -> qrouton.v1.AgentTree
+	22, // 21: qrouton.v1.WindowContent.document:type_name -> qrouton.v1.Document
+	23, // 22: qrouton.v1.WindowDiagram.diagram:type_name -> qrouton.v1.RenderedDiagram
+	0,  // 23: qrouton.v1.EventService.Subscribe:input_type -> qrouton.v1.SubscribeRequest
+	1,  // 24: qrouton.v1.EventService.Snapshot:input_type -> qrouton.v1.EventServiceSnapshotRequest
+	3,  // 25: qrouton.v1.EventService.Subscribe:output_type -> qrouton.v1.SubscribeResponse
+	2,  // 26: qrouton.v1.EventService.Snapshot:output_type -> qrouton.v1.EventServiceSnapshotResponse
+	25, // [25:27] is the sub-list for method output_type
+	23, // [23:25] is the sub-list for method input_type
+	23, // [23:23] is the sub-list for extension type_name
+	23, // [23:23] is the sub-list for extension extendee
+	0,  // [0:23] is the sub-list for field type_name
 }
 
 func init() { file_qrouton_v1_events_proto_init() }
@@ -879,7 +1035,9 @@ func file_qrouton_v1_events_proto_init() {
 	file_qrouton_v1_status_proto_init()
 	file_qrouton_v1_terminals_proto_init()
 	file_qrouton_v1_windows_proto_init()
-	file_qrouton_v1_events_proto_msgTypes[2].OneofWrappers = []any{
+	file_qrouton_v1_events_proto_msgTypes[0].OneofWrappers = []any{}
+	file_qrouton_v1_events_proto_msgTypes[1].OneofWrappers = []any{}
+	file_qrouton_v1_events_proto_msgTypes[4].OneofWrappers = []any{
 		(*Event_Ollama)(nil),
 		(*Event_Chrome)(nil),
 		(*Event_AgentTree)(nil),
@@ -903,7 +1061,7 @@ func file_qrouton_v1_events_proto_init() {
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_qrouton_v1_events_proto_rawDesc), len(file_qrouton_v1_events_proto_rawDesc)),
 			NumEnums:      0,
-			NumMessages:   10,
+			NumMessages:   12,
 			NumExtensions: 0,
 			NumServices:   1,
 		},

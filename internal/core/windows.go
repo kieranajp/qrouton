@@ -54,18 +54,22 @@ func (w *Windows) OpenShell(slug string) (string, error) {
 // OpenDocument returns the window already showing the named document, or opens
 // one. The name is session-relative.
 func (w *Windows) OpenDocument(slug, name string) (string, error) {
-	return w.showDocument(slug, name, workbench.LineSpan{}, nil)
+	return w.OpenDocumentAt(slug, name, 0)
 }
 
-// OpenDocumentAt opens a session's document at a one-based line, or moves the
-// tab already showing it there. The session need not be on screen.
+// OpenDocumentAt opens a session's document at a one-based line. Zero keeps
+// the position of a document already open.
 func (w *Windows) OpenDocumentAt(slug, name string, line int) (string, error) {
-	return w.showDocument(slug, name, workbench.LineSpan{Line: line}, func(id string) error { return w.focusLine(id, line) })
+	return w.showDocument(slug, name, line, nil)
 }
 
-// showDocument selects the tab showing a document, aiming it first, or opens
-// one already at span, so a page loading it never reads it unaimed.
-func (w *Windows) showDocument(slug, name string, span workbench.LineSpan, aim func(id string) error) (string, error) {
+// OpenDocumentInView shares the tab, leaving the choice and scroll position
+// to the caller. A terminal editor has no rendered document to scroll.
+func (w *Windows) OpenDocumentInView(slug, name string, line int, show func(string, *Document) error) (string, error) {
+	return w.showDocument(slug, name, line, show)
+}
+
+func (w *Windows) showDocument(slug, name string, line int, show func(string, *Document) error) (string, error) {
 	if name == "" {
 		return "", ErrNoDocumentName
 	}
@@ -73,7 +77,10 @@ func (w *Windows) showDocument(slug, name string, span workbench.LineSpan, aim f
 	if owner == nil {
 		return "", UnknownSession(slug)
 	}
-	return w.showOrOpen(owner, name, aim, func() (string, error) {
+	w.sourceMu.Lock()
+	defer w.sourceMu.Unlock()
+	id, exists := w.showing(owner, name)
+	if !exists {
 		if w.newDocument == nil {
 			return "", ErrNoEditorCommand
 		}
@@ -81,9 +88,35 @@ func (w *Windows) showDocument(slug, name string, span workbench.LineSpan, aim f
 		if err != nil {
 			return "", err
 		}
-		opts.Span = span
-		return w.openStructural(owner, opts)
-	})
+		if show == nil {
+			opts.Span = workbench.LineSpan{Line: line}
+		}
+		id, err = w.openStructural(owner, opts)
+		if err != nil {
+			return "", err
+		}
+	}
+	if show != nil {
+		var doc *Document
+		if line > 0 {
+			if err := w.with(id, func(window *agentWindow) error {
+				if _, ok := window.document(); ok {
+					value := documentFor(window)
+					doc = &value
+				}
+				return nil
+			}); err != nil {
+				return "", err
+			}
+		}
+		return id, show(id, doc)
+	}
+	if exists && line != 0 {
+		if err := w.focusLine(id, line); err != nil {
+			return "", err
+		}
+	}
+	return id, w.selectWindow(owner, id)
 }
 
 // focusLine points a rendered document at a line and pushes it, so its page
