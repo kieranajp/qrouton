@@ -47,7 +47,7 @@ type ChromeFields struct {
 	Stickers            []*Sticker             `protobuf:"bytes,20,rep,name=stickers,proto3" json:"stickers,omitempty"`
 	SessionSummary      *SessionSummary        `protobuf:"bytes,21,opt,name=session_summary,json=sessionSummary,proto3" json:"session_summary,omitempty"`
 	PullRequests        *PullRequestList       `protobuf:"bytes,22,opt,name=pull_requests,json=pullRequests,proto3" json:"pull_requests,omitempty"`
-	SessionDigest       *SessionDigest         `protobuf:"bytes,23,opt,name=session_digest,json=sessionDigest,proto3" json:"session_digest,omitempty"`
+	SessionBrief        *SessionBrief          `protobuf:"bytes,23,opt,name=session_brief,json=sessionBrief,proto3" json:"session_brief,omitempty"`
 	PickerId            string                 `protobuf:"bytes,24,opt,name=picker_id,json=pickerID,proto3" json:"picker_id,omitempty"`
 	Profiles            []*RunnerProfiles      `protobuf:"bytes,25,rep,name=profiles,proto3" json:"profiles,omitempty"`
 	Todos               []*TodoItem            `protobuf:"bytes,26,rep,name=todos,proto3" json:"todos,omitempty"`
@@ -240,9 +240,9 @@ func (x *ChromeFields) GetPullRequests() *PullRequestList {
 	return nil
 }
 
-func (x *ChromeFields) GetSessionDigest() *SessionDigest {
+func (x *ChromeFields) GetSessionBrief() *SessionBrief {
 	if x != nil {
-		return x.SessionDigest
+		return x.SessionBrief
 	}
 	return nil
 }
@@ -335,7 +335,7 @@ func (x *SessionSummary) GetAt() string {
 	return ""
 }
 
-type SessionDigest struct {
+type SessionBrief struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	Text          string                 `protobuf:"bytes,1,opt,name=text,proto3" json:"text,omitempty"`
 	At            string                 `protobuf:"bytes,2,opt,name=at,proto3" json:"at,omitempty"`
@@ -343,20 +343,20 @@ type SessionDigest struct {
 	sizeCache     protoimpl.SizeCache
 }
 
-func (x *SessionDigest) Reset() {
-	*x = SessionDigest{}
+func (x *SessionBrief) Reset() {
+	*x = SessionBrief{}
 	mi := &file_qrouton_v1_status_proto_msgTypes[2]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
 
-func (x *SessionDigest) String() string {
+func (x *SessionBrief) String() string {
 	return protoimpl.X.MessageStringOf(x)
 }
 
-func (*SessionDigest) ProtoMessage() {}
+func (*SessionBrief) ProtoMessage() {}
 
-func (x *SessionDigest) ProtoReflect() protoreflect.Message {
+func (x *SessionBrief) ProtoReflect() protoreflect.Message {
 	mi := &file_qrouton_v1_status_proto_msgTypes[2]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
@@ -368,19 +368,19 @@ func (x *SessionDigest) ProtoReflect() protoreflect.Message {
 	return mi.MessageOf(x)
 }
 
-// Deprecated: Use SessionDigest.ProtoReflect.Descriptor instead.
-func (*SessionDigest) Descriptor() ([]byte, []int) {
+// Deprecated: Use SessionBrief.ProtoReflect.Descriptor instead.
+func (*SessionBrief) Descriptor() ([]byte, []int) {
 	return file_qrouton_v1_status_proto_rawDescGZIP(), []int{2}
 }
 
-func (x *SessionDigest) GetText() string {
+func (x *SessionBrief) GetText() string {
 	if x != nil {
 		return x.Text
 	}
 	return ""
 }
 
-func (x *SessionDigest) GetAt() string {
+func (x *SessionBrief) GetAt() string {
 	if x != nil {
 		return x.At
 	}
@@ -1860,7 +1860,7 @@ var File_qrouton_v1_status_proto protoreflect.FileDescriptor
 const file_qrouton_v1_status_proto_rawDesc = "" +
 	"\n" +
 	"\x17qrouton/v1/status.proto\x12\n" +
-	"qrouton.v1\x1a\x1fgoogle/protobuf/timestamp.proto\"\x8c\t\n" +
+	"qrouton.v1\x1a\x1fgoogle/protobuf/timestamp.proto\"\x89\t\n" +
 	"\fChromeFields\x12\"\n" +
 	"\rbug_report_id\x18\x01 \x01(\tR\vbugReportID\x12*\n" +
 	"\x11bug_report_status\x18\x02 \x01(\tR\x0fbugReportStatus\x12(\n" +
@@ -1885,8 +1885,8 @@ const file_qrouton_v1_status_proto_rawDesc = "" +
 	"\aplacing\x18\x13 \x01(\bR\aplacing\x12/\n" +
 	"\bstickers\x18\x14 \x03(\v2\x13.qrouton.v1.StickerR\bstickers\x12C\n" +
 	"\x0fsession_summary\x18\x15 \x01(\v2\x1a.qrouton.v1.SessionSummaryR\x0esessionSummary\x12@\n" +
-	"\rpull_requests\x18\x16 \x01(\v2\x1b.qrouton.v1.PullRequestListR\fpullRequests\x12@\n" +
-	"\x0esession_digest\x18\x17 \x01(\v2\x19.qrouton.v1.SessionDigestR\rsessionDigest\x12\x1b\n" +
+	"\rpull_requests\x18\x16 \x01(\v2\x1b.qrouton.v1.PullRequestListR\fpullRequests\x12=\n" +
+	"\rsession_brief\x18\x17 \x01(\v2\x18.qrouton.v1.SessionBriefR\fsessionBrief\x12\x1b\n" +
 	"\tpicker_id\x18\x18 \x01(\tR\bpickerID\x126\n" +
 	"\bprofiles\x18\x19 \x03(\v2\x1a.qrouton.v1.RunnerProfilesR\bprofiles\x12*\n" +
 	"\x05todos\x18\x1a \x03(\v2\x14.qrouton.v1.TodoItemR\x05todos\x12?\n" +
@@ -1894,8 +1894,8 @@ const file_qrouton_v1_status_proto_rawDesc = "" +
 	"\x0eSessionSummary\x12\x12\n" +
 	"\x04text\x18\x01 \x01(\tR\x04text\x12\x14\n" +
 	"\x05stage\x18\x02 \x01(\tR\x05stage\x12\x0e\n" +
-	"\x02at\x18\x03 \x01(\tR\x02at\"3\n" +
-	"\rSessionDigest\x12\x12\n" +
+	"\x02at\x18\x03 \x01(\tR\x02at\"2\n" +
+	"\fSessionBrief\x12\x12\n" +
 	"\x04text\x18\x01 \x01(\tR\x04text\x12\x0e\n" +
 	"\x02at\x18\x02 \x01(\tR\x02at\"e\n" +
 	"\x0fPullRequestList\x123\n" +
@@ -2045,7 +2045,7 @@ var file_qrouton_v1_status_proto_msgTypes = make([]protoimpl.MessageInfo, 21)
 var file_qrouton_v1_status_proto_goTypes = []any{
 	(*ChromeFields)(nil),          // 0: qrouton.v1.ChromeFields
 	(*SessionSummary)(nil),        // 1: qrouton.v1.SessionSummary
-	(*SessionDigest)(nil),         // 2: qrouton.v1.SessionDigest
+	(*SessionBrief)(nil),          // 2: qrouton.v1.SessionBrief
 	(*PullRequestList)(nil),       // 3: qrouton.v1.PullRequestList
 	(*GitHubPullRequest)(nil),     // 4: qrouton.v1.GitHubPullRequest
 	(*SessionRow)(nil),            // 5: qrouton.v1.SessionRow
@@ -2076,7 +2076,7 @@ var file_qrouton_v1_status_proto_depIdxs = []int32{
 	11, // 6: qrouton.v1.ChromeFields.stickers:type_name -> qrouton.v1.Sticker
 	1,  // 7: qrouton.v1.ChromeFields.session_summary:type_name -> qrouton.v1.SessionSummary
 	3,  // 8: qrouton.v1.ChromeFields.pull_requests:type_name -> qrouton.v1.PullRequestList
-	2,  // 9: qrouton.v1.ChromeFields.session_digest:type_name -> qrouton.v1.SessionDigest
+	2,  // 9: qrouton.v1.ChromeFields.session_brief:type_name -> qrouton.v1.SessionBrief
 	9,  // 10: qrouton.v1.ChromeFields.profiles:type_name -> qrouton.v1.RunnerProfiles
 	6,  // 11: qrouton.v1.ChromeFields.todos:type_name -> qrouton.v1.TodoItem
 	7,  // 12: qrouton.v1.ChromeFields.todo_documents:type_name -> qrouton.v1.TodoDocument

@@ -30,7 +30,7 @@ message ChromeFields {
   repeated Sticker stickers = 20;
   SessionSummary session_summary = 21;
   PullRequestList pull_requests = 22;
-  SessionDigest session_digest = 23;
+  SessionBrief session_brief = 23;
   string picker_id = 24 [json_name = "pickerID"];
   repeated RunnerProfiles profiles = 25;
   repeated TodoItem todos = 26;
@@ -43,7 +43,7 @@ message SessionSummary {
   string at = 3;
 }
 
-message SessionDigest {
+message SessionBrief {
   string text = 1;
   string at = 2;
 }

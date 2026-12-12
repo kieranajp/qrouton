@@ -13,6 +13,7 @@ import (
 	"github.com/kieranajp/qrouton/internal/gittest"
 	"github.com/kieranajp/qrouton/internal/kinds"
 	"github.com/kieranajp/qrouton/internal/session"
+	"github.com/kieranajp/qrouton/internal/sessionpaths"
 	"github.com/kieranajp/qrouton/prompts"
 )
 
@@ -109,20 +110,55 @@ func TestReadCopiesSessionSummary(t *testing.T) {
 	}
 }
 
-func TestReadLeavesSessionDigestEmptyWithoutDigest(t *testing.T) {
+func TestReadLeavesSessionBriefEmptyWithoutDigest(t *testing.T) {
 	dir := sessionDir(t, t.TempDir(), session.Manifest{Slug: "quiet"})
-	if got := Read(dir).SessionDigest; got != (SessionDigest{}) {
-		t.Fatalf("session digest = %#v, want empty", got)
+	if got := Read(dir).SessionBrief; got != (SessionBrief{}) {
+		t.Fatalf("session brief = %#v, want empty", got)
 	}
 }
 
-func TestReadCopiesSessionDigest(t *testing.T) {
+func TestBriefTracksDiskAndFallsBackOnlyWhenAbsent(t *testing.T) {
+	root := t.TempDir()
+	dir := sessionDir(t, root, session.Manifest{Slug: "work", Digest: session.Digest{Text: "legacy"}})
+	other := sessionDir(t, root, session.Manifest{Slug: "other"})
+	path := sessionpaths.Brief(dir)
+	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	for _, body := range []string{"## Intent\n" + strings.Repeat("x", 700), "edited", ""} {
+		if err := os.WriteFile(path, []byte(body), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		info, err := os.Stat(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		want := SessionBrief{Text: body}
+		if body != "" {
+			want.At = info.ModTime().UTC().Format(time.RFC3339)
+		}
+		if got := Read(dir).SessionBrief; got != want {
+			t.Fatalf("brief = %#v, want %#v", got, want)
+		}
+		if got := Read(other).SessionBrief; got != (SessionBrief{}) {
+			t.Fatalf("brief leaked: %#v", got)
+		}
+	}
+	if err := os.Remove(path); err != nil {
+		t.Fatal(err)
+	}
+	if got := Read(dir).SessionBrief.Text; got != "legacy" {
+		t.Fatalf("fallback = %q", got)
+	}
+}
+
+func TestReadCopiesLegacyDigest(t *testing.T) {
 	at := time.Date(2026, 10, 11, 14, 58, 14, 0, time.UTC)
 	dir := sessionDir(t, t.TempDir(), session.Manifest{Slug: "told",
 		Digest: session.Digest{Text: "Plan written.\nWaiting on approval.", At: at}})
-	want := SessionDigest{Text: "Plan written.\nWaiting on approval.", At: "2026-10-11T14:58:14Z"}
-	if got := Read(dir).SessionDigest; got != want {
-		t.Fatalf("session digest = %#v, want %#v", got, want)
+	want := SessionBrief{Text: "Plan written.\nWaiting on approval.", At: "2026-10-11T14:58:14Z"}
+	if got := Read(dir).SessionBrief; got != want {
+		t.Fatalf("session brief = %#v, want %#v", got, want)
 	}
 }
 

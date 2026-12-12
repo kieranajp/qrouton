@@ -15,7 +15,6 @@ var (
 	ErrNameRequired         = errors.New("name is required")
 	ErrSummaryRequired      = errors.New("summary is required")
 	ErrSummaryStage         = errors.New("stage must be research, plan or implement")
-	ErrDigestRequired       = errors.New("digest is required")
 	ErrDiffBaseOption       = errors.New("base must be a ref or range, not a git option")
 	ErrDiffUnstagedMixed    = errors.New("unstaged cannot be combined with staged or base")
 
@@ -34,8 +33,4 @@ func windowGone(name string) error {
 
 func summaryTooLong(count int) error {
 	return fmt.Errorf("summary is %d characters; the limit is %d, so shorten it and call again", count, summaryLimit)
-}
-
-func digestTooLong(count int) error {
-	return fmt.Errorf("digest is %d characters; the limit is %d, so shorten it and call again", count, digestLimit)
 }
