@@ -74,7 +74,7 @@ func Serve(kernel *core.Core, remote *Remote, socket, build string) (*InProcess,
 	qroutonv1.RegisterEventServiceServer(server, &eventService{hub: hub})
 	qroutonv1.RegisterCapabilityServiceServer(server, &capabilityService{remote: remote})
 	qroutonv1.RegisterTerminalServiceServer(server, &terminalService{core: kernel, hub: hub})
-	qroutonv1.RegisterWindowServiceServer(server, &windowService{windows: kernel.Windows})
+	qroutonv1.RegisterWindowServiceServer(server, &windowService{windows: kernel.Windows, sessions: kernel.Sessions})
 	qroutonv1.RegisterAssetServiceServer(server, &assetService{windows: kernel.Windows})
 	qroutonv1.RegisterSessionServiceServer(server, &sessionService{sessions: kernel.Sessions, assembly: kernel.Assembly})
 	qroutonv1.RegisterBugReportServiceServer(server, &bugReportService{reports: kernel.BugReports})

@@ -523,7 +523,9 @@ func (x *AssetSelection) GetRevision() uint32 {
 }
 
 type WindowServiceOpenShellRequest struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Only legacy clients omit the session to use the one on screen.
+	Session       *string `protobuf:"bytes,1,opt,name=session,proto3,oneof" json:"session,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -556,6 +558,13 @@ func (x *WindowServiceOpenShellRequest) ProtoReflect() protoreflect.Message {
 // Deprecated: Use WindowServiceOpenShellRequest.ProtoReflect.Descriptor instead.
 func (*WindowServiceOpenShellRequest) Descriptor() ([]byte, []int) {
 	return file_qrouton_v1_windows_proto_rawDescGZIP(), []int{8}
+}
+
+func (x *WindowServiceOpenShellRequest) GetSession() string {
+	if x != nil && x.Session != nil {
+		return *x.Session
+	}
+	return ""
 }
 
 type WindowServiceOpenShellResponse struct {
@@ -603,8 +612,12 @@ func (x *WindowServiceOpenShellResponse) GetWindowId() string {
 }
 
 type WindowServiceOpenDocumentRequest struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	Name          string                 `protobuf:"bytes,1,opt,name=name,proto3" json:"name,omitempty"`
+	state protoimpl.MessageState `protogen:"open.v1"`
+	Name  string                 `protobuf:"bytes,1,opt,name=name,proto3" json:"name,omitempty"`
+	// Only legacy clients omit the session to use the one on screen.
+	Session *string `protobuf:"bytes,2,opt,name=session,proto3,oneof" json:"session,omitempty"`
+	// A one-based line to show, including when the document is already open.
+	Line          *int32 `protobuf:"varint,3,opt,name=line,proto3,oneof" json:"line,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -644,6 +657,20 @@ func (x *WindowServiceOpenDocumentRequest) GetName() string {
 		return x.Name
 	}
 	return ""
+}
+
+func (x *WindowServiceOpenDocumentRequest) GetSession() string {
+	if x != nil && x.Session != nil {
+		return *x.Session
+	}
+	return ""
+}
+
+func (x *WindowServiceOpenDocumentRequest) GetLine() int32 {
+	if x != nil && x.Line != nil {
+		return *x.Line
+	}
+	return 0
 }
 
 type WindowServiceOpenDocumentResponse struct {
@@ -1906,12 +1933,20 @@ const file_qrouton_v1_windows_proto_rawDesc = "" +
 	"\x0eAssetSelection\x12#\n" +
 	"\rcurrent_index\x18\x01 \x01(\x05R\fcurrentIndex\x12\x14\n" +
 	"\x05count\x18\x02 \x01(\x05R\x05count\x12\x1a\n" +
-	"\brevision\x18\x03 \x01(\rR\brevision\"\x1f\n" +
-	"\x1dWindowServiceOpenShellRequest\"=\n" +
+	"\brevision\x18\x03 \x01(\rR\brevision\"J\n" +
+	"\x1dWindowServiceOpenShellRequest\x12\x1d\n" +
+	"\asession\x18\x01 \x01(\tH\x00R\asession\x88\x01\x01B\n" +
+	"\n" +
+	"\b_session\"=\n" +
 	"\x1eWindowServiceOpenShellResponse\x12\x1b\n" +
-	"\twindow_id\x18\x01 \x01(\tR\bwindowId\"6\n" +
+	"\twindow_id\x18\x01 \x01(\tR\bwindowId\"\x83\x01\n" +
 	" WindowServiceOpenDocumentRequest\x12\x12\n" +
-	"\x04name\x18\x01 \x01(\tR\x04name\"@\n" +
+	"\x04name\x18\x01 \x01(\tR\x04name\x12\x1d\n" +
+	"\asession\x18\x02 \x01(\tH\x00R\asession\x88\x01\x01\x12\x17\n" +
+	"\x04line\x18\x03 \x01(\x05H\x01R\x04line\x88\x01\x01B\n" +
+	"\n" +
+	"\b_sessionB\a\n" +
+	"\x05_line\"@\n" +
 	"!WindowServiceOpenDocumentResponse\x12\x1b\n" +
 	"\twindow_id\x18\x01 \x01(\tR\bwindowId\"S\n" +
 	"\x1aWindowServiceSelectRequest\x12\x18\n" +
@@ -2103,6 +2138,8 @@ func file_qrouton_v1_windows_proto_init() {
 	}
 	file_qrouton_v1_documents_proto_init()
 	file_qrouton_v1_terminals_proto_init()
+	file_qrouton_v1_windows_proto_msgTypes[8].OneofWrappers = []any{}
+	file_qrouton_v1_windows_proto_msgTypes[10].OneofWrappers = []any{}
 	type x struct{}
 	out := protoimpl.TypeBuilder{
 		File: protoimpl.DescBuilder{

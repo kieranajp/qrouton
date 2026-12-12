@@ -1301,7 +1301,7 @@ func TestOverviewWindowOpensInPlaceOfAShell(t *testing.T) {
 		t.Fatalf("first tab = %+v, want the Overview tab", tab)
 	}
 
-	id, err := windows.OpenShell()
+	id, err := windows.OpenShell(owner.Slug())
 	if err != nil {
 		t.Fatal(err)
 	}

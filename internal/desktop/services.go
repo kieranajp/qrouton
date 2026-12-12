@@ -5,6 +5,7 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"errors"
+	"sync/atomic"
 
 	"github.com/kieranajp/qrouton/internal/api"
 	qroutonv1 "github.com/kieranajp/qrouton/internal/api/gen/qrouton/v1"
@@ -195,17 +196,18 @@ func decodeInput(encoded string) ([]byte, error) {
 }
 
 type Windows struct {
+	chrome    *Chrome
 	windows   qroutonv1.WindowServiceClient
 	terminals *terminals
 }
 
 func (w *Windows) OpenShell() (string, error) {
-	resp, err := w.windows.OpenShell(context.Background(), &qroutonv1.WindowServiceOpenShellRequest{})
+	resp, err := w.windows.OpenShell(context.Background(), &qroutonv1.WindowServiceOpenShellRequest{Session: w.chrome.target()})
 	return resp.GetWindowId(), api.FromStatus(err)
 }
 
 func (w *Windows) OpenDocument(name string) (string, error) {
-	resp, err := w.windows.OpenDocument(context.Background(), &qroutonv1.WindowServiceOpenDocumentRequest{Name: name})
+	resp, err := w.windows.OpenDocument(context.Background(), &qroutonv1.WindowServiceOpenDocumentRequest{Session: w.chrome.target(), Name: name})
 	return resp.GetWindowId(), api.FromStatus(err)
 }
 
@@ -306,7 +308,18 @@ func (b *BugReports) Confirm(slug, requestID string) (json.RawMessage, error) {
 	return pageReply(resp.GetReport(), err)
 }
 
-type Chrome struct{ chrome qroutonv1.ChromeServiceClient }
+type Chrome struct {
+	chrome qroutonv1.ChromeServiceClient
+	shown  atomic.Pointer[string]
+}
+
+// A click belongs to the chrome delivered to this page, including the dashboard.
+func (c *Chrome) target() *string {
+	if slug := c.shown.Load(); slug != nil {
+		return slug
+	}
+	return new(string)
+}
 
 func (c *Chrome) AgentTree(slug string) (json.RawMessage, error) {
 	resp, err := c.chrome.AgentTree(context.Background(), &qroutonv1.ChromeServiceAgentTreeRequest{Slug: slug})
@@ -314,7 +327,12 @@ func (c *Chrome) AgentTree(slug string) (json.RawMessage, error) {
 }
 
 func (c *Chrome) Snapshot() (json.RawMessage, error) {
+	before := c.shown.Load()
 	resp, err := c.chrome.Snapshot(context.Background(), &qroutonv1.ChromeServiceSnapshotRequest{})
+	if err == nil {
+		slug := resp.GetFields().GetSlug()
+		c.shown.CompareAndSwap(before, &slug)
+	}
 	return pageReply(resp.GetFields(), err)
 }
 

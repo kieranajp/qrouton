@@ -3,13 +3,17 @@ package api
 import (
 	"context"
 
+	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/status"
+
 	qroutonv1 "github.com/kieranajp/qrouton/internal/api/gen/qrouton/v1"
 	"github.com/kieranajp/qrouton/internal/core"
 )
 
 type windowService struct {
 	qroutonv1.UnimplementedWindowServiceServer
-	windows *core.Windows
+	windows  *core.Windows
+	sessions *core.Sessions
 }
 
 func (w *windowService) ListTerminals(_ context.Context, req *qroutonv1.ListTerminalsRequest) (*qroutonv1.ListTerminalsResponse, error) {
@@ -24,8 +28,16 @@ func (w *windowService) ListTerminals(_ context.Context, req *qroutonv1.ListTerm
 	return resp, nil
 }
 
-func (w *windowService) OpenShell(context.Context, *qroutonv1.WindowServiceOpenShellRequest) (*qroutonv1.WindowServiceOpenShellResponse, error) {
-	id, err := w.windows.OpenShell()
+// Protocol 1 clients predating session targets omit the slug.
+func (w *windowService) target(session *string) string {
+	if session == nil {
+		return w.sessions.Current().Slug()
+	}
+	return *session
+}
+
+func (w *windowService) OpenShell(_ context.Context, req *qroutonv1.WindowServiceOpenShellRequest) (*qroutonv1.WindowServiceOpenShellResponse, error) {
+	id, err := w.windows.OpenShell(w.target(req.Session))
 	if err != nil {
 		return nil, err
 	}
@@ -33,7 +45,16 @@ func (w *windowService) OpenShell(context.Context, *qroutonv1.WindowServiceOpenS
 }
 
 func (w *windowService) OpenDocument(_ context.Context, req *qroutonv1.WindowServiceOpenDocumentRequest) (*qroutonv1.WindowServiceOpenDocumentResponse, error) {
-	id, err := w.windows.OpenDocument(req.GetName())
+	slug := w.target(req.Session)
+	var id string
+	var err error
+	if req.Line == nil {
+		id, err = w.windows.OpenDocument(slug, req.GetName())
+	} else if req.GetLine() < 1 {
+		return nil, status.Error(codes.InvalidArgument, ErrInvalidLine.Error())
+	} else {
+		id, err = w.windows.OpenDocumentAt(slug, req.GetName(), int(req.GetLine()))
+	}
 	if err != nil {
 		return nil, err
 	}
