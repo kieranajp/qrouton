@@ -367,7 +367,8 @@ type Sessions struct {
 	scoped bool
 	// showMu serialises the check and the boot, so a doubled rail click cannot
 	// put two supervisors on one session.
-	showMu sync.Mutex
+	showMu   sync.Mutex
+	retiring bool
 	// touched wakes the chrome poller, so a switch reaches the page at once
 	// rather than on the next tick.
 	touched chan struct{}
@@ -830,6 +831,9 @@ func (s *Sessions) Cleanup(slug string) error {
 // start brings up a session about to be shown, and only one: a terminal under
 // display:none has no layout box, so its PTY would size from the page's defaults.
 func (s *Sessions) start(root, runnerID, profileID string, resume bool) (*SessionState, error) {
+	if s.retiring {
+		return nil, ErrShuttingDown
+	}
 	// A crashed workbench leaves agent.pid behind with nothing on the other end,
 	// so a dead pid boots. A live one is an error rather than a state.
 	if pid, alive := session.AgentAlive(root); alive {

@@ -21,6 +21,7 @@ import (
 // Discovery is the one process endpoint external launchers may use. Legacy is
 // true when a live socket exists without a published endpoint.
 type Discovery struct {
+	GRPC   string
 	Socket string
 	Legacy bool
 }
@@ -167,6 +168,11 @@ func socketDir() string {
 	return filepath.Join(socketRoot, strconv.Itoa(os.Getuid()))
 }
 
+// GRPCPath keeps the daemon beside its control socket, out of the legacy .sock scan.
+func GRPCPath(socket string) string {
+	return strings.TrimSuffix(socket, socketSuffix) + ".grpc"
+}
+
 // Answered reports whether something is listening on socket.
 func Answered(socket string) bool {
 	conn, err := net.Dial(socketNetwork, socket)
@@ -208,7 +214,11 @@ func discover(dir string) Discovery {
 		return err
 	})
 	if active != "" {
-		return Discovery{Socket: active}
+		d := Discovery{Socket: active}
+		if rpc := GRPCPath(active); Answered(rpc) {
+			d.GRPC = rpc
+		}
+		return d
 	}
 	entries, err := os.ReadDir(dir)
 	if err != nil {
@@ -220,13 +230,14 @@ func discover(dir string) Discovery {
 			continue
 		}
 		socket := filepath.Join(dir, entry.Name())
-		if Answered(socket) {
+		if Answered(socket) || Answered(GRPCPath(socket)) {
 			up = true
 			continue
 		}
 		// An address is reserved without creating a file, so a socket file that
 		// does not answer belonged to a process that is gone.
 		_ = os.Remove(socket)
+		_ = os.Remove(GRPCPath(socket))
 	}
 	return Discovery{Legacy: up}
 }

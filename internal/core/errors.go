@@ -186,3 +186,5 @@ func profileUnavailable(runner, id string) error {
 func manifestUnreadable(path string, err error) error {
 	return fmt.Errorf("%w: %s: %w", ErrManifestUnreadable, path, err)
 }
+
+var ErrHostBusy = errors.New("close other desktops and finish running sessions and session starts before applying the new root or thoughts folders")

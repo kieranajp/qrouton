@@ -99,7 +99,9 @@ type HelloResponse struct {
 	// Event sequences belong to this server lifetime alone.
 	InstanceId string `protobuf:"bytes,4,opt,name=instance_id,json=instanceId,proto3" json:"instance_id,omitempty"`
 	// How long the server keeps an id without an event stream.
-	GraceSeconds  uint32 `protobuf:"varint,5,opt,name=grace_seconds,json=graceSeconds,proto3" json:"grace_seconds,omitempty"`
+	GraceSeconds uint32 `protobuf:"varint,5,opt,name=grace_seconds,json=graceSeconds,proto3" json:"grace_seconds,omitempty"`
+	// Live desktop streams, excluding disconnected clients in grace.
+	WindowCount   uint32 `protobuf:"varint,6,opt,name=window_count,json=windowCount,proto3" json:"window_count,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -165,6 +167,13 @@ func (x *HelloResponse) GetInstanceId() string {
 func (x *HelloResponse) GetGraceSeconds() uint32 {
 	if x != nil {
 		return x.GraceSeconds
+	}
+	return 0
+}
+
+func (x *HelloResponse) GetWindowCount() uint32 {
+	if x != nil {
+		return x.WindowCount
 	}
 	return 0
 }
@@ -516,14 +525,15 @@ const file_qrouton_v1_workbench_proto_rawDesc = "" +
 	"\x05build\x18\x02 \x01(\tR\x05build\x12\x1f\n" +
 	"\vclient_name\x18\x03 \x01(\tR\n" +
 	"clientName\x12\"\n" +
-	"\fcapabilities\x18\x04 \x03(\tR\fcapabilities\"\xa4\x01\n" +
+	"\fcapabilities\x18\x04 \x03(\tR\fcapabilities\"\xc7\x01\n" +
 	"\rHelloResponse\x12\x1b\n" +
 	"\tclient_id\x18\x01 \x01(\tR\bclientId\x12\x1a\n" +
 	"\bprotocol\x18\x02 \x01(\rR\bprotocol\x12\x14\n" +
 	"\x05build\x18\x03 \x01(\tR\x05build\x12\x1f\n" +
 	"\vinstance_id\x18\x04 \x01(\tR\n" +
 	"instanceId\x12#\n" +
-	"\rgrace_seconds\x18\x05 \x01(\rR\fgraceSeconds\"H\n" +
+	"\rgrace_seconds\x18\x05 \x01(\rR\fgraceSeconds\x12!\n" +
+	"\fwindow_count\x18\x06 \x01(\rR\vwindowCount\"H\n" +
 	"\x1cWorkbenchServiceOfferRequest\x12\x10\n" +
 	"\x03url\x18\x01 \x01(\tR\x03url\x12\x16\n" +
 	"\x06prompt\x18\x02 \x01(\tR\x06prompt\"9\n" +

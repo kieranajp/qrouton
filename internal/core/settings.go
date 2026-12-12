@@ -28,6 +28,7 @@ type Settings struct {
 	validateEditor func([]string) error
 	validateLaunch func(map[string][]string) error
 	relaunch       func() error
+	applyHost      func() error
 	quit           func()
 	pinnedRoot     string
 	wakeChrome     func()
@@ -346,10 +347,21 @@ func (s *Settings) GitHubStatus(ctx context.Context) *qroutonv1.GitHubStatus {
 	return status
 }
 
-// Relaunch starts a successor that reads config.json afresh, on no session, then
-// tears this workbench down. Holding the config writer keeps a save from
-// landing between the successor's read and this process's exit.
+// Relaunch lets the requesting desktop replace itself. Only settings pinned
+// to the host lifetime need an idle daemon to hand over first.
 func (s *Settings) Relaunch() error {
+	if s.applyHost != nil {
+		return s.cfg.Transact(func(live *config.Config) error {
+			next, err := config.ReadFile()
+			if err != nil {
+				return err
+			}
+			if restartRequired(live, s.pinnedRoot, next) || thoughtsRoutingChanged(live, next) {
+				return s.applyHost()
+			}
+			return nil
+		})
+	}
 	if s.relaunch == nil || s.quit == nil {
 		return ErrNoRelaunch
 	}

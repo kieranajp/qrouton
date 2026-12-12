@@ -142,15 +142,25 @@ type workbenchService struct {
 }
 
 // Hello accepts a different build, which the client reports, but not a different protocol.
-func (w *workbenchService) Hello(_ context.Context, req *qroutonv1.HelloRequest) (*qroutonv1.HelloResponse, error) {
+func (w *workbenchService) Hello(ctx context.Context, req *qroutonv1.HelloRequest) (*qroutonv1.HelloResponse, error) {
 	if req.GetProtocol() != ProtocolVersion {
 		return nil, status.Error(codes.FailedPrecondition, protocolMismatch(req.GetProtocol(), ProtocolVersion).Error())
+	}
+	var windows uint32
+	if w.hub != nil {
+		w.hub.mu.Lock()
+		for _, sub := range w.hub.subs {
+			if slices.Contains(sub.capabilities, string(core.CapabilityWindow)) {
+				windows++
+			}
+		}
+		w.hub.mu.Unlock()
 	}
 	id := w.clients.add(client{name: req.GetClientName(), build: req.GetBuild(), capabilities: slices.Clone(req.GetCapabilities())})
 	if id == "" {
 		return nil, core.ErrShuttingDown
 	}
-	return &qroutonv1.HelloResponse{ClientId: id, Protocol: ProtocolVersion, Build: w.build,
+	return &qroutonv1.HelloResponse{WindowCount: windows, ClientId: id, Protocol: ProtocolVersion, Build: w.build,
 		InstanceId: w.clients.instance, GraceSeconds: uint32(clientGrace / time.Second)}, nil
 }
 

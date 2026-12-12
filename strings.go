@@ -62,3 +62,5 @@ var (
 	errNoSessionArguments = errors.New("qrouton takes no arguments; assemble a session in the window")
 	errLegacyWorkbench    = errors.New("the running qrouton workbench cannot open tickets; quit and restart it, then try again")
 )
+
+const browserStartLogFormat = "browser start: not serving: %v"

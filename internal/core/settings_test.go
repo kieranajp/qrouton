@@ -1482,3 +1482,60 @@ func TestSettingsLoadFlagsASharedFolderMissingOnDisk(t *testing.T) {
 		t.Fatalf("missing flags = %v, %v", roots[0].Missing, roots[1].Missing)
 	}
 }
+
+func TestSettingsOnlyReplacesAnIdleHostForPinnedChanges(t *testing.T) {
+	t.Setenv("QROUTON_ROOT", "")
+	cfg := &config.Config{Root: t.TempDir()}
+	writeConfigFile(t, cfg)
+	var calls int
+	failed := errors.New("successor failed")
+	kernel := testWorkbench(t, newFakeClient(), workbenchOptions{Options: Options{
+		Config: cfg, ReplaceHost: func(pending func() (string, string)) error {
+			calls++
+			if calls == 1 {
+				return failed
+			}
+			if ticket, prompt := pending(); ticket != "https://linear.app/issue/LIF-2841" || prompt != "fix it" {
+				t.Fatalf("pending %q %q", ticket, prompt)
+			}
+			return nil
+		},
+	}})
+	state := kernel.Sessions.add(filepath.Join(cfg.Root, "sample"), nil, nil)
+	if err := kernel.Settings.Relaunch(); err != nil || calls != 0 {
+		t.Fatalf("desktop-only relaunch: %d hosts, %v", calls, err)
+	}
+	if err := config.Save(&config.Config{Root: t.TempDir()}); err != nil {
+		t.Fatal(err)
+	}
+	if err := kernel.Settings.Relaunch(); !errors.Is(err, ErrHostBusy) {
+		t.Fatalf("busy relaunch: %v", err)
+	}
+	kernel.Sessions.forget(state)
+	done, err := kernel.Assembly.starts.track()
+	if err != nil {
+		t.Fatal(err)
+	}
+	err = kernel.Settings.Relaunch()
+	done()
+	if !errors.Is(err, ErrHostBusy) {
+		t.Fatalf("handoff during start: %v", err)
+	}
+	if err := kernel.Settings.Relaunch(); !errors.Is(err, failed) {
+		t.Fatalf("failed handoff: %v", err)
+	}
+	done, err = kernel.Assembly.starts.track()
+	if err != nil {
+		t.Fatal("failed handoff left starts closed", err)
+	}
+	done()
+	if _, err := kernel.Offer("LIF-2841", "fix it"); err != nil {
+		t.Fatal(err)
+	}
+	if err := kernel.Settings.Relaunch(); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := kernel.Assembly.starts.track(); !errors.Is(err, ErrShuttingDown) {
+		t.Fatal("handoff admitted new work", err)
+	}
+}

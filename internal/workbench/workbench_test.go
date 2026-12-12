@@ -700,3 +700,39 @@ func TestReadSnapshotRoundTripsNullableAndZeroExitCodes(t *testing.T) {
 		})
 	}
 }
+
+func TestDiscoverDaemonAlongsideAnOldDesktop(t *testing.T) {
+	dir := shortSocketDir(t)
+	socket := filepath.Join(dir, "host.sock")
+	rpc := GRPCPath(socket)
+	if rpc != filepath.Join(dir, "host.grpc") || len(rpc) >= 104 {
+		t.Fatalf("private address %q", rpc)
+	}
+	listenAt(t, rpc)
+	if got := discover(dir); got != (Discovery{}) {
+		t.Fatalf("gRPC listener counted as legacy: %+v", got)
+	}
+	listenAt(t, socket)
+	descriptor := processDescriptor{Version: descriptorVersion, Socket: socket, PID: 1}
+	if err := publish(dir, descriptor); err != nil {
+		t.Fatal(err)
+	}
+	var wg sync.WaitGroup
+	for range 8 {
+		wg.Go(func() {
+			if got := discover(dir); got != (Discovery{Socket: socket, GRPC: rpc}) {
+				t.Errorf("discover = %+v", got)
+			}
+		})
+	}
+	wg.Wait()
+	old := filepath.Join(dir, "old.sock")
+	listenAt(t, old)
+	if err := publish(dir, processDescriptor{Version: descriptorVersion, Socket: old, PID: 2}); err != nil {
+		t.Fatal(err)
+	}
+	unpublish(dir, descriptor)
+	if got := discover(dir); got != (Discovery{Socket: old}) {
+		t.Fatalf("old desktop = %+v", got)
+	}
+}

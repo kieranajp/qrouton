@@ -577,8 +577,10 @@ func (s *Settings) GitHubStatus() (json.RawMessage, error) {
 
 func (s *Settings) Relaunch() error {
 	_, err := s.settings.Relaunch(context.Background(), &qroutonv1.SettingsServiceRelaunchRequest{})
-	s.quit.honour()
-	return api.FromStatus(err)
+	if err != nil {
+		return api.FromStatus(err)
+	}
+	return s.quit.honour()
 }
 
 func (s *Settings) OpenConfig() error {
@@ -668,7 +670,9 @@ func (f *FirstRun) Save(in json.RawMessage) (json.RawMessage, error) {
 		return nil, err
 	}
 	resp, err := f.firstRun.Save(context.Background(), &qroutonv1.FirstRunServiceSaveRequest{Input: input})
-	f.quit.honour()
+	if err == nil && resp.GetResult().GetRelaunching() {
+		err = f.quit.honour()
+	}
 	return pageReply(resp.GetResult(), err)
 }
 

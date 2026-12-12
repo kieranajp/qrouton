@@ -136,6 +136,21 @@ through **Work on issue**, and `qrouton --ticket <url>` does the same for any of
 the three from a terminal. Reopen a session weeks later and the repos, branches,
 mode and agent conversation come back.
 
+## Closing the workbench
+
+Close the window and your agents, shells and tabs keep running. Open qrouton
+again to attach to the same daemon. A ticket sent from Linear or the terminal
+opens a window if none is attached.
+
+To stop the daemon, finish any work you want to keep. Look up `pid` in
+`/tmp/qrouton-sock/$(id -u)/active-workbench.json`, check with `ps -p PID`
+that it still names the qrouton daemon, then run `kill -TERM PID` with that
+number. **This stops every session on the host.** The next launch starts a
+new daemon. An upgrade that changes the protocol waits for you to do this.
+
+A new sessions root or a change to thoughts folders can need a fresh daemon.
+Close other windows, unload sessions and let session creation finish first.
+
 ## macOS installation
 
 Downloaded builds aren't notarised, so macOS blocks the first launch with
