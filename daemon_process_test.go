@@ -301,6 +301,16 @@ func TestSavedRootsReplaceOnlyAnIdleDaemon(t *testing.T) {
 	}
 }
 
+// brokenBuild is a binary that exits as soon as it starts.
+func brokenBuild(t *testing.T) string {
+	t.Helper()
+	path := filepath.Join(t.TempDir(), "broken")
+	if err := os.WriteFile(path, []byte("#!/bin/sh\nexit 1\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	return path
+}
+
 // presented serves a daemon in this process and answers a launch as the
 // launcher would send it.
 func presented(t *testing.T, spec launch.WorkbenchSpec) (*daemon, func(workbench.LaunchRequest) workbench.LaunchAnswer) {
@@ -322,7 +332,7 @@ func presented(t *testing.T, spec launch.WorkbenchSpec) (*daemon, func(workbench
 	if spec.Socket, err = workbench.NewSocketPath(); err != nil {
 		t.Fatal(err)
 	}
-	d := newDaemon(workbenchPorts{cfg: cfg, bin: "/bin/false", spec: spec})
+	d := newDaemon(workbenchPorts{cfg: cfg, bin: brokenBuild(t), spec: spec})
 	opts := d.options(d.ports)
 	opts.Vault = nil
 	ready := make(chan struct{})
@@ -546,7 +556,7 @@ func TestTheLauncherFollowsTheDaemonsAnswer(t *testing.T) {
 // Catches a successor that never starts taking the running daemon down too.
 func TestAFailedSuccessorLeavesTheDaemonServing(t *testing.T) {
 	d, _ := presented(t, launch.WorkbenchSpec{})
-	answer, then := d.launched(workbench.LaunchRequest{Build: "newer", Bin: "/bin/false", Env: os.Environ()})
+	answer, then := d.launched(workbench.LaunchRequest{Build: "newer", Bin: brokenBuild(t), Env: os.Environ()})
 	if answer.Replaced || then != nil || len(answer.Notes) != 2 {
 		t.Fatalf("a launch whose build cannot start got %+v", answer)
 	}
