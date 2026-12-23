@@ -16,11 +16,129 @@ on:
     paths-ignore:
       - Casks/qrouton.rb
 
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+permissions:
+  contents: read
+
 jobs:
-  check:
+  lint:
+    if: github.event_name != 'workflow_dispatch'
     runs-on: ubuntu-24.04
-    permissions:
-      contents: read
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+          cache: false
+      - uses: actions/cache@v4
+        with:
+          path: ~/go/pkg/mod
+          key: go-mod-${{ runner.os }}-${{ hashFiles('go.sum') }}
+          restore-keys: go-mod-${{ runner.os }}-
+      - uses: actions/cache@v4
+        with:
+          path: ~/.cache/go-build
+          key: go-build-lint-${{ runner.os }}-${{ hashFiles('go.sum', 'Makefile') }}
+          restore-keys: go-build-lint-${{ runner.os }}-
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: internal/desktop/frontend/package-lock.json
+      - run: make proto-check comment-check front
+      - run: cd internal/desktop/frontend && npm run check && npm run test:unit
+      - run: |
+          test -z "$(gofmt -l .)" || { echo "gofmt:"; gofmt -l .; exit 1; }
+          git diff --check
+
+  browser:
+    if: github.event_name != 'workflow_dispatch'
+    runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3, 4]
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+          cache: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: internal/desktop/frontend/package-lock.json
+      - run: cd internal/desktop/frontend && npm ci
+      - name: Read Playwright version
+        id: playwright
+        run: echo "version=$(node -p "require('./internal/desktop/frontend/node_modules/@playwright/test/package.json').version")" >> "$GITHUB_OUTPUT"
+      - uses: actions/cache@v4
+        id: playwright-cache
+        with:
+          path: ~/.cache/ms-playwright
+          key: playwright-${{ runner.os }}-${{ steps.playwright.outputs.version }}
+      - name: Install Playwright Chromium
+        if: steps.playwright-cache.outputs.cache-hit != 'true'
+        run: cd internal/desktop/frontend && npx playwright install chromium
+      - run: go generate ./internal/desktop/bridge/
+      - run: cd internal/desktop/frontend && npx playwright test --shard=${{ matrix.shard }}/${{ strategy.job-total }}
+
+  go:
+    if: github.event_name != 'workflow_dispatch'
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+          cache: false
+      - uses: actions/cache@v4
+        with:
+          path: ~/go/pkg/mod
+          key: go-mod-${{ runner.os }}-${{ hashFiles('go.sum') }}
+          restore-keys: go-mod-${{ runner.os }}-
+      - uses: actions/cache@v4
+        with:
+          path: ~/.cache/go-build
+          key: go-build-test-${{ runner.os }}-${{ hashFiles('go.sum') }}-${{ hashFiles('**/*.go') }}
+          restore-keys: |
+            go-build-test-${{ runner.os }}-${{ hashFiles('go.sum') }}-
+            go-build-test-${{ runner.os }}-
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: internal/desktop/frontend/package-lock.json
+      - uses: ./.github/actions/setup-linux
+        with:
+          extra-packages: protobuf-compiler libprotobuf-dev
+      - uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry/index/
+            ~/.cargo/registry/cache/
+            ~/.cargo/git/db/
+            probe/target/
+          key: cargo-probe-${{ runner.os }}-${{ hashFiles('probe/Cargo.lock') }}-${{ hashFiles('probe/src/**', 'probe/build.rs', 'proto/**') }}
+          restore-keys: |
+            cargo-probe-${{ runner.os }}-${{ hashFiles('probe/Cargo.lock') }}-
+            cargo-probe-${{ runner.os }}-
+      - run: make front
+      - run: go test -race ./... && go vet ./... && go build -o qrouton .
+      - run: make probe-check
+
+  deb:
+    runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v7
         id: source
@@ -30,18 +148,25 @@ jobs:
       - uses: actions/setup-go@v7
         with:
           go-version-file: go.mod
+          cache: false
+      - uses: actions/cache@v4
+        with:
+          path: ~/go/pkg/mod
+          key: go-mod-${{ runner.os }}-${{ hashFiles('go.sum') }}
+          restore-keys: go-mod-${{ runner.os }}-
+      - uses: actions/cache@v4
+        with:
+          path: ~/.cache/go-build
+          key: go-build-deb-${{ runner.os }}-${{ hashFiles('go.sum') }}-${{ hashFiles('**/*.go') }}
+          restore-keys: |
+            go-build-deb-${{ runner.os }}-${{ hashFiles('go.sum') }}-
+            go-build-deb-${{ runner.os }}-
       - uses: actions/setup-node@v4
         with:
           node-version: 22
           cache: npm
           cache-dependency-path: internal/desktop/frontend/package-lock.json
       - uses: ./.github/actions/setup-linux
-      - run: cd internal/desktop/frontend && npm ci && npx playwright install chromium
-        if: github.event_name != 'workflow_dispatch'
-      - run: make check
-        if: github.event_name != 'workflow_dispatch'
-      - run: sudo apt-get install -y protobuf-compiler && make probe-check
-        if: github.event_name != 'workflow_dispatch'
       - run: make deb-check VERSION=0.0.0
       - name: Upload verified Debian package
         if: github.event_name == 'workflow_dispatch'
@@ -59,6 +184,8 @@ jobs:
     runs-on: macos-latest
     steps:
       - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
       - uses: actions/setup-go@v7
         with:
           go-version-file: go.mod

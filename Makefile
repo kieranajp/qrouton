@@ -31,8 +31,9 @@ $(BRIDGE): $(BOUND) go.mod
 	go generate ./internal/desktop/bridge/
 
 # The fixture pages run under Vite, where no workbench serves the palette.
-$(PALETTE): $(BOUND) go.mod
-	go generate ./internal/desktop/bridge/
+# The bridge generator writes both files; avoid bumping $(BRIDGE) again.
+$(PALETTE): $(BRIDGE)
+	@test -f $@ || go generate ./internal/desktop/bridge/
 
 $(FRONTEND)/node_modules: $(FRONTEND)/package-lock.json
 	cd $(FRONTEND) && npm ci
