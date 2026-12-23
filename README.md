@@ -167,8 +167,10 @@ other, but it picks up the next one you start. A daemon too old to be told to
 stop is replaced by `qrouton possess` once it is idle.
 
 qrouton refuses a `/tmp/qrouton-sock` that another user owns or could write to,
-and prints the command that fixes it. So only one account on a machine can run
-qrouton.
+and says how to fix it. So only one account on a machine can run qrouton. If
+another account owns it, have them run `qrouton possess stop` and then remove
+it. Their agents may still be running, and removing it yourself would cut them
+off from every window.
 
 ## A Linux machine with no desktop
 

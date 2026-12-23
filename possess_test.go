@@ -80,7 +80,7 @@ func TestPossessRefusesOnAnyFailedCheck(t *testing.T) {
 		fix       string
 		linuxOnly bool
 	}{
-		"socket directory": {fix: "rm -r ", spoil: func(t *testing.T, h *host) {
+		"socket directory": {fix: "chmod 700 ", spoil: func(t *testing.T, h *host) {
 			if err := os.Chmod(h.sockets, 0o770); err != nil {
 				t.Fatal(err)
 			}

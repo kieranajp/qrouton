@@ -46,7 +46,7 @@ const (
 	loginShellSlowFormat = "a login shell (%s) had not finished after %v"
 	editCommand          = "${EDITOR:-vi} "
 	listTmpCommand       = "ls -la /tmp"
-	linkCommand          = "sudo ln -sf "
+	linkCommand          = "sudo ln -s "
 	linkTarget           = " /usr/local/bin/" + appName
 
 	shellEnvVar   = "SHELL"

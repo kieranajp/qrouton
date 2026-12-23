@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"net"
 	"os"
+	"os/user"
 	"path/filepath"
 	"strconv"
 	"strings"
@@ -246,6 +247,14 @@ func SocketDirectory() (string, error) {
 
 var directoryOwner = func(info os.FileInfo) int { return int(info.Sys().(*syscall.Stat_t).Uid) }
 
+func accountName(uid int) string {
+	id := strconv.Itoa(uid)
+	if account, err := user.LookupId(id); err == nil {
+		return account.Username
+	}
+	return "uid " + id
+}
+
 func privateDirectory(path string) error {
 	if err := os.Mkdir(path, socketDirMode); err != nil && !errors.Is(err, os.ErrExist) {
 		return err
@@ -257,13 +266,15 @@ func privateDirectory(path string) error {
 	owner, mode := directoryOwner(info), info.Mode().Perm()
 	switch {
 	case owner != os.Getuid():
-		return &SocketDirectoryError{Path: path, Problem: fmt.Sprintf(directoryOwnedFormat, owner), Fix: removeAsRootCommand + path}
+		// Its owner's daemon may be serving from it, which only they can tell.
+		name := accountName(owner)
+		return &SocketDirectoryError{Path: path, Problem: fmt.Sprintf(directoryOwnedFormat, name), Fix: fmt.Sprintf(ownerRemovesFormat, name, path)}
 	case info.Mode()&os.ModeSymlink != 0:
-		return &SocketDirectoryError{Path: path, Problem: directoryIsSymlink, Fix: removeCommand + path}
+		return &SocketDirectoryError{Path: path, Problem: directoryIsSymlink, Fix: "rm " + path}
 	case !info.IsDir():
-		return &SocketDirectoryError{Path: path, Problem: directoryIsFile, Fix: removeCommand + path}
+		return &SocketDirectoryError{Path: path, Problem: directoryIsFile, Fix: fmt.Sprintf(moveAsideFormat, path)}
 	case mode&othersWrite != 0:
-		return &SocketDirectoryError{Path: path, Problem: fmt.Sprintf(directoryWritableFormat, mode), Fix: removeTreeCommand + path}
+		return &SocketDirectoryError{Path: path, Problem: fmt.Sprintf(directoryWritableFormat, mode), Fix: fmt.Sprintf(takeBackFormat, path, os.Getuid())}
 	case mode != socketDirMode:
 		return os.Chmod(path, socketDirMode)
 	}

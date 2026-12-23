@@ -3,6 +3,7 @@ package workbench
 import (
 	"errors"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strconv"
 	"strings"
@@ -63,7 +64,7 @@ func TestSocketDirectoryRule(t *testing.T) {
 			}
 		}, problem: directoryIsSymlink},
 		{name: "another owner", lay: func(t *testing.T, path string) { makeDirectory(t, path, 0o755) },
-			owner: os.Getuid() + 1, problem: "belongs to another user"},
+			owner: os.Getuid() + 1, problem: "only one account on a machine"},
 	}
 	for level, name := range []string{"root", "user"} {
 		for _, c := range cases {
@@ -95,7 +96,7 @@ func TestSocketDirectoryRule(t *testing.T) {
 				}
 				var refused *SocketDirectoryError
 				if !errors.As(err, &refused) || !errors.Is(err, ErrSocketDirectoryUnsafe) || refused.Path != path ||
-					!strings.Contains(refused.Problem, c.problem) || !strings.HasSuffix(refused.Fix, " "+path) {
+					!strings.Contains(refused.Problem, c.problem) || !strings.Contains(refused.Fix, path) {
 					t.Fatalf("SocketDirectory = %q, %v, want %s refused as %q", dir, err, path, c.problem)
 				}
 				after, err := os.Lstat(path)
@@ -181,5 +182,42 @@ func TestSocketDirectoryAndDescriptorComeBackAfterACleaner(t *testing.T) {
 	}
 	if found, _, ok := readDescriptor(filepath.Dir(socket)); !ok || found.Socket != socket {
 		t.Fatalf("the descriptor came back as %+v, %v", found, ok)
+	}
+}
+
+// Catches advice that cuts a running daemon off from every window and launch,
+// whoever's it is.
+func TestSocketDirectoryAdviceSparesARunningDaemon(t *testing.T) {
+	root, own := socketLevels(t)
+	socket, err := NewSocketPath()
+	if err != nil {
+		t.Fatal(err)
+	}
+	listenAt(t, socket)
+	if err := Publish(socket); err != nil {
+		t.Fatal(err)
+	}
+	for _, path := range []string{root, own} {
+		makeDirectory(t, path, 0o770)
+		_, err := SocketDirectory()
+		var refused *SocketDirectoryError
+		if !errors.As(err, &refused) {
+			t.Fatalf("a writable %s = %v", path, err)
+		}
+		if out, err := exec.Command("/bin/sh", "-c", refused.Fix).CombinedOutput(); err != nil {
+			t.Fatalf("%s: %v\n%s", refused.Fix, err, out)
+		}
+		if d := Discover(); d.Socket != socket {
+			t.Fatalf("after %s, the running daemon is %+v", refused.Fix, d)
+		}
+	}
+
+	actual := directoryOwner
+	t.Cleanup(func() { directoryOwner = actual })
+	directoryOwner = func(os.FileInfo) int { return os.Getuid() + 1 }
+	_, err = SocketDirectory()
+	var refused *SocketDirectoryError
+	if !errors.As(err, &refused) || strings.Contains(err.Error(), "sudo") || !strings.Contains(refused.Fix, "run qrouton possess stop && rm -r ") {
+		t.Fatalf("another account's directory = %v", err)
 	}
 }

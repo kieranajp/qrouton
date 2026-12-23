@@ -68,15 +68,17 @@ const (
 )
 
 const (
-	socketDirectoryErrorFormat = "%v: %s %s. Fix it with: %s"
-	directoryOwnedFormat       = "belongs to another user (uid %d), and only one account on a machine can run qrouton"
-	directoryIsSymlink         = "is a symlink"
+	socketDirectoryErrorFormat = "%v: %s %s. To fix it: %s"
+	directoryOwnedFormat       = "belongs to %s, and only one account on a machine can run qrouton. Their agents may be using it, so remove it for them only once you know no qrouton of theirs is running"
+	directoryIsSymlink         = "is a symlink. End any qrouton that was started through it before removing it, or nothing can reach that one again"
 	directoryIsFile            = "is not a directory"
-	directoryWritableFormat    = "can be written to by other users (mode %04o). End any qrouton daemon still running first, since it cannot be reached once this is removed"
+	directoryWritableFormat    = "can be written to by other users (mode %04o)"
 
-	removeCommand       = "rm "
-	removeTreeCommand   = "rm -r "
-	removeAsRootCommand = "sudo rm -r "
+	ownerRemovesFormat = "have %s run qrouton possess stop && rm -r %s"
+	moveAsideFormat    = "mv %[1]s %[1]s.old"
+	// takeBackFormat keeps a running daemon's sockets, and drops only what
+	// somebody else left there.
+	takeBackFormat = `chmod 700 %[1]s && find %[1]s -mindepth 1 ! -user %[2]d -prune -exec rm -rf {} +`
 )
 
 // CallTimeout bounds a request whose caller set no deadline, so a wedged

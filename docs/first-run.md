@@ -37,11 +37,12 @@ After Save, the answers are in `/tmp/qr-firstrun/config/qrouton/config.json`. To
 
 ## Reset and clean up
 
-Quit the copy, then `rm -rf /tmp/qr-firstrun/config/*` and launch again for a fresh first run.
+Quit the copy and stop its daemon with `/tmp/qr-firstrun/qrouton-debug possess stop --force`, then `rm -rf /tmp/qr-firstrun/config/*` and launch again for a fresh first run.
 
 When done:
 
 ```sh
+/tmp/qr-firstrun/qrouton-debug possess stop --force
 rm -rf /tmp/qr-firstrun /tmp/qrouton-sock-debug
 git worktree remove --force /tmp/qr-debug
 ```
