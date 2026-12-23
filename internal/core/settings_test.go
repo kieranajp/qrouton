@@ -114,7 +114,10 @@ func TestSettingsLoadAnswersTheEffectiveStickers(t *testing.T) {
 		t.Fatalf("default stickers = %#v", got)
 	}
 	listed := []config.Sticker{{ID: "a1b2c3d4", Colour: "pink", Symbol: "heart", Label: "Ship it"}}
-	if got := testSettings(t, &config.Config{Stickers: &listed}, nil, nil, nil).Load().Stickers; !slices.Equal(stickersFrom(got), listed) {
+	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
+	cfg := &config.Config{Root: t.TempDir(), Stickers: &listed}
+	writeConfigFile(t, cfg)
+	if got := testSettings(t, cfg, nil, nil, nil).Load().Stickers; !slices.Equal(stickersFrom(got), listed) {
 		t.Fatalf("listed stickers = %#v", got)
 	}
 }
@@ -894,7 +897,10 @@ func TestSettingsChimeReadsOnForAnUntouchedConfigAndSavesAsQuiet(t *testing.T) {
 
 func TestSettingsLoadAnswersTheEffectiveUIScaleAndItsSteps(t *testing.T) {
 	for _, tc := range []struct{ stored, want int }{{0, 100}, {130, 130}, {85, 100}} {
-		view := testSettings(t, &config.Config{UIScale: tc.stored}, nil, nil, nil).Load()
+		t.Setenv("XDG_CONFIG_HOME", t.TempDir())
+		cfg := &config.Config{Root: t.TempDir(), UIScale: tc.stored}
+		writeConfigFile(t, cfg)
+		view := testSettings(t, cfg, nil, nil, nil).Load()
 		if int(view.UiScale) != tc.want {
 			t.Fatalf("stored %d loads as %d, want %d", tc.stored, view.UiScale, tc.want)
 		}
@@ -1480,5 +1486,117 @@ func TestSettingsLoadFlagsASharedFolderMissingOnDisk(t *testing.T) {
 	roots := testSettings(t, cfg, nil, nil, nil).Load().Thoughts.Roots
 	if roots[0].Missing || !roots[1].Missing {
 		t.Fatalf("missing flags = %v, %v", roots[0].Missing, roots[1].Missing)
+	}
+}
+
+func TestSettingsOnlyReplacesAnIdleHostForPinnedChanges(t *testing.T) {
+	t.Setenv("QROUTON_ROOT", "")
+	cfg := &config.Config{Root: t.TempDir()}
+	writeConfigFile(t, cfg)
+	var calls int
+	failed := errors.New("successor failed")
+	kernel := testWorkbench(t, newFakeClient(), workbenchOptions{Options: Options{
+		Config: cfg, ReplaceHost: func(pending func() (string, string)) error {
+			calls++
+			if calls == 1 {
+				return failed
+			}
+			if ticket, prompt := pending(); ticket != "https://linear.app/issue/LIF-2841" || prompt != "fix it" {
+				t.Fatalf("pending %q %q", ticket, prompt)
+			}
+			return nil
+		},
+	}})
+	state := kernel.Sessions.add(filepath.Join(cfg.Root, "sample"), nil, nil)
+	if err := kernel.Settings.Relaunch(); err != nil || calls != 0 {
+		t.Fatalf("desktop-only relaunch: %d hosts, %v", calls, err)
+	}
+	if err := config.Save(&config.Config{Root: t.TempDir()}); err != nil {
+		t.Fatal(err)
+	}
+	if err := kernel.Settings.Relaunch(); !errors.Is(err, ErrHostBusy) {
+		t.Fatalf("busy relaunch: %v", err)
+	}
+	kernel.Sessions.forget(state)
+	done, err := kernel.Assembly.starts.track()
+	if err != nil {
+		t.Fatal(err)
+	}
+	err = kernel.Settings.Relaunch()
+	done()
+	if !errors.Is(err, ErrHostBusy) {
+		t.Fatalf("handoff during start: %v", err)
+	}
+	if err := kernel.Settings.Relaunch(); !errors.Is(err, failed) {
+		t.Fatalf("failed handoff: %v", err)
+	}
+	done, err = kernel.Assembly.starts.track()
+	if err != nil {
+		t.Fatal("failed handoff left starts closed", err)
+	}
+	done()
+	if _, err := kernel.Offer("LIF-2841", "fix it"); err != nil {
+		t.Fatal(err)
+	}
+	if err := kernel.Settings.Relaunch(); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := kernel.Assembly.starts.track(); !errors.Is(err, ErrShuttingDown) {
+		t.Fatal("handoff admitted new work", err)
+	}
+}
+
+// Catches a running daemon that ignores a hand edit, or whose next save writes
+// its own older copy over it.
+func TestAHandEditIsAppliedAndSurvivesTheNextSave(t *testing.T) {
+	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
+	t.Setenv("QROUTON_ROOT", "")
+	t.Setenv("QROUTON_ORGS", "")
+	root := t.TempDir()
+	cfg := &config.Config{Root: root, Orgs: []string{"acme"}}
+	writeConfigFile(t, cfg)
+	s := testSettings(t, cfg, nil, nil, nil)
+	hand := []config.Sticker{{ID: "a1b2c3d4", Colour: "pink", Symbol: "heart", Label: "Ship it"}}
+	edited := &config.Config{Root: root, Orgs: []string{"initech"}, Editor: []string{"vim"}, Stickers: &hand,
+		Launch: map[string][]string{"codex": {"/bin/echo"}}, Quiet: true, UIScale: 150}
+	writeConfigFile(t, edited)
+
+	view := s.Load()
+	if _, err := s.Save(&qroutonv1.SettingsInput{Orgs: view.Orgs, Root: view.Root, Editor: view.Editor, Launch: view.Launch,
+		Stickers: view.Stickers, Chime: view.Chime, UiScale: view.UiScale}); err != nil {
+		t.Fatal(err)
+	}
+	saved, err := config.ReadFile()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Equal(saved.Editor, edited.Editor) || !reflect.DeepEqual(saved.Launch, edited.Launch) || !saved.Quiet ||
+		saved.UIScale != 150 || !slices.Equal(saved.EffectiveStickers(), hand) {
+		t.Fatalf("saving an untouched form wrote %+v over the hand edit", saved)
+	}
+
+	cfg.Replace(&config.Config{Root: root})
+	pending, _, err := s.Reload()
+	if err != nil || pending {
+		t.Fatalf("reload = pending %v, %v", pending, err)
+	}
+	if live := cfg.Snapshot(); live.UIScale != 150 || !slices.Equal(live.Orgs, []string{"initech"}) || !slices.Equal(live.Editor, []string{"vim"}) {
+		t.Fatalf("after the reload the daemon runs on %+v", live)
+	}
+}
+
+// Catches a hand-edited sessions root moving under running sessions, which
+// address their folders by the root they booted with.
+func TestAReloadHoldsANewRootForAFreshDaemon(t *testing.T) {
+	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
+	t.Setenv("QROUTON_ROOT", "")
+	root := t.TempDir()
+	cfg := &config.Config{Root: root}
+	writeConfigFile(t, cfg)
+	s := testSettings(t, cfg, nil, nil, nil)
+	writeConfigFile(t, &config.Config{Root: t.TempDir(), Quiet: true})
+	pending, _, err := s.Reload()
+	if live := cfg.Snapshot(); err != nil || !pending || live.Root != root || !live.Quiet {
+		t.Fatalf("reload = pending %v, %v, with root %q and quiet %v", pending, err, live.Root, live.Quiet)
 	}
 }

@@ -11,14 +11,17 @@ From the repo root, with the [desktop prerequisites](../README.md) installed, ru
 make probe-check
 ```
 
-It builds the probe, runs its own tests and fails unless the test below ran and
-passed.
+It builds the probe, runs its own tests and fails unless the test below
+and the one that kills a desktop beside a real daemon both ran and passed.
 
 [The test](../internal/desktop/probe_test.go) opens a private socket on the
-desktop's server. It runs the probe as a second client, drives the same PTY and
+test server. It runs the probe as a second client, drives the same PTY and
 checks the bytes it missed while disconnected.
 
 ## Talk to a running server
+
+Read `socket` from `/tmp/qrouton-sock/$(id -u)/active-workbench.json` and
+replace the final `.sock` with `.grpc`. Leave the control socket to the agent.
 
 Run `probe/target/debug/qrouton-probe SOCKET [PROTOCOL]`. It connects before
 reading stdin and prints one JSON reply per line of input. An incompatible

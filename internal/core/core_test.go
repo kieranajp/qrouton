@@ -3179,3 +3179,50 @@ func TestAFocusCheckEndsWithTheCore(t *testing.T) {
 		t.Fatal("the check outlived the core")
 	}
 }
+
+// Catches a handover that ends a tab's process because its session's agent has
+// already gone, or one that lets a process start while it runs.
+func TestAHandoverWaitsForTabProcessesAndAdmitsNoNewOnes(t *testing.T) {
+	r := newFakeClient()
+	opts, _ := testOptions(t)
+	opts.Config = &config.Config{}
+	c := testWorkbench(t, r, opts)
+	startWorkbench(t, c, opts)
+	state := shownSession(t, c.Sessions)
+	run := func() (string, error) {
+		return c.Windows.openAgentWindow(state, workbench.WindowOptions{Kind: workbench.KindTerminal, Label: "tab", Cwd: t.TempDir(), Command: []string{"/bin/cat"}})
+	}
+	if err := c.Term.Drive(state.terminal, Size{Cols: 80, Rows: 24}); err != nil {
+		t.Fatal(err)
+	}
+	agent := state.process
+	started := 0
+	start := func(func() (string, string)) error { started++; return nil }
+	if err := c.HandOver(start); !errors.Is(err, ErrHostBusy) {
+		t.Fatalf("handover over a live agent = %v", err)
+	}
+	c.Term.exited = nil
+	tab, err := run()
+	if err != nil {
+		t.Fatal(err)
+	}
+	agent.Stop()
+	if err := c.HandOver(start); !errors.Is(err, ErrHostBusy) || started != 0 {
+		t.Fatalf("handover over a tab's process = %v after %d successors", err, started)
+	}
+	if err := c.Windows.Close(tab); err != nil {
+		t.Fatal(err)
+	}
+	err = c.HandOver(func(func() (string, string)) error {
+		if _, err := run(); !errors.Is(err, ErrShuttingDown) {
+			t.Errorf("a tab started during the handover: %v", err)
+		}
+		return errors.New("no successor")
+	})
+	if err == nil {
+		t.Fatal("a failed successor passed for a handover")
+	}
+	if tab, err = run(); err != nil {
+		t.Fatalf("the gate stayed shut after a failed handover: %v", err)
+	}
+}

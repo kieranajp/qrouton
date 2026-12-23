@@ -15,6 +15,8 @@ import (
 	"sync/atomic"
 	"syscall"
 	"time"
+
+	"github.com/kieranajp/qrouton/internal/environ"
 )
 
 // gitCommand runs git in a session of its own with stdin on the null device, so
@@ -22,8 +24,8 @@ import (
 // Cancelling sends SIGTERM to the whole group, so git removes its lock files and an
 // SSH child dies with it; WaitDelay later kills a git that ignores it.
 func gitCommand(ctx context.Context, args ...string) *exec.Cmd {
-	cmd := exec.CommandContext(ctx, gitBin, args...)
-	cmd.Env = append(os.Environ(), gitNoPromptEnv)
+	cmd := environ.Command(ctx, gitBin, args...)
+	cmd.Env = append(cmd.Env, gitNoPromptEnv)
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
 	cmd.Cancel = func() error {
 		if err := syscall.Kill(-cmd.Process.Pid, syscall.SIGTERM); errors.Is(err, syscall.ESRCH) {

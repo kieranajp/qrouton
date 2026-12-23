@@ -28,7 +28,7 @@ func TestRustProbe(t *testing.T) {
         stty size
         while IFS= read -r line; do printf 'result:%s %s\n' "$line" "$(stty size)"; done
     `)
-	if err := a.in.ServeUnix(socket); err != nil {
+	if err := wiringOf(a.kernel).host.ServeUnix(socket); err != nil {
 		t.Fatal(err)
 	}
 	sessionDir(t, a.opts.Root, "squid")

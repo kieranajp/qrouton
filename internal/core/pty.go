@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/creack/pty"
+	"github.com/kieranajp/qrouton/internal/environ"
 	"github.com/kieranajp/qrouton/internal/userscope"
 	"golang.org/x/sys/unix"
 )
@@ -39,6 +40,9 @@ func StartPTY(argv, env []string, dir, unit string, cols, rows int) (*PTY, error
 	}
 	cmd := exec.Command(argv[0], argv[1:]...)
 	cmd.Dir, cmd.Env = dir, env
+	if path, err := environ.LookPath(argv[0]); err == nil {
+		cmd.Path, cmd.Err = path, nil
+	}
 	file, err := pty.StartWithSize(cmd, &pty.Winsize{Cols: uint16(cols), Rows: uint16(rows)})
 	if err != nil {
 		return nil, err

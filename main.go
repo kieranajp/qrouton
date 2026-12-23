@@ -2,16 +2,21 @@
 package main
 
 import (
+	"cmp"
 	"context"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
+	"time"
 
 	agentcmd "github.com/kieranajp/qrouton/cmd/agent"
 	agenteventcmd "github.com/kieranajp/qrouton/cmd/agentevent"
 	mcpcmd "github.com/kieranajp/qrouton/cmd/mcp"
 	modecmd "github.com/kieranajp/qrouton/cmd/mode"
 	shellcmd "github.com/kieranajp/qrouton/cmd/shell"
+	"github.com/kieranajp/qrouton/internal/api"
 	"github.com/kieranajp/qrouton/internal/assembly"
 	"github.com/kieranajp/qrouton/internal/config"
 	"github.com/kieranajp/qrouton/internal/core"
@@ -21,6 +26,7 @@ import (
 	"github.com/kieranajp/qrouton/internal/ticket"
 	"github.com/kieranajp/qrouton/internal/userscope"
 	"github.com/kieranajp/qrouton/internal/workbench"
+	"github.com/mattn/go-isatty"
 	"github.com/urfave/cli/v2"
 )
 
@@ -86,48 +92,64 @@ func offeredTicket(c *cli.Context) (string, string, error) {
 
 func openLocked(c *cli.Context, offered, prompt string) error {
 	discovery := discoverProcess()
-	if offered != "" {
-		if discovery.Socket != "" {
-			_, err := workbench.OpenTicket(
-				context.Background(), discovery.Socket, offered, prompt,
-			)
-			return err
-		}
-		if discovery.Legacy {
+	if discovery.Legacy {
+		if offered != "" {
 			return errLegacyWorkbench
 		}
-		cfg, err := config.Load()
-		if err != nil {
-			return err
-		}
-		warnConfig(cfg)
-		socket, err := workbench.NewSocketPath()
-		if err != nil {
-			return err
-		}
-		return detachProcess(launch.WorkbenchSpec{
-			Socket: socket, Runner: c.String(runnerFlag), Editor: editorFor(cfg),
-			Ticket: offered, TicketPrompt: prompt,
-		}, os.Environ())
-	}
-	// There is one workbench: two of them would each believe they were the only
-	// one holding a session's supervisor.
-	if discovery.Socket != "" || discovery.Legacy {
 		return errWorkbenchRunning
+	}
+	var answer workbench.LaunchAnswer
+	if discovery.GRPC != "" {
+		var err error
+		answer, err = presentLaunch(discovery.Socket, c.String(runnerFlag), offered != "")
+		if err != nil {
+			return err
+		}
+		if answer.Replaced {
+			discovery = discoverProcess()
+		}
+		for _, note := range answer.Notes {
+			fmt.Fprintln(os.Stderr, logPrefix, note)
+		}
+	}
+	socket := discovery.Socket
+	if socket != "" {
+		windows := uint32(1)
+		if discovery.GRPC != "" {
+			var err error
+			windows, err = daemonWindows(discovery.GRPC)
+			if err != nil {
+				return err
+			}
+			// The old daemon's windows are on their way to the new one.
+			if answer.Replaced {
+				windows = max(windows, answer.Windows)
+			}
+		} else if offered == "" {
+			return errWorkbenchRunning
+		}
+		if offered != "" {
+			if _, err := workbench.OpenTicket(context.Background(), socket, offered, prompt); err != nil {
+				return err
+			}
+			if windows != 0 {
+				return nil
+			}
+		}
+		return detachProcess(launch.WorkbenchSpec{Socket: socket, Runner: answer.Runner, Notices: answer.Notes}, os.Environ())
 	}
 	cfg, err := config.Load()
 	if err != nil {
 		return err
 	}
 	warnConfig(cfg)
-	socket, err := workbench.NewSocketPath()
+	socket, err = workbench.NewSocketPath()
 	if err != nil {
 		return err
 	}
 	return detachProcess(launch.WorkbenchSpec{
-		Socket: socket,
-		Runner: c.String(runnerFlag),
-		Editor: editorFor(cfg),
+		Daemon: true, Socket: socket, Runner: c.String(runnerFlag), Editor: editorFor(cfg),
+		Ticket: offered, TicketPrompt: prompt,
 	}, os.Environ())
 }
 
@@ -135,6 +157,32 @@ var (
 	detachProcess   = detach
 	discoverProcess = workbench.Discover
 )
+
+// presentLaunch tells the running daemon about this launch. One from before
+// launches were presented can only be attached to as it is.
+func presentLaunch(socket, runner string, ticket bool) (workbench.LaunchAnswer, error) {
+	bin, err := os.Executable()
+	if err != nil {
+		return workbench.LaunchAnswer{}, err
+	}
+	answer, err := workbench.Launch(context.Background(), socket, workbench.LaunchRequest{
+		Build: api.Build(version), Protocol: api.ProtocolVersion, Bin: bin, Runner: runner, Env: os.Environ(), Interactive: fromTerminal(), Ticket: ticket,
+	})
+	switch {
+	case errors.Is(err, workbench.ErrWorkbenchUnreachable):
+		return answer, err
+	case err != nil:
+		return workbench.LaunchAnswer{Notes: []string{unknownBuildNotice}}, nil
+	case answer.Refused != "":
+		return answer, errors.New(answer.Refused)
+	}
+	return answer, nil
+}
+
+// fromTerminal tells a user's launch from one another program made.
+func fromTerminal() bool {
+	return slices.ContainsFunc([]*os.File{os.Stdin, os.Stdout, os.Stderr}, func(f *os.File) bool { return isatty.IsTerminal(f.Fd()) })
+}
 
 func pickRunner(cfg *config.Config, id string) (launch.Runner, error) {
 	if id != "" {
@@ -151,27 +199,30 @@ func editorFor(cfg *config.Config) launch.EditorCommand {
 	return editor
 }
 
-// detach hands the workbench to a process of its own and returns as soon as it
-// is serving, so the terminal comes back with the windows still up. Assembly has
-// already narrated to this terminal by the time we get here; the workbench's own
-// output has nowhere to go but its log.
+// The daemon and each window have separate process groups and readiness checks.
 func detach(spec launch.WorkbenchSpec, env []string) error {
 	bin, err := os.Executable()
 	if err != nil {
 		return err
 	}
-	spec.Scoped = userscope.Available()
-	log := workbenchLog(spec)
-	if err := launch.Detach(launch.WorkbenchArgv(bin, spec), env, spec.Socket, log); err != nil {
+	spec.Scoped, spec.Interactive = userscope.Available(), fromTerminal()
+	if spec.Interactive {
+		spec.Notices = nil
+	}
+	if spec.Daemon {
+		if err := launch.Detach(context.Background(), launch.WorkbenchArgv(bin, spec), env, spec.Socket, workbenchLog(spec)); err != nil {
+			return err
+		}
+		spec.Daemon, spec.Ticket, spec.TicketPrompt = false, "", ""
+	}
+	log := workbench.WindowLog(spec.Socket)
+	if err := launch.DetachDesktop(bin, spec, env, log); err != nil {
 		return err
 	}
-	fmt.Fprintf(os.Stdout, openedFormat, subject(spec.SessionRoot), log)
+	fmt.Fprintf(os.Stdout, openedFormat, subject(spec.SessionRoot), log, workbenchLog(spec))
 	return nil
 }
 
-// workbenchProcess is the detached process's own entry: the event loop, until its
-// window closes. It reads the config because it can boot any session under the
-// root, each needing a runner and a socket of its own.
 func workbenchProcess(marshalled string) error {
 	spec, err := launch.ParseWorkbenchSpec(marshalled)
 	if err != nil {
@@ -190,27 +241,24 @@ func workbenchProcess(marshalled string) error {
 		fmt.Fprintln(os.Stderr, logPrefix, unscopedNotice)
 	}
 	ports := workbenchPorts{cfg: cfg, bin: bin, spec: spec, env: os.Environ()}
+	if spec.Daemon {
+		return ports.daemon()
+	}
 	return desktop.Run(desktop.Options{
+		Ready:        spec.WindowReady,
 		Icon:         applicationIcon,
 		Version:      version,
 		SessionRoot:  spec.SessionRoot,
 		Resume:       spec.Resume,
-		Root:         cfg.Root,
 		Socket:       spec.Socket,
 		Inspect:      os.Getenv(inspectEnvVar) == "1",
-		Scoped:       spec.Scoped,
 		Ticket:       spec.Ticket,
 		TicketPrompt: spec.TicketPrompt,
-		LinearCommand: []string{
-			bin,
-			"--" + linearIssueFlag,
-		},
-		LinearEnvironment: []string{linearPromptEnvVar},
-		Env:               os.Environ(),
-		Config:            cfg,
-		Launcher:          ports,
-		Validator:         ports,
-		Relauncher:        ports,
+		Config:       cfg,
+		Launcher:     ports,
+		Relauncher:   ports,
+		Reviver:      ports,
+		Notices:      spec.Notices,
 	})
 }
 
@@ -218,10 +266,12 @@ func workbenchProcess(marshalled string) error {
 // and this answers them, so the package linked against a webview never links
 // launch.
 type workbenchPorts struct {
-	cfg  *config.Config
-	bin  string
-	spec launch.WorkbenchSpec
-	env  []string
+	cfg *config.Config
+	bin string
+	// child is the copy of this build that sessions run, or empty for bin.
+	child string
+	spec  launch.WorkbenchSpec
+	env   []string
 }
 
 // Agent builds a session's supervisor command when the workbench boots it, so
@@ -242,7 +292,7 @@ func (p workbenchPorts) Agent(req core.AgentRequest) (core.AgentCommand, error) 
 	if err != nil {
 		return core.AgentCommand{}, err
 	}
-	argv, env, err := launch.Launch(req.SessionRoot, runner, p.bin, req.Socket, p.spec.Editor, req.Resume)
+	argv, env, err := launch.Launch(req.SessionRoot, runner, p.childBin(), req.Socket, editorFor(cfg), req.Resume)
 	if err != nil {
 		return core.AgentCommand{}, err
 	}
@@ -252,8 +302,10 @@ func (p workbenchPorts) Agent(req core.AgentRequest) (core.AgentCommand, error) 
 // Shell and Reveal are built per session, because the landing-list path does not
 // know which one the workbench settles on when it opens.
 func (p workbenchPorts) Shell(sessionRoot string) []string {
-	return launch.ShellArgv(p.bin, sessionRoot)
+	return launch.ShellArgv(p.childBin(), sessionRoot)
 }
+
+func (p workbenchPorts) childBin() string { return cmp.Or(p.child, p.bin) }
 
 func (p workbenchPorts) Reveal(sessionRoot string) []string { return launch.RevealArgv(sessionRoot) }
 
@@ -265,7 +317,7 @@ func (p workbenchPorts) CopyFile(path string) []string { return launch.CopyFileA
 
 // Document reaches the same decision the agent's file tool does.
 func (p workbenchPorts) Document(sessionRoot, name string) (workbench.WindowOptions, error) {
-	return launch.DocumentWindow(sessionRoot, name, p.spec.Editor, workbench.LineSpan{})
+	return launch.DocumentWindow(sessionRoot, name, editorFor(p.cfg.Snapshot()), workbench.LineSpan{})
 }
 
 // Runners lists each runner's default account, then its named profiles in
@@ -316,24 +368,67 @@ func (p workbenchPorts) ValidateLaunch(overrides map[string][]string) error {
 	return err
 }
 
-// Relaunch replaces this workbench with one that loads the config again, on no
-// session. Detach returns only once the child answers, so the two overlap for
-// that wait — safe because the successor holds no session, and so claims no
-// supervisor the caller might still own.
-func (p workbenchPorts) Relaunch(pending func() (string, string)) error {
+// Relaunch runs in the requesting desktop after the host has applied settings.
+func (p workbenchPorts) Relaunch(_ func() (string, string)) error {
 	return workbench.WithLaunchLock(func() error {
-		socket, err := workbench.NewSocketPath()
+		d := workbench.Discover()
+		if d.GRPC == "" {
+			return workbench.ErrWorkbenchUnreachable
+		}
+		if _, err := daemonWindows(d.GRPC); err != nil {
+			return err
+		}
+		next := launch.WorkbenchSpec{Socket: d.Socket, Runner: p.spec.Runner, Scoped: p.spec.Scoped, Interactive: p.spec.Interactive}
+		return launch.DetachDesktop(p.bin, next, config.WithoutOverrides(p.env), workbench.WindowLog(d.Socket))
+	})
+}
+
+// Find names the control socket of a daemon that is already serving.
+func (p workbenchPorts) Find() (string, bool) {
+	d := discoverProcess()
+	return d.Socket, d.GRPC != ""
+}
+
+// Revive is the launcher's own path for a window whose daemon has gone: it
+// takes the daemon that is running, or starts one.
+func (p workbenchPorts) Revive(ctx context.Context) (string, error) {
+	var socket string
+	err := workbench.WithLaunchLockContext(ctx, func() error {
+		d, err := awaitClosing(ctx)
 		if err != nil {
 			return err
 		}
-		next := p.spec
-		next.SessionRoot, next.Resume, next.Socket = "", false, socket
-		if pending != nil {
-			next.Ticket, next.TicketPrompt = pending()
+		if d.GRPC != "" {
+			socket = d.Socket
+			_, err := daemonWindows(d.GRPC)
+			return err
 		}
-		return launch.Detach(launch.WorkbenchArgv(p.bin, next), config.WithoutOverrides(p.env),
-			socket, workbenchLog(next))
+		if socket, err = workbench.NewSocketPath(); err != nil {
+			return err
+		}
+		next := launch.WorkbenchSpec{Daemon: true, Socket: socket, Runner: p.spec.Runner, Scoped: p.spec.Scoped, Interactive: p.spec.Interactive}
+		return launch.Detach(ctx, launch.WorkbenchArgv(p.bin, next), p.env, socket, workbenchLog(next))
 	})
+	return socket, err
+}
+
+// awaitClosing gives a daemon on its way out time to go, since one that still
+// answers its control socket alone is neither usable nor safe to replace.
+func awaitClosing(ctx context.Context) (workbench.Discovery, error) {
+	for deadline := time.Now().Add(closingWait); ; {
+		d := discoverProcess()
+		if d.GRPC != "" || (d.Socket == "" && !d.Legacy) {
+			return d, nil
+		}
+		if time.Now().After(deadline) {
+			return d, errWorkbenchRunning
+		}
+		select {
+		case <-ctx.Done():
+			return d, ctx.Err()
+		case <-time.After(closingInterval):
+		}
+	}
 }
 
 // workbenchLog is where the detached process's stdio lands: inside the session

@@ -15,6 +15,7 @@ import (
 	qroutonv1 "github.com/kieranajp/qrouton/internal/api/gen/qrouton/v1"
 	"github.com/kieranajp/qrouton/internal/core"
 	"google.golang.org/grpc"
+	"google.golang.org/grpc/backoff"
 	"google.golang.org/grpc/credentials/insecure"
 	"google.golang.org/grpc/test/bufconn"
 )
@@ -192,8 +193,18 @@ func DialUnix(path string) (*grpc.ClientConn, error) {
 	if err := privateSocket(path); err != nil {
 		return nil, err
 	}
+	return DialUnixAt(func() string { return path })
+}
+
+// DialUnixAt reads the path each time it connects, so one connection can
+// follow the workbench to another server.
+func DialUnixAt(path func() string) (*grpc.ClientConn, error) {
 	return dial(func(ctx context.Context, _ string) (net.Conn, error) {
-		return (&net.Dialer{}).DialContext(ctx, "unix", path)
+		at := path()
+		if err := privateSocket(at); err != nil {
+			return nil, err
+		}
+		return (&net.Dialer{}).DialContext(ctx, "unix", at)
 	})
 }
 
@@ -201,6 +212,7 @@ func dial(connect func(context.Context, string) (net.Conn, error)) (*grpc.Client
 	return grpc.NewClient(rpcTarget,
 		grpc.WithContextDialer(connect),
 		grpc.WithTransportCredentials(insecure.NewCredentials()),
+		grpc.WithConnectParams(grpc.ConnectParams{Backoff: backoff.Config{BaseDelay: 50 * time.Millisecond, Multiplier: 1.6, Jitter: 0.2, MaxDelay: time.Second}, MinConnectTimeout: 5 * time.Second}),
 		grpc.WithDefaultCallOptions(grpc.MaxCallRecvMsgSize(maxMessage), grpc.MaxCallSendMsgSize(maxMessage)),
 	)
 }
@@ -209,7 +221,13 @@ func dial(connect func(context.Context, string) (net.Conn, error)) (*grpc.Client
 // that has gone. It fails the calls waiting on a client and cancels session
 // starts first: both servers wait for every request, and a start mid-clone
 // would hold them for the whole clone. Only the first call does anything.
-func (p *InProcess) Close() {
+func (p *InProcess) Close() { p.close(false) }
+
+// Drain lets the settings RPC that requested a handover send its reply.
+// A client that keeps a stream open cannot hold the retired daemon forever.
+func (p *InProcess) Drain() { p.close(true) }
+
+func (p *InProcess) close(drain bool) {
 	p.once.Do(func() {
 		p.remote.close()
 		p.core.CancelStarts()
@@ -222,7 +240,13 @@ func (p *InProcess) Close() {
 			socket.remove()
 		}
 		p.mu.Unlock()
-		p.server.Stop()
+		if drain {
+			stop := time.AfterFunc(3*time.Second, p.server.Stop)
+			p.server.GracefulStop()
+			stop.Stop()
+		} else {
+			p.server.Stop()
+		}
 		p.served.Wait()
 		p.remote.hub.adopting.Wait()
 		p.core.Shutdown()

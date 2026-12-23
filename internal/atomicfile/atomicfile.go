@@ -3,8 +3,11 @@
 package atomicfile
 
 import (
+	"context"
+	"errors"
 	"os"
 	"path/filepath"
+	"time"
 
 	"golang.org/x/sys/unix"
 )
@@ -49,12 +52,35 @@ func Replace(path string, b []byte, mode os.FileMode) error {
 // if absent. The lock is per open file description, so a nested acquire from
 // the same process blocks against itself.
 func WithLock(path string, mode os.FileMode, fn func() error) error {
+	return withLock(path, mode, fn, func(fd int) error { return unix.Flock(fd, unix.LOCK_EX) })
+}
+
+// WithLockContext is WithLock that stops waiting for the lock when ctx ends.
+func WithLockContext(ctx context.Context, path string, mode os.FileMode, fn func() error) error {
+	return withLock(path, mode, fn, func(fd int) error {
+		for {
+			err := unix.Flock(fd, unix.LOCK_EX|unix.LOCK_NB)
+			if !errors.Is(err, unix.EWOULDBLOCK) {
+				return err
+			}
+			select {
+			case <-ctx.Done():
+				return ctx.Err()
+			case <-time.After(lockPollInterval):
+			}
+		}
+	})
+}
+
+const lockPollInterval = 25 * time.Millisecond
+
+func withLock(path string, mode os.FileMode, fn func() error, take func(fd int) error) error {
 	file, err := os.OpenFile(path, os.O_CREATE|os.O_RDWR, mode)
 	if err != nil {
 		return err
 	}
 	defer file.Close()
-	if err := unix.Flock(int(file.Fd()), unix.LOCK_EX); err != nil {
+	if err := take(int(file.Fd())); err != nil {
 		return err
 	}
 	defer unix.Flock(int(file.Fd()), unix.LOCK_UN)

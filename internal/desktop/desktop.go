@@ -8,6 +8,7 @@ import (
 	"io/fs"
 	"net/http"
 	"path/filepath"
+	"strings"
 	"sync"
 	"sync/atomic"
 
@@ -15,8 +16,6 @@ import (
 	qroutonv1 "github.com/kieranajp/qrouton/internal/api/gen/qrouton/v1"
 	"github.com/kieranajp/qrouton/internal/config"
 	"github.com/kieranajp/qrouton/internal/core"
-	"github.com/kieranajp/qrouton/internal/vault"
-	"github.com/kieranajp/qrouton/internal/workbench"
 	"github.com/wailsapp/wails/v3/pkg/application"
 )
 
@@ -34,8 +33,9 @@ type Options struct {
 	// Root is where sessions live, so the rail can boot one this workbench has
 	// never run.
 	Root string
-	// Socket answers the launcher's readiness poll.
+	// Socket names the daemon control socket. Ready acknowledges this window.
 	Socket string
+	Ready  func() error
 	// Inspect leaves the webview its own right-click menu, for Inspect Element,
 	// and logs the page's WebGL renderers coming and going.
 	Inspect bool
@@ -58,25 +58,25 @@ type Options struct {
 	Launcher   Launcher
 	Validator  Validator
 	Relauncher Relauncher
+	// Reviver finds the next daemon when this window's goes; nil leaves it waiting.
+	Reviver Reviver
+	// Notices are shown once the window is up.
+	Notices []string
 
 	updates *Updates
 	// checkPlacement looks for misplaced thoughts folders once the core serves.
 	checkPlacement bool
-	// bind registers the adapters that call the core through the in-process server.
-	bind func(*inProcess)
-	// served is the in-process server once run has started it.
-	served *atomic.Pointer[inProcess]
+	// bind registers the adapters once the daemon answers.
+	bind func(*workbenchClient)
+	// served is the desktop connection after Hello.
+	served *atomic.Pointer[workbenchClient]
 	// asked is the quit the core asks for, which the asking call's adapter runs.
-	asked *askedQuit
-	// serve builds the core and serves it; local answers the calls it makes on this machine.
-	serve server
-	local *localClient
-	// serveBrowser opens the session start endpoint; nil is the in-process server's own.
-	serveBrowser func(cfg *config.Config, port int) error
+	asked   *askedQuit
+	connect func(string, string, emitter, core.Client) (*workbenchClient, error)
+	local   *localClient
 }
 
-// Run opens the workbench and blocks until the window closes. Every session it
-// booted goes with it; nothing survives in the background.
+// Run attaches a desktop until its window closes. Sessions live in the daemon.
 func Run(opts Options) error {
 	// A workbench with no way to build an agent command is an error; a workbench
 	// with no session is the ordinary case.
@@ -93,24 +93,20 @@ func Run(opts Options) error {
 	if err != nil {
 		return err
 	}
-	// The asset routes are built into the renderer, which is built before the
-	// server they read through: they hold the variable rather than the server.
-	var served atomic.Pointer[inProcess]
+	// Asset routes are installed before the client connects.
+	var served atomic.Pointer[workbenchClient]
 	opts.served = &served
 	decks, galleries := coreAssets(served.Load)
 	r := newWailsRenderer(assets, opts.Icon, opts.Config.EffectiveUIScale, decks, galleries)
 	client := newLocalClient(r, opts.Launcher, r.chooseDirectory)
 	opts.local = client
-	opts.asked = &askedQuit{}
-	options := coreOptions(opts, opts.asked.ask)
-	options.Vault, options.Ollama = core.OpenVault(opts.Config), vault.NewOllama()
-	opts.serve = func(socket, build string) (*api.InProcess, error) { return api.Start(options, socket, build) }
+	opts.asked = &askedQuit{relaunch: opts.Relauncher}
 	quit := quitter(stack(&served), r)
 	opts.asked.quit = quit
 	updates := newUpdates(opts.Version, r.Emit, http.DefaultClient, updateEndpoint)
 	opts.updates = updates
 	r.register(application.NewService(updates))
-	opts.bind = func(in *inProcess) {
+	opts.bind = func(in *workbenchClient) {
 		r.register(application.NewService(&Ollama{ollama: in.ollama}))
 		r.register(application.NewService(&Term{terminals: in.terminals}))
 		r.register(application.NewService(&Windows{windows: in.windows, terminals: in.terminals, chrome: in.chrome}))
@@ -143,9 +139,8 @@ func quitter(stop func(), r renderer) func() {
 	})
 }
 
-// stack takes the server and its core down once one is serving; before then
-// there is no core to stop.
-func stack(served *atomic.Pointer[inProcess]) func() {
+// On macOS Quit can exit without running defers.
+func stack(served *atomic.Pointer[workbenchClient]) func() {
 	return func() {
 		if in := served.Load(); in != nil {
 			in.Close()
@@ -157,53 +152,30 @@ func stack(served *atomic.Pointer[inProcess]) func() {
 // that call and closes its connection, so the call's adapter quits once the
 // reply is in.
 type askedQuit struct {
-	asked atomic.Bool
-	quit  func()
+	asked    atomic.Bool
+	relaunch Relauncher
+	quit     func()
 }
 
 func (a *askedQuit) ask() { a.asked.Store(true) }
 
-// honour runs the quit when the core asked for one.
-func (a *askedQuit) honour() {
-	if a != nil && a.asked.Load() {
-		a.quit()
-	}
-}
-
-// coreOptions is the core's share of opts. quit is the workbench's teardown.
-func coreOptions(opts Options, quit func()) core.Options {
-	validateEditor, validateLaunch := validators(opts.Validator)
-	return core.Options{
-		Root:              opts.Root,
-		Config:            opts.Config,
-		Launcher:          opts.Launcher,
-		ValidateEditor:    validateEditor,
-		ValidateLaunch:    validateLaunch,
-		Relaunch:          relaunchWith(opts.Relauncher),
-		Quit:              quit,
-		LinearCommand:     opts.LinearCommand,
-		LinearEnvironment: opts.LinearEnvironment,
-		Scoped:            opts.Scoped,
-	}
-}
-
-func validators(v Validator) (func([]string) error, func(map[string][]string) error) {
-	if v == nil {
-		return nil, nil
-	}
-	return v.ValidateEditor, v.ValidateLaunch
-}
-
-func relaunchWith(r Relauncher) func(func() (string, string)) error {
-	if r == nil {
+// honour waits for the replacement window before closing this one.
+func (a *askedQuit) honour() error {
+	if a == nil {
 		return nil
 	}
-	return r.Relaunch
+	if a.relaunch != nil {
+		if err := a.relaunch.Relaunch(nil); err != nil {
+			return err
+		}
+		a.ask()
+	}
+	if a.asked.Load() {
+		a.quit()
+	}
+	return nil
 }
 
-// run is Run with the renderer and the server already chosen, so the window
-// lifecycle and the control socket are exercised against a double instead of a
-// display.
 func run(r renderer, opts Options, quit func()) error {
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
@@ -215,7 +187,17 @@ func run(r renderer, opts Options, quit func()) error {
 	if local == nil {
 		local = newLocalClient(r, opts.Launcher, nil)
 	}
-	in, err := startInProcess(opts.serve, opts.Socket, opts.Version, r.Emit, local)
+	connect := opts.connect
+	if connect == nil {
+		connect = func(socket, version string, emit emitter, local core.Client) (*workbenchClient, error) {
+			link := newDaemonLink(socket, opts.Reviver, func(text string) { r.Alert(alertTitle, text) }, func() {
+				r.Retitle(mainWindowName, windowTitle(""))
+				r.Reload(mainWindowName)
+			})
+			return dialDaemon(link, version, emit, local)
+		}
+	}
+	in, err := connect(opts.Socket, opts.Version, r.Emit, local)
 	if err != nil {
 		return err
 	}
@@ -231,16 +213,11 @@ func run(r renderer, opts Options, quit func()) error {
 			return api.FromStatus(err)
 		}
 	}
-	in.serveBrowser(opts.Config, opts.serveBrowser)
 	if opts.Ticket != "" {
 		if _, err := in.workbench.Offer(ctx, &qroutonv1.WorkbenchServiceOfferRequest{Url: opts.Ticket, Prompt: opts.TicketPrompt}); err != nil {
 			return api.FromStatus(err)
 		}
 	}
-	if err := workbench.Publish(opts.Socket); err != nil {
-		return err
-	}
-	defer workbench.Unpublish(opts.Socket)
 	titleRoot := opts.SessionRoot
 	current, err := in.workbench.CurrentSession(ctx, &qroutonv1.WorkbenchServiceCurrentSessionRequest{})
 	if err != nil {
@@ -265,6 +242,14 @@ func run(r renderer, opts Options, quit func()) error {
 	if opts.Ticket == "" && opts.SessionRoot != "" {
 		if _, err := in.workbench.OpenSession(ctx, &qroutonv1.WorkbenchServiceOpenSessionRequest{Root: []byte(opts.SessionRoot), Resume: opts.Resume}); err != nil {
 			return api.FromStatus(err)
+		}
+	}
+	if len(opts.Notices) > 0 {
+		r.Alert(alertTitle, strings.Join(opts.Notices, "\n\n"))
+	}
+	if opts.Ready != nil {
+		if err := opts.Ready(); err != nil {
+			return err
 		}
 	}
 	return r.Run()

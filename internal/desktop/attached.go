@@ -1,7 +1,9 @@
 package desktop
 
 import (
+	"context"
 	"sync"
+	"time"
 
 	qroutonv1 "github.com/kieranajp/qrouton/internal/api/gen/qrouton/v1"
 )
@@ -133,5 +135,32 @@ func (t *terminals) remember(id, lifetime string, generation, revision uint64) {
 	defer t.mu.Unlock()
 	if m := t.mounted[id]; m != nil && (m.lifetime != lifetime || m.revision <= revision) {
 		m.grant = grant{lifetime, generation, revision}
+	}
+}
+
+// forget drops every mount, since another daemon reuses the same terminal ids.
+func (t *terminals) forget() {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	clear(t.mounted)
+}
+
+// farewellTimeout bounds each goodbye to a daemon that may not be listening.
+const farewellTimeout = time.Second
+
+// A normal quit yields immediately. A broken connection still has its grace period.
+func (t *terminals) detachAll() {
+	t.mu.Lock()
+	var requests []*qroutonv1.DetachRequest
+	for id, m := range t.mounted {
+		if m.lifetime != "" {
+			requests = append(requests, &qroutonv1.DetachRequest{TerminalId: id, Lifetime: m.lifetime})
+		}
+	}
+	t.mu.Unlock()
+	ctx, cancel := context.WithTimeout(context.Background(), farewellTimeout)
+	defer cancel()
+	for _, req := range requests {
+		_, _ = t.Detach(ctx, req)
 	}
 }

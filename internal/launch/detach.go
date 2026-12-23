@@ -1,11 +1,13 @@
 package launch
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strings"
 	"sync/atomic"
 	"syscall"
 	"time"
@@ -26,6 +28,8 @@ const (
 // SessionRoot opens on no session at all, which is where the assembly overlay
 // draws.
 type WorkbenchSpec struct {
+	Daemon       bool   `json:"daemon,omitempty"`
+	Ready        string `json:"ready,omitempty"`
 	SessionRoot  string `json:"session_root,omitempty"`
 	Socket       string `json:"socket"`
 	Runner       string `json:"runner,omitempty"`
@@ -37,6 +41,11 @@ type WorkbenchSpec struct {
 	// Scoped is the CLI's probe for a systemd user manager; the workbench and every
 	// child it starts are wrapped in scopes or none are.
 	Scoped bool `json:"scoped,omitempty"`
+	// Interactive says the environment came from a terminal, which a launch
+	// without one must not replace.
+	Interactive bool `json:"interactive,omitempty"`
+	// Notices are shown in the window when no terminal can print them.
+	Notices []string `json:"notices,omitempty"`
 }
 
 func (s WorkbenchSpec) Marshal() string {
@@ -70,11 +79,46 @@ func WorkbenchArgv(qroutonBin string, spec WorkbenchSpec) []string {
 // socket. Setsid is what lets the workbench outlive the shell that started it,
 // including a terminal closed the moment the prompt comes back; its stdio goes
 // to log for the same reason.
-func Detach(argv, env []string, socket, log string) error {
-	return detach(argv, env, socket, log, readyTimeout, readyInterval, workbench.Published)
+func Detach(ctx context.Context, argv, env []string, socket, log string) error {
+	return detach(ctx, argv, env, socket, log, readyTimeout, readyInterval, workbench.Published)
 }
 
-func detach(argv, env []string, socket, log string, timeout, interval time.Duration,
+// DetachDesktop waits for this window. A daemon can have answered for days
+// before the new client even tries to attach.
+func DetachDesktop(bin string, spec WorkbenchSpec, env []string, log string) error {
+	file, err := os.CreateTemp(filepath.Dir(spec.Socket), "window-")
+	if err != nil {
+		return err
+	}
+	defer os.Remove(file.Name())
+	if err := file.Close(); err != nil {
+		return err
+	}
+	spec.Ready = filepath.Base(file.Name())
+	return detach(context.Background(), WorkbenchArgv(bin, spec), env, file.Name(), log, readyTimeout, readyInterval, func(path string) bool {
+		info, err := os.Stat(path)
+		return err == nil && info.Size() > 0
+	})
+}
+
+// WindowReady acknowledges the launcher's one-use file in the socket directory.
+func (s WorkbenchSpec) WindowReady() error {
+	if s.Ready == "" {
+		return nil
+	}
+	if filepath.Base(s.Ready) != s.Ready || !strings.HasPrefix(s.Ready, "window-") {
+		return ErrWorkbenchSpecIncomplete
+	}
+	f, err := os.OpenFile(filepath.Join(filepath.Dir(s.Socket), s.Ready), os.O_WRONLY|syscall.O_NOFOLLOW, 0)
+	if err != nil {
+		return err
+	}
+	defer f.Close()
+	_, err = f.Write([]byte{1})
+	return err
+}
+
+func detach(ctx context.Context, argv, env []string, socket, log string, timeout, interval time.Duration,
 	ready func(string) bool,
 ) error {
 	if err := os.MkdirAll(filepath.Dir(log), dirMode); err != nil {
@@ -101,7 +145,7 @@ func detach(argv, env []string, socket, log string, timeout, interval time.Durat
 		exited <- err
 	}()
 
-	if err := waitReady(socket, exited, timeout, interval, ready); err != nil {
+	if err := waitReady(ctx, socket, exited, timeout, interval, ready); err != nil {
 		// A workbench that never answered has no window and no way to be found
 		// again, so it does not get to linger. Once the child is reaped its group
 		// id is the kernel's to hand to somebody else, so only a live one is signalled.
@@ -122,7 +166,7 @@ var killProcessGroup = func(pid int) {
 // waitReady blocks until the process endpoint is published, the child dies, or
 // the deadline passes. Readiness is checked before the child's fate so a process
 // that published and then exited still counts as started.
-func waitReady(socket string, exited <-chan error, timeout, interval time.Duration,
+func waitReady(ctx context.Context, socket string, exited <-chan error, timeout, interval time.Duration,
 	ready func(string) bool,
 ) error {
 	deadline := time.After(timeout)
@@ -136,6 +180,8 @@ func waitReady(socket string, exited <-chan error, timeout, interval time.Durati
 				return ErrWorkbenchExited
 			}
 			return fmt.Errorf("%w (%v)", ErrWorkbenchExited, err)
+		case <-ctx.Done():
+			return ctx.Err()
 		case <-deadline:
 			return ErrWorkbenchNotReady
 		case <-time.After(interval):

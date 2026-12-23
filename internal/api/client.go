@@ -73,6 +73,14 @@ func (r *Remote) Raise() {
 	r.tell(core.CapabilityWindow, &qroutonv1.CapabilityRequest{Call: &qroutonv1.CapabilityRequest_Raise{Raise: &qroutonv1.RaiseCall{}}}, false)
 }
 
+// Notice shows text in the newest window.
+func (r *Remote) Notice(text string) {
+	r.tell(core.CapabilityWindow, &qroutonv1.CapabilityRequest{Call: &qroutonv1.CapabilityRequest_Notice{Notice: &qroutonv1.NoticeCall{Text: text}}}, false)
+}
+
+// Windows counts the windows with a live stream.
+func (r *Remote) Windows() uint32 { return r.hub.windows() }
+
 // Chime rings on every client that can, since an agent asking for attention
 // belongs to no one client.
 func (r *Remote) Chime(sessionRoot string) {

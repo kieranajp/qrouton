@@ -21,6 +21,7 @@ type emitter func(event string, payload any)
 // translator turns the core's event stream back into the page's named events.
 // It owns those names, and remembers the last event so a resubscribe resumes.
 type translator struct {
+	link         *daemonLink
 	reg          *registration
 	chrome       *Chrome
 	events       qroutonv1.EventServiceClient
@@ -30,6 +31,8 @@ type translator struct {
 	capabilities *answerer
 	after        uint64
 	covered      uint64
+	// reborn is set while the page still shows a daemon that has gone.
+	reborn bool
 }
 
 // eventStream holds its call open until end, whether or not it is read.
@@ -48,7 +51,13 @@ func (t *translator) subscribe(ctx context.Context) (*eventStream, error) {
 			return nil, err
 		}
 		if changed {
-			t.after = 0
+			t.after, t.reborn = 0, true
+			if t.terminals != nil {
+				t.terminals.forget()
+			}
+			if t.capabilities != nil {
+				t.capabilities.restart()
+			}
 		}
 		return t.openStream(ctx)
 	}
@@ -95,6 +104,13 @@ func (t *translator) run(ctx context.Context, stream *eventStream) {
 	for {
 		// The stream is already registered, so it buffers events while the snapshot is in flight.
 		err := t.snapshot(ctx)
+		if err == nil && t.link != nil {
+			t.link.attached()
+			if t.reborn {
+				t.reborn = false
+				t.link.reborn()
+			}
+		}
 		for err == nil {
 			var resp *qroutonv1.SubscribeResponse
 			resp, err = stream.Recv()
@@ -142,6 +158,7 @@ func (t *translator) run(ctx context.Context, stream *eventStream) {
 				t.reattach(ctx)
 				break
 			}
+			t.link.recover(ctx, err)
 		}
 	}
 }
@@ -196,6 +213,14 @@ func (t *translator) reattach(ctx context.Context) {
 			t.emit(terminalEvent(terminal.GetKind(), ptyExitEvent, windowExitEvent)+id, -1)
 		}
 	}
+}
+
+// stopFollowing hands the host's navigation to another window at once, where
+// a broken connection would hold it for the grace period.
+func (t *translator) stopFollowing() {
+	ctx, cancel := context.WithTimeout(context.Background(), farewellTimeout)
+	defer cancel()
+	_, _ = t.events.Snapshot(ctx, &qroutonv1.EventServiceSnapshotRequest{Session: new(string)})
 }
 
 func (t *translator) deliver(event *qroutonv1.Event) {

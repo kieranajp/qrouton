@@ -22,6 +22,7 @@ const (
 	// every platform so one config path documents them all.
 	configHomeEnvVar   = "XDG_CONFIG_HOME"
 	cacheHomeEnvVar    = "XDG_CACHE_HOME"
+	homeDirEnvVar      = "HOME"
 	configHomeFallback = ".config"
 	cacheHomeFallback  = ".cache"
 

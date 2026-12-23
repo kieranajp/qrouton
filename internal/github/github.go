@@ -8,7 +8,6 @@ import (
 	"net/http"
 	"net/url"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"slices"
 	"sort"
@@ -17,6 +16,7 @@ import (
 
 	"github.com/kieranajp/qrouton/internal/atomicfile"
 	"github.com/kieranajp/qrouton/internal/config"
+	"github.com/kieranajp/qrouton/internal/environ"
 )
 
 var githubAPIBase = APIBaseDefault
@@ -249,18 +249,22 @@ const (
 // ResolveCredential answers where the token TokenContext would use comes from,
 // and the token itself, running gh once.
 func ResolveCredential(ctx context.Context) (Credential, string) {
-	if out, err := exec.CommandContext(ctx, ghBin, ghAuthCmd, ghTokenCmd).Output(); err == nil {
+	if out, err := ghToken(ctx); err == nil {
 		if t := strings.TrimSpace(string(out)); t != "" {
 			return CredentialCLI, t
 		}
 	}
-	if t := os.Getenv(tokenEnvVar); t != "" {
+	if t := environ.Getenv(tokenEnvVar); t != "" {
 		return CredentialEnv, t
 	}
-	if _, err := exec.LookPath(ghBin); err != nil {
+	if _, err := environ.LookPath(ghBin); err != nil {
 		return CredentialMissing, ""
 	}
 	return CredentialSignedOut, ""
+}
+
+func ghToken(ctx context.Context) ([]byte, error) {
+	return environ.Command(ctx, ghBin, ghAuthCmd, ghTokenCmd).Output()
 }
 
 // TokenCheck is what GitHub said about a token.

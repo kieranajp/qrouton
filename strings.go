@@ -32,7 +32,7 @@ const (
 
 	// openedFormat is the whole of the successful result: the terminal is free
 	// again, and the log is where to look if the window vanishes.
-	openedFormat     = "opened %s — log: %s\n"
+	openedFormat     = "opened %s — window log: %s, daemon log: %s\n"
 	noSessionSubject = "an empty workbench"
 
 	unscopedNotice = "systemd-run --user --scope is unavailable (it needs systemd 254 or later and a user manager), so sessions and tabs share the workbench's cgroup"
@@ -60,5 +60,19 @@ var bundledUserBinDirs = [][]string{
 var (
 	errWorkbenchRunning   = errors.New(`a qrouton workbench is already open — use "+ New session" in it`)
 	errNoSessionArguments = errors.New("qrouton takes no arguments; assemble a session in the window")
+	errRunnerAtStart      = errors.New("--runner only applies when the workbench daemon starts, and one is already running; pick the runner in the New session form, or stop the daemon first")
 	errLegacyWorkbench    = errors.New("the running qrouton workbench cannot open tickets; quit and restart it, then try again")
+)
+
+const (
+	browserStartLogFormat  = "browser start: not serving: %v"
+	restoreFailedLogFormat = "daemon: cannot publish its descriptor again: %v"
+	pinFailedLogFormat     = "daemon: sessions will run the installed binary, whichever build that becomes: %v"
+
+	olderBuildNotice      = "the workbench is still on an older build because it has work running; finish or unload it, then open qrouton again"
+	unknownBuildNotice    = "the running workbench is too old to be refreshed; finish its work, stop it, then open qrouton again"
+	rootPendingNotice     = "the new sessions root or thoughts folders apply once running sessions and tabs are finished or unloaded and qrouton is opened again"
+	browserPortNotice     = "browserStart.port applies once the workbench daemon restarts"
+	configUnappliedFormat = "config.json was not applied: %v"
+	successorFailedFormat = "a fresh workbench daemon did not start, so the running one carries on: %v"
 )

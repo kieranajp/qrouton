@@ -7,9 +7,10 @@ import (
 	"errors"
 	"net/http"
 	"net/url"
-	"os"
 	"regexp"
 	"strings"
+
+	"github.com/kieranajp/qrouton/internal/environ"
 )
 
 // linearAPI is overridable in tests.
@@ -50,7 +51,7 @@ func linearReference(id string) Reference {
 }
 
 func (l linear) Fetch(ctx context.Context, client *http.Client, ref Reference) (Ticket, error) {
-	token := strings.TrimSpace(os.Getenv(linearTokenEnvVar))
+	token := strings.TrimSpace(environ.Getenv(linearTokenEnvVar))
 	if token == "" {
 		return Ticket{}, ErrNoLinearToken
 	}

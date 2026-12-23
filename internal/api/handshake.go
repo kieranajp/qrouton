@@ -3,6 +3,10 @@ package api
 import (
 	"cmp"
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"io"
+	"os"
 	"runtime/debug"
 	"slices"
 	"sync"
@@ -26,21 +30,51 @@ const ClientHeader = "x-qrouton-client"
 // SeqHeader names the last seq a new event stream will not carry.
 const SeqHeader = "x-qrouton-seq"
 
-// Build names this binary: the packaged version, or the VCS revision of a dev build.
+// Build names this binary: the packaged version, or the VCS revision of a dev
+// build. A dirty tree builds many binaries at one revision, so those also carry
+// a digest of the binary itself.
 func Build(version string) string {
 	if version != "" {
 		return version
 	}
-	info, ok := debug.ReadBuildInfo()
-	if !ok {
-		return ""
-	}
-	for _, setting := range info.Settings {
-		if setting.Key == "vcs.revision" {
-			return setting.Value
+	return devBuild()
+}
+
+var devBuild = sync.OnceValue(func() string {
+	revision, dirty := "dev", true
+	if info, ok := debug.ReadBuildInfo(); ok {
+		for _, setting := range info.Settings {
+			switch setting.Key {
+			case "vcs.revision":
+				revision = setting.Value
+			case "vcs.modified":
+				dirty = setting.Value != "false"
+			}
 		}
 	}
-	return ""
+	if !dirty {
+		return revision
+	}
+	return revision + "-" + ownDigest()
+})
+
+func ownDigest() string {
+	path := "/proc/self/exe"
+	if _, err := os.Stat(path); err != nil {
+		if path, err = os.Executable(); err != nil {
+			return ""
+		}
+	}
+	file, err := os.Open(path)
+	if err != nil {
+		return ""
+	}
+	defer file.Close()
+	digest := sha256.New()
+	if _, err := io.Copy(digest, file); err != nil {
+		return ""
+	}
+	return hex.EncodeToString(digest.Sum(nil))[:12]
 }
 
 const clientGrace = 30 * time.Second
@@ -144,16 +178,31 @@ type workbenchService struct {
 }
 
 // Hello accepts a different build, which the client reports, but not a different protocol.
-func (w *workbenchService) Hello(_ context.Context, req *qroutonv1.HelloRequest) (*qroutonv1.HelloResponse, error) {
+func (w *workbenchService) Hello(ctx context.Context, req *qroutonv1.HelloRequest) (*qroutonv1.HelloResponse, error) {
 	if req.GetProtocol() != ProtocolVersion {
 		return nil, status.Error(codes.FailedPrecondition, protocolMismatch(req.GetProtocol(), ProtocolVersion).Error())
+	}
+	var windows uint32
+	if w.hub != nil {
+		windows = w.hub.windows()
 	}
 	id := w.clients.add(client{name: req.GetClientName(), build: req.GetBuild(), capabilities: slices.Clone(req.GetCapabilities())})
 	if id == "" {
 		return nil, core.ErrShuttingDown
 	}
-	return &qroutonv1.HelloResponse{ClientId: id, Protocol: ProtocolVersion, Build: w.build,
+	return &qroutonv1.HelloResponse{WindowCount: windows, ClientId: id, Protocol: ProtocolVersion, Build: w.build,
 		InstanceId: w.clients.instance, GraceSeconds: uint32(clientGrace / time.Second)}, nil
+}
+
+func (h *Hub) windows() (count uint32) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	for _, sub := range h.subs {
+		if slices.Contains(sub.capabilities, string(core.CapabilityWindow)) {
+			count++
+		}
+	}
+	return count
 }
 
 func (c *clients) unary(ctx context.Context, req any, info *grpc.UnaryServerInfo, handler grpc.UnaryHandler) (any, error) {

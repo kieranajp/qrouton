@@ -19,6 +19,8 @@ type answerer struct {
 	ctx     context.Context
 	local   core.Client
 	answers qroutonv1.CapabilityServiceClient
+	// alert tells the user what the daemon has to say.
+	alert func(text string)
 
 	mu sync.Mutex
 	// shown is the seq of the newest session-shown call retitled, so two
@@ -41,6 +43,10 @@ func (a *answerer) handle(seq uint64, req *qroutonv1.CapabilityRequest) {
 	switch call := req.GetCall().(type) {
 	case *qroutonv1.CapabilityRequest_Raise:
 		go a.local.Raise()
+	case *qroutonv1.CapabilityRequest_Notice:
+		if a.alert != nil {
+			go a.alert(call.Notice.GetText())
+		}
 	case *qroutonv1.CapabilityRequest_SessionShown:
 		go a.retitle(seq, string(call.SessionShown.GetRoot()))
 	case *qroutonv1.CapabilityRequest_Chime:
@@ -48,6 +54,13 @@ func (a *answerer) handle(seq uint64, req *qroutonv1.CapabilityRequest) {
 	default:
 		go a.answer(req)
 	}
+}
+
+// restart follows the stream to another daemon, whose sequence starts afresh.
+func (a *answerer) restart() {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	a.shown = 0
 }
 
 func (a *answerer) retitle(seq uint64, root string) {

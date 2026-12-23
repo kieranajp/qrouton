@@ -5,13 +5,13 @@ import (
 	"fmt"
 	"io"
 	"net/http"
-	"os"
 	"slices"
 	"sync"
 	"time"
 
 	"github.com/kieranajp/qrouton/internal/assembly"
 	"github.com/kieranajp/qrouton/internal/config"
+	"github.com/kieranajp/qrouton/internal/environ"
 	"github.com/kieranajp/qrouton/internal/github"
 	"github.com/kieranajp/qrouton/internal/session"
 	"github.com/kieranajp/qrouton/internal/status"
@@ -36,6 +36,11 @@ type Options struct {
 	// Relaunch replaces the workbench with one reading config.json afresh, carrying
 	// the ticket pending supplies. Nil leaves settings and first run unable to.
 	Relaunch func(pending func() (url, prompt string)) error
+	// ReplaceHost transfers host-only settings and a pending offer to a fresh daemon.
+	ReplaceHost func(pending func() (url, prompt string)) error
+	// Launched answers another launch of qrouton that found this process. The
+	// func it returns runs once the launcher has its answer.
+	Launched func(workbench.LaunchRequest) (workbench.LaunchAnswer, func())
 	// Quit asks for the workbench to go once a relaunch has a successor. The core
 	// calls it from inside a call, so it must not wait for that call to return.
 	Quit func()
@@ -135,6 +140,10 @@ func New(opts Options, client WorkbenchClient, events Events) *Core {
 	c.Profiles = newProfiles(ctx, opts.Config, ReconfigureVault(c.Vault), runners, opts.Launcher, reg, windows, client)
 	c.FirstRun = newFirstRun(opts.Config, reg.Touch, pendingRelaunch(opts.Relaunch, c.PendingTicket), opts.Quit,
 		ReconfigureVault(c.Vault))
+	if opts.ReplaceHost != nil {
+		c.Settings.applyHost = c.replaceHost
+		c.FirstRun.applyHost = c.replaceHost
+	}
 	c.Placement = newPlacement(opts.Config, reg)
 	c.FirstRun.onWelcomed = c.Placement.CheckInBackground
 	c.wire(events)
@@ -157,30 +166,37 @@ func (c *Core) vaultSearch() (context.Context, func(), error) {
 
 // tracker counts work Shutdown waits for, and refuses more once closed.
 type tracker struct {
-	mu      sync.Mutex
-	closed  bool
-	running sync.WaitGroup
+	mu       sync.Mutex
+	closed   bool
+	running  sync.WaitGroup
+	tracked  int
+	retiring bool
 }
 
 // Go runs f counted, unless the tracker has closed.
 func (t *tracker) Go(f func()) error {
-	t.mu.Lock()
-	defer t.mu.Unlock()
-	if t.closed {
-		return ErrShuttingDown
+	done, err := t.track()
+	if err != nil {
+		return err
 	}
-	t.running.Go(f)
+	go func() { defer done(); f() }()
 	return nil
 }
 
 func (t *tracker) track() (func(), error) {
 	t.mu.Lock()
 	defer t.mu.Unlock()
-	if t.closed {
+	if t.closed || t.retiring {
 		return nil, ErrShuttingDown
 	}
 	t.running.Add(1)
-	return t.running.Done, nil
+	t.tracked++
+	return func() {
+		t.mu.Lock()
+		t.tracked--
+		t.mu.Unlock()
+		t.running.Done()
+	}, nil
 }
 
 // close refuses new work, runs cancel when there is one, and waits for what runs.
@@ -287,7 +303,7 @@ func (c *Core) wire(events Events) {
 			}
 			return opts.Config.Profile(runnerID, profileID)
 		},
-		environ: os.Environ,
+		environ: environ.Environ,
 	}
 	tree := func(state *SessionState) status.AgentTree { return sessionTree(opts.Config, state) }
 	reg.trees = newAgentTrees(events, agentTreeInterval, reg.watched, tree)
@@ -325,6 +341,7 @@ func (c *Core) Start(socket string) error {
 		picker:     c.Sessions.QueuePicker,
 		openTicket: c.Offer,
 		focus:      c.client.Raise,
+		launch:     c.opts.Launched,
 	})
 	if err != nil {
 		return err
@@ -545,4 +562,57 @@ func withoutTicket(relaunch func(func() (string, string)) error) func() error {
 		return nil
 	}
 	return func() error { return relaunch(nil) }
+}
+
+// replaceHost hands the daemon over for settings only a fresh one can apply.
+func (c *Core) replaceHost() error { return c.HandOver(c.opts.ReplaceHost) }
+
+// HandOver runs start, which brings up a successor, only while nothing here
+// would be lost: no live agent, no tab process and no start in flight. It
+// closes admission before looking, so a concurrent start either keeps this
+// daemon alive or meets a closed gate. The gate reopens if start fails.
+func (c *Core) HandOver(start func(pending func() (string, string)) error) error {
+	s, starts := c.Sessions, &c.Assembly.starts
+	if !s.showMu.TryLock() {
+		return ErrHostBusy
+	}
+	starts.mu.Lock()
+	if starts.closed || starts.retiring || starts.tracked != 0 {
+		starts.mu.Unlock()
+		s.showMu.Unlock()
+		return ErrHostBusy
+	}
+	s.retiring.Store(true)
+	starts.retiring = true
+	starts.mu.Unlock()
+	busy := c.working()
+	s.showMu.Unlock()
+
+	err := ErrHostBusy
+	if !busy {
+		// A ticket can hold the launch lock while waiting for Show.
+		err = start(c.PendingTicket)
+	}
+	if err != nil {
+		starts.mu.Lock()
+		s.retiring.Store(false)
+		starts.retiring = false
+		starts.mu.Unlock()
+	}
+	return err
+}
+
+func (c *Core) working() bool {
+	for _, state := range c.Sessions.all() {
+		if state.alive() {
+			return true
+		}
+	}
+	busy := false
+	c.Windows.each(func(_ string, window *agentWindow) {
+		if terminal, ok := window.terminal(); ok && terminal.process != nil && !terminal.process.Done() {
+			busy = true
+		}
+	})
+	return busy
 }
