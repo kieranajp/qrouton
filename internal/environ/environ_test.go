@@ -6,7 +6,10 @@ import (
 	"os/exec"
 	"path/filepath"
 	"slices"
+	"strings"
 	"testing"
+
+	"github.com/kieranajp/qrouton/internal/hostos"
 )
 
 // Catches a refreshed environment that only some lookups see, so an agent
@@ -18,7 +21,7 @@ func TestEveryLookupReadsTheEnvironmentInUse(t *testing.T) {
 	if err := errors.Join(os.Mkdir(filepath.Join(shadow, "only-here"), 0o755), os.WriteFile(file, nil, 0o644)); err != nil {
 		t.Fatal(err)
 	}
-	tool := filepath.Join(bin, "only-here")
+	tool := filepath.Join(bin, "only-here"+hostos.ExeSuffix)
 	if err := os.WriteFile(tool, []byte("#!/bin/sh\n"), 0o755); err != nil {
 		t.Fatal(err)
 	}
@@ -26,7 +29,7 @@ func TestEveryLookupReadsTheEnvironmentInUse(t *testing.T) {
 	if Getenv("QR_OWN") != "own" || !slices.Contains(Environ(), "QR_OWN=own") {
 		t.Fatal("the process's own environment is not the default")
 	}
-	next := []string{"PATH=/nowhere:" + file + ":" + shadow + ":" + bin, "QR_NEW=first", "QR_NEW=last"}
+	next := []string{"PATH=" + strings.Join([]string{"/nowhere", file, shadow, bin}, string(os.PathListSeparator)), "QR_NEW=first", "QR_NEW=last"}
 	Use(next)
 	next[1] = "QR_NEW=changed"
 	if got := Getenv("QR_NEW"); got != "last" {
