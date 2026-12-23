@@ -16,3 +16,5 @@ internal/desktop/frontend/tests/theme.css
 # Riptide machine-local override (workspace.json is shared)
 .humanlayer/workspace.local.json
 thoughts/
+
+/probe/target/

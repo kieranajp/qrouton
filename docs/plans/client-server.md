@@ -137,8 +137,10 @@ Expose the same gRPC server on a temporary private Unix listener for the probe. 
 
 ### Verify
 
-- [ ] `cargo test --locked --manifest-path probe/Cargo.toml && cargo build --locked --manifest-path probe/Cargo.toml`
-- [ ] `make front && QROUTON_TEST_PROBE="$PWD/probe/target/debug/qrouton-probe" go test -count=1 -run '^TestRustProbe$' -v ./internal/desktop` — require PASS, never SKIP.
+- [x] `cargo test --locked --manifest-path probe/Cargo.toml && cargo build --locked --manifest-path probe/Cargo.toml`
+- [x] `make front && QROUTON_TEST_PROBE="$PWD/probe/target/debug/qrouton-probe" go test -count=1 -run '^TestRustProbe$' -v ./internal/desktop` — require PASS, never SKIP.
+
+Rust 1.85 and protoc 3.21 built the probe from the checked-in schemas. Both Rust tests and TestRustProbe passed. The probe resumed at the next retained byte after backlog eviction. Taking over changed the conversation width and left the desktop driving its shell.
 
 ## Phase 6 — Close the desktop and leave the work running
 
