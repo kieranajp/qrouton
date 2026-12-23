@@ -20,6 +20,7 @@ const _ = grpc.SupportPackageIsVersion9
 
 const (
 	TerminalService_Attach_FullMethodName         = "/qrouton.v1.TerminalService/Attach"
+	TerminalService_Ack_FullMethodName            = "/qrouton.v1.TerminalService/Ack"
 	TerminalService_Detach_FullMethodName         = "/qrouton.v1.TerminalService/Detach"
 	TerminalService_AcquireControl_FullMethodName = "/qrouton.v1.TerminalService/AcquireControl"
 	TerminalService_ReleaseControl_FullMethodName = "/qrouton.v1.TerminalService/ReleaseControl"
@@ -37,6 +38,11 @@ type TerminalServiceClient interface {
 	// Attach observes from an offset, or replays the ring with reset when the
 	// offset fell out. It never starts or resizes a PTY.
 	Attach(ctx context.Context, in *AttachRequest, opts ...grpc.CallOption) (*AttachResponse, error)
+	// Ack says the client has drawn a terminal's output up to an offset. The
+	// server stops sending a terminal's output once 131072 bytes of it are
+	// unacknowledged, or 256 events, and resumes at 65536 bytes. A client that sets
+	// AttachRequest.acks must acknowledge at least every 65536 bytes.
+	Ack(ctx context.Context, in *AckRequest, opts ...grpc.CallOption) (*AckResponse, error)
 	Detach(ctx context.Context, in *DetachRequest, opts ...grpc.CallOption) (*DetachResponse, error)
 	// AcquireControl starts an idle PTY. An attached observer may take over
 	// explicitly. The grant belongs to this client and this terminal alone. It
@@ -61,6 +67,16 @@ func (c *terminalServiceClient) Attach(ctx context.Context, in *AttachRequest, o
 	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
 	out := new(AttachResponse)
 	err := c.cc.Invoke(ctx, TerminalService_Attach_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *terminalServiceClient) Ack(ctx context.Context, in *AckRequest, opts ...grpc.CallOption) (*AckResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(AckResponse)
+	err := c.cc.Invoke(ctx, TerminalService_Ack_FullMethodName, in, out, cOpts...)
 	if err != nil {
 		return nil, err
 	}
@@ -136,6 +152,11 @@ type TerminalServiceServer interface {
 	// Attach observes from an offset, or replays the ring with reset when the
 	// offset fell out. It never starts or resizes a PTY.
 	Attach(context.Context, *AttachRequest) (*AttachResponse, error)
+	// Ack says the client has drawn a terminal's output up to an offset. The
+	// server stops sending a terminal's output once 131072 bytes of it are
+	// unacknowledged, or 256 events, and resumes at 65536 bytes. A client that sets
+	// AttachRequest.acks must acknowledge at least every 65536 bytes.
+	Ack(context.Context, *AckRequest) (*AckResponse, error)
 	Detach(context.Context, *DetachRequest) (*DetachResponse, error)
 	// AcquireControl starts an idle PTY. An attached observer may take over
 	// explicitly. The grant belongs to this client and this terminal alone. It
@@ -158,6 +179,9 @@ type UnimplementedTerminalServiceServer struct{}
 
 func (UnimplementedTerminalServiceServer) Attach(context.Context, *AttachRequest) (*AttachResponse, error) {
 	return nil, status.Error(codes.Unimplemented, "method Attach not implemented")
+}
+func (UnimplementedTerminalServiceServer) Ack(context.Context, *AckRequest) (*AckResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method Ack not implemented")
 }
 func (UnimplementedTerminalServiceServer) Detach(context.Context, *DetachRequest) (*DetachResponse, error) {
 	return nil, status.Error(codes.Unimplemented, "method Detach not implemented")
@@ -212,6 +236,24 @@ func _TerminalService_Attach_Handler(srv interface{}, ctx context.Context, dec f
 	}
 	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
 		return srv.(TerminalServiceServer).Attach(ctx, req.(*AttachRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _TerminalService_Ack_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(AckRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(TerminalServiceServer).Ack(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: TerminalService_Ack_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(TerminalServiceServer).Ack(ctx, req.(*AckRequest))
 	}
 	return interceptor(ctx, in, info, handler)
 }
@@ -334,6 +376,10 @@ var TerminalService_ServiceDesc = grpc.ServiceDesc{
 		{
 			MethodName: "Attach",
 			Handler:    _TerminalService_Attach_Handler,
+		},
+		{
+			MethodName: "Ack",
+			Handler:    _TerminalService_Ack_Handler,
 		},
 		{
 			MethodName: "Detach",

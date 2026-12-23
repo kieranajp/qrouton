@@ -21,11 +21,18 @@ window.fixture = {
     document.body.append(host);
     const replies = [];
     const mounted = mount(host, { write: (data) => replies.push(data) });
-    const painter = createTerminalPainter(mounted.term);
+    const acks = [];
+    // The test's stand-in for the daemon learns of each ack a call's delay later.
+    const painter = createTerminalPainter(mounted.term, (lifetime, offset) => new Promise((resolve) => setTimeout(() => {
+      acks.push(offset);
+      entry.acked?.(offset);
+      resolve({ ok: true });
+    }, 2)));
     const entry = {
       ...mounted,
       host,
       replies,
+      acks,
       completed: 0,
       painter,
       // A terminal outlives its painter nowhere, so the fixture tears both down
@@ -42,6 +49,9 @@ window.fixture = {
   },
   send(id, text, replay = false, exit_code) {
     terminals[id].painter.paint({ encoded: encode(text), replay, exit_code });
+  },
+  output(id, text, offset, rest = {}) {
+    terminals[id].painter.paint({ encoded: encode(text), offset: String(offset), lifetime: "life", ...rest });
   },
   complete(id, code) { terminals[id].painter.complete(code); },
   bytes(id, bytes) {

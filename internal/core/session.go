@@ -181,19 +181,27 @@ func (s *SessionState) drive(events Events, exited func(*SessionState, int), siz
 
 func (s *SessionState) attach(from *uint64, deliver Deliver) error {
 	return s.output.attach(from, func(out Output) error {
-		s.mu.Lock()
-		if s.stopped {
-			s.mu.Unlock()
-			return noSuchTerminal(s.terminal)
+		var err error
+		if out.ExitCode, err = s.exitCode(); err != nil {
+			return err
 		}
-		if s.exit != nil {
-			code := *s.exit
-			out.ExitCode = &code
-		}
-		s.mu.Unlock()
 		deliver(out)
 		return nil
 	})
+}
+
+// exitCode is nil while the supervisor runs, and an error once it was stopped.
+func (s *SessionState) exitCode() (*int, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.stopped {
+		return nil, noSuchTerminal(s.terminal)
+	}
+	if s.exit == nil {
+		return nil, nil
+	}
+	code := *s.exit
+	return &code, nil
 }
 
 // startIdle starts the supervisor at size unless one already runs, and never

@@ -44,6 +44,24 @@ func (s *outputStream) attach(from *uint64, deliver func(Output) error) error {
 	return deliver(out)
 }
 
+// catchUp runs fill while no live output, exit or replay can pass it.
+func (s *outputStream) catchUp(exit func() (*int, error), fill Fill) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.retired {
+		return ErrNotFound
+	}
+	code, err := exit()
+	if err != nil {
+		return err
+	}
+	fill(func(from uint64, limit int) (Output, bool) {
+		data, start, more := s.ring.Next(from, limit)
+		return Output{Data: data, Offset: start, Reset: start != from, ExitCode: code}, more
+	})
+	return nil
+}
+
 func (s *outputStream) ordered(f func()) {
 	s.mu.Lock()
 	defer s.mu.Unlock()

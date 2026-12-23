@@ -9,6 +9,11 @@ service TerminalService {
   // Attach observes from an offset, or replays the ring with reset when the
   // offset fell out. It never starts or resizes a PTY.
   rpc Attach(AttachRequest) returns (AttachResponse);
+  // Ack says the client has drawn a terminal's output up to an offset. The
+  // server stops sending a terminal's output once 131072 bytes of it are
+  // unacknowledged, or 256 events, and resumes at 65536 bytes. A client that sets
+  // AttachRequest.acks must acknowledge at least every 65536 bytes.
+  rpc Ack(AckRequest) returns (AckResponse);
   rpc Detach(DetachRequest) returns (DetachResponse);
   // AcquireControl starts an idle PTY. An attached observer may take over
   // explicitly. The grant belongs to this client and this terminal alone. It
@@ -33,7 +38,18 @@ message AttachRequest {
   optional uint64 from_offset = 3;
   // Required when resuming by offset. A fresh attach can omit it.
   string lifetime = 4;
+  // The client will call Ack. Without it, sending output acknowledges it.
+  bool acks = 5;
 }
+
+message AckRequest {
+  string terminal_id = 1;
+  string lifetime = 2;
+  // Everything before offset is drawn. A late or repeated one changes nothing.
+  uint64 offset = 3;
+}
+
+message AckResponse {}
 
 message AttachResponse {
   string lifetime = 1;
@@ -114,7 +130,8 @@ enum TerminalKind {
 }
 
 // TerminalOutput is one stretch of a terminal's output. offset is where data
-// starts in everything the terminal has written.
+// starts in everything the terminal has written. Live output with no data asks
+// a client that acknowledges to do so now, whatever it last sent.
 message TerminalOutput {
   string terminal_id = 1;
   TerminalKind kind = 2;
@@ -124,6 +141,8 @@ message TerminalOutput {
   bool first = 5;
   optional int32 exit_code = 6 [json_name = "exit_code"];
   uint64 offset = 7;
+  // A replay that does not continue from the offset asked for. Without replay,
+  // live output that skips bytes the client never got.
   bool reset = 8;
   string lifetime = 9;
 }

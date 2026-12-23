@@ -50,6 +50,18 @@ func (r *Ring) Since(offset uint64) (data []byte, start uint64, reset bool) {
 	return append([]byte(nil), r.buf[offset-first:]...), offset, false
 }
 
+// Next returns at most limit bytes from offset on, and whether more follow. An
+// offset the ring has dropped reads from the oldest byte it holds instead.
+func (r *Ring) Next(offset uint64, limit int) (data []byte, start uint64, more bool) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	first := r.total - uint64(len(r.buf))
+	start = max(offset, first)
+	held := r.buf[start-first:]
+	n := min(limit, len(held))
+	return append([]byte(nil), held[:n]...), start, n < len(held)
+}
+
 // Text renders the buffer as the agent reads it: escape sequences stripped, and
 // each line reduced to what a carriage return last left on it.
 func (r *Ring) Text(full bool) string { return terminalText(r.Bytes(), full) }

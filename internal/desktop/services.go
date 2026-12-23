@@ -11,6 +11,8 @@ import (
 	qroutonv1 "github.com/kieranajp/qrouton/internal/api/gen/qrouton/v1"
 	"github.com/kieranajp/qrouton/internal/api/pagejson"
 	"github.com/kieranajp/qrouton/internal/core"
+	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/status"
 	"google.golang.org/protobuf/proto"
 )
 
@@ -145,6 +147,10 @@ type Term struct {
 	terminals *terminals
 }
 
+func (t *Term) Ack(id, lifetime string, offset uint64) error {
+	return t.terminals.ack(id, lifetime, offset)
+}
+
 func (t *Term) Start(id string, cols, rows int) error { return t.terminals.start(id, cols, rows) }
 
 func (t *Term) Write(id, encoded string) error { return write(t.terminals, id, encoded) }
@@ -173,7 +179,7 @@ func leftToReattach(err error) bool {
 func (t *terminals) observe(ctx context.Context, m *mount, id, lifetime string) error {
 	m.calls.Lock()
 	defer m.calls.Unlock()
-	a, err := t.Attach(ctx, &qroutonv1.AttachRequest{TerminalId: id, Lifetime: lifetime})
+	a, err := t.Attach(ctx, &qroutonv1.AttachRequest{TerminalId: id, Lifetime: lifetime, Acks: true})
 	if err != nil {
 		return err
 	}
@@ -224,6 +230,20 @@ func write(t *terminals, id, encoded string) error {
 	}
 	_, err = t.Write(context.Background(), &qroutonv1.WriteRequest{TerminalId: id, Data: data, Lifetime: g.lifetime, Generation: g.generation})
 	return api.FromStatus(err)
+}
+
+// ack is quiet about a daemon too old to pace, and about output nobody awaits
+// an answer for any more.
+func (t *terminals) ack(id, lifetime string, offset uint64) error {
+	_, err := t.Ack(context.Background(), &qroutonv1.AckRequest{TerminalId: id, Lifetime: lifetime, Offset: offset})
+	if status.Code(err) == codes.Unimplemented {
+		return nil
+	}
+	err = api.FromStatus(err)
+	if errors.Is(err, api.ErrNoSubscriber) || errors.Is(err, api.ErrLifetime) {
+		return nil
+	}
+	return err
 }
 
 func (t *terminals) resize(id string, cols, rows int) error {
@@ -283,6 +303,10 @@ func (w *Windows) Select(slug, id string) error {
 func (w *Windows) Reorder(slug, id string, to int) error {
 	_, err := w.windows.Reorder(context.Background(), &qroutonv1.WindowServiceReorderRequest{Session: slug, WindowId: id, To: int32(to)})
 	return api.FromStatus(err)
+}
+
+func (w *Windows) Ack(id, lifetime string, offset uint64) error {
+	return w.terminals.ack(id, lifetime, offset)
 }
 
 func (w *Windows) Start(id string, cols, rows int) error { return w.terminals.start(id, cols, rows) }

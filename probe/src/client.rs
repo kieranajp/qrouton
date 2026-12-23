@@ -183,6 +183,7 @@ impl Client {
                 terminal_id: id.clone(),
                 lifetime: old.lifetime.clone(),
                 from_offset: old.next,
+                acks: false,
             }))
             .await?
             .into_inner();
