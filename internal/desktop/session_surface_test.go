@@ -443,9 +443,68 @@ func TestWindowTargetsDistinguishAbsentFromEmpty(t *testing.T) {
 	if got, err := w.Content(ctx, &qroutonv1.WindowServiceContentRequest{WindowId: doc}); err != nil || got.GetDocument().GetLine() != line || got.GetDocument().GetFocus() != 1 {
 		t.Fatalf("reopened at %v, %v", got, err)
 	}
-	line = 0
-	if _, err := w.OpenDocument(ctx, req); status.Code(err) != codes.InvalidArgument {
-		t.Fatalf("zero line = %v", err)
+}
+
+// Catches a line below one reaching a pane, or a refusal the caller can only recognise by its text.
+func TestDocumentLinesStartAtOne(t *testing.T) {
+	a := newAdapterWorkbench(t)
+	const name = "notes.md"
+	a.document(t, name, "one\ntwo")
+	slug := a.slug()
+	for _, line := range []int32{0, -1} {
+		_, err := a.in.windows.OpenDocument(t.Context(), &qroutonv1.WindowServiceOpenDocumentRequest{Name: name, Session: &slug, Line: &line})
+		if !errors.Is(api.FromStatus(err), api.ErrInvalidLine) {
+			t.Errorf("OpenDocument at line %d = %v", line, err)
+		}
+		if _, err := (&Windows{windows: a.in.windows}).OpenDocumentAt(slug, name, int(line)); !errors.Is(err, api.ErrInvalidLine) {
+			t.Errorf("OpenDocumentAt line %d = %v", line, err)
+		}
+	}
+}
+
+// Catches a caller that names no session getting NOT_FOUND on the dashboard,
+// where it knows only the refusals it had before sessions were named.
+func TestAnUntargetedOpenOnTheDashboardKeepsItsRefusal(t *testing.T) {
+	a := newAdapterWorkbench(t)
+	if err := (&Sessions{sessions: a.in.sessions}).ShowDashboard(); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := a.in.windows.OpenShell(t.Context(), &qroutonv1.WindowServiceOpenShellRequest{}); !errors.Is(api.FromStatus(err), core.ErrNoShellCommand) {
+		t.Errorf("OpenShell = %v", err)
+	}
+	if _, err := a.in.windows.OpenDocument(t.Context(), &qroutonv1.WindowServiceOpenDocumentRequest{Name: "notes.md"}); !errors.Is(api.FromStatus(err), core.ErrNoEditorCommand) {
+		t.Errorf("OpenDocument = %v", err)
+	}
+}
+
+type overtakenChrome struct {
+	qroutonv1.ChromeServiceClient
+	during func()
+}
+
+func (o overtakenChrome) Snapshot(context.Context, *qroutonv1.ChromeServiceSnapshotRequest, ...grpc.CallOption) (*qroutonv1.ChromeServiceSnapshotResponse, error) {
+	o.during()
+	return &qroutonv1.ChromeServiceSnapshotResponse{Fields: &qroutonv1.ChromeFields{Slug: "older"}}, nil
+}
+
+// Catches a snapshot overwriting the session an event named while it was in
+// flight, which would send the next click to the session the page left.
+func TestASnapshotNeverOverwritesANewerSession(t *testing.T) {
+	chrome := &Chrome{}
+	newer := "newer"
+	chrome.chrome = overtakenChrome{during: func() { chrome.shown.Store(&newer) }}
+	if _, err := chrome.Snapshot(); err != nil {
+		t.Fatal(err)
+	}
+	if got := *chrome.target(); got != newer {
+		t.Fatalf("the page's session = %q, want %q", got, newer)
+	}
+	chrome.chrome = overtakenChrome{during: func() {}}
+	if _, err := chrome.Snapshot(); err != nil {
+		t.Fatal(err)
+	}
+	if got := *chrome.target(); got != "older" {
+		t.Fatalf("an undisturbed snapshot left the page on %q", got)
 	}
 }
 
@@ -456,8 +515,8 @@ func TestWindowTargetsFollowPageNavigation(t *testing.T) {
 	if err := sessions.Show("missing"); !errors.Is(err, core.ErrNotFound) {
 		t.Fatalf("show missing = %v", err)
 	}
-	if got := *page.chrome.target(); got != a.slug() {
-		t.Fatalf("failed show moved the page to %q", got)
+	if got := a.kernel.Sessions.Current().Slug(); got != a.slug() {
+		t.Fatalf("failed show moved the workbench to %q", got)
 	}
 	if err := sessions.ShowDashboard(); err != nil {
 		t.Fatal(err)
