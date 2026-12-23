@@ -365,3 +365,116 @@ func TestABlockedWriteEndsWithItsCaller(t *testing.T) {
 	within(t, "the write's goroutine", func() error { s.writes.Wait(); return nil })
 	s.hub.unsubscribe(sub)
 }
+
+// nextControl skips a stream's output to its next control change, and fails on
+// output holding marker.
+func nextControl(t *testing.T, sub *subscriber, marker string) *qroutonv1.TerminalControl {
+	t.Helper()
+	for deadline := time.After(10 * time.Second); ; {
+		select {
+		case event := <-sub.queue:
+			if change := event.GetTerminalControl(); change != nil {
+				return change
+			}
+			if marker != "" && strings.Contains(string(event.GetTerminalOutput().GetData()), marker) {
+				t.Fatalf("%q was drawn before its size was announced", marker)
+			}
+		case <-deadline:
+			t.Fatal("no control change arrived")
+		}
+	}
+}
+
+func saysControl(t *testing.T, who string, got *qroutonv1.TerminalControl, generation, revision uint64, cols int32) {
+	t.Helper()
+	if got.GetGeneration() != generation || got.GetRevision() != revision || !got.GetControlled() || got.GetSize().GetCols() != cols {
+		t.Fatalf("%s was told %v, want generation %d, revision %d, controlled at %d columns", who, got, generation, revision, cols)
+	}
+}
+
+// Catches a window drawing a program's repaint at the size it had before a
+// takeover or the holder's own resize.
+func TestASizeIsAnnouncedBeforeTheProgramRepaints(t *testing.T) {
+	const repaints = `trap 'stty size' WINCH; stty -echo; echo ready; while :; do sleep 0.01; done`
+	s, _, tab := serveTerminals(t, "/bin/sh", "-c", repaints)
+	a, first := observer(t, s.hub)
+	b, second := observer(t, s.hub)
+	life := s.hub.lifetime(tab)
+	for _, ctx := range []context.Context{a, b} {
+		if _, err := s.Attach(ctx, &qroutonv1.AttachRequest{TerminalId: tab}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, sub := range []*subscriber{first, second} {
+		if got := nextControl(t, sub, ""); got.GetControlled() || got.GetSize() != nil {
+			t.Fatalf("an undriven terminal attached as %v", got)
+		}
+	}
+	acquire(t, s, a, tab, false)
+	for _, sub := range []*subscriber{first, second} {
+		saysControl(t, "each window", nextControl(t, sub, ""), 0, 0, 80)
+	}
+	saysControl(t, "the first driver", nextControl(t, first, ""), 1, 1, 80)
+	saysControl(t, "its observer", nextControl(t, second, ""), 0, 1, 80)
+	for ready := false; !ready; {
+		ready = strings.Contains(string((<-second.queue).GetTerminalOutput().GetData()), "ready")
+	}
+
+	if _, err := s.AcquireControl(b, &qroutonv1.AcquireControlRequest{TerminalId: tab, Lifetime: life, Size: &qroutonv1.TerminalSize{Cols: 120, Rows: 40}, Takeover: true}); err != nil {
+		t.Fatal(err)
+	}
+	for _, sub := range []*subscriber{first, second} {
+		saysControl(t, "each window", nextControl(t, sub, "40 120"), 0, 1, 120)
+	}
+	saysControl(t, "the old driver", nextControl(t, first, ""), 0, 2, 120)
+	saysControl(t, "the new driver", nextControl(t, second, ""), 2, 2, 120)
+
+	resize := &qroutonv1.ResizeRequest{TerminalId: tab, Lifetime: life, Generation: 2, Size: &qroutonv1.TerminalSize{Cols: 100, Rows: 30}}
+	for range 2 {
+		if _, err := s.Resize(b, resize); err != nil {
+			t.Fatal(err)
+		}
+	}
+	saysControl(t, "the observer", nextControl(t, first, "30 100"), 0, 2, 100)
+	saysControl(t, "the driver resizing", nextControl(t, second, "30 100"), 2, 2, 100)
+
+	c, late := observer(t, s.hub)
+	if _, err := s.Attach(c, &qroutonv1.AttachRequest{TerminalId: tab}); err != nil {
+		t.Fatal(err)
+	}
+	saysControl(t, "a late window", nextControl(t, late, "ready"), 0, 2, 100)
+}
+
+// Catches a size announced after the PTY already has it, and a failed takeover
+// that leaves windows believing it happened.
+func TestASizeIsAnnouncedBeforeItIsAppliedAndTakenBackOnFailure(t *testing.T) {
+	h := NewHub()
+	_, a := observer(t, h)
+	_, b := observer(t, h)
+	old, wanted := &qroutonv1.TerminalSize{Cols: 80, Rows: 24}, &qroutonv1.TerminalSize{Cols: 120, Rows: 40}
+	c := &control{owner: a.client, revision: 7, size: old}
+	h.controls["tab"] = c
+	a.attached["tab"], b.attached["tab"] = &feed{sub: a, id: "tab"}, &feed{sub: b, id: "tab"}
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	err := h.resizeLocked("tab", c, b.client, wanted, func() error {
+		if len(a.queue) != 1 || len(b.queue) != 1 {
+			t.Fatalf("the PTY was sized with %d and %d windows told", len(a.queue), len(b.queue))
+		}
+		return ErrNoSize
+	})
+	if err != ErrNoSize || c.size != old || c.owner != a.client {
+		t.Fatalf("a failed takeover = %v, and left %v at %v", err, c.owner, c.size)
+	}
+	for _, sub := range []*subscriber{a, b} {
+		saysControl(t, "each window", nextControl(t, sub, ""), 0, 7, 120)
+	}
+	saysControl(t, "the driver that stays", nextControl(t, a, ""), 7, 7, 80)
+	saysControl(t, "the window that failed", nextControl(t, b, ""), 0, 7, 80)
+
+	// With nobody holding it, a free terminal would be tried again for ever.
+	c.owner = ""
+	_ = h.resizeLocked("tab", c, b.client, wanted, func() error { return ErrNoSize })
+	nextControl(t, a, "")
+	saysControl(t, "a window watching a start fail", nextControl(t, a, ""), 0, 7, 80)
+}

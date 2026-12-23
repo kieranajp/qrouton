@@ -86,7 +86,8 @@ message ReleaseControlRequest {
 message ReleaseControlResponse {}
 
 // TerminalControl is private to the receiving stream. Generation is zero
-// unless this client drives the terminal. Controlled says anyone drives it.
+// unless this client drives the terminal. Controlled says anyone drives it. It
+// is also sent when only the size changes, always before the program is resized.
 message TerminalControl {
   string terminal_id = 1;
   string lifetime = 2;
@@ -94,6 +95,8 @@ message TerminalControl {
   bool controlled = 4;
   // Order notifications against Attach and AcquireControl replies.
   uint64 revision = 5;
+  // Absent until someone has driven the terminal.
+  TerminalSize size = 6;
 }
 
 message WriteRequest {
