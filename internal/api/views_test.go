@@ -158,11 +158,12 @@ func TestByteLimitEndsOnlyTheSlowStreamAndChargesHeldOutput(t *testing.T) {
 	h := NewHub()
 	slow, _, _, _ := h.subscribe(h.add(client{}), 0)
 	fast, _, _, _ := h.subscribe(h.add(client{}), 0)
-	slow.attached["term"] = true
-	fast.attached["term"], fast.attached["one"], fast.attached["two"] = true, true, true
+	for _, id := range []string{"one", "two"} {
+		fast.attached[id] = &feed{sub: fast, id: id}
+	}
 	block := strings.Repeat("x", 1<<20)
 	for range queueBytes / len(block) {
-		h.publish(output("term", 0, block))
+		h.AssemblyRequested(block)
 		if len(fast.queue) != 1 {
 			t.Fatal("lost the fast subscriber")
 		}

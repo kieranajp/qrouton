@@ -1,4 +1,10 @@
 {
+  "AckRequest": {
+    "lifetime": "",
+    "offset": "0",
+    "terminalId": ""
+  },
+  "AckResponse": {},
   "AcquireControlRequest": {
     "lifetime": "",
     "size": null,
@@ -156,6 +162,7 @@
     "version": ""
   },
   "AttachRequest": {
+    "acks": false,
     "lifetime": "",
     "terminalId": ""
   },

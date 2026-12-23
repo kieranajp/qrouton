@@ -40,6 +40,7 @@ const (
 	vaultPackage     = "../../vault"
 	launchPackage    = "../../launch"
 	corePackage      = "../../core"
+	apiPackage       = "../../api"
 	moduleFile       = "../../../go.mod"
 	generatedPage    = "../frontend/src/lib/bridge/generated.js"
 	fixturePalette   = "../frontend/tests/theme.css"
@@ -137,6 +138,11 @@ var valueNames = []valueName{
 	{vaultPackage, "OllamaURL"},
 }
 
+// valueNumbers are single integer literals the page counts with.
+var valueNumbers = []valueName{
+	{apiPackage, "terminalAckBytes"},
+}
+
 // valueList is an ordered list of strings that Go holds as a package-level
 // slice literal rather than as constants, or derives.
 type valueList struct {
@@ -206,6 +212,9 @@ func render(desktopDir, statusDir, modPath string) ([]byte, error) {
 	}
 	js.WriteString("\n")
 	if err := writeValues(&js, valueSets, valueNames); err != nil {
+		return nil, err
+	}
+	if err := writeNumbers(&js, valueNumbers); err != nil {
 		return nil, err
 	}
 	if err := writeLists(&js, valueLists); err != nil {
@@ -413,6 +422,22 @@ func writeValues(js *bytes.Buffer, sets []valueSet, names []valueName) error {
 	return nil
 }
 
+func writeNumbers(js *bytes.Buffer, names []valueName) error {
+	for _, single := range names {
+		files, err := parsePackage(single.dir)
+		if err != nil {
+			return err
+		}
+		found := literals(files, token.INT)
+		i := slices.IndexFunc(found, func(c constant) bool { return c.name == single.goName })
+		if i < 0 {
+			return fmt.Errorf("no integer literal %s in %s", single.goName, single.dir)
+		}
+		fmt.Fprintf(js, "export const %s = %s;\n\n", screaming(single.goName), found[i].value)
+	}
+	return nil
+}
+
 func writeLists(js *bytes.Buffer, lists []valueList) error {
 	for _, list := range lists {
 		values := list.derived
@@ -479,6 +504,18 @@ func stringList(files []*ast.File, name string) ([]string, bool) {
 // which is the order a set is drawn in.
 func stringConstants(files []*ast.File) []constant {
 	var out []constant
+	for _, c := range literals(files, token.STRING) {
+		if value, err := strconv.Unquote(c.value); err == nil {
+			c.value = value
+			out = append(out, c)
+		}
+	}
+	return out
+}
+
+// literals are the constants declared as one literal of kind, as written.
+func literals(files []*ast.File, kind token.Token) []constant {
+	var out []constant
 	for _, file := range files {
 		for _, decl := range file.Decls {
 			decl, ok := decl.(*ast.GenDecl)
@@ -491,18 +528,14 @@ func stringConstants(files []*ast.File) []constant {
 					continue
 				}
 				text, ok := spec.Values[0].(*ast.BasicLit)
-				if !ok || text.Kind != token.STRING {
-					continue
-				}
-				value, err := strconv.Unquote(text.Value)
-				if err != nil {
+				if !ok || text.Kind != kind {
 					continue
 				}
 				goType := ""
 				if ident, ok := spec.Type.(*ast.Ident); ok {
 					goType = ident.Name
 				}
-				out = append(out, constant{name: spec.Names[0].Name, value: value, goType: goType})
+				out = append(out, constant{name: spec.Names[0].Name, value: text.Value, goType: goType})
 			}
 		}
 	}

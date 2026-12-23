@@ -23,6 +23,7 @@ var (
 	ErrNoSize           = errors.New("a terminal needs a positive size")
 	ErrTerminalBusy     = errors.New("another client drives this terminal")
 	ErrNoControl        = errors.New("this client has no current grant for this terminal")
+	ErrAckAhead         = errors.New("this client acknowledged terminal output it was never sent")
 	ErrLifetime         = errors.New("this terminal belongs to a different lifetime")
 	ErrNoSubscriber     = errors.New("this client has no live event stream to replay to; subscribe first")
 	ErrAssetChanged     = errors.New("the asset changed on disk since it was first read")
@@ -114,6 +115,7 @@ var wireErrors = []struct {
 	{ErrNoSize, codes.InvalidArgument, "NO_SIZE"},
 	{ErrTerminalBusy, codes.AlreadyExists, "TERMINAL_BUSY"},
 	{ErrNoControl, codes.FailedPrecondition, "NO_CONTROL"},
+	{ErrAckAhead, codes.InvalidArgument, "ACK_AHEAD"},
 	{ErrLifetime, codes.FailedPrecondition, "TERMINAL_LIFETIME"},
 	{ErrNoSubscriber, codes.FailedPrecondition, "NO_SUBSCRIBER"},
 	{ErrInvalidLine, codes.InvalidArgument, "INVALID_LINE"},

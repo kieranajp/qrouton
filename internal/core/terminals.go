@@ -6,7 +6,6 @@ import (
 
 	"github.com/kieranajp/qrouton/internal/environ"
 	"github.com/kieranajp/qrouton/internal/userscope"
-	"github.com/kieranajp/qrouton/internal/workbench"
 )
 
 type terminals struct {
@@ -88,20 +87,32 @@ func (t *terminals) attach(id string, from *uint64, deliver Deliver) error {
 		return err
 	}
 	return terminal.stream.attach(from, func(out Output) error {
-		var state *workbench.TerminalState
-		if err := t.registry.with(id, func(window *agentWindow) error {
-			if content, ok := window.terminal(); !ok || content != terminal {
-				return noSuchWindow(id)
-			}
-			state = terminal.state()
-			return nil
-		}); err != nil {
+		var err error
+		if out.ExitCode, err = t.exitOf(id, terminal); err != nil {
 			return err
 		}
-		out.ExitCode = state.ExitCode
 		deliver(out)
 		return nil
 	})
+}
+
+func (t *terminals) exitOf(id string, terminal *terminalContent) (code *int, err error) {
+	err = t.registry.with(id, func(window *agentWindow) error {
+		if content, ok := window.terminal(); !ok || content != terminal {
+			return noSuchWindow(id)
+		}
+		code = terminal.state().ExitCode
+		return nil
+	})
+	return code, err
+}
+
+func (t *terminals) catchUp(id string, fill Fill) error {
+	terminal, _, err := t.fork(id, nil, false)
+	if err != nil {
+		return err
+	}
+	return terminal.stream.catchUp(func() (*int, error) { return t.exitOf(id, terminal) }, fill)
 }
 
 // serve replays a running terminal to the first client that drives it. Its

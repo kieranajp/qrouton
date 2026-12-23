@@ -138,7 +138,7 @@ func TestControlFencesAnEarlierGrantEvenFromTheCurrentDriver(t *testing.T) {
 		t.Fatal("retained a closed terminal")
 	}
 	for _, sub := range s.hub.subs {
-		if sub.attached[tab] {
+		if sub.attached[tab] != nil {
 			t.Fatal("retained a closed subscription")
 		}
 	}
@@ -168,6 +168,9 @@ func TestExitAndWrappedReplayOnlyReachObservers(t *testing.T) {
 					t.Fatalf("at %d, received %d (%q)", end, out.GetOffset(), out.GetLifetime())
 				}
 				end += uint64(len(out.GetData()))
+				if _, err := s.Ack(a, &qroutonv1.AckRequest{TerminalId: id, Lifetime: life, Offset: end}); err != nil {
+					t.Fatal(err)
+				}
 			}
 			if exit := event.GetTerminalExit(); exit != nil {
 				if exit.GetCode() != 7 || end != 300000 || exit.GetLifetime() != life {
@@ -211,7 +214,7 @@ func TestGraceExpiryReleasesOnlyWhatTheDroppedDriverStillOwns(t *testing.T) {
 		_, b := observer(t, h)
 		for _, id := range []string{"conversation", "shell"} {
 			h.controls[id] = &control{owner: a.client, revision: 1}
-			b.attached[id] = true
+			b.attached[id] = &feed{sub: b, id: id}
 		}
 		h.unsubscribe(a)
 		time.Sleep(clientGrace / 2)

@@ -1,3 +1,5 @@
+import { TERMINAL_ACK_BYTES } from "./bridge/generated.js";
+
 const encoder = new TextEncoder();
 const CHUNK = 0x8000;
 
@@ -25,11 +27,24 @@ const first = (params) => params[0] ?? 0;
 const reportsWindowState = (params) =>
   WINDOW_REPORTS.has(first(params)) && !(first(params) === 14 && params[1] === 2);
 
-export function createTerminalPainter(term) {
+// Slices let xterm yield to the other terminals between parses.
+const SLICE = 16 * 1024;
+// CAN abandons a sequence the skipped bytes cut short. Modes stay as they are.
+const JUMP = "\x18\x1b[m";
+
+/**
+ * @param {any} term
+ * @param {(lifetime: string, offset: number) => Promise<unknown>} ack never rejects
+ */
+export function createTerminalPainter(term, ack) {
   let replaying = false;
   let writing = false;
   let live = true;
   let completed = false;
+  let lifetime = "";
+  let position = 0;
+  let acked = 0;
+  let acking = 0;
   const queue = [];
   const guards = [
     term.parser.registerCsiHandler({ final: "c" }, (params) => replaying && first(params) === 0),
@@ -57,13 +72,55 @@ export function createTerminalPainter(term) {
     term.write("\r\n\x1b[2m[exited with status " + code + "]\x1b[0m\r\n", finish);
   };
 
+  const sendAck = () => {
+    acked = position;
+    acking++;
+    ack(lifetime, position).then(() => {
+      acking--;
+      ackIfDue();
+    });
+  };
+
+  const ackIfDue = () => {
+    if (live && acking === 0 && position - acked >= TERMINAL_ACK_BYTES) sendAck();
+  };
+
+  const draw = (chunk, done) => {
+    const bytes = decode(chunk.encoded);
+    // The offset is a uint64, which protojson writes as a string.
+    const start = chunk.offset === undefined ? undefined : Number(chunk.offset);
+    if (start !== undefined) {
+      if (chunk.replay || chunk.lifetime !== lifetime) acked = start;
+      lifetime = chunk.lifetime;
+      position = start;
+    }
+    const slice = (from) => {
+      if (!live) return;
+      if (from >= bytes.length) return done();
+      const part = bytes.subarray(from, from + SLICE);
+      term.write(part, () => {
+        if (!live) return;
+        if (start !== undefined) {
+          position = start + from + part.length;
+          ackIfDue();
+        }
+        slice(from + part.length);
+      });
+    };
+    slice(0);
+  };
+
   const next = () => {
     if (!live || writing || queue.length === 0) return;
     writing = true;
     const chunk = queue.shift();
     if (typeof chunk.complete === "number") return complete(chunk.complete);
     if (!chunk.replay) {
-      term.write(decode(chunk.encoded), finish);
+      if (chunk.reset) term.write(JUMP);
+      draw(chunk, () => {
+        if (chunk.encoded === "" && chunk.offset !== undefined) sendAck();
+        finish();
+      });
       return;
     }
 
@@ -71,8 +128,7 @@ export function createTerminalPainter(term) {
     replaying = !chunk.first;
     term.write("\x1bc", () => {
       if (!live) return;
-      term.write(decode(chunk.encoded), () => {
-        if (!live) return;
+      draw(chunk, () => {
         replaying = false;
         if (typeof chunk.exit_code === "number") complete(chunk.exit_code);
         else finish();

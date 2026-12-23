@@ -88,3 +88,22 @@ func TestReplayFromAnOffsetOutsideTheRingResetsToTheWholeRing(t *testing.T) {
 		}
 	}
 }
+
+// Catches a paced read that copies more than it was allowed, claims the wrong
+// remainder, or hides that the ring dropped what was asked for.
+func TestPacingReadsTheRingInBoundedPieces(t *testing.T) {
+	ring := NewRing(8)
+	ring.Write([]byte("0123456789abc"))
+	for _, tc := range []struct {
+		from  uint64
+		limit int
+		want  string
+		start uint64
+		more  bool
+	}{{0, 3, "567", 5, true}, {5, 3, "567", 5, true}, {8, 5, "89abc", 8, false}, {8, 4, "89ab", 8, true}, {13, 4, "", 13, false}, {4, 100, "56789abc", 5, false}} {
+		out, start, more := ring.Next(tc.from, tc.limit)
+		if string(out) != tc.want || start != tc.start || more != tc.more {
+			t.Fatalf("Next(%d, %d) = %q from %d, more %v", tc.from, tc.limit, out, start, more)
+		}
+	}
+}

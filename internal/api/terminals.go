@@ -53,7 +53,7 @@ func (h *Hub) transferLocked(id string, c *control, owner string) {
 	c.owner = owner
 	c.revision++
 	for _, sub := range h.subs {
-		if sub.attached[id] {
+		if sub.attached[id] != nil {
 			h.notifyLocked(sub, id, c)
 		}
 	}
@@ -78,17 +78,19 @@ func (t *terminalService) Attach(ctx context.Context, req *qroutonv1.AttachReque
 	if sub == nil {
 		return nil, ErrNoSubscriber
 	}
-	kind, attach := core.TerminalTab, t.core.Windows.Attach
+	f := &feed{sub: sub, kind: core.TerminalTab, id: id, acks: req.GetAcks(), catchUp: t.core.Windows.CatchUp}
+	attach := t.core.Windows.Attach
 	if t.conversation(id) {
-		kind, attach = core.TerminalConversation, t.core.Term.Attach
+		f.kind, f.catchUp = core.TerminalConversation, t.core.Term.CatchUp
+		attach = t.core.Term.Attach
 	}
 	var reply *qroutonv1.AttachResponse
 	err := attach(id, req.FromOffset, func(out core.Output) bool {
-		if !h.replay(sub, kind, id, out) {
-			return false
-		}
 		h.mu.Lock()
 		defer h.mu.Unlock()
+		if !h.replayLocked(f, out) {
+			return false
+		}
 		c := h.controls[id]
 		if c == nil {
 			c = &control{}
@@ -97,7 +99,6 @@ func (t *terminalService) Attach(ctx context.Context, req *qroutonv1.AttachReque
 		if !h.notifyLocked(sub, id, c) {
 			return false
 		}
-		sub.attached[id] = true
 		reply = &qroutonv1.AttachResponse{Lifetime: h.lifetime(id), Generation: c.generation(sub.client), Revision: c.revision}
 		return true
 	})
@@ -110,12 +111,24 @@ func (t *terminalService) Attach(ctx context.Context, req *qroutonv1.AttachReque
 	return reply, nil
 }
 
-func (h *Hub) replay(sub *subscriber, kind core.TerminalKind, id string, out core.Output) bool {
-	event := terminalOutput(kind, id, out)
-	event.GetTerminalOutput().Lifetime = h.lifetime(id)
+// replayLocked attaches a fresh feed, because the client draws a replay from scratch.
+func (h *Hub) replayLocked(f *feed, out core.Output) bool {
+	if !h.deliverLocked(f.sub, h.output(f.kind, f.id, out)) {
+		return false
+	}
+	f.sub.forget(f.id)
+	f.next = out.Offset
+	f.sent(out.Offset, len(out.Data))
+	f.sub.attached[f.id] = f
+	return true
+}
+
+// serve replays a tab to its first driver, if that client still watches it.
+func (h *Hub) serve(sub *subscriber, id string, out core.Output) bool {
 	h.mu.Lock()
 	defer h.mu.Unlock()
-	return h.deliverLocked(sub, event)
+	f := sub.attached[id]
+	return f != nil && h.replayLocked(&feed{sub: sub, kind: f.kind, id: id, acks: f.acks, catchUp: f.catchUp}, out)
 }
 
 type target interface {
@@ -167,7 +180,7 @@ func (h *Hub) allowLocked(c *control, sub *subscriber, req target) error {
 		return ErrNoSubscriber
 	}
 	// A live stream may resume its retained grant before reattaching.
-	if h.controls[id] != c || (!sub.attached[id] && c.owner != sub.client) {
+	if h.controls[id] != c || (sub.attached[id] == nil && c.owner != sub.client) {
 		return ErrNoControl
 	}
 	if g, ok := req.(grant); ok && (c.owner != sub.client || c.revision != g.GetGeneration()) {
@@ -194,7 +207,7 @@ func (t *terminalService) AcquireControl(ctx context.Context, req *qroutonv1.Acq
 	h, id := t.hub, req.GetTerminalId()
 	reply := &qroutonv1.AcquireControlResponse{}
 	err := h.change(ctx, req, func(c *control, sub *subscriber) error {
-		if !sub.attached[id] {
+		if sub.attached[id] == nil {
 			return ErrNoControl
 		}
 		if c.owner != "" && c.owner != sub.client && !req.GetTakeover() {
@@ -218,7 +231,7 @@ func (t *terminalService) AcquireControl(ctx context.Context, req *qroutonv1.Acq
 			return nil
 		}
 		return h.unlocked(func() error {
-			return t.core.Windows.ServeDriver(id, func(out core.Output) bool { return h.replay(sub, core.TerminalTab, id, out) })
+			return t.core.Windows.ServeDriver(id, func(out core.Output) bool { return h.serve(sub, id, out) })
 		})
 	})
 	return reply, err
@@ -248,7 +261,7 @@ func (t *terminalService) ReleaseControl(ctx context.Context, req *qroutonv1.Rel
 func (t *terminalService) Detach(ctx context.Context, req *qroutonv1.DetachRequest) (*qroutonv1.DetachResponse, error) {
 	return &qroutonv1.DetachResponse{}, t.hub.change(ctx, req, func(c *control, sub *subscriber) error {
 		id := req.GetTerminalId()
-		delete(sub.attached, id)
+		sub.forget(id)
 		if c.owner == sub.client {
 			t.hub.transferLocked(id, c, "")
 		}

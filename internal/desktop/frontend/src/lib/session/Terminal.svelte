@@ -5,7 +5,7 @@
   import { onScale } from "../scale.svelte.js";
   import { createTerminalActivation } from "../terminal-focus.js";
   import { Events } from "../wails.js";
-  import { resizePTY, startPTY, writePTY } from "./calls.js";
+  import { ackPTY, resizePTY, startPTY, writePTY } from "./calls.js";
   import { createTerminalPainter, encode, fontsReady, mount, terminalFontSize, watchSize } from "../xterm.js";
 
   /** @type {{id: string, pty: import("./services.js").PTY, active?: boolean,
@@ -51,7 +51,7 @@
       const { refit, dispose, show, hide } = started;
       renderer = { show, hide };
       term = started.term;
-      const painter = createTerminalPainter(term);
+      const painter = createTerminalPainter(term, (lifetime, offset) => ackPTY(pty, id, lifetime, offset));
       fit = () => refit((cols, rows) => resizePTY(pty, id, cols, rows));
 
       term.onBinary((data) => writePTY(pty, id, btoa(data)));

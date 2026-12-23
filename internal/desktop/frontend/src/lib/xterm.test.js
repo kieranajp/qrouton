@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
+import { TERMINAL_ACK_BYTES as STEP } from "./bridge/generated.js";
 import { terminalSize } from "./scale.js";
 import { createTerminalPainter, encode } from "./terminal-painter.js";
 
@@ -53,7 +54,7 @@ const handler = (term, kind, id) => term.handlers.get(key(kind, id));
 
 test("the painter serializes live and replay chunks by write completion", () => {
   const term = pendingTerminal();
-  const painter = createTerminalPainter(term);
+  const painter = createTerminalPainter(term, async () => {});
   const decrqss = handler(term, "dcs", { intermediates: "$", final: "q" });
 
   painter.paint({ encoded: encode("live-1") });
@@ -88,7 +89,7 @@ test("the painter serializes live and replay chunks by write completion", () => 
 
 test("the replay guards consume only xterm response requests", () => {
   const term = pendingTerminal();
-  const painter = createTerminalPainter(term);
+  const painter = createTerminalPainter(term, async () => {});
   painter.paint({ encoded: encode("retained"), replay: true });
 
   const cases = [
@@ -127,7 +128,7 @@ test("the replay guards consume only xterm response requests", () => {
 
 test("a first replay answers queries as if live, a later one does not", () => {
   const term = pendingTerminal();
-  const painter = createTerminalPainter(term);
+  const painter = createTerminalPainter(term, async () => {});
   const cursorReport = () => handler(term, "csi", { final: "n" })([6]);
 
   painter.paint({ encoded: encode("first"), replay: true, first: true });
@@ -146,7 +147,7 @@ test("a first replay answers queries as if live, a later one does not", () => {
 
 test("live completion waits for final bytes and duplicate exit events add no footer", () => {
   const term = pendingTerminal();
-  const painter = createTerminalPainter(term);
+  const painter = createTerminalPainter(term, async () => {});
 
   painter.paint({ encoded: encode("final marker") });
   painter.complete(0);
@@ -166,7 +167,7 @@ test("live completion waits for final bytes and duplicate exit events add no foo
 test("completed replays restore one footer after bytes, including exit zero", () => {
   for (const code of [0, 3]) {
     const term = pendingTerminal();
-    const painter = createTerminalPainter(term);
+    const painter = createTerminalPainter(term, async () => {});
     const footer = "\r\n\x1b[2m[exited with status " + code + "]\x1b[0m\r\n";
 
     painter.paint({ encoded: encode("final marker"), replay: true, exit_code: code });
@@ -191,7 +192,7 @@ test("completed replays restore one footer after bytes, including exit zero", ()
 test("disposal prevents queued completion and makes its active callback inert", () => {
   for (const duringFooter of [false, true]) {
     const term = pendingTerminal();
-    const painter = createTerminalPainter(term);
+    const painter = createTerminalPainter(term, async () => {});
     painter.paint({ encoded: encode("final marker") });
     painter.complete(3);
     painter.paint({ encoded: encode("queued") });
@@ -208,7 +209,7 @@ test("disposal prevents queued completion and makes its active callback inert", 
 
 test("disposing clears queued output and makes write callbacks inert", () => {
   const term = pendingTerminal();
-  const painter = createTerminalPainter(term);
+  const painter = createTerminalPainter(term, async () => {});
 
   painter.paint({ encoded: encode("retained"), replay: true });
   painter.paint({ encoded: encode("queued") });
@@ -219,6 +220,115 @@ test("disposing clears queued output and makes write callbacks inert", () => {
   assert.deepEqual(term.writes.map(({ data }) => text(data)), ["\x1bc"]);
   assert.equal(term.handlers.size, 0);
   assert.equal(term.disposed.length, 9);
+});
+
+// drainAll finishes every pending write, including those each one starts.
+const drainAll = (term) => {
+  while (term.writes.some(({ callback }) => callback)) term.complete();
+};
+const settle = () => new Promise((resolve) => setTimeout(resolve));
+
+function ackingPainter() {
+  const term = pendingTerminal();
+  const acks = [];
+  const answers = [];
+  const painter = createTerminalPainter(term, (lifetime, offset) => {
+    acks.push([lifetime, offset]);
+    return new Promise((resolve) => answers.push(resolve));
+  });
+  const paint = (offset, size, rest = {}) =>
+    painter.paint({ encoded: encode("x".repeat(size)), offset: String(offset), lifetime: "life", ...rest });
+  return { term, painter, acks, answers, paint };
+}
+
+test("output is acknowledged once per step, only when parsed and one call at a time", async () => {
+  const { term, acks, answers, paint } = ackingPainter();
+  paint(0, STEP);
+  paint(STEP, 3 * STEP);
+  for (let left = STEP - 16384; left > 0; left -= 16384) term.complete();
+  assert.deepEqual(acks, []);
+  term.complete();
+  assert.deepEqual(acks, [["life", STEP]]);
+  drainAll(term);
+  assert.equal(acks.length, 1);
+  answers.shift()({ ok: false });
+  await settle();
+  assert.deepEqual(acks, [["life", STEP], ["life", 4 * STEP]]);
+  answers.shift()({ ok: true });
+  await settle();
+  assert.equal(acks.length, 2);
+});
+
+test("an empty chunk is answered with the position even while a call is in flight", () => {
+  const { term, acks, paint } = ackingPainter();
+  paint(0, STEP);
+  paint(STEP, 10);
+  paint(STEP + 10, 0);
+  drainAll(term);
+  assert.deepEqual(acks, [["life", STEP], ["life", STEP + 10]]);
+});
+
+test("a message of the page's own moves no position and asks for no answer", () => {
+  const { term, acks, painter, paint } = ackingPainter();
+  paint(1000, STEP - 1);
+  painter.paint({ encoded: encode("could not start") });
+  painter.paint({ encoded: "" });
+  paint(1000 + STEP - 1, 1);
+  drainAll(term);
+  assert.deepEqual(acks, [["life", 1000 + STEP]]);
+});
+
+test("a replay counts from where it starts, though the page had drawn past it", () => {
+  const { term, acks, paint, answers } = ackingPainter();
+  paint(0, 100, { replay: true });
+  paint(5 * STEP, 10, { reset: true });
+  drainAll(term);
+  assert.deepEqual(acks, [["life", 5 * STEP + 10]]);
+  answers.shift()();
+  return settle().then(() => {
+    paint(STEP, STEP, { replay: true });
+    drainAll(term);
+    assert.deepEqual(acks.slice(1), [["life", 2 * STEP]]);
+  });
+});
+
+test("a jump cancels the cut sequence without resetting the terminal", () => {
+  const { term, paint } = ackingPainter();
+  paint(0, 1);
+  paint(500, 1, { reset: true });
+  drainAll(term);
+  assert.deepEqual(term.writes.map(({ data }) => text(data)), ["x", "\x18\x1b[m", "x"]);
+});
+
+test("a sliced replay stays guarded to its last slice, then draws its footer", () => {
+  const { term, paint } = ackingPainter();
+  const guarded = () => handler(term, "csi", { final: "n" })([6]);
+  paint(0, 40000, { replay: true, exit_code: 0 });
+  const sizes = [];
+  while (term.writes.some(({ callback }) => callback)) {
+    const { data } = term.writes.at(-1);
+    sizes.push(data.length);
+    assert.equal(guarded(), !text(data).includes("exited"));
+    term.complete();
+  }
+  assert.deepEqual(sizes.slice(0, 4), [2, 16384, 16384, 7232]);
+  assert.equal(sizes.length, 5);
+});
+
+test("a disposed painter acknowledges nothing", async () => {
+  const { term, painter, acks, answers, paint } = ackingPainter();
+  paint(0, 2 * STEP);
+  while (acks.length === 0) term.complete();
+  drainAll(term);
+  painter.dispose();
+  answers.shift()({ ok: true });
+  await settle();
+  assert.equal(acks.length, 1);
+  const late = ackingPainter();
+  late.paint(0, STEP);
+  late.painter.dispose();
+  drainAll(late.term);
+  assert.deepEqual(late.acks, []);
 });
 
 test("the terminal font takes each scale step to the half pixel", () => {

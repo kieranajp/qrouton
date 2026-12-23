@@ -170,6 +170,9 @@ func (w *Windows) Attach(id string, from *uint64, deliver Deliver) error {
 	return w.terminals.attach(id, from, deliver)
 }
 
+// CatchUp sends a client that fell behind a tab's output what the tab still holds.
+func (w *Windows) CatchUp(id string, fill Fill) error { return w.terminals.catchUp(id, fill) }
+
 func (w *Windows) Drive(id string, size Size) error {
 	return w.terminals.drive(id, size)
 }

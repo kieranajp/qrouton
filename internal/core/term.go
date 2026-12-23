@@ -26,6 +26,15 @@ func (t *Term) Attach(id string, from *uint64, deliver Deliver) error {
 	return state.attach(from, deliver)
 }
 
+// CatchUp sends a client that fell behind a conversation what it still holds.
+func (t *Term) CatchUp(id string, fill Fill) error {
+	state, ok := t.sessions.ByTerminal(id)
+	if !ok {
+		return noSuchTerminal(id)
+	}
+	return state.output.catchUp(state.exitCode, fill)
+}
+
 func (t *Term) Drive(id string, size Size) error {
 	state, ok := t.sessions.ByTerminal(id)
 	if !ok {

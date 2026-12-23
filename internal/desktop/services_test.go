@@ -217,12 +217,35 @@ func newAdapterWorkbench(t *testing.T, argv ...string) *adapterWorkbench {
 	r := newFakeRenderer()
 	kernel := testWorkbench(t, r, &opts)
 	in := translate(t, kernel, &opts, r)
+	r.mu.Lock()
+	r.draws = acking(in.terminals)
+	r.mu.Unlock()
 	if err := kernel.OpenSession(opts.SessionRoot, false); err != nil {
 		t.Fatal(err)
 	}
 	socket := boot.socketOf(t, opts.SessionRoot)
 	host := (workbench.Handle{Socket: socket, SessionRoot: opts.SessionRoot}).WindowHost()
 	return &adapterWorkbench{kernel: kernel, in: in, r: r, boot: boot, opts: opts, host: host, marker: marker}
+}
+
+// acking draws terminal output at once and says so, as the page does.
+func acking(terminals *terminals) func(event string, payload any) {
+	return func(event string, payload any) {
+		raw, ok := payload.(json.RawMessage)
+		if !ok || !(strings.HasPrefix(event, ptyDataEvent) || strings.HasPrefix(event, windowDataEvent)) {
+			return
+		}
+		var chunk struct {
+			TerminalID string `json:"terminalId"`
+			Lifetime   string
+			Encoded    []byte
+			Offset     uint64 `json:",string"`
+		}
+		if err := json.Unmarshal(raw, &chunk); err != nil {
+			panic(err)
+		}
+		_ = terminals.ack(chunk.TerminalID, chunk.Lifetime, chunk.Offset+uint64(len(chunk.Encoded)))
+	}
 }
 
 func (a *adapterWorkbench) slug() string { return filepath.Base(a.opts.SessionRoot) }
@@ -482,6 +505,10 @@ func termRows() []adapterRow {
 			}
 			markedFile(t, marker, "hello")
 		}},
+		{"Term.Ack", func(t *testing.T) {
+			a := newAdapterWorkbench(t)
+			ackReaches(t, a, a.conversation(t), (&Term{terminals: a.in.terminals}).Ack)
+		}},
 		{"Term.Resize", func(t *testing.T) {
 			marker := filepath.Join(t.TempDir(), "conversation")
 			b := newAdapterWorkbench(t, "/bin/sh", "-c", sizeToMarker, "sh", marker)
@@ -494,6 +521,17 @@ func termRows() []adapterRow {
 			}
 			markedFile(t, marker, "50 132")
 		}},
+	}
+}
+
+// ackReaches sends an ack only the daemon can know is ahead of its output.
+func ackReaches(t *testing.T, a *adapterWorkbench, id string, ack func(id, lifetime string, offset uint64) error) {
+	t.Helper()
+	if err := a.in.terminals.start(id, 80, 24); err != nil {
+		t.Fatal(err)
+	}
+	if err := ack(id, a.in.terminals.current(id).lifetime, 1<<40); !errors.Is(err, api.ErrAckAhead) {
+		t.Fatalf("an ack past everything sent = %v", err)
 	}
 }
 
@@ -565,6 +603,10 @@ func windowsRows() []adapterRow {
 				t.Fatal(err)
 			}
 			a.marked(t, "typed")
+		}},
+		{"Windows.Ack", func(t *testing.T) {
+			a := newAdapterWorkbench(t)
+			ackReaches(t, a, a.shell(t, `exec cat`), (&Windows{terminals: a.in.terminals}).Ack)
 		}},
 		{"Windows.Resize", func(t *testing.T) {
 			a := newAdapterWorkbench(t)

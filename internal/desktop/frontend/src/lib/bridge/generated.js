@@ -69,11 +69,13 @@ export const SETTINGS_LOAD = "github.com/kieranajp/qrouton/internal/desktop.Sett
 export const SETTINGS_OPEN_CONFIG = "github.com/kieranajp/qrouton/internal/desktop.Settings.OpenConfig";
 export const SETTINGS_RELAUNCH = "github.com/kieranajp/qrouton/internal/desktop.Settings.Relaunch";
 export const SETTINGS_SAVE = "github.com/kieranajp/qrouton/internal/desktop.Settings.Save";
+export const TERM_ACK = "github.com/kieranajp/qrouton/internal/desktop.Term.Ack";
 export const TERM_RESIZE = "github.com/kieranajp/qrouton/internal/desktop.Term.Resize";
 export const TERM_START = "github.com/kieranajp/qrouton/internal/desktop.Term.Start";
 export const TERM_WRITE = "github.com/kieranajp/qrouton/internal/desktop.Term.Write";
 export const UPDATES_STATUS = "github.com/kieranajp/qrouton/internal/desktop.Updates.Status";
 export const WEB_GL_LOG_RECORD = "github.com/kieranajp/qrouton/internal/desktop.WebGLLog.Record";
+export const WINDOWS_ACK = "github.com/kieranajp/qrouton/internal/desktop.Windows.Ack";
 export const WINDOWS_CLOSE = "github.com/kieranajp/qrouton/internal/desktop.Windows.Close";
 export const WINDOWS_CONTENT = "github.com/kieranajp/qrouton/internal/desktop.Windows.Content";
 export const WINDOWS_FOCUS_ASSET = "github.com/kieranajp/qrouton/internal/desktop.Windows.FocusAsset";
@@ -409,6 +411,8 @@ export const ORGS_ENV_VAR = "QROUTON_ORGS";
 export const DEFAULT_ROOT = "~/work";
 
 export const OLLAMA_URL = "http://127.0.0.1:11434";
+
+export const TERMINAL_ACK_BYTES = 65536;
 
 /** @typedef {"blue"|"sapphire"|"teal"|"green"|"yellow"|"orange"|"red"|"maroon"|"pink"|"mauve"|"lavender"|"grey"} StickerColour */
 /** @type {readonly StickerColour[]} */
