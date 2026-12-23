@@ -40,7 +40,8 @@ type Output struct {
 	// First marks a running process's replay to its first driver, whose page
 	// answers the queries in it as if live.
 	First bool
-	// Reset is a replay that does not continue from the offset asked for.
+	// Reset is a replay that does not continue from the offset asked for, or
+	// from what an attach already sent.
 	Reset    bool
 	ExitCode *int
 }

@@ -794,6 +794,9 @@ func TestAnObserverLeavesATabsFirstMountToItsDriver(t *testing.T) {
 	if !firstMount(t, a, tab) {
 		t.Fatal("the page's mount was not the first")
 	}
+	if replay := painted(t, a, windowDataEvent+tab, "agent-tab", true); replay["reset"] != true {
+		t.Fatalf("the driver's replay rewound its offset without a reset: %v", replay)
+	}
 	if err := windows.Start(tab, 80, 24); err != nil {
 		t.Fatal(err)
 	}

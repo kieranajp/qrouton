@@ -121,7 +121,7 @@ func (t *terminals) serve(id string, deliver Deliver) error {
 		if !unserved() {
 			return nil
 		}
-		out.First = true
+		out.First, out.Reset = true, true
 		if !deliver(out) {
 			return nil
 		}
