@@ -106,6 +106,7 @@ var wireErrors = []struct {
 	{ticket.ErrTicketNotFound, codes.NotFound, "TICKET_NOT_FOUND"},
 	{ticket.ErrTokenRejected, codes.FailedPrecondition, "TICKET_TOKEN_REJECTED"},
 	{ErrNoSubscriber, codes.FailedPrecondition, "NO_SUBSCRIBER"},
+	{ErrInvalidLine, codes.InvalidArgument, "INVALID_LINE"},
 	{ErrAssetChanged, codes.Aborted, "ASSET_CHANGED"},
 	{ErrNoAnswer, codes.DeadlineExceeded, "NO_ANSWER"},
 	{ErrNoCall, codes.NotFound, "NO_CALL"},
