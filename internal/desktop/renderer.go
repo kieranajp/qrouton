@@ -7,6 +7,10 @@ type renderer interface {
 	// Retitle renames an open window, which is how the conversation learns the
 	// name of a session onboarding chose after it opened.
 	Retitle(name, title string)
+	// Reload loads an open window's page again.
+	Reload(name string)
+	// Alert tells the user something no page may be able to show.
+	Alert(title, text string)
 	Focus(name string)
 	Focused(name string) bool
 	// Close ends one window without taking the application with it.

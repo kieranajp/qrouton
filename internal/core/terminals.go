@@ -54,6 +54,9 @@ func (t *terminals) fork(id string, size *Size, served bool) (*terminalContent, 
 		if size == nil {
 			return nil
 		}
+		if t.registry.sessions.retiring.Load() {
+			return ErrShuttingDown
+		}
 		unit := ""
 		if t.scoped {
 			unit = userscope.TabUnit()

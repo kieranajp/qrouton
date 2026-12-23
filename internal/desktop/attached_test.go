@@ -599,7 +599,7 @@ func TestAReopenedDesktopCanDriveImmediatelyAfterANormalQuit(t *testing.T) {
 	a := newAdapterWorkbench(t, "/bin/sh", "-c", child)
 	terms := map[string]string{a.conversation(t): ptyDataEvent, a.shell(t, child): windowDataEvent}
 	r := newFakeRenderer()
-	other, err := attachClient(a.in.Conn, func() {}, "", r.Emit, newLocalClient(r, a.boot, nil))
+	other, err := attachClient(a.in.Conn, func() {}, "", r.Emit, newLocalClient(r, a.boot, nil), nil)
 	if err != nil {
 		t.Fatal(err)
 	}

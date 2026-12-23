@@ -6,6 +6,7 @@ import (
 	"net"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -110,6 +111,9 @@ func TestLauncherReusesDaemonAndOpensAWindowForAnUnattendedTicket(t *testing.T) 
 	discoverProcess = func() workbench.Discovery { return workbench.Discovery{Socket: socket, GRPC: path} }
 	var windows int
 	detachProcess = func(spec launch.WorkbenchSpec, _ []string) error {
+		if !slices.Equal(spec.Notices, []string{unknownBuildNotice}) {
+			t.Fatalf("the window will say %q of a daemon that takes no launches", spec.Notices)
+		}
 		if spec.Daemon || spec.Socket != socket || spec.Ticket != "" {
 			t.Fatalf("unexpected second daemon or duplicate offer: %+v", spec)
 		}

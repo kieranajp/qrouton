@@ -138,6 +138,16 @@ func (t *terminals) remember(id, lifetime string, generation, revision uint64) {
 	}
 }
 
+// forget drops every mount, since another daemon reuses the same terminal ids.
+func (t *terminals) forget() {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	clear(t.mounted)
+}
+
+// farewellTimeout bounds each goodbye to a daemon that may not be listening.
+const farewellTimeout = time.Second
+
 // A normal quit yields immediately. A broken connection still has its grace period.
 func (t *terminals) detachAll() {
 	t.mu.Lock()
@@ -148,7 +158,7 @@ func (t *terminals) detachAll() {
 		}
 	}
 	t.mu.Unlock()
-	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
+	ctx, cancel := context.WithTimeout(context.Background(), farewellTimeout)
 	defer cancel()
 	for _, req := range requests {
 		_, _ = t.Detach(ctx, req)

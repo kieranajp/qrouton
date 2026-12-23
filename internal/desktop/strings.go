@@ -95,6 +95,16 @@ const resubscribeDelay = 50 * time.Millisecond
 // resyncLogFormat notes a resubscribe that came back too late to resume.
 const resyncLogFormat = "event stream: resumed past the backlog at seq %d; events were missed"
 
+const (
+	revivingLogFormat     = "daemon: gone; finding or starting another, attempt %d of %d"
+	reviveFailedLogFormat = "daemon: %v"
+
+	alertTitle              = applicationName
+	incompatibleDaemonAlert = "This window belongs to a different version of qrouton than the workbench now running. Close it and open qrouton again."
+	crashingDaemonAlert     = "The workbench keeps stopping, so this window has given up starting it. Its log is beside this window's. Open qrouton again to retry."
+	failedDaemonAlert       = "The workbench stopped and could not be started again. Open qrouton again to retry.\n\n"
+)
+
 // streamEndedLogFormat is written once until a stream delivers again.
 const streamEndedLogFormat = "event stream: ended, subscribing again: %v"
 

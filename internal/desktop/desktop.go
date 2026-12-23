@@ -8,6 +8,7 @@ import (
 	"io/fs"
 	"net/http"
 	"path/filepath"
+	"strings"
 	"sync"
 	"sync/atomic"
 
@@ -57,6 +58,10 @@ type Options struct {
 	Launcher   Launcher
 	Validator  Validator
 	Relauncher Relauncher
+	// Reviver finds the next daemon when this window's goes; nil leaves it waiting.
+	Reviver Reviver
+	// Notices are shown once the window is up.
+	Notices []string
 
 	updates *Updates
 	// checkPlacement looks for misplaced thoughts folders once the core serves.
@@ -184,7 +189,13 @@ func run(r renderer, opts Options, quit func()) error {
 	}
 	connect := opts.connect
 	if connect == nil {
-		connect = dialDaemon
+		connect = func(socket, version string, emit emitter, local core.Client) (*workbenchClient, error) {
+			link := newDaemonLink(socket, opts.Reviver, func(text string) { r.Alert(alertTitle, text) }, func() {
+				r.Retitle(mainWindowName, windowTitle(""))
+				r.Reload(mainWindowName)
+			})
+			return dialDaemon(link, version, emit, local)
+		}
 	}
 	in, err := connect(opts.Socket, opts.Version, r.Emit, local)
 	if err != nil {
@@ -232,6 +243,9 @@ func run(r renderer, opts Options, quit func()) error {
 		if _, err := in.workbench.OpenSession(ctx, &qroutonv1.WorkbenchServiceOpenSessionRequest{Root: []byte(opts.SessionRoot), Resume: opts.Resume}); err != nil {
 			return api.FromStatus(err)
 		}
+	}
+	if len(opts.Notices) > 0 {
+		r.Alert(alertTitle, strings.Join(opts.Notices, "\n\n"))
 	}
 	if opts.Ready != nil {
 		if err := opts.Ready(); err != nil {

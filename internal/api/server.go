@@ -15,6 +15,7 @@ import (
 	qroutonv1 "github.com/kieranajp/qrouton/internal/api/gen/qrouton/v1"
 	"github.com/kieranajp/qrouton/internal/core"
 	"google.golang.org/grpc"
+	"google.golang.org/grpc/backoff"
 	"google.golang.org/grpc/credentials/insecure"
 	"google.golang.org/grpc/test/bufconn"
 )
@@ -192,8 +193,18 @@ func DialUnix(path string) (*grpc.ClientConn, error) {
 	if err := privateSocket(path); err != nil {
 		return nil, err
 	}
+	return DialUnixAt(func() string { return path })
+}
+
+// DialUnixAt reads the path each time it connects, so one connection can
+// follow the workbench to another server.
+func DialUnixAt(path func() string) (*grpc.ClientConn, error) {
 	return dial(func(ctx context.Context, _ string) (net.Conn, error) {
-		return (&net.Dialer{}).DialContext(ctx, "unix", path)
+		at := path()
+		if err := privateSocket(at); err != nil {
+			return nil, err
+		}
+		return (&net.Dialer{}).DialContext(ctx, "unix", at)
 	})
 }
 
@@ -201,6 +212,7 @@ func dial(connect func(context.Context, string) (net.Conn, error)) (*grpc.Client
 	return grpc.NewClient(rpcTarget,
 		grpc.WithContextDialer(connect),
 		grpc.WithTransportCredentials(insecure.NewCredentials()),
+		grpc.WithConnectParams(grpc.ConnectParams{Backoff: backoff.Config{BaseDelay: 50 * time.Millisecond, Multiplier: 1.6, Jitter: 0.2, MaxDelay: time.Second}, MinConnectTimeout: 5 * time.Second}),
 		grpc.WithDefaultCallOptions(grpc.MaxCallRecvMsgSize(maxMessage), grpc.MaxCallSendMsgSize(maxMessage)),
 	)
 }

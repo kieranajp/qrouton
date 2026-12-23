@@ -50,6 +50,7 @@ type Request struct {
 	Options          *WindowOptions             `json:"options,omitempty"`
 	Picker           *PickerRequest             `json:"picker,omitempty"`
 	Ticket           *TicketRequest             `json:"ticket,omitempty"`
+	Launch           *LaunchRequest             `json:"launch,omitempty"`
 	RunnerGeneration *RunnerGenerationRequest   `json:"runner_generation,omitempty"`
 	Lifecycle        *DelegatedLifecycleRequest `json:"lifecycle,omitempty"`
 	AgentEvent       *AgentEventRequest         `json:"agent_event,omitempty"`
@@ -70,7 +71,28 @@ type Response struct {
 	VaultResult    *vault.Result     `json:"vault_result,omitempty"`
 	VaultExcerpt   *vault.Excerpt    `json:"vault_excerpt,omitempty"`
 	Outcome        string            `json:"outcome,omitempty"`
+	Launch         *LaunchAnswer     `json:"launch,omitempty"`
 	Error          string            `json:"error,omitempty"`
+	// Then runs once the answer has been sent.
+	Then func() `json:"-"`
+}
+
+// LaunchRequest is a new launch presenting itself to the running daemon. Env
+// holds credentials, so neither end may log it.
+type LaunchRequest struct {
+	Build       string   `json:"build"`
+	Bin         string   `json:"bin"`
+	Runner      string   `json:"runner,omitempty"`
+	Env         []string `json:"env"`
+	Interactive bool     `json:"interactive,omitempty"`
+}
+
+// LaunchAnswer is what the daemon made of a launch. Refused stops it, and Notes
+// are for the user. Replaced means a successor now holds the process endpoint.
+type LaunchAnswer struct {
+	Refused  string   `json:"refused,omitempty"`
+	Notes    []string `json:"notes,omitempty"`
+	Replaced bool     `json:"replaced,omitempty"`
 }
 
 // TicketRequest is the canonical ticket URL and the user-level request the
@@ -171,12 +193,14 @@ const userSocketRoot = "/tmp/qrouton-sock"
 
 var socketRoot = userSocketRoot
 
-// SetSocketRootForTest moves every socket, descriptor and launch lock under root.
-func SetSocketRootForTest(root string) {
+// SetSocketRootForTest moves every socket, descriptor and launch lock under
+// root, and answers where they were.
+func SetSocketRootForTest(root string) (previous string) {
 	if !testing.Testing() {
 		panic("the socket root is fixed outside tests")
 	}
-	socketRoot = root
+	previous, socketRoot = socketRoot, root
+	return previous
 }
 
 func socketDir() string {
@@ -270,12 +294,30 @@ func publish(dir string, descriptor processDescriptor) error {
 	if !validDescriptor(dir, descriptor) {
 		return ErrInvalidProcessDescriptor
 	}
+	return withFileLock(dir, descriptorLockName, func() error { return writeDescriptor(dir, descriptor) })
+}
+
+func writeDescriptor(dir string, descriptor processDescriptor) error {
+	body, err := json.Marshal(descriptor)
+	if err != nil {
+		return err
+	}
+	return atomicfile.Replace(filepath.Join(dir, activeName), body, descriptorMode)
+}
+
+// Restore publishes socket again when its descriptor has gone, as a cleaner of
+// old temporary files leaves it. A descriptor naming another live process stays.
+func Restore(socket string) error {
+	dir := socketDir()
+	descriptor := processDescriptor{Version: descriptorVersion, Socket: socket, PID: os.Getpid()}
+	if !validDescriptor(dir, descriptor) {
+		return ErrInvalidProcessDescriptor
+	}
 	return withFileLock(dir, descriptorLockName, func() error {
-		body, err := json.Marshal(descriptor)
-		if err != nil {
-			return err
+		if found, _, ok := readDescriptor(dir); ok && validDescriptor(dir, found) && Answered(found.Socket) {
+			return nil
 		}
-		return atomicfile.Replace(filepath.Join(dir, activeName), body, descriptorMode)
+		return writeDescriptor(dir, descriptor)
 	})
 }
 
@@ -321,6 +363,16 @@ func WithLaunchLock(fn func() error) error {
 	return withLaunchLock(socketDir(), fn)
 }
 
+// WithLaunchLockContext is WithLaunchLock for a caller that may be closed
+// while it waits its turn.
+func WithLaunchLockContext(ctx context.Context, fn func() error) error {
+	dir := socketDir()
+	if err := os.MkdirAll(dir, socketDirMode); err != nil {
+		return err
+	}
+	return atomicfile.WithLockContext(ctx, filepath.Join(dir, launchLockName), descriptorMode, fn)
+}
+
 func withLaunchLock(dir string, fn func() error) error {
 	return withFileLock(dir, launchLockName, fn)
 }
@@ -337,6 +389,12 @@ func withFileLock(dir, name string, fn func() error) error {
 // been chosen owns its own log inside it.
 func ProcessLog(socket string) string {
 	return strings.TrimSuffix(socket, socketSuffix) + logSuffix
+}
+
+// WindowLog names a log for one window of the process behind socket, which
+// outlives the window and is never shared with another.
+func WindowLog(socket string) string {
+	return strings.TrimSuffix(socket, socketSuffix) + "." + randomid.Hex(socketTokenBytes) + windowLogSuffix
 }
 
 // Attention carries what the runner's own hooks said about its state. No tool
@@ -369,6 +427,18 @@ func OpenTicket(ctx context.Context, socket, url, prompt string) (string, error)
 		Op: OpOpenTicket, Ticket: &TicketRequest{URL: url, Prompt: prompt},
 	})
 	return res.Outcome, err
+}
+
+// Launch presents a new launch to the daemon behind socket.
+func Launch(ctx context.Context, socket string, req LaunchRequest) (LaunchAnswer, error) {
+	res, err := (&client{socket: socket}).call(ctx, Request{Op: OpLaunch, Launch: &req})
+	if err != nil {
+		return LaunchAnswer{}, err
+	}
+	if res.Launch == nil {
+		return LaunchAnswer{}, ErrNoLaunchAnswer
+	}
+	return *res.Launch, nil
 }
 
 type client struct {

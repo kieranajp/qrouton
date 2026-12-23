@@ -32,6 +32,7 @@ type controlHooks struct {
 	agentEvent func(req workbench.AgentEventRequest)
 	openTicket func(url, prompt string) (string, error)
 	focus      func()
+	launch     func(workbench.LaunchRequest) (workbench.LaunchAnswer, func())
 }
 
 // control serves the workbench port over a unix socket: one request per
@@ -80,7 +81,11 @@ func (c *control) handle(conn net.Conn) {
 		c.answer(conn, workbench.Response{Error: err.Error()})
 		return
 	}
-	c.answer(conn, c.dispatch(req))
+	res := c.dispatch(req)
+	c.answer(conn, res)
+	if res.Then != nil {
+		res.Then()
+	}
 }
 
 func (c *control) answer(conn net.Conn, res workbench.Response) {
@@ -277,6 +282,20 @@ var handlers = map[string]handler{
 			return workbench.Response{Outcome: outcome}, err
 		},
 	},
+	workbench.OpLaunch: {
+		guards: []guard{needsProcessIngress, needsLaunch},
+		run: func(c *control, req workbench.Request) (workbench.Response, error) {
+			answer, then := c.hooks.launch(*req.Launch)
+			return workbench.Response{Launch: &answer, Then: then}, nil
+		},
+	},
+}
+
+func needsLaunch(c *control, req workbench.Request) error {
+	if c.hooks.launch == nil || req.Launch == nil {
+		return ErrNoLaunch
+	}
+	return nil
 }
 
 func needsSession(c *control, _ workbench.Request) error {

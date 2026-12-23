@@ -59,8 +59,8 @@ func newSettings(cfg *config.Config, events Events, validateEditor func([]string
 	}
 }
 
-// Load shows root, orgs and thoughts as config.json holds them, so a Save
-// never writes back an environment override or an expanded ~.
+// Load shows config.json as it stands, so a Save never writes back a stale
+// copy of a hand edit, an environment override or an expanded ~.
 func (s *Settings) Load() *qroutonv1.SettingsView {
 	cfg := s.cfg.Snapshot()
 	file, err := config.ReadFile()
@@ -72,20 +72,20 @@ func (s *Settings) Load() *qroutonv1.SettingsView {
 		root = config.DefaultRoot()
 	}
 	launch := ""
-	if len(cfg.Launch) > 0 {
-		if b, err := json.MarshalIndent(cfg.Launch, "", "  "); err == nil {
+	if len(file.Launch) > 0 {
+		if b, err := json.MarshalIndent(file.Launch, "", "  "); err == nil {
 			launch = string(b)
 		}
 	}
 	return &qroutonv1.SettingsView{
 		Orgs:         slices.Clone(file.Orgs),
 		Root:         root,
-		Editor:       editorCommand(cfg.Editor),
+		Editor:       editorCommand(file.Editor),
 		Launch:       launch,
 		Linear:       s.linearView(),
-		Stickers:     stickerMessages(cfg.EffectiveStickers()),
-		Chime:        !cfg.Quiet,
-		UiScale:      int32(cfg.EffectiveUIScale()),
+		Stickers:     stickerMessages(file.EffectiveStickers()),
+		Chime:        !file.Quiet,
+		UiScale:      int32(file.EffectiveUIScale()),
 		UiScaleSteps: int32s(config.UIScaleSteps()),
 		Thoughts:     thoughtsView(file.Thoughts, root),
 		Pinned:       &qroutonv1.SettingsPinned{Root: config.RootOverridden(), Orgs: config.OrgsOverridden()},
@@ -378,6 +378,36 @@ func (s *Settings) Relaunch() error {
 	}
 	s.quit()
 	return nil
+}
+
+// Reload applies hand edits to config.json. Pending means the edit moves the
+// sessions root or the thoughts folders, which only a fresh daemon can take up.
+func (s *Settings) Reload() (pending bool, warnings []string, err error) {
+	err = s.cfg.Transact(func(current *config.Config) error {
+		file, err := config.ReadFile()
+		if err != nil {
+			return err
+		}
+		live, err := config.Load()
+		if err != nil {
+			return err
+		}
+		warnings = live.Warnings()
+		pending = restartRequired(current, s.pinnedRoot, file) || thoughtsRoutingChanged(current, file)
+		live.Root, live.Thoughts = current.Root, current.Thoughts
+		s.cfg.Replace(live)
+		if !slices.Equal(current.Orgs, live.Orgs) {
+			s.events.OrgsChanged(live.Orgs)
+		}
+		if scale := live.EffectiveUIScale(); scale != current.EffectiveUIScale() {
+			s.events.UIScale(scale)
+		}
+		if s.wakeChrome != nil {
+			s.wakeChrome()
+		}
+		return nil
+	})
+	return pending, warnings, err
 }
 
 // OpenConfig writes config.json first when it does not exist yet, so the editor

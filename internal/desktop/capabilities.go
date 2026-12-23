@@ -50,6 +50,13 @@ func (a *answerer) handle(seq uint64, req *qroutonv1.CapabilityRequest) {
 	}
 }
 
+// restart follows the stream to another daemon, whose sequence starts afresh.
+func (a *answerer) restart() {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	a.shown = 0
+}
+
 func (a *answerer) retitle(seq uint64, root string) {
 	a.mu.Lock()
 	defer a.mu.Unlock()

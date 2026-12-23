@@ -53,15 +53,16 @@ func (r *registration) hello(ctx context.Context) (changed bool, err error) {
 	return prev != nil && next.GetInstanceId() != prev.GetInstanceId(), nil
 }
 
-func dialDaemon(socket, version string, emit emitter, local core.Client) (*workbenchClient, error) {
-	conn, err := api.DialUnix(workbench.GRPCPath(socket))
+func dialDaemon(link *daemonLink, version string, emit emitter, local core.Client) (*workbenchClient, error) {
+	conn, err := api.DialUnixAt(func() string { return workbench.GRPCPath(link.path()) })
 	if err != nil {
 		return nil, err
 	}
-	return attachClient(conn, func() { _ = conn.Close() }, version, emit, local)
+	link.redial = conn.ResetConnectBackoff
+	return attachClient(conn, func() { _ = conn.Close() }, version, emit, local, link)
 }
 
-func attachClient(raw *grpc.ClientConn, closeConn func(), version string, emit emitter, local core.Client) (*workbenchClient, error) {
+func attachClient(raw *grpc.ClientConn, closeConn func(), version string, emit emitter, local core.Client, link *daemonLink) (*workbenchClient, error) {
 	reg := &registration{workbench: qroutonv1.NewWorkbenchServiceClient(raw), request: &qroutonv1.HelloRequest{
 		Protocol:     api.ProtocolVersion,
 		Build:        api.Build(version),
@@ -80,6 +81,7 @@ func attachClient(raw *grpc.ClientConn, closeConn func(), version string, emit e
 	windows := qroutonv1.NewWindowServiceClient(conn)
 	chrome := &Chrome{chrome: qroutonv1.NewChromeServiceClient(conn)}
 	events := &translator{
+		link:         link,
 		reg:          reg,
 		chrome:       chrome,
 		events:       qroutonv1.NewEventServiceClient(conn),
@@ -116,6 +118,7 @@ func attachClient(raw *grpc.ClientConn, closeConn func(), version string, emit e
 	translated := make(chan struct{})
 	in.disconnect = sync.OnceFunc(func() {
 		terminals.detachAll()
+		events.stopFollowing()
 		stop()
 		<-translated
 		closeConn()

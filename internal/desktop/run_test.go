@@ -32,18 +32,20 @@ import (
 // fakeRenderer stands in for the toolkit, so the window lifecycle runs without
 // a display.
 type fakeRenderer struct {
-	mu      sync.Mutex
-	opened  chan windowSpec
-	titles  map[string]string
-	events  map[string]any
-	focused map[string]int
-	closed  []string
-	sent    []delivery
-	quits   atomic.Int32
-	inFront atomic.Bool
-	quit    bool
-	block   chan struct{}
-	once    sync.Once
+	reloaded []string
+	alerts   []string
+	mu       sync.Mutex
+	opened   chan windowSpec
+	titles   map[string]string
+	events   map[string]any
+	focused  map[string]int
+	closed   []string
+	sent     []delivery
+	quits    atomic.Int32
+	inFront  atomic.Bool
+	quit     bool
+	block    chan struct{}
+	once     sync.Once
 	// atQuit runs as the application is told to quit, before the event loop ends.
 	atQuit func()
 	// openErr is what every Open answers, once set.
@@ -72,6 +74,18 @@ func (f *fakeRenderer) Open(spec windowSpec) error {
 	}
 	f.opened <- spec
 	return nil
+}
+
+func (f *fakeRenderer) Reload(name string) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.reloaded = append(f.reloaded, name)
+}
+
+func (f *fakeRenderer) Alert(_, text string) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.alerts = append(f.alerts, text)
 }
 
 func (f *fakeRenderer) Focus(name string) {
@@ -1090,7 +1104,7 @@ func startInProcess(serve server, socket, version string, emit emitter, local co
 	if err != nil {
 		return nil, err
 	}
-	return attachClient(served.Conn, served.Close, version, emit, local)
+	return attachClient(served.Conn, served.Close, version, emit, local, nil)
 }
 
 func localServer(kernel *core.Core) func(string, string, emitter, core.Client) (*workbenchClient, error) {

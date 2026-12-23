@@ -37,11 +37,12 @@ func TestDaemonHelper(t *testing.T) {
 		ctx, stop := signal.NotifyContext(t.Context(), syscall.SIGTERM)
 		defer stop()
 		cfg := &config.Config{Root: filepath.Dir(socket), Welcomed: true}
-		opts := core.Options{Root: cfg.Root, Config: cfg, Launcher: fixturePorts{workbenchPorts{cfg: cfg}}}
-		if err := serveDaemon(ctx, opts, launch.WorkbenchSpec{Socket: socket}, nil, func(string) error {
+		ports := workbenchPorts{cfg: cfg, spec: launch.WorkbenchSpec{Socket: socket}}
+		opts := core.Options{Root: cfg.Root, Config: cfg, Launcher: fixturePorts{ports}}
+		if err := newDaemon(ports).serve(ctx, opts, func(string) error {
 			fmt.Println("ready")
 			return nil
-		}); err != nil {
+		}, func(string) error { return nil }); err != nil {
 			t.Fatal(err)
 		}
 	case "desktop":

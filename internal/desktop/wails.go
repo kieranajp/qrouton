@@ -3,6 +3,7 @@ package desktop
 import (
 	"io/fs"
 	"runtime"
+	"sync"
 	"sync/atomic"
 
 	"github.com/wailsapp/wails/v3/pkg/application"
@@ -12,6 +13,10 @@ import (
 type wailsRenderer struct {
 	app     *application.App
 	running atomic.Bool
+
+	mu sync.Mutex
+	// waiting holds alerts raised before there is a loop to show them.
+	waiting []func()
 }
 
 func newWailsRenderer(assets fs.FS, icon []byte, uiScale func() int, decks deckOpener, galleries ...galleryOpener) *wailsRenderer {
@@ -28,6 +33,13 @@ func newWailsRenderer(assets fs.FS, icon []byte, uiScale func() int, decks deckO
 	}
 	r.app.Event.OnApplicationEvent(events.Common.ApplicationStarted, func(*application.ApplicationEvent) {
 		r.running.Store(true)
+		r.mu.Lock()
+		waiting := r.waiting
+		r.waiting = nil
+		r.mu.Unlock()
+		for _, show := range waiting {
+			go show()
+		}
 	})
 	return r
 }
@@ -87,6 +99,26 @@ func (r *wailsRenderer) Retitle(name, title string) {
 			window.SetTitle(title)
 		}
 	})
+}
+
+func (r *wailsRenderer) Reload(name string) {
+	r.onMain(func() {
+		if window, ok := r.app.Window.Get(name); ok {
+			window.Reload()
+		}
+	})
+}
+
+// Alert returns at once: macOS holds the main thread until the user answers.
+func (r *wailsRenderer) Alert(title, text string) {
+	show := func() { r.app.Dialog.Warning().SetTitle(title).SetMessage(text).Show() }
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if !r.running.Load() {
+		r.waiting = append(r.waiting, show)
+		return
+	}
+	go show()
 }
 
 func (r *wailsRenderer) Focus(name string) {

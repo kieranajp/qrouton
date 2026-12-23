@@ -3,6 +3,10 @@ package api
 import (
 	"cmp"
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"io"
+	"os"
 	"runtime/debug"
 	"slices"
 	"sync"
@@ -26,21 +30,51 @@ const ClientHeader = "x-qrouton-client"
 // SeqHeader names the last seq a new event stream will not carry.
 const SeqHeader = "x-qrouton-seq"
 
-// Build names this binary: the packaged version, or the VCS revision of a dev build.
+// Build names this binary: the packaged version, or the VCS revision of a dev
+// build. A dirty tree builds many binaries at one revision, so those also carry
+// a digest of the binary itself.
 func Build(version string) string {
 	if version != "" {
 		return version
 	}
-	info, ok := debug.ReadBuildInfo()
-	if !ok {
-		return ""
-	}
-	for _, setting := range info.Settings {
-		if setting.Key == "vcs.revision" {
-			return setting.Value
+	return devBuild()
+}
+
+var devBuild = sync.OnceValue(func() string {
+	revision, dirty := "dev", true
+	if info, ok := debug.ReadBuildInfo(); ok {
+		for _, setting := range info.Settings {
+			switch setting.Key {
+			case "vcs.revision":
+				revision = setting.Value
+			case "vcs.modified":
+				dirty = setting.Value != "false"
+			}
 		}
 	}
-	return ""
+	if !dirty {
+		return revision
+	}
+	return revision + "-" + ownDigest()
+})
+
+func ownDigest() string {
+	path := "/proc/self/exe"
+	if _, err := os.Stat(path); err != nil {
+		if path, err = os.Executable(); err != nil {
+			return ""
+		}
+	}
+	file, err := os.Open(path)
+	if err != nil {
+		return ""
+	}
+	defer file.Close()
+	digest := sha256.New()
+	if _, err := io.Copy(digest, file); err != nil {
+		return ""
+	}
+	return hex.EncodeToString(digest.Sum(nil))[:12]
 }
 
 const clientGrace = 30 * time.Second
