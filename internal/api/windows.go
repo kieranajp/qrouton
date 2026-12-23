@@ -3,18 +3,28 @@ package api
 import (
 	"context"
 
-	"google.golang.org/grpc/codes"
-	"google.golang.org/grpc/status"
 	"google.golang.org/protobuf/proto"
 
 	qroutonv1 "github.com/kieranajp/qrouton/internal/api/gen/qrouton/v1"
 	"github.com/kieranajp/qrouton/internal/core"
 )
 
-// A client keeps its choices across reconnects. Only live changes can
+// A client keeps its place across reconnects. Only live changes can
 // discard a choice. A replay may predate the tab it chose.
 type viewState struct {
-	selected map[string]string
+	slug string
+	// moved is set while a client with no stream navigates, so the place it
+	// asks to resume at is out of date.
+	moved    bool
+	selected map[string]tabChoice
+	aims     map[string]viewAim
+}
+
+// tabChoice is a client's own selection, which stands until the workbench
+// makes a choice newer than after.
+type tabChoice struct {
+	id    string
+	after uint64
 }
 
 func hasTab(tabs *qroutonv1.Surfaces, id string) bool {
@@ -28,27 +38,27 @@ func hasTab(tabs *qroutonv1.Surfaces, id string) bool {
 
 func (v *viewState) forgetTabs(tabs *qroutonv1.Surfaces) {
 	slug := tabs.GetSession()
-	if id := v.selected[slug]; id != "" && !hasTab(tabs, id) {
+	if id := v.selected[slug].id; id != "" && !hasTab(tabs, id) {
 		delete(v.selected, slug)
 	}
 }
 
-func (v *viewState) tabs(tabs *qroutonv1.Surfaces) *qroutonv1.Surfaces {
+func (v *viewState) tabs(tabs *qroutonv1.Surfaces, choice uint64) *qroutonv1.Surfaces {
 	if v == nil {
 		return tabs
 	}
-	id := v.selected[tabs.GetSession()]
-	if id == "" || !hasTab(tabs, id) {
+	own := v.selected[tabs.GetSession()]
+	if own.id == "" || choice > own.after || !hasTab(tabs, own.id) {
 		return tabs
 	}
-	return &qroutonv1.Surfaces{Session: tabs.Session, Tabs: tabs.Tabs, Selected: id}
+	return &qroutonv1.Surfaces{Session: tabs.Session, Tabs: tabs.Tabs, Selected: own.id}
 }
 
-func (h *Hub) projectTabs(ctx context.Context, tabs *qroutonv1.Surfaces) *qroutonv1.Surfaces {
+func (h *Hub) projectTabs(ctx context.Context, tabs *qroutonv1.Surfaces, choice uint64) *qroutonv1.Surfaces {
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	if known := h.byID[clientID(ctx)]; known != nil && known.view {
-		return known.tabs(tabs)
+		return known.tabs(tabs, choice)
 	}
 	return tabs
 }
@@ -82,7 +92,7 @@ func (w *windowService) OpenShell(_ context.Context, req *qroutonv1.WindowServic
 
 func (w *windowService) OpenDocument(ctx context.Context, req *qroutonv1.WindowServiceOpenDocumentRequest) (*qroutonv1.WindowServiceOpenDocumentResponse, error) {
 	if req.Line != nil && req.GetLine() < 1 {
-		return nil, status.Error(codes.InvalidArgument, ErrInvalidLine.Error())
+		return nil, ErrInvalidLine
 	}
 	id, err := w.openDocument(ctx, req.GetSession(), req.GetName(), req.GetLine())
 	if err != nil {
@@ -109,8 +119,11 @@ type viewAim struct {
 }
 
 // A tab's content is shared, but only the caller asked to scroll to a line.
-func (s *subscriber) aimDocument(id string, doc *qroutonv1.Document) *qroutonv1.Document {
-	if aim, ok := s.aims[id]; ok {
+func (v *viewState) aimDocument(id string, doc *qroutonv1.Document) *qroutonv1.Document {
+	if v == nil {
+		return doc
+	}
+	if aim, ok := v.aims[id]; ok {
 		doc = proto.CloneOf(doc)
 		doc.Line, doc.To, doc.Focus = aim.line, aim.line, aim.focus
 	}
@@ -122,43 +135,41 @@ func (h *Hub) selectTab(ctx context.Context, slug, id string) error {
 }
 
 // Aim and select together, so a client loading the selected tab cannot
-// read the old position. The other views keep their own positions.
+// read the old position. The other views keep their own positions. A client
+// between streams finds its choice waiting when it comes back.
 func (h *Hub) showTab(ctx context.Context, slug, id string, line int32, doc *qroutonv1.Document) error {
 	if doc != nil {
 		validStrings(doc.ProtoReflect())
 	}
 	h.mu.Lock()
 	defer h.mu.Unlock()
-	sub := h.subs[clientID(ctx)]
-	if sub == nil || sub.viewState == nil {
+	known := h.byID[clientID(ctx)]
+	if known == nil || !known.view {
 		return ErrNoStream
 	}
 	tabs := h.cachedTabs[slug]
 	if !hasTab(tabs, id) {
 		return core.ErrNotFound
 	}
-	if sub.selected == nil {
-		sub.selected = map[string]string{}
+	if known.selected == nil {
+		known.selected = map[string]tabChoice{}
 	}
-	sub.selected[slug] = id
+	known.selected[slug] = tabChoice{id: id, after: h.choices[slug]}
 	if doc != nil {
-		if sub.aims == nil {
-			sub.aims = map[string]viewAim{}
+		if known.aims == nil {
+			known.aims = map[string]viewAim{}
 		}
-		sub.aims[id] = viewAim{line: line, focus: max(sub.aims[id].focus, doc.GetFocus()) + 1}
+		known.aims[id] = viewAim{line: line, focus: max(known.aims[id].focus, doc.GetFocus()) + 1}
 	}
-	if sub.slug != slug {
+	sub := h.subs[clientID(ctx)]
+	if sub == nil || sub.slug != slug {
 		return nil
 	}
 	if doc != nil {
 		content := &qroutonv1.WindowContent{Id: id, Document: sub.aimDocument(id, doc)}
-		if !h.deliverLocked(sub, &qroutonv1.Event{Payload: &qroutonv1.Event_WindowContent{WindowContent: content}}) {
-			return ErrNoStream
-		}
+		h.deliverLocked(sub, &qroutonv1.Event{Payload: &qroutonv1.Event_WindowContent{WindowContent: content}})
 	}
-	if !h.deliverLocked(sub, &qroutonv1.Event{Payload: &qroutonv1.Event_WindowsOpened{WindowsOpened: sub.tabs(tabs)}}) {
-		return ErrNoStream
-	}
+	h.deliverLocked(sub, &qroutonv1.Event{Payload: &qroutonv1.Event_WindowsOpened{WindowsOpened: sub.tabs(tabs, h.choices[slug])}})
 	return nil
 }
 
@@ -180,8 +191,8 @@ func (w *windowService) Content(ctx context.Context, req *qroutonv1.WindowServic
 	}
 	content := document(doc)
 	w.hub.mu.Lock()
-	if sub := w.hub.subs[clientID(ctx)]; sub != nil {
-		content = sub.aimDocument(req.GetWindowId(), content)
+	if known := w.hub.byID[clientID(ctx)]; known != nil {
+		content = known.aimDocument(req.GetWindowId(), content)
 	}
 	w.hub.mu.Unlock()
 	return &qroutonv1.WindowServiceContentResponse{Document: content}, nil
@@ -204,14 +215,23 @@ func (w *windowService) Close(_ context.Context, req *qroutonv1.WindowServiceClo
 }
 
 func (w *windowService) Surfaces(ctx context.Context, req *qroutonv1.WindowServiceSurfacesRequest) (*qroutonv1.WindowServiceSurfacesResponse, error) {
-	tabs := surfaces(w.windows.Surfaces(req.GetSession()))
-	return &qroutonv1.WindowServiceSurfacesResponse{Surfaces: w.hub.projectTabs(ctx, tabs)}, nil
+	tabs := w.windows.Surfaces(req.GetSession())
+	return &qroutonv1.WindowServiceSurfacesResponse{Surfaces: w.hub.projectTabs(ctx, surfaces(tabs), tabs.Choice)}, nil
 }
 
-func (w *windowService) FocusAsset(_ context.Context, req *qroutonv1.WindowServiceFocusAssetRequest) (*qroutonv1.WindowServiceFocusAssetResponse, error) {
-	selection, err := w.windows.FocusAsset(req.GetSession(), req.GetWindowId(), int(req.GetIndex()))
+func (w *windowService) FocusAsset(ctx context.Context, req *qroutonv1.WindowServiceFocusAssetRequest) (*qroutonv1.WindowServiceFocusAssetResponse, error) {
+	view, focus := w.hub.isView(ctx), w.windows.FocusAsset
+	if view {
+		focus = w.windows.FocusAssetInView
+	}
+	selection, err := focus(req.GetSession(), req.GetWindowId(), int(req.GetIndex()))
 	if err != nil {
 		return nil, err
+	}
+	if view {
+		if err := w.hub.selectTab(ctx, req.GetSession(), req.GetWindowId()); err != nil {
+			return nil, err
+		}
 	}
 	return &qroutonv1.WindowServiceFocusAssetResponse{Selection: assetSelection(selection)}, nil
 }
@@ -233,6 +253,9 @@ func (w *windowService) SendAuditTriage(ctx context.Context, req *qroutonv1.Wind
 }
 
 func (w *windowService) OpenDocumentAt(ctx context.Context, req *qroutonv1.WindowServiceOpenDocumentAtRequest) (*qroutonv1.WindowServiceOpenDocumentAtResponse, error) {
+	if req.GetLine() < 1 {
+		return nil, ErrInvalidLine
+	}
 	id, err := w.openDocument(ctx, req.GetSession(), req.GetName(), req.GetLine())
 	if err != nil {
 		return nil, err

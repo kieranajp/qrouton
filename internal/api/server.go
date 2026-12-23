@@ -63,6 +63,7 @@ func Serve(kernel *core.Core, remote *Remote, socket, build string) (*InProcess,
 	}
 	listener := bufconn.Listen(bufferSize)
 	hub, ids := remote.hub, &remote.hub.clients
+	hub.adopted = func() { kernel.Sessions.Follow(hub.followed) }
 	server := grpc.NewServer(
 		grpc.WaitForHandlers(true),
 		grpc.MaxRecvMsgSize(maxMessage),
@@ -123,6 +124,7 @@ func (p *InProcess) Close() {
 		}
 		p.server.Stop()
 		<-p.served
+		p.remote.hub.adopting.Wait()
 		p.core.Shutdown()
 	})
 }

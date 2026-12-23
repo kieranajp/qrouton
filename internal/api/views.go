@@ -4,6 +4,7 @@ import (
 	"context"
 	"path/filepath"
 	"slices"
+	"sync"
 
 	qroutonv1 "github.com/kieranajp/qrouton/internal/api/gen/qrouton/v1"
 	"github.com/kieranajp/qrouton/internal/core"
@@ -11,16 +12,56 @@ import (
 	"google.golang.org/protobuf/proto"
 )
 
-// The stream owns its interest. Tab choices and scale live until the id expires.
+// A client's place, tab choices and scale live until its id expires.
 func (h *Hub) target(ctx context.Context) (string, bool) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	id := clientID(ctx)
-	if sub := h.subs[id]; sub != nil {
-		return sub.slug, sub.viewState != nil
-	}
 	known := h.byID[id]
-	return "", known != nil && known.view
+	if known == nil || !known.view {
+		return "", false
+	}
+	if h.follower == id && h.subs[id] == nil {
+		return h.host, true
+	}
+	return known.slug, true
+}
+
+// leaveLocked passes on the host when the client that followed it expires.
+func (h *Hub) leaveLocked(id string) {
+	if h.follower == id {
+		h.handOnLocked()
+	}
+}
+
+// handOnLocked picks the longest-standing window that wants the host. It stays
+// on its own session, which becomes the host's.
+func (h *Hub) handOnLocked() {
+	h.follower = ""
+	var next *subscriber
+	for _, sub := range h.subs {
+		if h.byID[sub.client].wantsHost && (next == nil || h.byID[sub.client].hello < h.byID[next.client].hello) {
+			next = sub
+		}
+	}
+	if next == nil {
+		return
+	}
+	h.follower, next.follow = next.client, true
+	if h.adopted != nil {
+		h.adopting.Go(h.adopted)
+	}
+}
+
+// followed is the session the following window shows.
+func (h *Hub) followed() (string, bool) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	sub := h.subs[h.follower]
+	if sub == nil {
+		return "", false
+	}
+	return sub.slug, true
 }
 
 func (h *Hub) isView(ctx context.Context) bool {
@@ -41,7 +82,8 @@ func (r *Remote) Interests() []string {
 	return slugs
 }
 
-func (r *Remote) FocusedOn(slug string, host bool) bool {
+// FocusedOn waits for every client it asked, so nothing it started outlives it.
+func (r *Remote) FocusedOn(ctx context.Context, slug string, host bool) bool {
 	h := r.hub
 	h.mu.Lock()
 	var watching []*subscriber
@@ -51,18 +93,20 @@ func (r *Remote) FocusedOn(slug string, host bool) bool {
 		}
 	}
 	h.mu.Unlock()
-	ctx, cancel := context.WithTimeout(context.Background(), r.focusedTimeout)
+	var asked sync.WaitGroup
+	defer asked.Wait()
+	ctx, cancel := context.WithTimeout(ctx, r.focusedTimeout)
 	defer cancel()
 	replies := make(chan bool, len(watching))
 	for _, sub := range watching {
-		go func() {
+		asked.Go(func() {
 			req := &qroutonv1.CapabilityRequest{Call: &qroutonv1.CapabilityRequest_Focused{Focused: &qroutonv1.FocusedCall{}}}
 			answer, err := r.ask(ctx, sub, req, r.focusedTimeout)
 			h.mu.Lock()
 			focused := err == nil && answer.Error == nil && !answer.GetUnavailable() && answer.GetFocused() && h.subs[sub.client] == sub && sub.watches(slug, host)
 			h.mu.Unlock()
 			replies <- focused
-		}()
+		})
 	}
 	for range watching {
 		select {
@@ -88,22 +132,21 @@ func (h *Hub) present(ctx context.Context) core.SessionView {
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	id := clientID(ctx)
-	sub := h.subs[id]
-	if sub == nil {
-		if c := h.byID[id]; c != nil && c.view {
-			return func(*core.SessionState) {}
-		}
-		return nil
-	}
-	if sub.viewState == nil || sub.follow {
+	known := h.byID[id]
+	if known == nil || !known.view || h.follower == id {
 		return nil
 	}
 	return func(state *core.SessionState) {
 		h.mu.Lock()
 		defer h.mu.Unlock()
-		if h.subs[id] == sub {
-			h.navigateLocked(sub, state.Slug(), state.Root())
+		if h.byID[id] != known {
+			return
 		}
+		if sub := h.subs[id]; sub != nil {
+			h.navigateLocked(sub, state.Slug(), state.Root())
+			return
+		}
+		known.slug, known.moved = state.Slug(), true
 	}
 }
 
@@ -116,7 +159,7 @@ func (h *Hub) navigateLocked(sub *subscriber, slug, root string) {
 		h.deliverLocked(sub, &qroutonv1.Event{Payload: &qroutonv1.Event_Chrome{Chrome: fields}})
 	}
 	if tabs := h.cachedTabs[slug]; tabs != nil {
-		h.deliverLocked(sub, &qroutonv1.Event{Payload: &qroutonv1.Event_WindowsOpened{WindowsOpened: sub.tabs(tabs)}})
+		h.deliverLocked(sub, &qroutonv1.Event{Payload: &qroutonv1.Event_WindowsOpened{WindowsOpened: sub.tabs(tabs, h.choices[slug])}})
 	}
 	if tree := h.cachedTrees[slug]; tree != nil {
 		h.deliverLocked(sub, &qroutonv1.Event{Payload: &qroutonv1.Event_AgentTree{AgentTree: tree}})
@@ -156,23 +199,29 @@ func (r *Remote) SessionClosed(slug string, replacing bool) {
 	defer h.mu.Unlock()
 	delete(h.cachedChrome, slug)
 	delete(h.cachedTrees, slug)
-	h.cacheTabsLocked(&qroutonv1.Surfaces{Session: slug})
+	h.cacheTabsLocked(&qroutonv1.Surfaces{Session: slug}, h.choices[slug])
 	delete(h.cachedTabs, slug)
+	delete(h.choices, slug)
 	if replacing {
 		return
 	}
-	for _, sub := range h.subs {
-		if sub.viewState != nil && !sub.follow && sub.slug == slug {
+	for id, known := range h.byID {
+		if !known.view || h.follower == id || known.slug != slug {
+			continue
+		}
+		if sub := h.subs[id]; sub != nil {
 			h.navigateLocked(sub, "", "")
+		} else {
+			known.slug, known.moved = "", true
 		}
 	}
 }
 
 func (h *Hub) WatchedChrome(slug string, f status.Fields) {
-	h.publishFor(&qroutonv1.Event{Payload: &qroutonv1.Event_Chrome{Chrome: chromeFields(f)}}, &slug)
+	h.publishItem(backlogged{event: &qroutonv1.Event{Payload: &qroutonv1.Event_Chrome{Chrome: chromeFields(f)}}, view: &slug})
 }
 
-func (h *Hub) cacheTabsLocked(s *qroutonv1.Surfaces) {
+func (h *Hub) cacheTabsLocked(s *qroutonv1.Surfaces, choice uint64) {
 	slug := s.GetSession()
 	for _, tab := range h.cachedTabs[slug].GetTabs() {
 		delete(h.tabOwners, tab.GetId())
@@ -182,15 +231,13 @@ func (h *Hub) cacheTabsLocked(s *qroutonv1.Surfaces) {
 	}
 	for _, known := range h.byID {
 		known.viewState.forgetTabs(s)
-	}
-	for _, sub := range h.subs {
-		for id := range sub.aims {
+		for id := range known.aims {
 			if _, ok := h.tabOwners[id]; !ok {
-				delete(sub.aims, id)
+				delete(known.aims, id)
 			}
 		}
 	}
-	h.cachedTabs[slug] = s
+	h.cachedTabs[slug], h.choices[slug] = s, choice
 }
 
 // Scope document events at publication. A tab may have closed before replay.
@@ -201,9 +248,13 @@ func (h *Hub) rememberLocked(item *backlogged) {
 			h.cachedChrome[*item.view] = p.Chrome
 		}
 	case *qroutonv1.Event_WindowsOpened:
-		h.cacheTabsLocked(p.WindowsOpened)
+		h.cacheTabsLocked(p.WindowsOpened, item.choice)
 	case *qroutonv1.Event_AgentTree:
 		h.cachedTrees[p.AgentTree.GetSlug()] = p.AgentTree
+	case *qroutonv1.Event_UiScale:
+		if known := h.byID[h.follower]; known != nil {
+			known.scale = int(p.UiScale.GetScale())
+		}
 	case *qroutonv1.Event_WindowContent:
 		item.owner = h.tabOwners[p.WindowContent.GetId()]
 	case *qroutonv1.Event_WindowDiagram:
@@ -228,7 +279,7 @@ func (s *subscriber) project(item backlogged) *qroutonv1.Event {
 		if p.WindowsOpened.GetSession() != s.slug {
 			return nil
 		}
-		return &qroutonv1.Event{Seq: event.GetSeq(), Payload: &qroutonv1.Event_WindowsOpened{WindowsOpened: s.tabs(p.WindowsOpened)}}
+		return &qroutonv1.Event{Seq: event.GetSeq(), Payload: &qroutonv1.Event_WindowsOpened{WindowsOpened: s.tabs(p.WindowsOpened, item.choice)}}
 	case *qroutonv1.Event_AgentTree:
 		if p.AgentTree.GetSlug() != s.slug {
 			return nil
@@ -268,18 +319,19 @@ func (e *eventService) Snapshot(ctx context.Context, req *qroutonv1.EventService
 		return nil, ErrNoSubscriber
 	}
 	if req.Session != nil {
-		sub.viewState = &h.byID[sub.client].viewState
-		h.byID[sub.client].view = true
+		known := h.byID[sub.client]
+		known.view, known.wantsHost = true, false
+		sub.viewState, sub.follow = &known.viewState, false
 		sub.slug = req.GetSession()
-		sub.follow = false
+		h.leaveLocked(sub.client)
 	}
-	slug := sub.slug
-	if sub.viewState == nil {
-		slug = h.host
+	slug := h.host
+	if sub.viewState != nil {
+		slug = sub.slug
 	}
 	snap := &qroutonv1.EventServiceSnapshotResponse{Seq: h.seq, Chrome: h.cachedChrome[slug], Tree: h.cachedTrees[slug].GetTree()}
 	if tabs := h.cachedTabs[slug]; tabs != nil {
-		snap.Surfaces = sub.tabs(tabs)
+		snap.Surfaces = sub.tabs(tabs, h.choices[slug])
 	}
 	h.mu.Unlock()
 	if req.Session != nil {
@@ -290,7 +342,8 @@ func (e *eventService) Snapshot(ctx context.Context, req *qroutonv1.EventService
 	}
 	if slug != "" {
 		if snap.Surfaces == nil {
-			snap.Surfaces = h.projectTabs(ctx, surfaces(e.core.Windows.Surfaces(slug)))
+			tabs := e.core.Windows.Surfaces(slug)
+			snap.Surfaces = h.projectTabs(ctx, surfaces(tabs), tabs.Choice)
 		}
 		if snap.Tree == nil {
 			snap.Tree = agentTree(e.core.Chrome.AgentTree(slug))

@@ -51,9 +51,6 @@ const (
 const (
 	socketNetwork = "unix"
 
-	// socketRoot is not /tmp/qrouton: that is where a scratch build of the
-	// binary conventionally lands, and a file there would block every mkdir.
-	socketRoot         = "/tmp/qrouton-sock"
 	socketSuffix       = ".sock"
 	logSuffix          = ".log"
 	activeName         = "active-workbench.json"

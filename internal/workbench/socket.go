@@ -11,6 +11,7 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"testing"
 	"time"
 
 	"github.com/kieranajp/qrouton/internal/atomicfile"
@@ -163,7 +164,24 @@ func NewSocketPath() (string, error) {
 	return filepath.Join(dir, randomid.Hex(socketTokenBytes)+socketSuffix), nil
 }
 
+// socketRoot is not /tmp/qrouton: that is where a scratch build of the
+// binary conventionally lands, and a file there would block every mkdir.
+const userSocketRoot = "/tmp/qrouton-sock"
+
+var socketRoot = userSocketRoot
+
+// SetSocketRootForTest moves every socket, descriptor and launch lock under root.
+func SetSocketRootForTest(root string) {
+	if !testing.Testing() {
+		panic("the socket root is fixed outside tests")
+	}
+	socketRoot = root
+}
+
 func socketDir() string {
+	if testing.Testing() && socketRoot == userSocketRoot {
+		panic("this test would reach the user's own sockets; run its package through testenv")
+	}
 	return filepath.Join(socketRoot, strconv.Itoa(os.Getuid()))
 }
 

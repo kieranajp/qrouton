@@ -55,6 +55,10 @@ var wireErrors = []struct {
 	reason   string
 }{
 	{core.ErrUnavailable, codes.Unimplemented, "UNAVAILABLE"},
+	{core.ErrNoRevealCommand, codes.Unimplemented, "NO_REVEAL_COMMAND"},
+	{core.ErrNoOpenTextCommand, codes.Unimplemented, "NO_OPEN_TEXT_COMMAND"},
+	{core.ErrNoCopyImageCommand, codes.Unimplemented, "NO_COPY_IMAGE_COMMAND"},
+	{core.ErrNoCopyFileCommand, codes.Unimplemented, "NO_COPY_FILE_COMMAND"},
 	{core.ErrNotFound, codes.NotFound, "NOT_FOUND"},
 	{core.ErrNoConversation, codes.FailedPrecondition, "NO_CONVERSATION"},
 	{core.ErrProfileUnswitchable, codes.FailedPrecondition, "PROFILE_UNSWITCHABLE"},
@@ -113,6 +117,7 @@ var wireErrors = []struct {
 	{ErrNoControl, codes.FailedPrecondition, "NO_CONTROL"},
 	{ErrLifetime, codes.FailedPrecondition, "TERMINAL_LIFETIME"},
 	{ErrNoSubscriber, codes.FailedPrecondition, "NO_SUBSCRIBER"},
+	{ErrInvalidLine, codes.InvalidArgument, "INVALID_LINE"},
 	{ErrAssetChanged, codes.Aborted, "ASSET_CHANGED"},
 	{ErrNoAnswer, codes.DeadlineExceeded, "NO_ANSWER"},
 	{ErrNoCall, codes.NotFound, "NO_CALL"},

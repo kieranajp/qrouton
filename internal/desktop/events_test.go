@@ -1,9 +1,16 @@
 package desktop
 
 import (
+	"bytes"
+	"context"
 	"encoding/json"
+	"errors"
+	"log"
+	"os"
 	"path/filepath"
 	"reflect"
+	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -14,6 +21,8 @@ import (
 	"github.com/kieranajp/qrouton/internal/core"
 	"github.com/kieranajp/qrouton/internal/status"
 	"go.uber.org/goleak"
+	"google.golang.org/grpc"
+	"google.golang.org/grpc/metadata"
 )
 
 func filled[T any]() T {
@@ -223,5 +232,142 @@ func TestSnapshotCoversOnlyStateThroughItsSequence(t *testing.T) {
 	call := &qroutonv1.Event{Seq: 8, Payload: &qroutonv1.Event_CapabilityRequest{CapabilityRequest: &qroutonv1.CapabilityRequest{}}}
 	if tr.coveredBySnapshot(state) || tr.coveredBySnapshot(call) {
 		t.Fatal("snapshot swallowed new state or an outstanding call")
+	}
+}
+
+// scriptedEvents answers Subscribe and Snapshot from a script and remembers
+// the context each stream was opened with.
+type scriptedEvents struct {
+	qroutonv1.EventServiceClient
+	mu        sync.Mutex
+	opened    []context.Context
+	snapshots []*qroutonv1.EventServiceSnapshotResponse
+	asked     int
+	events    chan *qroutonv1.Event
+}
+
+type scriptedStream struct {
+	grpc.ServerStreamingClient[qroutonv1.SubscribeResponse]
+	ctx    context.Context
+	events chan *qroutonv1.Event
+}
+
+func (s *scriptedEvents) Subscribe(ctx context.Context, _ *qroutonv1.SubscribeRequest, _ ...grpc.CallOption) (grpc.ServerStreamingClient[qroutonv1.SubscribeResponse], error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.opened = append(s.opened, ctx)
+	return &scriptedStream{ctx: ctx, events: s.events}, nil
+}
+
+// Snapshot fails when its script has nil next, and repeats the last one.
+func (s *scriptedEvents) Snapshot(context.Context, *qroutonv1.EventServiceSnapshotRequest, ...grpc.CallOption) (*qroutonv1.EventServiceSnapshotResponse, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	next := s.snapshots[min(s.asked, len(s.snapshots)-1)]
+	s.asked++
+	if next == nil {
+		return nil, errors.New("snapshot refused")
+	}
+	return next, nil
+}
+
+func (s *scriptedStream) Header() (metadata.MD, error) {
+	return metadata.Pairs(api.SeqHeader, "1"), nil
+}
+
+func (s *scriptedStream) Recv() (*qroutonv1.SubscribeResponse, error) {
+	select {
+	case event := <-s.events:
+		return &qroutonv1.SubscribeResponse{Event: event}, nil
+	case <-s.ctx.Done():
+		return nil, s.ctx.Err()
+	}
+}
+
+type noTerminals struct{ qroutonv1.WindowServiceClient }
+
+func (noTerminals) ListTerminals(context.Context, *qroutonv1.ListTerminalsRequest, ...grpc.CallOption) (*qroutonv1.ListTerminalsResponse, error) {
+	return &qroutonv1.ListTerminalsResponse{}, nil
+}
+
+func scripted(t *testing.T, script *scriptedEvents, emit emitter) {
+	t.Helper()
+	script.events = make(chan *qroutonv1.Event, 8)
+	tr := &translator{events: script, chrome: &Chrome{}, windows: noTerminals{}, terminals: newTerminals(nil), emit: emit}
+	ctx, cancel := context.WithCancel(t.Context())
+	stream, err := tr.subscribe(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		tr.run(ctx, stream)
+	}()
+	t.Cleanup(func() { cancel(); <-done })
+}
+
+func chromeEventAt(seq uint64, slug, identity string) *qroutonv1.Event {
+	return &qroutonv1.Event{Seq: seq, Payload: &qroutonv1.Event_Chrome{Chrome: &qroutonv1.ChromeFields{Slug: slug, Identity: identity}}}
+}
+
+// Catches a stream left open on the server when its snapshot fails, and a
+// window that stops updating with nothing in its log to say why.
+func TestAFailedSnapshotEndsItsStreamAndIsLoggedOnce(t *testing.T) {
+	var logged bytes.Buffer
+	log.SetOutput(&logged)
+	t.Cleanup(func() { log.SetOutput(os.Stderr) })
+	script := &scriptedEvents{snapshots: []*qroutonv1.EventServiceSnapshotResponse{nil, nil, {Seq: 1}}}
+	delivered := make(chan struct{}, 1)
+	scripted(t, script, func(name string, _ any) {
+		if name == uiScaleEvent {
+			delivered <- struct{}{}
+		}
+	})
+	script.events <- &qroutonv1.Event{Seq: 2, Payload: &qroutonv1.Event_UiScale{UiScale: &qroutonv1.UIScaleChanged{Scale: 120}}}
+	select {
+	case <-delivered:
+	case <-time.After(waitCeiling):
+		t.Fatal("the translator never recovered")
+	}
+	script.mu.Lock()
+	defer script.mu.Unlock()
+	if len(script.opened) != 3 || script.opened[0].Err() == nil || script.opened[1].Err() == nil || script.opened[2].Err() != nil {
+		t.Fatalf("%d streams opened, want the first two of three ended", len(script.opened))
+	}
+	if got := strings.Count(logged.String(), "snapshot refused"); got != 1 {
+		t.Fatalf("logged the failure %d times:\n%s", got, logged.String())
+	}
+}
+
+// Catches a chrome queued before the snapshot drawn over it, and one naming
+// another session drawn without that session's tabs and tree.
+func TestTheStreamSkipsCoveredChromeAndSnapshotsANewSession(t *testing.T) {
+	at := func(seq uint64, slug, identity string) *qroutonv1.EventServiceSnapshotResponse {
+		return &qroutonv1.EventServiceSnapshotResponse{Seq: seq, Chrome: &qroutonv1.ChromeFields{Slug: slug, Identity: identity}}
+	}
+	script := &scriptedEvents{snapshots: []*qroutonv1.EventServiceSnapshotResponse{at(9, "eel", "nine"), at(12, "otter", "twelve")}}
+	drawn := make(chan string, 8)
+	scripted(t, script, func(name string, payload any) {
+		if name != chromeEvent {
+			return
+		}
+		var fields struct{ Identity string }
+		_ = json.Unmarshal(payload.(json.RawMessage), &fields)
+		drawn <- fields.Identity
+	})
+	script.events <- chromeEventAt(8, "eel", "stale")
+	script.events <- chromeEventAt(10, "eel", "ten")
+	script.events <- chromeEventAt(11, "otter", "bare")
+	script.events <- chromeEventAt(13, "otter", "thirteen")
+	for _, want := range []string{"nine", "ten", "twelve", "thirteen"} {
+		select {
+		case got := <-drawn:
+			if got != want {
+				t.Fatalf("the page drew %q, want %q", got, want)
+			}
+		case <-time.After(waitCeiling):
+			t.Fatalf("the page never drew %q", want)
+		}
 	}
 }
