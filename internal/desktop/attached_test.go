@@ -583,7 +583,7 @@ func TestTakeoverFencesTheDesktopAndItsDocumentButtons(t *testing.T) {
 	if err := term.Start(id, 100, 30); err != nil {
 		t.Fatal(err)
 	}
-	if err := term.Reply(id, encoded("from an observer")); err != nil {
+	if err := replyAs(a.in.terminals, id, "from an observer"); err != nil {
 		t.Fatal(err)
 	}
 	drained(t, a.in.terminals, id)
@@ -624,7 +624,7 @@ func TestAReopenedDesktopCanDriveImmediatelyAfterANormalQuit(t *testing.T) {
 			t.Fatal(err)
 		}
 		painted(t, first, event+id, "ready", false)
-		if err := other.terminals.write(id, encoded("before\n"), false); err != nil {
+		if err := other.terminals.write(id, encoded("before\n"), grantID{}); err != nil {
 			t.Fatal(err)
 		}
 		painted(t, first, event+id, "first:before", false)
@@ -635,7 +635,7 @@ func TestAReopenedDesktopCanDriveImmediatelyAfterANormalQuit(t *testing.T) {
 			t.Fatal(err)
 		}
 		painted(t, a, event+id, "first:before", true)
-		if err := a.in.terminals.write(id, encoded("after\n"), false); err != nil {
+		if err := a.in.terminals.write(id, encoded("after\n"), grantID{}); err != nil {
 			t.Fatal(err)
 		}
 		painted(t, a, event+id, "second:after", false)

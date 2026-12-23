@@ -14,6 +14,7 @@ import (
 	"github.com/kieranajp/qrouton/internal/core"
 	"github.com/kieranajp/qrouton/internal/session"
 	"google.golang.org/grpc/metadata"
+	"google.golang.org/protobuf/proto"
 )
 
 type terminalLauncher struct {
@@ -442,7 +443,10 @@ func TestASizeIsAnnouncedToEveryWindow(t *testing.T) {
 	if _, err := s.Attach(c, &qroutonv1.AttachRequest{TerminalId: tab}); err != nil {
 		t.Fatal(err)
 	}
-	saysControl(t, "a late window", nextControl(t, late, "ready"), 0, 2, 100)
+	if sizes := (<-late.queue).GetTerminalOutput().GetSizes(); len(sizes) == 0 || sizes[len(sizes)-1].GetSize().GetCols() != 100 {
+		t.Fatalf("a late window's replay names sizes %v", sizes)
+	}
+	saysControl(t, "a late window", nextControl(t, late, ""), 0, 2, 100)
 }
 
 // Catches a size announced after the PTY already has it, and a failed takeover
@@ -452,7 +456,8 @@ func TestASizeIsAnnouncedBeforeItIsAppliedAndTakenBackOnFailure(t *testing.T) {
 	_, a := observer(t, h)
 	_, b := observer(t, h)
 	old, wanted := &qroutonv1.TerminalSize{Cols: 80, Rows: 24}, &qroutonv1.TerminalSize{Cols: 120, Rows: 40}
-	c := &control{owner: a.client, revision: 7, size: old}
+	c := &control{owner: a.client, revision: 7}
+	c.sizes.set(sizeMark{size: old, revision: 7})
 	h.controls["tab"] = c
 	a.attached["tab"], b.attached["tab"] = &feed{sub: a, id: "tab"}, &feed{sub: b, id: "tab"}
 	h.mu.Lock()
@@ -463,8 +468,8 @@ func TestASizeIsAnnouncedBeforeItIsAppliedAndTakenBackOnFailure(t *testing.T) {
 		}
 		return ErrNoSize
 	})
-	if err != ErrNoSize || c.size != old || c.owner != a.client {
-		t.Fatalf("a failed takeover = %v, and left %v at %v", err, c.owner, c.size)
+	if err != ErrNoSize || !proto.Equal(c.sizes.latest().size, old) || c.owner != a.client {
+		t.Fatalf("a failed takeover = %v, and left %v at %v", err, c.owner, c.sizes.latest())
 	}
 	for _, sub := range []*subscriber{a, b} {
 		saysControl(t, "each window", nextControl(t, sub, ""), 0, 7, 120)

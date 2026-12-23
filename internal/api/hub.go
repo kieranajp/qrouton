@@ -113,6 +113,9 @@ func (h *Hub) publishItem(item backlogged) {
 			h.backlog = h.backlog[1:]
 		}
 	}
+	if out := event.GetTerminalOutput(); out != nil && h.controls[id] != nil {
+		h.controls[id].sizes.wrote(out.GetOffset() + uint64(len(out.GetData())))
+	}
 	for _, sub := range h.subs {
 		if terminal {
 			if f := sub.attached[id]; f != nil {

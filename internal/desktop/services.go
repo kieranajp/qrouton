@@ -154,10 +154,13 @@ func (t *Term) Ack(id, lifetime string, offset uint64) error {
 func (t *Term) Start(id string, cols, rows int) error { return t.terminals.start(id, cols, rows) }
 
 // Write is the user's input, which takes the terminal for this window.
-func (t *Term) Write(id, encoded string) error { return t.terminals.write(id, encoded, false) }
+func (t *Term) Write(id, encoded string) error { return t.terminals.write(id, encoded, grantID{}) }
 
-// Reply is the terminal's own answer to a program, dropped unless this window holds it.
-func (t *Term) Reply(id, encoded string) error { return t.terminals.write(id, encoded, true) }
+// Reply is the terminal's own answer to a program. It goes out only under the
+// grant it was made under.
+func (t *Term) Reply(id, lifetime, generation, encoded string) error {
+	return t.terminals.reply(id, lifetime, generation, encoded)
+}
 
 func (t *Term) Take(id string) error { return t.terminals.take(id) }
 
@@ -309,9 +312,11 @@ func (w *Windows) Ack(id, lifetime string, offset uint64) error {
 
 func (w *Windows) Start(id string, cols, rows int) error { return w.terminals.start(id, cols, rows) }
 
-func (w *Windows) Write(id, encoded string) error { return w.terminals.write(id, encoded, false) }
+func (w *Windows) Write(id, encoded string) error { return w.terminals.write(id, encoded, grantID{}) }
 
-func (w *Windows) Reply(id, encoded string) error { return w.terminals.write(id, encoded, true) }
+func (w *Windows) Reply(id, lifetime, generation, encoded string) error {
+	return w.terminals.reply(id, lifetime, generation, encoded)
+}
 
 func (w *Windows) Take(id string) error { return w.terminals.take(id) }
 

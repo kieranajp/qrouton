@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"log"
+	"strconv"
 
 	"github.com/kieranajp/qrouton/internal/api"
 	qroutonv1 "github.com/kieranajp/qrouton/internal/api/gen/qrouton/v1"
@@ -13,11 +14,20 @@ import (
 type input struct {
 	// send delivers it under a grant, or is nil when holding is all it asks.
 	send func(ctx context.Context, held grant) error
-	// reply is the terminal's own answer to a program, which only the holder gives.
-	reply bool
+	// reply is the grant a terminal's own answer to a program was made under,
+	// and the only one it may go out under. It is zero for the user's input.
+	reply grantID
 	// done takes the outcome, or is nil when nobody waits for it.
 	done chan<- error
 }
+
+// grantID names one hold on one terminal.
+type grantID struct {
+	lifetime   string
+	generation uint64
+}
+
+func (g grant) id() grantID { return grantID{g.lifetime, g.generation} }
 
 // queue lines one input up behind the others for its terminal.
 func (t *terminals) queue(id string, in input) error {
@@ -26,6 +36,11 @@ func (t *terminals) queue(id string, in input) error {
 	m := t.mounted[id]
 	if m == nil {
 		return api.ErrNoControl
+	}
+	// The page can answer under a grant this process has yet to hear of, whose
+	// takeover is ahead in the queue. Any older one has gone.
+	if in.reply != (grantID{}) && in.reply != m.grant.id() && (in.reply.lifetime != m.lifetime || in.reply.generation <= m.revision) {
+		return nil
 	}
 	m.inputs = append(m.inputs, in)
 	if len(m.inputs) == 1 {
@@ -80,9 +95,9 @@ func (t *terminals) advance(m *mount) (more bool) {
 // proves the terminal never got the first.
 func (t *terminals) deliver(m *mount, id string, in input) error {
 	ctx := context.Background()
-	if in.reply {
+	if in.reply != (grantID{}) {
 		held := t.held(m, id)
-		if held.generation == 0 {
+		if held.id() != in.reply {
 			return nil
 		}
 		if err := in.send(ctx, held); !errors.Is(err, api.ErrNoControl) {
@@ -140,7 +155,16 @@ func (t *terminals) lost(m *mount, refused grant) {
 	}
 }
 
-func (t *terminals) write(id, encoded string, reply bool) error {
+// reply drops an answer made while this window held nothing.
+func (t *terminals) reply(id, lifetime, generation, encoded string) error {
+	under, err := strconv.ParseUint(generation, 10, 64)
+	if err != nil || under == 0 {
+		return err
+	}
+	return t.write(id, encoded, grantID{lifetime, under})
+}
+
+func (t *terminals) write(id, encoded string, reply grantID) error {
 	data, err := decodeInput(encoded)
 	if err != nil {
 		return err

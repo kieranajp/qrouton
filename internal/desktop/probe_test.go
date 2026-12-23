@@ -141,7 +141,7 @@ func TestRustProbe(t *testing.T) {
 	if got := probe("read", ""); got["data"] != "result:probe 18 45\r\n" || got["replay"] != false {
 		t.Fatal(got)
 	}
-	if err := term.Reply(id, encoded("stale\n")); err != nil {
+	if err := replyAs(a.in.terminals, id, "stale\n"); err != nil {
 		t.Fatal(err)
 	}
 	drained(t, a.in.terminals, id)

@@ -87,7 +87,9 @@ message ReleaseControlResponse {}
 
 // TerminalControl is private to the receiving stream. Generation is zero
 // unless this client drives the terminal. Controlled says anyone drives it. It
-// is also sent when only the size changes, always before the program is resized.
+// is also sent when only the size changes, before the program is resized. The
+// grant is current, but the size is the one for the output that follows on this
+// stream. A client that is behind gets later sizes in TerminalOutput.sizes.
 message TerminalControl {
   string terminal_id = 1;
   string lifetime = 2;
@@ -97,6 +99,16 @@ message TerminalControl {
   uint64 revision = 5;
   // Absent until someone has driven the terminal.
   TerminalSize size = 6;
+  // The revision of the grant that set size.
+  uint64 size_revision = 7;
+}
+
+// TerminalSizeChange says what size output from offset on is laid out for, and
+// the revision of the grant that set it.
+message TerminalSizeChange {
+  uint64 offset = 1;
+  TerminalSize size = 2;
+  uint64 revision = 3;
 }
 
 message WriteRequest {
@@ -148,6 +160,9 @@ message TerminalOutput {
   // live output that skips bytes the client never got.
   bool reset = 8;
   string lifetime = 9;
+  // Size changes to make while drawing data, oldest first. One at or before
+  // offset comes before any of it, and one at its end comes after all of it.
+  repeated TerminalSizeChange sizes = 10;
 }
 
 message TerminalExit {

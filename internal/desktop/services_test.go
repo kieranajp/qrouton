@@ -515,7 +515,8 @@ func termRows() []adapterRow {
 			if err := b.in.terminals.start(id, 80, 24); err != nil {
 				t.Fatal(err)
 			}
-			if err := (&Term{terminals: b.in.terminals}).Reply(id, encoded("answer\n")); err != nil {
+			held := b.in.terminals.current(id)
+			if err := (&Term{terminals: b.in.terminals}).Reply(id, held.lifetime, fmt.Sprint(held.generation), encoded("answer\n")); err != nil {
 				t.Fatal(err)
 			}
 			markedFile(t, marker, "answer")
@@ -645,7 +646,8 @@ func windowsRows() []adapterRow {
 			if err := a.in.terminals.start(id, 80, 24); err != nil {
 				t.Fatal(err)
 			}
-			if err := (&Windows{windows: a.in.windows, terminals: a.in.terminals}).Reply(id, encoded("answer\n")); err != nil {
+			held := a.in.terminals.current(id)
+			if err := (&Windows{windows: a.in.windows, terminals: a.in.terminals}).Reply(id, held.lifetime, fmt.Sprint(held.generation), encoded("answer\n")); err != nil {
 				t.Fatal(err)
 			}
 			a.marked(t, "answer")

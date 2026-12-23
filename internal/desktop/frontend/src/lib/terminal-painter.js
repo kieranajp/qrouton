@@ -34,11 +34,9 @@ const SLICE = 16 * 1024;
 // CAN abandons a sequence the skipped bytes cut short. Modes stay as they are.
 const JUMP = "\x18\x1b[m";
 
-/**
- * @param {any} term
- * @param {(lifetime: string, offset: number) => Promise<unknown>} ack never rejects
- */
-export function createTerminalPainter(term, ack) {
+/** @param {any} term @param {(lifetime: string, offset: number) => Promise<unknown>} ack never rejects
+ * @param {{sized: (change: any) => void, first: (on: boolean) => void}} [view] */
+export function createTerminalPainter(term, ack, view = { sized: () => {}, first: () => {} }) {
   let replaying = false;
   let writing = false;
   let live = true;
@@ -96,10 +94,13 @@ export function createTerminalPainter(term, ack) {
       lifetime = chunk.lifetime;
       position = start;
     }
+    const sizes = [...(chunk.sizes ?? [])];
+    const until = () => (sizes.length > 0 ? Number(sizes[0].offset) - (start ?? 0) : Infinity);
     const slice = (from) => {
       if (!live) return;
+      while (until() <= from) view.sized(sizes.shift());
       if (from >= bytes.length) return done();
-      const part = bytes.subarray(from, from + SLICE);
+      const part = bytes.subarray(from, Math.min(from + SLICE, until()));
       term.write(part, () => {
         if (!live) return;
         if (start !== undefined) {
@@ -132,10 +133,12 @@ export function createTerminalPainter(term, ack) {
 
     completed = false;
     replaying = !chunk.first;
+    view.first(!!chunk.first);
     term.write("\x1bc", () => {
       if (!live) return;
       draw(chunk, () => {
         replaying = false;
+        view.first(false);
         if (typeof chunk.exit_code === "number") complete(chunk.exit_code);
         else finish();
       });

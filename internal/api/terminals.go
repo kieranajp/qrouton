@@ -6,7 +6,6 @@ import (
 
 	qroutonv1 "github.com/kieranajp/qrouton/internal/api/gen/qrouton/v1"
 	"github.com/kieranajp/qrouton/internal/core"
-	"google.golang.org/protobuf/proto"
 )
 
 // terminalService routes an id to the conversation it names, or else to a tab.
@@ -31,8 +30,7 @@ type control struct {
 	writes   sync.Mutex
 	owner    string
 	revision uint64
-	// size is what the terminal was last told to be, or nil before its first driver.
-	size *qroutonv1.TerminalSize
+	sizes    sizeHistory
 }
 
 func (h *Hub) lifetime(id string) string { return h.instance + "/" + id }
@@ -44,23 +42,29 @@ func (c *control) generation(client string) uint64 {
 	return 0
 }
 
-func (h *Hub) notifyLocked(sub *subscriber, id string, c *control) bool {
-	return h.tellLocked(sub, id, c, c.generation(sub.client), c.owner != "")
+// notifyLocked tells a stream who drives now, beside the size its own place in
+// the output is drawn at.
+func (h *Hub) notifyLocked(f *feed, c *control) bool {
+	return h.tellLocked(f, c, c.generation(f.sub.client), c.owner != "")
 }
 
-func (h *Hub) tellLocked(sub *subscriber, id string, c *control, generation uint64, controlled bool) bool {
-	change := &qroutonv1.TerminalControl{TerminalId: id, Lifetime: h.lifetime(id), Generation: generation, Controlled: controlled, Revision: c.revision, Size: c.size}
-	return h.deliverLocked(sub, &qroutonv1.Event{Payload: &qroutonv1.Event_TerminalControl{TerminalControl: change}})
+func (h *Hub) tellLocked(f *feed, c *control, generation uint64, controlled bool) bool {
+	change := &qroutonv1.TerminalControl{TerminalId: f.id, Lifetime: h.lifetime(f.id), Generation: generation, Controlled: controlled,
+		Revision: c.revision, Size: f.size.size, SizeRevision: f.size.revision}
+	return h.deliverLocked(f.sub, &qroutonv1.Event{Payload: &qroutonv1.Event_TerminalControl{TerminalControl: change}})
 }
 
-// resizeLocked tells every attached window a new size before op applies it, so
-// none draws the program's repaint at the old one. Only driver keeps a grant
-// meanwhile.
+// resizeLocked announces a new size before op applies it, so no window draws
+// the program's repaint at the old one. Only driver keeps a grant meanwhile. A
+// takeover at the same size counts, since it marks where the new grant begins.
 func (h *Hub) resizeLocked(id string, c *control, driver string, size *qroutonv1.TerminalSize, op func() error) error {
-	previous := c.size
-	changed := !proto.Equal(previous, size)
+	previous, next := c.sizes.latest(), sizeMark{size: size, revision: c.revision}
+	if c.owner != driver {
+		next.revision++
+	}
+	changed := !previous.same(next)
 	if changed {
-		h.announceLocked(id, c, driver, size)
+		h.announceLocked(id, c, driver, next)
 	}
 	err := h.unlocked(op)
 	if err != nil && changed && h.controls[id] == c {
@@ -71,17 +75,22 @@ func (h *Hub) resizeLocked(id string, c *control, driver string, size *qroutonv1
 
 // announceLocked says controlled even of a terminal nobody holds. After a
 // failed start, anything else would have every window retry it at once.
-func (h *Hub) announceLocked(id string, c *control, driver string, size *qroutonv1.TerminalSize) {
-	c.size = size
+func (h *Hub) announceLocked(id string, c *control, driver string, size sizeMark) {
+	c.sizes.set(size)
 	for _, sub := range h.subs {
-		if sub.attached[id] == nil {
+		f := sub.attached[id]
+		if f == nil || !h.roomLocked(f) {
 			continue
 		}
 		generation := uint64(0)
 		if sub.client == driver {
 			generation = c.generation(driver)
 		}
-		h.tellLocked(sub, id, c, generation, true)
+		f.size = size
+		if h.tellLocked(f, c, generation, true) {
+			f.told()
+			h.askEarlyLocked(f)
+		}
 	}
 }
 
@@ -92,8 +101,8 @@ func (h *Hub) transferLocked(id string, c *control, owner string) {
 	c.owner = owner
 	c.revision++
 	for _, sub := range h.subs {
-		if sub.attached[id] != nil {
-			h.notifyLocked(sub, id, c)
+		if f := sub.attached[id]; f != nil {
+			h.notifyLocked(f, c)
 		}
 	}
 }
@@ -132,8 +141,7 @@ func (t *terminalService) Attach(ctx context.Context, req *qroutonv1.AttachReque
 			c = &control{}
 			h.controls[id] = c
 		}
-		// The size goes first, because the replay is laid out for it.
-		if !h.notifyLocked(sub, id, c) || !h.replayLocked(f, out) {
+		if !h.replayLocked(f, out) || !h.notifyLocked(f, c) {
 			return false
 		}
 		reply = &qroutonv1.AttachResponse{Lifetime: h.lifetime(id), Generation: c.generation(sub.client), Revision: c.revision}
@@ -150,7 +158,11 @@ func (t *terminalService) Attach(ctx context.Context, req *qroutonv1.AttachReque
 
 // replayLocked attaches a fresh feed, because the client draws a replay from scratch.
 func (h *Hub) replayLocked(f *feed, out core.Output) bool {
-	if !h.deliverLocked(f.sub, h.output(f.kind, f.id, out)) {
+	to := out.Offset + uint64(len(out.Data))
+	if c := h.controls[f.id]; c != nil {
+		c.sizes.wrote(to)
+	}
+	if !h.sendSizedLocked(f, out, to+1) {
 		return false
 	}
 	f.sub.forget(f.id)
