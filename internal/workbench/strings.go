@@ -45,6 +45,7 @@ const (
 	OpAgentEvent         = "agent-event"
 	OpOpenTicket         = "open-ticket"
 	OpLaunch             = "launch"
+	OpStop               = "stop"
 	OpVaultSearch        = "vault-search"
 	OpVaultRead          = "vault-read"
 )

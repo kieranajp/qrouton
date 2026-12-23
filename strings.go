@@ -2,6 +2,7 @@ package main
 
 import (
 	"errors"
+	"time"
 
 	"github.com/kieranajp/qrouton/internal/launch"
 )
@@ -22,6 +23,37 @@ const (
 	linearPromptEnvVar   = "LINEAR_PROMPT"
 	pathEnvVar           = "PATH"
 	inspectEnvVar        = "QROUTON_INSPECT"
+
+	possessName        = "possess"
+	possessUsage       = "check this machine, then leave a daemon running on it with no window"
+	possessDescription = "possess starts the daemon a window would, from this terminal's environment, and\n" +
+		"returns. It checks the machine first and changes nothing if a check fails. With a\n" +
+		"daemon already running, it refreshes that environment, and moves an idle one to\n" +
+		"this build."
+	possessStopName  = "stop"
+	possessStopUsage = "stop the daemon, unless work is running"
+	forceFlag        = "force"
+	forceFlagUsage   = "stop even with work running, which ends every agent and tab"
+
+	possessedFormat      = "qrouton is running on this machine — daemon log: %s\n"
+	nothingToStop        = "no qrouton daemon is running"
+	stoppedText          = "stopped the qrouton daemon"
+	stoppedWindowsFormat = "windows still open: %d. They start no daemon of their own; run qrouton or qrouton possess for a new one\n"
+
+	faultFormat          = logPrefix + " %s\n  fix: %s\n"
+	lingerProblem        = "the daemon would stop when you log out, because linger is off"
+	loginPathFormat      = "a login shell (%s) cannot find qrouton on its PATH"
+	loginShellSlowFormat = "a login shell (%s) had not finished after %v"
+	editCommand          = "${EDITOR:-vi} "
+	listTmpCommand       = "ls -la /tmp"
+	linkCommand          = "sudo ln -sf "
+	linkTarget           = " /usr/local/bin/" + appName
+
+	shellEnvVar   = "SHELL"
+	fallbackShell = "/bin/sh"
+	systemPath    = "/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin"
+	loginProbe    = "command -v " + appName
+	loginShellTry = " -l -c '" + loginProbe + "'"
 
 	// workbenchSpecFlag is the marker the detached workbench process is started
 	// with. Hidden: it is qrouton talking to itself, and the spec behind it is
@@ -58,6 +90,20 @@ var bundledUserBinDirs = [][]string{
 }
 
 var (
+	loginEnvVars   = []string{"HOME", "USER", "LOGNAME"}
+	loginShellArgs = []string{"-l", "-c", loginProbe}
+	loginShellWait = 20 * time.Second
+)
+
+var (
+	errNoWindow       = errors.New("this build has no window; run qrouton possess to leave a daemon running here, and open it from the desktop app")
+	errUnknownPossess = errors.New("qrouton possess has no such command")
+	errNotPossessed   = errors.New("no daemon was started; run the commands above, then qrouton possess again")
+	errStopBusy       = errors.New("work is still running, so the daemon was left alone; finish or unload it, or use --force to end it")
+	errStopLegacy     = errors.New("what is running is a qrouton from before the daemon, or one that will not close; quit its window, then try again")
+	errTooOldToStop   = errors.New("the running daemon is too old to be told to stop; run qrouton possess first, which replaces it when idle, then stop that one")
+	errStillStopping  = errors.New("the daemon has not finished stopping; its log says why")
+
 	errWorkbenchRunning   = errors.New(`a qrouton workbench is already open — use "+ New session" in it`)
 	errNoSessionArguments = errors.New("qrouton takes no arguments; assemble a session in the window")
 	errRunnerAtStart      = errors.New("--runner only applies when the workbench daemon starts, and one is already running; pick the runner in the New session form, or stop the daemon first")

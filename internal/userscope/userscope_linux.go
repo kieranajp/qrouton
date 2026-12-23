@@ -2,7 +2,9 @@ package userscope
 
 import (
 	"context"
+	"os"
 	"os/exec"
+	"strconv"
 	"strings"
 	"time"
 
@@ -29,6 +31,15 @@ func Available() bool {
 	ctx, cancel := context.WithTimeout(context.Background(), probeTimeout)
 	defer cancel()
 	return run(ctx, append(prefix(), endOfFlags, probeCommand)) == nil
+}
+
+// Lingers reports whether this user's manager outlives their last logout. One
+// that does not takes the scopes it holds with it.
+func Lingers() bool {
+	ctx, cancel := context.WithTimeout(context.Background(), probeTimeout)
+	defer cancel()
+	out, err := exec.CommandContext(ctx, loginctl, showUser, strconv.Itoa(os.Getuid()), lingerProperty, valueFlag).Output()
+	return err == nil && strings.TrimSpace(string(out)) == lingerOn
 }
 
 // Wrap prefixes argv so systemd-run creates the scope around itself and then

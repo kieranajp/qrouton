@@ -29,7 +29,7 @@ func (e *eventService) Subscribe(req *qroutonv1.SubscribeRequest, stream grpc.Se
 	e.hub.opensAt(clientID(stream.Context()), e.core.Settings.UIScale())
 	sub, missed, resync, now := e.hub.subscribeView(clientID(stream.Context()), req)
 	if sub == nil {
-		return status.Error(codes.Unauthenticated, ErrNoClient.Error())
+		return e.hub.unknown(stream.Context())
 	}
 	defer e.hub.unsubscribe(sub)
 	e.core.Sessions.Touch()
@@ -77,8 +77,11 @@ func (e *eventService) Subscribe(req *qroutonv1.SubscribeRequest, stream grpc.Se
 }
 
 func (s *subscriber) streamError() error {
-	if s.reason == ErrSubscriberBehind {
+	switch s.reason {
+	case ErrSubscriberBehind:
 		return status.Error(codes.ResourceExhausted, s.reason.Error())
+	case ErrWorkbenchStopped:
+		return ToStatus(s.reason)
 	}
 	return status.Error(codes.Canceled, s.reason.Error())
 }

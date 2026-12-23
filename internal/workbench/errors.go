@@ -18,6 +18,7 @@ var (
 	ErrWorkbenchUnreachable     = errors.New("workbench control socket unreachable")
 	ErrInvalidProcessDescriptor = errors.New("invalid active-workbench descriptor")
 	ErrNoLaunchAnswer           = errors.New("workbench returned no answer to the launch")
+	ErrNoStopAnswer             = errors.New("workbench returned no answer to the stop")
 	ErrVaultAnswerMissing       = errors.New("workbench returned no vault answer")
 
 	ErrSocketDirectoryUnsafe = errors.New("qrouton cannot trust its socket directory")

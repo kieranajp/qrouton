@@ -52,6 +52,7 @@ type Request struct {
 	Picker           *PickerRequest             `json:"picker,omitempty"`
 	Ticket           *TicketRequest             `json:"ticket,omitempty"`
 	Launch           *LaunchRequest             `json:"launch,omitempty"`
+	Stop             *StopRequest               `json:"stop,omitempty"`
 	RunnerGeneration *RunnerGenerationRequest   `json:"runner_generation,omitempty"`
 	Lifecycle        *DelegatedLifecycleRequest `json:"lifecycle,omitempty"`
 	AgentEvent       *AgentEventRequest         `json:"agent_event,omitempty"`
@@ -73,6 +74,7 @@ type Response struct {
 	VaultExcerpt   *vault.Excerpt    `json:"vault_excerpt,omitempty"`
 	Outcome        string            `json:"outcome,omitempty"`
 	Launch         *LaunchAnswer     `json:"launch,omitempty"`
+	Stop           *StopAnswer       `json:"stop,omitempty"`
 	Error          string            `json:"error,omitempty"`
 	// Then runs once the answer has been sent.
 	Then func() `json:"-"`
@@ -101,6 +103,18 @@ type LaunchAnswer struct {
 	Replaced bool     `json:"replaced,omitempty"`
 	Runner   string   `json:"runner,omitempty"`
 	Windows  uint32   `json:"windows,omitempty"`
+}
+
+// StopRequest asks the daemon to go. Force ends whatever is running.
+type StopRequest struct {
+	Force bool `json:"force,omitempty"`
+}
+
+// StopAnswer is sent before the daemon goes, unless Refused says why it stays.
+// Windows counts those open, which have been told.
+type StopAnswer struct {
+	Refused string `json:"refused,omitempty"`
+	Windows uint32 `json:"windows,omitempty"`
 }
 
 // TicketRequest is the canonical ticket URL and the user-level request the
@@ -507,6 +521,18 @@ func Launch(ctx context.Context, socket string, req LaunchRequest) (LaunchAnswer
 		return LaunchAnswer{}, ErrNoLaunchAnswer
 	}
 	return *res.Launch, nil
+}
+
+// Stop asks the daemon behind socket to go.
+func Stop(ctx context.Context, socket string, force bool) (StopAnswer, error) {
+	res, err := (&client{socket: socket}).call(ctx, Request{Op: OpStop, Stop: &StopRequest{Force: force}})
+	if err != nil {
+		return StopAnswer{}, err
+	}
+	if res.Stop == nil {
+		return StopAnswer{}, ErrNoStopAnswer
+	}
+	return *res.Stop, nil
 }
 
 type client struct {

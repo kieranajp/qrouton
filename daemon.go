@@ -78,14 +78,17 @@ type daemon struct {
 
 	replaced chan struct{}
 	retire   func()
+	stopped  chan struct{}
+	stop     func()
 	// restoreEvery is restoreInterval outside tests.
 	restoreEvery time.Duration
 }
 
 func newDaemon(p workbenchPorts) *daemon {
-	d := &daemon{ports: p, build: api.Build(version), replaced: make(chan struct{}), restoreEvery: restoreInterval}
+	d := &daemon{ports: p, build: api.Build(version), replaced: make(chan struct{}), stopped: make(chan struct{}), restoreEvery: restoreInterval}
 	d.interactive.Store(p.spec.Interactive)
 	d.retire = sync.OnceFunc(func() { close(d.replaced) })
+	d.stop = sync.OnceFunc(func() { close(d.stopped) })
 	return d
 }
 
@@ -114,6 +117,7 @@ func (d *daemon) options(launcher core.Launcher) core.Options {
 		Vault:             core.OpenVault(p.cfg), Ollama: vault.NewOllama(),
 		ReplaceHost: d.replaceHost,
 		Launched:    d.launched,
+		Stopped:     d.stopping,
 	}
 }
 
@@ -161,6 +165,9 @@ func (d *daemon) serve(ctx context.Context, opts core.Options, publish, restore 
 		case <-d.replaced:
 			d.host.Drain()
 			return nil
+		case <-d.stopped:
+			d.host.Stop()
+			return nil
 		case <-check.C:
 			if err := restore(socket); err != nil {
 				log.Printf(restoreFailedLogFormat, err)
@@ -185,6 +192,18 @@ func (d *daemon) launched(req workbench.LaunchRequest) (workbench.LaunchAnswer, 
 		d.remote.Notice(text)
 	}
 	return answer, then
+}
+
+// stopping answers qrouton possess stop. Unforced, it goes through the check a
+// handover makes, which leaves admission shut behind it.
+func (d *daemon) stopping(req workbench.StopRequest) (workbench.StopAnswer, func()) {
+	answer := workbench.StopAnswer{Windows: d.remote.Windows()}
+	if !req.Force {
+		if err := d.core.HandOver(func(func() (string, string)) error { return nil }); err != nil {
+			return workbench.StopAnswer{Refused: err.Error()}, nil
+		}
+	}
+	return answer, d.stop
 }
 
 func (d *daemon) takeUp(req workbench.LaunchRequest) (workbench.LaunchAnswer, func()) {

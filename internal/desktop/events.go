@@ -2,6 +2,7 @@ package desktop
 
 import (
 	"context"
+	"errors"
 	"log"
 	"strconv"
 	"sync"
@@ -39,6 +40,19 @@ type translator struct {
 type eventStream struct {
 	grpc.ServerStreamingClient[qroutonv1.SubscribeResponse]
 	end context.CancelFunc
+}
+
+// reason is what the core ended the stream with. A call made as the core goes
+// finds only a dead connection, while the stream was told why.
+func (s *eventStream) reason(err error) error {
+	for {
+		if _, ended := s.Recv(); ended != nil {
+			if errors.Is(api.FromStatus(ended), api.ErrWorkbenchStopped) {
+				return ended
+			}
+			return err
+		}
+	}
 }
 
 // subscribe returns once the core has registered the stream, so nothing
@@ -141,7 +155,13 @@ func (t *translator) run(ctx context.Context, stream *eventStream) {
 				})
 			}
 		}
+		if status.Code(err) == codes.Unavailable {
+			err = stream.reason(err)
+		}
 		stream.end()
+		if errors.Is(api.FromStatus(err), api.ErrWorkbenchStopped) {
+			t.link.stopped()
+		}
 		if ctx.Err() == nil && !logged {
 			log.Printf(streamEndedLogFormat, err)
 			logged = true

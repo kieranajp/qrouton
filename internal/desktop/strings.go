@@ -103,6 +103,7 @@ const (
 	alertTitle              = applicationName
 	incompatibleDaemonAlert = "This window belongs to a different version of qrouton than the workbench now running. Close it and open qrouton again."
 	crashingDaemonAlert     = "The workbench keeps stopping, so this window has given up starting it. Its log is beside this window's. Open qrouton again to retry."
+	stoppedDaemonAlert      = "The qrouton daemon was stopped, so nothing in this window is live. Open qrouton again to start it."
 	failedDaemonAlert       = "The workbench stopped and could not be started again. Open qrouton again to retry.\n\n"
 )
 

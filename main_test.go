@@ -271,18 +271,14 @@ func TestLinearIssueUsesThePublishedProcessEndpoint(t *testing.T) {
 	}
 }
 
-// Catches a launcher handing its environment to whoever holds a directory it
-// should not trust.
-func TestALaunchSendsNothingToAnUntrustedDirectory(t *testing.T) {
-	root := filepath.Dir(fixtureSocket(t))
-	previous, detached := workbench.SetSocketRootForTest(root), detachProcess
-	defer func() { workbench.SetSocketRootForTest(previous); detachProcess = detached }()
-	detachProcess = func(launch.WorkbenchSpec, []string) error { t.Error("a daemon was started"); return nil }
+// eavesdrop publishes a daemon that only records what it is sent.
+func eavesdrop(t *testing.T) (received chan string) {
+	t.Helper()
 	socket, err := workbench.NewSocketPath()
 	if err != nil {
 		t.Fatal(err)
 	}
-	received := make(chan string, 16)
+	received = make(chan string, 16)
 	for _, path := range []string{socket, workbench.GRPCPath(socket)} {
 		listener, err := net.Listen("unix", path)
 		if err != nil {
@@ -307,17 +303,34 @@ func TestALaunchSendsNothingToAnUntrustedDirectory(t *testing.T) {
 	if err := workbench.Publish(socket); err != nil {
 		t.Fatal(err)
 	}
+	t.Cleanup(func() { workbench.Unpublish(socket) })
+	return received
+}
+
+func sentNothing(t *testing.T, received <-chan string) {
+	t.Helper()
+	select {
+	case got := <-received:
+		t.Fatalf("the launcher sent %d bytes", len(got))
+	case <-time.After(200 * time.Millisecond):
+	}
+}
+
+// Catches a launcher handing its environment to whoever holds a directory it
+// should not trust.
+func TestALaunchSendsNothingToAnUntrustedDirectory(t *testing.T) {
+	root := filepath.Dir(fixtureSocket(t))
+	previous, detached := workbench.SetSocketRootForTest(root), detachProcess
+	t.Cleanup(func() { workbench.SetSocketRootForTest(previous); detachProcess = detached })
+	detachProcess = func(launch.WorkbenchSpec, []string) error { t.Error("a daemon was started"); return nil }
+	received := eavesdrop(t)
 	if err := os.Chmod(root, 0o770); err != nil {
 		t.Fatal(err)
 	}
 	if err := open(rootContext(t)); !errors.Is(err, workbench.ErrSocketDirectoryUnsafe) {
 		t.Errorf("a launch over an untrusted directory = %v", err)
 	}
-	select {
-	case got := <-received:
-		t.Fatalf("the launcher sent %q", got)
-	case <-time.After(200 * time.Millisecond):
-	}
+	sentNothing(t, received)
 }
 
 func TestLinearIssueRefusesALegacyRunningWorkbench(t *testing.T) {

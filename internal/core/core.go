@@ -41,6 +41,8 @@ type Options struct {
 	// Launched answers another launch of qrouton that found this process. The
 	// func it returns runs once the launcher has its answer.
 	Launched func(workbench.LaunchRequest) (workbench.LaunchAnswer, func())
+	// Stopped answers a request to stop this process, in the same way.
+	Stopped func(workbench.StopRequest) (workbench.StopAnswer, func())
 	// Quit asks for the workbench to go once a relaunch has a successor. The core
 	// calls it from inside a call, so it must not wait for that call to return.
 	Quit func()
@@ -342,6 +344,7 @@ func (c *Core) Start(socket string) error {
 		openTicket: c.Offer,
 		focus:      c.client.Raise,
 		launch:     c.opts.Launched,
+		stop:       c.opts.Stopped,
 	})
 	if err != nil {
 		return err

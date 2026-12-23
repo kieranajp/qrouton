@@ -156,11 +156,37 @@ waits for an idle daemon in the same way.
 If the daemon dies, an open window looks for the next one, or starts it. After
 three failed starts it tells you why and stops trying.
 
-To stop the daemon, finish any work you want to keep and close its windows.
-Look up `pid` in `/tmp/qrouton-sock/$(id -u)/active-workbench.json`, check with
-`ps -p PID` that it still names the qrouton daemon, then run `kill -TERM PID`
-with that number. **This stops every session on the host.** The daemon's log
-sits beside that file, and `qrouton` prints its path on every launch.
+Open as many windows as you like on one daemon. Typing, pasting or clicking in
+a terminal takes it, at that window's size. The others show it at the same size,
+with the text shrunk to fit.
+
+To stop the daemon, run `qrouton possess stop`. It refuses while an agent, a tab
+or a session start is running. `--force` stops anyway, and **ends every session
+on the host.** A window still open says the daemon was stopped and starts no
+other, but it picks up the next one you start. A daemon too old to be told to
+stop is replaced by `qrouton possess` once it is idle.
+
+qrouton refuses a `/tmp/qrouton-sock` that another user owns or could write to,
+and prints the command that fixes it. So only one account on a machine can run
+qrouton.
+
+## A Linux machine with no desktop
+
+A daemon needs no window and no desktop libraries. Download
+`qrouton_<version>_linux_amd64_headless.tar.gz`, or `arm64`, from
+[Releases](https://github.com/kieranajp/qrouton/releases/latest), then:
+
+```sh
+sudo tar -xzf qrouton_<version>_linux_amd64_headless.tar.gz -C /usr/local/bin qrouton
+qrouton possess
+```
+
+`possess` checks the machine, starts the daemon with this terminal's environment
+and returns. If a check fails it prints the command that fixes it, and starts
+nothing. Run it again after an upgrade, or to refresh the environment later
+agents get. On a machine with systemd, `loginctl enable-linger` keeps the daemon
+running after you log out. The desktop app cannot open a daemon on another
+machine yet.
 
 ## macOS installation
 
