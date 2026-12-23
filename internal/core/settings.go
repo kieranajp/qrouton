@@ -30,7 +30,6 @@ type Settings struct {
 	relaunch       func() error
 	quit           func()
 	pinnedRoot     string
-	client         Client
 	wakeChrome     func()
 	reconfigure    func(*config.Config) error
 	runners        func() ([]assembly.Runner, error)
@@ -40,12 +39,10 @@ type Settings struct {
 
 func newSettings(cfg *config.Config, events Events, validateEditor func([]string) error,
 	validateLaunch func(map[string][]string) error, linearCommand, linearEnv []string, relaunch func() error,
-	quit, wakeChrome func(), reconfigure func(*config.Config) error, runners func() ([]assembly.Runner, error),
-	client Client) *Settings {
+	quit, wakeChrome func(), reconfigure func(*config.Config) error, runners func() ([]assembly.Runner, error)) *Settings {
 	return &Settings{
 		pinnedRoot: pinnedFileRoot(),
 		relaunch:   relaunch,
-		client:     client,
 		runners:    runners,
 		checkToken: func(ctx context.Context, token string) (github.TokenCheck, string) {
 			return github.CheckToken(ctx, http.DefaultClient, token)
@@ -357,8 +354,8 @@ func (s *Settings) Relaunch() error {
 
 // OpenConfig writes config.json first when it does not exist yet, so the editor
 // has a file to open.
-func (s *Settings) OpenConfig() error {
-	if !s.client.Supports(CapabilityOpenText) {
+func (s *Settings) OpenConfig(client FileClient) error {
+	if !client.Supports(CapabilityOpenText) {
 		return ErrNoOpenTextCommand
 	}
 	if _, err := os.Stat(config.Path()); errors.Is(err, fs.ErrNotExist) {
@@ -372,7 +369,7 @@ func (s *Settings) OpenConfig() error {
 			return err
 		}
 	}
-	if err := s.client.OpenText(config.Path()); err != nil {
+	if err := client.OpenText(config.Path()); err != nil {
 		return fmt.Errorf("%w: %w", ErrOpenConfig, err)
 	}
 	return nil

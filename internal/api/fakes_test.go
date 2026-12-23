@@ -76,5 +76,5 @@ func hello(t *testing.T, p *InProcess) grpc.ClientConnInterface {
 // clientOf is the id conn sends with every call.
 func clientOf(t *testing.T, conn grpc.ClientConnInterface) string {
 	t.Helper()
-	return conn.(identified).id
+	return conn.(identified).id()
 }

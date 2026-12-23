@@ -29,8 +29,7 @@ func testSettings(t *testing.T, cfg *config.Config, validateEditor func([]string
 		"/Applications/qrouton.app/Contents/MacOS/qrouton",
 		"--linear-issue",
 	}, []string{"LINEAR_PROMPT"}, nil, quit, nil, nil,
-		func() ([]assembly.Runner, error) { return nil, nil },
-		newFakeClient())
+		func() ([]assembly.Runner, error) { return nil, nil })
 	s.linear.File = filepath.Join(t.TempDir(), "coding-tools.json")
 	return s
 }
@@ -207,7 +206,7 @@ func TestSettingsRelaunchNeedsARelauncher(t *testing.T) {
 func TestSettingsOpenConfigAsksTheClientToOpenConfigPath(t *testing.T) {
 	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
 	s := testSettings(t, &config.Config{}, nil, nil, nil)
-	if err := s.OpenConfig(); !errors.Is(err, ErrNoOpenTextCommand) {
+	if err := s.OpenConfig(newFakeClient()); !errors.Is(err, ErrNoOpenTextCommand) {
 		t.Fatalf("OpenConfig without a command = %v", err)
 	}
 	var asked string
@@ -219,8 +218,7 @@ func TestSettingsOpenConfigAsksTheClientToOpenConfigPath(t *testing.T) {
 		asked = path
 		return nil
 	}
-	s.client = client
-	if err := s.OpenConfig(); err != nil {
+	if err := s.OpenConfig(client); err != nil {
 		t.Fatal(err)
 	}
 	if asked != config.Path() {

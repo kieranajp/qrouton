@@ -12,6 +12,7 @@ import (
 
 type sessionService struct {
 	qroutonv1.UnimplementedSessionServiceServer
+	remote   *Remote
 	sessions *core.Sessions
 	assembly *core.Assembly
 }
@@ -51,16 +52,16 @@ func (s *sessionService) CycleSticker(_ context.Context, req *qroutonv1.SessionS
 	return &qroutonv1.SessionServiceCycleStickerResponse{Sticker: string(sticker)}, nil
 }
 
-func (s *sessionService) Reveal(_ context.Context, req *qroutonv1.SessionServiceRevealRequest) (*qroutonv1.SessionServiceRevealResponse, error) {
-	return &qroutonv1.SessionServiceRevealResponse{}, s.sessions.Reveal(req.GetSlug())
+func (s *sessionService) Reveal(ctx context.Context, req *qroutonv1.SessionServiceRevealRequest) (*qroutonv1.SessionServiceRevealResponse, error) {
+	return &qroutonv1.SessionServiceRevealResponse{}, s.sessions.Reveal(s.remote.caller(ctx), req.GetSlug())
 }
 
-func (s *sessionService) RevealPath(_ context.Context, req *qroutonv1.SessionServiceRevealPathRequest) (*qroutonv1.SessionServiceRevealPathResponse, error) {
-	return &qroutonv1.SessionServiceRevealPathResponse{}, s.sessions.RevealPath(req.GetSlug(), req.GetPath())
+func (s *sessionService) RevealPath(ctx context.Context, req *qroutonv1.SessionServiceRevealPathRequest) (*qroutonv1.SessionServiceRevealPathResponse, error) {
+	return &qroutonv1.SessionServiceRevealPathResponse{}, s.sessions.RevealPath(s.remote.caller(ctx), req.GetSlug(), req.GetPath())
 }
 
-func (s *sessionService) CopyAsset(_ context.Context, req *qroutonv1.SessionServiceCopyAssetRequest) (*qroutonv1.SessionServiceCopyAssetResponse, error) {
-	return &qroutonv1.SessionServiceCopyAssetResponse{}, s.sessions.CopyAsset(req.GetSlug(), req.GetPath())
+func (s *sessionService) CopyAsset(ctx context.Context, req *qroutonv1.SessionServiceCopyAssetRequest) (*qroutonv1.SessionServiceCopyAssetResponse, error) {
+	return &qroutonv1.SessionServiceCopyAssetResponse{}, s.sessions.CopyAsset(s.remote.caller(ctx), req.GetSlug(), req.GetPath())
 }
 
 func (s *sessionService) Uncommitted(_ context.Context, req *qroutonv1.SessionServiceUncommittedRequest) (*qroutonv1.SessionServiceUncommittedResponse, error) {

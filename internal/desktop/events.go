@@ -20,6 +20,7 @@ type emitter func(event string, payload any)
 // translator turns the core's event stream back into the page's named events.
 // It owns those names, and remembers the last event so a resubscribe resumes.
 type translator struct {
+	reg          *registration
 	chrome       *Chrome
 	events       qroutonv1.EventServiceClient
 	windows      qroutonv1.WindowServiceClient
@@ -34,12 +35,32 @@ type eventStream = grpc.ServerStreamingClient[qroutonv1.SubscribeResponse]
 // subscribe returns once the core has registered the stream, so nothing
 // published after it is missed.
 func (t *translator) subscribe(ctx context.Context) (eventStream, error) {
+	stream, err := t.openStream(ctx)
+	if status.Code(err) == codes.Unauthenticated {
+		changed, err := t.reg.hello(ctx)
+		if err != nil {
+			return nil, err
+		}
+		if changed {
+			t.after = 0
+		}
+		return t.openStream(ctx)
+	}
+	return stream, err
+}
+
+func (t *translator) openStream(ctx context.Context) (eventStream, error) {
 	stream, err := t.events.Subscribe(ctx, &qroutonv1.SubscribeRequest{AfterSeq: t.after})
 	if err != nil {
 		return nil, err
 	}
 	header, err := stream.Header()
 	if err != nil {
+		return nil, err
+	}
+	// gRPC reports a refusal before the headers on the first Recv.
+	if header == nil {
+		_, err := stream.Recv()
 		return nil, err
 	}
 	if t.after == 0 {

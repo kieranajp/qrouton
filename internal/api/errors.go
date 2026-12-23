@@ -16,6 +16,7 @@ import (
 
 var (
 	ErrNoClient         = errors.New("this call carries no client id from Hello")
+	ErrStreamReplaced   = errors.New("another subscription replaced this event stream")
 	ErrSubscriberBehind = errors.New("this subscriber fell too far behind the event stream; subscribe again")
 	ErrInvalidLine      = errors.New("document lines start at one")
 	ErrNoSize           = errors.New("a resize names no size")
@@ -51,6 +52,10 @@ var wireErrors = []struct {
 	reason   string
 }{
 	{core.ErrUnavailable, codes.Unimplemented, "UNAVAILABLE"},
+	{core.ErrNoRevealCommand, codes.Unimplemented, "NO_REVEAL_COMMAND"},
+	{core.ErrNoOpenTextCommand, codes.Unimplemented, "NO_OPEN_TEXT_COMMAND"},
+	{core.ErrNoCopyImageCommand, codes.Unimplemented, "NO_COPY_IMAGE_COMMAND"},
+	{core.ErrNoCopyFileCommand, codes.Unimplemented, "NO_COPY_FILE_COMMAND"},
 	{core.ErrNotFound, codes.NotFound, "NOT_FOUND"},
 	{core.ErrNoConversation, codes.FailedPrecondition, "NO_CONVERSATION"},
 	{core.ErrProfileUnswitchable, codes.FailedPrecondition, "PROFILE_UNSWITCHABLE"},

@@ -7,7 +7,9 @@ option go_package = "github.com/kieranajp/qrouton/internal/api/gen/qrouton/v1;qr
 // WorkbenchService opens a client's conversation with the core, and carries
 // the calls a client makes once, as it starts.
 service WorkbenchService {
-  // Hello must come first. Every other call carries the client id it returns.
+  // Hello must come first. Send client_id as x-qrouton-client metadata on
+  // every other call. Subscribe within the grace period and reuse that id to
+  // reconnect. A new stream replaces the old one. After expiry, repeat Hello.
   rpc Hello(HelloRequest) returns (HelloResponse);
   // Offer routes a ticket opened from outside the window.
   rpc Offer(WorkbenchServiceOfferRequest) returns (WorkbenchServiceOfferResponse);
@@ -23,8 +25,8 @@ message HelloRequest {
   uint32 protocol = 1;
   string build = 2;
   string client_name = 3;
-  // capabilities are the calls this client answers. The core routes each one
-  // to the most recent client that advertised it.
+  // Advertise the calls this client answers. Clipboard, reveal and open-text
+  // actions stay with their caller and require access to the host filesystem.
   repeated string capabilities = 4;
 }
 
@@ -32,6 +34,10 @@ message HelloResponse {
   string client_id = 1;
   uint32 protocol = 2;
   string build = 3;
+  // Event sequences belong to this server lifetime alone.
+  string instance_id = 4;
+  // How long the server keeps an id without an event stream.
+  uint32 grace_seconds = 5;
 }
 
 message WorkbenchServiceOfferRequest {

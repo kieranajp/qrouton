@@ -31,12 +31,12 @@ type Profiles struct {
 	windows      *Windows
 	environ      func() []string
 	probeTimeout time.Duration
-	client       Client
+	client       WorkbenchClient
 	probing      tracker
 }
 
 func newProfiles(ctx context.Context, cfg *config.Config, reconfigure func(*config.Config) error, runners func() ([]assembly.Runner, error),
-	launcher Launcher, sessions *Sessions, windows *Windows, client Client) *Profiles {
+	launcher Launcher, sessions *Sessions, windows *Windows, client WorkbenchClient) *Profiles {
 	return &Profiles{
 		ctx:          ctx,
 		cfg:          cfg,

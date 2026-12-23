@@ -1,12 +1,11 @@
 package api
 
 import (
-	"sync"
-
 	"google.golang.org/protobuf/proto"
 
 	qroutonv1 "github.com/kieranajp/qrouton/internal/api/gen/qrouton/v1"
 	"github.com/kieranajp/qrouton/internal/core"
+	"github.com/kieranajp/qrouton/internal/randomid"
 	"github.com/kieranajp/qrouton/internal/status"
 )
 
@@ -20,13 +19,13 @@ const (
 // Hub numbers every core event and fans it out to each subscriber's queue.
 // Terminal events stay out of the backlog: a terminal resumes by offset.
 type Hub struct {
-	mu      sync.Mutex
+	clients
 	seq     uint64
 	backlog []backlogged
 	held    int
 	// evicted is the newest sequence number the backlog no longer holds.
 	evicted uint64
-	subs    map[*subscriber]struct{}
+	subs    map[string]*subscriber
 }
 
 type backlogged struct {
@@ -35,15 +34,21 @@ type backlogged struct {
 }
 
 type subscriber struct {
-	client   string
-	queue    chan *qroutonv1.Event
-	overflow chan struct{}
+	capabilities []string
+	client       string
+	queue        chan *qroutonv1.Event
+	done         chan struct{}
+	reason       error
+	pending      map[uint64]chan *qroutonv1.CapabilityServiceAnswerRequest
 }
 
 var _ core.Events = (*Hub)(nil)
 
 func NewHub() *Hub {
-	return &Hub{subs: map[*subscriber]struct{}{}}
+	return &Hub{
+		clients: clients{instance: randomid.Hex(16), byID: map[string]*client{}},
+		subs:    map[string]*subscriber{},
+	}
 }
 
 func (h *Hub) publish(event *qroutonv1.Event) {
@@ -66,26 +71,26 @@ func (h *Hub) publish(event *qroutonv1.Event) {
 			h.backlog = h.backlog[1:]
 		}
 	}
-	for sub := range h.subs {
+	for _, sub := range h.subs {
 		h.enqueueLocked(sub, event)
 	}
 }
 
-// deliver numbers event and queues it for one client's subscribers alone. It
-// reports whether any of them took it.
+// deliver numbers an event for one client's current stream.
 func (h *Hub) deliver(client string, event *qroutonv1.Event) bool {
 	validStrings(event.ProtoReflect())
 	h.mu.Lock()
 	defer h.mu.Unlock()
+	return h.deliverLocked(h.subs[client], event)
+}
+
+func (h *Hub) deliverLocked(sub *subscriber, event *qroutonv1.Event) bool {
+	if sub == nil || h.subs[sub.client] != sub {
+		return false
+	}
 	h.seq++
 	event.Seq = h.seq
-	taken := false
-	for sub := range h.subs {
-		if sub.client == client && h.enqueueLocked(sub, event) {
-			taken = true
-		}
-	}
-	return taken
+	return h.enqueueLocked(sub, event)
 }
 
 func (h *Hub) enqueueLocked(sub *subscriber, event *qroutonv1.Event) bool {
@@ -93,8 +98,7 @@ func (h *Hub) enqueueLocked(sub *subscriber, event *qroutonv1.Event) bool {
 	case sub.queue <- event:
 		return true
 	default:
-		delete(h.subs, sub)
-		close(sub.overflow)
+		h.dropLocked(sub, ErrSubscriberBehind)
 		return false
 	}
 }
@@ -105,8 +109,20 @@ func (h *Hub) enqueueLocked(sub *subscriber, event *qroutonv1.Event) bool {
 func (h *Hub) subscribe(client string, after uint64) (sub *subscriber, missed []*qroutonv1.Event, resync *qroutonv1.Event, now uint64) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
-	sub = &subscriber{client: client, queue: make(chan *qroutonv1.Event, queueSize), overflow: make(chan struct{})}
-	h.subs[sub] = struct{}{}
+	known := h.byID[client]
+	if known == nil {
+		return nil, nil, nil, 0
+	}
+	if known.expiry != nil {
+		known.expiry.Stop()
+		known.expiry = nil
+	}
+	if old := h.subs[client]; old != nil {
+		old.end(ErrStreamReplaced)
+	}
+	sub = &subscriber{client: client, capabilities: known.capabilities, queue: make(chan *qroutonv1.Event, queueSize), done: make(chan struct{}),
+		pending: map[uint64]chan *qroutonv1.CapabilityServiceAnswerRequest{}}
+	h.subs[client] = sub
 	switch {
 	case after == 0 || after == h.seq:
 	case after > h.seq || after < h.evicted:
@@ -121,22 +137,31 @@ func (h *Hub) subscribe(client string, after uint64) (sub *subscriber, missed []
 	return sub, missed, resync, h.seq
 }
 
-// live reports whether client has a stream subscribed.
-func (h *Hub) live(client string) bool {
+func (h *Hub) streamFor(client string) *subscriber {
 	h.mu.Lock()
 	defer h.mu.Unlock()
-	for sub := range h.subs {
-		if sub.client == client {
-			return true
-		}
+	return h.subs[client]
+}
+
+func (s *subscriber) end(reason error) {
+	s.pending = nil
+	s.reason = reason
+	close(s.done)
+}
+
+func (h *Hub) dropLocked(sub *subscriber, reason error) {
+	if h.subs[sub.client] != sub {
+		return
 	}
-	return false
+	delete(h.subs, sub.client)
+	sub.end(reason)
+	h.expireLocked(sub.client)
 }
 
 func (h *Hub) unsubscribe(sub *subscriber) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
-	delete(h.subs, sub)
+	h.dropLocked(sub, ErrNoStream)
 }
 
 func (h *Hub) Ollama(s core.OllamaStatus) {

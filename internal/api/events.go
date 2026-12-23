@@ -20,6 +20,9 @@ type eventService struct {
 // is registered, so a client that waits for the header misses nothing after it.
 func (e *eventService) Subscribe(req *qroutonv1.SubscribeRequest, stream grpc.ServerStreamingServer[qroutonv1.SubscribeResponse]) error {
 	sub, missed, resync, now := e.hub.subscribe(clientID(stream.Context()), req.GetAfterSeq())
+	if sub == nil {
+		return status.Error(codes.Unauthenticated, ErrNoClient.Error())
+	}
 	defer e.hub.unsubscribe(sub)
 	if err := stream.SendHeader(metadata.Pairs(SeqHeader, strconv.FormatUint(now, 10))); err != nil {
 		return err
@@ -27,8 +30,16 @@ func (e *eventService) Subscribe(req *qroutonv1.SubscribeRequest, stream grpc.Se
 	if resync != nil {
 		missed = []*qroutonv1.Event{resync}
 	}
+	send := func(event *qroutonv1.Event) error {
+		select {
+		case <-sub.done:
+			return sub.streamError()
+		default:
+			return stream.Send(&qroutonv1.SubscribeResponse{Event: event})
+		}
+	}
 	for _, event := range missed {
-		if err := stream.Send(&qroutonv1.SubscribeResponse{Event: event}); err != nil {
+		if err := send(event); err != nil {
 			return err
 		}
 	}
@@ -38,17 +49,24 @@ func (e *eventService) Subscribe(req *qroutonv1.SubscribeRequest, stream grpc.Se
 		if event == nil {
 			select {
 			case event = <-sub.queue:
-			case <-sub.overflow:
-				return status.Error(codes.ResourceExhausted, ErrSubscriberBehind.Error())
+			case <-sub.done:
+				return sub.streamError()
 			case <-stream.Context().Done():
 				return nil
 			}
 		}
 		event, held = coalesce(event, sub.queue)
-		if err := stream.Send(&qroutonv1.SubscribeResponse{Event: event}); err != nil {
+		if err := send(event); err != nil {
 			return err
 		}
 	}
+}
+
+func (s *subscriber) streamError() error {
+	if s.reason == ErrSubscriberBehind {
+		return status.Error(codes.ResourceExhausted, s.reason.Error())
+	}
+	return status.Error(codes.Canceled, s.reason.Error())
 }
 
 // coalesce merges the live output already queued behind first for the same

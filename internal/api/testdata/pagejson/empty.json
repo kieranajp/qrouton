@@ -376,6 +376,8 @@
   "HelloResponse": {
     "build": "",
     "clientId": "",
+    "graceSeconds": 0,
+    "instanceId": "",
     "protocol": 0
   },
   "LineInterval": {

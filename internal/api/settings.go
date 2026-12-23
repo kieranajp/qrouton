@@ -9,6 +9,7 @@ import (
 
 type settingsService struct {
 	qroutonv1.UnimplementedSettingsServiceServer
+	remote   *Remote
 	settings *core.Settings
 }
 
@@ -40,8 +41,8 @@ func (s *settingsService) Relaunch(context.Context, *qroutonv1.SettingsServiceRe
 	return &qroutonv1.SettingsServiceRelaunchResponse{}, s.settings.Relaunch()
 }
 
-func (s *settingsService) OpenConfig(context.Context, *qroutonv1.SettingsServiceOpenConfigRequest) (*qroutonv1.SettingsServiceOpenConfigResponse, error) {
-	return &qroutonv1.SettingsServiceOpenConfigResponse{}, s.settings.OpenConfig()
+func (s *settingsService) OpenConfig(ctx context.Context, _ *qroutonv1.SettingsServiceOpenConfigRequest) (*qroutonv1.SettingsServiceOpenConfigResponse, error) {
+	return &qroutonv1.SettingsServiceOpenConfigResponse{}, s.settings.OpenConfig(s.remote.caller(ctx))
 }
 
 func (s *settingsService) InstallLinear(context.Context, *qroutonv1.SettingsServiceInstallLinearRequest) (*qroutonv1.SettingsServiceInstallLinearResponse, error) {

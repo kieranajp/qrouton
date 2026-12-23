@@ -156,13 +156,13 @@ func TestEventsKeepFlowingWhileAnAnswerIsPending(t *testing.T) {
 	}
 }
 
-// Catches a call this machine cannot make that reaches the page without the
-// core's words, or as something other than unavailable.
+// Catches a call this machine cannot make that reaches the page as
+// anything but the core's own refusal.
 func TestAnUnsupportedCallReachesThePageAsUnavailable(t *testing.T) {
 	a := newAdapterWorkbench(t)
 	a.boot.reveal = nil
 	err := (&Sessions{sessions: a.in.sessions}).Reveal(a.slug())
-	if !errors.Is(err, core.ErrUnavailable) || err.Error() != core.ErrNoRevealCommand.Error() {
+	if !errors.Is(err, core.ErrNoRevealCommand) {
 		t.Fatalf("a reveal with nothing to run reached the page as %v", err)
 	}
 }
