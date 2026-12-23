@@ -38,10 +38,10 @@ func TestCopyAssetWithNoClipboardCommandReturnsTheSentinel(t *testing.T) {
 
 	slug := filepath.Base(opts.SessionRoot)
 	page := &Sessions{sessions: opts.served.Load().sessions}
-	if err := page.CopyAsset(slug, filepath.Join(assets, "shot.png")); !errors.Is(err, core.ErrUnavailable) || err.Error() != core.ErrNoCopyImageCommand.Error() {
+	if err := page.CopyAsset(slug, filepath.Join(assets, "shot.png")); !errors.Is(err, core.ErrNoCopyImageCommand) {
 		t.Fatalf("copying an image with nothing to run = %v, want ErrNoCopyImageCommand", err)
 	}
-	if err := page.CopyAsset(slug, filepath.Join(assets, "sim.mov")); !errors.Is(err, core.ErrUnavailable) || err.Error() != core.ErrNoCopyFileCommand.Error() {
+	if err := page.CopyAsset(slug, filepath.Join(assets, "sim.mov")); !errors.Is(err, core.ErrNoCopyFileCommand) {
 		t.Fatalf("copying a video with nothing to run = %v, want ErrNoCopyFileCommand", err)
 	}
 }
@@ -76,8 +76,8 @@ func TestOpenConfigWithNoOpenTextCommandWritesNothing(t *testing.T) {
 	r := newFakeRenderer()
 	opts := &Options{Config: &config.Config{}, Launcher: newStubBoot()}
 	s := &Settings{settings: translate(t, testWorkbench(t, r, opts), opts, r).settings}
-	if err := s.OpenConfig(); !errors.Is(err, core.ErrUnavailable) || err.Error() != core.ErrNoOpenTextCommand.Error() {
-		t.Fatalf("OpenConfig without a command = %v, want ErrNoOpenTextCommand's text and ErrUnavailable", err)
+	if err := s.OpenConfig(); !errors.Is(err, core.ErrNoOpenTextCommand) {
+		t.Fatalf("OpenConfig without a command = %v, want ErrNoOpenTextCommand", err)
 	}
 	if _, err := os.Stat(config.Path()); !errors.Is(err, os.ErrNotExist) {
 		t.Fatalf("a refused OpenConfig left config.json behind: %v", err)

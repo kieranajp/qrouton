@@ -3,8 +3,6 @@ package api
 import (
 	"context"
 
-	"google.golang.org/grpc/codes"
-	"google.golang.org/grpc/status"
 	"google.golang.org/protobuf/proto"
 
 	qroutonv1 "github.com/kieranajp/qrouton/internal/api/gen/qrouton/v1"
@@ -72,19 +70,28 @@ func (w *windowService) ListTerminals(_ context.Context, req *qroutonv1.ListTerm
 	return resp, nil
 }
 
-// Protocol 1 clients predating session targets omit the slug.
-func (w *windowService) target(ctx context.Context, session *string) string {
+// Protocol 1 clients predating session targets omit the slug, and with no
+// session on screen they expect refused.
+func (w *windowService) target(ctx context.Context, session *string, refused error) (string, error) {
 	if session != nil {
-		return *session
+		return *session, nil
 	}
-	if slug, view := w.hub.target(ctx); view {
-		return slug
+	slug, view := w.hub.target(ctx)
+	if !view {
+		slug = w.sessions.Current().Slug()
 	}
-	return w.sessions.Current().Slug()
+	if slug == "" {
+		return "", refused
+	}
+	return slug, nil
 }
 
 func (w *windowService) OpenShell(ctx context.Context, req *qroutonv1.WindowServiceOpenShellRequest) (*qroutonv1.WindowServiceOpenShellResponse, error) {
-	id, err := w.windows.OpenShell(w.target(ctx, req.Session))
+	slug, err := w.target(ctx, req.Session, core.ErrNoShellCommand)
+	if err != nil {
+		return nil, err
+	}
+	id, err := w.windows.OpenShell(slug)
 	if err != nil {
 		return nil, err
 	}
@@ -93,9 +100,16 @@ func (w *windowService) OpenShell(ctx context.Context, req *qroutonv1.WindowServ
 
 func (w *windowService) OpenDocument(ctx context.Context, req *qroutonv1.WindowServiceOpenDocumentRequest) (*qroutonv1.WindowServiceOpenDocumentResponse, error) {
 	if req.Line != nil && req.GetLine() < 1 {
-		return nil, status.Error(codes.InvalidArgument, ErrInvalidLine.Error())
+		return nil, ErrInvalidLine
 	}
-	id, err := w.openDocument(ctx, w.target(ctx, req.Session), req.GetName(), req.GetLine())
+	if req.GetName() == "" {
+		return nil, core.ErrNoDocumentName
+	}
+	slug, err := w.target(ctx, req.Session, core.ErrNoEditorCommand)
+	if err != nil {
+		return nil, err
+	}
+	id, err := w.openDocument(ctx, slug, req.GetName(), req.GetLine())
 	if err != nil {
 		return nil, err
 	}
@@ -244,6 +258,9 @@ func (w *windowService) SendAuditTriage(_ context.Context, req *qroutonv1.Window
 }
 
 func (w *windowService) OpenDocumentAt(ctx context.Context, req *qroutonv1.WindowServiceOpenDocumentAtRequest) (*qroutonv1.WindowServiceOpenDocumentAtResponse, error) {
+	if req.GetLine() < 1 {
+		return nil, ErrInvalidLine
+	}
 	id, err := w.openDocument(ctx, req.GetSession(), req.GetName(), req.GetLine())
 	if err != nil {
 		return nil, err
