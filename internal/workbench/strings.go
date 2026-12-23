@@ -60,8 +60,21 @@ const (
 	launchLockName     = "launch.lock"
 	socketTokenBytes   = 6
 	socketDirMode      = 0o700
+	othersWrite        = 0o022
 	descriptorMode     = 0o600
 	descriptorVersion  = 2
+)
+
+const (
+	socketDirectoryErrorFormat = "%v: %s %s. Fix it with: %s"
+	directoryOwnedFormat       = "belongs to another user (uid %d), and only one account on a machine can run qrouton"
+	directoryIsSymlink         = "is a symlink"
+	directoryIsFile            = "is not a directory"
+	directoryWritableFormat    = "can be written to by other users (mode %04o)"
+
+	removeCommand       = "rm "
+	removeTreeCommand   = "rm -r "
+	removeAsRootCommand = "sudo rm -r "
 )
 
 // CallTimeout bounds a request whose caller set no deadline, so a wedged

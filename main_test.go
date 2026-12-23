@@ -271,6 +271,55 @@ func TestLinearIssueUsesThePublishedProcessEndpoint(t *testing.T) {
 	}
 }
 
+// Catches a launcher handing its environment to whoever holds a directory it
+// should not trust.
+func TestALaunchSendsNothingToAnUntrustedDirectory(t *testing.T) {
+	root := filepath.Dir(fixtureSocket(t))
+	previous, detached := workbench.SetSocketRootForTest(root), detachProcess
+	defer func() { workbench.SetSocketRootForTest(previous); detachProcess = detached }()
+	detachProcess = func(launch.WorkbenchSpec, []string) error { t.Error("a daemon was started"); return nil }
+	socket, err := workbench.NewSocketPath()
+	if err != nil {
+		t.Fatal(err)
+	}
+	received := make(chan string, 16)
+	for _, path := range []string{socket, workbench.GRPCPath(socket)} {
+		listener, err := net.Listen("unix", path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { _ = listener.Close() })
+		go func() {
+			for {
+				conn, err := listener.Accept()
+				if err != nil {
+					return
+				}
+				buf := make([]byte, 64)
+				_ = conn.SetReadDeadline(time.Now().Add(time.Second))
+				if n, _ := conn.Read(buf); n > 0 {
+					received <- string(buf[:n])
+				}
+				_ = conn.Close()
+			}
+		}()
+	}
+	if err := workbench.Publish(socket); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(root, 0o770); err != nil {
+		t.Fatal(err)
+	}
+	if err := open(rootContext(t)); !errors.Is(err, workbench.ErrSocketDirectoryUnsafe) {
+		t.Errorf("a launch over an untrusted directory = %v", err)
+	}
+	select {
+	case got := <-received:
+		t.Fatalf("the launcher sent %q", got)
+	case <-time.After(200 * time.Millisecond):
+	}
+}
+
 func TestLinearIssueRefusesALegacyRunningWorkbench(t *testing.T) {
 	previousDiscovery := discoverProcess
 	defer func() { discoverProcess = previousDiscovery }()
