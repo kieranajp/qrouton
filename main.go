@@ -98,16 +98,17 @@ func openLocked(c *cli.Context, offered, prompt string) error {
 		}
 		return errWorkbenchRunning
 	}
-	var notes []string
+	var answer workbench.LaunchAnswer
 	if discovery.GRPC != "" {
-		answer, err := presentLaunch(discovery.Socket, c.String(runnerFlag))
+		var err error
+		answer, err = presentLaunch(discovery.Socket, c.String(runnerFlag), offered != "")
 		if err != nil {
 			return err
 		}
-		if notes = answer.Notes; answer.Replaced {
+		if answer.Replaced {
 			discovery = discoverProcess()
 		}
-		for _, note := range notes {
+		for _, note := range answer.Notes {
 			fmt.Fprintln(os.Stderr, logPrefix, note)
 		}
 	}
@@ -120,6 +121,10 @@ func openLocked(c *cli.Context, offered, prompt string) error {
 			if err != nil {
 				return err
 			}
+			// The old daemon's windows are on their way to the new one.
+			if answer.Replaced {
+				windows = max(windows, answer.Windows)
+			}
 		} else if offered == "" {
 			return errWorkbenchRunning
 		}
@@ -131,7 +136,7 @@ func openLocked(c *cli.Context, offered, prompt string) error {
 				return nil
 			}
 		}
-		return detachProcess(launch.WorkbenchSpec{Socket: socket, Notices: notes}, os.Environ())
+		return detachProcess(launch.WorkbenchSpec{Socket: socket, Runner: answer.Runner, Notices: answer.Notes}, os.Environ())
 	}
 	cfg, err := config.Load()
 	if err != nil {
@@ -155,13 +160,13 @@ var (
 
 // presentLaunch tells the running daemon about this launch. One from before
 // launches were presented can only be attached to as it is.
-func presentLaunch(socket, runner string) (workbench.LaunchAnswer, error) {
+func presentLaunch(socket, runner string, ticket bool) (workbench.LaunchAnswer, error) {
 	bin, err := os.Executable()
 	if err != nil {
 		return workbench.LaunchAnswer{}, err
 	}
 	answer, err := workbench.Launch(context.Background(), socket, workbench.LaunchRequest{
-		Build: api.Build(version), Bin: bin, Runner: runner, Env: os.Environ(), Interactive: fromTerminal(),
+		Build: api.Build(version), Bin: bin, Runner: runner, Env: os.Environ(), Interactive: fromTerminal(), Ticket: ticket,
 	})
 	switch {
 	case errors.Is(err, workbench.ErrWorkbenchUnreachable):
@@ -373,7 +378,7 @@ func (p workbenchPorts) Relaunch(_ func() (string, string)) error {
 		if _, err := daemonWindows(d.GRPC); err != nil {
 			return err
 		}
-		next := launch.WorkbenchSpec{Socket: d.Socket, Scoped: p.spec.Scoped, Interactive: p.spec.Interactive}
+		next := launch.WorkbenchSpec{Socket: d.Socket, Runner: p.spec.Runner, Scoped: p.spec.Scoped, Interactive: p.spec.Interactive}
 		return launch.DetachDesktop(p.bin, next, config.WithoutOverrides(p.env), workbench.WindowLog(d.Socket))
 	})
 }
@@ -401,7 +406,7 @@ func (p workbenchPorts) Revive(ctx context.Context) (string, error) {
 		if socket, err = workbench.NewSocketPath(); err != nil {
 			return err
 		}
-		next := launch.WorkbenchSpec{Daemon: true, Socket: socket, Scoped: p.spec.Scoped, Interactive: p.spec.Interactive}
+		next := launch.WorkbenchSpec{Daemon: true, Socket: socket, Runner: p.spec.Runner, Scoped: p.spec.Scoped, Interactive: p.spec.Interactive}
 		return launch.Detach(ctx, launch.WorkbenchArgv(p.bin, next), p.env, socket, workbenchLog(next))
 	})
 	return socket, err

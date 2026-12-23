@@ -90,6 +90,9 @@ func attachClient(raw *grpc.ClientConn, closeConn func(), version string, emit e
 		emit:         emit,
 		capabilities: &answerer{ctx: ctx, local: local, answers: qroutonv1.NewCapabilityServiceClient(conn)},
 	}
+	if link != nil {
+		events.capabilities.alert = link.alert
+	}
 	stream, err := events.subscribe(ctx)
 	if err != nil {
 		stop()

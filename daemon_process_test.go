@@ -182,7 +182,11 @@ func TestRevivingFindsTheRunningDaemonOrStartsOne(t *testing.T) {
 	}
 	in.signal(t, syscall.SIGKILL)
 	eventually(t, "the daemon to die", func() bool { _, ok := in.ports.Find(); return !ok })
+	in.ports.spec.Runner = "codex"
 	next := in.start(t)
+	if answer := in.present(t, next, api.Build("")); answer.Runner != "codex" {
+		t.Fatalf("the revived daemon launches %q by default, want the window's codex", answer.Runner)
+	}
 	if found, ok := in.ports.Find(); next == first || !ok || found != next {
 		t.Fatalf("revived %s after %s, and found %s, %v", next, first, found, ok)
 	}
@@ -313,7 +317,11 @@ func presented(t *testing.T, spec launch.WorkbenchSpec) (*daemon, func(workbench
 	if err != nil {
 		t.Fatal(err)
 	}
-	spec.Socket = fixtureSocket(t)
+	previous := workbench.SetSocketRootForTest(filepath.Dir(fixtureSocket(t)))
+	t.Cleanup(func() { workbench.SetSocketRootForTest(previous) })
+	if spec.Socket, err = workbench.NewSocketPath(); err != nil {
+		t.Fatal(err)
+	}
 	d := newDaemon(workbenchPorts{cfg: cfg, bin: "/bin/false", spec: spec})
 	opts := d.options(d.ports)
 	opts.Vault = nil
@@ -321,7 +329,10 @@ func presented(t *testing.T, spec launch.WorkbenchSpec) (*daemon, func(workbench
 	ctx, cancel := context.WithCancel(t.Context())
 	done := make(chan error, 1)
 	go func() {
-		done <- d.serve(ctx, opts, func(string) error { close(ready); return nil }, func(string) error { return nil })
+		done <- d.serve(ctx, opts, func(socket string) error {
+			defer close(ready)
+			return workbench.Publish(socket)
+		}, workbench.Restore)
 	}()
 	t.Cleanup(func() {
 		cancel()
@@ -403,6 +414,121 @@ func TestALaunchAppliesConfigEditsAndRefusesWhatItCannotHonour(t *testing.T) {
 	}
 	if answer := launched(workbench.LaunchRequest{}); len(answer.Notes) != 1 || !strings.Contains(answer.Notes[0], config.Path()) {
 		t.Fatalf("a broken config.json got %+v", answer)
+	}
+}
+
+// Catches a settings change and a launch each holding what the other waits
+// for, which would wedge the daemon past even SIGTERM.
+func TestASettingsChangeDuringALaunchCannotWedgeTheDaemon(t *testing.T) {
+	d, _ := presented(t, launch.WorkbenchSpec{})
+	answered := make(chan struct{})
+	settled := make(chan error, 1)
+	go func() {
+		settled <- d.ports.cfg.Transact(func(*config.Config) error {
+			go func() {
+				defer close(answered)
+				d.launched(workbench.LaunchRequest{Build: d.build, Env: os.Environ()})
+			}()
+			for d.mu.TryLock() {
+				d.mu.Unlock()
+				time.Sleep(time.Millisecond)
+			}
+			return d.replaceHost(func() (string, string) { return "", "" })
+		})
+	}()
+	select {
+	case err := <-settled:
+		if !errors.Is(err, launch.ErrWorkbenchExited) {
+			t.Fatalf("the settings change = %v", err)
+		}
+		<-answered
+	case <-time.After(processWait):
+		t.Fatal("the settings change and the launch wait on each other")
+	}
+}
+
+// Catches a launch by Linear that the daemon answers with news nobody sees,
+// or that repeats it on every ticket.
+func TestATicketLaunchTellsTheOpenWindowOnce(t *testing.T) {
+	d, launched := presented(t, launch.WorkbenchSpec{})
+	raw, err := api.DialUnix(workbench.GRPCPath(d.ports.spec.Socket))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer raw.Close()
+	hello, err := qroutonv1.NewWorkbenchServiceClient(raw).Hello(t.Context(), &qroutonv1.HelloRequest{
+		Protocol: api.ProtocolVersion, Capabilities: []string{string(core.CapabilityWindow)}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	stream, err := qroutonv1.NewEventServiceClient(api.Identified(raw, hello.GetClientId())).Subscribe(t.Context(), &qroutonv1.SubscribeRequest{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := stream.Header(); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(config.Path(), []byte("{"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	for range 2 {
+		if answer := launched(workbench.LaunchRequest{Ticket: true, Env: os.Environ()}); answer.Windows != 1 || len(answer.Notes) != 1 {
+			t.Fatalf("the launch got %+v", answer)
+		}
+	}
+	d.remote.Raise()
+	notices := 0
+	for {
+		message, err := stream.Recv()
+		if err != nil {
+			t.Fatal(err)
+		}
+		call := message.GetEvent().GetCapabilityRequest()
+		if strings.Contains(call.GetNotice().GetText(), config.Path()) {
+			notices++
+		}
+		if call.GetRaise() != nil {
+			break
+		}
+	}
+	if notices != 1 {
+		t.Fatalf("the window was told %d times, want once", notices)
+	}
+}
+
+// Catches a launcher that attaches to the daemon it has just replaced, opens a
+// spare window over one on its way across, or shrugs off a refusal.
+func TestTheLauncherFollowsTheDaemonsAnswer(t *testing.T) {
+	in := newInstall(t)
+	old := in.start(t)
+	previous, build := detachProcess, version
+	t.Cleanup(func() { detachProcess, version = previous, build })
+	var opened []launch.WorkbenchSpec
+	detachProcess = func(spec launch.WorkbenchSpec, _ []string) error {
+		opened = append(opened, spec)
+		return nil
+	}
+	if err := open(rootContext(t, "--"+runnerFlag, "claude")); err == nil || err.Error() != errRunnerAtStart.Error() || len(opened) != 0 {
+		t.Fatalf("a refused runner = %v, after opening %+v", err, opened)
+	}
+	version = "newer"
+	if err := open(rootContext(t)); err != nil {
+		t.Fatal(err)
+	}
+	next, ok := in.ports.Find()
+	if !ok || next == old || len(opened) != 1 || opened[0].Daemon || opened[0].Socket != next {
+		t.Fatalf("the launcher opened %+v with %s published in place of %s", opened, next, old)
+	}
+	in.window(t, next)
+	eventually(t, "the window to be counted", func() bool {
+		windows, err := daemonWindows(workbench.GRPCPath(next))
+		return err == nil && windows == 1
+	})
+	if err := open(rootContext(t, "--"+ticketFlag, "https://linear.app/acme/issue/LIF-2841")); err != nil {
+		t.Fatal(err)
+	}
+	if last, ok := in.ports.Find(); !ok || last == next || len(opened) != 1 {
+		t.Fatalf("a ticket over an open window opened %+v with %s published", opened, last)
 	}
 }
 

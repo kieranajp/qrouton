@@ -85,14 +85,19 @@ type LaunchRequest struct {
 	Runner      string   `json:"runner,omitempty"`
 	Env         []string `json:"env"`
 	Interactive bool     `json:"interactive,omitempty"`
+	// Ticket says the launch opens no window if one is already up.
+	Ticket bool `json:"ticket,omitempty"`
 }
 
 // LaunchAnswer is what the daemon made of a launch. Refused stops it, and Notes
 // are for the user. Replaced means a successor now holds the process endpoint.
+// Windows counts those open at the time, which will find the successor.
 type LaunchAnswer struct {
 	Refused  string   `json:"refused,omitempty"`
 	Notes    []string `json:"notes,omitempty"`
 	Replaced bool     `json:"replaced,omitempty"`
+	Runner   string   `json:"runner,omitempty"`
+	Windows  uint32   `json:"windows,omitempty"`
 }
 
 // TicketRequest is the canonical ticket URL and the user-level request the

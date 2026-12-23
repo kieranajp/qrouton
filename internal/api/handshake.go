@@ -184,13 +184,7 @@ func (w *workbenchService) Hello(ctx context.Context, req *qroutonv1.HelloReques
 	}
 	var windows uint32
 	if w.hub != nil {
-		w.hub.mu.Lock()
-		for _, sub := range w.hub.subs {
-			if slices.Contains(sub.capabilities, string(core.CapabilityWindow)) {
-				windows++
-			}
-		}
-		w.hub.mu.Unlock()
+		windows = w.hub.windows()
 	}
 	id := w.clients.add(client{name: req.GetClientName(), build: req.GetBuild(), capabilities: slices.Clone(req.GetCapabilities())})
 	if id == "" {
@@ -198,6 +192,17 @@ func (w *workbenchService) Hello(ctx context.Context, req *qroutonv1.HelloReques
 	}
 	return &qroutonv1.HelloResponse{WindowCount: windows, ClientId: id, Protocol: ProtocolVersion, Build: w.build,
 		InstanceId: w.clients.instance, GraceSeconds: uint32(clientGrace / time.Second)}, nil
+}
+
+func (h *Hub) windows() (count uint32) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	for _, sub := range h.subs {
+		if slices.Contains(sub.capabilities, string(core.CapabilityWindow)) {
+			count++
+		}
+	}
+	return count
 }
 
 func (c *clients) unary(ctx context.Context, req any, info *grpc.UnaryServerInfo, handler grpc.UnaryHandler) (any, error) {

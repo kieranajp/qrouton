@@ -9,7 +9,9 @@ import (
 	"os"
 	"os/signal"
 	"path/filepath"
+	"strings"
 	"sync"
+	"sync/atomic"
 	"syscall"
 	"time"
 
@@ -59,16 +61,20 @@ func daemonWindows(path string) (uint32, error) {
 
 // daemon owns the sessions until it is told to stop or hands over.
 type daemon struct {
-	ports workbenchPorts
-	build string
-	core  *core.Core
-	host  *api.InProcess
-
-	// mu is taken after the launch lock, never before it.
-	mu sync.Mutex
+	ports  workbenchPorts
+	build  string
+	core   *core.Core
+	host   *api.InProcess
+	remote *api.Remote
 	// interactive says the environment in use came from a terminal.
-	interactive bool
+	interactive atomic.Bool
+
+	// mu serialises launches. A settings change waits for a launcher while it
+	// holds the config writer, which a launch needs, so it must never take mu.
+	mu          sync.Mutex
 	browserPort int
+	// told is the last notice shown in a window, so each ticket does not repeat it.
+	told string
 
 	replaced chan struct{}
 	retire   func()
@@ -77,7 +83,8 @@ type daemon struct {
 }
 
 func newDaemon(p workbenchPorts) *daemon {
-	d := &daemon{ports: p, build: api.Build(version), interactive: p.spec.Interactive, replaced: make(chan struct{}), restoreEvery: restoreInterval}
+	d := &daemon{ports: p, build: api.Build(version), replaced: make(chan struct{}), restoreEvery: restoreInterval}
+	d.interactive.Store(p.spec.Interactive)
 	d.retire = sync.OnceFunc(func() { close(d.replaced) })
 	return d
 }
@@ -117,7 +124,7 @@ func (d *daemon) serve(ctx context.Context, opts core.Options, publish, restore 
 	d.mu.Lock()
 	err := func() error {
 		defer d.mu.Unlock()
-		d.core = core.New(opts, remote, hub)
+		d.remote, d.core = remote, core.New(opts, remote, hub)
 		host, err := api.Serve(d.core, remote, socket, d.build)
 		if err != nil {
 			return err
@@ -168,15 +175,26 @@ func (d *daemon) serve(ctx context.Context, opts core.Options, publish, restore 
 func (d *daemon) launched(req workbench.LaunchRequest) (workbench.LaunchAnswer, func()) {
 	d.mu.Lock()
 	defer d.mu.Unlock()
-	var answer workbench.LaunchAnswer
+	answer, then := d.takeUp(req)
+	// Nobody reads what another program's launch prints.
+	text := strings.Join(answer.Notes, "\n\n")
+	if text != "" && text != d.told && req.Ticket && !req.Interactive && answer.Windows != 0 {
+		d.told = text
+		d.remote.Notice(text)
+	}
+	return answer, then
+}
+
+func (d *daemon) takeUp(req workbench.LaunchRequest) (workbench.LaunchAnswer, func()) {
+	answer := workbench.LaunchAnswer{Runner: d.ports.spec.Runner, Windows: d.remote.Windows()}
 	if req.Runner != "" && req.Runner != d.ports.spec.Runner {
 		answer.Refused = errRunnerAtStart.Error()
 		return answer, nil
 	}
 	successor := environ.Environ()
-	if req.Interactive || !d.interactive {
+	if req.Interactive || !d.interactive.Load() {
 		environ.Use(agentEnvironment(os.Environ(), req.Env))
-		d.interactive = req.Interactive
+		d.interactive.Store(req.Interactive)
 		successor = environ.Without(req.Env, linearPromptEnvVar)
 	}
 	pending, warnings, err := d.core.Settings.Reload()
@@ -218,7 +236,7 @@ func (d *daemon) succeed(bin string, env []string, offer func() (string, string)
 		return err
 	}
 	next := launch.WorkbenchSpec{Daemon: true, Socket: socket, Runner: d.ports.spec.Runner,
-		Scoped: d.ports.spec.Scoped, Interactive: d.interactive}
+		Scoped: d.ports.spec.Scoped, Interactive: d.interactive.Load()}
 	next.Ticket, next.TicketPrompt = offer()
 	return launch.Detach(context.Background(), launch.WorkbenchArgv(bin, next), env, socket, workbenchLog(next))
 }
@@ -231,8 +249,6 @@ func (d *daemon) replaceHost(offer func() (string, string)) error {
 		if !workbench.Published(d.ports.spec.Socket) {
 			return workbench.ErrWorkbenchUnreachable
 		}
-		d.mu.Lock()
-		defer d.mu.Unlock()
 		return d.succeed(d.ports.bin, config.WithoutOverrides(environ.Environ()), offer)
 	})
 	if errors.Is(err, context.DeadlineExceeded) {
