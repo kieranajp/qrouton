@@ -3,6 +3,7 @@ package desktop
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -440,9 +441,53 @@ func TestWindowTargetsRequireASession(t *testing.T) {
 	if got, err := w.Content(ctx, &qroutonv1.WindowServiceContentRequest{WindowId: doc}); err != nil || got.GetDocument().GetLine() != line || got.GetDocument().GetFocus() != 1 {
 		t.Fatalf("reopened at %v, %v", got, err)
 	}
-	line = 0
-	if _, err := w.OpenDocument(ctx, req); status.Code(err) != codes.InvalidArgument {
-		t.Fatalf("zero line = %v", err)
+}
+
+// Catches a line below one reaching a pane, or a refusal the caller can only recognise by its text.
+func TestDocumentLinesStartAtOne(t *testing.T) {
+	a := newAdapterWorkbench(t)
+	const name = "notes.md"
+	a.document(t, name, "one\ntwo")
+	slug := a.slug()
+	for _, line := range []int32{0, -1} {
+		_, err := a.in.windows.OpenDocument(t.Context(), &qroutonv1.WindowServiceOpenDocumentRequest{Name: name, Session: slug, Line: &line})
+		if !errors.Is(api.FromStatus(err), api.ErrInvalidLine) {
+			t.Errorf("OpenDocument at line %d = %v", line, err)
+		}
+		if _, err := (&Windows{windows: a.in.windows}).OpenDocumentAt(slug, name, int(line)); !errors.Is(err, api.ErrInvalidLine) {
+			t.Errorf("OpenDocumentAt line %d = %v", line, err)
+		}
+	}
+}
+
+type overtakenChrome struct {
+	qroutonv1.ChromeServiceClient
+	during func()
+}
+
+func (o overtakenChrome) Snapshot(context.Context, *qroutonv1.ChromeServiceSnapshotRequest, ...grpc.CallOption) (*qroutonv1.ChromeServiceSnapshotResponse, error) {
+	o.during()
+	return &qroutonv1.ChromeServiceSnapshotResponse{Fields: &qroutonv1.ChromeFields{Slug: "older"}}, nil
+}
+
+// Catches a snapshot overwriting the session an event named while it was in
+// flight, which would send the next click to the session the page left.
+func TestASnapshotNeverOverwritesANewerSession(t *testing.T) {
+	chrome := &Chrome{}
+	newer := "newer"
+	chrome.chrome = overtakenChrome{during: func() { chrome.shown.Store(&newer) }}
+	if _, err := chrome.Snapshot(); err != nil {
+		t.Fatal(err)
+	}
+	if got := *chrome.target(); got != newer {
+		t.Fatalf("the page's session = %q, want %q", got, newer)
+	}
+	chrome.chrome = overtakenChrome{during: func() {}}
+	if _, err := chrome.Snapshot(); err != nil {
+		t.Fatal(err)
+	}
+	if got := *chrome.target(); got != "older" {
+		t.Fatalf("an undisturbed snapshot left the page on %q", got)
 	}
 }
 
@@ -453,8 +498,8 @@ func TestWindowTargetsFollowPageNavigation(t *testing.T) {
 	if err := sessions.Show("missing"); !errors.Is(err, core.ErrNotFound) {
 		t.Fatalf("show missing = %v", err)
 	}
-	if got := *page.chrome.target(); got != a.slug() {
-		t.Fatalf("failed show moved the page to %q", got)
+	if got := a.kernel.Sessions.Current().Slug(); got != a.slug() {
+		t.Fatalf("failed show moved the workbench to %q", got)
 	}
 	if err := sessions.ShowDashboard(); err != nil {
 		t.Fatal(err)
@@ -516,5 +561,59 @@ func TestViewerWithoutClipboardReadsVersionedAsset(t *testing.T) {
 	}
 	if _, err := assets.Read(ctx, req); !errors.Is(api.FromStatus(err), api.ErrAssetChanged) {
 		t.Fatalf("read after replacement = %v", err)
+	}
+}
+
+// Catches a tab click that stops the agent ever choosing another tab in that
+// session, or a user's click losing to an older choice.
+func TestTheAgentAndTheUserEachMoveTheTabStripInTurn(t *testing.T) {
+	a := newAdapterWorkbench(t)
+	page := a.pageWindows(t)
+	first, second := a.document(t, "one.md", "one"), a.document(t, "two.md", "two")
+	received := func(want string) {
+		t.Helper()
+		waitFor(t, "the page to receive "+want+" selected", func() bool {
+			var strip struct{ Selected string }
+			_ = json.Unmarshal(emitted(t, a.r, windowsEvent), &strip)
+			return strip.Selected == want
+		})
+	}
+	click := func(id string) {
+		t.Helper()
+		if err := page.Select(a.slug(), id); err != nil {
+			t.Fatal(err)
+		}
+		received(id)
+	}
+	click(first)
+	chosen := a.open(t, workbench.WindowOptions{Kind: workbench.KindDocument, Label: "three", Content: "three", Select: true})
+	received(chosen)
+	click(second)
+	if err := a.host.Close(t.Context(), chosen); err != nil {
+		t.Fatal(err)
+	}
+	passMount(t, a)
+	received(second)
+}
+
+// Catches a click on one window's thumbnail moving the tab another window shows.
+func TestAThumbnailClickSelectsOnlyInItsOwnWindow(t *testing.T) {
+	a := newAdapterWorkbench(t)
+	if err := os.WriteFile(filepath.Join(a.opts.SessionRoot, "shot.png"), []byte("image"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	gallery := a.open(t, workbench.WindowOptions{Kind: workbench.KindDocument, Format: workbench.FormatAssets,
+		Assets: []workbench.AssetRef{{Source: "shot.png"}}})
+	page := a.pageWindows(t)
+	shared := a.kernel.Windows.Surfaces(a.slug()).Selected
+	if _, err := page.FocusAsset(a.slug(), gallery, 1); err != nil {
+		t.Fatal(err)
+	}
+	tabs, err := a.in.windows.Surfaces(t.Context(), &qroutonv1.WindowServiceSurfacesRequest{Session: a.slug()})
+	if err != nil || tabs.GetSurfaces().GetSelected() != gallery {
+		t.Fatalf("the clicked gallery is not selected: %v, %v", tabs, err)
+	}
+	if got := a.kernel.Windows.Surfaces(a.slug()).Selected; got != shared || got == gallery {
+		t.Fatalf("the click moved the shared selection to %q", got)
 	}
 }

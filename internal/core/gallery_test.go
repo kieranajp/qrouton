@@ -267,7 +267,7 @@ func TestAssetTokensOnlyReachLiveAdmittedEntries(t *testing.T) {
 	if status(otherPage.Assets[0].URL) != 404 {
 		t.Fatal("retired gallery token is live")
 	}
-	if _, err := w.focusAsset(other, second, 1); err == nil {
+	if _, err := w.focusAsset(other, second, 1, true); err == nil {
 		t.Fatal("focused retired gallery")
 	}
 }

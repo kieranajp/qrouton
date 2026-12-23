@@ -934,16 +934,17 @@ func (x *SessionResponse) GetConversationId() string {
 // TerminalOutput is one stretch of a terminal's output. offset is where data
 // starts in everything the terminal has written.
 type TerminalOutput struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	TerminalId    string                 `protobuf:"bytes,1,opt,name=terminal_id,json=terminalId,proto3" json:"terminal_id,omitempty"`
-	Kind          TerminalKind           `protobuf:"varint,2,opt,name=kind,proto3,enum=qrouton.v1.TerminalKind" json:"kind,omitempty"`
-	Data          []byte                 `protobuf:"bytes,3,opt,name=data,json=encoded,proto3" json:"data,omitempty"`
-	Replay        bool                   `protobuf:"varint,4,opt,name=replay,proto3" json:"replay,omitempty"`
-	First         bool                   `protobuf:"varint,5,opt,name=first,proto3" json:"first,omitempty"`
-	ExitCode      *int32                 `protobuf:"varint,6,opt,name=exit_code,proto3,oneof" json:"exit_code,omitempty"`
-	Offset        uint64                 `protobuf:"varint,7,opt,name=offset,proto3" json:"offset,omitempty"`
-	Reset_        bool                   `protobuf:"varint,8,opt,name=reset,proto3" json:"reset,omitempty"`
-	Lifetime      string                 `protobuf:"bytes,9,opt,name=lifetime,proto3" json:"lifetime,omitempty"`
+	state      protoimpl.MessageState `protogen:"open.v1"`
+	TerminalId string                 `protobuf:"bytes,1,opt,name=terminal_id,json=terminalId,proto3" json:"terminal_id,omitempty"`
+	Kind       TerminalKind           `protobuf:"varint,2,opt,name=kind,proto3,enum=qrouton.v1.TerminalKind" json:"kind,omitempty"`
+	Data       []byte                 `protobuf:"bytes,3,opt,name=data,json=encoded,proto3" json:"data,omitempty"`
+	Replay     bool                   `protobuf:"varint,4,opt,name=replay,proto3" json:"replay,omitempty"`
+	// A replay to the terminal's first driver, which answers the queries in it.
+	First         bool   `protobuf:"varint,5,opt,name=first,proto3" json:"first,omitempty"`
+	ExitCode      *int32 `protobuf:"varint,6,opt,name=exit_code,proto3,oneof" json:"exit_code,omitempty"`
+	Offset        uint64 `protobuf:"varint,7,opt,name=offset,proto3" json:"offset,omitempty"`
+	Reset_        bool   `protobuf:"varint,8,opt,name=reset,proto3" json:"reset,omitempty"`
+	Lifetime      string `protobuf:"bytes,9,opt,name=lifetime,proto3" json:"lifetime,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }

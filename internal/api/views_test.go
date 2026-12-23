@@ -193,7 +193,7 @@ func TestOnlyALiveViewerCanSilenceAChime(t *testing.T) {
 	here, away := watch("eel"), watch("otter")
 	for _, leave := range []bool{false, true} {
 		done := make(chan bool, 1)
-		go func() { done <- r.FocusedOn("eel", false) }()
+		go func() { done <- r.FocusedOn(t.Context(), "eel", false) }()
 		var req *qroutonv1.CapabilityRequest
 		select {
 		case event := <-here.queue:
@@ -217,7 +217,7 @@ func TestOnlyALiveViewerCanSilenceAChime(t *testing.T) {
 		}
 	}
 	h.unsubscribe(away)
-	if r.FocusedOn("otter", true) {
+	if r.FocusedOn(t.Context(), "otter", true) {
 		t.Fatal("a disconnected viewer silenced a chime")
 	}
 }
@@ -247,7 +247,7 @@ func TestSnapshotWatermarkCoversExactlyThePublishedChrome(t *testing.T) {
 	<-done
 }
 
-func TestOnlyLiveWindowsCountAndASuccessorFollowsTheNextLaunch(t *testing.T) {
+func TestHelloCountsOnlyLiveWindows(t *testing.T) {
 	h := NewHub()
 	r := NewRemote(h)
 	defer r.close()
@@ -267,15 +267,8 @@ func TestOnlyLiveWindowsCountAndASuccessorFollowsTheNextLaunch(t *testing.T) {
 	check(0)
 	first, second := open(true), open(true)
 	check(2)
-	r.SessionShown("/work/otter")
-	if first.slug != "otter" || second.slug != "" {
-		t.Fatal("host launch moved the wrong desktop")
-	}
 	h.unsubscribe(first)
 	check(1)
-	independent := open(false)
-	r.SessionShown("/work/eel")
-	if second.slug != "eel" || independent.slug != "" {
-		t.Fatal("host launch missed the remaining desktop")
-	}
+	h.unsubscribe(second)
+	check(0)
 }

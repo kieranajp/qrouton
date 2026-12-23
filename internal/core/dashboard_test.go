@@ -545,22 +545,21 @@ func TestASlowMeasurementDoesNotHoldBackPullRequestRows(t *testing.T) {
 	b := newTestBoard(t)
 	b.session(t, "pulls", editing("web", "feat/x"))
 	b.gh.say(boardAnswer{prs: map[string][]github.PullRequest{"web": {pr(1, "a")}}})
-	release := make(chan struct{})
-	var measuring atomic.Bool
+	measuring, release := make(signal, 8), make(chan struct{})
 	stat := status.RepoStat{Name: "acme/web", Role: "editing", Commits: 5}
 	b.api.measure = func(ctx context.Context, _ string) []status.RepoStat {
-		measuring.Store(true)
+		measuring <- struct{}{}
 		select {
 		case <-release:
 		case <-ctx.Done():
 		}
-		measuring.Store(false)
 		return []status.RepoStat{stat}
 	}
 
 	b.start(t.Context())
+	measuring.expect(t, "the measurement to start")
 	b.waitFor(t, "rows while git is still measuring", func(s DashboardStatus) bool {
-		return !s.Refreshing && len(s.Sessions["pulls"].PullRequests) == 1 && measuring.Load()
+		return !s.Refreshing && len(s.Sessions["pulls"].PullRequests) == 1
 	})
 	close(release)
 	b.waitFor(t, "the measurement", func(s DashboardStatus) bool {

@@ -237,7 +237,7 @@ func (c *Core) wire(events Events) {
 		serve: func(state *SessionState, socket string) (io.Closer, error) {
 			ring := ringer(opts.Config, client, state, func(s *SessionState) bool {
 				if reg.views != nil {
-					return reg.views.FocusedOn(s.Slug(), reg.Current() == s)
+					return reg.views.FocusedOn(c.ctx, s.Slug(), reg.Current() == s)
 				}
 				return reg.Current() == s && client.Focused()
 			})

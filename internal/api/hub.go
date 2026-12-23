@@ -1,6 +1,7 @@
 package api
 
 import (
+	"sync"
 	"sync/atomic"
 
 	"google.golang.org/protobuf/proto"
@@ -22,10 +23,17 @@ const (
 // Hub numbers every core event and fans it out to each subscriber's queue.
 // Terminal events stay out of the backlog: a terminal resumes by offset.
 type Hub struct {
-	host         string
+	host string
+	// follower is the client whose view host launches navigate. It keeps the
+	// place until its id expires.
+	follower string
+	// adopted makes the follower's session the host's, once a new one takes over.
+	adopted      func()
+	adopting     sync.WaitGroup
 	cachedChrome map[string]*qroutonv1.ChromeFields
 	cachedTabs   map[string]*qroutonv1.Surfaces
 	cachedTrees  map[string]*qroutonv1.AgentTreeChanged
+	choices      map[string]uint64
 	tabOwners    map[string]string
 	clients
 	seq     uint64
@@ -38,18 +46,16 @@ type Hub struct {
 }
 
 type backlogged struct {
-	view  *string
-	owner string
-	event *qroutonv1.Event
-	size  int
+	view   *string
+	owner  string
+	choice uint64
+	event  *qroutonv1.Event
+	size   int
 }
 
 type subscriber struct {
 	*viewState
-	slug         string
 	follow       bool
-	wantsHost    bool
-	aims         map[string]viewAim
 	queued       atomic.Int64
 	attached     map[string]bool
 	capabilities []string
@@ -68,36 +74,39 @@ func NewHub() *Hub {
 		cachedChrome: map[string]*qroutonv1.ChromeFields{},
 		cachedTabs:   map[string]*qroutonv1.Surfaces{},
 		cachedTrees:  map[string]*qroutonv1.AgentTreeChanged{},
+		choices:      map[string]uint64{},
 		tabOwners:    map[string]string{},
 		clients:      clients{instance: randomid.Hex(16), byID: map[string]*client{}},
 		subs:         map[string]*subscriber{},
 	}
-	h.expiredLocked = h.releaseExpiredLocked
+	h.expiredLocked = func(id string) {
+		h.releaseExpiredLocked(id)
+		h.leaveLocked(id)
+	}
 	return h
 }
 
-func (h *Hub) publish(event *qroutonv1.Event) { h.publishFor(event, nil) }
+func (h *Hub) publish(event *qroutonv1.Event) { h.publishItem(backlogged{event: event}) }
 
-func (h *Hub) publishFor(event *qroutonv1.Event, view *string) {
+func (h *Hub) publishItem(item backlogged) {
+	event := item.event
 	validStrings(event.ProtoReflect())
 	id := event.GetTerminalOutput().GetTerminalId()
 	if exit := event.GetTerminalExit(); exit != nil {
 		id = exit.GetTerminalId()
 	}
 	terminal := id != ""
-	size := 0
 	if !terminal {
-		size = proto.Size(event)
+		item.size = proto.Size(event)
 	}
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	h.seq++
 	event.Seq = h.seq
-	item := backlogged{event: event, size: size, view: view}
 	if !terminal {
 		h.rememberLocked(&item)
 		h.backlog = append(h.backlog, item)
-		h.held += size
+		h.held += item.size
 		for len(h.backlog) > backlogSize || h.held > backlogBytes {
 			h.evicted = h.backlog[0].event.Seq
 			h.held -= h.backlog[0].size
@@ -145,6 +154,15 @@ func (h *Hub) enqueueLocked(sub *subscriber, event *qroutonv1.Event) bool {
 	}
 }
 
+// opensAt is the scale a client's page starts from, which its first zoom steps off.
+func (h *Hub) opensAt(client string, scale int) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	if known := h.byID[client]; known != nil && known.scale == 0 {
+		known.scale = scale
+	}
+}
+
 func (h *Hub) subscribe(client string, after uint64) (*subscriber, []*qroutonv1.Event, *qroutonv1.Event, uint64) {
 	return h.subscribeView(client, &qroutonv1.SubscribeRequest{AfterSeq: after})
 }
@@ -173,17 +191,19 @@ func (h *Hub) subscribeView(client string, req *qroutonv1.SubscribeRequest) (sub
 	if req.Session != nil || known.view {
 		known.view = true
 		sub.viewState = &known.viewState
-		sub.slug = req.GetSession()
-		if req.GetFollowHost() {
-			sub.wantsHost, sub.follow = true, true
-			for _, other := range h.subs {
-				if other != sub && other.follow {
-					sub.follow = false
-					break
-				}
-			}
-			if sub.follow {
-				sub.slug = h.host
+		if req.Session != nil && !sub.moved {
+			sub.slug = req.GetSession()
+		}
+		sub.moved = false
+		known.wantsHost = req.GetFollowHost()
+		if known.wantsHost && h.follower == "" {
+			h.follower = client
+		}
+		if h.follower == client {
+			if known.wantsHost {
+				sub.follow, sub.slug = true, h.host
+			} else {
+				h.handOnLocked()
 			}
 		}
 	}
@@ -247,7 +267,7 @@ func (h *Hub) AgentTree(slug string, tree status.AgentTree) {
 }
 
 func (h *Hub) WindowsOpened(s core.Surfaces) {
-	h.publish(&qroutonv1.Event{Payload: &qroutonv1.Event_WindowsOpened{WindowsOpened: surfaces(s)}})
+	h.publishItem(backlogged{event: &qroutonv1.Event{Payload: &qroutonv1.Event_WindowsOpened{WindowsOpened: surfaces(s)}}, choice: s.Choice})
 }
 
 func (h *Hub) WindowContent(id string, doc core.Document) {

@@ -39,7 +39,8 @@ type TerminalServiceClient interface {
 	Attach(ctx context.Context, in *AttachRequest, opts ...grpc.CallOption) (*AttachResponse, error)
 	Detach(ctx context.Context, in *DetachRequest, opts ...grpc.CallOption) (*DetachResponse, error)
 	// AcquireControl starts an idle PTY. An attached observer may take over
-	// explicitly. The grant belongs to this client and this terminal alone.
+	// explicitly. The grant belongs to this client and this terminal alone. It
+	// never waits for input the previous driver has in flight.
 	AcquireControl(ctx context.Context, in *AcquireControlRequest, opts ...grpc.CallOption) (*AcquireControlResponse, error)
 	ReleaseControl(ctx context.Context, in *ReleaseControlRequest, opts ...grpc.CallOption) (*ReleaseControlResponse, error)
 	Write(ctx context.Context, in *WriteRequest, opts ...grpc.CallOption) (*WriteResponse, error)
@@ -137,7 +138,8 @@ type TerminalServiceServer interface {
 	Attach(context.Context, *AttachRequest) (*AttachResponse, error)
 	Detach(context.Context, *DetachRequest) (*DetachResponse, error)
 	// AcquireControl starts an idle PTY. An attached observer may take over
-	// explicitly. The grant belongs to this client and this terminal alone.
+	// explicitly. The grant belongs to this client and this terminal alone. It
+	// never waits for input the previous driver has in flight.
 	AcquireControl(context.Context, *AcquireControlRequest) (*AcquireControlResponse, error)
 	ReleaseControl(context.Context, *ReleaseControlRequest) (*ReleaseControlResponse, error)
 	Write(context.Context, *WriteRequest) (*WriteResponse, error)

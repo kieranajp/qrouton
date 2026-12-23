@@ -151,52 +151,66 @@ func (t *Term) Write(id, encoded string) error { return write(t.terminals, id, e
 
 func (t *Term) Resize(id string, cols, rows int) error { return t.terminals.resize(id, cols, rows) }
 
-// A page mounts as an observer. A driver already on another client keeps
-// control and its PTY size.
+// A page mounts as an observer, then drives the terminal if nobody else does.
 func (t *terminals) start(id string, cols, rows int) error {
-	t.mount(id)
-	t.mu.Lock()
-	if m := t.mounted[id]; m != nil {
-		m.pending = terminalSize(cols, rows)
-	}
-	t.mu.Unlock()
-	err := t.observe(context.Background(), id, "")
-	if api.NoSubscriber(err) {
+	m := t.mount(id, terminalSize(cols, rows))
+	err := api.FromStatus(t.observe(context.Background(), m, id, ""))
+	if leftToReattach(err) {
 		return nil
 	}
-	err = api.FromStatus(err)
 	if errors.Is(err, core.ErrNotFound) {
 		t.unmount(id)
 	}
 	return err
 }
 
-func (t *terminals) observe(ctx context.Context, id, lifetime string) error {
+// leftToReattach is a call that found its stream gone, or replaced since the
+// attach. The next stream's re-attach drives the terminal instead.
+func leftToReattach(err error) bool {
+	return errors.Is(err, api.ErrNoSubscriber) || errors.Is(err, api.ErrNoControl)
+}
+
+func (t *terminals) observe(ctx context.Context, m *mount, id, lifetime string) error {
+	m.calls.Lock()
+	defer m.calls.Unlock()
 	a, err := t.Attach(ctx, &qroutonv1.AttachRequest{TerminalId: id, Lifetime: lifetime})
 	if err != nil {
 		return err
 	}
 	t.remember(id, a.GetLifetime(), a.GetGeneration(), a.GetRevision())
-	size := t.current(id).pending
-	if size == nil {
+	return t.acquire(ctx, m, id, a.GetLifetime())
+}
+
+// regain takes a terminal nobody drives, unless a call before this one has.
+func (t *terminals) regain(ctx context.Context, id, lifetime string) error {
+	m := t.mounting(id)
+	if m == nil {
 		return nil
 	}
-	reply, err := t.AcquireControl(ctx, &qroutonv1.AcquireControlRequest{TerminalId: id, Lifetime: a.GetLifetime(), Size: size})
-	if api.NoSubscriber(err) {
+	m.calls.Lock()
+	defer m.calls.Unlock()
+	if held := t.current(id); held.generation != 0 || held.lifetime != lifetime {
+		return nil
+	}
+	if err := t.acquire(ctx, m, id, lifetime); !leftToReattach(api.FromStatus(err)) {
 		return err
 	}
-	t.mu.Lock()
-	if m := t.mounted[id]; m != nil && m.pending == size {
-		m.pending = nil
-	}
-	t.mu.Unlock()
+	return nil
+}
+
+// acquire never takes over, so a terminal another client drives stays theirs.
+func (t *terminals) acquire(ctx context.Context, m *mount, id, lifetime string) error {
+	size, _, _ := t.wanted(m)
+	reply, err := t.AcquireControl(ctx, &qroutonv1.AcquireControlRequest{TerminalId: id, Lifetime: lifetime, Size: size})
 	if errors.Is(api.FromStatus(err), api.ErrTerminalBusy) {
 		return nil
 	}
-	if err == nil {
-		t.remember(id, a.GetLifetime(), reply.GetGeneration(), reply.GetRevision())
+	if err != nil {
+		return err
 	}
-	return err
+	t.remember(id, lifetime, reply.GetGeneration(), reply.GetRevision())
+	t.applied(m, size)
+	return nil
 }
 
 func write(t *terminals, id, encoded string) error {
@@ -213,17 +227,19 @@ func write(t *terminals, id, encoded string) error {
 }
 
 func (t *terminals) resize(id string, cols, rows int) error {
-	g := t.current(id)
-	if g.generation == 0 {
+	m := t.resized(id, terminalSize(cols, rows))
+	if m == nil {
 		return nil
 	}
-	_, err := t.Resize(context.Background(), &qroutonv1.ResizeRequest{TerminalId: id, Size: terminalSize(cols, rows), Lifetime: g.lifetime, Generation: g.generation})
+	m.calls.Lock()
+	defer m.calls.Unlock()
+	size, held, settled := t.wanted(m)
+	if held.generation == 0 || settled {
+		return nil
+	}
+	_, err := t.Resize(context.Background(), &qroutonv1.ResizeRequest{TerminalId: id, Size: size, Lifetime: held.lifetime, Generation: held.generation})
 	if err == nil {
-		t.mu.Lock()
-		if m := t.mounted[id]; m != nil && m.pending == g.pending {
-			m.pending = nil
-		}
-		t.mu.Unlock()
+		t.applied(m, size)
 	}
 	return api.FromStatus(err)
 }

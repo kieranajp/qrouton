@@ -716,7 +716,7 @@ func TestAWorkbenchWithNoRevealCommandRefuses(t *testing.T) {
 	shownSession(t, reg)
 	page := &Sessions{sessions: opts.served.Load().sessions}
 
-	if err := page.Reveal(filepath.Base(opts.SessionRoot)); !errors.Is(err, core.ErrUnavailable) || err.Error() != core.ErrNoRevealCommand.Error() {
+	if err := page.Reveal(filepath.Base(opts.SessionRoot)); !errors.Is(err, core.ErrNoRevealCommand) {
 		t.Fatalf("reveal with nothing to run = %v, want ErrNoRevealCommand", err)
 	}
 }

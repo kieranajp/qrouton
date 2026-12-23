@@ -184,8 +184,8 @@ func TestACallNoClientAdvertisesFailsUnavailableAtOnce(t *testing.T) {
 			t.Fatalf("%s with no client that can = %v, want ErrUnavailable", name, err)
 		}
 	}
-	if err := client.files.Reveal("/x"); err.Error() != core.ErrNoRevealCommand.Error() {
-		t.Fatalf("reveal with no client that can = %q, want the core's refusal text", err)
+	if err := client.files.Reveal("/x"); !errors.Is(err, core.ErrNoRevealCommand) {
+		t.Fatalf("reveal with no client that can = %v, want ErrNoRevealCommand", err)
 	}
 	started := time.Now()
 	if remote.Focused() || time.Since(started) > focusedTimeout/2 {
@@ -442,6 +442,42 @@ func TestQueueOverflowImmediatelyEndsPendingCalls(t *testing.T) {
 	}
 	if err := r.answer(id, &qroutonv1.CapabilityServiceAnswerRequest{Id: request.GetId()}); !errors.Is(err, ErrNoCall) {
 		t.Fatalf("late answer after overflow = %v", err)
+	}
+}
+
+// Catches a reply the client was told was accepted being thrown away because
+// the stream, or the caller's patience, ended before the call woke for it. The
+// repeats cover a call that had not started waiting yet.
+func TestAReplyAcceptedAsItsCallEndsIsKept(t *testing.T) {
+	for name, end := range map[string]func(sub *subscriber, cancel func()){
+		"stream ended":   func(sub *subscriber, _ func()) { sub.end(ErrNoStream) },
+		"caller gave up": func(_ *subscriber, cancel func()) { cancel() },
+	} {
+		t.Run(name, func(t *testing.T) {
+			for range 50 {
+				h := NewHub()
+				r := NewRemote(h)
+				id := h.add(client{capabilities: []string{string(core.CapabilityOpenText)}})
+				sub, _, _, _ := h.subscribe(id, 0)
+				ctx, cancel := context.WithCancel(t.Context())
+				done := make(chan error, 1)
+				go func() { done <- (fileClient{r, ctx, sub}).OpenText("/x") }()
+				request := (<-sub.queue).GetCapabilityRequest()
+				h.mu.Lock()
+				reply := sub.pending[request.GetId()]
+				end(sub, cancel)
+				reply <- &qroutonv1.CapabilityServiceAnswerRequest{Id: request.GetId()}
+				h.mu.Unlock()
+				if err := <-done; err != nil {
+					t.Fatalf("an accepted reply came back as %v", err)
+				}
+				cancel()
+				h.mu.Lock()
+				delete(h.subs, id)
+				h.mu.Unlock()
+				r.close()
+			}
+		})
 	}
 }
 

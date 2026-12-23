@@ -3143,3 +3143,39 @@ func (f *fakeClient) chimes() []string {
 	defer f.mu.Unlock()
 	return append([]string(nil), f.rung...)
 }
+
+type viewingClient struct {
+	*fakeClient
+	asked chan context.Context
+}
+
+func (viewingClient) Interests() []string        { return nil }
+func (viewingClient) SessionClosed(string, bool) {}
+func (v viewingClient) FocusedOn(ctx context.Context, _ string, _ bool) bool {
+	v.asked <- ctx
+	<-ctx.Done()
+	return true
+}
+
+// Catches a focus check that keeps waiting on a client after the core stops.
+func TestAFocusCheckEndsWithTheCore(t *testing.T) {
+	opts, boot := testOptions(t)
+	opts.Config = &config.Config{}
+	client := viewingClient{newFakeClient(), make(chan context.Context, 1)}
+	c := New(opts.Options, client, emitFunc(client.Emit))
+	t.Cleanup(c.Shutdown)
+	startWorkbench(t, c, opts)
+	handle := workbench.Handle{Socket: boot.socket(t, opts.SessionRoot), SessionRoot: opts.SessionRoot}
+	go func() {
+		_, _ = handle.WindowHost().Open(context.Background(), workbench.WindowOptions{
+			Kind: workbench.KindDocument, Label: "qrouton", Content: "done", Attention: true,
+		})
+	}()
+	ctx := <-client.asked
+	c.Shutdown()
+	select {
+	case <-ctx.Done():
+	case <-time.After(5 * time.Second):
+		t.Fatal("the check outlived the core")
+	}
+}

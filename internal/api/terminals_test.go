@@ -4,6 +4,7 @@ import (
 	"context"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"testing/synctest"
 	"time"
@@ -248,4 +249,116 @@ func TestAStreamLostWhileSizingCannotLeaveTheOldDriverInControl(t *testing.T) {
 	if err := h.finishDriveLocked("tab", c, b.client); err != ErrNoSubscriber || c.owner != "" {
 		t.Fatalf("takeover after expiry left %q in control, %v", c.owner, err)
 	}
+}
+
+const deaf = `stty raw -echo; echo deaf; exec sleep 600`
+
+// blockedWrite fills a terminal whose child reads nothing and returns once the
+// write is stuck.
+func blockedWrite(t *testing.T, s *terminalService, ctx context.Context, sub *subscriber, tab string, generation uint64) <-chan error {
+	t.Helper()
+	for deadline := time.After(10 * time.Second); ; {
+		select {
+		case event := <-sub.queue:
+			if strings.Contains(string(event.GetTerminalOutput().GetData()), "deaf") {
+				return stuckWrite(t, s, ctx, tab, generation)
+			}
+		case <-deadline:
+			t.Fatal("the child never stopped reading")
+		}
+	}
+}
+
+func stuckWrite(t *testing.T, s *terminalService, ctx context.Context, tab string, generation uint64) <-chan error {
+	t.Helper()
+	done := make(chan error, 1)
+	go func() {
+		_, err := s.Write(ctx, &qroutonv1.WriteRequest{TerminalId: tab, Lifetime: s.hub.lifetime(tab), Generation: generation, Data: make([]byte, 1<<20)})
+		done <- err
+	}()
+	select {
+	case err := <-done:
+		t.Fatalf("a write nobody reads returned %v", err)
+	case <-time.After(300 * time.Millisecond):
+	}
+	return done
+}
+
+func within(t *testing.T, what string, call func() error) {
+	t.Helper()
+	done := make(chan error, 1)
+	go func() { done <- call() }()
+	select {
+	case err := <-done:
+		if err != nil {
+			t.Fatalf("%s = %v", what, err)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatalf("%s waited on the blocked write", what)
+	}
+}
+
+// Catches a takeover, release, detach or resize that waits for input the old
+// driver has stuck in the PTY, and queued input that outlives its grant.
+func TestControlMovesWhileAWriteIsBlocked(t *testing.T) {
+	s, _, tab := serveTerminals(t, "/bin/sh", "-c", deaf)
+	a, stream := observer(t, s.hub)
+	b, _ := observer(t, s.hub)
+	for _, ctx := range []context.Context{a, b} {
+		if _, err := s.Attach(ctx, &qroutonv1.AttachRequest{TerminalId: tab}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	life, size := s.hub.lifetime(tab), &qroutonv1.TerminalSize{Cols: 120, Rows: 40}
+	old := acquire(t, s, a, tab, false)
+	stuck := blockedWrite(t, s, a, stream, tab, old)
+	queued := make(chan error, 1)
+	go func() {
+		_, err := s.Write(a, &qroutonv1.WriteRequest{TerminalId: tab, Lifetime: life, Generation: old, Data: []byte("queued")})
+		queued <- err
+	}()
+	var taken uint64
+	within(t, "a takeover", func() error {
+		resp, err := s.AcquireControl(b, &qroutonv1.AcquireControlRequest{TerminalId: tab, Lifetime: life, Size: size, Takeover: true})
+		taken = resp.GetGeneration()
+		return err
+	})
+	if _, err := s.Write(a, &qroutonv1.WriteRequest{TerminalId: tab, Lifetime: life, Generation: old, Data: []byte("late")}); err != ErrNoControl {
+		t.Fatalf("the old driver's later write = %v", err)
+	}
+	within(t, "a resize", func() error {
+		_, err := s.Resize(b, &qroutonv1.ResizeRequest{TerminalId: tab, Lifetime: life, Generation: taken, Size: size})
+		return err
+	})
+	within(t, "a release", func() error {
+		_, err := s.ReleaseControl(b, &qroutonv1.ReleaseControlRequest{TerminalId: tab, Lifetime: life, Generation: taken})
+		return err
+	})
+	within(t, "a detach", func() error {
+		_, err := s.Detach(b, &qroutonv1.DetachRequest{TerminalId: tab, Lifetime: life})
+		return err
+	})
+	within(t, "closing the tab", func() error { return s.core.Windows.Close(tab) })
+	within(t, "the blocked write's end", func() error { <-stuck; return nil })
+	if err := <-queued; err != ErrNoControl {
+		t.Fatalf("input queued before the takeover = %v", err)
+	}
+}
+
+// Catches a server that cannot stop while a terminal has input nobody reads:
+// it waits for every handler, and the PTY only goes once the server has.
+func TestABlockedWriteEndsWithItsCaller(t *testing.T) {
+	s, _, tab := serveTerminals(t, "/bin/sh", "-c", deaf)
+	ctx, sub := observer(t, s.hub)
+	if _, err := s.Attach(ctx, &qroutonv1.AttachRequest{TerminalId: tab}); err != nil {
+		t.Fatal(err)
+	}
+	generation := acquire(t, s, ctx, tab, false)
+	calling, cancel := context.WithCancel(ctx)
+	stuck := blockedWrite(t, s, calling, sub, tab, generation)
+	cancel()
+	within(t, "the abandoned write", func() error { <-stuck; return nil })
+	s.core.Shutdown()
+	within(t, "the write's goroutine", func() error { s.writes.Wait(); return nil })
+	s.hub.unsubscribe(sub)
 }
