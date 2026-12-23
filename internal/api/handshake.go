@@ -18,7 +18,7 @@ import (
 )
 
 // ProtocolVersion is the one number both ends must agree on.
-const ProtocolVersion uint32 = 1
+const ProtocolVersion uint32 = 2
 
 // ClientHeader carries the id Hello issued on every later call.
 const ClientHeader = "x-qrouton-client"

@@ -474,7 +474,7 @@ func termRows() []adapterRow {
 			marker := filepath.Join(t.TempDir(), "conversation")
 			b := newAdapterWorkbench(t, "/bin/sh", "-c", catToMarker, "sh", marker)
 			id := b.conversation(t)
-			if err := b.kernel.Term.Attach(id, &core.Size{Cols: 80, Rows: 24}, nil, discard); err != nil {
+			if err := b.in.terminals.start(id, 80, 24); err != nil {
 				t.Fatal(err)
 			}
 			if err := (&Term{terminals: b.in.terminals}).Write(id, encoded("hello\n")); err != nil {
@@ -486,7 +486,7 @@ func termRows() []adapterRow {
 			marker := filepath.Join(t.TempDir(), "conversation")
 			b := newAdapterWorkbench(t, "/bin/sh", "-c", sizeToMarker, "sh", marker)
 			id := b.conversation(t)
-			if err := b.kernel.Term.Attach(id, &core.Size{Cols: 80, Rows: 24}, nil, discard); err != nil {
+			if err := b.in.terminals.start(id, 80, 24); err != nil {
 				t.Fatal(err)
 			}
 			if err := (&Term{terminals: b.in.terminals}).Resize(id, 132, 50); err != nil {
@@ -558,7 +558,7 @@ func windowsRows() []adapterRow {
 		{"Windows.Write", func(t *testing.T) {
 			a := newAdapterWorkbench(t)
 			id := a.terminal(t, catToMarker)
-			if err := a.kernel.Windows.Attach(id, &core.Size{Cols: 80, Rows: 24}, nil, discard); err != nil {
+			if err := a.in.terminals.start(id, 80, 24); err != nil {
 				t.Fatal(err)
 			}
 			if err := (&Windows{windows: a.in.windows, terminals: a.in.terminals}).Write(id, encoded("typed\n")); err != nil {
@@ -579,7 +579,7 @@ func windowsRows() []adapterRow {
 			if _, err := os.Stat(a.marker); !os.IsNotExist(err) {
 				t.Fatalf("a resize started the shell: %v", err)
 			}
-			if err := a.kernel.Windows.Attach(id, &core.Size{Cols: 80, Rows: 24}, nil, discard); err != nil {
+			if err := a.in.terminals.start(id, 80, 24); err != nil {
 				t.Fatal(err)
 			}
 			a.marked(t, "24 80")
@@ -651,14 +651,14 @@ func windowsRows() []adapterRow {
 		{"Windows.SendSpecAnswers", func(t *testing.T) {
 			a := newAdapterWorkbench(t)
 			id := a.document(t, "thoughts/shared/audits/A1-x.md", "# audit")
-			if err := (&Windows{windows: a.in.windows}).SendSpecAnswers(id); !errors.Is(err, core.ErrWrongSend) {
+			if err := (&Windows{windows: a.in.windows, terminals: a.in.terminals}).SendSpecAnswers(id); !errors.Is(err, core.ErrWrongSend) {
 				t.Fatalf("sending spec answers from an audit = %v, want ErrWrongSend", err)
 			}
 		}},
 		{"Windows.SendAuditTriage", func(t *testing.T) {
 			a := newAdapterWorkbench(t)
 			id := a.document(t, "thoughts/shared/specs/S1-x.md", "# spec")
-			if err := (&Windows{windows: a.in.windows}).SendAuditTriage(id); !errors.Is(err, core.ErrWrongSend) {
+			if err := (&Windows{windows: a.in.windows, terminals: a.in.terminals}).SendAuditTriage(id); !errors.Is(err, core.ErrWrongSend) {
 				t.Fatalf("sending audit triage from a spec = %v, want ErrWrongSend", err)
 			}
 		}},
@@ -666,7 +666,7 @@ func windowsRows() []adapterRow {
 			a := newAdapterWorkbench(t)
 			for _, source := range []string{"thoughts/shared/specs/S1-x.md", "thoughts/shared/audits/A1-x.md"} {
 				id := a.document(t, source, "# x")
-				if err := (&Windows{windows: a.in.windows}).SendTodoUpdate(id); !errors.Is(err, core.ErrWrongSend) {
+				if err := (&Windows{windows: a.in.windows, terminals: a.in.terminals}).SendTodoUpdate(id); !errors.Is(err, core.ErrWrongSend) {
 					t.Fatalf("sending a todo update from %s = %v, want ErrWrongSend", source, err)
 				}
 			}

@@ -4,6 +4,7 @@ import (
 	"context"
 	"log"
 	"strconv"
+	"sync"
 	"time"
 
 	"github.com/kieranajp/qrouton/internal/api"
@@ -89,6 +90,8 @@ func (t *translator) openStream(ctx context.Context) (opened *eventStream, err e
 // run delivers stream until it ends, then resubscribes until ctx is done.
 func (t *translator) run(ctx context.Context, stream *eventStream) {
 	logged := false
+	var regaining sync.WaitGroup
+	defer regaining.Wait()
 	for {
 		// The stream is already registered, so it buffers events while the snapshot is in flight.
 		err := t.snapshot(ctx)
@@ -113,6 +116,13 @@ func (t *translator) run(ctx context.Context, stream *eventStream) {
 				err = t.snapshot(ctx)
 			} else {
 				t.deliver(event)
+			}
+			if change := event.GetTerminalControl(); change != nil && !change.GetControlled() {
+				regaining.Go(func() {
+					if err := t.terminals.regain(ctx, change.GetTerminalId(), change.GetLifetime()); err != nil && ctx.Err() == nil {
+						log.Printf(regainLogFormat, change.GetTerminalId(), err)
+					}
+				})
 			}
 		}
 		stream.end()
@@ -158,10 +168,8 @@ func (t *translator) snapshot(ctx context.Context) error {
 	return nil
 }
 
-// reattach replays the whole ring of every started terminal the page has
-// mounted, since output and exits during the break reached no stream. It sends
-// no size: a mount's own attach sized the terminal, and a resize since has the
-// newer say.
+// Reattach even idle mounts. Replay the whole ring, then start or size what
+// nobody else drives, as the page's own Start would have.
 func (t *translator) reattach(ctx context.Context) {
 	mark := t.terminals.mountMark()
 	listed, err := t.windows.ListTerminals(ctx, &qroutonv1.ListTerminalsRequest{})
@@ -174,10 +182,14 @@ func (t *translator) reattach(ctx context.Context) {
 	mounted := t.terminals.mountedOf(mark, listed.GetTerminals())
 	for _, terminal := range listed.GetTerminals() {
 		id := terminal.GetTerminalId()
-		if terminal.GetSize() == nil || !mounted[id] {
+		if !mounted[id] {
 			continue
 		}
-		_, err := t.terminals.Attach(ctx, &qroutonv1.AttachRequest{TerminalId: id})
+		m := t.terminals.mounting(id)
+		if m == nil {
+			continue
+		}
+		err := t.terminals.observe(ctx, m, id, terminal.GetLifetime())
 		switch status.Code(err) {
 		case codes.OK:
 		case codes.NotFound:
@@ -206,6 +218,9 @@ func (t *translator) deliver(event *qroutonv1.Event) {
 		t.emit(windowContentEvent+payload.WindowContent.GetId(), pagejson.Marshal(payload.WindowContent.GetDocument()))
 	case *qroutonv1.Event_WindowDiagram:
 		t.emit(windowDiagramEvent+payload.WindowDiagram.GetId(), pagejson.Marshal(payload.WindowDiagram.GetDiagram()))
+	case *qroutonv1.Event_TerminalControl:
+		change := payload.TerminalControl
+		t.terminals.remember(change.GetTerminalId(), change.GetLifetime(), change.GetGeneration(), change.GetRevision())
 	case *qroutonv1.Event_TerminalOutput:
 		output := payload.TerminalOutput
 		t.emit(terminalEvent(output.GetKind(), ptyDataEvent, windowDataEvent)+output.GetTerminalId(), pagejson.Marshal(output))

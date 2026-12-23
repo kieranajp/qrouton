@@ -37,7 +37,7 @@ type windowContent interface {
 type terminalContent struct {
 	stream  *outputStream
 	process *PTY
-	// served is set once a page has shown the output, live or replayed.
+	// served is set once a driver has been shown the output, live or replayed.
 	served bool
 	// exit is nil while the process is still running.
 	exit *int
@@ -425,6 +425,9 @@ func (r *registry) discard(id string) {
 	if !ok {
 		return
 	}
+	if terminal, ok := window.terminal(); ok {
+		terminal.stream.retire(r.events, id)
+	}
 	if process != nil {
 		process.Stop()
 	}
@@ -457,6 +460,9 @@ func (r *registry) stop(owner *SessionState) {
 		owner.windowsClosed.Store(true)
 	}
 	r.mu.Unlock()
+	if owner != nil {
+		owner.output.retire(r.events, owner.terminal)
+	}
 	for _, id := range r.list() {
 		if window, ok := r.window(id); ok && window.session == owner {
 			r.discard(id)

@@ -16,6 +16,10 @@ import (
 
 // PTY is one child process running under a pseudo-terminal.
 type PTY struct {
+	// writing orders input. A write blocks while the child reads nothing, so
+	// it never holds mu.
+	writing sync.Mutex
+
 	mu     sync.Mutex
 	file   *os.File
 	cmd    *exec.Cmd
@@ -25,8 +29,7 @@ type PTY struct {
 	// drain bounds the wait for a killed group to go.
 	drain  time.Duration
 	signal func(pid int, sig syscall.Signal) error
-	// size is read without mu, which a blocked Write holds.
-	size atomic.Pointer[Size]
+	size   atomic.Pointer[Size]
 }
 
 // StartPTY starts argv in a systemd scope named unit, or as given when unit is empty.
@@ -38,6 +41,12 @@ func StartPTY(argv, env []string, dir, unit string, cols, rows int) (*PTY, error
 	cmd.Dir, cmd.Env = dir, env
 	file, err := pty.StartWithSize(cmd, &pty.Winsize{Cols: uint16(cols), Rows: uint16(rows)})
 	if err != nil {
+		return nil, err
+	}
+	file, err = interruptible(file)
+	if err != nil {
+		_ = syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL)
+		_ = cmd.Wait()
 		return nil, err
 	}
 	p := &PTY{file: file, cmd: cmd, exited: make(chan struct{}), grace: terminateGrace, drain: terminateGrace, signal: syscall.Kill}
@@ -86,28 +95,31 @@ func (p *PTY) Done() bool {
 }
 
 func (p *PTY) Write(data []byte) error {
+	p.writing.Lock()
+	defer p.writing.Unlock()
 	p.mu.Lock()
-	defer p.mu.Unlock()
-	if p.file == nil {
+	file := p.file
+	p.mu.Unlock()
+	if file == nil {
 		return ErrTerminalNotStarted
 	}
-	_, err := p.file.Write(data)
+	_, err := file.Write(data)
 	return err
 }
 
 // Foreground reports whether a job other than the PTY child holds the terminal.
 // ok is false when the terminal could not be read.
 func (p *PTY) Foreground() (busy, ok bool) {
-	// A write blocked on a full terminal holds the lock; skip this read rather
-	// than stall every other shell's.
-	if !p.mu.TryLock() {
-		return false, false
-	}
+	p.mu.Lock()
 	defer p.mu.Unlock()
 	if p.file == nil || p.cmd == nil || p.cmd.Process == nil {
 		return false, false
 	}
-	pgid, err := unix.IoctlGetInt(int(p.file.Fd()), unix.TIOCGPGRP)
+	var pgid int
+	err := withDescriptor(p.file, func(fd int) (err error) {
+		pgid, err = unix.IoctlGetInt(fd, unix.TIOCGPGRP)
+		return err
+	})
 	if err != nil || pgid == 0 {
 		return false, false
 	}
@@ -120,11 +132,28 @@ func (p *PTY) Resize(cols, rows int) error {
 	if p.file == nil {
 		return nil
 	}
-	if err := pty.Setsize(p.file, &pty.Winsize{Cols: uint16(cols), Rows: uint16(rows)}); err != nil {
+	err := withDescriptor(p.file, func(fd int) error {
+		return unix.IoctlSetWinsize(fd, unix.TIOCSWINSZ, &unix.Winsize{Col: uint16(cols), Row: uint16(rows)})
+	})
+	if err != nil {
 		return err
 	}
 	p.size.Store(&Size{Cols: cols, Rows: rows})
 	return nil
+}
+
+// withDescriptor reaches the descriptor without Fd, which would make its writes
+// uninterruptible again.
+func withDescriptor(file *os.File, call func(fd int) error) error {
+	conn, err := file.SyscallConn()
+	if err != nil {
+		return err
+	}
+	var called error
+	if err := conn.Control(func(fd uintptr) { called = call(int(fd)) }); err != nil {
+		return err
+	}
+	return called
 }
 
 // Size is what the terminal was last sized to.

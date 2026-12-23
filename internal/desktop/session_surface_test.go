@@ -82,7 +82,7 @@ func TestCloseDuringASwitchProfileDrainWaitsForTheSwitch(t *testing.T) {
 	if err := session.RecordConversation(a.opts.SessionRoot, session.Conversation{ID: switchConversation, Transcript: transcript}); err != nil {
 		t.Fatal(err)
 	}
-	if err := a.kernel.Term.Attach(a.conversation(t), &core.Size{Cols: 80, Rows: 24}, nil, discard); err != nil {
+	if err := a.kernel.Term.Drive(a.conversation(t), core.Size{Cols: 80, Rows: 24}); err != nil {
 		t.Fatal(err)
 	}
 	markedFile(t, signalled, "ready")
@@ -417,29 +417,26 @@ func TestWindowClicksKeepTheirSessionThroughDispatch(t *testing.T) {
 	}
 }
 
-func TestWindowTargetsDistinguishAbsentFromEmpty(t *testing.T) {
+func TestWindowTargetsRequireASession(t *testing.T) {
 	a := newAdapterWorkbench(t)
 	a.boot.shell = func(string) []string { return []string{"/bin/cat"} }
 	const name = "notes.md"
 	doc := a.document(t, name, "one\ntwo")
 	ctx := t.Context()
 	w := a.in.windows
-	if _, err := w.OpenShell(ctx, &qroutonv1.WindowServiceOpenShellRequest{}); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := w.OpenShell(ctx, &qroutonv1.WindowServiceOpenShellRequest{Session: new(string)}); status.Code(err) != codes.NotFound {
+	if _, err := w.OpenShell(ctx, &qroutonv1.WindowServiceOpenShellRequest{Session: ""}); status.Code(err) != codes.NotFound {
 		t.Fatalf("empty session opened shell: %v", err)
 	}
-	if _, err := w.OpenDocument(ctx, &qroutonv1.WindowServiceOpenDocumentRequest{Session: new(string), Name: name}); status.Code(err) != codes.NotFound {
+	if _, err := w.OpenDocument(ctx, &qroutonv1.WindowServiceOpenDocumentRequest{Session: "", Name: name}); status.Code(err) != codes.NotFound {
 		t.Fatalf("empty session opened document: %v", err)
 	}
 	slug, line := a.slug(), int32(2)
-	req := &qroutonv1.WindowServiceOpenDocumentRequest{Name: name, Session: &slug, Line: &line}
+	req := &qroutonv1.WindowServiceOpenDocumentRequest{Name: name, Session: slug, Line: &line}
 	if _, err := w.OpenDocument(ctx, req); err != nil {
 		t.Fatal(err)
 	}
-	if got, err := w.OpenDocument(ctx, &qroutonv1.WindowServiceOpenDocumentRequest{Name: name}); err != nil || got.GetWindowId() != doc {
-		t.Fatalf("legacy open = %v, %v", got, err)
+	if got, err := w.OpenDocument(ctx, &qroutonv1.WindowServiceOpenDocumentRequest{Name: name}); status.Code(err) != codes.NotFound {
+		t.Fatalf("untargeted open = %v, %v", got, err)
 	}
 	if got, err := w.Content(ctx, &qroutonv1.WindowServiceContentRequest{WindowId: doc}); err != nil || got.GetDocument().GetLine() != line || got.GetDocument().GetFocus() != 1 {
 		t.Fatalf("reopened at %v, %v", got, err)
@@ -453,28 +450,13 @@ func TestDocumentLinesStartAtOne(t *testing.T) {
 	a.document(t, name, "one\ntwo")
 	slug := a.slug()
 	for _, line := range []int32{0, -1} {
-		_, err := a.in.windows.OpenDocument(t.Context(), &qroutonv1.WindowServiceOpenDocumentRequest{Name: name, Session: &slug, Line: &line})
+		_, err := a.in.windows.OpenDocument(t.Context(), &qroutonv1.WindowServiceOpenDocumentRequest{Name: name, Session: slug, Line: &line})
 		if !errors.Is(api.FromStatus(err), api.ErrInvalidLine) {
 			t.Errorf("OpenDocument at line %d = %v", line, err)
 		}
 		if _, err := (&Windows{windows: a.in.windows}).OpenDocumentAt(slug, name, int(line)); !errors.Is(err, api.ErrInvalidLine) {
 			t.Errorf("OpenDocumentAt line %d = %v", line, err)
 		}
-	}
-}
-
-// Catches a caller that names no session getting NOT_FOUND on the dashboard,
-// where it knows only the refusals it had before sessions were named.
-func TestAnUntargetedOpenOnTheDashboardKeepsItsRefusal(t *testing.T) {
-	a := newAdapterWorkbench(t)
-	if err := (&Sessions{sessions: a.in.sessions}).ShowDashboard(); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := a.in.windows.OpenShell(t.Context(), &qroutonv1.WindowServiceOpenShellRequest{}); !errors.Is(api.FromStatus(err), core.ErrNoShellCommand) {
-		t.Errorf("OpenShell = %v", err)
-	}
-	if _, err := a.in.windows.OpenDocument(t.Context(), &qroutonv1.WindowServiceOpenDocumentRequest{Name: "notes.md"}); !errors.Is(api.FromStatus(err), core.ErrNoEditorCommand) {
-		t.Errorf("OpenDocument = %v", err)
 	}
 }
 

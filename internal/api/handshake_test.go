@@ -17,11 +17,11 @@ import (
 // refusal leaves the user unable to tell which side is out of date.
 func TestHelloRefusesAnotherProtocolAndNamesBoth(t *testing.T) {
 	p := serve(t, newFakeOllama())
-	_, err := qroutonv1.NewWorkbenchServiceClient(p.Conn).Hello(context.Background(), &qroutonv1.HelloRequest{Protocol: ProtocolVersion + 6})
+	_, err := qroutonv1.NewWorkbenchServiceClient(p.Conn).Hello(context.Background(), &qroutonv1.HelloRequest{Protocol: 1})
 	if status.Code(err) != codes.FailedPrecondition {
 		t.Fatalf("Hello with another protocol = %v, want FailedPrecondition", err)
 	}
-	for _, n := range []string{"7", "1"} {
+	for _, n := range []string{"1", "2"} {
 		if !strings.Contains(status.Convert(err).Message(), n) {
 			t.Fatalf("refusal %q does not name protocol %s", status.Convert(err).Message(), n)
 		}

@@ -317,7 +317,6 @@ func serverOf(kernel *core.Core) server {
 }
 
 // discard is a replay nobody draws.
-func discard(core.Output) bool { return true }
 
 // translate serves kernel in process and carries its events to r, as run does.
 func translate(t *testing.T, kernel *core.Core, opts *Options, r *fakeRenderer) *inProcess {
@@ -500,7 +499,7 @@ func TestClosingTheConversationWindowQuits(t *testing.T) {
 
 	conversation := <-r.opened
 	shownSession(t, reg)
-	if err := kernel.Term.Attach(chromeOf(t, kernel, func(f status.Fields) bool { return f.Terminal != "" }).Terminal, &core.Size{Cols: 80, Rows: 24}, nil, discard); err != nil {
+	if err := kernel.Term.Drive(chromeOf(t, kernel, func(f status.Fields) bool { return f.Terminal != "" }).Terminal, core.Size{Cols: 80, Rows: 24}); err != nil {
 		t.Fatal(err)
 	}
 	var pid int

@@ -117,7 +117,9 @@ Ship the changed calls and the Go adapter together. Bump the protocol checked by
 
 ### Verify
 
-- [ ] `make proto-check front && go test -race ./internal/api ./internal/core ./internal/desktop`
+- [x] `make proto-check front && go test -race ./internal/api ./internal/core ./internal/desktop`
+
+Verified on Linux with protocol 2. Attaching leaves an idle terminal idle. The tests fence delayed input after A takes back control from B, keep a neighbouring shell independent and check a stream lost while the PTY changes size.
 
 ## Phase 5 — Try the API from Rust while the desktop still hosts it
 

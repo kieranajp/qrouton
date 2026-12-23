@@ -65,7 +65,7 @@ func TestViewsShareTabsAndChooseTheirOwnDocumentAndLine(t *testing.T) {
 	b, _ := view()
 	open := func(w qroutonv1.WindowServiceClient, name string, line int32) string {
 		t.Helper()
-		resp, err := w.OpenDocument(ctx, &qroutonv1.WindowServiceOpenDocumentRequest{Session: &slug, Name: name, Line: &line})
+		resp, err := w.OpenDocument(ctx, &qroutonv1.WindowServiceOpenDocumentRequest{Session: slug, Name: name, Line: &line})
 		if err != nil {
 			t.Fatal(err)
 		}

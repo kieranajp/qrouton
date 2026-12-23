@@ -59,7 +59,7 @@ func TestARewordedRefusalStillMatchesItsSentinel(t *testing.T) {
 	}
 	reworded, _ := status.New(codes.FailedPrecondition, "said another way").
 		WithDetails(&errdetails.ErrorInfo{Reason: "NO_SUBSCRIBER", Domain: errorDomain})
-	if !NoSubscriber(reworded.Err()) {
+	if !errors.Is(FromStatus(reworded.Err()), ErrNoSubscriber) {
 		t.Fatal("a reworded attach with no subscriber read as some other failure")
 	}
 }
@@ -67,10 +67,10 @@ func TestARewordedRefusalStillMatchesItsSentinel(t *testing.T) {
 // Catches a sentinel that claims every error sharing its code, such as a
 // switch with no conversation reading as an attach with no subscriber.
 func TestAnErrorSharingASentinelsCodeMatchesOnlyItsOwnSentinel(t *testing.T) {
-	if NoSubscriber(ToStatus(core.ErrNoConversation)) {
+	if errors.Is(FromStatus(ToStatus(core.ErrNoConversation)), ErrNoSubscriber) {
 		t.Fatal("a switch with no conversation read as an attach with no subscriber")
 	}
-	if NoSubscriber(status.Error(codes.FailedPrecondition, ErrNoSubscriber.Error())) {
+	if errors.Is(FromStatus(status.Error(codes.FailedPrecondition, ErrNoSubscriber.Error())), ErrNoSubscriber) {
 		t.Fatal("an error with the no-subscriber text and no reason read as one")
 	}
 	if back := FromStatus(ToStatus(ErrNoSubscriber)); errors.Is(back, core.ErrNoConversation) || errors.Is(back, core.ErrProfileUnswitchable) {

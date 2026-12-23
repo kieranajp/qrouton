@@ -70,6 +70,7 @@ message Event {
     Resync resync = 15;
     DashboardStatus dashboard = 16;
     CapabilityRequest capability_request = 17;
+    TerminalControl terminal_control = 22;
   }
 }
 

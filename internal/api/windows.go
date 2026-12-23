@@ -65,15 +65,15 @@ func (h *Hub) projectTabs(ctx context.Context, tabs *qroutonv1.Surfaces, choice 
 
 type windowService struct {
 	qroutonv1.UnimplementedWindowServiceServer
-	hub      *Hub
-	windows  *core.Windows
-	sessions *core.Sessions
+	hub       *Hub
+	windows   *core.Windows
+	terminals *terminalService
 }
 
 func (w *windowService) ListTerminals(_ context.Context, req *qroutonv1.ListTerminalsRequest) (*qroutonv1.ListTerminalsResponse, error) {
 	resp := &qroutonv1.ListTerminalsResponse{}
 	for _, terminal := range w.windows.Terminals(req.GetSession()) {
-		listed := &qroutonv1.SessionTerminal{TerminalId: terminal.ID, Kind: terminalKind(terminal.Kind)}
+		listed := &qroutonv1.SessionTerminal{Lifetime: w.terminals.hub.lifetime(terminal.ID), TerminalId: terminal.ID, Kind: terminalKind(terminal.Kind)}
 		if terminal.Size != nil {
 			listed.Size = &qroutonv1.TerminalSize{Cols: int32(terminal.Size.Cols), Rows: int32(terminal.Size.Rows)}
 		}
@@ -82,28 +82,8 @@ func (w *windowService) ListTerminals(_ context.Context, req *qroutonv1.ListTerm
 	return resp, nil
 }
 
-// Protocol 1 clients predating session targets omit the slug, and with no
-// session on screen they expect refused.
-func (w *windowService) target(ctx context.Context, session *string, refused error) (string, error) {
-	if session != nil {
-		return *session, nil
-	}
-	slug, view := w.hub.target(ctx)
-	if !view {
-		slug = w.sessions.Current().Slug()
-	}
-	if slug == "" {
-		return "", refused
-	}
-	return slug, nil
-}
-
-func (w *windowService) OpenShell(ctx context.Context, req *qroutonv1.WindowServiceOpenShellRequest) (*qroutonv1.WindowServiceOpenShellResponse, error) {
-	slug, err := w.target(ctx, req.Session, core.ErrNoShellCommand)
-	if err != nil {
-		return nil, err
-	}
-	id, err := w.windows.OpenShell(slug)
+func (w *windowService) OpenShell(_ context.Context, req *qroutonv1.WindowServiceOpenShellRequest) (*qroutonv1.WindowServiceOpenShellResponse, error) {
+	id, err := w.windows.OpenShell(req.GetSession())
 	if err != nil {
 		return nil, err
 	}
@@ -114,14 +94,7 @@ func (w *windowService) OpenDocument(ctx context.Context, req *qroutonv1.WindowS
 	if req.Line != nil && req.GetLine() < 1 {
 		return nil, ErrInvalidLine
 	}
-	if req.GetName() == "" {
-		return nil, core.ErrNoDocumentName
-	}
-	slug, err := w.target(ctx, req.Session, core.ErrNoEditorCommand)
-	if err != nil {
-		return nil, err
-	}
-	id, err := w.openDocument(ctx, slug, req.GetName(), req.GetLine())
+	id, err := w.openDocument(ctx, req.GetSession(), req.GetName(), req.GetLine())
 	if err != nil {
 		return nil, err
 	}
@@ -271,12 +244,12 @@ func (w *windowService) SaveAnswers(_ context.Context, req *qroutonv1.WindowServ
 	return &qroutonv1.WindowServiceSaveAnswersResponse{Hash: hash}, nil
 }
 
-func (w *windowService) SendSpecAnswers(_ context.Context, req *qroutonv1.WindowServiceSendSpecAnswersRequest) (*qroutonv1.WindowServiceSendSpecAnswersResponse, error) {
-	return &qroutonv1.WindowServiceSendSpecAnswersResponse{}, w.windows.SendSpecAnswers(req.GetWindowId())
+func (w *windowService) SendSpecAnswers(ctx context.Context, req *qroutonv1.WindowServiceSendSpecAnswersRequest) (*qroutonv1.WindowServiceSendSpecAnswersResponse, error) {
+	return &qroutonv1.WindowServiceSendSpecAnswersResponse{}, w.windows.SendSpecAnswers(req.GetWindowId(), w.terminals.fixedLine(ctx, req))
 }
 
-func (w *windowService) SendAuditTriage(_ context.Context, req *qroutonv1.WindowServiceSendAuditTriageRequest) (*qroutonv1.WindowServiceSendAuditTriageResponse, error) {
-	return &qroutonv1.WindowServiceSendAuditTriageResponse{}, w.windows.SendAuditTriage(req.GetWindowId())
+func (w *windowService) SendAuditTriage(ctx context.Context, req *qroutonv1.WindowServiceSendAuditTriageRequest) (*qroutonv1.WindowServiceSendAuditTriageResponse, error) {
+	return &qroutonv1.WindowServiceSendAuditTriageResponse{}, w.windows.SendAuditTriage(req.GetWindowId(), w.terminals.fixedLine(ctx, req))
 }
 
 func (w *windowService) OpenDocumentAt(ctx context.Context, req *qroutonv1.WindowServiceOpenDocumentAtRequest) (*qroutonv1.WindowServiceOpenDocumentAtResponse, error) {
@@ -290,6 +263,6 @@ func (w *windowService) OpenDocumentAt(ctx context.Context, req *qroutonv1.Windo
 	return &qroutonv1.WindowServiceOpenDocumentAtResponse{WindowId: id}, nil
 }
 
-func (w *windowService) SendTodoUpdate(_ context.Context, req *qroutonv1.WindowServiceSendTodoUpdateRequest) (*qroutonv1.WindowServiceSendTodoUpdateResponse, error) {
-	return &qroutonv1.WindowServiceSendTodoUpdateResponse{}, w.windows.SendTodoUpdate(req.GetWindowId())
+func (w *windowService) SendTodoUpdate(ctx context.Context, req *qroutonv1.WindowServiceSendTodoUpdateRequest) (*qroutonv1.WindowServiceSendTodoUpdateResponse, error) {
+	return &qroutonv1.WindowServiceSendTodoUpdateResponse{}, w.windows.SendTodoUpdate(req.GetWindowId(), w.terminals.fixedLine(ctx, req))
 }
