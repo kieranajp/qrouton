@@ -84,11 +84,9 @@ func TestOpenConfigWithNoOpenTextCommandWritesNothing(t *testing.T) {
 	}
 }
 
-// The local chime is the session's own notify script; ringing anything else
-// is silence the user never hears about.
-func TestTheLocalChimeRunsTheSessionsNotifyScript(t *testing.T) {
-	root := t.TempDir()
-	marker := filepath.Join(t.TempDir(), "rung")
+// plantNotifyScript leaves a session script that would create marker if run.
+func plantNotifyScript(t *testing.T, root, marker string) {
+	t.Helper()
 	script := sessionpaths.NotifyScript(root)
 	if err := os.MkdirAll(filepath.Dir(script), 0o755); err != nil {
 		t.Fatal(err)
@@ -96,12 +94,27 @@ func TestTheLocalChimeRunsTheSessionsNotifyScript(t *testing.T) {
 	if err := os.WriteFile(script, []byte("#!/bin/sh\ntouch "+marker+"\n"), 0o755); err != nil {
 		t.Fatal(err)
 	}
+}
 
-	newLocalClient(newFakeRenderer(), newStubBoot(), nil).Chime(root)
-	waitFor(t, "the notify script to run", func() bool {
-		_, err := os.Stat(marker)
-		return err == nil
-	})
+func exists(path string) bool {
+	_, err := os.Stat(path)
+	return err == nil
+}
+
+// Catches the window running a file the session holds, which its agent can write.
+func TestTheLocalChimeRunsTheBuiltInSoundAndNothingFromTheSession(t *testing.T) {
+	root, dir := t.TempDir(), t.TempDir()
+	planted, rung := filepath.Join(dir, "planted"), filepath.Join(dir, "rung")
+	plantNotifyScript(t, root, planted)
+	boot := newStubBoot()
+	boot.chime = []string{"/bin/sh", "-c", "touch " + rung}
+
+	newLocalClient(newFakeRenderer(), boot, nil).Chime(root)
+	waitFor(t, "the built-in sound to run", func() bool { return exists(rung) || exists(planted) })
+	time.Sleep(50 * time.Millisecond)
+	if exists(planted) {
+		t.Fatal("the chime ran the session's own script")
+	}
 }
 
 // The page shows a refusal's text and the core tests it against ErrUnavailable,

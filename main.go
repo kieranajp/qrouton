@@ -315,6 +315,8 @@ func (p workbenchPorts) CopyImage(path string) []string { return launch.CopyImag
 
 func (p workbenchPorts) CopyFile(path string) []string { return launch.CopyFileArgv(path) }
 
+func (p workbenchPorts) Chime() []string { return launch.ChimeArgv() }
+
 // Document reaches the same decision the agent's file tool does.
 func (p workbenchPorts) Document(sessionRoot, name string) (workbench.WindowOptions, error) {
 	return launch.DocumentWindow(sessionRoot, name, editorFor(p.cfg.Snapshot()), workbench.LineSpan{})

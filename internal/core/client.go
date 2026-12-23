@@ -15,8 +15,7 @@ type WorkbenchClient interface {
 	Raise()
 	SessionShown(root string)
 	Supports(Capability) bool
-	// Chime takes the session root because the local client rings that
-	// session's own notify script.
+	// Chime names the session asking. The sound is the client's own.
 	Chime(sessionRoot string)
 }
 

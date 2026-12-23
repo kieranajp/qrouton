@@ -11,7 +11,6 @@ import (
 
 	qroutonv1 "github.com/kieranajp/qrouton/internal/api/gen/qrouton/v1"
 	"github.com/kieranajp/qrouton/internal/core"
-	"github.com/kieranajp/qrouton/internal/sessionpaths"
 	"google.golang.org/grpc"
 )
 
@@ -179,19 +178,13 @@ func TestFocusedAndTheChimeReachThisMachineThroughTheStream(t *testing.T) {
 	if remote.Focused() {
 		t.Fatal("Focused with the window behind answered true")
 	}
-	rung := filepath.Join(t.TempDir(), "rung")
-	script := sessionpaths.NotifyScript(a.opts.SessionRoot)
-	if err := os.MkdirAll(filepath.Dir(script), 0o755); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(script, []byte("#!/bin/sh\ntouch "+rung+"\n"), 0o755); err != nil {
-		t.Fatal(err)
-	}
+	planted := filepath.Join(t.TempDir(), "planted")
+	plantNotifyScript(t, a.opts.SessionRoot, planted)
 	remote.Chime(a.opts.SessionRoot)
-	waitFor(t, "the notify script to run", func() bool {
-		_, err := os.Stat(rung)
-		return err == nil
-	})
+	waitFor(t, "the built-in sound to run", func() bool { return exists(a.rung) })
+	if exists(planted) {
+		t.Fatal("the chime ran the session's own script")
+	}
 }
 
 // Catches the daemon's news stopping at the event stream.

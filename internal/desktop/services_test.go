@@ -199,6 +199,7 @@ type adapterWorkbench struct {
 	opts   Options
 	host   workbench.WindowHost
 	marker string
+	rung   string
 }
 
 func newAdapterWorkbench(t *testing.T, argv ...string) *adapterWorkbench {
@@ -214,6 +215,8 @@ func newAdapterWorkbench(t *testing.T, argv ...string) *adapterWorkbench {
 	boot.copyPic = func(path string) []string {
 		return []string{"/bin/sh", "-c", `printf image > "$1"`, "sh", marker}
 	}
+	rung := filepath.Join(t.TempDir(), "rung")
+	boot.chime = []string{"/bin/sh", "-c", `: > "$1"`, "sh", rung}
 	r := newFakeRenderer()
 	kernel := testWorkbench(t, r, &opts)
 	in := translate(t, kernel, &opts, r)
@@ -225,7 +228,7 @@ func newAdapterWorkbench(t *testing.T, argv ...string) *adapterWorkbench {
 	}
 	socket := boot.socketOf(t, opts.SessionRoot)
 	host := (workbench.Handle{Socket: socket, SessionRoot: opts.SessionRoot}).WindowHost()
-	return &adapterWorkbench{kernel: kernel, in: in, r: r, boot: boot, opts: opts, host: host, marker: marker}
+	return &adapterWorkbench{kernel: kernel, in: in, r: r, boot: boot, opts: opts, host: host, marker: marker, rung: rung}
 }
 
 // acking draws terminal output at once and says so, as the page does.

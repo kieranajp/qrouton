@@ -7,7 +7,6 @@ import (
 	"time"
 
 	"github.com/kieranajp/qrouton/internal/core"
-	"github.com/kieranajp/qrouton/internal/sessionpaths"
 )
 
 // localClient is the machine the workbench runs on: the conversation window
@@ -44,7 +43,9 @@ func (c *localClient) Supports(capability core.Capability) bool {
 		return len(c.launcher.CopyFile("")) > 0
 	case core.CapabilityChooseDirectory:
 		return c.choose != nil
-	case core.CapabilityWindow, core.CapabilityChime:
+	case core.CapabilityChime:
+		return len(c.launcher.Chime()) > 0
+	case core.CapabilityWindow:
 		return true
 	}
 	return false
@@ -117,8 +118,13 @@ func (c *localClient) ChooseDirectory(showHidden bool) (string, error) {
 	return c.choose(showHidden)
 }
 
-func (c *localClient) Chime(sessionRoot string) {
-	cmd := exec.Command(sessionpaths.NotifyScript(sessionRoot))
+// Chime runs nothing from the session, whose files its agent can write.
+func (c *localClient) Chime(string) {
+	argv := c.launcher.Chime()
+	if len(argv) == 0 {
+		return
+	}
+	cmd := exec.Command(argv[0], argv[1:]...)
 	if err := cmd.Start(); err != nil {
 		return
 	}
