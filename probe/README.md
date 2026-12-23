@@ -11,8 +11,8 @@ From the repo root, with the [desktop prerequisites](../README.md) installed, ru
 make probe-check
 ```
 
-It builds the probe, runs its own tests and fails unless the test below ran and
-passed.
+It builds the probe, runs its own tests and fails unless the test below
+and the one that kills a desktop beside a real daemon both ran and passed.
 
 [The test](../internal/desktop/probe_test.go) opens a private socket on the
 test server. It runs the probe as a second client, drives the same PTY and

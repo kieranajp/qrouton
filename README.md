@@ -142,14 +142,25 @@ Close the window and your agents, shells and tabs keep running. Open qrouton
 again to attach to the same daemon. A ticket sent from Linear or the terminal
 opens a window if none is attached.
 
-To stop the daemon, finish any work you want to keep. Look up `pid` in
-`/tmp/qrouton-sock/$(id -u)/active-workbench.json`, check with `ps -p PID`
-that it still names the qrouton daemon, then run `kill -TERM PID` with that
-number. **This stops every session on the host.** The next launch starts a
-new daemon. An upgrade that changes the protocol waits for you to do this.
+Each launch from a terminal also gives the daemon that terminal's environment,
+for agents started from then on, and applies any edits to `config.json`. A
+launch by another program, such as Linear, never replaces a terminal's
+environment. `--runner` only counts when the daemon starts.
 
-A new sessions root or a change to thoughts folders can need a fresh daemon.
-Close other windows, unload sessions and let session creation finish first.
+After an upgrade, the next launch moves an idle daemon to the new build. Idle
+means no agent, tab process or session start is running. Otherwise qrouton says
+it is still on the old build. Its agents keep using a copy of that build in
+`~/.cache/qrouton/bin`. A new sessions root or a change to thoughts folders
+waits for an idle daemon in the same way.
+
+If the daemon dies, an open window looks for the next one, or starts it. After
+three failed starts it tells you why and stops trying.
+
+To stop the daemon, finish any work you want to keep and close its windows.
+Look up `pid` in `/tmp/qrouton-sock/$(id -u)/active-workbench.json`, check with
+`ps -p PID` that it still names the qrouton daemon, then run `kill -TERM PID`
+with that number. **This stops every session on the host.** The daemon's log
+sits beside that file, and `qrouton` prints its path on every launch.
 
 ## macOS installation
 

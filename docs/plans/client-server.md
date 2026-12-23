@@ -164,11 +164,13 @@ Move ownership once the two-client test passes. Publish readiness after both soc
 - [x] `cargo build --locked --manifest-path probe/Cargo.toml && QROUTON_TEST_PROBE="$PWD/probe/target/debug/qrouton-probe" go test -count=1 -v -run '^TestDaemonSurvivesDesktop$' .` — require the original child to accept input after takeover.
 - [x] `GOCACHE=/tmp/qrouton-go-cache make check`
 
-Verified on Linux with the real Rust process and a headless desktop. Killing the desktop left the original child accepting input after takeover and reconnect. Quitting normally let another desktop type into both the conversation and the shell without waiting for grace. The daemon refuses to replace itself with another desktop attached or a session running or starting.
+Verified on Linux with the real Rust process and a headless desktop. Killing the desktop left the original child accepting input after takeover and reconnect. Quitting normally let another desktop type into both the conversation and the shell without waiting for grace. The daemon refuses to replace itself while a session is running or starting.
 
 ### See
 
 - [ ] Watch a running conversation at a narrower width. The desktop keeps its columns. Take over the conversation and type into the desktop's neighbouring shell. Close and reopen the desktop. Both children should still be there.
+
+Review then changed three things. A build mismatch replaces an idle daemon, still never a busy one. A window whose daemon dies finds or starts the next, at most three times. A terminal launch refreshes the environment and applies edits to `config.json`.
 
 ## Closing checklist
 

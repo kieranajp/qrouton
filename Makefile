@@ -99,12 +99,13 @@ proto-check:
 	after=$$(find $(PROTOGEN) -type f | sort | xargs sha256sum); \
 	test "$$before" = "$$after" || { echo "$(PROTOGEN) is stale: run make proto"; exit 1; }
 
-# go test passes a skipped or missing test, so the run must name the one it ran.
+# go test passes a skipped or missing test, so the run must name each one it ran.
 probe-check: front
 	cargo test --locked --manifest-path probe/Cargo.toml
 	cargo build --locked --manifest-path probe/Cargo.toml
-	QROUTON_TEST_PROBE="$(CURDIR)/$(PROBE)" go test -count=1 -v -run '^TestRustProbe$$' ./internal/desktop > $(PROBE).log 2>&1; \
-	status=$$?; cat $(PROBE).log; test $$status -eq 0 && grep -q '^--- PASS: TestRustProbe ' $(PROBE).log
+	QROUTON_TEST_PROBE="$(CURDIR)/$(PROBE)" go test -count=1 -v -run '^(TestRustProbe|TestDaemonSurvivesDesktop)$$' ./internal/desktop . > $(PROBE).log 2>&1; \
+	status=$$?; cat $(PROBE).log; test $$status -eq 0 && \
+	grep -q '^--- PASS: TestRustProbe ' $(PROBE).log && grep -q '^--- PASS: TestDaemonSurvivesDesktop ' $(PROBE).log
 
 comment-check: $(FRONTEND)/node_modules
 	go run ./cmd/commentdiscipline -policy comment-discipline.json -root .
