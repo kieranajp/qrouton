@@ -2,9 +2,9 @@ package core
 
 import (
 	"context"
-	"os"
 	"time"
 
+	"github.com/kieranajp/qrouton/internal/environ"
 	"github.com/kieranajp/qrouton/internal/userscope"
 	"github.com/kieranajp/qrouton/internal/workbench"
 )
@@ -240,4 +240,4 @@ func (t *terminals) pollForeground() {
 	}
 }
 
-func terminalEnv() []string { return WithTerminalEnv(os.Environ()) }
+func terminalEnv() []string { return WithTerminalEnv(environ.Environ()) }

@@ -15,6 +15,8 @@ import (
 	"sync/atomic"
 	"syscall"
 	"time"
+
+	"github.com/kieranajp/qrouton/internal/environ"
 )
 
 // gitCommand runs git in a session of its own with stdin on the null device, so
@@ -23,7 +25,7 @@ import (
 // SSH child dies with it; WaitDelay later kills a git that ignores it.
 func gitCommand(ctx context.Context, args ...string) *exec.Cmd {
 	cmd := exec.CommandContext(ctx, gitBin, args...)
-	cmd.Env = append(os.Environ(), gitNoPromptEnv)
+	cmd.Env = append(environ.Environ(), gitNoPromptEnv)
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
 	cmd.Cancel = func() error {
 		if err := syscall.Kill(-cmd.Process.Pid, syscall.SIGTERM); errors.Is(err, syscall.ESRCH) {

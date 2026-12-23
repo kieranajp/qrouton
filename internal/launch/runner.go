@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"io/fs"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -14,6 +13,7 @@ import (
 	"github.com/kieranajp/qrouton/internal/agentevent"
 	"github.com/kieranajp/qrouton/internal/codex"
 	"github.com/kieranajp/qrouton/internal/config"
+	"github.com/kieranajp/qrouton/internal/environ"
 	"github.com/kieranajp/qrouton/internal/session"
 	"github.com/kieranajp/qrouton/internal/sessionpaths"
 	"github.com/kieranajp/qrouton/internal/workbench"
@@ -189,7 +189,7 @@ func promptBehindFlag(flag string) func([]string, string) []string {
 	return func(argv []string, message string) []string { return append(argv, flag, message) }
 }
 
-var findExecutable = exec.LookPath
+var findExecutable = environ.LookPath
 
 // Runners applies configured overrides to qrouton's supported runners and
 // reports which are installed. An override naming something qrouton cannot wire

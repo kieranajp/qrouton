@@ -4,13 +4,13 @@ import (
 	"encoding/json"
 	"fmt"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"strconv"
 	"strings"
 
 	"github.com/google/shlex"
 	"github.com/kieranajp/qrouton/internal/config"
+	"github.com/kieranajp/qrouton/internal/environ"
 	"github.com/kieranajp/qrouton/internal/sessionpaths"
 )
 
@@ -28,25 +28,25 @@ func ResolveEditor(configured []string) (EditorCommand, error) {
 		if paths != 1 {
 			return EditorCommand{}, ErrEditorPlaceholder
 		}
-		if _, err := exec.LookPath(configured[0]); err != nil {
+		if _, err := environ.LookPath(configured[0]); err != nil {
 			return EditorCommand{}, fmt.Errorf("editor %q is not installed", configured[0])
 		}
 		return EditorCommand{Argv: append([]string(nil), configured...), Template: true}, nil
 	}
 	for _, key := range editorEnvVars {
-		if value := strings.TrimSpace(os.Getenv(key)); value != "" {
+		if value := strings.TrimSpace(environ.Getenv(key)); value != "" {
 			argv, err := shlex.Split(value)
 			if err != nil || len(argv) == 0 {
 				return EditorCommand{}, fmt.Errorf("%s is not a valid editor command: %w", key, err)
 			}
-			if _, err := exec.LookPath(argv[0]); err != nil {
+			if _, err := environ.LookPath(argv[0]); err != nil {
 				return EditorCommand{}, fmt.Errorf("%s editor %q is not installed", key, argv[0])
 			}
 			return EditorCommand{Argv: argv}, nil
 		}
 	}
 	for _, name := range fallbackEditors {
-		if path, err := exec.LookPath(name); err == nil {
+		if path, err := environ.LookPath(name); err == nil {
 			return EditorCommand{Argv: []string{path, linePlaceholderArg, pathPlaceholder}, Template: true}, nil
 		}
 	}

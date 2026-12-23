@@ -4,10 +4,10 @@ import (
 	"context"
 	"errors"
 	"os"
-	"os/exec"
 	"runtime"
 	"sync"
 
+	"github.com/kieranajp/qrouton/internal/environ"
 	"github.com/kieranajp/qrouton/internal/vault"
 )
 
@@ -60,7 +60,7 @@ func newOllama(client OllamaClient, model string, events Events, installed func(
 }
 
 func ollamaInstalled() bool {
-	if _, err := exec.LookPath(ollamaBinary); err == nil {
+	if _, err := environ.LookPath(ollamaBinary); err == nil {
 		return true
 	}
 	if runtime.GOOS != "darwin" {

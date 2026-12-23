@@ -5,6 +5,7 @@ import (
 	"os"
 	"runtime"
 
+	"github.com/kieranajp/qrouton/internal/environ"
 	"github.com/kieranajp/qrouton/internal/sessionpaths"
 	"github.com/kieranajp/qrouton/internal/workbench"
 )
@@ -70,5 +71,5 @@ func Launch(dir string, runner Runner, qroutonBin, socket string, editor EditorC
 	}
 	handle := workbench.Handle{Socket: socket, SessionRoot: dir}
 	return superviseArgv(qroutonBin, dir, runner, handle, editor, resume),
-		workbench.WithEnv(os.Environ(), EditorEnvVar, editor.Marshal()), nil
+		workbench.WithEnv(environ.Environ(), EditorEnvVar, editor.Marshal()), nil
 }
