@@ -63,6 +63,7 @@ func Serve(kernel *core.Core, remote *Remote, socket, build string) (*InProcess,
 	}
 	listener := bufconn.Listen(bufferSize)
 	hub, ids := remote.hub, &remote.hub.clients
+	hub.adopted = func() { kernel.Sessions.Follow(hub.followed) }
 	server := grpc.NewServer(
 		grpc.WaitForHandlers(true),
 		grpc.MaxRecvMsgSize(maxMessage),
@@ -70,23 +71,23 @@ func Serve(kernel *core.Core, remote *Remote, socket, build string) (*InProcess,
 		grpc.ChainUnaryInterceptor(ids.unary, validReplies),
 		grpc.StreamInterceptor(ids.stream),
 	)
-	qroutonv1.RegisterWorkbenchServiceServer(server, &workbenchService{build: build, clients: ids, core: kernel})
-	qroutonv1.RegisterEventServiceServer(server, &eventService{hub: hub})
+	qroutonv1.RegisterWorkbenchServiceServer(server, &workbenchService{hub: hub, build: build, clients: ids, core: kernel})
+	qroutonv1.RegisterEventServiceServer(server, &eventService{hub: hub, core: kernel})
 	qroutonv1.RegisterCapabilityServiceServer(server, &capabilityService{remote: remote})
 	qroutonv1.RegisterTerminalServiceServer(server, &terminalService{core: kernel, hub: hub})
-	qroutonv1.RegisterWindowServiceServer(server, &windowService{windows: kernel.Windows, sessions: kernel.Sessions})
+	qroutonv1.RegisterWindowServiceServer(server, &windowService{hub: hub, windows: kernel.Windows, sessions: kernel.Sessions})
 	qroutonv1.RegisterAssetServiceServer(server, &assetService{windows: kernel.Windows})
 	qroutonv1.RegisterSessionServiceServer(server, &sessionService{remote: remote, sessions: kernel.Sessions, assembly: kernel.Assembly})
 	qroutonv1.RegisterBugReportServiceServer(server, &bugReportService{reports: kernel.BugReports})
-	qroutonv1.RegisterChromeServiceServer(server, &chromeService{chrome: kernel.Chrome})
+	qroutonv1.RegisterChromeServiceServer(server, &chromeService{hub: hub, chrome: kernel.Chrome})
 	qroutonv1.RegisterDashboardServiceServer(server, &dashboardService{dashboard: kernel.Dashboard})
-	qroutonv1.RegisterAssemblyServiceServer(server, &assemblyService{assembly: kernel.Assembly})
+	qroutonv1.RegisterAssemblyServiceServer(server, &assemblyService{hub: hub, assembly: kernel.Assembly})
 	qroutonv1.RegisterRepositoryServiceServer(server, &repositoryService{repos: kernel.Repositories, orgs: kernel.Orgs})
 	qroutonv1.RegisterPickerServiceServer(server, &pickerService{picker: kernel.Picker})
 	qroutonv1.RegisterSettingsServiceServer(server, &settingsService{remote: remote, settings: kernel.Settings})
 	qroutonv1.RegisterFirstRunServiceServer(server, &firstRunService{firstRun: kernel.FirstRun})
 	qroutonv1.RegisterPlacementServiceServer(server, &placementService{placement: kernel.Placement})
-	qroutonv1.RegisterProfileServiceServer(server, &profileService{profiles: kernel.Profiles})
+	qroutonv1.RegisterProfileServiceServer(server, &profileService{hub: hub, profiles: kernel.Profiles})
 	if kernel.Ollama != nil {
 		qroutonv1.RegisterOllamaServiceServer(server, &ollamaService{ollama: kernel.Ollama})
 	}
@@ -122,6 +123,7 @@ func (p *InProcess) Close() {
 		}
 		p.server.Stop()
 		<-p.served
+		p.remote.hub.adopting.Wait()
 		p.core.Shutdown()
 	})
 }

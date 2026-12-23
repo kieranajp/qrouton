@@ -8,6 +8,7 @@ import (
 )
 
 type assemblyService struct {
+	hub *Hub
 	qroutonv1.UnimplementedAssemblyServiceServer
 	assembly *core.Assembly
 }
@@ -59,6 +60,6 @@ func (a *assemblyService) End(_ context.Context, req *qroutonv1.AssemblyServiceE
 
 // Create ignores its caller's context: a clone runs on the core's, and Close
 // cancels it before it waits for this handler.
-func (a *assemblyService) Create(_ context.Context, req *qroutonv1.AssemblyServiceCreateRequest) (*qroutonv1.AssemblyServiceCreateResponse, error) {
-	return &qroutonv1.AssemblyServiceCreateResponse{}, a.assembly.Create(req.GetDraft())
+func (a *assemblyService) Create(ctx context.Context, req *qroutonv1.AssemblyServiceCreateRequest) (*qroutonv1.AssemblyServiceCreateResponse, error) {
+	return &qroutonv1.AssemblyServiceCreateResponse{}, a.assembly.CreateFor(req.GetDraft(), a.hub.present(ctx))
 }

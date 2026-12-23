@@ -257,7 +257,16 @@ func (p *Profiles) stop() { p.probing.close(nil) }
 // SignIn opens the runner's login in a tab of the session on screen and
 // answers the tab's id, whose exit says the login has finished.
 func (p *Profiles) SignIn(runner, id string) (string, error) {
-	owner := p.sessions.Current()
+	return p.signIn(p.sessions.Current().Slug(), runner, id, true)
+}
+
+// SignInFor leaves the choice of tab to the view that asked to sign in.
+func (p *Profiles) SignInFor(slug, runner, id string) (string, error) {
+	return p.signIn(slug, runner, id, false)
+}
+
+func (p *Profiles) signIn(slug, runner, id string, selectTab bool) (string, error) {
+	owner := p.sessions.BySlug(slug)
 	if owner == nil || owner.Root() == "" {
 		return "", ErrNoSessionShown
 	}
@@ -286,6 +295,6 @@ func (p *Profiles) SignIn(runner, id string) (string, error) {
 		Icon:    workbench.IconCommand,
 		Cwd:     owner.Root(),
 		Command: argv,
-		Select:  true,
+		Select:  selectTab,
 	})
 }

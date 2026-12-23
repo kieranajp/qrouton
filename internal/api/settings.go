@@ -25,7 +25,23 @@ func (s *settingsService) Save(_ context.Context, req *qroutonv1.SettingsService
 	return &qroutonv1.SettingsServiceSaveResponse{Result: result}, nil
 }
 
-func (s *settingsService) AdjustUIScale(_ context.Context, req *qroutonv1.SettingsServiceAdjustUIScaleRequest) (*qroutonv1.SettingsServiceAdjustUIScaleResponse, error) {
+func (s *settingsService) AdjustUIScale(ctx context.Context, req *qroutonv1.SettingsServiceAdjustUIScaleRequest) (*qroutonv1.SettingsServiceAdjustUIScaleResponse, error) {
+	h := s.remote.hub
+	h.mu.Lock()
+	id := clientID(ctx)
+	if known := h.byID[id]; known != nil && known.view && h.follower != id {
+		defer h.mu.Unlock()
+		scale, err := core.NextUIScale(known.scale, req.GetAction())
+		if err != nil {
+			return nil, err
+		}
+		if scale != known.scale {
+			known.scale = scale
+			h.deliverLocked(h.subs[id], &qroutonv1.Event{Payload: &qroutonv1.Event_UiScale{UiScale: &qroutonv1.UIScaleChanged{Scale: int32(scale)}}})
+		}
+		return &qroutonv1.SettingsServiceAdjustUIScaleResponse{Scale: int32(scale)}, nil
+	}
+	h.mu.Unlock()
 	scale, err := s.settings.AdjustUIScale(req.GetAction())
 	if err != nil {
 		return nil, err

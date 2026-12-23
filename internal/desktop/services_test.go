@@ -529,7 +529,7 @@ func windowsRows() []adapterRow {
 			if err := (&Windows{windows: a.in.windows}).Select(a.slug(), first); err != nil {
 				t.Fatal(err)
 			}
-			if got := a.kernel.Windows.Surfaces(a.slug()).Selected; got != first {
+			if got := pageOf(t)((&Windows{windows: a.in.windows}).Surfaces(a.slug()))["selected"]; got != first {
 				t.Fatalf("Select left %q selected", got)
 			}
 		}},
@@ -1203,7 +1203,8 @@ func profilesRows() []adapterRow {
 			a.boot.signIn = func(string, config.RunnerProfile) ([]string, error) {
 				return []string{"/bin/sh", "-c", `printf signed > "$1"`, "sh", a.marker}, nil
 			}
-			if _, err := (&Profiles{profiles: a.in.profiles}).SignIn("claude", ""); err != nil {
+			a.pageWindows(t)
+			if _, err := (&Profiles{profiles: a.in.profiles, chrome: a.in.chrome}).SignIn("claude", ""); err != nil {
 				t.Fatal(err)
 			}
 			a.marked(t, "signed")

@@ -527,6 +527,7 @@ func (s *Settings) InstallLinear() (json.RawMessage, error) {
 type chooser func(showHidden bool) (string, error)
 
 type Profiles struct {
+	chrome   *Chrome
 	profiles qroutonv1.ProfileServiceClient
 	choose   chooser
 }
@@ -566,7 +567,7 @@ func (p *Profiles) Status() (json.RawMessage, error) {
 }
 
 func (p *Profiles) SignIn(runner, id string) (string, error) {
-	resp, err := p.profiles.SignIn(context.Background(), &qroutonv1.ProfileServiceSignInRequest{Runner: runner, Id: id})
+	resp, err := p.profiles.SignIn(context.Background(), &qroutonv1.ProfileServiceSignInRequest{Runner: runner, Id: id, Session: p.chrome.target()})
 	return resp.GetWindowId(), api.FromStatus(err)
 }
 

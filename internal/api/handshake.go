@@ -46,6 +46,11 @@ func Build(version string) string {
 const clientGrace = 30 * time.Second
 
 type client struct {
+	viewState
+	view bool
+	// wantsHost marks a view that would follow the host if nobody else did.
+	wantsHost    bool
+	scale        int
 	expiry       *time.Timer
 	name         string
 	build        string
@@ -55,10 +60,11 @@ type client struct {
 }
 
 type clients struct {
-	mu       sync.Mutex
-	byID     map[string]*client
-	instance string
-	hello    uint64
+	expiredLocked func(id string)
+	mu            sync.Mutex
+	byID          map[string]*client
+	instance      string
+	hello         uint64
 }
 
 func (c *clients) add(next client) string {
@@ -84,6 +90,9 @@ func (c *clients) expireLocked(id string) {
 		defer c.mu.Unlock()
 		if known.expiry == timer {
 			delete(c.byID, id)
+			if c.expiredLocked != nil {
+				c.expiredLocked(id)
+			}
 		}
 	})
 	known.expiry = timer
@@ -127,6 +136,7 @@ func (c *clients) known(ctx context.Context) bool {
 }
 
 type workbenchService struct {
+	hub *Hub
 	qroutonv1.UnimplementedWorkbenchServiceServer
 	build   string
 	clients *clients
@@ -184,24 +194,28 @@ func (i identified) NewStream(ctx context.Context, desc *grpc.StreamDesc, method
 	return i.conn.NewStream(metadata.AppendToOutgoingContext(ctx, ClientHeader, i.id()), desc, method, opts...)
 }
 
-func (w *workbenchService) Offer(_ context.Context, req *qroutonv1.WorkbenchServiceOfferRequest) (*qroutonv1.WorkbenchServiceOfferResponse, error) {
-	outcome, err := w.core.Offer(req.GetUrl(), req.GetPrompt())
+func (w *workbenchService) Offer(ctx context.Context, req *qroutonv1.WorkbenchServiceOfferRequest) (*qroutonv1.WorkbenchServiceOfferResponse, error) {
+	outcome, err := w.core.Assembly.OfferFor(req.GetUrl(), req.GetPrompt(), w.hub.present(ctx))
 	if err != nil {
 		return nil, err
 	}
 	return &qroutonv1.WorkbenchServiceOfferResponse{Outcome: outcome}, nil
 }
 
-func (w *workbenchService) CurrentSession(context.Context, *qroutonv1.WorkbenchServiceCurrentSessionRequest) (*qroutonv1.WorkbenchServiceCurrentSessionResponse, error) {
+func (w *workbenchService) CurrentSession(ctx context.Context, _ *qroutonv1.WorkbenchServiceCurrentSessionRequest) (*qroutonv1.WorkbenchServiceCurrentSessionResponse, error) {
 	resp := &qroutonv1.WorkbenchServiceCurrentSessionResponse{}
-	if shown := w.core.Sessions.Current(); shown != nil {
+	shown := w.core.Sessions.Current()
+	if slug, view := w.hub.target(ctx); view {
+		shown = w.core.Sessions.BySlug(slug)
+	}
+	if shown != nil {
 		resp.Root = []byte(shown.Root())
 	}
 	return resp, nil
 }
 
-func (w *workbenchService) OpenSession(_ context.Context, req *qroutonv1.WorkbenchServiceOpenSessionRequest) (*qroutonv1.WorkbenchServiceOpenSessionResponse, error) {
-	if err := w.core.OpenSession(string(req.GetRoot()), req.GetResume()); err != nil {
+func (w *workbenchService) OpenSession(ctx context.Context, req *qroutonv1.WorkbenchServiceOpenSessionRequest) (*qroutonv1.WorkbenchServiceOpenSessionResponse, error) {
+	if err := w.core.OpenSessionFor(string(req.GetRoot()), req.GetResume(), w.hub.present(ctx)); err != nil {
 		return nil, err
 	}
 	return &qroutonv1.WorkbenchServiceOpenSessionResponse{}, nil

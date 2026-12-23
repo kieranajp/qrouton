@@ -1,6 +1,9 @@
 package api
 
 import (
+	"sync"
+	"sync/atomic"
+
 	"google.golang.org/protobuf/proto"
 
 	qroutonv1 "github.com/kieranajp/qrouton/internal/api/gen/qrouton/v1"
@@ -13,12 +16,25 @@ const (
 	backlogSize   = 1024
 	backlogBytes  = 16 << 20
 	queueSize     = 4096
+	queueBytes    = 32 << 20
 	coalesceLimit = 64 << 10
 )
 
 // Hub numbers every core event and fans it out to each subscriber's queue.
 // Terminal events stay out of the backlog: a terminal resumes by offset.
 type Hub struct {
+	host string
+	// follower is the client whose view host launches navigate. It keeps the
+	// place until its id expires.
+	follower string
+	// adopted makes the follower's session the host's, once a new one takes over.
+	adopted      func()
+	adopting     sync.WaitGroup
+	cachedChrome map[string]*qroutonv1.ChromeFields
+	cachedTabs   map[string]*qroutonv1.Surfaces
+	cachedTrees  map[string]*qroutonv1.AgentTreeChanged
+	choices      map[string]uint64
+	tabOwners    map[string]string
 	clients
 	seq     uint64
 	backlog []backlogged
@@ -29,11 +45,17 @@ type Hub struct {
 }
 
 type backlogged struct {
-	event *qroutonv1.Event
-	size  int
+	view   *string
+	owner  string
+	choice uint64
+	event  *qroutonv1.Event
+	size   int
 }
 
 type subscriber struct {
+	*viewState
+	follow       bool
+	queued       atomic.Int64
 	capabilities []string
 	client       string
 	queue        chan *qroutonv1.Event
@@ -45,26 +67,36 @@ type subscriber struct {
 var _ core.Events = (*Hub)(nil)
 
 func NewHub() *Hub {
-	return &Hub{
-		clients: clients{instance: randomid.Hex(16), byID: map[string]*client{}},
-		subs:    map[string]*subscriber{},
+	h := &Hub{
+		cachedChrome: map[string]*qroutonv1.ChromeFields{},
+		cachedTabs:   map[string]*qroutonv1.Surfaces{},
+		cachedTrees:  map[string]*qroutonv1.AgentTreeChanged{},
+		choices:      map[string]uint64{},
+		tabOwners:    map[string]string{},
+		clients:      clients{instance: randomid.Hex(16), byID: map[string]*client{}},
+		subs:         map[string]*subscriber{},
 	}
+	h.expiredLocked = h.leaveLocked
+	return h
 }
 
-func (h *Hub) publish(event *qroutonv1.Event) {
+func (h *Hub) publish(event *qroutonv1.Event) { h.publishItem(backlogged{event: event}) }
+
+func (h *Hub) publishItem(item backlogged) {
+	event := item.event
 	validStrings(event.ProtoReflect())
 	terminal := event.GetTerminalOutput() != nil || event.GetTerminalExit() != nil
-	size := 0
 	if !terminal {
-		size = proto.Size(event)
+		item.size = proto.Size(event)
 	}
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	h.seq++
 	event.Seq = h.seq
 	if !terminal {
-		h.backlog = append(h.backlog, backlogged{event: event, size: size})
-		h.held += size
+		h.rememberLocked(&item)
+		h.backlog = append(h.backlog, item)
+		h.held += item.size
 		for len(h.backlog) > backlogSize || h.held > backlogBytes {
 			h.evicted = h.backlog[0].event.Seq
 			h.held -= h.backlog[0].size
@@ -72,7 +104,9 @@ func (h *Hub) publish(event *qroutonv1.Event) {
 		}
 	}
 	for _, sub := range h.subs {
-		h.enqueueLocked(sub, event)
+		if projected := sub.project(item); projected != nil {
+			h.enqueueLocked(sub, projected)
+		}
 	}
 }
 
@@ -94,6 +128,10 @@ func (h *Hub) deliverLocked(sub *subscriber, event *qroutonv1.Event) bool {
 }
 
 func (h *Hub) enqueueLocked(sub *subscriber, event *qroutonv1.Event) bool {
+	if sub.queued.Add(int64(proto.Size(event))) > queueBytes {
+		h.dropLocked(sub, ErrSubscriberBehind)
+		return false
+	}
 	select {
 	case sub.queue <- event:
 		return true
@@ -103,10 +141,24 @@ func (h *Hub) enqueueLocked(sub *subscriber, event *qroutonv1.Event) bool {
 	}
 }
 
+// opensAt is the scale a client's page starts from, which its first zoom steps off.
+func (h *Hub) opensAt(client string, scale int) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	if known := h.byID[client]; known != nil && known.scale == 0 {
+		known.scale = scale
+	}
+}
+
+func (h *Hub) subscribe(client string, after uint64) (*subscriber, []*qroutonv1.Event, *qroutonv1.Event, uint64) {
+	return h.subscribeView(client, &qroutonv1.SubscribeRequest{AfterSeq: after})
+}
+
 // subscribe registers a queue and, under the same lock, takes what it missed
 // after after, so nothing falls between the backlog and the queue. now is the
 // last seq the queue will not carry.
-func (h *Hub) subscribe(client string, after uint64) (sub *subscriber, missed []*qroutonv1.Event, resync *qroutonv1.Event, now uint64) {
+func (h *Hub) subscribeView(client string, req *qroutonv1.SubscribeRequest) (sub *subscriber, missed []*qroutonv1.Event, resync *qroutonv1.Event, now uint64) {
+	after := req.GetAfterSeq()
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	known := h.byID[client]
@@ -123,6 +175,28 @@ func (h *Hub) subscribe(client string, after uint64) (sub *subscriber, missed []
 	sub = &subscriber{client: client, capabilities: known.capabilities, queue: make(chan *qroutonv1.Event, queueSize), done: make(chan struct{}),
 		pending: map[uint64]chan *qroutonv1.CapabilityServiceAnswerRequest{}}
 	h.subs[client] = sub
+	if req.Session != nil || known.view {
+		returning := known.view
+		known.view = true
+		sub.viewState = &known.viewState
+		if req.Session != nil && !sub.moved {
+			sub.slug = req.GetSession()
+		}
+		sub.moved = false
+		known.wantsHost = req.GetFollowHost()
+		if known.wantsHost && h.follower == "" && returning {
+			h.followLocked(sub)
+		} else if known.wantsHost && h.follower == "" {
+			h.follower = client
+		}
+		if h.follower == client && !sub.follow {
+			if known.wantsHost {
+				sub.follow, sub.slug = true, h.host
+			} else {
+				h.handOnLocked()
+			}
+		}
+	}
 	switch {
 	case after == 0 || after == h.seq:
 	case after > h.seq || after < h.evicted:
@@ -130,7 +204,9 @@ func (h *Hub) subscribe(client string, after uint64) (sub *subscriber, missed []
 	default:
 		for _, held := range h.backlog {
 			if held.event.Seq > after {
-				missed = append(missed, held.event)
+				if ev := sub.project(held); ev != nil {
+					missed = append(missed, ev)
+				}
 			}
 		}
 	}
@@ -181,7 +257,7 @@ func (h *Hub) AgentTree(slug string, tree status.AgentTree) {
 }
 
 func (h *Hub) WindowsOpened(s core.Surfaces) {
-	h.publish(&qroutonv1.Event{Payload: &qroutonv1.Event_WindowsOpened{WindowsOpened: surfaces(s)}})
+	h.publishItem(backlogged{event: &qroutonv1.Event{Payload: &qroutonv1.Event_WindowsOpened{WindowsOpened: surfaces(s)}}, choice: s.Choice})
 }
 
 func (h *Hub) WindowContent(id string, doc core.Document) {

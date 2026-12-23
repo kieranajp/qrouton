@@ -73,10 +73,6 @@ func (r *Remote) Raise() {
 	r.tell(core.CapabilityWindow, &qroutonv1.CapabilityRequest{Call: &qroutonv1.CapabilityRequest_Raise{Raise: &qroutonv1.RaiseCall{}}}, false)
 }
 
-func (r *Remote) SessionShown(root string) {
-	r.tell(core.CapabilityWindow, &qroutonv1.CapabilityRequest{Call: &qroutonv1.CapabilityRequest_SessionShown{SessionShown: &qroutonv1.SessionShownCall{Root: []byte(root)}}}, false)
-}
-
 // Chime rings on every client that can, since an agent asking for attention
 // belongs to no one client.
 func (r *Remote) Chime(sessionRoot string) {

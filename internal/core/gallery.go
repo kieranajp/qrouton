@@ -60,7 +60,7 @@ func (r *registry) lookupGalleryAsset(token string, index int) (galleryAssetRef,
 	return ref, found
 }
 
-func (r *registry) focusAsset(owner *SessionState, id string, index int) (workbench.AssetSelection, error) {
+func (r *registry) focusAsset(owner *SessionState, id string, index int, selects bool) (workbench.AssetSelection, error) {
 	r.assetFocusMu.Lock()
 	defer r.assetFocusMu.Unlock()
 	var selected workbench.AssetSelection
@@ -78,7 +78,9 @@ func (r *registry) focusAsset(owner *SessionState, id string, index int) (workbe
 		}
 		rendered.currentAsset = index
 		rendered.assetRevision++
-		r.selected[owner] = id
+		if selects {
+			r.chooseLocked(owner, id)
+		}
 		selected = workbench.AssetSelection{CurrentIndex: index, Count: len(rendered.assets), Revision: rendered.assetRevision}
 		doc = documentFor(window)
 		return nil

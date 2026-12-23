@@ -17,27 +17,32 @@ type sessionService struct {
 	assembly *core.Assembly
 }
 
-func (s *sessionService) Show(_ context.Context, req *qroutonv1.SessionServiceShowRequest) (*qroutonv1.SessionServiceShowResponse, error) {
-	return &qroutonv1.SessionServiceShowResponse{}, s.sessions.Show(req.GetSlug())
+func (s *sessionService) Show(ctx context.Context, req *qroutonv1.SessionServiceShowRequest) (*qroutonv1.SessionServiceShowResponse, error) {
+	return &qroutonv1.SessionServiceShowResponse{}, s.sessions.ShowFor(req.GetSlug(), s.remote.hub.present(ctx))
 }
 
-func (s *sessionService) Reload(_ context.Context, req *qroutonv1.SessionServiceReloadRequest) (*qroutonv1.SessionServiceReloadResponse, error) {
-	return &qroutonv1.SessionServiceReloadResponse{}, s.sessions.Reload(req.GetSlug())
+func (s *sessionService) Reload(ctx context.Context, req *qroutonv1.SessionServiceReloadRequest) (*qroutonv1.SessionServiceReloadResponse, error) {
+	return &qroutonv1.SessionServiceReloadResponse{}, s.sessions.ReloadFor(req.GetSlug(), s.remote.hub.present(ctx))
 }
 
 func (s *sessionService) Unload(_ context.Context, req *qroutonv1.SessionServiceUnloadRequest) (*qroutonv1.SessionServiceUnloadResponse, error) {
 	return &qroutonv1.SessionServiceUnloadResponse{}, s.sessions.Unload(req.GetSlug())
 }
 
-func (s *sessionService) ShowDashboard(context.Context, *qroutonv1.SessionServiceShowDashboardRequest) (*qroutonv1.SessionServiceShowDashboardResponse, error) {
-	s.sessions.ShowDashboard()
+func (s *sessionService) ShowDashboard(ctx context.Context, _ *qroutonv1.SessionServiceShowDashboardRequest) (*qroutonv1.SessionServiceShowDashboardResponse, error) {
+	if view := s.remote.hub.present(ctx); view != nil {
+		view(nil)
+		s.sessions.Touch()
+	} else {
+		s.sessions.ShowDashboard()
+	}
 	return &qroutonv1.SessionServiceShowDashboardResponse{}, nil
 }
 
 // SwitchProfile runs to the end even when its caller goes, since a drain half
 // done leaves the session stopped. Close waits for it.
-func (s *sessionService) SwitchProfile(_ context.Context, req *qroutonv1.SessionServiceSwitchProfileRequest) (*qroutonv1.SessionServiceSwitchProfileResponse, error) {
-	return &qroutonv1.SessionServiceSwitchProfileResponse{}, s.sessions.SwitchProfile(req.GetSlug(), req.GetProfile())
+func (s *sessionService) SwitchProfile(ctx context.Context, req *qroutonv1.SessionServiceSwitchProfileRequest) (*qroutonv1.SessionServiceSwitchProfileResponse, error) {
+	return &qroutonv1.SessionServiceSwitchProfileResponse{}, s.sessions.SwitchProfileFor(req.GetSlug(), req.GetProfile(), s.remote.hub.present(ctx))
 }
 
 func (s *sessionService) Reorder(_ context.Context, req *qroutonv1.SessionServiceReorderRequest) (*qroutonv1.SessionServiceReorderResponse, error) {

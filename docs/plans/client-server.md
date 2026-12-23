@@ -89,7 +89,9 @@ Use the client id to project shared state. Leave global session creation, unload
 
 ### Verify
 
-- [ ] `make proto-check front && go test -race ./internal/core ./internal/api ./internal/desktop`
+- [x] `make proto-check front && go test -race ./internal/core ./internal/api ./internal/desktop`
+
+Verified on Linux with the race detector. Two clients can watch different sessions or choose different tabs in one. One desktop follows host launches. The stream remembers the view for a connection, and the desktop supplies the slug it last saw on reconnect. A snapshot covers chrome, tabs and trees. Calls and terminal bytes still pass through.
 
 ## Phase 4 — Let a second client watch and take over
 

@@ -3,6 +3,7 @@ package desktop
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -578,5 +579,59 @@ func TestViewerWithoutClipboardReadsVersionedAsset(t *testing.T) {
 	}
 	if _, err := assets.Read(ctx, req); !errors.Is(api.FromStatus(err), api.ErrAssetChanged) {
 		t.Fatalf("read after replacement = %v", err)
+	}
+}
+
+// Catches a tab click that stops the agent ever choosing another tab in that
+// session, or a user's click losing to an older choice.
+func TestTheAgentAndTheUserEachMoveTheTabStripInTurn(t *testing.T) {
+	a := newAdapterWorkbench(t)
+	page := a.pageWindows(t)
+	first, second := a.document(t, "one.md", "one"), a.document(t, "two.md", "two")
+	received := func(want string) {
+		t.Helper()
+		waitFor(t, "the page to receive "+want+" selected", func() bool {
+			var strip struct{ Selected string }
+			_ = json.Unmarshal(emitted(t, a.r, windowsEvent), &strip)
+			return strip.Selected == want
+		})
+	}
+	click := func(id string) {
+		t.Helper()
+		if err := page.Select(a.slug(), id); err != nil {
+			t.Fatal(err)
+		}
+		received(id)
+	}
+	click(first)
+	chosen := a.open(t, workbench.WindowOptions{Kind: workbench.KindDocument, Label: "three", Content: "three", Select: true})
+	received(chosen)
+	click(second)
+	if err := a.host.Close(t.Context(), chosen); err != nil {
+		t.Fatal(err)
+	}
+	passMount(t, a)
+	received(second)
+}
+
+// Catches a click on one window's thumbnail moving the tab another window shows.
+func TestAThumbnailClickSelectsOnlyInItsOwnWindow(t *testing.T) {
+	a := newAdapterWorkbench(t)
+	if err := os.WriteFile(filepath.Join(a.opts.SessionRoot, "shot.png"), []byte("image"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	gallery := a.open(t, workbench.WindowOptions{Kind: workbench.KindDocument, Format: workbench.FormatAssets,
+		Assets: []workbench.AssetRef{{Source: "shot.png"}}})
+	page := a.pageWindows(t)
+	shared := a.kernel.Windows.Surfaces(a.slug()).Selected
+	if _, err := page.FocusAsset(a.slug(), gallery, 1); err != nil {
+		t.Fatal(err)
+	}
+	tabs, err := a.in.windows.Surfaces(t.Context(), &qroutonv1.WindowServiceSurfacesRequest{Session: a.slug()})
+	if err != nil || tabs.GetSurfaces().GetSelected() != gallery {
+		t.Fatalf("the clicked gallery is not selected: %v, %v", tabs, err)
+	}
+	if got := a.kernel.Windows.Surfaces(a.slug()).Selected; got != shared || got == gallery {
+		t.Fatalf("the click moved the shared selection to %q", got)
 	}
 }

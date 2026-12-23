@@ -20,6 +20,7 @@ const _ = grpc.SupportPackageIsVersion9
 
 const (
 	EventService_Subscribe_FullMethodName = "/qrouton.v1.EventService/Subscribe"
+	EventService_Snapshot_FullMethodName  = "/qrouton.v1.EventService/Snapshot"
 )
 
 // EventServiceClient is the client API for EventService service.
@@ -29,8 +30,11 @@ const (
 // EventService is the one ordered stream of everything the core tells a client.
 type EventServiceClient interface {
 	// Subscribe resumes after after_seq from the backlog, or sends Resync first
-	// when after_seq has fallen out of it. Zero starts from now.
+	// when after_seq has fallen out of it. Zero starts from now. Sequence gaps
+	// are expected, since some events go to other clients only.
 	Subscribe(ctx context.Context, in *SubscribeRequest, opts ...grpc.CallOption) (grpc.ServerStreamingClient[SubscribeResponse], error)
+	// Snapshot reads this stream's view and optionally changes its interest.
+	Snapshot(ctx context.Context, in *EventServiceSnapshotRequest, opts ...grpc.CallOption) (*EventServiceSnapshotResponse, error)
 }
 
 type eventServiceClient struct {
@@ -60,6 +64,16 @@ func (c *eventServiceClient) Subscribe(ctx context.Context, in *SubscribeRequest
 // This type alias is provided for backwards compatibility with existing code that references the prior non-generic stream type by name.
 type EventService_SubscribeClient = grpc.ServerStreamingClient[SubscribeResponse]
 
+func (c *eventServiceClient) Snapshot(ctx context.Context, in *EventServiceSnapshotRequest, opts ...grpc.CallOption) (*EventServiceSnapshotResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(EventServiceSnapshotResponse)
+	err := c.cc.Invoke(ctx, EventService_Snapshot_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
 // EventServiceServer is the server API for EventService service.
 // All implementations must embed UnimplementedEventServiceServer
 // for forward compatibility.
@@ -67,8 +81,11 @@ type EventService_SubscribeClient = grpc.ServerStreamingClient[SubscribeResponse
 // EventService is the one ordered stream of everything the core tells a client.
 type EventServiceServer interface {
 	// Subscribe resumes after after_seq from the backlog, or sends Resync first
-	// when after_seq has fallen out of it. Zero starts from now.
+	// when after_seq has fallen out of it. Zero starts from now. Sequence gaps
+	// are expected, since some events go to other clients only.
 	Subscribe(*SubscribeRequest, grpc.ServerStreamingServer[SubscribeResponse]) error
+	// Snapshot reads this stream's view and optionally changes its interest.
+	Snapshot(context.Context, *EventServiceSnapshotRequest) (*EventServiceSnapshotResponse, error)
 	mustEmbedUnimplementedEventServiceServer()
 }
 
@@ -81,6 +98,9 @@ type UnimplementedEventServiceServer struct{}
 
 func (UnimplementedEventServiceServer) Subscribe(*SubscribeRequest, grpc.ServerStreamingServer[SubscribeResponse]) error {
 	return status.Error(codes.Unimplemented, "method Subscribe not implemented")
+}
+func (UnimplementedEventServiceServer) Snapshot(context.Context, *EventServiceSnapshotRequest) (*EventServiceSnapshotResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method Snapshot not implemented")
 }
 func (UnimplementedEventServiceServer) mustEmbedUnimplementedEventServiceServer() {}
 func (UnimplementedEventServiceServer) testEmbeddedByValue()                      {}
@@ -114,13 +134,36 @@ func _EventService_Subscribe_Handler(srv interface{}, stream grpc.ServerStream) 
 // This type alias is provided for backwards compatibility with existing code that references the prior non-generic stream type by name.
 type EventService_SubscribeServer = grpc.ServerStreamingServer[SubscribeResponse]
 
+func _EventService_Snapshot_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(EventServiceSnapshotRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(EventServiceServer).Snapshot(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: EventService_Snapshot_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(EventServiceServer).Snapshot(ctx, req.(*EventServiceSnapshotRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
 // EventService_ServiceDesc is the grpc.ServiceDesc for EventService service.
 // It's only intended for direct use with grpc.RegisterService,
 // and not to be introspected or modified (even as a copy)
 var EventService_ServiceDesc = grpc.ServiceDesc{
 	ServiceName: "qrouton.v1.EventService",
 	HandlerType: (*EventServiceServer)(nil),
-	Methods:     []grpc.MethodDesc{},
+	Methods: []grpc.MethodDesc{
+		{
+			MethodName: "Snapshot",
+			Handler:    _EventService_Snapshot_Handler,
+		},
+	},
 	Streams: []grpc.StreamDesc{
 		{
 			StreamName:    "Subscribe",
