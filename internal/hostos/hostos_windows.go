@@ -22,11 +22,10 @@ const PrivateModes = false
 const NoFollow = 0
 
 // NewSession gives cmd a hidden console, which its own children then share
-// rather than each opening a window.
+// rather than each opening a window. A new process group as well would turn
+// Ctrl+C off for all of them.
 func NewSession(cmd *exec.Cmd) {
-	cmd.SysProcAttr = &syscall.SysProcAttr{
-		CreationFlags: windows.CREATE_NO_WINDOW | windows.CREATE_NEW_PROCESS_GROUP,
-	}
+	cmd.SysProcAttr = &syscall.SysProcAttr{CreationFlags: windows.CREATE_NO_WINDOW}
 }
 
 // NewGroup starts cmd so that KillTree can end it, which any child here allows.

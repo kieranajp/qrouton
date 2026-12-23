@@ -25,6 +25,12 @@ const (
 
 type terminalFile = *console
 
+var setConsoleCtrlHandler = windows.NewLazySystemDLL("kernel32.dll").NewProc("SetConsoleCtrlHandler")
+
+// allowInterrupts clears an ignored Ctrl+C this process may have inherited, and
+// would hand on to every terminal it starts.
+var allowInterrupts = sync.OnceFunc(func() { _, _, _ = setConsoleCtrlHandler.Call(0, 0) })
+
 type ptyChild struct {
 	job windows.Handle
 }
@@ -72,6 +78,7 @@ func coord(cols, rows int) windows.Coord { return windows.Coord{X: int16(cols), 
 // StartPTY starts argv under a pseudoconsole. unit names a systemd scope, which
 // Windows has none of.
 func StartPTY(argv, env []string, dir, _ string, cols, rows int) (*PTY, error) {
+	allowInterrupts()
 	file, inRead, outWrite, err := newConsole(cols, rows)
 	if err != nil {
 		return nil, err
@@ -239,7 +246,9 @@ func (p *PTY) Foreground() (busy, ok bool) {
 // Stop ends the process tree: closing the terminal asks everything on it to
 // exit, and the job ends whatever has not by the grace.
 func (p *PTY) Stop() {
-	if job := p.end(); job != 0 {
+	members := jobMembers{}
+	defer members.release()
+	if job := p.end(members); job != 0 {
 		windows.CloseHandle(job)
 	}
 }
@@ -247,24 +256,26 @@ func (p *PTY) Stop() {
 // StopGroup is Stop that waits for every process the child spawned to exit too.
 // ErrGroupNotDrained means one outlived the kill as well.
 func (p *PTY) StopGroup() error {
-	job := p.end()
+	members := jobMembers{}
+	job := p.end(members)
+	defer members.release()
 	if job == 0 {
 		return nil
 	}
 	defer windows.CloseHandle(job)
-	if jobDrained(job, p.grace) {
+	if members.drained(job, p.grace) {
 		return nil
 	}
 	_ = windows.TerminateJobObject(job, killedExitCode)
-	if !jobDrained(job, p.drain) {
+	if !members.drained(job, p.drain) {
 		return ErrGroupNotDrained
 	}
 	return nil
 }
 
 // end stops the child and answers the job its descendants may still be in, or 0
-// for a terminal already stopped.
-func (p *PTY) end() windows.Handle {
+// for a terminal already stopped. members gains whoever is there before a kill.
+func (p *PTY) end(members jobMembers) windows.Handle {
 	p.mu.Lock()
 	job, file := p.job, p.file
 	p.job, p.file = 0, nil
@@ -276,6 +287,7 @@ func (p *PTY) end() windows.Handle {
 	select {
 	case <-p.exited:
 	case <-time.After(p.grace):
+		members.collect(job)
 		_ = windows.TerminateJobObject(job, killedExitCode)
 		<-p.exited
 	}
@@ -283,10 +295,15 @@ func (p *PTY) end() windows.Handle {
 	return job
 }
 
-func jobDrained(job windows.Handle, within time.Duration) bool {
+// jobMembers are the processes seen in a job, by pid. A job stops counting a
+// process a moment before it has finished exiting, so each is waited on too.
+type jobMembers map[uint32]windows.Handle
+
+func (m jobMembers) drained(job windows.Handle, within time.Duration) bool {
 	deadline := time.Now().Add(within)
 	for {
-		if running, err := jobProcesses(job); err == nil && running == 0 {
+		m.collect(job)
+		if running, err := jobProcesses(job); err == nil && running == 0 && m.exited() {
 			return true
 		}
 		if !time.Now().Before(deadline) {
@@ -294,6 +311,43 @@ func jobDrained(job windows.Handle, within time.Duration) bool {
 		}
 		time.Sleep(groupPollInterval)
 	}
+}
+
+func (m jobMembers) collect(job windows.Handle) {
+	var list jobProcessList
+	// A job of more than the list holds still fills it, and reports an error.
+	_ = windows.QueryInformationJobObject(job, windows.JobObjectBasicProcessIdList,
+		uintptr(unsafe.Pointer(&list)), uint32(unsafe.Sizeof(list)), nil)
+	for _, id := range list.IDs[:min(int(list.Listed), len(list.IDs))] {
+		pid := uint32(id)
+		if _, seen := m[pid]; seen {
+			continue
+		}
+		if process, err := windows.OpenProcess(windows.SYNCHRONIZE, false, pid); err == nil {
+			m[pid] = process
+		}
+	}
+}
+
+func (m jobMembers) exited() bool {
+	for _, process := range m {
+		if event, err := windows.WaitForSingleObject(process, 0); err != nil || event != windows.WAIT_OBJECT_0 {
+			return false
+		}
+	}
+	return true
+}
+
+func (m jobMembers) release() {
+	for _, process := range m {
+		windows.CloseHandle(process)
+	}
+}
+
+// jobProcessList is JOBOBJECT_BASIC_PROCESS_ID_LIST with room for a large tree.
+type jobProcessList struct {
+	Assigned, Listed uint32
+	IDs              [1024]uintptr
 }
 
 // jobAccounting is JOBOBJECT_BASIC_ACCOUNTING_INFORMATION.
