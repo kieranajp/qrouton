@@ -111,7 +111,12 @@ impl Client {
     }
 
     async fn snapshot(&mut self, session: Option<String>) -> Result<Value, Status> {
-        let snapshot = self.connection()?.snapshot(session).await?;
+        let snapshot = self
+            .connection
+            .as_mut()
+            .ok_or_else(|| Status::unavailable("disconnected"))?
+            .snapshot(session)
+            .await?;
         let chrome = snapshot.chrome.unwrap_or_default();
         self.session = chrome.slug;
         self.seq = snapshot.seq;

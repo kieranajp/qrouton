@@ -19,7 +19,7 @@ BOUND    := $(wildcard internal/api/*.go internal/config/*.go internal/desktop/*
 SOURCES  := $(wildcard $(FRONTEND)/*.html $(FRONTEND)/*.js $(FRONTEND)/*/index.html) \
             $(shell find $(FRONTEND)/src -type f 2>/dev/null)
 
-.PHONY: build eval front front-check probe-check comment-check proto proto-check test race vet fmt check app archive dist deb deb-check install uninstall clean
+.PHONY: build eval front front-check probe-check trial-check trial-run comment-check proto proto-check test race vet fmt check app archive dist deb deb-check install uninstall clean
 
 # The embedded asset tree is generated, and //go:embed fails to compile against
 # a directory with nothing in it — so every Go target below depends on `front`.
@@ -107,6 +107,15 @@ probe-check: front
 	QROUTON_TEST_PROBE="$(CURDIR)/$(PROBE)" go test -count=1 -v -run '^(TestRustProbe|TestDaemonSurvivesDesktop)$$' ./internal/desktop . > $(PROBE).log 2>&1; \
 	status=$$?; cat $(PROBE).log; test $$status -eq 0 && \
 	grep -q '^--- PASS: TestRustProbe ' $(PROBE).log && grep -q '^--- PASS: TestDaemonSurvivesDesktop ' $(PROBE).log
+
+trial-check: front
+	cd trial && cargo test --locked --lib --bins
+	QROUTON_TEST_TRIAL=check go test -count=1 -v -run '^TestGPUITrial$$' . > trial/target/check.log 2>&1; \
+	status=$$?; cat trial/target/check.log; test $$status -eq 0 && grep -q '^--- PASS: TestGPUITrial ' trial/target/check.log
+
+trial-run: front
+	cd trial && cargo build --locked
+	QROUTON_TEST_TRIAL=run go test -timeout 0 -count=1 -v -run '^TestGPUITrial$$' .
 
 comment-check: $(FRONTEND)/node_modules
 	go run ./cmd/commentdiscipline -policy comment-discipline.json -root .

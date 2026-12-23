@@ -38,12 +38,13 @@ impl Identity {
 pub struct Connection {
     pub channel: Channel,
     pub identity: Identity,
+    pub after_seq: u64,
     pub stream: Streaming<v1::SubscribeResponse>,
 }
 
 impl Connection {
     pub async fn snapshot(
-        &self,
+        &mut self,
         session: Option<String>,
     ) -> Result<v1::EventServiceSnapshotResponse, Status> {
         Ok(EventServiceClient::new(self.channel.clone())
@@ -107,10 +108,11 @@ impl Caller {
                 None => self.hello(channel.clone()).await?,
             };
             let resume = previous.is_some_and(|id| id.instance == identity.instance);
+            let after_seq = if resume { after_seq } else { 0 };
             let result = EventServiceClient::new(channel.clone())
                 .max_decoding_message_size(MAX_MESSAGE)
                 .subscribe(identity.request(v1::SubscribeRequest {
-                    after_seq: if resume { after_seq } else { 0 },
+                    after_seq,
                     session: Some(if resume {
                         session.into()
                     } else {
@@ -124,11 +126,23 @@ impl Caller {
                     cached = None
                 }
                 _ => {
+                    let response = result?;
+                    let after_seq = if after_seq == 0 {
+                        response
+                            .metadata()
+                            .get("x-qrouton-seq")
+                            .and_then(|v| v.to_str().ok())
+                            .and_then(|v| v.parse().ok())
+                            .ok_or_else(|| Status::data_loss("missing stream sequence"))?
+                    } else {
+                        after_seq
+                    };
                     return Ok(Connection {
+                        after_seq,
                         channel,
                         identity,
-                        stream: result?.into_inner(),
-                    })
+                        stream: response.into_inner(),
+                    });
                 }
             }
         }

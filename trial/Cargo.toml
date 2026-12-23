@@ -1,0 +1,15 @@
+[package]
+name = "qrouton-gpui"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[dependencies]
+gpui = "=0.3.0"
+gpui_platform = { version = "=0.3.0", features = ["wayland", "x11"] }
+qrouton-probe = { path = "../probe" }
+tokio = { version = "1", features = ["macros", "rt-multi-thread", "sync", "time"] }
+tonic = "0.12"
+
+[profile.dev]
+debug = 0
