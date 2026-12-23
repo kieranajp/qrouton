@@ -229,9 +229,7 @@ func waitExit(process windows.Handle) int {
 // foreground job, so a background one counts too. ok is false when the terminal
 // could not be read.
 func (p *PTY) Foreground() (busy, ok bool) {
-	if !p.mu.TryLock() {
-		return false, false
-	}
+	p.mu.Lock()
 	defer p.mu.Unlock()
 	if p.job == 0 {
 		return false, false

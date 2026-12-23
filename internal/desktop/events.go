@@ -4,6 +4,7 @@ import (
 	"context"
 	"log"
 	"strconv"
+	"sync"
 	"time"
 
 	"github.com/kieranajp/qrouton/internal/api"
@@ -20,20 +21,52 @@ type emitter func(event string, payload any)
 // translator turns the core's event stream back into the page's named events.
 // It owns those names, and remembers the last event so a resubscribe resumes.
 type translator struct {
+	reg          *registration
+	chrome       *Chrome
 	events       qroutonv1.EventServiceClient
 	windows      qroutonv1.WindowServiceClient
 	terminals    *terminals
 	emit         emitter
 	capabilities *answerer
 	after        uint64
+	covered      uint64
 }
 
-type eventStream = grpc.ServerStreamingClient[qroutonv1.SubscribeResponse]
+// eventStream holds its call open until end, whether or not it is read.
+type eventStream struct {
+	grpc.ServerStreamingClient[qroutonv1.SubscribeResponse]
+	end context.CancelFunc
+}
 
 // subscribe returns once the core has registered the stream, so nothing
 // published after it is missed.
-func (t *translator) subscribe(ctx context.Context) (eventStream, error) {
-	stream, err := t.events.Subscribe(ctx, &qroutonv1.SubscribeRequest{AfterSeq: t.after})
+func (t *translator) subscribe(ctx context.Context) (*eventStream, error) {
+	stream, err := t.openStream(ctx)
+	if status.Code(err) == codes.Unauthenticated {
+		changed, err := t.reg.hello(ctx)
+		if err != nil {
+			return nil, err
+		}
+		if changed {
+			t.after = 0
+		}
+		return t.openStream(ctx)
+	}
+	return stream, err
+}
+
+func (t *translator) openStream(ctx context.Context) (opened *eventStream, err error) {
+	ctx, end := context.WithCancel(ctx)
+	defer func() {
+		if err != nil {
+			end()
+		}
+	}()
+	req := &qroutonv1.SubscribeRequest{AfterSeq: t.after}
+	if t.chrome != nil {
+		req.Session, req.FollowHost = t.chrome.target(), true
+	}
+	stream, err := t.events.Subscribe(ctx, req)
 	if err != nil {
 		return nil, err
 	}
@@ -41,24 +74,61 @@ func (t *translator) subscribe(ctx context.Context) (eventStream, error) {
 	if err != nil {
 		return nil, err
 	}
+	// gRPC reports a refusal before the headers on the first Recv.
+	if header == nil {
+		_, err := stream.Recv()
+		return nil, err
+	}
 	if t.after == 0 {
 		if seq := header.Get(api.SeqHeader); len(seq) == 1 {
 			t.after, _ = strconv.ParseUint(seq[0], 10, 64)
 		}
 	}
-	return stream, nil
+	return &eventStream{ServerStreamingClient: stream, end: end}, nil
 }
 
 // run delivers stream until it ends, then resubscribes until ctx is done.
-func (t *translator) run(ctx context.Context, stream eventStream) {
+func (t *translator) run(ctx context.Context, stream *eventStream) {
+	logged := false
+	var regaining sync.WaitGroup
+	defer regaining.Wait()
 	for {
-		for {
-			resp, err := stream.Recv()
+		// The stream is already registered, so it buffers events while the snapshot is in flight.
+		err := t.snapshot(ctx)
+		for err == nil {
+			var resp *qroutonv1.SubscribeResponse
+			resp, err = stream.Recv()
 			if err != nil {
 				break
 			}
+			logged = false
 			t.after = resp.GetEvent().GetSeq()
-			t.deliver(resp.GetEvent())
+			event := resp.GetEvent()
+			if event.GetResync() != nil {
+				log.Printf(resyncLogFormat, event.GetSeq())
+				err = t.snapshot(ctx)
+				continue
+			}
+			if t.coveredBySnapshot(event) {
+				continue
+			}
+			if chrome := event.GetChrome(); chrome != nil && t.chrome != nil && chrome.GetSlug() != *t.chrome.target() {
+				err = t.snapshot(ctx)
+			} else {
+				t.deliver(event)
+			}
+			if change := event.GetTerminalControl(); change != nil && !change.GetControlled() {
+				regaining.Go(func() {
+					if err := t.terminals.regain(ctx, change.GetTerminalId(), change.GetLifetime()); err != nil && ctx.Err() == nil {
+						log.Printf(regainLogFormat, change.GetTerminalId(), err)
+					}
+				})
+			}
+		}
+		stream.end()
+		if ctx.Err() == nil && !logged {
+			log.Printf(streamEndedLogFormat, err)
+			logged = true
 		}
 		for {
 			select {
@@ -76,10 +146,30 @@ func (t *translator) run(ctx context.Context, stream eventStream) {
 	}
 }
 
-// reattach replays the whole ring of every started terminal the page has
-// mounted, since output and exits during the break reached no stream. It sends
-// no size: a mount's own attach sized the terminal, and a resize since has the
-// newer say.
+func (t *translator) coveredBySnapshot(event *qroutonv1.Event) bool {
+	return event.GetSeq() <= t.covered && (event.GetChrome() != nil || event.GetWindowsOpened() != nil || event.GetAgentTree() != nil)
+}
+
+func (t *translator) snapshot(ctx context.Context) error {
+	view, err := t.events.Snapshot(ctx, &qroutonv1.EventServiceSnapshotRequest{})
+	if err != nil {
+		return err
+	}
+	t.covered = view.GetSeq()
+	if chrome := view.GetChrome(); chrome != nil {
+		t.deliver(&qroutonv1.Event{Payload: &qroutonv1.Event_Chrome{Chrome: chrome}})
+	}
+	if tabs := view.GetSurfaces(); tabs != nil {
+		t.deliver(&qroutonv1.Event{Payload: &qroutonv1.Event_WindowsOpened{WindowsOpened: tabs}})
+	}
+	if tree := view.GetTree(); tree != nil {
+		t.deliver(&qroutonv1.Event{Payload: &qroutonv1.Event_AgentTree{AgentTree: &qroutonv1.AgentTreeChanged{Slug: view.GetChrome().GetSlug(), Tree: tree}}})
+	}
+	return nil
+}
+
+// Reattach even idle mounts. Replay the whole ring, then start or size what
+// nobody else drives, as the page's own Start would have.
 func (t *translator) reattach(ctx context.Context) {
 	mark := t.terminals.mountMark()
 	listed, err := t.windows.ListTerminals(ctx, &qroutonv1.ListTerminalsRequest{})
@@ -92,10 +182,14 @@ func (t *translator) reattach(ctx context.Context) {
 	mounted := t.terminals.mountedOf(mark, listed.GetTerminals())
 	for _, terminal := range listed.GetTerminals() {
 		id := terminal.GetTerminalId()
-		if terminal.GetSize() == nil || !mounted[id] {
+		if !mounted[id] {
 			continue
 		}
-		_, err := t.terminals.Attach(ctx, &qroutonv1.AttachRequest{TerminalId: id})
+		m := t.terminals.mounting(id)
+		if m == nil {
+			continue
+		}
+		err := t.terminals.observe(ctx, m, id, terminal.GetLifetime())
 		switch status.Code(err) {
 		case codes.OK:
 		case codes.NotFound:
@@ -111,6 +205,10 @@ func (t *translator) deliver(event *qroutonv1.Event) {
 	case *qroutonv1.Event_Dashboard:
 		t.emit(dashboardEvent, pagejson.Marshal(payload.Dashboard))
 	case *qroutonv1.Event_Chrome:
+		if t.chrome != nil {
+			slug := payload.Chrome.GetSlug()
+			t.chrome.shown.Store(&slug)
+		}
 		t.emit(chromeEvent, pagejson.Marshal(payload.Chrome))
 	case *qroutonv1.Event_AgentTree:
 		t.emit(agentTreeEvent+payload.AgentTree.GetSlug(), pagejson.Marshal(payload.AgentTree.GetTree()))
@@ -120,6 +218,9 @@ func (t *translator) deliver(event *qroutonv1.Event) {
 		t.emit(windowContentEvent+payload.WindowContent.GetId(), pagejson.Marshal(payload.WindowContent.GetDocument()))
 	case *qroutonv1.Event_WindowDiagram:
 		t.emit(windowDiagramEvent+payload.WindowDiagram.GetId(), pagejson.Marshal(payload.WindowDiagram.GetDiagram()))
+	case *qroutonv1.Event_TerminalControl:
+		change := payload.TerminalControl
+		t.terminals.remember(change.GetTerminalId(), change.GetLifetime(), change.GetGeneration(), change.GetRevision())
 	case *qroutonv1.Event_TerminalOutput:
 		output := payload.TerminalOutput
 		t.emit(terminalEvent(output.GetKind(), ptyDataEvent, windowDataEvent)+output.GetTerminalId(), pagejson.Marshal(output))
@@ -140,8 +241,6 @@ func (t *translator) deliver(event *qroutonv1.Event) {
 		if t.capabilities != nil {
 			t.capabilities.handle(event.GetSeq(), payload.CapabilityRequest)
 		}
-	case *qroutonv1.Event_Resync:
-		log.Printf(resyncLogFormat, event.GetSeq())
 	}
 }
 

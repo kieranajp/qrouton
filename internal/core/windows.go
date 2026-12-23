@@ -18,7 +18,7 @@ type Windows struct {
 	documents   *documents
 	terminals   *terminals
 	diagrams    *diagramWorker
-	newShell    func() (string, error)
+	newShell    func(owner *SessionState) (string, error)
 	newDocument func(owner *SessionState, name string) (workbench.WindowOptions, error)
 	stopFollow  context.CancelFunc
 }
@@ -40,25 +40,36 @@ func newWindows(events Events, sessions *Sessions) *Windows {
 
 // OpenShell opens another terminal in the session's right pane and returns its
 // id, so the page can select the tab the user just asked for.
-func (w *Windows) OpenShell() (string, error) {
+func (w *Windows) OpenShell(slug string) (string, error) {
+	owner := w.sessions.BySlug(slug)
+	if owner == nil {
+		return "", UnknownSession(slug)
+	}
 	if w.newShell == nil {
 		return "", ErrNoShellCommand
 	}
-	return w.newShell()
+	return w.newShell(owner)
 }
 
 // OpenDocument returns the window already showing the named document, or opens
 // one. The name is session-relative.
-func (w *Windows) OpenDocument(name string) (string, error) {
-	if name == "" {
-		return "", ErrNoDocumentName
-	}
-	return w.showDocument(w.shown(), name, workbench.LineSpan{}, nil)
+func (w *Windows) OpenDocument(slug, name string) (string, error) {
+	return w.OpenDocumentAt(slug, name, 0)
 }
 
-// OpenDocumentAt opens a session's document at a one-based line, or moves the
-// tab already showing it there. The session need not be on screen.
+// OpenDocumentAt opens a session's document at a one-based line. Zero keeps
+// the position of a document already open.
 func (w *Windows) OpenDocumentAt(slug, name string, line int) (string, error) {
+	return w.showDocument(slug, name, line, nil)
+}
+
+// OpenDocumentInView shares the tab, leaving the choice and scroll position
+// to the caller. A terminal editor has no rendered document to scroll.
+func (w *Windows) OpenDocumentInView(slug, name string, line int, show func(string, *Document) error) (string, error) {
+	return w.showDocument(slug, name, line, show)
+}
+
+func (w *Windows) showDocument(slug, name string, line int, show func(string, *Document) error) (string, error) {
 	if name == "" {
 		return "", ErrNoDocumentName
 	}
@@ -66,13 +77,10 @@ func (w *Windows) OpenDocumentAt(slug, name string, line int) (string, error) {
 	if owner == nil {
 		return "", UnknownSession(slug)
 	}
-	return w.showDocument(owner, name, workbench.LineSpan{Line: line}, func(id string) error { return w.focusLine(id, line) })
-}
-
-// showDocument selects the tab showing a document, aiming it first, or opens
-// one already at span, so a page loading it never reads it unaimed.
-func (w *Windows) showDocument(owner *SessionState, name string, span workbench.LineSpan, aim func(id string) error) (string, error) {
-	return w.showOrOpen(owner, name, aim, func() (string, error) {
+	w.sourceMu.Lock()
+	defer w.sourceMu.Unlock()
+	id, exists := w.showing(owner, name)
+	if !exists {
 		if w.newDocument == nil {
 			return "", ErrNoEditorCommand
 		}
@@ -80,9 +88,35 @@ func (w *Windows) showDocument(owner *SessionState, name string, span workbench.
 		if err != nil {
 			return "", err
 		}
-		opts.Span = span
-		return w.openStructural(owner, opts)
-	})
+		if show == nil {
+			opts.Span = workbench.LineSpan{Line: line}
+		}
+		id, err = w.openStructural(owner, opts)
+		if err != nil {
+			return "", err
+		}
+	}
+	if show != nil {
+		var doc *Document
+		if line > 0 {
+			if err := w.with(id, func(window *agentWindow) error {
+				if _, ok := window.document(); ok {
+					value := documentFor(window)
+					doc = &value
+				}
+				return nil
+			}); err != nil {
+				return "", err
+			}
+		}
+		return id, show(id, doc)
+	}
+	if exists && line != 0 {
+		if err := w.focusLine(id, line); err != nil {
+			return "", err
+		}
+	}
+	return id, w.selectWindow(owner, id)
 }
 
 // focusLine points a rendered document at a line and pushes it, so its page
@@ -132,8 +166,17 @@ func (w *Windows) openAgentWindow(owner *SessionState, opts workbench.WindowOpti
 	return id, nil
 }
 
-func (w *Windows) Attach(id string, size *Size, from *uint64, deliver Deliver) error {
-	return w.terminals.attach(id, size, from, deliver)
+func (w *Windows) Attach(id string, from *uint64, deliver Deliver) error {
+	return w.terminals.attach(id, from, deliver)
+}
+
+func (w *Windows) Drive(id string, size Size) error {
+	return w.terminals.drive(id, size)
+}
+
+// ServeDriver replays a tab to its new driver, unless another drove it before.
+func (w *Windows) ServeDriver(id string, deliver Deliver) error {
+	return w.terminals.serve(id, deliver)
 }
 
 // SessionTerminal is one terminal a session holds. Size is nil while it has no process.
@@ -221,11 +264,20 @@ func (w *Windows) stopAll() {
 }
 
 func (w *Windows) FocusAsset(slug, id string, index int) (workbench.AssetSelection, error) {
+	return w.focusAssetBySlug(slug, id, index, true)
+}
+
+// FocusAssetInView leaves the choice of tab to the view that asked.
+func (w *Windows) FocusAssetInView(slug, id string, index int) (workbench.AssetSelection, error) {
+	return w.focusAssetBySlug(slug, id, index, false)
+}
+
+func (w *Windows) focusAssetBySlug(slug, id string, index int, selects bool) (workbench.AssetSelection, error) {
 	owner := w.sessions.BySlug(slug)
 	if owner == nil {
 		return workbench.AssetSelection{}, UnknownSession(slug)
 	}
-	return w.focusAsset(owner, id, index)
+	return w.focusAsset(owner, id, index, selects)
 }
 
 // OpenDeckAsset opens a file beside the deck the token's window shows. The path

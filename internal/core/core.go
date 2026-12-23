@@ -6,6 +6,7 @@ import (
 	"io"
 	"net/http"
 	"os"
+	"slices"
 	"sync"
 	"time"
 
@@ -72,7 +73,7 @@ type Core struct {
 	Placement *Placement
 
 	opts   Options
-	client Client
+	client WorkbenchClient
 	ctx    context.Context
 	cancel context.CancelFunc
 	server io.Closer
@@ -81,7 +82,7 @@ type Core struct {
 	searches tracker
 }
 
-func New(opts Options, client Client, events Events) *Core {
+func New(opts Options, client WorkbenchClient, events Events) *Core {
 	ctx, cancel := context.WithCancel(context.Background())
 	reg := newSessions()
 	windows := newWindows(events, reg)
@@ -117,6 +118,8 @@ func New(opts Options, client Client, events Events) *Core {
 	}
 	c.Dashboard = newDashboard(opts.Root, func() bool { return reg.Current() != nil }, events,
 		dashboardAPI, time.Now, config.PullsCachePath())
+	reg.views, _ = client.(sessionViews)
+	c.Chrome.bindSessions(reg, opts.Root, opts.Config, c.Dashboard)
 	c.Orgs = &Orgs{cfg: opts.Config}
 	c.Assembly = newAssembly(ctx, opts.Config, c.Repositories, reg, events, signal, runners)
 	if opts.CreateSession != nil {
@@ -128,7 +131,7 @@ func New(opts Options, client Client, events Events) *Core {
 	}
 	c.Picker = newPicker(ctx, opts.Config, reg, c.Repositories, events, signal)
 	c.Settings = newSettings(opts.Config, events, opts.ValidateEditor, opts.ValidateLaunch, opts.LinearCommand,
-		opts.LinearEnvironment, withoutTicket(opts.Relaunch), opts.Quit, reg.Touch, ReconfigureVault(c.Vault), runners, client)
+		opts.LinearEnvironment, withoutTicket(opts.Relaunch), opts.Quit, reg.Touch, ReconfigureVault(c.Vault), runners)
 	c.Profiles = newProfiles(ctx, opts.Config, ReconfigureVault(c.Vault), runners, opts.Launcher, reg, windows, client)
 	c.FirstRun = newFirstRun(opts.Config, reg.Touch, pendingRelaunch(opts.Relaunch, c.PendingTicket), opts.Quit,
 		ReconfigureVault(c.Vault))
@@ -220,9 +223,17 @@ func (c *Core) wire(events Events) {
 		agent: agentCommand(launcher),
 		serve: func(state *SessionState, socket string) (io.Closer, error) {
 			ring := ringer(opts.Config, client, state, func(s *SessionState) bool {
+				if reg.views != nil {
+					return reg.views.FocusedOn(c.ctx, s.Slug(), reg.Current() == s)
+				}
 				return reg.Current() == s && client.Focused()
 			})
-			notify := attend(state, reg.Current, reg.Touch, ring)
+			notify := attend(state, func() *SessionState {
+				if slices.Contains(reg.watched(), state) {
+					return state
+				}
+				return nil
+			}, reg.Touch, ring)
 			return serveControl(socket, windows, state, controlHooks{
 				bugReports: c.BugReports,
 				vault:      c.Vault,
@@ -258,9 +269,8 @@ func (c *Core) wire(events Events) {
 		},
 		shown: func(state *SessionState) {
 			client.SessionShown(state.Root())
-			if state == nil {
-				return
-			}
+		},
+		presented: func(state *SessionState) {
 			if root := state.Root(); root != "" {
 				_ = session.MarkOpened(root, time.Now())
 			}
@@ -271,9 +281,6 @@ func (c *Core) wire(events Events) {
 		// manifest's slug, so opts.Root is what they take and not the session's own.
 		uncommitted: func(root string) ([]string, error) { return session.Uncommitted(opts.Root, root) },
 		cleanup:     func(root string) error { return session.Remove(opts.Root, root) },
-		reveal:      client.Reveal,
-		copyImage:   client.CopyImage,
-		copyFile:    client.CopyFile,
 		profile: func(runnerID, profileID string) (config.RunnerProfile, bool) {
 			if opts.Config == nil {
 				return config.RunnerProfile{}, false
@@ -283,7 +290,7 @@ func (c *Core) wire(events Events) {
 		environ: os.Environ,
 	}
 	tree := func(state *SessionState) status.AgentTree { return sessionTree(opts.Config, state) }
-	reg.trees = newAgentTrees(events, agentTreeInterval, reg.Current, tree)
+	reg.trees = newAgentTrees(events, agentTreeInterval, reg.watched, tree)
 	c.Chrome.answerTrees(func(slug string) status.AgentTree {
 		if state := reg.BySlug(slug); state != nil {
 			return tree(state)
@@ -302,7 +309,7 @@ func (c *Core) wire(events Events) {
 		}
 	})
 
-	windows.newShell = func() (string, error) { return shell.another(reg.Current()) }
+	windows.newShell = shell.another
 	windows.newDocument = func(owner *SessionState, name string) (workbench.WindowOptions, error) {
 		if owner == nil || launcher == nil {
 			return workbench.WindowOptions{}, ErrNoEditorCommand
@@ -324,7 +331,7 @@ func (c *Core) Start(socket string) error {
 	}
 	c.server = server
 	c.Dashboard.start(c.ctx)
-	go watchChrome(c.ctx, c.Sessions, c.opts.Root, c.opts.Config, c.Chrome.publishFields, c.Dashboard)
+	go c.Chrome.watch(c.ctx)
 	if c.Vault != nil {
 		c.Vault.Warm(c.ctx)
 	}
@@ -343,12 +350,11 @@ func (c *Core) PendingTicket() (string, string) { return c.Assembly.pendingTicke
 
 // OpenSession boots the session at root and puts it on screen.
 func (c *Core) OpenSession(root string, resume bool) error {
-	opened, err := c.Sessions.start(root, "", "", resume)
-	if err != nil {
-		return err
-	}
-	c.Sessions.reveal(opened)
-	return nil
+	return c.OpenSessionFor(root, resume, nil)
+}
+
+func (c *Core) OpenSessionFor(root string, resume bool, view SessionView) error {
+	return c.Sessions.adopt(root, "", "", resume, view)
 }
 
 // CancelStarts refuses new session starts and creates, cancels the running
@@ -378,21 +384,22 @@ func (c *Core) Shutdown() {
 	})
 }
 
-// TerminalSession names the session a conversation or terminal tab belongs to.
-func (c *Core) TerminalSession(terminal string) string {
-	if state, ok := c.Sessions.ByTerminal(terminal); ok {
-		return state.Slug()
+// TerminalSession identifies the session and its conversation for a terminal
+// or a document whose fixed line goes to that conversation.
+func (c *Core) TerminalSession(id string) (slug, conversation string) {
+	if state, ok := c.Sessions.ByTerminal(id); ok {
+		return state.Slug(), id
 	}
-	if window, ok := c.Windows.window(terminal); ok && window.session != nil {
-		return window.session.Slug()
+	if window, ok := c.Windows.window(id); ok && window.session != nil {
+		return window.session.Slug(), window.session.terminal
 	}
-	return ""
+	return "", ""
 }
 
 // ringer is the one place a session's chime is rung from, so the setting, the
 // session in front of the user, and the once-until-you-type rule cannot be
 // skipped by any caller.
-func ringer(cfg *config.Config, client Client, state *SessionState, watched func(*SessionState) bool) func() {
+func ringer(cfg *config.Config, client WorkbenchClient, state *SessionState, watched func(*SessionState) bool) func() {
 	return func() {
 		if (cfg != nil && cfg.Snapshot().Quiet) || watched(state) || !state.agents.ring() {
 			return

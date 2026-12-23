@@ -133,11 +133,10 @@ func TestAShellSpinsOnlyWhileAForegroundJobRuns(t *testing.T) {
 		})
 	}
 
-	// The job holds the terminal from before its exec, when a shell's child can
-	// still swallow the interrupt, so ^C waits for the job to say it is running.
+	// The same shell must handle the interrupt it declared itself ready for.
 	ready := filepath.Join(t.TempDir(), "ready")
 	settle(tabStatusIdle)
-	typed("set -m\n/bin/sh -c 'touch " + ready + "; exec sleep 30'\n")
+	typed("set -m\n/bin/sh -c 'trap \"exit 0\" INT; : > \"$1\"; read -r line' sh '" + ready + "'\n")
 	settle(tabStatusRunning)
 	waitFor(t, "the job to start", func() bool {
 		_, err := os.Stat(ready)

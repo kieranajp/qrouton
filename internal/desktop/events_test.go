@@ -1,18 +1,28 @@
 package desktop
 
 import (
+	"bytes"
+	"context"
 	"encoding/json"
+	"errors"
+	"log"
+	"os"
 	"path/filepath"
 	"reflect"
+	"strings"
+	"sync"
 	"testing"
 	"time"
 
 	"github.com/kieranajp/qrouton/internal/api"
+	qroutonv1 "github.com/kieranajp/qrouton/internal/api/gen/qrouton/v1"
 	"github.com/kieranajp/qrouton/internal/api/pagetest"
 	"github.com/kieranajp/qrouton/internal/config"
 	"github.com/kieranajp/qrouton/internal/core"
 	"github.com/kieranajp/qrouton/internal/status"
 	"go.uber.org/goleak"
+	"google.golang.org/grpc"
+	"google.golang.org/grpc/metadata"
 )
 
 func filled[T any]() T {
@@ -29,7 +39,30 @@ func translated(t *testing.T) (*api.Hub, *fakeRenderer) {
 	opts.Config = &config.Config{Root: opts.Root}
 	r := newFakeRenderer()
 	kernel := testWorkbench(t, r, &opts)
-	translate(t, kernel, &opts, r)
+	// Synthetic events have no owning session. Subscribe to the whole workbench.
+	served, err := serverOf(kernel)(opts.Socket, api.Build(""))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(served.Close)
+	reg := &registration{workbench: qroutonv1.NewWorkbenchServiceClient(served.Conn), request: &qroutonv1.HelloRequest{Protocol: api.ProtocolVersion, Build: api.Build(""), ClientName: applicationName}}
+	if _, err := reg.hello(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	tr := &translator{reg: reg, events: qroutonv1.NewEventServiceClient(api.IdentifiedBy(served.Conn, reg.id)), emit: r.Emit}
+	stream, err := tr.subscribe(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	go func() {
+		for {
+			resp, err := stream.Recv()
+			if err != nil {
+				return
+			}
+			tr.deliver(resp.GetEvent())
+		}
+	}()
 	return hubOf(kernel), r
 }
 
@@ -111,8 +144,6 @@ func TestEveryEventPageJSONMatchesTheCoreType(t *testing.T) {
 		{windowsEvent, func() { hub.WindowsOpened(surfaces) }, surfaces},
 		{windowContentEvent + "window-3", func() { hub.WindowContent("window-3", doc) }, doc},
 		{windowDiagramEvent + "window-4", func() { hub.WindowDiagram("window-4", diagram) }, diagram},
-		{ptyExitEvent + "term-1", func() { hub.TerminalExit(core.TerminalConversation, "term-1", 3) }, 3},
-		{windowExitEvent + "window-5", func() { hub.TerminalExit(core.TerminalTab, "window-5", 4) }, 4},
 		{reposRefreshEvent, func() { hub.RepositoryRefresh(refresh) }, refresh},
 		{assemblyProgressEvent, func() { hub.AssemblyProgress(progress) }, progress},
 		{assemblyRequestedEvent, func() { hub.AssemblyRequested("https://linear.app/x") }, "https://linear.app/x"},
@@ -126,16 +157,37 @@ func TestEveryEventPageJSONMatchesTheCoreType(t *testing.T) {
 	}
 }
 
+func translatedTerminals(t *testing.T) (*api.Hub, *fakeRenderer, string, string) {
+	t.Helper()
+	a := newAdapterWorkbench(t)
+	conversation, tab := a.conversation(t), a.shell(t, "exec cat")
+	for _, id := range []string{conversation, tab} {
+		if _, err := a.in.terminals.Attach(t.Context(), &qroutonv1.AttachRequest{TerminalId: id}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	passMount(t, a)
+	a.r.mu.Lock()
+	delete(a.r.events, ptyDataEvent+conversation)
+	delete(a.r.events, windowDataEvent+tab)
+	a.r.mu.Unlock()
+	return hubOf(a.kernel), a.r, conversation, tab
+}
+
 // Catches a terminal data event whose encoded, replay, first or exit_code
 // differ from what the old Chunk sent for the same bytes, frozen before it went,
 // or that arrives under the other kind of terminal's name.
 func TestTerminalOutputPageJSONMatchesTheOldChunk(t *testing.T) {
-	hub, r := translated(t)
+	hub, r, conversation, tab := translatedTerminals(t)
+	hub.TerminalExit(core.TerminalConversation, conversation, 3)
+	hub.TerminalExit(core.TerminalTab, tab, 4)
+	emittedSame(t, r, ptyExitEvent+conversation, marshalled(t, 3))
+	emittedSame(t, r, windowExitEvent+tab, marshalled(t, 4))
 	code := 2
-	hub.TerminalOutput(core.TerminalTab, "window-1", core.Output{Data: []byte("\x1b[31mred\xff"), Replay: true, First: true, ExitCode: &code})
-	hub.TerminalOutput(core.TerminalConversation, "term-1", core.Output{Data: []byte("live")})
+	hub.TerminalOutput(core.TerminalTab, tab, core.Output{Data: []byte("\x1b[31mred\xff"), Replay: true, First: true, ExitCode: &code})
+	hub.TerminalOutput(core.TerminalConversation, conversation, core.Output{Data: []byte("live")})
 	page := map[string]map[string]any{}
-	for name, event := range map[string]string{"replay": windowDataEvent + "window-1", "live": ptyDataEvent + "term-1"} {
+	for name, event := range map[string]string{"replay": windowDataEvent + tab, "live": ptyDataEvent + conversation} {
 		var got map[string]any
 		if err := json.Unmarshal(emitted(t, r, event), &got); err != nil {
 			t.Fatal(err)
@@ -168,4 +220,154 @@ func TestClosingWithALiveTranslatorLeavesNoGoroutine(t *testing.T) {
 	hub.UIScale(90)
 	emitted(t, r, uiScaleEvent)
 	in.Close()
+}
+
+func TestSnapshotCoversOnlyStateThroughItsSequence(t *testing.T) {
+	tr := translator{covered: 9}
+	state := &qroutonv1.Event{Seq: 9, Payload: &qroutonv1.Event_Chrome{Chrome: &qroutonv1.ChromeFields{}}}
+	if !tr.coveredBySnapshot(state) {
+		t.Fatal("buffered chrome would overwrite the snapshot")
+	}
+	state.Seq++
+	call := &qroutonv1.Event{Seq: 8, Payload: &qroutonv1.Event_CapabilityRequest{CapabilityRequest: &qroutonv1.CapabilityRequest{}}}
+	if tr.coveredBySnapshot(state) || tr.coveredBySnapshot(call) {
+		t.Fatal("snapshot swallowed new state or an outstanding call")
+	}
+}
+
+// scriptedEvents answers Subscribe and Snapshot from a script and remembers
+// the context each stream was opened with.
+type scriptedEvents struct {
+	qroutonv1.EventServiceClient
+	mu        sync.Mutex
+	opened    []context.Context
+	snapshots []*qroutonv1.EventServiceSnapshotResponse
+	asked     int
+	events    chan *qroutonv1.Event
+}
+
+type scriptedStream struct {
+	grpc.ServerStreamingClient[qroutonv1.SubscribeResponse]
+	ctx    context.Context
+	events chan *qroutonv1.Event
+}
+
+func (s *scriptedEvents) Subscribe(ctx context.Context, _ *qroutonv1.SubscribeRequest, _ ...grpc.CallOption) (grpc.ServerStreamingClient[qroutonv1.SubscribeResponse], error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.opened = append(s.opened, ctx)
+	return &scriptedStream{ctx: ctx, events: s.events}, nil
+}
+
+// Snapshot fails when its script has nil next, and repeats the last one.
+func (s *scriptedEvents) Snapshot(context.Context, *qroutonv1.EventServiceSnapshotRequest, ...grpc.CallOption) (*qroutonv1.EventServiceSnapshotResponse, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	next := s.snapshots[min(s.asked, len(s.snapshots)-1)]
+	s.asked++
+	if next == nil {
+		return nil, errors.New("snapshot refused")
+	}
+	return next, nil
+}
+
+func (s *scriptedStream) Header() (metadata.MD, error) {
+	return metadata.Pairs(api.SeqHeader, "1"), nil
+}
+
+func (s *scriptedStream) Recv() (*qroutonv1.SubscribeResponse, error) {
+	select {
+	case event := <-s.events:
+		return &qroutonv1.SubscribeResponse{Event: event}, nil
+	case <-s.ctx.Done():
+		return nil, s.ctx.Err()
+	}
+}
+
+type noTerminals struct{ qroutonv1.WindowServiceClient }
+
+func (noTerminals) ListTerminals(context.Context, *qroutonv1.ListTerminalsRequest, ...grpc.CallOption) (*qroutonv1.ListTerminalsResponse, error) {
+	return &qroutonv1.ListTerminalsResponse{}, nil
+}
+
+func scripted(t *testing.T, script *scriptedEvents, emit emitter) {
+	t.Helper()
+	script.events = make(chan *qroutonv1.Event, 8)
+	tr := &translator{events: script, chrome: &Chrome{}, windows: noTerminals{}, terminals: newTerminals(nil), emit: emit}
+	ctx, cancel := context.WithCancel(t.Context())
+	stream, err := tr.subscribe(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		tr.run(ctx, stream)
+	}()
+	t.Cleanup(func() { cancel(); <-done })
+}
+
+func chromeEventAt(seq uint64, slug, identity string) *qroutonv1.Event {
+	return &qroutonv1.Event{Seq: seq, Payload: &qroutonv1.Event_Chrome{Chrome: &qroutonv1.ChromeFields{Slug: slug, Identity: identity}}}
+}
+
+// Catches a stream left open on the server when its snapshot fails, and a
+// window that stops updating with nothing in its log to say why.
+func TestAFailedSnapshotEndsItsStreamAndIsLoggedOnce(t *testing.T) {
+	var logged bytes.Buffer
+	log.SetOutput(&logged)
+	t.Cleanup(func() { log.SetOutput(os.Stderr) })
+	script := &scriptedEvents{snapshots: []*qroutonv1.EventServiceSnapshotResponse{nil, nil, {Seq: 1}}}
+	delivered := make(chan struct{}, 1)
+	scripted(t, script, func(name string, _ any) {
+		if name == uiScaleEvent {
+			delivered <- struct{}{}
+		}
+	})
+	script.events <- &qroutonv1.Event{Seq: 2, Payload: &qroutonv1.Event_UiScale{UiScale: &qroutonv1.UIScaleChanged{Scale: 120}}}
+	select {
+	case <-delivered:
+	case <-time.After(waitCeiling):
+		t.Fatal("the translator never recovered")
+	}
+	script.mu.Lock()
+	defer script.mu.Unlock()
+	if len(script.opened) != 3 || script.opened[0].Err() == nil || script.opened[1].Err() == nil || script.opened[2].Err() != nil {
+		t.Fatalf("%d streams opened, want the first two of three ended", len(script.opened))
+	}
+	if got := strings.Count(logged.String(), "snapshot refused"); got != 1 {
+		t.Fatalf("logged the failure %d times:\n%s", got, logged.String())
+	}
+}
+
+// Catches a chrome queued before the snapshot drawn over it, and one naming
+// another session drawn without that session's tabs and tree.
+func TestTheStreamSkipsCoveredChromeAndSnapshotsANewSession(t *testing.T) {
+	at := func(seq uint64, slug, identity string) *qroutonv1.EventServiceSnapshotResponse {
+		return &qroutonv1.EventServiceSnapshotResponse{Seq: seq, Chrome: &qroutonv1.ChromeFields{Slug: slug, Identity: identity}}
+	}
+	script := &scriptedEvents{snapshots: []*qroutonv1.EventServiceSnapshotResponse{at(9, "eel", "nine"), at(12, "otter", "twelve")}}
+	drawn := make(chan string, 8)
+	scripted(t, script, func(name string, payload any) {
+		if name != chromeEvent {
+			return
+		}
+		var fields struct{ Identity string }
+		_ = json.Unmarshal(payload.(json.RawMessage), &fields)
+		drawn <- fields.Identity
+	})
+	script.events <- chromeEventAt(8, "eel", "stale")
+	script.events <- chromeEventAt(10, "eel", "ten")
+	script.events <- chromeEventAt(11, "otter", "bare")
+	script.events <- chromeEventAt(13, "otter", "thirteen")
+	for _, want := range []string{"nine", "ten", "twelve", "thirteen"} {
+		select {
+		case got := <-drawn:
+			if got != want {
+				t.Fatalf("the page drew %q, want %q", got, want)
+			}
+		case <-time.After(waitCeiling):
+			t.Fatalf("the page never drew %q", want)
+		}
+	}
 }

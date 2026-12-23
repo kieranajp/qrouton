@@ -276,6 +276,7 @@ type SessionTerminal struct {
 	TerminalId    string                 `protobuf:"bytes,1,opt,name=terminal_id,json=terminalId,proto3" json:"terminal_id,omitempty"`
 	Kind          TerminalKind           `protobuf:"varint,2,opt,name=kind,proto3,enum=qrouton.v1.TerminalKind" json:"kind,omitempty"`
 	Size          *TerminalSize          `protobuf:"bytes,3,opt,name=size,proto3" json:"size,omitempty"`
+	Lifetime      string                 `protobuf:"bytes,4,opt,name=lifetime,proto3" json:"lifetime,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -329,6 +330,13 @@ func (x *SessionTerminal) GetSize() *TerminalSize {
 		return x.Size
 	}
 	return nil
+}
+
+func (x *SessionTerminal) GetLifetime() string {
+	if x != nil {
+		return x.Lifetime
+	}
+	return ""
 }
 
 // ViewportReport is which source lines a rendered Markdown tab shows. A report
@@ -524,6 +532,7 @@ func (x *AssetSelection) GetRevision() uint32 {
 
 type WindowServiceOpenShellRequest struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
+	Session       string                 `protobuf:"bytes,1,opt,name=session,proto3" json:"session,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -556,6 +565,13 @@ func (x *WindowServiceOpenShellRequest) ProtoReflect() protoreflect.Message {
 // Deprecated: Use WindowServiceOpenShellRequest.ProtoReflect.Descriptor instead.
 func (*WindowServiceOpenShellRequest) Descriptor() ([]byte, []int) {
 	return file_qrouton_v1_windows_proto_rawDescGZIP(), []int{8}
+}
+
+func (x *WindowServiceOpenShellRequest) GetSession() string {
+	if x != nil {
+		return x.Session
+	}
+	return ""
 }
 
 type WindowServiceOpenShellResponse struct {
@@ -603,8 +619,11 @@ func (x *WindowServiceOpenShellResponse) GetWindowId() string {
 }
 
 type WindowServiceOpenDocumentRequest struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	Name          string                 `protobuf:"bytes,1,opt,name=name,proto3" json:"name,omitempty"`
+	state   protoimpl.MessageState `protogen:"open.v1"`
+	Name    string                 `protobuf:"bytes,1,opt,name=name,proto3" json:"name,omitempty"`
+	Session string                 `protobuf:"bytes,2,opt,name=session,proto3" json:"session,omitempty"`
+	// A one-based line to show, including when the document is already open.
+	Line          *int32 `protobuf:"varint,3,opt,name=line,proto3,oneof" json:"line,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -644,6 +663,20 @@ func (x *WindowServiceOpenDocumentRequest) GetName() string {
 		return x.Name
 	}
 	return ""
+}
+
+func (x *WindowServiceOpenDocumentRequest) GetSession() string {
+	if x != nil {
+		return x.Session
+	}
+	return ""
+}
+
+func (x *WindowServiceOpenDocumentRequest) GetLine() int32 {
+	if x != nil && x.Line != nil {
+		return *x.Line
+	}
+	return 0
 }
 
 type WindowServiceOpenDocumentResponse struct {
@@ -1525,6 +1558,9 @@ func (x *WindowServiceSaveAnswersResponse) GetHash() string {
 type WindowServiceSendSpecAnswersRequest struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	WindowId      string                 `protobuf:"bytes,1,opt,name=window_id,json=windowId,proto3" json:"window_id,omitempty"`
+	TerminalId    string                 `protobuf:"bytes,2,opt,name=terminal_id,json=terminalId,proto3" json:"terminal_id,omitempty"`
+	Lifetime      string                 `protobuf:"bytes,3,opt,name=lifetime,proto3" json:"lifetime,omitempty"`
+	Generation    uint64                 `protobuf:"varint,4,opt,name=generation,proto3" json:"generation,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -1566,6 +1602,27 @@ func (x *WindowServiceSendSpecAnswersRequest) GetWindowId() string {
 	return ""
 }
 
+func (x *WindowServiceSendSpecAnswersRequest) GetTerminalId() string {
+	if x != nil {
+		return x.TerminalId
+	}
+	return ""
+}
+
+func (x *WindowServiceSendSpecAnswersRequest) GetLifetime() string {
+	if x != nil {
+		return x.Lifetime
+	}
+	return ""
+}
+
+func (x *WindowServiceSendSpecAnswersRequest) GetGeneration() uint64 {
+	if x != nil {
+		return x.Generation
+	}
+	return 0
+}
+
 type WindowServiceSendSpecAnswersResponse struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	unknownFields protoimpl.UnknownFields
@@ -1605,6 +1662,9 @@ func (*WindowServiceSendSpecAnswersResponse) Descriptor() ([]byte, []int) {
 type WindowServiceSendAuditTriageRequest struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	WindowId      string                 `protobuf:"bytes,1,opt,name=window_id,json=windowId,proto3" json:"window_id,omitempty"`
+	TerminalId    string                 `protobuf:"bytes,2,opt,name=terminal_id,json=terminalId,proto3" json:"terminal_id,omitempty"`
+	Lifetime      string                 `protobuf:"bytes,3,opt,name=lifetime,proto3" json:"lifetime,omitempty"`
+	Generation    uint64                 `protobuf:"varint,4,opt,name=generation,proto3" json:"generation,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -1644,6 +1704,27 @@ func (x *WindowServiceSendAuditTriageRequest) GetWindowId() string {
 		return x.WindowId
 	}
 	return ""
+}
+
+func (x *WindowServiceSendAuditTriageRequest) GetTerminalId() string {
+	if x != nil {
+		return x.TerminalId
+	}
+	return ""
+}
+
+func (x *WindowServiceSendAuditTriageRequest) GetLifetime() string {
+	if x != nil {
+		return x.Lifetime
+	}
+	return ""
+}
+
+func (x *WindowServiceSendAuditTriageRequest) GetGeneration() uint64 {
+	if x != nil {
+		return x.Generation
+	}
+	return 0
 }
 
 type WindowServiceSendAuditTriageResponse struct {
@@ -1789,6 +1870,9 @@ func (x *WindowServiceOpenDocumentAtResponse) GetWindowId() string {
 type WindowServiceSendTodoUpdateRequest struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	WindowId      string                 `protobuf:"bytes,1,opt,name=window_id,json=windowId,proto3" json:"window_id,omitempty"`
+	TerminalId    string                 `protobuf:"bytes,2,opt,name=terminal_id,json=terminalId,proto3" json:"terminal_id,omitempty"`
+	Lifetime      string                 `protobuf:"bytes,3,opt,name=lifetime,proto3" json:"lifetime,omitempty"`
+	Generation    uint64                 `protobuf:"varint,4,opt,name=generation,proto3" json:"generation,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -1828,6 +1912,27 @@ func (x *WindowServiceSendTodoUpdateRequest) GetWindowId() string {
 		return x.WindowId
 	}
 	return ""
+}
+
+func (x *WindowServiceSendTodoUpdateRequest) GetTerminalId() string {
+	if x != nil {
+		return x.TerminalId
+	}
+	return ""
+}
+
+func (x *WindowServiceSendTodoUpdateRequest) GetLifetime() string {
+	if x != nil {
+		return x.Lifetime
+	}
+	return ""
+}
+
+func (x *WindowServiceSendTodoUpdateRequest) GetGeneration() uint64 {
+	if x != nil {
+		return x.Generation
+	}
+	return 0
 }
 
 type WindowServiceSendTodoUpdateResponse struct {
@@ -1888,12 +1993,13 @@ const file_qrouton_v1_windows_proto_rawDesc = "" +
 	"\x14ListTerminalsRequest\x12\x18\n" +
 	"\asession\x18\x01 \x01(\tR\asession\"R\n" +
 	"\x15ListTerminalsResponse\x129\n" +
-	"\tterminals\x18\x01 \x03(\v2\x1b.qrouton.v1.SessionTerminalR\tterminals\"\x8e\x01\n" +
+	"\tterminals\x18\x01 \x03(\v2\x1b.qrouton.v1.SessionTerminalR\tterminals\"\xaa\x01\n" +
 	"\x0fSessionTerminal\x12\x1f\n" +
 	"\vterminal_id\x18\x01 \x01(\tR\n" +
 	"terminalId\x12,\n" +
 	"\x04kind\x18\x02 \x01(\x0e2\x18.qrouton.v1.TerminalKindR\x04kind\x12,\n" +
-	"\x04size\x18\x03 \x01(\v2\x18.qrouton.v1.TerminalSizeR\x04size\"\xaa\x01\n" +
+	"\x04size\x18\x03 \x01(\v2\x18.qrouton.v1.TerminalSizeR\x04size\x12\x1a\n" +
+	"\blifetime\x18\x04 \x01(\tR\blifetime\"\xaa\x01\n" +
 	"\x0eViewportReport\x12\x14\n" +
 	"\x05epoch\x18\x01 \x01(\rR\x05epoch\x12\x10\n" +
 	"\x03seq\x18\x02 \x01(\x04R\x03seq\x12\x1c\n" +
@@ -1906,12 +2012,16 @@ const file_qrouton_v1_windows_proto_rawDesc = "" +
 	"\x0eAssetSelection\x12#\n" +
 	"\rcurrent_index\x18\x01 \x01(\x05R\fcurrentIndex\x12\x14\n" +
 	"\x05count\x18\x02 \x01(\x05R\x05count\x12\x1a\n" +
-	"\brevision\x18\x03 \x01(\rR\brevision\"\x1f\n" +
-	"\x1dWindowServiceOpenShellRequest\"=\n" +
+	"\brevision\x18\x03 \x01(\rR\brevision\"9\n" +
+	"\x1dWindowServiceOpenShellRequest\x12\x18\n" +
+	"\asession\x18\x01 \x01(\tR\asession\"=\n" +
 	"\x1eWindowServiceOpenShellResponse\x12\x1b\n" +
-	"\twindow_id\x18\x01 \x01(\tR\bwindowId\"6\n" +
+	"\twindow_id\x18\x01 \x01(\tR\bwindowId\"r\n" +
 	" WindowServiceOpenDocumentRequest\x12\x12\n" +
-	"\x04name\x18\x01 \x01(\tR\x04name\"@\n" +
+	"\x04name\x18\x01 \x01(\tR\x04name\x12\x18\n" +
+	"\asession\x18\x02 \x01(\tR\asession\x12\x17\n" +
+	"\x04line\x18\x03 \x01(\x05H\x00R\x04line\x88\x01\x01B\a\n" +
+	"\x05_line\"@\n" +
 	"!WindowServiceOpenDocumentResponse\x12\x1b\n" +
 	"\twindow_id\x18\x01 \x01(\tR\bwindowId\"S\n" +
 	"\x1aWindowServiceSelectRequest\x12\x18\n" +
@@ -1954,21 +2064,39 @@ const file_qrouton_v1_windows_proto_rawDesc = "" +
 	"\x04hash\x18\x02 \x01(\tR\x04hash\x12\x12\n" +
 	"\x04text\x18\x03 \x01(\tR\x04text\"6\n" +
 	" WindowServiceSaveAnswersResponse\x12\x12\n" +
-	"\x04hash\x18\x01 \x01(\tR\x04hash\"B\n" +
+	"\x04hash\x18\x01 \x01(\tR\x04hash\"\x9f\x01\n" +
 	"#WindowServiceSendSpecAnswersRequest\x12\x1b\n" +
-	"\twindow_id\x18\x01 \x01(\tR\bwindowId\"&\n" +
-	"$WindowServiceSendSpecAnswersResponse\"B\n" +
+	"\twindow_id\x18\x01 \x01(\tR\bwindowId\x12\x1f\n" +
+	"\vterminal_id\x18\x02 \x01(\tR\n" +
+	"terminalId\x12\x1a\n" +
+	"\blifetime\x18\x03 \x01(\tR\blifetime\x12\x1e\n" +
+	"\n" +
+	"generation\x18\x04 \x01(\x04R\n" +
+	"generation\"&\n" +
+	"$WindowServiceSendSpecAnswersResponse\"\x9f\x01\n" +
 	"#WindowServiceSendAuditTriageRequest\x12\x1b\n" +
-	"\twindow_id\x18\x01 \x01(\tR\bwindowId\"&\n" +
+	"\twindow_id\x18\x01 \x01(\tR\bwindowId\x12\x1f\n" +
+	"\vterminal_id\x18\x02 \x01(\tR\n" +
+	"terminalId\x12\x1a\n" +
+	"\blifetime\x18\x03 \x01(\tR\blifetime\x12\x1e\n" +
+	"\n" +
+	"generation\x18\x04 \x01(\x04R\n" +
+	"generation\"&\n" +
 	"$WindowServiceSendAuditTriageResponse\"f\n" +
 	"\"WindowServiceOpenDocumentAtRequest\x12\x18\n" +
 	"\asession\x18\x01 \x01(\tR\asession\x12\x12\n" +
 	"\x04name\x18\x02 \x01(\tR\x04name\x12\x12\n" +
 	"\x04line\x18\x03 \x01(\x05R\x04line\"B\n" +
 	"#WindowServiceOpenDocumentAtResponse\x12\x1b\n" +
-	"\twindow_id\x18\x01 \x01(\tR\bwindowId\"A\n" +
+	"\twindow_id\x18\x01 \x01(\tR\bwindowId\"\x9e\x01\n" +
 	"\"WindowServiceSendTodoUpdateRequest\x12\x1b\n" +
-	"\twindow_id\x18\x01 \x01(\tR\bwindowId\"%\n" +
+	"\twindow_id\x18\x01 \x01(\tR\bwindowId\x12\x1f\n" +
+	"\vterminal_id\x18\x02 \x01(\tR\n" +
+	"terminalId\x12\x1a\n" +
+	"\blifetime\x18\x03 \x01(\tR\blifetime\x12\x1e\n" +
+	"\n" +
+	"generation\x18\x04 \x01(\x04R\n" +
+	"generation\"%\n" +
 	"#WindowServiceSendTodoUpdateResponse2\x8f\r\n" +
 	"\rWindowService\x12T\n" +
 	"\rListTerminals\x12 .qrouton.v1.ListTerminalsRequest\x1a!.qrouton.v1.ListTerminalsResponse\x12b\n" +
@@ -2103,6 +2231,7 @@ func file_qrouton_v1_windows_proto_init() {
 	}
 	file_qrouton_v1_documents_proto_init()
 	file_qrouton_v1_terminals_proto_init()
+	file_qrouton_v1_windows_proto_msgTypes[10].OneofWrappers = []any{}
 	type x struct{}
 	out := protoimpl.TypeBuilder{
 		File: protoimpl.DescBuilder{

@@ -5,17 +5,28 @@ package core
 // Client is the core's only way to touch a window or run a local tool. A call
 // the client cannot make returns an error matching ErrUnavailable.
 type Client interface {
+	WorkbenchClient
+	FileClient
+}
+
+// WorkbenchClient receives calls the host initiates.
+type WorkbenchClient interface {
 	Focused() bool
 	Raise()
 	SessionShown(root string)
+	Supports(Capability) bool
+	// Chime takes the session root because the local client rings that
+	// session's own notify script.
+	Chime(sessionRoot string)
+}
+
+// FileClient belongs to the caller of one operation on a local file.
+type FileClient interface {
 	Supports(Capability) bool
 	Reveal(path string) error
 	OpenText(path string) error
 	CopyImage(path string) error
 	CopyFile(path string) error
-	// Chime takes the session root because the local client rings that
-	// session's own notify script.
-	Chime(sessionRoot string)
 }
 
 // Capability names a client call that a client may not support.

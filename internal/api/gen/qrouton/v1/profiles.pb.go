@@ -961,6 +961,7 @@ type ProfileServiceSignInRequest struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	Runner        string                 `protobuf:"bytes,1,opt,name=runner,proto3" json:"runner,omitempty"`
 	Id            string                 `protobuf:"bytes,2,opt,name=id,proto3" json:"id,omitempty"`
+	Session       *string                `protobuf:"bytes,3,opt,name=session,proto3,oneof" json:"session,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -1005,6 +1006,13 @@ func (x *ProfileServiceSignInRequest) GetRunner() string {
 func (x *ProfileServiceSignInRequest) GetId() string {
 	if x != nil {
 		return x.Id
+	}
+	return ""
+}
+
+func (x *ProfileServiceSignInRequest) GetSession() string {
+	if x != nil && x.Session != nil {
+		return *x.Session
 	}
 	return ""
 }
@@ -1115,10 +1123,13 @@ const file_qrouton_v1_profiles_proto_rawDesc = "" +
 	"\x04view\x18\x01 \x01(\v2\x18.qrouton.v1.ProfilesViewR\x04view\"\x1d\n" +
 	"\x1bProfileServiceStatusRequest\"U\n" +
 	"\x1cProfileServiceStatusResponse\x125\n" +
-	"\bstatuses\x18\x01 \x03(\v2\x19.qrouton.v1.ProfileStatusR\bstatuses\"E\n" +
+	"\bstatuses\x18\x01 \x03(\v2\x19.qrouton.v1.ProfileStatusR\bstatuses\"p\n" +
 	"\x1bProfileServiceSignInRequest\x12\x16\n" +
 	"\x06runner\x18\x01 \x01(\tR\x06runner\x12\x0e\n" +
-	"\x02id\x18\x02 \x01(\tR\x02id\";\n" +
+	"\x02id\x18\x02 \x01(\tR\x02id\x12\x1d\n" +
+	"\asession\x18\x03 \x01(\tH\x00R\asession\x88\x01\x01B\n" +
+	"\n" +
+	"\b_session\";\n" +
 	"\x1cProfileServiceSignInResponse\x12\x1b\n" +
 	"\twindow_id\x18\x01 \x01(\tR\bwindowId2\x8f\x05\n" +
 	"\x0eProfileService\x12U\n" +
@@ -1201,6 +1212,7 @@ func file_qrouton_v1_profiles_proto_init() {
 	if File_qrouton_v1_profiles_proto != nil {
 		return
 	}
+	file_qrouton_v1_profiles_proto_msgTypes[18].OneofWrappers = []any{}
 	type x struct{}
 	out := protoimpl.TypeBuilder{
 		File: protoimpl.DescBuilder{

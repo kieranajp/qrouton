@@ -12,31 +12,37 @@ import (
 
 type sessionService struct {
 	qroutonv1.UnimplementedSessionServiceServer
+	remote   *Remote
 	sessions *core.Sessions
 	assembly *core.Assembly
 }
 
-func (s *sessionService) Show(_ context.Context, req *qroutonv1.SessionServiceShowRequest) (*qroutonv1.SessionServiceShowResponse, error) {
-	return &qroutonv1.SessionServiceShowResponse{}, s.sessions.Show(req.GetSlug())
+func (s *sessionService) Show(ctx context.Context, req *qroutonv1.SessionServiceShowRequest) (*qroutonv1.SessionServiceShowResponse, error) {
+	return &qroutonv1.SessionServiceShowResponse{}, s.sessions.ShowFor(req.GetSlug(), s.remote.hub.present(ctx))
 }
 
-func (s *sessionService) Reload(_ context.Context, req *qroutonv1.SessionServiceReloadRequest) (*qroutonv1.SessionServiceReloadResponse, error) {
-	return &qroutonv1.SessionServiceReloadResponse{}, s.sessions.Reload(req.GetSlug())
+func (s *sessionService) Reload(ctx context.Context, req *qroutonv1.SessionServiceReloadRequest) (*qroutonv1.SessionServiceReloadResponse, error) {
+	return &qroutonv1.SessionServiceReloadResponse{}, s.sessions.ReloadFor(req.GetSlug(), s.remote.hub.present(ctx))
 }
 
 func (s *sessionService) Unload(_ context.Context, req *qroutonv1.SessionServiceUnloadRequest) (*qroutonv1.SessionServiceUnloadResponse, error) {
 	return &qroutonv1.SessionServiceUnloadResponse{}, s.sessions.Unload(req.GetSlug())
 }
 
-func (s *sessionService) ShowDashboard(context.Context, *qroutonv1.SessionServiceShowDashboardRequest) (*qroutonv1.SessionServiceShowDashboardResponse, error) {
-	s.sessions.ShowDashboard()
+func (s *sessionService) ShowDashboard(ctx context.Context, _ *qroutonv1.SessionServiceShowDashboardRequest) (*qroutonv1.SessionServiceShowDashboardResponse, error) {
+	if view := s.remote.hub.present(ctx); view != nil {
+		view(nil)
+		s.sessions.Touch()
+	} else {
+		s.sessions.ShowDashboard()
+	}
 	return &qroutonv1.SessionServiceShowDashboardResponse{}, nil
 }
 
 // SwitchProfile runs to the end even when its caller goes, since a drain half
 // done leaves the session stopped. Close waits for it.
-func (s *sessionService) SwitchProfile(_ context.Context, req *qroutonv1.SessionServiceSwitchProfileRequest) (*qroutonv1.SessionServiceSwitchProfileResponse, error) {
-	return &qroutonv1.SessionServiceSwitchProfileResponse{}, s.sessions.SwitchProfile(req.GetSlug(), req.GetProfile())
+func (s *sessionService) SwitchProfile(ctx context.Context, req *qroutonv1.SessionServiceSwitchProfileRequest) (*qroutonv1.SessionServiceSwitchProfileResponse, error) {
+	return &qroutonv1.SessionServiceSwitchProfileResponse{}, s.sessions.SwitchProfileFor(req.GetSlug(), req.GetProfile(), s.remote.hub.present(ctx))
 }
 
 func (s *sessionService) Reorder(_ context.Context, req *qroutonv1.SessionServiceReorderRequest) (*qroutonv1.SessionServiceReorderResponse, error) {
@@ -51,16 +57,16 @@ func (s *sessionService) CycleSticker(_ context.Context, req *qroutonv1.SessionS
 	return &qroutonv1.SessionServiceCycleStickerResponse{Sticker: string(sticker)}, nil
 }
 
-func (s *sessionService) Reveal(_ context.Context, req *qroutonv1.SessionServiceRevealRequest) (*qroutonv1.SessionServiceRevealResponse, error) {
-	return &qroutonv1.SessionServiceRevealResponse{}, s.sessions.Reveal(req.GetSlug())
+func (s *sessionService) Reveal(ctx context.Context, req *qroutonv1.SessionServiceRevealRequest) (*qroutonv1.SessionServiceRevealResponse, error) {
+	return &qroutonv1.SessionServiceRevealResponse{}, s.sessions.Reveal(s.remote.caller(ctx), req.GetSlug())
 }
 
-func (s *sessionService) RevealPath(_ context.Context, req *qroutonv1.SessionServiceRevealPathRequest) (*qroutonv1.SessionServiceRevealPathResponse, error) {
-	return &qroutonv1.SessionServiceRevealPathResponse{}, s.sessions.RevealPath(req.GetSlug(), req.GetPath())
+func (s *sessionService) RevealPath(ctx context.Context, req *qroutonv1.SessionServiceRevealPathRequest) (*qroutonv1.SessionServiceRevealPathResponse, error) {
+	return &qroutonv1.SessionServiceRevealPathResponse{}, s.sessions.RevealPath(s.remote.caller(ctx), req.GetSlug(), req.GetPath())
 }
 
-func (s *sessionService) CopyAsset(_ context.Context, req *qroutonv1.SessionServiceCopyAssetRequest) (*qroutonv1.SessionServiceCopyAssetResponse, error) {
-	return &qroutonv1.SessionServiceCopyAssetResponse{}, s.sessions.CopyAsset(req.GetSlug(), req.GetPath())
+func (s *sessionService) CopyAsset(ctx context.Context, req *qroutonv1.SessionServiceCopyAssetRequest) (*qroutonv1.SessionServiceCopyAssetResponse, error) {
+	return &qroutonv1.SessionServiceCopyAssetResponse{}, s.sessions.CopyAsset(s.remote.caller(ctx), req.GetSlug(), req.GetPath())
 }
 
 func (s *sessionService) Uncommitted(_ context.Context, req *qroutonv1.SessionServiceUncommittedRequest) (*qroutonv1.SessionServiceUncommittedResponse, error) {

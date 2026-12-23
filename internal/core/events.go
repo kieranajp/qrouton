@@ -14,6 +14,7 @@ type Events interface {
 	WindowContent(id string, doc Document)
 	WindowDiagram(id string, diagram RenderedDiagram)
 	TerminalOutput(kind TerminalKind, id string, out Output)
+	TerminalRetired(id string)
 	TerminalExit(kind TerminalKind, id string, code int)
 	RepositoryRefresh(RefreshEvent)
 	AssemblyProgress(ProgressEvent)
@@ -36,10 +37,11 @@ type Output struct {
 	Data   []byte
 	Offset uint64
 	Replay bool
-	// First marks a running process's first replay, whose queries the page
-	// answers as if live.
+	// First marks a running process's replay to its first driver, whose page
+	// answers the queries in it as if live.
 	First bool
-	// Reset is a replay that does not continue from the offset asked for.
+	// Reset is a replay that does not continue from the offset asked for, or
+	// from what an attach already sent.
 	Reset    bool
 	ExitCode *int
 }

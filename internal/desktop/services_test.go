@@ -275,7 +275,7 @@ func (a *adapterWorkbench) document(t *testing.T, source, text string) string {
 func (a *adapterWorkbench) shell(t *testing.T, script string) string {
 	t.Helper()
 	a.boot.shell = func(string) []string { return []string{"/bin/sh", "-c", script, "sh", a.marker} }
-	id, err := a.kernel.Windows.OpenShell()
+	id, err := a.kernel.Windows.OpenShell(a.slug())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -474,7 +474,7 @@ func termRows() []adapterRow {
 			marker := filepath.Join(t.TempDir(), "conversation")
 			b := newAdapterWorkbench(t, "/bin/sh", "-c", catToMarker, "sh", marker)
 			id := b.conversation(t)
-			if err := b.kernel.Term.Attach(id, &core.Size{Cols: 80, Rows: 24}, nil, discard); err != nil {
+			if err := b.in.terminals.start(id, 80, 24); err != nil {
 				t.Fatal(err)
 			}
 			if err := (&Term{terminals: b.in.terminals}).Write(id, encoded("hello\n")); err != nil {
@@ -486,7 +486,7 @@ func termRows() []adapterRow {
 			marker := filepath.Join(t.TempDir(), "conversation")
 			b := newAdapterWorkbench(t, "/bin/sh", "-c", sizeToMarker, "sh", marker)
 			id := b.conversation(t)
-			if err := b.kernel.Term.Attach(id, &core.Size{Cols: 80, Rows: 24}, nil, discard); err != nil {
+			if err := b.in.terminals.start(id, 80, 24); err != nil {
 				t.Fatal(err)
 			}
 			if err := (&Term{terminals: b.in.terminals}).Resize(id, 132, 50); err != nil {
@@ -502,14 +502,14 @@ func windowsRows() []adapterRow {
 		{"Windows.OpenShell", func(t *testing.T) {
 			a := newAdapterWorkbench(t)
 			a.boot.shell = func(string) []string { return []string{"/bin/cat"} }
-			id, err := (&Windows{windows: a.in.windows}).OpenShell()
+			id, err := a.pageWindows(t).OpenShell()
 			if err != nil || !slices.Contains(a.tabs(a.slug()), id) {
 				t.Fatalf("OpenShell = %q, %v; tabs %v", id, err, a.tabs(a.slug()))
 			}
 		}},
 		{"Windows.OpenDocument", func(t *testing.T) {
 			a := newAdapterWorkbench(t)
-			_, err := (&Windows{windows: a.in.windows}).OpenDocument("thoughts/notes.md")
+			_, err := a.pageWindows(t).OpenDocument("thoughts/notes.md")
 			if !errors.Is(err, core.ErrNoEditorCommand) {
 				t.Fatalf("OpenDocument with no editor = %v", err)
 			}
@@ -529,7 +529,7 @@ func windowsRows() []adapterRow {
 			if err := (&Windows{windows: a.in.windows}).Select(a.slug(), first); err != nil {
 				t.Fatal(err)
 			}
-			if got := a.kernel.Windows.Surfaces(a.slug()).Selected; got != first {
+			if got := pageOf(t)((&Windows{windows: a.in.windows}).Surfaces(a.slug()))["selected"]; got != first {
 				t.Fatalf("Select left %q selected", got)
 			}
 		}},
@@ -558,7 +558,7 @@ func windowsRows() []adapterRow {
 		{"Windows.Write", func(t *testing.T) {
 			a := newAdapterWorkbench(t)
 			id := a.terminal(t, catToMarker)
-			if err := a.kernel.Windows.Attach(id, &core.Size{Cols: 80, Rows: 24}, nil, discard); err != nil {
+			if err := a.in.terminals.start(id, 80, 24); err != nil {
 				t.Fatal(err)
 			}
 			if err := (&Windows{windows: a.in.windows, terminals: a.in.terminals}).Write(id, encoded("typed\n")); err != nil {
@@ -579,7 +579,7 @@ func windowsRows() []adapterRow {
 			if _, err := os.Stat(a.marker); !os.IsNotExist(err) {
 				t.Fatalf("a resize started the shell: %v", err)
 			}
-			if err := a.kernel.Windows.Attach(id, &core.Size{Cols: 80, Rows: 24}, nil, discard); err != nil {
+			if err := a.in.terminals.start(id, 80, 24); err != nil {
 				t.Fatal(err)
 			}
 			a.marked(t, "24 80")
@@ -651,14 +651,14 @@ func windowsRows() []adapterRow {
 		{"Windows.SendSpecAnswers", func(t *testing.T) {
 			a := newAdapterWorkbench(t)
 			id := a.document(t, "thoughts/shared/audits/A1-x.md", "# audit")
-			if err := (&Windows{windows: a.in.windows}).SendSpecAnswers(id); !errors.Is(err, core.ErrWrongSend) {
+			if err := (&Windows{windows: a.in.windows, terminals: a.in.terminals}).SendSpecAnswers(id); !errors.Is(err, core.ErrWrongSend) {
 				t.Fatalf("sending spec answers from an audit = %v, want ErrWrongSend", err)
 			}
 		}},
 		{"Windows.SendAuditTriage", func(t *testing.T) {
 			a := newAdapterWorkbench(t)
 			id := a.document(t, "thoughts/shared/specs/S1-x.md", "# spec")
-			if err := (&Windows{windows: a.in.windows}).SendAuditTriage(id); !errors.Is(err, core.ErrWrongSend) {
+			if err := (&Windows{windows: a.in.windows, terminals: a.in.terminals}).SendAuditTriage(id); !errors.Is(err, core.ErrWrongSend) {
 				t.Fatalf("sending audit triage from a spec = %v, want ErrWrongSend", err)
 			}
 		}},
@@ -666,7 +666,7 @@ func windowsRows() []adapterRow {
 			a := newAdapterWorkbench(t)
 			for _, source := range []string{"thoughts/shared/specs/S1-x.md", "thoughts/shared/audits/A1-x.md"} {
 				id := a.document(t, source, "# x")
-				if err := (&Windows{windows: a.in.windows}).SendTodoUpdate(id); !errors.Is(err, core.ErrWrongSend) {
+				if err := (&Windows{windows: a.in.windows, terminals: a.in.terminals}).SendTodoUpdate(id); !errors.Is(err, core.ErrWrongSend) {
 					t.Fatalf("sending a todo update from %s = %v, want ErrWrongSend", source, err)
 				}
 			}
@@ -725,14 +725,14 @@ func chromeRows() []adapterRow {
 			if err := session.WriteManifest(kraken, session.Manifest{Slug: "kraken", Mode: session.ModeAssistant, Runner: "codex"}); err != nil {
 				t.Fatal(err)
 			}
-			if got := pageOf(t)((&Chrome{chrome: a.in.chrome}).AgentTree("kraken")); got["provider"] != "codex" {
+			if got := pageOf(t)(a.in.chrome.AgentTree("kraken")); got["provider"] != "codex" {
 				t.Fatalf("AgentTree of an unbooted session = %v, want its manifest's runner", got)
 			}
 		}},
 		{"Chrome.Snapshot", func(t *testing.T) {
 			a := newAdapterWorkbench(t)
 			want := chromeOf(t, a.kernel, func(f status.Fields) bool { return f.Slug == a.slug() })
-			if got := pageOf(t)((&Chrome{chrome: a.in.chrome}).Snapshot()); got["slug"] != want.Slug {
+			if got := pageOf(t)(a.in.chrome.Snapshot()); got["slug"] != want.Slug {
 				t.Fatalf("Snapshot = %v, want the published %q", got["slug"], want.Slug)
 			}
 		}},
@@ -1203,7 +1203,8 @@ func profilesRows() []adapterRow {
 			a.boot.signIn = func(string, config.RunnerProfile) ([]string, error) {
 				return []string{"/bin/sh", "-c", `printf signed > "$1"`, "sh", a.marker}, nil
 			}
-			if _, err := (&Profiles{profiles: a.in.profiles}).SignIn("claude", ""); err != nil {
+			a.pageWindows(t)
+			if _, err := (&Profiles{profiles: a.in.profiles, chrome: a.in.chrome}).SignIn("claude", ""); err != nil {
 				t.Fatal(err)
 			}
 			a.marked(t, "signed")
@@ -1374,7 +1375,7 @@ func TestAPageReloadKeepsEveryTabItsProcessesAndTheConversation(t *testing.T) {
 	a := newAdapterWorkbench(t, "/bin/sh", "-c", `echo $$ > "$0"; exec cat`, conversationPID)
 	a.boot.shell = func(string) []string { return []string{"/bin/sh", "-c", "echo shell-live; exec cat"} }
 	term := &Term{terminals: a.in.terminals}
-	windows := &Windows{windows: a.in.windows, terminals: a.in.terminals}
+	windows := a.pageWindows(t)
 	conversation := a.conversation(t)
 	failed := a.terminal(t, `echo failed-output; exit 7`)
 	loop := a.terminal(t, `echo $$ > "$1.loop"; sleep 600 & echo $! > "$1.child"; echo loop-live; wait`)

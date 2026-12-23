@@ -8,6 +8,10 @@ import (
 
 // PTY is one child process running under a pseudo-terminal.
 type PTY struct {
+	// writing orders input. A write blocks while the child reads nothing, so
+	// it never holds mu.
+	writing sync.Mutex
+
 	mu   sync.Mutex
 	file terminalFile
 	ptyChild
@@ -16,8 +20,7 @@ type PTY struct {
 	grace  time.Duration
 	// drain bounds the wait for a killed group to go.
 	drain time.Duration
-	// size is read without mu, which a blocked Write holds.
-	size atomic.Pointer[Size]
+	size  atomic.Pointer[Size]
 }
 
 func (p *PTY) Pump(onData func([]byte), onExit func(code int)) {
@@ -54,12 +57,15 @@ func (p *PTY) Done() bool {
 }
 
 func (p *PTY) Write(data []byte) error {
+	p.writing.Lock()
+	defer p.writing.Unlock()
 	p.mu.Lock()
-	defer p.mu.Unlock()
-	if p.file == nil {
+	file := p.file
+	p.mu.Unlock()
+	if file == nil {
 		return ErrTerminalNotStarted
 	}
-	_, err := p.file.Write(data)
+	_, err := file.Write(data)
 	return err
 }
 

@@ -10,6 +10,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"testing"
 	"time"
 
 	"github.com/kieranajp/qrouton/internal/atomicfile"
@@ -160,6 +161,27 @@ func NewSocketPath() (string, error) {
 		return "", err
 	}
 	return filepath.Join(dir, randomid.Hex(socketTokenBytes)+socketSuffix), nil
+}
+
+// testSocketRoot stands in for the user's own socket directory in a test binary.
+var testSocketRoot string
+
+// SetSocketRootForTest moves every socket, descriptor and launch lock under root.
+func SetSocketRootForTest(root string) {
+	if !testing.Testing() {
+		panic("the socket root is fixed outside tests")
+	}
+	testSocketRoot = root
+}
+
+func socketDir() string {
+	if testSocketRoot != "" {
+		return testSocketRoot
+	}
+	if testing.Testing() {
+		panic("this test would reach the user's own sockets; run its package through testenv")
+	}
+	return userSocketDir()
 }
 
 // Answered reports whether something is listening on socket.

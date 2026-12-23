@@ -21,14 +21,12 @@ func newTerminals(events Events, reg *registry) *terminals {
 	return &terminals{events: events, registry: reg, sample: (*PTY).Foreground}
 }
 
-// attach serves the page: it launches the command if nothing has, and otherwise
-// replays the running or finished process to the freshly mounted view.
-func (t *terminals) attach(id string, size *Size, from *uint64, deliver Deliver) error {
-	terminal, started, err := t.fork(id, size, true)
-	if err != nil || started {
+func (t *terminals) drive(id string, size Size) error {
+	terminal, started, err := t.fork(id, &size, true)
+	if err != nil || started || terminal.process.Done() {
 		return err
 	}
-	return t.replay(id, terminal, size, from, deliver)
+	return terminal.process.Resize(size.Cols, size.Rows)
 }
 
 // launch forks a terminal window's command unless it already has a process.
@@ -54,7 +52,7 @@ func (t *terminals) fork(id string, size *Size, served bool) (*terminalContent, 
 			return nil
 		}
 		if size == nil {
-			return ErrTerminalNotStarted
+			return nil
 		}
 		unit := ""
 		if t.scoped {
@@ -81,38 +79,54 @@ func (t *terminals) fork(id string, size *Size, served bool) (*terminalContent, 
 	return terminal, true, nil
 }
 
-// replay resizes under the ordering lock as well: a shell repainting for
-// SIGWINCH must follow the replay. A finished process has no PTY worth
-// resizing, and its output must still replay.
-func (t *terminals) replay(id string, terminal *terminalContent, size *Size, from *uint64, deliver Deliver) error {
+func (t *terminals) attach(id string, from *uint64, deliver Deliver) error {
+	terminal, _, err := t.fork(id, nil, false)
+	if err != nil {
+		return err
+	}
 	return terminal.stream.attach(from, func(out Output) error {
-		var process *PTY
 		var state *workbench.TerminalState
-		var first bool
 		if err := t.registry.with(id, func(window *agentWindow) error {
 			if content, ok := window.terminal(); !ok || content != terminal {
 				return noSuchWindow(id)
 			}
-			process, state = terminal.process, terminal.state()
-			first = !terminal.served
+			state = terminal.state()
 			return nil
 		}); err != nil {
 			return err
 		}
-		running := !process.Done()
-		if size != nil && state.ExitCode == nil && running {
-			if err := process.Resize(size.Cols, size.Rows); err != nil {
-				return err
-			}
+		out.ExitCode = state.ExitCode
+		deliver(out)
+		return nil
+	})
+}
+
+// serve replays a running terminal to the first client that drives it. Its
+// program may still be waiting on a query only a driver can answer.
+func (t *terminals) serve(id string, deliver Deliver) error {
+	var terminal *terminalContent
+	unserved := func() bool {
+		waiting := false
+		_ = t.registry.with(id, func(window *agentWindow) error {
+			content, ok := window.terminal()
+			terminal, waiting = content, ok && !content.served && content.process != nil && !content.process.Done()
+			return nil
+		})
+		return waiting
+	}
+	if !unserved() {
+		return nil
+	}
+	return terminal.stream.attach(nil, func(out Output) error {
+		if !unserved() {
+			return nil
 		}
-		out.First, out.ExitCode = running && first, state.ExitCode
+		out.First, out.Reset = true, true
 		if !deliver(out) {
 			return nil
 		}
-		_ = t.registry.with(id, func(window *agentWindow) error {
-			if content, ok := window.terminal(); ok && content == terminal {
-				terminal.served = true
-			}
+		_ = t.registry.with(id, func(*agentWindow) error {
+			terminal.served = true
 			return nil
 		})
 		return nil

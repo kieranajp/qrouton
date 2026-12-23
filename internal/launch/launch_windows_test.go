@@ -16,12 +16,11 @@ import (
 
 const echoArgsEnv = "QROUTON_TEST_ECHO_ARGS"
 
-func TestMain(m *testing.M) {
+func init() {
 	if os.Getenv(echoArgsEnv) != "" {
 		_ = json.NewEncoder(os.Stdout).Encode(os.Args[1:])
 		os.Exit(0)
 	}
-	os.Exit(m.Run())
 }
 
 // Catches an escalation that never reaches the supervisor, by the pid it wrote.

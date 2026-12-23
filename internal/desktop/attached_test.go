@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/base64"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"path/filepath"
 	"strings"
@@ -76,7 +77,7 @@ func TestAFloodedTabReplaysItsRingAfterTheResubscribe(t *testing.T) {
 	}
 	held(t, a, id, "200000")
 	overflow(a)
-	if err := windows.Write(id, encoded("go\n")); err != nil {
+	if err := a.kernel.Windows.Write(id, []byte("go\n")); err != nil {
 		t.Fatal(err)
 	}
 	held(t, a, id, "flood-done")
@@ -100,7 +101,7 @@ func TestATabThatExitsInAStreamBreakEndsAfterTheResubscribe(t *testing.T) {
 	}
 	release := stall(t, a.r)
 	overflow(a)
-	if err := windows.Write(id, encoded("go\n")); err != nil {
+	if err := a.kernel.Windows.Write(id, []byte("go\n")); err != nil {
 		t.Fatal(err)
 	}
 	waitFor(t, "the tab to exit", func() bool {
@@ -171,9 +172,9 @@ func (p *pausedAttach) Attach(ctx context.Context, req *qroutonv1.AttachRequest,
 	return p.TerminalServiceClient.Attach(ctx, req, opts...)
 }
 
-// Catches a re-attach that undoes a resize that succeeded while it was paused:
-// the page resizes after the stream is back but before the re-attach's replay
-// lands, and the terminal must keep that newer size.
+// Catches a re-attach that undoes a resize made while it was paused: the page
+// resizes after the stream is back but before the re-attach's replay lands,
+// and the terminal must keep that newer size.
 func TestAReattachDoesNotUndoAResizeMadeBeforeItsReplay(t *testing.T) {
 	marker := filepath.Join(t.TempDir(), "size")
 	a := newAdapterWorkbench(t, "/bin/sh", "-c", `printf 'resize-marker\n'; `+sizeToMarker, "sh", marker)
@@ -196,11 +197,17 @@ func TestAReattachDoesNotUndoAResizeMadeBeforeItsReplay(t *testing.T) {
 	case <-time.After(5 * time.Second):
 		t.Fatal("the re-attach never reached its attach")
 	}
-	if err := term.Resize(id, 132, 50); err != nil {
+	resized := make(chan error, 1)
+	go func() { resized <- term.Resize(id, 132, 50) }()
+	waitFor(t, "the newer size to be kept", func() bool {
+		size, _, _ := a.in.terminals.wanted(a.in.terminals.mounting(id))
+		return size.GetCols() == 132
+	})
+	close(gate.release)
+	if err := <-resized; err != nil {
 		t.Fatal(err)
 	}
 	markedFile(t, marker, "50 132")
-	close(gate.release)
 
 	painted(t, a, ptyDataEvent+id, "resize-marker", true)
 	time.Sleep(200 * time.Millisecond)
@@ -219,11 +226,12 @@ func firstMount(t *testing.T, a *adapterWorkbench, id string) bool {
 // the last one either attach produced.
 func passMount(t *testing.T, a *adapterWorkbench) {
 	t.Helper()
-	hubOf(a.kernel).AssemblyRequested("after-mount")
+	mark := fmt.Sprintf("after-mount-%d", time.Now().UnixNano())
+	hubOf(a.kernel).AssemblyRequested(mark)
 	waitFor(t, "the page to pass the mount", func() bool {
 		a.r.mu.Lock()
 		defer a.r.mu.Unlock()
-		return a.r.events[assemblyRequestedEvent] == "after-mount"
+		return a.r.events[assemblyRequestedEvent] == mark
 	})
 }
 
@@ -268,9 +276,8 @@ func TestAMountInAStreamBreakStaysFirstAfterTheResubscribe(t *testing.T) {
 	}
 	release()
 
-	if !firstMount(t, a, tab) {
-		t.Fatal("the re-attach replayed the tab without first")
-	}
+	// The re-attach replays the tab as an observer before it drives it.
+	waitFor(t, "the re-attach to replay the tab marked first", func() bool { return firstMount(t, a, tab) })
 }
 
 type listedTerminals struct {
@@ -308,8 +315,8 @@ func TestAReattachThatFindsNoTerminalEndsIt(t *testing.T) {
 			got[event] = payload
 		},
 	}
-	tr.terminals.mount("term-1")
-	tr.terminals.mount("window-2")
+	tr.terminals.mount("term-1", nil)
+	tr.terminals.mount("window-2", nil)
 	tr.reattach(context.Background())
 	for _, name := range []string{ptyExitEvent + "term-1", windowExitEvent + "window-2"} {
 		if got[name] != -1 {
@@ -346,6 +353,10 @@ func (g *gatedTerminals) Attach(_ context.Context, req *qroutonv1.AttachRequest,
 	return &qroutonv1.AttachResponse{}, nil
 }
 
+func (g *gatedTerminals) AcquireControl(context.Context, *qroutonv1.AcquireControlRequest, ...grpc.CallOption) (*qroutonv1.AcquireControlResponse, error) {
+	return &qroutonv1.AcquireControlResponse{Generation: 1, Revision: 1}, nil
+}
+
 // Catches a mount recorded only after its attach returns: a re-attach running
 // while Start's attach is in flight would skip the terminal, and nothing would
 // paint it once Start reported NoSubscriber.
@@ -363,19 +374,24 @@ func TestAReattachDuringAStartsAttachStillMountsIt(t *testing.T) {
 	started := make(chan error, 1)
 	go func() { started <- terminals.start("window-1", 100, 30) }()
 	<-gate.inflight
-	tr.reattach(context.Background())
+	reattached := make(chan struct{})
+	go func() {
+		defer close(reattached)
+		tr.reattach(context.Background())
+	}()
 	close(gate.release)
 	if err := <-started; err != nil {
 		t.Fatalf("a Start with no live stream = %v, want nil", err)
 	}
+	<-reattached
 
 	gate.mu.Lock()
 	defer gate.mu.Unlock()
 	if len(gate.attached) != 1 {
 		t.Fatalf("the re-attach attached %d times, want 1", len(gate.attached))
 	}
-	if got := gate.attached[0].GetSize(); got != nil {
-		t.Fatalf("the re-attach carried size %v, want none", got)
+	if got := gate.attached[0].FromOffset; got != nil {
+		t.Fatalf("the re-attach carried offset %v, want none", got)
 	}
 }
 
@@ -404,6 +420,10 @@ func (r *recordingTerminals) Attach(_ context.Context, req *qroutonv1.AttachRequ
 	return &qroutonv1.AttachResponse{}, nil
 }
 
+func (*recordingTerminals) AcquireControl(context.Context, *qroutonv1.AcquireControlRequest, ...grpc.CallOption) (*qroutonv1.AcquireControlResponse, error) {
+	return &qroutonv1.AcquireControlResponse{Generation: 1, Revision: 1}, nil
+}
+
 func listedTab(id string) *qroutonv1.SessionTerminal {
 	return &qroutonv1.SessionTerminal{TerminalId: id, Kind: qroutonv1.TerminalKind_TERMINAL_KIND_TAB, Size: &qroutonv1.TerminalSize{Cols: 80, Rows: 24}}
 }
@@ -413,14 +433,14 @@ func listedTab(id string) *qroutonv1.SessionTerminal {
 func TestAReattachKeepsAMountNewerThanItsListing(t *testing.T) {
 	rec := &recordingTerminals{}
 	terminals := newTerminals(rec)
-	terminals.mount("A")
+	terminals.mount("A", nil)
 	stale := true
 	tr := &translator{
 		windows: scriptedListing{list: func() []*qroutonv1.SessionTerminal {
 			if stale {
 				stale = false
 				listing := []*qroutonv1.SessionTerminal{listedTab("A")}
-				terminals.mount("B")
+				terminals.mount("B", nil)
 				return listing
 			}
 			return []*qroutonv1.SessionTerminal{listedTab("A"), listedTab("B")}
@@ -455,7 +475,7 @@ func TestAReattachReadsNoMountTrackingWhileThePageMounts(t *testing.T) {
 		emit:      func(string, any) {},
 	}
 	for _, terminal := range listing {
-		terminals.mount(terminal.GetTerminalId())
+		terminals.mount(terminal.GetTerminalId(), nil)
 	}
 	done := make(chan struct{})
 	var wg sync.WaitGroup
@@ -470,7 +490,7 @@ func TestAReattachReadsNoMountTrackingWhileThePageMounts(t *testing.T) {
 				default:
 				}
 				id := listing[i%len(listing)].GetTerminalId()
-				terminals.mount(id)
+				terminals.mount(id, nil)
 				terminals.unmount(id)
 			}
 		}()
@@ -480,4 +500,307 @@ func TestAReattachReadsNoMountTrackingWhileThePageMounts(t *testing.T) {
 	}
 	close(done)
 	wg.Wait()
+}
+
+func TestResubscribeRenewsAnExpiredIDForExistingAdapters(t *testing.T) {
+	a := newAdapterWorkbench(t)
+	reg := &registration{
+		workbench: qroutonv1.NewWorkbenchServiceClient(a.in.Conn),
+		request:   &qroutonv1.HelloRequest{Protocol: api.ProtocolVersion, ClientName: "viewer"},
+	}
+	conn := api.IdentifiedBy(a.in.Conn, reg.id)
+	windows := qroutonv1.NewWindowServiceClient(conn)
+	tr := &translator{reg: reg, events: qroutonv1.NewEventServiceClient(conn)}
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancel()
+	for _, changed := range []bool{true, false} {
+		instance := reg.current.Load().GetInstanceId()
+		if changed {
+			instance = "previous"
+		}
+		reg.current.Store(&qroutonv1.HelloResponse{ClientId: "expired", InstanceId: instance})
+		tr.after = ^uint64(0)
+		if _, err := tr.subscribe(ctx); err != nil {
+			t.Fatal(err)
+		}
+		if reg.id() == "expired" || (tr.after != ^uint64(0)) != changed {
+			t.Fatalf("changed instance = %t, resumed with client %q at %d", changed, reg.id(), tr.after)
+		}
+		if _, err := windows.ListTerminals(ctx, &qroutonv1.ListTerminalsRequest{}); err != nil {
+			t.Fatalf("existing adapter still refused: %v", err)
+		}
+	}
+}
+
+// A reload while another client drives the conversation may only watch.
+// Fixed sends are input too, even though the page only hands over a window id.
+func TestTakeoverFencesTheDesktopAndItsDocumentButtons(t *testing.T) {
+	a := newAdapterWorkbench(t)
+	page := a.pageWindows(t)
+	id := a.conversation(t)
+	term := &Term{terminals: a.in.terminals}
+	if err := term.Start(id, 80, 24); err != nil {
+		t.Fatal(err)
+	}
+	buttons := map[string]func(string) error{
+		"thoughts/shared/specs/S1-retry.md":   page.SendSpecAnswers,
+		"thoughts/shared/audits/A1-tells.md":  page.SendAuditTriage,
+		"thoughts/shared/todos/T1-rollout.md": page.SendTodoUpdate,
+	}
+	docs := map[string]string{}
+	for name, send := range buttons {
+		docs[name] = a.document(t, name, "# Notes")
+		if err := send(docs[name]); err != nil {
+			t.Fatalf("%s: %v", name, err)
+		}
+	}
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancel()
+	hello, err := qroutonv1.NewWorkbenchServiceClient(a.in.Conn).Hello(ctx, &qroutonv1.HelloRequest{Protocol: api.ProtocolVersion, ClientName: "other"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	conn := api.Identified(a.in.Conn, hello.GetClientId())
+	events, err := qroutonv1.NewEventServiceClient(conn).Subscribe(ctx, &qroutonv1.SubscribeRequest{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := events.Header(); err != nil {
+		t.Fatal(err)
+	}
+	other := qroutonv1.NewTerminalServiceClient(conn)
+	attached, err := other.Attach(ctx, &qroutonv1.AttachRequest{TerminalId: id})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := other.AcquireControl(ctx, &qroutonv1.AcquireControlRequest{TerminalId: id, Lifetime: attached.GetLifetime(), Size: terminalSize(60, 20), Takeover: true}); err != nil {
+		t.Fatal(err)
+	}
+	waitFor(t, "loss of control", func() bool { return a.in.terminals.current(id).generation == 0 })
+	if err := term.Start(id, 100, 30); err != nil {
+		t.Fatal(err)
+	}
+	if err := term.Write(id, encoded("late")); !errors.Is(err, api.ErrNoControl) {
+		t.Fatalf("observer write = %v", err)
+	}
+	for name, send := range buttons {
+		if err := send(docs[name]); !errors.Is(err, api.ErrNoControl) {
+			t.Fatalf("%s as observer: %v", name, err)
+		}
+	}
+	if size := a.kernel.Windows.Terminals(a.slug())[0].Size; size == nil || size.Cols != 60 || size.Rows != 20 {
+		t.Fatalf("observer resized to %v", size)
+	}
+}
+
+// scriptedDriver answers each acquire from a function and records every size
+// the core is sent.
+type scriptedDriver struct {
+	recordingTerminals
+	acquire func(call int) error
+	calls   int
+	sizes   []int32
+}
+
+func (s *scriptedDriver) size(req interface {
+	GetSize() *qroutonv1.TerminalSize
+}) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.sizes = append(s.sizes, req.GetSize().GetCols())
+}
+
+func (s *scriptedDriver) sent() []int32 {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return append([]int32(nil), s.sizes...)
+}
+
+func (s *scriptedDriver) AcquireControl(_ context.Context, req *qroutonv1.AcquireControlRequest, _ ...grpc.CallOption) (*qroutonv1.AcquireControlResponse, error) {
+	s.calls++
+	if err := s.acquire(s.calls); err != nil {
+		return nil, api.ToStatus(err)
+	}
+	s.size(req)
+	return &qroutonv1.AcquireControlResponse{Generation: 1, Revision: 1}, nil
+}
+
+func (s *scriptedDriver) Resize(_ context.Context, req *qroutonv1.ResizeRequest, _ ...grpc.CallOption) (*qroutonv1.ResizeResponse, error) {
+	s.size(req)
+	return &qroutonv1.ResizeResponse{}, nil
+}
+
+// Catches a resize dropped because the mount was still acquiring, which would
+// leave the terminal at the size the page has already left.
+func TestAResizeDuringAnAcquireIsTheLastSizeSent(t *testing.T) {
+	inflight, release := make(chan struct{}), make(chan struct{})
+	driver := &scriptedDriver{acquire: func(int) error {
+		close(inflight)
+		<-release
+		return nil
+	}}
+	terminals := newTerminals(driver)
+	started, resized := make(chan error, 1), make(chan error, 1)
+	go func() { started <- terminals.start("window-1", 80, 24) }()
+	<-inflight
+	go func() { resized <- terminals.resize("window-1", 120, 40) }()
+	waitFor(t, "the newer size to be kept", func() bool {
+		size, _, _ := terminals.wanted(terminals.mounting("window-1"))
+		return size.GetCols() == 120
+	})
+	close(release)
+	if err := errors.Join(<-started, <-resized); err != nil {
+		t.Fatal(err)
+	}
+	if sent := driver.sent(); len(sent) == 0 || sent[len(sent)-1] != 120 {
+		t.Fatalf("the core was sent widths %v, want 120 last", sent)
+	}
+}
+
+// Catches an observer's resizes forgotten, so the terminal it later regains
+// takes a size its page no longer has.
+func TestARegainedTerminalTakesTheNewestSize(t *testing.T) {
+	driver := &scriptedDriver{acquire: func(call int) error {
+		if call == 1 {
+			return api.ErrTerminalBusy
+		}
+		return nil
+	}}
+	terminals := newTerminals(driver)
+	if err := terminals.start("window-1", 80, 24); err != nil {
+		t.Fatal(err)
+	}
+	if err := terminals.resize("window-1", 120, 40); err != nil {
+		t.Fatal(err)
+	}
+	if sent := driver.sent(); len(sent) != 0 {
+		t.Fatalf("an observer sent widths %v", sent)
+	}
+	for range 2 {
+		if err := terminals.regain(t.Context(), "window-1", ""); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if sent := driver.sent(); len(sent) != 1 || sent[0] != 120 || driver.calls != 2 {
+		t.Fatalf("regaining sent widths %v over %d acquires, want 120 once", sent, driver.calls)
+	}
+}
+
+// Catches a tab left unstarted because its stream was replaced between the
+// attach and the acquire.
+func TestAReattachStartsWhatAReplacedStreamLeftUnstarted(t *testing.T) {
+	driver := &scriptedDriver{acquire: func(call int) error {
+		if call == 1 {
+			return api.ErrNoControl
+		}
+		return nil
+	}}
+	terminals := newTerminals(driver)
+	tab := listedTab("window-1")
+	tab.Size = nil
+	tr := &translator{terminals: terminals, emit: func(string, any) {},
+		windows: listedTerminals{terminals: []*qroutonv1.SessionTerminal{tab}}}
+	if err := terminals.start("window-1", 80, 24); err != nil {
+		t.Fatalf("a Start whose stream was replaced = %v, want nil", err)
+	}
+	tr.reattach(t.Context())
+	if sent := driver.sent(); len(sent) != 1 || sent[0] != 80 || terminals.current("window-1").generation == 0 {
+		t.Fatalf("the re-attach sent widths %v and holds generation %d", sent, terminals.current("window-1").generation)
+	}
+}
+
+// Catches a window that only ever watches its own conversation again once
+// another client has driven it and gone.
+func TestTheDesktopDrivesAgainWhenAnotherClientLetsGo(t *testing.T) {
+	for _, leave := range []string{"release", "detach"} {
+		t.Run(leave, func(t *testing.T) {
+			a := newAdapterWorkbench(t)
+			id := a.conversation(t)
+			term := &Term{terminals: a.in.terminals}
+			if err := term.Start(id, 80, 24); err != nil {
+				t.Fatal(err)
+			}
+			hello, err := qroutonv1.NewWorkbenchServiceClient(a.in.Conn).Hello(t.Context(), &qroutonv1.HelloRequest{Protocol: api.ProtocolVersion})
+			if err != nil {
+				t.Fatal(err)
+			}
+			conn := api.Identified(a.in.Conn, hello.GetClientId())
+			events, err := qroutonv1.NewEventServiceClient(conn).Subscribe(t.Context(), &qroutonv1.SubscribeRequest{})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if _, err := events.Header(); err != nil {
+				t.Fatal(err)
+			}
+			other := qroutonv1.NewTerminalServiceClient(conn)
+			attached, err := other.Attach(t.Context(), &qroutonv1.AttachRequest{TerminalId: id})
+			if err != nil {
+				t.Fatal(err)
+			}
+			taken, err := other.AcquireControl(t.Context(), &qroutonv1.AcquireControlRequest{TerminalId: id, Lifetime: attached.GetLifetime(), Size: terminalSize(60, 20), Takeover: true})
+			if err != nil {
+				t.Fatal(err)
+			}
+			waitFor(t, "loss of control", func() bool { return a.in.terminals.current(id).generation == 0 })
+			if err := term.Resize(id, 100, 30); err != nil {
+				t.Fatal(err)
+			}
+			if leave == "release" {
+				_, err = other.ReleaseControl(t.Context(), &qroutonv1.ReleaseControlRequest{TerminalId: id, Lifetime: attached.GetLifetime(), Generation: taken.GetGeneration()})
+			} else {
+				_, err = other.Detach(t.Context(), &qroutonv1.DetachRequest{TerminalId: id, Lifetime: attached.GetLifetime()})
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			waitFor(t, "control to come back", func() bool { return a.in.terminals.current(id).generation != 0 })
+			if size := a.kernel.Windows.Terminals(a.slug())[0].Size; size == nil || size.Cols != 100 {
+				t.Fatalf("the regained conversation is sized %v, want the page's 100 columns", size)
+			}
+			if err := term.Write(id, encoded("back\n")); err != nil {
+				t.Fatalf("typing after regaining control = %v", err)
+			}
+		})
+	}
+}
+
+// Catches another client's look at a tab using up its first mount, after which
+// the page swallows the queries its program is waiting on.
+func TestAnObserverLeavesATabsFirstMountToItsDriver(t *testing.T) {
+	a := newAdapterWorkbench(t)
+	tab := a.terminal(t, `printf 'agent-tab\n'; exec cat`)
+	held(t, a, tab, "agent-tab")
+	hello, err := qroutonv1.NewWorkbenchServiceClient(a.in.Conn).Hello(t.Context(), &qroutonv1.HelloRequest{Protocol: api.ProtocolVersion})
+	if err != nil {
+		t.Fatal(err)
+	}
+	conn := api.Identified(a.in.Conn, hello.GetClientId())
+	events, err := qroutonv1.NewEventServiceClient(conn).Subscribe(t.Context(), &qroutonv1.SubscribeRequest{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := events.Header(); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := qroutonv1.NewTerminalServiceClient(conn).Attach(t.Context(), &qroutonv1.AttachRequest{TerminalId: tab}); err != nil {
+		t.Fatal(err)
+	}
+	windows := &Windows{windows: a.in.windows, terminals: a.in.terminals}
+	if err := windows.Start(tab, 80, 24); err != nil {
+		t.Fatal(err)
+	}
+	passMount(t, a)
+	if !firstMount(t, a, tab) {
+		t.Fatal("the page's mount was not the first")
+	}
+	if replay := painted(t, a, windowDataEvent+tab, "agent-tab", true); replay["reset"] != true {
+		t.Fatalf("the driver's replay rewound its offset without a reset: %v", replay)
+	}
+	if err := windows.Start(tab, 80, 24); err != nil {
+		t.Fatal(err)
+	}
+	passMount(t, a)
+	if firstMount(t, a, tab) {
+		t.Fatal("a second mount was marked first")
+	}
 }

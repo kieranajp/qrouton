@@ -317,7 +317,6 @@ func serverOf(kernel *core.Core) server {
 }
 
 // discard is a replay nobody draws.
-func discard(core.Output) bool { return true }
 
 // translate serves kernel in process and carries its events to r, as run does.
 func translate(t *testing.T, kernel *core.Core, opts *Options, r *fakeRenderer) *inProcess {
@@ -500,7 +499,7 @@ func TestClosingTheConversationWindowQuits(t *testing.T) {
 
 	conversation := <-r.opened
 	shownSession(t, reg)
-	if err := kernel.Term.Attach(chromeOf(t, kernel, func(f status.Fields) bool { return f.Terminal != "" }).Terminal, &core.Size{Cols: 80, Rows: 24}, nil, discard); err != nil {
+	if err := kernel.Term.Drive(chromeOf(t, kernel, func(f status.Fields) bool { return f.Terminal != "" }).Terminal, core.Size{Cols: 80, Rows: 24}); err != nil {
 		t.Fatal(err)
 	}
 	var pid int
@@ -701,8 +700,9 @@ func TestAWorkbenchWithNoRevealCommandRefuses(t *testing.T) {
 	startWorkbench(t, r, kernel, opts)
 	<-r.opened
 	shownSession(t, reg)
+	page := &Sessions{sessions: opts.served.Load().sessions}
 
-	if err := reg.Reveal(filepath.Base(opts.SessionRoot)); !errors.Is(err, core.ErrNoRevealCommand) {
+	if err := page.Reveal(filepath.Base(opts.SessionRoot)); !errors.Is(err, core.ErrNoRevealCommand) {
 		t.Fatalf("reveal with nothing to run = %v, want ErrNoRevealCommand", err)
 	}
 }
@@ -726,14 +726,15 @@ func TestTheWorkbenchRunsTheRevealCommandAndRefusesWithoutOne(t *testing.T) {
 	startWorkbench(t, r, kernel, opts)
 	<-r.opened
 	shownSession(t, reg)
+	page := &Sessions{sessions: opts.served.Load().sessions}
 
-	if err := reg.Reveal(filepath.Base(opts.SessionRoot)); err != nil {
+	if err := page.Reveal(filepath.Base(opts.SessionRoot)); err != nil {
 		t.Fatal(err)
 	}
 	if got, err := os.ReadFile(marker); err != nil || string(got) != opts.SessionRoot {
 		t.Fatalf("the reveal command was run with %q (%v), want the session's root %q", got, err, opts.SessionRoot)
 	}
-	if err := reg.Reveal(filepath.Base(kraken)); err == nil {
+	if err := page.Reveal(filepath.Base(kraken)); err == nil {
 		t.Fatal("a reveal command that failed came back as a success")
 	}
 }

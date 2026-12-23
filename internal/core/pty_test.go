@@ -1,6 +1,7 @@
 package core
 
 import (
+	"bytes"
 	"errors"
 	"os"
 	"os/exec"
@@ -10,7 +11,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/creack/pty"
+	"golang.org/x/sys/unix"
 )
 
 func startTestPTY(t *testing.T, argv ...string) *PTY {
@@ -101,11 +102,14 @@ func ptySize(p *PTY) (cols, rows int, err error) {
 	if p.file == nil {
 		return 0, 0, ErrTerminalNotStarted
 	}
-	size, err := pty.GetsizeFull(p.file)
-	if err != nil {
-		return 0, 0, err
-	}
-	return int(size.Cols), int(size.Rows), nil
+	err = withDescriptor(p.file, func(fd int) error {
+		size, err := unix.IoctlGetWinsize(fd, unix.TIOCGWINSZ)
+		if err == nil {
+			cols, rows = int(size.Col), int(size.Row)
+		}
+		return err
+	})
+	return cols, rows, err
 }
 
 // Catches a switch copying the conversation while the runner the supervisor
@@ -182,4 +186,46 @@ func executing(t *testing.T, pid int) bool {
 // its pid to marker only once it does, so no stop can land before the trap.
 func deafGrandchild(marker string) []string {
 	return []string{"/bin/sh", "-c", "/bin/sh -c 'trap \"\" TERM HUP; echo $$ > " + marker + "; exec sleep 300' & wait"}
+}
+
+// Catches a terminal whose child reads nothing holding up its own resize or
+// teardown behind input it will never take.
+func TestABlockedWriteHoldsUpNeitherResizeNorStop(t *testing.T) {
+	p, err := StartPTY([]string{"/bin/sh", "-c", "stty raw -echo; echo deaf; exec sleep 600"}, os.Environ(), t.TempDir(), "", 80, 24)
+	if err != nil {
+		t.Fatal(err)
+	}
+	deaf := make(chan struct{})
+	var said []byte
+	go p.Pump(func(b []byte) {
+		if said = append(said, b...); bytes.Contains(said, []byte("deaf")) {
+			select {
+			case <-deaf:
+			default:
+				close(deaf)
+			}
+		}
+	}, func(int) {})
+	<-deaf
+	written := make(chan error, 1)
+	go func() { written <- p.Write(make([]byte, 1<<20)) }()
+	select {
+	case err := <-written:
+		t.Fatalf("a write nobody reads returned %v", err)
+	case <-time.After(300 * time.Millisecond):
+	}
+	done := make(chan error, 1)
+	go func() {
+		err := p.Resize(100, 30)
+		p.Foreground()
+		p.Stop()
+		done <- err
+	}()
+	for _, ended := range []<-chan error{done, written} {
+		select {
+		case <-ended:
+		case <-time.After(5 * time.Second):
+			t.Fatal("the terminal waited on its blocked write")
+		}
+	}
 }

@@ -32,6 +32,12 @@ func StartPTY(argv, env []string, dir, unit string, cols, rows int) (*PTY, error
 	if err != nil {
 		return nil, err
 	}
+	file, err = interruptible(file)
+	if err != nil {
+		_ = syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL)
+		_ = cmd.Wait()
+		return nil, err
+	}
 	p := &PTY{file: file, ptyChild: ptyChild{cmd: cmd, signal: syscall.Kill},
 		exited: make(chan struct{}), grace: terminateGrace, drain: terminateGrace}
 	p.size.Store(&Size{Cols: cols, Rows: rows})
@@ -46,22 +52,38 @@ func StartPTY(argv, env []string, dir, unit string, cols, rows int) (*PTY, error
 }
 
 func resizeTerminal(file terminalFile, cols, rows int) error {
-	return pty.Setsize(file, &pty.Winsize{Cols: uint16(cols), Rows: uint16(rows)})
+	return withDescriptor(file, func(fd int) error {
+		return unix.IoctlSetWinsize(fd, unix.TIOCSWINSZ, &unix.Winsize{Col: uint16(cols), Row: uint16(rows)})
+	})
+}
+
+// withDescriptor reaches the descriptor without Fd, which would make its writes
+// uninterruptible again.
+func withDescriptor(file *os.File, call func(fd int) error) error {
+	conn, err := file.SyscallConn()
+	if err != nil {
+		return err
+	}
+	var called error
+	if err := conn.Control(func(fd uintptr) { called = call(int(fd)) }); err != nil {
+		return err
+	}
+	return called
 }
 
 // Foreground reports whether a job other than the PTY child holds the terminal.
 // ok is false when the terminal could not be read.
 func (p *PTY) Foreground() (busy, ok bool) {
-	// A write blocked on a full terminal holds the lock; skip this read rather
-	// than stall every other shell's.
-	if !p.mu.TryLock() {
-		return false, false
-	}
+	p.mu.Lock()
 	defer p.mu.Unlock()
 	if p.file == nil || p.cmd == nil || p.cmd.Process == nil {
 		return false, false
 	}
-	pgid, err := unix.IoctlGetInt(int(p.file.Fd()), unix.TIOCGPGRP)
+	var pgid int
+	err := withDescriptor(p.file, func(fd int) (err error) {
+		pgid, err = unix.IoctlGetInt(fd, unix.TIOCGPGRP)
+		return err
+	})
 	if err != nil || pgid == 0 {
 		return false, false
 	}

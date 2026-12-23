@@ -7,6 +7,7 @@ BRIDGE   := internal/desktop/frontend/src/lib/bridge/generated.js
 PALETTE  := internal/desktop/frontend/tests/theme.css
 SHARE    := internal/share/assets/share.js
 PROTOGEN := internal/api/gen
+PROBE    := probe/target/debug/qrouton-probe
 BUF_VERSION := v1.75.0
 BUF      := go run github.com/bufbuild/buf/cmd/buf@$(BUF_VERSION)
 VERSION  ?= 0.1.0
@@ -18,7 +19,7 @@ BOUND    := $(wildcard internal/config/*.go internal/desktop/*.go internal/core/
 SOURCES  := $(wildcard $(FRONTEND)/*.html $(FRONTEND)/*.js $(FRONTEND)/*/index.html) \
             $(shell find $(FRONTEND)/src -type f 2>/dev/null)
 
-.PHONY: build eval front front-check comment-check proto proto-check test race vet fmt check app archive dist deb deb-check windows windows-check install uninstall clean
+.PHONY: build eval front front-check probe-check comment-check proto proto-check test race vet fmt check app archive dist deb deb-check windows windows-check install uninstall clean
 
 # The embedded asset tree is generated, and //go:embed fails to compile against
 # a directory with nothing in it — so every Go target below depends on `front`.
@@ -103,6 +104,13 @@ proto-check:
 	$(MAKE) -s proto || exit $$?; \
 	after=$$(find $(PROTOGEN) -type f | sort | xargs sha256sum); \
 	test "$$before" = "$$after" || { echo "$(PROTOGEN) is stale: run make proto"; exit 1; }
+
+# go test passes a skipped or missing test, so the run must name the one it ran.
+probe-check: front
+	cargo test --locked --manifest-path probe/Cargo.toml
+	cargo build --locked --manifest-path probe/Cargo.toml
+	QROUTON_TEST_PROBE="$(CURDIR)/$(PROBE)" go test -count=1 -v -run '^TestRustProbe$$' ./internal/desktop > $(PROBE).log 2>&1; \
+	status=$$?; cat $(PROBE).log; test $$status -eq 0 && grep -q '^--- PASS: TestRustProbe ' $(PROBE).log
 
 comment-check: $(FRONTEND)/node_modules
 	go run ./cmd/commentdiscipline -policy comment-discipline.json -root .

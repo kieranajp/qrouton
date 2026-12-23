@@ -2,6 +2,8 @@ package desktop
 
 import (
 	"bytes"
+	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -22,6 +24,8 @@ import (
 	"github.com/kieranajp/qrouton/internal/session"
 	"github.com/kieranajp/qrouton/internal/workbench"
 	"google.golang.org/genproto/googleapis/rpc/errdetails"
+	"google.golang.org/grpc"
+	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
 )
 
@@ -78,7 +82,7 @@ func TestCloseDuringASwitchProfileDrainWaitsForTheSwitch(t *testing.T) {
 	if err := session.RecordConversation(a.opts.SessionRoot, session.Conversation{ID: switchConversation, Transcript: transcript}); err != nil {
 		t.Fatal(err)
 	}
-	if err := a.kernel.Term.Attach(a.conversation(t), &core.Size{Cols: 80, Rows: 24}, nil, discard); err != nil {
+	if err := a.kernel.Term.Drive(a.conversation(t), core.Size{Cols: 80, Rows: 24}); err != nil {
 		t.Fatal(err)
 	}
 	markedFile(t, signalled, "ready")
@@ -339,5 +343,277 @@ func TestExpectedSessionSurfaceRefusalsCarryTheirReasonOverTheWire(t *testing.T)
 				t.Fatalf("%v arrived with reasons %v, want %s", err, reasons, tc.reason)
 			}
 		})
+	}
+}
+
+func (a *adapterWorkbench) pageWindows(t *testing.T) *Windows {
+	t.Helper()
+	waitFor(t, "the page's session", func() bool { return *a.in.chrome.target() == a.slug() })
+	return &Windows{windows: a.in.windows, terminals: a.in.terminals, chrome: a.in.chrome}
+}
+
+type delayedWindows struct {
+	qroutonv1.WindowServiceClient
+	before func()
+}
+
+func (d delayedWindows) OpenShell(ctx context.Context, req *qroutonv1.WindowServiceOpenShellRequest, opts ...grpc.CallOption) (*qroutonv1.WindowServiceOpenShellResponse, error) {
+	d.before()
+	return d.WindowServiceClient.OpenShell(ctx, req, opts...)
+}
+
+func (d delayedWindows) OpenDocument(ctx context.Context, req *qroutonv1.WindowServiceOpenDocumentRequest, opts ...grpc.CallOption) (*qroutonv1.WindowServiceOpenDocumentResponse, error) {
+	d.before()
+	return d.WindowServiceClient.OpenDocument(ctx, req, opts...)
+}
+
+func TestWindowClicksKeepTheirSessionThroughDispatch(t *testing.T) {
+	for _, unload := range []bool{false, true} {
+		for _, shell := range []bool{false, true} {
+			t.Run(fmt.Sprintf("unload=%t/shell=%t", unload, shell), func(t *testing.T) {
+				a := newAdapterWorkbench(t)
+				a.boot.shell = func(string) []string { return []string{"/bin/sh", "-c", `pwd > "$1"`, "sh", a.marker} }
+				const name = "thoughts/notes.md"
+				doc := a.document(t, name, "# notes")
+				page := a.pageWindows(t)
+				other := sessionDir(t, a.opts.Root, "squid")
+				page.windows = delayedWindows{a.in.windows, func() {
+					if err := a.kernel.OpenSession(other, false); err != nil {
+						t.Fatal(err)
+					}
+					if unload {
+						if err := a.kernel.Sessions.Unload(a.slug()); err != nil {
+							t.Fatal(err)
+						}
+					}
+					waitFor(t, "the new session", func() bool { return *a.in.chrome.target() == "squid" })
+				}}
+				var id string
+				var err error
+				if shell {
+					id, err = page.OpenShell()
+				} else {
+					id, err = page.OpenDocument(name)
+				}
+				if unload {
+					if !errors.Is(err, core.ErrNotFound) || id != "" {
+						t.Fatalf("unloaded target opened %q, %v", id, err)
+					}
+					return
+				}
+				if err != nil || !slices.Contains(a.tabs(a.slug()), id) {
+					t.Fatalf("opened %q, %v in tabs %v", id, err, a.tabs(a.slug()))
+				}
+				if shell {
+					if err := page.Start(id, 80, 24); err != nil {
+						t.Fatal(err)
+					}
+					a.marked(t, a.opts.SessionRoot)
+				} else if id != doc {
+					t.Fatalf("selected %q, want %q", id, doc)
+				}
+			})
+		}
+	}
+}
+
+func TestWindowTargetsRequireASession(t *testing.T) {
+	a := newAdapterWorkbench(t)
+	a.boot.shell = func(string) []string { return []string{"/bin/cat"} }
+	const name = "notes.md"
+	doc := a.document(t, name, "one\ntwo")
+	ctx := t.Context()
+	w := a.in.windows
+	if _, err := w.OpenShell(ctx, &qroutonv1.WindowServiceOpenShellRequest{Session: ""}); status.Code(err) != codes.NotFound {
+		t.Fatalf("empty session opened shell: %v", err)
+	}
+	if _, err := w.OpenDocument(ctx, &qroutonv1.WindowServiceOpenDocumentRequest{Session: "", Name: name}); status.Code(err) != codes.NotFound {
+		t.Fatalf("empty session opened document: %v", err)
+	}
+	slug, line := a.slug(), int32(2)
+	req := &qroutonv1.WindowServiceOpenDocumentRequest{Name: name, Session: slug, Line: &line}
+	if _, err := w.OpenDocument(ctx, req); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := w.OpenDocument(ctx, &qroutonv1.WindowServiceOpenDocumentRequest{Name: name}); status.Code(err) != codes.NotFound {
+		t.Fatalf("untargeted open = %v, %v", got, err)
+	}
+	if got, err := w.Content(ctx, &qroutonv1.WindowServiceContentRequest{WindowId: doc}); err != nil || got.GetDocument().GetLine() != line || got.GetDocument().GetFocus() != 1 {
+		t.Fatalf("reopened at %v, %v", got, err)
+	}
+}
+
+// Catches a line below one reaching a pane, or a refusal the caller can only recognise by its text.
+func TestDocumentLinesStartAtOne(t *testing.T) {
+	a := newAdapterWorkbench(t)
+	const name = "notes.md"
+	a.document(t, name, "one\ntwo")
+	slug := a.slug()
+	for _, line := range []int32{0, -1} {
+		_, err := a.in.windows.OpenDocument(t.Context(), &qroutonv1.WindowServiceOpenDocumentRequest{Name: name, Session: slug, Line: &line})
+		if !errors.Is(api.FromStatus(err), api.ErrInvalidLine) {
+			t.Errorf("OpenDocument at line %d = %v", line, err)
+		}
+		if _, err := (&Windows{windows: a.in.windows}).OpenDocumentAt(slug, name, int(line)); !errors.Is(err, api.ErrInvalidLine) {
+			t.Errorf("OpenDocumentAt line %d = %v", line, err)
+		}
+	}
+}
+
+type overtakenChrome struct {
+	qroutonv1.ChromeServiceClient
+	during func()
+}
+
+func (o overtakenChrome) Snapshot(context.Context, *qroutonv1.ChromeServiceSnapshotRequest, ...grpc.CallOption) (*qroutonv1.ChromeServiceSnapshotResponse, error) {
+	o.during()
+	return &qroutonv1.ChromeServiceSnapshotResponse{Fields: &qroutonv1.ChromeFields{Slug: "older"}}, nil
+}
+
+// Catches a snapshot overwriting the session an event named while it was in
+// flight, which would send the next click to the session the page left.
+func TestASnapshotNeverOverwritesANewerSession(t *testing.T) {
+	chrome := &Chrome{}
+	newer := "newer"
+	chrome.chrome = overtakenChrome{during: func() { chrome.shown.Store(&newer) }}
+	if _, err := chrome.Snapshot(); err != nil {
+		t.Fatal(err)
+	}
+	if got := *chrome.target(); got != newer {
+		t.Fatalf("the page's session = %q, want %q", got, newer)
+	}
+	chrome.chrome = overtakenChrome{during: func() {}}
+	if _, err := chrome.Snapshot(); err != nil {
+		t.Fatal(err)
+	}
+	if got := *chrome.target(); got != "older" {
+		t.Fatalf("an undisturbed snapshot left the page on %q", got)
+	}
+}
+
+func TestWindowTargetsFollowPageNavigation(t *testing.T) {
+	a := newAdapterWorkbench(t)
+	page := a.pageWindows(t)
+	sessions := &Sessions{sessions: a.in.sessions}
+	if err := sessions.Show("missing"); !errors.Is(err, core.ErrNotFound) {
+		t.Fatalf("show missing = %v", err)
+	}
+	if got := a.kernel.Sessions.Current().Slug(); got != a.slug() {
+		t.Fatalf("failed show moved the workbench to %q", got)
+	}
+	if err := sessions.ShowDashboard(); err != nil {
+		t.Fatal(err)
+	}
+	waitFor(t, "dashboard", func() bool { return *page.chrome.target() == "" })
+	if err := sessions.Show(a.slug()); err != nil {
+		t.Fatal(err)
+	}
+	waitFor(t, "the session again", func() bool { return *page.chrome.target() == a.slug() })
+	if err := sessions.Unload(a.slug()); err != nil {
+		t.Fatal(err)
+	}
+	waitFor(t, "dashboard after unload", func() bool { return *page.chrome.target() == "" })
+}
+
+func TestViewerWithoutClipboardReadsVersionedAsset(t *testing.T) {
+	a := newAdapterWorkbench(t)
+	path := filepath.Join(a.opts.SessionRoot, "capture.png")
+	if err := os.WriteFile(path, []byte("first"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	id := a.open(t, workbench.WindowOptions{Kind: workbench.KindDocument, Format: workbench.FormatAssets,
+		Assets: []workbench.AssetRef{{Source: "capture.png"}}})
+	doc, err := a.kernel.Windows.Content(id)
+	if err != nil || len(doc.Assets) != 1 {
+		t.Fatalf("gallery = %+v, %v", doc.Assets, err)
+	}
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancel()
+	hello, err := qroutonv1.NewWorkbenchServiceClient(a.in.Conn).Hello(ctx, &qroutonv1.HelloRequest{Protocol: api.ProtocolVersion})
+	if err != nil {
+		t.Fatal(err)
+	}
+	conn := api.Identified(a.in.Conn, hello.GetClientId())
+	stream, err := qroutonv1.NewEventServiceClient(conn).Subscribe(ctx, &qroutonv1.SubscribeRequest{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if header, err := stream.Header(); err != nil || len(header.Get(api.SeqHeader)) != 1 {
+		t.Fatalf("subscribe = %v, %v", header, err)
+	}
+	_, err = qroutonv1.NewSessionServiceClient(conn).CopyAsset(ctx, &qroutonv1.SessionServiceCopyAssetRequest{Slug: a.slug(), Path: path})
+	if !errors.Is(api.FromStatus(err), core.ErrUnavailable) {
+		t.Fatalf("copy without clipboard = %v", err)
+	}
+	token := strings.Split(strings.TrimPrefix(doc.Assets[0].URL, galleryAssetPath), "/")[0]
+	ref := &qroutonv1.AssetRef{Token: token, Asset: &qroutonv1.AssetRef_GalleryIndex{GalleryIndex: 1}}
+	assets := qroutonv1.NewAssetServiceClient(conn)
+	stat, err := assets.Stat(ctx, &qroutonv1.AssetServiceStatRequest{Asset: ref})
+	if err != nil {
+		t.Fatal(err)
+	}
+	req := &qroutonv1.AssetServiceReadRequest{Asset: ref, Version: stat.GetVersion(), Length: int32(stat.GetSize())}
+	if read, err := assets.Read(ctx, req); err != nil || string(read.GetData()) != "first" {
+		t.Fatalf("read = %q, %v", read.GetData(), err)
+	}
+	if err := os.WriteFile(path, []byte("second"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := assets.Read(ctx, req); !errors.Is(api.FromStatus(err), api.ErrAssetChanged) {
+		t.Fatalf("read after replacement = %v", err)
+	}
+}
+
+// Catches a tab click that stops the agent ever choosing another tab in that
+// session, or a user's click losing to an older choice.
+func TestTheAgentAndTheUserEachMoveTheTabStripInTurn(t *testing.T) {
+	a := newAdapterWorkbench(t)
+	page := a.pageWindows(t)
+	first, second := a.document(t, "one.md", "one"), a.document(t, "two.md", "two")
+	received := func(want string) {
+		t.Helper()
+		waitFor(t, "the page to receive "+want+" selected", func() bool {
+			var strip struct{ Selected string }
+			_ = json.Unmarshal(emitted(t, a.r, windowsEvent), &strip)
+			return strip.Selected == want
+		})
+	}
+	click := func(id string) {
+		t.Helper()
+		if err := page.Select(a.slug(), id); err != nil {
+			t.Fatal(err)
+		}
+		received(id)
+	}
+	click(first)
+	chosen := a.open(t, workbench.WindowOptions{Kind: workbench.KindDocument, Label: "three", Content: "three", Select: true})
+	received(chosen)
+	click(second)
+	if err := a.host.Close(t.Context(), chosen); err != nil {
+		t.Fatal(err)
+	}
+	passMount(t, a)
+	received(second)
+}
+
+// Catches a click on one window's thumbnail moving the tab another window shows.
+func TestAThumbnailClickSelectsOnlyInItsOwnWindow(t *testing.T) {
+	a := newAdapterWorkbench(t)
+	if err := os.WriteFile(filepath.Join(a.opts.SessionRoot, "shot.png"), []byte("image"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	gallery := a.open(t, workbench.WindowOptions{Kind: workbench.KindDocument, Format: workbench.FormatAssets,
+		Assets: []workbench.AssetRef{{Source: "shot.png"}}})
+	page := a.pageWindows(t)
+	shared := a.kernel.Windows.Surfaces(a.slug()).Selected
+	if _, err := page.FocusAsset(a.slug(), gallery, 1); err != nil {
+		t.Fatal(err)
+	}
+	tabs, err := a.in.windows.Surfaces(t.Context(), &qroutonv1.WindowServiceSurfacesRequest{Session: a.slug()})
+	if err != nil || tabs.GetSurfaces().GetSelected() != gallery {
+		t.Fatalf("the clicked gallery is not selected: %v, %v", tabs, err)
+	}
+	if got := a.kernel.Windows.Surfaces(a.slug()).Selected; got != shared || got == gallery {
+		t.Fatalf("the click moved the shared selection to %q", got)
 	}
 }

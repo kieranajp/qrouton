@@ -1,6 +1,7 @@
 package core
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"io"
@@ -162,36 +163,34 @@ func (s *SessionState) admissionClosed() bool {
 	return s.windowsClosed.Load()
 }
 
-// attach launches the supervisor under a PTY sized to the terminal displaying
-// it. The page attaches on every load, so a reload replays the conversation
-// rather than forking a second agent.
-func (s *SessionState) attach(events Events, exited func(*SessionState, int), size *Size, from *uint64, deliver Deliver) error {
+// drive sizes a running conversation, or starts it at the driver's size.
+func (s *SessionState) drive(events Events, exited func(*SessionState, int), size Size) error {
 	s.mu.Lock()
+	defer s.mu.Unlock()
 	if s.stopped {
-		s.mu.Unlock()
-		return nil
+		return noSuchTerminal(s.terminal)
 	}
 	if s.process == nil {
-		defer s.mu.Unlock()
-		if size == nil {
-			return ErrTerminalNotStarted
-		}
-		return s.startLocked(events, exited, *size)
+		return s.startLocked(events, exited, size)
 	}
-	s.mu.Unlock()
+	if s.exit != nil || s.process.Done() {
+		return nil
+	}
+	return s.process.Resize(size.Cols, size.Rows)
+}
+
+func (s *SessionState) attach(from *uint64, deliver Deliver) error {
 	return s.output.attach(from, func(out Output) error {
 		s.mu.Lock()
-		process := s.process
+		if s.stopped {
+			s.mu.Unlock()
+			return noSuchTerminal(s.terminal)
+		}
 		if s.exit != nil {
 			code := *s.exit
 			out.ExitCode = &code
 		}
 		s.mu.Unlock()
-		if size != nil && out.ExitCode == nil && process != nil && !process.Done() {
-			if err := process.Resize(size.Cols, size.Rows); err != nil {
-				return err
-			}
-		}
 		deliver(out)
 		return nil
 	})
@@ -347,19 +346,24 @@ type booting struct {
 	agent       func(AgentRequest) (AgentCommand, error)
 	serve       func(state *SessionState, socket string) (io.Closer, error)
 	shown       func(state *SessionState)
+	presented   func(state *SessionState)
 	teardown    func(state *SessionState)
 	uncommitted func(sessionRoot string) ([]string, error)
 	cleanup     func(sessionRoot string) error
-	reveal      func(sessionRoot string) error
-	copyImage   func(path string) error
-	copyFile    func(path string) error
 	stickers    func() []session.Sticker
 	profile     func(runnerID, profileID string) (config.RunnerProfile, bool)
 	environ     func() []string
 }
 
+type sessionViews interface {
+	Interests() []string
+	FocusedOn(ctx context.Context, slug string, host bool) bool
+	SessionClosed(slug string, replacing bool)
+}
+
 type Sessions struct {
-	boot booting
+	views sessionViews
+	boot  booting
 	// scoped starts each supervisor in a systemd user scope of its own.
 	scoped bool
 	// showMu serialises the check and the boot, so a doubled rail click cannot
@@ -406,12 +410,36 @@ func newSessionsWithActivity(now func() time.Time) *Sessions {
 	}
 }
 
-func (s *Sessions) Show(slug string) error {
+func (s *Sessions) watched() []*SessionState {
+	states := []*SessionState{s.Current()}
+	if s.views != nil {
+		for _, slug := range s.views.Interests() {
+			state := s.BySlug(slug)
+			if (state != nil || slug == "") && !slices.Contains(states, state) {
+				states = append(states, state)
+			}
+		}
+	}
+	return states
+}
+
+func (s *Sessions) closed(slug string) {
+	if s.views != nil {
+		s.views.SessionClosed(slug, false)
+	}
+}
+
+// SessionView presents one session to its caller. A nil view follows the host.
+type SessionView func(*SessionState)
+
+func (s *Sessions) Show(slug string) error { return s.ShowFor(slug, nil) }
+
+func (s *Sessions) ShowFor(slug string, view SessionView) error {
 	s.showMu.Lock()
 	defer s.showMu.Unlock()
 	state := s.BySlug(slug)
 	if state.alive() {
-		s.reveal(state)
+		s.present(state, view)
 		return nil
 	}
 	// A supervisor that died left its state registered, and a pane drawn against
@@ -423,18 +451,23 @@ func (s *Sessions) Show(slug string) error {
 	}
 	root := s.boot.root(slug)
 	if root == "" {
+		if state != nil {
+			s.closed(slug)
+		}
 		if emptied {
 			s.reveal(fallback)
 		}
 		return UnknownSession(slug)
 	}
-	return s.replace(root, fallback, emptied)
+	return s.replace(root, fallback, emptied, view)
 }
 
 // Reload restarts a session's supervisor and resumes the conversation, which is
 // the way out of one that is wedged rather than dead. A supervisor left behind
 // by a previous workbench is refused rather than killed.
-func (s *Sessions) Reload(slug string) error {
+func (s *Sessions) Reload(slug string) error { return s.ReloadFor(slug, nil) }
+
+func (s *Sessions) ReloadFor(slug string, view SessionView) error {
 	s.showMu.Lock()
 	defer s.showMu.Unlock()
 	root := s.boot.root(slug)
@@ -446,7 +479,7 @@ func (s *Sessions) Reload(slug string) error {
 	if state := s.BySlug(slug); state != nil {
 		fallback, emptied = s.recycle(state)
 	}
-	return s.replace(root, fallback, emptied)
+	return s.replace(root, fallback, emptied, view)
 }
 
 // ShowDashboard empties the window. Agents of every session keep running behind it.
@@ -472,6 +505,7 @@ func (s *Sessions) Unload(slug string) error {
 		return nil
 	}
 	_, wasShown := s.recycle(state)
+	s.closed(slug)
 	s.dropAgentActivity(slug)
 	if wasShown {
 		s.reveal(nil)
@@ -533,21 +567,34 @@ func (s *Sessions) Reorder(slug, targetSlug string) error {
 // replace boots a session and puts it on screen. A boot that fails after
 // recycling had emptied the window hands the window back rather than leaving it
 // on nothing.
-func (s *Sessions) replace(root string, fallback *SessionState, emptied bool) error {
+func (s *Sessions) replace(root string, fallback *SessionState, emptied bool, view SessionView) error {
+	if s.views != nil {
+		s.views.SessionClosed(slugFor(root), true)
+	}
 	booted, err := s.start(root, "", "", true)
 	if err != nil {
+		s.closed(slugFor(root))
 		if emptied {
 			s.reveal(fallback)
 		}
 		return err
 	}
-	s.reveal(booted)
+	if emptied && view != nil {
+		s.reveal(booted)
+		view(booted)
+	} else {
+		s.present(booted, view)
+	}
 	return nil
 }
 
 // SwitchProfile moves a session's conversation onto another profile of its
 // runner and boots it there. A move that fails boots it back on the profile it had.
 func (s *Sessions) SwitchProfile(slug, profileID string) error {
+	return s.SwitchProfileFor(slug, profileID, nil)
+}
+
+func (s *Sessions) SwitchProfileFor(slug, profileID string, view SessionView) error {
 	s.showMu.Lock()
 	defer s.showMu.Unlock()
 	root, err := s.validatedRoot(slug)
@@ -583,15 +630,15 @@ func (s *Sessions) SwitchProfile(slug, profileID string) error {
 		state.holdConversation()
 		var drained error
 		if fallback, emptied, drained = s.recycleDrained(state); drained != nil {
-			return errors.Join(drained, s.replace(root, fallback, emptied))
+			return errors.Join(drained, s.replace(root, fallback, emptied, view))
 		}
 	}
 	// Read again once nothing can write it, so the copy and the boot name one conversation.
 	conversation, ok := s.conversationToMove(root, manifest)
 	if !ok {
-		return errors.Join(ErrNoConversation, s.replace(root, fallback, emptied))
+		return errors.Join(ErrNoConversation, s.replace(root, fallback, emptied, view))
 	}
-	return errors.Join(s.move(root, manifest, profileID, stateDir, conversation), s.replace(root, fallback, emptied))
+	return errors.Join(s.move(root, manifest, profileID, stateDir, conversation), s.replace(root, fallback, emptied, view))
 }
 
 // move copies the conversation into the target profile and commits the switch:
@@ -704,17 +751,17 @@ func directSessionRoot(root, slug string) bool {
 // Reveal shows a session's directory in the file manager. It takes no lock and
 // wakes nothing: which session is on screen and what the rail draws are both
 // unchanged by it.
-func (s *Sessions) Reveal(slug string) error {
+func (s *Sessions) Reveal(client FileClient, slug string) error {
 	root := s.boot.root(slug)
 	if root == "" {
 		return UnknownSession(slug)
 	}
-	return s.boot.reveal(root)
+	return client.Reveal(root)
 }
 
 // RevealPath shows one directory inside a session in the file manager. The path
 // is the page's, so it is refused unless it resolves inside the session it names.
-func (s *Sessions) RevealPath(slug, path string) error {
+func (s *Sessions) RevealPath(client FileClient, slug, path string) error {
 	root := s.boot.root(slug)
 	if root == "" {
 		return UnknownSession(slug)
@@ -722,13 +769,13 @@ func (s *Sessions) RevealPath(slug, path string) error {
 	if _, inside := sessionpaths.Within(root, path); !inside {
 		return ErrPathOutsideSession
 	}
-	return s.boot.reveal(path)
+	return client.Reveal(path)
 }
 
 // CopyAsset puts one of a gallery's assets on the clipboard: an image as a
 // picture, a video as a file. The page's path is refused unless it resolves
 // inside the session, and the resolved target decides the kind.
-func (s *Sessions) CopyAsset(slug, path string) error {
+func (s *Sessions) CopyAsset(client FileClient, slug, path string) error {
 	root := s.boot.root(slug)
 	if root == "" {
 		return UnknownSession(slug)
@@ -742,9 +789,9 @@ func (s *Sessions) CopyAsset(slug, path string) error {
 		return ErrNotAnAsset
 	}
 	if media.Kind == workbench.MediaVideo {
-		return s.boot.copyFile(target)
+		return client.CopyFile(target)
 	}
-	return s.boot.copyImage(target)
+	return client.CopyImage(target)
 }
 
 // Uncommitted names the repositories a cleanup would take changes from. It is a
@@ -829,17 +876,21 @@ func (s *Sessions) start(root, runnerID, profileID string, resume bool) (*Sessio
 // Adopt puts a freshly assembled session on screen. The overlay has no PTY to
 // hand over, so the session boots itself here with nothing to resume.
 func (s *Sessions) Adopt(root, runnerID, profileID string) error {
+	return s.adopt(root, runnerID, profileID, false, nil)
+}
+
+func (s *Sessions) adopt(root, runnerID, profileID string, resume bool, view SessionView) error {
 	s.showMu.Lock()
 	defer s.showMu.Unlock()
 	state := s.BySlug(slugFor(root))
 	if state == nil {
-		booted, err := s.start(root, runnerID, profileID, false)
+		booted, err := s.start(root, runnerID, profileID, resume)
 		if err != nil {
 			return err
 		}
 		state = booted
 	}
-	s.reveal(state)
+	s.present(state, view)
 	return nil
 }
 
@@ -901,7 +952,9 @@ func (s *Sessions) retire(state *SessionState) {
 func (s *Sessions) retireLocked(state *SessionState) {
 	s.boot.teardown(state)
 	state.stop()
-	if _, wasShown := s.forget(state); wasShown {
+	_, wasShown := s.forget(state)
+	s.closed(state.Slug())
+	if wasShown {
 		s.reveal(nil)
 		return
 	}
@@ -995,7 +1048,35 @@ func (s *Sessions) forget(state *SessionState) (fallback *SessionState, wasShown
 
 // reveal puts a session on screen. A nil session is the window with none: the
 // dashboard.
-func (s *Sessions) reveal(state *SessionState) {
+func (s *Sessions) reveal(state *SessionState) { s.present(state, nil) }
+
+func (s *Sessions) present(state *SessionState, view SessionView) {
+	if view == nil {
+		s.markShown(state)
+	} else {
+		view(state)
+	}
+	if state != nil {
+		state.agents.seen()
+		if s.boot.presented != nil {
+			s.boot.presented(state)
+		}
+	}
+	s.Touch()
+}
+
+// Follow makes the session a window already shows the host's own, once that
+// window starts following the host. shown answers false when none does.
+func (s *Sessions) Follow(shown func() (string, bool)) {
+	s.showMu.Lock()
+	defer s.showMu.Unlock()
+	if slug, ok := shown(); ok {
+		s.markShown(s.BySlug(slug))
+		s.Touch()
+	}
+}
+
+func (s *Sessions) markShown(state *SessionState) {
 	s.mu.Lock()
 	if s.showing != state {
 		s.showing = state
@@ -1004,13 +1085,9 @@ func (s *Sessions) reveal(state *SessionState) {
 		}
 	}
 	s.mu.Unlock()
-	if state != nil {
-		state.agents.seen()
-	}
 	if s.boot.shown != nil {
 		s.boot.shown(state)
 	}
-	s.Touch()
 }
 
 func (s *Sessions) Current() *SessionState {

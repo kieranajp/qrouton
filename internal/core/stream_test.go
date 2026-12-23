@@ -126,7 +126,10 @@ func TestAttachToAFloodingTerminalOfEitherKindContinuesWithoutGapOrDuplicate(t *
 			}, t.TempDir(), flood, os.Environ())
 			return flooded{
 				attach: func(size *Size, from *uint64, deliver Deliver) error {
-					return term.Attach(state.terminal, size, from, deliver)
+					if size != nil {
+						return term.Drive(state.terminal, *size)
+					}
+					return term.Attach(state.terminal, from, deliver)
 				},
 				live: log.snapshot,
 			}
@@ -147,7 +150,10 @@ func TestAttachToAFloodingTerminalOfEitherKindContinuesWithoutGapOrDuplicate(t *
 			}
 			return flooded{
 				attach: func(size *Size, from *uint64, deliver Deliver) error {
-					return w.Attach(id, size, from, deliver)
+					if size != nil {
+						return w.Drive(id, *size)
+					}
+					return w.Attach(id, from, deliver)
 				},
 				live: log.snapshot,
 			}
@@ -238,7 +244,7 @@ func TestAttachFromAnOffsetTheTabNoLongerHoldsReplaysItsWholeRingWithReset(t *te
 	replay := func(from uint64) Output {
 		t.Helper()
 		var got Output
-		if err := w.Attach(id, nil, &from, func(out Output) bool { got = out; return true }); err != nil {
+		if err := w.Attach(id, &from, func(out Output) bool { got = out; return true }); err != nil {
 			t.Fatal(err)
 		}
 		return got
@@ -261,16 +267,21 @@ func TestAttachWithoutASizeLeavesThePTYAsItWas(t *testing.T) {
 	sized := &Size{Cols: 80, Rows: 24}
 	t.Run("conversation", func(t *testing.T) {
 		term, state := testTerm(t, func(string, any) {}, t.TempDir(), []string{"/bin/cat"}, os.Environ())
-		if err := term.Attach(state.terminal, nil, nil, func(Output) bool { t.Error("an unstarted conversation replayed"); return true }); err != ErrTerminalNotStarted {
-			t.Fatalf("attach without a size before start = %v, want ErrTerminalNotStarted", err)
+		if err := term.Attach(state.terminal, nil, func(out Output) bool {
+			if len(out.Data) != 0 || !out.Replay {
+				t.Fatalf("idle replay = %+v", out)
+			}
+			return true
+		}); err != nil {
+			t.Fatalf("idle attach = %v", err)
 		}
 		if state.process != nil {
 			t.Fatal("an attach without a size started the supervisor")
 		}
-		if err := term.Attach(state.terminal, sized, nil, func(Output) bool { return true }); err != nil {
+		if err := term.Drive(state.terminal, *sized); err != nil {
 			t.Fatal(err)
 		}
-		if err := term.Attach(state.terminal, nil, nil, func(Output) bool { return true }); err != nil {
+		if err := term.Attach(state.terminal, nil, func(Output) bool { return true }); err != nil {
 			t.Fatal(err)
 		}
 		if cols, rows, err := ptySize(state.process); err != nil || cols != 80 || rows != 24 {
@@ -285,13 +296,18 @@ func TestAttachWithoutASizeLeavesThePTYAsItWas(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if err := w.Attach(id, nil, nil, func(Output) bool { t.Error("an unstarted tab replayed"); return true }); err != ErrTerminalNotStarted {
-			t.Fatalf("attach without a size before start = %v, want ErrTerminalNotStarted", err)
+		if err := w.Attach(id, nil, func(out Output) bool {
+			if len(out.Data) != 0 || !out.Replay {
+				t.Fatalf("idle replay = %+v", out)
+			}
+			return true
+		}); err != nil {
+			t.Fatalf("idle attach = %v", err)
 		}
-		if err := w.Attach(id, sized, nil, func(Output) bool { return true }); err != nil {
+		if err := w.Drive(id, *sized); err != nil {
 			t.Fatal(err)
 		}
-		if err := w.Attach(id, nil, nil, func(Output) bool { return true }); err != nil {
+		if err := w.Attach(id, nil, func(Output) bool { return true }); err != nil {
 			t.Fatal(err)
 		}
 		window, _ := w.window(id)
@@ -315,10 +331,13 @@ func TestASecondAttachOnALiveConversationReplaysItsEarlierOutput(t *testing.T) {
 	pid := ptyPid(state.process)
 
 	var replays []Output
-	if err := term.Attach(state.terminal, &Size{Cols: 100, Rows: 30}, nil, func(out Output) bool {
+	if err := term.Attach(state.terminal, nil, func(out Output) bool {
 		replays = append(replays, out)
 		return true
 	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := term.Drive(state.terminal, Size{Cols: 100, Rows: 30}); err != nil {
 		t.Fatal(err)
 	}
 	if len(replays) != 1 {
@@ -347,7 +366,7 @@ func TestAReplayOfAFinishedConversationCarriesItsExitCode(t *testing.T) {
 	}
 	waitFor(t, "the exit event", func() bool { return rec.saw(ptyExitName + state.terminal) })
 	var got Output
-	if err := term.Attach(state.terminal, &Size{Cols: 80, Rows: 24}, nil, func(out Output) bool { got = out; return true }); err != nil {
+	if err := term.Attach(state.terminal, nil, func(out Output) bool { got = out; return true }); err != nil {
 		t.Fatal(err)
 	}
 	if !got.Replay || got.ExitCode == nil || *got.ExitCode != 3 || !strings.Contains(string(got.Data), "going") {

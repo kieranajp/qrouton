@@ -62,6 +62,7 @@ message SessionTerminal {
   string terminal_id = 1;
   TerminalKind kind = 2;
   TerminalSize size = 3;
+  string lifetime = 4;
 }
 
 // ViewportReport is which source lines a rendered Markdown tab shows. A report
@@ -86,7 +87,9 @@ message AssetSelection {
   uint32 revision = 3;
 }
 
-message WindowServiceOpenShellRequest {}
+message WindowServiceOpenShellRequest {
+  string session = 1;
+}
 
 message WindowServiceOpenShellResponse {
   string window_id = 1;
@@ -94,6 +97,9 @@ message WindowServiceOpenShellResponse {
 
 message WindowServiceOpenDocumentRequest {
   string name = 1;
+  string session = 2;
+  // A one-based line to show, including when the document is already open.
+  optional int32 line = 3;
 }
 
 message WindowServiceOpenDocumentResponse {
@@ -175,12 +181,18 @@ message WindowServiceSaveAnswersResponse {
 
 message WindowServiceSendSpecAnswersRequest {
   string window_id = 1;
+  string terminal_id = 2;
+  string lifetime = 3;
+  uint64 generation = 4;
 }
 
 message WindowServiceSendSpecAnswersResponse {}
 
 message WindowServiceSendAuditTriageRequest {
   string window_id = 1;
+  string terminal_id = 2;
+  string lifetime = 3;
+  uint64 generation = 4;
 }
 
 message WindowServiceSendAuditTriageResponse {}
@@ -197,6 +209,9 @@ message WindowServiceOpenDocumentAtResponse {
 
 message WindowServiceSendTodoUpdateRequest {
   string window_id = 1;
+  string terminal_id = 2;
+  string lifetime = 3;
+  uint64 generation = 4;
 }
 
 message WindowServiceSendTodoUpdateResponse {}

@@ -12,6 +12,6 @@ import (
 // binary conventionally lands, and a file there would block every mkdir.
 const socketRoot = "/tmp/qrouton-sock"
 
-func socketDir() string {
+func userSocketDir() string {
 	return filepath.Join(socketRoot, strconv.Itoa(os.Getuid()))
 }

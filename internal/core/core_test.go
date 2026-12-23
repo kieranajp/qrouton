@@ -39,6 +39,8 @@ type fakeClient struct {
 	inFront   atomic.Bool
 	reveal    func(path string) error
 	openText  func(path string) error
+	copyImage func(path string) error
+	copyFile  func(path string) error
 	canChoose bool
 	rung      []string
 }
@@ -85,9 +87,19 @@ func (f *fakeClient) OpenText(path string) error {
 	return f.openText(path)
 }
 
-func (f *fakeClient) CopyImage(string) error { return ErrUnavailable }
+func (f *fakeClient) CopyImage(path string) error {
+	if f.copyImage == nil {
+		return ErrUnavailable
+	}
+	return f.copyImage(path)
+}
 
-func (f *fakeClient) CopyFile(string) error { return ErrUnavailable }
+func (f *fakeClient) CopyFile(path string) error {
+	if f.copyFile == nil {
+		return ErrUnavailable
+	}
+	return f.copyFile(path)
+}
 
 func (f *fakeClient) Chime(sessionRoot string) {
 	f.mu.Lock()
@@ -289,7 +301,6 @@ func testSessions(t *testing.T, root string, boot *stubBoot) (*Sessions, *Window
 			})
 		},
 		teardown: windows.stop,
-		reveal:   r.Reveal,
 		profile:  func(string, string) (config.RunnerProfile, bool) { return config.RunnerProfile{}, false },
 		environ:  scratchEnviron(t),
 	}
@@ -524,7 +535,7 @@ func TestTheDocumentChipOpensADocumentOnceAndSelectsItAfter(t *testing.T) {
 	waitFor(t, "the Overview tab", func() bool { return len(windows.surfaces(owner).Tabs) == 1 })
 
 	const doc = "thoughts/shared/research/R7-editor-surfaces.md"
-	id, err := windows.OpenDocument(doc)
+	id, err := windows.OpenDocument(owner.Slug(), doc)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -542,7 +553,7 @@ func TestTheDocumentChipOpensADocumentOnceAndSelectsItAfter(t *testing.T) {
 		t.Fatalf("the document chip selected %q, want %q", selected, id)
 	}
 
-	again, err := windows.OpenDocument(doc)
+	again, err := windows.OpenDocument(owner.Slug(), doc)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -557,7 +568,7 @@ func TestTheDocumentChipOpensADocumentOnceAndSelectsItAfter(t *testing.T) {
 	if err := windows.Close(id); err != nil {
 		t.Fatal(err)
 	}
-	reopened, err := windows.OpenDocument(doc)
+	reopened, err := windows.OpenDocument(owner.Slug(), doc)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -595,7 +606,7 @@ func TestALeadBadgePathOpensItsDocument(t *testing.T) {
 	if len(documents) != 1 || documents[0].Path != "thoughts/shared/research/R1-x.md" {
 		t.Fatalf("the badge's documents = %+v", documents)
 	}
-	id, err := windows.OpenDocument(documents[0].Path)
+	id, err := windows.OpenDocument(owner.Slug(), documents[0].Path)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -624,7 +635,7 @@ func TestTheDocumentChipSelectsTheWindowTheAgentOpened(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	got, err := w.OpenDocument(doc)
+	got, err := w.OpenDocument(w.shown().Slug(), doc)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -678,7 +689,7 @@ func TestOpeningAnExistingDocumentSelectsItsTab(t *testing.T) {
 	if err := w.Select(w.shown().Slug(), other); err != nil {
 		t.Fatal(err)
 	}
-	got, err := w.OpenDocument(doc)
+	got, err := w.OpenDocument(w.shown().Slug(), doc)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -703,7 +714,7 @@ func TestTheSecondShellOnwardsIsNumbered(t *testing.T) {
 	waitFor(t, "the Overview tab", func() bool { return len(windows.surfaces(owner).Tabs) == 1 })
 
 	for range 3 {
-		if _, err := windows.OpenShell(); err != nil {
+		if _, err := windows.OpenShell(owner.Slug()); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -2804,7 +2815,8 @@ func TestRevealNamesTheRowsOwnDirectoryAndDisturbsNothing(t *testing.T) {
 	refused := errors.New("nothing opened it")
 	var revealed []string
 	var fail bool
-	reg.boot.reveal = func(sessionRoot string) error {
+	client := newFakeClient()
+	client.reveal = func(sessionRoot string) error {
 		revealed = append(revealed, sessionRoot)
 		if fail {
 			return refused
@@ -2822,7 +2834,7 @@ func TestRevealNamesTheRowsOwnDirectoryAndDisturbsNothing(t *testing.T) {
 	default:
 	}
 
-	if err := reg.Reveal("kraken"); err != nil {
+	if err := reg.Reveal(client, "kraken"); err != nil {
 		t.Fatal(err)
 	}
 	if len(revealed) != 1 || revealed[0] != kraken {
@@ -2840,7 +2852,7 @@ func TestRevealNamesTheRowsOwnDirectoryAndDisturbsNothing(t *testing.T) {
 	default:
 	}
 
-	if err := reg.Reveal("ghost"); err == nil {
+	if err := reg.Reveal(client, "ghost"); err == nil {
 		t.Fatal("a slug with no session under the root was revealed anyway")
 	}
 	if len(revealed) != 1 {
@@ -2848,7 +2860,7 @@ func TestRevealNamesTheRowsOwnDirectoryAndDisturbsNothing(t *testing.T) {
 	}
 
 	fail = true
-	if err := reg.Reveal("octopus"); !errors.Is(err, refused) {
+	if err := reg.Reveal(client, "octopus"); !errors.Is(err, refused) {
 		t.Fatalf("reveal failure = %v, want the refusal intact", err)
 	}
 }
@@ -2866,13 +2878,13 @@ func TestAWorkbenchWithNoShellCommandRefuses(t *testing.T) {
 	owner := shownSession(t, reg)
 	waitFor(t, "the Overview tab", func() bool { return len(windows.surfaces(owner).Tabs) == 1 })
 
-	if _, err := windows.OpenShell(); !errors.Is(err, ErrNoShellCommand) {
+	if _, err := windows.OpenShell(owner.Slug()); !errors.Is(err, ErrNoShellCommand) {
 		t.Fatalf("a shell with nothing to run = %v, want ErrNoShellCommand", err)
 	}
 	if tabs := windows.surfaces(owner).Tabs; len(tabs) != 1 {
 		t.Fatalf("the refused shell opened %d tabs", len(tabs))
 	}
-	if _, err := windows.OpenDocument("thoughts/shared/plans/P1.md"); !errors.Is(err, ErrNoEditorCommand) {
+	if _, err := windows.OpenDocument(owner.Slug(), "thoughts/shared/plans/P1.md"); !errors.Is(err, ErrNoEditorCommand) {
 		t.Fatalf("a document with no editor = %v, want ErrNoEditorCommand", err)
 	}
 }
@@ -2944,11 +2956,12 @@ func TestCopyAssetTakesOnlyAnAssetInsideTheSession(t *testing.T) {
 	root := t.TempDir()
 	reg, _, _ := testSessions(t, root, newStubBoot("/bin/cat"))
 	var pictures, files []string
-	reg.boot.copyImage = func(path string) error {
+	client := newFakeClient()
+	client.copyImage = func(path string) error {
 		pictures = append(pictures, path)
 		return nil
 	}
-	reg.boot.copyFile = func(path string) error {
+	client.copyFile = func(path string) error {
 		files = append(files, path)
 		return nil
 	}
@@ -2979,10 +2992,10 @@ func TestCopyAssetTakesOnlyAnAssetInsideTheSession(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	if err := reg.CopyAsset("kraken", shot); err != nil {
+	if err := reg.CopyAsset(client, "kraken", shot); err != nil {
 		t.Fatal(err)
 	}
-	if err := reg.CopyAsset("kraken", clip); err != nil {
+	if err := reg.CopyAsset(client, "kraken", clip); err != nil {
 		t.Fatal(err)
 	}
 	if len(pictures) != 1 || pictures[0] != shot {
@@ -2993,10 +3006,10 @@ func TestCopyAssetTakesOnlyAnAssetInsideTheSession(t *testing.T) {
 	}
 
 	for name, call := range map[string]func() error{
-		"a slug with no session":      func() error { return reg.CopyAsset("ghost", shot) },
-		"a path outside it":           func() error { return reg.CopyAsset("kraken", outside) },
-		"a file that is not an asset": func() error { return reg.CopyAsset("kraken", notes) },
-		"a png that points at a txt":  func() error { return reg.CopyAsset("kraken", disguised) },
+		"a slug with no session":      func() error { return reg.CopyAsset(client, "ghost", shot) },
+		"a path outside it":           func() error { return reg.CopyAsset(client, "kraken", outside) },
+		"a file that is not an asset": func() error { return reg.CopyAsset(client, "kraken", notes) },
+		"a png that points at a txt":  func() error { return reg.CopyAsset(client, "kraken", disguised) },
 	} {
 		if err := call(); err == nil {
 			t.Fatalf("%s was copied anyway", name)
@@ -3053,7 +3066,8 @@ func TestRevealPathRevealsOnlyAPathInsideItsSession(t *testing.T) {
 	root := t.TempDir()
 	reg, _, _ := testSessions(t, root, newStubBoot("/bin/cat"))
 	var revealed []string
-	reg.boot.reveal = func(path string) error {
+	client := newFakeClient()
+	client.reveal = func(path string) error {
 		revealed = append(revealed, path)
 		return nil
 	}
@@ -3063,16 +3077,16 @@ func TestRevealPathRevealsOnlyAPathInsideItsSession(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	if err := reg.RevealPath("kraken", inside); err != nil {
+	if err := reg.RevealPath(client, "kraken", inside); err != nil {
 		t.Fatal(err)
 	}
 	if len(revealed) != 1 || revealed[0] != inside {
 		t.Fatalf("revealed %v, want [%q]", revealed, inside)
 	}
-	if err := reg.RevealPath("kraken", root); !errors.Is(err, ErrPathOutsideSession) {
+	if err := reg.RevealPath(client, "kraken", root); !errors.Is(err, ErrPathOutsideSession) {
 		t.Fatalf("a path outside the session = %v, want ErrPathOutsideSession", err)
 	}
-	if err := reg.RevealPath("ghost", inside); err == nil {
+	if err := reg.RevealPath(client, "ghost", inside); err == nil {
 		t.Fatal("a slug with no session was revealed anyway")
 	}
 	if len(revealed) != 1 {
@@ -3128,4 +3142,40 @@ func (f *fakeClient) chimes() []string {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	return append([]string(nil), f.rung...)
+}
+
+type viewingClient struct {
+	*fakeClient
+	asked chan context.Context
+}
+
+func (viewingClient) Interests() []string        { return nil }
+func (viewingClient) SessionClosed(string, bool) {}
+func (v viewingClient) FocusedOn(ctx context.Context, _ string, _ bool) bool {
+	v.asked <- ctx
+	<-ctx.Done()
+	return true
+}
+
+// Catches a focus check that keeps waiting on a client after the core stops.
+func TestAFocusCheckEndsWithTheCore(t *testing.T) {
+	opts, boot := testOptions(t)
+	opts.Config = &config.Config{}
+	client := viewingClient{newFakeClient(), make(chan context.Context, 1)}
+	c := New(opts.Options, client, emitFunc(client.Emit))
+	t.Cleanup(c.Shutdown)
+	startWorkbench(t, c, opts)
+	handle := workbench.Handle{Socket: boot.socket(t, opts.SessionRoot), SessionRoot: opts.SessionRoot}
+	go func() {
+		_, _ = handle.WindowHost().Open(context.Background(), workbench.WindowOptions{
+			Kind: workbench.KindDocument, Label: "qrouton", Content: "done", Attention: true,
+		})
+	}()
+	ctx := <-client.asked
+	c.Shutdown()
+	select {
+	case <-ctx.Done():
+	case <-time.After(5 * time.Second):
+		t.Fatal("the check outlived the core")
+	}
 }
