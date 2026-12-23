@@ -91,9 +91,11 @@ jobs:
       - run: make front
       - run: go vet . ./cmd/... ./prompts/... $(go list ./internal/... | grep -vE '/internal/(core|desktop)$')
       - run: go build -o "$RUNNER_TEMP/qrouton.exe" .
-      # The core and desktop suites drive /bin/sh and Unix signals; conptytest is
-      # the core's terminal coverage here.
-      - run: QROUTON_TEST_BIN="$(cygpath -m "$RUNNER_TEMP")/qrouton.exe" go test $(go list ./... | grep -vE '/internal/(core|desktop)$')
+      # Most suites drive /bin/sh, Unix modes and signals, so only the tests of what
+      # Windows does differently run here.
+      - run: QROUTON_TEST_BIN="$(cygpath -m "$RUNNER_TEMP")/qrouton.exe" go test -v ./internal/hostos ./internal/core/conptytest
+      - run: go test -v -run OnWindows ./internal/launch
+      - run: go test -v -run Concurrent ./internal/atomicfile
 
   windows-package:
     runs-on: windows-latest

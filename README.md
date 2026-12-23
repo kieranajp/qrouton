@@ -12,7 +12,7 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/kieranajp/qrouton/releases/latest"><strong>Download qrouton for macOS and Ubuntu</strong></a>
+  <a href="https://github.com/kieranajp/qrouton/releases/latest"><strong>Download qrouton for macOS, Ubuntu and Windows</strong></a>
 </p>
 
 <p align="center">
@@ -159,6 +159,23 @@ with the command below. Replace `<version>` with the downloaded version:
 ```sh
 sudo apt install ./qrouton_<version>_amd64.deb
 ```
+
+## Windows installation
+
+Windows support is new and less tested than the other two. It needs 64-bit
+Windows 10 1809 or later, or Windows 11, and:
+
+- the [WebView2 runtime](https://developer.microsoft.com/microsoft-edge/webview2/),
+  which Windows 11 includes
+- [Git for Windows](https://git-scm.com/download/win) 2.48 or later
+- **Developer Mode** turned on in Windows Settings, because sessions use symlinks
+- your coding agent's native `.exe`; an npm-installed `.cmd` shim is refused,
+  because it mangles the arguments qrouton launches the agent with
+
+Download `qrouton-<version>-windows-amd64.zip` from
+[Releases](https://github.com/kieranajp/qrouton/releases/latest), unzip it and
+run `qrouton.exe`. The build isn't signed, so SmartScreen may warn the first
+time: choose **More info → Run anyway**.
 
 Building, testing and configuring this thing are documented in
 [`AGENTS.md`](./AGENTS.md), for the agent. A release is cut by creating a

@@ -24,7 +24,7 @@ func TestMain(m *testing.M) {
 }
 
 // Catches an escalation that never reaches the supervisor, by the pid it wrote.
-func TestSignalSupervisorReachesTheListeningSupervisor(t *testing.T) {
+func TestOnWindowsSignalSupervisorReachesTheListeningSupervisor(t *testing.T) {
 	dir := t.TempDir()
 	if err := writePID(dir); err != nil {
 		t.Fatal(err)
@@ -45,7 +45,7 @@ func TestSignalSupervisorReachesTheListeningSupervisor(t *testing.T) {
 	}
 }
 
-func TestABatchRunnerIsRefused(t *testing.T) {
+func TestOnWindowsABatchRunnerIsRefused(t *testing.T) {
 	shim := filepath.Join(t.TempDir(), "claude.cmd")
 	if err := os.WriteFile(shim, []byte("@echo off\r\n"), 0o755); err != nil {
 		t.Fatal(err)
@@ -57,7 +57,7 @@ func TestABatchRunnerIsRefused(t *testing.T) {
 
 // Catches a hook's Windows paths or JSON being rewritten between Git's shell and
 // the qrouton it runs.
-func TestAQuotedHookCommandSurvivesGitsShell(t *testing.T) {
+func TestOnWindowsAQuotedHookCommandSurvivesGitsShell(t *testing.T) {
 	bin, err := os.Executable()
 	if err != nil {
 		t.Fatal(err)
@@ -75,7 +75,7 @@ func TestAQuotedHookCommandSurvivesGitsShell(t *testing.T) {
 	}
 }
 
-func TestTheShellTreeStopsAtTwoLevels(t *testing.T) {
+func TestOnWindowsTheShellTreeStopsAtTwoLevels(t *testing.T) {
 	dir := t.TempDir()
 	if err := os.MkdirAll(filepath.Join(dir, "src", "api", "deep"), 0o755); err != nil {
 		t.Fatal(err)
