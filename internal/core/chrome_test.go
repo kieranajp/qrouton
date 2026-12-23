@@ -811,3 +811,36 @@ func TestWatchedChromeSharesOnlyTheRailAndDropsRetiredTerminals(t *testing.T) {
 		t.Fatalf("reopened terminal = %q, want %q", got.Terminal, second.terminal)
 	}
 }
+
+type leavingPulls struct {
+	*fakePulls
+	during func()
+}
+
+func (l leavingPulls) rows(root string) status.PullRequestList {
+	l.during()
+	return l.fakePulls.rows(root)
+}
+
+// Catches chrome built for a session every client left, or one that unloaded,
+// while the build ran.
+func TestChromeChecksItsSessionAgainAfterBuilding(t *testing.T) {
+	root := t.TempDir()
+	reg := newSessions()
+	reg.reveal(reg.add(sessionDir(t, root, "alpha"), []string{"/bin/cat"}, nil))
+	beta := reg.add(sessionDir(t, root, "beta"), []string{"/bin/cat"}, nil)
+	views := &watchingViews{Events: emitFunc(func(string, any) {}), slugs: []string{"beta"}, updates: map[string][]status.Fields{}}
+	reg.views = views
+	c := newChrome(views)
+	during := func() { views.slugs = nil }
+	c.bindSessions(reg, root, nil, leavingPulls{newFakePulls(), func() { during() }})
+	c.push(reg.watched(), nil, railFacts{}, c.publishFields)
+	if len(views.updates["beta"]) != 0 || len(views.updates["alpha"]) != 1 {
+		t.Fatalf("published %v after every client left beta", views.updates)
+	}
+	c.cache = nil
+	during = func() { reg.forget(beta) }
+	if got := c.SnapshotFor("beta"); got.Slug != "" || got.Terminal != "" {
+		t.Fatalf("a session unloaded while its snapshot was built came back as %+v", got)
+	}
+}
