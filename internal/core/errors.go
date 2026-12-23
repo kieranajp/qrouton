@@ -63,6 +63,7 @@ var (
 	ErrInvalidAssetGallery    = errors.New("invalid asset gallery options")
 	ErrGalleryAssetToken      = errors.New("could not create gallery asset token")
 	ErrNoTicket               = errors.New("open ticket request carries no ticket URL")
+	ErrNoLaunch               = errors.New("this process takes no launches")
 	ErrProcessIngressOnly     = errors.New("open ticket is available only on the published process socket")
 	ErrNoRunnerGeneration     = errors.New("runner generation request carries no generation")
 	ErrNoDelegatedLifecycle   = errors.New("delegated lifecycle request carries no event")
@@ -186,3 +187,6 @@ func profileUnavailable(runner, id string) error {
 func manifestUnreadable(path string, err error) error {
 	return fmt.Errorf("%w: %s: %w", ErrManifestUnreadable, path, err)
 }
+
+// ErrHostBusy keeps a daemon whose work a replacement would end.
+var ErrHostBusy = errors.New("finish or unload running sessions, tabs and session starts first")

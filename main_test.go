@@ -26,8 +26,14 @@ import (
 // argv the workbench builds runs the real agent subcommand.
 const runMainEnvVar = "QROUTON_TEST_RUN_MAIN"
 
+// socketRootEnvVar keeps that process in the test's own socket directory.
+const socketRootEnvVar = "QROUTON_TEST_SOCKET_ROOT"
+
 func TestMain(m *testing.M) {
 	if os.Getenv(runMainEnvVar) == "1" {
+		if root := os.Getenv(socketRootEnvVar); root != "" {
+			workbench.SetSocketRootForTest(root)
+		}
 		main()
 		os.Exit(0)
 	}
@@ -38,13 +44,13 @@ func TestMain(m *testing.M) {
 // they can open.
 func TestOpenedLineNamesTheSessionAndItsLog(t *testing.T) {
 	chosen := launch.WorkbenchSpec{SessionRoot: "/sessions/api-web", Socket: "/tmp/qrouton-sock/501/ab.sock"}
-	line := fmt.Sprintf(openedFormat, subject(chosen.SessionRoot), workbenchLog(chosen))
+	line := fmt.Sprintf(openedFormat, subject(chosen.SessionRoot), "window.log", workbenchLog(chosen))
 	if !strings.Contains(line, "api-web") || !strings.Contains(line, "/sessions/api-web/.qrouton/workbench.log") {
 		t.Fatalf("line = %q, want the session name and its log", line)
 	}
 
 	empty := launch.WorkbenchSpec{Socket: "/tmp/qrouton-sock/501/ab.sock"}
-	line = fmt.Sprintf(openedFormat, subject(empty.SessionRoot), workbenchLog(empty))
+	line = fmt.Sprintf(openedFormat, subject(empty.SessionRoot), "window.log", workbenchLog(empty))
 	if !strings.Contains(line, noSessionSubject) || !strings.Contains(line, "/tmp/qrouton-sock/501/ab.log") {
 		t.Fatalf("line = %q, want an empty workbench and a log beside its socket", line)
 	}

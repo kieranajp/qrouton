@@ -14,5 +14,6 @@ var (
 
 	ErrWorkbenchUnreachable     = errors.New("workbench control socket unreachable")
 	ErrInvalidProcessDescriptor = errors.New("invalid active-workbench descriptor")
+	ErrNoLaunchAnswer           = errors.New("workbench returned no answer to the launch")
 	ErrVaultAnswerMissing       = errors.New("workbench returned no vault answer")
 )

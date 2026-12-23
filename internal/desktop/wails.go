@@ -3,6 +3,7 @@ package desktop
 import (
 	"io/fs"
 	"runtime"
+	"sync"
 	"sync/atomic"
 
 	"github.com/wailsapp/wails/v3/pkg/application"
@@ -12,10 +13,16 @@ import (
 type wailsRenderer struct {
 	app     *application.App
 	running atomic.Bool
+
+	mu sync.Mutex
+	// pages is the URL each window opened at, by window name.
+	pages map[string]string
+	// waiting holds alerts raised before there is a loop to show them.
+	waiting []func()
 }
 
 func newWailsRenderer(assets fs.FS, icon []byte, uiScale func() int, decks deckOpener, galleries ...galleryOpener) *wailsRenderer {
-	r := &wailsRenderer{}
+	r := &wailsRenderer{pages: map[string]string{}}
 	r.app = application.New(application.Options{
 		Name:        applicationName,
 		Description: applicationDescription,
@@ -28,6 +35,13 @@ func newWailsRenderer(assets fs.FS, icon []byte, uiScale func() int, decks deckO
 	}
 	r.app.Event.OnApplicationEvent(events.Common.ApplicationStarted, func(*application.ApplicationEvent) {
 		r.running.Store(true)
+		r.mu.Lock()
+		waiting := r.waiting
+		r.waiting = nil
+		r.mu.Unlock()
+		for _, show := range waiting {
+			go show()
+		}
 	})
 	return r
 }
@@ -54,6 +68,9 @@ func (r *wailsRenderer) register(service application.Service) {
 }
 
 func (r *wailsRenderer) Open(spec windowSpec) error {
+	r.mu.Lock()
+	r.pages[spec.Name] = spec.URL
+	r.mu.Unlock()
 	r.onMain(func() {
 		window := r.app.Window.NewWithOptions(application.WebviewWindowOptions{
 			Name:   spec.Name,
@@ -87,6 +104,31 @@ func (r *wailsRenderer) Retitle(name, title string) {
 			window.SetTitle(title)
 		}
 	})
+}
+
+// Reload navigates to the URL the window opened at. On Linux, Wails' own reload
+// requests an empty path, and the webview shows the asset server's redirect.
+func (r *wailsRenderer) Reload(name string) {
+	r.mu.Lock()
+	page := r.pages[name]
+	r.mu.Unlock()
+	r.onMain(func() {
+		if window, ok := r.app.Window.Get(name); ok {
+			window.SetURL(page)
+		}
+	})
+}
+
+// Alert returns at once: macOS holds the main thread until the user answers.
+func (r *wailsRenderer) Alert(title, text string) {
+	show := func() { r.app.Dialog.Warning().SetTitle(title).SetMessage(text).Show() }
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if !r.running.Load() {
+		r.waiting = append(r.waiting, show)
+		return
+	}
+	go show()
 }
 
 func (r *wailsRenderer) Focus(name string) {

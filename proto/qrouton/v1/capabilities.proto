@@ -36,12 +36,18 @@ message CapabilityRequest {
     CopyImageCall copy_image = 7;
     CopyFileCall copy_file = 8;
     ChimeCall chime = 9;
+    NoticeCall notice = 10;
   }
 }
 
 message FocusedCall {}
 
 message RaiseCall {}
+
+// NoticeCall is something the user must hear that no launch could print.
+message NoticeCall {
+  string text = 1;
+}
 
 message SessionShownCall {
   bytes root = 1;

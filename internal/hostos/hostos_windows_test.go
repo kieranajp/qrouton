@@ -58,6 +58,31 @@ func TestKillTreeEndsTheGrandchild(t *testing.T) {
 	}
 }
 
+// Catches the workbench socket being served where another user can reach it, or
+// refused in a directory only this one can.
+func TestOnlyOursRefusesADirectoryOthersCanReach(t *testing.T) {
+	dir := filepath.Join(t.TempDir(), "sock")
+	if err := MkdirPrivate(dir); err != nil {
+		t.Fatal(err)
+	}
+	if !OnlyOurs(dir) {
+		t.Fatal("a private directory was refused")
+	}
+	// S-1-1-0 is Everyone, whose name is translated.
+	if out, err := exec.Command("icacls", dir, "/grant", "*S-1-1-0:(R)").CombinedOutput(); err != nil {
+		t.Fatalf("%v\n%s", err, out)
+	}
+	if OnlyOurs(dir) {
+		t.Fatal("a directory open to everyone passed for private")
+	}
+	if err := MkdirPrivate(dir); err != nil {
+		t.Fatal(err)
+	}
+	if !OnlyOurs(dir) {
+		t.Fatal("the directory stayed open to everyone")
+	}
+}
+
 func TestFileIDTellsFilesApart(t *testing.T) {
 	dir := t.TempDir()
 	open := func(name string) *os.File {

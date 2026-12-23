@@ -536,6 +536,12 @@ func DefaultRoot() string { return defaultRoot }
 
 // WithoutOverrides drops the runtime overrides from an environment, so a process
 // inheriting it reads the config file's answer rather than this one's.
+// EnvVars names the variables that decide which config.json, cache and
+// overrides a process reads.
+func EnvVars() []string {
+	return []string{homeDirEnvVar, configHomeEnvVar, cacheHomeEnvVar, rootEnvVar, orgsEnvVar}
+}
+
 func WithoutOverrides(env []string) []string {
 	out := make([]string, 0, len(env))
 	for _, entry := range env {

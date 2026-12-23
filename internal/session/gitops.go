@@ -15,6 +15,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/kieranajp/qrouton/internal/environ"
 	"github.com/kieranajp/qrouton/internal/hostos"
 )
 
@@ -23,8 +24,8 @@ import (
 // Cancelling sends SIGTERM to the whole group, so git removes its lock files and an
 // SSH child dies with it; WaitDelay later kills a git that ignores it.
 func gitCommand(ctx context.Context, args ...string) *exec.Cmd {
-	cmd := exec.CommandContext(ctx, gitBin, args...)
-	cmd.Env = append(os.Environ(), gitNoPromptEnv)
+	cmd := environ.Command(ctx, gitBin, args...)
+	cmd.Env = append(cmd.Env, gitNoPromptEnv)
 	hostos.NewSession(cmd)
 	cmd.Cancel = func() error {
 		if err := hostos.TerminateTree(cmd.Process.Pid); errors.Is(err, os.ErrProcessDone) {

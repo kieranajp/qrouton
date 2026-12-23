@@ -99,8 +99,8 @@ func TestNewSocketPathStaysWellInsideTheUnixPathLimit(t *testing.T) {
 	if err != nil {
 		t.Fatal("socket directory was not created:", err)
 	}
-	if info.Mode().Perm() != socketDirMode {
-		t.Fatalf("socket directory mode = %v, want %v", info.Mode().Perm(), os.FileMode(socketDirMode))
+	if info.Mode().Perm() != 0o700 {
+		t.Fatalf("socket directory mode = %v, want %v", info.Mode().Perm(), os.FileMode(0o700))
 	}
 	second, err := NewSocketPath()
 	if err != nil {
@@ -698,5 +698,120 @@ func TestReadSnapshotRoundTripsNullableAndZeroExitCodes(t *testing.T) {
 				t.Fatalf("exit code = %d, want %d", *read.Terminal.ExitCode, *tc.code)
 			}
 		})
+	}
+}
+
+func TestDiscoverDaemonAlongsideAnOldDesktop(t *testing.T) {
+	dir := shortSocketDir(t)
+	socket := filepath.Join(dir, "host.sock")
+	rpc := GRPCPath(socket)
+	if rpc != filepath.Join(dir, "host.grpc") || len(rpc) >= 104 {
+		t.Fatalf("private address %q", rpc)
+	}
+	listenAt(t, rpc)
+	if got := discover(dir); got != (Discovery{}) {
+		t.Fatalf("gRPC listener counted as legacy: %+v", got)
+	}
+	listenAt(t, socket)
+	descriptor := processDescriptor{Version: descriptorVersion, Socket: socket, PID: 1}
+	if err := publish(dir, descriptor); err != nil {
+		t.Fatal(err)
+	}
+	var wg sync.WaitGroup
+	for range 8 {
+		wg.Go(func() {
+			if got := discover(dir); got != (Discovery{Socket: socket, GRPC: rpc}) {
+				t.Errorf("discover = %+v", got)
+			}
+		})
+	}
+	wg.Wait()
+	old := filepath.Join(dir, "old.sock")
+	listenAt(t, old)
+	if err := publish(dir, processDescriptor{Version: descriptorVersion, Socket: old, PID: 2}); err != nil {
+		t.Fatal(err)
+	}
+	unpublish(dir, descriptor)
+	if got := discover(dir); got != (Discovery{Socket: old}) {
+		t.Fatalf("old desktop = %+v", got)
+	}
+}
+
+// Catches a cleaner of old temporary files making a live daemon unreachable,
+// and a daemon taking the endpoint back from its successor.
+func TestRestorePublishesAgainOnlyWhatHasGone(t *testing.T) {
+	previous := SetSocketRootForTest(shortSocketDir(t))
+	t.Cleanup(func() { SetSocketRootForTest(previous) })
+	own, err := NewSocketPath()
+	if err != nil {
+		t.Fatal(err)
+	}
+	listenAt(t, own)
+	if err := Publish(own); err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(socketDir(), activeName)
+	for _, damage := range []func() error{
+		func() error { return os.Remove(path) },
+		func() error { return os.WriteFile(path, []byte("{"), descriptorMode) },
+	} {
+		if err := damage(); err != nil {
+			t.Fatal(err)
+		}
+		if err := Restore(own); err != nil || !Published(own) {
+			t.Fatalf("restoring = %v, published %v", err, Published(own))
+		}
+	}
+	successor, err := NewSocketPath()
+	if err != nil {
+		t.Fatal(err)
+	}
+	listenAt(t, successor)
+	if err := Publish(successor); err != nil {
+		t.Fatal(err)
+	}
+	if err := Restore(own); err != nil || !Published(successor) {
+		t.Fatalf("restoring over a live successor = %v, successor published %v", err, Published(successor))
+	}
+}
+
+// Catches a daemon whose descriptor has gone passing for no workbench at all,
+// and a dead one's sockets piling up.
+func TestTheLegacyScanFindsEitherSocketAndClearsDeadPairs(t *testing.T) {
+	dir := shortSocketDir(t)
+	dead := filepath.Join(dir, "dead.sock")
+	for _, path := range []string{dead, GRPCPath(dead)} {
+		listener, err := net.ListenUnix(socketNetwork, &net.UnixAddr{Name: path, Net: socketNetwork})
+		if err != nil {
+			t.Fatal(err)
+		}
+		listener.SetUnlinkOnClose(false)
+		_ = listener.Close()
+	}
+	if got := discover(dir); got != (Discovery{}) {
+		t.Fatalf("dead sockets were discovered as %+v", got)
+	}
+	if left, _ := filepath.Glob(filepath.Join(dir, "dead.*")); len(left) != 0 {
+		t.Fatalf("dead sockets left behind: %v", left)
+	}
+	live := filepath.Join(dir, "live.sock")
+	if err := os.WriteFile(live, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	listenAt(t, GRPCPath(live))
+	if got := discover(dir); !got.Legacy || got.Socket != "" {
+		t.Fatalf("a daemon answering only gRPC was discovered as %+v", got)
+	}
+	if _, err := os.Stat(live); err != nil {
+		t.Fatalf("cleared a live daemon's control socket: %v", err)
+	}
+}
+
+// Catches one window's log truncating another's.
+func TestEveryWindowGetsItsOwnLog(t *testing.T) {
+	socket := "/run/q/501/ab.sock"
+	first, second := WindowLog(socket), WindowLog(socket)
+	if first == second || first == ProcessLog(socket) || filepath.Dir(first) != filepath.Dir(socket) || strings.HasSuffix(first, socketSuffix) {
+		t.Fatalf("window logs %q and %q beside %q", first, second, ProcessLog(socket))
 	}
 }

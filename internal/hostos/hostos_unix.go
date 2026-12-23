@@ -9,6 +9,9 @@ import (
 	"syscall"
 )
 
+// ExeSuffix ends the name of a program.
+const ExeSuffix = ""
+
 // PrivateModes reports whether a file's mode says who else can read it.
 const PrivateModes = true
 
@@ -49,6 +52,18 @@ func Alive(pid int) bool {
 
 // AddressInUse reports a listen that failed because the address is taken.
 func AddressInUse(err error) bool { return errors.Is(err, syscall.EADDRINUSE) }
+
+// ConnectionRefused reports a dial that found nothing listening.
+func ConnectionRefused(err error) bool { return errors.Is(err, syscall.ECONNREFUSED) }
+
+// MkdirPrivate makes dir one that only this user can reach.
+func MkdirPrivate(dir string) error { return os.MkdirAll(dir, 0o700) }
+
+// OnlyOurs reports whether dir is this user's and closed to every other.
+func OnlyOurs(dir string) bool {
+	info, err := os.Lstat(dir)
+	return err == nil && info.Mode().Perm()&0o077 == 0 && info.Sys().(*syscall.Stat_t).Uid == uint32(os.Getuid())
+}
 
 // FileID names the volume an open file is on and the file within it.
 func FileID(file *os.File) (volume, id uint64, err error) {

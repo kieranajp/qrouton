@@ -8,6 +8,7 @@ import (
 	"unicode/utf16"
 	"unsafe"
 
+	"github.com/kieranajp/qrouton/internal/environ"
 	"golang.org/x/sys/windows"
 )
 
@@ -158,7 +159,7 @@ func newJob() (windows.Handle, error) {
 }
 
 func startInConsole(terminal, job windows.Handle, argv, env []string, dir string) (windows.Handle, error) {
-	path, err := exec.LookPath(argv[0])
+	path, err := environ.LookPath(argv[0])
 	if err != nil {
 		return 0, err
 	}

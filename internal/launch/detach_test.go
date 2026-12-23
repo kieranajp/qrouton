@@ -1,6 +1,7 @@
 package launch
 
 import (
+	"context"
 	"errors"
 	"net"
 	"os"
@@ -50,7 +51,7 @@ func TestDetachReturnsOnceTheSocketAnswersAndKeepsTheLog(t *testing.T) {
 	listen(t, socket)
 	log := filepath.Join(dir, "nested", "workbench.log")
 
-	if err := detach([]string{"/bin/sh", "-c", "echo up; sleep 5"}, os.Environ(), socket, log,
+	if err := detach(context.Background(), []string{"/bin/sh", "-c", "echo up; sleep 5"}, os.Environ(), socket, log,
 		readyTimeout, readyInterval, workbench.Answered); err != nil {
 		t.Fatal(err)
 	}
@@ -73,7 +74,7 @@ func TestDetachFailsWhenTheChildDiesFirst(t *testing.T) {
 	dir := shortDir(t)
 	log := filepath.Join(dir, "workbench.log")
 
-	err := Detach([]string{"/bin/sh", "-c", "echo boom >&2; exit 3"}, os.Environ(),
+	err := Detach(context.Background(), []string{"/bin/sh", "-c", "echo boom >&2; exit 3"}, os.Environ(),
 		filepath.Join(dir, "never.sock"), log)
 	if !errors.Is(err, ErrWorkbenchExited) {
 		t.Fatalf("error = %v, want %v", err, ErrWorkbenchExited)
@@ -91,7 +92,7 @@ func TestDetachKillsAWorkbenchThatNeverAnswers(t *testing.T) {
 	dir := shortDir(t)
 	log := filepath.Join(dir, "workbench.log")
 
-	err := detach([]string{"/bin/sh", "-c", "sleep 0.4; echo late"}, os.Environ(),
+	err := detach(context.Background(), []string{"/bin/sh", "-c", "sleep 0.4; echo late"}, os.Environ(),
 		filepath.Join(dir, "never.sock"), log, 100*time.Millisecond, 10*time.Millisecond,
 		workbench.Answered)
 	if !errors.Is(err, ErrWorkbenchNotReady) {
@@ -115,7 +116,7 @@ func TestDetachSignalsTheGroupOnlyWhileTheChildIsAlive(t *testing.T) {
 	killProcessGroup = func(pid int) { killed = append(killed, pid) }
 	t.Cleanup(func() { killProcessGroup = original })
 
-	err := detach([]string{"/bin/sh", "-c", "exit 3"}, os.Environ(),
+	err := detach(context.Background(), []string{"/bin/sh", "-c", "exit 3"}, os.Environ(),
 		filepath.Join(dir, "never.sock"), filepath.Join(dir, "exited.log"),
 		2*time.Second, 10*time.Millisecond, workbench.Answered)
 	if !errors.Is(err, ErrWorkbenchExited) {
@@ -125,7 +126,7 @@ func TestDetachSignalsTheGroupOnlyWhileTheChildIsAlive(t *testing.T) {
 		t.Fatalf("a reaped child's group was signalled: %v", killed)
 	}
 
-	err = detach([]string{"/bin/sh", "-c", "sleep 5"}, os.Environ(),
+	err = detach(context.Background(), []string{"/bin/sh", "-c", "sleep 5"}, os.Environ(),
 		filepath.Join(dir, "never.sock"), filepath.Join(dir, "hung.log"),
 		100*time.Millisecond, 10*time.Millisecond, workbench.Answered)
 	if !errors.Is(err, ErrWorkbenchNotReady) {
@@ -141,18 +142,18 @@ func TestWaitReadyReportsWhatWentWrong(t *testing.T) {
 	dir := shortDir(t)
 	socket := filepath.Join(dir, "control.sock")
 	listen(t, socket)
-	if err := waitReady(socket, make(chan error), time.Second, 10*time.Millisecond, workbench.Answered); err != nil {
+	if err := waitReady(context.Background(), socket, make(chan error), time.Second, 10*time.Millisecond, workbench.Answered); err != nil {
 		t.Fatalf("waitReady on a listening socket = %v, want nil", err)
 	}
 
 	exited := make(chan error, 1)
 	exited <- errors.New("exit status 1")
-	if err := waitReady(filepath.Join(dir, "never.sock"), exited, time.Second, 10*time.Millisecond,
+	if err := waitReady(context.Background(), filepath.Join(dir, "never.sock"), exited, time.Second, 10*time.Millisecond,
 		workbench.Answered); !errors.Is(err, ErrWorkbenchExited) {
 		t.Fatalf("waitReady after a dead child = %v, want %v", err, ErrWorkbenchExited)
 	}
 
-	err := waitReady(filepath.Join(dir, "never.sock"), make(chan error), 50*time.Millisecond,
+	err := waitReady(context.Background(), filepath.Join(dir, "never.sock"), make(chan error), 50*time.Millisecond,
 		10*time.Millisecond, workbench.Answered)
 	if !errors.Is(err, ErrWorkbenchNotReady) {
 		t.Fatalf("waitReady with no child = %v, want %v", err, ErrWorkbenchNotReady)
@@ -166,7 +167,7 @@ func TestWaitReadyDoesNotAcceptAnUnpublishedSocket(t *testing.T) {
 	published := make(chan struct{})
 	done := make(chan error, 1)
 	go func() {
-		done <- waitReady(socket, make(chan error), time.Second, time.Millisecond,
+		done <- waitReady(context.Background(), socket, make(chan error), time.Second, time.Millisecond,
 			func(string) bool {
 				select {
 				case <-published:
@@ -256,5 +257,78 @@ func TestWorkbenchArgvScopesOnlyWhenScoped(t *testing.T) {
 		if !strings.Contains(argv, want) {
 			t.Fatalf("scoped argv = %q, missing %q", argv, want)
 		}
+	}
+}
+
+func windowSpec(t *testing.T, dir string) WorkbenchSpec {
+	t.Helper()
+	return WorkbenchSpec{Socket: filepath.Join(dir, "host.sock")}
+}
+
+// windowBin stands in for qrouton: it runs body with the spec's readiness file
+// as $ready.
+func windowBin(t *testing.T, dir, body string) string {
+	t.Helper()
+	path := filepath.Join(dir, "window")
+	script := "#!/bin/sh\nready=\"$(dirname \"$0\")/$(printf %s \"$2\" | sed 's/.*\"ready\":\"\\([^\"]*\\)\".*/\\1/')\"\n" + body
+	if err := os.WriteFile(path, []byte(script), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	return path
+}
+
+// Catches a launch that returns before its window is up, or one that takes the
+// daemon's own readiness for the window's.
+func TestDetachDesktopWaitsForItsOwnWindow(t *testing.T) {
+	dir := shortDir(t)
+	spec := windowSpec(t, dir)
+	listen(t, spec.Socket)
+	log := filepath.Join(dir, "window.log")
+	err := DetachDesktop(windowBin(t, dir, "echo boom; exit 3\n"), spec, os.Environ(), log)
+	if !errors.Is(err, ErrWorkbenchExited) || !strings.Contains(err.Error(), log) {
+		t.Fatalf("a window that died = %v, want its exit and its log", err)
+	}
+	if err := DetachDesktop(windowBin(t, dir, "sleep 0.2; printf 1 > \"$ready\"; touch \"$0.up\"; exec sleep 5\n"), spec, os.Environ(), log); err != nil {
+		t.Fatal(err)
+	}
+	if left, _ := filepath.Glob(filepath.Join(dir, "window-*")); len(left) != 0 {
+		t.Fatalf("left readiness files %v", left)
+	}
+}
+
+// Catches a window that acknowledges a file outside the socket directory, or
+// creates one its launcher has stopped waiting on.
+func TestWindowReadyWritesOnlyTheLaunchersFile(t *testing.T) {
+	dir := shortDir(t)
+	spec := windowSpec(t, dir)
+	if err := spec.WindowReady(); err != nil {
+		t.Fatalf("a window nobody waits for = %v", err)
+	}
+	outside := filepath.Join(filepath.Dir(dir), "window-outside")
+	for _, name := range []string{"window-1/../../" + filepath.Base(outside), "host.sock", outside} {
+		spec.Ready = name
+		if err := spec.WindowReady(); !errors.Is(err, ErrWorkbenchSpecIncomplete) {
+			t.Errorf("acknowledged %q: %v", name, err)
+		}
+	}
+	spec.Ready = "window-1"
+	if err := spec.WindowReady(); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("acknowledged a launcher that had gone: %v", err)
+	}
+	path := filepath.Join(dir, spec.Ready)
+	if err := os.WriteFile(path, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := spec.WindowReady(); err != nil {
+		t.Fatal(err)
+	}
+	if info, err := os.Stat(path); err != nil || info.Size() == 0 {
+		t.Fatalf("the launcher's file is %v, %v", info, err)
+	}
+	if err := errors.Join(os.Remove(path), os.Symlink(filepath.Join(dir, "elsewhere"), path)); err != nil {
+		t.Fatal(err)
+	}
+	if err := spec.WindowReady(); err == nil {
+		t.Fatal("followed a link out of the launcher's file")
 	}
 }

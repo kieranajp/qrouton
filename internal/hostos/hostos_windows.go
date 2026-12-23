@@ -66,6 +66,9 @@ func Alive(pid int) bool {
 // syscall.EADDRINUSE is a number Go made up, which Winsock never returns.
 func AddressInUse(err error) bool { return errors.Is(err, windows.WSAEADDRINUSE) }
 
+// ConnectionRefused reports a dial that found nothing listening.
+func ConnectionRefused(err error) bool { return errors.Is(err, windows.WSAECONNREFUSED) }
+
 // FileID names the volume an open file is on and the file within it.
 func FileID(file *os.File) (volume, id uint64, err error) {
 	var info windows.ByHandleFileInformation
@@ -87,7 +90,7 @@ func Symlink(target, link string) error {
 // ships them but leaves them off PATH, so they are found from git itself.
 func PosixTool(name string) string {
 	if root := gitRoot(); root != "" {
-		return filepath.Join(append(append([]string{root}, posixToolsDir...), name+exeSuffix)...)
+		return filepath.Join(append(append([]string{root}, posixToolsDir...), name+ExeSuffix)...)
 	}
 	return name
 }

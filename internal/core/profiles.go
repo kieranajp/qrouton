@@ -3,7 +3,6 @@ package core
 import (
 	"context"
 	"fmt"
-	"os"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -12,6 +11,7 @@ import (
 	qroutonv1 "github.com/kieranajp/qrouton/internal/api/gen/qrouton/v1"
 	"github.com/kieranajp/qrouton/internal/assembly"
 	"github.com/kieranajp/qrouton/internal/config"
+	"github.com/kieranajp/qrouton/internal/environ"
 	"github.com/kieranajp/qrouton/internal/launch"
 	"github.com/kieranajp/qrouton/internal/session"
 	"github.com/kieranajp/qrouton/internal/workbench"
@@ -46,7 +46,7 @@ func newProfiles(ctx context.Context, cfg *config.Config, reconfigure func(*conf
 		launcher:     launcher,
 		sessions:     sessions,
 		windows:      windows,
-		environ:      os.Environ,
+		environ:      environ.Environ,
 		probeTimeout: profileProbeTimeout,
 		client:       client,
 	}

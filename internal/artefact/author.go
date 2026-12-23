@@ -1,12 +1,12 @@
 package artefact
 
 import (
-	"os"
 	"os/exec"
 	"os/user"
 	"strings"
 
 	"github.com/kieranajp/qrouton/internal/config"
+	"github.com/kieranajp/qrouton/internal/environ"
 )
 
 var (
@@ -28,7 +28,7 @@ var (
 		if u, err := user.Current(); err == nil && u.Username != "" {
 			return u.Username
 		}
-		return os.Getenv("USER")
+		return environ.Getenv("USER")
 	}
 )
 

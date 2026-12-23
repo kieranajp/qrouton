@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"sync"
 	"testing"
+	"time"
 
 	qroutonv1 "github.com/kieranajp/qrouton/internal/api/gen/qrouton/v1"
 	"github.com/kieranajp/qrouton/internal/core"
@@ -191,4 +192,19 @@ func TestFocusedAndTheChimeReachThisMachineThroughTheStream(t *testing.T) {
 		_, err := os.Stat(rung)
 		return err == nil
 	})
+}
+
+// Catches the daemon's news stopping at the event stream.
+func TestANoticeIsShownToTheUser(t *testing.T) {
+	told := make(chan string, 1)
+	a := &answerer{alert: func(text string) { told <- text }}
+	a.handle(1, &qroutonv1.CapabilityRequest{Call: &qroutonv1.CapabilityRequest_Notice{Notice: &qroutonv1.NoticeCall{Text: "older build"}}})
+	select {
+	case got := <-told:
+		if got != "older build" {
+			t.Fatalf("the user was told %q", got)
+		}
+	case <-time.After(waitCeiling):
+		t.Fatal("the user was told nothing")
+	}
 }

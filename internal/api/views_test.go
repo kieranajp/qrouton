@@ -246,3 +246,29 @@ func TestSnapshotWatermarkCoversExactlyThePublishedChrome(t *testing.T) {
 	}
 	<-done
 }
+
+func TestHelloCountsOnlyLiveWindows(t *testing.T) {
+	h := NewHub()
+	r := NewRemote(h)
+	defer r.close()
+	w := workbenchService{hub: h, clients: &h.clients}
+	check := func(want uint32) {
+		t.Helper()
+		reply, err := w.Hello(t.Context(), &qroutonv1.HelloRequest{Protocol: ProtocolVersion})
+		if err != nil || reply.GetWindowCount() != want {
+			t.Fatalf("Hello counted %d windows, want %d, error %v", reply.GetWindowCount(), want, err)
+		}
+	}
+	open := func(follow bool) *subscriber {
+		id := h.add(client{capabilities: []string{string(core.CapabilityWindow)}})
+		sub, _, _, _ := h.subscribeView(id, &qroutonv1.SubscribeRequest{Session: text(""), FollowHost: follow})
+		return sub
+	}
+	check(0)
+	first, second := open(true), open(true)
+	check(2)
+	h.unsubscribe(first)
+	check(1)
+	h.unsubscribe(second)
+	check(0)
+}

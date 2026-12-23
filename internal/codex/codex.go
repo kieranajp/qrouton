@@ -10,6 +10,8 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+
+	"github.com/kieranajp/qrouton/internal/environ"
 )
 
 const (
@@ -56,7 +58,7 @@ func MaxDepthSetting(depth int) string {
 // Home is the directory Codex keeps its state in: $CODEX_HOME when set,
 // otherwise ~/.codex. It is empty only if neither is discoverable.
 func Home() string {
-	if home := os.Getenv(HomeEnvVar); home != "" {
+	if home := environ.Getenv(HomeEnvVar); home != "" {
 		return home
 	}
 	userHome, err := os.UserHomeDir()

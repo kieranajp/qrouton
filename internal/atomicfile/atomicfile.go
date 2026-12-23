@@ -3,8 +3,11 @@
 package atomicfile
 
 import (
+	"context"
+	"errors"
 	"os"
 	"path/filepath"
+	"time"
 )
 
 // tmpSuffix ends the name of a staging file.
@@ -51,12 +54,35 @@ func Read(path string) ([]byte, error) { return readFile(path) }
 // if absent. The lock is per open file description, so a nested acquire from
 // the same process blocks against itself.
 func WithLock(path string, mode os.FileMode, fn func() error) error {
+	return withLock(path, mode, fn, lock)
+}
+
+// WithLockContext is WithLock that stops waiting for the lock when ctx ends.
+func WithLockContext(ctx context.Context, path string, mode os.FileMode, fn func() error) error {
+	return withLock(path, mode, fn, func(file *os.File) error {
+		for {
+			err := tryLock(file)
+			if !errors.Is(err, errLockHeld) {
+				return err
+			}
+			select {
+			case <-ctx.Done():
+				return ctx.Err()
+			case <-time.After(lockPollInterval):
+			}
+		}
+	})
+}
+
+const lockPollInterval = 25 * time.Millisecond
+
+func withLock(path string, mode os.FileMode, fn func() error, take func(*os.File) error) error {
 	file, err := os.OpenFile(path, os.O_CREATE|os.O_RDWR, mode)
 	if err != nil {
 		return err
 	}
 	defer file.Close()
-	if err := lock(file); err != nil {
+	if err := take(file); err != nil {
 		return err
 	}
 	defer unlock(file)

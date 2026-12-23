@@ -95,7 +95,7 @@ jobs:
       - run: go build -o "$RUNNER_TEMP/qrouton.exe" .
       # Most suites drive /bin/sh, Unix modes and signals, so only the tests of what
       # Windows does differently run here.
-      - run: QROUTON_TEST_BIN="$(cygpath -m "$RUNNER_TEMP")/qrouton.exe" go test -v ./internal/hostos ./internal/core/conptytest
+      - run: QROUTON_TEST_BIN="$(cygpath -m "$RUNNER_TEMP")/qrouton.exe" go test -v ./internal/hostos ./internal/environ ./internal/core/conptytest
       - run: go test -v -run OnWindows ./internal/launch
         if: ${{ !cancelled() }}
       - run: go test -v -run Concurrent ./internal/atomicfile

@@ -4,8 +4,9 @@ import (
 	"context"
 	"net/http"
 	"net/url"
-	"os"
 	"strings"
+
+	"github.com/kieranajp/qrouton/internal/environ"
 )
 
 // asanaAPI is overridable in tests.
@@ -30,7 +31,7 @@ func (asana) Parse(u *url.URL) (Reference, error) {
 }
 
 func (a asana) Fetch(ctx context.Context, client *http.Client, ref Reference) (Ticket, error) {
-	token := strings.TrimSpace(os.Getenv(asanaTokenEnvVar))
+	token := strings.TrimSpace(environ.Getenv(asanaTokenEnvVar))
 	if token == "" {
 		return Ticket{}, ErrNoAsanaToken
 	}

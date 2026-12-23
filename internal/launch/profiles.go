@@ -11,6 +11,7 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/kieranajp/qrouton/internal/environ"
 	"github.com/kieranajp/qrouton/internal/hostos"
 	"github.com/kieranajp/qrouton/internal/workbench"
 )
@@ -99,7 +100,7 @@ func ProbeSignIn(ctx context.Context, r Runner) SignIn {
 	if err != nil {
 		return unknownSignIn
 	}
-	env := os.Environ()
+	env := environ.Environ()
 	if r.Profile.ID != "" {
 		env = workbench.WithEnv(env, spec.ProfileEnv, r.Profile.Dir)
 	}

@@ -168,7 +168,7 @@ func serveMedia(w http.ResponseWriter, r *http.Request, opened asset, media stri
 
 // coreAssets open what the core serves through the AssetService of served,
 // and find nothing before it answers.
-func coreAssets(served func() *inProcess) (deckOpener, galleryOpener) {
+func coreAssets(served func() *workbenchClient) (deckOpener, galleryOpener) {
 	decks := func(ctx context.Context, token, rel string) (asset, error) {
 		if in := served(); in != nil {
 			return coreAsset(ctx, in.assets, deckRef(token, rel))

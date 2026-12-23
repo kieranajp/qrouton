@@ -41,9 +41,17 @@ func whileHeld(do func() error) error {
 	}
 }
 
-func lock(file *os.File) error {
-	return windows.LockFileEx(windows.Handle(file.Fd()), windows.LOCKFILE_EXCLUSIVE_LOCK, 0,
-		wholeFile, wholeFile, &windows.Overlapped{})
+// errLockHeld is tryLock finding another holder.
+const errLockHeld = windows.ERROR_LOCK_VIOLATION
+
+func lock(file *os.File) error { return lockFile(file, windows.LOCKFILE_EXCLUSIVE_LOCK) }
+
+func tryLock(file *os.File) error {
+	return lockFile(file, windows.LOCKFILE_EXCLUSIVE_LOCK|windows.LOCKFILE_FAIL_IMMEDIATELY)
+}
+
+func lockFile(file *os.File, flags uint32) error {
+	return windows.LockFileEx(windows.Handle(file.Fd()), flags, 0, wholeFile, wholeFile, &windows.Overlapped{})
 }
 
 func unlock(file *os.File) {

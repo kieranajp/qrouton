@@ -1,6 +1,7 @@
 #!/bin/bash
 # Unpacks a built zip and drives it: opens the workbench, starts a session with a
-# stand-in runner, and checks the runner got a terminal and dies with its window.
+# stand-in runner, and checks the runner got a terminal, outlives its window and
+# dies with the daemon.
 set -euo pipefail
 
 archive=$1
@@ -55,7 +56,7 @@ cat > "$work/cache/qrouton/repos.json" <<JSON
 JSON
 
 "$bin" || fail "the workbench did not open"
-workbench=$(jq .pid "$LOCALAPPDATA/qrouton/sock/active-workbench.json")
+daemon=$(jq .pid "$LOCALAPPDATA/qrouton/sock/active-workbench.json")
 await "the start endpoint" curl -s -o /dev/null http://localhost:7477/
 answer=$(curl -s -X POST http://localhost:7477/v1/sessions:start -H 'Content-Type: application/json' \
 	-H "X-Qrouton-Token: $(cat "$work/config/qrouton/browser-token")" \
@@ -78,10 +79,20 @@ Add-Type -AssemblyName System.Windows.Forms, System.Drawing
 \$i = New-Object System.Drawing.Bitmap \$b.Width, \$b.Height
 [System.Drawing.Graphics]::FromImage(\$i).CopyFromScreen(\$b.Location, [System.Drawing.Point]::Empty, \$b.Size)
 \$i.Save('$(native "$root/dist/windows-smoke.png")')" || printf 'no screenshot\n' >&2
-title=$(powershell -NoProfile -Command "(Get-Process -Id $workbench).MainWindowTitle" | tr -d '\r')
-[ -n "$title" ] || fail "the workbench has no window"
-printf 'window: %s\n' "$title"
+window=$(powershell -NoProfile -Command "Get-Process qrouton | Where-Object MainWindowTitle | ForEach-Object { '{0} {1}' -f \$_.Id, \$_.MainWindowTitle }" | tr -d '\r')
+[ -n "$window" ] || fail "the workbench has no window"
+printf 'window: %s\n' "$window"
 
-MSYS_NO_PATHCONV=1 taskkill /F /PID "$workbench" >/dev/null
-await "the runner to die with its workbench" gone "$runner"
+# The window goes first, since one that loses its daemon starts another.
+MSYS_NO_PATHCONV=1 taskkill /F /PID "${window%% *}" >/dev/null
+await "the window to close" gone "${window%% *}"
+sleep 2
+running "$runner" >/dev/null || fail "the runner died with its window"
+"$bin" || fail "a second window did not open on the running daemon"
+[ "$(jq .pid "$LOCALAPPDATA/qrouton/sock/active-workbench.json")" = "$daemon" ] || fail "a second launch replaced the daemon"
+for pid in $(powershell -NoProfile -Command "(Get-Process qrouton | Where-Object MainWindowTitle).Id" | tr -d '\r'); do
+	MSYS_NO_PATHCONV=1 taskkill /F /PID "$pid" >/dev/null
+done
+MSYS_NO_PATHCONV=1 taskkill /F /PID "$daemon" >/dev/null
+await "the runner to die with its daemon" gone "$runner"
 printf 'Verified %s\n' "$archive"

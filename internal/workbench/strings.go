@@ -44,6 +44,7 @@ const (
 	OpDelegatedLifecycle = "delegated-lifecycle"
 	OpAgentEvent         = "agent-event"
 	OpOpenTicket         = "open-ticket"
+	OpLaunch             = "launch"
 	OpVaultSearch        = "vault-search"
 	OpVaultRead          = "vault-read"
 )
@@ -53,11 +54,11 @@ const (
 
 	socketSuffix       = ".sock"
 	logSuffix          = ".log"
+	windowLogSuffix    = ".window" + logSuffix
 	activeName         = "active-workbench.json"
 	descriptorLockName = "active-workbench.lock"
 	launchLockName     = "launch.lock"
 	socketTokenBytes   = 6
-	socketDirMode      = 0o700
 	descriptorMode     = 0o600
 	descriptorVersion  = 2
 )

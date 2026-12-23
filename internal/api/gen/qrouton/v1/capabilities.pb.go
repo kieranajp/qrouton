@@ -142,6 +142,7 @@ type CapabilityRequest struct {
 	//	*CapabilityRequest_CopyImage
 	//	*CapabilityRequest_CopyFile
 	//	*CapabilityRequest_Chime
+	//	*CapabilityRequest_Notice
 	Call          isCapabilityRequest_Call `protobuf_oneof:"call"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -263,6 +264,15 @@ func (x *CapabilityRequest) GetChime() *ChimeCall {
 	return nil
 }
 
+func (x *CapabilityRequest) GetNotice() *NoticeCall {
+	if x != nil {
+		if x, ok := x.Call.(*CapabilityRequest_Notice); ok {
+			return x.Notice
+		}
+	}
+	return nil
+}
+
 type isCapabilityRequest_Call interface {
 	isCapabilityRequest_Call()
 }
@@ -299,6 +309,10 @@ type CapabilityRequest_Chime struct {
 	Chime *ChimeCall `protobuf:"bytes,9,opt,name=chime,proto3,oneof"`
 }
 
+type CapabilityRequest_Notice struct {
+	Notice *NoticeCall `protobuf:"bytes,10,opt,name=notice,proto3,oneof"`
+}
+
 func (*CapabilityRequest_Focused) isCapabilityRequest_Call() {}
 
 func (*CapabilityRequest_Raise) isCapabilityRequest_Call() {}
@@ -314,6 +328,8 @@ func (*CapabilityRequest_CopyImage) isCapabilityRequest_Call() {}
 func (*CapabilityRequest_CopyFile) isCapabilityRequest_Call() {}
 
 func (*CapabilityRequest_Chime) isCapabilityRequest_Call() {}
+
+func (*CapabilityRequest_Notice) isCapabilityRequest_Call() {}
 
 type FocusedCall struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
@@ -387,6 +403,51 @@ func (*RaiseCall) Descriptor() ([]byte, []int) {
 	return file_qrouton_v1_capabilities_proto_rawDescGZIP(), []int{4}
 }
 
+// NoticeCall is something the user must hear that no launch could print.
+type NoticeCall struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Text          string                 `protobuf:"bytes,1,opt,name=text,proto3" json:"text,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *NoticeCall) Reset() {
+	*x = NoticeCall{}
+	mi := &file_qrouton_v1_capabilities_proto_msgTypes[5]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *NoticeCall) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*NoticeCall) ProtoMessage() {}
+
+func (x *NoticeCall) ProtoReflect() protoreflect.Message {
+	mi := &file_qrouton_v1_capabilities_proto_msgTypes[5]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use NoticeCall.ProtoReflect.Descriptor instead.
+func (*NoticeCall) Descriptor() ([]byte, []int) {
+	return file_qrouton_v1_capabilities_proto_rawDescGZIP(), []int{5}
+}
+
+func (x *NoticeCall) GetText() string {
+	if x != nil {
+		return x.Text
+	}
+	return ""
+}
+
 type SessionShownCall struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	Root          []byte                 `protobuf:"bytes,1,opt,name=root,proto3" json:"root,omitempty"`
@@ -396,7 +457,7 @@ type SessionShownCall struct {
 
 func (x *SessionShownCall) Reset() {
 	*x = SessionShownCall{}
-	mi := &file_qrouton_v1_capabilities_proto_msgTypes[5]
+	mi := &file_qrouton_v1_capabilities_proto_msgTypes[6]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -408,7 +469,7 @@ func (x *SessionShownCall) String() string {
 func (*SessionShownCall) ProtoMessage() {}
 
 func (x *SessionShownCall) ProtoReflect() protoreflect.Message {
-	mi := &file_qrouton_v1_capabilities_proto_msgTypes[5]
+	mi := &file_qrouton_v1_capabilities_proto_msgTypes[6]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -421,7 +482,7 @@ func (x *SessionShownCall) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use SessionShownCall.ProtoReflect.Descriptor instead.
 func (*SessionShownCall) Descriptor() ([]byte, []int) {
-	return file_qrouton_v1_capabilities_proto_rawDescGZIP(), []int{5}
+	return file_qrouton_v1_capabilities_proto_rawDescGZIP(), []int{6}
 }
 
 func (x *SessionShownCall) GetRoot() []byte {
@@ -440,7 +501,7 @@ type RevealCall struct {
 
 func (x *RevealCall) Reset() {
 	*x = RevealCall{}
-	mi := &file_qrouton_v1_capabilities_proto_msgTypes[6]
+	mi := &file_qrouton_v1_capabilities_proto_msgTypes[7]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -452,7 +513,7 @@ func (x *RevealCall) String() string {
 func (*RevealCall) ProtoMessage() {}
 
 func (x *RevealCall) ProtoReflect() protoreflect.Message {
-	mi := &file_qrouton_v1_capabilities_proto_msgTypes[6]
+	mi := &file_qrouton_v1_capabilities_proto_msgTypes[7]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -465,7 +526,7 @@ func (x *RevealCall) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use RevealCall.ProtoReflect.Descriptor instead.
 func (*RevealCall) Descriptor() ([]byte, []int) {
-	return file_qrouton_v1_capabilities_proto_rawDescGZIP(), []int{6}
+	return file_qrouton_v1_capabilities_proto_rawDescGZIP(), []int{7}
 }
 
 func (x *RevealCall) GetPath() []byte {
@@ -484,7 +545,7 @@ type OpenTextCall struct {
 
 func (x *OpenTextCall) Reset() {
 	*x = OpenTextCall{}
-	mi := &file_qrouton_v1_capabilities_proto_msgTypes[7]
+	mi := &file_qrouton_v1_capabilities_proto_msgTypes[8]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -496,7 +557,7 @@ func (x *OpenTextCall) String() string {
 func (*OpenTextCall) ProtoMessage() {}
 
 func (x *OpenTextCall) ProtoReflect() protoreflect.Message {
-	mi := &file_qrouton_v1_capabilities_proto_msgTypes[7]
+	mi := &file_qrouton_v1_capabilities_proto_msgTypes[8]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -509,7 +570,7 @@ func (x *OpenTextCall) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use OpenTextCall.ProtoReflect.Descriptor instead.
 func (*OpenTextCall) Descriptor() ([]byte, []int) {
-	return file_qrouton_v1_capabilities_proto_rawDescGZIP(), []int{7}
+	return file_qrouton_v1_capabilities_proto_rawDescGZIP(), []int{8}
 }
 
 func (x *OpenTextCall) GetPath() []byte {
@@ -528,7 +589,7 @@ type CopyImageCall struct {
 
 func (x *CopyImageCall) Reset() {
 	*x = CopyImageCall{}
-	mi := &file_qrouton_v1_capabilities_proto_msgTypes[8]
+	mi := &file_qrouton_v1_capabilities_proto_msgTypes[9]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -540,7 +601,7 @@ func (x *CopyImageCall) String() string {
 func (*CopyImageCall) ProtoMessage() {}
 
 func (x *CopyImageCall) ProtoReflect() protoreflect.Message {
-	mi := &file_qrouton_v1_capabilities_proto_msgTypes[8]
+	mi := &file_qrouton_v1_capabilities_proto_msgTypes[9]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -553,7 +614,7 @@ func (x *CopyImageCall) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use CopyImageCall.ProtoReflect.Descriptor instead.
 func (*CopyImageCall) Descriptor() ([]byte, []int) {
-	return file_qrouton_v1_capabilities_proto_rawDescGZIP(), []int{8}
+	return file_qrouton_v1_capabilities_proto_rawDescGZIP(), []int{9}
 }
 
 func (x *CopyImageCall) GetPath() []byte {
@@ -572,7 +633,7 @@ type CopyFileCall struct {
 
 func (x *CopyFileCall) Reset() {
 	*x = CopyFileCall{}
-	mi := &file_qrouton_v1_capabilities_proto_msgTypes[9]
+	mi := &file_qrouton_v1_capabilities_proto_msgTypes[10]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -584,7 +645,7 @@ func (x *CopyFileCall) String() string {
 func (*CopyFileCall) ProtoMessage() {}
 
 func (x *CopyFileCall) ProtoReflect() protoreflect.Message {
-	mi := &file_qrouton_v1_capabilities_proto_msgTypes[9]
+	mi := &file_qrouton_v1_capabilities_proto_msgTypes[10]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -597,7 +658,7 @@ func (x *CopyFileCall) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use CopyFileCall.ProtoReflect.Descriptor instead.
 func (*CopyFileCall) Descriptor() ([]byte, []int) {
-	return file_qrouton_v1_capabilities_proto_rawDescGZIP(), []int{9}
+	return file_qrouton_v1_capabilities_proto_rawDescGZIP(), []int{10}
 }
 
 func (x *CopyFileCall) GetPath() []byte {
@@ -616,7 +677,7 @@ type ChimeCall struct {
 
 func (x *ChimeCall) Reset() {
 	*x = ChimeCall{}
-	mi := &file_qrouton_v1_capabilities_proto_msgTypes[10]
+	mi := &file_qrouton_v1_capabilities_proto_msgTypes[11]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -628,7 +689,7 @@ func (x *ChimeCall) String() string {
 func (*ChimeCall) ProtoMessage() {}
 
 func (x *ChimeCall) ProtoReflect() protoreflect.Message {
-	mi := &file_qrouton_v1_capabilities_proto_msgTypes[10]
+	mi := &file_qrouton_v1_capabilities_proto_msgTypes[11]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -641,7 +702,7 @@ func (x *ChimeCall) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ChimeCall.ProtoReflect.Descriptor instead.
 func (*ChimeCall) Descriptor() ([]byte, []int) {
-	return file_qrouton_v1_capabilities_proto_rawDescGZIP(), []int{10}
+	return file_qrouton_v1_capabilities_proto_rawDescGZIP(), []int{11}
 }
 
 func (x *ChimeCall) GetSessionRoot() []byte {
@@ -663,7 +724,7 @@ const file_qrouton_v1_capabilities_proto_rawDesc = "" +
 	"\vunavailable\x18\x03 \x01(\bR\vunavailable\x12\x18\n" +
 	"\afocused\x18\x04 \x01(\bR\afocusedB\b\n" +
 	"\x06_error\"!\n" +
-	"\x1fCapabilityServiceAnswerResponse\"\xe3\x03\n" +
+	"\x1fCapabilityServiceAnswerResponse\"\x95\x04\n" +
 	"\x11CapabilityRequest\x12\x0e\n" +
 	"\x02id\x18\x01 \x01(\x04R\x02id\x123\n" +
 	"\afocused\x18\x02 \x01(\v2\x17.qrouton.v1.FocusedCallH\x00R\afocused\x12-\n" +
@@ -674,10 +735,15 @@ const file_qrouton_v1_capabilities_proto_rawDesc = "" +
 	"\n" +
 	"copy_image\x18\a \x01(\v2\x19.qrouton.v1.CopyImageCallH\x00R\tcopyImage\x127\n" +
 	"\tcopy_file\x18\b \x01(\v2\x18.qrouton.v1.CopyFileCallH\x00R\bcopyFile\x12-\n" +
-	"\x05chime\x18\t \x01(\v2\x15.qrouton.v1.ChimeCallH\x00R\x05chimeB\x06\n" +
+	"\x05chime\x18\t \x01(\v2\x15.qrouton.v1.ChimeCallH\x00R\x05chime\x120\n" +
+	"\x06notice\x18\n" +
+	" \x01(\v2\x16.qrouton.v1.NoticeCallH\x00R\x06noticeB\x06\n" +
 	"\x04call\"\r\n" +
 	"\vFocusedCall\"\v\n" +
-	"\tRaiseCall\"&\n" +
+	"\tRaiseCall\" \n" +
+	"\n" +
+	"NoticeCall\x12\x12\n" +
+	"\x04text\x18\x01 \x01(\tR\x04text\"&\n" +
 	"\x10SessionShownCall\x12\x12\n" +
 	"\x04root\x18\x01 \x01(\fR\x04root\" \n" +
 	"\n" +
@@ -706,36 +772,38 @@ func file_qrouton_v1_capabilities_proto_rawDescGZIP() []byte {
 	return file_qrouton_v1_capabilities_proto_rawDescData
 }
 
-var file_qrouton_v1_capabilities_proto_msgTypes = make([]protoimpl.MessageInfo, 11)
+var file_qrouton_v1_capabilities_proto_msgTypes = make([]protoimpl.MessageInfo, 12)
 var file_qrouton_v1_capabilities_proto_goTypes = []any{
 	(*CapabilityServiceAnswerRequest)(nil),  // 0: qrouton.v1.CapabilityServiceAnswerRequest
 	(*CapabilityServiceAnswerResponse)(nil), // 1: qrouton.v1.CapabilityServiceAnswerResponse
 	(*CapabilityRequest)(nil),               // 2: qrouton.v1.CapabilityRequest
 	(*FocusedCall)(nil),                     // 3: qrouton.v1.FocusedCall
 	(*RaiseCall)(nil),                       // 4: qrouton.v1.RaiseCall
-	(*SessionShownCall)(nil),                // 5: qrouton.v1.SessionShownCall
-	(*RevealCall)(nil),                      // 6: qrouton.v1.RevealCall
-	(*OpenTextCall)(nil),                    // 7: qrouton.v1.OpenTextCall
-	(*CopyImageCall)(nil),                   // 8: qrouton.v1.CopyImageCall
-	(*CopyFileCall)(nil),                    // 9: qrouton.v1.CopyFileCall
-	(*ChimeCall)(nil),                       // 10: qrouton.v1.ChimeCall
+	(*NoticeCall)(nil),                      // 5: qrouton.v1.NoticeCall
+	(*SessionShownCall)(nil),                // 6: qrouton.v1.SessionShownCall
+	(*RevealCall)(nil),                      // 7: qrouton.v1.RevealCall
+	(*OpenTextCall)(nil),                    // 8: qrouton.v1.OpenTextCall
+	(*CopyImageCall)(nil),                   // 9: qrouton.v1.CopyImageCall
+	(*CopyFileCall)(nil),                    // 10: qrouton.v1.CopyFileCall
+	(*ChimeCall)(nil),                       // 11: qrouton.v1.ChimeCall
 }
 var file_qrouton_v1_capabilities_proto_depIdxs = []int32{
 	3,  // 0: qrouton.v1.CapabilityRequest.focused:type_name -> qrouton.v1.FocusedCall
 	4,  // 1: qrouton.v1.CapabilityRequest.raise:type_name -> qrouton.v1.RaiseCall
-	5,  // 2: qrouton.v1.CapabilityRequest.session_shown:type_name -> qrouton.v1.SessionShownCall
-	6,  // 3: qrouton.v1.CapabilityRequest.reveal:type_name -> qrouton.v1.RevealCall
-	7,  // 4: qrouton.v1.CapabilityRequest.open_text:type_name -> qrouton.v1.OpenTextCall
-	8,  // 5: qrouton.v1.CapabilityRequest.copy_image:type_name -> qrouton.v1.CopyImageCall
-	9,  // 6: qrouton.v1.CapabilityRequest.copy_file:type_name -> qrouton.v1.CopyFileCall
-	10, // 7: qrouton.v1.CapabilityRequest.chime:type_name -> qrouton.v1.ChimeCall
-	0,  // 8: qrouton.v1.CapabilityService.Answer:input_type -> qrouton.v1.CapabilityServiceAnswerRequest
-	1,  // 9: qrouton.v1.CapabilityService.Answer:output_type -> qrouton.v1.CapabilityServiceAnswerResponse
-	9,  // [9:10] is the sub-list for method output_type
-	8,  // [8:9] is the sub-list for method input_type
-	8,  // [8:8] is the sub-list for extension type_name
-	8,  // [8:8] is the sub-list for extension extendee
-	0,  // [0:8] is the sub-list for field type_name
+	6,  // 2: qrouton.v1.CapabilityRequest.session_shown:type_name -> qrouton.v1.SessionShownCall
+	7,  // 3: qrouton.v1.CapabilityRequest.reveal:type_name -> qrouton.v1.RevealCall
+	8,  // 4: qrouton.v1.CapabilityRequest.open_text:type_name -> qrouton.v1.OpenTextCall
+	9,  // 5: qrouton.v1.CapabilityRequest.copy_image:type_name -> qrouton.v1.CopyImageCall
+	10, // 6: qrouton.v1.CapabilityRequest.copy_file:type_name -> qrouton.v1.CopyFileCall
+	11, // 7: qrouton.v1.CapabilityRequest.chime:type_name -> qrouton.v1.ChimeCall
+	5,  // 8: qrouton.v1.CapabilityRequest.notice:type_name -> qrouton.v1.NoticeCall
+	0,  // 9: qrouton.v1.CapabilityService.Answer:input_type -> qrouton.v1.CapabilityServiceAnswerRequest
+	1,  // 10: qrouton.v1.CapabilityService.Answer:output_type -> qrouton.v1.CapabilityServiceAnswerResponse
+	10, // [10:11] is the sub-list for method output_type
+	9,  // [9:10] is the sub-list for method input_type
+	9,  // [9:9] is the sub-list for extension type_name
+	9,  // [9:9] is the sub-list for extension extendee
+	0,  // [0:9] is the sub-list for field type_name
 }
 
 func init() { file_qrouton_v1_capabilities_proto_init() }
@@ -753,6 +821,7 @@ func file_qrouton_v1_capabilities_proto_init() {
 		(*CapabilityRequest_CopyImage)(nil),
 		(*CapabilityRequest_CopyFile)(nil),
 		(*CapabilityRequest_Chime)(nil),
+		(*CapabilityRequest_Notice)(nil),
 	}
 	type x struct{}
 	out := protoimpl.TypeBuilder{
@@ -760,7 +829,7 @@ func file_qrouton_v1_capabilities_proto_init() {
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_qrouton_v1_capabilities_proto_rawDesc), len(file_qrouton_v1_capabilities_proto_rawDesc)),
 			NumEnums:      0,
-			NumMessages:   11,
+			NumMessages:   12,
 			NumExtensions: 0,
 			NumServices:   1,
 		},

@@ -193,7 +193,7 @@ func dashboardRows() []adapterRow {
 // own window host and a marker file its commands can write to.
 type adapterWorkbench struct {
 	kernel *core.Core
-	in     *inProcess
+	in     *workbenchClient
 	r      *fakeRenderer
 	boot   *stubBoot
 	opts   Options
@@ -741,7 +741,7 @@ func chromeRows() []adapterRow {
 
 // assemblyCore is a core over an empty sessions root, with no launcher, served
 // in process.
-func assemblyCore(t *testing.T) (*core.Core, *inProcess, string) {
+func assemblyCore(t *testing.T) (*core.Core, *workbenchClient, string) {
 	t.Helper()
 	t.Setenv("XDG_CACHE_HOME", t.TempDir())
 	root := t.TempDir()
@@ -875,7 +875,7 @@ func assemblyRows() []adapterRow {
 
 // repositoriesCore is a core whose cached list holds acme/api, on a machine
 // with no GitHub credential, so nothing reaches the network.
-func repositoriesCore(t *testing.T) (*inProcess, *fakeRenderer) {
+func repositoriesCore(t *testing.T) (*workbenchClient, *fakeRenderer) {
 	t.Helper()
 	t.Setenv("XDG_CACHE_HOME", t.TempDir())
 	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
@@ -1025,7 +1025,7 @@ func pickerRows() []adapterRow {
 // settingsCore is a core over a config.json of its own, served in process, on
 // a machine whose gh is signed out and appends to the returned marker each
 // time it runs.
-func settingsCore(t *testing.T, opts Options) (*core.Core, *inProcess, *config.Config, string) {
+func settingsCore(t *testing.T, opts Options) (*core.Core, *workbenchClient, *config.Config, string) {
 	t.Helper()
 	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
 	t.Setenv("XDG_CACHE_HOME", t.TempDir())
@@ -1115,7 +1115,7 @@ func settingsRows() []adapterRow {
 }
 
 // profilesCore is a settings core whose launcher lists Claude Code as installed.
-func profilesCore(t *testing.T) (*core.Core, *inProcess, *config.Config, *stubBoot) {
+func profilesCore(t *testing.T) (*core.Core, *workbenchClient, *config.Config, *stubBoot) {
 	t.Helper()
 	boot := newStubBoot()
 	boot.listed = []assembly.Runner{{ID: "claude", Label: "Claude Code", Installed: true}}

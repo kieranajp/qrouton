@@ -2,9 +2,9 @@ package core
 
 import (
 	"context"
-	"os"
 	"time"
 
+	"github.com/kieranajp/qrouton/internal/environ"
 	"github.com/kieranajp/qrouton/internal/userscope"
 	"github.com/kieranajp/qrouton/internal/workbench"
 )
@@ -53,6 +53,9 @@ func (t *terminals) fork(id string, size *Size, served bool) (*terminalContent, 
 		}
 		if size == nil {
 			return nil
+		}
+		if t.registry.sessions.retiring.Load() {
+			return ErrShuttingDown
 		}
 		unit := ""
 		if t.scoped {
@@ -240,4 +243,4 @@ func (t *terminals) pollForeground() {
 	}
 }
 
-func terminalEnv() []string { return WithTerminalEnv(os.Environ()) }
+func terminalEnv() []string { return WithTerminalEnv(environ.Environ()) }

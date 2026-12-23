@@ -15,6 +15,7 @@ type FirstRun struct {
 	cfg         *config.Config
 	touch       func()
 	relaunch    func() error
+	applyHost   func() error
 	quit        func()
 	pinnedRoot  string
 	reconfigure func(*config.Config) error
@@ -93,6 +94,9 @@ func (f *FirstRun) Save(in *qroutonv1.FirstRunInput) (*qroutonv1.FirstRunResult,
 		if err := config.Save(next); err != nil {
 			return err
 		}
+		if f.applyHost != nil {
+			return f.applyHost()
+		}
 		if f.relaunch == nil || f.quit == nil {
 			return ErrNoRelaunch
 		}
@@ -111,6 +115,8 @@ func (f *FirstRun) Save(in *qroutonv1.FirstRunInput) (*qroutonv1.FirstRunResult,
 		return &qroutonv1.FirstRunResult{}, nil
 	}
 
-	f.quit()
+	if f.applyHost == nil {
+		f.quit()
+	}
 	return &qroutonv1.FirstRunResult{Relaunching: true}, nil
 }
