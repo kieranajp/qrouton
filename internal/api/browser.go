@@ -15,11 +15,11 @@ import (
 	"slices"
 	"strconv"
 	"strings"
-	"syscall"
 	"time"
 
 	"github.com/kieranajp/qrouton/internal/config"
 	"github.com/kieranajp/qrouton/internal/core"
+	"github.com/kieranajp/qrouton/internal/hostos"
 	"github.com/kieranajp/qrouton/internal/session"
 	"google.golang.org/genproto/googleapis/rpc/errdetails"
 	"google.golang.org/grpc/codes"
@@ -47,7 +47,7 @@ func (p *InProcess) ServeBrowser(cfg *config.Config, port int) error {
 	}
 	address := net.JoinHostPort(browserHost, strconv.Itoa(port))
 	listener, err := net.Listen("tcp", address)
-	if errors.Is(err, syscall.EADDRINUSE) {
+	if hostos.AddressInUse(err) {
 		return p.awaitBrowserPort(address, handler, err)
 	}
 	if err != nil {
@@ -103,7 +103,7 @@ func retryListen(ctx context.Context, address string) (net.Listener, error) {
 		case <-timer.C:
 		}
 		listener, err := net.Listen("tcp", address)
-		if !errors.Is(err, syscall.EADDRINUSE) {
+		if !hostos.AddressInUse(err) {
 			return listener, err
 		}
 		delay = min(2*delay, browserRetryCap)

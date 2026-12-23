@@ -5,8 +5,6 @@ package atomicfile
 import (
 	"os"
 	"path/filepath"
-
-	"golang.org/x/sys/unix"
 )
 
 // tmpSuffix ends the name of a staging file.
@@ -38,7 +36,7 @@ func Replace(path string, b []byte, mode os.FileMode) error {
 		os.Remove(tmp)
 		return err
 	}
-	if err := os.Rename(tmp, path); err != nil {
+	if err := rename(tmp, path); err != nil {
 		os.Remove(tmp)
 		return err
 	}
@@ -54,9 +52,9 @@ func WithLock(path string, mode os.FileMode, fn func() error) error {
 		return err
 	}
 	defer file.Close()
-	if err := unix.Flock(int(file.Fd()), unix.LOCK_EX); err != nil {
+	if err := lock(file); err != nil {
 		return err
 	}
-	defer unix.Flock(int(file.Fd()), unix.LOCK_UN)
+	defer unlock(file)
 	return fn()
 }

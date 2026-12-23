@@ -19,11 +19,15 @@ var (
 
 	ErrProfileSwitchUnsupported = errors.New("runner cannot move a conversation between profiles")
 
-	ErrNoHome = errors.New("HOME is not set, so the default profile's folder is unknown")
+	ErrNoHome = errors.New(homeEnvVar + " is not set, so the default profile's folder is unknown")
 
 	ErrUnplacedTranscript = errors.New("transcript is not inside a project folder")
 
 	ErrKeptForReload = errors.New("the runner exited with an error; Reload resumes its conversation")
+
+	// ErrBatchRunner means the runner is an npm shim or another batch file, whose
+	// arguments cmd.exe would rewrite.
+	ErrBatchRunner = errors.New("the runner is a batch file, which cannot take qrouton's arguments; install its native .exe")
 
 	ErrLoginShell = errors.New("login shell could not start")
 

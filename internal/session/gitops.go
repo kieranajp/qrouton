@@ -13,8 +13,9 @@ import (
 	"strings"
 	"sync"
 	"sync/atomic"
-	"syscall"
 	"time"
+
+	"github.com/kieranajp/qrouton/internal/hostos"
 )
 
 // gitCommand runs git in a session of its own with stdin on the null device, so
@@ -24,10 +25,10 @@ import (
 func gitCommand(ctx context.Context, args ...string) *exec.Cmd {
 	cmd := exec.CommandContext(ctx, gitBin, args...)
 	cmd.Env = append(os.Environ(), gitNoPromptEnv)
-	cmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
+	hostos.NewSession(cmd)
 	cmd.Cancel = func() error {
-		if err := syscall.Kill(-cmd.Process.Pid, syscall.SIGTERM); errors.Is(err, syscall.ESRCH) {
-			return os.ErrProcessDone
+		if err := hostos.TerminateTree(cmd.Process.Pid); errors.Is(err, os.ErrProcessDone) {
+			return err
 		}
 		return nil
 	}

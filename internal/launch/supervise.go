@@ -7,10 +7,8 @@ import (
 	"io/fs"
 	"os"
 	"os/exec"
-	"os/signal"
 	"strconv"
 	"strings"
-	"syscall"
 	"time"
 
 	"github.com/kieranajp/qrouton/internal/atomicfile"
@@ -24,7 +22,7 @@ import (
 // different processes and need not agree.
 const terminateGrace = 3 * time.Second
 
-// Supervise owns one session runner and reloads its manifest on SIGUSR1.
+// Supervise owns one session runner and reloads its manifest when SignalSupervisor asks.
 // An unsignalled runner exit ends the conversation terminal.
 func Supervise(dir string, r Runner, handle workbench.Handle, editor EditorCommand, resume bool) error {
 	if err := writePID(dir); err != nil {
@@ -42,9 +40,11 @@ func Supervise(dir string, r Runner, handle workbench.Handle, editor EditorComma
 	if initialPrompt != "" {
 		resume = false
 	}
-	relaunch := make(chan os.Signal, 1)
-	signal.Notify(relaunch, syscall.SIGUSR1)
-	defer signal.Stop(relaunch)
+	relaunch, stopListening, err := listenForRelaunch()
+	if err != nil {
+		return err
+	}
+	defer stopListening()
 	generation := firstRunnerGeneration()
 	if generation == 0 {
 		generation = 1
@@ -196,6 +196,9 @@ func tookHandoff(dir string) bool {
 // signal arrives (true), terminating the child first in the latter case. A
 // package variable so tests can swap the exec for a closure.
 var runAgent = func(argv, env []string, dir string, relaunch <-chan os.Signal) (bool, error) {
+	if err := checkRunner(argv[0]); err != nil {
+		return false, err
+	}
 	cmd := exec.Command(argv[0], argv[1:]...)
 	cmd.Dir = dir
 	cmd.Env = env
@@ -209,7 +212,7 @@ var runAgent = func(argv, env []string, dir string, relaunch <-chan os.Signal) (
 	case err := <-exited:
 		return false, err
 	case <-relaunch:
-		_ = cmd.Process.Signal(syscall.SIGTERM)
+		terminateRunner(cmd)
 		select {
 		case <-exited:
 		case <-time.After(terminateGrace):
@@ -232,6 +235,6 @@ func writePID(dir string) error {
 // supervisor, the mode change still takes effect on the next launch.
 func SignalSupervisor(dir string) {
 	if pid, ok := session.ReadAgentPID(dir); ok {
-		_ = syscall.Kill(pid, syscall.SIGUSR1)
+		askRelaunch(pid)
 	}
 }

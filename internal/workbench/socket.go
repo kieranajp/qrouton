@@ -9,7 +9,6 @@ import (
 	"net"
 	"os"
 	"path/filepath"
-	"strconv"
 	"strings"
 	"time"
 
@@ -161,10 +160,6 @@ func NewSocketPath() (string, error) {
 		return "", err
 	}
 	return filepath.Join(dir, randomid.Hex(socketTokenBytes)+socketSuffix), nil
-}
-
-func socketDir() string {
-	return filepath.Join(socketRoot, strconv.Itoa(os.Getuid()))
 }
 
 // Answered reports whether something is listening on socket.

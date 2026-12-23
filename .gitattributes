@@ -1,0 +1,2 @@
+# Prompts and scripts are embedded, so a Windows checkout must not rewrite them.
+* text=auto eol=lf

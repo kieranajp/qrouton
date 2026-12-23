@@ -7,10 +7,10 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
-	"syscall"
 	"time"
 
 	"github.com/kieranajp/qrouton/internal/config"
+	"github.com/kieranajp/qrouton/internal/hostos"
 	"github.com/kieranajp/qrouton/internal/session"
 	"github.com/kieranajp/qrouton/internal/sessionpaths"
 )
@@ -328,7 +328,7 @@ func (p placer) relink(dir, home, id string) error {
 	link := sessionpaths.ThoughtsLink(dir)
 	staged := link + linkStaging
 	_ = os.Remove(staged)
-	if err := os.Symlink(session.ThoughtsLink(p.cfg.Root, dir, home), staged); err != nil {
+	if err := hostos.Symlink(session.ThoughtsLink(p.cfg.Root, dir, home), staged); err != nil {
 		return err
 	}
 	if err := os.Rename(staged, link); err != nil {
@@ -376,7 +376,7 @@ func writeMarker(dir, content string) error {
 			return err
 		}
 	}
-	f, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_EXCL|syscall.O_NOFOLLOW, markerMode)
+	f, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_EXCL|hostos.NoFollow, markerMode)
 	if err != nil {
 		return err
 	}
@@ -409,11 +409,19 @@ func marked(dir, want string) bool {
 
 // device answers 0 for a path that is missing or not a directory.
 func device(path string) uint64 {
-	info, err := os.Stat(path)
-	if err != nil || !info.IsDir() {
+	if info, err := os.Stat(path); err != nil || !info.IsDir() {
 		return 0
 	}
-	return uint64(info.Sys().(*syscall.Stat_t).Dev)
+	dir, err := os.Open(path)
+	if err != nil {
+		return 0
+	}
+	defer dir.Close()
+	volume, _, err := hostos.FileID(dir)
+	if err != nil {
+		return 0
+	}
+	return volume
 }
 
 // resolve follows symlinks up to the last element, so a broken link's target

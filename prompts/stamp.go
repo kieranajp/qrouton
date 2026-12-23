@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"strings"
 
+	"github.com/kieranajp/qrouton/internal/hostos"
 	"github.com/kieranajp/qrouton/internal/sessionpaths"
 )
 
@@ -212,7 +213,7 @@ func ensureAssetLink(link assetLink) error {
 	if err != nil {
 		return err
 	}
-	return os.Symlink(relative, link.link)
+	return hostos.Symlink(relative, link.link)
 }
 
 // linkSiteOurs extends ownedByUs to the real directory a qrouton that linked

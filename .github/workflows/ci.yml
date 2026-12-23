@@ -67,3 +67,71 @@ jobs:
           cache-dependency-path: internal/desktop/frontend/package-lock.json
       - run: make front
       - run: go test ./...
+
+  windows:
+    runs-on: windows-latest
+    permissions:
+      contents: read
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ inputs.build_ref || github.sha }}
+          persist-credentials: false
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: internal/desktop/frontend/package-lock.json
+      - run: make front
+      - run: go vet . ./cmd/... ./prompts/... $(go list ./internal/... | grep -vE '/internal/(core|desktop)$')
+      - run: go build -o "$RUNNER_TEMP/qrouton.exe" .
+      # The core and desktop suites drive /bin/sh and Unix signals; conptytest is
+      # the core's terminal coverage here.
+      - run: QROUTON_TEST_BIN="$(cygpath -m "$RUNNER_TEMP")/qrouton.exe" go test $(go list ./... | grep -vE '/internal/(core|desktop)$')
+
+  windows-package:
+    runs-on: windows-latest
+    permissions:
+      contents: read
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v7
+        id: source
+        with:
+          ref: ${{ inputs.build_ref || github.sha }}
+          persist-credentials: false
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: internal/desktop/frontend/package-lock.json
+      - run: make windows-check VERSION=0.0.0
+      - name: Upload the window it opened
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: windows-smoke
+          path: dist/windows-smoke.png
+          if-no-files-found: ignore
+          retention-days: 14
+      - name: Upload verified Windows package
+        if: github.event_name == 'workflow_dispatch'
+        uses: actions/upload-artifact@v4
+        with:
+          name: qrouton-windows-amd64-${{ steps.source.outputs.commit }}
+          path: |
+            dist/qrouton-0.0.0-windows-amd64.zip
+            dist/checksums-windows-amd64.txt
+          if-no-files-found: error
+          retention-days: 14

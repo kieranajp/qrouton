@@ -7,7 +7,6 @@ import (
 	"time"
 
 	"github.com/kieranajp/qrouton/internal/core"
-	"github.com/kieranajp/qrouton/internal/sessionpaths"
 )
 
 // localClient is the machine the workbench runs on: the conversation window
@@ -118,11 +117,7 @@ func (c *localClient) ChooseDirectory(showHidden bool) (string, error) {
 }
 
 func (c *localClient) Chime(sessionRoot string) {
-	cmd := exec.Command(sessionpaths.NotifyScript(sessionRoot))
-	if err := cmd.Start(); err != nil {
-		return
-	}
-	go func() { _ = cmd.Wait() }()
+	chime(sessionRoot)
 }
 
 func runLocal(argv []string, unavailable error) error {

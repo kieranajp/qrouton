@@ -18,7 +18,7 @@ BOUND    := $(wildcard internal/config/*.go internal/desktop/*.go internal/core/
 SOURCES  := $(wildcard $(FRONTEND)/*.html $(FRONTEND)/*.js $(FRONTEND)/*/index.html) \
             $(shell find $(FRONTEND)/src -type f 2>/dev/null)
 
-.PHONY: build eval front front-check comment-check proto proto-check test race vet fmt check app archive dist deb deb-check install uninstall clean
+.PHONY: build eval front front-check comment-check proto proto-check test race vet fmt check app archive dist deb deb-check windows windows-check install uninstall clean
 
 # The embedded asset tree is generated, and //go:embed fails to compile against
 # a directory with nothing in it — so every Go target below depends on `front`.
@@ -64,6 +64,12 @@ deb:
 
 deb-check: deb
 	@version=$${VERSION#v}; ./build/linux/verify.sh "dist/qrouton_$${version}_amd64.deb"
+
+windows: front
+	./build/windows/package.sh
+
+windows-check: windows
+	@version=$${VERSION#v}; ./build/windows/verify.sh "dist/qrouton-$${version}-windows-amd64.zip"
 
 eval:
 	go build -o $(EVAL) ./cmd/$(EVAL)

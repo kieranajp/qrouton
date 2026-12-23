@@ -14,6 +14,7 @@ import (
 	"github.com/kieranajp/qrouton/internal/agentevent"
 	"github.com/kieranajp/qrouton/internal/codex"
 	"github.com/kieranajp/qrouton/internal/config"
+	"github.com/kieranajp/qrouton/internal/hostos"
 	"github.com/kieranajp/qrouton/internal/session"
 	"github.com/kieranajp/qrouton/internal/sessionpaths"
 	"github.com/kieranajp/qrouton/internal/workbench"
@@ -473,7 +474,7 @@ func linkEntries(source, destination string, generated ...string) error {
 				return err
 			}
 		}
-		if err := os.Symlink(target, link); err != nil {
+		if err := hostos.Symlink(target, link); err != nil {
 			return err
 		}
 	}

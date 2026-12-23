@@ -83,6 +83,11 @@ const (
 	openTextFlag   = "-t"
 	xdgOpenCommand = "xdg-open"
 	darwinOS       = "darwin"
+	windowsOS      = "windows"
+	notepadCommand = "notepad"
+	// explorer.exe exits non-zero when it worked, so the shell handler opens folders.
+	rundllCommand = "rundll32"
+	rundllOpenURL = "url.dll,FileProtocolHandler"
 
 	shellCommandFlag = "-c"
 	// sh -c takes the script's own name before its arguments; $1 is the path.
@@ -144,7 +149,6 @@ const (
 	claudeConfigDirEnvVar = "CLAUDE_CONFIG_DIR"
 	claudeHomeDirName     = ".claude"
 	claudeProjectsDirName = "projects"
-	homeEnvVar            = "HOME"
 	stagedDirPattern      = ".*.staged"
 	retiredDirPattern     = ".*.retired"
 )

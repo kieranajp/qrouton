@@ -7,9 +7,9 @@ import (
 	"os/exec"
 	"path/filepath"
 	"sync/atomic"
-	"syscall"
 	"time"
 
+	"github.com/kieranajp/qrouton/internal/hostos"
 	"github.com/kieranajp/qrouton/internal/userscope"
 	"github.com/kieranajp/qrouton/internal/workbench"
 )
@@ -67,7 +67,7 @@ func WorkbenchArgv(qroutonBin string, spec WorkbenchSpec) []string {
 }
 
 // Detach starts argv in a session of its own and returns once it answers on
-// socket. Setsid is what lets the workbench outlive the shell that started it,
+// socket. That session is what lets the workbench outlive the shell that started it,
 // including a terminal closed the moment the prompt comes back; its stdio goes
 // to log for the same reason.
 func Detach(argv, env []string, socket, log string) error {
@@ -89,7 +89,7 @@ func detach(argv, env []string, socket, log string, timeout, interval time.Durat
 	cmd := exec.Command(argv[0], argv[1:]...)
 	cmd.Env = env
 	cmd.Stdout, cmd.Stderr = file, file
-	cmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
+	hostos.NewSession(cmd)
 	if err := cmd.Start(); err != nil {
 		return err
 	}
@@ -113,10 +113,10 @@ func detach(argv, env []string, socket, log string, timeout, interval time.Durat
 	return nil
 }
 
-// killProcessGroup ends a Setsid'd child and everything it spawned. A package
+// killProcessGroup ends a detached child and everything it spawned. A package
 // variable so tests can watch for the signal instead of taking it.
 var killProcessGroup = func(pid int) {
-	_ = syscall.Kill(-pid, syscall.SIGKILL)
+	_ = hostos.KillTree(pid)
 }
 
 // waitReady blocks until the process endpoint is published, the child dies, or
