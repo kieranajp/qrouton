@@ -2,6 +2,7 @@ package desktop
 
 import (
 	"bytes"
+	"context"
 	"errors"
 	"fmt"
 	"io"
@@ -22,6 +23,8 @@ import (
 	"github.com/kieranajp/qrouton/internal/session"
 	"github.com/kieranajp/qrouton/internal/workbench"
 	"google.golang.org/genproto/googleapis/rpc/errdetails"
+	"google.golang.org/grpc"
+	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
 )
 
@@ -340,4 +343,191 @@ func TestExpectedSessionSurfaceRefusalsCarryTheirReasonOverTheWire(t *testing.T)
 			}
 		})
 	}
+}
+
+func (a *adapterWorkbench) pageWindows(t *testing.T) *Windows {
+	t.Helper()
+	waitFor(t, "the page's session", func() bool { return *a.in.chrome.target() == a.slug() })
+	return &Windows{windows: a.in.windows, terminals: a.in.terminals, chrome: a.in.chrome}
+}
+
+type delayedWindows struct {
+	qroutonv1.WindowServiceClient
+	before func()
+}
+
+func (d delayedWindows) OpenShell(ctx context.Context, req *qroutonv1.WindowServiceOpenShellRequest, opts ...grpc.CallOption) (*qroutonv1.WindowServiceOpenShellResponse, error) {
+	d.before()
+	return d.WindowServiceClient.OpenShell(ctx, req, opts...)
+}
+
+func (d delayedWindows) OpenDocument(ctx context.Context, req *qroutonv1.WindowServiceOpenDocumentRequest, opts ...grpc.CallOption) (*qroutonv1.WindowServiceOpenDocumentResponse, error) {
+	d.before()
+	return d.WindowServiceClient.OpenDocument(ctx, req, opts...)
+}
+
+func TestWindowClicksKeepTheirSessionThroughDispatch(t *testing.T) {
+	for _, unload := range []bool{false, true} {
+		for _, shell := range []bool{false, true} {
+			t.Run(fmt.Sprintf("unload=%t/shell=%t", unload, shell), func(t *testing.T) {
+				a := newAdapterWorkbench(t)
+				a.boot.shell = func(string) []string { return []string{"/bin/sh", "-c", `pwd > "$1"`, "sh", a.marker} }
+				const name = "thoughts/notes.md"
+				doc := a.document(t, name, "# notes")
+				page := a.pageWindows(t)
+				other := sessionDir(t, a.opts.Root, "squid")
+				page.windows = delayedWindows{a.in.windows, func() {
+					if err := a.kernel.OpenSession(other, false); err != nil {
+						t.Fatal(err)
+					}
+					if unload {
+						if err := a.kernel.Sessions.Unload(a.slug()); err != nil {
+							t.Fatal(err)
+						}
+					}
+					waitFor(t, "the new session", func() bool { return *a.in.chrome.target() == "squid" })
+				}}
+				var id string
+				var err error
+				if shell {
+					id, err = page.OpenShell()
+				} else {
+					id, err = page.OpenDocument(name)
+				}
+				if unload {
+					if !errors.Is(err, core.ErrNotFound) || id != "" {
+						t.Fatalf("unloaded target opened %q, %v", id, err)
+					}
+					return
+				}
+				if err != nil || !slices.Contains(a.tabs(a.slug()), id) {
+					t.Fatalf("opened %q, %v in tabs %v", id, err, a.tabs(a.slug()))
+				}
+				if shell {
+					if err := page.Start(id, 80, 24); err != nil {
+						t.Fatal(err)
+					}
+					a.marked(t, a.opts.SessionRoot)
+				} else if id != doc {
+					t.Fatalf("selected %q, want %q", id, doc)
+				}
+			})
+		}
+	}
+}
+
+func TestWindowTargetsDistinguishAbsentFromEmpty(t *testing.T) {
+	a := newAdapterWorkbench(t)
+	a.boot.shell = func(string) []string { return []string{"/bin/cat"} }
+	const name = "notes.md"
+	doc := a.document(t, name, "one\ntwo")
+	ctx := t.Context()
+	w := a.in.windows
+	if _, err := w.OpenShell(ctx, &qroutonv1.WindowServiceOpenShellRequest{}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := w.OpenShell(ctx, &qroutonv1.WindowServiceOpenShellRequest{Session: new(string)}); status.Code(err) != codes.NotFound {
+		t.Fatalf("empty session opened shell: %v", err)
+	}
+	if _, err := w.OpenDocument(ctx, &qroutonv1.WindowServiceOpenDocumentRequest{Session: new(string), Name: name}); status.Code(err) != codes.NotFound {
+		t.Fatalf("empty session opened document: %v", err)
+	}
+	slug, line := a.slug(), int32(2)
+	req := &qroutonv1.WindowServiceOpenDocumentRequest{Name: name, Session: &slug, Line: &line}
+	if _, err := w.OpenDocument(ctx, req); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := w.OpenDocument(ctx, &qroutonv1.WindowServiceOpenDocumentRequest{Name: name}); err != nil || got.GetWindowId() != doc {
+		t.Fatalf("legacy open = %v, %v", got, err)
+	}
+	if got, err := w.Content(ctx, &qroutonv1.WindowServiceContentRequest{WindowId: doc}); err != nil || got.GetDocument().GetLine() != line || got.GetDocument().GetFocus() != 1 {
+		t.Fatalf("reopened at %v, %v", got, err)
+	}
+}
+
+// Catches a line below one reaching a pane, or a refusal the caller can only recognise by its text.
+func TestDocumentLinesStartAtOne(t *testing.T) {
+	a := newAdapterWorkbench(t)
+	const name = "notes.md"
+	a.document(t, name, "one\ntwo")
+	slug := a.slug()
+	for _, line := range []int32{0, -1} {
+		_, err := a.in.windows.OpenDocument(t.Context(), &qroutonv1.WindowServiceOpenDocumentRequest{Name: name, Session: &slug, Line: &line})
+		if !errors.Is(api.FromStatus(err), api.ErrInvalidLine) {
+			t.Errorf("OpenDocument at line %d = %v", line, err)
+		}
+		if _, err := (&Windows{windows: a.in.windows}).OpenDocumentAt(slug, name, int(line)); !errors.Is(err, api.ErrInvalidLine) {
+			t.Errorf("OpenDocumentAt line %d = %v", line, err)
+		}
+	}
+}
+
+// Catches a caller that names no session getting NOT_FOUND on the dashboard,
+// where it knows only the refusals it had before sessions were named.
+func TestAnUntargetedOpenOnTheDashboardKeepsItsRefusal(t *testing.T) {
+	a := newAdapterWorkbench(t)
+	if err := (&Sessions{sessions: a.in.sessions}).ShowDashboard(); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := a.in.windows.OpenShell(t.Context(), &qroutonv1.WindowServiceOpenShellRequest{}); !errors.Is(api.FromStatus(err), core.ErrNoShellCommand) {
+		t.Errorf("OpenShell = %v", err)
+	}
+	if _, err := a.in.windows.OpenDocument(t.Context(), &qroutonv1.WindowServiceOpenDocumentRequest{Name: "notes.md"}); !errors.Is(api.FromStatus(err), core.ErrNoEditorCommand) {
+		t.Errorf("OpenDocument = %v", err)
+	}
+}
+
+type overtakenChrome struct {
+	qroutonv1.ChromeServiceClient
+	during func()
+}
+
+func (o overtakenChrome) Snapshot(context.Context, *qroutonv1.ChromeServiceSnapshotRequest, ...grpc.CallOption) (*qroutonv1.ChromeServiceSnapshotResponse, error) {
+	o.during()
+	return &qroutonv1.ChromeServiceSnapshotResponse{Fields: &qroutonv1.ChromeFields{Slug: "older"}}, nil
+}
+
+// Catches a snapshot overwriting the session an event named while it was in
+// flight, which would send the next click to the session the page left.
+func TestASnapshotNeverOverwritesANewerSession(t *testing.T) {
+	chrome := &Chrome{}
+	newer := "newer"
+	chrome.chrome = overtakenChrome{during: func() { chrome.shown.Store(&newer) }}
+	if _, err := chrome.Snapshot(); err != nil {
+		t.Fatal(err)
+	}
+	if got := *chrome.target(); got != newer {
+		t.Fatalf("the page's session = %q, want %q", got, newer)
+	}
+	chrome.chrome = overtakenChrome{during: func() {}}
+	if _, err := chrome.Snapshot(); err != nil {
+		t.Fatal(err)
+	}
+	if got := *chrome.target(); got != "older" {
+		t.Fatalf("an undisturbed snapshot left the page on %q", got)
+	}
+}
+
+func TestWindowTargetsFollowPageNavigation(t *testing.T) {
+	a := newAdapterWorkbench(t)
+	page := a.pageWindows(t)
+	sessions := &Sessions{sessions: a.in.sessions}
+	if err := sessions.Show("missing"); !errors.Is(err, core.ErrNotFound) {
+		t.Fatalf("show missing = %v", err)
+	}
+	if got := a.kernel.Sessions.Current().Slug(); got != a.slug() {
+		t.Fatalf("failed show moved the workbench to %q", got)
+	}
+	if err := sessions.ShowDashboard(); err != nil {
+		t.Fatal(err)
+	}
+	waitFor(t, "dashboard", func() bool { return *page.chrome.target() == "" })
+	if err := sessions.Show(a.slug()); err != nil {
+		t.Fatal(err)
+	}
+	waitFor(t, "the session again", func() bool { return *page.chrome.target() == a.slug() })
+	if err := sessions.Unload(a.slug()); err != nil {
+		t.Fatal(err)
+	}
+	waitFor(t, "dashboard after unload", func() bool { return *page.chrome.target() == "" })
 }

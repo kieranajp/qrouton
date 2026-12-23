@@ -524,7 +524,7 @@ func TestTheDocumentChipOpensADocumentOnceAndSelectsItAfter(t *testing.T) {
 	waitFor(t, "the Overview tab", func() bool { return len(windows.surfaces(owner).Tabs) == 1 })
 
 	const doc = "thoughts/shared/research/R7-editor-surfaces.md"
-	id, err := windows.OpenDocument(doc)
+	id, err := windows.OpenDocument(owner.Slug(), doc)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -542,7 +542,7 @@ func TestTheDocumentChipOpensADocumentOnceAndSelectsItAfter(t *testing.T) {
 		t.Fatalf("the document chip selected %q, want %q", selected, id)
 	}
 
-	again, err := windows.OpenDocument(doc)
+	again, err := windows.OpenDocument(owner.Slug(), doc)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -557,7 +557,7 @@ func TestTheDocumentChipOpensADocumentOnceAndSelectsItAfter(t *testing.T) {
 	if err := windows.Close(id); err != nil {
 		t.Fatal(err)
 	}
-	reopened, err := windows.OpenDocument(doc)
+	reopened, err := windows.OpenDocument(owner.Slug(), doc)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -595,7 +595,7 @@ func TestALeadBadgePathOpensItsDocument(t *testing.T) {
 	if len(documents) != 1 || documents[0].Path != "thoughts/shared/research/R1-x.md" {
 		t.Fatalf("the badge's documents = %+v", documents)
 	}
-	id, err := windows.OpenDocument(documents[0].Path)
+	id, err := windows.OpenDocument(owner.Slug(), documents[0].Path)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -624,7 +624,7 @@ func TestTheDocumentChipSelectsTheWindowTheAgentOpened(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	got, err := w.OpenDocument(doc)
+	got, err := w.OpenDocument(w.shown().Slug(), doc)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -678,7 +678,7 @@ func TestOpeningAnExistingDocumentSelectsItsTab(t *testing.T) {
 	if err := w.Select(w.shown().Slug(), other); err != nil {
 		t.Fatal(err)
 	}
-	got, err := w.OpenDocument(doc)
+	got, err := w.OpenDocument(w.shown().Slug(), doc)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -703,7 +703,7 @@ func TestTheSecondShellOnwardsIsNumbered(t *testing.T) {
 	waitFor(t, "the Overview tab", func() bool { return len(windows.surfaces(owner).Tabs) == 1 })
 
 	for range 3 {
-		if _, err := windows.OpenShell(); err != nil {
+		if _, err := windows.OpenShell(owner.Slug()); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -2866,13 +2866,13 @@ func TestAWorkbenchWithNoShellCommandRefuses(t *testing.T) {
 	owner := shownSession(t, reg)
 	waitFor(t, "the Overview tab", func() bool { return len(windows.surfaces(owner).Tabs) == 1 })
 
-	if _, err := windows.OpenShell(); !errors.Is(err, ErrNoShellCommand) {
+	if _, err := windows.OpenShell(owner.Slug()); !errors.Is(err, ErrNoShellCommand) {
 		t.Fatalf("a shell with nothing to run = %v, want ErrNoShellCommand", err)
 	}
 	if tabs := windows.surfaces(owner).Tabs; len(tabs) != 1 {
 		t.Fatalf("the refused shell opened %d tabs", len(tabs))
 	}
-	if _, err := windows.OpenDocument("thoughts/shared/plans/P1.md"); !errors.Is(err, ErrNoEditorCommand) {
+	if _, err := windows.OpenDocument(owner.Slug(), "thoughts/shared/plans/P1.md"); !errors.Is(err, ErrNoEditorCommand) {
 		t.Fatalf("a document with no editor = %v, want ErrNoEditorCommand", err)
 	}
 }

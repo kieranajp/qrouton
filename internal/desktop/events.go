@@ -20,6 +20,7 @@ type emitter func(event string, payload any)
 // translator turns the core's event stream back into the page's named events.
 // It owns those names, and remembers the last event so a resubscribe resumes.
 type translator struct {
+	chrome       *Chrome
 	events       qroutonv1.EventServiceClient
 	windows      qroutonv1.WindowServiceClient
 	terminals    *terminals
@@ -111,6 +112,10 @@ func (t *translator) deliver(event *qroutonv1.Event) {
 	case *qroutonv1.Event_Dashboard:
 		t.emit(dashboardEvent, pagejson.Marshal(payload.Dashboard))
 	case *qroutonv1.Event_Chrome:
+		if t.chrome != nil {
+			slug := payload.Chrome.GetSlug()
+			t.chrome.shown.Store(&slug)
+		}
 		t.emit(chromeEvent, pagejson.Marshal(payload.Chrome))
 	case *qroutonv1.Event_AgentTree:
 		t.emit(agentTreeEvent+payload.AgentTree.GetSlug(), pagejson.Marshal(payload.AgentTree.GetTree()))

@@ -302,7 +302,7 @@ func (c *Core) wire(events Events) {
 		}
 	})
 
-	windows.newShell = func() (string, error) { return shell.another(reg.Current()) }
+	windows.newShell = shell.another
 	windows.newDocument = func(owner *SessionState, name string) (workbench.WindowOptions, error) {
 		if owner == nil || launcher == nil {
 			return workbench.WindowOptions{}, ErrNoEditorCommand

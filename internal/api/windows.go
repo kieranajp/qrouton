@@ -9,7 +9,8 @@ import (
 
 type windowService struct {
 	qroutonv1.UnimplementedWindowServiceServer
-	windows *core.Windows
+	windows  *core.Windows
+	sessions *core.Sessions
 }
 
 func (w *windowService) ListTerminals(_ context.Context, req *qroutonv1.ListTerminalsRequest) (*qroutonv1.ListTerminalsResponse, error) {
@@ -24,8 +25,24 @@ func (w *windowService) ListTerminals(_ context.Context, req *qroutonv1.ListTerm
 	return resp, nil
 }
 
-func (w *windowService) OpenShell(context.Context, *qroutonv1.WindowServiceOpenShellRequest) (*qroutonv1.WindowServiceOpenShellResponse, error) {
-	id, err := w.windows.OpenShell()
+// Protocol 1 clients predating session targets omit the slug, and with no
+// session on screen they expect refused.
+func (w *windowService) target(session *string, refused error) (string, error) {
+	if session != nil {
+		return *session, nil
+	}
+	if current := w.sessions.Current(); current != nil {
+		return current.Slug(), nil
+	}
+	return "", refused
+}
+
+func (w *windowService) OpenShell(_ context.Context, req *qroutonv1.WindowServiceOpenShellRequest) (*qroutonv1.WindowServiceOpenShellResponse, error) {
+	slug, err := w.target(req.Session, core.ErrNoShellCommand)
+	if err != nil {
+		return nil, err
+	}
+	id, err := w.windows.OpenShell(slug)
 	if err != nil {
 		return nil, err
 	}
@@ -33,11 +50,30 @@ func (w *windowService) OpenShell(context.Context, *qroutonv1.WindowServiceOpenS
 }
 
 func (w *windowService) OpenDocument(_ context.Context, req *qroutonv1.WindowServiceOpenDocumentRequest) (*qroutonv1.WindowServiceOpenDocumentResponse, error) {
-	id, err := w.windows.OpenDocument(req.GetName())
+	if req.GetName() == "" {
+		return nil, core.ErrNoDocumentName
+	}
+	slug, err := w.target(req.Session, core.ErrNoEditorCommand)
+	if err != nil {
+		return nil, err
+	}
+	var id string
+	if req.Line == nil {
+		id, err = w.windows.OpenDocument(slug, req.GetName())
+	} else {
+		id, err = w.openAt(slug, req.GetName(), req.GetLine())
+	}
 	if err != nil {
 		return nil, err
 	}
 	return &qroutonv1.WindowServiceOpenDocumentResponse{WindowId: id}, nil
+}
+
+func (w *windowService) openAt(slug, name string, line int32) (string, error) {
+	if line < 1 {
+		return "", ErrInvalidLine
+	}
+	return w.windows.OpenDocumentAt(slug, name, int(line))
 }
 
 func (w *windowService) Select(_ context.Context, req *qroutonv1.WindowServiceSelectRequest) (*qroutonv1.WindowServiceSelectResponse, error) {
@@ -101,7 +137,7 @@ func (w *windowService) SendAuditTriage(_ context.Context, req *qroutonv1.Window
 }
 
 func (w *windowService) OpenDocumentAt(_ context.Context, req *qroutonv1.WindowServiceOpenDocumentAtRequest) (*qroutonv1.WindowServiceOpenDocumentAtResponse, error) {
-	id, err := w.windows.OpenDocumentAt(req.GetSession(), req.GetName(), int(req.GetLine()))
+	id, err := w.openAt(req.GetSession(), req.GetName(), req.GetLine())
 	if err != nil {
 		return nil, err
 	}

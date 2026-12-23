@@ -25,7 +25,7 @@ type inProcess struct {
 	windows    qroutonv1.WindowServiceClient
 	assets     qroutonv1.AssetServiceClient
 	bugReports qroutonv1.BugReportServiceClient
-	chrome     qroutonv1.ChromeServiceClient
+	chrome     *Chrome
 	dashboard  qroutonv1.DashboardServiceClient
 	repos      qroutonv1.RepositoryServiceClient
 	assembly   qroutonv1.AssemblyServiceClient
@@ -60,7 +60,9 @@ func startInProcess(serve server, socket, version string, emit emitter, local co
 	ctx, stop := context.WithCancel(context.Background())
 	terminals := newTerminals(qroutonv1.NewTerminalServiceClient(conn))
 	windows := qroutonv1.NewWindowServiceClient(conn)
+	chrome := &Chrome{chrome: qroutonv1.NewChromeServiceClient(conn)}
 	events := &translator{
+		chrome:       chrome,
 		events:       qroutonv1.NewEventServiceClient(conn),
 		windows:      windows,
 		terminals:    terminals,
@@ -82,7 +84,7 @@ func startInProcess(serve server, socket, version string, emit emitter, local co
 		windows:    windows,
 		assets:     qroutonv1.NewAssetServiceClient(conn),
 		bugReports: qroutonv1.NewBugReportServiceClient(conn),
-		chrome:     qroutonv1.NewChromeServiceClient(conn),
+		chrome:     chrome,
 		dashboard:  qroutonv1.NewDashboardServiceClient(conn),
 		repos:      qroutonv1.NewRepositoryServiceClient(conn),
 		assembly:   qroutonv1.NewAssemblyServiceClient(conn),

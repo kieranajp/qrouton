@@ -113,10 +113,10 @@ func Run(opts Options) error {
 	opts.bind = func(in *inProcess) {
 		r.register(application.NewService(&Ollama{ollama: in.ollama}))
 		r.register(application.NewService(&Term{terminals: in.terminals}))
-		r.register(application.NewService(&Windows{windows: in.windows, terminals: in.terminals}))
+		r.register(application.NewService(&Windows{windows: in.windows, terminals: in.terminals, chrome: in.chrome}))
 		r.register(application.NewService(&Sessions{sessions: in.sessions}))
 		r.register(application.NewService(&BugReports{reports: in.bugReports}))
-		r.register(application.NewService(&Chrome{chrome: in.chrome}))
+		r.register(application.NewService(in.chrome))
 		r.register(application.NewService(&Dashboard{dashboard: in.dashboard}))
 		r.register(application.NewService(newWebGLLog(webglLogPath(opts.Inspect), in.terminalSession)))
 		r.register(application.NewService(&Repositories{repos: in.repos}))

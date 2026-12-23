@@ -86,7 +86,10 @@ message AssetSelection {
   uint32 revision = 3;
 }
 
-message WindowServiceOpenShellRequest {}
+message WindowServiceOpenShellRequest {
+  // Only legacy clients omit the session to use the one on screen.
+  optional string session = 1;
+}
 
 message WindowServiceOpenShellResponse {
   string window_id = 1;
@@ -94,6 +97,10 @@ message WindowServiceOpenShellResponse {
 
 message WindowServiceOpenDocumentRequest {
   string name = 1;
+  // Only legacy clients omit the session to use the one on screen.
+  optional string session = 2;
+  // A one-based line to show, including when the document is already open.
+  optional int32 line = 3;
 }
 
 message WindowServiceOpenDocumentResponse {

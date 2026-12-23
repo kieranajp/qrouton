@@ -17,6 +17,7 @@ import (
 var (
 	ErrNoClient         = errors.New("this call carries no client id from Hello")
 	ErrSubscriberBehind = errors.New("this subscriber fell too far behind the event stream; subscribe again")
+	ErrInvalidLine      = errors.New("document lines start at one")
 	ErrNoSize           = errors.New("a resize names no size")
 	ErrNoSubscriber     = errors.New("this client has no live event stream to replay to; subscribe first")
 	ErrAssetChanged     = errors.New("the asset changed on disk since it was first read")
@@ -104,6 +105,7 @@ var wireErrors = []struct {
 	{ticket.ErrTicketNotFound, codes.NotFound, "TICKET_NOT_FOUND"},
 	{ticket.ErrTokenRejected, codes.FailedPrecondition, "TICKET_TOKEN_REJECTED"},
 	{ErrNoSubscriber, codes.FailedPrecondition, "NO_SUBSCRIBER"},
+	{ErrInvalidLine, codes.InvalidArgument, "INVALID_LINE"},
 	{ErrAssetChanged, codes.Aborted, "ASSET_CHANGED"},
 	{ErrNoAnswer, codes.DeadlineExceeded, "NO_ANSWER"},
 	{ErrNoCall, codes.NotFound, "NO_CALL"},
