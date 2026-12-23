@@ -27,6 +27,12 @@ func (s *screen) contains(want string) bool {
 	return strings.Contains(s.text.String(), want)
 }
 
+func (s *screen) count(want string) int {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return strings.Count(s.text.String(), want)
+}
+
 func start(t *testing.T, dir string, argv ...string) (*core.PTY, *screen) {
 	t.Helper()
 	p, err := core.StartPTY(argv, os.Environ(), dir, "", 80, 24)
@@ -137,22 +143,29 @@ func TestTheShellTabSpinsOnlyWhileAJobRunsAndSurvivesCtrlC(t *testing.T) {
 	}
 	eventually(t, "a busy shell", s, busy(true))
 	eventually(t, "the job's output", s, func() bool { return s.contains("127.0.0.1:") })
+	prompts := s.count("PS ")
 	if err := p.Write([]byte("\x03")); err != nil {
 		t.Fatal(err)
 	}
 	eventually(t, "an idle shell again", s, busy(false))
+	// PowerShell can drop what is typed before its prompt is back.
+	eventually(t, "a new prompt", s, func() bool { return s.count("PS ") > prompts })
 	if p.Done() {
 		t.Fatal("Ctrl+C closed the tab")
 	}
 	if err := p.Write([]byte("exit 3\r")); err != nil {
 		t.Fatal(err)
 	}
-	select {
-	case code := <-s.exit:
-		if code != 3 {
-			t.Fatalf("exit code = %d, want 3", code)
+	code := -1
+	eventually(t, "the shell to exit", s, func() bool {
+		select {
+		case code = <-s.exit:
+			return true
+		default:
+			return false
 		}
-	case <-time.After(ceiling):
-		t.Fatal("the shell never exited")
+	})
+	if code != 3 {
+		t.Fatalf("exit code = %d, want 3", code)
 	}
 }
