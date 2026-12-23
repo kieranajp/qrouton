@@ -239,6 +239,11 @@ impl Client {
                     resynced = true;
                 }
                 Some(Payload::Chrome(fields)) if newer => self.session = fields.slug,
+                Some(Payload::CapabilityRequest(request)) => {
+                    return Err(Status::internal(format!(
+                        "asked to act without offering to: {request:?}"
+                    )))
+                }
                 _ => {}
             }
         }

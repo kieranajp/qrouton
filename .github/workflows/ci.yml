@@ -40,6 +40,8 @@ jobs:
         if: github.event_name != 'workflow_dispatch'
       - run: make check
         if: github.event_name != 'workflow_dispatch'
+      - run: sudo apt-get install -y protobuf-compiler && make probe-check
+        if: github.event_name != 'workflow_dispatch'
       - run: make deb-check VERSION=0.0.0
       - name: Upload verified Debian package
         if: github.event_name == 'workflow_dispatch'

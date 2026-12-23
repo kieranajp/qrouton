@@ -96,6 +96,16 @@ func TestRustProbe(t *testing.T) {
 	if got := probe("watch "+a.slug(), ""); got["session"] != a.slug() || got["terminal"] != id {
 		t.Fatal(got)
 	}
+	// The probe offers no window and no chime, so a read that meets one fails.
+	remote := wiringOf(a.kernel).remote
+	remote.Raise()
+	remote.Chime(a.opts.SessionRoot)
+	remote.FocusedOn(t.Context(), a.slug(), true)
+	waitFor(t, "the desktop to be raised instead", func() bool {
+		a.r.mu.Lock()
+		defer a.r.mu.Unlock()
+		return a.r.focused[mainWindowName] > 0
+	})
 	if got := probe("attach "+id, ""); got["generation"] != float64(0) {
 		t.Fatal(got)
 	}

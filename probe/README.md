@@ -8,12 +8,11 @@ outside the compiler's usual search path.
 From the repo root, with the [desktop prerequisites](../README.md) installed, run
 
 ```sh
-cargo test --locked --manifest-path probe/Cargo.toml
-cargo build --locked --manifest-path probe/Cargo.toml
-make front
-QROUTON_TEST_PROBE="$PWD/probe/target/debug/qrouton-probe" \
-  go test -count=1 -run '^TestRustProbe$' -v ./internal/desktop
+make probe-check
 ```
+
+It builds the probe, runs its own tests and fails unless the test below ran and
+passed.
 
 [The test](../internal/desktop/probe_test.go) opens a private socket on the
 desktop's server. It runs the probe as a second client, drives the same PTY and
@@ -32,7 +31,7 @@ protocol prints the server's refusal and exits unsuccessfully.
 | `watch SLUG` | Switch to a loaded session. Omit the slug for the dashboard. |
 | `list` | List this session's terminals. |
 | `attach ID` | Observe a terminal. The probe follows one at a time. |
-| `read` | Wait up to ten seconds for replay, live bytes or exit. Offsets count bytes even when displayed text has replacement characters. |
+| `read` | Wait up to ten seconds for replay, live bytes or exit. Fails if the server asks the probe to act on this machine. Offsets count bytes even when displayed text has replacement characters. |
 | `acquire COLS ROWS [takeover]` | Start an idle PTY or take control. Use `takeover` to displace another driver. |
 | `resize COLS ROWS` | Change the PTY size. |
 | `write TEXT` | Send a line, including a final newline, once. |
