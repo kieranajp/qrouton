@@ -126,6 +126,8 @@ func (l *daemonLink) recover(ctx context.Context, err error) {
 	case ctx.Err() != nil:
 	case err == nil:
 		l.use(socket)
+	case errors.Is(err, api.ErrWorkbenchStopped):
+		l.stopped()
 	default:
 		log.Printf(reviveFailedLogFormat, err)
 		if l.revivals == maxRevivals {

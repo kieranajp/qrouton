@@ -368,7 +368,31 @@ func publish(dir string, descriptor processDescriptor) error {
 	if !validDescriptor(dir, descriptor) {
 		return ErrInvalidProcessDescriptor
 	}
-	return withFileLock(dir, descriptorLockName, func() error { return writeDescriptor(dir, descriptor) })
+	return withFileLock(dir, descriptorLockName, func() error {
+		if err := os.Remove(filepath.Join(dir, stoppedName)); err != nil && !os.IsNotExist(err) {
+			return err
+		}
+		return writeDescriptor(dir, descriptor)
+	})
+}
+
+// MarkStopped records that the user stopped the daemon, until another
+// publishes. A window that never heard so learns it here before starting one.
+func MarkStopped() error {
+	dir, err := SocketDirectory()
+	if err != nil {
+		return err
+	}
+	return os.WriteFile(filepath.Join(dir, stoppedName), nil, descriptorMode)
+}
+
+func MarkedStopped() bool {
+	dir, err := SocketDirectory()
+	if err != nil {
+		return false
+	}
+	_, err = os.Lstat(filepath.Join(dir, stoppedName))
+	return err == nil
 }
 
 func writeDescriptor(dir string, descriptor processDescriptor) error {

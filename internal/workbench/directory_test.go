@@ -159,9 +159,9 @@ func TestSocketDirectoryGuardsEveryWayIn(t *testing.T) {
 	}
 }
 
-// Catches a daemon that stays unreachable once a cleaner has deleted its whole
-// directory.
-func TestSocketDirectoryComesBackAfterACleaner(t *testing.T) {
+// Catches Restore failing, or making a directory open to others, once a cleaner
+// has deleted both levels.
+func TestSocketDirectoryAndDescriptorComeBackAfterACleaner(t *testing.T) {
 	root, _ := socketLevels(t)
 	socket, err := NewSocketPath()
 	if err != nil {

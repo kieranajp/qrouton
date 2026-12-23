@@ -158,6 +158,9 @@ func possessStop(c *cli.Context) error {
 			return errStopLegacy
 		}
 		if discovery.Socket == "" {
+			if err := workbench.MarkStopped(); err != nil {
+				return err
+			}
 			fmt.Fprintln(c.App.Writer, nothingToStop)
 			return nil
 		}
@@ -170,8 +173,11 @@ func possessStop(c *cli.Context) error {
 		case answer.Refused != "":
 			return errStopBusy
 		}
+		if err := workbench.MarkStopped(); err != nil {
+			return err
+		}
 		// The control socket goes last, once every agent has.
-		for deadline := time.Now().Add(closingWait); workbench.Answered(discovery.Socket) || workbench.Answered(discovery.GRPC); time.Sleep(closingInterval) {
+		for deadline := time.Now().Add(stoppingWait); workbench.Answered(discovery.Socket) || workbench.Answered(discovery.GRPC); time.Sleep(closingInterval) {
 			if time.Now().After(deadline) {
 				return fmt.Errorf("%w: %s", errStillStopping, workbench.ProcessLog(discovery.Socket))
 			}

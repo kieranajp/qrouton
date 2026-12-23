@@ -178,3 +178,17 @@ test("a holder ignores its own size coming back, and a daemon that names none", 
   await run(page, "print", "");
   expect(await run(page, "view")).toEqual(own);
 });
+
+test("a hidden terminal that takes over reports no size but its own", async ({ page }) => {
+  await open(page);
+  const own = await run(page, "view");
+  await run(page, "control", false, 40, 5);
+  await expect.poll(() => run(page, "view")).toMatchObject({ cols: 40 });
+  await run(page, "hide", true);
+  await run(page, "control", true, own.cols, own.rows);
+  await run(page, "print", "");
+  expect(await run(page, "view")).toMatchObject({ cols: own.cols, rows: own.rows });
+  await run(page, "hide", false);
+  await page.waitForTimeout(100);
+  expect(await run(page, "sizes")).toBe(0);
+});

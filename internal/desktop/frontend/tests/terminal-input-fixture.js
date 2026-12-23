@@ -54,6 +54,7 @@ window.terminalInput = {
       scrolls: host.scrollWidth > host.clientWidth,
     };
   },
+  hide: (on) => (document.querySelector("#fixture").style.display = on ? "none" : "flex"),
   resizeWindow: (width) => (document.querySelector("#fixture").style.width = `${width}px`),
   paste: (text, id = "t1") => terminal(id).paste(text),
 };

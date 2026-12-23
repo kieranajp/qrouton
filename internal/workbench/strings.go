@@ -59,6 +59,7 @@ const (
 	activeName         = "active-workbench.json"
 	descriptorLockName = "active-workbench.lock"
 	launchLockName     = "launch.lock"
+	stoppedName        = "stopped"
 	socketTokenBytes   = 6
 	socketDirMode      = 0o700
 	othersWrite        = 0o022
@@ -71,7 +72,7 @@ const (
 	directoryOwnedFormat       = "belongs to another user (uid %d), and only one account on a machine can run qrouton"
 	directoryIsSymlink         = "is a symlink"
 	directoryIsFile            = "is not a directory"
-	directoryWritableFormat    = "can be written to by other users (mode %04o)"
+	directoryWritableFormat    = "can be written to by other users (mode %04o). End any qrouton daemon still running first, since it cannot be reached once this is removed"
 
 	removeCommand       = "rm "
 	removeTreeCommand   = "rm -r "

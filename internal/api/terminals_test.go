@@ -392,9 +392,9 @@ func saysControl(t *testing.T, who string, got *qroutonv1.TerminalControl, gener
 	}
 }
 
-// Catches a window drawing a program's repaint at the size it had before a
-// takeover or the holder's own resize.
-func TestASizeIsAnnouncedBeforeTheProgramRepaints(t *testing.T) {
+// Catches a window not told of a takeover's or a resize's size, or told it with
+// the wrong grant.
+func TestASizeIsAnnouncedToEveryWindow(t *testing.T) {
 	const repaints = `trap 'stty size' WINCH; stty -echo; echo ready; while :; do sleep 0.01; done`
 	s, _, tab := serveTerminals(t, "/bin/sh", "-c", repaints)
 	a, first := observer(t, s.hub)

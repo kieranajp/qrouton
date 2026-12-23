@@ -416,6 +416,9 @@ func (p workbenchPorts) Revive(ctx context.Context) (string, error) {
 			_, err := daemonWindows(d.GRPC)
 			return err
 		}
+		if workbench.MarkedStopped() {
+			return api.ErrWorkbenchStopped
+		}
 		if socket, err = workbench.NewSocketPath(); err != nil {
 			return err
 		}

@@ -8,7 +8,9 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 
@@ -119,6 +121,47 @@ func TestPossessRefusesOnAnyFailedCheck(t *testing.T) {
 			sentNothing(t, received)
 		})
 	}
+}
+
+// Catches a login shell that never ends leaving its children behind.
+func TestPossessEndsEverythingASlowLoginShellStarted(t *testing.T) {
+	h := newHost(t)
+	previous := loginShellWait
+	loginShellWait = time.Second
+	t.Cleanup(func() { loginShellWait = previous })
+	started := filepath.Join(t.TempDir(), "pid")
+	h.loginShell(t, "sleep 60 & echo $! > "+started+"; wait")
+	if found := loginPathFault(); found == nil {
+		t.Fatal("a login shell that never ends passed")
+	}
+	body, err := os.ReadFile(started)
+	if err != nil {
+		t.Fatal(err)
+	}
+	pid, err := strconv.Atoi(strings.TrimSpace(string(body)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	eventually(t, "the shell's child to end", func() bool { return gone(pid) })
+}
+
+// Catches a window that missed the news starting the daemon the user has just
+// stopped, or refusing to once the user has started another.
+func TestStopKeepsAWindowThatMissedItFromStartingADaemon(t *testing.T) {
+	h := newHost(t)
+	h.start(t)
+	if _, err := h.run(possessStopName); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := h.ports.Revive(t.Context()); !errors.Is(err, api.ErrWorkbenchStopped) {
+		t.Fatalf("a window reviving after a stop = %v", err)
+	}
+	if _, err := h.run(); err != nil {
+		t.Fatal(err)
+	}
+	h.signal(t, syscall.SIGKILL)
+	eventually(t, "the daemon to die", func() bool { _, ok := h.ports.Find(); return !ok })
+	h.start(t)
 }
 
 // Catches the PATH check asking a shell that already has this terminal's PATH.
@@ -248,8 +291,11 @@ func TestStopEndsAnIdleDaemonAndLeavesRoomForTheNext(t *testing.T) {
 	if out, err := h.run(possessStopName); err != nil || !strings.Contains(out, nothingToStop) {
 		t.Fatalf("stopping nothing = %q, %v", out, err)
 	}
-	if next := h.start(t); next == first {
-		t.Fatal("the stopped daemon came back")
+	if _, err := h.run(); err != nil {
+		t.Fatal(err)
+	}
+	if next, ok := h.ports.Find(); !ok || next == first {
+		t.Fatalf("possess after a stop left %s, %v", next, ok)
 	}
 }
 

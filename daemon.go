@@ -35,7 +35,10 @@ const (
 	// be waiting for this daemon to answer.
 	handoverWait = 2 * time.Second
 	// closingWait outlasts the grace a stopping daemon gives its children.
-	closingWait     = 10 * time.Second
+	closingWait = 10 * time.Second
+	// stoppingWait adds a stop's farewell to its windows, and a grace each for
+	// tabs and sessions.
+	stoppingWait    = 20 * time.Second
 	closingInterval = 50 * time.Millisecond
 
 	childDirName = "bin"

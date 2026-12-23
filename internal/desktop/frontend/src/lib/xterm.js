@@ -141,7 +141,8 @@ export function mount(host, { input, background = "--surface-app", terminal = ""
     else fit.fit();
     const own = watched ? room() : term;
     if (watched) shrink(watched);
-    if (!own || (own.cols === cols && own.rows === rows)) return;
+    // A hidden pane measures nothing, and its grid may still be another window's.
+    if (!own || !room() || (own.cols === cols && own.rows === rows)) return;
     ({ cols, rows } = own);
     report(cols, rows);
   };
@@ -151,6 +152,7 @@ export function mount(host, { input, background = "--surface-app", terminal = ""
     if (!size) {
       host.toggleAttribute("data-overflowing", false);
       setFont(ownFont);
+      term.resize(cols, rows);
       return;
     }
     term.resize(size.cols, size.rows);

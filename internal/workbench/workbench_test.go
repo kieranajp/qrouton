@@ -815,3 +815,22 @@ func TestEveryWindowGetsItsOwnLog(t *testing.T) {
 		t.Fatalf("window logs %q and %q beside %q", first, second, ProcessLog(socket))
 	}
 }
+
+// Catches a stop forgotten before the next daemon, or remembered after it.
+func TestAStopIsRememberedUntilADaemonPublishes(t *testing.T) {
+	socketLevels(t)
+	if MarkedStopped() {
+		t.Fatal("a new directory says the daemon was stopped")
+	}
+	if err := MarkStopped(); err != nil || !MarkedStopped() {
+		t.Fatalf("after a stop, %v, marked %v", err, MarkedStopped())
+	}
+	Discover()
+	socket, err := NewSocketPath()
+	if err != nil || !MarkedStopped() {
+		t.Fatalf("looking for a daemon forgot the stop: %v", err)
+	}
+	if err := Publish(socket); err != nil || MarkedStopped() {
+		t.Fatalf("publishing gave %v, still marked %v", err, MarkedStopped())
+	}
+}

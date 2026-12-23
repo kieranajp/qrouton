@@ -81,7 +81,7 @@ func (t *terminals) advance(m *mount) (more bool) {
 func (t *terminals) deliver(m *mount, id string, in input) error {
 	ctx := context.Background()
 	if in.reply {
-		held := t.current(id)
+		held := t.held(m, id)
 		if held.generation == 0 {
 			return nil
 		}
@@ -105,12 +105,12 @@ func (t *terminals) deliver(m *mount, id string, in input) error {
 
 // hold makes this window the terminal's driver, at its own size, if it is not.
 func (t *terminals) hold(ctx context.Context, m *mount, id string) (grant, error) {
-	if held := t.current(id); held.generation != 0 {
+	if held := t.held(m, id); held.generation != 0 {
 		return held, nil
 	}
 	m.calls.Lock()
 	defer m.calls.Unlock()
-	held := t.current(id)
+	held := t.held(m, id)
 	if held.generation != 0 {
 		return held, nil
 	}
@@ -119,6 +119,16 @@ func (t *terminals) hold(ctx context.Context, m *mount, id string) (grant, error
 	}
 	held, err := t.acquire(ctx, m, id, held.lifetime, true)
 	return held, api.FromStatus(err)
+}
+
+// held is m's grant, or none once another mount has taken id over.
+func (t *terminals) held(m *mount, id string) grant {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	if t.mounted[id] != m {
+		return grant{}
+	}
+	return m.grant
 }
 
 // lost drops a grant the daemon has refused, unless a newer one has come.

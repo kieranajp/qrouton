@@ -185,6 +185,22 @@ func TestAStoppedDaemonStaysStopped(t *testing.T) {
 	})
 }
 
+// Catches a window between streams at the stop, which the launcher tells instead.
+func TestAStoppedDaemonStaysStoppedForAWindowBetweenStreams(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		var alerts []string
+		reviver := &scriptedReviver{start: func(int) (string, error) { return "", api.ErrWorkbenchStopped }}
+		link := newDaemonLink("/s/old.sock", reviver, func(text string) { alerts = append(alerts, text) }, func() {})
+		link.attached()
+		for range 5 {
+			link.recover(t.Context(), daemonGone)
+		}
+		if reviver.starts != 1 || len(alerts) != 1 || alerts[0] != stoppedDaemonAlert {
+			t.Fatalf("after %d tries the user heard %q", reviver.starts, alerts)
+		}
+	})
+}
+
 // Catches a daemon that goes before its window has heard why.
 func TestAStoppedDaemonStaysStoppedForAnAttachedWindow(t *testing.T) {
 	first, stopping := hosted(t)

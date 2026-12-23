@@ -38,7 +38,7 @@ const (
 	possessedFormat      = "qrouton is running on this machine — daemon log: %s\n"
 	nothingToStop        = "no qrouton daemon is running"
 	stoppedText          = "stopped the qrouton daemon"
-	stoppedWindowsFormat = "windows still open: %d. They start no daemon of their own; run qrouton or qrouton possess for a new one\n"
+	stoppedWindowsFormat = "windows still open: %d. Run qrouton or qrouton possess to start a new daemon, which they will follow\n"
 
 	faultFormat          = logPrefix + " %s\n  fix: %s\n"
 	lingerProblem        = "the daemon would stop when you log out, because linger is off"

@@ -9,6 +9,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/kieranajp/qrouton/internal/api"
 	qroutonv1 "github.com/kieranajp/qrouton/internal/api/gen/qrouton/v1"
@@ -275,12 +276,17 @@ func TestTypingIsDroppedAfterOneResendOrWithItsMount(t *testing.T) {
 	if got := <-driver.writing; got != "new" {
 		t.Fatalf("the next daemon's terminal was given %q", got)
 	}
-	driver.answers <- nil
+	// Both the resend of "b" and "c" would go to the next daemon.
+	driver.answers <- api.ErrNoControl
+	driver.answers <- api.ErrNoControl
+	if got := <-driver.writing; got != "new" {
+		t.Fatalf("the next daemon's terminal was given %q", got)
+	}
 	driver.answers <- nil
 	drained(t, terminals, "window-1")
 	select {
 	case got := <-driver.writing:
 		t.Fatalf("the next daemon's terminal was given %q", got)
-	default:
+	case <-time.After(100 * time.Millisecond):
 	}
 }
