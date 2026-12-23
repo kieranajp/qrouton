@@ -29,6 +29,7 @@ type InProcess struct {
 	remote *Remote
 	server *grpc.Server
 	served chan struct{}
+	writes *sync.WaitGroup
 	once   sync.Once
 
 	mu          sync.Mutex
@@ -92,7 +93,7 @@ func Serve(kernel *core.Core, remote *Remote, socket, build string) (*InProcess,
 	if kernel.Ollama != nil {
 		qroutonv1.RegisterOllamaServiceServer(server, &ollamaService{ollama: kernel.Ollama})
 	}
-	p := &InProcess{core: kernel, remote: remote, server: server, served: make(chan struct{}), browserGrace: browserShutdownGrace}
+	p := &InProcess{core: kernel, remote: remote, server: server, served: make(chan struct{}), writes: &terminals.writes, browserGrace: browserShutdownGrace}
 	go func() {
 		defer close(p.served)
 		_ = server.Serve(listener)
@@ -126,5 +127,6 @@ func (p *InProcess) Close() {
 		<-p.served
 		p.remote.hub.adopting.Wait()
 		p.core.Shutdown()
+		p.writes.Wait()
 	})
 }

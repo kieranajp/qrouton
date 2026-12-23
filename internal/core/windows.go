@@ -174,6 +174,11 @@ func (w *Windows) Drive(id string, size Size) error {
 	return w.terminals.drive(id, size)
 }
 
+// ServeDriver replays a tab to its new driver, unless another drove it before.
+func (w *Windows) ServeDriver(id string, deliver Deliver) error {
+	return w.terminals.serve(id, deliver)
+}
+
 // SessionTerminal is one terminal a session holds. Size is nil while it has no process.
 type SessionTerminal struct {
 	ID   string

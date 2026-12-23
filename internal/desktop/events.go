@@ -4,6 +4,7 @@ import (
 	"context"
 	"log"
 	"strconv"
+	"sync"
 	"time"
 
 	"github.com/kieranajp/qrouton/internal/api"
@@ -89,6 +90,8 @@ func (t *translator) openStream(ctx context.Context) (opened *eventStream, err e
 // run delivers stream until it ends, then resubscribes until ctx is done.
 func (t *translator) run(ctx context.Context, stream *eventStream) {
 	logged := false
+	var regaining sync.WaitGroup
+	defer regaining.Wait()
 	for {
 		// The stream is already registered, so it buffers events while the snapshot is in flight.
 		err := t.snapshot(ctx)
@@ -113,6 +116,13 @@ func (t *translator) run(ctx context.Context, stream *eventStream) {
 				err = t.snapshot(ctx)
 			} else {
 				t.deliver(event)
+			}
+			if change := event.GetTerminalControl(); change != nil && !change.GetControlled() {
+				regaining.Go(func() {
+					if err := t.terminals.regain(ctx, change.GetTerminalId(), change.GetLifetime()); err != nil && ctx.Err() == nil {
+						log.Printf(regainLogFormat, change.GetTerminalId(), err)
+					}
+				})
 			}
 		}
 		stream.end()
@@ -158,8 +168,8 @@ func (t *translator) snapshot(ctx context.Context) error {
 	return nil
 }
 
-// Reattach even idle mounts. Replay the whole ring and only retry sizing
-// for a Start that could not reach a live stream.
+// Reattach even idle mounts. Replay the whole ring, then start or size what
+// nobody else drives, as the page's own Start would have.
 func (t *translator) reattach(ctx context.Context) {
 	mark := t.terminals.mountMark()
 	listed, err := t.windows.ListTerminals(ctx, &qroutonv1.ListTerminalsRequest{})
@@ -175,7 +185,11 @@ func (t *translator) reattach(ctx context.Context) {
 		if !mounted[id] {
 			continue
 		}
-		err := t.terminals.observe(ctx, id, terminal.GetLifetime())
+		m := t.terminals.mounting(id)
+		if m == nil {
+			continue
+		}
+		err := t.terminals.observe(ctx, m, id, terminal.GetLifetime())
 		switch status.Code(err) {
 		case codes.OK:
 		case codes.NotFound:

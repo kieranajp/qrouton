@@ -38,9 +38,6 @@ var (
 // errorDomain names qrouton as the owner of every ErrorInfo reason below.
 const errorDomain = "qrouton"
 
-// NoSubscriber reports an attach whose replay reached no live stream of its client.
-func NoSubscriber(err error) bool { return errors.Is(FromStatus(err), ErrNoSubscriber) }
-
 func protocolMismatch(client, core uint32) error {
 	return fmt.Errorf("the client speaks protocol %d and the core speaks %d", client, core)
 }

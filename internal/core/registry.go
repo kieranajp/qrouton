@@ -37,7 +37,7 @@ type windowContent interface {
 type terminalContent struct {
 	stream  *outputStream
 	process *PTY
-	// served is set once a page has shown the output, live or replayed.
+	// served is set once a driver has been shown the output, live or replayed.
 	served bool
 	// exit is nil while the process is still running.
 	exit *int

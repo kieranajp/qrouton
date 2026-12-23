@@ -98,6 +98,8 @@ const resyncLogFormat = "event stream: resumed past the backlog at seq %d; event
 // streamEndedLogFormat is written once until a stream delivers again.
 const streamEndedLogFormat = "event stream: ended, subscribing again: %v"
 
+const regainLogFormat = "event stream: cannot drive terminal %s again: %v"
+
 const reattachLogFormat = "event stream: cannot list terminals to attach again: %v"
 
 const browserStartLogFormat = "browser start: not serving: %v"
