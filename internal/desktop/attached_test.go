@@ -276,9 +276,8 @@ func TestAMountInAStreamBreakStaysFirstAfterTheResubscribe(t *testing.T) {
 	}
 	release()
 
-	if !firstMount(t, a, tab) {
-		t.Fatal("the re-attach replayed the tab without first")
-	}
+	// The re-attach replays the tab as an observer before it drives it.
+	waitFor(t, "the re-attach to replay the tab marked first", func() bool { return firstMount(t, a, tab) })
 }
 
 type listedTerminals struct {
