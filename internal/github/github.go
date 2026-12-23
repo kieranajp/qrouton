@@ -8,7 +8,6 @@ import (
 	"net/http"
 	"net/url"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"slices"
 	"sort"
@@ -265,13 +264,7 @@ func ResolveCredential(ctx context.Context) (Credential, string) {
 }
 
 func ghToken(ctx context.Context) ([]byte, error) {
-	bin, err := environ.LookPath(ghBin)
-	if err != nil {
-		return nil, err
-	}
-	cmd := exec.CommandContext(ctx, bin, ghAuthCmd, ghTokenCmd)
-	cmd.Env = environ.Environ()
-	return cmd.Output()
+	return environ.Command(ctx, ghBin, ghAuthCmd, ghTokenCmd).Output()
 }
 
 // TokenCheck is what GitHub said about a token.

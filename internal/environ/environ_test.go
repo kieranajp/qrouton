@@ -13,7 +13,11 @@ import (
 // starts from the new PATH while its runner is still looked up on the old one.
 func TestEveryLookupReadsTheEnvironmentInUse(t *testing.T) {
 	t.Cleanup(Reset)
-	bin := t.TempDir()
+	bin, shadow := t.TempDir(), t.TempDir()
+	file := filepath.Join(shadow, "file")
+	if err := errors.Join(os.Mkdir(filepath.Join(shadow, "only-here"), 0o755), os.WriteFile(file, nil, 0o644)); err != nil {
+		t.Fatal(err)
+	}
 	tool := filepath.Join(bin, "only-here")
 	if err := os.WriteFile(tool, []byte("#!/bin/sh\n"), 0o755); err != nil {
 		t.Fatal(err)
@@ -22,7 +26,7 @@ func TestEveryLookupReadsTheEnvironmentInUse(t *testing.T) {
 	if Getenv("QR_OWN") != "own" || !slices.Contains(Environ(), "QR_OWN=own") {
 		t.Fatal("the process's own environment is not the default")
 	}
-	next := []string{"PATH=/nowhere:" + bin, "QR_NEW=first", "QR_NEW=last"}
+	next := []string{"PATH=/nowhere:" + file + ":" + shadow + ":" + bin, "QR_NEW=first", "QR_NEW=last"}
 	Use(next)
 	next[1] = "QR_NEW=changed"
 	if got := Getenv("QR_NEW"); got != "last" {
@@ -33,6 +37,9 @@ func TestEveryLookupReadsTheEnvironmentInUse(t *testing.T) {
 	}
 	if got, err := LookPath("only-here"); err != nil || got != tool {
 		t.Fatalf("LookPath = %q, %v", got, err)
+	}
+	if cmd := Command(t.Context(), "only-here"); cmd.Path != tool || cmd.Err != nil || !slices.Contains(cmd.Env, "QR_NEW=last") {
+		t.Fatalf("Command would run %q, %v with %v", cmd.Path, cmd.Err, cmd.Env)
 	}
 	if _, err := LookPath("sh"); !errors.Is(err, exec.ErrNotFound) {
 		t.Fatalf("LookPath found sh off the PATH in use: %v", err)

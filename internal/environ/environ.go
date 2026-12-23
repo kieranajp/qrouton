@@ -3,7 +3,7 @@
 package environ
 
 import (
-	"errors"
+	"context"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -54,11 +54,19 @@ func LookPath(name string) (string, error) {
 		}
 		if path, err := exec.LookPath(filepath.Join(dir, name)); err == nil {
 			return path, nil
-		} else if !errors.Is(err, os.ErrNotExist) && !errors.Is(err, os.ErrPermission) {
-			return "", err
 		}
 	}
 	return "", &exec.Error{Name: name, Err: exec.ErrNotFound}
+}
+
+// Command is a cmd that is found on this environment's PATH and runs in it.
+func Command(ctx context.Context, name string, args ...string) *exec.Cmd {
+	cmd := exec.CommandContext(ctx, name, args...)
+	if path, err := LookPath(name); err == nil {
+		cmd.Path, cmd.Err = path, nil
+	}
+	cmd.Env = Environ()
+	return cmd
 }
 
 // Without drops every entry for the named variables.
