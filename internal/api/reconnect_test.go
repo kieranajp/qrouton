@@ -223,6 +223,24 @@ func TestAWindowThatTakesOverTheHostKeepsItsOwnSession(t *testing.T) {
 	}
 }
 
+// Catches a window that comes back to find nobody following the host being
+// moved to the host's session instead of keeping its own.
+func TestAWindowThatReturnsToFollowKeepsItsOwnSession(t *testing.T) {
+	p := viewWorkbench(t, config.Config{}, "otter", "eel")
+	leaving, next := openView(t, p, "", true), openView(t, p, "", true)
+	leaving.show(t, "otter")
+	next.show(t, "eel")
+	next.disconnect(t)
+	if _, err := qroutonv1.NewEventServiceClient(leaving.conn).Snapshot(t.Context(), &qroutonv1.EventServiceSnapshotRequest{Session: text("otter")}); err != nil {
+		t.Fatal(err)
+	}
+	next.resume(t, text("eel"), true)
+	p.remote.hub.adopting.Wait()
+	if at, host := next.at(t), p.core.Sessions.Current().Slug(); at != "eel" || host != "eel" {
+		t.Fatalf("the window came back at %q with the host on %q, want eel for both", at, host)
+	}
+}
+
 // Catches a focus check that outlives the core it asks for, or one that
 // returns while it still waits on another client.
 func TestAFocusCheckEndsWithItsContextAndLeavesNothingWaiting(t *testing.T) {
