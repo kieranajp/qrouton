@@ -47,7 +47,9 @@ const clientGrace = 30 * time.Second
 
 type client struct {
 	viewState
-	view         bool
+	view bool
+	// wantsHost marks a view that would follow the host if nobody else did.
+	wantsHost    bool
 	scale        int
 	expiry       *time.Timer
 	name         string
@@ -58,10 +60,11 @@ type client struct {
 }
 
 type clients struct {
-	mu       sync.Mutex
-	byID     map[string]*client
-	instance string
-	hello    uint64
+	expiredLocked func(id string)
+	mu            sync.Mutex
+	byID          map[string]*client
+	instance      string
+	hello         uint64
 }
 
 func (c *clients) add(next client) string {
@@ -87,6 +90,9 @@ func (c *clients) expireLocked(id string) {
 		defer c.mu.Unlock()
 		if known.expiry == timer {
 			delete(c.byID, id)
+			if c.expiredLocked != nil {
+				c.expiredLocked(id)
+			}
 		}
 	})
 	known.expiry = timer

@@ -1,6 +1,7 @@
 package core
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"io"
@@ -358,7 +359,7 @@ type booting struct {
 
 type sessionViews interface {
 	Interests() []string
-	FocusedOn(slug string, host bool) bool
+	FocusedOn(ctx context.Context, slug string, host bool) bool
 	SessionClosed(slug string, replacing bool)
 }
 
@@ -1064,6 +1065,17 @@ func (s *Sessions) present(state *SessionState, view SessionView) {
 		}
 	}
 	s.Touch()
+}
+
+// Follow makes the session a window already shows the host's own, once that
+// window starts following the host. shown answers false when none does.
+func (s *Sessions) Follow(shown func() (string, bool)) {
+	s.showMu.Lock()
+	defer s.showMu.Unlock()
+	if slug, ok := shown(); ok {
+		s.markShown(s.BySlug(slug))
+		s.Touch()
+	}
 }
 
 func (s *Sessions) markShown(state *SessionState) {

@@ -26,6 +26,7 @@ func (e *eventService) Subscribe(req *qroutonv1.SubscribeRequest, stream grpc.Se
 		req = proto.CloneOf(req)
 		req.Session = proto.String("")
 	}
+	e.hub.opensAt(clientID(stream.Context()), e.core.Settings.UIScale())
 	sub, missed, resync, now := e.hub.subscribeView(clientID(stream.Context()), req)
 	if sub == nil {
 		return status.Error(codes.Unauthenticated, ErrNoClient.Error())

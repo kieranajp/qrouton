@@ -318,6 +318,14 @@ func (s *Settings) AdjustUIScale(action string) (int, error) {
 	return scale, nil
 }
 
+// UIScale is the configured scale, which a page opens at.
+func (s *Settings) UIScale() int {
+	if s.cfg == nil {
+		return config.UIScaleDefault
+	}
+	return s.cfg.EffectiveUIScale()
+}
+
 func NextUIScale(current int, action string) (int, error) {
 	switch action {
 	case uiScaleActionIn:

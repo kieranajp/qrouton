@@ -110,15 +110,29 @@ type registry struct {
 	mu       sync.Mutex
 	seq      int
 	open     map[string]*agentWindow
-	selected map[*SessionState]string
+	selected map[*SessionState]selection
+	choices  uint64
 	closed   bool
+}
+
+// selection is the tab a session shows and when it was chosen. Closing the tab
+// moves the selection but is nobody's choice.
+type selection struct {
+	id     string
+	choice uint64
+}
+
+// chooseLocked records a deliberate selection, newer than any before it.
+func (r *registry) chooseLocked(owner *SessionState, id string) {
+	r.choices++
+	r.selected[owner] = selection{id: id, choice: r.choices}
 }
 
 func newRegistry(events Events, sessions *Sessions) *registry {
 	return &registry{
 		events: events, sessions: sessions,
 		open:     map[string]*agentWindow{},
-		selected: map[*SessionState]string{},
+		selected: map[*SessionState]selection{},
 	}
 }
 
@@ -201,7 +215,7 @@ func (r *registry) selectWindow(owner *SessionState, id string) error {
 		r.mu.Unlock()
 		return noSuchWindow(id)
 	}
-	r.selected[owner] = id
+	r.chooseLocked(owner, id)
 	r.mu.Unlock()
 	r.announce(owner)
 	return nil
@@ -286,7 +300,7 @@ func (r *registry) spawn(owner *SessionState, opts workbench.WindowOptions, sele
 	beginDocument(window)
 	r.open[id] = window
 	if selects {
-		r.selected[owner] = id
+		r.chooseLocked(owner, id)
 	}
 	r.mu.Unlock()
 
@@ -398,9 +412,10 @@ func (r *registry) discard(id string) {
 		if terminal, live := window.terminal(); live {
 			process = terminal.process
 		}
-		if r.selected[window.session] == id {
+		if selected := r.selected[window.session]; selected.id == id {
 			if fallback := r.leftmost(window.session); fallback != "" {
-				r.selected[window.session] = fallback
+				selected.id = fallback
+				r.selected[window.session] = selected
 			} else {
 				delete(r.selected, window.session)
 			}
@@ -487,6 +502,8 @@ type Surfaces struct {
 	Session  string        `json:"session"`
 	Selected string        `json:"selected"`
 	Tabs     []drawnWindow `json:"tabs"`
+	// Choice orders deliberate selections, so a client can tell a new one from its own.
+	Choice uint64 `json:"-"`
 }
 
 func (r *registry) surfacesBySlug(slug string) Surfaces {
@@ -497,7 +514,7 @@ func (r *registry) surfaces(owner *SessionState) Surfaces {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	live := r.ordered(owner)
-	out := Surfaces{Session: owner.Slug(), Selected: r.selected[owner], Tabs: []drawnWindow{}}
+	out := Surfaces{Session: owner.Slug(), Selected: r.selected[owner].id, Choice: r.selected[owner].choice, Tabs: []drawnWindow{}}
 	for _, window := range live {
 		drawn := drawnWindow{
 			ID: fmt.Sprintf(windowIDFormat, window.seq), Label: window.opts.Label,

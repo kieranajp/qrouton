@@ -132,7 +132,7 @@ var handlers = map[string]handler{
 	workbench.OpFocusAsset: {
 		guards: []guard{needsSession, needsAssetFocus},
 		run: func(c *control, req workbench.Request) (workbench.Response, error) {
-			selected, err := c.windows.focusAsset(c.owner, req.ID, req.AssetFocus.Index)
+			selected, err := c.windows.focusAsset(c.owner, req.ID, req.AssetFocus.Index, true)
 			return workbench.Response{AssetSelection: &selected}, err
 		},
 	},
