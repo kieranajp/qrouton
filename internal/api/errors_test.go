@@ -24,8 +24,8 @@ func TestEverySentinelInTheTableKeepsItsIdentityAndTextAcrossTheWire(t *testing.
 			t.Fatalf("%q no longer matches its sentinel", back)
 		}
 		for _, other := range wireErrors {
-			if other.sentinel != row.sentinel && errors.Is(back, other.sentinel) {
-				t.Fatalf("%q came back also matching %v", back, other.sentinel)
+			if errors.Is(back, other.sentinel) != errors.Is(sent, other.sentinel) {
+				t.Fatalf("%q came back with a different answer to matching %v", back, other.sentinel)
 			}
 		}
 	}

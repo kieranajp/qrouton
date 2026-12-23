@@ -114,7 +114,7 @@ func (f fileClient) act(capability core.Capability, req *qroutonv1.CapabilityReq
 		if answer.GetError() == "" {
 			return capability.Unsupported()
 		}
-		return core.Unavailable(answer.GetError())
+		return &refusal{text: answer.GetError(), sentinels: []error{capability.Unsupported()}}
 	}
 	if answer.Error != nil {
 		return errors.New(answer.GetError())

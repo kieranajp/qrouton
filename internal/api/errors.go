@@ -52,6 +52,10 @@ var wireErrors = []struct {
 	reason   string
 }{
 	{core.ErrUnavailable, codes.Unimplemented, "UNAVAILABLE"},
+	{core.ErrNoRevealCommand, codes.Unimplemented, "NO_REVEAL_COMMAND"},
+	{core.ErrNoOpenTextCommand, codes.Unimplemented, "NO_OPEN_TEXT_COMMAND"},
+	{core.ErrNoCopyImageCommand, codes.Unimplemented, "NO_COPY_IMAGE_COMMAND"},
+	{core.ErrNoCopyFileCommand, codes.Unimplemented, "NO_COPY_FILE_COMMAND"},
 	{core.ErrNotFound, codes.NotFound, "NOT_FOUND"},
 	{core.ErrNoConversation, codes.FailedPrecondition, "NO_CONVERSATION"},
 	{core.ErrProfileUnswitchable, codes.FailedPrecondition, "PROFILE_UNSWITCHABLE"},
