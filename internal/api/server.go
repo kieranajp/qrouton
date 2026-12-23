@@ -3,6 +3,7 @@ package api
 
 import (
 	"context"
+	"errors"
 	"net"
 	"net/http"
 	"os"
@@ -33,6 +34,7 @@ type InProcess struct {
 	server *grpc.Server
 	served sync.WaitGroup
 	writes *sync.WaitGroup
+	unix   []unixSocket
 	once   sync.Once
 
 	mu          sync.Mutex
@@ -121,7 +123,7 @@ func (p *InProcess) ServeUnix(path string) error {
 	if err := privateSocket(path); err != nil {
 		return err
 	}
-	listener, err := net.Listen("unix", path)
+	listener, err := listenUnix(path)
 	if err != nil {
 		return err
 	}
@@ -129,8 +131,49 @@ func (p *InProcess) ServeUnix(path string) error {
 		listener.Close()
 		return err
 	}
+	info, err := os.Lstat(path)
+	if err != nil {
+		listener.Close()
+		return err
+	}
+	// A successor may own the path by the time this listener closes.
+	listener.SetUnlinkOnClose(false)
+	p.unix = append(p.unix, unixSocket{path: path, info: info})
 	p.serve(listener)
 	return nil
+}
+
+type unixSocket struct {
+	path string
+	info os.FileInfo
+}
+
+// remove runs while the listener is open, which keeps the file's identity its own.
+func (u unixSocket) remove() {
+	if info, err := os.Lstat(u.path); err == nil && os.SameFile(info, u.info) {
+		_ = os.Remove(u.path)
+	}
+}
+
+// listenUnix takes over a socket file only when the process behind it has gone.
+func listenUnix(path string) (*net.UnixListener, error) {
+	addr := &net.UnixAddr{Name: path, Net: "unix"}
+	listener, err := net.ListenUnix("unix", addr)
+	if !errors.Is(err, syscall.EADDRINUSE) {
+		return listener, err
+	}
+	conn, dialled := net.DialUnix("unix", nil, addr)
+	if dialled == nil {
+		_ = conn.Close()
+		return nil, err
+	}
+	if info, statErr := os.Lstat(path); statErr != nil || info.Mode().Type() != os.ModeSocket || !errors.Is(dialled, syscall.ECONNREFUSED) {
+		return nil, err
+	}
+	if err := os.Remove(path); err != nil {
+		return nil, err
+	}
+	return net.ListenUnix("unix", addr)
 }
 
 func privateSocket(path string) error {
@@ -174,6 +217,11 @@ func (p *InProcess) Close() {
 		if p.Conn != nil {
 			_ = p.Conn.Close()
 		}
+		p.mu.Lock()
+		for _, socket := range p.unix {
+			socket.remove()
+		}
+		p.mu.Unlock()
 		p.server.Stop()
 		p.served.Wait()
 		p.remote.hub.adopting.Wait()

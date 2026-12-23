@@ -3,6 +3,7 @@ package api
 import (
 	"context"
 	"errors"
+	"net"
 	"os"
 	"path/filepath"
 	"testing"
@@ -62,4 +63,76 @@ func TestUnixListenerSharesTheWorkbenchAndStopsWithIt(t *testing.T) {
 	if err := p.ServeUnix(path); !errors.Is(err, core.ErrShuttingDown) {
 		t.Fatalf("listen after close: %v", err)
 	}
+}
+
+func privateDir(t *testing.T) string {
+	t.Helper()
+	dir, err := os.MkdirTemp("/tmp", "qr-")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { os.RemoveAll(dir) })
+	return dir
+}
+
+// Catches a crashed server's leftover socket stopping the next one, or the
+// next one clearing away something that is not a dead socket.
+func TestServeUnixReplacesOnlyADeadSocket(t *testing.T) {
+	p, _ := served(t)
+	path := filepath.Join(privateDir(t), "client.grpc")
+	if err := os.WriteFile(path, []byte("notes"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := p.ServeUnix(path); err == nil {
+		t.Fatal("listened over a plain file")
+	}
+	if body, err := os.ReadFile(path); err != nil || string(body) != "notes" {
+		t.Fatalf("the plain file is now %q, %v", body, err)
+	}
+	_ = os.Remove(path)
+	other, err := net.ListenUnix("unix", &net.UnixAddr{Name: path, Net: "unix"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	other.SetUnlinkOnClose(false)
+	if err := p.ServeUnix(path); err == nil {
+		t.Fatal("took a live server's socket")
+	}
+	if conn, err := net.Dial("unix", path); err != nil {
+		t.Fatalf("the live server lost its socket: %v", err)
+	} else {
+		_ = conn.Close()
+	}
+	_ = other.Close()
+	if err := p.ServeUnix(path); err != nil {
+		t.Fatalf("a dead socket stopped the server: %v", err)
+	}
+	if conn, err := net.Dial("unix", path); err != nil {
+		t.Fatal(err)
+	} else {
+		_ = conn.Close()
+	}
+}
+
+// Catches a closing server unlinking the socket its successor already serves on.
+func TestCloseLeavesASuccessorsSocket(t *testing.T) {
+	p, _ := served(t)
+	path := filepath.Join(privateDir(t), "client.grpc")
+	if err := p.ServeUnix(path); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Remove(path); err != nil {
+		t.Fatal(err)
+	}
+	successor, err := net.Listen("unix", path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer successor.Close()
+	p.Close()
+	conn, err := net.Dial("unix", path)
+	if err != nil {
+		t.Fatalf("the successor lost its socket: %v", err)
+	}
+	_ = conn.Close()
 }
