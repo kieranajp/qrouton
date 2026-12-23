@@ -9,23 +9,35 @@ import (
 )
 
 const (
-	renameTimeout  = 2 * time.Second
-	renameInterval = 5 * time.Millisecond
+	heldTimeout  = 2 * time.Second
+	heldInterval = 5 * time.Millisecond
 
 	wholeFile = ^uint32(0)
 )
 
-// rename retries while another process has the target open, which fails a
-// replacement here and is over as soon as that reader is done.
 func rename(from, to string) error {
-	deadline := time.Now().Add(renameTimeout)
+	return whileHeld(func() error { return os.Rename(from, to) })
+}
+
+func readFile(path string) (b []byte, err error) {
+	err = whileHeld(func() error {
+		b, err = os.ReadFile(path)
+		return err
+	})
+	return b, err
+}
+
+// whileHeld retries do while a reader and a replacement hold the file against
+// each other, which is over as soon as either is done.
+func whileHeld(do func() error) error {
+	deadline := time.Now().Add(heldTimeout)
 	for {
-		err := os.Rename(from, to)
+		err := do()
 		held := errors.Is(err, windows.ERROR_ACCESS_DENIED) || errors.Is(err, windows.ERROR_SHARING_VIOLATION)
 		if !held || time.Now().After(deadline) {
 			return err
 		}
-		time.Sleep(renameInterval)
+		time.Sleep(heldInterval)
 	}
 }
 

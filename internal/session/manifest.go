@@ -279,7 +279,7 @@ func Scan(root string) ([]Manifest, error) {
 		if !e.IsDir() {
 			continue
 		}
-		b, err := os.ReadFile(sessionpaths.Manifest(filepath.Join(root, e.Name())))
+		b, err := atomicfile.Read(sessionpaths.Manifest(filepath.Join(root, e.Name())))
 		if err != nil {
 			continue
 		}
@@ -326,7 +326,7 @@ func SetMode(dir string, mode SessionMode) error {
 
 // Load reads one session directory's manifest.
 func Load(dir string) (Manifest, error) {
-	b, err := os.ReadFile(sessionpaths.Manifest(dir))
+	b, err := atomicfile.Read(sessionpaths.Manifest(dir))
 	if err != nil {
 		return Manifest{}, err
 	}

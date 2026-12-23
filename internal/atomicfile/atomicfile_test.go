@@ -32,7 +32,7 @@ func TestConcurrentReplacesAreNeverObservedTorn(t *testing.T) {
 	go func() {
 		defer readers.Done()
 		for ctx.Err() == nil {
-			b, err := os.ReadFile(path)
+			b, err := Read(path)
 			if err != nil {
 				torn = []byte(err.Error())
 				return

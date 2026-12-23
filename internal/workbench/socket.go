@@ -265,7 +265,7 @@ func unpublish(dir string, expected processDescriptor) {
 }
 
 func readDescriptor(dir string) (processDescriptor, []byte, bool) {
-	body, err := os.ReadFile(filepath.Join(dir, activeName))
+	body, err := atomicfile.Read(filepath.Join(dir, activeName))
 	if err != nil {
 		return processDescriptor{}, nil, false
 	}

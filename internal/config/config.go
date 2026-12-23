@@ -478,7 +478,7 @@ func Load() (*Config, error) {
 // path expansion Load applies, so a save from it keeps the user's own text.
 func ReadFile() (*Config, error) {
 	cfg := &Config{mu: &sync.RWMutex{}, writeMu: &sync.Mutex{}}
-	b, err := os.ReadFile(Path())
+	b, err := atomicfile.Read(Path())
 	switch {
 	case os.IsNotExist(err):
 	case err != nil:

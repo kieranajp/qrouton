@@ -1,17 +1,17 @@
 package session
 
 import (
-	"os"
 	"strconv"
 	"strings"
 
+	"github.com/kieranajp/qrouton/internal/atomicfile"
 	"github.com/kieranajp/qrouton/internal/hostos"
 	"github.com/kieranajp/qrouton/internal/sessionpaths"
 )
 
 // ReadAgentPID reads the pid a session's agent.pid records.
 func ReadAgentPID(root string) (int, bool) {
-	b, err := os.ReadFile(sessionpaths.AgentPID(root))
+	b, err := atomicfile.Read(sessionpaths.AgentPID(root))
 	if err != nil {
 		return 0, false
 	}

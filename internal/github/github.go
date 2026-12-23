@@ -101,7 +101,7 @@ func CachedRepos(orgs []string) ([]Repo, time.Time, bool) {
 // is absent.
 func CachedOwnerRepos(orgs []string) (map[string]OwnerRepos, bool) {
 	var c repoCache
-	b, err := os.ReadFile(config.CachePath())
+	b, err := atomicfile.Read(config.CachePath())
 	if err != nil || json.Unmarshal(b, &c) != nil || c.SchemaVersion != cacheSchemaVersion || !slices.Equal(c.Orgs, orgs) {
 		return nil, false
 	}

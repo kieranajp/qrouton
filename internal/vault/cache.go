@@ -24,7 +24,7 @@ type cacheFile struct {
 // loadCache answers the vectors cached for header. Anything unreadable, built
 // for another model or preprocessing, or of mixed dimension is a miss.
 func loadCache(path string, header cacheHeader) map[string][][]float32 {
-	b, err := os.ReadFile(path)
+	b, err := atomicfile.Read(path)
 	if err != nil {
 		return map[string][][]float32{}
 	}

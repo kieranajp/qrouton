@@ -43,6 +43,10 @@ func Replace(path string, b []byte, mode os.FileMode) error {
 	return nil
 }
 
+// Read returns a file Replace writes. A plain read can fail on Windows while the
+// replacement lands.
+func Read(path string) ([]byte, error) { return readFile(path) }
+
 // WithLock runs fn holding an exclusive advisory lock on path, which it creates
 // if absent. The lock is per open file description, so a nested acquire from
 // the same process blocks against itself.

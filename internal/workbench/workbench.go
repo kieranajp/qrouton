@@ -184,9 +184,11 @@ type Handle struct {
 	SessionRoot string `json:"session_root"`
 }
 
+// Marshal spells a backslash \u005c, since Git's shell on Windows halves a doubled
+// one in the hook commands this is quoted into.
 func (h Handle) Marshal() string {
 	b, _ := json.Marshal(h)
-	return string(b)
+	return strings.ReplaceAll(string(b), `\\`, `\u005c`)
 }
 
 func ParseHandle(s string) (Handle, error) {

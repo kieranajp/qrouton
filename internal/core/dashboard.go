@@ -130,7 +130,7 @@ func newDashboard(root string, showing func() bool, events Events, api dashboard
 
 func readPullsCache(path string) (pullsCache, bool) {
 	var c pullsCache
-	b, err := os.ReadFile(path)
+	b, err := atomicfile.Read(path)
 	if err != nil || json.Unmarshal(b, &c) != nil || c.SchemaVersion != pullsCacheSchemaVersion {
 		return pullsCache{}, false
 	}

@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/kieranajp/qrouton/internal/hostos"
+	"github.com/kieranajp/qrouton/internal/workbench"
 )
 
 const echoArgsEnv = "QROUTON_TEST_ECHO_ARGS"
@@ -62,7 +63,8 @@ func TestOnWindowsAQuotedHookCommandSurvivesGitsShell(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := []string{`{"socket":"C:\\Users\\a b\\sock\\1.sock","session_root":"C:\\work\\it's"}`, `C:\work\a b`}
+	handle := workbench.Handle{Socket: `C:\Users\a b\sock\1.sock`, SessionRoot: `C:\work\it's`}
+	want := []string{handle.Marshal(), `C:\work\a b`}
 	cmd := exec.Command(hostos.PosixTool("sh"), "-c", ShellQuote(bin)+" "+ShellQuote(want[0])+" "+ShellQuote(want[1]))
 	cmd.Env = append(os.Environ(), echoArgsEnv+"=1")
 	out, err := cmd.Output()
@@ -72,6 +74,9 @@ func TestOnWindowsAQuotedHookCommandSurvivesGitsShell(t *testing.T) {
 	var got []string
 	if err := json.Unmarshal(out, &got); err != nil || len(got) != 2 || got[0] != want[0] || got[1] != want[1] {
 		t.Fatalf("hook received %q (%v), want %q", got, err, want)
+	}
+	if parsed, err := workbench.ParseHandle(got[0]); err != nil || parsed != handle {
+		t.Fatalf("handle = %+v (%v), want %+v", parsed, err, handle)
 	}
 }
 
