@@ -5,8 +5,9 @@
   import { onScale } from "../scale.svelte.js";
   import { createTerminalActivation } from "../terminal-focus.js";
   import { Events } from "../wails.js";
-  import { ackPTY, resizePTY, startPTY, writePTY } from "./calls.js";
-  import { createTerminalPainter, encode, fontsReady, mount, terminalFontSize, watchSize } from "../xterm.js";
+  import { TERMINAL_CONTROL_EVENT } from "../bridge/generated.js";
+  import { ackPTY, replyPTY, resizePTY, startPTY, takePTY, writePTY } from "./calls.js";
+  import { createTerminalPainter, encode, fontsReady, inputSender, mount, watchSize } from "../xterm.js";
 
   /** @type {{id: string, pty: import("./services.js").PTY, active?: boolean,
    *   focus?: number, focusPending?: boolean, focusEligible?: boolean, onFocused?: (generation: number) => void}} */
@@ -18,6 +19,8 @@
   let fit;
   let renderer;
   let live = true;
+  /** Unknown until the workbench says. @type {boolean | undefined} */
+  let held;
 
   const activation = createTerminalActivation({
     frame: requestAnimationFrame,
@@ -46,15 +49,32 @@
     (async () => {
       await fontsReady();
       if (!live) return;
-      const write = (text) => writePTY(pty, id, encode(text));
-      const started = mount(host, { write, background: "--surface-terminal", terminal: id, pane: pty.pane });
+      const sender = inputSender({
+        write: (data) => writePTY(pty, id, data),
+        reply: (data) => replyPTY(pty, id, data),
+        take: () => takePTY(pty, id),
+      });
+      const input = { ...sender, held: () => held !== false };
+      const started = mount(host, { input, background: "--surface-terminal", terminal: id, pane: pty.pane });
       const { refit, dispose, show, hide } = started;
       renderer = { show, hide };
       term = started.term;
       const painter = createTerminalPainter(term, (lifetime, offset) => ackPTY(pty, id, lifetime, offset));
       fit = () => refit((cols, rows) => resizePTY(pty, id, cols, rows));
 
-      term.onBinary((data) => writePTY(pty, id, btoa(data)));
+      const control = (told) => {
+        const took = held === false && told.held;
+        const watched = held !== true;
+        held = told.held;
+        if (held && watched) {
+          started.watch(undefined);
+          fit();
+        }
+        // A daemon that names no size leaves this window at its own.
+        if (!held && told.cols > 0) started.watch({ cols: told.cols, rows: told.rows });
+        if (took) started.focused();
+      };
+      const offControl = Events.On(TERMINAL_CONTROL_EVENT + id, (event) => painter.after(() => control(event.data)));
       const offData = Events.On(pty.data + id, (event) => painter.paint(event.data));
       const dim = (line) => painter.paint({ encoded: encode("\r\n\x1b[2m[" + line + "]\x1b[0m\r\n") });
       const offExit = Events.On(pty.exit + id, (event) => painter.complete(event.data));
@@ -62,13 +82,14 @@
       // xterm re-measures its cell after the option changes, so a fit in the same frame reads the old cell.
       const refitScaled = latestPerFrame(() => fit());
       const offScale = onScale((percent) => {
-        term.options.fontSize = terminalFontSize(percent);
+        started.scale(percent);
         refitScaled.schedule();
       });
 
       teardown = () => {
         offScale();
         refitScaled.cancel();
+        offControl();
         offData();
         offExit();
         stopWatch();
@@ -98,5 +119,9 @@
   .host {
     flex: 1;
     min-height: 0;
+  }
+
+  .host:global([data-overflowing]) {
+    overflow: auto;
   }
 </style>

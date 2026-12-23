@@ -8,7 +8,9 @@
 
   onMount(() => {
     window.written = [];
-    const started = mount(host, { write: (text) => window.written.push(text) });
+    const started = mount(host, {
+      input: { write: (data) => window.written.push(data), reply: () => {}, take: () => {}, held: () => true },
+    });
     window.selectTerminal = () => started.term.selectAll();
     window.terminalSelection = () => started.term.getSelection();
     started.term.write("output");

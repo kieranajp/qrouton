@@ -508,6 +508,22 @@ func termRows() []adapterRow {
 			}
 			markedFile(t, marker, "hello")
 		}},
+		{"Term.Reply", func(t *testing.T) {
+			marker := filepath.Join(t.TempDir(), "conversation")
+			b := newAdapterWorkbench(t, "/bin/sh", "-c", catToMarker, "sh", marker)
+			id := b.conversation(t)
+			if err := b.in.terminals.start(id, 80, 24); err != nil {
+				t.Fatal(err)
+			}
+			if err := (&Term{terminals: b.in.terminals}).Reply(id, encoded("answer\n")); err != nil {
+				t.Fatal(err)
+			}
+			markedFile(t, marker, "answer")
+		}},
+		{"Term.Take", func(t *testing.T) {
+			a := newAdapterWorkbench(t)
+			takes(t, a, a.conversation(t), func(in *workbenchClient, id string) error { return (&Term{terminals: in.terminals}).Take(id) })
+		}},
 		{"Term.Ack", func(t *testing.T) {
 			a := newAdapterWorkbench(t)
 			ackReaches(t, a, a.conversation(t), (&Term{terminals: a.in.terminals}).Ack)
@@ -525,6 +541,22 @@ func termRows() []adapterRow {
 			markedFile(t, marker, "50 132")
 		}},
 	}
+}
+
+// takes has a second window take a terminal the first holds.
+func takes(t *testing.T, a *adapterWorkbench, id string, take func(in *workbenchClient, id string) error) {
+	t.Helper()
+	if err := a.in.terminals.start(id, 80, 24); err != nil {
+		t.Fatal(err)
+	}
+	other, page, _ := anotherWindow(t, a)
+	if err := other.terminals.start(id, 100, 30); err != nil {
+		t.Fatal(err)
+	}
+	if err := take(other, id); err != nil {
+		t.Fatal(err)
+	}
+	toldHeld(t, page, id, heldTerminal{Held: true, Cols: 100, Rows: 30})
 }
 
 // ackReaches sends an ack only the daemon can know is ahead of its output.
@@ -606,6 +638,23 @@ func windowsRows() []adapterRow {
 				t.Fatal(err)
 			}
 			a.marked(t, "typed")
+		}},
+		{"Windows.Reply", func(t *testing.T) {
+			a := newAdapterWorkbench(t)
+			id := a.terminal(t, catToMarker)
+			if err := a.in.terminals.start(id, 80, 24); err != nil {
+				t.Fatal(err)
+			}
+			if err := (&Windows{windows: a.in.windows, terminals: a.in.terminals}).Reply(id, encoded("answer\n")); err != nil {
+				t.Fatal(err)
+			}
+			a.marked(t, "answer")
+		}},
+		{"Windows.Take", func(t *testing.T) {
+			a := newAdapterWorkbench(t)
+			takes(t, a, a.shell(t, `exec cat`), func(in *workbenchClient, id string) error {
+				return (&Windows{windows: in.windows, terminals: in.terminals}).Take(id)
+			})
 		}},
 		{"Windows.Ack", func(t *testing.T) {
 			a := newAdapterWorkbench(t)

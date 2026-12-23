@@ -20,7 +20,9 @@ window.fixture = {
     host.style.cssText = "width:800px;height:360px";
     document.body.append(host);
     const replies = [];
-    const mounted = mount(host, { write: (data) => replies.push(data) });
+    const mounted = mount(host, {
+      input: { write: (data) => replies.push(data), reply: (data) => replies.push(data), take: () => {}, held: () => true },
+    });
     const acks = [];
     // The test's stand-in for the daemon learns of each ack a call's delay later.
     const painter = createTerminalPainter(mounted.term, (lifetime, offset) => new Promise((resolve) => setTimeout(() => {

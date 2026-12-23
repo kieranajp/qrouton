@@ -153,7 +153,13 @@ func (t *Term) Ack(id, lifetime string, offset uint64) error {
 
 func (t *Term) Start(id string, cols, rows int) error { return t.terminals.start(id, cols, rows) }
 
-func (t *Term) Write(id, encoded string) error { return write(t.terminals, id, encoded) }
+// Write is the user's input, which takes the terminal for this window.
+func (t *Term) Write(id, encoded string) error { return t.terminals.write(id, encoded, false) }
+
+// Reply is the terminal's own answer to a program, dropped unless this window holds it.
+func (t *Term) Reply(id, encoded string) error { return t.terminals.write(id, encoded, true) }
+
+func (t *Term) Take(id string) error { return t.terminals.take(id) }
 
 func (t *Term) Resize(id string, cols, rows int) error { return t.terminals.resize(id, cols, rows) }
 
@@ -184,7 +190,7 @@ func (t *terminals) observe(ctx context.Context, m *mount, id, lifetime string) 
 		return err
 	}
 	t.remember(id, a.GetLifetime(), a.GetGeneration(), a.GetRevision())
-	return t.acquire(ctx, m, id, a.GetLifetime())
+	return t.drive(ctx, m, id, a.GetLifetime())
 }
 
 // regain takes a terminal nobody drives, unless a call before this one has.
@@ -198,38 +204,30 @@ func (t *terminals) regain(ctx context.Context, id, lifetime string) error {
 	if held := t.current(id); held.generation != 0 || held.lifetime != lifetime {
 		return nil
 	}
-	if err := t.acquire(ctx, m, id, lifetime); !leftToReattach(api.FromStatus(err)) {
+	if err := t.drive(ctx, m, id, lifetime); !leftToReattach(api.FromStatus(err)) {
 		return err
 	}
 	return nil
 }
 
-// acquire never takes over, so a terminal another client drives stays theirs.
-func (t *terminals) acquire(ctx context.Context, m *mount, id, lifetime string) error {
-	size, _, _ := t.wanted(m)
-	reply, err := t.AcquireControl(ctx, &qroutonv1.AcquireControlRequest{TerminalId: id, Lifetime: lifetime, Size: size})
+// drive never takes over, so a terminal another client drives stays theirs.
+func (t *terminals) drive(ctx context.Context, m *mount, id, lifetime string) error {
+	_, err := t.acquire(ctx, m, id, lifetime, false)
 	if errors.Is(api.FromStatus(err), api.ErrTerminalBusy) {
 		return nil
 	}
+	return err
+}
+
+func (t *terminals) acquire(ctx context.Context, m *mount, id, lifetime string, takeover bool) (grant, error) {
+	size, _, _ := t.wanted(m)
+	reply, err := t.AcquireControl(ctx, &qroutonv1.AcquireControlRequest{TerminalId: id, Lifetime: lifetime, Size: size, Takeover: takeover})
 	if err != nil {
-		return err
+		return grant{}, err
 	}
 	t.remember(id, lifetime, reply.GetGeneration(), reply.GetRevision())
 	t.applied(m, size)
-	return nil
-}
-
-func write(t *terminals, id, encoded string) error {
-	g := t.current(id)
-	data, err := decodeInput(encoded)
-	if err != nil {
-		return err
-	}
-	if g.generation == 0 {
-		return api.ErrNoControl
-	}
-	_, err = t.Write(context.Background(), &qroutonv1.WriteRequest{TerminalId: id, Data: data, Lifetime: g.lifetime, Generation: g.generation})
-	return api.FromStatus(err)
+	return grant{lifetime, reply.GetGeneration(), reply.GetRevision()}, nil
 }
 
 // ack is quiet about a daemon too old to pace, and about output nobody awaits
@@ -311,7 +309,11 @@ func (w *Windows) Ack(id, lifetime string, offset uint64) error {
 
 func (w *Windows) Start(id string, cols, rows int) error { return w.terminals.start(id, cols, rows) }
 
-func (w *Windows) Write(id, encoded string) error { return write(w.terminals, id, encoded) }
+func (w *Windows) Write(id, encoded string) error { return w.terminals.write(id, encoded, false) }
+
+func (w *Windows) Reply(id, encoded string) error { return w.terminals.write(id, encoded, true) }
+
+func (w *Windows) Take(id string) error { return w.terminals.take(id) }
 
 func (w *Windows) Resize(id string, cols, rows int) error { return w.terminals.resize(id, cols, rows) }
 
@@ -357,45 +359,40 @@ func (w *Windows) SaveAnswers(id, hash, text string) (string, error) {
 	return resp.GetHash(), api.FromStatus(err)
 }
 
-// Capture the grants at the click, before looking up the document's owner.
-func (w *Windows) conversation(id string) (string, grant, error) {
-	t := w.terminals
-	t.mu.Lock()
-	grants := map[string]grant{}
-	for id, m := range t.mounted {
-		grants[id] = m.grant
+// conversation runs send as input to the conversation of the document in window id.
+func (w *Windows) conversation(id string, send func(ctx context.Context, terminal string, held grant) error) error {
+	session, err := w.terminals.Session(context.Background(), &qroutonv1.SessionRequest{TerminalId: id})
+	if err != nil {
+		return api.FromStatus(err)
 	}
-	t.mu.Unlock()
-	session, err := t.Session(context.Background(), &qroutonv1.SessionRequest{TerminalId: id})
 	terminal := session.GetConversationId()
-	return terminal, grants[terminal], api.FromStatus(err)
+	if w.terminals.mounting(terminal) == nil {
+		return api.FromStatus(send(context.Background(), terminal, grant{}))
+	}
+	return w.terminals.await(terminal, func(ctx context.Context, held grant) error {
+		return api.FromStatus(send(ctx, terminal, held))
+	})
 }
 
 func (w *Windows) SendSpecAnswers(id string) error {
-	terminal, g, err := w.conversation(id)
-	if err != nil {
+	return w.conversation(id, func(ctx context.Context, terminal string, held grant) error {
+		_, err := w.windows.SendSpecAnswers(ctx, &qroutonv1.WindowServiceSendSpecAnswersRequest{WindowId: id, TerminalId: terminal, Lifetime: held.lifetime, Generation: held.generation})
 		return err
-	}
-	_, err = w.windows.SendSpecAnswers(context.Background(), &qroutonv1.WindowServiceSendSpecAnswersRequest{WindowId: id, TerminalId: terminal, Lifetime: g.lifetime, Generation: g.generation})
-	return api.FromStatus(err)
+	})
 }
 
 func (w *Windows) SendAuditTriage(id string) error {
-	terminal, g, err := w.conversation(id)
-	if err != nil {
+	return w.conversation(id, func(ctx context.Context, terminal string, held grant) error {
+		_, err := w.windows.SendAuditTriage(ctx, &qroutonv1.WindowServiceSendAuditTriageRequest{WindowId: id, TerminalId: terminal, Lifetime: held.lifetime, Generation: held.generation})
 		return err
-	}
-	_, err = w.windows.SendAuditTriage(context.Background(), &qroutonv1.WindowServiceSendAuditTriageRequest{WindowId: id, TerminalId: terminal, Lifetime: g.lifetime, Generation: g.generation})
-	return api.FromStatus(err)
+	})
 }
 
 func (w *Windows) SendTodoUpdate(id string) error {
-	terminal, g, err := w.conversation(id)
-	if err != nil {
+	return w.conversation(id, func(ctx context.Context, terminal string, held grant) error {
+		_, err := w.windows.SendTodoUpdate(ctx, &qroutonv1.WindowServiceSendTodoUpdateRequest{WindowId: id, TerminalId: terminal, Lifetime: held.lifetime, Generation: held.generation})
 		return err
-	}
-	_, err = w.windows.SendTodoUpdate(context.Background(), &qroutonv1.WindowServiceSendTodoUpdateRequest{WindowId: id, TerminalId: terminal, Lifetime: g.lifetime, Generation: g.generation})
-	return api.FromStatus(err)
+	})
 }
 
 type BugReports struct {

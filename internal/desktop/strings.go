@@ -69,17 +69,18 @@ const (
 
 	updateEvent = "update:status"
 
-	ollamaEvent        = "ollama:status"
-	dashboardEvent     = "dashboard:update"
-	chromeEvent        = "chrome:update"
-	agentTreeEvent     = "agents:tree:"
-	ptyDataEvent       = "pty:data:"
-	ptyExitEvent       = "pty:exit:"
-	windowDataEvent    = "window:data:"
-	windowExitEvent    = "window:exit:"
-	windowDiagramEvent = "window:diagram:"
-	windowContentEvent = "window:content:"
-	windowsEvent       = "window:open"
+	ollamaEvent          = "ollama:status"
+	dashboardEvent       = "dashboard:update"
+	chromeEvent          = "chrome:update"
+	agentTreeEvent       = "agents:tree:"
+	ptyDataEvent         = "pty:data:"
+	ptyExitEvent         = "pty:exit:"
+	windowDataEvent      = "window:data:"
+	terminalControlEvent = "terminal:control:"
+	windowExitEvent      = "window:exit:"
+	windowDiagramEvent   = "window:diagram:"
+	windowContentEvent   = "window:content:"
+	windowsEvent         = "window:open"
 
 	reposRefreshEvent      = "repos:refresh"
 	assemblyProgressEvent  = "assembly:progress"
@@ -109,6 +110,8 @@ const (
 const streamEndedLogFormat = "event stream: ended, subscribing again: %v"
 
 const regainLogFormat = "event stream: cannot drive terminal %s again: %v"
+
+const inputLostLogFormat = "terminal %s: input dropped: %v"
 
 const reattachLogFormat = "event stream: cannot list terminals to attach again: %v"
 
