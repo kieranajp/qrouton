@@ -47,7 +47,12 @@ func (h *Hub) handOnLocked() {
 	if next == nil {
 		return
 	}
-	h.follower, next.follow = next.client, true
+	h.followLocked(next)
+}
+
+// followLocked lets a window already in use follow the host from the session it shows.
+func (h *Hub) followLocked(sub *subscriber) {
+	h.follower, sub.follow = sub.client, true
 	if h.adopted != nil {
 		h.adopting.Go(h.adopted)
 	}
