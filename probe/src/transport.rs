@@ -1,0 +1,136 @@
+use crate::{
+    v1::{
+        self, event_service_client::EventServiceClient,
+        workbench_service_client::WorkbenchServiceClient,
+    },
+    MAX_MESSAGE,
+};
+use hyper_util::rt::TokioIo;
+use std::{path::Path, time::Duration};
+use tokio::net::UnixStream;
+use tonic::{
+    metadata::{Ascii, MetadataValue},
+    transport::{Channel, Endpoint},
+    Code, Request, Status, Streaming,
+};
+use tower::service_fn;
+
+#[derive(Clone, Debug)]
+pub struct Identity {
+    client: MetadataValue<Ascii>,
+    pub instance: String,
+    pub grace_seconds: u32,
+}
+
+impl Identity {
+    pub fn id(&self) -> &str {
+        self.client.to_str().expect("ASCII client id")
+    }
+
+    pub fn request<T>(&self, body: T) -> Request<T> {
+        let mut req = Request::new(body);
+        req.metadata_mut()
+            .insert("x-qrouton-client", self.client.clone());
+        req
+    }
+}
+
+pub struct Connection {
+    pub channel: Channel,
+    pub identity: Identity,
+    pub stream: Streaming<v1::SubscribeResponse>,
+}
+
+impl Connection {
+    pub async fn snapshot(
+        &self,
+        session: Option<String>,
+    ) -> Result<v1::EventServiceSnapshotResponse, Status> {
+        Ok(EventServiceClient::new(self.channel.clone())
+            .max_decoding_message_size(MAX_MESSAGE)
+            .snapshot(
+                self.identity
+                    .request(v1::EventServiceSnapshotRequest { session }),
+            )
+            .await?
+            .into_inner())
+    }
+}
+
+pub struct Caller {
+    pub name: &'static str,
+    pub build: &'static str,
+    pub protocol: u32,
+}
+
+impl Caller {
+    async fn hello(&self, channel: Channel) -> Result<Identity, Status> {
+        let hello = WorkbenchServiceClient::new(channel)
+            .hello(v1::HelloRequest {
+                protocol: self.protocol,
+                client_name: self.name.into(),
+                build: self.build.into(),
+                ..Default::default()
+            })
+            .await?
+            .into_inner();
+        Ok(Identity {
+            client: hello
+                .client_id
+                .parse()
+                .map_err(|_| Status::data_loss("invalid client id"))?,
+            instance: hello.instance_id,
+            grace_seconds: hello.grace_seconds,
+        })
+    }
+
+    pub async fn connect(
+        &self,
+        socket: &Path,
+        previous: Option<&Identity>,
+        after_seq: u64,
+        session: &str,
+    ) -> Result<Connection, Status> {
+        let path = socket.to_owned();
+        let channel = Endpoint::from_static("http://localhost")
+            .connect_timeout(Duration::from_secs(5))
+            .connect_with_connector(service_fn(move |_| {
+                let path = path.clone();
+                async move { UnixStream::connect(path).await.map(TokioIo::new) }
+            }))
+            .await
+            .map_err(|err| Status::unavailable(err.to_string()))?;
+        let mut cached = previous.cloned();
+        loop {
+            let identity = match &cached {
+                Some(id) => id.clone(),
+                None => self.hello(channel.clone()).await?,
+            };
+            let resume = previous.is_some_and(|id| id.instance == identity.instance);
+            let result = EventServiceClient::new(channel.clone())
+                .max_decoding_message_size(MAX_MESSAGE)
+                .subscribe(identity.request(v1::SubscribeRequest {
+                    after_seq: if resume { after_seq } else { 0 },
+                    session: Some(if resume {
+                        session.into()
+                    } else {
+                        String::new()
+                    }),
+                    follow_host: false,
+                }))
+                .await;
+            match result {
+                Err(err) if cached.is_some() && err.code() == Code::Unauthenticated => {
+                    cached = None
+                }
+                _ => {
+                    return Ok(Connection {
+                        channel,
+                        identity,
+                        stream: result?.into_inner(),
+                    })
+                }
+            }
+        }
+    }
+}

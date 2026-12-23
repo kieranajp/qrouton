@@ -1,20 +1,13 @@
-use crate::v1::{
-    self, event::Payload, event_service_client::EventServiceClient,
-    session_service_client::SessionServiceClient, terminal_service_client::TerminalServiceClient,
-    window_service_client::WindowServiceClient, workbench_service_client::WorkbenchServiceClient,
+use qrouton_probe::{
+    v1::{
+        self, event::Payload, session_service_client::SessionServiceClient,
+        terminal_service_client::TerminalServiceClient, window_service_client::WindowServiceClient,
+    },
+    Caller, Connection, Identity,
 };
-use hyper_util::rt::TokioIo;
 use serde_json::{json, Value};
 use std::{path::PathBuf, time::Duration};
-use tokio::net::UnixStream;
-use tonic::{
-    metadata::{Ascii, MetadataValue},
-    transport::{Channel, Endpoint},
-    Code, Request, Status, Streaming,
-};
-use tower::service_fn;
-
-const MAX_MESSAGE: usize = 32 << 20;
+use tonic::{transport::Channel, Request, Status};
 
 #[derive(Default)]
 struct Terminal {
@@ -47,16 +40,10 @@ impl Terminal {
     }
 }
 
-struct Connection {
-    channel: Channel,
-    stream: Streaming<v1::SubscribeResponse>,
-}
-
 pub struct Client {
     socket: PathBuf,
     protocol: u32,
-    client: MetadataValue<Ascii>,
-    instance: String,
+    identity: Option<Identity>,
     connection: Option<Connection>,
     session: String,
     seq: u64,
@@ -68,8 +55,7 @@ impl Client {
         Self {
             socket,
             protocol,
-            client: MetadataValue::from_static(""),
-            instance: String::new(),
+            identity: None,
             connection: None,
             session: String::new(),
             seq: 0,
@@ -78,79 +64,45 @@ impl Client {
     }
 
     fn request<T>(&self, body: T) -> Request<T> {
-        let mut req = Request::new(body);
-        req.metadata_mut()
-            .insert("x-qrouton-client", self.client.clone());
-        req
+        self.identity.as_ref().expect("connected").request(body)
     }
 
-    fn channel(&self) -> Result<Channel, Status> {
+    fn connection(&self) -> Result<&Connection, Status> {
         self.connection
             .as_ref()
-            .map(|c| c.channel.clone())
             .ok_or_else(|| Status::unavailable("disconnected"))
     }
 
-    async fn handshake(&mut self, channel: Channel) -> Result<(), Status> {
-        let hello = WorkbenchServiceClient::new(channel)
-            .hello(v1::HelloRequest {
-                protocol: self.protocol,
-                client_name: "qrouton-probe".into(),
-                build: env!("CARGO_PKG_VERSION").into(),
-                ..Default::default()
-            })
-            .await?
-            .into_inner();
-        if self.instance != hello.instance_id {
-            self.seq = 0;
-            self.terminal = Terminal::default();
-            self.session.clear();
-        }
-
-        self.client = hello
-            .client_id
-            .parse()
-            .map_err(|_| Status::data_loss("invalid client id"))?;
-        self.instance = hello.instance_id;
-        Ok(())
+    fn channel(&self) -> Result<Channel, Status> {
+        Ok(self.connection()?.channel.clone())
     }
 
     pub async fn connect(&mut self) -> Result<(), Status> {
         self.connection = None;
-        let path = self.socket.clone();
-        let channel = Endpoint::from_static("http://localhost")
-            .connect_timeout(Duration::from_secs(5))
-            .connect_with_connector(service_fn(move |_| {
-                let path = path.clone();
-                async move { UnixStream::connect(path).await.map(TokioIo::new) }
-            }))
-            .await
-            .map_err(|err| Status::unavailable(err.to_string()))?;
-        let mut fresh = self.client.is_empty();
-        loop {
-            if fresh {
-                self.handshake(channel.clone()).await?;
-            }
-            let mut events =
-                EventServiceClient::new(channel.clone()).max_decoding_message_size(MAX_MESSAGE);
-            let result = events
-                .subscribe(self.request(v1::SubscribeRequest {
-                    after_seq: self.seq,
-                    session: Some(self.session.clone()),
-                    ..Default::default()
-                }))
-                .await;
-            match result {
-                Err(err) if !fresh && err.code() == Code::Unauthenticated => fresh = true,
-                _ => {
-                    self.connection = Some(Connection {
-                        channel,
-                        stream: result?.into_inner(),
-                    });
-                    break;
-                }
-            }
+        let caller = Caller {
+            name: env!("CARGO_PKG_NAME"),
+            build: env!("CARGO_PKG_VERSION"),
+            protocol: self.protocol,
+        };
+        let conn = caller
+            .connect(
+                &self.socket,
+                self.identity.as_ref(),
+                self.seq,
+                &self.session,
+            )
+            .await?;
+        if self
+            .identity
+            .as_ref()
+            .is_some_and(|id| id.instance != conn.identity.instance)
+        {
+            self.seq = 0;
+            self.terminal = Terminal::default();
+            self.session.clear();
         }
+        self.identity = Some(conn.identity.clone());
+        self.connection = Some(conn);
         self.snapshot(None).await?;
         if !self.terminal.id.is_empty() {
             self.attach(self.terminal.id.clone()).await?;
@@ -159,11 +111,7 @@ impl Client {
     }
 
     async fn snapshot(&mut self, session: Option<String>) -> Result<Value, Status> {
-        let snapshot = EventServiceClient::new(self.channel()?)
-            .max_decoding_message_size(MAX_MESSAGE)
-            .snapshot(self.request(v1::EventServiceSnapshotRequest { session }))
-            .await?
-            .into_inner();
+        let snapshot = self.connection()?.snapshot(session).await?;
         let chrome = snapshot.chrome.unwrap_or_default();
         self.session = chrome.slug;
         self.seq = snapshot.seq;
@@ -261,7 +209,8 @@ impl Client {
                 if op == "reconnect" {
                     self.connect().await?;
                 }
-                return Ok(json!({"instance":self.instance,"client":self.client.to_str().ok()}));
+                let id = self.identity.as_ref().expect("successful handshake");
+                return Ok(json!({"instance":id.instance,"client":id.id()}));
             }
             "show" => {
                 SessionServiceClient::new(self.channel()?)
@@ -388,6 +337,7 @@ fn dimensions(text: &str) -> Result<(v1::TerminalSize, bool), Status> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use tonic::Code;
 
     #[test]
     fn only_a_reset_can_move_the_cursor_past_a_gap_or_back_over_old_bytes() {

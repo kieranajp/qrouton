@@ -5,6 +5,7 @@ fn main() -> std::io::Result<()> {
             "../proto/qrouton/v1/workbench.proto",
             "../proto/qrouton/v1/events.proto",
             "../proto/qrouton/v1/sessions.proto",
+            "../proto/qrouton/v1/settings.proto",
         ],
         &["../proto"],
     )

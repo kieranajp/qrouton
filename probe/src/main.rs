@@ -1,7 +1,5 @@
 mod client;
-mod v1 {
-    tonic::include_proto!("qrouton.v1");
-}
+use qrouton_probe::PROTOCOL;
 
 use client::Client;
 use serde_json::json;
@@ -28,7 +26,7 @@ async fn main() -> io::Result<ExitCode> {
             .to_string_lossy()
             .parse()
             .map_err(|_| io::Error::other("invalid protocol"))?,
-        None => 2,
+        None => PROTOCOL,
     };
     let mut client = Client::new(socket.into(), protocol);
     if let Err(err) = client.connect().await {
