@@ -339,6 +339,7 @@ type SessionBrief struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	Text          string                 `protobuf:"bytes,1,opt,name=text,proto3" json:"text,omitempty"`
 	At            string                 `protobuf:"bytes,2,opt,name=at,proto3" json:"at,omitempty"`
+	PlainText     bool                   `protobuf:"varint,3,opt,name=plain_text,json=plainText,proto3" json:"plain_text,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -385,6 +386,13 @@ func (x *SessionBrief) GetAt() string {
 		return x.At
 	}
 	return ""
+}
+
+func (x *SessionBrief) GetPlainText() bool {
+	if x != nil {
+		return x.PlainText
+	}
+	return false
 }
 
 type PullRequestList struct {
@@ -1894,10 +1902,12 @@ const file_qrouton_v1_status_proto_rawDesc = "" +
 	"\x0eSessionSummary\x12\x12\n" +
 	"\x04text\x18\x01 \x01(\tR\x04text\x12\x14\n" +
 	"\x05stage\x18\x02 \x01(\tR\x05stage\x12\x0e\n" +
-	"\x02at\x18\x03 \x01(\tR\x02at\"2\n" +
+	"\x02at\x18\x03 \x01(\tR\x02at\"Q\n" +
 	"\fSessionBrief\x12\x12\n" +
 	"\x04text\x18\x01 \x01(\tR\x04text\x12\x0e\n" +
-	"\x02at\x18\x02 \x01(\tR\x02at\"e\n" +
+	"\x02at\x18\x02 \x01(\tR\x02at\x12\x1d\n" +
+	"\n" +
+	"plain_text\x18\x03 \x01(\bR\tplainText\"e\n" +
 	"\x0fPullRequestList\x123\n" +
 	"\x05items\x18\x01 \x03(\v2\x1d.qrouton.v1.GitHubPullRequestR\x05items\x12\x1d\n" +
 	"\n" +

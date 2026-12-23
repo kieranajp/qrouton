@@ -12,7 +12,7 @@
   /** @type {{summary: import("../src/lib/overview/summary.js").SessionSummary, pullRequests: PullRequestList,
    * brief: Brief, todoDocuments: TodoDocument[]}} */
   let { summary, pullRequests, brief, todoDocuments } = $props();
-  window.pushBrief = (text) => brief = { text, at: new Date().toISOString() };
+  window.pushBrief = (text) => brief = { text, plainText: false, at: new Date().toISOString() };
   let added = $state(0);
   window.overviewAdded = () => added;
 </script>

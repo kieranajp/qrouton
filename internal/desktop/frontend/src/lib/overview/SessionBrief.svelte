@@ -13,7 +13,11 @@
 {#if shown}
   <details class="brief" open>
     <summary>Brief {#if shown.meta}<span class="meta">{shown.meta}</span>{/if}</summary>
-    <div class="prose">{@html html}</div>
+    {#if brief?.plainText}
+      <div class="prose plain">{text}</div>
+    {:else}
+      <div class="prose">{@html html}</div>
+    {/if}
   </details>
 {/if}
 
@@ -58,6 +62,7 @@
     padding-left: 1.4em;
   }
 
+  .plain,
   .prose :global(pre) {
     white-space: pre-wrap;
   }

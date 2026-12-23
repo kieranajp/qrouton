@@ -46,6 +46,7 @@ message SessionSummary {
 message SessionBrief {
   string text = 1;
   string at = 2;
+  bool plain_text = 3;
 }
 
 message PullRequestList {

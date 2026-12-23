@@ -156,7 +156,7 @@ func TestReadCopiesLegacyDigest(t *testing.T) {
 	at := time.Date(2026, 10, 11, 14, 58, 14, 0, time.UTC)
 	dir := sessionDir(t, t.TempDir(), session.Manifest{Slug: "told",
 		Digest: session.Digest{Text: "Plan written.\nWaiting on approval.", At: at}})
-	want := SessionBrief{Text: "Plan written.\nWaiting on approval.", At: "2026-10-11T14:58:14Z"}
+	want := SessionBrief{PlainText: true, Text: "Plan written.\nWaiting on approval.", At: "2026-10-11T14:58:14Z"}
 	if got := Read(dir).SessionBrief; got != want {
 		t.Fatalf("session brief = %#v, want %#v", got, want)
 	}

@@ -101,7 +101,7 @@ const parser = unified().use([remarkParse, remarkFrontmatter, remarkGfm]);
 // Overview is read-only. Keep link labels without navigation or remote embeds.
 const prose = parser().use(remarkRehype).use(rehypeSanitize, {
   ...SCHEMA,
-  tagNames: SCHEMA.tagNames?.filter((tag) => !["a", "img", "input"].includes(tag)),
+  tagNames: SCHEMA.tagNames?.filter((tag) => !["a", "img"].includes(tag)),
 }).use(rehypeStringify);
 
 /** @param {string} markdown */

@@ -677,6 +677,7 @@
   },
   "SessionBrief": {
     "at": "",
+    "plainText": false,
     "text": ""
   },
   "SessionDocument": {

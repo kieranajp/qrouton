@@ -155,8 +155,10 @@ const pulls = {
 };
 const pullRequests = pulls[params.get("pulls") ?? "none"];
 const briefs = {
-  none: { text: "", at: "" },
+  none: { text: "", at: "", plainText: false },
+  legacy: { text: "Changed <button> to <a>.\nWaiting on approval.", at: minutesAgo(4), plainText: true },
   lines: {
+    plainText: false,
     text: "## Intent\nPreserve **refunds**.\n\n- Keep retries bounded.\n\n<script>alert(1)</script>\n\n![external](https://example.org/a.png)",
     at: minutesAgo(4),
   },

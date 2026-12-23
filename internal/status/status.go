@@ -81,10 +81,11 @@ type SessionSummary struct {
 	At    string `json:"at"`
 }
 
-// SessionBrief carries the Markdown and its RFC 3339 modification time.
+// SessionBrief carries Markdown unless it came from a legacy plain-text digest.
 type SessionBrief struct {
-	Text string `json:"text"`
-	At   string `json:"at"`
+	PlainText bool   `json:"plainText"`
+	Text      string `json:"text"`
+	At        string `json:"at"`
 }
 
 // PullRequestList is the shown session's pull requests. SignedOut means GitHub
@@ -310,7 +311,7 @@ func sessionBrief(root string, d session.Digest) SessionBrief {
 		return SessionBrief{}
 	}
 
-	out := SessionBrief{Text: d.Text}
+	out := SessionBrief{Text: d.Text, PlainText: d.Text != ""}
 	if !d.At.IsZero() {
 		out.At = d.At.Format(time.RFC3339)
 	}

@@ -416,6 +416,23 @@ test("the brief below the headline renders safe Markdown and collapses", async (
   await expect(brief.locator("h2")).toBeVisible();
 });
 
+test("brief checklists distinguish completed and open work without allowing edits", async ({ page }) => {
+  await open(page);
+  await page.evaluate(() => window.pushBrief("- [x] Deploy\n- [ ] Verify"));
+  const tasks = page.locator(".brief").getByRole("checkbox");
+  await expect(tasks).toHaveCount(2);
+  await expect(tasks.first()).toBeChecked();
+  await expect(tasks.last()).not.toBeChecked();
+  await expect(tasks.first()).toBeDisabled();
+  await expect(tasks.last()).toBeDisabled();
+});
+
+test("legacy digests keep literal tags and visible line breaks", async ({ page }) => {
+  await open(page, "?brief=legacy");
+  const prose = page.locator(".brief .prose");
+  expect(await prose.innerText()).toBe("Changed <button> to <a>.\nWaiting on approval.");
+});
+
 test("the brief follows status updates without reopening a collapsed section", async ({ page }) => {
   await open(page);
   const brief = page.locator(".brief");
