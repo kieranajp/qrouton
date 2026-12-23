@@ -189,6 +189,7 @@ func (h *Hub) subscribeView(client string, req *qroutonv1.SubscribeRequest) (sub
 		pending: map[uint64]chan *qroutonv1.CapabilityServiceAnswerRequest{}}
 	h.subs[client] = sub
 	if req.Session != nil || known.view {
+		returning := known.view
 		known.view = true
 		sub.viewState = &known.viewState
 		if req.Session != nil && !sub.moved {
@@ -196,10 +197,12 @@ func (h *Hub) subscribeView(client string, req *qroutonv1.SubscribeRequest) (sub
 		}
 		sub.moved = false
 		known.wantsHost = req.GetFollowHost()
-		if known.wantsHost && h.follower == "" {
+		if known.wantsHost && h.follower == "" && returning {
+			h.followLocked(sub)
+		} else if known.wantsHost && h.follower == "" {
 			h.follower = client
 		}
-		if h.follower == client {
+		if h.follower == client && !sub.follow {
 			if known.wantsHost {
 				sub.follow, sub.slug = true, h.host
 			} else {
