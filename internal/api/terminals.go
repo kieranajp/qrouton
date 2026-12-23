@@ -13,6 +13,8 @@ type terminalService struct {
 	qroutonv1.UnimplementedTerminalServiceServer
 	core *core.Core
 	hub  *Hub
+	// writes counts the PTY writes under way, which end with their PTY.
+	writes sync.WaitGroup
 }
 
 func (t *terminalService) conversation(id string) bool {
@@ -21,10 +23,11 @@ func (t *terminalService) conversation(id string) bool {
 }
 
 // Each control lasts as long as one terminal. The hub lock protects its
-// fields. input serialises the grant check with PTY I/O, so a takeover waits
-// for an old write without making the hub or any other terminal wait.
+// fields. changes serialises who drives and at what size. writes orders input,
+// and a full PTY can hold it forever, so nothing that takes changes waits for it.
 type control struct {
-	input    sync.Mutex
+	changes  sync.Mutex
+	writes   sync.Mutex
 	owner    string
 	revision uint64
 }
@@ -81,13 +84,11 @@ func (t *terminalService) Attach(ctx context.Context, req *qroutonv1.AttachReque
 	}
 	var reply *qroutonv1.AttachResponse
 	err := attach(id, req.FromOffset, func(out core.Output) bool {
-		event := terminalOutput(kind, id, out)
-		event.GetTerminalOutput().Lifetime = h.lifetime(id)
-		h.mu.Lock()
-		defer h.mu.Unlock()
-		if !h.deliverLocked(sub, event) {
+		if !h.replay(sub, kind, id, out) {
 			return false
 		}
+		h.mu.Lock()
+		defer h.mu.Unlock()
 		c := h.controls[id]
 		if c == nil {
 			c = &control{}
@@ -109,6 +110,14 @@ func (t *terminalService) Attach(ctx context.Context, req *qroutonv1.AttachReque
 	return reply, nil
 }
 
+func (h *Hub) replay(sub *subscriber, kind core.TerminalKind, id string, out core.Output) bool {
+	event := terminalOutput(kind, id, out)
+	event.GetTerminalOutput().Lifetime = h.lifetime(id)
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	return h.deliverLocked(sub, event)
+}
+
 type target interface {
 	GetTerminalId() string
 	GetLifetime() string
@@ -119,24 +128,41 @@ type grant interface {
 	GetGeneration() uint64
 }
 
-func (h *Hub) input(ctx context.Context, req target, op func(*control, *subscriber) error) error {
+func (h *Hub) controlFor(ctx context.Context, req target) (*control, *subscriber, error) {
 	id := req.GetTerminalId()
 	if req.GetLifetime() != h.lifetime(id) {
-		return ErrLifetime
+		return nil, nil, ErrLifetime
 	}
-	h.mu.Lock()
-	sub, c := h.subs[clientID(ctx)], h.controls[id]
-	h.mu.Unlock()
-	if sub == nil {
-		return ErrNoSubscriber
-	}
-	if c == nil {
-		return ErrNoControl
-	}
-	c.input.Lock()
-	defer c.input.Unlock()
 	h.mu.Lock()
 	defer h.mu.Unlock()
+	sub, c := h.subs[clientID(ctx)], h.controls[id]
+	if sub == nil {
+		return nil, nil, ErrNoSubscriber
+	}
+	if c == nil {
+		return nil, nil, ErrNoControl
+	}
+	return c, sub, h.allowLocked(c, sub, req)
+}
+
+// change runs op with h.mu held and req's claim on the terminal checked.
+func (h *Hub) change(ctx context.Context, req target, op func(*control, *subscriber) error) error {
+	c, sub, err := h.controlFor(ctx, req)
+	if err != nil {
+		return err
+	}
+	c.changes.Lock()
+	defer c.changes.Unlock()
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	if err := h.allowLocked(c, sub, req); err != nil {
+		return err
+	}
+	return op(c, sub)
+}
+
+func (h *Hub) allowLocked(c *control, sub *subscriber, req target) error {
+	id := req.GetTerminalId()
 	if sub != h.subs[sub.client] {
 		return ErrNoSubscriber
 	}
@@ -147,11 +173,10 @@ func (h *Hub) input(ctx context.Context, req target, op func(*control, *subscrib
 	if g, ok := req.(grant); ok && (c.owner != sub.client || c.revision != g.GetGeneration()) {
 		return ErrNoControl
 	}
-	return op(c, sub)
+	return nil
 }
 
-// A PTY write or startup may block. Leave input locked, but let pumps and
-// subscribers make progress.
+// Starting or sizing a PTY takes time. Let pumps and subscribers make progress.
 func (h *Hub) unlocked(op func() error) error {
 	h.mu.Unlock()
 	defer h.mu.Lock()
@@ -168,7 +193,7 @@ func (t *terminalService) AcquireControl(ctx context.Context, req *qroutonv1.Acq
 	}
 	h, id := t.hub, req.GetTerminalId()
 	reply := &qroutonv1.AcquireControlResponse{}
-	err := h.input(ctx, req, func(c *control, sub *subscriber) error {
+	err := h.change(ctx, req, func(c *control, sub *subscriber) error {
 		if !sub.attached[id] {
 			return ErrNoControl
 		}
@@ -189,7 +214,12 @@ func (t *terminalService) AcquireControl(ctx context.Context, req *qroutonv1.Acq
 			return err
 		}
 		reply.Generation, reply.Revision = c.revision, c.revision
-		return nil
+		if t.conversation(id) {
+			return nil
+		}
+		return h.unlocked(func() error {
+			return t.core.Windows.ServeDriver(id, func(out core.Output) bool { return h.replay(sub, core.TerminalTab, id, out) })
+		})
 	})
 	return reply, err
 }
@@ -209,14 +239,14 @@ func (h *Hub) finishDriveLocked(id string, c *control, client string) error {
 }
 
 func (t *terminalService) ReleaseControl(ctx context.Context, req *qroutonv1.ReleaseControlRequest) (*qroutonv1.ReleaseControlResponse, error) {
-	return &qroutonv1.ReleaseControlResponse{}, t.hub.input(ctx, req, func(c *control, sub *subscriber) error {
+	return &qroutonv1.ReleaseControlResponse{}, t.hub.change(ctx, req, func(c *control, sub *subscriber) error {
 		t.hub.transferLocked(req.GetTerminalId(), c, "")
 		return nil
 	})
 }
 
 func (t *terminalService) Detach(ctx context.Context, req *qroutonv1.DetachRequest) (*qroutonv1.DetachResponse, error) {
-	return &qroutonv1.DetachResponse{}, t.hub.input(ctx, req, func(c *control, sub *subscriber) error {
+	return &qroutonv1.DetachResponse{}, t.hub.change(ctx, req, func(c *control, sub *subscriber) error {
 		id := req.GetTerminalId()
 		delete(sub.attached, id)
 		if c.owner == sub.client {
@@ -235,16 +265,41 @@ func (t *terminalService) fixedLine(ctx context.Context, g grant) func(string, [
 	}
 }
 
+// write returns when its caller goes, even if the PTY has yet to take the data.
 func (t *terminalService) write(ctx context.Context, g grant, data []byte) error {
+	c, sub, err := t.hub.controlFor(ctx, g)
+	if err != nil {
+		return err
+	}
+	done := make(chan error, 1)
+	t.writes.Go(func() { done <- t.writeAs(ctx, c, sub, g, data) })
+	select {
+	case err := <-done:
+		return err
+	case <-ctx.Done():
+		return ctx.Err()
+	}
+}
+
+// writeAs checks the grant once its turn comes, so input queued behind a
+// blocked write is refused if another client took over meanwhile.
+func (t *terminalService) writeAs(ctx context.Context, c *control, sub *subscriber, g grant, data []byte) error {
+	c.writes.Lock()
+	defer c.writes.Unlock()
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	t.hub.mu.Lock()
+	err := t.hub.allowLocked(c, sub, g)
+	t.hub.mu.Unlock()
+	if err != nil {
+		return err
+	}
 	id := g.GetTerminalId()
-	return t.hub.input(ctx, g, func(*control, *subscriber) error {
-		return t.hub.unlocked(func() error {
-			if t.conversation(id) {
-				return t.core.Term.Write(id, data)
-			}
-			return t.core.Windows.Write(id, data)
-		})
-	})
+	if t.conversation(id) {
+		return t.core.Term.Write(id, data)
+	}
+	return t.core.Windows.Write(id, data)
 }
 
 func (t *terminalService) Write(ctx context.Context, req *qroutonv1.WriteRequest) (*qroutonv1.WriteResponse, error) {
@@ -256,7 +311,7 @@ func (t *terminalService) Resize(ctx context.Context, req *qroutonv1.ResizeReque
 		return nil, ErrNoSize
 	}
 	id, cols, rows := req.GetTerminalId(), int(req.GetSize().GetCols()), int(req.GetSize().GetRows())
-	return &qroutonv1.ResizeResponse{}, t.hub.input(ctx, req, func(*control, *subscriber) error {
+	return &qroutonv1.ResizeResponse{}, t.hub.change(ctx, req, func(*control, *subscriber) error {
 		return t.hub.unlocked(func() error {
 			if t.conversation(id) {
 				return t.core.Term.Resize(id, cols, rows)

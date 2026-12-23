@@ -11,7 +11,8 @@ service TerminalService {
   rpc Attach(AttachRequest) returns (AttachResponse);
   rpc Detach(DetachRequest) returns (DetachResponse);
   // AcquireControl starts an idle PTY. An attached observer may take over
-  // explicitly. The grant belongs to this client and this terminal alone.
+  // explicitly. The grant belongs to this client and this terminal alone. It
+  // never waits for input the previous driver has in flight.
   rpc AcquireControl(AcquireControlRequest) returns (AcquireControlResponse);
   rpc ReleaseControl(ReleaseControlRequest) returns (ReleaseControlResponse);
   rpc Write(WriteRequest) returns (WriteResponse);
@@ -119,6 +120,7 @@ message TerminalOutput {
   TerminalKind kind = 2;
   bytes data = 3 [json_name = "encoded"];
   bool replay = 4;
+  // A replay to the terminal's first driver, which answers the queries in it.
   bool first = 5;
   optional int32 exit_code = 6 [json_name = "exit_code"];
   uint64 offset = 7;

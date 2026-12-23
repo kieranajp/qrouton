@@ -4,7 +4,6 @@ import (
 	"context"
 
 	qroutonv1 "github.com/kieranajp/qrouton/internal/api/gen/qrouton/v1"
-	"github.com/kieranajp/qrouton/internal/config"
 	"github.com/kieranajp/qrouton/internal/core"
 )
 
@@ -30,24 +29,15 @@ func (s *settingsService) AdjustUIScale(ctx context.Context, req *qroutonv1.Sett
 	h := s.remote.hub
 	h.mu.Lock()
 	id := clientID(ctx)
-	sub := h.subs[id]
-	if known := h.byID[id]; sub == nil && known != nil && known.view {
-		h.mu.Unlock()
-		return nil, ErrNoStream
-	}
-	if sub != nil && sub.viewState != nil && !sub.follow {
+	if known := h.byID[id]; known != nil && known.view && h.follower != id {
 		defer h.mu.Unlock()
-		c := h.byID[sub.client]
-		if c.scale == 0 {
-			c.scale = config.UIScaleDefault
-		}
-		scale, err := core.NextUIScale(c.scale, req.GetAction())
+		scale, err := core.NextUIScale(known.scale, req.GetAction())
 		if err != nil {
 			return nil, err
 		}
-		if scale != c.scale {
-			c.scale = scale
-			h.deliverLocked(sub, &qroutonv1.Event{Payload: &qroutonv1.Event_UiScale{UiScale: &qroutonv1.UIScaleChanged{Scale: int32(scale)}}})
+		if scale != known.scale {
+			known.scale = scale
+			h.deliverLocked(h.subs[id], &qroutonv1.Event{Payload: &qroutonv1.Event_UiScale{UiScale: &qroutonv1.UIScaleChanged{Scale: int32(scale)}}})
 		}
 		return &qroutonv1.SettingsServiceAdjustUIScaleResponse{Scale: int32(scale)}, nil
 	}

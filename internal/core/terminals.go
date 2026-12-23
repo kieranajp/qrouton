@@ -85,28 +85,48 @@ func (t *terminals) attach(id string, from *uint64, deliver Deliver) error {
 		return err
 	}
 	return terminal.stream.attach(from, func(out Output) error {
-		var process *PTY
 		var state *workbench.TerminalState
-		var first bool
 		if err := t.registry.with(id, func(window *agentWindow) error {
 			if content, ok := window.terminal(); !ok || content != terminal {
 				return noSuchWindow(id)
 			}
-			process, state = terminal.process, terminal.state()
-			first = !terminal.served
+			state = terminal.state()
 			return nil
 		}); err != nil {
 			return err
 		}
-		running := process != nil && !process.Done()
-		out.First, out.ExitCode = running && first, state.ExitCode
-		if !deliver(out) || !running {
+		out.ExitCode = state.ExitCode
+		deliver(out)
+		return nil
+	})
+}
+
+// serve replays a running terminal to the first client that drives it. Its
+// program may still be waiting on a query only a driver can answer.
+func (t *terminals) serve(id string, deliver Deliver) error {
+	var terminal *terminalContent
+	unserved := func() bool {
+		waiting := false
+		_ = t.registry.with(id, func(window *agentWindow) error {
+			content, ok := window.terminal()
+			terminal, waiting = content, ok && !content.served && content.process != nil && !content.process.Done()
+			return nil
+		})
+		return waiting
+	}
+	if !unserved() {
+		return nil
+	}
+	return terminal.stream.attach(nil, func(out Output) error {
+		if !unserved() {
 			return nil
 		}
-		_ = t.registry.with(id, func(window *agentWindow) error {
-			if content, ok := window.terminal(); ok && content == terminal {
-				terminal.served = true
-			}
+		out.First, out.Reset = true, true
+		if !deliver(out) {
+			return nil
+		}
+		_ = t.registry.with(id, func(*agentWindow) error {
+			terminal.served = true
 			return nil
 		})
 		return nil

@@ -174,6 +174,11 @@ func (w *Windows) Drive(id string, size Size) error {
 	return w.terminals.drive(id, size)
 }
 
+// ServeDriver replays a tab to its new driver, unless another drove it before.
+func (w *Windows) ServeDriver(id string, deliver Deliver) error {
+	return w.terminals.serve(id, deliver)
+}
+
 // SessionTerminal is one terminal a session holds. Size is nil while it has no process.
 type SessionTerminal struct {
 	ID   string
@@ -259,11 +264,20 @@ func (w *Windows) stopAll() {
 }
 
 func (w *Windows) FocusAsset(slug, id string, index int) (workbench.AssetSelection, error) {
+	return w.focusAssetBySlug(slug, id, index, true)
+}
+
+// FocusAssetInView leaves the choice of tab to the view that asked.
+func (w *Windows) FocusAssetInView(slug, id string, index int) (workbench.AssetSelection, error) {
+	return w.focusAssetBySlug(slug, id, index, false)
+}
+
+func (w *Windows) focusAssetBySlug(slug, id string, index int, selects bool) (workbench.AssetSelection, error) {
 	owner := w.sessions.BySlug(slug)
 	if owner == nil {
 		return workbench.AssetSelection{}, UnknownSession(slug)
 	}
-	return w.focusAsset(owner, id, index)
+	return w.focusAsset(owner, id, index, selects)
 }
 
 // OpenDeckAsset opens a file beside the deck the token's window shows. The path

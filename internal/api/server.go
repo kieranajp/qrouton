@@ -32,6 +32,7 @@ type InProcess struct {
 	remote *Remote
 	server *grpc.Server
 	served sync.WaitGroup
+	writes *sync.WaitGroup
 	once   sync.Once
 
 	mu          sync.Mutex
@@ -66,6 +67,7 @@ func Serve(kernel *core.Core, remote *Remote, socket, build string) (*InProcess,
 	}
 	listener := bufconn.Listen(bufferSize)
 	hub, ids := remote.hub, &remote.hub.clients
+	hub.adopted = func() { kernel.Sessions.Follow(hub.followed) }
 	server := grpc.NewServer(
 		grpc.WaitForHandlers(true),
 		grpc.MaxRecvMsgSize(maxMessage),
@@ -94,7 +96,7 @@ func Serve(kernel *core.Core, remote *Remote, socket, build string) (*InProcess,
 	if kernel.Ollama != nil {
 		qroutonv1.RegisterOllamaServiceServer(server, &ollamaService{ollama: kernel.Ollama})
 	}
-	p := &InProcess{core: kernel, remote: remote, server: server, browserGrace: browserShutdownGrace}
+	p := &InProcess{core: kernel, remote: remote, server: server, writes: &terminals.writes, browserGrace: browserShutdownGrace}
 	p.serve(listener)
 	conn, err := dial(func(ctx context.Context, _ string) (net.Conn, error) { return listener.DialContext(ctx) })
 	if err != nil {
@@ -174,6 +176,8 @@ func (p *InProcess) Close() {
 		}
 		p.server.Stop()
 		p.served.Wait()
+		p.remote.hub.adopting.Wait()
 		p.core.Shutdown()
+		p.writes.Wait()
 	})
 }

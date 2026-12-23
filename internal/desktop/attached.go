@@ -20,7 +20,7 @@ func newTerminals(client qroutonv1.TerminalServiceClient) *terminals {
 	return &terminals{TerminalServiceClient: client, mounted: map[string]*mount{}}
 }
 
-func (t *terminals) mount(id string) {
+func (t *terminals) mount(id string, size *qroutonv1.TerminalSize) *mount {
 	t.mu.Lock()
 	defer t.mu.Unlock()
 	t.marks++
@@ -29,7 +29,18 @@ func (t *terminals) mount(id string) {
 		m = &mount{}
 		t.mounted[id] = m
 	}
-	m.at = t.marks
+	m.at, m.size = t.marks, size
+	return m
+}
+
+func (t *terminals) resized(id string, size *qroutonv1.TerminalSize) *mount {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	m := t.mounted[id]
+	if m != nil {
+		m.size = size
+	}
+	return m
 }
 
 func (t *terminals) unmount(id string) {
@@ -71,9 +82,16 @@ func (t *terminals) mountedOf(mark uint64, listed []*qroutonv1.SessionTerminal) 
 }
 
 type mount struct {
+	// calls serialises the calls that drive this terminal, so each sends the
+	// newest size and none undoes a later one.
+	calls sync.Mutex
+
 	at uint64
 	grant
-	pending *qroutonv1.TerminalSize
+	// size is what the page last asked for, kept while another client drives.
+	size *qroutonv1.TerminalSize
+	// sent is the size the core has from this client's current grant.
+	sent *qroutonv1.TerminalSize
 }
 
 type grant struct {
@@ -81,13 +99,31 @@ type grant struct {
 	generation, revision uint64
 }
 
-func (t *terminals) current(id string) mount {
+func (t *terminals) current(id string) grant {
 	t.mu.Lock()
 	defer t.mu.Unlock()
 	if m := t.mounted[id]; m != nil {
-		return *m
+		return m.grant
 	}
-	return mount{}
+	return grant{}
+}
+
+func (t *terminals) mounting(id string) *mount {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	return t.mounted[id]
+}
+
+func (t *terminals) wanted(m *mount) (size *qroutonv1.TerminalSize, held grant, settled bool) {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	return m.size, m.grant, m.generation != 0 && m.sent == m.size
+}
+
+func (t *terminals) applied(m *mount, size *qroutonv1.TerminalSize) {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	m.sent = size
 }
 
 // A delayed stream notification can follow an acquire reply, or a late

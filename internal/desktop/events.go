@@ -4,6 +4,7 @@ import (
 	"context"
 	"log"
 	"strconv"
+	"sync"
 	"time"
 
 	"github.com/kieranajp/qrouton/internal/api"
@@ -31,11 +32,15 @@ type translator struct {
 	covered      uint64
 }
 
-type eventStream = grpc.ServerStreamingClient[qroutonv1.SubscribeResponse]
+// eventStream holds its call open until end, whether or not it is read.
+type eventStream struct {
+	grpc.ServerStreamingClient[qroutonv1.SubscribeResponse]
+	end context.CancelFunc
+}
 
 // subscribe returns once the core has registered the stream, so nothing
 // published after it is missed.
-func (t *translator) subscribe(ctx context.Context) (eventStream, error) {
+func (t *translator) subscribe(ctx context.Context) (*eventStream, error) {
 	stream, err := t.openStream(ctx)
 	if status.Code(err) == codes.Unauthenticated {
 		changed, err := t.reg.hello(ctx)
@@ -50,7 +55,13 @@ func (t *translator) subscribe(ctx context.Context) (eventStream, error) {
 	return stream, err
 }
 
-func (t *translator) openStream(ctx context.Context) (eventStream, error) {
+func (t *translator) openStream(ctx context.Context) (opened *eventStream, err error) {
+	ctx, end := context.WithCancel(ctx)
+	defer func() {
+		if err != nil {
+			end()
+		}
+	}()
 	req := &qroutonv1.SubscribeRequest{AfterSeq: t.after}
 	if t.chrome != nil {
 		req.Session, req.FollowHost = t.chrome.target(), true
@@ -73,11 +84,14 @@ func (t *translator) openStream(ctx context.Context) (eventStream, error) {
 			t.after, _ = strconv.ParseUint(seq[0], 10, 64)
 		}
 	}
-	return stream, nil
+	return &eventStream{ServerStreamingClient: stream, end: end}, nil
 }
 
 // run delivers stream until it ends, then resubscribes until ctx is done.
-func (t *translator) run(ctx context.Context, stream eventStream) {
+func (t *translator) run(ctx context.Context, stream *eventStream) {
+	logged := false
+	var regaining sync.WaitGroup
+	defer regaining.Wait()
 	for {
 		// The stream is already registered, so it buffers events while the snapshot is in flight.
 		err := t.snapshot(ctx)
@@ -87,6 +101,7 @@ func (t *translator) run(ctx context.Context, stream eventStream) {
 			if err != nil {
 				break
 			}
+			logged = false
 			t.after = resp.GetEvent().GetSeq()
 			event := resp.GetEvent()
 			if event.GetResync() != nil {
@@ -102,6 +117,18 @@ func (t *translator) run(ctx context.Context, stream eventStream) {
 			} else {
 				t.deliver(event)
 			}
+			if change := event.GetTerminalControl(); change != nil && !change.GetControlled() {
+				regaining.Go(func() {
+					if err := t.terminals.regain(ctx, change.GetTerminalId(), change.GetLifetime()); err != nil && ctx.Err() == nil {
+						log.Printf(regainLogFormat, change.GetTerminalId(), err)
+					}
+				})
+			}
+		}
+		stream.end()
+		if ctx.Err() == nil && !logged {
+			log.Printf(streamEndedLogFormat, err)
+			logged = true
 		}
 		for {
 			select {
@@ -141,8 +168,8 @@ func (t *translator) snapshot(ctx context.Context) error {
 	return nil
 }
 
-// Reattach even idle mounts. Replay the whole ring and only retry sizing
-// for a Start that could not reach a live stream.
+// Reattach even idle mounts. Replay the whole ring, then start or size what
+// nobody else drives, as the page's own Start would have.
 func (t *translator) reattach(ctx context.Context) {
 	mark := t.terminals.mountMark()
 	listed, err := t.windows.ListTerminals(ctx, &qroutonv1.ListTerminalsRequest{})
@@ -158,7 +185,11 @@ func (t *translator) reattach(ctx context.Context) {
 		if !mounted[id] {
 			continue
 		}
-		err := t.terminals.observe(ctx, id, terminal.GetLifetime())
+		m := t.terminals.mounting(id)
+		if m == nil {
+			continue
+		}
+		err := t.terminals.observe(ctx, m, id, terminal.GetLifetime())
 		switch status.Code(err) {
 		case codes.OK:
 		case codes.NotFound:

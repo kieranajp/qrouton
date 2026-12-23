@@ -144,7 +144,7 @@ func TestAReplayedTabListCannotForgetTheChoiceMadeAfterIt(t *testing.T) {
 		t.Fatal(err)
 	}
 	h.unsubscribe(sub)
-	if got := h.projectTabs(ctx, current).GetSelected(); got != "two" {
+	if got := h.projectTabs(ctx, current, 0).GetSelected(); got != "two" {
 		t.Fatalf("while reconnecting, selected %q", got)
 	}
 	_, replay, _, _ := h.subscribeView(id, &qroutonv1.SubscribeRequest{Session: &slug, AfterSeq: seen})
@@ -155,7 +155,7 @@ func TestAReplayedTabListCannotForgetTheChoiceMadeAfterIt(t *testing.T) {
 	if err := h.selectTab(ctx, slug, "two"); err == nil {
 		t.Fatal("selected a closed tab")
 	}
-	if got := h.projectTabs(ctx, current).GetSelected(); got != "one" {
+	if got := h.projectTabs(ctx, current, 0).GetSelected(); got != "one" {
 		t.Fatalf("kept closed tab %q selected", got)
 	}
 }
