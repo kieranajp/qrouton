@@ -1,0 +1,380 @@
+use alacritty_terminal::{
+    Term,
+    event::{Event, EventListener, WindowSize},
+    grid::{Dimensions, Scroll},
+    index::{Column, Line, Point, Side},
+    selection::{Selection, SelectionType},
+    term::Config,
+    vte::ansi::{Processor, Rgb},
+};
+use qrouton_probe::v1;
+use std::sync::{Arc, Mutex, mpsc};
+
+const ACK_STEP: u64 = 64 * 1024;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Size {
+    pub cols: usize,
+    pub rows: usize,
+}
+
+impl Default for Size {
+    fn default() -> Self {
+        Self { cols: 80, rows: 24 }
+    }
+}
+
+impl Dimensions for Size {
+    fn total_lines(&self) -> usize {
+        self.rows
+    }
+    fn screen_lines(&self) -> usize {
+        self.rows
+    }
+    fn columns(&self) -> usize {
+        self.cols
+    }
+}
+
+impl From<Size> for v1::TerminalSize {
+    fn from(size: Size) -> Self {
+        Self {
+            cols: size.cols as i32,
+            rows: size.rows as i32,
+        }
+    }
+}
+
+pub struct Listener(mpsc::Sender<Event>);
+impl EventListener for Listener {
+    fn send_event(&self, event: Event) {
+        if matches!(
+            event,
+            Event::PtyWrite(_) | Event::TextAreaSizeRequest(_) | Event::ColorRequest(..)
+        ) {
+            let _ = self.0.send(event);
+        }
+    }
+}
+
+pub struct Screen {
+    pub term: Term<Listener>,
+    parser: Processor,
+    replies: mpsc::Receiver<Event>,
+    pub size: Size,
+}
+
+impl Screen {
+    fn new(size: Size) -> Self {
+        let (send, replies) = mpsc::channel();
+        Self {
+            term: Term::new(Config::default(), &size, Listener(send)),
+            parser: Processor::new(),
+            replies,
+            size,
+        }
+    }
+
+    pub fn resize(&mut self, size: Size) {
+        if self.size != size {
+            self.size = size;
+            self.term.resize(size);
+        }
+    }
+
+    pub fn scroll(&mut self, scroll: Scroll) {
+        self.term.scroll_display(scroll);
+    }
+
+    pub fn select(&mut self, col: usize, row: usize, start: bool) {
+        let point = Point::new(
+            Line(row.min(self.size.rows - 1) as i32 - self.term.grid().display_offset() as i32),
+            Column(col.min(self.size.cols - 1)),
+        );
+        if start {
+            self.term.selection = Some(Selection::new(SelectionType::Simple, point, Side::Left));
+        } else if let Some(sel) = &mut self.term.selection {
+            sel.update(point, Side::Right);
+        }
+    }
+
+    fn parse(&mut self, data: &[u8], reply: bool) -> Vec<u8> {
+        self.parser.advance(&mut self.term, data);
+        // Flush synchronized output before crediting this packet or changing replay permissions.
+        if self.parser.sync_timeout().sync_timeout().is_some() {
+            self.parser.stop_sync(&mut self.term);
+        }
+        let mut bytes = Vec::new();
+        for event in self.replies.try_iter() {
+            if !reply {
+                continue;
+            }
+            let text = match event {
+                Event::PtyWrite(s) => s,
+                Event::TextAreaSizeRequest(format) => format(WindowSize {
+                    num_lines: self.size.rows as u16,
+                    num_cols: self.size.cols as u16,
+                    cell_width: 0,
+                    cell_height: 0,
+                }),
+                Event::ColorRequest(i, format) => {
+                    format(self.term.colors()[i].unwrap_or_else(|| palette(i)))
+                }
+                _ => continue,
+            };
+            bytes.extend_from_slice(text.as_bytes());
+        }
+        bytes
+    }
+
+    pub fn text(&self) -> String {
+        self.term.bounds_to_string(
+            Point::new(self.term.topmost_line(), Column(0)),
+            Point::new(self.term.bottommost_line(), self.term.last_column()),
+        )
+    }
+}
+
+pub fn palette(i: usize) -> Rgb {
+    const ANSI: [u32; 16] = [
+        0x181b22, 0xf07178, 0x92d6a8, 0xf0cd91, 0x78a9ed, 0xc79af2, 0x6ddbd1, 0xc9d1dc, 0x667182,
+        0xff999b, 0xb0f2c0, 0xffe6ae, 0xa5c6fd, 0xe3bbff, 0x91f6e5, 0xf8fafc,
+    ];
+    let color = match i {
+        0..16 => ANSI[i],
+        16..232 => {
+            let n = i - 16;
+            let scale = |v: usize| [0, 95, 135, 175, 215, 255][v % 6];
+            return Rgb {
+                r: scale(n / 36),
+                g: scale(n / 6),
+                b: scale(n),
+            };
+        }
+        232..=255 => (8 + 10 * (i - 232) as u32) * 0x010101,
+        257 => 0x11151c,
+        258 => 0x79dcb7,
+        259..267 => ANSI[i - 259],
+        _ => 0xe4ebf3,
+    };
+    Rgb {
+        r: (color >> 16) as u8,
+        g: (color >> 8) as u8,
+        b: color as u8,
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Target {
+    pub id: String,
+    pub lifetime: String,
+    pub generation: u64,
+}
+
+#[derive(Clone)]
+pub struct Pane {
+    pub target: Target,
+    pub screen: Arc<Mutex<Screen>>,
+    pub exit: Option<i32>,
+}
+
+impl Pane {
+    pub fn writable(&self) -> bool {
+        self.target.generation != 0 && self.exit.is_none()
+    }
+}
+
+pub struct Terminal {
+    pub pane: Pane,
+    pub next: Option<u64>,
+    revision: u64,
+    acked: u64,
+    waiting: bool,
+}
+
+#[derive(Debug)]
+pub enum Output {
+    Skip,
+    Gap,
+    Parsed { ack: Option<u64>, replies: Vec<u8> },
+}
+
+impl Terminal {
+    pub fn new(id: String, lifetime: String, size: Size) -> Self {
+        Self {
+            pane: Pane {
+                target: Target {
+                    id,
+                    lifetime,
+                    generation: 0,
+                },
+                screen: Arc::new(Mutex::new(Screen::new(size))),
+                exit: None,
+            },
+            next: None,
+            revision: 0,
+            acked: 0,
+            waiting: true,
+        }
+    }
+
+    pub fn attach_request(&self) -> v1::AttachRequest {
+        let target = &self.pane.target;
+        v1::AttachRequest {
+            terminal_id: target.id.clone(),
+            lifetime: target.lifetime.clone(),
+            from_offset: self.next,
+            acks: true,
+        }
+    }
+
+    pub fn attached(&mut self, reply: v1::AttachResponse) {
+        self.waiting = true;
+        self.acked = self.next.unwrap_or_default();
+        if reply.lifetime == self.pane.target.lifetime && reply.revision >= self.revision {
+            self.revision = reply.revision;
+            self.pane.target.generation = reply.generation;
+        }
+    }
+
+    pub fn control(&mut self, lifetime: &str, revision: u64, generation: u64) {
+        if lifetime == self.pane.target.lifetime && revision > self.revision {
+            self.revision = revision;
+            self.pane.target.generation = generation;
+        }
+    }
+
+    pub fn output(&mut self, out: &v1::TerminalOutput) -> Output {
+        let target = &self.pane.target;
+        if out.terminal_id != target.id
+            || out.lifetime != target.lifetime
+            || (self.waiting && !out.replay)
+        {
+            return Output::Skip;
+        }
+        if !out.reset && self.next.is_some_and(|next| next != out.offset) {
+            return Output::Gap;
+        }
+        self.waiting = false;
+        let mut screen = self.pane.screen.lock().unwrap();
+        if out.reset {
+            *screen = Screen::new(screen.size);
+            self.pane.exit = None;
+            self.acked = out.offset;
+        }
+        let reply = self.pane.writable() && (!out.replay || out.first);
+        let replies = screen.parse(&out.data, reply);
+        let next = out.offset + out.data.len() as u64;
+        self.next = Some(next);
+        if out.exit_code.is_some() {
+            self.pane.exit = out.exit_code;
+        }
+        let ack =
+            if out.data.is_empty() || next.saturating_sub(self.acked) >= ACK_STEP || out.replay {
+                self.acked = next;
+                Some(next)
+            } else {
+                None
+            };
+        Output::Parsed { ack, replies }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use alacritty_terminal::term::cell::Flags;
+
+    fn terminal() -> Terminal {
+        Terminal::new("tab".into(), "one".into(), Size::default())
+    }
+
+    fn chunk(offset: u64, data: &[u8]) -> v1::TerminalOutput {
+        v1::TerminalOutput {
+            terminal_id: "tab".into(),
+            lifetime: "one".into(),
+            data: data.to_vec(),
+            offset,
+            replay: offset == 0,
+            ..Default::default()
+        }
+    }
+
+    #[test]
+    fn split_utf8_and_escape_sequences_survive_until_a_gap_forces_a_reset() {
+        let mut t = terminal();
+        assert!(t.attach_request().acks);
+        let data = "\x1b[1m界é".as_bytes();
+        for (index, byte) in data.iter().enumerate() {
+            t.output(&chunk(index as u64, &[*byte]));
+        }
+        let next = data.len() as u64;
+        {
+            let mut screen = t.pane.screen.lock().unwrap();
+            let cell = &screen.term.grid()[Line(0)][Column(0)];
+            assert!(cell.flags.contains(Flags::BOLD | Flags::WIDE_CHAR));
+            screen.select(0, 0, true);
+            screen.select(2, 0, false);
+            assert_eq!(screen.term.selection_to_string().as_deref(), Some("界é"));
+        }
+        assert!(matches!(t.output(&chunk(next + 1, b"bad")), Output::Gap));
+        assert_eq!(t.attach_request().from_offset, Some(next));
+        t.output(&chunk(next, b"\x1b["));
+        t.output(&v1::TerminalOutput {
+            reset: true,
+            replay: true,
+            ..chunk(100, b"2J\x1b[?2026hfresh")
+        });
+        let screen = t.pane.screen.lock().unwrap();
+        assert_eq!(screen.text().trim(), "2Jfresh");
+    }
+
+    #[test]
+    fn old_grants_and_ordinary_replay_cannot_answer_terminal_queries() {
+        let mut t = terminal();
+        t.control("one", 4, 4);
+        let query = b"\x1b[6n";
+        let reply = |out| match out {
+            Output::Parsed { replies, .. } => replies,
+            _ => panic!("missing parsed output"),
+        };
+        assert!(reply(t.output(&chunk(0, query))).is_empty());
+        let first = v1::TerminalOutput {
+            first: true,
+            reset: true,
+            ..chunk(0, query)
+        };
+        assert_eq!(reply(t.output(&first)), b"\x1b[1;1R");
+        t.control("one", 5, 0);
+        t.control("one", 4, 4);
+        t.control("other", 7, 7);
+        t.attached(v1::AttachResponse {
+            lifetime: "one".into(),
+            generation: 3,
+            revision: 3,
+        });
+        assert!(!t.pane.writable());
+        assert!(reply(t.output(&first)).is_empty());
+        assert!(matches!(
+            t.output(&v1::TerminalOutput {
+                lifetime: "old".into(),
+                ..first
+            }),
+            Output::Skip
+        ));
+    }
+
+    #[test]
+    fn acks_credit_only_parsed_bytes_at_the_step_and_on_empty_prompts() {
+        let mut t = terminal();
+        let ack = |out| match out {
+            Output::Parsed { ack, .. } => ack,
+            _ => panic!("missing parsed output"),
+        };
+        ack(t.output(&chunk(0, b"start")));
+        assert_eq!(ack(t.output(&chunk(5, &vec![b'a'; 65535]))), None);
+        assert_eq!(ack(t.output(&chunk(65540, b"b"))), Some(65541));
+        assert_eq!(ack(t.output(&chunk(65541, b"c"))), None);
+        assert_eq!(ack(t.output(&chunk(65542, b""))), Some(65542));
+    }
+}

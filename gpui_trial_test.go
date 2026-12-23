@@ -19,6 +19,26 @@ import (
 	"github.com/kieranajp/qrouton/internal/workbench"
 )
 
+func (fixturePorts) Shell(string) []string {
+	return []string{"/bin/sh", "-c", `printf 'shell %s\n' "$$"; export PS1='$ '; exec /bin/sh -i`}
+}
+
+const trialBurst = `
+i=0
+while [ "$i" -lt 300 ]; do
+  printf 'small %03d\n' "$i"
+  i=$((i + 1))
+  sleep 0.006
+done
+i=0
+while [ "$i" -lt 4000 ]; do
+  printf 'bulk %04d 0123456789012345678901234567890123456789\n' "$i"
+  i=$((i + 1))
+done
+printf 'last line of burst\n'
+exit 7
+`
+
 func trialDaemon(t *testing.T, ctx context.Context) string {
 	t.Helper()
 	socket := fixtureSocket(t)
@@ -28,6 +48,9 @@ func trialDaemon(t *testing.T, ctx context.Context) string {
 			t.Fatal(err)
 		}
 		if err := os.WriteFile(filepath.Join(root, "sample.md"), []byte("# Trial notes\n\n"+slug+"\n"), 0600); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(root, "burst.sh"), []byte(trialBurst), 0600); err != nil {
 			t.Fatal(err)
 		}
 		if err := session.WriteManifest(root, session.Manifest{Name: slug, Slug: slug, Mode: session.ModeAssistant}); err != nil {
@@ -111,16 +134,22 @@ func TestGPUITrial(t *testing.T) {
 	t.Setenv("HOME", t.TempDir())
 	path := trialDaemon(t, ctx)
 	if mode == "run" {
-		window := exec.CommandContext(ctx, binary, path)
-		window.Stdout, window.Stderr = os.Stdout, os.Stderr
-		if err := window.Run(); err != nil {
-			t.Fatal(err)
+		windows := 1
+		if os.Getenv("QROUTON_TRIAL_REPEAT") == "1" {
+			windows = 3
+		}
+		for range windows {
+			window := exec.CommandContext(ctx, binary, path)
+			window.Stdout, window.Stderr = os.Stdout, os.Stderr
+			if err := window.Run(); err != nil {
+				t.Fatal(err)
+			}
 		}
 		return
 	}
 
 	tests := exec.CommandContext(ctx, binary, "--format", "pretty")
-	tests.Env = append(os.Environ(), "QROUTON_TRIAL_SOCKET="+path, "QROUTON_TRIAL_OTHER="+trialDaemon(t, ctx))
+	tests.Env = append(os.Environ(), "QROUTON_TRIAL_SOCKET="+path, "QROUTON_TRIAL_OTHER="+trialDaemon(t, ctx), "QROUTON_TRIAL_TERMINALS="+trialDaemon(t, ctx))
 	var result bytes.Buffer
 	tests.Stdout, tests.Stderr = io.MultiWriter(os.Stdout, &result), os.Stderr
 	if err := tests.Run(); err != nil {
@@ -131,6 +160,8 @@ func TestGPUITrial(t *testing.T) {
 		"switching_sessions_leaves_other_clients_on_their_own_views",
 		"snapshot_discards_stale_view_updates_but_keeps_sequence_gaps_and_resync",
 		"expired_client_gets_a_new_identity_and_keeps_its_session",
+		"observer_cannot_drive_and_reopening_keeps_the_same_child",
+		"paced_shell_reaches_the_last_byte_before_exit_and_only_explicit_close_removes_it",
 	} {
 		if !bytes.Contains(result.Bytes(), []byte("test "+name+" ... ok\n")) {
 			t.Errorf("trial integration case did not pass: %s", name)

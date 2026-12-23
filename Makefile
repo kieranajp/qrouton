@@ -115,7 +115,7 @@ trial-check: front
 
 trial-run: front
 	cd trial && cargo build --locked
-	QROUTON_TEST_TRIAL=run go test -timeout 0 -count=1 -v -run '^TestGPUITrial$$' .
+	QROUTON_TRIAL_REPEAT="$(REPEAT)" QROUTON_TEST_TRIAL=run go test -timeout 0 -count=1 -v -run '^TestGPUITrial$$' .
 
 comment-check: $(FRONTEND)/node_modules
 	go run ./cmd/commentdiscipline -policy comment-discipline.json -root .

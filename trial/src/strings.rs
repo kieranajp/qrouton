@@ -21,3 +21,23 @@ pub fn connection_error(error: &tonic::Status) -> String {
         error.message()
     )
 }
+pub const WRITE_FAILED: &str =
+    "Input failed. Click the terminal to check control before typing again.";
+pub const QUEUE_FULL: &str = "The terminal input queue is full. Input was not sent.";
+pub const CANCELLED: &str = "The terminal changed. Some input may not have reached it.";
+pub const OBSERVER: &str = "Read only · Click to request control";
+pub const DRIVER: &str = "Typing";
+pub const CONVERSATION: &str = "Conversation";
+pub const NEW_SHELL: &str = "+ New Shell";
+pub const COPY: &str = "Copy";
+pub const PASTE: &str = "Paste";
+pub const CLOSE_TAB: &str = "Close terminal";
+pub const OVERVIEW_HINT: &str = "Open a shell to run commands beside the conversation.";
+pub const CLOSE_MARK: &str = "×";
+pub const BUSY: &str =
+    "You can select and copy text. Typing and Paste require control of this terminal.";
+pub fn exit(code: i32) -> String {
+    format!("Exited · {code}")
+}
+pub const ACTIVE_LABEL: &str = "Click to type";
+pub const LOADING_INPUT: &str = "Input was not sent while the session was opening.";

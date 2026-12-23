@@ -5,8 +5,19 @@ private Go daemon. Click **harbour** or **orchard** to see its tabs. Close the
 window or use **Quit** to stop the fixture and remove its temporary directories.
 The fixture uses a shell that echoes input in place of a coding agent.
 
-The window currently supports session selection and tab labels. To try the
-connection error and Retry, run the built client with an unused socket path.
+Choose **+ New Shell** to start a real interactive shell in the temporary
+session. Click a pane to type. If another window controls that terminal you can
+select and copy, and Paste stays disabled. Drag the divider to resize. The ×
+beside a shell closes just that tab and can stop its process.
+
+Use `make trial-run REPEAT=1` to open three windows in succession on the same
+daemon. Run `echo $$` in a shell, close the window and select the same session
+and tab. Repeat with **Quit**. The PID should stay the same. In a separate shell,
+`exec sh ./burst.sh` exercises scrollback and leaves a final line with exit code 7.
+The fixture is removed after the third window closes.
+
+To try the connection error and Retry, run the built client with an unused
+socket path.
 
 ```sh
 trial/target/debug/qrouton-gpui "$PWD/trial/target/missing.grpc"

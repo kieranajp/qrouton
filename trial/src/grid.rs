@@ -1,0 +1,219 @@
+use crate::window::Workbench;
+use alacritty_terminal::{
+    grid::Scroll,
+    term::{cell::Flags, color::Colors},
+    vte::ansi::{Color, CursorShape},
+};
+use gpui::{
+    App, Bounds, Context, CursorStyle, ElementInputHandler, FontWeight, MouseButton, Pixels, Point,
+    TextAlign, TextRun, Window, canvas, div, fill, font, point, prelude::*, px, rgb, size,
+};
+use qrouton_gpui::{
+    session::Action,
+    terminal::{Pane, Size, palette},
+};
+use std::{cell::Cell, rc::Rc};
+
+const FONTSIZE: f32 = 14.;
+const HEIGHT: f32 = 20.;
+#[cfg(target_os = "macos")]
+const FONT: &str = "Menlo";
+#[cfg(not(target_os = "macos"))]
+const FONT: &str = "DejaVu Sans Mono";
+
+#[derive(Clone, Copy, Default)]
+struct Layout {
+    origin: Point<Pixels>,
+    width: Pixels,
+}
+
+impl Layout {
+    fn cell(self, p: Point<Pixels>) -> (usize, usize) {
+        (
+            ((p.x - self.origin.x) / self.width) as usize,
+            ((p.y - self.origin.y) / px(HEIGHT)) as usize,
+        )
+    }
+}
+
+fn color(c: Color, colors: &Colors) -> u32 {
+    let get = |i: usize| colors[i].unwrap_or_else(|| palette(i));
+    let value = match c {
+        Color::Named(n) => get(n as usize),
+        Color::Indexed(i) => get(i as usize),
+        Color::Spec(value) => value,
+    };
+    u32::from_be_bytes([0, value.r, value.g, value.b])
+}
+
+fn paint(
+    pane: &Pane,
+    active: bool,
+    bounds: Bounds<Pixels>,
+    width: Pixels,
+    window: &mut Window,
+    cx: &mut App,
+) -> Bounds<Pixels> {
+    let screen = pane.screen.lock().unwrap();
+    let content = screen.term.renderable_content();
+    let cursor = content.cursor;
+    let mut caret = Bounds::new(bounds.origin, size(width, px(HEIGHT)));
+    for cell in content.display_iter {
+        let flags = cell.flags;
+        if flags.contains(Flags::WIDE_CHAR_SPACER) {
+            continue;
+        }
+        let x = cell.point.column.0;
+        let y = cell.point.line.0 + content.display_offset as i32;
+        let origin = point(
+            bounds.left() + width * x as f32,
+            bounds.top() + px(HEIGHT) * y as f32,
+        );
+        if origin.x >= bounds.right() || origin.y >= bounds.bottom() {
+            continue;
+        }
+        let width = if flags.contains(Flags::WIDE_CHAR) {
+            width * 2.
+        } else {
+            width
+        };
+        let rect = Bounds::new(origin, size(width, px(HEIGHT)));
+        let mut fg = color(cell.fg, content.colors);
+        let mut bg = color(cell.bg, content.colors);
+        if flags.contains(Flags::INVERSE) {
+            std::mem::swap(&mut fg, &mut bg);
+        }
+        if content.selection.is_some_and(|s| s.contains(cell.point)) {
+            bg = 0x345779;
+            fg = 0xffffff;
+        }
+        if cursor.point == cell.point {
+            caret = rect;
+            if active && pane.writable() && cursor.shape != CursorShape::Hidden {
+                bg = 0x79dcb7;
+                fg = 0x15181e;
+            }
+        }
+        if bg != 0x11151c {
+            window.paint_quad(fill(rect, rgb(bg)));
+        }
+        if flags.intersects(Flags::ALL_UNDERLINES) {
+            window.paint_quad(fill(
+                Bounds::new(point(origin.x, rect.bottom() - px(2.)), size(width, px(1.))),
+                rgb(fg),
+            ));
+        }
+        if cell.c == ' ' || cell.c.is_control() || flags.contains(Flags::HIDDEN) {
+            continue;
+        }
+        let mut text = cell.c.to_string();
+        if let Some(extra) = cell.zerowidth() {
+            text.extend(extra);
+        }
+        let mut face = font(FONT);
+        if flags.contains(Flags::BOLD) {
+            face.weight = FontWeight::BOLD;
+        }
+        let run = TextRun {
+            len: text.len(),
+            font: face,
+            color: rgb(fg).into(),
+            background_color: None,
+            underline: None,
+            strikethrough: None,
+        };
+        let line = window
+            .text_system()
+            .shape_line(text.into(), px(FONTSIZE), &[run], None);
+        let _ = line.paint(origin, px(HEIGHT), TextAlign::Left, None, window, cx);
+    }
+    caret
+}
+
+pub fn grid(
+    pane: Pane,
+    active: bool,
+    workbench: &Workbench,
+    cx: &mut Context<Workbench>,
+) -> impl IntoElement + use<> {
+    let layout = Rc::new(Cell::new(Layout::default()));
+    let down = layout.clone();
+    let drag = layout.clone();
+    let commands = workbench.commands.clone();
+    let handle = workbench.focus.clone();
+    let entity = cx.entity();
+    let target = pane.target.clone();
+    let selecting_id = target.id.clone();
+    let screen = pane.screen.clone();
+    let selecting = screen.clone();
+    let scrolling = screen.clone();
+    let caret = workbench.caret.clone();
+    div()
+        .id(format!("grid-{}", target.id))
+        .flex_1()
+        .min_h_0()
+        .overflow_hidden()
+        .bg(rgb(0x11151c))
+        .cursor(CursorStyle::IBeam)
+        .on_mouse_down(
+            MouseButton::Left,
+            cx.listener(move |this, e: &gpui::MouseDownEvent, window, cx| {
+                this.focus.focus(window, cx);
+                let (col, row) = down.get().cell(e.position);
+                screen.lock().unwrap().select(col, row, true);
+                this.selecting = Some(target.id.clone());
+                this.dispatch(Action::Activate(target.clone()), cx);
+                cx.notify();
+            }),
+        )
+        .on_mouse_move(cx.listener(move |this, e: &gpui::MouseMoveEvent, _, cx| {
+            if e.pressed_button == Some(MouseButton::Left)
+                && this.selecting.as_ref() == Some(&selecting_id)
+            {
+                let (col, row) = drag.get().cell(e.position);
+                selecting.lock().unwrap().select(col, row, false);
+                cx.notify();
+            }
+        }))
+        .on_scroll(cx.listener(move |_, e: &gpui::ScrollEvent, _, cx| {
+            let delta = e.delta.pixel_delta(px(HEIGHT * 3.)).y / px(HEIGHT);
+            if delta != 0. {
+                scrolling
+                    .lock()
+                    .unwrap()
+                    .scroll(Scroll::Delta((delta.abs().ceil() * delta.signum()) as i32));
+                cx.notify();
+            }
+        }))
+        .child(
+            canvas(
+                |_, _, _| (),
+                move |bounds, _, window, cx| {
+                    let system = window.text_system();
+                    let width = system
+                        .ch_advance(system.resolve_font(&font(FONT)), px(FONTSIZE))
+                        .unwrap_or(px(9.))
+                        .ceil();
+                    layout.set(Layout {
+                        origin: bounds.origin,
+                        width,
+                    });
+                    let size = Size {
+                        cols: ((bounds.size.width / width) as usize).max(2),
+                        rows: ((bounds.size.height / px(HEIGHT)) as usize).max(1),
+                    };
+                    if active && pane.writable() {
+                        commands.resize(pane.target.clone(), size);
+                    } else {
+                        pane.screen.lock().unwrap().resize(size);
+                    }
+                    let cursor = paint(&pane, active, bounds, width, window, cx);
+                    if active && pane.writable() {
+                        caret.set(cursor);
+                        window.handle_input(&handle, ElementInputHandler::new(bounds, entity), cx);
+                    }
+                },
+            )
+            .size_full(),
+        )
+}

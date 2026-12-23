@@ -1,21 +1,40 @@
-use gpui::{Context, Div, Role, Stateful, Window, div, prelude::*, px, rgb};
-use qrouton_gpui::{
-    session::{Choice, State, View},
-    strings,
+use crate::grid::grid;
+use alacritty_terminal::grid::Scroll;
+use gpui::{
+    Bounds, ClipboardItem, Context, CursorStyle, Div, EntityInputHandler, FocusHandle,
+    KeyDownEvent, MouseButton, Pixels, Point, Role, Stateful, UTF16Selection, Window, div,
+    prelude::*, px, relative, rgb,
 };
+use qrouton_gpui::{
+    input::{self, Composition, Key},
+    session::{Action, Choice, Commands, State, View},
+    strings,
+    terminal::{Pane, Target},
+};
+use std::{cell::Cell, ops::Range, rc::Rc};
 use tokio::sync::watch;
 
 pub struct Workbench {
     view: View,
-    commands: watch::Sender<Choice>,
+    pub commands: Commands,
+    pub focus: FocusHandle,
+    pub caret: Rc<Cell<Bounds<Pixels>>>,
+    pub selecting: Option<String>,
+    composition: Composition,
+    split: f32,
+    dragging: bool,
+    warning: Option<String>,
 }
 
 impl Workbench {
     pub fn new(
-        commands: watch::Sender<Choice>,
+        commands: Commands,
         mut updates: watch::Receiver<View>,
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
+        let focus = cx.focus_handle();
+        focus.focus(window, cx);
         cx.spawn(async move |this, cx| {
             while updates.changed().await.is_ok() {
                 let next = updates.borrow_and_update().clone();
@@ -35,15 +54,261 @@ impl Workbench {
         Self {
             view: View::default(),
             commands,
+            focus,
+            caret: Default::default(),
+            selecting: None,
+            composition: Composition::default(),
+            split: 0.54,
+            dragging: false,
+            warning: None,
         }
     }
 
     fn choose(&mut self, slug: Option<String>, cx: &mut Context<Self>) {
+        self.warning = None;
         self.commands
+            .choices
             .send_replace(Choice::next(&mut self.view, slug));
         cx.notify();
     }
+
+    pub fn dispatch(&mut self, action: Action, cx: &mut Context<Self>) {
+        self.warning = None;
+        if !matches!(self.view.status, State::Connected) || !self.commands.send(&self.view, action)
+        {
+            self.warning = Some(strings::QUEUE_FULL.into());
+            cx.notify();
+        }
+    }
+
+    fn target(&self) -> Option<Target> {
+        if !matches!(self.view.status, State::Connected) {
+            return None;
+        }
+        self.view
+            .current()
+            .filter(|p| p.writable())
+            .map(|p| p.target.clone())
+    }
+
+    fn write(&mut self, bytes: Vec<u8>, cx: &mut Context<Self>) {
+        if let Some(target) = self.target() {
+            if let Some(pane) = self.view.current() {
+                pane.screen.lock().unwrap().scroll(Scroll::Bottom);
+            }
+            self.dispatch(Action::Write(target, bytes), cx);
+        }
+    }
+
+    fn copy(&self, cx: &mut Context<Self>) {
+        if let Some(pane) = self.view.current()
+            && let Some(text) = pane.screen.lock().unwrap().term.selection_to_string()
+            && !text.is_empty()
+        {
+            cx.write_to_clipboard(ClipboardItem::new_string(text));
+        }
+    }
+
+    fn paste(&mut self, cx: &mut Context<Self>) {
+        if self.target().is_some()
+            && let Some(item) = cx.read_from_clipboard()
+            && let Some(text) = item.text()
+        {
+            self.paste_text(&text, cx);
+        }
+    }
+
+    fn paste_text(&mut self, text: &str, cx: &mut Context<Self>) {
+        if let Some(pane) = self.view.current() {
+            let mode = *pane.screen.lock().unwrap().term.mode();
+            self.write(input::paste(text, mode), cx);
+        }
+    }
+
+    fn key(&mut self, e: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
+        if matches!(self.view.status, State::Loading) {
+            self.warning = Some(strings::LOADING_INPUT.into());
+            window.prevent_default();
+            cx.stop_propagation();
+            cx.notify();
+            return;
+        }
+        let Some(pane) = self.view.current() else {
+            return;
+        };
+        if e.prefer_character_input || !self.composition.marked.is_empty() {
+            return;
+        }
+        let mode = *pane.screen.lock().unwrap().term.mode();
+        match input::key(&e.keystroke, mode, cfg!(target_os = "macos")) {
+            Key::Text => return,
+            Key::Copy => self.copy(cx),
+            Key::Paste => self.paste(cx),
+            Key::Reserved => (),
+            Key::Bytes(bytes) => self.write(bytes, cx),
+        }
+        window.prevent_default();
+        cx.stop_propagation();
+    }
+
+    fn pane(&self, pane: &Pane, label: &str, cx: &mut Context<Self>) -> Div {
+        let active = pane.target.id == self.view.active;
+        let status = match pane.exit {
+            Some(code) => strings::exit(code),
+            None if active && pane.writable() => strings::DRIVER.into(),
+            None if active => strings::OBSERVER.into(),
+            _ => strings::ACTIVE_LABEL.into(),
+        };
+        let target = pane.target.clone();
+        let accent = if active { 0x79dcb7 } else { 0xabb7c8 };
+        div()
+            .flex()
+            .flex_col()
+            .flex_1()
+            .min_h_0()
+            .min_w_0()
+            .overflow_hidden()
+            .child(
+                div()
+                    .id(format!("focus-{}", target.id))
+                    .flex()
+                    .items_center()
+                    .justify_between()
+                    .px_3()
+                    .py_2()
+                    .cursor_pointer()
+                    .text_sm()
+                    .text_color(rgb(accent))
+                    .child(label.to_owned())
+                    .child(status)
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        this.dispatch(Action::Activate(target.clone()), cx)
+                    })),
+            )
+            .child(grid(pane.clone(), active, self, cx))
+    }
+
+    fn tabs(&self, cx: &mut Context<Self>) -> Div {
+        let mut tabs = div()
+            .flex()
+            .flex_wrap()
+            .gap_1()
+            .items_center()
+            .px_2()
+            .py_1();
+        for tab in &self.view.surfaces.tabs {
+            let id = tab.id.clone();
+            let close = id.clone();
+            let active = self.view.selected_tab() == Some(&id);
+            let label =
+                div()
+                    .id(id.clone())
+                    .role(Role::Button)
+                    .aria_label(tab.label.clone())
+                    .cursor_pointer()
+                    .px_2()
+                    .py_1()
+                    .child(tab.label.clone())
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        this.dispatch(Action::Select(id.clone()), cx)
+                    }));
+            let mut item = div()
+                .flex()
+                .items_center()
+                .rounded_md()
+                .when(active, |item| item.bg(rgb(0x354459)))
+                .child(label);
+            if self.view.can_close(&close) {
+                item = item.child(
+                    div()
+                        .id(format!("close-{close}"))
+                        .role(Role::Button)
+                        .aria_label(strings::CLOSE_TAB)
+                        .cursor_pointer()
+                        .px_2()
+                        .hover(|el| el.text_color(rgb(0xff988b)))
+                        .child(strings::CLOSE_MARK)
+                        .on_click(cx.listener(move |this, _, _, cx| {
+                            this.dispatch(Action::Close(close.clone()), cx)
+                        })),
+                );
+            }
+            tabs = tabs.child(item);
+        }
+        tabs.child(
+            button(strings::NEW_SHELL)
+                .on_click(cx.listener(|this, _, _, cx| this.dispatch(Action::NewShell, cx))),
+        )
+    }
+
+    fn session(&self, cx: &mut Context<Self>) -> Div {
+        let mut left = div().flex().flex_col().w(relative(self.split)).min_w_0();
+        if let Some(p) = self
+            .view
+            .panes
+            .iter()
+            .find(|p| p.target.id == self.view.chrome.terminal)
+        {
+            left = left.child(self.pane(p, strings::CONVERSATION, cx));
+        }
+        let divider = div()
+            .id("divider")
+            .w(px(6.))
+            .h_full()
+            .cursor(CursorStyle::ResizeColumn)
+            .bg(rgb(if self.dragging { 0x79dcb7 } else { 0x2a3240 }))
+            .hover(|el| el.bg(rgb(0x79dcb7)))
+            .on_mouse_down(
+                MouseButton::Left,
+                cx.listener(|this, _, _, cx| {
+                    this.dragging = true;
+                    cx.notify();
+                }),
+            );
+        let mut right = div()
+            .flex()
+            .flex_1()
+            .min_w_0()
+            .flex_col()
+            .child(self.tabs(cx));
+        if let Some(p) = self
+            .view
+            .panes
+            .iter()
+            .find(|p| Some(p.target.id.as_str()) == self.view.selected_tab())
+        {
+            let label = self
+                .view
+                .surfaces
+                .tabs
+                .iter()
+                .find(|t| t.id == p.target.id)
+                .map(|t| t.label.as_str())
+                .unwrap_or_default();
+            right = right.child(self.pane(p, label, cx));
+        } else {
+            right = right.child(
+                div()
+                    .p_4()
+                    .child(div().text_xl().child(self.view.chrome.slug.clone()))
+                    .child(
+                        div()
+                            .mt_2()
+                            .text_color(rgb(0xabb7c8))
+                            .child(strings::OVERVIEW_HINT),
+                    ),
+            );
+        }
+        div()
+            .flex()
+            .size_full()
+            .child(left)
+            .child(divider)
+            .child(right)
+    }
 }
+
+const RAIL: f32 = 164.;
 
 fn button(label: &'static str) -> Stateful<Div> {
     div()
@@ -52,7 +317,7 @@ fn button(label: &'static str) -> Stateful<Div> {
         .aria_label(label)
         .cursor_pointer()
         .rounded_md()
-        .px_3()
+        .px_2()
         .py_1()
         .bg(rgb(0x303743))
         .hover(|el| el.bg(rgb(0x455063)))
@@ -61,42 +326,61 @@ fn button(label: &'static str) -> Stateful<Div> {
 
 impl Render for Workbench {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let view = &self.view;
-        let chrome = &view.chrome;
-        let mut detail = div().flex_1().min_w_0().flex().flex_col().p_6().gap_4();
-        let (status, color) = match &view.status {
+        let (status, color) = match self.view.status {
             State::Connecting => (strings::CONNECTING, 0xf3c878),
             State::Loading => (strings::OPENING, 0xf3c878),
             State::Connected => (strings::CONNECTED, 0x79dcb7),
-            State::Error(message) => {
-                detail = detail.child(message.clone()).child(
-                    div().flex().child(
-                        button(strings::RETRY)
-                            .on_click(cx.listener(|this, _, _, cx| this.choose(None, cx))),
-                    ),
-                );
-                (strings::OFFLINE, 0xff988b)
-            }
+            State::Error(_) => (strings::OFFLINE, 0xff988b),
         };
-        let online = matches!(view.status, State::Connected | State::Loading);
+        let mut bar = div()
+            .flex()
+            .gap_3()
+            .items_center()
+            .px_4()
+            .py_2()
+            .bg(rgb(0x242a34))
+            .child(div().flex_1().child(strings::TITLE))
+            .child(div().text_color(rgb(color)).child(status));
+        if matches!(self.view.status, State::Connected) && self.view.current().is_some() {
+            bar = bar
+                .child(button(strings::COPY).on_click(cx.listener(|this, _, _, cx| this.copy(cx))));
+            bar = if self.target().is_some() {
+                bar.child(
+                    button(strings::PASTE).on_click(cx.listener(|this, _, _, cx| this.paste(cx))),
+                )
+            } else {
+                bar.child(div().px_2().text_color(rgb(0x929cab)).child(strings::PASTE))
+            };
+        }
+        bar = bar.child(button(strings::QUIT).on_click(|_, _, cx| cx.quit()));
         let mut rail = div()
             .id("sessions")
-            .w(px(250.))
+            .w(px(RAIL))
+            .flex_none()
             .h_full()
             .bg(rgb(0x1d2129))
             .flex()
             .flex_col()
-            .p_3()
+            .p_2()
             .gap_2()
             .overflow_y_scroll()
             .child(
                 div()
-                    .px_3()
+                    .px_2()
                     .py_2()
                     .text_color(rgb(0xabb7c8))
                     .child(strings::SESSIONS),
             );
-        if online {
+        let chrome = &self.view.chrome;
+        let mut detail = div().flex_1().min_w_0().flex().flex_col();
+        if let State::Error(message) = &self.view.status {
+            detail = detail.p_6().gap_4().child(message.clone()).child(
+                div().flex().child(
+                    button(strings::RETRY)
+                        .on_click(cx.listener(|this, _, _, cx| this.choose(None, cx))),
+                ),
+            );
+        } else if matches!(self.view.status, State::Connected | State::Loading) {
             for row in &chrome.sessions {
                 let slug = row.slug.clone();
                 let selected = slug == chrome.slug;
@@ -112,7 +396,7 @@ impl Render for Workbench {
                         .aria_label(label.clone())
                         .aria_selected(selected)
                         .rounded_md()
-                        .px_3()
+                        .px_2()
                         .py_2()
                         .cursor_pointer()
                         .truncate()
@@ -127,58 +411,153 @@ impl Render for Workbench {
                         ),
                 );
             }
-            if chrome.slug.is_empty() {
-                detail = detail
+            detail = if matches!(self.view.status, State::Loading) {
+                detail.p_6().child(strings::OPENING)
+            } else if chrome.slug.is_empty() {
+                detail
+                    .p_6()
+                    .gap_4()
                     .child(div().text_xl().child(strings::DASHBOARD))
                     .child(if chrome.sessions.is_empty() {
                         strings::EMPTY
                     } else {
                         strings::PICK
-                    });
+                    })
             } else {
-                detail = detail
-                    .child(div().text_xl().child(chrome.slug.clone()))
-                    .child(div().flex().flex_wrap().gap_2().children(
-                        view.surfaces.tabs.iter().map(|tab| {
-                            div()
-                                .px_3()
-                                .py_1()
-                                .border_b_2()
-                                .border_color(rgb(
-                                    if Some(tab.id.as_str()) == view.selected_tab() {
-                                        0x79dcb7
-                                    } else {
-                                        0x303743
-                                    },
-                                ))
-                                .child(tab.label.clone())
-                        }),
-                    ));
-            }
+                detail.child(self.session(cx))
+            };
         }
-        let bar = div()
-            .flex()
-            .items_center()
-            .justify_between()
-            .px_5()
-            .py_3()
-            .bg(rgb(0x242a34))
-            .child(strings::TITLE)
-            .child(
-                div()
-                    .flex()
-                    .gap_4()
-                    .items_center()
-                    .child(div().text_color(rgb(color)).child(status))
-                    .child(button(strings::QUIT).on_click(|_, _, cx| cx.quit())),
-            );
-        div()
+        let mut root = div()
             .size_full()
             .flex()
             .flex_col()
             .bg(rgb(0x15181e))
             .text_color(rgb(0xe4ebf3))
-            .child(bar)
-            .child(div().flex().flex_1().min_h_0().child(rail).child(detail))
+            .track_focus(&self.focus)
+            .on_key_down(cx.listener(Self::key))
+            .on_mouse_move(cx.listener(|this, e: &gpui::MouseMoveEvent, window, cx| {
+                if this.dragging && e.pressed_button == Some(MouseButton::Left) {
+                    let width = window.viewport_size().width - px(RAIL + 6.);
+                    this.split = ((e.position.x - px(RAIL)) / width).clamp(0.2, 0.8);
+                    cx.notify();
+                }
+            }))
+            .on_mouse_up(
+                MouseButton::Left,
+                cx.listener(|this, _, _, cx| {
+                    this.dragging = false;
+                    this.selecting = None;
+                    cx.notify();
+                }),
+            )
+            .child(bar);
+        let notice = self
+            .warning
+            .as_deref()
+            .or(self.view.notice.as_deref())
+            .or_else(|| {
+                self.view
+                    .current()
+                    .filter(|p| p.exit.is_none() && !p.writable())
+                    .map(|_| strings::BUSY)
+            });
+        if let Some(text) = notice {
+            root = root.child(
+                div()
+                    .px_3()
+                    .py_1()
+                    .text_sm()
+                    .text_color(rgb(0xf3c878))
+                    .child(text.to_owned()),
+            );
+        }
+        if !self.composition.marked.is_empty() {
+            root = root.child(div().px_3().child(self.composition.marked.clone()));
+        }
+        root.child(div().flex().flex_1().min_h_0().child(rail).child(detail))
+    }
+}
+
+impl EntityInputHandler for Workbench {
+    fn text_for_range(
+        &mut self,
+        range: Range<usize>,
+        actual: &mut Option<Range<usize>>,
+        _: &mut Window,
+        _: &mut Context<Self>,
+    ) -> Option<String> {
+        let chars: Vec<_> = self.composition.marked.encode_utf16().collect();
+        let slice = chars.get(range.clone())?;
+        *actual = Some(range);
+        Some(String::from_utf16_lossy(slice))
+    }
+    fn selected_text_range(
+        &mut self,
+        _: bool,
+        _: &mut Window,
+        _: &mut Context<Self>,
+    ) -> Option<UTF16Selection> {
+        let end = self.composition.marked.encode_utf16().count();
+        Some(UTF16Selection {
+            range: end..end,
+            reversed: false,
+        })
+    }
+    fn marked_text_range(&self, _: &mut Window, _: &mut Context<Self>) -> Option<Range<usize>> {
+        (!self.composition.marked.is_empty())
+            .then(|| 0..self.composition.marked.encode_utf16().count())
+    }
+    fn unmark_text(&mut self, _: &mut Window, cx: &mut Context<Self>) {
+        self.composition = Composition::default();
+        cx.notify();
+    }
+    fn replace_text_in_range(
+        &mut self,
+        _: Option<Range<usize>>,
+        text: &str,
+        _: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if let Some(target) = self.target()
+            && let Some(bytes) = self.composition.commit(&target, text)
+        {
+            self.write(bytes, cx);
+        }
+        cx.notify();
+    }
+    fn replace_and_mark_text_in_range(
+        &mut self,
+        _: Option<Range<usize>>,
+        text: &str,
+        _: Option<Range<usize>>,
+        _: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if let Some(target) = self.target() {
+            self.composition.mark(target, text);
+        }
+        cx.notify();
+    }
+    fn paste(&mut self, item: ClipboardItem, _: &mut Window, cx: &mut Context<Self>) {
+        if let Some(text) = item.text() {
+            self.paste_text(&text, cx);
+        }
+    }
+    fn bounds_for_range(
+        &mut self,
+        _: Range<usize>,
+        _: Bounds<Pixels>,
+        _: &mut Window,
+        _: &mut Context<Self>,
+    ) -> Option<Bounds<Pixels>> {
+        Some(self.caret.get())
+    }
+    fn character_index_for_point(
+        &mut self,
+        _: Point<Pixels>,
+        _: &mut Window,
+        _: &mut Context<Self>,
+    ) -> Option<usize> {
+        None
     }
 }

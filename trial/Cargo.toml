@@ -5,6 +5,7 @@ edition = "2024"
 publish = false
 
 [dependencies]
+alacritty_terminal = { version = "=0.26.0", default-features = false }
 gpui = "=0.3.0"
 gpui_platform = { version = "=0.3.0", features = ["wayland", "x11"] }
 qrouton-probe = { path = "../probe" }
