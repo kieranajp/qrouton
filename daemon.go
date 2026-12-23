@@ -178,7 +178,9 @@ func (d *daemon) launched(req workbench.LaunchRequest) (workbench.LaunchAnswer, 
 	answer, then := d.takeUp(req)
 	// Nobody reads what another program's launch prints.
 	text := strings.Join(answer.Notes, "\n\n")
-	if text != "" && text != d.told && req.Ticket && !req.Interactive && answer.Windows != 0 {
+	if text == "" {
+		d.told = ""
+	} else if text != d.told && req.Ticket && !req.Interactive && answer.Windows != 0 {
 		d.told = text
 		d.remote.Notice(text)
 	}
@@ -204,9 +206,16 @@ func (d *daemon) takeUp(req workbench.LaunchRequest) (workbench.LaunchAnswer, fu
 	}
 	older := req.Build != d.build
 	if older || pending {
+		if req.Ticket {
+			// The successor has no window to raise when the ticket reaches it.
+			d.remote.Raise()
+		}
 		err := d.core.HandOver(func(offer func() (string, string)) error { return d.succeed(req.Bin, successor, offer) })
 		if err == nil {
 			answer.Replaced = true
+			if req.Protocol != api.ProtocolVersion {
+				answer.Windows = 0
+			}
 			return answer, d.retire
 		}
 		if !errors.Is(err, core.ErrHostBusy) {

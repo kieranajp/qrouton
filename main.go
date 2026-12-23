@@ -166,7 +166,7 @@ func presentLaunch(socket, runner string, ticket bool) (workbench.LaunchAnswer, 
 		return workbench.LaunchAnswer{}, err
 	}
 	answer, err := workbench.Launch(context.Background(), socket, workbench.LaunchRequest{
-		Build: api.Build(version), Bin: bin, Runner: runner, Env: os.Environ(), Interactive: fromTerminal(), Ticket: ticket,
+		Build: api.Build(version), Protocol: api.ProtocolVersion, Bin: bin, Runner: runner, Env: os.Environ(), Interactive: fromTerminal(), Ticket: ticket,
 	})
 	switch {
 	case errors.Is(err, workbench.ErrWorkbenchUnreachable):

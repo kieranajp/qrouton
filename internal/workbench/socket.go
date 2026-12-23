@@ -80,7 +80,9 @@ type Response struct {
 // LaunchRequest is a new launch presenting itself to the running daemon. Env
 // holds credentials, so neither end may log it.
 type LaunchRequest struct {
-	Build       string   `json:"build"`
+	Build string `json:"build"`
+	// Protocol is the gRPC protocol the launcher's build speaks.
+	Protocol    uint32   `json:"protocol"`
 	Bin         string   `json:"bin"`
 	Runner      string   `json:"runner,omitempty"`
 	Env         []string `json:"env"`
@@ -91,7 +93,7 @@ type LaunchRequest struct {
 
 // LaunchAnswer is what the daemon made of a launch. Refused stops it, and Notes
 // are for the user. Replaced means a successor now holds the process endpoint.
-// Windows counts those open at the time, which will find the successor.
+// Windows counts those open at the time that can follow the daemon.
 type LaunchAnswer struct {
 	Refused  string   `json:"refused,omitempty"`
 	Notes    []string `json:"notes,omitempty"`

@@ -100,6 +100,12 @@ func TestAWindowMovesToTheNextDaemon(t *testing.T) {
 		t.Errorf("%d daemons started, alerts %v", reviver.starts, r.alerts)
 	}
 	r.mu.Unlock()
+	wiringOf(second.kernel).remote.Notice("older build")
+	waitFor(t, "the daemon's notice", func() bool {
+		r.mu.Lock()
+		defer r.mu.Unlock()
+		return slices.Equal(r.alerts, []string{"older build"})
+	})
 }
 
 var daemonGone = status.Error(codes.Unavailable, "connection refused")

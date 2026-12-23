@@ -163,7 +163,7 @@ func (in *install) runAgent(t *testing.T, conn grpc.ClientConnInterface) {
 
 func (in *install) present(t *testing.T, socket, build string) workbench.LaunchAnswer {
 	t.Helper()
-	answer, err := workbench.Launch(t.Context(), socket, workbench.LaunchRequest{Build: build, Bin: in.ports.bin, Env: os.Environ(), Interactive: true})
+	answer, err := workbench.Launch(t.Context(), socket, workbench.LaunchRequest{Build: build, Protocol: api.ProtocolVersion, Bin: in.ports.bin, Env: os.Environ(), Interactive: true})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -468,15 +468,19 @@ func TestATicketLaunchTellsTheOpenWindowOnce(t *testing.T) {
 	if _, err := stream.Header(); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(config.Path(), []byte("{"), 0o644); err != nil {
+	good, err := os.ReadFile(config.Path())
+	if err != nil {
 		t.Fatal(err)
 	}
-	for range 2 {
-		if answer := launched(workbench.LaunchRequest{Ticket: true, Env: os.Environ()}); answer.Windows != 1 || len(answer.Notes) != 1 {
-			t.Fatalf("the launch got %+v", answer)
+	for _, body := range []string{"{", "{", string(good), "{"} {
+		if err := os.WriteFile(config.Path(), []byte(body), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		if answer := launched(workbench.LaunchRequest{Ticket: true, Env: os.Environ()}); answer.Windows != 1 || (body == "{") != (len(answer.Notes) != 0) {
+			t.Fatalf("the launch over %q got %+v", body, answer)
 		}
 	}
-	d.remote.Raise()
+	d.remote.Notice("last")
 	notices := 0
 	for {
 		message, err := stream.Recv()
@@ -487,12 +491,12 @@ func TestATicketLaunchTellsTheOpenWindowOnce(t *testing.T) {
 		if strings.Contains(call.GetNotice().GetText(), config.Path()) {
 			notices++
 		}
-		if call.GetRaise() != nil {
+		if call.GetNotice().GetText() == "last" {
 			break
 		}
 	}
-	if notices != 1 {
-		t.Fatalf("the window was told %d times, want once", notices)
+	if notices != 2 {
+		t.Fatalf("the window was told %d times, want once for each time config.json broke", notices)
 	}
 }
 
@@ -500,6 +504,7 @@ func TestATicketLaunchTellsTheOpenWindowOnce(t *testing.T) {
 // spare window over one on its way across, or shrugs off a refusal.
 func TestTheLauncherFollowsTheDaemonsAnswer(t *testing.T) {
 	in := newInstall(t)
+	in.ports.spec.Runner = "codex"
 	old := in.start(t)
 	previous, build := detachProcess, version
 	t.Cleanup(func() { detachProcess, version = previous, build })
@@ -516,7 +521,7 @@ func TestTheLauncherFollowsTheDaemonsAnswer(t *testing.T) {
 		t.Fatal(err)
 	}
 	next, ok := in.ports.Find()
-	if !ok || next == old || len(opened) != 1 || opened[0].Daemon || opened[0].Socket != next {
+	if !ok || next == old || len(opened) != 1 || opened[0].Daemon || opened[0].Socket != next || opened[0].Runner != "codex" {
 		t.Fatalf("the launcher opened %+v with %s published in place of %s", opened, next, old)
 	}
 	in.window(t, next)
@@ -527,8 +532,14 @@ func TestTheLauncherFollowsTheDaemonsAnswer(t *testing.T) {
 	if err := open(rootContext(t, "--"+ticketFlag, "https://linear.app/acme/issue/LIF-2841")); err != nil {
 		t.Fatal(err)
 	}
-	if last, ok := in.ports.Find(); !ok || last == next || len(opened) != 1 {
+	last, ok := in.ports.Find()
+	if !ok || last == next || len(opened) != 1 {
 		t.Fatalf("a ticket over an open window opened %+v with %s published", opened, last)
+	}
+	in.window(t, last)
+	answer, err := workbench.Launch(t.Context(), last, workbench.LaunchRequest{Build: "newest", Protocol: api.ProtocolVersion + 1, Bin: in.ports.bin, Env: os.Environ()})
+	if err != nil || !answer.Replaced || answer.Windows != 0 {
+		t.Fatalf("a build no open window can speak to got %+v, %v", answer, err)
 	}
 }
 
