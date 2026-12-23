@@ -15,12 +15,14 @@ type wailsRenderer struct {
 	running atomic.Bool
 
 	mu sync.Mutex
+	// pages is the URL each window opened at, by window name.
+	pages map[string]string
 	// waiting holds alerts raised before there is a loop to show them.
 	waiting []func()
 }
 
 func newWailsRenderer(assets fs.FS, icon []byte, uiScale func() int, decks deckOpener, galleries ...galleryOpener) *wailsRenderer {
-	r := &wailsRenderer{}
+	r := &wailsRenderer{pages: map[string]string{}}
 	r.app = application.New(application.Options{
 		Name:        applicationName,
 		Description: applicationDescription,
@@ -66,6 +68,9 @@ func (r *wailsRenderer) register(service application.Service) {
 }
 
 func (r *wailsRenderer) Open(spec windowSpec) error {
+	r.mu.Lock()
+	r.pages[spec.Name] = spec.URL
+	r.mu.Unlock()
 	r.onMain(func() {
 		window := r.app.Window.NewWithOptions(application.WebviewWindowOptions{
 			Name:   spec.Name,
@@ -101,10 +106,15 @@ func (r *wailsRenderer) Retitle(name, title string) {
 	})
 }
 
+// Reload navigates to the URL the window opened at. On Linux, Wails' own reload
+// requests an empty path, and the webview shows the asset server's redirect.
 func (r *wailsRenderer) Reload(name string) {
+	r.mu.Lock()
+	page := r.pages[name]
+	r.mu.Unlock()
 	r.onMain(func() {
 		if window, ok := r.app.Window.Get(name); ok {
-			window.Reload()
+			window.SetURL(page)
 		}
 	})
 }
