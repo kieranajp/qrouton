@@ -716,4 +716,113 @@ mod tests {
         assert!(!view.can_close("missing"));
         assert!(view.can_close("shell"));
     }
+
+    #[gpui::test]
+    fn switcher_dispatches_the_chosen_slug_and_rejects_filtered_pointer_actions(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        use crate::{commands::Intent, window::Workbench};
+        let (commands, _, _task) = channels(std::path::PathBuf::new().into(), Mode::Fixture);
+        let choices = commands.choices.clone();
+        let mut view = View {
+            status: State::Connected,
+            ..Default::default()
+        };
+        let row = |slug: &str| v1::SessionRow {
+            slug: slug.into(),
+            ..Default::default()
+        };
+        view.chrome.sessions.push(row("second"));
+        let (sender, updates) = watch::channel(view);
+        let (root, cx) =
+            cx.add_window_view(|window, cx| Workbench::new(commands, updates, window, cx));
+        root.update(cx, |w, cx| w.run(Intent::Switch, cx));
+        cx.simulate_keystrokes("tab");
+        sender.send_modify(|v| v.chrome.sessions.insert(0, row("new")));
+        cx.run_until_parked();
+        sender.send_modify(|v| v.chrome.sessions.push(row("last")));
+        cx.run_until_parked();
+        cx.simulate_keystrokes("enter");
+        assert_eq!(choices.borrow().slug.as_deref(), Some("second"));
+        sender.send_modify(|v| v.selection = 1);
+        cx.run_until_parked();
+        root.update(cx, |w, cx| w.run(Intent::Switch, cx));
+        cx.simulate_keystrokes("s e c");
+        root.update(cx, |w, cx| w.run(Intent::Choose("new".into()), cx));
+        sender.send_modify(|v| {
+            v.chrome.sessions.remove(1);
+        });
+        cx.run_until_parked();
+        cx.simulate_keystrokes("enter");
+        assert_eq!(choices.borrow().selection, 1);
+        assert!(root.read_with(cx, |w, _| w.searching()));
+    }
+
+    #[gpui::test]
+    fn driver_resize_tracks_capacity_while_find_document_or_controls_have_focus(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        use crate::{terminal::Terminal, window::Workbench};
+        use gpui::{px, size};
+        let (commands, _, _task) = channels(std::path::PathBuf::new().into(), Mode::Fixture);
+        let sizes = commands.resize.clone();
+        let mut terminal = Terminal::new("provider".into(), "one".into(), Size::default());
+        let mut control = v1::TerminalControl {
+            lifetime: "one".into(),
+            revision: 1,
+            generation: 7,
+            size: Some(Size::default().into()),
+            ..Default::default()
+        };
+        terminal.control(&control);
+        let target = terminal.pane.target.clone();
+        let mut view = View {
+            status: State::Connected,
+            active: target.id.clone(),
+            panes: vec![terminal.pane.clone()],
+            ..Default::default()
+        };
+        view.chrome.slug = "first".into();
+        view.chrome.terminal = target.id.clone();
+        view.surfaces.tabs.push(v1::Tab {
+            id: "plan".into(),
+            kind: "document".into(),
+            ..Default::default()
+        });
+        view.documents
+            .insert("plan".into(), v1::Document::default().into());
+        let (sender, updates) = watch::channel(view);
+        let (root, cx) =
+            cx.add_window_view(|window, cx| Workbench::new(commands, updates, window, cx));
+        let resize = |cx: &mut gpui::VisualTestContext, width, height| {
+            cx.simulate_resize(size(px(width), px(height)));
+            cx.run_until_parked();
+            cx.update(|window, cx| window.draw(cx).clear(cx));
+            sizes.borrow().clone()
+        };
+        let narrow = resize(cx, 520., 680.).unwrap();
+        assert_eq!(narrow.0, target);
+        for focus in ["find", "document", "controls"] {
+            let wide = resize(cx, 1440., 900.).unwrap();
+            assert!(wide.1.rows > narrow.1.rows && wide.1.cols > narrow.1.cols);
+            match focus {
+                "find" => root.update(cx, |w, cx| w.open_find("plan", cx)),
+                "document" => root.update(cx, |w, _| w.reading = Some("plan".into())),
+                _ => cx.simulate_keystrokes("f6"),
+            }
+            assert_eq!(resize(cx, 520., 680.).unwrap(), narrow, "{focus}");
+            assert!(root.read_with(cx, |w, _| !w.typing("provider")));
+            cx.simulate_keystrokes("escape");
+            assert!(root.read_with(cx, |w, _| w.typing("provider")));
+        }
+        control.revision += 1;
+        control.generation = 0;
+        terminal.control(&control);
+        sizes.send_replace(None);
+        sender.send_modify(|v| v.panes[0] = terminal.pane.clone());
+        cx.run_until_parked();
+        assert_eq!(resize(cx, 1440., 900.), None);
+        assert_eq!(resize(cx, 520., 680.), None);
+        assert_eq!(terminal.pane.screen.lock().unwrap().size, Size::default());
+    }
 }

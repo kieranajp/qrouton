@@ -606,3 +606,69 @@ fn keyboard_focus_reveals_rail_items_below_the_viewport(cx: &mut TestAppContext)
         "{end:?}"
     );
 }
+
+#[gpui::test]
+fn switcher_keeps_the_highlight_and_active_descendant_on_the_same_live_session(
+    cx: &mut TestAppContext,
+) {
+    let (root, sender, cx) = setup(cx);
+    cx.simulate_accessibility_activation();
+    cx.simulate_keystrokes(SWITCH);
+    assert!(root.read_with(cx, |w, _| w.selected_session() == Some("")));
+    cx.simulate_keystrokes("tab");
+    sender.send_modify(|v| {
+        v.chrome.sessions.insert(
+            0,
+            SessionRow {
+                slug: "new".into(),
+                ..Default::default()
+            },
+        )
+    });
+    for position in [3, 2] {
+        cx.run_until_parked();
+        let t = tree(cx);
+        let selected = accessible(&t, "ListBoxOption", "second");
+        assert_eq!(selected["selected"], true);
+        assert_eq!(selected["position_in_set"], position);
+        assert_eq!(
+            t["nodes"][t["active_descendant_focus"].as_str().unwrap()]["aria"],
+            *selected
+        );
+        if position == 3 {
+            sender.send_modify(|v| v.chrome.sessions.reverse());
+        }
+    }
+    cx.simulate_keystrokes("enter");
+    assert_eq!(
+        root.read_with(cx, |w, _| w.address().destination),
+        Destination::Blocked
+    );
+}
+
+#[gpui::test]
+fn switcher_cannot_submit_a_replacement_after_removal_until_navigation_or_a_query_edit(
+    cx: &mut TestAppContext,
+) {
+    let (root, sender, cx) = setup(cx);
+    cx.simulate_accessibility_activation();
+    cx.simulate_keystrokes(SWITCH);
+    cx.simulate_keystrokes("tab");
+    for slug in ["third", "second"] {
+        sender.send_modify(|v| v.chrome.sessions[0].slug = slug.into());
+        cx.run_until_parked();
+        cx.simulate_keystrokes("left enter");
+        assert!(root.read_with(cx, |w, _| w.searching() && w.selected_session().is_none()));
+        let t = tree(cx);
+        assert!(t["active_descendant_focus"].is_null());
+        assert_ne!(accessible(&t, "ListBoxOption", slug)["selected"], true);
+    }
+    cx.simulate_keystrokes("up");
+    assert!(root.read_with(cx, |w, _| w.selected_session() == Some("second")));
+    cx.simulate_keystrokes("down");
+    assert!(root.read_with(cx, |w, _| w.selected_session() == Some("")));
+    cx.simulate_keystrokes("z tab enter");
+    assert!(root.read_with(cx, |w, _| w.searching() && w.selected_session().is_none()));
+    cx.simulate_keystrokes("backspace s e c");
+    assert!(root.read_with(cx, |w, _| w.selected_session() == Some("second")));
+}

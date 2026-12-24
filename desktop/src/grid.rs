@@ -75,7 +75,7 @@ fn color(c: Color, colors: &Colors) -> u32 {
 
 fn paint(
     pane: &Pane,
-    active: bool,
+    typing: bool,
     bounds: Bounds<Pixels>,
     layout: Layout,
     window: &mut Window,
@@ -117,7 +117,7 @@ fn paint(
         }
         if cursor.point == cell.point {
             caret = rect;
-            if active && pane.writable() && cursor.shape != CursorShape::Hidden {
+            if typing && pane.writable() && cursor.shape != CursorShape::Hidden {
                 bg = 0xf4dbd6;
                 fg = crate::theme::TERMINAL;
             }
@@ -163,7 +163,7 @@ fn paint(
 
 pub fn grid(
     pane: Pane,
-    active: bool,
+    typing: bool,
     workbench: &Workbench,
     cx: &mut Context<Workbench>,
 ) -> impl IntoElement + use<> {
@@ -232,7 +232,7 @@ pub fn grid(
                 move |bounds, _, window, cx| {
                     let natural = Layout::measure(bounds, window);
                     let size = natural.capacity(bounds);
-                    if active && pane.writable() {
+                    if pane.writable() {
                         commands.resize(pane.target.clone(), size);
                     } else {
                         pane.screen.lock().unwrap().fit(size);
@@ -242,8 +242,8 @@ pub fn grid(
                     } else {
                         natural.observing(bounds, pane.screen.lock().unwrap().size)
                     });
-                    let cursor = paint(&pane, active, bounds, layout.get(), window, cx);
-                    if active && pane.writable() {
+                    let cursor = paint(&pane, typing, bounds, layout.get(), window, cx);
+                    if typing && pane.writable() {
                         caret.set(cursor);
                         window.handle_input(&handle, ElementInputHandler::new(bounds, entity), cx);
                     }

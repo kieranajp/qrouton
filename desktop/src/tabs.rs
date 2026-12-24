@@ -196,8 +196,8 @@ impl Workbench {
                 MouseButton::Left,
                 cx.listener(|this, _, _, cx| this.dismiss(cx)),
             );
-        if self.switcher {
-            return Some(cover.child(self.chooser(cx)));
+        if let Some(model) = &self.switcher {
+            return Some(cover.child(self.chooser(model, cx)));
         }
         let id = self.confirm.as_ref()?;
         let tab = self.view.surfaces.tabs.iter().find(|t| &t.id == id)?;

@@ -60,6 +60,92 @@ fn initials(session: &SessionRow) -> String {
         session.initials.clone()
     }
 }
+#[derive(Default)]
+pub(crate) struct Switcher {
+    results: Vec<Option<usize>>,
+    selected: Option<String>,
+    scroll: gpui::ScrollHandle,
+    query: String,
+}
+
+impl Switcher {
+    pub fn new(sessions: &[SessionRow]) -> Self {
+        let mut model = Self::default();
+        model.refresh(sessions, None);
+        model.select(0, sessions);
+        model
+    }
+
+    pub fn filter(&mut self, query: &str, sessions: &[SessionRow]) {
+        if query != self.query {
+            self.query = query.to_owned();
+            self.refresh(sessions, None);
+            self.select(0, sessions);
+        }
+    }
+
+    pub fn refresh(&mut self, sessions: &[SessionRow], previous: Option<usize>) {
+        let query = self.query.trim().to_lowercase();
+        self.results.clear();
+        if "dashboard".contains(&query) {
+            self.results.push(None);
+        }
+        self.results
+            .extend(sessions.iter().enumerate().filter_map(|(i, s)| {
+                [&s.name, &s.slug]
+                    .into_iter()
+                    .chain(s.repos.iter().map(|r| &r.name))
+                    .any(|text| text.to_lowercase().contains(&query))
+                    .then_some(Some(i))
+            }));
+        if let Some(i) = self.position(sessions) {
+            if Some(i) != previous {
+                self.scroll.scroll_to_item(i);
+            }
+        } else {
+            self.selected = None;
+        }
+    }
+
+    fn rows<'a>(
+        &'a self,
+        sessions: &'a [SessionRow],
+    ) -> impl Iterator<Item = Option<&'a SessionRow>> {
+        self.results.iter().map(|i| i.map(|i| &sessions[i]))
+    }
+
+    pub fn contains(&self, slug: &str, sessions: &[SessionRow]) -> bool {
+        self.index(slug, sessions).is_some()
+    }
+
+    pub fn position(&self, sessions: &[SessionRow]) -> Option<usize> {
+        self.index(self.selected.as_deref()?, sessions)
+    }
+
+    fn index(&self, slug: &str, sessions: &[SessionRow]) -> Option<usize> {
+        self.rows(sessions)
+            .position(|s| s.map_or("", |s| s.slug.as_str()) == slug)
+    }
+
+    fn select(&mut self, i: usize, sessions: &[SessionRow]) {
+        self.selected = self
+            .results
+            .get(i)
+            .map(|row| row.map(|j| sessions[j].slug.clone()).unwrap_or_default());
+        self.scroll.scroll_to_item(i);
+    }
+
+    pub fn advance(&mut self, step: isize, sessions: &[SessionRow]) {
+        let len = self.results.len();
+        if len > 0 {
+            let from = self
+                .position(sessions)
+                .map_or(if step > 0 { -1 } else { 0 }, |i| i as isize);
+            self.select((from + step).rem_euclid(len as isize) as usize, sessions);
+        }
+    }
+}
+
 impl Workbench {
     pub(crate) fn rail(&self, wide: bool, cx: &mut Context<Self>) -> Div {
         let chrome = &self.view.chrome;
@@ -133,57 +219,30 @@ impl Workbench {
     pub(crate) fn open_switcher(&mut self, cx: &mut Context<Self>) {
         if self.composition.marked.is_empty() && !self.field.composing() {
             self.dismiss(cx);
-            self.switcher = true;
-            self.choice = 0;
-            self.results = Default::default();
+            self.switcher = Some(Switcher::new(&self.view.chrome.sessions));
             cx.notify();
         }
     }
-    fn matches(&self) -> Vec<Option<&SessionRow>> {
-        let query = self.field.text().trim().to_lowercase();
-        let dashboard = "dashboard".contains(&query).then_some(None);
-        dashboard
-            .into_iter()
-            .chain(
-                self.view
-                    .chrome
-                    .sessions
-                    .iter()
-                    .filter(|s| {
-                        [&s.name, &s.slug]
-                            .into_iter()
-                            .chain(s.repos.iter().map(|r| &r.name))
-                            .any(|text| text.to_lowercase().contains(&query))
-                    })
-                    .map(Some),
-            )
-            .collect()
-    }
-    pub(crate) fn move_choice(&mut self, step: isize, cx: &mut Context<Self>) {
-        let len = self.matches().len();
-        if len > 0 {
-            self.choice = (self.choice as isize + step).rem_euclid(len as isize) as usize;
-            self.results.scroll_to_item(self.choice);
-        }
-        cx.notify();
-    }
     pub fn selected_session(&self) -> Option<&str> {
-        self.matches()
-            .get(self.choice)
-            .map(|result| result.map_or("", |s| s.slug.as_str()))
+        self.switcher.as_ref()?.selected.as_deref()
     }
-    pub(crate) fn chooser(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
+    pub(crate) fn chooser(
+        &self,
+        model: &Switcher,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement + use<> {
         let mut choices = column()
             .id("choices")
             .role(Role::ListBox)
             .overflow_y_scroll()
-            .track_scroll(&self.results)
+            .track_scroll(&model.scroll)
             .max_h(px((self.height * 0.55).max(64.)));
-        let matches = self.matches();
-        if matches.is_empty() {
+        let sessions = &self.view.chrome.sessions;
+        let selected = model.position(sessions);
+        if model.results.is_empty() {
             choices = choices.child(small().p_3().child("No matching sessions"));
         }
-        for (i, s) in matches.iter().enumerate() {
+        for (i, s) in model.rows(sessions).enumerate() {
             let slug = s.map(|s| s.slug.clone()).unwrap_or_default();
             let title = s.map(label).unwrap_or(strings::DASHBOARD);
             let current = slug == self.view.chrome.slug;
@@ -196,9 +255,9 @@ impl Workbench {
                         (initials(s), repos(s), Status(state, tone))
                     }),
                     current,
-                    selected: i == self.choice,
+                    selected: Some(i) == selected,
                     index: i,
-                    count: matches.len(),
+                    count: model.results.len(),
                 },
             );
             choices = choices.child(self.bind_in(Layer::Switcher, item, Intent::Choose(slug), cx));

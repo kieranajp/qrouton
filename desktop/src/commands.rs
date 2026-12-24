@@ -144,7 +144,7 @@ impl Workbench {
             Layer::Menu
         } else if self.confirm.is_some() {
             Layer::Confirm
-        } else if self.switcher {
+        } else if self.switcher.is_some() {
             Layer::Switcher
         } else {
             Layer::Workbench
@@ -216,7 +216,10 @@ impl Workbench {
             Take(t) | Release(t) => view.current().is_some_and(|p| {
                 p.ready() && p.target == *t && p.writable() == matches!(intent, Release(_))
             }),
-            Choose(slug) => slug.is_empty() || view.chrome.sessions.iter().any(|s| &s.slug == slug),
+            Choose(slug) => match &self.switcher {
+                Some(model) => model.contains(slug, &view.chrome.sessions),
+                None => slug.is_empty() || view.chrome.sessions.iter().any(|s| &s.slug == slug),
+            },
             Select(id) | TabMenu(id) => view.surfaces.tabs.iter().any(|t| t.id == *id),
             Close(id) => view.can_close(id),
             Stop(id) => {
@@ -466,7 +469,7 @@ impl Workbench {
     }
     pub fn open_find(&mut self, id: &str, cx: &mut Context<Self>) {
         if self.visible_document(id)
-            && !self.switcher
+            && self.switcher.is_none()
             && self.composition.marked.is_empty()
             && !self.field.composing()
         {
@@ -486,9 +489,8 @@ impl Workbench {
         cx.notify();
     }
     pub(crate) fn changed(&mut self, cx: &mut Context<Self>) {
-        if self.switcher {
-            self.choice = 0;
-            self.results.scroll_to_item(0);
+        if let Some(model) = &mut self.switcher {
+            model.filter(self.field.text(), &self.view.chrome.sessions);
         }
         self.search(0, cx);
     }
@@ -516,15 +518,19 @@ impl Workbench {
         let shortcut = shortcut(stroke, terminal && !control, cfg!(target_os = "macos"));
         let traversal = key == "f6"
             || key == "tab" && (control || !terminal || self.layer() != Layer::Workbench);
-        if self.popup.is_none() && self.switcher && matches!(key, "tab" | "up" | "down") {
-            self.move_choice(
+        if self.popup.is_none()
+            && let Some(model) = &mut self.switcher
+            && matches!(key, "tab" | "up" | "down")
+        {
+            model.advance(
                 if key == "up" || stroke.modifiers.shift {
                     -1
                 } else {
                     1
                 },
-                cx,
+                &self.view.chrome.sessions,
             );
+            cx.notify();
         } else if traversal && self.layer() != Layer::Switcher {
             if stroke.modifiers.shift {
                 window.focus_prev(cx)
@@ -562,8 +568,8 @@ impl Workbench {
                 self.navigating = false;
             }
             match command {
-                Shortcut::Switch if !self.switcher => self.run(Intent::Switch, cx),
-                Shortcut::Find if !self.switcher => {
+                Shortcut::Switch if self.switcher.is_none() => self.run(Intent::Switch, cx),
+                Shortcut::Find if self.switcher.is_none() => {
                     if let Some(id) = self
                         .reading
                         .clone()
@@ -578,7 +584,7 @@ impl Workbench {
         } else if self.searching() {
             match key {
                 "escape" => self.dismiss(cx),
-                "enter" if self.switcher => {
+                "enter" if self.switcher.is_some() => {
                     if let Some(slug) = self.selected_session() {
                         self.run(Intent::Choose(slug.into()), cx);
                     }

@@ -6,7 +6,7 @@ use crate::{
     input::Composition,
     session::{Action, Choice, Commands, State, View},
     strings,
-    switcher::label,
+    switcher::{Switcher, label},
     terminal::{Pane, Target},
     theme::*,
     ui::{self, ActionIcon, Button, Control, Status, Tone},
@@ -38,9 +38,7 @@ pub struct Workbench {
     pub(crate) doc_drag: Option<String>,
     pub(crate) finding: Option<String>,
     pub(crate) field: Field,
-    pub(crate) switcher: bool,
-    pub(crate) choice: usize,
-    pub(crate) results: ScrollHandle,
+    pub(crate) switcher: Option<Switcher>,
     pub(crate) confirm: Option<String>,
     pub(crate) popup: Option<Popup>,
     pub(crate) switching: Option<String>,
@@ -97,9 +95,7 @@ impl Workbench {
             doc_drag: None,
             finding: None,
             field: Field::default(),
-            switcher: false,
-            choice: 0,
-            results: Default::default(),
+            switcher: None,
             confirm: None,
             popup: None,
             switching: None,
@@ -117,8 +113,15 @@ impl Workbench {
         let reset =
             switched || self.view.epoch != next.epoch || matches!(next.status, State::Error(_));
         let changed = self.view.selected_tab() != next.selected_tab();
+        let previous_choice = self
+            .switcher
+            .as_ref()
+            .and_then(|model| model.position(&self.view.chrome.sessions));
         if !self.view.accept(next) {
             return;
+        }
+        if let Some(model) = &mut self.switcher {
+            model.refresh(&self.view.chrome.sessions, previous_choice);
         }
         if self.composition.target.as_ref().is_some_and(|target| {
             self.view
@@ -206,7 +209,7 @@ impl Workbench {
         }
     }
     pub fn searching(&self) -> bool {
-        self.switcher || self.finding.is_some()
+        self.switcher.is_some() || self.finding.is_some()
     }
     pub fn query(&self) -> &str {
         self.field.text()
@@ -214,7 +217,7 @@ impl Workbench {
     pub(crate) fn dismiss(&mut self, cx: &mut Context<Self>) {
         self.popup = None;
         self.confirm = None;
-        self.switcher = false;
+        self.switcher = None;
         if let Some(reader) = self
             .finding
             .take()
