@@ -187,9 +187,10 @@ qrouton possess
 and returns. If a check fails it prints the command that fixes it, and starts
 nothing. Run it again after an upgrade, or to refresh the environment later
 agents get. `qrouton possess status` shows the daemon and runs the same checks,
-changing nothing. It exits with 1 when no daemon is running. On a machine with
-systemd, `loginctl enable-linger` keeps the daemon running after you log out. The
-desktop app cannot open a daemon on another machine yet.
+but makes nothing, so it cannot tell whether the sessions folder could be made.
+It exits with 1 when no daemon is running. On a machine with systemd,
+`loginctl enable-linger` keeps the daemon running after you log out. The desktop
+app cannot open a daemon on another machine yet.
 
 ## macOS installation
 

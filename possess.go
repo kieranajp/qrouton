@@ -7,6 +7,7 @@ import (
 	"io"
 	"os"
 	"os/exec"
+	"slices"
 	"syscall"
 	"time"
 
@@ -42,28 +43,34 @@ type fault struct {
 	Problem, Fix string
 }
 
-// possessChecks all run before a daemon is contacted, since that sends it this
-// environment. They change nothing, so status can run them too.
-var possessChecks = []func() *fault{socketDirectoryFault, configFault, lingerFault, loginPathFault}
+// possessFaults is found before a daemon is contacted, since that sends it this
+// environment. It makes what a daemon needs, so nothing passes that cannot be made.
+func possessFaults() []*fault {
+	_, directory := workbench.SocketDirectory()
+	_, settings := config.Load()
+	return faults(directory, settings)
+}
+
+func faults(directory, settings error) []*fault {
+	found := []*fault{socketDirectoryFault(directory), configFault(settings), lingerFault(), loginPathFault()}
+	return slices.DeleteFunc(found, func(f *fault) bool { return f == nil })
+}
 
 func possess(c *cli.Context) error {
 	if arg := c.Args().First(); arg != "" {
 		return fmt.Errorf(unknownPossessFormat, errUnknownCommand, arg)
 	}
-	if reportFaults(os.Stderr) {
+	if found := possessFaults(); len(found) > 0 {
+		report(os.Stderr, found)
 		return errNotPossessed
 	}
 	return workbench.WithLaunchLock(func() error { return possessLocked(c) })
 }
 
-func reportFaults(out io.Writer) (failed bool) {
-	for _, check := range possessChecks {
-		if found := check(); found != nil {
-			failed = true
-			fmt.Fprintf(out, faultFormat, found.Problem, found.Fix)
-		}
+func report(out io.Writer, found []*fault) {
+	for _, f := range found {
+		fmt.Fprintf(out, faultFormat, f.Problem, f.Fix)
 	}
-	return failed
 }
 
 func possessStatus(c *cli.Context) error {
@@ -71,7 +78,9 @@ func possessStatus(c *cli.Context) error {
 		return fmt.Errorf(unknownPossessFormat, errUnknownCommand, arg)
 	}
 	err := reportDaemon(c.Context, c.App.Writer)
-	if !reportFaults(c.App.Writer) {
+	found := faults(workbench.CheckSocketDirectory(), config.Check())
+	report(c.App.Writer, found)
+	if len(found) == 0 {
 		fmt.Fprintln(c.App.Writer, checksPassed)
 	}
 	return err
@@ -147,8 +156,7 @@ func possessLocked(c *cli.Context) error {
 	return nil
 }
 
-func socketDirectoryFault() *fault {
-	err := workbench.CheckSocketDirectory()
+func socketDirectoryFault(err error) *fault {
 	var refused *workbench.SocketDirectoryError
 	if errors.As(err, &refused) {
 		return &fault{Problem: refused.Path + " " + refused.Problem, Fix: refused.Fix}
@@ -156,8 +164,8 @@ func socketDirectoryFault() *fault {
 	return faultOf(err, listTmpCommand)
 }
 
-func configFault() *fault {
-	return faultOf(config.Check(), editCommand+launch.ShellQuote(config.Path()))
+func configFault(err error) *fault {
+	return faultOf(err, editCommand+launch.ShellQuote(config.Path()))
 }
 
 func faultOf(err error, fix string) *fault {

@@ -92,11 +92,9 @@ func TestPossessRefusesOnAnyFailedCheck(t *testing.T) {
 				t.Fatal(err)
 			}
 		}},
-		"sessions root": {fix: "config.json", spoil: func(t *testing.T, _ *host) {
-			t.Setenv("QROUTON_ROOT", filepath.Join(config.Path(), "sessions"))
-		}},
-		"linger": {fix: userscope.EnableLingerCmd, linuxOnly: true, spoil: func(t *testing.T, h *host) { h.tool(t, "loginctl", "echo no") }},
-		"path":   {fix: linkTarget, spoil: func(t *testing.T, h *host) { h.loginShell(t, "exit 1") }},
+		"sessions root": {fix: "config.json", spoil: danglingRoot},
+		"linger":        {fix: userscope.EnableLingerCmd, linuxOnly: true, spoil: func(t *testing.T, h *host) { h.tool(t, "loginctl", "echo no") }},
+		"path":          {fix: linkTarget, spoil: func(t *testing.T, h *host) { h.loginShell(t, "exit 1") }},
 		"a login shell that never ends": {fix: loginShellTry, spoil: func(t *testing.T, h *host) {
 			previous := loginShellWait
 			loginShellWait = 200 * time.Millisecond
@@ -111,12 +109,7 @@ func TestPossessRefusesOnAnyFailedCheck(t *testing.T) {
 			h := newHost(t)
 			received := eavesdrop(t)
 			tc.spoil(t, h)
-			var found []*fault
-			for _, check := range possessChecks {
-				if f := check(); f != nil {
-					found = append(found, f)
-				}
-			}
+			found := possessFaults()
 			if len(found) != 1 || found[0].Problem == "" || !strings.Contains(found[0].Fix, tc.fix) {
 				t.Fatalf("found %+v, want one fault fixed by %q", found, tc.fix)
 			}
@@ -125,6 +118,32 @@ func TestPossessRefusesOnAnyFailedCheck(t *testing.T) {
 			}
 			sentNothing(t, received)
 		})
+	}
+}
+
+// danglingRoot is a sessions folder that looks absent and cannot be made.
+func danglingRoot(t *testing.T, h *host) {
+	t.Helper()
+	link := filepath.Join(h.root, "dangling")
+	if err := os.Symlink(filepath.Join(h.root, "nowhere"), link); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("QROUTON_ROOT", link)
+}
+
+// Catches possess failing a check only after the running daemon has taken up
+// this terminal's environment.
+func TestPossessKeepsTheDaemonsEnvironmentWhenACheckFails(t *testing.T) {
+	h := newHost(t)
+	socket := h.start(t)
+	t.Setenv("QR_WHO", "second")
+	danglingRoot(t, h)
+	if _, err := h.run(); !errors.Is(err, errNotPossessed) {
+		t.Errorf("possess = %v", err)
+	}
+	h.runAgent(t, h.window(t, socket))
+	if env := launchedEnv(t, h.records, 0); slices.Contains(env, "QR_WHO=second") {
+		t.Error("the daemon took up the environment of a possess that failed")
 	}
 }
 

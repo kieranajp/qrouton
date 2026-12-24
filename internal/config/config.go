@@ -2,14 +2,12 @@ package config
 
 import (
 	"encoding/json"
-	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
 	"slices"
 	"strings"
 	"sync"
-	"syscall"
 
 	"github.com/kieranajp/qrouton/internal/atomicfile"
 	"github.com/kieranajp/qrouton/internal/sessionpaths"
@@ -459,32 +457,9 @@ func Load() (*Config, error) {
 	return cfg, os.MkdirAll(cfg.Root, dirMode)
 }
 
-// Check reports what would make Load fail on config.json, and makes nothing.
+// Check reports whether config.json reads and resolves, and makes nothing.
 func Check() error {
-	cfg, err := resolve()
-	if err != nil {
-		return err
-	}
-	return canMake(cfg.Root)
-}
-
-// writeAndSearch is what access(2) calls W_OK and X_OK.
-const writeAndSearch = 0x2 | 0x1
-
-// canMake reports what would stop MkdirAll making dir.
-func canMake(dir string) error {
-	at := dir
-	info, err := os.Stat(at)
-	for errors.Is(err, os.ErrNotExist) {
-		at = filepath.Dir(at)
-		info, err = os.Stat(at)
-	}
-	if err == nil && !info.IsDir() {
-		err = &os.PathError{Op: "mkdir", Path: dir, Err: syscall.ENOTDIR}
-	}
-	if err == nil && at != dir && syscall.Access(at, writeAndSearch) != nil {
-		err = &os.PathError{Op: "mkdir", Path: dir, Err: syscall.EACCES}
-	}
+	_, err := resolve()
 	return err
 }
 

@@ -22,13 +22,13 @@ const (
 	possessName        = "possess"
 	possessUsage       = "check this machine, then leave a daemon running on it with no window"
 	possessDescription = "possess starts the daemon a window would, from this terminal's environment, and\n" +
-		"returns. It checks the machine first and changes nothing if a check fails. With a\n" +
+		"returns. It checks the machine first and starts nothing if a check fails. With a\n" +
 		"daemon already running, it refreshes that environment, and moves an idle one to\n" +
 		"this build."
 	possessStatusName        = "status"
 	possessStatusUsage       = "show the daemon and check this machine, changing nothing"
 	possessStatusDescription = "status exits with 0 when a daemon is running and 1 when none is. A failed check\n" +
-		"does not change that."
+		"does not change that. It cannot tell whether the sessions folder could be made."
 	possessStopName  = "stop"
 	possessStopUsage = "stop the daemon, unless work is running"
 	forceFlag        = "force"
@@ -46,7 +46,7 @@ const (
 	workRunning          = "yes"
 	workIdle             = "no"
 	workUnknown          = "unknown, because the daemon is too old to say"
-	checksPassed         = "checks: all passed"
+	checksPassed         = "checks: no problems found"
 
 	internalUsage       = "commands qrouton runs itself"
 	internalDescription = "These commands are for qrouton itself and may change without notice."
