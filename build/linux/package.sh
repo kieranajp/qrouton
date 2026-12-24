@@ -2,14 +2,8 @@
 set -eu
 umask 022
 
-root=$(CDPATH= cd -- "$(dirname -- "$0")/../.." && pwd)
-version=${VERSION:?run through make, or set VERSION}
-version=${version#v}
-
-if ! printf '%s\n' "$version" | grep -Eqf "$root/internal/versionformat/grammar.txt"; then
-	printf 'VERSION must be numeric, such as 1.2.3 (got %s)\n' "$version" >&2
-	exit 1
-fi
+. "$(dirname -- "$0")/../common.sh"
+read_version
 if [ "$(uname -s)" != Linux ] || [ "$(uname -m)" != x86_64 ]; then
 	printf 'Debian packaging requires Ubuntu 24.04 amd64.\n' >&2
 	exit 1
@@ -27,19 +21,15 @@ work=$(mktemp -d "${TMPDIR:-/tmp}/qrouton-deb.XXXXXX")
 trap 'rm -rf "$work"' EXIT HUP INT TERM
 staged="$work/debian/qrouton"
 mkdir -p "$staged/usr/bin" "$staged/usr/share/applications" \
-	"$staged/usr/share/icons/hicolor/scalable/apps" "$staged/usr/share/doc/qrouton/licenses"
+	"$staged/usr/share/icons/hicolor/scalable/apps"
 (
-	cd "$root"
-	CGO_ENABLED=1 GOOS=linux GOARCH=amd64 \
-		go build -tags production -trimpath -ldflags="-w -s -X main.version=${RELEASE-$version}" -o "$staged/usr/bin/qrouton" .
+	export CGO_ENABLED=1 GOOS=linux GOARCH=amd64
+	build_qrouton production "$staged/usr/bin/qrouton"
 )
 chmod 755 "$staged/usr/bin/qrouton"
 install -m 644 "$root/build/linux/qrouton.desktop" "$staged/usr/share/applications/qrouton.desktop"
 install -m 644 "$root/docs/brand/logo-mark.svg" "$staged/usr/share/icons/hicolor/scalable/apps/qrouton.svg"
-fonts="$root/internal/desktop/frontend/src/tokens/nerd-font"
-for notice in OFL.txt LICENSE-NerdFonts README.md; do
-	install -m 644 "$fonts/$notice" "$staged/usr/share/doc/qrouton/licenses/$notice"
-done
+install_font_notices "$staged/usr/share/doc/qrouton/licenses"
 
 mkdir -p "$work/debian"
 maintainer='Kieran Patel <me@kieranajp.co.uk>'

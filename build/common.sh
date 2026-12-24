@@ -1,0 +1,42 @@
+# Sourced by the packaging scripts, so $0 is still theirs.
+root=$(CDPATH= cd -- "$(dirname -- "$0")/../.." && pwd)
+
+# read_version sets version, which package metadata needs to be numeric.
+read_version() {
+	version=${VERSION:?run through make, or set VERSION}
+	version=${version#v}
+	if ! printf '%s\n' "$version" | grep -Eqf "$root/internal/versionformat/grammar.txt"; then
+		printf 'VERSION must be numeric, such as 1.2.3 (got %s)\n' "$version" >&2
+		exit 1
+	fi
+}
+
+# build_qrouton TAG OUTPUT builds for the platform the caller has exported.
+build_qrouton() (
+	cd "$root"
+	go build -tags "$1" -trimpath -ldflags="-w -s -X main.version=${RELEASE-$version}" -o "$2" .
+)
+
+# The OFL obliges the bundled font's licence to travel with it.
+install_font_notices() {
+	mkdir -p "$1"
+	for notice in OFL.txt LICENSE-NerdFonts README.md; do
+		install -m 644 "$root/internal/desktop/frontend/src/tokens/nerd-font/$notice" "$1/$notice"
+	done
+}
+
+# fail reports against checking, which each verify script sets.
+fail() {
+	printf '%s verification failed: %s\n' "$checking" "$*" >&2
+	exit 1
+}
+
+# require_docker_and WHY TOOL... fails unless Docker runs and every tool is here.
+require_docker_and() {
+	why=$1
+	shift
+	for tool in "$@" docker; do
+		command -v "$tool" >/dev/null 2>&1 || fail "required tool is missing: $tool"
+	done
+	docker info >/dev/null 2>&1 || fail "Docker is unavailable; $why"
+}
