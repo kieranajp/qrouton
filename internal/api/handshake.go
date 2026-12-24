@@ -40,22 +40,29 @@ func Build(version string) string {
 	return devBuild()
 }
 
-var devBuild = sync.OnceValue(func() string {
-	revision, dirty := "dev", true
+// Revision is the commit this binary was built from, and empty when the build
+// recorded none. A tree not known to be clean counts as modified.
+func Revision() (revision string, modified bool) {
+	modified = true
 	if info, ok := debug.ReadBuildInfo(); ok {
 		for _, setting := range info.Settings {
 			switch setting.Key {
 			case "vcs.revision":
 				revision = setting.Value
 			case "vcs.modified":
-				dirty = setting.Value != "false"
+				modified = setting.Value != "false"
 			}
 		}
 	}
-	if !dirty {
+	return revision, modified
+}
+
+var devBuild = sync.OnceValue(func() string {
+	revision, modified := Revision()
+	if revision != "" && !modified {
 		return revision
 	}
-	return revision + "-" + ownDigest()
+	return cmp.Or(revision, "dev") + "-" + ownDigest()
 })
 
 func ownDigest() string {

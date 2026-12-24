@@ -61,7 +61,7 @@ func validateDesktop(c *cli.Context) error {
 		return nil
 	case desktopGPUI:
 		unsupported := c.NArg() != 0 || c.IsSet(ticketFlag) || c.IsSet(linearIssueFlag) || c.IsSet(workbenchSpecFlag)
-		if c.Bool(attachFlag) && (unsupported || c.IsSet(runnerFlag)) {
+		if c.Bool(attachFlag) && unsupported {
 			return errGPUIAttachOptions
 		}
 		if unsupported {

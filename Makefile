@@ -10,16 +10,43 @@ PROTOGEN := internal/api/gen
 PROBE    := probe/target/debug/qrouton-probe
 BUF_VERSION := v1.75.0
 BUF      := go run github.com/bufbuild/buf/cmd/buf@$(BUF_VERSION)
-VERSION  ?= 0.1.0
+VERSION  ?=
+# Package metadata demands a number. The binary names a release only when given one.
+RELEASE  := $(VERSION:v%=%)
+ifeq ($(VERSION),)
+override VERSION := 0.0.0
+endif
 BUILD_NUMBER ?= 1
 SIGN_IDENTITY ?= -
 MACOSX_DEPLOYMENT_TARGET ?= 12.0
-export VERSION BUILD_NUMBER SIGN_IDENTITY MACOSX_DEPLOYMENT_TARGET
+export VERSION RELEASE BUILD_NUMBER SIGN_IDENTITY MACOSX_DEPLOYMENT_TARGET
 BOUND    := $(wildcard internal/api/*.go internal/config/*.go internal/desktop/*.go internal/core/*.go internal/status/*.go internal/kinds/*.go internal/theme/*.go internal/workbench/*.go internal/session/*.go internal/github/*.go internal/assembly/*.go internal/placement/*.go internal/vault/*.go internal/desktop/bridge/*.go prompts/*.go)
 SOURCES  := $(wildcard $(FRONTEND)/*.html $(FRONTEND)/*.js $(FRONTEND)/*/index.html) \
             $(shell find $(FRONTEND)/src -type f 2>/dev/null)
 
-.PHONY: build gpui-build server-build server-binary gpui-boundary-check eval front front-check probe-check trial-check trial-run comment-check proto proto-check test race vet fmt check app archive dist deb deb-check headless headless-check install uninstall clean
+.PHONY: help build eval front front-check probe-check comment-check proto proto-check test race vet fmt check ci app archive deb deb-check headless headless-check install uninstall clean distclean
+.PHONY: gpui-build server-build server-binary gpui-boundary-check trial-check trial-run
+
+help:
+	@echo 'make build      build ./qrouton'
+	@echo 'make gpui-build build ./qrouton-gpui for use with --desktop gpui'
+	@echo 'make server-build build ./qrouton-server without a window'
+	@echo 'make trial-run  open GPUI with a disposable workbench'
+	@echo 'make trial-check run GPUI and private daemon tests'
+	@echo 'make install    build, then copy it to BINDIR ($(BINDIR))'
+	@echo 'make check      run every check that needs no Docker or Rust'
+	@echo 'make ci         run what CI runs on Linux, except the .deb; needs Rust and Docker'
+	@echo 'make app        package the macOS app into dist'
+	@echo 'make deb        package for Ubuntu into dist; needs Ubuntu 24.04'
+	@echo 'make headless   build the static Linux binaries, with no window, into dist'
+	@echo 'make clean      remove what these targets build'
+	@echo 'make distclean  clean, and remove node_modules'
+	@echo
+	@echo 'Set VERSION=1.2.3 to package a release.'
+	@echo
+	@echo 'Used by CI and other targets:'
+	@echo '  archive comment-check deb-check eval fmt front front-check headless-check'
+	@echo '  gpui-boundary-check probe-check proto proto-check race server-binary test uninstall vet'
 
 # The embedded asset tree is generated, and //go:embed fails to compile against
 # a directory with nothing in it — so every Go target below depends on `front`.
@@ -70,9 +97,6 @@ app: front
 archive:
 	./build/macos/archive.sh
 
-dist: app
-	$(MAKE) archive
-
 deb:
 	./build/linux/package.sh --check
 	$(MAKE) front
@@ -99,6 +123,7 @@ race: front
 
 vet: front
 	go vet ./...
+	go vet -tags headless .
 
 fmt:
 	gofmt -w .
@@ -144,12 +169,15 @@ comment-check: $(FRONTEND)/node_modules
 
 # The pre-handoff gate from AGENTS.md. gofmt -l reports rather than exits, so
 # it is asserted empty here.
-check: proto-check comment-check test race vet build front-check
+check: proto-check comment-check race vet build front-check
 	@test -z "$$(gofmt -l .)" || { echo "gofmt:"; gofmt -l .; exit 1; }
 	git diff --check
 
-# The session shells out to the installed `qrouton` for its own subcommands, so
-# workspace actions need an up-to-date binary.
+# The .deb can only be built on Ubuntu 24.04, so its check is left to CI.
+ci: check probe-check headless-check
+	go test -tags headless -run 'TestHeadless|TestPossess|TestStop' .
+
+# Running sessions keep a copy of the build that started them.
 install: build
 	mkdir -p $(BINDIR)
 	install -m 755 $(BIN) $(BINDIR)/$(BIN)
@@ -159,5 +187,7 @@ uninstall:
 
 clean:
 	rm -f $(BIN) $(EVAL) qrouton-server qrouton-gpui qrouton-gpui.new
-	rm -rf internal/desktop/assets internal/share/assets $(FRONTEND)/node_modules
-	rm -rf dist
+	rm -rf internal/desktop/assets internal/share/assets $(PALETTE) dist probe/target trial/target
+
+distclean: clean
+	rm -rf $(FRONTEND)/node_modules

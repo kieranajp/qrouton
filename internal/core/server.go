@@ -34,6 +34,7 @@ type controlHooks struct {
 	focus      func()
 	launch     func(workbench.LaunchRequest) (workbench.LaunchAnswer, func())
 	stop       func(workbench.StopRequest) (workbench.StopAnswer, func())
+	status     func() workbench.StatusAnswer
 }
 
 // control serves the workbench port over a unix socket: one request per
@@ -295,6 +296,16 @@ var handlers = map[string]handler{
 		run: func(c *control, req workbench.Request) (workbench.Response, error) {
 			answer, then := c.hooks.stop(*req.Stop)
 			return workbench.Response{Stop: &answer, Then: then}, nil
+		},
+	},
+	workbench.OpStatus: {
+		guards: []guard{needsProcessIngress},
+		run: func(c *control, _ workbench.Request) (workbench.Response, error) {
+			if c.hooks.status == nil {
+				return workbench.Response{}, ErrNoStatus
+			}
+			answer := c.hooks.status()
+			return workbench.Response{Status: &answer}, nil
 		},
 	},
 }

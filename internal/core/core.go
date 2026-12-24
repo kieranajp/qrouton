@@ -43,6 +43,8 @@ type Options struct {
 	Launched func(workbench.LaunchRequest) (workbench.LaunchAnswer, func())
 	// Stopped answers a request to stop this process, in the same way.
 	Stopped func(workbench.StopRequest) (workbench.StopAnswer, func())
+	// Status describes this process and changes nothing.
+	Status func() workbench.StatusAnswer
 	// Quit asks for the workbench to go once a relaunch has a successor. The core
 	// calls it from inside a call, so it must not wait for that call to return.
 	Quit func()
@@ -345,6 +347,7 @@ func (c *Core) Start(socket string) error {
 		focus:      c.client.Raise,
 		launch:     c.opts.Launched,
 		stop:       c.opts.Stopped,
+		status:     c.opts.Status,
 	})
 	if err != nil {
 		return err
@@ -603,6 +606,15 @@ func (c *Core) HandOver(start func(pending func() (string, string)) error) error
 		starts.mu.Unlock()
 	}
 	return err
+}
+
+// Working reports whether an agent, a tab process or a session start is running.
+func (c *Core) Working() bool {
+	starts := &c.Assembly.starts
+	starts.mu.Lock()
+	starting := starts.tracked != 0
+	starts.mu.Unlock()
+	return starting || c.working()
 }
 
 func (c *Core) working() bool {

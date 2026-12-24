@@ -8,6 +8,13 @@ import (
 	"github.com/kieranajp/qrouton/internal/desktop"
 )
 
+const (
+	hasWindow = true
+
+	appDescription = "qrouton opens the workbench. Sessions are assembled in the window, and running it\n" +
+		"again opens another window on the same daemon."
+)
+
 // window runs the desktop. It is the only code that links a webview.
 func (p workbenchPorts) window() error {
 	return desktop.Run(desktop.Options{

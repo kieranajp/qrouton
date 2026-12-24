@@ -457,6 +457,12 @@ func Load() (*Config, error) {
 	return cfg, os.MkdirAll(cfg.Root, dirMode)
 }
 
+// Check reports whether config.json reads and resolves, and makes nothing.
+func Check() error {
+	_, err := Resolve()
+	return err
+}
+
 // Resolve applies runtime overrides without creating the sessions root.
 func Resolve() (*Config, error) {
 	cfg, err := ReadFile()

@@ -34,6 +34,9 @@ const (
 // The command line qrouton launches itself with. The commands that parse it
 // take their names from here.
 const (
+	// InternalCommand is the hidden parent of every subcommand here.
+	InternalCommand = "internal"
+
 	MCPSubcommand         = "mcp"
 	AgentEventSubcommand  = "agent-event"
 	AgentNoticeSubcommand = "agent-notice"
@@ -200,13 +203,13 @@ const (
 	codexSubagentStopHook        = "hooks." + agentevent.HookSubagentStop + "="
 	codexCommandHookFormat       = `[{hooks=[{type="command",command=%s,timeout=%d}]}]`
 	codexHookTimeoutSeconds      = int(agentevent.SignalTimeout/time.Second) + 1
-	codexAgentEventCommandFormat = `"$%s" %s`
+	codexAgentEventCommandFormat = `"$%s" ` + InternalCommand + ` ` + AgentEventSubcommand
 	codexPostToolUseHook         = "hooks." + agentevent.HookPostToolUse + "="
 	codexUserPromptSubmitHook    = "hooks." + agentevent.HookUserPromptSubmit + "="
 
 	// noticeHookFormat leaves the qrouton binary unstarted while the queue is
 	// empty, which it is on almost every tool call.
-	noticeHookFormat = "[ -s %s ] || exit 0; exec %s " + AgentNoticeSubcommand + " " + sessionRootFlag + " %s"
+	noticeHookFormat = "[ -s %s ] || exit 0; exec %s " + InternalCommand + " " + AgentNoticeSubcommand + " " + sessionRootFlag + " %s"
 
 	openCodeMCPKey        = "mcp"
 	openCodeLocalType     = "local"

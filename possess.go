@@ -4,11 +4,14 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"os/exec"
+	"slices"
 	"syscall"
 	"time"
 
+	"github.com/kieranajp/qrouton/internal/api"
 	"github.com/kieranajp/qrouton/internal/config"
 	"github.com/kieranajp/qrouton/internal/launch"
 	"github.com/kieranajp/qrouton/internal/userscope"
@@ -22,6 +25,11 @@ var possessCommand = &cli.Command{
 	Description: possessDescription,
 	Action:      possess,
 	Subcommands: []*cli.Command{{
+		Name:        possessStatusName,
+		Usage:       possessStatusUsage,
+		Description: possessStatusDescription,
+		Action:      possessStatus,
+	}, {
 		Name:   possessStopName,
 		Usage:  possessStopUsage,
 		Flags:  []cli.Flag{&cli.BoolFlag{Name: forceFlag, Usage: forceFlagUsage}},
@@ -35,30 +43,90 @@ type fault struct {
 	Problem, Fix string
 }
 
-// possessChecks all run before a daemon is contacted, since that sends it this
-// environment.
-var possessChecks = []func() *fault{socketDirectoryFault, configFault, lingerFault, loginPathFault}
+// possessFaults is found before a daemon is contacted, since that sends it this
+// environment. It makes what a daemon needs, so nothing passes that cannot be made.
+func possessFaults() []*fault {
+	_, directory := workbench.SocketDirectory()
+	_, settings := config.Load()
+	return faults(directory, settings)
+}
+
+func faults(directory, settings error) []*fault {
+	found := []*fault{socketDirectoryFault(directory), configFault(settings), lingerFault(), loginPathFault()}
+	return slices.DeleteFunc(found, func(f *fault) bool { return f == nil })
+}
 
 func possess(c *cli.Context) error {
 	if arg := c.Args().First(); arg != "" {
-		return fmt.Errorf("%w: %q", errUnknownPossess, arg)
+		return fmt.Errorf(unknownPossessFormat, errUnknownCommand, arg)
 	}
-	failed := false
-	for _, check := range possessChecks {
-		if found := check(); found != nil {
-			failed = true
-			fmt.Fprintf(os.Stderr, faultFormat, found.Problem, found.Fix)
-		}
-	}
-	if failed {
+	if found := possessFaults(); len(found) > 0 {
+		report(os.Stderr, found)
 		return errNotPossessed
 	}
 	return workbench.WithLaunchLock(func() error { return possessLocked(c) })
 }
 
+func report(out io.Writer, found []*fault) {
+	for _, f := range found {
+		fmt.Fprintf(out, faultFormat, f.Problem, f.Fix)
+	}
+}
+
+func possessStatus(c *cli.Context) error {
+	if arg := c.Args().First(); arg != "" {
+		return fmt.Errorf(unknownPossessFormat, errUnknownCommand, arg)
+	}
+	err := reportDaemon(c.Context, c.App.Writer)
+	found := faults(workbench.CheckSocketDirectory(), config.Check())
+	report(c.App.Writer, found)
+	if len(found) == 0 {
+		fmt.Fprintln(c.App.Writer, checksPassed)
+	}
+	return err
+}
+
+// reportDaemon returns an error when no daemon is running.
+func reportDaemon(ctx context.Context, out io.Writer) error {
+	discovery, err := workbench.Look()
+	switch {
+	case err != nil:
+		fmt.Fprintln(out, daemonUnreadable)
+		return errNoDaemon
+	case discovery.Legacy:
+		fmt.Fprintln(out, daemonLegacy)
+		return errNoDaemon
+	case discovery.Socket == "":
+		fmt.Fprintln(out, daemonAbsent)
+		return errNoDaemon
+	}
+	fmt.Fprintln(out, daemonRunning)
+	status, err := workbench.Status(ctx, discovery.Socket)
+	work := workIdle
+	if status.Working {
+		work = workRunning
+	}
+	if err != nil {
+		// A daemon from before the status operation still says this much.
+		hello, err := daemonHello(discovery.GRPC)
+		if err != nil {
+			fmt.Fprintf(out, daemonSilentFormat, err)
+			return nil
+		}
+		status.Build, status.Windows, work = hello.GetBuild(), hello.GetWindowCount(), workUnknown
+	}
+	if own := api.Build(version); status.Build == own {
+		fmt.Fprintf(out, sameBuildFormat, own)
+	} else {
+		fmt.Fprintf(out, otherBuildFormat, status.Build, own)
+	}
+	fmt.Fprintf(out, windowsAndWorkFormat, status.Windows, work)
+	return nil
+}
+
 func possessLocked(c *cli.Context) error {
 	// Someone ran this for its environment, whether or not ssh gave them a terminal.
-	discovery, _, err := takeRunning(c.String(runnerFlag), false, true)
+	discovery, _, err := takeRunning(false, true)
 	if err != nil {
 		return err
 	}
@@ -76,7 +144,7 @@ func possessLocked(c *cli.Context) error {
 	if err != nil {
 		return err
 	}
-	spec, err := freshDaemon(c.String(runnerFlag))
+	spec, err := freshDaemon()
 	if err != nil {
 		return err
 	}
@@ -88,8 +156,7 @@ func possessLocked(c *cli.Context) error {
 	return nil
 }
 
-func socketDirectoryFault() *fault {
-	_, err := workbench.SocketDirectory()
+func socketDirectoryFault(err error) *fault {
 	var refused *workbench.SocketDirectoryError
 	if errors.As(err, &refused) {
 		return &fault{Problem: refused.Path + " " + refused.Problem, Fix: refused.Fix}
@@ -97,8 +164,7 @@ func socketDirectoryFault() *fault {
 	return faultOf(err, listTmpCommand)
 }
 
-func configFault() *fault {
-	_, err := config.Load()
+func configFault(err error) *fault {
 	return faultOf(err, editCommand+launch.ShellQuote(config.Path()))
 }
 
@@ -150,7 +216,7 @@ func loginPathFault() *fault {
 
 func possessStop(c *cli.Context) error {
 	if arg := c.Args().First(); arg != "" {
-		return fmt.Errorf("%w: %q", errUnknownPossess, arg)
+		return fmt.Errorf(unknownPossessFormat, errUnknownCommand, arg)
 	}
 	return workbench.WithLaunchLock(func() error {
 		discovery, err := awaitClosing(c.Context)

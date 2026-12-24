@@ -25,51 +25,6 @@ theme: no-such-theme
 ## Third
 `;
 
-const render = async (page, markdown) => {
-  await page.goto("/tests/slide-contract.html");
-  return page.evaluate((source) => window.deck(source), markdown);
-};
-
-test("every slide is a section directly under the container", async ({ page }) => {
-  const rendered = await render(page, deck);
-
-  expect(rendered.children.map((child) => child.tag)).toEqual(["section", "section", "section"]);
-  expect(rendered.html).not.toContain("<svg");
-  expect(rendered.html).not.toContain("foreignObject");
-});
-
-test("a directive comment classes its slide and a plain one is a note", async ({ page }) => {
-  const rendered = await render(page, deck);
-
-  expect(rendered.children[0].classes).toContain("title");
-  expect(rendered.comments).toEqual([["the note under the opening"], [], []]);
-});
-
-test("the theme is rewritten into the container's scope", async ({ page }) => {
-  const rendered = await render(page, deck);
-
-  expect(rendered.css).not.toContain(":root");
-  expect(rendered.css).toContain("div.marpit > :where(section)");
-  expect(rendered.css).toContain("var(--surface-app)");
-});
-
-test("a relative media path survives the allowlist untouched", async ({ page }) => {
-  const rendered = await render(page, deck);
-
-  expect(rendered.media).toEqual([
-    { tag: "video", src: "./demo.mp4" },
-    { tag: "img", src: "./shot.png" },
-    { tag: "img", src: "./shot.png" },
-  ]);
-});
-
-test("a deck naming an unknown theme still renders against ours", async ({ page }) => {
-  const rendered = await render(page, deck);
-
-  expect(rendered.children).toHaveLength(3);
-  expect(rendered.css).toContain("var(--surface-app)");
-});
-
 const diagramDeck = `---
 marp: true
 ---
@@ -89,26 +44,37 @@ x := 1
 \`\`\`
 `;
 
-test("a d2 fence carries the document lines it spans", async ({ page }) => {
-  const rendered = await render(page, diagramDeck);
+test("marp slide contract: sections, directives, scoped theme, media, d2 spans, and allowlist", async ({ page }) => {
+  await page.goto("/tests/slide-contract.html");
+  const render = (markdown) => page.evaluate((source) => window.deck(source), markdown);
 
-  expect(rendered.fences).toEqual([
+  const rendered = await render(deck);
+  expect(rendered.children.map((child) => child.tag)).toEqual(["section", "section", "section"]);
+  expect(rendered.html).not.toContain("<svg");
+  expect(rendered.html).not.toContain("foreignObject");
+  expect(rendered.children[0].classes).toContain("title");
+  expect(rendered.comments).toEqual([["the note under the opening"], [], []]);
+  expect(rendered.css).not.toContain(":root");
+  expect(rendered.css).toContain("div.marpit > :where(section)");
+  expect(rendered.css).toContain("var(--surface-app)");
+  expect(rendered.media).toEqual([
+    { tag: "video", src: "./demo.mp4" },
+    { tag: "img", src: "./shot.png" },
+    { tag: "img", src: "./shot.png" },
+  ]);
+
+  const diagrams = await render(diagramDeck);
+  expect(diagrams.fences).toEqual([
     { language: "language-d2", line: "7", lineEnd: "9", source: "a -> b\n" },
     { language: "language-go", line: null, lineEnd: null, source: "x := 1\n" },
   ]);
-});
 
-test("a d2 fence's source is escaped, not run", async ({ page }) => {
-  const rendered = await render(page, "```d2\nx: \"<script>boom()</script>\"\n```\n");
+  const escaped = await render('```d2\nx: "<script>boom()</script>"\n```\n');
+  expect(escaped.html).not.toContain("<script>");
+  expect(escaped.fences[0].source).toContain("<script>boom()</script>");
 
-  expect(rendered.html).not.toContain("<script>");
-  expect(rendered.fences[0].source).toContain("<script>boom()</script>");
-});
-
-test("inline style and event handlers do not survive the allowlist", async ({ page }) => {
-  const rendered = await render(page, `<div class="cols" style="flex: 2" onclick="boom()">x</div>\n`);
-
-  expect(rendered.html).toContain('<div class="cols">');
-  expect(rendered.html).not.toContain("onclick");
-  expect(rendered.html).not.toContain("flex: 2");
+  const sanitized = await render(`<div class="cols" style="flex: 2" onclick="boom()">x</div>\n`);
+  expect(sanitized.html).toContain('<div class="cols">');
+  expect(sanitized.html).not.toContain("onclick");
+  expect(sanitized.html).not.toContain("flex: 2");
 });

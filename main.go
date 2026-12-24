@@ -9,12 +9,12 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 	"time"
 
 	agentcmd "github.com/kieranajp/qrouton/cmd/agent"
 	agenteventcmd "github.com/kieranajp/qrouton/cmd/agentevent"
 	mcpcmd "github.com/kieranajp/qrouton/cmd/mcp"
-	modecmd "github.com/kieranajp/qrouton/cmd/mode"
 	shellcmd "github.com/kieranajp/qrouton/cmd/shell"
 	"github.com/kieranajp/qrouton/internal/api"
 	"github.com/kieranajp/qrouton/internal/assembly"
@@ -29,8 +29,8 @@ import (
 	"github.com/urfave/cli/v2"
 )
 
-// version is set by the package scripts via -X main.version=$version. A dev
-// build leaves it empty, which turns --version and the update check off.
+// version is set by the package scripts via -X main.version. A build that is
+// not a release leaves it empty, which turns the update check off.
 var version string
 
 func main() {
@@ -42,22 +42,43 @@ func main() {
 }
 
 func commandLine() *cli.App {
+	revision, modified := api.Revision()
 	app := &cli.App{
 		Name:        appName,
 		Usage:       appUsage,
 		Description: appDescription,
-		Version:     version,
+		Version:     versionText(version, revision, modified),
 		Flags: []cli.Flag{
-			&cli.StringFlag{Name: runnerFlag, Usage: runnerFlagUsage},
-			&cli.StringFlag{Name: linearIssueFlag, Usage: linearIssueFlagUsage},
-			&cli.StringFlag{Name: ticketFlag, Usage: ticketFlagUsage},
+			&cli.StringFlag{Name: linearIssueFlag, Hidden: true},
+			&cli.StringFlag{Name: ticketFlag, Usage: ticketFlagUsage, Hidden: !hasWindow},
 			&cli.StringFlag{Name: workbenchSpecFlag, Hidden: true},
 		},
-		Commands: []*cli.Command{mcpcmd.Command, agenteventcmd.EventCommand, agenteventcmd.NoticeCommand, agentcmd.Command, modecmd.Command, shellcmd.Command, possessCommand},
+		Commands: []*cli.Command{possessCommand, internalCommand},
 		Action:   open,
 	}
 	configureDesktop(app)
 	return app
+}
+
+// internalCommand holds the commands qrouton starts itself with.
+var internalCommand = &cli.Command{
+	Name:        launch.InternalCommand,
+	Usage:       internalUsage,
+	Description: internalDescription,
+	Hidden:      true,
+	Subcommands: []*cli.Command{agentcmd.Command, mcpcmd.Command, agenteventcmd.EventCommand, agenteventcmd.NoticeCommand, shellcmd.Command},
+}
+
+// versionText names the release, if this is one, and the commit it was built from.
+func versionText(version, revision string, modified bool) string {
+	if revision == "" {
+		return strings.TrimSpace(version + " " + noRevision)
+	}
+	revision = revision[:min(len(revision), shortRevision)]
+	if modified {
+		revision += modifiedMark
+	}
+	return strings.TrimSpace(version + " " + revision)
 }
 
 // open is the default action: the workbench, on the dashboard. Assembling a
@@ -66,20 +87,22 @@ func open(c *cli.Context) error {
 	if spec := c.String(workbenchSpecFlag); spec != "" {
 		return workbenchProcess(spec)
 	}
+	if arg := c.Args().First(); slices.Contains(possessSubcommands, arg) {
+		return fmt.Errorf(misplacedPossessFormat, errUnknownCommand, arg, arg)
+	} else if arg != "" {
+		return fmt.Errorf(unknownCommandFormat, errUnknownCommand, arg)
+	}
 	return openDesktop(c)
 }
 
 type startDesktop func(launch.WorkbenchSpec, []string) error
 
 func launchDesktop(c *cli.Context, start startDesktop) error {
-	if arg := c.Args().First(); arg != "" {
-		return fmt.Errorf("%w: %q", errNoSessionArguments, arg)
-	}
 	reference, prompt, err := offeredTicket(c)
 	if err != nil {
 		return err
 	}
-	return workbench.WithLaunchLock(func() error { return openLocked(c, reference, prompt, start) })
+	return workbench.WithLaunchLock(func() error { return openLocked(reference, prompt, start) })
 }
 
 // offeredTicket is the ticket this invocation is opening on, canonical and ready
@@ -88,6 +111,8 @@ func launchDesktop(c *cli.Context, start startDesktop) error {
 func offeredTicket(c *cli.Context) (string, string, error) {
 	flag, prompt := ticketFlag, ""
 	switch {
+	case c.IsSet(linearIssueFlag) && c.IsSet(ticketFlag):
+		return "", "", errTwoTickets
 	case c.IsSet(linearIssueFlag):
 		flag, prompt = linearIssueFlag, os.Getenv(linearPromptEnvVar)
 	case !c.IsSet(ticketFlag):
@@ -100,8 +125,8 @@ func offeredTicket(c *cli.Context) (string, string, error) {
 	return canonical, prompt, nil
 }
 
-func openLocked(c *cli.Context, offered, prompt string, start startDesktop) error {
-	discovery, answer, err := takeRunning(c.String(runnerFlag), offered != "", fromTerminal())
+func openLocked(offered, prompt string, start startDesktop) error {
+	discovery, answer, err := takeRunning(offered != "", fromTerminal())
 	if err != nil {
 		return err
 	}
@@ -131,7 +156,7 @@ func openLocked(c *cli.Context, offered, prompt string, start startDesktop) erro
 		}
 		return start(launch.WorkbenchSpec{Socket: socket, Runner: answer.Runner, Notices: answer.Notes}, os.Environ())
 	}
-	spec, err := freshDaemon(c.String(runnerFlag))
+	spec, err := freshDaemon()
 	if err != nil {
 		return err
 	}
@@ -141,7 +166,7 @@ func openLocked(c *cli.Context, offered, prompt string, start startDesktop) erro
 
 // takeRunning presents this launch to the daemon already running, if there is
 // one, and finds whichever serves afterwards.
-func takeRunning(runner string, ticket, interactive bool) (workbench.Discovery, workbench.LaunchAnswer, error) {
+func takeRunning(ticket, interactive bool) (workbench.Discovery, workbench.LaunchAnswer, error) {
 	discovery := discoverProcess()
 	if discovery.Legacy {
 		if ticket {
@@ -152,7 +177,7 @@ func takeRunning(runner string, ticket, interactive bool) (workbench.Discovery, 
 	if discovery.GRPC == "" {
 		return discovery, workbench.LaunchAnswer{}, nil
 	}
-	answer, err := presentLaunch(discovery.Socket, runner, ticket, interactive)
+	answer, err := presentLaunch(discovery.Socket, ticket, interactive)
 	if err != nil {
 		return discovery, answer, err
 	}
@@ -166,14 +191,14 @@ func takeRunning(runner string, ticket, interactive bool) (workbench.Discovery, 
 }
 
 // freshDaemon is a daemon to start where none is running.
-func freshDaemon(runner string) (launch.WorkbenchSpec, error) {
+func freshDaemon() (launch.WorkbenchSpec, error) {
 	cfg, err := config.Load()
 	if err != nil {
 		return launch.WorkbenchSpec{}, err
 	}
 	warnConfig(cfg)
 	socket, err := workbench.NewSocketPath()
-	return launch.WorkbenchSpec{Daemon: true, Socket: socket, Runner: runner, Editor: editorFor(cfg)}, err
+	return launch.WorkbenchSpec{Daemon: true, Socket: socket, Editor: editorFor(cfg)}, err
 }
 
 var (
@@ -183,21 +208,19 @@ var (
 
 // presentLaunch tells the running daemon about this launch. One from before
 // launches were presented can only be attached to as it is.
-func presentLaunch(socket, runner string, ticket, interactive bool) (workbench.LaunchAnswer, error) {
+func presentLaunch(socket string, ticket, interactive bool) (workbench.LaunchAnswer, error) {
 	bin, err := os.Executable()
 	if err != nil {
 		return workbench.LaunchAnswer{}, err
 	}
 	answer, err := workbench.Launch(context.Background(), socket, workbench.LaunchRequest{
-		Build: api.Build(version), Protocol: api.ProtocolVersion, Bin: bin, Runner: runner, Env: os.Environ(), Interactive: interactive, Ticket: ticket,
+		Build: api.Build(version), Protocol: api.ProtocolVersion, Bin: bin, Env: os.Environ(), Interactive: interactive, Ticket: ticket,
 	})
 	switch {
 	case errors.Is(err, workbench.ErrWorkbenchUnreachable):
 		return answer, err
 	case err != nil:
 		return workbench.LaunchAnswer{Notes: []string{unknownBuildNotice}}, nil
-	case answer.Refused != "":
-		return answer, errors.New(answer.Refused)
 	}
 	return answer, nil
 }

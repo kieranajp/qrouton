@@ -187,6 +187,10 @@ func TestTypingTakesTheTerminalInOrder(t *testing.T) {
 		if err := second.Write(id, encoded(key)); err != nil {
 			t.Fatal(err)
 		}
+		if i == 0 {
+			// A window that has yet to hear it lost the terminal has nothing to take.
+			toldHeld(t, a.r, id, heldTerminal{Cols: 100, Rows: 30})
+		}
 	}
 	markedFile(t, typed, fmt.Sprintf("%03d;", keys-1))
 	if got, _ := os.ReadFile(typed); string(got) != want.String() {

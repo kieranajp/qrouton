@@ -9,42 +9,66 @@ import (
 
 const (
 	appName  = "qrouton"
-	appUsage = "assemble a multi-repo session and launch an agent runner in it"
+	appUsage = "assemble a multi-repo session and run a coding agent in it"
 
-	appDescription = "qrouton opens the workbench on the session you were last in, and on an\n" +
-		"empty one when there are none. Sessions are assembled in the window."
+	desktopFlag      = "desktop"
+	desktopGPUI      = "gpui"
+	desktopWails     = "wails"
+	desktopFlagUsage = "desktop to open (wails or gpui)"
+	attachFlag       = "attach"
+	attachFlagUsage  = "join a running workbench with --desktop gpui"
+	gpuiEndpointFlag = "gpui-endpoint"
+	gpuiName         = "qrouton-gpui"
+	gpuiSubject      = "the GPUI desktop"
 
-	desktopFlag          = "desktop"
-	desktopGPUI          = "gpui"
-	desktopWails         = "wails"
-	desktopFlagUsage     = "desktop to open (wails or gpui)"
-	attachFlag           = "attach"
-	attachFlagUsage      = "join a running workbench with --desktop gpui"
-	gpuiEndpointFlag     = "gpui-endpoint"
-	gpuiName             = "qrouton-gpui"
-	gpuiSubject          = "the GPUI desktop"
-	runnerFlag           = "runner"
-	runnerFlagUsage      = "coding agent to launch (claude, codex, opencode or agy)"
-	linearIssueFlag      = "linear-issue"
-	linearIssueFlagUsage = "open a Linear issue in the New session flow"
-	ticketFlag           = "ticket"
-	ticketFlagUsage      = "open a Linear, Asana or GitHub ticket in the New session flow"
-	linearPromptEnvVar   = "LINEAR_PROMPT"
-	pathEnvVar           = "PATH"
-	inspectEnvVar        = "QROUTON_INSPECT"
+	// linearIssueFlag is hidden, but Linear's config on users' machines calls it.
+	linearIssueFlag    = "linear-issue"
+	ticketFlag         = "ticket"
+	ticketFlagUsage    = "open a Linear, Asana or GitHub ticket as a new session"
+	linearPromptEnvVar = "LINEAR_PROMPT"
+	pathEnvVar         = "PATH"
+	inspectEnvVar      = "QROUTON_INSPECT"
 
 	possessName        = "possess"
 	possessUsage       = "check this machine, then leave a daemon running on it with no window"
 	possessDescription = "possess starts the daemon a window would, from this terminal's environment, and\n" +
-		"returns. It checks the machine first and changes nothing if a check fails. With a\n" +
+		"returns. It checks the machine first and starts nothing if a check fails. With a\n" +
 		"daemon already running, it refreshes that environment, and moves an idle one to\n" +
 		"this build."
+	possessStatusName        = "status"
+	possessStatusUsage       = "show the daemon and check this machine, changing nothing"
+	possessStatusDescription = "status exits with 0 when a daemon is running and 1 when none is. A failed check\n" +
+		"does not change that. It cannot tell whether the sessions folder could be made."
 	possessStopName  = "stop"
 	possessStopUsage = "stop the daemon, unless work is running"
 	forceFlag        = "force"
 	forceFlagUsage   = "stop even with work running, which ends every agent and tab"
 
 	possessedFormat      = "qrouton is running on this machine — daemon log: %s\n"
+	daemonRunning        = "daemon: running"
+	daemonAbsent         = "daemon: not running; qrouton possess starts one"
+	daemonLegacy         = "daemon: not running, but a qrouton from before the daemon is, or one that is closing"
+	daemonUnreadable     = "daemon: unknown, because its socket directory is not safe to use"
+	daemonSilentFormat   = "it is too old, or too new, to say more: %v\n"
+	sameBuildFormat      = "build: %s, the same as this qrouton\n"
+	otherBuildFormat     = "build: %s, but this qrouton is %s\n"
+	windowsAndWorkFormat = "open windows: %d\nwork in progress: %s\n"
+	workRunning          = "yes"
+	workIdle             = "no"
+	workUnknown          = "unknown, because the daemon is too old to say"
+	checksPassed         = "checks: no problems found"
+
+	internalUsage       = "commands qrouton runs itself"
+	internalDescription = "These commands are for qrouton itself and may change without notice."
+
+	unknownCommandFormat   = "%w %q; run qrouton --help for the commands"
+	unknownPossessFormat   = "%w %q; run qrouton possess --help for the commands"
+	misplacedPossessFormat = "%w %q; did you mean qrouton possess %s?"
+
+	shortRevision = 8
+	modifiedMark  = "-modified"
+	noRevision    = "(built without version control information)"
+
 	nothingToStop        = "no qrouton daemon is running"
 	stoppedText          = "stopped the qrouton daemon"
 	stoppedWindowsFormat = "windows still open: %d. Run qrouton or qrouton possess to start a new daemon, which they will follow\n"
@@ -99,6 +123,8 @@ var bundledUserBinDirs = [][]string{
 }
 
 var (
+	possessSubcommands = []string{possessStatusName, possessStopName}
+
 	loginEnvVars   = []string{"HOME", "USER", "LOGNAME"}
 	loginShellArgs = []string{"-l", "-c", loginProbe}
 	loginShellWait = 20 * time.Second
@@ -106,17 +132,17 @@ var (
 
 var (
 	errNoWindow       = errors.New("this build has no window; run qrouton possess to leave a daemon running here, and open it from the desktop app")
-	errUnknownPossess = errors.New("qrouton possess has no such command")
+	errUnknownCommand = errors.New("unknown command")
+	errNoDaemon       = errors.New("no running daemon was found")
 	errNotPossessed   = errors.New("no daemon was started; run the commands above, then qrouton possess again")
 	errStopBusy       = errors.New("work is still running, so the daemon was left alone; finish or unload it, or use --force to end it")
 	errStopLegacy     = errors.New("what is running is a qrouton from before the daemon, or one that will not close; quit its window, then try again")
 	errTooOldToStop   = errors.New("the running daemon is too old to be told to stop; run qrouton possess first, which replaces it when idle, then stop that one")
 	errStillStopping  = errors.New("the daemon has not finished stopping; its log says why")
 
-	errWorkbenchRunning   = errors.New(`a qrouton workbench is already open — use "+ New session" in it`)
-	errNoSessionArguments = errors.New("qrouton takes no arguments; assemble a session in the window")
-	errRunnerAtStart      = errors.New("--runner only applies when the workbench daemon starts, and one is already running; pick the runner in the New session form, or stop the daemon first")
-	errLegacyWorkbench    = errors.New("the running qrouton workbench cannot open tickets; quit and restart it, then try again")
+	errWorkbenchRunning = errors.New(`a qrouton workbench is already open — use "+ New session" in it`)
+	errTwoTickets       = errors.New("--ticket and --linear-issue both name a ticket; use one")
+	errLegacyWorkbench  = errors.New("the running qrouton workbench cannot open tickets; quit and restart it, then try again")
 )
 
 const (

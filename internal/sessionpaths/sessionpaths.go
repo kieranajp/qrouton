@@ -118,8 +118,8 @@ func Handoff(root string) string {
 	return filepath.Join(Dir(root), handoffName)
 }
 
-// AgentPID records the agent supervisor's pid, so the picker and
-// `qrouton mode` can signal it to relaunch the runner.
+// AgentPID records the agent supervisor's pid, so the workbench
+// can signal it to relaunch the runner.
 func AgentPID(root string) string {
 	return filepath.Join(Dir(root), agentPIDName)
 }

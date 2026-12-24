@@ -8,9 +8,8 @@ import (
 )
 
 var Command = &cli.Command{
-	Name:   commandName,
-	Usage:  commandUsage,
-	Hidden: true,
+	Name:  commandName,
+	Usage: commandUsage,
 	Flags: []cli.Flag{
 		&cli.StringFlag{Name: sessionRootFlag, Usage: sessionRootUsage, Required: true},
 	},

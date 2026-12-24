@@ -22,6 +22,8 @@ import (
 	"google.golang.org/grpc/status"
 )
 
+const unknownRunnerFlag = "flag provided but not defined: -runner"
+
 type attachProbe struct {
 	v1.UnimplementedWorkbenchServiceServer
 	compatible atomic.Bool
@@ -66,8 +68,11 @@ func TestGPUIAttach(t *testing.T) {
 			t.Fatalf("attach %v = %v, want %v", extra, err, want)
 		}
 	}
-	for _, option := range []string{"--ticket=T-1", "--linear-issue=T-1", "--runner=codex", "octopus", "agent"} {
+	for _, option := range []string{"--ticket=T-1", "--linear-issue=T-1", "octopus", "agent", "internal", "possess"} {
 		refuse(errGPUIAttachOptions, option)
+	}
+	if err := run("--runner=codex"); err == nil || !strings.Contains(err.Error(), unknownRunnerFlag) {
+		t.Fatalf("attach accepted the private runner flag or misreported it: %v", err)
 	}
 	refuse(errGPUIAbsent)
 	if d := workbench.Discover(); d.Socket != "" || d.Legacy {
@@ -227,14 +232,14 @@ func TestGPUIWindowFailureReusesTheDaemonAndResolverFollowsOnlyPublishedReplacem
 		out, err := exec.CommandContext(t.Context(), bin, args...).CombinedOutput()
 		return string(out), err
 	}
-	start := func(runner string) (string, error) { return run("--desktop", "gpui", "--runner", runner) }
+	start := func() (string, error) { return run("--desktop", "gpui") }
 	if out, err := run("--gpui-endpoint"); err == nil || !strings.Contains(out, errGPUIAbsent.Error()) {
 		t.Fatalf("cold lookup = %q, %v", out, err)
 	}
 	if err := os.WriteFile(stub, []byte("#!/bin/sh\nexit 3\n"), 0700); err != nil {
 		t.Fatal(err)
 	}
-	if out, err := start("codex"); err == nil || !strings.Contains(out, "log") {
+	if out, err := start(); err == nil || !strings.Contains(out, "log") {
 		t.Fatalf("failed window: %q, %v", out, err)
 	}
 	first := workbench.Discover()
@@ -252,7 +257,7 @@ printf 1 > "${1%/*}/$2"
 	}
 	open := func(want string) {
 		t.Helper()
-		if out, err := start("codex"); err != nil {
+		if out, err := start(); err != nil {
 			t.Fatalf("open: %q, %v", out, err)
 		}
 		if got, err := os.ReadFile(stub + ".endpoint"); err != nil || string(got) != want+"\n" {
@@ -266,7 +271,7 @@ printf 1 > "${1%/*}/$2"
 	if in.pid(t) != pid {
 		t.Fatal("a second launch replaced a compatible daemon")
 	}
-	if out, err := start("claude"); err == nil || !strings.Contains(out, errRunnerAtStart.Error()) {
+	if out, err := run("--desktop", "gpui", "--runner", "claude"); err == nil || !strings.Contains(out, unknownRunnerFlag) {
 		t.Fatalf("runner override = %q, %v", out, err)
 	}
 	if answer := in.present(t, first.Socket, "newer"); !answer.Replaced {

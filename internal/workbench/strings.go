@@ -46,6 +46,7 @@ const (
 	OpOpenTicket         = "open-ticket"
 	OpLaunch             = "launch"
 	OpStop               = "stop"
+	OpStatus             = "status"
 	OpVaultSearch        = "vault-search"
 	OpVaultRead          = "vault-read"
 )
