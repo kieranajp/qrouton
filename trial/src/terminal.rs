@@ -176,9 +176,15 @@ pub struct Pane {
     pub target: Target,
     pub screen: Arc<Mutex<Screen>>,
     pub exit: Option<i32>,
+    pub started: bool,
+    waiting: bool,
 }
 
 impl Pane {
+    pub fn ready(&self) -> bool {
+        !self.waiting && self.started && self.exit.is_none()
+    }
+
     pub fn writable(&self) -> bool {
         self.target.generation != 0 && self.exit.is_none()
     }
@@ -189,7 +195,6 @@ pub struct Terminal {
     pub next: Option<u64>,
     revision: u64,
     acked: u64,
-    waiting: bool,
 }
 
 #[derive(Debug)]
@@ -210,11 +215,12 @@ impl Terminal {
                 },
                 screen: Arc::new(Mutex::new(Screen::new(size))),
                 exit: None,
+                started: false,
+                waiting: true,
             },
             next: None,
             revision: 0,
             acked: 0,
-            waiting: true,
         }
     }
 
@@ -229,7 +235,7 @@ impl Terminal {
     }
 
     pub fn attached(&mut self, reply: v1::AttachResponse) {
-        self.waiting = true;
+        self.pane.waiting = true;
         self.acked = self.next.unwrap_or_default();
         if reply.lifetime == self.pane.target.lifetime && reply.revision >= self.revision {
             self.revision = reply.revision;
@@ -248,14 +254,15 @@ impl Terminal {
         let target = &self.pane.target;
         if out.terminal_id != target.id
             || out.lifetime != target.lifetime
-            || (self.waiting && !out.replay)
+            || (self.pane.waiting && !out.replay)
         {
             return Output::Skip;
         }
         if !out.reset && self.next.is_some_and(|next| next != out.offset) {
             return Output::Gap;
         }
-        self.waiting = false;
+        self.pane.waiting = false;
+        self.pane.started |= !out.data.is_empty();
         let mut screen = self.pane.screen.lock().unwrap();
         if out.reset {
             *screen = Screen::new(screen.size);

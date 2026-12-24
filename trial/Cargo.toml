@@ -5,12 +5,16 @@ edition = "2024"
 publish = false
 
 [dependencies]
+libc = "0.2"
 alacritty_terminal = { version = "=0.26.0", default-features = false }
 gpui = "=0.3.0"
 gpui_platform = { version = "=0.3.0", features = ["wayland", "x11"] }
 qrouton-probe = { path = "../probe" }
 tokio = { version = "1", features = ["macros", "rt-multi-thread", "sync", "time"] }
 tonic = "0.12"
+
+[dev-dependencies]
+tempfile = "3"
 
 [profile.dev]
 debug = 0

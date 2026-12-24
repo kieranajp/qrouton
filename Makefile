@@ -19,7 +19,7 @@ BOUND    := $(wildcard internal/api/*.go internal/config/*.go internal/desktop/*
 SOURCES  := $(wildcard $(FRONTEND)/*.html $(FRONTEND)/*.js $(FRONTEND)/*/index.html) \
             $(shell find $(FRONTEND)/src -type f 2>/dev/null)
 
-.PHONY: build eval front front-check probe-check trial-check trial-run comment-check proto proto-check test race vet fmt check app archive dist deb deb-check install uninstall clean
+.PHONY: build gpui-build eval front front-check probe-check trial-check trial-run comment-check proto proto-check test race vet fmt check app archive dist deb deb-check install uninstall clean
 
 # The embedded asset tree is generated, and //go:embed fails to compile against
 # a directory with nothing in it — so every Go target below depends on `front`.
@@ -49,6 +49,11 @@ $(SHARE): $(FRONTEND)/node_modules $(BRIDGE) $(SOURCES)
 
 build: front
 	go build -o $(BIN) .
+
+gpui-build:
+	cd trial && cargo build --locked --release
+	install -m 755 trial/target/release/qrouton-gpui ./qrouton-gpui.new
+	mv -f ./qrouton-gpui.new ./qrouton-gpui
 
 app: front
 	./build/macos/package.sh
@@ -137,6 +142,6 @@ uninstall:
 	rm -f $(BINDIR)/$(BIN)
 
 clean:
-	rm -f $(BIN) $(EVAL)
+	rm -f $(BIN) $(EVAL) qrouton-gpui qrouton-gpui.new
 	rm -rf internal/desktop/assets internal/share/assets $(FRONTEND)/node_modules
 	rm -rf dist

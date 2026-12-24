@@ -42,12 +42,15 @@ func main() {
 		Description: appDescription,
 		Version:     version,
 		Flags: []cli.Flag{
+			&cli.StringFlag{Name: desktopFlag, Usage: desktopFlagUsage, Value: desktopWails},
+			&cli.BoolFlag{Name: attachFlag, Usage: attachFlagUsage},
 			&cli.StringFlag{Name: runnerFlag, Usage: runnerFlagUsage},
 			&cli.StringFlag{Name: linearIssueFlag, Usage: linearIssueFlagUsage},
 			&cli.StringFlag{Name: ticketFlag, Usage: ticketFlagUsage},
 			&cli.StringFlag{Name: workbenchSpecFlag, Hidden: true},
 		},
 		Commands: []*cli.Command{mcpcmd.Command, agenteventcmd.EventCommand, agenteventcmd.NoticeCommand, agentcmd.Command, modecmd.Command, shellcmd.Command},
+		Before:   validateDesktop,
 		Action:   open,
 	}
 	if err := app.Run(os.Args); err != nil {
@@ -56,9 +59,28 @@ func main() {
 	}
 }
 
+func validateDesktop(c *cli.Context) error {
+	if c.Bool(attachFlag) || c.String(desktopFlag) == desktopGPUI {
+		if c.String(desktopFlag) != desktopGPUI || !c.Bool(attachFlag) {
+			return errGPUIAttachOnly
+		}
+		if c.NArg() != 0 || c.IsSet(ticketFlag) || c.IsSet(linearIssueFlag) || c.IsSet(runnerFlag) || c.IsSet(workbenchSpecFlag) {
+			return errGPUIAttachOptions
+		}
+		return nil
+	}
+	if c.IsSet(desktopFlag) && c.String(desktopFlag) != desktopWails {
+		return errDesktop
+	}
+	return nil
+}
+
 // open is the default action: the workbench, on the dashboard. Assembling a
 // session is the window's own job.
 func open(c *cli.Context) error {
+	if c.Bool(attachFlag) {
+		return attachGPUI()
+	}
 	if spec := c.String(workbenchSpecFlag); spec != "" {
 		return workbenchProcess(spec)
 	}

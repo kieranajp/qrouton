@@ -145,7 +145,7 @@ async fn expired_client_gets_a_new_identity_and_keeps_its_session() {
 }
 
 use qrouton_gpui::{
-    session::{Action, Choice, Commands, State, View, channels},
+    session::{Action, Choice, Commands, Mode, State, View, channels},
     terminal::{Size, Target},
 };
 use qrouton_probe::v1::{
@@ -160,19 +160,33 @@ struct Desktop {
 }
 
 impl Desktop {
-    async fn open(socket: &str, slug: &str) -> Self {
-        let path = env::var_os(socket).unwrap().into();
-        let (commands, views, task) = channels(path);
+    async fn dashboard(socket: &str, mode: Mode) -> Self {
+        Self::connect(env::var_os(socket).unwrap().into(), mode).await
+    }
+
+    async fn connect(path: PathBuf, mode: Mode) -> Self {
+        let (commands, views, task) = channels(path, mode);
         let mut desktop = Self {
             commands,
             views,
             worker: tokio::spawn(task),
         };
-        let mut view = desktop.wait(|_| true).await;
+        let view = desktop.wait(|_| true).await;
+        assert!(view.chrome.slug.is_empty());
         desktop
-            .commands
+    }
+
+    async fn choose(&mut self, slug: &str) -> View {
+        let mut view = self.views.borrow().clone();
+        self.commands
             .choices
             .send_replace(Choice::next(&mut view, Some(slug.into())));
+        self.wait(|v| v.selection == view.selection).await
+    }
+
+    async fn open(socket: &str, slug: &str) -> Self {
+        let mut desktop = Self::dashboard(socket, Mode::Fixture).await;
+        desktop.choose(slug).await;
         desktop
             .wait(|v| v.chrome.slug == slug && text(v).contains("started "))
             .await;
@@ -216,6 +230,175 @@ fn text(view: &View) -> String {
     view.current()
         .map(|pane| pane.screen.lock().unwrap().text())
         .unwrap_or_default()
+}
+
+#[tokio::test]
+async fn attach_selects_only_loaded_sessions_and_never_starts_an_idle_provider() {
+    const SOCKET: &str = "QROUTON_TRIAL_IDLE";
+    let mut observer = Desktop::dashboard(SOCKET, Mode::Attach).await;
+    let rejected = observer.choose("harbour").await;
+    assert!(rejected.chrome.slug.is_empty());
+    assert_eq!(
+        rejected.notice.as_deref(),
+        Some(qrouton_gpui::strings::UNLOADED)
+    );
+    assert!(rejected.panes.is_empty());
+
+    let mut loader = Session::default();
+    let mut conn = loader
+        .connect(&PathBuf::from(env::var_os(SOCKET).unwrap()))
+        .await
+        .unwrap();
+    assert_eq!(
+        conn.snapshot(Some("harbour".into()))
+            .await
+            .unwrap_err()
+            .code(),
+        Code::NotFound
+    );
+    loader.show(&mut conn, "harbour".into()).await.unwrap();
+    let idle = observer.choose("harbour").await;
+    assert!(!idle.current().unwrap().started);
+    let target = observer.target();
+    observer.send(Action::Activate(target.clone()));
+    observer.send(Action::TakeControl(target.clone()));
+    observer
+        .wait(|v| v.notice.as_deref() == Some(qrouton_gpui::strings::IDLE))
+        .await;
+    assert_eq!(observer.target().generation, 0);
+    observer.shutdown().await;
+    let listed = WindowServiceClient::new(conn.channel.clone())
+        .list_terminals(conn.identity.request(v1::ListTerminalsRequest {
+            session: "harbour".into(),
+        }))
+        .await
+        .unwrap()
+        .into_inner();
+    assert_eq!(listed.terminals.len(), 1);
+    assert_eq!(listed.terminals[0].lifetime, target.lifetime);
+    assert!(listed.terminals[0].size.is_none());
+}
+
+#[tokio::test]
+async fn explicit_takeover_fences_stale_input_and_reopening_observes_the_same_child() {
+    const SOCKET: &str = "QROUTON_TRIAL_HANDOFF";
+    let mut owner = Desktop::open(SOCKET, "harbour").await;
+    let driver = owner.target();
+    let pid: u32 = text(&owner.views.borrow())
+        .split_whitespace()
+        .nth(1)
+        .unwrap()
+        .parse()
+        .unwrap();
+    let mut guest = Desktop::dashboard(SOCKET, Mode::Attach).await;
+    guest.choose("harbour").await;
+    guest
+        .wait(|v| text(v).contains(&format!("started {pid}")))
+        .await;
+    let watching = guest.target();
+    assert_eq!(watching.generation, 0);
+    guest.send(Action::Activate(watching.clone()));
+    guest.send(Action::Write(watching.clone(), b"forbidden\r".to_vec()));
+    guest.wait(|v| v.notice.is_some()).await;
+    assert_eq!(owner.target(), driver);
+    assert_eq!(guest.target(), watching);
+
+    guest.send(Action::TakeControl(watching.clone()));
+    guest.wait(|v| v.current().unwrap().writable()).await;
+    owner.wait(|v| !v.current().unwrap().writable()).await;
+    let first = guest.target();
+    assert_eq!(first.generation, driver.generation + 1);
+    guest.send(Action::Release(first.clone()));
+    guest.wait(|v| !v.current().unwrap().writable()).await;
+    guest.send(Action::Activate(watching.clone()));
+    guest.send(Action::Write(watching.clone(), b"forbidden\r".to_vec()));
+    guest.wait(|v| v.notice.is_some()).await;
+    assert_eq!(guest.target(), watching);
+    guest.send(Action::TakeControl(watching));
+    guest.wait(|v| v.current().unwrap().writable()).await;
+    let second = guest.target();
+    assert!(second.generation > first.generation);
+    guest.send(Action::Release(first.clone()));
+    guest.send(Action::Write(first, b"stale\r".to_vec()));
+    guest.wait(|v| v.notice.is_some()).await;
+    guest.send(Action::Write(second, b"handoff\r".to_vec()));
+    let output = owner
+        .wait(|v| text(v).contains(&format!("child {pid} received handoff")))
+        .await;
+    assert!(!text(&output).contains("stale"));
+    assert!(!text(&output).contains("forbidden"));
+    guest.shutdown().await;
+
+    let mut reopened = Desktop::dashboard(SOCKET, Mode::Attach).await;
+    reopened.choose("harbour").await;
+    reopened
+        .wait(|v| text(v).contains("received handoff"))
+        .await;
+    assert_eq!(reopened.target().generation, 0);
+    owner.send(Action::Activate(owner.target()));
+    owner.wait(|v| v.current().unwrap().writable()).await;
+    owner.send(Action::Write(owner.target(), b"returned\r".to_vec()));
+    reopened
+        .wait(|v| text(v).contains(&format!("child {pid} received returned")))
+        .await;
+    reopened.shutdown().await;
+    owner.shutdown().await;
+}
+
+#[tokio::test]
+async fn retry_during_grace_releases_the_retained_grant_and_resumes_as_observer() {
+    use tokio::net::{UnixListener, UnixStream};
+    const SOCKET: &str = "QROUTON_TRIAL_RETRY";
+    let mut owner = Desktop::open(SOCKET, "harbour").await;
+    let path = PathBuf::from(env::var_os(SOCKET).unwrap());
+    let relay = path.with_extension("relay.grpc");
+    let listener = UnixListener::bind(&relay).unwrap();
+    let host = path.clone();
+    let bridge = tokio::spawn(async move {
+        let (mut client, _) = listener.accept().await.unwrap();
+        let mut daemon = UnixStream::connect(host).await.unwrap();
+        let _ = tokio::io::copy_bidirectional(&mut client, &mut daemon).await;
+    });
+    let mut guest = Desktop::connect(relay.clone(), Mode::Attach).await;
+    guest.choose("harbour").await;
+    guest.wait(|v| text(v).contains("started ")).await;
+    guest.send(Action::TakeControl(guest.target()));
+    guest.wait(|v| v.current().unwrap().writable()).await;
+    owner.wait(|v| !v.current().unwrap().writable()).await;
+    let previous = guest.target();
+    bridge.abort();
+    let mut offline = timeout(
+        Duration::from_secs(5),
+        guest
+            .views
+            .wait_for(|v| matches!(v.status, State::Error(_))),
+    )
+    .await
+    .unwrap()
+    .unwrap()
+    .clone();
+    std::fs::remove_file(&relay).unwrap();
+    std::os::unix::fs::symlink(path, relay).unwrap();
+    guest
+        .commands
+        .choices
+        .send_replace(Choice::next(&mut offline, None));
+    timeout(
+        Duration::from_secs(10),
+        guest.views.wait_for(|v| v.epoch > offline.epoch),
+    )
+    .await
+    .unwrap()
+    .unwrap();
+    guest
+        .wait(|v| v.current().is_some_and(|p| p.ready()) && text(v).contains("started "))
+        .await;
+    assert_eq!(guest.target().lifetime, previous.lifetime);
+    assert_eq!(guest.target().generation, 0);
+    owner.send(Action::Activate(owner.target()));
+    owner.wait(|v| v.current().unwrap().writable()).await;
+    guest.shutdown().await;
+    owner.shutdown().await;
 }
 
 const TERMINALS: &str = "QROUTON_TRIAL_TERMINALS";

@@ -332,3 +332,40 @@ func TestWindowReadyWritesOnlyTheLaunchersFile(t *testing.T) {
 		t.Fatal("followed a link out of the launcher's file")
 	}
 }
+
+// A stale file, replacement or live daemon must never satisfy a new window's wait.
+func TestGPUIReady(t *testing.T) {
+	dir := shortDir(t)
+	socket := filepath.Join(dir, "host.sock")
+	listen(t, socket)
+	listen(t, workbench.GRPCPath(socket))
+	log := filepath.Join(dir, "client.log")
+	if err := os.WriteFile(filepath.Join(dir, "window-stale"), []byte{1}, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	for _, test := range []struct {
+		name, body string
+		want       error
+	}{
+		{"early exit", "exit 3", ErrWorkbenchExited},
+		{"symlink", `rm "$ready"; ln -s "$root/window-stale" "$ready"; sleep 3`, ErrWorkbenchNotReady},
+		{"replacement", `rm "$ready"; printf 1 > "$ready"; sleep 3`, ErrWorkbenchNotReady},
+		{"timeout", "sleep 3", ErrWorkbenchNotReady},
+		{"ready", `printf 1 > "$ready"; sleep .1`, nil},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			err := detachWindow(socket, os.Environ(), log, 350*time.Millisecond, func(name string) []string {
+				if filepath.Base(name) != name || !strings.HasPrefix(name, "window-") {
+					t.Fatalf("unsafe readiness name %q", name)
+				}
+				return []string{"/bin/sh", "-c", `root=$1; ready=$1/$2; ` + test.body, "sh", dir, name}
+			})
+			if !errors.Is(err, test.want) {
+				t.Fatalf("window = %v, want %v", err, test.want)
+			}
+			if !workbench.Answered(socket) || !workbench.Answered(workbench.GRPCPath(socket)) {
+				t.Fatal("daemon stopped")
+			}
+		})
+	}
+}

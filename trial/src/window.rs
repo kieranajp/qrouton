@@ -7,7 +7,7 @@ use gpui::{
 };
 use qrouton_gpui::{
     input::{self, Composition, Key},
-    session::{Action, Choice, Commands, State, View},
+    session::{Action, Choice, Commands, Mode, State, View},
     strings,
     terminal::{Pane, Target},
 };
@@ -156,6 +156,10 @@ impl Workbench {
         let status = match pane.exit {
             Some(code) => strings::exit(code),
             None if active && pane.writable() => strings::DRIVER.into(),
+            None if active && self.view.mode == Mode::Attach && !pane.started => {
+                strings::IDLE_LABEL.into()
+            }
+            None if active && self.view.mode == Mode::Attach => strings::OBSERVING.into(),
             None if active => strings::OBSERVER.into(),
             _ => strings::ACTIVE_LABEL.into(),
         };
@@ -243,13 +247,24 @@ impl Workbench {
 
     fn session(&self, cx: &mut Context<Self>) -> Div {
         let mut left = div().flex().flex_col().w(relative(self.split)).min_w_0();
+        let provider = self
+            .view
+            .chrome
+            .sessions
+            .iter()
+            .find(|row| row.slug == self.view.chrome.slug)
+            .map(|row| row.runner.as_str())
+            .filter(|runner| !runner.is_empty())
+            .unwrap_or(strings::CONVERSATION);
         if let Some(p) = self
             .view
             .panes
             .iter()
             .find(|p| p.target.id == self.view.chrome.terminal)
         {
-            left = left.child(self.pane(p, strings::CONVERSATION, cx));
+            left = left.child(self.pane(p, provider, cx));
+        } else {
+            left = left.child(div().p_4().child(strings::NOT_RUNNING));
         }
         let divider = div()
             .id("divider")
@@ -291,12 +306,15 @@ impl Workbench {
                 div()
                     .p_4()
                     .child(div().text_xl().child(self.view.chrome.slug.clone()))
-                    .child(
-                        div()
-                            .mt_2()
-                            .text_color(rgb(0xabb7c8))
-                            .child(strings::OVERVIEW_HINT),
-                    ),
+                    .child(div().mt_2().text_color(rgb(0xabb7c8)).child(
+                        if self.view.surfaces.tabs.iter().any(|t| {
+                            Some(t.id.as_str()) == self.view.selected_tab() && t.kind != "overview"
+                        }) {
+                            strings::UNSUPPORTED
+                        } else {
+                            strings::OVERVIEW_HINT
+                        },
+                    )),
             );
         }
         div()
@@ -332,16 +350,38 @@ impl Render for Workbench {
             State::Connected => (strings::CONNECTED, 0x79dcb7),
             State::Error(_) => (strings::OFFLINE, 0xff988b),
         };
-        let mut bar = div()
-            .flex()
-            .gap_3()
-            .items_center()
-            .px_4()
-            .py_2()
-            .bg(rgb(0x242a34))
-            .child(div().flex_1().child(strings::TITLE))
-            .child(div().text_color(rgb(color)).child(status));
+        let mut bar =
+            div()
+                .flex()
+                .gap_3()
+                .items_center()
+                .px_4()
+                .py_2()
+                .bg(rgb(0x242a34))
+                .child(div().flex_1().min_w_0().truncate().child(
+                    if self.view.mode == Mode::Fixture {
+                        strings::FIXTURE.to_owned()
+                    } else if self.view.chrome.slug.is_empty() {
+                        strings::TITLE.to_owned()
+                    } else {
+                        self.view.chrome.slug.clone()
+                    },
+                ))
+                .child(div().text_color(rgb(color)).child(status));
         if matches!(self.view.status, State::Connected) && self.view.current().is_some() {
+            if self.view.mode == Mode::Attach
+                && let Some(pane) = self.view.current().filter(|p| p.ready())
+            {
+                let target = pane.target.clone();
+                let (label, action) = if pane.writable() {
+                    (strings::RELEASE, Action::Release(target))
+                } else {
+                    (strings::TAKE, Action::TakeControl(target))
+                };
+                bar = bar.child(button(label).on_click(
+                    cx.listener(move |this, _, _, cx| this.dispatch(action.clone(), cx)),
+                ));
+            }
             bar = bar
                 .child(button(strings::COPY).on_click(cx.listener(|this, _, _, cx| this.copy(cx))));
             bar = if self.target().is_some() {
@@ -420,6 +460,8 @@ impl Render for Workbench {
                     .child(div().text_xl().child(strings::DASHBOARD))
                     .child(if chrome.sessions.is_empty() {
                         strings::EMPTY
+                    } else if self.view.mode == Mode::Attach {
+                        strings::ATTACH_HINT
                     } else {
                         strings::PICK
                     })
@@ -459,7 +501,13 @@ impl Render for Workbench {
                 self.view
                     .current()
                     .filter(|p| p.exit.is_none() && !p.writable())
-                    .map(|_| strings::BUSY)
+                    .map(|p| {
+                        if self.view.mode == Mode::Attach && !p.started {
+                            strings::IDLE
+                        } else {
+                            strings::BUSY
+                        }
+                    })
             });
         if let Some(text) = notice {
             root = root.child(

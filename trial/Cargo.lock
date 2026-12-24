@@ -4191,7 +4191,9 @@ dependencies = [
  "alacritty_terminal",
  "gpui",
  "gpui_platform",
+ "libc",
  "qrouton-probe",
+ "tempfile",
  "tokio",
  "tonic",
 ]

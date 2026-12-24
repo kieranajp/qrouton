@@ -1,4 +1,4 @@
-use super::View;
+use super::{Mode, View};
 use crate::{
     strings,
     terminal::{Output, Size, Target, Terminal},
@@ -105,17 +105,73 @@ impl Terminals {
             self.release(conn, view).await?;
         }
         self.active = id.into();
+        if view.mode == Mode::Attach {
+            return Ok(());
+        }
+        self.acquire(conn, id, false).await
+    }
+
+    pub async fn drive_new_shell(&mut self, conn: &mut Connection, id: &str) -> Result<(), Status> {
+        if self.active == id {
+            self.acquire(conn, id, false).await?;
+        }
+        Ok(())
+    }
+
+    pub async fn change_control(
+        &mut self,
+        conn: &mut Connection,
+        view: &mut View,
+        target: &Target,
+    ) -> Result<(), Status> {
+        let Some(term) = self.cache.get_mut(&target.id) else {
+            return Ok(());
+        };
+        if self.active != target.id || term.pane.target != *target {
+            return Ok(());
+        }
+        if target.generation != 0 {
+            if self.writer.cancel() {
+                view.notice = Some(strings::CANCELLED.into());
+            }
+            return release_grant(conn, &mut term.pane.target).await;
+        }
+        let listed = WindowServiceClient::new(conn.channel.clone())
+            .list_terminals(conn.identity.request(v1::ListTerminalsRequest {
+                session: view.chrome.slug.clone(),
+            }))
+            .await?
+            .into_inner();
+        if !term.pane.ready()
+            || !listed.terminals.iter().any(|info| {
+                info.terminal_id == target.id
+                    && info.lifetime == target.lifetime
+                    && info.size.is_some()
+            })
+        {
+            view.notice = Some(strings::IDLE.into());
+            return Ok(());
+        }
+        self.acquire(conn, &target.id, true).await
+    }
+
+    async fn acquire(
+        &mut self,
+        conn: &mut Connection,
+        id: &str,
+        takeover: bool,
+    ) -> Result<(), Status> {
         let term = self.cache.get_mut(id).unwrap();
         if term.pane.writable() || term.pane.exit.is_some() {
             return Ok(());
         }
-        let target = &term.pane.target;
+        let target = term.pane.target.clone();
         let size = term.pane.screen.lock().unwrap().size;
         let request = v1::AcquireControlRequest {
             terminal_id: id.into(),
             lifetime: target.lifetime.clone(),
             size: Some(size.into()),
-            takeover: false,
+            takeover,
         };
         match TerminalServiceClient::new(conn.channel.clone())
             .acquire_control(conn.identity.request(request))
@@ -123,11 +179,7 @@ impl Terminals {
         {
             Ok(reply) => {
                 let grant = reply.into_inner();
-                term.control(
-                    &term.pane.target.lifetime.clone(),
-                    grant.revision,
-                    grant.generation,
-                );
+                term.control(&target.lifetime, grant.revision, grant.generation);
             }
             Err(err) if err.code() == Code::AlreadyExists => (),
             Err(err) => return Err(err),
@@ -216,12 +268,13 @@ impl Terminals {
                 );
                 self.visible.retain(|v| v != id);
             }
+            let t = self.cache.get_mut(id).unwrap();
+            t.pane.started = info.size.is_some();
             if !self.visible.contains(id) {
-                let t = self.cache.get_mut(id).unwrap();
                 t.pane.screen.lock().unwrap().resize(size);
                 attach(conn, t).await?;
                 self.visible.push(id.clone());
-                if *id != focus {
+                if *id != focus || view.mode == Mode::Attach {
                     release_grant(conn, &mut t.pane.target).await?;
                 }
             }
@@ -333,6 +386,7 @@ impl Terminals {
         if term.pane.target.lifetime != *lifetime {
             return Ok(false);
         }
+        let generation = term.pane.target.generation;
         match payload {
             Payload::TerminalOutput(out) => match term.output(out) {
                 Output::Skip => return Ok(false),
@@ -351,21 +405,23 @@ impl Terminals {
                     if !replies.is_empty() {
                         self.write(conn, view, &target, replies);
                     }
+                    return Ok(true);
                 }
             },
             Payload::TerminalControl(c) => {
                 term.control(lifetime, c.revision, c.generation);
-                if id == &self.active && !term.pane.writable() && self.writer.cancel() {
-                    view.notice = Some(strings::CANCELLED.into());
+                if c.controlled {
+                    term.pane.started = true;
                 }
             }
-            Payload::TerminalExit(e) => {
-                term.pane.exit = Some(e.code);
-                if id == &self.active && self.writer.cancel() {
-                    view.notice = Some(strings::CANCELLED.into());
-                }
-            }
+            Payload::TerminalExit(e) => term.pane.exit = Some(e.code),
             _ => unreachable!(),
+        }
+        if id == &self.active
+            && (generation != term.pane.target.generation || term.pane.exit.is_some())
+            && self.writer.cancel()
+        {
+            view.notice = Some(strings::CANCELLED.into());
         }
         Ok(true)
     }

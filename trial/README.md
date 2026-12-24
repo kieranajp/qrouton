@@ -1,4 +1,36 @@
-# Try Qrouton in GPUI
+# Use Qrouton in GPUI
+
+## Join a running workbench
+
+Build the launcher and its GPUI companion together from the repository root.
+Start the session in Wails first. Keep Wails open if you want to pass control
+between windows.
+
+```sh
+make build gpui-build
+./qrouton --desktop wails
+# Once the provider is running in Wails
+./qrouton --desktop gpui --attach
+```
+
+Select a loaded session to watch its provider. You can select and copy text
+while Wails keeps control. Choose **Take Control** to type, paste or resize the
+provider terminal. Choose **Release** to give it back. A click only focuses a
+pane. **+ New Shell** starts a separate shell in the real session. Switching
+panes releases the old one. Use **Take Control** again when you return.
+
+Close the window or choose **Quit** to leave the provider and shells running.
+The × on a shell tab closes the tab and can stop the process. Return to the
+open Wails window or run `./qrouton --desktop wails` and select the session.
+Plain `./qrouton` also opens Wails. Use it for session creation, loading saved
+sessions, tickets and workbench tabs that GPUI cannot display.
+
+Attach requires an existing compatible local daemon. It never presents a
+launch or starts a provider. It refuses runner overrides and ticket links.
+The current protocol lacks historical terminal sizes, so a replay after
+resize may wrap differently.
+
+## Try a disposable workbench
 
 Run `make trial-run` from the repository root. The trial opens a dashboard on a
 private Go daemon. Click **harbour** or **orchard** to see its tabs. Close the
@@ -6,7 +38,8 @@ window or use **Quit** to stop the fixture and remove its temporary directories.
 The fixture uses a shell that echoes input in place of a coding agent.
 
 Choose **+ New Shell** to start a real interactive shell in the temporary
-session. Click a pane to type. If another window controls that terminal you can
+session. In this fixture, clicking a pane requests control when it is free.
+If another window controls that terminal you can
 select and copy, and Paste stays disabled. Drag the divider to resize. The ×
 beside a shell closes just that tab and can stop its process.
 
@@ -20,11 +53,11 @@ To try the connection error and Retry, run the built client with an unused
 socket path.
 
 ```sh
-trial/target/debug/qrouton-gpui "$PWD/trial/target/missing.grpc"
+trial/target/debug/qrouton-gpui --fixture "$PWD/trial/target/missing.grpc"
 ```
 
-The client requires an absolute `.grpc` path and never discovers or starts a
-daemon. Use only a disposable workbench. Showing a session can load it.
+Use `--fixture` only with a disposable daemon. It requires an absolute
+`.grpc` path. Choosing a session in this mode can start its provider.
 
 ## Build and test
 

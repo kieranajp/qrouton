@@ -13,6 +13,7 @@ var (
 	ErrWindowIDUnavailable = errors.New("workbench returned no window id")
 
 	ErrWorkbenchUnreachable     = errors.New("workbench control socket unreachable")
+	ErrUnsafeSocket             = errors.New("unsafe workbench socket or directory")
 	ErrInvalidProcessDescriptor = errors.New("invalid active-workbench descriptor")
 	ErrNoLaunchAnswer           = errors.New("workbench returned no answer to the launch")
 	ErrVaultAnswerMissing       = errors.New("workbench returned no vault answer")

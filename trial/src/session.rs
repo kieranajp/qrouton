@@ -15,7 +15,7 @@ use std::{
 use terminals::Terminals;
 use tokio::sync::mpsc;
 use tokio::{sync::watch, time::timeout};
-use tonic::Status;
+use tonic::{Code, Status};
 
 pub const TRIAL: Caller = Caller {
     name: env!("CARGO_PKG_NAME"),
@@ -23,8 +23,16 @@ pub const TRIAL: Caller = Caller {
     protocol: PROTOCOL,
 };
 
+#[derive(Clone, Copy, PartialEq, Eq, Default)]
+pub enum Mode {
+    #[default]
+    Attach,
+    Fixture,
+}
+
 #[derive(Clone, Default)]
 pub struct View {
+    pub mode: Mode,
     pub chrome: v1::ChromeFields,
     pub surfaces: v1::Surfaces,
     pub epoch: u64,
@@ -81,7 +89,18 @@ impl Session {
     }
 
     async fn refresh(&mut self, conn: &mut Connection) -> Result<(), Status> {
-        let snapshot = conn.snapshot(None).await?;
+        self.snapshot(conn, None).await
+    }
+
+    async fn snapshot(
+        &mut self,
+        conn: &mut Connection,
+        slug: Option<String>,
+    ) -> Result<(), Status> {
+        let snapshot = conn.snapshot(slug).await?;
+        if snapshot.chrome.is_none() {
+            return Err(Status::data_loss(strings::NO_DASHBOARD));
+        }
         self.covered = snapshot.seq;
         self.view.chrome = snapshot.chrome.unwrap_or_default();
         self.view.surfaces = snapshot.surfaces.unwrap_or_default();
@@ -153,6 +172,8 @@ async fn bounded<T>(rpc: impl Future<Output = Result<T, Status>>) -> Result<T, S
 #[derive(Clone)]
 pub enum Action {
     Activate(Target),
+    TakeControl(Target),
+    Release(Target),
     Write(Target, Vec<u8>),
     NewShell,
     Select(String),
@@ -200,7 +221,10 @@ impl Commands {
     }
 }
 
-pub fn channels(socket: PathBuf) -> (Commands, watch::Receiver<View>, impl Future<Output = ()>) {
+pub fn channels(
+    socket: PathBuf,
+    mode: Mode,
+) -> (Commands, watch::Receiver<View>, impl Future<Output = ()>) {
     let (choices, select) = watch::channel(Choice::default());
     let (actions, recv) = mpsc::channel(256);
     let (resize, sizes) = watch::channel(None);
@@ -214,7 +238,7 @@ pub fn channels(socket: PathBuf) -> (Commands, watch::Receiver<View>, impl Futur
             stop,
         },
         updates,
-        run(socket, select, recv, sizes, shutdown, views),
+        run(socket, mode, select, recv, sizes, shutdown, views),
     )
 }
 
@@ -226,6 +250,7 @@ impl Session {
         }
         let mut api = WindowServiceClient::new(conn.channel.clone());
         let slug = self.view.chrome.slug.clone();
+        let new_shell = matches!(cmd.action, Action::NewShell);
         let select = match cmd.action {
             Action::Write(target, data) => {
                 self.terminals.write(conn, &mut self.view, &target, data);
@@ -236,6 +261,20 @@ impl Session {
                     self.view.notice = None;
                     self.terminals
                         .activate(conn, &mut self.view, &target.id)
+                        .await?;
+                }
+                return Ok(());
+            }
+            Action::TakeControl(ref target) | Action::Release(ref target) => {
+                if self.view.mode == Mode::Attach
+                    && self.view.current().is_some_and(|p| {
+                        &p.target == target
+                            && p.writable() == matches!(cmd.action, Action::Release(_))
+                    })
+                {
+                    self.view.notice = None;
+                    self.terminals
+                        .change_control(conn, &mut self.view, target)
                         .await?;
                 }
                 return Ok(());
@@ -270,7 +309,14 @@ impl Session {
         self.refresh(conn).await?;
         self.terminals
             .sync(conn, &mut self.view, false, select.as_deref())
-            .await
+            .await?;
+        if self.view.mode == Mode::Attach
+            && new_shell
+            && let Some(id) = select
+        {
+            self.terminals.drive_new_shell(conn, &id).await?;
+        }
+        Ok(())
     }
 
     async fn update(&mut self, conn: &mut Connection, event: v1::Event) -> Result<bool, Status> {
@@ -291,7 +337,16 @@ impl Session {
 
     async fn enter(&mut self, conn: &mut Connection, slug: String) -> Result<(), Status> {
         self.view.notice = None;
-        self.show(conn, slug).await?;
+        match self.view.mode {
+            Mode::Fixture => self.show(conn, slug).await?,
+            Mode::Attach => match self.snapshot(conn, Some(slug)).await {
+                Err(err) if err.code() == Code::NotFound => {
+                    self.snapshot(conn, Some(String::new())).await?;
+                    self.view.notice = Some(strings::UNLOADED.into());
+                }
+                result => result?,
+            },
+        }
         self.terminals.sync(conn, &mut self.view, true, None).await
     }
 
@@ -307,6 +362,7 @@ impl Session {
 
 async fn run(
     socket: PathBuf,
+    mode: Mode,
     mut choices: watch::Receiver<Choice>,
     mut actions: mpsc::Receiver<Command>,
     mut sizes: watch::Receiver<Option<(Target, Size)>>,
@@ -314,6 +370,7 @@ async fn run(
     views: watch::Sender<View>,
 ) {
     let mut session = Session::default();
+    session.view.mode = mode;
     let mut connection: Option<Connection> = None;
     let mut resume = None;
     loop {
@@ -454,7 +511,7 @@ mod tests {
 
     #[tokio::test]
     async fn a_selection_queued_during_disconnect_does_not_trigger_a_retry() {
-        let (commands, mut updates, worker) = channels(PathBuf::new());
+        let (commands, mut updates, worker) = channels(PathBuf::new(), Mode::Attach);
         let mut visible = View::default();
         commands
             .choices

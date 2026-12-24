@@ -5,19 +5,65 @@ use gpui::{
     App, AppContext, Bounds, TitlebarOptions, WindowBounds, WindowOptions, actions, px, size,
 };
 use qrouton_gpui::{session, strings};
-use std::{env, path::PathBuf, process::ExitCode, time::Duration};
+use session::{Mode, State};
+use std::{
+    env,
+    ffi::OsStr,
+    fs::{File, OpenOptions},
+    io::{self, Write},
+    os::unix::fs::{MetadataExt, OpenOptionsExt},
+    path::{Path, PathBuf},
+    process::ExitCode,
+    time::Duration,
+};
+
 use tokio::runtime::Builder;
 
 actions!(trial, [Quit, CloseWindow]);
 
+fn readiness(socket: &Path, name: &OsStr) -> io::Result<File> {
+    let invalid = || io::Error::from(io::ErrorKind::InvalidInput);
+    let suffix = name
+        .to_str()
+        .and_then(|n| n.strip_prefix("window-"))
+        .ok_or_else(invalid)?;
+    if suffix.is_empty() || !suffix.bytes().all(|c| c.is_ascii_digit()) {
+        return Err(invalid());
+    }
+    let file = OpenOptions::new()
+        .write(true)
+        .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
+        .open(socket.with_file_name(name))?;
+    let info = file.metadata()?;
+    if !info.is_file()
+        || info.uid() != unsafe { libc::getuid() }
+        || info.nlink() != 1
+        || info.len() != 0
+        || info.mode() & 0o077 != 0
+    {
+        return Err(invalid());
+    }
+    Ok(file)
+}
+
 fn main() -> ExitCode {
-    let mut args = env::args_os().skip(1);
-    let Some(socket) = args.next().map(PathBuf::from).filter(|path| {
-        path.is_absolute()
-            && path.extension().is_some_and(|ext| ext == "grpc")
-            && args.next().is_none()
-    }) else {
+    let args: Vec<_> = env::args_os().skip(1).collect();
+    let (path, mode, ready) = match args.as_slice() {
+        [fixture, socket] if fixture == "--fixture" => (socket, Mode::Fixture, None),
+        [socket, name] => (socket, Mode::Attach, Some(name)),
+        [socket] => (socket, Mode::Attach, None),
+        _ => {
+            eprintln!("{}", strings::USAGE);
+            return ExitCode::FAILURE;
+        }
+    };
+    let socket = PathBuf::from(path);
+    if !socket.is_absolute() || socket.extension().is_none_or(|ext| ext != "grpc") {
         eprintln!("{}", strings::USAGE);
+        return ExitCode::FAILURE;
+    }
+    let Ok(ready) = ready.map(|name| readiness(&socket, name)).transpose() else {
+        eprintln!("{}", strings::READY_ERROR);
         return ExitCode::FAILURE;
     };
     gpui_platform::application().run(move |cx: &mut App| {
@@ -32,6 +78,8 @@ fn main() -> ExitCode {
             ]);
         }
         let bounds = Bounds::centered(None, size(px(1120.), px(680.)), cx);
+        let (commands, updates, task) = session::channels(socket, mode);
+        let mut startup = updates.clone();
         let opened = cx.open_window(
             WindowOptions {
                 window_bounds: Some(WindowBounds::Windowed(bounds)),
@@ -42,7 +90,6 @@ fn main() -> ExitCode {
                 ..Default::default()
             },
             move |window, cx| {
-                let (commands, updates, task) = session::channels(socket);
                 let runtime = Builder::new_multi_thread()
                     .worker_threads(2)
                     .enable_all()
@@ -69,9 +116,51 @@ fn main() -> ExitCode {
                 eprintln!("{}: {error:#}", strings::WINDOW_ERROR);
                 std::process::exit(1);
             }
+            if let Some(mut file) = ready {
+                let initial = startup
+                    .wait_for(|v| matches!(v.status, State::Connected | State::Error(_)))
+                    .await;
+                if !matches!(initial, Ok(ref v) if matches!(v.status,State::Connected))
+                    || file.write_all(&[1]).is_err()
+                {
+                    eprintln!("{}", strings::READY_ERROR);
+                    std::process::exit(1);
+                }
+            }
         })
         .detach();
         cx.activate(true);
     });
     ExitCode::SUCCESS
+}
+
+#[test]
+fn readiness_only_writes_a_private_precreated_file_beside_the_socket() {
+    use std::os::unix::fs::symlink;
+    let dir = tempfile::tempdir().unwrap();
+    let socket = dir.path().join("host.grpc");
+    let file = tempfile::Builder::new()
+        .prefix("window-")
+        .rand_bytes(0)
+        .suffix("77")
+        .tempfile_in(dir.path())
+        .unwrap();
+    symlink(file.path(), dir.path().join("window-78")).unwrap();
+    for invalid in [
+        "./window-77",
+        "../window-77",
+        "window-78",
+        "window-79",
+        "host.grpc",
+    ] {
+        assert!(
+            readiness(&socket, OsStr::new(invalid)).is_err(),
+            "{invalid}"
+        );
+    }
+    assert!(!dir.path().join("window-79").exists());
+    let name = file.path().file_name().unwrap();
+    readiness(&socket, name).unwrap().write_all(&[1]).unwrap();
+    assert_eq!(std::fs::read(file.path()).unwrap(), [1]);
+    assert!(readiness(&socket, name).is_err());
 }

@@ -133,13 +133,16 @@ func TestGPUITrial(t *testing.T) {
 	}
 	t.Setenv("HOME", t.TempDir())
 	path := trialDaemon(t, ctx)
+	if windows, err := daemonWindows(path); err != nil || windows != 0 {
+		t.Fatalf("private workbench handshake = %d windows, %v", windows, err)
+	}
 	if mode == "run" {
 		windows := 1
 		if os.Getenv("QROUTON_TRIAL_REPEAT") == "1" {
 			windows = 3
 		}
 		for range windows {
-			window := exec.CommandContext(ctx, binary, path)
+			window := exec.CommandContext(ctx, binary, "--fixture", path)
 			window.Stdout, window.Stderr = os.Stdout, os.Stderr
 			if err := window.Run(); err != nil {
 				t.Fatal(err)
@@ -149,7 +152,10 @@ func TestGPUITrial(t *testing.T) {
 	}
 
 	tests := exec.CommandContext(ctx, binary, "--format", "pretty")
-	tests.Env = append(os.Environ(), "QROUTON_TRIAL_SOCKET="+path, "QROUTON_TRIAL_OTHER="+trialDaemon(t, ctx), "QROUTON_TRIAL_TERMINALS="+trialDaemon(t, ctx))
+	tests.Env = append(os.Environ(), "QROUTON_TRIAL_SOCKET="+path)
+	for _, name := range []string{"OTHER", "TERMINALS", "IDLE", "HANDOFF", "RETRY"} {
+		tests.Env = append(tests.Env, "QROUTON_TRIAL_"+name+"="+trialDaemon(t, ctx))
+	}
 	var result bytes.Buffer
 	tests.Stdout, tests.Stderr = io.MultiWriter(os.Stdout, &result), os.Stderr
 	if err := tests.Run(); err != nil {
@@ -161,6 +167,9 @@ func TestGPUITrial(t *testing.T) {
 		"snapshot_discards_stale_view_updates_but_keeps_sequence_gaps_and_resync",
 		"expired_client_gets_a_new_identity_and_keeps_its_session",
 		"observer_cannot_drive_and_reopening_keeps_the_same_child",
+		"attach_selects_only_loaded_sessions_and_never_starts_an_idle_provider",
+		"explicit_takeover_fences_stale_input_and_reopening_observes_the_same_child",
+		"retry_during_grace_releases_the_retained_grant_and_resumes_as_observer",
 		"paced_shell_reaches_the_last_byte_before_exit_and_only_explicit_close_removes_it",
 	} {
 		if !bytes.Contains(result.Bytes(), []byte("test "+name+" ... ok\n")) {

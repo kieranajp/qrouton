@@ -13,6 +13,14 @@ const (
 	appDescription = "qrouton opens the workbench on the session you were last in, and on an\n" +
 		"empty one when there are none. Sessions are assembled in the window."
 
+	desktopFlag          = "desktop"
+	desktopGPUI          = "gpui"
+	desktopWails         = "wails"
+	desktopFlagUsage     = "desktop to open (wails or gpui with --attach)"
+	attachFlag           = "attach"
+	attachFlagUsage      = "join a running workbench with --desktop gpui"
+	gpuiName             = "qrouton-gpui"
+	gpuiSubject          = "the GPUI desktop"
 	runnerFlag           = "runner"
 	runnerFlagUsage      = "coding agent to launch (claude, codex, opencode or agy)"
 	linearIssueFlag      = "linear-issue"
