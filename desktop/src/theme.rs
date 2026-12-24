@@ -174,10 +174,11 @@ pub const NAV_GAP: f32 = 9.;
 pub const COUNT_GAP: f32 = 3.;
 pub const HEADER: f32 = 50.;
 pub const AGENT_MARGIN: f32 = 20.;
-pub const SUBJECT_GAP: f32 = 28.;
 pub const GROUP_GAP: f32 = 22.;
 pub const MAIN_GAP: f32 = 9.;
 pub const TAB_HEIGHT: f32 = 38.;
+pub const TAB_MIN: f32 = 95.;
+pub const TAB_GAP: f32 = 2.;
 pub const TAB_CAPTION_MAX: f32 = 144.;
 pub const BADGE_PAD: f32 = 4.;
 pub const BADGE_RADIUS: f32 = 1.;
@@ -196,6 +197,8 @@ pub const BODY: Metrics = Metrics(13., 18.);
 pub const CAPTION: Metrics = Metrics(12., 17.);
 pub const SESSION: Metrics = Metrics(16., 20.);
 pub const TITLE: Metrics = Metrics(27., 32.);
+pub const SUMMARY: Metrics = Metrics(20., 27.);
+pub const BRIEF: Metrics = Metrics(14., 21.);
 pub const PROSE: Metrics = Metrics(15., 23.);
 pub const SUBHEAD: Metrics = Metrics(17., 22.);
 pub const CODE: Metrics = Metrics(12., 18.);
@@ -230,6 +233,12 @@ pub fn tab_header() -> Div {
         .flex_none()
         .h(px(TAB_HEIGHT))
         .bg(rgb(0x121318))
+        .child(
+            div()
+                .absolute()
+                .inset_0()
+                .bg(gpui::pattern_slash(rgb(0x1c1d25), 1.5, 5.)),
+        )
         .pr(px(PAD))
 }
 
@@ -248,6 +257,7 @@ pub enum Icon {
     Working,
     Done,
     Failed,
+    Alert,
     Edit,
     Lock,
     Settings,
@@ -274,6 +284,7 @@ pub fn icon(kind: Icon, color: u32) -> Svg {
         Icon::Right => "M6 4l4 4-4 4",
         Icon::Working => "M8 2a6 6 0 1 1-6 6",
         Icon::Done => "M3 8.5l3 3 7-7",
+        Icon::Alert => "M8 2.5a5.5 5.5 0 1 0 0 11 5.5 5.5 0 0 0 0-11M8 5.2v3.4M8 10.8v.1",
         Icon::Failed | Icon::Close => "M4.5 4.5l7 7M11.5 4.5l-7 7",
         Icon::Edit => "M2.5 13.5l.8-3.3 8-8 2.5 2.5-8 8zM10 3.5l2.5 2.5",
         Icon::Lock => "M4 7h8v6H4zM5.5 7V5a2.5 2.5 0 0 1 5 0v2",

@@ -51,7 +51,7 @@ pub struct Workbench {
     pub(crate) rail_scroll: ScrollHandle,
     pub(crate) menu_scroll: ScrollHandle,
     pub(crate) overview_scroll: ScrollHandle,
-    pub(crate) tab_scroll: ScrollHandle,
+    pub(crate) strip: crate::tabs::Strip,
     pub(crate) brief_closed: bool,
 }
 
@@ -108,7 +108,7 @@ impl Workbench {
             rail_scroll: Default::default(),
             menu_scroll: Default::default(),
             overview_scroll: Default::default(),
-            tab_scroll: Default::default(),
+            strip: Default::default(),
             brief_closed: false,
         };
         this.receive(view, cx);
@@ -168,20 +168,9 @@ impl Workbench {
             self.switching = None;
             self.brief_closed = false;
             self.overview_scroll = Default::default();
-            self.tab_scroll = Default::default();
         }
         if matches!(self.view.status, State::Connected) {
             self.switching = None;
-        }
-        if changed
-            && let Some(i) = self
-                .view
-                .surfaces
-                .tabs
-                .iter()
-                .position(|t| Some(t.id.as_str()) == self.view.selected_tab())
-        {
-            self.tab_scroll.scroll_to_item(i);
         }
         let open = |id: &String| self.view.surfaces.tabs.iter().any(|t| &t.id == id);
         if self
@@ -206,7 +195,9 @@ impl Workbench {
     }
 
     pub(crate) fn reconcile_documents(&mut self, cx: &mut Context<Self>) {
-        let wide = self.work_width() >= COMPARISON;
+        let width = self.work_width();
+        self.strip = crate::tabs::Strip::layout(&self.view, width);
+        let wide = width >= COMPARISON;
         self.workspace.layout(&self.view, wide);
         if self
             .editor
@@ -514,7 +505,7 @@ impl Workbench {
                     .when(
                         self.typing(&c.terminal) && self.view.current().is_some_and(Pane::writable),
                         |d| {
-                            d.text_color(rgb(BRIGHT))
+                            d.text_color(rgb(TEXT))
                                 .font_weight(gpui::FontWeight::MEDIUM)
                         },
                     )

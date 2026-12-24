@@ -4,7 +4,7 @@ use crate::{
     ui::{Control, Status, Tone},
     window::Workbench,
 };
-use gpui::{Context, Div, FontWeight, div, prelude::*, px, rgb};
+use gpui::{Context, Div, FontWeight, Role, div, prelude::*, px, rgb};
 use qrouton_rpc::v1::{AgentNode, RepoStat, SessionBrief, SessionDocument};
 use std::collections::{HashMap, HashSet};
 
@@ -149,25 +149,27 @@ impl Workbench {
             .flex_1()
             .overflow_y_scroll()
             .track_scroll(&self.overview_scroll)
-            .px(px(if compact { 20. } else { 44. }))
-            .pt(px(GROUP_GAP))
-            .pb(px(SUBJECT_GAP));
+            .px(px(if compact { 20. } else { 34. }))
+            .pt(px(26.))
+            .pb(px(24.));
         if let Some(summary) = chrome
             .session_summary
             .as_ref()
             .filter(|s| !s.text.is_empty())
         {
             body = body.child(
-                PROSE
-                    .apply(div())
+                heading(SUMMARY)
+                    .id("summary")
+                    .role(Role::Heading)
+                    .aria_label(summary.text.clone())
                     .flex_none()
-                    .font_weight(FontWeight::MEDIUM)
                     .child(summary.text.clone()),
             );
             if !summary.stage.is_empty() {
                 body = body.child(
                     small()
-                        .mt_1()
+                        .text_color(rgb(QUIET))
+                        .mt(px(GAP))
                         .child(format!("As of {}", sentence(&summary.stage))),
                 );
             }
@@ -180,12 +182,11 @@ impl Workbench {
                     .child(chrome.branch.clone()),
             );
         }
-        body = body.child(div().h(px(GROUP_GAP)).flex_none());
+        body = body.child(div().h(px(18.)).flex_none());
         if let Some(brief) = chrome.session_brief.as_ref().filter(|b| !b.text.is_empty()) {
             let mut block = column()
                 .flex_none()
                 .py(px(12.))
-                .gap(px(4.))
                 .border_t_1()
                 .border_color(rgb(LINE))
                 .child(self.bind(
@@ -194,14 +195,34 @@ impl Workbench {
                     cx,
                 ));
             if !self.brief_closed {
-                for (heading, line) in brief_lines(brief) {
+                let mut gap = GAP;
+                let mut after_heading = false;
+                for (i, (heading, line)) in brief_lines(brief).enumerate() {
+                    if line.trim().is_empty() {
+                        if !after_heading {
+                            gap = MAIN_GAP;
+                        }
+                        continue;
+                    }
+                    if heading && i > 0 {
+                        gap = 14.;
+                    }
                     block = block.child(
-                        PROSE
+                        BRIEF
                             .apply(div())
-                            .ml(px(20.))
-                            .when(heading, |el| el.font_weight(FontWeight::MEDIUM))
+                            .ml(px(GROUP_GAP))
+                            .mt(px(gap))
+                            .id(("brief-line", i))
+                            .when(heading, |d| {
+                                d.role(Role::Heading)
+                                    .aria_label(line.to_owned())
+                                    .font_weight(FontWeight::SEMIBOLD)
+                                    .text_color(rgb(BRIGHT))
+                            })
                             .child(line.to_owned()),
                     );
+                    after_heading = heading;
+                    gap = 0.;
                 }
             }
             body = body.child(block);

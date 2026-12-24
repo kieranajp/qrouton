@@ -3,7 +3,7 @@ use crate::{
     session::{Action, View},
     strings,
     theme::*,
-    ui::{self, ActionIcon, Control, MenuItem, Status, Tab, TabIcon, Tone},
+    ui::{self, ActionIcon, Control, KeySize, MenuItem, Status, Tab, TabIcon, Tone},
     window::Workbench,
 };
 use gpui::{Context, Div, MouseButton, Role, Stateful, div, prelude::*, px, rgb, rgba};
@@ -34,18 +34,74 @@ impl Confirmation {
     }
 }
 
+fn tab_name(tab: &qrouton_rpc::v1::Tab) -> String {
+    if tab.badge.is_empty() || tab.label.starts_with(&tab.badge) {
+        tab.label.clone()
+    } else {
+        format!("{} {}", tab.badge, tab.label)
+    }
+}
+
+#[derive(Default)]
+pub(crate) struct Strip {
+    visible: Vec<usize>,
+    shell_label: bool,
+    hidden_failure: bool,
+    compact_overview: bool,
+}
+
+impl Strip {
+    pub fn layout(view: &View, width: f32) -> Self {
+        let tabs = &view.surfaces.tabs;
+        let shell_label = width >= 500.;
+        let shell = if shell_label { 74. } else { KEY_SMALL };
+        let menu = 42. + 8. * tabs.len().max(1).ilog10() as f32;
+        let close = if view.selected_tab().is_some_and(|id| view.can_close(id)) {
+            KEY_SMALL
+        } else {
+            0.
+        };
+        let space = width - PAD - MAIN_GAP * 2. - shell - menu - close;
+        let limit = ((space + TAB_GAP) / (TAB_MIN + TAB_GAP))
+            .floor()
+            .clamp(2., 5.) as usize;
+        let selected = view.selected_tab();
+        let essential = |i: &usize| tabs[*i].pinned || Some(tabs[*i].id.as_str()) == selected;
+        let failed = |i: &usize| tabs[*i].status == "failed";
+        let all = 0..tabs.len();
+        let rest = all.clone().filter(|i| !essential(i));
+        let mut visible: Vec<_> = all
+            .clone()
+            .filter(essential)
+            .chain(rest.clone().filter(failed))
+            .chain(rest.filter(|i| !failed(i)))
+            .take(limit)
+            .collect();
+        let hidden_failure = all.filter(failed).any(|i| !visible.contains(&i));
+        visible.sort_unstable();
+        Self {
+            visible,
+            shell_label,
+            hidden_failure,
+            compact_overview: space < TAB_MIN * 2. + TAB_GAP,
+        }
+    }
+}
+
 impl Workbench {
     pub(crate) fn tabs(&self, cx: &mut Context<Self>) -> Div {
         let mut strip = row()
             .id("tabs")
+            .debug_selector(|| "tabs".to_owned())
             .role(Role::TabList)
-            .gap(px(2.))
+            .gap(px(TAB_GAP))
             .h(px(TAB_HEIGHT))
             .min_w_0()
             .flex_1()
-            .track_scroll(&self.tab_scroll)
-            .overflow_x_scroll();
-        for tab in &self.view.surfaces.tabs {
+            .overflow_hidden();
+        let tabs = &self.view.surfaces.tabs;
+        for &index in &self.strip.visible {
+            let tab = &tabs[index];
             let id = tab.id.clone();
             let selected = self.view.selected_tab() == Some(&id);
             let held = self.workspace.comparison(&self.view) == Some(&id);
@@ -63,14 +119,16 @@ impl Workbench {
                 }
             };
 
-            let caption = if self
+            let caption = if tab.pinned && self.strip.compact_overview {
+                String::new()
+            } else if self
                 .view
                 .documents
                 .get(&id)
                 .is_some_and(|d| d.format == "diff")
             {
                 "Diff".into()
-            } else if !tab.artifact.is_empty() {
+            } else if !tab.artifact.is_empty() && tab.artifact != "NOTE" {
                 sentence(&tab.artifact)
             } else {
                 tab.label.clone()
@@ -83,7 +141,7 @@ impl Workbench {
             let label = Control::tab(
                 id.clone(),
                 Tab {
-                    name: format!("{} {}", tab.label, tab.status)
+                    name: format!("{} {}", tab_name(tab), tab.status)
                         .trim_end()
                         .to_owned(),
                     caption,
@@ -96,7 +154,6 @@ impl Workbench {
             let menu_id = id.clone();
             let label = self
                 .bind(label, Intent::Select(id.clone()), cx)
-                .reveal(&self.tab_scroll)
                 .on_context(cx.listener(move |this, _, window, cx| {
                     this.focus.focus(window, cx);
                     this.run(Intent::TabMenu(menu_id.clone()), cx);
@@ -112,23 +169,17 @@ impl Workbench {
                     Intent::Close(id.clone()),
                     cx,
                 )
-                .reveal(&self.tab_scroll)
             });
             strip = strip.child(ui::tab_group(format!("tab-{id}"), label, close));
         }
-        let failed = self.view.surfaces.tabs.iter().any(|t| t.status == "failed");
+        let hidden = tabs.len() - self.strip.visible.len();
         tab_header()
             .gap(px(MAIN_GAP))
             .child(strip)
             .child(
                 self.bind(
-                    Control::icon(
-                        "tabs-menu",
-                        "All tabs and actions",
-                        ActionIcon::More(failed),
-                        None,
-                    )
-                    .latched(matches!(self.popup, Some(Popup::Tabs(_)))),
+                    Control::tab_menu(hidden, self.strip.hidden_failure)
+                        .latched(matches!(self.popup, Some(Popup::Tabs(_)))),
                     Intent::TabMenu(self.view.selected_tab().unwrap_or_default().into()),
                     cx,
                 ),
@@ -139,10 +190,9 @@ impl Workbench {
                         "shell",
                         "New shell",
                         ActionIcon::NewShell,
-                        (self.work_width() >= 410.
-                            && (self.work_width() >= 500. || self.view.surfaces.tabs.len() < 4))
-                            .then_some("Shell"),
-                    ),
+                        self.strip.shell_label.then_some("Shell"),
+                    )
+                    .size(KeySize::Small),
                     Intent::NewShell,
                     cx,
                 ),
@@ -169,25 +219,31 @@ impl Workbench {
     fn tab_menu(&self, id: &str, cx: &mut Context<Self>) -> Div {
         let mut menu = column();
         let tabs = &self.view.surfaces.tabs;
-        for tab in tabs {
-            let target = tab.id.clone();
-            menu = menu.child(self.bind_in(
-                Layer::Menu,
-                Control::menu(
-                    target.clone(),
-                    tab.label.clone(),
-                    MenuItem::Detail(Status(
-                        tab.status.clone(),
-                        if tab.status == "failed" {
-                            Tone::Failure
-                        } else {
-                            Tone::Quiet
-                        },
-                    )),
-                ),
-                Intent::Select(target),
-                cx,
-            ));
+        let overflowing = tabs.len() > self.strip.visible.len();
+        for (in_strip, heading) in [(false, "Also open"), (true, "In tab strip")] {
+            if overflowing {
+                menu = menu.child(small().px_2().py_1().child(heading));
+            }
+            for (i, tab) in tabs.iter().enumerate() {
+                if self.strip.visible.contains(&i) != in_strip {
+                    continue;
+                }
+                let tone = if tab.status == "failed" {
+                    Tone::Failure
+                } else {
+                    Tone::Quiet
+                };
+                menu = menu.child(self.bind_in(
+                    Layer::Menu,
+                    Control::menu(
+                        format!("menu-{}", tab.id),
+                        tab_name(tab),
+                        MenuItem::Detail(Status(tab.status.clone(), tone)),
+                    ),
+                    Intent::Select(tab.id.clone()),
+                    cx,
+                ));
+            }
         }
         if self.view.can_close(id)
             && let Some(index) = tabs.iter().position(|t| t.id == id)
@@ -199,8 +255,7 @@ impl Workbench {
                     .px_2()
                     .border_t_1()
                     .border_color(rgb(EDGE))
-                    .truncate()
-                    .child(tabs[index].label.clone()),
+                    .child(tab_name(&tabs[index])),
             );
             for (to, label) in [
                 (index.saturating_sub(1), "Move left"),
@@ -271,6 +326,7 @@ impl Workbench {
         let popup = self.popup.as_ref()?;
         let mut panel = column()
             .id("popover")
+            .debug_selector(|| "popover".to_owned())
             .track_scroll(&self.menu_scroll)
             .role(Role::Menu)
             .occlude()
@@ -297,8 +353,8 @@ impl Workbench {
             Popup::Tabs(id) => panel
                 .right(px(16.))
                 .top(px(HEADER))
-                .w(px(268.))
-                .child(self.tab_menu(id, cx)),
+                .w(px(320.))
+                .child(self.tab_menu(id, cx).flex_none()),
             Popup::App => panel
                 .top(px(HEADER))
                 .left(px(8.))

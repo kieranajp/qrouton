@@ -287,7 +287,10 @@ impl Workbench {
             Quit => cx.quit(),
             AppMenu => self.popup = Some(Popup::App),
             Documents => self.popup = Some(Popup::Docs),
-            TabMenu(id) => self.popup = Some(Popup::Tabs(id)),
+            TabMenu(id) => {
+                self.menu_scroll = Default::default();
+                self.popup = Some(Popup::Tabs(id));
+            }
             Edit(at, cmd) => self.edit(&at, cmd, cx),
             Select(id) => {
                 self.dismiss(cx);

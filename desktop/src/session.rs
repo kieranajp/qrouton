@@ -723,6 +723,56 @@ mod tests {
     }
 
     #[gpui::test]
+    fn overflow_rejects_replaced_rows_and_moves_selected_tabs_in_daemon_order(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        use crate::window::Workbench;
+        let (mut commands, _, _task) = channels(std::path::PathBuf::new().into(), Mode::Fixture);
+        let (actions, mut sent) = mpsc::channel(8);
+        commands.actions = actions;
+        let mut view = View {
+            status: State::Connected,
+            ..Default::default()
+        };
+        view.chrome.slug = "first".into();
+        view.surfaces.tabs = (0..10)
+            .map(|i| v1::Tab {
+                id: format!("doc-{i}"),
+                label: format!("Report {i}"),
+                kind: if i == 0 { "overview" } else { "document" }.into(),
+                pinned: i == 0,
+                ..Default::default()
+            })
+            .collect();
+        view.surfaces.selected = "doc-9".into();
+        let (sender, updates) = watch::channel(Arc::new(view));
+        let (_root, cx) =
+            cx.add_window_view(|window, cx| Workbench::new(commands, updates, window, cx));
+        let position = |cx: &mut gpui::VisualTestContext, id: &'static str| {
+            cx.update(|window, cx| window.draw(cx).clear(cx));
+            cx.debug_bounds(id).unwrap().center()
+        };
+        let menu = position(cx, "tabs-menu");
+        cx.simulate_click(menu, Default::default());
+        let target = position(cx, "menu-doc-6");
+        cx.simulate_mouse_down(target, gpui::MouseButton::Left, Default::default());
+        sender.send_modify(|view| Arc::make_mut(view).surfaces.tabs[6].id = "replacement".into());
+        cx.run_until_parked();
+        let replacement = position(cx, "menu-replacement");
+        cx.simulate_mouse_up(target, gpui::MouseButton::Left, Default::default());
+        assert!(sent.is_empty());
+        cx.simulate_click(replacement, Default::default());
+        assert!(
+            matches!(sent.try_recv().unwrap().action, Action::Select(id) if id == "replacement")
+        );
+        cx.simulate_click(menu, Default::default());
+        let left = position(cx, "Move left");
+        cx.simulate_click(left, Default::default());
+        assert!(matches!(sent.try_recv().unwrap().action, Action::Reorder(id, 8) if id == "doc-9"));
+        assert!(sent.is_empty());
+    }
+
+    #[gpui::test]
     fn held_space_stops_only_the_confirmed_terminal_once_on_release(cx: &mut gpui::TestAppContext) {
         use crate::window::Workbench;
         let (mut commands, _, _task) = channels(std::path::PathBuf::new().into(), Mode::Fixture);

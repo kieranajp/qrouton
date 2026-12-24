@@ -773,7 +773,7 @@ fn pointer_and_keyboard_toggle_the_same_brief_once_per_gesture(cx: &mut TestAppC
     sender.send_modify(|v| {
         v.surfaces.tabs.clear();
         v.chrome.session_brief = Some(qrouton_rpc::v1::SessionBrief {
-            text: "hello".into(),
+            text: "# Goal\n\nKeep receipt IDs stable.".into(),
             ..Default::default()
         });
     });
@@ -784,6 +784,7 @@ fn pointer_and_keyboard_toggle_the_same_brief_once_per_gesture(cx: &mut TestAppC
             .unwrap()
     };
     assert!(expanded(cx));
+    accessible(&tree(cx), "Heading", "Goal");
     click(cx, "brief");
     assert!(!expanded(cx));
     cx.simulate_keystrokes("shift-f6");
@@ -1170,4 +1171,97 @@ fn the_first_and_last_documents_remain_reachable_above_a_stacked_provider(cx: &m
     tree(cx);
     let last = cx.debug_bounds("document-plan-34").unwrap();
     assert!(last.top() >= px(0.) && last.bottom() <= menu_bottom);
+}
+
+#[gpui::test]
+fn crowded_tabs_keep_overview_selection_and_failed_run_reachable_after_resize(
+    cx: &mut TestAppContext,
+) {
+    use gpui::{px, size};
+    let (_root, sender, cx) = setup(cx);
+    cx.simulate_accessibility_activation();
+    sender.send_modify(|view| {
+        let tabs = &mut view.surfaces;
+        tabs.tabs = vec![Tab {
+            id: "home".into(),
+            kind: "overview".into(),
+            label: "Overview".into(),
+            pinned: true,
+            ..Default::default()
+        }];
+        tabs.tabs.extend((1..=15).map(|i| Tab {
+            id: format!("report-{i}"),
+            kind: "document".into(),
+            label: format!("Report {i} on settlement and reconciliation"),
+            ..Default::default()
+        }));
+        tabs.tabs.push(Tab {
+            id: "failed-run".into(),
+            label: "Refund tests".into(),
+            kind: "terminal".into(),
+            status: "failed".into(),
+            ..Default::default()
+        });
+        tabs.selected = "report-15".into();
+    });
+    for width in [1440., 760., 520., 360.] {
+        cx.simulate_resize(size(px(width), px(680.)));
+        cx.run_until_parked();
+        let strip = tree(cx);
+        accessible(&strip, "Tab", "Overview");
+        assert_eq!(
+            accessible(&strip, "Tab", "Report 15 on settlement and reconciliation")["selected"],
+            true
+        );
+        let visible = strip["nodes"]
+            .as_object()
+            .unwrap()
+            .values()
+            .filter(|n| n["aria"]["role"] == "Tab")
+            .count();
+        assert!(visible <= 5);
+        let viewport = cx.debug_bounds("tabs").unwrap();
+        for id in ["home", "report-15", "close-report-15"] {
+            let item = cx.debug_bounds(id).unwrap();
+            assert!(
+                item.right() <= viewport.right() && item.left() >= viewport.left(),
+                "{id} clipped at {width}"
+            );
+        }
+        let failed_visible = cx.debug_bounds("failed-run").is_some();
+        if width == 1440. {
+            accessible(&strip, "Tab", "Refund tests failed");
+        }
+        let trigger = if failed_visible {
+            "More tabs"
+        } else {
+            "More tabs, including failed runs"
+        };
+        let hidden = accessible(&strip, "Button", trigger)["description"]
+            .as_str()
+            .unwrap()
+            .parse::<usize>()
+            .unwrap();
+        assert_eq!(visible + hidden, sender.0.borrow().surfaces.tabs.len());
+        cx.simulate_keystrokes("f6");
+        tab_to(cx, trigger);
+        press(cx, "enter");
+        let menu = tree(cx);
+        assert_eq!(accessible(&menu, "Button", trigger)["expanded"], true);
+        for tab in &sender.0.borrow().surfaces.tabs {
+            accessible(&menu, "MenuItem", &tab.label);
+        }
+        if !failed_visible {
+            assert_eq!(
+                accessible(&menu, "MenuItem", "Refund tests")["description"],
+                "failed"
+            );
+        }
+        tab_to(cx, "Report 14 on settlement and reconciliation");
+        tree(cx);
+        let last = cx.debug_bounds("menu-report-14").unwrap();
+        let panel = cx.debug_bounds("popover").unwrap();
+        assert!(last.top() >= panel.top() && last.bottom() <= panel.bottom());
+        cx.simulate_keystrokes("escape");
+    }
 }

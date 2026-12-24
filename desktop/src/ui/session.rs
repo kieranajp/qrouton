@@ -227,16 +227,18 @@ impl SessionContent {
 
     fn facts(&self, selected: bool) -> Div {
         let unread = matches!(self.status.1, Tone::Unread);
+        let quiet = if selected { DIM } else { QUIET };
         let tone = match self.status.1 {
             Tone::Warning => GOLD,
             Tone::Unread => BRIGHT,
             Tone::Failure => RED,
-            _ => DIM,
+            Tone::Working => DIM,
+            _ => quiet,
         };
         let mut facts = SIDEBAR
             .apply(mono(row()))
-            .text_color(rgb(DIM))
-            .mt(px(2.))
+            .text_color(rgb(quiet))
+            .mt(px(3.))
             .when(unread, |d| d.child(unread_square()))
             .child(
                 div()
@@ -256,7 +258,7 @@ impl SessionContent {
                     row()
                         .gap(px(COUNT_GAP))
                         .flex_none()
-                        .child(icon(symbol, DIM).size(px(ICON_SMALL)))
+                        .child(icon(symbol, quiet).size(px(ICON_SMALL)))
                         .child(n.to_string()),
                 );
             }

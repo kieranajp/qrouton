@@ -151,6 +151,7 @@ impl Render for Gallery {
             }));
             tabs = tabs.child(ui::tab_group(("sample", index), tab, None));
         }
+        tabs = tabs.child(activate(Control::tab_menu(7, false), "More tabs"));
         let mut rail = row();
         let mut samples = Vec::new();
         for (index, (name, repo, state, symbol, colour, docs, todos)) in [

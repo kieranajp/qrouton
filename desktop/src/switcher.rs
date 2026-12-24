@@ -139,17 +139,12 @@ impl Workbench {
             .flex_none()
             .justify_center()
             .gap(px(MAIN_GAP))
-            .when(wide, |d| d.px(px(pad)).justify_between())
+            .when(wide, |d| d.px(px(pad)).justify_start())
             .child(
                 self.bind(
-                    Control::icon(
-                        "switch",
-                        "Switch session",
-                        ActionIcon::Switch,
-                        wide.then_some("Switch session"),
-                    )
-                    .size(size)
-                    .shortcut(hint),
+                    Control::icon("switch", "Switch session", ActionIcon::Switch, None)
+                        .size(size)
+                        .shortcut(hint),
                     Intent::Switch,
                     cx,
                 ),

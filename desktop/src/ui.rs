@@ -304,6 +304,7 @@ pub struct Control {
     role: Role,
     focus: Option<FocusHandle>,
     tab_selected: bool,
+    tab_icon_only: bool,
 }
 
 #[derive(Clone, Copy, PartialEq)]
@@ -412,6 +413,7 @@ impl Control {
             focus: None,
             role,
             tab_selected: false,
+            tab_icon_only: false,
         }
     }
     fn content(mut self, f: impl FnOnce(Stateful<Div>) -> Stateful<Div>) -> Self {
@@ -669,21 +671,59 @@ impl Control {
     ) -> Self {
         let name = name.into();
         Self::new(id, name.clone(), Role::MenuItem).content(|el| {
-            let el = el
-                .justify_start()
-                .child(div().min_w_0().flex_1().truncate().child(name));
+            let label = div().min_w_0().flex_1().child(name);
+            let el = el.justify_start();
+            let el = match &item {
+                MenuItem::Detail(status) => el
+                    .h_auto()
+                    .min_h(px(30.))
+                    .py(px(COMPACT))
+                    .whitespace_normal()
+                    .aria_description(status.0.clone())
+                    .child(label),
+                _ => el.child(label.truncate()),
+            };
             match item {
                 MenuItem::Action => el,
                 MenuItem::Destructive => el.text_color(rgb(DANGER_ON_KEY)),
-                MenuItem::Detail(status) => el.child(status.label()),
+                MenuItem::Detail(status) => el.child(status.label().flex_none()),
                 MenuItem::Shortcut(key) => el.child(small().child(key)),
             }
         })
+    }
+    pub fn tab_menu(hidden: usize, failure: bool) -> Self {
+        let id = "tabs-menu";
+        if hidden == 0 {
+            return Self::icon(id, "All tabs and actions", ActionIcon::More(false), None)
+                .size(KeySize::Small);
+        }
+        let name = if failure {
+            "More tabs, including failed runs"
+        } else {
+            "More tabs"
+        };
+        let tone = if failure { DANGER_ON_KEY } else { ON_KEY };
+        let glyph = if failure { Icon::Alert } else { Icon::Down };
+        Self::new(id, name, Role::Button)
+            .content(|el| {
+                el.aria_description(hidden.to_string())
+                    .tooltip(move |_, cx| cx.new(|_| Tooltip(name.into())).into())
+            })
+            .key(
+                Button::Neutral,
+                row()
+                    .child(div().text_color(rgb(tone)).child(hidden.to_string()))
+                    .child(icon(glyph, tone).size(px(13.)).ml(px(-3.))),
+                false,
+            )
+            .size(KeySize::Small)
     }
     pub fn tab(id: impl Into<ElementId>, tab: Tab) -> Self {
         let name: gpui::SharedString = tab.name.into();
         let mut item = Self::new(id, name.clone(), Role::Tab);
         item.tab_selected = tab.selected;
+        let compact = tab.caption.is_empty() && matches!(tab.icon, TabIcon::Tree);
+        item.tab_icon_only = compact;
         item.content(|el| {
             let tone = tab.status.as_ref().map_or(DIM, |s| s.1.color());
             let el = el
@@ -701,12 +741,12 @@ impl Control {
                 TabIcon::Shell => symbol(Icon::Shell),
                 TabIcon::Document => symbol(Icon::Doc),
                 TabIcon::Working | TabIcon::Waiting => symbol(Icon::Working),
-                TabIcon::Failed => symbol(Icon::Failed),
+                TabIcon::Failed => symbol(Icon::Alert),
                 TabIcon::Done => symbol(Icon::Done),
             };
             let caption = tab.status.map_or(tab.caption, |s| sentence(&s.0));
             el.child(glyph)
-                .child(tab_caption(caption))
+                .when(!compact, |d| d.child(tab_caption(caption)))
                 .when(tab.held, |d| d.child(icon(Icon::Split, BLUE)))
         })
     }
@@ -841,12 +881,15 @@ pub fn tab_group(
 ) -> impl IntoElement {
     row()
         .id(id)
-        .min_w(px(60.))
+        .when(label.control.tab_icon_only, |d| d.flex_none())
+        .when(!label.control.tab_icon_only, |d| {
+            d.min_w(px(TAB_MIN + if close.is_some() { KEY_SMALL } else { 0. }))
+        })
         .h(px(TAB_HEIGHT))
         .gap_0()
         .bg(rgb(0x1d1e27))
         .when(label.control.tab_selected, |el| {
-            el.flex_shrink_0().bg(rgb(PANEL)).child(
+            el.bg(rgb(PANEL)).child(
                 div()
                     .absolute()
                     .top_0()
