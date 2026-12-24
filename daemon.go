@@ -50,9 +50,14 @@ const (
 // daemonWindows checks compatibility before forwarding a ticket or launching
 // a desktop.
 func daemonWindows(path string) (uint32, error) {
+	reply, err := daemonHello(path)
+	return reply.GetWindowCount(), err
+}
+
+func daemonHello(path string) (*qroutonv1.HelloResponse, error) {
 	conn, err := api.DialUnix(path)
 	if err != nil {
-		return 0, err
+		return nil, err
 	}
 	defer conn.Close()
 	ctx, cancel := context.WithTimeout(context.Background(), helloTimeout)
@@ -60,7 +65,7 @@ func daemonWindows(path string) (uint32, error) {
 	reply, err := qroutonv1.NewWorkbenchServiceClient(conn).Hello(ctx, &qroutonv1.HelloRequest{
 		Protocol: api.ProtocolVersion, Build: api.Build(version), ClientName: appName,
 	})
-	return reply.GetWindowCount(), api.FromStatus(err)
+	return reply, api.FromStatus(err)
 }
 
 // daemon owns the sessions until it is told to stop or hands over.
@@ -122,6 +127,7 @@ func (d *daemon) options(launcher core.Launcher) core.Options {
 		ReplaceHost: d.replaceHost,
 		Launched:    d.launched,
 		Stopped:     d.stopping,
+		Status:      d.status,
 	}
 }
 
@@ -210,12 +216,13 @@ func (d *daemon) stopping(req workbench.StopRequest) (workbench.StopAnswer, func
 	return answer, d.stop
 }
 
+// status takes no lock a launch holds, so it answers during one.
+func (d *daemon) status() workbench.StatusAnswer {
+	return workbench.StatusAnswer{Build: d.build, Windows: d.remote.Windows(), Working: d.core.Working()}
+}
+
 func (d *daemon) takeUp(req workbench.LaunchRequest) (workbench.LaunchAnswer, func()) {
 	answer := workbench.LaunchAnswer{Runner: d.ports.spec.Runner, Windows: d.remote.Windows()}
-	if req.Runner != "" && req.Runner != d.ports.spec.Runner {
-		answer.Refused = errRunnerAtStart.Error()
-		return answer, nil
-	}
 	successor := environ.Environ()
 	if req.Interactive || !d.interactive.Load() {
 		environ.Use(agentEnvironment(os.Environ(), req.Env))

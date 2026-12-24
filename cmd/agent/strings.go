@@ -4,16 +4,16 @@ import "github.com/kieranajp/qrouton/internal/launch"
 
 const (
 	commandName  = launch.AgentSubcommand
-	commandUsage = "Supervise a session's agent runner, relaunching it on escalation or de-escalation (used by the workbench)"
+	commandUsage = "run a session's agent, and relaunch it when the session's mode changes"
 
 	sessionRootFlag  = launch.SessionRootFlag
 	sessionRootUsage = "qrouton session root"
 
 	runnerFlag  = launch.RunnerFlag
-	runnerUsage = "runner identifier to launch (claude, codex, opencode, agy)"
+	runnerUsage = "coding agent to launch (claude, codex, opencode or agy)"
 
 	profileFlag  = launch.ProfileFlag
-	profileUsage = "runner profile to launch on (the default when absent)"
+	profileUsage = "account to launch it on; the default when absent"
 
 	workbenchJSONFlag  = launch.WorkbenchJSONFlag
 	workbenchJSONUsage = "workbench handle stamped by the launcher"
@@ -22,5 +22,5 @@ const (
 	editorJSONUsage = "resolved editor configuration"
 
 	resumeFlag  = launch.ResumeFlag
-	resumeUsage = "continue the runner's previous conversation on first launch"
+	resumeUsage = "continue the agent's previous conversation on first launch"
 )

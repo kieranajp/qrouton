@@ -175,9 +175,6 @@ func TestTypingTakesTheTerminalInOrder(t *testing.T) {
 		if write != keys/2 {
 			return
 		}
-		waitFor(t, "loss of control", func() bool {
-			return a.in.terminals.current(id).generation == 0
-		})
 		if err := first.Take(id); err != nil {
 			t.Error(err)
 		}
@@ -189,6 +186,10 @@ func TestTypingTakesTheTerminalInOrder(t *testing.T) {
 		want.WriteString(key)
 		if err := second.Write(id, encoded(key)); err != nil {
 			t.Fatal(err)
+		}
+		if i == 0 {
+			// A window that has yet to hear it lost the terminal has nothing to take.
+			toldHeld(t, a.r, id, heldTerminal{Cols: 100, Rows: 30})
 		}
 	}
 	markedFile(t, typed, fmt.Sprintf("%03d;", keys-1))

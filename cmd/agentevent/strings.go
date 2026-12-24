@@ -7,7 +7,7 @@ import (
 
 const (
 	eventCommandName  = launch.AgentEventSubcommand
-	eventCommandUsage = "Record an agent lifecycle hook event from stdin and tell the workbench what it said"
+	eventCommandUsage = "pass an agent's hook event from stdin to the workbench"
 
 	workbenchJSONFlag  = launch.WorkbenchJSONFlag
 	workbenchJSONUsage = "workbench handle stamped by the launcher"
@@ -24,7 +24,7 @@ const (
 
 const (
 	noticeCommandName  = launch.AgentNoticeSubcommand
-	noticeCommandUsage = "Hand queued workbench notices to the main agent from a runner hook"
+	noticeCommandUsage = "give the main agent the notices queued for it"
 
 	sessionRootFlag  = launch.SessionRootFlag
 	sessionRootUsage = "qrouton session root"

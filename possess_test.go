@@ -6,6 +6,8 @@ import (
 	"bufio"
 	"bytes"
 	"errors"
+	"fmt"
+	"io/fs"
 	"net"
 	"os"
 	"path/filepath"
@@ -92,8 +94,9 @@ func TestPossessRefusesOnAnyFailedCheck(t *testing.T) {
 				t.Fatal(err)
 			}
 		}},
-		"linger": {fix: userscope.EnableLingerCmd, linuxOnly: true, spoil: func(t *testing.T, h *host) { h.tool(t, "loginctl", "echo no") }},
-		"path":   {fix: linkTarget, spoil: func(t *testing.T, h *host) { h.loginShell(t, "exit 1") }},
+		"sessions root": {fix: "config.json", spoil: danglingRoot},
+		"linger":        {fix: userscope.EnableLingerCmd, linuxOnly: true, spoil: func(t *testing.T, h *host) { h.tool(t, "loginctl", "echo no") }},
+		"path":          {fix: linkTarget, spoil: func(t *testing.T, h *host) { h.loginShell(t, "exit 1") }},
 		"a login shell that never ends": {fix: loginShellTry, spoil: func(t *testing.T, h *host) {
 			previous := loginShellWait
 			loginShellWait = 200 * time.Millisecond
@@ -108,12 +111,7 @@ func TestPossessRefusesOnAnyFailedCheck(t *testing.T) {
 			h := newHost(t)
 			received := eavesdrop(t)
 			tc.spoil(t, h)
-			var found []*fault
-			for _, check := range possessChecks {
-				if f := check(); f != nil {
-					found = append(found, f)
-				}
-			}
+			found := possessFaults()
 			if len(found) != 1 || found[0].Problem == "" || !strings.Contains(found[0].Fix, tc.fix) {
 				t.Fatalf("found %+v, want one fault fixed by %q", found, tc.fix)
 			}
@@ -122,6 +120,32 @@ func TestPossessRefusesOnAnyFailedCheck(t *testing.T) {
 			}
 			sentNothing(t, received)
 		})
+	}
+}
+
+// danglingRoot is a sessions folder that looks absent and cannot be made.
+func danglingRoot(t *testing.T, h *host) {
+	t.Helper()
+	link := filepath.Join(h.root, "dangling")
+	if err := os.Symlink(filepath.Join(h.root, "nowhere"), link); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("QROUTON_ROOT", link)
+}
+
+// Catches possess failing a check only after the running daemon has taken up
+// this terminal's environment.
+func TestPossessKeepsTheDaemonsEnvironmentWhenACheckFails(t *testing.T) {
+	h := newHost(t)
+	socket := h.start(t)
+	t.Setenv("QR_WHO", "second")
+	danglingRoot(t, h)
+	if _, err := h.run(); !errors.Is(err, errNotPossessed) {
+		t.Errorf("possess = %v", err)
+	}
+	h.runAgent(t, h.window(t, socket))
+	if env := launchedEnv(t, h.records, 0); slices.Contains(env, "QR_WHO=second") {
+		t.Error("the daemon took up the environment of a possess that failed")
 	}
 }
 
@@ -342,4 +366,157 @@ func serveOldDaemon(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { workbench.Unpublish(socket) })
+}
+
+// everything is the path, mode, change time and content of all that is under roots.
+func everything(t *testing.T, roots ...string) string {
+	t.Helper()
+	var out strings.Builder
+	for _, root := range roots {
+		err := filepath.WalkDir(root, func(path string, entry fs.DirEntry, err error) error {
+			if errors.Is(err, fs.ErrNotExist) {
+				return nil
+			}
+			if err != nil {
+				return err
+			}
+			info, err := entry.Info()
+			if err != nil {
+				return err
+			}
+			var body []byte
+			if info.Mode().IsRegular() && !strings.HasSuffix(path, ".log") {
+				body, err = os.ReadFile(path)
+			}
+			fmt.Fprintln(&out, path, info.Mode(), info.ModTime(), string(body))
+			return err
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	return out.String()
+}
+
+// Catches a status that makes, closes or tidies anything where no daemon runs,
+// or that says so with an exit code of 0.
+func TestPossessStatusChangesNothingWithNoDaemon(t *testing.T) {
+	stale := func(t *testing.T, h *host) {
+		h.start(t)
+		h.signal(t, syscall.SIGKILL)
+		eventually(t, "the daemon to die", func() bool { d, err := workbench.Look(); return err == nil && d.Socket == "" })
+	}
+	for name, tc := range map[string]struct {
+		lay  func(t *testing.T, h *host)
+		want string
+	}{
+		"nothing there yet": {want: daemonAbsent, lay: func(t *testing.T, h *host) {
+			root := filepath.Join(h.sockets, "later")
+			previous := workbench.SetSocketRootForTest(root)
+			t.Cleanup(func() { workbench.SetSocketRootForTest(previous) })
+			t.Setenv("QROUTON_ROOT", filepath.Join(h.root, "later"))
+		}},
+		"a directory to be closed": {want: daemonAbsent, lay: func(t *testing.T, h *host) {
+			if err := os.Chmod(h.sockets, 0o755); err != nil {
+				t.Fatal(err)
+			}
+		}},
+		"a directory not to be trusted": {want: daemonUnreadable, lay: func(t *testing.T, h *host) {
+			if err := os.Chmod(h.sockets, 0o770); err != nil {
+				t.Fatal(err)
+			}
+		}},
+		"a dead daemon's files": {want: daemonAbsent, lay: stale},
+		"a daemon on its way out": {want: daemonLegacy, lay: func(t *testing.T, _ *host) {
+			socket, err := workbench.NewSocketPath()
+			if err != nil {
+				t.Fatal(err)
+			}
+			listener, err := net.Listen("unix", socket)
+			if err != nil {
+				t.Fatal(err)
+			}
+			t.Cleanup(func() { _ = listener.Close() })
+			if err := workbench.Publish(socket); err != nil {
+				t.Fatal(err)
+			}
+			t.Cleanup(func() { workbench.Unpublish(socket) })
+		}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			h := newHost(t)
+			tc.lay(t, h)
+			roots := []string{h.sockets, h.root, os.Getenv("XDG_CONFIG_HOME"), os.Getenv("XDG_CACHE_HOME")}
+			before := everything(t, roots...)
+			out, err := h.run(possessStatusName)
+			if !errors.Is(err, errNoDaemon) || !strings.HasPrefix(out, tc.want+"\n") {
+				t.Fatalf("status = %q, %v", out, err)
+			}
+			if after := everything(t, roots...); after != before {
+				t.Fatalf("status changed\n%s\nto\n%s", before, after)
+			}
+		})
+	}
+}
+
+// Catches a status that refreshes, replaces or stops the daemon it describes,
+// one that gets its facts wrong, and a failed check that changes its exit code.
+func TestPossessStatusDescribesARunningDaemonAndLeavesItAlone(t *testing.T) {
+	h := newHost(t)
+	socket := h.start(t)
+	roots := []string{h.sockets, h.root, os.Getenv("XDG_CONFIG_HOME"), os.Getenv("XDG_CACHE_HOME")}
+	before := everything(t, roots...)
+	t.Setenv("QR_WHO", "second")
+	previous := version
+	t.Cleanup(func() { version = previous })
+	expect := func(wants ...string) {
+		t.Helper()
+		out, err := h.run(possessStatusName)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, want := range append(wants, daemonRunning) {
+			if !strings.Contains(out, want) {
+				t.Errorf("status = %q, want %q", out, want)
+			}
+		}
+	}
+	own := api.Build("")
+	expect(fmt.Sprintf(sameBuildFormat, own), fmt.Sprintf(windowsAndWorkFormat, 0, workIdle), checksPassed)
+	version = "newer"
+	expect(fmt.Sprintf(otherBuildFormat, own, "newer"))
+	h.loginShell(t, "exit 1")
+	expect("cannot find qrouton", linkTarget)
+	if after := everything(t, roots...); after != before {
+		t.Fatalf("status changed\n%s\nto\n%s", before, after)
+	}
+	h.runAgent(t, h.window(t, socket))
+	if env := launchedEnv(t, h.records, 0); slices.Contains(env, "QR_WHO=second") {
+		t.Fatal("status gave the daemon this terminal's environment")
+	}
+	expect(fmt.Sprintf(windowsAndWorkFormat, 1, workRunning))
+}
+
+// Catches a status that fails, or guesses, at a daemon too old to be asked.
+func TestPossessStatusSaysWhatItCanOfAnOlderDaemon(t *testing.T) {
+	h := newHost(t)
+	socket, err := workbench.NewSocketPath()
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfg := &config.Config{Root: h.root, Welcomed: true}
+	served, err := api.Start(core.Options{Root: cfg.Root, Config: cfg, Launcher: workbenchPorts{cfg: cfg}}, socket, "older")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(served.Close)
+	if err := errors.Join(served.ServeUnix(workbench.GRPCPath(socket)), workbench.Publish(socket)); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { workbench.Unpublish(socket) })
+	h.window(t, socket)
+	out, err := h.run(possessStatusName)
+	if err != nil || !strings.Contains(out, "build: older, but") || !strings.Contains(out, fmt.Sprintf(windowsAndWorkFormat, 1, workUnknown)) {
+		t.Fatalf("status = %q, %v", out, err)
+	}
 }

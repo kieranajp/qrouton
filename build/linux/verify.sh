@@ -2,20 +2,15 @@
 set -eu
 export LC_ALL=C
 
-fail() {
-	printf 'Package verification failed: %s\n' "$*" >&2
-	exit 1
-}
+checking=Package
+. "$(dirname -- "$0")/../common.sh"
 
 [ "$#" -eq 1 ] || fail 'usage: verify.sh path/to/qrouton_<version>_amd64.deb'
 [ -f "$1" ] || fail "package not found: $1"
 directory=$(CDPATH= cd -- "$(dirname -- "$1")" && pwd)
 archive=$(basename -- "$1")
 package="$directory/$archive"
-for tool in dpkg-deb desktop-file-validate readelf sha256sum docker; do
-	command -v "$tool" >/dev/null 2>&1 || fail "required tool is missing: $tool"
-done
-docker info >/dev/null 2>&1 || fail 'Docker is unavailable; installation checks require a running Docker daemon.'
+require_docker_and 'installation checks require a running Docker daemon.' dpkg-deb desktop-file-validate readelf sha256sum
 
 [ "$(dpkg-deb --field "$package" Package)" = qrouton ] || fail 'unexpected package name'
 [ "$(dpkg-deb --field "$package" Architecture)" = amd64 ] || fail 'expected amd64 architecture'

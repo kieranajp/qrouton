@@ -9,6 +9,7 @@ import (
 	"net"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
@@ -74,6 +75,7 @@ type Response struct {
 	Outcome        string            `json:"outcome,omitempty"`
 	Launch         *LaunchAnswer     `json:"launch,omitempty"`
 	Stop           *StopAnswer       `json:"stop,omitempty"`
+	Status         *StatusAnswer     `json:"status,omitempty"`
 	Error          string            `json:"error,omitempty"`
 	// Then runs once the answer has been sent.
 	Then func() `json:"-"`
@@ -86,18 +88,16 @@ type LaunchRequest struct {
 	// Protocol is the gRPC protocol the launcher's build speaks.
 	Protocol    uint32   `json:"protocol"`
 	Bin         string   `json:"bin"`
-	Runner      string   `json:"runner,omitempty"`
 	Env         []string `json:"env"`
 	Interactive bool     `json:"interactive,omitempty"`
 	// Ticket says the launch opens no window if one is already up.
 	Ticket bool `json:"ticket,omitempty"`
 }
 
-// LaunchAnswer is what the daemon made of a launch. Refused stops it, and Notes
-// are for the user. Replaced means a successor now holds the process endpoint.
-// Windows counts those open at the time that can follow the daemon.
+// LaunchAnswer is what the daemon made of a launch. Notes are for the user.
+// Replaced means a successor now holds the process endpoint. Windows counts
+// those open at the time that can follow the daemon.
 type LaunchAnswer struct {
-	Refused  string   `json:"refused,omitempty"`
 	Notes    []string `json:"notes,omitempty"`
 	Replaced bool     `json:"replaced,omitempty"`
 	Runner   string   `json:"runner,omitempty"`
@@ -114,6 +114,14 @@ type StopRequest struct {
 type StopAnswer struct {
 	Refused string `json:"refused,omitempty"`
 	Windows uint32 `json:"windows,omitempty"`
+}
+
+// StatusAnswer describes the daemon as it stands. Working means an agent, a tab
+// process or a session start is running.
+type StatusAnswer struct {
+	Build   string `json:"build"`
+	Windows uint32 `json:"windows"`
+	Working bool   `json:"working"`
 }
 
 // TicketRequest is the canonical ticket URL and the user-level request the
@@ -243,6 +251,21 @@ func SocketDirectory() (string, error) {
 	return dir, nil
 }
 
+// CheckSocketDirectory applies the rule of SocketDirectory and changes nothing.
+// A directory that is absent passes.
+func CheckSocketDirectory() error {
+	dir := socketDir()
+	for _, level := range []string{filepath.Dir(dir), dir} {
+		if _, err := trustedDirectory(level); err != nil {
+			if errors.Is(err, os.ErrNotExist) {
+				return nil
+			}
+			return err
+		}
+	}
+	return nil
+}
+
 // GRPCPath keeps the daemon beside its control socket, out of the legacy .sock scan.
 func GRPCPath(socket string) string {
 	return strings.TrimSuffix(socket, socketSuffix) + ".grpc"
@@ -279,6 +302,23 @@ func Discover() Discovery {
 		return Discovery{}
 	}
 	return discover(dir)
+}
+
+// Look is Discover for a caller that must change nothing: it takes no lock and
+// leaves stale files where they are.
+func Look() (Discovery, error) {
+	if err := CheckSocketDirectory(); err != nil {
+		return Discovery{}, err
+	}
+	dir := socketDir()
+	if descriptor, _, ok := readDescriptor(dir); ok && validDescriptor(dir, descriptor) && Answered(descriptor.Socket) {
+		if rpc := GRPCPath(descriptor.Socket); Answered(rpc) {
+			return Discovery{Socket: descriptor.Socket, GRPC: rpc}, nil
+		}
+		return Discovery{Legacy: true}, nil
+	}
+	sockets, _ := filepath.Glob(filepath.Join(dir, "*"+socketSuffix))
+	return Discovery{Legacy: slices.ContainsFunc(sockets, Answered)}, nil
 }
 
 func discover(dir string) Discovery {
@@ -530,6 +570,18 @@ func Stop(ctx context.Context, socket string, force bool) (StopAnswer, error) {
 		return StopAnswer{}, ErrNoStopAnswer
 	}
 	return *res.Stop, nil
+}
+
+// Status asks the daemon behind socket how it stands. An older one refuses.
+func Status(ctx context.Context, socket string) (StatusAnswer, error) {
+	res, err := (&client{socket: socket}).call(ctx, Request{Op: OpStatus})
+	if err != nil {
+		return StatusAnswer{}, err
+	}
+	if res.Status == nil {
+		return StatusAnswer{}, ErrNoStatusAnswer
+	}
+	return *res.Status, nil
 }
 
 type client struct {

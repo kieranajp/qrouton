@@ -132,7 +132,7 @@ func TestTheShellTabSpinsOnlyWhileAJobRunsAndSurvivesCtrlC(t *testing.T) {
 	if bin == "" {
 		t.Skip("QROUTON_TEST_BIN names no qrouton to run the shell command of")
 	}
-	p, s := start(t, t.TempDir(), bin, "shell", "--session-root", t.TempDir())
+	p, s := start(t, t.TempDir(), bin, "internal", "shell", "--session-root", t.TempDir())
 	busy := func(want bool) func() bool {
 		return func() bool { got, ok := p.Foreground(); return ok && got == want }
 	}

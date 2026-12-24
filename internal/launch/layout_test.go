@@ -28,7 +28,7 @@ func TestLaunchReturnsTheSupervisorArgvAndEditorEnvironment(t *testing.T) {
 		t.Fatal(err)
 	}
 	joined := strings.Join(argv, " ")
-	for _, want := range []string{"/bin/qrouton agent", "--session-root " + dir, "--runner codex", "--workbench-json", "--editor-json"} {
+	for _, want := range []string{"/bin/qrouton internal agent", "--session-root " + dir, "--runner codex", "--workbench-json", "--editor-json"} {
 		if !strings.Contains(joined, want) {
 			t.Fatalf("supervisor argv %q missing %q", joined, want)
 		}
@@ -89,7 +89,7 @@ func TestLaunchStampsAnAbsentEditorTheSupervisorCanRead(t *testing.T) {
 }
 
 func TestShellArgvRootsTheShellInTheSession(t *testing.T) {
-	if joined := strings.Join(ShellArgv("/bin/qrouton", "/sessions/octopus"), " "); joined != "/bin/qrouton shell --session-root /sessions/octopus" {
+	if joined := strings.Join(ShellArgv("/bin/qrouton", "/sessions/octopus"), " "); joined != "/bin/qrouton internal shell --session-root /sessions/octopus" {
 		t.Fatalf("shell argv = %q", joined)
 	}
 }

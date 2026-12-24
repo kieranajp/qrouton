@@ -93,6 +93,7 @@ running "$runner" >/dev/null || fail "the runner died with its window"
 for pid in $(powershell -NoProfile -Command "(Get-Process qrouton | Where-Object MainWindowTitle).Id" | tr -d '\r'); do
 	MSYS_NO_PATHCONV=1 taskkill /F /PID "$pid" >/dev/null
 done
+[[ $("$bin" possess status) == *"work in progress: yes"* ]] || fail "possess status does not see the runner"
 "$bin" possess stop && fail "a stop without --force ended a working runner"
 running "$runner" >/dev/null || fail "a refused stop ended the runner"
 "$bin" possess stop --force || fail "the daemon would not stop"

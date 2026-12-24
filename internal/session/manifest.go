@@ -314,8 +314,7 @@ func (m Manifest) validate() error {
 	return nil
 }
 
-// SetMode rewrites the manifest's mode — escalation writes rpi, de-escalation
-// assistant — so the next launch stamps the new prompt instead of reverting.
+// SetMode rewrites the manifest's mode, so the next launch stamps that mode's prompt.
 func SetMode(dir string, mode SessionMode) error {
 	return UpdateManifest(dir, func(m Manifest) (Manifest, error) {
 		m.Mode = mode.effective()

@@ -6,6 +6,8 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
+	"net"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -256,7 +258,7 @@ func agentPID(t *testing.T) (agent int) {
 		}
 		for line := range strings.Lines(string(out)) {
 			fields := strings.Fields(line)
-			if len(fields) > 2 && strings.HasPrefix(fields[1], pinned) && fields[2] == launch.AgentSubcommand {
+			if len(fields) > 3 && strings.HasPrefix(fields[1], pinned) && fields[2] == launch.InternalCommand && fields[3] == launch.AgentSubcommand {
 				agent, _ = strconv.Atoi(fields[0])
 			}
 		}
@@ -406,16 +408,30 @@ func TestATerminalLaunchRefreshesTheEnvironmentOfLaterAgents(t *testing.T) {
 	expect("second terminal")
 }
 
-// Catches --runner ignored by a daemon that started with another, a hand edit
-// that waits for a restart, and a broken one that passes in silence.
-func TestALaunchAppliesConfigEditsAndRefusesWhatItCannotHonour(t *testing.T) {
-	d, launched := presented(t, launch.WorkbenchSpec{Runner: "codex"})
-	if answer := launched(workbench.LaunchRequest{Runner: "claude"}); answer.Refused != errRunnerAtStart.Error() {
-		t.Fatalf("another runner got %+v", answer)
+// Catches a daemon that turns away a launcher from before --runner went.
+func TestAnOlderLaunchersRunnerIsIgnored(t *testing.T) {
+	d, _ := presented(t, launch.WorkbenchSpec{})
+	conn, err := net.Dial("unix", d.ports.spec.Socket)
+	if err != nil {
+		t.Fatal(err)
 	}
-	if answer := launched(workbench.LaunchRequest{Runner: "codex"}); answer.Refused != "" {
-		t.Fatalf("the daemon's own runner got %+v", answer)
+	defer conn.Close()
+	if _, err := fmt.Fprintf(conn, `{"op":"launch","launch":{"build":%q,"runner":"claude","env":["QR_WHO=older"]}}`+"\n", d.build); err != nil {
+		t.Fatal(err)
 	}
+	var res workbench.Response
+	if err := json.NewDecoder(conn).Decode(&res); err != nil || res.Error != "" || res.Launch == nil {
+		t.Fatalf("an older launcher got %+v, %v", res, err)
+	}
+	if environ.Getenv("QR_WHO") != "older" {
+		t.Fatal("the daemon did not take up an older launcher's environment")
+	}
+}
+
+// Catches a hand edit that waits for a restart, and a broken one that passes in
+// silence.
+func TestALaunchAppliesConfigEdits(t *testing.T) {
+	d, launched := presented(t, launch.WorkbenchSpec{})
 	file, err := config.ReadFile()
 	if err != nil {
 		t.Fatal(err)
@@ -519,7 +535,7 @@ func TestATicketLaunchTellsTheOpenWindowOnce(t *testing.T) {
 }
 
 // Catches a launcher that attaches to the daemon it has just replaced, opens a
-// spare window over one on its way across, or shrugs off a refusal.
+// spare window over one on its way across.
 func TestTheLauncherFollowsTheDaemonsAnswer(t *testing.T) {
 	in := newInstall(t)
 	in.ports.spec.Runner = "codex"
@@ -530,9 +546,6 @@ func TestTheLauncherFollowsTheDaemonsAnswer(t *testing.T) {
 	detachProcess = func(spec launch.WorkbenchSpec, _ []string) error {
 		opened = append(opened, spec)
 		return nil
-	}
-	if err := open(rootContext(t, "--"+runnerFlag, "claude")); err == nil || err.Error() != errRunnerAtStart.Error() || len(opened) != 0 {
-		t.Fatalf("a refused runner = %v, after opening %+v", err, opened)
 	}
 	version = "newer"
 	if err := open(rootContext(t)); err != nil {

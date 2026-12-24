@@ -1,6 +1,7 @@
 package workbench
 
 import (
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -26,17 +27,31 @@ func userSocketDir() string {
 }
 
 func privateDirectory(path string) error {
-	refused := &SocketDirectoryError{Path: path, Fix: fmt.Sprintf(renameFormat, path, filepath.Base(path))}
-	if info, err := os.Lstat(path); err == nil && !info.IsDir() {
-		refused.Problem = directoryIsFile
-		return refused
+	if _, err := trustedDirectory(path); err != nil && !errors.Is(err, os.ErrNotExist) {
+		return err
 	}
 	if err := hostos.MkdirPrivate(path); err != nil {
 		return err
 	}
 	if !hostos.OnlyOurs(path) {
-		refused.Problem = directoryNotOurs
-		return refused
+		return refused(path, directoryNotOurs)
 	}
 	return nil
+}
+
+// trustedDirectory passes a directory others can reach, which privateDirectory
+// closes to them.
+func trustedDirectory(path string) (os.FileMode, error) {
+	info, err := os.Lstat(path)
+	if err != nil {
+		return 0, err
+	}
+	if !info.IsDir() {
+		return 0, refused(path, directoryIsFile)
+	}
+	return info.Mode().Perm(), nil
+}
+
+func refused(path, problem string) error {
+	return &SocketDirectoryError{Path: path, Problem: problem, Fix: fmt.Sprintf(renameFormat, path, filepath.Base(path))}
 }

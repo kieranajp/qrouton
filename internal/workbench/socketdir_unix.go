@@ -59,27 +59,33 @@ func privateDirectory(path string) error {
 	if err := os.Mkdir(path, socketDirMode); err != nil && !errors.Is(err, os.ErrExist) {
 		return err
 	}
+	mode, err := trustedDirectory(path)
+	if err != nil || mode == socketDirMode {
+		return err
+	}
+	return os.Chmod(path, socketDirMode)
+}
+
+func trustedDirectory(path string) (os.FileMode, error) {
 	info, err := os.Lstat(path)
 	if err != nil {
-		return err
+		return 0, err
 	}
 	owner, mode := directoryOwner(info), info.Mode().Perm()
 	switch {
 	case owner != os.Getuid() && path == socketDir():
 		// The level above is ours alone by now, so its owner cannot reach it.
-		return &SocketDirectoryError{Path: path, Problem: directoryNotOurs, Fix: fmt.Sprintf(moveAsideFormat, path)}
+		return mode, &SocketDirectoryError{Path: path, Problem: directoryNotOurs, Fix: fmt.Sprintf(moveAsideFormat, path)}
 	case owner != os.Getuid():
 		// Its owner's daemon may be serving from it, which only they can tell.
 		name := accountName(owner)
-		return &SocketDirectoryError{Path: path, Problem: fmt.Sprintf(directoryOwnedFormat, name), Fix: fmt.Sprintf(ownerRemovesFormat, name, path)}
+		return mode, &SocketDirectoryError{Path: path, Problem: fmt.Sprintf(directoryOwnedFormat, name), Fix: fmt.Sprintf(ownerRemovesFormat, name, path)}
 	case info.Mode()&os.ModeSymlink != 0:
-		return &SocketDirectoryError{Path: path, Problem: directoryIsSymlink, Fix: "rm " + path}
+		return mode, &SocketDirectoryError{Path: path, Problem: directoryIsSymlink, Fix: "rm " + path}
 	case !info.IsDir():
-		return &SocketDirectoryError{Path: path, Problem: directoryIsFile, Fix: fmt.Sprintf(moveAsideFormat, path)}
+		return mode, &SocketDirectoryError{Path: path, Problem: directoryIsFile, Fix: fmt.Sprintf(moveAsideFormat, path)}
 	case mode&othersWrite != 0:
-		return writableDirectory(path, mode)
-	case mode != socketDirMode:
-		return os.Chmod(path, socketDirMode)
+		return mode, writableDirectory(path, mode)
 	}
-	return nil
+	return mode, nil
 }
