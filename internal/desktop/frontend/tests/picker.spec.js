@@ -9,8 +9,8 @@ async function add(page) {
   await expect(page.locator(".rows")).toHaveCount(0);
 }
 
-// A picker that drops the slug filter would draw another session's assembly.
-test("an add draws progress for its own session and ignores another's", async ({ page }) => {
+// A picker that drops the slug filter would draw another session's assembly; Escape must stay live while busy.
+test("progress filters by session and Escape aborts a running add", async ({ page }) => {
   await add(page);
   await page.evaluate((events) => events.forEach(window.picker.progress), [
     mirror("octopus", "started"),
@@ -22,14 +22,20 @@ test("an add draws progress for its own session and ignores another's", async ({
   await expect(steps).toHaveCount(2);
   await expect(steps.nth(1).locator(".detail")).toHaveText("Receiving objects");
   await expect(steps.nth(1).locator(".percent")).toHaveText("40%");
+
+  await page.keyboard.press("Escape");
+  await expect.poll(() => page.evaluate(() => window.picker.aborts())).toEqual([["octopus"]]);
 });
 
-// A Cancel that is dead while busy leaves a hung clone no way out.
-test("Cancel aborts a running add, and its refusal returns to the list with the reason", async ({ page }) => {
+// Cancel must abort once, refusal returns to the list with the reason, and a retry starts fresh and can abort again.
+test("Cancel aborts a running add, refusal returns to list, and retry resets rows and abort guard", async ({ page }) => {
   await add(page);
   const cancel = page.getByRole("button", { name: "Cancel" });
   await expect(page.getByRole("button", { name: "Add repositories" })).toBeDisabled();
   await expect(cancel).toBeEnabled();
+
+  await page.evaluate((event) => window.picker.progress(event), mirror("octopus", "failed", { error: "stalled" }));
+  await expect(page.locator(".progress .step")).toHaveCount(1);
 
   await cancel.click();
   await cancel.click();
@@ -40,31 +46,16 @@ test("Cancel aborts a running add, and its refusal returns to the list with the 
   await expect(page.locator(".rows .name")).toHaveText(["acme/api"]);
   await expect(page.locator(".footer .status")).toHaveText("adding repositories was cancelled");
   expect(await page.evaluate(() => window.picker.closeRequests())).toBe(0);
-});
-
-// Escape is Cancel's key, so it must stay live while the add runs too.
-test("Escape aborts a running add", async ({ page }) => {
-  await add(page);
-  await page.keyboard.press("Escape");
-  await expect.poll(() => page.evaluate(() => window.picker.aborts())).toEqual([["octopus"]]);
-});
-
-// Rows that outlive a refusal would show the last attempt's failure as the retry's.
-test("a retry after a refusal starts with no rows", async ({ page }) => {
-  await add(page);
-  await page.evaluate((event) => window.picker.progress(event), mirror("octopus", "failed", { error: "stalled" }));
-  await expect(page.locator(".progress .step")).toHaveCount(1);
-  await page.evaluate(() => window.picker.refuse("git stopped producing output"));
-  await expect(page.locator(".rows .name")).toHaveText(["acme/api"]);
 
   await page.getByRole("button", { name: "Add repositories" }).click();
   await expect.poll(() => page.evaluate(() => window.picker.confirms())).toBe(2);
   await expect(page.locator(".progress")).toHaveCount(1);
   await expect(page.locator(".progress .step")).toHaveCount(0);
+  await cancel.click();
+  await expect.poll(() => page.evaluate(() => window.picker.aborts().length)).toBe(2);
 });
 
-// An abort that reaches Go before the add registers stops nothing, and a dead
-// Cancel would then leave that add no way out.
+// An abort that reaches Go before the add registers stops nothing, and a dead Cancel would strand that add.
 test("Cancel stays live when an abort finds no add running yet", async ({ page }) => {
   await add(page);
   await page.evaluate(() => window.picker.abortFinds(false));
@@ -72,21 +63,6 @@ test("Cancel stays live when an abort finds no add running yet", async ({ page }
   await cancel.click();
   await expect.poll(() => page.evaluate(() => window.picker.aborts().length)).toBe(1);
   await page.evaluate(() => window.picker.abortFinds(true));
-  await cancel.click();
-  await expect.poll(() => page.evaluate(() => window.picker.aborts().length)).toBe(2);
-});
-
-// The abort guard must reset with each add, or a retry could not be cancelled.
-test("a retried add can be aborted too", async ({ page }) => {
-  await add(page);
-  const cancel = page.getByRole("button", { name: "Cancel" });
-  await cancel.click();
-  await expect.poll(() => page.evaluate(() => window.picker.aborts().length)).toBe(1);
-  await page.evaluate(() => window.picker.refuse("adding repositories was cancelled"));
-  await expect(page.locator(".rows .name")).toHaveText(["acme/api"]);
-
-  await page.getByRole("button", { name: "Add repositories" }).click();
-  await expect.poll(() => page.evaluate(() => window.picker.confirms())).toBe(2);
   await cancel.click();
   await expect.poll(() => page.evaluate(() => window.picker.aborts().length)).toBe(2);
 });

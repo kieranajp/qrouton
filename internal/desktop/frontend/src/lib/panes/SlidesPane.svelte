@@ -10,15 +10,16 @@
   import ReaderFooter from "./ReaderFooter.svelte";
   import ReaderPips from "./ReaderPips.svelte";
   import { present } from "./present.svelte.js";
-  import { deckSlides, renderDeck, SLIDE_WIDTH } from "./slides.js";
+  import { buildDeck, SLIDE_WIDTH } from "./slides.js";
   import { slides } from "./slides.svelte.js";
   import "./markdown.css";
 
   /** @type {{doc: {text: string, format: string, source: string, path?: string, kind?: string, assetToken?: string, line?: number, to?: number, viewportEpoch?: number}, id: string, active?: boolean, scrollRoot?: HTMLElement, onScroller?: (element: HTMLElement | null) => void}} */
   let { doc, id, active = false, scrollRoot, onScroller } = $props();
 
-  let cards = $derived(deckSlides(doc.text, doc.assetToken));
-  let sheet = $derived(renderDeck(doc.text).css);
+  let built = $derived(buildDeck(doc.text, doc.assetToken));
+  let cards = $derived(built.cards);
+  let sheet = $derived(built.css);
   let heading = $derived(doc.source ? doc.source.split("/").pop() : "");
 
   /** @type {HTMLElement | undefined} */

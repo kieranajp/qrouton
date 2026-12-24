@@ -1,6 +1,9 @@
 const fence = "---";
 const codeFence = /^(?:```|~~~)/;
 
+export const SLIDE_WIDTH = 1280;
+export const SLIDE_HEIGHT = 720;
+
 /** The one-based source line range of each slide. A `---` opens one only after
  * a blank line and outside a code fence, so a setext underline is not a break.
  * @param {string} markdown

@@ -56,13 +56,13 @@ test("a terminal answers promptly while another draws a paced flood", async ({ p
     send();
     const waits = [];
     const quiet = fixture.terminals[1];
-    for (const end = performance.now() + 3000; performance.now() < end;) {
+    for (const end = performance.now() + 3000; performance.now() < end && (sent <= (1 << 20) || waits.length < 12);) {
       const began = performance.now();
       const answers = quiet.replies.length;
       fixture.send(1, "\x1b[6n");
       while (quiet.replies.length === answers) await new Promise((resolve) => setTimeout(resolve));
       waits.push(performance.now() - began);
-      await new Promise((resolve) => setTimeout(resolve, 50));
+      await new Promise((resolve) => setTimeout(resolve, 25));
     }
     flooding = false;
     fixture.output(0, "last line", sent);

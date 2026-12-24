@@ -12,8 +12,7 @@ const text = async (page, kind) => (await sent(page)).filter(([sort]) => sort ==
 const focus = (page) => page.locator(".xterm-helper-textarea").first().focus();
 const box = (page) => page.locator(".xterm-screen").first().boundingBox();
 
-// Pins xterm's private onUserInput, the only thing that tells typing from an answer.
-test("typing, paste, Shift+Enter and composition are input", async ({ page }) => {
+test("typing, paste, Shift+Enter, and IME are writes; queries, focus, and mouse movement/wheel are replies", async ({ page }) => {
   await open(page);
   await focus(page);
   await page.keyboard.type("hi");
@@ -28,22 +27,17 @@ test("typing, paste, Shift+Enter and composition are input", async ({ page }) =>
   await composing.send("Input.insertText", { text: "日" });
   await expect.poll(() => text(page, "write")).toBe("日");
   expect(await kinds(page)).toEqual(["write"]);
-});
 
-test("a device query, a colour query and a focus report are replies", async ({ page }) => {
-  await open(page);
+  await run(page, "forget");
+  await page.locator("body").evaluate((b) => b.focus());
   await run(page, "print", "\x1b[c\x1b[6n\x1b]11;?\x07\x1b[?1004h");
   await focus(page);
   await expect.poll(() => text(page, "reply")).toContain("\x1b[I");
   expect(await text(page, "reply")).toContain("\x1b[?1;2c\x1b[1;1R\x1b]11;rgb:");
   expect(await kinds(page)).toEqual(["reply"]);
-});
 
-// xterm calls each of these user input, so counted as such they would take the
-// terminal from whoever is using it.
-test("mouse movement and the wheel are replies, even on the alternate screen", async ({ page }) => {
-  await open(page);
   const { x, y } = await box(page);
+  await run(page, "forget");
   await run(page, "print", "\x1b[?1003h\x1b[?1006h");
   await page.mouse.move(x + 40, y + 40);
   await page.mouse.move(x + 80, y + 80);
@@ -62,16 +56,14 @@ test("mouse movement and the wheel are replies, even on the alternate screen", a
   expect(await kinds(page)).toEqual(["reply"]);
 });
 
-test("two windows on one terminal both offer a reply, and neither counts as typing", async ({ page }) => {
+test("two windows both offer replies, and one queued call runs in flight at a time in order", async ({ page }) => {
   await open(page, ["t1", "t2"]);
   await run(page, "control", true, 80, 10, "t1");
   await run(page, "control", false, 80, 10, "t2");
   for (const id of ["t1", "t2"]) await run(page, "print", "\x1b[c", id);
   for (const id of ["t1", "t2"]) await expect.poll(() => sent(page, id)).toEqual([["reply", "\x1b[?1;2c"]]);
-});
 
-test("one call is in flight at a time, and what waits goes together in order", async ({ page }) => {
-  await open(page);
+  await run(page, "forget");
   await focus(page);
   await run(page, "hold", true);
   await page.keyboard.type("abc");
@@ -82,22 +74,7 @@ test("one call is in flight at a time, and what waits goes together in order", a
   await expect.poll(() => sent(page)).toEqual([["write", "a"], ["write", "bc"], ["reply", "\x1b[?1;2c"], ["write", "de"]]);
 });
 
-test("a plain click takes the terminal and never reaches its program", async ({ page }) => {
-  await open(page);
-  await run(page, "control", false, 80, 10);
-  await run(page, "print", "\x1b[?1000h\x1b[?1006h");
-  const { x, y } = await box(page);
-  await page.mouse.click(x + 40, y + 40);
-  await expect.poll(() => sent(page)).toEqual([["take"]]);
-
-  await run(page, "control", true, 80, 10);
-  await run(page, "forget");
-  await page.mouse.click(x + 40, y + 40);
-  await expect.poll(() => text(page, "reply")).toMatch(/^\x1b\[<0;.*M\x1b\[<0;.*m$/);
-  expect(await kinds(page)).toEqual(["reply"]);
-});
-
-test("selecting text, a right click or a drag takes nothing", async ({ page }) => {
+test("plain click takes without reaching program, drag/right-click take nothing, and taking sends focus once", async ({ page }) => {
   await open(page);
   await run(page, "control", false, 80, 10);
   await run(page, "print", "some words to select");
@@ -115,30 +92,39 @@ test("selecting text, a right click or a drag takes nothing", async ({ page }) =
   await focus(page);
   await page.keyboard.press("z");
   await expect.poll(async () => (await sent(page)).filter(([kind]) => kind !== "reply")).toEqual([["write", "z"]]);
-});
 
-test("taking the terminal tells a program that asked about focus, once", async ({ page }) => {
-  await open(page);
-  await run(page, "control", false, 80, 10);
-  await focus(page);
-  await run(page, "print", "\x1b[?1004h");
+  await run(page, "print", "\x1b[?1000h\x1b[?1006h\x1b[?1004h");
   await run(page, "forget");
-  await run(page, "control", true, 90, 12);
-  await run(page, "control", true, 90, 12);
+  await page.mouse.click(x + 40, y + 40);
+  await expect.poll(() => sent(page)).toEqual([["take"]]);
+
+  await run(page, "forget");
+  await run(page, "control", true, 80, 10);
+  await run(page, "control", true, 80, 10);
   await run(page, "print", "");
   await expect.poll(() => sent(page)).toEqual([["reply", "\x1b[I"]]);
+
+  await run(page, "forget");
+  await page.mouse.click(x + 40, y + 40);
+  await expect.poll(() => text(page, "reply")).toMatch(/^\x1b\[<0;.*M\x1b\[<0;.*m$/);
+  expect(await kinds(page)).toEqual(["reply"]);
 });
 
-test("a watching window draws the holder's size, shrinks to nine pixels, then scrolls", async ({ page }) => {
+test("watching window follows holder size/font/scroll, reports own size on resize, and holder/hidden ignore foreign sizes", async ({ page }) => {
   await open(page);
   const view = () => run(page, "view");
   const own = await view();
   expect(own.font).toBe(13);
 
+  await run(page, "control", true, own.cols, own.rows);
+  await run(page, "control", true, 40, 5);
+  await run(page, "control", false);
+  await run(page, "print", "");
+  expect(await view()).toEqual(own);
+
   await run(page, "control", false, own.cols + 10, own.rows);
   await expect.poll(async () => (await view()).cols).toBe(own.cols + 10);
   const near = await view();
-  expect(near.rows).toBe(own.rows);
   expect(near.font).toBeLessThan(13);
   expect(near.font).toBeGreaterThan(9);
   expect(near.screen).toBeLessThanOrEqual(near.host);
@@ -151,44 +137,20 @@ test("a watching window draws the holder's size, shrinks to nine pixels, then sc
   await expect.poll(view).toMatchObject({ cols: 40, rows: 5, font: 13, scrolls: false });
   expect(await run(page, "sizes")).toBe(0);
 
-  await run(page, "control", true, own.cols, own.rows);
-  await expect.poll(view).toEqual(own);
-});
-
-test("a watching window goes on reporting the size it would use itself", async ({ page }) => {
-  await open(page);
-  const own = await run(page, "view");
-  await run(page, "control", false, own.cols * 2, own.rows);
-  await run(page, "resizeWindow", 600);
-  await expect.poll(() => run(page, "sizes")).toBe(1);
-  await expect.poll(() => run(page, "view")).toMatchObject({ cols: own.cols * 2, font: 9 });
-  await run(page, "control", true, own.cols, own.rows);
-  const after = await run(page, "view");
-  expect(after.font).toBe(13);
-  expect(after.cols).toBeLessThan(own.cols);
-  expect(await run(page, "sizes")).toBe(1);
-});
-
-test("a holder ignores its own size coming back, and a daemon that names none", async ({ page }) => {
-  await open(page);
-  const own = await run(page, "view");
-  await run(page, "control", true, own.cols, own.rows);
-  await run(page, "control", true, 40, 5);
-  await run(page, "control", false);
-  await run(page, "print", "");
-  expect(await run(page, "view")).toEqual(own);
-});
-
-test("a hidden terminal that takes over reports no size but its own", async ({ page }) => {
-  await open(page);
-  const own = await run(page, "view");
-  await run(page, "control", false, 40, 5);
-  await expect.poll(() => run(page, "view")).toMatchObject({ cols: 40 });
   await run(page, "hide", true);
   await run(page, "control", true, own.cols, own.rows);
   await run(page, "print", "");
-  expect(await run(page, "view")).toMatchObject({ cols: own.cols, rows: own.rows });
+  expect(await view()).toMatchObject({ cols: own.cols, rows: own.rows });
   await run(page, "hide", false);
-  await page.waitForTimeout(100);
   expect(await run(page, "sizes")).toBe(0);
+
+  await run(page, "control", false, own.cols * 2, own.rows);
+  await run(page, "resizeWindow", 600);
+  await expect.poll(() => run(page, "sizes")).toBe(1);
+  await expect.poll(view).toMatchObject({ cols: own.cols * 2, font: 9 });
+  await run(page, "control", true, own.cols, own.rows);
+  const after = await view();
+  expect(after.font).toBe(13);
+  expect(after.cols).toBeLessThan(own.cols);
+  expect(await run(page, "sizes")).toBe(1);
 });

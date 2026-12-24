@@ -1,3 +1,8 @@
+<script module>
+  /** @type {typeof import("./panes/SlidesPane.svelte").default | null} */
+  let loadedSlidesPane = null;
+</script>
+
 <script>
   import { onDestroy, tick } from "svelte";
   import { WINDOW_CONTENT_EVENT, DOCUMENT_FORMATS } from "./bridge/generated.js";
@@ -20,8 +25,25 @@
   /** @type {{text: string, hash?: string, format: string, source: string, path?: string, kind?: string, deck?: boolean, assetToken?: string, line: number, to: number, focus?: number, viewportEpoch?: number, assets?: {source: string, path?: string, url: string, kind: import("./bridge/generated.js").MediaKind}[], currentIndex?: number, revision?: number} | undefined} */
   let doc = $state();
   let failure = $state("");
+  let slidesPane = $state(loadedSlidesPane);
   let windowID = "";
   let stop = () => {};
+
+  // A deck is a presentation form loaded on demand so non-deck pages skip Marp.
+  $effect(() => {
+    if (!doc?.deck || slidesPane) return;
+    let cancelled = false;
+    import("./panes/SlidesPane.svelte").then(async (mod) => {
+      loadedSlidesPane = mod.default;
+      if (cancelled) return;
+      slidesPane = mod.default;
+      await tick();
+      onReady?.();
+    });
+    return () => {
+      cancelled = true;
+    };
+  });
 
   $effect(() => {
     const nextID = id;
@@ -60,8 +82,10 @@
 </script>
 
 {#if doc}
-  {@const Pane = paneFor(doc)}
-  <Pane {...{slug}} {doc} {id} {active} {scrollRoot} {agentWorking} {onScroller} {onFindAdapter} />
+  {@const Pane = doc.deck ? slidesPane : paneFor(doc)}
+  {#if Pane}
+    <Pane {...{slug}} {doc} {id} {active} {scrollRoot} {agentWorking} {onScroller} {onFindAdapter} />
+  {/if}
 {:else if failure}
   <p class="failed" role="alert">Could not read this document: {failure}</p>
 {/if}
