@@ -1,5 +1,5 @@
 use crate::{
-    commands::Intent,
+    commands::{Copied, Intent},
     session::View,
     strings,
     theme::*,
@@ -11,7 +11,7 @@ use gpui::{
     Role, StyledText, div, list, prelude::*, px, rgb,
 };
 use qrouton_rpc::v1::Document;
-use std::{collections::HashMap, ops::Range, rc::Rc, sync::Arc};
+use std::{cell::Cell, collections::HashMap, ops::Range, rc::Rc, sync::Arc};
 
 #[derive(Clone, Copy, PartialEq)]
 enum Style {
@@ -28,11 +28,12 @@ enum Style {
 struct Line {
     span: Range<usize>,
     style: Style,
-    number: Option<usize>,
+    numbers: Option<(Option<usize>, Option<usize>)>,
 }
 struct Source {
     doc: Arc<Document>,
     lines: Vec<Line>,
+    inline_code: Vec<Range<usize>>,
     files: usize,
     additions: usize,
     deletions: usize,
@@ -57,8 +58,8 @@ impl Source {
         let mut metadata = false;
         for (i, s) in doc.text.split('\n').enumerate() {
             let line = s.trim_end_matches('\r');
-            let mut from = start;
-            let mut number = None;
+
+            let mut numbers = None;
             let style = match doc.format.as_str() {
                 "markdown" => {
                     let t = line.trim_start();
@@ -79,7 +80,6 @@ impl Source {
                         && (1..=6).contains(&prefix.len())
                         && prefix.bytes().all(|c| c == b'#')
                     {
-                        from += prefix.len() + 1;
                         Style::Heading(prefix.len() as u8)
                     } else {
                         Style::Body
@@ -98,7 +98,7 @@ impl Source {
                     let (old, new) = hunk.as_mut().unwrap();
                     let deleted = line.starts_with('-');
                     let added = line.starts_with('+');
-                    number = Some(if deleted { *old } else { *new });
+                    numbers = Some(((!added).then_some(*old), (!deleted).then_some(*new)));
                     *old = old.saturating_add(usize::from(!added));
                     *new = new.saturating_add(usize::from(!deleted));
                     if added {
@@ -121,20 +121,83 @@ impl Source {
                 _ => Style::Code,
             };
             lines.push(Line {
-                span: from..start + line.len(),
+                span: start..start + line.len(),
                 style,
-                number,
+                numbers,
             });
             start += s.len() + 1;
         }
+        let inline_code = if doc.format == "markdown" && doc.text.contains('`') {
+            pulldown_cmark::Parser::new(&doc.text)
+                .into_offset_iter()
+                .filter_map(|(event, range)| {
+                    matches!(event, pulldown_cmark::Event::Code(_)).then_some(range)
+                })
+                .collect()
+        } else {
+            Vec::new()
+        };
         Self {
             doc,
             lines,
+            inline_code,
             files,
             additions,
             deletions,
         }
     }
+}
+
+fn overlapping<'a>(ranges: &'a [Range<usize>], span: &Range<usize>) -> &'a [Range<usize>] {
+    let first = ranges.partition_point(|range| range.end <= span.start);
+    let remaining = &ranges[first..];
+    &remaining[..remaining.partition_point(|range| range.start < span.end)]
+}
+
+fn styled_line(
+    text: &str,
+    start: usize,
+    code: &[Range<usize>],
+    matches: &[Range<usize>],
+    active: Option<&Range<usize>>,
+    selection: &Range<usize>,
+) -> StyledText {
+    let local = |r: &Range<usize>| {
+        r.start.saturating_sub(start)..r.end.saturating_sub(start).min(text.len())
+    };
+    let hits = matches.iter().map(|r| {
+        let (ink, background) = if Some(r) == active {
+            (ON_BLUE, BLUE)
+        } else {
+            (BRIGHT, MATCH)
+        };
+        (
+            local(r),
+            HighlightStyle {
+                color: Some(rgb(ink).into()),
+                background_color: Some(rgb(background).into()),
+                ..Default::default()
+            },
+        )
+    });
+    let selected = local(selection);
+    let code = code.iter().map(local).collect::<Vec<_>>();
+    if selected.is_empty() {
+        return crate::markdown::inline(text, &code, hits);
+    }
+    let mark = HighlightStyle {
+        underline: Some(crate::markdown::underline()),
+        ..Default::default()
+    };
+    let runs = gpui::combine_highlights(hits, [(selected, mark)]).map(|(range, mut style)| {
+        if style.background_color.is_none() {
+            style.background_color = Some(rgb(SELECTION).into());
+            style.color = Some(rgb(BRIGHT).into());
+            style.underline = None;
+        }
+        (range, style)
+    });
+    crate::markdown::inline(text, &code, runs)
 }
 
 pub struct Reader {
@@ -143,7 +206,8 @@ pub struct Reader {
     anchor: usize,
     end: usize,
     query: String,
-    matches: Vec<Range<usize>>,
+    matches: Rc<Vec<Range<usize>>>,
+    reveal_hit: Rc<Cell<Option<usize>>>,
     hit: usize,
     raw: bool,
 }
@@ -158,7 +222,8 @@ impl Reader {
             anchor: 0,
             end: 0,
             query: String::new(),
-            matches: vec![],
+            matches: Default::default(),
+            reveal_hit: Default::default(),
             hit: 0,
             raw: false,
         };
@@ -178,10 +243,12 @@ impl Reader {
         let jump = doc.focus != old.focus || doc.line != old.line || doc.to != old.to;
         let top = self.scroll.logical_scroll_top();
         let query = std::mem::take(&mut self.query);
+        let hit = self.hit;
         let raw = self.raw;
         *self = Self::new(doc);
         self.raw = raw;
-        self.find(&query, 0);
+        self.set_query(&query);
+        self.hit = hit.min(self.matches.len().saturating_sub(1));
         if jump {
             self.locate()
         } else {
@@ -196,7 +263,7 @@ impl Reader {
     }
     fn reveal(&self, line: usize) {
         self.scroll.scroll_to(ListOffset {
-            item_ix: line.min(self.source.lines.len() - 1).saturating_sub(2),
+            item_ix: line.min(self.source.lines.len() - 1),
             offset_in_item: px(0.),
         });
     }
@@ -204,29 +271,47 @@ impl Reader {
         self.scroll
             .scroll_by(self.scroll.viewport_bounds().size.height * dir * 0.85)
     }
+    fn set_query(&mut self, query: &str) {
+        self.query = query.into();
+        self.hit = 0;
+        self.reveal_hit.set(None);
+        if Rc::get_mut(&mut self.matches).is_none() {
+            self.matches = Rc::default();
+        }
+        let matches = Rc::make_mut(&mut self.matches);
+        matches.clear();
+        if !query.is_empty()
+            && let Ok(pattern) = regex::RegexBuilder::new(&regex::escape(query))
+                .case_insensitive(true)
+                .build()
+        {
+            matches.extend(pattern.find_iter(&self.source.doc.text).map(|m| m.range()));
+        }
+    }
+
     pub fn find(&mut self, query: &str, step: isize) {
-        if query != self.query {
-            self.scroll.remeasure();
-            self.query = query.into();
-            self.matches.clear();
-            self.hit = 0;
-            if !query.is_empty()
-                && let Ok(pattern) = regex::RegexBuilder::new(&regex::escape(query))
-                    .case_insensitive(true)
-                    .build()
-            {
-                self.matches
-                    .extend(pattern.find_iter(&self.source.doc.text).map(|m| m.range()));
-            }
+        let changed = query != self.query;
+        if changed {
+            self.set_query(query);
+        } else if step == 0 {
+            return;
         }
         if !self.matches.is_empty() {
             self.hit = (self.hit as isize + step).rem_euclid(self.matches.len() as isize) as usize;
-            let found = &self.matches[self.hit];
-            self.reveal(
-                self.source
-                    .lines
-                    .partition_point(|l| l.span.end <= found.start),
-            );
+            let start = self.matches[self.hit].start;
+            let line = self.source.lines.partition_point(|l| l.span.end <= start);
+            let viewport = self.scroll.viewport_bounds();
+            if self
+                .scroll
+                .bounds_for_item(line)
+                .is_none_or(|b| b.top() >= viewport.bottom() || b.bottom() <= viewport.top())
+            {
+                self.reveal(line);
+            }
+            self.reveal_hit.set(Some(start));
+        }
+        if changed && matches!(self.source.doc.format.as_str(), "diff" | "markdown") {
+            self.scroll.remeasure_items(0..self.source.lines.len());
         }
     }
     pub fn position(&self) -> (usize, usize) {
@@ -335,6 +420,11 @@ impl Workspace {
     pub fn end_drag(&mut self) {
         self.dragging = false;
     }
+    pub fn has_matches(&self, id: &str) -> bool {
+        self.readers
+            .get(id)
+            .is_some_and(|reader| !reader.matches.is_empty())
+    }
     pub fn find(&mut self, id: &str, query: &str, step: isize) {
         if let Some(reader) = self.readers.get_mut(id) {
             reader.find(query, step);
@@ -390,18 +480,17 @@ impl Workbench {
     }
     pub(crate) fn document(&self, id: &str, compact: bool, cx: &mut Context<Self>) -> Div {
         let Some(reader) = self.workspace.readers.get(id) else {
-            return div().p_4().child(
-                self.view
-                    .document_errors
-                    .get(id)
-                    .cloned()
-                    .unwrap_or_else(|| "Loading document…".into()),
+            return div().flex_1().min_w_0().p_4().child(
+                self.view.document_errors.get(id).map_or_else(
+                    || "Loading document…".into(),
+                    |error| format!("{error} {}", strings::UNSUPPORTED),
+                ),
             );
         };
         let source = reader.source.clone();
         let doc = &source.doc;
         if !reader.supported() {
-            return div().p_4().child(strings::UNSUPPORTED);
+            return div().flex_1().min_w_0().p_4().child(strings::UNSUPPORTED);
         }
         let tab = self.view.surfaces.tabs.iter().find(|t| t.id == id).unwrap();
         let name = if doc.source.is_empty() {
@@ -409,61 +498,79 @@ impl Workbench {
         } else {
             doc.source.clone()
         };
+        let held = self.workspace.companion.as_deref() == Some(id);
         let mut bar = row()
             .flex_none()
-            .h(px(48.))
-            .px(px(if compact { 14. } else { 22. }));
-        if let Some(kind) = doc.kind.as_deref().filter(|s| !s.is_empty()) {
-            bar = bar.child(tag(kind));
-        }
-        let copy_id = id.to_owned();
-        let find_id = id.to_owned();
-        let keep = id.to_owned();
-        let held = self.workspace.companion.as_deref() == Some(id);
-        bar = bar
-            .child(
-                LABEL
-                    .apply(mono(small()))
-                    .text_color(rgb(QUIET))
-                    .min_w_0()
-                    .flex_1()
-                    .truncate()
-                    .id("document-source")
-                    .child(name.clone())
-                    .tooltip(move |_, cx| cx.new(|_| ui::Tooltip(name.clone().into())).into()),
-            )
-            .child(self.bind(
-                Control::icon("find", "Find in document", ActionIcon::Find, None),
-                Intent::Find(find_id),
-                cx,
-            ))
-            .child(self.bind(
-                Control::icon(
-                    "compare",
-                    if held {
-                        "Remove comparison"
-                    } else {
-                        "Keep beside another document"
-                    },
-                    ActionIcon::Split(held),
-                    None,
-                ),
-                Intent::Compare(keep),
-                cx,
-            ))
-            .child(
-                self.bind(
-                    Control::feedback(
-                        "copy-document",
-                        strings::COPY,
-                        "Copied",
-                        self.copied.as_ref().is_some_and(|(doc, _)| doc == id),
-                    )
-                    .size(ui::KeySize::Small),
-                    Intent::Copy(copy_id),
+            .gap(px(KEY_GAP))
+            .h(px(READER_HEADER))
+            .pl(px(if compact { 12. } else { READING_MARGIN }))
+            .pr(px(if compact { 12. } else { 34. }));
+        if self.editor.finding() == Some(id) {
+            bar = bar.child(ui::find_bar(
+                self.search_box("Find", Some(reader.position()), cx),
+                |control, action| {
+                    let intent = match action {
+                        ui::FindAction::Previous => Intent::Search(id.into(), -1),
+                        ui::FindAction::Next => Intent::Search(id.into(), 1),
+                        ui::FindAction::Close => Intent::EndFind(id.into()),
+                    };
+                    self.bind(control, intent, cx)
+                },
+            ));
+        } else {
+            if !tab.badge.is_empty() {
+                bar = bar.child(tag(&tab.badge));
+            } else if let Some(kind) = doc.kind.as_deref().filter(|s| !s.is_empty()) {
+                bar = bar.child(tag(kind));
+            }
+            let copy_id = id.to_owned();
+            let find_id = id.to_owned();
+            let keep = id.to_owned();
+            bar = bar
+                .child(
+                    LABEL
+                        .apply(mono(small()))
+                        .text_color(rgb(QUIET))
+                        .min_w_0()
+                        .flex_1()
+                        .truncate()
+                        .id("document-source")
+                        .child(name.clone())
+                        .tooltip(move |_, cx| cx.new(|_| ui::Tooltip(name.clone().into())).into()),
+                )
+                .child(self.bind(
+                    Control::icon("find", "Find in document", ActionIcon::Find, None),
+                    Intent::Find(find_id),
                     cx,
-                ),
-            );
+                ))
+                .child(self.bind(
+                    Control::icon(
+                        "compare",
+                        if held {
+                            "Remove comparison"
+                        } else {
+                            "Keep beside another document"
+                        },
+                        ActionIcon::Split(held),
+                        None,
+                    ),
+                    Intent::Compare(keep),
+                    cx,
+                ))
+                .child(
+                    self.bind(
+                        Control::feedback(
+                            "copy-document",
+                            strings::COPY,
+                            "Copied",
+                            matches!(&self.copied, Some((Copied::Document(doc), _)) if doc == id),
+                        )
+                        .size(ui::KeySize::Small),
+                        Intent::Copy(copy_id),
+                        cx,
+                    ),
+                );
+        }
         let mut body = column()
             .flex_1()
             .overflow_hidden()
@@ -472,8 +579,7 @@ impl Workbench {
             .aria_label(tab.label.clone())
             .child(bar);
         let patch = doc.format == "diff";
-        let raw =
-            reader.raw || self.editor.finding() == Some(id) || doc.line > 0 || source.files == 0;
+        let raw = reader.raw || doc.line > 0 || source.files == 0;
         if patch {
             let toggle = id.to_owned();
             let count = match source.files {
@@ -483,7 +589,9 @@ impl Workbench {
             };
             body = body.child(
                 row()
-                    .px(px(18.))
+                    .flex_none()
+                    .h(px(40.))
+                    .px(px(if compact { 10. } else { READING_MARGIN }))
                     .pb(px(10.))
                     .border_b_1()
                     .border_color(rgb(EDGE))
@@ -520,49 +628,20 @@ impl Workbench {
                     .child("Kept for comparison. Open another document in a wide window."),
             );
         }
-        if self.editor.finding() == Some(id) {
-            let (n, total) = reader.position();
-            let count = format!("{n} of {total}");
-            body = body.child(
-                ui::find_bar()
-                    .mx_2()
-                    .mb_2()
-                    .child(self.search_box("Find", cx))
-                    .child(
-                        small()
-                            .id("match-count")
-                            .role(Role::Status)
-                            .aria_label("Find matches")
-                            .aria_value(count.clone())
-                            .child(count),
-                    )
-                    .child(self.bind(
-                        Control::icon("previous", "Previous match", ActionIcon::Previous, None),
-                        Intent::Search(id.into(), -1),
-                        cx,
-                    ))
-                    .child(self.bind(
-                        Control::icon("next", "Next match", ActionIcon::Next, None),
-                        Intent::Search(id.into(), 1),
-                        cx,
-                    ))
-                    .child(self.bind(
-                        Control::icon("end-find", "Close Find", ActionIcon::CloseFind, None),
-                        Intent::EndFind(id.into()),
-                        cx,
-                    )),
-            );
-        }
         let selection = reader.selection();
-        let found = reader.matches.get(reader.hit).cloned();
+        let hits = reader.matches.clone();
+        let active = reader.hit;
+        let reveal = reader.reveal_hit.clone();
         let id = id.to_owned();
         let entity = cx.weak_entity();
         let scroll = reader.scroll.clone();
         let contents = list(scroll, move |i, _, _| {
             let line = &source.lines[i];
             let span = &line.span;
-            let mut text = &source.doc.text[span.clone()];
-            if patch && !raw {
+            let full = &source.doc.text[span.clone()];
+            let matches = overlapping(&hits, span);
+            let mut text = full;
+            if patch && !raw && matches.is_empty() {
                 if line.style == Style::Metadata
                     || (line.style == Style::Hunk && hunk_start(text).is_some())
                 {
@@ -574,74 +653,139 @@ impl Workbench {
                     text = path;
                 }
             }
+            if let Style::Heading(level) = line.style {
+                let prefix = level as usize + 1;
+                if matches
+                    .first()
+                    .is_none_or(|m| m.start >= span.start + prefix)
+                {
+                    text = &full[prefix..];
+                }
+            }
             let start = span.end - text.len();
-            let mut row = div().w_full().min_h(px(14.)).px(px(if patch {
-                10.
-            } else if compact {
-                16.
-            } else {
-                28.
-            }));
-            row = if matches!(line.style, Style::Body | Style::Heading(_)) {
-                PROSE.apply(row)
-            } else {
-                CODE.apply(mono(row))
+            let n = (i + 1) as i32;
+            let doc = &source.doc;
+            let marked = doc.line > 0 && n >= doc.line && n <= doc.to.max(doc.line);
+            if doc.format == "markdown" && text.is_empty() && !marked {
+                return div().h(px(10.)).into_any_element();
+            }
+            let first = marked && n == doc.line;
+            let last = marked && n == doc.to.max(doc.line);
+            let markdown = doc.format == "markdown";
+            let margin = if compact { 12. } else { READING_MARGIN };
+            let mut row = div().w_full().flex().items_start().min_h(px(CODE.1));
+            let mut content = div().flex_1().min_w_0();
+            content = match line.style {
+                Style::Body => PROSE.apply(content),
+                Style::Heading(level) => crate::markdown::heading(content, level).py(px(GAP)),
+                _ if !patch && !markdown => TERMINAL.apply(mono(content)),
+                _ => CODE.apply(mono(content)),
             };
-            if patch
-                && !raw
-                && let Some(number) = line.number
-            {
-                row = row.flex().gap(px(8.)).child(
-                    div()
-                        .w(px(25.))
+            if patch {
+                row = row.px(px(if compact { 8. } else { 14. }));
+                if !raw {
+                    row = row.bg(rgb(WELL));
+                    if let Some((old, new)) = line.numbers {
+                        let gutter = |num: Option<usize>| {
+                            LABEL
+                                .apply(mono(div()))
+                                .flex_none()
+                                .min_w(px(if compact { 21. } else { 30. }))
+                                .text_right()
+                                .mr(px(GAP))
+                                .text_color(rgb(QUIET))
+                                .child(num.map_or_else(String::new, |n| n.to_string()))
+                        };
+                        row = row.child(gutter(old)).child(gutter(new));
+                    }
+                }
+            } else {
+                let width = if compact { 24. } else { 30. };
+                row = row.pr(px(margin)).child(
+                    SIDEBAR
+                        .apply(mono(div()))
                         .flex_none()
+                        .min_w(px(width))
                         .text_right()
-                        .text_color(rgb(DIM))
-                        .child(number.to_string()),
+                        .mr(px(if compact { 8. } else { READING_MARGIN - width }))
+                        .text_color(rgb(QUIET))
+                        .when(marked, |d| {
+                            d.bg(rgb(GOLD))
+                                .text_color(rgb(ON_TAG))
+                                .font_weight(FontWeight::BOLD)
+                                .pr(px(4.))
+                                .h_full()
+                        })
+                        .when(matches!(line.style, Style::Heading(_)), |d| d.pt(px(GAP)))
+                        .child(n.to_string()),
                 );
             }
             row = match line.style {
                 Style::File => row
-                    .bg(rgb(WELL))
+                    .bg(rgb(SHELL))
                     .py(px(8.))
                     .border_b_1()
                     .border_color(rgb(LINE)),
-                Style::Heading(level) => {
-                    heading_text((if level == 1 { TITLE } else { SUBHEAD }).apply(row)).py(px(6.))
-                }
-                Style::Added => row.bg(rgb(GREEN).opacity(0.10)).text_color(rgb(GREEN)),
-                Style::Removed => row.bg(rgb(RED).opacity(0.10)).text_color(rgb(RED)),
+                Style::Added => row.bg(rgb(GREEN).opacity(0.10)),
+                Style::Removed => row.bg(rgb(RED).opacity(0.10)),
                 Style::Hunk => row.bg(rgb(WELL)).text_color(rgb(ACCENT_TEXT)).py(px(4.)),
                 Style::Metadata => row.text_color(rgb(DIM)),
+                Style::Code if markdown => row.bg(rgb(WELL)),
                 _ => row,
             };
-            let n = (i + 1) as i32;
-            if n >= source.doc.line && n <= source.doc.to.max(source.doc.line) {
-                row = row.bg(rgb(LINE));
+            if marked {
+                row = row
+                    .bg(rgb(POINTED))
+                    .text_color(rgb(BRIGHT))
+                    .when(first, |d| {
+                        d.mt(px(16.)).pt(px(12.)).child(
+                            CAPTION
+                                .apply(div())
+                                .absolute()
+                                .right(px(12.))
+                                .top(px(-12.))
+                                .px(px(8.))
+                                .py(px(2.))
+                                .rounded(px(2.))
+                                .bg(rgb(GOLD))
+                                .text_color(rgb(ON_TAG))
+                                .font_weight(FontWeight::MEDIUM)
+                                .child("Agent pointed here"),
+                        )
+                    })
+                    .when(last, |d| {
+                        d.pb(px(10.))
+                            .border_b(px(STRONG_DEPTH))
+                            .border_color(rgb(GOLD))
+                            .mb(px(12.))
+                    });
             }
-            let mut styled = StyledText::new(text.to_owned());
-            for (r, color, ink) in [
-                (Some(&selection), SELECTION, BRIGHT),
-                (found.as_ref(), BLUE, ON_BLUE),
-            ] {
-                if let Some(r) = r {
-                    let a = start.max(r.start);
-                    let b = span.end.min(r.end);
-                    if a < b {
-                        styled = styled.with_highlights([(
-                            a - start..b - start,
-                            HighlightStyle {
-                                color: Some(rgb(ink).into()),
-                                background_color: Some(rgb(color).into()),
-                                ..Default::default()
-                            },
-                        )]);
-                        break;
-                    }
-                }
-            }
+            let visible = start..span.end;
+            let code = overlapping(&source.inline_code, &visible);
+            let styled = styled_line(text, start, code, matches, hits.get(active), &selection);
             let layout = styled.layout().clone();
-
+            content = content.child(styled);
+            if let Some(offset) = reveal.get().filter(|pos| visible.contains(pos)) {
+                let reveal = reveal.clone();
+                let layout = layout.clone();
+                content = content.child(
+                    gpui::canvas(
+                        move |_, window, _| {
+                            if reveal.take() == Some(offset)
+                                && let Some(point) = layout.position_for_index(offset - start)
+                            {
+                                window.request_autoscroll(gpui::Bounds::new(
+                                    point,
+                                    gpui::size(px(1.), px(TITLE.1)),
+                                ));
+                            }
+                        },
+                        |_, _, _, _| (),
+                    )
+                    .absolute()
+                    .inset_0(),
+                );
+            }
             let parent = entity.clone();
             let target = id.clone();
             let event = move |p, begin: bool, window: &mut gpui::Window, cx: &mut gpui::App| {
@@ -673,7 +817,12 @@ impl Workbench {
             row.id(("line", i))
                 .debug_selector(|| format!("document-{id}-{i}"))
                 .cursor(gpui::CursorStyle::IBeam)
-                .role(Role::Paragraph)
+                .role(if matches!(line.style, Style::Heading(_)) {
+                    Role::Heading
+                } else {
+                    Role::Paragraph
+                })
+                .when(marked, |d| d.aria_description("Agent pointed here"))
                 .aria_label(text.to_owned())
                 .on_mouse_down(MouseButton::Left, move |e, w, cx| {
                     down(e.position, true, w, cx)
@@ -693,7 +842,7 @@ impl Workbench {
                         this.edit_menu(e.position, cx)
                     });
                 })
-                .child(div().min_w_0().flex_1().child(styled))
+                .child(content)
                 .into_any_element()
         })
         .flex_1()
@@ -704,7 +853,7 @@ impl Workbench {
             .flex_1()
             .when(patch, |d| d.flex_grow(1.3))
             .min_w_0()
-            .child(body.child(contents))
+            .child(body.child(contents.when(patch && !compact, |d| d.px(px(30.)))))
     }
 }
 
@@ -723,8 +872,13 @@ fn diff_gutters_use_old_lines_for_removals_and_restart_at_each_hunk() {
         source
             .lines
             .iter()
-            .filter_map(|line| line.number)
+            .filter_map(|line| line.numbers)
             .collect::<Vec<_>>(),
-        [41, 41, 42, 7]
+        [
+            (Some(40), Some(41)),
+            (Some(41), None),
+            (None, Some(42)),
+            (None, Some(7))
+        ]
     );
 }

@@ -50,6 +50,7 @@ fn highlighted(text: SharedString, marks: &[std::ops::Range<usize>]) -> gpui::St
 impl Status {
     pub(crate) fn agent(state: &str) -> Self {
         let (text, tone) = match state {
+            "waiting" => ("Waiting", Tone::Quiet),
             "needs_you" => ("Needs you", Tone::Warning),
             "failed" => ("Failed", Tone::Failure),
             "waiting_agents" => ("Waiting on agents", Tone::Quiet),

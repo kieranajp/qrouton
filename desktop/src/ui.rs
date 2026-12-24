@@ -825,7 +825,9 @@ pub fn search_frame(
     label: &'static str,
     value: String,
     editor: impl IntoElement,
+    matches: Option<(usize, usize)>,
 ) -> impl IntoElement {
+    let count = matches.filter(|_| !value.is_empty());
     let id = id.into();
     row()
         .debug_selector(|| id.to_string())
@@ -864,10 +866,53 @@ pub fn search_frame(
                 .overflow_hidden()
                 .child(editor),
         )
+        .when_some(count, |el, (current, total)| {
+            let count = if total == 0 {
+                "No matches".to_owned()
+            } else {
+                format!("{current} of {total}")
+            };
+            el.child(
+                small()
+                    .flex_none()
+                    .whitespace_nowrap()
+                    .when(total == 0, |d| d.text_color(rgb(RED)))
+                    .id("match-count")
+                    .role(Role::Status)
+                    .aria_label("Find matches")
+                    .aria_value(count.clone())
+                    .child(count),
+            )
+        })
 }
 
-pub(crate) fn find_bar() -> Div {
-    row().px_2().bg(rgb(WELL_DEEP)).rounded(px(RADIUS))
+pub enum FindAction {
+    Previous,
+    Next,
+    Close,
+}
+
+pub fn find_bar(
+    field: impl IntoElement,
+    mut bind: impl FnMut(Control, FindAction) -> Action,
+) -> impl IntoElement {
+    row()
+        .flex_1()
+        .min_w_0()
+        .gap(px(KEY_GAP))
+        .child(field)
+        .child(bind(
+            Control::icon("previous", "Previous match", ActionIcon::Previous, None),
+            FindAction::Previous,
+        ))
+        .child(bind(
+            Control::icon("next", "Next match", ActionIcon::Next, None),
+            FindAction::Next,
+        ))
+        .child(bind(
+            Control::icon("end-find", "Close Find", ActionIcon::CloseFind, None),
+            FindAction::Close,
+        ))
 }
 pub fn surface() -> Div {
     interface(column()).bg(rgb(PANEL)).text_color(rgb(TEXT))

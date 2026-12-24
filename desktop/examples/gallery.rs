@@ -376,8 +376,25 @@ impl Render for Gallery {
                 "Search sessions",
                 "Harbour".into(),
                 "Harbour",
+                None,
             )))
             .child(options)
+            .children(
+                [("", (0, 0)), ("receipt", (2, 8)), ("webhook", (0, 0))]
+                    .into_iter()
+                    .enumerate()
+                    .map(|(i, (text, position))| {
+                        row().id(("find-sample", i)).child(ui::find_bar(
+                            ui::search_frame("query", "Find", text.into(), text, Some(position)),
+                            |key, action| match action {
+                                ui::FindAction::Close => activate(key, "Close Find"),
+                                _ if position.1 == 0 => key.disabled(),
+                                ui::FindAction::Previous => activate(key, "Previous match"),
+                                ui::FindAction::Next => activate(key, "Next match"),
+                            },
+                        ))
+                    }),
+            )
             .child(menu)
     }
 }

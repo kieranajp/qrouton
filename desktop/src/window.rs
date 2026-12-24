@@ -1,5 +1,5 @@
 use crate::{
-    commands::{Intent, Popup},
+    commands::{Copied, Intent, Popup},
     document::Workspace,
     field::Editor,
     grid::grid,
@@ -50,7 +50,7 @@ pub struct Workbench {
     pub(crate) editor: Editor,
     pub(crate) editor_generation: u64,
     pub(crate) confirm: Option<crate::tabs::Confirmation>,
-    pub(crate) copied: Option<(String, gpui::Task<()>)>,
+    pub(crate) copied: Option<(Copied, gpui::Task<()>)>,
     pub(crate) popup: Option<Popup>,
     pub(crate) switching: Option<Pending>,
     pub(crate) recent_sessions: Vec<String>,
@@ -60,6 +60,7 @@ pub struct Workbench {
     pub(crate) overview_scroll: ScrollHandle,
     pub(crate) strip: crate::tabs::Strip,
     pub(crate) brief_closed: bool,
+    pub(crate) brief: crate::overview::brief::Brief,
 }
 
 impl Workbench {
@@ -119,6 +120,7 @@ impl Workbench {
             overview_scroll: Default::default(),
             strip: Default::default(),
             brief_closed: false,
+            brief: Default::default(),
         };
         this.receive(view, cx);
         this
@@ -179,6 +181,9 @@ impl Workbench {
                 .iter()
                 .map(|session| SessionContent::new(session, &next.chrome.stickers))
                 .collect();
+        }
+        if reset || self.view.chrome.session_brief != next.chrome.session_brief {
+            self.brief.update(next.chrome.session_brief.as_ref());
         }
         self.view = next.as_ref().clone();
         self.last = Some(next);

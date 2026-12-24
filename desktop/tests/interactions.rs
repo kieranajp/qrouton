@@ -3,7 +3,7 @@ use prost::Message;
 use qrouton_gpui::{
     commands::{Address, Destination, Shortcut, shortcut},
     document::Reader,
-    overview::{brief_lines, changes, hierarchy},
+    overview::{changes, hierarchy},
     session::{self, ChoiceResult, Mode, State, View},
     terminal::{Size, Terminal},
     window::Workbench,
@@ -367,14 +367,21 @@ fn terminal_control_chords_stay_with_the_process_while_fields_use_native_keys() 
     assert_eq!(key("cmd-f", true, true), Some(Shortcut::Find));
 }
 
-#[test]
-fn legacy_digest_and_literal_brief_do_not_confuse_markdown_headings() {
+#[gpui::test]
+fn legacy_digest_and_literal_brief_do_not_confuse_markdown_headings(cx: &mut TestAppContext) {
+    let (_, sender, cx) = setup(cx);
+    cx.simulate_accessibility_activation();
     let fields =
         ChromeFields::decode(&[0xba, 0x01, 0x05, 0x0a, 0x03, b'#', b' ', b'X'][..]).unwrap();
-    let mut brief = fields.session_brief.unwrap();
-    assert_eq!(brief_lines(&brief).next(), Some((true, "X")));
-    brief.plain_text = true;
-    assert_eq!(brief_lines(&brief).next(), Some((false, "# X")));
+    sender.send_modify(|view| {
+        view.surfaces.tabs.clear();
+        view.chrome.session_brief = fields.session_brief;
+    });
+    cx.run_until_parked();
+    accessible(&tree(cx), "Heading", "X");
+    sender.send_modify(|view| view.chrome.session_brief.as_mut().unwrap().plain_text = true);
+    cx.run_until_parked();
+    accessible(&tree(cx), "Paragraph", "# X");
 }
 
 #[test]
@@ -935,9 +942,17 @@ fn replacing_find_clears_matches_and_undo_and_rejects_a_paste_into_a_reopened_fi
     assert!(!root.read_with(cx, |w, _| w.searching()));
     assert!(cx.debug_bounds("end-find").is_none());
     cx.simulate_keystrokes(FIND);
+    let reopened = tree(cx);
     assert_eq!(
-        accessible(&tree(cx), "Status", "Find matches")["value"],
-        "0 of 0"
+        accessible(&reopened, "Button", "Next match")["description"],
+        "Unavailable"
+    );
+    assert!(
+        !reopened["nodes"]
+            .as_object()
+            .unwrap()
+            .values()
+            .any(|node| node["aria"]["label"] == "Find matches")
     );
     cx.simulate_keystrokes(if cfg!(target_os = "macos") {
         "cmd-z"
@@ -1439,4 +1454,223 @@ fn switcher_keeps_ime_and_click_positions_together_after_horizontal_scrolling(
     let mut expected = query;
     expected.insert(index, 'x');
     assert!(root.read_with(cx, |w, _| w.query() == expected));
+}
+
+#[gpui::test]
+fn brief_preserves_link_labels_and_rejects_a_release_over_rewritten_content(
+    cx: &mut TestAppContext,
+) {
+    use gpui::{MouseButton, point};
+    let (root, sender, cx) = setup(cx);
+    cx.simulate_accessibility_activation();
+    let origin = root.read_with(cx, |w, _| w.address());
+    let show = |url: &str| {
+        sender.send_modify(|view| {
+            view.surfaces.tabs.clear();
+            view.chrome.session_brief = Some(qrouton_rpc::v1::SessionBrief {
+                text: format!(
+                    "# Goal\n\n- Run `cargo test`\n\n[Spec](https://one.example)  \n[Spec]({url})"
+                ),
+                ..Default::default()
+            });
+        })
+    };
+    show("https://two.example");
+    cx.run_until_parked();
+    let t = tree(cx);
+    accessible(&t, "Heading", "Goal");
+    accessible(&t, "ListItem", "Run cargo test");
+    accessible(&t, "Paragraph", "Spec\nSpec");
+    let bounds = cx.debug_bounds("brief-line-2").unwrap();
+    let inset = bounds.size.height / 4.;
+    let first = point(bounds.left() + inset, bounds.top() + inset);
+    let p = point(first.x, bounds.bottom() - inset);
+    cx.simulate_click(p, Default::default());
+    assert_eq!(
+        cx.read_from_clipboard().unwrap().text().as_deref(),
+        Some("https://two.example")
+    );
+    cx.simulate_mouse_down(p, MouseButton::Left, Default::default());
+    show("https://changed.example");
+    cx.run_until_parked();
+    tree(cx);
+    cx.simulate_mouse_up(p, MouseButton::Left, Default::default());
+    assert_eq!(
+        cx.read_from_clipboard().unwrap().text().as_deref(),
+        Some("https://two.example")
+    );
+    cx.simulate_mouse_down(p, MouseButton::Right, Default::default());
+    cx.simulate_mouse_up(p, MouseButton::Right, Default::default());
+    assert_eq!(
+        cx.read_from_clipboard().unwrap().text().as_deref(),
+        Some("https://two.example")
+    );
+    cx.simulate_mouse_down(first, MouseButton::Left, Default::default());
+    cx.simulate_mouse_up(p, MouseButton::Left, Default::default());
+    assert_eq!(
+        cx.read_from_clipboard().unwrap().text().as_deref(),
+        Some("https://two.example")
+    );
+    let outside = cx.debug_bounds("brief-line-0").unwrap().center();
+    cx.simulate_mouse_down(p, MouseButton::Left, Default::default());
+    cx.simulate_mouse_up(outside, MouseButton::Left, Default::default());
+    cx.simulate_mouse_down(outside, MouseButton::Left, Default::default());
+    cx.simulate_mouse_up(p, MouseButton::Left, Default::default());
+    assert_eq!(
+        cx.read_from_clipboard().unwrap().text().as_deref(),
+        Some("https://two.example")
+    );
+    show("../notes.md");
+    sender.send_modify(|v| {
+        v.chrome.documents.push(qrouton_rpc::v1::SessionDocument {
+            path: "notes.md".into(),
+            name: "Notes".into(),
+            ..Default::default()
+        })
+    });
+    cx.run_until_parked();
+    tree(cx);
+    cx.simulate_mouse_down(p, MouseButton::Left, Default::default());
+    sender.send_modify(|v| v.chrome.documents.clear());
+    cx.run_until_parked();
+    tree(cx);
+    cx.simulate_mouse_up(p, MouseButton::Left, Default::default());
+    assert_eq!(
+        cx.read_from_clipboard().unwrap().text().as_deref(),
+        Some("https://two.example")
+    );
+
+    cx.simulate_keystrokes("f6");
+    tab_to(cx, "Documents");
+    press(cx, "enter");
+    tab_to(cx, "Copy Spec · https://one.example");
+    press(cx, "enter");
+    assert_eq!(
+        cx.read_from_clipboard().unwrap().text().as_deref(),
+        Some("https://one.example")
+    );
+    assert_eq!(root.read_with(cx, |w, _| w.address()), origin);
+}
+
+#[gpui::test]
+fn find_disables_empty_navigation_and_reveals_matches_after_resize_and_refresh(
+    cx: &mut TestAppContext,
+) {
+    use gpui::{px, size};
+    let (root, sender, cx) = setup(cx);
+    cx.simulate_accessibility_activation();
+    let origin = root.read_with(cx, |w, _| w.address());
+    let content = |suffix: &str| {
+        sender.send_modify(|view| {
+            let doc = Arc::make_mut(view.documents.get_mut("plan").unwrap());
+            doc.text = format!(
+                "# Receipt\n{}Second receipt\n{}\n{}",
+                "intermediate\n".repeat(300),
+                suffix,
+                "after\n".repeat(300)
+            );
+        })
+    };
+    content("");
+    cx.run_until_parked();
+    cx.simulate_keystrokes(FIND);
+    let status = |cx: &mut VisualTestContext| {
+        accessible(&tree(cx), "Status", "Find matches")["value"].clone()
+    };
+    for query in ["", "nothing"] {
+        if !query.is_empty() {
+            cx.simulate_input(query);
+            assert_eq!(status(cx), "No matches");
+        }
+        let t = tree(cx);
+        for name in ["Previous match", "Next match"] {
+            let action = accessible(&t, "Button", name);
+            assert_eq!(action["description"], "Unavailable");
+            assert!(action["on_action"].is_null());
+        }
+    }
+    cx.simulate_keystrokes(if cfg!(target_os = "macos") {
+        "cmd-a"
+    } else {
+        "ctrl-a"
+    });
+    cx.simulate_input("receipt");
+    assert_eq!(status(cx), "1 of 2");
+    cx.simulate_keystrokes("shift-enter");
+    assert_eq!(status(cx), "2 of 2");
+    accessible(&tree(cx), "Paragraph", "Second receipt");
+    content("third receipt");
+    cx.simulate_resize(size(px(520.), px(680.)));
+    cx.run_until_parked();
+    assert_eq!(status(cx), "2 of 3");
+    accessible(&tree(cx), "Paragraph", "Second receipt");
+    click(cx, "next");
+    assert_eq!(status(cx), "3 of 3");
+    accessible(&tree(cx), "Paragraph", "third receipt");
+    cx.simulate_keystrokes("enter");
+    assert_eq!(status(cx), "1 of 3");
+    accessible(&tree(cx), "Heading", "Receipt");
+    cx.simulate_keystrokes("escape");
+    assert_eq!(root.read_with(cx, |w, _| w.address()), origin);
+}
+
+#[gpui::test]
+fn find_reveals_hidden_patch_metadata_without_losing_the_readers_view_choice(
+    cx: &mut TestAppContext,
+) {
+    let (_root, sender, cx) = setup(cx);
+    cx.simulate_accessibility_activation();
+    let text = "diff --git a/a b/a\nindex abc..def\n@@ -1 +1 @@\n-old\n+new";
+    sender.send_modify(|view| {
+        let doc = Arc::make_mut(view.documents.get_mut("plan").unwrap());
+        doc.format = "diff".into();
+        doc.text = text.into();
+    });
+    cx.run_until_parked();
+    tree(cx);
+    assert!(cx.debug_bounds("document-plan-1").is_none());
+    cx.simulate_keystrokes(FIND);
+    cx.simulate_input("abc");
+    accessible(&tree(cx), "Paragraph", "index abc..def");
+    accessible(&tree(cx), "Paragraph", "a");
+    cx.simulate_keystrokes("escape");
+    tree(cx);
+    assert!(cx.debug_bounds("document-plan-1").is_none());
+    click(cx, "patch");
+    cx.simulate_keystrokes(FIND);
+    cx.simulate_input("new");
+    cx.simulate_keystrokes("escape");
+    accessible(&tree(cx), "Paragraph", "index abc..def");
+    click(cx, "copy-document");
+    assert_eq!(
+        cx.read_from_clipboard().unwrap().text().as_deref(),
+        Some(text)
+    );
+}
+
+#[gpui::test]
+fn searching_marked_markdown_can_reveal_heading_syntax_without_clearing_the_agent_mark(
+    cx: &mut TestAppContext,
+) {
+    let (_root, sender, cx) = setup(cx);
+    cx.simulate_accessibility_activation();
+    sender.send_modify(|view| {
+        let doc = Arc::make_mut(view.documents.get_mut("plan").unwrap());
+        doc.line = 1;
+        doc.text = "# Ångström `Å`".into();
+    });
+    cx.run_until_parked();
+    cx.simulate_keystrokes(FIND);
+    cx.simulate_input("# Å");
+    let t = tree(cx);
+    assert_eq!(accessible(&t, "Status", "Find matches")["value"], "1 of 1");
+    assert_eq!(
+        accessible(&t, "Heading", "# Ångström `Å`")["description"],
+        "Agent pointed here"
+    );
+    cx.simulate_keystrokes("escape");
+    assert_eq!(
+        accessible(&tree(cx), "Heading", "Ångström `Å`")["description"],
+        "Agent pointed here"
+    );
 }

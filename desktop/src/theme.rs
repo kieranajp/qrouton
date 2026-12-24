@@ -28,6 +28,8 @@ pub const QUIET: u32 = 0x8d93af;
 pub const BLUE: u32 = 0x8aadf4;
 pub const ACCENT_TEXT: u32 = 0xa9c3f7;
 pub const ON_BLUE: u32 = 0x1b2238;
+pub const MATCH: u32 = 0x3b4c74;
+pub const POINTED: u32 = 0x4b4534;
 pub const SELECTION: u32 = 0x3a4460;
 pub const RED: u32 = 0xe08995;
 pub const DANGER_ON_KEY: u32 = 0xf2b0b8;
@@ -198,6 +200,8 @@ pub const BADGE_PAD: f32 = 4.;
 pub const BADGE_RADIUS: f32 = 1.;
 pub const NAV_HEIGHT: f32 = 73.;
 pub const RAIL_HEIGHT: f32 = 60.;
+pub const READER_HEADER: f32 = 62.;
+pub const READING_MARGIN: f32 = 44.;
 pub const SEARCH_HEIGHT: f32 = 34.;
 
 #[derive(Clone, Copy)]

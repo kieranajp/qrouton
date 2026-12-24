@@ -112,6 +112,11 @@ pub(crate) enum Layer {
     Confirm,
 }
 
+pub(crate) enum Copied {
+    Document(String),
+    Link(String),
+}
+
 #[derive(Clone)]
 pub(crate) enum Intent {
     Switch,
@@ -136,6 +141,7 @@ pub(crate) enum Intent {
     Find(String),
     Compare(String),
     Copy(String),
+    CopyLink(String),
     Patch(String),
     Search(String, isize),
     EndFind(String),
@@ -174,6 +180,8 @@ impl Workbench {
         if !self.enabled(&intent) {
             return control.disabled();
         }
+        let generation = matches!(intent, Intent::Search(..) | Intent::EndFind(_))
+            .then_some(self.editor_generation);
         let epoch = self.view.epoch;
         let selection = self.view.selection;
         let slug = self.view.chrome.slug.clone();
@@ -185,6 +193,7 @@ impl Workbench {
         let action = control.on_activate(cx.listener(
             move |this, event: &gpui::ClickEvent, window, cx| {
                 if this.layer() == layer
+                    && generation.is_none_or(|n| n == this.editor_generation)
                     && this.view.epoch == epoch
                     && this.view.selection == selection
                     && this.view.chrome.slug == slug
@@ -235,6 +244,7 @@ impl Workbench {
             Quit | Fallback | AppMenu => true,
             _ if !matches!(self.view.status, State::Connected) => false,
             Edit(at, cmd) => self.can_edit(at, *cmd),
+            Search(id, _) => self.workspace.has_matches(id),
             _ => true,
         }
     }
@@ -262,6 +272,7 @@ impl Workbench {
                 view.can_close(id) && *to > 0 && (*to as usize) < view.surfaces.tabs.len()
             }
             Open(path) => view.has_document(path),
+            CopyLink(url) => self.brief.has_link(url),
             Compare(id) | Copy(id) | Find(id) => self.visible_document(id),
             Patch(id) => self.can_toggle_patch(id),
             Search(id, _) | EndFind(id) => {
@@ -325,7 +336,15 @@ impl Workbench {
             }
             Find(id) => self.open_find(&id, cx),
             Compare(id) => self.compare(&id, cx),
-            Copy(id) => self.copy_document(&id, cx),
+            Copy(id) => {
+                if let Some(text) = self.workspace.copy(&id, true) {
+                    self.copy_with_feedback(text.to_owned(), Copied::Document(id), cx);
+                }
+            }
+            CopyLink(url) => {
+                self.popup = None;
+                self.copy_with_feedback(url.clone(), Copied::Link(url), cx);
+            }
             Patch(id) => self.workspace.toggle_patch(&id),
             Search(_, step) => self.search(step, cx),
             EndFind(_) => self.dismiss(cx),
@@ -379,20 +398,18 @@ impl Workbench {
             self.dispatch(Action::Write(target, bytes), cx);
         }
     }
-    pub(crate) fn copy_document(&mut self, id: &str, cx: &mut Context<Self>) {
-        if let Some(text) = self.workspace.copy(id, true) {
-            cx.write_to_clipboard(ClipboardItem::new_string(text.to_owned()));
-            self.copied = Some((
-                id.into(),
-                cx.spawn(async move |this, cx| {
-                    cx.background_executor().timer(ui::FEEDBACK_DURATION).await;
-                    let _ = this.update(cx, |this, cx| {
-                        this.copied = None;
-                        cx.notify();
-                    });
-                }),
-            ));
-        }
+    fn copy_with_feedback(&mut self, text: String, target: Copied, cx: &mut Context<Self>) {
+        cx.write_to_clipboard(ClipboardItem::new_string(text));
+        self.copied = Some((
+            target,
+            cx.spawn(async move |this, cx| {
+                cx.background_executor().timer(ui::FEEDBACK_DURATION).await;
+                let _ = this.update(cx, |this, cx| {
+                    this.copied = None;
+                    cx.notify();
+                });
+            }),
+        ));
     }
     pub fn paste_text(&mut self, at: &Address, text: &str, cx: &mut Context<Self>) {
         if self.navigating
@@ -505,7 +522,11 @@ impl Workbench {
         }
     }
     pub fn open_find(&mut self, id: &str, cx: &mut Context<Self>) {
-        if self.visible_document(id) && self.editor.switcher().is_none() && !self.composing() {
+        if self.visible_document(id)
+            && self.editor.switcher().is_none()
+            && !self.composing()
+            && self.editor.finding() != Some(id)
+        {
             self.transition(
                 Editor::Find {
                     document: id.into(),
@@ -626,8 +647,9 @@ impl Workbench {
                 }
                 Shortcut::Find if self.editor.switcher().is_none() => {
                     if let Some(id) = self
-                        .workspace
-                        .reading()
+                        .editor
+                        .finding()
+                        .or_else(|| self.workspace.reading())
                         .or_else(|| self.view.selected_tab())
                         .map(str::to_owned)
                     {

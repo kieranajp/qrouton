@@ -328,12 +328,11 @@ impl Workbench {
             .p(px(16.))
             .pb(px(15.))
             .occlude()
-            .child(
-                row()
-                    .flex_none()
-                    .mb(px(10.))
-                    .child(self.search_box("Search sessions", cx)),
-            )
+            .child(row().flex_none().mb(px(10.)).child(self.search_box(
+                "Search sessions",
+                None,
+                cx,
+            )))
             .child(choices)
             .child(
                 small()

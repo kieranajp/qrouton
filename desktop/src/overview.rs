@@ -1,3 +1,4 @@
+pub(crate) mod brief;
 use crate::{
     commands::{Intent, Layer},
     theme::*,
@@ -5,7 +6,7 @@ use crate::{
     window::Workbench,
 };
 use gpui::{Context, Div, FontWeight, Role, div, prelude::*, px, rgb};
-use qrouton_rpc::v1::{AgentNode, RepoStat, SessionBrief, SessionDocument};
+use qrouton_rpc::v1::{AgentNode, RepoStat, SessionDocument};
 use std::collections::{HashMap, HashSet};
 
 pub fn changes(repo: &RepoStat) -> String {
@@ -19,20 +20,6 @@ pub fn changes(repo: &RepoStat) -> String {
         "editing" => "Editable, changes unknown".into(),
         _ => "Role unknown".into(),
     }
-}
-
-pub fn brief_lines(brief: &SessionBrief) -> impl Iterator<Item = (bool, &str)> {
-    brief.text.lines().map(|line| {
-        if !brief.plain_text
-            && let Some(s) = line.trim_start().strip_prefix('#')
-        {
-            let heading = s.trim_start_matches('#');
-            if heading.starts_with(' ') {
-                return (true, heading.trim_start());
-            }
-        }
-        (false, line)
-    })
 }
 
 pub fn hierarchy(nodes: &[AgentNode]) -> Vec<(usize, &AgentNode)> {
@@ -140,6 +127,9 @@ impl Workbench {
         if chrome.documents.is_empty() && chrome.repository_documents.is_empty() {
             docs = docs.child(caption().p_2().child("No documents yet"));
         }
+        if layer == Layer::Menu {
+            docs = self.brief_links(docs, cx);
+        }
         docs
     }
     pub(crate) fn overview(
@@ -188,7 +178,7 @@ impl Workbench {
             );
         }
         body = body.child(div().h(px(18.)).flex_none());
-        if let Some(brief) = chrome.session_brief.as_ref().filter(|b| !b.text.is_empty()) {
+        if !self.brief.is_empty() {
             let mut block = column()
                 .flex_none()
                 .py(px(12.))
@@ -200,35 +190,7 @@ impl Workbench {
                     cx,
                 ));
             if !self.brief_closed {
-                let mut gap = GAP;
-                let mut after_heading = false;
-                for (i, (heading, line)) in brief_lines(brief).enumerate() {
-                    if line.trim().is_empty() {
-                        if !after_heading {
-                            gap = MAIN_GAP;
-                        }
-                        continue;
-                    }
-                    if heading && i > 0 {
-                        gap = 14.;
-                    }
-                    block = block.child(
-                        BRIEF
-                            .apply(div())
-                            .ml(px(GROUP_GAP))
-                            .mt(px(gap))
-                            .id(("brief-line", i))
-                            .when(heading, |d| {
-                                d.role(Role::Heading)
-                                    .aria_label(line.to_owned())
-                                    .font_weight(FontWeight::SEMIBOLD)
-                                    .text_color(rgb(BRIGHT))
-                            })
-                            .child(line.to_owned()),
-                    );
-                    after_heading = heading;
-                    gap = 0.;
-                }
+                block = block.child(self.brief_content(cx));
             }
             body = body.child(block);
         }
@@ -298,9 +260,15 @@ impl Workbench {
                         .child(n.task_name.clone()),
                 );
             }
-            for detail in [&n.description, &n.reason, &n.tool, &n.target]
-                .into_iter()
-                .filter(|s| !s.is_empty())
+            for detail in [
+                &n.description,
+                &n.reason,
+                &n.tool,
+                &n.target,
+                &n.last_message,
+            ]
+            .into_iter()
+            .filter(|s| !s.is_empty())
             {
                 info = info.child(small().pl(px(22.)).child(detail.clone()));
             }
@@ -319,6 +287,16 @@ impl Workbench {
             agents = agents.child(small().child(tree.profile_label.clone()));
         }
         body = body.child(tier("Agents", agents, compact).flex_none());
+        if !chrome.activity.is_empty() {
+            body = body.child(
+                tier(
+                    "Activity",
+                    column().child(Status::agent(&chrome.activity).inline()),
+                    compact,
+                )
+                .flex_none(),
+            );
+        }
         if !chrome.repos.is_empty() {
             let mut repos = column().gap(px(6.));
             for repo in &chrome.repos {
@@ -349,7 +327,7 @@ impl Workbench {
                 }
                 repos = repos.child(line);
             }
-            body = body.child(tier("This session", repos, compact).flex_none());
+            body = body.child(tier("Repositories", repos, compact).flex_none());
         }
         body.child(tier("Documents", self.documents(Layer::Workbench, cx), compact).flex_none())
     }

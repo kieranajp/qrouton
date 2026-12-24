@@ -237,6 +237,7 @@ impl Workbench {
     pub(crate) fn search_box(
         &self,
         label: &'static str,
+        matches: Option<(usize, usize)>,
         cx: &mut gpui::Context<Self>,
     ) -> impl IntoElement + use<> {
         let blocked = self.switching.is_some();
@@ -354,6 +355,7 @@ impl Workbench {
                     )
                     .size_full(),
                 ),
+            matches,
         )
     }
 }
