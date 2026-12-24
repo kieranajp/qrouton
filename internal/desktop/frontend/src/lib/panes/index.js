@@ -6,7 +6,6 @@ import MarkdownPane from "./MarkdownPane.svelte";
 import PlainPane from "./PlainPane.svelte";
 import PlanPane from "./PlanPane.svelte";
 import ResearchPane from "./ResearchPane.svelte";
-import SlidesPane from "./SlidesPane.svelte";
 import SpecPane from "./SpecPane.svelte";
 import TodoPane from "./TodoPane.svelte";
 
@@ -28,10 +27,7 @@ const KINDS = {
   [ARTIFACT_KINDS.TODO]: TodoPane,
 };
 
-// A deck is a presentation form, not an artifact kind, so it is asked first and
-// answered from its own field: a spec can be deck-shaped and stay a spec.
 export const paneFor = (doc) => {
-  if (doc.deck) return SlidesPane;
   const pane = PANES[doc.format] ?? PlainPane;
   return pane === MarkdownPane ? (KINDS[doc.kind] ?? pane) : pane;
 };

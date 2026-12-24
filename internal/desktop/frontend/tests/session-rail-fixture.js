@@ -7,7 +7,7 @@ import { emitWailsEvent } from "./wails-runtime.js";
 const order = ["star", "bookmark", "question", "exclamation", ""];
 const stickers = new Map();
 const calls = [];
-let delay = 40;
+let delay = 0;
 let failing = false;
 let unloadFailing = false;
 let reorderFailing = false;

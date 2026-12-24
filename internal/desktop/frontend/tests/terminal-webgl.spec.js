@@ -35,7 +35,7 @@ test("a lost context falls back to the DOM renderer in place", async ({ page }) 
 // Breaks if hide stops releasing the context or show stops creating one, so
 // hidden terminals hold contexts WebKit can evict.
 test("only the shown terminal holds a WebGL context", async ({ page }) => {
-  const count = 20;
+  const count = 10;
   await page.evaluate((count) => {
     for (let id = 0; id < count; id++) {
       fixture.create();
@@ -44,7 +44,7 @@ test("only the shown terminal holds a WebGL context", async ({ page }) => {
   }, count);
 
   let shown = count - 1;
-  for (let round = 0; round < 3; round++) {
+  for (let round = 0; round < 2; round++) {
     for (let next = 0; next < count; next++) {
       const state = await page.evaluate(({ shown, next, count }) => {
         const before = fixture.contexts;

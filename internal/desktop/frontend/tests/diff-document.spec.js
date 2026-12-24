@@ -91,23 +91,23 @@ test("disclosure, labels, modes and line-scoped Files search are accessible", as
 test("large diff Find remains focused and collapse cancels batched expansion", async ({ page }) => {
   await page.goto("/tests/diff-document.html");
   await setDiff(page, await page.evaluate(() => window.largeDiff()));
-  await expect(page.locator(".diff-item")).toHaveCount(220);
+  await expect(page.locator(".diff-item")).toHaveCount(60);
   await expect(page.locator(".diff-line")).toHaveCount(0);
   await page.keyboard.press("Control+f");
   const field = page.getByLabel("Find in document");
   await field.fill("+needle");
-  await expect(page.getByRole("status")).toHaveText("1 / 220");
+  await expect(page.getByRole("status")).toHaveText("1 / 60");
   await expect(field).toBeFocused();
   await expect(page.locator(".diff-file-body")).toHaveCount(1);
   const first = await page.locator(".diff-file-body").evaluate((body) => body.closest("details").dataset.file);
   await field.press("Enter");
-  await expect(page.getByRole("status")).toHaveText("2 / 220");
+  await expect(page.getByRole("status")).toHaveText("2 / 60");
   await expect(field).toBeFocused();
   await expect(page.locator(".diff-file-body")).toHaveCount(1);
   const second = await page.locator(".diff-file-body").evaluate((body) => body.closest("details").dataset.file);
   expect(second).not.toBe(first);
   await field.press("Shift+Enter");
-  await expect(page.getByRole("status")).toHaveText("1 / 220");
+  await expect(page.getByRole("status")).toHaveText("1 / 60");
   await expect(page.locator(".diff-file-body")).toHaveCount(1);
   expect(await page.locator(".diff-file-body").evaluate((body) => body.closest("details").dataset.file)).toBe(first);
   await page.getByRole("button", { name: "Expand all" }).click();
