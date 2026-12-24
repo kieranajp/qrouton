@@ -29,8 +29,8 @@ import (
 	"github.com/urfave/cli/v2"
 )
 
-// version is set by the package scripts via -X main.version=$version. A dev
-// build leaves it empty, which turns the update check off.
+// version is set by the package scripts via -X main.version. A build that is
+// not a release leaves it empty, which turns the update check off.
 var version string
 
 func main() {

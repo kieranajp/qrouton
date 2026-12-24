@@ -22,7 +22,7 @@ for arch in amd64 arm64; do
 	(
 		cd "$root"
 		CGO_ENABLED=0 GOOS=linux GOARCH="$arch" \
-			go build -tags headless -trimpath -ldflags="-w -s -X main.version=$version" -o "$staged/qrouton" .
+			go build -tags headless -trimpath -ldflags="-w -s -X main.version=${RELEASE-$version}" -o "$staged/qrouton" .
 	)
 	for notice in OFL.txt LICENSE-NerdFonts README.md; do
 		install -m 644 "$fonts/$notice" "$staged/licenses/$notice"
