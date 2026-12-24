@@ -48,6 +48,14 @@ fn readiness(socket: &Path, name: &OsStr) -> io::Result<File> {
 fn main() -> ExitCode {
     let args: Vec<_> = env::args_os().skip(1).collect();
     let (path, mode, ready, notice) = match args.as_slice() {
+        [flag] if flag == "--font-licenses" => {
+            println!(
+                "{}\n{}",
+                include_str!("../assets/fonts/SpaceGrotesk-OFL.txt"),
+                include_str!("../assets/fonts/JetBrainsMono-OFL.txt")
+            );
+            return ExitCode::SUCCESS;
+        }
         [fixture, socket] if fixture == "--fixture" => (socket, Mode::Fixture, None, None),
         [socket, name, flag, notice] if flag == "--start" => (
             socket,
@@ -81,6 +89,7 @@ fn main() -> ExitCode {
         socket.into()
     };
     gpui_platform::application().run(move |cx: &mut App| {
+        qrouton_gpui::ui::install_fonts(cx);
         qrouton_gpui::motion::follow_desktop(cx);
         cx.on_window_closed(|cx, _| cx.quit()).detach();
         cx.on_action(|_: &Quit, cx| cx.quit());

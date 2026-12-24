@@ -3,64 +3,12 @@ use crate::{
     field::Editor,
     strings,
     theme::*,
-    ui::{ActionIcon, Control, Navigation, OptionRow, Status, Tone},
+    ui::{ActionIcon, Control, KeySize, OptionRow},
     window::Workbench,
 };
 use gpui::{Context, Div, Role, prelude::*, px, rgb};
 use qrouton_rpc::v1::SessionRow;
 
-pub(crate) fn label(row: &SessionRow) -> &str {
-    if row.name.is_empty() {
-        &row.slug
-    } else {
-        &row.name
-    }
-}
-fn repos(row: &SessionRow) -> String {
-    match row.repos.as_slice() {
-        [] => row.slug.clone(),
-        [one] => one.name.clone(),
-        [one, rest @ ..] => format!("{} +{}", one.name, rest.len()),
-    }
-}
-fn activity(row: &SessionRow) -> (String, Tone) {
-    let Some(s) = row.summary.as_ref() else {
-        return ("Unknown".into(), Tone::Quiet);
-    };
-    if !s.running {
-        return ("Idle".into(), Tone::Quiet);
-    }
-    match s.state.as_str() {
-        "needs_you" => ("Needs you".into(), Tone::Failure),
-        _ if s.attention == "unread" => ("Unread".into(), Tone::Warning),
-        "working" | "waiting_agents" | "" if s.coverage == "full" && s.active > 1 => (
-            format!(
-                "{} agent{}",
-                s.active - 1,
-                if s.active == 2 { "" } else { "s" }
-            ),
-            Tone::Quiet,
-        ),
-        "waiting_agents" => ("Waiting on agents".into(), Tone::Quiet),
-        "your_turn" => ("Your turn".into(), Tone::Info),
-        "failed" => ("Failed".into(), Tone::Failure),
-        "idle" => ("Idle".into(), Tone::Quiet),
-        "working" | "" => ("Working".into(), Tone::Working),
-        "done" | "ended" => ("Ended".into(), Tone::Quiet),
-        _ => ("Unknown".into(), Tone::Quiet),
-    }
-}
-fn initials(session: &SessionRow) -> String {
-    if session.initials.is_empty() {
-        label(session)
-            .split_whitespace()
-            .filter_map(|s| s.chars().next())
-            .take(2)
-            .collect()
-    } else {
-        session.initials.clone()
-    }
-}
 #[derive(Default)]
 pub(crate) struct Switcher {
     results: Vec<Option<usize>>,
@@ -152,31 +100,20 @@ impl Workbench {
         let chrome = &self.view.chrome;
         let mut list = column()
             .id("sessions")
+            .role(Role::Group)
+            .aria_label(strings::SESSIONS)
             .track_scroll(&self.rail_scroll)
             .flex_1()
-            .gap(px(2.))
+            .gap(px(3.))
+            .px(px(RING_OFFSET))
+            .py(px(RING_OFFSET))
             .overflow_y_scroll();
-        for session in &chrome.sessions {
+        for (session, content) in chrome.sessions.iter().zip(&self.session_rows) {
             let slug = session.slug.clone();
-            let active = slug == chrome.slug;
-            let (state, tone) = activity(session);
-            let name = label(session).to_owned();
             let item = Control::navigation(
                 format!("session-{slug}"),
-                Navigation {
-                    name,
-                    initials: initials(session),
-                    detail: repos(session),
-                    status: Status(state, tone),
-                    sticker: chrome
-                        .stickers
-                        .iter()
-                        .find(|s| s.id == session.sticker)
-                        .map(|s| s.symbol.clone()),
-                    documents: session.docs,
-                    todos: session.todos.as_ref().map_or(0, |t| t.open),
-                    selected: active,
-                },
+                content,
+                slug == chrome.slug,
                 wide,
             );
             list = list.child(
@@ -184,37 +121,84 @@ impl Workbench {
                     .reveal(&self.rail_scroll),
             );
         }
-        let mut rail = column()
+        let hint = if cfg!(target_os = "macos") {
+            "⌘K"
+        } else if self.workspace.reading().is_some() || self.view.current().is_none() {
+            "Ctrl+K"
+        } else {
+            "Ctrl+Shift+K"
+        };
+        let size = if wide {
+            KeySize::Standard
+        } else {
+            KeySize::Small
+        };
+        let pad = if wide { 10. } else { 9. };
+        let header = row()
+            .h(px(HEADER))
+            .flex_none()
+            .justify_center()
+            .gap(px(MAIN_GAP))
+            .when(wide, |d| d.px(px(pad)).justify_between())
+            .child(
+                self.bind(
+                    Control::icon(
+                        "switch",
+                        "Switch session",
+                        ActionIcon::Switch,
+                        wide.then_some("Switch session"),
+                    )
+                    .size(size)
+                    .shortcut(hint),
+                    Intent::Switch,
+                    cx,
+                ),
+            )
+            .child(
+                self.bind(
+                    Control::icon("app", "Settings and Quit", ActionIcon::Menu, None)
+                        .size(size)
+                        .latched(matches!(self.popup, Some(crate::commands::Popup::App))),
+                    Intent::AppMenu,
+                    cx,
+                ),
+            );
+        let dashboard = self.bind(
+            Control::icon(
+                "dashboard",
+                strings::DASHBOARD,
+                ActionIcon::Dashboard,
+                wide.then_some(strings::DASHBOARD),
+            )
+            .selected(chrome.slug.is_empty()),
+            Intent::Choose(String::new()),
+            cx,
+        );
+        column()
             .flex_none()
             .w(px(self.rail_width()))
             .bg(rgb(CHROME))
-            .border_r_1()
-            .border_color(rgb(LINE))
-            .p(px(if wide { 8. } else { 6. }))
-            .gap(px(6.))
-            .child(self.bind(
+            .pb(px(13.))
+            .child(header)
+            .child(column().px(px(pad)).flex_none().child(dashboard))
+            .child(
+                column()
+                    .flex_1()
+                    .px(px(pad - RING_OFFSET))
+                    .mt(px(13.))
+                    .mb(px(5.))
+                    .child(list),
+            )
+            .child(column().px(px(pad)).flex_none().child(self.bind(
                 Control::icon(
-                    "dashboard",
-                    strings::DASHBOARD,
-                    ActionIcon::Dashboard,
-                    wide.then_some(strings::DASHBOARD),
+                    "new-session",
+                    "New session in Wails",
+                    ActionIcon::Add,
+                    wide.then_some("New session"),
                 ),
-                Intent::Choose(String::new()),
+                Intent::Fallback,
                 cx,
-            ));
-        if wide {
-            rail = rail.child(small().px_2().mt_2().child(strings::SESSIONS));
-        }
-        rail.child(list).child(self.bind(
-            Control::icon(
-                "new-session",
-                "New session in Wails",
-                ActionIcon::Add,
-                wide.then_some("New session"),
-            ),
-            Intent::Fallback,
-            cx,
-        ))
+            )))
     }
 
     pub(crate) fn open_switcher(&mut self, cx: &mut Context<Self>) {
@@ -236,6 +220,7 @@ impl Workbench {
     ) -> impl IntoElement + use<> {
         let mut choices = column()
             .id("choices")
+            .gap(px(3.))
             .role(Role::ListBox)
             .overflow_y_scroll()
             .track_scroll(&model.scroll)
@@ -245,18 +230,14 @@ impl Workbench {
         if model.results.is_empty() {
             choices = choices.child(small().p_3().child("No matching sessions"));
         }
-        for (i, s) in model.rows(sessions).enumerate() {
+        for (i, index) in model.results.iter().enumerate() {
+            let s = index.map(|j| &sessions[j]);
             let slug = s.map(|s| s.slug.clone()).unwrap_or_default();
-            let title = s.map(label).unwrap_or(strings::DASHBOARD);
             let current = slug == self.view.chrome.slug;
             let item = Control::option(
                 format!("option-{slug}"),
                 OptionRow {
-                    name: title.to_owned(),
-                    detail: s.map(|s| {
-                        let (state, tone) = activity(s);
-                        (initials(s), repos(s), Status(state, tone))
-                    }),
+                    session: index.map(|j| &self.session_rows[j]),
                     current,
                     selected: Some(i) == selected,
                     index: i,

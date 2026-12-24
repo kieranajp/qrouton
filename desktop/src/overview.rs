@@ -149,18 +149,19 @@ impl Workbench {
             .flex_1()
             .overflow_y_scroll()
             .track_scroll(&self.overview_scroll)
-            .px(px(if compact { 16. } else { 22. }))
-            .py(px(18.));
+            .px(px(if compact { 20. } else { 44. }))
+            .pt(px(GROUP_GAP))
+            .pb(px(SUBJECT_GAP));
         if let Some(summary) = chrome
             .session_summary
             .as_ref()
             .filter(|s| !s.text.is_empty())
         {
             body = body.child(
-                SUMMARY
+                PROSE
                     .apply(div())
                     .flex_none()
-                    .font_weight(FontWeight::BOLD)
+                    .font_weight(FontWeight::MEDIUM)
                     .child(summary.text.clone()),
             );
             if !summary.stage.is_empty() {
@@ -173,13 +174,13 @@ impl Workbench {
         }
         if !chrome.branch.is_empty() {
             body = body.child(
-                small()
+                LABEL
+                    .apply(mono(small()))
                     .mt_1()
-                    .font_family(MONO)
                     .child(chrome.branch.clone()),
             );
         }
-        body = body.child(div().h(px(14.)).flex_none());
+        body = body.child(div().h(px(GROUP_GAP)).flex_none());
         if let Some(brief) = chrome.session_brief.as_ref().filter(|b| !b.text.is_empty()) {
             let mut block = column()
                 .flex_none()
@@ -198,7 +199,7 @@ impl Workbench {
                         PROSE
                             .apply(div())
                             .ml(px(20.))
-                            .when(heading, |el| el.font_weight(FontWeight::BOLD))
+                            .when(heading, |el| el.font_weight(FontWeight::MEDIUM))
                             .child(line.to_owned()),
                     );
                 }
@@ -243,11 +244,12 @@ impl Workbench {
             } else {
                 &n.id
             };
-            let (symbol, tone) = match n.state.as_str() {
-                "working" | "waiting_agents" => (Icon::Working, Tone::Working),
-                "failed" | "needs_you" => (Icon::Failed, Tone::Failure),
-                "done" | "ended" => (Icon::Done, Tone::Success),
-                _ => (Icon::Tree, Tone::Quiet),
+            let status = Status::agent(&n.state);
+            let symbol = match status.1 {
+                Tone::Working => Icon::Working,
+                Tone::Failure => Icon::Failed,
+                Tone::Success => Icon::Done,
+                _ => Icon::Tree,
             };
             let mut info = column()
                 .gap(px(2.))
@@ -258,10 +260,18 @@ impl Workbench {
                 .child(
                     row()
                         .flex_wrap()
-                        .child(icon(symbol, tone.color()))
+                        .child(icon(symbol, status.1.color()))
                         .child(div().font_weight(FontWeight::MEDIUM).child(name.clone()))
-                        .child(Status(n.state.replace('_', " "), tone).inline()),
+                        .child(status.inline()),
                 );
+            if !n.task_name.is_empty() && n.task_name != *name {
+                info = info.child(
+                    LABEL
+                        .apply(mono(small()))
+                        .pl(px(22.))
+                        .child(n.task_name.clone()),
+                );
+            }
             for detail in [&n.description, &n.reason, &n.tool, &n.target]
                 .into_iter()
                 .filter(|s| !s.is_empty())
@@ -294,7 +304,13 @@ impl Workbench {
                     } else {
                         icon(Icon::Lock, BLUE)
                     })
-                    .child(div().flex_1().min_w(px(95.)).child(repo.name.clone()))
+                    .child(
+                        LABEL
+                            .apply(mono(div()))
+                            .flex_1()
+                            .min_w(px(95.))
+                            .child(repo.name.clone()),
+                    )
                     .child(small().child(changes(repo)));
                 if editable && repo.measured {
                     line = line

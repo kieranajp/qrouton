@@ -35,11 +35,12 @@ impl Confirmation {
 }
 
 impl Workbench {
-    pub(crate) fn tabs(&self, focused: bool, cx: &mut Context<Self>) -> Div {
+    pub(crate) fn tabs(&self, cx: &mut Context<Self>) -> Div {
         let mut strip = row()
             .id("tabs")
             .role(Role::TabList)
             .gap(px(2.))
+            .h(px(TAB_HEIGHT))
             .min_w_0()
             .flex_1()
             .track_scroll(&self.tab_scroll)
@@ -116,8 +117,8 @@ impl Workbench {
             strip = strip.child(ui::tab_group(format!("tab-{id}"), label, close));
         }
         let failed = self.view.surfaces.tabs.iter().any(|t| t.status == "failed");
-        header(focused)
-            .gap(px(2.))
+        tab_header()
+            .gap(px(MAIN_GAP))
             .child(strip)
             .child(
                 self.bind(
@@ -132,11 +133,20 @@ impl Workbench {
                     cx,
                 ),
             )
-            .child(self.bind(
-                Control::icon("shell", "New shell", ActionIcon::NewShell, Some("Shell")),
-                Intent::NewShell,
-                cx,
-            ))
+            .child(
+                self.bind(
+                    Control::icon(
+                        "shell",
+                        "New shell",
+                        ActionIcon::NewShell,
+                        (self.work_width() >= 410.
+                            && (self.work_width() >= 500. || self.view.surfaces.tabs.len() < 4))
+                            .then_some("Shell"),
+                    ),
+                    Intent::NewShell,
+                    cx,
+                ),
+            )
     }
     pub(crate) fn close_tab(&mut self, id: &str, cx: &mut Context<Self>) {
         self.popup = None;
@@ -277,17 +287,21 @@ impl Workbench {
             Popup::Docs => panel
                 .left(px((self.rail_width() + self.agent_width() - 306.).max(8.)))
                 .w(px(294.))
-                .when(self.stacked(), |d| d.bottom(px(self.agent_height() + 6.)))
-                .when(!self.stacked(), |d| d.top(px(80.)))
-                .child(self.documents(Layer::Menu, cx)),
+                .when(self.stacked(), |d| {
+                    let bottom = self.agent_height() + GAP;
+                    d.bottom(px(bottom))
+                        .max_h(px((self.height - bottom - GAP).max(0.)))
+                })
+                .when(!self.stacked(), |d| d.top(px(HEADER)))
+                .child(self.documents(Layer::Menu, cx).flex_none()),
             Popup::Tabs(id) => panel
                 .right(px(16.))
-                .top(px(80.))
+                .top(px(HEADER))
                 .w(px(268.))
                 .child(self.tab_menu(id, cx)),
             Popup::App => panel
-                .top(px(40.))
-                .right(px(8.))
+                .top(px(HEADER))
+                .left(px(8.))
                 .w(px(232.))
                 .child(self.bind_in(
                     Layer::Menu,

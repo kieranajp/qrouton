@@ -115,7 +115,7 @@ impl Screen {
         }
     }
 
-    fn parse(&mut self, data: &[u8], reply: bool) -> Vec<u8> {
+    fn parse(&mut self, data: &[u8], reply: bool, ground: u32) -> Vec<u8> {
         self.parser.advance(&mut self.term, data);
         // Flush synchronized output before crediting this packet or changing replay permissions.
         if self.parser.sync_timeout().sync_timeout().is_some() {
@@ -135,7 +135,7 @@ impl Screen {
                     cell_height: 0,
                 }),
                 Event::ColorRequest(i, format) => {
-                    format(self.term.colors()[i].unwrap_or_else(|| palette(i)))
+                    format(self.term.colors()[i].unwrap_or_else(|| palette(i, ground)))
                 }
                 _ => continue,
             };
@@ -152,7 +152,7 @@ impl Screen {
     }
 }
 
-pub fn palette(i: usize) -> Rgb {
+pub fn palette(i: usize, ground: u32) -> Rgb {
     const ANSI: [u32; 16] = [
         0x181b22, 0xf07178, 0x92d6a8, 0xf0cd91, 0x78a9ed, 0xc79af2, 0x6ddbd1, 0xc9d1dc, 0x667182,
         0xff999b, 0xb0f2c0, 0xffe6ae, 0xa5c6fd, 0xe3bbff, 0x91f6e5, 0xf8fafc,
@@ -169,7 +169,7 @@ pub fn palette(i: usize) -> Rgb {
             };
         }
         232..=255 => (8 + 10 * (i - 232) as u32) * 0x010101,
-        257 => crate::theme::TERMINAL,
+        257 => ground,
         258 => 0xf4dbd6,
         259..267 => ANSI[i - 259],
         _ => crate::theme::TERMINAL_TEXT,
@@ -194,6 +194,7 @@ pub struct Pane {
     pub screen: Arc<Mutex<Screen>>,
     pub exit: Option<i32>,
     pub started: bool,
+    pub(crate) ground: u32,
     waiting: bool,
 }
 
@@ -239,6 +240,7 @@ impl Terminal {
                 screen: Arc::new(Mutex::new(Screen::new(size))),
                 exit: None,
                 started: false,
+                ground: crate::theme::CHROME,
                 waiting: true,
             },
             next: None,
@@ -325,7 +327,7 @@ impl Terminal {
         let reply = self.pane.writable()
             && self.stream_generation == target.generation
             && (!out.replay || out.first);
-        let replies = screen.parse(&out.data, reply);
+        let replies = screen.parse(&out.data, reply, self.pane.ground);
         let next = out.offset + out.data.len() as u64;
         self.next = Some(next);
         if out.exit_code.is_some() {

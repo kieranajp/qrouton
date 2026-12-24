@@ -1,8 +1,11 @@
+mod session;
+pub use crate::theme::install_fonts;
 use crate::theme::*;
 use gpui::{
     App, ClickEvent, Div, ElementId, FocusHandle, FontWeight, MouseButton, MouseDownEvent, Role,
     ScrollHandle, Stateful, Window, canvas, div, prelude::*, px, rgb,
 };
+pub use session::{OptionRow, SessionContent};
 use std::{cell::RefCell, rc::Rc};
 
 pub const FEEDBACK_DURATION: std::time::Duration = std::time::Duration::from_millis(1400);
@@ -11,13 +14,14 @@ pub const FEEDBACK_DURATION: std::time::Duration = std::time::Duration::from_mil
 pub enum Button {
     Primary,
     Neutral,
+    Selected,
     Destructive,
     Strong,
 }
 #[derive(Clone, Copy)]
 pub enum Tone {
     Quiet,
-    Info,
+    Unread,
     Warning,
     Failure,
     Working,
@@ -27,7 +31,7 @@ impl Tone {
     pub(crate) fn color(self) -> u32 {
         match self {
             Self::Quiet => DIM,
-            Self::Info => BLUE,
+            Self::Unread => BRIGHT,
             Self::Warning => GOLD,
             Self::Failure => RED,
             Self::Working => TEAL,
@@ -53,6 +57,8 @@ pub enum ActionIcon {
     More(bool),
     NewShell,
     Settings,
+    Menu,
+    Switch,
     Dashboard,
     Add,
     Previous,
@@ -77,26 +83,6 @@ pub struct Tab {
     pub held: bool,
     pub icon: TabIcon,
     pub status: Option<Status>,
-}
-
-pub struct Navigation {
-    pub name: String,
-    pub initials: String,
-    pub detail: String,
-    pub status: Status,
-    pub sticker: Option<String>,
-    pub documents: i32,
-    pub todos: i32,
-    pub selected: bool,
-}
-
-pub struct OptionRow {
-    pub name: String,
-    pub detail: Option<(String, String, Status)>,
-    pub current: bool,
-    pub index: usize,
-    pub count: usize,
-    pub selected: bool,
 }
 
 pub enum MenuItem {
@@ -178,6 +164,11 @@ impl Key {
         let style = match self.strength {
             Button::Primary => PRIMARY,
             Button::Strong => STRONG,
+            Button::Selected => KeyStyle {
+                edge: BLUE,
+                depth: STRONG_DEPTH,
+                ..STANDARD
+            },
             Button::Destructive => KeyStyle {
                 label: DANGER_ON_KEY,
                 ..STANDARD
@@ -278,7 +269,12 @@ impl Key {
                     .top(px(style.depth * drop))
                     .h(px(height))
                     .px(px(pad))
-                    .gap(px(KEY_GAP))
+                    .gap(px(if matches!(self.size, KeySize::Small) {
+                        GAP
+                    } else {
+                        KEY_GAP
+                    }))
+                    .when(style.depth == STRONG_DEPTH, |d| d.pt(px(2.)))
                     .rounded(px(RADIUS))
                     .bg(fill)
                     .text_color(rgb(style.label))
@@ -287,7 +283,7 @@ impl Key {
     }
 }
 
-struct Tooltip(&'static str);
+pub(crate) struct Tooltip(pub gpui::SharedString);
 
 impl Render for Tooltip {
     fn render(&mut self, _: &mut Window, _: &mut gpui::Context<Self>) -> impl IntoElement {
@@ -297,7 +293,8 @@ impl Render for Tooltip {
             .bg(rgb(MENU))
             .text_color(rgb(TEXT))
             .rounded(px(RADIUS))
-            .child(self.0)
+            .max_w(px(360.))
+            .child(self.0.clone())
     }
 }
 
@@ -497,6 +494,12 @@ impl Control {
         }
         self.content(|el| el.aria_expanded(open))
     }
+    pub(crate) fn selected(mut self, selected: bool) -> Self {
+        if selected && let Some(key) = &mut self.key {
+            key.strength = Button::Selected;
+        }
+        self.content(|d| d.aria_selected(selected))
+    }
     pub fn shortcut(self, key: &'static str) -> Self {
         self.content(|el| el.aria_keyshortcuts(key))
     }
@@ -524,6 +527,8 @@ impl Control {
             More(_) => Icon::More,
             NewShell | Add => Icon::Plus,
             Settings => Icon::Settings,
+            Menu => Icon::Menu,
+            Switch => Icon::Switch,
             Dashboard => Icon::Dashboard,
             Previous => Icon::Previous,
             Next => Icon::Next,
@@ -531,16 +536,24 @@ impl Control {
         let tone = match kind {
             Split(true) => ON_BLUE,
             More(true) => DANGER_ON_KEY,
+            Add | NewShell => BLUE,
             _ => STANDARD.label,
         };
         let item = item.content(|el| {
             el.when(caption.is_none(), |el| {
-                el.tooltip(move |_, cx| cx.new(|_| Tooltip(name)).into())
+                el.tooltip(move |_, cx| cx.new(|_| Tooltip(name.into())).into())
             })
             .when(matches!(kind, Split(_)), |el| {
                 el.aria_selected(matches!(kind, Split(true)))
             })
         });
+        if matches!(kind, CloseTab) {
+            return item.content(|el| {
+                el.px_0()
+                    .size(px(KEY_SMALL))
+                    .child(icon(symbol, DIM).size(px(14.)))
+            });
+        }
         let strength = match kind {
             Split(true) => Button::Primary,
             Add => Button::Strong,
@@ -548,49 +561,75 @@ impl Control {
         };
         let size = match kind {
             Dashboard | Add => KeySize::Large,
-            CloseTab | Find | Split(_) | Previous | Next | CloseFind => KeySize::Small,
+            Find | Split(_) | Previous | Next | CloseFind => KeySize::Small,
             _ => KeySize::Standard,
         };
         item.key(
             strength,
             row()
                 .justify_center()
-                .child(icon(symbol, tone))
+                .child(icon(symbol, tone).size(px(if caption.is_some() { 15. } else { ICON_SIZE })))
                 .children(caption),
-            caption.is_none(),
+            caption.is_none() && !matches!(kind, Add | Dashboard),
         )
         .size(size)
     }
-    pub fn title(id: impl Into<ElementId>, name: &'static str, title: String) -> Self {
+    pub fn title(id: impl Into<ElementId>, name: &'static str, title: gpui::SharedString) -> Self {
+        Self::new(id, name, Role::Button).content(|el| {
+            let text = title.clone();
+            el.flex_shrink(1.)
+                .min_w_0()
+                .h(px(42.))
+                .px_0()
+                .gap(px(MAIN_GAP))
+                .aria_description(title.clone())
+                .tooltip(move |_, cx| cx.new(|_| Tooltip(text.clone())).into())
+                .child(mark())
+                .child(
+                    crate::theme::heading(SESSION)
+                        .min_w_0()
+                        .whitespace_normal()
+                        .line_clamp(2)
+                        .text_ellipsis()
+                        .child(title),
+                )
+                .child(
+                    row()
+                        .flex_none()
+                        .size(px(20.))
+                        .rounded(px(2.))
+                        .bg(rgb(EDGE))
+                        .justify_center()
+                        .shadow(vec![gpui::BoxShadow::new(
+                            px(0.),
+                            px(KEY_DEPTH),
+                            rgb(STANDARD.edge).into(),
+                        )])
+                        .child(icon(Icon::Down, ON_KEY).size(px(13.))),
+                )
+        })
+    }
+    pub fn dropdown(
+        id: impl Into<ElementId>,
+        name: &'static str,
+        count: usize,
+        compact: bool,
+    ) -> Self {
         Self::new(id, name, Role::Button)
-            .content(|el| el.flex_shrink(1.).min_w_0())
+            .content(|el| {
+                el.aria_description(count.to_string()).when(compact, |d| {
+                    d.tooltip(move |_, cx| cx.new(|_| Tooltip(name.into())).into())
+                })
+            })
             .key(
                 Button::Neutral,
                 row()
-                    .min_w_0()
-                    .child(mark())
-                    .child(
-                        PROMINENT
-                            .apply(div())
-                            .min_w_0()
-                            .truncate()
-                            .font_weight(FontWeight::BOLD)
-                            .child(title),
-                    )
-                    .child(icon(Icon::Down, ON_KEY)),
+                    .child(icon(Icon::Doc, ON_KEY).size(px(15.)))
+                    .when(!compact, |d| d.child(name))
+                    .child(small().text_color(rgb(ON_KEY)).child(count.to_string()))
+                    .child(icon(Icon::Down, ON_KEY).size(px(13.)).ml(px(-2.))),
                 false,
             )
-    }
-    pub fn dropdown(id: impl Into<ElementId>, name: &'static str, count: usize) -> Self {
-        Self::new(id, name, Role::Button).key(
-            Button::Neutral,
-            row()
-                .child(icon(Icon::Doc, ON_KEY))
-                .child(name)
-                .child(small().text_color(rgb(ON_KEY)).child(count.to_string()))
-                .child(icon(Icon::Down, ON_KEY)),
-            false,
-        )
     }
     pub fn disclosure(
         id: impl Into<ElementId>,
@@ -642,143 +681,43 @@ impl Control {
         })
     }
     pub fn tab(id: impl Into<ElementId>, tab: Tab) -> Self {
-        let mut item = Self::new(id, tab.name, Role::Tab);
+        let name: gpui::SharedString = tab.name.into();
+        let mut item = Self::new(id, name.clone(), Role::Tab);
         item.tab_selected = tab.selected;
         item.content(|el| {
-            let el = el.aria_selected(tab.selected).gap(px(COMPACT)).px(px(GAP));
-            let el = match tab.icon {
-                TabIcon::Tree => el.child(icon(Icon::Tree, TEAL)),
-                TabIcon::Shell => el.child(icon(Icon::Shell, BLUE)),
-                TabIcon::Document => el.child(icon(Icon::Doc, DIM)),
-                TabIcon::Working => el.child(icon(Icon::Working, TEAL)),
-                TabIcon::Waiting => el.child(icon(Icon::Working, GOLD)),
-                TabIcon::Failed => el.child(icon(Icon::Failed, RED)),
-                TabIcon::Done => el.child(icon(Icon::Done, GREEN)),
-                TabIcon::Badge(text) => el.child(tag(&text)),
-            };
-            el.child(
-                div()
-                    .max_w(px(TAB_CAPTION_MAX))
-                    .truncate()
-                    .child(tab.caption),
-            )
-            .when(tab.held, |d| d.child(icon(Icon::Split, BLUE)))
-            .when_some(tab.status, |d, status| d.child(status.label()))
-        })
-    }
-    pub fn navigation(id: impl Into<ElementId>, nav: Navigation, wide: bool) -> Self {
-        let alert = matches!(nav.status.1, Tone::Failure);
-        let name = format!("{}, {}", nav.name, nav.status.0);
-        Self::new(id, name, Role::Button).content(|el| {
+            let tone = tab.status.as_ref().map_or(DIM, |s| s.1.color());
             let el = el
-                .aria_selected(nav.selected)
-                .h(px(if wide { NAV_HEIGHT } else { RAIL_HEIGHT }))
-                .px(px(NAV_PAD))
-                .gap(px(NAV_GAP))
-                .when(wide, |d| d.items_start().py(px(NAV_PAD)))
-                .when(alert, |d| d.bg(rgb(ALERT)))
-                .when(nav.selected, |d| d.bg(rgb(CURRENT)))
-                .child(tile(nav.initials, nav.selected));
-            if wide {
-                let mut facts = row()
-                    .gap(px(COUNT_GAP))
-                    .child(nav.status.label().flex_1().truncate());
-                for (n, symbol, color) in [
-                    (nav.documents, Icon::Doc, LAVENDER),
-                    (nav.todos, Icon::Todo, PEACH),
-                ] {
-                    if n > 0 {
-                        facts = facts
-                            .child(icon(symbol, color).size(px(ICON_SMALL)))
-                            .child(small().child(n.to_string()));
-                    }
-                }
-                el.child(
-                    column()
-                        .flex_1()
-                        .gap(px(NAV_LINE_GAP))
-                        .child(
-                            row()
-                                .child(
-                                    div()
-                                        .min_w_0()
-                                        .flex_1()
-                                        .truncate()
-                                        .when(nav.selected, |el| el.font_weight(FontWeight::BOLD))
-                                        .child(nav.name),
-                                )
-                                .children(nav.sticker),
-                        )
-                        .child(small().truncate().child(nav.detail))
-                        .child(facts),
-                )
-            } else if let Some(text) = if alert { Some("!".into()) } else { nav.sticker } {
-                el.child(
-                    small()
-                        .absolute()
-                        .top_0()
-                        .right_0()
-                        .px_1()
-                        .rounded_full()
-                        .bg(rgb(if alert { RED } else { LINE }))
-                        .text_color(rgb(if alert { TERMINAL } else { BLUE }))
-                        .child(text),
-                )
-            } else {
-                el
-            }
-        })
-    }
-    pub fn option(id: impl Into<ElementId>, option: OptionRow) -> Self {
-        Self::new(id, option.name.clone(), Role::ListBoxOption).content(|el| {
-            let el = el
-                .aria_selected(option.selected)
-                .aria_position_in_set(option.index + 1)
-                .aria_size_of_set(option.count)
-                .when(option.selected, |el| {
-                    el.aria_active_descendant().bg(rgb(LINE))
-                })
-                .justify_start()
-                .gap(px(OPTION_GAP))
-                .h(px(OPTION_HEIGHT))
-                .px(px(OPTION_PAD))
-                .text_size(px(PROMINENT.0));
-            let el = if let Some((initials, detail, state)) = option.detail {
-                el.child(tile(initials, false))
-                    .child(
-                        column()
-                            .flex_1()
-                            .child(div().truncate().child(option.name))
-                            .child(small().truncate().child(detail)),
-                    )
-                    .child(state.label())
-            } else {
-                el.child(
-                    row()
-                        .size(px(TILE))
-                        .rounded(px(RADIUS))
-                        .justify_center()
-                        .bg(rgb(EDGE))
-                        .child(icon(Icon::Dashboard, DIM)),
-                )
-                .child(div().flex_1().child(option.name))
+                .aria_selected(tab.selected)
+                .tooltip(move |_, cx| cx.new(|_| Tooltip(name.clone())).into())
+                .gap(px(KEY_GAP))
+                .px(px(PAD))
+                .min_w_0()
+                .flex_shrink_1()
+                .text_color(rgb(if tab.selected { BRIGHT } else { DIM }));
+            let symbol = |glyph| icon(glyph, tone).size(px(14.)).into_any_element();
+            let glyph = match tab.icon {
+                TabIcon::Badge(text) => tag(&text).into_any_element(),
+                TabIcon::Tree => symbol(Icon::Tree),
+                TabIcon::Shell => symbol(Icon::Shell),
+                TabIcon::Document => symbol(Icon::Doc),
+                TabIcon::Working | TabIcon::Waiting => symbol(Icon::Working),
+                TabIcon::Failed => symbol(Icon::Failed),
+                TabIcon::Done => symbol(Icon::Done),
             };
-            el.when(option.current, |el| el.child(small().child("Current")))
+            let caption = tab.status.map_or(tab.caption, |s| sentence(&s.0));
+            el.child(glyph)
+                .child(tab_caption(caption))
+                .when(tab.held, |d| d.child(icon(Icon::Split, BLUE)))
         })
     }
 }
 
-fn tile(initials: String, selected: bool) -> Div {
-    BADGE
-        .apply(row())
-        .flex_none()
-        .size(px(TILE))
-        .rounded(px(RADIUS))
-        .justify_center()
-        .font_weight(FontWeight::MEDIUM)
-        .bg(rgb(if selected { BLUE } else { LINE }))
-        .text_color(rgb(if selected { TERMINAL } else { TEXT }))
-        .child(initials)
+fn tab_caption(caption: String) -> Div {
+    div()
+        .min_w_0()
+        .max_w(px(TAB_CAPTION_MAX))
+        .truncate()
+        .child(caption)
 }
 
 pub fn safe_enter(event: &ClickEvent) -> bool {
@@ -811,8 +750,8 @@ pub fn terminal_confirmation(
         )
         .child(
             row()
-                .mt(px(20.))
-                .gap(px(PAD))
+                .mt(px(GROUP_GAP))
+                .gap(px(MAIN_GAP))
                 .justify_end()
                 .flex_wrap()
                 .child(stop(Control::button(
@@ -850,7 +789,7 @@ pub(crate) fn find_bar() -> Div {
     row().px_2().bg(rgb(CHROME)).rounded(px(RADIUS))
 }
 pub fn surface() -> Div {
-    BODY.apply(column()).bg(rgb(PANEL)).text_color(rgb(TEXT))
+    interface(column()).bg(rgb(PANEL)).text_color(rgb(TEXT))
 }
 
 fn reveal_on_focus(body: Stateful<Div>, scroll: ScrollHandle) -> Stateful<Div> {
@@ -902,10 +841,21 @@ pub fn tab_group(
 ) -> impl IntoElement {
     row()
         .id(id)
-        .flex_none()
+        .min_w(px(60.))
+        .h(px(TAB_HEIGHT))
         .gap_0()
-        .rounded(px(RADIUS))
-        .when(label.control.tab_selected, |el| el.bg(rgb(LINE)))
+        .bg(rgb(0x1d1e27))
+        .when(label.control.tab_selected, |el| {
+            el.flex_shrink_0().bg(rgb(PANEL)).child(
+                div()
+                    .absolute()
+                    .top_0()
+                    .left_0()
+                    .right_0()
+                    .h(px(3.))
+                    .bg(rgb(BLUE)),
+            )
+        })
         .when(label.availability == Availability::Enabled, |el| {
             el.hover(|el| el.bg(rgb(HOVER)))
         })

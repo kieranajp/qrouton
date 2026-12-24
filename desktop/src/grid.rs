@@ -7,17 +7,11 @@ use alacritty_terminal::{
 };
 use gpui::{
     App, Bounds, Context, CursorStyle, ElementInputHandler, FontWeight, MouseButton, Pixels, Point,
-    TextAlign, TextRun, Window, canvas, div, fill, font, point, prelude::*, px, rgb, size,
+    TextAlign, TextRun, Window, canvas, div, fill, point, prelude::*, px, rgb, size,
 };
 use std::{cell::Cell, rc::Rc};
 
-const FONTSIZE: f32 = 12.5;
-const HEIGHT: f32 = 20.;
-const FONT: &str = if cfg!(target_os = "macos") {
-    "Menlo"
-} else {
-    "DejaVu Sans Mono"
-};
+use crate::theme::{TERMINAL, mono_font};
 
 #[derive(Clone, Copy, Default)]
 struct Layout {
@@ -30,13 +24,13 @@ impl Layout {
     fn measure(bounds: Bounds<Pixels>, window: &Window) -> Self {
         let system = window.text_system();
         let width = system
-            .ch_advance(system.resolve_font(&font(FONT)), px(FONTSIZE))
+            .ch_advance(system.resolve_font(&mono_font()), px(TERMINAL.0))
             .unwrap_or(px(9.))
             .ceil();
         Self {
             origin: bounds.origin,
             width,
-            height: px(HEIGHT),
+            height: px(TERMINAL.1),
         }
     }
     fn capacity(self, bounds: Bounds<Pixels>) -> Size {
@@ -63,8 +57,8 @@ impl Layout {
     }
 }
 
-fn color(c: Color, colors: &Colors) -> u32 {
-    let get = |i: usize| colors[i].unwrap_or_else(|| palette(i));
+fn color(c: Color, colors: &Colors, ground: u32) -> u32 {
+    let get = |i: usize| colors[i].unwrap_or_else(|| palette(i, ground));
     let value = match c {
         Color::Named(n) => get(n as usize),
         Color::Indexed(i) => get(i as usize),
@@ -106,8 +100,8 @@ fn paint(
             width
         };
         let rect = Bounds::new(origin, size(width, height));
-        let mut fg = color(cell.fg, content.colors);
-        let mut bg = color(cell.bg, content.colors);
+        let mut fg = color(cell.fg, content.colors, pane.ground);
+        let mut bg = color(cell.bg, content.colors, pane.ground);
         if flags.contains(Flags::INVERSE) {
             std::mem::swap(&mut fg, &mut bg);
         }
@@ -119,10 +113,10 @@ fn paint(
             caret = rect;
             if typing && pane.writable() && cursor.shape != CursorShape::Hidden {
                 bg = 0xf4dbd6;
-                fg = crate::theme::TERMINAL;
+                fg = pane.ground;
             }
         }
-        if bg != crate::theme::TERMINAL {
+        if bg != pane.ground {
             window.paint_quad(fill(rect, rgb(bg)));
         }
         if flags.intersects(Flags::ALL_UNDERLINES) {
@@ -138,7 +132,7 @@ fn paint(
         if let Some(extra) = cell.zerowidth() {
             text.extend(extra);
         }
-        let mut face = font(FONT);
+        let mut face = mono_font();
         if flags.contains(Flags::BOLD) {
             face.weight = FontWeight::BOLD;
         }
@@ -152,7 +146,7 @@ fn paint(
         };
         let line = window.text_system().shape_line(
             text.into(),
-            height * (FONTSIZE / HEIGHT),
+            height * (TERMINAL.0 / TERMINAL.1),
             &[run],
             None,
         );
@@ -179,6 +173,7 @@ pub fn grid(
     let screen = pane.screen.clone();
     let selecting = screen.clone();
     let scrolling = screen.clone();
+    let scroll_layout = layout.clone();
     let caret = workbench.caret.clone();
     div()
         .debug_selector(|| format!("grid-{}", target.id))
@@ -186,7 +181,7 @@ pub fn grid(
         .flex_1()
         .min_h_0()
         .overflow_hidden()
-        .bg(rgb(crate::theme::TERMINAL))
+        .bg(rgb(pane.ground))
         .cursor(CursorStyle::IBeam)
         .on_mouse_down(
             MouseButton::Left,
@@ -223,7 +218,8 @@ pub fn grid(
             }
         }))
         .on_scroll(cx.listener(move |_, e: &gpui::ScrollEvent, _, cx| {
-            let delta = e.delta.pixel_delta(px(HEIGHT * 3.)).y / px(HEIGHT);
+            let height = scroll_layout.get().height;
+            let delta = e.delta.pixel_delta(height * 3.).y / height;
             if delta != 0. {
                 scrolling
                     .lock()
@@ -294,30 +290,33 @@ fn ui_font_changes_leave_controller_rows_and_scaled_observer_hits_intact(
     assert!(grid.width > px(0.));
     assert_eq!((grid.width, grid.height), (b.get().width, b.get().height));
     let capacity = grid.capacity(bounds);
-    assert_eq!(
-        capacity,
-        Size {
-            cols: (360. / f32::from(grid.width)) as usize,
-            rows: 10
-        }
-    );
-    let last = bounds.origin + point(grid.width * 3.5, px(199.));
-    assert_eq!(grid.cell(last), (3, 9));
-    let remote = Size {
-        rows: 20,
-        cols: capacity.cols,
+    let last = |layout: Layout, size: Size| {
+        let p = layout.origin
+            + point(
+                layout.width * (size.cols as f32 - 0.5),
+                layout.height * (size.rows as f32 - 0.5),
+            );
+        assert!(bounds.contains(&p));
+        assert_eq!(layout.cell(p), (size.cols - 1, size.rows - 1));
     };
-    let scaled = grid.observing(bounds, remote);
-    assert_eq!(scaled.cell(last), (6, 19));
-    let wide = grid.observing(
-        bounds,
+    last(grid, capacity);
+    assert!(grid.width * (capacity.cols + 1) as f32 > bounds.size.width);
+    assert!(grid.height * (capacity.rows + 1) as f32 > bounds.size.height);
+    for remote in [
+        Size {
+            rows: capacity.rows * 2,
+            ..capacity
+        },
         Size {
             cols: capacity.cols * 3,
-            rows: 10,
+            ..capacity
         },
-    );
-    assert_eq!(
-        wide.cell(bounds.origin + point(px(359.), px(1.))).0,
-        capacity.cols * 3 - 1
-    );
+    ] {
+        let fit = grid.observing(bounds, remote);
+        last(fit, remote);
+        let right = (fit.origin.x + fit.width * remote.cols as f32).round();
+        let bottom = (fit.origin.y + fit.height * remote.rows as f32).round();
+        assert!(right <= bounds.right() && bottom <= bounds.bottom());
+        assert!(right == bounds.right() || bottom == bounds.bottom());
+    }
 }

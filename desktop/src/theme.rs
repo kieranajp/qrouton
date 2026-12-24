@@ -1,6 +1,10 @@
-use gpui::{Div, FontWeight, Svg, div, prelude::*, px, rgb, svg};
+use gpui::{App, Div, FontFeatures, FontWeight, Svg, div, font, prelude::*, px, rgb, svg};
+use std::{
+    borrow::Cow,
+    sync::{LazyLock, OnceLock},
+};
 
-pub const TERMINAL: u32 = 0x181926;
+pub const SHELL: u32 = 0x1f2029;
 pub const CHROME: u32 = 0x181920;
 pub const PANEL: u32 = 0x282a35;
 pub const HOVER: u32 = 0x31333f;
@@ -17,14 +21,88 @@ pub const LAVENDER: u32 = 0xb7bdf8;
 pub const PINK: u32 = 0xf5bde6;
 pub const SKY: u32 = 0x91d7e3;
 pub const PEACH: u32 = 0xf5a97f;
-pub const MONO: &str = if cfg!(target_os = "macos") {
-    "Menlo"
-} else {
-    "DejaVu Sans Mono"
-};
+const SYSTEM: &str = ".SystemUIFont";
+static UI_FACE: OnceLock<&str> = OnceLock::new();
+const HEADING: &str = "Space Grotesk";
+const MONO: &str = "JetBrains Mono";
+static HEADING_FACE: OnceLock<&str> = OnceLock::new();
+static MONO_FACE: OnceLock<&str> = OnceLock::new();
 
-pub const ALERT: u32 = 0x302c38;
-pub const CURRENT: u32 = 0x3a4460;
+pub fn install_fonts(cx: &App) {
+    let system = cx.text_system();
+    let install = |name, fallback, files| {
+        if let Err(error) = system.add_fonts(files) {
+            eprintln!("Could not load {name}, using {fallback}: {error}");
+            return fallback;
+        }
+        let id = system.resolve_font(&font(name));
+        if system
+            .get_font_for_id(id)
+            .is_some_and(|face| face.family == name)
+        {
+            name
+        } else {
+            eprintln!("Could not resolve {name}, using {fallback}");
+            fallback
+        }
+    };
+    let mac = cfg!(target_os = "macos");
+    UI_FACE.get_or_init(|| {
+        if mac {
+            return SYSTEM;
+        }
+        // GPUI can map every weight of a missing or variable system face to regular.
+        [SYSTEM, "Noto Sans", "DejaVu Sans"]
+            .into_iter()
+            .find(|&family| {
+                let mut face = font(family);
+                let normal = system.resolve_font(&face);
+                face.weight = FontWeight::BOLD;
+                system.resolve_font(&face) != normal
+            })
+            .unwrap_or(SYSTEM)
+    });
+    HEADING_FACE.get_or_init(|| {
+        install(
+            HEADING,
+            if mac { ".SystemUIFont" } else { "Noto Sans" },
+            vec![Cow::Borrowed(include_bytes!(
+                "../assets/fonts/SpaceGrotesk-Bold.ttf"
+            ))],
+        )
+    });
+    MONO_FACE.get_or_init(|| {
+        install(
+            MONO,
+            if mac { "Menlo" } else { "DejaVu Sans Mono" },
+            vec![
+                Cow::Borrowed(include_bytes!("../assets/fonts/JetBrainsMono-Regular.ttf")),
+                Cow::Borrowed(include_bytes!("../assets/fonts/JetBrainsMono-Bold.ttf")),
+            ],
+        )
+    });
+}
+
+pub fn interface(el: Div) -> Div {
+    BODY.apply(el)
+        .font_family(*UI_FACE.get().unwrap_or(&SYSTEM))
+        .font_features(FIGURES.clone())
+}
+static FIGURES: LazyLock<FontFeatures> =
+    LazyLock::new(|| FontFeatures(vec![("tnum".into(), 1)].into()));
+static MACHINE: LazyLock<FontFeatures> = LazyLock::new(|| {
+    FontFeatures(vec![("tnum".into(), 1), ("calt".into(), 0), ("liga".into(), 0)].into())
+});
+pub fn mono_font() -> gpui::Font {
+    let mut face = font(*MONO_FACE.get().unwrap_or(&MONO));
+    face.features = MACHINE.clone();
+    face
+}
+pub fn mono(el: Div) -> Div {
+    el.font_family(*MONO_FACE.get().unwrap_or(&MONO))
+        .font_features(MACHINE.clone())
+}
+
 pub const TERMINAL_TEXT: u32 = 0xcad3f5;
 pub const BRIGHT: u32 = 0xf3f1ea;
 pub const QUIET: u32 = 0x9193a4;
@@ -91,19 +169,20 @@ pub const PAD: f32 = 8.;
 pub const COMPACT: f32 = 4.;
 pub const ICON_SIZE: f32 = 16.;
 pub const ICON_SMALL: f32 = 12.;
-pub const TILE: f32 = 26.;
-pub const OPTION_HEIGHT: f32 = 50.;
-pub const OPTION_GAP: f32 = 11.;
-pub const OPTION_PAD: f32 = 10.;
-pub const NAV_PAD: f32 = 7.;
+pub const TILE: f32 = 30.;
 pub const NAV_GAP: f32 = 9.;
-pub const NAV_LINE_GAP: f32 = 1.;
 pub const COUNT_GAP: f32 = 3.;
+pub const HEADER: f32 = 50.;
+pub const AGENT_MARGIN: f32 = 20.;
+pub const SUBJECT_GAP: f32 = 28.;
+pub const GROUP_GAP: f32 = 22.;
+pub const MAIN_GAP: f32 = 9.;
+pub const TAB_HEIGHT: f32 = 38.;
 pub const TAB_CAPTION_MAX: f32 = 144.;
-pub const BADGE_PAD: f32 = 5.;
-pub const BADGE_RADIUS: f32 = 3.;
-pub const NAV_HEIGHT: f32 = 66.;
-pub const RAIL_HEIGHT: f32 = 40.;
+pub const BADGE_PAD: f32 = 4.;
+pub const BADGE_RADIUS: f32 = 1.;
+pub const NAV_HEIGHT: f32 = 73.;
+pub const RAIL_HEIGHT: f32 = 60.;
 pub const SEARCH_PAD: f32 = 4.;
 
 #[derive(Clone, Copy)]
@@ -114,15 +193,17 @@ impl Metrics {
     }
 }
 pub const BODY: Metrics = Metrics(13., 18.);
-pub const CAPTION: Metrics = Metrics(12., 16.);
-pub const TITLE: Metrics = Metrics(22., 28.);
-pub const SUMMARY: Metrics = Metrics(16., 23.);
-pub const PROSE: Metrics = Metrics(14., 21.);
-pub const SUBHEAD: Metrics = Metrics(17., 24.);
-pub const CODE: Metrics = Metrics(12.5, 20.);
+pub const CAPTION: Metrics = Metrics(12., 17.);
+pub const SESSION: Metrics = Metrics(16., 20.);
+pub const TITLE: Metrics = Metrics(27., 32.);
+pub const PROSE: Metrics = Metrics(15., 23.);
+pub const SUBHEAD: Metrics = Metrics(17., 22.);
+pub const CODE: Metrics = Metrics(12., 18.);
+pub const TERMINAL: Metrics = Metrics(13., 22.);
+pub const LABEL: Metrics = Metrics(11.5, 17.);
+pub const SIDEBAR: Metrics = Metrics(11., 17.);
 pub const SEARCH: Metrics = Metrics(15., 22.);
-pub const PROMINENT: Metrics = Metrics(14., BODY.1);
-pub const BADGE: Metrics = Metrics(11., 16.);
+pub const BADGE: Metrics = Metrics(10., 15.);
 
 pub fn row() -> Div {
     div().flex().items_center().gap(px(GAP))
@@ -134,34 +215,22 @@ pub fn small() -> Div {
     CAPTION.apply(div()).text_color(rgb(DIM))
 }
 pub fn heading(metrics: Metrics) -> Div {
-    metrics
-        .apply(div())
-        .when(cfg!(target_os = "linux"), |el| el.font_family("Noto Sans"))
+    heading_text(metrics.apply(div()))
+}
+pub fn heading_text(el: Div) -> Div {
+    el.font_family(*HEADING_FACE.get().unwrap_or(&HEADING))
         .font_weight(FontWeight::BOLD)
         .text_color(rgb(BRIGHT))
 }
 pub fn title() -> Div {
     heading(TITLE)
 }
-pub fn header(focused: bool) -> Div {
+pub fn tab_header() -> Div {
     row()
         .flex_none()
-        .h(px(40.))
-        .bg(rgb(CHROME))
-        .px(px(8.))
-        .border_b_1()
-        .border_color(rgb(LINE))
-        .when(focused, |el| {
-            el.child(
-                div()
-                    .absolute()
-                    .top_0()
-                    .left_0()
-                    .right_0()
-                    .h(px(2.))
-                    .bg(rgb(BLUE)),
-            )
-        })
+        .h(px(TAB_HEIGHT))
+        .bg(rgb(0x121318))
+        .pr(px(PAD))
 }
 
 #[derive(Clone, Copy)]
@@ -182,6 +251,8 @@ pub enum Icon {
     Edit,
     Lock,
     Settings,
+    Menu,
+    Switch,
     Find,
     Split,
     Close,
@@ -206,6 +277,8 @@ pub fn icon(kind: Icon, color: u32) -> Svg {
         Icon::Failed | Icon::Close => "M4.5 4.5l7 7M11.5 4.5l-7 7",
         Icon::Edit => "M2.5 13.5l.8-3.3 8-8 2.5 2.5-8 8zM10 3.5l2.5 2.5",
         Icon::Lock => "M4 7h8v6H4zM5.5 7V5a2.5 2.5 0 0 1 5 0v2",
+        Icon::Menu => "M3 4h10M3 8h10M3 12h10",
+        Icon::Switch => "M2 5h11l-3-3M14 11H3l3 3",
         Icon::Settings => "M2 5h12M2 11h12M5 3v4M11 9v4",
         Icon::Find => "M10.5 10.5l3 3M11.5 7a4.5 4.5 0 1 1-9 0 4.5 4.5 0 0 1 9 0",
         Icon::Split => "M2 2.5h12v11H2zM8 2.5v11",
@@ -214,25 +287,9 @@ pub fn icon(kind: Icon, color: u32) -> Svg {
     svg().data(format!(r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16" width="16" height="16"><path d="{path}" fill="none" stroke="white" stroke-width="1.35" stroke-linecap="round" stroke-linejoin="round"/></svg>"#).as_bytes()).size(px(ICON_SIZE)).flex_none().text_color(rgb(color))
 }
 pub fn mark() -> Div {
-    div()
-        .size(px(ICON_SIZE))
-        .flex_none()
-        .child(
-            div()
-                .size(px(12.))
-                .rounded(px(2.))
-                .border(px(3.))
-                .border_color(rgb(GOLD)),
-        )
-        .child(
-            div()
-                .absolute()
-                .bottom_0()
-                .right_0()
-                .size(px(6.))
-                .rounded(px(1.))
-                .bg(rgb(PEACH)),
-        )
+    div().size(px(ICON_SIZE)).flex_none()
+        .child(svg().data(br#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16" width="16" height="16"><path d="M1.8 0H10.2A1.8 1.8 0 0 1 12 1.8V9H9V3H3V9H9V12H1.8A1.8 1.8 0 0 1 0 10.2V1.8A1.8 1.8 0 0 1 1.8 0Z" fill="white"/></svg>"#).size_full().text_color(rgb(GOLD)))
+        .child(div().absolute().bottom_0().right_0().size(px(6.)).rounded(px(1.)).bg(rgb(PEACH)))
 }
 pub fn sentence(text: &str) -> String {
     let mut letters = text.chars();
@@ -252,12 +309,12 @@ pub fn tag(text: &str) -> Div {
         _ => GOLD,
     };
     BADGE
-        .apply(div())
+        .apply(mono(div()))
         .flex_none()
         .bg(rgb(tone))
-        .text_color(rgb(TERMINAL))
-        .font_weight(gpui::FontWeight::SEMIBOLD)
+        .text_color(rgb(CHROME))
+        .font_weight(FontWeight::BOLD)
         .px(px(BADGE_PAD))
         .rounded(px(BADGE_RADIUS))
-        .child(sentence(text))
+        .child(text.to_uppercase())
 }

@@ -6,19 +6,26 @@ use crate::{
     input::Composition,
     session::{Action, Choice, Commands, State, View},
     strings,
-    switcher::label,
     terminal::{Pane, Target},
     theme::*,
-    ui::{self, ActionIcon, Button, Control, Status, Tone},
+    ui::{self, Button, Control, SessionContent, Status, Tone},
 };
 use gpui::{
-    Bounds, ClipboardItem, Context, CursorStyle, Div, EntityInputHandler, FocusHandle, MouseButton,
-    Pixels, Point, ScrollHandle, UTF16Selection, Window, div, prelude::*, px, rgb,
+    Animation, AnimationExt, Bounds, ClipboardItem, Context, CursorStyle, Div, EntityInputHandler,
+    FocusHandle, MouseButton, Pixels, Point, ScrollHandle, UTF16Selection, Window, div, prelude::*,
+    px, rgb,
 };
 use std::{cell::Cell, ops::Range, rc::Rc, sync::Arc};
 use tokio::sync::watch;
 
+const DIVIDER: f32 = 4.;
+const WORK_RIGHT: f32 = 8.;
+const WORK_BOTTOM: f32 = 15.;
+const MIN_PANE: f32 = 320.;
+const COMPARISON: f32 = 620.;
+
 pub struct Workbench {
+    pub(crate) session_rows: Vec<SessionContent>,
     pub(crate) view: View,
     last: Option<Arc<View>>,
     pub(crate) commands: Commands,
@@ -75,6 +82,7 @@ impl Workbench {
         })
         .detach();
         let mut this = Self {
+            session_rows: Vec::new(),
             view: View::default(),
             last: None,
             commands,
@@ -126,6 +134,16 @@ impl Workbench {
             .editor
             .switcher()
             .and_then(|model| model.position(&self.view.chrome.sessions));
+        if self.view.chrome.sessions != next.chrome.sessions
+            || self.view.chrome.stickers != next.chrome.stickers
+        {
+            self.session_rows = next
+                .chrome
+                .sessions
+                .iter()
+                .map(|session| SessionContent::new(session, &next.chrome.stickers))
+                .collect();
+        }
         self.view = next.as_ref().clone();
         self.last = Some(next);
         if let Editor::Switcher { model, .. } = &mut self.editor {
@@ -188,10 +206,7 @@ impl Workbench {
     }
 
     pub(crate) fn reconcile_documents(&mut self, cx: &mut Context<Self>) {
-        let wide = self.width >= 1220.
-            && self
-                .split
-                .is_none_or(|f| (self.width - self.rail_width()) * (1. - f) >= 620.);
+        let wide = self.work_width() >= COMPARISON;
         self.workspace.layout(&self.view, wide);
         if self
             .editor
@@ -247,30 +262,42 @@ impl Workbench {
         self.dismiss(cx);
         self.warning = Some("For settings and new sessions, run qrouton --desktop wails.".into());
     }
+    pub(crate) fn wide_rail(&self) -> bool {
+        self.width >= 1100.
+    }
     pub(crate) fn rail_width(&self) -> f32 {
-        if self.width >= 1230. { 250. } else { 56. }
+        if self.wide_rail() { 250. } else { 66. }
     }
     pub(crate) fn stacked(&self) -> bool {
-        self.width < 890.
+        self.width < 760.
     }
     pub(crate) fn agent_height(&self) -> f32 {
-        300f32.min(self.height * 0.46)
+        366f32.min(self.height * 0.46)
     }
-    pub(crate) fn agent_width(&self) -> f32 {
-        let room = self.width - self.rail_width();
+    fn split_room(&self) -> f32 {
+        self.width - self.rail_width() - WORK_RIGHT - DIVIDER
+    }
+    pub(crate) fn work_width(&self) -> f32 {
         if self.stacked() {
-            return room;
+            return self.width - self.rail_width() - WORK_RIGHT;
         }
-        let default = if self.comparing() {
-            (room - 750.).max(440.)
-        } else if room >= 1080. {
-            room - 640.
+        let room = self.split_room();
+        let preferred = if self.workspace.comparison_requested(&self.view) {
+            750f32.min((room - 440.).max(COMPARISON))
         } else {
-            (room * 0.43).max(380.)
+            (room * 0.57).min(640.)
         };
         self.split
-            .map_or(default, |f| room * f)
-            .clamp(320., room - 320.)
+            .map_or(preferred, |fraction| room * (1. - fraction))
+            .clamp(MIN_PANE, room - MIN_PANE)
+            .round()
+    }
+    pub(crate) fn agent_width(&self) -> f32 {
+        if self.stacked() {
+            self.width - self.rail_width()
+        } else {
+            self.split_room() - self.work_width()
+        }
     }
     fn comparing(&self) -> bool {
         self.workspace.comparison(&self.view).is_some()
@@ -293,7 +320,7 @@ impl Workbench {
     }
     fn terminal(&self, p: &Pane, cx: &mut Context<Self>) -> Div {
         let active = self.view.active == p.target.id;
-        let mut body = column().flex_1().bg(rgb(TERMINAL)).overflow_hidden();
+        let mut body = column().flex_1().bg(rgb(p.ground)).overflow_hidden();
         if let Some(code) = p.exit {
             body = body.child(
                 Status(
@@ -336,17 +363,52 @@ impl Workbench {
         body.child(
             column()
                 .flex_1()
-                .px(px(16.))
-                .py(px(12.))
+                .px(px(if p.target.id == self.view.chrome.terminal {
+                    AGENT_MARGIN
+                } else {
+                    16.
+                }))
+                .py(px(14.))
                 .overflow_hidden()
                 .child(grid(p.clone(), self.typing(&p.target.id), self, cx)),
         )
     }
     fn agent(&self, cx: &mut Context<Self>) -> Div {
         let c = &self.view.chrome;
-        let active = self.typing(&c.terminal);
         let width = self.agent_width();
-        let mut bar = header(active).gap(px(4.));
+        let title = c
+            .sessions
+            .iter()
+            .zip(&self.session_rows)
+            .find(|(s, _)| s.slug == c.slug)
+            .map(|(_, row)| row.name.clone())
+            .unwrap_or_else(|| c.slug.clone().into());
+        let bar = row()
+            .flex_none()
+            .h(px(HEADER))
+            .pl(px(AGENT_MARGIN))
+            .pr(px(14.))
+            .gap(px(MAIN_GAP))
+            .justify_between()
+            .child(self.bind(
+                Control::title("title", "Switch session", title),
+                Intent::Switch,
+                cx,
+            ))
+            .child(
+                self.bind(
+                    Control::dropdown(
+                        "documents",
+                        "Documents",
+                        c.documents.len(),
+                        !self.wide_rail() || width < 440.,
+                    )
+                    .latched(matches!(self.popup, Some(Popup::Docs))),
+                    Intent::Documents,
+                    cx,
+                ),
+            );
+        let mut workflow = row().flex_none().gap(px(18.)).min_h(px(24.));
         let stages = c.stages.as_ref();
         let current = c.stages_live.as_ref();
         let visible = [
@@ -374,48 +436,112 @@ impl Workbench {
             .rposition(|s| s.3)
             .or_else(|| visible.iter().rposition(|s| s.2));
         if c.mode == "RPI" {
-            for (i, (name, color, exists, live)) in visible.into_iter().enumerate() {
-                if width < 490. && Some(i) != last {
-                    continue;
-                }
-                let stage = div()
-                    .flex_none()
-                    .size(px(9.))
-                    .rounded(px(2.))
+            for (i, (name, colour, done, live)) in visible.into_iter().enumerate() {
+                let show_name = width >= 432. || Some(i) == last.or(Some(0));
+                let square = div()
+                    .size(px(8.))
                     .border_1()
-                    .border_color(rgb(if exists || live { color } else { DIM }))
-                    .when(exists, |d| d.bg(rgb(color)));
-                bar = bar.child(
-                    row().pl(px(6.)).child(stage).child(
-                        div()
-                            .when(live, |d| d.font_weight(gpui::FontWeight::BOLD))
-                            .text_color(rgb(if exists || live { TEXT } else { DIM }))
-                            .child(name),
-                    ),
+                    .border_color(rgb(if done || live { colour } else { QUIET }))
+                    .when(done, |d| d.bg(rgb(colour)))
+                    .when(live, |d| {
+                        d.child(
+                            div()
+                                .absolute()
+                                .inset(px(-4.))
+                                .border_1()
+                                .border_color(rgb(colour)),
+                        )
+                    });
+                let square = if live {
+                    square
+                        .with_animation(
+                            name,
+                            Animation::new(std::time::Duration::from_millis(2400))
+                                .repeat_synced()
+                                .with_max_fps(24.),
+                            |el, t| el.opacity(0.675 + 0.325 * (t * std::f32::consts::TAU).cos()),
+                        )
+                        .into_any_element()
+                } else {
+                    square.into_any_element()
+                };
+                let state = match (name, done) {
+                    ("Plan", true) => "written",
+                    ("Plan", false) => "not written yet",
+                    (_, true) => "finished",
+                    (_, false) => "unfinished",
+                };
+                let label = format!(
+                    "{name}, {state}{}",
+                    if live { ", agent running" } else { "" }
                 );
-                if i < 2 && width >= 490. {
-                    bar = bar.child(icon(Icon::Right, DIM).size(px(ICON_SMALL)));
-                }
+                workflow = workflow.child(
+                    LABEL
+                        .apply(mono(row()))
+                        .id(name)
+                        .role(gpui::Role::Group)
+                        .aria_label(label.clone())
+                        .tooltip(move |_, cx| cx.new(|_| ui::Tooltip(label.clone().into())).into())
+                        .gap(px(8.))
+                        .text_color(rgb(if live {
+                            BRIGHT
+                        } else if done {
+                            DIM
+                        } else {
+                            QUIET
+                        }))
+                        .child(square)
+                        .when(show_name, |d| d.child(name)),
+                );
             }
+        } else {
+            workflow = workflow.child(LABEL.apply(mono(small())).child("Open-ended"));
         }
-        if c.mode != "RPI" || width < 490. && last.is_none() {
-            bar = bar.child(div().pl_2().truncate().child(self.provider().to_owned()));
+        let provider = self.provider().to_owned();
+        let mut controls = row()
+            .flex_none()
+            .gap(px(MAIN_GAP))
+            .pl(px(AGENT_MARGIN))
+            .pr(px(14.))
+            .child(workflow)
+            .child(
+                small()
+                    .min_w_0()
+                    .flex_1()
+                    .truncate()
+                    .text_right()
+                    .id("provider-name")
+                    .when(
+                        self.typing(&c.terminal) && self.view.current().is_some_and(Pane::writable),
+                        |d| {
+                            d.text_color(rgb(BRIGHT))
+                                .font_weight(gpui::FontWeight::MEDIUM)
+                        },
+                    )
+                    .child(provider.clone())
+                    .tooltip(move |_, cx| cx.new(|_| ui::Tooltip(provider.clone().into())).into()),
+            );
+        if let Some(pane) = self.view.current().filter(|p| p.ready() && p.writable()) {
+            let target = pane.target.clone();
+            let mut release = Control::button(
+                format!("release-{target:?}"),
+                strings::RELEASE,
+                Button::Neutral,
+            )
+            .size(ui::KeySize::Small);
+            if target.id != c.terminal {
+                release = release.hint("shell".into());
+            }
+            controls = controls.child(self.bind(release, Intent::Release(target), cx));
         }
-        bar = bar.child(div().flex_1()).child(
-            self.bind(
-                Control::dropdown("documents", "Documents", c.documents.len())
-                    .latched(matches!(self.popup, Some(Popup::Docs))),
-                Intent::Documents,
-                cx,
-            ),
-        );
         let mut left = column()
             .flex_none()
             .overflow_hidden()
-            .bg(rgb(TERMINAL))
+            .bg(rgb(CHROME))
             .when(self.stacked(), |d| d.h(px(self.agent_height())))
             .when(!self.stacked(), |d| d.w(px(width)))
-            .child(bar);
+            .child(bar)
+            .child(controls);
         if let Some(p) = self.view.panes.iter().find(|p| p.target.id == c.terminal) {
             left = left.child(self.terminal(p, cx));
         } else {
@@ -440,18 +566,20 @@ impl Workbench {
     fn session(&self, cx: &mut Context<Self>) -> Div {
         let selected = self.view.selected_tab().unwrap_or_default();
         let tab = self.view.surfaces.tabs.iter().find(|t| t.id == selected);
-        let focused = self.workspace.reading().is_some()
-            || self.editor.finding().is_some()
-            || self.typing(selected);
         let mut work = column()
             .flex_1()
+            .mt(px(8.))
+            .mr(px(WORK_RIGHT))
+            .mb(px(WORK_BOTTOM))
+            .rounded(px(RADIUS))
+            .bg(rgb(PANEL))
+            .shadow(vec![
+                gpui::BoxShadow::new(px(0.), px(7.), gpui::black().opacity(0.48)),
+                gpui::BoxShadow::new(px(0.), px(6.), rgb(RAISED).into()),
+            ])
             .overflow_hidden()
-            .child(self.tabs(focused, cx));
-        let room = if self.stacked() {
-            self.agent_width()
-        } else {
-            self.width - self.rail_width() - self.agent_width()
-        };
+            .child(self.tabs(cx));
+        let room = self.work_width();
         match tab.map(|t| t.kind.as_str()) {
             Some("terminal") => {
                 if let Some(p) = self.view.panes.iter().find(|p| p.target.id == selected) {
@@ -482,8 +610,7 @@ impl Workbench {
             .debug_selector(|| "divider".to_owned())
             .cursor(CursorStyle::ResizeColumn)
             .flex_none()
-            .w(px(3.))
-            .bg(rgb(LINE))
+            .w(px(DIVIDER))
             .hover(|el| el.bg(rgb(BLUE)))
             .on_mouse_down(
                 MouseButton::Left,
@@ -496,77 +623,13 @@ impl Workbench {
             .child(divider)
             .child(work)
     }
-    fn titlebar(&self, cx: &mut Context<Self>) -> Div {
-        let c = &self.view.chrome;
-        let title = c
-            .sessions
-            .iter()
-            .find(|s| s.slug == c.slug)
-            .map(label)
-            .unwrap_or(strings::TITLE);
-        let hint = if cfg!(target_os = "macos") {
-            "⌘K"
-        } else if self.workspace.reading().is_some() || self.view.current().is_none() {
-            "Ctrl+K"
-        } else {
-            "Ctrl+Shift+K"
-        };
-        let mut bar = row()
-            .h(px(44.))
-            .flex_none()
-            .px(px(8.))
-            .border_b_1()
-            .border_color(rgb(LINE))
-            .bg(rgb(CHROME))
-            .child(self.bind(
-                Control::button("switch", "Switch session", Button::Neutral).shortcut(hint),
-                Intent::Switch,
-                cx,
-            ))
-            .child(div().flex_1())
-            .child(self.bind(
-                Control::title("title", "Switch session", title.to_owned()),
-                Intent::Switch,
-                cx,
-            ))
-            .child(div().flex_1());
-        if let Some(pane) = self.view.current().filter(|p| p.ready() && p.writable()) {
-            let target = pane.target.clone();
-            let mut release = Control::button(
-                format!("release-{target:?}"),
-                strings::RELEASE,
-                Button::Neutral,
-            );
-            if self.width >= 820. {
-                release = release.hint(if target.id == self.view.chrome.terminal {
-                    self.provider().to_owned()
-                } else {
-                    "shell".into()
-                });
-            }
-            bar = bar.child(self.bind(release, Intent::Release(target), cx));
-        }
-        bar.child(
-            self.bind(
-                Control::icon(
-                    "app",
-                    "Settings and Quit",
-                    ActionIcon::Settings,
-                    (self.width >= 900.).then_some("Settings"),
-                )
-                .latched(matches!(self.popup, Some(Popup::App))),
-                Intent::AppMenu,
-                cx,
-            ),
-        )
-    }
 }
 impl Render for Workbench {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let previous = self.width;
         self.width = window.viewport_size().width.into();
         self.height = window.viewport_size().height.into();
-        let wide = self.rail_width() > 100.;
+        let wide = self.wide_rail();
         if self.width != previous {
             self.reconcile_documents(cx);
         }
@@ -578,6 +641,7 @@ impl Render for Workbench {
             .role(gpui::Role::Group)
             .aria_label(strings::TITLE)
             .size_full()
+            .bg(rgb(CHROME))
             .overflow_hidden()
             .tab_group()
             .track_focus(&self.focus)
@@ -590,9 +654,9 @@ impl Render for Workbench {
             .on_mouse_move(cx.listener(|this, e: &gpui::MouseMoveEvent, _, cx| {
                 if this.dragging && e.pressed_button == Some(MouseButton::Left) && !this.stacked() {
                     this.split = Some(
-                        ((f32::from(e.position.x) - this.rail_width())
-                            / (this.width - this.rail_width()))
-                        .clamp(0.2, 0.8),
+                        (f32::from(e.position.x) - this.rail_width() - DIVIDER / 2.)
+                            .clamp(MIN_PANE, this.split_room() - MIN_PANE)
+                            / this.split_room(),
                     );
                     this.reconcile_documents(cx);
                     cx.notify();
@@ -608,8 +672,7 @@ impl Render for Workbench {
                     }
                     this.workspace.end_drag();
                 }),
-            )
-            .child(self.titlebar(cx));
+            );
         let mut detail = column().flex_1().overflow_hidden();
         match &self.view.status {
             State::Connecting => detail = detail.p_6().child(strings::CONNECTING),

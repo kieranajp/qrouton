@@ -3,9 +3,11 @@ use gpui::{
     WindowOptions, div, prelude::*, px, size,
 };
 use qrouton_gpui::ui::{
-    self, ActionIcon, Button, Control, KeySize, MenuItem, Navigation, OptionRow, Status, Tab,
+    self, ActionIcon, Button, Control, KeySize, MenuItem, OptionRow, SessionContent, Status, Tab,
     TabIcon, Tone,
 };
+
+use qrouton_rpc::v1::{AgentSummary, SessionRepo, SessionRow, Sticker, TodoRollup};
 
 const PROJECT: &str = "Prevent duplicate refunds in Harbour";
 struct Gallery {
@@ -149,29 +151,88 @@ impl Render for Gallery {
             }));
             tabs = tabs.child(ui::tab_group(("sample", index), tab, None));
         }
-        let navigation = |selected| Navigation {
-            name: PROJECT.into(),
-            initials: "PR".into(),
-            detail: "Harbour +2".into(),
-            status: if selected {
-                Status("Working".into(), Tone::Working)
-            } else {
-                Status("Needs you".into(), Tone::Warning)
-            },
-            documents: 8,
-            todos: 2,
-            sticker: None,
-            selected,
-        };
-        let rail = row()
-            .child(div().w(px(235.)).child(activate(
-                Control::navigation("wide", navigation(true), true),
-                PROJECT,
-            )))
-            .child(div().w(px(44.)).child(activate(
-                Control::navigation("compact", navigation(false), false),
-                PROJECT,
-            )));
+        let mut rail = row();
+        let mut samples = Vec::new();
+        for (index, (name, repo, state, symbol, colour, docs, todos)) in [
+            (PROJECT, "payments-api", "working", "star", "blue", 3, 1),
+            (
+                "Invoice PDF layout",
+                "merchant-web",
+                "needs_you",
+                "question",
+                "orange",
+                2,
+                0,
+            ),
+            (
+                "Settle ledger rounding",
+                "ledger",
+                "unread",
+                "bookmark",
+                "green",
+                4,
+                0,
+            ),
+            ("Rotate staging keys", "infra", "idle", "", "", 1, 2),
+            (
+                "Rerun the longest failing request against the staging environment",
+                "webhooks",
+                "failed",
+                "",
+                "",
+                112,
+                99,
+            ),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            let session = SessionContent::new(
+                &SessionRow {
+                    slug: name.into(),
+                    name: name.into(),
+                    docs,
+                    repos: vec![SessionRepo {
+                        name: repo.into(),
+                        ..Default::default()
+                    }],
+                    summary: Some(AgentSummary {
+                        state: state.into(),
+                        running: true,
+                        attention: if state == "unread" {
+                            "unread".into()
+                        } else {
+                            String::new()
+                        },
+                        ..Default::default()
+                    }),
+                    sticker: symbol.into(),
+                    todos: Some(TodoRollup {
+                        open: todos,
+                        ..Default::default()
+                    }),
+                    ..Default::default()
+                },
+                &[Sticker {
+                    id: symbol.into(),
+                    symbol: symbol.into(),
+                    colour: colour.into(),
+                    ..Default::default()
+                }],
+            );
+            rail = rail.child(
+                row()
+                    .child(div().w(px(230.)).child(activate(
+                        Control::navigation(("wide", index), &session, index == 0, true),
+                        name,
+                    )))
+                    .child(div().w(px(48.)).child(activate(
+                        Control::navigation(("compact", index), &session, index == 0, false),
+                        name,
+                    ))),
+            );
+            samples.push(session);
+        }
         let mut options = div()
             .flex()
             .flex_col()
@@ -182,14 +243,7 @@ impl Render for Gallery {
             let item = Control::option(
                 ("option", index),
                 OptionRow {
-                    name: name.into(),
-                    detail: (index == 1).then(|| {
-                        (
-                            "PR".into(),
-                            "Harbour +2".into(),
-                            Status("Working".into(), Tone::Working),
-                        )
-                    }),
+                    session: (index == 1).then_some(&samples[0]),
                     selected: index == self.option,
                     index,
                     count: 2,
@@ -263,7 +317,7 @@ impl Render for Gallery {
                         PROJECT,
                     ))
                     .child(activate(
-                        Control::dropdown("docs", "Documents", 8),
+                        Control::dropdown("docs", "Documents", 8, false),
                         "Documents",
                     )),
             )
@@ -316,6 +370,7 @@ impl Render for Gallery {
 }
 fn main() {
     gpui_platform::application().run(|cx: &mut App| {
+        qrouton_gpui::ui::install_fonts(cx);
         qrouton_gpui::motion::follow_desktop(cx);
         cx.on_window_closed(|cx, _| cx.quit()).detach();
         let bounds = Bounds::centered(None, size(px(660.), px(860.)), cx);

@@ -307,10 +307,16 @@ impl Workspace {
             && (view.selected_tab() == Some(id) || self.comparison(view) == Some(id))
     }
 
+    pub fn comparison_requested(&self, view: &View) -> bool {
+        self.companion.as_deref().is_some_and(|id| {
+            view.selected_tab()
+                .is_some_and(|current| id != current && view.documents.contains_key(current))
+        })
+    }
     pub fn comparison(&self, view: &View) -> Option<&str> {
-        let id = self.companion.as_deref()?;
-        let current = view.selected_tab()?;
-        (self.wide && id != current && view.documents.contains_key(current)).then_some(id)
+        self.companion
+            .as_deref()
+            .filter(|_| self.wide && self.comparison_requested(view))
     }
 
     fn compare(&mut self, id: &str) {
@@ -416,12 +422,14 @@ impl Workbench {
         let held = self.workspace.companion.as_deref() == Some(id);
         bar = bar
             .child(
-                small()
+                LABEL
+                    .apply(mono(small()))
                     .min_w_0()
                     .flex_1()
-                    .font_family(MONO)
                     .truncate()
-                    .child(name),
+                    .id("document-source")
+                    .child(name.clone())
+                    .tooltip(move |_, cx| cx.new(|_| ui::Tooltip(name.clone().into())).into()),
             )
             .child(self.bind(
                 Control::icon("find", "Find in document", ActionIcon::Find, None),
@@ -478,7 +486,7 @@ impl Workbench {
                     .pb(px(10.))
                     .border_b_1()
                     .border_color(rgb(EDGE))
-                    .child(div().font_weight(FontWeight::BOLD).child(count))
+                    .child(div().font_weight(FontWeight::SEMIBOLD).child(count))
                     .child(
                         div()
                             .text_color(rgb(GREEN))
@@ -576,7 +584,7 @@ impl Workbench {
             row = if matches!(line.style, Style::Body | Style::Heading(_)) {
                 PROSE.apply(row)
             } else {
-                CODE.apply(row.font_family(MONO))
+                CODE.apply(mono(row))
             };
             if patch
                 && !raw
@@ -597,9 +605,9 @@ impl Workbench {
                     .py(px(8.))
                     .border_b_1()
                     .border_color(rgb(LINE)),
-                Style::Heading(level) => (if level == 1 { TITLE } else { SUBHEAD })
-                    .apply(row.font_weight(FontWeight::BOLD))
-                    .py(px(6.)),
+                Style::Heading(level) => {
+                    heading_text((if level == 1 { TITLE } else { SUBHEAD }).apply(row)).py(px(6.))
+                }
                 Style::Added => row.bg(rgb(ADDITION)).text_color(rgb(GREEN)),
                 Style::Removed => row.bg(rgb(DELETION)).text_color(rgb(RED)),
                 Style::Hunk => row.bg(rgb(CHROME)).text_color(rgb(BLUE)).py(px(4.)),
@@ -680,7 +688,7 @@ impl Workbench {
                         this.edit_menu(e.position, cx)
                     });
                 })
-                .child(styled)
+                .child(div().min_w_0().flex_1().child(styled))
                 .into_any_element()
         })
         .flex_1()

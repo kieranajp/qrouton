@@ -372,6 +372,11 @@ impl Terminals {
                 .cache
                 .entry(id.clone())
                 .or_insert_with(|| Terminal::new(id.clone(), info.lifetime.clone(), size));
+            t.pane.ground = if *id == view.chrome.terminal {
+                crate::theme::CHROME
+            } else {
+                crate::theme::SHELL
+            };
             t.pane.started = info.size.is_some();
             if !self.visible.contains(id) {
                 t.pane.screen.lock().unwrap().fit(size);
