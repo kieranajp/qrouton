@@ -36,10 +36,15 @@ func TestModesSurviveOutputThatHasLeftTheRing(t *testing.T) {
 		{"set once", []string{"\x1b[?2004h"}, "\x1b[?2004h"},
 		{"turned off", []string{"\x1b[?2004h", "\x1b[?2004l"}, ""},
 		{"split between reads", []string{"\x1b[?20", "04h"}, "\x1b[?2004h"},
-		{"several at once", []string{"\x1b[?1003;1006;1;1004h"}, "\x1b[?1h\x1b[?1003h\x1b[?1004h\x1b[?1006h"},
+		{"several at once", []string{"\x1b[?1003;1006;1;1004h"}, "\x1b[?1h\x1b[?1004h\x1b[?1003h\x1b[?1006h"},
 		{"not kept", []string{"\x1b[?25h\x1b[4h\x1b[?2004$p"}, ""},
 		{"full reset", []string{"\x1b[?2004h\x1bc"}, ""},
 		{"soft reset", []string{"\x1b[?2004h\x1b[!p"}, ""},
+		{"any mouse reset ends them all", []string{"\x1b[?1000h\x1b[?1003h\x1b[?1003l"}, ""},
+		{"the last mouse report wins", []string{"\x1b[?1003h\x1b[?1000h"}, "\x1b[?1000h"},
+		{"the last mouse encoding wins", []string{"\x1b[?1006h\x1b[?1016h"}, "\x1b[?1016h"},
+		{"any encoding reset ends both", []string{"\x1b[?1006h\x1b[?1016h\x1b[?1006l"}, ""},
+		{"soft reset leaves the mouse", []string{"\x1b[?1h\x1b[?1002;1006h\x1b[!p"}, "\x1b[?1002h\x1b[?1006h"},
 		{"after a long string", []string{"\x1b]52;c;" + string(bytes.Repeat([]byte("A"), 9000)) + "\x07\x1b[?2004h"}, "\x1b[?2004h"},
 	} {
 		if got := replayedModes(t, tc.writes...); got != tc.want {

@@ -118,7 +118,7 @@ func Run(opts Options) error {
 	r.register(application.NewService(updates))
 	if opts.Host != "" {
 		opts.remote = newRemoteLink(opts.Host, hooksInto(r, opts.Host), machine.announce)
-		opts.remote.asker, opts.remote.ask = opts.Asker, machine.ask
+		opts.remote.asker, opts.remote.machine = opts.Asker, machine
 		machine.link = opts.remote
 	}
 	r.register(application.NewService(machine))

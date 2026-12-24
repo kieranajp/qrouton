@@ -36,9 +36,9 @@ type remoteLink struct {
 	redial func()
 	// changed runs after what the link says has changed.
 	changed func()
-	// asker takes the first connection's questions, and ask those after Retry.
-	asker string
-	ask   remote.Ask
+	// asker takes the first connection's questions, and machine those after Retry.
+	asker   string
+	machine *Machine
 
 	mu sync.Mutex
 	// first is the connection opened before there was a client to use it.
@@ -110,16 +110,13 @@ func (l *remoteLink) open(ctx context.Context, clicked bool) (net.Conn, error) {
 		defer cancel()
 		return remote.Open(ctx, l.host, "")
 	}
-	ctx, cancel := context.WithCancel(ctx)
-	defer cancel()
-	asker, stop, err := remote.Listen(ctx, func(ctx context.Context, question string) (string, bool) {
-		answer, ok := l.ask(ctx, question)
-		// ssh would only ask again, unless it was ssh that gave up on the question.
-		if !ok && ctx.Err() == nil {
-			cancel()
-		}
-		return answer, ok
-	})
+	ctx, end, err := l.machine.begin(ctx, false)
+	if err != nil {
+		// A Connect is under way, so this Retry gives way like a cancelled one.
+		return nil, context.Canceled
+	}
+	defer end()
+	asker, stop, err := remote.Listen(ctx, l.machine.ask)
 	if err != nil {
 		return nil, err
 	}

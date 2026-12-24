@@ -9,9 +9,12 @@ import (
 )
 
 // keptModes are the private modes a program sets once and relies on after its
-// output has left the ring: application cursor keys, mouse reports, focus
-// reports and bracketed paste. The widest mouse report comes last, since it wins.
-var keptModes = []int{1, 1000, 1002, 1003, 1004, 1006, 2004}
+// output has left the ring: application cursor keys, focus reports, bracketed
+// paste and the mouse.
+var keptModes = slices.Concat([]int{1, 1004, 2004}, mouseReports, mouseEncodings)
+
+// As in xterm, one mode of each is on at a time, and resetting any turns it off.
+var mouseReports, mouseEncodings = []int{9, 1000, 1002, 1003}, []int{1006, 1016}
 
 // modeTracker follows a terminal's output, so a sequence may span two writes.
 type modeTracker struct {
@@ -36,13 +39,25 @@ func (m *modeTracker) write(b []byte) {
 func (m *modeTracker) csi(cmd ansi.Cmd, params ansi.Params) {
 	switch {
 	case cmd.Final() == 'p' && cmd.Intermediate() == '!':
-		clear(m.set)
+		// xterm's soft reset leaves the mouse alone.
+		m.drop(1, 1004, 2004)
 	case cmd.Prefix() == '?' && cmd.Intermediate() == 0 && (cmd.Final() == 'h' || cmd.Final() == 'l'):
 		params.ForEach(0, func(_, mode int, _ bool) {
-			if slices.Contains(keptModes, mode) {
-				m.set[mode] = cmd.Final() == 'h'
+			for _, group := range [][]int{mouseReports, mouseEncodings, {mode}} {
+				if slices.Contains(group, mode) {
+					m.drop(group...)
+				}
+			}
+			if slices.Contains(keptModes, mode) && cmd.Final() == 'h' {
+				m.set[mode] = true
 			}
 		})
+	}
+}
+
+func (m *modeTracker) drop(modes ...int) {
+	for _, mode := range modes {
+		delete(m.set, mode)
 	}
 }
 

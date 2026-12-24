@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"log"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strconv"
 	"strings"
@@ -15,6 +16,7 @@ import (
 	"time"
 
 	"github.com/kieranajp/qrouton/internal/config"
+	"github.com/kieranajp/qrouton/internal/remote"
 	"github.com/kieranajp/qrouton/internal/workbench"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
@@ -77,6 +79,7 @@ func remoteWindow(t *testing.T, a *adapterWorkbench) (*remoteLink, *workbenchCli
 	t.Helper()
 	r := newFakeRenderer()
 	link := newRemoteLink("forge", hooksInto(r, "forge"), func() {})
+	link.machine = &Machine{host: "forge", link: link, emit: r.Emit, quit: func() {}}
 	in, err := dialHost(link, "", r.Emit, newLocalClient(r, a.boot, nil))
 	if err != nil {
 		t.Fatal(err)
@@ -259,8 +262,7 @@ func TestARemoteWindowAsksOnlyAfterRetry(t *testing.T) {
 	log.SetOutput(logged)
 	t.Cleanup(func() { log.SetOutput(os.Stderr) })
 	link, _, r := remoteWindow(t, a)
-	machine := &Machine{host: "forge", link: link, emit: r.Emit, quit: func() {}}
-	link.ask = machine.ask
+	machine := link.machine
 	asks := func(question string) func() bool { return func() bool { return machine.View().Question == question } }
 
 	const secret = "throwaway-open-sesame"
@@ -293,6 +295,106 @@ answer=$("$SSH_ASKPASS" "Passphrase: ") || { answer=$("$SSH_ASKPASS" "Again: ");
 	if strings.Contains(logged.String()+fmt.Sprint(r.events, r.alerts), secret) {
 		t.Fatal("the passphrase was written down")
 	}
+}
+
+// askedElsewhere stands in for the new window, whose ssh asks through asker.
+func askedElsewhere(t *testing.T, asker, question string) string {
+	t.Helper()
+	cmd := exec.Command(os.Args[0], question)
+	cmd.Env = append(os.Environ(), remote.AskpassEnvVar+"="+asker)
+	answer, _ := cmd.Output()
+	return strings.TrimSpace(string(answer))
+}
+
+// Catches one attempt's question shown in another's dialog, its ssh given the
+// other's answer, and a clean-up that takes the other's question away.
+func TestARemoteWindowHasOneAttemptThatMayAsk(t *testing.T) {
+	a, _ := hosted(t)
+	publish(t, a)
+	ssh := newFakeSSH(t)
+	link, _, r := remoteWindow(t, a)
+	machine := link.machine
+	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
+	late, given := filepath.Join(ssh.dir, "late"), filepath.Join(ssh.dir, "given")
+	ssh.does(t, fmt.Sprintf(`if [ -z "$SSH_ASKPASS" ]; then echo 'Permission denied (publickey).' >&2; exit 255; fi
+while [ ! -e %q ]; do sleep 0.02; done
+answer=$("$SSH_ASKPASS" "A: ") && echo "$answer" >> %q
+exit 255`, late, given))
+	ssh.drop(t)
+	waitFor(t, "the refusal", func() bool { return strings.Contains(link.message(), "Permission denied") })
+	question := func(want string) func() bool { return func() bool { return machine.View().Question == want } }
+	retry := func() (gone func() bool) {
+		before := len(ssh.runs())
+		go machine.Retry()
+		waitFor(t, "the retry", func() bool { return len(ssh.runs()) > before })
+		pid, _ := strconv.Atoi(ssh.runs()[before])
+		return func() bool { return errors.Is(syscall.Kill(pid, 0), syscall.ESRCH) }
+	}
+
+	gone := retry()
+	answered := make(chan string, 1)
+	machine.opener = scriptedOpener(func(_ context.Context, _, asker string) error {
+		if !gone() {
+			t.Error("the retry's ssh was still running beside the new connection's")
+		}
+		if err := os.WriteFile(late, nil, 0o600); err != nil {
+			t.Error(err)
+		}
+		answered <- askedElsewhere(t, asker, "B: ")
+		return errors.New("no B")
+	})
+	done := make(chan error, 1)
+	go func() { done <- machine.Connect("b") }()
+	waitFor(t, "B's question", question("B: "))
+	for range 60 {
+		if !question("B: ")() {
+			t.Fatalf("B's dialog came to show %q", machine.View().Question)
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+	machine.Answer("for b")
+	if got := <-answered; got != "for b" {
+		t.Fatalf("B's ssh was answered %q", got)
+	}
+	if <-done; machine.View().Connecting {
+		t.Fatal("the failed connection never ended")
+	}
+
+	for name, leave := range map[string]func(){
+		"this computer": func() { _ = machine.Connect("") },
+		"a new host":    func() { _ = machine.Connect("b") },
+		"cancel":        machine.Cancel,
+		"quit":          machine.quitWith(func() {}, r),
+	} {
+		gone := retry()
+		waitFor(t, "A's question before "+name, question("A: "))
+		machine.opener = scriptedOpener(func(context.Context, string, string) error {
+			if !gone() || !question("")() {
+				t.Errorf("%s opened a window with the retry still asking", name)
+			}
+			return errors.New("no window")
+		})
+		leave()
+		waitFor(t, name+" to end the retry", func() bool { return gone() && question("")() })
+	}
+
+	started := make(chan struct{})
+	machine.opener = scriptedOpener(func(ctx context.Context, _, _ string) error {
+		close(started)
+		<-ctx.Done()
+		return ctx.Err()
+	})
+	go func() { done <- machine.Connect("b") }()
+	<-started
+	retry()
+	if err := <-done; !errors.Is(err, context.Canceled) {
+		t.Fatalf("Retry left the connection to B with %v", err)
+	}
+	waitFor(t, "A's question after Retry", question("A: "))
+	if body, err := os.ReadFile(given); err == nil {
+		t.Fatalf("A's ssh was answered %q", body)
+	}
+	machine.Cancel()
 }
 
 type lockedLog struct {

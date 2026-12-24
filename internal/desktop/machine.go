@@ -30,12 +30,42 @@ type Machine struct {
 	emit emitter
 	quit func()
 
-	mu     sync.Mutex
-	cancel context.CancelFunc
-	// question, its answers and refuse are set while ssh waits.
+	// turn is held by the one attempt that may ask, until its ssh has gone.
+	turn sync.Mutex
+
+	mu         sync.Mutex
+	connecting bool
+	cancel     context.CancelFunc
+	// question and its answers are set while ssh waits.
 	question string
 	answers  chan string
-	refuse   context.CancelFunc
+}
+
+// begin takes over from a Retry that may ask, but never from a Connect. No
+// question or answer can then cross from one attempt to another.
+func (m *Machine) begin(ctx context.Context, connect bool) (context.Context, func(), error) {
+	ctx, cancel := context.WithCancel(ctx)
+	m.mu.Lock()
+	if m.connecting {
+		m.mu.Unlock()
+		cancel()
+		return nil, nil, ErrConnecting
+	}
+	if m.cancel != nil {
+		m.cancel()
+	}
+	m.connecting, m.cancel = connect, cancel
+	m.mu.Unlock()
+	m.turn.Lock()
+	return ctx, func() {
+		cancel()
+		if connect {
+			m.mu.Lock()
+			m.connecting = false
+			m.mu.Unlock()
+		}
+		m.turn.Unlock()
+	}, nil
 }
 
 func (m *Machine) View() MachineView {
@@ -45,7 +75,7 @@ func (m *Machine) View() MachineView {
 	}
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	view.Connecting, view.Question = m.cancel != nil, m.question
+	view.Connecting, view.Question = m.connecting, m.question
 	return view
 }
 
@@ -63,23 +93,14 @@ func (m *Machine) announce() { m.emit(machineEvent, m.View()) }
 // Connect opens a window on host, or on this computer when host is empty, and
 // quits this one once it is up. After an error this window carries on.
 func (m *Machine) Connect(host string) error {
-	ctx, cancel := context.WithCancel(context.Background())
-	defer cancel()
-	m.mu.Lock()
-	if m.cancel != nil {
-		m.mu.Unlock()
-		return ErrConnecting
+	ctx, end, err := m.begin(context.Background(), true)
+	if err != nil {
+		return err
 	}
-	m.cancel = cancel
-	if m.refuse != nil {
-		m.refuse()
-	}
-	m.mu.Unlock()
 	m.announce()
-	if err := m.open(ctx, host); err != nil {
-		m.mu.Lock()
-		m.cancel = nil
-		m.mu.Unlock()
+	err = m.open(ctx, host)
+	end()
+	if err != nil {
 		m.announce()
 		return err
 	}
@@ -102,13 +123,11 @@ func (m *Machine) open(ctx context.Context, host string) error {
 	return m.opener.Open(ctx, host, asker)
 }
 
-// ask shows ssh's question until the user answers it or gives up, or ssh goes.
+// ask shows ssh's question until the user answers it, the attempt ends or ssh goes.
 func (m *Machine) ask(ctx context.Context, question string) (string, bool) {
-	ctx, refuse := context.WithCancel(ctx)
-	defer refuse()
 	answers := make(chan string, 1)
-	m.waitFor(question, answers, refuse)
-	defer m.waitFor("", nil, nil)
+	m.waitFor(question, answers)
+	defer m.waitFor("", nil)
 	select {
 	case answer := <-answers:
 		return answer, true
@@ -117,9 +136,9 @@ func (m *Machine) ask(ctx context.Context, question string) (string, bool) {
 	}
 }
 
-func (m *Machine) waitFor(question string, answers chan string, refuse context.CancelFunc) {
+func (m *Machine) waitFor(question string, answers chan string) {
 	m.mu.Lock()
-	m.question, m.answers, m.refuse = question, answers, refuse
+	m.question, m.answers = question, answers
 	m.mu.Unlock()
 	m.announce()
 }
@@ -137,9 +156,6 @@ func (m *Machine) Answer(text string) {
 func (m *Machine) Cancel() {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	if m.refuse != nil {
-		m.refuse()
-	}
 	if m.cancel != nil {
 		m.cancel()
 	}
@@ -148,6 +164,9 @@ func (m *Machine) Cancel() {
 // Retry tries a lost host again at once.
 func (m *Machine) Retry() {
 	if m.link != nil {
+		m.Cancel()
+		m.turn.Lock()
+		m.turn.Unlock()
 		m.link.Retry()
 	}
 }
