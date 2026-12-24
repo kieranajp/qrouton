@@ -8,6 +8,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strconv"
 	"strings"
 	"syscall"
@@ -69,6 +70,15 @@ func newFar(t *testing.T) *far {
 	f.write(t, "bin/ssh", fmt.Sprintf("#!/bin/sh\necho $$ >> %q\nexec /usr/bin/ssh -F %q \"$@\"\n", f.path("sshs"), f.path("ssh_config")), 0o755)
 	t.Setenv("PATH", f.path("bin")+string(os.PathListSeparator)+os.Getenv("PATH"))
 	return f
+}
+
+// needsSession skips a test that signs in. macOS's sshd opens an audit session
+// for each login, which only root may do.
+func needsSession(t *testing.T) {
+	t.Helper()
+	if runtime.GOOS == "darwin" {
+		t.Skip("macOS's sshd cannot open a session without root")
+	}
 }
 
 func (f *far) path(name string) string { return filepath.Join(f.dir, name) }
@@ -162,6 +172,7 @@ func (f *far) refuses(t *testing.T) error {
 // Catches a relay or an ssh option that breaks gRPC, a dropped link that ends
 // the agent or loses the client its place, and an ssh left behind by a close.
 func TestARemoteClientWorksThroughSSHAndSurvivesADroppedLink(t *testing.T) {
+	needsSession(t)
 	f := newFar(t)
 	f.start(t)
 	raw := f.dial(t)
@@ -222,6 +233,7 @@ func heard(t *testing.T, stream grpc.ServerStreamingClient[qroutonv1.SubscribeRe
 
 // Catches a relay that starts a daemon nobody asked for.
 func TestARemoteWithNoDaemonSaysSoAndStartsNone(t *testing.T) {
+	needsSession(t)
 	f := newFar(t)
 	if err := f.refuses(t); !strings.Contains(err.Error(), "qrouton possess") || !strings.Contains(err.Error(), farHost) || errors.Is(err, remote.ErrRefused) {
 		t.Fatalf("with no daemon = %v", err)
@@ -242,8 +254,11 @@ func TestARemoteSaysWhyItCannotBeReached(t *testing.T) {
 	}{
 		{"unknown host key", func(t *testing.T, f *far) { f.write(t, "known", "", 0o600) }, "Host key verification failed", true},
 		{"refused key", func(t *testing.T, f *far) { f.write(t, "authorized", "", 0o600) }, "Permission denied", true},
-		{"no qrouton", func(t *testing.T, f *far) { f.write(t, "home/.profile", "PATH=/usr/bin:/bin\n", 0o600) }, "login shell cannot find qrouton", false},
-		{"older qrouton", func(t *testing.T, f *far) { f.script(t, "home/bin/qrouton", "exit 3") }, "too old", false},
+		{"no qrouton", func(t *testing.T, f *far) {
+			needsSession(t)
+			f.write(t, "home/.profile", "PATH=/usr/bin:/bin\n", 0o600)
+		}, "login shell cannot find qrouton", false},
+		{"older qrouton", func(t *testing.T, f *far) { needsSession(t); f.script(t, "home/bin/qrouton", "exit 3") }, "too old", false},
 		{"dead proxy", func(t *testing.T, f *far) { f.config(t, "ProxyCommand /bin/false") }, "", false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -263,6 +278,7 @@ func TestARemoteSaysWhyItCannotBeReached(t *testing.T) {
 
 // Catches the user's own ssh config, or a chatty login shell, breaking the pipe.
 func TestARemoteIgnoresTheUsersConfigAndLoginNoise(t *testing.T) {
+	needsSession(t)
 	f := newFar(t)
 	f.start(t)
 	f.config(t, "RemoteCommand echo hijacked\nRequestTTY force\nControlMaster auto\nControlPath "+f.path("control")+"\nControlPersist 60\nForwardAgent yes\nLocalForward 127.0.0.1:1 127.0.0.1:2\nExitOnForwardFailure yes")
@@ -275,6 +291,7 @@ func TestARemoteIgnoresTheUsersConfigAndLoginNoise(t *testing.T) {
 
 // Catches a cancelled attempt that leaves ssh waiting on a host that never answers.
 func TestARemoteAttemptEndsWhenCancelled(t *testing.T) {
+	needsSession(t)
 	f := newFar(t)
 	f.profile(t, "touch "+f.path("waiting")+"; sleep 10")
 	ctx, cancel := context.WithCancel(t.Context())
