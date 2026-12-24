@@ -1,12 +1,38 @@
 use crate::{
     commands::{Destination, EditCommand, Intent, Layer, Popup},
-    session::Action,
+    session::{Action, View},
     strings,
     theme::*,
-    ui::{self, ActionIcon, Button, Control, MenuItem, Status, Tab, TabIcon, Tone},
+    ui::{self, ActionIcon, Control, MenuItem, Status, Tab, TabIcon, Tone},
     window::Workbench,
 };
 use gpui::{Context, Div, MouseButton, Role, Stateful, div, prelude::*, px, rgb, rgba};
+
+pub(crate) struct Confirmation {
+    pub id: String,
+    pub keep: gpui::FocusHandle,
+    pub origin: Option<gpui::FocusHandle>,
+    lifetime: Option<String>,
+}
+
+impl Confirmation {
+    fn lifetime<'a>(view: &'a View, id: &str) -> Option<&'a str> {
+        view.panes
+            .iter()
+            .find(|pane| pane.target.id == id)
+            .map(|pane| pane.target.lifetime.as_str())
+    }
+
+    pub fn valid(&self, view: &View) -> bool {
+        view.can_close(&self.id)
+            && view
+                .surfaces
+                .tabs
+                .iter()
+                .any(|tab| tab.id == self.id && tab.kind == "terminal")
+            && Self::lifetime(view, &self.id) == self.lifetime.as_deref()
+    }
+}
 
 impl Workbench {
     pub(crate) fn tabs(&self, focused: bool, cx: &mut Context<Self>) -> Div {
@@ -93,16 +119,19 @@ impl Workbench {
         header(focused)
             .gap(px(2.))
             .child(strip)
-            .child(self.bind(
-                Control::icon(
-                    "tabs-menu",
-                    "All tabs and actions",
-                    ActionIcon::More(failed),
-                    None,
+            .child(
+                self.bind(
+                    Control::icon(
+                        "tabs-menu",
+                        "All tabs and actions",
+                        ActionIcon::More(failed),
+                        None,
+                    )
+                    .latched(matches!(self.popup, Some(Popup::Tabs(_)))),
+                    Intent::TabMenu(self.view.selected_tab().unwrap_or_default().into()),
+                    cx,
                 ),
-                Intent::TabMenu(self.view.selected_tab().unwrap_or_default().into()),
-                cx,
-            ))
+            )
             .child(self.bind(
                 Control::icon("shell", "New shell", ActionIcon::NewShell, Some("Shell")),
                 Intent::NewShell,
@@ -115,7 +144,12 @@ impl Workbench {
             && let Some(tab) = self.view.surfaces.tabs.iter().find(|t| t.id == id)
         {
             if tab.kind == "terminal" && !matches!(tab.status.as_str(), "succeeded" | "failed") {
-                self.confirm = Some(id.to_owned());
+                self.confirm = Some(Confirmation {
+                    id: id.into(),
+                    keep: cx.focus_handle().tab_stop(true),
+                    origin: None,
+                    lifetime: Confirmation::lifetime(&self.view, id).map(str::to_owned),
+                });
             } else {
                 self.dispatch(Action::Close(id.into()), cx);
             }
@@ -189,65 +223,39 @@ impl Workbench {
             .bg(rgba(SCRIM))
             .flex()
             .justify_center()
-            .items_start()
             .px_3()
-            .pt(px((self.height * 0.12).min(104.)))
             .on_mouse_down(
                 MouseButton::Left,
-                cx.listener(|this, _, _, cx| {
+                cx.listener(|this, _, window, cx| {
                     if !this.composing() {
-                        this.dismiss(cx);
+                        if this.confirm.is_some() {
+                            this.keep_open(window, cx);
+                        } else {
+                            this.dismiss(cx);
+                        }
                     }
                 }),
             );
         if let Some(model) = self.editor.switcher() {
-            return Some(cover.child(self.chooser(model, cx)));
+            return Some(
+                cover
+                    .items_start()
+                    .pt(px((self.height * 0.12).min(104.)))
+                    .child(self.chooser(model, cx)),
+            );
         }
-        let id = self.confirm.as_ref()?;
-        let tab = self.view.surfaces.tabs.iter().find(|t| &t.id == id)?;
-        Some(
-            cover.child(
-                column()
-                    .id("confirm")
-                    .role(Role::AlertDialog)
-                    .aria_label("Close this terminal?")
-                    .occlude()
-                    .bg(rgb(HOVER))
-                    .border_1()
-                    .border_color(rgb(EDGE))
-                    .rounded(px(9.))
-                    .w(px(360.))
-                    .max_w_full()
-                    .p(px(18.))
-                    .gap(px(10.))
-                    .child(
-                        div()
-                            .font_weight(gpui::FontWeight::SEMIBOLD)
-                            .child("Close this terminal?"),
-                    )
-                    .child(
-                        div()
-                            .text_color(rgb(DIM))
-                            .child(format!("Closing {} stops its running process.", tab.label)),
-                    )
-                    .child(
-                        row()
-                            .justify_end()
-                            .child(self.bind_in(
-                                Layer::Confirm,
-                                Control::button("stop", "Stop and close", Button::Destructive),
-                                Intent::Stop(id.clone()),
-                                cx,
-                            ))
-                            .child(self.bind_in(
-                                Layer::Confirm,
-                                Control::button("keep", "Keep open", Button::Primary),
-                                Intent::Keep,
-                                cx,
-                            )),
-                    ),
-            ),
-        )
+        let confirm = self.confirm.as_ref()?;
+        let tab = self
+            .view
+            .surfaces
+            .tabs
+            .iter()
+            .find(|t| t.id == confirm.id)?;
+        Some(cover.items_center().child(ui::terminal_confirmation(
+            &tab.label,
+            |stop| self.bind_in(Layer::Confirm, stop, Intent::Stop(tab.id.clone()), cx),
+            |keep| self.bind_in(Layer::Confirm, keep.track(&confirm.keep), Intent::Keep, cx),
+        )))
     }
     pub(crate) fn popover(&self, cx: &mut Context<Self>) -> Option<Stateful<Div>> {
         let popup = self.popup.as_ref()?;

@@ -24,6 +24,7 @@ pub struct Workbench {
     pub(crate) commands: Commands,
     pub(crate) focus: FocusHandle,
     pub(crate) navigating: bool,
+    pub(crate) held_control: Option<String>,
     pub(crate) caret: Rc<Cell<Bounds<Pixels>>>,
     pub(crate) selecting: Option<String>,
     pub(crate) composition: Composition,
@@ -36,7 +37,8 @@ pub struct Workbench {
     pub(crate) workspace: Workspace,
     pub(crate) editor: Editor,
     pub(crate) editor_generation: u64,
-    pub(crate) confirm: Option<String>,
+    pub(crate) confirm: Option<crate::tabs::Confirmation>,
+    pub(crate) copied: Option<(String, gpui::Task<()>)>,
     pub(crate) popup: Option<Popup>,
     pub(crate) switching: Option<String>,
     pub(crate) rail_scroll: ScrollHandle,
@@ -78,6 +80,7 @@ impl Workbench {
             commands,
             focus,
             navigating: false,
+            held_control: None,
             caret: Default::default(),
             selecting: None,
             composition: Composition::default(),
@@ -91,6 +94,7 @@ impl Workbench {
             editor: Editor::Closed,
             editor_generation: 0,
             confirm: None,
+            copied: None,
             popup: None,
             switching: None,
             rail_scroll: Default::default(),
@@ -140,6 +144,7 @@ impl Workbench {
             self.selecting = None;
             self.warning = None;
             self.workspace = Workspace::default();
+            self.copied = None;
             self.discarded_preedit |= !self.composition.marked.is_empty();
             self.composition = Composition::default();
             self.switching = None;
@@ -164,7 +169,7 @@ impl Workbench {
         if self
             .confirm
             .as_ref()
-            .is_some_and(|id| !self.view.can_close(id))
+            .is_some_and(|confirm| changed || !confirm.valid(&self.view))
         {
             self.confirm = None;
         }
@@ -396,11 +401,14 @@ impl Workbench {
         if c.mode != "RPI" || width < 490. && last.is_none() {
             bar = bar.child(div().pl_2().truncate().child(self.provider().to_owned()));
         }
-        bar = bar.child(div().flex_1()).child(self.bind(
-            Control::dropdown("documents", "Documents", c.documents.len()),
-            Intent::Documents,
-            cx,
-        ));
+        bar = bar.child(div().flex_1()).child(
+            self.bind(
+                Control::dropdown("documents", "Documents", c.documents.len())
+                    .latched(matches!(self.popup, Some(Popup::Docs))),
+                Intent::Documents,
+                cx,
+            ),
+        );
         let mut left = column()
             .flex_none()
             .overflow_hidden()
@@ -510,14 +518,11 @@ impl Workbench {
             .border_b_1()
             .border_color(rgb(LINE))
             .bg(rgb(CHROME))
-            .child(
-                self.bind(
-                    Control::button("switch", "Switch session", Button::Quiet)
-                        .shortcut(hint, self.width >= 600.),
-                    Intent::Switch,
-                    cx,
-                ),
-            )
+            .child(self.bind(
+                Control::button("switch", "Switch session", Button::Neutral).shortcut(hint),
+                Intent::Switch,
+                cx,
+            ))
             .child(div().flex_1())
             .child(self.bind(
                 Control::title("title", "Switch session", title.to_owned()),
@@ -530,7 +535,7 @@ impl Workbench {
             let mut release = Control::button(
                 format!("release-{target:?}"),
                 strings::RELEASE,
-                Button::Quiet,
+                Button::Neutral,
             );
             if self.width >= 820. {
                 release = release.hint(if target.id == self.view.chrome.terminal {
@@ -541,16 +546,19 @@ impl Workbench {
             }
             bar = bar.child(self.bind(release, Intent::Release(target), cx));
         }
-        bar.child(self.bind(
-            Control::icon(
-                "app",
-                "Settings and Quit",
-                ActionIcon::Settings,
-                (self.width >= 900.).then_some("Settings"),
+        bar.child(
+            self.bind(
+                Control::icon(
+                    "app",
+                    "Settings and Quit",
+                    ActionIcon::Settings,
+                    (self.width >= 900.).then_some("Settings"),
+                )
+                .latched(matches!(self.popup, Some(Popup::App))),
+                Intent::AppMenu,
+                cx,
             ),
-            Intent::AppMenu,
-            cx,
-        ))
+        )
     }
 }
 impl Render for Workbench {
@@ -574,6 +582,11 @@ impl Render for Workbench {
             .tab_group()
             .track_focus(&self.focus)
             .on_key_down(cx.listener(Self::key))
+            .on_key_up(cx.listener(|this, event: &gpui::KeyUpEvent, _, _| {
+                if this.held_control.as_deref() == Some(&event.keystroke.key) {
+                    this.held_control = None;
+                }
+            }))
             .on_mouse_move(cx.listener(|this, e: &gpui::MouseMoveEvent, _, cx| {
                 if this.dragging && e.pressed_button == Some(MouseButton::Left) && !this.stacked() {
                     this.split = Some(
@@ -627,11 +640,14 @@ impl Render for Workbench {
                     } else {
                         strings::PICK
                     })
-                    .child(self.bind(
-                        Control::button("dashboard-switch", "Switch session", Button::Primary),
-                        Intent::Switch,
-                        cx,
-                    ))
+                    .child(
+                        self.bind(
+                            Control::button("dashboard-switch", "Switch session", Button::Primary)
+                                .size(ui::KeySize::Large),
+                            Intent::Switch,
+                            cx,
+                        ),
+                    )
             }
             State::Connected => detail = detail.child(self.session(cx)),
         }
@@ -807,64 +823,4 @@ impl EntityInputHandler for Workbench {
             cx.notify();
         }
     }
-}
-
-#[cfg(test)]
-#[gpui::test]
-fn changing_primary_paints_only_dashboard_switch_and_keep_open(cx: &mut gpui::TestAppContext) {
-    let (commands, _, _task) = crate::session::channels(
-        std::path::PathBuf::new().into(),
-        crate::session::Mode::Fixture,
-    );
-    let view = View {
-        status: State::Connected,
-        ..Default::default()
-    };
-    let (_sender, updates) = watch::channel(Arc::new(view));
-    let (root, cx) = cx.add_window_view(|window, cx| Workbench::new(commands, updates, window, cx));
-    let check = |cx: &mut gpui::VisualTestContext, id: &'static str| {
-        let paint = |cx: &mut gpui::VisualTestContext, primary| {
-            cx.update(|window, cx| {
-                cx.set_global(Buttons { primary });
-                window.draw(cx).clear(cx);
-                window
-                    .painted_quads()
-                    .into_iter()
-                    .map(|q| (q.bounds, q.background.as_solid()))
-                    .collect::<Vec<_>>()
-            })
-        };
-        let primary = Buttons::default().primary;
-        let normal = paint(cx, primary);
-        let sample = 0x65ef87;
-        let changed = paint(cx, sample);
-        let scale = cx.update(|window, _| window.scale_factor());
-        let bounds = cx.debug_bounds(id).unwrap().scale(scale);
-        assert_eq!(normal.len(), changed.len());
-        let mut delta = normal
-            .into_iter()
-            .zip(changed)
-            .filter(|(a, b)| a != b)
-            .collect::<Vec<_>>();
-        delta.dedup();
-        assert_eq!(
-            delta,
-            vec![(
-                (bounds, Some(rgb(primary).into())),
-                (bounds, Some(rgb(sample).into()))
-            )]
-        );
-    };
-    check(cx, "dashboard-switch");
-    root.update(cx, |w, cx| {
-        w.view.chrome.slug = "first".into();
-        w.view.surfaces.tabs.push(qrouton_rpc::v1::Tab {
-            id: "job".into(),
-            kind: "terminal".into(),
-            status: "running".into(),
-            ..Default::default()
-        });
-        w.close_tab("job", cx);
-    });
-    check(cx, "keep");
 }

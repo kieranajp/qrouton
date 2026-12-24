@@ -172,7 +172,7 @@ pub fn palette(i: usize) -> Rgb {
         257 => crate::theme::TERMINAL,
         258 => 0xf4dbd6,
         259..267 => ANSI[i - 259],
-        _ => crate::theme::TEXT,
+        _ => crate::theme::TERMINAL_TEXT,
     };
     Rgb {
         r: (color >> 16) as u8,

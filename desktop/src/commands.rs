@@ -166,7 +166,7 @@ impl Workbench {
         layer: Layer,
         control: Control,
         intent: Intent,
-        cx: &mut Context<Self>,
+        cx: &Context<Self>,
     ) -> ui::Action {
         if self.layer() != layer {
             return control.inert();
@@ -182,22 +182,51 @@ impl Workbench {
             (Layer::Workbench, Intent::Brief | Intent::Open(_)) => Some(&self.overview_scroll),
             _ => None,
         };
-        let action = control.on_activate(cx.listener(move |this, _, window, cx| {
-            if this.layer() == layer
-                && this.view.epoch == epoch
-                && this.view.selection == selection
-                && this.view.chrome.slug == slug
-            {
-                this.focus.focus(window, cx);
-                this.navigating = false;
-                this.run(intent.clone(), cx);
-            }
-        }));
+        let action = control.on_activate(cx.listener(
+            move |this, event: &gpui::ClickEvent, window, cx| {
+                if this.layer() == layer
+                    && this.view.epoch == epoch
+                    && this.view.selection == selection
+                    && this.view.chrome.slug == slug
+                {
+                    if layer == Layer::Confirm
+                        && (matches!(intent, Intent::Keep) || ui::safe_enter(event))
+                    {
+                        this.keep_open(window, cx);
+                        return;
+                    }
+                    let origin = if layer == Layer::Workbench
+                        && matches!(intent, Intent::Close(_))
+                        && event.is_keyboard()
+                    {
+                        window.focused(cx)
+                    } else {
+                        None
+                    };
+                    this.focus.focus(window, cx);
+                    this.navigating = false;
+                    this.run(intent.clone(), cx);
+                    if let Some(dialog) = &mut this.confirm {
+                        dialog.origin = origin;
+                        dialog.keep.focus(window, cx);
+                    }
+                }
+            },
+        ));
         if let Some(handle) = scroll {
             action.reveal(handle)
         } else {
             action
         }
+    }
+    pub(crate) fn keep_open(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let origin = self
+            .confirm
+            .as_ref()
+            .and_then(|dialog| dialog.origin.clone());
+        self.run(Intent::Keep, cx);
+        self.navigating = origin.is_some();
+        origin.as_ref().unwrap_or(&self.focus).focus(window, cx);
     }
     fn enabled(&self, intent: &Intent) -> bool {
         use Intent::*;
@@ -225,15 +254,10 @@ impl Workbench {
             },
             Select(id) | TabMenu(id) => view.surfaces.tabs.iter().any(|t| t.id == *id),
             Close(id) => view.can_close(id),
-            Stop(id) => {
-                self.confirm.as_ref() == Some(id)
-                    && view.can_close(id)
-                    && view
-                        .surfaces
-                        .tabs
-                        .iter()
-                        .any(|t| t.id == *id && t.kind == "terminal")
-            }
+            Stop(id) => self
+                .confirm
+                .as_ref()
+                .is_some_and(|dialog| dialog.id == *id && dialog.valid(view)),
             Move(id, to) => {
                 view.can_close(id) && *to > 0 && (*to as usize) < view.surfaces.tabs.len()
             }
@@ -348,9 +372,19 @@ impl Workbench {
             self.dispatch(Action::Write(target, bytes), cx);
         }
     }
-    pub(crate) fn copy_document(&self, id: &str, cx: &mut Context<Self>) {
+    pub(crate) fn copy_document(&mut self, id: &str, cx: &mut Context<Self>) {
         if let Some(text) = self.workspace.copy(id, true) {
             cx.write_to_clipboard(ClipboardItem::new_string(text.to_owned()));
+            self.copied = Some((
+                id.into(),
+                cx.spawn(async move |this, cx| {
+                    cx.background_executor().timer(ui::FEEDBACK_DURATION).await;
+                    let _ = this.update(cx, |this, cx| {
+                        this.copied = None;
+                        cx.notify();
+                    });
+                }),
+            ));
         }
     }
     pub fn paste_text(&mut self, at: &Address, text: &str, cx: &mut Context<Self>) {
@@ -506,6 +540,14 @@ impl Workbench {
         let at = self.address();
         let terminal = matches!(at.destination, Destination::Terminal(_));
         let control = !self.focus.is_focused(window);
+        if matches!(key, "enter" | "space") {
+            if e.is_held && self.held_control.as_deref() == Some(key) {
+                window.prevent_default();
+                cx.stop_propagation();
+                return;
+            }
+            self.held_control = control.then(|| key.to_owned());
+        }
         let shortcut = shortcut(stroke, terminal && !control, cfg!(target_os = "macos"));
         let traversal = key == "f6"
             || key == "tab" && (control || !terminal || self.layer() != Layer::Workbench);
@@ -530,12 +572,12 @@ impl Workbench {
             }
             self.navigating = !self.focus.is_focused(window);
             cx.notify();
-        } else if key == "escape" && (control || self.popup.is_some() || self.confirm.is_some()) {
+        } else if key == "escape" && self.layer() == Layer::Confirm {
+            self.keep_open(window, cx);
+        } else if key == "escape" && (control || self.popup.is_some()) {
             self.focus.focus(window, cx);
             self.navigating = false;
-            if self.popup.take().is_none() {
-                self.confirm = None;
-            }
+            self.popup = None;
             cx.notify();
         } else if control
             && (self.layer() != Layer::Workbench
@@ -546,7 +588,7 @@ impl Workbench {
             cx.notify();
         } else if self.confirm.is_some() {
             if key == "enter" {
-                self.run(Intent::Keep, cx);
+                self.keep_open(window, cx);
             }
         } else if !matches!(self.view.status, State::Connected) {
             if matches!(self.view.status, State::Loading) {

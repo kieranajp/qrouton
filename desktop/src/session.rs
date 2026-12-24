@@ -723,6 +723,51 @@ mod tests {
     }
 
     #[gpui::test]
+    fn held_space_stops_only_the_confirmed_terminal_once_on_release(cx: &mut gpui::TestAppContext) {
+        use crate::window::Workbench;
+        let (mut commands, _, _task) = channels(std::path::PathBuf::new().into(), Mode::Fixture);
+        let (actions, mut sent) = mpsc::channel(8);
+        commands.actions = actions;
+        let mut view = View {
+            status: State::Connected,
+            ..Default::default()
+        };
+        view.chrome.slug = "first".into();
+        for id in ["job", "other"] {
+            view.surfaces.tabs.push(v1::Tab {
+                id: id.into(),
+                label: id.into(),
+                kind: "terminal".into(),
+                status: "running".into(),
+                ..Default::default()
+            });
+        }
+        let (sender, updates) = watch::channel(Arc::new(view));
+        let (_root, cx) =
+            cx.add_window_view(|window, cx| Workbench::new(commands, updates, window, cx));
+        cx.update(|window, cx| window.draw(cx).clear(cx));
+        let close = cx.debug_bounds("close-job").unwrap().center();
+        cx.simulate_click(close, Default::default());
+        cx.simulate_keystrokes("tab space");
+        let space = gpui::Keystroke::parse("space").unwrap();
+        cx.simulate_event(gpui::KeyDownEvent {
+            keystroke: space.clone(),
+            is_held: true,
+            prefer_character_input: false,
+        });
+        sender.send_modify(|view| {
+            let tabs = &mut Arc::make_mut(view).surfaces;
+            tabs.selected = "job".into();
+            tabs.tabs.reverse();
+        });
+        cx.run_until_parked();
+        assert!(sent.is_empty());
+        cx.simulate_event(gpui::KeyUpEvent { keystroke: space });
+        assert!(matches!(sent.try_recv().unwrap().action, Action::Close(id) if id == "job"));
+        assert!(sent.is_empty());
+    }
+
+    #[gpui::test]
     fn driver_resize_tracks_capacity_while_find_document_or_controls_have_focus(
         cx: &mut gpui::TestAppContext,
     ) {

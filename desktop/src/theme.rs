@@ -1,16 +1,16 @@
 use gpui::{Div, FontWeight, Svg, div, prelude::*, px, rgb, svg};
 
 pub const TERMINAL: u32 = 0x181926;
-pub const CHROME: u32 = 0x1e2030;
-pub const PANEL: u32 = 0x24273a;
-pub const HOVER: u32 = 0x2d3146;
-pub const LINE: u32 = 0x363a4f;
-pub const EDGE: u32 = 0x494d64;
-pub const TEXT: u32 = 0xcad3f5;
-pub const DIM: u32 = 0xa5adcb;
+pub const CHROME: u32 = 0x181920;
+pub const PANEL: u32 = 0x282a35;
+pub const HOVER: u32 = 0x31333f;
+pub const LINE: u32 = RAISED;
+pub const EDGE: u32 = 0x454957;
+pub const TEXT: u32 = 0xd9dae4;
+pub const DIM: u32 = 0xa6a8b8;
 pub const BLUE: u32 = 0x8aadf4;
-pub const RED: u32 = 0xed8796;
-pub const GREEN: u32 = 0xa6da95;
+pub const RED: u32 = 0xe08995;
+pub const GREEN: u32 = 0xa0c795;
 pub const TEAL: u32 = 0x8bd5ca;
 pub const GOLD: u32 = 0xeed49f;
 pub const LAVENDER: u32 = 0xb7bdf8;
@@ -24,18 +24,71 @@ pub const MONO: &str = if cfg!(target_os = "macos") {
 };
 
 pub const ALERT: u32 = 0x302c38;
-pub const CURRENT: u32 = 0x3d455c;
-pub const FOCUS: u32 = 0x34538a;
+pub const CURRENT: u32 = 0x3a4460;
+pub const TERMINAL_TEXT: u32 = 0xcad3f5;
+pub const BRIGHT: u32 = 0xf3f1ea;
+pub const QUIET: u32 = 0x9193a4;
+pub const ON_KEY: u32 = 0xc9cad6;
+pub const DANGER_ON_KEY: u32 = 0xf2b0b8;
+pub const ON_BLUE: u32 = 0x1b2238;
+pub const MENU: u32 = 0x3a3d4a;
+pub const RAISED: u32 = 0x363945;
+pub const KEY_GAP: f32 = 7.;
+pub const DIALOG_PAD: f32 = 22.;
+pub const DIALOG_TITLE: Metrics = Metrics(18., 24.);
+pub const KEY_SMALL: f32 = 24.;
+pub const KEY_LARGE: f32 = 32.;
+pub const KEY_DEPTH: f32 = 3.;
+pub const STRONG_DEPTH: f32 = 5.;
+pub const RING: f32 = 2.;
+pub const RING_OFFSET: f32 = RING + 2.;
+
+#[derive(Clone, Copy)]
+pub struct KeyStyle {
+    pub face: u32,
+    pub hover: u32,
+    pub pressed: u32,
+    pub edge: u32,
+    pub label: u32,
+    pub weight: FontWeight,
+    pub depth: f32,
+}
+pub const STANDARD: KeyStyle = KeyStyle {
+    face: EDGE,
+    hover: 0x4f5363,
+    pressed: 0x3d404d,
+    edge: 0x30333f,
+    label: 0xe3e3ea,
+    weight: FontWeight::NORMAL,
+    depth: KEY_DEPTH,
+};
+pub const STRONG: KeyStyle = KeyStyle {
+    face: 0x505365,
+    hover: 0x5b5f72,
+    pressed: EDGE,
+    edge: 0x363947,
+    label: BRIGHT,
+    weight: FontWeight::MEDIUM,
+    depth: STRONG_DEPTH,
+};
+pub const PRIMARY: KeyStyle = KeyStyle {
+    face: BLUE,
+    hover: 0xa3c0f8,
+    pressed: BLUE,
+    edge: 0x56739f,
+    label: ON_BLUE,
+    weight: FontWeight::SEMIBOLD,
+    depth: STRONG_DEPTH,
+};
 pub const SCRIM: u32 = 0x10111b75;
 pub const ADDITION: u32 = 0x263936;
 pub const DELETION: u32 = 0x3c2938;
 pub const MATCH: u32 = 0x655341;
 pub const CONTROL_HEIGHT: f32 = 28.;
-pub const RADIUS: f32 = 6.;
+pub const RADIUS: f32 = 3.;
 pub const GAP: f32 = 6.;
 pub const PAD: f32 = 8.;
 pub const COMPACT: f32 = 4.;
-pub const TIGHT: f32 = 2.;
 pub const ICON_SIZE: f32 = 16.;
 pub const ICON_SMALL: f32 = 12.;
 pub const TILE: f32 = 26.;
@@ -46,8 +99,6 @@ pub const NAV_PAD: f32 = 7.;
 pub const NAV_GAP: f32 = 9.;
 pub const NAV_LINE_GAP: f32 = 1.;
 pub const COUNT_GAP: f32 = 3.;
-pub const DASHBOARD_HEIGHT: f32 = 36.;
-pub const DASHBOARD_GAP: f32 = 10.;
 pub const TAB_CAPTION_MAX: f32 = 144.;
 pub const BADGE_PAD: f32 = 5.;
 pub const BADGE_RADIUS: f32 = 3.;
@@ -82,8 +133,15 @@ pub fn column() -> Div {
 pub fn small() -> Div {
     CAPTION.apply(div()).text_color(rgb(DIM))
 }
+pub fn heading(metrics: Metrics) -> Div {
+    metrics
+        .apply(div())
+        .when(cfg!(target_os = "linux"), |el| el.font_family("Noto Sans"))
+        .font_weight(FontWeight::BOLD)
+        .text_color(rgb(BRIGHT))
+}
 pub fn title() -> Div {
-    TITLE.apply(div()).font_weight(FontWeight::BOLD)
+    heading(TITLE)
 }
 pub fn header(focused: bool) -> Div {
     row()
@@ -115,6 +173,8 @@ pub enum Icon {
     Todo,
     Plus,
     Down,
+    Previous,
+    Next,
     Right,
     Working,
     Done,
@@ -137,6 +197,8 @@ pub fn icon(kind: Icon, color: u32) -> Svg {
         Icon::Doc => "M3 2h6l4 4v8H3zM9 2v4h4",
         Icon::Todo => "M5 3H3v11h10V3h-2M5.5 2h5v3h-5zM6 8h4M6 11h4",
         Icon::Plus => "M8 3v10M3 8h10",
+        Icon::Previous => "M8 13V3M3.5 7.5 8 3l4.5 4.5",
+        Icon::Next => "M8 3v10M3.5 8.5 8 13l4.5-4.5",
         Icon::Down => "M4 6l4 4 4-4",
         Icon::Right => "M6 4l4 4-4 4",
         Icon::Working => "M8 2a6 6 0 1 1-6 6",
@@ -149,7 +211,7 @@ pub fn icon(kind: Icon, color: u32) -> Svg {
         Icon::Split => "M2 2.5h12v11H2zM8 2.5v11",
         Icon::More => "M3 8h.5M7.75 8h.5M12.5 8h.5",
     };
-    svg().data(format!(r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16" width="16" height="16"><path d="{path}" fill="none" stroke="white" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/></svg>"#).as_bytes()).size(px(ICON_SIZE)).flex_none().text_color(rgb(color))
+    svg().data(format!(r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16" width="16" height="16"><path d="{path}" fill="none" stroke="white" stroke-width="1.35" stroke-linecap="round" stroke-linejoin="round"/></svg>"#).as_bytes()).size(px(ICON_SIZE)).flex_none().text_color(rgb(color))
 }
 pub fn mark() -> Div {
     div()
@@ -198,15 +260,4 @@ pub fn tag(text: &str) -> Div {
         .px(px(BADGE_PAD))
         .rounded(px(BADGE_RADIUS))
         .child(sentence(text))
-}
-
-#[derive(Clone, Copy)]
-pub struct Buttons {
-    pub primary: u32,
-}
-impl gpui::Global for Buttons {}
-impl Default for Buttons {
-    fn default() -> Self {
-        Self { primary: BLUE }
-    }
 }

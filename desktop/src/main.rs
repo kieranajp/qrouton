@@ -81,6 +81,7 @@ fn main() -> ExitCode {
         socket.into()
     };
     gpui_platform::application().run(move |cx: &mut App| {
+        qrouton_gpui::motion::follow_desktop(cx);
         cx.on_window_closed(|cx, _| cx.quit()).detach();
         cx.on_action(|_: &Quit, cx| cx.quit());
         #[cfg(target_os = "macos")]

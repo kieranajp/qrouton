@@ -4546,9 +4546,12 @@ name = "qrouton-gpui"
 version = "0.1.0"
 dependencies = [
  "alacritty_terminal",
+ "ashpd 0.13.13",
+ "futures-util",
  "gpui",
  "gpui_platform",
  "libc",
+ "objc2-app-kit 0.3.2",
  "prost",
  "qrouton-rpc",
  "regex",

@@ -16,6 +16,13 @@ tonic = "0.12"
 unicode-segmentation = "1"
 regex = "1"
 
+[target.'cfg(target_os = "linux")'.dependencies]
+ashpd = { version = "0.13", default-features = false, features = ["async-io", "settings"] }
+futures-util = "0.3"
+
+[target.'cfg(target_os = "macos")'.dependencies]
+objc2-app-kit = { version = "0.3", default-features = false, features = ["NSWorkspace", "NSAccessibility"] }
+
 [dev-dependencies]
 gpui = { version = "=0.3.0", features = ["test-support"] }
 prost = "0.13"

@@ -3,6 +3,7 @@ pub mod document;
 pub mod field;
 mod grid;
 pub mod input;
+pub mod motion;
 pub mod overview;
 pub mod session;
 pub mod strings;

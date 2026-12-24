@@ -296,7 +296,7 @@ impl Workbench {
                             let run = TextRun {
                                 len: shown.len(),
                                 font: window.text_style().font(),
-                                color: rgb(if empty { DIM } else { TEXT }).into(),
+                                color: rgb(if empty { QUIET } else { TEXT }).into(),
                                 background_color: None,
                                 underline: None,
                                 strikethrough: None,

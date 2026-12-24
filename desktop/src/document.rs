@@ -442,11 +442,19 @@ impl Workbench {
                 Intent::Compare(keep),
                 cx,
             ))
-            .child(self.bind(
-                Control::button("copy-document", strings::COPY, Button::Quiet),
-                Intent::Copy(copy_id),
-                cx,
-            ));
+            .child(
+                self.bind(
+                    Control::feedback(
+                        "copy-document",
+                        strings::COPY,
+                        "Copied",
+                        self.copied.as_ref().is_some_and(|(doc, _)| doc == id),
+                    )
+                    .size(ui::KeySize::Small),
+                    Intent::Copy(copy_id),
+                    cx,
+                ),
+            );
         let mut body = column()
             .flex_1()
             .overflow_hidden()
@@ -505,12 +513,20 @@ impl Workbench {
         }
         if self.editor.finding() == Some(id) {
             let (n, total) = reader.position();
+            let count = format!("{n} of {total}");
             body = body.child(
                 ui::find_bar()
                     .mx_2()
                     .mb_2()
                     .child(self.search_box("Find", cx))
-                    .child(small().child(format!("{n} of {total}")))
+                    .child(
+                        small()
+                            .id("match-count")
+                            .role(Role::Status)
+                            .aria_label("Find matches")
+                            .aria_value(count.clone())
+                            .child(count),
+                    )
                     .child(self.bind(
                         Control::icon("previous", "Previous match", ActionIcon::Previous, None),
                         Intent::Search(id.into(), -1),

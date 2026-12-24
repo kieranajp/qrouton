@@ -3,7 +3,8 @@ use gpui::{
     WindowOptions, div, prelude::*, px, size,
 };
 use qrouton_gpui::ui::{
-    self, ActionIcon, Button, Control, MenuItem, Navigation, OptionRow, Status, Tab, TabIcon, Tone,
+    self, ActionIcon, Button, Control, KeySize, MenuItem, Navigation, OptionRow, Status, Tab,
+    TabIcon, Tone,
 };
 
 const PROJECT: &str = "Prevent duplicate refunds in Harbour";
@@ -11,6 +12,7 @@ struct Gallery {
     focus: FocusHandle,
     count: usize,
     last: &'static str,
+    feedback: Option<(&'static str, gpui::Task<()>)>,
     expanded: bool,
     tab: usize,
     option: usize,
@@ -46,17 +48,56 @@ impl Render for Gallery {
             item.on_activate(cx.listener(move |this, _, _, cx| this.record(name, cx)))
         };
         let row = || div().flex().flex_none().items_center().flex_wrap().gap_2();
-        let mut buttons = row();
-        for (label, variant) in [
-            ("Switch session", Button::Primary),
-            ("Retry", Button::Neutral),
-            ("Stop and close", Button::Destructive),
-            ("Copy", Button::Quiet),
+        let mut buttons = row()
+            .items_start()
+            .child(activate(
+                Control::button("switch", "Switch session", Button::Primary).size(KeySize::Large),
+                "Switch session",
+            ))
+            .child(activate(
+                Control::button("expand", "Expand all", Button::Neutral),
+                "Expand all",
+            ));
+        for (label, message, size) in [
+            ("Copy", "Copied", KeySize::Small),
+            ("Reload", "Reloading…", KeySize::Standard),
         ] {
-            buttons = buttons.child(activate(Control::button(label, label, variant), label));
+            let active = self.feedback.as_ref().is_some_and(|(key, _)| *key == label);
+            let key = Control::feedback(label, label, message, active).size(size);
+            buttons = buttons.child(if active && label == "Reload" {
+                key.busy()
+            } else {
+                key.on_activate(cx.listener(move |this, _, _, cx| {
+                    this.record(label, cx);
+                    this.feedback = Some((
+                        label,
+                        cx.spawn(async move |this, cx| {
+                            cx.background_executor().timer(ui::FEEDBACK_DURATION).await;
+                            let _ = this.update(cx, |this, cx| {
+                                this.feedback = None;
+                                cx.notify();
+                            });
+                        }),
+                    ));
+                }))
+            });
         }
-        buttons =
-            buttons.child(Control::button("disabled", "Unavailable", Button::Neutral).disabled());
+        let dialog = ui::terminal_confirmation(
+            "Shell",
+            |key| {
+                key.on_activate(cx.listener(|this, event, _, cx| {
+                    this.record(
+                        if ui::safe_enter(event) {
+                            "Keep open"
+                        } else {
+                            "Stop and close"
+                        },
+                        cx,
+                    )
+                }))
+            },
+            |key| activate(key, "Keep open"),
+        );
         let mut icons = row();
         for (label, icon) in [
             ("Dashboard", ActionIcon::Dashboard),
@@ -115,7 +156,7 @@ impl Render for Gallery {
             status: if selected {
                 Status("Working".into(), Tone::Working)
             } else {
-                Status("Needs you".into(), Tone::Failure)
+                Status("Needs you".into(), Tone::Warning)
             },
             documents: 8,
             todos: 2,
@@ -207,6 +248,12 @@ impl Render for Gallery {
             ))
             .child(format!("Activations {} · {}", self.count, self.last))
             .child(buttons)
+            .child(
+                row()
+                    .child(Control::button("disabled", "Save again", Button::Neutral).disabled())
+                    .child(ui::caption("No unsaved changes")),
+            )
+            .child(dialog)
             .child(icons)
             .child(tabs)
             .child(
@@ -224,18 +271,17 @@ impl Render for Gallery {
             .child(
                 row()
                     .child(activate(
-                        Control::button("hint", "Switch session", Button::Quiet).shortcut(
+                        Control::button("hint", "Switch session", Button::Neutral).shortcut(
                             if cfg!(target_os = "macos") {
                                 "⌘K"
                             } else {
                                 "Ctrl+K"
                             },
-                            true,
                         ),
                         "Switch session",
                     ))
                     .child(activate(
-                        Control::button("release", "Release", Button::Quiet).hint("shell".into()),
+                        Control::button("release", "Release", Button::Neutral).hint("shell".into()),
                         "Release",
                     )),
             )
@@ -270,6 +316,7 @@ impl Render for Gallery {
 }
 fn main() {
     gpui_platform::application().run(|cx: &mut App| {
+        qrouton_gpui::motion::follow_desktop(cx);
         cx.on_window_closed(|cx, _| cx.quit()).detach();
         let bounds = Bounds::centered(None, size(px(660.), px(860.)), cx);
         let window = cx.open_window(
@@ -285,6 +332,7 @@ fn main() {
                         focus,
                         count: 0,
                         last: "Ready",
+                        feedback: None,
                         expanded: true,
                         tab: 0,
                         option: 1,

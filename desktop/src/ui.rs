@@ -3,13 +3,16 @@ use gpui::{
     App, ClickEvent, Div, ElementId, FocusHandle, FontWeight, MouseButton, MouseDownEvent, Role,
     ScrollHandle, Stateful, Window, canvas, div, prelude::*, px, rgb,
 };
+use std::{cell::RefCell, rc::Rc};
+
+pub const FEEDBACK_DURATION: std::time::Duration = std::time::Duration::from_millis(1400);
 
 #[derive(Clone, Copy)]
 pub enum Button {
     Primary,
     Neutral,
     Destructive,
-    Quiet,
+    Strong,
 }
 #[derive(Clone, Copy)]
 pub enum Tone {
@@ -103,60 +106,292 @@ pub enum MenuItem {
     Shortcut(String),
 }
 
+#[derive(Clone, Copy, Default)]
+pub enum KeySize {
+    Small,
+    #[default]
+    Standard,
+    Large,
+}
+
+struct Key {
+    face: Div,
+    strength: Button,
+    size: KeySize,
+    square: bool,
+    latched: bool,
+}
+
+#[derive(Default)]
+struct Gesture {
+    hover: Transition,
+    press: Transition,
+    keyboard: bool,
+}
+
+#[derive(Default)]
+struct Transition {
+    target: bool,
+    start: Option<(std::time::Instant, f32)>,
+    value: f32,
+}
+
+impl Transition {
+    fn set(&mut self, target: bool, window: &mut Window) {
+        if self.target != target {
+            self.start = Some((std::time::Instant::now(), self.value));
+            self.target = target;
+            window.refresh();
+        }
+    }
+
+    fn sample(&mut self, window: &Window, reduced: bool, duration: f32, bounce: bool) -> f32 {
+        let target = f32::from(self.target);
+        if !reduced && let Some((start, from)) = self.start {
+            let t = start.elapsed().as_secs_f32() / duration;
+            if t < 1. {
+                window.request_animation_frame();
+                let t = if bounce {
+                    1. + (t - 1.).powi(2) * (2. * t - 1.)
+                } else {
+                    t
+                };
+                self.value = from + (target - from) * t;
+                return self.value;
+            }
+        }
+        self.start = None;
+        self.value = target;
+        target
+    }
+}
+
+impl Key {
+    fn render(
+        self,
+        mut body: Stateful<Div>,
+        enabled: bool,
+        focused: bool,
+        window: &mut Window,
+        cx: &App,
+    ) -> Stateful<Div> {
+        let style = match self.strength {
+            Button::Primary => PRIMARY,
+            Button::Strong => STRONG,
+            Button::Destructive => KeyStyle {
+                label: DANGER_ON_KEY,
+                ..STANDARD
+            },
+            Button::Neutral => STANDARD,
+        };
+        let height = match self.size {
+            KeySize::Small => KEY_SMALL,
+            KeySize::Standard => CONTROL_HEIGHT,
+            KeySize::Large => KEY_LARGE,
+        };
+        let pad = match (self.square, self.strength, self.size) {
+            (true, _, _) => 0.,
+            (_, Button::Primary, _) => 16.,
+            (_, _, KeySize::Small) => 9.,
+            _ => 11.,
+        };
+        let (mut drop, mut hover) = (f32::from(self.latched), 0.);
+        if enabled {
+            let state = window.with_global_id(gpui::Element::id(&body).unwrap(), |id, window| {
+                window.with_element_state(id, |state: Option<Rc<RefCell<Gesture>>>, _| {
+                    let state = state.unwrap_or_default();
+                    (state.clone(), state)
+                })
+            });
+            {
+                let mut gesture = state.borrow_mut();
+                if gesture.keyboard && !focused {
+                    gesture.keyboard = false;
+                    gesture.press.set(false, window);
+                }
+                let down = gesture.press.target;
+                drop = gesture.press.sample(
+                    window,
+                    cx.reduce_motion(),
+                    if down { 0.040 } else { 0.130 },
+                    !down,
+                );
+                hover = gesture
+                    .hover
+                    .sample(window, cx.reduce_motion(), 0.120, false);
+            }
+            let over = state.clone();
+            let down = state.clone();
+            let up = state.clone();
+            let outside = state.clone();
+            let key = state.clone();
+            body = body
+                .on_hover(move |hover, window, _| over.borrow_mut().hover.set(*hover, window))
+                .on_mouse_down(MouseButton::Left, move |_, window, _| {
+                    down.borrow_mut().press.set(true, window)
+                })
+                .on_mouse_up(MouseButton::Left, move |_, window, _| {
+                    up.borrow_mut().press.set(false, window)
+                })
+                .on_mouse_up_out(MouseButton::Left, move |_, window, _| {
+                    outside.borrow_mut().press.set(false, window)
+                })
+                .on_key_down(move |event, window, _| {
+                    let mut gesture = key.borrow_mut();
+                    gesture.keyboard = matches!(event.keystroke.key.as_str(), "enter" | "space")
+                        && !event.keystroke.modifiers.modified();
+                    let pressed = gesture.keyboard;
+                    gesture.press.set(pressed, window);
+                })
+                .on_key_up(move |_, window, _| {
+                    let mut gesture = state.borrow_mut();
+                    gesture.keyboard = false;
+                    gesture.press.set(false, window);
+                });
+        }
+        let fill = rgb(style.face)
+            .blend(rgb(style.hover).opacity(hover))
+            .blend(rgb(style.pressed).opacity(drop.clamp(0., 1.)));
+        body.items_start()
+            .when(self.square, |el| el.w(px(height)).self_center())
+            .px_0()
+            .h(px(height + style.depth))
+            .child(
+                div()
+                    .absolute()
+                    .left_0()
+                    .right_0()
+                    .bottom_0()
+                    .h(px(height))
+                    .rounded(px(RADIUS))
+                    .bg(rgb(style.edge))
+                    .shadow(vec![gpui::BoxShadow::new(
+                        px(0.),
+                        px(1.),
+                        gpui::black().opacity(0.48),
+                    )]),
+            )
+            .child(
+                self.face
+                    .flex_auto()
+                    .relative()
+                    .top(px(style.depth * drop))
+                    .h(px(height))
+                    .px(px(pad))
+                    .gap(px(KEY_GAP))
+                    .rounded(px(RADIUS))
+                    .bg(fill)
+                    .text_color(rgb(style.label))
+                    .font_weight(style.weight),
+            )
+    }
+}
+
+struct Tooltip(&'static str);
+
+impl Render for Tooltip {
+    fn render(&mut self, _: &mut Window, _: &mut gpui::Context<Self>) -> impl IntoElement {
+        BODY.apply(div())
+            .px(px(PAD))
+            .py(px(COMPACT))
+            .bg(rgb(MENU))
+            .text_color(rgb(TEXT))
+            .rounded(px(RADIUS))
+            .child(self.0)
+    }
+}
+
 pub struct Control {
     body: Stateful<Div>,
-    variant: Button,
+    key: Option<Key>,
     role: Role,
+    focus: Option<FocusHandle>,
     tab_selected: bool,
 }
+
+#[derive(Clone, Copy, PartialEq)]
+enum Availability {
+    Enabled,
+    Busy,
+    Inert,
+}
+
 #[derive(IntoElement)]
 pub struct Action {
     control: Control,
-    enabled: bool,
+    availability: Availability,
     scroll: Option<ScrollHandle>,
 }
+
+fn ring() -> Div {
+    div()
+        .absolute()
+        .inset(px(-RING_OFFSET))
+        .border(px(RING))
+        .border_color(rgb(BLUE))
+        .rounded(px(RADIUS + RING_OFFSET))
+}
+
 impl RenderOnce for Action {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let Control {
-            body,
-            variant,
+            mut body,
+            key,
             role,
+            focus,
             ..
         } = self.control;
-        let body = match variant {
-            Button::Primary => body
-                .bg(rgb(cx
-                    .try_global::<Buttons>()
-                    .copied()
-                    .unwrap_or_default()
-                    .primary))
-                .text_color(rgb(TERMINAL)),
-            Button::Neutral => body.bg(rgb(LINE)),
-            Button::Destructive => body.bg(rgb(LINE)).text_color(rgb(RED)),
-            Button::Quiet => body,
-        };
-        if !self.enabled {
-            return body;
+        let enabled = self.availability == Availability::Enabled;
+        let mut focused = false;
+        if enabled {
+            body = body.cursor_pointer();
         }
-        let hover = match variant {
-            Button::Primary => SKY,
-            Button::Quiet if matches!(role, Role::MenuItem | Role::ListBoxOption) => LINE,
-            Button::Quiet => HOVER,
-            _ => EDGE,
-        };
-        let body = if let Some(scroll) = self.scroll {
-            reveal_on_focus(body, scroll, window, cx)
+        if role != Role::ListBoxOption {
+            let (handle, entered) =
+                window.with_global_id(gpui::Element::id(&body).unwrap(), |id, window| {
+                    window.with_element_state(id, |state: Option<(FocusHandle, bool)>, window| {
+                        let (handle, previous) = state.unwrap_or_else(|| {
+                            (
+                                focus.unwrap_or_else(|| cx.focus_handle().tab_stop(true)),
+                                false,
+                            )
+                        });
+                        focused = handle.is_focused(window);
+                        ((handle.clone(), focused && !previous), (handle, focused))
+                    })
+                });
+            if self.availability != Availability::Inert {
+                body = body
+                    .track_focus(&handle)
+                    .capture_key_down(|event, window, cx| {
+                        if event.is_held
+                            && matches!(event.keystroke.key.as_str(), "enter" | "space")
+                        {
+                            window.prevent_default();
+                            cx.stop_propagation();
+                        }
+                    })
+                    .on_mouse_down(MouseButton::Left, |_, window, _| window.prevent_default());
+                if focused && window.last_input_was_keyboard() {
+                    body = body.child(ring());
+                }
+                if entered && let Some(scroll) = self.scroll {
+                    body = reveal_on_focus(body, scroll);
+                }
+            }
+        }
+        if let Some(key) = key {
+            key.render(body, enabled, focused, window, cx)
+        } else if enabled {
+            let hover = if matches!(role, Role::MenuItem | Role::ListBoxOption) {
+                EDGE
+            } else {
+                HOVER
+            };
+            body.hover(move |el| el.bg(rgb(hover)))
         } else {
             body
-        };
-        body.cursor_pointer()
-            .hover(move |el| el.bg(rgb(hover)))
-            .active(|el| el.bg(rgb(EDGE)).text_color(rgb(TEXT)))
-            .when(role != Role::ListBoxOption, |el| {
-                el.tab_index(0)
-                    .on_mouse_down(MouseButton::Left, |_, window, _| window.prevent_default())
-                    .focus(|el| el.bg(rgb(FOCUS)).text_color(rgb(TEXT)))
-            })
+        }
     }
 }
 
@@ -176,7 +411,8 @@ impl Control {
             .whitespace_nowrap();
         Self {
             body,
-            variant: Button::Quiet,
+            key: None,
+            focus: None,
             role,
             tab_selected: false,
         }
@@ -191,34 +427,87 @@ impl Control {
     ) -> Action {
         Action {
             control: self.content(|el| el.on_click(listener)),
-            enabled: true,
+            availability: Availability::Enabled,
             scroll: None,
         }
     }
     pub fn disabled(self) -> Action {
-        self.content(|el| el.aria_description("Unavailable").opacity(0.55))
+        self.content(|el| el.aria_description("Unavailable").opacity(0.40))
             .inert()
     }
     pub(crate) fn inert(self) -> Action {
         Action {
             control: self,
-            enabled: false,
+            availability: Availability::Inert,
             scroll: None,
         }
     }
+    fn key(mut self, strength: Button, face: Div, square: bool) -> Self {
+        self.key = Some(Key {
+            face,
+            strength,
+            square,
+            size: KeySize::Standard,
+            latched: false,
+        });
+        self
+    }
     pub fn button(id: impl Into<ElementId>, caption: &'static str, variant: Button) -> Self {
-        let mut item = Self::new(id, caption, Role::Button);
-        item.variant = variant;
-        item.content(|el| el.child(caption))
+        Self::new(id, caption, Role::Button).key(
+            variant,
+            row().justify_center().child(caption),
+            false,
+        )
     }
-    pub fn shortcut(self, key: &'static str, show: bool) -> Self {
-        self.content(|el| {
-            el.aria_keyshortcuts(key)
-                .when(show, |el| el.child(small().child(key)))
-        })
+    pub fn feedback(
+        id: impl Into<ElementId>,
+        idle: &'static str,
+        message: &'static str,
+        active: bool,
+    ) -> Self {
+        let caption = if active { message } else { idle };
+        let face = row().justify_center().child(
+            div()
+                .relative()
+                .child(div().invisible().child(message))
+                .child(row().absolute().inset_0().justify_center().child(caption)),
+        );
+        Self::new(id, caption, Role::Button).key(Button::Neutral, face, false)
     }
-    pub fn hint(self, caption: String) -> Self {
-        self.content(|el| el.child(small().child(caption)))
+    pub fn busy(self) -> Action {
+        Action {
+            control: self.content(|el| el.aria_description("Working")),
+            availability: Availability::Busy,
+            scroll: None,
+        }
+    }
+    pub fn size(mut self, size: KeySize) -> Self {
+        if let Some(key) = &mut self.key {
+            key.size = size;
+        }
+        self
+    }
+    pub(crate) fn track(mut self, focus: &FocusHandle) -> Self {
+        self.focus = Some(focus.clone());
+        self
+    }
+    pub(crate) fn latched(mut self, open: bool) -> Self {
+        if let Some(key) = &mut self.key {
+            key.latched = open;
+        }
+        self.content(|el| el.aria_expanded(open))
+    }
+    pub fn shortcut(self, key: &'static str) -> Self {
+        self.content(|el| el.aria_keyshortcuts(key))
+    }
+    pub fn hint(mut self, caption: String) -> Self {
+        self.key = self.key.map(|key| Key {
+            face: key
+                .face
+                .child(small().text_color(rgb(ON_KEY)).child(caption)),
+            ..key
+        });
+        self
     }
     pub fn icon(
         id: impl Into<ElementId>,
@@ -228,55 +517,80 @@ impl Control {
     ) -> Self {
         use ActionIcon::*;
         let item = Self::new(id, name, Role::Button);
-        let (symbol, tone) = match kind {
-            Find => (Icon::Find, DIM),
-            Split(held) => (Icon::Split, if held { BLUE } else { DIM }),
-            CloseTab => (Icon::Close, DIM),
-            More(failed) => (Icon::More, if failed { RED } else { DIM }),
-            NewShell | Add => (Icon::Plus, GOLD),
-            Settings => (Icon::Settings, DIM),
-            Dashboard => (Icon::Dashboard, DIM),
-            Previous => return item.content(|el| el.child("↑")),
-            Next => return item.content(|el| el.child("↓")),
-            CloseFind => return item.content(|el| el.child("×")),
+        let symbol = match kind {
+            Find => Icon::Find,
+            Split(_) => Icon::Split,
+            CloseTab | CloseFind => Icon::Close,
+            More(_) => Icon::More,
+            NewShell | Add => Icon::Plus,
+            Settings => Icon::Settings,
+            Dashboard => Icon::Dashboard,
+            Previous => Icon::Previous,
+            Next => Icon::Next,
         };
-        item.content(|el| {
-            let el = match kind {
-                CloseTab => el.px(px(TIGHT)),
-                Dashboard => el
-                    .justify_start()
-                    .h(px(DASHBOARD_HEIGHT))
-                    .gap(px(DASHBOARD_GAP)),
-                Add => el.justify_start(),
-                Settings => el,
-                Split(held) => el.px(px(COMPACT)).aria_selected(held),
-                _ => el.px(px(COMPACT)),
-            };
-            el.child(icon(symbol, tone)).children(caption)
-        })
+        let tone = match kind {
+            Split(true) => ON_BLUE,
+            More(true) => DANGER_ON_KEY,
+            _ => STANDARD.label,
+        };
+        let item = item.content(|el| {
+            el.when(caption.is_none(), |el| {
+                el.tooltip(move |_, cx| cx.new(|_| Tooltip(name)).into())
+            })
+            .when(matches!(kind, Split(_)), |el| {
+                el.aria_selected(matches!(kind, Split(true)))
+            })
+        });
+        let strength = match kind {
+            Split(true) => Button::Primary,
+            Add => Button::Strong,
+            _ => Button::Neutral,
+        };
+        let size = match kind {
+            Dashboard | Add => KeySize::Large,
+            CloseTab | Find | Split(_) | Previous | Next | CloseFind => KeySize::Small,
+            _ => KeySize::Standard,
+        };
+        item.key(
+            strength,
+            row()
+                .justify_center()
+                .child(icon(symbol, tone))
+                .children(caption),
+            caption.is_none(),
+        )
+        .size(size)
     }
     pub fn title(id: impl Into<ElementId>, name: &'static str, title: String) -> Self {
-        Self::new(id, name, Role::Button).content(|el| {
-            el.flex_shrink(1.)
-                .min_w_0()
-                .child(mark())
-                .child(
-                    PROMINENT
-                        .apply(div())
-                        .truncate()
-                        .font_weight(FontWeight::BOLD)
-                        .child(title),
-                )
-                .child(icon(Icon::Down, DIM))
-        })
+        Self::new(id, name, Role::Button)
+            .content(|el| el.flex_shrink(1.).min_w_0())
+            .key(
+                Button::Neutral,
+                row()
+                    .min_w_0()
+                    .child(mark())
+                    .child(
+                        PROMINENT
+                            .apply(div())
+                            .min_w_0()
+                            .truncate()
+                            .font_weight(FontWeight::BOLD)
+                            .child(title),
+                    )
+                    .child(icon(Icon::Down, ON_KEY)),
+                false,
+            )
     }
     pub fn dropdown(id: impl Into<ElementId>, name: &'static str, count: usize) -> Self {
-        Self::new(id, name, Role::Button).content(|el| {
-            el.child(icon(Icon::Doc, DIM))
+        Self::new(id, name, Role::Button).key(
+            Button::Neutral,
+            row()
+                .child(icon(Icon::Doc, ON_KEY))
                 .child(name)
-                .child(small().child(count.to_string()))
-                .child(icon(Icon::Down, DIM))
-        })
+                .child(small().text_color(rgb(ON_KEY)).child(count.to_string()))
+                .child(icon(Icon::Down, ON_KEY)),
+            false,
+        )
     }
     pub fn disclosure(
         id: impl Into<ElementId>,
@@ -321,7 +635,7 @@ impl Control {
                 .child(div().min_w_0().flex_1().truncate().child(name));
             match item {
                 MenuItem::Action => el,
-                MenuItem::Destructive => el.text_color(rgb(RED)),
+                MenuItem::Destructive => el.text_color(rgb(DANGER_ON_KEY)),
                 MenuItem::Detail(status) => el.child(status.label()),
                 MenuItem::Shortcut(key) => el.child(small().child(key)),
             }
@@ -467,6 +781,49 @@ fn tile(initials: String, selected: bool) -> Div {
         .child(initials)
 }
 
+pub fn safe_enter(event: &ClickEvent) -> bool {
+    matches!(event, ClickEvent::Keyboard(key) if key.button == gpui::KeyboardButton::Enter)
+}
+
+pub fn terminal_confirmation(
+    name: &str,
+    stop: impl FnOnce(Control) -> Action,
+    keep: impl FnOnce(Control) -> Action,
+) -> Stateful<Div> {
+    let title = format!("Stop and close {name}?");
+    column()
+        .id("confirm")
+        .role(Role::AlertDialog)
+        .aria_label(title.clone())
+        .occlude()
+        .flex_none()
+        .bg(rgb(RAISED))
+        .rounded(px(RADIUS))
+        .w(px(440.))
+        .max_w_full()
+        .p(px(DIALOG_PAD))
+        .pb(px(DIALOG_PAD + 2.))
+        .child(crate::theme::heading(DIALOG_TITLE).child(title))
+        .child(
+            div().mt(px(GAP)).text_color(rgb(DIM)).child(
+                "The process in this terminal will stop. The session and other tabs stay open.",
+            ),
+        )
+        .child(
+            row()
+                .mt(px(20.))
+                .gap(px(PAD))
+                .justify_end()
+                .flex_wrap()
+                .child(stop(Control::button(
+                    "stop",
+                    "Stop and close",
+                    Button::Destructive,
+                )))
+                .child(keep(Control::button("keep", "Keep open", Button::Strong))),
+        )
+}
+
 pub fn search_frame(
     id: impl Into<ElementId>,
     label: &'static str,
@@ -482,63 +839,42 @@ pub fn search_frame(
         .flex_1()
         .min_w_0()
         .h(px(SEARCH.1 + SEARCH_PAD * 2.))
-        .overflow_hidden()
+        .child(ring())
         .cursor(gpui::CursorStyle::IBeam)
         .text_size(px(SEARCH.0))
         .line_height(px(SEARCH.1))
-        .child(editor)
+        .child(div().size_full().overflow_hidden().child(editor))
 }
 
 pub(crate) fn find_bar() -> Div {
-    row()
-        .px_2()
-        .bg(rgb(TERMINAL))
-        .rounded(px(RADIUS))
-        .border_1()
-        .border_color(rgb(BLUE))
+    row().px_2().bg(rgb(CHROME)).rounded(px(RADIUS))
 }
 pub fn surface() -> Div {
     BODY.apply(column()).bg(rgb(PANEL)).text_color(rgb(TEXT))
 }
 
-fn reveal_on_focus(
-    body: Stateful<Div>,
-    scroll: ScrollHandle,
-    window: &mut Window,
-    cx: &mut App,
-) -> Stateful<Div> {
-    let (focus, entered) =
-        window.with_global_id(gpui::Element::id(&body).unwrap(), |id, window| {
-            window.with_element_state(id, |state: Option<(FocusHandle, bool)>, window| {
-                let (handle, previous) =
-                    state.unwrap_or_else(|| (cx.focus_handle().tab_stop(true), false));
-                let focused = handle.is_focused(window);
-                ((handle.clone(), focused && !previous), (handle, focused))
-            })
-        });
-    body.track_focus(&focus).when(entered, |el| {
-        el.child(
-            canvas(
-                move |bounds, window, _| {
-                    let viewport = scroll.bounds();
-                    let delta = gpui::point(
-                        (viewport.left() - bounds.left()).max(px(0.))
-                            + (viewport.right() - bounds.right()).min(px(0.)),
-                        (viewport.top() - bounds.top()).max(px(0.))
-                            + (viewport.bottom() - bounds.bottom()).min(px(0.)),
-                    );
-                    if delta != Default::default() {
-                        scroll.set_offset(scroll.offset() + delta);
-                        window.on_next_frame(|window, _| window.refresh());
-                    }
-                },
-                |_, _, _, _| (),
-            )
-            .absolute()
-            .inset_0()
-            .size_full(),
+fn reveal_on_focus(body: Stateful<Div>, scroll: ScrollHandle) -> Stateful<Div> {
+    body.child(
+        canvas(
+            move |bounds, window, _| {
+                let viewport = scroll.bounds();
+                let delta = gpui::point(
+                    (viewport.left() - bounds.left()).max(px(0.))
+                        + (viewport.right() - bounds.right()).min(px(0.)),
+                    (viewport.top() - bounds.top()).max(px(0.))
+                        + (viewport.bottom() - bounds.bottom()).min(px(0.)),
+                );
+                if delta != Default::default() {
+                    scroll.set_offset(scroll.offset() + delta);
+                    window.on_next_frame(|window, _| window.refresh());
+                }
+            },
+            |_, _, _, _| (),
         )
-    })
+        .absolute()
+        .inset_0()
+        .size_full(),
+    )
 }
 
 impl Action {
@@ -551,7 +887,7 @@ impl Action {
         mut self,
         listener: impl Fn(&MouseDownEvent, &mut Window, &mut App) + 'static,
     ) -> Self {
-        if self.enabled {
+        if self.availability == Availability::Enabled {
             self.control = self
                 .control
                 .content(|el| el.on_mouse_down(MouseButton::Right, listener));
@@ -570,7 +906,9 @@ pub fn tab_group(
         .gap_0()
         .rounded(px(RADIUS))
         .when(label.control.tab_selected, |el| el.bg(rgb(LINE)))
-        .when(label.enabled, |el| el.hover(|el| el.bg(rgb(HOVER))))
+        .when(label.availability == Availability::Enabled, |el| {
+            el.hover(|el| el.bg(rgb(HOVER)))
+        })
         .child(label)
         .children(close)
 }

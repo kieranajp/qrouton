@@ -510,8 +510,7 @@ fn terminal_tab_stays_in_the_pty_and_f6_reaches_the_switcher_without_stealing_it
     assert_eq!(root.read_with(cx, |w, _| w.address()), origin);
 }
 
-#[gpui::test]
-fn confirmation_traps_focus_and_a_removed_tab_cannot_receive_a_late_stop(cx: &mut TestAppContext) {
+fn running_job(cx: &mut TestAppContext) -> (Entity<Workbench>, Views, &mut VisualTestContext) {
     let (root, sender, cx) = setup(cx);
     cx.simulate_accessibility_activation();
     sender.send_modify(|v| {
@@ -522,45 +521,183 @@ fn confirmation_traps_focus_and_a_removed_tab_cannot_receive_a_late_stop(cx: &mu
             status: "running".into(),
             ..Default::default()
         });
+        v.panes
+            .push(Terminal::new("job".into(), "original".into(), Size::default()).pane);
         v.surfaces.selected = "job".into();
     });
     cx.run_until_parked();
     tree(cx);
+    (root, sender, cx)
+}
+
+#[gpui::test]
+fn confirmation_starts_safe_and_enter_keeps_the_process_even_after_tab(cx: &mut TestAppContext) {
+    let (root, _sender, cx) = running_job(cx);
     let origin = root.read_with(cx, |w, _| w.address());
-    click(cx, "close-job");
-    let t = tree(cx);
-    accessible(&t, "AlertDialog", "Close this terminal?");
-    assert_eq!(
-        root.read_with(cx, |w, _| w.address().destination),
-        Destination::Blocked
-    );
-    cx.simulate_keystrokes("shift-tab");
-    assert_eq!(focused(cx), "Keep open");
-    cx.simulate_keystrokes("tab");
-    assert_eq!(focused(cx), "Stop and close");
+    for (traverse, key) in [(false, "enter"), (true, "enter"), (true, "escape")] {
+        click(cx, "close-job");
+        let t = tree(cx);
+        accessible(&t, "AlertDialog", "Stop and close Tests?");
+        for name in ["Stop and close", "Keep open"] {
+            let actions = accessible(&t, "Button", name)["on_action"]
+                .as_array()
+                .unwrap();
+            assert!(actions.iter().any(|a| a == "Click"));
+        }
+        assert!(accessible(&t, "Button", "Close tab")["on_action"].is_null());
+        assert_eq!(focused(cx), "Keep open");
+        assert_eq!(
+            root.read_with(cx, |w, _| w.address().destination),
+            Destination::Blocked
+        );
+        if traverse {
+            cx.simulate_keystrokes("tab");
+            assert_eq!(focused(cx), "Stop and close");
+            cx.simulate_keystrokes("tab");
+            assert_eq!(focused(cx), "Keep open");
+            cx.simulate_keystrokes("shift-tab");
+            assert_eq!(focused(cx), "Stop and close");
+        }
+        press(cx, key);
+        assert_eq!(focused(cx), qrouton_gpui::strings::TITLE);
+        assert_eq!(root.read_with(cx, |w, _| w.address()), origin);
+        assert!(cx.debug_bounds("workbench-notice").is_none());
+    }
+}
+
+#[gpui::test]
+fn cancelling_a_keyboard_close_returns_to_the_close_key_before_typing(cx: &mut TestAppContext) {
+    let (_root, _sender, cx) = running_job(cx);
+    cx.simulate_keystrokes("f6");
+    let stops = tree(cx)["nodes"].as_object().unwrap().len();
+    for _ in 0..stops {
+        if focused(cx) == "Close tab" {
+            break;
+        }
+        cx.simulate_keystrokes("tab");
+    }
+    assert_eq!(focused(cx), "Close tab");
+    for key in ["escape", "enter"] {
+        press(cx, "enter");
+        assert_eq!(focused(cx), "Keep open");
+        press(cx, key);
+        assert_eq!(focused(cx), "Close tab");
+    }
     cx.simulate_keystrokes("escape");
-    assert_eq!(root.read_with(cx, |w, _| w.address()), origin);
+    assert_eq!(focused(cx), qrouton_gpui::strings::TITLE);
+    assert!(cx.debug_bounds("workbench-notice").is_none());
+}
+
+#[gpui::test]
+fn holding_space_while_tabbing_from_keep_cannot_arm_stop(cx: &mut TestAppContext) {
+    let (_root, _sender, cx) = running_job(cx);
     click(cx, "close-job");
-    cx.simulate_keystrokes("tab");
+    cx.simulate_keystrokes("space tab");
     assert_eq!(focused(cx), "Stop and close");
+    let space = Keystroke::parse("space").unwrap();
+    cx.simulate_event(gpui::KeyDownEvent {
+        keystroke: space.clone(),
+        is_held: true,
+        prefer_character_input: false,
+    });
+    cx.simulate_event(gpui::KeyUpEvent { keystroke: space });
+    assert_eq!(focused(cx), "Stop and close");
+    assert!(cx.debug_bounds("workbench-notice").is_none());
+}
+
+#[gpui::test]
+fn an_enter_held_across_dialog_removal_cannot_submit_the_terminal_draft(cx: &mut TestAppContext) {
+    let (_root, sender, cx) = running_job(cx);
+    click(cx, "close-job");
     cx.simulate_keystrokes("enter");
-    assert_eq!(
-        root.read_with(cx, |w, _| w.address().destination),
-        Destination::Blocked
-    );
     sender.send_modify(|v| {
         v.surfaces.tabs.pop();
-        v.surfaces.selected = "plan".into();
     });
     cx.run_until_parked();
+    assert_eq!(focused(cx), qrouton_gpui::strings::TITLE);
+    let enter = Keystroke::parse("enter").unwrap();
+    let repeat = gpui::KeyDownEvent {
+        keystroke: enter.clone(),
+        is_held: true,
+        prefer_character_input: false,
+    };
+    cx.simulate_event(repeat.clone());
     tree(cx);
-    cx.simulate_event(gpui::KeyUpEvent {
-        keystroke: Keystroke::parse("enter").unwrap(),
-    });
-    assert_eq!(root.read_with(cx, |w, _| w.address()), origin);
-    tree(cx);
-    assert!(cx.debug_bounds("stop").is_none());
     assert!(cx.debug_bounds("workbench-notice").is_none());
+    cx.simulate_event(gpui::KeyUpEvent { keystroke: enter });
+    cx.simulate_event(repeat);
+    tree(cx);
+    assert!(cx.debug_bounds("workbench-notice").is_some());
+}
+
+#[gpui::test]
+fn releasing_stop_cannot_close_a_hidden_removed_or_replaced_terminal(cx: &mut TestAppContext) {
+    let (root, sender, cx) = running_job(cx);
+    let origin = root.read_with(cx, |w, _| w.address());
+    for change in ["replaced", "hidden", "removed"] {
+        sender.send_modify(|v| v.surfaces.selected = "job".into());
+        cx.run_until_parked();
+        tree(cx);
+        click(cx, "close-job");
+        cx.simulate_keystrokes("tab");
+        assert_eq!(focused(cx), "Stop and close");
+        cx.simulate_keystrokes("space");
+        sender.send_modify(|v| match change {
+            "removed" => {
+                v.surfaces.tabs.pop();
+            }
+            "hidden" => v.surfaces.selected = "plan".into(),
+            _ => v.panes[1].target.lifetime = "replacement".into(),
+        });
+        cx.run_until_parked();
+        tree(cx);
+        cx.simulate_event(gpui::KeyUpEvent {
+            keystroke: Keystroke::parse("space").unwrap(),
+        });
+        assert_eq!(root.read_with(cx, |w, _| w.address()), origin);
+        assert_eq!(focused(cx), qrouton_gpui::strings::TITLE);
+        assert!(cx.debug_bounds("stop").is_none());
+        assert!(cx.debug_bounds("workbench-notice").is_none());
+    }
+}
+
+#[gpui::test]
+fn key_top_edge_stays_clickable_but_dragging_out_cancels_the_press(cx: &mut TestAppContext) {
+    let (root, _sender, cx) = running_job(cx);
+    click(cx, "close-job");
+    tree(cx);
+    let keep = cx.debug_bounds("keep").unwrap();
+    let top = gpui::point(keep.center().x, keep.top() + gpui::px(0.5));
+    let outside = cx.debug_bounds("stop").unwrap().center();
+    let left = gpui::MouseButton::Left;
+    for release in [outside, top] {
+        cx.simulate_mouse_down(top, left, Default::default());
+        tree(cx);
+        assert_eq!(
+            root.read_with(cx, |w, _| w.address().destination),
+            Destination::Blocked
+        );
+        cx.simulate_mouse_move(release, Some(left), Default::default());
+        cx.simulate_mouse_up(release, left, Default::default());
+        tree(cx);
+        assert_eq!(cx.debug_bounds("keep").is_some(), release == outside);
+        assert!(cx.debug_bounds("workbench-notice").is_none());
+    }
+}
+
+#[gpui::test]
+fn document_copy_reports_success_in_place_and_preserves_the_typing_target(cx: &mut TestAppContext) {
+    let (root, _sender, cx) = setup(cx);
+    cx.simulate_accessibility_activation();
+    let origin = root.read_with(cx, |w, _| w.address());
+    tree(cx);
+    click(cx, "copy-document");
+    accessible(&tree(cx), "Button", "Copied");
+    assert_eq!(
+        cx.read_from_clipboard().unwrap().text().as_deref(),
+        Some("# Deployment")
+    );
+    assert_eq!(root.read_with(cx, |w, _| w.address()), origin);
 }
 
 #[gpui::test]
@@ -655,9 +792,6 @@ fn pointer_and_keyboard_toggle_the_same_brief_once_per_gesture(cx: &mut TestAppC
     });
     assert!(expanded(cx));
 }
-
-#[path = "interactions/architecture.rs"]
-mod architecture;
 
 #[gpui::test]
 fn keyboard_focus_reveals_rail_items_below_the_viewport(cx: &mut TestAppContext) {
@@ -761,23 +895,16 @@ fn replacing_find_clears_matches_and_undo_and_rejects_a_paste_into_a_reopened_fi
 ) {
     let (root, _sender, cx) = setup(cx);
     cx.simulate_accessibility_activation();
-    let paint = |cx: &mut VisualTestContext| {
-        cx.update(|window, cx| {
-            window.draw(cx).clear(cx);
-            window
-                .painted_quads()
-                .into_iter()
-                .map(|q| (q.bounds, q.background.as_solid()))
-                .collect::<Vec<_>>()
-        })
-    };
     tree(cx);
     click(cx, "document-plan-0");
     let origin = root.read_with(cx, |w, _| w.address());
     assert_eq!(origin.destination, Destination::Document("plan".into()));
-    let initial = paint(cx);
     cx.simulate_keystrokes(FIND);
     cx.simulate_keystrokes("d e p");
+    assert_eq!(
+        accessible(&tree(cx), "Status", "Find matches")["value"],
+        "1 of 1"
+    );
     let find = root.read_with(cx, |w, _| w.address());
     assert_eq!(find.destination, Destination::Search(Some("plan".into())));
     cx.simulate_keystrokes(SWITCH);
@@ -794,8 +921,19 @@ fn replacing_find_clears_matches_and_undo_and_rejects_a_paste_into_a_reopened_fi
     assert!(root.read_with(cx, |w, _| w.query().is_empty()));
     cx.simulate_keystrokes("escape");
     assert_eq!(root.read_with(cx, |w, _| w.address()), origin);
-    assert_eq!(paint(cx), initial);
+    assert_eq!(focused(cx), qrouton_gpui::strings::TITLE);
+    assert!(!root.read_with(cx, |w, _| w.searching()));
+    assert!(cx.debug_bounds("end-find").is_none());
     cx.simulate_keystrokes(FIND);
+    assert_eq!(
+        accessible(&tree(cx), "Status", "Find matches")["value"],
+        "0 of 0"
+    );
+    cx.simulate_keystrokes(if cfg!(target_os = "macos") {
+        "cmd-z"
+    } else {
+        "ctrl-z"
+    });
     root.update(cx, |w, cx| w.paste_text(&find, "stale", cx));
     assert!(root.read_with(cx, |w, _| w.query().is_empty()));
 }

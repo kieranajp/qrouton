@@ -147,10 +147,25 @@ move between enabled controls. Escape returns to the typing target.
 The terminal keeps Tab and Shift+Tab while it has focus. In the switcher,
 Tab and the arrow keys cycle through results.
 
-To try a primary color change, set `Buttons::default` in `src/theme.rs` to
-`Self { primary: GREEN }` and rebuild. Compare **Switch session** in the
-gallery and dashboard with **Keep open** in the live terminal close dialog.
-**Stop and close**, the tabs and the terminal palette should stay unchanged.
+Compare **Switch session** in the gallery and on the disposable dashboard.
+Hold the top edge of the key, drag off and release. The activation count
+should stay put. Tab back and press Space once. Try **Copy** and **Reload**
+to see feedback without moving the next key.
+
+In Harbour, open a shell and run `echo $$`. Use × to compare the live
+confirmation with the gallery. **Keep open** receives focus. Enter keeps
+the process running even after Tab moves to **Stop and close**. Check
+`echo $$` again. To stop the process, click **Stop and close** or focus
+it and press Space. Cancelling a keyboard-opened dialog returns to the
+close key. Press Escape again to resume typing.
+
+Use your desktop's display settings to check scaling. On Sway, compare
+`swaymsg output <name> scale 1`, `1.5` and `2` on a test output. On macOS,
+use Displays and Accessibility → Display → Reduce motion. Linux follows
+the desktop portal's reduced-motion setting, with GNOME's animation
+setting as a fallback. Keys change state immediately if neither setting is
+available. macOS checks the workspace preference once per second.
+Native Mac display scaling and motion still need a graphical Mac.
 
 Keep colors, spacing and text metrics in `theme`. In `ui`, typed constructors
 own control roles, content, sizes and interaction states. Bind an intent in
