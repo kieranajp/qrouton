@@ -175,6 +175,9 @@ func TestTypingTakesTheTerminalInOrder(t *testing.T) {
 		if write != keys/2 {
 			return
 		}
+		waitFor(t, "loss of control", func() bool {
+			return a.in.terminals.current(id).generation == 0
+		})
 		if err := first.Take(id); err != nil {
 			t.Error(err)
 		}
