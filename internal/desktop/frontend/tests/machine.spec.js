@@ -93,3 +93,70 @@ for (const [name, chrome] of /** @type {const} */ ([
     expect(await connects(page)).toEqual(["forge"]);
   });
 }
+
+// Catches a button that would act on this computer with a path from the host,
+// or one lost from local windows along with it.
+for (const host of ["", "forge"]) {
+  test(`${host ? "a host's" : "a local"} window ${host ? "hides" : "shows"} what acts on this computer`, async ({ page, browser }) => {
+    const there = host ? 0 : 1;
+    await page.addInitScript((host) => { window.machineView = { host, recent: [], connecting: false, lost: "" }; }, host);
+
+    await page.goto("/tests/settings.html");
+    await page.getByRole("tab", { name: "Advanced" }).click();
+    await expect(page.getByRole("textbox", { name: "Launch overrides" })).toBeVisible();
+    await expect(page.getByRole("button", { name: "Open config.json" })).toHaveCount(there);
+    await expect(page.getByRole("button", { name: "Install Linear integration" })).toHaveCount(there);
+    await page.getByRole("tab", { name: "Agents" }).click();
+    await page.getByRole("button", { name: "Add Claude Code profile" }).click();
+    await expect(page.getByRole("textbox", { name: "Profile name" })).toBeVisible();
+    await expect(page.getByRole("button", { name: "Choose…" })).toHaveCount(there);
+
+    await page.goto("/tests/session-rail.html");
+    await page.locator(".row").first().locator(".sticker").click({ button: "right" });
+    await expect(page.getByRole("button", { name: "Reload" })).toBeVisible();
+    await expect(page.getByRole("button", { name: "Reveal in Finder" })).toHaveCount(there);
+
+    const mac = await browser.newContext({ userAgent: "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7)", baseURL: new URL(page.url()).origin });
+    const gallery = await mac.newPage();
+    await gallery.addInitScript((host) => { window.machineView = { host, recent: [], connecting: false, lost: "" }; }, host);
+    await gallery.goto("/tests/assets.html");
+    await gallery.locator(".asset-strip button").first().click({ button: "right" });
+    await expect(gallery.locator(".anchor .item .label")).toHaveText(host ? ["Copy Path"] : ["Copy", "Copy Path", "Reveal"]);
+    await mac.close();
+
+    await page.goto("/tests/firstrun.html");
+    const advance = () => page.locator(".layer").press("Enter");
+    for (let i = 0; i < 3; i++) await advance();
+    await page.getByPlaceholder("Add an org or username…").fill("acme");
+    await page.keyboard.press("Enter");
+    for (const asked of ["Where should sessions live?", "Where should thoughts go?"]) {
+      await advance();
+      await expect(page.locator("h1")).toHaveText(asked);
+      await expect(page.locator(".dialog input").first()).toBeVisible();
+      await expect(page.getByRole("button", { name: "Choose…" })).toHaveCount(there);
+    }
+
+    await open(page, { host }, { identity: "Octopus", mode: "RPI", terminal: "term-1", root: "/sessions/octopus" });
+    await page.getByRole("button", { name: /Octopus/ }).click();
+    await expect(page.locator(".menu").getByText("Copy workspace path")).toBeVisible();
+    await expect(page.locator(".menu").getByText("Open workspace in Finder")).toHaveCount(there);
+  });
+}
+
+// Catches a host's dev server opened as if it ran here.
+test("a localhost link opens locally, and copies its ssh command in a host's window", async ({ page }) => {
+  const follow = async (url) => {
+    await page.evaluate((url) => { window.shell.updateStatus({ available: true, latest: "2.0.0", url }); }, url);
+    await page.getByRole("button", { name: "Update to 2.0.0" }).click();
+  };
+  const opened = () => page.evaluate(() => window.openedURLs ?? []);
+  await open(page);
+  await follow("http://localhost:3000/docs");
+  await expect.poll(opened).toEqual(["http://localhost:3000/docs"]);
+  await page.evaluate(() => window.shell.machine({ host: "forge" }));
+  await follow("http://127.0.0.1:3000/docs");
+  await expect(page.getByRole("status").filter({ hasText: "That link is on forge" })).toBeVisible();
+  expect(await page.evaluate(() => window.clipboardText)).toBe("ssh -N -L 3000:localhost:3000 forge");
+  await follow("https://example.com/");
+  await expect.poll(opened).toEqual(["http://localhost:3000/docs", "https://example.com/"]);
+});

@@ -1,5 +1,5 @@
 import { MACHINE_EVENT } from "../bridge/generated.js";
-import { follow } from "../wails.js";
+import { copyText, follow, onLocalLink } from "../wails.js";
 import { cancelConnect, connectTo, viewMachine } from "./calls.js";
 
 /** @typedef {{host: string, recent: string[], connecting: boolean, lost: string}} MachineView */
@@ -8,6 +8,8 @@ import { cancelConnect, connectTo, viewMachine } from "./calls.js";
 const HERE = { host: "", recent: [], connecting: false, lost: "" };
 
 export const THIS_COMPUTER = "This computer";
+
+const NOTICE_MS = 6000;
 
 let shared;
 
@@ -22,6 +24,18 @@ function observing() {
   let target = $state("");
   let error = $state("");
   let cancelled = false;
+  let notice = $state("");
+  let fading;
+
+  onLocalLink((port) => {
+    if (!view.host) return false;
+    copyText(`ssh -N -L ${port}:localhost:${port} ${view.host}`).then(() => {
+      notice = `That link is on ${view.host}. Copied the ssh command that forwards it here.`;
+      clearTimeout(fading);
+      fading = setTimeout(() => (notice = ""), NOTICE_MS);
+    }, () => {});
+    return true;
+  });
 
   follow(MACHINE_EVENT, viewMachine, (value) => {
     view = value ?? HERE;
@@ -31,6 +45,7 @@ function observing() {
     get view() { return view; },
     get open() { return open; },
     get error() { return error; },
+    get notice() { return notice; },
     get status() { return view.connecting ? `Connecting to ${target || THIS_COMPUTER.toLowerCase()}…` : ""; },
     show() {
       error = "";

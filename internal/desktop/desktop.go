@@ -104,7 +104,11 @@ func Run(opts Options) error {
 	opts.served = &served
 	decks, galleries := coreAssets(served.Load)
 	r := newWailsRenderer(assets, opts.Icon, opts.Config.EffectiveUIScale, decks, galleries)
-	client := newLocalClient(r, opts.Launcher, r.chooseDirectory)
+	choose := r.chooseDirectory
+	if opts.Host != "" {
+		choose = nil
+	}
+	client := newLocalClient(r, opts.Launcher, choose)
 	client.host = opts.Host
 	opts.local = client
 	opts.asked = &askedQuit{relaunch: opts.Relauncher}

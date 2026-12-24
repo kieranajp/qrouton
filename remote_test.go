@@ -19,6 +19,7 @@ import (
 	qroutonv1 "github.com/kieranajp/qrouton/internal/api/gen/qrouton/v1"
 	"github.com/kieranajp/qrouton/internal/config"
 	"github.com/kieranajp/qrouton/internal/remote"
+	"github.com/kieranajp/qrouton/internal/workbench"
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/backoff"
 )
@@ -309,4 +310,49 @@ func TestARemoteAttemptEndsWhenCancelled(t *testing.T) {
 		t.Fatalf("a cancelled attempt = %v after %v", err, time.Since(began))
 	}
 	f.allGone(t)
+}
+
+// Catches a host's Quit and restart that starts or asks for a daemon on this
+// machine, or leaves the window on the old one.
+func TestARemoteRelaunchReconnects(t *testing.T) {
+	needsSession(t)
+	f := newFar(t)
+	first := f.start(t)
+	retired := f.pid(t)
+
+	here := filepath.Dir(fixtureSocket(t))
+	workbench.SetSocketRootForTest(here)
+	t.Cleanup(func() { workbench.SetSocketRootForTest(f.sockets) })
+	received := eavesdrop(t)
+	conn, stream := attached(t, f.dial(t))
+	instance := helloFrom(t, conn)
+	f.save(t, &config.Config{Root: t.TempDir(), Welcomed: true})
+	if _, err := qroutonv1.NewSettingsServiceClient(conn).Relaunch(t.Context(), &qroutonv1.SettingsServiceRelaunchRequest{}); err != nil {
+		t.Fatal(err)
+	}
+	for ended := error(nil); ended == nil; {
+		_, ended = stream.Recv()
+	}
+	if next := helloFrom(t, conn); next == instance {
+		t.Fatal("the window came back to the daemon it left")
+	}
+	if len(f.pids("sshs")) != 2 {
+		t.Fatalf("ssh ran %d times, want one for each daemon", len(f.pids("sshs")))
+	}
+	sentNothing(t, received)
+
+	workbench.SetSocketRootForTest(f.sockets)
+	eventually(t, "the old daemon to go", func() bool { return !workbench.Answered(first) })
+	if f.pid(t) == retired {
+		t.Fatal("the host kept its old daemon")
+	}
+}
+
+func helloFrom(t *testing.T, conn grpc.ClientConnInterface) string {
+	t.Helper()
+	hello, err := qroutonv1.NewWorkbenchServiceClient(conn).Hello(t.Context(), &qroutonv1.HelloRequest{Protocol: api.ProtocolVersion}, grpc.WaitForReady(true))
+	if err != nil {
+		t.Fatal(err)
+	}
+	return hello.GetInstanceId()
 }

@@ -8,7 +8,7 @@ import { decode } from "../src/lib/terminal-painter.js";
 import { encode, terminalAt } from "../src/lib/xterm.js";
 import { emitWailsEvent } from "./wails-runtime.js";
 
-import { CHROME_DEFAULTS, CHROME_EVENT, MACHINE_CANCEL, MACHINE_CONNECT, MACHINE_EVENT, MACHINE_FORGET, MACHINE_RETRY, MACHINE_VIEW, PICKER_CONFIRM, SESSIONS_SHOW, SESSIONS_SHOW_DASHBOARD, SESSIONS_UNCOMMITTED, TERM_WRITE, WINDOWS_OPEN_DOCUMENT_AT, WINDOWS_WRITE } from "../src/lib/bridge/generated.js";
+import { CHROME_DEFAULTS, CHROME_EVENT, MACHINE_CANCEL, MACHINE_CONNECT, MACHINE_EVENT, MACHINE_FORGET, MACHINE_RETRY, PICKER_CONFIRM, SESSIONS_SHOW, SESSIONS_SHOW_DASHBOARD, SESSIONS_UNCOMMITTED, TERM_WRITE, WINDOWS_OPEN_DOCUMENT_AT, WINDOWS_WRITE } from "../src/lib/bridge/generated.js";
 const calls = [];
 let adding;
 let snapshot = { ...CHROME_DEFAULTS, slug: "octopus" };
@@ -20,7 +20,7 @@ let refuseSelect = false;
 let currentTabs = [];
 let machine = { host: "", recent: [], connecting: false, lost: "" };
 let connecting;
-const showMachine = (patch) => { machine = { ...machine, ...patch }; emitWailsEvent(MACHINE_EVENT, machine); };
+const showMachine = (patch) => { window.machineView = machine = { ...machine, ...patch }; emitWailsEvent(MACHINE_EVENT, machine); };
 const failConnect = (reason) => { connecting.reject(new Error(reason)); showMachine({ connecting: false }); };
 let updateStatus = { available: false, current: "", latest: "", command: "", url: "" };
 const DOCUMENT = {
@@ -37,7 +37,6 @@ const DOCUMENT = {
 window.wailsCall = (name, ...args) => {
   calls.push({ name, args });
   if (name === SESSIONS_SHOW && controlShow) return new Promise((resolve, reject) => showPending.push({ resolve, reject }));
-  if (name === MACHINE_VIEW) return machine;
   if (name === MACHINE_CONNECT) {
     showMachine({ connecting: true });
     return new Promise((resolve, reject) => (connecting = { resolve, reject }));

@@ -155,7 +155,7 @@ export function shell() {
     ...branchItems(),
     { label: "Copy branch name", icon: "copy", act: () => copyText(fields.branch), enabled: Boolean(fields.branch) },
     { label: "Copy workspace path", icon: "copy", act: () => copyText(fields.root), disabled: !fields.root },
-    { label: "Open workspace in Finder", icon: "worktree", act: revealWorkspace, disabled: !fields.root },
+    ...(machines.view.host ? [] : [/** @type {const} */ ({ label: "Open workspace in Finder", icon: "worktree", act: revealWorkspace, disabled: !fields.root })]),
   ]);
 
   /** @returns {import("../shell/menu.js").MenuItem[]} */
