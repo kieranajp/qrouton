@@ -2,18 +2,10 @@
 set -eu
 export LC_ALL=C
 
-fail() {
-	printf 'Headless verification failed: %s\n' "$*" >&2
-	exit 1
-}
-
-root=$(CDPATH= cd -- "$(dirname -- "$0")/../.." && pwd)
-version=${VERSION:?run through make, or set VERSION}
-version=${version#v}
-for tool in go readelf sha256sum docker; do
-	command -v "$tool" >/dev/null 2>&1 || fail "required tool is missing: $tool"
-done
-docker info >/dev/null 2>&1 || fail 'Docker is unavailable; the check runs the build in a bare container.'
+checking=Headless
+. "$(dirname -- "$0")/../common.sh"
+read_version
+require_docker_and 'the check runs the build in a bare container.' go readelf sha256sum
 
 cd "$root/dist"
 [ "$(wc -l < checksums-linux-headless.txt)" -eq 2 ] || fail 'the checksum file must cover both archives'

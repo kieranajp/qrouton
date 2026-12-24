@@ -25,3 +25,14 @@ func TestHeadlessQroutonPointsAtPossessWithoutTakingTheLaunchLock(t *testing.T) 
 		t.Fatalf("a window process = %v", err)
 	}
 }
+
+// Catches a build with no window offering a flag only a window can honour, or
+// answering a mistyped command as if a window were wanted.
+func TestHeadlessOffersNothingThatNeedsAWindow(t *testing.T) {
+	if help := helpFor(t); strings.Contains(help, "--"+ticketFlag) || !strings.Contains(help, possessName) {
+		t.Errorf("help = %q", help)
+	}
+	if err := commandLine().Run([]string{appName, "stop"}); !errors.Is(err, errUnknownCommand) {
+		t.Errorf("qrouton stop = %v", err)
+	}
+}

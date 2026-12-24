@@ -450,6 +450,20 @@ func WebGLLogPath() string {
 // owners, so nothing may block a launch here, and an empty owner list is simply
 // an empty repository list. QROUTON_ROOT / QROUTON_ORGS override at runtime.
 func Load() (*Config, error) {
+	cfg, err := resolve()
+	if err != nil {
+		return nil, err
+	}
+	return cfg, os.MkdirAll(cfg.Root, dirMode)
+}
+
+// Check reports whether config.json reads and resolves, and makes nothing.
+func Check() error {
+	_, err := resolve()
+	return err
+}
+
+func resolve() (*Config, error) {
 	cfg, err := ReadFile()
 	if err != nil {
 		return nil, err
@@ -471,7 +485,7 @@ func Load() (*Config, error) {
 	if r, held := holdingRoot(cfg.Root, roots); held {
 		cfg.warnings = append(cfg.warnings, fmt.Sprintf("thoughts folder %q (%s) holds the sessions root %q", r.ID, r.Path, cfg.Root))
 	}
-	return cfg, os.MkdirAll(cfg.Root, dirMode)
+	return cfg, nil
 }
 
 // ReadFile answers config.json as written, without the runtime overrides or
