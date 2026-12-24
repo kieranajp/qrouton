@@ -4,7 +4,7 @@
   import { CHOICES, TRIAGED } from "./audit.js";
   import { fragment } from "./markdown.js";
 
-  /** @type {{finding: import("./audit.js").Finding, draft: {choice: string, note: string}, state?: string, message?: string, onChoose?: (choice: string) => void, onNote?: (text: string) => void, onCommit?: () => void}} */
+  /** @type {{finding: import("./audit.js").Finding, draft: {choice: string, note: string}, state?: string, message?: string, onChoose?: (choice: string) => void, onNote?: (text: string) => void, onCommit?: (explicit: boolean) => void}} */
   let { finding, draft, state = "", message = "", onChoose, onNote, onCommit } = $props();
 
   const STATES = { unsaved: "Not saved", saving: "Saving…", saved: "Saved", failed: "Not saved", reloaded: "Not saved" };

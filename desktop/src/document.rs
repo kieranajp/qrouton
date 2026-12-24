@@ -1,3 +1,9 @@
+mod controls;
+mod diagrams;
+mod footer;
+mod review;
+mod viewport;
+use crate::artifacts::Artifact;
 use crate::{
     commands::{Copied, Intent},
     session::View,
@@ -11,6 +17,7 @@ use gpui::{
     Role, StyledText, div, list, prelude::*, px, rgb,
 };
 use qrouton_rpc::v1::Document;
+pub(crate) use review::Op;
 use std::{cell::Cell, collections::HashMap, ops::Range, rc::Rc, sync::Arc};
 
 #[derive(Clone, Copy, PartialEq)]
@@ -33,7 +40,7 @@ struct Line {
 struct Source {
     doc: Arc<Document>,
     lines: Vec<Line>,
-    inline_code: Vec<Range<usize>>,
+    artifact: Artifact,
     files: usize,
     additions: usize,
     deletions: usize,
@@ -54,27 +61,20 @@ impl Source {
         let (mut files, mut additions, mut deletions) = (0, 0, 0);
         let mut start = 0;
         let mut hunk = None;
-        let mut fenced = None;
-        let mut metadata = false;
+        let artifact = Artifact::parse(&doc);
         for (i, s) in doc.text.split('\n').enumerate() {
             let line = s.trim_end_matches('\r');
 
             let mut numbers = None;
             let style = match doc.format.as_str() {
                 "markdown" => {
-                    let t = line.trim_start();
-                    if (i == 0 || metadata) && line == "---" {
-                        metadata = !metadata;
+                    if artifact.metadata.contains(&i) {
                         Style::Metadata
-                    } else if metadata {
-                        Style::Metadata
-                    } else if let Some(marker) = fenced {
-                        if t.starts_with(marker) {
-                            fenced = None;
-                        }
-                        Style::Code
-                    } else if t.starts_with("```") || t.starts_with("~~~") {
-                        fenced = Some(&t[..3]);
+                    } else if artifact
+                        .code
+                        .get(artifact.code.partition_point(|r| r.end <= i))
+                        .is_some_and(|r| r.contains(&i))
+                    {
                         Style::Code
                     } else if let Some((prefix, _)) = line.split_once(' ')
                         && (1..=6).contains(&prefix.len())
@@ -127,20 +127,10 @@ impl Source {
             });
             start += s.len() + 1;
         }
-        let inline_code = if doc.format == "markdown" && doc.text.contains('`') {
-            pulldown_cmark::Parser::new(&doc.text)
-                .into_offset_iter()
-                .filter_map(|(event, range)| {
-                    matches!(event, pulldown_cmark::Event::Code(_)).then_some(range)
-                })
-                .collect()
-        } else {
-            Vec::new()
-        };
         Self {
             doc,
             lines,
-            inline_code,
+            artifact,
             files,
             additions,
             deletions,
@@ -201,6 +191,8 @@ fn styled_line(
 }
 
 pub struct Reader {
+    review: review::Reading,
+    drawings: crate::diagrams::Display,
     source: Rc<Source>,
     scroll: ListState,
     anchor: usize,
@@ -216,7 +208,9 @@ impl Reader {
     pub fn new(doc: Arc<Document>) -> Self {
         let source = Rc::new(Source::new(doc));
         let scroll = ListState::new(source.lines.len(), ListAlignment::Top, px(80.));
-        let reader = Self {
+        let mut reader = Self {
+            review: review::Reading::first(&source.artifact),
+            drawings: Default::default(),
             source,
             scroll,
             anchor: 0,
@@ -245,19 +239,55 @@ impl Reader {
         let query = std::mem::take(&mut self.query);
         let hit = self.hit;
         let raw = self.raw;
+        let old_item = self.item().map(|item| item.key.clone());
+        let mut review = std::mem::take(&mut self.review);
+        let drawings = (doc.hash == old.hash).then(|| std::mem::take(&mut self.drawings));
         *self = Self::new(doc);
+        if let Some(drawings) = drawings {
+            self.drawings = drawings;
+        }
+        let a = &self.source.artifact;
+        if let Some(key) = old_item {
+            review.index = a
+                .items
+                .iter()
+                .position(|item| item.key == key)
+                .unwrap_or_default();
+        } else {
+            review.index = review.index.min(a.sections.len().saturating_sub(1));
+        }
+        self.review = review;
+        if self.review.follow {
+            self.review.index = self.progress();
+        }
         self.raw = raw;
         self.set_query(&query);
         self.hit = hit.min(self.matches.len().saturating_sub(1));
+        let advance = self.review.advance.take();
         if jump {
             self.locate()
+        } else if let Some(hit) = self.matches.get(self.hit) {
+            let line = self
+                .source
+                .lines
+                .partition_point(|l| l.span.end <= hit.start);
+            self.review.reveal(&self.source.artifact, line);
+            self.reveal(line);
+        } else if advance.as_ref() == Some(&self.source.doc.hash) && !self.review.list {
+            self.after_save();
+        } else if self.review.follow {
+            if let Some(section) = self.source.artifact.sections.get(self.review.index) {
+                self.reveal(section.lines.start);
+            }
         } else {
             self.scroll.scroll_to(top)
         }
     }
-    fn locate(&self) {
+    fn locate(&mut self) {
         let line = self.source.doc.line;
         if line > 0 {
+            self.review
+                .reveal(&self.source.artifact, (line - 1) as usize);
             self.reveal((line - 1) as usize)
         }
     }
@@ -300,6 +330,8 @@ impl Reader {
             self.hit = (self.hit as isize + step).rem_euclid(self.matches.len() as isize) as usize;
             let start = self.matches[self.hit].start;
             let line = self.source.lines.partition_point(|l| l.span.end <= start);
+            self.review.reveal(&self.source.artifact, line);
+            self.scroll.remeasure();
             let viewport = self.scroll.viewport_bounds();
             if self
                 .scroll
@@ -342,6 +374,7 @@ impl Reader {
 
 #[derive(Default)]
 pub(crate) struct Workspace {
+    measurement: viewport::Measurement,
     readers: HashMap<String, Reader>,
     companion: Option<String>,
     reading: Option<String>,
@@ -350,12 +383,19 @@ pub(crate) struct Workspace {
 }
 
 impl Workspace {
+    pub fn note_visible(&self, id: &str, key: &str) -> bool {
+        self.readers
+            .get(id)
+            .and_then(Reader::item)
+            .is_some_and(|item| item.key == key)
+    }
     #[cfg(test)]
     pub(crate) fn reader_count(&self) -> usize {
         self.readers.len()
     }
 
     pub fn sync(&mut self, view: &View) {
+        self.measurement.select(view);
         #[cfg(test)]
         crate::session::burst::count(|c| c.reconciliations += 1);
         let open = |id: &String| {
@@ -635,7 +675,16 @@ impl Workbench {
         let id = id.to_owned();
         let entity = cx.weak_entity();
         let scroll = reader.scroll.clone();
-        let contents = list(scroll, move |i, _, _| {
+        let footer = self.review_footer(&id, compact, cx);
+        let markdown = doc.format == "markdown";
+        let observer = (markdown && self.view.selected_tab() == Some(&id))
+            .then(|| viewport::observe(id.clone(), cx));
+        let target = id.clone();
+        let render = cx.processor(move |this, i, _, cx| this.review_line(&target, i, compact, cx));
+        let contents = list(scroll, move |i, window, cx| {
+            if markdown && let Some(el) = render(i, window, cx) {
+                return el;
+            }
             let line = &source.lines[i];
             let span = &line.span;
             let full = &source.doc.text[span.clone()];
@@ -763,7 +812,7 @@ impl Workbench {
                     });
             }
             let visible = start..span.end;
-            let code = overlapping(&source.inline_code, &visible);
+            let code = overlapping(&source.artifact.inline_code, &visible);
             let styled = styled_line(text, start, code, matches, hits.get(active), &selection);
             let layout = styled.layout().clone();
             content = content.child(styled);
@@ -855,7 +904,11 @@ impl Workbench {
             .flex_1()
             .when(patch, |d| d.flex_grow(1.3))
             .min_w_0()
-            .child(body.child(contents.when(patch && !compact, |d| d.px(units(30.)))))
+            .child(
+                body.child(contents.when(patch && !compact, |d| d.px(units(30.))))
+                    .children(observer)
+                    .children(footer),
+            )
     }
 }
 

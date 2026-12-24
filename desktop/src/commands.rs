@@ -102,6 +102,7 @@ pub(crate) enum Layer {
 }
 
 pub(crate) enum Copied {
+    Task(String, usize),
     Document(String),
     Link(String),
 }
@@ -132,6 +133,7 @@ pub(crate) enum Intent {
     Compare(String),
     Copy(String),
     CopyLink(String),
+    Review(String, String, crate::document::Op),
     Patch(String),
     Search(String, isize),
     EndFind(String),
@@ -351,6 +353,7 @@ impl Workbench {
             Desktop(_) | Fallback | AppMenu | DismissInfo => true,
             _ if !matches!(self.view.status, State::Connected) => false,
             Edit(at, cmd) => self.can_edit(at, *cmd),
+            Review(id, hash, op) => self.review_enabled(id, hash, op),
             Search(id, _) => self.workspace.has_matches(id),
             _ => true,
         }
@@ -390,11 +393,15 @@ impl Workbench {
     }
     pub(crate) fn run(&mut self, intent: Intent, window: &mut Window, cx: &mut Context<Self>) {
         if matches!(intent, Intent::Desktop(Shortcut::Quit)) {
-            cx.quit();
+            if self.allow_close(window, cx) {
+                cx.quit();
+            }
             return;
         }
         if matches!(intent, Intent::Desktop(Shortcut::CloseWindow)) {
-            window.remove_window();
+            if self.allow_close(window, cx) {
+                window.remove_window();
+            }
             return;
         }
         if self.switching.is_some()
@@ -483,6 +490,7 @@ impl Workbench {
                 self.popup = None;
                 self.copy_with_feedback(url.clone(), Copied::Link(url), cx);
             }
+            Review(id, _, op) => self.review_action(id, op, window, cx),
             Patch(id) => self.workspace.toggle_patch(&id),
             Search(_, step) => self.search(step, cx),
             EndFind(_) => self.dismiss(cx),
@@ -545,7 +553,12 @@ impl Workbench {
             self.dispatch(Action::Write(target, bytes), cx);
         }
     }
-    fn copy_with_feedback(&mut self, text: String, target: Copied, cx: &mut Context<Self>) {
+    pub(crate) fn copy_with_feedback(
+        &mut self,
+        text: String,
+        target: Copied,
+        cx: &mut Context<Self>,
+    ) {
         cx.write_to_clipboard(ClipboardItem::new_string(text));
         self.copied = Some((
             target,
@@ -706,6 +719,7 @@ impl Workbench {
                 &self.recent_sessions,
             );
         }
+        self.note_changed();
         self.search(0, cx);
     }
     pub(crate) fn key(&mut self, e: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
@@ -780,6 +794,9 @@ impl Workbench {
             cx.notify();
         } else if key == "escape" && self.layer() == Layer::Confirm {
             self.keep_open(window, cx);
+        } else if key == "escape" && self.dismiss_diagram() {
+            self.focus.focus(window, cx);
+            cx.notify();
         } else if key == "escape" && control {
             self.focus.focus(window, cx);
             self.navigating = false;
@@ -813,6 +830,26 @@ impl Workbench {
                 "enter" if self.editor.switcher().is_some() => {
                     if let Some(slug) = self.selected_session() {
                         self.run(Intent::Choose(slug.into()), window, cx);
+                    }
+                }
+                "enter" if matches!(self.editor, Editor::Note { .. }) => {
+                    if stroke.modifiers.shift {
+                        self.editor
+                            .field_mut()
+                            .unwrap()
+                            .insert(None, "\n", false, None);
+                        self.changed(cx);
+                    } else if let Editor::Note { document, .. } = &self.editor {
+                        let id = document.clone();
+                        self.run(
+                            Intent::Review(
+                                id.clone(),
+                                self.view.documents[&id].hash.clone(),
+                                crate::document::Op::Save,
+                            ),
+                            window,
+                            cx,
+                        );
                     }
                 }
                 "enter" | "down" | "up" => {

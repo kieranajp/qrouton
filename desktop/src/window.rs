@@ -49,6 +49,7 @@ pub struct Workbench {
     pub(crate) warning: Option<String>,
     pub(crate) width: f32,
     pub(crate) height: f32,
+    pub(crate) answers: std::collections::HashMap<(String, String), crate::answers::Answers>,
     pub(crate) workspace: Workspace,
     pub(crate) editor: Editor,
     pub(crate) editor_generation: u64,
@@ -76,6 +77,12 @@ impl Workbench {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
+        let owner = cx.weak_entity();
+        window.on_window_should_close(cx, move |window, cx| {
+            owner
+                .update(cx, |this, cx| this.allow_close(window, cx))
+                .unwrap_or(true)
+        });
         let focus = cx.focus_handle();
         cx.on_focus(&focus, window, |this, _, cx| {
             this.navigating = false;
@@ -115,6 +122,7 @@ impl Workbench {
             warning: None,
             width: 1120.,
             height: 680.,
+            answers: Default::default(),
             workspace: Workspace::default(),
             editor: Editor::Closed,
             editor_generation: 0,
@@ -136,6 +144,25 @@ impl Workbench {
         };
         this.receive(view, cx);
         this
+    }
+    pub(crate) fn allow_close(&self, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        if !self.answers.values().any(|a| !a.drafts.is_empty()) {
+            return true;
+        }
+        let result = window.prompt(
+            gpui::PromptLevel::Warning,
+            "Discard all unsaved answers?",
+            Some("Includes other sessions’ drafts."),
+            &["Keep editing", "Discard and close"],
+            cx,
+        );
+        cx.spawn_in(window, async move |_, cx| {
+            if result.await == Ok(1) {
+                let _ = cx.update(|window, _| window.remove_window());
+            }
+        })
+        .detach();
+        false
     }
     fn receive(&mut self, next: Arc<View>, cx: &mut Context<Self>) {
         if !self.view.accepts(&next) {
@@ -197,6 +224,15 @@ impl Workbench {
         if reset || self.view.chrome.session_brief != next.chrome.session_brief {
             self.brief.update(next.chrome.session_brief.as_ref());
         }
+        if let Editor::Note { document, .. } = &self.editor
+            && self.view.documents.get(document).is_some_and(|old| {
+                next.documents
+                    .get(document)
+                    .is_none_or(|d| d.hash != old.hash || d.source != old.source)
+            })
+        {
+            self.dismiss(cx);
+        }
         self.view = next.as_ref().clone();
         self.last = Some(next);
         if self.composition.target.as_ref().is_some_and(|target| {
@@ -239,6 +275,13 @@ impl Workbench {
             self.popup = None;
         }
         self.workspace.sync(&self.view);
+        if let Editor::Note { document, key, .. } = &self.editor
+            && (self.view.selected_tab() != Some(document)
+                || !self.workspace.note_visible(document, key))
+        {
+            self.dismiss(cx);
+        }
+        self.sync_diagrams(cx);
         self.reconcile_documents(cx);
         cx.notify();
     }
@@ -918,6 +961,7 @@ impl Render for Workbench {
             root = root.child(div().px_3().child(self.composition.marked.clone()));
         }
         root.children(self.frame.edges())
+            .children(self.expanded_diagram(cx))
             .children(self.modal(cx))
             .children(self.popover(cx))
     }
@@ -964,6 +1008,7 @@ impl EntityInputHandler for Workbench {
         self.discarded_preedit = false;
         if let Some(field) = self.editable_field() {
             field.unmark();
+            self.note_changed();
         }
         self.composition = Composition::default();
         cx.notify();

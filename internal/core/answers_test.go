@@ -8,6 +8,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/kieranajp/qrouton/internal/workbench"
 )
@@ -68,7 +69,7 @@ func openSpec(t *testing.T, source, text string, mode os.FileMode) *specFixture 
 	return f
 }
 
-func TestSaveAnswersReplacesTheFileAndReturnsItsNewHash(t *testing.T) {
+func TestSaveAnswersPublishesTheSavedTextAndHashOnceAcrossRescan(t *testing.T) {
 	const before, after = "# Spec\n\nAnswer:\n", "# Spec\n\nAnswer: B\n"
 	f := openSpec(t, specSource, before, 0o644)
 	page, err := f.w.Content(f.id)
@@ -79,6 +80,7 @@ func TestSaveAnswersReplacesTheFileAndReturnsItsNewHash(t *testing.T) {
 		t.Fatalf("Content hash = %q, want the hash of the text it carries", page.Hash)
 	}
 
+	epoch := page.ViewportEpoch
 	hash, err := f.w.SaveAnswers(f.id, page.Hash, after)
 	if err != nil {
 		t.Fatal(err)
@@ -94,8 +96,55 @@ func TestSaveAnswersReplacesTheFileAndReturnsItsNewHash(t *testing.T) {
 	}
 
 	f.w.documents.rescan()
-	if n := f.pushes(); n != 0 {
-		t.Fatalf("rescan pushed %d documents after the pane's own save", n)
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if len(f.pushed) != 1 || f.pushed[0].Text != after || f.pushed[0].Hash != hash || f.pushed[0].ViewportEpoch != epoch {
+		t.Fatalf("save and rescan pushed %+v", f.pushed)
+	}
+}
+
+func TestConcurrentSavesPublishInFileOrder(t *testing.T) {
+	f := openSpec(t, specSource, "original", 0644)
+	started, resume := make(chan struct{}), make(chan struct{})
+	events := f.w.events
+	f.w.events = emitFunc(func(event string, payload any) {
+		if strings.HasPrefix(event, windowContentName) {
+			doc := payload.(Document)
+			if doc.Text == "first" {
+				close(started)
+				<-resume
+			}
+			events.WindowContent(f.id, doc)
+		}
+	})
+	done := make(chan error, 2)
+	save := func(from, to string) {
+		_, err := f.w.SaveAnswers(f.id, contentHash(from), to)
+		done <- err
+	}
+	go save("original", "first")
+	select {
+	case <-started:
+	case err := <-done:
+		t.Fatalf("first save did not publish: %v", err)
+	}
+	go save("first", "second")
+	select {
+	case err := <-done:
+		close(resume)
+		t.Fatalf("a save completed ahead of the blocked publication: %v", err)
+	case <-time.After(100 * time.Millisecond):
+		close(resume)
+	}
+	for range 2 {
+		if err := <-done; err != nil {
+			t.Fatal(err)
+		}
+	}
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if len(f.pushed) != 2 || f.pushed[0].Text != "first" || f.pushed[1].Text != "second" {
+		t.Fatalf("publications = %+v", f.pushed)
 	}
 }
 
@@ -110,6 +159,11 @@ func TestSaveAnswersRefusesAStaleHashAndLeavesTheFileAlone(t *testing.T) {
 	_, err := f.w.SaveAnswers(f.id, contentHash(before), "# Spec\n\nAnswer: A\n")
 	if !errors.Is(err, ErrDocumentChanged) {
 		t.Fatalf("SaveAnswers over an edited file returned %v, want ErrDocumentChanged", err)
+	}
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if len(f.pushed) != 1 || f.pushed[0].Text != edited || f.pushed[0].Hash != contentHash(edited) {
+		t.Fatalf("refusal must announce the disk edit once, got %+v", f.pushed)
 	}
 	if got, _ := os.ReadFile(f.path); string(got) != edited {
 		t.Fatalf("file = %q, want the edit left byte for byte", got)
@@ -289,4 +343,18 @@ func TestSendTodoUpdatePastesItsOwnLineAndRefusesOtherKinds(t *testing.T) {
 	}
 	line := fmt.Sprintf(todoUpdatedFormat, todoSource)
 	waitFor(t, "the typed line", func() bool { return strings.Contains(rec.output(), line) })
+}
+
+func TestOversizedEditCannotEnterTheDocumentStreamThroughSave(t *testing.T) {
+	f := openSpec(t, specSource, "small", 0600)
+	large := strings.Repeat("x", workbench.DocumentLimit+1)
+	if _, err := f.w.SaveAnswers(f.id, contentHash("small"), large); !errors.Is(err, ErrAnswerTooLarge) {
+		t.Fatalf("oversized replacement: %v", err)
+	}
+	if err := os.WriteFile(f.path, []byte(large), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.w.SaveAnswers(f.id, contentHash("small"), "new"); !errors.Is(err, ErrAnswerTooLarge) || f.pushes() != 0 {
+		t.Fatalf("oversized conflict: %v, %d pushes", err, f.pushes())
+	}
 }

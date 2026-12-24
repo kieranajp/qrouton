@@ -223,6 +223,11 @@ window.holdSaves = () => {
 window.saves = () => window.calls.filter((call) => call.name.endsWith(".SaveAnswers")).map((call) => call.args);
 window.OPEN = OPEN;
 
+window.echoSave = (index) => {
+  const text = window.saves()[index][2];
+  emitWailsEvent("window:content:w1", document_({ text, hash: hashOf(text), viewportEpoch: 2 }));
+};
+
 window.pushContent = (text) => {
   window.file = text;
   emitWailsEvent("window:content:w1", document_());

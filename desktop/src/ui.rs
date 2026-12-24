@@ -464,6 +464,91 @@ impl Control {
         });
         self
     }
+    pub fn answer_option(
+        id: impl Into<ElementId>,
+        key: String,
+        label: String,
+        recommendation: String,
+        selected: bool,
+    ) -> Self {
+        Self::new(id, format!("{key}. {label}"), Role::Button).content(|el| {
+            let mut caption = column()
+                .flex_1()
+                .min_w_0()
+                .gap(units(4.))
+                .child(PROSE.apply(div()).child(label));
+            if !recommendation.is_empty() {
+                caption = caption.child(small().child(format!("Recommended · {recommendation}")));
+            }
+            el.h_auto()
+                .min_h(units(42.))
+                .w_full()
+                .py(units(8.))
+                .px(units(10.))
+                .gap(units(GAP))
+                .border_1()
+                .border_color(rgb(if selected { BLUE } else { EDGE }))
+                .aria_selected(selected)
+                .justify_start()
+                .whitespace_normal()
+                .when(selected, |d| d.bg(rgb(SELECTION)))
+                .child(
+                    mono(row())
+                        .size(units(24.))
+                        .justify_center()
+                        .rounded(units(4.))
+                        .bg(rgb(if selected { BLUE } else { SHELL }))
+                        .text_color(rgb(if selected { ON_BLUE } else { ACCENT_TEXT }))
+                        .child(key),
+                )
+                .child(caption)
+        })
+    }
+    pub fn review_row(
+        id: impl Into<ElementId>,
+        label: String,
+        detail: String,
+        selected: bool,
+        completed: bool,
+    ) -> Self {
+        Self::new(id, label.clone(), Role::Button).content(|el| {
+            el.h_auto()
+                .min_h(units(34.))
+                .w_full()
+                .py(units(7.))
+                .justify_start()
+                .whitespace_normal()
+                .aria_selected(selected)
+                .when(selected, |d| d.bg(rgb(EDGE)))
+                .child(
+                    PROSE
+                        .apply(div())
+                        .flex_1()
+                        .min_w_0()
+                        .when(completed, |d| d.line_through().text_color(rgb(DIM)))
+                        .child(label),
+                )
+                .when(!detail.is_empty(), |d| {
+                    d.aria_description(detail.clone()).child(
+                        small()
+                            .max_w(gpui::relative(0.45))
+                            .truncate()
+                            .text_color(rgb(if selected { ACCENT_TEXT } else { DIM }))
+                            .child(detail),
+                    )
+                })
+        })
+    }
+    pub fn number(id: impl Into<ElementId>, caption: String, selected: bool) -> Self {
+        Self::new(id, caption.clone(), Role::Button)
+            .key(
+                Button::Neutral,
+                row().justify_center().child(caption),
+                false,
+            )
+            .size(KeySize::Small)
+            .selected(selected)
+    }
     pub fn button(id: impl Into<ElementId>, caption: &'static str, variant: Button) -> Self {
         Self::new(id, caption, Role::Button).key(
             variant,
@@ -846,12 +931,26 @@ pub fn search_frame(
     editor: impl IntoElement,
     matches: Option<(usize, usize)>,
 ) -> impl IntoElement {
+    field_frame(false, id, label, value, editor, matches)
+}
+pub(crate) fn field_frame(
+    note: bool,
+    id: impl Into<ElementId>,
+    label: &'static str,
+    value: String,
+    editor: impl IntoElement,
+    matches: Option<(usize, usize)>,
+) -> impl IntoElement {
     let count = matches.filter(|_| !value.is_empty());
     let id = id.into();
     row()
         .debug_selector(|| id.to_string())
         .id(id)
-        .role(Role::SearchInput)
+        .role(if note {
+            Role::TextInput
+        } else {
+            Role::SearchInput
+        })
         .bg(rgb(WELL_DEEP))
         .aria_label(label)
         .aria_placeholder(label)
@@ -872,7 +971,7 @@ pub fn search_frame(
                 .h(units(3.))
                 .bg(gpui::black().opacity(0.35)),
         )
-        .child(icon(Icon::Find, DIM).flex_none())
+        .when(!note, |d| d.child(icon(Icon::Find, DIM).flex_none()))
         .child(ring())
         .cursor(gpui::CursorStyle::IBeam)
         .text_size(units(SEARCH.0))

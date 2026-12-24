@@ -14,6 +14,11 @@ pub(crate) enum Editor {
         field: Field,
         model: crate::switcher::Switcher,
     },
+    Note {
+        field: Field,
+        document: String,
+        key: String,
+    },
     Find {
         field: Field,
         document: String,
@@ -24,14 +29,18 @@ impl Editor {
     pub fn field(&self) -> Option<&Field> {
         match self {
             Self::Closed => None,
-            Self::Switcher { field, .. } | Self::Find { field, .. } => Some(field),
+            Self::Note { field, .. } | Self::Switcher { field, .. } | Self::Find { field, .. } => {
+                Some(field)
+            }
         }
     }
 
     pub fn field_mut(&mut self) -> Option<&mut Field> {
         match self {
             Self::Closed => None,
-            Self::Switcher { field, .. } | Self::Find { field, .. } => Some(field),
+            Self::Note { field, .. } | Self::Switcher { field, .. } | Self::Find { field, .. } => {
+                Some(field)
+            }
         }
     }
 
@@ -63,6 +72,7 @@ struct Edit {
 
 #[derive(Default)]
 pub struct Field {
+    note: bool,
     edit: Edit,
     undo: Vec<Edit>,
     redo: Vec<Edit>,
@@ -83,6 +93,18 @@ fn utf8(text: &str, offset: usize) -> usize {
 }
 
 impl Field {
+    pub fn note(text: String) -> Self {
+        let caret = text.len();
+        Self {
+            note: true,
+            edit: Edit {
+                text,
+                caret,
+                anchor: caret,
+            },
+            ..Default::default()
+        }
+    }
     pub fn text(&self) -> &str {
         &self.edit.text
     }
@@ -144,7 +166,11 @@ impl Field {
             self.undo.push(self.edit.clone());
             self.redo.clear();
         }
-        let s = s.replace(['\n', '\r'], " ");
+        let s = if self.note {
+            s.replace("\r\n", "\n").replace('\r', "\n")
+        } else {
+            s.replace(['\n', '\r'], " ")
+        };
         let start = range.start;
         self.edit.text.replace_range(range, &s);
         self.marked = (mark && !s.is_empty()).then_some(start..start + s.len());
@@ -210,7 +236,7 @@ impl Field {
         let Some((b, line)) = layout.as_ref() else {
             return 0;
         };
-        if self.text() != line.text.as_ref() {
+        if self.text().replace('\n', " ") != line.text.as_ref() {
             return 0;
         }
         line.closest_index_for_x(p.x - b.left())
@@ -222,7 +248,7 @@ impl Field {
         let layout = self.layout.borrow();
         let (b, line) = layout.as_ref()?;
         let r = self.bytes(range);
-        if self.text() != line.text.as_ref() {
+        if self.text().replace('\n', " ") != line.text.as_ref() {
             return None;
         }
         let start = line.x_for_index(r.start);
@@ -249,8 +275,9 @@ impl Workbench {
         let handle = self.focus.clone();
         let entity = cx.entity();
         let layout = field.layout.clone();
-        ui::search_frame(
-            "search",
+        ui::field_frame(
+            field.note,
+            if field.note { "review-field" } else { "search" },
             label,
             text.clone(),
             gpui::div()
@@ -298,7 +325,11 @@ impl Workbench {
                                 );
                             }
                             let empty = text.is_empty();
-                            let shown = if empty { label.to_owned() } else { text };
+                            let shown = if empty {
+                                label.to_owned()
+                            } else {
+                                text.replace('\n', " ")
+                            };
                             let run = TextRun {
                                 len: shown.len(),
                                 font: window.text_style().font(),

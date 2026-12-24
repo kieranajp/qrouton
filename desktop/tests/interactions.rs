@@ -1814,3 +1814,83 @@ fn changing_ui_scale_reflows_the_workbench_and_keeps_find_clicks_at_the_caret(
         Destination::Terminal(_)
     ));
 }
+
+#[gpui::test]
+fn a_note_survives_failed_save_tab_closure_session_switch_and_reconnect_without_crossing_sessions(
+    cx: &mut TestAppContext,
+) {
+    let (root, sender, cx) = setup(cx);
+    cx.simulate_resize(gpui::size(gpui::px(1440.), gpui::px(900.)));
+    cx.simulate_accessibility_activation();
+    let spec = Document {
+        line: 5,
+        format: "markdown".into(),
+        kind: Some("SPEC".into()),
+        source: "thoughts/shared/specs/S1.md".into(),
+        text: "## Open questions\n\n### Q1 — Key?\n\nAnswer:\n".into(),
+        hash: "same".into(),
+        ..Default::default()
+    };
+    let open = |view: &mut View| {
+        view.surfaces.tabs = vec![Tab {
+            id: "plan".into(),
+            kind: "document".into(),
+            label: "Spec".into(),
+            ..Default::default()
+        }];
+        view.documents.insert("plan".into(), spec.clone().into());
+    };
+    sender.send_modify(open);
+    cx.run_until_parked();
+    click(cx, "review-note");
+    cx.simulate_keystrokes("n o t e");
+    assert_eq!(root.read_with(cx, |w, _| w.query().to_owned()), "note");
+    click(cx, "save-review");
+    cx.run_until_parked();
+    accessible(&tree(cx), "Button", "Save again");
+    sender.send_modify(|view| {
+        view.documents.clear();
+        view.surfaces.tabs.clear();
+    });
+    cx.run_until_parked();
+    sender.send_modify(|view| {
+        view.chrome.slug = "second".into();
+        open(view);
+    });
+    cx.run_until_parked();
+    click(cx, "review-note");
+    assert_eq!(root.read_with(cx, |w, _| w.query().to_owned()), "");
+    // An untouched field cannot splice its old text into a fresher answer.
+    sender.send_modify(|view| {
+        let changed = Arc::make_mut(view.documents.get_mut("plan").unwrap());
+        changed.hash = "remote".into();
+        changed.text = changed.text.replace("Answer:", "Answer: Changed");
+    });
+    cx.run_until_parked();
+    assert!(!root.read_with(cx, |w, _| w.searching()));
+    click(cx, "review-note");
+    assert_eq!(root.read_with(cx, |w, _| w.query().to_owned()), "Changed");
+    sender.send_modify(|view| {
+        open(view);
+        view.chrome.slug = "first".into();
+        view.epoch += 1;
+    });
+    cx.run_until_parked();
+    click(cx, "review-note");
+    assert_eq!(root.read_with(cx, |w, _| w.query().to_owned()), "note");
+    sender.send_modify(|view| {
+        let changed = Arc::make_mut(view.documents.get_mut("plan").unwrap());
+        changed.hash = "new".into();
+        changed.text = "## Decisions\n".into();
+    });
+    cx.run_until_parked();
+    assert!(!root.read_with(cx, |w, _| w.searching()));
+    assert!(cx.debug_bounds("reapply").is_none());
+    click(cx, "copy-draft");
+    assert_eq!(
+        cx.read_from_clipboard().unwrap().text().as_deref(),
+        Some("note")
+    );
+    click(cx, "discard-draft");
+    assert!(cx.debug_bounds("copy-draft").is_none());
+}

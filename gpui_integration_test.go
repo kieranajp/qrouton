@@ -74,6 +74,9 @@ func (p gpuiPorts) Agent(req core.AgentRequest) (core.AgentCommand, error) {
 		return p.fixturePorts.Agent(req)
 	}
 	handle := workbench.Handle{Socket: req.Socket, SessionRoot: req.SessionRoot}
+	if err := os.WriteFile(filepath.Join(handle.SessionRoot, "provider-socket"), []byte(handle.Socket), 0600); err != nil {
+		return core.AgentCommand{}, err
+	}
 	return core.AgentCommand{
 		RunnerID: "codex",
 		Env:      []string{"QROUTON_GPUI_HANDLE=" + handle.Marshal(), "HOME=" + req.SessionRoot},
@@ -82,6 +85,9 @@ echo "started $$"
 "$1" -test.run=^TestGPUIActivity$ || exit 1
 while read -r line; do
   if [ "$line" = "review" ]; then QROUTON_GPUI_REVIEW=1 "$1" -test.run=^TestGPUIActivity$; fi
+  case "$line" in
+    *"thoughts/shared/specs/S1-refunds.md"*) printf '%s\n' "$line" >>"$HOME/spec-notices" ;;
+  esac
   echo "child $$ received $line"
 done`, "provider", os.Args[0]},
 	}, nil
@@ -157,7 +163,8 @@ The client retries a timeout with the original request ID. The payment gateway c
 ## Decision
 
 Store the first receipt by request ID. A retry should return that receipt.
-`)
+
+`+"```d2\nclient -> gateway: request\n```\n")
 	write(filepath.Join(sessionpaths.Thoughts(harbour), "plans", "P1-refunds.md"), `# Prevent duplicate refunds
 
 Return the first receipt when a request ID repeats.
@@ -168,6 +175,26 @@ Return the first receipt when a request ID repeats.
 - [ ] Run two requests concurrently
 - [ ] Check that different request IDs remain independent
 `)
+	write(filepath.Join(sessionpaths.Thoughts(harbour), "specs", "S1-refunds.md"), `# Refund requests
+
+## Open questions
+
+### Q1 — When should a receipt expire?
+
+- A. After seven days
+- B. Keep every receipt
+
+Answer:
+`)
+	write(filepath.Join(sessionpaths.Thoughts(harbour), "audits", "A1-retries.md"), `# Refund audit
+
+## Duplicated behaviour or facts
+
+### F1 — Duplicate receipt checks
+
+Triage:
+`)
+	write(filepath.Join(sessionpaths.Thoughts(harbour), "todos", "T1-launch.md"), "# Ship refunds\n\n- [ ] Turn on retries in staging\n")
 	const branch = "fix/refund-retries"
 	billing := filepath.Join(sessionpaths.Src(harbour), "billing")
 	git := func(dir string, args ...string) string {
@@ -330,7 +357,7 @@ printf '%s' "$QROUTON_GPUI_REPLACE.next.grpc"
 		}
 		tests.Env = append(tests.Env, "QROUTON_GPUI_"+name+"="+endpoint)
 	}
-	for _, name := range []string{"TREE", "TABS", "DOCUMENT", "BACKGROUND"} {
+	for _, name := range []string{"TREE", "TABS", "DOCUMENT", "BACKGROUND", "ANSWERS", "DRAW"} {
 		endpoint := gpuiWorkbench(t, false)
 		if name == "BACKGROUND" {
 			pid := sessionpaths.AgentPID(filepath.Join(filepath.Dir(endpoint), "orchard"))
@@ -352,6 +379,8 @@ printf '%s' "$QROUTON_GPUI_REPLACE.next.grpc"
 		"nested_agent_activity_and_repository_roles_survive_a_snapshot",
 		"two_views_share_tab_order_and_close_but_keep_their_own_selection",
 		"ordered_document_updates_keep_per_client_positions_and_ignore_late_content",
+		"concurrent_review_preserves_drafts_rejects_stale_saves_and_sends_only_with_control",
+		"diagram_replies_and_visible_lines_expire_with_their_request_and_epoch",
 		"background_failure_and_review_keep_provider_focus_but_never_redirect_shell_input",
 		"switching_sessions_leaves_other_clients_on_their_own_views",
 		"snapshot_discards_stale_view_updates_but_keeps_sequence_gaps_and_resync",

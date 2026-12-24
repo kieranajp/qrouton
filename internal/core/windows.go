@@ -97,6 +97,8 @@ func (w *Windows) showDocument(slug, name string, line int, show func(string, *D
 		}
 	}
 	if show != nil {
+		w.documents.publish.Lock()
+		defer w.documents.publish.Unlock()
 		var doc *Document
 		if line > 0 {
 			if err := w.with(id, func(window *agentWindow) error {
@@ -122,6 +124,8 @@ func (w *Windows) showDocument(slug, name string, line int, show func(string, *D
 // focusLine points a rendered document at a line and pushes it, so its page
 // scrolls there. An editor tab has no line to move to.
 func (w *Windows) focusLine(id string, line int) error {
+	w.documents.publish.Lock()
+	defer w.documents.publish.Unlock()
 	var doc Document
 	var rendered bool
 	err := w.with(id, func(window *agentWindow) error {

@@ -942,3 +942,14 @@ pub(super) mod tests {
         }
     }
 }
+
+impl View {
+    pub fn conversation(&self) -> Option<&Target> {
+        let pane = self.current()?;
+        (pane.target.id == self.chrome.terminal
+            && !pane.target.lifetime.is_empty()
+            && pane.ready()
+            && pane.writable())
+        .then_some(&pane.target)
+    }
+}

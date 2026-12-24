@@ -1,6 +1,8 @@
 #[cfg(test)]
 pub(crate) mod burst;
 mod documents;
+mod review;
+pub use review::{Request, Review};
 mod endpoint;
 pub use endpoint::Endpoint;
 mod scale;
@@ -45,6 +47,8 @@ pub struct View {
     pub chrome: v1::ChromeFields,
     pub surfaces: v1::Surfaces,
     pub tree: v1::AgentTree,
+    pub instance: String,
+    pub diagrams: HashMap<String, crate::diagrams::Diagrams>,
     pub documents: HashMap<String, Arc<v1::Document>>,
     pub document_errors: HashMap<String, String>,
     pub epoch: u64,
@@ -111,6 +115,7 @@ impl Session {
         }
         self.after = conn.after_seq;
         self.load_scale(&mut conn).await?;
+        self.view.instance = conn.identity.instance.clone();
         self.identity = Some(conn.identity.clone());
         self.refresh(&mut conn).await?;
         Ok(conn)
@@ -133,6 +138,7 @@ impl Session {
         self.covered = snapshot.seq;
         let chrome = snapshot.chrome.unwrap_or_default();
         if reload_documents || self.view.chrome.slug != chrome.slug {
+            self.documents.hide(conn);
             self.reset_documents();
         }
         self.view.chrome = chrome;
@@ -144,6 +150,7 @@ impl Session {
 
     fn reset_documents(&mut self) {
         self.documents = Documents::default();
+        self.view.diagrams.clear();
         self.view.documents.clear();
         self.view.document_errors.clear();
         self.content_after = self.covered;
@@ -169,6 +176,7 @@ impl Session {
                 if self.view.chrome.slug != fields.slug {
                     self.view.surfaces = Default::default();
                     self.view.tree = Default::default();
+                    self.documents.hide(conn);
                     self.reset_documents();
                 }
                 self.view.chrome = fields;
@@ -195,6 +203,16 @@ impl Session {
             {
                 self.content_after = event.seq;
                 self.documents.update(&mut self.view, id, document);
+            }
+            Some(Payload::WindowDiagram(v1::WindowDiagram {
+                id,
+                diagram: Some(diagram),
+            })) => {
+                changed = self
+                    .view
+                    .diagrams
+                    .get_mut(&id)
+                    .is_some_and(|d| d.accept(diagram));
             }
             Some(Payload::UiScale(scale)) if scale.scale > 0 && event.seq > self.after => {
                 self.view.ui_scale = Some(scale.scale);
@@ -236,8 +254,10 @@ async fn bounded<T>(rpc: impl Future<Output = Result<T, Status>>) -> Result<T, S
         .map_err(|_| Status::deadline_exceeded(strings::TIMEOUT))?
 }
 
-#[derive(Clone)]
 pub enum Action {
+    Review(Request),
+    Draw(String, String),
+    Viewport(String, v1::ViewportReport),
     Zoom(Zoom),
     Activate(Target),
     TakeControl(Target),
@@ -328,6 +348,9 @@ impl Session {
             return Ok(());
         }
         match cmd.action {
+            Action::Review(request) => request.start(conn, &self.view, &mut self.documents.reviews),
+            Action::Draw(id, hash) => self.documents.draw(conn, &mut self.view, id, hash),
+            Action::Viewport(id, report) => self.documents.report(conn, &self.view, id, report),
             Action::Zoom(zoom) => self.adjust_scale(conn, zoom).await?,
             Action::OpenDocument(name, line) => {
                 self.documents
@@ -436,12 +459,16 @@ impl Session {
     }
 
     async fn leave(&mut self, conn: &mut Connection) {
+        let clear = self.documents.hide(conn);
         let _ = timeout(
             Duration::from_millis(450),
             self.terminals.shutdown(conn, &mut self.view),
         )
         .await;
         self.terminals.forget();
+        if let Some(clear) = clear {
+            let _ = timeout(Duration::from_millis(100), clear).await;
+        }
     }
 }
 
@@ -477,7 +504,10 @@ async fn run(
                         _ => Ok(()),
                     }
                 }
-                Some(cmd)=actions.recv()=>bounded(session.action(conn,cmd)).await,
+                Some(cmd)=actions.recv()=>{
+                    if let Action::Viewport(_,_) =&cmd.action { change=Change::Ignored; }
+                    bounded(session.action(conn,cmd)).await
+                },
                 changed=session.documents.receive(&mut session.view)=>{
                     if !changed {continue;}
                     Ok(())

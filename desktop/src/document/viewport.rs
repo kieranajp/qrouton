@@ -1,0 +1,106 @@
+use super::*;
+use crate::session::Action;
+use qrouton_rpc::v1::{LineInterval, ViewportReport};
+use std::cell::RefCell;
+
+#[derive(Default)]
+pub(super) struct Measurement {
+    selected: Option<String>,
+    last: RefCell<Option<ViewportReport>>,
+}
+
+impl Measurement {
+    pub fn select(&mut self, view: &View) {
+        let selected = view
+            .selected_tab()
+            .filter(|id| view.documents.contains_key(*id));
+        if self.selected.as_deref() != selected {
+            self.last.take();
+            self.selected = selected.map(str::to_owned);
+        }
+    }
+
+    fn measure(&self, window: &Workbench, id: &str) {
+        let Some(reader) = window.workspace.readers.get(id) else {
+            return;
+        };
+        if self.selected.as_deref() != Some(id) {
+            return;
+        }
+        let source = &reader.source;
+        let scroll = &reader.scroll;
+        let viewport = scroll.viewport_bounds();
+        let mut report = ViewportReport {
+            epoch: source.doc.viewport_epoch,
+            selected: true,
+            available: viewport.size.height > px(0.),
+            ..Default::default()
+        };
+        let expanded = reader.drawings.full;
+        let first = scroll.logical_scroll_top().item_ix;
+        for i in first..source.lines.len() {
+            let Some(bounds) = scroll.bounds_for_item(i) else {
+                break;
+            };
+            if bounds.top() >= viewport.bottom() {
+                break;
+            }
+            if bounds.bottom() <= viewport.top()
+                || bounds.size.height <= px(0.)
+                || source.lines[i].span.is_empty()
+            {
+                continue;
+            }
+            if expanded.is_some() {
+                break;
+            }
+            let end = source
+                .artifact
+                .diagrams
+                .iter()
+                .find(|block| block.start == i && reader.shows_drawing(block))
+                .map_or(i + 1, |b| b.end);
+            include(&mut report.intervals, i + 1, end);
+        }
+        if let Some(full) = expanded
+            && let Some(block) = source.artifact.diagrams.iter().find(|b| b.start == full)
+        {
+            include(&mut report.intervals, full + 1, block.end);
+        }
+        let mut last = self.last.borrow_mut();
+        if last.as_ref() != Some(&report)
+            && window
+                .commands
+                .send(&window.view, Action::Viewport(id.into(), report.clone()))
+        {
+            *last = Some(report);
+        }
+    }
+}
+
+fn include(intervals: &mut Vec<LineInterval>, line: usize, end: usize) {
+    if let Some(last) = intervals.last_mut()
+        && last.to + 1 >= line as i32
+    {
+        last.to = last.to.max(end as i32);
+    } else {
+        intervals.push(LineInterval {
+            line: line as i32,
+            to: end as i32,
+        });
+    }
+}
+
+pub(super) fn observe(id: String, cx: &Context<Workbench>) -> impl IntoElement {
+    let owner = cx.weak_entity();
+    gpui::canvas(
+        |_, _, _| (),
+        move |_, _, _, cx| {
+            let _ = owner.read_with(cx, |window, _| {
+                window.workspace.measurement.measure(window, &id)
+            });
+        },
+    )
+    .absolute()
+    .size_0()
+}

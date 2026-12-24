@@ -65,6 +65,7 @@ var wireErrors = []struct {
 	{core.ErrGroupNotDrained, codes.Aborted, "GROUP_NOT_DRAINED"},
 	{core.ErrNoEditorCommand, codes.FailedPrecondition, "NO_EDITOR_COMMAND"},
 	{core.ErrNoViewport, codes.FailedPrecondition, "NO_VIEWPORT"},
+	{core.ErrAnswerTooLarge, codes.ResourceExhausted, "ANSWER_TOO_LARGE"},
 	{core.ErrDocumentChanged, codes.Aborted, "DOCUMENT_CHANGED"},
 	{core.ErrWrongSend, codes.InvalidArgument, "WRONG_SEND"},
 	{core.ErrBugReportStale, codes.FailedPrecondition, "BUG_REPORT_STALE"},

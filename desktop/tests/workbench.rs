@@ -1067,3 +1067,247 @@ async fn zoom_is_private_and_keeps_the_same_provider_grant() {
     observer.shutdown().await;
     driver.shutdown().await;
 }
+
+impl Desktop {
+    async fn review_document(&mut self, code: &str) -> (View, String) {
+        let path = self
+            .views
+            .borrow()
+            .chrome
+            .documents
+            .iter()
+            .find(|doc| doc.id == code)
+            .unwrap()
+            .path
+            .clone();
+        self.send(Action::OpenDocument(path, None));
+        let opened = self
+            .wait(|v| {
+                v.selected_tab()
+                    .is_some_and(|id| v.documents.contains_key(id))
+            })
+            .await;
+        let id = opened.selected_tab().unwrap().to_owned();
+        (opened, id)
+    }
+}
+
+#[tokio::test]
+async fn concurrent_review_preserves_drafts_rejects_stale_saves_and_sends_only_with_control() {
+    use qrouton_gpui::{
+        answers::Answers,
+        artifacts::{Answer, Artifact},
+        session::Review,
+    };
+    const SOCKET: &str = "QROUTON_GPUI_ANSWERS";
+    let path = PathBuf::from(env::var_os(SOCKET).unwrap());
+    let root = path.parent().unwrap().join("harbour");
+    let captured = root.join("spec-notices");
+    let mut left = Desktop::open(SOCKET, "harbour").await;
+    let (before, id) = left.review_document("S1").await;
+    let grant = before.conversation().unwrap().clone();
+    let doc = &before.documents[&id];
+    let mut drafts = Answers::default();
+    let parsed = Artifact::parse(doc);
+    drafts.edit(
+        &before.instance,
+        doc,
+        &parsed.items[0],
+        Answer {
+            choice: "A".into(),
+            note: "Local".into(),
+        },
+    );
+    let mut right = Desktop::dashboard(SOCKET, Mode::Attach).await;
+    right.choose("harbour").await;
+    let (other, shared) = right.review_document("S1").await;
+    assert_eq!(id, shared);
+    assert!(other.conversation().is_none());
+    let theirs = doc.text.replace("Answer:", "Answer: B");
+    let hash = right
+        .commands
+        .review(&other, &id, Review::Save(theirs.clone()))
+        .await
+        .unwrap()
+        .unwrap()
+        .unwrap();
+    let pushed = left.wait(|v| v.documents[&id].hash == hash).await;
+    let fresh = &pushed.documents[&id];
+    assert_eq!(fresh.text, theirs);
+    let parsed = Artifact::parse(fresh);
+    assert!(drafts.prepare(&before.instance, fresh, &parsed).is_none());
+    assert_eq!(drafts.drafts["Q1"].copy(), "A\nLocal");
+    let mut stale = Session::default();
+    let mut conn = stale.connect(&path).await.unwrap();
+    stale.show(&mut conn, "harbour".into()).await.unwrap();
+    let err = WindowServiceClient::new(conn.channel.clone())
+        .save_answers(conn.identity.request(v1::WindowServiceSaveAnswersRequest {
+            window_id: id.clone(),
+            hash: doc.hash.clone(),
+            text: doc.text.clone(),
+        }))
+        .await
+        .unwrap_err();
+    assert_eq!(err.code(), Code::Aborted);
+    assert_eq!(
+        std::fs::read_to_string(root.join(&doc.source)).unwrap(),
+        theirs
+    );
+    let observed = right.wait(|v| v.documents[&id].hash == hash).await;
+    assert!(
+        right
+            .commands
+            .review(&observed, &id, Review::Send(grant.clone()))
+            .await
+            .is_err()
+    );
+    let mut old = grant.clone();
+    old.generation += 1;
+    assert!(
+        left.commands
+            .review(&pushed, &id, Review::Send(old))
+            .await
+            .is_err()
+    );
+    assert!(!captured.exists());
+    drafts.reapply(&before.instance, fresh, &parsed.items[0]);
+    let mine = drafts.prepare(&before.instance, fresh, &parsed).unwrap();
+    let saved = left
+        .commands
+        .review(&pushed, &id, Review::Save(mine.clone()))
+        .await
+        .unwrap()
+        .unwrap()
+        .unwrap();
+    right.wait(|v| v.documents[&id].text == mine).await;
+    let latest = left.wait(|v| v.documents[&id].hash == saved).await;
+    assert!(
+        left.commands
+            .review(&pushed, &id, Review::Send(grant.clone()))
+            .await
+            .is_err()
+    );
+    assert!(!captured.exists());
+    assert_eq!(
+        left.commands
+            .review(&latest, &id, Review::Send(grant.clone()))
+            .await
+            .unwrap()
+            .unwrap(),
+        None
+    );
+    left.send(Action::Write(grant, b"barrier\r".to_vec()));
+    left.wait(|v| text(v).contains("received barrier")).await;
+    assert_eq!(
+        std::fs::read_to_string(captured).unwrap(),
+        format!(
+            "\x1b[200~I've answered the design questions in {}. Please fold them into Decisions.\x1b[201~\n",
+            doc.source
+        )
+    );
+    right.shutdown().await;
+    left.shutdown().await;
+}
+
+#[tokio::test]
+async fn diagram_replies_and_visible_lines_expire_with_their_request_and_epoch() {
+    use serde_json::{Value, json};
+    use std::{
+        io::{BufRead, BufReader, Write},
+        os::unix::net::UnixStream,
+    };
+    const SOCKET: &str = "QROUTON_GPUI_DRAW";
+    let path = PathBuf::from(env::var_os(SOCKET).unwrap());
+    let mut client = Desktop::open(SOCKET, "harbour").await;
+    let (opened, id) = client.review_document("R1").await;
+    let doc = &opened.documents[&id];
+    client.send(Action::Draw(id.clone(), doc.hash.clone()));
+    let mut rendered = client
+        .wait(|v| v.diagrams.get(&id).is_some_and(|d| !d.drawings.is_empty()))
+        .await;
+    let drawings = rendered.diagrams.get_mut(&id).unwrap();
+    let line = doc.text.lines().position(|l| l == "```d2").unwrap() as i32 + 1;
+    assert!(drawings.drawings[&line].svg.contains("<svg"));
+    let mut late = (*drawings.drawings[&line]).clone();
+    late.request = late.request.wrapping_add(1);
+    late.svg.clear();
+    late.error = "earlier failure".into();
+    assert!(!drawings.accept(late));
+    assert!(!drawings.accept(v1::RenderedDiagram {
+        line,
+        request: drawings.request,
+        ..Default::default()
+    }));
+    assert!(drawings.drawings[&line].error.is_empty());
+    let provider =
+        std::fs::read_to_string(path.parent().unwrap().join("harbour/provider-socket")).unwrap();
+    let viewport = || {
+        let mut connection = UnixStream::connect(&provider).unwrap();
+        connection
+            .set_read_timeout(Some(Duration::from_secs(2)))
+            .unwrap();
+        writeln!(connection, "{}", json!({"op":"viewport","id":id})).unwrap();
+        let mut reply = String::new();
+        BufReader::new(connection).read_line(&mut reply).unwrap();
+        let response: Value = serde_json::from_str(&reply).unwrap();
+        assert!(response.get("error").is_none(), "{response}");
+        response["viewport"].clone()
+    };
+    let report = v1::ViewportReport {
+        epoch: doc.viewport_epoch,
+        seq: 1,
+        selected: true,
+        available: true,
+        intervals: vec![v1::LineInterval { line, to: line + 2 }],
+    };
+    client.send(Action::Viewport(id.clone(), report.clone()));
+    timeout(Duration::from_secs(3), async {
+        while viewport()["available"] != true {
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    })
+    .await
+    .unwrap();
+    assert_eq!(viewport()["intervals"], json!([{"line":line,"to":line+2}]));
+    client.send(Action::Select(opened.surfaces.tabs[0].id.clone()));
+    timeout(Duration::from_secs(3), async {
+        while viewport()["selected"] != false {
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    })
+    .await
+    .unwrap();
+    let mut observer = Session::default();
+    let mut connection = observer.connect(&path).await.unwrap();
+    observer
+        .show(&mut connection, "harbour".into())
+        .await
+        .unwrap();
+    let mut api = WindowServiceClient::new(connection.channel.clone());
+    let fresh = api
+        .content(
+            connection
+                .identity
+                .request(v1::WindowServiceContentRequest {
+                    window_id: id.clone(),
+                }),
+        )
+        .await
+        .unwrap()
+        .into_inner()
+        .document
+        .unwrap();
+    assert_ne!(fresh.viewport_epoch, report.epoch);
+    api.report_viewport(
+        connection
+            .identity
+            .request(v1::WindowServiceReportViewportRequest {
+                window_id: id.clone(),
+                report: Some(v1::ViewportReport { seq: 100, ..report }),
+            }),
+    )
+    .await
+    .unwrap();
+    assert_eq!(viewport()["available"], false);
+    client.shutdown().await;
+}

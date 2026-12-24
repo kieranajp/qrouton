@@ -1,4 +1,7 @@
+pub mod answers;
+pub mod artifacts;
 pub mod commands;
+pub mod diagrams;
 pub mod document;
 pub mod field;
 mod frame;

@@ -74,6 +74,7 @@ var (
 	ErrOverviewWindowReserved = errors.New("only the workbench opens the Overview tab")
 	ErrNoVault                = errors.New("no thoughts index is available; carry on without it")
 	ErrNoVaultRequest         = errors.New("thoughts request carries no query or reference")
+	ErrAnswerTooLarge         = errors.New("document exceeds the workbench size limit")
 	ErrDocumentChanged        = errors.New("the document changed on disk since the pane read it")
 	ErrNotAnswerable          = errors.New("window is not a spec or an audit")
 	ErrWrongSend              = errors.New("that line is not the one this document sends")

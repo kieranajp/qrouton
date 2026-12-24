@@ -278,3 +278,10 @@ test("an old tell-4-only audit is an audit when Go chooses its old heading", () 
   assert.equal(audit.isAudit, true);
   assert.deepEqual(audit.findings.map((finding) => [finding.id, finding.section, finding.step]), [["F1", old, 6]]);
 });
+
+test("a fenced triage example cannot capture or replace the real decision", () => {
+  const text = doc("## Duplicated behaviour or facts", "### F1 — Duplicate", "Evidence:", "```md", "Triage: reject", "```", "", "Triage: accept");
+  const [finding] = parseAudit(text).findings;
+  assert.equal(finding.triage?.choice, "accept");
+  assert.equal(spliceTriage(text, finding, { choice: "defer", note: "" }), text.replace("Triage: accept", "Triage: defer"));
+});

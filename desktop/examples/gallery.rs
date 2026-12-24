@@ -320,6 +320,41 @@ impl Render for Gallery {
                     .child(Control::button("disabled", "Save again", Button::Neutral).disabled())
                     .child(ui::caption("No unsaved changes")),
             )
+            .child(activate(
+                Control::answer_option(
+                    "option",
+                    "A".into(),
+                    "After seven days".into(),
+                    "Covers the retry window.".into(),
+                    true,
+                ),
+                "Select A",
+            ))
+            .child(activate(
+                Control::review_row(
+                    "review",
+                    "Turn on retries".into(),
+                    "Done".into(),
+                    false,
+                    true,
+                ),
+                "Review",
+            ))
+            .child(
+                row()
+                    .child(activate(
+                        Control::number("finding", "1".into(), true),
+                        "Finding",
+                    ))
+                    .child(activate(
+                        Control::button("save", "Save changes", Button::Primary),
+                        "Save changes",
+                    ))
+                    .child(activate(
+                        Control::button("send", "Send answers", Button::Neutral),
+                        "Send answers",
+                    )),
+            )
             .child(dialog)
             .child(icons)
             .child(tabs)
