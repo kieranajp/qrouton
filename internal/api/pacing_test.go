@@ -690,19 +690,21 @@ func TestResizesNobodyDrawsStayBounded(t *testing.T) {
 	}
 }
 
-// Catches held output merged with what follows it, which would lose the sizes
-// that came with it.
+// Catches held output merged into the live output still queued ahead of it,
+// which would lose the sizes that came with it.
 func TestOutputCarryingASizeIsNeverMerged(t *testing.T) {
 	h, r, d := paced(t)
 	r.resize(120, nil)
 	r.flood(terminalWindow)
-	d.drain(r)
-	r.write([]byte("at 120"))
+	r.write([]byte("held at 120"))
 	r.resize(80, nil)
 	r.write([]byte("at 80"))
+	// This leaves less queued than a merge can hold, with the rest behind it.
+	for d.next < terminalWindow-4*4096 {
+		d.step(r)
+	}
 	ackTo(t, h, d.sub.client, d.next)
-	r.write([]byte("live"))
-	merged := make(chan *qroutonv1.Event, 8)
+	merged := make(chan *qroutonv1.Event, 64)
 	for held := (*qroutonv1.Event)(nil); held != nil || len(d.sub.queue) > 0; {
 		event := held
 		if event == nil {

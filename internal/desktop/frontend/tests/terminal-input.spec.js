@@ -242,12 +242,15 @@ test("a reply waiting behind a call keeps the grant it was made under", async ({
 // What a tab asks before its first driver comes both live and in the replay.
 test("the first driver answers once what a tab asked before and during its first drive", async ({ page }) => {
   await open(page, ["t1"], false);
-  await run(page, "announceNobody");
-  await run(page, "output", QUERY, 0);
-  await run(page, "announce", 80, 10, 1, 0);
-  await run(page, "output", QUERY, QUERY.length);
-  await run(page, "control", 1, 80, 10);
-  await run(page, "output", QUERY + QUERY, 0, { replay: true, first: true, sizes: [at(QUERY.length, 80, 1)] });
+  // All at once, so the grant arrives before any of the output is drawn.
+  await run(page, "all", [
+    ["announceNobody"],
+    ["output", QUERY, 0],
+    ["announce", 80, 10, 1, 0],
+    ["output", QUERY, QUERY.length],
+    ["control", 1, 80, 10],
+    ["output", QUERY + QUERY, 0, { replay: true, first: true, sizes: [at(QUERY.length, 80, 1)] }],
+  ]);
   await run(page, "print", "");
   const answers = async () => (await run(page, "grants")).flatMap(([grant, text]) => text.split(ANSWER).slice(1).map(() => grant));
   await expect.poll(answers).toEqual(["1", "1"]);
@@ -269,6 +272,7 @@ test("a daemon that names a size but not whose it is leaves the driver answering
   const own = await run(page, "view");
   await run(page, "control", false, 60, 10, "t1", 0);
   await run(page, "control", 2, own.cols, own.rows, "t1", 0);
+  await run(page, "control", 2, 40, 5, "t1", 0);
   await run(page, "print", QUERY);
   expect(await run(page, "view")).toEqual(own);
   await expect.poll(() => run(page, "grants")).toEqual([["2", ANSWER]]);

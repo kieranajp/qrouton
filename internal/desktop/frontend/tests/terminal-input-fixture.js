@@ -43,6 +43,7 @@ window.terminalInput = {
   // A takeover's size comes before the grant, at the revision still in force.
   announce: (cols, rows, by, revision, id = "t1") =>
     emitWailsEvent(TERMINAL_CONTROL_EVENT + id, { lifetime: "life", generation: "0", revision: String(revision), size: { cols, rows }, sizeRevision: String(by) }),
+  all: (steps) => steps.forEach(([name, ...args]) => window.terminalInput[name](...args)),
   announceNobody: (id = "t1") => emitWailsEvent(TERMINAL_CONTROL_EVENT + id, { lifetime: "life", generation: "0", revision: "0", size: null, sizeRevision: "0" }),
   reported: (id = "t1") => {
     const { cols, rows } = calls.findLast((call) => call.id === id && call.kind === "resize");
