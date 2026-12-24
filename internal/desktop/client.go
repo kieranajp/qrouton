@@ -25,6 +25,14 @@ func newLocalClient(r renderer, launcher Launcher, choose func(showHidden bool) 
 	return &localClient{r: r, launcher: launcher, choose: choose}
 }
 
+// showHost names the machine in the title. Its folders are not in this
+// machine's picker.
+func (c *localClient) showHost(host string) {
+	if c.host = host; host != "" {
+		c.choose = nil
+	}
+}
+
 func (c *localClient) Focused() bool { return c.r.Focused(mainWindowName) }
 
 func (c *localClient) Raise() { c.r.Focus(mainWindowName) }

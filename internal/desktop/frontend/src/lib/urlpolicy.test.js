@@ -23,5 +23,6 @@ test("a link to localhost gives its port, and any other gives none", () => {
   assert.equal(localPort("https://127.0.0.1/"), "443");
   assert.equal(localPort("http://[::1]:8080"), "8080");
   assert.equal(localPort("http://localhost"), "80");
+  assert.equal(localPort("http://0.0.0.0:5173/"), "5173");
   for (const url of ["https://localhost.example.com:3000", "file://localhost/etc", "notes/child.md"]) assert.equal(localPort(url), "");
 });

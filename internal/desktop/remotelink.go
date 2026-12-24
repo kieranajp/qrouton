@@ -18,9 +18,8 @@ import (
 )
 
 const (
-	hostPause     = time.Second
-	mismatchPause = 30 * time.Second
-	hostAttempt   = 30 * time.Second
+	hostPause   = time.Second
+	hostAttempt = 30 * time.Second
 )
 
 // hostConnect gives each attempt long enough for the user to answer ssh.
@@ -40,7 +39,6 @@ type remoteLink struct {
 	// asker takes the first connection's questions, and ask those after Retry.
 	asker string
 	ask   remote.Ask
-	again chan struct{}
 
 	mu sync.Mutex
 	// first is the connection opened before there was a client to use it.
@@ -57,7 +55,7 @@ type remoteLink struct {
 var _ link = (*remoteLink)(nil)
 
 func newRemoteLink(host string, page pageHooks, changed func()) *remoteLink {
-	return &remoteLink{pageHooks: page, host: host, changed: changed, redial: func() {}, again: make(chan struct{}, 1)}
+	return &remoteLink{pageHooks: page, host: host, changed: changed, redial: func() {}}
 }
 
 // dialHost opens ssh before it makes a client, so a failure is ssh's own.
@@ -140,7 +138,6 @@ func (l *remoteLink) attached() {
 func (l *remoteLink) stopped() {}
 
 func (l *remoteLink) recover(ctx context.Context, err error) {
-	wait := hostPause
 	switch status.Code(err) {
 	case codes.Unavailable:
 		l.mu.Lock()
@@ -151,28 +148,23 @@ func (l *remoteLink) recover(ctx context.Context, err error) {
 		}
 	case codes.FailedPrecondition:
 		l.say(l.mismatch(err).Error())
-		wait = mismatchPause
 	default:
 		return
 	}
-	select {
-	case <-ctx.Done():
-	case <-l.again:
-	case <-time.After(wait):
-	}
+	pause(ctx, hostPause)
 }
 
 // Retry tries at once, even after a refusal, and lets ssh ask.
 func (l *remoteLink) Retry() {
 	l.mu.Lock()
-	l.clicked = true
+	back := l.lost == ""
+	l.clicked = !back
 	l.mu.Unlock()
+	if back {
+		return
+	}
 	l.sayLost()
 	l.redial()
-	select {
-	case l.again <- struct{}{}:
-	default:
-	}
 }
 
 func (l *remoteLink) mismatch(err error) error {

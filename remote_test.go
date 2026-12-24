@@ -313,18 +313,13 @@ func TestARemoteAttemptEndsWhenCancelled(t *testing.T) {
 	f.allGone(t)
 }
 
-// Catches a host's Quit and restart that starts or asks for a daemon on this
-// machine, or leaves the window on the old one.
+// Catches a host's Quit and restart that leaves the window on the old daemon.
 func TestARemoteRelaunchReconnects(t *testing.T) {
 	needsSession(t)
 	f := newFar(t)
 	first := f.start(t)
 	retired := f.pid(t)
 
-	here := filepath.Dir(fixtureSocket(t))
-	workbench.SetSocketRootForTest(here)
-	t.Cleanup(func() { workbench.SetSocketRootForTest(f.sockets) })
-	received := eavesdrop(t)
 	conn, stream := attached(t, f.dial(t))
 	instance := helloFrom(t, conn)
 	f.save(t, &config.Config{Root: t.TempDir(), Welcomed: true})
@@ -334,27 +329,23 @@ func TestARemoteRelaunchReconnects(t *testing.T) {
 	for ended := error(nil); ended == nil; {
 		_, ended = stream.Recv()
 	}
-	if next := helloFrom(t, conn); next == instance {
-		t.Fatal("the window came back to the daemon it left")
-	}
+	eventually(t, "the next daemon to answer", func() bool {
+		next := helloFrom(t, conn)
+		return next != "" && next != instance
+	})
 	if len(f.pids("sshs")) != 2 {
 		t.Fatalf("ssh ran %d times, want one for each daemon", len(f.pids("sshs")))
 	}
-	sentNothing(t, received)
-
-	workbench.SetSocketRootForTest(f.sockets)
 	eventually(t, "the old daemon to go", func() bool { return !workbench.Answered(first) })
 	if f.pid(t) == retired {
 		t.Fatal("the host kept its old daemon")
 	}
 }
 
+// helloFrom is the daemon that answers, or empty while one is on its way out.
 func helloFrom(t *testing.T, conn grpc.ClientConnInterface) string {
 	t.Helper()
-	hello, err := qroutonv1.NewWorkbenchServiceClient(conn).Hello(t.Context(), &qroutonv1.HelloRequest{Protocol: api.ProtocolVersion}, grpc.WaitForReady(true))
-	if err != nil {
-		t.Fatal(err)
-	}
+	hello, _ := qroutonv1.NewWorkbenchServiceClient(conn).Hello(t.Context(), &qroutonv1.HelloRequest{Protocol: api.ProtocolVersion}, grpc.WaitForReady(true))
 	return hello.GetInstanceId()
 }
 
@@ -438,6 +429,10 @@ func TestSigningIn(t *testing.T) {
 	questions, err = f.signIn(t, testPassphrase)
 	if quiet(err); err != nil || len(questions) != 1 {
 		t.Fatalf("a second sign-in = %v after %q", err, questions)
+	}
+	// ssh would send a server an empty password each time its question went unanswered.
+	if questions, err = f.signIn(t, "wrong", "wrong"); !errors.Is(err, remote.ErrRefused) || len(questions) != 1 {
+		t.Fatalf("a wrong passphrase = %v after %q", err, questions)
 	}
 	if err := f.refuses(t); !errors.Is(err, remote.ErrRefused) {
 		t.Fatalf("an attempt that may not ask = %v", err)

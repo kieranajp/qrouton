@@ -201,3 +201,16 @@ for (const where of ["the dialog", "the lost-link screen"]) {
     if (!lost) await expect(dialog(page).getByRole("textbox")).toBeFocused();
   });
 }
+
+// Catches a late question taking the rest of a host's name as its answer.
+test("a question that comes while another host is typed leaves the keyboard alone", async ({ page }) => {
+  await open(page, { host: "forge", lost: "Permission denied (publickey)." });
+  await page.getByRole("alertdialog").getByRole("button", { name: "Another host…" }).click();
+  await page.keyboard.type("v");
+  await page.evaluate((question) => window.shell.machine({ question }), PASSPHRASE);
+  await page.keyboard.type("m");
+  await expect(dialog(page).getByRole("textbox")).toHaveValue("vm");
+  await dialog(page).getByRole("button", { name: "Close" }).click();
+  await expect(dialog(page)).toHaveCount(0);
+  await expect(page.getByRole("group", { name: "ssh asks" })).toBeVisible();
+});

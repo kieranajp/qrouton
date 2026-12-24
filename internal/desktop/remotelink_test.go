@@ -16,6 +16,8 @@ import (
 
 	"github.com/kieranajp/qrouton/internal/config"
 	"github.com/kieranajp/qrouton/internal/workbench"
+	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/status"
 )
 
 // fakeSSH stands in for ssh, whose body a test may change between runs.
@@ -187,6 +189,14 @@ func TestARemoteWindowSaysWhyItIsLost(t *testing.T) {
 		link.Retry()
 		waitFor(t, "the window to attach again", func() bool { return link.message() == "" })
 	}
+	link.Retry()
+	if link.message() != "" {
+		t.Fatal("Retry covered a window whose link was back")
+	}
+	link.recover(t.Context(), status.Error(codes.FailedPrecondition, "the client speaks protocol 2 and the core speaks 3"))
+	if got := link.message(); !strings.Contains(got, "speaks protocol 2 and the core speaks 3. Upgrade the one with the lower number") {
+		t.Fatalf("over another protocol the window says %q", got)
+	}
 }
 
 // localDaemons fails a test whose window looks for a daemon on this machine.
@@ -220,7 +230,7 @@ func TestARemoteWindowNamesItsHostOrNeverOpens(t *testing.T) {
 		t.Fatalf("title = %q", spec.Title)
 	}
 	client := newLocalClient(r, a.boot, nil)
-	client.host = "forge"
+	client.showHost("forge")
 	client.SessionShown("")
 	if title := r.titles[mainWindowName]; title != "qrouton — forge" {
 		t.Fatalf("title on the dashboard = %q", title)

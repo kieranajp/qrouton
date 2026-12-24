@@ -6,7 +6,7 @@
 export function localPort(url) {
   if (!isAllowedURL(url)) return "";
   const { hostname, port, protocol } = new URL(url);
-  if (!["localhost", "127.0.0.1", "[::1]"].includes(hostname)) return "";
+  if (!["localhost", "127.0.0.1", "0.0.0.0", "[::1]"].includes(hostname)) return "";
   return port || (protocol === "https:" ? "443" : "80");
 }
 

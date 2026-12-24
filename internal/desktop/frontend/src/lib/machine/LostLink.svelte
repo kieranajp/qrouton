@@ -18,7 +18,7 @@
   <div class="card">
     <CapsLabel>{machines.view.host}</CapsLabel>
     <p>{machines.view.lost}</p>
-    {#if machines.view.question && !machines.view.connecting}<Question />{/if}
+    {#if machines.view.question && !machines.open}<Question />{/if}
     <div class="ways">
       <Button size="sm" onclick={retryLink}>Retry</Button>
       <Button variant="secondary" size="sm" onclick={() => machines.connect("")}>Use this computer</Button>

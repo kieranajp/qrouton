@@ -106,20 +106,16 @@ func Run(opts Options) error {
 	opts.served = &served
 	decks, galleries := coreAssets(served.Load)
 	r := newWailsRenderer(assets, opts.Icon, opts.Config.EffectiveUIScale, decks, galleries)
-	choose := r.chooseDirectory
-	if opts.Host != "" {
-		choose = nil
-	}
-	client := newLocalClient(r, opts.Launcher, choose)
-	client.host = opts.Host
+	client := newLocalClient(r, opts.Launcher, r.chooseDirectory)
+	client.showHost(opts.Host)
 	opts.local = client
 	opts.asked = &askedQuit{relaunch: opts.Relauncher}
-	quit := quitter(stack(&served), r)
+	machine := &Machine{host: opts.Host, opener: opts.Opener, emit: r.Emit}
+	quit := machine.quitWith(stack(&served), r)
 	opts.asked.quit = quit
 	updates := newUpdates(opts.Version, r.Emit, http.DefaultClient, updateEndpoint)
 	opts.updates = updates
 	r.register(application.NewService(updates))
-	machine := &Machine{host: opts.Host, opener: opts.Opener, emit: r.Emit, quit: quit}
 	if opts.Host != "" {
 		opts.remote = newRemoteLink(opts.Host, hooksInto(r, opts.Host), machine.announce)
 		opts.remote.asker, opts.remote.ask = opts.Asker, machine.ask

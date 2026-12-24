@@ -30,6 +30,8 @@ var sshOptions = []string{
 	"-o", "RemoteCommand=none", "-o", "RequestTTY=no",
 	"-o", "ClearAllForwardings=yes", "-o", "ForwardAgent=no", "-o", "ForwardX11=no",
 	"-o", "ConnectTimeout=15", "-o", "ServerAliveInterval=5", "-o", "ServerAliveCountMax=3",
+	// Without an answer ssh sends an empty password, and servers count each one.
+	"-o", "NumberOfPasswordPrompts=1",
 }
 
 // Open runs ssh to host and returns once the relay there has reached a daemon.

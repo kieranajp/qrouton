@@ -53,7 +53,7 @@ function observing() {
     },
     /** Escape and Cancel end an attempt first, and close the dialog next. */
     dismiss() {
-      if (!view.connecting && !view.question) {
+      if (open && !view.connecting) {
         open = false;
         return;
       }

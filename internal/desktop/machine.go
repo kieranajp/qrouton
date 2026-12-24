@@ -49,6 +49,15 @@ func (m *Machine) View() MachineView {
 	return view
 }
 
+// quitWith ends an attempt with the window, which nobody is left to answer or see.
+func (m *Machine) quitWith(stop func(), r renderer) func() {
+	m.quit = quitter(func() {
+		m.Cancel()
+		stop()
+	}, r)
+	return m.quit
+}
+
 func (m *Machine) announce() { m.emit(machineEvent, m.View()) }
 
 // Connect opens a window on host, or on this computer when host is empty, and
@@ -62,6 +71,9 @@ func (m *Machine) Connect(host string) error {
 		return ErrConnecting
 	}
 	m.cancel = cancel
+	if m.refuse != nil {
+		m.refuse()
+	}
 	m.mu.Unlock()
 	m.announce()
 	if err := m.open(ctx, host); err != nil {

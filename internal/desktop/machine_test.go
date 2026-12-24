@@ -68,3 +68,21 @@ func TestMachineConnectLeavesTheWindowAfterAFailureOrACancel(t *testing.T) {
 		t.Fatalf("%d quits and the view %+v", *quits, view)
 	}
 }
+
+// Catches a window that closes during an attempt and leaves it running, to
+// open a window later or to answer ssh with nothing.
+func TestMachineQuitEndsAnAttempt(t *testing.T) {
+	started, ended := make(chan struct{}), make(chan error, 1)
+	m, _ := machineFor(t, func(ctx context.Context, _, _ string) error {
+		close(started)
+		<-ctx.Done()
+		return ctx.Err()
+	})
+	quit := m.quitWith(func() {}, newFakeRenderer())
+	go func() { ended <- m.Connect("forge") }()
+	<-started
+	quit()
+	if err := <-ended; !errors.Is(err, context.Canceled) {
+		t.Fatalf("the attempt ended with %v", err)
+	}
+}

@@ -223,7 +223,8 @@ func TestAnOpenerThatStaysWithItsEditorDoesNotHoldClose(t *testing.T) {
 func TestARemoteWindowRunsNothingHere(t *testing.T) {
 	boot := newStubBoot()
 	boot.chime = []string{"/bin/true"}
-	local := newLocalClient(newFakeRenderer(), boot, nil)
+	local := newLocalClient(newFakeRenderer(), boot, func(bool) (string, error) { return "/here", nil })
+	local.showHost("forge")
 	if got := advertised(local); !slices.Equal(got, []string{string(core.CapabilityWindow), string(core.CapabilityChime)}) {
 		t.Fatalf("a host's window advertises %q", got)
 	}
