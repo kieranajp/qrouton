@@ -2,12 +2,12 @@ mod documents;
 mod endpoint;
 pub use endpoint::Endpoint;
 mod terminals;
+mod windows;
 use crate::{
     strings,
     terminal::{Pane, Size, Target},
 };
 use documents::Documents;
-use qrouton_rpc::v1::window_service_client::WindowServiceClient;
 use qrouton_rpc::{
     Caller, Connection, Identity, PROTOCOL,
     v1::{self, event::Payload, session_service_client::SessionServiceClient},
@@ -304,97 +304,32 @@ impl Session {
             self.view.notice = Some(strings::CANCELLED.into());
             return Ok(());
         }
-        let mut api = WindowServiceClient::new(conn.channel.clone());
-        let slug = self.view.chrome.slug.clone();
-        let new_shell = matches!(cmd.action, Action::NewShell);
-        let select = match cmd.action {
-            Action::Write(target, data) => {
-                self.terminals.write(conn, &mut self.view, &target, data);
-                return Ok(());
-            }
-            Action::Activate(target) => {
-                if self.view.panes.iter().any(|pane| pane.target == target) {
-                    self.view.notice = None;
-                    self.terminals
-                        .activate(conn, &mut self.view, &target.id)
-                        .await?;
-                }
-                return Ok(());
-            }
-            Action::TakeControl(ref target) | Action::Release(ref target) => {
-                if self.view.current().is_some_and(|p| {
-                    &p.target == target && p.writable() == matches!(cmd.action, Action::Release(_))
-                }) {
-                    self.view.notice = None;
-                    self.terminals
-                        .change_control(conn, &mut self.view, target)
-                        .await?;
-                }
-                return Ok(());
-            }
-            Action::OpenDocument(name, line) if self.view.has_document(&name) => {
-                api.open_document(conn.identity.request(v1::WindowServiceOpenDocumentRequest {
-                    session: slug,
-                    name,
-                    line,
-                }))
-                .await?;
-                return Ok(());
-            }
-            Action::Reorder(id, to)
-                if self.view.can_close(&id)
-                    && to > 0
-                    && (to as usize) < self.view.surfaces.tabs.len() =>
-            {
-                api.reorder(conn.identity.request(v1::WindowServiceReorderRequest {
-                    session: slug,
-                    window_id: id,
-                    to,
-                }))
-                .await?;
-                return Ok(());
-            }
-            Action::NewShell if !slug.is_empty() => {
-                let reply = api
-                    .open_shell(conn.identity.request(v1::WindowServiceOpenShellRequest {
-                        session: slug.clone(),
-                    }))
+        match cmd.action {
+            Action::OpenDocument(name, line) => {
+                self.documents
+                    .open(conn, &mut self.view, name, line)
                     .await?
-                    .into_inner();
-                reply.window_id
             }
-            Action::Select(id) if self.view.surfaces.tabs.iter().any(|t| t.id == id) => id,
-            Action::Close(id) if self.view.can_close(&id) => {
-                api.close(
-                    conn.identity
-                        .request(v1::WindowServiceCloseRequest { window_id: id }),
-                )
-                .await?;
-                return Ok(());
+            action @ (Action::NewShell
+            | Action::Select(_)
+            | Action::Reorder(..)
+            | Action::Close(_)) => {
+                if let Some(selected) = windows::apply(conn, &mut self.view, action).await? {
+                    self.snapshot(conn, None, false).await?;
+                    let sync = if selected.new_shell {
+                        Sync::NewShell
+                    } else {
+                        Sync::Update
+                    };
+                    self.terminals
+                        .sync(conn, &mut self.view, sync, Some(&selected.id))
+                        .await?;
+                }
             }
-            _ => return Ok(()),
-        };
-        api.select(conn.identity.request(v1::WindowServiceSelectRequest {
-            session: slug,
-            window_id: select.clone(),
-        }))
-        .await?;
-        if !new_shell
-            && !self
-                .view
-                .surfaces
-                .tabs
-                .iter()
-                .any(|t| t.id == select && t.kind == "terminal" && t.icon == "shell")
-        {
-            return Ok(());
-        }
-        self.snapshot(conn, None, false).await?;
-        self.terminals
-            .sync(conn, &mut self.view, Sync::Update, Some(&select))
-            .await?;
-        if self.view.mode == Mode::Attach && new_shell {
-            self.terminals.drive_new_shell(conn, &select).await?;
+            action @ (Action::Activate(_)
+            | Action::TakeControl(_)
+            | Action::Release(_)
+            | Action::Write(..)) => self.terminals.action(conn, &mut self.view, action).await?,
         }
         Ok(())
     }
@@ -480,13 +415,7 @@ async fn run(
                         _ => Ok(()),
                     }
                 }
-                Some(cmd)=actions.recv()=>match bounded(session.action(conn,cmd)).await {
-                    Err(error) if !qrouton_rpc::transient(&error) => {
-                        session.view.notice=Some(strings::connection_error(&error));
-                        Ok(())
-                    }
-                    result => result,
-                },
+                Some(cmd)=actions.recv()=>bounded(session.action(conn,cmd)).await,
                 changed=session.documents.receive(&mut session.view)=>{
                     if !changed {continue;}
                     Ok(())
@@ -499,13 +428,7 @@ async fn run(
                 Ok(())=sizes.changed()=>{
                     let size=sizes.borrow_and_update().clone();
                     let Some((target,size))=size else {continue};
-                    match bounded(session.terminals.resize(conn,&target,size)).await {
-                        Err(err) if !qrouton_rpc::transient(&err) => {
-                            session.view.notice=Some(strings::RESIZE_FAILED.into());
-                            Ok(())
-                        }
-                        result => result,
-                    }
+                    bounded(session.terminals.resize_driver(conn,&mut session.view,&target,size)).await
                 }
                 message = conn.stream.message() => {
                     match message {
@@ -598,6 +521,17 @@ async fn run(
     }
 }
 impl View {
+    fn command_result<T>(&mut self, result: Result<T, Status>) -> Result<Option<T>, Status> {
+        match result {
+            Ok(value) => Ok(Some(value)),
+            Err(error) if !qrouton_rpc::transient(&error) => {
+                self.notice = Some(strings::connection_error(&error));
+                Ok(None)
+            }
+            Err(error) => Err(error),
+        }
+    }
+
     pub(crate) fn has_document(&self, path: &str) -> bool {
         self.chrome
             .documents

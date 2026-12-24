@@ -319,7 +319,7 @@ printf '%s' "$QROUTON_GPUI_REPLACE.next.grpc"
 	}
 	tests := exec.CommandContext(ctx, client, "--format", "pretty")
 	tests.Env = append(os.Environ(), "QROUTON_GPUI_SOCKET="+path)
-	for _, name := range []string{"OTHER", "TERMINALS", "IDLE", "HANDOFF", "RETRY", "REPLACE", "NEXT"} {
+	for _, name := range []string{"OTHER", "VANISHED", "TERMINALS", "IDLE", "HANDOFF", "RETRY", "REPLACE", "NEXT"} {
 		endpoint := gpuiDaemon(t, ctx)
 		if name == "TERMINALS" {
 			script := filepath.Join(filepath.Dir(endpoint), "orchard", "burst.sh")
@@ -339,6 +339,7 @@ printf '%s' "$QROUTON_GPUI_REPLACE.next.grpc"
 	}
 	for _, name := range []string{
 		"incompatible_protocol_stops_before_registration",
+		"vanished_tab_keeps_provider_writable",
 		"nested_agent_activity_and_repository_roles_survive_a_snapshot",
 		"two_views_share_tab_order_and_close_but_keep_their_own_selection",
 		"ordered_document_updates_keep_per_client_positions_and_ignore_late_content",

@@ -1,4 +1,4 @@
-use super::{Mode, View};
+use super::{Action, Mode, View};
 use crate::{
     strings,
     terminal::{Output, Size, Target, Terminal},
@@ -17,9 +17,73 @@ use std::{
 use tokio::task::JoinHandle;
 use tonic::{Code, Status};
 
+pub(super) trait TerminalRpc {
+    async fn list(&mut self, session: &str) -> Result<Vec<v1::SessionTerminal>, Status>;
+    async fn attach(&mut self, request: v1::AttachRequest) -> Result<v1::AttachResponse, Status>;
+    async fn acquire(
+        &mut self,
+        request: v1::AcquireControlRequest,
+    ) -> Result<v1::AcquireControlResponse, Status>;
+    async fn release(&mut self, request: v1::ReleaseControlRequest) -> Result<(), Status>;
+    async fn detach(&mut self, request: v1::DetachRequest) -> Result<(), Status>;
+    async fn ack(&mut self, request: v1::AckRequest) -> Result<(), Status>;
+    fn write(&self, request: v1::WriteRequest) -> JoinHandle<Result<(), Status>>;
+}
+
+impl TerminalRpc for Connection {
+    async fn list(&mut self, session: &str) -> Result<Vec<v1::SessionTerminal>, Status> {
+        Ok(WindowServiceClient::new(self.channel.clone())
+            .list_terminals(self.identity.request(v1::ListTerminalsRequest {
+                session: session.into(),
+            }))
+            .await?
+            .into_inner()
+            .terminals)
+    }
+    async fn attach(&mut self, request: v1::AttachRequest) -> Result<v1::AttachResponse, Status> {
+        Ok(TerminalServiceClient::new(self.channel.clone())
+            .attach(self.identity.request(request))
+            .await?
+            .into_inner())
+    }
+    async fn acquire(
+        &mut self,
+        request: v1::AcquireControlRequest,
+    ) -> Result<v1::AcquireControlResponse, Status> {
+        Ok(TerminalServiceClient::new(self.channel.clone())
+            .acquire_control(self.identity.request(request))
+            .await?
+            .into_inner())
+    }
+    async fn release(&mut self, request: v1::ReleaseControlRequest) -> Result<(), Status> {
+        TerminalServiceClient::new(self.channel.clone())
+            .release_control(self.identity.request(request))
+            .await
+            .map(|_| ())
+    }
+    async fn detach(&mut self, request: v1::DetachRequest) -> Result<(), Status> {
+        TerminalServiceClient::new(self.channel.clone())
+            .detach(self.identity.request(request))
+            .await
+            .map(|_| ())
+    }
+    async fn ack(&mut self, request: v1::AckRequest) -> Result<(), Status> {
+        TerminalServiceClient::new(self.channel.clone())
+            .ack(self.identity.request(request))
+            .await
+            .map(|_| ())
+    }
+    fn write(&self, request: v1::WriteRequest) -> JoinHandle<Result<(), Status>> {
+        let request = self.identity.request(request);
+        let mut api = TerminalServiceClient::new(self.channel.clone());
+        tokio::spawn(async move { api.write(request).await.map(|_| ()) })
+    }
+}
+
 pub(super) enum Sync {
     Enter,
     Update,
+    NewShell,
     Reconnect,
 }
 
@@ -66,6 +130,35 @@ impl Drop for Writer {
 }
 
 impl Terminals {
+    pub async fn action(
+        &mut self,
+        conn: &mut Connection,
+        view: &mut View,
+        action: Action,
+    ) -> Result<(), Status> {
+        let result = match action {
+            Action::Write(target, data) => {
+                self.write(conn, view, &target, data);
+                return Ok(());
+            }
+            Action::Activate(target) if view.panes.iter().any(|p| p.target == target) => {
+                view.notice = None;
+                self.activate(conn, view, &target.id, false).await
+            }
+            Action::TakeControl(ref target) | Action::Release(ref target)
+                if view.current().is_some_and(|p| {
+                    &p.target == target && p.writable() == matches!(action, Action::Release(_))
+                }) =>
+            {
+                view.notice = None;
+                self.change_control(conn, view, target).await
+            }
+            _ => return Ok(()),
+        };
+        view.command_result(result)?;
+        Ok(())
+    }
+
     pub fn publish(&self, view: &mut View) {
         view.active = self.active.clone();
         view.panes = self
@@ -84,50 +177,55 @@ impl Terminals {
         self.active.clear();
     }
 
-    pub async fn shutdown(&mut self, conn: &mut Connection, view: &mut View) {
+    pub async fn shutdown(&mut self, conn: &mut impl TerminalRpc, view: &mut View) {
         let _ = self.release(conn, view).await;
         for id in self.visible.drain(..) {
             let _ = detach(conn, &self.cache[&id].pane.target).await;
         }
     }
 
-    async fn release(&mut self, conn: &mut Connection, view: &mut View) -> Result<(), Status> {
-        if self.writer.cancel() {
-            view.notice = Some(strings::CANCELLED.into());
-        }
-        let Some(t) = self.cache.get_mut(&std::mem::take(&mut self.active)) else {
+    async fn release(
+        &mut self,
+        conn: &mut impl TerminalRpc,
+        view: &mut View,
+    ) -> Result<(), Status> {
+        let active = self.drop_active(view);
+        let Some(t) = self.cache.get_mut(&active) else {
             return Ok(());
         };
         release_grant(conn, t).await
     }
 
-    pub async fn activate(
+    async fn activate(
         &mut self,
-        conn: &mut Connection,
+        conn: &mut impl TerminalRpc,
         view: &mut View,
         id: &str,
+        new_shell: bool,
     ) -> Result<(), Status> {
         if !self.visible.iter().any(|v| v == id) {
             return Ok(());
         }
-        if self.active != id {
-            self.release(conn, view).await?;
-        }
-        self.active = id.into();
-        if view.mode == Mode::Attach {
+        if (view.mode != Mode::Attach || new_shell)
+            && let Err(error) = self.acquire(conn, id, false).await
+        {
+            if id == view.chrome.terminal {
+                return Err(error);
+            }
+            if error.code() == Code::NotFound {
+                self.remove_missing(view, id);
+            }
+            view.command_result::<()>(Err(error))?;
             return Ok(());
         }
-        self.acquire(conn, id, false).await
-    }
-
-    pub async fn drive_new_shell(&mut self, conn: &mut Connection, id: &str) -> Result<(), Status> {
-        if self.active == id {
-            self.acquire(conn, id, false).await?;
+        if self.active != id {
+            self.release(conn, view).await?;
+            self.active = id.into();
         }
         Ok(())
     }
 
-    pub async fn change_control(
+    async fn change_control(
         &mut self,
         conn: &mut Connection,
         view: &mut View,
@@ -145,14 +243,9 @@ impl Terminals {
             }
             return release_grant(conn, term).await;
         }
-        let listed = WindowServiceClient::new(conn.channel.clone())
-            .list_terminals(conn.identity.request(v1::ListTerminalsRequest {
-                session: view.chrome.slug.clone(),
-            }))
-            .await?
-            .into_inner();
+        let listed = conn.list(&view.chrome.slug).await?;
         if !term.pane.ready()
-            || !listed.terminals.iter().any(|info| {
+            || !listed.iter().any(|info| {
                 info.terminal_id == target.id
                     && info.lifetime == target.lifetime
                     && info.size.is_some()
@@ -166,7 +259,7 @@ impl Terminals {
 
     async fn acquire(
         &mut self,
-        conn: &mut Connection,
+        conn: &mut impl TerminalRpc,
         id: &str,
         takeover: bool,
     ) -> Result<(), Status> {
@@ -182,14 +275,8 @@ impl Terminals {
             size: Some(size.into()),
             takeover,
         };
-        match TerminalServiceClient::new(conn.channel.clone())
-            .acquire_control(conn.identity.request(request))
-            .await
-        {
-            Ok(reply) => {
-                let grant = reply.into_inner();
-                term.acquired(grant);
-            }
+        match conn.acquire(request).await {
+            Ok(grant) => term.acquired(grant),
             Err(err) if err.code() == Code::AlreadyExists => (),
             Err(err) => return Err(err),
         }
@@ -198,12 +285,12 @@ impl Terminals {
 
     pub async fn sync(
         &mut self,
-        conn: &mut Connection,
+        conn: &mut impl TerminalRpc,
         view: &mut View,
         sync: Sync,
         selected: Option<&str>,
     ) -> Result<(), Status> {
-        let enter = !matches!(sync, Sync::Update);
+        let enter = matches!(sync, Sync::Enter | Sync::Reconnect);
         let reconnect = matches!(sync, Sync::Reconnect);
         let conversation = view.chrome.terminal.clone();
         let mut wanted = Vec::new();
@@ -243,7 +330,7 @@ impl Terminals {
         } else {
             String::new()
         };
-        if focus != self.active {
+        if !wanted.contains(&self.active) {
             self.release(conn, view).await?;
         }
         for id in &self.visible {
@@ -255,17 +342,18 @@ impl Terminals {
         if wanted.is_empty() {
             return Ok(());
         }
-        let listed = WindowServiceClient::new(conn.channel.clone())
-            .list_terminals(conn.identity.request(v1::ListTerminalsRequest {
-                session: String::new(),
-            }))
-            .await?
-            .into_inner();
-        self.cache
-            .retain(|id, _| listed.terminals.iter().any(|info| info.terminal_id == *id));
+        let listed = conn.list("").await?;
+        self.cache.retain(|id, term| {
+            listed
+                .iter()
+                .any(|info| info.terminal_id == *id && info.lifetime == term.pane.target.lifetime)
+        });
         self.visible.retain(|id| self.cache.contains_key(id));
+        if !self.active.is_empty() && !self.cache.contains_key(&self.active) {
+            self.drop_active(view);
+        }
         for id in &wanted {
-            let Some(info) = listed.terminals.iter().find(|t| t.terminal_id == *id) else {
+            let Some(info) = listed.iter().find(|t| t.terminal_id == *id) else {
                 continue;
             };
             let size = info
@@ -273,37 +361,67 @@ impl Terminals {
                 .as_ref()
                 .and_then(Size::from_pty)
                 .unwrap_or_default();
-            if self
+            let t = self
                 .cache
-                .get(id)
-                .is_none_or(|t| t.pane.target.lifetime != info.lifetime)
-            {
-                self.cache.insert(
-                    id.clone(),
-                    Terminal::new(id.clone(), info.lifetime.clone(), size),
-                );
-                self.visible.retain(|v| v != id);
-            }
-            let t = self.cache.get_mut(id).unwrap();
+                .entry(id.clone())
+                .or_insert_with(|| Terminal::new(id.clone(), info.lifetime.clone(), size));
             t.pane.started = info.size.is_some();
             if !self.visible.contains(id) {
                 t.pane.screen.lock().unwrap().fit(size);
-                attach(conn, t).await?;
+                if !attach(conn, t, &view.chrome.terminal).await? {
+                    self.remove_missing(view, id);
+                    continue;
+                }
                 self.visible.push(id.clone());
                 if reconnect || *id != focus || view.mode == Mode::Attach {
                     release_grant(conn, t).await?;
                 }
             }
         }
+        if !self.visible.contains(&focus) || (!enter && selected.is_some_and(|id| id != focus)) {
+            return Ok(());
+        }
         if reconnect {
             self.active = focus;
         } else if selected.is_some() || enter || self.active.is_empty() {
-            self.activate(conn, view, &focus).await?;
+            self.activate(conn, view, &focus, matches!(sync, Sync::NewShell))
+                .await?;
         }
         Ok(())
     }
 
-    pub async fn resize(
+    fn drop_active(&mut self, view: &mut View) -> String {
+        if self.writer.cancel() {
+            view.notice = Some(strings::CANCELLED.into());
+        }
+        std::mem::take(&mut self.active)
+    }
+
+    fn remove_missing(&mut self, view: &mut View, id: &str) {
+        self.visible.retain(|v| v != id);
+        self.cache.remove(id);
+        if self.active == id {
+            self.drop_active(view);
+        }
+    }
+
+    pub async fn resize_driver(
+        &mut self,
+        conn: &mut Connection,
+        view: &mut View,
+        target: &Target,
+        size: Size,
+    ) -> Result<(), Status> {
+        match self.resize(conn, target, size).await {
+            Err(err) if !qrouton_rpc::transient(&err) => {
+                view.notice = Some(strings::RESIZE_FAILED.into());
+                Ok(())
+            }
+            result => result,
+        }
+    }
+
+    async fn resize(
         &mut self,
         conn: &mut Connection,
         target: &Target,
@@ -338,7 +456,13 @@ impl Terminals {
                 .is_some_and(|t| t.pane.target == *target && t.pane.writable())
     }
 
-    pub fn write(&mut self, conn: &Connection, view: &mut View, target: &Target, data: Vec<u8>) {
+    pub fn write(
+        &mut self,
+        conn: &impl TerminalRpc,
+        view: &mut View,
+        target: &Target,
+        data: Vec<u8>,
+    ) {
         if !self.writable(target) {
             view.notice = Some(strings::CANCELLED.into());
         } else if self.writer.queue.len() >= 256 {
@@ -349,7 +473,7 @@ impl Terminals {
         }
     }
 
-    fn start_write(&mut self, conn: &Connection) {
+    fn start_write(&mut self, conn: &impl TerminalRpc) {
         if self.writer.running.is_some() {
             return;
         }
@@ -357,23 +481,24 @@ impl Terminals {
             return;
         };
         let target = &self.cache[&self.active].pane.target;
-        let request = conn.identity.request(v1::WriteRequest {
+        self.writer.running = Some(conn.write(v1::WriteRequest {
             terminal_id: target.id.clone(),
             lifetime: target.lifetime.clone(),
             generation: target.generation,
             data,
-        });
-        let mut api = TerminalServiceClient::new(conn.channel.clone());
-        self.writer.running = Some(tokio::spawn(
-            async move { api.write(request).await.map(|_| ()) },
-        ));
+        }));
     }
 
     pub async fn written(&mut self) -> Result<(), Status> {
         self.writer.wait().await
     }
 
-    pub fn finish_write(&mut self, conn: &Connection, view: &mut View, result: Result<(), Status>) {
+    pub fn finish_write(
+        &mut self,
+        conn: &impl TerminalRpc,
+        view: &mut View,
+        result: Result<(), Status>,
+    ) {
         if result.is_err() {
             self.writer.cancel();
             view.notice = Some(strings::WRITE_FAILED.into());
@@ -384,7 +509,7 @@ impl Terminals {
 
     pub async fn event(
         &mut self,
-        conn: &mut Connection,
+        conn: &mut impl TerminalRpc,
         view: &mut View,
         payload: &Payload,
     ) -> Result<bool, Status> {
@@ -405,17 +530,21 @@ impl Terminals {
         match payload {
             Payload::TerminalOutput(out) => match term.output(out) {
                 Output::Skip => return Ok(false),
-                Output::Gap => attach(conn, term).await?,
+                Output::Gap => {
+                    if !attach(conn, term, &view.chrome.terminal).await? {
+                        self.remove_missing(view, id);
+                        return Ok(true);
+                    }
+                }
                 Output::Parsed { ack, replies } => {
                     let target = term.pane.target.clone();
                     if let Some(offset) = ack {
-                        TerminalServiceClient::new(conn.channel.clone())
-                            .ack(conn.identity.request(v1::AckRequest {
-                                terminal_id: id.clone(),
-                                lifetime: lifetime.clone(),
-                                offset,
-                            }))
-                            .await?;
+                        conn.ack(v1::AckRequest {
+                            terminal_id: id.clone(),
+                            lifetime: lifetime.clone(),
+                            offset,
+                        })
+                        .await?;
                     }
                     if !replies.is_empty() {
                         self.write(conn, view, &target, replies);
@@ -446,25 +575,31 @@ fn stale(error: &Status) -> bool {
     matches!(error.code(), Code::FailedPrecondition | Code::NotFound)
 }
 
-async fn attach(conn: &mut Connection, t: &mut Terminal) -> Result<(), Status> {
-    let reply = TerminalServiceClient::new(conn.channel.clone())
-        .attach(conn.identity.request(t.attach_request()))
-        .await?
-        .into_inner();
-    t.attached(reply);
-    Ok(())
+async fn attach(
+    conn: &mut impl TerminalRpc,
+    t: &mut Terminal,
+    conversation: &str,
+) -> Result<bool, Status> {
+    match conn.attach(t.attach_request()).await {
+        Ok(reply) => {
+            t.attached(reply);
+            Ok(true)
+        }
+        Err(err) if err.code() == Code::NotFound && t.pane.target.id != conversation => Ok(false),
+        Err(err) => Err(err),
+    }
 }
 
-async fn release_grant(conn: &mut Connection, term: &mut Terminal) -> Result<(), Status> {
+async fn release_grant(conn: &mut impl TerminalRpc, term: &mut Terminal) -> Result<(), Status> {
     let generation = term.release();
     let target = &term.pane.target;
     if generation != 0 {
-        let result = TerminalServiceClient::new(conn.channel.clone())
-            .release_control(conn.identity.request(v1::ReleaseControlRequest {
+        let result = conn
+            .release(v1::ReleaseControlRequest {
                 terminal_id: target.id.clone(),
                 lifetime: target.lifetime.clone(),
                 generation,
-            }))
+            })
             .await;
         if let Err(error) = result
             && !stale(&error)
@@ -475,12 +610,12 @@ async fn release_grant(conn: &mut Connection, term: &mut Terminal) -> Result<(),
     Ok(())
 }
 
-async fn detach(conn: &mut Connection, target: &Target) -> Result<(), Status> {
-    let result = TerminalServiceClient::new(conn.channel.clone())
-        .detach(conn.identity.request(v1::DetachRequest {
+async fn detach(conn: &mut impl TerminalRpc, target: &Target) -> Result<(), Status> {
+    let result = conn
+        .detach(v1::DetachRequest {
             terminal_id: target.id.clone(),
             lifetime: target.lifetime.clone(),
-        }))
+        })
         .await;
     if let Err(err) = result
         && !stale(&err)
@@ -507,5 +642,200 @@ mod tests {
         assert!(handle.is_finished());
         assert!(writer.queue.is_empty());
         assert!(writer.running.is_none());
+    }
+    struct Listing {
+        tab: String,
+        failure: Option<Code>,
+        acquire_failure: Option<Code>,
+    }
+
+    impl TerminalRpc for Listing {
+        async fn list(&mut self, _: &str) -> Result<Vec<v1::SessionTerminal>, Status> {
+            Ok([("provider", "original"), ("tab", self.tab.as_str())]
+                .into_iter()
+                .map(|(id, lifetime)| v1::SessionTerminal {
+                    terminal_id: id.into(),
+                    lifetime: lifetime.into(),
+                    size: Some(Size::default().into()),
+                    ..Default::default()
+                })
+                .collect())
+        }
+        async fn attach(&mut self, req: v1::AttachRequest) -> Result<v1::AttachResponse, Status> {
+            if let Some(code) = self.failure {
+                return Err(Status::new(code, "attachment failed"));
+            }
+            Ok(v1::AttachResponse {
+                lifetime: req.lifetime,
+                ..Default::default()
+            })
+        }
+        async fn acquire(
+            &mut self,
+            _: v1::AcquireControlRequest,
+        ) -> Result<v1::AcquireControlResponse, Status> {
+            Err(Status::new(
+                self.acquire_failure.expect("unexpected control transfer"),
+                "acquire failed",
+            ))
+        }
+        async fn release(&mut self, _: v1::ReleaseControlRequest) -> Result<(), Status> {
+            panic!("unexpected release")
+        }
+        async fn detach(&mut self, _: v1::DetachRequest) -> Result<(), Status> {
+            panic!("unexpected detach")
+        }
+        async fn ack(&mut self, _: v1::AckRequest) -> Result<(), Status> {
+            panic!("unexpected credit")
+        }
+        fn write(&self, _: v1::WriteRequest) -> JoinHandle<Result<(), Status>> {
+            panic!("writer is busy")
+        }
+    }
+
+    fn provider_and_tab() -> (Terminals, View, Listing) {
+        let mut terms = Terminals::default();
+        let mut provider = Terminal::new("provider".into(), "original".into(), Size::default());
+        provider.pane.target.generation = 3;
+        terms.cache.insert("provider".into(), provider);
+        terms.visible.push("provider".into());
+        terms.active = "provider".into();
+        terms.writer.running = Some(tokio::spawn(pending()));
+        terms.writer.queue.push_back(b"first".to_vec());
+        let mut view = View {
+            mode: Mode::Fixture,
+            status: super::super::State::Connected,
+            ..Default::default()
+        };
+        view.chrome.terminal = "provider".into();
+        view.surfaces.tabs.push(v1::Tab {
+            id: "tab".into(),
+            kind: "terminal".into(),
+            ..Default::default()
+        });
+        let rpc = Listing {
+            tab: "old".into(),
+            failure: Some(Code::NotFound),
+            acquire_failure: None,
+        };
+        (terms, view, rpc)
+    }
+
+    #[tokio::test]
+    async fn a_vanished_tab_cannot_steal_the_provider_grant_or_cancel_queued_input() {
+        for selected in [None, Some("tab")] {
+            let (mut terms, mut view, mut rpc) = provider_and_tab();
+            let original = terms.cache["provider"].pane.target.clone();
+            terms
+                .sync(&mut rpc, &mut view, Sync::Update, selected)
+                .await
+                .unwrap();
+            terms.publish(&mut view);
+            assert_eq!(view.panes.len(), 1);
+            assert_eq!(view.current().unwrap().target, original);
+            assert!(!terms.cache.contains_key("tab"));
+            terms.write(&rpc, &mut view, &original, b"second".to_vec());
+            assert_eq!(terms.writer.queue, [b"first".to_vec(), b"second".to_vec()]);
+            assert!(view.notice.is_none());
+            rpc.tab = "replacement".into();
+            rpc.failure = None;
+            terms
+                .sync(&mut rpc, &mut view, Sync::Update, None)
+                .await
+                .unwrap();
+            terms.publish(&mut view);
+            assert_eq!(view.panes[1].target.lifetime, "replacement");
+            assert_eq!(view.current().unwrap().target, original);
+        }
+    }
+
+    #[tokio::test]
+    async fn gap_recovery_for_a_vanished_active_tab_cancels_only_its_writer() {
+        let (mut terms, mut view, mut rpc) = provider_and_tab();
+        let mut tab = Terminal::new("tab".into(), "old".into(), Size::default());
+        tab.output(&v1::TerminalOutput {
+            terminal_id: "tab".into(),
+            lifetime: "old".into(),
+            replay: true,
+            ..Default::default()
+        });
+        tab.pane.target.generation = 4;
+        terms.cache.insert("tab".into(), tab);
+        terms.visible.push("tab".into());
+        terms.active = "tab".into();
+        let gap = Payload::TerminalOutput(v1::TerminalOutput {
+            terminal_id: "tab".into(),
+            lifetime: "old".into(),
+            offset: 10,
+            ..Default::default()
+        });
+        assert!(terms.event(&mut rpc, &mut view, &gap).await.unwrap());
+        terms.publish(&mut view);
+        assert!(view.active.is_empty());
+        assert_eq!(view.panes.len(), 1);
+        assert_eq!(view.panes[0].target.id, "provider");
+        assert!(terms.writer.running.is_none() && terms.writer.queue.is_empty());
+        assert!(!terms.cache.contains_key("tab"));
+    }
+
+    #[tokio::test]
+    async fn attachment_failures_other_than_a_missing_tab_reach_connection_handling() {
+        for code in [Code::FailedPrecondition, Code::Unavailable, Code::NotFound] {
+            let (mut terms, mut view, mut rpc) = provider_and_tab();
+            if code == Code::NotFound {
+                terms.visible.clear();
+            }
+            rpc.failure = Some(code);
+            let error = terms
+                .sync(&mut rpc, &mut view, Sync::Update, None)
+                .await
+                .unwrap_err();
+            assert_eq!(error.code(), code);
+        }
+    }
+
+    #[tokio::test]
+    async fn a_tab_closed_after_attach_but_before_acquire_keeps_the_old_grant() {
+        let (mut terms, mut view, mut rpc) = provider_and_tab();
+        view.mode = Mode::Attach;
+        terms
+            .cache
+            .get_mut("provider")
+            .unwrap()
+            .pane
+            .target
+            .generation = 0;
+        view.surfaces.tabs.clear();
+        terms
+            .sync(&mut rpc, &mut view, Sync::NewShell, Some("tab"))
+            .await
+            .unwrap();
+        assert_eq!(terms.cache["provider"].pane.target.generation, 0);
+
+        for (mode, sync, code) in [
+            (Mode::Fixture, Sync::Update, Code::NotFound),
+            (Mode::Attach, Sync::NewShell, Code::FailedPrecondition),
+        ] {
+            let (mut terms, mut view, mut rpc) = provider_and_tab();
+            let original = terms.cache["provider"].pane.target.clone();
+            view.mode = mode;
+            rpc.failure = None;
+            rpc.acquire_failure = Some(code);
+            terms
+                .sync(&mut rpc, &mut view, sync, Some("tab"))
+                .await
+                .unwrap();
+            terms.publish(&mut view);
+            assert!(
+                view.notice
+                    .as_deref()
+                    .is_some_and(|s| s.contains("acquire failed"))
+            );
+            assert_eq!(view.current().unwrap().target, original);
+            assert_eq!(terms.writer.queue.len(), 1);
+            if code == Code::NotFound {
+                assert_eq!(view.panes.len(), 1);
+            }
+        }
     }
 }

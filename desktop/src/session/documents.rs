@@ -15,6 +15,26 @@ pub(super) struct Documents {
 }
 
 impl Documents {
+    pub async fn open(
+        &self,
+        conn: &mut Connection,
+        view: &mut View,
+        name: String,
+        line: Option<i32>,
+    ) -> Result<(), Status> {
+        if view.has_document(&name) {
+            let result = WindowServiceClient::new(conn.channel.clone())
+                .open_document(conn.identity.request(v1::WindowServiceOpenDocumentRequest {
+                    session: view.chrome.slug.clone(),
+                    name,
+                    line,
+                }))
+                .await;
+            view.command_result(result)?;
+        }
+        Ok(())
+    }
+
     pub fn sync(&mut self, conn: &Connection, view: &mut View) {
         let tabs = &view.surfaces.tabs;
         let open = |id: &str| tabs.iter().any(|t| t.kind == "document" && t.id == id);

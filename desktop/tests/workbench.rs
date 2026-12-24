@@ -948,3 +948,56 @@ async fn background_failure_and_review_keep_provider_focus_but_never_redirect_sh
         .await;
     client.shutdown().await;
 }
+
+#[tokio::test]
+async fn vanished_tab_keeps_provider_writable() {
+    const SOCKET: &str = "QROUTON_GPUI_VANISHED";
+    let mut driver = Desktop::open(SOCKET, "harbour").await;
+    let provider = driver.target();
+    let epoch = driver.views.borrow().epoch;
+    let path: PathBuf = env::var_os(SOCKET).unwrap().into();
+    let mut client = DESKTOP.connect(&path, None, 0, "").await.unwrap();
+    client.snapshot(Some("harbour".into())).await.unwrap();
+    let mut windows = WindowServiceClient::new(client.channel.clone());
+    let id = windows
+        .open_shell(client.identity.request(v1::WindowServiceOpenShellRequest {
+            session: "harbour".into(),
+        }))
+        .await
+        .unwrap()
+        .into_inner()
+        .window_id;
+    driver.wait(|view| view.can_close(&id)).await;
+    let listed = windows
+        .list_terminals(client.identity.request(v1::ListTerminalsRequest {
+            session: "harbour".into(),
+        }))
+        .await
+        .unwrap()
+        .into_inner()
+        .terminals
+        .into_iter()
+        .find(|t| t.terminal_id == id)
+        .unwrap();
+    assert!(!listed.lifetime.is_empty());
+    driver.send(Action::Close(id.clone()));
+    let closed = driver.wait(|view| !view.can_close(&id)).await;
+    assert!(!closed.panes.iter().any(|pane| pane.target.id == id));
+    let err = TerminalServiceClient::new(client.channel.clone())
+        .attach(client.identity.request(v1::AttachRequest {
+            terminal_id: id,
+            lifetime: listed.lifetime,
+            acks: true,
+            ..Default::default()
+        }))
+        .await
+        .unwrap_err();
+    assert_eq!(err.code(), Code::NotFound);
+    driver.send(Action::Write(provider.clone(), b"still driving\r".to_vec()));
+    let echoed = driver
+        .wait(|view| text(view).contains("received still driving"))
+        .await;
+    assert_eq!(echoed.epoch, epoch);
+    assert_eq!(driver.target(), provider);
+    driver.shutdown().await;
+}
