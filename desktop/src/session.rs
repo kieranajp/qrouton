@@ -1,3 +1,5 @@
+#[cfg(test)]
+pub(crate) mod burst;
 mod documents;
 mod endpoint;
 pub use endpoint::Endpoint;
@@ -13,7 +15,7 @@ use qrouton_rpc::{
     v1::{self, event::Payload, session_service_client::SessionServiceClient},
 };
 use std::{collections::HashMap, path::Path, sync::Arc, time::Duration};
-use terminals::{Sync, Terminals};
+use terminals::{Change, Sync, Terminals};
 use tokio::sync::mpsc;
 use tokio::{sync::watch, time::timeout};
 use tonic::{Code, Status};
@@ -34,6 +36,8 @@ pub enum Mode {
 
 #[derive(Clone, Default)]
 pub struct View {
+    #[cfg(test)]
+    pub(crate) _copies: burst::ViewCopy,
     pub mode: Mode,
     pub chrome: v1::ChromeFields,
     pub surfaces: v1::Surfaces,
@@ -277,12 +281,16 @@ impl Commands {
 pub fn channels(
     endpoint: Endpoint,
     mode: Mode,
-) -> (Commands, watch::Receiver<View>, impl Future<Output = ()>) {
+) -> (
+    Commands,
+    watch::Receiver<Arc<View>>,
+    impl Future<Output = ()>,
+) {
     let (choices, select) = watch::channel(Choice::default());
     let (actions, recv) = mpsc::channel(256);
     let (resize, sizes) = watch::channel(None);
     let (stop, shutdown) = watch::channel(false);
-    let (views, updates) = watch::channel(View::default());
+    let (views, updates) = watch::channel(Arc::new(View::default()));
     (
         Commands {
             choices,
@@ -334,20 +342,47 @@ impl Session {
         Ok(())
     }
 
-    async fn update(&mut self, conn: &mut Connection, event: v1::Event) -> Result<bool, Status> {
-        if let Some(payload) = &event.payload
-            && self.terminals.event(conn, &mut self.view, payload).await?
-        {
+    fn publish(&mut self, views: &watch::Sender<Arc<View>>, change: Change) -> bool {
+        let next = match change {
+            Change::Ignored => return true,
+            Change::Screen => views.borrow().clone(),
+            Change::Structural => {
+                self.terminals.publish(&mut self.view);
+                #[cfg(test)]
+                burst::count(|c| c.snapshots += 1);
+                Arc::new(self.view.clone())
+            }
+        };
+        views.send(next).is_ok()
+    }
+
+    async fn terminal_event(
+        &mut self,
+        conn: &mut impl terminals::TerminalRpc,
+        event: &v1::Event,
+    ) -> Result<Change, Status> {
+        let Some(payload) = &event.payload else {
+            return Ok(Change::Ignored);
+        };
+        let change = self.terminals.event(conn, &mut self.view, payload).await?;
+        if change != Change::Ignored {
             self.after = self.after.max(event.seq);
-            return Ok(true);
+        }
+        Ok(change)
+    }
+
+    async fn update(&mut self, conn: &mut Connection, event: v1::Event) -> Result<Change, Status> {
+        let change = self.terminal_event(conn, &event).await?;
+        if change != Change::Ignored {
+            return Ok(change);
         }
         if self.apply(conn, event).await? {
             self.terminals
                 .sync(conn, &mut self.view, Sync::Update, None)
                 .await?;
-            return Ok(true);
+            return Ok(Change::Structural);
         }
-        Ok(false)
+        Ok(Change::Ignored)
     }
 
     async fn enter(&mut self, conn: &mut Connection, slug: String) -> Result<(), Status> {
@@ -392,7 +427,7 @@ async fn run(
     mut actions: mpsc::Receiver<Command>,
     mut sizes: watch::Receiver<Option<(Target, Size)>>,
     mut shutdown: watch::Receiver<bool>,
-    views: watch::Sender<View>,
+    views: watch::Sender<Arc<View>>,
 ) {
     let mut session = Session::default();
     session.view.mode = mode;
@@ -403,6 +438,7 @@ async fn run(
     let mut connection: Option<Connection> = None;
     let mut resume: Option<String> = None;
     loop {
+        let mut change = Change::Structural;
         let result = if let Some(conn) = &mut connection {
             tokio::select! {
                 _=shutdown.changed()=>break,
@@ -435,8 +471,8 @@ async fn run(
                         Ok(Some(reply)) => {
                             let Some(event) = reply.event else {continue};
                             match bounded(session.update(conn,event)).await {
-                                Ok(false) => continue,
-                                Ok(true) => Ok(()),
+                                Ok(Change::Ignored) => continue,
+                                Ok(next) => { change = next; Ok(()) },
                                 Err(err) => Err(err),
                             }
                         }
@@ -491,10 +527,8 @@ async fn run(
                 session.view.status = State::Error(strings::connection_error(&error));
             }
         }
-        session.terminals.publish(&mut session.view);
-
         loop {
-            if views.send(session.view.clone()).is_err() {
+            if !session.publish(&views, change) {
                 if let Some(conn) = &mut connection {
                     session.leave(conn).await;
                 }
@@ -566,12 +600,8 @@ impl View {
         }
     }
 
-    pub fn accept(&mut self, next: View) -> bool {
-        if next.epoch < self.epoch || next.selection < self.selection {
-            return false;
-        }
-        *self = next;
-        true
+    pub(crate) fn accepts(&self, next: &View) -> bool {
+        next.epoch >= self.epoch && next.selection >= self.selection
     }
 }
 
@@ -586,12 +616,12 @@ mod tests {
         let mut delayed = visible.clone();
         let latest = Choice::next(&mut visible, Some("second".into()));
         assert!(latest.selection > first.selection);
-        assert!(!visible.accept(delayed.clone()));
+        assert!(!visible.accepts(&delayed));
         delayed.selection = latest.selection;
         visible.epoch += 1;
-        assert!(!visible.accept(delayed.clone()));
+        assert!(!visible.accepts(&delayed));
         delayed.epoch = visible.epoch;
-        assert!(visible.accept(delayed));
+        assert!(visible.accepts(&delayed));
     }
 
     #[tokio::test]
@@ -613,7 +643,7 @@ mod tests {
         .clone();
         assert!(matches!(failure.status, State::Error(_)));
         assert_eq!(failure.epoch, 1);
-        assert!(visible.accept(failure));
+        assert!(visible.accepts(&failure));
         commands
             .choices
             .send_replace(Choice::next(&mut visible, None));
@@ -667,24 +697,24 @@ mod tests {
             ..Default::default()
         };
         view.chrome.sessions.push(row("second"));
-        let (sender, updates) = watch::channel(view);
+        let (sender, updates) = watch::channel(Arc::new(view));
         let (root, cx) =
             cx.add_window_view(|window, cx| Workbench::new(commands, updates, window, cx));
         root.update(cx, |w, cx| w.run(Intent::Switch, cx));
         cx.simulate_keystrokes("tab");
-        sender.send_modify(|v| v.chrome.sessions.insert(0, row("new")));
+        sender.send_modify(|v| Arc::make_mut(v).chrome.sessions.insert(0, row("new")));
         cx.run_until_parked();
-        sender.send_modify(|v| v.chrome.sessions.push(row("last")));
+        sender.send_modify(|v| Arc::make_mut(v).chrome.sessions.push(row("last")));
         cx.run_until_parked();
         cx.simulate_keystrokes("enter");
         assert_eq!(choices.borrow().slug.as_deref(), Some("second"));
-        sender.send_modify(|v| v.selection = 1);
+        sender.send_modify(|v| Arc::make_mut(v).selection = 1);
         cx.run_until_parked();
         root.update(cx, |w, cx| w.run(Intent::Switch, cx));
         cx.simulate_keystrokes("s e c");
         root.update(cx, |w, cx| w.run(Intent::Choose("new".into()), cx));
         sender.send_modify(|v| {
-            v.chrome.sessions.remove(1);
+            Arc::make_mut(v).chrome.sessions.remove(1);
         });
         cx.run_until_parked();
         cx.simulate_keystrokes("enter");
@@ -725,7 +755,7 @@ mod tests {
         });
         view.documents
             .insert("plan".into(), v1::Document::default().into());
-        let (sender, updates) = watch::channel(view);
+        let (sender, updates) = watch::channel(Arc::new(view));
         let (root, cx) =
             cx.add_window_view(|window, cx| Workbench::new(commands, updates, window, cx));
         let resize = |cx: &mut gpui::VisualTestContext, width, height| {
@@ -753,7 +783,7 @@ mod tests {
         control.generation = 0;
         terminal.control(&control);
         sizes.send_replace(None);
-        sender.send_modify(|v| v.panes[0] = terminal.pane.clone());
+        sender.send_modify(|v| Arc::make_mut(v).panes[0] = terminal.pane.clone());
         cx.run_until_parked();
         assert_eq!(resize(cx, 1440., 900.), None);
         assert_eq!(resize(cx, 520., 680.), None);

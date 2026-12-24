@@ -265,7 +265,14 @@ pub(crate) struct Workspace {
 }
 
 impl Workspace {
+    #[cfg(test)]
+    pub(crate) fn reader_count(&self) -> usize {
+        self.readers.len()
+    }
+
     pub fn sync(&mut self, view: &View) {
+        #[cfg(test)]
+        crate::session::burst::count(|c| c.reconciliations += 1);
         let open = |id: &String| {
             view.surfaces
                 .tabs

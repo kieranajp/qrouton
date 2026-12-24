@@ -15,11 +15,12 @@ use gpui::{
     Bounds, ClipboardItem, Context, CursorStyle, Div, EntityInputHandler, FocusHandle, MouseButton,
     Pixels, Point, ScrollHandle, UTF16Selection, Window, div, prelude::*, px, rgb,
 };
-use std::{cell::Cell, ops::Range, rc::Rc};
+use std::{cell::Cell, ops::Range, rc::Rc, sync::Arc};
 use tokio::sync::watch;
 
 pub struct Workbench {
     pub(crate) view: View,
+    last: Option<Arc<View>>,
     pub(crate) commands: Commands,
     pub(crate) focus: FocusHandle,
     pub(crate) navigating: bool,
@@ -48,7 +49,7 @@ pub struct Workbench {
 impl Workbench {
     pub fn new(
         commands: Commands,
-        mut updates: watch::Receiver<View>,
+        mut updates: watch::Receiver<Arc<View>>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
@@ -73,6 +74,7 @@ impl Workbench {
         .detach();
         let mut this = Self {
             view: View::default(),
+            last: None,
             commands,
             focus,
             navigating: false,
@@ -100,7 +102,18 @@ impl Workbench {
         this.receive(view, cx);
         this
     }
-    fn receive(&mut self, next: View, cx: &mut Context<Self>) {
+    fn receive(&mut self, next: Arc<View>, cx: &mut Context<Self>) {
+        if !self.view.accepts(&next) {
+            return;
+        }
+        if self
+            .last
+            .as_ref()
+            .is_some_and(|last| Arc::ptr_eq(last, &next))
+        {
+            cx.notify();
+            return;
+        }
         let switched = self.view.chrome.slug != next.chrome.slug;
         let reset =
             switched || self.view.epoch != next.epoch || matches!(next.status, State::Error(_));
@@ -109,9 +122,8 @@ impl Workbench {
             .editor
             .switcher()
             .and_then(|model| model.position(&self.view.chrome.sessions));
-        if !self.view.accept(next) {
-            return;
-        }
+        self.view = next.as_ref().clone();
+        self.last = Some(next);
         if let Editor::Switcher { model, .. } = &mut self.editor {
             model.refresh(&self.view.chrome.sessions, previous_choice);
         }
@@ -808,7 +820,7 @@ fn changing_primary_paints_only_dashboard_switch_and_keep_open(cx: &mut gpui::Te
         status: State::Connected,
         ..Default::default()
     };
-    let (_sender, updates) = watch::channel(view);
+    let (_sender, updates) = watch::channel(Arc::new(view));
     let (root, cx) = cx.add_window_view(|window, cx| Workbench::new(commands, updates, window, cx));
     let check = |cx: &mut gpui::VisualTestContext, id: &'static str| {
         let paint = |cx: &mut gpui::VisualTestContext, primary| {

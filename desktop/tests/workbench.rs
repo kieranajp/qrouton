@@ -3,7 +3,7 @@ use qrouton_rpc::{
     Caller, PROTOCOL,
     v1::{self, event::Payload},
 };
-use std::{env, path::PathBuf, time::Duration};
+use std::{env, path::PathBuf, sync::Arc, time::Duration};
 use tonic::Code;
 
 fn socket() -> PathBuf {
@@ -158,7 +158,7 @@ use tokio::{sync::watch, task::JoinHandle, time::timeout};
 
 struct Desktop {
     commands: Commands,
-    views: watch::Receiver<View>,
+    views: watch::Receiver<Arc<View>>,
     worker: JoinHandle<()>,
 }
 
@@ -180,7 +180,7 @@ impl Desktop {
     }
 
     async fn choose(&mut self, slug: &str) -> View {
-        let mut view = self.views.borrow().clone();
+        let mut view = self.views.borrow().as_ref().clone();
         self.commands
             .choices
             .send_replace(Choice::next(&mut view, Some(slug.into())));
@@ -209,7 +209,7 @@ impl Desktop {
         .await
         .expect("timed out waiting for desktop")
         .unwrap();
-        view.clone()
+        view.as_ref().clone()
     }
 
     fn send(&self, action: Action) {
@@ -417,7 +417,7 @@ async fn replacement_socket_discards_drafts_and_requires_explicit_resume() {
             .commands
             .send(&live, Action::Write(old, b"late".to_vec()))
     );
-    let mut stale = client.views.borrow().clone();
+    let mut stale = client.views.borrow().as_ref().clone();
     stale.epoch = live.epoch;
     assert!(client.commands.send(&stale, Action::NewShell));
     client.send(Action::Write(client.target(), b"fresh\r".to_vec()));
@@ -450,6 +450,7 @@ async fn retry_during_grace_releases_the_retained_grant_and_resumes_as_observer(
     .await
     .unwrap()
     .unwrap()
+    .as_ref()
     .clone();
     std::fs::remove_file(&relay).unwrap();
     std::os::unix::fs::symlink(path, relay).unwrap();

@@ -9,16 +9,23 @@ use qrouton_gpui::{
     window::Workbench,
 };
 use qrouton_rpc::v1::{AgentNode, ChromeFields, Document, RepoStat, SessionRow, Tab};
-use std::path::PathBuf;
+use std::{path::PathBuf, sync::Arc};
 use tokio::sync::watch;
 
-fn setup(
-    cx: &mut TestAppContext,
-) -> (
-    Entity<Workbench>,
-    watch::Sender<View>,
-    &mut VisualTestContext,
-) {
+struct Views(watch::Sender<Arc<View>>);
+
+impl Views {
+    fn send_modify(&self, change: impl FnOnce(&mut View)) {
+        self.0.send_modify(|view| change(Arc::make_mut(view)));
+    }
+
+    fn repaint(&self) {
+        let latest = self.0.borrow().clone();
+        self.0.send_replace(latest);
+    }
+}
+
+fn setup(cx: &mut TestAppContext) -> (Entity<Workbench>, Views, &mut VisualTestContext) {
     let (commands, _, _task) = session::channels(PathBuf::new().into(), Mode::Fixture);
     let mut pane = Terminal::new("provider".into(), "one".into(), Size::default()).pane;
     pane.target.generation = 3;
@@ -49,9 +56,9 @@ fn setup(
         }
         .into(),
     );
-    let (sender, updates) = watch::channel(view);
+    let (sender, updates) = watch::channel(Arc::new(view));
     let (root, cx) = cx.add_window_view(|window, cx| Workbench::new(commands, updates, window, cx));
-    (root, sender, cx)
+    (root, Views(sender), cx)
 }
 const SWITCH: &str = if cfg!(target_os = "macos") {
     "cmd-k"
@@ -63,6 +70,81 @@ const FIND: &str = if cfg!(target_os = "macos") {
 } else {
     "ctrl-shift-f"
 };
+
+#[gpui::test]
+fn coalesced_screen_wakes_repaint_both_panes_without_losing_grants_or_reviving_a_switch(
+    cx: &mut TestAppContext,
+) {
+    use qrouton_rpc::v1::TerminalOutput;
+    use std::{cell::Cell, rc::Rc};
+
+    let (root, sender, cx) = setup(cx);
+    let mut provider = Terminal::new("provider".into(), "one".into(), Size::default());
+    let mut shell = Terminal::new("shell".into(), "two".into(), Size::default());
+    let output = |terminal: &mut Terminal, data: &[u8]| {
+        terminal.output(&TerminalOutput {
+            terminal_id: terminal.pane.target.id.clone(),
+            lifetime: terminal.pane.target.lifetime.clone(),
+            replay: terminal.next.is_none(),
+            offset: terminal.next.unwrap_or_default(),
+            data: data.to_vec(),
+            ..Default::default()
+        });
+    };
+    output(&mut provider, b"ready");
+    output(&mut shell, b"ready");
+    provider.pane.target.generation = 4;
+    sender.send_modify(|view| {
+        view.panes = vec![provider.pane.clone(), shell.pane.clone()];
+        view.surfaces.tabs.push(Tab {
+            id: "shell".into(),
+            kind: "terminal".into(),
+            ..Default::default()
+        });
+        view.surfaces.selected = "shell".into();
+    });
+    sender.repaint();
+    cx.run_until_parked();
+    let destination =
+        |cx: &mut VisualTestContext| root.read_with(cx, |w, _| w.address().destination);
+    assert_eq!(
+        destination(cx),
+        Destination::Terminal(provider.pane.target.clone())
+    );
+
+    let notifications = Rc::new(Cell::new(0));
+    let count = notifications.clone();
+    let _observe = cx.update(|_, cx| cx.observe(&root, move |_, _| count.set(count.get() + 1)));
+    output(&mut provider, b"\x1b[48;2;11;22;33mA");
+    sender.repaint();
+    output(&mut shell, b"\x1b[48;2;44;55;66mB");
+    sender.repaint();
+    cx.run_until_parked();
+    assert_eq!(notifications.get(), 1);
+    cx.update(|window, cx| {
+        window.draw(cx).clear(cx);
+        for color in [0x0b1621, 0x2c3742] {
+            assert!(
+                window
+                    .painted_quads()
+                    .iter()
+                    .any(|q| q.background.as_solid() == Some(gpui::rgb(color).into()))
+            );
+        }
+    });
+    sender.repaint();
+    sender.send_modify(|view| view.panes[0].target.generation = 0);
+    cx.run_until_parked();
+    assert!(matches!(destination(cx), Destination::Terminal(t) if t.generation == 0));
+
+    cx.simulate_keystrokes(SWITCH);
+    cx.simulate_keystrokes("s e c enter");
+    let before = notifications.get();
+    sender.repaint();
+    cx.run_until_parked();
+    assert_eq!(notifications.get(), before);
+    assert_eq!(destination(cx), Destination::Blocked);
+}
 
 #[gpui::test]
 fn switcher_contains_tab_and_find_and_cancel_restores_the_draft_target(cx: &mut TestAppContext) {

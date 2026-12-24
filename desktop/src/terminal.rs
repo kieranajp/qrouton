@@ -220,7 +220,11 @@ pub struct Terminal {
 pub enum Output {
     Skip,
     Gap,
-    Parsed { ack: Option<u64>, replies: Vec<u8> },
+    Parsed {
+        ack: Option<u64>,
+        replies: Vec<u8>,
+        structural: bool,
+    },
 }
 
 impl Terminal {
@@ -303,6 +307,10 @@ impl Terminal {
         if !out.reset && self.next.is_some_and(|next| next != out.offset) {
             return Output::Gap;
         }
+        let structural = self.pane.waiting
+            || (!self.pane.started && !out.data.is_empty())
+            || out.reset
+            || out.exit_code.is_some();
         self.pane.waiting = false;
         self.pane.started |= !out.data.is_empty();
         let mut screen = self.pane.screen.lock().unwrap();
@@ -330,7 +338,11 @@ impl Terminal {
             } else {
                 None
             };
-        Output::Parsed { ack, replies }
+        Output::Parsed {
+            ack,
+            replies,
+            structural,
+        }
     }
 }
 

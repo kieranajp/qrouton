@@ -17,6 +17,13 @@ use std::{
 use tokio::task::JoinHandle;
 use tonic::{Code, Status};
 
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub(super) enum Change {
+    Ignored,
+    Screen,
+    Structural,
+}
+
 pub(super) trait TerminalRpc {
     async fn list(&mut self, session: &str) -> Result<Vec<v1::SessionTerminal>, Status>;
     async fn attach(&mut self, request: v1::AttachRequest) -> Result<v1::AttachResponse, Status>;
@@ -462,7 +469,7 @@ impl Terminals {
         view: &mut View,
         target: &Target,
         data: Vec<u8>,
-    ) {
+    ) -> bool {
         if !self.writable(target) {
             view.notice = Some(strings::CANCELLED.into());
         } else if self.writer.queue.len() >= 256 {
@@ -470,7 +477,9 @@ impl Terminals {
         } else {
             self.writer.queue.push_back(data);
             self.start_write(conn);
+            return true;
         }
+        false
     }
 
     fn start_write(&mut self, conn: &impl TerminalRpc) {
@@ -512,32 +521,37 @@ impl Terminals {
         conn: &mut impl TerminalRpc,
         view: &mut View,
         payload: &Payload,
-    ) -> Result<bool, Status> {
+    ) -> Result<Change, Status> {
         let (id, lifetime) = match payload {
             Payload::TerminalOutput(o) => (&o.terminal_id, &o.lifetime),
             Payload::TerminalControl(c) => (&c.terminal_id, &c.lifetime),
             Payload::TerminalExit(e) => (&e.terminal_id, &e.lifetime),
-            _ => return Ok(false),
+            _ => return Ok(Change::Ignored),
         };
         if !self.visible.contains(id) {
-            return Ok(false);
+            return Ok(Change::Ignored);
         }
         let term = self.cache.get_mut(id).unwrap();
         if term.pane.target.lifetime != *lifetime {
-            return Ok(false);
+            return Ok(Change::Ignored);
         }
         let generation = term.pane.target.generation;
+        let mut reply = None;
+        let mut change = Change::Structural;
         match payload {
             Payload::TerminalOutput(out) => match term.output(out) {
-                Output::Skip => return Ok(false),
+                Output::Skip => return Ok(Change::Ignored),
                 Output::Gap => {
                     if !attach(conn, term, &view.chrome.terminal).await? {
                         self.remove_missing(view, id);
-                        return Ok(true);
+                        return Ok(Change::Structural);
                     }
                 }
-                Output::Parsed { ack, replies } => {
-                    let target = term.pane.target.clone();
+                Output::Parsed {
+                    ack,
+                    replies,
+                    structural,
+                } => {
                     if let Some(offset) = ack {
                         conn.ack(v1::AckRequest {
                             terminal_id: id.clone(),
@@ -547,9 +561,11 @@ impl Terminals {
                         .await?;
                     }
                     if !replies.is_empty() {
-                        self.write(conn, view, &target, replies);
+                        reply = Some((term.pane.target.clone(), replies));
                     }
-                    return Ok(true);
+                    if !structural {
+                        change = Change::Screen;
+                    }
                 }
             },
             Payload::TerminalControl(c) => {
@@ -567,7 +583,12 @@ impl Terminals {
         {
             view.notice = Some(strings::CANCELLED.into());
         }
-        Ok(true)
+        if let Some((target, bytes)) = reply
+            && !self.write(conn, view, &target, bytes)
+        {
+            return Ok(Change::Structural);
+        }
+        Ok(change)
     }
 }
 
@@ -626,7 +647,7 @@ async fn detach(conn: &mut impl TerminalRpc, target: &Target) -> Result<(), Stat
 }
 
 #[cfg(test)]
-mod tests {
+pub(super) mod tests {
     use super::*;
 
     #[tokio::test]
@@ -643,7 +664,9 @@ mod tests {
         assert!(writer.queue.is_empty());
         assert!(writer.running.is_none());
     }
-    struct Listing {
+    #[derive(Default)]
+    pub struct Listing {
+        pub credits: Vec<u64>,
         tab: String,
         failure: Option<Code>,
         acquire_failure: Option<Code>,
@@ -685,8 +708,9 @@ mod tests {
         async fn detach(&mut self, _: v1::DetachRequest) -> Result<(), Status> {
             panic!("unexpected detach")
         }
-        async fn ack(&mut self, _: v1::AckRequest) -> Result<(), Status> {
-            panic!("unexpected credit")
+        async fn ack(&mut self, req: v1::AckRequest) -> Result<(), Status> {
+            self.credits.push(req.offset);
+            Ok(())
         }
         fn write(&self, _: v1::WriteRequest) -> JoinHandle<Result<(), Status>> {
             panic!("writer is busy")
@@ -716,9 +740,80 @@ mod tests {
         let rpc = Listing {
             tab: "old".into(),
             failure: Some(Code::NotFound),
-            acquire_failure: None,
+            ..Default::default()
         };
         (terms, view, rpc)
+    }
+
+    #[tokio::test]
+    async fn only_ordinary_bytes_can_skip_publishing_readiness_control_reset_notices_and_exit() {
+        let (mut terms, mut view, mut rpc) = provider_and_tab();
+        let mut out = v1::TerminalOutput {
+            terminal_id: "provider".into(),
+            lifetime: "original".into(),
+            ..Default::default()
+        };
+        let mut send = async |terms: &mut Terminals, view: &mut View, payload: Payload| {
+            terms.event(&mut rpc, view, &payload).await.unwrap()
+        };
+        let packet = |out: &v1::TerminalOutput| Payload::TerminalOutput(out.clone());
+        assert_eq!(
+            send(&mut terms, &mut view, packet(&out)).await,
+            Change::Ignored
+        );
+        out.replay = true;
+        assert_eq!(
+            send(&mut terms, &mut view, packet(&out)).await,
+            Change::Structural
+        );
+        out.replay = false;
+        out.data = vec![b'x'];
+        assert_eq!(
+            send(&mut terms, &mut view, packet(&out)).await,
+            Change::Structural
+        );
+        assert!(terms.cache["provider"].pane.ready());
+        let control = Payload::TerminalControl(v1::TerminalControl {
+            terminal_id: out.terminal_id.clone(),
+            lifetime: out.lifetime.clone(),
+            generation: 3,
+            revision: 3,
+            ..Default::default()
+        });
+        assert_eq!(
+            send(&mut terms, &mut view, control).await,
+            Change::Structural
+        );
+        out.reset = true;
+        assert_eq!(
+            send(&mut terms, &mut view, packet(&out)).await,
+            Change::Structural
+        );
+        out.reset = false;
+        out.offset = 1;
+        out.data = b"\x1b[6n".to_vec();
+        assert_eq!(
+            send(&mut terms, &mut view, packet(&out)).await,
+            Change::Screen
+        );
+        assert_eq!(terms.writer.queue.back().unwrap(), b"\x1b[1;2R");
+        terms.writer.queue.resize(256, vec![]);
+        out.offset += out.data.len() as u64;
+        assert_eq!(
+            send(&mut terms, &mut view, packet(&out)).await,
+            Change::Structural
+        );
+        assert_eq!(view.notice.as_deref(), Some(strings::QUEUE_FULL));
+        out.offset += out.data.len() as u64;
+        out.data.clear();
+        out.exit_code = Some(42);
+        assert_eq!(
+            send(&mut terms, &mut view, packet(&out)).await,
+            Change::Structural
+        );
+        assert_eq!(terms.cache["provider"].pane.exit, Some(42));
+        assert!(terms.writer.queue.is_empty());
+        assert_eq!(view.notice.as_deref(), Some(strings::CANCELLED));
     }
 
     #[tokio::test]
@@ -769,7 +864,10 @@ mod tests {
             offset: 10,
             ..Default::default()
         });
-        assert!(terms.event(&mut rpc, &mut view, &gap).await.unwrap());
+        assert_eq!(
+            terms.event(&mut rpc, &mut view, &gap).await.unwrap(),
+            Change::Structural
+        );
         terms.publish(&mut view);
         assert!(view.active.is_empty());
         assert_eq!(view.panes.len(), 1);
