@@ -357,14 +357,30 @@ fn paste_cannot_cross_a_control_transfer_session_or_connection() {
 
 #[test]
 fn terminal_control_chords_stay_with_the_process_while_fields_use_native_keys() {
-    let key = |s, terminal, mac| shortcut(&Keystroke::parse(s).unwrap(), terminal, mac);
-    for command in ["ctrl-k", "ctrl-f", "ctrl-w", "ctrl-c"] {
+    let key =
+        |s: &'static str, terminal, mac| shortcut(&Keystroke::parse(s).unwrap(), terminal, mac);
+    for command in ["ctrl-k", "ctrl-f", "ctrl-w", "ctrl-c", "ctrl-q", "ctrl-v"] {
         assert_eq!(key(command, true, false), None);
         assert_eq!(key(command, true, true), None);
     }
     assert_eq!(key("ctrl-k", false, false), Some(Shortcut::Switch));
     assert_eq!(key("ctrl-shift-f", true, false), Some(Shortcut::Find));
     assert_eq!(key("cmd-f", true, true), Some(Shortcut::Find));
+    assert_eq!(key("ctrl-shift-q", true, false), Some(Shortcut::Quit));
+    for (mac, settings, larger, smaller) in [
+        (false, "ctrl-,", "ctrl-=", "ctrl--"),
+        (true, "cmd-,", "cmd-=", "cmd--"),
+    ] {
+        assert_eq!(key(settings, true, mac), Some(Shortcut::Settings));
+        assert_eq!(
+            key(larger, true, mac),
+            Some(Shortcut::Scale(session::Zoom::In))
+        );
+        assert_eq!(
+            key(smaller, true, mac),
+            Some(Shortcut::Scale(session::Zoom::Out))
+        );
+    }
 }
 
 #[gpui::test]
@@ -505,8 +521,10 @@ fn terminal_tab_stays_in_the_pty_and_f6_reaches_the_switcher_without_stealing_it
     assert!(cx.debug_bounds("workbench-notice").is_some());
     cx.simulate_keystrokes("f6");
     assert_eq!(focused(cx), "Switch session");
-    tab_to(cx, "Settings and Quit");
-    cx.simulate_keystrokes("shift-tab");
+    if cfg!(target_os = "linux") {
+        tab_to(cx, "Main menu");
+        cx.simulate_keystrokes("shift-tab");
+    }
     assert_eq!(focused(cx), "Switch session");
     press(cx, "enter");
     cx.simulate_keystrokes("tab tab");
@@ -772,7 +790,10 @@ fn observer_menu_keeps_copy_and_excludes_unavailable_paste_from_click_and_traver
     cx.simulate_mouse_up(pos, gpui::MouseButton::Right, Default::default());
     let t = tree(cx);
     let paste = accessible(&t, "MenuItem", "Paste");
-    assert_eq!(paste["description"], "Unavailable");
+    assert_eq!(
+        paste["description"],
+        "Take control of the terminal to paste"
+    );
     assert!(paste["on_action"].is_null());
     click(cx, "Paste");
     cx.simulate_keystrokes("tab");
@@ -1673,4 +1694,123 @@ fn searching_marked_markdown_can_reveal_heading_syntax_without_clearing_the_agen
         accessible(&tree(cx), "Heading", "Ångström `Å`")["description"],
         "Agent pointed here"
     );
+}
+
+#[cfg(target_os = "linux")]
+#[gpui::test]
+fn main_menu_switch_matches_the_shortcut_and_escape_restores_the_invoking_key(
+    cx: &mut TestAppContext,
+) {
+    let (root, _sender, cx) = setup(cx);
+    cx.simulate_accessibility_activation();
+    tree(cx);
+    click(cx, "app");
+    assert_eq!(
+        accessible(&tree(cx), "Button", "Main menu")["expanded"],
+        true
+    );
+    click(cx, "switch-menu");
+    let switcher = root.read_with(cx, |w, _| w.address().destination);
+    assert_eq!(switcher, Destination::Search(None));
+    cx.simulate_keystrokes("escape");
+    cx.simulate_keystrokes(SWITCH);
+    assert_eq!(root.read_with(cx, |w, _| w.address().destination), switcher);
+    cx.simulate_keystrokes("escape f6");
+    tab_to(cx, "Main menu");
+    press(cx, "enter");
+    cx.simulate_keystrokes("f");
+    assert_eq!(focused(cx), "Full screen");
+    cx.simulate_keystrokes("up");
+    assert_eq!(focused(cx), "Settings in Wails…");
+    cx.simulate_keystrokes("escape");
+    assert_eq!(focused(cx), "Main menu");
+    cx.simulate_keystrokes("ctrl-k");
+    assert_eq!(root.read_with(cx, |w, _| w.address().destination), switcher);
+}
+
+#[gpui::test]
+fn native_edit_actions_follow_the_field_and_never_paste_into_an_observer(cx: &mut TestAppContext) {
+    use qrouton_gpui::platform;
+    let (root, sender, cx) = setup(cx);
+    cx.update(|window, cx| {
+        platform::install_menus(cx);
+        window.refresh();
+    });
+    cx.run_until_parked();
+    cx.dispatch_action(platform::Settings);
+    cx.run_until_parked();
+    click(cx, "dismiss-info");
+    cx.dispatch_action(platform::Find);
+    cx.simulate_keystrokes("o l d");
+    assert_eq!(root.read_with(cx, |w, _| w.query().to_owned()), "old");
+    cx.dispatch_action(platform::SelectAll);
+    cx.update(|_, cx| cx.write_to_clipboard(gpui::ClipboardItem::new_string("new".into())));
+    cx.dispatch_action(platform::Paste);
+    assert_eq!(root.read_with(cx, |w, _| w.query().to_owned()), "new");
+    cx.dispatch_action(platform::Undo);
+    assert_eq!(root.read_with(cx, |w, _| w.query().to_owned()), "old");
+    let center = cx.debug_bounds("search").unwrap().center();
+    cx.simulate_mouse_down(center, gpui::MouseButton::Right, Default::default());
+    cx.simulate_mouse_up(center, gpui::MouseButton::Right, Default::default());
+    cx.simulate_keystrokes(if cfg!(target_os = "macos") {
+        "cmd-v"
+    } else {
+        "ctrl-v"
+    });
+    assert_eq!(root.read_with(cx, |w, _| w.query().to_owned()), "new");
+    cx.dispatch_action(platform::Switch);
+    cx.dispatch_action(platform::Paste);
+    assert_eq!(root.read_with(cx, |w, _| w.query().to_owned()), "new");
+    cx.update(|window, cx| {
+        assert!(!window.is_action_available(&platform::Find, cx));
+        assert!(!window.is_action_available(&platform::NewShell, cx));
+    });
+    cx.simulate_keystrokes("escape");
+    sender.send_modify(|v| v.panes[0].target.generation = 0);
+    cx.run_until_parked();
+    cx.update(|window, cx| {
+        assert!(window.is_action_available(&platform::Copy, cx));
+        assert!(!window.is_action_available(&platform::Paste, cx));
+        assert!(window.is_action_available(&platform::CloseWindow, cx));
+    });
+    cx.dispatch_action(platform::Paste);
+    cx.run_until_parked();
+    assert!(cx.debug_bounds("workbench-notice").is_none());
+}
+
+#[gpui::test]
+fn changing_ui_scale_reflows_the_workbench_and_keeps_find_clicks_at_the_caret(
+    cx: &mut TestAppContext,
+) {
+    use gpui::{px, size};
+    let (root, sender, cx) = setup(cx);
+    cx.simulate_accessibility_activation();
+    cx.simulate_resize(size(px(940.), px(800.)));
+    cx.run_until_parked();
+    cx.simulate_keystrokes(FIND);
+    cx.simulate_keystrokes("a b c");
+    tree(cx);
+    assert!(cx.debug_bounds("divider").is_some());
+    sender.send_modify(|view| view.ui_scale = Some(150));
+    cx.run_until_parked();
+    tree(cx);
+    assert!(cx.debug_bounds("divider").is_none());
+    let field = cx.debug_bounds("search").unwrap();
+    let caret = cx.update(|window, cx| {
+        root.update(cx, |w, cx| {
+            w.bounds_for_range(1..1, field, window, cx)
+                .unwrap()
+                .center()
+        })
+    });
+    assert!(field.contains(&caret));
+    cx.simulate_keystrokes("f6");
+    cx.simulate_click(caret, Default::default());
+    cx.simulate_keystrokes("x");
+    assert_eq!(root.read_with(cx, |w, _| w.query().to_owned()), "axbc");
+    cx.simulate_keystrokes("escape");
+    assert!(matches!(
+        root.read_with(cx, |w, _| w.address().destination),
+        Destination::Terminal(_)
+    ));
 }

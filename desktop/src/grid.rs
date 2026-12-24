@@ -11,7 +11,7 @@ use gpui::{
 };
 use std::{cell::Cell, rc::Rc};
 
-use crate::theme::{TERMINAL, mono_font};
+use crate::theme::{TERMINAL, mono_font, pixels};
 
 #[derive(Clone, Copy, Default)]
 struct Layout {
@@ -24,13 +24,16 @@ impl Layout {
     fn measure(bounds: Bounds<Pixels>, window: &Window) -> Self {
         let system = window.text_system();
         let width = system
-            .ch_advance(system.resolve_font(&mono_font()), px(TERMINAL.0))
-            .unwrap_or(px(9.))
+            .ch_advance(
+                system.resolve_font(&mono_font()),
+                pixels(window, TERMINAL.0),
+            )
+            .unwrap_or(pixels(window, 9.))
             .ceil();
         Self {
             origin: bounds.origin,
             width,
-            height: px(TERMINAL.1),
+            height: pixels(window, TERMINAL.1),
         }
     }
     fn capacity(self, bounds: Bounds<Pixels>) -> Size {
@@ -216,6 +219,8 @@ pub fn grid(
                     return;
                 }
                 let target = Destination::Terminal(menu_target.clone());
+                this.menu_origin = None;
+                this.menu_scroll = Default::default();
                 this.popup = Some(Popup::Edit(e.position, Address::new(&this.view, target)));
                 cx.notify();
             }),
@@ -312,6 +317,14 @@ fn ui_font_changes_leave_controller_rows_and_scaled_observer_hits_intact(
         assert_eq!(layout.cell(p), (size.cols - 1, size.rows - 1));
     };
     last(grid, capacity);
+    // Fixed bounds keep changes to the surrounding chrome from masking unscaled cells.
+    let zoomed = cx.update(|window, _| {
+        crate::theme::set_scale(window, 1.5);
+        Layout::measure(bounds, window)
+    });
+    let reduced = zoomed.capacity(bounds);
+    assert!(reduced.rows < capacity.rows && reduced.cols < capacity.cols);
+    last(zoomed, reduced);
     assert!(grid.width * (capacity.cols + 1) as f32 > bounds.size.width);
     assert!(grid.height * (capacity.rows + 1) as f32 > bounds.size.height);
     for remote in [

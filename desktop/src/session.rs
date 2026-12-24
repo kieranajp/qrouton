@@ -3,6 +3,8 @@ pub(crate) mod burst;
 mod documents;
 mod endpoint;
 pub use endpoint::Endpoint;
+mod scale;
+pub use scale::Zoom;
 mod terminals;
 mod windows;
 use crate::{
@@ -39,6 +41,7 @@ pub struct View {
     #[cfg(test)]
     pub(crate) _copies: burst::ViewCopy,
     pub mode: Mode,
+    pub ui_scale: Option<i32>,
     pub chrome: v1::ChromeFields,
     pub surfaces: v1::Surfaces,
     pub tree: v1::AgentTree,
@@ -71,6 +74,7 @@ pub enum State {
 pub struct Session {
     pub view: View,
     identity: Option<Identity>,
+    last_adjustment: Option<i32>,
     after: u64,
     covered: u64,
     terminals: Terminals,
@@ -106,6 +110,7 @@ impl Session {
             self.terminals = Terminals::default();
         }
         self.after = conn.after_seq;
+        self.load_scale(&mut conn).await?;
         self.identity = Some(conn.identity.clone());
         self.refresh(&mut conn).await?;
         Ok(conn)
@@ -191,6 +196,9 @@ impl Session {
                 self.content_after = event.seq;
                 self.documents.update(&mut self.view, id, document);
             }
+            Some(Payload::UiScale(scale)) if scale.scale > 0 && event.seq > self.after => {
+                self.view.ui_scale = Some(scale.scale);
+            }
             Some(Payload::Resync(_)) => self.refresh(conn).await?,
             _ => changed = false,
         }
@@ -230,6 +238,7 @@ async fn bounded<T>(rpc: impl Future<Output = Result<T, Status>>) -> Result<T, S
 
 #[derive(Clone)]
 pub enum Action {
+    Zoom(Zoom),
     Activate(Target),
     TakeControl(Target),
     Release(Target),
@@ -319,6 +328,7 @@ impl Session {
             return Ok(());
         }
         match cmd.action {
+            Action::Zoom(zoom) => self.adjust_scale(conn, zoom).await?,
             Action::OpenDocument(name, line) => {
                 self.documents
                     .open(conn, &mut self.view, name, line)
@@ -717,7 +727,7 @@ mod tests {
         let (sender, updates) = watch::channel(Arc::new(view));
         let (root, cx) =
             cx.add_window_view(|window, cx| Workbench::new(commands, updates, window, cx));
-        root.update(cx, |w, cx| w.run(Intent::Switch, cx));
+        cx.update(|window, cx| root.update(cx, |w, cx| w.run(Intent::Switch, window, cx)));
         sender.send_modify(|v| Arc::make_mut(v).chrome.sessions.insert(0, row("new")));
         cx.run_until_parked();
         sender.send_modify(|v| Arc::make_mut(v).chrome.sessions.push(row("last")));
@@ -730,9 +740,11 @@ mod tests {
             v.choice = Some(ChoiceResult::Rejected("Unavailable".into()));
         });
         cx.run_until_parked();
-        root.update(cx, |w, cx| w.run(Intent::Switch, cx));
+        cx.update(|window, cx| root.update(cx, |w, cx| w.run(Intent::Switch, window, cx)));
         cx.simulate_keystrokes("s e c");
-        root.update(cx, |w, cx| w.run(Intent::Choose("new".into()), cx));
+        cx.update(|window, cx| {
+            root.update(cx, |w, cx| w.run(Intent::Choose("new".into()), window, cx))
+        });
         sender.send_modify(|v| {
             Arc::make_mut(v).chrome.sessions.remove(1);
         });
@@ -894,6 +906,11 @@ mod tests {
             cx.simulate_keystrokes("escape");
             assert!(root.read_with(cx, |w, _| w.typing("provider")));
         }
+        let original = resize(cx, 1440., 900.).unwrap();
+        sender.send_modify(|v| Arc::make_mut(v).ui_scale = Some(150));
+        let enlarged = resize(cx, 1440., 900.).unwrap();
+        assert_eq!(enlarged.0, target);
+        assert!(enlarged.1.rows < original.1.rows && enlarged.1.cols < original.1.cols);
         control.revision += 1;
         control.generation = 0;
         terminal.control(&control);
@@ -901,6 +918,7 @@ mod tests {
         sender.send_modify(|v| Arc::make_mut(v).panes[0] = terminal.pane.clone());
         cx.run_until_parked();
         assert_eq!(resize(cx, 1440., 900.), None);
+        sender.send_modify(|v| Arc::make_mut(v).ui_scale = Some(80));
         assert_eq!(resize(cx, 520., 680.), None);
         assert_eq!(terminal.pane.screen.lock().unwrap().size, Size::default());
     }

@@ -7,7 +7,7 @@ use crate::{
     ui::{ActionIcon, Control, KeySize, OptionRow},
     window::Workbench,
 };
-use gpui::{Context, Div, Role, prelude::*, px, rgb};
+use gpui::{Context, Div, Role, prelude::*, rgb};
 use qrouton_rpc::v1::SessionRow;
 use search::{SessionMatch, session_matches};
 
@@ -135,9 +135,9 @@ impl Workbench {
             .aria_label(strings::SESSIONS)
             .track_scroll(&self.rail_scroll)
             .flex_1()
-            .gap(px(3.))
-            .px(px(RING_OFFSET))
-            .py(px(RING_OFFSET))
+            .gap(units(3.))
+            .px(units(RING_OFFSET))
+            .py(units(RING_OFFSET))
             .overflow_y_scroll();
         for (session, content) in chrome.sessions.iter().zip(&self.session_rows) {
             let slug = session.slug.clone();
@@ -154,43 +154,40 @@ impl Workbench {
                     .reveal(&self.rail_scroll),
             );
         }
-        let hint = if cfg!(target_os = "macos") {
-            "⌘K"
-        } else if self.workspace.reading().is_some() || self.view.current().is_none() {
-            "Ctrl+K"
-        } else {
-            "Ctrl+Shift+K"
-        };
         let size = if wide {
             KeySize::Standard
         } else {
             KeySize::Small
         };
         let pad = if wide { 10. } else { 9. };
+        let separate = self.separate_frame();
+        let native = cfg!(target_os = "macos");
         let header = row()
-            .h(px(HEADER))
+            .h(units(HEADER))
             .flex_none()
             .justify_center()
-            .gap(px(MAIN_GAP))
-            .when(wide, |d| d.px(px(pad)).justify_start())
-            .child(
-                self.bind(
-                    Control::icon("switch", "Switch session", ActionIcon::Switch, None)
-                        .size(size)
-                        .shortcut(hint),
-                    Intent::Switch,
-                    cx,
-                ),
-            )
-            .child(
-                self.bind(
-                    Control::icon("app", "Settings and Quit", ActionIcon::Menu, None)
-                        .size(size)
-                        .latched(matches!(self.popup, Some(crate::commands::Popup::App))),
-                    Intent::AppMenu,
-                    cx,
-                ),
-            );
+            .gap(units(MAIN_GAP))
+            .when(wide, |d| d.px(units(pad)).justify_start())
+            .when(!separate, |d| d.children(self.frame_buttons(true, cx)))
+            .when(native && wide, |d| {
+                d.pl(units(self.frame.left_width(self.view.scale())))
+            })
+            .child(self.bind(
+                Control::icon("switch", "Switch session", ActionIcon::Switch, None).size(size),
+                Intent::Switch,
+                cx,
+            ))
+            .when(!native, |d| {
+                d.child(
+                    self.bind(
+                        Control::icon("app", "Main menu", ActionIcon::Menu, None)
+                            .size(size)
+                            .latched(matches!(self.popup, Some(crate::commands::Popup::App))),
+                        Intent::AppMenu,
+                        cx,
+                    ),
+                )
+            });
         let dashboard = self.bind(
             Control::icon(
                 "dashboard",
@@ -204,20 +201,25 @@ impl Workbench {
         );
         column()
             .flex_none()
-            .w(px(self.rail_width()))
+            .w(units(self.rail_width()))
             .bg(rgb(CHROME))
-            .pb(px(13.))
-            .child(header)
-            .child(column().px(px(pad)).flex_none().child(dashboard))
+            .pb(units(13.))
+            .when(native && !wide, |d| {
+                d.child(crate::frame::header(
+                    gpui::div().flex_none().h(units(HEADER)),
+                ))
+            })
+            .child(crate::frame::header(header))
+            .child(column().px(units(pad)).flex_none().child(dashboard))
             .child(
                 column()
                     .flex_1()
-                    .px(px(pad - RING_OFFSET))
-                    .mt(px(13.))
-                    .mb(px(5.))
+                    .px(units(pad - RING_OFFSET))
+                    .mt(units(13.))
+                    .mb(units(5.))
                     .child(list),
             )
-            .child(column().px(px(pad)).flex_none().child(self.bind(
+            .child(column().px(units(pad)).flex_none().child(self.bind(
                 Control::icon(
                     "new-session",
                     "New session in Wails",
@@ -260,14 +262,14 @@ impl Workbench {
         let mut choices = column()
             .id("choices")
             .debug_selector(|| "choices".to_owned())
-            .gap(px(STRONG_DEPTH))
+            .gap(units(STRONG_DEPTH))
             .role(Role::ListBox)
             .aria_label(strings::SESSIONS)
             .overflow_y_scroll()
             .track_scroll(&model.scroll)
-            .h(px(list_height))
-            .pt(px(3.))
-            .pb(px(6.));
+            .h(units(list_height))
+            .pt(units(3.))
+            .pb(units(6.));
         let selected = model.position(sessions);
         let count = model
             .results
@@ -284,8 +286,8 @@ impl Workbench {
         if model.results.is_empty() {
             choices = choices.child(
                 gpui::div()
-                    .px(px(14.))
-                    .py(px(18.))
+                    .px(units(14.))
+                    .py(units(18.))
                     .text_color(rgb(DIM))
                     .child(summary.clone()),
             );
@@ -319,16 +321,16 @@ impl Workbench {
             .id("switcher")
             .role(Role::Dialog)
             .aria_label("Switch session")
-            .w(px(440.))
+            .w(units(440.))
             .max_w_full()
             .max_h_full()
             .bg(rgb(CHROME))
-            .rounded(px(10.))
+            .rounded(units(10.))
             .shadow_xl()
-            .p(px(16.))
-            .pb(px(15.))
+            .p(units(16.))
+            .pb(units(15.))
             .occlude()
-            .child(row().flex_none().mb(px(10.)).child(self.search_box(
+            .child(row().flex_none().mb(units(10.)).child(self.search_box(
                 "Search sessions",
                 None,
                 cx,
@@ -341,10 +343,10 @@ impl Workbench {
                     .aria_label("Session results")
                     .aria_value(summary.clone())
                     .flex_none()
-                    .h(px(28.))
-                    .line_height(px(28.))
-                    .pl(px(6.))
-                    .mt(px(7.))
+                    .h(units(28.))
+                    .line_height(units(28.))
+                    .pl(units(6.))
+                    .mt(units(7.))
                     .when(!model.results.is_empty(), |el| el.child(summary)),
             )
     }

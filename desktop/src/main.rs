@@ -1,8 +1,6 @@
 use qrouton_gpui::window;
 
-use gpui::{
-    App, AppContext, Bounds, TitlebarOptions, WindowBounds, WindowOptions, actions, px, size,
-};
+use gpui::{App, AppContext, Bounds, TitlebarOptions, WindowBounds, WindowOptions, px, size};
 use qrouton_gpui::{session, strings};
 use session::{Mode, State};
 use std::{
@@ -17,8 +15,6 @@ use std::{
 };
 
 use tokio::runtime::Builder;
-
-actions!(qrouton, [Quit, CloseWindow]);
 
 fn readiness(socket: &Path, name: &OsStr) -> io::Result<File> {
     let invalid = || io::Error::from(io::ErrorKind::InvalidInput);
@@ -91,15 +87,8 @@ fn main() -> ExitCode {
     gpui_platform::application().run(move |cx: &mut App| {
         qrouton_gpui::ui::install_fonts(cx);
         qrouton_gpui::motion::follow_desktop(cx);
-        cx.on_window_closed(|cx, _| cx.quit()).detach();
-        cx.on_action(|_: &Quit, cx| cx.quit());
-        #[cfg(target_os = "macos")]
-        {
-            cx.on_action(|_: &CloseWindow, cx| cx.quit());
-            cx.bind_keys([
-                gpui::KeyBinding::new("cmd-q", Quit, None),
-                gpui::KeyBinding::new("cmd-w", CloseWindow, None),
-            ]);
+        if cfg!(target_os = "macos") {
+            qrouton_gpui::platform::install_menus(cx);
         }
         let bounds = Bounds::centered(None, size(px(1440.), px(860.)), cx);
         let (commands, updates, task) = session::channels(endpoint, mode);
@@ -109,11 +98,23 @@ fn main() -> ExitCode {
                 window_bounds: Some(WindowBounds::Windowed(bounds)),
                 titlebar: Some(TitlebarOptions {
                     title: Some(strings::TITLE.into()),
-                    ..Default::default()
+                    appears_transparent: cfg!(target_os = "macos"),
+                    traffic_light_position: Some(gpui::point(px(10.), px(18.))),
                 }),
+                window_decorations: Some(gpui::WindowDecorations::Client),
                 ..Default::default()
             },
             move |window, cx| {
+                let main = window.window_handle().window_id();
+                cx.on_window_closed(move |cx, id| {
+                    if id == main {
+                        cx.quit();
+                    }
+                })
+                .detach();
+                window
+                    .observe_button_layout_changed(|window, _| window.refresh())
+                    .detach();
                 let runtime = Builder::new_multi_thread()
                     .worker_threads(2)
                     .enable_all()

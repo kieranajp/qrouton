@@ -141,11 +141,11 @@ impl Corner {
             _ => ("M3 8a5 5 0 1 0 10 0a5 5 0 1 0-10 0Z", ""),
         };
         let colour = rgb(self.colour);
-        row().absolute().top_0().w(px(20.)).h(px(19.)).justify_center()
-            .when(left, |d| d.left_0().rounded_tl(px(RADIUS)).rounded_br(px(RADIUS)))
-            .when(!left, |d| d.right_0().rounded_tr(px(RADIUS)).rounded_bl(px(RADIUS)))
-            .bg(colour).border_b(px(3.)).border_color(colour.blend(rgb(CHROME).opacity(0.35)))
-            .child(svg().data(format!(r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16" width="16" height="16"><path d="{solid}" fill="white"/><path d="{line}" fill="none" stroke="white" stroke-width="2.2" stroke-linecap="round"/></svg>"#).as_bytes()).size(px(15.)).text_color(rgb(ON_TAG)))
+        row().absolute().top_0().w(units(20.)).h(units(19.)).justify_center()
+            .when(left, |d| d.left_0().rounded_tl(units(RADIUS)).rounded_br(units(RADIUS)))
+            .when(!left, |d| d.right_0().rounded_tr(units(RADIUS)).rounded_bl(units(RADIUS)))
+            .bg(colour).border_b(units(3.)).border_color(colour.blend(rgb(CHROME).opacity(0.35)))
+            .child(svg().data(format!(r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16" width="16" height="16"><path d="{solid}" fill="white"/><path d="{line}" fill="none" stroke="white" stroke-width="2.2" stroke-linecap="round"/></svg>"#).as_bytes()).size(units(15.)).text_color(rgb(ON_TAG)))
     }
 }
 
@@ -186,9 +186,9 @@ impl Crumb {
         };
         row()
             .flex_none()
-            .w(px(TILE))
-            .h(px(28.))
-            .rounded(px(2.))
+            .w(units(TILE))
+            .h(units(28.))
+            .rounded(units(2.))
             .justify_center()
             .bg(rgb(face))
             .shadow(vec![gpui::BoxShadow::new(px(0.), px(4.), rgb(edge).into())])
@@ -212,7 +212,7 @@ impl Crumb {
                         }
                     },
                 )
-                .size(px(20.)),
+                .size(units(20.)),
             )
     }
 }
@@ -295,7 +295,7 @@ impl SessionContent {
         let mut facts = SIDEBAR
             .apply(mono(row()))
             .text_color(rgb(SESSION_DETAIL))
-            .mt(px(3.))
+            .mt(units(3.))
             .when(unread, |d| d.child(unread_square()))
             .child(
                 div()
@@ -317,9 +317,9 @@ impl SessionContent {
             if n > 0 {
                 facts = facts.child(
                     row()
-                        .gap(px(COUNT_GAP))
+                        .gap(units(COUNT_GAP))
                         .flex_none()
-                        .child(icon(symbol, SESSION_DETAIL).size(px(ICON_SMALL)))
+                        .child(icon(symbol, SESSION_DETAIL).size(units(ICON_SMALL)))
                         .child(n.to_string()),
                 );
             }
@@ -328,8 +328,8 @@ impl SessionContent {
             .flex_1()
             .child(
                 row()
-                    .gap(px(MAIN_GAP))
-                    .when(self.sticker.is_some(), |d| d.pr(px(13.)))
+                    .gap(units(MAIN_GAP))
+                    .when(self.sticker.is_some(), |d| d.pr(units(13.)))
                     .child(
                         div()
                             .min_w_0()
@@ -381,9 +381,9 @@ impl SessionContent {
             .aria_selected(selected)
             .aria_description(description.clone())
             .tooltip(move |_, cx| cx.new(|_| Tooltip(description.clone())).into())
-            .px(px(PAD))
-            .gap(px(NAV_GAP))
-            .h(px(height))
+            .px(units(PAD))
+            .gap(units(NAV_GAP))
+            .h(units(height))
             .bg(if selected { self.selected } else { self.face })
             .when(edge > 0., |el| {
                 el.child(
@@ -392,13 +392,13 @@ impl SessionContent {
                         .bottom_0()
                         .left_0()
                         .right_0()
-                        .h(px(STRONG_DEPTH * edge))
+                        .h(units(STRONG_DEPTH * edge))
                         .bg(rgb(BLUE))
-                        .rounded_b(px(RADIUS)),
+                        .rounded_b(units(RADIUS)),
                 )
             })
-            .when(wide, |d| d.items_start().pt(px(9.)))
-            .when(!wide, |d| d.items_end().pb(px(10.)))
+            .when(wide, |d| d.items_start().pt(units(9.)))
+            .when(!wide, |d| d.items_end().pb(units(10.)))
             .child(self.crumb.tile(selected))
             .when_some(self.sticker.as_ref(), |d, s| d.child(s.render(false)));
         if wide {
@@ -413,15 +413,20 @@ impl SessionContent {
                 }
                 .render(true),
             ),
-            Tone::Unread => el.child(unread_square().absolute().top(px(6.)).left(px(6.))),
-            Tone::Failure => el.child(icon(Icon::Failed, RED).absolute().top(px(2.)).left(px(2.))),
+            Tone::Unread => el.child(unread_square().absolute().top(units(6.)).left(units(6.))),
+            Tone::Failure => el.child(
+                icon(Icon::Failed, RED)
+                    .absolute()
+                    .top(units(2.))
+                    .left(units(2.)),
+            ),
             _ => el,
         }
     }
 }
 
 fn unread_square() -> Div {
-    div().flex_none().size(px(7.)).bg(rgb(BRIGHT))
+    div().flex_none().size(units(7.)).bg(rgb(BRIGHT))
 }
 
 struct RowState<'a> {
@@ -493,7 +498,7 @@ impl Control {
                     el.aria_active_descendant().bg(rgb(SESSION_SELECTED))
                 })
                 .justify_start()
-                .gap(px(NAV_GAP));
+                .gap(units(NAV_GAP));
             if let Some(session) = option.session {
                 session.render(
                     el,
@@ -507,8 +512,8 @@ impl Control {
                     },
                 )
             } else {
-                el.h(px(KEY_LARGE))
-                    .mb(px(9.))
+                el.h(units(KEY_LARGE))
+                    .mb(units(9.))
                     .justify_center()
                     .bg(rgb(if option.selected {
                         STANDARD.hover

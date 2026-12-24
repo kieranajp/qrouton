@@ -44,13 +44,13 @@ pub enum Key {
 pub fn key(stroke: &Keystroke, mode: TermMode, mac: bool) -> Key {
     let m = stroke.modifiers;
     let key = stroke.key.as_str();
-    if (mac && m.platform) || (!mac && m.control && m.shift) {
-        match key {
-            "c" => return Key::Copy,
-            "v" => return Key::Paste,
-            "k" | "f" => return Key::Reserved,
-            _ => (),
-        }
+    use crate::commands::{EditCommand, Shortcut, shortcut};
+    if let Some(command) = shortcut(stroke, true, mac) {
+        return match command {
+            Shortcut::Edit(EditCommand::Copy) => Key::Copy,
+            Shortcut::Edit(EditCommand::Paste) => Key::Paste,
+            _ => Key::Reserved,
+        };
     }
     if m.platform {
         return Key::Text;
@@ -129,7 +129,14 @@ mod tests {
     #[test]
     fn app_shortcuts_do_not_swallow_linux_control_keys_or_submit_shift_enter() {
         let stroke = |s| key(&Keystroke::parse(s).unwrap(), TermMode::empty(), false);
-        for (name, byte) in [("ctrl-c", 3), ("ctrl-k", 11), ("ctrl-f", 6), ("ctrl-w", 23)] {
+        for (name, byte) in [
+            ("ctrl-c", 3),
+            ("ctrl-k", 11),
+            ("ctrl-f", 6),
+            ("ctrl-w", 23),
+            ("ctrl-q", 17),
+            ("ctrl-v", 22),
+        ] {
             assert_eq!(stroke(name), Key::Bytes(vec![byte]));
         }
         assert_eq!(stroke("ctrl-shift-k"), Key::Reserved);

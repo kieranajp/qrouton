@@ -156,11 +156,23 @@ async fn expired_client_gets_a_new_identity_and_keeps_its_session() {
     let mut conn = session.connect(&socket()).await.unwrap();
     session.show(&mut conn, "orchard".into()).await.unwrap();
     let old = conn.identity.clone();
+    // A resumed window recovers its private zoom. A new identity starts at the configured size.
+    let initial = session.view.ui_scale.unwrap();
+    session
+        .adjust_scale(&mut conn, qrouton_gpui::session::Zoom::In)
+        .await
+        .unwrap();
+    assert_eq!(session.view.ui_scale, Some(initial));
     drop(conn);
+    let same = session.connect(&socket()).await.unwrap();
+    assert_eq!(same.identity.id(), old.id());
+    assert!(session.view.ui_scale.is_some_and(|s| s > initial));
+    drop(same);
     tokio::time::sleep(Duration::from_secs(u64::from(old.grace_seconds) + 1)).await;
     let resumed = session.connect(&socket()).await.unwrap();
     assert_ne!(resumed.identity.id(), old.id());
     assert_eq!(resumed.identity.instance, old.instance);
+    assert_eq!(session.view.ui_scale, Some(initial));
     assert_eq!(session.view.chrome.slug, "orchard");
 }
 
@@ -1026,5 +1038,32 @@ async fn vanished_tab_keeps_provider_writable() {
         .await;
     assert_eq!(echoed.epoch, epoch);
     assert_eq!(driver.target(), provider);
+    driver.shutdown().await;
+}
+
+#[tokio::test]
+async fn zoom_is_private_and_keeps_the_same_provider_grant() {
+    use qrouton_gpui::session::Zoom;
+    const SOCKET: &str = "QROUTON_GPUI_SCALE";
+    let mut driver = Desktop::open(SOCKET, "harbour").await;
+    let mut observer = Desktop::dashboard(SOCKET, Mode::Attach).await;
+    let initial = observer.choose("harbour").await.ui_scale.unwrap();
+    let grant = driver.target();
+    driver.send(Action::Zoom(Zoom::In));
+    let enlarged = driver.wait(|v| v.ui_scale > Some(initial)).await;
+    assert_eq!(enlarged.current().unwrap().target, grant);
+    observer.send(Action::Zoom(Zoom::Out));
+    let smaller = observer
+        .wait(|v| v.ui_scale.is_some_and(|s| s < initial))
+        .await;
+    driver.send(Action::Write(grant.clone(), b"scaled\r".to_vec()));
+    observer.wait(|v| text(v).contains("received scaled")).await;
+    assert_eq!(observer.views.borrow().ui_scale, smaller.ui_scale);
+    assert_eq!(observer.target().generation, 0);
+    assert_eq!(driver.views.borrow().ui_scale, enlarged.ui_scale);
+    driver.send(Action::Zoom(Zoom::Reset));
+    driver.wait(|v| v.ui_scale == Some(initial)).await;
+    assert_eq!(driver.target(), grant);
+    observer.shutdown().await;
     driver.shutdown().await;
 }

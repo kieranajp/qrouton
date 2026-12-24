@@ -1,12 +1,15 @@
 pub mod commands;
 pub mod document;
 pub mod field;
+mod frame;
 mod grid;
 pub mod input;
 mod markdown;
 pub mod motion;
 pub mod overview;
+pub mod platform;
 pub mod session;
+mod shortcuts;
 pub mod strings;
 mod switcher;
 mod tabs;

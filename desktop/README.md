@@ -36,7 +36,7 @@ provider terminal. Choose **Release** to give it back. A click only focuses a
 pane. **+ Shell** starts a separate shell in the real session. Switching
 panes releases the old one. Use **Take Control** again when you return.
 
-Close the window or choose **Settings → Quit** to leave the provider and shells running.
+Close the main window or choose **Quit** to leave the provider and shells running.
 The × on a shell tab closes the tab and can stop the process. Return to the
 open Wails window or run `./qrouton --desktop wails` and select the session.
 Plain `./qrouton` also opens Wails. Use it for setup, session creation,
@@ -59,6 +59,36 @@ searches the selected document. Outside the terminal use Ctrl+K and Ctrl+F.
 On macOS use ⌘K and ⌘F. Escape returns to the previous input target.
 If a document hides the shell you were typing in, click the terminal you
 want to use next.
+
+## Menus and window controls
+
+On Linux open **Main menu** at the top of the sidebar. On macOS use the
+system menu bar. Settings is available in Wails. Ctrl+, on Linux
+or ⌘, on macOS shows how to launch it. Shell tabs have their own close
+button. Use your window manager’s close action on Linux or ⌘W on macOS to
+leave the whole workbench. Quit uses Ctrl+Shift+Q in a Linux terminal,
+Ctrl+Q elsewhere on Linux and ⌘Q on macOS.
+
+| Action | Linux | macOS |
+| --- | --- | --- |
+| Copy or paste in a terminal | Ctrl+Shift+C or V | ⌘C or ⌘V |
+| Copy or paste in a text field | Ctrl+C or Ctrl+V | ⌘C or ⌘V |
+| Zoom in, zoom out, actual size | Ctrl+=, Ctrl+−, Ctrl+0 | ⌘=, ⌘−, ⌘0 |
+| Toggle full screen | F11 where supported | ⌃⌘F |
+
+Terminal Ctrl+C still interrupts the process. Right-click a terminal or
+field for its available edits. In a popup menu use the arrow keys or
+type the first letter, then press Enter. Escape returns to the opener.
+F6 moves from a terminal to the controls.
+
+Zoom changes text, controls and terminal cells for this window. Other
+windows keep their zoom. Only the terminal driver can resize the process.
+Display scaling remains a system setting.
+
+Drag empty header space to move a floating window. Linux keeps server
+decorations where the window manager supplies them. In a client-drawn
+frame, GPUI uses the desktop’s button layout and advertised controls.
+In a tile the compositor owns the frame and resize edges.
 
 ## Try a disposable workbench
 
@@ -108,8 +138,9 @@ on Rust 1.85.
 - On Arch Linux the build used `protobuf` 37.1, `gtk3`, `webkit2gtk-4.1`,
   `libxcb`, `libxkbcommon`, `libxkbcommon-x11`, `wayland` and
   `vulkan-icd-loader`. Install a Vulkan driver and a system font. The build
-  enables Wayland and X11. The window ran on Wayland under isolated Sway with
-  Mesa llvmpipe from `vulkan-swrast`.
+  enables Wayland and X11. Isolated Sway and Xvfb with Openbox ran with
+  Mesa llvmpipe from `vulkan-swrast`. These checks cover virtual displays.
+  Physical input methods and screen readers still need testing.
 - On macOS use a graphical login, Xcode with the Metal tools, and Homebrew
   `protobuf`. Check `xcrun -f metal` and `xcrun -f metallib`. Apple Silicon
   dependencies resolved on Linux. Native compilation and launch still need a Mac.

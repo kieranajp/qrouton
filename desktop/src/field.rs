@@ -240,7 +240,7 @@ impl Workbench {
         matches: Option<(usize, usize)>,
         cx: &mut gpui::Context<Self>,
     ) -> impl IntoElement + use<> {
-        let blocked = self.switching.is_some();
+        let blocked = self.switching.is_some() || self.popup.is_some() || self.navigating;
         let field = self.editor.field().expect("active search");
         let text = field.text().to_owned();
         let caret = field.edit.caret;
@@ -257,7 +257,9 @@ impl Workbench {
                 .size_full()
                 .on_mouse_down(
                     MouseButton::Left,
-                    cx.listener(|this, e: &gpui::MouseDownEvent, _, cx| {
+                    cx.listener(|this, e: &gpui::MouseDownEvent, window, cx| {
+                        this.focus.focus(window, cx);
+                        this.navigating = false;
                         if let Some(field) = this.editable_field()
                             && !field.composing()
                         {
@@ -307,21 +309,24 @@ impl Workbench {
                             };
                             let line = window.text_system().shape_line(
                                 shown.into(),
-                                px(SEARCH.0),
+                                pixels(window, SEARCH.0),
                                 &[run],
                                 None,
                             );
                             let x = line.x_for_index(caret);
                             let origin = point(
                                 bounds.left() - (x - bounds.size.width + px(2.)).max(px(0.)),
-                                bounds.center().y - px(SEARCH.1 / 2.),
+                                bounds.center().y - pixels(window, SEARCH.1 / 2.),
                             );
                             if !selection.is_empty() {
                                 let left = line.x_for_index(selection.start);
                                 window.paint_quad(fill(
                                     Bounds::new(
                                         point(origin.x + left, origin.y),
-                                        size(line.x_for_index(selection.end) - left, px(SEARCH.1)),
+                                        size(
+                                            line.x_for_index(selection.end) - left,
+                                            pixels(window, SEARCH.1),
+                                        ),
                                     ),
                                     rgb(SELECTION),
                                 ));
@@ -330,25 +335,37 @@ impl Workbench {
                                 let left = line.x_for_index(r.start);
                                 window.paint_quad(fill(
                                     Bounds::new(
-                                        point(origin.x + left, origin.y + px(SEARCH.1 - 1.)),
+                                        point(
+                                            origin.x + left,
+                                            origin.y + pixels(window, SEARCH.1 - 1.),
+                                        ),
                                         size(line.x_for_index(r.end) - left, px(1.)),
                                     ),
                                     rgb(BLUE),
                                 ));
                             }
-                            let _ =
-                                line.paint(origin, px(SEARCH.1), TextAlign::Left, None, window, cx);
+                            let _ = line.paint(
+                                origin,
+                                pixels(window, SEARCH.1),
+                                TextAlign::Left,
+                                None,
+                                window,
+                                cx,
+                            );
                             if !blocked {
                                 window.paint_quad(fill(
                                     Bounds::new(
                                         point(origin.x + x, origin.y + px(2.)),
-                                        size(px(1.), px(SEARCH.1 - 4.)),
+                                        size(px(1.), pixels(window, SEARCH.1 - 4.)),
                                     ),
                                     rgb(BLUE),
                                 ));
                             }
                             *layout.borrow_mut() = Some((
-                                Bounds::new(origin, size(bounds.size.width, px(SEARCH.1))),
+                                Bounds::new(
+                                    origin,
+                                    size(bounds.size.width, pixels(window, SEARCH.1)),
+                                ),
                                 line,
                             ));
                         },

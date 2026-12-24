@@ -1,13 +1,14 @@
+pub use crate::shortcuts::shortcut;
 use crate::{
     field::Editor,
     input::{self, Key},
-    session::{Action, Choice, State, View},
+    session::{Action, Choice, State, View, Zoom},
     terminal::Target,
     ui::{self, Control},
     window::Workbench,
 };
 use alacritty_terminal::grid::Scroll;
-use gpui::{ClipboardItem, Context, KeyDownEvent, Keystroke, Pixels, Point, Window};
+use gpui::{ClipboardItem, Context, KeyDownEvent, Pixels, Point, Window};
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Destination {
@@ -69,32 +70,19 @@ pub enum Shortcut {
     Switch,
     Find,
     Edit(EditCommand),
-}
-pub fn shortcut(stroke: &Keystroke, terminal: bool, mac: bool) -> Option<Shortcut> {
-    let m = stroke.modifiers;
-    if m.alt || m.platform != mac || m.control == mac {
-        return None;
-    }
-    if !mac && terminal && !m.shift {
-        return None;
-    }
-    let edit = match stroke.key.as_str() {
-        "k" => return Some(Shortcut::Switch),
-        "f" => return Some(Shortcut::Find),
-        "c" => EditCommand::Copy,
-        "v" => EditCommand::Paste,
-        "a" if !terminal => EditCommand::SelectAll,
-        "x" if !terminal => EditCommand::Cut,
-        "z" if !terminal => {
-            if m.shift {
-                EditCommand::Redo
-            } else {
-                EditCommand::Undo
-            }
-        }
-        _ => return None,
-    };
-    Some(Shortcut::Edit(edit))
+    Settings,
+    Scale(Zoom),
+    FullScreen,
+    Quit,
+    About,
+    CloseWindow,
+    Minimize,
+    Maximize,
+    NewShell,
+    TabMenu,
+    Documents,
+    MoveTab(i32),
+    Control,
 }
 
 pub(crate) enum Popup {
@@ -102,6 +90,7 @@ pub(crate) enum Popup {
     Tabs(String),
     Docs,
     App,
+    Info(&'static str, String),
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -117,14 +106,15 @@ pub(crate) enum Copied {
     Link(String),
 }
 
-#[derive(Clone)]
+#[derive(Clone, PartialEq)]
 pub(crate) enum Intent {
     Switch,
     Choose(String),
     Retry,
     Fallback,
-    Quit,
+    Desktop(Shortcut),
     AppMenu,
+    DismissInfo,
     Documents,
     TabMenu(String),
     Edit(Address, EditCommand),
@@ -178,8 +168,23 @@ impl Workbench {
             return control.inert();
         }
         if !self.enabled(&intent) {
+            if let Intent::Edit(
+                Address {
+                    destination: Destination::Terminal(_),
+                    ..
+                },
+                EditCommand::Paste,
+            ) = intent
+            {
+                return control.disabled_because("Take control of the terminal to paste");
+            }
             return control.disabled();
         }
+        let control = if layer == Layer::Menu {
+            control.menu_focus(&self.menu_focus)
+        } else {
+            control
+        };
         let generation = matches!(intent, Intent::Search(..) | Intent::EndFind(_))
             .then_some(self.editor_generation);
         let epoch = self.view.epoch;
@@ -204,8 +209,16 @@ impl Workbench {
                         this.keep_open(window, cx);
                         return;
                     }
-                    let origin = if layer == Layer::Workbench
-                        && matches!(intent, Intent::Close(_))
+                    let opens_menu = layer == Layer::Workbench
+                        && matches!(
+                            intent,
+                            Intent::AppMenu
+                                | Intent::TabMenu(_)
+                                | Intent::Documents
+                                | Intent::Fallback
+                        );
+                    let origin = if (opens_menu
+                        || layer == Layer::Workbench && matches!(intent, Intent::Close(_)))
                         && event.is_keyboard()
                     {
                         window.focused(cx)
@@ -214,7 +227,12 @@ impl Workbench {
                     };
                     this.focus.focus(window, cx);
                     this.navigating = false;
-                    this.run(intent.clone(), cx);
+                    if opens_menu {
+                        this.menu_origin = origin.clone();
+                        this.menu_point = Some(event.position());
+                        this.menu_scroll = Default::default();
+                    }
+                    this.run(intent.clone(), window, cx);
                     if let Some(dialog) = &mut this.confirm {
                         dialog.origin = origin;
                         dialog.keep.focus(window, cx);
@@ -233,15 +251,104 @@ impl Workbench {
             .confirm
             .as_ref()
             .and_then(|dialog| dialog.origin.clone());
-        self.run(Intent::Keep, cx);
+        self.run(Intent::Keep, window, cx);
         self.navigating = origin.is_some();
         origin.as_ref().unwrap_or(&self.focus).focus(window, cx);
     }
+    pub(crate) fn resolve(&self, command: Shortcut) -> Option<Intent> {
+        use Shortcut::*;
+        let tab = || self.view.selected_tab().map(str::to_owned);
+        let intent = match command {
+            Switch => Intent::Switch,
+            Find => Intent::Find(
+                self.editor
+                    .finding()
+                    .or_else(|| self.workspace.reading())
+                    .or_else(|| self.view.selected_tab())?
+                    .into(),
+            ),
+            Edit(cmd) => Intent::Edit(
+                match &self.popup {
+                    Some(Popup::Edit(_, address)) => address.clone(),
+                    _ => self.address(),
+                },
+                cmd,
+            ),
+            Settings => Intent::Fallback,
+            NewShell if self.view.chrome.slug.is_empty() => return None,
+            NewShell => Intent::NewShell,
+            Documents if self.view.chrome.slug.is_empty() => return None,
+            Documents => Intent::Documents,
+            TabMenu => Intent::TabMenu(tab()?),
+            MoveTab(step) => {
+                let id = tab()?;
+                let index = self.view.surfaces.tabs.iter().position(|t| t.id == id)?;
+                Intent::Move(id, index as i32 + step)
+            }
+            Control => {
+                let pane = self.view.current()?;
+                if pane.writable() {
+                    Intent::Release(pane.target.clone())
+                } else {
+                    Intent::Take(pane.target.clone())
+                }
+            }
+            _ => Intent::Desktop(command),
+        };
+        self.available(&intent).then_some(intent)
+    }
+
+    pub(crate) fn command_allowed(&self, command: Shortcut) -> bool {
+        match command {
+            Shortcut::CloseWindow | Shortcut::Quit => true,
+            _ if self.switching.is_some() || self.discarded_preedit || self.composing() => false,
+            Shortcut::Edit(_) => {
+                matches!(self.popup, Some(Popup::Edit(..)))
+                    || (!self.navigating
+                        && matches!(self.layer(), Layer::Workbench | Layer::Switcher))
+            }
+            _ => self.layer() == Layer::Workbench,
+        }
+    }
+
+    pub(crate) fn invoke(
+        &mut self,
+        command: Shortcut,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.command_allowed(command)
+            && let Some(intent) = self.resolve(command)
+        {
+            if matches!(
+                intent,
+                Intent::TabMenu(_)
+                    | Intent::Documents
+                    | Intent::Desktop(Shortcut::About)
+                    | Intent::Fallback
+            ) {
+                self.menu_origin = None;
+                self.menu_point = None;
+                self.menu_scroll = Default::default();
+            }
+            self.focus.focus(window, cx);
+            self.navigating = false;
+            self.run(intent, window, cx);
+            if let Some(dialog) = &self.confirm {
+                dialog.keep.focus(window, cx);
+            }
+        }
+    }
+
     fn enabled(&self, intent: &Intent) -> bool {
         use Intent::*;
         match intent {
             Retry => matches!(self.view.status, State::Error(_)),
-            Quit | Fallback | AppMenu => true,
+            Desktop(Shortcut::FullScreen) => self.frame.controls.fullscreen,
+            Desktop(Shortcut::Minimize) => self.frame.controls.minimize,
+            Desktop(Shortcut::Maximize) => self.frame.controls.maximize,
+            Desktop(Shortcut::Scale(_)) => matches!(self.view.status, State::Connected),
+            Desktop(_) | Fallback | AppMenu | DismissInfo => true,
             _ if !matches!(self.view.status, State::Connected) => false,
             Edit(at, cmd) => self.can_edit(at, *cmd),
             Search(id, _) => self.workspace.has_matches(id),
@@ -281,7 +388,15 @@ impl Workbench {
             _ => true,
         }
     }
-    pub(crate) fn run(&mut self, intent: Intent, cx: &mut Context<Self>) {
+    pub(crate) fn run(&mut self, intent: Intent, window: &mut Window, cx: &mut Context<Self>) {
+        if matches!(intent, Intent::Desktop(Shortcut::Quit)) {
+            cx.quit();
+            return;
+        }
+        if matches!(intent, Intent::Desktop(Shortcut::CloseWindow)) {
+            window.remove_window();
+            return;
+        }
         if self.switching.is_some()
             || !self.available(&intent)
             || self.discarded_preedit
@@ -298,8 +413,31 @@ impl Workbench {
                     .choices
                     .send_replace(Choice::next(&mut self.view, None));
             }
-            Fallback => self.fallback(cx),
-            Quit => cx.quit(),
+            Fallback => {
+                self.popup = Some(Popup::Info(
+                    "Open in Wails",
+                    "For settings and new sessions, run qrouton --desktop wails.".into(),
+                ))
+            }
+            DismissInfo => self.close_popup(window, cx),
+            Desktop(command) => {
+                self.popup = None;
+                match command {
+                    Shortcut::Scale(zoom) => self.dispatch(Action::Zoom(zoom), cx),
+                    Shortcut::FullScreen if window.window_controls().fullscreen => {
+                        window.toggle_fullscreen()
+                    }
+                    Shortcut::Minimize => window.minimize_window(),
+                    Shortcut::Maximize => window.zoom_window(),
+                    Shortcut::About => {
+                        self.popup = Some(Popup::Info(
+                            "About qrouton",
+                            format!("GPUI desktop · {}", crate::session::DESKTOP.build),
+                        ))
+                    }
+                    _ => (),
+                }
+            }
             AppMenu => self.popup = Some(Popup::App),
             Documents => self.popup = Some(Popup::Docs),
             TabMenu(id) => {
@@ -370,8 +508,17 @@ impl Workbench {
         }
         at
     }
+    pub(crate) fn close_popup(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.popup = None;
+        let origin = self.menu_origin.take();
+        self.navigating = origin.is_some();
+        origin.as_ref().unwrap_or(&self.focus).focus(window, cx);
+        cx.notify();
+    }
     pub(crate) fn edit_menu(&mut self, point: Point<Pixels>, cx: &mut Context<Self>) {
         if self.switching.is_none() && !self.composing() {
+            self.menu_origin = None;
+            self.menu_scroll = Default::default();
             self.popup = Some(Popup::Edit(point, self.address()));
             cx.notify();
         }
@@ -446,7 +593,15 @@ impl Workbench {
         if self.composing() {
             return false;
         }
+        if matches!(at.destination, Destination::Document(_))
+            && !matches!(cmd, EditCommand::Copy | EditCommand::SelectAll)
+        {
+            return false;
+        }
         if let Destination::Terminal(target) = &at.destination {
+            if !matches!(cmd, EditCommand::Copy | EditCommand::Paste) {
+                return false;
+            }
             if cmd == EditCommand::Copy {
                 return at.current_session(&self.view)
                     && self.view.panes.iter().any(|pane| pane.target == *target);
@@ -590,7 +745,12 @@ impl Workbench {
             self.held_control = (control || key == "enter" && self.editor.switcher().is_some())
                 .then(|| key.to_owned());
         }
-        let shortcut = shortcut(stroke, terminal && !control, cfg!(target_os = "macos"));
+        let terminal_shortcuts = match &self.popup {
+            Some(Popup::Edit(_, at)) => matches!(at.destination, Destination::Terminal(_)),
+            Some(Popup::App) => terminal && self.menu_origin.is_none(),
+            _ => terminal && !control,
+        };
+        let shortcut = shortcut(stroke, terminal_shortcuts, cfg!(target_os = "macos"));
         let traversal = key == "f6"
             || key == "tab" && (control || !terminal || self.layer() != Layer::Workbench);
         if self.popup.is_none()
@@ -606,6 +766,10 @@ impl Workbench {
                 &self.view.chrome.sessions,
             );
             cx.notify();
+        } else if self.popup.is_some() && key == "escape" {
+            self.close_popup(window, cx);
+        } else if self.popup.is_some() && self.menu_focus.navigate(stroke, window, cx) {
+            cx.notify();
         } else if traversal && self.layer() != Layer::Switcher {
             if stroke.modifiers.shift {
                 window.focus_prev(cx)
@@ -616,17 +780,24 @@ impl Workbench {
             cx.notify();
         } else if key == "escape" && self.layer() == Layer::Confirm {
             self.keep_open(window, cx);
-        } else if key == "escape" && (control || self.popup.is_some()) {
+        } else if key == "escape" && control {
             self.focus.focus(window, cx);
             self.navigating = false;
             self.popup = None;
             cx.notify();
-        } else if control
-            && (self.layer() != Layer::Workbench
-                || !matches!(shortcut, Some(Shortcut::Switch | Shortcut::Find)))
-        {
+        } else if let Some(command) = shortcut {
+            if !e.is_held || matches!(command, Shortcut::Scale(_)) {
+                if matches!(self.popup, Some(Popup::App))
+                    && !matches!(command, Shortcut::Edit(_) | Shortcut::Find)
+                {
+                    self.popup = None;
+                    cx.notify();
+                }
+                self.invoke(command, window, cx);
+            }
+        } else if control {
             // GPUI pairs Enter or Space with key-up to emit one click.
-        } else if self.popup.take().is_some() {
+        } else if self.popup.is_some() {
             cx.notify();
         } else if self.confirm.is_some() {
             if key == "enter" {
@@ -636,35 +807,12 @@ impl Workbench {
             window.prevent_default();
             cx.stop_propagation();
             return;
-        } else if let Some(command) = shortcut {
-            if control {
-                self.focus.focus(window, cx);
-                self.navigating = false;
-            }
-            match command {
-                Shortcut::Switch if self.editor.switcher().is_none() => {
-                    self.run(Intent::Switch, cx)
-                }
-                Shortcut::Find if self.editor.switcher().is_none() => {
-                    if let Some(id) = self
-                        .editor
-                        .finding()
-                        .or_else(|| self.workspace.reading())
-                        .or_else(|| self.view.selected_tab())
-                        .map(str::to_owned)
-                    {
-                        self.run(Intent::Find(id), cx);
-                    }
-                }
-                Shortcut::Edit(cmd) => self.run(Intent::Edit(at, cmd), cx),
-                _ => (),
-            }
         } else if self.searching() {
             match key {
                 "escape" => self.dismiss(cx),
                 "enter" if self.editor.switcher().is_some() => {
                     if let Some(slug) = self.selected_session() {
-                        self.run(Intent::Choose(slug.into()), cx);
+                        self.run(Intent::Choose(slug.into()), window, cx);
                     }
                 }
                 "enter" | "down" | "up" => {
@@ -674,7 +822,7 @@ impl Workbench {
                         } else {
                             1
                         };
-                        self.run(Intent::Search(id.to_owned(), step), cx);
+                        self.run(Intent::Search(id.to_owned(), step), window, cx);
                     }
                 }
                 _ if self

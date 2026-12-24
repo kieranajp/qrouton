@@ -501,10 +501,10 @@ impl Workbench {
         let held = self.workspace.companion.as_deref() == Some(id);
         let mut bar = row()
             .flex_none()
-            .gap(px(KEY_GAP))
-            .h(px(READER_HEADER))
-            .pl(px(if compact { 12. } else { READING_MARGIN }))
-            .pr(px(if compact { 12. } else { 34. }));
+            .gap(units(KEY_GAP))
+            .h(units(READER_HEADER))
+            .pl(units(if compact { 12. } else { READING_MARGIN }))
+            .pr(units(if compact { 12. } else { 34. }));
         if self.editor.finding() == Some(id) {
             bar = bar.child(ui::find_bar(
                 self.search_box("Find", Some(reader.position()), cx),
@@ -590,9 +590,9 @@ impl Workbench {
             body = body.child(
                 row()
                     .flex_none()
-                    .h(px(40.))
-                    .px(px(if compact { 10. } else { READING_MARGIN }))
-                    .pb(px(10.))
+                    .h(units(40.))
+                    .px(units(if compact { 10. } else { READING_MARGIN }))
+                    .pb(units(10.))
                     .border_b_1()
                     .border_color(rgb(EDGE))
                     .child(div().font_weight(FontWeight::SEMIBOLD).child(count))
@@ -645,7 +645,7 @@ impl Workbench {
                 if line.style == Style::Metadata
                     || (line.style == Style::Hunk && hunk_start(text).is_some())
                 {
-                    return div().h(px(0.)).into_any_element();
+                    return div().h(units(0.)).into_any_element();
                 }
                 if line.style == Style::File
                     && let Some((_, path)) = text.split_once(" b/")
@@ -667,22 +667,22 @@ impl Workbench {
             let doc = &source.doc;
             let marked = doc.line > 0 && n >= doc.line && n <= doc.to.max(doc.line);
             if doc.format == "markdown" && text.is_empty() && !marked {
-                return div().h(px(10.)).into_any_element();
+                return div().h(units(10.)).into_any_element();
             }
             let first = marked && n == doc.line;
             let last = marked && n == doc.to.max(doc.line);
             let markdown = doc.format == "markdown";
             let margin = if compact { 12. } else { READING_MARGIN };
-            let mut row = div().w_full().flex().items_start().min_h(px(CODE.1));
+            let mut row = div().w_full().flex().items_start().min_h(units(CODE.1));
             let mut content = div().flex_1().min_w_0();
             content = match line.style {
                 Style::Body => PROSE.apply(content),
-                Style::Heading(level) => crate::markdown::heading(content, level).py(px(GAP)),
+                Style::Heading(level) => crate::markdown::heading(content, level).py(units(GAP)),
                 _ if !patch && !markdown => TERMINAL.apply(mono(content)),
                 _ => CODE.apply(mono(content)),
             };
             if patch {
-                row = row.px(px(if compact { 8. } else { 14. }));
+                row = row.px(units(if compact { 8. } else { 14. }));
                 if !raw {
                     row = row.bg(rgb(WELL));
                     if let Some((old, new)) = line.numbers {
@@ -690,9 +690,9 @@ impl Workbench {
                             LABEL
                                 .apply(mono(div()))
                                 .flex_none()
-                                .min_w(px(if compact { 21. } else { 30. }))
+                                .min_w(units(if compact { 21. } else { 30. }))
                                 .text_right()
-                                .mr(px(GAP))
+                                .mr(units(GAP))
                                 .text_color(rgb(QUIET))
                                 .child(num.map_or_else(String::new, |n| n.to_string()))
                         };
@@ -701,34 +701,36 @@ impl Workbench {
                 }
             } else {
                 let width = if compact { 24. } else { 30. };
-                row = row.pr(px(margin)).child(
+                row = row.pr(units(margin)).child(
                     SIDEBAR
                         .apply(mono(div()))
                         .flex_none()
-                        .min_w(px(width))
+                        .min_w(units(width))
                         .text_right()
-                        .mr(px(if compact { 8. } else { READING_MARGIN - width }))
+                        .mr(units(if compact { 8. } else { READING_MARGIN - width }))
                         .text_color(rgb(QUIET))
                         .when(marked, |d| {
                             d.bg(rgb(GOLD))
                                 .text_color(rgb(ON_TAG))
                                 .font_weight(FontWeight::BOLD)
-                                .pr(px(4.))
+                                .pr(units(4.))
                                 .h_full()
                         })
-                        .when(matches!(line.style, Style::Heading(_)), |d| d.pt(px(GAP)))
+                        .when(matches!(line.style, Style::Heading(_)), |d| {
+                            d.pt(units(GAP))
+                        })
                         .child(n.to_string()),
                 );
             }
             row = match line.style {
                 Style::File => row
                     .bg(rgb(SHELL))
-                    .py(px(8.))
+                    .py(units(8.))
                     .border_b_1()
                     .border_color(rgb(LINE)),
                 Style::Added => row.bg(rgb(GREEN).opacity(0.10)),
                 Style::Removed => row.bg(rgb(RED).opacity(0.10)),
-                Style::Hunk => row.bg(rgb(WELL)).text_color(rgb(ACCENT_TEXT)).py(px(4.)),
+                Style::Hunk => row.bg(rgb(WELL)).text_color(rgb(ACCENT_TEXT)).py(units(4.)),
                 Style::Metadata => row.text_color(rgb(DIM)),
                 Style::Code if markdown => row.bg(rgb(WELL)),
                 _ => row,
@@ -738,15 +740,15 @@ impl Workbench {
                     .bg(rgb(POINTED))
                     .text_color(rgb(BRIGHT))
                     .when(first, |d| {
-                        d.mt(px(16.)).pt(px(12.)).child(
+                        d.mt(units(16.)).pt(units(12.)).child(
                             CAPTION
                                 .apply(div())
                                 .absolute()
-                                .right(px(12.))
-                                .top(px(-12.))
-                                .px(px(8.))
-                                .py(px(2.))
-                                .rounded(px(2.))
+                                .right(units(12.))
+                                .top(units(-12.))
+                                .px(units(8.))
+                                .py(units(2.))
+                                .rounded(units(2.))
                                 .bg(rgb(GOLD))
                                 .text_color(rgb(ON_TAG))
                                 .font_weight(FontWeight::MEDIUM)
@@ -754,10 +756,10 @@ impl Workbench {
                         )
                     })
                     .when(last, |d| {
-                        d.pb(px(10.))
-                            .border_b(px(STRONG_DEPTH))
+                        d.pb(units(10.))
+                            .border_b(units(STRONG_DEPTH))
                             .border_color(rgb(GOLD))
-                            .mb(px(12.))
+                            .mb(units(12.))
                     });
             }
             let visible = start..span.end;
@@ -776,7 +778,7 @@ impl Workbench {
                             {
                                 window.request_autoscroll(gpui::Bounds::new(
                                     point,
-                                    gpui::size(px(1.), px(TITLE.1)),
+                                    gpui::size(px(1.), pixels(window, TITLE.1)),
                                 ));
                             }
                         },
@@ -853,7 +855,7 @@ impl Workbench {
             .flex_1()
             .when(patch, |d| d.flex_grow(1.3))
             .min_w_0()
-            .child(body.child(contents.when(patch && !compact, |d| d.px(px(30.)))))
+            .child(body.child(contents.when(patch && !compact, |d| d.px(units(30.)))))
     }
 }
 

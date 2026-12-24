@@ -5,7 +5,7 @@ use crate::{
     ui::{Control, Status, Tone},
     window::Workbench,
 };
-use gpui::{Context, Div, FontWeight, Role, div, prelude::*, px, rgb};
+use gpui::{Context, Div, FontWeight, Role, div, prelude::*, rgb};
 use qrouton_rpc::v1::{AgentNode, RepoStat, SessionDocument};
 use std::collections::{HashMap, HashSet};
 
@@ -64,14 +64,14 @@ pub fn hierarchy(nodes: &[AgentNode]) -> Vec<(usize, &AgentNode)> {
 fn tier(label: &'static str, content: Div, compact: bool) -> Div {
     div()
         .flex()
-        .gap(px(6.))
+        .gap(units(6.))
         .when(compact, |d| d.flex_col())
-        .py(px(12.))
+        .py(units(12.))
         .border_t_1()
         .border_color(rgb(LINE))
         .child(
             div()
-                .w(px(98.))
+                .w(units(98.))
                 .flex_none()
                 .text_color(rgb(DIM))
                 .child(label),
@@ -144,9 +144,9 @@ impl Workbench {
             .flex_1()
             .overflow_y_scroll()
             .track_scroll(&self.overview_scroll)
-            .px(px(if compact { 20. } else { 34. }))
-            .pt(px(26.))
-            .pb(px(24.));
+            .px(units(if compact { 20. } else { 34. }))
+            .pt(units(26.))
+            .pb(units(24.));
         if let Some(summary) = chrome
             .session_summary
             .as_ref()
@@ -164,7 +164,7 @@ impl Workbench {
                 body = body.child(
                     small()
                         .text_color(rgb(QUIET))
-                        .mt(px(GAP))
+                        .mt(units(GAP))
                         .child(format!("As of {}", sentence(&summary.stage))),
                 );
             }
@@ -177,11 +177,11 @@ impl Workbench {
                     .child(chrome.branch.clone()),
             );
         }
-        body = body.child(div().h(px(18.)).flex_none());
+        body = body.child(div().h(units(18.)).flex_none());
         if !self.brief.is_empty() {
             let mut block = column()
                 .flex_none()
-                .py(px(12.))
+                .py(units(12.))
                 .border_t_1()
                 .border_color(rgb(LINE))
                 .child(self.bind(
@@ -212,7 +212,7 @@ impl Workbench {
             }
             body = body.child(tier("Todos", todos, compact).flex_none());
         }
-        let mut agents = column().gap(px(8.));
+        let mut agents = column().gap(units(8.));
         let mut previous = None;
         let mut runs = 0;
         for (depth, n) in hierarchy(&tree.nodes) {
@@ -240,10 +240,10 @@ impl Workbench {
                 _ => Icon::Tree,
             };
             let mut info = column()
-                .gap(px(2.))
-                .ml(px(depth.min(5) as f32 * 16.))
+                .gap(units(2.))
+                .ml(units(depth.min(5) as f32 * 16.))
                 .when(depth > 0, |d| {
-                    d.pl(px(10.)).border_l_1().border_color(rgb(EDGE))
+                    d.pl(units(10.)).border_l_1().border_color(rgb(EDGE))
                 })
                 .child(
                     row()
@@ -256,7 +256,7 @@ impl Workbench {
                 info = info.child(
                     LABEL
                         .apply(mono(small()))
-                        .pl(px(22.))
+                        .pl(units(22.))
                         .child(n.task_name.clone()),
                 );
             }
@@ -270,7 +270,7 @@ impl Workbench {
             .into_iter()
             .filter(|s| !s.is_empty())
             {
-                info = info.child(small().pl(px(22.)).child(detail.clone()));
+                info = info.child(small().pl(units(22.)).child(detail.clone()));
             }
             for doc in &n.documents {
                 info = info.child(self.doc_link(doc, Layer::Workbench, cx));
@@ -298,7 +298,7 @@ impl Workbench {
             );
         }
         if !chrome.repos.is_empty() {
-            let mut repos = column().gap(px(6.));
+            let mut repos = column().gap(units(6.));
             for repo in &chrome.repos {
                 let editable = repo.role == "editing";
                 let mut line = row()
@@ -308,7 +308,7 @@ impl Workbench {
                         LABEL
                             .apply(mono(div()))
                             .flex_1()
-                            .min_w(px(95.))
+                            .min_w(units(95.))
                             .child(repo.name.clone()),
                     )
                     .child(small().text_color(rgb(QUIET)).child(changes(repo)));

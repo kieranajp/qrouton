@@ -1,4 +1,4 @@
-use gpui::{App, Div, FontFeatures, FontWeight, Svg, div, font, prelude::*, px, rgb, svg};
+use gpui::{App, Div, FontFeatures, FontWeight, Svg, div, font, prelude::*, rgb, svg};
 use std::{
     borrow::Cow,
     sync::{LazyLock, OnceLock},
@@ -125,6 +125,20 @@ pub fn mono(el: Div) -> Div {
         .font_features(MACHINE.clone())
 }
 
+const BASE_REM: f32 = 16.;
+
+pub fn units(value: f32) -> gpui::Rems {
+    gpui::rems(value / BASE_REM)
+}
+
+pub fn pixels(window: &gpui::Window, value: f32) -> gpui::Pixels {
+    units(value).to_pixels(window.rem_size())
+}
+
+pub fn set_scale(window: &mut gpui::Window, scale: f32) {
+    window.set_rem_size(gpui::px(BASE_REM * scale));
+}
+
 pub const KEY_GAP: f32 = 7.;
 pub const DIALOG_PAD: f32 = 22.;
 pub const DIALOG_TITLE: Metrics = Metrics(18., 24.);
@@ -208,7 +222,7 @@ pub const SEARCH_HEIGHT: f32 = 34.;
 pub struct Metrics(pub f32, pub f32);
 impl Metrics {
     pub fn apply(self, el: Div) -> Div {
-        el.text_size(px(self.0)).line_height(px(self.1))
+        el.text_size(units(self.0)).line_height(units(self.1))
     }
 }
 pub const BODY: Metrics = Metrics(13., 18.);
@@ -227,7 +241,7 @@ pub const SEARCH: Metrics = BODY;
 pub const BADGE: Metrics = Metrics(10., 15.);
 
 pub fn row() -> Div {
-    div().flex().items_center().gap(px(GAP))
+    div().flex().items_center().gap(units(GAP))
 }
 pub fn column() -> Div {
     div().flex().flex_col().min_w_0().min_h_0()
@@ -252,7 +266,7 @@ pub fn title() -> Div {
 pub fn tab_header() -> Div {
     row()
         .flex_none()
-        .h(px(TAB_HEIGHT))
+        .h(units(TAB_HEIGHT))
         .bg(rgb(0x11131d))
         .child(
             div()
@@ -260,7 +274,7 @@ pub fn tab_header() -> Div {
                 .inset_0()
                 .bg(gpui::pattern_slash(rgb(0x1a1d2b), 1.5, 5.)),
         )
-        .pr(px(PAD))
+        .pr(units(PAD))
 }
 
 #[derive(Clone, Copy)]
@@ -286,6 +300,9 @@ pub enum Icon {
     Switch,
     Find,
     Split,
+    Minimize,
+    Maximize,
+    Restore,
     Close,
     More,
 }
@@ -306,6 +323,9 @@ pub fn icon(kind: Icon, color: u32) -> Svg {
         Icon::Working => "M8 2a6 6 0 1 1-6 6",
         Icon::Done => "M3 8.5l3 3 7-7",
         Icon::Alert => "M8 2.5a5.5 5.5 0 1 0 0 11 5.5 5.5 0 0 0 0-11M8 5.2v3.4M8 10.8v.1",
+        Icon::Minimize => "M4 11h8",
+        Icon::Maximize => "M4 4h8v8H4Z",
+        Icon::Restore => "M4 6h6v6H4ZM6 4h6v6",
         Icon::Failed | Icon::Close => "M4.5 4.5l7 7M11.5 4.5l-7 7",
         Icon::Edit => "M2.5 13.5l.8-3.3 8-8 2.5 2.5-8 8zM10 3.5l2.5 2.5",
         Icon::Lock => "M4 7h8v6H4zM5.5 7V5a2.5 2.5 0 0 1 5 0v2",
@@ -316,12 +336,12 @@ pub fn icon(kind: Icon, color: u32) -> Svg {
         Icon::Split => "M2 2.5h12v11H2zM8 2.5v11",
         Icon::More => "M3 8h.5M7.75 8h.5M12.5 8h.5",
     };
-    svg().data(format!(r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16" width="16" height="16"><path d="{path}" fill="none" stroke="white" stroke-width="1.35" stroke-linecap="round" stroke-linejoin="round"/></svg>"#).as_bytes()).size(px(ICON_SIZE)).flex_none().text_color(rgb(color))
+    svg().data(format!(r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16" width="16" height="16"><path d="{path}" fill="none" stroke="white" stroke-width="1.35" stroke-linecap="round" stroke-linejoin="round"/></svg>"#).as_bytes()).size(units(ICON_SIZE)).flex_none().text_color(rgb(color))
 }
 pub fn mark() -> Div {
-    div().size(px(ICON_SIZE)).flex_none()
+    div().size(units(ICON_SIZE)).flex_none()
         .child(svg().data(br#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16" width="16" height="16"><path d="M1.8 0H10.2A1.8 1.8 0 0 1 12 1.8V9H9V3H3V9H9V12H1.8A1.8 1.8 0 0 1 0 10.2V1.8A1.8 1.8 0 0 1 1.8 0Z" fill="white"/></svg>"#).size_full().text_color(rgb(GOLD)))
-        .child(div().absolute().bottom_0().right_0().size(px(6.)).rounded(px(1.)).bg(rgb(PEACH)))
+        .child(div().absolute().bottom_0().right_0().size(units(6.)).rounded(units(1.)).bg(rgb(PEACH)))
 }
 pub fn sentence(text: &str) -> String {
     let mut letters = text.chars();
@@ -347,7 +367,7 @@ pub fn tag(text: &str) -> Div {
         .bg(rgb(tone))
         .text_color(rgb(ON_TAG))
         .font_weight(FontWeight::BOLD)
-        .px(px(BADGE_PAD))
-        .rounded(px(BADGE_RADIUS))
+        .px(units(BADGE_PAD))
+        .rounded(units(BADGE_RADIUS))
         .child(text.to_uppercase())
 }

@@ -1,3 +1,5 @@
+mod menu;
+pub(crate) use menu::MenuFocus;
 mod session;
 pub use crate::switcher::search::{SessionMatch, session_matches};
 pub use crate::theme::install_fonts;
@@ -244,17 +246,17 @@ impl Key {
             .blend(rgb(style.hover).opacity(hover))
             .blend(rgb(style.pressed).opacity(drop.clamp(0., 1.)));
         body.items_start()
-            .when(self.square, |el| el.w(px(height)).self_center())
+            .when(self.square, |el| el.w(units(height)).self_center())
             .px_0()
-            .h(px(height + style.depth))
+            .h(units(height + style.depth))
             .child(
                 div()
                     .absolute()
                     .left_0()
                     .right_0()
                     .bottom_0()
-                    .h(px(height))
-                    .rounded(px(RADIUS))
+                    .h(units(height))
+                    .rounded(units(RADIUS))
                     .bg(rgb(style.edge))
                     .shadow(vec![gpui::BoxShadow::new(
                         px(0.),
@@ -266,16 +268,16 @@ impl Key {
                 self.face
                     .flex_auto()
                     .relative()
-                    .top(px(style.depth * drop))
-                    .h(px(height))
-                    .px(px(pad))
-                    .gap(px(if matches!(self.size, KeySize::Small) {
+                    .top(units(style.depth * drop))
+                    .h(units(height))
+                    .px(units(pad))
+                    .gap(units(if matches!(self.size, KeySize::Small) {
                         GAP
                     } else {
                         KEY_GAP
                     }))
-                    .when(style.depth == STRONG_DEPTH, |d| d.pt(px(2.)))
-                    .rounded(px(RADIUS))
+                    .when(style.depth == STRONG_DEPTH, |d| d.pt(units(2.)))
+                    .rounded(units(RADIUS))
                     .bg(fill)
                     .text_color(rgb(style.label))
                     .font_weight(style.weight),
@@ -288,17 +290,19 @@ pub(crate) struct Tooltip(pub gpui::SharedString);
 impl Render for Tooltip {
     fn render(&mut self, _: &mut Window, _: &mut gpui::Context<Self>) -> impl IntoElement {
         BODY.apply(div())
-            .px(px(PAD))
-            .py(px(COMPACT))
+            .px(units(PAD))
+            .py(units(COMPACT))
             .bg(rgb(MENU))
             .text_color(rgb(TEXT))
-            .rounded(px(RADIUS))
-            .max_w(px(360.))
+            .rounded(units(RADIUS))
+            .max_w(units(360.))
             .child(self.0.clone())
     }
 }
 
 pub struct Control {
+    name: gpui::SharedString,
+    menu: Option<MenuFocus>,
     body: Stateful<Div>,
     key: Option<Key>,
     role: Role,
@@ -325,16 +329,18 @@ pub struct Action {
 fn ring() -> Div {
     div()
         .absolute()
-        .inset(px(-RING_OFFSET))
-        .border(px(RING))
+        .inset(units(-RING_OFFSET))
+        .border(units(RING))
         .border_color(rgb(BLUE))
-        .rounded(px(RADIUS + RING_OFFSET))
+        .rounded(units(RADIUS + RING_OFFSET))
 }
 
 impl RenderOnce for Action {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let Control {
             mut body,
+            name,
+            menu,
             key,
             hover,
             role,
@@ -360,6 +366,9 @@ impl RenderOnce for Action {
                         ((handle.clone(), focused && !previous), (handle, focused))
                     })
                 });
+            if enabled && let Some(menu) = menu {
+                menu.add(name, handle.clone());
+            }
             if self.availability != Availability::Inert {
                 body = body
                     .track_focus(&handle)
@@ -393,18 +402,21 @@ impl RenderOnce for Action {
 impl Control {
     fn new(id: impl Into<ElementId>, name: impl Into<gpui::SharedString>, role: Role) -> Self {
         let id = id.into();
+        let name = name.into();
         let body = row()
             .debug_selector(|| id.to_string())
             .id(id)
             .role(role)
-            .aria_label(name)
+            .aria_label(name.clone())
             .flex_none()
-            .h(px(CONTROL_HEIGHT))
-            .px(px(PAD))
-            .rounded(px(RADIUS))
+            .h(units(CONTROL_HEIGHT))
+            .px(units(PAD))
+            .rounded(units(RADIUS))
             .justify_center()
             .whitespace_nowrap();
         Self {
+            name,
+            menu: None,
             body,
             key: None,
             focus: None,
@@ -429,7 +441,10 @@ impl Control {
         }
     }
     pub fn disabled(self) -> Action {
-        self.content(|el| el.aria_description("Unavailable").opacity(0.40))
+        self.disabled_because("Unavailable")
+    }
+    pub(crate) fn disabled_because(self, reason: &'static str) -> Action {
+        self.content(|el| el.aria_description(reason).opacity(0.40))
             .inert()
     }
     pub(crate) fn inert(self) -> Action {
@@ -551,8 +566,8 @@ impl Control {
         if matches!(kind, CloseTab) {
             return item.content(|el| {
                 el.px_0()
-                    .size(px(KEY_SMALL))
-                    .child(icon(symbol, DIM).size(px(14.)))
+                    .size(units(KEY_SMALL))
+                    .child(icon(symbol, DIM).size(units(14.)))
             });
         }
         let strength = match kind {
@@ -570,7 +585,11 @@ impl Control {
             strength,
             row()
                 .justify_center()
-                .child(icon(symbol, tone).size(px(if caption.is_some() { 15. } else { ICON_SIZE })))
+                .child(icon(symbol, tone).size(units(if caption.is_some() {
+                    15.
+                } else {
+                    ICON_SIZE
+                })))
                 .children(caption),
             caption.is_none() && !matches!(kind, Add | Dashboard),
         )
@@ -581,9 +600,9 @@ impl Control {
             let text = title.clone();
             el.flex_shrink(1.)
                 .min_w_0()
-                .h(px(42.))
+                .h(units(42.))
                 .px_0()
-                .gap(px(MAIN_GAP))
+                .gap(units(MAIN_GAP))
                 .aria_description(title.clone())
                 .tooltip(move |_, cx| cx.new(|_| Tooltip(text.clone())).into())
                 .child(mark())
@@ -598,8 +617,8 @@ impl Control {
                 .child(
                     row()
                         .flex_none()
-                        .size(px(20.))
-                        .rounded(px(2.))
+                        .size(units(20.))
+                        .rounded(units(2.))
                         .bg(rgb(EDGE))
                         .justify_center()
                         .shadow(vec![gpui::BoxShadow::new(
@@ -607,7 +626,7 @@ impl Control {
                             px(KEY_DEPTH),
                             rgb(STANDARD.edge).into(),
                         )])
-                        .child(icon(Icon::Down, ON_KEY).size(px(13.))),
+                        .child(icon(Icon::Down, ON_KEY).size(units(13.))),
                 )
         })
     }
@@ -626,10 +645,10 @@ impl Control {
             .key(
                 Button::Neutral,
                 row()
-                    .child(icon(Icon::Doc, ON_KEY).size(px(15.)))
+                    .child(icon(Icon::Doc, ON_KEY).size(units(15.)))
                     .when(!compact, |d| d.child(name))
                     .child(small().text_color(rgb(ON_KEY)).child(count.to_string()))
-                    .child(icon(Icon::Down, ON_KEY).size(px(13.)).ml(px(-2.))),
+                    .child(icon(Icon::Down, ON_KEY).size(units(13.)).ml(units(-2.))),
                 false,
             )
     }
@@ -676,8 +695,8 @@ impl Control {
             let el = match &item {
                 MenuItem::Detail(status) => el
                     .h_auto()
-                    .min_h(px(30.))
-                    .py(px(COMPACT))
+                    .min_h(units(30.))
+                    .py(units(COMPACT))
                     .whitespace_normal()
                     .aria_description(status.0.clone())
                     .child(label),
@@ -724,7 +743,7 @@ impl Control {
                 },
                 row()
                     .child(div().text_color(rgb(tone)).child(hidden.to_string()))
-                    .child(icon(glyph, tone).size(px(13.)).ml(px(-3.))),
+                    .child(icon(glyph, tone).size(units(13.)).ml(units(-3.))),
                 false,
             )
             .size(KeySize::Small)
@@ -743,15 +762,15 @@ impl Control {
             let el = el
                 .aria_selected(tab.selected)
                 .tooltip(move |_, cx| cx.new(|_| Tooltip(name.clone())).into())
-                .gap(px(KEY_GAP))
-                .px(px(PAD))
+                .gap(units(KEY_GAP))
+                .px(units(PAD))
                 .min_w_0()
                 .flex_shrink_1()
                 .text_color(rgb(if tab.selected { BRIGHT } else { DIM }))
                 .when(!tab.selected, |d| {
                     d.group_hover("tab", |el| el.text_color(rgb(STANDARD.label)))
                 });
-            let symbol = |glyph| icon(glyph, tone).size(px(14.)).into_any_element();
+            let symbol = |glyph| icon(glyph, tone).size(units(14.)).into_any_element();
             let glyph = match tab.icon {
                 TabIcon::Badge(text) => tag(&text).into_any_element(),
                 TabIcon::Tree => symbol(Icon::Tree),
@@ -772,7 +791,7 @@ impl Control {
 fn tab_caption(caption: String) -> Div {
     div()
         .min_w_0()
-        .max_w(px(TAB_CAPTION_MAX))
+        .max_w(units(TAB_CAPTION_MAX))
         .truncate()
         .child(caption)
 }
@@ -794,21 +813,21 @@ pub fn terminal_confirmation(
         .occlude()
         .flex_none()
         .bg(rgb(RAISED))
-        .rounded(px(RADIUS))
-        .w(px(440.))
+        .rounded(units(RADIUS))
+        .w(units(440.))
         .max_w_full()
-        .p(px(DIALOG_PAD))
-        .pb(px(DIALOG_PAD + 2.))
+        .p(units(DIALOG_PAD))
+        .pb(units(DIALOG_PAD + 2.))
         .child(crate::theme::heading(DIALOG_TITLE).child(title))
         .child(
-            div().mt(px(GAP)).text_color(rgb(DIM)).child(
+            div().mt(units(GAP)).text_color(rgb(DIM)).child(
                 "The process in this terminal will stop. The session and other tabs stay open.",
             ),
         )
         .child(
             row()
-                .mt(px(GROUP_GAP))
-                .gap(px(MAIN_GAP))
+                .mt(units(GROUP_GAP))
+                .gap(units(MAIN_GAP))
                 .justify_end()
                 .flex_wrap()
                 .child(stop(Control::button(
@@ -839,25 +858,25 @@ pub fn search_frame(
         .aria_value(value)
         .flex_1()
         .min_w_0()
-        .h(px(SEARCH_HEIGHT))
-        .rounded(px(2.))
-        .pl(px(11.))
-        .pr(px(10.))
-        .gap(px(MAIN_GAP))
+        .h(units(SEARCH_HEIGHT))
+        .rounded(units(2.))
+        .pl(units(11.))
+        .pr(units(10.))
+        .gap(units(MAIN_GAP))
         .child(
             div()
                 .absolute()
                 .top_0()
                 .left_0()
                 .right_0()
-                .h(px(3.))
+                .h(units(3.))
                 .bg(gpui::black().opacity(0.35)),
         )
         .child(icon(Icon::Find, DIM).flex_none())
         .child(ring())
         .cursor(gpui::CursorStyle::IBeam)
-        .text_size(px(SEARCH.0))
-        .line_height(px(SEARCH.1))
+        .text_size(units(SEARCH.0))
+        .line_height(units(SEARCH.1))
         .child(
             div()
                 .flex_1()
@@ -899,7 +918,7 @@ pub fn find_bar(
     row()
         .flex_1()
         .min_w_0()
-        .gap(px(KEY_GAP))
+        .gap(units(KEY_GAP))
         .child(field)
         .child(bind(
             Control::icon("previous", "Previous match", ActionIcon::Previous, None),
@@ -969,9 +988,11 @@ pub fn tab_group(
         .id(id)
         .when(label.control.tab_icon_only, |d| d.flex_none())
         .when(!label.control.tab_icon_only, |d| {
-            d.min_w(px(TAB_MIN + if close.is_some() { KEY_SMALL } else { 0. }))
+            d.min_w(units(
+                TAB_MIN + if close.is_some() { KEY_SMALL } else { 0. },
+            ))
         })
-        .h(px(TAB_HEIGHT))
+        .h(units(TAB_HEIGHT))
         .gap_0()
         .group("tab")
         .bg(rgb(TAB))
@@ -982,7 +1003,7 @@ pub fn tab_group(
                     .top_0()
                     .left_0()
                     .right_0()
-                    .h(px(3.))
+                    .h(units(3.))
                     .bg(rgb(BLUE)),
             )
         })
@@ -1002,4 +1023,26 @@ pub fn heading(text: &'static str) -> impl IntoElement {
 }
 pub fn caption(text: impl Into<gpui::SharedString>) -> impl IntoElement {
     small().child(text.into())
+}
+
+impl Control {
+    pub(crate) fn window_button(button: gpui::WindowButton, maximized: bool) -> Self {
+        use gpui::WindowButton::*;
+        let (name, symbol) = match button {
+            Close => ("Close window", Icon::Close),
+            Minimize => ("Minimize", Icon::Minimize),
+            Maximize if maximized => ("Restore", Icon::Restore),
+            Maximize => ("Maximize", Icon::Maximize),
+        };
+        let mut control = Self::new(button.id(), name, Role::Button);
+        control.hover = Some(rgb(EDGE));
+        control.content(|el| {
+            el.px_0()
+                .size(units(KEY_SMALL))
+                .rounded_full()
+                .bg(rgb(RAISED))
+                .tooltip(move |_, cx| cx.new(|_| Tooltip(name.into())).into())
+                .child(icon(symbol, BRIGHT).size(units(14.)))
+        })
+    }
 }

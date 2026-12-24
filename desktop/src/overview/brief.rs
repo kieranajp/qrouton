@@ -7,7 +7,7 @@ use crate::{
 };
 use gpui::{
     ClickEvent, Context, Div, FontWeight, HighlightStyle, InteractiveText, MouseButton, Role, div,
-    prelude::*, px, rgb,
+    prelude::*, rgb,
 };
 use pulldown_cmark::{Event, Parser, Tag, TagEnd};
 use qrouton_rpc::v1::SessionBrief;
@@ -173,7 +173,7 @@ impl Workbench {
     }
 
     pub(super) fn brief_content(&self, cx: &Context<Self>) -> Div {
-        let mut content = column().ml(px(GROUP_GAP)).mt(px(GAP));
+        let mut content = column().ml(units(GROUP_GAP)).mt(units(GAP));
         for (i, block) in self.brief.blocks.iter().enumerate() {
             let item = block.marker.is_some();
             let gap = if i == 0 {
@@ -191,8 +191,8 @@ impl Workbench {
                 .items_start()
                 .min_w_0()
                 .flex_none()
-                .ml(px(block.depth.saturating_sub(1).min(5) as f32 * 16.))
-                .mt(px(gap))
+                .ml(units(block.depth.saturating_sub(1).min(5) as f32 * 16.))
+                .mt(units(gap))
                 .debug_selector(|| format!("brief-line-{i}"))
                 .id(("brief-line", i))
                 .aria_label(block.text.clone());
@@ -203,13 +203,13 @@ impl Workbench {
                     .text_color(rgb(BRIGHT))
                     .font_weight(FontWeight::SEMIBOLD)
                     .when(block.level == 1, |d| {
-                        d.text_size(px(SUBHEAD.0)).line_height(px(SUBHEAD.1))
+                        d.text_size(units(SUBHEAD.0)).line_height(units(SUBHEAD.1))
                     });
             } else if let Some(marker) = &block.marker {
                 line = line.role(Role::ListItem).child(
                     div()
-                        .min_w(px(18.))
-                        .pr(px(GAP))
+                        .min_w(units(18.))
+                        .pr(units(GAP))
                         .flex_none()
                         .text_color(rgb(DIM))
                         .child(marker.clone()),
@@ -290,7 +290,7 @@ impl Workbench {
                     let selection = self.view.selection;
                     body = body
                         .when(self.brief.hover.get() == Some(i), |d| d.cursor_pointer())
-                        .on_click(cx.listener(move |this, event: &ClickEvent, _, cx| {
+                        .on_click(cx.listener(move |this, event: &ClickEvent, window, cx| {
                             if let ClickEvent::Mouse(click) = event
                                 && click.up.button == MouseButton::Left
                                 && this.layer() == Layer::Workbench
@@ -304,7 +304,7 @@ impl Workbench {
                                     .iter()
                                     .position(|r| r.contains(&start) && r.contains(&end))
                             {
-                                this.run(actions[index].clone(), cx);
+                                this.run(actions[index].clone(), window, cx);
                             }
                         }));
                 }

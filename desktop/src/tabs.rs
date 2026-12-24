@@ -1,12 +1,12 @@
 use crate::{
-    commands::{Destination, EditCommand, Intent, Layer, Popup},
+    commands::{Destination, EditCommand, Intent, Layer, Popup, Shortcut},
     session::{Action, View},
     strings,
     theme::*,
     ui::{self, ActionIcon, Control, KeySize, MenuItem, Status, Tab, TabIcon, Tone},
     window::Workbench,
 };
-use gpui::{Context, Div, MouseButton, Role, Stateful, div, prelude::*, px, rgb, rgba};
+use gpui::{Context, Div, MouseButton, Role, Stateful, div, prelude::*, rgb, rgba};
 
 pub(crate) struct Confirmation {
     pub id: String,
@@ -94,8 +94,8 @@ impl Workbench {
             .id("tabs")
             .debug_selector(|| "tabs".to_owned())
             .role(Role::TabList)
-            .gap(px(TAB_GAP))
-            .h(px(TAB_HEIGHT))
+            .gap(units(TAB_GAP))
+            .h(units(TAB_HEIGHT))
             .min_w_0()
             .flex_1()
             .overflow_hidden();
@@ -155,10 +155,15 @@ impl Workbench {
             let menu_id = id.clone();
             let label = self
                 .bind(label, Intent::Select(id.clone()), cx)
-                .on_context(cx.listener(move |this, _, window, cx| {
-                    this.focus.focus(window, cx);
-                    this.run(Intent::TabMenu(menu_id.clone()), cx);
-                }));
+                .on_context(
+                    cx.listener(move |this, event: &gpui::MouseDownEvent, window, cx| {
+                        window.prevent_default();
+                        this.menu_origin = None;
+                        this.menu_point = Some(event.position);
+                        this.focus.focus(window, cx);
+                        this.run(Intent::TabMenu(menu_id.clone()), window, cx);
+                    }),
+                );
             let close = (selected && self.view.can_close(&id)).then(|| {
                 self.bind(
                     Control::icon(
@@ -174,8 +179,8 @@ impl Workbench {
             strip = strip.child(ui::tab_group(format!("tab-{id}"), label, close));
         }
         let hidden = tabs.len() - self.strip.visible.len();
-        tab_header()
-            .gap(px(MAIN_GAP))
+        crate::frame::header(tab_header())
+            .gap(units(MAIN_GAP))
             .child(strip)
             .child(
                 self.bind(
@@ -198,6 +203,9 @@ impl Workbench {
                     cx,
                 ),
             )
+            .when(!self.separate_frame(), |d| {
+                d.children(self.frame_buttons(false, cx))
+            })
     }
     pub(crate) fn close_tab(&mut self, id: &str, cx: &mut Context<Self>) {
         self.popup = None;
@@ -306,8 +314,8 @@ impl Workbench {
             return Some(
                 cover
                     .items_start()
-                    .pt(px((self.height - 600.).clamp(8., 84.)))
-                    .pb(px(8.))
+                    .pt(units((self.height - 600.).clamp(8., 84.)))
+                    .pb(units(8.))
                     .child(self.chooser(model, cx)),
             );
         }
@@ -348,7 +356,13 @@ impl Workbench {
         )))
     }
     pub(crate) fn popover(&self, cx: &mut Context<Self>) -> Option<Stateful<Div>> {
+        self.menu_focus.clear();
         let popup = self.popup.as_ref()?;
+        let anchor = self.menu_point.unwrap_or_default();
+        let x = f32::from(anchor.x) / self.view.scale();
+        let y = f32::from(anchor.y) / self.view.scale();
+        let header = HEADER + if self.separate_frame() { 38. } else { 0. };
+        let height = (self.height - header - GAP).max(0.).min(self.height * 0.65);
         let mut panel = column()
             .id("popover")
             .debug_selector(|| "popover".to_owned())
@@ -359,61 +373,90 @@ impl Workbench {
             .shadow_xl()
             .border_1()
             .border_color(rgb(EDGE))
-            .rounded(px(8.))
-            .p(px(6.))
-            .max_w(px((self.width - 16.).max(0.)))
-            .max_h(px((self.height - HEADER - GAP)
-                .max(0.)
-                .min(self.height * 0.65)))
+            .rounded(units(8.))
+            .p(units(6.))
+            .max_w(units((self.width - 16.).max(0.)))
+            .max_h(units(height))
             .overflow_y_scroll()
             .bg(rgb(MENU));
         panel = match popup {
             Popup::Docs => panel
-                .left(px((self.rail_width() + self.agent_width() - 306.).max(8.)))
-                .w(px(294.))
+                .left(units(
+                    (self.rail_width() + self.agent_width() - 306.).max(8.),
+                ))
+                .w(units(294.))
                 .when(self.stacked(), |d| {
                     let bottom = self.agent_height() + GAP;
-                    d.bottom(px(bottom))
-                        .max_h(px((self.height - bottom - GAP).max(0.)))
+                    d.bottom(units(bottom))
+                        .max_h(units((self.height - bottom - GAP).max(0.)))
                 })
-                .when(!self.stacked(), |d| d.top(px(HEADER)))
+                .when(!self.stacked(), |d| d.top(units(header)))
                 .child(self.documents(Layer::Menu, cx).flex_none()),
             Popup::Tabs(id) => panel
-                .right(px(16.))
-                .top(px(HEADER))
-                .w(px(320.))
+                .left(units((x - 220.).min(self.width - 328.).max(8.)))
+                .top(units(
+                    y.max(header).min((self.height - height - GAP).max(0.)),
+                ))
+                .w(units(320.))
                 .child(self.tab_menu(id, cx).flex_none()),
-            Popup::App => panel
-                .top(px(HEADER))
-                .left(px(8.))
-                .w(px(232.))
+            Popup::Info(title, text) => panel
+                .top(units(header))
+                .left(units(((self.width - 320.) / 2.).max(8.)))
+                .w(units(320.))
+                .role(Role::Dialog)
+                .aria_label(*title)
+                .p_4()
+                .gap_3()
+                .child(heading(DIALOG_TITLE).child(*title))
+                .child(text.clone())
                 .child(self.bind_in(
                     Layer::Menu,
-                    Control::menu("settings", "Settings in Wails", MenuItem::Action),
-                    Intent::Fallback,
+                    Control::button("dismiss-info", "OK", ui::Button::Primary),
+                    Intent::DismissInfo,
                     cx,
-                ))
-                .child(self.bind_in(
-                    Layer::Menu,
-                    Control::menu("quit", strings::QUIT, MenuItem::Action),
-                    Intent::Quit,
-                    cx,
-                ))
-                .child(
-                    menu_caption()
-                        .px_2()
-                        .py_1()
-                        .child("Agents, shells and tabs keep running."),
-                ),
+                )),
+            Popup::App => {
+                let terminal = self.menu_origin.is_none()
+                    && matches!(self.address().destination, Destination::Terminal(_));
+                panel = panel
+                    .top(units(header))
+                    .left(units((x - 16.).min(self.width - 284.).max(8.)))
+                    .w(units(276.));
+                use crate::session::Zoom;
+                for (id, label, cmd) in [
+                    ("switch-menu", "Switch session…", Shortcut::Switch),
+                    ("settings", "Settings in Wails…", Shortcut::Settings),
+                    ("fullscreen", "Full screen", Shortcut::FullScreen),
+                    ("zoom-in", "Zoom in", Shortcut::Scale(Zoom::In)),
+                    ("zoom-out", "Zoom out", Shortcut::Scale(Zoom::Out)),
+                    ("zoom-reset", "Actual size", Shortcut::Scale(Zoom::Reset)),
+                    ("about", "About qrouton", Shortcut::About),
+                    ("quit", strings::QUIT, Shortcut::Quit),
+                ] {
+                    if matches!(cmd, Shortcut::About | Shortcut::Scale(Zoom::In)) {
+                        panel = panel.child(div().flex_none().h(units(8.)));
+                    }
+                    let control =
+                        Control::menu(id, label, MenuItem::Shortcut(cmd.hint(terminal, false)));
+                    let item = if let Some(intent) = self.resolve(cmd) {
+                        self.bind_in(Layer::Menu, control, intent, cx)
+                    } else {
+                        control.disabled()
+                    };
+                    panel = panel.child(item);
+                }
+                panel
+            }
             Popup::Edit(p, at) => {
                 let mut menu = column();
                 let terminal = matches!(at.destination, Destination::Terminal(_));
-                for (cmd, label, key) in [
-                    (EditCommand::Copy, "Copy", "C"),
-                    (EditCommand::Cut, "Cut", "X"),
-                    (EditCommand::Paste, "Paste", "V"),
-                    (EditCommand::SelectAll, "Select all", "A"),
-                    (EditCommand::Undo, "Undo", "Z"),
+                for (cmd, label) in [
+                    (EditCommand::Copy, "Copy"),
+                    (EditCommand::Cut, "Cut"),
+                    (EditCommand::Paste, "Paste"),
+                    (EditCommand::SelectAll, "Select all"),
+                    (EditCommand::Undo, "Undo"),
+                    (EditCommand::Redo, "Redo"),
                 ] {
                     if matches!(at.destination, Destination::Document(_))
                         && !matches!(cmd, EditCommand::Copy | EditCommand::SelectAll)
@@ -424,15 +467,10 @@ impl Workbench {
                         continue;
                     }
                     let address = at.clone();
-                    let prefix = if cfg!(target_os = "macos") {
-                        "⌘"
-                    } else if terminal {
-                        "Ctrl+Shift+"
-                    } else {
-                        "Ctrl+"
-                    };
                     let hint = if self.can_edit(at, cmd) {
-                        format!("{prefix}{key}")
+                        Shortcut::Edit(cmd).hint(terminal, cfg!(target_os = "macos"))
+                    } else if terminal && cmd == EditCommand::Paste {
+                        "Needs control".into()
                     } else {
                         "Unavailable".into()
                     };
@@ -444,10 +482,18 @@ impl Workbench {
                     ));
                 }
                 panel
-                    .left(p.x.min(px(self.width - 228.)).max(px(4.)))
-                    .top(p.y.min(px(self.height - 180.)).max(px(4.)))
-                    .max_h(px((self.height - 8.).clamp(0., 172.)))
-                    .w(px(220.))
+                    .left(units(
+                        (f32::from(p.x) / self.view.scale())
+                            .min(self.width - 228.)
+                            .max(4.),
+                    ))
+                    .top(units(
+                        (f32::from(p.y) / self.view.scale())
+                            .min(self.height - 196.)
+                            .max(4.),
+                    ))
+                    .max_h(units((self.height - 8.).clamp(0., 188.)))
+                    .w(units(220.))
                     .child(menu)
             }
         };
@@ -459,10 +505,7 @@ impl Workbench {
                 .occlude()
                 .on_mouse_down(
                     MouseButton::Left,
-                    cx.listener(|this, _, _, cx| {
-                        this.popup = None;
-                        cx.notify();
-                    }),
+                    cx.listener(|this, _, window, cx| this.close_popup(window, cx)),
                 )
                 .child(panel),
         )

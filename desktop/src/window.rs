@@ -30,6 +30,9 @@ pub(crate) struct Pending {
 }
 
 pub struct Workbench {
+    #[cfg(target_os = "macos")]
+    last_rem: Pixels,
+    pub(crate) frame: crate::frame::Frame,
     pub(crate) session_rows: Vec<SessionContent>,
     pub(crate) view: View,
     last: Option<Arc<View>>,
@@ -57,6 +60,9 @@ pub struct Workbench {
     pub(crate) edges: ui::SelectionEdges,
     pub(crate) rail_scroll: ScrollHandle,
     pub(crate) menu_scroll: ScrollHandle,
+    pub(crate) menu_focus: ui::MenuFocus,
+    pub(crate) menu_origin: Option<FocusHandle>,
+    pub(crate) menu_point: Option<Point<Pixels>>,
     pub(crate) overview_scroll: ScrollHandle,
     pub(crate) strip: crate::tabs::Strip,
     pub(crate) brief_closed: bool,
@@ -90,6 +96,9 @@ impl Workbench {
         })
         .detach();
         let mut this = Self {
+            #[cfg(target_os = "macos")]
+            last_rem: px(0.),
+            frame: Default::default(),
             session_rows: Vec::new(),
             view: View::default(),
             last: None,
@@ -117,6 +126,9 @@ impl Workbench {
             edges: Default::default(),
             rail_scroll: Default::default(),
             menu_scroll: Default::default(),
+            menu_focus: Default::default(),
+            menu_origin: None,
+            menu_point: None,
             overview_scroll: Default::default(),
             strip: Default::default(),
             brief_closed: false,
@@ -237,7 +249,12 @@ impl Workbench {
 
     pub(crate) fn reconcile_documents(&mut self, cx: &mut Context<Self>) {
         let width = self.work_width();
-        self.strip = crate::tabs::Strip::layout(&self.view, width);
+        let tab_width = if self.separate_frame() {
+            width
+        } else {
+            width - self.frame.right_width()
+        };
+        self.strip = crate::tabs::Strip::layout(&self.view, tab_width);
         let wide = width >= COMPARISON;
         self.workspace.layout(&self.view, wide);
         if self
@@ -249,7 +266,7 @@ impl Workbench {
         }
     }
     pub(crate) fn editable_field(&mut self) -> Option<&mut crate::field::Field> {
-        if self.switching.is_some() {
+        if self.switching.is_some() || self.popup.is_some() || self.navigating {
             return None;
         }
         self.editor.field_mut()
@@ -337,18 +354,20 @@ impl Workbench {
         }
         cx.notify();
     }
-    pub(crate) fn fallback(&mut self, cx: &mut Context<Self>) {
-        self.dismiss(cx);
-        self.warning = Some("For settings and new sessions, run qrouton --desktop wails.".into());
-    }
     pub(crate) fn wide_rail(&self) -> bool {
         self.width >= 1100.
     }
     pub(crate) fn rail_width(&self) -> f32 {
-        if self.wide_rail() { 250. } else { 66. }
+        if self.wide_rail() {
+            250.
+        } else if cfg!(target_os = "macos") {
+            66f32.max(self.frame.left_width(self.view.scale()))
+        } else {
+            66.
+        }
     }
     pub(crate) fn stacked(&self) -> bool {
-        self.width < 760.
+        self.width < 760. || self.split_room() < MIN_PANE * 2.
     }
     pub(crate) fn agent_height(&self) -> f32 {
         366f32.min(self.height * 0.46)
@@ -418,7 +437,7 @@ impl Workbench {
         } else if active && !p.writable() {
             let mut banner = row()
                 .flex_none()
-                .px(px(12.))
+                .px(units(12.))
                 .py_2()
                 .bg(rgb(CHROME))
                 .border_b_1()
@@ -443,12 +462,12 @@ impl Workbench {
         body.child(
             column()
                 .flex_1()
-                .px(px(if p.target.id == self.view.chrome.terminal {
+                .px(units(if p.target.id == self.view.chrome.terminal {
                     AGENT_MARGIN
                 } else {
                     16.
                 }))
-                .py(px(14.))
+                .py(units(14.))
                 .overflow_hidden()
                 .child(grid(p.clone(), self.typing(&p.target.id), self, cx)),
         )
@@ -465,10 +484,10 @@ impl Workbench {
             .unwrap_or_else(|| c.slug.clone().into());
         let bar = row()
             .flex_none()
-            .h(px(HEADER))
-            .pl(px(AGENT_MARGIN))
-            .pr(px(14.))
-            .gap(px(MAIN_GAP))
+            .h(units(HEADER))
+            .pl(units(AGENT_MARGIN))
+            .pr(units(14.))
+            .gap(units(MAIN_GAP))
             .justify_between()
             .child(self.bind(
                 Control::title("title", "Switch session", title),
@@ -488,7 +507,7 @@ impl Workbench {
                     cx,
                 ),
             );
-        let mut workflow = row().flex_none().gap(px(18.)).min_h(px(24.));
+        let mut workflow = row().flex_none().gap(units(18.)).min_h(units(24.));
         let stages = c.stages.as_ref();
         let current = c.stages_live.as_ref();
         let visible = [
@@ -519,7 +538,7 @@ impl Workbench {
             for (i, (name, colour, done, live)) in visible.into_iter().enumerate() {
                 let show_name = width >= 432. || Some(i) == last.or(Some(0));
                 let square = div()
-                    .size(px(8.))
+                    .size(units(8.))
                     .border_1()
                     .border_color(rgb(if done || live { colour } else { QUIET }))
                     .when(done, |d| d.bg(rgb(colour)))
@@ -527,7 +546,7 @@ impl Workbench {
                         d.child(
                             div()
                                 .absolute()
-                                .inset(px(-4.))
+                                .inset(units(-4.))
                                 .border_1()
                                 .border_color(rgb(colour)),
                         )
@@ -562,7 +581,7 @@ impl Workbench {
                         .role(gpui::Role::Group)
                         .aria_label(label.clone())
                         .tooltip(move |_, cx| cx.new(|_| ui::Tooltip(label.clone().into())).into())
-                        .gap(px(8.))
+                        .gap(units(8.))
                         .text_color(rgb(if live {
                             BRIGHT
                         } else if done {
@@ -580,9 +599,9 @@ impl Workbench {
         let provider = self.provider().to_owned();
         let mut controls = row()
             .flex_none()
-            .gap(px(MAIN_GAP))
-            .pl(px(AGENT_MARGIN))
-            .pr(px(14.))
+            .gap(units(MAIN_GAP))
+            .pl(units(AGENT_MARGIN))
+            .pr(units(14.))
             .child(workflow)
             .child(
                 small()
@@ -618,9 +637,13 @@ impl Workbench {
             .flex_none()
             .overflow_hidden()
             .bg(rgb(CHROME))
-            .when(self.stacked(), |d| d.h(px(self.agent_height())))
-            .when(!self.stacked(), |d| d.w(px(width)))
-            .child(bar)
+            .when(self.stacked(), |d| d.h(units(self.agent_height())))
+            .when(!self.stacked(), |d| d.w(units(width)))
+            .child(if self.stacked() {
+                bar
+            } else {
+                crate::frame::header(bar)
+            })
             .child(controls);
         if let Some(p) = self.view.panes.iter().find(|p| p.target.id == c.terminal) {
             left = left.child(self.terminal(p, cx));
@@ -648,14 +671,22 @@ impl Workbench {
         let tab = self.view.surfaces.tabs.iter().find(|t| t.id == selected);
         let mut work = column()
             .flex_1()
-            .mt(px(8.))
-            .mr(px(WORK_RIGHT))
-            .mb(px(WORK_BOTTOM))
-            .rounded(px(RADIUS))
+            .mt(units(8.))
+            .mr(units(WORK_RIGHT))
+            .mb(units(WORK_BOTTOM))
+            .rounded(units(RADIUS))
             .bg(rgb(PANEL))
             .shadow(vec![
-                gpui::BoxShadow::new(px(0.), px(7.), gpui::black().opacity(0.48)),
-                gpui::BoxShadow::new(px(0.), px(6.), rgb(MENU).into()),
+                gpui::BoxShadow::new(
+                    px(0.),
+                    px((7. * self.view.scale()).round()),
+                    gpui::black().opacity(0.48),
+                ),
+                gpui::BoxShadow::new(
+                    px(0.),
+                    px((6. * self.view.scale()).round()),
+                    rgb(MENU).into(),
+                ),
             ])
             .overflow_hidden()
             .child(self.tabs(cx));
@@ -671,7 +702,7 @@ impl Workbench {
                 if let Some(id) = self.workspace.comparison(&self.view) {
                     docs = docs
                         .child(self.document(id, true, cx))
-                        .child(div().w(px(1.)).bg(rgb(LINE)));
+                        .child(div().w(units(1.)).bg(rgb(LINE)));
                 }
                 work = work.child(docs.child(self.document(
                     selected,
@@ -690,7 +721,7 @@ impl Workbench {
             .debug_selector(|| "divider".to_owned())
             .cursor(CursorStyle::ResizeColumn)
             .flex_none()
-            .w(px(DIVIDER))
+            .w(units(DIVIDER))
             .hover(|el| el.bg(rgb(BLUE)))
             .on_mouse_down(
                 MouseButton::Left,
@@ -708,8 +739,10 @@ impl Render for Workbench {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let previous = self.width;
         let old_height = self.height;
-        self.width = window.viewport_size().width.into();
-        self.height = window.viewport_size().height.into();
+        let scale = self.view.scale();
+        set_scale(window, scale);
+        self.width = f32::from(window.viewport_size().width) / scale;
+        self.height = f32::from(window.viewport_size().height) / scale;
         if old_height != self.height
             && let Some(model) = self.editor.switcher()
         {
@@ -717,7 +750,17 @@ impl Render for Workbench {
         }
         self.edges.sample(window, cx.reduce_motion());
         let wide = self.wide_rail();
-        if self.width != previous {
+        let frame = crate::frame::Frame::read(window, cx);
+        #[cfg(target_os = "macos")]
+        if window.rem_size() != self.last_rem {
+            self.last_rem = window.rem_size();
+            window.set_traffic_light_position(gpui::point(
+                px(10.),
+                px((HEADER * scale / 2. - 7.).round()),
+            ));
+        }
+        if self.width != previous || self.frame != frame {
+            self.frame = frame;
             self.reconcile_documents(cx);
         }
         let mut root = ui::surface()
@@ -741,7 +784,9 @@ impl Render for Workbench {
             .on_mouse_move(cx.listener(|this, e: &gpui::MouseMoveEvent, _, cx| {
                 if this.dragging && e.pressed_button == Some(MouseButton::Left) && !this.stacked() {
                     this.split = Some(
-                        (f32::from(e.position.x) - this.rail_width() - DIVIDER / 2.)
+                        (f32::from(e.position.x) / this.view.scale()
+                            - this.rail_width()
+                            - DIVIDER / 2.)
                             .clamp(MIN_PANE, this.split_room() - MIN_PANE)
                             / this.split_room(),
                     );
@@ -760,6 +805,9 @@ impl Render for Workbench {
                     this.workspace.end_drag();
                 }),
             );
+        if cx.has_global::<crate::platform::NativeMenus>() {
+            root = self.native_actions(root, cx);
+        }
         let mut detail = column().flex_1().overflow_hidden();
         match &self.view.status {
             State::Connecting => detail = detail.p_6().child(strings::CONNECTING),
@@ -801,6 +849,38 @@ impl Render for Workbench {
             }
             State::Connected => detail = detail.child(self.session(cx)),
         }
+        if self.separate_frame() {
+            root = root.child(crate::frame::header(
+                row()
+                    .h(units(38.))
+                    .px_3()
+                    .flex_none()
+                    .children(self.frame_buttons(true, cx))
+                    .child(div().flex_1())
+                    .children(self.frame_buttons(false, cx)),
+            ));
+        } else if self.view.chrome.slug.is_empty() || !matches!(self.view.status, State::Connected)
+        {
+            detail = column()
+                .flex_1()
+                .child(crate::frame::header(
+                    row()
+                        .flex_none()
+                        .h(units(HEADER))
+                        .pr_3()
+                        .justify_end()
+                        .children(self.frame_buttons(false, cx)),
+                ))
+                .child(detail);
+        }
+        root = root.child(
+            div()
+                .flex()
+                .flex_1()
+                .min_h_0()
+                .child(self.rail(wide, cx))
+                .child(detail),
+        );
         if self.discarded_preedit {
             root = root.child(
                 small()
@@ -837,16 +917,9 @@ impl Render for Workbench {
         if !self.composition.marked.is_empty() {
             root = root.child(div().px_3().child(self.composition.marked.clone()));
         }
-        root.child(
-            div()
-                .flex()
-                .flex_1()
-                .min_h_0()
-                .child(self.rail(wide, cx))
-                .child(detail),
-        )
-        .children(self.modal(cx))
-        .children(self.popover(cx))
+        root.children(self.frame.edges())
+            .children(self.modal(cx))
+            .children(self.popover(cx))
     }
 }
 impl EntityInputHandler for Workbench {
