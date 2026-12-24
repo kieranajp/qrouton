@@ -30,7 +30,7 @@ help:
 	@echo 'make build      build ./qrouton'
 	@echo 'make install    build, then copy it to BINDIR ($(BINDIR))'
 	@echo 'make check      run every check that needs no Docker or Rust'
-	@echo 'make ci         run what CI runs on Linux; needs Rust, Docker and Ubuntu 24.04'
+	@echo 'make ci         run what CI runs on Linux, except the .deb; needs Rust and Docker'
 	@echo 'make app        package the macOS app into dist'
 	@echo 'make deb        package for Ubuntu into dist; needs Ubuntu 24.04'
 	@echo 'make headless   build the static Linux binaries, with no window, into dist'
@@ -145,7 +145,8 @@ check: proto-check comment-check race vet build front-check
 	@test -z "$$(gofmt -l .)" || { echo "gofmt:"; gofmt -l .; exit 1; }
 	git diff --check
 
-ci: check probe-check headless-check deb-check
+# The .deb can only be built on Ubuntu 24.04, so its check is left to CI.
+ci: check probe-check headless-check
 	go test -tags headless -run 'TestHeadless|TestPossess|TestStop' .
 
 # Running sessions keep a copy of the build that started them.
