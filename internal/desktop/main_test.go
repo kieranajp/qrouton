@@ -23,5 +23,8 @@ func TestMain(m *testing.M) {
 		}
 		os.Exit(0)
 	}
+	if asker := os.Getenv(remote.AskpassEnvVar); asker != "" {
+		os.Exit(remote.Askpass(asker, os.Args[1:]))
+	}
 	os.Exit(testenv.Main(m))
 }

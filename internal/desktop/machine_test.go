@@ -7,9 +7,11 @@ import (
 	"testing"
 )
 
-type scriptedOpener func(ctx context.Context, host string) error
+type scriptedOpener func(ctx context.Context, host, asker string) error
 
-func (o scriptedOpener) Open(ctx context.Context, host string) error { return o(ctx, host) }
+func (o scriptedOpener) Open(ctx context.Context, host, asker string) error {
+	return o(ctx, host, asker)
+}
 
 func machineFor(t *testing.T, open scriptedOpener) (m *Machine, quits *int) {
 	t.Helper()
@@ -22,7 +24,7 @@ func machineFor(t *testing.T, open scriptedOpener) (m *Machine, quits *int) {
 func TestMachineConnectQuitsOnceTheNewWindowIsReady(t *testing.T) {
 	var quits *int
 	var m *Machine
-	m, quits = machineFor(t, func(_ context.Context, host string) error {
+	m, quits = machineFor(t, func(_ context.Context, host, _ string) error {
 		if *quits != 0 || !m.View().Connecting {
 			t.Errorf("while opening %s: %d quits, view %+v", host, *quits, m.View())
 		}
@@ -40,14 +42,14 @@ func TestMachineConnectQuitsOnceTheNewWindowIsReady(t *testing.T) {
 // loses its reason, or blocks the next attempt.
 func TestMachineConnectLeavesTheWindowAfterAFailureOrACancel(t *testing.T) {
 	refused := errors.New("no route to host")
-	m, quits := machineFor(t, func(context.Context, string) error { return refused })
+	m, quits := machineFor(t, func(context.Context, string, string) error { return refused })
 	for range 2 {
 		if err := m.Connect("forge"); !errors.Is(err, refused) {
 			t.Fatalf("a failed attempt = %v", err)
 		}
 	}
 	started := make(chan struct{})
-	m.opener = scriptedOpener(func(ctx context.Context, _ string) error {
+	m.opener = scriptedOpener(func(ctx context.Context, _, _ string) error {
 		close(started)
 		<-ctx.Done()
 		return ctx.Err()

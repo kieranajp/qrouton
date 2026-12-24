@@ -26,9 +26,9 @@ type Validator interface {
 }
 
 // Opener opens a window on host, or on this machine when host is empty, and
-// returns once it is up. Ending ctx gives up.
+// returns once it is up. ssh's questions go to asker. Ending ctx gives up.
 type Opener interface {
-	Open(ctx context.Context, host string) error
+	Open(ctx context.Context, host, asker string) error
 }
 
 // Relauncher replaces this workbench with one reading the config file afresh,

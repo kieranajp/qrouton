@@ -197,7 +197,8 @@ machine, whose sessions, repositories and accounts it then uses. The same button
 brings you back. Agents carry on in both places.
 
 qrouton runs the system `ssh`, so aliases, keys and jump hosts work as they do in a
-terminal, and it opens no port of its own. If the link drops, the window says so and
+terminal, and it opens no port of its own. If `ssh` asks about a new host, or for a
+passphrase or password, the window asks you. qrouton never stores the answer. If the link drops, the window says so and
 keeps trying that host. It never falls back on this computer by itself.
 
 ## macOS installation

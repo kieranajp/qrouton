@@ -38,6 +38,8 @@ type Options struct {
 	Ready  func() error
 	// Host is the machine to reach over ssh, or empty for this one.
 	Host string
+	// Asker is where the first connection to Host sends ssh's questions.
+	Asker string
 	// Inspect leaves the webview its own right-click menu, for Inspect Element,
 	// and logs the page's WebGL renderers coming and going.
 	Inspect bool
@@ -120,6 +122,7 @@ func Run(opts Options) error {
 	machine := &Machine{host: opts.Host, opener: opts.Opener, emit: r.Emit, quit: quit}
 	if opts.Host != "" {
 		opts.remote = newRemoteLink(opts.Host, hooksInto(r, opts.Host), machine.announce)
+		opts.remote.asker, opts.remote.ask = opts.Asker, machine.ask
 		machine.link = opts.remote
 	}
 	r.register(application.NewService(machine))

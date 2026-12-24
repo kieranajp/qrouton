@@ -24,6 +24,7 @@ import (
 	"github.com/kieranajp/qrouton/internal/config"
 	"github.com/kieranajp/qrouton/internal/core"
 	"github.com/kieranajp/qrouton/internal/launch"
+	"github.com/kieranajp/qrouton/internal/remote"
 	"github.com/kieranajp/qrouton/internal/sessionpaths"
 	"github.com/kieranajp/qrouton/internal/ticket"
 	"github.com/kieranajp/qrouton/internal/userscope"
@@ -37,6 +38,9 @@ import (
 var version string
 
 func main() {
+	if asker := os.Getenv(remote.AskpassEnvVar); asker != "" {
+		os.Exit(remote.Askpass(asker, os.Args[1:]))
+	}
 	prepareEnvironment()
 	if err := commandLine().Run(os.Args); err != nil {
 		fmt.Fprintln(os.Stderr, logPrefix, err)
@@ -431,8 +435,8 @@ func (p workbenchPorts) Relaunch(_ func() (string, string)) error {
 }
 
 // Open opens a window on host, or on this machine when host is empty, and
-// returns once it is up. It holds no lock and looks for no daemon itself.
-func (p workbenchPorts) Open(ctx context.Context, host string) error {
+// returns once it is up. asker takes ssh's questions. No lock is held here.
+func (p workbenchPorts) Open(ctx context.Context, host, asker string) error {
 	if host == "" {
 		return p.openHere(ctx)
 	}
@@ -440,7 +444,7 @@ func (p workbenchPorts) Open(ctx context.Context, host string) error {
 	if err != nil {
 		return err
 	}
-	spec := launch.WorkbenchSpec{Host: host, Socket: socket, Scoped: p.spec.Scoped}
+	spec := launch.WorkbenchSpec{Host: host, Asker: asker, Socket: socket, Scoped: p.spec.Scoped}
 	return launch.DetachDesktop(ctx, p.bin, spec, p.env, workbench.WindowLog(socket))
 }
 

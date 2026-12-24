@@ -30,12 +30,12 @@ var sshOptions = []string{
 	"-o", "RemoteCommand=none", "-o", "RequestTTY=no",
 	"-o", "ClearAllForwardings=yes", "-o", "ForwardAgent=no", "-o", "ForwardX11=no",
 	"-o", "ConnectTimeout=15", "-o", "ServerAliveInterval=5", "-o", "ServerAliveCountMax=3",
-	"-o", "BatchMode=yes",
 }
 
 // Open runs ssh to host and returns once the relay there has reached a daemon.
 // Ending ctx stops an attempt. After that only Close ends the connection.
-func Open(ctx context.Context, host string) (net.Conn, error) {
+// asker is where Listen takes ssh's questions, or empty to have it ask none.
+func Open(ctx context.Context, host, asker string) (net.Conn, error) {
 	if host == "" || strings.HasPrefix(host, "-") {
 		return nil, ErrNoHost
 	}
@@ -45,7 +45,13 @@ func Open(ctx context.Context, host string) (net.Conn, error) {
 	}
 	life, kill := context.WithCancel(context.Background())
 	var stderr tail
-	cmd := exec.CommandContext(life, "ssh", append(append([]string{}, sshOptions...), "--", host, loginRelay)...)
+	batch, env := "BatchMode=yes", []string(nil)
+	if asker != "" {
+		self, _ := os.Executable()
+		batch, env = "BatchMode=no", append(os.Environ(), "SSH_ASKPASS="+self, "SSH_ASKPASS_REQUIRE=force", AskpassEnvVar+"="+asker)
+	}
+	cmd := exec.CommandContext(life, "ssh", append(append([]string{}, sshOptions...), "-o", batch, "--", host, loginRelay)...)
+	cmd.Env = env
 	cmd.Stdin, cmd.Stdout, cmd.Stderr = theirs, theirs, &stderr
 	cmd.Cancel = func() error { return cmd.Process.Signal(syscall.SIGTERM) }
 	cmd.WaitDelay = stopGrace

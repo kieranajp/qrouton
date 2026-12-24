@@ -21,6 +21,7 @@ export const FIRST_RUN_CHOOSE_ROOT = "github.com/kieranajp/qrouton/internal/desk
 export const FIRST_RUN_LOGIN = "github.com/kieranajp/qrouton/internal/desktop.FirstRun.Login";
 export const FIRST_RUN_SAVE = "github.com/kieranajp/qrouton/internal/desktop.FirstRun.Save";
 export const FIRST_RUN_THOUGHTS_DEFAULT = "github.com/kieranajp/qrouton/internal/desktop.FirstRun.ThoughtsDefault";
+export const MACHINE_ANSWER = "github.com/kieranajp/qrouton/internal/desktop.Machine.Answer";
 export const MACHINE_CANCEL = "github.com/kieranajp/qrouton/internal/desktop.Machine.Cancel";
 export const MACHINE_CONNECT = "github.com/kieranajp/qrouton/internal/desktop.Machine.Connect";
 export const MACHINE_FORGET = "github.com/kieranajp/qrouton/internal/desktop.Machine.Forget";

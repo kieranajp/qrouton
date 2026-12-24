@@ -36,6 +36,7 @@ func (p workbenchPorts) windowOptions() desktop.Options {
 		Reviver:      p,
 		Notices:      p.spec.Notices,
 		Host:         p.spec.Host,
+		Asker:        p.spec.Asker,
 	}
 	if opts.Host != "" {
 		opts.Launcher, opts.Relauncher, opts.Reviver = remotePorts{p}, nil, nil

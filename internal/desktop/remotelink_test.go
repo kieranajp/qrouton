@@ -4,10 +4,12 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log"
 	"os"
 	"path/filepath"
 	"strconv"
 	"strings"
+	"sync"
 	"syscall"
 	"testing"
 	"time"
@@ -235,4 +237,67 @@ func TestARemoteWindowNamesItsHostOrNeverOpens(t *testing.T) {
 	if len(r.opened) != 0 {
 		t.Fatal("a window opened on a host out of reach")
 	}
+}
+
+// Catches a window that asks for a passphrase nobody clicked for, one whose
+// Retry cannot ask, a cancel that ssh outlives, and an answer in the log.
+func TestARemoteWindowAsksOnlyAfterRetry(t *testing.T) {
+	a, _ := hosted(t)
+	publish(t, a)
+	ssh := newFakeSSH(t)
+	logged := &lockedLog{}
+	log.SetOutput(logged)
+	t.Cleanup(func() { log.SetOutput(os.Stderr) })
+	link, _, r := remoteWindow(t, a)
+	machine := &Machine{host: "forge", link: link, emit: r.Emit, quit: func() {}}
+	link.ask = machine.ask
+	asks := func(question string) func() bool { return func() bool { return machine.View().Question == question } }
+
+	const secret = "throwaway-open-sesame"
+	ssh.does(t, `if [ -z "$SSH_ASKPASS" ]; then echo 'Permission denied (publickey).' >&2; exit 255; fi
+answer=$("$SSH_ASKPASS" "Passphrase: ") || { answer=$("$SSH_ASKPASS" "Again: "); exit 255; }
+[ "$answer" = "`+secret+`" ] || exit 255
+`+ssh.relay)
+	ssh.drop(t)
+	waitFor(t, "the refusal", func() bool { return strings.Contains(link.message(), "Permission denied") })
+	if question := machine.View().Question; question != "" {
+		t.Fatalf("an automatic retry asked %q", question)
+	}
+
+	machine.Retry()
+	waitFor(t, "the question", asks("Passphrase: "))
+	machine.Cancel()
+	waitFor(t, "the refusal to come back", func() bool { return asks("")() && strings.Contains(link.message(), "Permission denied") })
+	waitFor(t, "ssh to end", func() bool {
+		runs := ssh.runs()
+		pid, _ := strconv.Atoi(runs[len(runs)-1])
+		return errors.Is(syscall.Kill(pid, 0), syscall.ESRCH)
+	})
+
+	machine.Retry()
+	waitFor(t, "the question again", asks("Passphrase: "))
+	machine.Answer(secret)
+	waitFor(t, "the window to attach", func() bool { return link.message() == "" })
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if strings.Contains(logged.String()+fmt.Sprint(r.events, r.alerts), secret) {
+		t.Fatal("the passphrase was written down")
+	}
+}
+
+type lockedLog struct {
+	mu sync.Mutex
+	strings.Builder
+}
+
+func (l *lockedLog) Write(p []byte) (int, error) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return l.Builder.Write(p)
+}
+
+func (l *lockedLog) String() string {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return l.Builder.String()
 }

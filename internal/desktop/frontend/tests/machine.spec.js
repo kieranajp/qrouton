@@ -99,7 +99,7 @@ for (const [name, chrome] of /** @type {const} */ ([
 for (const host of ["", "forge"]) {
   test(`${host ? "a host's" : "a local"} window ${host ? "hides" : "shows"} what acts on this computer`, async ({ page, browser }) => {
     const there = host ? 0 : 1;
-    await page.addInitScript((host) => { window.machineView = { host, recent: [], connecting: false, lost: "" }; }, host);
+    await page.addInitScript((host) => { window.machineView = { host, recent: [], connecting: false, lost: "", question: "" }; }, host);
 
     await page.goto("/tests/settings.html");
     await page.getByRole("tab", { name: "Advanced" }).click();
@@ -118,7 +118,7 @@ for (const host of ["", "forge"]) {
 
     const mac = await browser.newContext({ userAgent: "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7)", baseURL: new URL(page.url()).origin });
     const gallery = await mac.newPage();
-    await gallery.addInitScript((host) => { window.machineView = { host, recent: [], connecting: false, lost: "" }; }, host);
+    await gallery.addInitScript((host) => { window.machineView = { host, recent: [], connecting: false, lost: "", question: "" }; }, host);
     await gallery.goto("/tests/assets.html");
     await gallery.locator(".asset-strip button").first().click({ button: "right" });
     await expect(gallery.locator(".anchor .item .label")).toHaveText(host ? ["Copy Path"] : ["Copy", "Copy Path", "Reveal"]);
@@ -160,3 +160,44 @@ test("a localhost link opens locally, and copies its ssh command in a host's win
   await follow("https://example.com/");
   await expect.poll(opened).toEqual(["http://localhost:3000/docs", "https://example.com/"]);
 });
+
+const HOST_KEY = "The authenticity of host 'forge (<no hostip for proxy command>)' can't be established.\nED25519 key fingerprint is SHA256:abc.\nAre you sure you want to continue connecting (yes/no/[fingerprint])? ";
+const PASSPHRASE = "Enter passphrase for key '/home/you/.ssh/id_ed25519': ";
+
+// Catches an answer sent without the user meaning it, a passphrase on show or
+// left in the box, and a question in only one of the two places it can be asked.
+for (const where of ["the dialog", "the lost-link screen"]) {
+  test(`ssh asks its questions in ${where}`, async ({ page }) => {
+    const lost = where !== "the dialog";
+    await open(page, lost ? { host: "forge", lost: "Permission denied (publickey)." } : {});
+    if (!lost) {
+      await button(page, "This computer").click();
+      await page.keyboard.type("forge");
+      await page.keyboard.press("Enter");
+    }
+    const asked = page.getByRole("group", { name: "ssh asks" });
+    const answers = () => page.evaluate(() => window.shell.answers());
+    await page.evaluate((question) => window.shell.machine({ question }), HOST_KEY);
+    await expect(asked).toContainText("SHA256:abc");
+    await expect(asked.getByLabel("Answer")).toHaveCount(0);
+    await page.keyboard.press("Enter");
+    expect(await answers()).toEqual([]);
+    await asked.getByRole("button", { name: "Trust" }).click();
+    await expect(asked).toHaveCount(0);
+
+    await page.evaluate((question) => window.shell.machine({ question }), PASSPHRASE);
+    await expect(asked.getByLabel("Answer")).toHaveAttribute("type", "password");
+    await expect(asked.getByLabel("Answer")).toBeFocused();
+    await page.keyboard.type("open sesame");
+    await page.keyboard.press("Enter");
+    expect(await answers()).toEqual(["yes", "open sesame"]);
+
+    await page.evaluate((question) => window.shell.machine({ question }), PASSPHRASE);
+    await expect(asked.getByLabel("Answer")).toHaveValue("");
+    await (lost ? asked : dialog(page)).getByRole("button", { name: "Cancel" }).click();
+    await expect(asked).toHaveCount(0);
+    expect(await page.evaluate(() => window.shell.cancels())).toBe(1);
+    expect(await answers()).toHaveLength(2);
+    if (!lost) await expect(dialog(page).getByRole("textbox")).toBeFocused();
+  });
+}

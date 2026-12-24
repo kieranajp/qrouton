@@ -5,14 +5,21 @@
   import CapsLabel from "../core/CapsLabel.svelte";
   import TextField from "../forms/TextField.svelte";
   import { forgetHost } from "./calls.js";
+  import Question from "./Question.svelte";
   import { machine, THIS_COMPUTER } from "./machine.svelte.js";
 
   const machines = machine();
   let view = $derived(machines.view);
+  // The dialog takes the focus whenever this changes, and every event replaces the view.
+  let busy = $derived(view.connecting);
   let host = $state("");
   /** @type {HTMLElement} */
   let front;
   const focusHost = () => front.querySelector("input")?.focus();
+  // An attempt takes the focus, and a question may take it away with itself.
+  $effect(() => {
+    if (!busy) focusHost();
+  });
 
   // The button goes with its row, and would take the keyboard with it.
   function forget(name) {
@@ -24,7 +31,6 @@
     // Whatever this opened over needs its keys back.
     const layers = [...document.querySelectorAll(".layer, .lost")].filter((layer) => !front.contains(layer));
     const beneath = /** @type {HTMLElement | undefined} */ (layers.at(-1));
-    focusHost();
     return () => beneath?.focus();
   });
 </script>
@@ -35,12 +41,13 @@
     secondary={view.connecting ? "Cancel" : "Close"}
     primary="Connect"
     status={machines.status}
-    busy={view.connecting}
+    {busy}
     cancellable
     canAdvance={Boolean(host.trim())}
     onSecondary={machines.dismiss}
     onPrimary={() => machines.connect(host.trim())}
     onEscape={machines.dismiss}>
+    {#if view.connecting && view.question}<Question />{/if}
     <TextField
       label="Host"
       bind:value={host}

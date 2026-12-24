@@ -19,7 +19,7 @@ import (
 
 const (
 	readyTimeout  = 20 * time.Second
-	hostTimeout   = 45 * time.Second
+	hostTimeout   = 3 * time.Minute
 	readyInterval = 25 * time.Millisecond
 
 	// What a window writes to its launcher's file.
@@ -39,8 +39,9 @@ type WorkbenchSpec struct {
 	SessionRoot string `json:"session_root,omitempty"`
 	Socket      string `json:"socket"`
 	// Host is the machine a window reaches over ssh, or empty for this one. Its
-	// Socket is then only an address for the files beside it.
+	// Socket is then only an address for files beside it. Asker takes ssh's questions.
 	Host         string `json:"host,omitempty"`
+	Asker        string `json:"asker,omitempty"`
 	Runner       string `json:"runner,omitempty"`
 	Resume       bool   `json:"resume,omitempty"`
 	Ticket       string `json:"ticket,omitempty"`

@@ -2,10 +2,10 @@ import { MACHINE_EVENT } from "../bridge/generated.js";
 import { copyText, follow, onLocalLink } from "../wails.js";
 import { cancelConnect, connectTo, viewMachine } from "./calls.js";
 
-/** @typedef {{host: string, recent: string[], connecting: boolean, lost: string}} MachineView */
+/** @typedef {{host: string, recent: string[], connecting: boolean, lost: string, question: string}} MachineView */
 
 /** @type {MachineView} */
-const HERE = { host: "", recent: [], connecting: false, lost: "" };
+const HERE = { host: "", recent: [], connecting: false, lost: "", question: "" };
 
 export const THIS_COMPUTER = "This computer";
 
@@ -53,7 +53,7 @@ function observing() {
     },
     /** Escape and Cancel end an attempt first, and close the dialog next. */
     dismiss() {
-      if (!view.connecting) {
+      if (!view.connecting && !view.question) {
         open = false;
         return;
       }

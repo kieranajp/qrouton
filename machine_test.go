@@ -38,7 +38,7 @@ func TestOpeningAnotherMachineTakesNoLaunchLock(t *testing.T) {
 	err := workbench.WithLaunchLock(func() error {
 		ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
 		defer cancel()
-		return ports.Open(ctx, farHost)
+		return ports.Open(ctx, farHost, "")
 	})
 	if err != nil || !strings.Contains(arguments(), `"host":"forge"`) {
 		t.Fatalf("opening a host's window under the lock = %v, after %q", err, arguments())
@@ -49,7 +49,7 @@ func TestOpeningAnotherMachineTakesNoLaunchLock(t *testing.T) {
 func TestOpeningAnotherMachineThatFailsTouchesNoLocalDaemon(t *testing.T) {
 	ports, _ := recordingWindow(t, `printf 'failed: no such host' > "$ready"; exit 1`)
 	received := eavesdrop(t)
-	if err := ports.Open(t.Context(), farHost); err == nil || err.Error() != "no such host" {
+	if err := ports.Open(t.Context(), farHost, ""); err == nil || err.Error() != "no such host" {
 		t.Fatalf("a host that failed = %v", err)
 	}
 	sentNothing(t, received)
@@ -58,17 +58,17 @@ func TestOpeningAnotherMachineThatFailsTouchesNoLocalDaemon(t *testing.T) {
 // Catches a way back to this machine that skips the ordinary launch, or hides why it failed.
 func TestOpeningAnotherMachineGoesBackByAnOrdinaryLaunch(t *testing.T) {
 	ports, arguments := recordingWindow(t, "exit 0")
-	if err := ports.Open(t.Context(), ""); err != nil || arguments() != "0" {
+	if err := ports.Open(t.Context(), "", ""); err != nil || arguments() != "0" {
 		t.Fatalf("a launch here = %v, with arguments %q", err, arguments())
 	}
 	ports, _ = recordingWindow(t, "echo 'qrouton: no display' >&2; exit 1")
-	if err := ports.Open(t.Context(), ""); err == nil || err.Error() != "qrouton: no display" {
+	if err := ports.Open(t.Context(), "", ""); err == nil || err.Error() != "qrouton: no display" {
 		t.Fatalf("a launch here that failed = %v", err)
 	}
 	ports, _ = recordingWindow(t, "exec sleep 30")
 	ctx, cancel := context.WithTimeout(t.Context(), 200*time.Millisecond)
 	defer cancel()
-	if err := ports.Open(ctx, ""); !errors.Is(err, context.DeadlineExceeded) {
+	if err := ports.Open(ctx, "", ""); !errors.Is(err, context.DeadlineExceeded) {
 		t.Fatalf("a launch here that was cancelled = %v", err)
 	}
 }

@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log"
 	"net"
 	"os"
 	"os/exec"
@@ -151,7 +152,7 @@ func (f *far) allGone(t *testing.T) {
 
 func (f *far) dial(t *testing.T) *grpc.ClientConn {
 	t.Helper()
-	conn, err := api.Dial(func(ctx context.Context) (net.Conn, error) { return remote.Open(ctx, farHost) },
+	conn, err := api.Dial(func(ctx context.Context) (net.Conn, error) { return remote.Open(ctx, farHost, "") },
 		grpc.ConnectParams{Backoff: backoff.Config{BaseDelay: 50 * time.Millisecond, Multiplier: 1, MaxDelay: 50 * time.Millisecond}, MinConnectTimeout: processWait})
 	if err != nil {
 		t.Fatal(err)
@@ -161,7 +162,7 @@ func (f *far) dial(t *testing.T) *grpc.ClientConn {
 
 func (f *far) refuses(t *testing.T) error {
 	t.Helper()
-	conn, err := remote.Open(t.Context(), farHost)
+	conn, err := remote.Open(t.Context(), farHost, "")
 	if err == nil {
 		_ = conn.Close()
 		t.Fatal("the connection worked")
@@ -271,7 +272,7 @@ func TestARemoteSaysWhyItCannotBeReached(t *testing.T) {
 		})
 	}
 	for _, host := range []string{"", "-oProxyCommand=true"} {
-		if _, err := remote.Open(t.Context(), host); !errors.Is(err, remote.ErrNoHost) {
+		if _, err := remote.Open(t.Context(), host, ""); !errors.Is(err, remote.ErrNoHost) {
 			t.Fatalf("host %q = %v", host, err)
 		}
 	}
@@ -306,7 +307,7 @@ func TestARemoteAttemptEndsWhenCancelled(t *testing.T) {
 		}
 	}()
 	began := time.Now()
-	if _, err := remote.Open(ctx, farHost); !errors.Is(err, context.Canceled) || time.Since(began) > 5*time.Second {
+	if _, err := remote.Open(ctx, farHost, ""); !errors.Is(err, context.Canceled) || time.Since(began) > 5*time.Second {
 		t.Fatalf("a cancelled attempt = %v after %v", err, time.Since(began))
 	}
 	f.allGone(t)
@@ -355,4 +356,97 @@ func helloFrom(t *testing.T, conn grpc.ClientConnInterface) string {
 		t.Fatal(err)
 	}
 	return hello.GetInstanceId()
+}
+
+// asked answers ssh's questions in order and keeps what they were.
+type asked struct {
+	questions []string
+	answers   []string
+}
+
+func (a *asked) ask(_ context.Context, question string) (string, bool) {
+	a.questions = append(a.questions, question)
+	if len(a.questions) > len(a.answers) {
+		return "", false
+	}
+	return a.answers[len(a.questions)-1], true
+}
+
+// signIn is one attempt that may ask, with nothing left of it afterwards but its connection.
+func (f *far) signIn(t *testing.T, answers ...string) ([]string, error) {
+	t.Helper()
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	user := &asked{answers: answers}
+	asker, stop, err := remote.Listen(ctx, func(ctx context.Context, question string) (string, bool) {
+		answer, ok := user.ask(ctx, question)
+		if !ok {
+			cancel()
+		}
+		return answer, ok
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	conn, err := remote.Open(ctx, farHost, asker)
+	stop()
+	if _, left := os.Stat(asker); left == nil {
+		t.Error("the attempt left its socket behind")
+	}
+	if err == nil {
+		_ = conn.Close()
+	}
+	f.allGone(t)
+	return user.questions, err
+}
+
+const testPassphrase = "throwaway-open-sesame"
+
+// Catches questions lost, repeated or out of order, an attempt that outlives a
+// cancel, a way past a changed host key, and a passphrase in a log or an error.
+func TestSigningIn(t *testing.T) {
+	needsSession(t)
+	f := newFar(t)
+	f.start(t)
+	logged := &lockedBuffer{}
+	log.SetOutput(logged)
+	t.Cleanup(func() { log.SetOutput(os.Stderr) })
+	quiet := func(err error) {
+		t.Helper()
+		sshd, _ := os.ReadFile(f.path("sshd.log"))
+		if strings.Contains(fmt.Sprint(err, logged.String(), string(sshd)), testPassphrase) {
+			t.Fatal("the passphrase was written down")
+		}
+	}
+	if err := errors.Join(os.Remove(f.path("user")), os.Remove(f.path("user.pub")), os.Remove(f.path("known"))); err != nil {
+		t.Fatal(err)
+	}
+	f.keygen(t, "user", testPassphrase)
+	f.copyFile(t, "user.pub", "authorized", "")
+
+	questions, err := f.signIn(t, "yes")
+	if quiet(err); !errors.Is(err, context.Canceled) || len(questions) != 2 {
+		t.Fatalf("a cancelled sign-in = %v after %d questions", err, len(questions))
+	}
+	if err := os.Remove(f.path("known")); err != nil {
+		t.Fatal(err)
+	}
+	questions, err = f.signIn(t, "yes", testPassphrase)
+	if quiet(err); err != nil || len(questions) != 2 || !strings.Contains(questions[0], "(yes/no") || !strings.Contains(questions[1], "passphrase") {
+		t.Fatalf("a first sign-in = %v after %q", err, questions)
+	}
+	questions, err = f.signIn(t, testPassphrase)
+	if quiet(err); err != nil || len(questions) != 1 {
+		t.Fatalf("a second sign-in = %v after %q", err, questions)
+	}
+	if err := f.refuses(t); !errors.Is(err, remote.ErrRefused) {
+		t.Fatalf("an attempt that may not ask = %v", err)
+	}
+
+	f.keygen(t, "other", "")
+	f.copyFile(t, "other.pub", "known", farHost+" ")
+	questions, err = f.signIn(t, "yes", testPassphrase)
+	if quiet(err); err == nil || !strings.Contains(err.Error(), "REMOTE HOST IDENTIFICATION HAS CHANGED") || !errors.Is(err, remote.ErrRefused) || len(questions) != 0 {
+		t.Fatalf("a changed host key = %v after %q", err, questions)
+	}
 }

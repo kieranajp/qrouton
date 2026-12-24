@@ -3,6 +3,7 @@
   import Button from "../core/Button.svelte";
   import CapsLabel from "../core/CapsLabel.svelte";
   import { retryLink } from "./calls.js";
+  import Question from "./Question.svelte";
   import { machine } from "./machine.svelte.js";
 
   const machines = machine();
@@ -17,6 +18,7 @@
   <div class="card">
     <CapsLabel>{machines.view.host}</CapsLabel>
     <p>{machines.view.lost}</p>
+    {#if machines.view.question && !machines.view.connecting}<Question />{/if}
     <div class="ways">
       <Button size="sm" onclick={retryLink}>Retry</Button>
       <Button variant="secondary" size="sm" onclick={() => machines.connect("")}>Use this computer</Button>
