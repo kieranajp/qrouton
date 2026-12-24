@@ -8,8 +8,6 @@ import (
 	"github.com/kieranajp/qrouton/internal/desktop"
 )
 
-const hasWindow = true
-
 // window runs the desktop. It is the only code that links a webview.
 func (p workbenchPorts) window() error {
 	return desktop.Run(desktop.Options{

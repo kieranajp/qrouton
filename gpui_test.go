@@ -1,3 +1,5 @@
+//go:build !headless
+
 package main
 
 import (
@@ -32,9 +34,8 @@ func (p *attachProbe) Hello(_ context.Context, req *v1.HelloRequest) (*v1.HelloR
 	return &v1.HelloResponse{Protocol: api.ProtocolVersion, ClientId: "gpui"}, nil
 }
 
-// Attaching may only probe Hello and launch its own sibling, even under contention.
-func TestGPUIAttach(t *testing.T) {
-	in := newInstall(t)
+func (in *install) gpuiLauncher(t *testing.T) string {
+	t.Helper()
 	bin := filepath.Join(in.sockets, "qrouton")
 	body, err := os.ReadFile(in.ports.bin)
 	if err != nil {
@@ -43,6 +44,13 @@ func TestGPUIAttach(t *testing.T) {
 	if err = os.WriteFile(bin, body, 0o700); err != nil {
 		t.Fatal(err)
 	}
+	return bin
+}
+
+// Attaching may only probe Hello and launch its own sibling, even under contention.
+func TestGPUIAttach(t *testing.T) {
+	in := newInstall(t)
+	bin := in.gpuiLauncher(t)
 	t.Setenv("PATH", in.sockets)
 	run := func(extra ...string) error {
 		args := append([]string{"--desktop", "gpui", "--attach"}, extra...)
@@ -183,4 +191,96 @@ func TestGPUIAttachRejectsLinkedDirectoriesAndSockets(t *testing.T) {
 	if err = d.ValidateSockets(); !errors.Is(err, workbench.ErrUnsafeSocket) {
 		t.Fatalf("accepted linked endpoint in %s: %v", in.sockets, err)
 	}
+}
+
+func TestGPUISetupAndTicketsLeaveSessionsAndDaemonUntouched(t *testing.T) {
+	in := newInstall(t)
+	bin := in.gpuiLauncher(t)
+	if err := os.WriteFile(filepath.Join(in.sockets, gpuiName), []byte("#!/bin/sh\nexit 1\n"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	for _, arg := range []string{"--ticket=https://linear.app/acme/issue/T-1", "--linear-issue=T-1", ""} {
+		args := []string{"--desktop", "gpui"}
+		missing := filepath.Join(in.root, "missing")
+		if arg != "" {
+			args = append(args, arg)
+		} else {
+			t.Setenv("QROUTON_ROOT", missing)
+		}
+		out, err := exec.CommandContext(t.Context(), bin, args...).CombinedOutput()
+		if err == nil || !strings.Contains(string(out), "--desktop wails") {
+			t.Fatalf("unsupported launch %v: %s (%v)", args, out, err)
+		}
+		for _, path := range []string{missing, filepath.Dir(in.descriptor())} {
+			if _, err := os.Stat(path); !errors.Is(err, os.ErrNotExist) {
+				t.Fatalf("launch %v touched %s", args, path)
+			}
+		}
+	}
+}
+
+func TestGPUIWindowFailureReusesTheDaemonAndResolverFollowsOnlyPublishedReplacements(t *testing.T) {
+	in := newInstall(t)
+	bin := in.gpuiLauncher(t)
+	stub := filepath.Join(in.sockets, gpuiName)
+	run := func(args ...string) (string, error) {
+		out, err := exec.CommandContext(t.Context(), bin, args...).CombinedOutput()
+		return string(out), err
+	}
+	start := func(runner string) (string, error) { return run("--desktop", "gpui", "--runner", runner) }
+	if out, err := run("--gpui-endpoint"); err == nil || !strings.Contains(out, errGPUIAbsent.Error()) {
+		t.Fatalf("cold lookup = %q, %v", out, err)
+	}
+	if err := os.WriteFile(stub, []byte("#!/bin/sh\nexit 3\n"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	if out, err := start("codex"); err == nil || !strings.Contains(out, "log") {
+		t.Fatalf("failed window: %q, %v", out, err)
+	}
+	first := workbench.Discover()
+	pid := in.pid(t)
+	if first.GRPC == "" {
+		t.Fatal("failed window took the daemon with it")
+	}
+	script := `#!/bin/sh
+[ "$#" = 4 ] && [ "$3" = --start ] || exit 4
+printf '%s\n' "$1" > "$0.endpoint"
+printf 1 > "${1%/*}/$2"
+`
+	if err := os.WriteFile(stub, []byte(script), 0700); err != nil {
+		t.Fatal(err)
+	}
+	open := func(want string) {
+		t.Helper()
+		if out, err := start("codex"); err != nil {
+			t.Fatalf("open: %q, %v", out, err)
+		}
+		if got, err := os.ReadFile(stub + ".endpoint"); err != nil || string(got) != want+"\n" {
+			t.Fatalf("window got %q, %v, want %s", got, err, want)
+		}
+		if got, err := run("--gpui-endpoint"); err != nil || got != want {
+			t.Fatalf("resolver got %q, %v, want %s", got, err, want)
+		}
+	}
+	open(first.GRPC)
+	if in.pid(t) != pid {
+		t.Fatal("a second launch replaced a compatible daemon")
+	}
+	if out, err := start("claude"); err == nil || !strings.Contains(out, errRunnerAtStart.Error()) {
+		t.Fatalf("runner override = %q, %v", out, err)
+	}
+	if answer := in.present(t, first.Socket, "newer"); !answer.Replaced {
+		t.Fatal("idle daemon refused handover")
+	}
+	next := workbench.Discover()
+	if next.Socket == first.Socket || next.GRPC == "" {
+		t.Fatal("no successor")
+	}
+	open(next.GRPC)
+	in.runAgent(t, in.window(t, next.Socket))
+	launchedEnv(t, in.records, 0)
+	if answer := in.present(t, next.Socket, "newer"); answer.Replaced {
+		t.Fatal("replaced a busy daemon")
+	}
+	open(next.GRPC)
 }

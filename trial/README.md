@@ -1,13 +1,30 @@
 # Use Qrouton in GPUI
 
+## Start with a saved session
+
+Build and open the desktop from the repository root.
+
+```sh
+make build gpui-build
+./qrouton --desktop gpui
+```
+
+The launcher starts the daemon if needed. Choose a saved session to resume
+its configured provider. If it is already running, you rejoin the same process.
+Use **Take Control** when another window has the keyboard.
+
+If the connection drops, GPUI looks for the published daemon three times.
+**Retry** checks again. Reconnecting to the same daemon restores the terminal
+as an observer. A replacement opens the dashboard and discards pending input.
+Choose the session again to resume. After an intentional stop, launch a desktop
+again to start the daemon.
+
 ## Join a running workbench
 
-Build the launcher and its GPUI companion together from the repository root.
 Start the session in Wails first. Keep Wails open if you want to pass control
 between windows.
 
 ```sh
-make build gpui-build
 ./qrouton --desktop wails
 # Once the provider is running in Wails
 ./qrouton --desktop gpui --attach
@@ -22,13 +39,13 @@ panes releases the old one. Use **Take Control** again when you return.
 Close the window or choose **Quit** to leave the provider and shells running.
 The × on a shell tab closes the tab and can stop the process. Return to the
 open Wails window or run `./qrouton --desktop wails` and select the session.
-Plain `./qrouton` also opens Wails. Use it for session creation, loading saved
-sessions, tickets and workbench tabs that GPUI cannot display.
+Plain `./qrouton` also opens Wails. Use it for setup, session creation,
+tickets and workbench tabs that GPUI cannot display.
 
 Attach requires an existing compatible local daemon. It never presents a
 launch or starts a provider. It refuses runner overrides and ticket links.
-The current protocol lacks historical terminal sizes, so a replay after
-resize may wrap differently.
+Observers follow the current terminal size when the daemon supplies it.
+The protocol lacks historical sizes, so replay after resize may wrap differently.
 
 ## Try a disposable workbench
 
@@ -61,7 +78,11 @@ Use `--fixture` only with a disposable daemon. It requires an absolute
 
 ## Build and test
 
-Install Go 1.27, Node.js with npm, Make, rustup and protoc. The Go fixture links
+The Rust client builds from `trial/`, `rpc-rs/` and `proto/` with rustup,
+protoc and native dependencies. For the launcher and tests, also install
+Go 1.27, Node.js with npm and Make. `make server-build` builds the headless
+`qrouton-server` with standalone share assets. `make gpui-boundary-check`
+tests both builds with separate source trees and tool paths. The Go fixture links
 the desktop and builds its frontend. The trial has its own Rust 1.100.1 toolchain
 and lockfile. Run its Cargo commands from this directory. The probe still builds
 on Rust 1.85.

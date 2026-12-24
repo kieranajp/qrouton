@@ -48,10 +48,16 @@ fn readiness(socket: &Path, name: &OsStr) -> io::Result<File> {
 
 fn main() -> ExitCode {
     let args: Vec<_> = env::args_os().skip(1).collect();
-    let (path, mode, ready) = match args.as_slice() {
-        [fixture, socket] if fixture == "--fixture" => (socket, Mode::Fixture, None),
-        [socket, name] => (socket, Mode::Attach, Some(name)),
-        [socket] => (socket, Mode::Attach, None),
+    let (path, mode, ready, notice) = match args.as_slice() {
+        [fixture, socket] if fixture == "--fixture" => (socket, Mode::Fixture, None, None),
+        [socket, name, flag, notice] if flag == "--start" => (
+            socket,
+            Mode::Normal,
+            Some(name),
+            notice.to_str().filter(|n| !n.is_empty()).map(str::to_owned),
+        ),
+        [socket, name] => (socket, Mode::Attach, Some(name), None),
+        [socket] => (socket, Mode::Attach, None, None),
         _ => {
             eprintln!("{}", strings::USAGE);
             return ExitCode::FAILURE;
@@ -66,6 +72,15 @@ fn main() -> ExitCode {
         eprintln!("{}", strings::READY_ERROR);
         return ExitCode::FAILURE;
     };
+    let endpoint = if ready.is_some() {
+        let Ok(endpoint) = session::Endpoint::launched(socket, notice) else {
+            eprintln!("{}", strings::BAD_LAUNCHER);
+            return ExitCode::FAILURE;
+        };
+        endpoint
+    } else {
+        socket.into()
+    };
     gpui_platform::application().run(move |cx: &mut App| {
         cx.on_window_closed(|cx, _| cx.quit()).detach();
         cx.on_action(|_: &Quit, cx| cx.quit());
@@ -78,7 +93,7 @@ fn main() -> ExitCode {
             ]);
         }
         let bounds = Bounds::centered(None, size(px(1120.), px(680.)), cx);
-        let (commands, updates, task) = session::channels(socket, mode);
+        let (commands, updates, task) = session::channels(endpoint, mode);
         let mut startup = updates.clone();
         let opened = cx.open_window(
             WindowOptions {

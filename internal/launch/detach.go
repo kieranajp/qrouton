@@ -92,16 +92,6 @@ func DetachDesktop(bin string, spec WorkbenchSpec, env []string, log string) err
 	})
 }
 
-func DetachGPUI(bin, socket string, scoped bool, env []string, log string) error {
-	return detachWindow(socket, env, log, readyTimeout, func(ready string) []string {
-		argv := []string{bin, workbench.GRPCPath(socket), ready}
-		if scoped {
-			return userscope.Wrap(argv, userscope.WorkbenchUnit(), userscope.AvoidOOMKill)
-		}
-		return argv
-	})
-}
-
 func detachWindow(socket string, env []string, log string, timeout time.Duration, argv func(string) []string) error {
 	file, err := os.CreateTemp(filepath.Dir(socket), "window-")
 	if err != nil {

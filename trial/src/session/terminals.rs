@@ -3,7 +3,7 @@ use crate::{
     strings,
     terminal::{Output, Size, Target, Terminal},
 };
-use qrouton_probe::{
+use qrouton_rpc::{
     Connection,
     v1::{
         self, event::Payload, terminal_service_client::TerminalServiceClient,
@@ -16,6 +16,12 @@ use std::{
 };
 use tokio::task::JoinHandle;
 use tonic::{Code, Status};
+
+pub(super) enum Sync {
+    Enter,
+    Update,
+    Reconnect,
+}
 
 #[derive(Default)]
 pub(super) struct Terminals {
@@ -71,6 +77,9 @@ impl Terminals {
 
     pub fn forget(&mut self) {
         self.writer.cancel();
+        for term in self.cache.values_mut() {
+            term.pane.screen.lock().unwrap().term.selection = None;
+        }
         self.visible.clear();
         self.active.clear();
     }
@@ -89,7 +98,7 @@ impl Terminals {
         let Some(t) = self.cache.get_mut(&std::mem::take(&mut self.active)) else {
             return Ok(());
         };
-        release_grant(conn, &mut t.pane.target).await
+        release_grant(conn, t).await
     }
 
     pub async fn activate(
@@ -134,7 +143,7 @@ impl Terminals {
             if self.writer.cancel() {
                 view.notice = Some(strings::CANCELLED.into());
             }
-            return release_grant(conn, &mut term.pane.target).await;
+            return release_grant(conn, term).await;
         }
         let listed = WindowServiceClient::new(conn.channel.clone())
             .list_terminals(conn.identity.request(v1::ListTerminalsRequest {
@@ -179,7 +188,7 @@ impl Terminals {
         {
             Ok(reply) => {
                 let grant = reply.into_inner();
-                term.control(&target.lifetime, grant.revision, grant.generation);
+                term.acquired(grant);
             }
             Err(err) if err.code() == Code::AlreadyExists => (),
             Err(err) => return Err(err),
@@ -191,9 +200,11 @@ impl Terminals {
         &mut self,
         conn: &mut Connection,
         view: &mut View,
-        enter: bool,
+        sync: Sync,
         selected: Option<&str>,
     ) -> Result<(), Status> {
+        let enter = !matches!(sync, Sync::Update);
+        let reconnect = matches!(sync, Sync::Reconnect);
         let conversation = view.chrome.terminal.clone();
         let mut wanted = Vec::new();
         if !conversation.is_empty() {
@@ -252,10 +263,7 @@ impl Terminals {
             let size = info
                 .size
                 .as_ref()
-                .map(|s| Size {
-                    cols: s.cols.max(2) as usize,
-                    rows: s.rows.max(1) as usize,
-                })
+                .and_then(Size::from_pty)
                 .unwrap_or_default();
             if self
                 .cache
@@ -271,15 +279,17 @@ impl Terminals {
             let t = self.cache.get_mut(id).unwrap();
             t.pane.started = info.size.is_some();
             if !self.visible.contains(id) {
-                t.pane.screen.lock().unwrap().resize(size);
+                t.pane.screen.lock().unwrap().fit(size);
                 attach(conn, t).await?;
                 self.visible.push(id.clone());
-                if *id != focus || view.mode == Mode::Attach {
-                    release_grant(conn, &mut t.pane.target).await?;
+                if reconnect || *id != focus || view.mode == Mode::Attach {
+                    release_grant(conn, t).await?;
                 }
             }
         }
-        if selected.is_some() || enter || self.active.is_empty() {
+        if reconnect {
+            self.active = focus;
+        } else if selected.is_some() || enter || self.active.is_empty() {
             self.activate(conn, view, &focus).await?;
         }
         Ok(())
@@ -295,9 +305,6 @@ impl Terminals {
             return Ok(());
         }
         let screen = &self.cache[&target.id].pane.screen;
-        if screen.lock().unwrap().size == size {
-            return Ok(());
-        }
         let request = v1::ResizeRequest {
             terminal_id: target.id.clone(),
             lifetime: target.lifetime.clone(),
@@ -308,7 +315,7 @@ impl Terminals {
             .resize(conn.identity.request(request))
             .await
         {
-            Ok(_) => screen.lock().unwrap().resize(size),
+            Ok(_) => screen.lock().unwrap().fit(size),
             Err(err) if stale(&err) => (),
             Err(err) => return Err(err),
         }
@@ -409,7 +416,7 @@ impl Terminals {
                 }
             },
             Payload::TerminalControl(c) => {
-                term.control(lifetime, c.revision, c.generation);
+                term.control(c);
                 if c.controlled {
                     term.pane.started = true;
                 }
@@ -440,8 +447,9 @@ async fn attach(conn: &mut Connection, t: &mut Terminal) -> Result<(), Status> {
     Ok(())
 }
 
-async fn release_grant(conn: &mut Connection, target: &mut Target) -> Result<(), Status> {
-    let generation = std::mem::take(&mut target.generation);
+async fn release_grant(conn: &mut Connection, term: &mut Terminal) -> Result<(), Status> {
+    let generation = term.release();
+    let target = &term.pane.target;
     if generation != 0 {
         let result = TerminalServiceClient::new(conn.channel.clone())
             .release_control(conn.identity.request(v1::ReleaseControlRequest {

@@ -1,5 +1,5 @@
 use qrouton_gpui::session::{Session, TRIAL};
-use qrouton_probe::{
+use qrouton_rpc::{
     Caller, PROTOCOL,
     v1::{self, event::Payload},
 };
@@ -24,6 +24,7 @@ async fn incompatible_protocol_stops_before_registration() {
         .err()
         .expect("bad protocol accepted");
     assert_eq!(err.code(), Code::FailedPrecondition);
+    assert!(!qrouton_rpc::transient(&err));
 }
 
 #[tokio::test]
@@ -58,6 +59,8 @@ async fn switching_sessions_leaves_other_clients_on_their_own_views() {
         "harbour"
     );
     let id = a.identity.clone();
+    assert_eq!(id.protocol, PROTOCOL);
+    assert!(!id.build.is_empty());
     drop(a);
     let resumed = left.connect(&socket()).await.unwrap();
     assert_eq!(resumed.identity.id(), id.id());
@@ -145,10 +148,10 @@ async fn expired_client_gets_a_new_identity_and_keeps_its_session() {
 }
 
 use qrouton_gpui::{
-    session::{Action, Choice, Commands, Mode, State, View, channels},
+    session::{Action, Choice, Commands, Endpoint, Mode, State, View, channels},
     terminal::{Size, Target},
 };
-use qrouton_probe::v1::{
+use qrouton_rpc::v1::{
     terminal_service_client::TerminalServiceClient, window_service_client::WindowServiceClient,
 };
 use tokio::{sync::watch, task::JoinHandle, time::timeout};
@@ -161,11 +164,11 @@ struct Desktop {
 
 impl Desktop {
     async fn dashboard(socket: &str, mode: Mode) -> Self {
-        Self::connect(env::var_os(socket).unwrap().into(), mode).await
+        Self::connect(PathBuf::from(env::var_os(socket).unwrap()), mode).await
     }
 
-    async fn connect(path: PathBuf, mode: Mode) -> Self {
-        let (commands, views, task) = channels(path, mode);
+    async fn connect(path: impl Into<Endpoint>, mode: Mode) -> Self {
+        let (commands, views, task) = channels(path.into(), mode);
         let mut desktop = Self {
             commands,
             views,
@@ -345,20 +348,91 @@ async fn explicit_takeover_fences_stale_input_and_reopening_observes_the_same_ch
     owner.shutdown().await;
 }
 
-#[tokio::test]
-async fn retry_during_grace_releases_the_retained_grant_and_resumes_as_observer() {
+fn forward(path: &std::path::Path) -> (PathBuf, JoinHandle<()>) {
     use tokio::net::{UnixListener, UnixStream};
-    const SOCKET: &str = "QROUTON_TRIAL_RETRY";
-    let mut owner = Desktop::open(SOCKET, "harbour").await;
-    let path = PathBuf::from(env::var_os(SOCKET).unwrap());
     let relay = path.with_extension("relay.grpc");
     let listener = UnixListener::bind(&relay).unwrap();
-    let host = path.clone();
+    let host = path.to_owned();
     let bridge = tokio::spawn(async move {
         let (mut client, _) = listener.accept().await.unwrap();
         let mut daemon = UnixStream::connect(host).await.unwrap();
         let _ = tokio::io::copy_bidirectional(&mut client, &mut daemon).await;
     });
+    (relay, bridge)
+}
+
+#[tokio::test]
+async fn replacement_socket_discards_drafts_and_requires_explicit_resume() {
+    let path = PathBuf::from(env::var_os("QROUTON_TRIAL_REPLACE").unwrap());
+    let (relay, bridge) = forward(&path);
+    let endpoint = Endpoint::launched(relay.clone(), Some("startup notice".into())).unwrap();
+    let mut client = Desktop::connect(endpoint, Mode::Normal).await;
+    assert_eq!(
+        client.views.borrow().notice.as_deref(),
+        Some("startup notice")
+    );
+    client.choose("harbour").await;
+    let live = client.wait(|v| text(v).contains("started ")).await;
+    let old = client.target();
+    assert!(live.current().unwrap().writable());
+    client.send(Action::Write(old.clone(), b"old draft".to_vec()));
+    client.wait(|v| text(v).contains("old draft")).await;
+    let replacement = PathBuf::from(env::var_os("QROUTON_TRIAL_NEXT").unwrap());
+    std::fs::remove_file(&relay).unwrap();
+    std::os::unix::fs::symlink(&replacement, path.with_extension("grpc.next.grpc")).unwrap();
+    bridge.abort();
+    let dashboard = timeout(
+        Duration::from_secs(8),
+        client
+            .views
+            .wait_for(|v| v.epoch > live.epoch && matches!(v.status, State::Connected)),
+    )
+    .await
+    .unwrap()
+    .unwrap()
+    .clone();
+    assert!(
+        dashboard.chrome.slug.is_empty()
+            && dashboard.panes.is_empty()
+            && dashboard.surfaces.tabs.is_empty()
+    );
+    assert_eq!(
+        dashboard.notice.as_deref(),
+        Some(qrouton_gpui::strings::REPLACED)
+    );
+    let mut inspector = TRIAL.connect(&replacement, None, 0, "").await.unwrap();
+    assert_eq!(
+        inspector
+            .snapshot(Some("harbour".into()))
+            .await
+            .unwrap_err()
+            .code(),
+        Code::NotFound
+    );
+    client.choose("harbour").await;
+    client.wait(|v| text(v).contains("started ")).await;
+    assert_ne!(client.target().lifetime, old.lifetime);
+    assert!(
+        client
+            .commands
+            .send(&live, Action::Write(old, b"late".to_vec()))
+    );
+    let mut stale = client.views.borrow().clone();
+    stale.epoch = live.epoch;
+    assert!(client.commands.send(&stale, Action::NewShell));
+    client.send(Action::Write(client.target(), b"fresh\r".to_vec()));
+    let output = client.wait(|v| text(v).contains("received fresh")).await;
+    assert_eq!(output.surfaces.tabs.len(), 1);
+    assert!(!text(&output).contains("old draft") && !text(&output).contains("late"));
+    client.shutdown().await;
+}
+
+#[tokio::test]
+async fn retry_during_grace_releases_the_retained_grant_and_resumes_as_observer() {
+    const SOCKET: &str = "QROUTON_TRIAL_RETRY";
+    let mut owner = Desktop::open(SOCKET, "harbour").await;
+    let path = PathBuf::from(env::var_os(SOCKET).unwrap());
+    let (relay, bridge) = forward(&path);
     let mut guest = Desktop::connect(relay.clone(), Mode::Attach).await;
     guest.choose("harbour").await;
     guest.wait(|v| text(v).contains("started ")).await;
@@ -424,6 +498,25 @@ async fn observer_cannot_drive_and_reopening_keeps_the_same_child() {
     let watching = observer.target();
     assert_eq!(watching.generation, 0);
     assert_eq!(watching.lifetime, driver.lifetime);
+    let path: PathBuf = env::var_os(TERMINALS).unwrap().into();
+    let mut monitor = TRIAL.connect(&path, None, 0, "harbour").await.unwrap();
+    TerminalServiceClient::new(monitor.channel.clone())
+        .attach(monitor.identity.request(v1::AttachRequest {
+            terminal_id: driver.id.clone(),
+            lifetime: driver.lifetime.clone(),
+            ..Default::default()
+        }))
+        .await
+        .unwrap();
+    owner.send(Action::Write(driver.clone(), b"before resize\r".to_vec()));
+    observer
+        .wait(|v| text(v).contains("received before resize"))
+        .await;
+    let dimensions = Size { cols: 86, rows: 25 };
+    owner.commands.resize(driver.clone(), dimensions);
+    observer
+        .wait(|v| v.current().unwrap().screen.lock().unwrap().size == dimensions)
+        .await;
     let size = Size { cols: 39, rows: 11 };
     observer.commands.resize(watching.clone(), size);
     observer.send(Action::Write(watching.clone(), b"forbidden\r".to_vec()));
@@ -434,8 +527,37 @@ async fn observer_cannot_drive_and_reopening_keeps_the_same_child() {
         .wait(|v| text(v).contains(&format!("child {pid} received ordered")))
         .await;
     assert!(!text(&output).contains("forbidden"));
-    let path: PathBuf = env::var_os(TERMINALS).unwrap().into();
-    let monitor = TRIAL.connect(&path, None, 0, "harbour").await.unwrap();
+    // A slow observer must parse the first line at 83 columns and the next at 86.
+    let mut slow = qrouton_gpui::terminal::Terminal::new(
+        driver.id.clone(),
+        driver.lifetime.clone(),
+        Size::default(),
+    );
+    timeout(Duration::from_secs(3), async {
+        let mut saw_first = false;
+        loop {
+            let item = monitor.stream.message().await.unwrap().unwrap();
+            match item.event.and_then(|event| event.payload) {
+                Some(Payload::TerminalControl(control)) => slow.control(&control),
+                Some(Payload::TerminalOutput(out)) => {
+                    slow.output(&out);
+                    let screen = slow.pane.screen.lock().unwrap();
+                    if !saw_first && screen.text().contains("received before resize") {
+                        assert_eq!(screen.size.cols, 83);
+                        saw_first = true;
+                    }
+                    if screen.text().contains("received ordered") {
+                        assert!(saw_first);
+                        assert_eq!(screen.size, dimensions);
+                        break;
+                    }
+                }
+                _ => (),
+            }
+        }
+    })
+    .await
+    .unwrap();
     let listed = WindowServiceClient::new(monitor.channel.clone())
         .list_terminals(monitor.identity.request(v1::ListTerminalsRequest {
             session: "harbour".into(),

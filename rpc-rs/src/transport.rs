@@ -19,6 +19,8 @@ use tower::service_fn;
 pub struct Identity {
     client: MetadataValue<Ascii>,
     pub instance: String,
+    pub build: String,
+    pub protocol: u32,
     pub grace_seconds: u32,
 }
 
@@ -75,7 +77,17 @@ impl Caller {
             })
             .await?
             .into_inner();
+        if hello.protocol != self.protocol {
+            return Err(Status::failed_precondition(
+                "incompatible workbench protocol",
+            ));
+        }
+        if hello.instance_id.is_empty() || hello.client_id.is_empty() {
+            return Err(Status::data_loss("missing workbench identity"));
+        }
         Ok(Identity {
+            protocol: hello.protocol,
+            build: hello.build,
             client: hello
                 .client_id
                 .parse()
@@ -147,4 +159,17 @@ impl Caller {
             }
         }
     }
+}
+
+pub fn transient(error: &Status) -> bool {
+    matches!(
+        error.code(),
+        Code::Unavailable
+            | Code::Cancelled
+            | Code::DeadlineExceeded
+            | Code::ResourceExhausted
+            | Code::Unknown
+            | Code::Internal
+            | Code::Unauthenticated
+    )
 }

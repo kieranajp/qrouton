@@ -1,4 +1,4 @@
-use qrouton_probe::{
+use qrouton_rpc::{
     v1::{
         self, event::Payload, session_service_client::SessionServiceClient,
         terminal_service_client::TerminalServiceClient, window_service_client::WindowServiceClient,

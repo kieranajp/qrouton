@@ -25,13 +25,14 @@ const FONT: &str = "DejaVu Sans Mono";
 struct Layout {
     origin: Point<Pixels>,
     width: Pixels,
+    height: Pixels,
 }
 
 impl Layout {
     fn cell(self, p: Point<Pixels>) -> (usize, usize) {
         (
             ((p.x - self.origin.x) / self.width) as usize,
-            ((p.y - self.origin.y) / px(HEIGHT)) as usize,
+            ((p.y - self.origin.y) / self.height) as usize,
         )
     }
 }
@@ -50,14 +51,15 @@ fn paint(
     pane: &Pane,
     active: bool,
     bounds: Bounds<Pixels>,
-    width: Pixels,
+    layout: Layout,
     window: &mut Window,
     cx: &mut App,
 ) -> Bounds<Pixels> {
+    let Layout { width, height, .. } = layout;
     let screen = pane.screen.lock().unwrap();
     let content = screen.term.renderable_content();
     let cursor = content.cursor;
-    let mut caret = Bounds::new(bounds.origin, size(width, px(HEIGHT)));
+    let mut caret = Bounds::new(bounds.origin, size(width, height));
     for cell in content.display_iter {
         let flags = cell.flags;
         if flags.contains(Flags::WIDE_CHAR_SPACER) {
@@ -67,7 +69,7 @@ fn paint(
         let y = cell.point.line.0 + content.display_offset as i32;
         let origin = point(
             bounds.left() + width * x as f32,
-            bounds.top() + px(HEIGHT) * y as f32,
+            bounds.top() + height * y as f32,
         );
         if origin.x >= bounds.right() || origin.y >= bounds.bottom() {
             continue;
@@ -77,7 +79,7 @@ fn paint(
         } else {
             width
         };
-        let rect = Bounds::new(origin, size(width, px(HEIGHT)));
+        let rect = Bounds::new(origin, size(width, height));
         let mut fg = color(cell.fg, content.colors);
         let mut bg = color(cell.bg, content.colors);
         if flags.contains(Flags::INVERSE) {
@@ -122,10 +124,13 @@ fn paint(
             underline: None,
             strikethrough: None,
         };
-        let line = window
-            .text_system()
-            .shape_line(text.into(), px(FONTSIZE), &[run], None);
-        let _ = line.paint(origin, px(HEIGHT), TextAlign::Left, None, window, cx);
+        let line = window.text_system().shape_line(
+            text.into(),
+            height * (FONTSIZE / HEIGHT),
+            &[run],
+            None,
+        );
+        let _ = line.paint(origin, height, TextAlign::Left, None, window, cx);
     }
     caret
 }
@@ -194,10 +199,6 @@ pub fn grid(
                         .ch_advance(system.resolve_font(&font(FONT)), px(FONTSIZE))
                         .unwrap_or(px(9.))
                         .ceil();
-                    layout.set(Layout {
-                        origin: bounds.origin,
-                        width,
-                    });
                     let size = Size {
                         cols: ((bounds.size.width / width) as usize).max(2),
                         rows: ((bounds.size.height / px(HEIGHT)) as usize).max(1),
@@ -205,9 +206,22 @@ pub fn grid(
                     if active && pane.writable() {
                         commands.resize(pane.target.clone(), size);
                     } else {
-                        pane.screen.lock().unwrap().resize(size);
+                        pane.screen.lock().unwrap().fit(size);
                     }
-                    let cursor = paint(&pane, active, bounds, width, window, cx);
+                    let scale = if pane.writable() {
+                        1.
+                    } else {
+                        let grid = pane.screen.lock().unwrap().size;
+                        let horizontal = bounds.size.width / (width * grid.cols as f32);
+                        let vertical = bounds.size.height / px(HEIGHT * grid.rows as f32);
+                        horizontal.min(vertical).clamp(0.01, 1.)
+                    };
+                    layout.set(Layout {
+                        origin: bounds.origin,
+                        width: width * scale,
+                        height: px(HEIGHT * scale),
+                    });
+                    let cursor = paint(&pane, active, bounds, layout.get(), window, cx);
                     if active && pane.writable() {
                         caret.set(cursor);
                         window.handle_input(&handle, ElementInputHandler::new(bounds, entity), cx);

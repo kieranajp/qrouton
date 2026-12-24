@@ -1,25 +1,24 @@
+mod endpoint;
+pub use endpoint::Endpoint;
 mod terminals;
 use crate::{
     strings,
     terminal::{Pane, Size, Target},
 };
-use qrouton_probe::v1::window_service_client::WindowServiceClient;
-use qrouton_probe::{
+use qrouton_rpc::v1::window_service_client::WindowServiceClient;
+use qrouton_rpc::{
     Caller, Connection, Identity, PROTOCOL,
     v1::{self, event::Payload, session_service_client::SessionServiceClient},
 };
-use std::{
-    path::{Path, PathBuf},
-    time::Duration,
-};
-use terminals::Terminals;
+use std::{path::Path, time::Duration};
+use terminals::{Sync, Terminals};
 use tokio::sync::mpsc;
 use tokio::{sync::watch, time::timeout};
 use tonic::{Code, Status};
 
 pub const TRIAL: Caller = Caller {
     name: env!("CARGO_PKG_NAME"),
-    build: env!("CARGO_PKG_VERSION"),
+    build: env!("QROUTON_BUILD"),
     protocol: PROTOCOL,
 };
 
@@ -27,6 +26,7 @@ pub const TRIAL: Caller = Caller {
 pub enum Mode {
     #[default]
     Attach,
+    Normal,
     Fixture,
 }
 
@@ -77,8 +77,13 @@ impl Session {
             .as_ref()
             .is_some_and(|id| id.instance != conn.identity.instance)
         {
-            self.view.chrome = Default::default();
-            self.view.surfaces = Default::default();
+            self.view = View {
+                epoch: self.view.epoch,
+                selection: self.view.selection,
+                mode: self.view.mode,
+                notice: Some(strings::REPLACED.into()),
+                ..Default::default()
+            };
             self.covered = 0;
             self.terminals = Terminals::default();
         }
@@ -222,7 +227,7 @@ impl Commands {
 }
 
 pub fn channels(
-    socket: PathBuf,
+    endpoint: Endpoint,
     mode: Mode,
 ) -> (Commands, watch::Receiver<View>, impl Future<Output = ()>) {
     let (choices, select) = watch::channel(Choice::default());
@@ -238,7 +243,7 @@ pub fn channels(
             stop,
         },
         updates,
-        run(socket, mode, select, recv, sizes, shutdown, views),
+        run(endpoint, mode, select, recv, sizes, shutdown, views),
     )
 }
 
@@ -266,12 +271,9 @@ impl Session {
                 return Ok(());
             }
             Action::TakeControl(ref target) | Action::Release(ref target) => {
-                if self.view.mode == Mode::Attach
-                    && self.view.current().is_some_and(|p| {
-                        &p.target == target
-                            && p.writable() == matches!(cmd.action, Action::Release(_))
-                    })
-                {
+                if self.view.current().is_some_and(|p| {
+                    &p.target == target && p.writable() == matches!(cmd.action, Action::Release(_))
+                }) {
                     self.view.notice = None;
                     self.terminals
                         .change_control(conn, &mut self.view, target)
@@ -308,7 +310,7 @@ impl Session {
         }
         self.refresh(conn).await?;
         self.terminals
-            .sync(conn, &mut self.view, false, select.as_deref())
+            .sync(conn, &mut self.view, Sync::Update, select.as_deref())
             .await?;
         if self.view.mode == Mode::Attach
             && new_shell
@@ -328,7 +330,7 @@ impl Session {
         }
         if self.apply(conn, event).await? {
             self.terminals
-                .sync(conn, &mut self.view, false, None)
+                .sync(conn, &mut self.view, Sync::Update, None)
                 .await?;
             return Ok(true);
         }
@@ -338,7 +340,7 @@ impl Session {
     async fn enter(&mut self, conn: &mut Connection, slug: String) -> Result<(), Status> {
         self.view.notice = None;
         match self.view.mode {
-            Mode::Fixture => self.show(conn, slug).await?,
+            Mode::Normal | Mode::Fixture => self.show(conn, slug).await?,
             Mode::Attach => match self.snapshot(conn, Some(slug)).await {
                 Err(err) if err.code() == Code::NotFound => {
                     self.snapshot(conn, Some(String::new())).await?;
@@ -347,7 +349,9 @@ impl Session {
                 result => result?,
             },
         }
-        self.terminals.sync(conn, &mut self.view, true, None).await
+        self.terminals
+            .sync(conn, &mut self.view, Sync::Enter, None)
+            .await
     }
 
     async fn leave(&mut self, conn: &mut Connection) {
@@ -361,7 +365,7 @@ impl Session {
 }
 
 async fn run(
-    socket: PathBuf,
+    mut endpoint: Endpoint,
     mode: Mode,
     mut choices: watch::Receiver<Choice>,
     mut actions: mpsc::Receiver<Command>,
@@ -371,8 +375,12 @@ async fn run(
 ) {
     let mut session = Session::default();
     session.view.mode = mode;
+    session.view.notice = endpoint.notice.take();
+    let mut retries = 0;
+    let mut connected_since = None;
+    const BACKOFF: [u64; 3] = [300, 900, 2400];
     let mut connection: Option<Connection> = None;
-    let mut resume = None;
+    let mut resume: Option<String> = None;
     loop {
         let result = if let Some(conn) = &mut connection {
             tokio::select! {
@@ -395,7 +403,13 @@ async fn run(
                 Ok(())=sizes.changed()=>{
                     let size=sizes.borrow_and_update().clone();
                     let Some((target,size))=size else {continue};
-                    bounded(session.terminals.resize(conn,&target,size)).await
+                    match bounded(session.terminals.resize(conn,&target,size)).await {
+                        Err(err) if !qrouton_rpc::transient(&err) => {
+                            session.view.notice=Some(strings::RESIZE_FAILED.into());
+                            Ok(())
+                        }
+                        result => result,
+                    }
                 }
                 message = conn.stream.message() => {
                     match message {
@@ -415,17 +429,25 @@ async fn run(
         } else {
             tokio::select! {
                 _=shutdown.changed()=>break,
-                opened=bounded(session.connect(&socket))=>match opened {
+                opened=bounded(async {
+                    let path=endpoint.resolve(session.view.epoch!=0).await?;
+                    session.connect(&path).await
+                })=>match opened {
                     Ok(conn)=>{
+                        if session.view.chrome.slug.is_empty() {resume=None;}
                         let conn=connection.insert(conn);
-                        bounded(session.terminals.sync(conn,&mut session.view,true,resume.as_deref())).await
+                        bounded(session.terminals.sync(conn,&mut session.view,Sync::Reconnect,resume.as_deref())).await
                     }
                     Err(err)=>Err(err),
                 }
             }
         };
+        let mut retry_at = None;
         match result {
-            Ok(()) => session.view.status = State::Connected,
+            Ok(()) => {
+                connected_since.get_or_insert_with(tokio::time::Instant::now);
+                session.view.status = State::Connected;
+            }
             Err(error) => {
                 if let Some(mut conn) = connection.take() {
                     if !session.view.active.is_empty() {
@@ -433,10 +455,25 @@ async fn run(
                     }
                     session.leave(&mut conn).await;
                 }
+                if connected_since
+                    .take()
+                    .is_some_and(|start| start.elapsed() >= Duration::from_secs(5))
+                {
+                    retries = 0;
+                }
+                if session.identity.is_some()
+                    && qrouton_rpc::transient(&error)
+                    && retries < BACKOFF.len()
+                {
+                    retry_at =
+                        Some(tokio::time::Instant::now() + Duration::from_millis(BACKOFF[retries]));
+                    retries += 1;
+                }
                 session.view.status = State::Error(strings::connection_error(&error));
             }
         }
         session.terminals.publish(&mut session.view);
+
         loop {
             if views.send(session.view.clone()).is_err() {
                 if let Some(conn) = &mut connection {
@@ -449,11 +486,13 @@ async fn run(
             }
             tokio::select! {
                 _=shutdown.changed()=>return,
-                result=choices.changed()=>if result.is_err(){return}
+                result=choices.changed()=>if result.is_err(){return},
+                _=async {tokio::time::sleep_until(retry_at.unwrap()).await}, if retry_at.is_some()=>break,
             }
             let choice = choices.borrow_and_update();
             session.view.selection = choice.selection;
             if choice.slug.is_none() {
+                retries = 0;
                 break;
             }
         }
@@ -511,7 +550,8 @@ mod tests {
 
     #[tokio::test]
     async fn a_selection_queued_during_disconnect_does_not_trigger_a_retry() {
-        let (commands, mut updates, worker) = channels(PathBuf::new(), Mode::Attach);
+        let (commands, mut updates, worker) =
+            channels(std::path::PathBuf::new().into(), Mode::Attach);
         let mut visible = View::default();
         commands
             .choices

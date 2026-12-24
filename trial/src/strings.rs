@@ -1,10 +1,10 @@
-pub const USAGE: &str = "Use qrouton --desktop gpui --attach to join a running workbench.";
+pub const USAGE: &str = "Use qrouton --desktop gpui to open the workbench.";
 pub const TITLE: &str = "Qrouton";
 pub const QUIT: &str = "Quit";
 pub const SESSIONS: &str = "Sessions";
 pub const DASHBOARD: &str = "Dashboard";
-pub const PICK: &str = "Choose a session to see its tabs.";
-pub const EMPTY: &str = "No sessions in this workbench.";
+pub const PICK: &str = "Choose a saved session to resume its provider.";
+pub const EMPTY: &str = "No sessions here. Create one with qrouton --desktop wails.";
 pub const CONNECTING: &str = "Connecting…";
 pub const CONNECTED: &str = "Connected";
 pub const OPENING: &str = "Opening session…";
@@ -16,8 +16,11 @@ pub const WINDOW_ERROR: &str = "Could not open the Qrouton window";
 pub const RUNTIME_ERROR: &str = "Could not start the session worker";
 
 pub fn connection_error(error: &tonic::Status) -> String {
+    if error.message() == NO_DAEMON {
+        return NO_DAEMON.into();
+    }
     format!(
-        "Check the running workbench or use qrouton --desktop wails. {}",
+        "{} Check the workbench or use qrouton --desktop wails.",
         error.message()
     )
 }
@@ -55,3 +58,8 @@ pub const UNSUPPORTED: &str =
     "This tab is available in Wails. Run qrouton --desktop wails to open it.";
 pub const IDLE_LABEL: &str = "Not running";
 pub const FIXTURE: &str = "Disposable workbench";
+pub const BAD_LAUNCHER: &str = "Could not verify the local Qrouton launcher or endpoint.";
+pub const NO_DAEMON: &str = "No workbench found. Start qrouton --desktop gpui and retry.";
+pub const REPLACED: &str =
+    "The workbench restarted. Choose a session to reconnect. Pending input was discarded.";
+pub const RESIZE_FAILED: &str = "Could not resize the terminal.";

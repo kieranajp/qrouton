@@ -21,3 +21,6 @@ thoughts/
 
 /probe/target/
 /trial/target/
+/rpc-rs/target/
+/rpc-rs/Cargo.lock
+/qrouton-server

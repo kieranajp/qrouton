@@ -1,5 +1,5 @@
 mod client;
-use qrouton_probe::PROTOCOL;
+use qrouton_rpc::PROTOCOL;
 
 use client::Client;
 use serde_json::json;

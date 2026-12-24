@@ -593,10 +593,19 @@ dependencies = [
 name = "qrouton-probe"
 version = "0.1.0"
 dependencies = [
+ "qrouton-rpc",
+ "serde_json",
+ "tokio",
+ "tonic",
+]
+
+[[package]]
+name = "qrouton-rpc"
+version = "0.1.0"
+dependencies = [
  "hyper-util",
  "prost",
  "prost-types",
- "serde_json",
  "tokio",
  "tonic",
  "tonic-build",

@@ -19,7 +19,7 @@ BOUND    := $(wildcard internal/api/*.go internal/config/*.go internal/desktop/*
 SOURCES  := $(wildcard $(FRONTEND)/*.html $(FRONTEND)/*.js $(FRONTEND)/*/index.html) \
             $(shell find $(FRONTEND)/src -type f 2>/dev/null)
 
-.PHONY: build gpui-build eval front front-check probe-check trial-check trial-run comment-check proto proto-check test race vet fmt check app archive dist deb deb-check headless headless-check install uninstall clean
+.PHONY: build gpui-build server-build server-binary gpui-boundary-check eval front front-check probe-check trial-check trial-run comment-check proto proto-check test race vet fmt check app archive dist deb deb-check headless headless-check install uninstall clean
 
 # The embedded asset tree is generated, and //go:embed fails to compile against
 # a directory with nothing in it — so every Go target below depends on `front`.
@@ -50,8 +50,17 @@ $(SHARE): $(FRONTEND)/node_modules $(BRIDGE) $(SOURCES)
 build: front
 	go build -o $(BIN) .
 
+server-build: $(SHARE)
+	$(MAKE) server-binary
+
+server-binary:
+	CGO_ENABLED=0 go build -tags headless -o qrouton-server .
+
+gpui-boundary-check: $(SHARE)
+	QROUTON_BUILD="$$(git rev-parse HEAD)" ./build/gpui-boundary.sh
+
 gpui-build:
-	cd trial && cargo build --locked --release
+	cd trial && QROUTON_BUILD="$${QROUTON_BUILD:-$$(git rev-parse HEAD)}" cargo build --locked --release
 	install -m 755 trial/target/release/qrouton-gpui ./qrouton-gpui.new
 	mv -f ./qrouton-gpui.new ./qrouton-gpui
 
@@ -149,6 +158,6 @@ uninstall:
 	rm -f $(BINDIR)/$(BIN)
 
 clean:
-	rm -f $(BIN) $(EVAL) qrouton-gpui qrouton-gpui.new
+	rm -f $(BIN) $(EVAL) qrouton-server qrouton-gpui qrouton-gpui.new
 	rm -rf internal/desktop/assets internal/share/assets $(FRONTEND)/node_modules
 	rm -rf dist

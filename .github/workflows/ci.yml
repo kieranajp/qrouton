@@ -129,7 +129,7 @@ jobs:
             ~/.cargo/registry/cache/
             ~/.cargo/git/db/
             probe/target/
-          key: cargo-probe-${{ runner.os }}-${{ hashFiles('probe/Cargo.lock') }}-${{ hashFiles('probe/src/**', 'probe/build.rs', 'proto/**') }}
+          key: cargo-probe-${{ runner.os }}-${{ hashFiles('probe/Cargo.lock') }}-${{ hashFiles('probe/src/**', 'rpc-rs/**', 'proto/**') }}
           restore-keys: |
             cargo-probe-${{ runner.os }}-${{ hashFiles('probe/Cargo.lock') }}-
             cargo-probe-${{ runner.os }}-

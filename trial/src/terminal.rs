@@ -7,7 +7,7 @@ use alacritty_terminal::{
     term::Config,
     vte::ansi::{Processor, Rgb},
 };
-use qrouton_probe::v1;
+use qrouton_rpc::v1;
 use std::sync::{Arc, Mutex, mpsc};
 
 const ACK_STEP: u64 = 64 * 1024;
@@ -33,6 +33,15 @@ impl Dimensions for Size {
     }
     fn columns(&self) -> usize {
         self.cols
+    }
+}
+
+impl Size {
+    pub fn from_pty(size: &v1::TerminalSize) -> Option<Self> {
+        (size.cols > 0 && size.rows > 0).then(|| Self {
+            cols: size.cols.max(2) as usize,
+            rows: size.rows as usize,
+        })
     }
 }
 
@@ -62,6 +71,7 @@ pub struct Screen {
     parser: Processor,
     replies: mpsc::Receiver<Event>,
     pub size: Size,
+    announced: bool,
 }
 
 impl Screen {
@@ -72,10 +82,17 @@ impl Screen {
             parser: Processor::new(),
             replies,
             size,
+            announced: false,
         }
     }
 
-    pub fn resize(&mut self, size: Size) {
+    pub fn fit(&mut self, size: Size) {
+        if !self.announced {
+            self.resize(size)
+        }
+    }
+
+    fn resize(&mut self, size: Size) {
         if self.size != size {
             self.size = size;
             self.term.resize(size);
@@ -194,6 +211,8 @@ pub struct Terminal {
     pub pane: Pane,
     pub next: Option<u64>,
     revision: u64,
+    released: u64,
+    stream_generation: u64,
     acked: u64,
 }
 
@@ -220,6 +239,8 @@ impl Terminal {
             },
             next: None,
             revision: 0,
+            released: 0,
+            stream_generation: 0,
             acked: 0,
         }
     }
@@ -243,10 +264,31 @@ impl Terminal {
         }
     }
 
-    pub fn control(&mut self, lifetime: &str, revision: u64, generation: u64) {
-        if lifetime == self.pane.target.lifetime && revision > self.revision {
-            self.revision = revision;
-            self.pane.target.generation = generation;
+    pub fn acquired(&mut self, grant: v1::AcquireControlResponse) {
+        self.revision = grant.revision;
+        self.pane.target.generation = grant.generation;
+    }
+
+    pub fn release(&mut self) -> u64 {
+        self.released = self.revision;
+        std::mem::take(&mut self.pane.target.generation)
+    }
+
+    pub fn control(&mut self, change: &v1::TerminalControl) {
+        if change.lifetime != self.pane.target.lifetime {
+            return;
+        }
+        let mut screen = self.pane.screen.lock().unwrap();
+        let size = change.size.as_ref().and_then(Size::from_pty);
+        screen.announced = size.is_some();
+        if let Some(size) = size {
+            screen.resize(size)
+        }
+        // An acquire can return while earlier output is still in the stream.
+        self.stream_generation = change.generation;
+        if change.revision >= self.revision && change.revision > self.released {
+            self.revision = change.revision;
+            self.pane.target.generation = change.generation;
         }
     }
 
@@ -265,11 +307,16 @@ impl Terminal {
         self.pane.started |= !out.data.is_empty();
         let mut screen = self.pane.screen.lock().unwrap();
         if out.reset {
-            *screen = Screen::new(screen.size);
+            *screen = Screen {
+                announced: screen.announced,
+                ..Screen::new(screen.size)
+            };
             self.pane.exit = None;
             self.acked = out.offset;
         }
-        let reply = self.pane.writable() && (!out.replay || out.first);
+        let reply = self.pane.writable()
+            && self.stream_generation == target.generation
+            && (!out.replay || out.first);
         let replies = screen.parse(&out.data, reply);
         let next = out.offset + out.data.len() as u64;
         self.next = Some(next);
@@ -336,10 +383,20 @@ mod tests {
         assert_eq!(screen.text().trim(), "2Jfresh");
     }
 
+    fn control(lifetime: &str, revision: u64, generation: u64, cols: i32) -> v1::TerminalControl {
+        v1::TerminalControl {
+            lifetime: lifetime.into(),
+            revision,
+            generation,
+            size: (cols > 0).then_some(v1::TerminalSize { cols, rows: 24 }),
+            ..Default::default()
+        }
+    }
+
     #[test]
     fn old_grants_and_ordinary_replay_cannot_answer_terminal_queries() {
         let mut t = terminal();
-        t.control("one", 4, 4);
+        t.control(&control("one", 4, 4, 80));
         let query = b"\x1b[6n";
         let reply = |out| match out {
             Output::Parsed { replies, .. } => replies,
@@ -352,9 +409,9 @@ mod tests {
             ..chunk(0, query)
         };
         assert_eq!(reply(t.output(&first)), b"\x1b[1;1R");
-        t.control("one", 5, 0);
-        t.control("one", 4, 4);
-        t.control("other", 7, 7);
+        t.control(&control("one", 5, 0, 80));
+        t.control(&control("one", 4, 4, 80));
+        t.control(&control("other", 7, 7, 80));
         t.attached(v1::AttachResponse {
             lifetime: "one".into(),
             generation: 3,
@@ -369,6 +426,56 @@ mod tests {
             }),
             Output::Skip
         ));
+    }
+
+    #[test]
+    fn failed_resize_restores_the_same_revision_without_reviving_a_released_grant() {
+        let mut t = terminal();
+        let size = |cols| Size { cols, rows: 24 };
+        t.control(&control("one", 7, 7, 80));
+        t.control(&control("one", 7, 0, 120));
+        assert!(!t.pane.writable());
+        {
+            let mut observer = t.pane.screen.lock().unwrap();
+            observer.fit(size(40));
+            assert_eq!(observer.size, size(120));
+        }
+        t.control(&control("one", 7, 7, 80));
+        assert!(t.pane.writable());
+        assert_eq!(t.pane.screen.lock().unwrap().size, size(80));
+        t.release();
+        t.control(&control("one", 7, 7, 80));
+        assert!(!t.pane.writable());
+        t.control(&control("one", 8, 0, 0));
+        let mut observer = t.pane.screen.lock().unwrap();
+        observer.fit(size(40));
+        assert_eq!(observer.size, size(40));
+    }
+
+    #[test]
+    fn only_the_new_driver_answers_a_query_spanning_a_same_size_transfer() {
+        let (mut old, mut new) = (terminal(), terminal());
+        let reply =
+            |term: &mut Terminal, offset, data: &[u8]| match term.output(&chunk(offset, data)) {
+                Output::Parsed { replies, .. } => replies,
+                _ => panic!("missing query"),
+            };
+        old.control(&control("one", 1, 1, 80));
+        new.control(&control("one", 1, 0, 80));
+        new.acquired(v1::AcquireControlResponse {
+            generation: 2,
+            revision: 2,
+        });
+        for t in [&mut old, &mut new] {
+            reply(t, 0, b"x");
+        }
+        let query = b"\x1b[6n\x1b[6";
+        assert_eq!(reply(&mut old, 1, query), b"\x1b[1;2R");
+        assert!(reply(&mut new, 1, query).is_empty());
+        old.control(&control("one", 2, 0, 80));
+        new.control(&control("one", 2, 2, 80));
+        assert!(reply(&mut old, 8, b"n").is_empty());
+        assert_eq!(reply(&mut new, 8, b"n"), b"\x1b[1;2R");
     }
 
     #[test]

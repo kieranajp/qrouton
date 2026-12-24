@@ -40,7 +40,15 @@ impl Workbench {
                 let next = updates.borrow_and_update().clone();
                 if this
                     .update(cx, |this, cx| {
+                        let epoch = this.view.epoch;
                         if this.view.accept(next) {
+                            if this.view.epoch != epoch
+                                || matches!(this.view.status, State::Error(_))
+                            {
+                                this.composition = Composition::default();
+                                this.selecting = None;
+                                this.warning = None;
+                            }
                             cx.notify();
                         }
                     })
@@ -369,7 +377,7 @@ impl Render for Workbench {
                 ))
                 .child(div().text_color(rgb(color)).child(status));
         if matches!(self.view.status, State::Connected) && self.view.current().is_some() {
-            if self.view.mode == Mode::Attach
+            if self.view.mode != Mode::Fixture
                 && let Some(pane) = self.view.current().filter(|p| p.ready())
             {
                 let target = pane.target.clone();

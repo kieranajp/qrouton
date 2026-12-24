@@ -4192,20 +4192,19 @@ dependencies = [
  "gpui",
  "gpui_platform",
  "libc",
- "qrouton-probe",
+ "qrouton-rpc",
  "tempfile",
  "tokio",
  "tonic",
 ]
 
 [[package]]
-name = "qrouton-probe"
+name = "qrouton-rpc"
 version = "0.1.0"
 dependencies = [
  "hyper-util",
  "prost",
  "prost-types",
- "serde_json",
  "tokio",
  "tonic",
  "tonic-build",

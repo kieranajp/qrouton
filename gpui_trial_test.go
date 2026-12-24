@@ -151,9 +151,25 @@ func TestGPUITrial(t *testing.T) {
 		return
 	}
 
-	tests := exec.CommandContext(ctx, binary, "--format", "pretty")
+	dir, err := os.MkdirTemp(filepath.Dir(binary), "workbench-")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.RemoveAll(dir) })
+	client := filepath.Join(dir, gpuiName)
+	if err := os.Link(binary, client); err != nil {
+		t.Fatal(err)
+	}
+	resolver := `#!/bin/sh
+[ "$#" = 1 ] && [ "$1" = --gpui-endpoint ] || exit 1
+printf '%s' "$QROUTON_TRIAL_REPLACE.next.grpc"
+`
+	if err := os.WriteFile(filepath.Join(dir, appName), []byte(resolver), 0700); err != nil {
+		t.Fatal(err)
+	}
+	tests := exec.CommandContext(ctx, client, "--format", "pretty")
 	tests.Env = append(os.Environ(), "QROUTON_TRIAL_SOCKET="+path)
-	for _, name := range []string{"OTHER", "TERMINALS", "IDLE", "HANDOFF", "RETRY"} {
+	for _, name := range []string{"OTHER", "TERMINALS", "IDLE", "HANDOFF", "RETRY", "REPLACE", "NEXT"} {
 		tests.Env = append(tests.Env, "QROUTON_TRIAL_"+name+"="+trialDaemon(t, ctx))
 	}
 	var result bytes.Buffer
@@ -170,6 +186,7 @@ func TestGPUITrial(t *testing.T) {
 		"attach_selects_only_loaded_sessions_and_never_starts_an_idle_provider",
 		"explicit_takeover_fences_stale_input_and_reopening_observes_the_same_child",
 		"retry_during_grace_releases_the_retained_grant_and_resumes_as_observer",
+		"replacement_socket_discards_drafts_and_requires_explicit_resume",
 		"paced_shell_reaches_the_last_byte_before_exit_and_only_explicit_close_removes_it",
 	} {
 		if !bytes.Contains(result.Bytes(), []byte("test "+name+" ... ok\n")) {

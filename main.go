@@ -42,56 +42,36 @@ func main() {
 }
 
 func commandLine() *cli.App {
-	return &cli.App{
+	app := &cli.App{
 		Name:        appName,
 		Usage:       appUsage,
 		Description: appDescription,
 		Version:     version,
 		Flags: []cli.Flag{
-			&cli.StringFlag{Name: desktopFlag, Usage: desktopFlagUsage, Value: desktopWails},
-			&cli.BoolFlag{Name: attachFlag, Usage: attachFlagUsage},
 			&cli.StringFlag{Name: runnerFlag, Usage: runnerFlagUsage},
 			&cli.StringFlag{Name: linearIssueFlag, Usage: linearIssueFlagUsage},
 			&cli.StringFlag{Name: ticketFlag, Usage: ticketFlagUsage},
 			&cli.StringFlag{Name: workbenchSpecFlag, Hidden: true},
 		},
 		Commands: []*cli.Command{mcpcmd.Command, agenteventcmd.EventCommand, agenteventcmd.NoticeCommand, agentcmd.Command, modecmd.Command, shellcmd.Command, possessCommand},
-		Before:   validateDesktop,
 		Action:   open,
 	}
-}
-
-func validateDesktop(c *cli.Context) error {
-	if c.Bool(attachFlag) || c.String(desktopFlag) == desktopGPUI {
-		if c.String(desktopFlag) != desktopGPUI || !c.Bool(attachFlag) {
-			return errGPUIAttachOnly
-		}
-		if c.NArg() != 0 || c.IsSet(ticketFlag) || c.IsSet(linearIssueFlag) || c.IsSet(runnerFlag) || c.IsSet(workbenchSpecFlag) {
-			return errGPUIAttachOptions
-		}
-		return nil
-	}
-	if c.IsSet(desktopFlag) && c.String(desktopFlag) != desktopWails {
-		return errDesktop
-	}
-	return nil
+	configureDesktop(app)
+	return app
 }
 
 // open is the default action: the workbench, on the dashboard. Assembling a
 // session is the window's own job.
 func open(c *cli.Context) error {
-	if c.Bool(attachFlag) && !hasWindow {
-		return errNoWindow
-	}
-	if c.Bool(attachFlag) {
-		return attachGPUI()
-	}
 	if spec := c.String(workbenchSpecFlag); spec != "" {
 		return workbenchProcess(spec)
 	}
-	if !hasWindow {
-		return errNoWindow
-	}
+	return openDesktop(c)
+}
+
+type startDesktop func(launch.WorkbenchSpec, []string) error
+
+func launchDesktop(c *cli.Context, start startDesktop) error {
 	if arg := c.Args().First(); arg != "" {
 		return fmt.Errorf("%w: %q", errNoSessionArguments, arg)
 	}
@@ -99,7 +79,7 @@ func open(c *cli.Context) error {
 	if err != nil {
 		return err
 	}
-	return workbench.WithLaunchLock(func() error { return openLocked(c, reference, prompt) })
+	return workbench.WithLaunchLock(func() error { return openLocked(c, reference, prompt, start) })
 }
 
 // offeredTicket is the ticket this invocation is opening on, canonical and ready
@@ -120,7 +100,7 @@ func offeredTicket(c *cli.Context) (string, string, error) {
 	return canonical, prompt, nil
 }
 
-func openLocked(c *cli.Context, offered, prompt string) error {
+func openLocked(c *cli.Context, offered, prompt string, start startDesktop) error {
 	discovery, answer, err := takeRunning(c.String(runnerFlag), offered != "", fromTerminal())
 	if err != nil {
 		return err
@@ -149,14 +129,14 @@ func openLocked(c *cli.Context, offered, prompt string) error {
 				return nil
 			}
 		}
-		return detachProcess(launch.WorkbenchSpec{Socket: socket, Runner: answer.Runner, Notices: answer.Notes}, os.Environ())
+		return start(launch.WorkbenchSpec{Socket: socket, Runner: answer.Runner, Notices: answer.Notes}, os.Environ())
 	}
 	spec, err := freshDaemon(c.String(runnerFlag))
 	if err != nil {
 		return err
 	}
 	spec.Ticket, spec.TicketPrompt = offered, prompt
-	return detachProcess(spec, os.Environ())
+	return start(spec, os.Environ())
 }
 
 // takeRunning presents this launch to the daemon already running, if there is
@@ -244,6 +224,10 @@ func editorFor(cfg *config.Config) launch.EditorCommand {
 
 // The daemon and each window have separate process groups and readiness checks.
 func detach(spec launch.WorkbenchSpec, env []string) error {
+	return detachWith(spec, env, openWindow)
+}
+
+func detachWith(spec launch.WorkbenchSpec, env []string, window func(string, launch.WorkbenchSpec, []string) error) error {
 	bin, err := os.Executable()
 	if err != nil {
 		return err
@@ -258,7 +242,7 @@ func detach(spec launch.WorkbenchSpec, env []string) error {
 		}
 		spec.Daemon, spec.Ticket, spec.TicketPrompt = false, "", ""
 	}
-	return openWindow(bin, spec, env)
+	return window(bin, spec, env)
 }
 
 func startDaemon(bin string, spec launch.WorkbenchSpec, env []string) error {
