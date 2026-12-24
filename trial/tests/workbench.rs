@@ -676,3 +676,275 @@ async fn paced_shell_reaches_the_last_byte_before_exit_and_only_explicit_close_r
     assert_eq!(left.surfaces.tabs.len(), 1);
     reopened.shutdown().await;
 }
+
+fn plan_path(view: &View) -> String {
+    view.chrome
+        .documents
+        .iter()
+        .find(|doc| doc.id == "P1")
+        .unwrap()
+        .path
+        .clone()
+}
+
+fn diff_id(view: &View) -> Option<&str> {
+    view.documents
+        .iter()
+        .find(|(_, doc)| doc.format == "diff")
+        .map(|(id, _)| id.as_str())
+}
+
+#[tokio::test]
+async fn nested_agent_activity_and_repository_roles_survive_a_snapshot() {
+    const SOCKET: &str = "QROUTON_TRIAL_TREE";
+    let mut client = Desktop::open(SOCKET, "harbour").await;
+    let active = client
+        .wait(|v| {
+            v.tree
+                .nodes
+                .iter()
+                .any(|node| node.id == "retry" && node.parent == "refunds")
+        })
+        .await;
+    assert_eq!(active.tree.provider, "codex");
+    assert!(active.chrome.documents.iter().any(|doc| doc.id == "R1"));
+    assert!(
+        active
+            .chrome
+            .repos
+            .iter()
+            .any(|r| r.role == "editing" && r.name.ends_with("billing"))
+    );
+    assert!(
+        active
+            .chrome
+            .repos
+            .iter()
+            .any(|r| r.role == "reference" && r.name.ends_with("gateway"))
+    );
+    let mut observer = Desktop::dashboard(SOCKET, Mode::Attach).await;
+    let snapshot = observer.choose("harbour").await;
+    assert!(
+        snapshot
+            .tree
+            .nodes
+            .iter()
+            .any(|node| node.id == "retry" && node.parent == "refunds")
+    );
+    let rejected = observer.choose("orchard").await;
+    assert_eq!(rejected.chrome.slug, "harbour");
+    assert!(rejected.notice.is_some());
+    let dashboard = observer.choose("").await;
+    assert!(
+        dashboard.tree.nodes.is_empty()
+            && dashboard.surfaces.tabs.is_empty()
+            && dashboard.documents.is_empty()
+    );
+    observer.shutdown().await;
+    client.shutdown().await;
+}
+
+#[tokio::test]
+async fn two_views_share_tab_order_and_close_but_keep_their_own_selection() {
+    const SOCKET: &str = "QROUTON_TRIAL_TABS";
+    let mut left = Desktop::open(SOCKET, "harbour").await;
+    let mut right = Desktop::open(SOCKET, "harbour").await;
+    let initial = left.wait(|v| diff_id(v).is_some()).await;
+    let diff = diff_id(&initial).unwrap().to_owned();
+    left.send(Action::Select(diff.clone()));
+    left.wait(|v| v.selected_tab() == Some(&diff)).await;
+    right.send(Action::OpenDocument(plan_path(&initial), None));
+    let opened = right
+        .wait(|v| {
+            v.selected_tab().is_some_and(|id| {
+                v.documents
+                    .get(id)
+                    .is_some_and(|doc| doc.source == plan_path(&initial))
+            })
+        })
+        .await;
+    let plan = opened.selected_tab().unwrap().to_owned();
+    right.send(Action::Reorder(plan.clone(), 1));
+    let shared = left
+        .wait(|v| v.surfaces.tabs.get(1).is_some_and(|t| t.id == plan))
+        .await;
+    assert!(shared.surfaces.tabs[0].pinned);
+    assert_eq!(shared.selected_tab(), Some(diff.as_str()));
+    assert_eq!(shared.active, shared.chrome.terminal);
+    left.send(Action::Close(plan.clone()));
+    let closed = right.wait(|v| !v.can_close(&plan)).await;
+    assert_ne!(closed.selected_tab(), Some(plan.as_str()));
+    assert!(!closed.documents.contains_key(&plan));
+    left.shutdown().await;
+    right.shutdown().await;
+}
+
+#[tokio::test]
+async fn ordered_document_updates_keep_per_client_positions_and_ignore_late_content() {
+    const SOCKET: &str = "QROUTON_TRIAL_DOCUMENT";
+    let mut client = Desktop::open(SOCKET, "harbour").await;
+    let path = plan_path(&client.views.borrow());
+    client.send(Action::OpenDocument(path.clone(), Some(3)));
+    let opened = client
+        .wait(|v| {
+            v.selected_tab()
+                .is_some_and(|id| v.documents.get(id).is_some_and(|doc| doc.line == 3))
+        })
+        .await;
+    let id = opened.selected_tab().unwrap().to_owned();
+    let mut observer = Desktop::open(SOCKET, "harbour").await;
+    observer.send(Action::OpenDocument(path.clone(), Some(7)));
+    observer
+        .wait(|v| v.documents.get(&id).is_some_and(|doc| doc.line == 7))
+        .await;
+    client.send(Action::OpenDocument(path.clone(), Some(5)));
+    client
+        .wait(|v| {
+            v.documents[&id].line == 5 && v.documents[&id].focus > opened.documents[&id].focus
+        })
+        .await;
+    let socket = PathBuf::from(env::var_os(SOCKET).unwrap());
+    let file = socket
+        .parent()
+        .unwrap()
+        .join("harbour")
+        .join("thoughts/shared/plans/P1-refunds.md");
+    std::fs::write(file, "# Revised plan\n\n1\n2\n3\n4\n5\n").unwrap();
+    let revised = client
+        .wait(|v| v.documents[&id].text.contains("Revised plan"))
+        .await;
+    let other = observer
+        .wait(|v| v.documents[&id].text.contains("Revised plan"))
+        .await;
+    assert_eq!(revised.documents[&id].line, 5);
+    assert_eq!(other.documents[&id].line, 7);
+    let mut reader = Session::default();
+    let mut conn = reader.connect(&socket).await.unwrap();
+    reader.show(&mut conn, "harbour".into()).await.unwrap();
+    let seq = conn.snapshot(None).await.unwrap().seq + 10;
+    let content = |seq, doc| v1::Event {
+        seq,
+        payload: Some(Payload::WindowContent(v1::WindowContent {
+            id: id.clone(),
+            document: Some(doc),
+        })),
+    };
+    assert!(
+        reader
+            .apply(&mut conn, content(seq, (*revised.documents[&id]).clone()))
+            .await
+            .unwrap()
+    );
+    assert!(
+        !reader
+            .apply(
+                &mut conn,
+                content(seq - 1, (*opened.documents[&id]).clone())
+            )
+            .await
+            .unwrap()
+    );
+    assert!(reader.view.documents[&id].text.contains("Revised plan"));
+    reader.show(&mut conn, "orchard".into()).await.unwrap();
+    assert!(
+        !reader
+            .apply(
+                &mut conn,
+                content(seq + 100, (*opened.documents[&id]).clone())
+            )
+            .await
+            .unwrap()
+    );
+    assert!(reader.view.documents.is_empty());
+    observer.shutdown().await;
+    client.shutdown().await;
+}
+
+#[tokio::test]
+async fn background_failure_and_review_keep_provider_focus_but_never_redirect_shell_input() {
+    let mut client = Desktop::open("QROUTON_TRIAL_BACKGROUND", "harbour").await;
+    let provider = client.target();
+    client.send(Action::Write(provider.clone(), b"draft".to_vec()));
+    let failed = client
+        .wait(|v| {
+            v.surfaces.tabs.iter().any(|t| t.status == "failed")
+                && text(v).contains("draft")
+                && diff_id(v).is_some()
+        })
+        .await;
+    assert_eq!(
+        failed.selected_tab(),
+        Some(failed.surfaces.tabs[0].id.as_str())
+    );
+    assert!(
+        failed.documents[diff_id(&failed).unwrap()]
+            .text
+            .contains("+\treceipts.Save")
+    );
+    let command = failed
+        .surfaces
+        .tabs
+        .iter()
+        .find(|t| t.status == "failed")
+        .unwrap()
+        .id
+        .clone();
+    client.send(Action::Write(
+        provider.clone(),
+        b" continued\rreview\r".to_vec(),
+    ));
+    client
+        .wait(|v| {
+            text(v).contains("received draft continued")
+                && v.selected_tab().is_some_and(|id| {
+                    v.documents
+                        .get(id)
+                        .is_some_and(|doc| doc.text.contains("before merging"))
+                })
+        })
+        .await;
+    assert_eq!(client.target(), provider);
+    client.send(Action::Select(command.clone()));
+    let terminal = client
+        .wait(|v| {
+            v.active == provider.id
+                && v.selected_tab() == Some(command.as_str())
+                && v.panes
+                    .iter()
+                    .any(|pane| pane.target.id == command && pane.exit == Some(7))
+        })
+        .await;
+    assert_eq!(terminal.panes.len(), 2);
+    assert!(
+        terminal
+            .panes
+            .iter()
+            .any(|pane| pane.target.id == provider.id)
+    );
+    client.send(Action::NewShell);
+    let shell = client
+        .wait(|v| v.active != provider.id && v.current().is_some_and(|p| p.writable()))
+        .await;
+    client.send(Action::OpenDocument(plan_path(&shell), None));
+    let displaced = client
+        .wait(|v| {
+            v.selected_tab()
+                .is_some_and(|id| v.documents.contains_key(id))
+        })
+        .await;
+    assert!(displaced.current().is_none());
+    let provider = displaced
+        .panes
+        .iter()
+        .find(|p| p.target.id == provider.id)
+        .unwrap();
+    assert!(!provider.writable());
+    client.send(Action::Activate(provider.target.clone()));
+    client
+        .wait(|v| {
+            v.current()
+                .is_some_and(|p| p.target.id == provider.target.id && p.writable())
+        })
+        .await;
+    client.shutdown().await;
+}

@@ -230,10 +230,18 @@ impl Terminals {
         }
         let focus = if let Some(id) = selected.filter(|id| wanted.iter().any(|t| t == id)) {
             id.to_owned()
-        } else if enter || !wanted.contains(&self.active) {
+        } else if enter {
+            conversation
+        } else if wanted.contains(&self.active) {
+            self.active.clone()
+        } else if self
+            .cache
+            .get(&self.active)
+            .is_some_and(|t| t.pane.exit.is_some())
+        {
             conversation
         } else {
-            self.active.clone()
+            String::new()
         };
         if focus != self.active {
             self.release(conn, view).await?;

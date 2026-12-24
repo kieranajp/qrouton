@@ -33,10 +33,10 @@ between windows.
 Select a loaded session to watch its provider. You can select and copy text
 while Wails keeps control. Choose **Take Control** to type, paste or resize the
 provider terminal. Choose **Release** to give it back. A click only focuses a
-pane. **+ New Shell** starts a separate shell in the real session. Switching
+pane. **+ Shell** starts a separate shell in the real session. Switching
 panes releases the old one. Use **Take Control** again when you return.
 
-Close the window or choose **Quit** to leave the provider and shells running.
+Close the window or choose **Settings → Quit** to leave the provider and shells running.
 The × on a shell tab closes the tab and can stop the process. Return to the
 open Wails window or run `./qrouton --desktop wails` and select the session.
 Plain `./qrouton` also opens Wails. Use it for setup, session creation,
@@ -47,14 +47,29 @@ launch or starts a provider. It refuses runner overrides and ticket links.
 Observers follow the current terminal size when the daemon supplies it.
 The protocol lacks historical sizes, so replay after resize may wrap differently.
 
+## Follow the work
+
+Overview shows the agents, repository roles, measured changes and documents.
+Open a plan and use its split button to keep it beside a diff in a wide window.
+Choose **Raw patch** for the complete diff. In a narrow window the terminal
+sits below the tabs. Use **…** to reach hidden tabs and move or close them.
+
+From a Linux terminal, Ctrl+Shift+K switches sessions and Ctrl+Shift+F
+searches the selected document. Outside the terminal use Ctrl+K and Ctrl+F.
+On macOS use ⌘K and ⌘F. Escape returns to the previous input target.
+If a document hides the shell you were typing in, click the terminal you
+want to use next.
+
 ## Try a disposable workbench
 
 Run `make trial-run` from the repository root. The trial opens a dashboard on a
-private Go daemon. Click **harbour** or **orchard** to see its tabs. Close the
+private Go daemon. Choose **Prevent duplicate refunds in Harbour**
+to see a plan, research, a patch and a failing command. Close the
 window or use **Quit** to stop the fixture and remove its temporary directories.
-The fixture uses a shell that echoes input in place of a coding agent.
+The fixture echoes input in place of a coding agent. Enter `review` in
+Harbour to open a document while keeping the provider keyboard focus.
 
-Choose **+ New Shell** to start a real interactive shell in the temporary
+Choose **+ Shell** to start a real interactive shell in the temporary
 session. In this fixture, clicking a pane requests control when it is free.
 If another window controls that terminal you can
 select and copy, and Paste stays disabled. Drag the divider to resize. The ×

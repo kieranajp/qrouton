@@ -1,3 +1,4 @@
+use crate::terminal::{Pane, Size, palette};
 use crate::window::Workbench;
 use alacritty_terminal::{
     grid::Scroll,
@@ -8,18 +9,11 @@ use gpui::{
     App, Bounds, Context, CursorStyle, ElementInputHandler, FontWeight, MouseButton, Pixels, Point,
     TextAlign, TextRun, Window, canvas, div, fill, font, point, prelude::*, px, rgb, size,
 };
-use qrouton_gpui::{
-    session::Action,
-    terminal::{Pane, Size, palette},
-};
 use std::{cell::Cell, rc::Rc};
 
-const FONTSIZE: f32 = 14.;
+const FONTSIZE: f32 = 12.5;
 const HEIGHT: f32 = 20.;
-#[cfg(target_os = "macos")]
-const FONT: &str = "Menlo";
-#[cfg(not(target_os = "macos"))]
-const FONT: &str = "DejaVu Sans Mono";
+use crate::theme::MONO as FONT;
 
 #[derive(Clone, Copy, Default)]
 struct Layout {
@@ -86,17 +80,17 @@ fn paint(
             std::mem::swap(&mut fg, &mut bg);
         }
         if content.selection.is_some_and(|s| s.contains(cell.point)) {
-            bg = 0x345779;
+            bg = crate::theme::EDGE;
             fg = 0xffffff;
         }
         if cursor.point == cell.point {
             caret = rect;
             if active && pane.writable() && cursor.shape != CursorShape::Hidden {
-                bg = 0x79dcb7;
-                fg = 0x15181e;
+                bg = 0xf4dbd6;
+                fg = crate::theme::TERMINAL;
             }
         }
-        if bg != 0x11151c {
+        if bg != crate::theme::TERMINAL {
             window.paint_quad(fill(rect, rgb(bg)));
         }
         if flags.intersects(Flags::ALL_UNDERLINES) {
@@ -148,6 +142,7 @@ pub fn grid(
     let handle = workbench.focus.clone();
     let entity = cx.entity();
     let target = pane.target.clone();
+    let menu_target = target.clone();
     let selecting_id = target.id.clone();
     let screen = pane.screen.clone();
     let selecting = screen.clone();
@@ -158,16 +153,24 @@ pub fn grid(
         .flex_1()
         .min_h_0()
         .overflow_hidden()
-        .bg(rgb(0x11151c))
+        .bg(rgb(crate::theme::TERMINAL))
         .cursor(CursorStyle::IBeam)
         .on_mouse_down(
             MouseButton::Left,
             cx.listener(move |this, e: &gpui::MouseDownEvent, window, cx| {
-                this.focus.focus(window, cx);
+                this.activate(target.clone(), window, cx);
                 let (col, row) = down.get().cell(e.position);
                 screen.lock().unwrap().select(col, row, true);
                 this.selecting = Some(target.id.clone());
-                this.dispatch(Action::Activate(target.clone()), cx);
+                cx.notify();
+            }),
+        )
+        .on_mouse_down(
+            MouseButton::Right,
+            cx.listener(move |this, e: &gpui::MouseDownEvent, _, cx| {
+                use crate::commands::{Address, Destination, Popup};
+                let target = Destination::Terminal(menu_target.clone());
+                this.popup = Some(Popup::Edit(e.position, Address::new(&this.view, target)));
                 cx.notify();
             }),
         )

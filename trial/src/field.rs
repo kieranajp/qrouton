@@ -1,0 +1,293 @@
+use crate::{theme::*, window::Workbench};
+use gpui::{
+    Bounds, ElementInputHandler, MouseButton, Pixels, Point, Role, ShapedLine, TextAlign, TextRun,
+    UTF16Selection, canvas, fill, point, prelude::*, px, rgb, size,
+};
+use std::{cell::RefCell, ops::Range, rc::Rc};
+use unicode_segmentation::UnicodeSegmentation;
+
+#[derive(Default, Clone)]
+struct Edit {
+    text: String,
+    anchor: usize,
+    caret: usize,
+}
+
+#[derive(Default)]
+pub struct Field {
+    edit: Edit,
+    undo: Vec<Edit>,
+    redo: Vec<Edit>,
+    marked: Option<Range<usize>>,
+    layout: Rc<RefCell<Option<(Bounds<Pixels>, ShapedLine)>>>,
+    pub dragging: bool,
+}
+
+fn utf8(text: &str, offset: usize) -> usize {
+    let mut units = 0;
+    for (i, c) in text.char_indices() {
+        if units >= offset {
+            return i;
+        }
+        units += c.len_utf16();
+    }
+    text.len()
+}
+
+impl Field {
+    pub fn text(&self) -> &str {
+        &self.edit.text
+    }
+    pub fn composing(&self) -> bool {
+        self.marked.is_some()
+    }
+    pub fn unmark(&mut self) {
+        self.marked = None;
+    }
+    pub fn selection(&self) -> Range<usize> {
+        let Edit { anchor, caret, .. } = self.edit;
+        anchor.min(caret)..anchor.max(caret)
+    }
+    pub fn selected(&self) -> &str {
+        &self.text()[self.selection()]
+    }
+    fn units(&self, r: Range<usize>) -> Range<usize> {
+        let len = |i| self.text()[..i].encode_utf16().count();
+        len(r.start)..len(r.end)
+    }
+    fn bytes(&self, r: Range<usize>) -> Range<usize> {
+        let start = utf8(self.text(), r.start);
+        start..utf8(self.text(), r.end).max(start)
+    }
+    pub fn range_text(&self, r: Range<usize>, actual: &mut Option<Range<usize>>) -> String {
+        let r = self.bytes(r);
+        *actual = Some(self.units(r.clone()));
+        self.text()[r].to_owned()
+    }
+    pub fn selected_range(&self) -> UTF16Selection {
+        UTF16Selection {
+            range: self.units(self.selection()),
+            reversed: self.edit.caret < self.edit.anchor,
+        }
+    }
+    pub fn select_range(&mut self, r: Range<usize>) {
+        let range = self.bytes(r);
+        self.edit.anchor = range.start;
+        self.edit.caret = range.end;
+    }
+    pub fn marked_range(&self) -> Option<Range<usize>> {
+        self.marked.clone().map(|r| self.units(r))
+    }
+    pub fn insert(
+        &mut self,
+        r: Option<Range<usize>>,
+        s: &str,
+        mark: bool,
+        selection: Option<Range<usize>>,
+    ) {
+        let range = r
+            .map(|r| self.bytes(r))
+            .or(self.marked.clone())
+            .unwrap_or_else(|| self.selection());
+        if !self.composing() {
+            if self.undo.len() == 100 {
+                self.undo.remove(0);
+            }
+            self.undo.push(self.edit.clone());
+            self.redo.clear();
+        }
+        let s = s.replace(['\n', '\r'], " ");
+        let start = range.start;
+        self.edit.text.replace_range(range, &s);
+        self.marked = (mark && !s.is_empty()).then_some(start..start + s.len());
+        let next = selection
+            .map(|r| utf8(&s, r.start)..utf8(&s, r.end))
+            .unwrap_or(s.len()..s.len());
+        self.edit.anchor = start + next.start;
+        self.edit.caret = start + next.end;
+    }
+    pub fn undo(&mut self, redo: bool) {
+        let (from, to) = if redo {
+            (&mut self.redo, &mut self.undo)
+        } else {
+            (&mut self.undo, &mut self.redo)
+        };
+        if let Some(edit) = from.pop() {
+            to.push(std::mem::replace(&mut self.edit, edit));
+        }
+    }
+    fn move_to(&mut self, pos: usize, extend: bool) {
+        if !extend {
+            self.edit.anchor = pos;
+        }
+        self.edit.caret = pos;
+    }
+    pub fn edit_key(&mut self, key: &str, shift: bool) -> bool {
+        let caret = self.edit.caret;
+        let selection = self.selection();
+        let range = match key {
+            "home" => 0,
+            "end" => self.text().len(),
+            "left" if !shift && !selection.is_empty() => selection.start,
+            "right" if !shift && !selection.is_empty() => selection.end,
+            "left" | "backspace" => self.text()[..caret]
+                .grapheme_indices(true)
+                .next_back()
+                .map(|(i, _)| i)
+                .unwrap_or(0),
+            "right" | "delete" => self.text()[caret..]
+                .graphemes(true)
+                .next()
+                .map_or(caret, |g| caret + g.len()),
+            _ => return false,
+        };
+        if matches!(key, "backspace" | "delete") {
+            if selection.is_empty() {
+                self.move_to(range, true);
+            }
+            if !self.selection().is_empty() {
+                self.insert(None, "", false, None)
+            }
+        } else {
+            self.move_to(range, shift);
+        }
+        true
+    }
+    pub fn select_all(&mut self) {
+        self.edit.anchor = 0;
+        self.edit.caret = self.text().len();
+    }
+    pub fn position(&self, p: Point<Pixels>) -> usize {
+        let layout = self.layout.borrow();
+        let Some((b, line)) = layout.as_ref() else {
+            return 0;
+        };
+        if self.text() != line.text.as_ref() {
+            return 0;
+        }
+        line.closest_index_for_x(p.x - b.left())
+    }
+    pub fn index(&self, p: Point<Pixels>) -> usize {
+        self.units(0..self.position(p)).end
+    }
+    pub fn bounds(&self, range: Range<usize>) -> Option<Bounds<Pixels>> {
+        let layout = self.layout.borrow();
+        let (b, line) = layout.as_ref()?;
+        let r = self.bytes(range);
+        if self.text() != line.text.as_ref() {
+            return None;
+        }
+        let start = line.x_for_index(r.start);
+        Some(Bounds::new(
+            point(b.left() + start, b.top()),
+            size((line.x_for_index(r.end) - start).max(px(1.)), b.size.height),
+        ))
+    }
+}
+
+impl Workbench {
+    pub(crate) fn search_box(
+        &self,
+        label: &'static str,
+        cx: &mut gpui::Context<Self>,
+    ) -> impl IntoElement + use<> {
+        let field = &self.field;
+        let text = field.text().to_owned();
+        let caret = field.edit.caret;
+        let selection = field.selection();
+        let marked = field.marked.clone();
+        let handle = self.focus.clone();
+        let entity = cx.entity();
+        let layout = field.layout.clone();
+        row()
+            .id("search")
+            .role(Role::SearchInput)
+            .aria_label(label)
+            .aria_placeholder(label)
+            .aria_value(text.clone())
+            .flex_1()
+            .min_w_0()
+            .h(px(30.))
+            .overflow_hidden()
+            .cursor(gpui::CursorStyle::IBeam)
+            .on_mouse_down(
+                MouseButton::Left,
+                cx.listener(|this, e: &gpui::MouseDownEvent, _, cx| {
+                    if !this.field.composing() {
+                        let pos = this.field.position(e.position);
+                        this.field.move_to(pos, e.modifiers.shift);
+                        this.field.dragging = true;
+                        cx.notify()
+                    }
+                }),
+            )
+            .on_mouse_down(
+                MouseButton::Right,
+                cx.listener(|this, e: &gpui::MouseDownEvent, _, cx| this.edit_menu(e.position, cx)),
+            )
+            .on_mouse_move(cx.listener(|this, e: &gpui::MouseMoveEvent, _, cx| {
+                if this.field.dragging && e.pressed_button == Some(MouseButton::Left) {
+                    let pos = this.field.position(e.position);
+                    this.field.move_to(pos, true);
+                    cx.notify()
+                }
+            }))
+            .child(
+                canvas(
+                    |_, _, _| (),
+                    move |bounds, _, window, cx| {
+                        window.handle_input(&handle, ElementInputHandler::new(bounds, entity), cx);
+                        let empty = text.is_empty();
+                        let shown = if empty { label.to_owned() } else { text };
+                        let run = TextRun {
+                            len: shown.len(),
+                            font: window.text_style().font(),
+                            color: rgb(if empty { DIM } else { TEXT }).into(),
+                            background_color: None,
+                            underline: None,
+                            strikethrough: None,
+                        };
+                        let line =
+                            window
+                                .text_system()
+                                .shape_line(shown.into(), px(15.), &[run], None);
+                        let x = line.x_for_index(caret);
+                        let origin = point(
+                            bounds.left() - (x - bounds.size.width + px(2.)).max(px(0.)),
+                            bounds.top() + px(4.),
+                        );
+                        if !selection.is_empty() {
+                            let left = line.x_for_index(selection.start);
+                            window.paint_quad(fill(
+                                Bounds::new(
+                                    point(origin.x + left, origin.y),
+                                    size(line.x_for_index(selection.end) - left, px(22.)),
+                                ),
+                                rgb(EDGE),
+                            ));
+                        }
+                        if let Some(r) = marked {
+                            let left = line.x_for_index(r.start);
+                            window.paint_quad(fill(
+                                Bounds::new(
+                                    point(origin.x + left, origin.y + px(21.)),
+                                    size(line.x_for_index(r.end) - left, px(1.)),
+                                ),
+                                rgb(BLUE),
+                            ));
+                        }
+                        let _ = line.paint(origin, px(22.), TextAlign::Left, None, window, cx);
+                        window.paint_quad(fill(
+                            Bounds::new(
+                                point(origin.x + x, origin.y + px(2.)),
+                                size(px(1.), px(18.)),
+                            ),
+                            rgb(BLUE),
+                        ));
+                        *layout.borrow_mut() = Some((Bounds::new(origin, bounds.size), line));
+                    },
+                )
+                .size_full(),
+            )
+    }
+}

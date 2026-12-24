@@ -13,7 +13,12 @@ qrouton-rpc = { path = "../rpc-rs" }
 tokio = { version = "1", features = ["macros", "rt-multi-thread", "sync", "time", "process"] }
 tonic = "0.12"
 
+unicode-segmentation = "1"
+regex = "1"
+
 [dev-dependencies]
+gpui = { version = "=0.3.0", features = ["test-support"] }
+prost = "0.13"
 tempfile = "3"
 
 [profile.dev]

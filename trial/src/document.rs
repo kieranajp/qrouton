@@ -1,0 +1,570 @@
+use crate::{strings, theme::*, window::Workbench};
+use gpui::{
+    Context, Div, FontWeight, HighlightStyle, ListAlignment, ListOffset, ListState, MouseButton,
+    Role, StyledText, div, list, prelude::*, px, rgb,
+};
+use qrouton_rpc::v1::Document;
+use std::{ops::Range, rc::Rc, sync::Arc};
+
+#[derive(Clone, Copy, PartialEq)]
+enum Style {
+    Body,
+    Heading(u8),
+    Code,
+    Metadata,
+    Added,
+    Removed,
+    Hunk,
+    File,
+}
+
+struct Line {
+    span: Range<usize>,
+    style: Style,
+    number: Option<usize>,
+}
+struct Source {
+    doc: Arc<Document>,
+    lines: Vec<Line>,
+    files: usize,
+    additions: usize,
+    deletions: usize,
+}
+
+fn hunk_start(header: &str) -> Option<(usize, usize)> {
+    let mut fields = header.strip_prefix("@@ ")?.split_whitespace();
+    let number = |field: &str| field.split(',').next()?.parse().ok();
+    Some((
+        number(fields.next()?.strip_prefix('-')?)?,
+        number(fields.next()?.strip_prefix('+')?)?,
+    ))
+}
+
+impl Source {
+    fn new(doc: Arc<Document>) -> Self {
+        let mut lines = Vec::new();
+        let (mut files, mut additions, mut deletions) = (0, 0, 0);
+        let mut start = 0;
+        let mut hunk = None;
+        let mut fenced = None;
+        let mut metadata = false;
+        for (i, s) in doc.text.split('\n').enumerate() {
+            let line = s.trim_end_matches('\r');
+            let mut from = start;
+            let mut number = None;
+            let style = match doc.format.as_str() {
+                "markdown" => {
+                    let t = line.trim_start();
+                    if (i == 0 || metadata) && line == "---" {
+                        metadata = !metadata;
+                        Style::Metadata
+                    } else if metadata {
+                        Style::Metadata
+                    } else if let Some(marker) = fenced {
+                        if t.starts_with(marker) {
+                            fenced = None;
+                        }
+                        Style::Code
+                    } else if t.starts_with("```") || t.starts_with("~~~") {
+                        fenced = Some(&t[..3]);
+                        Style::Code
+                    } else if let Some((prefix, _)) = line.split_once(' ')
+                        && (1..=6).contains(&prefix.len())
+                        && prefix.bytes().all(|c| c == b'#')
+                    {
+                        from += prefix.len() + 1;
+                        Style::Heading(prefix.len() as u8)
+                    } else {
+                        Style::Body
+                    }
+                }
+                "diff" if line.starts_with("diff --git ") => {
+                    files += 1;
+                    hunk = None;
+                    Style::File
+                }
+                "diff" if line.starts_with("@@") => {
+                    hunk = hunk_start(line);
+                    Style::Hunk
+                }
+                "diff" if hunk.is_some() && line.starts_with(['+', '-', ' ']) => {
+                    let (old, new) = hunk.as_mut().unwrap();
+                    let deleted = line.starts_with('-');
+                    let added = line.starts_with('+');
+                    number = Some(if deleted { *old } else { *new });
+                    *old = old.saturating_add(usize::from(!added));
+                    *new = new.saturating_add(usize::from(!deleted));
+                    if added {
+                        additions += 1;
+                        Style::Added
+                    } else if deleted {
+                        deletions += 1;
+                        Style::Removed
+                    } else {
+                        Style::Code
+                    }
+                }
+                "diff"
+                    if line.starts_with("+++ ")
+                        || line.starts_with("--- ")
+                        || line.starts_with("index ") =>
+                {
+                    Style::Metadata
+                }
+                _ => Style::Code,
+            };
+            lines.push(Line {
+                span: from..start + line.len(),
+                style,
+                number,
+            });
+            start += s.len() + 1;
+        }
+        Self {
+            doc,
+            lines,
+            files,
+            additions,
+            deletions,
+        }
+    }
+}
+
+pub struct Reader {
+    source: Rc<Source>,
+    scroll: ListState,
+    anchor: usize,
+    end: usize,
+    query: String,
+    matches: Vec<Range<usize>>,
+    hit: usize,
+    raw: bool,
+}
+
+impl Reader {
+    pub fn new(doc: Arc<Document>) -> Self {
+        let source = Rc::new(Source::new(doc));
+        let scroll = ListState::new(source.lines.len(), ListAlignment::Top, px(80.));
+        let reader = Self {
+            source,
+            scroll,
+            anchor: 0,
+            end: 0,
+            query: String::new(),
+            matches: vec![],
+            hit: 0,
+            raw: false,
+        };
+        reader.locate();
+        reader
+    }
+
+    pub(crate) fn supported(&self) -> bool {
+        let doc = &self.source.doc;
+        !doc.deck && doc.format != "assets"
+    }
+    pub fn refresh(&mut self, doc: Arc<Document>) {
+        let old = &self.source.doc;
+        if Arc::ptr_eq(old, &doc) {
+            return;
+        }
+        let jump = doc.focus != old.focus || doc.line != old.line || doc.to != old.to;
+        let top = self.scroll.logical_scroll_top();
+        let query = std::mem::take(&mut self.query);
+        let raw = self.raw;
+        *self = Self::new(doc);
+        self.raw = raw;
+        self.find(&query, 0);
+        if jump {
+            self.locate()
+        } else {
+            self.scroll.scroll_to(top)
+        }
+    }
+    fn locate(&self) {
+        let line = self.source.doc.line;
+        if line > 0 {
+            self.reveal((line - 1) as usize)
+        }
+    }
+    fn reveal(&self, line: usize) {
+        self.scroll.scroll_to(ListOffset {
+            item_ix: line.min(self.source.lines.len() - 1).saturating_sub(2),
+            offset_in_item: px(0.),
+        });
+    }
+    pub fn page(&mut self, dir: f32) {
+        self.scroll
+            .scroll_by(self.scroll.viewport_bounds().size.height * dir * 0.85)
+    }
+    pub fn find(&mut self, query: &str, step: isize) {
+        if query != self.query {
+            self.scroll.remeasure();
+            self.query = query.into();
+            self.matches.clear();
+            self.hit = 0;
+            if !query.is_empty()
+                && let Ok(pattern) = regex::RegexBuilder::new(&regex::escape(query))
+                    .case_insensitive(true)
+                    .build()
+            {
+                self.matches
+                    .extend(pattern.find_iter(&self.source.doc.text).map(|m| m.range()));
+            }
+        }
+        if !self.matches.is_empty() {
+            self.hit = (self.hit as isize + step).rem_euclid(self.matches.len() as isize) as usize;
+            let found = &self.matches[self.hit];
+            self.reveal(
+                self.source
+                    .lines
+                    .partition_point(|l| l.span.end <= found.start),
+            );
+        }
+    }
+    pub fn position(&self) -> (usize, usize) {
+        (
+            usize::from(!self.matches.is_empty()) + self.hit,
+            self.matches.len(),
+        )
+    }
+    pub fn selected(&self) -> &str {
+        &self.source.doc.text[self.selection()]
+    }
+    fn selection(&self) -> Range<usize> {
+        self.anchor.min(self.end)..self.anchor.max(self.end)
+    }
+    pub fn select_all(&mut self) {
+        self.anchor = 0;
+        self.end = self.source.doc.text.len();
+    }
+    pub fn at(&mut self, offset: usize, start: bool) {
+        if self.source.doc.text.is_char_boundary(offset) {
+            if start {
+                self.anchor = offset;
+            }
+            self.end = offset;
+        }
+    }
+}
+
+impl Workbench {
+    pub fn compare(&mut self, id: &str, cx: &mut Context<Self>) {
+        if self.visible_document(id) {
+            self.companion = (self.companion.as_deref() != Some(id)).then(|| id.to_owned());
+            cx.notify();
+        }
+    }
+    pub(crate) fn document(&self, id: &str, compact: bool, cx: &mut Context<Self>) -> Div {
+        let Some(reader) = self.readers.get(id) else {
+            return div().p_4().child(
+                self.view
+                    .document_errors
+                    .get(id)
+                    .cloned()
+                    .unwrap_or_else(|| "Loading document…".into()),
+            );
+        };
+        let source = reader.source.clone();
+        let doc = &source.doc;
+        if !reader.supported() {
+            return div().p_4().child(strings::UNSUPPORTED);
+        }
+        let tab = self.view.surfaces.tabs.iter().find(|t| t.id == id).unwrap();
+        let name = if doc.source.is_empty() {
+            tab.label.clone()
+        } else {
+            doc.source.clone()
+        };
+        let mut bar = row()
+            .flex_none()
+            .h(px(48.))
+            .px(px(if compact { 14. } else { 22. }));
+        if let Some(kind) = doc.kind.as_deref().filter(|s| !s.is_empty()) {
+            bar = bar.child(tag(kind));
+        }
+        let copy_id = id.to_owned();
+        let find_id = id.to_owned();
+        let keep = id.to_owned();
+        let held = self.companion.as_deref() == Some(id);
+        bar = bar
+            .child(
+                small()
+                    .min_w_0()
+                    .flex_1()
+                    .font_family(MONO)
+                    .truncate()
+                    .child(name),
+            )
+            .child(
+                control("find", "Find in document")
+                    .px(px(4.))
+                    .child(icon(Icon::Find, DIM))
+                    .on_click(cx.listener(move |this, _, _, cx| this.open_find(&find_id, cx))),
+            )
+            .child(
+                control(
+                    "compare",
+                    if held {
+                        "Remove comparison"
+                    } else {
+                        "Keep beside another document"
+                    },
+                )
+                .px(px(4.))
+                .child(icon(Icon::Split, if held { BLUE } else { DIM }))
+                .on_click(cx.listener(move |this, _, _, cx| this.compare(&keep, cx))),
+            )
+            .child(
+                button(strings::COPY)
+                    .on_click(cx.listener(move |this, _, _, cx| this.copy_document(&copy_id, cx))),
+            );
+        let mut body = column()
+            .flex_1()
+            .overflow_hidden()
+            .id(format!("document-{id}"))
+            .role(Role::Document)
+            .aria_label(tab.label.clone())
+            .child(bar);
+        let patch = doc.format == "diff";
+        let raw =
+            reader.raw || self.finding.as_deref() == Some(id) || doc.line > 0 || source.files == 0;
+        if patch {
+            let toggle = id.to_owned();
+            let count = match source.files {
+                0 => "Patch".into(),
+                1 => "1 file".into(),
+                n => format!("{n} files"),
+            };
+            body = body.child(
+                row()
+                    .px(px(18.))
+                    .pb(px(10.))
+                    .border_b_1()
+                    .border_color(rgb(EDGE))
+                    .child(div().font_weight(FontWeight::BOLD).child(count))
+                    .child(
+                        div()
+                            .text_color(rgb(GREEN))
+                            .child(format!("+{}", source.additions)),
+                    )
+                    .child(
+                        div()
+                            .text_color(rgb(RED))
+                            .child(format!("−{}", source.deletions)),
+                    )
+                    .child(div().flex_1())
+                    .when(
+                        source.files > 0 && doc.line == 0 && self.finding.is_none(),
+                        |d| {
+                            d.child(
+                                button(if raw { "Files" } else { "Raw patch" })
+                                    .bg(rgb(LINE))
+                                    .on_click(cx.listener(move |this, _, _, cx| {
+                                        if let Some(reader) = this.readers.get_mut(&toggle) {
+                                            reader.raw = !reader.raw;
+                                            reader.scroll.remeasure();
+                                            cx.notify();
+                                        }
+                                    })),
+                            )
+                        },
+                    ),
+            );
+        }
+        if held && self.companion_hidden() {
+            body = body.child(
+                small()
+                    .px_4()
+                    .pb_2()
+                    .child("Kept for comparison. Open another document in a wide window."),
+            );
+        }
+        if self.finding.as_deref() == Some(id) {
+            let (n, total) = reader.position();
+            body = body.child(
+                row()
+                    .mx_2()
+                    .mb_2()
+                    .px_2()
+                    .bg(rgb(TERMINAL))
+                    .rounded(px(6.))
+                    .border_1()
+                    .border_color(rgb(BLUE))
+                    .child(self.search_box("Find", cx))
+                    .child(small().child(format!("{n} of {total}")))
+                    .child(button("↑").on_click(cx.listener(|this, _, _, cx| this.search(-1, cx))))
+                    .child(button("↓").on_click(cx.listener(|this, _, _, cx| this.search(1, cx))))
+                    .child(button("×").on_click(cx.listener(|this, _, _, cx| this.dismiss(cx)))),
+            );
+        }
+        let selection = reader.selection();
+        let found = reader.matches.get(reader.hit).cloned();
+        let id = id.to_owned();
+        let entity = cx.weak_entity();
+        let scroll = reader.scroll.clone();
+        let contents = list(scroll, move |i, _, _| {
+            let line = &source.lines[i];
+            let span = &line.span;
+            let mut text = &source.doc.text[span.clone()];
+            if patch && !raw {
+                if line.style == Style::Metadata
+                    || (line.style == Style::Hunk && hunk_start(text).is_some())
+                {
+                    return div().h(px(0.)).into_any_element();
+                }
+                if line.style == Style::File
+                    && let Some((_, path)) = text.split_once(" b/")
+                {
+                    text = path;
+                }
+            }
+            let start = span.end - text.len();
+            let mut row = div()
+                .w_full()
+                .min_h(px(14.))
+                .px(px(if patch {
+                    10.
+                } else if compact {
+                    16.
+                } else {
+                    28.
+                }))
+                .text_size(px(14.))
+                .line_height(px(21.));
+            if !matches!(line.style, Style::Body | Style::Heading(_)) {
+                row = row
+                    .font_family(MONO)
+                    .text_size(px(12.5))
+                    .line_height(px(20.));
+            }
+            if patch
+                && !raw
+                && let Some(number) = line.number
+            {
+                row = row.flex().gap(px(8.)).child(
+                    div()
+                        .w(px(25.))
+                        .flex_none()
+                        .text_right()
+                        .text_color(rgb(DIM))
+                        .child(number.to_string()),
+                );
+            }
+            row = match line.style {
+                Style::File => row
+                    .bg(rgb(CHROME))
+                    .py(px(8.))
+                    .border_b_1()
+                    .border_color(rgb(LINE)),
+                Style::Heading(level) => row
+                    .font_weight(FontWeight::BOLD)
+                    .text_size(px(if level == 1 { 22. } else { 17. }))
+                    .line_height(px(if level == 1 { 28. } else { 24. }))
+                    .py(px(6.)),
+                Style::Added => row.bg(rgb(0x263936)).text_color(rgb(GREEN)),
+                Style::Removed => row.bg(rgb(0x3c2938)).text_color(rgb(RED)),
+                Style::Hunk => row.bg(rgb(CHROME)).text_color(rgb(BLUE)).py(px(4.)),
+                Style::Metadata => row.text_color(rgb(DIM)),
+                _ => row,
+            };
+            let n = (i + 1) as i32;
+            if n >= source.doc.line && n <= source.doc.to.max(source.doc.line) {
+                row = row.bg(rgb(LINE));
+            }
+            let mut styled = StyledText::new(text.to_owned());
+            for (r, color) in [(Some(&selection), EDGE), (found.as_ref(), 0x655341)] {
+                if let Some(r) = r {
+                    let a = start.max(r.start);
+                    let b = span.end.min(r.end);
+                    if a < b {
+                        styled = styled.with_highlights([(
+                            a - start..b - start,
+                            HighlightStyle {
+                                background_color: Some(rgb(color).into()),
+                                ..Default::default()
+                            },
+                        )]);
+                        break;
+                    }
+                }
+            }
+            let layout = styled.layout().clone();
+
+            let parent = entity.clone();
+            let target = id.clone();
+            let event = move |p, begin: bool, window: &mut gpui::Window, cx: &mut gpui::App| {
+                let offset = start + layout.index_for_position(p).unwrap_or_else(|i| i);
+                let _ = parent.update(cx, |this, cx| {
+                    if !begin && this.doc_drag.as_ref() != Some(&target) {
+                        return;
+                    }
+                    if begin {
+                        this.dismiss(cx);
+                        this.focus.focus(window, cx);
+                        this.reading = Some(target.clone());
+                        this.doc_drag = Some(target.clone());
+                    }
+                    if let Some(reader) = this.readers.get_mut(&target) {
+                        reader.at(offset, begin);
+                    }
+                    cx.notify();
+                });
+            };
+            let down = event.clone();
+            let right = entity.clone();
+            let target = id.clone();
+            row.id(("line", i))
+                .cursor(gpui::CursorStyle::IBeam)
+                .role(Role::Paragraph)
+                .aria_label(text.to_owned())
+                .on_mouse_down(MouseButton::Left, move |e, w, cx| {
+                    down(e.position, true, w, cx)
+                })
+                .on_mouse_move(move |e, w, cx| {
+                    if e.pressed_button == Some(MouseButton::Left) {
+                        event(e.position, false, w, cx)
+                    }
+                })
+                .on_mouse_down(MouseButton::Right, move |e, _, cx| {
+                    let _ = right.update(cx, |this, cx| {
+                        this.dismiss(cx);
+                        this.reading = Some(target.clone());
+                        this.edit_menu(e.position, cx)
+                    });
+                })
+                .child(styled)
+                .into_any_element()
+        })
+        .flex_1()
+        .min_h_0()
+        .w_full();
+        div()
+            .flex()
+            .flex_1()
+            .when(patch, |d| d.flex_grow(1.3))
+            .min_w_0()
+            .child(body.child(contents))
+    }
+}
+
+#[test]
+fn diff_gutters_use_old_lines_for_removals_and_restart_at_each_hunk() {
+    let source=Source::new(Arc::new(Document{
+        format:"diff".into(),
+        text:"diff --git a/a b/a\n--- a/a\n+++ b/a\n@@ -40,2 +41,2 @@ fn\n context\n--- removed\n+++ added\n@@ -2 +7 @@\n+more".into(),
+        ..Default::default()
+    }));
+    assert_eq!(
+        (source.files, source.additions, source.deletions),
+        (1, 2, 1)
+    );
+    assert_eq!(
+        source
+            .lines
+            .iter()
+            .filter_map(|line| line.number)
+            .collect::<Vec<_>>(),
+        [41, 41, 42, 7]
+    );
+}

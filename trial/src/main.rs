@@ -1,5 +1,4 @@
-mod grid;
-mod window;
+use qrouton_gpui::window;
 
 use gpui::{
     App, AppContext, Bounds, TitlebarOptions, WindowBounds, WindowOptions, actions, px, size,
@@ -92,7 +91,7 @@ fn main() -> ExitCode {
                 gpui::KeyBinding::new("cmd-w", CloseWindow, None),
             ]);
         }
-        let bounds = Bounds::centered(None, size(px(1120.), px(680.)), cx);
+        let bounds = Bounds::centered(None, size(px(1440.), px(860.)), cx);
         let (commands, updates, task) = session::channels(endpoint, mode);
         let mut startup = updates.clone();
         let opened = cx.open_window(

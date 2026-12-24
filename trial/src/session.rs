@@ -1,3 +1,4 @@
+mod documents;
 mod endpoint;
 pub use endpoint::Endpoint;
 mod terminals;
@@ -5,12 +6,13 @@ use crate::{
     strings,
     terminal::{Pane, Size, Target},
 };
+use documents::Documents;
 use qrouton_rpc::v1::window_service_client::WindowServiceClient;
 use qrouton_rpc::{
     Caller, Connection, Identity, PROTOCOL,
     v1::{self, event::Payload, session_service_client::SessionServiceClient},
 };
-use std::{path::Path, time::Duration};
+use std::{collections::HashMap, path::Path, sync::Arc, time::Duration};
 use terminals::{Sync, Terminals};
 use tokio::sync::mpsc;
 use tokio::{sync::watch, time::timeout};
@@ -35,6 +37,9 @@ pub struct View {
     pub mode: Mode,
     pub chrome: v1::ChromeFields,
     pub surfaces: v1::Surfaces,
+    pub tree: v1::AgentTree,
+    pub documents: HashMap<String, Arc<v1::Document>>,
+    pub document_errors: HashMap<String, String>,
     pub epoch: u64,
     pub selection: u64,
     pub status: State,
@@ -59,6 +64,8 @@ pub struct Session {
     after: u64,
     covered: u64,
     terminals: Terminals,
+    documents: Documents,
+    content_after: u64,
 }
 
 impl Session {
@@ -94,22 +101,36 @@ impl Session {
     }
 
     async fn refresh(&mut self, conn: &mut Connection) -> Result<(), Status> {
-        self.snapshot(conn, None).await
+        self.snapshot(conn, None, true).await
     }
 
     async fn snapshot(
         &mut self,
         conn: &mut Connection,
         slug: Option<String>,
+        reload_documents: bool,
     ) -> Result<(), Status> {
         let snapshot = conn.snapshot(slug).await?;
         if snapshot.chrome.is_none() {
             return Err(Status::data_loss(strings::NO_DASHBOARD));
         }
         self.covered = snapshot.seq;
-        self.view.chrome = snapshot.chrome.unwrap_or_default();
+        let chrome = snapshot.chrome.unwrap_or_default();
+        if reload_documents || self.view.chrome.slug != chrome.slug {
+            self.reset_documents();
+        }
+        self.view.chrome = chrome;
+        self.view.tree = snapshot.tree.unwrap_or_default();
         self.view.surfaces = snapshot.surfaces.unwrap_or_default();
+        self.documents.sync(conn, &mut self.view);
         Ok(())
+    }
+
+    fn reset_documents(&mut self) {
+        self.documents = Documents::default();
+        self.view.documents.clear();
+        self.view.document_errors.clear();
+        self.content_after = self.covered;
     }
 
     pub async fn show(&mut self, conn: &mut Connection, slug: String) -> Result<(), Status> {
@@ -126,20 +147,43 @@ impl Session {
         let newer = event.seq > self.covered;
         let mut changed = true;
         match event.payload {
-            Some(Payload::Chrome(fields)) if newer => {
+            Some(Payload::Chrome(fields))
+                if newer && (fields.slug == self.view.chrome.slug || fields.slug.is_empty()) =>
+            {
                 if self.view.chrome.slug != fields.slug {
                     self.view.surfaces = Default::default();
+                    self.view.tree = Default::default();
+                    self.reset_documents();
                 }
                 self.view.chrome = fields;
             }
             Some(Payload::WindowsOpened(tabs))
                 if newer && tabs.session == self.view.chrome.slug =>
             {
-                self.view.surfaces = tabs
+                self.view.surfaces = tabs;
+                self.documents.sync(conn, &mut self.view);
+            }
+            Some(Payload::AgentTree(update)) if newer && update.slug == self.view.chrome.slug => {
+                self.view.tree = update.tree.unwrap_or_default();
+            }
+            Some(Payload::WindowContent(v1::WindowContent {
+                id,
+                document: Some(document),
+            })) if event.seq > self.content_after
+                && self
+                    .view
+                    .surfaces
+                    .tabs
+                    .iter()
+                    .any(|t| t.id == id && t.kind == "document") =>
+            {
+                self.content_after = event.seq;
+                self.documents.update(&mut self.view, id, document);
             }
             Some(Payload::Resync(_)) => self.refresh(conn).await?,
             _ => changed = false,
         }
+        self.covered = self.covered.max(event.seq);
         self.after = self.after.max(event.seq);
         Ok(changed)
     }
@@ -183,9 +227,12 @@ pub enum Action {
     NewShell,
     Select(String),
     Close(String),
+    OpenDocument(String, Option<i32>),
+    Reorder(String, i32),
 }
 
 struct Command {
+    slug: String,
     epoch: u64,
     selection: u64,
     action: Action,
@@ -203,6 +250,7 @@ impl Commands {
     pub fn send(&self, view: &View, action: Action) -> bool {
         self.actions
             .try_send(Command {
+                slug: view.chrome.slug.clone(),
                 epoch: view.epoch,
                 selection: view.selection,
                 action,
@@ -249,7 +297,10 @@ pub fn channels(
 
 impl Session {
     async fn action(&mut self, conn: &mut Connection, cmd: Command) -> Result<(), Status> {
-        if cmd.epoch != self.view.epoch || cmd.selection != self.view.selection {
+        if cmd.slug != self.view.chrome.slug
+            || cmd.epoch != self.view.epoch
+            || cmd.selection != self.view.selection
+        {
             self.view.notice = Some(strings::CANCELLED.into());
             return Ok(());
         }
@@ -281,6 +332,28 @@ impl Session {
                 }
                 return Ok(());
             }
+            Action::OpenDocument(name, line) if self.view.has_document(&name) => {
+                api.open_document(conn.identity.request(v1::WindowServiceOpenDocumentRequest {
+                    session: slug,
+                    name,
+                    line,
+                }))
+                .await?;
+                return Ok(());
+            }
+            Action::Reorder(id, to)
+                if self.view.can_close(&id)
+                    && to > 0
+                    && (to as usize) < self.view.surfaces.tabs.len() =>
+            {
+                api.reorder(conn.identity.request(v1::WindowServiceReorderRequest {
+                    session: slug,
+                    window_id: id,
+                    to,
+                }))
+                .await?;
+                return Ok(());
+            }
             Action::NewShell if !slug.is_empty() => {
                 let reply = api
                     .open_shell(conn.identity.request(v1::WindowServiceOpenShellRequest {
@@ -288,35 +361,40 @@ impl Session {
                     }))
                     .await?
                     .into_inner();
-                Some(reply.window_id)
+                reply.window_id
             }
-            Action::Select(id) if self.view.surfaces.tabs.iter().any(|t| t.id == id) => Some(id),
+            Action::Select(id) if self.view.surfaces.tabs.iter().any(|t| t.id == id) => id,
             Action::Close(id) if self.view.can_close(&id) => {
                 api.close(
                     conn.identity
                         .request(v1::WindowServiceCloseRequest { window_id: id }),
                 )
                 .await?;
-                None
+                return Ok(());
             }
             _ => return Ok(()),
         };
-        if let Some(id) = &select {
-            api.select(conn.identity.request(v1::WindowServiceSelectRequest {
-                session: slug,
-                window_id: id.clone(),
-            }))
-            .await?;
-        }
-        self.refresh(conn).await?;
-        self.terminals
-            .sync(conn, &mut self.view, Sync::Update, select.as_deref())
-            .await?;
-        if self.view.mode == Mode::Attach
-            && new_shell
-            && let Some(id) = select
+        api.select(conn.identity.request(v1::WindowServiceSelectRequest {
+            session: slug,
+            window_id: select.clone(),
+        }))
+        .await?;
+        if !new_shell
+            && !self
+                .view
+                .surfaces
+                .tabs
+                .iter()
+                .any(|t| t.id == select && t.kind == "terminal" && t.icon == "shell")
         {
-            self.terminals.drive_new_shell(conn, &id).await?;
+            return Ok(());
+        }
+        self.snapshot(conn, None, false).await?;
+        self.terminals
+            .sync(conn, &mut self.view, Sync::Update, Some(&select))
+            .await?;
+        if self.view.mode == Mode::Attach && new_shell {
+            self.terminals.drive_new_shell(conn, &select).await?;
         }
         Ok(())
     }
@@ -339,15 +417,23 @@ impl Session {
 
     async fn enter(&mut self, conn: &mut Connection, slug: String) -> Result<(), Status> {
         self.view.notice = None;
-        match self.view.mode {
-            Mode::Normal | Mode::Fixture => self.show(conn, slug).await?,
-            Mode::Attach => match self.snapshot(conn, Some(slug)).await {
+        let result = match self.view.mode {
+            _ if slug.is_empty() => self.snapshot(conn, Some(slug), true).await,
+            Mode::Normal | Mode::Fixture => self.show(conn, slug).await,
+            Mode::Attach => match self.snapshot(conn, Some(slug), true).await {
                 Err(err) if err.code() == Code::NotFound => {
-                    self.snapshot(conn, Some(String::new())).await?;
                     self.view.notice = Some(strings::UNLOADED.into());
+                    return Ok(());
                 }
-                result => result?,
+                result => result,
             },
+        };
+        if let Err(error) = result {
+            if qrouton_rpc::transient(&error) {
+                return Err(error);
+            }
+            self.view.notice = Some(strings::connection_error(&error));
+            return Ok(());
         }
         self.terminals
             .sync(conn, &mut self.view, Sync::Enter, None)
@@ -394,7 +480,17 @@ async fn run(
                         _ => Ok(()),
                     }
                 }
-                Some(cmd)=actions.recv()=>bounded(session.action(conn,cmd)).await,
+                Some(cmd)=actions.recv()=>match bounded(session.action(conn,cmd)).await {
+                    Err(error) if !qrouton_rpc::transient(&error) => {
+                        session.view.notice=Some(strings::connection_error(&error));
+                        Ok(())
+                    }
+                    result => result,
+                },
+                changed=session.documents.receive(&mut session.view)=>{
+                    if !changed {continue;}
+                    Ok(())
+                },
                 result=session.terminals.written()=>{
                     session.terminals.finish_write(conn,&mut session.view,result);
                     if session.view.notice.is_none() {continue;}
@@ -502,11 +598,27 @@ async fn run(
     }
 }
 impl View {
-    pub fn can_close(&self, id: &str) -> bool {
-        self.surfaces
-            .tabs
+    fn has_document(&self, path: &str) -> bool {
+        self.chrome
+            .documents
             .iter()
-            .any(|t| t.id == id && t.kind == "terminal" && !t.pinned)
+            .chain(
+                self.chrome
+                    .repository_documents
+                    .iter()
+                    .flat_map(|repo| &repo.documents),
+            )
+            .chain(self.tree.nodes.iter().flat_map(|node| &node.documents))
+            .any(|document| document.path == path)
+            || self
+                .chrome
+                .todo_documents
+                .iter()
+                .any(|document| document.path == path)
+    }
+
+    pub fn can_close(&self, id: &str) -> bool {
+        self.surfaces.tabs.iter().any(|t| t.id == id && !t.pinned)
     }
     pub fn current(&self) -> Option<&Pane> {
         self.panes.iter().find(|p| p.target.id == self.active)
@@ -585,7 +697,7 @@ mod tests {
     }
 
     #[test]
-    fn only_a_named_unpinned_terminal_tab_can_be_closed() {
+    fn only_a_named_unpinned_tab_can_be_closed() {
         let mut view = View::default();
         for (id, kind, pinned) in [
             ("overview", "terminal", true),
@@ -600,7 +712,7 @@ mod tests {
             });
         }
         assert!(!view.can_close("overview"));
-        assert!(!view.can_close("doc"));
+        assert!(view.can_close("doc"));
         assert!(!view.can_close("missing"));
         assert!(view.can_close("shell"));
     }

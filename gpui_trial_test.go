@@ -11,11 +11,16 @@ import (
 	"os/signal"
 	"path/filepath"
 	"regexp"
+	"strings"
 	"syscall"
 	"testing"
 	"time"
 
+	"github.com/kieranajp/qrouton/internal/api"
+	"github.com/kieranajp/qrouton/internal/config"
+	"github.com/kieranajp/qrouton/internal/core"
 	"github.com/kieranajp/qrouton/internal/session"
+	"github.com/kieranajp/qrouton/internal/sessionpaths"
 	"github.com/kieranajp/qrouton/internal/workbench"
 )
 
@@ -85,6 +90,168 @@ func trialDaemon(t *testing.T, ctx context.Context) string {
 	return workbench.GRPCPath(socket)
 }
 
+type trialPorts struct{ fixturePorts }
+
+func (p trialPorts) Agent(req core.AgentRequest) (core.AgentCommand, error) {
+	if filepath.Base(req.SessionRoot) != "harbour" {
+		return p.fixturePorts.Agent(req)
+	}
+	handle := workbench.Handle{Socket: req.Socket, SessionRoot: req.SessionRoot}
+	return core.AgentCommand{
+		RunnerID: "codex",
+		Env:      []string{"QROUTON_TRIAL_HANDLE=" + handle.Marshal(), "HOME=" + req.SessionRoot},
+		Argv: []string{"/bin/sh", "-c", `
+echo "started $$"
+"$1" -test.run=^TestTrialActivity$ || exit 1
+while read -r line; do
+  if [ "$line" = "review" ]; then QROUTON_TRIAL_REVIEW=1 "$1" -test.run=^TestTrialActivity$; fi
+  echo "child $$ received $line"
+done`, "provider", os.Args[0]},
+	}, nil
+}
+
+func TestTrialActivity(t *testing.T) {
+	value := os.Getenv("QROUTON_TRIAL_HANDLE")
+	if value == "" {
+		t.Skip("only runs inside the private trial provider")
+	}
+	handle, err := workbench.ParseHandle(value)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx := t.Context()
+	open := func(opts workbench.WindowOptions) {
+		opts.Cwd = handle.SessionRoot
+		if _, err := handle.WindowHost().Open(ctx, opts); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if os.Getenv("QROUTON_TRIAL_REVIEW") == "1" {
+		open(workbench.WindowOptions{Kind: workbench.KindDocument, Select: true,
+			Label: "Review", Content: "Check retry handling before merging."})
+		return
+	}
+	if err := handle.RunnerGeneration(ctx, "codex", 1); err != nil {
+		t.Fatal(err)
+	}
+	for _, event := range []workbench.DelegatedLifecycleRequest{
+		{ID: "refunds", Type: "qrouton-implementation-lead", TaskName: "/root/refunds"},
+		{ID: "retry", ParentID: "refunds", Type: "test-verifier", TaskName: "/root/refunds/retry"},
+	} {
+		event.Provider, event.Generation, event.Kind, event.Timestamp = "codex", 1, workbench.LifecycleStart, time.Now()
+		if err := handle.DelegatedLifecycle(ctx, event); err != nil {
+			t.Fatal(err)
+		}
+	}
+	diff, err := os.ReadFile(filepath.Join(handle.SessionRoot, "refund.diff"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	open(workbench.WindowOptions{Kind: workbench.KindDocument, Label: "Refund changes",
+		Format: workbench.FormatDiff, Content: string(diff)})
+	open(workbench.WindowOptions{Kind: workbench.KindTerminal, Label: "Refund tests", Icon: workbench.IconCommand,
+		Command: []string{"/bin/sh", "-c", `printf 'Testing refund retries…\n'; sleep 1; printf 'FAIL concurrent requests\n  expected 1 refund, saw 2\n'; exit 7`}})
+}
+
+func trialWorkbench(t *testing.T) string {
+	t.Helper()
+	socket := fixtureSocket(t)
+	cfg := &config.Config{Root: filepath.Dir(socket), Welcomed: true}
+	harbour := filepath.Join(cfg.Root, "harbour")
+	orchard := filepath.Join(cfg.Root, "orchard")
+	write := func(path, text string) {
+		t.Helper()
+		if err := os.MkdirAll(filepath.Dir(path), 0700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(path, []byte(text), 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	write(filepath.Join(harbour, "burst.sh"), trialBurst)
+	write(filepath.Join(orchard, "burst.sh"), trialBurst)
+	write(sessionpaths.Brief(harbour), "A delayed payment response can trigger a second refund. Keep one receipt per request and test concurrent retries.")
+	write(filepath.Join(sessionpaths.Thoughts(harbour), "research", "R1-retries.md"), `# Refund retries
+
+The client retries a timeout with the original request ID. The payment gateway creates a separate refund for each call.
+
+## Decision
+
+Store the first receipt by request ID. A retry should return that receipt.
+`)
+	write(filepath.Join(sessionpaths.Thoughts(harbour), "plans", "P1-refunds.md"), `# Prevent duplicate refunds
+
+Return the first receipt when a request ID repeats.
+
+## Verify
+
+- [x] Replay a completed refund
+- [ ] Run two requests concurrently
+- [ ] Check that different request IDs remain independent
+`)
+	const branch = "fix/refund-retries"
+	billing := filepath.Join(sessionpaths.Src(harbour), "billing")
+	git := func(dir string, args ...string) string {
+		t.Helper()
+		cmd := exec.CommandContext(t.Context(), "git", append([]string{"-c", "user.email=trial@example.test", "-c", "user.name=Trial"}, args...)...)
+		cmd.Dir = dir
+		cmd.Env = []string{"HOME=" + cfg.Root, "GIT_CONFIG_NOSYSTEM=1", "PATH=" + os.Getenv("PATH")}
+		output, err := cmd.CombinedOutput()
+		if err != nil {
+			t.Fatalf("git %v: %s (%v)", args, output, err)
+		}
+		return string(output)
+	}
+	const before = "func Refund(id string) Receipt {\n\treturn gateway.Refund(id)\n}\n"
+	write(filepath.Join(billing, "refund.go"), before)
+	git(billing, "init", "-b", branch)
+	git(billing, "add", "refund.go")
+	git(billing, "commit", "-m", "Handle refunds")
+	git(billing, "update-ref", "refs/remotes/origin/main", "HEAD")
+	write(filepath.Join(billing, "refund.go"), `func Refund(id string) Receipt {
+	if receipt, ok := receipts.Lookup(id); ok {
+		return receipt
+	}
+	receipt := gateway.Refund(id)
+	receipts.Save(id, receipt)
+	return receipt
+}
+`)
+	git(billing, "commit", "-am", "Reuse the receipt on a retry")
+	write(filepath.Join(harbour, "refund.diff"), git(billing, "diff", "origin/main...HEAD"))
+	gateway := filepath.Join(sessionpaths.Src(harbour), "gateway")
+	write(filepath.Join(gateway, "README.md"), "# Payment gateway\nEach call creates one refund.\n")
+	git(gateway, "init", "-b", "main")
+	git(gateway, "add", "README.md")
+	git(gateway, "commit", "-m", "Describe the gateway")
+	git(gateway, "checkout", "--detach")
+	if err := session.WriteManifest(harbour, session.Manifest{
+		Slug: "harbour", Name: "Prevent duplicate refunds in Harbour", Runner: "codex", Mode: session.ModeRPI,
+		Summary: session.Summary{Text: "Repeated requests now reuse the first receipt. Concurrent refunds still fail.", Stage: "implement", At: time.Now()},
+		Repos: []session.ManifestRepo{
+			{Org: "harbour", Name: "billing", Role: session.RepoRoleEditing, WorktreePath: "src/billing", Branch: branch, DefaultBranch: "main"},
+			{Org: "harbour", Name: "gateway", Role: session.RepoRoleReference, WorktreePath: "src/gateway", Revision: strings.TrimSpace(git(gateway, "rev-parse", "HEAD"))},
+		},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	write(sessionpaths.Brief(orchard), "Keep line items and totals together on the last invoice page.")
+	if err := session.WriteManifest(orchard, session.Manifest{Slug: "orchard", Name: "Invoice PDF layout in Orchard", Mode: session.ModeAssistant}); err != nil {
+		t.Fatal(err)
+	}
+	ports := trialPorts{fixturePorts{workbenchPorts{cfg: cfg}}}
+	server, err := api.Start(core.Options{Root: cfg.Root, Config: cfg, Launcher: ports}, socket, "trial")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(server.Close)
+	path := workbench.GRPCPath(socket)
+	if err := server.ServeUnix(path); err != nil {
+		t.Fatal(err)
+	}
+	return path
+}
+
 func trialTests(t *testing.T) string {
 	t.Helper()
 	cmd := exec.CommandContext(t.Context(), "cargo", "test", "--locked", "--test", "workbench", "--no-run", "--message-format=json-render-diagnostics")
@@ -132,7 +299,12 @@ func TestGPUITrial(t *testing.T) {
 		t.Fatalf("unknown trial mode %q", mode)
 	}
 	t.Setenv("HOME", t.TempDir())
-	path := trialDaemon(t, ctx)
+	var path string
+	if mode == "run" {
+		path = trialWorkbench(t)
+	} else {
+		path = trialDaemon(t, ctx)
+	}
 	if windows, err := daemonWindows(path); err != nil || windows != 0 {
 		t.Fatalf("private workbench handshake = %d windows, %v", windows, err)
 	}
@@ -172,6 +344,9 @@ printf '%s' "$QROUTON_TRIAL_REPLACE.next.grpc"
 	for _, name := range []string{"OTHER", "TERMINALS", "IDLE", "HANDOFF", "RETRY", "REPLACE", "NEXT"} {
 		tests.Env = append(tests.Env, "QROUTON_TRIAL_"+name+"="+trialDaemon(t, ctx))
 	}
+	for _, name := range []string{"TREE", "TABS", "DOCUMENT", "BACKGROUND"} {
+		tests.Env = append(tests.Env, "QROUTON_TRIAL_"+name+"="+trialWorkbench(t))
+	}
 	var result bytes.Buffer
 	tests.Stdout, tests.Stderr = io.MultiWriter(os.Stdout, &result), os.Stderr
 	if err := tests.Run(); err != nil {
@@ -179,6 +354,10 @@ printf '%s' "$QROUTON_TRIAL_REPLACE.next.grpc"
 	}
 	for _, name := range []string{
 		"incompatible_protocol_stops_before_registration",
+		"nested_agent_activity_and_repository_roles_survive_a_snapshot",
+		"two_views_share_tab_order_and_close_but_keep_their_own_selection",
+		"ordered_document_updates_keep_per_client_positions_and_ignore_late_content",
+		"background_failure_and_review_keep_provider_focus_but_never_redirect_shell_input",
 		"switching_sessions_leaves_other_clients_on_their_own_views",
 		"snapshot_discards_stale_view_updates_but_keeps_sequence_gaps_and_resync",
 		"expired_client_gets_a_new_identity_and_keeps_its_session",

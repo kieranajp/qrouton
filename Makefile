@@ -130,7 +130,7 @@ probe-check: front
 	grep -q '^--- PASS: TestRustProbe ' $(PROBE).log && grep -q '^--- PASS: TestDaemonSurvivesDesktop ' $(PROBE).log
 
 trial-check: front
-	cd trial && cargo test --locked --lib --bins
+	cd trial && cargo test --locked --lib --bins --test interactions
 	QROUTON_TEST_TRIAL=check go test -count=1 -v -run '^TestGPUITrial$$' . > trial/target/check.log 2>&1; \
 	status=$$?; cat trial/target/check.log; test $$status -eq 0 && grep -q '^--- PASS: TestGPUITrial ' trial/target/check.log
 
