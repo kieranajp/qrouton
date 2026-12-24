@@ -122,18 +122,23 @@ impl Workbench {
     }
     pub(crate) fn documents(&self, layer: Layer, cx: &mut Context<Self>) -> Div {
         let chrome = &self.view.chrome;
+        let caption = if matches!(layer, Layer::Menu) {
+            menu_caption
+        } else {
+            small
+        };
         let mut docs = column();
         for doc in &chrome.documents {
             docs = docs.child(self.doc_link(doc, layer, cx));
         }
         for repo in &chrome.repository_documents {
-            docs = docs.child(small().px_2().py_1().child(repo.name.clone()));
+            docs = docs.child(caption().px_2().py_1().child(repo.name.clone()));
             for doc in &repo.documents {
                 docs = docs.child(self.doc_link(doc, layer, cx));
             }
         }
         if chrome.documents.is_empty() && chrome.repository_documents.is_empty() {
-            docs = docs.child(small().p_2().child("No documents yet"));
+            docs = docs.child(caption().p_2().child("No documents yet"));
         }
         docs
     }
@@ -320,11 +325,7 @@ impl Workbench {
                 let editable = repo.role == "editing";
                 let mut line = row()
                     .flex_wrap()
-                    .child(if editable {
-                        icon(Icon::Edit, GREEN)
-                    } else {
-                        icon(Icon::Lock, BLUE)
-                    })
+                    .child(icon(if editable { Icon::Edit } else { Icon::Lock }, QUIET))
                     .child(
                         LABEL
                             .apply(mono(div()))
@@ -332,7 +333,7 @@ impl Workbench {
                             .min_w(px(95.))
                             .child(repo.name.clone()),
                     )
-                    .child(small().child(changes(repo)));
+                    .child(small().text_color(rgb(QUIET)).child(changes(repo)));
                 if editable && repo.measured {
                     line = line
                         .child(

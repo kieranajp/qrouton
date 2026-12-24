@@ -3,7 +3,7 @@ use crate::window::Workbench;
 use alacritty_terminal::{
     grid::Scroll,
     term::{cell::Flags, color::Colors},
-    vte::ansi::{Color, CursorShape},
+    vte::ansi::{Color, CursorShape, NamedColor},
 };
 use gpui::{
     App, Bounds, Context, CursorStyle, ElementInputHandler, FontWeight, MouseButton, Pixels, Point,
@@ -106,14 +106,26 @@ fn paint(
             std::mem::swap(&mut fg, &mut bg);
         }
         if content.selection.is_some_and(|s| s.contains(cell.point)) {
-            bg = crate::theme::EDGE;
-            fg = 0xffffff;
+            bg = crate::theme::SELECTION;
+            fg = crate::theme::BRIGHT;
         }
         if cursor.point == cell.point {
             caret = rect;
             if typing && pane.writable() && cursor.shape != CursorShape::Hidden {
-                bg = 0xf4dbd6;
-                fg = pane.ground;
+                bg = color(
+                    Color::Named(NamedColor::Cursor),
+                    content.colors,
+                    pane.ground,
+                );
+                fg = if content.colors[NamedColor::Cursor].is_some() {
+                    color(
+                        Color::Named(NamedColor::Background),
+                        content.colors,
+                        pane.ground,
+                    )
+                } else {
+                    crate::theme::ON_BLUE
+                };
             }
         }
         if bg != pane.ground {

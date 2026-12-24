@@ -247,7 +247,7 @@ impl Workbench {
             .aria_label("Switch session")
             .w(px(560.))
             .max_w_full()
-            .bg(rgb(HOVER))
+            .bg(rgb(CHROME))
             .border_1()
             .border_color(rgb(EDGE))
             .rounded(px(12.))

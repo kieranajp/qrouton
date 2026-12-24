@@ -146,6 +146,7 @@ impl Workbench {
                         .to_owned(),
                     caption,
                     selected,
+                    terminal: tab.kind == "terminal",
                     held,
                     icon,
                     status,
@@ -222,7 +223,7 @@ impl Workbench {
         let overflowing = tabs.len() > self.strip.visible.len();
         for (in_strip, heading) in [(false, "Also open"), (true, "In tab strip")] {
             if overflowing {
-                menu = menu.child(small().px_2().py_1().child(heading));
+                menu = menu.child(menu_caption().px_2().py_1().child(heading));
             }
             for (i, tab) in tabs.iter().enumerate() {
                 if self.strip.visible.contains(&i) != in_strip {
@@ -249,7 +250,7 @@ impl Workbench {
             && let Some(index) = tabs.iter().position(|t| t.id == id)
         {
             menu = menu.child(
-                small()
+                menu_caption()
                     .mt_2()
                     .pt_2()
                     .px_2()
@@ -338,7 +339,7 @@ impl Workbench {
             .p(px(6.))
             .max_h(px(self.height * 0.65))
             .overflow_y_scroll()
-            .bg(rgb(HOVER));
+            .bg(rgb(MENU));
         panel = match popup {
             Popup::Docs => panel
                 .left(px((self.rail_width() + self.agent_width() - 306.).max(8.)))
@@ -372,7 +373,7 @@ impl Workbench {
                     cx,
                 ))
                 .child(
-                    small()
+                    menu_caption()
                         .px_2()
                         .py_1()
                         .child("Agents, shells and tabs keep running."),

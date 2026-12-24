@@ -319,7 +319,7 @@ impl Workbench {
                                         point(origin.x + left, origin.y),
                                         size(line.x_for_index(selection.end) - left, px(SEARCH.1)),
                                     ),
-                                    rgb(EDGE),
+                                    rgb(SELECTION),
                                 ));
                             }
                             if let Some(r) = marked {

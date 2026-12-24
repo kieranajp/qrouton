@@ -334,7 +334,7 @@ impl Workbench {
                 .bg(rgb(CHROME))
                 .border_b_1()
                 .border_color(rgb(LINE))
-                .child(icon(Icon::Lock, BLUE));
+                .child(icon(Icon::Lock, QUIET));
             let hint = if p.started {
                 "Read only. You can copy text. Take control to type or paste."
             } else {
@@ -405,13 +405,13 @@ impl Workbench {
         let visible = [
             (
                 "Research",
-                SKY,
+                RESEARCH,
                 stages.is_some_and(|s| s.research),
                 current.is_some_and(|s| s.research),
             ),
             (
                 "Plan",
-                LAVENDER,
+                PLAN,
                 stages.is_some_and(|s| s.plan),
                 current.is_some_and(|s| s.plan),
             ),
@@ -566,7 +566,7 @@ impl Workbench {
             .bg(rgb(PANEL))
             .shadow(vec![
                 gpui::BoxShadow::new(px(0.), px(7.), gpui::black().opacity(0.48)),
-                gpui::BoxShadow::new(px(0.), px(6.), rgb(RAISED).into()),
+                gpui::BoxShadow::new(px(0.), px(6.), rgb(MENU).into()),
             ])
             .overflow_hidden()
             .child(self.tabs(cx));
@@ -683,6 +683,7 @@ impl Render for Workbench {
             }
             State::Connected if self.view.chrome.slug.is_empty() => {
                 detail = detail
+                    .bg(rgb(PANEL))
                     .p_6()
                     .gap_3()
                     .items_start()

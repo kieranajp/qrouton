@@ -424,6 +424,7 @@ impl Workbench {
             .child(
                 LABEL
                     .apply(mono(small()))
+                    .text_color(rgb(QUIET))
                     .min_w_0()
                     .flex_1()
                     .truncate()
@@ -601,16 +602,16 @@ impl Workbench {
             }
             row = match line.style {
                 Style::File => row
-                    .bg(rgb(CHROME))
+                    .bg(rgb(WELL))
                     .py(px(8.))
                     .border_b_1()
                     .border_color(rgb(LINE)),
                 Style::Heading(level) => {
                     heading_text((if level == 1 { TITLE } else { SUBHEAD }).apply(row)).py(px(6.))
                 }
-                Style::Added => row.bg(rgb(ADDITION)).text_color(rgb(GREEN)),
-                Style::Removed => row.bg(rgb(DELETION)).text_color(rgb(RED)),
-                Style::Hunk => row.bg(rgb(CHROME)).text_color(rgb(BLUE)).py(px(4.)),
+                Style::Added => row.bg(rgb(GREEN).opacity(0.10)).text_color(rgb(GREEN)),
+                Style::Removed => row.bg(rgb(RED).opacity(0.10)).text_color(rgb(RED)),
+                Style::Hunk => row.bg(rgb(WELL)).text_color(rgb(ACCENT_TEXT)).py(px(4.)),
                 Style::Metadata => row.text_color(rgb(DIM)),
                 _ => row,
             };
@@ -619,7 +620,10 @@ impl Workbench {
                 row = row.bg(rgb(LINE));
             }
             let mut styled = StyledText::new(text.to_owned());
-            for (r, color) in [(Some(&selection), EDGE), (found.as_ref(), MATCH)] {
+            for (r, color, ink) in [
+                (Some(&selection), SELECTION, BRIGHT),
+                (found.as_ref(), BLUE, ON_BLUE),
+            ] {
                 if let Some(r) = r {
                     let a = start.max(r.start);
                     let b = span.end.min(r.end);
@@ -627,6 +631,7 @@ impl Workbench {
                         styled = styled.with_highlights([(
                             a - start..b - start,
                             HighlightStyle {
+                                color: Some(rgb(ink).into()),
                                 background_color: Some(rgb(color).into()),
                                 ..Default::default()
                             },

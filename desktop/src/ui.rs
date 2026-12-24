@@ -15,7 +15,7 @@ pub enum Button {
     Primary,
     Neutral,
     Selected,
-    Destructive,
+    Danger,
     Strong,
 }
 #[derive(Clone, Copy)]
@@ -80,6 +80,7 @@ pub struct Tab {
     pub name: String,
     pub caption: String,
     pub selected: bool,
+    pub terminal: bool,
     pub held: bool,
     pub icon: TabIcon,
     pub status: Option<Status>,
@@ -169,10 +170,7 @@ impl Key {
                 depth: STRONG_DEPTH,
                 ..STANDARD
             },
-            Button::Destructive => KeyStyle {
-                label: DANGER_ON_KEY,
-                ..STANDARD
-            },
+            Button::Danger => DANGER,
             Button::Neutral => STANDARD,
         };
         let height = match self.size {
@@ -303,7 +301,8 @@ pub struct Control {
     key: Option<Key>,
     role: Role,
     focus: Option<FocusHandle>,
-    tab_selected: bool,
+    hover: Option<gpui::Rgba>,
+    tab_surface: Option<u32>,
     tab_icon_only: bool,
 }
 
@@ -335,6 +334,7 @@ impl RenderOnce for Action {
         let Control {
             mut body,
             key,
+            hover,
             role,
             focus,
             ..
@@ -380,13 +380,8 @@ impl RenderOnce for Action {
         }
         if let Some(key) = key {
             key.render(body, enabled, focused, window, cx)
-        } else if enabled {
-            let hover = if matches!(role, Role::MenuItem | Role::ListBoxOption) {
-                EDGE
-            } else {
-                HOVER
-            };
-            body.hover(move |el| el.bg(rgb(hover)))
+        } else if enabled && let Some(hover) = hover {
+            body.hover(move |el| el.bg(hover))
         } else {
             body
         }
@@ -412,7 +407,8 @@ impl Control {
             key: None,
             focus: None,
             role,
-            tab_selected: false,
+            hover: Some(rgb(if role == Role::MenuItem { EDGE } else { HOVER })),
+            tab_surface: None,
             tab_icon_only: false,
         }
     }
@@ -538,7 +534,8 @@ impl Control {
         let tone = match kind {
             Split(true) => ON_BLUE,
             More(true) => DANGER_ON_KEY,
-            Add | NewShell => BLUE,
+            Add => ACCENT_TEXT,
+            NewShell => BLUE,
             _ => STANDARD.label,
         };
         let item = item.content(|el| {
@@ -559,6 +556,7 @@ impl Control {
         let strength = match kind {
             Split(true) => Button::Primary,
             Add => Button::Strong,
+            More(true) => Button::Danger,
             _ => Button::Neutral,
         };
         let size = match kind {
@@ -660,7 +658,7 @@ impl Control {
                 .when_some(badge, |el, text| el.child(tag(text)))
                 .child(div().min_w_0().truncate().child(caption))
                 .when_some(todos, |el, n| {
-                    el.child(icon(Icon::Todo, PEACH)).child(n.to_string())
+                    el.child(icon(Icon::Todo, TODO)).child(n.to_string())
                 })
         })
     }
@@ -686,8 +684,15 @@ impl Control {
             match item {
                 MenuItem::Action => el,
                 MenuItem::Destructive => el.text_color(rgb(DANGER_ON_KEY)),
-                MenuItem::Detail(status) => el.child(status.label().flex_none()),
-                MenuItem::Shortcut(key) => el.child(small().child(key)),
+                MenuItem::Detail(Status(label, tone)) => {
+                    let color = match tone {
+                        Tone::Failure => DANGER_ON_KEY,
+                        Tone::Quiet => ON_KEY,
+                        _ => tone.color(),
+                    };
+                    el.child(small().text_color(rgb(color)).flex_none().child(label))
+                }
+                MenuItem::Shortcut(key) => el.child(menu_caption().child(key)),
             }
         })
     }
@@ -710,7 +715,11 @@ impl Control {
                     .tooltip(move |_, cx| cx.new(|_| Tooltip(name.into())).into())
             })
             .key(
-                Button::Neutral,
+                if failure {
+                    Button::Danger
+                } else {
+                    Button::Neutral
+                },
                 row()
                     .child(div().text_color(rgb(tone)).child(hidden.to_string()))
                     .child(icon(glyph, tone).size(px(13.)).ml(px(-3.))),
@@ -721,7 +730,10 @@ impl Control {
     pub fn tab(id: impl Into<ElementId>, tab: Tab) -> Self {
         let name: gpui::SharedString = tab.name.into();
         let mut item = Self::new(id, name.clone(), Role::Tab);
-        item.tab_selected = tab.selected;
+        item.tab_surface = tab
+            .selected
+            .then_some(if tab.terminal { SHELL } else { PANEL });
+        item.hover = None;
         let compact = tab.caption.is_empty() && matches!(tab.icon, TabIcon::Tree);
         item.tab_icon_only = compact;
         item.content(|el| {
@@ -733,7 +745,10 @@ impl Control {
                 .px(px(PAD))
                 .min_w_0()
                 .flex_shrink_1()
-                .text_color(rgb(if tab.selected { BRIGHT } else { DIM }));
+                .text_color(rgb(if tab.selected { BRIGHT } else { DIM }))
+                .when(!tab.selected, |d| {
+                    d.group_hover("tab", |el| el.text_color(rgb(STANDARD.label)))
+                });
             let symbol = |glyph| icon(glyph, tone).size(px(14.)).into_any_element();
             let glyph = match tab.icon {
                 TabIcon::Badge(text) => tag(&text).into_any_element(),
@@ -797,7 +812,7 @@ pub fn terminal_confirmation(
                 .child(stop(Control::button(
                     "stop",
                     "Stop and close",
-                    Button::Destructive,
+                    Button::Danger,
                 )))
                 .child(keep(Control::button("keep", "Keep open", Button::Strong))),
         )
@@ -812,6 +827,7 @@ pub fn search_frame(
     row()
         .id(id)
         .role(Role::SearchInput)
+        .bg(rgb(WELL_DEEP))
         .aria_label(label)
         .aria_placeholder(label)
         .aria_value(value)
@@ -826,7 +842,7 @@ pub fn search_frame(
 }
 
 pub(crate) fn find_bar() -> Div {
-    row().px_2().bg(rgb(CHROME)).rounded(px(RADIUS))
+    row().px_2().bg(rgb(WELL_DEEP)).rounded(px(RADIUS))
 }
 pub fn surface() -> Div {
     interface(column()).bg(rgb(PANEL)).text_color(rgb(TEXT))
@@ -887,9 +903,10 @@ pub fn tab_group(
         })
         .h(px(TAB_HEIGHT))
         .gap_0()
-        .bg(rgb(0x1d1e27))
-        .when(label.control.tab_selected, |el| {
-            el.bg(rgb(PANEL)).child(
+        .group("tab")
+        .bg(rgb(TAB))
+        .when_some(label.control.tab_surface, |el, surface| {
+            el.bg(rgb(surface)).child(
                 div()
                     .absolute()
                     .top_0()
@@ -899,9 +916,13 @@ pub fn tab_group(
                     .bg(rgb(BLUE)),
             )
         })
-        .when(label.availability == Availability::Enabled, |el| {
-            el.hover(|el| el.bg(rgb(HOVER)))
-        })
+        .when(
+            label.availability == Availability::Enabled && label.control.tab_surface.is_none(),
+            |el| {
+                el.hover(|el| el.bg(rgb(TAB_HOVER)))
+                    .active(|el| el.bg(rgb(TAB_PRESSED)))
+            },
+        )
         .child(label)
         .children(close)
 }

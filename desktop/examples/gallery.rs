@@ -140,6 +140,7 @@ impl Render for Gallery {
                     name: name.into(),
                     caption: name.into(),
                     selected,
+                    terminal: matches!(icon, TabIcon::Shell | TabIcon::Failed),
                     held: index == 1,
                     icon,
                     status,

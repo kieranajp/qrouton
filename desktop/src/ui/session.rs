@@ -99,7 +99,7 @@ impl Corner {
             .when(left, |d| d.left_0().rounded_tl(px(RADIUS)).rounded_br(px(RADIUS)))
             .when(!left, |d| d.right_0().rounded_tr(px(RADIUS)).rounded_bl(px(RADIUS)))
             .bg(colour).border_b(px(3.)).border_color(colour.blend(rgb(CHROME).opacity(0.35)))
-            .child(svg().data(format!(r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16" width="16" height="16"><path d="{solid}" fill="white"/><path d="{line}" fill="none" stroke="white" stroke-width="2.2" stroke-linecap="round"/></svg>"#).as_bytes()).size(px(15.)).text_color(rgb(CHROME)))
+            .child(svg().data(format!(r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16" width="16" height="16"><path d="{solid}" fill="white"/><path d="{line}" fill="none" stroke="white" stroke-width="2.2" stroke-linecap="round"/></svg>"#).as_bytes()).size(px(15.)).text_color(rgb(ON_TAG)))
     }
 }
 
@@ -134,9 +134,9 @@ impl Crumb {
     }
     fn tile(self, selected: bool) -> Div {
         let (face, edge) = if selected {
-            (0x5b5f72, 0x3d404e)
+            (STRONG.hover, STANDARD.pressed)
         } else {
-            (RAISED, 0x25272f)
+            (RAISED, CRUMB_EDGE)
         };
         row()
             .flex_none()
@@ -178,7 +178,9 @@ pub struct SessionContent {
     status: Status,
     crumb: Crumb,
     sticker: Option<Corner>,
-    tint: gpui::Rgba,
+    face: gpui::Rgba,
+    selected: gpui::Rgba,
+    hover: gpui::Rgba,
     documents: i32,
     todos: i32,
 }
@@ -200,10 +202,11 @@ impl SessionContent {
             .iter()
             .find(|s| !s.id.is_empty() && s.id == session.sticker)
             .map(Corner::sticker);
-        let tint = sticker.as_ref().map_or_else(
-            || rgb(CHROME),
-            |s| rgb(CHROME).blend(rgb(s.colour).opacity(0.10)),
-        );
+        let tint = |base| {
+            sticker
+                .as_ref()
+                .map_or(rgb(base), |s| rgb(base).blend(rgb(s.colour).opacity(0.10)))
+        };
         let todos = session.todos.as_ref().map_or(0, |t| t.open);
         let mut description = format!(
             "{name}, {}, {}, {detail}, {} documents, {todos} to-dos",
@@ -218,8 +221,10 @@ impl SessionContent {
             description: description.into(),
             status,
             crumb: Crumb::new(&session.slug),
+            face: tint(CHROME),
+            selected: tint(SESSION_SELECTED),
+            hover: tint(HOVER),
             sticker,
-            tint,
             documents: session.docs,
             todos,
         }
@@ -227,17 +232,15 @@ impl SessionContent {
 
     fn facts(&self, selected: bool) -> Div {
         let unread = matches!(self.status.1, Tone::Unread);
-        let quiet = if selected { DIM } else { QUIET };
         let tone = match self.status.1 {
             Tone::Warning => GOLD,
             Tone::Unread => BRIGHT,
-            Tone::Failure => RED,
-            Tone::Working => DIM,
-            _ => quiet,
+            Tone::Failure => DANGER_ON_KEY,
+            _ => SESSION_DETAIL,
         };
         let mut facts = SIDEBAR
             .apply(mono(row()))
-            .text_color(rgb(quiet))
+            .text_color(rgb(SESSION_DETAIL))
             .mt(px(3.))
             .when(unread, |d| d.child(unread_square()))
             .child(
@@ -258,7 +261,7 @@ impl SessionContent {
                     row()
                         .gap(px(COUNT_GAP))
                         .flex_none()
-                        .child(icon(symbol, quiet).size(px(ICON_SMALL)))
+                        .child(icon(symbol, SESSION_DETAIL).size(px(ICON_SMALL)))
                         .child(n.to_string()),
                 );
             }
@@ -280,7 +283,7 @@ impl SessionContent {
             .child(
                 SIDEBAR
                     .apply(mono(div()))
-                    .text_color(rgb(DIM))
+                    .text_color(rgb(SESSION_DETAIL))
                     .truncate()
                     .child(self.detail.clone()),
             )
@@ -296,7 +299,7 @@ impl SessionContent {
             .px(px(PAD))
             .gap(px(NAV_GAP))
             .h(px(height))
-            .bg(if selected { rgb(RAISED) } else { self.tint })
+            .bg(if selected { self.selected } else { self.face })
             .when(selected, |d| {
                 d.h(px(height + STRONG_DEPTH))
                     .mb(px(2.))
@@ -346,20 +349,24 @@ impl Control {
         wide: bool,
     ) -> Self {
         let name = format!("{}, {}", session.name, session.status.0);
-        Self::new(id, name, Role::Button).content(|el| session.render(el, selected, wide))
+        let mut item = Self::new(id, name, Role::Button);
+        item.hover = (!selected).then_some(session.hover);
+        item.content(|el| session.render(el, selected, wide))
     }
 
     pub fn option(id: impl Into<ElementId>, option: OptionRow<'_>) -> Self {
         let name = option
             .session
             .map_or_else(|| crate::strings::DASHBOARD.into(), |s| s.name.clone());
-        Self::new(id, name, Role::ListBoxOption).content(|el| {
+        let mut item = Self::new(id, name, Role::ListBoxOption);
+        item.hover = (!option.selected).then(|| option.session.map_or(rgb(HOVER), |s| s.hover));
+        item.content(|el| {
             let el = el
                 .aria_selected(option.selected)
                 .aria_position_in_set(option.index + 1)
                 .aria_size_of_set(option.count)
                 .when(option.selected, |el| {
-                    el.aria_active_descendant().bg(rgb(RAISED))
+                    el.aria_active_descendant().bg(rgb(SESSION_SELECTED))
                 })
                 .justify_start()
                 .gap(px(NAV_GAP));
@@ -371,7 +378,13 @@ impl Control {
                     .child(div().flex_1().child(crate::strings::DASHBOARD))
             };
             el.when(option.current, |el| {
-                el.child(small().flex_none().self_center().child("Current"))
+                el.child(
+                    small()
+                        .text_color(rgb(SESSION_DETAIL))
+                        .flex_none()
+                        .self_center()
+                        .child("Current"),
+                )
             })
         })
     }

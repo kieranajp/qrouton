@@ -4,23 +4,43 @@ use std::{
     sync::{LazyLock, OnceLock},
 };
 
-pub const SHELL: u32 = 0x1f2029;
-pub const CHROME: u32 = 0x181920;
-pub const PANEL: u32 = 0x282a35;
-pub const HOVER: u32 = 0x31333f;
+pub const WELL_DEEP: u32 = 0x0f111b;
+pub const CHROME: u32 = 0x161925;
+pub const WELL: u32 = 0x181b28;
+pub const SHELL: u32 = 0x1d202f;
+pub const PANEL: u32 = 0x26293c;
+pub const HOVER: u32 = 0x2f3247;
+pub const RAISED: u32 = 0x34384d;
+pub const MENU: u32 = 0x383c52;
 pub const LINE: u32 = RAISED;
-pub const EDGE: u32 = 0x454957;
-pub const TEXT: u32 = 0xd9dae4;
-pub const DIM: u32 = 0xa6a8b8;
+pub const EDGE: u32 = 0x44485f;
+pub const TAB: u32 = 0x191c29;
+pub const TAB_HOVER: u32 = 0x202334;
+pub const TAB_PRESSED: u32 = 0x141722;
+pub const SESSION_SELECTED: u32 = 0x272a3d;
+pub const CRUMB_EDGE: u32 = 0x232638;
+pub const BRIGHT: u32 = 0xedf0fe;
+pub const TEXT: u32 = 0xd3d9f7;
+pub const ON_KEY: u32 = 0xc2c9ea;
+pub const SESSION_DETAIL: u32 = 0xb1b7d6;
+pub const DIM: u32 = 0xa1a8c5;
+pub const QUIET: u32 = 0x8d93af;
 pub const BLUE: u32 = 0x8aadf4;
+pub const ACCENT_TEXT: u32 = 0xa9c3f7;
+pub const ON_BLUE: u32 = 0x1b2238;
+pub const SELECTION: u32 = 0x3a4460;
 pub const RED: u32 = 0xe08995;
+pub const DANGER_ON_KEY: u32 = 0xf2b0b8;
 pub const GREEN: u32 = 0xa0c795;
 pub const TEAL: u32 = 0x8bd5ca;
 pub const GOLD: u32 = 0xeed49f;
 pub const LAVENDER: u32 = 0xb7bdf8;
 pub const PINK: u32 = 0xf5bde6;
-pub const SKY: u32 = 0x91d7e3;
 pub const PEACH: u32 = 0xf5a97f;
+pub const RESEARCH: u32 = 0x92c1cd;
+pub const PLAN: u32 = 0xadb4e2;
+pub const TODO: u32 = 0xe6b08c;
+pub const ON_TAG: u32 = 0x171926;
 const SYSTEM: &str = ".SystemUIFont";
 static UI_FACE: OnceLock<&str> = OnceLock::new();
 const HEADING: &str = "Space Grotesk";
@@ -103,14 +123,6 @@ pub fn mono(el: Div) -> Div {
         .font_features(MACHINE.clone())
 }
 
-pub const TERMINAL_TEXT: u32 = 0xcad3f5;
-pub const BRIGHT: u32 = 0xf3f1ea;
-pub const QUIET: u32 = 0x9193a4;
-pub const ON_KEY: u32 = 0xc9cad6;
-pub const DANGER_ON_KEY: u32 = 0xf2b0b8;
-pub const ON_BLUE: u32 = 0x1b2238;
-pub const MENU: u32 = 0x3a3d4a;
-pub const RAISED: u32 = 0x363945;
 pub const KEY_GAP: f32 = 7.;
 pub const DIALOG_PAD: f32 = 22.;
 pub const DIALOG_TITLE: Metrics = Metrics(18., 24.);
@@ -133,18 +145,23 @@ pub struct KeyStyle {
 }
 pub const STANDARD: KeyStyle = KeyStyle {
     face: EDGE,
-    hover: 0x4f5363,
-    pressed: 0x3d404d,
-    edge: 0x30333f,
-    label: 0xe3e3ea,
+    hover: 0x4e526a,
+    pressed: 0x3b3f55,
+    edge: 0x2e3246,
+    label: 0xdee3f9,
     weight: FontWeight::NORMAL,
     depth: KEY_DEPTH,
 };
+pub const DANGER: KeyStyle = KeyStyle {
+    hover: 0x4a4e66,
+    label: DANGER_ON_KEY,
+    ..STANDARD
+};
 pub const STRONG: KeyStyle = KeyStyle {
-    face: 0x505365,
-    hover: 0x5b5f72,
+    face: 0x4e536a,
+    hover: 0x5a5f77,
     pressed: EDGE,
-    edge: 0x363947,
+    edge: RAISED,
     label: BRIGHT,
     weight: FontWeight::MEDIUM,
     depth: STRONG_DEPTH,
@@ -158,10 +175,7 @@ pub const PRIMARY: KeyStyle = KeyStyle {
     weight: FontWeight::SEMIBOLD,
     depth: STRONG_DEPTH,
 };
-pub const SCRIM: u32 = 0x10111b75;
-pub const ADDITION: u32 = 0x263936;
-pub const DELETION: u32 = 0x3c2938;
-pub const MATCH: u32 = 0x655341;
+pub const SCRIM: u32 = 0x0c0d1280;
 pub const CONTROL_HEIGHT: f32 = 28.;
 pub const RADIUS: f32 = 3.;
 pub const GAP: f32 = 6.;
@@ -217,6 +231,9 @@ pub fn column() -> Div {
 pub fn small() -> Div {
     CAPTION.apply(div()).text_color(rgb(DIM))
 }
+pub fn menu_caption() -> Div {
+    CAPTION.apply(div()).text_color(rgb(ON_KEY))
+}
 pub fn heading(metrics: Metrics) -> Div {
     heading_text(metrics.apply(div()))
 }
@@ -232,12 +249,12 @@ pub fn tab_header() -> Div {
     row()
         .flex_none()
         .h(px(TAB_HEIGHT))
-        .bg(rgb(0x121318))
+        .bg(rgb(0x11131d))
         .child(
             div()
                 .absolute()
                 .inset_0()
-                .bg(gpui::pattern_slash(rgb(0x1c1d25), 1.5, 5.)),
+                .bg(gpui::pattern_slash(rgb(0x1a1d2b), 1.5, 5.)),
         )
         .pr(px(PAD))
 }
@@ -313,17 +330,18 @@ pub fn sentence(text: &str) -> String {
 
 pub fn tag(text: &str) -> Div {
     let tone = match text.chars().next() {
-        Some('R') => SKY,
-        Some('P') => LAVENDER,
-        Some('S') => PINK,
-        Some('T') => PEACH,
-        _ => GOLD,
+        Some('R') => RESEARCH,
+        Some('P') => PLAN,
+        Some('S') => 0xd8b1cf,
+        Some('T') => TODO,
+        Some('A') => 0xd3a6b4,
+        _ => ON_KEY,
     };
     BADGE
         .apply(mono(div()))
         .flex_none()
         .bg(rgb(tone))
-        .text_color(rgb(CHROME))
+        .text_color(rgb(ON_TAG))
         .font_weight(FontWeight::BOLD)
         .px(px(BADGE_PAD))
         .rounded(px(BADGE_RADIUS))
