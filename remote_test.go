@@ -53,12 +53,18 @@ func newFar(t *testing.T) *far {
 
 	f.script(t, "home/bin/qrouton", fmt.Sprintf(`echo $$ >> %q; exec %q "$@"`, f.path("relays"), f.ports.bin))
 	f.profile(t, "")
+	t.Cleanup(func() {
+		if t.Failed() {
+			said, _ := os.ReadFile(f.path("sshd.log"))
+			t.Logf("sshd said:\n%s", said)
+		}
+	})
 	far := []string{"HOME=" + f.path("home"), "SHELL=/bin/sh", runMainEnvVar + "=1", socketRootEnvVar + "=" + f.sockets}
 	for _, name := range []string{"XDG_CONFIG_HOME", "XDG_CACHE_HOME"} {
 		far = append(far, name+"="+os.Getenv(name))
 	}
 	f.write(t, "sshd_config", "HostKey "+f.path("host")+"\nAuthorizedKeysFile "+f.path("authorized")+
-		"\nUsePAM no\nStrictModes no\nPidFile none\nPermitUserRC no\nPrintMotd no\nPasswordAuthentication no\nKbdInteractiveAuthentication no\nSetEnv "+strings.Join(far, " ")+"\n", 0o600)
+		"\nLogLevel DEBUG\nUsePAM no\nStrictModes no\nPidFile none\nPermitUserRC no\nPrintMotd no\nPasswordAuthentication no\nKbdInteractiveAuthentication no\nSetEnv "+strings.Join(far, " ")+"\n", 0o600)
 	f.config(t, "")
 	f.write(t, "bin/ssh", fmt.Sprintf("#!/bin/sh\necho $$ >> %q\nexec /usr/bin/ssh -F %q \"$@\"\n", f.path("sshs"), f.path("ssh_config")), 0o755)
 	t.Setenv("PATH", f.path("bin")+string(os.PathListSeparator)+os.Getenv("PATH"))
@@ -106,7 +112,7 @@ func (f *far) profile(t *testing.T, extra string) {
 // config is the near side's ssh config, starting with extra.
 func (f *far) config(t *testing.T, extra string) {
 	t.Helper()
-	f.write(t, "ssh_config", "Host *\n"+extra+"\nProxyCommand /usr/sbin/sshd -i -f "+f.path("sshd_config")+"\nIdentityFile "+f.path("user")+
+	f.write(t, "ssh_config", "Host *\n"+extra+"\nProxyCommand /usr/sbin/sshd -i -E "+f.path("sshd.log")+" -f "+f.path("sshd_config")+"\nIdentityFile "+f.path("user")+
 		"\nIdentitiesOnly yes\nIdentityAgent none\nUserKnownHostsFile "+f.path("known")+"\nGlobalKnownHostsFile none\n", 0o600)
 }
 
