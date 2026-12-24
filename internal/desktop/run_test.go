@@ -168,6 +168,7 @@ type stubBoot struct {
 	shell    func(sessionRoot string) []string
 	reveal   func(sessionRoot string) []string
 	copyPic  func(path string) []string
+	chime    []string
 	copyDoc  func(path string) []string
 	openText func(path string) []string
 	// booting runs inside each supervisor request, while the session boots.
@@ -234,6 +235,8 @@ func (b *stubBoot) CopyImage(path string) []string {
 	}
 	return b.copyPic(path)
 }
+
+func (b *stubBoot) Chime() []string { return b.chime }
 
 func (b *stubBoot) CopyFile(path string) []string {
 	if b.copyDoc == nil {

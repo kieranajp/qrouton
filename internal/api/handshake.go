@@ -99,6 +99,8 @@ type clients struct {
 	byID          map[string]*client
 	instance      string
 	hello         uint64
+	// closed is why there are no more clients, once byID is nil.
+	closed error
 }
 
 func (c *clients) add(next client) string {
@@ -162,11 +164,24 @@ func clientID(ctx context.Context) string {
 	return ids[0]
 }
 
-func (c *clients) known(ctx context.Context) bool {
+// unknown is what a call without a current id is told, and nil for one with it.
+// A window that calls as the user stops the daemon hears that instead.
+func (c *clients) unknown(ctx context.Context) error {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	_, ok := c.byID[clientID(ctx)]
-	return ok
+	if _, ok := c.byID[clientID(ctx)]; ok {
+		return nil
+	}
+	if c.closed == ErrWorkbenchStopped {
+		return ToStatus(c.closed)
+	}
+	return status.Error(codes.Unauthenticated, ErrNoClient.Error())
+}
+
+func (c *clients) closing() error {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.closed
 }
 
 type workbenchService struct {
@@ -188,7 +203,7 @@ func (w *workbenchService) Hello(ctx context.Context, req *qroutonv1.HelloReques
 	}
 	id := w.clients.add(client{name: req.GetClientName(), build: req.GetBuild(), capabilities: slices.Clone(req.GetCapabilities())})
 	if id == "" {
-		return nil, core.ErrShuttingDown
+		return nil, w.clients.closing()
 	}
 	return &qroutonv1.HelloResponse{WindowCount: windows, ClientId: id, Protocol: ProtocolVersion, Build: w.build,
 		InstanceId: w.clients.instance, GraceSeconds: uint32(clientGrace / time.Second)}, nil
@@ -206,16 +221,18 @@ func (h *Hub) windows() (count uint32) {
 }
 
 func (c *clients) unary(ctx context.Context, req any, info *grpc.UnaryServerInfo, handler grpc.UnaryHandler) (any, error) {
-	if info.FullMethod != qroutonv1.WorkbenchService_Hello_FullMethodName && !c.known(ctx) {
-		return nil, status.Error(codes.Unauthenticated, ErrNoClient.Error())
+	if info.FullMethod != qroutonv1.WorkbenchService_Hello_FullMethodName {
+		if err := c.unknown(ctx); err != nil {
+			return nil, err
+		}
 	}
 	resp, err := handler(ctx, req)
 	return resp, ToStatus(err)
 }
 
 func (c *clients) stream(srv any, ss grpc.ServerStream, _ *grpc.StreamServerInfo, handler grpc.StreamHandler) error {
-	if !c.known(ss.Context()) {
-		return status.Error(codes.Unauthenticated, ErrNoClient.Error())
+	if err := c.unknown(ss.Context()); err != nil {
+		return err
 	}
 	return ToStatus(handler(srv, ss))
 }

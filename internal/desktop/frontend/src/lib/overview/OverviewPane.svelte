@@ -4,7 +4,7 @@
   import { follow } from "../wails.js";
   import { agentTree } from "./calls.js";
   import LeadRow from "./LeadRow.svelte";
-  import SessionDigest from "./SessionDigest.svelte";
+  import SessionBrief from "./SessionBrief.svelte";
   import SessionPullRequests from "./SessionPullRequests.svelte";
   import SessionRepos from "./SessionRepos.svelte";
   import SessionSummary from "./SessionSummary.svelte";
@@ -13,14 +13,14 @@
   import { elapsed, nowLine, overview, rootWords } from "./tree.js";
 
   /** @typedef {import("./pulls.js").PullRequestList} PullRequestList */
-  /** @typedef {import("./digest.js").SessionDigest} Digest */
+  /** @typedef {import("./brief.js").SessionBrief} Brief */
   /** @typedef {import("./todos.js").TodoDocument} TodoDocument */
 
-  /** The session's Overview: its summary, its todo documents, its pull requests, its digest, the
+  /** The session's Overview: its summary, its brief, its todo documents, its pull requests, the
    * orchestrator, its leads in stage order, and the session's repositories.
    * @type {{slug: string, active?: boolean, root?: string, summary?: import("./summary.js").SessionSummary,
-   * pullRequests?: PullRequestList, digest?: Digest, todoDocuments?: TodoDocument[], repos?: any[], onAddRepos?: () => void}} */
-  let { slug, active = false, root = "", summary, pullRequests, digest, todoDocuments = [], repos = [], onAddRepos } = $props();
+   * pullRequests?: PullRequestList, brief?: Brief, todoDocuments?: TodoDocument[], repos?: any[], onAddRepos?: () => void}} */
+  let { slug, active = false, root = "", summary, pullRequests, brief, todoDocuments = [], repos = [], onAddRepos } = $props();
 
   /** @type {import("./tree.js").AgentTree | undefined} */
   let tree = $state();
@@ -61,9 +61,9 @@
 
 <div class="overview" style:display={active ? "flex" : "none"}>
   <SessionSummary {summary} {now} />
+  {#key slug}<SessionBrief {brief} {now} />{/key}
   <SessionTodos documents={todoDocuments} onOpenDocument={read} />
   <SessionPullRequests {pullRequests} />
-  <SessionDigest {digest} {now} />
   <Tier label="Orchestrator" name="orchestrator">
     <div class="line">
       <span class="provider">{agent}</span>

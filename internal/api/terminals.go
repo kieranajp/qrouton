@@ -6,6 +6,7 @@ import (
 
 	qroutonv1 "github.com/kieranajp/qrouton/internal/api/gen/qrouton/v1"
 	"github.com/kieranajp/qrouton/internal/core"
+	"google.golang.org/protobuf/proto"
 )
 
 // terminalService routes an id to the conversation it names, or else to a tab.
@@ -30,6 +31,8 @@ type control struct {
 	writes   sync.Mutex
 	owner    string
 	revision uint64
+	// size is what the terminal was last told to be, or nil before its first driver.
+	size *qroutonv1.TerminalSize
 }
 
 func (h *Hub) lifetime(id string) string { return h.instance + "/" + id }
@@ -42,8 +45,44 @@ func (c *control) generation(client string) uint64 {
 }
 
 func (h *Hub) notifyLocked(sub *subscriber, id string, c *control) bool {
-	change := &qroutonv1.TerminalControl{TerminalId: id, Lifetime: h.lifetime(id), Generation: c.generation(sub.client), Controlled: c.owner != "", Revision: c.revision}
+	return h.tellLocked(sub, id, c, c.generation(sub.client), c.owner != "")
+}
+
+func (h *Hub) tellLocked(sub *subscriber, id string, c *control, generation uint64, controlled bool) bool {
+	change := &qroutonv1.TerminalControl{TerminalId: id, Lifetime: h.lifetime(id), Generation: generation, Controlled: controlled, Revision: c.revision, Size: c.size}
 	return h.deliverLocked(sub, &qroutonv1.Event{Payload: &qroutonv1.Event_TerminalControl{TerminalControl: change}})
+}
+
+// resizeLocked tells every attached window a new size before op applies it, so
+// none draws the program's repaint at the old one. Only driver keeps a grant
+// meanwhile.
+func (h *Hub) resizeLocked(id string, c *control, driver string, size *qroutonv1.TerminalSize, op func() error) error {
+	previous := c.size
+	changed := !proto.Equal(previous, size)
+	if changed {
+		h.announceLocked(id, c, driver, size)
+	}
+	err := h.unlocked(op)
+	if err != nil && changed && h.controls[id] == c {
+		h.announceLocked(id, c, c.owner, previous)
+	}
+	return err
+}
+
+// announceLocked says controlled even of a terminal nobody holds. After a
+// failed start, anything else would have every window retry it at once.
+func (h *Hub) announceLocked(id string, c *control, driver string, size *qroutonv1.TerminalSize) {
+	c.size = size
+	for _, sub := range h.subs {
+		if sub.attached[id] == nil {
+			continue
+		}
+		generation := uint64(0)
+		if sub.client == driver {
+			generation = c.generation(driver)
+		}
+		h.tellLocked(sub, id, c, generation, true)
+	}
 }
 
 func (h *Hub) transferLocked(id string, c *control, owner string) {
@@ -88,15 +127,13 @@ func (t *terminalService) Attach(ctx context.Context, req *qroutonv1.AttachReque
 	err := attach(id, req.FromOffset, func(out core.Output) bool {
 		h.mu.Lock()
 		defer h.mu.Unlock()
-		if !h.replayLocked(f, out) {
-			return false
-		}
 		c := h.controls[id]
 		if c == nil {
 			c = &control{}
 			h.controls[id] = c
 		}
-		if !h.notifyLocked(sub, id, c) {
+		// The size goes first, because the replay is laid out for it.
+		if !h.notifyLocked(sub, id, c) || !h.replayLocked(f, out) {
 			return false
 		}
 		reply = &qroutonv1.AttachResponse{Lifetime: h.lifetime(id), Generation: c.generation(sub.client), Revision: c.revision}
@@ -213,7 +250,7 @@ func (t *terminalService) AcquireControl(ctx context.Context, req *qroutonv1.Acq
 		if c.owner != "" && c.owner != sub.client && !req.GetTakeover() {
 			return ErrTerminalBusy
 		}
-		err := h.unlocked(func() error {
+		err := h.resizeLocked(id, c, sub.client, req.GetSize(), func() error {
 			size := core.Size{Cols: int(req.GetSize().GetCols()), Rows: int(req.GetSize().GetRows())}
 			if t.conversation(id) {
 				return t.core.Term.Drive(id, size)
@@ -324,8 +361,8 @@ func (t *terminalService) Resize(ctx context.Context, req *qroutonv1.ResizeReque
 		return nil, ErrNoSize
 	}
 	id, cols, rows := req.GetTerminalId(), int(req.GetSize().GetCols()), int(req.GetSize().GetRows())
-	return &qroutonv1.ResizeResponse{}, t.hub.change(ctx, req, func(*control, *subscriber) error {
-		return t.hub.unlocked(func() error {
+	return &qroutonv1.ResizeResponse{}, t.hub.change(ctx, req, func(c *control, sub *subscriber) error {
+		return t.hub.resizeLocked(id, c, sub.client, req.GetSize(), func() error {
 			if t.conversation(id) {
 				return t.core.Term.Resize(id, cols, rows)
 			}

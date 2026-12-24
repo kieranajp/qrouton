@@ -36,6 +36,34 @@ jobs:
             "dist/qrouton_${version}_amd64.deb" \
             dist/checksums-linux-amd64.txt --clobber
 
+  headless:
+    runs-on: ubuntu-24.04
+    env:
+      RELEASE_VERSION: ${{ github.event.release.tag_name }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ github.event.release.tag_name }}
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: internal/desktop/frontend/package-lock.json
+      - name: Build and verify headless binaries
+        run: make headless-check VERSION="$RELEASE_VERSION"
+      - name: Upload headless release assets
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          version=${RELEASE_VERSION#v}
+          gh release upload "$RELEASE_VERSION" \
+            "dist/qrouton_${version}_linux_amd64_headless.tar.gz" \
+            "dist/qrouton_${version}_linux_arm64_headless.tar.gz" \
+            dist/checksums-linux-headless.txt --clobber
+
   release:
     runs-on: macos-latest
     env:

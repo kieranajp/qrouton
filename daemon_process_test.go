@@ -243,14 +243,9 @@ func TestANewBuildReplacesOnlyAnIdleDaemon(t *testing.T) {
 	}
 }
 
-// Catches a daemon whose agents run whatever binary an install has since put
-// at its path, and a stop that leaves the agent running.
-func TestAgentsRunTheDaemonsOwnBuildAndStopWithIt(t *testing.T) {
-	in := newInstall(t)
-	socket := in.start(t)
-	in.runAgent(t, in.window(t, socket))
-	launchedEnv(t, in.records, 0)
-	var agent int
+// agentPID waits for the supervisor of the one agent running.
+func agentPID(t *testing.T) (agent int) {
+	t.Helper()
 	pinned := filepath.Join(config.CacheDir(), "bin")
 	eventually(t, "the agent supervisor", func() bool {
 		out, err := exec.Command("ps", "-A", "-o", "pid=,args=").Output()
@@ -265,6 +260,17 @@ func TestAgentsRunTheDaemonsOwnBuildAndStopWithIt(t *testing.T) {
 		}
 		return agent > 1
 	})
+	return agent
+}
+
+// Catches a daemon whose agents run whatever binary an install has since put
+// at its path, and a stop that leaves the agent running.
+func TestAgentsRunTheDaemonsOwnBuildAndStopWithIt(t *testing.T) {
+	in := newInstall(t)
+	socket := in.start(t)
+	in.runAgent(t, in.window(t, socket))
+	launchedEnv(t, in.records, 0)
+	agent := agentPID(t)
 	daemon := in.signal(t, syscall.SIGTERM)
 	eventually(t, "the daemon and its agent to stop", func() bool { return gone(agent) && !workbench.Answered(socket) })
 	if _, err := os.Stat(in.descriptor()); !errors.Is(err, os.ErrNotExist) {

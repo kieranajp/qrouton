@@ -33,6 +33,7 @@ type controlHooks struct {
 	openTicket func(url, prompt string) (string, error)
 	focus      func()
 	launch     func(workbench.LaunchRequest) (workbench.LaunchAnswer, func())
+	stop       func(workbench.StopRequest) (workbench.StopAnswer, func())
 }
 
 // control serves the workbench port over a unix socket: one request per
@@ -289,6 +290,20 @@ var handlers = map[string]handler{
 			return workbench.Response{Launch: &answer, Then: then}, nil
 		},
 	},
+	workbench.OpStop: {
+		guards: []guard{needsProcessIngress, needsStop},
+		run: func(c *control, req workbench.Request) (workbench.Response, error) {
+			answer, then := c.hooks.stop(*req.Stop)
+			return workbench.Response{Stop: &answer, Then: then}, nil
+		},
+	},
+}
+
+func needsStop(c *control, req workbench.Request) error {
+	if c.hooks.stop == nil || req.Stop == nil {
+		return ErrNoStop
+	}
+	return nil
 }
 
 func needsLaunch(c *control, req workbench.Request) error {

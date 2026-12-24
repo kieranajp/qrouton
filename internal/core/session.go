@@ -975,9 +975,11 @@ func (s *Sessions) retireLocked(state *SessionState) {
 }
 
 func (s *Sessions) stopAll() {
+	var stopping sync.WaitGroup
 	for _, state := range s.all() {
-		state.stop()
+		stopping.Go(state.stop)
 	}
+	stopping.Wait()
 	s.mu.Lock()
 	s.agents = map[string]*agentActivity{}
 	s.mu.Unlock()

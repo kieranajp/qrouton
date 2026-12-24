@@ -137,6 +137,39 @@ jobs:
       - run: go test -race ./... && go vet ./... && go build -o qrouton .
       - run: make probe-check
 
+  # No setup-linux here, so nothing on the machine could satisfy a link to GTK.
+  headless:
+    if: github.event_name != 'workflow_dispatch'
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+          cache: false
+      - uses: actions/cache@v4
+        with:
+          path: ~/go/pkg/mod
+          key: go-mod-${{ runner.os }}-${{ hashFiles('go.sum') }}
+          restore-keys: go-mod-${{ runner.os }}-
+      - uses: actions/cache@v4
+        with:
+          path: ~/.cache/go-build
+          key: go-build-headless-${{ runner.os }}-${{ hashFiles('go.sum') }}-${{ hashFiles('**/*.go') }}
+          restore-keys: |
+            go-build-headless-${{ runner.os }}-${{ hashFiles('go.sum') }}-
+            go-build-headless-${{ runner.os }}-
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: internal/desktop/frontend/package-lock.json
+      - run: make headless-check VERSION=0.0.0
+      - run: go vet -tags headless .
+      - run: go test -tags headless -run 'TestHeadless|TestPossess|TestStop' .
+
   deb:
     runs-on: ubuntu-24.04
     steps:

@@ -6,6 +6,7 @@ package status
 import (
 	"context"
 	"io/fs"
+	"os"
 	"path/filepath"
 	"regexp"
 	"sort"
@@ -64,8 +65,8 @@ type Fields struct {
 	SessionSummary SessionSummary   `json:"sessionSummary"`
 	// PullRequests is workbench-side knowledge fetched from GitHub, so a file
 	// read never sets it.
-	PullRequests  PullRequestList `json:"pullRequests"`
-	SessionDigest SessionDigest   `json:"sessionDigest"`
+	PullRequests PullRequestList `json:"pullRequests"`
+	SessionBrief SessionBrief    `json:"sessionBrief"`
 	// Todos are the shown session's open todo items in document order.
 	Todos []TodoItem `json:"todos"`
 	// TodoDocuments are the shown session's todo documents, each with its open count.
@@ -80,11 +81,11 @@ type SessionSummary struct {
 	At    string `json:"at"`
 }
 
-// SessionDigest is the manifest's digest as the page reads it. At is RFC 3339,
-// or empty when no digest was written.
-type SessionDigest struct {
-	Text string `json:"text"`
-	At   string `json:"at"`
+// SessionBrief carries Markdown unless it came from a legacy plain-text digest.
+type SessionBrief struct {
+	PlainText bool   `json:"plainText"`
+	Text      string `json:"text"`
+	At        string `json:"at"`
 }
 
 // PullRequestList is the shown session's pull requests. SignedOut means GitHub
@@ -291,13 +292,26 @@ func Read(root string) Fields {
 	fields.RepositoryDocuments = repositoryDocuments(root, m.Repos)
 	fields.Root = root
 	fields.SessionSummary = sessionSummary(m.Summary)
-	fields.SessionDigest = sessionDigest(m.Digest)
+	fields.SessionBrief = sessionBrief(root, m.Digest)
 	fields.TodoDocuments, fields.Todos = readTodos(root)
 	return fields
 }
 
-func sessionDigest(d session.Digest) SessionDigest {
-	out := SessionDigest{Text: d.Text}
+func sessionBrief(root string, d session.Digest) SessionBrief {
+	path := sessionpaths.Brief(root)
+	info, err := os.Lstat(path)
+	if err == nil && info.Mode().IsRegular() {
+		data, err := os.ReadFile(path)
+		if err != nil || len(data) == 0 {
+			return SessionBrief{}
+		}
+		return SessionBrief{Text: strings.ToValidUTF8(string(data), "�"), At: info.ModTime().UTC().Format(time.RFC3339)}
+	}
+	if !os.IsNotExist(err) {
+		return SessionBrief{}
+	}
+
+	out := SessionBrief{Text: d.Text, PlainText: d.Text != ""}
 	if !d.At.IsZero() {
 		out.At = d.At.Format(time.RFC3339)
 	}

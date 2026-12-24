@@ -174,8 +174,7 @@ type Summary struct {
 	At    time.Time `json:"at"`
 }
 
-// Digest is the orchestrator's prose on where the session stands, replaced whole
-// on every write.
+// Digest preserves the last summary of progress from pre-brief sessions.
 type Digest struct {
 	Text string    `json:"text"`
 	At   time.Time `json:"at"`

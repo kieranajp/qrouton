@@ -97,7 +97,7 @@ window.shell = {
   focusTerminal: () => terminalAt(document.querySelector(".human .host"))?.focus(),
   writes: (id) =>
     calls
-      .filter(({ name, args }) => name.endsWith("Windows.Write") && args[0] === id)
+      .filter(({ name, args }) => /Windows\.(Write|Reply)$/.test(name) && args[0] === id)
       .map(({ args }) => new TextDecoder().decode(decode(args[1]))),
   refuseSelect: (refuse) => (refuseSelect = refuse),
   selects: () =>

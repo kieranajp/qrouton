@@ -655,7 +655,8 @@ func (*ReleaseControlResponse) Descriptor() ([]byte, []int) {
 }
 
 // TerminalControl is private to the receiving stream. Generation is zero
-// unless this client drives the terminal. Controlled says anyone drives it.
+// unless this client drives the terminal. Controlled says anyone drives it. It
+// is also sent when only the size changes, always before the program is resized.
 type TerminalControl struct {
 	state      protoimpl.MessageState `protogen:"open.v1"`
 	TerminalId string                 `protobuf:"bytes,1,opt,name=terminal_id,json=terminalId,proto3" json:"terminal_id,omitempty"`
@@ -663,7 +664,9 @@ type TerminalControl struct {
 	Generation uint64                 `protobuf:"varint,3,opt,name=generation,proto3" json:"generation,omitempty"`
 	Controlled bool                   `protobuf:"varint,4,opt,name=controlled,proto3" json:"controlled,omitempty"`
 	// Order notifications against Attach and AcquireControl replies.
-	Revision      uint64 `protobuf:"varint,5,opt,name=revision,proto3" json:"revision,omitempty"`
+	Revision uint64 `protobuf:"varint,5,opt,name=revision,proto3" json:"revision,omitempty"`
+	// Absent until someone has driven the terminal.
+	Size          *TerminalSize `protobuf:"bytes,6,opt,name=size,proto3" json:"size,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -731,6 +734,13 @@ func (x *TerminalControl) GetRevision() uint64 {
 		return x.Revision
 	}
 	return 0
+}
+
+func (x *TerminalControl) GetSize() *TerminalSize {
+	if x != nil {
+		return x.Size
+	}
+	return nil
 }
 
 type WriteRequest struct {
@@ -1272,7 +1282,7 @@ const file_qrouton_v1_terminals_proto_rawDesc = "" +
 	"\n" +
 	"generation\x18\x03 \x01(\x04R\n" +
 	"generation\"\x18\n" +
-	"\x16ReleaseControlResponse\"\xaa\x01\n" +
+	"\x16ReleaseControlResponse\"\xd8\x01\n" +
 	"\x0fTerminalControl\x12\x1f\n" +
 	"\vterminal_id\x18\x01 \x01(\tR\n" +
 	"terminalId\x12\x1a\n" +
@@ -1283,7 +1293,8 @@ const file_qrouton_v1_terminals_proto_rawDesc = "" +
 	"\n" +
 	"controlled\x18\x04 \x01(\bR\n" +
 	"controlled\x12\x1a\n" +
-	"\brevision\x18\x05 \x01(\x04R\brevision\"\x7f\n" +
+	"\brevision\x18\x05 \x01(\x04R\brevision\x12,\n" +
+	"\x04size\x18\x06 \x01(\v2\x18.qrouton.v1.TerminalSizeR\x04size\"\x7f\n" +
 	"\fWriteRequest\x12\x1f\n" +
 	"\vterminal_id\x18\x01 \x01(\tR\n" +
 	"terminalId\x12\x12\n" +
@@ -1380,30 +1391,31 @@ var file_qrouton_v1_terminals_proto_goTypes = []any{
 }
 var file_qrouton_v1_terminals_proto_depIdxs = []int32{
 	1,  // 0: qrouton.v1.AcquireControlRequest.size:type_name -> qrouton.v1.TerminalSize
-	1,  // 1: qrouton.v1.ResizeRequest.size:type_name -> qrouton.v1.TerminalSize
-	0,  // 2: qrouton.v1.TerminalOutput.kind:type_name -> qrouton.v1.TerminalKind
-	0,  // 3: qrouton.v1.TerminalExit.kind:type_name -> qrouton.v1.TerminalKind
-	2,  // 4: qrouton.v1.TerminalService.Attach:input_type -> qrouton.v1.AttachRequest
-	3,  // 5: qrouton.v1.TerminalService.Ack:input_type -> qrouton.v1.AckRequest
-	6,  // 6: qrouton.v1.TerminalService.Detach:input_type -> qrouton.v1.DetachRequest
-	8,  // 7: qrouton.v1.TerminalService.AcquireControl:input_type -> qrouton.v1.AcquireControlRequest
-	10, // 8: qrouton.v1.TerminalService.ReleaseControl:input_type -> qrouton.v1.ReleaseControlRequest
-	13, // 9: qrouton.v1.TerminalService.Write:input_type -> qrouton.v1.WriteRequest
-	15, // 10: qrouton.v1.TerminalService.Resize:input_type -> qrouton.v1.ResizeRequest
-	17, // 11: qrouton.v1.TerminalService.Session:input_type -> qrouton.v1.SessionRequest
-	5,  // 12: qrouton.v1.TerminalService.Attach:output_type -> qrouton.v1.AttachResponse
-	4,  // 13: qrouton.v1.TerminalService.Ack:output_type -> qrouton.v1.AckResponse
-	7,  // 14: qrouton.v1.TerminalService.Detach:output_type -> qrouton.v1.DetachResponse
-	9,  // 15: qrouton.v1.TerminalService.AcquireControl:output_type -> qrouton.v1.AcquireControlResponse
-	11, // 16: qrouton.v1.TerminalService.ReleaseControl:output_type -> qrouton.v1.ReleaseControlResponse
-	14, // 17: qrouton.v1.TerminalService.Write:output_type -> qrouton.v1.WriteResponse
-	16, // 18: qrouton.v1.TerminalService.Resize:output_type -> qrouton.v1.ResizeResponse
-	18, // 19: qrouton.v1.TerminalService.Session:output_type -> qrouton.v1.SessionResponse
-	12, // [12:20] is the sub-list for method output_type
-	4,  // [4:12] is the sub-list for method input_type
-	4,  // [4:4] is the sub-list for extension type_name
-	4,  // [4:4] is the sub-list for extension extendee
-	0,  // [0:4] is the sub-list for field type_name
+	1,  // 1: qrouton.v1.TerminalControl.size:type_name -> qrouton.v1.TerminalSize
+	1,  // 2: qrouton.v1.ResizeRequest.size:type_name -> qrouton.v1.TerminalSize
+	0,  // 3: qrouton.v1.TerminalOutput.kind:type_name -> qrouton.v1.TerminalKind
+	0,  // 4: qrouton.v1.TerminalExit.kind:type_name -> qrouton.v1.TerminalKind
+	2,  // 5: qrouton.v1.TerminalService.Attach:input_type -> qrouton.v1.AttachRequest
+	3,  // 6: qrouton.v1.TerminalService.Ack:input_type -> qrouton.v1.AckRequest
+	6,  // 7: qrouton.v1.TerminalService.Detach:input_type -> qrouton.v1.DetachRequest
+	8,  // 8: qrouton.v1.TerminalService.AcquireControl:input_type -> qrouton.v1.AcquireControlRequest
+	10, // 9: qrouton.v1.TerminalService.ReleaseControl:input_type -> qrouton.v1.ReleaseControlRequest
+	13, // 10: qrouton.v1.TerminalService.Write:input_type -> qrouton.v1.WriteRequest
+	15, // 11: qrouton.v1.TerminalService.Resize:input_type -> qrouton.v1.ResizeRequest
+	17, // 12: qrouton.v1.TerminalService.Session:input_type -> qrouton.v1.SessionRequest
+	5,  // 13: qrouton.v1.TerminalService.Attach:output_type -> qrouton.v1.AttachResponse
+	4,  // 14: qrouton.v1.TerminalService.Ack:output_type -> qrouton.v1.AckResponse
+	7,  // 15: qrouton.v1.TerminalService.Detach:output_type -> qrouton.v1.DetachResponse
+	9,  // 16: qrouton.v1.TerminalService.AcquireControl:output_type -> qrouton.v1.AcquireControlResponse
+	11, // 17: qrouton.v1.TerminalService.ReleaseControl:output_type -> qrouton.v1.ReleaseControlResponse
+	14, // 18: qrouton.v1.TerminalService.Write:output_type -> qrouton.v1.WriteResponse
+	16, // 19: qrouton.v1.TerminalService.Resize:output_type -> qrouton.v1.ResizeResponse
+	18, // 20: qrouton.v1.TerminalService.Session:output_type -> qrouton.v1.SessionResponse
+	13, // [13:21] is the sub-list for method output_type
+	5,  // [5:13] is the sub-list for method input_type
+	5,  // [5:5] is the sub-list for extension type_name
+	5,  // [5:5] is the sub-list for extension extendee
+	0,  // [0:5] is the sub-list for field type_name
 }
 
 func init() { file_qrouton_v1_terminals_proto_init() }

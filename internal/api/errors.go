@@ -31,6 +31,7 @@ var (
 	ErrTrailingData     = errors.New("the body holds more than one JSON value")
 	ErrNoAnswer         = errors.New("the client did not answer in time")
 	ErrNoCall           = errors.New("no call awaits this client's answer with that id")
+	ErrWorkbenchStopped = errors.New("the workbench was stopped")
 	// ErrNoStream is a call whose clients took no request, such as one whose stream is reconnecting.
 	ErrNoStream     = core.Unavailable("no client that can do this is listening right now; try again")
 	ErrTagNotUTF8   = errors.New("tag must be valid UTF-8 with no unpaired surrogate escape")
@@ -122,6 +123,7 @@ var wireErrors = []struct {
 	{ErrAssetChanged, codes.Aborted, "ASSET_CHANGED"},
 	{ErrNoAnswer, codes.DeadlineExceeded, "NO_ANSWER"},
 	{ErrNoCall, codes.NotFound, "NO_CALL"},
+	{ErrWorkbenchStopped, codes.Unavailable, "WORKBENCH_STOPPED"},
 }
 
 // ToStatus is the status a call fails with for err, carrying the reason of

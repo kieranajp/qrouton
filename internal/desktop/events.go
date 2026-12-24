@@ -2,6 +2,7 @@ package desktop
 
 import (
 	"context"
+	"errors"
 	"log"
 	"strconv"
 	"sync"
@@ -39,6 +40,19 @@ type translator struct {
 type eventStream struct {
 	grpc.ServerStreamingClient[qroutonv1.SubscribeResponse]
 	end context.CancelFunc
+}
+
+// reason is what the core ended the stream with. A call made as the core goes
+// finds only a dead connection, while the stream was told why.
+func (s *eventStream) reason(err error) error {
+	for {
+		if _, ended := s.Recv(); ended != nil {
+			if errors.Is(api.FromStatus(ended), api.ErrWorkbenchStopped) {
+				return ended
+			}
+			return err
+		}
+	}
 }
 
 // subscribe returns once the core has registered the stream, so nothing
@@ -141,7 +155,13 @@ func (t *translator) run(ctx context.Context, stream *eventStream) {
 				})
 			}
 		}
+		if status.Code(err) == codes.Unavailable {
+			err = stream.reason(err)
+		}
 		stream.end()
+		if errors.Is(api.FromStatus(err), api.ErrWorkbenchStopped) {
+			t.link.stopped()
+		}
 		if ctx.Err() == nil && !logged {
 			log.Printf(streamEndedLogFormat, err)
 			logged = true
@@ -246,6 +266,8 @@ func (t *translator) deliver(event *qroutonv1.Event) {
 	case *qroutonv1.Event_TerminalControl:
 		change := payload.TerminalControl
 		t.terminals.remember(change.GetTerminalId(), change.GetLifetime(), change.GetGeneration(), change.GetRevision())
+		t.emit(terminalControlEvent+change.GetTerminalId(), heldTerminal{Held: change.GetGeneration() != 0,
+			Cols: int(change.GetSize().GetCols()), Rows: int(change.GetSize().GetRows())})
 	case *qroutonv1.Event_TerminalOutput:
 		output := payload.TerminalOutput
 		t.emit(terminalEvent(output.GetKind(), ptyDataEvent, windowDataEvent)+output.GetTerminalId(), pagejson.Marshal(output))
@@ -267,6 +289,14 @@ func (t *translator) deliver(event *qroutonv1.Event) {
 			t.capabilities.handle(event.GetSeq(), payload.CapabilityRequest)
 		}
 	}
+}
+
+// heldTerminal says whether this window holds a terminal, and the size it is
+// drawn at. Zero columns is a daemon that does not say, or no driver yet.
+type heldTerminal struct {
+	Held bool `json:"held"`
+	Cols int  `json:"cols"`
+	Rows int  `json:"rows"`
 }
 
 func terminalEvent(kind qroutonv1.TerminalKind, conversation, tab string) string {

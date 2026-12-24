@@ -20,5 +20,12 @@ const (
 	tabUnitPrefix       = "qrouton-tab-"
 	workbenchUnitPrefix = "app-qrouton-"
 
+	loginctl        = "loginctl"
+	showUser        = "show-user"
+	lingerProperty  = "--property=Linger"
+	valueFlag       = "--value"
+	lingerOn        = "yes"
+	EnableLingerCmd = "loginctl enable-linger"
+
 	AvoidOOMKill = "ManagedOOMPreference=avoid"
 )
