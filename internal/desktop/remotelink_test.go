@@ -1,0 +1,237 @@
+package desktop
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"os"
+	"path/filepath"
+	"strconv"
+	"strings"
+	"syscall"
+	"testing"
+	"time"
+
+	"github.com/kieranajp/qrouton/internal/config"
+	"github.com/kieranajp/qrouton/internal/workbench"
+)
+
+// fakeSSH stands in for ssh, whose body a test may change between runs.
+type fakeSSH struct{ dir, relay string }
+
+func newFakeSSH(t *testing.T) *fakeSSH {
+	t.Helper()
+	bin, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	root := workbench.SetSocketRootForTest("")
+	workbench.SetSocketRootForTest(root)
+	s := &fakeSSH{dir: t.TempDir(), relay: fmt.Sprintf("exec env %s=%q %q", relayEnvVar, root, bin)}
+	script := fmt.Sprintf("#!/bin/sh\necho $$ >> %q\n. %q\n", filepath.Join(s.dir, "runs"), filepath.Join(s.dir, "body"))
+	if err := os.WriteFile(filepath.Join(s.dir, "ssh"), []byte(script), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", s.dir+string(os.PathListSeparator)+os.Getenv("PATH"))
+	s.does(t, s.relay)
+	return s
+}
+
+func (s *fakeSSH) does(t *testing.T, body string) {
+	t.Helper()
+	next := filepath.Join(s.dir, "next")
+	if err := errors.Join(os.WriteFile(next, []byte(body+"\n"), 0o600), os.Rename(next, filepath.Join(s.dir, "body"))); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func (s *fakeSSH) runs() []string {
+	body, _ := os.ReadFile(filepath.Join(s.dir, "runs"))
+	return strings.Fields(string(body))
+}
+
+// drop kills the newest ssh, as a dead link ends one.
+func (s *fakeSSH) drop(t *testing.T) {
+	t.Helper()
+	runs := s.runs()
+	pid, _ := strconv.Atoi(runs[len(runs)-1])
+	if err := syscall.Kill(pid, syscall.SIGKILL); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func publish(t *testing.T, a *adapterWorkbench) {
+	t.Helper()
+	if err := workbench.Publish(a.opts.Socket); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { workbench.Unpublish(a.opts.Socket) })
+}
+
+// remoteWindow attaches a window to whatever ssh reaches.
+func remoteWindow(t *testing.T, a *adapterWorkbench) (*remoteLink, *workbenchClient, *fakeRenderer) {
+	t.Helper()
+	r := newFakeRenderer()
+	link := newRemoteLink("forge", func(text string) { r.Alert("", text) }, func() { r.Reload(mainWindowName) })
+	in, err := dialHost(link, "", r.Emit, newLocalClient(r, a.boot, nil))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(in.Close)
+	waitFor(t, "the window to attach", func() bool { return link.message() == "" && in.chrome.target() != nil })
+	return link, in, r
+}
+
+func (f *fakeRenderer) reloads() int {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return len(f.reloaded)
+}
+
+// Catches a dropped link that never comes back, or comes back to an empty
+// terminal or a page that lost its state.
+func TestARemoteWindowAttachesAgainAfterADrop(t *testing.T) {
+	a, _ := hosted(t)
+	publish(t, a)
+	ssh := newFakeSSH(t)
+	if err := a.kernel.OpenSession(a.opts.SessionRoot, false); err != nil {
+		t.Fatal(err)
+	}
+	link, in, r := remoteWindow(t, a)
+	id := a.kernel.Windows.Terminals("octopus")[0].ID
+	if err := in.terminals.start(id, 80, 24); err != nil {
+		t.Fatal(err)
+	}
+	if err := (&Term{terminals: in.terminals}).Write(id, encoded("before the drop\n")); err != nil {
+		t.Fatal(err)
+	}
+	view := &adapterWorkbench{r: r}
+	painted(t, view, ptyDataEvent+id, "before the drop", false)
+
+	ssh.does(t, "sleep 0.3\n"+ssh.relay)
+	ssh.drop(t)
+	waitFor(t, "the window to say the link is lost", func() bool { return strings.Contains(link.message(), "Lost the connection to forge") })
+	painted(t, view, ptyDataEvent+id, "before the drop", true)
+	waitFor(t, "the window to clear the message", func() bool { return link.message() == "" })
+	if r.reloads() != 0 || len(ssh.runs()) != 2 {
+		t.Fatalf("the page reloaded %d times and ssh ran %d", r.reloads(), len(ssh.runs()))
+	}
+}
+
+// Catches a page left showing sessions of a daemon the host has replaced.
+func TestARemoteWindowReloadsOnceForTheHostsNextDaemon(t *testing.T) {
+	first, dying := hosted(t)
+	second, _ := hosted(t)
+	publish(t, first)
+	newFakeSSH(t)
+	link, _, r := remoteWindow(t, first)
+	workbench.Unpublish(first.opts.Socket)
+	publish(t, second)
+	dying.Close()
+	waitFor(t, "the page to reload", func() bool { return r.reloads() > 0 })
+	time.Sleep(10 * resubscribeDelay)
+	if r.reloads() != 1 || link.message() != "" {
+		t.Fatalf("reloaded %d times, saying %q", r.reloads(), link.message())
+	}
+}
+
+// Catches a window that keeps signing in to a host that refuses it, which gets
+// its address blocked, and a Retry that then does nothing.
+func TestARemoteWindowRepeatsARefusedSignInOnlyOnRetry(t *testing.T) {
+	a, _ := hosted(t)
+	publish(t, a)
+	ssh := newFakeSSH(t)
+	link, _, _ := remoteWindow(t, a)
+	ssh.does(t, "echo 'you@forge: Permission denied (publickey).' >&2; exit 255")
+	ssh.drop(t)
+	refused := func() bool { return strings.Contains(link.message(), "Permission denied") }
+	waitFor(t, "the refusal", refused)
+	time.Sleep(4 * time.Second)
+	if n := len(ssh.runs()); n != 2 {
+		t.Fatalf("ssh ran %d times, want the first connection and one refusal", n)
+	}
+	redials, redial := 0, link.redial
+	link.redial = func() { redials++; redial() }
+	link.Retry()
+	waitFor(t, "the retry", func() bool { return len(ssh.runs()) == 3 && refused() })
+	if redials != 1 {
+		t.Fatal("Retry left the attempt to gRPC's backoff")
+	}
+	time.Sleep(2 * time.Second)
+	if n := len(ssh.runs()); n != 3 {
+		t.Fatalf("one Retry ran ssh %d times", n-2)
+	}
+	ssh.does(t, ssh.relay)
+	link.Retry()
+	waitFor(t, "the window to attach", func() bool { return link.message() == "" })
+}
+
+// Catches a lost window that cannot say why the host is out of reach.
+func TestARemoteWindowSaysWhyItIsLost(t *testing.T) {
+	a, _ := hosted(t)
+	publish(t, a)
+	ssh := newFakeSSH(t)
+	link, _, _ := remoteWindow(t, a)
+	for body, want := range map[string]string{
+		"exit 3":   "too old to connect to",
+		"exit 4":   "qrouton isn't running on forge",
+		"exit 127": "cannot find qrouton",
+		"echo 'connect: No route to host' >&2; exit 255": "No route to host",
+	} {
+		ssh.does(t, body)
+		ssh.drop(t)
+		waitFor(t, "the window to say "+want, func() bool { return strings.Contains(link.message(), want) })
+		ssh.does(t, ssh.relay)
+		link.Retry()
+		waitFor(t, "the window to attach again", func() bool { return link.message() == "" })
+	}
+}
+
+// localDaemons fails a test whose window looks for a daemon on this machine.
+type localDaemons struct{ t *testing.T }
+
+func (l localDaemons) Find() (string, bool) {
+	l.t.Error("the window looked for a local daemon")
+	return "", false
+}
+
+func (l localDaemons) Revive(context.Context) (string, error) {
+	l.t.Error("the window started a local daemon")
+	return "", errors.New("unwanted")
+}
+
+// Catches a window that does not say which machine it shows, one that opens on
+// a host it cannot reach, and one that turns to this machine instead.
+func TestARemoteWindowNamesItsHostOrNeverOpens(t *testing.T) {
+	a, _ := hosted(t)
+	publish(t, a)
+	ssh := newFakeSSH(t)
+	if err := a.kernel.OpenSession(a.opts.SessionRoot, false); err != nil {
+		t.Fatal(err)
+	}
+	r := newFakeRenderer()
+	opts := Options{Host: "forge", Socket: "/nowhere/window.sock", Launcher: a.boot, Config: &config.Config{}, Reviver: localDaemons{t}}
+	done := make(chan error, 1)
+	go func() { done <- run(r, opts, r.Quit) }()
+	if spec := <-r.opened; spec.Title != "qrouton — forge: octopus" {
+		t.Fatalf("title = %q", spec.Title)
+	}
+	client := newLocalClient(r, a.boot, nil)
+	client.host = "forge"
+	client.SessionShown("")
+	if title := r.titles[mainWindowName]; title != "qrouton — forge" {
+		t.Fatalf("title on the dashboard = %q", title)
+	}
+	r.Quit()
+	if err := <-done; err != nil {
+		t.Fatal(err)
+	}
+
+	ssh.does(t, "echo 'Could not resolve hostname forge' >&2; exit 255")
+	if err := run(r, opts, r.Quit); err == nil || err.Error() != "Could not resolve hostname forge" {
+		t.Fatalf("a host out of reach = %v", err)
+	}
+	if len(r.opened) != 0 {
+		t.Fatal("a window opened on a host out of reach")
+	}
+}

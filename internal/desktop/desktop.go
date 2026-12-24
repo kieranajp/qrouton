@@ -36,6 +36,8 @@ type Options struct {
 	// Socket names the daemon control socket. Ready acknowledges this window.
 	Socket string
 	Ready  func() error
+	// Host is the machine to reach over ssh, or empty for this one.
+	Host string
 	// Inspect leaves the webview its own right-click menu, for Inspect Element,
 	// and logs the page's WebGL renderers coming and going.
 	Inspect bool
@@ -99,6 +101,7 @@ func Run(opts Options) error {
 	decks, galleries := coreAssets(served.Load)
 	r := newWailsRenderer(assets, opts.Icon, opts.Config.EffectiveUIScale, decks, galleries)
 	client := newLocalClient(r, opts.Launcher, r.chooseDirectory)
+	client.host = opts.Host
 	opts.local = client
 	opts.asked = &askedQuit{relaunch: opts.Relauncher}
 	quit := quitter(stack(&served), r)
@@ -190,11 +193,15 @@ func run(r renderer, opts Options, quit func()) error {
 	connect := opts.connect
 	if connect == nil {
 		connect = func(socket, version string, emit emitter, local core.Client) (*workbenchClient, error) {
-			link := newDaemonLink(socket, opts.Reviver, func(text string) { r.Alert(alertTitle, text) }, func() {
-				r.Retitle(mainWindowName, windowTitle(""))
+			alert := func(text string) { r.Alert(alertTitle, text) }
+			reborn := func() {
+				r.Retitle(mainWindowName, windowTitle(opts.Host, ""))
 				r.Reload(mainWindowName)
-			})
-			return dialDaemon(link, version, emit, local)
+			}
+			if opts.Host != "" {
+				return dialHost(newRemoteLink(opts.Host, alert, reborn), version, emit, local)
+			}
+			return dialDaemon(newDaemonLink(socket, opts.Reviver, alert, reborn), version, emit, local)
 		}
 	}
 	in, err := connect(opts.Socket, opts.Version, r.Emit, local)
@@ -230,7 +237,7 @@ func run(r renderer, opts Options, quit func()) error {
 	// Closing the conversation window ends the app.
 	if err := r.Open(windowSpec{
 		Name:    mainWindowName,
-		Title:   windowTitle(titleRoot),
+		Title:   windowTitle(opts.Host, titleRoot),
 		URL:     pageURL(opts.Inspect),
 		Width:   mainWindowWidth,
 		Height:  mainWindowHeight,
@@ -255,11 +262,15 @@ func run(r renderer, opts Options, quit func()) error {
 	return r.Run()
 }
 
-func windowTitle(root string) string {
-	if root == "" {
-		return mainWindowTitle
+func windowTitle(host, root string) string {
+	title, separator := mainWindowTitle, titleSeparator
+	if host != "" {
+		title, separator = title+separator+host, hostSeparator
 	}
-	return mainWindowTitle + titleSeparator + filepath.Base(root)
+	if root == "" {
+		return title
+	}
+	return title + separator + filepath.Base(root)
 }
 
 func frontend() (fs.FS, error) {

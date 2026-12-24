@@ -62,11 +62,11 @@ func TestShowingASessionRetitlesTheWindow(t *testing.T) {
 		return r.titles[mainWindowName]
 	}
 
-	waitFor(t, "the window titled for the first session", func() bool { return title() == windowTitle(opts.SessionRoot) })
+	waitFor(t, "the window titled for the first session", func() bool { return title() == windowTitle("", opts.SessionRoot) })
 	if err := reg.Show("kraken"); err != nil {
 		t.Fatal(err)
 	}
-	waitFor(t, "the window titled for the session switched to", func() bool { return title() == windowTitle(kraken) })
+	waitFor(t, "the window titled for the session switched to", func() bool { return title() == windowTitle("", kraken) })
 }
 
 // Refusing after writing would leave a fresh config.json behind for a button

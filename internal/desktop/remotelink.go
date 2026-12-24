@@ -1,0 +1,151 @@
+package desktop
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"net"
+	"sync"
+	"time"
+
+	"github.com/kieranajp/qrouton/internal/api"
+	"github.com/kieranajp/qrouton/internal/core"
+	"github.com/kieranajp/qrouton/internal/remote"
+	"google.golang.org/grpc"
+	"google.golang.org/grpc/backoff"
+	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/status"
+)
+
+const (
+	hostPause     = time.Second
+	mismatchPause = 30 * time.Second
+)
+
+var hostConnect = grpc.ConnectParams{
+	Backoff:           backoff.Config{BaseDelay: time.Second, Multiplier: 1.6, Jitter: 0.2, MaxDelay: 30 * time.Second},
+	MinConnectTimeout: 30 * time.Second,
+}
+
+// remoteLink keeps a window on its one host. gRPC does the retrying, and the
+// link holds what to tell the user meanwhile.
+type remoteLink struct {
+	pageHooks
+	host   string
+	redial func()
+	again  chan struct{}
+
+	mu sync.Mutex
+	// first is the connection opened before there was a client to use it.
+	first net.Conn
+	// failure is why the last attempt failed. A refused sign-in is not repeated
+	// until Retry, since servers block an address that keeps failing.
+	failure error
+	// lost is what the lost link says, or empty while the window is attached.
+	lost string
+}
+
+var _ link = (*remoteLink)(nil)
+
+func newRemoteLink(host string, alert func(string), reborn func()) *remoteLink {
+	return &remoteLink{pageHooks: pageHooks{alert: alert, reborn: reborn}, host: host, again: make(chan struct{}, 1)}
+}
+
+// dialHost opens ssh before it makes a client, so a failure is ssh's own.
+func dialHost(link *remoteLink, version string, emit emitter, local core.Client) (*workbenchClient, error) {
+	first, err := remote.Open(context.Background(), link.host)
+	if err != nil {
+		return nil, err
+	}
+	link.first = first
+	conn, err := api.Dial(link.dial, hostConnect)
+	if err != nil {
+		return nil, err
+	}
+	link.redial = conn.ResetConnectBackoff
+	in, err := attachClient(conn, func() { _ = conn.Close() }, version, emit, local, link)
+	if status.Code(err) == codes.FailedPrecondition {
+		return nil, link.mismatch(err)
+	}
+	return in, api.FromStatus(err)
+}
+
+func (l *remoteLink) dial(ctx context.Context) (net.Conn, error) {
+	l.mu.Lock()
+	first, failure := l.first, l.failure
+	l.first = nil
+	l.mu.Unlock()
+	if first != nil {
+		return first, nil
+	}
+	if errors.Is(failure, remote.ErrRefused) {
+		return nil, failure
+	}
+	if failure == nil {
+		l.say(fmt.Sprintf(hostLostFormat, l.host))
+	}
+	conn, err := remote.Open(ctx, l.host)
+	if errors.Is(err, context.DeadlineExceeded) {
+		err = fmt.Errorf(hostSlowFormat, l.host)
+	}
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	l.failure = err
+	return conn, err
+}
+
+func (l *remoteLink) attached() { l.say("") }
+
+// stopped has nothing to add. The next relay says that no daemon is running.
+func (l *remoteLink) stopped() {}
+
+func (l *remoteLink) recover(ctx context.Context, err error) {
+	wait := hostPause
+	switch status.Code(err) {
+	case codes.Unavailable:
+		l.mu.Lock()
+		failure := l.failure
+		l.mu.Unlock()
+		if failure != nil {
+			l.say(failure.Error())
+		}
+	case codes.FailedPrecondition:
+		l.say(l.mismatch(err).Error())
+		wait = mismatchPause
+	default:
+		return
+	}
+	select {
+	case <-ctx.Done():
+	case <-l.again:
+	case <-time.After(wait):
+	}
+}
+
+// Retry tries at once, even after a refusal.
+func (l *remoteLink) Retry() {
+	l.mu.Lock()
+	l.failure = nil
+	l.mu.Unlock()
+	l.redial()
+	select {
+	case l.again <- struct{}{}:
+	default:
+	}
+}
+
+func (l *remoteLink) mismatch(err error) error {
+	return fmt.Errorf(hostMismatchFormat, l.host, api.FromStatus(err))
+}
+
+func (l *remoteLink) say(text string) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	l.lost = text
+}
+
+func (l *remoteLink) message() string {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return l.lost
+}

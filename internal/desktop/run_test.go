@@ -1125,8 +1125,12 @@ func startInProcess(serve server, socket, version string, emit emitter, local co
 	if err != nil {
 		return nil, err
 	}
-	return attachClient(served.Conn, served.Close, version, emit, local, nil)
+	in, err := attachClient(served.Conn, served.Close, version, emit, local, unlinked())
+	return in, api.FromStatus(err)
 }
+
+// unlinked is the link of a window whose daemon nothing replaces.
+func unlinked() link { return newDaemonLink("", nil, func(string) {}, func() {}) }
 
 func localServer(kernel *core.Core) func(string, string, emitter, core.Client) (*workbenchClient, error) {
 	return func(socket, version string, emit emitter, local core.Client) (*workbenchClient, error) {

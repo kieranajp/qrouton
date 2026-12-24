@@ -13,6 +13,7 @@ const (
 	mainWindowName   = "conversation"
 	mainWindowTitle  = "qrouton"
 	titleSeparator   = " — "
+	hostSeparator    = ": "
 	mainWindowWidth  = 1100
 	mainWindowHeight = 760
 
@@ -105,6 +106,12 @@ const (
 	crashingDaemonAlert     = "The workbench keeps stopping, so this window has given up starting it. Its log is beside this window's. Open qrouton again to retry."
 	stoppedDaemonAlert      = "The qrouton daemon was stopped, so nothing in this window is live. Open qrouton again to start it."
 	failedDaemonAlert       = "The workbench stopped and could not be started again. Open qrouton again to retry.\n\n"
+)
+
+const (
+	hostLostFormat     = "Lost the connection to %s. Trying again…"
+	hostSlowFormat     = "%s did not answer in time"
+	hostMismatchFormat = "The qrouton on %s cannot talk to this one: %s. Upgrade the one with the lower number"
 )
 
 // streamEndedLogFormat is written once until a stream delivers again.

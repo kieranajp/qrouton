@@ -32,5 +32,6 @@ func (p workbenchPorts) window() error {
 		Relauncher:   p,
 		Reviver:      p,
 		Notices:      p.spec.Notices,
+		Host:         p.spec.Host,
 	})
 }

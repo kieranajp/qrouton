@@ -2,11 +2,13 @@
 package main
 
 import (
+	"bytes"
 	"cmp"
 	"context"
 	"errors"
 	"fmt"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -266,7 +268,7 @@ func startDaemon(bin string, spec launch.WorkbenchSpec, env []string) error {
 
 func openWindow(bin string, spec launch.WorkbenchSpec, env []string) error {
 	log := workbench.WindowLog(spec.Socket)
-	if err := launch.DetachDesktop(bin, spec, env, log); err != nil {
+	if err := launch.DetachDesktop(context.Background(), bin, spec, env, log); err != nil {
 		return err
 	}
 	fmt.Fprintf(os.Stdout, openedFormat, subject(spec.SessionRoot), log, workbenchLog(spec))
@@ -278,6 +280,14 @@ func workbenchProcess(marshalled string) error {
 	if err != nil {
 		return err
 	}
+	err = runWorkbench(spec)
+	if err != nil && spec.Host != "" {
+		_ = spec.WindowFailed(err)
+	}
+	return err
+}
+
+func runWorkbench(spec launch.WorkbenchSpec) error {
 	bin, err := os.Executable()
 	if err != nil {
 		return err
@@ -416,8 +426,34 @@ func (p workbenchPorts) Relaunch(_ func() (string, string)) error {
 			return err
 		}
 		next := launch.WorkbenchSpec{Socket: d.Socket, Runner: p.spec.Runner, Scoped: p.spec.Scoped, Interactive: p.spec.Interactive}
-		return launch.DetachDesktop(p.bin, next, config.WithoutOverrides(p.env), workbench.WindowLog(d.Socket))
+		return launch.DetachDesktop(context.Background(), p.bin, next, config.WithoutOverrides(p.env), workbench.WindowLog(d.Socket))
 	})
+}
+
+// Open opens a window on host, or on this machine when host is empty, and
+// returns once it is up. It holds no lock and looks for no daemon itself.
+func (p workbenchPorts) Open(ctx context.Context, host string) error {
+	if host == "" {
+		return p.openHere(ctx)
+	}
+	socket, err := workbench.NewSocketPath()
+	if err != nil {
+		return err
+	}
+	spec := launch.WorkbenchSpec{Host: host, Socket: socket, Scoped: p.spec.Scoped}
+	return launch.DetachDesktop(ctx, p.bin, spec, p.env, workbench.WindowLog(socket))
+}
+
+// openHere is a launch as a menu would make it, which waits for its window.
+func (p workbenchPorts) openHere(ctx context.Context) error {
+	var said bytes.Buffer
+	cmd := exec.CommandContext(ctx, p.bin)
+	cmd.Env, cmd.Stderr = p.env, &said
+	err := cmd.Run()
+	if text := strings.TrimSpace(said.String()); err != nil && text != "" && ctx.Err() == nil {
+		return errors.New(text)
+	}
+	return cmp.Or(ctx.Err(), err)
 }
 
 // Find names the control socket of a daemon that is already serving.

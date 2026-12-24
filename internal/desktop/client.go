@@ -15,6 +15,8 @@ type localClient struct {
 	r        renderer
 	launcher Launcher
 	choose   func(showHidden bool) (string, error)
+	// host names the other machine in the title, or is empty.
+	host string
 }
 
 var _ core.Client = (*localClient)(nil)
@@ -27,7 +29,9 @@ func (c *localClient) Focused() bool { return c.r.Focused(mainWindowName) }
 
 func (c *localClient) Raise() { c.r.Focus(mainWindowName) }
 
-func (c *localClient) SessionShown(root string) { c.r.Retitle(mainWindowName, windowTitle(root)) }
+func (c *localClient) SessionShown(root string) {
+	c.r.Retitle(mainWindowName, windowTitle(c.host, root))
+}
 
 // Supports asks the launcher with no path, since an argv builder that can do
 // the thing builds one whatever the path.
