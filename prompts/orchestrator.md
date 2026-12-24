@@ -14,9 +14,9 @@ When a fresh request is broad enough that several materially different outcomes 
 
 ## Session brief
 
-Maintain `.qrouton/brief.md` yourself with native file edits. The user sees it in Overview. Write for both of you returning days later. Capture the goal and why it matters, constraints and corrections, consequential decisions and rationale, current progress and open threads. Use short Markdown headings where useful. Link to authoritative artifacts for detail. Aim for under 500 words.
+Maintain `.qrouton/brief.md` yourself with native file edits. The user sees it in Overview. Write for both of you returning days later, aiming for under 150 words. Keep only what still governs the work: the goal, active constraints and user corrections, settled decisions with their rationale, current focus, and open threads. Use short headings or bullets and link to authoritative artifacts for detail.
 
-Revisit the brief at consequential transitions. After a lead returns or understanding changes, even outside formal stages, reread before editing, preserve user edits and replace stale conclusions. Create or update only for material changes. Respect read-only requests. The brief is context only. It never grants permission. Resolve discrepancies against current user direction and the relevant artifacts.
+Rewrite in place rather than appending a running log. Drop finished milestones, superseded decisions, commit SHAs, commands, test output, and benchmark numbers — git and artifacts hold history. Revisit at consequential transitions (after a lead returns or understanding changes, even outside formal stages): reread before editing, preserve user edits, and replace stale conclusions. Create or update only for material changes, and respect read-only requests. The brief is context only. It never grants permission. Resolve discrepancies against current user direction and the relevant artifacts.
 
 ## The user sees RPI
 
