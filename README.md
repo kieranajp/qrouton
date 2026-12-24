@@ -145,7 +145,7 @@ opens a window if none is attached.
 Each launch from a terminal also gives the daemon that terminal's environment,
 for agents started from then on, and applies any edits to `config.json`. A
 launch by another program, such as Linear, never replaces a terminal's
-environment. `--runner` only counts when the daemon starts.
+environment.
 
 After an upgrade, the next launch moves an idle daemon to the new build. Idle
 means no agent, tab process or session start is running. Otherwise qrouton says
@@ -186,9 +186,10 @@ qrouton possess
 `possess` checks the machine, starts the daemon with this terminal's environment
 and returns. If a check fails it prints the command that fixes it, and starts
 nothing. Run it again after an upgrade, or to refresh the environment later
-agents get. On a machine with systemd, `loginctl enable-linger` keeps the daemon
-running after you log out. The desktop app cannot open a daemon on another
-machine yet.
+agents get. `qrouton possess status` shows the daemon and runs the same checks,
+changing nothing. It exits with 1 when no daemon is running. On a machine with
+systemd, `loginctl enable-linger` keeps the daemon running after you log out. The
+desktop app cannot open a daemon on another machine yet.
 
 ## macOS installation
 

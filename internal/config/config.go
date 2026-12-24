@@ -2,12 +2,14 @@ package config
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
 	"slices"
 	"strings"
 	"sync"
+	"syscall"
 
 	"github.com/kieranajp/qrouton/internal/atomicfile"
 	"github.com/kieranajp/qrouton/internal/sessionpaths"
@@ -450,6 +452,43 @@ func WebGLLogPath() string {
 // owners, so nothing may block a launch here, and an empty owner list is simply
 // an empty repository list. QROUTON_ROOT / QROUTON_ORGS override at runtime.
 func Load() (*Config, error) {
+	cfg, err := resolve()
+	if err != nil {
+		return nil, err
+	}
+	return cfg, os.MkdirAll(cfg.Root, dirMode)
+}
+
+// Check reports what would make Load fail on config.json, and makes nothing.
+func Check() error {
+	cfg, err := resolve()
+	if err != nil {
+		return err
+	}
+	return canMake(cfg.Root)
+}
+
+// writeAndSearch is what access(2) calls W_OK and X_OK.
+const writeAndSearch = 0x2 | 0x1
+
+// canMake reports what would stop MkdirAll making dir.
+func canMake(dir string) error {
+	at := dir
+	info, err := os.Stat(at)
+	for errors.Is(err, os.ErrNotExist) {
+		at = filepath.Dir(at)
+		info, err = os.Stat(at)
+	}
+	if err == nil && !info.IsDir() {
+		err = &os.PathError{Op: "mkdir", Path: dir, Err: syscall.ENOTDIR}
+	}
+	if err == nil && at != dir && syscall.Access(at, writeAndSearch) != nil {
+		err = &os.PathError{Op: "mkdir", Path: dir, Err: syscall.EACCES}
+	}
+	return err
+}
+
+func resolve() (*Config, error) {
 	cfg, err := ReadFile()
 	if err != nil {
 		return nil, err
@@ -471,7 +510,7 @@ func Load() (*Config, error) {
 	if r, held := holdingRoot(cfg.Root, roots); held {
 		cfg.warnings = append(cfg.warnings, fmt.Sprintf("thoughts folder %q (%s) holds the sessions root %q", r.ID, r.Path, cfg.Root))
 	}
-	return cfg, os.MkdirAll(cfg.Root, dirMode)
+	return cfg, nil
 }
 
 // ReadFile answers config.json as written, without the runtime overrides or

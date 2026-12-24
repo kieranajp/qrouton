@@ -10,6 +10,7 @@ import (
 	"os"
 	"os/user"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"syscall"
@@ -76,6 +77,7 @@ type Response struct {
 	Outcome        string            `json:"outcome,omitempty"`
 	Launch         *LaunchAnswer     `json:"launch,omitempty"`
 	Stop           *StopAnswer       `json:"stop,omitempty"`
+	Status         *StatusAnswer     `json:"status,omitempty"`
 	Error          string            `json:"error,omitempty"`
 	// Then runs once the answer has been sent.
 	Then func() `json:"-"`
@@ -88,18 +90,16 @@ type LaunchRequest struct {
 	// Protocol is the gRPC protocol the launcher's build speaks.
 	Protocol    uint32   `json:"protocol"`
 	Bin         string   `json:"bin"`
-	Runner      string   `json:"runner,omitempty"`
 	Env         []string `json:"env"`
 	Interactive bool     `json:"interactive,omitempty"`
 	// Ticket says the launch opens no window if one is already up.
 	Ticket bool `json:"ticket,omitempty"`
 }
 
-// LaunchAnswer is what the daemon made of a launch. Refused stops it, and Notes
-// are for the user. Replaced means a successor now holds the process endpoint.
-// Windows counts those open at the time that can follow the daemon.
+// LaunchAnswer is what the daemon made of a launch. Notes are for the user.
+// Replaced means a successor now holds the process endpoint. Windows counts
+// those open at the time that can follow the daemon.
 type LaunchAnswer struct {
-	Refused  string   `json:"refused,omitempty"`
 	Notes    []string `json:"notes,omitempty"`
 	Replaced bool     `json:"replaced,omitempty"`
 	Runner   string   `json:"runner,omitempty"`
@@ -116,6 +116,14 @@ type StopRequest struct {
 type StopAnswer struct {
 	Refused string `json:"refused,omitempty"`
 	Windows uint32 `json:"windows,omitempty"`
+}
+
+// StatusAnswer describes the daemon as it stands. Working means an agent, a tab
+// process or a session start is running.
+type StatusAnswer struct {
+	Build   string `json:"build"`
+	Windows uint32 `json:"windows"`
+	Working bool   `json:"working"`
 }
 
 // TicketRequest is the canonical ticket URL and the user-level request the
@@ -245,6 +253,21 @@ func SocketDirectory() (string, error) {
 	return dir, nil
 }
 
+// CheckSocketDirectory applies the rule of SocketDirectory and changes nothing.
+// A directory that is absent passes.
+func CheckSocketDirectory() error {
+	dir := socketDir()
+	for _, level := range []string{filepath.Dir(dir), dir} {
+		if _, err := trustedDirectory(level); err != nil {
+			if errors.Is(err, os.ErrNotExist) {
+				return nil
+			}
+			return err
+		}
+	}
+	return nil
+}
+
 var directoryOwner = func(info os.FileInfo) int { return int(info.Sys().(*syscall.Stat_t).Uid) }
 
 func accountName(uid int) string {
@@ -283,29 +306,35 @@ func privateDirectory(path string) error {
 	if err := os.Mkdir(path, socketDirMode); err != nil && !errors.Is(err, os.ErrExist) {
 		return err
 	}
+	mode, err := trustedDirectory(path)
+	if err != nil || mode == socketDirMode {
+		return err
+	}
+	return os.Chmod(path, socketDirMode)
+}
+
+func trustedDirectory(path string) (os.FileMode, error) {
 	info, err := os.Lstat(path)
 	if err != nil {
-		return err
+		return 0, err
 	}
 	owner, mode := directoryOwner(info), info.Mode().Perm()
 	switch {
 	case owner != os.Getuid() && path == socketDir():
 		// The level above is ours alone by now, so its owner cannot reach it.
-		return &SocketDirectoryError{Path: path, Problem: directoryNotOurs, Fix: fmt.Sprintf(moveAsideFormat, path)}
+		return mode, &SocketDirectoryError{Path: path, Problem: directoryNotOurs, Fix: fmt.Sprintf(moveAsideFormat, path)}
 	case owner != os.Getuid():
 		// Its owner's daemon may be serving from it, which only they can tell.
 		name := accountName(owner)
-		return &SocketDirectoryError{Path: path, Problem: fmt.Sprintf(directoryOwnedFormat, name), Fix: fmt.Sprintf(ownerRemovesFormat, name, path)}
+		return mode, &SocketDirectoryError{Path: path, Problem: fmt.Sprintf(directoryOwnedFormat, name), Fix: fmt.Sprintf(ownerRemovesFormat, name, path)}
 	case info.Mode()&os.ModeSymlink != 0:
-		return &SocketDirectoryError{Path: path, Problem: directoryIsSymlink, Fix: "rm " + path}
+		return mode, &SocketDirectoryError{Path: path, Problem: directoryIsSymlink, Fix: "rm " + path}
 	case !info.IsDir():
-		return &SocketDirectoryError{Path: path, Problem: directoryIsFile, Fix: fmt.Sprintf(moveAsideFormat, path)}
+		return mode, &SocketDirectoryError{Path: path, Problem: directoryIsFile, Fix: fmt.Sprintf(moveAsideFormat, path)}
 	case mode&othersWrite != 0:
-		return writableDirectory(path, mode)
-	case mode != socketDirMode:
-		return os.Chmod(path, socketDirMode)
+		return mode, writableDirectory(path, mode)
 	}
-	return nil
+	return mode, nil
 }
 
 // GRPCPath keeps the daemon beside its control socket, out of the legacy .sock scan.
@@ -344,6 +373,23 @@ func Discover() Discovery {
 		return Discovery{}
 	}
 	return discover(dir)
+}
+
+// Look is Discover for a caller that must change nothing: it takes no lock and
+// leaves stale files where they are.
+func Look() (Discovery, error) {
+	if err := CheckSocketDirectory(); err != nil {
+		return Discovery{}, err
+	}
+	dir := socketDir()
+	if descriptor, _, ok := readDescriptor(dir); ok && validDescriptor(dir, descriptor) && Answered(descriptor.Socket) {
+		if rpc := GRPCPath(descriptor.Socket); Answered(rpc) {
+			return Discovery{Socket: descriptor.Socket, GRPC: rpc}, nil
+		}
+		return Discovery{Legacy: true}, nil
+	}
+	sockets, _ := filepath.Glob(filepath.Join(dir, "*"+socketSuffix))
+	return Discovery{Legacy: slices.ContainsFunc(sockets, Answered)}, nil
 }
 
 func discover(dir string) Discovery {
@@ -595,6 +641,18 @@ func Stop(ctx context.Context, socket string, force bool) (StopAnswer, error) {
 		return StopAnswer{}, ErrNoStopAnswer
 	}
 	return *res.Stop, nil
+}
+
+// Status asks the daemon behind socket how it stands. An older one refuses.
+func Status(ctx context.Context, socket string) (StatusAnswer, error) {
+	res, err := (&client{socket: socket}).call(ctx, Request{Op: OpStatus})
+	if err != nil {
+		return StatusAnswer{}, err
+	}
+	if res.Status == nil {
+		return StatusAnswer{}, ErrNoStatusAnswer
+	}
+	return *res.Status, nil
 }
 
 type client struct {

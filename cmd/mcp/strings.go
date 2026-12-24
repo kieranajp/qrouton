@@ -4,7 +4,7 @@ import "github.com/kieranajp/qrouton/internal/launch"
 
 const (
 	commandName  = launch.MCPSubcommand
-	commandUsage = "Serve the qrouton MCP server (window and editor tools) over stdio"
+	commandUsage = "serve the agent's window and editor tools over stdio"
 
 	sessionRootFlag  = launch.SessionRootFlag
 	sessionRootUsage = "qrouton session root"

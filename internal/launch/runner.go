@@ -303,7 +303,7 @@ func runnerLaunch(r Runner, qroutonBin, dir string, editor EditorCommand, handle
 		handle:     handle,
 		generation: generation,
 		profileDir: r.Profile.Dir,
-		mcpArgs: []string{MCPSubcommand, sessionRootFlag, dir,
+		mcpArgs: []string{InternalCommand, MCPSubcommand, sessionRootFlag, dir,
 			editorJSONFlag, editor.Marshal(), workbenchJSONFlag, handle.Marshal()},
 		override: r.Override,
 	})
@@ -325,7 +325,7 @@ func injectClaude(argv []string, c injectContext) ([]string, []string, error) {
 		argv = append(argv, claudeNameFlag, name)
 	}
 	argv = append(argv, mcp.Args...)
-	hookCommand := ShellQuote(c.qroutonBin) + " " + AgentEventSubcommand +
+	hookCommand := ShellQuote(c.qroutonBin) + " " + InternalCommand + " " + AgentEventSubcommand +
 		" " + workbenchJSONFlag + " " + ShellQuote(c.handle.Marshal()) +
 		" " + generationFlag + " " + fmt.Sprint(c.generation) +
 		" " + providerFlag + " " + runnerIDClaude
@@ -361,7 +361,7 @@ func injectCodex(argv []string, c injectContext) ([]string, []string, error) {
 	if codex.MaxDepth(c.profileDir, argv) < codex.RequiredMaxDepth {
 		argv = append(argv, codex.ConfigFlag, codex.MaxDepthSetting(codex.RequiredMaxDepth))
 	}
-	hookCommand := fmt.Sprintf(codexAgentEventCommandFormat, agentevent.QroutonBinEnvVar, AgentEventSubcommand)
+	hookCommand := fmt.Sprintf(codexAgentEventCommandFormat, agentevent.QroutonBinEnvVar)
 	hook := fmt.Sprintf(codexCommandHookFormat, quotedConfigString(hookCommand), codexHookTimeoutSeconds)
 	if !c.override {
 		argv = append(argv, codexBypassHookTrustFlag)

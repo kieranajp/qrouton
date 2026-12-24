@@ -301,7 +301,7 @@ func TestClaudeHookCommandsSurviveShellMetacharacters(t *testing.T) {
 		t.Fatalf("settings not parseable: %v\n%s", err, raw)
 	}
 	callback := settings.Hooks["SubagentStart"][0].Hooks[0].Command
-	want := []string{bin, "agent-event", "--workbench-json", handle.Marshal(), "--generation", "7", "--provider", "claude"}
+	want := []string{bin, "internal", "agent-event", "--workbench-json", handle.Marshal(), "--generation", "7", "--provider", "claude"}
 	if got := shellWords(t, callback); !reflect.DeepEqual(got, want) {
 		t.Fatalf("hook command splits to %q, want %q", got, want)
 	}
@@ -365,7 +365,7 @@ func TestRunnerLaunchInjectsCodexAgentHooks(t *testing.T) {
 		t.Fatal(err)
 	}
 	hook := fmt.Sprintf(codexCommandHookFormat,
-		quotedConfigString(fmt.Sprintf(codexAgentEventCommandFormat, agentevent.QroutonBinEnvVar, AgentEventSubcommand)), codexHookTimeoutSeconds)
+		quotedConfigString(`"$QROUTON_AGENT_EVENT_BIN" internal agent-event`), codexHookTimeoutSeconds)
 	for _, want := range []string{
 		codexBypassHookTrustFlag,
 		codexSubagentStartHook + hook,
@@ -1016,7 +1016,7 @@ func TestTheNoticeHookStartsQroutonOnlyForAQueuedNotice(t *testing.T) {
 		t.Fatal(err)
 	}
 	out, err := exec.Command("/bin/sh", "-c", command).Output()
-	want := AgentNoticeSubcommand + "\n" + sessionRootFlag + "\n" + dir + "\n"
+	want := InternalCommand + "\n" + AgentNoticeSubcommand + "\n" + sessionRootFlag + "\n" + dir + "\n"
 	if err != nil || string(out) != want {
 		t.Fatalf("queued notice: qrouton got %q, %v; want %q", out, err, want)
 	}
@@ -1061,5 +1061,22 @@ func TestClaudeReportsAConversationChangeAsItStarts(t *testing.T) {
 	groups := settings.Hooks["SessionStart"]
 	if len(groups) == 0 || len(groups[0].Hooks) == 0 || !strings.Contains(groups[0].Hooks[0].Command, AgentEventSubcommand) {
 		t.Fatalf("SessionStart hooks = %+v, want the agent-event callback", groups)
+	}
+}
+
+// Catches a runner pointed at a command line this build no longer answers.
+func TestEveryRunnerStartsTheInternalMCPServer(t *testing.T) {
+	t.Setenv("HOME", t.TempDir())
+	t.Setenv(openCodeConfigEnvVar, "")
+	for _, spec := range runnerSpecs {
+		dir := t.TempDir()
+		argv, env, err := runnerLaunch(Runner{ID: spec.ID, Command: spec.Command}, "/bin/qrouton", dir, EditorCommand{}, testHandle(), 1, false, "")
+		if err != nil {
+			t.Fatal(err)
+		}
+		written, _ := os.ReadFile(filepath.Join(sessionpaths.AgyHome(dir), agyMCPConfigPath()))
+		if wired := strings.Join(append(argv, env...), "\n") + string(written); !strings.Contains(wired, `"internal","mcp","--session-root"`) {
+			t.Errorf("%s is not given the internal MCP command", spec.ID)
+		}
 	}
 }

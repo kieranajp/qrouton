@@ -2,6 +2,7 @@ package main
 
 import (
 	"bufio"
+	"bytes"
 	"encoding/json"
 	"errors"
 	"flag"
@@ -9,6 +10,7 @@ import (
 	"net"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -173,12 +175,90 @@ func TestOpeningAWorkbenchRefusesWhileOneIsUp(t *testing.T) {
 	}
 }
 
-// The binary's session-facing surface is qrouton alone, so an argument left over
-// from the paths that took one has to say so rather than opening a window.
-func TestArgumentsAreRefusedRatherThanIgnored(t *testing.T) {
-	err := open(rootContext(t, "lifesum/api"))
-	if !errors.Is(err, errNoSessionArguments) {
-		t.Fatalf("qrouton lifesum/api = %v, want %v", err, errNoSessionArguments)
+// Catches an unknown command opening a window, or being answered as if it named
+// a session.
+func TestAnUnknownCommandPointsAtARealOne(t *testing.T) {
+	previous := detachProcess
+	defer func() { detachProcess = previous }()
+	detachProcess = func(launch.WorkbenchSpec, []string) error { t.Error("a window was opened"); return nil }
+	for arg, want := range map[string]string{
+		"stop": "qrouton possess stop", "status": "qrouton possess status", "lifesum/api": "qrouton --help", "agent": "qrouton --help", "mode": "qrouton --help",
+	} {
+		err := commandLine().Run([]string{appName, arg})
+		if !errors.Is(err, errUnknownCommand) || !strings.Contains(err.Error(), arg) || !strings.Contains(err.Error(), want) {
+			t.Errorf("qrouton %s = %v, want it to name %q", arg, err, want)
+		}
+	}
+	if err := commandLine().Run([]string{appName, possessName, "bogus"}); !errors.Is(err, errUnknownCommand) {
+		t.Errorf("qrouton possess bogus = %v", err)
+	}
+}
+
+func helpFor(t *testing.T, args ...string) string {
+	t.Helper()
+	var out bytes.Buffer
+	app := commandLine()
+	app.Writer = &out
+	if err := app.Run(append(append([]string{appName}, args...), "--help")); err != nil {
+		t.Fatal(err)
+	}
+	return out.String()
+}
+
+// Catches --help showing qrouton's own plumbing to users, a window's flag on a
+// build with no window, and a helper missing from the list that explains it.
+func TestHelpListsOnlyWhatIsPublic(t *testing.T) {
+	help := helpFor(t)
+	_, commands, _ := strings.Cut(help, "COMMANDS:")
+	commands, options, _ := strings.Cut(commands, "GLOBAL OPTIONS:")
+	var names []string
+	for line := range strings.Lines(commands) {
+		if fields := strings.Fields(line); len(fields) > 0 {
+			names = append(names, fields[0])
+		}
+	}
+	if !slices.Equal(names, []string{possessName, "help,"}) {
+		t.Errorf("--help lists the commands %q", names)
+	}
+	for _, hidden := range []string{"--runner", "--" + linearIssueFlag, "--" + workbenchSpecFlag} {
+		if strings.Contains(options, hidden) {
+			t.Errorf("--help shows %s", hidden)
+		}
+	}
+	if strings.Contains(options, "--"+ticketFlag) != hasWindow {
+		t.Errorf("a build with a window %v lists the options %q", hasWindow, options)
+	}
+	internal := helpFor(t, launch.InternalCommand)
+	for _, want := range []string{"may change without notice", launch.AgentSubcommand + " ", launch.MCPSubcommand + " ",
+		launch.AgentEventSubcommand + " ", launch.AgentNoticeSubcommand + " ", launch.ShellSubcommand + " "} {
+		if !strings.Contains(internal, want) {
+			t.Errorf("internal --help lacks %q", want)
+		}
+	}
+}
+
+// Catches a build that says nothing of its version, or hides that its tree was
+// modified or its commit unknown.
+func TestVersionTextNamesTheReleaseAndTheCommit(t *testing.T) {
+	const commit = "ad7647e10123456789abcdef0123456789abcdef"
+	for _, tc := range []struct {
+		version, revision string
+		modified          bool
+		want              string
+	}{
+		{"0.19.0", commit, false, "0.19.0 ad7647e1"},
+		{"0.19.0", commit, true, "0.19.0 ad7647e1-modified"},
+		{"", commit, false, "ad7647e1"},
+		{"", commit, true, "ad7647e1-modified"},
+		{"0.19.0", "", true, "0.19.0 " + noRevision},
+		{"", "", true, noRevision},
+	} {
+		if got := versionText(tc.version, tc.revision, tc.modified); got != tc.want {
+			t.Errorf("versionText(%q, %q, %v) = %q, want %q", tc.version, tc.revision, tc.modified, got, tc.want)
+		}
+	}
+	if app := commandLine(); app.Version == "" || version != "" {
+		t.Errorf("a dev build reports %q, and gives the update check %q", app.Version, version)
 	}
 }
 
@@ -346,7 +426,6 @@ func TestLinearIssueRefusesALegacyRunningWorkbench(t *testing.T) {
 func rootContext(t *testing.T, args ...string) *cli.Context {
 	t.Helper()
 	set := flag.NewFlagSet(appName, flag.ContinueOnError)
-	set.String(runnerFlag, "", "")
 	set.String(linearIssueFlag, "", "")
 	set.String(ticketFlag, "", "")
 	set.String(workbenchSpecFlag, "", "")
@@ -424,27 +503,14 @@ func TestTicketFlagCarriesTheCanonicalReferenceAndNoPrompt(t *testing.T) {
 	}
 }
 
-func TestLinearIssueOutranksTicketAndKeepsItsPrompt(t *testing.T) {
-	t.Setenv("QROUTON_ROOT", t.TempDir())
-	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
-	t.Setenv("LINEAR_PROMPT", "Fix the login regression")
+// Catches one of two tickets being dropped in silence.
+func TestTwoTicketsAreRefused(t *testing.T) {
 	previous := detachProcess
-	previousDiscovery := discoverProcess
-	defer func() { detachProcess, discoverProcess = previous, previousDiscovery }()
-	discoverProcess = func() workbench.Discovery { return workbench.Discovery{} }
-	var got launch.WorkbenchSpec
-	detachProcess = func(spec launch.WorkbenchSpec, _ []string) error {
-		got = spec
-		return nil
-	}
-
-	if err := open(rootContext(t, "--linear-issue", "lif-2841",
-		"--ticket", "https://github.com/acme/api/issues/42")); err != nil {
-		t.Fatal(err)
-	}
-	if got.Ticket != "https://linear.app/issue/LIF-2841" ||
-		got.TicketPrompt != "Fix the login regression" {
-		t.Fatalf("spec = %+v, want Linear Desktop's request to win", got)
+	defer func() { detachProcess = previous }()
+	detachProcess = func(launch.WorkbenchSpec, []string) error { t.Error("a window was opened"); return nil }
+	err := open(rootContext(t, "--linear-issue", "lif-2841", "--ticket", "https://github.com/acme/api/issues/42"))
+	if !errors.Is(err, errTwoTickets) {
+		t.Fatalf("two tickets = %v, want %v", err, errTwoTickets)
 	}
 }
 
