@@ -98,8 +98,10 @@ The Rust client builds from `desktop/`, `rpc-rs/` and `proto/` with rustup,
 protoc and native dependencies. For the launcher and tests, also install
 Go 1.27, Node.js with npm and Make. `make server-build` builds the headless
 `qrouton-server` with standalone share assets. `make gpui-boundary-check`
-tests both builds with separate source trees and tool paths. The Go fixture links
-the desktop and builds its frontend. The client has its own Rust 1.100.1 toolchain
+tests both builds with separate source trees and tool paths. `make gpui-check`
+runs the private daemon with the headless Go build and shared assets.
+`make gpui-run` also builds the Wails frontend and links the desktop.
+The client has its own Rust 1.100.1 toolchain
 and lockfile. Run its Cargo commands from this directory. The probe still builds
 on Rust 1.85.
 

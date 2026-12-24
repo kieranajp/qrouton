@@ -154,9 +154,9 @@ probe-check: front
 	status=$$?; cat $(PROBE).log; test $$status -eq 0 && \
 	grep -q '^--- PASS: TestRustProbe ' $(PROBE).log && grep -q '^--- PASS: TestDaemonSurvivesDesktop ' $(PROBE).log
 
-gpui-check: front
+gpui-check: $(SHARE)
 	cd desktop && cargo test --locked --lib --bins --test interactions
-	QROUTON_TEST_GPUI=check go test -count=1 -v -run '^TestGPUIIntegration$$' . > desktop/target/check.log 2>&1; \
+	CGO_ENABLED=0 QROUTON_TEST_GPUI=check go test -tags headless -count=1 -v -run '^TestGPUIIntegration$$' . > desktop/target/check.log 2>&1; \
 	status=$$?; cat desktop/target/check.log; test $$status -eq 0 && grep -q '^--- PASS: TestGPUIIntegration ' desktop/target/check.log
 
 gpui-run: front
