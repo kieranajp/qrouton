@@ -134,8 +134,7 @@ func (h *Hub) sendSizedLocked(f *feed, out core.Output, to uint64) bool {
 		marks := c.sizes.within(out.Offset, to)
 		if len(marks) > 0 {
 			last := marks[len(marks)-1]
-			// A replay is drawn afresh, so it always says where it starts.
-			if !out.Replay && marks[0].at <= out.Offset && marks[0].same(f.size) {
+			if marks[0].at <= out.Offset && marks[0].same(f.size) {
 				marks = marks[1:]
 			}
 			f.size = last

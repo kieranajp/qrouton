@@ -368,6 +368,12 @@ func TestAReplyNeverCrossesATakeover(t *testing.T) {
 	terminals.remember(id, life, 0, 3)
 	send(terminals.reply(id, life, "2", encoded("late under 2")))
 	send(terminals.reply(id, life, "3", encoded("made under another window's 3")))
+	terminals.mu.Lock()
+	queued := len(terminals.mounted[id].inputs)
+	terminals.mu.Unlock()
+	if queued != 3 {
+		t.Fatalf("%d inputs wait, want two keys and the reply made before the loss", queued)
+	}
 	daemon.answers <- api.ErrNoControl
 	<-daemon.asked
 	daemon.let <- 4

@@ -612,6 +612,13 @@ func TestASizeReachesASlowViewerWhereItTookEffect(t *testing.T) {
 	}
 	r.resize(70, errDriveFailed)
 	r.write([]byte("still at 82"))
+	h := r.h
+	h.mu.Lock()
+	_ = h.resizeLocked(reelID, h.controls[reelID], "driver", &qroutonv1.TerminalSize{Cols: 70, Rows: 24}, func() error {
+		r.write([]byte("also at 82"))
+		return errDriveFailed
+	})
+	h.mu.Unlock()
 	r.resize(60, nil)
 	if len(d.sub.queue) != 0 {
 		t.Fatalf("a viewer with output held was sent %d events", len(d.sub.queue))
@@ -680,5 +687,32 @@ func TestResizesNobodyDrawsStayBounded(t *testing.T) {
 	}
 	if marks := len(h.controls[reelID].sizes.marks); marks > maxSizeMarks {
 		t.Fatalf("the history holds %d sizes", marks)
+	}
+}
+
+// Catches held output merged with what follows it, which would lose the sizes
+// that came with it.
+func TestOutputCarryingASizeIsNeverMerged(t *testing.T) {
+	h, r, d := paced(t)
+	r.resize(120, nil)
+	r.flood(terminalWindow)
+	d.drain(r)
+	r.write([]byte("at 120"))
+	r.resize(80, nil)
+	r.write([]byte("at 80"))
+	ackTo(t, h, d.sub.client, d.next)
+	r.write([]byte("live"))
+	merged := make(chan *qroutonv1.Event, 8)
+	for held := (*qroutonv1.Event)(nil); held != nil || len(d.sub.queue) > 0; {
+		event := held
+		if event == nil {
+			event = <-d.sub.queue
+		}
+		event, held, _ = mergeQueued(event, d.sub.queue)
+		merged <- event
+	}
+	d.sub.queue = merged
+	if d.drain(r); d.next != uint64(len(r.all)) || d.cols != 80 {
+		t.Fatalf("drew to %d of %d at %d columns", d.next, len(r.all), d.cols)
 	}
 }

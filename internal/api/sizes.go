@@ -62,6 +62,15 @@ func (s *sizeHistory) set(next sizeMark) {
 	}
 }
 
+// undo takes back the latest mark, whose size the terminal never took, so
+// output written since is drawn at previous.
+func (s *sizeHistory) undo(previous sizeMark) {
+	s.marks = s.marks[:len(s.marks)-1]
+	if previous.size != nil && (len(s.marks) == 0 || !s.latest().same(previous)) {
+		s.marks = append(s.marks, previous)
+	}
+}
+
 // within is the size in force at from, then each change after it before to. The
 // first is missing when nobody had driven the terminal by from.
 func (s *sizeHistory) within(from, to uint64) []sizeMark {

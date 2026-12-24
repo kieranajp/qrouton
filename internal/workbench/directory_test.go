@@ -221,3 +221,27 @@ func TestSocketDirectoryAdviceSparesARunningDaemon(t *testing.T) {
 		t.Fatalf("another account's directory = %v", err)
 	}
 }
+
+// Catches advice that closes or clears the directory over another account's
+// running daemon, where both had been sharing it.
+func TestSocketDirectoryAdviceSparesADaemonBesideThisOne(t *testing.T) {
+	root, _ := socketLevels(t)
+	makeDirectory(t, filepath.Join(root, "other"), 0o700)
+	makeDirectory(t, root, 0o777)
+	actual := directoryOwner
+	t.Cleanup(func() { directoryOwner = actual })
+	directoryOwner = func(info os.FileInfo) int {
+		if info.Name() == "other" {
+			return os.Getuid() + 1
+		}
+		return actual(info)
+	}
+	_, err := SocketDirectory()
+	var refused *SocketDirectoryError
+	if !errors.As(err, &refused) || refused.Path != root {
+		t.Fatalf("a shared directory = %v", err)
+	}
+	if !strings.HasPrefix(refused.Fix, "have ") || !strings.Contains(refused.Fix, "run qrouton possess stop, then") || strings.Contains(refused.Fix, "rm ") {
+		t.Fatalf("the advice is %q", refused.Fix)
+	}
+}

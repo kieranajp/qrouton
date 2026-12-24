@@ -59,6 +59,8 @@
           started.watch(undefined);
           fit();
         },
+        tab: pty.pane === "tab",
+        owns: (size) => started.owns(size),
         focused: () => started.focused(),
       });
       const input = { ...sender, reply: (binary, live) => sender.reply(binary, view.grant(live)), held: view.held };

@@ -1,9 +1,9 @@
 import { expect, test } from "@playwright/test";
 
-const open = async (page, ids = ["t1"]) => {
+const open = async (page, ids = ["t1"], hold = true) => {
   await page.goto(`/tests/terminal-input.html?ids=${ids.join(",")}`);
   for (const id of ids) await page.waitForFunction((id) => window.terminalInput?.ready(id), id);
-  for (const id of ids) await page.evaluate((id) => window.terminalInput.control(1, 0, 0, id), id);
+  for (const id of hold ? ids : []) await page.evaluate((id) => window.terminalInput.control(1, 0, 0, id), id);
   await page.evaluate(() => window.terminalInput.forget());
 };
 const run = (page, name, ...args) => page.evaluate(([name, args]) => window.terminalInput[name](...args), [name, args]);
@@ -121,12 +121,13 @@ test("selecting text, a right click or a drag takes nothing", async ({ page }) =
 
 test("taking the terminal tells a program that asked about focus, once", async ({ page }) => {
   await open(page);
+  const own = await run(page, "view");
   await run(page, "control", false, 80, 10);
   await focus(page);
   await run(page, "print", "\x1b[?1004h");
   await run(page, "forget");
-  await run(page, "control", true, 90, 12);
-  await run(page, "control", true, 90, 12);
+  await run(page, "control", 2, own.cols, own.rows);
+  await run(page, "control", 2, own.cols, own.rows);
   await run(page, "print", "");
   await expect.poll(() => sent(page)).toEqual([["reply", "\x1b[I"]]);
 });
@@ -164,7 +165,8 @@ test("a watching window goes on reporting the size it would use itself", async (
   await run(page, "resizeWindow", 600);
   await expect.poll(() => run(page, "sizes")).toBe(1);
   await expect.poll(() => run(page, "view")).toMatchObject({ cols: own.cols * 2, font: 9 });
-  await run(page, "control", true, own.cols, own.rows);
+  const [cols, rows] = await run(page, "reported");
+  await run(page, "control", 2, cols, rows);
   const after = await run(page, "view");
   expect(after.font).toBe(13);
   expect(after.cols).toBeLessThan(own.cols);
@@ -199,18 +201,8 @@ const QUERY = "\x1b[c";
 const ANSWER = "\x1b[?1;2c";
 const at = (offset, cols, revision, rows = 10) => ({ offset: String(offset), size: { cols, rows }, revision: String(revision) });
 
-// Each row would wrap differently at the other size.
 test("held output is drawn at the size each part was written for", async ({ page }) => {
   await open(page);
-  await run(page, "control", false, 60, 10);
-  const parts = ["a".repeat(60) + "b\r\n", "c".repeat(40) + "d\r\n", "e".repeat(50) + "f\r\n"];
-  const [one, two] = [parts[0].length, parts[0].length + parts[1].length];
-  await run(page, "output", parts.join(""), 0, { sizes: [at(one, 40, 98), at(two, 50, 98), at(two + parts[2].length, 70, 98)] });
-  await run(page, "print", "");
-  // Widening joins what a narrower grid wrapped, so the last grid shows whole rows.
-  expect(await run(page, "lines")).toEqual(["a".repeat(60) + "b", "c".repeat(40) + "d", "e".repeat(50) + "f"]);
-  expect((await run(page, "view")).cols).toBe(70);
-
   // Cursor addressing does not reflow, so it shows which grid it met.
   await run(page, "output", "\x1b[2J\x1b[1;999Hx\x1b[2;999Hy", 1000, { replay: true, sizes: [at(0, 30, 98), at(1000 + 13, 40, 98)] });
   await run(page, "print", "");
@@ -247,13 +239,39 @@ test("a reply waiting behind a call keeps the grant it was made under", async ({
   await expect.poll(() => run(page, "grants")).toEqual([["1", ANSWER], ["3", ANSWER]]);
 });
 
-test("the first driver answers what was asked before anyone drove", async ({ page }) => {
-  await open(page);
+// What a tab asks before its first driver comes both live and in the replay.
+test("the first driver answers once what a tab asked before and during its first drive", async ({ page }) => {
+  await open(page, ["t1"], false);
+  await run(page, "announceNobody");
+  await run(page, "output", QUERY, 0);
+  await run(page, "announce", 80, 10, 1, 0);
+  await run(page, "output", QUERY, QUERY.length);
   await run(page, "control", 1, 80, 10);
-  await run(page, "output", QUERY, 0, { replay: true, first: true, sizes: [at(QUERY.length, 80, 1)] });
-  await run(page, "output", QUERY, 0, { replay: true, sizes: [at(QUERY.length, 80, 1)] });
+  await run(page, "output", QUERY + QUERY, 0, { replay: true, first: true, sizes: [at(QUERY.length, 80, 1)] });
   await run(page, "print", "");
-  await expect.poll(() => run(page, "grants")).toEqual([["1", ANSWER]]);
+  const answers = async () => (await run(page, "grants")).flatMap(([grant, text]) => text.split(ANSWER).slice(1).map(() => grant));
+  await expect.poll(answers).toEqual(["1", "1"]);
+});
+
+test("a driver's replay is drawn at each size it had, and ends at its own", async ({ page }) => {
+  await open(page);
+  const own = await run(page, "view");
+  await run(page, "control", 3, own.cols, own.rows);
+  const text = "\x1b[2J\x1b[1;999Hx\x1b[2;999Hy";
+  await run(page, "output", text, 0, { replay: true, sizes: [at(0, 30, 3), at(13, own.cols, 3, own.rows)] });
+  await run(page, "print", "");
+  expect((await run(page, "lines")).map((row) => row.search(/[xy]/))).toEqual([29, own.cols - 1]);
+  expect(await run(page, "view")).toEqual(own);
+});
+
+test("a daemon that names a size but not whose it is leaves the driver answering", async ({ page }) => {
+  await open(page);
+  const own = await run(page, "view");
+  await run(page, "control", false, 60, 10, "t1", 0);
+  await run(page, "control", 2, own.cols, own.rows, "t1", 0);
+  await run(page, "print", QUERY);
+  expect(await run(page, "view")).toEqual(own);
+  await expect.poll(() => run(page, "grants")).toEqual([["2", ANSWER]]);
 });
 
 test("an answer to a repaint the grant has yet to follow goes out under that grant", async ({ page }) => {

@@ -35,8 +35,8 @@ const SLICE = 16 * 1024;
 const JUMP = "\x18\x1b[m";
 
 /** @param {any} term @param {(lifetime: string, offset: number) => Promise<unknown>} ack never rejects
- * @param {{sized: (change: any) => void, first: (on: boolean) => void}} [view] */
-export function createTerminalPainter(term, ack, view = { sized: () => {}, first: () => {} }) {
+ * @param {{sized: (change: any) => void, replay: (on: boolean, first: boolean) => void}} [view] */
+export function createTerminalPainter(term, ack, view = { sized: () => {}, replay: () => {} }) {
   let replaying = false;
   let writing = false;
   let live = true;
@@ -133,12 +133,12 @@ export function createTerminalPainter(term, ack, view = { sized: () => {}, first
 
     completed = false;
     replaying = !chunk.first;
-    view.first(!!chunk.first);
+    view.replay(true, !!chunk.first);
     term.write("\x1bc", () => {
       if (!live) return;
       draw(chunk, () => {
         replaying = false;
-        view.first(false);
+        view.replay(false, false);
         if (typeof chunk.exit_code === "number") complete(chunk.exit_code);
         else finish();
       });

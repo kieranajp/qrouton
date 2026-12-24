@@ -76,6 +76,9 @@ const (
 
 	ownerRemovesFormat = "have %s run qrouton possess stop && rm -r %s"
 	moveAsideFormat    = "mv %[1]s %[1]s.old"
+	closeFormat        = "chmod 700 %s"
+	othersInsideFormat = ", and holds files of %s, whose agents may be using it"
+	othersStopFormat   = "have %s run qrouton possess stop, then run chmod 700 %s"
 	// takeBackFormat keeps a running daemon's sockets, and drops only what
 	// somebody else left there.
 	takeBackFormat = `chmod 700 %[1]s && find %[1]s -mindepth 1 ! -user %[2]d -prune -exec rm -rf {} +`

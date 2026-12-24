@@ -64,19 +64,21 @@ func (h *Hub) resizeLocked(id string, c *control, driver string, size *qroutonv1
 	}
 	changed := !previous.same(next)
 	if changed {
-		h.announceLocked(id, c, driver, next)
+		c.sizes.set(next)
+		h.announceLocked(id, c, driver)
 	}
 	err := h.unlocked(op)
 	if err != nil && changed && h.controls[id] == c {
-		h.announceLocked(id, c, c.owner, previous)
+		c.sizes.undo(previous)
+		h.announceLocked(id, c, c.owner)
 	}
 	return err
 }
 
 // announceLocked says controlled even of a terminal nobody holds. After a
 // failed start, anything else would have every window retry it at once.
-func (h *Hub) announceLocked(id string, c *control, driver string, size sizeMark) {
-	c.sizes.set(size)
+func (h *Hub) announceLocked(id string, c *control, driver string) {
+	size := c.sizes.latest()
 	for _, sub := range h.subs {
 		f := sub.attached[id]
 		if f == nil || !h.roomLocked(f) {
@@ -297,6 +299,13 @@ func (h *Hub) finishDriveLocked(id string, c *control, client string) error {
 		return ErrNoSubscriber
 	}
 	h.transferLocked(id, c, client)
+	// The old driver can expire while the PTY is sized, which uses up the
+	// revision this size was announced under.
+	if size := c.sizes.latest(); size.size != nil && size.revision != c.revision {
+		size.revision = c.revision
+		c.sizes.set(size)
+		h.announceLocked(id, c, client)
+	}
 	return nil
 }
 
