@@ -30,6 +30,7 @@ func (p workbenchPorts) window() error {
 		Config:       p.cfg,
 		Launcher:     p,
 		Relauncher:   p,
+		Opener:       p,
 		Reviver:      p,
 		Notices:      p.spec.Notices,
 		Host:         p.spec.Host,

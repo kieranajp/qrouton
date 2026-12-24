@@ -72,7 +72,7 @@ func publish(t *testing.T, a *adapterWorkbench) {
 func remoteWindow(t *testing.T, a *adapterWorkbench) (*remoteLink, *workbenchClient, *fakeRenderer) {
 	t.Helper()
 	r := newFakeRenderer()
-	link := newRemoteLink("forge", func(text string) { r.Alert("", text) }, func() { r.Reload(mainWindowName) })
+	link := newRemoteLink("forge", hooksInto(r, "forge"), func() {})
 	in, err := dialHost(link, "", r.Emit, newLocalClient(r, a.boot, nil))
 	if err != nil {
 		t.Fatal(err)
@@ -211,6 +211,7 @@ func TestARemoteWindowNamesItsHostOrNeverOpens(t *testing.T) {
 	}
 	r := newFakeRenderer()
 	opts := Options{Host: "forge", Socket: "/nowhere/window.sock", Launcher: a.boot, Config: &config.Config{}, Reviver: localDaemons{t}}
+	opts.remote = newRemoteLink(opts.Host, hooksInto(r, opts.Host), func() {})
 	done := make(chan error, 1)
 	go func() { done <- run(r, opts, r.Quit) }()
 	if spec := <-r.opened; spec.Title != "qrouton — forge: octopus" {

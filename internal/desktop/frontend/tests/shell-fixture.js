@@ -8,7 +8,7 @@ import { decode } from "../src/lib/terminal-painter.js";
 import { encode, terminalAt } from "../src/lib/xterm.js";
 import { emitWailsEvent } from "./wails-runtime.js";
 
-import { CHROME_DEFAULTS, CHROME_EVENT, PICKER_CONFIRM, SESSIONS_SHOW, SESSIONS_SHOW_DASHBOARD, SESSIONS_UNCOMMITTED, TERM_WRITE, WINDOWS_OPEN_DOCUMENT_AT, WINDOWS_WRITE } from "../src/lib/bridge/generated.js";
+import { CHROME_DEFAULTS, CHROME_EVENT, MACHINE_CANCEL, MACHINE_CONNECT, MACHINE_EVENT, MACHINE_FORGET, MACHINE_RETRY, MACHINE_VIEW, PICKER_CONFIRM, SESSIONS_SHOW, SESSIONS_SHOW_DASHBOARD, SESSIONS_UNCOMMITTED, TERM_WRITE, WINDOWS_OPEN_DOCUMENT_AT, WINDOWS_WRITE } from "../src/lib/bridge/generated.js";
 const calls = [];
 let adding;
 let snapshot = { ...CHROME_DEFAULTS, slug: "octopus" };
@@ -18,6 +18,10 @@ let controlShow = false;
 let controlCleanup = false;
 let refuseSelect = false;
 let currentTabs = [];
+let machine = { host: "", recent: [], connecting: false, lost: "" };
+let connecting;
+const showMachine = (patch) => { machine = { ...machine, ...patch }; emitWailsEvent(MACHINE_EVENT, machine); };
+const failConnect = (reason) => { connecting.reject(new Error(reason)); showMachine({ connecting: false }); };
 let updateStatus = { available: false, current: "", latest: "", command: "", url: "" };
 const DOCUMENT = {
   text: ["# Reader", "", ...Array.from({ length: 80 }, (_, i) => `Paragraph ${i + 1}.`)].join("\n\n"),
@@ -33,6 +37,13 @@ const DOCUMENT = {
 window.wailsCall = (name, ...args) => {
   calls.push({ name, args });
   if (name === SESSIONS_SHOW && controlShow) return new Promise((resolve, reject) => showPending.push({ resolve, reject }));
+  if (name === MACHINE_VIEW) return machine;
+  if (name === MACHINE_CONNECT) {
+    showMachine({ connecting: true });
+    return new Promise((resolve, reject) => (connecting = { resolve, reject }));
+  }
+  if (name === MACHINE_CANCEL) return failConnect("context canceled");
+  if (name === MACHINE_FORGET) return showMachine({ recent: machine.recent.filter((host) => host !== args[0]) });
   if (name === SESSIONS_UNCOMMITTED) return controlCleanup ? new Promise((resolve) => cleanupPending = resolve) : [];
   if (name.endsWith("Windows.Select") && refuseSelect) {
     return Promise.reject(new Error("no such window"));
@@ -64,6 +75,10 @@ window.overlapOwner = () => {
 };
 
 window.shell = {
+  machine: showMachine,
+  failConnect,
+  connects: () => calls.filter(({ name }) => name === MACHINE_CONNECT).map(({ args }) => args[0]),
+  retries: () => calls.filter(({ name }) => name === MACHINE_RETRY).length,
   snapshot: (patch) => { snapshot = { ...snapshot, ...patch }; emitWailsEvent(CHROME_EVENT, snapshot); },
   controlShow: () => { controlShow = true; },
   finishShow: (success = true) => { const pending = showPending.shift(); if (success) pending.resolve(); else pending.reject(new Error("refused")); },

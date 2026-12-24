@@ -33,7 +33,9 @@ type remoteLink struct {
 	pageHooks
 	host   string
 	redial func()
-	again  chan struct{}
+	// changed runs after what the link says has changed.
+	changed func()
+	again   chan struct{}
 
 	mu sync.Mutex
 	// first is the connection opened before there was a client to use it.
@@ -47,8 +49,8 @@ type remoteLink struct {
 
 var _ link = (*remoteLink)(nil)
 
-func newRemoteLink(host string, alert func(string), reborn func()) *remoteLink {
-	return &remoteLink{pageHooks: pageHooks{alert: alert, reborn: reborn}, host: host, again: make(chan struct{}, 1)}
+func newRemoteLink(host string, page pageHooks, changed func()) *remoteLink {
+	return &remoteLink{pageHooks: page, host: host, changed: changed, redial: func() {}, again: make(chan struct{}, 1)}
 }
 
 // dialHost opens ssh before it makes a client, so a failure is ssh's own.
@@ -82,7 +84,7 @@ func (l *remoteLink) dial(ctx context.Context) (net.Conn, error) {
 		return nil, failure
 	}
 	if failure == nil {
-		l.say(fmt.Sprintf(hostLostFormat, l.host))
+		l.sayLost()
 	}
 	conn, err := remote.Open(ctx, l.host)
 	if errors.Is(err, context.DeadlineExceeded) {
@@ -127,6 +129,7 @@ func (l *remoteLink) Retry() {
 	l.mu.Lock()
 	l.failure = nil
 	l.mu.Unlock()
+	l.sayLost()
 	l.redial()
 	select {
 	case l.again <- struct{}{}:
@@ -138,10 +141,16 @@ func (l *remoteLink) mismatch(err error) error {
 	return fmt.Errorf(hostMismatchFormat, l.host, api.FromStatus(err))
 }
 
+func (l *remoteLink) sayLost() { l.say(fmt.Sprintf(hostLostFormat, l.host)) }
+
 func (l *remoteLink) say(text string) {
 	l.mu.Lock()
-	defer l.mu.Unlock()
+	news := l.lost != text
 	l.lost = text
+	l.mu.Unlock()
+	if news {
+		l.changed()
+	}
 }
 
 func (l *remoteLink) message() string {

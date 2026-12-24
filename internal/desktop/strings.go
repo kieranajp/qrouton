@@ -88,6 +88,7 @@ const (
 	assemblyRequestedEvent = "assembly:requested"
 	orgsChangedEvent       = "orgs:changed"
 	uiScaleEvent           = "ui:scale"
+	machineEvent           = "machine:view"
 )
 
 // resubscribeDelay paces the translator's resubscribes, so a stream that keeps

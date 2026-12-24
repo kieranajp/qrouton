@@ -1,6 +1,10 @@
 package desktop
 
-import "github.com/kieranajp/qrouton/internal/core"
+import (
+	"context"
+
+	"github.com/kieranajp/qrouton/internal/core"
+)
 
 // Launcher keeps launch out of the desktop dependency graph. The argv builders
 // beside the core's are the local client's; an empty one reports its matching
@@ -19,6 +23,12 @@ type Launcher interface {
 type Validator interface {
 	ValidateEditor(argv []string) error
 	ValidateLaunch(overrides map[string][]string) error
+}
+
+// Opener opens a window on host, or on this machine when host is empty, and
+// returns once it is up. Ending ctx gives up.
+type Opener interface {
+	Open(ctx context.Context, host string) error
 }
 
 // Relauncher replaces this workbench with one reading the config file afresh,

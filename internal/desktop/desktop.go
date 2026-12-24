@@ -60,6 +60,8 @@ type Options struct {
 	Launcher   Launcher
 	Validator  Validator
 	Relauncher Relauncher
+	// Opener opens the window that replaces this one on another machine.
+	Opener Opener
 	// Reviver finds the next daemon when this window's goes; nil leaves it waiting.
 	Reviver Reviver
 	// Notices are shown once the window is up.
@@ -76,6 +78,8 @@ type Options struct {
 	asked   *askedQuit
 	connect func(string, string, emitter, core.Client) (*workbenchClient, error)
 	local   *localClient
+	// remote is the link to Host, which the page may retry.
+	remote *remoteLink
 }
 
 // Run attaches a desktop until its window closes. Sessions live in the daemon.
@@ -109,6 +113,12 @@ func Run(opts Options) error {
 	updates := newUpdates(opts.Version, r.Emit, http.DefaultClient, updateEndpoint)
 	opts.updates = updates
 	r.register(application.NewService(updates))
+	machine := &Machine{host: opts.Host, opener: opts.Opener, emit: r.Emit, quit: quit}
+	if opts.Host != "" {
+		opts.remote = newRemoteLink(opts.Host, hooksInto(r, opts.Host), machine.announce)
+		machine.link = opts.remote
+	}
+	r.register(application.NewService(machine))
 	opts.bind = func(in *workbenchClient) {
 		r.register(application.NewService(&Ollama{ollama: in.ollama}))
 		r.register(application.NewService(&Term{terminals: in.terminals}))
@@ -193,15 +203,11 @@ func run(r renderer, opts Options, quit func()) error {
 	connect := opts.connect
 	if connect == nil {
 		connect = func(socket, version string, emit emitter, local core.Client) (*workbenchClient, error) {
-			alert := func(text string) { r.Alert(alertTitle, text) }
-			reborn := func() {
-				r.Retitle(mainWindowName, windowTitle(opts.Host, ""))
-				r.Reload(mainWindowName)
+			if opts.remote != nil {
+				return dialHost(opts.remote, version, emit, local)
 			}
-			if opts.Host != "" {
-				return dialHost(newRemoteLink(opts.Host, alert, reborn), version, emit, local)
-			}
-			return dialDaemon(newDaemonLink(socket, opts.Reviver, alert, reborn), version, emit, local)
+			page := hooksInto(r, "")
+			return dialDaemon(newDaemonLink(socket, opts.Reviver, page.alert, page.reborn), version, emit, local)
 		}
 	}
 	in, err := connect(opts.Socket, opts.Version, r.Emit, local)
@@ -260,6 +266,13 @@ func run(r renderer, opts Options, quit func()) error {
 		}
 	}
 	return r.Run()
+}
+
+func hooksInto(r renderer, host string) pageHooks {
+	return pageHooks{alert: func(text string) { r.Alert(alertTitle, text) }, reborn: func() {
+		r.Retitle(mainWindowName, windowTitle(host, ""))
+		r.Reload(mainWindowName)
+	}}
 }
 
 func windowTitle(host, root string) string {

@@ -26,6 +26,7 @@ import {
   widthKey,
   writeStored,
 } from "../layout.js";
+import { machine } from "../machine/machine.svelte.js";
 import { present } from "../panes/present.svelte.js";
 import { relative } from "../relative.js";
 import { show, showDashboard, reveal } from "../sessions.js";
@@ -43,6 +44,7 @@ export function shell() {
   let fields = $derived(session.fields);
   let dashboard = $derived(!fields.slug);
   const open = surfaces(() => fields.slug);
+  const machines = machine();
 
   let dragged = $state(/** @type {Record<string, number>} */ ({}));
   let sidebarDragged = $state(storedSidebarWidth(readStored));
@@ -205,7 +207,7 @@ export function shell() {
   let pickerFor = $derived(pickerKey(added, fields.slug, fields.pickerID));
   let picker = $derived(pickerOpen(added, fields.slug, fields.pickerID));
   let covered = $derived(
-    fields.welcoming || fields.placing || assembling || picker || settingsOpen || present.active || reviewing,
+    fields.welcoming || fields.placing || assembling || picker || settingsOpen || present.active || reviewing || machines.open || Boolean(machines.view.lost),
   );
 
   let railBlocked = $state(false);
@@ -250,7 +252,7 @@ export function shell() {
     const onKey = (event) => {
       if (!opensSettings(event, macOS)) return;
       event.preventDefault();
-      if (!fields.welcoming) openSettings();
+      if (!fields.welcoming && !machines.view.lost) openSettings();
     };
     window.addEventListener("keydown", onKey);
     return () => {

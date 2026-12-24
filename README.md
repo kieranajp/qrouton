@@ -189,8 +189,16 @@ nothing. Run it again after an upgrade, or to refresh the environment later
 agents get. `qrouton possess status` shows the daemon and runs the same checks,
 but makes nothing, so it cannot tell whether the sessions folder could be made.
 It exits with 1 when no daemon is running. On a machine with systemd,
-`loginctl enable-linger` keeps the daemon running after you log out. The desktop
-app cannot open a daemon on another machine yet.
+`loginctl enable-linger` keeps the daemon running after you log out.
+
+To use it from another computer, open qrouton there, click **This computer** in the
+title bar and type any host `ssh` accepts. The window is replaced by one on that
+machine, whose sessions, repositories and accounts it then uses. The same button
+brings you back. Agents carry on in both places.
+
+qrouton runs the system `ssh`, so aliases, keys and jump hosts work as they do in a
+terminal, and it opens no port of its own. If the link drops, the window says so and
+keeps trying that host. It never falls back on this computer by itself.
 
 ## macOS installation
 
