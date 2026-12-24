@@ -5,14 +5,16 @@ const CHUNK = 0x8000;
 
 // String.fromCharCode(...bytes) spreads the array as call arguments, which
 // throws past ~128KB; chunking keeps every paste size working.
-export const encode = (text) => {
+export const toBinary = (text) => {
   const bytes = encoder.encode(text);
   let binary = "";
   for (let i = 0; i < bytes.length; i += CHUNK) {
     binary += String.fromCharCode(...bytes.subarray(i, i + CHUNK));
   }
-  return btoa(binary);
+  return binary;
 };
+
+export const encode = (text) => btoa(toBinary(text));
 
 export function decode(encoded) {
   const raw = atob(encoded);
@@ -115,6 +117,10 @@ export function createTerminalPainter(term, ack) {
     writing = true;
     const chunk = queue.shift();
     if (typeof chunk.complete === "number") return complete(chunk.complete);
+    if (chunk.run) {
+      chunk.run();
+      return finish();
+    }
     if (!chunk.replay) {
       if (chunk.reset) term.write(JUMP);
       draw(chunk, () => {
@@ -145,6 +151,12 @@ export function createTerminalPainter(term, ack) {
     complete(code) {
       if (!live) return;
       queue.push({ complete: code });
+      next();
+    },
+    /** Runs once everything before it is drawn. */
+    after(run) {
+      if (!live) return;
+      queue.push({ run });
       next();
     },
     dispose() {

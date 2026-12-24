@@ -185,7 +185,7 @@ func TestByteLimitEndsOnlyTheSlowStreamAndChargesHeldOutput(t *testing.T) {
 func TestOnlyALiveViewerCanSilenceAChime(t *testing.T) {
 	h := NewHub()
 	r := NewRemote(h)
-	defer r.close()
+	defer r.close(core.ErrShuttingDown)
 	watch := func(slug string) *subscriber {
 		id := h.add(client{capabilities: []string{string(core.CapabilityWindow)}})
 		sub, _, _, _ := h.subscribeView(id, &qroutonv1.SubscribeRequest{Session: &slug})
@@ -226,7 +226,7 @@ func TestOnlyALiveViewerCanSilenceAChime(t *testing.T) {
 func TestSnapshotWatermarkCoversExactlyThePublishedChrome(t *testing.T) {
 	h := NewHub()
 	r := NewRemote(h)
-	defer r.close()
+	defer r.close(core.ErrShuttingDown)
 	id := h.add(client{})
 	ctx := metadata.NewIncomingContext(t.Context(), metadata.Pairs(ClientHeader, id))
 	h.subscribeView(id, &qroutonv1.SubscribeRequest{Session: text("")})
@@ -251,7 +251,7 @@ func TestSnapshotWatermarkCoversExactlyThePublishedChrome(t *testing.T) {
 func TestHelloCountsOnlyLiveWindows(t *testing.T) {
 	h := NewHub()
 	r := NewRemote(h)
-	defer r.close()
+	defer r.close(core.ErrShuttingDown)
 	w := workbenchService{hub: h, clients: &h.clients}
 	check := func(want uint32) {
 		t.Helper()

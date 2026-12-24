@@ -474,9 +474,12 @@ func (r *registry) stopAll() {
 	r.mu.Lock()
 	r.closed = true
 	r.mu.Unlock()
+	// Together, or each shell that ignores SIGTERM would add its own grace.
+	var stopping sync.WaitGroup
 	for _, id := range r.list() {
-		r.discard(id)
+		stopping.Go(func() { r.discard(id) })
 	}
+	stopping.Wait()
 }
 
 // announce tells every page what one session has open. The payload names that

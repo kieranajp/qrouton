@@ -16,6 +16,9 @@ import (
 //go:embed scripts/notify.sh
 var notifyScript string
 
+// ChimeArgv plays the attention sound from this binary's own copy of the script.
+func ChimeArgv() []string { return []string{defaultShell, shellCommandFlag, notifyScript} }
+
 func writeSupport(dir string) error {
 	if err := os.MkdirAll(sessionpaths.Dir(dir), 0o755); err != nil {
 		return err

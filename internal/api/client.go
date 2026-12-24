@@ -197,7 +197,7 @@ func (r *Remote) answer(client string, answer *qroutonv1.CapabilityServiceAnswer
 	return nil
 }
 
-func (r *Remote) close() {
+func (r *Remote) close(reason error) {
 	h := r.hub
 	h.mu.Lock()
 	defer h.mu.Unlock()
@@ -206,9 +206,9 @@ func (r *Remote) close() {
 			known.expiry.Stop()
 		}
 	}
-	h.byID = nil
+	h.byID, h.closed = nil, reason
 	for _, sub := range h.subs {
-		sub.end(core.ErrShuttingDown)
+		sub.end(reason)
 	}
 	clear(h.subs)
 }

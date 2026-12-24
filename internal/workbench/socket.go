@@ -8,9 +8,11 @@ import (
 	"fmt"
 	"net"
 	"os"
+	"os/user"
 	"path/filepath"
 	"strconv"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 
@@ -51,6 +53,7 @@ type Request struct {
 	Picker           *PickerRequest             `json:"picker,omitempty"`
 	Ticket           *TicketRequest             `json:"ticket,omitempty"`
 	Launch           *LaunchRequest             `json:"launch,omitempty"`
+	Stop             *StopRequest               `json:"stop,omitempty"`
 	RunnerGeneration *RunnerGenerationRequest   `json:"runner_generation,omitempty"`
 	Lifecycle        *DelegatedLifecycleRequest `json:"lifecycle,omitempty"`
 	AgentEvent       *AgentEventRequest         `json:"agent_event,omitempty"`
@@ -72,6 +75,7 @@ type Response struct {
 	VaultExcerpt   *vault.Excerpt    `json:"vault_excerpt,omitempty"`
 	Outcome        string            `json:"outcome,omitempty"`
 	Launch         *LaunchAnswer     `json:"launch,omitempty"`
+	Stop           *StopAnswer       `json:"stop,omitempty"`
 	Error          string            `json:"error,omitempty"`
 	// Then runs once the answer has been sent.
 	Then func() `json:"-"`
@@ -100,6 +104,18 @@ type LaunchAnswer struct {
 	Replaced bool     `json:"replaced,omitempty"`
 	Runner   string   `json:"runner,omitempty"`
 	Windows  uint32   `json:"windows,omitempty"`
+}
+
+// StopRequest asks the daemon to go. Force ends whatever is running.
+type StopRequest struct {
+	Force bool `json:"force,omitempty"`
+}
+
+// StopAnswer is sent before the daemon goes, unless Refused says why it stays.
+// Windows counts those open, which have been told.
+type StopAnswer struct {
+	Refused string `json:"refused,omitempty"`
+	Windows uint32 `json:"windows,omitempty"`
 }
 
 // TicketRequest is the canonical ticket URL and the user-level request the
@@ -187,8 +203,8 @@ type TaskNotification struct {
 // per-uid directory rather than on the session — which also makes the handle
 // valid before onboarding has chosen a session.
 func NewSocketPath() (string, error) {
-	dir := socketDir()
-	if err := os.MkdirAll(dir, socketDirMode); err != nil {
+	dir, err := SocketDirectory()
+	if err != nil {
 		return "", err
 	}
 	return filepath.Join(dir, randomid.Hex(socketTokenBytes)+socketSuffix), nil
@@ -217,6 +233,81 @@ func socketDir() string {
 	return filepath.Join(socketRoot, strconv.Itoa(os.Getuid()))
 }
 
+// SocketDirectory makes this user's socket directory if it is absent, and
+// refuses one another user could have put anything in.
+func SocketDirectory() (string, error) {
+	dir := socketDir()
+	for _, level := range []string{filepath.Dir(dir), dir} {
+		if err := privateDirectory(level); err != nil {
+			return "", err
+		}
+	}
+	return dir, nil
+}
+
+var directoryOwner = func(info os.FileInfo) int { return int(info.Sys().(*syscall.Stat_t).Uid) }
+
+func accountName(uid int) string {
+	id := strconv.Itoa(uid)
+	if account, err := user.LookupId(id); err == nil {
+		return account.Username
+	}
+	return "uid " + id
+}
+
+// writableDirectory never has a daemon's sockets removed. In the root, only this
+// user's own level is ever read, so closing it is enough, but another account's
+// daemon may be below it.
+func writableDirectory(path string, mode os.FileMode) error {
+	refused := &SocketDirectoryError{Path: path, Problem: fmt.Sprintf(directoryWritableFormat, mode), Fix: fmt.Sprintf(closeFormat, path)}
+	if path == socketDir() {
+		refused.Fix = fmt.Sprintf(takeBackFormat, path, os.Getuid())
+		return refused
+	}
+	var others []string
+	entries, _ := os.ReadDir(path)
+	for _, entry := range entries {
+		if info, err := entry.Info(); err == nil && directoryOwner(info) != os.Getuid() {
+			others = append(others, accountName(directoryOwner(info)))
+		}
+	}
+	if len(others) > 0 {
+		names := strings.Join(others, ", ")
+		refused.Problem += fmt.Sprintf(othersInsideFormat, names)
+		refused.Fix = fmt.Sprintf(othersStopFormat, names, path)
+	}
+	return refused
+}
+
+func privateDirectory(path string) error {
+	if err := os.Mkdir(path, socketDirMode); err != nil && !errors.Is(err, os.ErrExist) {
+		return err
+	}
+	info, err := os.Lstat(path)
+	if err != nil {
+		return err
+	}
+	owner, mode := directoryOwner(info), info.Mode().Perm()
+	switch {
+	case owner != os.Getuid() && path == socketDir():
+		// The level above is ours alone by now, so its owner cannot reach it.
+		return &SocketDirectoryError{Path: path, Problem: directoryNotOurs, Fix: fmt.Sprintf(moveAsideFormat, path)}
+	case owner != os.Getuid():
+		// Its owner's daemon may be serving from it, which only they can tell.
+		name := accountName(owner)
+		return &SocketDirectoryError{Path: path, Problem: fmt.Sprintf(directoryOwnedFormat, name), Fix: fmt.Sprintf(ownerRemovesFormat, name, path)}
+	case info.Mode()&os.ModeSymlink != 0:
+		return &SocketDirectoryError{Path: path, Problem: directoryIsSymlink, Fix: "rm " + path}
+	case !info.IsDir():
+		return &SocketDirectoryError{Path: path, Problem: directoryIsFile, Fix: fmt.Sprintf(moveAsideFormat, path)}
+	case mode&othersWrite != 0:
+		return writableDirectory(path, mode)
+	case mode != socketDirMode:
+		return os.Chmod(path, socketDirMode)
+	}
+	return nil
+}
+
 // GRPCPath keeps the daemon beside its control socket, out of the legacy .sock scan.
 func GRPCPath(socket string) string {
 	return strings.TrimSuffix(socket, socketSuffix) + ".grpc"
@@ -234,7 +325,10 @@ func Answered(socket string) bool {
 
 // Published reports whether socket is the live process endpoint named by the
 // active descriptor.
-func Published(socket string) bool { return published(socketDir(), socket) }
+func Published(socket string) bool {
+	dir, err := SocketDirectory()
+	return err == nil && published(dir, socket)
+}
 
 func published(dir, socket string) bool {
 	descriptor, _, ok := readDescriptor(dir)
@@ -242,8 +336,15 @@ func published(dir, socket string) bool {
 }
 
 // Discover returns the published process endpoint, or reports a live workbench
-// from before endpoint publication was introduced.
-func Discover() Discovery { return discover(socketDir()) }
+// from before endpoint publication was introduced. It finds nothing in a
+// directory qrouton does not trust.
+func Discover() Discovery {
+	dir, err := SocketDirectory()
+	if err != nil {
+		return Discovery{}
+	}
+	return discover(dir)
+}
 
 func discover(dir string) Discovery {
 	active := ""
@@ -293,15 +394,43 @@ func discover(dir string) Discovery {
 
 // Publish makes socket the only process endpoint external launchers may use.
 func Publish(socket string) error {
+	dir, err := SocketDirectory()
+	if err != nil {
+		return err
+	}
 	descriptor := processDescriptor{Version: descriptorVersion, Socket: socket, PID: os.Getpid()}
-	return publish(socketDir(), descriptor)
+	return publish(dir, descriptor)
 }
 
 func publish(dir string, descriptor processDescriptor) error {
 	if !validDescriptor(dir, descriptor) {
 		return ErrInvalidProcessDescriptor
 	}
-	return withFileLock(dir, descriptorLockName, func() error { return writeDescriptor(dir, descriptor) })
+	return withFileLock(dir, descriptorLockName, func() error {
+		if err := os.Remove(filepath.Join(dir, stoppedName)); err != nil && !os.IsNotExist(err) {
+			return err
+		}
+		return writeDescriptor(dir, descriptor)
+	})
+}
+
+// MarkStopped records that the user stopped the daemon, until another
+// publishes. A window that never heard so learns it here before starting one.
+func MarkStopped() error {
+	dir, err := SocketDirectory()
+	if err != nil {
+		return err
+	}
+	return os.WriteFile(filepath.Join(dir, stoppedName), nil, descriptorMode)
+}
+
+func MarkedStopped() bool {
+	dir, err := SocketDirectory()
+	if err != nil {
+		return false
+	}
+	_, err = os.Lstat(filepath.Join(dir, stoppedName))
+	return err == nil
 }
 
 func writeDescriptor(dir string, descriptor processDescriptor) error {
@@ -315,7 +444,10 @@ func writeDescriptor(dir string, descriptor processDescriptor) error {
 // Restore publishes socket again when its descriptor has gone, as a cleaner of
 // old temporary files leaves it. A descriptor naming another live process stays.
 func Restore(socket string) error {
-	dir := socketDir()
+	dir, err := SocketDirectory()
+	if err != nil {
+		return err
+	}
 	descriptor := processDescriptor{Version: descriptorVersion, Socket: socket, PID: os.Getpid()}
 	if !validDescriptor(dir, descriptor) {
 		return ErrInvalidProcessDescriptor
@@ -330,7 +462,11 @@ func Restore(socket string) error {
 
 // Unpublish removes this process's descriptor only while it still names socket.
 func Unpublish(socket string) {
-	unpublish(socketDir(), processDescriptor{Version: descriptorVersion, Socket: socket, PID: os.Getpid()})
+	dir, err := SocketDirectory()
+	if err != nil {
+		return
+	}
+	unpublish(dir, processDescriptor{Version: descriptorVersion, Socket: socket, PID: os.Getpid()})
 }
 
 func unpublish(dir string, expected processDescriptor) {
@@ -367,14 +503,18 @@ func validDescriptor(dir string, descriptor processDescriptor) bool {
 
 // WithLaunchLock serializes workbench discovery and launch across processes.
 func WithLaunchLock(fn func() error) error {
-	return withLaunchLock(socketDir(), fn)
+	dir, err := SocketDirectory()
+	if err != nil {
+		return err
+	}
+	return withLaunchLock(dir, fn)
 }
 
 // WithLaunchLockContext is WithLaunchLock for a caller that may be closed
 // while it waits its turn.
 func WithLaunchLockContext(ctx context.Context, fn func() error) error {
-	dir := socketDir()
-	if err := os.MkdirAll(dir, socketDirMode); err != nil {
+	dir, err := SocketDirectory()
+	if err != nil {
 		return err
 	}
 	return atomicfile.WithLockContext(ctx, filepath.Join(dir, launchLockName), descriptorMode, fn)
@@ -385,9 +525,6 @@ func withLaunchLock(dir string, fn func() error) error {
 }
 
 func withFileLock(dir, name string, fn func() error) error {
-	if err := os.MkdirAll(dir, socketDirMode); err != nil {
-		return err
-	}
 	return atomicfile.WithLock(filepath.Join(dir, name), descriptorMode, fn)
 }
 
@@ -446,6 +583,18 @@ func Launch(ctx context.Context, socket string, req LaunchRequest) (LaunchAnswer
 		return LaunchAnswer{}, ErrNoLaunchAnswer
 	}
 	return *res.Launch, nil
+}
+
+// Stop asks the daemon behind socket to go.
+func Stop(ctx context.Context, socket string, force bool) (StopAnswer, error) {
+	res, err := (&client{socket: socket}).call(ctx, Request{Op: OpStop, Stop: &StopRequest{Force: force}})
+	if err != nil {
+		return StopAnswer{}, err
+	}
+	if res.Stop == nil {
+		return StopAnswer{}, ErrNoStopAnswer
+	}
+	return *res.Stop, nil
 }
 
 type client struct {

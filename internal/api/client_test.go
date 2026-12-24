@@ -423,7 +423,7 @@ func TestReplacingAStreamOnlyCancelsItsOwnCalls(t *testing.T) {
 func TestQueueOverflowImmediatelyEndsPendingCalls(t *testing.T) {
 	h := NewHub()
 	r := NewRemote(h)
-	defer r.close()
+	defer r.close(core.ErrShuttingDown)
 	id := h.add(client{capabilities: []string{string(core.CapabilityOpenText)}})
 	sub, _, _, _ := h.subscribe(id, 0)
 	done := make(chan error, 1)
@@ -475,7 +475,7 @@ func TestAReplyAcceptedAsItsCallEndsIsKept(t *testing.T) {
 				h.mu.Lock()
 				delete(h.subs, id)
 				h.mu.Unlock()
-				r.close()
+				r.close(core.ErrShuttingDown)
 			}
 		})
 	}

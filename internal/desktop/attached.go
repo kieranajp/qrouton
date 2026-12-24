@@ -94,6 +94,8 @@ type mount struct {
 	size *qroutonv1.TerminalSize
 	// sent is the size the core has from this client's current grant.
 	sent *qroutonv1.TerminalSize
+	// inputs starts with the one being sent, and one goroutine drains it.
+	inputs []input
 }
 
 type grant struct {

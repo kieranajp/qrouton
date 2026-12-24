@@ -152,6 +152,88 @@ func TestAWindowStopsStartingADaemonThatKeepsCrashing(t *testing.T) {
 	}
 }
 
+// Catches a window undoing the user's stop, whether it had been attached for a
+// second or an hour, saying so more than once, or ignoring the next daemon.
+func TestAStoppedDaemonStaysStopped(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		var alerts []string
+		reviver := &scriptedReviver{start: func(int) (string, error) { return "/s/unwanted.sock", nil }}
+		link := newDaemonLink("/s/old.sock", reviver, func(text string) { alerts = append(alerts, text) }, func() {})
+		for round, next := range []string{"/s/next.sock", "/s/last.sock"} {
+			link.attached()
+			time.Sleep(2 * steadyAfter)
+			link.stopped()
+			for range 5 {
+				link.recover(t.Context(), daemonGone)
+				link.stopped()
+			}
+			if reviver.starts != 0 || len(alerts) != round+1 || alerts[round] != stoppedDaemonAlert {
+				t.Fatalf("after stop %d, %d daemons started and the user heard %q", round+1, reviver.starts, alerts)
+			}
+			reviver.serving = next
+			link.recover(t.Context(), daemonGone)
+			if link.path() != next {
+				t.Fatalf("the window ignored the daemon the user started, and dials %s", link.path())
+			}
+			reviver.serving = ""
+		}
+		link.attached()
+		link.recover(t.Context(), daemonGone)
+		if reviver.starts != 1 {
+			t.Fatal("the window will not revive a daemon that died after the stopped one")
+		}
+	})
+}
+
+// Catches a window between streams at the stop, which the launcher tells instead.
+func TestAStoppedDaemonStaysStoppedForAWindowBetweenStreams(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		var alerts []string
+		reviver := &scriptedReviver{start: func(int) (string, error) { return "", api.ErrWorkbenchStopped }}
+		link := newDaemonLink("/s/old.sock", reviver, func(text string) { alerts = append(alerts, text) }, func() {})
+		link.attached()
+		for range 5 {
+			link.recover(t.Context(), daemonGone)
+		}
+		if reviver.starts != 1 || len(alerts) != 1 || alerts[0] != stoppedDaemonAlert {
+			t.Fatalf("after %d tries the user heard %q", reviver.starts, alerts)
+		}
+	})
+}
+
+// Catches a daemon that goes before its window has heard why.
+func TestAStoppedDaemonStaysStoppedForAnAttachedWindow(t *testing.T) {
+	first, stopping := hosted(t)
+	second, _ := hosted(t)
+	r := newFakeRenderer()
+	reviver := &scriptedReviver{start: func(int) (string, error) { return second.opts.Socket, nil }}
+	link := newDaemonLink(first.opts.Socket, reviver, func(text string) { r.Alert("", text) }, func() { r.Reload(mainWindowName) })
+	in, err := dialDaemon(link, "", r.Emit, newLocalClient(r, first.boot, nil))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(in.Close)
+
+	stopping.Stop()
+	waitFor(t, "the window to say so", func() bool {
+		r.mu.Lock()
+		defer r.mu.Unlock()
+		return slices.Equal(r.alerts, []string{stoppedDaemonAlert})
+	})
+	time.Sleep(10 * resubscribeDelay)
+	reviver.mu.Lock()
+	if reviver.starts != 0 {
+		t.Fatalf("the window started %d daemons", reviver.starts)
+	}
+	reviver.serving = second.opts.Socket
+	reviver.mu.Unlock()
+	waitFor(t, "the window to take the next daemon", func() bool {
+		r.mu.Lock()
+		defer r.mu.Unlock()
+		return slices.Equal(r.reloaded, []string{mainWindowName})
+	})
+}
+
 // Catches a window that starts daemons when it only lost its stream, or hammers
 // one it cannot speak to without saying so.
 func TestAWindowStartsNothingWhileADaemonServes(t *testing.T) {

@@ -1,6 +1,9 @@
 package workbench
 
-import "errors"
+import (
+	"errors"
+	"fmt"
+)
 
 var (
 	ErrWorkbenchRefused          = errors.New("workbench refused the request")
@@ -15,5 +18,19 @@ var (
 	ErrWorkbenchUnreachable     = errors.New("workbench control socket unreachable")
 	ErrInvalidProcessDescriptor = errors.New("invalid active-workbench descriptor")
 	ErrNoLaunchAnswer           = errors.New("workbench returned no answer to the launch")
+	ErrNoStopAnswer             = errors.New("workbench returned no answer to the stop")
 	ErrVaultAnswerMissing       = errors.New("workbench returned no vault answer")
+
+	ErrSocketDirectoryUnsafe = errors.New("qrouton cannot trust its socket directory")
 )
+
+// SocketDirectoryError names the command that puts an untrusted directory right.
+type SocketDirectoryError struct {
+	Path, Problem, Fix string
+}
+
+func (e *SocketDirectoryError) Error() string {
+	return fmt.Sprintf(socketDirectoryErrorFormat, ErrSocketDirectoryUnsafe, e.Path, e.Problem, e.Fix)
+}
+
+func (e *SocketDirectoryError) Unwrap() error { return ErrSocketDirectoryUnsafe }

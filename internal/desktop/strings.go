@@ -69,17 +69,18 @@ const (
 
 	updateEvent = "update:status"
 
-	ollamaEvent        = "ollama:status"
-	dashboardEvent     = "dashboard:update"
-	chromeEvent        = "chrome:update"
-	agentTreeEvent     = "agents:tree:"
-	ptyDataEvent       = "pty:data:"
-	ptyExitEvent       = "pty:exit:"
-	windowDataEvent    = "window:data:"
-	windowExitEvent    = "window:exit:"
-	windowDiagramEvent = "window:diagram:"
-	windowContentEvent = "window:content:"
-	windowsEvent       = "window:open"
+	ollamaEvent          = "ollama:status"
+	dashboardEvent       = "dashboard:update"
+	chromeEvent          = "chrome:update"
+	agentTreeEvent       = "agents:tree:"
+	ptyDataEvent         = "pty:data:"
+	ptyExitEvent         = "pty:exit:"
+	windowDataEvent      = "window:data:"
+	terminalControlEvent = "terminal:control:"
+	windowExitEvent      = "window:exit:"
+	windowDiagramEvent   = "window:diagram:"
+	windowContentEvent   = "window:content:"
+	windowsEvent         = "window:open"
 
 	reposRefreshEvent      = "repos:refresh"
 	assemblyProgressEvent  = "assembly:progress"
@@ -102,6 +103,7 @@ const (
 	alertTitle              = applicationName
 	incompatibleDaemonAlert = "This window belongs to a different version of qrouton than the workbench now running. Close it and open qrouton again."
 	crashingDaemonAlert     = "The workbench keeps stopping, so this window has given up starting it. Its log is beside this window's. Open qrouton again to retry."
+	stoppedDaemonAlert      = "The qrouton daemon was stopped, so nothing in this window is live. Open qrouton again to start it."
 	failedDaemonAlert       = "The workbench stopped and could not be started again. Open qrouton again to retry.\n\n"
 )
 
@@ -109,6 +111,8 @@ const (
 const streamEndedLogFormat = "event stream: ended, subscribing again: %v"
 
 const regainLogFormat = "event stream: cannot drive terminal %s again: %v"
+
+const inputLostLogFormat = "terminal %s: input dropped: %v"
 
 const reattachLogFormat = "event stream: cannot list terminals to attach again: %v"
 

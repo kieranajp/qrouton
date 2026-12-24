@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"os"
 	"path/filepath"
 	"strings"
 	"sync"
@@ -532,10 +533,12 @@ func TestResubscribeRenewsAnExpiredIDForExistingAdapters(t *testing.T) {
 	}
 }
 
-// A reload while another client drives the conversation may only watch.
-// Fixed sends are input too, even though the page only hands over a window id.
+// A reload while another client drives the conversation may only watch, and so
+// may the terminal's own replies. Fixed sends are input, so each button takes
+// the conversation, though the page only hands over a window id.
 func TestTakeoverFencesTheDesktopAndItsDocumentButtons(t *testing.T) {
-	a := newAdapterWorkbench(t)
+	typed := filepath.Join(t.TempDir(), "typed")
+	a := newAdapterWorkbench(t, "/bin/sh", "-c", catToMarker, "sh", typed)
 	page := a.pageWindows(t)
 	id := a.conversation(t)
 	term := &Term{terminals: a.in.terminals}
@@ -580,16 +583,28 @@ func TestTakeoverFencesTheDesktopAndItsDocumentButtons(t *testing.T) {
 	if err := term.Start(id, 100, 30); err != nil {
 		t.Fatal(err)
 	}
-	if err := term.Write(id, encoded("late")); !errors.Is(err, api.ErrNoControl) {
-		t.Fatalf("observer write = %v", err)
+	if err := term.Reply(id, encoded("from an observer")); err != nil {
+		t.Fatal(err)
 	}
-	for name, send := range buttons {
-		if err := send(docs[name]); !errors.Is(err, api.ErrNoControl) {
-			t.Fatalf("%s as observer: %v", name, err)
-		}
-	}
+	drained(t, a.in.terminals, id)
 	if size := a.kernel.Windows.Terminals(a.slug())[0].Size; size == nil || size.Cols != 60 || size.Rows != 20 {
 		t.Fatalf("observer resized to %v", size)
+	}
+	for name, send := range buttons {
+		if _, err := other.AcquireControl(ctx, &qroutonv1.AcquireControlRequest{TerminalId: id, Lifetime: attached.GetLifetime(), Size: terminalSize(60, 20), Takeover: true}); err != nil {
+			t.Fatal(err)
+		}
+		waitFor(t, "loss of control", func() bool { return a.in.terminals.current(id).generation == 0 })
+		if err := send(docs[name]); err != nil {
+			t.Fatalf("%s as observer: %v", name, err)
+		}
+		if size := a.kernel.Windows.Terminals(a.slug())[0].Size; size.Cols != 100 || size.Rows != 30 {
+			t.Fatalf("%s took the conversation at %v, want this window's size", name, size)
+		}
+	}
+	markedFile(t, typed, "todo")
+	if got, _ := os.ReadFile(typed); strings.Contains(string(got), "from an observer") {
+		t.Fatalf("an observer's reply reached the program: %q", got)
 	}
 }
 
@@ -609,7 +624,7 @@ func TestAReopenedDesktopCanDriveImmediatelyAfterANormalQuit(t *testing.T) {
 			t.Fatal(err)
 		}
 		painted(t, first, event+id, "ready", false)
-		if err := write(other.terminals, id, encoded("before\n")); err != nil {
+		if err := other.terminals.write(id, encoded("before\n"), false); err != nil {
 			t.Fatal(err)
 		}
 		painted(t, first, event+id, "first:before", false)
@@ -620,7 +635,7 @@ func TestAReopenedDesktopCanDriveImmediatelyAfterANormalQuit(t *testing.T) {
 			t.Fatal(err)
 		}
 		painted(t, a, event+id, "first:before", true)
-		if err := write(a.in.terminals, id, encoded("after\n")); err != nil {
+		if err := a.in.terminals.write(id, encoded("after\n"), false); err != nil {
 			t.Fatal(err)
 		}
 		painted(t, a, event+id, "second:after", false)
