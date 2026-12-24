@@ -1062,8 +1062,10 @@ type TerminalOutput struct {
 	Offset   uint64 `protobuf:"varint,7,opt,name=offset,proto3" json:"offset,omitempty"`
 	// A replay that does not continue from the offset asked for. Without replay,
 	// live output that skips bytes the client never got.
-	Reset_        bool   `protobuf:"varint,8,opt,name=reset,proto3" json:"reset,omitempty"`
-	Lifetime      string `protobuf:"bytes,9,opt,name=lifetime,proto3" json:"lifetime,omitempty"`
+	Reset_   bool   `protobuf:"varint,8,opt,name=reset,proto3" json:"reset,omitempty"`
+	Lifetime string `protobuf:"bytes,9,opt,name=lifetime,proto3" json:"lifetime,omitempty"`
+	// What to draw before a replay's data, to restore modes set before it began.
+	Modes         *string `protobuf:"bytes,10,opt,name=modes,proto3,oneof" json:"modes,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -1157,6 +1159,13 @@ func (x *TerminalOutput) GetReset_() bool {
 func (x *TerminalOutput) GetLifetime() string {
 	if x != nil {
 		return x.Lifetime
+	}
+	return ""
+}
+
+func (x *TerminalOutput) GetModes() string {
+	if x != nil && x.Modes != nil {
+		return *x.Modes
 	}
 	return ""
 }
@@ -1318,7 +1327,7 @@ const file_qrouton_v1_terminals_proto_rawDesc = "" +
 	"terminalId\"N\n" +
 	"\x0fSessionResponse\x12\x12\n" +
 	"\x04slug\x18\x01 \x01(\tR\x04slug\x12'\n" +
-	"\x0fconversation_id\x18\x02 \x01(\tR\x0econversationId\"\x9f\x02\n" +
+	"\x0fconversation_id\x18\x02 \x01(\tR\x0econversationId\"\xc4\x02\n" +
 	"\x0eTerminalOutput\x12\x1f\n" +
 	"\vterminal_id\x18\x01 \x01(\tR\n" +
 	"terminalId\x12,\n" +
@@ -1329,9 +1338,12 @@ const file_qrouton_v1_terminals_proto_rawDesc = "" +
 	"\texit_code\x18\x06 \x01(\x05H\x00R\texit_code\x88\x01\x01\x12\x16\n" +
 	"\x06offset\x18\a \x01(\x04R\x06offset\x12\x14\n" +
 	"\x05reset\x18\b \x01(\bR\x05reset\x12\x1a\n" +
-	"\blifetime\x18\t \x01(\tR\blifetimeB\f\n" +
+	"\blifetime\x18\t \x01(\tR\blifetime\x12\x19\n" +
+	"\x05modes\x18\n" +
+	" \x01(\tH\x01R\x05modes\x88\x01\x01B\f\n" +
 	"\n" +
-	"_exit_code\"\x8d\x01\n" +
+	"_exit_codeB\b\n" +
+	"\x06_modes\"\x8d\x01\n" +
 	"\fTerminalExit\x12\x1f\n" +
 	"\vterminal_id\x18\x01 \x01(\tR\n" +
 	"terminalId\x12,\n" +

@@ -386,6 +386,9 @@ func terminalOutput(kind core.TerminalKind, id string, out core.Output) *qrouton
 		Offset:     out.Offset,
 		Reset_:     out.Reset,
 	}
+	if out.Modes != "" {
+		output.Modes = &out.Modes
+	}
 	if out.ExitCode != nil {
 		code := int32(*out.ExitCode)
 		output.ExitCode = &code

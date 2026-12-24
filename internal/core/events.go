@@ -37,6 +37,8 @@ type Output struct {
 	Data   []byte
 	Offset uint64
 	Replay bool
+	// Modes goes before a replay's Data, for what the ring no longer sets.
+	Modes string
 	// First marks a running process's replay to its first driver, whose page
 	// answers the queries in it as if live.
 	First bool
