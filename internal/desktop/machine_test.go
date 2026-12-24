@@ -30,6 +30,12 @@ func TestMachineConnectQuitsOnceTheNewWindowIsReady(t *testing.T) {
 		}
 		return nil
 	})
+	quit := m.quit
+	m.quit = func() {
+		if quit(); !m.View().Connecting {
+			t.Error("a closing window would take another connection")
+		}
+	}
 	if err := m.Connect("forge"); err != nil || *quits != 1 {
 		t.Fatalf("connect = %v after %d quits", err, *quits)
 	}
@@ -59,6 +65,9 @@ func TestMachineConnectLeavesTheWindowAfterAFailureOrACancel(t *testing.T) {
 	<-started
 	if err := m.Connect("vm"); !errors.Is(err, ErrConnecting) {
 		t.Fatalf("a second attempt at once = %v", err)
+	}
+	if _, _, err := m.begin(t.Context(), false); !errors.Is(err, ErrConnecting) {
+		t.Fatalf("a late retry took over from a connection: %v", err)
 	}
 	m.Cancel()
 	if err := <-done; !errors.Is(err, context.Canceled) {

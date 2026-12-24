@@ -98,12 +98,12 @@ func (m *Machine) Connect(host string) error {
 		return err
 	}
 	m.announce()
-	err = m.open(ctx, host)
-	end()
-	if err != nil {
+	if err := m.open(ctx, host); err != nil {
+		end()
 		m.announce()
 		return err
 	}
+	defer end()
 	if host != "" {
 		_ = config.RememberHost(host)
 	}
