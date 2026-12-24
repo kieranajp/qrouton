@@ -1,4 +1,4 @@
-use gpui::{Div, Role, Stateful, Svg, div, prelude::*, px, rgb, svg};
+use gpui::{Div, FontWeight, Svg, div, prelude::*, px, rgb, svg};
 
 pub const TERMINAL: u32 = 0x181926;
 pub const CHROME: u32 = 0x1e2030;
@@ -23,37 +23,67 @@ pub const MONO: &str = if cfg!(target_os = "macos") {
     "DejaVu Sans Mono"
 };
 
+pub const ALERT: u32 = 0x302c38;
+pub const CURRENT: u32 = 0x3d455c;
+pub const FOCUS: u32 = 0x34538a;
+pub const SCRIM: u32 = 0x10111b75;
+pub const ADDITION: u32 = 0x263936;
+pub const DELETION: u32 = 0x3c2938;
+pub const MATCH: u32 = 0x655341;
+pub const CONTROL_HEIGHT: f32 = 28.;
+pub const RADIUS: f32 = 6.;
+pub const GAP: f32 = 6.;
+pub const PAD: f32 = 8.;
+pub const COMPACT: f32 = 4.;
+pub const TIGHT: f32 = 2.;
+pub const ICON_SIZE: f32 = 16.;
+pub const ICON_SMALL: f32 = 12.;
+pub const TILE: f32 = 26.;
+pub const OPTION_HEIGHT: f32 = 50.;
+pub const OPTION_GAP: f32 = 11.;
+pub const OPTION_PAD: f32 = 10.;
+pub const NAV_PAD: f32 = 7.;
+pub const NAV_GAP: f32 = 9.;
+pub const NAV_LINE_GAP: f32 = 1.;
+pub const COUNT_GAP: f32 = 3.;
+pub const DASHBOARD_HEIGHT: f32 = 36.;
+pub const DASHBOARD_GAP: f32 = 10.;
+pub const TAB_CAPTION_MAX: f32 = 144.;
+pub const BADGE_PAD: f32 = 5.;
+pub const BADGE_RADIUS: f32 = 3.;
+pub const NAV_HEIGHT: f32 = 66.;
+pub const RAIL_HEIGHT: f32 = 40.;
+pub const SEARCH_PAD: f32 = 4.;
+
+#[derive(Clone, Copy)]
+pub struct Metrics(pub f32, pub f32);
+impl Metrics {
+    pub fn apply(self, el: Div) -> Div {
+        el.text_size(px(self.0)).line_height(px(self.1))
+    }
+}
+pub const BODY: Metrics = Metrics(13., 18.);
+pub const CAPTION: Metrics = Metrics(12., 16.);
+pub const TITLE: Metrics = Metrics(22., 28.);
+pub const SUMMARY: Metrics = Metrics(16., 23.);
+pub const PROSE: Metrics = Metrics(14., 21.);
+pub const SUBHEAD: Metrics = Metrics(17., 24.);
+pub const CODE: Metrics = Metrics(12.5, 20.);
+pub const SEARCH: Metrics = Metrics(15., 22.);
+pub const PROMINENT: Metrics = Metrics(14., BODY.1);
+pub const BADGE: Metrics = Metrics(11., 16.);
+
 pub fn row() -> Div {
-    div().flex().items_center().gap(px(6.))
+    div().flex().items_center().gap(px(GAP))
 }
 pub fn column() -> Div {
     div().flex().flex_col().min_w_0().min_h_0()
 }
 pub fn small() -> Div {
-    div()
-        .text_size(px(12.))
-        .line_height(px(16.))
-        .text_color(rgb(DIM))
+    CAPTION.apply(div()).text_color(rgb(DIM))
 }
-pub fn control(
-    id: impl Into<gpui::ElementId>,
-    label: impl Into<gpui::SharedString>,
-) -> Stateful<Div> {
-    row()
-        .id(id)
-        .role(Role::Button)
-        .aria_label(label)
-        .cursor_pointer()
-        .flex_none()
-        .h(px(28.))
-        .px(px(8.))
-        .rounded(px(6.))
-        .justify_center()
-        .whitespace_nowrap()
-        .hover(|el| el.bg(rgb(HOVER)))
-}
-pub fn button(label: &'static str) -> Stateful<Div> {
-    control(label, label).child(label)
+pub fn title() -> Div {
+    TITLE.apply(div()).font_weight(FontWeight::BOLD)
 }
 pub fn header(focused: bool) -> Div {
     row()
@@ -76,6 +106,7 @@ pub fn header(focused: bool) -> Div {
         })
 }
 
+#[derive(Clone, Copy)]
 pub enum Icon {
     Dashboard,
     Tree,
@@ -118,11 +149,11 @@ pub fn icon(kind: Icon, color: u32) -> Svg {
         Icon::Split => "M2 2.5h12v11H2zM8 2.5v11",
         Icon::More => "M3 8h.5M7.75 8h.5M12.5 8h.5",
     };
-    svg().data(format!(r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16" width="16" height="16"><path d="{path}" fill="none" stroke="white" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/></svg>"#).as_bytes()).size(px(16.)).flex_none().text_color(rgb(color))
+    svg().data(format!(r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16" width="16" height="16"><path d="{path}" fill="none" stroke="white" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/></svg>"#).as_bytes()).size(px(ICON_SIZE)).flex_none().text_color(rgb(color))
 }
 pub fn mark() -> Div {
     div()
-        .size(px(16.))
+        .size(px(ICON_SIZE))
         .flex_none()
         .child(
             div()
@@ -158,14 +189,24 @@ pub fn tag(text: &str) -> Div {
         Some('T') => PEACH,
         _ => GOLD,
     };
-    div()
+    BADGE
+        .apply(div())
         .flex_none()
         .bg(rgb(tone))
         .text_color(rgb(TERMINAL))
         .font_weight(gpui::FontWeight::SEMIBOLD)
-        .text_size(px(11.))
-        .line_height(px(16.))
-        .px(px(5.))
-        .rounded(px(3.))
+        .px(px(BADGE_PAD))
+        .rounded(px(BADGE_RADIUS))
         .child(sentence(text))
+}
+
+#[derive(Clone, Copy)]
+pub struct Buttons {
+    pub primary: u32,
+}
+impl gpui::Global for Buttons {}
+impl Default for Buttons {
+    fn default() -> Self {
+        Self { primary: BLUE }
+    }
 }

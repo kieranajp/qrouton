@@ -1,5 +1,11 @@
-use crate::{strings, theme::*, window::Workbench};
-use gpui::{Context, Div, FontWeight, Role, div, prelude::*, px, rgb};
+use crate::{
+    commands::{Intent, Layer},
+    strings,
+    theme::*,
+    ui::{ActionIcon, Control, Navigation, OptionRow, Status, Tone},
+    window::Workbench,
+};
+use gpui::{Context, Div, Role, prelude::*, px, rgb};
 use qrouton_rpc::v1::SessionRow;
 
 pub(crate) fn label(row: &SessionRow) -> &str {
@@ -16,35 +22,35 @@ fn repos(row: &SessionRow) -> String {
         [one, rest @ ..] => format!("{} +{}", one.name, rest.len()),
     }
 }
-fn activity(row: &SessionRow) -> (String, u32) {
+fn activity(row: &SessionRow) -> (String, Tone) {
     let Some(s) = row.summary.as_ref() else {
-        return ("Unknown".into(), DIM);
+        return ("Unknown".into(), Tone::Quiet);
     };
     if !s.running {
-        return ("Idle".into(), DIM);
+        return ("Idle".into(), Tone::Quiet);
     }
     match s.state.as_str() {
-        "needs_you" => ("Needs you".into(), RED),
-        _ if s.attention == "unread" => ("Unread".into(), GOLD),
+        "needs_you" => ("Needs you".into(), Tone::Failure),
+        _ if s.attention == "unread" => ("Unread".into(), Tone::Warning),
         "working" | "waiting_agents" | "" if s.coverage == "full" && s.active > 1 => (
             format!(
                 "{} agent{}",
                 s.active - 1,
                 if s.active == 2 { "" } else { "s" }
             ),
-            DIM,
+            Tone::Quiet,
         ),
-        "waiting_agents" => ("Waiting on agents".into(), DIM),
-        "your_turn" => ("Your turn".into(), BLUE),
-        "failed" => ("Failed".into(), RED),
-        "idle" => ("Idle".into(), DIM),
-        "working" | "" => ("Working".into(), TEAL),
-        "done" | "ended" => ("Ended".into(), DIM),
-        _ => ("Unknown".into(), DIM),
+        "waiting_agents" => ("Waiting on agents".into(), Tone::Quiet),
+        "your_turn" => ("Your turn".into(), Tone::Info),
+        "failed" => ("Failed".into(), Tone::Failure),
+        "idle" => ("Idle".into(), Tone::Quiet),
+        "working" | "" => ("Working".into(), Tone::Working),
+        "done" | "ended" => ("Ended".into(), Tone::Quiet),
+        _ => ("Unknown".into(), Tone::Quiet),
     }
 }
-fn tile(session: &SessionRow, active: bool) -> Div {
-    let initials = if session.initials.is_empty() {
+fn initials(session: &SessionRow) -> String {
+    if session.initials.is_empty() {
         label(session)
             .split_whitespace()
             .filter_map(|s| s.chars().next())
@@ -52,23 +58,14 @@ fn tile(session: &SessionRow, active: bool) -> Div {
             .collect()
     } else {
         session.initials.clone()
-    };
-    row()
-        .flex_none()
-        .size(px(26.))
-        .rounded(px(6.))
-        .justify_center()
-        .text_size(px(11.))
-        .font_weight(FontWeight::MEDIUM)
-        .bg(rgb(if active { BLUE } else { LINE }))
-        .text_color(rgb(if active { TERMINAL } else { TEXT }))
-        .child(initials)
+    }
 }
 impl Workbench {
     pub(crate) fn rail(&self, wide: bool, cx: &mut Context<Self>) -> Div {
         let chrome = &self.view.chrome;
         let mut list = column()
             .id("sessions")
+            .track_scroll(&self.rail_scroll)
             .flex_1()
             .gap(px(2.))
             .overflow_y_scroll();
@@ -77,74 +74,28 @@ impl Workbench {
             let active = slug == chrome.slug;
             let (state, tone) = activity(session);
             let name = label(session).to_owned();
-            let mut item = control(slug.clone(), format!("{name}, {state}"))
-                .aria_selected(active)
-                .h(px(if wide { 66. } else { 40. }))
-                .px(px(7.))
-                .gap(px(9.))
-                .when(wide, |d| d.items_start().py(px(7.)))
-                .when(tone == RED, |d| d.bg(rgb(0x302c38)))
-                .when(active, |d| d.bg(rgb(0x3d455c)))
-                .child(tile(session, active))
-                .on_click(cx.listener(move |this, _, _, cx| this.choose(slug.clone(), cx)));
-            let sticker = chrome.stickers.iter().find(|s| s.id == session.sticker);
-            if wide {
-                let mut facts = row().gap(px(3.)).child(
-                    small()
-                        .flex_1()
-                        .truncate()
-                        .text_color(rgb(tone))
-                        .child(state),
-                );
-                if session.docs > 0 {
-                    facts = facts
-                        .child(icon(Icon::Doc, LAVENDER).size(px(12.)))
-                        .child(small().child(session.docs.to_string()));
-                }
-                if let Some(todos) = &session.todos
-                    && todos.open > 0
-                {
-                    facts = facts
-                        .child(icon(Icon::Todo, PEACH).size(px(12.)))
-                        .child(small().child(todos.open.to_string()));
-                }
-                item = item.child(
-                    column()
-                        .flex_1()
-                        .gap(px(1.))
-                        .child(
-                            row()
-                                .child(
-                                    div()
-                                        .min_w_0()
-                                        .flex_1()
-                                        .truncate()
-                                        .when(active, |d| d.font_weight(FontWeight::BOLD))
-                                        .child(name),
-                                )
-                                .when_some(sticker, |d, s| d.child(s.symbol.clone())),
-                        )
-                        .child(small().truncate().child(repos(session)))
-                        .child(facts),
-                );
-            } else if tone == RED || sticker.is_some() {
-                item = item.child(
-                    small()
-                        .absolute()
-                        .top_0()
-                        .right_0()
-                        .px_1()
-                        .rounded_full()
-                        .bg(rgb(if tone == RED { RED } else { LINE }))
-                        .text_color(rgb(if tone == RED { TERMINAL } else { BLUE }))
-                        .child(if tone == RED {
-                            "!".into()
-                        } else {
-                            sticker.unwrap().symbol.clone()
-                        }),
-                );
-            }
-            list = list.child(item);
+            let item = Control::navigation(
+                format!("session-{slug}"),
+                Navigation {
+                    name,
+                    initials: initials(session),
+                    detail: repos(session),
+                    status: Status(state, tone),
+                    sticker: chrome
+                        .stickers
+                        .iter()
+                        .find(|s| s.id == session.sticker)
+                        .map(|s| s.symbol.clone()),
+                    documents: session.docs,
+                    todos: session.todos.as_ref().map_or(0, |t| t.open),
+                    selected: active,
+                },
+                wide,
+            );
+            list = list.child(
+                self.bind(item, Intent::Choose(slug), cx)
+                    .reveal(&self.rail_scroll),
+            );
         }
         let mut rail = column()
             .flex_none()
@@ -154,25 +105,29 @@ impl Workbench {
             .border_color(rgb(LINE))
             .p(px(if wide { 8. } else { 6. }))
             .gap(px(6.))
-            .child(
-                control("dashboard", strings::DASHBOARD)
-                    .h(px(36.))
-                    .justify_start()
-                    .gap(px(10.))
-                    .child(icon(Icon::Dashboard, DIM))
-                    .when(wide, |d| d.child(strings::DASHBOARD))
-                    .on_click(cx.listener(|this, _, _, cx| this.choose(String::new(), cx))),
-            );
+            .child(self.bind(
+                Control::icon(
+                    "dashboard",
+                    strings::DASHBOARD,
+                    ActionIcon::Dashboard,
+                    wide.then_some(strings::DASHBOARD),
+                ),
+                Intent::Choose(String::new()),
+                cx,
+            ));
         if wide {
             rail = rail.child(small().px_2().mt_2().child(strings::SESSIONS));
         }
-        rail.child(list).child(
-            control("new-session", "New session in Wails")
-                .justify_start()
-                .child(icon(Icon::Plus, GOLD))
-                .when(wide, |d| d.child("New session"))
-                .on_click(cx.listener(|this, _, _, cx| this.fallback(cx))),
-        )
+        rail.child(list).child(self.bind(
+            Control::icon(
+                "new-session",
+                "New session in Wails",
+                ActionIcon::Add,
+                wide.then_some("New session"),
+            ),
+            Intent::Fallback,
+            cx,
+        ))
     }
 
     pub(crate) fn open_switcher(&mut self, cx: &mut Context<Self>) {
@@ -217,11 +172,6 @@ impl Workbench {
             .get(self.choice)
             .map(|result| result.map_or("", |s| s.slug.as_str()))
     }
-    pub(crate) fn pick(&mut self, cx: &mut Context<Self>) {
-        if let Some(slug) = self.selected_session() {
-            self.choose(slug.to_owned(), cx);
-        }
-    }
     pub(crate) fn chooser(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
         let mut choices = column()
             .id("choices")
@@ -237,47 +187,21 @@ impl Workbench {
             let slug = s.map(|s| s.slug.clone()).unwrap_or_default();
             let title = s.map(label).unwrap_or(strings::DASHBOARD);
             let current = slug == self.view.chrome.slug;
-            let mut item = control(format!("option-{i}"), title.to_owned())
-                .role(Role::ListBoxOption)
-                .aria_selected(i == self.choice)
-                .aria_position_in_set(i + 1)
-                .aria_size_of_set(matches.len())
-                .when(i == self.choice, |d| {
-                    d.aria_active_descendant().bg(rgb(LINE))
-                })
-                .justify_start()
-                .gap(px(11.))
-                .h(px(50.))
-                .px(px(10.))
-                .text_size(px(14.))
-                .on_click(cx.listener(move |this, _, _, cx| this.choose(slug.clone(), cx)));
-            if let Some(s) = s {
-                let (state, tone) = activity(s);
-                item = item
-                    .child(tile(s, false))
-                    .child(
-                        column()
-                            .flex_1()
-                            .child(div().truncate().child(title.to_owned()))
-                            .child(small().truncate().child(repos(s))),
-                    )
-                    .child(small().text_color(rgb(tone)).child(state));
-            } else {
-                item = item
-                    .child(
-                        row()
-                            .size(px(26.))
-                            .rounded(px(6.))
-                            .justify_center()
-                            .bg(rgb(EDGE))
-                            .child(icon(Icon::Dashboard, DIM)),
-                    )
-                    .child(div().flex_1().child(title.to_owned()));
-            }
-            if current {
-                item = item.child(small().child("Current"));
-            }
-            choices = choices.child(item);
+            let item = Control::option(
+                format!("option-{slug}"),
+                OptionRow {
+                    name: title.to_owned(),
+                    detail: s.map(|s| {
+                        let (state, tone) = activity(s);
+                        (initials(s), repos(s), Status(state, tone))
+                    }),
+                    current,
+                    selected: i == self.choice,
+                    index: i,
+                    count: matches.len(),
+                },
+            );
+            choices = choices.child(self.bind_in(Layer::Switcher, item, Intent::Choose(slug), cx));
         }
         column()
             .id("switcher")

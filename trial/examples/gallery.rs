@@ -1,0 +1,301 @@
+use gpui::{
+    App, AppContext, Bounds, Context, FocusHandle, KeyDownEvent, Role, Window, WindowBounds,
+    WindowOptions, div, prelude::*, px, size,
+};
+use qrouton_gpui::ui::{
+    self, ActionIcon, Button, Control, MenuItem, Navigation, OptionRow, Status, Tab, TabIcon, Tone,
+};
+
+const PROJECT: &str = "Prevent duplicate refunds in Harbour";
+struct Gallery {
+    focus: FocusHandle,
+    count: usize,
+    last: &'static str,
+    expanded: bool,
+    tab: usize,
+    option: usize,
+}
+
+impl Gallery {
+    fn record(&mut self, label: &'static str, cx: &mut Context<Self>) {
+        self.last = label;
+        self.count += 1;
+        cx.notify();
+    }
+    fn key(&mut self, e: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
+        match e.keystroke.key.as_str() {
+            "tab" if e.keystroke.modifiers.shift => window.focus_prev(cx),
+            "tab" => window.focus_next(cx),
+            "up" | "down" => {
+                self.focus.focus(window, cx);
+                self.option = 1 - self.option;
+                cx.notify();
+            }
+            "enter" if self.focus.is_focused(window) => {
+                self.record(["Dashboard", PROJECT][self.option], cx)
+            }
+            _ => return,
+        }
+        window.prevent_default();
+        cx.stop_propagation();
+    }
+}
+impl Render for Gallery {
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let activate = |item: Control, name: &'static str| {
+            item.on_activate(cx.listener(move |this, _, _, cx| this.record(name, cx)))
+        };
+        let row = || div().flex().flex_none().items_center().flex_wrap().gap_2();
+        let mut buttons = row();
+        for (label, variant) in [
+            ("Switch session", Button::Primary),
+            ("Retry", Button::Neutral),
+            ("Stop and close", Button::Destructive),
+            ("Copy", Button::Quiet),
+        ] {
+            buttons = buttons.child(activate(Control::button(label, label, variant), label));
+        }
+        buttons =
+            buttons.child(Control::button("disabled", "Unavailable", Button::Neutral).disabled());
+        let mut icons = row();
+        for (label, icon) in [
+            ("Dashboard", ActionIcon::Dashboard),
+            ("Add", ActionIcon::Add),
+            ("Settings", ActionIcon::Settings),
+            ("New shell", ActionIcon::NewShell),
+            ("Tab menu", ActionIcon::More(true)),
+            ("Close tab", ActionIcon::CloseTab),
+            ("Find", ActionIcon::Find),
+            ("Compare", ActionIcon::Split(true)),
+            ("Previous match", ActionIcon::Previous),
+            ("Next match", ActionIcon::Next),
+            ("Close Find", ActionIcon::CloseFind),
+        ] {
+            icons = icons.child(activate(
+                Control::icon(format!("icon-{label}"), label, icon, None),
+                label,
+            ));
+        }
+        let mut tabs = row().id("tabs").role(Role::TabList);
+        for (index, (name, icon, status)) in [
+            ("Overview", TabIcon::Tree, None),
+            ("Plan", TabIcon::Badge("P2".into()), None),
+            (
+                "Unit tests",
+                TabIcon::Failed,
+                Some(Status("failed".into(), Tone::Failure)),
+            ),
+            ("Shell", TabIcon::Shell, None),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            let selected = index == self.tab;
+            let tab = Control::tab(
+                name,
+                Tab {
+                    name: name.into(),
+                    caption: name.into(),
+                    selected,
+                    held: index == 1,
+                    icon,
+                    status,
+                },
+            )
+            .on_activate(cx.listener(move |this, _, _, cx| {
+                this.tab = index;
+                this.record(name, cx);
+            }));
+            tabs = tabs.child(ui::tab_group(("sample", index), tab, None));
+        }
+        let navigation = |selected| Navigation {
+            name: PROJECT.into(),
+            initials: "PR".into(),
+            detail: "Harbour +2".into(),
+            status: if selected {
+                Status("Working".into(), Tone::Working)
+            } else {
+                Status("Needs you".into(), Tone::Failure)
+            },
+            documents: 8,
+            todos: 2,
+            sticker: None,
+            selected,
+        };
+        let rail = row()
+            .child(div().w(px(235.)).child(activate(
+                Control::navigation("wide", navigation(true), true),
+                PROJECT,
+            )))
+            .child(div().w(px(44.)).child(activate(
+                Control::navigation("compact", navigation(false), false),
+                PROJECT,
+            )));
+        let mut options = div()
+            .flex()
+            .flex_col()
+            .id("options")
+            .role(Role::ListBox)
+            .aria_label("Session results");
+        for (index, name) in ["Dashboard", PROJECT].into_iter().enumerate() {
+            let item = Control::option(
+                ("option", index),
+                OptionRow {
+                    name: name.into(),
+                    detail: (index == 1).then(|| {
+                        (
+                            "PR".into(),
+                            "Harbour +2".into(),
+                            Status("Working".into(), Tone::Working),
+                        )
+                    }),
+                    selected: index == self.option,
+                    index,
+                    count: 2,
+                    current: index == 1,
+                },
+            );
+            options = options.child(item.on_activate(cx.listener(move |this, _, window, cx| {
+                this.focus.focus(window, cx);
+                this.option = index;
+                this.record(name, cx);
+            })));
+        }
+        let menu = div()
+            .id("menu")
+            .role(Role::Menu)
+            .w(px(220.))
+            .flex()
+            .flex_col()
+            .child(activate(
+                Control::menu("edit", "Copy", MenuItem::Shortcut("C".into())),
+                "Copy",
+            ))
+            .child(
+                Control::menu("paste", "Paste", MenuItem::Shortcut("Unavailable".into()))
+                    .disabled(),
+            )
+            .child(activate(
+                Control::menu("move", "Move left", MenuItem::Action),
+                "Move left",
+            ))
+            .child(activate(
+                Control::menu(
+                    "test",
+                    "Run checks",
+                    MenuItem::Detail(Status("waiting".into(), Tone::Warning)),
+                ),
+                "Run checks",
+            ))
+            .child(activate(
+                Control::menu("close", "Close tab", MenuItem::Destructive),
+                "Close tab",
+            ));
+        ui::surface()
+            .id("gallery")
+            .role(Role::Group)
+            .size_full()
+            .overflow_y_scroll()
+            .p_5()
+            .gap_3()
+            .tab_group()
+            .track_focus(&self.focus)
+            .on_key_down(cx.listener(Self::key))
+            .child(ui::heading("Workbench controls"))
+            .child(ui::caption(
+                "Tab to focus · Enter or Space to activate · ↑ ↓ to select a result",
+            ))
+            .child(format!("Activations {} · {}", self.count, self.last))
+            .child(buttons)
+            .child(icons)
+            .child(tabs)
+            .child(
+                row()
+                    .child(activate(
+                        Control::title("title", "Switch session", PROJECT.into()),
+                        PROJECT,
+                    ))
+                    .child(activate(
+                        Control::dropdown("docs", "Documents", 8),
+                        "Documents",
+                    )),
+            )
+            .child(rail)
+            .child(
+                row()
+                    .child(activate(
+                        Control::button("hint", "Switch session", Button::Quiet).shortcut(
+                            if cfg!(target_os = "macos") {
+                                "⌘K"
+                            } else {
+                                "Ctrl+K"
+                            },
+                            true,
+                        ),
+                        "Switch session",
+                    ))
+                    .child(activate(
+                        Control::button("release", "Release", Button::Quiet).hint("shell".into()),
+                        "Release",
+                    )),
+            )
+            .child(
+                Control::disclosure("brief", "Session brief", "Brief", self.expanded).on_activate(
+                    cx.listener(|this, _, _, cx| {
+                        this.expanded = !this.expanded;
+                        this.record("Brief", cx)
+                    }),
+                ),
+            )
+            .when(self.expanded, |el| {
+                el.child(ui::caption("A sample brief for testing disclosure."))
+            })
+            .child(div().w(px(240.)).child(activate(
+                Control::link("plan", PROJECT.into(), PROJECT.into(), Some("P2"), None),
+                "Plan",
+            )))
+            .child(activate(
+                Control::link("todo", "Todos".into(), "Todos".into(), None, Some(2)),
+                "Todos",
+            ))
+            .child(row().child(ui::search_frame(
+                "search",
+                "Search sessions",
+                "Harbour".into(),
+                "Harbour",
+            )))
+            .child(options)
+            .child(menu)
+    }
+}
+fn main() {
+    gpui_platform::application().run(|cx: &mut App| {
+        cx.on_window_closed(|cx, _| cx.quit()).detach();
+        let bounds = Bounds::centered(None, size(px(660.), px(860.)), cx);
+        let window = cx.open_window(
+            WindowOptions {
+                window_bounds: Some(WindowBounds::Windowed(bounds)),
+                ..Default::default()
+            },
+            |window, cx| {
+                cx.new(|cx| {
+                    let focus = cx.focus_handle();
+                    focus.focus(window, cx);
+                    Gallery {
+                        focus,
+                        count: 0,
+                        last: "Ready",
+                        expanded: true,
+                        tab: 0,
+                        option: 1,
+                    }
+                })
+            },
+        );
+        cx.spawn(async move |_| {
+            window.await.expect("open gallery");
+        })
+        .detach();
+        cx.activate(true);
+    });
+}

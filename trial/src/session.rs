@@ -598,7 +598,7 @@ async fn run(
     }
 }
 impl View {
-    fn has_document(&self, path: &str) -> bool {
+    pub(crate) fn has_document(&self, path: &str) -> bool {
         self.chrome
             .documents
             .iter()

@@ -1,4 +1,9 @@
-use crate::{session::Action, theme::*, window::Workbench};
+use crate::{
+    commands::{Intent, Layer},
+    theme::*,
+    ui::{Control, Status, Tone},
+    window::Workbench,
+};
 use gpui::{Context, Div, FontWeight, div, prelude::*, px, rgb};
 use qrouton_rpc::v1::{AgentNode, RepoStat, SessionBrief, SessionDocument};
 use std::collections::{HashMap, HashSet};
@@ -91,6 +96,7 @@ impl Workbench {
     pub(crate) fn doc_link(
         &self,
         doc: &SessionDocument,
+        layer: Layer,
         cx: &mut Context<Self>,
     ) -> impl IntoElement + use<> {
         let path = doc.path.clone();
@@ -101,26 +107,29 @@ impl Workbench {
             .trim_start_matches('-')
             .trim_end_matches(".md")
             .replace('-', " ");
-        control(path.clone(), doc.name.clone())
-            .justify_start()
-            .w_full()
-            .when(!doc.id.is_empty(), |d| d.child(tag(&doc.id)))
-            .child(div().min_w_0().truncate().child(title))
-            .on_click(cx.listener(move |this, _, _, cx| {
-                this.popup = None;
-                this.dispatch(Action::OpenDocument(path.clone(), None), cx)
-            }))
+        self.bind_in(
+            layer,
+            Control::link(
+                format!("document-{path}"),
+                doc.name.clone(),
+                title,
+                (!doc.id.is_empty()).then_some(doc.id.as_str()),
+                None,
+            ),
+            Intent::Open(path),
+            cx,
+        )
     }
-    pub(crate) fn documents(&self, cx: &mut Context<Self>) -> Div {
+    pub(crate) fn documents(&self, layer: Layer, cx: &mut Context<Self>) -> Div {
         let chrome = &self.view.chrome;
         let mut docs = column();
         for doc in &chrome.documents {
-            docs = docs.child(self.doc_link(doc, cx));
+            docs = docs.child(self.doc_link(doc, layer, cx));
         }
         for repo in &chrome.repository_documents {
             docs = docs.child(small().px_2().py_1().child(repo.name.clone()));
             for doc in &repo.documents {
-                docs = docs.child(self.doc_link(doc, cx));
+                docs = docs.child(self.doc_link(doc, layer, cx));
             }
         }
         if chrome.documents.is_empty() && chrome.repository_documents.is_empty() {
@@ -148,10 +157,9 @@ impl Workbench {
             .filter(|s| !s.text.is_empty())
         {
             body = body.child(
-                div()
+                SUMMARY
+                    .apply(div())
                     .flex_none()
-                    .text_size(px(16.))
-                    .line_height(px(23.))
                     .font_weight(FontWeight::BOLD)
                     .child(summary.text.clone()),
             );
@@ -179,32 +187,17 @@ impl Workbench {
                 .gap(px(4.))
                 .border_t_1()
                 .border_color(rgb(LINE))
-                .child(
-                    control("brief", "Session brief")
-                        .justify_start()
-                        .px_0()
-                        .aria_expanded(!self.brief_closed)
-                        .child(icon(
-                            if self.brief_closed {
-                                Icon::Right
-                            } else {
-                                Icon::Down
-                            },
-                            DIM,
-                        ))
-                        .child("Brief")
-                        .on_click(cx.listener(|this, _, _, cx| {
-                            this.brief_closed = !this.brief_closed;
-                            cx.notify();
-                        })),
-                );
+                .child(self.bind(
+                    Control::disclosure("brief", "Session brief", "Brief", !self.brief_closed),
+                    Intent::Brief,
+                    cx,
+                ));
             if !self.brief_closed {
                 for (heading, line) in brief_lines(brief) {
                     block = block.child(
-                        div()
+                        PROSE
+                            .apply(div())
                             .ml(px(20.))
-                            .text_size(px(14.))
-                            .line_height(px(21.))
                             .when(heading, |el| el.font_weight(FontWeight::BOLD))
                             .child(line.to_owned()),
                     );
@@ -216,16 +209,17 @@ impl Workbench {
             let mut todos = column();
             for todo in &chrome.todo_documents {
                 let path = todo.path.clone();
-                todos = todos.child(
-                    control(path.clone(), todo.title.clone())
-                        .justify_start()
-                        .child(todo.title.clone())
-                        .child(icon(Icon::Todo, PEACH))
-                        .child(todo.open.to_string())
-                        .on_click(cx.listener(move |this, _, _, cx| {
-                            this.dispatch(Action::OpenDocument(path.clone(), None), cx)
-                        })),
-                );
+                todos = todos.child(self.bind(
+                    Control::link(
+                        format!("todo-{path}"),
+                        todo.title.clone(),
+                        todo.title.clone(),
+                        None,
+                        Some(todo.open),
+                    ),
+                    Intent::Open(path),
+                    cx,
+                ));
             }
             body = body.child(tier("Todos", todos, compact).flex_none());
         }
@@ -250,10 +244,10 @@ impl Workbench {
                 &n.id
             };
             let (symbol, tone) = match n.state.as_str() {
-                "working" | "waiting_agents" => (Icon::Working, TEAL),
-                "failed" | "needs_you" => (Icon::Failed, RED),
-                "done" | "ended" => (Icon::Done, GREEN),
-                _ => (Icon::Tree, DIM),
+                "working" | "waiting_agents" => (Icon::Working, Tone::Working),
+                "failed" | "needs_you" => (Icon::Failed, Tone::Failure),
+                "done" | "ended" => (Icon::Done, Tone::Success),
+                _ => (Icon::Tree, Tone::Quiet),
             };
             let mut info = column()
                 .gap(px(2.))
@@ -264,9 +258,9 @@ impl Workbench {
                 .child(
                     row()
                         .flex_wrap()
-                        .child(icon(symbol, tone))
+                        .child(icon(symbol, tone.color()))
                         .child(div().font_weight(FontWeight::MEDIUM).child(name.clone()))
-                        .child(div().text_color(rgb(tone)).child(n.state.replace('_', " "))),
+                        .child(Status(n.state.replace('_', " "), tone).inline()),
                 );
             for detail in [&n.description, &n.reason, &n.tool, &n.target]
                 .into_iter()
@@ -275,9 +269,9 @@ impl Workbench {
                 info = info.child(small().pl(px(22.)).child(detail.clone()));
             }
             for doc in &n.documents {
-                info = info.child(self.doc_link(doc, cx));
+                info = info.child(self.doc_link(doc, Layer::Workbench, cx));
             }
-            agents = agents.child(info);
+            agents = agents.child(info.id(format!("agent-{}-{}", n.run, n.id)));
         }
         if tree.nodes.is_empty() {
             agents = agents.child(small().child("No agent activity reported"));
@@ -319,6 +313,6 @@ impl Workbench {
             }
             body = body.child(tier("This session", repos, compact).flex_none());
         }
-        body.child(tier("Documents", self.documents(cx), compact).flex_none())
+        body.child(tier("Documents", self.documents(Layer::Workbench, cx), compact).flex_none())
     }
 }

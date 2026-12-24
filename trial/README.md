@@ -128,3 +128,37 @@ make trial-run
 by the Rust integration tests. One test waits for the daemon’s 30-second
 client identity grace period to expire. Use `cd trial && cargo test --locked --lib`
 for a quick check while editing the view.
+
+## Preview shared controls offline
+
+From `trial/` run `cargo run --locked --example gallery`. The example opens a
+local window with sample data. It needs no daemon, credentials or terminal
+process. Resize to a narrow tile, hover and hold a button, or press Tab,
+Shift+Tab and Enter or Space. The counter reports activations. Try the
+disabled Paste, switch tabs, expand Brief and use the arrow keys to select a
+session. The search frame shows sample content. Try the real editors in
+Find and the switcher with `make trial-run` from the repository root.
+
+In the workbench, F6 enters the controls from a terminal. Tab and Shift+Tab
+move between enabled controls. Escape returns to the typing target.
+The terminal keeps Tab and Shift+Tab while it has focus. In the switcher,
+Tab and the arrow keys cycle through results.
+
+To try a primary color change, set `Buttons::default` in `src/theme.rs` to
+`Self { primary: GREEN }` and rebuild. Compare **Switch session** in the
+gallery and dashboard with **Keep open** in the live terminal close dialog.
+**Stop and close**, the tabs and the terminal palette should stay unchanged.
+
+Keep colors, spacing and text metrics in `theme`. In `ui`, typed constructors
+own control roles, content, sizes and interaction states. Bind an intent in
+the feature, add a gallery sample for each new variant and put availability
+checks in `commands`. Screens choose placement, wrapping and breakpoints.
+
+- The rail and tab strip own scrolling. Overview controls tree indentation.
+- The editor draws its caret, selection and IME underline against the shaped
+  search line. The document reader owns gutters and source offsets for hits.
+- The terminal has an independent font and line height because changing cell
+  width or height resizes the PTY and changes observer scaling and pointer hits.
+  Its ANSI palette, cursor and selection paint belong to the terminal.
+- Pointer drags, text selection and dismissing overlays use mouse events
+  directly. Click activation belongs to shared controls.

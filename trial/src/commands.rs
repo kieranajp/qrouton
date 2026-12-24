@@ -1,7 +1,8 @@
 use crate::{
     input::{self, Key},
-    session::{Action, State, View},
+    session::{Action, Choice, State, View},
     terminal::Target,
+    ui::{self, Control},
     window::Workbench,
 };
 use alacritty_terminal::grid::Scroll;
@@ -99,7 +100,206 @@ pub(crate) enum Popup {
     Docs,
     App,
 }
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Layer {
+    Workbench,
+    Menu,
+    Switcher,
+    Confirm,
+}
+
+#[derive(Clone)]
+pub(crate) enum Intent {
+    Switch,
+    Choose(String),
+    Retry,
+    Fallback,
+    Quit,
+    AppMenu,
+    Documents,
+    TabMenu(String),
+    Edit(Address, EditCommand),
+    Select(String),
+    Close(String),
+    Stop(String),
+    Keep,
+    Move(String, i32),
+    NewShell,
+    Take(Target),
+    Release(Target),
+    Brief,
+    Open(String),
+    Find(String),
+    Compare(String),
+    Copy(String),
+    Patch(String),
+    Search(String, isize),
+    EndFind(String),
+}
+
 impl Workbench {
+    pub(crate) fn layer(&self) -> Layer {
+        if self.popup.is_some() {
+            Layer::Menu
+        } else if self.confirm.is_some() {
+            Layer::Confirm
+        } else if self.switcher {
+            Layer::Switcher
+        } else {
+            Layer::Workbench
+        }
+    }
+    pub(crate) fn bind(
+        &self,
+        control: Control,
+        intent: Intent,
+        cx: &mut Context<Self>,
+    ) -> ui::Action {
+        self.bind_in(Layer::Workbench, control, intent, cx)
+    }
+    pub(crate) fn bind_in(
+        &self,
+        layer: Layer,
+        control: Control,
+        intent: Intent,
+        cx: &mut Context<Self>,
+    ) -> ui::Action {
+        if self.layer() != layer {
+            return control.inert();
+        }
+        if !self.enabled(&intent) {
+            return control.disabled();
+        }
+        let epoch = self.view.epoch;
+        let selection = self.view.selection;
+        let slug = self.view.chrome.slug.clone();
+        let scroll = match (&layer, &intent) {
+            (Layer::Menu, _) => Some(&self.menu_scroll),
+            (Layer::Workbench, Intent::Brief | Intent::Open(_)) => Some(&self.overview_scroll),
+            _ => None,
+        };
+        let action = control.on_activate(cx.listener(move |this, _, window, cx| {
+            if this.layer() == layer
+                && this.view.epoch == epoch
+                && this.view.selection == selection
+                && this.view.chrome.slug == slug
+            {
+                this.focus.focus(window, cx);
+                this.navigating = false;
+                this.run(intent.clone(), cx);
+            }
+        }));
+        if let Some(handle) = scroll {
+            action.reveal(handle)
+        } else {
+            action
+        }
+    }
+    fn enabled(&self, intent: &Intent) -> bool {
+        use Intent::*;
+        match intent {
+            Retry => matches!(self.view.status, State::Error(_)),
+            Quit | Fallback | AppMenu => true,
+            _ if !matches!(self.view.status, State::Connected) => false,
+            Edit(at, cmd) => self.can_edit(at, *cmd),
+            _ => true,
+        }
+    }
+    fn available(&self, intent: &Intent) -> bool {
+        use Intent::*;
+        let view = &self.view;
+        if !self.enabled(intent) {
+            return false;
+        }
+        match intent {
+            Take(t) | Release(t) => view.current().is_some_and(|p| {
+                p.ready() && p.target == *t && p.writable() == matches!(intent, Release(_))
+            }),
+            Choose(slug) => slug.is_empty() || view.chrome.sessions.iter().any(|s| &s.slug == slug),
+            Select(id) | TabMenu(id) => view.surfaces.tabs.iter().any(|t| t.id == *id),
+            Close(id) => view.can_close(id),
+            Stop(id) => {
+                self.confirm.as_ref() == Some(id)
+                    && view.can_close(id)
+                    && view
+                        .surfaces
+                        .tabs
+                        .iter()
+                        .any(|t| t.id == *id && t.kind == "terminal")
+            }
+            Move(id, to) => {
+                view.can_close(id) && *to > 0 && (*to as usize) < view.surfaces.tabs.len()
+            }
+            Open(path) => view.has_document(path),
+            Compare(id) | Copy(id) | Find(id) => self.visible_document(id),
+            Patch(id) => self.can_toggle_patch(id),
+            Search(id, _) | EndFind(id) => {
+                self.finding.as_ref() == Some(id) && self.visible_document(id)
+            }
+            _ => true,
+        }
+    }
+    pub(crate) fn run(&mut self, intent: Intent, cx: &mut Context<Self>) {
+        if !self.available(&intent)
+            || self.discarded_preedit
+            || self.field.composing()
+            || !self.composition.marked.is_empty()
+        {
+            return;
+        }
+        use Intent::*;
+        match intent {
+            Switch => self.open_switcher(cx),
+            Choose(slug) => self.choose(slug, cx),
+            Retry => {
+                self.commands
+                    .choices
+                    .send_replace(Choice::next(&mut self.view, None));
+            }
+            Fallback => self.fallback(cx),
+            Quit => cx.quit(),
+            AppMenu => self.popup = Some(Popup::App),
+            Documents => self.popup = Some(Popup::Docs),
+            TabMenu(id) => self.popup = Some(Popup::Tabs(id)),
+            Edit(at, cmd) => self.edit(&at, cmd, cx),
+            Select(id) => {
+                self.dismiss(cx);
+                self.reading = None;
+                self.dispatch(Action::Select(id), cx);
+            }
+            NewShell => {
+                self.dismiss(cx);
+                self.reading = None;
+                self.dispatch(Action::NewShell, cx);
+            }
+            Close(id) => self.close_tab(&id, cx),
+            Stop(id) => {
+                self.confirm = None;
+                self.dispatch(Action::Close(id), cx);
+            }
+            Keep => self.confirm = None,
+            Move(id, to) => {
+                self.popup = None;
+                self.dispatch(Action::Reorder(id, to), cx);
+            }
+            Take(t) => self.dispatch(Action::TakeControl(t), cx),
+            Release(t) => self.dispatch(Action::Release(t), cx),
+            Brief => self.brief_closed = !self.brief_closed,
+            Open(path) => {
+                self.popup = None;
+                self.dispatch(Action::OpenDocument(path, None), cx);
+            }
+            Find(id) => self.open_find(&id, cx),
+            Compare(id) => self.compare(&id, cx),
+            Copy(id) => self.copy_document(&id, cx),
+            Patch(id) => self.toggle_patch(&id),
+            Search(_, step) => self.search(step, cx),
+            EndFind(_) => self.dismiss(cx),
+        }
+        cx.notify();
+    }
+
     pub fn address(&self) -> Address {
         let destination = if self.confirm.is_some() || self.switching.is_some() {
             Destination::Blocked
@@ -121,7 +321,8 @@ impl Workbench {
         }
     }
     pub(crate) fn writable(&self) -> Option<Target> {
-        if self.popup.is_some() || !matches!(self.view.status, State::Connected) {
+        if self.navigating || self.popup.is_some() || !matches!(self.view.status, State::Connected)
+        {
             return None;
         }
         match self.address().destination {
@@ -154,7 +355,9 @@ impl Workbench {
         }
     }
     pub fn paste_text(&mut self, at: &Address, text: &str, cx: &mut Context<Self>) {
-        if !at.valid(&self.view)
+        if self.navigating
+            || self.popup.is_some()
+            || !at.valid(&self.view)
             || *at != self.address()
             || self.field.composing()
             || !self.composition.marked.is_empty()
@@ -309,54 +512,87 @@ impl Workbench {
         let key = stroke.key.as_str();
         let at = self.address();
         let terminal = matches!(at.destination, Destination::Terminal(_));
-        if self.popup.take().is_some() {
+        let control = !self.focus.is_focused(window);
+        let shortcut = shortcut(stroke, terminal && !control, cfg!(target_os = "macos"));
+        let traversal = key == "f6"
+            || key == "tab" && (control || !terminal || self.layer() != Layer::Workbench);
+        if self.popup.is_none() && self.switcher && matches!(key, "tab" | "up" | "down") {
+            self.move_choice(
+                if key == "up" || stroke.modifiers.shift {
+                    -1
+                } else {
+                    1
+                },
+                cx,
+            );
+        } else if traversal && self.layer() != Layer::Switcher {
+            if stroke.modifiers.shift {
+                window.focus_prev(cx)
+            } else {
+                window.focus_next(cx)
+            }
+            self.navigating = !self.focus.is_focused(window);
+            cx.notify();
+        } else if key == "escape" && (control || self.popup.is_some() || self.confirm.is_some()) {
+            self.focus.focus(window, cx);
+            self.navigating = false;
+            if self.popup.take().is_none() {
+                self.confirm = None;
+            }
+            cx.notify();
+        } else if control
+            && (self.layer() != Layer::Workbench
+                || !matches!(shortcut, Some(Shortcut::Switch | Shortcut::Find)))
+        {
+            // GPUI pairs Enter or Space with key-up to emit one click.
+        } else if self.popup.take().is_some() {
             cx.notify();
         } else if self.confirm.is_some() {
-            if matches!(key, "escape" | "enter") {
-                self.confirm = None;
-                cx.notify();
+            if key == "enter" {
+                self.run(Intent::Keep, cx);
             }
         } else if !matches!(self.view.status, State::Connected) {
             if matches!(self.view.status, State::Loading) {
                 self.warning = Some(crate::strings::LOADING_INPUT.into());
                 cx.notify();
             }
-        } else if let Some(command) = shortcut(stroke, terminal, cfg!(target_os = "macos")) {
+        } else if let Some(command) = shortcut {
+            if control {
+                self.focus.focus(window, cx);
+                self.navigating = false;
+            }
             match command {
-                Shortcut::Switch if !self.switcher => self.open_switcher(cx),
+                Shortcut::Switch if !self.switcher => self.run(Intent::Switch, cx),
                 Shortcut::Find if !self.switcher => {
                     if let Some(id) = self
                         .reading
                         .clone()
                         .or_else(|| self.view.selected_tab().map(str::to_owned))
                     {
-                        self.open_find(&id, cx);
+                        self.run(Intent::Find(id), cx);
                     }
                 }
-                Shortcut::Edit(cmd) => self.edit(&at, cmd, cx),
+                Shortcut::Edit(cmd) => self.run(Intent::Edit(at, cmd), cx),
                 _ => (),
             }
         } else if self.searching() {
             match key {
                 "escape" => self.dismiss(cx),
-                "tab" | "up" | "down" if self.switcher => self.move_choice(
-                    if key == "up" || stroke.modifiers.shift {
-                        -1
-                    } else {
-                        1
-                    },
-                    cx,
-                ),
-                "enter" if self.switcher => self.pick(cx),
-                "enter" | "down" | "up" => self.search(
-                    if key == "up" || stroke.modifiers.shift {
-                        -1
-                    } else {
-                        1
-                    },
-                    cx,
-                ),
-                "tab" => (),
+                "enter" if self.switcher => {
+                    if let Some(slug) = self.selected_session() {
+                        self.run(Intent::Choose(slug.into()), cx);
+                    }
+                }
+                "enter" | "down" | "up" => {
+                    if let Some(id) = &self.finding {
+                        let step = if key == "up" || stroke.modifiers.shift {
+                            -1
+                        } else {
+                            1
+                        };
+                        self.run(Intent::Search(id.clone(), step), cx);
+                    }
+                }
                 _ if self.field.edit_key(key, stroke.modifiers.shift) => self.changed(cx),
                 _ => return,
             }

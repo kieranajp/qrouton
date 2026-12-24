@@ -1,4 +1,10 @@
-use crate::{strings, theme::*, window::Workbench};
+use crate::{
+    commands::Intent,
+    strings,
+    theme::*,
+    ui::{self, ActionIcon, Button, Control},
+    window::Workbench,
+};
 use gpui::{
     Context, Div, FontWeight, HighlightStyle, ListAlignment, ListOffset, ListState, MouseButton,
     Role, StyledText, div, list, prelude::*, px, rgb,
@@ -255,6 +261,20 @@ impl Workbench {
             cx.notify();
         }
     }
+    pub(crate) fn can_toggle_patch(&self, id: &str) -> bool {
+        self.visible_document(id)
+            && self.finding.is_none()
+            && self.readers.get(id).is_some_and(|r| {
+                let source = &r.source;
+                source.doc.format == "diff" && source.files > 0 && source.doc.line == 0
+            })
+    }
+    pub(crate) fn toggle_patch(&mut self, id: &str) {
+        if let Some(reader) = self.readers.get_mut(id) {
+            reader.raw = !reader.raw;
+            reader.scroll.remeasure();
+        }
+    }
     pub(crate) fn document(&self, id: &str, compact: bool, cx: &mut Context<Self>) -> Div {
         let Some(reader) = self.readers.get(id) else {
             return div().p_4().child(
@@ -296,29 +316,30 @@ impl Workbench {
                     .truncate()
                     .child(name),
             )
-            .child(
-                control("find", "Find in document")
-                    .px(px(4.))
-                    .child(icon(Icon::Find, DIM))
-                    .on_click(cx.listener(move |this, _, _, cx| this.open_find(&find_id, cx))),
-            )
-            .child(
-                control(
+            .child(self.bind(
+                Control::icon("find", "Find in document", ActionIcon::Find, None),
+                Intent::Find(find_id),
+                cx,
+            ))
+            .child(self.bind(
+                Control::icon(
                     "compare",
                     if held {
                         "Remove comparison"
                     } else {
                         "Keep beside another document"
                     },
-                )
-                .px(px(4.))
-                .child(icon(Icon::Split, if held { BLUE } else { DIM }))
-                .on_click(cx.listener(move |this, _, _, cx| this.compare(&keep, cx))),
-            )
-            .child(
-                button(strings::COPY)
-                    .on_click(cx.listener(move |this, _, _, cx| this.copy_document(&copy_id, cx))),
-            );
+                    ActionIcon::Split(held),
+                    None,
+                ),
+                Intent::Compare(keep),
+                cx,
+            ))
+            .child(self.bind(
+                Control::button("copy-document", strings::COPY, Button::Quiet),
+                Intent::Copy(copy_id),
+                cx,
+            ));
         let mut body = column()
             .flex_1()
             .overflow_hidden()
@@ -354,22 +375,17 @@ impl Workbench {
                             .child(format!("−{}", source.deletions)),
                     )
                     .child(div().flex_1())
-                    .when(
-                        source.files > 0 && doc.line == 0 && self.finding.is_none(),
-                        |d| {
-                            d.child(
-                                button(if raw { "Files" } else { "Raw patch" })
-                                    .bg(rgb(LINE))
-                                    .on_click(cx.listener(move |this, _, _, cx| {
-                                        if let Some(reader) = this.readers.get_mut(&toggle) {
-                                            reader.raw = !reader.raw;
-                                            reader.scroll.remeasure();
-                                            cx.notify();
-                                        }
-                                    })),
-                            )
-                        },
-                    ),
+                    .when(self.can_toggle_patch(id), |d| {
+                        d.child(self.bind(
+                            Control::button(
+                                "patch",
+                                if raw { "Files" } else { "Raw patch" },
+                                Button::Neutral,
+                            ),
+                            Intent::Patch(toggle),
+                            cx,
+                        ))
+                    }),
             );
         }
         if held && self.companion_hidden() {
@@ -383,19 +399,26 @@ impl Workbench {
         if self.finding.as_deref() == Some(id) {
             let (n, total) = reader.position();
             body = body.child(
-                row()
+                ui::find_bar()
                     .mx_2()
                     .mb_2()
-                    .px_2()
-                    .bg(rgb(TERMINAL))
-                    .rounded(px(6.))
-                    .border_1()
-                    .border_color(rgb(BLUE))
                     .child(self.search_box("Find", cx))
                     .child(small().child(format!("{n} of {total}")))
-                    .child(button("↑").on_click(cx.listener(|this, _, _, cx| this.search(-1, cx))))
-                    .child(button("↓").on_click(cx.listener(|this, _, _, cx| this.search(1, cx))))
-                    .child(button("×").on_click(cx.listener(|this, _, _, cx| this.dismiss(cx)))),
+                    .child(self.bind(
+                        Control::icon("previous", "Previous match", ActionIcon::Previous, None),
+                        Intent::Search(id.into(), -1),
+                        cx,
+                    ))
+                    .child(self.bind(
+                        Control::icon("next", "Next match", ActionIcon::Next, None),
+                        Intent::Search(id.into(), 1),
+                        cx,
+                    ))
+                    .child(self.bind(
+                        Control::icon("end-find", "Close Find", ActionIcon::CloseFind, None),
+                        Intent::EndFind(id.into()),
+                        cx,
+                    )),
             );
         }
         let selection = reader.selection();
@@ -420,24 +443,18 @@ impl Workbench {
                 }
             }
             let start = span.end - text.len();
-            let mut row = div()
-                .w_full()
-                .min_h(px(14.))
-                .px(px(if patch {
-                    10.
-                } else if compact {
-                    16.
-                } else {
-                    28.
-                }))
-                .text_size(px(14.))
-                .line_height(px(21.));
-            if !matches!(line.style, Style::Body | Style::Heading(_)) {
-                row = row
-                    .font_family(MONO)
-                    .text_size(px(12.5))
-                    .line_height(px(20.));
-            }
+            let mut row = div().w_full().min_h(px(14.)).px(px(if patch {
+                10.
+            } else if compact {
+                16.
+            } else {
+                28.
+            }));
+            row = if matches!(line.style, Style::Body | Style::Heading(_)) {
+                PROSE.apply(row)
+            } else {
+                CODE.apply(row.font_family(MONO))
+            };
             if patch
                 && !raw
                 && let Some(number) = line.number
@@ -457,13 +474,11 @@ impl Workbench {
                     .py(px(8.))
                     .border_b_1()
                     .border_color(rgb(LINE)),
-                Style::Heading(level) => row
-                    .font_weight(FontWeight::BOLD)
-                    .text_size(px(if level == 1 { 22. } else { 17. }))
-                    .line_height(px(if level == 1 { 28. } else { 24. }))
+                Style::Heading(level) => (if level == 1 { TITLE } else { SUBHEAD })
+                    .apply(row.font_weight(FontWeight::BOLD))
                     .py(px(6.)),
-                Style::Added => row.bg(rgb(0x263936)).text_color(rgb(GREEN)),
-                Style::Removed => row.bg(rgb(0x3c2938)).text_color(rgb(RED)),
+                Style::Added => row.bg(rgb(ADDITION)).text_color(rgb(GREEN)),
+                Style::Removed => row.bg(rgb(DELETION)).text_color(rgb(RED)),
                 Style::Hunk => row.bg(rgb(CHROME)).text_color(rgb(BLUE)).py(px(4.)),
                 Style::Metadata => row.text_color(rgb(DIM)),
                 _ => row,
@@ -473,7 +488,7 @@ impl Workbench {
                 row = row.bg(rgb(LINE));
             }
             let mut styled = StyledText::new(text.to_owned());
-            for (r, color) in [(Some(&selection), EDGE), (found.as_ref(), 0x655341)] {
+            for (r, color) in [(Some(&selection), EDGE), (found.as_ref(), MATCH)] {
                 if let Some(r) = r {
                     let a = start.max(r.start);
                     let b = span.end.min(r.end);

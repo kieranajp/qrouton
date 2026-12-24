@@ -1,6 +1,6 @@
-use crate::{theme::*, window::Workbench};
+use crate::{theme::*, ui, window::Workbench};
 use gpui::{
-    Bounds, ElementInputHandler, MouseButton, Pixels, Point, Role, ShapedLine, TextAlign, TextRun,
+    Bounds, ElementInputHandler, MouseButton, Pixels, Point, ShapedLine, TextAlign, TextRun,
     UTF16Selection, canvas, fill, point, prelude::*, px, rgb, size,
 };
 use std::{cell::RefCell, ops::Range, rc::Rc};
@@ -199,95 +199,100 @@ impl Workbench {
         let handle = self.focus.clone();
         let entity = cx.entity();
         let layout = field.layout.clone();
-        row()
-            .id("search")
-            .role(Role::SearchInput)
-            .aria_label(label)
-            .aria_placeholder(label)
-            .aria_value(text.clone())
-            .flex_1()
-            .min_w_0()
-            .h(px(30.))
-            .overflow_hidden()
-            .cursor(gpui::CursorStyle::IBeam)
-            .on_mouse_down(
-                MouseButton::Left,
-                cx.listener(|this, e: &gpui::MouseDownEvent, _, cx| {
-                    if !this.field.composing() {
+        ui::search_frame(
+            "search",
+            label,
+            text.clone(),
+            gpui::div()
+                .size_full()
+                .on_mouse_down(
+                    MouseButton::Left,
+                    cx.listener(|this, e: &gpui::MouseDownEvent, _, cx| {
+                        if !this.field.composing() {
+                            let pos = this.field.position(e.position);
+                            this.field.move_to(pos, e.modifiers.shift);
+                            this.field.dragging = true;
+                            cx.notify()
+                        }
+                    }),
+                )
+                .on_mouse_down(
+                    MouseButton::Right,
+                    cx.listener(|this, e: &gpui::MouseDownEvent, _, cx| {
+                        this.edit_menu(e.position, cx)
+                    }),
+                )
+                .on_mouse_move(cx.listener(|this, e: &gpui::MouseMoveEvent, _, cx| {
+                    if this.field.dragging && e.pressed_button == Some(MouseButton::Left) {
                         let pos = this.field.position(e.position);
-                        this.field.move_to(pos, e.modifiers.shift);
-                        this.field.dragging = true;
+                        this.field.move_to(pos, true);
                         cx.notify()
                     }
-                }),
-            )
-            .on_mouse_down(
-                MouseButton::Right,
-                cx.listener(|this, e: &gpui::MouseDownEvent, _, cx| this.edit_menu(e.position, cx)),
-            )
-            .on_mouse_move(cx.listener(|this, e: &gpui::MouseMoveEvent, _, cx| {
-                if this.field.dragging && e.pressed_button == Some(MouseButton::Left) {
-                    let pos = this.field.position(e.position);
-                    this.field.move_to(pos, true);
-                    cx.notify()
-                }
-            }))
-            .child(
-                canvas(
-                    |_, _, _| (),
-                    move |bounds, _, window, cx| {
-                        window.handle_input(&handle, ElementInputHandler::new(bounds, entity), cx);
-                        let empty = text.is_empty();
-                        let shown = if empty { label.to_owned() } else { text };
-                        let run = TextRun {
-                            len: shown.len(),
-                            font: window.text_style().font(),
-                            color: rgb(if empty { DIM } else { TEXT }).into(),
-                            background_color: None,
-                            underline: None,
-                            strikethrough: None,
-                        };
-                        let line =
-                            window
-                                .text_system()
-                                .shape_line(shown.into(), px(15.), &[run], None);
-                        let x = line.x_for_index(caret);
-                        let origin = point(
-                            bounds.left() - (x - bounds.size.width + px(2.)).max(px(0.)),
-                            bounds.top() + px(4.),
-                        );
-                        if !selection.is_empty() {
-                            let left = line.x_for_index(selection.start);
+                }))
+                .child(
+                    canvas(
+                        |_, _, _| (),
+                        move |bounds, _, window, cx| {
+                            window.handle_input(
+                                &handle,
+                                ElementInputHandler::new(bounds, entity),
+                                cx,
+                            );
+                            let empty = text.is_empty();
+                            let shown = if empty { label.to_owned() } else { text };
+                            let run = TextRun {
+                                len: shown.len(),
+                                font: window.text_style().font(),
+                                color: rgb(if empty { DIM } else { TEXT }).into(),
+                                background_color: None,
+                                underline: None,
+                                strikethrough: None,
+                            };
+                            let line = window.text_system().shape_line(
+                                shown.into(),
+                                px(SEARCH.0),
+                                &[run],
+                                None,
+                            );
+                            let x = line.x_for_index(caret);
+                            let origin = point(
+                                bounds.left() - (x - bounds.size.width + px(2.)).max(px(0.)),
+                                bounds.top() + px(SEARCH_PAD),
+                            );
+                            if !selection.is_empty() {
+                                let left = line.x_for_index(selection.start);
+                                window.paint_quad(fill(
+                                    Bounds::new(
+                                        point(origin.x + left, origin.y),
+                                        size(line.x_for_index(selection.end) - left, px(SEARCH.1)),
+                                    ),
+                                    rgb(EDGE),
+                                ));
+                            }
+                            if let Some(r) = marked {
+                                let left = line.x_for_index(r.start);
+                                window.paint_quad(fill(
+                                    Bounds::new(
+                                        point(origin.x + left, origin.y + px(SEARCH.1 - 1.)),
+                                        size(line.x_for_index(r.end) - left, px(1.)),
+                                    ),
+                                    rgb(BLUE),
+                                ));
+                            }
+                            let _ =
+                                line.paint(origin, px(SEARCH.1), TextAlign::Left, None, window, cx);
                             window.paint_quad(fill(
                                 Bounds::new(
-                                    point(origin.x + left, origin.y),
-                                    size(line.x_for_index(selection.end) - left, px(22.)),
-                                ),
-                                rgb(EDGE),
-                            ));
-                        }
-                        if let Some(r) = marked {
-                            let left = line.x_for_index(r.start);
-                            window.paint_quad(fill(
-                                Bounds::new(
-                                    point(origin.x + left, origin.y + px(21.)),
-                                    size(line.x_for_index(r.end) - left, px(1.)),
+                                    point(origin.x + x, origin.y + px(2.)),
+                                    size(px(1.), px(SEARCH.1 - 4.)),
                                 ),
                                 rgb(BLUE),
                             ));
-                        }
-                        let _ = line.paint(origin, px(22.), TextAlign::Left, None, window, cx);
-                        window.paint_quad(fill(
-                            Bounds::new(
-                                point(origin.x + x, origin.y + px(2.)),
-                                size(px(1.), px(18.)),
-                            ),
-                            rgb(BLUE),
-                        ));
-                        *layout.borrow_mut() = Some((Bounds::new(origin, bounds.size), line));
-                    },
-                )
-                .size_full(),
-            )
+                            *layout.borrow_mut() = Some((Bounds::new(origin, bounds.size), line));
+                        },
+                    )
+                    .size_full(),
+                ),
+        )
     }
 }

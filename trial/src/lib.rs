@@ -10,4 +10,5 @@ mod switcher;
 mod tabs;
 pub mod terminal;
 mod theme;
+pub mod ui;
 pub mod window;

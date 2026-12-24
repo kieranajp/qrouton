@@ -4552,6 +4552,7 @@ dependencies = [
  "prost",
  "qrouton-rpc",
  "regex",
+ "serde_json",
  "tempfile",
  "tokio",
  "tonic",

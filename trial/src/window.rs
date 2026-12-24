@@ -1,5 +1,5 @@
 use crate::{
-    commands::Popup,
+    commands::{Intent, Popup},
     document::Reader,
     field::Field,
     grid::grid,
@@ -9,6 +9,7 @@ use crate::{
     switcher::label,
     terminal::{Pane, Target},
     theme::*,
+    ui::{self, ActionIcon, Button, Control, Status, Tone},
 };
 use gpui::{
     Bounds, ClipboardItem, Context, CursorStyle, Div, EntityInputHandler, FocusHandle, MouseButton,
@@ -21,6 +22,7 @@ pub struct Workbench {
     pub(crate) view: View,
     pub(crate) commands: Commands,
     pub(crate) focus: FocusHandle,
+    pub(crate) navigating: bool,
     pub(crate) caret: Rc<Cell<Bounds<Pixels>>>,
     pub(crate) selecting: Option<String>,
     pub(crate) composition: Composition,
@@ -42,6 +44,8 @@ pub struct Workbench {
     pub(crate) confirm: Option<String>,
     pub(crate) popup: Option<Popup>,
     pub(crate) switching: Option<String>,
+    pub(crate) rail_scroll: ScrollHandle,
+    pub(crate) menu_scroll: ScrollHandle,
     pub(crate) overview_scroll: ScrollHandle,
     pub(crate) tab_scroll: ScrollHandle,
     pub(crate) brief_closed: bool,
@@ -55,6 +59,13 @@ impl Workbench {
         cx: &mut Context<Self>,
     ) -> Self {
         let focus = cx.focus_handle();
+        cx.on_focus(&focus, window, |this, _, cx| {
+            this.navigating = false;
+            cx.notify();
+        })
+        .detach();
+        cx.on_focus_lost(window, |this, window, cx| this.focus.focus(window, cx))
+            .detach();
         focus.focus(window, cx);
         let view = updates.borrow_and_update().clone();
         cx.spawn(async move |this, cx| {
@@ -70,6 +81,7 @@ impl Workbench {
             view: View::default(),
             commands,
             focus,
+            navigating: false,
             caret: Default::default(),
             selecting: None,
             composition: Composition::default(),
@@ -91,6 +103,8 @@ impl Workbench {
             confirm: None,
             popup: None,
             switching: None,
+            rail_scroll: Default::default(),
+            menu_scroll: Default::default(),
             overview_scroll: Default::default(),
             tab_scroll: Default::default(),
             brief_closed: false,
@@ -287,7 +301,8 @@ impl Workbench {
         }
     }
     pub(crate) fn typing(&self, id: &str) -> bool {
-        self.view.active == id
+        !self.navigating
+            && self.view.active == id
             && self.reading.is_none()
             && !self.searching()
             && self.confirm.is_none()
@@ -298,11 +313,17 @@ impl Workbench {
         let mut body = column().flex_1().bg(rgb(TERMINAL)).overflow_hidden();
         if let Some(code) = p.exit {
             body = body.child(
-                small()
-                    .px_4()
-                    .pt_2()
-                    .text_color(rgb(if code == 0 { GREEN } else { RED }))
-                    .child(strings::exit(code)),
+                Status(
+                    strings::exit(code),
+                    if code == 0 {
+                        Tone::Success
+                    } else {
+                        Tone::Failure
+                    },
+                )
+                .label()
+                .px_4()
+                .pt_2(),
             );
         } else if active && !p.writable() {
             let mut banner = row()
@@ -321,9 +342,11 @@ impl Workbench {
             banner = banner.child(small().flex_1().min_w_0().child(hint));
             if p.ready() {
                 let target = p.target.clone();
-                banner = banner.child(button(strings::TAKE).bg(rgb(LINE)).on_click(cx.listener(
-                    move |this, _, _, cx| this.dispatch(Action::TakeControl(target.clone()), cx),
-                )));
+                banner = banner.child(self.bind(
+                    Control::button(format!("take-{target:?}"), strings::TAKE, Button::Neutral),
+                    Intent::Take(target),
+                    cx,
+                ));
             }
             body = body.child(banner);
         }
@@ -388,24 +411,18 @@ impl Workbench {
                     ),
                 );
                 if i < 2 && width >= 490. {
-                    bar = bar.child(icon(Icon::Right, DIM).size(px(12.)));
+                    bar = bar.child(icon(Icon::Right, DIM).size(px(ICON_SMALL)));
                 }
             }
         }
         if c.mode != "RPI" || width < 490. && last.is_none() {
             bar = bar.child(div().pl_2().truncate().child(self.provider().to_owned()));
         }
-        bar = bar.child(div().flex_1()).child(
-            control("documents", "Documents")
-                .child(icon(Icon::Doc, DIM))
-                .child("Documents")
-                .child(small().child(c.documents.len().to_string()))
-                .child(icon(Icon::Down, DIM))
-                .on_click(cx.listener(|this, _, _, cx| {
-                    this.popup = Some(Popup::Docs);
-                    cx.notify();
-                })),
-        );
+        bar = bar.child(div().flex_1()).child(self.bind(
+            Control::dropdown("documents", "Documents", c.documents.len()),
+            Intent::Documents,
+            cx,
+        ));
         let mut left = column()
             .flex_none()
             .overflow_hidden()
@@ -515,54 +532,46 @@ impl Workbench {
             .border_color(rgb(LINE))
             .bg(rgb(CHROME))
             .child(
-                control("switch", "Switch session")
-                    .aria_keyshortcuts(hint)
-                    .child("Switch session")
-                    .when(self.width >= 600., |d| d.child(small().child(hint)))
-                    .on_click(cx.listener(|this, _, _, cx| this.open_switcher(cx))),
+                self.bind(
+                    Control::button("switch", "Switch session", Button::Quiet)
+                        .shortcut(hint, self.width >= 600.),
+                    Intent::Switch,
+                    cx,
+                ),
             )
             .child(div().flex_1())
-            .child(
-                control("title", "Switch session")
-                    .flex_shrink(1.)
-                    .min_w_0()
-                    .child(mark())
-                    .child(
-                        div()
-                            .truncate()
-                            .text_size(px(14.))
-                            .font_weight(gpui::FontWeight::BOLD)
-                            .child(title.to_owned()),
-                    )
-                    .child(icon(Icon::Down, DIM))
-                    .on_click(cx.listener(|this, _, _, cx| this.open_switcher(cx))),
-            )
+            .child(self.bind(
+                Control::title("title", "Switch session", title.to_owned()),
+                Intent::Switch,
+                cx,
+            ))
             .child(div().flex_1());
         if let Some(pane) = self.view.current().filter(|p| p.ready() && p.writable()) {
             let target = pane.target.clone();
-            bar = bar.child(
-                button(strings::RELEASE)
-                    .when(self.width >= 820., |b| {
-                        b.child(small().child(if target.id == self.view.chrome.terminal {
-                            self.provider().to_owned()
-                        } else {
-                            "shell".into()
-                        }))
-                    })
-                    .on_click(cx.listener(move |this, _, _, cx| {
-                        this.dispatch(Action::Release(target.clone()), cx)
-                    })),
+            let mut release = Control::button(
+                format!("release-{target:?}"),
+                strings::RELEASE,
+                Button::Quiet,
             );
+            if self.width >= 820. {
+                release = release.hint(if target.id == self.view.chrome.terminal {
+                    self.provider().to_owned()
+                } else {
+                    "shell".into()
+                });
+            }
+            bar = bar.child(self.bind(release, Intent::Release(target), cx));
         }
-        bar.child(
-            control("app", "Settings and Quit")
-                .child(icon(Icon::Settings, DIM))
-                .when(self.width >= 900., |d| d.child("Settings"))
-                .on_click(cx.listener(|this, _, _, cx| {
-                    this.popup = Some(Popup::App);
-                    cx.notify();
-                })),
-        )
+        bar.child(self.bind(
+            Control::icon(
+                "app",
+                "Settings and Quit",
+                ActionIcon::Settings,
+                (self.width >= 900.).then_some("Settings"),
+            ),
+            Intent::AppMenu,
+            cx,
+        ))
     }
 }
 impl Render for Workbench {
@@ -571,13 +580,16 @@ impl Render for Workbench {
         self.height = window.viewport_size().height.into();
         let wide = self.rail_width() > 100.;
         self.reconcile_documents(cx);
-        let mut root = column()
+        let mut root = ui::surface()
+            .id(format!(
+                "workbench-{}-{}-{}",
+                self.view.epoch, self.view.selection, self.view.chrome.slug
+            ))
+            .role(gpui::Role::Group)
+            .aria_label(strings::TITLE)
             .size_full()
             .overflow_hidden()
-            .bg(rgb(PANEL))
-            .text_color(rgb(TEXT))
-            .text_size(px(13.))
-            .line_height(px(18.))
+            .tab_group()
             .track_focus(&self.focus)
             .on_key_down(cx.listener(Self::key))
             .on_mouse_move(cx.listener(|this, e: &gpui::MouseMoveEvent, _, cx| {
@@ -611,27 +623,18 @@ impl Render for Workbench {
                     .items_start()
                     .child(strings::OFFLINE)
                     .child(message.clone())
-                    .child(button(strings::RETRY).bg(rgb(LINE)).on_click(cx.listener(
-                        |this, _, _, cx| {
-                            this.commands
-                                .choices
-                                .send_replace(Choice::next(&mut this.view, None));
-                            cx.notify();
-                        },
-                    )))
+                    .child(self.bind(
+                        Control::button("retry", strings::RETRY, Button::Neutral),
+                        Intent::Retry,
+                        cx,
+                    ))
             }
             State::Connected if self.view.chrome.slug.is_empty() => {
                 detail = detail
                     .p_6()
                     .gap_3()
                     .items_start()
-                    .child(
-                        div()
-                            .text_size(px(22.))
-                            .line_height(px(28.))
-                            .font_weight(gpui::FontWeight::BOLD)
-                            .child(strings::DASHBOARD),
-                    )
+                    .child(title().child(strings::DASHBOARD))
                     .child(if self.view.chrome.sessions.is_empty() {
                         strings::EMPTY
                     } else if self.view.mode == crate::session::Mode::Attach {
@@ -639,12 +642,11 @@ impl Render for Workbench {
                     } else {
                         strings::PICK
                     })
-                    .child(
-                        button("Switch session")
-                            .bg(rgb(BLUE))
-                            .text_color(rgb(TERMINAL))
-                            .on_click(cx.listener(|this, _, _, cx| this.open_switcher(cx))),
-                    )
+                    .child(self.bind(
+                        Control::button("dashboard-switch", "Switch session", Button::Primary),
+                        Intent::Switch,
+                        cx,
+                    ))
             }
             State::Connected => detail = detail.child(self.session(cx)),
         }
@@ -670,6 +672,7 @@ impl Render for Workbench {
         if let Some(text) = self.warning.as_ref().or(self.view.notice.as_ref()) {
             root = root.child(
                 div()
+                    .debug_selector(|| "workbench-notice".to_string())
                     .px_3()
                     .py_1()
                     .flex_none()
@@ -817,4 +820,64 @@ impl EntityInputHandler for Workbench {
             cx.notify();
         }
     }
+}
+
+#[cfg(test)]
+#[gpui::test]
+fn changing_primary_paints_only_dashboard_switch_and_keep_open(cx: &mut gpui::TestAppContext) {
+    let (commands, _, _task) = crate::session::channels(
+        std::path::PathBuf::new().into(),
+        crate::session::Mode::Fixture,
+    );
+    let view = View {
+        status: State::Connected,
+        ..Default::default()
+    };
+    let (_sender, updates) = watch::channel(view);
+    let (root, cx) = cx.add_window_view(|window, cx| Workbench::new(commands, updates, window, cx));
+    let check = |cx: &mut gpui::VisualTestContext, id: &'static str| {
+        let paint = |cx: &mut gpui::VisualTestContext, primary| {
+            cx.update(|window, cx| {
+                cx.set_global(Buttons { primary });
+                window.draw(cx).clear(cx);
+                window
+                    .painted_quads()
+                    .into_iter()
+                    .map(|q| (q.bounds, q.background.as_solid()))
+                    .collect::<Vec<_>>()
+            })
+        };
+        let primary = Buttons::default().primary;
+        let normal = paint(cx, primary);
+        let sample = 0x65ef87;
+        let changed = paint(cx, sample);
+        let scale = cx.update(|window, _| window.scale_factor());
+        let bounds = cx.debug_bounds(id).unwrap().scale(scale);
+        assert_eq!(normal.len(), changed.len());
+        let mut delta = normal
+            .into_iter()
+            .zip(changed)
+            .filter(|(a, b)| a != b)
+            .collect::<Vec<_>>();
+        delta.dedup();
+        assert_eq!(
+            delta,
+            vec![(
+                (bounds, Some(rgb(primary).into())),
+                (bounds, Some(rgb(sample).into()))
+            )]
+        );
+    };
+    check(cx, "dashboard-switch");
+    root.update(cx, |w, cx| {
+        w.view.chrome.slug = "first".into();
+        w.view.surfaces.tabs.push(qrouton_rpc::v1::Tab {
+            id: "job".into(),
+            kind: "terminal".into(),
+            status: "running".into(),
+            ..Default::default()
+        });
+        w.close_tab("job", cx);
+    });
+    check(cx, "keep");
 }

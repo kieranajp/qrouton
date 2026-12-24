@@ -13,7 +13,11 @@ use std::{cell::Cell, rc::Rc};
 
 const FONTSIZE: f32 = 12.5;
 const HEIGHT: f32 = 20.;
-use crate::theme::MONO as FONT;
+const FONT: &str = if cfg!(target_os = "macos") {
+    "Menlo"
+} else {
+    "DejaVu Sans Mono"
+};
 
 #[derive(Clone, Copy, Default)]
 struct Layout {
@@ -23,6 +27,34 @@ struct Layout {
 }
 
 impl Layout {
+    fn measure(bounds: Bounds<Pixels>, window: &Window) -> Self {
+        let system = window.text_system();
+        let width = system
+            .ch_advance(system.resolve_font(&font(FONT)), px(FONTSIZE))
+            .unwrap_or(px(9.))
+            .ceil();
+        Self {
+            origin: bounds.origin,
+            width,
+            height: px(HEIGHT),
+        }
+    }
+    fn capacity(self, bounds: Bounds<Pixels>) -> Size {
+        Size {
+            cols: ((bounds.size.width / self.width) as usize).max(2),
+            rows: ((bounds.size.height / self.height) as usize).max(1),
+        }
+    }
+    fn observing(self, bounds: Bounds<Pixels>, grid: Size) -> Self {
+        let horizontal = bounds.size.width / (self.width * grid.cols as f32);
+        let vertical = bounds.size.height / (self.height * grid.rows as f32);
+        let scale = horizontal.min(vertical).clamp(0.01, 1.);
+        Self {
+            width: self.width * scale,
+            height: self.height * scale,
+            ..self
+        }
+    }
     fn cell(self, p: Point<Pixels>) -> (usize, usize) {
         (
             ((p.x - self.origin.x) / self.width) as usize,
@@ -149,6 +181,7 @@ pub fn grid(
     let scrolling = screen.clone();
     let caret = workbench.caret.clone();
     div()
+        .debug_selector(|| format!("grid-{}", target.id))
         .id(format!("grid-{}", target.id))
         .flex_1()
         .min_h_0()
@@ -197,32 +230,17 @@ pub fn grid(
             canvas(
                 |_, _, _| (),
                 move |bounds, _, window, cx| {
-                    let system = window.text_system();
-                    let width = system
-                        .ch_advance(system.resolve_font(&font(FONT)), px(FONTSIZE))
-                        .unwrap_or(px(9.))
-                        .ceil();
-                    let size = Size {
-                        cols: ((bounds.size.width / width) as usize).max(2),
-                        rows: ((bounds.size.height / px(HEIGHT)) as usize).max(1),
-                    };
+                    let natural = Layout::measure(bounds, window);
+                    let size = natural.capacity(bounds);
                     if active && pane.writable() {
                         commands.resize(pane.target.clone(), size);
                     } else {
                         pane.screen.lock().unwrap().fit(size);
                     }
-                    let scale = if pane.writable() {
-                        1.
+                    layout.set(if pane.writable() {
+                        natural
                     } else {
-                        let grid = pane.screen.lock().unwrap().size;
-                        let horizontal = bounds.size.width / (width * grid.cols as f32);
-                        let vertical = bounds.size.height / px(HEIGHT * grid.rows as f32);
-                        horizontal.min(vertical).clamp(0.01, 1.)
-                    };
-                    layout.set(Layout {
-                        origin: bounds.origin,
-                        width: width * scale,
-                        height: px(HEIGHT * scale),
+                        natural.observing(bounds, pane.screen.lock().unwrap().size)
                     });
                     let cursor = paint(&pane, active, bounds, layout.get(), window, cx);
                     if active && pane.writable() {
@@ -233,4 +251,67 @@ pub fn grid(
             )
             .size_full(),
         )
+}
+
+#[cfg(test)]
+#[gpui::test]
+fn ui_font_changes_leave_controller_rows_and_scaled_observer_hits_intact(
+    cx: &mut gpui::TestAppContext,
+) {
+    struct Sample([Rc<Cell<Layout>>; 2]);
+    impl Render for Sample {
+        fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+            let mut rows = div();
+            for (text, sample) in [12., 36.].into_iter().zip(self.0.clone()) {
+                rows = rows.child(
+                    div().text_size(px(text)).line_height(px(text * 1.5)).child(
+                        canvas(
+                            |_, _, _| (),
+                            move |bounds, _, window, _| sample.set(Layout::measure(bounds, window)),
+                        )
+                        .size(px(12.)),
+                    ),
+                );
+            }
+            rows
+        }
+    }
+    let samples = [Rc::new(Cell::default()), Rc::new(Cell::default())];
+    let [a, b] = samples.clone();
+    let (_, cx) = cx.add_window_view(move |_, _| Sample(samples));
+    cx.update(|window, cx| window.draw(cx).clear(cx));
+    let bounds = Bounds::new(point(px(11.), px(7.)), size(px(360.), px(201.)));
+    let grid = Layout {
+        origin: bounds.origin,
+        ..a.get()
+    };
+    assert!(grid.width > px(0.));
+    assert_eq!((grid.width, grid.height), (b.get().width, b.get().height));
+    let capacity = grid.capacity(bounds);
+    assert_eq!(
+        capacity,
+        Size {
+            cols: (360. / f32::from(grid.width)) as usize,
+            rows: 10
+        }
+    );
+    let last = bounds.origin + point(grid.width * 3.5, px(199.));
+    assert_eq!(grid.cell(last), (3, 9));
+    let remote = Size {
+        rows: 20,
+        cols: capacity.cols,
+    };
+    let scaled = grid.observing(bounds, remote);
+    assert_eq!(scaled.cell(last), (6, 19));
+    let wide = grid.observing(
+        bounds,
+        Size {
+            cols: capacity.cols * 3,
+            rows: 10,
+        },
+    );
+    assert_eq!(
+        wide.cell(bounds.origin + point(px(359.), px(1.))).0,
+        capacity.cols * 3 - 1
+    );
 }

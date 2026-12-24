@@ -338,3 +338,271 @@ fn new_content_invalidates_the_selection_and_recomputes_unicode_find_results() {
     assert_eq!(reader.selected(), "");
     assert_eq!(reader.position(), (1, 1));
 }
+
+fn tree(cx: &mut VisualTestContext) -> serde_json::Value {
+    cx.update(|window, cx| {
+        window.draw(cx).clear(cx);
+        serde_json::from_str(&window.debug_a11y_tree_json().expect("accessibility tree")).unwrap()
+    })
+}
+
+fn accessible<'a>(tree: &'a serde_json::Value, role: &str, label: &str) -> &'a serde_json::Value {
+    tree["nodes"]
+        .as_object()
+        .unwrap()
+        .values()
+        .map(|node| &node["aria"])
+        .find(|a| a["role"] == role && a["label"] == label)
+        .unwrap_or_else(|| panic!("missing {role} {label} in {tree}"))
+}
+
+fn focused(cx: &mut VisualTestContext) -> String {
+    let t = tree(cx);
+    t["nodes"][t["gpui_focus"].as_str().expect("focus")]["aria"]["label"]
+        .as_str()
+        .unwrap()
+        .to_string()
+}
+
+fn press(cx: &mut VisualTestContext, key: &'static str) {
+    cx.simulate_keystrokes(key);
+    cx.simulate_event(gpui::KeyUpEvent {
+        keystroke: Keystroke::parse(key).unwrap(),
+    });
+}
+
+fn click(cx: &mut VisualTestContext, id: &'static str) {
+    let bounds = cx
+        .debug_bounds(id)
+        .unwrap_or_else(|| panic!("missing {id}"));
+    cx.simulate_click(bounds.center(), Default::default());
+}
+
+#[gpui::test]
+fn terminal_tab_stays_in_the_pty_and_f6_reaches_the_switcher_without_stealing_its_tab(
+    cx: &mut TestAppContext,
+) {
+    let (root, _sender, cx) = setup(cx);
+    cx.simulate_accessibility_activation();
+    let origin = root.read_with(cx, |w, _| w.address());
+    let t = tree(cx);
+    assert_eq!(accessible(&t, "Tab", "Plan")["selected"], true);
+    accessible(&t, "Button", "Find in document");
+    cx.simulate_keystrokes("tab");
+    assert_eq!(focused(cx), qrouton_gpui::strings::TITLE);
+    // The test worker is disconnected, so a PTY write produces a queue warning.
+    assert!(cx.debug_bounds("workbench-notice").is_some());
+    cx.simulate_keystrokes("f6");
+    assert_eq!(focused(cx), "Switch session");
+    cx.simulate_keystrokes("tab tab");
+    assert_eq!(focused(cx), "Settings and Quit");
+    cx.simulate_keystrokes("shift-tab");
+    assert_eq!(focused(cx), "Switch session");
+    press(cx, "enter");
+    cx.simulate_keystrokes("tab");
+    let t = tree(cx);
+    accessible(&t, "SearchInput", "Search sessions");
+    let result = accessible(&t, "ListBoxOption", "second");
+    assert_eq!(result["selected"], true);
+    assert_eq!(result["position_in_set"], 2);
+    assert_eq!(result["size_of_set"], 2);
+    assert_eq!(
+        t["nodes"][t["active_descendant_focus"]
+            .as_str()
+            .expect("active result")]["aria"],
+        *result
+    );
+    cx.simulate_keystrokes("escape");
+    assert_eq!(root.read_with(cx, |w, _| w.address()), origin);
+    click(cx, "find");
+    let t = tree(cx);
+    for label in ["Previous match", "Next match", "Close Find"] {
+        accessible(&t, "Button", label);
+    }
+    click(cx, "end-find");
+    assert_eq!(root.read_with(cx, |w, _| w.address()), origin);
+    cx.simulate_keystrokes("f6");
+    cx.simulate_keystrokes(SWITCH);
+    assert!(root.read_with(cx, |w, _| w.searching()));
+    cx.simulate_keystrokes("escape");
+    assert_eq!(root.read_with(cx, |w, _| w.address()), origin);
+}
+
+#[gpui::test]
+fn confirmation_traps_focus_and_a_removed_tab_cannot_receive_a_late_stop(cx: &mut TestAppContext) {
+    let (root, sender, cx) = setup(cx);
+    cx.simulate_accessibility_activation();
+    sender.send_modify(|v| {
+        v.surfaces.tabs.push(Tab {
+            id: "job".into(),
+            label: "Tests".into(),
+            kind: "terminal".into(),
+            status: "running".into(),
+            ..Default::default()
+        });
+        v.surfaces.selected = "job".into();
+    });
+    cx.run_until_parked();
+    tree(cx);
+    let origin = root.read_with(cx, |w, _| w.address());
+    click(cx, "close-job");
+    let t = tree(cx);
+    accessible(&t, "AlertDialog", "Close this terminal?");
+    assert_eq!(
+        root.read_with(cx, |w, _| w.address().destination),
+        Destination::Blocked
+    );
+    cx.simulate_keystrokes("shift-tab");
+    assert_eq!(focused(cx), "Keep open");
+    cx.simulate_keystrokes("tab");
+    assert_eq!(focused(cx), "Stop and close");
+    cx.simulate_keystrokes("escape");
+    assert_eq!(root.read_with(cx, |w, _| w.address()), origin);
+    click(cx, "close-job");
+    cx.simulate_keystrokes("tab");
+    assert_eq!(focused(cx), "Stop and close");
+    cx.simulate_keystrokes("enter");
+    assert_eq!(
+        root.read_with(cx, |w, _| w.address().destination),
+        Destination::Blocked
+    );
+    sender.send_modify(|v| {
+        v.surfaces.tabs.pop();
+        v.surfaces.selected = "plan".into();
+    });
+    cx.run_until_parked();
+    tree(cx);
+    cx.simulate_event(gpui::KeyUpEvent {
+        keystroke: Keystroke::parse("enter").unwrap(),
+    });
+    assert_eq!(root.read_with(cx, |w, _| w.address()), origin);
+    tree(cx);
+    assert!(cx.debug_bounds("stop").is_none());
+    assert!(cx.debug_bounds("workbench-notice").is_none());
+}
+
+#[gpui::test]
+fn held_enter_cannot_release_a_replacement_grant(cx: &mut TestAppContext) {
+    let (_root, sender, cx) = setup(cx);
+    cx.simulate_accessibility_activation();
+    let mut term = Terminal::new("provider".into(), "one".into(), Size::default());
+    term.output(&qrouton_rpc::v1::TerminalOutput {
+        terminal_id: "provider".into(),
+        lifetime: "one".into(),
+        data: vec![b'x'],
+        replay: true,
+        ..Default::default()
+    });
+    term.pane.target.generation = 3;
+    sender.send_modify(|v| v.panes[0] = term.pane);
+    cx.run_until_parked();
+    tree(cx);
+    cx.simulate_keystrokes("f6 tab tab");
+    assert_eq!(focused(cx), "Release");
+    cx.simulate_keystrokes("enter");
+    sender.send_modify(|v| v.panes[0].target.generation += 1);
+    cx.run_until_parked();
+    tree(cx);
+    cx.simulate_event(gpui::KeyUpEvent {
+        keystroke: Keystroke::parse("enter").unwrap(),
+    });
+    assert_eq!(focused(cx), qrouton_gpui::strings::TITLE);
+    assert!(cx.debug_bounds("workbench-notice").is_none());
+    cx.simulate_keystrokes("f6 tab tab");
+    assert_eq!(focused(cx), "Release");
+    press(cx, "enter");
+    tree(cx);
+    assert!(cx.debug_bounds("workbench-notice").is_some());
+}
+
+#[gpui::test]
+fn observer_menu_keeps_copy_and_excludes_unavailable_paste_from_click_and_traversal(
+    cx: &mut TestAppContext,
+) {
+    let (_root, sender, cx) = setup(cx);
+    cx.simulate_accessibility_activation();
+    sender.send_modify(|v| {
+        v.panes[0].target.generation = 0;
+        v.panes[0].started = true;
+    });
+    cx.run_until_parked();
+    tree(cx);
+    let pos = cx.debug_bounds("grid-provider").unwrap().center();
+    cx.simulate_mouse_down(pos, gpui::MouseButton::Right, Default::default());
+    cx.simulate_mouse_up(pos, gpui::MouseButton::Right, Default::default());
+    let t = tree(cx);
+    let paste = accessible(&t, "MenuItem", "Paste");
+    assert_eq!(paste["description"], "Unavailable");
+    assert!(paste["on_action"].is_null());
+    click(cx, "Paste");
+    cx.simulate_keystrokes("tab");
+    assert_eq!(focused(cx), "Copy");
+    cx.simulate_keystrokes("tab");
+    assert_eq!(focused(cx), "Copy");
+    press(cx, "space");
+    tree(cx);
+    assert!(cx.debug_bounds("Paste").is_none());
+}
+
+#[gpui::test]
+fn pointer_and_keyboard_toggle_the_same_brief_once_per_gesture(cx: &mut TestAppContext) {
+    let (_root, sender, cx) = setup(cx);
+    cx.simulate_accessibility_activation();
+    sender.send_modify(|v| {
+        v.surfaces.tabs.clear();
+        v.chrome.session_brief = Some(qrouton_rpc::v1::SessionBrief {
+            text: "hello".into(),
+            ..Default::default()
+        });
+    });
+    cx.run_until_parked();
+    let expanded = |cx: &mut VisualTestContext| {
+        accessible(&tree(cx), "Button", "Session brief")["expanded"]
+            .as_bool()
+            .unwrap()
+    };
+    assert!(expanded(cx));
+    click(cx, "brief");
+    assert!(!expanded(cx));
+    cx.simulate_keystrokes("shift-f6");
+    assert_eq!(focused(cx), "Session brief");
+    cx.simulate_keystrokes("enter");
+    assert!(!expanded(cx));
+    cx.simulate_event(gpui::KeyUpEvent {
+        keystroke: Keystroke::parse("enter").unwrap(),
+    });
+    assert!(expanded(cx));
+}
+
+#[path = "interactions/architecture.rs"]
+mod architecture;
+
+#[gpui::test]
+fn keyboard_focus_reveals_rail_items_below_the_viewport(cx: &mut TestAppContext) {
+    let (_root, sender, cx) = setup(cx);
+    cx.simulate_accessibility_activation();
+    cx.simulate_resize(gpui::size(gpui::px(520.), gpui::px(450.)));
+    sender.send_modify(|v| {
+        v.chrome.sessions = (0..12)
+            .map(|i| SessionRow {
+                slug: format!("project-{i}"),
+                ..Default::default()
+            })
+            .collect();
+    });
+    cx.run_until_parked();
+    tree(cx);
+    let id = "session-project-11";
+    assert!(cx.debug_bounds(id).unwrap().bottom() > gpui::px(450.));
+    cx.simulate_keystrokes("f6");
+    for _ in 0..15 {
+        cx.simulate_keystrokes("tab");
+    }
+    assert_eq!(focused(cx), "project-11, Unknown");
+    tree(cx);
+    let end = cx.debug_bounds(id).unwrap();
+    assert!(
+        end.bottom() <= cx.debug_bounds("new-session").unwrap().top(),
+        "{end:?}"
+    );
+}
