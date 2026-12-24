@@ -15,6 +15,7 @@ import (
 	agentcmd "github.com/kieranajp/qrouton/cmd/agent"
 	agenteventcmd "github.com/kieranajp/qrouton/cmd/agentevent"
 	mcpcmd "github.com/kieranajp/qrouton/cmd/mcp"
+	relaycmd "github.com/kieranajp/qrouton/cmd/relay"
 	shellcmd "github.com/kieranajp/qrouton/cmd/shell"
 	"github.com/kieranajp/qrouton/internal/api"
 	"github.com/kieranajp/qrouton/internal/assembly"
@@ -64,7 +65,7 @@ var internalCommand = &cli.Command{
 	Usage:       internalUsage,
 	Description: internalDescription,
 	Hidden:      true,
-	Subcommands: []*cli.Command{agentcmd.Command, mcpcmd.Command, agenteventcmd.EventCommand, agenteventcmd.NoticeCommand, shellcmd.Command},
+	Subcommands: []*cli.Command{agentcmd.Command, mcpcmd.Command, agenteventcmd.EventCommand, agenteventcmd.NoticeCommand, shellcmd.Command, relaycmd.Command},
 }
 
 // versionText names the release, if this is one, and the commit it was built from.
