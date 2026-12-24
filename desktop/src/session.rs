@@ -46,17 +46,23 @@ pub struct View {
     pub document_errors: HashMap<String, String>,
     pub epoch: u64,
     pub selection: u64,
+    pub choice: Option<ChoiceResult>,
     pub status: State,
     pub active: String,
     pub panes: Vec<Pane>,
     pub notice: Option<String>,
 }
 
+#[derive(Clone, Debug)]
+pub enum ChoiceResult {
+    Opened,
+    Rejected(String),
+}
+
 #[derive(Clone, Debug, Default)]
 pub enum State {
     #[default]
     Connecting,
-    Loading,
     Connected,
     Error(String),
 }
@@ -75,6 +81,7 @@ pub struct Session {
 impl Session {
     pub async fn connect(&mut self, socket: &Path) -> Result<Connection, Status> {
         self.view.epoch += 1;
+        self.view.choice = None;
         let mut conn = DESKTOP
             .connect(
                 socket,
@@ -203,11 +210,10 @@ pub struct Choice {
 impl Choice {
     pub fn next(view: &mut View, slug: Option<String>) -> Self {
         view.selection += 1;
-        view.status = if slug.is_some() {
-            State::Loading
-        } else {
-            State::Connecting
-        };
+        view.choice = None;
+        if slug.is_none() {
+            view.status = State::Connecting;
+        }
         Self {
             epoch: view.epoch,
             selection: view.selection,
@@ -390,24 +396,33 @@ impl Session {
         let result = match self.view.mode {
             _ if slug.is_empty() => self.snapshot(conn, Some(slug), true).await,
             Mode::Normal | Mode::Fixture => self.show(conn, slug).await,
-            Mode::Attach => match self.snapshot(conn, Some(slug), true).await {
-                Err(err) if err.code() == Code::NotFound => {
-                    self.view.notice = Some(strings::UNLOADED.into());
-                    return Ok(());
-                }
-                result => result,
-            },
+            Mode::Attach => self.snapshot(conn, Some(slug), true).await,
         };
         if let Err(error) = result {
-            if qrouton_rpc::transient(&error) {
+            // Show can report an application refusal as Unknown. Verify the old view still owns the connection.
+            if qrouton_rpc::transient(&error)
+                && !(error.code() == Code::Unknown
+                    && conn
+                        .snapshot(None)
+                        .await?
+                        .chrome
+                        .is_some_and(|c| c.slug == self.view.chrome.slug))
+            {
                 return Err(error);
             }
-            self.view.notice = Some(strings::connection_error(&error));
+            let reason = match error.code() {
+                Code::NotFound if self.view.mode == Mode::Attach => strings::UNLOADED.into(),
+                Code::NotFound => "This session is no longer available.".into(),
+                _ => error.message().to_owned(),
+            };
+            self.view.choice = Some(ChoiceResult::Rejected(reason));
             return Ok(());
         }
         self.terminals
             .sync(conn, &mut self.view, Sync::Enter, None)
-            .await
+            .await?;
+        self.view.choice = Some(ChoiceResult::Opened);
+        Ok(())
     }
 
     async fn leave(&mut self, conn: &mut Connection) {
@@ -446,6 +461,7 @@ async fn run(
                     if command.is_err() { break; }
                     let choice = choices.borrow_and_update().clone();
                     session.view.selection = choice.selection;
+                    session.view.choice = None;
                     match choice.slug {
                         Some(slug) if choice.epoch == session.view.epoch => bounded(session.enter(conn,slug)).await,
                         _ => Ok(()),
@@ -544,6 +560,7 @@ async fn run(
             }
             let choice = choices.borrow_and_update();
             session.view.selection = choice.selection;
+            session.view.choice = None;
             if choice.slug.is_none() {
                 retries = 0;
                 break;
@@ -701,14 +718,17 @@ mod tests {
         let (root, cx) =
             cx.add_window_view(|window, cx| Workbench::new(commands, updates, window, cx));
         root.update(cx, |w, cx| w.run(Intent::Switch, cx));
-        cx.simulate_keystrokes("tab");
         sender.send_modify(|v| Arc::make_mut(v).chrome.sessions.insert(0, row("new")));
         cx.run_until_parked();
         sender.send_modify(|v| Arc::make_mut(v).chrome.sessions.push(row("last")));
         cx.run_until_parked();
         cx.simulate_keystrokes("enter");
         assert_eq!(choices.borrow().slug.as_deref(), Some("second"));
-        sender.send_modify(|v| Arc::make_mut(v).selection = 1);
+        sender.send_modify(|v| {
+            let v = Arc::make_mut(v);
+            v.selection = 1;
+            v.choice = Some(ChoiceResult::Rejected("Unavailable".into()));
+        });
         cx.run_until_parked();
         root.update(cx, |w, cx| w.run(Intent::Switch, cx));
         cx.simulate_keystrokes("s e c");

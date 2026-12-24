@@ -293,7 +293,7 @@ impl Workbench {
             .on_mouse_down(
                 MouseButton::Left,
                 cx.listener(|this, _, window, cx| {
-                    if !this.composing() {
+                    if this.switching.is_none() && !this.composing() {
                         if this.confirm.is_some() {
                             this.keep_open(window, cx);
                         } else {
@@ -306,8 +306,32 @@ impl Workbench {
             return Some(
                 cover
                     .items_start()
-                    .pt(px((self.height * 0.12).min(104.)))
+                    .pt(px((self.height - 600.).clamp(8., 84.)))
+                    .pb(px(8.))
                     .child(self.chooser(model, cx)),
+            );
+        }
+        if self.switching.is_some() {
+            return Some(
+                cover
+                    .bg(gpui::transparent_black())
+                    .items_start()
+                    .pt_2()
+                    .when_some(self.opening_label(), |cover, label| {
+                        cover.child(
+                            menu_caption()
+                                .id("opening")
+                                .role(Role::Status)
+                                .aria_label(strings::SESSIONS)
+                                .aria_value(label.clone())
+                                .bg(rgb(MENU))
+                                .shadow_md()
+                                .p_2()
+                                .rounded_md()
+                                .truncate()
+                                .child(label),
+                        )
+                    }),
             );
         }
         let confirm = self.confirm.as_ref()?;
@@ -337,7 +361,10 @@ impl Workbench {
             .border_color(rgb(EDGE))
             .rounded(px(8.))
             .p(px(6.))
-            .max_h(px(self.height * 0.65))
+            .max_w(px((self.width - 16.).max(0.)))
+            .max_h(px((self.height - HEADER - GAP)
+                .max(0.)
+                .min(self.height * 0.65)))
             .overflow_y_scroll()
             .bg(rgb(MENU));
         panel = match popup {
@@ -419,6 +446,7 @@ impl Workbench {
                 panel
                     .left(p.x.min(px(self.width - 228.)).max(px(4.)))
                     .top(p.y.min(px(self.height - 180.)).max(px(4.)))
+                    .max_h(px((self.height - 8.).clamp(0., 172.)))
                     .w(px(220.))
                     .child(menu)
             }

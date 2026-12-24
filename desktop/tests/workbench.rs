@@ -44,6 +44,7 @@ async fn switching_sessions_leaves_other_clients_on_their_own_views() {
     slugs.sort_unstable();
     assert_eq!(slugs, ["harbour", "orchard"]);
 
+    let stale = a.snapshot(None).await.unwrap();
     right.show(&mut b, "harbour".into()).await.unwrap();
     for slug in ["harbour", "orchard"] {
         left.show(&mut a, slug.into()).await.unwrap();
@@ -58,6 +59,22 @@ async fn switching_sessions_leaves_other_clients_on_their_own_views() {
         b.snapshot(None).await.unwrap().chrome.unwrap().slug,
         "harbour"
     );
+    let rejected = left.show(&mut a, "missing".into()).await.unwrap_err();
+    assert_eq!(rejected.code(), Code::NotFound);
+    assert_eq!(left.view.chrome.slug, "orchard");
+    assert!(
+        !left
+            .apply(
+                &mut a,
+                v1::Event {
+                    seq: stale.seq,
+                    payload: stale.chrome.map(Payload::Chrome),
+                }
+            )
+            .await
+            .unwrap()
+    );
+    assert_eq!(left.view.chrome.slug, "orchard");
     let id = a.identity.clone();
     assert_eq!(id.protocol, PROTOCOL);
     assert!(!id.build.is_empty());
@@ -148,7 +165,7 @@ async fn expired_client_gets_a_new_identity_and_keeps_its_session() {
 }
 
 use qrouton_gpui::{
-    session::{Action, Choice, Commands, Endpoint, Mode, State, View, channels},
+    session::{Action, Choice, ChoiceResult, Commands, Endpoint, Mode, State, View, channels},
     terminal::{Size, Target},
 };
 use qrouton_rpc::v1::{
@@ -241,9 +258,8 @@ async fn attach_selects_only_loaded_sessions_and_never_starts_an_idle_provider()
     let mut observer = Desktop::dashboard(SOCKET, Mode::Attach).await;
     let rejected = observer.choose("harbour").await;
     assert!(rejected.chrome.slug.is_empty());
-    assert_eq!(
-        rejected.notice.as_deref(),
-        Some(qrouton_gpui::strings::UNLOADED)
+    assert!(
+        matches!(rejected.choice,Some(ChoiceResult::Rejected(reason)) if reason==qrouton_gpui::strings::UNLOADED)
     );
     assert!(rejected.panes.is_empty());
 
@@ -261,6 +277,7 @@ async fn attach_selects_only_loaded_sessions_and_never_starts_an_idle_provider()
     );
     loader.show(&mut conn, "harbour".into()).await.unwrap();
     let idle = observer.choose("harbour").await;
+    assert!(matches!(idle.choice, Some(ChoiceResult::Opened)));
     assert!(!idle.current().unwrap().started);
     let target = observer.target();
     observer.send(Action::Activate(target.clone()));
@@ -734,7 +751,12 @@ async fn nested_agent_activity_and_repository_roles_survive_a_snapshot() {
     );
     let rejected = observer.choose("orchard").await;
     assert_eq!(rejected.chrome.slug, "harbour");
-    assert!(rejected.notice.is_some());
+    assert!(matches!(rejected.choice, Some(ChoiceResult::Rejected(_))));
+    assert_eq!(
+        rejected.current().unwrap().target,
+        snapshot.current().unwrap().target
+    );
+    assert_eq!(rejected.surfaces.session, "harbour");
     let dashboard = observer.choose("").await;
     assert!(
         dashboard.tree.nodes.is_empty()
@@ -890,6 +912,10 @@ async fn background_failure_and_review_keep_provider_focus_but_never_redirect_sh
         .unwrap()
         .id
         .clone();
+    // A live supervisor refuses Show. The original provider must still receive the draft.
+    let refused = client.choose("orchard").await;
+    assert!(matches!(refused.choice, Some(ChoiceResult::Rejected(_))));
+    assert_eq!(client.target(), provider);
     client.send(Action::Write(
         provider.clone(),
         b" continued\rreview\r".to_vec(),

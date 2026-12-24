@@ -7,7 +7,7 @@ pub const PICK: &str = "Choose a saved session to resume its provider.";
 pub const EMPTY: &str = "No sessions here. Create one with qrouton --desktop wails.";
 pub const CONNECTING: &str = "Connecting…";
 pub const CONNECTED: &str = "Connected";
-pub const OPENING: &str = "Opening session…";
+pub const OPENING: &str = "Opening…";
 pub const OFFLINE: &str = "Disconnected";
 pub const RETRY: &str = "Retry";
 pub const TIMEOUT: &str = "The workbench didn’t respond in time.";
@@ -42,7 +42,6 @@ pub fn exit(code: i32) -> String {
     format!("Exited · {code}")
 }
 pub const ACTIVE_LABEL: &str = "Click to focus";
-pub const LOADING_INPUT: &str = "Input was not sent while the session was opening.";
 
 pub const NO_DASHBOARD: &str = "The workbench did not provide a session list.";
 pub const READY_ERROR: &str = "Could not acknowledge this window to the launcher.";

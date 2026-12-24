@@ -239,6 +239,7 @@ impl Workbench {
         label: &'static str,
         cx: &mut gpui::Context<Self>,
     ) -> impl IntoElement + use<> {
+        let blocked = self.switching.is_some();
         let field = self.editor.field().expect("active search");
         let text = field.text().to_owned();
         let caret = field.edit.caret;
@@ -256,7 +257,7 @@ impl Workbench {
                 .on_mouse_down(
                     MouseButton::Left,
                     cx.listener(|this, e: &gpui::MouseDownEvent, _, cx| {
-                        if let Some(field) = this.editor.field_mut()
+                        if let Some(field) = this.editable_field()
                             && !field.composing()
                         {
                             let pos = field.position(e.position);
@@ -273,7 +274,7 @@ impl Workbench {
                     }),
                 )
                 .on_mouse_move(cx.listener(|this, e: &gpui::MouseMoveEvent, _, cx| {
-                    if let Some(field) = this.editor.field_mut()
+                    if let Some(field) = this.editable_field()
                         && field.dragging
                         && e.pressed_button == Some(MouseButton::Left)
                     {
@@ -286,11 +287,13 @@ impl Workbench {
                     canvas(
                         |_, _, _| (),
                         move |bounds, _, window, cx| {
-                            window.handle_input(
-                                &handle,
-                                ElementInputHandler::new(bounds, entity),
-                                cx,
-                            );
+                            if !blocked {
+                                window.handle_input(
+                                    &handle,
+                                    ElementInputHandler::new(bounds, entity),
+                                    cx,
+                                );
+                            }
                             let empty = text.is_empty();
                             let shown = if empty { label.to_owned() } else { text };
                             let run = TextRun {
@@ -310,7 +313,7 @@ impl Workbench {
                             let x = line.x_for_index(caret);
                             let origin = point(
                                 bounds.left() - (x - bounds.size.width + px(2.)).max(px(0.)),
-                                bounds.top() + px(SEARCH_PAD),
+                                bounds.center().y - px(SEARCH.1 / 2.),
                             );
                             if !selection.is_empty() {
                                 let left = line.x_for_index(selection.start);
@@ -334,14 +337,19 @@ impl Workbench {
                             }
                             let _ =
                                 line.paint(origin, px(SEARCH.1), TextAlign::Left, None, window, cx);
-                            window.paint_quad(fill(
-                                Bounds::new(
-                                    point(origin.x + x, origin.y + px(2.)),
-                                    size(px(1.), px(SEARCH.1 - 4.)),
-                                ),
-                                rgb(BLUE),
+                            if !blocked {
+                                window.paint_quad(fill(
+                                    Bounds::new(
+                                        point(origin.x + x, origin.y + px(2.)),
+                                        size(px(1.), px(SEARCH.1 - 4.)),
+                                    ),
+                                    rgb(BLUE),
+                                ));
+                            }
+                            *layout.borrow_mut() = Some((
+                                Bounds::new(origin, size(bounds.size.width, px(SEARCH.1))),
+                                line,
                             ));
-                            *layout.borrow_mut() = Some((Bounds::new(origin, bounds.size), line));
                         },
                     )
                     .size_full(),

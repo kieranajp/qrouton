@@ -4,7 +4,7 @@ use qrouton_gpui::{
     commands::{Address, Destination, Shortcut, shortcut},
     document::Reader,
     overview::{brief_lines, changes, hierarchy},
-    session::{self, Mode, State, View},
+    session::{self, ChoiceResult, Mode, State, View},
     terminal::{Size, Terminal},
     window::Workbench,
 };
@@ -152,6 +152,8 @@ fn switcher_contains_tab_and_find_and_cancel_restores_the_draft_target(cx: &mut 
     let origin = root.read_with(cx, |w, _| w.address());
     cx.simulate_keystrokes(SWITCH);
     cx.simulate_keystrokes("tab");
+    assert!(root.read_with(cx, |w, _| w.selected_session() == Some("")));
+    cx.simulate_keystrokes("shift-tab");
     assert!(root.read_with(cx, |w, _| w.selected_session() == Some("second")));
     cx.simulate_keystrokes("s e c");
     cx.simulate_keystrokes(FIND);
@@ -200,9 +202,10 @@ fn a_failed_switch_and_background_failure_leave_the_provider_as_the_typing_targe
         root.read_with(cx, |w, _| w.address().destination),
         Destination::Blocked
     );
+    cx.simulate_accessibility_activation();
     sender.send_modify(|view| {
         view.selection = 1;
-        view.notice = Some("Unavailable".into());
+        view.notice = Some("Unrelated notification".into());
         view.surfaces.tabs.push(Tab {
             id: "tests".into(),
             kind: "terminal".into(),
@@ -211,6 +214,14 @@ fn a_failed_switch_and_background_failure_leave_the_provider_as_the_typing_targe
         });
     });
     cx.run_until_parked();
+    cx.simulate_keystrokes("tab escape enter x");
+    tree(cx);
+    click(cx, "grid-provider");
+    assert!(root.read_with(cx, |w, _| w.query() == "sec"
+        && w.address().destination == Destination::Blocked));
+    sender.send_modify(|view| view.choice = Some(ChoiceResult::Rejected("Unavailable".into())));
+    cx.run_until_parked();
+    accessible(&tree(cx), "Alert", "Couldn’t open second. Unavailable");
     assert!(
         matches!(root.read_with(cx,|w,_|w.address().destination),Destination::Terminal(t) if t.id=="provider")
     );
@@ -491,7 +502,7 @@ fn terminal_tab_stays_in_the_pty_and_f6_reaches_the_switcher_without_stealing_it
     cx.simulate_keystrokes("shift-tab");
     assert_eq!(focused(cx), "Switch session");
     press(cx, "enter");
-    cx.simulate_keystrokes("tab");
+    cx.simulate_keystrokes("tab tab");
     let t = tree(cx);
     accessible(&t, "SearchInput", "Search sessions");
     let result = accessible(&t, "ListBoxOption", "second");
@@ -831,8 +842,7 @@ fn switcher_keeps_the_highlight_and_active_descendant_on_the_same_live_session(
     let (root, sender, cx) = setup(cx);
     cx.simulate_accessibility_activation();
     cx.simulate_keystrokes(SWITCH);
-    assert!(root.read_with(cx, |w, _| w.selected_session() == Some("")));
-    cx.simulate_keystrokes("tab");
+    assert!(root.read_with(cx, |w, _| w.selected_session() == Some("second")));
     sender.send_modify(|v| {
         v.chrome.sessions.insert(
             0,
@@ -870,7 +880,6 @@ fn switcher_cannot_submit_a_replacement_after_removal_until_navigation_or_a_quer
     let (root, sender, cx) = setup(cx);
     cx.simulate_accessibility_activation();
     cx.simulate_keystrokes(SWITCH);
-    cx.simulate_keystrokes("tab");
     for slug in ["third", "second"] {
         sender.send_modify(|v| v.chrome.sessions[0].slug = slug.into());
         cx.run_until_parked();
@@ -1051,6 +1060,7 @@ fn tile_and_switcher_follow_the_same_session_attention_until_the_daemon_clears_i
     );
     sender.send_modify(|view| {
         view.selection += 1;
+        view.choice = Some(ChoiceResult::Opened);
         view.chrome.slug = "second".into();
         let summary = view.chrome.sessions[0].summary.as_mut().unwrap();
         summary.attention.clear();
@@ -1264,4 +1274,169 @@ fn crowded_tabs_keep_overview_selection_and_failed_run_reachable_after_resize(
         assert!(last.top() >= panel.top() && last.bottom() <= panel.bottom());
         cx.simulate_keystrokes("escape");
     }
+}
+
+#[gpui::test]
+fn switcher_remembers_the_last_successful_visit_through_failure_and_forgets_removed_sessions(
+    cx: &mut TestAppContext,
+) {
+    let (root, sender, cx) = setup(cx);
+    cx.simulate_accessibility_activation();
+    sender.send_modify(|view| {
+        for slug in ["third", "first"] {
+            view.chrome.sessions.push(SessionRow {
+                slug: slug.into(),
+                ..Default::default()
+            });
+        }
+    });
+    cx.run_until_parked();
+    cx.simulate_keystrokes(SWITCH);
+    let t = tree(cx);
+    assert!(
+        accessible(&t, "ListBoxOption", "first")["description"]
+            .as_str()
+            .unwrap()
+            .contains("Current")
+    );
+    click(cx, "option-third");
+    cx.simulate_keystrokes("enter");
+    assert!(root.read_with(cx, |w, _| w.selected_session() == Some("third")));
+    sender.send_modify(|view| {
+        view.selection = 1;
+        view.choice = Some(ChoiceResult::Opened);
+        view.chrome.slug = "third".into();
+        view.chrome.terminal = "new-provider".into();
+        view.active = view.chrome.terminal.clone();
+        view.panes[0].target.id = view.active.clone();
+    });
+    cx.run_until_parked();
+    assert!(
+        matches!(root.read_with(cx, |w,_|w.address().destination),Destination::Terminal(t) if t.id=="new-provider")
+    );
+    // A repeat from a blocked Enter must not submit the new provider’s draft.
+    let enter = Keystroke::parse("enter").unwrap();
+    cx.simulate_event(gpui::KeyDownEvent {
+        keystroke: enter.clone(),
+        is_held: true,
+        prefer_character_input: false,
+    });
+    tree(cx);
+    assert!(cx.debug_bounds("workbench-notice").is_none());
+    cx.simulate_event(gpui::KeyUpEvent { keystroke: enter });
+    cx.simulate_keystrokes(SWITCH);
+    assert!(root.read_with(cx, |w, _| w.selected_session() == Some("first")));
+    cx.simulate_keystrokes("s e c enter");
+    sender.send_modify(|view| view.notice = Some("Late view".into()));
+    cx.run_until_parked();
+    assert!(root.read_with(cx, |w, _| w.address().destination == Destination::Blocked));
+    sender.send_modify(|view| {
+        view.selection = 2;
+        view.choice = Some(ChoiceResult::Rejected("Busy".into()));
+    });
+    cx.run_until_parked();
+    cx.simulate_keystrokes(SWITCH);
+    assert!(root.read_with(cx, |w, _| w.selected_session() == Some("first")));
+    cx.simulate_keystrokes("escape");
+    sender.send_modify(|view| {
+        view.chrome.sessions.pop();
+    });
+    cx.run_until_parked();
+    sender.send_modify(|view| {
+        view.chrome.sessions.push(SessionRow {
+            slug: "first".into(),
+            ..Default::default()
+        });
+    });
+    cx.run_until_parked();
+    cx.simulate_keystrokes(SWITCH);
+    assert!(root.read_with(cx, |w, _| w.selected_session() == Some("second")));
+}
+
+#[gpui::test]
+fn switcher_reveals_the_last_choice_after_resize_and_ignores_enter_without_results(
+    cx: &mut TestAppContext,
+) {
+    let (root, sender, cx) = setup(cx);
+    cx.simulate_accessibility_activation();
+    sender.send_modify(|view| {
+        view.chrome.sessions = (0..300)
+            .map(|i| SessionRow {
+                slug: format!("item-{i}"),
+                ..Default::default()
+            })
+            .collect();
+    });
+    cx.simulate_resize(gpui::size(gpui::px(520.), gpui::px(680.)));
+    cx.run_until_parked();
+    cx.simulate_keystrokes(SWITCH);
+    for resize in [false, true] {
+        if resize {
+            cx.simulate_resize(gpui::size(gpui::px(520.), gpui::px(340.)));
+        } else {
+            cx.simulate_keystrokes("up up");
+        }
+        cx.run_until_parked();
+        let t = tree(cx);
+        let option = accessible(&t, "ListBoxOption", "item-299");
+        assert_eq!(option["selected"], true);
+        assert_eq!(
+            t["nodes"][t["active_descendant_focus"].as_str().unwrap()]["aria"],
+            *option
+        );
+        let viewport = cx.debug_bounds("choices").unwrap();
+        let last = cx.debug_bounds("option-item-299").unwrap();
+        assert!(
+            last.top() >= viewport.top() && last.bottom() <= viewport.bottom(),
+            "{last:?} outside {viewport:?}"
+        );
+    }
+    cx.simulate_keystrokes("z enter");
+    let t = tree(cx);
+    assert_eq!(
+        accessible(&t, "Status", "Session results")["value"],
+        "No matching sessions"
+    );
+    assert!(root.read_with(cx, |w, _| w.query() == "z"
+        && w.selected_session().is_none()));
+    cx.simulate_keystrokes("escape");
+    sender.send_modify(|view| view.chrome.sessions.clear());
+    cx.run_until_parked();
+    cx.simulate_keystrokes(SWITCH);
+    let t = tree(cx);
+    assert_eq!(
+        accessible(&t, "Status", "Session results")["value"],
+        "No sessions yet"
+    );
+    assert_eq!(
+        accessible(&t, "ListBoxOption", "Dashboard")["selected"],
+        true
+    );
+}
+
+#[gpui::test]
+fn switcher_keeps_ime_and_click_positions_together_after_horizontal_scrolling(
+    cx: &mut TestAppContext,
+) {
+    let (root, _sender, cx) = setup(cx);
+    cx.simulate_accessibility_activation();
+    cx.simulate_keystrokes(SWITCH);
+    let query = "long phrase ".repeat(20);
+    root.update(cx, |w, cx| w.paste_text(&w.address(), &query, cx));
+    tree(cx);
+    let frame = cx.debug_bounds("search").unwrap();
+    let index = query.len() - 3;
+    let pos = cx.update(|window, cx| {
+        root.update(cx, |w, cx| {
+            w.bounds_for_range(index..index, frame, window, cx)
+                .unwrap()
+                .center()
+        })
+    });
+    assert!(frame.contains(&pos));
+    cx.simulate_click(pos, Default::default());
+    cx.simulate_keystrokes("x");
+    let mut expected = query;
+    expected.insert(index, 'x');
+    assert!(root.read_with(cx, |w, _| w.query() == expected));
 }

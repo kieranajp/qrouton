@@ -9,6 +9,7 @@ use qrouton_gpui::ui::{
 
 use qrouton_rpc::v1::{AgentSummary, SessionRepo, SessionRow, Sticker, TodoRollup};
 
+const DUPLICATES: [&str; 2] = ["harbour-1", "harbour-2"];
 const PROJECT: &str = "Prevent duplicate refunds in Harbour";
 struct Gallery {
     focus: FocusHandle,
@@ -35,9 +36,7 @@ impl Gallery {
                 self.option = 1 - self.option;
                 cx.notify();
             }
-            "enter" if self.focus.is_focused(window) => {
-                self.record(["Dashboard", PROJECT][self.option], cx)
-            }
+            "enter" if self.focus.is_focused(window) => self.record(DUPLICATES[self.option], cx),
             _ => return,
         }
         window.prevent_default();
@@ -154,7 +153,6 @@ impl Render for Gallery {
         }
         tabs = tabs.child(activate(Control::tab_menu(7, false), "More tabs"));
         let mut rail = row();
-        let mut samples = Vec::new();
         for (index, (name, repo, state, symbol, colour, docs, todos)) in [
             (PROJECT, "payments-api", "working", "star", "blue", 3, 1),
             (
@@ -233,7 +231,6 @@ impl Render for Gallery {
                         name,
                     ))),
             );
-            samples.push(session);
         }
         let mut options = div()
             .flex()
@@ -241,15 +238,29 @@ impl Render for Gallery {
             .id("options")
             .role(Role::ListBox)
             .aria_label("Session results");
-        for (index, name) in ["Dashboard", PROJECT].into_iter().enumerate() {
+        let duplicates = DUPLICATES.map(|slug| SessionRow {
+            name: PROJECT.into(),
+            slug: slug.into(),
+            repos: vec![SessionRepo {
+                name: "payments-api".into(),
+                ..Default::default()
+            }],
+            ..Default::default()
+        });
+        let matches = ui::session_matches("Harbour", &duplicates);
+        for (index, hit) in matches.iter().enumerate() {
+            let session = SessionContent::new(&duplicates[index], &[]);
+            let name = DUPLICATES[index];
             let item = Control::option(
                 ("option", index),
                 OptionRow {
-                    session: (index == 1).then_some(&samples[0]),
+                    session: Some(&session),
                     selected: index == self.option,
                     index,
-                    count: 2,
-                    current: index == 1,
+                    hit,
+                    opening: index == 1 && index == self.option,
+                    count: matches.len(),
+                    current: index == 0,
                 },
             );
             options = options.child(item.on_activate(cx.listener(move |this, _, window, cx| {

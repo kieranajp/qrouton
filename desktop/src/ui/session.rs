@@ -2,6 +2,51 @@ use super::*;
 use gpui::{Bounds, SharedString, fill, point, size, svg};
 use qrouton_rpc::v1::{AgentSummary, SessionRow, Sticker};
 
+#[derive(Default)]
+pub(crate) struct SelectionEdges(std::collections::HashMap<String, Transition>);
+
+impl SelectionEdges {
+    pub fn change(&mut self, old: &str, new: &str) {
+        for (slug, target) in [(old, false), (new, true)] {
+            if slug.is_empty() {
+                continue;
+            }
+            let edge = self.0.entry(slug.to_owned()).or_insert_with(|| Transition {
+                value: f32::from(!target),
+                ..Default::default()
+            });
+            edge.start = Some((std::time::Instant::now(), edge.value));
+            edge.target = target;
+        }
+    }
+
+    pub fn sample(&mut self, window: &Window, reduced: bool) {
+        self.0.retain(|_, edge| {
+            edge.sample(window, reduced, 0.130, false);
+            edge.start.is_some()
+        });
+    }
+
+    pub fn depth(&self, slug: &str, selected: bool) -> f32 {
+        self.0
+            .get(slug)
+            .map_or(f32::from(selected), |edge| edge.value)
+    }
+}
+
+fn highlighted(text: SharedString, marks: &[std::ops::Range<usize>]) -> gpui::StyledText {
+    gpui::StyledText::new(text).with_highlights(marks.iter().cloned().map(|range| {
+        (
+            range,
+            gpui::HighlightStyle {
+                color: Some(rgb(BRIGHT).into()),
+                background_color: Some(rgb(SELECTION).into()),
+                ..Default::default()
+            },
+        )
+    }))
+}
+
 impl Status {
     pub(crate) fn agent(state: &str) -> Self {
         let (text, tone) = match state {
@@ -230,7 +275,15 @@ impl SessionContent {
         }
     }
 
-    fn facts(&self, selected: bool) -> Div {
+    fn facts(
+        &self,
+        selected: bool,
+        hit: Option<&SessionMatch>,
+        current: bool,
+        opening: bool,
+    ) -> Div {
+        let detail = hit.and_then(|m| m.detail.as_ref());
+        let marks = hit.map_or(&[][..], |m| m.name.as_slice());
         let unread = matches!(self.status.1, Tone::Unread);
         let tone = match self.status.1 {
             Tone::Warning => GOLD,
@@ -253,7 +306,11 @@ impl SessionContent {
                     .when(matches!(self.status.1, Tone::Warning), |d| {
                         d.font_weight(FontWeight::MEDIUM)
                     })
-                    .child(self.status.0.clone()),
+                    .child(if opening {
+                        crate::strings::OPENING.to_owned()
+                    } else {
+                        self.status.0.clone()
+                    }),
             );
         for (n, symbol) in [(self.documents, Icon::Doc), (self.todos, Icon::Todo)] {
             if n > 0 {
@@ -269,28 +326,55 @@ impl SessionContent {
         column()
             .flex_1()
             .child(
-                div()
-                    .truncate()
+                row()
+                    .gap(px(MAIN_GAP))
                     .when(self.sticker.is_some(), |d| d.pr(px(13.)))
-                    .font_weight(if unread {
-                        FontWeight::BOLD
-                    } else {
-                        FontWeight::MEDIUM
-                    })
-                    .text_color(rgb(if selected || unread { BRIGHT } else { TEXT }))
-                    .child(self.name.clone()),
+                    .child(
+                        div()
+                            .min_w_0()
+                            .truncate()
+                            .font_weight(if unread {
+                                FontWeight::BOLD
+                            } else {
+                                FontWeight::MEDIUM
+                            })
+                            .text_color(rgb(if selected || unread { BRIGHT } else { TEXT }))
+                            .child(highlighted(self.name.clone(), marks)),
+                    )
+                    .when(current, |el| el.child(small().flex_none().child("Current"))),
             )
             .child(
                 SIDEBAR
                     .apply(mono(div()))
                     .text_color(rgb(SESSION_DETAIL))
                     .truncate()
-                    .child(self.detail.clone()),
+                    .child(if let Some((text, ranges)) = detail {
+                        highlighted(text.clone().into(), ranges)
+                    } else {
+                        highlighted(self.detail.clone(), &[])
+                    }),
             )
             .child(facts)
     }
-    fn render(&self, el: Stateful<Div>, selected: bool, wide: bool) -> Stateful<Div> {
-        let description = self.description.clone();
+    fn render(&self, el: Stateful<Div>, state: RowState) -> Stateful<Div> {
+        let RowState {
+            selected,
+            wide,
+            current,
+            opening,
+            hit,
+            edge,
+        } = state;
+        let mut description = self.description.clone();
+        if let Some((text, _)) = hit.and_then(|m| m.detail.as_ref()) {
+            description = format!("{description}, {text}").into();
+        }
+        if current {
+            description = format!("{description}, Current").into();
+        }
+        if opening {
+            description = format!("{description}, {}", crate::strings::OPENING).into();
+        }
         let height = if wide { NAV_HEIGHT } else { RAIL_HEIGHT };
         let el = el
             .aria_selected(selected)
@@ -300,18 +384,24 @@ impl SessionContent {
             .gap(px(NAV_GAP))
             .h(px(height))
             .bg(if selected { self.selected } else { self.face })
-            .when(selected, |d| {
-                d.h(px(height + STRONG_DEPTH))
-                    .mb(px(2.))
-                    .border_b(px(STRONG_DEPTH))
-                    .border_color(rgb(BLUE))
+            .when(edge > 0., |el| {
+                el.child(
+                    div()
+                        .absolute()
+                        .bottom_0()
+                        .left_0()
+                        .right_0()
+                        .h(px(STRONG_DEPTH * edge))
+                        .bg(rgb(BLUE))
+                        .rounded_b(px(RADIUS)),
+                )
             })
             .when(wide, |d| d.items_start().pt(px(9.)))
             .when(!wide, |d| d.items_end().pb(px(10.)))
             .child(self.crumb.tile(selected))
             .when_some(self.sticker.as_ref(), |d, s| d.child(s.render(false)));
         if wide {
-            return el.child(self.facts(selected));
+            return el.child(self.facts(selected, hit, current, opening));
         }
         match self.status.1 {
             Tone::Warning => el.child(
@@ -333,7 +423,18 @@ fn unread_square() -> Div {
     div().flex_none().size(px(7.)).bg(rgb(BRIGHT))
 }
 
+struct RowState<'a> {
+    selected: bool,
+    wide: bool,
+    current: bool,
+    opening: bool,
+    hit: Option<&'a SessionMatch>,
+    edge: f32,
+}
+
 pub struct OptionRow<'a> {
+    pub hit: &'a SessionMatch,
+    pub opening: bool,
     pub session: Option<&'a SessionContent>,
     pub current: bool,
     pub index: usize,
@@ -348,10 +449,32 @@ impl Control {
         selected: bool,
         wide: bool,
     ) -> Self {
+        Self::rail_item(id, session, selected, wide, f32::from(selected), false)
+    }
+    pub(crate) fn rail_item(
+        id: impl Into<ElementId>,
+        session: &SessionContent,
+        selected: bool,
+        wide: bool,
+        edge: f32,
+        opening: bool,
+    ) -> Self {
         let name = format!("{}, {}", session.name, session.status.0);
         let mut item = Self::new(id, name, Role::Button);
         item.hover = (!selected).then_some(session.hover);
-        item.content(|el| session.render(el, selected, wide))
+        item.content(|el| {
+            session.render(
+                el,
+                RowState {
+                    selected,
+                    wide,
+                    edge,
+                    opening,
+                    hit: None,
+                    current: false,
+                },
+            )
+        })
     }
 
     pub fn option(id: impl Into<ElementId>, option: OptionRow<'_>) -> Self {
@@ -370,22 +493,50 @@ impl Control {
                 })
                 .justify_start()
                 .gap(px(NAV_GAP));
-            let el = if let Some(session) = option.session {
-                session.render(el, option.selected, true)
-            } else {
-                el.h(px(50.))
-                    .child(icon(Icon::Dashboard, DIM))
-                    .child(div().flex_1().child(crate::strings::DASHBOARD))
-            };
-            el.when(option.current, |el| {
-                el.child(
-                    small()
-                        .text_color(rgb(SESSION_DETAIL))
-                        .flex_none()
-                        .self_center()
-                        .child("Current"),
+            if let Some(session) = option.session {
+                session.render(
+                    el,
+                    RowState {
+                        selected: option.selected,
+                        wide: true,
+                        current: option.current,
+                        opening: option.opening,
+                        hit: Some(option.hit),
+                        edge: f32::from(option.selected),
+                    },
                 )
-            })
+            } else {
+                el.h(px(KEY_LARGE))
+                    .mb(px(9.))
+                    .justify_center()
+                    .bg(rgb(if option.selected {
+                        STANDARD.hover
+                    } else {
+                        STANDARD.face
+                    }))
+                    .shadow(vec![gpui::BoxShadow::new(
+                        px(0.),
+                        px(if option.selected {
+                            STRONG_DEPTH
+                        } else {
+                            KEY_DEPTH
+                        }),
+                        rgb(if option.selected { BLUE } else { STANDARD.edge }).into(),
+                    )])
+                    .child(icon(Icon::Dashboard, ON_KEY))
+                    .child(highlighted(
+                        crate::strings::DASHBOARD.into(),
+                        &option.hit.name,
+                    ))
+                    .when(option.current, |el| {
+                        el.aria_description("Current")
+                            .child(menu_caption().child("Current"))
+                    })
+                    .when(option.opening, |el| {
+                        el.aria_description(crate::strings::OPENING)
+                            .child(menu_caption().child(crate::strings::OPENING))
+                    })
+            }
         })
     }
 }

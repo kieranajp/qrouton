@@ -4,7 +4,7 @@ use crate::{
     field::Editor,
     grid::grid,
     input::Composition,
-    session::{Action, Choice, Commands, State, View},
+    session::{Action, Choice, ChoiceResult, Commands, State, View},
     strings,
     terminal::{Pane, Target},
     theme::*,
@@ -23,6 +23,11 @@ const WORK_RIGHT: f32 = 8.;
 const WORK_BOTTOM: f32 = 15.;
 const MIN_PANE: f32 = 320.;
 const COMPARISON: f32 = 620.;
+
+pub(crate) struct Pending {
+    slug: String,
+    delay: Option<gpui::Task<()>>,
+}
 
 pub struct Workbench {
     pub(crate) session_rows: Vec<SessionContent>,
@@ -47,7 +52,9 @@ pub struct Workbench {
     pub(crate) confirm: Option<crate::tabs::Confirmation>,
     pub(crate) copied: Option<(String, gpui::Task<()>)>,
     pub(crate) popup: Option<Popup>,
-    pub(crate) switching: Option<String>,
+    pub(crate) switching: Option<Pending>,
+    pub(crate) recent_sessions: Vec<String>,
+    pub(crate) edges: ui::SelectionEdges,
     pub(crate) rail_scroll: ScrollHandle,
     pub(crate) menu_scroll: ScrollHandle,
     pub(crate) overview_scroll: ScrollHandle,
@@ -105,6 +112,8 @@ impl Workbench {
             copied: None,
             popup: None,
             switching: None,
+            recent_sessions: Vec::new(),
+            edges: Default::default(),
             rail_scroll: Default::default(),
             menu_scroll: Default::default(),
             overview_scroll: Default::default(),
@@ -126,17 +135,44 @@ impl Workbench {
             cx.notify();
             return;
         }
+        let connected = matches!(next.status, State::Connected);
+        if self.switching.is_some()
+            && self.view.epoch == next.epoch
+            && connected
+            && next.choice.is_none()
+        {
+            return;
+        }
         let switched = self.view.chrome.slug != next.chrome.slug;
+        if switched && connected {
+            let old = &self.view.chrome.slug;
+            if !old.is_empty() {
+                self.recent_sessions.retain(|slug| slug != old);
+                self.recent_sessions.push(old.clone());
+            }
+            self.edges.change(old, &next.chrome.slug);
+            if let Some(index) = next
+                .chrome
+                .sessions
+                .iter()
+                .position(|row| row.slug == next.chrome.slug)
+            {
+                self.rail_scroll.scroll_to_item(index);
+            }
+        }
         let reset =
             switched || self.view.epoch != next.epoch || matches!(next.status, State::Error(_));
         let changed = self.view.selected_tab() != next.selected_tab();
-        let previous_choice = self
-            .editor
-            .switcher()
-            .and_then(|model| model.position(&self.view.chrome.sessions));
-        if self.view.chrome.sessions != next.chrome.sessions
-            || self.view.chrome.stickers != next.chrome.stickers
-        {
+        let rows_changed = self.view.chrome.sessions != next.chrome.sessions;
+        if rows_changed {
+            self.recent_sessions
+                .retain(|slug| next.chrome.sessions.iter().any(|row| row.slug == *slug));
+            if let Editor::Switcher { model, .. } = &mut self.editor {
+                let previous = model.position(&self.view.chrome.sessions);
+                model.refresh(&next.chrome.sessions, previous);
+            }
+        }
+        if rows_changed || self.view.chrome.stickers != next.chrome.stickers {
             self.session_rows = next
                 .chrome
                 .sessions
@@ -146,9 +182,6 @@ impl Workbench {
         }
         self.view = next.as_ref().clone();
         self.last = Some(next);
-        if let Editor::Switcher { model, .. } = &mut self.editor {
-            model.refresh(&self.view.chrome.sessions, previous_choice);
-        }
         if self.composition.target.as_ref().is_some_and(|target| {
             self.view
                 .current()
@@ -168,9 +201,12 @@ impl Workbench {
             self.switching = None;
             self.brief_closed = false;
             self.overview_scroll = Default::default();
-        }
-        if matches!(self.view.status, State::Connected) {
-            self.switching = None;
+        } else if connected && let Some(pending) = self.switching.take() {
+            self.dismiss(cx);
+            if let Some(ChoiceResult::Rejected(reason)) = &self.view.choice {
+                let name = self.session_name(&pending.slug);
+                self.warning = Some(format!("Couldn’t open {name}. {reason}"));
+            }
         }
         let open = |id: &String| self.view.surfaces.tabs.iter().any(|t| &t.id == id);
         if self
@@ -207,6 +243,12 @@ impl Workbench {
             self.dismiss(cx);
         }
     }
+    pub(crate) fn editable_field(&mut self) -> Option<&mut crate::field::Field> {
+        if self.switching.is_some() {
+            return None;
+        }
+        self.editor.field_mut()
+    }
     pub fn searching(&self) -> bool {
         self.editor.field().is_some()
     }
@@ -231,15 +273,56 @@ impl Workbench {
         self.transition(Editor::Closed, cx);
     }
     pub(crate) fn choose(&mut self, slug: String, cx: &mut Context<Self>) {
-        self.dismiss(cx);
         self.warning = None;
-        if self.view.chrome.slug == slug || !matches!(self.view.status, State::Connected) {
+        if self.view.chrome.slug == slug {
+            self.dismiss(cx);
             return;
         }
-        self.switching = Some(slug.clone());
+        if let Editor::Switcher { model, .. } = &mut self.editor {
+            model.highlight(&slug, &self.view.chrome.sessions);
+        } else {
+            self.dismiss(cx);
+        }
+        self.switching = Some(Pending {
+            slug: slug.clone(),
+            delay: Some(cx.spawn(async move |this, cx| {
+                cx.background_executor()
+                    .timer(std::time::Duration::from_millis(150))
+                    .await;
+                let _ = this.update(cx, |this, cx| {
+                    if let Some(pending) = &mut this.switching {
+                        pending.delay = None;
+                        cx.notify();
+                    }
+                });
+            })),
+        });
         self.commands
             .choices
             .send_replace(Choice::next(&mut self.view, Some(slug)));
+    }
+    fn session_name<'a>(&'a self, slug: &'a str) -> &'a str {
+        if slug.is_empty() {
+            return strings::DASHBOARD;
+        }
+        self.view
+            .chrome
+            .sessions
+            .iter()
+            .find(|row| row.slug == slug)
+            .map(|row| row.name.as_str())
+            .filter(|name| !name.is_empty())
+            .unwrap_or(slug)
+    }
+    pub(crate) fn opening_label(&self) -> Option<String> {
+        let pending = self.switching.as_ref()?;
+        (pending.delay.is_none() && (!self.wide_rail() || pending.slug.is_empty()))
+            .then(|| format!("Opening {}…", self.session_name(&pending.slug)))
+    }
+    pub(crate) fn opening(&self, slug: &str) -> bool {
+        self.switching
+            .as_ref()
+            .is_some_and(|p| p.delay.is_none() && p.slug == slug)
     }
     pub(crate) fn dispatch(&mut self, action: Action, cx: &mut Context<Self>) {
         self.warning = None;
@@ -303,6 +386,7 @@ impl Workbench {
     }
     pub(crate) fn typing(&self, id: &str) -> bool {
         !self.navigating
+            && self.switching.is_none()
             && self.view.active == id
             && self.workspace.reading().is_none()
             && !self.searching()
@@ -618,8 +702,15 @@ impl Workbench {
 impl Render for Workbench {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let previous = self.width;
+        let old_height = self.height;
         self.width = window.viewport_size().width.into();
         self.height = window.viewport_size().height.into();
+        if old_height != self.height
+            && let Some(model) = self.editor.switcher()
+        {
+            model.reveal(&self.view.chrome.sessions);
+        }
+        self.edges.sample(window, cx.reduce_motion());
         let wide = self.wide_rail();
         if self.width != previous {
             self.reconcile_documents(cx);
@@ -667,7 +758,6 @@ impl Render for Workbench {
         let mut detail = column().flex_1().overflow_hidden();
         match &self.view.status {
             State::Connecting => detail = detail.p_6().child(strings::CONNECTING),
-            State::Loading => detail = detail.p_6().child(strings::OPENING),
             State::Error(message) => {
                 detail = detail
                     .p_6()
@@ -728,7 +818,10 @@ impl Render for Workbench {
         if let Some(text) = self.warning.as_ref().or(self.view.notice.as_ref()) {
             root = root.child(
                 div()
+                    .id("workbench-notice")
                     .debug_selector(|| "workbench-notice".to_string())
+                    .role(gpui::Role::Alert)
+                    .aria_label(text.clone())
                     .px_3()
                     .py_1()
                     .flex_none()
@@ -791,7 +884,7 @@ impl EntityInputHandler for Workbench {
     }
     fn unmark_text(&mut self, _: &mut Window, cx: &mut Context<Self>) {
         self.discarded_preedit = false;
-        if let Some(field) = self.editor.field_mut() {
+        if let Some(field) = self.editable_field() {
             field.unmark();
         }
         self.composition = Composition::default();
@@ -808,7 +901,7 @@ impl EntityInputHandler for Workbench {
             cx.notify();
             return;
         }
-        if let Some(field) = self.editor.field_mut() {
+        if let Some(field) = self.editable_field() {
             field.insert(range, text, false, None);
             self.changed(cx);
             return;
@@ -831,7 +924,7 @@ impl EntityInputHandler for Workbench {
         if self.discarded_preedit {
             return;
         }
-        if let Some(field) = self.editor.field_mut() {
+        if let Some(field) = self.editable_field() {
             field.insert(range, text, true, selection);
             self.changed(cx);
             return;
@@ -873,7 +966,7 @@ impl EntityInputHandler for Workbench {
         _: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if let Some(field) = self.editor.field_mut() {
+        if let Some(field) = self.editable_field() {
             field.select_range(range);
             cx.notify();
         }

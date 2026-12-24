@@ -10,6 +10,7 @@ import (
 	"os/signal"
 	"path/filepath"
 	"regexp"
+	"strconv"
 	"strings"
 	"syscall"
 	"testing"
@@ -330,7 +331,14 @@ printf '%s' "$QROUTON_GPUI_REPLACE.next.grpc"
 		tests.Env = append(tests.Env, "QROUTON_GPUI_"+name+"="+endpoint)
 	}
 	for _, name := range []string{"TREE", "TABS", "DOCUMENT", "BACKGROUND"} {
-		tests.Env = append(tests.Env, "QROUTON_GPUI_"+name+"="+gpuiWorkbench(t, false))
+		endpoint := gpuiWorkbench(t, false)
+		if name == "BACKGROUND" {
+			pid := sessionpaths.AgentPID(filepath.Join(filepath.Dir(endpoint), "orchard"))
+			if err := os.WriteFile(pid, []byte(strconv.Itoa(os.Getpid())), 0600); err != nil {
+				t.Fatal(err)
+			}
+		}
+		tests.Env = append(tests.Env, "QROUTON_GPUI_"+name+"="+endpoint)
 	}
 	var result bytes.Buffer
 	tests.Stdout, tests.Stderr = io.MultiWriter(os.Stdout, &result), os.Stderr

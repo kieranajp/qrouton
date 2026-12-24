@@ -198,7 +198,7 @@ pub const BADGE_PAD: f32 = 4.;
 pub const BADGE_RADIUS: f32 = 1.;
 pub const NAV_HEIGHT: f32 = 73.;
 pub const RAIL_HEIGHT: f32 = 60.;
-pub const SEARCH_PAD: f32 = 4.;
+pub const SEARCH_HEIGHT: f32 = 34.;
 
 #[derive(Clone, Copy)]
 pub struct Metrics(pub f32, pub f32);
@@ -219,7 +219,7 @@ pub const CODE: Metrics = Metrics(12., 18.);
 pub const TERMINAL: Metrics = Metrics(13., 22.);
 pub const LABEL: Metrics = Metrics(11.5, 17.);
 pub const SIDEBAR: Metrics = Metrics(11., 17.);
-pub const SEARCH: Metrics = Metrics(15., 22.);
+pub const SEARCH: Metrics = BODY;
 pub const BADGE: Metrics = Metrics(10., 15.);
 
 pub fn row() -> Div {

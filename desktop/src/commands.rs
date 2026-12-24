@@ -168,7 +168,7 @@ impl Workbench {
         intent: Intent,
         cx: &Context<Self>,
     ) -> ui::Action {
-        if self.layer() != layer {
+        if self.switching.is_some() || self.layer() != layer {
             return control.inert();
         }
         if !self.enabled(&intent) {
@@ -271,7 +271,11 @@ impl Workbench {
         }
     }
     pub(crate) fn run(&mut self, intent: Intent, cx: &mut Context<Self>) {
-        if !self.available(&intent) || self.discarded_preedit || self.composing() {
+        if self.switching.is_some()
+            || !self.available(&intent)
+            || self.discarded_preedit
+            || self.composing()
+        {
             return;
         }
         use Intent::*;
@@ -348,7 +352,7 @@ impl Workbench {
         at
     }
     pub(crate) fn edit_menu(&mut self, point: Point<Pixels>, cx: &mut Context<Self>) {
-        if !self.composing() {
+        if self.switching.is_none() && !self.composing() {
             self.popup = Some(Popup::Edit(point, self.address()));
             cx.notify();
         }
@@ -519,11 +523,24 @@ impl Workbench {
     }
     pub(crate) fn changed(&mut self, cx: &mut Context<Self>) {
         if let Editor::Switcher { model, field } = &mut self.editor {
-            model.filter(field.text(), &self.view.chrome.sessions);
+            model.filter(
+                field.text(),
+                &self.view.chrome.sessions,
+                &self.view.chrome.slug,
+                &self.recent_sessions,
+            );
         }
         self.search(0, cx);
     }
     pub(crate) fn key(&mut self, e: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
+        if self.switching.is_some() {
+            if e.keystroke.key == "enter" {
+                self.held_control = Some(e.keystroke.key.clone());
+            }
+            window.prevent_default();
+            cx.stop_propagation();
+            return;
+        }
         if self.discarded_preedit {
             if e.keystroke.key == "escape" {
                 self.discarded_preedit = false;
@@ -549,7 +566,8 @@ impl Workbench {
                 cx.stop_propagation();
                 return;
             }
-            self.held_control = control.then(|| key.to_owned());
+            self.held_control = (control || key == "enter" && self.editor.switcher().is_some())
+                .then(|| key.to_owned());
         }
         let shortcut = shortcut(stroke, terminal && !control, cfg!(target_os = "macos"));
         let traversal = key == "f6"
@@ -594,10 +612,9 @@ impl Workbench {
                 self.keep_open(window, cx);
             }
         } else if !matches!(self.view.status, State::Connected) {
-            if matches!(self.view.status, State::Loading) {
-                self.warning = Some(crate::strings::LOADING_INPUT.into());
-                cx.notify();
-            }
+            window.prevent_default();
+            cx.stop_propagation();
+            return;
         } else if let Some(command) = shortcut {
             if control {
                 self.focus.focus(window, cx);

@@ -1,10 +1,12 @@
 mod session;
+pub use crate::switcher::search::{SessionMatch, session_matches};
 pub use crate::theme::install_fonts;
 use crate::theme::*;
 use gpui::{
     App, ClickEvent, Div, ElementId, FocusHandle, FontWeight, MouseButton, MouseDownEvent, Role,
     ScrollHandle, Stateful, Window, canvas, div, prelude::*, px, rgb,
 };
+pub(crate) use session::SelectionEdges;
 pub use session::{OptionRow, SessionContent};
 use std::{cell::RefCell, rc::Rc};
 
@@ -824,7 +826,9 @@ pub fn search_frame(
     value: String,
     editor: impl IntoElement,
 ) -> impl IntoElement {
+    let id = id.into();
     row()
+        .debug_selector(|| id.to_string())
         .id(id)
         .role(Role::SearchInput)
         .bg(rgb(WELL_DEEP))
@@ -833,12 +837,33 @@ pub fn search_frame(
         .aria_value(value)
         .flex_1()
         .min_w_0()
-        .h(px(SEARCH.1 + SEARCH_PAD * 2.))
+        .h(px(SEARCH_HEIGHT))
+        .rounded(px(2.))
+        .pl(px(11.))
+        .pr(px(10.))
+        .gap(px(MAIN_GAP))
+        .child(
+            div()
+                .absolute()
+                .top_0()
+                .left_0()
+                .right_0()
+                .h(px(3.))
+                .bg(gpui::black().opacity(0.35)),
+        )
+        .child(icon(Icon::Find, DIM).flex_none())
         .child(ring())
         .cursor(gpui::CursorStyle::IBeam)
         .text_size(px(SEARCH.0))
         .line_height(px(SEARCH.1))
-        .child(div().size_full().overflow_hidden().child(editor))
+        .child(
+            div()
+                .flex_1()
+                .min_w_0()
+                .h_full()
+                .overflow_hidden()
+                .child(editor),
+        )
 }
 
 pub(crate) fn find_bar() -> Div {
