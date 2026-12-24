@@ -162,6 +162,11 @@ const briefs = {
     text: "## Intent\nPreserve **refunds**.\n\n- Keep retries bounded.\n\n<script>alert(1)</script>\n\n![external](https://example.org/a.png)",
     at: minutesAgo(4),
   },
+  long: {
+    plainText: false,
+    text: "## Goal\n" + Array.from({ length: 14 }, (_, i) => `- Constraint ${i + 1}: keep the overview compact enough to read the rest of the session.`).join("\n"),
+    at: minutesAgo(4),
+  },
 };
 const brief = briefs[params.get("brief") ?? "none"];
 const todoDocument = (title, open, name) => ({ path: `thoughts/shared/todos/${name}.md`, title, open });
