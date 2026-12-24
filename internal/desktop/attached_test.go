@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"os"
 	"path/filepath"
 	"strings"
 	"sync"
@@ -532,10 +533,12 @@ func TestResubscribeRenewsAnExpiredIDForExistingAdapters(t *testing.T) {
 	}
 }
 
-// A reload while another client drives the conversation may only watch.
-// Fixed sends are input too, even though the page only hands over a window id.
+// A reload while another client drives the conversation may only watch, and so
+// may the terminal's own replies. Fixed sends are input, so each button takes
+// the conversation, though the page only hands over a window id.
 func TestTakeoverFencesTheDesktopAndItsDocumentButtons(t *testing.T) {
-	a := newAdapterWorkbench(t)
+	typed := filepath.Join(t.TempDir(), "typed")
+	a := newAdapterWorkbench(t, "/bin/sh", "-c", catToMarker, "sh", typed)
 	page := a.pageWindows(t)
 	id := a.conversation(t)
 	term := &Term{terminals: a.in.terminals}
@@ -580,16 +583,28 @@ func TestTakeoverFencesTheDesktopAndItsDocumentButtons(t *testing.T) {
 	if err := term.Start(id, 100, 30); err != nil {
 		t.Fatal(err)
 	}
-	if err := term.Write(id, encoded("late")); !errors.Is(err, api.ErrNoControl) {
-		t.Fatalf("observer write = %v", err)
+	if err := term.Reply(id, encoded("from an observer")); err != nil {
+		t.Fatal(err)
 	}
-	for name, send := range buttons {
-		if err := send(docs[name]); !errors.Is(err, api.ErrNoControl) {
-			t.Fatalf("%s as observer: %v", name, err)
-		}
-	}
+	drained(t, a.in.terminals, id)
 	if size := a.kernel.Windows.Terminals(a.slug())[0].Size; size == nil || size.Cols != 60 || size.Rows != 20 {
 		t.Fatalf("observer resized to %v", size)
+	}
+	for name, send := range buttons {
+		if _, err := other.AcquireControl(ctx, &qroutonv1.AcquireControlRequest{TerminalId: id, Lifetime: attached.GetLifetime(), Size: terminalSize(60, 20), Takeover: true}); err != nil {
+			t.Fatal(err)
+		}
+		waitFor(t, "loss of control", func() bool { return a.in.terminals.current(id).generation == 0 })
+		if err := send(docs[name]); err != nil {
+			t.Fatalf("%s as observer: %v", name, err)
+		}
+		if size := a.kernel.Windows.Terminals(a.slug())[0].Size; size.Cols != 100 || size.Rows != 30 {
+			t.Fatalf("%s took the conversation at %v, want this window's size", name, size)
+		}
+	}
+	markedFile(t, typed, "todo")
+	if got, _ := os.ReadFile(typed); strings.Contains(string(got), "from an observer") {
+		t.Fatalf("an observer's reply reached the program: %q", got)
 	}
 }
 
@@ -609,7 +624,7 @@ func TestAReopenedDesktopCanDriveImmediatelyAfterANormalQuit(t *testing.T) {
 			t.Fatal(err)
 		}
 		painted(t, first, event+id, "ready", false)
-		if err := write(other.terminals, id, encoded("before\n")); err != nil {
+		if err := other.terminals.write(id, encoded("before\n"), false); err != nil {
 			t.Fatal(err)
 		}
 		painted(t, first, event+id, "first:before", false)
@@ -620,7 +635,7 @@ func TestAReopenedDesktopCanDriveImmediatelyAfterANormalQuit(t *testing.T) {
 			t.Fatal(err)
 		}
 		painted(t, a, event+id, "first:before", true)
-		if err := write(a.in.terminals, id, encoded("after\n")); err != nil {
+		if err := a.in.terminals.write(id, encoded("after\n"), false); err != nil {
 			t.Fatal(err)
 		}
 		painted(t, a, event+id, "second:after", false)
@@ -836,5 +851,120 @@ func TestAnObserverLeavesATabsFirstMountToItsDriver(t *testing.T) {
 	passMount(t, a)
 	if firstMount(t, a, tab) {
 		t.Fatal("a second mount was marked first")
+	}
+}
+
+// Catches a translator or an Ack binding that loses the page's progress: a flood
+// far past the window must reach its last line and exit, with every byte
+// accounted for or its loss marked.
+func TestAFloodThroughTheTranslatorEndsOnItsLastLine(t *testing.T) {
+	a := newAdapterWorkbench(t)
+	windows := &Windows{windows: a.in.windows, terminals: a.in.terminals}
+	id := a.shell(t, `read go; seq 1 300000; read go; exit 7`)
+	var next uint64
+	var gap string
+	a.r.mu.Lock()
+	draw := a.r.draws
+	a.r.draws = func(event string, payload any) {
+		if event == windowDataEvent+id {
+			var chunk struct {
+				Encoded       []byte
+				Offset        uint64 `json:",string"`
+				Replay, Reset bool
+			}
+			_ = json.Unmarshal(payload.(json.RawMessage), &chunk)
+			a.r.mu.Lock()
+			if !chunk.Replay && chunk.Reset != (chunk.Offset != next) {
+				gap = fmt.Sprintf("output went from %d to %d, reset %v", next, chunk.Offset, chunk.Reset)
+			}
+			next = chunk.Offset + uint64(len(chunk.Encoded))
+			a.r.mu.Unlock()
+		}
+		draw(event, payload)
+	}
+	a.r.mu.Unlock()
+	if err := windows.Start(id, 80, 24); err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{"\n300000\r\n", ""} {
+		if err := windows.Write(id, encoded("go\n")); err != nil {
+			t.Fatal(err)
+		}
+		if want != "" {
+			painted(t, a, windowDataEvent+id, want, false)
+		}
+	}
+	waitFor(t, "the exit", func() bool {
+		a.r.mu.Lock()
+		defer a.r.mu.Unlock()
+		return a.r.events[windowExitEvent+id] == 7
+	})
+	a.r.mu.Lock()
+	defer a.r.mu.Unlock()
+	if gap != "" {
+		t.Fatal(gap)
+	}
+}
+
+// Catches a desktop that attaches without promising to ack, or a daemon that
+// takes sending for drawing: a page that draws nothing must not be sent a flood.
+func TestAPageThatDrawsNothingIsSentNoMoreThanAWindow(t *testing.T) {
+	a := newAdapterWorkbench(t)
+	windows := &Windows{windows: a.in.windows, terminals: a.in.terminals}
+	id := a.shell(t, `read go; seq 1 300000; exec cat`)
+	var sent int
+	a.r.mu.Lock()
+	a.r.draws = func(event string, payload any) {
+		if event == windowDataEvent+id {
+			var chunk struct{ Encoded []byte }
+			_ = json.Unmarshal(payload.(json.RawMessage), &chunk)
+			a.r.mu.Lock()
+			sent += len(chunk.Encoded)
+			a.r.mu.Unlock()
+		}
+	}
+	a.r.mu.Unlock()
+	if err := windows.Start(id, 80, 24); err != nil {
+		t.Fatal(err)
+	}
+	if err := windows.Write(id, encoded("go\n")); err != nil {
+		t.Fatal(err)
+	}
+	held(t, a, id, "300000")
+	passMount(t, a)
+	a.r.mu.Lock()
+	defer a.r.mu.Unlock()
+	if sent == 0 || sent > 256<<10 {
+		t.Fatalf("the page was sent %d bytes it never drew", sent)
+	}
+}
+
+type ackRefuser struct {
+	qroutonv1.TerminalServiceClient
+	err error
+}
+
+func (a ackRefuser) Ack(context.Context, *qroutonv1.AckRequest, ...grpc.CallOption) (*qroutonv1.AckResponse, error) {
+	return nil, a.err
+}
+
+// Catches an error for every ack a new window sends to a daemon that predates
+// them, or that its page sends as a stream or daemon goes, and a real refusal
+// swallowed with them.
+func TestAckIsQuietAboutWhatNobodyAwaits(t *testing.T) {
+	refused := errors.New("refused")
+	for _, tc := range []struct{ answer, want error }{
+		{status.Error(codes.Unimplemented, "unknown method Ack"), nil},
+		{api.ToStatus(api.ErrNoSubscriber), nil},
+		{api.ToStatus(api.ErrLifetime), nil},
+		{api.ToStatus(api.ErrAckAhead), api.ErrAckAhead},
+		{api.ToStatus(refused), refused},
+	} {
+		terminals := newTerminals(ackRefuser{err: tc.answer})
+		for _, err := range []error{(&Term{terminals: terminals}).Ack("term-1", "life", 1), (&Windows{terminals: terminals}).Ack("window-1", "life", 1)} {
+			if (err == nil) != (tc.want == nil) || (tc.want == api.ErrAckAhead && !errors.Is(err, api.ErrAckAhead)) {
+				t.Fatalf("an ack answered %v = %v, want %v", tc.answer, err, tc.want)
+			}
+		}
 	}
 }

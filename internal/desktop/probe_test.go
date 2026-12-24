@@ -141,9 +141,10 @@ func TestRustProbe(t *testing.T) {
 	if got := probe("read", ""); got["data"] != "result:probe 18 45\r\n" || got["replay"] != false {
 		t.Fatal(got)
 	}
-	if err := term.Write(id, encoded("stale\n")); err == nil {
-		t.Fatal("old driver wrote after takeover")
+	if err := term.Reply(id, encoded("stale\n")); err != nil {
+		t.Fatal(err)
 	}
+	drained(t, a.in.terminals, id)
 	if err := windows.Write(shell, encoded("still-driving\n")); err != nil {
 		t.Fatal(err)
 	}

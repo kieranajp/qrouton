@@ -373,3 +373,63 @@ func TestAReplayOfAFinishedConversationCarriesItsExitCode(t *testing.T) {
 		t.Fatalf("replay of a finished conversation = %+v", got)
 	}
 }
+
+// Catches held output that overlaps or misses the live output after it, for
+// either kind of terminal, one that hides the exit held behind it, and a read
+// of a terminal that has closed.
+func TestPacingCatchesUpToWhereLiveOutputResumes(t *testing.T) {
+	argv := []string{"/bin/sh", "-c", "head -c 300000 /dev/zero | tr '\\0' x; printf END; exit 3"}
+	ended := func(t *testing.T, catchUp func(Fill) error) {
+		t.Helper()
+		var tail Output
+		waitFor(t, "the exit", func() bool {
+			if err := catchUp(func(next func(uint64, int) (Output, bool)) {
+				out, more := next(0, 10)
+				if out.ExitCode == nil {
+					return
+				}
+				if !out.Reset || out.Replay || out.Offset != 300003-WindowScrollback || len(out.Data) != 10 || !more {
+					t.Errorf("a client behind the ring got %d bytes from %d, reset %v, more %v", len(out.Data), out.Offset, out.Reset, more)
+				}
+				tail, more = next(300000, 10)
+				if more {
+					t.Error("more after the last byte")
+				}
+			}); err != nil {
+				t.Fatal(err)
+			}
+			return tail.ExitCode != nil
+		})
+		if string(tail.Data) != "END" || tail.Reset || tail.Offset != 300000 || *tail.ExitCode != 3 {
+			t.Fatalf("the tail = %+v", tail)
+		}
+	}
+	t.Run("conversation", func(t *testing.T) {
+		term, state := testTerm(t, func(string, any) {}, t.TempDir(), argv, os.Environ())
+		if err := term.Drive(state.terminal, DefaultSize); err != nil {
+			t.Fatal(err)
+		}
+		ended(t, func(fill Fill) error { return term.CatchUp(state.terminal, fill) })
+		state.stop()
+		if err := term.CatchUp(state.terminal, func(func(uint64, int) (Output, bool)) { t.Error("read a stopped terminal") }); err == nil {
+			t.Fatal("a stopped conversation still caught a client up")
+		}
+	})
+	t.Run("tab", func(t *testing.T) {
+		w, _ := testWindows(t)
+		id, err := w.openWindow(w.shown(), workbench.WindowOptions{Kind: workbench.KindTerminal, Label: "flood", Cwd: t.TempDir(), Command: argv})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := w.Drive(id, DefaultSize); err != nil {
+			t.Fatal(err)
+		}
+		ended(t, func(fill Fill) error { return w.CatchUp(id, fill) })
+		window, _ := w.window(id)
+		terminal, _ := window.terminal()
+		w.discard(id)
+		if err := terminal.stream.catchUp(nil, nil); err != ErrNotFound {
+			t.Fatalf("a closed tab's stream = %v", err)
+		}
+	})
+}

@@ -47,15 +47,13 @@ func TestEvalWorkflowToolsExecuteRequiredStampedCalls(t *testing.T) {
 	}
 	defer cs.Close()
 	tools, err := cs.ListTools(ctx, nil)
-	if err != nil || len(tools.Tools) != 4 {
+	if err != nil || len(tools.Tools) != 3 {
 		t.Fatalf("workflow tools = %+v, %v", tools, err)
 	}
 	for _, call := range []mcp.CallToolParams{
 		{Name: "create_artefact", Arguments: map[string]any{"kind": "research", "title": "Fixture work"}},
 		{Name: "set_summary", Arguments: map[string]any{"stage": "research", "summary": "First summary"}},
 		{Name: "set_summary", Arguments: map[string]any{"stage": "plan", "summary": "Replacement summary"}},
-		{Name: "set_digest", Arguments: map[string]any{"digest": "First digest"}},
-		{Name: "set_digest", Arguments: map[string]any{"digest": "Replacement digest"}},
 	} {
 		result, err := cs.CallTool(ctx, &call)
 		if err != nil || result.IsError {
@@ -63,7 +61,7 @@ func TestEvalWorkflowToolsExecuteRequiredStampedCalls(t *testing.T) {
 		}
 	}
 	manifest, err := session.Load(root)
-	if err != nil || manifest.Summary.Text != "Replacement summary" || manifest.Summary.Stage != "plan" || manifest.Digest.Text != "Replacement digest" {
+	if err != nil || manifest.Summary.Text != "Replacement summary" || manifest.Summary.Stage != "plan" {
 		t.Fatalf("workflow manifest = %+v, %v", manifest, err)
 	}
 	paths, err := filepath.Glob(filepath.Join(root, "thoughts", "shared", "research", "*.md"))

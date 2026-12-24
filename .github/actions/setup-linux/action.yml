@@ -1,7 +1,21 @@
 name: Set up Linux build dependencies
 description: Install native dependencies for Ubuntu checks and packaging.
+inputs:
+  extra-packages:
+    description: Additional apt packages to install alongside the base dependencies.
+    required: false
+    default: ''
 runs:
   using: composite
   steps:
     - shell: bash
-      run: sudo apt-get update && sudo apt-get install -y build-essential pkg-config libgtk-4-dev libwebkitgtk-6.0-dev dpkg-dev desktop-file-utils
+      env:
+        DEBIAN_FRONTEND: noninteractive
+        NEEDRESTART_MODE: l
+        EXTRA_PACKAGES: ${{ inputs.extra-packages }}
+      run: |
+        sudo -E apt-get update -qq
+        sudo -E apt-get install -y --no-install-recommends \
+          -o Dpkg::Options::="--force-unsafe-io" \
+          build-essential pkg-config libgtk-4-dev libwebkitgtk-6.0-dev dpkg-dev desktop-file-utils \
+          $EXTRA_PACKAGES

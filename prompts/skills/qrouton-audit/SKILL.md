@@ -21,8 +21,6 @@ Judge the live code only. The audit forms every finding from the target's code, 
 4. Accept a compact return: the audit path, the finding count per chosen tell, the tools used, and anything the lead could not judge.
 5. Open the audit with `open_file`. Tell the user what it found in a few sentences, and ask them to triage each finding in the pane: Accept, Reject or Defer, each with an optional note. Triage written in chat goes onto the finding's `Triage:` line, in the forms the shape gives.
 
-   {{session-digest}}
-
 Triage does not start Plan. When the user asks to plan the accepted findings, run `qrouton-plan` with the audit's path.
 
 Pass this to the lead, and hold the returned audit to it:

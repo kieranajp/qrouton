@@ -69,11 +69,15 @@ export const SETTINGS_LOAD = "github.com/kieranajp/qrouton/internal/desktop.Sett
 export const SETTINGS_OPEN_CONFIG = "github.com/kieranajp/qrouton/internal/desktop.Settings.OpenConfig";
 export const SETTINGS_RELAUNCH = "github.com/kieranajp/qrouton/internal/desktop.Settings.Relaunch";
 export const SETTINGS_SAVE = "github.com/kieranajp/qrouton/internal/desktop.Settings.Save";
+export const TERM_ACK = "github.com/kieranajp/qrouton/internal/desktop.Term.Ack";
+export const TERM_REPLY = "github.com/kieranajp/qrouton/internal/desktop.Term.Reply";
 export const TERM_RESIZE = "github.com/kieranajp/qrouton/internal/desktop.Term.Resize";
 export const TERM_START = "github.com/kieranajp/qrouton/internal/desktop.Term.Start";
+export const TERM_TAKE = "github.com/kieranajp/qrouton/internal/desktop.Term.Take";
 export const TERM_WRITE = "github.com/kieranajp/qrouton/internal/desktop.Term.Write";
 export const UPDATES_STATUS = "github.com/kieranajp/qrouton/internal/desktop.Updates.Status";
 export const WEB_GL_LOG_RECORD = "github.com/kieranajp/qrouton/internal/desktop.WebGLLog.Record";
+export const WINDOWS_ACK = "github.com/kieranajp/qrouton/internal/desktop.Windows.Ack";
 export const WINDOWS_CLOSE = "github.com/kieranajp/qrouton/internal/desktop.Windows.Close";
 export const WINDOWS_CONTENT = "github.com/kieranajp/qrouton/internal/desktop.Windows.Content";
 export const WINDOWS_FOCUS_ASSET = "github.com/kieranajp/qrouton/internal/desktop.Windows.FocusAsset";
@@ -82,6 +86,7 @@ export const WINDOWS_OPEN_DOCUMENT_AT = "github.com/kieranajp/qrouton/internal/d
 export const WINDOWS_OPEN_SHELL = "github.com/kieranajp/qrouton/internal/desktop.Windows.OpenShell";
 export const WINDOWS_RENDER_DIAGRAMS = "github.com/kieranajp/qrouton/internal/desktop.Windows.RenderDiagrams";
 export const WINDOWS_REORDER = "github.com/kieranajp/qrouton/internal/desktop.Windows.Reorder";
+export const WINDOWS_REPLY = "github.com/kieranajp/qrouton/internal/desktop.Windows.Reply";
 export const WINDOWS_REPORT_VIEWPORT = "github.com/kieranajp/qrouton/internal/desktop.Windows.ReportViewport";
 export const WINDOWS_RESIZE = "github.com/kieranajp/qrouton/internal/desktop.Windows.Resize";
 export const WINDOWS_SAVE_ANSWERS = "github.com/kieranajp/qrouton/internal/desktop.Windows.SaveAnswers";
@@ -91,6 +96,7 @@ export const WINDOWS_SEND_SPEC_ANSWERS = "github.com/kieranajp/qrouton/internal/
 export const WINDOWS_SEND_TODO_UPDATE = "github.com/kieranajp/qrouton/internal/desktop.Windows.SendTodoUpdate";
 export const WINDOWS_START = "github.com/kieranajp/qrouton/internal/desktop.Windows.Start";
 export const WINDOWS_SURFACES = "github.com/kieranajp/qrouton/internal/desktop.Windows.Surfaces";
+export const WINDOWS_TAKE = "github.com/kieranajp/qrouton/internal/desktop.Windows.Take";
 export const WINDOWS_WRITE = "github.com/kieranajp/qrouton/internal/desktop.Windows.Write";
 
 export const AGENT_TREE_EVENT = "agents:tree:";
@@ -105,6 +111,7 @@ export const PRESENTER_NOTES_EVENT = "presenter:notes";
 export const PTY_DATA_EVENT = "pty:data:";
 export const PTY_EXIT_EVENT = "pty:exit:";
 export const REPOS_REFRESH_EVENT = "repos:refresh";
+export const TERMINAL_CONTROL_EVENT = "terminal:control:";
 export const UI_SCALE_EVENT = "ui:scale";
 export const UPDATE_EVENT = "update:status";
 export const WINDOW_CONTENT_EVENT = "window:content:";
@@ -410,6 +417,8 @@ export const DEFAULT_ROOT = "~/work";
 
 export const OLLAMA_URL = "http://127.0.0.1:11434";
 
+export const TERMINAL_ACK_BYTES = 65536;
+
 /** @typedef {"blue"|"sapphire"|"teal"|"green"|"yellow"|"orange"|"red"|"maroon"|"pink"|"mauve"|"lavender"|"grey"} StickerColour */
 /** @type {readonly StickerColour[]} */
 export const STICKER_COLOURS = Object.freeze(["blue", "sapphire", "teal", "green", "yellow", "orange", "red", "maroon", "pink", "mauve", "lavender", "grey"]);
@@ -418,7 +427,7 @@ export const STICKER_COLOURS = Object.freeze(["blue", "sapphire", "teal", "green
 /** @type {readonly StickerSymbol[]} */
 export const STICKER_SYMBOLS = Object.freeze(["star", "bookmark", "question", "exclamation", "dot", "square", "diamond", "triangle", "heart", "bolt", "flag", "check", "cross", "pause"]);
 
-/** @type {{bugReportID: string, bugReportStatus: string, bugReportLabel: string, mode: string, identity: string, branch: string, slug: string, terminal: string, sessions: any[], documents: any[], repositoryDocuments: any[], repos: any[], activity: string, stages: {research: boolean, plan: boolean, implement: boolean}, stagesLive: {research: boolean, plan: boolean, implement: boolean}, root: string, picker: boolean, pickerID: string, welcoming: boolean, placing: boolean, stickers: any[], profiles: any[], sessionSummary: {text: string, stage: string, at: string}, pullRequests: {items: any[], signedOut: boolean}, sessionDigest: {text: string, at: string}, todos: any[], todoDocuments: any[]}} */
+/** @type {{bugReportID: string, bugReportStatus: string, bugReportLabel: string, mode: string, identity: string, branch: string, slug: string, terminal: string, sessions: any[], documents: any[], repositoryDocuments: any[], repos: any[], activity: string, stages: {research: boolean, plan: boolean, implement: boolean}, stagesLive: {research: boolean, plan: boolean, implement: boolean}, root: string, picker: boolean, pickerID: string, welcoming: boolean, placing: boolean, stickers: any[], profiles: any[], sessionSummary: {text: string, stage: string, at: string}, pullRequests: {items: any[], signedOut: boolean}, sessionBrief: {plainText: boolean, text: string, at: string}, todos: any[], todoDocuments: any[]}} */
 export const CHROME_DEFAULTS = {
   bugReportID: "",
   bugReportStatus: "",
@@ -459,7 +468,8 @@ export const CHROME_DEFAULTS = {
     items: [],
     signedOut: false,
   },
-  sessionDigest: {
+  sessionBrief: {
+    plainText: false,
     text: "",
     at: "",
   },

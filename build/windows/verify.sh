@@ -93,6 +93,9 @@ running "$runner" >/dev/null || fail "the runner died with its window"
 for pid in $(powershell -NoProfile -Command "(Get-Process qrouton | Where-Object MainWindowTitle).Id" | tr -d '\r'); do
 	MSYS_NO_PATHCONV=1 taskkill /F /PID "$pid" >/dev/null
 done
-MSYS_NO_PATHCONV=1 taskkill /F /PID "$daemon" >/dev/null
+"$bin" possess stop && fail "a stop without --force ended a working runner"
+running "$runner" >/dev/null || fail "a refused stop ended the runner"
+"$bin" possess stop --force || fail "the daemon would not stop"
+await "the daemon to exit" gone "$daemon"
 await "the runner to die with its daemon" gone "$runner"
 printf 'Verified %s\n' "$archive"

@@ -220,15 +220,19 @@ func dial(connect func(context.Context, string) (net.Conn, error)) (*grpc.Client
 // that has gone. It fails the calls waiting on a client and cancels session
 // starts first: both servers wait for every request, and a start mid-clone
 // would hold them for the whole clone. Only the first call does anything.
-func (p *InProcess) Close() { p.close(false) }
+func (p *InProcess) Close() { p.close(false, core.ErrShuttingDown) }
 
 // Drain lets the settings RPC that requested a handover send its reply.
 // A client that keeps a stream open cannot hold the retired daemon forever.
-func (p *InProcess) Drain() { p.close(true) }
+func (p *InProcess) Drain() { p.close(true, core.ErrShuttingDown) }
 
-func (p *InProcess) close(drain bool) {
+// Stop is Close for a user who asked, which it tells every client first. It
+// drains so that they hear it before the connection goes.
+func (p *InProcess) Stop() { p.close(true, ErrWorkbenchStopped) }
+
+func (p *InProcess) close(drain bool, reason error) {
 	p.once.Do(func() {
-		p.remote.close()
+		p.remote.close(reason)
 		p.core.CancelStarts()
 		p.closeBrowser()
 		if p.Conn != nil {

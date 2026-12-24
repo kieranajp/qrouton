@@ -2,10 +2,12 @@ package launch
 
 import (
 	"os"
+	"os/exec"
 	"path/filepath"
 	"reflect"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/kieranajp/qrouton/internal/workbench"
 )
@@ -154,5 +156,25 @@ func TestWriteSupportStampsNotifyScript(t *testing.T) {
 	}
 	if !strings.Contains(notifyScript, "afplay") || !strings.Contains(notifyScript, `printf '\a'`) {
 		t.Fatal("notify script lacks a player and bell fallback")
+	}
+}
+
+// Catches a sound that needs the session's copy of the script.
+func TestChimeArgvPlaysWithNoScriptOnDisk(t *testing.T) {
+	bin, rung := t.TempDir(), filepath.Join(t.TempDir(), "rung")
+	stubCommand(t, bin, "powershell.exe", `: >`+rung)
+	argv := ChimeArgv()
+	cmd := exec.Command(argv[0], argv[1:]...)
+	cmd.Dir, cmd.Env = t.TempDir(), []string{"PATH=" + bin}
+	if out, err := cmd.CombinedOutput(); err != nil {
+		t.Fatalf("the chime failed: %v\n%s", err, out)
+	}
+	for deadline := time.Now().Add(5 * time.Second); ; time.Sleep(5 * time.Millisecond) {
+		if _, err := os.Stat(rung); err == nil {
+			return
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("no player rang")
+		}
 	}
 }

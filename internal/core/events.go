@@ -41,12 +41,17 @@ type Output struct {
 	// answers the queries in it as if live.
 	First bool
 	// Reset is a replay that does not continue from the offset asked for, or
-	// from what an attach already sent.
+	// from what an attach already sent. On live output it means bytes were skipped.
 	Reset    bool
 	ExitCode *int
 }
 
 type Size struct{ Cols, Rows int }
+
+// Fill sends a client the live output it is owed. next reads at most limit
+// bytes from an offset and reports whether more are held after them. It runs
+// under the terminal's output lock.
+type Fill func(next func(from uint64, limit int) (out Output, more bool))
 
 // Deliver hands a replay to the client that attached, and reports whether a
 // live stream of that client took it.

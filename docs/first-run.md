@@ -4,12 +4,12 @@ First run shows when config.json has no `welcomed` marker and no session is open
 
 ## Build a debug copy
 
-Only one workbench may run per user, found through `/tmp/qrouton-sock/<uid>`. Give the debug copy its own socket directory by building from a detached worktree with `socketRoot` changed:
+Only one workbench may run per user, found through `/tmp/qrouton-sock/<uid>`. Give the debug copy its own socket directory by building from a detached worktree with `userSocketRoot` changed:
 
 ```sh
 git worktree add --detach /tmp/qr-debug HEAD
 cd /tmp/qr-debug
-sed -i '' 's#"/tmp/qrouton-sock"#"/tmp/qrouton-sock-debug"#' internal/workbench/strings.go
+sed -i.bak 's#"/tmp/qrouton-sock"#"/tmp/qrouton-sock-debug"#' internal/workbench/socket.go
 make front
 go build -o /tmp/qr-firstrun/qrouton-debug .
 ```
@@ -37,11 +37,12 @@ After Save, the answers are in `/tmp/qr-firstrun/config/qrouton/config.json`. To
 
 ## Reset and clean up
 
-Quit the copy, then `rm -rf /tmp/qr-firstrun/config/*` and launch again for a fresh first run.
+Quit the copy and stop its daemon with `/tmp/qr-firstrun/qrouton-debug possess stop --force`, then `rm -rf /tmp/qr-firstrun/config/*` and launch again for a fresh first run.
 
 When done:
 
 ```sh
+/tmp/qr-firstrun/qrouton-debug possess stop --force
 rm -rf /tmp/qr-firstrun /tmp/qrouton-sock-debug
 git worktree remove --force /tmp/qr-debug
 ```

@@ -11,6 +11,7 @@ type Launcher interface {
 	OpenText(path string) []string
 	CopyImage(path string) []string
 	CopyFile(path string) []string
+	Chime() []string
 }
 
 // Validator answers the settings panel, which saves neither an editor nothing

@@ -1,8 +1,8 @@
 cask "qrouton" do
-  version "0.18.0"
-  sha256 "fc52a1429db1ff0988d4b1331b415d77536c7e3d52215fe37f3b314fbcb3a383"
+  version "0.19.0"
+  sha256 "ec846f5a50d0d9f27061ab48d9db83abbfabb8fa8b179934ea53734c03c72996"
 
-  url "https://github.com/kieranajp/qrouton/releases/download/v0.18.0/qrouton-0.18.0-macos-universal.zip"
+  url "https://github.com/kieranajp/qrouton/releases/download/v0.19.0/qrouton-0.19.0-macos-universal.zip"
   name "qrouton"
   desc "Multi-repository workspace manager for coding agents"
   homepage "https://github.com/kieranajp/qrouton"

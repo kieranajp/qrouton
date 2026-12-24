@@ -57,7 +57,7 @@ type subscriber struct {
 	*viewState
 	follow       bool
 	queued       atomic.Int64
-	attached     map[string]bool
+	attached     map[string]*feed
 	capabilities []string
 	client       string
 	queue        chan *qroutonv1.Event
@@ -114,7 +114,10 @@ func (h *Hub) publishItem(item backlogged) {
 		}
 	}
 	for _, sub := range h.subs {
-		if terminal && !sub.attached[id] {
+		if terminal {
+			if f := sub.attached[id]; f != nil {
+				h.sendLocked(f, event)
+			}
 			continue
 		}
 		if projected := sub.project(item); projected != nil {
@@ -185,7 +188,7 @@ func (h *Hub) subscribeView(client string, req *qroutonv1.SubscribeRequest) (sub
 	if old := h.subs[client]; old != nil {
 		old.end(ErrStreamReplaced)
 	}
-	sub = &subscriber{attached: map[string]bool{}, client: client, capabilities: known.capabilities, queue: make(chan *qroutonv1.Event, queueSize), done: make(chan struct{}),
+	sub = &subscriber{attached: map[string]*feed{}, client: client, capabilities: known.capabilities, queue: make(chan *qroutonv1.Event, queueSize), done: make(chan struct{}),
 		pending: map[uint64]chan *qroutonv1.CapabilityServiceAnswerRequest{}}
 	h.subs[client] = sub
 	if req.Session != nil || known.view {
@@ -234,8 +237,18 @@ func (h *Hub) streamFor(client string) *subscriber {
 
 func (s *subscriber) end(reason error) {
 	s.pending = nil
+	for _, f := range s.attached {
+		f.stop()
+	}
 	s.reason = reason
 	close(s.done)
+}
+
+func (s *subscriber) forget(id string) {
+	if f := s.attached[id]; f != nil {
+		f.stop()
+		delete(s.attached, id)
+	}
 }
 
 func (h *Hub) dropLocked(sub *subscriber, reason error) {
@@ -282,13 +295,15 @@ func (h *Hub) WindowDiagram(id string, diagram core.RenderedDiagram) {
 }
 
 func (h *Hub) TerminalOutput(kind core.TerminalKind, id string, out core.Output) {
-	event := terminalOutput(kind, id, out)
-	event.GetTerminalOutput().Lifetime = h.lifetime(id)
-	h.publish(event)
+	h.publish(h.output(kind, id, out))
 }
 
 func (h *Hub) TerminalExit(kind core.TerminalKind, id string, code int) {
-	h.publish(&qroutonv1.Event{Payload: &qroutonv1.Event_TerminalExit{TerminalExit: &qroutonv1.TerminalExit{Lifetime: h.lifetime(id), TerminalId: id, Kind: terminalKind(kind), Code: int32(code)}}})
+	h.publish(h.exit(kind, id, code))
+}
+
+func (h *Hub) exit(kind core.TerminalKind, id string, code int) *qroutonv1.Event {
+	return &qroutonv1.Event{Payload: &qroutonv1.Event_TerminalExit{TerminalExit: &qroutonv1.TerminalExit{Lifetime: h.lifetime(id), TerminalId: id, Kind: terminalKind(kind), Code: int32(code)}}}
 }
 
 func (h *Hub) RepositoryRefresh(e core.RefreshEvent) {
@@ -316,6 +331,6 @@ func (h *Hub) TerminalRetired(id string) {
 	defer h.mu.Unlock()
 	delete(h.controls, id)
 	for _, sub := range h.subs {
-		delete(sub.attached, id)
+		sub.forget(id)
 	}
 }

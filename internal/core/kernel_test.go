@@ -1,6 +1,7 @@
 package core
 
 import (
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -75,6 +76,34 @@ func TestQuittingStopsTabsBeforeSessions(t *testing.T) {
 	}
 	if strings.Join(strings.Fields(string(got)), " ") != "tab session" {
 		t.Fatalf("quitting stopped %q, want the tab before the session", strings.Fields(string(got)))
+	}
+}
+
+// Catches shells that ignore SIGTERM, as an interactive one does, each adding a
+// grace of its own to a quit.
+func TestQuittingWaitsOneGraceForEveryStubbornTab(t *testing.T) {
+	r := newFakeClient()
+	opts, _ := testOptions(t)
+	c := testWorkbench(t, r, opts)
+	startWorkbench(t, c, opts)
+	state, ready := shownSession(t, c.Sessions), t.TempDir()
+	const tabs = 4
+	for i := range tabs {
+		marker := filepath.Join(ready, fmt.Sprint(i))
+		tab, err := c.Windows.openWindow(state, workbench.WindowOptions{Kind: workbench.KindTerminal, Label: "tab", Cwd: t.TempDir(),
+			Command: []string{"/bin/sh", "-c", "trap '' TERM HUP; touch " + marker + "; while :; do sleep 0.05; done"}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := attachTab(c.Windows, nil, tab, 80, 24); err != nil {
+			t.Fatal(err)
+		}
+		waitFor(t, "the tab's trap", func() bool { _, err := os.Stat(marker); return err == nil })
+	}
+	began := time.Now()
+	c.Shutdown()
+	if took := time.Since(began); took >= 2*terminateGrace+terminateGrace/2 {
+		t.Fatalf("%d stubborn tabs took %v to stop", tabs, took)
 	}
 }
 

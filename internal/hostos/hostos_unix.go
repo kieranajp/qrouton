@@ -56,9 +56,6 @@ func AddressInUse(err error) bool { return errors.Is(err, syscall.EADDRINUSE) }
 // ConnectionRefused reports a dial that found nothing listening.
 func ConnectionRefused(err error) bool { return errors.Is(err, syscall.ECONNREFUSED) }
 
-// MkdirPrivate makes dir one that only this user can reach.
-func MkdirPrivate(dir string) error { return os.MkdirAll(dir, 0o700) }
-
 // OnlyOurs reports whether dir is this user's and closed to every other.
 func OnlyOurs(dir string) bool {
 	info, err := os.Lstat(dir)

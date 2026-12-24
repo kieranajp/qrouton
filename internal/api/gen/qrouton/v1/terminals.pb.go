@@ -127,7 +127,9 @@ type AttachRequest struct {
 	TerminalId string                 `protobuf:"bytes,1,opt,name=terminal_id,json=terminalId,proto3" json:"terminal_id,omitempty"`
 	FromOffset *uint64                `protobuf:"varint,3,opt,name=from_offset,json=fromOffset,proto3,oneof" json:"from_offset,omitempty"`
 	// Required when resuming by offset. A fresh attach can omit it.
-	Lifetime      string `protobuf:"bytes,4,opt,name=lifetime,proto3" json:"lifetime,omitempty"`
+	Lifetime string `protobuf:"bytes,4,opt,name=lifetime,proto3" json:"lifetime,omitempty"`
+	// The client will call Ack. Without it, sending output acknowledges it.
+	Acks          bool `protobuf:"varint,5,opt,name=acks,proto3" json:"acks,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -183,6 +185,110 @@ func (x *AttachRequest) GetLifetime() string {
 	return ""
 }
 
+func (x *AttachRequest) GetAcks() bool {
+	if x != nil {
+		return x.Acks
+	}
+	return false
+}
+
+type AckRequest struct {
+	state      protoimpl.MessageState `protogen:"open.v1"`
+	TerminalId string                 `protobuf:"bytes,1,opt,name=terminal_id,json=terminalId,proto3" json:"terminal_id,omitempty"`
+	Lifetime   string                 `protobuf:"bytes,2,opt,name=lifetime,proto3" json:"lifetime,omitempty"`
+	// Everything before offset is drawn. A late or repeated one changes nothing.
+	Offset        uint64 `protobuf:"varint,3,opt,name=offset,proto3" json:"offset,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *AckRequest) Reset() {
+	*x = AckRequest{}
+	mi := &file_qrouton_v1_terminals_proto_msgTypes[2]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *AckRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*AckRequest) ProtoMessage() {}
+
+func (x *AckRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_qrouton_v1_terminals_proto_msgTypes[2]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use AckRequest.ProtoReflect.Descriptor instead.
+func (*AckRequest) Descriptor() ([]byte, []int) {
+	return file_qrouton_v1_terminals_proto_rawDescGZIP(), []int{2}
+}
+
+func (x *AckRequest) GetTerminalId() string {
+	if x != nil {
+		return x.TerminalId
+	}
+	return ""
+}
+
+func (x *AckRequest) GetLifetime() string {
+	if x != nil {
+		return x.Lifetime
+	}
+	return ""
+}
+
+func (x *AckRequest) GetOffset() uint64 {
+	if x != nil {
+		return x.Offset
+	}
+	return 0
+}
+
+type AckResponse struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *AckResponse) Reset() {
+	*x = AckResponse{}
+	mi := &file_qrouton_v1_terminals_proto_msgTypes[3]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *AckResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*AckResponse) ProtoMessage() {}
+
+func (x *AckResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_qrouton_v1_terminals_proto_msgTypes[3]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use AckResponse.ProtoReflect.Descriptor instead.
+func (*AckResponse) Descriptor() ([]byte, []int) {
+	return file_qrouton_v1_terminals_proto_rawDescGZIP(), []int{3}
+}
+
 type AttachResponse struct {
 	state    protoimpl.MessageState `protogen:"open.v1"`
 	Lifetime string                 `protobuf:"bytes,1,opt,name=lifetime,proto3" json:"lifetime,omitempty"`
@@ -195,7 +301,7 @@ type AttachResponse struct {
 
 func (x *AttachResponse) Reset() {
 	*x = AttachResponse{}
-	mi := &file_qrouton_v1_terminals_proto_msgTypes[2]
+	mi := &file_qrouton_v1_terminals_proto_msgTypes[4]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -207,7 +313,7 @@ func (x *AttachResponse) String() string {
 func (*AttachResponse) ProtoMessage() {}
 
 func (x *AttachResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_qrouton_v1_terminals_proto_msgTypes[2]
+	mi := &file_qrouton_v1_terminals_proto_msgTypes[4]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -220,7 +326,7 @@ func (x *AttachResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use AttachResponse.ProtoReflect.Descriptor instead.
 func (*AttachResponse) Descriptor() ([]byte, []int) {
-	return file_qrouton_v1_terminals_proto_rawDescGZIP(), []int{2}
+	return file_qrouton_v1_terminals_proto_rawDescGZIP(), []int{4}
 }
 
 func (x *AttachResponse) GetLifetime() string {
@@ -254,7 +360,7 @@ type DetachRequest struct {
 
 func (x *DetachRequest) Reset() {
 	*x = DetachRequest{}
-	mi := &file_qrouton_v1_terminals_proto_msgTypes[3]
+	mi := &file_qrouton_v1_terminals_proto_msgTypes[5]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -266,7 +372,7 @@ func (x *DetachRequest) String() string {
 func (*DetachRequest) ProtoMessage() {}
 
 func (x *DetachRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_qrouton_v1_terminals_proto_msgTypes[3]
+	mi := &file_qrouton_v1_terminals_proto_msgTypes[5]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -279,7 +385,7 @@ func (x *DetachRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use DetachRequest.ProtoReflect.Descriptor instead.
 func (*DetachRequest) Descriptor() ([]byte, []int) {
-	return file_qrouton_v1_terminals_proto_rawDescGZIP(), []int{3}
+	return file_qrouton_v1_terminals_proto_rawDescGZIP(), []int{5}
 }
 
 func (x *DetachRequest) GetTerminalId() string {
@@ -304,7 +410,7 @@ type DetachResponse struct {
 
 func (x *DetachResponse) Reset() {
 	*x = DetachResponse{}
-	mi := &file_qrouton_v1_terminals_proto_msgTypes[4]
+	mi := &file_qrouton_v1_terminals_proto_msgTypes[6]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -316,7 +422,7 @@ func (x *DetachResponse) String() string {
 func (*DetachResponse) ProtoMessage() {}
 
 func (x *DetachResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_qrouton_v1_terminals_proto_msgTypes[4]
+	mi := &file_qrouton_v1_terminals_proto_msgTypes[6]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -329,7 +435,7 @@ func (x *DetachResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use DetachResponse.ProtoReflect.Descriptor instead.
 func (*DetachResponse) Descriptor() ([]byte, []int) {
-	return file_qrouton_v1_terminals_proto_rawDescGZIP(), []int{4}
+	return file_qrouton_v1_terminals_proto_rawDescGZIP(), []int{6}
 }
 
 type AcquireControlRequest struct {
@@ -344,7 +450,7 @@ type AcquireControlRequest struct {
 
 func (x *AcquireControlRequest) Reset() {
 	*x = AcquireControlRequest{}
-	mi := &file_qrouton_v1_terminals_proto_msgTypes[5]
+	mi := &file_qrouton_v1_terminals_proto_msgTypes[7]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -356,7 +462,7 @@ func (x *AcquireControlRequest) String() string {
 func (*AcquireControlRequest) ProtoMessage() {}
 
 func (x *AcquireControlRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_qrouton_v1_terminals_proto_msgTypes[5]
+	mi := &file_qrouton_v1_terminals_proto_msgTypes[7]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -369,7 +475,7 @@ func (x *AcquireControlRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use AcquireControlRequest.ProtoReflect.Descriptor instead.
 func (*AcquireControlRequest) Descriptor() ([]byte, []int) {
-	return file_qrouton_v1_terminals_proto_rawDescGZIP(), []int{5}
+	return file_qrouton_v1_terminals_proto_rawDescGZIP(), []int{7}
 }
 
 func (x *AcquireControlRequest) GetTerminalId() string {
@@ -410,7 +516,7 @@ type AcquireControlResponse struct {
 
 func (x *AcquireControlResponse) Reset() {
 	*x = AcquireControlResponse{}
-	mi := &file_qrouton_v1_terminals_proto_msgTypes[6]
+	mi := &file_qrouton_v1_terminals_proto_msgTypes[8]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -422,7 +528,7 @@ func (x *AcquireControlResponse) String() string {
 func (*AcquireControlResponse) ProtoMessage() {}
 
 func (x *AcquireControlResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_qrouton_v1_terminals_proto_msgTypes[6]
+	mi := &file_qrouton_v1_terminals_proto_msgTypes[8]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -435,7 +541,7 @@ func (x *AcquireControlResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use AcquireControlResponse.ProtoReflect.Descriptor instead.
 func (*AcquireControlResponse) Descriptor() ([]byte, []int) {
-	return file_qrouton_v1_terminals_proto_rawDescGZIP(), []int{6}
+	return file_qrouton_v1_terminals_proto_rawDescGZIP(), []int{8}
 }
 
 func (x *AcquireControlResponse) GetGeneration() uint64 {
@@ -463,7 +569,7 @@ type ReleaseControlRequest struct {
 
 func (x *ReleaseControlRequest) Reset() {
 	*x = ReleaseControlRequest{}
-	mi := &file_qrouton_v1_terminals_proto_msgTypes[7]
+	mi := &file_qrouton_v1_terminals_proto_msgTypes[9]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -475,7 +581,7 @@ func (x *ReleaseControlRequest) String() string {
 func (*ReleaseControlRequest) ProtoMessage() {}
 
 func (x *ReleaseControlRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_qrouton_v1_terminals_proto_msgTypes[7]
+	mi := &file_qrouton_v1_terminals_proto_msgTypes[9]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -488,7 +594,7 @@ func (x *ReleaseControlRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ReleaseControlRequest.ProtoReflect.Descriptor instead.
 func (*ReleaseControlRequest) Descriptor() ([]byte, []int) {
-	return file_qrouton_v1_terminals_proto_rawDescGZIP(), []int{7}
+	return file_qrouton_v1_terminals_proto_rawDescGZIP(), []int{9}
 }
 
 func (x *ReleaseControlRequest) GetTerminalId() string {
@@ -520,7 +626,7 @@ type ReleaseControlResponse struct {
 
 func (x *ReleaseControlResponse) Reset() {
 	*x = ReleaseControlResponse{}
-	mi := &file_qrouton_v1_terminals_proto_msgTypes[8]
+	mi := &file_qrouton_v1_terminals_proto_msgTypes[10]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -532,7 +638,7 @@ func (x *ReleaseControlResponse) String() string {
 func (*ReleaseControlResponse) ProtoMessage() {}
 
 func (x *ReleaseControlResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_qrouton_v1_terminals_proto_msgTypes[8]
+	mi := &file_qrouton_v1_terminals_proto_msgTypes[10]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -545,11 +651,12 @@ func (x *ReleaseControlResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ReleaseControlResponse.ProtoReflect.Descriptor instead.
 func (*ReleaseControlResponse) Descriptor() ([]byte, []int) {
-	return file_qrouton_v1_terminals_proto_rawDescGZIP(), []int{8}
+	return file_qrouton_v1_terminals_proto_rawDescGZIP(), []int{10}
 }
 
 // TerminalControl is private to the receiving stream. Generation is zero
-// unless this client drives the terminal. Controlled says anyone drives it.
+// unless this client drives the terminal. Controlled says anyone drives it. It
+// is also sent when only the size changes, always before the program is resized.
 type TerminalControl struct {
 	state      protoimpl.MessageState `protogen:"open.v1"`
 	TerminalId string                 `protobuf:"bytes,1,opt,name=terminal_id,json=terminalId,proto3" json:"terminal_id,omitempty"`
@@ -557,14 +664,16 @@ type TerminalControl struct {
 	Generation uint64                 `protobuf:"varint,3,opt,name=generation,proto3" json:"generation,omitempty"`
 	Controlled bool                   `protobuf:"varint,4,opt,name=controlled,proto3" json:"controlled,omitempty"`
 	// Order notifications against Attach and AcquireControl replies.
-	Revision      uint64 `protobuf:"varint,5,opt,name=revision,proto3" json:"revision,omitempty"`
+	Revision uint64 `protobuf:"varint,5,opt,name=revision,proto3" json:"revision,omitempty"`
+	// Absent until someone has driven the terminal.
+	Size          *TerminalSize `protobuf:"bytes,6,opt,name=size,proto3" json:"size,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
 
 func (x *TerminalControl) Reset() {
 	*x = TerminalControl{}
-	mi := &file_qrouton_v1_terminals_proto_msgTypes[9]
+	mi := &file_qrouton_v1_terminals_proto_msgTypes[11]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -576,7 +685,7 @@ func (x *TerminalControl) String() string {
 func (*TerminalControl) ProtoMessage() {}
 
 func (x *TerminalControl) ProtoReflect() protoreflect.Message {
-	mi := &file_qrouton_v1_terminals_proto_msgTypes[9]
+	mi := &file_qrouton_v1_terminals_proto_msgTypes[11]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -589,7 +698,7 @@ func (x *TerminalControl) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use TerminalControl.ProtoReflect.Descriptor instead.
 func (*TerminalControl) Descriptor() ([]byte, []int) {
-	return file_qrouton_v1_terminals_proto_rawDescGZIP(), []int{9}
+	return file_qrouton_v1_terminals_proto_rawDescGZIP(), []int{11}
 }
 
 func (x *TerminalControl) GetTerminalId() string {
@@ -627,6 +736,13 @@ func (x *TerminalControl) GetRevision() uint64 {
 	return 0
 }
 
+func (x *TerminalControl) GetSize() *TerminalSize {
+	if x != nil {
+		return x.Size
+	}
+	return nil
+}
+
 type WriteRequest struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	TerminalId    string                 `protobuf:"bytes,1,opt,name=terminal_id,json=terminalId,proto3" json:"terminal_id,omitempty"`
@@ -639,7 +755,7 @@ type WriteRequest struct {
 
 func (x *WriteRequest) Reset() {
 	*x = WriteRequest{}
-	mi := &file_qrouton_v1_terminals_proto_msgTypes[10]
+	mi := &file_qrouton_v1_terminals_proto_msgTypes[12]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -651,7 +767,7 @@ func (x *WriteRequest) String() string {
 func (*WriteRequest) ProtoMessage() {}
 
 func (x *WriteRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_qrouton_v1_terminals_proto_msgTypes[10]
+	mi := &file_qrouton_v1_terminals_proto_msgTypes[12]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -664,7 +780,7 @@ func (x *WriteRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use WriteRequest.ProtoReflect.Descriptor instead.
 func (*WriteRequest) Descriptor() ([]byte, []int) {
-	return file_qrouton_v1_terminals_proto_rawDescGZIP(), []int{10}
+	return file_qrouton_v1_terminals_proto_rawDescGZIP(), []int{12}
 }
 
 func (x *WriteRequest) GetTerminalId() string {
@@ -703,7 +819,7 @@ type WriteResponse struct {
 
 func (x *WriteResponse) Reset() {
 	*x = WriteResponse{}
-	mi := &file_qrouton_v1_terminals_proto_msgTypes[11]
+	mi := &file_qrouton_v1_terminals_proto_msgTypes[13]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -715,7 +831,7 @@ func (x *WriteResponse) String() string {
 func (*WriteResponse) ProtoMessage() {}
 
 func (x *WriteResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_qrouton_v1_terminals_proto_msgTypes[11]
+	mi := &file_qrouton_v1_terminals_proto_msgTypes[13]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -728,7 +844,7 @@ func (x *WriteResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use WriteResponse.ProtoReflect.Descriptor instead.
 func (*WriteResponse) Descriptor() ([]byte, []int) {
-	return file_qrouton_v1_terminals_proto_rawDescGZIP(), []int{11}
+	return file_qrouton_v1_terminals_proto_rawDescGZIP(), []int{13}
 }
 
 type ResizeRequest struct {
@@ -743,7 +859,7 @@ type ResizeRequest struct {
 
 func (x *ResizeRequest) Reset() {
 	*x = ResizeRequest{}
-	mi := &file_qrouton_v1_terminals_proto_msgTypes[12]
+	mi := &file_qrouton_v1_terminals_proto_msgTypes[14]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -755,7 +871,7 @@ func (x *ResizeRequest) String() string {
 func (*ResizeRequest) ProtoMessage() {}
 
 func (x *ResizeRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_qrouton_v1_terminals_proto_msgTypes[12]
+	mi := &file_qrouton_v1_terminals_proto_msgTypes[14]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -768,7 +884,7 @@ func (x *ResizeRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ResizeRequest.ProtoReflect.Descriptor instead.
 func (*ResizeRequest) Descriptor() ([]byte, []int) {
-	return file_qrouton_v1_terminals_proto_rawDescGZIP(), []int{12}
+	return file_qrouton_v1_terminals_proto_rawDescGZIP(), []int{14}
 }
 
 func (x *ResizeRequest) GetTerminalId() string {
@@ -807,7 +923,7 @@ type ResizeResponse struct {
 
 func (x *ResizeResponse) Reset() {
 	*x = ResizeResponse{}
-	mi := &file_qrouton_v1_terminals_proto_msgTypes[13]
+	mi := &file_qrouton_v1_terminals_proto_msgTypes[15]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -819,7 +935,7 @@ func (x *ResizeResponse) String() string {
 func (*ResizeResponse) ProtoMessage() {}
 
 func (x *ResizeResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_qrouton_v1_terminals_proto_msgTypes[13]
+	mi := &file_qrouton_v1_terminals_proto_msgTypes[15]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -832,7 +948,7 @@ func (x *ResizeResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ResizeResponse.ProtoReflect.Descriptor instead.
 func (*ResizeResponse) Descriptor() ([]byte, []int) {
-	return file_qrouton_v1_terminals_proto_rawDescGZIP(), []int{13}
+	return file_qrouton_v1_terminals_proto_rawDescGZIP(), []int{15}
 }
 
 type SessionRequest struct {
@@ -844,7 +960,7 @@ type SessionRequest struct {
 
 func (x *SessionRequest) Reset() {
 	*x = SessionRequest{}
-	mi := &file_qrouton_v1_terminals_proto_msgTypes[14]
+	mi := &file_qrouton_v1_terminals_proto_msgTypes[16]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -856,7 +972,7 @@ func (x *SessionRequest) String() string {
 func (*SessionRequest) ProtoMessage() {}
 
 func (x *SessionRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_qrouton_v1_terminals_proto_msgTypes[14]
+	mi := &file_qrouton_v1_terminals_proto_msgTypes[16]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -869,7 +985,7 @@ func (x *SessionRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use SessionRequest.ProtoReflect.Descriptor instead.
 func (*SessionRequest) Descriptor() ([]byte, []int) {
-	return file_qrouton_v1_terminals_proto_rawDescGZIP(), []int{14}
+	return file_qrouton_v1_terminals_proto_rawDescGZIP(), []int{16}
 }
 
 func (x *SessionRequest) GetTerminalId() string {
@@ -889,7 +1005,7 @@ type SessionResponse struct {
 
 func (x *SessionResponse) Reset() {
 	*x = SessionResponse{}
-	mi := &file_qrouton_v1_terminals_proto_msgTypes[15]
+	mi := &file_qrouton_v1_terminals_proto_msgTypes[17]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -901,7 +1017,7 @@ func (x *SessionResponse) String() string {
 func (*SessionResponse) ProtoMessage() {}
 
 func (x *SessionResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_qrouton_v1_terminals_proto_msgTypes[15]
+	mi := &file_qrouton_v1_terminals_proto_msgTypes[17]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -914,7 +1030,7 @@ func (x *SessionResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use SessionResponse.ProtoReflect.Descriptor instead.
 func (*SessionResponse) Descriptor() ([]byte, []int) {
-	return file_qrouton_v1_terminals_proto_rawDescGZIP(), []int{15}
+	return file_qrouton_v1_terminals_proto_rawDescGZIP(), []int{17}
 }
 
 func (x *SessionResponse) GetSlug() string {
@@ -932,7 +1048,8 @@ func (x *SessionResponse) GetConversationId() string {
 }
 
 // TerminalOutput is one stretch of a terminal's output. offset is where data
-// starts in everything the terminal has written.
+// starts in everything the terminal has written. Live output with no data asks
+// a client that acknowledges to do so now, whatever it last sent.
 type TerminalOutput struct {
 	state      protoimpl.MessageState `protogen:"open.v1"`
 	TerminalId string                 `protobuf:"bytes,1,opt,name=terminal_id,json=terminalId,proto3" json:"terminal_id,omitempty"`
@@ -940,9 +1057,11 @@ type TerminalOutput struct {
 	Data       []byte                 `protobuf:"bytes,3,opt,name=data,json=encoded,proto3" json:"data,omitempty"`
 	Replay     bool                   `protobuf:"varint,4,opt,name=replay,proto3" json:"replay,omitempty"`
 	// A replay to the terminal's first driver, which answers the queries in it.
-	First         bool   `protobuf:"varint,5,opt,name=first,proto3" json:"first,omitempty"`
-	ExitCode      *int32 `protobuf:"varint,6,opt,name=exit_code,proto3,oneof" json:"exit_code,omitempty"`
-	Offset        uint64 `protobuf:"varint,7,opt,name=offset,proto3" json:"offset,omitempty"`
+	First    bool   `protobuf:"varint,5,opt,name=first,proto3" json:"first,omitempty"`
+	ExitCode *int32 `protobuf:"varint,6,opt,name=exit_code,proto3,oneof" json:"exit_code,omitempty"`
+	Offset   uint64 `protobuf:"varint,7,opt,name=offset,proto3" json:"offset,omitempty"`
+	// A replay that does not continue from the offset asked for. Without replay,
+	// live output that skips bytes the client never got.
 	Reset_        bool   `protobuf:"varint,8,opt,name=reset,proto3" json:"reset,omitempty"`
 	Lifetime      string `protobuf:"bytes,9,opt,name=lifetime,proto3" json:"lifetime,omitempty"`
 	unknownFields protoimpl.UnknownFields
@@ -951,7 +1070,7 @@ type TerminalOutput struct {
 
 func (x *TerminalOutput) Reset() {
 	*x = TerminalOutput{}
-	mi := &file_qrouton_v1_terminals_proto_msgTypes[16]
+	mi := &file_qrouton_v1_terminals_proto_msgTypes[18]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -963,7 +1082,7 @@ func (x *TerminalOutput) String() string {
 func (*TerminalOutput) ProtoMessage() {}
 
 func (x *TerminalOutput) ProtoReflect() protoreflect.Message {
-	mi := &file_qrouton_v1_terminals_proto_msgTypes[16]
+	mi := &file_qrouton_v1_terminals_proto_msgTypes[18]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -976,7 +1095,7 @@ func (x *TerminalOutput) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use TerminalOutput.ProtoReflect.Descriptor instead.
 func (*TerminalOutput) Descriptor() ([]byte, []int) {
-	return file_qrouton_v1_terminals_proto_rawDescGZIP(), []int{16}
+	return file_qrouton_v1_terminals_proto_rawDescGZIP(), []int{18}
 }
 
 func (x *TerminalOutput) GetTerminalId() string {
@@ -1054,7 +1173,7 @@ type TerminalExit struct {
 
 func (x *TerminalExit) Reset() {
 	*x = TerminalExit{}
-	mi := &file_qrouton_v1_terminals_proto_msgTypes[17]
+	mi := &file_qrouton_v1_terminals_proto_msgTypes[19]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1066,7 +1185,7 @@ func (x *TerminalExit) String() string {
 func (*TerminalExit) ProtoMessage() {}
 
 func (x *TerminalExit) ProtoReflect() protoreflect.Message {
-	mi := &file_qrouton_v1_terminals_proto_msgTypes[17]
+	mi := &file_qrouton_v1_terminals_proto_msgTypes[19]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1079,7 +1198,7 @@ func (x *TerminalExit) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use TerminalExit.ProtoReflect.Descriptor instead.
 func (*TerminalExit) Descriptor() ([]byte, []int) {
-	return file_qrouton_v1_terminals_proto_rawDescGZIP(), []int{17}
+	return file_qrouton_v1_terminals_proto_rawDescGZIP(), []int{19}
 }
 
 func (x *TerminalExit) GetTerminalId() string {
@@ -1118,14 +1237,22 @@ const file_qrouton_v1_terminals_proto_rawDesc = "" +
 	"qrouton.v1\"6\n" +
 	"\fTerminalSize\x12\x12\n" +
 	"\x04cols\x18\x01 \x01(\x05R\x04cols\x12\x12\n" +
-	"\x04rows\x18\x02 \x01(\x05R\x04rows\"\x8e\x01\n" +
+	"\x04rows\x18\x02 \x01(\x05R\x04rows\"\xa2\x01\n" +
 	"\rAttachRequest\x12\x1f\n" +
 	"\vterminal_id\x18\x01 \x01(\tR\n" +
 	"terminalId\x12$\n" +
 	"\vfrom_offset\x18\x03 \x01(\x04H\x00R\n" +
 	"fromOffset\x88\x01\x01\x12\x1a\n" +
-	"\blifetime\x18\x04 \x01(\tR\blifetimeB\x0e\n" +
-	"\f_from_offsetJ\x04\b\x02\x10\x03R\x04size\"h\n" +
+	"\blifetime\x18\x04 \x01(\tR\blifetime\x12\x12\n" +
+	"\x04acks\x18\x05 \x01(\bR\x04acksB\x0e\n" +
+	"\f_from_offsetJ\x04\b\x02\x10\x03R\x04size\"a\n" +
+	"\n" +
+	"AckRequest\x12\x1f\n" +
+	"\vterminal_id\x18\x01 \x01(\tR\n" +
+	"terminalId\x12\x1a\n" +
+	"\blifetime\x18\x02 \x01(\tR\blifetime\x12\x16\n" +
+	"\x06offset\x18\x03 \x01(\x04R\x06offset\"\r\n" +
+	"\vAckResponse\"h\n" +
 	"\x0eAttachResponse\x12\x1a\n" +
 	"\blifetime\x18\x01 \x01(\tR\blifetime\x12\x1e\n" +
 	"\n" +
@@ -1155,7 +1282,7 @@ const file_qrouton_v1_terminals_proto_rawDesc = "" +
 	"\n" +
 	"generation\x18\x03 \x01(\x04R\n" +
 	"generation\"\x18\n" +
-	"\x16ReleaseControlResponse\"\xaa\x01\n" +
+	"\x16ReleaseControlResponse\"\xd8\x01\n" +
 	"\x0fTerminalControl\x12\x1f\n" +
 	"\vterminal_id\x18\x01 \x01(\tR\n" +
 	"terminalId\x12\x1a\n" +
@@ -1166,7 +1293,8 @@ const file_qrouton_v1_terminals_proto_rawDesc = "" +
 	"\n" +
 	"controlled\x18\x04 \x01(\bR\n" +
 	"controlled\x12\x1a\n" +
-	"\brevision\x18\x05 \x01(\x04R\brevision\"\x7f\n" +
+	"\brevision\x18\x05 \x01(\x04R\brevision\x12,\n" +
+	"\x04size\x18\x06 \x01(\v2\x18.qrouton.v1.TerminalSizeR\x04size\"\x7f\n" +
 	"\fWriteRequest\x12\x1f\n" +
 	"\vterminal_id\x18\x01 \x01(\tR\n" +
 	"terminalId\x12\x12\n" +
@@ -1213,9 +1341,10 @@ const file_qrouton_v1_terminals_proto_rawDesc = "" +
 	"\fTerminalKind\x12\x1d\n" +
 	"\x19TERMINAL_KIND_UNSPECIFIED\x10\x00\x12\x1e\n" +
 	"\x1aTERMINAL_KIND_CONVERSATION\x10\x01\x12\x15\n" +
-	"\x11TERMINAL_KIND_TAB\x10\x022\x88\x04\n" +
+	"\x11TERMINAL_KIND_TAB\x10\x022\xc0\x04\n" +
 	"\x0fTerminalService\x12?\n" +
-	"\x06Attach\x12\x19.qrouton.v1.AttachRequest\x1a\x1a.qrouton.v1.AttachResponse\x12?\n" +
+	"\x06Attach\x12\x19.qrouton.v1.AttachRequest\x1a\x1a.qrouton.v1.AttachResponse\x126\n" +
+	"\x03Ack\x12\x16.qrouton.v1.AckRequest\x1a\x17.qrouton.v1.AckResponse\x12?\n" +
 	"\x06Detach\x12\x19.qrouton.v1.DetachRequest\x1a\x1a.qrouton.v1.DetachResponse\x12W\n" +
 	"\x0eAcquireControl\x12!.qrouton.v1.AcquireControlRequest\x1a\".qrouton.v1.AcquireControlResponse\x12W\n" +
 	"\x0eReleaseControl\x12!.qrouton.v1.ReleaseControlRequest\x1a\".qrouton.v1.ReleaseControlResponse\x12<\n" +
@@ -1236,52 +1365,57 @@ func file_qrouton_v1_terminals_proto_rawDescGZIP() []byte {
 }
 
 var file_qrouton_v1_terminals_proto_enumTypes = make([]protoimpl.EnumInfo, 1)
-var file_qrouton_v1_terminals_proto_msgTypes = make([]protoimpl.MessageInfo, 18)
+var file_qrouton_v1_terminals_proto_msgTypes = make([]protoimpl.MessageInfo, 20)
 var file_qrouton_v1_terminals_proto_goTypes = []any{
 	(TerminalKind)(0),              // 0: qrouton.v1.TerminalKind
 	(*TerminalSize)(nil),           // 1: qrouton.v1.TerminalSize
 	(*AttachRequest)(nil),          // 2: qrouton.v1.AttachRequest
-	(*AttachResponse)(nil),         // 3: qrouton.v1.AttachResponse
-	(*DetachRequest)(nil),          // 4: qrouton.v1.DetachRequest
-	(*DetachResponse)(nil),         // 5: qrouton.v1.DetachResponse
-	(*AcquireControlRequest)(nil),  // 6: qrouton.v1.AcquireControlRequest
-	(*AcquireControlResponse)(nil), // 7: qrouton.v1.AcquireControlResponse
-	(*ReleaseControlRequest)(nil),  // 8: qrouton.v1.ReleaseControlRequest
-	(*ReleaseControlResponse)(nil), // 9: qrouton.v1.ReleaseControlResponse
-	(*TerminalControl)(nil),        // 10: qrouton.v1.TerminalControl
-	(*WriteRequest)(nil),           // 11: qrouton.v1.WriteRequest
-	(*WriteResponse)(nil),          // 12: qrouton.v1.WriteResponse
-	(*ResizeRequest)(nil),          // 13: qrouton.v1.ResizeRequest
-	(*ResizeResponse)(nil),         // 14: qrouton.v1.ResizeResponse
-	(*SessionRequest)(nil),         // 15: qrouton.v1.SessionRequest
-	(*SessionResponse)(nil),        // 16: qrouton.v1.SessionResponse
-	(*TerminalOutput)(nil),         // 17: qrouton.v1.TerminalOutput
-	(*TerminalExit)(nil),           // 18: qrouton.v1.TerminalExit
+	(*AckRequest)(nil),             // 3: qrouton.v1.AckRequest
+	(*AckResponse)(nil),            // 4: qrouton.v1.AckResponse
+	(*AttachResponse)(nil),         // 5: qrouton.v1.AttachResponse
+	(*DetachRequest)(nil),          // 6: qrouton.v1.DetachRequest
+	(*DetachResponse)(nil),         // 7: qrouton.v1.DetachResponse
+	(*AcquireControlRequest)(nil),  // 8: qrouton.v1.AcquireControlRequest
+	(*AcquireControlResponse)(nil), // 9: qrouton.v1.AcquireControlResponse
+	(*ReleaseControlRequest)(nil),  // 10: qrouton.v1.ReleaseControlRequest
+	(*ReleaseControlResponse)(nil), // 11: qrouton.v1.ReleaseControlResponse
+	(*TerminalControl)(nil),        // 12: qrouton.v1.TerminalControl
+	(*WriteRequest)(nil),           // 13: qrouton.v1.WriteRequest
+	(*WriteResponse)(nil),          // 14: qrouton.v1.WriteResponse
+	(*ResizeRequest)(nil),          // 15: qrouton.v1.ResizeRequest
+	(*ResizeResponse)(nil),         // 16: qrouton.v1.ResizeResponse
+	(*SessionRequest)(nil),         // 17: qrouton.v1.SessionRequest
+	(*SessionResponse)(nil),        // 18: qrouton.v1.SessionResponse
+	(*TerminalOutput)(nil),         // 19: qrouton.v1.TerminalOutput
+	(*TerminalExit)(nil),           // 20: qrouton.v1.TerminalExit
 }
 var file_qrouton_v1_terminals_proto_depIdxs = []int32{
 	1,  // 0: qrouton.v1.AcquireControlRequest.size:type_name -> qrouton.v1.TerminalSize
-	1,  // 1: qrouton.v1.ResizeRequest.size:type_name -> qrouton.v1.TerminalSize
-	0,  // 2: qrouton.v1.TerminalOutput.kind:type_name -> qrouton.v1.TerminalKind
-	0,  // 3: qrouton.v1.TerminalExit.kind:type_name -> qrouton.v1.TerminalKind
-	2,  // 4: qrouton.v1.TerminalService.Attach:input_type -> qrouton.v1.AttachRequest
-	4,  // 5: qrouton.v1.TerminalService.Detach:input_type -> qrouton.v1.DetachRequest
-	6,  // 6: qrouton.v1.TerminalService.AcquireControl:input_type -> qrouton.v1.AcquireControlRequest
-	8,  // 7: qrouton.v1.TerminalService.ReleaseControl:input_type -> qrouton.v1.ReleaseControlRequest
-	11, // 8: qrouton.v1.TerminalService.Write:input_type -> qrouton.v1.WriteRequest
-	13, // 9: qrouton.v1.TerminalService.Resize:input_type -> qrouton.v1.ResizeRequest
-	15, // 10: qrouton.v1.TerminalService.Session:input_type -> qrouton.v1.SessionRequest
-	3,  // 11: qrouton.v1.TerminalService.Attach:output_type -> qrouton.v1.AttachResponse
-	5,  // 12: qrouton.v1.TerminalService.Detach:output_type -> qrouton.v1.DetachResponse
-	7,  // 13: qrouton.v1.TerminalService.AcquireControl:output_type -> qrouton.v1.AcquireControlResponse
-	9,  // 14: qrouton.v1.TerminalService.ReleaseControl:output_type -> qrouton.v1.ReleaseControlResponse
-	12, // 15: qrouton.v1.TerminalService.Write:output_type -> qrouton.v1.WriteResponse
-	14, // 16: qrouton.v1.TerminalService.Resize:output_type -> qrouton.v1.ResizeResponse
-	16, // 17: qrouton.v1.TerminalService.Session:output_type -> qrouton.v1.SessionResponse
-	11, // [11:18] is the sub-list for method output_type
-	4,  // [4:11] is the sub-list for method input_type
-	4,  // [4:4] is the sub-list for extension type_name
-	4,  // [4:4] is the sub-list for extension extendee
-	0,  // [0:4] is the sub-list for field type_name
+	1,  // 1: qrouton.v1.TerminalControl.size:type_name -> qrouton.v1.TerminalSize
+	1,  // 2: qrouton.v1.ResizeRequest.size:type_name -> qrouton.v1.TerminalSize
+	0,  // 3: qrouton.v1.TerminalOutput.kind:type_name -> qrouton.v1.TerminalKind
+	0,  // 4: qrouton.v1.TerminalExit.kind:type_name -> qrouton.v1.TerminalKind
+	2,  // 5: qrouton.v1.TerminalService.Attach:input_type -> qrouton.v1.AttachRequest
+	3,  // 6: qrouton.v1.TerminalService.Ack:input_type -> qrouton.v1.AckRequest
+	6,  // 7: qrouton.v1.TerminalService.Detach:input_type -> qrouton.v1.DetachRequest
+	8,  // 8: qrouton.v1.TerminalService.AcquireControl:input_type -> qrouton.v1.AcquireControlRequest
+	10, // 9: qrouton.v1.TerminalService.ReleaseControl:input_type -> qrouton.v1.ReleaseControlRequest
+	13, // 10: qrouton.v1.TerminalService.Write:input_type -> qrouton.v1.WriteRequest
+	15, // 11: qrouton.v1.TerminalService.Resize:input_type -> qrouton.v1.ResizeRequest
+	17, // 12: qrouton.v1.TerminalService.Session:input_type -> qrouton.v1.SessionRequest
+	5,  // 13: qrouton.v1.TerminalService.Attach:output_type -> qrouton.v1.AttachResponse
+	4,  // 14: qrouton.v1.TerminalService.Ack:output_type -> qrouton.v1.AckResponse
+	7,  // 15: qrouton.v1.TerminalService.Detach:output_type -> qrouton.v1.DetachResponse
+	9,  // 16: qrouton.v1.TerminalService.AcquireControl:output_type -> qrouton.v1.AcquireControlResponse
+	11, // 17: qrouton.v1.TerminalService.ReleaseControl:output_type -> qrouton.v1.ReleaseControlResponse
+	14, // 18: qrouton.v1.TerminalService.Write:output_type -> qrouton.v1.WriteResponse
+	16, // 19: qrouton.v1.TerminalService.Resize:output_type -> qrouton.v1.ResizeResponse
+	18, // 20: qrouton.v1.TerminalService.Session:output_type -> qrouton.v1.SessionResponse
+	13, // [13:21] is the sub-list for method output_type
+	5,  // [5:13] is the sub-list for method input_type
+	5,  // [5:5] is the sub-list for extension type_name
+	5,  // [5:5] is the sub-list for extension extendee
+	0,  // [0:5] is the sub-list for field type_name
 }
 
 func init() { file_qrouton_v1_terminals_proto_init() }
@@ -1290,14 +1424,14 @@ func file_qrouton_v1_terminals_proto_init() {
 		return
 	}
 	file_qrouton_v1_terminals_proto_msgTypes[1].OneofWrappers = []any{}
-	file_qrouton_v1_terminals_proto_msgTypes[16].OneofWrappers = []any{}
+	file_qrouton_v1_terminals_proto_msgTypes[18].OneofWrappers = []any{}
 	type x struct{}
 	out := protoimpl.TypeBuilder{
 		File: protoimpl.DescBuilder{
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_qrouton_v1_terminals_proto_rawDesc), len(file_qrouton_v1_terminals_proto_rawDesc)),
 			NumEnums:      1,
-			NumMessages:   18,
+			NumMessages:   20,
 			NumExtensions: 0,
 			NumServices:   1,
 		},

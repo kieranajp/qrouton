@@ -2,9 +2,6 @@ package prompts
 
 import "strconv"
 
-// DigestLimit is the most characters a session digest may hold.
-const DigestLimit = 600
-
 const SummaryLimit = 140
 
 const (
@@ -33,10 +30,6 @@ const (
 	sessionSummaryFileName    = "session-summary.md"
 	sessionSummaryPlaceholder = "{{session-summary}}"
 
-	sessionDigestFileName    = "session-digest.md"
-	sessionDigestPlaceholder = "{{session-digest}}"
-
-	digestLimitPlaceholder  = "{{digest-limit}}"
 	summaryLimitPlaceholder = "{{summary-limit}}"
 
 	scratchCopyFileName    = "scratch-copy.md"
@@ -77,7 +70,6 @@ var partials = map[string]string{
 	evidenceDisciplinePlaceholder: evidenceDisciplineFileName,
 	returnContractPlaceholder:     returnContractFileName,
 	sessionSummaryPlaceholder:     sessionSummaryFileName,
-	sessionDigestPlaceholder:      sessionDigestFileName,
 	scratchCopyPlaceholder:        scratchCopyFileName,
 	fixDisciplinePlaceholder:      fixDisciplineFileName,
 	runTablePlaceholder:           runTableFileName,
@@ -88,7 +80,6 @@ var partials = map[string]string{
 // figures are numbers Go enforces, keyed by the placeholder a prompt states
 // each through. They expand after the partials, so a partial may name one.
 var figures = map[string]string{
-	digestLimitPlaceholder:    strconv.Itoa(DigestLimit),
 	summaryLimitPlaceholder:   strconv.Itoa(SummaryLimit),
 	"{{audit-tell-slugs}}":    auditTellSlugs(),
 	"{{audit-tell-sections}}": auditTellSections(),

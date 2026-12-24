@@ -1,4 +1,10 @@
 {
+  "AckRequest": {
+    "lifetime": "",
+    "offset": "0",
+    "terminalId": ""
+  },
+  "AckResponse": {},
   "AcquireControlRequest": {
     "lifetime": "",
     "size": null,
@@ -156,6 +162,7 @@
     "version": ""
   },
   "AttachRequest": {
+    "acks": false,
     "lifetime": "",
     "terminalId": ""
   },
@@ -243,7 +250,7 @@
     "repos": [],
     "repositoryDocuments": [],
     "root": "",
-    "sessionDigest": null,
+    "sessionBrief": null,
     "sessionSummary": null,
     "sessions": [],
     "slug": "",
@@ -715,8 +722,9 @@
   "SaveResult": {
     "restartRequired": false
   },
-  "SessionDigest": {
+  "SessionBrief": {
     "at": "",
+    "plainText": false,
     "text": ""
   },
   "SessionDocument": {
@@ -954,6 +962,7 @@
     "generation": "0",
     "lifetime": "",
     "revision": "0",
+    "size": null,
     "terminalId": ""
   },
   "TerminalExit": {

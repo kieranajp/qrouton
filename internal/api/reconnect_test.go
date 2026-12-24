@@ -172,7 +172,7 @@ func TestFollowingTheHostOutlivesABreakAndPassesOnAtExpiry(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		h := NewHub()
 		r := NewRemote(h)
-		defer r.close()
+		defer r.close(core.ErrShuttingDown)
 		join := func(id string, follow bool) *subscriber {
 			sub, _, _, _ := h.subscribeView(id, &qroutonv1.SubscribeRequest{Session: text(""), FollowHost: follow})
 			return sub
@@ -247,7 +247,7 @@ func TestAFocusCheckEndsWithItsContextAndLeavesNothingWaiting(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		h := NewHub()
 		r := NewRemote(h)
-		defer r.close()
+		defer r.close(core.ErrShuttingDown)
 		watch := func() *subscriber {
 			sub, _, _, _ := h.subscribeView(h.add(client{capabilities: []string{string(core.CapabilityWindow)}}), &qroutonv1.SubscribeRequest{Session: text("eel")})
 			return sub

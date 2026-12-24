@@ -371,3 +371,34 @@ func TestTheStreamSkipsCoveredChromeAndSnapshotsANewSession(t *testing.T) {
 		}
 	}
 }
+
+// toldStream ends with why the core went, after one more event.
+type toldStream struct {
+	grpc.ServerStreamingClient[qroutonv1.SubscribeResponse]
+	left int
+}
+
+func (s *toldStream) Recv() (*qroutonv1.SubscribeResponse, error) {
+	if s.left--; s.left >= 0 {
+		return &qroutonv1.SubscribeResponse{}, nil
+	}
+	return nil, api.ToStatus(api.ErrWorkbenchStopped)
+}
+
+type deadSnapshots struct{ qroutonv1.EventServiceClient }
+
+func (deadSnapshots) Snapshot(context.Context, *qroutonv1.EventServiceSnapshotRequest, ...grpc.CallOption) (*qroutonv1.EventServiceSnapshotResponse, error) {
+	return nil, daemonGone
+}
+
+// Catches a window starting a daemon the user has just stopped, because the
+// call it was making met the closed socket first.
+func TestAStoppedDaemonStaysStoppedWhenACallMeetsTheClosedSocketFirst(t *testing.T) {
+	var alerts []string
+	ctx, cancel := context.WithCancel(t.Context())
+	link := newDaemonLink("/s/old.sock", &scriptedReviver{}, func(text string) { alerts = append(alerts, text); cancel() }, func() {})
+	(&translator{link: link, events: deadSnapshots{}}).run(ctx, &eventStream{ServerStreamingClient: &toldStream{left: 1}, end: func() {}})
+	if len(alerts) != 1 || alerts[0] != stoppedDaemonAlert {
+		t.Fatalf("the user heard %q", alerts)
+	}
+}

@@ -15,11 +15,11 @@ BUILD_NUMBER ?= 1
 SIGN_IDENTITY ?= -
 MACOSX_DEPLOYMENT_TARGET ?= 12.0
 export VERSION BUILD_NUMBER SIGN_IDENTITY MACOSX_DEPLOYMENT_TARGET
-BOUND    := $(wildcard internal/config/*.go internal/desktop/*.go internal/core/*.go internal/status/*.go internal/kinds/*.go internal/theme/*.go internal/workbench/*.go internal/session/*.go internal/github/*.go internal/assembly/*.go internal/placement/*.go internal/vault/*.go internal/desktop/bridge/*.go prompts/*.go)
+BOUND    := $(wildcard internal/api/*.go internal/config/*.go internal/desktop/*.go internal/core/*.go internal/status/*.go internal/kinds/*.go internal/theme/*.go internal/workbench/*.go internal/session/*.go internal/github/*.go internal/assembly/*.go internal/placement/*.go internal/vault/*.go internal/desktop/bridge/*.go prompts/*.go)
 SOURCES  := $(wildcard $(FRONTEND)/*.html $(FRONTEND)/*.js $(FRONTEND)/*/index.html) \
             $(shell find $(FRONTEND)/src -type f 2>/dev/null)
 
-.PHONY: build eval front front-check probe-check comment-check proto proto-check test race vet fmt check app archive dist deb deb-check windows windows-check install uninstall clean
+.PHONY: build eval front front-check probe-check comment-check proto proto-check test race vet fmt check app archive dist deb deb-check headless headless-check windows windows-check install uninstall clean
 
 # The embedded asset tree is generated, and //go:embed fails to compile against
 # a directory with nothing in it — so every Go target below depends on `front`.
@@ -31,8 +31,9 @@ $(BRIDGE): $(BOUND) go.mod
 	go generate ./internal/desktop/bridge/
 
 # The fixture pages run under Vite, where no workbench serves the palette.
-$(PALETTE): $(BOUND) go.mod
-	go generate ./internal/desktop/bridge/
+# The bridge generator writes both files; avoid bumping $(BRIDGE) again.
+$(PALETTE): $(BRIDGE)
+	@test -f $@ || go generate ./internal/desktop/bridge/
 
 $(FRONTEND)/node_modules: $(FRONTEND)/package-lock.json
 	cd $(FRONTEND) && npm ci
@@ -71,6 +72,13 @@ windows: front
 
 windows-check: windows
 	@version=$${VERSION#v}; ./build/windows/verify.sh "dist/qrouton-$${version}-windows-amd64.zip"
+
+# No window, so no page and no desktop libraries. Shared pages still carry theirs.
+headless: $(SHARE)
+	./build/linux/headless.sh
+
+headless-check: headless
+	./build/linux/verify-headless.sh
 
 eval:
 	go build -o $(EVAL) ./cmd/$(EVAL)

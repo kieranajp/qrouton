@@ -48,6 +48,8 @@ type fakeRenderer struct {
 	once     sync.Once
 	// atQuit runs as the application is told to quit, before the event loop ends.
 	atQuit func()
+	// draws is the page drawing what it is sent, once a test sets it.
+	draws func(event string, payload any)
 	// openErr is what every Open answers, once set.
 	openErr error
 }
@@ -104,8 +106,24 @@ func (f *fakeRenderer) Close(name string) {
 
 func (f *fakeRenderer) Emit(event string, payload any) {
 	f.mu.Lock()
-	defer f.mu.Unlock()
-	f.events[event] = payload
+	if !askOnly(payload) {
+		f.events[event] = payload
+	}
+	draws := f.draws
+	f.mu.Unlock()
+	if draws != nil {
+		draws(event, payload)
+	}
+}
+
+// askOnly is live terminal output with no data, which draws nothing.
+func askOnly(payload any) bool {
+	raw, ok := payload.(json.RawMessage)
+	var chunk struct {
+		Encoded, Offset *string
+		Replay          bool
+	}
+	return ok && json.Unmarshal(raw, &chunk) == nil && chunk.Offset != nil && chunk.Encoded != nil && *chunk.Encoded == "" && !chunk.Replay
 }
 
 func (f *fakeRenderer) Send(name, event string, payload any) {
@@ -150,6 +168,7 @@ type stubBoot struct {
 	shell    func(sessionRoot string) []string
 	reveal   func(sessionRoot string) []string
 	copyPic  func(path string) []string
+	chime    []string
 	copyDoc  func(path string) []string
 	openText func(path string) []string
 	// booting runs inside each supervisor request, while the session boots.
@@ -216,6 +235,8 @@ func (b *stubBoot) CopyImage(path string) []string {
 	}
 	return b.copyPic(path)
 }
+
+func (b *stubBoot) Chime() []string { return b.chime }
 
 func (b *stubBoot) CopyFile(path string) []string {
 	if b.copyDoc == nil {

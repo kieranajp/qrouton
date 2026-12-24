@@ -20,7 +20,6 @@ import (
 	"github.com/kieranajp/qrouton/internal/assembly"
 	"github.com/kieranajp/qrouton/internal/config"
 	"github.com/kieranajp/qrouton/internal/core"
-	"github.com/kieranajp/qrouton/internal/desktop"
 	"github.com/kieranajp/qrouton/internal/launch"
 	"github.com/kieranajp/qrouton/internal/sessionpaths"
 	"github.com/kieranajp/qrouton/internal/ticket"
@@ -36,7 +35,14 @@ var version string
 
 func main() {
 	prepareEnvironment()
-	app := &cli.App{
+	if err := commandLine().Run(os.Args); err != nil {
+		fmt.Fprintln(os.Stderr, logPrefix, err)
+		os.Exit(1)
+	}
+}
+
+func commandLine() *cli.App {
+	return &cli.App{
 		Name:        appName,
 		Usage:       appUsage,
 		Description: appDescription,
@@ -47,12 +53,8 @@ func main() {
 			&cli.StringFlag{Name: ticketFlag, Usage: ticketFlagUsage},
 			&cli.StringFlag{Name: workbenchSpecFlag, Hidden: true},
 		},
-		Commands: []*cli.Command{mcpcmd.Command, agenteventcmd.EventCommand, agenteventcmd.NoticeCommand, agentcmd.Command, modecmd.Command, shellcmd.Command},
+		Commands: []*cli.Command{mcpcmd.Command, agenteventcmd.EventCommand, agenteventcmd.NoticeCommand, agentcmd.Command, modecmd.Command, shellcmd.Command, possessCommand},
 		Action:   open,
-	}
-	if err := app.Run(os.Args); err != nil {
-		fmt.Fprintln(os.Stderr, logPrefix, err)
-		os.Exit(1)
 	}
 }
 
@@ -61,6 +63,9 @@ func main() {
 func open(c *cli.Context) error {
 	if spec := c.String(workbenchSpecFlag); spec != "" {
 		return workbenchProcess(spec)
+	}
+	if !hasWindow {
+		return errNoWindow
 	}
 	if arg := c.Args().First(); arg != "" {
 		return fmt.Errorf("%w: %q", errNoSessionArguments, arg)
@@ -91,26 +96,9 @@ func offeredTicket(c *cli.Context) (string, string, error) {
 }
 
 func openLocked(c *cli.Context, offered, prompt string) error {
-	discovery := discoverProcess()
-	if discovery.Legacy {
-		if offered != "" {
-			return errLegacyWorkbench
-		}
-		return errWorkbenchRunning
-	}
-	var answer workbench.LaunchAnswer
-	if discovery.GRPC != "" {
-		var err error
-		answer, err = presentLaunch(discovery.Socket, c.String(runnerFlag), offered != "")
-		if err != nil {
-			return err
-		}
-		if answer.Replaced {
-			discovery = discoverProcess()
-		}
-		for _, note := range answer.Notes {
-			fmt.Fprintln(os.Stderr, logPrefix, note)
-		}
+	discovery, answer, err := takeRunning(c.String(runnerFlag), offered != "", fromTerminal())
+	if err != nil {
+		return err
 	}
 	socket := discovery.Socket
 	if socket != "" {
@@ -138,19 +126,49 @@ func openLocked(c *cli.Context, offered, prompt string) error {
 		}
 		return detachProcess(launch.WorkbenchSpec{Socket: socket, Runner: answer.Runner, Notices: answer.Notes}, os.Environ())
 	}
+	spec, err := freshDaemon(c.String(runnerFlag))
+	if err != nil {
+		return err
+	}
+	spec.Ticket, spec.TicketPrompt = offered, prompt
+	return detachProcess(spec, os.Environ())
+}
+
+// takeRunning presents this launch to the daemon already running, if there is
+// one, and finds whichever serves afterwards.
+func takeRunning(runner string, ticket, interactive bool) (workbench.Discovery, workbench.LaunchAnswer, error) {
+	discovery := discoverProcess()
+	if discovery.Legacy {
+		if ticket {
+			return discovery, workbench.LaunchAnswer{}, errLegacyWorkbench
+		}
+		return discovery, workbench.LaunchAnswer{}, errWorkbenchRunning
+	}
+	if discovery.GRPC == "" {
+		return discovery, workbench.LaunchAnswer{}, nil
+	}
+	answer, err := presentLaunch(discovery.Socket, runner, ticket, interactive)
+	if err != nil {
+		return discovery, answer, err
+	}
+	if answer.Replaced {
+		discovery = discoverProcess()
+	}
+	for _, note := range answer.Notes {
+		fmt.Fprintln(os.Stderr, logPrefix, note)
+	}
+	return discovery, answer, nil
+}
+
+// freshDaemon is a daemon to start where none is running.
+func freshDaemon(runner string) (launch.WorkbenchSpec, error) {
 	cfg, err := config.Load()
 	if err != nil {
-		return err
+		return launch.WorkbenchSpec{}, err
 	}
 	warnConfig(cfg)
-	socket, err = workbench.NewSocketPath()
-	if err != nil {
-		return err
-	}
-	return detachProcess(launch.WorkbenchSpec{
-		Daemon: true, Socket: socket, Runner: c.String(runnerFlag), Editor: editorFor(cfg),
-		Ticket: offered, TicketPrompt: prompt,
-	}, os.Environ())
+	socket, err := workbench.NewSocketPath()
+	return launch.WorkbenchSpec{Daemon: true, Socket: socket, Runner: runner, Editor: editorFor(cfg)}, err
 }
 
 var (
@@ -160,13 +178,13 @@ var (
 
 // presentLaunch tells the running daemon about this launch. One from before
 // launches were presented can only be attached to as it is.
-func presentLaunch(socket, runner string, ticket bool) (workbench.LaunchAnswer, error) {
+func presentLaunch(socket, runner string, ticket, interactive bool) (workbench.LaunchAnswer, error) {
 	bin, err := os.Executable()
 	if err != nil {
 		return workbench.LaunchAnswer{}, err
 	}
 	answer, err := workbench.Launch(context.Background(), socket, workbench.LaunchRequest{
-		Build: api.Build(version), Protocol: api.ProtocolVersion, Bin: bin, Runner: runner, Env: os.Environ(), Interactive: fromTerminal(), Ticket: ticket,
+		Build: api.Build(version), Protocol: api.ProtocolVersion, Bin: bin, Runner: runner, Env: os.Environ(), Interactive: interactive, Ticket: ticket,
 	})
 	switch {
 	case errors.Is(err, workbench.ErrWorkbenchUnreachable):
@@ -210,11 +228,19 @@ func detach(spec launch.WorkbenchSpec, env []string) error {
 		spec.Notices = nil
 	}
 	if spec.Daemon {
-		if err := launch.Detach(context.Background(), launch.WorkbenchArgv(bin, spec), env, spec.Socket, workbenchLog(spec)); err != nil {
+		if err := startDaemon(bin, spec, env); err != nil {
 			return err
 		}
 		spec.Daemon, spec.Ticket, spec.TicketPrompt = false, "", ""
 	}
+	return openWindow(bin, spec, env)
+}
+
+func startDaemon(bin string, spec launch.WorkbenchSpec, env []string) error {
+	return launch.Detach(context.Background(), launch.WorkbenchArgv(bin, spec), env, spec.Socket, workbenchLog(spec))
+}
+
+func openWindow(bin string, spec launch.WorkbenchSpec, env []string) error {
 	log := workbench.WindowLog(spec.Socket)
 	if err := launch.DetachDesktop(bin, spec, env, log); err != nil {
 		return err
@@ -244,22 +270,7 @@ func workbenchProcess(marshalled string) error {
 	if spec.Daemon {
 		return ports.daemon()
 	}
-	return desktop.Run(desktop.Options{
-		Ready:        spec.WindowReady,
-		Icon:         applicationIcon,
-		Version:      version,
-		SessionRoot:  spec.SessionRoot,
-		Resume:       spec.Resume,
-		Socket:       spec.Socket,
-		Inspect:      os.Getenv(inspectEnvVar) == "1",
-		Ticket:       spec.Ticket,
-		TicketPrompt: spec.TicketPrompt,
-		Config:       cfg,
-		Launcher:     ports,
-		Relauncher:   ports,
-		Reviver:      ports,
-		Notices:      spec.Notices,
-	})
+	return ports.window()
 }
 
 // workbenchPorts is launch, as the workbench reaches it. desktop names the ports
@@ -314,6 +325,8 @@ func (p workbenchPorts) OpenText(path string) []string { return launch.OpenTextA
 func (p workbenchPorts) CopyImage(path string) []string { return launch.CopyImageArgv(path) }
 
 func (p workbenchPorts) CopyFile(path string) []string { return launch.CopyFileArgv(path) }
+
+func (p workbenchPorts) Chime() []string { return launch.ChimeArgv() }
 
 // Document reaches the same decision the agent's file tool does.
 func (p workbenchPorts) Document(sessionRoot, name string) (workbench.WindowOptions, error) {
@@ -402,6 +415,9 @@ func (p workbenchPorts) Revive(ctx context.Context) (string, error) {
 			socket = d.Socket
 			_, err := daemonWindows(d.GRPC)
 			return err
+		}
+		if workbench.MarkedStopped() {
+			return api.ErrWorkbenchStopped
 		}
 		if socket, err = workbench.NewSocketPath(); err != nil {
 			return err

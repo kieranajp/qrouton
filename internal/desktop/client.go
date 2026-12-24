@@ -43,7 +43,9 @@ func (c *localClient) Supports(capability core.Capability) bool {
 		return len(c.launcher.CopyFile("")) > 0
 	case core.CapabilityChooseDirectory:
 		return c.choose != nil
-	case core.CapabilityWindow, core.CapabilityChime:
+	case core.CapabilityChime:
+		return len(c.launcher.Chime()) > 0
+	case core.CapabilityWindow:
 		return true
 	}
 	return false
@@ -116,8 +118,9 @@ func (c *localClient) ChooseDirectory(showHidden bool) (string, error) {
 	return c.choose(showHidden)
 }
 
-func (c *localClient) Chime(sessionRoot string) {
-	chime(sessionRoot)
+// Chime runs nothing from the session, whose files its agent can write.
+func (c *localClient) Chime(string) {
+	chime(c.launcher.Chime())
 }
 
 func runLocal(argv []string, unavailable error) error {

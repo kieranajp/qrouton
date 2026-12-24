@@ -2,6 +2,7 @@ package desktop
 
 import (
 	"context"
+	"errors"
 	"log"
 	"sync/atomic"
 	"time"
@@ -47,6 +48,8 @@ type daemonLink struct {
 	// connected is zero until the current daemon has taken a stream.
 	connected time.Time
 	gaveUp    bool
+	// halted is a daemon the user stopped, until the next one.
+	halted bool
 }
 
 func newDaemonLink(socket string, reviver Reviver, alert func(string), reborn func()) *daemonLink {
@@ -62,13 +65,31 @@ func (l *daemonLink) use(socket string) {
 	l.redial()
 }
 
-func (l *daemonLink) attached() { l.connected = time.Now() }
+func (l *daemonLink) attached() {
+	l.connected = time.Now()
+	if l.halted {
+		l.halted, l.gaveUp = false, false
+	}
+}
+
+// stopped says once that the user stopped the daemon, and starts no other. It
+// forgets the connection, or a steady one would excuse the next start.
+func (l *daemonLink) stopped() {
+	if l == nil || l.halted {
+		return
+	}
+	l.halted, l.gaveUp, l.connected = true, false, time.Time{}
+	l.giveUp(stoppedDaemonAlert)
+}
 
 // recover answers a failed subscribe. It returns with a daemon to try, or once
 // it is worth trying again.
 func (l *daemonLink) recover(ctx context.Context, err error) {
 	if l == nil || l.reviver == nil || ctx.Err() != nil {
 		return
+	}
+	if errors.Is(api.FromStatus(err), api.ErrWorkbenchStopped) {
+		l.stopped()
 	}
 	switch status.Code(err) {
 	case codes.Unavailable:
@@ -105,6 +126,8 @@ func (l *daemonLink) recover(ctx context.Context, err error) {
 	case ctx.Err() != nil:
 	case err == nil:
 		l.use(socket)
+	case errors.Is(err, api.ErrWorkbenchStopped):
+		l.stopped()
 	default:
 		log.Printf(reviveFailedLogFormat, err)
 		if l.revivals == maxRevivals {

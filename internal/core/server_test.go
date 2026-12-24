@@ -608,3 +608,25 @@ func TestControlSocketReadsRetainedTerminalOutputAndCompletionTogether(t *testin
 		t.Fatalf("foreign terminal snapshot = %+v, %v", read, err)
 	}
 }
+
+// Catches a session's agent stopping the daemon it runs in, and a stop that
+// loses its force or what follows its answer.
+func TestStopIsForTheProcessSocketOnly(t *testing.T) {
+	var asked []bool
+	then := func() {}
+	hooks := controlHooks{openTicket: func(string, string) (string, error) { return "", nil }, stop: func(req workbench.StopRequest) (workbench.StopAnswer, func()) {
+		asked = append(asked, req.Force)
+		return workbench.StopAnswer{Windows: 2}, then
+	}}
+	req := workbench.Request{Op: workbench.OpStop, Stop: &workbench.StopRequest{Force: true}}
+	if res := (&control{owner: &SessionState{}, hooks: hooks}).dispatch(req); res.Error == "" || len(asked) != 0 {
+		t.Fatalf("a session's socket answered %+v to a stop", res)
+	}
+	if res := (&control{}).dispatch(req); res.Error == "" {
+		t.Fatalf("a process that takes no stop answered %+v", res)
+	}
+	res := (&control{hooks: hooks}).dispatch(req)
+	if res.Error != "" || res.Stop == nil || res.Stop.Windows != 2 || res.Then == nil || len(asked) != 1 || !asked[0] {
+		t.Fatalf("the process socket answered %+v after asking %v", res, asked)
+	}
+}

@@ -34,6 +34,4 @@ Require this of the lead's return:
 
 Copy into the session's todo document only the lead's `For you` items that clear the `qrouton-todo` bar.
 
-{{session-digest}}
-
 Report what now works, what proved it and what remains uncertain. Distinguish a completed phase from a completed plan and name pending phases. Resolve blockers or delegate follow-up checks within scope. Leave raw logs and investigation with the lead. Stop at the authorized boundary.

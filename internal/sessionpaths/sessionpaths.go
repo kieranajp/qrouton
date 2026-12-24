@@ -10,8 +10,7 @@ import (
 )
 
 const (
-	// DirName is the session-private directory: everything qrouton generates
-	// lives under it, and nothing a user authors does.
+	// DirName holds session-private state, including the editable brief.
 	DirName = ".qrouton"
 
 	// ManifestName identifies a session directory. It is written last during
@@ -36,6 +35,7 @@ const (
 	notifyScriptName    = "notify.sh"
 	workbenchLogName    = "workbench.log"
 	agentLogName        = "agent.log"
+	briefName           = "brief.md"
 	handoffName         = "handoff.md"
 	handoffPendingName  = "handoff.pending"
 	initialPromptName   = "initial-prompt"
@@ -90,8 +90,8 @@ func AgyHome(root string) string {
 	return filepath.Join(Dir(root), agyHomeDirName)
 }
 
-// NotifyScript plays the attention sound. Only the workbench rings it, so one
-// place decides whether a ring is wanted.
+// NotifyScript plays the attention sound for windows of older builds, which
+// run it from the session. Current ones play their own copy.
 func NotifyScript(root string) string {
 	return filepath.Join(Dir(root), notifyScriptName)
 }
@@ -108,6 +108,8 @@ func WorkbenchLog(root string) string {
 func AgentLog(root string) string {
 	return filepath.Join(Dir(root), agentLogName)
 }
+
+func Brief(root string) string { return filepath.Join(Dir(root), briefName) }
 
 // Handoff is the assistant's escalation brief. When it exists, the prompt
 // stamper appends it to the primary mode prompt, so a fresh orchestrator

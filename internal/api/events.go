@@ -29,7 +29,7 @@ func (e *eventService) Subscribe(req *qroutonv1.SubscribeRequest, stream grpc.Se
 	e.hub.opensAt(clientID(stream.Context()), e.core.Settings.UIScale())
 	sub, missed, resync, now := e.hub.subscribeView(clientID(stream.Context()), req)
 	if sub == nil {
-		return status.Error(codes.Unauthenticated, ErrNoClient.Error())
+		return e.hub.unknown(stream.Context())
 	}
 	defer e.hub.unsubscribe(sub)
 	e.core.Sessions.Touch()
@@ -70,12 +70,18 @@ func (e *eventService) Subscribe(req *qroutonv1.SubscribeRequest, stream grpc.Se
 			return err
 		}
 		sub.queued.Add(-charge)
+		if out := event.GetTerminalOutput(); out != nil {
+			e.hub.credit(sub, out)
+		}
 	}
 }
 
 func (s *subscriber) streamError() error {
-	if s.reason == ErrSubscriberBehind {
+	switch s.reason {
+	case ErrSubscriberBehind:
 		return status.Error(codes.ResourceExhausted, s.reason.Error())
+	case ErrWorkbenchStopped:
+		return ToStatus(s.reason)
 	}
 	return status.Error(codes.Canceled, s.reason.Error())
 }
@@ -114,7 +120,8 @@ func mergeQueued(first *qroutonv1.Event, queue <-chan *qroutonv1.Event) (event, 
 	return event, nil, charge
 }
 
-// mergeable is live output: a replay or an exit marks a boundary the page draws.
+// mergeable is live output: a replay, a jump or an exit marks a boundary the
+// page draws, and an empty chunk asks for an answer of its own.
 func mergeable(out *qroutonv1.TerminalOutput) bool {
-	return out != nil && !out.GetReplay() && !out.GetReset_() && out.ExitCode == nil
+	return len(out.GetData()) > 0 && !out.GetReplay() && !out.GetReset_() && out.ExitCode == nil
 }

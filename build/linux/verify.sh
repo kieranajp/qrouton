@@ -83,16 +83,16 @@ done
 docker run --rm --platform linux/amd64 \
 	--mount "type=bind,source=$package,target=/package.deb,readonly" \
 	-e DEBIAN_FRONTEND=noninteractive ubuntu:24.04 sh -ec '
-		apt-get update
+		apt-get update -qq
 		depends=$(dpkg-deb --field /package.deb Depends)
-		apt-get satisfy -y --no-install-recommends "$depends"
-		dpkg -i /package.deb
+		apt-get satisfy -y --no-install-recommends -o Dpkg::Options::="--force-unsafe-io" "$depends"
+		dpkg --force-unsafe-io -i /package.deb
 		test "$(dpkg-query -W -f="\${Status}" qrouton)" = "install ok installed"
 		/usr/bin/qrouton --help
-		dpkg -i /package.deb
+		dpkg --force-unsafe-io -i /package.deb
 		test "$(dpkg-query -W -f="\${Status}" qrouton)" = "install ok installed"
 		/usr/bin/qrouton --help
-		dpkg --remove qrouton
+		dpkg --force-unsafe-io --remove qrouton
 		test ! -e /usr/bin/qrouton
 	' || fail 'isolated dependency resolution or install/reinstall/remove check failed'
 printf 'Verified %s, including isolated install, reinstall and removal.\n' "$archive"

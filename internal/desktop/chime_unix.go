@@ -2,14 +2,13 @@
 
 package desktop
 
-import (
-	"os/exec"
+import "os/exec"
 
-	"github.com/kieranajp/qrouton/internal/sessionpaths"
-)
-
-func chime(sessionRoot string) {
-	cmd := exec.Command(sessionpaths.NotifyScript(sessionRoot))
+func chime(argv []string) {
+	if len(argv) == 0 {
+		return
+	}
+	cmd := exec.Command(argv[0], argv[1:]...)
 	if err := cmd.Start(); err != nil {
 		return
 	}
