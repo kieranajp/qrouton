@@ -64,7 +64,7 @@ func TestSocketDirectoryRule(t *testing.T) {
 			}
 		}, problem: directoryIsSymlink},
 		{name: "another owner", lay: func(t *testing.T, path string) { makeDirectory(t, path, 0o755) },
-			owner: os.Getuid() + 1, problem: "only one account on a machine"},
+			owner: os.Getuid() + 1, problem: "another account"},
 	}
 	for level, name := range []string{"root", "user"} {
 		for _, c := range cases {
@@ -204,6 +204,9 @@ func TestSocketDirectoryAdviceSparesARunningDaemon(t *testing.T) {
 		if !errors.As(err, &refused) {
 			t.Fatalf("a writable %s = %v", path, err)
 		}
+		if path == own && !strings.Contains(refused.Fix, "! -user") {
+			t.Fatalf("%s leaves what others put there", refused.Fix)
+		}
 		if out, err := exec.Command("/bin/sh", "-c", refused.Fix).CombinedOutput(); err != nil {
 			t.Fatalf("%s: %v\n%s", refused.Fix, err, out)
 		}
@@ -241,7 +244,7 @@ func TestSocketDirectoryAdviceSparesADaemonBesideThisOne(t *testing.T) {
 	if !errors.As(err, &refused) || refused.Path != root {
 		t.Fatalf("a shared directory = %v", err)
 	}
-	if !strings.HasPrefix(refused.Fix, "have ") || !strings.Contains(refused.Fix, "run qrouton possess stop, then") || strings.Contains(refused.Fix, "rm ") {
+	if !strings.HasPrefix(refused.Fix, "have ") || !strings.Contains(refused.Fix, "stop their qrouton daemon, then") || strings.Contains(refused.Fix, "rm ") {
 		t.Fatalf("the advice is %q", refused.Fix)
 	}
 }

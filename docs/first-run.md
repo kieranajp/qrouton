@@ -9,7 +9,7 @@ Only one workbench may run per user, found through `/tmp/qrouton-sock/<uid>`. Gi
 ```sh
 git worktree add --detach /tmp/qr-debug HEAD
 cd /tmp/qr-debug
-sed -i '' 's#"/tmp/qrouton-sock"#"/tmp/qrouton-sock-debug"#' internal/workbench/socket.go
+sed -i.bak 's#"/tmp/qrouton-sock"#"/tmp/qrouton-sock-debug"#' internal/workbench/socket.go
 make front
 go build -o /tmp/qr-firstrun/qrouton-debug .
 ```

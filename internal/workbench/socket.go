@@ -289,6 +289,9 @@ func privateDirectory(path string) error {
 	}
 	owner, mode := directoryOwner(info), info.Mode().Perm()
 	switch {
+	case owner != os.Getuid() && path == socketDir():
+		// The level above is ours alone by now, so its owner cannot reach it.
+		return &SocketDirectoryError{Path: path, Problem: directoryNotOurs, Fix: fmt.Sprintf(moveAsideFormat, path)}
 	case owner != os.Getuid():
 		// Its owner's daemon may be serving from it, which only they can tell.
 		name := accountName(owner)
