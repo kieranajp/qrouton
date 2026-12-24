@@ -17,10 +17,10 @@ tools() {
     export PATH
 }
 
-tar --exclude=target -cf "$work/client.tar" trial rpc-rs proto
+tar --exclude=target -cf "$work/client.tar" desktop rpc-rs proto
 tar -xf "$work/client.tar" -C "$work/client"
 (
-    cd "$work/client/trial"
+    cd "$work/client/desktop"
     tools "$work/rust" cargo rustup rustc rustdoc cc c++ gcc g++ clang clang++ ar as ld ranlib \
         pkg-config protoc cmake make ninja xcrun xcodebuild sw_vers install_name_tool \
         sh bash env uname sed grep cut tr mkdir cp mv rm touch cat dirname basename readlink

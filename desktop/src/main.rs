@@ -18,7 +18,7 @@ use std::{
 
 use tokio::runtime::Builder;
 
-actions!(trial, [Quit, CloseWindow]);
+actions!(qrouton, [Quit, CloseWindow]);
 
 fn readiness(socket: &Path, name: &OsStr) -> io::Result<File> {
     let invalid = || io::Error::from(io::ErrorKind::InvalidInput);

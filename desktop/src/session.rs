@@ -18,7 +18,7 @@ use tokio::sync::mpsc;
 use tokio::{sync::watch, time::timeout};
 use tonic::{Code, Status};
 
-pub const TRIAL: Caller = Caller {
+pub const DESKTOP: Caller = Caller {
     name: env!("CARGO_PKG_NAME"),
     build: env!("QROUTON_BUILD"),
     protocol: PROTOCOL,
@@ -71,7 +71,7 @@ pub struct Session {
 impl Session {
     pub async fn connect(&mut self, socket: &Path) -> Result<Connection, Status> {
         self.view.epoch += 1;
-        let mut conn = TRIAL
+        let mut conn = DESKTOP
             .connect(
                 socket,
                 self.identity.as_ref(),

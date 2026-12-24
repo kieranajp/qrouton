@@ -99,6 +99,37 @@ func fixtureDesktop(t *testing.T, path string) {
 	}
 }
 
+func startFixtureProcess(t *testing.T, ctx context.Context, socket, role string) (*exec.Cmd, string) {
+	t.Helper()
+	cmd := exec.CommandContext(ctx, os.Args[0], "-test.run=^TestDaemonHelper$")
+	cmd.Env = append(os.Environ(), "QROUTON_TEST_PROCESS="+role, "QROUTON_TEST_SOCKET="+socket)
+	cmd.Stderr = os.Stderr
+	if role == "daemon" {
+		cmd.Cancel = func() error { return cmd.Process.Signal(syscall.SIGTERM) }
+		cmd.WaitDelay = 5 * time.Second
+	}
+	stdout, err := cmd.StdoutPipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := cmd.Start(); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		if cmd.ProcessState == nil {
+			_ = cmd.Process.Signal(syscall.SIGTERM)
+			if err := cmd.Wait(); err != nil && ctx.Err() == nil {
+				t.Error(err)
+			}
+		}
+	})
+	line, err := bufio.NewReader(stdout).ReadString('\n')
+	if err != nil {
+		t.Fatalf("%s startup: %v, %q", role, err, line)
+	}
+	return cmd, strings.TrimSpace(line)
+}
+
 func TestDaemonSurvivesDesktop(t *testing.T) {
 	probe := os.Getenv("QROUTON_TEST_PROBE")
 	if probe == "" {
@@ -118,35 +149,11 @@ func TestDaemonSurvivesDesktop(t *testing.T) {
 	t.Setenv("XDG_CACHE_HOME", t.TempDir())
 	ctx, cancel := context.WithTimeout(t.Context(), 45*time.Second)
 	t.Cleanup(cancel)
-	start := func(role string) (*exec.Cmd, string) {
-		t.Helper()
-		cmd := exec.CommandContext(ctx, os.Args[0], "-test.run=^TestDaemonHelper$")
-		cmd.Env = append(os.Environ(), "QROUTON_TEST_PROCESS="+role, "QROUTON_TEST_SOCKET="+socket)
-		cmd.Stderr = os.Stderr
-		stdout, err := cmd.StdoutPipe()
-		if err != nil {
-			t.Fatal(err)
-		}
-		if err := cmd.Start(); err != nil {
-			t.Fatal(err)
-		}
-		t.Cleanup(func() {
-			if cmd.ProcessState == nil {
-				_ = cmd.Process.Signal(syscall.SIGTERM)
-				_ = cmd.Wait()
-			}
-		})
-		line, err := bufio.NewReader(stdout).ReadString('\n')
-		if err != nil {
-			t.Fatalf("%s startup: %v, %q", role, err, line)
-		}
-		return cmd, strings.TrimSpace(line)
-	}
-	host, line := start("daemon")
+	host, line := startFixtureProcess(t, ctx, socket, "daemon")
 	if line != "ready" {
 		t.Fatal(line)
 	}
-	desktop, line := start("desktop")
+	desktop, line := startFixtureProcess(t, ctx, socket, "desktop")
 	var pid int
 	if _, err := fmt.Sscanf(line, "started %d", &pid); err != nil || pid <= 0 {
 		t.Fatalf("desktop startup: %q", line)

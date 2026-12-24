@@ -20,7 +20,7 @@ internal/desktop/frontend/tests/theme.css
 thoughts/
 
 /probe/target/
-/trial/target/
+/desktop/target/
 /rpc-rs/target/
 /rpc-rs/Cargo.lock
 /qrouton-server

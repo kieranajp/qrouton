@@ -1,7 +1,6 @@
 package main
 
 import (
-	"bufio"
 	"bytes"
 	"context"
 	"encoding/json"
@@ -28,7 +27,7 @@ func (fixturePorts) Shell(string) []string {
 	return []string{"/bin/sh", "-c", `printf 'shell %s\n' "$$"; export PS1='$ '; exec /bin/sh -i`}
 }
 
-const trialBurst = `
+const burstScript = `
 i=0
 while [ "$i" -lt 300 ]; do
   printf 'small %03d\n' "$i"
@@ -44,7 +43,7 @@ printf 'last line of burst\n'
 exit 7
 `
 
-func trialDaemon(t *testing.T, ctx context.Context) string {
+func gpuiDaemon(t *testing.T, ctx context.Context) string {
 	t.Helper()
 	socket := fixtureSocket(t)
 	for _, slug := range []string{"harbour", "orchard"} {
@@ -52,68 +51,45 @@ func trialDaemon(t *testing.T, ctx context.Context) string {
 		if err := os.Mkdir(root, 0700); err != nil {
 			t.Fatal(err)
 		}
-		if err := os.WriteFile(filepath.Join(root, "sample.md"), []byte("# Trial notes\n\n"+slug+"\n"), 0600); err != nil {
-			t.Fatal(err)
-		}
-		if err := os.WriteFile(filepath.Join(root, "burst.sh"), []byte(trialBurst), 0600); err != nil {
-			t.Fatal(err)
-		}
 		if err := session.WriteManifest(root, session.Manifest{Name: slug, Slug: slug, Mode: session.ModeAssistant}); err != nil {
 			t.Fatal(err)
 		}
 	}
-	daemon := exec.CommandContext(ctx, os.Args[0], "-test.run=^TestDaemonHelper$")
-	daemon.Env = append(os.Environ(), "QROUTON_TEST_PROCESS=daemon", "QROUTON_TEST_SOCKET="+socket)
-	daemon.Stderr = os.Stderr
-	daemon.Cancel = func() error { return daemon.Process.Signal(syscall.SIGTERM) }
-	daemon.WaitDelay = 5 * time.Second
-	stdout, err := daemon.StdoutPipe()
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := daemon.Start(); err != nil {
-		t.Fatal(err)
-	}
 	t.Cleanup(func() {
-		_ = daemon.Process.Signal(syscall.SIGTERM)
-		if err := daemon.Wait(); err != nil && ctx.Err() == nil {
-			t.Error(err)
-		}
 		if workbench.Answered(socket) || workbench.Answered(workbench.GRPCPath(socket)) {
-			t.Error("trial daemon still listening")
+			t.Error("GPUI daemon still listening")
 		}
 	})
-	line, err := bufio.NewReader(stdout).ReadString('\n')
-	if err != nil || line != "ready\n" {
-		t.Fatalf("trial daemon startup: %q, %v", line, err)
+	if _, line := startFixtureProcess(t, ctx, socket, "daemon"); line != "ready" {
+		t.Fatalf("GPUI daemon startup: %q", line)
 	}
 	return workbench.GRPCPath(socket)
 }
 
-type trialPorts struct{ fixturePorts }
+type gpuiPorts struct{ fixturePorts }
 
-func (p trialPorts) Agent(req core.AgentRequest) (core.AgentCommand, error) {
+func (p gpuiPorts) Agent(req core.AgentRequest) (core.AgentCommand, error) {
 	if filepath.Base(req.SessionRoot) != "harbour" {
 		return p.fixturePorts.Agent(req)
 	}
 	handle := workbench.Handle{Socket: req.Socket, SessionRoot: req.SessionRoot}
 	return core.AgentCommand{
 		RunnerID: "codex",
-		Env:      []string{"QROUTON_TRIAL_HANDLE=" + handle.Marshal(), "HOME=" + req.SessionRoot},
+		Env:      []string{"QROUTON_GPUI_HANDLE=" + handle.Marshal(), "HOME=" + req.SessionRoot},
 		Argv: []string{"/bin/sh", "-c", `
 echo "started $$"
-"$1" -test.run=^TestTrialActivity$ || exit 1
+"$1" -test.run=^TestGPUIActivity$ || exit 1
 while read -r line; do
-  if [ "$line" = "review" ]; then QROUTON_TRIAL_REVIEW=1 "$1" -test.run=^TestTrialActivity$; fi
+  if [ "$line" = "review" ]; then QROUTON_GPUI_REVIEW=1 "$1" -test.run=^TestGPUIActivity$; fi
   echo "child $$ received $line"
 done`, "provider", os.Args[0]},
 	}, nil
 }
 
-func TestTrialActivity(t *testing.T) {
-	value := os.Getenv("QROUTON_TRIAL_HANDLE")
+func TestGPUIActivity(t *testing.T) {
+	value := os.Getenv("QROUTON_GPUI_HANDLE")
 	if value == "" {
-		t.Skip("only runs inside the private trial provider")
+		t.Skip("only runs inside the private GPUI provider")
 	}
 	handle, err := workbench.ParseHandle(value)
 	if err != nil {
@@ -126,7 +102,7 @@ func TestTrialActivity(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	if os.Getenv("QROUTON_TRIAL_REVIEW") == "1" {
+	if os.Getenv("QROUTON_GPUI_REVIEW") == "1" {
 		open(workbench.WindowOptions{Kind: workbench.KindDocument, Select: true,
 			Label: "Review", Content: "Check retry handling before merging."})
 		return
@@ -153,7 +129,7 @@ func TestTrialActivity(t *testing.T) {
 		Command: []string{"/bin/sh", "-c", `printf 'Testing refund retries…\n'; sleep 1; printf 'FAIL concurrent requests\n  expected 1 refund, saw 2\n'; exit 7`}})
 }
 
-func trialWorkbench(t *testing.T) string {
+func gpuiWorkbench(t *testing.T, demo bool) string {
 	t.Helper()
 	socket := fixtureSocket(t)
 	cfg := &config.Config{Root: filepath.Dir(socket), Welcomed: true}
@@ -168,8 +144,10 @@ func trialWorkbench(t *testing.T) string {
 			t.Fatal(err)
 		}
 	}
-	write(filepath.Join(harbour, "burst.sh"), trialBurst)
-	write(filepath.Join(orchard, "burst.sh"), trialBurst)
+	if demo {
+		write(filepath.Join(harbour, "burst.sh"), burstScript)
+		write(filepath.Join(orchard, "burst.sh"), burstScript)
+	}
 	write(sessionpaths.Brief(harbour), "A delayed payment response can trigger a second refund. Keep one receipt per request and test concurrent retries.")
 	write(filepath.Join(sessionpaths.Thoughts(harbour), "research", "R1-retries.md"), `# Refund retries
 
@@ -193,7 +171,7 @@ Return the first receipt when a request ID repeats.
 	billing := filepath.Join(sessionpaths.Src(harbour), "billing")
 	git := func(dir string, args ...string) string {
 		t.Helper()
-		cmd := exec.CommandContext(t.Context(), "git", append([]string{"-c", "user.email=trial@example.test", "-c", "user.name=Trial"}, args...)...)
+		cmd := exec.CommandContext(t.Context(), "git", append([]string{"-c", "user.email=fixture@example.test", "-c", "user.name=Fixture"}, args...)...)
 		cmd.Dir = dir
 		cmd.Env = []string{"HOME=" + cfg.Root, "GIT_CONFIG_NOSYSTEM=1", "PATH=" + os.Getenv("PATH")}
 		output, err := cmd.CombinedOutput()
@@ -239,8 +217,8 @@ Return the first receipt when a request ID repeats.
 	if err := session.WriteManifest(orchard, session.Manifest{Slug: "orchard", Name: "Invoice PDF layout in Orchard", Mode: session.ModeAssistant}); err != nil {
 		t.Fatal(err)
 	}
-	ports := trialPorts{fixturePorts{workbenchPorts{cfg: cfg}}}
-	server, err := api.Start(core.Options{Root: cfg.Root, Config: cfg, Launcher: ports}, socket, "trial")
+	ports := gpuiPorts{fixturePorts{workbenchPorts{cfg: cfg}}}
+	server, err := api.Start(core.Options{Root: cfg.Root, Config: cfg, Launcher: ports}, socket, "fixture")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -252,10 +230,10 @@ Return the first receipt when a request ID repeats.
 	return path
 }
 
-func trialTests(t *testing.T) string {
+func gpuiTestBinary(t *testing.T) string {
 	t.Helper()
 	cmd := exec.CommandContext(t.Context(), "cargo", "test", "--locked", "--test", "workbench", "--no-run", "--message-format=json-render-diagnostics")
-	cmd.Dir = "trial"
+	cmd.Dir = "desktop"
 	cmd.Stderr = os.Stderr
 	data, err := cmd.Output()
 	if err != nil {
@@ -278,39 +256,39 @@ func trialTests(t *testing.T) string {
 	return ""
 }
 
-// A missing integration case or a daemon left listening must fail the trial.
-func TestGPUITrial(t *testing.T) {
-	mode := os.Getenv("QROUTON_TEST_TRIAL")
+// A missing integration case or a daemon left listening must fail the test.
+func TestGPUIIntegration(t *testing.T) {
+	mode := os.Getenv("QROUTON_TEST_GPUI")
 	if mode == "" {
-		t.Skip("use make trial-check or make trial-run")
+		t.Skip("use make gpui-check or make gpui-run")
 	}
 	ctx, cancel := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	t.Cleanup(cancel)
 	var binary string
 	switch mode {
 	case "check":
-		binary = trialTests(t)
+		binary = gpuiTestBinary(t)
 		var stop context.CancelFunc
 		ctx, stop = context.WithTimeout(ctx, 90*time.Second)
 		t.Cleanup(stop)
 	case "run":
-		binary = "trial/target/debug/qrouton-gpui"
+		binary = "desktop/target/debug/qrouton-gpui"
 	default:
-		t.Fatalf("unknown trial mode %q", mode)
+		t.Fatalf("unknown GPUI mode %q", mode)
 	}
 	t.Setenv("HOME", t.TempDir())
 	var path string
 	if mode == "run" {
-		path = trialWorkbench(t)
+		path = gpuiWorkbench(t, true)
 	} else {
-		path = trialDaemon(t, ctx)
+		path = gpuiDaemon(t, ctx)
 	}
 	if windows, err := daemonWindows(path); err != nil || windows != 0 {
 		t.Fatalf("private workbench handshake = %d windows, %v", windows, err)
 	}
 	if mode == "run" {
 		windows := 1
-		if os.Getenv("QROUTON_TRIAL_REPEAT") == "1" {
+		if os.Getenv("QROUTON_GPUI_REPEAT") == "1" {
 			windows = 3
 		}
 		for range windows {
@@ -334,18 +312,25 @@ func TestGPUITrial(t *testing.T) {
 	}
 	resolver := `#!/bin/sh
 [ "$#" = 1 ] && [ "$1" = --gpui-endpoint ] || exit 1
-printf '%s' "$QROUTON_TRIAL_REPLACE.next.grpc"
+printf '%s' "$QROUTON_GPUI_REPLACE.next.grpc"
 `
 	if err := os.WriteFile(filepath.Join(dir, appName), []byte(resolver), 0700); err != nil {
 		t.Fatal(err)
 	}
 	tests := exec.CommandContext(ctx, client, "--format", "pretty")
-	tests.Env = append(os.Environ(), "QROUTON_TRIAL_SOCKET="+path)
+	tests.Env = append(os.Environ(), "QROUTON_GPUI_SOCKET="+path)
 	for _, name := range []string{"OTHER", "TERMINALS", "IDLE", "HANDOFF", "RETRY", "REPLACE", "NEXT"} {
-		tests.Env = append(tests.Env, "QROUTON_TRIAL_"+name+"="+trialDaemon(t, ctx))
+		endpoint := gpuiDaemon(t, ctx)
+		if name == "TERMINALS" {
+			script := filepath.Join(filepath.Dir(endpoint), "orchard", "burst.sh")
+			if err := os.WriteFile(script, []byte(burstScript), 0600); err != nil {
+				t.Fatal(err)
+			}
+		}
+		tests.Env = append(tests.Env, "QROUTON_GPUI_"+name+"="+endpoint)
 	}
 	for _, name := range []string{"TREE", "TABS", "DOCUMENT", "BACKGROUND"} {
-		tests.Env = append(tests.Env, "QROUTON_TRIAL_"+name+"="+trialWorkbench(t))
+		tests.Env = append(tests.Env, "QROUTON_GPUI_"+name+"="+gpuiWorkbench(t, false))
 	}
 	var result bytes.Buffer
 	tests.Stdout, tests.Stderr = io.MultiWriter(os.Stdout, &result), os.Stderr
@@ -369,10 +354,10 @@ printf '%s' "$QROUTON_TRIAL_REPLACE.next.grpc"
 		"paced_shell_reaches_the_last_byte_before_exit_and_only_explicit_close_removes_it",
 	} {
 		if !bytes.Contains(result.Bytes(), []byte("test "+name+" ... ok\n")) {
-			t.Errorf("trial integration case did not pass: %s", name)
+			t.Errorf("GPUI integration case did not pass: %s", name)
 		}
 	}
 	if !regexp.MustCompile(`(?m)^test result: ok\. [1-9][0-9]* passed; 0 failed; 0 ignored; 0 measured; 0 filtered out;`).Match(result.Bytes()) {
-		t.Fatal("missing or skipped trial integration tests")
+		t.Fatal("missing or skipped GPUI integration tests")
 	}
 }

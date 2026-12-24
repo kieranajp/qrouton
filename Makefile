@@ -25,22 +25,22 @@ SOURCES  := $(wildcard $(FRONTEND)/*.html $(FRONTEND)/*.js $(FRONTEND)/*/index.h
             $(shell find $(FRONTEND)/src -type f 2>/dev/null)
 
 .PHONY: help build eval front front-check probe-check comment-check proto proto-check test race vet fmt check ci app archive deb deb-check headless headless-check install uninstall clean distclean
-.PHONY: gpui-build server-build server-binary gpui-boundary-check trial-check trial-run
+.PHONY: gpui-build server-build server-binary gpui-boundary-check gpui-check gpui-run
 
 help:
-	@echo 'make build      build ./qrouton'
-	@echo 'make gpui-build build ./qrouton-gpui for use with --desktop gpui'
-	@echo 'make server-build build ./qrouton-server without a window'
-	@echo 'make trial-run  open GPUI with a disposable workbench'
-	@echo 'make trial-check run GPUI and private daemon tests'
-	@echo 'make install    build, then copy it to BINDIR ($(BINDIR))'
-	@echo 'make check      run every check that needs no Docker or Rust'
-	@echo 'make ci         run what CI runs on Linux, except the .deb; needs Rust and Docker'
-	@echo 'make app        package the macOS app into dist'
-	@echo 'make deb        package for Ubuntu into dist; needs Ubuntu 24.04'
-	@echo 'make headless   build the static Linux binaries, with no window, into dist'
-	@echo 'make clean      remove what these targets build'
-	@echo 'make distclean  clean, and remove node_modules'
+	@echo 'make build         build ./qrouton'
+	@echo 'make gpui-build    build ./qrouton-gpui for use with --desktop gpui'
+	@echo 'make server-build  build ./qrouton-server without a window'
+	@echo 'make gpui-run      open GPUI with a disposable workbench'
+	@echo 'make gpui-check    run GPUI and private daemon tests'
+	@echo 'make install       build, then copy it to BINDIR ($(BINDIR))'
+	@echo 'make check         run every check that needs no Docker or Rust'
+	@echo 'make ci            run what CI runs on Linux, except the .deb; needs Rust and Docker'
+	@echo 'make app           package the macOS app into dist'
+	@echo 'make deb           package for Ubuntu into dist; needs Ubuntu 24.04'
+	@echo 'make headless      build the static Linux binaries, with no window, into dist'
+	@echo 'make clean         remove what these targets build'
+	@echo 'make distclean     clean, and remove node_modules'
 	@echo
 	@echo 'Set VERSION=1.2.3 to package a release.'
 	@echo
@@ -87,8 +87,8 @@ gpui-boundary-check: $(SHARE)
 	QROUTON_BUILD="$$(git rev-parse HEAD)" ./build/gpui-boundary.sh
 
 gpui-build:
-	cd trial && QROUTON_BUILD="$${QROUTON_BUILD:-$$(git rev-parse HEAD)}" cargo build --locked --release
-	install -m 755 trial/target/release/qrouton-gpui ./qrouton-gpui.new
+	cd desktop && QROUTON_BUILD="$${QROUTON_BUILD:-$$(git rev-parse HEAD)}" cargo build --locked --release
+	install -m 755 desktop/target/release/qrouton-gpui ./qrouton-gpui.new
 	mv -f ./qrouton-gpui.new ./qrouton-gpui
 
 app: front
@@ -154,14 +154,14 @@ probe-check: front
 	status=$$?; cat $(PROBE).log; test $$status -eq 0 && \
 	grep -q '^--- PASS: TestRustProbe ' $(PROBE).log && grep -q '^--- PASS: TestDaemonSurvivesDesktop ' $(PROBE).log
 
-trial-check: front
-	cd trial && cargo test --locked --lib --bins --test interactions
-	QROUTON_TEST_TRIAL=check go test -count=1 -v -run '^TestGPUITrial$$' . > trial/target/check.log 2>&1; \
-	status=$$?; cat trial/target/check.log; test $$status -eq 0 && grep -q '^--- PASS: TestGPUITrial ' trial/target/check.log
+gpui-check: front
+	cd desktop && cargo test --locked --lib --bins --test interactions
+	QROUTON_TEST_GPUI=check go test -count=1 -v -run '^TestGPUIIntegration$$' . > desktop/target/check.log 2>&1; \
+	status=$$?; cat desktop/target/check.log; test $$status -eq 0 && grep -q '^--- PASS: TestGPUIIntegration ' desktop/target/check.log
 
-trial-run: front
-	cd trial && cargo build --locked
-	QROUTON_TRIAL_REPEAT="$(REPEAT)" QROUTON_TEST_TRIAL=run go test -timeout 0 -count=1 -v -run '^TestGPUITrial$$' .
+gpui-run: front
+	cd desktop && cargo build --locked
+	QROUTON_GPUI_REPEAT="$(REPEAT)" QROUTON_TEST_GPUI=run go test -timeout 0 -count=1 -v -run '^TestGPUIIntegration$$' .
 
 comment-check: $(FRONTEND)/node_modules
 	go run ./cmd/commentdiscipline -policy comment-discipline.json -root .
@@ -187,7 +187,7 @@ uninstall:
 
 clean:
 	rm -f $(BIN) $(EVAL) qrouton-server qrouton-gpui qrouton-gpui.new
-	rm -rf internal/desktop/assets internal/share/assets $(PALETTE) dist probe/target trial/target
+	rm -rf internal/desktop/assets internal/share/assets $(PALETTE) dist probe/target desktop/target
 
 distclean: clean
 	rm -rf $(FRONTEND)/node_modules

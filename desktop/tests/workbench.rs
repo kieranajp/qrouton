@@ -1,4 +1,4 @@
-use qrouton_gpui::session::{Session, TRIAL};
+use qrouton_gpui::session::{DESKTOP, Session};
 use qrouton_rpc::{
     Caller, PROTOCOL,
     v1::{self, event::Payload},
@@ -7,8 +7,8 @@ use std::{env, path::PathBuf, time::Duration};
 use tonic::Code;
 
 fn socket() -> PathBuf {
-    env::var_os("QROUTON_TRIAL_SOCKET")
-        .expect("use make trial-check")
+    env::var_os("QROUTON_GPUI_SOCKET")
+        .expect("use make gpui-check")
         .into()
 }
 
@@ -16,7 +16,7 @@ fn socket() -> PathBuf {
 async fn incompatible_protocol_stops_before_registration() {
     let bad = Caller {
         protocol: PROTOCOL + 1,
-        ..TRIAL
+        ..DESKTOP
     };
     let err = bad
         .connect(&socket(), None, 0, "")
@@ -67,7 +67,7 @@ async fn switching_sessions_leaves_other_clients_on_their_own_views() {
     assert_eq!(left.view.chrome.slug, "orchard");
 
     drop(resumed);
-    let other: PathBuf = env::var_os("QROUTON_TRIAL_OTHER").unwrap().into();
+    let other: PathBuf = env::var_os("QROUTON_GPUI_OTHER").unwrap().into();
     let mut existing = Session::default();
     let mut another = existing.connect(&other).await.unwrap();
     existing.show(&mut another, "orchard".into()).await.unwrap();
@@ -237,7 +237,7 @@ fn text(view: &View) -> String {
 
 #[tokio::test]
 async fn attach_selects_only_loaded_sessions_and_never_starts_an_idle_provider() {
-    const SOCKET: &str = "QROUTON_TRIAL_IDLE";
+    const SOCKET: &str = "QROUTON_GPUI_IDLE";
     let mut observer = Desktop::dashboard(SOCKET, Mode::Attach).await;
     let rejected = observer.choose("harbour").await;
     assert!(rejected.chrome.slug.is_empty());
@@ -284,7 +284,7 @@ async fn attach_selects_only_loaded_sessions_and_never_starts_an_idle_provider()
 
 #[tokio::test]
 async fn explicit_takeover_fences_stale_input_and_reopening_observes_the_same_child() {
-    const SOCKET: &str = "QROUTON_TRIAL_HANDOFF";
+    const SOCKET: &str = "QROUTON_GPUI_HANDOFF";
     let mut owner = Desktop::open(SOCKET, "harbour").await;
     let driver = owner.target();
     let pid: u32 = text(&owner.views.borrow())
@@ -363,7 +363,7 @@ fn forward(path: &std::path::Path) -> (PathBuf, JoinHandle<()>) {
 
 #[tokio::test]
 async fn replacement_socket_discards_drafts_and_requires_explicit_resume() {
-    let path = PathBuf::from(env::var_os("QROUTON_TRIAL_REPLACE").unwrap());
+    let path = PathBuf::from(env::var_os("QROUTON_GPUI_REPLACE").unwrap());
     let (relay, bridge) = forward(&path);
     let endpoint = Endpoint::launched(relay.clone(), Some("startup notice".into())).unwrap();
     let mut client = Desktop::connect(endpoint, Mode::Normal).await;
@@ -377,7 +377,7 @@ async fn replacement_socket_discards_drafts_and_requires_explicit_resume() {
     assert!(live.current().unwrap().writable());
     client.send(Action::Write(old.clone(), b"old draft".to_vec()));
     client.wait(|v| text(v).contains("old draft")).await;
-    let replacement = PathBuf::from(env::var_os("QROUTON_TRIAL_NEXT").unwrap());
+    let replacement = PathBuf::from(env::var_os("QROUTON_GPUI_NEXT").unwrap());
     std::fs::remove_file(&relay).unwrap();
     std::os::unix::fs::symlink(&replacement, path.with_extension("grpc.next.grpc")).unwrap();
     bridge.abort();
@@ -400,7 +400,7 @@ async fn replacement_socket_discards_drafts_and_requires_explicit_resume() {
         dashboard.notice.as_deref(),
         Some(qrouton_gpui::strings::REPLACED)
     );
-    let mut inspector = TRIAL.connect(&replacement, None, 0, "").await.unwrap();
+    let mut inspector = DESKTOP.connect(&replacement, None, 0, "").await.unwrap();
     assert_eq!(
         inspector
             .snapshot(Some("harbour".into()))
@@ -429,7 +429,7 @@ async fn replacement_socket_discards_drafts_and_requires_explicit_resume() {
 
 #[tokio::test]
 async fn retry_during_grace_releases_the_retained_grant_and_resumes_as_observer() {
-    const SOCKET: &str = "QROUTON_TRIAL_RETRY";
+    const SOCKET: &str = "QROUTON_GPUI_RETRY";
     let mut owner = Desktop::open(SOCKET, "harbour").await;
     let path = PathBuf::from(env::var_os(SOCKET).unwrap());
     let (relay, bridge) = forward(&path);
@@ -475,7 +475,7 @@ async fn retry_during_grace_releases_the_retained_grant_and_resumes_as_observer(
     owner.shutdown().await;
 }
 
-const TERMINALS: &str = "QROUTON_TRIAL_TERMINALS";
+const TERMINALS: &str = "QROUTON_GPUI_TERMINALS";
 
 #[tokio::test]
 async fn observer_cannot_drive_and_reopening_keeps_the_same_child() {
@@ -499,7 +499,7 @@ async fn observer_cannot_drive_and_reopening_keeps_the_same_child() {
     assert_eq!(watching.generation, 0);
     assert_eq!(watching.lifetime, driver.lifetime);
     let path: PathBuf = env::var_os(TERMINALS).unwrap().into();
-    let mut monitor = TRIAL.connect(&path, None, 0, "harbour").await.unwrap();
+    let mut monitor = DESKTOP.connect(&path, None, 0, "harbour").await.unwrap();
     TerminalServiceClient::new(monitor.channel.clone())
         .attach(monitor.identity.request(v1::AttachRequest {
             terminal_id: driver.id.clone(),
@@ -586,7 +586,7 @@ async fn observer_cannot_drive_and_reopening_keeps_the_same_child() {
         .await;
     reopened.shutdown().await;
 
-    let mut replacement = Desktop::open("QROUTON_TRIAL_OTHER", "harbour").await;
+    let mut replacement = Desktop::open("QROUTON_GPUI_OTHER", "harbour").await;
     let current = replacement.target();
     assert_ne!(current.lifetime, driver.lifetime);
     replacement.send(Action::Write(
@@ -610,7 +610,7 @@ async fn paced_shell_reaches_the_last_byte_before_exit_and_only_explicit_close_r
         .await;
     let shell = client.target();
     let path: PathBuf = env::var_os(TERMINALS).unwrap().into();
-    let mut monitor = TRIAL.connect(&path, None, 0, "orchard").await.unwrap();
+    let mut monitor = DESKTOP.connect(&path, None, 0, "orchard").await.unwrap();
     let mut api = TerminalServiceClient::new(monitor.channel.clone());
     api.attach(monitor.identity.request(v1::AttachRequest {
         terminal_id: shell.id.clone(),
@@ -696,7 +696,7 @@ fn diff_id(view: &View) -> Option<&str> {
 
 #[tokio::test]
 async fn nested_agent_activity_and_repository_roles_survive_a_snapshot() {
-    const SOCKET: &str = "QROUTON_TRIAL_TREE";
+    const SOCKET: &str = "QROUTON_GPUI_TREE";
     let mut client = Desktop::open(SOCKET, "harbour").await;
     let active = client
         .wait(|v| {
@@ -746,7 +746,7 @@ async fn nested_agent_activity_and_repository_roles_survive_a_snapshot() {
 
 #[tokio::test]
 async fn two_views_share_tab_order_and_close_but_keep_their_own_selection() {
-    const SOCKET: &str = "QROUTON_TRIAL_TABS";
+    const SOCKET: &str = "QROUTON_GPUI_TABS";
     let mut left = Desktop::open(SOCKET, "harbour").await;
     let mut right = Desktop::open(SOCKET, "harbour").await;
     let initial = left.wait(|v| diff_id(v).is_some()).await;
@@ -781,7 +781,7 @@ async fn two_views_share_tab_order_and_close_but_keep_their_own_selection() {
 
 #[tokio::test]
 async fn ordered_document_updates_keep_per_client_positions_and_ignore_late_content() {
-    const SOCKET: &str = "QROUTON_TRIAL_DOCUMENT";
+    const SOCKET: &str = "QROUTON_GPUI_DOCUMENT";
     let mut client = Desktop::open(SOCKET, "harbour").await;
     let path = plan_path(&client.views.borrow());
     client.send(Action::OpenDocument(path.clone(), Some(3)));
@@ -862,7 +862,7 @@ async fn ordered_document_updates_keep_per_client_positions_and_ignore_late_cont
 
 #[tokio::test]
 async fn background_failure_and_review_keep_provider_focus_but_never_redirect_shell_input() {
-    let mut client = Desktop::open("QROUTON_TRIAL_BACKGROUND", "harbour").await;
+    let mut client = Desktop::open("QROUTON_GPUI_BACKGROUND", "harbour").await;
     let provider = client.target();
     client.send(Action::Write(provider.clone(), b"draft".to_vec()));
     let failed = client

@@ -62,7 +62,7 @@ want to use next.
 
 ## Try a disposable workbench
 
-Run `make trial-run` from the repository root. The trial opens a dashboard on a
+Run `make gpui-run` from the repository root. GPUI opens a dashboard on a
 private Go daemon. Choose **Prevent duplicate refunds in Harbour**
 to see a plan, research, a patch and a failing command. Close the
 window or use **Quit** to stop the fixture and remove its temporary directories.
@@ -75,7 +75,7 @@ If another window controls that terminal you can
 select and copy, and Paste stays disabled. Drag the divider to resize. The ×
 beside a shell closes just that tab and can stop its process.
 
-Use `make trial-run REPEAT=1` to open three windows in succession on the same
+Use `make gpui-run REPEAT=1` to open three windows in succession on the same
 daemon. Run `echo $$` in a shell, close the window and select the same session
 and tab. Repeat with **Quit**. The PID should stay the same. In a separate shell,
 `exec sh ./burst.sh` exercises scrollback and leaves a final line with exit code 7.
@@ -85,7 +85,7 @@ To try the connection error and Retry, run the built client with an unused
 socket path.
 
 ```sh
-trial/target/debug/qrouton-gpui --fixture "$PWD/trial/target/missing.grpc"
+desktop/target/debug/qrouton-gpui --fixture "$PWD/desktop/target/missing.grpc"
 ```
 
 Use `--fixture` only with a disposable daemon. It requires an absolute
@@ -93,12 +93,13 @@ Use `--fixture` only with a disposable daemon. It requires an absolute
 
 ## Build and test
 
-The Rust client builds from `trial/`, `rpc-rs/` and `proto/` with rustup,
+The GPUI client lives in `desktop/`. Wails lives in `internal/desktop/`.
+The Rust client builds from `desktop/`, `rpc-rs/` and `proto/` with rustup,
 protoc and native dependencies. For the launcher and tests, also install
 Go 1.27, Node.js with npm and Make. `make server-build` builds the headless
 `qrouton-server` with standalone share assets. `make gpui-boundary-check`
 tests both builds with separate source trees and tool paths. The Go fixture links
-the desktop and builds its frontend. The trial has its own Rust 1.100.1 toolchain
+the desktop and builds its frontend. The client has its own Rust 1.100.1 toolchain
 and lockfile. Run its Cargo commands from this directory. The probe still builds
 on Rust 1.85.
 
@@ -118,26 +119,26 @@ to the directory containing `google/`. Use `/usr/include` on Arch or
 From the repository root on either system, run
 
 ```sh
-(cd trial && cargo fmt --check && cargo build --locked)
-make trial-check
+(cd desktop && cargo fmt --check && cargo build --locked)
+make gpui-check
 make probe-check
-make trial-run
+make gpui-run
 ```
 
-`trial-check` runs without a display and supplies the private sockets required
+`gpui-check` runs without a display and supplies the private sockets required
 by the Rust integration tests. One test waits for the daemon’s 30-second
-client identity grace period to expire. Use `cd trial && cargo test --locked --lib`
+client identity grace period to expire. Use `cd desktop && cargo test --locked --lib`
 for a quick check while editing the view.
 
 ## Preview shared controls offline
 
-From `trial/` run `cargo run --locked --example gallery`. The example opens a
+From `desktop/` run `cargo run --locked --example gallery`. The example opens a
 local window with sample data. It needs no daemon, credentials or terminal
 process. Resize to a narrow tile, hover and hold a button, or press Tab,
 Shift+Tab and Enter or Space. The counter reports activations. Try the
 disabled Paste, switch tabs, expand Brief and use the arrow keys to select a
 session. The search frame shows sample content. Try the real editors in
-Find and the switcher with `make trial-run` from the repository root.
+Find and the switcher with `make gpui-run` from the repository root.
 
 In the workbench, F6 enters the controls from a terminal. Tab and Shift+Tab
 move between enabled controls. Escape returns to the typing target.
