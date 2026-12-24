@@ -6,6 +6,54 @@ use gpui::{
 use std::{cell::RefCell, ops::Range, rc::Rc};
 use unicode_segmentation::UnicodeSegmentation;
 
+#[derive(Default)]
+pub(crate) enum Editor {
+    #[default]
+    Closed,
+    Switcher {
+        field: Field,
+        model: crate::switcher::Switcher,
+    },
+    Find {
+        field: Field,
+        document: String,
+    },
+}
+
+impl Editor {
+    pub fn field(&self) -> Option<&Field> {
+        match self {
+            Self::Closed => None,
+            Self::Switcher { field, .. } | Self::Find { field, .. } => Some(field),
+        }
+    }
+
+    pub fn field_mut(&mut self) -> Option<&mut Field> {
+        match self {
+            Self::Closed => None,
+            Self::Switcher { field, .. } | Self::Find { field, .. } => Some(field),
+        }
+    }
+
+    pub fn composing(&self) -> bool {
+        self.field().is_some_and(Field::composing)
+    }
+
+    pub fn switcher(&self) -> Option<&crate::switcher::Switcher> {
+        match self {
+            Self::Switcher { model, .. } => Some(model),
+            _ => None,
+        }
+    }
+
+    pub fn finding(&self) -> Option<&str> {
+        match self {
+            Self::Find { document, .. } => Some(document),
+            _ => None,
+        }
+    }
+}
+
 #[derive(Default, Clone)]
 struct Edit {
     text: String,
@@ -191,7 +239,7 @@ impl Workbench {
         label: &'static str,
         cx: &mut gpui::Context<Self>,
     ) -> impl IntoElement + use<> {
-        let field = &self.field;
+        let field = self.editor.field().expect("active search");
         let text = field.text().to_owned();
         let caret = field.edit.caret;
         let selection = field.selection();
@@ -208,10 +256,12 @@ impl Workbench {
                 .on_mouse_down(
                     MouseButton::Left,
                     cx.listener(|this, e: &gpui::MouseDownEvent, _, cx| {
-                        if !this.field.composing() {
-                            let pos = this.field.position(e.position);
-                            this.field.move_to(pos, e.modifiers.shift);
-                            this.field.dragging = true;
+                        if let Some(field) = this.editor.field_mut()
+                            && !field.composing()
+                        {
+                            let pos = field.position(e.position);
+                            field.move_to(pos, e.modifiers.shift);
+                            field.dragging = true;
                             cx.notify()
                         }
                     }),
@@ -223,9 +273,12 @@ impl Workbench {
                     }),
                 )
                 .on_mouse_move(cx.listener(|this, e: &gpui::MouseMoveEvent, _, cx| {
-                    if this.field.dragging && e.pressed_button == Some(MouseButton::Left) {
-                        let pos = this.field.position(e.position);
-                        this.field.move_to(pos, true);
+                    if let Some(field) = this.editor.field_mut()
+                        && field.dragging
+                        && e.pressed_button == Some(MouseButton::Left)
+                    {
+                        let pos = field.position(e.position);
+                        field.move_to(pos, true);
                         cx.notify()
                     }
                 }))

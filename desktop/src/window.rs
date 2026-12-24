@@ -1,12 +1,12 @@
 use crate::{
     commands::{Intent, Popup},
-    document::Reader,
-    field::Field,
+    document::Workspace,
+    field::Editor,
     grid::grid,
     input::Composition,
     session::{Action, Choice, Commands, State, View},
     strings,
-    switcher::{Switcher, label},
+    switcher::label,
     terminal::{Pane, Target},
     theme::*,
     ui::{self, ActionIcon, Button, Control, Status, Tone},
@@ -15,7 +15,7 @@ use gpui::{
     Bounds, ClipboardItem, Context, CursorStyle, Div, EntityInputHandler, FocusHandle, MouseButton,
     Pixels, Point, ScrollHandle, UTF16Selection, Window, div, prelude::*, px, rgb,
 };
-use std::{cell::Cell, collections::HashMap, ops::Range, rc::Rc};
+use std::{cell::Cell, ops::Range, rc::Rc};
 use tokio::sync::watch;
 
 pub struct Workbench {
@@ -32,13 +32,9 @@ pub struct Workbench {
     pub(crate) warning: Option<String>,
     pub(crate) width: f32,
     pub(crate) height: f32,
-    pub(crate) readers: HashMap<String, Reader>,
-    pub(crate) companion: Option<String>,
-    pub(crate) reading: Option<String>,
-    pub(crate) doc_drag: Option<String>,
-    pub(crate) finding: Option<String>,
-    pub(crate) field: Field,
-    pub(crate) switcher: Option<Switcher>,
+    pub(crate) workspace: Workspace,
+    pub(crate) editor: Editor,
+    pub(crate) editor_generation: u64,
     pub(crate) confirm: Option<String>,
     pub(crate) popup: Option<Popup>,
     pub(crate) switching: Option<String>,
@@ -89,13 +85,9 @@ impl Workbench {
             warning: None,
             width: 1120.,
             height: 680.,
-            readers: HashMap::new(),
-            companion: None,
-            reading: None,
-            doc_drag: None,
-            finding: None,
-            field: Field::default(),
-            switcher: None,
+            workspace: Workspace::default(),
+            editor: Editor::Closed,
+            editor_generation: 0,
             confirm: None,
             popup: None,
             switching: None,
@@ -114,13 +106,13 @@ impl Workbench {
             switched || self.view.epoch != next.epoch || matches!(next.status, State::Error(_));
         let changed = self.view.selected_tab() != next.selected_tab();
         let previous_choice = self
-            .switcher
-            .as_ref()
+            .editor
+            .switcher()
             .and_then(|model| model.position(&self.view.chrome.sessions));
         if !self.view.accept(next) {
             return;
         }
-        if let Some(model) = &mut self.switcher {
+        if let Editor::Switcher { model, .. } = &mut self.editor {
             model.refresh(&self.view.chrome.sessions, previous_choice);
         }
         if self.composition.target.as_ref().is_some_and(|target| {
@@ -135,13 +127,10 @@ impl Workbench {
             self.dismiss(cx);
             self.selecting = None;
             self.warning = None;
-            self.reading = None;
-            self.doc_drag = None;
+            self.workspace = Workspace::default();
             self.discarded_preedit |= !self.composition.marked.is_empty();
             self.composition = Composition::default();
             self.switching = None;
-            self.readers.clear();
-            self.companion = None;
             self.brief_closed = false;
             self.overview_scroll = Default::default();
             self.tab_scroll = Default::default();
@@ -160,10 +149,6 @@ impl Workbench {
             self.tab_scroll.scroll_to_item(i);
         }
         let open = |id: &String| self.view.surfaces.tabs.iter().any(|t| &t.id == id);
-        self.readers.retain(|id, _| open(id));
-        if self.companion.as_ref().is_some_and(|id| !open(id)) {
-            self.companion = None;
-        }
         if self
             .confirm
             .as_ref()
@@ -176,59 +161,51 @@ impl Workbench {
         {
             self.popup = None;
         }
-        for (id, doc) in &self.view.documents {
-            if let Some(reader) = self.readers.get_mut(id) {
-                reader.refresh(doc.clone());
-            } else if self.view.selected_tab() == Some(id) || self.companion.as_ref() == Some(id) {
-                self.readers.insert(id.clone(), Reader::new(doc.clone()));
-            }
-        }
+        self.workspace.sync(&self.view);
         self.reconcile_documents(cx);
         cx.notify();
     }
+
     pub(crate) fn visible_document(&self, id: &str) -> bool {
-        self.readers.get(id).is_some_and(Reader::supported)
-            && (self.view.selected_tab() == Some(id)
-                || (self.comparing() && self.companion.as_deref() == Some(id)))
+        self.workspace.visible(&self.view, id)
     }
-    fn reconcile_documents(&mut self, cx: &mut Context<Self>) {
+
+    pub(crate) fn reconcile_documents(&mut self, cx: &mut Context<Self>) {
+        let wide = self.width >= 1220.
+            && self
+                .split
+                .is_none_or(|f| (self.width - self.rail_width()) * (1. - f) >= 620.);
+        self.workspace.layout(&self.view, wide);
         if self
-            .reading
-            .as_ref()
-            .is_some_and(|id| !self.visible_document(id))
-        {
-            self.reading = None;
-            self.doc_drag = None;
-        }
-        if self
-            .finding
-            .as_ref()
+            .editor
+            .finding()
             .is_some_and(|id| !self.visible_document(id))
         {
             self.dismiss(cx);
         }
     }
     pub fn searching(&self) -> bool {
-        self.switcher.is_some() || self.finding.is_some()
+        self.editor.field().is_some()
     }
     pub fn query(&self) -> &str {
-        self.field.text()
+        self.editor.field().map_or("", |f| f.text())
     }
-    pub(crate) fn dismiss(&mut self, cx: &mut Context<Self>) {
+    pub(crate) fn composing(&self) -> bool {
+        self.editor.composing() || !self.composition.marked.is_empty()
+    }
+    pub(crate) fn transition(&mut self, editor: Editor, cx: &mut Context<Self>) {
         self.popup = None;
         self.confirm = None;
-        self.switcher = None;
-        if let Some(reader) = self
-            .finding
-            .take()
-            .as_ref()
-            .and_then(|id| self.readers.get_mut(id))
-        {
-            reader.find("", 0);
+        if let Some(id) = self.editor.finding() {
+            self.workspace.find(id, "", 0);
         }
-        self.discarded_preedit |= self.field.composing();
-        self.field = Field::default();
+        self.discarded_preedit |= self.editor.composing();
+        self.editor = editor;
+        self.editor_generation += 1;
         cx.notify();
+    }
+    pub(crate) fn dismiss(&mut self, cx: &mut Context<Self>) {
+        self.transition(Editor::Closed, cx);
     }
     pub(crate) fn choose(&mut self, slug: String, cx: &mut Context<Self>) {
         self.dismiss(cx);
@@ -279,25 +256,11 @@ impl Workbench {
             .clamp(320., room - 320.)
     }
     fn comparing(&self) -> bool {
-        self.width >= 1220.
-            && self
-                .split
-                .is_none_or(|f| (self.width - self.rail_width()) * (1. - f) >= 620.)
-            && self
-                .companion
-                .as_ref()
-                .is_some_and(|id| self.view.selected_tab() != Some(id))
-            && self
-                .view
-                .selected_tab()
-                .is_some_and(|id| self.view.documents.contains_key(id))
-    }
-    pub(crate) fn companion_hidden(&self) -> bool {
-        !self.comparing()
+        self.workspace.comparison(&self.view).is_some()
     }
     pub(crate) fn activate(&mut self, target: Target, window: &mut Window, cx: &mut Context<Self>) {
         self.dismiss(cx);
-        self.reading = None;
+        self.workspace.blur();
         self.focus.focus(window, cx);
         if self.view.active != target.id {
             self.dispatch(Action::Activate(target), cx);
@@ -306,7 +269,7 @@ impl Workbench {
     pub(crate) fn typing(&self, id: &str) -> bool {
         !self.navigating
             && self.view.active == id
-            && self.reading.is_none()
+            && self.workspace.reading().is_none()
             && !self.searching()
             && self.confirm.is_none()
             && self.popup.is_none()
@@ -457,7 +420,9 @@ impl Workbench {
     fn session(&self, cx: &mut Context<Self>) -> Div {
         let selected = self.view.selected_tab().unwrap_or_default();
         let tab = self.view.surfaces.tabs.iter().find(|t| t.id == selected);
-        let focused = self.reading.is_some() || self.finding.is_some() || self.typing(selected);
+        let focused = self.workspace.reading().is_some()
+            || self.editor.finding().is_some()
+            || self.typing(selected);
         let mut work = column()
             .flex_1()
             .overflow_hidden()
@@ -475,9 +440,7 @@ impl Workbench {
             }
             Some("document") => {
                 let mut docs = div().flex().flex_1().min_h_0().min_w_0();
-                if self.comparing()
-                    && let Some(id) = &self.companion
-                {
+                if let Some(id) = self.workspace.comparison(&self.view) {
                     docs = docs
                         .child(self.document(id, true, cx))
                         .child(div().w(px(1.)).bg(rgb(LINE)));
@@ -496,6 +459,7 @@ impl Workbench {
         }
         let divider = div()
             .id("divider")
+            .debug_selector(|| "divider".to_owned())
             .cursor(CursorStyle::ResizeColumn)
             .flex_none()
             .w(px(3.))
@@ -522,7 +486,7 @@ impl Workbench {
             .unwrap_or(strings::TITLE);
         let hint = if cfg!(target_os = "macos") {
             "⌘K"
-        } else if self.reading.is_some() || self.view.current().is_none() {
+        } else if self.workspace.reading().is_some() || self.view.current().is_none() {
             "Ctrl+K"
         } else {
             "Ctrl+Shift+K"
@@ -579,10 +543,13 @@ impl Workbench {
 }
 impl Render for Workbench {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let previous = self.width;
         self.width = window.viewport_size().width.into();
         self.height = window.viewport_size().height.into();
         let wide = self.rail_width() > 100.;
-        self.reconcile_documents(cx);
+        if self.width != previous {
+            self.reconcile_documents(cx);
+        }
         let mut root = ui::surface()
             .id(format!(
                 "workbench-{}-{}-{}",
@@ -602,6 +569,7 @@ impl Render for Workbench {
                             / (this.width - this.rail_width()))
                         .clamp(0.2, 0.8),
                     );
+                    this.reconcile_documents(cx);
                     cx.notify();
                 }
             }))
@@ -610,8 +578,10 @@ impl Render for Workbench {
                 cx.listener(|this, _, _, _| {
                     this.dragging = false;
                     this.selecting = None;
-                    this.field.dragging = false;
-                    this.doc_drag = None;
+                    if let Some(field) = this.editor.field_mut() {
+                        field.dragging = false;
+                    }
+                    this.workspace.end_drag();
                 }),
             )
             .child(self.titlebar(cx));
@@ -706,8 +676,8 @@ impl EntityInputHandler for Workbench {
         _: &mut Window,
         _: &mut Context<Self>,
     ) -> Option<String> {
-        if self.searching() {
-            return Some(self.field.range_text(range, actual));
+        if let Some(field) = self.editor.field() {
+            return Some(field.range_text(range, actual));
         }
         let chars: Vec<_> = self.composition.marked.encode_utf16().collect();
         let slice = chars.get(range.clone())?;
@@ -720,8 +690,8 @@ impl EntityInputHandler for Workbench {
         _: &mut Window,
         _: &mut Context<Self>,
     ) -> Option<UTF16Selection> {
-        if self.searching() {
-            return Some(self.field.selected_range());
+        if let Some(field) = self.editor.field() {
+            return Some(field.selected_range());
         }
         let end = self.composition.marked.encode_utf16().count();
         Some(UTF16Selection {
@@ -730,15 +700,17 @@ impl EntityInputHandler for Workbench {
         })
     }
     fn marked_text_range(&self, _: &mut Window, _: &mut Context<Self>) -> Option<Range<usize>> {
-        if self.searching() {
-            return self.field.marked_range();
+        if let Some(field) = self.editor.field() {
+            return field.marked_range();
         }
         (!self.composition.marked.is_empty())
             .then(|| 0..self.composition.marked.encode_utf16().count())
     }
     fn unmark_text(&mut self, _: &mut Window, cx: &mut Context<Self>) {
         self.discarded_preedit = false;
-        self.field.unmark();
+        if let Some(field) = self.editor.field_mut() {
+            field.unmark();
+        }
         self.composition = Composition::default();
         cx.notify();
     }
@@ -753,8 +725,8 @@ impl EntityInputHandler for Workbench {
             cx.notify();
             return;
         }
-        if self.searching() {
-            self.field.insert(range, text, false, None);
+        if let Some(field) = self.editor.field_mut() {
+            field.insert(range, text, false, None);
             self.changed(cx);
             return;
         }
@@ -776,8 +748,8 @@ impl EntityInputHandler for Workbench {
         if self.discarded_preedit {
             return;
         }
-        if self.searching() {
-            self.field.insert(range, text, true, selection);
+        if let Some(field) = self.editor.field_mut() {
+            field.insert(range, text, true, selection);
             self.changed(cx);
             return;
         }
@@ -798,8 +770,8 @@ impl EntityInputHandler for Workbench {
         _: &mut Window,
         _: &mut Context<Self>,
     ) -> Option<Bounds<Pixels>> {
-        if self.searching() {
-            self.field.bounds(range)
+        if let Some(field) = self.editor.field() {
+            field.bounds(range)
         } else {
             Some(self.caret.get())
         }
@@ -810,7 +782,7 @@ impl EntityInputHandler for Workbench {
         _: &mut Window,
         _: &mut Context<Self>,
     ) -> Option<usize> {
-        self.searching().then(|| self.field.index(p))
+        self.editor.field().map(|field| field.index(p))
     }
     fn set_selected_text_range(
         &mut self,
@@ -818,8 +790,8 @@ impl EntityInputHandler for Workbench {
         _: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if self.searching() {
-            self.field.select_range(range);
+        if let Some(field) = self.editor.field_mut() {
+            field.select_range(range);
             cx.notify();
         }
     }

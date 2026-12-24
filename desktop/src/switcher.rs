@@ -1,5 +1,6 @@
 use crate::{
     commands::{Intent, Layer},
+    field::Editor,
     strings,
     theme::*,
     ui::{ActionIcon, Control, Navigation, OptionRow, Status, Tone},
@@ -217,14 +218,16 @@ impl Workbench {
     }
 
     pub(crate) fn open_switcher(&mut self, cx: &mut Context<Self>) {
-        if self.composition.marked.is_empty() && !self.field.composing() {
-            self.dismiss(cx);
-            self.switcher = Some(Switcher::new(&self.view.chrome.sessions));
-            cx.notify();
-        }
+        self.transition(
+            Editor::Switcher {
+                field: Default::default(),
+                model: Switcher::new(&self.view.chrome.sessions),
+            },
+            cx,
+        );
     }
     pub fn selected_session(&self) -> Option<&str> {
-        self.switcher.as_ref()?.selected.as_deref()
+        self.editor.switcher()?.selected.as_deref()
     }
     pub(crate) fn chooser(
         &self,

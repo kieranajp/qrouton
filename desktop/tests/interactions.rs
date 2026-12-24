@@ -672,3 +672,103 @@ fn switcher_cannot_submit_a_replacement_after_removal_until_navigation_or_a_quer
     cx.simulate_keystrokes("backspace s e c");
     assert!(root.read_with(cx, |w, _| w.selected_session() == Some("second")));
 }
+
+#[gpui::test]
+fn replacing_find_clears_matches_and_undo_and_rejects_a_paste_into_a_reopened_field(
+    cx: &mut TestAppContext,
+) {
+    let (root, _sender, cx) = setup(cx);
+    cx.simulate_accessibility_activation();
+    let paint = |cx: &mut VisualTestContext| {
+        cx.update(|window, cx| {
+            window.draw(cx).clear(cx);
+            window
+                .painted_quads()
+                .into_iter()
+                .map(|q| (q.bounds, q.background.as_solid()))
+                .collect::<Vec<_>>()
+        })
+    };
+    tree(cx);
+    click(cx, "document-plan-0");
+    let origin = root.read_with(cx, |w, _| w.address());
+    assert_eq!(origin.destination, Destination::Document("plan".into()));
+    let initial = paint(cx);
+    cx.simulate_keystrokes(FIND);
+    cx.simulate_keystrokes("d e p");
+    let find = root.read_with(cx, |w, _| w.address());
+    assert_eq!(find.destination, Destination::Search(Some("plan".into())));
+    cx.simulate_keystrokes(SWITCH);
+    cx.simulate_keystrokes(FIND);
+    cx.simulate_keystrokes(if cfg!(target_os = "macos") {
+        "cmd-z"
+    } else {
+        "ctrl-z"
+    });
+    assert_eq!(
+        root.read_with(cx, |w, _| w.address().destination),
+        Destination::Search(None)
+    );
+    assert!(root.read_with(cx, |w, _| w.query().is_empty()));
+    cx.simulate_keystrokes("escape");
+    assert_eq!(root.read_with(cx, |w, _| w.address()), origin);
+    assert_eq!(paint(cx), initial);
+    cx.simulate_keystrokes(FIND);
+    root.update(cx, |w, cx| w.paste_text(&find, "stale", cx));
+    assert!(root.read_with(cx, |w, _| w.query().is_empty()));
+}
+
+#[gpui::test]
+fn hiding_a_comparison_cancels_preedit_without_redirecting_it_to_the_provider(
+    cx: &mut TestAppContext,
+) {
+    let (root, sender, cx) = setup(cx);
+    cx.simulate_accessibility_activation();
+    cx.simulate_resize(gpui::size(gpui::px(1440.), gpui::px(900.)));
+    cx.run_until_parked();
+    root.update(cx, |w, cx| w.compare("plan", cx));
+    sender.send_modify(|view| {
+        view.surfaces.tabs.push(Tab {
+            id: "other".into(),
+            kind: "document".into(),
+            ..Default::default()
+        });
+        view.surfaces.selected = "other".into();
+        view.documents
+            .insert("other".into(), Document::default().into());
+    });
+    cx.run_until_parked();
+    let origin = root.read_with(cx, |w, _| w.address());
+    root.update(cx, |w, cx| w.open_find("plan", cx));
+    cx.update(|window, cx| {
+        root.update(cx, |w, cx| {
+            w.replace_and_mark_text_in_range(None, "か", None, window, cx)
+        })
+    });
+    cx.simulate_keystrokes(SWITCH);
+    tree(cx);
+    click(cx, "grid-provider");
+    assert!(root.read_with(cx, |w, _| w.query() == "か"));
+    cx.simulate_resize(gpui::size(gpui::px(520.), gpui::px(680.)));
+    cx.run_until_parked();
+    tree(cx);
+    assert_eq!(root.read_with(cx, |w, _| w.address()), origin);
+    cx.update(|window, cx| {
+        root.update(cx, |w, cx| {
+            w.replace_text_in_range(None, "仮名", window, cx)
+        })
+    });
+    tree(cx);
+    assert!(cx.debug_bounds("workbench-notice").is_none());
+    cx.simulate_resize(gpui::size(gpui::px(1440.), gpui::px(900.)));
+    cx.run_until_parked();
+    root.update(cx, |w, cx| w.open_find("plan", cx));
+    assert!(root.read_with(cx, |w, _| w.searching() && w.query().is_empty()));
+    let divider = cx.debug_bounds("divider").unwrap().center();
+    let end = gpui::point(gpui::px(1100.), divider.y);
+    cx.simulate_mouse_down(divider, gpui::MouseButton::Left, Default::default());
+    cx.simulate_mouse_move(end, Some(gpui::MouseButton::Left), Default::default());
+    cx.simulate_mouse_up(end, gpui::MouseButton::Left, Default::default());
+    cx.run_until_parked();
+    assert_eq!(root.read_with(cx, |w, _| w.address()), origin);
+}

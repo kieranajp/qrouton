@@ -741,7 +741,7 @@ mod tests {
             assert!(wide.1.rows > narrow.1.rows && wide.1.cols > narrow.1.cols);
             match focus {
                 "find" => root.update(cx, |w, cx| w.open_find("plan", cx)),
-                "document" => root.update(cx, |w, _| w.reading = Some("plan".into())),
+                "document" => root.update(cx, |w, _| w.workspace.focus("plan".into())),
                 _ => cx.simulate_keystrokes("f6"),
             }
             assert_eq!(resize(cx, 520., 680.).unwrap(), narrow, "{focus}");

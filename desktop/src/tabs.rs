@@ -21,7 +21,7 @@ impl Workbench {
         for tab in &self.view.surfaces.tabs {
             let id = tab.id.clone();
             let selected = self.view.selected_tab() == Some(&id);
-            let held = self.companion.as_ref() == Some(&id) && !self.companion_hidden();
+            let held = self.workspace.comparison(&self.view) == Some(&id);
             let icon = if !tab.badge.is_empty() {
                 TabIcon::Badge(tab.badge.clone())
             } else {
@@ -194,9 +194,13 @@ impl Workbench {
             .pt(px((self.height * 0.12).min(104.)))
             .on_mouse_down(
                 MouseButton::Left,
-                cx.listener(|this, _, _, cx| this.dismiss(cx)),
+                cx.listener(|this, _, _, cx| {
+                    if !this.composing() {
+                        this.dismiss(cx);
+                    }
+                }),
             );
-        if let Some(model) = &self.switcher {
+        if let Some(model) = self.editor.switcher() {
             return Some(cover.child(self.chooser(model, cx)));
         }
         let id = self.confirm.as_ref()?;

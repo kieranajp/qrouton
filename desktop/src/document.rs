@@ -1,5 +1,6 @@
 use crate::{
     commands::Intent,
+    session::View,
     strings,
     theme::*,
     ui::{self, ActionIcon, Button, Control},
@@ -10,7 +11,7 @@ use gpui::{
     Role, StyledText, div, list, prelude::*, px, rgb,
 };
 use qrouton_rpc::v1::Document;
-use std::{ops::Range, rc::Rc, sync::Arc};
+use std::{collections::HashMap, ops::Range, rc::Rc, sync::Arc};
 
 #[derive(Clone, Copy, PartialEq)]
 enum Style {
@@ -254,29 +255,128 @@ impl Reader {
     }
 }
 
-impl Workbench {
-    pub fn compare(&mut self, id: &str, cx: &mut Context<Self>) {
-        if self.visible_document(id) {
-            self.companion = (self.companion.as_deref() != Some(id)).then(|| id.to_owned());
-            cx.notify();
+#[derive(Default)]
+pub(crate) struct Workspace {
+    readers: HashMap<String, Reader>,
+    companion: Option<String>,
+    reading: Option<String>,
+    dragging: bool,
+    wide: bool,
+}
+
+impl Workspace {
+    pub fn sync(&mut self, view: &View) {
+        let open = |id: &String| {
+            view.surfaces
+                .tabs
+                .iter()
+                .any(|t| t.kind == "document" && &t.id == id)
+        };
+        self.readers
+            .retain(|id, _| open(id) && view.documents.contains_key(id));
+        if self.companion.as_ref().is_some_and(|id| !open(id)) {
+            self.companion = None;
+        }
+        for (id, doc) in &view.documents {
+            if let Some(reader) = self.readers.get_mut(id) {
+                reader.refresh(doc.clone());
+            } else if open(id)
+                && (view.selected_tab() == Some(id) || self.companion.as_ref() == Some(id))
+            {
+                self.readers.insert(id.clone(), Reader::new(doc.clone()));
+            }
         }
     }
-    pub(crate) fn can_toggle_patch(&self, id: &str) -> bool {
-        self.visible_document(id)
-            && self.finding.is_none()
-            && self.readers.get(id).is_some_and(|r| {
-                let source = &r.source;
-                source.doc.format == "diff" && source.files > 0 && source.doc.line == 0
-            })
+
+    pub fn layout(&mut self, view: &View, wide: bool) {
+        self.wide = wide;
+        if self.reading().is_some_and(|id| !self.visible(view, id)) {
+            self.blur();
+        }
     }
-    pub(crate) fn toggle_patch(&mut self, id: &str) {
+
+    pub fn visible(&self, view: &View, id: &str) -> bool {
+        self.readers.get(id).is_some_and(Reader::supported)
+            && (view.selected_tab() == Some(id) || self.comparison(view) == Some(id))
+    }
+
+    pub fn comparison(&self, view: &View) -> Option<&str> {
+        let id = self.companion.as_deref()?;
+        let current = view.selected_tab()?;
+        (self.wide && id != current && view.documents.contains_key(current)).then_some(id)
+    }
+
+    fn compare(&mut self, id: &str) {
+        self.companion = (self.companion.as_deref() != Some(id)).then(|| id.to_owned());
+    }
+    pub fn reading(&self) -> Option<&str> {
+        self.reading.as_deref()
+    }
+    pub fn focus(&mut self, id: String) {
+        self.reading = Some(id);
+    }
+    pub fn blur(&mut self) {
+        self.reading = None;
+        self.end_drag();
+    }
+    pub fn end_drag(&mut self) {
+        self.dragging = false;
+    }
+    pub fn find(&mut self, id: &str, query: &str, step: isize) {
+        if let Some(reader) = self.readers.get_mut(id) {
+            reader.find(query, step);
+        }
+    }
+    pub fn copy(&self, id: &str, whole: bool) -> Option<&str> {
+        let reader = self.readers.get(id)?;
+        let text = reader.selected();
+        if text.is_empty() {
+            whole.then_some(reader.source.doc.text.as_str())
+        } else {
+            Some(text)
+        }
+    }
+    pub fn select_all(&mut self, id: &str) {
+        if let Some(reader) = self.readers.get_mut(id) {
+            reader.select_all();
+        }
+    }
+    pub fn page(&mut self, dir: f32) {
+        if let Some(reader) = self
+            .reading
+            .as_ref()
+            .and_then(|id| self.readers.get_mut(id))
+        {
+            reader.page(dir);
+        }
+    }
+    pub fn toggle_patch(&mut self, id: &str) {
         if let Some(reader) = self.readers.get_mut(id) {
             reader.raw = !reader.raw;
             reader.scroll.remeasure();
         }
     }
+}
+
+impl Workbench {
+    pub fn compare(&mut self, id: &str, cx: &mut Context<Self>) {
+        if self.visible_document(id) {
+            self.workspace.compare(id);
+            self.reconcile_documents(cx);
+            cx.notify();
+        }
+    }
+
+    pub(crate) fn can_toggle_patch(&self, id: &str) -> bool {
+        self.visible_document(id)
+            && self.editor.finding().is_none()
+            && self.workspace.readers.get(id).is_some_and(|r| {
+                let source = &r.source;
+                source.doc.format == "diff" && source.files > 0 && source.doc.line == 0
+            })
+    }
     pub(crate) fn document(&self, id: &str, compact: bool, cx: &mut Context<Self>) -> Div {
-        let Some(reader) = self.readers.get(id) else {
+        let Some(reader) = self.workspace.readers.get(id) else {
             return div().p_4().child(
                 self.view
                     .document_errors
@@ -306,7 +406,7 @@ impl Workbench {
         let copy_id = id.to_owned();
         let find_id = id.to_owned();
         let keep = id.to_owned();
-        let held = self.companion.as_deref() == Some(id);
+        let held = self.workspace.companion.as_deref() == Some(id);
         bar = bar
             .child(
                 small()
@@ -349,7 +449,7 @@ impl Workbench {
             .child(bar);
         let patch = doc.format == "diff";
         let raw =
-            reader.raw || self.finding.as_deref() == Some(id) || doc.line > 0 || source.files == 0;
+            reader.raw || self.editor.finding() == Some(id) || doc.line > 0 || source.files == 0;
         if patch {
             let toggle = id.to_owned();
             let count = match source.files {
@@ -388,7 +488,7 @@ impl Workbench {
                     }),
             );
         }
-        if held && self.companion_hidden() {
+        if held && self.workspace.comparison(&self.view).is_none() {
             body = body.child(
                 small()
                     .px_4()
@@ -396,7 +496,7 @@ impl Workbench {
                     .child("Kept for comparison. Open another document in a wide window."),
             );
         }
-        if self.finding.as_deref() == Some(id) {
+        if self.editor.finding() == Some(id) {
             let (n, total) = reader.position();
             body = body.child(
                 ui::find_bar()
@@ -511,16 +611,21 @@ impl Workbench {
             let event = move |p, begin: bool, window: &mut gpui::Window, cx: &mut gpui::App| {
                 let offset = start + layout.index_for_position(p).unwrap_or_else(|i| i);
                 let _ = parent.update(cx, |this, cx| {
-                    if !begin && this.doc_drag.as_ref() != Some(&target) {
+                    if this.composing()
+                        || !this.visible_document(&target)
+                        || !begin
+                            && !(this.workspace.dragging
+                                && this.workspace.reading() == Some(&target))
+                    {
                         return;
                     }
                     if begin {
                         this.dismiss(cx);
                         this.focus.focus(window, cx);
-                        this.reading = Some(target.clone());
-                        this.doc_drag = Some(target.clone());
+                        this.workspace.focus(target.clone());
+                        this.workspace.dragging = true;
                     }
-                    if let Some(reader) = this.readers.get_mut(&target) {
+                    if let Some(reader) = this.workspace.readers.get_mut(&target) {
                         reader.at(offset, begin);
                     }
                     cx.notify();
@@ -530,6 +635,7 @@ impl Workbench {
             let right = entity.clone();
             let target = id.clone();
             row.id(("line", i))
+                .debug_selector(|| format!("document-{id}-{i}"))
                 .cursor(gpui::CursorStyle::IBeam)
                 .role(Role::Paragraph)
                 .aria_label(text.to_owned())
@@ -543,8 +649,11 @@ impl Workbench {
                 })
                 .on_mouse_down(MouseButton::Right, move |e, _, cx| {
                     let _ = right.update(cx, |this, cx| {
+                        if this.composing() || !this.visible_document(&target) {
+                            return;
+                        }
                         this.dismiss(cx);
-                        this.reading = Some(target.clone());
+                        this.workspace.focus(target.clone());
                         this.edit_menu(e.position, cx)
                     });
                 })

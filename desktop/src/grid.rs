@@ -191,6 +191,9 @@ pub fn grid(
         .on_mouse_down(
             MouseButton::Left,
             cx.listener(move |this, e: &gpui::MouseDownEvent, window, cx| {
+                if this.composing() {
+                    return;
+                }
                 this.activate(target.clone(), window, cx);
                 let (col, row) = down.get().cell(e.position);
                 screen.lock().unwrap().select(col, row, true);
@@ -202,6 +205,9 @@ pub fn grid(
             MouseButton::Right,
             cx.listener(move |this, e: &gpui::MouseDownEvent, _, cx| {
                 use crate::commands::{Address, Destination, Popup};
+                if this.composing() {
+                    return;
+                }
                 let target = Destination::Terminal(menu_target.clone());
                 this.popup = Some(Popup::Edit(e.position, Address::new(&this.view, target)));
                 cx.notify();

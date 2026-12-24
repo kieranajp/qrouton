@@ -1,4 +1,5 @@
 use crate::{
+    field::Editor,
     input::{self, Key},
     session::{Action, Choice, State, View},
     terminal::Target,
@@ -21,6 +22,7 @@ pub struct Address {
     epoch: u64,
     selection: u64,
     slug: String,
+    editor_generation: Option<u64>,
     pub destination: Destination,
 }
 
@@ -30,6 +32,7 @@ impl Address {
             epoch: view.epoch,
             selection: view.selection,
             slug: view.chrome.slug.clone(),
+            editor_generation: None,
             destination,
         }
     }
@@ -144,7 +147,7 @@ impl Workbench {
             Layer::Menu
         } else if self.confirm.is_some() {
             Layer::Confirm
-        } else if self.switcher.is_some() {
+        } else if self.editor.switcher().is_some() {
             Layer::Switcher
         } else {
             Layer::Workbench
@@ -216,7 +219,7 @@ impl Workbench {
             Take(t) | Release(t) => view.current().is_some_and(|p| {
                 p.ready() && p.target == *t && p.writable() == matches!(intent, Release(_))
             }),
-            Choose(slug) => match &self.switcher {
+            Choose(slug) => match self.editor.switcher() {
                 Some(model) => model.contains(slug, &view.chrome.sessions),
                 None => slug.is_empty() || view.chrome.sessions.iter().any(|s| &s.slug == slug),
             },
@@ -238,17 +241,13 @@ impl Workbench {
             Compare(id) | Copy(id) | Find(id) => self.visible_document(id),
             Patch(id) => self.can_toggle_patch(id),
             Search(id, _) | EndFind(id) => {
-                self.finding.as_ref() == Some(id) && self.visible_document(id)
+                self.editor.finding() == Some(id) && self.visible_document(id)
             }
             _ => true,
         }
     }
     pub(crate) fn run(&mut self, intent: Intent, cx: &mut Context<Self>) {
-        if !self.available(&intent)
-            || self.discarded_preedit
-            || self.field.composing()
-            || !self.composition.marked.is_empty()
-        {
+        if !self.available(&intent) || self.discarded_preedit || self.composing() {
             return;
         }
         use Intent::*;
@@ -268,12 +267,12 @@ impl Workbench {
             Edit(at, cmd) => self.edit(&at, cmd, cx),
             Select(id) => {
                 self.dismiss(cx);
-                self.reading = None;
+                self.workspace.blur();
                 self.dispatch(Action::Select(id), cx);
             }
             NewShell => {
                 self.dismiss(cx);
-                self.reading = None;
+                self.workspace.blur();
                 self.dispatch(Action::NewShell, cx);
             }
             Close(id) => self.close_tab(&id, cx),
@@ -296,7 +295,7 @@ impl Workbench {
             Find(id) => self.open_find(&id, cx),
             Compare(id) => self.compare(&id, cx),
             Copy(id) => self.copy_document(&id, cx),
-            Patch(id) => self.toggle_patch(&id),
+            Patch(id) => self.workspace.toggle_patch(&id),
             Search(_, step) => self.search(step, cx),
             EndFind(_) => self.dismiss(cx),
         }
@@ -307,18 +306,22 @@ impl Workbench {
         let destination = if self.confirm.is_some() || self.switching.is_some() {
             Destination::Blocked
         } else if self.searching() {
-            Destination::Search(self.finding.clone())
-        } else if let Some(id) = &self.reading {
-            Destination::Document(id.clone())
+            Destination::Search(self.editor.finding().map(str::to_owned))
+        } else if let Some(id) = self.workspace.reading() {
+            Destination::Document(id.to_owned())
         } else if let Some(pane) = self.view.current() {
             Destination::Terminal(pane.target.clone())
         } else {
             Destination::Blocked
         };
-        Address::new(&self.view, destination)
+        let mut at = Address::new(&self.view, destination);
+        if matches!(at.destination, Destination::Search(_)) {
+            at.editor_generation = Some(self.editor_generation);
+        }
+        at
     }
     pub(crate) fn edit_menu(&mut self, point: Point<Pixels>, cx: &mut Context<Self>) {
-        if !self.field.composing() {
+        if !self.composing() {
             self.popup = Some(Popup::Edit(point, self.address()));
             cx.notify();
         }
@@ -346,14 +349,7 @@ impl Workbench {
         }
     }
     pub(crate) fn copy_document(&self, id: &str, cx: &mut Context<Self>) {
-        if let Some(reader) = self.readers.get(id)
-            && let Some(doc) = self.view.documents.get(id)
-        {
-            let text = if reader.selected().is_empty() {
-                doc.text.as_str()
-            } else {
-                reader.selected()
-            };
+        if let Some(text) = self.workspace.copy(id, true) {
             cx.write_to_clipboard(ClipboardItem::new_string(text.to_owned()));
         }
     }
@@ -362,14 +358,15 @@ impl Workbench {
             || self.popup.is_some()
             || !at.valid(&self.view)
             || *at != self.address()
-            || self.field.composing()
-            || !self.composition.marked.is_empty()
+            || self.composing()
         {
             return;
         }
         match at.destination {
             Destination::Search(_) => {
-                self.field.insert(None, text, false, None);
+                if let Some(field) = self.editor.field_mut() {
+                    field.insert(None, text, false, None);
+                }
                 self.changed(cx);
             }
             Destination::Terminal(_) if self.writable().is_some() => {
@@ -388,7 +385,7 @@ impl Workbench {
         }
     }
     pub(crate) fn can_edit(&self, at: &Address, cmd: EditCommand) -> bool {
-        if self.field.composing() || !self.composition.marked.is_empty() {
+        if self.composing() {
             return false;
         }
         if let Destination::Terminal(target) = &at.destination {
@@ -416,35 +413,34 @@ impl Workbench {
         }
         match &at.destination {
             Destination::Search(_) => {
+                let Some(field) = self.editor.field_mut() else {
+                    return;
+                };
                 match cmd {
                     EditCommand::Copy | EditCommand::Cut => {
-                        if !self.field.selected().is_empty() {
+                        if !field.selected().is_empty() {
                             cx.write_to_clipboard(ClipboardItem::new_string(
-                                self.field.selected().to_owned(),
+                                field.selected().to_owned(),
                             ));
                             if cmd == EditCommand::Cut {
-                                self.field.insert(None, "", false, None)
+                                field.insert(None, "", false, None)
                             }
                         }
                     }
-                    EditCommand::SelectAll => self.field.select_all(),
-                    EditCommand::Undo | EditCommand::Redo => {
-                        self.field.undo(cmd == EditCommand::Redo)
-                    }
+                    EditCommand::SelectAll => field.select_all(),
+                    EditCommand::Undo | EditCommand::Redo => field.undo(cmd == EditCommand::Redo),
                     _ => (),
                 }
                 self.changed(cx)
             }
             Destination::Document(id) => {
-                if let Some(reader) = self.readers.get_mut(id) {
-                    if cmd == EditCommand::SelectAll {
-                        reader.select_all();
-                    }
-                    if cmd == EditCommand::Copy && !reader.selected().is_empty() {
-                        cx.write_to_clipboard(ClipboardItem::new_string(
-                            reader.selected().to_owned(),
-                        ));
-                    }
+                if cmd == EditCommand::SelectAll {
+                    self.workspace.select_all(id);
+                }
+                if cmd == EditCommand::Copy
+                    && let Some(text) = self.workspace.copy(id, false)
+                {
+                    cx.write_to_clipboard(ClipboardItem::new_string(text.to_owned()));
                 }
             }
             Destination::Terminal(target) if cmd == EditCommand::Copy => {
@@ -468,29 +464,25 @@ impl Workbench {
         }
     }
     pub fn open_find(&mut self, id: &str, cx: &mut Context<Self>) {
-        if self.visible_document(id)
-            && self.switcher.is_none()
-            && self.composition.marked.is_empty()
-            && !self.field.composing()
-        {
-            self.dismiss(cx);
-            self.finding = Some(id.into());
-            cx.notify();
+        if self.visible_document(id) && self.editor.switcher().is_none() && !self.composing() {
+            self.transition(
+                Editor::Find {
+                    document: id.into(),
+                    field: Default::default(),
+                },
+                cx,
+            );
         }
     }
-    pub(crate) fn search(&mut self, step: isize, cx: &mut Context<Self>) {
-        if let Some(reader) = self
-            .finding
-            .as_ref()
-            .and_then(|id| self.readers.get_mut(id))
-        {
-            reader.find(self.field.text(), step);
+    fn search(&mut self, step: isize, cx: &mut Context<Self>) {
+        if let Editor::Find { field, document } = &self.editor {
+            self.workspace.find(document, field.text(), step);
         }
         cx.notify();
     }
     pub(crate) fn changed(&mut self, cx: &mut Context<Self>) {
-        if let Some(model) = &mut self.switcher {
-            model.filter(self.field.text(), &self.view.chrome.sessions);
+        if let Editor::Switcher { model, field } = &mut self.editor {
+            model.filter(field.text(), &self.view.chrome.sessions);
         }
         self.search(0, cx);
     }
@@ -506,8 +498,7 @@ impl Workbench {
             cx.stop_propagation();
             return;
         }
-        if e.prefer_character_input || self.field.composing() || !self.composition.marked.is_empty()
-        {
+        if e.prefer_character_input || self.composing() {
             return;
         }
         let stroke = &e.keystroke;
@@ -519,7 +510,7 @@ impl Workbench {
         let traversal = key == "f6"
             || key == "tab" && (control || !terminal || self.layer() != Layer::Workbench);
         if self.popup.is_none()
-            && let Some(model) = &mut self.switcher
+            && let Editor::Switcher { model, .. } = &mut self.editor
             && matches!(key, "tab" | "up" | "down")
         {
             model.advance(
@@ -568,12 +559,15 @@ impl Workbench {
                 self.navigating = false;
             }
             match command {
-                Shortcut::Switch if self.switcher.is_none() => self.run(Intent::Switch, cx),
-                Shortcut::Find if self.switcher.is_none() => {
+                Shortcut::Switch if self.editor.switcher().is_none() => {
+                    self.run(Intent::Switch, cx)
+                }
+                Shortcut::Find if self.editor.switcher().is_none() => {
                     if let Some(id) = self
-                        .reading
-                        .clone()
-                        .or_else(|| self.view.selected_tab().map(str::to_owned))
+                        .workspace
+                        .reading()
+                        .or_else(|| self.view.selected_tab())
+                        .map(str::to_owned)
                     {
                         self.run(Intent::Find(id), cx);
                     }
@@ -584,33 +578,36 @@ impl Workbench {
         } else if self.searching() {
             match key {
                 "escape" => self.dismiss(cx),
-                "enter" if self.switcher.is_some() => {
+                "enter" if self.editor.switcher().is_some() => {
                     if let Some(slug) = self.selected_session() {
                         self.run(Intent::Choose(slug.into()), cx);
                     }
                 }
                 "enter" | "down" | "up" => {
-                    if let Some(id) = &self.finding {
+                    if let Some(id) = self.editor.finding() {
                         let step = if key == "up" || stroke.modifiers.shift {
                             -1
                         } else {
                             1
                         };
-                        self.run(Intent::Search(id.clone(), step), cx);
+                        self.run(Intent::Search(id.to_owned(), step), cx);
                     }
                 }
-                _ if self.field.edit_key(key, stroke.modifiers.shift) => self.changed(cx),
+                _ if self
+                    .editor
+                    .field_mut()
+                    .is_some_and(|field| field.edit_key(key, stroke.modifiers.shift)) =>
+                {
+                    self.changed(cx)
+                }
                 _ => return,
             }
-        } else if let Some(id) = &self.reading {
-            if key == "escape" {
-                self.reading = None;
-            } else if let Some(reader) = self.readers.get_mut(id) {
-                match key {
-                    "pageup" => reader.page(-1.),
-                    "pagedown" => reader.page(1.),
-                    _ => (),
-                }
+        } else if self.workspace.reading().is_some() {
+            match key {
+                "escape" => self.workspace.blur(),
+                "pageup" => self.workspace.page(-1.),
+                "pagedown" => self.workspace.page(1.),
+                _ => (),
             }
             cx.notify();
         } else if let Some(pane) = self.view.current() {
