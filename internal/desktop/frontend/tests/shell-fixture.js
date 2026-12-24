@@ -8,7 +8,7 @@ import { decode } from "../src/lib/terminal-painter.js";
 import { encode, terminalAt } from "../src/lib/xterm.js";
 import { emitWailsEvent } from "./wails-runtime.js";
 
-import { CHROME_DEFAULTS, CHROME_EVENT, PICKER_CONFIRM, SESSIONS_SHOW, SESSIONS_SHOW_DASHBOARD, SESSIONS_UNCOMMITTED, TERM_WRITE, TERMINAL_CONTROL_EVENT, WINDOWS_OPEN_DOCUMENT_AT, WINDOWS_WRITE } from "../src/lib/bridge/generated.js";
+import { CHROME_DEFAULTS, CHROME_EVENT, PICKER_CONFIRM, SESSIONS_SHOW, SESSIONS_SHOW_DASHBOARD, SESSIONS_UNCOMMITTED, TERM_WRITE, WINDOWS_OPEN_DOCUMENT_AT, WINDOWS_WRITE } from "../src/lib/bridge/generated.js";
 const calls = [];
 let adding;
 let snapshot = { ...CHROME_DEFAULTS, slug: "octopus" };
@@ -85,7 +85,6 @@ window.shell = {
     emitWailsEvent("window:open", { session: "octopus", selected, tabs: currentTabs }),
   terminalData: (id, text, replay = false) =>
     emitWailsEvent("window:data:" + id, { encoded: encode(text), replay }),
-  holds: (id) => emitWailsEvent(TERMINAL_CONTROL_EVENT + id, { lifetime: "life", generation: "1", revision: "1", size: null, sizeRevision: "0" }),
   terminalText: () => {
     const term = terminalAt(document.querySelector(".human .host"));
     if (!term) return "";
@@ -99,7 +98,7 @@ window.shell = {
   writes: (id) =>
     calls
       .filter(({ name, args }) => /Windows\.(Write|Reply)$/.test(name) && args[0] === id)
-      .map(({ args }) => new TextDecoder().decode(decode(args.at(-1)))),
+      .map(({ args }) => new TextDecoder().decode(decode(args[1]))),
   refuseSelect: (refuse) => (refuseSelect = refuse),
   selects: () =>
     calls.filter(({ name }) => name.endsWith("Windows.Select")).map(({ args }) => args),

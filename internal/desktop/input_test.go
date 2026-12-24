@@ -92,27 +92,11 @@ func drained(t *testing.T, terminals *terminals, id string) {
 	})
 }
 
-// heldTerminal is what the page makes of a control change.
-type heldTerminal struct {
-	Held       bool
-	Cols, Rows int
-}
-
-// replyAs answers a program as the page does under the grant this window has.
-func replyAs(terminals *terminals, id, text string) error {
-	held := terminals.current(id)
-	return terminals.reply(id, held.lifetime, fmt.Sprint(held.generation), encoded(text))
-}
-
 func toldHeld(t *testing.T, r *fakeRenderer, id string, want heldTerminal) {
 	t.Helper()
 	waitFor(t, fmt.Sprintf("the page to hear %+v", want), func() bool {
-		var told struct {
-			Generation string
-			Size       struct{ Cols, Rows int }
-		}
-		return json.Unmarshal(emitted(t, r, terminalControlEvent+id), &told) == nil &&
-			heldTerminal{told.Generation != "0", told.Size.Cols, told.Size.Rows} == want
+		var got heldTerminal
+		return json.Unmarshal(emitted(t, r, terminalControlEvent+id), &got) == nil && got == want
 	})
 }
 
@@ -138,7 +122,7 @@ func TestASecondWindowChangesNeitherSizeNorHolder(t *testing.T) {
 	other, page, spy := anotherWindow(t, a)
 	second := &Term{terminals: other.terminals}
 	for _, step := range []error{
-		second.Start(id, 100, 30), second.Resize(id, 120, 40), replyAs(other.terminals, id, "answer\n"), second.Start(id, 110, 35),
+		second.Start(id, 100, 30), second.Resize(id, 120, 40), second.Reply(id, encoded("answer\n")), second.Start(id, 110, 35),
 	} {
 		if step != nil {
 			t.Fatal(step)
@@ -269,7 +253,7 @@ func TestTypingIsDroppedAfterOneResendOrWithItsMount(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, key := range []string{"a", "b", "c"} {
-		if err := terminals.write("window-1", encoded(key), grantID{}); err != nil {
+		if err := terminals.write("window-1", encoded(key), false); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -286,7 +270,7 @@ func TestTypingIsDroppedAfterOneResendOrWithItsMount(t *testing.T) {
 	if err := terminals.start("window-1", 80, 24); err != nil {
 		t.Fatal(err)
 	}
-	if err := terminals.write("window-1", encoded("new"), grantID{}); err != nil {
+	if err := terminals.write("window-1", encoded("new"), false); err != nil {
 		t.Fatal(err)
 	}
 	if got := <-driver.writing; got != "new" {
@@ -323,8 +307,8 @@ func (l *lateGrants) AcquireControl(_ context.Context, req *qroutonv1.AcquireCon
 	return &qroutonv1.AcquireControlResponse{Generation: generation, Revision: generation}, nil
 }
 
-// Catches an answer made under one grant, or under none, reaching the program
-// under the next, where whoever held the terminal between may have answered.
+// Catches a program's question answered under a later grant, when whoever held
+// the terminal between may have answered it already.
 func TestAReplyNeverCrossesATakeover(t *testing.T) {
 	const id, life = "window-1", "one"
 	daemon := &lateGrants{refusingWrites: refusingWrites{writing: make(chan string), answers: make(chan error)}, asked: make(chan struct{}), let: make(chan uint64)}
@@ -332,60 +316,40 @@ func TestAReplyNeverCrossesATakeover(t *testing.T) {
 	if err := terminals.start(id, 80, 24); err != nil {
 		t.Fatal(err)
 	}
-	send := func(err error) {
+	queue := func(text string, reply bool) {
 		t.Helper()
-		if err != nil {
+		if err := terminals.write(id, encoded(text), reply); err != nil {
 			t.Fatal(err)
 		}
 	}
-	wrote := func(want string, answer error) {
+	wrote := func(want string) {
 		t.Helper()
 		if got := <-daemon.writing; got != want {
 			t.Fatalf("the program was given %q, want %q", got, want)
 		}
-		daemon.answers <- answer
 	}
 
-	// An observer clicks, and its page answers before and after it hears.
-	send(terminals.take(id))
+	// An observer types, and answers while its takeover is under way.
+	queue("a", false)
 	<-daemon.asked
-	send(terminals.reply(id, life, "0", encoded("made holding nothing")))
-	send(terminals.write(id, encoded("a"), grantID{}))
-	send(terminals.reply(id, life, "2", encoded("made under 2")))
-	send(terminals.reply(id, "another daemon", "2", encoded("made elsewhere")))
+	queue("made holding nothing", true)
+	queue("b", false)
 	daemon.let <- 2
-	wrote("a", nil)
-	wrote("made under 2", nil)
+	wrote("a")
+	daemon.answers <- nil
+	wrote("b")
 
-	// The holder loses the terminal with answers waiting behind a key, then
-	// types and so takes it back.
-	send(terminals.write(id, encoded("b"), grantID{}))
-	if got := <-daemon.writing; got != "b" {
-		t.Fatalf("the program was given %q", got)
-	}
-	send(terminals.reply(id, life, "2", encoded("waiting under 2")))
-	send(terminals.write(id, encoded("c"), grantID{}))
+	// It loses the terminal and has it back with an answer still waiting.
+	queue("made under 2", true)
+	queue("c", false)
 	terminals.remember(id, life, 0, 3)
-	send(terminals.reply(id, life, "2", encoded("late under 2")))
-	send(terminals.reply(id, life, "3", encoded("made under another window's 3")))
-	terminals.mu.Lock()
-	queued := len(terminals.mounted[id].inputs)
-	terminals.mu.Unlock()
-	if queued != 3 {
-		t.Fatalf("%d inputs wait, want two keys and the reply made before the loss", queued)
-	}
-	daemon.answers <- api.ErrNoControl
-	<-daemon.asked
-	daemon.let <- 4
-	wrote("b", nil)
-	wrote("c", nil)
-	send(terminals.reply(id, life, "2", encoded("later still under 2")))
-	send(terminals.reply(id, life, "4", encoded("made under 4")))
-	wrote("made under 4", nil)
+	queue("made holding nothing again", true)
+	terminals.remember(id, life, 4, 4)
+	queue("made under 4", true)
+	daemon.answers <- nil
+	wrote("c")
+	daemon.answers <- nil
+	wrote("made under 4")
+	daemon.answers <- nil
 	drained(t, terminals, id)
-	select {
-	case got := <-daemon.writing:
-		t.Fatalf("the program was also given %q", got)
-	case <-time.After(100 * time.Millisecond):
-	}
 }

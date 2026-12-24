@@ -32,15 +32,12 @@ type feed struct {
 	// inFlight is what the client has yet to draw, one span an event, oldest first.
 	inFlight []span
 	unacked  uint64
-	// asked is where an early ask stands while asking is set.
-	asked  uint64
-	asking bool
+	// asked is where an unanswered early ask stands, or zero.
+	asked uint64
 	// behind says the ring holds output, and perhaps an exit, not yet sent.
 	behind  bool
 	filling bool
 	ask     *time.Timer
-	// size is what the client draws at once it reaches next.
-	size sizeMark
 }
 
 type catchUp func(id string, fill core.Fill) error
@@ -61,19 +58,11 @@ func (f *feed) sent(from uint64, size int) {
 	f.unacked += uint64(size)
 }
 
-// told counts a size sent on its own, so resizes a client never draws are
-// bounded as small writes are.
-func (f *feed) told() {
-	if f.acks {
-		f.inFlight = append(f.inFlight, span{f.next, f.next})
-	}
-}
-
 func (f *feed) drawn(offset uint64) {
 	if offset >= f.asked {
-		f.asking = false
+		f.asked = 0
 	}
-	for len(f.inFlight) > 0 && (f.inFlight[0].from < offset || f.inFlight[0].to == offset) {
+	for len(f.inFlight) > 0 && f.inFlight[0].from < offset {
 		first := &f.inFlight[0]
 		upTo := min(offset, first.to)
 		f.unacked -= upTo - first.from
@@ -96,10 +85,12 @@ func (h *Hub) sendLocked(f *feed, event *qroutonv1.Event) {
 		return
 	}
 	out := event.GetTerminalOutput()
-	if out != nil && f.unacked >= terminalWindow {
-		h.holdLocked(f)
-	}
-	if out != nil && !h.roomLocked(f) {
+	if out != nil && (f.unacked >= terminalWindow || len(f.inFlight) >= terminalEvents) {
+		f.behind = true
+		if f.acks {
+			f.ask = time.AfterFunc(terminalAskInterval, func() { h.askAgain(f) })
+		}
+		h.askEarlyLocked(f)
 		return
 	}
 	if !h.enqueueLocked(f.sub, event) || out == nil {
@@ -109,46 +100,11 @@ func (h *Hub) sendLocked(f *feed, event *qroutonv1.Event) {
 	h.askEarlyLocked(f)
 }
 
-// roomLocked is whether f takes another event now. One that does not has its
-// output and sizes held for it until it catches up.
-func (h *Hub) roomLocked(f *feed) bool {
-	if !f.behind && len(f.inFlight) >= terminalEvents {
-		h.holdLocked(f)
-	}
-	return !f.behind
-}
-
-func (h *Hub) holdLocked(f *feed) {
-	f.behind = true
-	if f.acks {
-		f.ask = time.AfterFunc(terminalAskInterval, func() { h.askAgain(f) })
-	}
-	h.askEarlyLocked(f)
-}
-
-// sendSizedLocked sends out with the sizes to draw it at. Changes before to go
-// with it, so one past its end takes in a change where the output now stops.
-func (h *Hub) sendSizedLocked(f *feed, out core.Output, to uint64) bool {
-	event := h.output(f.kind, f.id, out)
-	if c := h.controls[f.id]; c != nil {
-		marks := c.sizes.within(out.Offset, to)
-		if len(marks) > 0 {
-			last := marks[len(marks)-1]
-			if marks[0].at <= out.Offset && marks[0].same(f.size) {
-				marks = marks[1:]
-			}
-			f.size = last
-		}
-		event.GetTerminalOutput().Sizes = sizeChanges(marks)
-	}
-	return h.deliverLocked(f.sub, event)
-}
-
 // askEarlyLocked keeps an ask outstanding once half the event limit is undrawn,
 // since small writes may never add up to the step a client acknowledges at.
 func (h *Hub) askEarlyLocked(f *feed) {
-	if f.acks && !f.asking && len(f.inFlight) >= terminalEvents/2 && h.askLocked(f) {
-		f.asked, f.asking = f.next, true
+	if f.acks && f.asked == 0 && len(f.inFlight) >= terminalEvents/2 && h.askLocked(f) {
+		f.asked = f.next
 	}
 }
 
@@ -260,11 +216,7 @@ func (h *Hub) fillOnce(f *feed, next func(from uint64, limit int) (core.Output, 
 
 	h.mu.Lock()
 	defer h.mu.Unlock()
-	to := out.Offset + uint64(len(out.Data))
-	if !more {
-		to++
-	}
-	if !h.currentLocked(f) || !h.catchUpLocked(f, out, to) {
+	if !h.currentLocked(f) || !h.deliverLocked(f.sub, h.output(f.kind, f.id, out)) {
 		f.filling = false
 		return false
 	}
@@ -278,22 +230,4 @@ func (h *Hub) fillOnce(f *feed, next func(from uint64, limit int) (core.Output, 
 		h.deliverLocked(f.sub, h.exit(f.kind, f.id, *code))
 	}
 	return false
-}
-
-// catchUpLocked sends held output, or only the size when a feed was held with
-// no output since. Output with no data would ask the client to acknowledge.
-func (h *Hub) catchUpLocked(f *feed, out core.Output, to uint64) bool {
-	if len(out.Data) > 0 {
-		return h.sendSizedLocked(f, out, to)
-	}
-	c := h.controls[f.id]
-	if c == nil || c.sizes.latest().same(f.size) {
-		return true
-	}
-	f.size = c.sizes.latest()
-	if !h.notifyLocked(f, c) {
-		return false
-	}
-	f.told()
-	return true
 }

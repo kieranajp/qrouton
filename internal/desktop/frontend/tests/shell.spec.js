@@ -158,7 +158,6 @@ test("retained terminal queries do not reply while live queries and typing do", 
     "Windows",
     "window-2",
   ]);
-  await page.evaluate(() => window.shell.holds("window-2"));
   await page.evaluate(() => window.shell.focusTerminal());
 
   await page.evaluate(

@@ -3,7 +3,6 @@ package api
 import (
 	"bytes"
 	"context"
-	"errors"
 	"math/rand/v2"
 	"sync"
 	"testing"
@@ -22,19 +21,9 @@ type reel struct {
 	ring *core.Ring
 	all  []byte
 	exit *int
-	// grids is each size the terminal took, and where in all it did.
-	grids  []grid
-	gridMu sync.Mutex
-}
-
-type grid struct {
-	at   uint64
-	cols int32
 }
 
 const reelID = "window-1"
-
-var errDriveFailed = errors.New("the PTY would not take that size")
 
 func newReel(h *Hub) *reel { return &reel{h: h, ring: core.NewRing(core.WindowScrollback)} }
 
@@ -49,45 +38,6 @@ func (r *reel) write(data []byte) {
 func (r *reel) flood(size int) {
 	for ; size > 0; size -= 4096 {
 		r.write(bytes.Repeat([]byte{byte(size >> 12)}, min(size, 4096)))
-	}
-}
-
-// resize sizes the terminal as its driver, or fails to. Like a real one it does
-// not hold the output lock.
-func (r *reel) resize(cols int32, failure error) {
-	h := r.h
-	if failure == nil {
-		r.gridMu.Lock()
-		r.grids = append(r.grids, grid{uint64(len(r.all)), cols})
-		r.gridMu.Unlock()
-	}
-	h.mu.Lock()
-	defer h.mu.Unlock()
-	c := h.controls[reelID]
-	if c == nil {
-		c = &control{owner: "driver", revision: 1}
-		c.sizes.wrote(uint64(len(r.all)))
-		h.controls[reelID] = c
-	}
-	_ = h.resizeLocked(reelID, c, "driver", &qroutonv1.TerminalSize{Cols: cols, Rows: 24}, func() error { return failure })
-}
-
-// checkGrid fails if any of the output from one offset to another was written at
-// a size other than cols.
-func (r *reel) checkGrid(t *testing.T, from, to uint64, cols int32) {
-	t.Helper()
-	r.gridMu.Lock()
-	defer r.gridMu.Unlock()
-	var start int32
-	for _, g := range r.grids {
-		if g.at <= from {
-			start = g.cols
-		} else if g.at < to && g.cols != cols {
-			t.Fatalf("output from %d to %d was drawn at %d columns, though the terminal took %d at %d", from, to, cols, g.cols, g.at)
-		}
-	}
-	if from < to && start != 0 && start != cols {
-		t.Fatalf("output from %d to %d was drawn at %d columns, want %d", from, to, cols, start)
 	}
 }
 
@@ -127,8 +77,6 @@ type drawing struct {
 	jumps int
 	asked int
 	exit  *int32
-	// cols is the size drawn at now, or zero before one is known.
-	cols int32
 }
 
 func (d *drawing) drain(r *reel) *drawing {
@@ -151,24 +99,10 @@ func (d *drawing) step(r *reel) {
 		}
 		d.exit = &exit.Code
 	}
-	if size := event.GetTerminalControl().GetSize(); size != nil {
-		d.cols = size.GetCols()
-	}
 	out := event.GetTerminalOutput()
 	if out == nil {
 		return
 	}
-	at, end := out.GetOffset(), out.GetOffset()+uint64(len(out.GetData()))
-	for _, change := range out.GetSizes() {
-		if to := max(at, change.GetOffset()); to > end {
-			d.t.Fatalf("output ending at %d carries a size for %d", end, to)
-		} else {
-			r.checkGrid(d.t, at, to, d.cols)
-			at = to
-		}
-		d.cols = change.GetSize().GetCols()
-	}
-	r.checkGrid(d.t, at, end, d.cols)
 	if len(out.GetData()) == 0 && !out.GetReplay() {
 		d.asked++
 	}
@@ -574,9 +508,6 @@ func TestPacingDeliversEveryByteOrSaysItJumped(t *testing.T) {
 		}
 		go func() {
 			for i, size := range sizes {
-				if i%7 == 0 {
-					r.resize(int32(80+i), nil)
-				}
 				r.write(bytes.Repeat([]byte{byte(i)}, size))
 			}
 			r.finish(3)
@@ -594,127 +525,5 @@ func TestPacingDeliversEveryByteOrSaysItJumped(t *testing.T) {
 			}
 		}
 		cancel()
-	}
-}
-
-// Catches a size sent ahead of the output a slow viewer has yet to draw, or
-// merged into the output on both sides of it.
-func TestASizeReachesASlowViewerWhereItTookEffect(t *testing.T) {
-	_, r, d := paced(t)
-	r.resize(120, nil)
-	r.flood(terminalWindow)
-	d.drain(r)
-	r.write([]byte("at 120"))
-	for i := range int32(3) {
-		r.resize(100+i, nil)
-		r.resize(80+i, nil)
-		r.write([]byte("at 80 and up"))
-	}
-	r.resize(70, errDriveFailed)
-	r.write([]byte("still at 82"))
-	h := r.h
-	h.mu.Lock()
-	_ = h.resizeLocked(reelID, h.controls[reelID], "driver", &qroutonv1.TerminalSize{Cols: 70, Rows: 24}, func() error {
-		r.write([]byte("also at 82"))
-		return errDriveFailed
-	})
-	h.mu.Unlock()
-	r.resize(60, nil)
-	if len(d.sub.queue) != 0 {
-		t.Fatalf("a viewer with output held was sent %d events", len(d.sub.queue))
-	}
-	ackTo(t, r.h, d.sub.client, d.next)
-	d.drain(r)
-	if d.next != uint64(len(r.all)) || d.cols != 60 || d.jumps != 0 {
-		t.Fatalf("drew to %d of %d at %d columns, %d jumps", d.next, len(r.all), d.cols, d.jumps)
-	}
-	r.write([]byte("live again"))
-	if d.drain(r); d.next != uint64(len(r.all)) {
-		t.Fatalf("live output stopped at %d of %d", d.next, len(r.all))
-	}
-}
-
-// Catches a viewer whose backlog was dropped, or one attaching, drawing what is
-// left at the newest size.
-func TestAReplayAndAJumpStartAtTheSizeTheirFirstByteWasDrawnFor(t *testing.T) {
-	h, r, d := paced(t)
-	r.resize(120, nil)
-	r.flood(terminalWindow)
-	d.drain(r)
-	r.resize(110, nil)
-	r.flood(core.WindowScrollback)
-	r.resize(90, nil)
-	r.flood(core.WindowScrollback / 2)
-	r.resize(70, nil)
-	r.flood(4096)
-	ackTo(t, h, d.sub.client, d.next)
-	d.drain(r)
-	for d.next < uint64(len(r.all)) {
-		ackTo(t, h, d.sub.client, d.next)
-		d.drain(r)
-	}
-	if d.jumps != 1 || d.cols != 70 {
-		t.Fatalf("a viewer left behind made %d jumps and ended at %d columns", d.jumps, d.cols)
-	}
-	_, sub := observer(t, h)
-	r.attach(sub, true)
-	if fresh := (&drawing{t: t, sub: sub}).drain(r); fresh.cols != 70 || fresh.next != uint64(len(r.all)) {
-		t.Fatalf("a new viewer drew to %d at %d columns", fresh.next, fresh.cols)
-	}
-}
-
-// Catches resizes piling up for a viewer that draws nothing, in its queue or in
-// the history of their sizes, and a viewer that never hears the last of them.
-func TestResizesNobodyDrawsStayBounded(t *testing.T) {
-	h, r, d := paced(t)
-	for i := range int32(20000) {
-		r.resize(80+i%50, nil)
-	}
-	if queued := len(d.sub.queue); queued > terminalEvents+2 {
-		t.Fatalf("%d events are queued for a viewer that draws nothing", queued)
-	}
-	if marks := len(h.controls[reelID].sizes.marks); marks != 1 {
-		t.Fatalf("resizes with no output between them left %d marks", marks)
-	}
-	d.drain(r)
-	ackTo(t, h, d.sub.client, d.next)
-	if d.drain(r); d.cols != 80+19999%50 {
-		t.Fatalf("the viewer ended at %d columns", d.cols)
-	}
-	for i := range int32(20000) {
-		r.resize(80+i%50, nil)
-		r.write([]byte("x"))
-	}
-	if marks := len(h.controls[reelID].sizes.marks); marks > maxSizeMarks {
-		t.Fatalf("the history holds %d sizes", marks)
-	}
-}
-
-// Catches held output merged into the live output still queued ahead of it,
-// which would lose the sizes that came with it.
-func TestOutputCarryingASizeIsNeverMerged(t *testing.T) {
-	h, r, d := paced(t)
-	r.resize(120, nil)
-	r.flood(terminalWindow)
-	r.write([]byte("held at 120"))
-	r.resize(80, nil)
-	r.write([]byte("at 80"))
-	// This leaves less queued than a merge can hold, with the rest behind it.
-	for d.next < terminalWindow-4*4096 {
-		d.step(r)
-	}
-	ackTo(t, h, d.sub.client, d.next)
-	merged := make(chan *qroutonv1.Event, 64)
-	for held := (*qroutonv1.Event)(nil); held != nil || len(d.sub.queue) > 0; {
-		event := held
-		if event == nil {
-			event = <-d.sub.queue
-		}
-		event, held, _ = mergeQueued(event, d.sub.queue)
-		merged <- event
-	}
-	d.sub.queue = merged
-	if d.drain(r); d.next != uint64(len(r.all)) || d.cols != 80 {
-		t.Fatalf("drew to %d of %d at %d columns", d.next, len(r.all), d.cols)
 	}
 }

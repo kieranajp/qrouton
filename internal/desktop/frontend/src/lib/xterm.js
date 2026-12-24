@@ -158,7 +158,6 @@ export function mount(host, { input, background = "--surface-app", terminal = ""
     term.resize(size.cols, size.rows);
     shrink(size);
   };
-  const owns = (size) => size.cols === cols && size.rows === rows;
   const scale = (percent) => {
     ownFont = terminalFontSize(percent);
     if (!watched) setFont(ownFont);
@@ -169,7 +168,7 @@ export function mount(host, { input, background = "--surface-app", terminal = ""
     renderer.dispose();
     term.dispose();
   };
-  return { term, fit, refit, watch, owns, scale, focused: sorted.focused, dispose, show: renderer.show, hide: renderer.hide };
+  return { term, fit, refit, watch, scale, focused: sorted.focused, dispose, show: renderer.show, hide: renderer.hide };
 }
 
 export function watchSize(host, resize) {

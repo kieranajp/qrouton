@@ -120,8 +120,8 @@ func mergeQueued(first *qroutonv1.Event, queue <-chan *qroutonv1.Event) (event, 
 	return event, nil, charge
 }
 
-// mergeable is live output: a replay, a jump, a size or an exit marks a boundary
-// the page draws, and an empty chunk asks for an answer of its own.
+// mergeable is live output: a replay, a jump or an exit marks a boundary the
+// page draws, and an empty chunk asks for an answer of its own.
 func mergeable(out *qroutonv1.TerminalOutput) bool {
-	return len(out.GetData()) > 0 && !out.GetReplay() && !out.GetReset_() && out.ExitCode == nil && len(out.GetSizes()) == 0
+	return len(out.GetData()) > 0 && !out.GetReplay() && !out.GetReset_() && out.ExitCode == nil
 }

@@ -266,7 +266,8 @@ func (t *translator) deliver(event *qroutonv1.Event) {
 	case *qroutonv1.Event_TerminalControl:
 		change := payload.TerminalControl
 		t.terminals.remember(change.GetTerminalId(), change.GetLifetime(), change.GetGeneration(), change.GetRevision())
-		t.emit(terminalControlEvent+change.GetTerminalId(), pagejson.Marshal(change))
+		t.emit(terminalControlEvent+change.GetTerminalId(), heldTerminal{Held: change.GetGeneration() != 0,
+			Cols: int(change.GetSize().GetCols()), Rows: int(change.GetSize().GetRows())})
 	case *qroutonv1.Event_TerminalOutput:
 		output := payload.TerminalOutput
 		t.emit(terminalEvent(output.GetKind(), ptyDataEvent, windowDataEvent)+output.GetTerminalId(), pagejson.Marshal(output))
@@ -288,6 +289,14 @@ func (t *translator) deliver(event *qroutonv1.Event) {
 			t.capabilities.handle(event.GetSeq(), payload.CapabilityRequest)
 		}
 	}
+}
+
+// heldTerminal says whether this window holds a terminal, and the size it is
+// drawn at. Zero columns is a daemon that does not say, or no driver yet.
+type heldTerminal struct {
+	Held bool `json:"held"`
+	Cols int  `json:"cols"`
+	Rows int  `json:"rows"`
 }
 
 func terminalEvent(kind qroutonv1.TerminalKind, conversation, tab string) string {

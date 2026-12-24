@@ -962,7 +962,6 @@
     "lifetime": "",
     "revision": "0",
     "size": null,
-    "sizeRevision": "0",
     "terminalId": ""
   },
   "TerminalExit": {
@@ -979,17 +978,11 @@
     "offset": "0",
     "replay": false,
     "reset": false,
-    "sizes": [],
     "terminalId": ""
   },
   "TerminalSize": {
     "cols": 0,
     "rows": 0
-  },
-  "TerminalSizeChange": {
-    "offset": "0",
-    "revision": "0",
-    "size": null
   },
   "ThoughtsInput": {
     "default": "",

@@ -3,7 +3,6 @@
   import TerminalPane from "../shell/TerminalPane.svelte";
   import { latestPerFrame } from "../frame.js";
   import { onScale } from "../scale.svelte.js";
-  import { createTerminalView } from "../terminal-view.js";
   import { createTerminalActivation } from "../terminal-focus.js";
   import { Events } from "../wails.js";
   import { TERMINAL_CONTROL_EVENT } from "../bridge/generated.js";
@@ -20,6 +19,8 @@
   let fit;
   let renderer;
   let live = true;
+  /** Unknown until the workbench says. @type {boolean | undefined} */
+  let held;
 
   const activation = createTerminalActivation({
     frame: requestAnimationFrame,
@@ -50,31 +51,30 @@
       if (!live) return;
       const sender = inputSender({
         write: (data) => writePTY(pty, id, data),
-        reply: (data, grant) => replyPTY(pty, id, data, grant),
+        reply: (data) => replyPTY(pty, id, data),
         take: () => takePTY(pty, id),
       });
-      const view = createTerminalView({
-        watch: (size) => started.watch(size),
-        own: () => {
-          started.watch(undefined);
-          fit();
-        },
-        tab: pty.pane === "tab",
-        owns: (size) => started.owns(size),
-        focused: () => started.focused(),
-      });
-      const input = { ...sender, reply: (binary, live) => sender.reply(binary, view.grant(live)), held: view.held };
+      const input = { ...sender, held: () => held !== false };
       const started = mount(host, { input, background: "--surface-terminal", terminal: id, pane: pty.pane });
       const { refit, dispose, show, hide } = started;
       renderer = { show, hide };
       term = started.term;
-      const painter = createTerminalPainter(term, (lifetime, offset) => ackPTY(pty, id, lifetime, offset), view);
+      const painter = createTerminalPainter(term, (lifetime, offset) => ackPTY(pty, id, lifetime, offset));
       fit = () => refit((cols, rows) => resizePTY(pty, id, cols, rows));
 
-      const offControl = Events.On(TERMINAL_CONTROL_EVENT + id, (event) => {
-        view.told(event.data);
-        painter.after(() => view.reached(event.data));
-      });
+      const control = (told) => {
+        const took = held === false && told.held;
+        const watched = held !== true;
+        held = told.held;
+        if (held && watched) {
+          started.watch(undefined);
+          fit();
+        }
+        // A daemon that names no size leaves this window at its own.
+        if (!held && told.cols > 0) started.watch({ cols: told.cols, rows: told.rows });
+        if (took) started.focused();
+      };
+      const offControl = Events.On(TERMINAL_CONTROL_EVENT + id, (event) => painter.after(() => control(event.data)));
       const offData = Events.On(pty.data + id, (event) => painter.paint(event.data));
       const dim = (line) => painter.paint({ encoded: encode("\r\n\x1b[2m[" + line + "]\x1b[0m\r\n") });
       const offExit = Events.On(pty.exit + id, (event) => painter.complete(event.data));

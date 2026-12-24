@@ -14,7 +14,6 @@ import (
 	"github.com/kieranajp/qrouton/internal/core"
 	"github.com/kieranajp/qrouton/internal/session"
 	"google.golang.org/grpc/metadata"
-	"google.golang.org/protobuf/proto"
 )
 
 type terminalLauncher struct {
@@ -391,10 +390,6 @@ func saysControl(t *testing.T, who string, got *qroutonv1.TerminalControl, gener
 	if got.GetGeneration() != generation || got.GetRevision() != revision || !got.GetControlled() || got.GetSize().GetCols() != cols {
 		t.Fatalf("%s was told %v, want generation %d, revision %d, controlled at %d columns", who, got, generation, revision, cols)
 	}
-	// A driver told otherwise would take its own output for somebody else's.
-	if generation != 0 && got.GetSizeRevision() != generation {
-		t.Fatalf("%s was told its size came from grant %d, want its own %d", who, got.GetSizeRevision(), generation)
-	}
 }
 
 // Catches a window not told of a takeover's or a resize's size, or told it with
@@ -447,10 +442,7 @@ func TestASizeIsAnnouncedToEveryWindow(t *testing.T) {
 	if _, err := s.Attach(c, &qroutonv1.AttachRequest{TerminalId: tab}); err != nil {
 		t.Fatal(err)
 	}
-	if sizes := (<-late.queue).GetTerminalOutput().GetSizes(); len(sizes) == 0 || sizes[len(sizes)-1].GetSize().GetCols() != 100 {
-		t.Fatalf("a late window's replay names sizes %v", sizes)
-	}
-	saysControl(t, "a late window", nextControl(t, late, ""), 0, 2, 100)
+	saysControl(t, "a late window", nextControl(t, late, "ready"), 0, 2, 100)
 }
 
 // Catches a size announced after the PTY already has it, and a failed takeover
@@ -460,8 +452,7 @@ func TestASizeIsAnnouncedBeforeItIsAppliedAndTakenBackOnFailure(t *testing.T) {
 	_, a := observer(t, h)
 	_, b := observer(t, h)
 	old, wanted := &qroutonv1.TerminalSize{Cols: 80, Rows: 24}, &qroutonv1.TerminalSize{Cols: 120, Rows: 40}
-	c := &control{owner: a.client, revision: 7}
-	c.sizes.set(sizeMark{size: old, revision: 7})
+	c := &control{owner: a.client, revision: 7, size: old}
 	h.controls["tab"] = c
 	a.attached["tab"], b.attached["tab"] = &feed{sub: a, id: "tab"}, &feed{sub: b, id: "tab"}
 	h.mu.Lock()
@@ -472,8 +463,8 @@ func TestASizeIsAnnouncedBeforeItIsAppliedAndTakenBackOnFailure(t *testing.T) {
 		}
 		return ErrNoSize
 	})
-	if err != ErrNoSize || !proto.Equal(c.sizes.latest().size, old) || c.owner != a.client {
-		t.Fatalf("a failed takeover = %v, and left %v at %v", err, c.owner, c.sizes.latest())
+	if err != ErrNoSize || c.size != old || c.owner != a.client {
+		t.Fatalf("a failed takeover = %v, and left %v at %v", err, c.owner, c.size)
 	}
 	for _, sub := range []*subscriber{a, b} {
 		saysControl(t, "each window", nextControl(t, sub, ""), 0, 7, 120)
@@ -486,34 +477,4 @@ func TestASizeIsAnnouncedBeforeItIsAppliedAndTakenBackOnFailure(t *testing.T) {
 	_ = h.resizeLocked("tab", c, b.client, wanted, func() error { return ErrNoSize })
 	nextControl(t, a, "")
 	saysControl(t, "a window watching a start fail", nextControl(t, a, ""), 0, 7, 80)
-}
-
-// Catches a driver told its size came from another grant, because the driver
-// before it expired while the PTY was being sized.
-func TestATakeoverOwnsItsSizeWhenTheOldDriverExpiresMeanwhile(t *testing.T) {
-	h := NewHub()
-	_, a := observer(t, h)
-	_, b := observer(t, h)
-	c := &control{owner: a.client, revision: 4}
-	h.controls["tab"] = c
-	b.attached["tab"] = &feed{sub: b, id: "tab"}
-	h.mu.Lock()
-	defer h.mu.Unlock()
-	err := h.resizeLocked("tab", c, b.client, &qroutonv1.TerminalSize{Cols: 90, Rows: 30}, func() error {
-		h.mu.Lock()
-		defer h.mu.Unlock()
-		h.releaseExpiredLocked(a.client)
-		return nil
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := h.finishDriveLocked("tab", c, b.client); err != nil {
-		t.Fatal(err)
-	}
-	var last *qroutonv1.TerminalControl
-	for len(b.queue) > 0 {
-		last = (<-b.queue).GetTerminalControl()
-	}
-	saysControl(t, "the new driver", last, 6, 6, 90)
 }

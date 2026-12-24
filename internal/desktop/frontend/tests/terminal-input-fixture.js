@@ -12,10 +12,9 @@ const calls = [];
 let slow = [];
 let holding = false;
 
-window.wailsCall = async (name, id, ...args) => {
+window.wailsCall = async (name, id, data) => {
   const kind = Object.keys(pty).find((key) => pty[key] === name) ?? name;
-  const data = args.at(-1);
-  calls.push({ kind, id, data, cols: args[0], rows: args[1], grant: kind === "reply" ? args[1] : undefined, text: ["write", "reply"].includes(kind) ? new TextDecoder().decode(decode(data)) : undefined });
+  calls.push({ kind, id, data, text: ["write", "reply"].includes(kind) ? new TextDecoder().decode(decode(data)) : undefined });
   if (holding && ["write", "reply", "take"].includes(kind)) await new Promise((resolve) => slow.push(resolve));
 };
 
@@ -31,30 +30,7 @@ window.terminalInput = {
     holding = on;
     for (const resolve of slow.splice(0)) resolve();
   },
-  // The grant is a number while this window holds the terminal, and false otherwise.
-  control: (grant, cols = 0, rows = 0, id = "t1", by = grant || 99) =>
-    emitWailsEvent(TERMINAL_CONTROL_EVENT + id, {
-      lifetime: "life",
-      generation: String(+grant),
-      revision: String(Math.max(+grant, cols ? +by : 0)),
-      size: cols ? { cols, rows } : null,
-      sizeRevision: cols ? String(+by) : "0",
-    }),
-  // A takeover's size comes before the grant, at the revision still in force.
-  announce: (cols, rows, by, revision, id = "t1") =>
-    emitWailsEvent(TERMINAL_CONTROL_EVENT + id, { lifetime: "life", generation: "0", revision: String(revision), size: { cols, rows }, sizeRevision: String(by) }),
-  all: (steps) => steps.forEach(([name, ...args]) => window.terminalInput[name](...args)),
-  announceNobody: (id = "t1") => emitWailsEvent(TERMINAL_CONTROL_EVENT + id, { lifetime: "life", generation: "0", revision: "0", size: null, sizeRevision: "0" }),
-  reported: (id = "t1") => {
-    const { cols, rows } = calls.findLast((call) => call.id === id && call.kind === "resize");
-    return [cols, rows];
-  },
-  grants: (id = "t1") => calls.filter((call) => call.id === id && call.kind === "reply").map(({ grant, text }) => [grant, text]),
-  output: (text, offset, rest = {}, id = "t1") => emitWailsEvent(pty.data + id, { encoded: encode(text), offset: String(offset), lifetime: "life", ...rest }),
-  lines: (id = "t1") => {
-    const buffer = terminal(id).buffer.active;
-    return Array.from({ length: buffer.length }, (_, row) => buffer.getLine(row).translateToString(true)).filter(Boolean);
-  },
+  control: (held, cols = 0, rows = 0, id = "t1") => emitWailsEvent(TERMINAL_CONTROL_EVENT + id, { held, cols, rows }),
   print: (text, id = "t1") =>
     new Promise((resolve) => {
       const guard = terminal(id).parser.registerOscHandler(777, () => {

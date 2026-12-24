@@ -1,9 +1,8 @@
 import { expect, test } from "@playwright/test";
 
-const open = async (page, ids = ["t1"], hold = true) => {
+const open = async (page, ids = ["t1"]) => {
   await page.goto(`/tests/terminal-input.html?ids=${ids.join(",")}`);
   for (const id of ids) await page.waitForFunction((id) => window.terminalInput?.ready(id), id);
-  for (const id of hold ? ids : []) await page.evaluate((id) => window.terminalInput.control(1, 0, 0, id), id);
   await page.evaluate(() => window.terminalInput.forget());
 };
 const run = (page, name, ...args) => page.evaluate(([name, args]) => window.terminalInput[name](...args), [name, args]);
@@ -63,13 +62,12 @@ test("mouse movement and the wheel are replies, even on the alternate screen", a
   expect(await kinds(page)).toEqual(["reply"]);
 });
 
-test("two windows on one terminal give one answer, and it does not count as typing", async ({ page }) => {
+test("two windows on one terminal both offer a reply, and neither counts as typing", async ({ page }) => {
   await open(page, ["t1", "t2"]);
   await run(page, "control", true, 80, 10, "t1");
   await run(page, "control", false, 80, 10, "t2");
   for (const id of ["t1", "t2"]) await run(page, "print", "\x1b[c", id);
-  await expect.poll(() => sent(page, "t1")).toEqual([["reply", "\x1b[?1;2c"]]);
-  expect(await sent(page, "t2")).toEqual([]);
+  for (const id of ["t1", "t2"]) await expect.poll(() => sent(page, id)).toEqual([["reply", "\x1b[?1;2c"]]);
 });
 
 test("one call is in flight at a time, and what waits goes together in order", async ({ page }) => {
@@ -121,13 +119,12 @@ test("selecting text, a right click or a drag takes nothing", async ({ page }) =
 
 test("taking the terminal tells a program that asked about focus, once", async ({ page }) => {
   await open(page);
-  const own = await run(page, "view");
   await run(page, "control", false, 80, 10);
   await focus(page);
   await run(page, "print", "\x1b[?1004h");
   await run(page, "forget");
-  await run(page, "control", 2, own.cols, own.rows);
-  await run(page, "control", 2, own.cols, own.rows);
+  await run(page, "control", true, 90, 12);
+  await run(page, "control", true, 90, 12);
   await run(page, "print", "");
   await expect.poll(() => sent(page)).toEqual([["reply", "\x1b[I"]]);
 });
@@ -165,8 +162,7 @@ test("a watching window goes on reporting the size it would use itself", async (
   await run(page, "resizeWindow", 600);
   await expect.poll(() => run(page, "sizes")).toBe(1);
   await expect.poll(() => run(page, "view")).toMatchObject({ cols: own.cols * 2, font: 9 });
-  const [cols, rows] = await run(page, "reported");
-  await run(page, "control", 2, cols, rows);
+  await run(page, "control", true, own.cols, own.rows);
   const after = await run(page, "view");
   expect(after.font).toBe(13);
   expect(after.cols).toBeLessThan(own.cols);
@@ -195,93 +191,4 @@ test("a hidden terminal that takes over reports no size but its own", async ({ p
   await run(page, "hide", false);
   await page.waitForTimeout(100);
   expect(await run(page, "sizes")).toBe(0);
-});
-
-const QUERY = "\x1b[c";
-const ANSWER = "\x1b[?1;2c";
-const at = (offset, cols, revision, rows = 10) => ({ offset: String(offset), size: { cols, rows }, revision: String(revision) });
-
-test("held output is drawn at the size each part was written for", async ({ page }) => {
-  await open(page);
-  // Cursor addressing does not reflow, so it shows which grid it met.
-  await run(page, "output", "\x1b[2J\x1b[1;999Hx\x1b[2;999Hy", 1000, { replay: true, sizes: [at(0, 30, 98), at(1000 + 13, 40, 98)] });
-  await run(page, "print", "");
-  const rows = await run(page, "lines");
-  expect(rows.map((row) => row.search(/[xy]/))).toEqual([29, 39]);
-});
-
-test("a window that takes over keeps the old size until the output reaches its own", async ({ page }) => {
-  await open(page);
-  const own = await run(page, "view");
-  await run(page, "control", false, 60, 10);
-  await run(page, "control", 5, 60, 10, "t1", 4);
-  await run(page, "print", "");
-  expect((await run(page, "view")).cols).toBe(60);
-  await run(page, "output", QUERY + "old" + QUERY, 0, { sizes: [at(QUERY.length + 3, own.cols, 5, own.rows)] });
-  await run(page, "print", "");
-  expect(await run(page, "view")).toEqual(own);
-  // The first query was written for whoever held it before, who has answered.
-  await expect.poll(() => run(page, "grants")).toEqual([["5", ANSWER]]);
-});
-
-test("a reply waiting behind a call keeps the grant it was made under", async ({ page }) => {
-  await open(page);
-  await run(page, "control", 1, 80, 10);
-  await focus(page);
-  await run(page, "hold", true);
-  await page.keyboard.type("a");
-  await run(page, "print", QUERY);
-  await run(page, "control", false, 60, 10, "t1", 2);
-  await run(page, "print", QUERY);
-  await run(page, "control", 3, 80, 10);
-  await run(page, "print", QUERY);
-  await run(page, "hold", false);
-  await expect.poll(() => run(page, "grants")).toEqual([["1", ANSWER], ["3", ANSWER]]);
-});
-
-// What a tab asks before its first driver comes both live and in the replay.
-test("the first driver answers once what a tab asked before and during its first drive", async ({ page }) => {
-  await open(page, ["t1"], false);
-  // All at once, so the grant arrives before any of the output is drawn.
-  await run(page, "all", [
-    ["announceNobody"],
-    ["output", QUERY, 0],
-    ["announce", 80, 10, 1, 0],
-    ["output", QUERY, QUERY.length],
-    ["control", 1, 80, 10],
-    ["output", QUERY + QUERY, 0, { replay: true, first: true, sizes: [at(QUERY.length, 80, 1)] }],
-  ]);
-  await run(page, "print", "");
-  const answers = async () => (await run(page, "grants")).flatMap(([grant, text]) => text.split(ANSWER).slice(1).map(() => grant));
-  await expect.poll(answers).toEqual(["1", "1"]);
-});
-
-test("a driver's replay is drawn at each size it had, and ends at its own", async ({ page }) => {
-  await open(page);
-  const own = await run(page, "view");
-  await run(page, "control", 3, own.cols, own.rows);
-  const text = "\x1b[2J\x1b[1;999Hx\x1b[2;999Hy";
-  await run(page, "output", text, 0, { replay: true, sizes: [at(0, 30, 3), at(13, own.cols, 3, own.rows)] });
-  await run(page, "print", "");
-  expect((await run(page, "lines")).map((row) => row.search(/[xy]/))).toEqual([29, own.cols - 1]);
-  expect(await run(page, "view")).toEqual(own);
-});
-
-test("a daemon that names a size but not whose it is leaves the driver answering", async ({ page }) => {
-  await open(page);
-  const own = await run(page, "view");
-  await run(page, "control", false, 60, 10, "t1", 0);
-  await run(page, "control", 2, own.cols, own.rows, "t1", 0);
-  await run(page, "control", 2, 40, 5, "t1", 0);
-  await run(page, "print", QUERY);
-  expect(await run(page, "view")).toEqual(own);
-  await expect.poll(() => run(page, "grants")).toEqual([["2", ANSWER]]);
-});
-
-test("an answer to a repaint the grant has yet to follow goes out under that grant", async ({ page }) => {
-  await open(page);
-  await run(page, "control", false, 60, 10, "t1", 1);
-  await page.evaluate(() => window.terminalInput.announce(80, 10, 2, 1));
-  await run(page, "print", QUERY);
-  await expect.poll(() => run(page, "grants")).toEqual([["2", ANSWER]]);
 });
