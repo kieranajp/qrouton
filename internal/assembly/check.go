@@ -56,7 +56,7 @@ func CheckAdditions(m session.Manifest, d Draft) []Problem {
 }
 
 func checkRepos(d Draft) []Problem {
-	if hasEditingRepo(d) {
+	if (d.AllowEmpty && len(d.Repos) == 0) || hasEditingRepo(d) {
 		return nil
 	}
 	return []Problem{{Field: FieldRepos, Message: msgNoEditingRepo}}

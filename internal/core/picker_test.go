@@ -15,6 +15,7 @@ import (
 	"github.com/kieranajp/qrouton/internal/github"
 	"github.com/kieranajp/qrouton/internal/gittest"
 	"github.com/kieranajp/qrouton/internal/session"
+	"github.com/kieranajp/qrouton/internal/sessionpaths"
 	"github.com/kieranajp/qrouton/internal/status"
 	"github.com/kieranajp/qrouton/internal/workbench"
 )
@@ -486,5 +487,81 @@ func TestAPickerConfirmForAGoneRequestIsRefused(t *testing.T) {
 	}
 	if got.Escalation != nil || len(got.Repos) != 0 {
 		t.Fatalf("a stale answer reached the session: escalation %+v, repos %+v", got.Escalation, got.Repos)
+	}
+}
+
+func TestGuidedPickerCannotReplaceTheAgentWithAMissingOrStaleSummary(t *testing.T) {
+	kernel, shown, _ := pickerCore(t)
+	p := addingPicker(t.Context(), kernel, shown)
+	if err := p.Escalate("shown"); err != nil {
+		t.Fatal(err)
+	}
+	id := kernel.Sessions.Current().PendingPicker().ID
+	path := sessionpaths.Handoff(shown)
+	if err := os.MkdirAll(filepath.Dir(path), 0700); err != nil {
+		t.Fatal(err)
+	}
+	for _, summary := range []string{"", "  ", "old notes"} {
+		if summary != "" {
+			if err := os.WriteFile(path, []byte(summary), 0600); err != nil {
+				t.Fatal(err)
+			}
+			if summary == "old notes" {
+				then := time.Now().Add(-time.Hour)
+				if err := os.Chtimes(path, then, then); err != nil {
+					t.Fatal(err)
+				}
+			}
+		}
+		if err := p.ConfirmFor(t.Context(), "shown", id, &qroutonv1.PickerInput{}, true); !errors.Is(err, ErrMissingHandoff) {
+			t.Fatalf("summary %q: %v", summary, err)
+		}
+	}
+}
+
+func TestGuidedPickerRechecksTheRequestAfterCloningAndKeepsTheCheckout(t *testing.T) {
+	kernel, shown, _ := pickerCore(t)
+	state := kernel.Sessions.Current()
+	cfg := &config.Config{Root: filepath.Dir(shown)}
+	repo := github.Repo{Org: "org", Name: "svc", SSHURL: gittest.Origin(t, "svc"), DefaultBranch: "main"}
+	req := queueEscalation(t, kernel.Sessions, shown)
+	path := sessionpaths.Handoff(shown)
+	if err := os.MkdirAll(filepath.Dir(path), 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, []byte("continue here"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	p := newPicker(t.Context(), cfg, kernel.Sessions, &Repositories{cfg: cfg, errs: map[string]error{}, repos: []github.Repo{repo}}, emitFunc(func(event string, _ any) {
+		if event == assemblyProgressName {
+			state.ClearPickerIf(req.ID)
+		}
+	}), func(string) { t.Error("stale escalation signalled the runner") })
+	if err := p.ConfirmFor(t.Context(), "shown", req.ID, pickSvc, true); !errors.Is(err, ErrPickerStale) {
+		t.Fatalf("stale confirm: %v", err)
+	}
+	got, err := session.Load(shown)
+	if err != nil || len(got.Repos) != 1 || got.Escalation != nil {
+		t.Fatalf("updated session: %v, %v", got, err)
+	}
+}
+
+func TestFreshHandoffCanSwitchWithoutAnyRepository(t *testing.T) {
+	kernel, shown, _ := pickerCore(t)
+	path := sessionpaths.Handoff(shown)
+	if err := os.MkdirAll(filepath.Dir(path), 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, []byte("continue here"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	req := queueEscalation(t, kernel.Sessions, shown)
+	p := addingPicker(t.Context(), kernel, shown)
+	if err := p.ConfirmFor(t.Context(), "shown", req.ID, &qroutonv1.PickerInput{}, true); err != nil {
+		t.Fatal(err)
+	}
+	m, err := session.Load(shown)
+	if err != nil || m.Mode != session.ModeRPI || m.Escalation == nil || m.Escalation.Status != session.EscalationConfirmed {
+		t.Fatalf("not guided: %v, %v", m, err)
 	}
 }

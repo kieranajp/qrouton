@@ -244,7 +244,6 @@ func TestSettingsSaveRefusesTheFirstInvalidFieldAndWritesNothing(t *testing.T) {
 		validateLaunch func(map[string][]string) error
 		wantField      string
 	}{
-		{name: "no orgs", in: &qroutonv1.SettingsInput{Root: t.TempDir()}, wantField: "orgs"},
 		{
 			name:      "orgs are all blank",
 			in:        &qroutonv1.SettingsInput{Orgs: []string{"", "   "}, Root: t.TempDir()},
@@ -300,16 +299,13 @@ func TestSettingsSaveRefusesTheFirstInvalidFieldAndWritesNothing(t *testing.T) {
 	}
 }
 
-// Never zero owners holds at both write points, not just first run: clearing
-// the list here would write an ownerless config that stays welcomed, so the
-// question never comes back.
-func TestSettingsSaveRefusesAnEmptyOwnerListAndWritesNothing(t *testing.T) {
+func TestSettingsSaveRefusesBlankOwnerEntriesAndWritesNothing(t *testing.T) {
 	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
 	cfg := &config.Config{Orgs: []string{"acme"}, Root: t.TempDir(), Welcomed: true}
 	s := testSettings(t, cfg, nil, nil, nil)
 
 	root := filepath.Join(t.TempDir(), "sessions")
-	for _, orgs := range [][]string{nil, {}, {"", "   "}} {
+	for _, orgs := range [][]string{{"", "   "}} {
 		_, err := s.Save(&qroutonv1.SettingsInput{Orgs: orgs, Root: root})
 		if !errors.Is(err, ErrNoOwners) {
 			t.Fatalf("Save(%q) error = %v, want ErrNoOwners", orgs, err)

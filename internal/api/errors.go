@@ -16,6 +16,7 @@ import (
 
 var (
 	ErrSocketDirectory  = errors.New("the workbench socket needs an absolute path in a private directory owned by this user")
+	ErrOtherDraft       = errors.New("finish the new session draft in the other window first")
 	ErrNoClient         = errors.New("this call carries no client id from Hello")
 	ErrStreamReplaced   = errors.New("another subscription replaced this event stream")
 	ErrSubscriberBehind = errors.New("this subscriber fell too far behind the event stream; subscribe again")
@@ -99,6 +100,8 @@ var wireErrors = []struct {
 	{core.ErrUIScaleAction, codes.InvalidArgument, "UI_SCALE_ACTION"},
 	{core.ErrAddRunning, codes.FailedPrecondition, "ADD_RUNNING"},
 	{core.ErrAddCancelled, codes.Aborted, "ADD_CANCELLED"},
+	{ErrOtherDraft, codes.FailedPrecondition, "OTHER_DRAFT"},
+	{core.ErrMissingHandoff, codes.FailedPrecondition, "MISSING_HANDOFF"},
 	{core.ErrPickerStale, codes.FailedPrecondition, "PICKER_STALE"},
 	{core.ErrNoSessionShown, codes.FailedPrecondition, "NO_SESSION_SHOWN"},
 	{core.ErrProfileMissing, codes.FailedPrecondition, "PROFILE_MISSING"},

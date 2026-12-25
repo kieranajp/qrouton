@@ -23,7 +23,11 @@ const (
 // Hub numbers every core event and fans it out to each subscriber's queue.
 // Terminal events stay out of the backlog: a terminal resumes by offset.
 type Hub struct {
-	host string
+	host                                  string
+	offerWindow, offerTicket, draftWindow string
+	draft                                 *qroutonv1.AssemblySeed
+	creating                              bool
+	endDraft                              func(uint64)
 	// follower is the client whose view host launches navigate. It keeps the
 	// place until its id expires.
 	follower string
@@ -80,6 +84,9 @@ func NewHub() *Hub {
 		subs:         map[string]*subscriber{},
 	}
 	h.expiredLocked = func(id string) {
+		if h.draftWindow == id && !h.creating && h.draft != nil && h.draft.Ticket == "" {
+			h.finishDraftLocked()
+		}
 		h.releaseExpiredLocked(id)
 		h.leaveLocked(id)
 	}
@@ -258,6 +265,11 @@ func (h *Hub) dropLocked(sub *subscriber, reason error) {
 	delete(h.subs, sub.client)
 	sub.end(reason)
 	h.expireLocked(sub.client)
+	if h.draftWindow == sub.client && !h.creating && h.draft != nil && h.draft.Ticket != "" {
+		h.recoverDraftLocked()
+	} else if h.offerWindow == sub.client && h.offerTicket != "" {
+		h.offerLocked(h.offerTicket)
+	}
 }
 
 func (h *Hub) unsubscribe(sub *subscriber) {
@@ -314,8 +326,16 @@ func (h *Hub) AssemblyProgress(e core.ProgressEvent) {
 	h.publish(&qroutonv1.Event{Payload: &qroutonv1.Event_AssemblyProgress{AssemblyProgress: assemblyProgress(e)}})
 }
 
-func (h *Hub) AssemblyRequested(ticket string) {
-	h.publish(&qroutonv1.Event{Payload: &qroutonv1.Event_AssemblyRequested{AssemblyRequested: &qroutonv1.AssemblyRequested{Ticket: ticket}}})
+func (h *Hub) AssemblyRequested(ticket string, pending func() string) {
+	if pending == nil {
+		h.publish(ticketEvent(ticket))
+		return
+	}
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	if pending() == ticket {
+		h.offerLocked(ticket)
+	}
 }
 
 func (h *Hub) OrgsChanged(orgs []string) {

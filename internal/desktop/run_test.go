@@ -697,10 +697,10 @@ type heldOffer struct {
 	offered, release chan struct{}
 }
 
-func (h *heldOffer) AssemblyRequested(ticket string) {
+func (h *heldOffer) AssemblyRequested(ticket string, pending func() string) {
 	close(h.offered)
 	<-h.release
-	h.Hub.AssemblyRequested(ticket)
+	h.Hub.AssemblyRequested(ticket, pending)
 }
 
 func TestAColdTicketIsInstalledBeforeTheWindowIsReady(t *testing.T) {

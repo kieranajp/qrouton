@@ -91,7 +91,7 @@ func Serve(kernel *core.Core, remote *Remote, socket, build string) (*InProcess,
 	qroutonv1.RegisterDashboardServiceServer(server, &dashboardService{dashboard: kernel.Dashboard})
 	qroutonv1.RegisterAssemblyServiceServer(server, &assemblyService{hub: hub, assembly: kernel.Assembly})
 	qroutonv1.RegisterRepositoryServiceServer(server, &repositoryService{repos: kernel.Repositories, orgs: kernel.Orgs})
-	qroutonv1.RegisterPickerServiceServer(server, &pickerService{picker: kernel.Picker})
+	qroutonv1.RegisterPickerServiceServer(server, &pickerService{hub: hub, picker: kernel.Picker})
 	qroutonv1.RegisterSettingsServiceServer(server, &settingsService{remote: remote, settings: kernel.Settings})
 	qroutonv1.RegisterFirstRunServiceServer(server, &firstRunService{firstRun: kernel.FirstRun})
 	qroutonv1.RegisterPlacementServiceServer(server, &placementService{placement: kernel.Placement})

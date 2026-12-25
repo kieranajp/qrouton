@@ -16,6 +16,7 @@ import (
 // Repos is ordered: chosen first means worked in most, which is the ranking the
 // manifest keeps and the rail truncates against.
 type Draft struct {
+	AllowEmpty        bool
 	Name              string
 	BranchDescription string
 	Entropy           string
@@ -90,8 +91,9 @@ func branchTitleClause(title string) string {
 
 // Assembler reaches the supervisor through Signal to avoid linking launch into the workbench.
 type Assembler struct {
-	Cfg    *config.Config
-	Signal func(root string)
+	Cfg              *config.Config
+	Signal           func(root string)
+	BeforeEscalation func() error
 }
 
 // Prefixes is the branch-prefix vocabulary, and the only copy of it.

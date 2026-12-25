@@ -24,6 +24,9 @@ func (a Assembler) Confirm(ctx context.Context, dir string, d Draft, escalate bo
 	// Composed outside the update: cloning takes minutes, and no other process
 	// may be kept off the manifest for them.
 	composed, err := session.ComposeRepos(ctx, a.Cfg, m, d.Repos, branch, progress)
+	if err == nil && escalate && a.BeforeEscalation != nil {
+		err = a.BeforeEscalation()
+	}
 	if err != nil {
 		if len(composed.Repos) == len(m.Repos) {
 			return err

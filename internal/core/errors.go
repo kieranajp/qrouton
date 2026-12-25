@@ -83,6 +83,7 @@ var (
 	ErrNoConfig               = errors.New("workbench has no configuration to assemble sessions against")
 	ErrAddRunning             = errors.New("this session is already adding repositories")
 	ErrAddCancelled           = errors.New("adding repositories was cancelled")
+	ErrMissingHandoff         = errors.New("ask the outgoing agent to write a fresh handoff summary before switching to guided")
 	ErrPickerStale            = errors.New("that escalation has already been answered or has expired")
 	ErrProfileUnswitchable    = errors.New("this session's runner cannot switch profile")
 	ErrGroupNotDrained        = errors.New("a process the session started outlived being killed")

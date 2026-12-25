@@ -36,6 +36,7 @@ type SessionState struct {
 	env         []string
 	sessionSlug string
 	sessionRoot string
+	startedAt   time.Time
 	scoped      bool
 	// control is the session's own listener, and nil for a session whose control
 	// arrives on the process socket instead.
@@ -996,6 +997,7 @@ func (s *Sessions) add(root string, argv, env []string) *SessionState {
 		s.agents[slug] = tracker
 	}
 	state := &SessionState{
+		startedAt:   time.Now(),
 		terminal:    fmt.Sprintf(terminalIDFormat, s.seq),
 		agents:      tracker,
 		argv:        argv,

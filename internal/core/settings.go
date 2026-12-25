@@ -560,10 +560,9 @@ func resolvedRoot(root string) string {
 	return filepath.Clean(config.ExpandHome(strings.TrimSpace(root)))
 }
 
-// validateOwnersAndRoot refuses empty owners before validateRoot can create a directory.
 func validateOwnersAndRoot(owners []string, rawRoot string) (orgs []string, root, expanded string, err error) {
 	orgs = config.NormaliseOrgs(owners)
-	if len(orgs) == 0 {
+	if len(owners) != 0 && len(orgs) == 0 {
 		return nil, "", "", settingsRefused(settingsFieldOrgs, ErrNoOwners)
 	}
 	root, expanded, err = validateRoot(rawRoot)

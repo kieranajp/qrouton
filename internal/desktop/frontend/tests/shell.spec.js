@@ -277,6 +277,36 @@ test("dashboard releases hidden terminal focus, shows plain titlebar, and gates 
   await expect(page.getByRole("button", { name: "Cancel" })).toHaveCount(0);
 });
 
+test("a refused new-session draft can be dismissed on the dashboard and retried on an empty install", async ({ page }) => {
+  await page.goto("/tests/shell.html");
+  await page.evaluate((sessions) => {
+    const call = window.wailsCall;
+    let attempts = 0;
+    window.wailsCall = (name, ...args) => {
+      if (name.endsWith("Assembly.Begin") && ++attempts <= 2) {
+        return Promise.reject(new Error("Another window has the draft"));
+      }
+      return call(name, ...args);
+    };
+    window.shell.snapshot({ slug: "", sessions });
+  }, ON_DISK);
+  const failure = page.getByRole("alert").filter({ hasText: "Another window has the draft" });
+  const cancel = page.getByRole("button", { name: "Cancel" });
+  await page.getByRole("button", { name: "New session" }).click();
+  await expect(failure).toBeVisible();
+  await cancel.click();
+  await expect(failure).toHaveCount(0);
+
+  await page.evaluate(() => window.shell.snapshot({ sessions: [] }));
+  await expect(failure).toBeVisible();
+  await expect(cancel).toHaveCount(0);
+  await page.keyboard.press("Escape");
+  await expect(failure).toBeVisible();
+  await page.getByRole("button", { name: "Try again" }).click();
+  await expect(assembly(page)).toBeVisible();
+  await expect(failure).toHaveCount(0);
+});
+
 test("a dashboard todo shows its session through the rail, then opens at its line", async ({ page }) => {
   await page.goto("/tests/shell.html");
   const todo = { text: "Announce it", section: "Ship", where: "", path: "thoughts/shared/todos/T1-x.md", line: 9 };

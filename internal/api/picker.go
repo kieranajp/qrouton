@@ -10,6 +10,7 @@ import (
 type pickerService struct {
 	qroutonv1.UnimplementedPickerServiceServer
 	picker *core.Picker
+	hub    *Hub
 }
 
 func (p *pickerService) Escalate(_ context.Context, req *qroutonv1.PickerServiceEscalateRequest) (*qroutonv1.PickerServiceEscalateResponse, error) {
@@ -27,7 +28,10 @@ func (p *pickerService) Load(_ context.Context, req *qroutonv1.PickerServiceLoad
 // Confirm is the one handler whose caller's context ends its work: an add stops
 // when the page's call does, or when Close cancels the call.
 func (p *pickerService) Confirm(ctx context.Context, req *qroutonv1.PickerServiceConfirmRequest) (*qroutonv1.PickerServiceConfirmResponse, error) {
-	return &qroutonv1.PickerServiceConfirmResponse{}, p.picker.Confirm(ctx, req.GetSlug(), req.GetRequestId(), req.GetInput())
+	p.hub.mu.Lock()
+	client := p.hub.byID[clientID(ctx)]
+	p.hub.mu.Unlock()
+	return &qroutonv1.PickerServiceConfirmResponse{}, p.picker.ConfirmFor(ctx, req.GetSlug(), req.GetRequestId(), req.GetInput(), client != nil && client.name == "qrouton-gpui")
 }
 
 func (p *pickerService) Cancel(_ context.Context, req *qroutonv1.PickerServiceCancelRequest) (*qroutonv1.PickerServiceCancelResponse, error) {
