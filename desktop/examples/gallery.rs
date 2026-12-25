@@ -109,13 +109,20 @@ impl Render for Gallery {
             ("Tab menu", ActionIcon::More(true)),
             ("Close tab", ActionIcon::CloseTab),
             ("Find", ActionIcon::Find),
-            ("Compare", ActionIcon::Split(true)),
+            ("More", ActionIcon::More(false)),
             ("Previous match", ActionIcon::Previous),
             ("Next match", ActionIcon::Next),
             ("Close Find", ActionIcon::CloseFind),
         ] {
             icons = icons.child(activate(
-                Control::icon(format!("icon-{label}"), label, icon, None),
+                {
+                    let control = Control::icon(format!("icon-{label}"), label, icon, None);
+                    if matches!(label, "Find" | "More") {
+                        control.size(KeySize::Toolbar)
+                    } else {
+                        control
+                    }
+                },
                 label,
             ));
         }

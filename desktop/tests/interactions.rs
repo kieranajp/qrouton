@@ -542,7 +542,7 @@ fn terminal_tab_stays_in_the_pty_and_f6_reaches_the_switcher_without_stealing_it
     );
     cx.simulate_keystrokes("escape");
     assert_eq!(root.read_with(cx, |w, _| w.address()), origin);
-    click(cx, "find");
+    click(cx, "find-plan");
     let t = tree(cx);
     for label in ["Previous match", "Next match", "Close Find"] {
         accessible(&t, "Button", label);
@@ -730,6 +730,8 @@ fn document_copy_reports_success_in_place_and_preserves_the_typing_target(cx: &m
     cx.simulate_accessibility_activation();
     let origin = root.read_with(cx, |w, _| w.address());
     tree(cx);
+    click(cx, "more-plan");
+    tree(cx);
     click(cx, "copy-document");
     accessible(&tree(cx), "Button", "Copied");
     assert_eq!(
@@ -737,6 +739,181 @@ fn document_copy_reports_success_in_place_and_preserves_the_typing_target(cx: &m
         Some("# Deployment")
     );
     assert_eq!(root.read_with(cx, |w, _| w.address()), origin);
+}
+
+#[gpui::test]
+fn comparison_copy_and_find_use_each_pane_and_escape_restores_the_opener(cx: &mut TestAppContext) {
+    use gpui::{px, size};
+    let (root, sender, cx) = setup(cx);
+    cx.simulate_accessibility_activation();
+    cx.simulate_resize(size(px(1908.), px(1030.)));
+    sender.send_modify(|view| {
+        let doc = Arc::make_mut(view.documents.get_mut("plan").unwrap());
+        doc.source = "plans/deploy.md".into();
+        doc.path = "/work/session/plans/deploy.md".into();
+        view.surfaces.tabs.push(Tab {
+            id: "other".into(),
+            kind: "document".into(),
+            label: "Details".into(),
+            ..Default::default()
+        });
+        view.documents.insert(
+            "other".into(),
+            Document {
+                text: "# Other".into(),
+                format: "markdown".into(),
+                source: "plans/other.md".into(),
+                ..Default::default()
+            }
+            .into(),
+        );
+    });
+    cx.run_until_parked();
+    let origin = root.read_with(cx, |w, _| w.address());
+    cx.simulate_keystrokes("f6");
+    tab_to(cx, "More");
+    press(cx, "enter");
+    cx.simulate_keystrokes("down escape");
+    assert_eq!(focused(cx), "More");
+    press(cx, "space");
+    cx.simulate_keystrokes("home");
+    assert_eq!(focused(cx), "Keep beside another document");
+    press(cx, "enter");
+    sender.send_modify(|view| view.surfaces.selected = "other".into());
+    cx.run_until_parked();
+    tree(cx);
+    for (find, more, path, full, source, id, first) in [
+        (
+            "find-plan",
+            "more-plan",
+            "copy-path-plan",
+            "/work/session/plans/deploy.md",
+            "# Deployment",
+            "plan",
+            "document-plan-0",
+        ),
+        (
+            "find-other",
+            "more-other",
+            "copy-path-other",
+            "plans/other.md",
+            "# Other",
+            "other",
+            "document-other-0",
+        ),
+    ] {
+        click(cx, path);
+        assert_eq!(
+            cx.read_from_clipboard().unwrap().text().as_deref(),
+            Some(full)
+        );
+        tree(cx);
+        click(cx, more);
+        cx.simulate_keystrokes("end");
+        assert_eq!(focused(cx), "Copy document");
+        press(cx, "enter");
+        assert_eq!(
+            cx.read_from_clipboard().unwrap().text().as_deref(),
+            Some(source)
+        );
+        tree(cx);
+        let y = cx.debug_bounds(first).unwrap().top();
+        click(cx, find);
+        tree(cx);
+        assert_eq!(cx.debug_bounds(first).unwrap().top(), y);
+        assert_eq!(
+            root.read_with(cx, |w, _| w.address().destination),
+            Destination::Search(Some(id.into()))
+        );
+        cx.simulate_keystrokes("escape");
+        assert_eq!(root.read_with(cx, |w, _| w.address()), origin);
+        tree(cx);
+    }
+    click(cx, "more-plan");
+    accessible(&tree(cx), "MenuItem", "Remove comparison");
+    click(cx, "compare");
+    tree(cx);
+    assert!(cx.debug_bounds("more-plan").is_none());
+    assert!(cx.debug_bounds("more-other").is_some());
+}
+
+#[gpui::test]
+fn comparison_changes_cancel_a_held_copy_without_retargeting_it(cx: &mut TestAppContext) {
+    use gpui::{px, size};
+    let (root, sender, cx) = setup(cx);
+    cx.simulate_accessibility_activation();
+    cx.simulate_resize(size(px(1440.), px(900.)));
+    cx.run_until_parked();
+    root.update(cx, |w, cx| w.compare("plan", cx));
+    sender.send_modify(|view| {
+        view.surfaces.tabs.push(Tab {
+            id: "other".into(),
+            kind: "document".into(),
+            ..Default::default()
+        });
+        view.surfaces.selected = "other".into();
+        view.documents.insert(
+            "other".into(),
+            Document {
+                format: "markdown".into(),
+                text: "Replacement".into(),
+                ..Default::default()
+            }
+            .into(),
+        );
+    });
+    cx.run_until_parked();
+    let hold = |cx: &mut VisualTestContext| {
+        tree(cx);
+        click(cx, "more-other");
+        cx.simulate_keystrokes("end space");
+        assert_eq!(focused(cx), "Copy document");
+    };
+    let release = |cx: &mut VisualTestContext| {
+        cx.run_until_parked();
+        tree(cx);
+        assert!(cx.debug_bounds("popover").is_none());
+        cx.simulate_event(gpui::KeyUpEvent {
+            keystroke: Keystroke::parse("space").unwrap(),
+        });
+        assert!(cx.read_from_clipboard().is_none());
+    };
+    hold(cx);
+    cx.simulate_resize(size(px(960.), px(860.)));
+    release(cx);
+    hold(cx);
+    sender.send_modify(|v| {
+        Arc::make_mut(v.documents.get_mut("other").unwrap()).source = "replacement.md".into()
+    });
+    release(cx);
+    hold(cx);
+    sender.send_modify(|v| v.surfaces.tabs.retain(|t| t.id != "other"));
+    release(cx);
+}
+
+#[gpui::test]
+fn held_copy_path_cannot_copy_a_replacement_in_the_same_tab(cx: &mut TestAppContext) {
+    let (_, sender, cx) = setup(cx);
+    cx.simulate_accessibility_activation();
+    let replace = |name: &str| {
+        sender.send_modify(|view| {
+            let doc = Arc::make_mut(view.documents.get_mut("plan").unwrap());
+            doc.source = format!("plans/{name}.md");
+            doc.path = format!("/work/{}", doc.source);
+        })
+    };
+    replace("first");
+    cx.run_until_parked();
+    cx.simulate_keystrokes("f6");
+    tab_to(cx, "Copy path");
+    cx.simulate_keystrokes("space");
+    replace("other");
+    cx.run_until_parked();
+    tree(cx);
+    cx.simulate_event(gpui::KeyUpEvent {
+        keystroke: Keystroke::parse("space").unwrap(),
+    });
+    assert!(cx.read_from_clipboard().is_none());
 }
 
 #[gpui::test]
@@ -1268,6 +1445,108 @@ fn the_first_and_last_documents_remain_reachable_above_a_stacked_provider(cx: &m
 }
 
 #[gpui::test]
+fn same_kind_tabs_use_matching_document_titles_and_show_each_badge_once(cx: &mut TestAppContext) {
+    use gpui::{px, size};
+    let (_root, sender, cx) = setup(cx);
+    cx.simulate_accessibility_activation();
+    cx.simulate_resize(size(px(1908.), px(1030.)));
+    sender.send_modify(|view| {
+        view.surfaces.tabs.clear();
+        for (id, name) in [
+            ("S1", "shared/specs/s1_2026-12-24-merchant-ledger.MARKDOWN"),
+            ("S10", "S10 API lifecycle"),
+            ("S11", "S11.md"),
+        ] {
+            let source = if id == "S1" {
+                format!("src/shop/thoughts/{name}")
+            } else {
+                format!("thoughts/shared/specs/{id}.md")
+            };
+            view.surfaces.tabs.push(Tab {
+                id: id.into(),
+                kind: "document".into(),
+                label: "Spec".into(),
+                artifact: "SPEC".into(),
+                ..Default::default()
+            });
+            view.chrome
+                .documents
+                .push(qrouton_rpc::v1::SessionDocument {
+                    path: source.clone(),
+                    name: name.into(),
+                    id: id.into(),
+                    ..Default::default()
+                });
+            view.documents.insert(
+                id.into(),
+                Document {
+                    format: "markdown".into(),
+                    source,
+                    ..Default::default()
+                }
+                .into(),
+            );
+        }
+        view.chrome
+            .repository_documents
+            .push(qrouton_rpc::v1::RepositoryDocuments {
+                documents: vec![view.chrome.documents.remove(0)],
+                ..Default::default()
+            });
+    });
+    cx.run_until_parked();
+    let strip = tree(cx);
+    for title in ["S1 Merchant ledger", "S10 API lifecycle", "S11"] {
+        accessible(&strip, "Tab", title);
+    }
+    accessible(&strip, "Button", "All tabs and actions");
+    click(cx, "tabs-menu");
+    let menu = tree(cx);
+    for title in ["S1 Merchant ledger", "S10 API lifecycle", "S11"] {
+        accessible(&menu, "MenuItem", title);
+    }
+}
+
+#[gpui::test]
+fn overflow_tab_key_grows_at_ten_hidden_tabs_without_clipping_the_selection(
+    cx: &mut TestAppContext,
+) {
+    use gpui::{px, size};
+    let (_root, sender, cx) = setup(cx);
+    cx.simulate_accessibility_activation();
+    cx.simulate_resize(size(px(1908.), px(1030.)));
+    let mut previous = px(0.);
+    for hidden in [9, 10] {
+        sender.send_modify(|view| {
+            let tabs = &mut view.surfaces;
+            tabs.tabs = (0..hidden + 4)
+                .map(|i| Tab {
+                    id: format!("item-{i}"),
+                    label: format!("Document {i}"),
+                    kind: "document".into(),
+                    ..Default::default()
+                })
+                .collect();
+            tabs.tabs[0].pinned = true;
+            tabs.tabs[0].kind = "overview".into();
+            tabs.selected = "item-12".into();
+        });
+        cx.run_until_parked();
+        let strip = tree(cx);
+        assert_eq!(
+            accessible(&strip, "Button", "More tabs")["description"],
+            hidden.to_string()
+        );
+        let key = cx.debug_bounds("tabs-menu").unwrap();
+        assert!(
+            key.size.width > previous && key.right() <= cx.debug_bounds("shell").unwrap().left()
+        );
+        assert!(cx.debug_bounds("close-item-12").unwrap().right() <= key.left());
+        previous = key.size.width;
+    }
+}
+
+#[gpui::test]
 fn crowded_tabs_keep_overview_selection_and_failed_run_reachable_after_resize(
     cx: &mut TestAppContext,
 ) {
@@ -1298,7 +1577,7 @@ fn crowded_tabs_keep_overview_selection_and_failed_run_reachable_after_resize(
         });
         tabs.selected = "report-15".into();
     });
-    for width in [1440., 760., 520., 360.] {
+    for width in [1440., 960., 760., 520., 360.] {
         cx.simulate_resize(size(px(width), px(680.)));
         cx.run_until_parked();
         let strip = tree(cx);
@@ -1323,7 +1602,7 @@ fn crowded_tabs_keep_overview_selection_and_failed_run_reachable_after_resize(
             );
         }
         let failed_visible = cx.debug_bounds("failed-run").is_some();
-        if width == 1440. {
+        if width >= 960. {
             accessible(&strip, "Tab", "Refund tests failed");
         }
         let trigger = if failed_visible {
@@ -1710,6 +1989,8 @@ fn find_reveals_hidden_patch_metadata_without_losing_the_readers_view_choice(
     cx.simulate_input("new");
     cx.simulate_keystrokes("escape");
     accessible(&tree(cx), "Paragraph", "index abc..def");
+    click(cx, "more-plan");
+    tree(cx);
     click(cx, "copy-document");
     assert_eq!(
         cx.read_from_clipboard().unwrap().text().as_deref(),
@@ -2280,13 +2561,28 @@ fn copy_path_code_and_a_dragged_unicode_selection_keep_distinct_source_bytes(
     cx.simulate_mouse_move(right, Some(MouseButton::Left), Default::default());
     cx.simulate_mouse_up(right, MouseButton::Left, Default::default());
     for (key, expected) in [
-        ("copy-document", "Å &amp; β"),
-        ("copy-path", "notes/α.md"),
+        ("selection", "Å &amp; β"),
+        ("copy-path-plan", "notes/α.md"),
         ("copy-code-2", "let a = \"β\";\r\n  a\r\n"),
-        ("copy-document", "Å &amp; β"),
+        (
+            "copy-document",
+            "**Å &amp; β**\r\n\r\n```rs\r\nlet a = \"β\";\r\n  a\r\n```",
+        ),
     ] {
         tree(cx);
-        click(cx, key);
+        match key {
+            "selection" => cx.simulate_keystrokes(if cfg!(target_os = "macos") {
+                "cmd-c"
+            } else {
+                "ctrl-c"
+            }),
+            "copy-document" => {
+                click(cx, "more-plan");
+                tree(cx);
+                click(cx, key);
+            }
+            _ => click(cx, key),
+        }
         assert_eq!(
             cx.read_from_clipboard().unwrap().text().as_deref(),
             Some(expected),
@@ -2333,6 +2629,8 @@ fn find_expands_the_matching_file_and_folds_preserve_the_raw_crlf_patch(cx: &mut
     assert!(cx.debug_bounds("document-plan-7").is_none());
     click(cx, "expand-files");
     accessible(&tree(cx), "Paragraph", "+added Å");
+    click(cx, "more-plan");
+    tree(cx);
     click(cx, "copy-document");
     assert_eq!(
         cx.read_from_clipboard().unwrap().text().as_deref(),

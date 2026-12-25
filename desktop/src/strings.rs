@@ -32,6 +32,10 @@ pub const OBSERVER: &str = "Read only · Click to request control";
 pub const DRIVER: &str = "Typing";
 pub const CONVERSATION: &str = "Conversation";
 pub const NEW_SHELL: &str = "New shell";
+pub const MORE: &str = "More";
+pub const KEEP_BESIDE: &str = "Keep beside another document";
+pub const REMOVE_COMPARISON: &str = "Remove comparison";
+pub const COPY_DOCUMENT: &str = "Copy document";
 pub const COPY: &str = "Copy";
 pub const PASTE: &str = "Paste";
 pub const CLOSE_TAB: &str = "Close terminal";
@@ -63,3 +67,7 @@ pub const NO_DAEMON: &str = "No workbench found. Start qrouton --desktop gpui an
 pub const REPLACED: &str =
     "The workbench restarted. Choose a session to reconnect. Pending input was discarded.";
 pub const RESIZE_FAILED: &str = "Couldn’t resize the terminal.";
+
+pub fn more_tabs(hidden: usize) -> String {
+    format!("{hidden} more")
+}

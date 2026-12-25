@@ -8,7 +8,7 @@ mod review;
 mod viewport;
 use crate::artifacts::Artifact;
 use crate::{
-    commands::{Copied, Intent},
+    commands::{Copied, Intent, Popup},
     session::View,
     strings,
     theme::*,
@@ -422,6 +422,10 @@ impl Workspace {
             && (view.selected_tab() == Some(id) || self.comparison(view) == Some(id))
     }
 
+    pub(crate) fn kept(&self, id: &str) -> bool {
+        self.companion.as_deref() == Some(id)
+    }
+
     pub fn comparison_requested(&self, view: &View) -> bool {
         self.companion.as_deref().is_some_and(|id| {
             view.selected_tab()
@@ -460,14 +464,9 @@ impl Workspace {
             reader.find(query, step);
         }
     }
-    pub fn copy(&self, id: &str, whole: bool) -> Option<&str> {
-        let reader = self.readers.get(id)?;
-        let text = reader.selected();
-        if text.is_empty() {
-            whole.then_some(reader.source.doc.text.as_str())
-        } else {
-            Some(text)
-        }
+    pub fn selection(&self, id: &str) -> Option<&str> {
+        let text = self.readers.get(id)?.selected();
+        (!text.is_empty()).then_some(text)
     }
     pub fn select_all(&mut self, id: &str) {
         if let Some(reader) = self.readers.get_mut(id) {
@@ -487,6 +486,22 @@ impl Workspace {
         self.readers.get(id)?.source.blocks.get(i)?.copy.as_deref()
     }
 }
+pub(crate) fn path(doc: &Document) -> &str {
+    if doc.path.is_empty() {
+        &doc.source
+    } else {
+        &doc.path
+    }
+}
+
+fn short_path(path: &str) -> String {
+    let mut parts = path.rsplitn(3, '/');
+    match (parts.next(), parts.next(), parts.next()) {
+        (Some(file), Some(folder), Some(_)) if !folder.is_empty() => format!("…/{folder}/{file}"),
+        _ => path.to_owned(),
+    }
+}
+
 impl Workbench {
     pub fn compare(&mut self, id: &str, cx: &mut Context<Self>) {
         if self.visible_document(id) {
@@ -519,18 +534,21 @@ impl Workbench {
             return div().flex_1().min_w_0().p_4().child(strings::UNSUPPORTED);
         }
         let tab = self.view.surfaces.tabs.iter().find(|t| t.id == id).unwrap();
-        let name = if doc.source.is_empty() {
+        let title = crate::tabs::tab_name(&self.view, tab);
+        let path = path(doc);
+        let name = if path.is_empty() {
             tab.label.clone()
         } else {
-            doc.source.clone()
+            path.to_owned()
         };
-        let held = self.workspace.companion.as_deref() == Some(id);
+        let held = self.workspace.kept(id);
         let mut bar = row()
+            .id(format!("toolbar-{}\0{}", doc.source, doc.path))
             .flex_none()
-            .gap(units(KEY_GAP))
+            .gap(units(if compact { KEY_GAP } else { MAIN_GAP }))
             .h(units(READER_HEADER))
-            .pl(units(if compact { 12. } else { READING_MARGIN }))
-            .pr(units(if compact { 12. } else { 34. }));
+            .pt(units(6.))
+            .px(units(if compact { 12. } else { READING_MARGIN }));
         if self.editor.finding() == Some(id) {
             bar = bar.child(ui::find_bar(
                 self.search_box("Find", Some(reader.position()), cx),
@@ -544,68 +562,76 @@ impl Workbench {
                 },
             ));
         } else {
-            if !tab.badge.is_empty() {
-                bar = bar.child(tag(&tab.badge));
+            if !title.badge.is_empty() {
+                bar = bar.child(tag(title.badge));
             } else if let Some(kind) = doc.kind.as_deref().filter(|s| !s.is_empty()) {
                 bar = bar.child(tag(kind));
             }
-            let copy_id = id.to_owned();
-            let find_id = id.to_owned();
             let copied_path = matches!(&self.copied, Some((Copied::Path(target),_)) if target==id);
-            let keep = id.to_owned();
+            let copied = matches!(&self.copied, Some((Copied::Document(target),_)) if target==id);
+            let open =
+                matches!(&self.popup, Some(Popup::Document { id: target, .. }) if target == id);
             bar = bar
                 .child(
-                    LABEL
-                        .apply(mono(small()))
+                    CODE.apply(mono(div()))
                         .text_color(rgb(QUIET))
                         .min_w_0()
-                        .truncate()
+                        .overflow_hidden()
+                        .whitespace_nowrap()
+                        .text_ellipsis_start()
                         .id("document-source")
-                        .child(name.clone())
+                        .debug_selector(|| format!("document-source-{id}"))
+                        .child(if path.is_empty() {
+                            name.clone()
+                        } else {
+                            short_path(path)
+                        })
                         .tooltip(move |_, cx| cx.new(|_| ui::Tooltip(name.clone().into())).into()),
                 )
-                .when(!doc.source.is_empty(), |d| {
-                    d.child(self.bind(
-                        Control::icon(
-                            "copy-path",
-                            if copied_path { "Copied" } else { "Copy path" },
-                            ActionIcon::Copy(copied_path),
-                            None,
+                .when(!path.is_empty(), |d| {
+                    d.child(
+                        self.bind(
+                            Control::icon(
+                                format!("copy-path-{id}"),
+                                if copied_path { "Copied" } else { "Copy path" },
+                                ActionIcon::Copy(copied_path),
+                                None,
+                            )
+                            .size(ui::KeySize::Small),
+                            Intent::CopyPath(id.to_owned(), path.to_owned()),
+                            cx,
                         ),
-                        Intent::CopyPath(id.to_owned(), doc.source.clone()),
-                        cx,
-                    ))
+                    )
                 })
                 .child(div().flex_1())
-                .child(self.bind(
-                    Control::icon("find", "Find in document", ActionIcon::Find, None),
-                    Intent::Find(find_id),
-                    cx,
-                ))
-                .child(self.bind(
-                    Control::icon(
-                        "compare",
-                        if held {
-                            "Remove comparison"
-                        } else {
-                            "Keep beside another document"
-                        },
-                        ActionIcon::Split(held),
-                        None,
-                    ),
-                    Intent::Compare(keep),
-                    cx,
-                ))
                 .child(
                     self.bind(
-                        Control::feedback(
-                            "copy-document",
-                            strings::COPY,
-                            "Copied",
-                            matches!(&self.copied, Some((Copied::Document(doc), _)) if doc == id),
+                        Control::icon(
+                            format!("find-{id}"),
+                            "Find in document",
+                            ActionIcon::Find,
+                            None,
                         )
-                        .size(ui::KeySize::Small),
-                        Intent::Copy(copy_id),
+                        .size(ui::KeySize::Toolbar),
+                        Intent::Find(id.to_owned()),
+                        cx,
+                    ),
+                )
+                .child(
+                    self.bind(
+                        Control::icon(
+                            format!("more-{id}"),
+                            if copied { "Copied" } else { strings::MORE },
+                            if copied {
+                                ActionIcon::Copy(true)
+                            } else {
+                                ActionIcon::More(false)
+                            },
+                            None,
+                        )
+                        .size(ui::KeySize::Toolbar)
+                        .latched(open),
+                        Intent::DocumentMenu(id.to_owned()),
                         cx,
                     ),
                 );
@@ -615,7 +641,7 @@ impl Workbench {
             .overflow_hidden()
             .id(format!("document-{id}"))
             .role(Role::Document)
-            .aria_label(tab.label.clone())
+            .aria_label(title.full)
             .child(bar);
         let patch = doc.format == "diff";
 
@@ -953,6 +979,13 @@ impl Workbench {
                 });
             })
     }
+}
+
+#[test]
+fn short_path_keeps_the_last_folder_without_eliding_relative_files() {
+    assert_eq!(short_path("/work/session/plans/é.md"), "…/plans/é.md");
+    assert_eq!(short_path("notes/β.md"), "notes/β.md");
+    assert_eq!(short_path("readme.md"), "readme.md");
 }
 
 #[test]

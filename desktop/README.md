@@ -61,9 +61,12 @@ repository names privately in `qrouton/gpui/repositories.json` under the
 platform state directory or local application data directory.
 
 Overview shows the agents, repository roles, measured changes and documents.
-Open a plan and use its split button to keep it beside a diff in a wide window.
+In the document’s **…** menu, choose **Keep beside another document**.
+Open a second document or diff in a wide window. Choose **Remove comparison**
+from the kept document’s menu to return to one pane.
 Choose **Raw patch** for the complete diff. In a narrow window the terminal
-sits below the tabs. Use **…** to reach hidden tabs and move or close them.
+sits below the tabs. The tab strip’s **N more** menu lists all tabs and lets
+you move or close them. It shows **…** when all tabs fit.
 
 From a Linux terminal, Ctrl+Shift+K switches sessions and Ctrl+Shift+F
 searches the selected document. Outside the terminal use Ctrl+K and Ctrl+F.
@@ -71,8 +74,9 @@ On macOS use ⌘K and ⌘F. Escape returns to the previous input target.
 If a document hides the shell you were typing in, click the terminal you
 want to use next.
 
-In a document, drag to select text and choose **Copy** for the original
-Markdown. The button next to the path copies the path. **Copy** inside a
+In a document, drag to select text and use Ctrl+C or ⌘C for the original
+Markdown. Choose **Copy document** in the document’s **…** menu for the
+entire source. The button beside the path copies the full path. **Copy** inside a
 code block copies just its contents. Links to listed documents open in
 the workbench. Other links copy their address. In **Files**, Find opens
 the file containing the current match. Collapse files to scan the change

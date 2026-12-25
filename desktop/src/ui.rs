@@ -60,7 +60,6 @@ impl Status {
 pub enum ActionIcon {
     Copy(bool),
     Find,
-    Split(bool),
     CloseTab,
     More(bool),
     NewShell,
@@ -200,6 +199,7 @@ pub enum MenuItem {
 
 #[derive(Clone, Copy, Default)]
 pub enum KeySize {
+    Toolbar,
     Small,
     #[default]
     Standard,
@@ -280,6 +280,7 @@ impl Key {
             Button::Neutral => STANDARD,
         };
         let height = match self.size {
+            KeySize::Toolbar => 26.,
             KeySize::Small => KEY_SMALL,
             KeySize::Standard => CONTROL_HEIGHT,
             KeySize::Large => KEY_LARGE,
@@ -411,7 +412,7 @@ pub struct Control {
     focus: Option<FocusHandle>,
     hover: Option<gpui::Rgba>,
     tab_surface: Option<u32>,
-    tab_icon_only: bool,
+    fixed_tab: bool,
 }
 
 #[derive(Clone, Copy, PartialEq)]
@@ -501,6 +502,14 @@ impl RenderOnce for Action {
     }
 }
 
+pub(crate) fn tab_menu_width(hidden: usize) -> f32 {
+    if hidden == 0 {
+        KEY_SMALL
+    } else {
+        80. + 9. * hidden.ilog10() as f32
+    }
+}
+
 impl Control {
     fn new(id: impl Into<ElementId>, name: impl Into<gpui::SharedString>, role: Role) -> Self {
         let id = id.into();
@@ -525,7 +534,7 @@ impl Control {
             role,
             hover: Some(rgb(if role == Role::MenuItem { EDGE } else { HOVER })),
             tab_surface: None,
-            tab_icon_only: false,
+            fixed_tab: false,
         }
     }
     fn content(mut self, f: impl FnOnce(Stateful<Div>) -> Stateful<Div>) -> Self {
@@ -777,7 +786,6 @@ impl Control {
             Copy(true) => Icon::Done,
             Copy(false) => Icon::Copy,
             Find => Icon::Find,
-            Split(_) => Icon::Split,
             CloseTab | CloseFind => Icon::Close,
             More(_) => Icon::More,
             NewShell | Add => Icon::Plus,
@@ -791,7 +799,6 @@ impl Control {
             Right => Icon::Right,
         };
         let tone = match kind {
-            Split(true) => ON_BLUE,
             More(true) => DANGER_ON_KEY,
             Add => ACCENT_TEXT,
             NewShell => BLUE,
@@ -800,9 +807,6 @@ impl Control {
         let item = item.content(|el| {
             el.when(caption.is_none(), |el| {
                 el.tooltip(move |_, cx| cx.new(|_| Tooltip(name.into())).into())
-            })
-            .when(matches!(kind, Split(_)), |el| {
-                el.aria_selected(matches!(kind, Split(true)))
             })
         });
         if matches!(kind, CloseTab) {
@@ -813,14 +817,13 @@ impl Control {
             });
         }
         let strength = match kind {
-            Split(true) => Button::Selected,
             Add => Button::Strong,
             More(true) => Button::Danger,
             _ => Button::Neutral,
         };
         let size = match kind {
             Dashboard | Add => KeySize::Large,
-            Find | Split(_) | Previous | Next | Left | Right | CloseFind => KeySize::Small,
+            Find | Previous | Next | Left | Right | CloseFind => KeySize::Small,
             _ => KeySize::Standard,
         };
         item.key(
@@ -974,7 +977,8 @@ impl Control {
         let glyph = if failure { Icon::Alert } else { Icon::Down };
         Self::new(id, name, Role::Button)
             .content(|el| {
-                el.aria_description(hidden.to_string())
+                el.w(units(tab_menu_width(hidden)))
+                    .aria_description(hidden.to_string())
                     .tooltip(move |_, cx| cx.new(|_| Tooltip(name.into())).into())
             })
             .key(
@@ -984,7 +988,11 @@ impl Control {
                     Button::Neutral
                 },
                 row()
-                    .child(div().text_color(rgb(tone)).child(hidden.to_string()))
+                    .child(
+                        div()
+                            .text_color(rgb(tone))
+                            .child(crate::strings::more_tabs(hidden)),
+                    )
                     .child(icon(glyph, tone).size(units(13.)).ml(units(-3.))),
                 false,
             )
@@ -998,7 +1006,8 @@ impl Control {
             .then_some(if tab.terminal { SHELL } else { PANEL });
         item.hover = None;
         let compact = tab.caption.is_empty() && matches!(tab.icon, TabIcon::Tree);
-        item.tab_icon_only = compact;
+        item.fixed_tab =
+            matches!(tab.icon, TabIcon::Tree) || (tab.terminal && tab.status.is_some());
         item.content(|el| {
             let tone = tab.status.as_ref().map_or(DIM, |s| s.1.color());
             let el = el
@@ -1022,7 +1031,11 @@ impl Control {
                 TabIcon::Failed => symbol(Icon::Alert),
                 TabIcon::Done => symbol(Icon::Done),
             };
-            let caption = tab.status.map_or(tab.caption, |s| sentence(&s.0));
+            let caption = if tab.terminal {
+                tab.status.map_or(tab.caption, |s| sentence(&s.0))
+            } else {
+                tab.caption
+            };
             el.child(glyph)
                 .when(!compact, |d| d.child(tab_caption(caption)))
                 .when(tab.held, |d| d.child(icon(Icon::Split, BLUE)))
@@ -1267,12 +1280,8 @@ pub fn tab_group(
 ) -> impl IntoElement {
     row()
         .id(id)
-        .when(label.control.tab_icon_only, |d| d.flex_none())
-        .when(!label.control.tab_icon_only, |d| {
-            d.min_w(units(
-                TAB_MIN + if close.is_some() { KEY_SMALL } else { 0. },
-            ))
-        })
+        .when(label.control.fixed_tab, |d| d.flex_none())
+        .when(!label.control.fixed_tab, |d| d.min_w_0())
         .h(units(TAB_HEIGHT))
         .gap_0()
         .group("tab")

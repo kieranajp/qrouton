@@ -289,6 +289,21 @@ impl Workbench {
             }
             self.replace_editor(Editor::Closed, cx);
         }
+        if let Some(Popup::Document { id, .. }) = &self.popup
+            && (changed
+                || self.view.selection != next.selection
+                || !connected
+                || self
+                    .view
+                    .documents
+                    .get(id)
+                    .zip(next.documents.get(id))
+                    .is_none_or(|(old, new)| {
+                        old.source != new.source || old.path != new.path || old.hash != new.hash
+                    }))
+        {
+            self.popup = None;
+        }
         self.view = next.as_ref().clone();
         self.last = Some(next);
         if let Some(target) = self.composition.target.as_mut() {
@@ -363,6 +378,11 @@ impl Workbench {
         self.strip = crate::tabs::Strip::layout(&self.view, tab_width);
         let wide = width >= COMPARISON;
         self.workspace.layout(&self.view, wide);
+        if let Some(Popup::Document { id, split }) = &self.popup
+            && (!self.visible_document(id) || *split != self.comparing())
+        {
+            self.popup = None;
+        }
         if self
             .editor
             .finding()

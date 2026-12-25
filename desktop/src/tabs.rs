@@ -85,12 +85,100 @@ impl Workbench {
     }
 }
 
-fn tab_name(tab: &qrouton_rpc::v1::Tab) -> String {
-    if tab.badge.is_empty() || tab.label.starts_with(&tab.badge) {
-        tab.label.clone()
+pub(crate) struct TabName<'a> {
+    pub badge: &'a str,
+    caption: String,
+    pub full: String,
+}
+
+pub(crate) fn tab_name<'a>(view: &'a View, tab: &'a qrouton_rpc::v1::Tab) -> TabName<'a> {
+    let doc = view.documents.get(&tab.id);
+    let meta = doc.and_then(|doc| {
+        view.chrome
+            .documents
+            .iter()
+            .chain(
+                view.chrome
+                    .repository_documents
+                    .iter()
+                    .flat_map(|repo| &repo.documents),
+            )
+            .find(|entry| {
+                !entry.path.is_empty() && (entry.path == doc.source || entry.path == doc.path)
+            })
+    });
+    let badge = if tab.badge.is_empty() {
+        meta.map_or("", |entry| entry.id.as_str())
     } else {
-        format!("{} {}", tab.badge, tab.label)
+        &tab.badge
+    };
+    let name = meta
+        .map(|entry| entry.name.as_str())
+        .filter(|name| !name.is_empty())
+        .or_else(|| (!tab.label.is_empty()).then_some(tab.label.as_str()))
+        .or_else(|| {
+            doc.and_then(|doc| {
+                let path = if doc.source.is_empty() {
+                    &doc.path
+                } else {
+                    &doc.source
+                };
+                path.rsplit('/').next()
+            })
+        })
+        .unwrap_or_default();
+    let caption = if badge.is_empty() {
+        name.to_owned()
+    } else {
+        let file = name.rsplit_once('.').filter(|(_, ext)| {
+            ext.eq_ignore_ascii_case("md") || ext.eq_ignore_ascii_case("markdown")
+        });
+        let name = file
+            .and_then(|(stem, _)| stem.rsplit('/').next())
+            .unwrap_or(name);
+        let title = name
+            .split_at_checked(badge.len())
+            .filter(|(prefix, _)| prefix.eq_ignore_ascii_case(badge))
+            .and_then(|(_, rest)| rest.strip_prefix(['-', '_', '.', ' ']))
+            .unwrap_or(name);
+        if name.eq_ignore_ascii_case(badge) {
+            badge.to_owned()
+        } else if file.is_some() {
+            artifact_title(title)
+        } else {
+            title.to_owned()
+        }
+    };
+    let full = if badge.is_empty() || caption == badge {
+        caption.clone()
+    } else {
+        format!("{badge} {caption}")
+    };
+    TabName {
+        badge,
+        caption,
+        full,
     }
+}
+
+fn artifact_title(stem: &str) -> String {
+    let slug = stem
+        .get(..11)
+        .filter(|date| {
+            date.bytes().enumerate().all(|(i, c)| {
+                if matches!(i, 4 | 7 | 10) {
+                    c == b'-'
+                } else {
+                    c.is_ascii_digit()
+                }
+            })
+        })
+        .map_or(stem, |_| &stem[11..]);
+    let mut words = slug.replace('-', " ");
+    if let Some(first) = words.get_mut(..1) {
+        first.make_ascii_uppercase();
+    }
+    words
 }
 
 #[derive(Default)]
@@ -104,20 +192,32 @@ pub(crate) struct Strip {
 impl Strip {
     pub fn layout(view: &View, width: f32) -> Self {
         let tabs = &view.surfaces.tabs;
-        let shell_label = width >= 500.;
-        let shell = if shell_label { 74. } else { KEY_SMALL };
-        let menu = 42. + 8. * tabs.len().max(1).ilog10() as f32;
-        let space = width - PAD - MAIN_GAP * 2. - shell - menu;
+        let selected = view.selected_tab();
+        let essential = |i: &usize| tabs[*i].pinned || Some(tabs[*i].id.as_str()) == selected;
+        let failed = |i: &usize| tabs[*i].status == "failed";
+        let priority = (0..tabs.len())
+            .filter(|i| essential(i) || failed(i))
+            .count()
+            .min(5);
         let first = if tabs.iter().any(|t| t.pinned) {
             TAB_MIN
         } else {
             TAB_MIN + KEY_SMALL
         };
-        let limit = (1. + ((space - first) / (TAB_MIN + KEY_SMALL + TAB_GAP)).floor()).clamp(2., 5.)
-            as usize;
-        let selected = view.selected_tab();
-        let essential = |i: &usize| tabs[*i].pinned || Some(tabs[*i].id.as_str()) == selected;
-        let failed = |i: &usize| tabs[*i].status == "failed";
+        let fits = |count: usize, shell_label: bool| {
+            let menu = ui::tab_menu_width(tabs.len().saturating_sub(count));
+            let others = count.saturating_sub(1) as f32 * (TAB_MIN + KEY_SMALL + TAB_GAP);
+            let shell = if shell_label { 74. } else { KEY_SMALL };
+            first + others + menu + shell + PAD + MAIN_GAP * 2. <= width
+        };
+        let limit = |label| {
+            (2..=tabs.len().min(5))
+                .rev()
+                .find(|&n| fits(n, label))
+                .unwrap_or(2)
+        };
+        let shell_label = width >= 500. && (limit(true) >= priority || limit(true) == limit(false));
+        let limit = limit(shell_label);
         let all = 0..tabs.len();
         let rest = all.clone().filter(|i| !essential(i));
         let mut visible: Vec<_> = all
@@ -133,7 +233,7 @@ impl Strip {
             visible,
             shell_label,
             hidden_failure,
-            compact_overview: space < first + TAB_MIN + KEY_SMALL + TAB_GAP,
+            compact_overview: !fits(tabs.len().min(2), shell_label),
         }
     }
 }
@@ -155,8 +255,9 @@ impl Workbench {
             let id = tab.id.clone();
             let selected = self.view.selected_tab() == Some(&id);
             let held = self.workspace.comparison(&self.view) == Some(&id);
-            let icon = if !tab.badge.is_empty() {
-                TabIcon::Badge(tab.badge.clone())
+            let name = tab_name(&self.view, tab);
+            let icon = if !name.badge.is_empty() {
+                TabIcon::Badge(name.badge.to_owned())
             } else {
                 match (tab.kind.as_str(), tab.status.as_str()) {
                     ("overview", _) => TabIcon::Tree,
@@ -169,7 +270,9 @@ impl Workbench {
                 }
             };
 
-            let caption = if tab.pinned && self.strip.compact_overview {
+            let caption = if (tab.pinned && self.strip.compact_overview)
+                || (!name.badge.is_empty() && name.caption == name.badge)
+            {
                 String::new()
             } else if self
                 .view
@@ -178,10 +281,8 @@ impl Workbench {
                 .is_some_and(|d| d.format == "diff")
             {
                 "Diff".into()
-            } else if !tab.artifact.is_empty() && tab.artifact != "NOTE" {
-                sentence(&tab.artifact)
             } else {
-                tab.label.clone()
+                name.caption
             };
             let status = match tab.status.as_str() {
                 "failed" => Some(Status(tab.status.clone(), Tone::Failure)),
@@ -191,7 +292,7 @@ impl Workbench {
             let label = Control::tab(
                 id.clone(),
                 Tab {
-                    name: format!("{} {}", tab_name(tab), tab.status)
+                    name: format!("{} {}", name.full, tab.status)
                         .trim_end()
                         .to_owned(),
                     caption,
@@ -224,7 +325,7 @@ impl Workbench {
                 let close = if selected {
                     close
                 } else {
-                    close.named(format!("Close {}", tab_name(tab)))
+                    close.named(format!("Close {}", name.full))
                 };
                 self.bind(close, Intent::Close(id.clone()), cx)
             });
@@ -302,7 +403,7 @@ impl Workbench {
                     Layer::Menu,
                     Control::menu(
                         format!("menu-{}", tab.id),
-                        tab_name(tab),
+                        tab_name(&self.view, tab).full,
                         MenuItem::Detail(Status(tab.status.clone(), tone)),
                     ),
                     Intent::Select(tab.id.clone()),
@@ -320,7 +421,7 @@ impl Workbench {
                     .px_2()
                     .border_t_1()
                     .border_color(rgb(EDGE))
-                    .child(tab_name(&tabs[index])),
+                    .child(tab_name(&self.view, &tabs[index]).full),
             );
             for (to, label) in [
                 (index.saturating_sub(1), "Move left"),
@@ -471,6 +572,29 @@ impl Workbench {
                 ))
                 .w(units(320.))
                 .child(self.tab_menu(id, cx).flex_none()),
+            Popup::Document { id, .. } => {
+                let split = if self.workspace.kept(id) {
+                    strings::REMOVE_COMPARISON
+                } else {
+                    strings::KEEP_BESIDE
+                };
+                panel
+                    .w(units(244.))
+                    .left(units((x - 224.).min(self.width - 252.).max(8.)))
+                    .top(units((y + 18.).min((self.height - 90.).max(0.))))
+                    .child(self.bind_in(
+                        Layer::Menu,
+                        Control::menu("compare", split, MenuItem::Action),
+                        Intent::Compare(id.clone()),
+                        cx,
+                    ))
+                    .child(self.bind_in(
+                        Layer::Menu,
+                        Control::menu("copy-document", strings::COPY_DOCUMENT, MenuItem::Action),
+                        Intent::Copy(id.clone()),
+                        cx,
+                    ))
+            }
             Popup::Info(title, text) => panel
                 .top(units(header))
                 .left(units(((self.width - 320.) / 2.).max(8.)))

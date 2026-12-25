@@ -89,6 +89,7 @@ pub enum Shortcut {
 pub(crate) enum Popup {
     Edit(Point<Pixels>, Address),
     Tabs(String),
+    Document { id: String, split: bool },
     Docs,
     App,
     Info(&'static str, String),
@@ -121,6 +122,7 @@ pub(crate) enum Intent {
     DismissInfo,
     Documents,
     TabMenu(String),
+    DocumentMenu(String),
     Edit(Address, EditCommand),
     Select(String),
     Close(String),
@@ -228,6 +230,7 @@ impl Workbench {
                             intent,
                             Intent::AppMenu
                                 | Intent::TabMenu(_)
+                                | Intent::DocumentMenu(_)
                                 | Intent::Documents
                                 | Intent::Fallback
                         );
@@ -402,10 +405,14 @@ impl Workbench {
             }
             Open(path) => view.has_document(path),
             CopyLink(url) => self.brief.has_link(url),
-            Compare(id) | Copy(id) | Find(id) => self.visible_document(id),
+            DocumentMenu(id) | Find(id) => self.visible_document(id),
+            Compare(id) | Copy(id) => {
+                matches!(&self.popup, Some(Popup::Document {id:target,..}) if target == id)
+                    && self.visible_document(id)
+            }
             CopyCode(page, _) | CopyAddress(page, _) => page.current(self),
             CopyPath(id, path) => {
-                self.visible_document(id) && self.view.documents[id].source == *path
+                self.visible_document(id) && crate::document::path(&self.view.documents[id]) == path
             }
             Patch(id, hash, _) => {
                 self.can_toggle_patch(id) && self.view.documents[id].hash == *hash
@@ -489,6 +496,12 @@ impl Workbench {
             }
             AppMenu => self.popup = Some(Popup::App),
             Documents => self.popup = Some(Popup::Docs),
+            DocumentMenu(id) => {
+                self.popup = Some(Popup::Document {
+                    id,
+                    split: self.workspace.comparison(&self.view).is_some(),
+                })
+            }
             TabMenu(id) => {
                 self.menu_scroll = Default::default();
                 self.popup = Some(Popup::Tabs(id));
@@ -518,11 +531,17 @@ impl Workbench {
                 self.dispatch(Action::OpenDocument(path, None), cx);
             }
             Find(id) => self.open_find(&id, cx),
-            Compare(id) => self.compare(&id, cx),
+            Compare(id) => {
+                self.popup = None;
+                self.compare(&id, cx);
+            }
             Copy(id) => {
-                if let Some(text) = self.workspace.copy(&id, true) {
-                    self.copy_with_feedback(text.to_owned(), Copied::Document(id), cx);
-                }
+                self.popup = None;
+                self.copy_with_feedback(
+                    self.view.documents[&id].text.clone(),
+                    Copied::Document(id),
+                    cx,
+                );
             }
             CopyPath(id, path) => self.copy_with_feedback(path, Copied::Path(id), cx),
             CopyCode(page, i) => {
@@ -719,7 +738,7 @@ impl Workbench {
                     self.workspace.select_all(id);
                 }
                 if cmd == EditCommand::Copy
-                    && let Some(text) = self.workspace.copy(id, false)
+                    && let Some(text) = self.workspace.selection(id)
                 {
                     cx.write_to_clipboard(ClipboardItem::new_string(text.to_owned()));
                 }
