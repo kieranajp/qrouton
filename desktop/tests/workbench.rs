@@ -1097,21 +1097,28 @@ async fn zoom_is_private_and_keeps_the_same_provider_grant() {
 
 impl Desktop {
     async fn review_document(&mut self, code: &str) -> (View, String) {
-        let path = self
-            .views
-            .borrow()
-            .chrome
-            .documents
-            .iter()
-            .find(|doc| doc.id == code)
-            .unwrap()
-            .path
-            .clone();
-        self.send(Action::OpenDocument(path, None));
+        let path = {
+            let view = self.views.borrow();
+            view.chrome
+                .documents
+                .iter()
+                .find(|doc| doc.id == code)
+                .map(|d| d.path.clone())
+                .or_else(|| {
+                    view.chrome
+                        .todo_documents
+                        .iter()
+                        .find(|d| d.path.contains(&format!("/{code}-")))
+                        .map(|d| d.path.clone())
+                })
+                .unwrap()
+        };
+        self.send(Action::OpenDocument(path.clone(), None));
         let opened = self
             .wait(|v| {
                 v.selected_tab()
-                    .is_some_and(|id| v.documents.contains_key(id))
+                    .and_then(|id| v.documents.get(id))
+                    .is_some_and(|doc| doc.source == path)
             })
             .await;
         let id = opened.selected_tab().unwrap().to_owned();
@@ -1295,6 +1302,114 @@ async fn concurrent_review_preserves_drafts_rejects_stale_saves_and_sends_only_w
             .count(),
         2
     );
+    let captured = root.join("other-notices");
+    let mut notices = String::new();
+    for (code, choice, line) in [
+        (
+            "A1",
+            "accept",
+            "I've triaged the findings in thoughts/shared/audits/A1-retries.md. Please plan the accepted findings.",
+        ),
+        (
+            "T1",
+            "done",
+            "I've updated the todos in thoughts/shared/todos/T1-launch.md.",
+        ),
+    ] {
+        let (opened, id) = observer.review_document(code).await;
+        let doc = &opened.documents[&id];
+        let a = Artifact::parse(doc);
+        let item = &a.items[0];
+        let mut edits = Answers::default();
+        edits.edit(
+            &opened.instance,
+            doc,
+            item,
+            Answer {
+                choice: choice.into(),
+                note: "Confirmed".into(),
+            },
+        );
+        edits.commit(&item.key);
+        let saved = edits.begin(&opened.instance, doc, &a, 0).unwrap();
+        let hash = observer
+            .commands
+            .review(&opened, &id, Review::Save(saved.clone()))
+            .await
+            .unwrap()
+            .unwrap()
+            .unwrap();
+        edits.acknowledge(hash.clone());
+        let latest = observer.wait(|v| v.documents[&id].hash == hash).await;
+        assert!(edits.reconcile(&latest.instance, Some(&latest.documents[&id]), 1));
+        assert!(edits.drafts.is_empty());
+        let shared = right
+            .wait(|v| v.documents.get(&id).is_some_and(|d| d.text == saved))
+            .await;
+        assert_eq!(
+            std::fs::read_to_string(root.join(&doc.source)).unwrap(),
+            saved
+        );
+        let target = latest.conversation().unwrap().clone();
+        observer.send(Action::Write(
+            target.clone(),
+            format!("saved {code}\r").into_bytes(),
+        ));
+        observer
+            .wait(|v| text(v).contains(&format!("received saved {code}")))
+            .await;
+        assert_eq!(
+            std::fs::read_to_string(&captured).unwrap_or_default(),
+            notices
+        );
+        assert!(
+            observer
+                .commands
+                .review(&latest, &id, Review::Send(target.clone()))
+                .await
+                .unwrap()
+                .unwrap()
+                .is_none()
+        );
+        observer.send(Action::Write(target, format!("done {code}\r").into_bytes()));
+        observer
+            .wait(|v| text(v).contains(&format!("received done {code}")))
+            .await;
+        notices.push_str(&format!("\x1b[200~{line}\x1b[201~\n"));
+        assert_eq!(std::fs::read_to_string(&captured).unwrap(), notices);
+        let saved_doc = &shared.documents[&id];
+        let parsed = Artifact::parse(saved_doc);
+        let mut answer = parsed.items[0].saved.clone();
+        answer.note = "Unsaved".into();
+        edits.edit(&shared.instance, saved_doc, &parsed.items[0], answer);
+        let removed = String::from("# All clear\n");
+        observer
+            .commands
+            .review(&latest, &id, Review::Save(removed.clone()))
+            .await
+            .unwrap()
+            .unwrap();
+        right.wait(|v| v.documents[&id].text == removed).await;
+        right.shutdown().await;
+        right = Desktop::dashboard(SOCKET, Mode::Attach).await;
+        right.choose("harbour").await;
+        let reopened = right
+            .wait(|v| v.documents.get(&id).is_some_and(|d| d.text == removed))
+            .await;
+        let gone = &reopened.documents[&id];
+        let missing = Artifact::parse(gone);
+        assert!(missing.items.is_empty());
+        assert_eq!(
+            edits
+                .conflicts(&reopened.instance, gone, &missing)
+                .unwrap()
+                .1
+                .answer
+                .note,
+            "Unsaved"
+        );
+        assert!(edits.prepare(&reopened.instance, gone, &missing).is_none());
+    }
     observer.shutdown().await;
     right.shutdown().await;
     left.shutdown().await;

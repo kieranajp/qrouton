@@ -87,6 +87,7 @@ while read -r line; do
   if [ "$line" = "review" ]; then QROUTON_GPUI_REVIEW=1 "$1" -test.run=^TestGPUIActivity$; fi
   case "$line" in
     *"thoughts/shared/specs/S1-refunds.md"*) printf '%s\n' "$line" >>"$HOME/spec-notices" ;;
+    *"thoughts/shared/audits/A1-retries.md"*|*"thoughts/shared/todos/T1-launch.md"*) printf '%s\n' "$line" >>"$HOME/other-notices" ;;
   esac
   echo "child $$ received $line"
 done`, "provider", os.Args[0]},

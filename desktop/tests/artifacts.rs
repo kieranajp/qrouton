@@ -58,6 +58,15 @@ fn todo_edits_preserve_sibling_order_fields_and_code_and_detach_changed_twins() 
             assert_eq!(item.lines.start + 1, expected[i]["line"]);
             assert_eq!(item.saved.choice, expected[i]["state"]);
             assert_eq!(item.saved.note, expected[i]["note"]);
+            assert_eq!(item.group, expected[i]["section"]);
+            for name in ["Where", "Check", "Run"] {
+                assert_eq!(
+                    item.field(name).map_or("", |f| f.value.as_str()),
+                    expected[i][name.to_lowercase()],
+                    "{}",
+                    case["name"]
+                );
+            }
             let value = Answer {
                 choice: "skipped".into(),
                 note: "New — note".into(),
@@ -156,8 +165,9 @@ fn changed_instance_rewrite_and_removal_keep_drafts_until_explicit_resolution() 
             .unwrap()
             .contains("Changed?")
     );
-    let sent = edits.drafts.clone();
-    edits.pending = true;
+    let text = edits
+        .begin("daemon", &d.clone().into(), &changed, 0)
+        .unwrap();
     edits.edit(
         "daemon",
         &d,
@@ -167,8 +177,11 @@ fn changed_instance_rewrite_and_removal_keep_drafts_until_explicit_resolution() 
             note: "Keep typing".into(),
         },
     );
-    edits.saved("daemon", "remote", "mine", &sent);
+    edits.acknowledge("mine".into());
+    d.text = text;
     d.hash = "mine".into();
+    assert!(edits.reconcile("daemon", Some(&d.clone().into()), 1));
+    let changed = Artifact::parse(&d);
     assert!(
         edits
             .prepare("daemon", &d, &changed)
@@ -212,7 +225,7 @@ fn fenced_notes_round_trip_and_unclosed_fences_cannot_swallow_following_question
 }
 
 #[test]
-fn a_parent_note_typed_while_saving_a_child_stays_available_after_its_key_changes() {
+fn saving_a_child_preserves_the_parent_key_and_newer_uncommitted_note() {
     let mut d = doc("TODO", "## Now\n- [ ] Parent\n  - [ ] Child\n");
     let a = Artifact::parse(&d);
     let mut answers = Answers::default();
@@ -225,9 +238,8 @@ fn a_parent_note_typed_while_saving_a_child_stays_available_after_its_key_change
             note: String::new(),
         },
     );
-    let submitted = answers.drafts.clone();
-    let text = answers.prepare("here", &d, &a).unwrap();
-    answers.pending = true;
+    answers.commit(&a.items[1].key);
+    let text = answers.begin("here", &d.clone().into(), &a, 0).unwrap();
     answers.edit(
         "here",
         &d,
@@ -237,14 +249,153 @@ fn a_parent_note_typed_while_saving_a_child_stays_available_after_its_key_change
             note: "Still typing".into(),
         },
     );
-    answers.saved("here", &d.hash, "mine", &submitted);
+    answers.acknowledge("mine".into());
     d.hash = "mine".into();
     d.text = text;
     let next = Artifact::parse(&d);
-    assert!(answers.prepare("here", &d, &next).is_none());
-    assert_eq!(
-        answers.conflicts("here", &d, &next).unwrap().1.answer.note,
-        "Still typing"
+    assert!(answers.reconcile("here", Some(&d.clone().into()), 1));
+    assert_eq!(next.items[0].key, a.items[0].key);
+    assert!(
+        answers
+            .prepare("here", &d, &next)
+            .unwrap()
+            .contains("Parent — Still typing")
     );
-    assert!(answers.message.is_none());
+    assert!(answers.begin("here", &d.into(), &next, 1).is_none());
+}
+
+#[test]
+fn ranked_audits_preserve_original_ids_ranges_and_crlf_edits_across_unrated_findings() {
+    let source = "## Evidence
+### F4 — Untagged
+```md
+Impact: high
+Triage: accept
+```
+Triage: Note alone
+
+### F2 — Second
+Impact: low
+Confidence: high
+Triage: reject
+
+### F8 — Third
+Impact: high
+Confidence: medium
+Triage:
+
+### F1 — First
+Locations: engine.go:7, io.go:3
+Proposed fix: Keep one.
+Impact: HIGH
+Confidence: high
+Triage:
+
+### F7 — Equal
+Impact: high
+Confidence: medium
+Triage:
+"
+    .replace('\n', "\r\n");
+    let d = doc("AUDIT", &source);
+    let parsed = Artifact::parse(&d);
+    assert_eq!(
+        parsed
+            .items
+            .iter()
+            .map(|i| i.key.as_str())
+            .collect::<Vec<_>>(),
+        ["F1", "F8", "F7", "F2", "F4"]
+    );
+    assert!(!parsed.items[4].answered());
+    assert_eq!(parsed.items[4].group, "Unrated");
+    let locations = parsed.items[0].field("Locations").unwrap();
+    assert_eq!(
+        source.lines().nth(locations.lines.start).unwrap(),
+        "Locations: engine.go:7, io.go:3"
+    );
+    let mut edits = Answers::default();
+    for key in ["F8", "F1"] {
+        edits.edit(
+            "daemon",
+            &d,
+            parsed.item(key).unwrap(),
+            Answer {
+                choice: "accept".into(),
+                note: key.into(),
+            },
+        );
+    }
+    let text = edits.prepare("daemon", &d, &parsed).unwrap();
+    assert_eq!(
+        text,
+        source
+            .replacen("Triage:\r\n", "Triage: accept\r\nF8\r\n", 1)
+            .replacen("Triage:\r\n", "Triage: accept\r\nF1\r\n", 1)
+    );
+}
+
+#[test]
+fn crlf_choice_replaces_once_and_cannot_reapply_to_a_rewritten_option_with_the_same_letter() {
+    let mut d = doc("SPEC", &SPEC.replace('\n', "\r\n"));
+    let a = Artifact::parse(&d);
+    let mut edits = Answers::default();
+    edits.edit(
+        "daemon",
+        &d,
+        &a.items[0],
+        Answer {
+            choice: "B".into(),
+            note: "New\nlines".into(),
+        },
+    );
+    assert_eq!(
+        edits.prepare("daemon", &d, &a).unwrap(),
+        d.text.replace(
+            "Answer (choose): A\r\nFirst line\r\nSecond line",
+            "Answer: B\r\nNew\r\nlines"
+        )
+    );
+    d.text = d.text.replace("B. Fresh", "B. Original");
+    d.hash = "new".into();
+    let changed = Artifact::parse(&d);
+    edits.reapply("daemon", &d, &changed.items[0]);
+    assert!(edits.prepare("daemon", &d, &changed).is_none());
+    assert_eq!(edits.drafts["Q1"].copy(), "B\nNew\nlines");
+}
+
+#[test]
+fn a_new_viewport_does_not_finish_a_save_and_a_later_revert_cannot_trigger_a_second_write() {
+    let mut d = doc("SPEC", SPEC);
+    let parsed = Artifact::parse(&d);
+    let mut edits = Answers::default();
+    edits.edit(
+        "daemon",
+        &d,
+        &parsed.items[0],
+        Answer {
+            choice: "B".into(),
+            note: "new".into(),
+        },
+    );
+    edits.commit("Q1");
+    edits
+        .begin("daemon", &d.clone().into(), &parsed, 3)
+        .unwrap();
+    edits.acknowledge("mine".into());
+    d.viewport_epoch += 1;
+    let d = std::sync::Arc::new(d);
+    assert!(!edits.reconcile("daemon", Some(&d), 3));
+    assert!(edits.conflicts("daemon", &d, &parsed).is_none());
+    assert!(!edits.reconcile("daemon", Some(&d), 4));
+    assert_eq!(
+        edits
+            .conflicts("daemon", &d, &parsed)
+            .unwrap()
+            .1
+            .answer
+            .note,
+        "new"
+    );
+    assert!(edits.begin("daemon", &d, &parsed, 4).is_none());
 }

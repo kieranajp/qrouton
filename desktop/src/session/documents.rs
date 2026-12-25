@@ -52,6 +52,7 @@ impl Documents {
         let open = |id: &str| tabs.iter().any(|t| t.kind == "document" && t.id == id);
         view.diagrams.retain(|id, _| open(id));
         view.documents.retain(|id, _| open(id));
+        view.completed_saves.retain(|id, _| open(id));
         view.document_errors.retain(|id, _| open(id));
         self.pending.retain(|id, handle| {
             if open(id) {
@@ -212,6 +213,9 @@ impl Documents {
                 let Ok(mut done) = result else { return false };
                 if let Some(doc) = done.fresh.take() {
                     self.reconcile(view, &done.id, done.submitted.as_ref(), doc);
+                }
+                if view.documents.contains_key(&done.id) {
+                    *view.completed_saves.entry(done.id.clone()).or_default() += 1;
                 }
                 done.finish();
                 true

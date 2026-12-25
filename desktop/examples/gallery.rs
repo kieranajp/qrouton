@@ -380,8 +380,8 @@ impl Render for Gallery {
                         "Finding",
                     ))
                     .child(activate(
-                        Control::button("save", "Save changes", Button::Primary),
-                        "Save changes",
+                        Control::button("save", "Save again", Button::Primary),
+                        "Save again",
                     ))
                     .child(activate(
                         Control::button("send", "Send answers", Button::Neutral),

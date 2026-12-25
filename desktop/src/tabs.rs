@@ -273,6 +273,9 @@ impl Workbench {
                     cx,
                 );
             } else {
+                if self.view.selected_tab() == Some(id) {
+                    self.dismiss(cx);
+                }
                 self.dispatch(Action::Close(id.into()), cx);
             }
         }

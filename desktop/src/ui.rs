@@ -16,6 +16,7 @@ pub const FEEDBACK_DURATION: std::time::Duration = std::time::Duration::from_mil
 
 #[derive(Clone, Copy)]
 pub enum Button {
+    Decided,
     Primary,
     Neutral,
     Selected,
@@ -268,6 +269,11 @@ impl Key {
             Button::Primary => PRIMARY,
             Button::Strong => STRONG,
             Button::Selected => SELECTED,
+            Button::Decided => KeyStyle {
+                face: SELECTION,
+                label: ACCENT_TEXT,
+                ..STANDARD
+            },
             Button::Danger => DANGER,
             Button::Neutral => STANDARD,
         };
@@ -637,7 +643,8 @@ impl Control {
                 .justify_start()
                 .whitespace_normal()
                 .aria_selected(selected)
-                .when(selected, |d| d.bg(rgb(EDGE)))
+                .px(units(14.))
+                .when(selected && task.is_none(), |d| d.bg(rgb(EDGE)))
                 .children(task.map(checkbox))
                 .child(
                     PROSE
@@ -647,9 +654,11 @@ impl Control {
                         .when(matches!(task, Some(TaskState::Done)), |d| {
                             d.line_through().text_color(rgb(DIM))
                         })
-                        .when(matches!(task, Some(TaskState::Skipped)), |d| {
-                            d.text_color(rgb(DIM))
-                        })
+                        .when(
+                            matches!(task, Some(TaskState::Skipped))
+                                || task.is_none() && !detail.is_empty(),
+                            |d| d.text_color(rgb(DIM)),
+                        )
                         .child(label),
                 )
                 .when(!detail.is_empty(), |d| {
@@ -661,7 +670,25 @@ impl Control {
                             .child(detail),
                     )
                 })
+                .when(!selected && task.is_none(), |d| {
+                    d.child(icon(Icon::Right, QUIET))
+                })
         })
+    }
+    pub(crate) fn location(id: impl Into<ElementId>, path: String) -> Self {
+        Self::new(id, format!("Copy {path}"), Role::Button)
+            .key(
+                Button::Neutral,
+                mono(row()).child(div().truncate().child(path)),
+                false,
+            )
+            .size(KeySize::Small)
+    }
+    pub(crate) fn decided(mut self, decided: bool) -> Self {
+        if decided && let Some(key) = &mut self.key {
+            key.strength = Button::Decided;
+        }
+        self.content(|d| d.when(decided, |d| d.aria_description("Decided")))
     }
     pub fn number(id: impl Into<ElementId>, caption: String, selected: bool) -> Self {
         Self::new(id, caption.clone(), Role::Button)

@@ -50,6 +50,7 @@ pub struct View {
     pub instance: String,
     pub diagrams: HashMap<String, crate::diagrams::Diagrams>,
     pub documents: HashMap<String, Arc<v1::Document>>,
+    pub completed_saves: HashMap<String, u64>,
     pub document_errors: HashMap<String, String>,
     pub epoch: u64,
     pub selection: u64,
@@ -152,6 +153,7 @@ impl Session {
         self.documents = Documents::default();
         self.view.diagrams.clear();
         self.view.documents.clear();
+        self.view.completed_saves.clear();
         self.view.document_errors.clear();
         self.content_after = self.covered;
     }

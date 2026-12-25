@@ -1845,7 +1845,8 @@ fn a_note_survives_failed_save_tab_closure_session_switch_and_reconnect_without_
     click(cx, "review-note");
     cx.simulate_keystrokes("n o t e");
     assert_eq!(root.read_with(cx, |w, _| w.query().to_owned()), "note");
-    click(cx, "save-review");
+    assert!(cx.debug_bounds("save-review").is_none());
+    cx.simulate_keystrokes("escape");
     cx.run_until_parked();
     accessible(&tree(cx), "Button", "Save again");
     sender.send_modify(|view| {
@@ -2289,4 +2290,77 @@ fn find_expands_the_matching_file_and_folds_preserve_the_raw_crlf_patch(cx: &mut
         cx.read_from_clipboard().unwrap().text().as_deref(),
         Some(text)
     );
+}
+
+#[gpui::test]
+fn the_audit_opens_ranked_with_every_number_and_keyboard_triage_uses_the_original_finding(
+    cx: &mut TestAppContext,
+) {
+    let (_root, sender, cx) = review_spec(cx, "");
+    let mut audit = String::from("# Review\n## Duplicated\n");
+    for i in 1..=10 {
+        let rank = if i == 10 { "high" } else { "low" };
+        audit.push_str(&format!(
+            "### F{i} — Issue {i}\nImpact: {rank}\nTriage:\n\n"
+        ));
+    }
+    sender.send_modify(|v| {
+        let doc = Arc::make_mut(v.documents.get_mut("plan").unwrap());
+        doc.kind = Some("AUDIT".into());
+        doc.tells = vec!["Duplicated".into()];
+        doc.hash = "audit".into();
+        doc.text = audit.clone();
+    });
+    cx.run_until_parked();
+    let list = tree(cx);
+    accessible(&list, "Button", "F10    Issue 10");
+    accessible(&list, "Button", "10");
+    accessible(&list, "Status", "Nothing accepted yet");
+    cx.simulate_keystrokes("f6");
+    tab_to(cx, "1");
+    press(cx, "space");
+    let detail = tree(cx);
+    assert_eq!(accessible(&detail, "Button", "1")["selected"], true);
+    accessible(&detail, "Button", "10");
+    cx.simulate_keystrokes("f6");
+    tab_to(cx, "Accept");
+    press(cx, "space");
+    cx.run_until_parked();
+    accessible(&tree(cx), "Button", "Save again");
+    sender.send_modify(|v| {
+        let doc = Arc::make_mut(v.documents.get_mut("plan").unwrap());
+        doc.hash = "changed".into();
+        doc.text = audit.split("### F10").next().unwrap().into();
+    });
+    cx.run_until_parked();
+    assert!(cx.debug_bounds("reapply").is_none());
+    click(cx, "copy-draft");
+    assert_eq!(cx.read_from_clipboard().unwrap().text().unwrap(), "accept");
+}
+
+#[gpui::test]
+fn unchanged_tasks_disable_send_and_a_failed_choice_keeps_the_saved_progress(
+    cx: &mut TestAppContext,
+) {
+    let (_root, sender, cx) = review_spec(cx, "");
+    sender.send_modify(|v| {
+        let doc = Arc::make_mut(v.documents.get_mut("plan").unwrap());
+        doc.kind = Some("TODO".into());
+        doc.hash = "tasks".into();
+        doc.text = "# Rollout\n## Ship\n- [ ] First\n  - Run: `make check`\n- [ ] Next\n".into();
+    });
+    cx.run_until_parked();
+    let first = tree(cx);
+    accessible(&first, "Status", "Nothing new to tell it");
+    assert!(accessible(&first, "Button", "Tell the agent")["on_action"].is_null());
+    click(cx, "done");
+    cx.run_until_parked();
+    let failed = tree(cx);
+    accessible(&failed, "Status", "Couldn’t save this");
+    accessible(&failed, "Status", "0 of 2 finished");
+    accessible(&failed, "Button", "Reopen");
+    assert!(accessible(&failed, "Button", "Tell the agent")["on_action"].is_null());
+    click(cx, "save-review");
+    cx.run_until_parked();
+    accessible(&tree(cx), "Button", "Save again");
 }

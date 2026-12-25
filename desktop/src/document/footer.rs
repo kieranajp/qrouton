@@ -43,7 +43,7 @@ impl Workbench {
             self.document_control(id, button, op, cx)
         };
         if let Some((k, draft)) = edits.and_then(|e| e.conflicts(&self.view.instance, d, a))
-            && !edits.unwrap().pending
+            && !edits.unwrap().pending()
         {
             let item = a.item(k);
             let mut buttons = group()
@@ -62,7 +62,7 @@ impl Workbench {
                     cx,
                 ));
             if let Some(i) = item
-                && (draft.answer.choice.is_empty() || i.accepts(&draft.answer.choice))
+                && draft.compatible(i)
             {
                 buttons = buttons.child(key(
                     "reapply",
@@ -80,12 +80,17 @@ impl Workbench {
             let mut notice = column()
                 .p_2()
                 .bg(rgb(POINTED))
+                .border_b(units(STRONG_DEPTH))
+                .border_color(rgb(GOLD))
+                .rounded(units(RADIUS))
                 .gap_1()
                 .id("review-conflict")
                 .role(Role::Alert)
                 .child(
                     small()
-                        .text_color(rgb(GOLD))
+                        .font_weight(FontWeight::BOLD)
+                        .text_color(rgb(BRIGHT))
+                        .truncate()
                         .child(format!("{reason} Your draft for {}", draft.title)),
                 )
                 .child(div().truncate().child(draft.copy().replace('\n', " · ")));
@@ -127,17 +132,7 @@ impl Workbench {
                 }
             }
             if matches!(kind, Kind::Spec | Kind::Todo | Kind::Audit) {
-                let n = a
-                    .items
-                    .iter()
-                    .filter(|i| {
-                        if kind == Kind::Todo {
-                            i.saved.choice != "open"
-                        } else {
-                            i.answered()
-                        }
-                    })
-                    .count();
+                let n = a.items.iter().filter(|i| i.answered()).count();
                 let count = a.items.len();
                 let state = match kind {
                     Kind::Spec => "answered",
@@ -145,7 +140,11 @@ impl Workbench {
                     _ => "decided",
                 };
                 let count_text = if count == 0 {
-                    "No findings".into()
+                    if kind == Kind::Todo {
+                        "No to-dos".into()
+                    } else {
+                        "No findings".into()
+                    }
                 } else if kind == Kind::Todo && n == count {
                     "Nothing left".into()
                 } else {
@@ -166,24 +165,28 @@ impl Workbench {
                     ));
                 }
                 if kind == Kind::Todo || r.review.list || count == 0 {
-                    nav = nav.child(small().child(count_text));
+                    nav = nav.child(
+                        small()
+                            .id("review-progress")
+                            .role(gpui::Role::Status)
+                            .aria_label(count_text.clone())
+                            .child(count_text),
+                    );
                 }
-                if let Some(item) = r.item()
+                if kind != Kind::Todo
+                    && let Some(item) = r.item()
                     && !r.review.list
                     && item.answer_line.is_none()
                 {
                     footer = footer.child(self.review_fields(id, cx));
                 }
-                let dirty = edits.is_some_and(|e| !e.drafts.is_empty());
                 if count > 0 {
                     let mut actions = group();
-                    if dirty {
-                        let retry =
-                            edits.is_some_and(|e| e.message == Some(crate::answers::SAVE_FAILED));
+                    if edits.is_some_and(crate::answers::Answers::retryable) {
                         actions = actions.child(key(
                             "save-review",
-                            if retry { "Save again" } else { "Save changes" },
-                            Button::Primary,
+                            "Save again",
+                            Button::Strong,
                             Op::Save,
                             cx,
                         ));
@@ -193,29 +196,31 @@ impl Workbench {
                         Kind::Audit => "Plan the accepted fixes",
                         _ => "Tell the agent",
                     };
-                    let target = self.view.send_target().cloned();
-                    let message = edits.and_then(|e| e.message).unwrap_or(if dirty {
-                        "Not saved"
-                    } else if target.as_ref().is_ok_and(|target| {
-                        edits.is_some_and(|e| {
-                            e.notified(&self.view.instance, &target.lifetime, &d.hash)
-                        })
-                    }) {
-                        "Sent"
-                    } else if let Err(reason) = target {
-                        reason
-                    } else {
-                        "Not sent"
-                    });
+                    let target = self.send_status(r);
+                    let message = match target {
+                        Err(reason) => reason.into(),
+                        Ok(_) if edits.and_then(|e| e.message).is_some() => {
+                            edits.unwrap().message.unwrap().into()
+                        }
+                        Ok(_) if kind == Kind::Audit => {
+                            let accepted = a
+                                .items
+                                .iter()
+                                .filter(|i| i.saved.choice == "accept")
+                                .count();
+                            if count > n {
+                                format!("{accepted} accepted, {} to decide", count - n)
+                            } else {
+                                format!("{accepted} accepted")
+                            }
+                        }
+                        Ok(_) => String::from("Not sent"),
+                    };
                     actions = actions.child(key(
                         "send-review",
                         send,
-                        if dirty {
-                            Button::Neutral
-                        } else {
-                            Button::Primary
-                        },
-                        Op::Send(target.ok()),
+                        Button::Primary,
+                        Op::Send(target.ok().cloned()),
                         cx,
                     ));
                     footer = footer.child(
@@ -223,7 +228,7 @@ impl Workbench {
                             small()
                                 .id("review-outcome")
                                 .role(gpui::Role::Status)
-                                .aria_label(message)
+                                .aria_label(message.clone())
                                 .child(message),
                         ),
                     );
@@ -244,16 +249,25 @@ impl Workbench {
             a.items.len()
         };
         if structured && count > 1 && !r.review.list && kind != Kind::Todo {
-            if kind == Kind::Audit && count <= 8 {
-                for n in 0..count {
-                    page = page.child(self.document_control(
-                        id,
-                        Control::number(("finding", n), (n + 1).to_string(), n == index),
-                        Op::At(n),
-                        cx,
+            if kind == Kind::Spec && count <= 8 {
+                let mut loaves = row()
+                    .gap(units(4.))
+                    .id("review-position")
+                    .role(Role::Group)
+                    .aria_label(format!("Question {} of {count}", index + 1));
+                for (n, item) in a.items.iter().enumerate() {
+                    loaves = loaves.child(div().w(units(12.)).h(units(7.)).rounded(units(2.)).bg(
+                        rgb(if n == index {
+                            BLUE
+                        } else if item.answered() {
+                            DIM
+                        } else {
+                            EDGE
+                        }),
                     ));
                 }
-            } else {
+                page = page.child(loaves);
+            } else if kind != Kind::Audit {
                 page = page.child(small().child(format!("{} of {count}", index + 1)));
             }
             for (prev, icon, name) in [

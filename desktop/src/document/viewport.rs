@@ -7,6 +7,7 @@ use std::cell::RefCell;
 pub(super) struct Measurement {
     selected: Option<String>,
     last: RefCell<Option<ViewportReport>>,
+    task_lines: Rc<RefCell<Vec<usize>>>,
 }
 
 impl Measurement {
@@ -18,6 +19,22 @@ impl Measurement {
             self.last.take();
             self.selected = selected.map(str::to_owned);
         }
+    }
+
+    pub fn task_line(&self, scroll: &ListState, index: usize) -> impl IntoElement + use<> {
+        let visible = self.task_lines.clone();
+        let scroll = scroll.clone();
+        gpui::canvas(
+            |_, _, _| (),
+            move |bounds, _, _, _| {
+                let viewport = scroll.viewport_bounds();
+                if bounds.bottom() > viewport.top() && bounds.top() < viewport.bottom() {
+                    visible.borrow_mut().push(index);
+                }
+            },
+        )
+        .absolute()
+        .inset_0()
     }
 
     fn measure(&self, window: &Workbench, id: &str) {
@@ -45,6 +62,7 @@ impl Measurement {
             if bounds.top() >= viewport.bottom() {
                 break;
             }
+            let i = reader.source_line(i);
             if bounds.bottom() <= viewport.top()
                 || bounds.size.height <= px(0.)
                 || source.lines[i].span.is_empty() && !source.blocks.get(i).is_some_and(|b| b.well)
@@ -61,6 +79,11 @@ impl Measurement {
                 .find(|block| block.start == i && reader.shows_drawing(block))
                 .map_or(i + 1, |b| b.end);
             include(&mut report.intervals, i + 1, end);
+        }
+        for i in self.task_lines.borrow_mut().drain(..) {
+            if expanded.is_none() {
+                include(&mut report.intervals, i + 1, i + 1);
+            }
         }
         if let Some(full) = expanded
             && let Some(block) = source.artifact.diagrams.iter().find(|b| b.start == full)
@@ -79,16 +102,17 @@ impl Measurement {
 }
 
 fn include(intervals: &mut Vec<LineInterval>, line: usize, end: usize) {
-    if let Some(last) = intervals.last_mut()
-        && last.to + 1 >= line as i32
-    {
-        last.to = last.to.max(end as i32);
-    } else {
-        intervals.push(LineInterval {
-            line: line as i32,
-            to: end as i32,
-        });
+    let mut next = LineInterval {
+        line: line as i32,
+        to: end as i32,
+    };
+    let start = intervals.partition_point(|prev| prev.to + 1 < next.line);
+    let stop = intervals.partition_point(|prev| prev.line <= next.to + 1);
+    if start < stop {
+        next.line = next.line.min(intervals[start].line);
+        next.to = next.to.max(intervals[stop - 1].to);
     }
+    intervals.splice(start..stop, [next]);
 }
 
 pub(super) fn observe(id: String, cx: &Context<Workbench>) -> impl IntoElement {

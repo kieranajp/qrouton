@@ -194,8 +194,11 @@ impl Workbench {
         } else {
             control
         };
-        let generation = matches!(intent, Intent::Search(..) | Intent::EndFind(_))
-            .then_some(self.editor_generation);
+        let generation = matches!(
+            intent,
+            Intent::Search(..) | Intent::EndFind(_) | Intent::Review(..)
+        )
+        .then_some(self.editor_generation);
         let dialog = self.confirm.as_ref().map(|d| d.keep.clone());
         let epoch = self.view.epoch;
         let selection = self.view.selection;
@@ -837,6 +840,9 @@ impl Workbench {
         } else if self.popup.is_some() && self.menu_focus.navigate(stroke, window, cx) {
             cx.notify();
         } else if traversal && self.layer() != Layer::Switcher {
+            if !self.field_blocked() {
+                self.blur_note(cx);
+            }
             if stroke.modifiers.shift {
                 window.focus_prev(cx)
             } else {
@@ -891,17 +897,8 @@ impl Workbench {
                             .unwrap()
                             .insert(None, "\n", false, None);
                         self.changed(cx);
-                    } else if let Editor::Note { document, .. } = &self.editor {
-                        let id = document.clone();
-                        self.run(
-                            Intent::Review(
-                                id.clone(),
-                                self.view.documents[&id].hash.clone(),
-                                crate::document::Op::Save,
-                            ),
-                            window,
-                            cx,
-                        );
+                    } else {
+                        self.dismiss(cx);
                     }
                 }
                 "enter" | "down" | "up" if self.editor.finding().is_some() => {

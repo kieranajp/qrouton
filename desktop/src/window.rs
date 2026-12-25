@@ -91,6 +91,13 @@ impl Workbench {
         .detach();
         cx.on_focus_lost(window, |this, window, cx| this.focus.focus(window, cx))
             .detach();
+        cx.observe_window_activation(window, |this, window, cx| {
+            if !window.is_window_active() && !this.field_blocked() {
+                this.blur_note(cx);
+                cx.notify();
+            }
+        })
+        .detach();
         focus.focus(window, cx);
         let view = updates.borrow_and_update().clone();
         cx.spawn(async move |this, cx| {
@@ -154,7 +161,11 @@ impl Workbench {
         if self.confirm.is_some() {
             return false;
         }
-        if !self.answers.values().any(|a| !a.drafts.is_empty()) {
+        if !self
+            .answers
+            .values()
+            .any(|a| !a.drafts.is_empty() || a.pending())
+        {
             return true;
         }
         self.confirm_action(crate::tabs::Decision::Discard { quit }, cx);
@@ -223,14 +234,31 @@ impl Workbench {
         if reset || self.view.chrome.session_brief != next.chrome.session_brief {
             self.brief.update(next.chrome.session_brief.as_ref());
         }
-        if let Editor::Note { document, .. } = &self.editor
-            && self.view.documents.get(document).is_some_and(|old| {
-                next.documents
-                    .get(document)
-                    .is_none_or(|d| d.hash != old.hash || d.source != old.source)
-            })
+        if changed || reset {
+            self.workspace.cancel_advance();
+        }
+        if let Editor::Note { document, key, .. } = &self.editor
+            && let Some(old) = self.view.documents.get(document)
+            && (reset
+                || changed
+                || next.instance != self.view.instance
+                || next.documents.get(document).is_none_or(|d| {
+                    d.source != old.source
+                        || (d.hash != old.hash
+                            && !self
+                                .edits(old)
+                                .is_some_and(|e| e.matches_save(&next.instance, d)))
+                }))
         {
-            self.dismiss(cx);
+            if let Some(edits) = self
+                .answers
+                .get_mut(&(self.view.chrome.slug.clone(), old.source.clone()))
+                && edits.drafts.contains_key(key)
+                && !edits.pending()
+            {
+                edits.failed();
+            }
+            self.replace_editor(Editor::Closed, cx);
         }
         self.view = next.as_ref().clone();
         self.last = Some(next);
@@ -278,6 +306,7 @@ impl Workbench {
             self.popup = None;
         }
         self.workspace.sync(&self.view);
+        self.sync_answers(cx);
         if let Editor::Note { document, key, .. } = &self.editor
             && (self.view.selected_tab() != Some(document)
                 || !self.workspace.note_visible(document, key))
@@ -333,6 +362,13 @@ impl Workbench {
         self.editor.composing() || !self.composition.marked.is_empty()
     }
     pub(crate) fn transition(&mut self, editor: Editor, cx: &mut Context<Self>) {
+        if !matches!(editor, Editor::Closed) {
+            self.workspace.cancel_advance();
+        }
+        self.blur_note(cx);
+        self.replace_editor(editor, cx);
+    }
+    fn replace_editor(&mut self, editor: Editor, cx: &mut Context<Self>) {
         self.popup = None;
         self.confirm = None;
         if let Some(id) = self.editor.finding() {
@@ -855,7 +891,23 @@ impl Render for Workbench {
             }))
             .on_mouse_up(
                 MouseButton::Left,
-                cx.listener(|this, _, _, _| {
+                cx.listener(|this, _, _, cx| {
+                    if let Editor::Note { field, .. } = &this.editor
+                        && !field.dragging
+                        && !field.composing()
+                        && !this.field_blocked()
+                    {
+                        let generation = this.editor_generation;
+                        // A decision clicked in the same gesture includes the note.
+                        cx.spawn(async move |owner, cx| {
+                            let _ = owner.update(cx, |this, cx| {
+                                if generation == this.editor_generation && !this.field_blocked() {
+                                    this.dismiss(cx);
+                                }
+                            });
+                        })
+                        .detach();
+                    }
                     this.dragging = false;
                     this.selecting = None;
                     if let Some(field) = this.editor.field_mut() {

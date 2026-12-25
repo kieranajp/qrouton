@@ -64,6 +64,34 @@ On macOS use ⌘K and ⌘F. Escape returns to the previous input target.
 If a document hides the shell you were typing in, click the terminal you
 want to use next.
 
+In a document, drag to select text and choose **Copy** for the original
+Markdown. The button next to the path copies the path. **Copy** inside a
+code block copies just its contents. Links to listed documents open in
+the workbench. Other links copy their address. In **Files**, Find opens
+the file containing the current match. Collapse files to scan the change
+counts. Copying the whole patch still includes the folded lines.
+
+## Review decisions
+
+Choose a spec answer, triage an audit finding or mark a to-do to save it
+immediately. A note saves when you leave its field or press Enter.
+Shift+Enter starts a second line. Choosing a decision while editing a
+note saves both together. Only a saved decision moves you to the next
+unanswered item.
+
+If saving fails, use **Save again**. If the file changed elsewhere,
+choose **Copy it** to keep a separate copy or **Discard it** to drop the
+draft. **Reapply** saves it against the current file when the item still
+matches. Drafts stay in this window while you switch sessions, close
+tabs or reconnect. A crash or forced quit loses unsaved edits.
+
+Saving never types into the terminal. **Send answers**, **Plan the
+accepted fixes** and **Tell the agent** each ask before sending a fixed
+line to the provider. Clear unfinished input before confirming. Enter
+cancels the prompt. After an unconfirmed Send, check the conversation
+before trying again. **Tell the agent** stays disabled until the saved
+list differs from the initial list or the last confirmed update.
+
 ## Menus and window controls
 
 On Linux open **Main menu** at the top of the sidebar. On macOS use the

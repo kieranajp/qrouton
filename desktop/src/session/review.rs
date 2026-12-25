@@ -203,3 +203,229 @@ pub(super) fn send(
         }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{
+        session::{Command, Mode, State, channels},
+        window::Workbench,
+    };
+    use gpui::{Entity, EntityInputHandler, TestAppContext, VisualTestContext, px, size};
+    use std::{path::PathBuf, sync::Arc};
+    use tokio::sync::{mpsc, watch};
+
+    struct ReviewWindow<'a> {
+        root: Entity<Workbench>,
+        cx: &'a mut VisualTestContext,
+        updates: watch::Sender<Arc<View>>,
+        sent: mpsc::Receiver<Command>,
+    }
+    const TASKS: &str = "# Ship\n\n## Deploy\n- [ ] First\n- [ ] Next\n";
+
+    impl<'a> ReviewWindow<'a> {
+        fn open(cx: &'a mut TestAppContext) -> Self {
+            let (mut commands, _, _task) = channels(PathBuf::new().into(), Mode::Fixture);
+            let (actions, sent) = mpsc::channel(32);
+            commands.actions = actions;
+            let mut view = View {
+                status: State::Connected,
+                ..Default::default()
+            };
+            view.chrome.slug = "first".into();
+            view.surfaces.tabs.push(v1::Tab {
+                id: "work".into(),
+                kind: "document".into(),
+                ..Default::default()
+            });
+            view.documents.insert(
+                "work".into(),
+                v1::Document {
+                    text: TASKS.into(),
+                    kind: Some("TODO".into()),
+                    format: "markdown".into(),
+                    source: "tasks.md".into(),
+                    hash: "old".into(),
+                    ..Default::default()
+                }
+                .into(),
+            );
+            let (updates, rx) = watch::channel(Arc::new(view));
+            let (root, cx) =
+                cx.add_window_view(|window, cx| Workbench::new(commands, rx, window, cx));
+            cx.simulate_resize(size(px(1440.), px(900.)));
+            Self {
+                root,
+                cx,
+                updates,
+                sent,
+            }
+        }
+        fn click(&mut self, selector: &'static str) {
+            self.cx.run_until_parked();
+            self.cx.update(|window, cx| window.draw(cx).clear(cx));
+            let at = self
+                .cx
+                .debug_bounds(selector)
+                .unwrap_or_else(|| panic!("missing {selector}"))
+                .center();
+            self.cx.simulate_click(at, Default::default());
+        }
+        fn save(&mut self) -> Option<(Request, String)> {
+            self.cx.run_until_parked();
+            while let Ok(command) = self.sent.try_recv() {
+                match command.action {
+                    Action::Review(request, Review::Save(text)) => return Some((request, text)),
+                    Action::Viewport(..) => (),
+                    _ => panic!("only saves and viewport reports are allowed"),
+                }
+            }
+            None
+        }
+        fn push(&mut self, hash: &str, text: &str) {
+            self.updates.send_modify(|v| {
+                let d = Arc::make_mut(Arc::make_mut(v).documents.get_mut("work").unwrap());
+                d.hash = hash.into();
+                d.text = text.into();
+            });
+            self.cx.run_until_parked();
+        }
+        fn note(&mut self) -> String {
+            self.click("review-note");
+            self.root.read_with(self.cx, |w, _| w.query().into())
+        }
+    }
+
+    #[gpui::test]
+    fn repeated_run_fields_report_only_the_commands_visible_in_a_tall_card(
+        cx: &mut TestAppContext,
+    ) {
+        let mut w = ReviewWindow::open(cx);
+        let mut text = String::from("- [ ] Deploy\n");
+        for i in 1..=40 {
+            text.push_str(&format!("  - Run: `step {i}`\n"));
+        }
+        w.push("tall", &text);
+        w.cx.update(|window, cx| window.draw(cx).clear(cx));
+        let mut visible = Vec::new();
+        while let Ok(command) = w.sent.try_recv() {
+            if let Action::Viewport(_, report) = command.action {
+                visible = report.intervals;
+            }
+        }
+        assert!(
+            visible.iter().any(|r| r.line <= 2 && r.to >= 3),
+            "{visible:?}"
+        );
+        assert!(visible.iter().all(|r| r.to < 41), "{visible:?}");
+    }
+
+    #[gpui::test]
+    fn one_click_saves_note_with_decision_once_and_retries_before_advancing(
+        cx: &mut TestAppContext,
+    ) {
+        let mut w = ReviewWindow::open(cx);
+        w.note();
+        w.cx.simulate_keystrokes("n o w");
+        assert!(w.save().is_none());
+        w.click("done");
+        let (first, text) = w.save().unwrap();
+        assert_eq!(text, TASKS.replace("[ ] First", "[x] First — now"));
+        assert!(w.save().is_none());
+        first.reply.send(Err(Status::unavailable("retry"))).unwrap();
+        w.click("save-review");
+        let (second, retried) = w.save().unwrap();
+        assert_eq!(retried, text);
+        w.push("mine", &retried);
+        assert!(w.save().is_none());
+        second.reply.send(Ok(Some("mine".into()))).unwrap();
+        assert_eq!(w.note(), "");
+        w.cx.simulate_keystrokes("n escape");
+        let (_, text) = w.save().unwrap();
+        assert!(text.contains("Next — n"));
+        assert!(w.save().is_none());
+    }
+
+    #[gpui::test]
+    fn rapid_reopen_waits_for_the_acknowledged_base_and_preserves_later_typing(
+        cx: &mut TestAppContext,
+    ) {
+        let mut w = ReviewWindow::open(cx);
+        w.click("done");
+        let (first, done) = w.save().unwrap();
+        w.click("open");
+        w.note();
+        w.cx.simulate_keystrokes("l a");
+        assert!(w.save().is_none());
+        first.reply.send(Ok(Some("mine".into()))).unwrap();
+        assert!(w.save().is_none());
+        w.push("mine", &done);
+        let (second, reopened) = w.save().unwrap();
+        assert_eq!(second.hash, "mine");
+        assert_eq!(reopened, TASKS);
+
+        w.push("old", &reopened);
+        w.cx.simulate_keystrokes("t e");
+        second.reply.send(Ok(Some("old".into()))).unwrap();
+        assert!(w.save().is_none());
+        w.cx.simulate_keystrokes("escape");
+        let (third, blurred) = w.save().unwrap();
+        assert_eq!(third.hash, "old");
+        assert_eq!(blurred, TASKS.replace("First", "First — late"));
+        w.push("note", &blurred);
+        third.reply.send(Ok(Some("note".into()))).unwrap();
+        assert_eq!(w.note(), "late");
+        assert!(w.save().is_none());
+    }
+
+    #[gpui::test]
+    fn a_replaced_document_cannot_save_preedit_or_receive_the_late_blur(cx: &mut TestAppContext) {
+        let mut w = ReviewWindow::open(cx);
+        w.note();
+        w.cx.simulate_keystrokes("a");
+        w.cx.update(|window, cx| {
+            w.root.update(cx, |w, cx| {
+                w.replace_and_mark_text_in_range(None, "候", None, window, cx)
+            })
+        });
+        assert!(w.save().is_none());
+        w.push("external", &TASKS.replace("First", "Removed"));
+        assert!(w.save().is_none());
+        w.cx.simulate_keystrokes("escape");
+        w.click("copy-draft");
+        assert_eq!(
+            w.cx.read_from_clipboard().unwrap().text().unwrap(),
+            "open\na"
+        );
+        assert!(w.save().is_none());
+    }
+
+    #[gpui::test]
+    fn returning_to_the_document_before_ack_does_not_resume_automatic_advance(
+        cx: &mut TestAppContext,
+    ) {
+        let mut w = ReviewWindow::open(cx);
+        w.note();
+        w.cx.simulate_keystrokes("n");
+        w.click("done");
+        let (first, text) = w.save().unwrap();
+        for selected in ["other", "work"] {
+            w.updates.send_modify(|v| {
+                let v = Arc::make_mut(v);
+                if selected == "other" {
+                    v.surfaces.tabs.push(v1::Tab {
+                        id: "other".into(),
+                        kind: "overview".into(),
+                        ..Default::default()
+                    });
+                }
+                v.surfaces.selected = selected.into();
+            });
+            w.cx.run_until_parked();
+        }
+        w.push("mine", &text);
+        first.reply.send(Ok(Some("mine".into()))).unwrap();
+        assert_eq!(w.note(), "n");
+        assert!(w.save().is_none());
+    }
+}

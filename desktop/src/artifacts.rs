@@ -57,20 +57,50 @@ pub struct Answer {
 }
 
 #[derive(Debug)]
+pub struct Field {
+    pub name: String,
+    pub value: String,
+    pub lines: Range<usize>,
+}
+
+#[derive(Debug)]
 pub struct Item {
     pub key: String,
     pub title: String,
     pub lines: Range<usize>,
+    pub group: String,
+    pub fields: Vec<Field>,
     pub options: Vec<(usize, String)>,
+    option_text: Vec<String>,
     pub saved: Answer,
     pub answer_line: Option<usize>,
     write: Range<usize>,
     label: &'static str,
 }
 
+pub(crate) fn task_note(note: &str) -> String {
+    note.split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ")
+        .replace(" — ", " – ")
+}
+
 impl Item {
     pub fn answered(&self) -> bool {
-        !self.saved.choice.is_empty() || !self.saved.note.is_empty()
+        match self.label {
+            "Todo" => self.saved.choice != "open",
+            "Triage" => !self.saved.choice.is_empty(),
+            _ => !self.saved.choice.is_empty() || !self.saved.note.is_empty(),
+        }
+    }
+    pub fn option(&self, choice: &str) -> Option<&str> {
+        self.options
+            .iter()
+            .position(|(_, letter)| letter == choice)
+            .map(|n| self.option_text[n].as_str())
+    }
+    pub fn field(&self, name: &str) -> Option<&Field> {
+        self.fields.iter().rev().find(|f| f.name == name)
     }
     pub fn accepts(&self, choice: &str) -> bool {
         match self.label {
@@ -100,13 +130,7 @@ impl Item {
             next = format!("[{state}] {}", self.title);
             if !note.is_empty() {
                 next.push_str(" — ");
-                next.push_str(
-                    &note
-                        .split_whitespace()
-                        .collect::<Vec<_>>()
-                        .join(" ")
-                        .replace(" — ", " – "),
-                );
+                next.push_str(&task_note(note));
             }
         } else {
             if self.write.is_empty() {
@@ -150,6 +174,8 @@ pub struct Artifact {
     pub kind: Option<Kind>,
     pub sections: Vec<Section>,
     pub items: Vec<Item>,
+    pub list_lines: Vec<usize>,
+    pub title_line: Option<usize>,
     pub diagrams: Vec<Range<usize>>,
     pub metadata: Range<usize>,
     pub code: Vec<Range<usize>>,
@@ -163,7 +189,6 @@ struct Heading {
 }
 
 struct Markdown<'a> {
-    text: &'a str,
     lines: Vec<&'a str>,
     starts: Vec<usize>,
     heads: Vec<Heading>,
@@ -191,7 +216,6 @@ impl Artifact {
             ..Default::default()
         };
         let mut md = Markdown {
-            text: &doc.text,
             lines: doc
                 .text
                 .split('\n')
@@ -254,6 +278,7 @@ impl Artifact {
                 _ => (),
             }
         }
+        result.title_line = md.heads.iter().find(|h| h.level == 1).map(|h| h.at);
         for (pos, head) in md.heads.iter().enumerate().filter(|(_, h)| h.level == 2) {
             let next = &md.heads[pos + 1..];
             let end = next
@@ -298,6 +323,27 @@ impl Artifact {
             }
         } else {
             result.items.retain(|i| counts[&i.key] == 1);
+        }
+        if result.kind == Some(Kind::Audit) {
+            result.list_lines = result.items.iter().map(|item| item.lines.start).collect();
+            let rank = |item: &Item, name| match item
+                .field(name)
+                .map(|f| f.value.to_ascii_lowercase())
+                .as_deref()
+            {
+                Some("high") => 0,
+                Some("medium") => 1,
+                Some("low") => 2,
+                _ => 3,
+            };
+            for item in &mut result.items {
+                item.group = ["High impact", "Medium impact", "Low impact", "Unrated"]
+                    [rank(item, "Impact")]
+                .into();
+            }
+            result
+                .items
+                .sort_by_key(|item| (rank(item, "Impact"), rank(item, "Confidence")));
         }
         result
     }
@@ -386,12 +432,47 @@ impl Markdown<'_> {
                 title: m[2].to_owned(),
                 lines: h.at..last + 1,
                 options: vec![],
+                option_text: vec![],
+                fields: vec![],
+                group: String::new(),
                 answer_line: found.map(|f| f.0),
                 saved: Answer::default(),
                 write: self.end(last)..self.end(last),
                 label: if audit { "Triage" } else { "Answer" },
             };
-            if !audit {
+            if audit {
+                let end = item.answer_line.unwrap_or(last + 1);
+                for at in h.at + 1..end {
+                    if !self.literal.contains(&at)
+                        && let Some((name, value)) = self.lines[at].split_once(':')
+                        && matches!(
+                            name,
+                            "Tell"
+                                | "Locations"
+                                | "Evidence"
+                                | "Verdict"
+                                | "Proposed fix"
+                                | "Behaviour risk"
+                                | "Impact"
+                                | "Confidence"
+                                | "Source"
+                        )
+                    {
+                        item.fields.push(Field {
+                            name: name.into(),
+                            value: value.trim().into(),
+                            lines: at..at + 1,
+                        });
+                    } else if let Some(field) = item.fields.last_mut() {
+                        field.lines.end = at + 1;
+                        field.value.push('\n');
+                        field.value.push_str(self.lines[at]);
+                    }
+                }
+                for field in &mut item.fields {
+                    field.value.truncate(field.value.trim_end().len());
+                }
+            } else {
                 let mut next = h.at + 1;
                 for b in &self.bullets {
                     if b.start >= next
@@ -399,6 +480,9 @@ impl Markdown<'_> {
                         && let Some(letter) = OPTION.captures(self.lines[b.start])
                     {
                         item.options.push((b.start, letter[1].to_owned()));
+                        let end = b.end.min(found.map_or(until, |f| f.0));
+                        item.option_text
+                            .push(self.lines[b.start..end].join("\n").trim().into());
                         next = b.end;
                     }
                 }
@@ -435,12 +519,47 @@ impl Markdown<'_> {
                 .iter()
                 .find(|s| s.lines.contains(&i))
                 .map_or("", |s| &s.title);
-            let details = self.text[self.end(i)..self.end(b.end - 1)].trim();
+            let mut fields = Vec::new();
+            let mut details = String::new();
+            let mut child_end = i + 1;
+            for at in i + 1..b.end {
+                if at < child_end {
+                    continue;
+                }
+                let line = self.lines[at];
+                if !self.literal.contains(&at) {
+                    if BOX.is_match(line)
+                        && let Some(child) = self.bullets.iter().find(|child| child.start == at)
+                    {
+                        child_end = child.end;
+                        continue;
+                    }
+                    if let Some((name, value)) = line
+                        .trim()
+                        .trim_start_matches(['-', '+', '*'])
+                        .trim()
+                        .split_once(": ")
+                        && matches!(name, "Where" | "Run" | "Check")
+                    {
+                        fields.push(Field {
+                            name: name.into(),
+                            value: value.trim().into(),
+                            lines: at..at + 1,
+                        });
+                    }
+                }
+                details.push_str(line);
+                details.push('\n');
+            }
+            let details = details.trim();
             result.items.push(Item {
                 key: format!("{section}\0{title}\0{details}"),
                 title: title.into(),
                 lines: b.clone(),
                 options: vec![],
+                option_text: vec![],
+                fields,
+                group: section.into(),
                 write: self.starts[i] + m.get(1).unwrap().start()..self.end(i),
                 label: "Todo",
                 answer_line: None,

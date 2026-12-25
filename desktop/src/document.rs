@@ -153,6 +153,16 @@ pub struct Reader {
 }
 
 impl Reader {
+    fn source_line(&self, slot: usize) -> usize {
+        if self.review.list
+            && !self.review.plain
+            && let Ok(n) = self.source.artifact.list_lines.binary_search(&slot)
+        {
+            self.source.artifact.items[n].lines.start
+        } else {
+            slot
+        }
+    }
     pub fn new(doc: Arc<Document>) -> Self {
         let source = Rc::new(Source::new(doc));
         let scroll = ListState::new(source.lines.len(), ListAlignment::Top, px(80.));
@@ -183,13 +193,12 @@ impl Reader {
         if Arc::ptr_eq(old, &doc) {
             return;
         }
+        if doc.source != old.source || doc.kind != old.kind {
+            *self = Self::new(doc);
+            return;
+        }
         let jump = doc.focus != old.focus || doc.line != old.line || doc.to != old.to;
-        if !jump
-            && doc.source == old.source
-            && !doc.hash.is_empty()
-            && doc.hash == old.hash
-            && doc.format == old.format
-        {
+        if !jump && !doc.hash.is_empty() && doc.hash == old.hash && doc.format == old.format {
             if let Some(source) = Rc::get_mut(&mut self.source) {
                 source.doc = doc;
             } else {
@@ -214,7 +223,12 @@ impl Reader {
                 .items
                 .iter()
                 .position(|item| item.key == key)
-                .unwrap_or_default();
+                .unwrap_or_else(|| {
+                    review.collapsed = self.review.collapsed;
+                    review.list = self.review.list;
+                    review.advance = None;
+                    self.review.index
+                });
         } else {
             review.index = review.index.min(a.sections.len().saturating_sub(1));
         }
@@ -225,7 +239,6 @@ impl Reader {
         self.raw = raw;
         self.set_query(&query);
         self.hit = hit.min(self.matches.len().saturating_sub(1));
-        let advance = self.review.advance.take();
         if jump {
             self.locate()
         } else if let Some(hit) = self.matches.get(self.hit) {
@@ -237,8 +250,6 @@ impl Reader {
             self.show_file(line);
             self.review.reveal(&self.source.artifact, line);
             self.reveal(line);
-        } else if advance.as_ref() == Some(&self.source.doc.hash) && !self.review.list {
-            self.after_save();
         } else if self.review.follow {
             if let Some(section) = self.source.artifact.sections.get(self.review.index) {
                 self.reveal(section.lines.start);
@@ -357,6 +368,11 @@ pub(crate) struct Workspace {
 }
 
 impl Workspace {
+    pub fn cancel_advance(&mut self) {
+        for r in self.readers.values_mut() {
+            r.review.advance = None;
+        }
+    }
     pub fn note_visible(&self, id: &str, key: &str) -> bool {
         self.readers
             .get(id)
@@ -646,6 +662,11 @@ impl Workbench {
         cx: &mut Context<Self>,
     ) -> gpui::AnyElement {
         let reader = &self.workspace.readers[id];
+        let i = if self.view.selected_tab() == Some(id) {
+            reader.source_line(i)
+        } else {
+            i
+        };
         let source = &reader.source;
         let doc = &source.doc;
         let markdown = doc.format == "markdown";
