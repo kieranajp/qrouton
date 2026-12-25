@@ -127,7 +127,8 @@ impl Switcher {
 }
 
 impl Workbench {
-    pub(crate) fn rail(&self, wide: bool, cx: &mut Context<Self>) -> Div {
+    pub(crate) fn rail(&self, resizable: bool, cx: &mut Context<Self>) -> Div {
+        let wide = self.wide_rail();
         let chrome = &self.view.chrome;
         let mut list = column()
             .id("sessions")
@@ -231,7 +232,7 @@ impl Workbench {
                 Intent::Fallback,
                 cx,
             )))
-            .when(wide, |d| d.child(self.divider(Divider::Rail, cx)))
+            .when(resizable, |d| d.child(self.divider(Divider::Rail, cx)))
     }
 
     pub(crate) fn open_switcher(&mut self, cx: &mut Context<Self>) {

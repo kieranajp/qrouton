@@ -2,6 +2,9 @@ pub(super) const DIVIDER: f32 = 4.;
 pub(super) const WORK_RIGHT: f32 = 8.;
 pub(super) const COMPARISON: f32 = 620.;
 const MIN_PANE: f32 = 320.;
+const ICON_RAIL: f32 = 66.;
+const MIN_RAIL: f32 = 160.;
+const SNAP_TRAVEL: f32 = 8.;
 const LARGE: f32 = 1908.;
 
 #[derive(Clone, Copy)]
@@ -15,11 +18,24 @@ struct Drag {
     divider: Divider,
     pointer: f32,
     start: Layout,
+    snap_at: f32,
+}
+
+#[derive(Clone, Copy)]
+enum Rail {
+    Icons,
+    Expanded(f32),
+}
+
+impl Default for Rail {
+    fn default() -> Self {
+        Self::Expanded(262.)
+    }
 }
 
 #[derive(Default)]
 pub(super) struct Preferences {
-    rail: Option<f32>,
+    rail: Rail,
     work_fraction: Option<f32>,
     held_work: Option<f32>,
     drag: Option<Drag>,
@@ -42,7 +58,7 @@ pub(super) struct Layout {
 }
 
 impl Viewport {
-    pub fn expanded(self) -> bool {
+    pub fn resizable_rail(self) -> bool {
         self.width >= 1100.
     }
 
@@ -50,8 +66,22 @@ impl Viewport {
         self.width >= LARGE
     }
 
+    fn icon_rail(self) -> f32 {
+        ICON_RAIL.max(self.native_inset)
+    }
+
     fn room(self, rail: f32) -> f32 {
         self.width - rail - WORK_RIGHT - DIVIDER
+    }
+
+    fn max_work(self, rail: f32) -> f32 {
+        // Leave enough room to reopen a manually collapsed rail.
+        let reserved = if self.resizable_rail() {
+            rail.max(MIN_RAIL)
+        } else {
+            rail
+        };
+        self.room(reserved) - MIN_PANE
     }
 
     fn automatic(self, room: f32) -> f32 {
@@ -72,12 +102,17 @@ impl Preferences {
         }
     }
 
+    pub fn expanded_width(&self, viewport: Viewport) -> Option<f32> {
+        match self.rail {
+            Rail::Expanded(width) if viewport.resizable_rail() => Some(width),
+            _ => None,
+        }
+    }
+
     pub fn layout(&self, viewport: Viewport) -> Layout {
-        let rail = if viewport.expanded() {
-            self.rail.unwrap_or(262.)
-        } else {
-            66f32.max(viewport.native_inset)
-        };
+        let rail = self
+            .expanded_width(viewport)
+            .unwrap_or_else(|| viewport.icon_rail());
         let room = viewport.room(rail);
         if viewport.width < 760. || room < MIN_PANE * 2. {
             let agent = (viewport.width - rail).max(0.);
@@ -94,7 +129,7 @@ impl Preferences {
             .or(self.held_work)
             .unwrap_or_else(|| viewport.automatic(room))
             .round()
-            .clamp(MIN_PANE, room - MIN_PANE);
+            .clamp(MIN_PANE, viewport.max_work(rail));
         Layout {
             rail,
             work,
@@ -108,11 +143,12 @@ impl Preferences {
             return;
         };
         let start = self.layout(viewport);
-        if !start.stacked && (viewport.expanded() || matches!(divider, Divider::Work)) {
+        if !start.stacked && (viewport.resizable_rail() || matches!(divider, Divider::Work)) {
             self.drag = Some(Drag {
                 divider,
                 pointer,
                 start,
+                snap_at: start.rail.min(MIN_RAIL),
             });
         }
     }
@@ -122,16 +158,35 @@ impl Preferences {
     }
 
     pub fn drag_to(&mut self, pointer: f32) -> bool {
-        let (Some(drag), Some(viewport)) = (self.drag, self.viewport) else {
+        let (Some(drag), Some(viewport)) = (self.drag.as_mut(), self.viewport) else {
             return false;
         };
         let delta = pointer - drag.pointer;
         let start = drag.start;
         match drag.divider {
             Divider::Rail => {
-                let max = (start.rail + start.agent - MIN_PANE).min(360.);
-                let rail = (start.rail + delta).round().clamp(160., max);
-                self.rail = Some(rail);
+                let max = (start.rail + start.agent - MIN_PANE).clamp(MIN_RAIL, 360.);
+                let target = (start.rail + delta).round();
+                let icons = viewport.icon_rail();
+                // Follow reversals inside the snap gap so reopening takes only a short pull.
+                let threshold = match self.rail {
+                    Rail::Icons => drag.snap_at + SNAP_TRAVEL,
+                    Rail::Expanded(_) => drag.snap_at,
+                };
+                let rail = if target <= icons || target < threshold {
+                    drag.snap_at = drag.snap_at.min(target).max(icons);
+                    self.rail = Rail::Icons;
+                    icons
+                } else {
+                    drag.snap_at = if target >= MIN_RAIL {
+                        MIN_RAIL
+                    } else {
+                        drag.snap_at.max(target - SNAP_TRAVEL)
+                    };
+                    let width = target.clamp(MIN_RAIL, max);
+                    self.rail = Rail::Expanded(width);
+                    width
+                };
                 if self.work_fraction.is_some() {
                     self.work_fraction = Some(start.work / viewport.room(rail));
                 } else {
@@ -140,8 +195,9 @@ impl Preferences {
             }
             Divider::Work => {
                 let room = viewport.room(start.rail);
-                self.work_fraction =
-                    Some((start.work - delta).clamp(MIN_PANE, room - MIN_PANE) / room);
+                self.work_fraction = Some(
+                    (start.work - delta).clamp(MIN_PANE, viewport.max_work(start.rail)) / room,
+                );
                 self.held_work = None;
             }
         }
@@ -197,12 +253,77 @@ mod tests {
     }
 
     #[test]
+    fn rail_snap_resists_jitter_and_reverses_without_crossing_the_whole_gap() {
+        let view = viewport(1440.);
+        let mut prefs = Preferences::default();
+        prefs.reconcile(view);
+        prefs.begin(Divider::Rail, 260.);
+        for (pointer, rail) in [
+            (158., 160.),
+            (157., 66.),
+            (159., 66.),
+            (141., 66.),
+            (148., 66.),
+            (149., 160.),
+            (147., 160.),
+            (140., 66.),
+            (64., 66.),
+            (72., 160.),
+            (64., 66.),
+            (158., 160.),
+            (157., 66.),
+        ] {
+            prefs.drag_to(pointer);
+            let layout = prefs.layout(view);
+            assert_eq!(
+                (layout.rail, layout.work),
+                (rail, 640.),
+                "pointer {pointer}"
+            );
+        }
+        prefs.end();
+        prefs.reconcile(viewport(700.));
+        prefs.reconcile(view);
+        assert_eq!(prefs.layout(view).rail, 66.);
+        prefs.begin(Divider::Rail, 64.);
+        prefs.drag_to(72.);
+        assert_eq!(prefs.layout(view).rail, 160.);
+    }
+
+    #[test]
+    fn snapped_rail_respects_native_insets_and_can_reopen_after_the_widest_work_drag() {
+        let view = Viewport {
+            native_inset: 115.,
+            ..viewport(1100.)
+        };
+        let mut prefs = Preferences::default();
+        prefs.reconcile(view);
+        prefs.begin(Divider::Rail, 260.);
+        prefs.drag_to(110.);
+        prefs.end();
+        assert_eq!(prefs.layout(view).rail, 115.);
+        prefs.begin(Divider::Work, 600.);
+        prefs.drag_to(0.);
+        prefs.end();
+        let held = prefs.layout(view);
+        assert_eq!(held.agent, 365.);
+        prefs.begin(Divider::Rail, 113.);
+        prefs.drag_to(125.);
+        prefs.end();
+        let reopened = prefs.layout(view);
+        assert_eq!(
+            (reopened.rail, reopened.agent, reopened.work),
+            (160., 320., held.work)
+        );
+    }
+
+    #[test]
     fn either_drag_order_preserves_the_other_edge_and_restores_both_after_stacking() {
         let mut prefs = Preferences::default();
         let wide = viewport(1440.);
         prefs.reconcile(wide);
         for (edge, delta, rail, work) in [
-            (Divider::Rail, -500., 160., 640.),
+            (Divider::Rail, -102., 160., 640.),
             (Divider::Work, 200., 160., 440.),
             (Divider::Rail, 500., 360., 440.),
         ] {

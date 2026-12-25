@@ -2569,6 +2569,40 @@ fn drag_rail_to(cx: &mut VisualTestContext, x: f32) {
 }
 
 #[gpui::test]
+fn dragging_the_rail_to_icons_and_back_keeps_terminal_focus_and_wide_header(
+    cx: &mut TestAppContext,
+) {
+    use gpui::{px, size};
+    let (root, sender, cx) = running_job(cx);
+    let origin = root.read_with(cx, |w, _| w.address());
+    for percent in [100, 125, 150] {
+        let scale = percent as f32 / 100.;
+        sender.send_modify(|v| v.ui_scale = Some(percent));
+        cx.simulate_resize(size(px(960. * scale), px(860. * scale)));
+        cx.run_until_parked();
+        tree(cx);
+        assert!(cx.debug_bounds("rail-divider").is_none());
+        let icons = f32::from(cx.debug_bounds("dashboard").unwrap().center().x) * 2. / scale;
+        cx.simulate_resize(size(px(1908. * scale), px(1030. * scale)));
+        cx.run_until_parked();
+        tree(cx);
+        let work = cx.debug_bounds("divider").unwrap();
+        let documents = cx.debug_bounds("documents").unwrap();
+        for (x, rail) in [(125., icons), (icons + 10., 160.), (260., 262.)] {
+            drag_rail_to(cx, x * scale);
+            assert_eq!(
+                cx.debug_bounds("rail-divider").unwrap().right(),
+                px(rail * scale)
+            );
+            assert_eq!(cx.debug_bounds("divider").unwrap(), work);
+            assert_eq!(cx.debug_bounds("documents").unwrap(), documents);
+            assert_eq!(focused(cx), qrouton_gpui::strings::TITLE);
+            assert_eq!(root.read_with(cx, |w, _| w.address()), origin);
+        }
+    }
+}
+
+#[gpui::test]
 fn narrow_rail_uses_a_warning_triangle_and_keeps_needs_you_accessible(cx: &mut TestAppContext) {
     use gpui::{px, size};
     let (_, sender, cx) = setup(cx);
@@ -2590,7 +2624,7 @@ fn narrow_rail_uses_a_warning_triangle_and_keeps_needs_you_accessible(cx: &mut T
     cx.run_until_parked();
     tree(cx);
     assert!(cx.debug_bounds("rail-warning").is_none());
-    drag_rail_to(cx, 100.);
+    drag_rail_to(cx, 158.);
     let warning = cx.debug_bounds("rail-warning").unwrap();
     let docs = cx.debug_bounds("session-count-1234").unwrap();
     let tasks = cx.debug_bounds("session-count-567").unwrap();
@@ -2601,6 +2635,15 @@ fn narrow_rail_uses_a_warning_triangle_and_keeps_needs_you_accessible(cx: &mut T
             && tasks.right() <= cx.debug_bounds("session-second").unwrap().right()
     );
     accessible(&tree(cx), "Button", "second, Needs you");
+    drag_rail_to(cx, 125.);
+    assert!(cx.debug_bounds("rail-warning").is_none());
+    let icon_row = cx.debug_bounds("session-second").unwrap();
+    assert_eq!(icon_row.size.height, px(58.));
+    let edge = cx.debug_bounds("rail-divider").unwrap();
+    assert_eq!(icon_row.size.width, edge.right() - px(18.));
+    accessible(&tree(cx), "Button", "second, Needs you");
+    drag_rail_to(cx, f32::from(edge.center().x) + 12.);
+    assert!(cx.debug_bounds("rail-warning").is_some());
     drag_rail_to(cx, 260.);
     assert!(cx.debug_bounds("rail-warning").is_none());
     cx.simulate_resize(size(px(960.), px(860.)));
@@ -2629,7 +2672,7 @@ fn narrow_rail_keeps_both_large_counts_inside_an_idle_row(cx: &mut TestAppContex
     });
     cx.run_until_parked();
     tree(cx);
-    drag_rail_to(cx, 100.);
+    drag_rail_to(cx, 158.);
     let row = cx.debug_bounds("session-second").unwrap();
     let docs = cx.debug_bounds("session-count-123").unwrap();
     let tasks = cx.debug_bounds("session-count-456").unwrap();

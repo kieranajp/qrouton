@@ -485,7 +485,7 @@ impl Workbench {
         }
     }
     pub(crate) fn wide_rail(&self) -> bool {
-        self.viewport().expanded()
+        self.panes.expanded_width(self.viewport()).is_some()
     }
     pub(crate) fn rail_width(&self) -> f32 {
         self.panes.layout(self.viewport()).rail
@@ -654,7 +654,7 @@ impl Workbench {
                 "documents",
                 "Documents",
                 c.documents.len(),
-                !self.wide_rail() || width < 440.,
+                !self.viewport().resizable_rail() || width < 440.,
             )
             .latched(matches!(self.popup, Some(Popup::Docs))),
             Intent::Documents,
@@ -902,7 +902,6 @@ impl Render for Workbench {
             model.reveal(&self.view.chrome.sessions);
         }
         self.edges.sample(window, cx.reduce_motion());
-        let wide = self.wide_rail();
         let frame = crate::frame::Frame::read(window, cx);
         #[cfg(target_os = "macos")]
         if window.rem_size() != self.last_rem {
@@ -1049,7 +1048,7 @@ impl Render for Workbench {
                 .flex()
                 .flex_1()
                 .min_h_0()
-                .child(self.rail(wide, cx))
+                .child(self.rail(self.viewport().resizable_rail(), cx))
                 .child(detail),
         );
         if self.discarded_preedit {

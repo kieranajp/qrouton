@@ -591,7 +591,7 @@ impl SessionContent {
                 )
             })
             .when(wide, |d| d.items_start().pt(units(8.)))
-            .when(!wide, |d| d.items_end().pb(units(10.)))
+            .when(!wide, |d| d.items_end().justify_center().pb(units(8.)))
             .child(
                 self.crumb
                     .tile(selected, idle)
@@ -610,7 +610,7 @@ impl SessionContent {
                 }
                 .render(true),
             ),
-            Tone::Unread => el.child(unread_square().absolute().top(units(6.)).left(units(6.))),
+            Tone::Unread => el.child(unread_square().absolute().top(units(6.)).left(units(5.))),
             Tone::Failure => el.child(
                 icon(Icon::Failed, RED)
                     .absolute()
