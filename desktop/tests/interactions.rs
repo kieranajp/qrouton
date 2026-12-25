@@ -3239,3 +3239,178 @@ fn phase_file_copy_keeps_source_bytes_and_plain_view_keeps_table(cx: &mut TestAp
     tree(cx);
     assert!(cx.debug_bounds("file-path-4").is_some());
 }
+
+#[gpui::test]
+fn brief_preview_measures_exact_lines_and_reflows_on_resize(cx: &mut TestAppContext) {
+    use gpui::{px, size};
+    let (_, sender, cx) = setup(cx);
+    cx.simulate_accessibility_activation();
+    cx.simulate_resize(size(px(1908.), px(1030.)));
+    let show = |text: String| {
+        sender.send_modify(|v| {
+            v.surfaces.tabs.clear();
+            v.chrome.session_brief = Some(qrouton_rpc::v1::SessionBrief {
+                text,
+                plain_text: true,
+                ..Default::default()
+            });
+        })
+    };
+    let preview = |cx: &mut VisualTestContext| {
+        cx.run_until_parked();
+        tree(cx);
+        tree(cx);
+        cx.debug_bounds("brief-preview").is_some()
+    };
+    show(["short"; 8].join("\n"));
+    assert!(!preview(cx));
+    show(["short"; 9].join("\n"));
+    assert!(preview(cx));
+    show("longer words wrapping over multiple lines ".repeat(6));
+    assert!(!preview(cx));
+    cx.simulate_resize(size(px(360.), px(820.)));
+    assert!(preview(cx));
+    cx.simulate_resize(size(px(1908.), px(1030.)));
+    assert!(!preview(cx));
+}
+
+#[gpui::test]
+fn brief_preview_keeps_hidden_copy_out_of_keyboard_navigation(cx: &mut TestAppContext) {
+    let (_, sender, cx) = setup(cx);
+    cx.simulate_accessibility_activation();
+    cx.simulate_resize(gpui::size(gpui::px(1908.), gpui::px(1030.)));
+    sender.send_modify(|v| {
+        v.surfaces.tabs = vec![Tab {
+            id: "workbench-0".into(),
+            kind: "overview".into(),
+            label: "Overview".into(),
+            ..Default::default()
+        }];
+        v.chrome.session_brief = Some(qrouton_rpc::v1::SessionBrief {
+            text: format!(
+                "{}\n\n```\ncargo test\n```",
+                ["A short paragraph"; 8].join("\n\n")
+            ),
+            ..Default::default()
+        });
+    });
+    cx.run_until_parked();
+    tree(cx);
+    tree(cx);
+    cx.simulate_keystrokes("shift-f6");
+    assert_eq!(focused(cx), "Show more");
+    assert!(cx.debug_bounds("copy-code-8").is_none());
+    press(cx, "enter");
+    tree(cx);
+    assert!(cx.debug_bounds("copy-code-8").is_some());
+    cx.simulate_keystrokes("shift-f6 shift-tab");
+    assert_eq!(focused(cx), "Copy");
+    click(cx, "brief-preview");
+    tree(cx);
+    assert!(cx.debug_bounds("copy-code-8").is_none());
+    click(cx, "brief-preview");
+    tree(cx);
+    assert!(cx.debug_bounds("copy-code-8").is_some());
+}
+
+#[gpui::test]
+fn overview_keeps_stage_choices_on_refresh_and_resets_them_across_sessions(
+    cx: &mut TestAppContext,
+) {
+    use qrouton_rpc::v1::{AgentNode, GitHubPullRequest, PullRequestList};
+    let (_, sender, cx) = setup(cx);
+    cx.simulate_accessibility_activation();
+    cx.simulate_resize(gpui::size(gpui::px(1908.), gpui::px(1030.)));
+    sender.send_modify(|v| {
+        v.surfaces.tabs = vec![Tab {
+            id: "workbench-0".into(),
+            kind: "overview".into(),
+            label: "Overview".into(),
+            ..Default::default()
+        }];
+        v.chrome.pull_requests = Some(PullRequestList {
+            items: vec![GitHubPullRequest {
+                state: "draft".into(),
+                number: 24,
+                title: "Add references".into(),
+                ..Default::default()
+            }],
+            ..Default::default()
+        });
+        v.tree.nodes = (1..=6)
+            .map(|id| AgentNode {
+                id: id.to_string(),
+                run: "run".into(),
+                stage: "plan".into(),
+                state: "done".into(),
+                started: Some((std::time::UNIX_EPOCH + std::time::Duration::from_secs(id)).into()),
+                ..Default::default()
+            })
+            .collect();
+    });
+    cx.run_until_parked();
+    accessible(&tree(cx), "Group", "Draft #24 · Add references");
+    assert!(cx.debug_bounds("agent-run-1").is_none());
+    click(cx, "more-run-Plan");
+    tree(cx);
+    assert!(cx.debug_bounds("agent-run-1").is_some());
+    click(cx, "group-run-Plan");
+    sender.send_modify(|v| {
+        v.tree.nodes[0].reason = "Finished".into();
+        v.chrome.pull_requests = None;
+    });
+    cx.run_until_parked();
+    assert!(!tree(cx).to_string().contains("Add references"));
+    assert!(cx.debug_bounds("agent-run-6").is_none());
+    cx.simulate_keystrokes("shift-f6");
+    assert!(focused(cx).starts_with("Plan · 6 agents"));
+    press(cx, "enter");
+    tree(cx);
+    assert!(cx.debug_bounds("agent-run-1").is_some());
+    sender.send_modify(|v| v.chrome.slug = "second".into());
+    cx.run_until_parked();
+    tree(cx);
+    assert!(cx.debug_bounds("agent-run-6").is_some());
+    assert!(cx.debug_bounds("agent-run-1").is_none());
+}
+
+#[gpui::test]
+fn brief_preview_clips_link_hits_within_a_single_overflowing_paragraph(cx: &mut TestAppContext) {
+    let (_, sender, cx) = setup(cx);
+    cx.simulate_accessibility_activation();
+    cx.simulate_resize(gpui::size(gpui::px(1908.), gpui::px(1030.)));
+    sender.send_modify(|v| {
+        v.surfaces.tabs.clear();
+        v.chrome.session_brief = Some(qrouton_rpc::v1::SessionBrief {
+            text: format!(
+                "[Visible](https://visible.example)  \n{}[Hidden](https://hidden.example)",
+                "line  \n".repeat(9)
+            ),
+            ..Default::default()
+        });
+    });
+    cx.run_until_parked();
+    tree(cx);
+    tree(cx);
+    let bounds = cx.debug_bounds("brief-line-0").unwrap();
+    let inset = bounds.size.height / 20.;
+    let visible = gpui::point(bounds.left() + inset, bounds.top() + inset);
+    let hidden = gpui::point(visible.x, bounds.bottom() - inset);
+    cx.simulate_click(visible, Default::default());
+    assert_eq!(
+        cx.read_from_clipboard().unwrap().text().as_deref(),
+        Some("https://visible.example")
+    );
+    cx.simulate_click(hidden, Default::default());
+    assert_eq!(
+        cx.read_from_clipboard().unwrap().text().as_deref(),
+        Some("https://visible.example")
+    );
+    click(cx, "brief-preview");
+    tree(cx);
+    cx.simulate_click(hidden, Default::default());
+    assert_eq!(
+        cx.read_from_clipboard().unwrap().text().as_deref(),
+        Some("https://hidden.example")
+    );
+}

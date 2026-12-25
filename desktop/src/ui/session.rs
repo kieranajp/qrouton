@@ -272,7 +272,7 @@ fn basename(name: &str) -> &str {
     name.rsplit('/').next().unwrap_or(name)
 }
 
-fn age(opened: SystemTime, now: SystemTime) -> Option<SharedString> {
+pub(crate) fn age(opened: SystemTime, now: SystemTime) -> Option<SharedString> {
     let minutes = now.duration_since(opened).ok()?.as_secs() / 60;
     let (interval, suffix) = match minutes {
         0 => return Some(crate::strings::NOW.into()),

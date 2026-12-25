@@ -8,8 +8,8 @@ use gpui::{
     App, ClickEvent, Div, ElementId, FocusHandle, FontWeight, MouseButton, MouseDownEvent, Role,
     ScrollHandle, Stateful, Window, canvas, div, prelude::*, px, rgb,
 };
-pub(crate) use session::SelectionEdges;
 pub use session::{OptionRow, SessionContent};
+pub(crate) use session::{SelectionEdges, age};
 use std::{cell::RefCell, rc::Rc};
 
 pub const FEEDBACK_DURATION: std::time::Duration = std::time::Duration::from_millis(1400);
@@ -629,6 +629,52 @@ impl Control {
                         .child(key),
                 )
                 .child(caption)
+        })
+    }
+    pub fn agent_row(
+        id: String,
+        name: String,
+        open: bool,
+        label: String,
+        status: String,
+        time: String,
+        stage: Option<u32>,
+    ) -> Self {
+        let group = stage.is_some() && !status.is_empty();
+        Self::new(id, name, Role::Button).content(|d| {
+            d.aria_expanded(open)
+                .px_0()
+                .h_auto()
+                .w_full()
+                .min_h(units(if group {
+                    36.
+                } else if stage.is_some() {
+                    20.
+                } else {
+                    26.
+                }))
+                .when_some(stage, |d, color| {
+                    d.child(div().flex_none().size(units(8.)).bg(rgb(color)))
+                })
+                .child(
+                    div()
+                        .min_w_0()
+                        .flex_1()
+                        .flex()
+                        .items_center()
+                        .overflow_hidden()
+                        .text_color(rgb(if stage.is_some() { BRIGHT } else { ON_KEY }))
+                        .child(div().truncate().child(label))
+                        .when(!status.is_empty(), |d| {
+                            d.child(small().ml(units(4.)).child(status))
+                        }),
+                )
+                .when(!time.is_empty(), |d| {
+                    d.child(CODE.apply(mono(small())).child(time))
+                })
+                .when(group || open, |d| {
+                    d.child(icon(if open { Icon::Down } else { Icon::Right }, QUIET))
+                })
         })
     }
     pub fn section_toggle(

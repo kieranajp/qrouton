@@ -4565,6 +4565,7 @@ dependencies = [
  "libc",
  "objc2-app-kit 0.3.2",
  "prost",
+ "prost-types",
  "pulldown-cmark",
  "qrouton-rpc",
  "regex",

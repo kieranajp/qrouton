@@ -724,6 +724,16 @@ impl View {
         self.panes.iter().find(|p| p.target.id == self.active)
     }
 
+    pub(crate) fn selected_kind(&self) -> &str {
+        let selected = self.selected_tab().unwrap_or_default();
+        self.surfaces
+            .tabs
+            .iter()
+            .find(|t| t.id == selected)
+            .map(|t| t.kind.as_str())
+            .unwrap_or("overview")
+    }
+
     pub fn selected_tab(&self) -> Option<&str> {
         if self.surfaces.selected.is_empty() {
             self.surfaces.tabs.first().map(|tab| tab.id.as_str())

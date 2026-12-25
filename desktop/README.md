@@ -60,7 +60,12 @@ editing repository. Five colours cycle in first-seen order. GPUI stores
 repository names privately in `qrouton/gpui/repositories.json` under the
 platform state directory or local application data directory.
 
-Overview shows the agents, repository roles, measured changes and documents.
+In Overview, **Show more** expands a long Brief. **Show less** restores the
+eight-line preview. The current stage shows its five newest agents. Expand
+a stage or agent for older work, details and related documents. Stage times
+sum overlapping intervals and mark incomplete totals as partial. Earlier
+runs stay separate. Repository roles, measured changes and documents follow.
+
 In the document’s **…** menu, choose **Keep beside another document**.
 Open a second document or diff in a wide window. Choose **Remove comparison**
 from the kept document’s menu to return to one pane.
@@ -251,7 +256,7 @@ own control roles, content, sizes and interaction states. Bind an intent in
 the feature, add a gallery sample for each new variant and put availability
 checks in `commands`. Screens choose placement, wrapping and breakpoints.
 
-- The rail and tab strip own scrolling. Overview controls tree indentation.
+- The rail and tab strip own scrolling. Overview groups agents by run and stage.
 - The editor draws its caret, selection and IME underline against the shaped
   search line. The document reader owns gutters and source offsets for hits.
 - The terminal has an independent font and line height because changing cell

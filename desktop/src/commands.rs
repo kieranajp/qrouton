@@ -133,6 +133,8 @@ pub(crate) enum Intent {
     Take(Target),
     Release(Target),
     Brief,
+    Preview(usize, bool),
+    Agent(usize, crate::overview::Toggle),
     Open(String),
     Find(String),
     Compare(String),
@@ -207,7 +209,10 @@ impl Workbench {
         let slug = self.view.chrome.slug.clone();
         let scroll = match (&layer, &intent) {
             (Layer::Menu, _) => Some(&self.menu_scroll),
-            (Layer::Workbench, Intent::Brief | Intent::Open(_)) => Some(&self.overview_scroll),
+            (
+                Layer::Workbench,
+                Intent::Brief | Intent::Preview(..) | Intent::Agent(..) | Intent::Open(_),
+            ) => Some(&self.overview_scroll),
             _ => None,
         };
         let action = control.on_activate(cx.listener(
@@ -403,6 +408,14 @@ impl Workbench {
             Move(id, to) => {
                 view.can_close(id) && *to > 0 && (*to as usize) < view.surfaces.tabs.len()
             }
+            Preview(rev, expanded) => {
+                view.selected_kind() == "overview"
+                    && !self.brief_closed
+                    && self.brief.revision == *rev
+                    && self.brief.overflowing()
+                    && self.brief.expanded == *expanded
+            }
+            Agent(rev, _) => view.selected_kind() == "overview" && *rev == self.agents.revision,
             Open(path) => view.has_document(path),
             CopyLink(url) => self.brief.has_link(url),
             DocumentMenu(id) | Find(id) => self.visible_document(id),
@@ -410,6 +423,7 @@ impl Workbench {
                 matches!(&self.popup, Some(Popup::Document {id:target,..}) if target == id)
                     && self.visible_document(id)
             }
+            CopyCode(page @ Page::Brief(_), i) => page.current(self) && self.brief.interactive(*i),
             CopyCode(page, _) | CopyAddress(page, _) => page.current(self),
             CopyPath(id, path) => {
                 self.visible_document(id) && crate::document::path(&self.view.documents[id]) == path
@@ -526,6 +540,8 @@ impl Workbench {
             Take(t) => self.dispatch(Action::TakeControl(t), cx),
             Release(t) => self.dispatch(Action::Release(t), cx),
             Brief => self.brief_closed = !self.brief_closed,
+            Preview(_, expanded) => self.brief.expanded = !expanded,
+            Agent(_, toggle) => self.agents.toggle(toggle),
             Open(path) => {
                 self.popup = None;
                 self.dispatch(Action::OpenDocument(path, None), cx);

@@ -62,6 +62,7 @@ pub struct Workbench {
     pub(crate) menu_focus: ui::MenuFocus,
     pub(crate) menu_origin: Option<FocusHandle>,
     pub(crate) menu_point: Option<Point<Pixels>>,
+    pub(crate) agents: crate::overview::Activity,
     pub(crate) overview_scroll: ScrollHandle,
     pub(crate) strip: crate::tabs::Strip,
     pub(crate) brief_closed: bool,
@@ -145,6 +146,7 @@ impl Workbench {
             menu_focus: Default::default(),
             menu_origin: None,
             menu_point: None,
+            agents: Default::default(),
             overview_scroll: Default::default(),
             strip: Default::default(),
             brief_closed: false,
@@ -233,32 +235,42 @@ impl Workbench {
                 &next.chrome.stickers,
                 &next.repo_colours,
             );
-            if self.age_timer.is_none()
-                && next.chrome.sessions.iter().any(|row| row.opened.is_some())
-            {
-                self.age_timer = Some(cx.spawn(async move |this, cx| {
-                    loop {
-                        cx.background_executor()
-                            .timer(std::time::Duration::from_secs(60))
-                            .await;
-                        if this
-                            .update(cx, |this, cx| {
-                                let now = std::time::SystemTime::now();
-                                let mut changed = false;
-                                for row in &mut this.session_rows {
-                                    changed |= row.refresh_age(now);
-                                }
-                                if changed {
-                                    cx.notify();
-                                }
-                            })
-                            .is_err()
-                        {
-                            break;
-                        }
+        }
+        if self.age_timer.is_none()
+            && (!next.tree.nodes.is_empty()
+                || next.chrome.session_summary.is_some()
+                || next.chrome.session_brief.is_some()
+                || next.chrome.sessions.iter().any(|row| row.opened.is_some()))
+        {
+            self.age_timer = Some(cx.spawn(async move |this, cx| {
+                loop {
+                    cx.background_executor()
+                        .timer(std::time::Duration::from_secs(60))
+                        .await;
+                    if this
+                        .update(cx, |this, cx| {
+                            let now = std::time::SystemTime::now();
+                            let mut changed = false;
+                            for row in &mut this.session_rows {
+                                changed |= row.refresh_age(now);
+                            }
+                            if changed || this.view.selected_kind() == "overview" {
+                                cx.notify();
+                            }
+                        })
+                        .is_err()
+                    {
+                        break;
                     }
-                }));
-            }
+                }
+            }));
+        }
+        if reset
+            || self.view.tree != next.tree
+            || self.view.chrome.stages_live != next.chrome.stages_live
+            || self.view.chrome.session_summary != next.chrome.session_summary
+        {
+            self.agents.update(&next, reset);
         }
         if reset || self.view.chrome.session_brief != next.chrome.session_brief {
             self.brief.update(next.chrome.session_brief.as_ref());
@@ -329,6 +341,7 @@ impl Workbench {
             self.composition = Composition::default();
             self.switching = None;
             self.brief_closed = false;
+            self.brief.expanded = false;
             self.overview_scroll = Default::default();
         } else if connected && let Some(pending) = self.switching.take() {
             self.dismiss(cx);
@@ -836,7 +849,7 @@ impl Workbench {
         }
         left
     }
-    fn provider(&self) -> &str {
+    pub(crate) fn provider(&self) -> &str {
         let tree = &self.view.tree;
         if !tree.provider_label.is_empty() {
             return &tree.provider_label;
@@ -852,7 +865,6 @@ impl Workbench {
     }
     fn session(&self, cx: &mut Context<Self>) -> Div {
         let selected = self.view.selected_tab().unwrap_or_default();
-        let tab = self.view.surfaces.tabs.iter().find(|t| t.id == selected);
         let mut work = column()
             .flex_1()
             .mt(units(8.))
@@ -875,13 +887,13 @@ impl Workbench {
             .overflow_hidden()
             .child(self.tabs(cx));
         let room = self.work_width();
-        match tab.map(|t| t.kind.as_str()) {
-            Some("terminal") => {
+        match self.view.selected_kind() {
+            "terminal" => {
                 if let Some(p) = self.view.panes.iter().find(|p| p.target.id == selected) {
                     work = work.child(self.terminal(p, cx));
                 }
             }
-            Some("document") => {
+            "document" => {
                 let mut docs = div().flex().flex_1().min_h_0().min_w_0();
                 if let Some(id) = self.workspace.comparison(&self.view) {
                     docs = docs
@@ -894,7 +906,7 @@ impl Workbench {
                     cx,
                 )));
             }
-            Some("overview") | None => work = work.child(self.overview(room < 470., cx)),
+            "overview" => work = work.child(self.overview(room < 470., cx)),
             _ => work = work.child(div().p_4().child(strings::UNSUPPORTED)),
         }
         if self.stacked() {

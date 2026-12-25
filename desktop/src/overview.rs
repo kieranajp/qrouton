@@ -1,3 +1,6 @@
+pub(crate) mod agents;
+use agents::{Model, Stage};
+use std::time::SystemTime;
 pub(crate) mod brief;
 use crate::{
     commands::{Intent, Layer},
@@ -5,7 +8,7 @@ use crate::{
     ui::{Control, Status, Tone},
     window::Workbench,
 };
-use gpui::{Context, Div, FontWeight, Role, div, prelude::*, rgb};
+use gpui::{Context, Div, Role, div, prelude::*, rgb};
 use qrouton_rpc::v1::{AgentNode, RepoStat, SessionDocument};
 use std::collections::{HashMap, HashSet};
 
@@ -61,20 +64,20 @@ pub fn hierarchy(nodes: &[AgentNode]) -> Vec<(usize, &AgentNode)> {
     }
     rows
 }
-fn tier(label: &'static str, content: Div, compact: bool) -> Div {
+fn tier(label: &str, content: Div, compact: bool) -> Div {
     div()
         .flex()
-        .gap(units(6.))
+        .gap(units(if compact { 6. } else { 0. }))
         .when(compact, |d| d.flex_col())
-        .py(units(12.))
+        .py(units(16.))
         .border_t_1()
         .border_color(rgb(LINE))
         .child(
             div()
-                .w(units(98.))
+                .when(!compact, |d| d.w(units(112.)))
                 .flex_none()
                 .text_color(rgb(DIM))
-                .child(label),
+                .child(label.to_owned()),
         )
         .child(content.when(!compact, |d| d.flex_1()).min_w_0())
 }
@@ -144,7 +147,7 @@ impl Workbench {
             .flex_1()
             .overflow_y_scroll()
             .track_scroll(&self.overview_scroll)
-            .px(units(if compact { 20. } else { 34. }))
+            .px(units(if compact { 20. } else { 40. }))
             .pt(units(26.))
             .pb(units(24.));
         if let Some(summary) = chrome
@@ -160,143 +163,67 @@ impl Workbench {
                     .flex_none()
                     .child(summary.text.clone()),
             );
+            let mut context = String::new();
             if !summary.stage.is_empty() {
-                body = body.child(
-                    small()
-                        .text_color(rgb(QUIET))
-                        .mt(units(GAP))
-                        .child(format!("As of {}", sentence(&summary.stage))),
-                );
+                let stage = Stage::parse(&summary.stage)
+                    .map(|s| s.label().to_owned())
+                    .unwrap_or_else(|| sentence(&summary.stage));
+                context = format!("As of {stage}");
             }
+            let elapsed = age(&summary.at);
+            if !elapsed.is_empty() {
+                if !context.is_empty() {
+                    context.push_str(", ");
+                }
+                context.push_str(&elapsed);
+            }
+            if !context.is_empty() {
+                body = body.child(div().text_color(rgb(QUIET)).mt(units(GAP)).child(context));
+            }
+            body = body.child(div().h(units(18.)).flex_none());
         }
-        if !chrome.branch.is_empty() {
-            body = body.child(
-                LABEL
-                    .apply(mono(small()))
-                    .mt_1()
-                    .child(chrome.branch.clone()),
-            );
-        }
-        body = body.child(div().h(units(18.)).flex_none());
         if !self.brief.is_empty() {
-            let mut block = column()
-                .flex_none()
-                .py(units(12.))
-                .border_t_1()
-                .border_color(rgb(LINE))
+            let elapsed = chrome
+                .session_brief
+                .as_ref()
+                .map(|b| age(&b.at))
+                .unwrap_or_default();
+            let header = row()
+                .justify_between()
                 .child(self.bind(
                     Control::disclosure("brief", "Session brief", "Brief", !self.brief_closed),
                     Intent::Brief,
                     cx,
-                ));
+                ))
+                .child(div().text_color(rgb(QUIET)).child(elapsed));
+            let mut block = column()
+                .flex_none()
+                .pt(units(18.))
+                .pb(units(14.))
+                .border_t_1()
+                .border_color(rgb(LINE))
+                .child(header);
             if !self.brief_closed {
                 block = block.child(self.brief_content(cx));
             }
             body = body.child(block);
         }
-        if !chrome.todo_documents.is_empty() {
-            let mut todos = column();
-            for todo in &chrome.todo_documents {
-                let path = todo.path.clone();
-                todos = todos.child(self.bind(
-                    Control::link(
-                        format!("todo-{path}"),
-                        todo.title.clone(),
-                        todo.title.clone(),
-                        None,
-                        Some(todo.open),
-                    ),
-                    Intent::Open(path),
-                    cx,
-                ));
+        if let Some(list) = &chrome.pull_requests {
+            for pr in &list.items {
+                let title = format!("{} #{} · {}", sentence(&pr.state), pr.number, pr.title);
+                let content = row()
+                    .id(format!("pr-{}-{}", pr.repo, pr.number))
+                    .role(Role::Group)
+                    .aria_label(title)
+                    .child(icon(Icon::Tree, DIM))
+                    .child(div().min_w_0().flex_1().child(pr.title.clone()))
+                    .child(div().text_color(rgb(DIM)).child(sentence(&pr.state)))
+                    .child(CODE.apply(mono(small())).child(format!("#{}", pr.number)));
+                body =
+                    body.child(tier("Pull request", column().child(content), compact).flex_none());
             }
-            body = body.child(tier("Todos", todos, compact).flex_none());
         }
-        let mut agents = column().gap(units(8.));
-        let mut previous = None;
-        let mut runs = 0;
-        for (depth, n) in hierarchy(&tree.nodes) {
-            if previous != Some(&n.run) {
-                previous = Some(&n.run);
-                if runs > 0 {
-                    agents = agents.child(small().pt_2().child("Previous run"));
-                }
-                runs += 1;
-            }
-            let name = if n.root {
-                &tree.provider_label
-            } else if !n.r#type.is_empty() {
-                &n.r#type
-            } else if !n.task_name.is_empty() {
-                &n.task_name
-            } else {
-                &n.id
-            };
-            let status = Status::agent(&n.state);
-            let symbol = match status.1 {
-                Tone::Working => Icon::Working,
-                Tone::Failure => Icon::Failed,
-                Tone::Success => Icon::Done,
-                _ => Icon::Tree,
-            };
-            let mut info = column()
-                .gap(units(2.))
-                .ml(units(depth.min(5) as f32 * 16.))
-                .when(depth > 0, |d| {
-                    d.pl(units(10.)).border_l_1().border_color(rgb(EDGE))
-                })
-                .child(
-                    row()
-                        .flex_wrap()
-                        .child(icon(symbol, status.1.color()))
-                        .child(div().font_weight(FontWeight::MEDIUM).child(name.clone()))
-                        .child(status.inline()),
-                );
-            if !n.task_name.is_empty() && n.task_name != *name {
-                info = info.child(
-                    LABEL
-                        .apply(mono(small()))
-                        .pl(units(22.))
-                        .child(n.task_name.clone()),
-                );
-            }
-            for detail in [
-                &n.description,
-                &n.reason,
-                &n.tool,
-                &n.target,
-                &n.last_message,
-            ]
-            .into_iter()
-            .filter(|s| !s.is_empty())
-            {
-                info = info.child(small().pl(units(22.)).child(detail.clone()));
-            }
-            for doc in &n.documents {
-                info = info.child(self.doc_link(doc, Layer::Workbench, cx));
-            }
-            agents = agents.child(info.id(format!("agent-{}-{}", n.run, n.id)));
-        }
-        if tree.nodes.is_empty() {
-            agents = agents.child(small().child("No agent activity reported"));
-        }
-        if !tree.coverage.is_empty() {
-            agents = agents.child(small().child(tree.coverage.clone()));
-        }
-        if !tree.profile_label.is_empty() {
-            agents = agents.child(small().child(tree.profile_label.clone()));
-        }
-        body = body.child(tier("Agents", agents, compact).flex_none());
-        if !chrome.activity.is_empty() {
-            body = body.child(
-                tier(
-                    "Activity",
-                    column().child(Status::agent(&chrome.activity).inline()),
-                    compact,
-                )
-                .flex_none(),
-            );
-        }
+        body = self.activity(body, compact, cx);
         if !chrome.repos.is_empty() {
             let mut repos = column().gap(units(6.));
             for repo in &chrome.repos {
@@ -326,9 +253,321 @@ impl Workbench {
                         );
                 }
                 repos = repos.child(line);
+                if editable && !chrome.branch.is_empty() {
+                    repos = repos.child(CODE.apply(mono(small())).child(chrome.branch.clone()));
+                }
             }
-            body = body.child(tier("Repositories", repos, compact).flex_none());
+            body = body.child(
+                tier(
+                    if chrome.repos.len() == 1 {
+                        "Repository"
+                    } else {
+                        "Repositories"
+                    },
+                    repos,
+                    compact,
+                )
+                .flex_none(),
+            );
+        }
+
+        if !chrome.branch.is_empty() && !chrome.repos.iter().any(|r| r.role == "editing") {
+            body = body.child(
+                tier(
+                    "Branch",
+                    column().child(CODE.apply(mono(small())).child(chrome.branch.clone())),
+                    compact,
+                )
+                .flex_none(),
+            );
+        }
+        for detail in [&tree.coverage, &tree.profile_label]
+            .into_iter()
+            .filter(|s| !s.is_empty())
+        {
+            body = body.child(small().mb_1().child(detail.clone()));
+        }
+        if !chrome.todo_documents.is_empty() {
+            let mut todos = column();
+            for todo in &chrome.todo_documents {
+                let path = todo.path.clone();
+                todos = todos.child(self.bind(
+                    Control::link(
+                        format!("todo-{path}"),
+                        todo.title.clone(),
+                        todo.title.clone(),
+                        None,
+                        Some(todo.open),
+                    ),
+                    Intent::Open(path),
+                    cx,
+                ));
+            }
+            body = body.child(tier("Todos", todos, compact).flex_none());
+        }
+        if !chrome.activity.is_empty() {
+            body = body.child(
+                tier(
+                    "Activity",
+                    column().child(Status::agent(&chrome.activity).inline()),
+                    compact,
+                )
+                .flex_none(),
+            );
         }
         body.child(tier("Documents", self.documents(Layer::Workbench, cx), compact).flex_none())
+    }
+}
+
+type GroupKey = (String, Stage);
+#[derive(Default)]
+pub(crate) struct Activity {
+    pub revision: usize,
+    model: Model,
+    open: HashMap<GroupKey, bool>,
+    more: HashSet<GroupKey>,
+    details: HashSet<(String, String)>,
+}
+#[derive(Clone, PartialEq)]
+pub(crate) enum Toggle {
+    Stage(GroupKey, bool),
+    More(GroupKey),
+    Detail(String, String),
+}
+
+impl Activity {
+    pub fn update(&mut self, view: &crate::session::View, reset: bool) {
+        self.revision += 1;
+        self.model = Model::new(view);
+        let valid = |(run, stage): &GroupKey| {
+            !reset
+                && self
+                    .model
+                    .runs
+                    .iter()
+                    .any(|r| r.id == *run && r.groups.iter().any(|g| g.stage == *stage))
+        };
+        self.open.retain(|k, _| valid(k));
+        self.more.retain(valid);
+        self.details.retain(|(run, id)| {
+            !reset && view.tree.nodes.iter().any(|n| n.run == *run && n.id == *id)
+        });
+    }
+    pub fn toggle(&mut self, toggle: Toggle) {
+        match toggle {
+            Toggle::Stage(key, open) => {
+                self.open.insert(key, open);
+            }
+            Toggle::More(key) => {
+                self.more.insert(key);
+            }
+            Toggle::Detail(run, id) => {
+                let key = (run, id);
+                if !self.details.remove(&key) {
+                    self.details.insert(key);
+                }
+            }
+        }
+    }
+}
+
+fn age(at: &str) -> String {
+    let Some(elapsed) = at
+        .parse::<prost_types::Timestamp>()
+        .ok()
+        .and_then(|t| SystemTime::try_from(t).ok())
+        .and_then(|t| crate::ui::age(t, SystemTime::now()))
+    else {
+        return String::new();
+    };
+    if elapsed.as_ref() == crate::strings::NOW {
+        elapsed.to_string()
+    } else {
+        format!("{elapsed} ago")
+    }
+}
+
+impl Workbench {
+    fn agent_info(
+        &self,
+        node: &AgentNode,
+        root: bool,
+        now: SystemTime,
+        cx: &mut Context<Self>,
+    ) -> Div {
+        let name: &str = if root {
+            self.provider()
+        } else if !node.task_name.is_empty() {
+            &node.task_name
+        } else if !node.r#type.is_empty() {
+            &node.r#type
+        } else {
+            &node.id
+        };
+        let status = Status::agent(&node.state);
+        let timing = agents::duration(node, now);
+        let expanded = self
+            .agents
+            .details
+            .contains(&(node.run.clone(), node.id.clone()));
+        let mut row = column();
+        let label = if root {
+            status.0.clone()
+        } else {
+            name.replace('_', " ")
+        };
+        let state = if root || matches!(status.1, Tone::Success) {
+            String::new()
+        } else {
+            status.0.clone()
+        };
+        let title = format!("{name} · {} {timing}", status.0);
+        let control = Control::agent_row(
+            format!("agent-{}-{}", node.run, node.id),
+            title,
+            expanded,
+            label,
+            state,
+            timing,
+            root.then_some(match status.1 {
+                Tone::Working => WORKING,
+                Tone::Success => GREEN,
+                Tone::Failure => RED,
+                _ => DIM,
+            }),
+        );
+        row = row.child(self.bind(
+            control,
+            Intent::Agent(
+                self.agents.revision,
+                Toggle::Detail(node.run.clone(), node.id.clone()),
+            ),
+            cx,
+        ));
+        if expanded {
+            let mut info = column().gap(units(3.)).p_2().bg(rgb(SHELL));
+            for detail in [
+                &node.task_name,
+                &node.r#type,
+                &node.description,
+                &node.reason,
+                &node.tool,
+                &node.target,
+                &node.last_message,
+            ]
+            .into_iter()
+            .filter(|s| !s.is_empty() && *s != name)
+            {
+                info = info.child(small().child(detail.clone()));
+            }
+            info = info.child(small().child(status.0));
+            for doc in &node.documents {
+                info = info.child(self.doc_link(doc, Layer::Workbench, cx));
+            }
+            row = row.child(info.id(format!("details-{}-{}", node.run, node.id)));
+        }
+        row
+    }
+    fn activity(
+        &self,
+        mut body: gpui::Stateful<Div>,
+        compact: bool,
+        cx: &mut Context<Self>,
+    ) -> gpui::Stateful<Div> {
+        let now = SystemTime::now();
+        let tree = &self.view.tree;
+        let activity = &self.agents;
+        for (index, run) in activity.model.runs.iter().enumerate() {
+            if index > 0 {
+                body = body.child(small().mt_2().child("Previous run"));
+            }
+            if let Some(i) = run.root {
+                body = body.child(
+                    tier(
+                        self.provider(),
+                        self.agent_info(&tree.nodes[i], true, now, cx),
+                        compact,
+                    )
+                    .flex_none(),
+                );
+            }
+            if run.groups.is_empty() {
+                continue;
+            }
+            let mut groups = column().when(!compact, |d| d.mt(units(-8.))).mb(units(10.));
+            for group in &run.groups {
+                let key = (run.id.clone(), group.stage);
+                let open = activity
+                    .open
+                    .get(&key)
+                    .copied()
+                    .unwrap_or(index == 0 && group.current);
+                let name = group.stage.label();
+                let count = group.rows.len();
+                let duration = group.duration(&tree.nodes, now);
+                let title = format!(
+                    "{name} · {count} agent{} {duration}",
+                    if count == 1 { "" } else { "s" }
+                );
+                groups = groups.child(self.bind(
+                    Control::agent_row(
+                        format!("group-{}-{name}", run.id),
+                        title,
+                        open,
+                        name.into(),
+                        count.to_string(),
+                        duration,
+                        Some(group.stage.color()),
+                    ),
+                    Intent::Agent(activity.revision, Toggle::Stage(key.clone(), !open)),
+                    cx,
+                ));
+                if !open {
+                    continue;
+                }
+                let visible = if activity.more.contains(&key) {
+                    count
+                } else {
+                    count.min(5)
+                };
+                let mut rows = column().pl(units(17.)).pr(units(20.));
+                for &i in &group.rows[..visible] {
+                    rows = rows.child(self.agent_info(&tree.nodes[i], false, now, cx));
+                }
+                if count > visible {
+                    let more = Control::button(
+                        format!("more-{}-{name}", run.id),
+                        format!("Show {} more", count - visible),
+                        crate::ui::Button::Neutral,
+                    )
+                    .size(crate::ui::KeySize::Small);
+                    rows = rows.child(row().mt(units(6.)).child(self.bind(
+                        more,
+                        Intent::Agent(activity.revision, Toggle::More(key)),
+                        cx,
+                    )));
+                }
+                groups = groups.child(rows);
+            }
+            body = body.child(
+                tier(
+                    &format!("Agents\n{} finished", run.finished),
+                    groups,
+                    compact,
+                )
+                .flex_none(),
+            );
+        }
+        if tree.nodes.is_empty() {
+            body = body.child(
+                tier(
+                    "Agents",
+                    column().child(small().child("No agent activity reported")),
+                    compact,
+                )
+                .flex_none(),
+            );
+        }
+        body
     }
 }

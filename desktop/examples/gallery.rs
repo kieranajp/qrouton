@@ -450,6 +450,18 @@ impl Render for Gallery {
                         "Release",
                     )),
             )
+            .child(activate(
+                Control::agent_row(
+                    "agent".into(),
+                    "Review · Finished".into(),
+                    false,
+                    "Review".into(),
+                    "Finished".into(),
+                    "4m 1s".into(),
+                    None,
+                ),
+                "Review",
+            ))
             .child(
                 Control::disclosure("brief", "Session brief", "Brief", self.expanded).on_activate(
                     cx.listener(|this, _, _, cx| {

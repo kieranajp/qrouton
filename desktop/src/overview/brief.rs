@@ -5,19 +5,31 @@ use crate::{
     ui::Control,
     window::Workbench,
 };
-use gpui::{Context, Div, div, prelude::*};
+use gpui::{Context, Div, Pixels, div, linear_color_stop, linear_gradient, prelude::*, rgb};
 use qrouton_rpc::v1::SessionBrief;
 use std::collections::HashSet;
+
+const PREVIEW: f32 = BRIEF.1 * 8.;
+#[derive(Clone, Copy, PartialEq)]
+struct Measure {
+    width: Pixels,
+    scale: Pixels,
+    overflow: bool,
+    visible: usize,
+}
 
 #[derive(Default)]
 pub(crate) struct Brief {
     pub revision: usize,
+    measured: Option<Measure>,
+    pub expanded: bool,
     pub blocks: Vec<Block>,
 }
 
 impl Brief {
     pub fn update(&mut self, brief: Option<&SessionBrief>) {
         self.revision += 1;
+        self.measured = None;
         self.blocks = match brief.filter(|b| !b.text.is_empty()) {
             Some(b) if b.plain_text => vec![Block::literal(&b.text, 0)],
             Some(b) => markdown::parse(&b.text, true)
@@ -28,6 +40,12 @@ impl Brief {
         };
     }
 
+    pub fn overflowing(&self) -> bool {
+        self.measured.is_some_and(|m| m.overflow)
+    }
+    pub fn interactive(&self, i: usize) -> bool {
+        self.expanded || self.measured.is_some_and(|m| !m.overflow || i < m.visible)
+    }
     fn cells(&self) -> impl Iterator<Item = &markdown::Cell> {
         self.blocks.iter().flat_map(|b| &b.cells).map(AsRef::as_ref)
     }
@@ -72,19 +90,51 @@ impl Workbench {
         menu
     }
 
-    pub(super) fn brief_content(&self, cx: &Context<Self>) -> Div {
-        let mut content = column().ml(units(GROUP_GAP)).mt(units(GAP));
+    pub(super) fn brief_content(&self, cx: &mut Context<Self>) -> Div {
+        let revision = self.brief.revision;
+        let owner = cx.weak_entity();
+        let mut content =
+            column()
+                .w_full()
+                .flex_none()
+                .on_children_prepainted(move |children, window, cx| {
+                    let (Some(first), Some(last)) = (children.first(), children.last()) else {
+                        return;
+                    };
+                    let height = pixels(window, PREVIEW);
+                    let measure = Measure {
+                        width: first.size.width,
+                        scale: window.rem_size(),
+                        overflow: last.bottom() - first.top() > height,
+                        visible: children
+                            .iter()
+                            .take_while(|b| b.bottom() - first.top() <= height)
+                            .count(),
+                    };
+                    let _ = owner.update(cx, |this, cx| {
+                        if this.brief.revision == revision && this.brief.measured != Some(measure) {
+                            this.brief.measured = Some(measure);
+                            cx.notify();
+                        }
+                    });
+                });
         for (i, block) in self.brief.blocks.iter().enumerate() {
             let gap = if i == 0 || block.well && block.copy.is_none() {
                 0.
             } else if block.level > 0 {
-                14.
+                15.
+            } else if self.brief.blocks[i - 1].level > 0 {
+                3.
             } else {
-                GAP
+                6.
             };
-            let line = BRIEF.apply(div()).flex_none().mt(units(gap));
+            let line = BRIEF
+                .apply(div())
+                .flex_none()
+                .mt(units(gap))
+                .text_color(rgb(ON_KEY));
             content = content.child(self.page_row(
-                Page::Brief(self.brief.revision),
+                Page::Brief(revision),
                 i,
                 block,
                 line,
@@ -92,6 +142,42 @@ impl Workbench {
                 cx,
             ));
         }
-        content
+        let expanded = self.brief.expanded;
+        let overflow = self.brief.overflowing();
+        let mut preview = column()
+            .w_full()
+            .flex_none()
+            .when(!expanded, |d| d.max_h(units(PREVIEW)).overflow_hidden())
+            .child(content);
+        if overflow && !expanded {
+            preview = preview.child(
+                div()
+                    .absolute()
+                    .bottom_0()
+                    .left_0()
+                    .right_0()
+                    .h(units(46.))
+                    .bg(linear_gradient(
+                        180.,
+                        linear_color_stop(rgb(PANEL).opacity(0.), 0.),
+                        linear_color_stop(rgb(PANEL), 1.),
+                    )),
+            );
+        }
+        let mut body = column().ml(units(22.)).mt(units(8.)).child(preview);
+        if overflow {
+            let key = Control::button(
+                "brief-preview",
+                if expanded { "Show less" } else { "Show more" },
+                crate::ui::Button::Neutral,
+            )
+            .size(crate::ui::KeySize::Small);
+            body = body.child(row().mt(units(8.)).child(self.bind(
+                key,
+                Intent::Preview(revision, expanded),
+                cx,
+            )));
+        }
+        body
     }
 }

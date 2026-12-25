@@ -20,7 +20,9 @@ pub(crate) enum Page {
 impl Page {
     pub fn current(&self, w: &Workbench) -> bool {
         match self {
-            Self::Brief(n) => !w.brief_closed && w.brief.revision == *n,
+            Self::Brief(n) => {
+                w.view.selected_kind() == "overview" && !w.brief_closed && w.brief.revision == *n
+            }
             Self::Document(id, hash) => {
                 w.visible_document(id) && w.view.documents[id].hash == *hash
             }
@@ -162,6 +164,7 @@ impl Workbench {
         cx: &Context<Self>,
     ) -> AnyElement {
         let brief = matches!(page, Page::Brief(_));
+        let interactive = !brief || self.brief.interactive(i);
         let id = match &page {
             Page::Brief(_) => format!("brief-line-{i}"),
             Page::Document(id, _) => format!("document-{id}-{i}"),
@@ -198,11 +201,7 @@ impl Workbench {
             (_, 0) => body,
             (false, 1) => heading_text(READER_TITLE.apply(body)),
             (false, 2) => heading_text(READER_SECTION.apply(body)),
-            (false, _) => heading_text(READER_SUBHEADING.apply(body)),
-            _ => body
-                .when(block.level == 1, |d| SUBHEAD.apply(d))
-                .font_weight(FontWeight::SEMIBOLD)
-                .text_color(rgb(BRIGHT)),
+            _ => heading_text(READER_SUBHEADING.apply(body)),
         };
         if block.quote {
             body = body
@@ -371,17 +370,20 @@ impl Workbench {
         if block.copy.is_some() {
             let copied =
                 matches!(&self.copied, Some((Copied::Code(p,n),_)) if p == &page && *n == i);
-            body = body.py(units(GAP)).child(
-                div().id(format!("code-{page:?}")).child(
+            body = body
+                .py(units(GAP))
+                .child(div().id(format!("code-{page:?}")).child(if interactive {
                     self.bind_in(
                         Layer::Workbench,
                         Control::feedback(format!("copy-code-{i}"), "Copy", "Copied", copied)
                             .size(ui::KeySize::Small),
                         Intent::CopyCode(page, i),
                         cx,
-                    ),
-                ),
-            );
+                    )
+                    .into_any_element()
+                } else {
+                    div().h(units(KEY_SMALL)).w(units(60.)).into_any_element()
+                }));
         }
         line.child(body).into_any_element()
     }
