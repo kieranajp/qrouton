@@ -138,7 +138,8 @@ pub(crate) fn header(bar: Div) -> Div {
 impl Workbench {
     pub(crate) fn separate_frame(&self) -> bool {
         (self.frame.left_width(self.view.scale()) > 0.
-            && !self.wide_rail()
+            && (!self.wide_rail()
+                || self.rail_width() < self.frame.left_width(self.view.scale()) + 106.)
             && cfg!(target_os = "linux"))
             || (self.frame.right_width() > 0.
                 && self.work_width() - self.frame.right_width() < 264.)

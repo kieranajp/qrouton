@@ -6,6 +6,7 @@ use std::{
 
 pub const WELL_DEEP: u32 = 0x0f111b;
 pub const CHROME: u32 = 0x161925;
+pub const RAIL: u32 = 0x1d2031;
 pub const WELL: u32 = 0x181b28;
 pub const SHELL: u32 = 0x1d202f;
 pub const PANEL: u32 = 0x26293c;
@@ -304,7 +305,8 @@ pub const READER_NUMBER: Metrics = Metrics(11., PROSE.1);
 pub const PROSE: Metrics = Metrics(15., 23.);
 pub const SUBHEAD: Metrics = Metrics(17., 22.);
 pub const CODE: Metrics = Metrics(12., 18.);
-pub const TERMINAL: Metrics = Metrics(13., 22.);
+pub const SOURCE: Metrics = Metrics(13., 22.);
+pub const TERMINAL: Metrics = Metrics(13., 18.);
 pub const LABEL: Metrics = Metrics(11.5, 17.);
 pub const SIDEBAR: Metrics = Metrics(11., 17.);
 pub const SEARCH: Metrics = BODY;

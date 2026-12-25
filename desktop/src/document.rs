@@ -745,7 +745,7 @@ impl Workbench {
         } else if patch {
             CODE.apply(mono(row))
         } else {
-            TERMINAL.apply(mono(row))
+            SOURCE.apply(mono(row))
         };
         if patch {
             row = row.px(units(if compact { 8. } else { 14. }));

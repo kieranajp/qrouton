@@ -18,11 +18,9 @@ use gpui::{
 use std::{cell::Cell, ops::Range, rc::Rc, sync::Arc};
 use tokio::sync::watch;
 
-const DIVIDER: f32 = 4.;
-const WORK_RIGHT: f32 = 8.;
-const WORK_BOTTOM: f32 = 15.;
-const MIN_PANE: f32 = 320.;
-const COMPARISON: f32 = 620.;
+mod layout;
+pub(crate) use layout::Divider;
+use layout::{COMPARISON, DIVIDER, Preferences, Viewport, WORK_RIGHT};
 
 pub(crate) struct Pending {
     slug: String,
@@ -44,8 +42,7 @@ pub struct Workbench {
     pub(crate) selecting: Option<Selection>,
     pub(crate) composition: Composition,
     pub(crate) discarded_preedit: bool,
-    split: Option<f32>,
-    dragging: bool,
+    panes: Preferences,
     pub(crate) warning: Option<String>,
     pub(crate) width: f32,
     pub(crate) height: f32,
@@ -92,6 +89,9 @@ impl Workbench {
         cx.on_focus_lost(window, |this, window, cx| this.focus.focus(window, cx))
             .detach();
         cx.observe_window_activation(window, |this, window, cx| {
+            if !window.is_window_active() {
+                this.panes.end();
+            }
             if !window.is_window_active() && !this.field_blocked() {
                 this.blur_note(cx);
                 cx.notify();
@@ -124,8 +124,7 @@ impl Workbench {
             selecting: None,
             composition: Composition::default(),
             discarded_preedit: false,
-            split: None,
-            dragging: false,
+            panes: Preferences::default(),
             warning: None,
             width: 1120.,
             height: 680.,
@@ -275,6 +274,7 @@ impl Workbench {
             }
         }
         if reset {
+            self.panes.end();
             self.dismiss(cx);
             self.selecting = None;
             self.warning = None;
@@ -323,6 +323,7 @@ impl Workbench {
     }
 
     pub(crate) fn reconcile_documents(&mut self, cx: &mut Context<Self>) {
+        self.panes.reconcile(self.viewport());
         let width = self.work_width();
         let tab_width = if self.separate_frame() {
             width
@@ -442,48 +443,66 @@ impl Workbench {
         }
         cx.notify();
     }
-    pub(crate) fn wide_rail(&self) -> bool {
-        self.width >= 1100.
-    }
-    pub(crate) fn rail_width(&self) -> f32 {
-        if self.wide_rail() {
-            250.
-        } else if cfg!(target_os = "macos") {
-            66f32.max(self.frame.left_width(self.view.scale()))
-        } else {
-            66.
+    fn viewport(&self) -> Viewport {
+        Viewport {
+            width: self.width,
+            native_inset: if cfg!(target_os = "macos") {
+                self.frame.left_width(self.view.scale())
+            } else {
+                0.
+            },
+            comparison: self.workspace.comparison_requested(&self.view),
         }
     }
+    pub(crate) fn wide_rail(&self) -> bool {
+        self.viewport().expanded()
+    }
+    pub(crate) fn rail_width(&self) -> f32 {
+        self.panes.layout(self.viewport()).rail
+    }
     pub(crate) fn stacked(&self) -> bool {
-        self.width < 760. || self.split_room() < MIN_PANE * 2.
+        self.panes.layout(self.viewport()).stacked
     }
     pub(crate) fn agent_height(&self) -> f32 {
         366f32.min(self.height * 0.46)
     }
-    fn split_room(&self) -> f32 {
-        self.width - self.rail_width() - WORK_RIGHT - DIVIDER
-    }
     pub(crate) fn work_width(&self) -> f32 {
-        if self.stacked() {
-            return self.width - self.rail_width() - WORK_RIGHT;
-        }
-        let room = self.split_room();
-        let preferred = if self.workspace.comparison_requested(&self.view) {
-            750f32.min((room - 440.).max(COMPARISON))
-        } else {
-            (room * 0.57).min(640.)
-        };
-        self.split
-            .map_or(preferred, |fraction| room * (1. - fraction))
-            .clamp(MIN_PANE, room - MIN_PANE)
-            .round()
+        self.panes.layout(self.viewport()).work
     }
     pub(crate) fn agent_width(&self) -> f32 {
-        if self.stacked() {
-            self.width - self.rail_width()
-        } else {
-            self.split_room() - self.work_width()
-        }
+        self.panes.layout(self.viewport()).agent
+    }
+    pub(crate) fn agent_header(&self) -> f32 {
+        if self.viewport().large() { 54. } else { HEADER }
+    }
+    pub(crate) fn divider(
+        &self,
+        divider: Divider,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement + use<> {
+        let id = match divider {
+            Divider::Rail => "rail-divider",
+            Divider::Work => "divider",
+        };
+        div()
+            .id(id)
+            .debug_selector(move || id.to_owned())
+            .cursor(CursorStyle::ResizeColumn)
+            .flex_none()
+            .w(units(DIVIDER))
+            .when(matches!(divider, Divider::Rail), |d| {
+                d.absolute().right_0().top_0().bottom_0()
+            })
+            .hover(|el| el.bg(rgb(BLUE)))
+            .on_mouse_down(
+                MouseButton::Left,
+                cx.listener(move |this, e: &gpui::MouseDownEvent, window, cx| {
+                    window.prevent_default();
+                    cx.stop_propagation();
+                    this.panes
+                        .begin(divider, f32::from(e.position.x) / this.view.scale());
+                }),
+            )
     }
     fn comparing(&self) -> bool {
         self.workspace.comparison(&self.view).is_some()
@@ -551,11 +570,17 @@ impl Workbench {
         body.child(
             column()
                 .flex_1()
-                .px(units(if p.target.id == self.view.chrome.terminal {
-                    AGENT_MARGIN
-                } else {
-                    16.
-                }))
+                .when_else(
+                    p.target.id == self.view.chrome.terminal,
+                    |d| {
+                        if self.viewport().large() {
+                            d.pl(units(22.)).pr(units(18.))
+                        } else {
+                            d.px(units(AGENT_MARGIN))
+                        }
+                    },
+                    |d| d.px(units(16.)),
+                )
                 .py(units(14.))
                 .overflow_hidden()
                 .child(grid(p.clone(), self.typing(&p.target.id), self, cx)),
@@ -571,10 +596,21 @@ impl Workbench {
             .find(|(s, _)| s.slug == c.slug)
             .map(|(_, row)| row.name.clone())
             .unwrap_or_else(|| c.slug.clone().into());
+        let release_target = self
+            .view
+            .current()
+            .filter(|p| self.view.mode == Mode::Attach && p.ready() && p.writable());
+        let controls_width = if c.mode == "RPI" { 320. } else { 170. }
+            + if release_target.is_some() { 150. } else { 0. };
+        let inline = width >= controls_width + 330.;
         let bar = row()
             .flex_none()
-            .h(units(HEADER))
-            .pl(units(AGENT_MARGIN))
+            .h(units(self.agent_header()))
+            .pl(units(if self.viewport().large() {
+                22.
+            } else {
+                AGENT_MARGIN
+            }))
             .pr(units(14.))
             .gap(units(MAIN_GAP))
             .justify_between()
@@ -582,20 +618,18 @@ impl Workbench {
                 Control::title("title", "Switch session", title),
                 Intent::Switch,
                 cx,
-            ))
-            .child(
-                self.bind(
-                    Control::dropdown(
-                        "documents",
-                        "Documents",
-                        c.documents.len(),
-                        !self.wide_rail() || width < 440.,
-                    )
-                    .latched(matches!(self.popup, Some(Popup::Docs))),
-                    Intent::Documents,
-                    cx,
-                ),
-            );
+            ));
+        let documents = self.bind(
+            Control::dropdown(
+                "documents",
+                "Documents",
+                c.documents.len(),
+                !self.wide_rail() || width < 440.,
+            )
+            .latched(matches!(self.popup, Some(Popup::Docs))),
+            Intent::Documents,
+            cx,
+        );
         let mut workflow = row().flex_none().gap(units(18.)).min_h(units(24.));
         let stages = c.stages.as_ref();
         let current = c.stages_live.as_ref();
@@ -687,10 +721,12 @@ impl Workbench {
         }
         let provider = self.provider().to_owned();
         let mut controls = row()
-            .flex_none()
             .gap(units(MAIN_GAP))
-            .pl(units(AGENT_MARGIN))
-            .pr(units(14.))
+            .when_else(
+                inline,
+                |d| d.flex_grow(1.).min_w(units(controls_width)),
+                |d| d.flex_none().pl(units(AGENT_MARGIN)).pr(units(14.)),
+            )
             .child(workflow)
             .child(
                 small()
@@ -713,9 +749,7 @@ impl Workbench {
                     .child(provider.clone())
                     .tooltip(move |_, cx| cx.new(|_| ui::Tooltip(provider.clone().into())).into()),
             );
-        if self.view.mode == Mode::Attach
-            && let Some(pane) = self.view.current().filter(|p| p.ready() && p.writable())
-        {
+        if let Some(pane) = release_target {
             let target = pane.target.clone();
             let mut release = Control::button(
                 format!("release-{target:?}"),
@@ -728,6 +762,11 @@ impl Workbench {
             }
             controls = controls.child(self.bind(release, Intent::Release(target), cx));
         }
+        let (bar, second) = if inline {
+            (bar.child(controls).child(documents), None)
+        } else {
+            (bar.child(documents), Some(controls))
+        };
         let mut left = column()
             .flex_none()
             .overflow_hidden()
@@ -739,7 +778,7 @@ impl Workbench {
             } else {
                 crate::frame::header(bar)
             })
-            .child(controls);
+            .children(second);
         if let Some(p) = self.view.panes.iter().find(|p| p.target.id == c.terminal) {
             left = left.child(self.terminal(p, cx));
         } else {
@@ -768,7 +807,7 @@ impl Workbench {
             .flex_1()
             .mt(units(8.))
             .mr(units(WORK_RIGHT))
-            .mb(units(WORK_BOTTOM))
+            .mb(units(if self.viewport().large() { 13. } else { 15. }))
             .rounded(units(RADIUS))
             .bg(rgb(PANEL))
             .shadow(vec![
@@ -811,22 +850,11 @@ impl Workbench {
         if self.stacked() {
             return column().size_full().child(work).child(self.agent(cx));
         }
-        let divider = div()
-            .id("divider")
-            .debug_selector(|| "divider".to_owned())
-            .cursor(CursorStyle::ResizeColumn)
-            .flex_none()
-            .w(units(DIVIDER))
-            .hover(|el| el.bg(rgb(BLUE)))
-            .on_mouse_down(
-                MouseButton::Left,
-                cx.listener(|this, _, _, _| this.dragging = true),
-            );
         div()
             .flex()
             .size_full()
             .child(self.agent(cx))
-            .child(divider)
+            .child(self.divider(Divider::Work, cx))
             .child(work)
     }
 }
@@ -877,18 +905,20 @@ impl Render for Workbench {
                 }
             }))
             .on_mouse_move(cx.listener(|this, e: &gpui::MouseMoveEvent, _, cx| {
-                if this.dragging && e.pressed_button == Some(MouseButton::Left) && !this.stacked() {
-                    this.split = Some(
-                        (f32::from(e.position.x) / this.view.scale()
-                            - this.rail_width()
-                            - DIVIDER / 2.)
-                            .clamp(MIN_PANE, this.split_room() - MIN_PANE)
-                            / this.split_room(),
-                    );
+                if e.pressed_button != Some(MouseButton::Left) {
+                    this.panes.end();
+                } else if this
+                    .panes
+                    .drag_to(f32::from(e.position.x) / this.view.scale())
+                {
                     this.reconcile_documents(cx);
                     cx.notify();
                 }
             }))
+            .on_mouse_up_out(
+                MouseButton::Left,
+                cx.listener(|this, _, _, _| this.panes.end()),
+            )
             .on_mouse_up(
                 MouseButton::Left,
                 cx.listener(|this, _, _, cx| {
@@ -908,7 +938,7 @@ impl Render for Workbench {
                         })
                         .detach();
                     }
-                    this.dragging = false;
+                    this.panes.end();
                     this.selecting = None;
                     if let Some(field) = this.editor.field_mut() {
                         field.dragging = false;

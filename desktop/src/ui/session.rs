@@ -225,6 +225,7 @@ pub struct SessionContent {
     crumb: Crumb,
     sticker: Option<Corner>,
     face: gpui::Rgba,
+    rail_face: gpui::Rgba,
     selected: gpui::Rgba,
     hover: gpui::Rgba,
     documents: i32,
@@ -268,6 +269,7 @@ impl SessionContent {
             status,
             crumb: Crumb::new(&session.slug),
             face: tint(CHROME),
+            rail_face: tint(RAIL),
             selected: tint(SESSION_SELECTED),
             hover: tint(HOVER),
             sticker,
@@ -384,7 +386,13 @@ impl SessionContent {
             .px(units(PAD))
             .gap(units(NAV_GAP))
             .h(units(height))
-            .bg(if selected { self.selected } else { self.face })
+            .bg(if selected {
+                self.selected
+            } else if hit.is_some() {
+                self.face
+            } else {
+                self.rail_face
+            })
             .when(edge > 0., |el| {
                 el.child(
                     div()

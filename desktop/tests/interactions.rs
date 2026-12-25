@@ -1115,6 +1115,54 @@ fn tile_and_switcher_follow_the_same_session_attention_until_the_daemon_clears_i
 }
 
 #[gpui::test]
+fn dragging_at_zoom_keeps_the_other_edge_and_terminal_target_and_cancels_on_capture_loss(
+    cx: &mut TestAppContext,
+) {
+    use gpui::{MouseButton, point, px, size};
+    let (root, sender, cx) = running_job(cx);
+    let origin = root.read_with(cx, |w, _| w.address());
+    for percent in [100, 125, 150] {
+        let scale = percent as f32 / 100.;
+        sender.send_modify(|v| v.ui_scale = Some(percent));
+        cx.simulate_resize(size(px(1908. * scale), px(1030. * scale)));
+        cx.run_until_parked();
+        tree(cx);
+        for (moving, fixed, dx) in [
+            ("rail-divider", "divider", 64.),
+            ("divider", "rail-divider", -48.),
+            ("rail-divider", "divider", -64.),
+            ("divider", "rail-divider", 48.),
+        ] {
+            let start = cx.debug_bounds(moving).unwrap().center();
+            let stationary = cx.debug_bounds(fixed).unwrap();
+            let end = start + point(px(dx * scale), px(0.));
+            cx.simulate_mouse_down(start, MouseButton::Left, Default::default());
+            cx.simulate_mouse_move(end, Some(MouseButton::Left), Default::default());
+            cx.simulate_mouse_up(end, MouseButton::Left, Default::default());
+            cx.run_until_parked();
+            tree(cx);
+            assert_eq!(cx.debug_bounds(moving).unwrap().center(), end);
+            assert_eq!(cx.debug_bounds(fixed).unwrap(), stationary);
+            assert_eq!(focused(cx), qrouton_gpui::strings::TITLE);
+            assert_eq!(root.read_with(cx, |w, _| w.address()), origin);
+            assert!(cx.debug_bounds("workbench-notice").is_none());
+        }
+        let rail = cx.debug_bounds("rail-divider").unwrap();
+        cx.simulate_mouse_down(rail.center(), MouseButton::Left, Default::default());
+        cx.simulate_mouse_move(rail.center(), None, Default::default());
+        cx.simulate_mouse_move(
+            rail.center() + point(px(50.), px(0.)),
+            Some(MouseButton::Left),
+            Default::default(),
+        );
+        cx.simulate_mouse_up(rail.center(), MouseButton::Left, Default::default());
+        cx.run_until_parked();
+        tree(cx);
+        assert_eq!(cx.debug_bounds("rail-divider").unwrap(), rail);
+    }
+}
+
+#[gpui::test]
 fn resizing_and_extreme_drags_keep_both_terminals_reachable_and_restore_the_split(
     cx: &mut TestAppContext,
 ) {

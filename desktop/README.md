@@ -113,6 +113,12 @@ field for its available edits. In a popup menu use the arrow keys or
 type the first letter, then press Enter. Escape returns to the opener.
 F6 moves from a terminal to the controls.
 
+Drag the sidebar’s right edge to resize it between 160 and 360 logical pixels.
+Drag the divider beside the work pane to resize that pane independently.
+Each window keeps both preferences across session switches. Below 1100 logical
+pixels the sidebar temporarily shows crumbs only. Below 760 the work pane
+stacks above the agent. Widen the window to restore the previous layout.
+
 Zoom changes text, controls and terminal cells for this window. Other
 windows keep their zoom. Only the terminal driver can resize the process.
 Display scaling remains a system setting.
@@ -132,7 +138,7 @@ The fixture echoes input in place of a coding agent. Enter `review` in
 Harbour to open a document while keeping the provider keyboard focus.
 
 Choose **+ Shell** to start a real interactive shell in the temporary
-session. The fixture uses the same keyboard and click controls as a saved session. Drag the divider to resize. The ×
+session. The fixture uses the same keyboard and click controls as a saved session. The ×
 beside a shell closes just that tab and can stop its process.
 
 Use `make gpui-run REPEAT=1` to open three windows in succession on the same

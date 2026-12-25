@@ -5,7 +5,7 @@ use crate::{
     strings,
     theme::*,
     ui::{ActionIcon, Control, KeySize, OptionRow},
-    window::Workbench,
+    window::{Divider, Workbench},
 };
 use gpui::{Context, Div, Role, prelude::*, rgb};
 use qrouton_rpc::v1::SessionRow;
@@ -202,7 +202,7 @@ impl Workbench {
         column()
             .flex_none()
             .w(units(self.rail_width()))
-            .bg(rgb(CHROME))
+            .bg(rgb(RAIL))
             .pb(units(13.))
             .when(native && !wide, |d| {
                 d.child(crate::frame::header(
@@ -229,6 +229,7 @@ impl Workbench {
                 Intent::Fallback,
                 cx,
             )))
+            .when(wide, |d| d.child(self.divider(Divider::Rail, cx)))
     }
 
     pub(crate) fn open_switcher(&mut self, cx: &mut Context<Self>) {

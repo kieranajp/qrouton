@@ -441,7 +441,7 @@ impl Workbench {
         let anchor = self.menu_point.unwrap_or_default();
         let x = f32::from(anchor.x) / self.view.scale();
         let y = f32::from(anchor.y) / self.view.scale();
-        let header = HEADER + if self.separate_frame() { 38. } else { 0. };
+        let header = self.agent_header() + if self.separate_frame() { 38. } else { 0. };
         let height = (self.height - header - GAP).max(0.).min(self.height * 0.65);
         let mut panel = ui::menu_panel("popover")
             .debug_selector(|| "popover".to_owned())

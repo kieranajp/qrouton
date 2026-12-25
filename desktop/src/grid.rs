@@ -357,6 +357,8 @@ fn ui_font_changes_leave_controller_rows_and_scaled_observer_hits_intact(
     assert!(grid.width > px(0.));
     assert_eq!((grid.width, grid.height), (b.get().width, b.get().height));
     let capacity = grid.capacity(bounds);
+    assert_eq!(grid.height, px(18.));
+    assert_eq!(capacity.rows, 11);
     let last = |layout: Layout, size: Size| {
         let p = layout.origin
             + point(
@@ -373,6 +375,8 @@ fn ui_font_changes_leave_controller_rows_and_scaled_observer_hits_intact(
         Layout::measure(bounds, window)
     });
     let reduced = zoomed.capacity(bounds);
+    assert_eq!(zoomed.height, px(27.));
+    assert_eq!(reduced.rows, 7);
     assert!(reduced.rows < capacity.rows && reduced.cols < capacity.cols);
     last(zoomed, reduced);
     assert!(grid.width * (capacity.cols + 1) as f32 > bounds.size.width);
