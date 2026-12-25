@@ -230,6 +230,7 @@ pub fn set_scale(window: &mut gpui::Window, scale: f32) {
     window.set_rem_size(gpui::px(BASE_REM * scale));
 }
 
+pub const MARKER_HEIGHT: f32 = 30.;
 pub const KEY_GAP: f32 = 7.;
 pub const DIALOG_PAD: f32 = 22.;
 pub const DIALOG_TITLE: Metrics = Metrics(18., 24.);

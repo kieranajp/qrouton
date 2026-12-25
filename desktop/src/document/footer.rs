@@ -1,5 +1,11 @@
 use super::*;
 use crate::artifacts::Kind;
+#[derive(Default)]
+pub(super) struct Pager {
+    scroll: gpui::ScrollHandle,
+    layout: Cell<Option<(usize, usize, f32, f32, bool)>>,
+}
+
 impl Workbench {
     pub(super) fn review_footer(
         &self,
@@ -298,64 +304,84 @@ impl Workbench {
                     cx,
                 ));
             }
+            let layout = (
+                position,
+                count,
+                self.work_width(),
+                self.view.scale(),
+                compact,
+            );
+            if r.pager.layout.replace(Some(layout)) != Some(layout) {
+                r.pager.scroll.scroll_to_item(position);
+            }
+            let dense = compact || count > 12;
+            let own_row = compact || count > 16 || count >= 12 && self.work_width() < 600.;
             let mut markers = row()
                 .gap_0()
                 .id("review-position")
+                .flex_none()
+                .flex_wrap()
+                .max_h(units(2. * MARKER_HEIGHT))
+                .overflow_y_scroll()
+                .track_scroll(&r.pager.scroll)
+                .when(own_row, |d| d.w_full())
                 .role(Role::Group)
                 .aria_label(format!("{} of {count}", position + 1));
-            if count <= 12 && !compact {
-                for n in 0..count {
-                    let (name, color, op, gap) = if n == 0 {
-                        ("Overview".to_owned(), None, Op::List, false)
-                    } else {
-                        let p = a.screens[n - 1];
-                        let (key, title, state, color) = r.chapter(p);
-                        let gap = n == 1
-                            || match p {
-                                Screen::Section(i) => {
-                                    a.sections[i].phase.is_none()
-                                        && !matches!(a.screens[n-2],Screen::Section(j) if a.sections[j].phase.is_none())
-                                }
-                                Screen::Decision(0) => true,
-                                _ => false,
-                            };
-                        (
-                            format!("{key} {title} {state}").trim().to_owned(),
-                            color,
-                            Op::At(n - 1),
-                            gap,
-                        )
-                    };
-                    if gap {
-                        markers = markers.child(div().w(units(9.)));
-                    }
-                    let name = format!("{} of {count} · {name}", n + 1);
-                    markers = markers.child(self.document_control(
-                        id,
-                        Control::marker(
-                            if n == 0 {
-                                "review-index".into()
-                            } else {
-                                format!("marker-{n}")
-                            },
-                            name,
-                            n == position,
-                            color,
+
+            for n in 0..count {
+                let (name, color, op, gap) = if n == 0 {
+                    ("Overview".to_owned(), None, Op::List, false)
+                } else {
+                    let p = a.screens[n - 1];
+                    let (key, title, state, color) = r.chapter(p);
+                    let gap = n == 1
+                        || match p {
+                            Screen::Section(i) => {
+                                a.sections[i].phase.is_none()
+                                    && !matches!(a.screens[n-2],Screen::Section(j) if a.sections[j].phase.is_none())
+                            }
+                            Screen::Decision(0) => true,
+                            _ => false,
+                        };
+                    (
+                        format!("{key} {title} {state}").trim().to_owned(),
+                        color,
+                        Op::At(n - 1),
+                        gap,
+                    )
+                };
+                let name = format!("{} of {count} · {name}", n + 1);
+                markers = markers.child(
+                    div()
+                        .flex_none()
+                        .when(gap, |d| d.pl(units(if dense { 6. } else { 9. })))
+                        .child(
+                            self.document_control(
+                                id,
+                                Control::marker(
+                                    if n == 0 {
+                                        "review-index".into()
+                                    } else {
+                                        format!("marker-{n}")
+                                    },
+                                    name,
+                                    n == position,
+                                    color,
+                                    dense,
+                                ),
+                                op,
+                                cx,
+                            )
+                            .reveal(&r.pager.scroll),
                         ),
-                        op,
-                        cx,
-                    ));
-                }
-            } else {
-                markers = markers.child(key(
-                    "review-index",
-                    "Overview",
-                    Button::Neutral,
-                    Op::List,
-                    cx,
-                ));
+                );
             }
-            controls = controls.child(markers).child(switch).child(div().flex_1());
+            if own_row {
+                footer = footer.child(markers);
+            } else {
+                controls = controls.child(markers);
+            }
+            controls = controls.child(switch).child(div().flex_1());
             let mut arrows = row().flex_none().child(
                 small()
                     .mr(units(6.))

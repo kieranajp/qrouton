@@ -705,25 +705,27 @@ impl Control {
         name: String,
         selected: bool,
         color: Option<u32>,
+        dense: bool,
     ) -> Self {
+        let width = if dense { 16. } else { 19. };
         Self::new(id, name, Role::Button).content(|d| {
             d.aria_selected(selected)
-                .w(units(19.))
-                .h(units(30.))
+                .w(units(width))
+                .h(units(MARKER_HEIGHT))
                 .px_0()
                 .flex_col()
                 .gap(units(1.))
                 .pt(units(4.))
                 .child(
                     div()
-                        .w(units(15.))
+                        .w(units(width - 4.))
                         .h(units(7.))
                         .when_some(color, |d, c| d.bg(rgb(c)))
                         .when(color.is_none(), |d| d.border_1().border_color(rgb(QUIET))),
                 )
                 .child(
                     div()
-                        .w(units(15.))
+                        .w(units(width - 4.))
                         .h(units(4.))
                         .when(selected, |d| d.bg(rgb(BLUE))),
                 )

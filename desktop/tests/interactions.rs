@@ -3121,13 +3121,69 @@ fn plan_follow_tracks_saved_checks_until_manual_navigation_and_hides_when_met(
     show_structured(&sender, cx, "PLAN", &plan.replace("[ ]", "[x]"));
     assert!(cx.debug_bounds("follow").is_none() && cx.debug_bounds("go-phase").is_none());
     click(cx, "review-index");
-    let many = (0..13)
+}
+
+#[gpui::test]
+fn plan_all_fifteen_markers_remain_clickable_when_narrow(cx: &mut TestAppContext) {
+    let (_, sender, cx) = setup(cx);
+    cx.simulate_accessibility_activation();
+    let mut plan = (1..=8)
         .map(|i| format!("## Phase {i} — More\n"))
         .collect::<String>();
-    show_structured(&sender, cx, "PLAN", &many);
-    accessible(&tree(cx), "Group", "1 of 14");
-    assert!(cx.debug_bounds("marker-1").is_none());
-    accessible(&tree(cx), "Button", "0 More No checks stated");
+    for i in 1..=6 {
+        plan.push_str(&format!("## Other {i}\n"));
+    }
+    for width in [1908., 674., 394.] {
+        cx.simulate_resize(gpui::size(gpui::px(width), gpui::px(1030.)));
+        show_structured(&sender, cx, "PLAN", &plan);
+        for (i, id) in [
+            "marker-1",
+            "marker-2",
+            "marker-3",
+            "marker-4",
+            "marker-5",
+            "marker-6",
+            "marker-7",
+            "marker-8",
+            "marker-9",
+            "marker-10",
+            "marker-11",
+            "marker-12",
+            "marker-13",
+            "marker-14",
+        ]
+        .iter()
+        .enumerate()
+        {
+            click(cx, id);
+            accessible(&tree(cx), "Group", &format!("{} of 15", i + 2));
+        }
+        click(cx, "review-index");
+        accessible(&tree(cx), "Group", "1 of 15");
+    }
+}
+
+#[gpui::test]
+fn plan_overflow_scrolls_the_selected_marker_into_view_on_jump_and_resize(cx: &mut TestAppContext) {
+    let (_, sender, cx) = setup(cx);
+    cx.simulate_accessibility_activation();
+    cx.simulate_resize(gpui::size(gpui::px(1908.), gpui::px(1030.)));
+    let plan = (1..=80)
+        .map(|i| format!("## Phase {i} — Next\n"))
+        .collect::<String>();
+    show_structured(&sender, cx, "PLAN", &plan);
+    sender.send_modify(|v| Arc::make_mut(v.documents.get_mut("plan").unwrap()).line = 80);
+    cx.run_until_parked();
+    for width in [1908., 394.] {
+        cx.simulate_resize(gpui::size(gpui::px(width), gpui::px(1030.)));
+        tree(cx);
+        tree(cx);
+        let marker = cx.debug_bounds("marker-79").unwrap();
+        cx.simulate_click(marker.center(), Default::default());
+        accessible(&tree(cx), "Group", "80 of 81");
+        click(cx, "Next");
+        accessible(&tree(cx), "Group", "81 of 81");
+    }
 }
 #[gpui::test]
 fn research_preserves_independent_expansion_on_edit_switch_find_and_requested_line(

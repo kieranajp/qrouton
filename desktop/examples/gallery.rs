@@ -388,10 +388,13 @@ impl Render for Gallery {
                 row()
                     .child(activate(Control::follow(false), "Follow"))
                     .child(activate(
-                        Control::marker("position", "Phase 3b".into(), true, None),
+                        Control::marker("position", "Phase 3b".into(), true, None, false),
                         "Phase",
                     ))
-                    .child(Control::marker("complete", "All met".into(), false, None).disabled()),
+                    .child(
+                        Control::marker("complete", "All met".into(), false, None, false)
+                            .disabled(),
+                    ),
             )
             .child(activate(
                 Control::review_row(

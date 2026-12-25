@@ -169,6 +169,7 @@ fn overlapping<'a>(ranges: &'a [Range<usize>], span: &Range<usize>) -> &'a [Rang
 
 pub struct Reader {
     review: review::Reading,
+    pager: footer::Pager,
     drawings: crate::diagrams::Display,
     source: Rc<Source>,
     scroll: ListState,
@@ -201,6 +202,7 @@ impl Reader {
         let scroll = ListState::new(source.lines.len(), ListAlignment::Top, px(80.));
         let mut reader = Self {
             review: review::Reading::first(&source.artifact),
+            pager: Default::default(),
             drawings: Default::default(),
             source,
             scroll,
