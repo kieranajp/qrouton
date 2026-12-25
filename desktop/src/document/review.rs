@@ -20,6 +20,8 @@ pub(super) struct Reading {
     pub follow: bool,
     pub list: bool,
     pub collapsed: bool,
+    pub focus: Option<gpui::FocusHandle>,
+    pub reasons: bool,
 }
 
 impl Reading {
@@ -35,6 +37,8 @@ impl Reading {
     }
     pub fn reveal(&mut self, a: &Artifact, line: usize) {
         self.advance = None;
+        self.focus = None;
+        self.reasons = false;
         if self.plain && !self.automatic {
             return;
         }
@@ -72,6 +76,8 @@ impl Reading {
 pub(crate) enum Op {
     Plain(bool),
     At(usize),
+    Jump(usize),
+    Reasons,
     All(bool),
     Follow,
     List,
@@ -116,6 +122,8 @@ impl Reader {
     fn turn(&mut self, index: usize) {
         let a = &self.source.artifact;
         self.review.advance = None;
+        self.review.focus = None;
+        self.review.reasons = false;
         self.review.follow = false;
         if a.kind == Some(Kind::Research) {
             if !self.review.expanded.remove(&index) {
@@ -142,6 +150,28 @@ impl Reader {
         self.scroll.remeasure();
         self.reveal(line);
     }
+    pub(super) fn task_group_line(&self) -> Option<usize> {
+        let a = &self.source.artifact;
+        let at = self.item()?.lines.start;
+        a.sections
+            .iter()
+            .find(|s| s.lines.contains(&at))
+            .map(|s| s.lines.start)
+            .or(a.title_line)
+    }
+    pub(super) fn return_to_group(&mut self) {
+        let a = &self.source.artifact;
+        let line = if a.kind == Some(Kind::Audit) {
+            self.review.list = true;
+            a.list_lines.get(self.review.index).copied()
+        } else {
+            self.review.collapsed = true;
+            self.task_group_line()
+                .or_else(|| self.item().map(|i| i.lines.start))
+        };
+        self.scroll.remeasure();
+        self.reveal(line.unwrap_or_default());
+    }
     pub(super) fn after_save(&mut self) {
         let kind = self.structured();
         if self.review.list
@@ -159,10 +189,7 @@ impl Reader {
         if let Some(next) = next {
             self.turn(next);
         } else if kind != Some(Kind::Spec) {
-            self.review.list = kind == Some(Kind::Audit);
-            self.review.collapsed = kind == Some(Kind::Todo);
-            self.scroll.remeasure();
-            self.reveal(0);
+            self.return_to_group();
         }
     }
 }
@@ -381,6 +408,7 @@ impl Workbench {
                                         .is_some_and(|item| draft.compatible(item)))
                         })
             }
+            Op::Jump(i) => *i < r.source.artifact.items.len(),
             Op::At(i) => {
                 *i < r
                     .source
@@ -393,7 +421,13 @@ impl Workbench {
             _ => true,
         }
     }
-    pub(crate) fn review_action(&mut self, id: String, op: Op, cx: &mut Context<Self>) {
+    pub(crate) fn review_action(
+        &mut self,
+        id: String,
+        op: Op,
+        window: &mut gpui::Window,
+        cx: &mut Context<Self>,
+    ) {
         let r = &self.workspace.readers[&id];
         let source = r.source.clone();
         let d = &source.doc;
@@ -494,8 +528,27 @@ impl Workbench {
             }
             op => {
                 let r = self.workspace.readers.get_mut(&id).unwrap();
+                let kind = source.artifact.kind;
+                let close = match op {
+                    Op::List => kind == Some(Kind::Audit),
+                    Op::At(i) => kind == Some(Kind::Todo) && i == index && !r.review.collapsed,
+                    _ => false,
+                };
+                if close || matches!(op, Op::Jump(_)) {
+                    if let Op::Jump(i) = op {
+                        r.turn(i);
+                    } else {
+                        r.return_to_group();
+                    }
+                    let focus = cx.focus_handle().tab_stop(true);
+                    focus.focus(window, cx);
+                    self.navigating = true;
+                    r.review.focus = Some(focus);
+                    return;
+                }
                 match op {
                     Op::At(i) => r.turn(i),
+                    Op::Reasons => r.review.reasons = !r.review.reasons,
                     Op::All(open) => {
                         r.review.expanded.clear();
                         if open {
@@ -516,7 +569,7 @@ impl Workbench {
                         {
                             r.review.returning = Some((q.key.clone(), q.title.clone()));
                         }
-                        r.review.list = source.artifact.kind != Some(Kind::Audit) || !r.review.list;
+                        r.review.list = true;
                         r.review.follow = false;
                         r.reveal(0);
                     }

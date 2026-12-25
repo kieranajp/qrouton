@@ -2664,11 +2664,11 @@ fn the_audit_opens_ranked_with_every_number_and_keyboard_triage_uses_the_origina
     accessible(&list, "Button", "10");
     accessible(&list, "Status", "Nothing accepted yet");
     cx.simulate_keystrokes("f6");
-    tab_to(cx, "1");
+    tab_to(cx, "10");
     press(cx, "space");
     let detail = tree(cx);
-    assert_eq!(accessible(&detail, "Button", "1")["selected"], true);
-    accessible(&detail, "Button", "10");
+    assert_eq!(accessible(&detail, "Button", "10")["selected"], true);
+    accessible(&detail, "Button", "1");
     cx.simulate_keystrokes("f6");
     tab_to(cx, "Accept");
     press(cx, "space");
@@ -2683,6 +2683,78 @@ fn the_audit_opens_ranked_with_every_number_and_keyboard_triage_uses_the_origina
     assert!(cx.debug_bounds("reapply").is_none());
     click(cx, "copy-draft");
     assert_eq!(cx.read_from_clipboard().unwrap().text().unwrap(), "accept");
+}
+
+#[gpui::test]
+fn audit_jump_skips_saved_findings_and_returns_focus_to_the_same_key_after_reranking(
+    cx: &mut TestAppContext,
+) {
+    let (_, sender, cx) = review_spec(cx, "");
+    sender.send_modify(|v| {
+        Arc::make_mut(v.documents.get_mut("plan").unwrap()).tells = vec!["Duplicates".into()]
+    });
+    let mut audit =
+        String::from("# Review\n## Duplicates\n### F9 — Fixed\nImpact: high\nTriage: accept\n");
+    for i in 10..36 {
+        audit.push_str(&format!(
+            "### F{i} — Other\nImpact: medium\nTriage: defer\n"
+        ));
+    }
+    let source = format!("{audit}### F37 — Last\nImpact: high\nTriage:\n");
+    show_structured(&sender, cx, "AUDIT", &source);
+    accessible(&tree(cx), "Status", "Accepted: F9");
+    cx.simulate_keystrokes("f6");
+    tab_to(cx, "High impact · 1 to decide");
+    press(cx, "space");
+    assert_eq!(focused(cx), "37");
+    show_structured(
+        &sender,
+        cx,
+        "AUDIT",
+        &source.replace("Last\nImpact: high", "Last\nImpact: low"),
+    );
+    assert_eq!(accessible(&tree(cx), "Button", "37")["selected"], true);
+    click(cx, "review-index");
+    assert_eq!(focused(cx), "F37    Last");
+    press(cx, "space");
+    show_structured(&sender, cx, "AUDIT", &audit);
+    accessible(&tree(cx), "Button", "F9    Fixed");
+    cx.simulate_keystrokes("f6");
+    tab_to(cx, "High impact · Decided");
+    press(cx, "space");
+    assert_eq!(focused(cx), "9");
+}
+
+#[gpui::test]
+fn a_finished_group_can_reopen_its_last_nested_task_and_return_focus_to_the_group(
+    cx: &mut TestAppContext,
+) {
+    let (_, sender, cx) = review_spec(cx, "");
+    let list = "# Tasks\n## Prepare\n- [ ] Other\n\n## Ship\n- [-] Parent\n  - [x] Child\n    - Run: `make check`\n";
+    sender.send_modify(|v| Arc::make_mut(v.documents.get_mut("plan").unwrap()).line = 5);
+    show_structured(&sender, cx, "TODO", list);
+    cx.simulate_keystrokes("f6");
+    tab_to(cx, "Ship · Nothing left to do");
+    press(cx, "space");
+    assert_eq!(focused(cx), "Not needed · Parent");
+    tab_to(cx, "Done · Child");
+    press(cx, "space");
+    accessible(&tree(cx), "Button", "Copy");
+    cx.simulate_keystrokes("f6");
+    tab_to(cx, "Done · Child");
+    press(cx, "space");
+    assert_eq!(focused(cx), "Ship · Nothing left to do");
+    show_structured(&sender, cx, "TODO", &list.replace("[x]", "[ ]"));
+    assert_eq!(focused(cx), "Ship · 1 left");
+    press(cx, "space");
+    assert_eq!(focused(cx), "Child");
+    accessible(&tree(cx), "Status", "1 of 3 finished");
+    show_structured(&sender, cx, "TODO", list);
+    click(cx, "open");
+    cx.run_until_parked();
+    accessible(&tree(cx), "Button", "Done");
+    accessible(&tree(cx), "Status", "2 of 3 finished");
+    accessible(&tree(cx), "Button", "Ship · Nothing left to do");
 }
 
 #[gpui::test]

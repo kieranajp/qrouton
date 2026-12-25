@@ -115,6 +115,7 @@ impl Workbench {
         let index = r.review.index;
         let structured = r.structured().is_some();
         let mut nav = group();
+        let mut tally = None;
         if structured {
             if kind == Kind::Research {
                 for (open, name, label) in [
@@ -180,21 +181,18 @@ impl Workbench {
                 } else {
                     format!("{n} of {count} {state}")
                 };
-                if count > 0 && kind == Kind::Audit {
+                let detail = kind == Kind::Audit && !r.review.list && count > 0;
+                if detail {
                     nav = nav.child(key(
                         "review-index",
-                        if r.review.list {
-                            "Finding"
-                        } else {
-                            "All findings"
-                        },
+                        "All findings",
                         Button::Neutral,
                         Op::List,
                         cx,
                     ));
                 }
-                if kind != Kind::Spec && (kind == Kind::Todo || r.review.list || count == 0) {
-                    nav = nav.child(
+                if kind != Kind::Spec {
+                    tally = Some(
                         small()
                             .id("review-progress")
                             .role(gpui::Role::Status)
@@ -202,12 +200,14 @@ impl Workbench {
                             .child(count_text),
                     );
                 }
-                if kind != Kind::Todo
-                    && let Some(item) = r.item()
-                    && !r.review.list
-                    && item.answer_line.is_none_or(|i| {
-                        !overlapping(&r.matches, &r.source.lines[i].span).is_empty()
-                    })
+                if detail
+                    || kind == Kind::Spec
+                        && !r.review.list
+                        && r.item().is_some_and(|item| {
+                            item.answer_line.is_none_or(|i| {
+                                !overlapping(&r.matches, &r.source.lines[i].span).is_empty()
+                            })
+                        })
                 {
                     footer = footer.child(self.review_fields(id, cx));
                 }
@@ -232,52 +232,76 @@ impl Workbench {
                             cx,
                         ));
                     }
-                    let send = match kind {
-                        Kind::Spec => "Send answers",
-                        Kind::Audit => "Plan the accepted fixes",
-                        _ => "Tell the agent",
-                    };
-                    let target = self.send_status(r);
-                    let message = match target {
-                        Err(reason) => reason.into(),
-                        Ok(_) if edits.and_then(|e| e.message).is_some() => {
-                            edits.unwrap().message.unwrap().into()
+                    if detail {
+                        if edits.is_some_and(|e| e.retryable()) {
+                            footer = footer.child(actions);
                         }
-                        Ok(_) if kind == Kind::Audit => {
-                            let accepted = a
+                    } else {
+                        let accepted = if kind == Kind::Audit {
+                            let keys = a
                                 .items
                                 .iter()
                                 .filter(|i| i.saved.choice == "accept")
-                                .count();
-                            if count > n {
-                                format!("{accepted} accepted, {} to decide", count - n)
-                            } else {
-                                format!("{accepted} accepted")
+                                .map(|i| i.key.as_str())
+                                .collect::<Vec<_>>();
+                            if !keys.is_empty() {
+                                let preview = format!("Accepted: {}", keys.join(", "));
+                                footer = footer.child(
+                                    small()
+                                        .id("accepted-findings")
+                                        .role(Role::Status)
+                                        .aria_label(preview.clone())
+                                        .max_h(units(44.))
+                                        .overflow_y_scroll()
+                                        .child(preview),
+                                );
                             }
-                        }
-                        Ok(_) if kind == Kind::Spec && count > n => format!(
-                            "{} question{} still open. You can send what you have.",
-                            count - n,
-                            if count - n == 1 { "" } else { "s" }
-                        ),
-                        Ok(_) => String::from("Not sent"),
-                    };
-                    actions = actions.child(key(
-                        "send-review",
-                        send,
-                        Button::Primary,
-                        Op::Send(target.ok().cloned()),
-                        cx,
-                    ));
-                    footer = footer.child(
-                        actions.child(
-                            small()
-                                .id("review-outcome")
-                                .role(gpui::Role::Status)
-                                .aria_label(message.clone())
-                                .child(message),
-                        ),
-                    );
+                            keys.len()
+                        } else {
+                            0
+                        };
+                        let send = match kind {
+                            Kind::Spec => "Send answers",
+                            Kind::Audit => "Plan the accepted fixes",
+                            _ => "Tell the agent",
+                        };
+                        let target = self.send_status(r);
+                        let message = match target {
+                            Err(reason) => reason.into(),
+                            Ok(_) if edits.and_then(|e| e.message).is_some() => {
+                                edits.unwrap().message.unwrap().into()
+                            }
+                            Ok(_) if kind == Kind::Audit => {
+                                if count > n {
+                                    format!("{accepted} accepted, {} to decide", count - n)
+                                } else {
+                                    format!("{accepted} accepted")
+                                }
+                            }
+                            Ok(_) if kind == Kind::Spec && count > n => format!(
+                                "{} question{} still open. You can send what you have.",
+                                count - n,
+                                if count - n == 1 { "" } else { "s" }
+                            ),
+                            Ok(_) => String::from("Not sent"),
+                        };
+                        actions = actions.child(key(
+                            "send-review",
+                            send,
+                            Button::Primary,
+                            Op::Send(target.ok().cloned()),
+                            cx,
+                        ));
+                        footer = footer.child(
+                            actions.child(
+                                small()
+                                    .id("review-outcome")
+                                    .role(gpui::Role::Status)
+                                    .aria_label(message.clone())
+                                    .child(message),
+                            ),
+                        );
+                    }
                 }
             }
         }
@@ -415,6 +439,7 @@ impl Workbench {
         } else {
             nav.child(switch).child(div().flex_1())
         };
+        page = page.children(tally);
         let count = a.items.len();
         if structured && count > 1 && !r.review.list && kind == Kind::Audit {
             for (prev, icon, name) in [

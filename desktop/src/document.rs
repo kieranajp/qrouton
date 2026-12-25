@@ -246,7 +246,7 @@ impl Reader {
         let hit = self.hit;
         let raw = self.raw;
         let reading_page = !self.review.list && !self.review.plain && self.screen().is_some();
-        let old_item = self.item().map(|item| item.key.clone());
+        let mut relocated = None;
         let old_source = self.source.clone();
         let before = &old_source.artifact;
         let mut review = std::mem::take(&mut self.review);
@@ -279,17 +279,35 @@ impl Reader {
                     })
                 })
                 .collect();
-        } else if let Some(key) = old_item {
-            review.index = a
+        } else if let Some(old) = before.items.get(review.index) {
+            if let Some(n) = a
                 .items
                 .iter()
-                .position(|item| item.key == key)
-                .unwrap_or_else(|| {
-                    review.collapsed = self.review.collapsed;
-                    review.list = self.review.list;
-                    review.advance = None;
-                    self.review.index
-                });
+                .position(|item| item.key == old.key && item.title == old.title)
+            {
+                let item = &a.items[n];
+                if review.list && review.focus.is_some() {
+                    relocated = a.list_lines.get(n).copied();
+                } else if !review.list && !review.collapsed && item.lines.start != old.lines.start {
+                    relocated = Some(item.lines.start);
+                }
+                review.index = n;
+            } else {
+                let plain = review.plain;
+                review = review::Reading::first(a);
+                review.plain = plain;
+                if let Some(n) = a.items.iter().position(|i| i.group == old.group) {
+                    review.collapsed = true;
+                    review.index = n;
+                    relocated = a.list_lines.get(n).copied().or_else(|| {
+                        a.sections
+                            .iter()
+                            .find(|s| s.lines.contains(&a.items[n].lines.start))
+                            .map(|s| s.lines.start)
+                    });
+                }
+                relocated.get_or_insert(0);
+            }
         } else {
             review.index = review.index.min(a.sections.len().saturating_sub(1));
         }
@@ -315,6 +333,10 @@ impl Reader {
             self.reveal_hit.set(Some(hit.start));
             self.show_file(line);
             self.review.reveal(&self.source.artifact, line);
+            self.reveal(line);
+        } else if let Some(line) = relocated
+            && !self.review.plain
+        {
             self.reveal(line);
         } else if reading_page && self.review.list {
             self.reveal(0);
@@ -782,7 +804,13 @@ impl Workbench {
         let raw = reader.raw || doc.line > 0 || source.files.is_empty();
         let measure = || self.workspace.measurement.line(&reader.scroll, i);
         if markdown && let Some(el) = self.review_line(id, i, compact, cx) {
+            let disclosure = reader.structured() == Some(crate::artifacts::Kind::Audit)
+                && !reader.review.list
+                && reader
+                    .item()
+                    .is_some_and(|item| item.answer_line == Some(i));
             if selected
+                && !disclosure
                 && !(reader.review.list
                     && reader.structured().is_some()
                     && !source.artifact.screens.is_empty()

@@ -459,6 +459,23 @@ impl Artifact {
     pub fn item(&self, key: &str) -> Option<&Item> {
         self.items.iter().find(|item| item.key == key)
     }
+    pub(crate) fn group_target(&self, range: Range<usize>) -> (usize, Option<usize>) {
+        let mut open = range.clone().filter(|&n| !self.items[n].answered());
+        let next = open.next();
+        (
+            usize::from(next.is_some()) + open.count(),
+            next.or_else(|| range.into_iter().next()),
+        )
+    }
+    pub(crate) fn impact_group(&self, n: usize) -> Range<usize> {
+        let group = &self.items[n].group;
+        let start = self.items.iter().position(|i| i.group == *group).unwrap();
+        let size = self.items[start..]
+            .iter()
+            .take_while(|i| i.group == *group)
+            .count();
+        start..start + size
+    }
     pub fn can_send(&self) -> bool {
         match self.kind {
             Some(Kind::Audit) => self.items.iter().any(|item| item.saved.choice == "accept"),

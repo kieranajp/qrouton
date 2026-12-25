@@ -397,21 +397,67 @@ impl Render for Gallery {
                     ),
             )
             .child(activate(
-                Control::review_row(
+                Control::task_row(
                     "review",
                     "Turn on retries".into(),
                     "Done".into(),
                     false,
-                    Some(ui::TaskState::Done),
+                    ui::TaskState::Done,
                 ),
                 "Review",
             ))
+            .children([
+                activate(
+                    Control::task_row(
+                        "open-task",
+                        "Confirm retries arrive after the queue has drained and the worker has restarted".into(),
+                        String::new(),
+                        true,
+                        ui::TaskState::Open,
+                    ),
+                    "Open task",
+                ),
+                activate(
+                    Control::task_row(
+                        "skipped-task",
+                        "Restart the old worker".into(),
+                        "Not needed".into(),
+                        false,
+                        ui::TaskState::Skipped,
+                    ),
+                    "Skipped task",
+                ),
+                activate(
+                    Control::finding_row(
+                        "accepted-finding",
+                        "F1".into(),
+                        "Two copies of the backoff rule disagree".into(),
+                        "Accepted",
+                    ),
+                    "Accepted finding",
+                ),
+                activate(
+                    Control::finding_row(
+                        "open-finding",
+                        "F2".into(),
+                        "The queue test passes with the queue switched off".into(),
+                        "",
+                    ),
+                    "Open finding",
+                ),
+            ])
             .child(
                 row()
                     .child(activate(
-                        Control::number("finding", "1".into(), true),
-                        "Finding",
+                        Control::group_jump("jump-high", "High impact, 1 to decide".into(), "1 to decide".into()),
+                        "Jump to high impact",
                     ))
+                    .children(["accept", "", "defer", ""].into_iter().enumerate().map(|(i, choice)| {
+                        activate(
+                            Control::finding_number(("finding", i), (i + 1).to_string(), i == 1, choice),
+                            "Finding",
+                        )
+                    }))
                     .child(activate(
                         Control::button("save", "Save again", Button::Primary),
                         "Save again",

@@ -16,6 +16,7 @@ pub const FEEDBACK_DURATION: std::time::Duration = std::time::Duration::from_mil
 
 #[derive(Clone, Copy)]
 pub enum Button {
+    Accepted,
     Decided,
     Primary,
     Neutral,
@@ -118,7 +119,8 @@ pub fn checkbox(state: TaskState) -> Div {
             el.child(icon(Icon::Done, style.label).size(units(13.)))
         })
         .when(matches!(state, TaskState::Skipped), |el| {
-            el.child(icon(Icon::Minimize, style.label))
+            el.bg(rgb(RAISED))
+                .child(div().w(units(8.)).h(units(2.)).bg(rgb(QUIET)))
         })
 }
 
@@ -268,9 +270,18 @@ impl Key {
             Button::Primary => PRIMARY,
             Button::Strong => STRONG,
             Button::Selected => SELECTED,
-            Button::Decided => KeyStyle {
-                face: SELECTION,
+            Button::Accepted => KeyStyle {
+                face: 0x313d59,
+                hover: 0x3b496a,
+                edge: 0x252d42,
                 label: ACCENT_TEXT,
+                ..STANDARD
+            },
+            Button::Decided => KeyStyle {
+                face: 0x2e3145,
+                hover: MENU,
+                edge: 0x212436,
+                label: ON_KEY,
                 ..STANDARD
             },
             Button::Danger => DANGER,
@@ -455,16 +466,22 @@ impl RenderOnce for Action {
         if role != Role::ListBoxOption {
             let (handle, entered) =
                 window.with_global_id(gpui::Element::id(&body).unwrap(), |id, window| {
-                    window.with_element_state(id, |state: Option<(FocusHandle, bool)>, window| {
-                        let (handle, previous) = state.unwrap_or_else(|| {
+                    window.with_element_state(
+                        id,
+                        |state: Option<(Option<FocusHandle>, bool)>, window| {
+                            let (cached, previous) = state.unwrap_or_default();
+                            let tracked = focus.is_some();
+                            let handle = focus
+                                .or(cached)
+                                .unwrap_or_else(|| cx.focus_handle().tab_stop(true));
+                            focused = handle.is_focused(window);
+                            // A tracked handle can move to another row after a refresh.
                             (
-                                focus.unwrap_or_else(|| cx.focus_handle().tab_stop(true)),
-                                false,
+                                (handle.clone(), focused && !previous),
+                                ((!tracked).then_some(handle), focused),
                             )
-                        });
-                        focused = handle.is_focused(window);
-                        ((handle.clone(), focused && !previous), (handle, focused))
-                    })
+                        },
+                    )
                 });
             if enabled && let Some(menu) = menu {
                 menu.add(name, handle.clone());
@@ -783,42 +800,41 @@ impl Control {
                 .child(icon(Icon::Right, QUIET))
         })
     }
-    pub fn review_row(
+    pub fn task_row(
         id: impl Into<ElementId>,
         label: String,
         detail: String,
         selected: bool,
-        task: Option<TaskState>,
+        task: TaskState,
     ) -> Self {
         let name = match task {
-            Some(TaskState::Done) => format!("Done · {label}"),
-            Some(TaskState::Skipped) => format!("Not needed · {label}"),
-            _ => label.clone(),
+            TaskState::Done => format!("Done · {label}"),
+            TaskState::Skipped => format!("Not needed · {label}"),
+            TaskState::Open => label.clone(),
         };
+        let open = matches!(task, TaskState::Open);
         Self::new(id, name, Role::Button).content(|el| {
             el.h_auto()
-                .min_h(units(34.))
+                .min_h(units(if open { 44. } else { 34. }))
                 .w_full()
-                .py(units(7.))
+                .py(units(4.))
+                .px(units(14.))
                 .justify_start()
                 .whitespace_normal()
                 .aria_selected(selected)
-                .px(units(14.))
-                .when(selected && task.is_none(), |d| d.bg(rgb(EDGE)))
-                .children(task.map(checkbox))
+                .gap(units(13.))
+                .child(checkbox(task).w(units(16.)).h(units(17.)))
                 .child(
                     PROSE
                         .apply(div())
                         .flex_1()
                         .min_w_0()
-                        .when(matches!(task, Some(TaskState::Done)), |d| {
-                            d.line_through().text_color(rgb(DIM))
+                        .line_height(units(21.))
+                        .text_color(rgb(if open { STANDARD.label } else { QUIET }))
+                        .when(open && selected, |d| {
+                            d.font_weight(FontWeight::SEMIBOLD).text_color(rgb(BRIGHT))
                         })
-                        .when(
-                            matches!(task, Some(TaskState::Skipped))
-                                || task.is_none() && !detail.is_empty(),
-                            |d| d.text_color(rgb(DIM)),
-                        )
+                        .when(matches!(task, TaskState::Done), |d| d.line_through())
                         .child(label),
                 )
                 .when(!detail.is_empty(), |d| {
@@ -826,12 +842,9 @@ impl Control {
                         small()
                             .max_w(gpui::relative(0.45))
                             .truncate()
-                            .text_color(rgb(if selected { ACCENT_TEXT } else { DIM }))
+                            .text_color(rgb(DIM))
                             .child(detail),
                     )
-                })
-                .when(!selected && task.is_none(), |d| {
-                    d.child(icon(Icon::Right, QUIET))
                 })
         })
     }
@@ -844,11 +857,88 @@ impl Control {
             )
             .size(KeySize::Small)
     }
-    pub(crate) fn decided(mut self, decided: bool) -> Self {
-        if decided && let Some(key) = &mut self.key {
-            key.strength = Button::Decided;
-        }
-        self.content(|d| d.when(decided, |d| d.aria_description("Decided")))
+    pub fn finding_row(
+        id: impl Into<ElementId>,
+        key: String,
+        title: String,
+        caption: &'static str,
+    ) -> Self {
+        Self::new(id, format!("{key}    {title}"), Role::Button).content(|el| {
+            let tooltip: gpui::SharedString = title.clone().into();
+            el.w_full()
+                .h(units(36.))
+                .px(units(14.))
+                .gap(units(10.))
+                .tooltip(move |_, cx| cx.new(|_| Tooltip(tooltip.clone())).into())
+                .child(
+                    BODY.apply(mono(div()))
+                        .flex_none()
+                        .min_w(units(24.))
+                        .text_color(rgb(DIM))
+                        .child(key),
+                )
+                .child(
+                    PROSE
+                        .apply(div())
+                        .flex_1()
+                        .min_w_0()
+                        .truncate()
+                        .when(!caption.is_empty(), |d| d.text_color(rgb(QUIET)))
+                        .child(title),
+                )
+                .when(!caption.is_empty(), |d| {
+                    d.aria_description(caption).child(
+                        BODY.apply(div())
+                            .flex_none()
+                            .text_color(rgb(if caption == "Accepted" {
+                                ACCENT_TEXT
+                            } else {
+                                DIM
+                            }))
+                            .child(caption),
+                    )
+                })
+                .child(icon(Icon::Right, QUIET).size(units(13.)))
+        })
+    }
+    pub fn finding_number(
+        id: impl Into<ElementId>,
+        label: String,
+        selected: bool,
+        decision: &str,
+    ) -> Self {
+        let strength = match decision {
+            "accept" => Button::Accepted,
+            "" => Button::Neutral,
+            _ => Button::Decided,
+        };
+        let square = label.len() <= 3;
+        Self::new(id, label.clone(), Role::Button)
+            .content(|el| el.when(!decision.is_empty(), |d| d.aria_description("Decided")))
+            .key(
+                strength,
+                row().justify_center().child(
+                    SIDEBAR
+                        .apply(mono(div()))
+                        .font_weight(if selected {
+                            FontWeight::SEMIBOLD
+                        } else {
+                            FontWeight::MEDIUM
+                        })
+                        .child(label),
+                ),
+                square,
+            )
+            .size(KeySize::Small)
+            .selected(selected)
+    }
+    pub fn group_jump(id: impl Into<ElementId>, name: String, caption: String) -> Self {
+        Self::new(id, name, Role::Button).content(|el| {
+            el.h(units(KEY_SMALL))
+                .px(units(COMPACT))
+                .text_color(rgb(DIM))
+                .child(caption)
+        })
     }
     pub fn number(id: impl Into<ElementId>, caption: String, selected: bool) -> Self {
         Self::new(id, caption.clone(), Role::Button)

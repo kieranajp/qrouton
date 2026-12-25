@@ -1,5 +1,11 @@
 use super::*;
 use crate::{artifacts::Kind, field::Editor};
+impl Reader {
+    fn pointed(&self, line: usize) -> bool {
+        let doc = &self.source.doc;
+        doc.line > 0 && (doc.line..=doc.to.max(doc.line)).contains(&(line as i32 + 1))
+    }
+}
 impl Workbench {
     pub(super) fn document_control(
         &self,
@@ -16,11 +22,20 @@ impl Workbench {
     }
     fn finding_numbers(&self, id: &str, cx: &mut Context<Self>) -> Div {
         let r = &self.workspace.readers[id];
-        let mut numbers = row().w_full().flex_wrap().gap(units(KEY_GAP));
-        for (n, item) in r.source.artifact.items.iter().enumerate() {
+        let mut numbers = row().w_full().flex_wrap().gap(units(5.));
+        let mut findings: Vec<_> = r.source.artifact.items.iter().enumerate().collect();
+        findings.sort_by_key(|(_, item)| (item.key.len(), &item.key));
+        for (n, item) in findings {
             let selected = !r.review.list && n == r.review.index;
-            let number = Control::number(("finding", n), (n + 1).to_string(), selected)
-                .decided(item.answered() && !selected);
+            let mut number = Control::finding_number(
+                ("finding", n),
+                item.key[1..].into(),
+                selected,
+                &item.saved.choice,
+            );
+            if selected && let Some(focus) = &r.review.focus {
+                number = number.track(focus);
+            }
             numbers = numbers.child(self.document_control(id, number, Op::At(n), cx));
         }
         numbers
@@ -43,13 +58,13 @@ impl Workbench {
         } else {
             answer.note
         };
-        let button = Control::review_row(
-            ("review-line", i),
-            item.title.clone(),
-            detail,
-            open,
-            Some(state),
-        );
+        let mut button =
+            Control::task_row(("review-line", i), item.title.clone(), detail, open, state);
+        if (open || r.review.collapsed && r.review.index == n && r.task_group_line().is_none())
+            && let Some(focus) = &r.review.focus
+        {
+            button = button.track(focus);
+        }
         let mut card = column()
             .w_full()
             .child(self.document_control(id, button, Op::At(n), cx));
@@ -57,15 +72,14 @@ impl Workbench {
             let mut body = column()
                 .w_full()
                 .gap(units(10.))
-                .px(units(14.))
+                .pl(units(if self.work_width() < 500. { 14. } else { 43. }))
+                .pr(units(14.))
                 .pb(units(14.));
             for field in &item.fields {
                 let name = field.name.as_str();
                 let at = field.lines.start;
                 let span = r.source.lines[at].span.clone();
-                if !overlapping(&r.matches, &span).is_empty()
-                    || doc.line > 0 && (doc.line..=doc.to.max(doc.line)).contains(&(at as i32 + 1))
-                {
+                if !overlapping(&r.matches, &span).is_empty() || r.pointed(at) {
                     continue;
                 }
                 let value = field.value.as_str();
@@ -128,12 +142,12 @@ impl Workbench {
         card
     }
     fn item_row(&self, id: &str, n: usize, margin: f32, cx: &mut Context<Self>) -> Div {
-        let a = &self.workspace.readers[id].source.artifact;
+        let r = &self.workspace.readers[id];
+        let a = &r.source.artifact;
         let item = &a.items[n];
         let i = item.lines.start;
-        let kind = a.kind.unwrap();
         let mut body = column().w_full().px(units((margin - 14.).max(2.)));
-        if kind == Kind::Audit && n == 0 {
+        if n == 0 && a.title_line.is_none() {
             body = body.child(
                 column()
                     .px(units(14.))
@@ -141,34 +155,44 @@ impl Workbench {
                     .child(self.finding_numbers(id, cx)),
             );
         }
-        if kind == Kind::Audit && (n == 0 || a.items[n - 1].group != item.group) {
-            let undecided = a
-                .items
-                .iter()
-                .filter(|other| other.group == item.group && !other.answered())
-                .count();
+        if n == 0 || a.items[n - 1].group != item.group {
+            let (left, target) = a.group_target(a.impact_group(n));
+            let caption = if left == 0 {
+                "Decided".into()
+            } else {
+                format!("{left} to decide")
+            };
+            let jump = Control::group_jump(
+                ("impact", n),
+                format!("{} · {caption}", item.group),
+                caption,
+            );
             body = body.child(
                 row()
+                    .flex_wrap()
                     .px(units(14.))
                     .pt(units(18.))
-                    .child(heading(DIALOG_TITLE).child(item.group.clone()))
-                    .child(small().child(format!("{undecided} to decide"))),
+                    .child(heading(SESSION).child(item.group.clone()))
+                    .child(self.document_control(id, jump, Op::Jump(target.unwrap()), cx)),
             );
         }
         let caption = match item.saved.choice.as_str() {
             "accept" => "Accepted",
             "reject" => "Rejected",
             "defer" => "Deferred",
-            _ if item.answered() => "Answered",
             _ => "",
         };
-        let button = Control::review_row(
+        let mut button = Control::finding_row(
             ("review-line", i),
-            format!("{}    {}", item.key, item.title),
-            caption.into(),
-            false,
-            None,
+            item.key.clone(),
+            item.title.clone(),
+            caption,
         );
+        if r.review.index == n
+            && let Some(focus) = &r.review.focus
+        {
+            button = button.track(focus);
+        }
         body.child(self.document_control(id, button, Op::At(n), cx))
     }
     pub(super) fn review_line(
@@ -183,7 +207,7 @@ impl Workbench {
         let doc = &r.source.doc;
         let margin = if compact { 12. } else { READING_MARGIN };
         let hidden = || Some(div().h(units(0.)).into_any_element());
-        let mark = doc.line > 0 && (doc.line..=doc.to.max(doc.line)).contains(&(i as i32 + 1));
+        let mark = r.pointed(i);
         let hit = !overlapping(&r.matches, &r.source.lines[i].span).is_empty();
         if !mark && !hit && a.metadata.contains(&i) {
             return hidden();
@@ -210,23 +234,23 @@ impl Workbench {
             }
             match kind {
                 Kind::Todo => {
-                    let left = |range: Range<usize>| {
-                        a.items
-                            .iter()
-                            .filter(|item| range.contains(&item.lines.start) && !item.answered())
-                            .count()
-                    };
-                    if !mark && !hit {
+                    if !hit {
                         let group = a.sections.iter().find(|s| s.lines.start == i);
                         if a.title_line == Some(i) || group.is_some() {
-                            let n = left(group.map_or(0..usize::MAX, |s| s.lines.clone()));
+                            let range = group.map_or(0..a.items.len(), |s| {
+                                let start =
+                                    a.items.partition_point(|t| t.lines.start < s.lines.start);
+                                let end = a.items.partition_point(|t| t.lines.start < s.lines.end);
+                                start..end
+                            });
+                            let (n, target) = a.group_target(range);
                             let text = if n == 0 {
                                 "Nothing left to do".into()
                             } else {
                                 format!("{n} left")
                             };
                             let heading = if group.is_some() {
-                                heading(DIALOG_TITLE)
+                                heading(SESSION)
                             } else {
                                 title()
                             };
@@ -241,15 +265,37 @@ impl Workbench {
                                 },
                                 cx,
                             );
-                            let block = if group.is_some() { row() } else { column() };
+                            let block = if group.is_some() {
+                                row().flex_wrap()
+                            } else {
+                                column().items_start()
+                            };
+                            let count = if let Some(target) = target {
+                                let name = group.map_or("To-dos", |g| &g.title);
+                                let mut jump = Control::group_jump(
+                                    ("task-group", i),
+                                    format!("{name} · {text}"),
+                                    text,
+                                );
+                                if r.review.collapsed
+                                    && r.task_group_line() == Some(i)
+                                    && let Some(focus) = &r.review.focus
+                                {
+                                    jump = jump.track(focus);
+                                }
+                                self.document_control(id, jump, Op::Jump(target), cx)
+                                    .into_any_element()
+                            } else {
+                                small().child(text).into_any_element()
+                            };
                             return Some(
-                                block
+                                marked(block)
                                     .w_full()
                                     .px(units(margin))
                                     .pt(units(14.))
                                     .gap(units(GAP))
                                     .child(line)
-                                    .child(small().child(text))
+                                    .child(count)
                                     .into_any_element(),
                             );
                         }
@@ -282,6 +328,45 @@ impl Workbench {
                 }
                 Kind::Spec | Kind::Audit if !a.items.is_empty() => {
                     if r.review.list {
+                        if a.title_line == Some(i) && !hit && !mark {
+                            let title = self.page_row(
+                                Page::Document(id.into(), doc.hash.clone()),
+                                i,
+                                &r.source.blocks[i],
+                                title(),
+                                Marks {
+                                    selected: r.selection(),
+                                    ..Default::default()
+                                },
+                                cx,
+                            );
+                            let total = a.items.len();
+                            let done = a.items.iter().filter(|item| item.answered()).count();
+                            let summary = if total == done {
+                                format!("All {total} decided")
+                            } else {
+                                format!("{done} of {total} decided")
+                            };
+                            return Some(
+                                column()
+                                    .w_full()
+                                    .px(units(margin))
+                                    .gap(units(8.))
+                                    .child(self.finding_numbers(id, cx).mb(units(14.)))
+                                    .child(title)
+                                    .child(
+                                        PROSE
+                                            .apply(div())
+                                            .text_color(rgb(if total == done {
+                                                GREEN
+                                            } else {
+                                                QUIET
+                                            }))
+                                            .child(summary),
+                                    )
+                                    .into_any_element(),
+                            );
+                        }
                         if let Some(n) = a.items.iter().position(|item| item.lines.start == i) {
                             return Some(self.item_row(id, n, margin, cx).into_any_element());
                         }
@@ -307,11 +392,12 @@ impl Workbench {
                                 .gap(units(7.))
                                 .pt(units(8.));
                             if kind == Kind::Audit {
-                                body = body.child(self.finding_numbers(id, cx));
+                                body = body.child(self.finding_numbers(id, cx).mb(units(14.)));
                             }
                             if kind == Kind::Spec {
                                 body = body.child(self.question_heading(id, cx));
                             } else {
+                                let group = a.impact_group(index);
                                 body = body.child(
                                     row()
                                         .child(
@@ -322,8 +408,8 @@ impl Workbench {
                                         .child(small().child(format!(
                                             "{} · {} of {}",
                                             item.group,
-                                            index + 1,
-                                            a.items.len()
+                                            index - group.start + 1,
+                                            group.len()
                                         ))),
                                 );
                             }
@@ -331,6 +417,49 @@ impl Workbench {
                                 body.child(heading(READER_TITLE).child(item.title.clone()))
                                     .into_any_element(),
                             );
+                        }
+                        if kind == Kind::Audit {
+                            let reason = |f: &crate::artifacts::Field| {
+                                matches!(
+                                    f.name.as_str(),
+                                    "Tell" | "Behaviour risk" | "Impact" | "Confidence" | "Source"
+                                )
+                            };
+                            if item.answer_line == Some(i) {
+                                if mark {
+                                    return None;
+                                }
+                                if !item.fields.iter().any(reason) {
+                                    return hidden();
+                                }
+                                let toggle = Control::button(
+                                    "why-finding",
+                                    "Why it was flagged",
+                                    Button::Neutral,
+                                )
+                                .size(ui::KeySize::Small)
+                                .selected(r.review.reasons);
+                                return Some(
+                                    marked(row())
+                                        .px(units(margin))
+                                        .py(units(12.))
+                                        .child(self.document_control(id, toggle, Op::Reasons, cx))
+                                        .into_any_element(),
+                                );
+                            }
+                            if !r.review.reasons
+                                && item.answer_line.is_some_and(|at| {
+                                    !r.pointed(at)
+                                        && overlapping(&r.matches, &r.source.lines[at].span)
+                                            .is_empty()
+                                })
+                                && item
+                                    .fields
+                                    .iter()
+                                    .any(|f| reason(f) && f.lines.contains(&i))
+                            {
+                                return hidden();
+                            }
                         }
                         if let Some(field) = item.fields.iter().find(|f| f.lines.start == i) {
                             let span = r.source.lines[i].span.clone();
@@ -361,9 +490,7 @@ impl Workbench {
                                     }
                                     return Some(body.child(keys).into_any_element());
                                 }
-                                "Proposed fix" => {
-                                    body = body.child(heading(DIALOG_TITLE).child("Suggested fix"))
-                                }
+                                "Proposed fix" => body = body.child(small().child("Suggested fix")),
                                 "Evidence" | "Verdict" => (),
                                 _ => body = body.child(small().child(field.name.clone())),
                             }
@@ -460,7 +587,9 @@ impl Workbench {
             Some(Kind::Todo) => &[("skipped", "Not needed"), ("done", "Done")],
             _ => &[],
         };
-        note = note.child(small().child(label));
+        if options.is_empty() {
+            note = note.child(small().child(label));
+        }
         note = if matches!(&self.editor,Editor::Note{document,..} if document==id) {
             note.child(row().child(self.search_box(label, None, cx)))
         } else {
@@ -487,7 +616,13 @@ impl Workbench {
                     ),
                 );
             }
-            note = note.child(buttons);
+            let fields = row().w_full().flex_wrap();
+            let input = note.flex_1().min_w(units(132.));
+            return if r.source.artifact.kind == Some(Kind::Audit) {
+                fields.child(buttons).child(input)
+            } else {
+                fields.child(input).child(buttons)
+            };
         }
         note
     }

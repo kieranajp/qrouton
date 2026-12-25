@@ -325,6 +325,40 @@ mod tests {
     }
 
     #[gpui::test]
+    fn audit_disclosure_reports_no_hidden_lines_and_pointing_at_triage_reveals_reasons(
+        cx: &mut TestAppContext,
+    ) {
+        let mut w = ReviewWindow::open(cx);
+        let audit =
+            "## Duplicated\n### F8 — Retry\nImpact: high\nEvidence: Same check\nTriage: accept";
+        let updates = w.updates.clone();
+        let point = |line| {
+            updates.send_modify(|v| {
+                let d = Arc::make_mut(Arc::make_mut(v).documents.get_mut("work").unwrap());
+                d.kind = Some("AUDIT".into());
+                d.tells = vec!["Duplicated".into()];
+                d.hash = "audit".into();
+                d.text = audit.into();
+                d.line = line;
+            });
+        };
+        point(2);
+        w.cx.run_until_parked();
+        let hidden = w.visible_lines();
+        assert!(
+            hidden.iter().any(|r| r.line == 4 && r.to == 4),
+            "{hidden:?}"
+        );
+        point(5);
+        w.cx.run_until_parked();
+        let visible = w.visible_lines();
+        assert!(
+            visible.iter().any(|r| r.line <= 3 && r.to == 5),
+            "{visible:?}"
+        );
+    }
+
+    #[gpui::test]
     fn repeated_run_fields_report_only_the_commands_visible_in_a_tall_card(
         cx: &mut TestAppContext,
     ) {

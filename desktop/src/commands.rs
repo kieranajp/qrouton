@@ -573,7 +573,7 @@ impl Workbench {
                 self.popup = None;
                 self.copy_with_feedback(url.clone(), Copied::Link(url), cx);
             }
-            Review(id, _, op) => self.review_action(id, op, cx),
+            Review(id, _, op) => self.review_action(id, op, window, cx),
             Patch(id, _, op) => self.workspace.patch(&id, op),
             Search(_, step) => self.search(step, cx),
             EndFind(_) => self.dismiss(cx),
