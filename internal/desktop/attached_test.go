@@ -179,13 +179,13 @@ func (p *pausedAttach) Attach(ctx context.Context, req *qroutonv1.AttachRequest,
 func TestAReattachDoesNotUndoAResizeMadeBeforeItsReplay(t *testing.T) {
 	marker := filepath.Join(t.TempDir(), "size")
 	a := newAdapterWorkbench(t, "/bin/sh", "-c", `printf 'resize-marker\n'; `+sizeToMarker, "sh", marker)
+	gate := &pausedAttach{TerminalServiceClient: a.in.terminals.TerminalServiceClient, inflight: make(chan struct{}), release: make(chan struct{})}
+	a.in.terminals.TerminalServiceClient = gate
 	id := a.conversation(t)
 	term := &Term{terminals: a.in.terminals}
 	if err := term.Start(id, 80, 24); err != nil {
 		t.Fatal(err)
 	}
-	gate := &pausedAttach{TerminalServiceClient: a.in.terminals.TerminalServiceClient, inflight: make(chan struct{}), release: make(chan struct{})}
-	a.in.terminals.TerminalServiceClient = gate
 	release := stall(t, a.r)
 	overflow(a)
 	if err := term.Start(id, 100, 30); err != nil {
