@@ -495,10 +495,6 @@ impl Render for Gallery {
                             },
                         ),
                         "Switch session",
-                    ))
-                    .child(activate(
-                        Control::button("release", "Release", Button::Neutral).hint("shell".into()),
-                        "Release",
                     )),
             )
             .child(activate(

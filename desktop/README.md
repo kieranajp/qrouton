@@ -38,30 +38,18 @@ as an observer. A replacement opens the dashboard and discards pending input.
 Choose the session again to resume. After an intentional stop, launch a desktop
 again to start the daemon.
 
-## Join a running workbench
+## Open another window
 
-Start the session in Wails first. Keep Wails open if you want to pass control
-between windows.
-
-```sh
-./qrouton --desktop wails
-# Once the provider is running in Wails
-./qrouton --desktop gpui --attach
-```
-
-Select a loaded session to watch its provider. You can select and copy text
-while Wails keeps control. Choose **Take control** to type, paste or resize the
-provider terminal. Choose **Release** to give it back. A click only focuses a
-pane. **+ Shell** starts a separate shell in the real session. Switching
-panes releases the old one. Use **Take control** again when you return.
+Run `./qrouton --desktop gpui` again to join the same compatible daemon.
+Each window has **New session** and **Settings**. Selecting a running
+session leaves its current driver in control. You can also use **+ Shell**
+to start a separate shell in that session.
 
 Close the main window or choose **Quit** to leave the provider and shells running.
 The × on a shell tab closes the tab and can stop the process. Return to the
 open Wails window or run `./qrouton --desktop wails` and select the session.
 Plain `./qrouton` also opens Wails. Use it for account administration and workbench tabs that GPUI cannot display.
 
-Attach requires an existing compatible local daemon. It never presents a
-launch or starts a provider. It refuses runner overrides and ticket links.
 Observers follow the current terminal size when the daemon supplies it.
 The protocol lacks historical sizes, so replay after resize may wrap differently.
 
@@ -125,7 +113,7 @@ list differs from the initial list or the last confirmed update.
 ## Menus and window controls
 
 On Linux open **Main menu** at the top of the sidebar. On macOS use the
-system menu bar. Ctrl+, on Linux or ⌘, on macOS opens Settings in a separate window during normal use. Shell tabs have their own close
+system menu bar. Ctrl+, on Linux or ⌘, on macOS opens Settings in a separate window. Shell tabs have their own close
 button. Use your window manager’s close action on Linux or ⌘W on macOS to
 leave the whole workbench. Quit uses Ctrl+Shift+Q in a Linux terminal,
 Ctrl+Q elsewhere on Linux and ⌘Q on macOS.

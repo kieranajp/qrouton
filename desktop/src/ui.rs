@@ -575,10 +575,7 @@ impl Control {
         }
     }
     pub fn disabled(self) -> Action {
-        self.disabled_because("Unavailable")
-    }
-    pub(crate) fn disabled_because(self, reason: &'static str) -> Action {
-        self.content(|el| el.aria_description(reason).opacity(0.40))
+        self.content(|el| el.aria_description("Unavailable").opacity(0.40))
             .inert()
     }
     pub(crate) fn inert(self) -> Action {
@@ -1026,15 +1023,6 @@ impl Control {
     }
     pub fn shortcut(self, key: &'static str) -> Self {
         self.content(|el| el.aria_keyshortcuts(key))
-    }
-    pub fn hint(mut self, caption: String) -> Self {
-        self.key = self.key.map(|key| Key {
-            face: key
-                .face
-                .child(small().text_color(rgb(ON_KEY)).child(caption)),
-            ..key
-        });
-        self
     }
     pub fn icon(
         id: impl Into<ElementId>,

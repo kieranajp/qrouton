@@ -153,6 +153,7 @@ async fn snapshot_discards_stale_view_updates_but_keeps_sequence_gaps_and_resync
 #[tokio::test]
 async fn expired_client_gets_a_new_identity_and_keeps_its_session() {
     let mut session = Session::default();
+    session.view.mode = Mode::Fixture;
     let mut conn = session.connect(&socket()).await.unwrap();
     session.show(&mut conn, "orchard".into()).await.unwrap();
     let old = conn.identity.clone();
@@ -265,16 +266,9 @@ fn text(view: &View) -> String {
 }
 
 #[tokio::test]
-async fn attach_selects_only_loaded_sessions_and_never_starts_an_idle_provider() {
+async fn dashboard_leaves_saved_sessions_unloaded_until_selected() {
     const SOCKET: &str = "QROUTON_GPUI_IDLE";
-    let mut observer = Desktop::dashboard(SOCKET, Mode::Attach).await;
-    let rejected = observer.choose("harbour").await;
-    assert!(rejected.chrome.slug.is_empty());
-    assert!(
-        matches!(rejected.choice,Some(ChoiceResult::Rejected(reason)) if reason==qrouton_gpui::strings::UNLOADED)
-    );
-    assert!(rejected.panes.is_empty());
-
+    let mut observer = Desktop::dashboard(SOCKET, Mode::Normal).await;
     let mut loader = Session::default();
     let mut conn = loader
         .connect(&PathBuf::from(env::var_os(SOCKET).unwrap()))
@@ -287,17 +281,11 @@ async fn attach_selects_only_loaded_sessions_and_never_starts_an_idle_provider()
             .code(),
         Code::NotFound
     );
-    loader.show(&mut conn, "harbour".into()).await.unwrap();
-    let idle = observer.choose("harbour").await;
-    assert!(matches!(idle.choice, Some(ChoiceResult::Opened)));
-    assert!(!idle.current().unwrap().started);
+    let opened = observer.choose("harbour").await;
+    assert!(matches!(opened.choice, Some(ChoiceResult::Opened)));
+    observer.wait(|v| text(v).contains("started ")).await;
     let target = observer.target();
-    observer.send(Action::Activate(target.clone()));
-    observer.send(Action::TakeControl(target.clone()));
-    observer
-        .wait(|v| v.notice.as_deref() == Some(qrouton_gpui::strings::IDLE))
-        .await;
-    assert_eq!(observer.target().generation, 0);
+    assert_ne!(target.generation, 0);
     observer.shutdown().await;
     let listed = WindowServiceClient::new(conn.channel.clone())
         .list_terminals(conn.identity.request(v1::ListTerminalsRequest {
@@ -308,13 +296,15 @@ async fn attach_selects_only_loaded_sessions_and_never_starts_an_idle_provider()
         .into_inner();
     assert_eq!(listed.terminals.len(), 1);
     assert_eq!(listed.terminals[0].lifetime, target.lifetime);
-    assert!(listed.terminals[0].size.is_none());
+    assert!(listed.terminals[0].size.is_some());
 }
 
 #[tokio::test]
-async fn explicit_takeover_fences_stale_input_and_reopening_observes_the_same_child() {
+async fn closing_a_second_window_returns_control_without_restarting_the_provider() {
     const SOCKET: &str = "QROUTON_GPUI_HANDOFF";
-    let mut owner = Desktop::open(SOCKET, "harbour").await;
+    let mut owner = Desktop::dashboard(SOCKET, Mode::Normal).await;
+    owner.choose("harbour").await;
+    owner.wait(|v| text(v).contains("started ")).await;
     let driver = owner.target();
     let pid: u32 = text(&owner.views.borrow())
         .split_whitespace()
@@ -322,57 +312,36 @@ async fn explicit_takeover_fences_stale_input_and_reopening_observes_the_same_ch
         .unwrap()
         .parse()
         .unwrap();
-    let mut guest = Desktop::dashboard(SOCKET, Mode::Attach).await;
+    let mut guest = Desktop::dashboard(SOCKET, Mode::Normal).await;
     guest.choose("harbour").await;
     guest
         .wait(|v| text(v).contains(&format!("started {pid}")))
         .await;
     let watching = guest.target();
     assert_eq!(watching.generation, 0);
-    guest.send(Action::Activate(watching.clone()));
-    guest.send(Action::Write(watching.clone(), b"forbidden\r".to_vec()));
-    guest.wait(|v| v.notice.is_some()).await;
     assert_eq!(owner.target(), driver);
-    assert_eq!(guest.target(), watching);
-
-    guest.send(Action::TakeControl(watching.clone()));
+    guest.send(Action::Click(watching));
     guest.wait(|v| v.current().unwrap().writable()).await;
     owner.wait(|v| !v.current().unwrap().writable()).await;
     let first = guest.target();
     assert_eq!(first.generation, driver.generation + 1);
-    guest.send(Action::Release(first.clone()));
-    guest
-        .wait(|v| v.current().unwrap().target.revision > first.revision)
-        .await;
-    let watching = guest.target();
-    assert_eq!(watching.generation, 0);
-    guest.send(Action::Activate(watching.clone()));
-    guest.send(Action::Write(watching.clone(), b"forbidden\r".to_vec()));
-    guest.wait(|v| v.notice.is_some()).await;
-    assert_eq!(guest.target(), watching);
-    guest.send(Action::TakeControl(watching));
-    guest.wait(|v| v.current().unwrap().writable()).await;
-    let second = guest.target();
-    assert!(second.generation > first.generation);
-    guest.send(Action::Release(first.clone()));
-    guest.send(Action::Write(first, b"stale\r".to_vec()));
-    guest.wait(|v| v.notice.is_some()).await;
-    guest.send(Action::Write(second, b"handoff\r".to_vec()));
+    owner.send(Action::Write(driver, b"stale\r".to_vec()));
+    owner.wait(|v| v.notice.is_some()).await;
+    guest.send(Action::Write(first, b"handoff\r".to_vec()));
     let output = owner
         .wait(|v| text(v).contains(&format!("child {pid} received handoff")))
         .await;
     assert!(!text(&output).contains("stale"));
-    assert!(!text(&output).contains("forbidden"));
     guest.shutdown().await;
 
-    let mut reopened = Desktop::dashboard(SOCKET, Mode::Attach).await;
+    owner.send(Action::Activate(owner.target()));
+    owner.wait(|v| v.current().unwrap().writable()).await;
+    let mut reopened = Desktop::dashboard(SOCKET, Mode::Normal).await;
     reopened.choose("harbour").await;
     reopened
         .wait(|v| text(v).contains("received handoff"))
         .await;
     assert_eq!(reopened.target().generation, 0);
-    owner.send(Action::Activate(owner.target()));
-    owner.wait(|v| v.current().unwrap().writable()).await;
     owner.send(Action::Write(owner.target(), b"returned\r".to_vec()));
     reopened
         .wait(|v| text(v).contains(&format!("child {pid} received returned")))
@@ -466,10 +435,10 @@ async fn retry_during_grace_releases_the_retained_grant_and_resumes_as_observer(
     let mut owner = Desktop::open(SOCKET, "harbour").await;
     let path = PathBuf::from(env::var_os(SOCKET).unwrap());
     let (relay, bridge) = forward(&path);
-    let mut guest = Desktop::connect(relay.clone(), Mode::Attach).await;
+    let mut guest = Desktop::connect(relay.clone(), Mode::Normal).await;
     guest.choose("harbour").await;
     guest.wait(|v| text(v).contains("started ")).await;
-    guest.send(Action::TakeControl(guest.target()));
+    guest.send(Action::Click(guest.target()));
     guest.wait(|v| v.current().unwrap().writable()).await;
     owner.wait(|v| !v.current().unwrap().writable()).await;
     let previous = guest.target();
@@ -779,7 +748,7 @@ async fn nested_agent_activity_and_repository_roles_survive_a_snapshot() {
             .iter()
             .any(|r| r.role == "reference" && r.name.ends_with("gateway"))
     );
-    let mut observer = Desktop::dashboard(SOCKET, Mode::Attach).await;
+    let mut observer = Desktop::dashboard(SOCKET, Mode::Normal).await;
     let snapshot = observer.choose("harbour").await;
     assert!(
         snapshot
@@ -788,7 +757,7 @@ async fn nested_agent_activity_and_repository_roles_survive_a_snapshot() {
             .iter()
             .any(|node| node.id == "retry" && node.parent == "refunds")
     );
-    let rejected = observer.choose("orchard").await;
+    let rejected = observer.choose("missing").await;
     assert_eq!(rejected.chrome.slug, "harbour");
     assert!(matches!(rejected.choice, Some(ChoiceResult::Rejected(_))));
     assert_eq!(
@@ -1087,7 +1056,7 @@ async fn zoom_is_private_and_keeps_the_same_provider_grant() {
     use qrouton_gpui::session::Zoom;
     const SOCKET: &str = "QROUTON_GPUI_SCALE";
     let mut driver = Desktop::open(SOCKET, "harbour").await;
-    let mut observer = Desktop::dashboard(SOCKET, Mode::Attach).await;
+    let mut observer = Desktop::dashboard(SOCKET, Mode::Normal).await;
     let initial = observer.choose("harbour").await.ui_scale.unwrap();
     let grant = driver.target();
     driver.send(Action::Zoom(Zoom::In));
@@ -1166,11 +1135,11 @@ async fn concurrent_review_preserves_drafts_rejects_stale_saves_and_sends_only_w
             note: "Local".into(),
         },
     );
-    let mut right = Desktop::dashboard(SOCKET, Mode::Attach).await;
+    let mut right = Desktop::dashboard(SOCKET, Mode::Normal).await;
     right.choose("harbour").await;
     let (other, shared) = right.review_document("S1").await;
     assert_eq!(id, shared);
-    assert!(other.conversation().is_none());
+    assert_eq!(other.conversation().unwrap().generation, 0);
     let theirs = doc.text.replace("Answer:", "Answer: B");
     let hash = right
         .commands
@@ -1405,7 +1374,7 @@ async fn concurrent_review_preserves_drafts_rejects_stale_saves_and_sends_only_w
             .unwrap();
         right.wait(|v| v.documents[&id].text == removed).await;
         right.shutdown().await;
-        right = Desktop::dashboard(SOCKET, Mode::Attach).await;
+        right = Desktop::dashboard(SOCKET, Mode::Normal).await;
         right.choose("harbour").await;
         let reopened = right
             .wait(|v| v.documents.get(&id).is_some_and(|d| d.text == removed))
@@ -1799,4 +1768,22 @@ async fn first_run_ticket_ownership_empty_session_clone_retry_roles_and_cleanup(
         .await
         .unwrap();
     desktop.shutdown().await;
+}
+
+#[test]
+fn raw_socket_arguments_cannot_open_an_unlaunched_desktop() {
+    let dir = tempfile::tempdir().unwrap();
+    let socket = dir.path().join("host.grpc");
+    for name in [None, Some("window-1")] {
+        let output = std::process::Command::new(env!("CARGO_BIN_EXE_qrouton-gpui"))
+            .arg(&socket)
+            .args(name)
+            .output()
+            .unwrap();
+        assert!(!output.status.success());
+        assert_eq!(
+            String::from_utf8_lossy(&output.stderr).trim(),
+            qrouton_gpui::strings::USAGE
+        );
+    }
 }

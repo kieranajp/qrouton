@@ -5,16 +5,11 @@ use qrouton_rpc::{
 };
 use tonic::Status;
 
-pub(super) struct Selection {
-    pub id: String,
-    pub new_shell: bool,
-}
-
 pub(super) async fn apply(
     conn: &mut Connection,
     view: &mut View,
     action: Action,
-) -> Result<Option<Selection>, Status> {
+) -> Result<Option<String>, Status> {
     let result = execute(conn, view, action).await;
     view.command_result(result).map(Option::flatten)
 }
@@ -23,7 +18,7 @@ async fn execute(
     conn: &mut Connection,
     view: &View,
     action: Action,
-) -> Result<Option<Selection>, Status> {
+) -> Result<Option<String>, Status> {
     let mut api = WindowServiceClient::new(conn.channel.clone());
     let session = view.chrome.slug.clone();
     let new_shell = matches!(action, Action::NewShell);
@@ -69,5 +64,5 @@ async fn execute(
             .tabs
             .iter()
             .any(|t| t.id == id && t.kind == "terminal" && t.icon == "shell");
-    Ok(shell.then_some(Selection { id, new_shell }))
+    Ok(shell.then_some(id))
 }

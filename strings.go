@@ -15,8 +15,6 @@ const (
 	desktopGPUI      = "gpui"
 	desktopWails     = "wails"
 	desktopFlagUsage = "desktop to open (wails or gpui)"
-	attachFlag       = "attach"
-	attachFlagUsage  = "join a running workbench with --desktop gpui"
 	gpuiEndpointFlag = "gpui-endpoint"
 	gpuiName         = "qrouton-gpui"
 	gpuiSubject      = "the GPUI desktop"

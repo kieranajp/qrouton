@@ -1,4 +1,4 @@
-use crate::session::{Action, Mode};
+use crate::session::Action;
 use crate::terminal::{Pane, Size, Target, palette};
 use crate::window::Workbench;
 use alacritty_terminal::{
@@ -201,8 +201,8 @@ pub fn grid(
     let menu_target = target.clone();
     let selecting_target = target.clone();
     let up_target = target.clone();
-    let take = workbench.view.mode != Mode::Attach && pane.ready() && !pane.writable();
-    let input = typing && pane.accepts_input(workbench.view.mode);
+    let take = pane.ready() && !pane.writable();
+    let input = typing && pane.accepts_input();
     let screen = pane.screen.clone();
     let selecting = screen.clone();
     let scrolling = screen.clone();

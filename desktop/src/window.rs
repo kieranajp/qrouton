@@ -664,7 +664,6 @@ impl Workbench {
             && self.popup.is_none()
     }
     fn terminal(&self, p: &Pane, cx: &mut Context<Self>) -> Div {
-        let active = self.view.active == p.target.id;
         let mut body = column().flex_1().bg(rgb(p.ground)).overflow_hidden();
         if let Some(code) = p.exit {
             body = body.child(
@@ -680,30 +679,6 @@ impl Workbench {
                 .px_4()
                 .pt_2(),
             );
-        } else if self.view.mode == Mode::Attach && active && !p.writable() {
-            let mut banner = row()
-                .flex_none()
-                .px(units(12.))
-                .py_2()
-                .bg(rgb(CHROME))
-                .border_b_1()
-                .border_color(rgb(LINE))
-                .child(icon(Icon::Lock, QUIET));
-            let hint = if p.started {
-                "Read only. You can copy text. Take control to type or paste."
-            } else {
-                strings::IDLE
-            };
-            banner = banner.child(small().flex_1().min_w_0().child(hint));
-            if p.ready() {
-                let target = p.target.clone();
-                banner = banner.child(self.bind(
-                    Control::button(format!("take-{target:?}"), strings::TAKE, Button::Neutral),
-                    Intent::Take(target),
-                    cx,
-                ));
-            }
-            body = body.child(banner);
         }
         body.child(
             column()
@@ -734,12 +709,7 @@ impl Workbench {
             .find(|(s, _)| s.slug == c.slug)
             .map(|(_, row)| row.name.clone())
             .unwrap_or_else(|| c.slug.clone().into());
-        let release_target = self
-            .view
-            .current()
-            .filter(|p| self.view.mode == Mode::Attach && p.ready() && p.writable());
-        let controls_width = if c.mode == "RPI" { 320. } else { 170. }
-            + if release_target.is_some() { 150. } else { 0. };
+        let controls_width = if c.mode == "RPI" { 320. } else { 170. };
         let inline = width >= controls_width + 330.;
         let bar = row()
             .flex_none()
@@ -868,7 +838,7 @@ impl Workbench {
             }
         }
         let provider = self.provider().to_owned();
-        let mut controls = row()
+        let controls = row()
             .gap(units(MAIN_GAP))
             .when_else(
                 inline,
@@ -885,10 +855,7 @@ impl Workbench {
                     .id("provider-name")
                     .when(
                         self.typing(&c.terminal)
-                            && self
-                                .view
-                                .current()
-                                .is_some_and(|p| p.accepts_input(self.view.mode)),
+                            && self.view.current().is_some_and(|p| p.accepts_input()),
                         |d| {
                             d.text_color(rgb(TEXT))
                                 .font_weight(gpui::FontWeight::MEDIUM)
@@ -897,19 +864,6 @@ impl Workbench {
                     .child(provider.clone())
                     .tooltip(move |_, cx| cx.new(|_| ui::Tooltip(provider.clone().into())).into()),
             );
-        if let Some(pane) = release_target {
-            let target = pane.target.clone();
-            let mut release = Control::button(
-                format!("release-{target:?}"),
-                strings::RELEASE,
-                Button::Neutral,
-            )
-            .size(ui::KeySize::Small);
-            if target.id != c.terminal {
-                release = release.hint("shell".into());
-            }
-            controls = controls.child(self.bind(release, Intent::Release(target), cx));
-        }
         let (bar, second) = if inline {
             (bar.child(controls).child(documents), None)
         } else {
@@ -933,7 +887,7 @@ impl Workbench {
             let info = if self.view.mode == Mode::Normal {
                 "No active provider. Use Session Actions to reload the session."
             } else {
-                strings::NOT_RUNNING
+                "No active provider."
             };
             left = left.child(div().p_4().child(info));
         }
@@ -1146,8 +1100,6 @@ impl Render for Workbench {
                     .child(title().child(strings::DASHBOARD))
                     .child(if self.view.chrome.sessions.is_empty() {
                         strings::EMPTY
-                    } else if self.view.mode == crate::session::Mode::Attach {
-                        strings::ATTACH_HINT
                     } else {
                         strings::PICK
                     })

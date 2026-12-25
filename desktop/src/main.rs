@@ -60,8 +60,6 @@ fn main() -> ExitCode {
             Some(name),
             notice.to_str().filter(|n| !n.is_empty()).map(str::to_owned),
         ),
-        [socket, name] => (socket, Mode::Attach, Some(name), None),
-        [socket] => (socket, Mode::Attach, None, None),
         _ => {
             eprintln!("{}", strings::USAGE);
             return ExitCode::FAILURE;
@@ -78,7 +76,7 @@ fn main() -> ExitCode {
     };
     let state = match mode {
         Mode::Fixture => socket.parent().map(|dir| dir.join("gpui-state")),
-        Mode::Attach | Mode::Normal => dirs::state_dir()
+        Mode::Normal => dirs::state_dir()
             .or_else(dirs::data_local_dir)
             .map(|dir| dir.join("qrouton/gpui")),
     };

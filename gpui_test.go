@@ -3,39 +3,20 @@
 package main
 
 import (
-	"context"
 	"errors"
-	"fmt"
 	"net"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"strings"
-	"sync/atomic"
 	"testing"
 
-	"github.com/kieranajp/qrouton/internal/api"
 	v1 "github.com/kieranajp/qrouton/internal/api/gen/qrouton/v1"
 	"github.com/kieranajp/qrouton/internal/config"
 	"github.com/kieranajp/qrouton/internal/workbench"
-	"google.golang.org/grpc"
-	"google.golang.org/grpc/codes"
-	"google.golang.org/grpc/status"
 )
 
 const unknownRunnerFlag = "flag provided but not defined: -runner"
-
-type attachProbe struct {
-	v1.UnimplementedWorkbenchServiceServer
-	compatible atomic.Bool
-}
-
-func (p *attachProbe) Hello(_ context.Context, req *v1.HelloRequest) (*v1.HelloResponse, error) {
-	if !p.compatible.Load() || req.Protocol != api.ProtocolVersion || len(req.Capabilities) != 0 {
-		return nil, status.Error(codes.FailedPrecondition, "incompatible daemon")
-	}
-	return &v1.HelloResponse{Protocol: api.ProtocolVersion, ClientId: "gpui"}, nil
-}
 
 func (in *install) gpuiLauncher(t *testing.T) string {
 	t.Helper()
@@ -50,118 +31,60 @@ func (in *install) gpuiLauncher(t *testing.T) string {
 	return bin
 }
 
-// Attaching may only probe Hello and launch its own sibling, even under contention.
-func TestGPUIAttach(t *testing.T) {
+func TestGPUIRejectsRemovedFlagAndUntrustedCompanionBeforeStartup(t *testing.T) {
 	in := newInstall(t)
 	bin := in.gpuiLauncher(t)
-	t.Setenv("PATH", in.sockets)
-	run := func(extra ...string) error {
-		args := append([]string{"--desktop", "gpui", "--attach"}, extra...)
-		output, err := exec.CommandContext(t.Context(), bin, args...).CombinedOutput()
-		if err != nil {
-			return fmt.Errorf("%w: %s", err, output)
+	if err := os.Symlink("/bin/true", filepath.Join(in.sockets, gpuiName)); err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct{ arg, want string }{
+		{"--attach", "flag provided but not defined: -attach"},
+		{"octopus", errGPUIUnsupported.Error()},
+		{"", errGPUIBinary.Error()},
+	} {
+		args := []string{"--desktop", "gpui"}
+		if tc.arg != "" {
+			args = append(args, tc.arg)
 		}
-		return nil
-	}
-	refuse := func(want error, extra ...string) {
-		t.Helper()
-		if err := run(extra...); err == nil || !strings.Contains(err.Error(), want.Error()) {
-			t.Fatalf("attach %v = %v, want %v", extra, err, want)
+		if out, err := exec.CommandContext(t.Context(), bin, args...).CombinedOutput(); err == nil || !strings.Contains(string(out), tc.want) {
+			t.Fatalf("%v = %q, %v, want %q", args, out, err, tc.want)
 		}
 	}
-	for _, option := range []string{"--ticket=T-1", "--linear-issue=T-1", "octopus", "agent", "internal", "possess"} {
-		refuse(errGPUIAttachOptions, option)
-	}
-	if err := run("--runner=codex"); err == nil || !strings.Contains(err.Error(), unknownRunnerFlag) {
-		t.Fatalf("attach accepted the private runner flag or misreported it: %v", err)
-	}
-	refuse(errGPUIAbsent)
 	if d := workbench.Discover(); d.Socket != "" || d.Legacy {
 		t.Fatal("started a daemon")
 	}
-	socket, err := workbench.NewSocketPath()
-	if err != nil {
-		t.Fatal(err)
-	}
-	listener, err := net.Listen("unix", socket)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer listener.Close()
-	var launches atomic.Int32
-	go func() {
-		for {
-			conn, err := listener.Accept()
-			if err != nil {
-				return
-			}
-			if n, _ := conn.Read(make([]byte, 1)); n != 0 {
-				launches.Add(1)
-			}
-			conn.Close()
-		}
-	}()
-	refuse(errGPUILegacy)
-	if err = workbench.Publish(socket); err != nil {
-		t.Fatal(err)
-	}
-	defer workbench.Unpublish(socket)
-	rpc, err := net.Listen("unix", workbench.GRPCPath(socket))
-	if err != nil {
-		t.Fatal(err)
-	}
-	server := grpc.NewServer()
-	probe := new(attachProbe)
-	v1.RegisterWorkbenchServiceServer(server, probe)
-	go server.Serve(rpc)
-	defer server.Stop()
-	refuse(errGPUIHandshake)
-	probe.compatible.Store(true)
-	refuse(errGPUIBinary)
+}
+
+func TestGPUIConcurrentWindowsShareOneDaemonWithSeparateReadinessFiles(t *testing.T) {
+	in := newInstall(t)
+	bin := in.gpuiLauncher(t)
 	stub := filepath.Join(in.sockets, gpuiName)
-	if err = os.Symlink("/bin/true", stub); err != nil {
-		t.Fatal(err)
-	}
-	refuse(errGPUIBinary)
-	if err = os.Remove(stub); err != nil {
-		t.Fatal(err)
-	}
 	script := `#!/bin/sh
-[ "$#" = 2 ] && [ "$1" = "$EXPECTED" ] && [ -f "${1%/*}/$2" ] || exit 3
-printf '%s\n' "$2" >> "$0.calls"
+[ "$#" = 4 ] && [ "$3" = --start ] && [ -f "${1%/*}/$2" ] || exit 3
+printf '%s %s\n' "$1" "$2" >> "$0.calls"
 printf 1 > "${1%/*}/$2"
 `
-	if err = os.WriteFile(stub, []byte(script), 0o700); err != nil {
+	if err := os.WriteFile(stub, []byte(script), 0700); err != nil {
 		t.Fatal(err)
 	}
-	t.Setenv("EXPECTED", workbench.GRPCPath(socket))
 	done := make(chan error, 2)
 	for range 2 {
-		go func() { done <- run() }()
+		go func() { done <- exec.CommandContext(t.Context(), bin, "--desktop", "gpui").Run() }()
 	}
 	for range 2 {
 		if err := <-done; err != nil {
-			t.Fatal(err)
+			t.Error(err)
 		}
 	}
 	calls, err := os.ReadFile(stub + ".calls")
-	names := strings.Fields(string(calls))
-	if err != nil || len(names) != 2 || names[0] == names[1] || launches.Load() != 0 {
-		t.Fatalf("window calls %q, launches %d: %v", calls, launches.Load(), err)
-	}
-	if err = os.Chmod(in.sockets, 0o777); err != nil {
-		t.Fatal(err)
-	}
-	refuse(workbench.ErrUnsafeSocket)
-	if err = os.Chmod(in.sockets, 0o700); err != nil {
-		t.Fatal(err)
-	}
-	if !workbench.Published(socket) {
-		t.Fatal("lost published daemon")
+	fields := strings.Fields(string(calls))
+	endpoint := workbench.Discover().GRPC
+	if err != nil || len(fields) != 4 || fields[0] != endpoint || fields[2] != endpoint || fields[1] == fields[3] {
+		t.Fatalf("window calls %q, endpoint %q: %v", calls, endpoint, err)
 	}
 }
 
-func TestGPUIAttachRejectsLinkedDirectoriesAndSockets(t *testing.T) {
+func TestGPUIEndpointRejectsLinkedDirectoriesAndSockets(t *testing.T) {
 	in := newInstall(t)
 	socket, err := workbench.NewSocketPath()
 	if err != nil {

@@ -39,7 +39,6 @@ pub const DESKTOP: Caller = Caller {
 #[derive(Clone, Copy, PartialEq, Eq, Default)]
 pub enum Mode {
     #[default]
-    Attach,
     Normal,
     Fixture,
 }
@@ -379,8 +378,6 @@ pub enum Action {
     Zoom(Zoom),
     Activate(Target),
     Click(Target),
-    TakeControl(Target),
-    Release(Target),
     Write(Target, Vec<u8>),
     NewShell,
     Select(String),
@@ -523,21 +520,14 @@ impl Session {
             | Action::Close(_)) => {
                 if let Some(selected) = windows::apply(conn, &mut self.view, action).await? {
                     self.snapshot(conn, None, false).await?;
-                    let sync = if selected.new_shell {
-                        Sync::NewShell
-                    } else {
-                        Sync::Update
-                    };
                     self.terminals
-                        .sync(conn, &mut self.view, sync, Some(&selected.id))
+                        .sync(conn, &mut self.view, Sync::Update, Some(&selected))
                         .await?;
                 }
             }
             action @ (Action::Activate(_)
             | Action::Click(_)
             | Action::Review(_, Review::Send(_))
-            | Action::TakeControl(_)
-            | Action::Release(_)
             | Action::Write(..)) => {
                 self.terminals
                     .action(conn, &mut self.view, cmd.scope, action)
@@ -614,7 +604,6 @@ impl Session {
             }
             _ if slug.is_empty() => self.snapshot(conn, Some(slug), true).await,
             Mode::Normal | Mode::Fixture => self.show(conn, slug).await,
-            Mode::Attach => self.snapshot(conn, Some(slug), true).await,
         };
         if let Err(error) = result {
             // Show can report an application refusal as Unknown. Verify the old view still owns the connection.
@@ -629,7 +618,6 @@ impl Session {
                 return Err(error);
             }
             let reason = match error.code() {
-                Code::NotFound if self.view.mode == Mode::Attach => strings::UNLOADED.into(),
                 Code::NotFound => "This session is no longer available.".into(),
                 _ => error.message().to_owned(),
             };
@@ -886,7 +874,7 @@ mod tests {
     #[tokio::test]
     async fn a_selection_queued_during_disconnect_does_not_trigger_a_retry() {
         let (commands, mut updates, worker) =
-            channels(std::path::PathBuf::new().into(), Mode::Attach);
+            channels(std::path::PathBuf::new().into(), Mode::Normal);
         let mut visible = View::default();
         commands
             .choices

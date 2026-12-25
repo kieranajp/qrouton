@@ -917,48 +917,13 @@ fn held_copy_path_cannot_copy_a_replacement_in_the_same_tab(cx: &mut TestAppCont
 }
 
 #[gpui::test]
-fn held_enter_cannot_release_a_replacement_grant(cx: &mut TestAppContext) {
-    let (_root, sender, cx) = setup(cx);
-    cx.simulate_accessibility_activation();
-    let mut term = Terminal::new("provider".into(), "one".into(), Size::default());
-    term.output(&qrouton_rpc::v1::TerminalOutput {
-        terminal_id: "provider".into(),
-        lifetime: "one".into(),
-        data: vec![b'x'],
-        replay: true,
-        ..Default::default()
-    });
-    term.pane.target.generation = 3;
-    sender.send_modify(|v| v.panes[0] = term.pane);
-    cx.run_until_parked();
-    tree(cx);
-    cx.simulate_keystrokes("f6");
-    tab_to(cx, "Release");
-    cx.simulate_keystrokes("enter");
-    sender.send_modify(|v| v.panes[0].target.generation += 1);
-    cx.run_until_parked();
-    tree(cx);
-    cx.simulate_event(gpui::KeyUpEvent {
-        keystroke: Keystroke::parse("enter").unwrap(),
-    });
-    assert_eq!(focused(cx), qrouton_gpui::strings::TITLE);
-    assert!(cx.debug_bounds("workbench-notice").is_none());
-    cx.simulate_keystrokes("f6");
-    tab_to(cx, "Release");
-    press(cx, "enter");
-    tree(cx);
-    assert!(cx.debug_bounds("workbench-notice").is_some());
-}
-
-#[gpui::test]
-fn observer_menu_keeps_copy_and_excludes_unavailable_paste_from_click_and_traversal(
+fn idle_terminal_menu_keeps_copy_and_excludes_unavailable_paste_from_click_and_traversal(
     cx: &mut TestAppContext,
 ) {
     let (_root, sender, cx) = setup(cx);
     cx.simulate_accessibility_activation();
     sender.send_modify(|v| {
         v.panes[0].target.generation = 0;
-        v.panes[0].started = true;
     });
     cx.run_until_parked();
     tree(cx);
@@ -967,10 +932,7 @@ fn observer_menu_keeps_copy_and_excludes_unavailable_paste_from_click_and_traver
     cx.simulate_mouse_up(pos, gpui::MouseButton::Right, Default::default());
     let t = tree(cx);
     let paste = accessible(&t, "MenuItem", "Paste");
-    assert_eq!(
-        paste["description"],
-        "Take control of the terminal to paste"
-    );
+    assert_eq!(paste["description"], "Unavailable");
     assert!(paste["on_action"].is_null());
     click(cx, "Paste");
     cx.simulate_keystrokes("tab");
@@ -2050,7 +2012,7 @@ fn main_menu_switch_matches_the_shortcut_and_escape_restores_the_invoking_key(
     cx.simulate_keystrokes("f");
     assert_eq!(focused(cx), "Full screen");
     cx.simulate_keystrokes("up");
-    assert_eq!(focused(cx), "Settings in Wails…");
+    assert_eq!(focused(cx), "Settings…");
     cx.simulate_keystrokes("escape");
     assert_eq!(focused(cx), "Main menu");
     cx.simulate_keystrokes("ctrl-k");
@@ -2058,7 +2020,9 @@ fn main_menu_switch_matches_the_shortcut_and_escape_restores_the_invoking_key(
 }
 
 #[gpui::test]
-fn native_edit_actions_follow_the_field_and_never_paste_into_an_observer(cx: &mut TestAppContext) {
+fn native_edit_actions_follow_the_field_and_never_paste_into_an_idle_terminal(
+    cx: &mut TestAppContext,
+) {
     use qrouton_gpui::platform;
     let (root, sender, cx) = setup(cx);
     cx.update(|window, cx| {
@@ -2066,9 +2030,10 @@ fn native_edit_actions_follow_the_field_and_never_paste_into_an_observer(cx: &mu
         window.refresh();
     });
     cx.run_until_parked();
-    cx.dispatch_action(platform::Settings);
-    cx.run_until_parked();
-    click(cx, "dismiss-info");
+    cx.update(|window, cx| {
+        assert!(window.is_action_available(&platform::Settings, cx));
+        assert!(window.is_action_available(&platform::NewSession, cx));
+    });
     cx.dispatch_action(platform::Find);
     cx.simulate_keystrokes("o l d");
     assert_eq!(root.read_with(cx, |w, _| w.query().to_owned()), "old");
@@ -2225,7 +2190,7 @@ fn a_note_survives_failed_save_tab_closure_session_switch_and_reconnect_without_
     assert!(cx.debug_bounds("copy-draft").is_none());
 }
 
-fn observe(sender: &Views, mode: Mode) {
+fn observe(sender: &Views) {
     let mut provider = Terminal::new("provider".into(), "one".into(), Size::default());
     provider.output(&qrouton_rpc::v1::TerminalOutput {
         terminal_id: "provider".into(),
@@ -2235,7 +2200,6 @@ fn observe(sender: &Views, mode: Mode) {
         ..Default::default()
     });
     sender.send_modify(|view| {
-        view.mode = mode;
         view.panes[0] = provider.pane;
     });
 }
@@ -2245,12 +2209,7 @@ fn only_a_plain_release_on_the_same_ordinary_observer_requests_control(cx: &mut 
     use gpui::{Modifiers, MouseButton::Left, point, px};
     let (_root, sender, cx) = setup(cx);
     cx.simulate_accessibility_activation();
-    observe(&sender, Mode::Attach);
-    cx.run_until_parked();
-    tree(cx);
-    click(cx, "grid-provider");
-    cx.simulate_keystrokes("a enter");
-    observe(&sender, Mode::Normal);
+    observe(&sender);
     cx.run_until_parked();
     tree(cx);
     let at = cx.debug_bounds("grid-provider").unwrap().center();
@@ -2295,11 +2254,10 @@ fn ordinary_observer_accepts_ime_commit_but_cancels_preedit_on_transfer(cx: &mut
     let (root, sender, cx) = setup(cx);
     cx.simulate_accessibility_activation();
     cx.update(|_, cx| platform::install_menus(cx));
-    observe(&sender, Mode::Normal);
+    observe(&sender);
     cx.run_until_parked();
     tree(cx);
     cx.update(|window, cx| {
-        assert!(!window.is_action_available(&platform::TerminalControl, cx));
         assert!(window.is_action_available(&platform::Paste, cx));
     });
     cx.simulate_keystrokes(FIND);
@@ -2344,7 +2302,7 @@ fn review_spec<'a>(
     let (root, sender, cx) = setup(cx);
     cx.simulate_resize(gpui::size(gpui::px(1440.), gpui::px(900.)));
     cx.simulate_accessibility_activation();
-    observe(&sender, Mode::Normal);
+    observe(&sender);
     sender.send_modify(|view| {
         let doc = Arc::make_mut(view.documents.get_mut("plan").unwrap());
         doc.kind = Some("SPEC".into());

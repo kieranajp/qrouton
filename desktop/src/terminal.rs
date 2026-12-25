@@ -216,8 +216,8 @@ impl Pane {
         !self.waiting && self.started && self.exit.is_none()
     }
 
-    pub fn accepts_input(&self, mode: crate::session::Mode) -> bool {
-        self.writable() || (mode != crate::session::Mode::Attach && self.ready())
+    pub fn accepts_input(&self) -> bool {
+        self.writable() || self.ready()
     }
 
     pub fn writable(&self) -> bool {

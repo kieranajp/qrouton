@@ -237,19 +237,11 @@ impl Workbench {
             .child(column().px(units(pad)).flex_none().child(self.bind(
                 Control::icon(
                     "new-session",
-                    if self.view.mode == crate::session::Mode::Normal {
-                        "New session"
-                    } else {
-                        "New session in Wails"
-                    },
+                    "New session",
                     ActionIcon::Add,
                     wide.then_some("New session"),
                 ),
-                if self.view.mode == crate::session::Mode::Normal {
-                    Intent::Desktop(crate::commands::Shortcut::NewSession)
-                } else {
-                    Intent::Fallback
-                },
+                Intent::Desktop(crate::commands::Shortcut::NewSession),
                 cx,
             )))
             .when(resizable, |d| d.child(self.divider(Divider::Rail, cx)))

@@ -91,7 +91,7 @@ fn terminal_burst_many_documents_preserves_output_without_copying_the_workbench(
         .block_on(
             session
                 .terminals
-                .sync(&mut rpc, &mut session.view, Sync::Enter, None),
+                .sync(&mut rpc, &mut session.view, Sync::Reconnect, None),
         )
         .unwrap();
     runtime

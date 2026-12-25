@@ -644,15 +644,7 @@ impl Workbench {
                 use crate::session::Zoom;
                 for (id, label, cmd) in [
                     ("switch-menu", "Switch session…", Shortcut::Switch),
-                    (
-                        "settings",
-                        if self.view.mode == crate::session::Mode::Normal {
-                            "Settings…"
-                        } else {
-                            "Settings in Wails…"
-                        },
-                        Shortcut::Settings,
-                    ),
+                    ("settings", "Settings…", Shortcut::Settings),
                     (
                         "session-actions",
                         "Session actions…",

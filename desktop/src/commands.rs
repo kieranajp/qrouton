@@ -85,7 +85,6 @@ pub enum Shortcut {
     TabMenu,
     Documents,
     MoveTab(i32),
-    Control,
 }
 
 pub(crate) enum Popup {
@@ -124,7 +123,6 @@ pub(crate) enum Intent {
     Switch,
     Choose(String),
     Retry,
-    Fallback,
     Desktop(Shortcut),
     AppMenu,
     DismissInfo,
@@ -138,8 +136,6 @@ pub(crate) enum Intent {
     Keep,
     Move(String, i32),
     NewShell,
-    Take(Target),
-    Release(Target),
     Brief,
     Preview(usize, bool),
     Agent(usize, crate::overview::Toggle),
@@ -188,17 +184,6 @@ impl Workbench {
             return control.inert();
         }
         if !self.enabled(&intent) {
-            if let Intent::Edit(
-                Address {
-                    destination: Destination::Terminal(_),
-                    ..
-                },
-                EditCommand::Paste,
-            ) = intent
-                && self.view.mode == Mode::Attach
-            {
-                return control.disabled_because("Take control of the terminal to paste");
-            }
             return control.disabled();
         }
         let control = if layer == Layer::Menu {
@@ -245,7 +230,6 @@ impl Workbench {
                                 | Intent::TabMenu(_)
                                 | Intent::DocumentMenu(_)
                                 | Intent::Documents
-                                | Intent::Fallback
                         );
                     let origin = if (opens_menu
                         || layer == Layer::Workbench
@@ -310,8 +294,6 @@ impl Workbench {
                 },
                 cmd,
             ),
-            Settings if self.view.mode != Mode::Normal => Intent::Fallback,
-            NewSession if self.view.mode != Mode::Normal => Intent::Fallback,
             SessionActions
                 if self.view.mode != Mode::Normal || self.view.chrome.slug.is_empty() =>
             {
@@ -327,14 +309,6 @@ impl Workbench {
                 let id = tab()?;
                 let index = self.view.surfaces.tabs.iter().position(|t| t.id == id)?;
                 Intent::Move(id, index as i32 + step)
-            }
-            Control => {
-                let pane = self.view.current()?;
-                if pane.writable() {
-                    Intent::Release(pane.target.clone())
-                } else {
-                    Intent::Take(pane.target.clone())
-                }
             }
             _ => Intent::Desktop(command),
         };
@@ -366,10 +340,7 @@ impl Workbench {
         {
             if matches!(
                 intent,
-                Intent::TabMenu(_)
-                    | Intent::Documents
-                    | Intent::Desktop(Shortcut::About)
-                    | Intent::Fallback
+                Intent::TabMenu(_) | Intent::Documents | Intent::Desktop(Shortcut::About)
             ) {
                 self.menu_origin = None;
                 self.menu_point = None;
@@ -400,7 +371,7 @@ impl Workbench {
             Desktop(Shortcut::Minimize) => self.frame.controls.minimize,
             Desktop(Shortcut::Maximize) => self.frame.controls.maximize,
             Desktop(Shortcut::Scale(_)) => matches!(self.view.status, State::Connected),
-            Desktop(_) | Fallback | AppMenu | DismissInfo | Keep | Confirm => true,
+            Desktop(_) | AppMenu | DismissInfo | Keep | Confirm => true,
             _ if !matches!(self.view.status, State::Connected) => false,
             Edit(at, cmd) => self.can_edit(at, *cmd),
             Review(id, hash, op) => self.review_enabled(id, hash, op),
@@ -415,12 +386,6 @@ impl Workbench {
             return false;
         }
         match intent {
-            Take(t) | Release(t) => {
-                view.mode == Mode::Attach
-                    && view.current().is_some_and(|p| {
-                        p.ready() && p.target == *t && p.writable() == matches!(intent, Release(_))
-                    })
-            }
             Session(slug, _) | SessionMenu(slug) | Todos(slug) => {
                 view.mode == Mode::Normal && view.chrome.sessions.iter().any(|r| &r.slug == slug)
             }
@@ -521,12 +486,6 @@ impl Workbench {
                     .choices
                     .send_replace(Choice::next(&mut self.view, None));
             }
-            Fallback => {
-                self.popup = Some(Popup::Info(
-                    "Open in Wails",
-                    "For settings and new sessions, run qrouton --desktop wails.".into(),
-                ))
-            }
             DismissInfo => self.close_popup(window, cx),
             Desktop(command) => {
                 self.popup = None;
@@ -577,8 +536,6 @@ impl Workbench {
                 self.popup = None;
                 self.dispatch(Action::Reorder(id, to), cx);
             }
-            Take(t) => self.dispatch(Action::TakeControl(t), cx),
-            Release(t) => self.dispatch(Action::Release(t), cx),
             Brief => self.brief_closed = !self.brief_closed,
             Preview(_, expanded) => self.brief.expanded = !expanded,
             Agent(_, toggle) => self.agents.toggle(toggle),
@@ -661,9 +618,7 @@ impl Workbench {
             return None;
         }
         match self.address().destination {
-            Destination::Terminal(target) if self.view.current()?.accepts_input(self.view.mode) => {
-                Some(target)
-            }
+            Destination::Terminal(target) if self.view.current()?.accepts_input() => Some(target),
             _ => None,
         }
     }
@@ -746,11 +701,7 @@ impl Workbench {
                 return at.current_session(&self.view)
                     && self.view.panes.iter().any(|pane| pane.target == *target);
             }
-            if !self
-                .view
-                .current()
-                .is_some_and(|pane| pane.accepts_input(self.view.mode))
-            {
+            if !self.view.current().is_some_and(|pane| pane.accepts_input()) {
                 return false;
             }
         }

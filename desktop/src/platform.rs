@@ -34,7 +34,6 @@ actions!(
         Tabs,
         MoveLeft,
         MoveRight,
-        TerminalControl,
         Minimize,
         Maximize,
         Hide,
@@ -68,7 +67,6 @@ pub(crate) const ACTIONS: &[(Shortcut, &dyn gpui::Action)] = &[
     (Shortcut::TabMenu, &Tabs),
     (Shortcut::MoveTab(-1), &MoveLeft),
     (Shortcut::MoveTab(1), &MoveRight),
-    (Shortcut::Control, &TerminalControl),
     (Shortcut::Minimize, &Minimize),
     (Shortcut::Maximize, &Maximize),
 ];
@@ -136,7 +134,6 @@ pub fn install_menus(cx: &mut App) {
             MenuItem::action("Session actions…", SessionActions),
             MenuItem::action("Switch session…", Switch),
             MenuItem::action("Documents", Documents),
-            MenuItem::action("Take or release control", TerminalControl),
             MenuItem::separator(),
             MenuItem::action("All tabs", Tabs),
             MenuItem::action("Move tab left", MoveLeft),

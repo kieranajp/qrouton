@@ -34,7 +34,7 @@ func TestHeadlessOffersNothingThatNeedsAWindow(t *testing.T) {
 		t.Errorf("help = %q", help)
 	}
 	for _, flag := range commandLine().Flags {
-		for _, name := range []string{desktopFlag, attachFlag, gpuiEndpointFlag} {
+		for _, name := range []string{desktopFlag, gpuiEndpointFlag} {
 			if slices.Contains(flag.Names(), name) {
 				t.Errorf("headless launcher accepts --%s", name)
 			}

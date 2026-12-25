@@ -223,12 +223,12 @@ func TestHelpListsOnlyWhatIsPublic(t *testing.T) {
 	if !slices.Equal(names, []string{possessName, "help,"}) {
 		t.Errorf("--help lists the commands %q", names)
 	}
-	for _, hidden := range []string{"--runner", "--" + gpuiEndpointFlag, "--" + linearIssueFlag, "--" + workbenchSpecFlag} {
+	for _, hidden := range []string{"--attach", "--runner", "--" + gpuiEndpointFlag, "--" + linearIssueFlag, "--" + workbenchSpecFlag} {
 		if strings.Contains(options, hidden) {
 			t.Errorf("--help shows %s", hidden)
 		}
 	}
-	for _, flag := range []string{ticketFlag, desktopFlag, attachFlag} {
+	for _, flag := range []string{ticketFlag, desktopFlag} {
 		if strings.Contains(options, "--"+flag) != hasWindow {
 			t.Errorf("a build with a window %v lists the options %q", hasWindow, options)
 		}

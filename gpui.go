@@ -10,7 +10,6 @@ import (
 	"syscall"
 
 	"github.com/kieranajp/qrouton/internal/launch"
-	"github.com/kieranajp/qrouton/internal/userscope"
 	"github.com/kieranajp/qrouton/internal/workbench"
 	"github.com/urfave/cli/v2"
 )
@@ -38,7 +37,6 @@ func gpuiBinary() (string, error) {
 func configureDesktop(app *cli.App) {
 	app.Flags = append(app.Flags,
 		&cli.StringFlag{Name: desktopFlag, Usage: desktopFlagUsage, Value: desktopWails},
-		&cli.BoolFlag{Name: attachFlag, Usage: attachFlagUsage},
 		&cli.BoolFlag{Name: gpuiEndpointFlag, Hidden: true},
 	)
 	app.Before = validateDesktop
@@ -51,17 +49,10 @@ func validateDesktop(c *cli.Context) error {
 		}
 		return nil
 	}
-	if c.Bool(attachFlag) && c.String(desktopFlag) != desktopGPUI {
-		return errGPUIAttachOnly
-	}
 	switch c.String(desktopFlag) {
 	case desktopWails:
 		return nil
 	case desktopGPUI:
-		unsupported := c.NArg() != 0 || c.IsSet(ticketFlag) || c.IsSet(linearIssueFlag) || c.IsSet(workbenchSpecFlag)
-		if c.Bool(attachFlag) && unsupported {
-			return errGPUIAttachOptions
-		}
 		if c.NArg() != 0 || c.IsSet(workbenchSpecFlag) {
 			return errGPUIUnsupported
 		}
@@ -72,8 +63,8 @@ func validateDesktop(c *cli.Context) error {
 }
 
 func openDesktop(c *cli.Context) error {
-	if c.Bool(gpuiEndpointFlag) || c.Bool(attachFlag) {
-		return attachGPUI(c.Bool(gpuiEndpointFlag))
+	if c.Bool(gpuiEndpointFlag) {
+		return resolveGPUIEndpoint()
 	}
 	if c.String(desktopFlag) != desktopGPUI {
 		return launchDesktop(c, detachProcess)
@@ -91,12 +82,12 @@ func openDesktop(c *cli.Context) error {
 			if err := d.ValidateSockets(); err != nil {
 				return err
 			}
-			return openGPUI(bin, window, env, false)
+			return openGPUI(bin, window, env)
 		})
 	})
 }
 
-func attachGPUI(resolve bool) error {
+func resolveGPUIEndpoint() error {
 	if err := workbench.ValidateSocketDirectory(); err != nil {
 		if errors.Is(err, os.ErrNotExist) {
 			return errGPUIAbsent
@@ -114,24 +105,14 @@ func attachGPUI(resolve bool) error {
 		if err := d.ValidateSockets(); err != nil {
 			return err
 		}
-		if resolve {
-			_, err := fmt.Fprint(os.Stdout, d.GRPC)
-			return err
-		}
-		if _, err := daemonWindows(d.GRPC); err != nil {
-			return fmt.Errorf("%w: %w", errGPUIHandshake, err)
-		}
-		bin, err := gpuiBinary()
-		if err != nil {
-			return err
-		}
-		return openGPUI(bin, launch.WorkbenchSpec{Socket: d.Socket, Scoped: userscope.Available()}, os.Environ(), true)
+		_, err := fmt.Fprint(os.Stdout, d.GRPC)
+		return err
 	})
 }
 
-func openGPUI(bin string, spec launch.WorkbenchSpec, env []string, attach bool) error {
+func openGPUI(bin string, spec launch.WorkbenchSpec, env []string) error {
 	log := workbench.WindowLog(spec.Socket)
-	if err := launch.DetachGPUI(bin, spec, attach, env, log); err != nil {
+	if err := launch.DetachGPUI(bin, spec, env, log); err != nil {
 		return err
 	}
 	fmt.Fprintf(os.Stdout, openedFormat, gpuiSubject, log, workbench.ProcessLog(spec.Socket))

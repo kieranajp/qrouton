@@ -1,4 +1,4 @@
-use super::{Action, Mode, Review, Scope, View, review};
+use super::{Action, Review, Scope, View, review};
 use crate::{
     artifacts::Kind,
     strings,
@@ -26,7 +26,7 @@ pub(super) enum Change {
 }
 
 pub(super) trait TerminalRpc {
-    async fn list(&mut self, session: &str) -> Result<Vec<v1::SessionTerminal>, Status>;
+    async fn list(&mut self) -> Result<Vec<v1::SessionTerminal>, Status>;
     async fn attach(&mut self, request: v1::AttachRequest) -> Result<v1::AttachResponse, Status>;
     async fn acquire(
         &mut self,
@@ -45,10 +45,10 @@ pub(super) trait TerminalRpc {
 }
 
 impl TerminalRpc for Connection {
-    async fn list(&mut self, session: &str) -> Result<Vec<v1::SessionTerminal>, Status> {
+    async fn list(&mut self) -> Result<Vec<v1::SessionTerminal>, Status> {
         Ok(WindowServiceClient::new(self.channel.clone())
             .list_terminals(self.identity.request(v1::ListTerminalsRequest {
-                session: session.into(),
+                session: String::new(),
             }))
             .await?
             .into_inner()
@@ -105,7 +105,6 @@ impl TerminalRpc for Connection {
 pub(super) enum Sync {
     Enter,
     Update,
-    NewShell,
     Reconnect,
 }
 
@@ -171,13 +170,12 @@ impl Terminals {
                 }
                 return Ok(());
             }
-            Action::Click(source) if view.mode != Mode::Attach => {
+            Action::Click(source) => {
                 self.user_target(conn, view, &source).await?;
                 return Ok(());
             }
             Action::Review(request, Review::Send(source)) => {
-                if view.mode != Mode::Attach
-                    && source.generation == 0
+                if source.generation == 0
                     && (source.id != view.chrome.terminal || !request.eligible(view))
                 {
                     return Ok(());
@@ -194,16 +192,7 @@ impl Terminals {
                     .any(|p| p.target.id == target.id && p.target.lifetime == target.lifetime) =>
             {
                 view.notice = None;
-                self.activate(conn, view, &target.id, false).await
-            }
-            Action::TakeControl(ref target) | Action::Release(ref target)
-                if view.mode == Mode::Attach
-                    && view.current().is_some_and(|p| {
-                        &p.target == target && p.writable() == matches!(action, Action::Release(_))
-                    }) =>
-            {
-                view.notice = None;
-                self.change_control(conn, view, target).await
+                self.activate(conn, view, &target.id).await
             }
             _ => return Ok(()),
         };
@@ -253,14 +242,11 @@ impl Terminals {
         conn: &mut impl TerminalRpc,
         view: &mut View,
         id: &str,
-        new_shell: bool,
     ) -> Result<(), Status> {
         if !self.visible.iter().any(|v| v == id) {
             return Ok(());
         }
-        if (view.mode != Mode::Attach || new_shell)
-            && let Err(error) = self.acquire(conn, id, false).await
-        {
+        if let Err(error) = self.acquire(conn, id, false).await {
             if id == view.chrome.terminal {
                 return Err(error);
             }
@@ -284,11 +270,10 @@ impl Terminals {
         source: &Target,
     ) -> Result<Option<Target>, Status> {
         if self.active != source.id
-            || !self.cache.get(&source.id).is_some_and(|t| {
-                t.pane.accepts_input(view.mode)
-                    && t.pane.accepts_source(source)
-                    && (view.mode != Mode::Attach || source.generation != 0)
-            })
+            || !self
+                .cache
+                .get(&source.id)
+                .is_some_and(|t| t.pane.accepts_input() && t.pane.accepts_source(source))
         {
             view.notice = Some(strings::CANCELLED.into());
             return Ok(None);
@@ -302,38 +287,6 @@ impl Terminals {
             self.publish(view);
         }
         Ok(Some(self.cache[&source.id].pane.target.clone()))
-    }
-
-    async fn change_control(
-        &mut self,
-        conn: &mut impl TerminalRpc,
-        view: &mut View,
-        target: &Target,
-    ) -> Result<(), Status> {
-        let Some(term) = self.cache.get_mut(&target.id) else {
-            return Ok(());
-        };
-        if self.active != target.id || term.pane.target != *target {
-            return Ok(());
-        }
-        if target.generation != 0 {
-            if self.writer.cancel() {
-                view.notice = Some(strings::CANCELLED.into());
-            }
-            return release_grant(conn, term).await;
-        }
-        let listed = conn.list(&view.chrome.slug).await?;
-        if !term.pane.ready()
-            || !listed.iter().any(|info| {
-                info.terminal_id == target.id
-                    && info.lifetime == target.lifetime
-                    && info.size.is_some()
-            })
-        {
-            view.notice = Some(strings::IDLE.into());
-            return Ok(());
-        }
-        self.acquire(conn, &target.id, true).await
     }
 
     async fn acquire(
@@ -421,7 +374,7 @@ impl Terminals {
         if wanted.is_empty() {
             return Ok(());
         }
-        let listed = conn.list("").await?;
+        let listed = conn.list().await?;
         self.cache.retain(|id, term| {
             listed
                 .iter()
@@ -457,7 +410,7 @@ impl Terminals {
                     continue;
                 }
                 self.visible.push(id.clone());
-                if reconnect || *id != focus || view.mode == Mode::Attach {
+                if reconnect || *id != focus {
                     release_grant(conn, t).await?;
                 }
             }
@@ -468,8 +421,7 @@ impl Terminals {
         if reconnect {
             self.active = focus;
         } else if selected.is_some() || enter || self.active.is_empty() {
-            self.activate(conn, view, &focus, matches!(sync, Sync::NewShell))
-                .await?;
+            self.activate(conn, view, &focus).await?;
         }
         Ok(())
     }
@@ -809,7 +761,7 @@ pub(super) mod tests {
     }
 
     impl TerminalRpc for Listing {
-        async fn list(&mut self, _: &str) -> Result<Vec<v1::SessionTerminal>, Status> {
+        async fn list(&mut self) -> Result<Vec<v1::SessionTerminal>, Status> {
             Ok([("provider", "original"), ("tab", self.tab.as_str())]
                 .into_iter()
                 .map(|(id, lifetime)| v1::SessionTerminal {
@@ -888,7 +840,7 @@ pub(super) mod tests {
             Input::Bytes(b"first".to_vec()),
         ));
         let mut view = View {
-            mode: Mode::Fixture,
+            mode: crate::session::Mode::Fixture,
             status: super::super::State::Connected,
             ..Default::default()
         };
@@ -942,7 +894,10 @@ pub(super) mod tests {
         view: &mut View,
         rpc: &Listing,
     ) -> oneshot::Receiver<review::Receipt> {
-        let (mut commands, _, _task) = channels(std::path::PathBuf::new().into(), Mode::Fixture);
+        let (mut commands, _, _task) = channels(
+            std::path::PathBuf::new().into(),
+            crate::session::Mode::Fixture,
+        );
         let (actions, mut sent) = mpsc::channel(1);
         commands.actions = actions;
         let receipt = commands.review(view, "review", Review::Send(grant()));
@@ -1292,33 +1247,13 @@ pub(super) mod tests {
 
     #[tokio::test]
     async fn a_tab_closed_after_attach_but_before_acquire_keeps_the_old_grant() {
-        let (mut terms, mut view, mut rpc) = provider_and_tab();
-        view.mode = Mode::Attach;
-        terms
-            .cache
-            .get_mut("provider")
-            .unwrap()
-            .pane
-            .target
-            .generation = 0;
-        view.surfaces.tabs.clear();
-        terms
-            .sync(&mut rpc, &mut view, Sync::NewShell, Some("tab"))
-            .await
-            .unwrap();
-        assert_eq!(terms.cache["provider"].pane.target.generation, 0);
-
-        for (mode, sync, code) in [
-            (Mode::Fixture, Sync::Update, Code::NotFound),
-            (Mode::Attach, Sync::NewShell, Code::FailedPrecondition),
-        ] {
+        for code in [Code::NotFound, Code::FailedPrecondition] {
             let (mut terms, mut view, mut rpc) = provider_and_tab();
             let original = terms.cache["provider"].pane.target.clone();
-            view.mode = mode;
             rpc.failure = None;
             rpc.acquire_failure = Some(code);
             terms
-                .sync(&mut rpc, &mut view, sync, Some("tab"))
+                .sync(&mut rpc, &mut view, Sync::Update, Some("tab"))
                 .await
                 .unwrap();
             terms.publish(&mut view);
@@ -1351,9 +1286,6 @@ impl View {
             .ok_or("Provider unavailable")?;
         if self.active != provider.target.id {
             return Err("Focus the provider terminal to send");
-        }
-        if !provider.accepts_input(self.mode) {
-            return Err("Take control to send");
         }
         Ok(&provider.target)
     }
