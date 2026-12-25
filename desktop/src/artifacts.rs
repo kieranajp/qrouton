@@ -153,7 +153,6 @@ pub struct Artifact {
     pub diagrams: Vec<Range<usize>>,
     pub metadata: Range<usize>,
     pub code: Vec<Range<usize>>,
-    pub inline_code: Vec<Range<usize>>,
 }
 
 #[derive(Default)]
@@ -250,9 +249,6 @@ impl Artifact {
                 Event::Text(s) | Event::Code(s) => {
                     if let Some(head) = heading.as_mut() {
                         head.title.push_str(&s);
-                    }
-                    if doc.text.as_bytes().get(span.start) == Some(&b'`') {
-                        result.inline_code.push(span);
                     }
                 }
                 _ => (),

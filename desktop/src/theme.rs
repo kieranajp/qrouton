@@ -284,6 +284,7 @@ pub fn tab_header() -> Div {
 
 #[derive(Clone, Copy)]
 pub enum Icon {
+    Copy,
     Dashboard,
     Tree,
     Shell,
@@ -339,6 +340,7 @@ pub fn icon(kind: Icon, color: u32) -> Svg {
         Icon::Menu => "M3 4h10M3 8h10M3 12h10",
         Icon::Switch => "M2 5h11l-3-3M14 11H3l3 3",
         Icon::Settings => "M2 5h12M2 11h12M5 3v4M11 9v4",
+        Icon::Copy => "M5.5 5.5h8v8h-8zM3 10.5h-.5v-8h8V3",
         Icon::Find => "M10.5 10.5l3 3M11.5 7a4.5 4.5 0 1 1-9 0 4.5 4.5 0 0 1 9 0",
         Icon::Split => "M2 2.5h12v11H2zM8 2.5v11",
         Icon::More => "M3 8h.5M7.75 8h.5M12.5 8h.5",

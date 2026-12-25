@@ -1,46 +1,345 @@
-use crate::theme::*;
-use gpui::{Div, FontWeight, HighlightStyle, StyledText, UnderlineStyle, prelude::*, px, rgb};
+mod render;
+
+use gpui::{FontStyle, FontWeight, HighlightStyle};
+use pulldown_cmark::{CodeBlockKind, Event, Options, Parser, Tag, TagEnd};
 use std::ops::Range;
 
-pub fn heading(el: Div, level: u8) -> Div {
-    match level {
-        1 => heading_text(TITLE.apply(el)),
-        2 => heading_text(DIALOG_TITLE.apply(el)),
-        _ => PROSE
-            .apply(el)
-            .font_weight(FontWeight::SEMIBOLD)
-            .text_color(rgb(BRIGHT)),
-    }
+pub(crate) use render::{Marks, Page};
+
+#[derive(Default)]
+pub(crate) struct Block {
+    pub level: u8,
+    depth: usize,
+    marker: Option<String>,
+    task: Option<bool>,
+    quote: bool,
+    table_head: bool,
+    pub well: bool,
+    pub copy: Option<String>,
+    pub cells: Vec<Cell>,
 }
 
-pub fn underline() -> UnderlineStyle {
-    UnderlineStyle {
-        thickness: px(1.),
-        ..Default::default()
-    }
+#[derive(Default, Clone)]
+pub(crate) struct Cell {
+    pub text: String,
+    map: Vec<Segment>,
+    code: Vec<Range<usize>>,
+    emphasis: Vec<(Range<usize>, HighlightStyle)>,
+    pub links: Vec<(Range<usize>, String)>,
+    hover: std::rc::Rc<std::cell::Cell<bool>>,
 }
 
-pub fn inline(
-    text: &str,
-    code: &[Range<usize>],
-    marks: impl IntoIterator<Item = (Range<usize>, HighlightStyle)>,
-) -> StyledText {
-    let styled = StyledText::new(text.to_owned());
-    if code.is_empty() {
-        return styled.with_highlights(marks);
-    }
-    let edges = code
-        .iter()
-        .cloned()
-        .map(|range| (range, HighlightStyle::default()));
-    let runs = gpui::combine_highlights(edges, marks).map(|(range, mut style)| {
-        let i = code.partition_point(|c| c.end <= range.start);
-        if code.get(i).is_some_and(|c| c.contains(&range.start)) {
-            style.background_color.get_or_insert(rgb(WELL).into());
+#[derive(Clone)]
+struct Segment {
+    source: Range<usize>,
+    visible: Range<usize>,
+}
+
+impl Cell {
+    fn push(&mut self, text: &str, source: Range<usize>) -> Range<usize> {
+        let start = self.text.len();
+        self.text.push_str(text);
+        let visible = start..self.text.len();
+        if !visible.is_empty() {
+            self.map.push(Segment {
+                source,
+                visible: visible.clone(),
+            });
         }
-        (range, style)
-    });
-    styled
-        .with_highlights(runs)
-        .with_font_family_overrides(code.iter().cloned().map(|r| (r, mono_font().family)))
+        visible
+    }
+
+    pub fn source_offset(&self, index: usize, left: bool) -> Option<usize> {
+        let i = self
+            .map
+            .partition_point(|s| s.visible.end < index || !left && s.visible.end == index);
+        let s = self.map.get(i).or_else(|| self.map.last())?;
+        if index >= s.visible.end {
+            Some(s.source.end)
+        } else if s.source.len() == s.visible.len() {
+            Some(s.source.start + index.saturating_sub(s.visible.start))
+        } else {
+            Some(s.source.start)
+        }
+    }
+
+    pub fn project(&self, source: &Range<usize>) -> Option<Range<usize>> {
+        if source.is_empty() {
+            return None;
+        }
+        let first = self.map.partition_point(|s| s.source.end <= source.start);
+        let last = self.map.partition_point(|s| s.source.start < source.end);
+        if first >= last {
+            return None;
+        }
+        let a = &self.map[first];
+        let b = &self.map[last - 1];
+        let mut range = a.visible.start..b.visible.end;
+        if a.source.len() == a.visible.len() {
+            range.start += source.start.saturating_sub(a.source.start);
+        }
+        if b.source.len() == b.visible.len() {
+            range.end -= b.source.end.saturating_sub(source.end);
+        }
+        Some(range)
+    }
+}
+
+impl Block {
+    pub fn literal(text: &str, start: usize) -> Self {
+        let mut cell = Cell::default();
+        cell.push(text, start..start + text.len());
+        Self {
+            cells: vec![cell],
+            ..Default::default()
+        }
+    }
+
+    pub fn empty(&self) -> bool {
+        !self.well && self.marker.is_none() && self.cells.iter().all(|c| c.text.is_empty())
+    }
+
+    pub fn shows(&self, hit: &Range<usize>, text: &str) -> bool {
+        self.cells.iter().any(|cell| {
+            cell.project(hit)
+                .is_some_and(|r| cell.text[r] == text[hit.clone()])
+        })
+    }
+
+    fn cell(&mut self) -> &mut Cell {
+        if self.cells.is_empty() {
+            self.cells.push(Cell::default());
+        }
+        self.cells.last_mut().unwrap()
+    }
+}
+
+#[derive(Default)]
+struct Inline<'a> {
+    strong: usize,
+    italic: usize,
+    link: Option<pulldown_cmark::CowStr<'a>>,
+}
+
+impl Inline<'_> {
+    fn append(&self, block: &mut Block, text: &str, source: Range<usize>, code: bool) {
+        if text.is_empty() {
+            return;
+        }
+        let cell = block.cell();
+        let range = cell.push(text, source);
+        if code {
+            cell.code.push(range.clone());
+        }
+        if self.strong > 0 || self.italic > 0 {
+            cell.emphasis.push((
+                range.clone(),
+                HighlightStyle {
+                    font_weight: (self.strong > 0).then_some(FontWeight::SEMIBOLD),
+                    font_style: (self.italic > 0).then_some(FontStyle::Italic),
+                    ..Default::default()
+                },
+            ));
+        }
+        if let Some(url) = self.link.as_ref().filter(|s| !s.is_empty()) {
+            if let Some((previous, target)) = cell.links.last_mut()
+                && target == url.as_ref()
+                && previous.end == range.start
+            {
+                previous.end = range.end;
+            } else {
+                cell.links.push((range, url.to_string()));
+            }
+        }
+    }
+}
+
+pub(crate) fn parse(text: &str, brief: bool) -> Vec<Block> {
+    let starts: Vec<_> = std::iter::once(0)
+        .chain(text.match_indices('\n').map(|(i, _)| i + 1))
+        .collect();
+    let line = |byte: usize| starts.partition_point(|s| *s <= byte) - 1;
+    let mut rows: Vec<_> = starts.iter().map(|_| Block::default()).collect();
+    let mut inline = Inline::default();
+    let mut lists = Vec::new();
+    let mut quote = 0usize;
+    let mut well = None;
+    let mut join = None;
+    let mut table = false;
+    let options = Options::ENABLE_TABLES
+        | Options::ENABLE_TASKLISTS
+        | Options::ENABLE_YAML_STYLE_METADATA_BLOCKS;
+    for (event, span) in Parser::new_ext(text, options).into_offset_iter() {
+        let first = line(span.start);
+        let i = join.unwrap_or(first);
+        match event {
+            Event::Start(Tag::Heading { level, .. }) => rows[i].level = level as u8,
+            Event::Start(Tag::BlockQuote(_)) => quote += 1,
+            Event::End(TagEnd::BlockQuote(_)) => quote -= 1,
+            Event::Start(Tag::List(number)) => lists.push(number),
+            Event::End(TagEnd::List(_)) => {
+                lists.pop();
+            }
+            Event::Start(Tag::Item) => {
+                rows[i].marker = Some(if let Some(Some(n)) = lists.last_mut() {
+                    let marker = format!("{n}.");
+                    *n = n.saturating_add(1);
+                    marker
+                } else {
+                    "▪".into()
+                });
+            }
+            Event::TaskListMarker(done) => rows[i].task = Some(done),
+            Event::Start(Tag::Table(_)) => table = true,
+            Event::End(TagEnd::Table) => table = false,
+            Event::Start(Tag::TableHead) => rows[i].table_head = true,
+            Event::Start(Tag::TableCell) => rows[i].cells.push(Cell::default()),
+            Event::Start(Tag::Link { dest_url, .. }) => inline.link = Some(dest_url),
+            Event::End(TagEnd::Link) => inline.link = None,
+            Event::Start(Tag::Strong) => inline.strong += 1,
+            Event::End(TagEnd::Strong) => inline.strong -= 1,
+            Event::Start(Tag::Emphasis) => inline.italic += 1,
+            Event::End(TagEnd::Emphasis) => inline.italic -= 1,
+            Event::Start(Tag::CodeBlock(kind)) => {
+                well = Some(i);
+                rows[i].well = true;
+                rows[i].copy = Some(String::new());
+                if let CodeBlockKind::Fenced(info) = kind {
+                    let lang = info.split_whitespace().next().unwrap_or_default();
+                    if let Some(at) = text[span.clone()]
+                        .lines()
+                        .next()
+                        .and_then(|line| line.find(lang))
+                    {
+                        let from = span.start + at;
+                        rows[i].cell().push(lang, from..from + lang.len());
+                    }
+                }
+            }
+            Event::End(TagEnd::CodeBlock) => well = None,
+            Event::SoftBreak | Event::HardBreak if brief => {
+                rows[i].cell().push(
+                    if matches!(event, Event::SoftBreak) {
+                        " "
+                    } else {
+                        "\n"
+                    },
+                    span,
+                );
+                join = Some(i);
+            }
+            Event::End(TagEnd::Paragraph | TagEnd::Heading(_) | TagEnd::Item) => join = None,
+            Event::Code(value) => {
+                let raw = &text[span.clone()];
+                let ticks = raw.bytes().take_while(|c| *c == b'`').count();
+                let mut from = span.start + ticks;
+                let mut to = span.end - ticks;
+                if from > to {
+                    continue;
+                }
+                if text[from..to].starts_with(' ')
+                    && text[from..to].ends_with(' ')
+                    && !value.trim_matches(' ').is_empty()
+                {
+                    from += 1;
+                    to -= 1;
+                }
+                for part in text[from..to].split_inclusive('\n') {
+                    let row = &mut rows[join.unwrap_or_else(|| line(from))];
+                    row.quote = quote > 0;
+                    row.depth = lists.len();
+                    let piece = part.trim_end_matches(['\r', '\n']);
+                    if !table || !piece.contains("\\|") {
+                        inline.append(row, piece, from..from + piece.len(), true);
+                    } else {
+                        let mut pos = from;
+                        for bit in piece.split("\\|") {
+                            if pos > from {
+                                inline.append(row, "|", pos - 1..pos, true);
+                            }
+                            inline.append(row, bit, pos..pos + bit.len(), true);
+                            pos += bit.len() + 2;
+                        }
+                    }
+                    from += part.len();
+                }
+            }
+            Event::Text(s) | Event::InlineHtml(s) | Event::Html(s) => {
+                if let Some(start) = well {
+                    let copy = rows[start].copy.as_mut().unwrap();
+                    if s.starts_with('\n') && text[..span.start].ends_with('\r') {
+                        copy.push('\r');
+                    }
+                    copy.push_str(&s);
+                }
+                let mut from = span.start;
+                for part in s.split_inclusive('\n') {
+                    let row = &mut rows[join.unwrap_or_else(|| line(from))];
+                    row.well = well.is_some();
+                    row.quote = quote > 0;
+                    row.depth = lists.len();
+                    let value = part.trim_end_matches(['\r', '\n']);
+                    let to = if s.len() == span.len() {
+                        from + value.len()
+                    } else {
+                        span.end
+                    };
+                    inline.append(row, value, from..to, false);
+                    from += part.len();
+                }
+            }
+            _ => {}
+        }
+    }
+    rows
+}
+
+#[test]
+fn escaped_entities_and_hidden_delimiters_keep_unicode_source_boundaries() {
+    let source = "# \\* &amp; **Åé** [label](notes.md) `a\\|b`";
+    let rows = parse(source, false);
+    let cell = &rows[0].cells[0];
+    assert_eq!(cell.text, "* & Åé label a\\|b");
+    for (visible, raw) in [
+        ("*", "*"),
+        ("&", "&amp;"),
+        ("Åé", "Åé"),
+        ("label", "label"),
+        ("a\\|b", "a\\|b"),
+    ] {
+        let start = cell.text.find(visible).unwrap();
+        let range = cell.source_offset(start, false).unwrap()
+            ..cell.source_offset(start + visible.len(), true).unwrap();
+        assert_eq!(&source[range.clone()], raw);
+        assert_eq!(cell.project(&range), Some(start..start + visible.len()));
+    }
+    let hidden = source.find("notes").unwrap();
+    assert_eq!(cell.project(&(hidden..hidden + 5)), None);
+    let escaped = source.find("amp").unwrap();
+    assert!(!rows[0].shows(&(escaped..escaped + 3), source));
+}
+
+#[test]
+fn tables_tasks_quotes_and_code_use_the_same_source_lines_in_both_pages() {
+    let source =
+        "- [x] **done**\n\n> *quoted*\n\nA | B\n--|--\nÅ | `a\\|b`\n\n~~~sh\r\nα\r\n\r\nβ\r\n~~~";
+    for brief in [true, false] {
+        let blocks = parse(source, brief);
+        assert_eq!(blocks[0].task, Some(true));
+        assert_eq!(
+            blocks[0].cells[0].emphasis[0].1.font_weight,
+            Some(FontWeight::SEMIBOLD)
+        );
+        assert!(blocks[2].quote);
+        assert_eq!(
+            blocks[2].cells[0].emphasis[0].1.font_style,
+            Some(FontStyle::Italic)
+        );
+        assert!(blocks[4].table_head);
+        assert!(blocks[5].empty());
+        assert_eq!(blocks[6].cells[1].text, "a|b");
+        assert_eq!(blocks[8].copy.as_deref(), Some("α\r\n\r\nβ\r\n"));
+        assert_eq!(blocks[11].cells[0].text, "β");
+        assert!(blocks[12].empty());
+    }
 }

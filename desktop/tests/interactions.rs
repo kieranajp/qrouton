@@ -1657,7 +1657,7 @@ fn find_reveals_hidden_patch_metadata_without_losing_the_readers_view_choice(
     cx.simulate_keystrokes("escape");
     tree(cx);
     assert!(cx.debug_bounds("document-plan-1").is_none());
-    click(cx, "patch");
+    click(cx, "plain-document");
     cx.simulate_keystrokes(FIND);
     cx.simulate_input("new");
     cx.simulate_keystrokes("escape");
@@ -1691,7 +1691,7 @@ fn searching_marked_markdown_can_reveal_heading_syntax_without_clearing_the_agen
     );
     cx.simulate_keystrokes("escape");
     assert_eq!(
-        accessible(&tree(cx), "Heading", "Ångström `Å`")["description"],
+        accessible(&tree(cx), "Heading", "Ångström Å")["description"],
         "Agent pointed here"
     );
 }
@@ -2208,4 +2208,85 @@ fn keyboard_view_switch_keeps_selected_view_and_follow_dimensions_with_reduced_m
     click(cx, "follow");
     assert_eq!(accessible(&tree(cx), "Button", "Follow")["selected"], true);
     assert_eq!(cx.debug_bounds("follow").unwrap(), before);
+}
+
+#[gpui::test]
+fn copy_path_code_and_a_dragged_unicode_selection_keep_distinct_source_bytes(
+    cx: &mut TestAppContext,
+) {
+    use gpui::{MouseButton, point, px};
+    let (_root, sender, cx) = setup(cx);
+    cx.simulate_accessibility_activation();
+    sender.send_modify(|view| {
+        let doc = Arc::make_mut(view.documents.get_mut("plan").unwrap());
+        doc.source = "notes/α.md".into();
+        doc.text = "**Å &amp; β**\r\n\r\n```rs\r\nlet a = \"β\";\r\n  a\r\n```".into();
+    });
+    cx.run_until_parked();
+    accessible(&tree(cx), "Paragraph", "Å & β");
+    let line = cx.debug_bounds("document-plan-0").unwrap();
+    let left = point(line.left() + px(44.5), line.center().y);
+    let right = point(line.right() - px(50.), line.center().y);
+    cx.simulate_mouse_down(left, MouseButton::Left, Default::default());
+    cx.simulate_mouse_move(right, Some(MouseButton::Left), Default::default());
+    cx.simulate_mouse_up(right, MouseButton::Left, Default::default());
+    for (key, expected) in [
+        ("copy-document", "Å &amp; β"),
+        ("copy-path", "notes/α.md"),
+        ("copy-code-2", "let a = \"β\";\r\n  a\r\n"),
+        ("copy-document", "Å &amp; β"),
+    ] {
+        tree(cx);
+        click(cx, key);
+        assert_eq!(
+            cx.read_from_clipboard().unwrap().text().as_deref(),
+            Some(expected),
+            "{key}"
+        );
+    }
+}
+
+#[gpui::test]
+fn find_expands_the_matching_file_and_folds_preserve_the_raw_crlf_patch(cx: &mut TestAppContext) {
+    let (_root, sender, cx) = setup(cx);
+    cx.simulate_accessibility_activation();
+    let text = "diff --git a/a b/a\r\nnew file mode 100644\r\n@@ -0,0 +1 @@\r\n+added Å\r\ndiff --git a/b b/b\r\ndeleted file mode 100644\r\n@@ -4 +0,0 @@\r\n-deleted β Å\r\n";
+    sender.send_modify(|view| {
+        let doc = Arc::make_mut(view.documents.get_mut("plan").unwrap());
+        doc.format = "diff".into();
+        doc.text = text.into();
+    });
+    cx.run_until_parked();
+    tree(cx);
+    click(cx, "collapse-files");
+    let t = tree(cx);
+    assert_eq!(accessible(&t, "Button", "Expand a")["expanded"], false);
+    assert!(cx.debug_bounds("document-plan-3").is_none());
+    cx.simulate_keystrokes(FIND);
+    cx.simulate_input("Å");
+    let t = tree(cx);
+    accessible(&t, "Paragraph", "+added Å");
+    assert_eq!(accessible(&t, "Button", "Expand b")["expanded"], false);
+    assert!(cx.debug_bounds("document-plan-7").is_none());
+    cx.simulate_keystrokes("escape");
+    tree(cx);
+    click(cx, "collapse-files");
+    cx.simulate_keystrokes(FIND);
+    cx.simulate_input("β");
+    let t = tree(cx);
+    accessible(&t, "Paragraph", "-deleted β Å");
+    assert_eq!(accessible(&t, "Button", "Collapse b")["expanded"], true);
+    assert!(cx.debug_bounds("document-plan-3").is_none());
+    cx.simulate_keystrokes("escape");
+    tree(cx);
+    click(cx, "file-4");
+    tree(cx);
+    assert!(cx.debug_bounds("document-plan-7").is_none());
+    click(cx, "expand-files");
+    accessible(&tree(cx), "Paragraph", "+added Å");
+    click(cx, "copy-document");
+    assert_eq!(
+        cx.read_from_clipboard().unwrap().text().as_deref(),
+        Some(text)
+    );
 }

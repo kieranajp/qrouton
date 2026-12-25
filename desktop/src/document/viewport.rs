@@ -47,7 +47,7 @@ impl Measurement {
             }
             if bounds.bottom() <= viewport.top()
                 || bounds.size.height <= px(0.)
-                || source.lines[i].span.is_empty()
+                || source.lines[i].span.is_empty() && !source.blocks.get(i).is_some_and(|b| b.well)
             {
                 continue;
             }

@@ -55,6 +55,7 @@ impl Status {
 }
 
 pub enum ActionIcon {
+    Copy(bool),
     Find,
     Split(bool),
     CloseTab,
@@ -744,6 +745,8 @@ impl Control {
         use ActionIcon::*;
         let item = Self::new(id, name, Role::Button);
         let symbol = match kind {
+            Copy(true) => Icon::Done,
+            Copy(false) => Icon::Copy,
             Find => Icon::Find,
             Split(_) => Icon::Split,
             CloseTab | CloseFind => Icon::Close,
@@ -864,7 +867,7 @@ impl Control {
     }
     pub fn disclosure(
         id: impl Into<ElementId>,
-        name: &'static str,
+        name: impl Into<gpui::SharedString>,
         caption: &'static str,
         expanded: bool,
     ) -> Self {

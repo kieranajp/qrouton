@@ -1,3 +1,4 @@
+use crate::markdown::Page;
 pub use crate::shortcuts::shortcut;
 use crate::{
     field::Editor,
@@ -102,6 +103,8 @@ pub(crate) enum Layer {
 }
 
 pub(crate) enum Copied {
+    Path(String),
+    Code(Page, usize),
     Task(String, usize),
     Document(String),
     Link(String),
@@ -133,8 +136,11 @@ pub(crate) enum Intent {
     Compare(String),
     Copy(String),
     CopyLink(String),
+    CopyAddress(Page, String),
+    CopyCode(Page, usize),
+    CopyPath(String, String),
     Review(String, String, crate::document::Op),
-    Patch(String),
+    Patch(String, String, crate::document::Patch),
     Search(String, isize),
     EndFind(String),
 }
@@ -394,7 +400,13 @@ impl Workbench {
             Open(path) => view.has_document(path),
             CopyLink(url) => self.brief.has_link(url),
             Compare(id) | Copy(id) | Find(id) => self.visible_document(id),
-            Patch(id) => self.can_toggle_patch(id),
+            CopyCode(page, _) | CopyAddress(page, _) => page.current(self),
+            CopyPath(id, path) => {
+                self.visible_document(id) && self.view.documents[id].source == *path
+            }
+            Patch(id, hash, _) => {
+                self.can_toggle_patch(id) && self.view.documents[id].hash == *hash
+            }
             Search(id, _) | EndFind(id) => {
                 self.editor.finding() == Some(id) && self.visible_document(id)
             }
@@ -509,12 +521,22 @@ impl Workbench {
                     self.copy_with_feedback(text.to_owned(), Copied::Document(id), cx);
                 }
             }
-            CopyLink(url) => {
+            CopyPath(id, path) => self.copy_with_feedback(path, Copied::Path(id), cx),
+            CopyCode(page, i) => {
+                let code = match &page {
+                    Page::Brief(_) => self.brief.blocks.get(i).and_then(|b| b.copy.as_deref()),
+                    Page::Document(id, _) => self.workspace.code(id, i),
+                };
+                if let Some(code) = code {
+                    self.copy_with_feedback(code.to_owned(), Copied::Code(page, i), cx);
+                }
+            }
+            CopyLink(url) | CopyAddress(_, url) => {
                 self.popup = None;
                 self.copy_with_feedback(url.clone(), Copied::Link(url), cx);
             }
             Review(id, _, op) => self.review_action(id, op, cx),
-            Patch(id) => self.workspace.toggle_patch(&id),
+            Patch(id, _, op) => self.workspace.patch(&id, op),
             Search(_, step) => self.search(step, cx),
             EndFind(_) => self.dismiss(cx),
         }
