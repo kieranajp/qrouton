@@ -2,9 +2,9 @@ use crate::{
     commands::{Copied, Intent, Popup},
     document::Workspace,
     field::Editor,
-    grid::grid,
+    grid::{Selection, grid},
     input::Composition,
-    session::{Action, Choice, ChoiceResult, Commands, State, View},
+    session::{Action, Choice, ChoiceResult, Commands, Mode, State, View},
     strings,
     terminal::{Pane, Target},
     theme::*,
@@ -41,7 +41,7 @@ pub struct Workbench {
     pub(crate) navigating: bool,
     pub(crate) held_control: Option<String>,
     pub(crate) caret: Rc<Cell<Bounds<Pixels>>>,
-    pub(crate) selecting: Option<String>,
+    pub(crate) selecting: Option<Selection>,
     pub(crate) composition: Composition,
     pub(crate) discarded_preedit: bool,
     split: Option<f32>,
@@ -235,13 +235,17 @@ impl Workbench {
         }
         self.view = next.as_ref().clone();
         self.last = Some(next);
-        if self.composition.target.as_ref().is_some_and(|target| {
-            self.view
+        if let Some(target) = self.composition.target.as_mut() {
+            if let Some(pane) = self
+                .view
                 .current()
-                .is_none_or(|pane| pane.target != *target)
-        }) {
-            self.discarded_preedit |= !self.composition.marked.is_empty();
-            self.composition = Composition::default();
+                .filter(|pane| pane.accepts_source(target))
+            {
+                target.clone_from(&pane.target);
+            } else {
+                self.discarded_preedit |= !self.composition.marked.is_empty();
+                self.composition = Composition::default();
+            }
         }
         if reset {
             self.dismiss(cx);
@@ -446,6 +450,7 @@ impl Workbench {
     pub(crate) fn activate(&mut self, target: Target, window: &mut Window, cx: &mut Context<Self>) {
         self.dismiss(cx);
         self.workspace.blur();
+        self.navigating = false;
         self.focus.focus(window, cx);
         if self.view.active != target.id {
             self.dispatch(Action::Activate(target), cx);
@@ -477,7 +482,7 @@ impl Workbench {
                 .px_4()
                 .pt_2(),
             );
-        } else if active && !p.writable() {
+        } else if self.view.mode == Mode::Attach && active && !p.writable() {
             let mut banner = row()
                 .flex_none()
                 .px(units(12.))
@@ -654,7 +659,11 @@ impl Workbench {
                     .text_right()
                     .id("provider-name")
                     .when(
-                        self.typing(&c.terminal) && self.view.current().is_some_and(Pane::writable),
+                        self.typing(&c.terminal)
+                            && self
+                                .view
+                                .current()
+                                .is_some_and(|p| p.accepts_input(self.view.mode)),
                         |d| {
                             d.text_color(rgb(TEXT))
                                 .font_weight(gpui::FontWeight::MEDIUM)
@@ -663,7 +672,9 @@ impl Workbench {
                     .child(provider.clone())
                     .tooltip(move |_, cx| cx.new(|_| ui::Tooltip(provider.clone().into())).into()),
             );
-        if let Some(pane) = self.view.current().filter(|p| p.ready() && p.writable()) {
+        if self.view.mode == Mode::Attach
+            && let Some(pane) = self.view.current().filter(|p| p.ready() && p.writable())
+        {
             let target = pane.target.clone();
             let mut release = Control::button(
                 format!("release-{target:?}"),
@@ -1029,7 +1040,7 @@ impl EntityInputHandler for Workbench {
             self.changed(cx);
             return;
         }
-        if let Some(target) = self.writable()
+        if let Some(target) = self.input_target()
             && let Some(bytes) = self.composition.commit(&target, text)
         {
             self.write(bytes, cx);
@@ -1052,7 +1063,7 @@ impl EntityInputHandler for Workbench {
             self.changed(cx);
             return;
         }
-        if let Some(target) = self.writable() {
+        if let Some(target) = self.input_target() {
             self.composition.mark(target, text);
         }
         cx.notify();

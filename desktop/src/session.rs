@@ -260,6 +260,7 @@ pub enum Action {
     Viewport(String, v1::ViewportReport),
     Zoom(Zoom),
     Activate(Target),
+    Click(Target),
     TakeControl(Target),
     Release(Target),
     Write(Target, Vec<u8>),
@@ -362,10 +363,6 @@ impl Session {
             Action::Review(request, Review::Save(text)) => {
                 request.save(conn, &self.view, text, &mut self.documents.reviews)
             }
-            Action::Review(request, Review::Send(target)) => {
-                self.terminals
-                    .send(conn, &mut self.view, cmd.scope, target, request)
-            }
             Action::Draw(id, hash) => self.documents.draw(conn, &mut self.view, id, hash),
             Action::Viewport(id, report) => self.documents.report(conn, &self.view, id, report),
             Action::Zoom(zoom) => self.adjust_scale(conn, zoom).await?,
@@ -391,9 +388,15 @@ impl Session {
                 }
             }
             action @ (Action::Activate(_)
+            | Action::Click(_)
+            | Action::Review(_, Review::Send(_))
             | Action::TakeControl(_)
             | Action::Release(_)
-            | Action::Write(..)) => self.terminals.action(conn, &mut self.view, action).await?,
+            | Action::Write(..)) => {
+                self.terminals
+                    .action(conn, &mut self.view, cmd.scope, action)
+                    .await?
+            }
         }
         Ok(())
     }
@@ -726,6 +729,7 @@ mod tests {
             id: "provider".into(),
             lifetime: "original".into(),
             generation: 1,
+            revision: 1,
         };
         let receipt = commands.review(&visible, "review", Review::Send(target));
         assert!(

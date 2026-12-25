@@ -123,13 +123,21 @@ impl Request {
         });
     }
 
+    pub(super) fn eligible(&self, view: &View) -> bool {
+        !self.reply.is_closed()
+            && self
+                .document(view)
+                .is_some_and(|doc| Artifact::parse(doc).can_send())
+    }
+
     pub(super) fn dispatch(
         self,
         conn: &impl TerminalRpc,
         view: &View,
         target: Target,
     ) -> Option<JoinHandle<Result<(), Status>>> {
-        if view.conversation() != Some(&target) || self.reply.is_closed() {
+        if target.generation == 0 || view.conversation() != Some(&target) || self.reply.is_closed()
+        {
             return None;
         }
         let artifact = Artifact::parse(self.document(view)?);
@@ -161,6 +169,7 @@ pub(super) fn send(
             id: terminal_id,
             lifetime,
             generation,
+            ..
         } = target;
         match kind {
             Kind::Spec => api

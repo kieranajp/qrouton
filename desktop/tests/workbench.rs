@@ -341,7 +341,11 @@ async fn explicit_takeover_fences_stale_input_and_reopening_observes_the_same_ch
     let first = guest.target();
     assert_eq!(first.generation, driver.generation + 1);
     guest.send(Action::Release(first.clone()));
-    guest.wait(|v| !v.current().unwrap().writable()).await;
+    guest
+        .wait(|v| v.current().unwrap().target.revision > first.revision)
+        .await;
+    let watching = guest.target();
+    assert_eq!(watching.generation, 0);
     guest.send(Action::Activate(watching.clone()));
     guest.send(Action::Write(watching.clone(), b"forbidden\r".to_vec()));
     guest.wait(|v| v.notice.is_some()).await;
@@ -508,7 +512,7 @@ async fn retry_during_grace_releases_the_retained_grant_and_resumes_as_observer(
 const TERMINALS: &str = "QROUTON_GPUI_TERMINALS";
 
 #[tokio::test]
-async fn observer_cannot_drive_and_reopening_keeps_the_same_child() {
+async fn ordinary_input_takes_control_once_and_fences_old_bursts_on_the_same_child() {
     let mut owner = Desktop::open(TERMINALS, "harbour").await;
     let driver = owner.target();
     assert_ne!(driver.generation, 0);
@@ -549,14 +553,13 @@ async fn observer_cannot_drive_and_reopening_keeps_the_same_child() {
         .await;
     let size = Size { cols: 39, rows: 11 };
     observer.commands.resize(watching.clone(), size);
-    observer.send(Action::Write(watching.clone(), b"forbidden\r".to_vec()));
-    observer.wait(|v| v.notice.is_some()).await;
+    observer.send(Action::Activate(watching.clone()));
     owner.send(Action::Write(driver.clone(), b"or".to_vec()));
     owner.send(Action::Write(driver.clone(), b"dered\r".to_vec()));
     let output = observer
         .wait(|v| text(v).contains(&format!("child {pid} received ordered")))
         .await;
-    assert!(!text(&output).contains("forbidden"));
+    assert_eq!(output.current().unwrap().target, watching);
     // A slow observer must parse the first line at 83 columns and the next at 86.
     let mut slow = qrouton_gpui::terminal::Terminal::new(
         driver.id.clone(),
@@ -602,8 +605,32 @@ async fn observer_cannot_drive_and_reopening_keeps_the_same_child() {
         .unwrap();
     assert_eq!(terminal.size, Some(dimensions.into()));
 
+    for bytes in [b"f".as_slice(), b"ir", b"st", b"\r"] {
+        observer.send(Action::Write(watching.clone(), bytes.to_vec()));
+    }
+    owner
+        .wait(|v| text(v).contains("received first") && !v.current().unwrap().writable())
+        .await;
+    let acquired = observer.target();
+    assert_eq!(acquired.generation, driver.generation + 1);
+    let watch_owner = owner.target();
+    owner.send(Action::Click(watch_owner.clone()));
+    owner.wait(|v| v.current().unwrap().writable()).await;
+    observer.wait(|v| !v.current().unwrap().writable()).await;
+    observer.send(Action::Write(
+        watching.clone(),
+        b"stale observer\r".to_vec(),
+    ));
+    observer.send(Action::Write(acquired, b"stale driver\r".to_vec()));
+    observer.wait(|v| v.notice.is_some()).await;
+    owner.send(Action::Write(watch_owner, b"returned\r".to_vec()));
+    let output = observer
+        .wait(|v| text(v).contains("received returned"))
+        .await;
+    assert!(!text(&output).contains("stale"));
+    assert_eq!(text(&output).matches("received first").count(), 1);
     owner.shutdown().await;
-    observer.send(Action::Activate(watching));
+    observer.send(Action::Activate(observer.target()));
     observer.wait(|v| v.current().unwrap().writable()).await;
     assert!(observer.target().generation > driver.generation);
     observer.shutdown().await;
@@ -1244,6 +1271,31 @@ async fn concurrent_review_preserves_drafts_rejects_stale_saves_and_sends_only_w
             doc.source
         )
     );
+    let mut observer = Desktop::open(SOCKET, "harbour").await;
+    let (observed, shared) = observer.review_document("S1").await;
+    let target = observed.conversation().unwrap().clone();
+    assert_eq!(target.generation, 0);
+    assert!(left.target().generation != 0);
+    assert_eq!(
+        observer
+            .commands
+            .review(&observed, &shared, Review::Send(target))
+            .await
+            .unwrap()
+            .unwrap(),
+        None
+    );
+    left.wait(|v| !v.current().unwrap().writable()).await;
+    observer.send(Action::Write(observer.target(), b"sent again\r".to_vec()));
+    left.wait(|v| text(v).contains("received sent again")).await;
+    assert_eq!(
+        std::fs::read_to_string(root.join("spec-notices"))
+            .unwrap()
+            .lines()
+            .count(),
+        2
+    );
+    observer.shutdown().await;
     right.shutdown().await;
     left.shutdown().await;
 }

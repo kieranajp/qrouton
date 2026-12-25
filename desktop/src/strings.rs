@@ -49,7 +49,7 @@ pub const UNLOADED: &str = "This session is not loaded. Open it in Wails first."
 pub const NOT_RUNNING: &str = "No active provider. Open this session in Wails to start it.";
 pub const IDLE: &str = "This terminal is not running. Use Wails to start it.";
 pub const OBSERVING: &str = "Watching";
-pub const TAKE: &str = "Take Control";
+pub const TAKE: &str = "Take control";
 pub const RELEASE: &str = "Release";
 pub const ATTACH_HINT: &str =
     "Choose a loaded session to watch. Start other sessions with qrouton --desktop wails.";

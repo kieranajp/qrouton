@@ -1,4 +1,4 @@
-use super::{Action, Mode, Scope, View, review};
+use super::{Action, Mode, Review, Scope, View, review};
 use crate::{
     artifacts::Kind,
     strings,
@@ -159,23 +159,48 @@ impl Drop for Writer {
 impl Terminals {
     pub async fn action(
         &mut self,
-        conn: &mut Connection,
+        conn: &mut impl TerminalRpc,
         view: &mut View,
+        scope: Scope,
         action: Action,
     ) -> Result<(), Status> {
         let result = match action {
-            Action::Write(target, data) => {
-                self.write(conn, view, &target, data);
+            Action::Write(source, data) if !data.is_empty() => {
+                if let Some(target) = self.user_target(conn, view, &source).await? {
+                    self.write(conn, view, &target, data);
+                }
                 return Ok(());
             }
-            Action::Activate(target) if view.panes.iter().any(|p| p.target == target) => {
+            Action::Click(source) if view.mode != Mode::Attach => {
+                self.user_target(conn, view, &source).await?;
+                return Ok(());
+            }
+            Action::Review(request, Review::Send(source)) => {
+                if view.mode != Mode::Attach
+                    && source.generation == 0
+                    && (source.id != view.chrome.terminal || !request.eligible(view))
+                {
+                    return Ok(());
+                }
+                if let Some(target) = self.user_target(conn, view, &source).await? {
+                    self.send(conn, view, scope, target, request);
+                }
+                return Ok(());
+            }
+            Action::Activate(target)
+                if view
+                    .panes
+                    .iter()
+                    .any(|p| p.target.id == target.id && p.target.lifetime == target.lifetime) =>
+            {
                 view.notice = None;
                 self.activate(conn, view, &target.id, false).await
             }
             Action::TakeControl(ref target) | Action::Release(ref target)
-                if view.current().is_some_and(|p| {
-                    &p.target == target && p.writable() == matches!(action, Action::Release(_))
-                }) =>
+                if view.mode == Mode::Attach
+                    && view.current().is_some_and(|p| {
+                        &p.target == target && p.writable() == matches!(action, Action::Release(_))
+                    }) =>
             {
                 view.notice = None;
                 self.change_control(conn, view, target).await
@@ -252,9 +277,36 @@ impl Terminals {
         Ok(())
     }
 
+    async fn user_target(
+        &mut self,
+        conn: &mut impl TerminalRpc,
+        view: &mut View,
+        source: &Target,
+    ) -> Result<Option<Target>, Status> {
+        if self.active != source.id
+            || !self.cache.get(&source.id).is_some_and(|t| {
+                t.pane.accepts_input(view.mode)
+                    && t.pane.accepts_source(source)
+                    && (view.mode != Mode::Attach || source.generation != 0)
+            })
+        {
+            view.notice = Some(strings::CANCELLED.into());
+            return Ok(None);
+        }
+        if !self.cache[&source.id].pane.writable() {
+            view.notice = None;
+            let result = self.acquire(conn, &source.id, true).await;
+            if view.command_result(result)?.is_none() {
+                return Ok(None);
+            }
+            self.publish(view);
+        }
+        Ok(Some(self.cache[&source.id].pane.target.clone()))
+    }
+
     async fn change_control(
         &mut self,
-        conn: &mut Connection,
+        conn: &mut impl TerminalRpc,
         view: &mut View,
         target: &Target,
     ) -> Result<(), Status> {
@@ -304,7 +356,7 @@ impl Terminals {
         };
         match conn.acquire(request).await {
             Ok(grant) => term.acquired(grant),
-            Err(err) if err.code() == Code::AlreadyExists => (),
+            Err(err) if !takeover && err.code() == Code::AlreadyExists => (),
             Err(err) => return Err(err),
         }
         Ok(())
@@ -710,6 +762,7 @@ pub(super) mod tests {
             id: "provider".into(),
             lifetime: "original".into(),
             generation: 3,
+            revision: 3,
         }
     }
 
@@ -736,6 +789,7 @@ pub(super) mod tests {
         tab: String,
         failure: Option<Code>,
         acquire_failure: Option<Code>,
+        takeover: Option<v1::AcquireControlResponse>,
     }
 
     impl Listing {
@@ -777,8 +831,14 @@ pub(super) mod tests {
         }
         async fn acquire(
             &mut self,
-            _: v1::AcquireControlRequest,
+            req: v1::AcquireControlRequest,
         ) -> Result<v1::AcquireControlResponse, Status> {
+            if let Some(grant) = self.takeover.take() {
+                assert!(req.takeover);
+                assert_eq!(req.terminal_id, "provider");
+                assert_eq!(req.lifetime, "original");
+                return Ok(grant);
+            }
             Err(Status::new(
                 self.acquire_failure.expect("unexpected control transfer"),
                 "acquire failed",
@@ -796,12 +856,8 @@ pub(super) mod tests {
         }
         fn write(&self, req: v1::WriteRequest) -> JoinHandle<Result<(), Status>> {
             assert_eq!(
-                Target {
-                    id: req.terminal_id,
-                    lifetime: req.lifetime,
-                    generation: req.generation
-                },
-                grant()
+                (req.terminal_id, req.lifetime, req.generation),
+                (grant().id, grant().lifetime, grant().generation)
             );
             tokio::spawn(self.gate(req.data))
         }
@@ -822,7 +878,7 @@ pub(super) mod tests {
     fn provider_and_tab() -> (Terminals, View, Listing) {
         let mut terms = Terminals::default();
         let mut provider = Terminal::new("provider".into(), "original".into(), Size::default());
-        provider.pane.target.generation = 3;
+        provider.pane.target = grant();
         terms.cache.insert("provider".into(), provider);
         terms.visible.push("provider".into());
         terms.active = "provider".into();
@@ -902,6 +958,61 @@ pub(super) mod tests {
         rpc.only_call(bytes).send(Ok(())).unwrap();
         let result = terms.written().await;
         terms.finish_write(rpc, view, result);
+    }
+
+    #[tokio::test]
+    async fn observer_burst_shares_one_grant_and_keeps_acknowledging_while_writes_block() {
+        let (mut terms, mut view, mut rpc) = review_fixture();
+        let term = terms.cache.get_mut("provider").unwrap();
+        term.pane.target.generation = 0;
+        term.pane.target.revision = 2;
+        let source = term.pane.target.clone();
+        terms.publish(&mut view);
+        let packet = |offset, data| {
+            Payload::TerminalOutput(v1::TerminalOutput {
+                terminal_id: "provider".into(),
+                lifetime: "original".into(),
+                offset,
+                data,
+                ..Default::default()
+            })
+        };
+        terms
+            .event(&mut rpc, &mut view, &packet(1, b"\x1b[6n".to_vec()))
+            .await
+            .unwrap();
+        assert!(rpc.writes.lock().unwrap().is_empty());
+        rpc.takeover = Some(v1::AcquireControlResponse {
+            generation: 3,
+            revision: 3,
+        });
+        let paste = crate::input::paste("two", alacritty_terminal::term::TermMode::BRACKETED_PASTE);
+        for bytes in [b"1".to_vec(), paste, vec![13]] {
+            let scope = Scope {
+                slug: view.chrome.slug.clone(),
+                epoch: view.epoch,
+                selection: view.selection,
+            };
+            terms
+                .action(
+                    &mut rpc,
+                    &mut view,
+                    scope,
+                    Action::Write(source.clone(), bytes),
+                )
+                .await
+                .unwrap();
+        }
+        assert_eq!(view.current().unwrap().target, grant());
+        terms
+            .event(&mut rpc, &mut view, &packet(5, vec![b'x'; 65536]))
+            .await
+            .unwrap();
+        assert_eq!(rpc.credits, [65541]);
+        for bytes in [b"1".as_slice(), b"\x1b[200~two\x1b[201~", b"\r"] {
+            complete(&mut terms, &mut view, &rpc, bytes).await;
+        }
+        assert!(rpc.writes.lock().unwrap().is_empty());
     }
 
     #[tokio::test]
@@ -1227,11 +1338,23 @@ pub(super) mod tests {
 
 impl View {
     pub fn conversation(&self) -> Option<&Target> {
-        let pane = self.current()?;
-        (pane.target.id == self.chrome.terminal
-            && !pane.target.lifetime.is_empty()
-            && pane.ready()
-            && pane.writable())
-        .then_some(&pane.target)
+        self.send_target().ok()
+    }
+
+    pub(crate) fn send_target(&self) -> Result<&Target, &'static str> {
+        let provider = self
+            .panes
+            .iter()
+            .find(|p| {
+                p.target.id == self.chrome.terminal && !p.target.lifetime.is_empty() && p.ready()
+            })
+            .ok_or("Provider unavailable")?;
+        if self.active != provider.target.id {
+            return Err("Focus the provider terminal to send");
+        }
+        if !provider.accepts_input(self.mode) {
+            return Err("Take control to send");
+        }
+        Ok(&provider.target)
     }
 }

@@ -110,6 +110,7 @@ mod tests {
             id: "tab".into(),
             lifetime: "one".into(),
             generation: 1,
+            revision: 1,
         };
         state.mark(target.clone(), "か");
         state.mark(target.clone(), "かな");

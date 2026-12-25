@@ -11,7 +11,11 @@ make build gpui-build
 
 The launcher starts the daemon if needed. Choose a saved session to resume
 its configured provider. If it is already running, you rejoin the same process.
-Use **Take Control** when another window has the keyboard.
+Type, paste or click the terminal to take control from another window.
+A plain click takes control on release. Drag to select, copy, scroll or
+hold a modifier while clicking to leave the other window in control.
+Confirming **Send** also takes control of the active provider and presses
+Enter. Clear any unfinished terminal input first.
 
 If the connection drops, GPUI looks for the published daemon three times.
 **Retry** checks again. Reconnecting to the same daemon restores the terminal
@@ -31,10 +35,10 @@ between windows.
 ```
 
 Select a loaded session to watch its provider. You can select and copy text
-while Wails keeps control. Choose **Take Control** to type, paste or resize the
+while Wails keeps control. Choose **Take control** to type, paste or resize the
 provider terminal. Choose **Release** to give it back. A click only focuses a
 pane. **+ Shell** starts a separate shell in the real session. Switching
-panes releases the old one. Use **Take Control** again when you return.
+panes releases the old one. Use **Take control** again when you return.
 
 Close the main window or choose **Quit** to leave the provider and shells running.
 The × on a shell tab closes the tab and can stop the process. Return to the
@@ -100,9 +104,7 @@ The fixture echoes input in place of a coding agent. Enter `review` in
 Harbour to open a document while keeping the provider keyboard focus.
 
 Choose **+ Shell** to start a real interactive shell in the temporary
-session. In this fixture, clicking a pane requests control when it is free.
-If another window controls that terminal you can
-select and copy, and Paste stays disabled. Drag the divider to resize. The ×
+session. The fixture uses the same keyboard and click controls as a saved session. Drag the divider to resize. The ×
 beside a shell closes just that tab and can stop its process.
 
 Use `make gpui-run REPEAT=1` to open three windows in succession on the same

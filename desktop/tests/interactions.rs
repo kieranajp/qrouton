@@ -1894,3 +1894,115 @@ fn a_note_survives_failed_save_tab_closure_session_switch_and_reconnect_without_
     click(cx, "discard-draft");
     assert!(cx.debug_bounds("copy-draft").is_none());
 }
+
+fn observe(sender: &Views, mode: Mode) {
+    let mut provider = Terminal::new("provider".into(), "one".into(), Size::default());
+    provider.output(&qrouton_rpc::v1::TerminalOutput {
+        terminal_id: "provider".into(),
+        lifetime: "one".into(),
+        data: b"ready".to_vec(),
+        replay: true,
+        ..Default::default()
+    });
+    sender.send_modify(|view| {
+        view.mode = mode;
+        view.panes[0] = provider.pane;
+    });
+}
+
+#[gpui::test]
+fn only_a_plain_release_on_the_same_ordinary_observer_requests_control(cx: &mut TestAppContext) {
+    use gpui::{Modifiers, MouseButton::Left, point, px};
+    let (_root, sender, cx) = setup(cx);
+    cx.simulate_accessibility_activation();
+    observe(&sender, Mode::Attach);
+    cx.run_until_parked();
+    tree(cx);
+    click(cx, "grid-provider");
+    cx.simulate_keystrokes("a enter");
+    observe(&sender, Mode::Normal);
+    cx.run_until_parked();
+    tree(cx);
+    let at = cx.debug_bounds("grid-provider").unwrap().center();
+    let far = at + point(px(30.), px(0.));
+    cx.simulate_click(
+        at,
+        Modifiers {
+            shift: true,
+            ..Default::default()
+        },
+    );
+    cx.simulate_mouse_down(at, Left, Default::default());
+    cx.simulate_mouse_move(far, Some(Left), Default::default());
+    cx.simulate_mouse_up(far, Left, Default::default());
+    cx.simulate_keystrokes(if cfg!(target_os = "macos") {
+        "cmd-c"
+    } else {
+        "ctrl-shift-c"
+    });
+    cx.simulate_event(gpui::ScrollEvent {
+        position: at,
+        delta: gpui::ScrollDelta::Lines(point(0., 1.)),
+        ..Default::default()
+    });
+    cx.simulate_mouse_down(at, Left, Default::default());
+    sender.send_modify(|view| view.panes[0].target.revision += 1);
+    cx.run_until_parked();
+    tree(cx);
+    cx.simulate_mouse_up(at, Left, Default::default());
+    cx.simulate_mouse_down(at, Left, Default::default());
+    tree(cx);
+    // The test window has a closed command queue, so dispatch shows a notice.
+    assert!(cx.debug_bounds("workbench-notice").is_none());
+    cx.simulate_mouse_up(at, Left, Default::default());
+    tree(cx);
+    assert!(cx.debug_bounds("workbench-notice").is_some());
+}
+
+#[gpui::test]
+fn ordinary_observer_accepts_ime_commit_but_cancels_preedit_on_transfer(cx: &mut TestAppContext) {
+    use qrouton_gpui::platform;
+    let (root, sender, cx) = setup(cx);
+    cx.simulate_accessibility_activation();
+    cx.update(|_, cx| platform::install_menus(cx));
+    observe(&sender, Mode::Normal);
+    cx.run_until_parked();
+    tree(cx);
+    cx.update(|window, cx| {
+        assert!(!window.is_action_available(&platform::TerminalControl, cx));
+        assert!(window.is_action_available(&platform::Paste, cx));
+    });
+    cx.simulate_keystrokes(FIND);
+    cx.simulate_keystrokes("a escape");
+    let mark = |cx: &mut VisualTestContext| {
+        cx.update(|window, cx| {
+            root.update(cx, |w, cx| {
+                w.replace_and_mark_text_in_range(None, "か", None, window, cx);
+                assert!(w.marked_text_range(window, cx).is_some());
+            })
+        })
+    };
+    let commit = |cx: &mut VisualTestContext| {
+        cx.update(|window, cx| {
+            root.update(cx, |w, cx| w.replace_text_in_range(None, "仮", window, cx))
+        })
+    };
+    mark(cx);
+    sender.send_modify(|view| view.panes[0].target.revision += 1);
+    cx.run_until_parked();
+    commit(cx);
+    mark(cx);
+    let mut own = Terminal::new("provider".into(), "one".into(), Size::default());
+    own.pane.target.revision = 1;
+    own.acquired(qrouton_rpc::v1::AcquireControlResponse {
+        generation: 2,
+        revision: 2,
+    });
+    sender.send_modify(|view| view.panes[0] = own.pane);
+    cx.run_until_parked();
+    tree(cx);
+    assert!(cx.debug_bounds("workbench-notice").is_none());
+    commit(cx);
+    tree(cx);
+    assert!(cx.debug_bounds("workbench-notice").is_some());
+}

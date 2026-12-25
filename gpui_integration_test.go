@@ -385,7 +385,7 @@ printf '%s' "$QROUTON_GPUI_REPLACE.next.grpc"
 		"switching_sessions_leaves_other_clients_on_their_own_views",
 		"snapshot_discards_stale_view_updates_but_keeps_sequence_gaps_and_resync",
 		"expired_client_gets_a_new_identity_and_keeps_its_session",
-		"observer_cannot_drive_and_reopening_keeps_the_same_child",
+		"ordinary_input_takes_control_once_and_fences_old_bursts_on_the_same_child",
 		"attach_selects_only_loaded_sessions_and_never_starts_an_idle_provider",
 		"explicit_takeover_fences_stale_input_and_reopening_observes_the_same_child",
 		"retry_during_grace_releases_the_retained_grant_and_resumes_as_observer",

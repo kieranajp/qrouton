@@ -202,17 +202,17 @@ impl Workbench {
                         Kind::Audit => "Plan the accepted fixes",
                         _ => "Tell the agent",
                     };
-                    let target = self.view.conversation().cloned();
+                    let target = self.view.send_target().cloned();
                     let message = edits.and_then(|e| e.message).unwrap_or(if dirty {
                         "Not saved"
-                    } else if target.as_ref().is_some_and(|target| {
+                    } else if target.as_ref().is_ok_and(|target| {
                         edits.is_some_and(|e| {
                             e.notified(&self.view.instance, &target.lifetime, &d.hash)
                         })
                     }) {
                         "Sent"
-                    } else if target.is_none() {
-                        "Take control to send"
+                    } else if let Err(reason) = target {
+                        reason
                     } else {
                         "Not sent"
                     });
@@ -224,7 +224,7 @@ impl Workbench {
                         } else {
                             Button::Primary
                         },
-                        Op::Send(target),
+                        Op::Send(target.ok()),
                         cx,
                     ));
                     footer = footer.child(actions.child(small().child(message)));

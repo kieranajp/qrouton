@@ -186,6 +186,7 @@ pub struct Target {
     pub id: String,
     pub lifetime: String,
     pub generation: u64,
+    pub revision: u64,
 }
 
 #[derive(Clone)]
@@ -196,11 +197,27 @@ pub struct Pane {
     pub started: bool,
     pub(crate) ground: u32,
     waiting: bool,
+    acquired_from: Option<u64>,
 }
 
 impl Pane {
+    // A burst can outpace publication of the grant that its first key acquired.
+    pub fn accepts_source(&self, source: &Target) -> bool {
+        let current = &self.target;
+        source == current
+            || (self.writable()
+                && source.generation == 0
+                && source.id == current.id
+                && source.lifetime == current.lifetime
+                && self.acquired_from == Some(source.revision))
+    }
+
     pub fn ready(&self) -> bool {
         !self.waiting && self.started && self.exit.is_none()
+    }
+
+    pub fn accepts_input(&self, mode: crate::session::Mode) -> bool {
+        self.writable() || (mode != crate::session::Mode::Attach && self.ready())
     }
 
     pub fn writable(&self) -> bool {
@@ -211,7 +228,6 @@ impl Pane {
 pub struct Terminal {
     pub pane: Pane,
     pub next: Option<u64>,
-    revision: u64,
     released: u64,
     stream_generation: u64,
     acked: u64,
@@ -236,15 +252,16 @@ impl Terminal {
                     id,
                     lifetime,
                     generation: 0,
+                    revision: 0,
                 },
                 screen: Arc::new(Mutex::new(Screen::new(size))),
                 exit: None,
                 started: false,
                 ground: crate::theme::CHROME,
                 waiting: true,
+                acquired_from: None,
             },
             next: None,
-            revision: 0,
             released: 0,
             stream_generation: 0,
             acked: 0,
@@ -264,19 +281,30 @@ impl Terminal {
     pub fn attached(&mut self, reply: v1::AttachResponse) {
         self.pane.waiting = true;
         self.acked = self.next.unwrap_or_default();
-        if reply.lifetime == self.pane.target.lifetime && reply.revision >= self.revision {
-            self.revision = reply.revision;
-            self.pane.target.generation = reply.generation;
+        if reply.lifetime == self.pane.target.lifetime
+            && reply.revision >= self.pane.target.revision
+        {
+            self.update_control(reply.generation, reply.revision);
         }
     }
 
+    fn update_control(&mut self, generation: u64, revision: u64) {
+        if generation != self.pane.target.generation {
+            self.pane.acquired_from = None;
+        }
+        self.pane.target.revision = revision;
+        self.pane.target.generation = generation;
+    }
+
     pub fn acquired(&mut self, grant: v1::AcquireControlResponse) {
-        self.revision = grant.revision;
+        self.pane.acquired_from = Some(self.pane.target.revision);
+        self.pane.target.revision = grant.revision;
         self.pane.target.generation = grant.generation;
     }
 
     pub fn release(&mut self) -> u64 {
-        self.released = self.revision;
+        self.pane.acquired_from = None;
+        self.released = self.pane.target.revision;
         std::mem::take(&mut self.pane.target.generation)
     }
 
@@ -290,11 +318,11 @@ impl Terminal {
         if let Some(size) = size {
             screen.resize(size)
         }
+        drop(screen);
         // An acquire can return while earlier output is still in the stream.
         self.stream_generation = change.generation;
-        if change.revision >= self.revision && change.revision > self.released {
-            self.revision = change.revision;
-            self.pane.target.generation = change.generation;
+        if change.revision >= self.pane.target.revision && change.revision > self.released {
+            self.update_control(change.generation, change.revision);
         }
     }
 

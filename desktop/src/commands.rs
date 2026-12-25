@@ -2,7 +2,7 @@ pub use crate::shortcuts::shortcut;
 use crate::{
     field::Editor,
     input::{self, Key},
-    session::{Action, Choice, State, View, Zoom},
+    session::{Action, Choice, Mode, State, View, Zoom},
     terminal::Target,
     ui::{self, Control},
     window::Workbench,
@@ -177,6 +177,7 @@ impl Workbench {
                 },
                 EditCommand::Paste,
             ) = intent
+                && self.view.mode == Mode::Attach
             {
                 return control.disabled_because("Take control of the terminal to paste");
             }
@@ -365,9 +366,12 @@ impl Workbench {
             return false;
         }
         match intent {
-            Take(t) | Release(t) => view.current().is_some_and(|p| {
-                p.ready() && p.target == *t && p.writable() == matches!(intent, Release(_))
-            }),
+            Take(t) | Release(t) => {
+                view.mode == Mode::Attach
+                    && view.current().is_some_and(|p| {
+                        p.ready() && p.target == *t && p.writable() == matches!(intent, Release(_))
+                    })
+            }
             Choose(slug) => match self.editor.switcher() {
                 Some(model) => model.contains(slug, &view.chrome.sessions),
                 None => slug.is_empty() || view.chrome.sessions.iter().any(|s| &s.slug == slug),
@@ -531,18 +535,20 @@ impl Workbench {
             cx.notify();
         }
     }
-    pub(crate) fn writable(&self) -> Option<Target> {
+    pub(crate) fn input_target(&self) -> Option<Target> {
         if self.navigating || self.popup.is_some() || !matches!(self.view.status, State::Connected)
         {
             return None;
         }
         match self.address().destination {
-            Destination::Terminal(target) if self.view.current()?.writable() => Some(target),
+            Destination::Terminal(target) if self.view.current()?.accepts_input(self.view.mode) => {
+                Some(target)
+            }
             _ => None,
         }
     }
     pub(crate) fn write(&mut self, bytes: Vec<u8>, cx: &mut Context<Self>) {
-        if let Some(target) = self.writable() {
+        if let Some(target) = self.input_target() {
             self.view
                 .current()
                 .unwrap()
@@ -572,7 +578,8 @@ impl Workbench {
         ));
     }
     pub fn paste_text(&mut self, at: &Address, text: &str, cx: &mut Context<Self>) {
-        if self.navigating
+        if text.is_empty()
+            || self.navigating
             || self.popup.is_some()
             || !at.valid(&self.view)
             || *at != self.address()
@@ -587,7 +594,7 @@ impl Workbench {
                 }
                 self.changed(cx);
             }
-            Destination::Terminal(_) if self.writable().is_some() => {
+            Destination::Terminal(_) if self.input_target().is_some() => {
                 let mode = *self
                     .view
                     .current()
@@ -619,7 +626,11 @@ impl Workbench {
                 return at.current_session(&self.view)
                     && self.view.panes.iter().any(|pane| pane.target == *target);
             }
-            if !self.view.current().is_some_and(|pane| pane.writable()) {
+            if !self
+                .view
+                .current()
+                .is_some_and(|pane| pane.accepts_input(self.view.mode))
+            {
                 return false;
             }
         }

@@ -259,7 +259,11 @@ impl Workbench {
             let receive = window.prompt(
                 gpui::PromptLevel::Warning,
                 "Send and press Enter?",
-                Some("Clear any terminal draft first."),
+                Some(if target.generation == 0 {
+                    "This takes control of the provider terminal. Clear any terminal draft first."
+                } else {
+                    "Clear any terminal draft first."
+                }),
                 &["Cancel", "Send"],
                 cx,
             );

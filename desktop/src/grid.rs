@@ -1,4 +1,5 @@
-use crate::terminal::{Pane, Size, palette};
+use crate::session::{Action, Mode};
+use crate::terminal::{Pane, Size, Target, palette};
 use crate::window::Workbench;
 use alacritty_terminal::{
     grid::Scroll,
@@ -114,7 +115,7 @@ fn paint(
         }
         if cursor.point == cell.point {
             caret = rect;
-            if typing && pane.writable() && cursor.shape != CursorShape::Hidden {
+            if typing && cursor.shape != CursorShape::Hidden {
                 bg = color(
                     Color::Named(NamedColor::Cursor),
                     content.colors,
@@ -170,6 +171,20 @@ fn paint(
     caret
 }
 
+pub(crate) struct Selection {
+    target: Target,
+    click: Option<Point<Pixels>>,
+}
+
+impl Selection {
+    fn still(&self, position: Point<Pixels>) -> bool {
+        self.click.is_some_and(|origin| {
+            let delta = position - origin;
+            f32::from(delta.x).hypot(f32::from(delta.y)) <= 4.
+        })
+    }
+}
+
 pub fn grid(
     pane: Pane,
     typing: bool,
@@ -184,7 +199,10 @@ pub fn grid(
     let entity = cx.entity();
     let target = pane.target.clone();
     let menu_target = target.clone();
-    let selecting_id = target.id.clone();
+    let selecting_target = target.clone();
+    let up_target = target.clone();
+    let take = workbench.view.mode != Mode::Attach && pane.ready() && !pane.writable();
+    let input = typing && pane.accepts_input(workbench.view.mode);
     let screen = pane.screen.clone();
     let selecting = screen.clone();
     let scrolling = screen.clone();
@@ -207,7 +225,10 @@ pub fn grid(
                 this.activate(target.clone(), window, cx);
                 let (col, row) = down.get().cell(e.position);
                 screen.lock().unwrap().select(col, row, true);
-                this.selecting = Some(target.id.clone());
+                this.selecting = Some(Selection {
+                    target: target.clone(),
+                    click: (take && !e.modifiers.modified()).then_some(e.position),
+                });
                 cx.notify();
             }),
         )
@@ -227,14 +248,43 @@ pub fn grid(
         )
         .on_mouse_move(cx.listener(move |this, e: &gpui::MouseMoveEvent, _, cx| {
             if e.pressed_button == Some(MouseButton::Left)
-                && this.selecting.as_ref() == Some(&selecting_id)
+                && let Some(selection) = &mut this.selecting
+                && selection.target == selecting_target
+                && !selection.still(e.position)
             {
+                selection.click = None;
                 let (col, row) = drag.get().cell(e.position);
                 selecting.lock().unwrap().select(col, row, false);
                 cx.notify();
             }
         }))
-        .on_scroll(cx.listener(move |_, e: &gpui::ScrollEvent, _, cx| {
+        .on_mouse_up(
+            MouseButton::Left,
+            cx.listener(move |this, e: &gpui::MouseUpEvent, _, cx| {
+                if !e.modifiers.modified()
+                    && let Some(selection) = this.selecting.take()
+                    && selection.target == up_target
+                    && selection.still(e.position)
+                    && this.view.panes.iter().any(|pane| {
+                        pane.target == up_target
+                            && pane
+                                .screen
+                                .lock()
+                                .unwrap()
+                                .term
+                                .selection
+                                .as_ref()
+                                .is_none_or(|s| s.is_empty())
+                    })
+                {
+                    this.dispatch(Action::Click(up_target.clone()), cx);
+                }
+            }),
+        )
+        .on_scroll(cx.listener(move |this, e: &gpui::ScrollEvent, _, cx| {
+            if let Some(selection) = &mut this.selecting {
+                selection.click = None;
+            }
             let height = scroll_layout.get().height;
             let delta = e.delta.pixel_delta(height * 3.).y / height;
             if delta != 0. {
@@ -261,8 +311,8 @@ pub fn grid(
                     } else {
                         natural.observing(bounds, pane.screen.lock().unwrap().size)
                     });
-                    let cursor = paint(&pane, typing, bounds, layout.get(), window, cx);
-                    if typing && pane.writable() {
+                    let cursor = paint(&pane, input, bounds, layout.get(), window, cx);
+                    if input {
                         caret.set(cursor);
                         window.handle_input(&handle, ElementInputHandler::new(bounds, entity), cx);
                     }
