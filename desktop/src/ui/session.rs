@@ -69,7 +69,7 @@ impl Status {
         Self(text.into(), tone)
     }
 
-    fn summary(summary: Option<&AgentSummary>) -> Self {
+    pub(crate) fn summary(summary: Option<&AgentSummary>) -> Self {
         let Some(s) = summary else {
             return Self::agent("unknown");
         };
@@ -304,6 +304,12 @@ pub struct SessionContent {
 }
 
 impl SessionContent {
+    pub(crate) fn dashboard_tile(&self) -> Div {
+        self.crumb.tile(false, false)
+    }
+    pub(crate) fn dashboard_sticker(&self) -> Option<Div> {
+        self.sticker.as_ref().map(|s| s.render(false))
+    }
     pub(crate) fn prepare(
         sessions: &[SessionRow],
         stickers: &[Sticker],

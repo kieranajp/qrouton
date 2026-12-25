@@ -525,6 +525,15 @@ pub(crate) fn tab_menu_width(hidden: usize) -> f32 {
 }
 
 impl Control {
+    pub(crate) fn dashboard(id: String, name: String, body: Div, height: f32) -> Self {
+        Self::new(id, name, Role::Button).content(|d| {
+            d.w_full()
+                .h(units(height))
+                .px_0()
+                .justify_start()
+                .child(body)
+        })
+    }
     fn new(id: impl Into<ElementId>, name: impl Into<gpui::SharedString>, role: Role) -> Self {
         let id = id.into();
         let name = name.into();
@@ -596,7 +605,16 @@ impl Control {
     pub fn note(label: &'static str, text: String, preview: impl IntoElement) -> Self {
         let mut item = Self::new("review-note", label, Role::MultilineTextInput);
         item.hover = None;
-        item.body = field_frame(true, "review-note", label, text, preview, None, false);
+        item.body = field_frame(
+            true,
+            "review-note",
+            label,
+            text,
+            preview,
+            None,
+            false,
+            false,
+        );
         item
     }
     pub fn answer_option(
@@ -1319,8 +1337,45 @@ impl Prompt {
     }
 }
 
+pub fn cleanup_status(check: Option<&Result<Vec<String>, String>>) -> Div {
+    let area = column().mt(units(16.)).text_color(rgb(DIM));
+    match check {
+        None => area.child("Checking for uncommitted changes…"),
+        Some(Err(message)) => area
+            .text_color(rgb(GOLD))
+            .child(format!("Couldn’t check for changes. {message}")),
+        Some(Ok(list)) if list.is_empty() => area.child("No uncommitted changes."),
+        Some(Ok(list)) => area
+            .child(
+                div()
+                    .text_color(rgb(RED))
+                    .font_weight(gpui::FontWeight::SEMIBOLD)
+                    .child("Uncommitted changes will be lost"),
+            )
+            .child(
+                column()
+                    .id("dirty-repositories")
+                    .mt(units(8.))
+                    .py(units(5.))
+                    .bg(rgb(WELL))
+                    .rounded(units(2.))
+                    .max_h(units(124.))
+                    .overflow_y_scroll()
+                    .children(list.iter().map(|name| {
+                        div()
+                            .px(units(12.))
+                            .py(units(4.))
+                            .text_color(rgb(TEXT))
+                            .flex_none()
+                            .child(name.clone())
+                    })),
+            ),
+    }
+}
+
 pub fn confirmation(
     prompt: Prompt,
+    warning: Option<Div>,
     confirm: impl FnOnce(Control) -> Action,
     keep: impl FnOnce(Control) -> Action,
 ) -> Stateful<Div> {
@@ -1347,6 +1402,7 @@ pub fn confirmation(
         .pb(units(DIALOG_PAD + 2.))
         .child(crate::theme::heading(DIALOG_TITLE).child(title))
         .child(div().mt(units(GAP)).text_color(rgb(DIM)).child(detail))
+        .children(warning)
         .child(
             row()
                 .mt(units(GROUP_GAP))
@@ -1365,7 +1421,7 @@ pub fn search_frame(
     editor: impl IntoElement,
     matches: Option<(usize, usize)>,
 ) -> impl IntoElement {
-    field_frame(false, id, label, value, editor, matches, true)
+    field_frame(false, id, label, value, editor, matches, true, true)
 }
 pub(crate) fn field_frame(
     note: bool,
@@ -1375,6 +1431,7 @@ pub(crate) fn field_frame(
     editor: impl IntoElement,
     matches: Option<(usize, usize)>,
     focused: bool,
+    search: bool,
 ) -> Stateful<Div> {
     let count = matches.filter(|_| !value.is_empty());
     let id = id.into();
@@ -1383,8 +1440,10 @@ pub(crate) fn field_frame(
         .id(id)
         .role(if note {
             Role::MultilineTextInput
-        } else {
+        } else if search {
             Role::SearchInput
+        } else {
+            Role::TextInput
         })
         .bg(rgb(WELL))
         .aria_label(label)
@@ -1410,7 +1469,7 @@ pub(crate) fn field_frame(
                 .h(units(3.))
                 .bg(gpui::black().opacity(0.35)),
         )
-        .when(!note, |d| d.child(icon(Icon::Find, DIM).flex_none()))
+        .when(search, |d| d.child(icon(Icon::Find, DIM).flex_none()))
         .when(focused, |el| el.child(ring()))
         .cursor(gpui::CursorStyle::IBeam)
         .text_size(units(SEARCH.0))

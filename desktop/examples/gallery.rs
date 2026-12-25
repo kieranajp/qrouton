@@ -86,6 +86,7 @@ impl Render for Gallery {
         }
         let dialog = ui::confirmation(
             ui::Prompt::stop("Shell"),
+            None,
             |key| {
                 key.on_activate(cx.listener(|this, event, _, cx| {
                     this.record(
@@ -468,6 +469,7 @@ impl Render for Gallery {
                     )),
             )
             .child(dialog)
+            .child(ui::cleanup_status(Some(&Ok(vec!["team/billing".into(),"team/web".into()]))))
             .child(icons)
             .child(tabs)
             .child(

@@ -28,6 +28,12 @@ pub(crate) struct Pending {
 }
 
 pub struct Workbench {
+    pub(crate) assembly: crate::assembly::Assembly,
+    pub(crate) dash: crate::dashboard::Motion,
+    pub(crate) setup: Option<gpui::Entity<crate::setup::Setup>>,
+    pub(crate) settings: Option<gpui::WindowHandle<crate::settings::Settings>>,
+    pub(crate) ticket: Option<String>,
+    pub(crate) todo_session: Option<String>,
     #[cfg(target_os = "macos")]
     last_rem: Pixels,
     pub(crate) frame: crate::frame::Frame,
@@ -76,6 +82,35 @@ impl Workbench {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
+        if let Some(mut events) = commands.desktop.lock().unwrap().take() {
+            let mut ready = updates.clone();
+            cx.spawn_in(window, async move |this, cx| {
+                while let Some((epoch, payload)) = events.recv().await {
+                    let Ok(next) = ready
+                        .wait_for(|v| v.epoch >= epoch)
+                        .await
+                        .map(|v| v.clone())
+                    else {
+                        break;
+                    };
+                    if next.epoch != epoch {
+                        continue;
+                    }
+                    if this
+                        .update_in(cx, |this, window, cx| {
+                            this.receive(next, cx);
+                            if this.view.epoch == epoch {
+                                this.desktop_event(payload, window, cx);
+                            }
+                        })
+                        .is_err()
+                    {
+                        break;
+                    }
+                }
+            })
+            .detach();
+        }
         let owner = cx.weak_entity();
         window.on_window_should_close(cx, move |window, cx| {
             owner
@@ -114,6 +149,12 @@ impl Workbench {
         let mut this = Self {
             #[cfg(target_os = "macos")]
             last_rem: px(0.),
+            assembly: Default::default(),
+            dash: Default::default(),
+            setup: None,
+            settings: None,
+            ticket: None,
+            todo_session: None,
             frame: Default::default(),
             session_rows: Vec::new(),
             age_timer: None,
@@ -161,7 +202,10 @@ impl Workbench {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> bool {
-        if self.confirm.is_some() {
+        if self.confirm.is_some()
+            || !self.settings_can_close(cx)
+            || !self.assembly_can_close(quit, window, cx)
+        {
             return false;
         }
         if !self
@@ -237,7 +281,8 @@ impl Workbench {
             );
         }
         if self.age_timer.is_none()
-            && (!next.tree.nodes.is_empty()
+            && (next.chrome.slug.is_empty()
+                || !next.tree.nodes.is_empty()
                 || next.chrome.session_summary.is_some()
                 || next.chrome.session_brief.is_some()
                 || next.chrome.sessions.iter().any(|row| row.opened.is_some()))
@@ -254,7 +299,10 @@ impl Workbench {
                             for row in &mut this.session_rows {
                                 changed |= row.refresh_age(now);
                             }
-                            if changed || this.view.selected_kind() == "overview" {
+                            if changed
+                                || this.view.chrome.slug.is_empty()
+                                || this.view.selected_kind() == "overview"
+                            {
                                 cx.notify();
                             }
                         })
@@ -316,6 +364,10 @@ impl Workbench {
         {
             self.popup = None;
         }
+        if next.instance != self.view.instance {
+            self.ticket = None;
+        }
+        self.dash.receive(&self.view, &next);
         self.view = next.as_ref().clone();
         self.last = Some(next);
         if let Some(target) = self.composition.target.as_mut() {
@@ -371,6 +423,23 @@ impl Workbench {
         {
             self.dismiss(cx);
         }
+        self.start_setup(cx);
+        if self.setup.is_none() && connected {
+            self.offer_ticket(cx);
+            self.assembly_sync(cx);
+        }
+        if self.switching.is_none()
+            && let Some(slug) = self.todo_session.take()
+            && self.view.chrome.slug == slug
+            && let Some(todo) = self
+                .view
+                .chrome
+                .todo_documents
+                .iter()
+                .find(|doc| doc.open > 0)
+        {
+            self.dispatch(Action::OpenDocument(todo.path.clone(), None), cx);
+        }
         self.sync_diagrams(cx);
         self.reconcile_documents(cx);
         cx.notify();
@@ -404,8 +473,13 @@ impl Workbench {
             self.dismiss(cx);
         }
     }
+    pub(crate) fn form_open(&self) -> bool {
+        self.setup.is_some()
+            || self.assembly.visible() && matches!(self.view.status, State::Connected)
+    }
     pub(crate) fn field_blocked(&self) -> bool {
-        self.confirm.is_some()
+        self.form_open()
+            || self.confirm.is_some()
             || self.switching.is_some()
             || self.popup.is_some()
             || self.navigating
@@ -580,7 +654,8 @@ impl Workbench {
         }
     }
     pub(crate) fn typing(&self, id: &str) -> bool {
-        !self.navigating
+        !self.form_open()
+            && !self.navigating
             && self.switching.is_none()
             && self.view.active == id
             && self.workspace.reading().is_none()
@@ -781,6 +856,16 @@ impl Workbench {
             }
         } else {
             workflow = workflow.child(LABEL.apply(mono(small())).child("Open-ended"));
+            if self.view.mode == Mode::Normal && width >= 392. {
+                workflow = workflow.child(
+                    self.bind(
+                        Control::button("guide", "Switch to guided", Button::Neutral)
+                            .size(ui::KeySize::Small),
+                        Intent::Session(c.slug.clone(), crate::session_menu::Operation::Guided),
+                        cx,
+                    ),
+                );
+            }
         }
         let provider = self.provider().to_owned();
         let mut controls = row()
@@ -845,7 +930,12 @@ impl Workbench {
         if let Some(p) = self.view.panes.iter().find(|p| p.target.id == c.terminal) {
             left = left.child(self.terminal(p, cx));
         } else {
-            left = left.child(div().p_4().child(strings::NOT_RUNNING));
+            let info = if self.view.mode == Mode::Normal {
+                "No active provider. Use Session Actions to reload the session."
+            } else {
+                strings::NOT_RUNNING
+            };
+            left = left.child(div().p_4().child(info));
         }
         left
     }
@@ -1010,6 +1100,22 @@ impl Render for Workbench {
         if cx.has_global::<crate::platform::NativeMenus>() {
             root = self.native_actions(root, cx);
         }
+        if self.view.mode == Mode::Normal {
+            let title = if self.view.chrome.slug.is_empty() {
+                strings::DASHBOARD
+            } else {
+                self.session_name(&self.view.chrome.slug)
+            };
+            window.set_window_title(&format!("{title} · Qrouton"));
+        }
+        if self.form_open() && self.confirm.is_none() {
+            let panel = if self.setup.is_some() {
+                self.setup_panel(window, cx)
+            } else {
+                self.assembly_overlay(window, cx)
+            };
+            return root.child(panel).children(self.frame.edges());
+        }
         let mut detail = column().flex_1().overflow_hidden();
         match &self.view.status {
             State::Connecting => detail = detail.p_6().child(strings::CONNECTING),
@@ -1025,6 +1131,11 @@ impl Render for Workbench {
                         Intent::Retry,
                         cx,
                     ))
+            }
+            State::Connected
+                if self.view.chrome.slug.is_empty() && self.view.mode == Mode::Normal =>
+            {
+                detail = detail.child(self.dashboard(window, cx))
             }
             State::Connected if self.view.chrome.slug.is_empty() => {
                 detail = detail

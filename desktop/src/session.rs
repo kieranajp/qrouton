@@ -44,8 +44,24 @@ pub enum Mode {
     Fixture,
 }
 
+#[derive(Clone)]
+pub struct Rpc {
+    pub identity: Identity,
+    pub channel: tonic::transport::Channel,
+    pub runtime: tokio::runtime::Handle,
+    live: Arc<std::sync::atomic::AtomicBool>,
+}
+
+impl Rpc {
+    pub(crate) fn active(&self) -> bool {
+        self.live.load(std::sync::atomic::Ordering::Acquire)
+    }
+}
+
 #[derive(Clone, Default)]
 pub struct View {
+    pub rpc: Option<Rpc>,
+    pub dashboard: Arc<v1::DashboardStatus>,
     #[cfg(test)]
     pub(crate) _copies: burst::ViewCopy,
     pub mode: Mode,
@@ -86,6 +102,7 @@ pub enum State {
 pub struct Session {
     pub view: View,
     identity: Option<Identity>,
+    desktop: Option<mpsc::UnboundedSender<(u64, Payload)>>,
     last_adjustment: Option<i32>,
     after: u64,
     covered: u64,
@@ -106,12 +123,20 @@ impl Session {
     pub async fn connect(&mut self, socket: &Path) -> Result<Connection, Status> {
         self.view.epoch += 1;
         self.view.choice = None;
+        let normal = self.view.mode == Mode::Normal;
+        let groups = if normal {
+            crate::capabilities::supported()
+        } else {
+            Vec::new()
+        };
         let mut conn = DESKTOP
-            .connect(
+            .subscribe(
                 socket,
                 self.identity.as_ref(),
                 self.after,
                 &self.view.chrome.slug,
+                &groups,
+                normal,
             )
             .await?;
         if self
@@ -123,7 +148,7 @@ impl Session {
                 epoch: self.view.epoch,
                 selection: self.view.selection,
                 mode: self.view.mode,
-                notice: Some(strings::REPLACED.into()),
+                notice: (!self.view.chrome.welcoming).then(|| strings::REPLACED.into()),
                 repo_colours: self.view.repo_colours.clone(),
                 ..Default::default()
             };
@@ -135,7 +160,51 @@ impl Session {
         self.view.instance = conn.identity.instance.clone();
         self.identity = Some(conn.identity.clone());
         self.refresh(&mut conn).await?;
+        if normal {
+            self.view.rpc = Some(Rpc {
+                identity: conn.identity.clone(),
+                channel: conn.channel.clone(),
+                runtime: tokio::runtime::Handle::current(),
+                live: Arc::new(true.into()),
+            });
+            self.load_desktop(&mut conn).await?;
+        }
         Ok(conn)
+    }
+    async fn load_desktop(&mut self, conn: &mut Connection) -> Result<(), Status> {
+        use v1::{
+            assembly_service_client::AssemblyServiceClient,
+            dashboard_service_client::DashboardServiceClient,
+            workbench_service_client::WorkbenchServiceClient,
+        };
+        let id = &conn.identity;
+        let ticket = AssemblyServiceClient::new(conn.channel.clone())
+            .pending(id.request(v1::AssemblyServicePendingRequest {}))
+            .await?
+            .into_inner()
+            .ticket;
+        if !ticket.is_empty() {
+            self.forward(Payload::AssemblyRequested(v1::AssemblyRequested { ticket }));
+        }
+        self.view.dashboard = Arc::new(
+            DashboardServiceClient::new(conn.channel.clone())
+                .snapshot(id.request(v1::DashboardServiceSnapshotRequest {}))
+                .await?
+                .into_inner()
+                .status
+                .unwrap_or_default(),
+        );
+        let mut workbench = WorkbenchServiceClient::new(conn.channel.clone());
+        let request = id.request(v1::WorkbenchServiceCheckPlacementRequest {});
+        tokio::spawn(async move {
+            let _ = workbench.check_placement(request).await;
+        });
+        Ok(())
+    }
+    fn forward(&self, payload: Payload) {
+        if let Some(sender) = &self.desktop {
+            let _ = sender.send((self.view.epoch, payload));
+        }
     }
 
     async fn refresh(&mut self, conn: &mut Connection) -> Result<(), Status> {
@@ -189,6 +258,30 @@ impl Session {
         let newer = event.seq > self.covered;
         let mut changed = true;
         match event.payload {
+            Some(Payload::Dashboard(status)) if self.view.mode == Mode::Normal => {
+                self.view.dashboard = Arc::new(status)
+            }
+            Some(
+                payload @ (Payload::CapabilityRequest(_)
+                | Payload::AssemblyRequested(_)
+                | Payload::RepositoryRefresh(_)
+                | Payload::OrgsChanged(_)
+                | Payload::AssemblyProgress(_)),
+            ) if self.view.mode == Mode::Normal => {
+                if matches!(
+                    &payload,
+                    Payload::CapabilityRequest(v1::CapabilityRequest {
+                        call: Some(v1::capability_request::Call::SessionShown(_)),
+                        ..
+                    })
+                ) && newer
+                {
+                    self.snapshot(conn, None, false).await?;
+                } else {
+                    changed = false;
+                }
+                self.forward(payload);
+            }
             Some(Payload::Chrome(fields))
                 if newer && (fields.slug == self.view.chrome.slug || fields.slug.is_empty()) =>
             {
@@ -237,7 +330,12 @@ impl Session {
             Some(Payload::UiScale(scale)) if scale.scale > 0 && event.seq > self.after => {
                 self.view.ui_scale = Some(scale.scale);
             }
-            Some(Payload::Resync(_)) => self.refresh(conn).await?,
+            Some(Payload::Resync(_)) => {
+                self.refresh(conn).await?;
+                if self.view.mode == Mode::Normal {
+                    self.load_desktop(conn).await?;
+                }
+            }
             _ => changed = false,
         }
         self.covered = self.covered.max(event.seq);
@@ -313,6 +411,7 @@ struct Command {
 #[derive(Clone)]
 pub struct Commands {
     pub choices: watch::Sender<Choice>,
+    pub(crate) desktop: Arc<std::sync::Mutex<Option<mpsc::UnboundedReceiver<(u64, Payload)>>>>,
     actions: mpsc::Sender<Command>,
     resize: watch::Sender<Option<(Target, Size)>>,
     stop: watch::Sender<bool>,
@@ -368,6 +467,9 @@ pub fn channels_with_state(
     watch::Receiver<Arc<View>>,
     impl Future<Output = ()>,
 ) {
+    let (desktop, events) = mpsc::unbounded_channel();
+    let mut session = Session::new(mode, state);
+    session.desktop = Some(desktop);
     let (choices, select) = watch::channel(Choice::default());
     let (actions, recv) = mpsc::channel(256);
     let (resize, sizes) = watch::channel(None);
@@ -376,20 +478,13 @@ pub fn channels_with_state(
     (
         Commands {
             choices,
+            desktop: Arc::new(std::sync::Mutex::new(Some(events))),
             actions,
             resize,
             stop,
         },
         updates,
-        run(
-            endpoint,
-            Session::new(mode, state),
-            select,
-            recv,
-            sizes,
-            shutdown,
-            views,
-        ),
+        run(endpoint, session, select, recv, sizes, shutdown, views),
     )
 }
 
@@ -486,9 +581,16 @@ impl Session {
         if change != Change::Ignored {
             return Ok(change);
         }
+        let previous = self.view.chrome.slug.clone();
         if self.apply(conn, event).await? {
+            let switched = previous != self.view.chrome.slug;
             self.terminals
-                .sync(conn, &mut self.view, Sync::Update, None)
+                .sync(
+                    conn,
+                    &mut self.view,
+                    if switched { Sync::Enter } else { Sync::Update },
+                    None,
+                )
                 .await?;
             return Ok(Change::Structural);
         }
@@ -498,6 +600,18 @@ impl Session {
     async fn enter(&mut self, conn: &mut Connection, slug: String) -> Result<(), Status> {
         self.view.notice = None;
         let result = match self.view.mode {
+            Mode::Normal if slug.is_empty() => {
+                async {
+                    SessionServiceClient::new(conn.channel.clone())
+                        .show_dashboard(
+                            conn.identity
+                                .request(v1::SessionServiceShowDashboardRequest {}),
+                        )
+                        .await?;
+                    self.refresh(conn).await
+                }
+                .await
+            }
             _ if slug.is_empty() => self.snapshot(conn, Some(slug), true).await,
             Mode::Normal | Mode::Fixture => self.show(conn, slug).await,
             Mode::Attach => self.snapshot(conn, Some(slug), true).await,
@@ -530,6 +644,9 @@ impl Session {
     }
 
     async fn leave(&mut self, conn: &mut Connection) {
+        if let Some(rpc) = self.view.rpc.take() {
+            rpc.live.store(false, std::sync::atomic::Ordering::Release);
+        }
         let clear = self.documents.hide(conn);
         let _ = timeout(
             Duration::from_millis(450),

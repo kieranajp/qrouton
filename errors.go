@@ -5,7 +5,7 @@ import "errors"
 var (
 	errDesktop           = errors.New("unknown desktop, use --desktop wails or --desktop gpui")
 	errGPUIAttachOnly    = errors.New("--attach requires --desktop gpui")
-	errGPUIUnsupported   = errors.New("use qrouton --desktop wails for setup, tickets and session creation")
+	errGPUIUnsupported   = errors.New("unexpected arguments for the GPUI desktop")
 	errGPUIResolve       = errors.New("workbench endpoint lookup accepts no other options")
 	errGPUIAttachOptions = errors.New("GPUI attach does not accept tickets, session arguments or launcher overrides, use --desktop wails")
 	errGPUIAbsent        = errors.New("no workbench is running, open a session with qrouton --desktop wails first")

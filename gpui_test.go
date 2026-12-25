@@ -16,6 +16,7 @@ import (
 
 	"github.com/kieranajp/qrouton/internal/api"
 	v1 "github.com/kieranajp/qrouton/internal/api/gen/qrouton/v1"
+	"github.com/kieranajp/qrouton/internal/config"
 	"github.com/kieranajp/qrouton/internal/workbench"
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/codes"
@@ -198,29 +199,37 @@ func TestGPUIAttachRejectsLinkedDirectoriesAndSockets(t *testing.T) {
 	}
 }
 
-func TestGPUISetupAndTicketsLeaveSessionsAndDaemonUntouched(t *testing.T) {
+func TestGPUIFirstRunAndTicketsReuseOneDaemonAndOnePendingOffer(t *testing.T) {
 	in := newInstall(t)
 	bin := in.gpuiLauncher(t)
-	if err := os.WriteFile(filepath.Join(in.sockets, gpuiName), []byte("#!/bin/sh\nexit 1\n"), 0700); err != nil {
+	root := t.TempDir()
+	in.save(t, &config.Config{Root: root})
+	script := `#!/bin/sh
+[ "$#" = 4 ] && [ "$3" = --start ] || exit 4
+printf 1 > "${1%/*}/$2"
+`
+	if err := os.WriteFile(filepath.Join(in.sockets, gpuiName), []byte(script), 0700); err != nil {
 		t.Fatal(err)
 	}
-	for _, arg := range []string{"--ticket=https://linear.app/acme/issue/T-1", "--linear-issue=T-1", ""} {
-		args := []string{"--desktop", "gpui"}
-		missing := filepath.Join(in.root, "missing")
-		if arg != "" {
-			args = append(args, arg)
-		} else {
-			t.Setenv("QROUTON_ROOT", missing)
+	run := func(extra ...string) {
+		t.Helper()
+		args := append([]string{"--desktop", "gpui"}, extra...)
+		if out, err := exec.CommandContext(t.Context(), bin, args...).CombinedOutput(); err != nil {
+			t.Fatalf("%v: %s (%v)", args, out, err)
 		}
-		out, err := exec.CommandContext(t.Context(), bin, args...).CombinedOutput()
-		if err == nil || !strings.Contains(string(out), "--desktop wails") {
-			t.Fatalf("unsupported launch %v: %s (%v)", args, out, err)
-		}
-		for _, path := range []string{missing, filepath.Dir(in.descriptor())} {
-			if _, err := os.Stat(path); !errors.Is(err, os.ErrNotExist) {
-				t.Fatalf("launch %v touched %s", args, path)
-			}
-		}
+	}
+	run()
+	d := workbench.Discover()
+	conn := in.window(t, d.Socket)
+	state, err := v1.NewEventServiceClient(conn).Snapshot(t.Context(), &v1.EventServiceSnapshotRequest{})
+	if err != nil || !state.GetChrome().GetWelcoming() {
+		t.Fatalf("missing welcome: %v", err)
+	}
+	run("--ticket=https://linear.app/acme/issue/T-1")
+	run("--linear-issue=T-1")
+	offer, err := v1.NewAssemblyServiceClient(conn).Pending(t.Context(), &v1.AssemblyServicePendingRequest{})
+	if err != nil || offer.GetTicket() != "https://linear.app/issue/T-1" || workbench.Discover().Socket != d.Socket {
+		t.Fatalf("ticket %v, %v", offer, err)
 	}
 }
 

@@ -15,6 +15,8 @@ actions!(
         Settings,
         Quit,
         CloseWindow,
+        NewSession,
+        SessionActions,
         NewShell,
         Undo,
         Redo,
@@ -47,6 +49,8 @@ pub(crate) const ACTIONS: &[(Shortcut, &dyn gpui::Action)] = &[
     (Shortcut::Settings, &Settings),
     (Shortcut::Quit, &Quit),
     (Shortcut::CloseWindow, &CloseWindow),
+    (Shortcut::NewSession, &NewSession),
+    (Shortcut::SessionActions, &SessionActions),
     (Shortcut::NewShell, &NewShell),
     (Shortcut::Edit(EditCommand::Undo), &Undo),
     (Shortcut::Edit(EditCommand::Redo), &Redo),
@@ -94,7 +98,7 @@ pub fn install_menus(cx: &mut App) {
         Menu::new("qrouton").items([
             MenuItem::action("About qrouton", About),
             MenuItem::separator(),
-            MenuItem::action("Settings in Wails…", Settings),
+            MenuItem::action("Settings…", Settings),
             MenuItem::separator(),
             MenuItem::os_submenu("Services", SystemMenuType::Services),
             MenuItem::separator(),
@@ -105,6 +109,7 @@ pub fn install_menus(cx: &mut App) {
             MenuItem::action("Quit qrouton", Quit),
         ]),
         Menu::new("File").items([
+            MenuItem::action("New session…", NewSession),
             MenuItem::action(crate::strings::NEW_SHELL, NewShell),
             MenuItem::separator(),
             MenuItem::action("Close window", CloseWindow),
@@ -128,6 +133,7 @@ pub fn install_menus(cx: &mut App) {
             MenuItem::action("Toggle full screen", FullScreen),
         ]),
         Menu::new("Session").items([
+            MenuItem::action("Session actions…", SessionActions),
             MenuItem::action("Switch session…", Switch),
             MenuItem::action("Documents", Documents),
             MenuItem::action("Take or release control", TerminalControl),

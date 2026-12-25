@@ -9,9 +9,7 @@ import (
 	"path/filepath"
 	"syscall"
 
-	"github.com/kieranajp/qrouton/internal/config"
 	"github.com/kieranajp/qrouton/internal/launch"
-	"github.com/kieranajp/qrouton/internal/session"
 	"github.com/kieranajp/qrouton/internal/userscope"
 	"github.com/kieranajp/qrouton/internal/workbench"
 	"github.com/urfave/cli/v2"
@@ -64,7 +62,7 @@ func validateDesktop(c *cli.Context) error {
 		if c.Bool(attachFlag) && unsupported {
 			return errGPUIAttachOptions
 		}
-		if unsupported {
+		if c.NArg() != 0 || c.IsSet(workbenchSpecFlag) {
 			return errGPUIUnsupported
 		}
 		return nil
@@ -79,17 +77,6 @@ func openDesktop(c *cli.Context) error {
 	}
 	if c.String(desktopFlag) != desktopGPUI {
 		return launchDesktop(c, detachProcess)
-	}
-	cfg, err := config.Resolve()
-	if err != nil {
-		return fmt.Errorf("%w: %w", errGPUIUnsupported, err)
-	}
-	saved, err := session.Scan(cfg.Root)
-	if err != nil {
-		return err
-	}
-	if len(saved) == 0 {
-		return errGPUIUnsupported
 	}
 	bin, err := gpuiBinary()
 	if err != nil {

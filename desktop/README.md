@@ -1,6 +1,6 @@
 # Use Qrouton in GPUI
 
-## Start with a saved session
+## Create or resume a session
 
 Build and open the desktop from the repository root.
 
@@ -9,8 +9,23 @@ make build gpui-build
 ./qrouton --desktop gpui
 ```
 
-The launcher starts the daemon if needed. Choose a saved session to resume
-its configured provider. If it is already running, you rejoin the same process.
+The launcher starts the daemon if needed. You can finish setup without
+GitHub or an agent. Choose **New session** to start with a name or ticket.
+Add repositories now or later. Right-click a session for **Show files**,
+**Reload**, account switching when supported, and **Clean up**. Cleanup
+shows which repositories have uncommitted changes. It deletes worktrees
+and session files, keeping documents and branches.
+
+Use a matching daemon and desktop for session creation. Older daemons can
+broadcast a ticket to several windows or refuse setup without GitHub.
+Cleanup shows repository names only and rechecks them before deletion.
+It cannot detect a change to the files within an already dirty repository.
+
+**Switch to guided** needs a matching, identified build and a fresh summary
+from the outgoing agent. Copy the request into the provider terminal and
+submit it yourself. GPUI will not submit unfinished terminal input for you.
+
+Choose a saved session to resume its configured provider. If it is already running, you rejoin the same process.
 Type, paste or click the terminal to take control from another window.
 A plain click takes control on release. Drag to select, copy, scroll or
 hold a modifier while clicking to leave the other window in control.
@@ -43,8 +58,7 @@ panes releases the old one. Use **Take control** again when you return.
 Close the main window or choose **Quit** to leave the provider and shells running.
 The × on a shell tab closes the tab and can stop the process. Return to the
 open Wails window or run `./qrouton --desktop wails` and select the session.
-Plain `./qrouton` also opens Wails. Use it for setup, session creation,
-tickets and workbench tabs that GPUI cannot display.
+Plain `./qrouton` also opens Wails. Use it for account administration and workbench tabs that GPUI cannot display.
 
 Attach requires an existing compatible local daemon. It never presents a
 launch or starts a provider. It refuses runner overrides and ticket links.
@@ -111,8 +125,7 @@ list differs from the initial list or the last confirmed update.
 ## Menus and window controls
 
 On Linux open **Main menu** at the top of the sidebar. On macOS use the
-system menu bar. Settings is available in Wails. Ctrl+, on Linux
-or ⌘, on macOS shows how to launch it. Shell tabs have their own close
+system menu bar. Ctrl+, on Linux or ⌘, on macOS opens Settings in a separate window during normal use. Shell tabs have their own close
 button. Use your window manager’s close action on Linux or ⌘W on macOS to
 leave the whole workbench. Quit uses Ctrl+Shift+Q in a Linux terminal,
 Ctrl+Q elsewhere on Linux and ⌘Q on macOS.

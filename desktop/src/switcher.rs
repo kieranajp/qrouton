@@ -153,7 +153,19 @@ impl Workbench {
                 self.editor.switcher().is_none() && self.opening(&slug),
             );
             list = list.child(
-                self.bind(item, Intent::Choose(slug), cx)
+                self.bind(item, Intent::Choose(slug.clone()), cx)
+                    .on_context(cx.listener(
+                        move |this, event: &gpui::MouseDownEvent, window, cx| {
+                            if this.view.mode == crate::session::Mode::Normal
+                                && this.layer() == Layer::Workbench
+                            {
+                                this.focus.focus(window, cx);
+                                this.menu_point = Some(event.position);
+                                this.menu_origin = None;
+                                this.run(Intent::SessionMenu(slug.clone()), window, cx);
+                            }
+                        },
+                    ))
                     .reveal(&self.rail_scroll),
             );
         }
@@ -225,11 +237,19 @@ impl Workbench {
             .child(column().px(units(pad)).flex_none().child(self.bind(
                 Control::icon(
                     "new-session",
-                    "New session in Wails",
+                    if self.view.mode == crate::session::Mode::Normal {
+                        "New session"
+                    } else {
+                        "New session in Wails"
+                    },
                     ActionIcon::Add,
                     wide.then_some("New session"),
                 ),
-                Intent::Fallback,
+                if self.view.mode == crate::session::Mode::Normal {
+                    Intent::Desktop(crate::commands::Shortcut::NewSession)
+                } else {
+                    Intent::Fallback
+                },
                 cx,
             )))
             .when(resizable, |d| d.child(self.divider(Divider::Rail, cx)))

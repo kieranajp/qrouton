@@ -67,13 +67,13 @@ pub struct Caller {
 }
 
 impl Caller {
-    async fn hello(&self, channel: Channel) -> Result<Identity, Status> {
+    async fn hello(&self, channel: Channel, capabilities: &[&str]) -> Result<Identity, Status> {
         let hello = WorkbenchServiceClient::new(channel)
             .hello(v1::HelloRequest {
                 protocol: self.protocol,
                 client_name: self.name.into(),
                 build: self.build.into(),
-                ..Default::default()
+                capabilities: capabilities.iter().map(|name| name.to_string()).collect(),
             })
             .await?
             .into_inner();
@@ -104,6 +104,19 @@ impl Caller {
         after_seq: u64,
         session: &str,
     ) -> Result<Connection, Status> {
+        self.subscribe(socket, previous, after_seq, session, &[], false)
+            .await
+    }
+
+    pub async fn subscribe(
+        &self,
+        socket: &Path,
+        previous: Option<&Identity>,
+        after_seq: u64,
+        session: &str,
+        capabilities: &[&str],
+        follow_host: bool,
+    ) -> Result<Connection, Status> {
         let path = socket.to_owned();
         let channel = Endpoint::from_static("http://localhost")
             .connect_timeout(Duration::from_secs(5))
@@ -117,7 +130,7 @@ impl Caller {
         loop {
             let identity = match &cached {
                 Some(id) => id.clone(),
-                None => self.hello(channel.clone()).await?,
+                None => self.hello(channel.clone(), capabilities).await?,
             };
             let resume = previous.is_some_and(|id| id.instance == identity.instance);
             let after_seq = if resume { after_seq } else { 0 };
@@ -130,7 +143,7 @@ impl Caller {
                     } else {
                         String::new()
                     }),
-                    follow_host: false,
+                    follow_host,
                 }))
                 .await;
             match result {

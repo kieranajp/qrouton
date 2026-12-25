@@ -79,6 +79,8 @@ pub enum Shortcut {
     CloseWindow,
     Minimize,
     Maximize,
+    NewSession,
+    SessionActions,
     NewShell,
     TabMenu,
     Documents,
@@ -87,6 +89,7 @@ pub enum Shortcut {
 }
 
 pub(crate) enum Popup {
+    Session(String),
     Edit(Point<Pixels>, Address),
     Tabs(String),
     Document { id: String, split: bool },
@@ -113,6 +116,11 @@ pub(crate) enum Copied {
 
 #[derive(Clone, PartialEq)]
 pub(crate) enum Intent {
+    Session(String, crate::session_menu::Operation),
+    SessionMenu(String),
+    Refresh,
+    PullRequest(String),
+    Todos(String),
     Switch,
     Choose(String),
     Retry,
@@ -302,7 +310,14 @@ impl Workbench {
                 },
                 cmd,
             ),
-            Settings => Intent::Fallback,
+            Settings if self.view.mode != Mode::Normal => Intent::Fallback,
+            NewSession if self.view.mode != Mode::Normal => Intent::Fallback,
+            SessionActions
+                if self.view.mode != Mode::Normal || self.view.chrome.slug.is_empty() =>
+            {
+                return None;
+            }
+            SessionActions => Intent::SessionMenu(self.view.chrome.slug.clone()),
             NewShell if self.view.chrome.slug.is_empty() => return None,
             NewShell => Intent::NewShell,
             Documents if self.view.chrome.slug.is_empty() => return None,
@@ -328,6 +343,7 @@ impl Workbench {
 
     pub(crate) fn command_allowed(&self, command: Shortcut) -> bool {
         match command {
+            _ if self.form_open() => false,
             Shortcut::CloseWindow | Shortcut::Quit => self.confirm.is_none(),
             _ if self.switching.is_some() || self.discarded_preedit || self.composing() => false,
             Shortcut::Edit(_) => {
@@ -373,6 +389,12 @@ impl Workbench {
     fn enabled(&self, intent: &Intent) -> bool {
         use Intent::*;
         match intent {
+            Confirm if matches!(self.confirm.as_ref().map(|d|&d.action),Some(crate::tabs::Decision::Session(r)) if !r.ready()) => {
+                false
+            }
+            Desktop(Shortcut::Settings | Shortcut::NewSession) => {
+                self.view.mode == Mode::Normal && matches!(self.view.status, State::Connected)
+            }
             Retry => matches!(self.view.status, State::Error(_)),
             Desktop(Shortcut::FullScreen) => self.frame.controls.fullscreen,
             Desktop(Shortcut::Minimize) => self.frame.controls.minimize,
@@ -398,6 +420,9 @@ impl Workbench {
                     && view.current().is_some_and(|p| {
                         p.ready() && p.target == *t && p.writable() == matches!(intent, Release(_))
                     })
+            }
+            Session(slug, _) | SessionMenu(slug) | Todos(slug) => {
+                view.mode == Mode::Normal && view.chrome.sessions.iter().any(|r| &r.slug == slug)
             }
             Choose(slug) => match self.editor.switcher() {
                 Some(model) => model.contains(slug, &view.chrome.sessions),
@@ -456,10 +481,12 @@ impl Workbench {
             } else if matches!(intent, Intent::Confirm) && dialog.valid(self) {
                 use crate::tabs::Decision;
                 match self.confirm.take().unwrap().action {
+                    Decision::Session(req) => self.apply_session(req, cx),
                     Decision::Stop { id, .. } => self.dispatch(Action::Close(id), cx),
                     Decision::Send { id, target, .. } => {
                         self.submit(&id, crate::session::Review::Send(target), cx)
                     }
+                    Decision::Discard { .. } if !self.settings_can_close(cx) => (),
                     Decision::Discard { quit: true } => cx.quit(),
                     Decision::Discard { quit: false } => window.remove_window(),
                 }
@@ -476,6 +503,17 @@ impl Workbench {
         }
         use Intent::*;
         match intent {
+            SessionMenu(slug) => {
+                self.popup = Some(Popup::Session(slug));
+                self.menu_scroll = Default::default();
+            }
+            Session(slug, op) => self.session_operation(slug, op, window, cx),
+            Refresh => self.refresh_dashboard(cx),
+            PullRequest(url) => cx.open_url(&url),
+            Todos(slug) => {
+                self.todo_session = Some(slug.clone());
+                self.choose(slug, cx);
+            }
             Switch => self.open_switcher(cx),
             Choose(slug) => self.choose(slug, cx),
             Retry => {
@@ -493,6 +531,8 @@ impl Workbench {
             Desktop(command) => {
                 self.popup = None;
                 match command {
+                    Shortcut::Settings => self.open_settings(window, cx),
+                    Shortcut::NewSession => self.new_session(String::new(), cx),
                     Shortcut::Scale(zoom) => self.dispatch(Action::Zoom(zoom), cx),
                     Shortcut::FullScreen if window.window_controls().fullscreen => {
                         window.toggle_fullscreen()
@@ -582,7 +622,8 @@ impl Workbench {
     }
 
     pub fn address(&self) -> Address {
-        let destination = if self.confirm.is_some() || self.switching.is_some() {
+        let destination = if self.form_open() || self.confirm.is_some() || self.switching.is_some()
+        {
             Destination::Blocked
         } else if self.searching() {
             Destination::Search(self.editor.finding().map(str::to_owned))
@@ -813,6 +854,12 @@ impl Workbench {
         self.search(0, cx);
     }
     pub(crate) fn key(&mut self, e: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
+        if self.confirm.is_none() && self.form_open() {
+            if self.setup.is_none() {
+                self.assembly_key(e, window, cx);
+            }
+            return;
+        }
         if self.confirm.is_none() && self.switching.is_some() {
             if e.keystroke.key == "enter" {
                 self.held_control = Some(e.keystroke.key.clone());

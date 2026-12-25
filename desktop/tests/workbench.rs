@@ -1535,3 +1535,268 @@ async fn diagram_replies_and_visible_lines_expire_with_their_request_and_epoch()
     assert_eq!(viewport()["available"], false);
     client.shutdown().await;
 }
+
+#[tokio::test]
+async fn first_run_ticket_ownership_empty_session_clone_retry_roles_and_cleanup() {
+    use v1::{
+        assembly_service_client::AssemblyServiceClient,
+        first_run_service_client::FirstRunServiceClient,
+        picker_service_client::PickerServiceClient, session_service_client::SessionServiceClient,
+        workbench_service_client::WorkbenchServiceClient,
+    };
+    let path = PathBuf::from(env::var_os("QROUTON_GPUI_SETUP").unwrap());
+    let mut desktop = Desktop::dashboard("QROUTON_GPUI_SETUP", Mode::Normal).await;
+    let first = desktop.views.borrow().clone();
+    assert!(first.chrome.welcoming);
+    let rpc = first.rpc.as_ref().unwrap();
+    let id = &rpc.identity;
+    let chan = rpc.channel.clone();
+    let mut setup = FirstRunServiceClient::new(chan.clone());
+    setup
+        .save(id.request(v1::FirstRunServiceSaveRequest {
+            input: Some(v1::FirstRunInput {
+                root: path.parent().unwrap().to_str().unwrap().into(),
+                orgs: vec!["fixture".into()],
+                ..Default::default()
+            }),
+        }))
+        .await
+        .unwrap();
+    desktop.wait(|v| !v.chrome.welcoming).await;
+    let peer = Caller {
+        name: "wails",
+        ..DESKTOP
+    }
+    .subscribe(&path, None, 0, "", &["window"], true)
+    .await
+    .unwrap();
+    let mut workbench = WorkbenchServiceClient::new(chan.clone());
+    let mut assembly = AssemblyServiceClient::new(chan.clone());
+    let mut other = AssemblyServiceClient::new(peer.channel.clone());
+    let ticket = "https://github.com/fixture/api/issues/42";
+    for _ in 0..2 {
+        assert_eq!(
+            workbench
+                .offer(id.request(v1::WorkbenchServiceOfferRequest {
+                    url: ticket.into(),
+                    ..Default::default()
+                }))
+                .await
+                .unwrap()
+                .into_inner()
+                .outcome,
+            "queued"
+        );
+    }
+    assert!(
+        assembly
+            .pending(id.request(v1::AssemblyServicePendingRequest {}))
+            .await
+            .unwrap()
+            .into_inner()
+            .ticket
+            .is_empty()
+    );
+    let claim = other
+        .begin(peer.identity.request(v1::AssemblyServiceBeginRequest {}))
+        .await
+        .unwrap()
+        .into_inner()
+        .seed
+        .unwrap();
+    assert_eq!(claim.ticket, ticket);
+    assert!(
+        assembly
+            .begin(id.request(v1::AssemblyServiceBeginRequest {}))
+            .await
+            .is_err()
+    );
+    other
+        .end(peer.identity.request(v1::AssemblyServiceEndRequest {
+            generation: claim.generation as u64,
+        }))
+        .await
+        .unwrap();
+    let seed = assembly
+        .begin(id.request(v1::AssemblyServiceBeginRequest {}))
+        .await
+        .unwrap()
+        .into_inner()
+        .seed
+        .unwrap();
+    assert!(
+        other
+            .begin(peer.identity.request(v1::AssemblyServiceBeginRequest {}))
+            .await
+            .is_err()
+    );
+    assert!(
+        workbench
+            .offer(id.request(v1::WorkbenchServiceOfferRequest {
+                url: ticket.into(),
+                ..Default::default()
+            }))
+            .await
+            .is_err()
+    );
+    let draft = v1::DraftInput {
+        name: "Scratch".into(),
+        mode: "assistant".into(),
+        runner: "codex".into(),
+        profile: "offline".into(),
+        prefix: "feat".into(),
+        entropy: seed.entropy.clone(),
+        ..Default::default()
+    };
+    let scratch = format!("scratch-{}", seed.entropy);
+    assembly
+        .create(id.request(v1::AssemblyServiceCreateRequest {
+            draft: Some(draft.clone()),
+        }))
+        .await
+        .unwrap();
+    assembly
+        .end(id.request(v1::AssemblyServiceEndRequest {
+            generation: seed.generation as u64,
+        }))
+        .await
+        .unwrap();
+    desktop
+        .wait(|v| {
+            v.chrome.slug == scratch
+                && v.chrome
+                    .sessions
+                    .iter()
+                    .any(|row| row.slug == scratch && row.profile == "offline")
+        })
+        .await;
+    let mut picker = PickerServiceClient::new(chan.clone());
+    picker
+        .escalate(id.request(v1::PickerServiceEscalateRequest {
+            slug: scratch.clone(),
+        }))
+        .await
+        .unwrap();
+    let request_id = desktop.wait(|v| v.chrome.picker).await.chrome.picker_id;
+    picker
+        .cancel(id.request(v1::PickerServiceCancelRequest {
+            slug: scratch.clone(),
+            request_id,
+        }))
+        .await
+        .unwrap();
+    desktop.wait(|v| !v.chrome.picker).await;
+    let seed = assembly
+        .begin(id.request(v1::AssemblyServiceBeginRequest {}))
+        .await
+        .unwrap()
+        .into_inner()
+        .seed
+        .unwrap();
+    let repo = |id: &str, role: &str| v1::RepoPick {
+        id: format!("fixture/{id}"),
+        role: role.into(),
+        base: String::new(),
+    };
+    let mut retry = v1::DraftInput {
+        name: "Pair".into(),
+        entropy: seed.entropy.clone(),
+        repos: vec![repo("broken", "editing")],
+        ..draft
+    };
+    assert!(
+        assembly
+            .create(id.request(v1::AssemblyServiceCreateRequest {
+                draft: Some(retry.clone())
+            }))
+            .await
+            .is_err()
+    );
+    let pair = format!("pair-{}", seed.entropy);
+    assert!(
+        !path
+            .parent()
+            .unwrap()
+            .join(&pair)
+            .join("qrouton.json")
+            .exists()
+    );
+    retry.repos = vec![repo("api", "editing"), repo("docs", "reference")];
+    assembly
+        .create(id.request(v1::AssemblyServiceCreateRequest { draft: Some(retry) }))
+        .await
+        .unwrap();
+    assembly
+        .end(id.request(v1::AssemblyServiceEndRequest {
+            generation: seed.generation as u64,
+        }))
+        .await
+        .unwrap();
+    let shown = desktop
+        .wait(|v| v.chrome.slug == pair && v.chrome.repos.len() == 2)
+        .await;
+    assert_eq!(shown.chrome.repos[0].role, "editing");
+    assert_eq!(shown.chrome.repos[1].role, "reference");
+    let mut sessions = SessionServiceClient::new(chan);
+    let root = path.parent().unwrap().join(&pair);
+    std::fs::write(root.join("src/api/pending"), "local").unwrap();
+    let dirty = sessions
+        .uncommitted(id.request(v1::SessionServiceUncommittedRequest { slug: pair.clone() }))
+        .await
+        .unwrap()
+        .into_inner()
+        .repositories;
+    assert_eq!(dirty, ["fixture/api"]);
+    sessions
+        .cleanup(id.request(v1::SessionServiceCleanupRequest { slug: pair }))
+        .await
+        .unwrap();
+    assert!(!root.exists());
+    assert!(path.parent().unwrap().join(&scratch).exists());
+    let request = v1::WorkbenchServiceOfferRequest {
+        url: ticket.into(),
+        ..Default::default()
+    };
+    workbench.offer(id.request(request)).await.unwrap();
+    let interrupted = other
+        .begin(peer.identity.request(v1::AssemblyServiceBeginRequest {}))
+        .await
+        .unwrap()
+        .into_inner()
+        .seed
+        .unwrap();
+    drop(peer);
+    drop(other);
+    let reclaimed = tokio::time::timeout(std::time::Duration::from_secs(3), async {
+        loop {
+            let waiting = assembly
+                .pending(id.request(v1::AssemblyServicePendingRequest {}))
+                .await
+                .unwrap()
+                .into_inner();
+            if !waiting.ticket.is_empty() {
+                assert_eq!(waiting.ticket, ticket);
+                return assembly
+                    .begin(id.request(v1::AssemblyServiceBeginRequest {}))
+                    .await
+                    .unwrap()
+                    .into_inner()
+                    .seed
+                    .unwrap();
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+        }
+    })
+    .await
+    .unwrap();
+    assert_eq!(reclaimed.ticket, ticket);
+    assert_eq!(reclaimed.entropy, interrupted.entropy);
+    assert!(reclaimed.generation > interrupted.generation);
+    assembly
+        .end(id.request(v1::AssemblyServiceEndRequest {
+            generation: reclaimed.generation as u64,
+        }))
+        .await
+        .unwrap();
+    desktop.shutdown().await;
+}

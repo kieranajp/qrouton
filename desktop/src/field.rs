@@ -116,11 +116,7 @@ impl Layout {
         width: Pixels,
         window: &gpui::Window,
     ) -> Option<Vec<Row>> {
-        let shown = if text.is_empty() {
-            if note { "Add a note" } else { label }
-        } else {
-            text
-        };
+        let shown = if text.is_empty() { label } else { text };
         let run = TextRun {
             len: shown.len(),
             font: window.text_style().font(),
@@ -247,6 +243,12 @@ fn utf8(text: &str, offset: usize) -> usize {
 }
 
 impl Field {
+    pub fn line(text: String) -> Self {
+        Self {
+            note: false,
+            ..Self::note(text)
+        }
+    }
     pub fn note(text: String) -> Self {
         let caret = text.len();
         Self {
@@ -344,7 +346,7 @@ impl Field {
             to.push(std::mem::replace(&mut self.edit, edit));
         }
     }
-    fn move_to(&mut self, pos: usize, extend: bool) {
+    pub(crate) fn move_to(&mut self, pos: usize, extend: bool) {
         if !extend {
             self.edit.anchor = pos;
         }
@@ -428,11 +430,11 @@ impl Field {
         Some(b)
     }
 
-    fn canvas(
+    pub(crate) fn canvas<T: gpui::EntityInputHandler + 'static>(
         &self,
         label: &'static str,
-        input: Option<(gpui::FocusHandle, gpui::Entity<Workbench>)>,
-    ) -> impl IntoElement + use<> {
+        input: Option<(gpui::FocusHandle, gpui::Entity<T>)>,
+    ) -> impl IntoElement + use<T> {
         let note = self.note;
         let text = self.text().to_owned();
         let selection = self.selection();
@@ -527,7 +529,7 @@ impl Workbench {
         };
         let mut preview = Field::note(text.clone());
         preview.move_to(0, false);
-        let canvas = preview.canvas(label, None);
+        let canvas = preview.canvas::<Workbench>("Add a note", None);
         let hash = self.view.documents[id].hash.clone();
         let intent = Intent::Review(id.to_owned(), hash.clone(), Op::Note);
         let pointer = intent.clone();
@@ -604,9 +606,10 @@ impl Workbench {
                         cx.notify()
                     }
                 }))
-                .child(field.canvas(label, input)),
+                .child(field.canvas(if field.note { "Add a note" } else { label }, input)),
             matches,
             !blocked,
+            !field.note,
         )
     }
 }

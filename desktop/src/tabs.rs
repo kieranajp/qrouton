@@ -9,6 +9,7 @@ use crate::{
 use gpui::{Context, Div, MouseButton, Role, Stateful, div, prelude::*, rgb, rgba};
 
 pub(crate) enum Decision {
+    Session(crate::session_menu::Request),
     Stop {
         id: String,
         lifetime: Option<String>,
@@ -43,6 +44,10 @@ impl Confirmation {
         let view = &workbench.view;
         self.selection == view.selection
             && match &self.action {
+                Decision::Session(req) => {
+                    matches!(view.status, crate::session::State::Connected)
+                        && view.chrome.sessions.iter().any(|row| row.slug == req.slug)
+                }
                 Decision::Stop { id, lifetime } => {
                     view.can_close(id)
                         && view.surfaces.tabs.iter().any(|tab| {
@@ -469,6 +474,15 @@ impl Workbench {
             );
         if let Some(confirm) = &self.confirm {
             let prompt = match &confirm.action {
+                Decision::Session(req) => req.prompt(
+                    &self
+                        .view
+                        .chrome
+                        .sessions
+                        .iter()
+                        .find(|row| row.slug == req.slug)?
+                        .name,
+                ),
                 Decision::Stop { id, .. } => {
                     let tab = self.view.surfaces.tabs.iter().find(|t| &t.id == id)?;
                     ui::Prompt::stop(&tab.label)
@@ -498,6 +512,10 @@ impl Workbench {
             };
             return Some(cover.items_center().child(ui::confirmation(
                 prompt,
+                match &confirm.action {
+                    Decision::Session(req) => req.warning(),
+                    _ => None,
+                },
                 |action| self.bind_in(Layer::Confirm, action, Intent::Confirm, cx),
                 |keep| self.bind_in(Layer::Confirm, keep.track(&confirm.keep), Intent::Keep, cx),
             )));
@@ -553,6 +571,11 @@ impl Workbench {
             .max_h(units(height))
             .overflow_y_scroll();
         panel = match popup {
+            Popup::Session(slug) => panel
+                .left(units(x.min(self.width - 270.).max(8.)))
+                .top(units(y.min((self.height - height - 8.).max(0.))))
+                .w(units(262.))
+                .child(self.session_menu(slug, cx).flex_none()),
             Popup::Docs => panel
                 .left(units(
                     (self.rail_width() + self.agent_width() - 306.).max(8.),
@@ -621,7 +644,20 @@ impl Workbench {
                 use crate::session::Zoom;
                 for (id, label, cmd) in [
                     ("switch-menu", "Switch session…", Shortcut::Switch),
-                    ("settings", "Settings in Wails…", Shortcut::Settings),
+                    (
+                        "settings",
+                        if self.view.mode == crate::session::Mode::Normal {
+                            "Settings…"
+                        } else {
+                            "Settings in Wails…"
+                        },
+                        Shortcut::Settings,
+                    ),
+                    (
+                        "session-actions",
+                        "Session actions…",
+                        Shortcut::SessionActions,
+                    ),
                     ("fullscreen", "Full screen", Shortcut::FullScreen),
                     ("zoom-in", "Zoom in", Shortcut::Scale(Zoom::In)),
                     ("zoom-out", "Zoom out", Shortcut::Scale(Zoom::Out)),

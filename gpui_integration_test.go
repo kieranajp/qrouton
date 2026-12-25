@@ -19,6 +19,8 @@ import (
 	"github.com/kieranajp/qrouton/internal/api"
 	"github.com/kieranajp/qrouton/internal/config"
 	"github.com/kieranajp/qrouton/internal/core"
+	"github.com/kieranajp/qrouton/internal/github"
+	"github.com/kieranajp/qrouton/internal/gittest"
 	"github.com/kieranajp/qrouton/internal/session"
 	"github.com/kieranajp/qrouton/internal/sessionpaths"
 	"github.com/kieranajp/qrouton/internal/workbench"
@@ -306,6 +308,12 @@ func TestGPUIIntegration(t *testing.T) {
 		t.Fatalf("unknown GPUI mode %q", mode)
 	}
 	t.Setenv("HOME", t.TempDir())
+	for _, key := range []string{"XDG_CONFIG_HOME", "XDG_CACHE_HOME", "GH_CONFIG_DIR"} {
+		t.Setenv(key, t.TempDir())
+	}
+	for _, key := range []string{"GITHUB_TOKEN", "GH_TOKEN", "QROUTON_ROOT", "QROUTON_ORGS"} {
+		t.Setenv(key, "")
+	}
 	var path string
 	if mode == "run" {
 		path = gpuiWorkbench(t, true)
@@ -368,6 +376,7 @@ printf '%s' "$QROUTON_GPUI_REPLACE.next.grpc"
 		}
 		tests.Env = append(tests.Env, "QROUTON_GPUI_"+name+"="+endpoint)
 	}
+	tests.Env = append(tests.Env, "QROUTON_GPUI_SETUP="+gpuiSetup(t))
 	var result bytes.Buffer
 	tests.Stdout, tests.Stderr = io.MultiWriter(os.Stdout, &result), os.Stderr
 	if err := tests.Run(); err != nil {
@@ -375,6 +384,7 @@ printf '%s' "$QROUTON_GPUI_REPLACE.next.grpc"
 	}
 	for _, name := range []string{
 		"incompatible_protocol_stops_before_registration",
+		"first_run_ticket_ownership_empty_session_clone_retry_roles_and_cleanup",
 		"vanished_tab_keeps_provider_writable",
 		"zoom_is_private_and_keeps_the_same_provider_grant",
 		"nested_agent_activity_and_repository_roles_survive_a_snapshot",
@@ -400,4 +410,35 @@ printf '%s' "$QROUTON_GPUI_REPLACE.next.grpc"
 	if !regexp.MustCompile(`(?m)^test result: ok\. [1-9][0-9]* passed; 0 failed; 0 ignored; 0 measured; 0 filtered out;`).Match(result.Bytes()) {
 		t.Fatal("missing or skipped GPUI integration tests")
 	}
+}
+
+func gpuiSetup(t *testing.T) string {
+	t.Helper()
+	socket := fixtureSocket(t)
+	cfg := &config.Config{Root: filepath.Dir(socket), Orgs: []string{"fixture"}, Profiles: map[string][]config.RunnerProfile{"codex": {{ID: "offline", Label: "Offline", Dir: t.TempDir()}}}}
+	if err := config.Save(cfg); err != nil {
+		t.Fatal(err)
+	}
+	var repos []github.Repo
+	for _, name := range []string{"api", "docs", "broken"} {
+		path := filepath.Join(t.TempDir(), name+".git")
+		if name != "broken" {
+			gittest.Run(t, "", "clone", "--bare", gittest.Origin(t, name), path)
+		}
+		repos = append(repos, github.Repo{Org: "fixture", Name: name, DefaultBranch: "main", SSHURL: path})
+	}
+	if err := github.WriteRepoCache(cfg.Orgs, repos); err != nil {
+		t.Fatal(err)
+	}
+	ports := fixturePorts{workbenchPorts{cfg: cfg}}
+	server, err := api.Start(core.Options{Root: cfg.Root, Config: cfg, Launcher: ports}, socket, "fixture")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(server.Close)
+	path := workbench.GRPCPath(socket)
+	if err := server.ServeUnix(path); err != nil {
+		t.Fatal(err)
+	}
+	return path
 }
