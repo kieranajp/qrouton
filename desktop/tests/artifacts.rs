@@ -159,6 +159,10 @@ fn changed_instance_rewrite_and_removal_keep_drafts_until_explicit_resolution() 
     assert!(edits.prepare("daemon", &d, &missing).is_none());
     assert_eq!(edits.drafts["Q1"].copy(), "B\nKeep me");
     edits.reapply("daemon", &d, &changed.items[0]);
+    assert!(edits.prepare("daemon", &d, &changed).is_none());
+    d.text = SPEC.replace("Untouched.", "Changed?");
+    let changed = Artifact::parse(&d);
+    edits.reapply("daemon", &d, &changed.items[0]);
     assert!(
         edits
             .prepare("daemon", &d, &changed)
@@ -398,4 +402,43 @@ fn a_new_viewport_does_not_finish_a_save_and_a_later_revert_cannot_trigger_a_sec
         "new"
     );
     assert!(edits.begin("daemon", &d, &parsed, 4).is_none());
+}
+
+#[test]
+fn plan_overview_keeps_suffixes_and_only_converts_phase_file_tables() {
+    use qrouton_gpui::artifacts::Screen;
+    let plan = doc(
+        "PLAN",
+        "## Decisions\nFile|Change\n---|---\nx|y\n## Phase 3b — Fix\nFile|Change\n---|---\nx|y\n\n### Verify\n- [x] Tested\n### See\n- [ ] Observed\n## Phase 4b — Finish\n### Verify\n\n## Blockers",
+    );
+    let a = Artifact::parse(&plan);
+    assert_eq!(
+        a.screens,
+        [
+            Screen::Section(1),
+            Screen::Section(2),
+            Screen::Section(0),
+            Screen::Section(3)
+        ]
+    );
+    assert_eq!(a.sections[1].phase.as_deref(), Some("3b"));
+    assert_eq!(a.sections[1].files.as_slice(), [5..8]);
+    assert_eq!(
+        (a.sections[1].met, a.sections[1].total, a.sections[2].total),
+        (1, 1, 0)
+    );
+    assert!(a.sections[0].files.is_empty());
+}
+
+#[test]
+fn decision_ranges_keep_authored_choices_and_exclude_examples_and_recommendations() {
+    let spec = doc(
+        "SPEC",
+        "## Decisions\n**One.** Why.\n### Q2 — Key?\n```\nChosen: example\n```\nChosen: Actual\nRejected: Other\n### Q3 — Driver?\n- A. Me (recommended: faster)\n## Scope",
+    );
+    let a = Artifact::parse(&spec);
+    assert_eq!(a.decisions[0].lines, 0..2);
+    assert_eq!(a.decisions[1].chosen, Some(6));
+    assert_eq!(a.decisions[2].chosen, None);
+    assert_eq!(a.decisions[2].lines, 8..10);
 }

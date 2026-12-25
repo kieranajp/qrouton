@@ -604,11 +604,11 @@ impl Control {
                 caption = caption.child(small().child(format!("Recommended · {recommendation}")));
             }
             el.h_auto()
-                .min_h(units(42.))
+                .min_h(units(50.))
                 .w_full()
-                .py(units(8.))
-                .px(units(10.))
-                .gap(units(GAP))
+                .py(units(12.))
+                .px(units(14.))
+                .gap(units(14.))
                 .aria_selected(selected)
                 .justify_start()
                 .whitespace_normal()
@@ -629,6 +629,110 @@ impl Control {
                         .child(key),
                 )
                 .child(caption)
+        })
+    }
+    pub fn section_toggle(
+        id: impl Into<ElementId>,
+        label: String,
+        detail: String,
+        open: bool,
+    ) -> Self {
+        Self::disclosure(id, label.clone(), "", open).content(|d| {
+            d.aria_description(detail.clone())
+                .h_auto()
+                .w_full()
+                .min_h(units(44.))
+                .px_0()
+                .py(units(8.))
+                .whitespace_normal()
+                .child(
+                    crate::theme::heading(READER_SUBHEADING)
+                        .flex_1()
+                        .min_w_0()
+                        .child(label),
+                )
+                .child(small().child(detail))
+        })
+    }
+    pub fn marker(
+        id: impl Into<ElementId>,
+        name: String,
+        selected: bool,
+        color: Option<u32>,
+    ) -> Self {
+        Self::new(id, name, Role::Button).content(|d| {
+            d.aria_selected(selected)
+                .w(units(19.))
+                .h(units(30.))
+                .px_0()
+                .flex_col()
+                .gap(units(1.))
+                .pt(units(4.))
+                .child(
+                    div()
+                        .w(units(15.))
+                        .h(units(7.))
+                        .when_some(color, |d, c| d.bg(rgb(c)))
+                        .when(color.is_none(), |d| d.border_1().border_color(rgb(QUIET))),
+                )
+                .child(
+                    div()
+                        .w(units(15.))
+                        .h(units(4.))
+                        .when(selected, |d| d.bg(rgb(BLUE))),
+                )
+        })
+    }
+    pub fn follow(selected: bool) -> Self {
+        Self::new("follow", "Follow", Role::Button).content(|d| {
+            d.px(units(4.))
+                .aria_selected(selected)
+                .child(checkbox(if selected {
+                    TaskState::Done
+                } else {
+                    TaskState::Open
+                }))
+                .child("Follow")
+        })
+    }
+    pub fn chapter(
+        id: impl Into<ElementId>,
+        name: String,
+        label: String,
+        caption: String,
+        detail: String,
+        status: String,
+        progress: Option<bool>,
+    ) -> Self {
+        Self::new(id, name, Role::Button).content(|d| {
+            d.w_full()
+                .h_auto()
+                .min_h(units(44.))
+                .px(units(14.))
+                .py(units(8.))
+                .whitespace_normal()
+                .gap(units(12.))
+                .justify_start()
+                .when(!label.is_empty(), |d| {
+                    d.child(mono(small()).min_w(units(24.)).child(label))
+                })
+                .child(
+                    column()
+                        .flex_1()
+                        .child(PROSE.apply(div()).child(caption))
+                        .when(!detail.is_empty(), |d| d.child(small().child(detail))),
+                )
+                .children(progress.map(|met| {
+                    div()
+                        .size(units(8.))
+                        .flex_none()
+                        .when(met, |d| d.bg(rgb(GREEN)))
+                        .when(!met, |d| d.border_1().border_color(rgb(QUIET)))
+                }))
+                .when(!status.is_empty(), |d| {
+                    d.child(small().flex_none().child(status))
+                })
+                .child(icon(Icon::Right, QUIET))
         })
     }
     pub fn review_row(
@@ -708,8 +812,13 @@ impl Control {
             .size(KeySize::Small)
             .selected(selected)
     }
-    pub fn button(id: impl Into<ElementId>, caption: &'static str, variant: Button) -> Self {
-        Self::new(id, caption, Role::Button).key(
+    pub fn button(
+        id: impl Into<ElementId>,
+        caption: impl Into<gpui::SharedString>,
+        variant: Button,
+    ) -> Self {
+        let caption = caption.into();
+        Self::new(id, caption.clone(), Role::Button).key(
             variant,
             row().justify_center().child(caption),
             false,

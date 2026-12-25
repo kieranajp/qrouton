@@ -101,6 +101,37 @@ impl Block {
         }
     }
 
+    pub fn strong_start(&self) -> Option<&str> {
+        let c = self.cells.first()?;
+        let (r, style) = c.emphasis.first()?;
+        (r.start == 0 && style.font_weight.is_some()).then(|| &c.text[r.clone()])
+    }
+    pub fn file_parts(&self) -> Option<(Self, Self)> {
+        let [path, description] = self.cells.as_slice() else {
+            return None;
+        };
+        let mut path = (**path).clone();
+        path.code.clear();
+        let start = path.text.rfind('/').map_or(0, |i| i + 1);
+        path.emphasis.push((
+            start..path.text.len(),
+            HighlightStyle {
+                color: Some(gpui::rgb(crate::theme::BRIGHT).into()),
+                font_weight: Some(FontWeight::MEDIUM),
+                ..Default::default()
+            },
+        ));
+        Some((
+            Self {
+                cells: vec![Rc::new(path)],
+                ..Default::default()
+            },
+            Self {
+                cells: vec![description.clone()],
+                ..Default::default()
+            },
+        ))
+    }
     pub fn empty(&self) -> bool {
         !self.well && self.marker.is_none() && self.cells.iter().all(|c| c.text.is_empty())
     }

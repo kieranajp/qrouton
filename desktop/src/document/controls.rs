@@ -198,62 +198,17 @@ impl Workbench {
             })
         };
         let selected = self.view.selected_tab() == Some(id);
-        let control = |label: String,
-                       detail: String,
-                       active: bool,
-                       task: Option<ui::TaskState>,
-                       op: Op,
-                       cx: &mut Context<Self>| {
-            let button = Control::review_row(("review-line", i), label, detail, active, task);
-            Some(
-                marked(column())
-                    .px(units(margin - 8.))
-                    .py(units(2.))
-                    .child(self.document_control(id, button, op, cx))
-                    .into_any_element(),
-            )
-        };
         if selected && let Some(kind) = r.structured() {
             let index = r.review.index;
-            match kind {
-                Kind::Plan | Kind::Research => {
-                    let (n, s) = a
-                        .sections
-                        .iter()
-                        .enumerate()
-                        .find(|(_, s)| s.lines.contains(&i))?;
-                    if kind == Kind::Plan {
-                        if n != index {
-                            return hidden();
-                        }
-                    } else if !(n == 0 && s.title.eq_ignore_ascii_case("Summary")) {
-                        let open = r.review.all || n == index && !r.review.collapsed;
-                        if s.lines.start == i {
-                            if mark || hit {
-                                return None;
-                            }
-                            let end = r.source.lines[s.lines.end - 1].span.end;
-                            let hits =
-                                overlapping(&r.matches, &(r.source.lines[i].span.start..end)).len();
-                            let label = format!("{}  {}", if open { "⌄" } else { "›" }, s.title);
-                            return control(
-                                label,
-                                if hits == 0 || open {
-                                    String::new()
-                                } else {
-                                    format!("{hits} found")
-                                },
-                                open,
-                                None,
-                                Op::At(n),
-                                cx,
-                            );
-                        }
-                        if !open {
-                            return hidden();
-                        }
-                    }
+            if matches!(kind, Kind::Plan | Kind::Spec | Kind::Research) {
+                if let Some(row) = self.screen_line(id, i, margin, mark || hit, cx) {
+                    return Some(row);
                 }
+                if kind != Kind::Spec || r.review.list || r.item().is_none() {
+                    return self.diagram_line(id, i, compact, cx);
+                }
+            }
+            match kind {
                 Kind::Todo => {
                     let left = |range: Range<usize>| {
                         a.items
@@ -330,9 +285,7 @@ impl Workbench {
                         if let Some(n) = a.items.iter().position(|item| item.lines.start == i) {
                             return Some(self.item_row(id, n, margin, cx).into_any_element());
                         }
-                        if kind == Kind::Audit && a.sections.iter().any(|s| s.lines.contains(&i))
-                            || kind == Kind::Spec && i >= a.items[0].lines.start
-                        {
+                        if kind == Kind::Audit && a.sections.iter().any(|s| s.lines.contains(&i)) {
                             return hidden();
                         }
                     } else {
@@ -351,33 +304,32 @@ impl Workbench {
                         if i == item.lines.start {
                             let mut body = marked(column())
                                 .px(units(margin))
-                                .gap(units(10.))
-                                .py(units(10.));
+                                .gap(units(7.))
+                                .pt(units(8.));
                             if kind == Kind::Audit {
                                 body = body.child(self.finding_numbers(id, cx));
                             }
-                            let n = a.items.iter().filter(|item| item.answered()).count();
-                            let label = if kind == Kind::Spec {
-                                format!("{n} of {} answered", a.items.len())
+                            if kind == Kind::Spec {
+                                body = body.child(self.question_heading(id, cx));
                             } else {
-                                format!("{} · {} of {}", item.group, index + 1, a.items.len())
-                            };
-                            return Some(
-                                body.child(
+                                body = body.child(
                                     row()
                                         .child(
                                             mono(small())
-                                                .text_color(rgb(if kind == Kind::Spec {
-                                                    QUIET
-                                                } else {
-                                                    BRIGHT
-                                                }))
+                                                .text_color(rgb(BRIGHT))
                                                 .child(item.key.clone()),
                                         )
-                                        .child(small().child(label)),
-                                )
-                                .child(title().child(item.title.clone()))
-                                .into_any_element(),
+                                        .child(small().child(format!(
+                                            "{} · {} of {}",
+                                            item.group,
+                                            index + 1,
+                                            a.items.len()
+                                        ))),
+                                );
+                            }
+                            return Some(
+                                body.child(heading(READER_TITLE).child(item.title.clone()))
+                                    .into_any_element(),
                             );
                         }
                         if let Some(field) = item.fields.iter().find(|f| f.lines.start == i) {
@@ -451,8 +403,12 @@ impl Workbench {
                             );
                             return Some(
                                 marked(column())
-                                    .px(units(margin))
-                                    .py(units(3.))
+                                    .px(units((margin - 14.).max(0.)))
+                                    .py(units(4.))
+                                    .when(
+                                        item.options.first().is_some_and(|(line, _)| *line == i),
+                                        |d| d.mt(units(12.)),
+                                    )
                                     .child(self.document_control(
                                         id,
                                         option,
@@ -466,7 +422,7 @@ impl Workbench {
                             return Some(
                                 marked(column())
                                     .px(units(margin))
-                                    .py(units(6.))
+                                    .pt(units(20.))
                                     .child(self.review_fields(id, cx))
                                     .into_any_element(),
                             );

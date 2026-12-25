@@ -1,7 +1,7 @@
 use super::*;
 use crate::{
     answers::{Answers, Notice},
-    artifacts::{Answer, Artifact, Item, Kind},
+    artifacts::{Answer, Artifact, Item, Kind, Screen},
     field::{Editor, Field},
     session::Review,
     terminal::Target,
@@ -14,7 +14,9 @@ pub(super) struct Reading {
     automatic: bool,
     pub advance: Option<String>,
     pub index: usize,
-    pub all: bool,
+    pub expanded: std::collections::HashSet<usize>,
+    pub position: Option<ListOffset>,
+    pub returning: Option<(String, String)>,
     pub follow: bool,
     pub list: bool,
     pub collapsed: bool,
@@ -25,7 +27,7 @@ impl Reading {
         let next = a.items.iter().position(|i| !i.answered());
         Self {
             index: next.unwrap_or_default(),
-            list: a.kind == Some(Kind::Audit),
+            list: matches!(a.kind, Some(Kind::Audit | Kind::Spec | Kind::Plan)),
             collapsed: a.kind == Some(Kind::Research)
                 || a.kind == Some(Kind::Todo) && next.is_none(),
             ..Default::default()
@@ -38,13 +40,22 @@ impl Reading {
         }
         self.plain = false;
         self.automatic = false;
-        if a.kind == Some(Kind::Plan) || a.kind == Some(Kind::Research) {
-            if let Some(i) = a.sections.iter().position(|s| s.lines.contains(&line)) {
-                self.index = i;
-                self.collapsed = false;
-                self.follow = false;
-            } else if a.kind == Some(Kind::Plan) {
-                self.index = 0;
+        if matches!(a.kind, Some(Kind::Plan | Kind::Spec)) {
+            self.follow = false;
+            if let Some(n) = a.screens.iter().position(|&p| a.range(p).contains(&line)) {
+                self.index = n;
+                self.list = false;
+            } else if a.sections.first().is_none_or(|s| line < s.lines.start)
+                || a.introduction.as_ref().is_some_and(|r| r.contains(&line))
+            {
+                self.list = true;
+            } else {
+                self.plain = true;
+                self.automatic = true;
+            }
+        } else if a.kind == Some(Kind::Research) {
+            if let Some(n) = a.sections.iter().position(|s| s.lines.contains(&line)) {
+                self.expanded.insert(n);
             }
         } else if let Some(i) = a.items.iter().rposition(|item| item.lines.contains(&line)) {
             self.index = i;
@@ -61,7 +72,7 @@ impl Reading {
 pub(crate) enum Op {
     Plain(bool),
     At(usize),
-    All,
+    All(bool),
     Follow,
     List,
     Pick(String),
@@ -86,7 +97,7 @@ impl Reader {
             return None;
         }
         match a.kind? {
-            Kind::Spec if a.items.is_empty() => None,
+            Kind::Spec if a.items.is_empty() && a.decisions.is_empty() => None,
             Kind::Plan | Kind::Research if a.sections.is_empty() => None,
             kind => Some(kind),
         }
@@ -94,29 +105,40 @@ impl Reader {
     pub(super) fn item(&self) -> Option<&Item> {
         self.source.artifact.items.get(self.review.index)
     }
-    pub(super) fn progress(&self) -> usize {
-        let sections = &self.source.artifact.sections;
-        sections
-            .iter()
-            .position(|s| s.phase.is_some() && (s.met < s.total || s.total == 0))
-            .or_else(|| sections.iter().rposition(|s| s.phase.is_some()))
-            .unwrap_or(0)
+    pub(super) fn progress(&self) -> Option<usize> {
+        let a = &self.source.artifact;
+        a.screens.iter().position(|p| {
+            matches!(*p, Screen::Section(i) if {
+                let s=&a.sections[i]; s.phase.is_some() && (s.met<s.total || s.total==0)
+            })
+        })
     }
     fn turn(&mut self, index: usize) {
         let a = &self.source.artifact;
         self.review.advance = None;
-        self.review.list = false;
         self.review.follow = false;
-        self.review.collapsed = self.structured() == Some(Kind::Research)
-            && self.review.index == index
-            && !self.review.collapsed;
-        self.review.index = index;
-        self.review.all = false;
-        let line = match a.kind {
-            Some(Kind::Research | Kind::Plan) => a.sections.get(index).map(|s| s.lines.start),
-            _ => self.item().map(|i| i.lines.start),
+        if a.kind == Some(Kind::Research) {
+            if !self.review.expanded.remove(&index) {
+                self.review.expanded.insert(index);
+            }
+            self.scroll.remeasure();
+            return;
         }
-        .unwrap_or_default();
+        if a.kind == Some(Kind::Spec)
+            && !self.review.list
+            && let Some(item) = self.item()
+        {
+            self.review.returning = Some((item.key.clone(), item.title.clone()));
+        }
+        self.review.list = false;
+        self.review.collapsed = false;
+        self.review.index = index;
+        let line = a
+            .screens
+            .get(index)
+            .map(|&p| a.range(p).start)
+            .or_else(|| self.item().map(|i| i.lines.start))
+            .unwrap_or_default();
         self.scroll.remeasure();
         self.reveal(line);
     }
@@ -366,6 +388,7 @@ impl Workbench {
                     .items
                     .len()
                     .max(r.source.artifact.sections.len())
+                    .max(r.source.artifact.screens.len())
             }
             _ => true,
         }
@@ -473,29 +496,43 @@ impl Workbench {
                 let r = self.workspace.readers.get_mut(&id).unwrap();
                 match op {
                     Op::At(i) => r.turn(i),
-                    Op::All => {
-                        r.review.all = !r.review.all;
-                        r.review.collapsed = true;
-                        r.reveal(0);
+                    Op::All(open) => {
+                        r.review.expanded.clear();
+                        if open {
+                            r.review.expanded.extend(0..source.artifact.sections.len());
+                        }
                     }
                     Op::Follow => {
                         let track = !r.review.follow;
-                        if track {
-                            r.turn(following);
+                        if track && let Some(n) = following {
+                            r.turn(n);
                         }
                         r.review.follow = track;
                     }
                     Op::List => {
-                        r.review.list = !r.review.list;
+                        if source.artifact.kind == Some(Kind::Spec)
+                            && !r.review.list
+                            && let Some(q) = r.item()
+                        {
+                            r.review.returning = Some((q.key.clone(), q.title.clone()));
+                        }
+                        r.review.list = source.artifact.kind != Some(Kind::Audit) || !r.review.list;
+                        r.review.follow = false;
                         r.reveal(0);
                     }
                     Op::Plain(plain) => {
                         if r.review.plain == plain {
                             return;
                         }
+                        r.review.follow = false;
                         r.review.plain = plain;
                         r.review.automatic = false;
-                        r.reveal(0);
+                        let here = r.scroll.logical_scroll_top();
+                        if let Some(offset) = r.review.position.replace(here) {
+                            r.scroll.scroll_to(offset);
+                        } else {
+                            r.reveal(0);
+                        }
                     }
                     _ => r.diagram_action(op),
                 }

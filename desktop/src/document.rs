@@ -5,8 +5,9 @@ mod controls;
 mod diagrams;
 mod footer;
 mod review;
+mod screens;
 mod viewport;
-use crate::artifacts::Artifact;
+use crate::artifacts::{Artifact, Screen};
 use crate::{
     commands::{Copied, Intent, Popup},
     session::View,
@@ -45,6 +46,8 @@ struct Source {
     lines: Vec<Line>,
     artifact: Artifact,
     blocks: Vec<Block>,
+    decision_details: Vec<String>,
+    decision_count: usize,
     files: Vec<diff::File>,
     additions: usize,
     deletions: usize,
@@ -118,9 +121,36 @@ impl Source {
         } else {
             Vec::new()
         };
+        let mut decision_count = 0;
+        let decision_details = artifact
+            .decisions
+            .iter()
+            .map(|d| {
+                if let Some(i) = d.chosen {
+                    decision_count += 1;
+                    return blocks[i].cells.first().map_or_else(String::new, |cell| {
+                        cell.text.trim_start_matches("Chosen:").trim().to_owned()
+                    });
+                }
+                if !d.key.is_empty() {
+                    decision_count += 1;
+                    return String::new();
+                }
+                let statements = d
+                    .lines
+                    .clone()
+                    .skip(1)
+                    .filter_map(|i| blocks[i].strong_start())
+                    .collect::<Vec<_>>();
+                decision_count += statements.len().max(1);
+                statements.join("\n")
+            })
+            .collect();
         let files = diff::files(&doc.text, &lines);
         Self {
             blocks,
+            decision_details,
+            decision_count,
             doc,
             lines,
             artifact,
@@ -158,7 +188,10 @@ impl Reader {
             && !self.review.plain
             && let Ok(n) = self.source.artifact.list_lines.binary_search(&slot)
         {
-            self.source.artifact.items[n].lines.start
+            let a = &self.source.artifact;
+            a.screens
+                .get(n)
+                .map_or_else(|| a.items[n].lines.start, |&page| a.range(page).start)
         } else {
             slot
         }
@@ -210,7 +243,10 @@ impl Reader {
         let query = std::mem::take(&mut self.query);
         let hit = self.hit;
         let raw = self.raw;
+        let reading_page = !self.review.list && !self.review.plain && self.screen().is_some();
         let old_item = self.item().map(|item| item.key.clone());
+        let old_source = self.source.clone();
+        let before = &old_source.artifact;
         let mut review = std::mem::take(&mut self.review);
         let drawings = (doc.hash == old.hash).then(|| std::mem::take(&mut self.drawings));
         *self = Self::new(doc);
@@ -218,7 +254,30 @@ impl Reader {
             self.drawings = drawings;
         }
         let a = &self.source.artifact;
-        if let Some(key) = old_item {
+        if !before.screens.is_empty() {
+            if let Some(&screen) = before.screens.get(review.index)
+                && let Some(n) = a
+                    .screens
+                    .iter()
+                    .position(|&p| before.same_screen(screen, a, p))
+            {
+                review.index = n;
+            } else {
+                review.list = true;
+                review.advance = None;
+                review.index = 0;
+            }
+        } else if before.kind == Some(crate::artifacts::Kind::Research) {
+            review.expanded = review
+                .expanded
+                .iter()
+                .filter_map(|&n| {
+                    a.sections.iter().enumerate().position(|(i, _)| {
+                        before.same_screen(Screen::Section(n), a, Screen::Section(i))
+                    })
+                })
+                .collect();
+        } else if let Some(key) = old_item {
             review.index = a
                 .items
                 .iter()
@@ -234,7 +293,12 @@ impl Reader {
         }
         self.review = review;
         if self.review.follow {
-            self.review.index = self.progress();
+            if let Some(n) = self.progress() {
+                self.review.index = n;
+                self.review.list = false;
+            } else {
+                self.review.follow = false;
+            }
         }
         self.raw = raw;
         self.set_query(&query);
@@ -250,9 +314,12 @@ impl Reader {
             self.show_file(line);
             self.review.reveal(&self.source.artifact, line);
             self.reveal(line);
+        } else if reading_page && self.review.list {
+            self.reveal(0);
         } else if self.review.follow {
-            if let Some(section) = self.source.artifact.sections.get(self.review.index) {
-                self.reveal(section.lines.start);
+            let a = &self.source.artifact;
+            if let Some(&screen) = a.screens.get(self.review.index) {
+                self.reveal(a.range(screen).start);
             }
         } else {
             self.scroll.scroll_to(top)
@@ -711,7 +778,12 @@ impl Workbench {
         let raw = reader.raw || doc.line > 0 || source.files.is_empty();
         let measure = || self.workspace.measurement.line(&reader.scroll, i);
         if markdown && let Some(el) = self.review_line(id, i, compact, cx) {
-            if selected {
+            if selected
+                && !(reader.review.list
+                    && reader.structured().is_some()
+                    && !source.artifact.screens.is_empty()
+                    && source.artifact.list_lines.binary_search(&i).is_ok())
+            {
                 return column()
                     .w_full()
                     .child(el)
@@ -791,6 +863,43 @@ impl Workbench {
                     row = row.child(gutter(old)).child(gutter(new));
                 }
             }
+        } else if selected
+            && matches!(
+                reader.structured(),
+                Some(
+                    crate::artifacts::Kind::Plan
+                        | crate::artifacts::Kind::Research
+                        | crate::artifacts::Kind::Spec
+                )
+            )
+            && !marked
+        {
+            row = row.px(units(margin));
+            if reader.structured() == Some(crate::artifacts::Kind::Research)
+                && let Some(s) = source
+                    .artifact
+                    .sections
+                    .iter()
+                    .find(|s| s.lines.contains(&i))
+            {
+                if s.summary() {
+                    row = row.px(units(margin.min(14.)));
+                } else {
+                    row = row.pl(units(margin + 22.));
+                }
+            }
+            if let Some(Screen::Decision(n)) = reader.screen() {
+                if source.artifact.decisions[n].chosen == Some(i) {
+                    row = row
+                        .px(units(margin.min(14.)))
+                        .rounded(units(RADIUS))
+                        .py(units(12.))
+                        .bg(rgb(SELECTION))
+                        .text_color(rgb(BRIGHT));
+                } else if full.starts_with("Rejected:") {
+                    row = row.text_color(rgb(DIM));
+                }
+            }
         } else {
             let width = if compact { 24. } else { 30. };
             let number = if markdown { READER_NUMBER } else { SIDEBAR };
@@ -867,6 +976,101 @@ impl Workbench {
             cx,
         );
         let Some(parsed) = parsed else { return content };
+        if selected
+            && reader.structured() == Some(crate::artifacts::Kind::Research)
+            && let Some(n) = source
+                .artifact
+                .sections
+                .iter()
+                .position(|s| !s.summary() && s.lines.start == i)
+        {
+            let open = reader.review.expanded.contains(&n);
+            let name = if open {
+                "Collapse section"
+            } else {
+                "Expand section"
+            };
+            let toggle = Control::disclosure(format!("section-{n}"), name, name, open);
+            return column()
+                .w_full()
+                .child(content)
+                .child(div().px(units(margin)).child(self.document_control(
+                    id,
+                    toggle,
+                    Op::At(n),
+                    cx,
+                )))
+                .into_any_element();
+        }
+        if selected
+            && !marked
+            && let Some(kind) = reader.structured()
+            && matches!(
+                kind,
+                crate::artifacts::Kind::Plan
+                    | crate::artifacts::Kind::Spec
+                    | crate::artifacts::Kind::Research
+            )
+        {
+            if source.artifact.title_line == Some(i) {
+                let badge = match kind {
+                    crate::artifacts::Kind::Plan => format!(
+                        "Plan, {} phases",
+                        source
+                            .artifact
+                            .sections
+                            .iter()
+                            .filter(|s| s.phase.is_some())
+                            .count()
+                    ),
+                    crate::artifacts::Kind::Spec => {
+                        format!("Spec, {} decisions", source.decision_count)
+                    }
+                    _ => kind.label().into(),
+                };
+                return column()
+                    .w_full()
+                    .child(small().px(units(margin)).mb(units(7.)).child(badge))
+                    .child(content)
+                    .into_any_element();
+            }
+            if kind == crate::artifacts::Kind::Research
+                && let Some(summary) = source
+                    .artifact
+                    .sections
+                    .iter()
+                    .find(|s| s.summary() && s.lines.contains(&i))
+            {
+                let first = i == summary.lines.start;
+                let last = source.blocks[i + 1..summary.lines.end]
+                    .iter()
+                    .all(Block::empty);
+                return column()
+                    .w_full()
+                    .px(units((margin - 14.).max(0.)))
+                    .when(first, |d| d.pt(units(18.)))
+                    .when(last, |d| d.pb(units(22.)))
+                    .child(
+                        column()
+                            .w_full()
+                            .bg(rgb(SHELL))
+                            .pt(units(if first { 14. } else { parsed.gap }))
+                            .pb(units(if last { 16. } else { 3. }))
+                            .child(content),
+                    )
+                    .into_any_element();
+            }
+            if let Some(Screen::Decision(n)) = reader.screen()
+                && source.artifact.decisions[n].chosen == Some(i)
+            {
+                return column()
+                    .w_full()
+                    .px(units((margin - 14.).max(0.)))
+                    .pt(units(16.))
+                    .child(content)
+                    .into_any_element();
+            }
+        }
         let section = parsed.level == 2;
         if parsed.gap == 0. {
             return content;

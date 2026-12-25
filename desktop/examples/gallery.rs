@@ -372,6 +372,28 @@ impl Render for Gallery {
                 "Select A",
             ))
             .child(activate(
+                Control::chapter(
+                    "phase",
+                    "Phase 3b".into(),
+                    "3b".into(),
+                    "Keep an independent view while another client changes the active session"
+                        .into(),
+                    String::new(),
+                    "2/3".into(),
+                    Some(false),
+                ),
+                "Phase",
+            ))
+            .child(
+                row()
+                    .child(activate(Control::follow(false), "Follow"))
+                    .child(activate(
+                        Control::marker("position", "Phase 3b".into(), true, None),
+                        "Phase",
+                    ))
+                    .child(Control::marker("complete", "All met".into(), false, None).disabled()),
+            )
+            .child(activate(
                 Control::review_row(
                     "review",
                     "Turn on retries".into(),

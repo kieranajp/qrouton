@@ -20,9 +20,10 @@ impl Workbench {
         }
         let mut footer = column()
             .flex_none()
-            .px(units(if compact { 10. } else { READING_MARGIN }))
+            .pl(units(if compact { 10. } else { READING_MARGIN }))
+            .pr(units(if compact { 10. } else { 20. }))
             .py(units(10.))
-            .gap(units(8.))
+            .gap(units(14.))
             .bg(rgb(SHELL));
         let group = || row().flex_wrap().gap(units(KEY_GAP)).min_w_0();
         let key = |name: &'static str,
@@ -35,15 +36,13 @@ impl Workbench {
             } else {
                 ui::KeySize::Standard
             });
-            let button = if op == Op::Follow {
-                button.selected(r.review.follow)
-            } else {
-                button
-            };
             self.document_control(id, button, op, cx)
         };
         if let Some((k, draft)) = edits.and_then(|e| e.conflicts(&self.view.instance, d, a))
             && !edits.unwrap().pending()
+            && !(r.review.list
+                && r.structured() == Some(Kind::Spec)
+                && a.item(k).is_none_or(|i| i.title != draft.title))
         {
             let item = a.item(k);
             let mut buttons = group()
@@ -112,24 +111,49 @@ impl Workbench {
         let mut nav = group();
         if structured {
             if kind == Kind::Research {
-                nav = nav.child(key(
-                    "expand-sections",
-                    if r.review.all {
-                        "Collapse all"
-                    } else {
-                        "Expand all"
-                    },
-                    Button::Neutral,
-                    Op::All,
-                    cx,
-                ));
-            }
-            if kind == Kind::Plan {
-                let s = &a.sections[index];
-                nav = nav.child(key("follow", "Follow", Button::Neutral, Op::Follow, cx));
-                if s.phase.is_some() {
-                    nav = nav.child(small().child(format!("{} of {} verified", s.met, s.total)));
+                for (open, name, label) in [
+                    (true, "expand-sections", "Expand all"),
+                    (false, "collapse-sections", "Collapse all"),
+                ] {
+                    nav = nav.child(key(name, label, Button::Neutral, Op::All(open), cx));
                 }
+            }
+            if kind == Kind::Plan && a.sections.iter().any(|s| s.phase.is_some()) {
+                let mut progress = group();
+                if let Some(n) = r.progress() {
+                    let (label, _, _, _) = r.chapter(a.screens[n]);
+                    progress = progress
+                        .child(div().size(units(8.)).border_1().border_color(rgb(QUIET)))
+                        .child(
+                            small()
+                                .text_color(rgb(TEXT))
+                                .child(format!("First unmet · Phase {label}")),
+                        )
+                        .child(div().flex_1())
+                        .child(
+                            self.document_control(
+                                id,
+                                Control::button(
+                                    "go-phase",
+                                    format!("Go to phase {label}"),
+                                    Button::Neutral,
+                                )
+                                .size(ui::KeySize::Small),
+                                Op::At(n),
+                                cx,
+                            ),
+                        )
+                        .child(self.document_control(
+                            id,
+                            Control::follow(r.review.follow),
+                            Op::Follow,
+                            cx,
+                        ));
+                } else {
+                    progress =
+                        progress.child(small().text_color(rgb(GREEN)).child("All phases met"));
+                }
+                footer = footer.child(progress);
             }
             if matches!(kind, Kind::Spec | Kind::Todo | Kind::Audit) {
                 let n = a.items.iter().filter(|i| i.answered()).count();
@@ -150,21 +174,20 @@ impl Workbench {
                 } else {
                     format!("{n} of {count} {state}")
                 };
-                if count > 0 && kind != Kind::Todo {
+                if count > 0 && kind == Kind::Audit {
                     nav = nav.child(key(
                         "review-index",
-                        match (kind, r.review.list) {
-                            (Kind::Audit, false) => "All findings",
-                            (Kind::Audit, true) => "Finding",
-                            (Kind::Spec, false) => "Questions",
-                            _ => "Question",
+                        if r.review.list {
+                            "Finding"
+                        } else {
+                            "All findings"
                         },
                         Button::Neutral,
                         Op::List,
                         cx,
                     ));
                 }
-                if kind == Kind::Todo || r.review.list || count == 0 {
+                if kind != Kind::Spec && (kind == Kind::Todo || r.review.list || count == 0) {
                     nav = nav.child(
                         small()
                             .id("review-progress")
@@ -176,16 +199,28 @@ impl Workbench {
                 if kind != Kind::Todo
                     && let Some(item) = r.item()
                     && !r.review.list
-                    && item.answer_line.is_none()
+                    && item.answer_line.is_none_or(|i| {
+                        !overlapping(&r.matches, &r.source.lines[i].span).is_empty()
+                    })
                 {
                     footer = footer.child(self.review_fields(id, cx));
                 }
                 if count > 0 {
                     let mut actions = group();
-                    if edits.is_some_and(crate::answers::Answers::retryable) {
+                    if edits.is_some_and(|e| {
+                        e.retryable() && e.conflicts(&self.view.instance, d, a).is_none()
+                    }) && !(kind == Kind::Spec
+                        && !r.review.list
+                        && r.item()
+                            .is_some_and(|q| edits.unwrap().drafts.contains_key(&q.key)))
+                    {
                         actions = actions.child(key(
                             "save-review",
-                            "Save again",
+                            if kind == Kind::Spec {
+                                strings::TRY_AGAIN
+                            } else {
+                                "Save again"
+                            },
                             Button::Strong,
                             Op::Save,
                             cx,
@@ -214,6 +249,11 @@ impl Workbench {
                                 format!("{accepted} accepted")
                             }
                         }
+                        Ok(_) if kind == Kind::Spec && count > n => format!(
+                            "{} question{} still open. You can send what you have.",
+                            count - n,
+                            if count - n == 1 { "" } else { "s" }
+                        ),
                         Ok(_) => String::from("Not sent"),
                     };
                     actions = actions.child(key(
@@ -235,41 +275,122 @@ impl Workbench {
                 }
             }
         }
-        let mut page = nav
-            .child(ui::segmented(
-                kind.label(),
-                "Document",
-                !structured,
-                |control, plain| self.document_control(id, control, Op::Plain(plain), cx),
-            ))
-            .child(div().flex_1());
-        let count = if kind == Kind::Plan {
-            a.sections.len()
-        } else {
-            a.items.len()
-        };
-        if structured && count > 1 && !r.review.list && kind != Kind::Todo {
-            if kind == Kind::Spec && count <= 8 {
-                let mut loaves = row()
-                    .gap(units(4.))
-                    .id("review-position")
-                    .role(Role::Group)
-                    .aria_label(format!("Question {} of {count}", index + 1));
-                for (n, item) in a.items.iter().enumerate() {
-                    loaves = loaves.child(div().w(units(12.)).h(units(7.)).rounded(units(2.)).bg(
-                        rgb(if n == index {
-                            BLUE
-                        } else if item.answered() {
-                            DIM
-                        } else {
-                            EDGE
-                        }),
+        let switch = ui::segmented(kind.label(), "Document", !structured, |control, plain| {
+            self.document_control(id, control, Op::Plain(plain), cx)
+        });
+        if structured && !a.screens.is_empty() {
+            let count = a.screens.len() + 1;
+            let position = if r.review.list { 0 } else { index + 1 };
+            let mut controls = group();
+            if kind == Kind::Spec
+                && (r.review.list || r.item().is_none())
+                && let Some((question, title)) = &r.review.returning
+                && let Some(n) = a
+                    .items
+                    .iter()
+                    .position(|q| q.key == *question && q.title == *title)
+            {
+                footer = footer.child(key(
+                    "back-question",
+                    "Back to question",
+                    Button::Neutral,
+                    Op::At(n),
+                    cx,
+                ));
+            }
+            let mut markers = row()
+                .gap_0()
+                .id("review-position")
+                .role(Role::Group)
+                .aria_label(format!("{} of {count}", position + 1));
+            if count <= 12 && !compact {
+                for n in 0..count {
+                    let (name, color, op, gap) = if n == 0 {
+                        ("Overview".to_owned(), None, Op::List, false)
+                    } else {
+                        let p = a.screens[n - 1];
+                        let (key, title, state, color) = r.chapter(p);
+                        let gap = n == 1
+                            || match p {
+                                Screen::Section(i) => {
+                                    a.sections[i].phase.is_none()
+                                        && !matches!(a.screens[n-2],Screen::Section(j) if a.sections[j].phase.is_none())
+                                }
+                                Screen::Decision(0) => true,
+                                _ => false,
+                            };
+                        (
+                            format!("{key} {title} {state}").trim().to_owned(),
+                            color,
+                            Op::At(n - 1),
+                            gap,
+                        )
+                    };
+                    if gap {
+                        markers = markers.child(div().w(units(9.)));
+                    }
+                    let name = format!("{} of {count} · {name}", n + 1);
+                    markers = markers.child(self.document_control(
+                        id,
+                        Control::marker(
+                            if n == 0 {
+                                "review-index".into()
+                            } else {
+                                format!("marker-{n}")
+                            },
+                            name,
+                            n == position,
+                            color,
+                        ),
+                        op,
+                        cx,
                     ));
                 }
-                page = page.child(loaves);
-            } else if kind != Kind::Audit {
-                page = page.child(small().child(format!("{} of {count}", index + 1)));
+            } else {
+                markers = markers.child(key(
+                    "review-index",
+                    "Overview",
+                    Button::Neutral,
+                    Op::List,
+                    cx,
+                ));
             }
+            controls = controls.child(markers).child(switch).child(div().flex_1());
+            let mut arrows = row().flex_none().child(
+                small()
+                    .mr(units(6.))
+                    .child(format!("{} of {count}", position + 1)),
+            );
+            for (prev, icon, name) in [
+                (true, ActionIcon::Left, "Previous"),
+                (false, ActionIcon::Right, "Next"),
+            ] {
+                let target = if prev {
+                    position.checked_sub(1)
+                } else {
+                    (position + 1 < count).then_some(position + 1)
+                };
+                let button = Control::icon(name, name, icon, None);
+                arrows = arrows.child(if let Some(p) = target {
+                    self.document_control(
+                        id,
+                        button,
+                        if p == 0 { Op::List } else { Op::At(p - 1) },
+                        cx,
+                    )
+                } else {
+                    button.disabled()
+                });
+            }
+            return Some(footer.child(controls.child(arrows)));
+        }
+        let mut page = if kind == Kind::Research {
+            nav.child(div().flex_1()).child(switch)
+        } else {
+            nav.child(switch).child(div().flex_1())
+        };
+        let count = a.items.len();
+        if structured && count > 1 && !r.review.list && kind == Kind::Audit {
             for (prev, icon, name) in [
                 (true, ActionIcon::Left, "Previous"),
                 (false, ActionIcon::Right, "Next"),

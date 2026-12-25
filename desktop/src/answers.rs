@@ -19,7 +19,9 @@ impl Draft {
     }
     pub fn compatible(&self, item: &Item) -> bool {
         let choice = &self.answer.choice;
-        (choice.is_empty() || item.accepts(choice)) && self.option.as_deref() == item.option(choice)
+        (!item.is_question() || self.title == item.title)
+            && (choice.is_empty() || item.accepts(choice))
+            && self.option.as_deref() == item.option(choice)
     }
     pub fn copy(&self) -> String {
         [self.answer.choice.as_str(), self.answer.note.as_str()]

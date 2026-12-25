@@ -71,3 +71,14 @@ pub const RESIZE_FAILED: &str = "Couldn’t resize the terminal.";
 pub fn more_tabs(hidden: usize) -> String {
     format!("{hidden} more")
 }
+
+pub const NO_CHECKS: &str = "No checks stated";
+pub const NO_OPEN_QUESTIONS: &str = "No open questions";
+pub const TRY_AGAIN: &str = "Try again";
+pub fn checks(met: usize, total: usize) -> String {
+    if total == 0 {
+        NO_CHECKS.into()
+    } else {
+        format!("{met} of {total} met")
+    }
+}

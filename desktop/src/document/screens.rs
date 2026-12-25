@@ -1,0 +1,487 @@
+use super::*;
+use crate::artifacts::{Kind, Section};
+
+impl Section {
+    pub(super) fn summary(&self) -> bool {
+        self.title.eq_ignore_ascii_case("Summary")
+    }
+    fn caption(&self) -> String {
+        if self.phase.is_some()
+            && let Some((_, name)) = self.title.split_once(['—', '–', '-', ':'])
+        {
+            name.trim().into()
+        } else {
+            self.title.clone()
+        }
+    }
+}
+impl Reader {
+    pub(super) fn screen(&self) -> Option<Screen> {
+        (!self.review.list)
+            .then(|| self.source.artifact.screens.get(self.review.index).copied())
+            .flatten()
+    }
+    pub(super) fn chapter(&self, page: Screen) -> (String, String, String, Option<u32>) {
+        let a = &self.source.artifact;
+        match page {
+            Screen::Section(i) => {
+                let s = &a.sections[i];
+                if let Some(label) = &s.phase {
+                    (
+                        label.clone(),
+                        s.caption(),
+                        strings::checks(s.met, s.total),
+                        (s.total > 0 && s.total == s.met).then_some(GREEN),
+                    )
+                } else {
+                    (String::new(), s.title.clone(), String::new(), Some(EDGE))
+                }
+            }
+            Screen::Question(i) => {
+                let q = &a.items[i];
+                (
+                    q.key.clone(),
+                    q.title.clone(),
+                    if q.answered() {
+                        format!("Answered {}", q.saved.choice).trim().to_owned()
+                    } else {
+                        "Open".into()
+                    },
+                    q.answered().then_some(BLUE),
+                )
+            }
+            Screen::Decision(i) => {
+                let d = &a.decisions[i];
+                (
+                    d.key.clone(),
+                    d.title.clone(),
+                    "Decided".into(),
+                    Some(GREEN),
+                )
+            }
+        }
+    }
+}
+
+fn section(label: impl Into<String>) -> Div {
+    heading(READER_SUBHEADING).child(label.into())
+}
+impl Workbench {
+    pub(super) fn lost_answer(
+        &self,
+        id: &str,
+        cx: &mut Context<Self>,
+    ) -> Option<gpui::Stateful<Div>> {
+        let r = &self.workspace.readers[id];
+        let a = &r.source.artifact;
+        if r.review.plain || !r.review.list || a.kind != Some(Kind::Spec) {
+            return None;
+        }
+        let d = &r.source.doc;
+        let edits = self.edits(d)?;
+        let (key, draft) = edits.conflicts(&self.view.instance, d, a)?;
+        if edits.pending() || a.item(key).is_some_and(|item| item.title == draft.title) {
+            return None;
+        }
+        let mut actions = row();
+        for (name, label, op) in [
+            ("copy-draft", "Copy", Op::CopyDraft(key.clone())),
+            ("discard-draft", "Discard", Op::Discard(key.clone())),
+        ] {
+            actions = actions.child(self.document_control(
+                id,
+                Control::button(name, label, Button::Neutral).size(ui::KeySize::Small),
+                op,
+                cx,
+            ));
+        }
+        Some(
+            column()
+                .my(units(14.))
+                .gap(units(8.))
+                .p(units(14.))
+                .bg(rgb(POINTED))
+                .border_b(units(STRONG_DEPTH))
+                .border_color(rgb(GOLD))
+                .rounded(units(RADIUS))
+                .id("review-conflict")
+                .role(Role::Alert)
+                .child(section("An answer lost its question").text_color(rgb(GOLD)))
+                .child(
+                    small()
+                        .text_color(rgb(BRIGHT))
+                        .child(format!("{key}  {}", draft.title)),
+                )
+                .child(
+                    PROSE
+                        .apply(div())
+                        .text_color(rgb(BRIGHT))
+                        .child(draft.copy()),
+                )
+                .child(actions),
+        )
+    }
+    pub(super) fn question_heading(&self, id: &str, cx: &mut Context<Self>) -> Div {
+        let r = &self.workspace.readers[id];
+        let a = &r.source.artifact;
+        let item = &a.items[r.review.index];
+        let edits = self.edits(&r.source.doc);
+        let dirty = edits
+            .and_then(|e| e.drafts.get(&item.key))
+            .is_some_and(|d| d.title == item.title);
+        let state = if dirty {
+            if edits.unwrap().pending() {
+                "Saving".to_owned()
+            } else {
+                "Not saved".into()
+            }
+        } else if item.answered() {
+            let tab = self.view.surfaces.tabs.iter().find(|t| t.id == id).unwrap();
+            let badge = crate::tabs::tab_name(&self.view, tab).badge;
+            if badge.is_empty() {
+                "Saved".into()
+            } else {
+                format!("Saved in {badge}")
+            }
+        } else {
+            "Open".into()
+        };
+        row()
+            .flex_wrap()
+            .child(small().child(format!(
+                "Question {} of {}",
+                r.review.index + 1,
+                a.items.len()
+            )))
+            .child(div().flex_1())
+            .child(
+                small()
+                    .id("question-status")
+                    .role(Role::Status)
+                    .aria_label(state.clone())
+                    .child(state),
+            )
+            .when(dirty && edits.is_some_and(|e| e.retryable()), |d| {
+                d.child(
+                    self.document_control(
+                        id,
+                        Control::button("retry-answer", strings::TRY_AGAIN, Button::Strong)
+                            .size(ui::KeySize::Small),
+                        Op::Save,
+                        cx,
+                    ),
+                )
+            })
+    }
+    fn chapter_row(&self, id: &str, n: usize, margin: f32, cx: &mut Context<Self>) -> Div {
+        let r = &self.workspace.readers[id];
+        let a = &r.source.artifact;
+        let page = a.screens[n];
+        let (key, title, status, color) = r.chapter(page);
+        let mut frame = column().w_full().px(units((margin - 14.).max(0.)));
+        let head = |d: Div| d.mx(units(14.)).mt(units(26.)).mb(units(8.));
+        if n == 0 {
+            frame = frame.children(self.lost_answer(id, cx));
+            if a.kind == Some(Kind::Plan) {
+                let met: usize = a.sections.iter().map(|s| s.met).sum();
+                let total: usize = a.sections.iter().map(|s| s.total).sum();
+                if a.sections.iter().any(|s| s.phase.is_some()) {
+                    let caption = if total == 0 {
+                        strings::NO_CHECKS.to_owned()
+                    } else {
+                        format!("{met} of {total} checks met")
+                    };
+                    frame = frame.child(head(
+                        row()
+                            .flex_wrap()
+                            .child(section("Phases"))
+                            .child(div().flex_1())
+                            .child(small().child(caption)),
+                    ));
+                }
+            } else if a.items.is_empty() {
+                frame = frame.child(head(small().child(strings::NO_OPEN_QUESTIONS)));
+            } else {
+                let answered = a.items.iter().filter(|q| q.answered()).count();
+                let mut count = row().flex_wrap().child(
+                    PROSE
+                        .apply(div())
+                        .child(format!("{answered} of {} answered", a.items.len())),
+                );
+                if let Some(next) = a.items.iter().position(|q| !q.answered()) {
+                    count = count.child(
+                        self.document_control(
+                            id,
+                            Control::button("next-question", "Next question", Button::Neutral)
+                                .size(ui::KeySize::Small),
+                            Op::At(next),
+                            cx,
+                        ),
+                    );
+                }
+                frame = frame
+                    .child(head(count))
+                    .child(head(section("Open questions")));
+            }
+        }
+        let mut description = String::new();
+        let mut caption = status.clone();
+        let mut progress = None;
+        match page {
+            Screen::Section(i) if a.sections[i].phase.is_some() => {
+                let s = &a.sections[i];
+                if s.total > 0 {
+                    caption = format!("{}/{}", s.met, s.total);
+                }
+                progress = Some(color.is_some());
+            }
+            Screen::Decision(j) => {
+                if j == 0 {
+                    frame = frame.child(head(section("Decisions")));
+                }
+                description = r.source.decision_details[j].clone();
+                caption = if description.lines().count() > 1 {
+                    format!("{} decisions", description.lines().count())
+                } else {
+                    String::new()
+                };
+            }
+            _ => (),
+        }
+        let label = format!("{key} {title} {status}").trim().to_owned();
+        let entry = Control::chapter(
+            format!("chapter-{n}"),
+            label,
+            if matches!(page, Screen::Decision(_)) && key.is_empty() {
+                "–".into()
+            } else {
+                key
+            },
+            title,
+            description,
+            caption,
+            progress,
+        );
+        frame
+            .child(
+                div()
+                    .mx(units(14.))
+                    .h(units(1.))
+                    .bg(rgb(0xffffff).opacity(0.07)),
+            )
+            .child(
+                div()
+                    .child(self.document_control(id, entry, Op::At(n), cx))
+                    .child(
+                        self.workspace
+                            .measurement
+                            .line(&r.scroll, a.range(page).start),
+                    ),
+            )
+    }
+    pub(super) fn screen_line(
+        &self,
+        id: &str,
+        i: usize,
+        margin: f32,
+        expose: bool,
+        cx: &mut Context<Self>,
+    ) -> Option<gpui::AnyElement> {
+        let r = &self.workspace.readers[id];
+        let a = &r.source.artifact;
+        let hidden = || Some(div().h_0().into_any_element());
+        let block = &r.source.blocks[i];
+        let mut body = column().w_full().px(units(margin));
+        if a.kind == Some(Kind::Research) {
+            let (n, s) = a
+                .sections
+                .iter()
+                .enumerate()
+                .find(|(_, s)| s.lines.contains(&i))?;
+            if s.summary() && !expose && i == s.lines.start {
+                return Some(
+                    column()
+                        .w_full()
+                        .px(units((margin - 14.).max(0.)))
+                        .pt(units(18.))
+                        .child(
+                            small()
+                                .px(units(margin.min(14.)))
+                                .pt(units(14.))
+                                .pb(units(3.))
+                                .bg(rgb(SHELL))
+                                .child(s.title.clone()),
+                        )
+                        .into_any_element(),
+                );
+            }
+            if !s.summary() {
+                let open = r.review.expanded.contains(&n);
+                if i == s.lines.start {
+                    if expose {
+                        return None;
+                    }
+                    let end = r.source.lines[s.lines.end - 1].span.end;
+                    let hits = overlapping(&r.matches, &(r.source.lines[i].span.start..end)).len();
+                    let detail = if hits > 0 && !open {
+                        format!("{hits} found")
+                    } else if s.title.eq_ignore_ascii_case("Open questions") {
+                        s.total.to_string()
+                    } else {
+                        String::new()
+                    };
+                    let key = Control::section_toggle(
+                        format!("section-{n}"),
+                        s.title.clone(),
+                        detail,
+                        open,
+                    );
+                    return Some(
+                        body.child(
+                            div()
+                                .border_t_1()
+                                .border_color(rgb(0xffffff).opacity(0.07))
+                                .child(self.document_control(id, key, Op::At(n), cx)),
+                        )
+                        .into_any_element(),
+                    );
+                }
+                if !open {
+                    return hidden();
+                }
+            }
+            return None;
+        }
+        if r.review.list {
+            if let Some(n) = a.screens.iter().position(|&p| a.range(p).start == i) {
+                return Some(self.chapter_row(id, n, margin, cx).into_any_element());
+            }
+            if let Some(s) = a.sections.iter().find(|s| s.lines.contains(&i)) {
+                if a.introduction.as_ref() == Some(&s.lines) && (expose || i != s.lines.start) {
+                    return None;
+                }
+                return hidden();
+            }
+            return None;
+        }
+        let page = r.screen()?;
+        let range = a.range(page);
+        if !range.contains(&i) {
+            return hidden();
+        }
+        if expose {
+            return None;
+        }
+        if i == range.start && !matches!(page, Screen::Question(_)) {
+            let (key, title, status, color) = r.chapter(page);
+            let phase = matches!(page, Screen::Section(_)) && !key.is_empty();
+            if !status.is_empty() {
+                let name = if phase {
+                    format!(
+                        "Phase {key} of {}",
+                        a.sections.iter().filter(|s| s.phase.is_some()).count()
+                    )
+                } else {
+                    key
+                };
+                let status = if phase && color.is_some() {
+                    "Met".into()
+                } else {
+                    status
+                };
+                body = body.pt(units(8.)).child(
+                    row()
+                        .child(small().child(name))
+                        .child(div().flex_1())
+                        .when(phase, |d| {
+                            d.child(
+                                div()
+                                    .size(units(8.))
+                                    .when_some(color, |d, c| d.bg(rgb(c)))
+                                    .when(color.is_none(), |d| {
+                                        d.border_1().border_color(rgb(QUIET))
+                                    }),
+                            )
+                        })
+                        .child(small().child(status)),
+                );
+            }
+            return Some(
+                body.gap(units(7.))
+                    .child(heading(READER_TITLE).child(title))
+                    .into_any_element(),
+            );
+        }
+        if let Screen::Section(n) = page {
+            let s = &a.sections[n];
+            if s.verify == Some(i) {
+                return Some(
+                    body.mt(units(26.))
+                        .mb(units(8.))
+                        .child(
+                            row()
+                                .child(section("Verify"))
+                                .child(small().child(strings::checks(s.met, s.total))),
+                        )
+                        .into_any_element(),
+                );
+            }
+            if let Some(range) = s.files.iter().find(|t| t.contains(&i)) {
+                if range.start == i {
+                    return Some(
+                        body.mt(units(26.))
+                            .mb(units(8.))
+                            .child(section(format!(
+                                "{} file{}",
+                                range.len() - 2,
+                                if range.len() == 3 { "" } else { "s" }
+                            )))
+                            .into_any_element(),
+                    );
+                }
+                if let Some((path, description)) = block.file_parts() {
+                    let render = |block: &Block, line| {
+                        self.page_row(
+                            Page::Document(id.into(), r.source.doc.hash.clone()),
+                            i,
+                            block,
+                            line,
+                            Marks {
+                                selected: r.selection(),
+                                ..Default::default()
+                            },
+                            cx,
+                        )
+                    };
+                    return Some(
+                        body.child(
+                            column()
+                                .border_t_1()
+                                .border_color(rgb(0xffffff).opacity(0.07))
+                                .pt(units(11.))
+                                .pb(units(12.))
+                                .gap(units(3.))
+                                .child(
+                                    div()
+                                        .id(("file-path", i))
+                                        .debug_selector(|| format!("file-path-{i}"))
+                                        .child(render(
+                                            &path,
+                                            Metrics(13., 20.)
+                                                .apply(mono(div()))
+                                                .text_color(rgb(QUIET)),
+                                        )),
+                                )
+                                .child(div().id(("file-change", i)).child(render(
+                                    &description,
+                                    Metrics(14., 21.).apply(div()).text_color(rgb(ON_KEY)),
+                                ))),
+                        )
+                        .into_any_element(),
+                    );
+                }
+            }
+        }
+        None
+    }
+}

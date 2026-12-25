@@ -871,15 +871,29 @@ async fn ordered_document_updates_keep_per_client_positions_and_ignore_late_cont
         .unwrap()
         .join("harbour")
         .join("thoughts/shared/plans/P1-refunds.md");
-    std::fs::write(file, "# Revised plan\n\n1\n2\n3\n4\n5\n").unwrap();
-    let revised = client
-        .wait(|v| v.documents[&id].text.contains("Revised plan"))
-        .await;
-    let other = observer
-        .wait(|v| v.documents[&id].text.contains("Revised plan"))
-        .await;
+    let provider = text(&client.wait(|v| text(v).contains("PASS")).await);
+    let plan = "# Revised plan\n\n## Phase 3b — First\n### Verify\n- [ ] One\n## Phase 4b — Second\n### Verify\n- [ ] Two\n";
+    std::fs::write(&file, plan).unwrap();
+    client.wait(|v| v.documents[&id].text == plan).await;
+    observer.wait(|v| v.documents[&id].text == plan).await;
+    let met = plan.replacen("[ ]", "[x]", 1);
+    std::fs::write(file, &met).unwrap();
+    let revised = client.wait(|v| v.documents[&id].text == met).await;
+    let other = observer.wait(|v| v.documents[&id].text == met).await;
     assert_eq!(revised.documents[&id].line, 5);
     assert_eq!(other.documents[&id].line, 7);
+    for (view, phase) in [(&revised, "3b"), (&other, "4b")] {
+        let d = &view.documents[&id];
+        let a = qrouton_gpui::artifacts::Artifact::parse(d);
+        assert!(
+            a.sections
+                .iter()
+                .any(|s| s.phase.as_deref() == Some(phase)
+                    && s.lines.contains(&(d.line as usize - 1)))
+        );
+        assert_eq!(a.sections[0].met, 1);
+        assert_eq!(text(view), provider);
+    }
     let mut reader = Session::default();
     let mut conn = reader.connect(&socket).await.unwrap();
     reader.show(&mut conn, "harbour".into()).await.unwrap();

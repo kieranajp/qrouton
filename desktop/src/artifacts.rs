@@ -48,6 +48,8 @@ pub struct Section {
     pub phase: Option<String>,
     pub met: usize,
     pub total: usize,
+    pub verify: Option<usize>,
+    pub files: Vec<Range<usize>>,
 }
 
 #[derive(Default, Clone, Debug, PartialEq, Eq)]
@@ -86,6 +88,9 @@ pub(crate) fn task_note(note: &str) -> String {
 }
 
 impl Item {
+    pub(crate) fn is_question(&self) -> bool {
+        self.label == "Answer"
+    }
     pub fn answered(&self) -> bool {
         match self.label {
             "Todo" => self.saved.choice != "open",
@@ -169,13 +174,31 @@ impl Item {
     }
 }
 
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Screen {
+    Section(usize),
+    Question(usize),
+    Decision(usize),
+}
+
+#[derive(Debug)]
+pub struct Decision {
+    pub title: String,
+    pub key: String,
+    pub lines: Range<usize>,
+    pub chosen: Option<usize>,
+}
+
 #[derive(Default, Debug)]
 pub struct Artifact {
     pub kind: Option<Kind>,
     pub sections: Vec<Section>,
+    pub screens: Vec<Screen>,
+    pub decisions: Vec<Decision>,
     pub items: Vec<Item>,
     pub list_lines: Vec<usize>,
     pub title_line: Option<usize>,
+    pub introduction: Option<Range<usize>>,
     pub diagrams: Vec<Range<usize>>,
     pub metadata: Range<usize>,
     pub code: Vec<Range<usize>>,
@@ -192,6 +215,7 @@ struct Markdown<'a> {
     lines: Vec<&'a str>,
     starts: Vec<usize>,
     heads: Vec<Heading>,
+    tables: Vec<Range<usize>>,
     bullets: Vec<Range<usize>>,
     literal: HashSet<usize>,
 }
@@ -226,6 +250,7 @@ impl Artifact {
                 .collect(),
             heads: vec![],
             bullets: vec![],
+            tables: vec![],
             literal: HashSet::new(),
         };
         let mut depth = 0usize;
@@ -256,6 +281,7 @@ impl Artifact {
                             result.code.push(range);
                         }
                         Tag::MetadataBlock(_) => result.metadata = lines(),
+                        Tag::Table(_) if depth == 0 => md.tables.push(lines()),
                         Tag::Item => md.bullets.push(lines()),
                         _ => (),
                     }
@@ -291,9 +317,28 @@ impl Artifact {
                 ..Default::default()
             };
             match result.kind {
+                Some(Kind::Research) if head.title.eq_ignore_ascii_case("Open questions") => {
+                    section.total = md
+                        .bullets
+                        .iter()
+                        .filter(|b| section.lines.contains(&b.start))
+                        .count();
+                }
                 Some(Kind::Plan) => md.progress(&mut section, next),
                 Some(Kind::Spec) if head.title.eq_ignore_ascii_case("Open questions") => {
                     md.questions(next, end, false, &mut result.items)
+                }
+                Some(Kind::Spec) if head.title.eq_ignore_ascii_case("Decisions") => {
+                    let mut start = head.at;
+                    for sub in next
+                        .iter()
+                        .take_while(|h| h.at < end)
+                        .filter(|h| h.level == 3)
+                    {
+                        md.decision(start, sub.at, head, &mut result.decisions);
+                        start = sub.at;
+                    }
+                    md.decision(start, end, head, &mut result.decisions);
                 }
                 Some(Kind::Audit)
                     if doc
@@ -345,7 +390,71 @@ impl Artifact {
                 .items
                 .sort_by_key(|item| (rank(item, "Impact"), rank(item, "Confidence")));
         }
+        if matches!(result.kind, Some(Kind::Plan | Kind::Spec)) {
+            if result.kind == Some(Kind::Spec)
+                && let Some(s) = result.sections.first()
+                && s.title.eq_ignore_ascii_case("End state")
+            {
+                result.introduction = Some(s.lines.clone());
+            }
+            result
+                .screens
+                .extend((0..result.items.len()).map(Screen::Question));
+            result
+                .screens
+                .extend((0..result.decisions.len()).map(Screen::Decision));
+            for phase in [true, false] {
+                for (i, s) in result.sections.iter().enumerate() {
+                    if result.introduction.as_ref() == Some(&s.lines)
+                        || s.phase.is_some() != phase
+                        || result.kind == Some(Kind::Spec)
+                            && (result
+                                .items
+                                .iter()
+                                .any(|q| s.lines.contains(&q.lines.start))
+                                || result
+                                    .decisions
+                                    .iter()
+                                    .any(|d| s.lines.contains(&d.lines.start)))
+                    {
+                        continue;
+                    }
+                    result.screens.push(Screen::Section(i));
+                }
+            }
+            result.list_lines = result
+                .screens
+                .iter()
+                .map(|&page| result.range(page).start)
+                .collect();
+            result.list_lines.sort_unstable();
+        }
         result
+    }
+    pub(crate) fn same_screen(&self, old: Screen, next: &Self, new: Screen) -> bool {
+        match (old, new) {
+            (Screen::Question(i), Screen::Question(j)) => {
+                self.items[i].key == next.items[j].key && self.items[i].title == next.items[j].title
+            }
+            (Screen::Decision(i), Screen::Decision(j)) => {
+                self.decisions[i].title == next.decisions[j].title
+                    && self.decisions[i].key == next.decisions[j].key
+            }
+            (Screen::Section(i), Screen::Section(j)) => {
+                let t = &self.sections[i].title;
+                next.sections[j].title == *t
+                    && self.sections[..i].iter().filter(|s| s.title == *t).count()
+                        == next.sections[..j].iter().filter(|s| s.title == *t).count()
+            }
+            _ => false,
+        }
+    }
+    pub fn range(&self, screen: Screen) -> &Range<usize> {
+        match screen {
+            Screen::Section(i) => &self.sections[i].lines,
+            Screen::Decision(i) => &self.decisions[i].lines,
+            Screen::Question(i) => &self.items[i].lines,
+        }
     }
     pub fn item(&self, key: &str) -> Option<&Item> {
         self.items.iter().find(|item| item.key == key)
@@ -367,11 +476,64 @@ impl Markdown<'_> {
     fn end(&self, i: usize) -> usize {
         self.starts[i] + self.lines[i].len()
     }
+    fn decision(&self, start: usize, end: usize, head: &Heading, out: &mut Vec<Decision>) {
+        if start == head.at
+            && self.lines[start + 1..end]
+                .iter()
+                .all(|l| l.trim().is_empty())
+        {
+            return;
+        }
+        let title = &self.heads.iter().find(|h| h.at == start).unwrap().title;
+        let (key, title) = ITEM
+            .captures(title)
+            .filter(|m| m[1].starts_with('Q'))
+            .map_or_else(
+                || {
+                    (
+                        String::new(),
+                        if start == head.at {
+                            "Other decisions".into()
+                        } else {
+                            title.clone()
+                        },
+                    )
+                },
+                |m| (m[1].to_owned(), m[2].to_owned()),
+            );
+        let chosen = (start + 1..end)
+            .find(|i| !self.literal.contains(i) && self.lines[*i].starts_with("Chosen:"));
+        out.push(Decision {
+            title,
+            key,
+            lines: start..end,
+            chosen,
+        });
+    }
     fn progress(&self, section: &mut Section, heads: &[Heading]) {
         let Some(m) = PHASE.captures(&section.title) else {
             return;
         };
         section.phase = Some(m[1].to_owned());
+        section.files = self
+            .tables
+            .iter()
+            .filter(|t| {
+                if !section.lines.contains(&t.start) || t.len() < 3 {
+                    return false;
+                }
+                let mut cells = self.lines[t.start]
+                    .trim()
+                    .trim_matches('|')
+                    .split('|')
+                    .map(str::trim);
+                cells.next().is_some_and(|s| {
+                    matches!(s.to_ascii_lowercase().as_str(), "file" | "files" | "path")
+                }) && cells.next().is_some()
+                    && cells.next().is_none()
+            })
+            .cloned()
+            .collect();
         let Some((i, verify)) = heads
             .iter()
             .enumerate()
@@ -380,6 +542,7 @@ impl Markdown<'_> {
         else {
             return;
         };
+        section.verify = Some(verify.at);
         let end = heads[i + 1..]
             .iter()
             .find(|h| h.level <= 3)

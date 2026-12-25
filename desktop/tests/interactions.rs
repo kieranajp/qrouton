@@ -2177,7 +2177,7 @@ fn a_note_survives_failed_save_tab_closure_session_switch_and_reconnect_without_
     assert!(cx.debug_bounds("save-review").is_none());
     cx.simulate_keystrokes("escape");
     cx.run_until_parked();
-    accessible(&tree(cx), "Button", "Save again");
+    accessible(&tree(cx), "Button", "Try again");
     sender.send_modify(|view| {
         view.documents.clear();
         view.surfaces.tabs.clear();
@@ -2356,6 +2356,7 @@ fn review_spec<'a>(
     });
     cx.run_until_parked();
     tree(cx);
+    click(cx, "chapter-0");
     (root, sender, cx)
 }
 
@@ -3069,4 +3070,172 @@ fn find_and_copy_linked_table_code_after_comparison_resize(cx: &mut TestAppConte
         cx.read_from_clipboard().unwrap().text().as_deref(),
         Some("https://example.test")
     );
+}
+
+fn show_structured(sender: &Views, cx: &mut VisualTestContext, kind: &str, text: &str) {
+    sender.send_modify(|v| {
+        let doc = Arc::make_mut(v.documents.get_mut("plan").unwrap());
+        doc.kind = Some(kind.into());
+        doc.hash.push('x');
+        doc.text = text.to_owned();
+    });
+    cx.run_until_parked();
+    tree(cx);
+}
+#[gpui::test]
+fn plan_follow_tracks_saved_checks_until_manual_navigation_and_hides_when_met(
+    cx: &mut TestAppContext,
+) {
+    let (_, sender, cx) = setup(cx);
+    cx.simulate_accessibility_activation();
+    cx.simulate_resize(gpui::size(gpui::px(1908.), gpui::px(1030.)));
+    let plan = "# Release\n## Notes\nOther\n## Phase 3b — First\n### Verify\n- [ ] One\n## Phase 4b — Next\n### Verify\n- [ ] Two";
+    show_structured(&sender, cx, "PLAN", plan);
+    accessible(&tree(cx), "Button", "3b First 0 of 1 met");
+    cx.simulate_keystrokes("f6");
+    tab_to(cx, "Follow");
+    press(cx, "space");
+    accessible(&tree(cx), "ListItem", "One");
+    let next = plan.replace("[ ] One", "[x] One");
+    show_structured(&sender, cx, "PLAN", &next);
+    accessible(&tree(cx), "ListItem", "Two");
+    click(cx, "marker-1");
+    let current = tree(cx);
+    assert_eq!(
+        accessible(&current, "Button", "2 of 4 · 3b First 1 of 1 met")["selected"],
+        true
+    );
+    assert_eq!(accessible(&current, "Button", "Follow")["selected"], false);
+    sender.send_modify(|v| {
+        v.tree.nodes.push(AgentNode {
+            id: "unrelated".into(),
+            state: "running".into(),
+            ..Default::default()
+        })
+    });
+    cx.run_until_parked();
+    accessible(&tree(cx), "ListItem", "One");
+    show_structured(&sender, cx, "PLAN", plan);
+    accessible(&tree(cx), "ListItem", "One");
+    click(cx, "go-phase");
+    show_structured(&sender, cx, "PLAN", &plan.replace("[ ]", "[x]"));
+    assert!(cx.debug_bounds("follow").is_none() && cx.debug_bounds("go-phase").is_none());
+    click(cx, "review-index");
+    let many = (0..13)
+        .map(|i| format!("## Phase {i} — More\n"))
+        .collect::<String>();
+    show_structured(&sender, cx, "PLAN", &many);
+    accessible(&tree(cx), "Group", "1 of 14");
+    assert!(cx.debug_bounds("marker-1").is_none());
+    accessible(&tree(cx), "Button", "0 More No checks stated");
+}
+#[gpui::test]
+fn research_preserves_independent_expansion_on_edit_switch_find_and_requested_line(
+    cx: &mut TestAppContext,
+) {
+    let (_, sender, cx) = setup(cx);
+    cx.simulate_accessibility_activation();
+    let text = "# Research\n## Summary\nAlways\n## Input\nFirst\n## Output\nSecond\n## Open questions\n- Why";
+    show_structured(&sender, cx, "RESEARCH", text);
+    click(cx, "section-1");
+    tree(cx);
+    click(cx, "section-2");
+    tree(cx);
+    click(cx, "plain-document");
+    tree(cx);
+    click(cx, "structured-document");
+    show_structured(&sender, cx, "RESEARCH", &text.replace("First", "Edited"));
+    let open = tree(cx);
+    accessible(&open, "Paragraph", "Edited");
+    accessible(&open, "Paragraph", "Second");
+    click(cx, "collapse-sections");
+    accessible(&tree(cx), "Paragraph", "Always");
+    assert!(cx.debug_bounds("document-plan-4").is_none());
+    cx.simulate_keystrokes(FIND);
+    cx.simulate_keystrokes("s e c o n d");
+    accessible(&tree(cx), "Paragraph", "Second");
+    cx.simulate_keystrokes("escape");
+    sender.send_modify(|v| Arc::make_mut(v.documents.get_mut("plan").unwrap()).line = 5);
+    cx.run_until_parked();
+    accessible(&tree(cx), "Paragraph", "Edited");
+    click(cx, "expand-sections");
+    accessible(&tree(cx), "ListItem", "Why");
+    sender.send_modify(|v| Arc::make_mut(v.documents.get_mut("plan").unwrap()).line = 4);
+    cx.run_until_parked();
+    click(cx, "collapse-sections");
+    tree(cx);
+    click(cx, "section-1");
+    accessible(&tree(cx), "Paragraph", "Edited");
+}
+#[gpui::test]
+fn spec_round_trip_restores_question_and_settled_decisions_cannot_send(cx: &mut TestAppContext) {
+    let (_, sender, cx) = setup(cx);
+    cx.simulate_accessibility_activation();
+    cx.simulate_resize(gpui::size(gpui::px(1908.), gpui::px(1030.)));
+    let decisions = "## Decisions\n### Q3 — Retry?\nChosen: Repeat\nRejected: Never";
+    let text = format!(
+        "# Test\n## Open questions\n### Q1 — Key?\nAnswer: Yes\n### Q2 — Timeout?\nAnswer:\n{decisions}"
+    );
+    show_structured(&sender, cx, "SPEC", &text);
+    click(cx, "next-question");
+    accessible(&tree(cx), "Status", "Open");
+    click(cx, "marker-3");
+    accessible(&tree(cx), "Paragraph", "Chosen: Repeat");
+    assert!(cx.debug_bounds("review-note").is_none());
+    click(cx, "back-question");
+    accessible(&tree(cx), "Status", "Open");
+    click(cx, "review-note");
+    cx.simulate_keystrokes("n o t e escape");
+    cx.run_until_parked();
+    accessible(&tree(cx), "Status", "Not saved");
+    click(cx, "retry-answer");
+    cx.run_until_parked();
+    accessible(&tree(cx), "Button", "Try again");
+    show_structured(&sender, cx, "SPEC", &text.replace("Timeout?", "Different?"));
+    assert!(cx.debug_bounds("reapply").is_none());
+    click(cx, "copy-draft");
+    assert_eq!(cx.read_from_clipboard().unwrap().text().unwrap(), "note");
+    click(cx, "discard-draft");
+    tree(cx);
+    click(cx, "marker-3");
+    tree(cx);
+    assert!(cx.debug_bounds("back-question").is_none());
+    show_structured(&sender, cx, "SPEC", decisions);
+    click(cx, "review-index");
+    tree(cx);
+    assert!(cx.debug_bounds("send-review").is_none());
+    click(cx, "chapter-0");
+    accessible(&tree(cx), "Paragraph", "Rejected: Never");
+}
+
+#[gpui::test]
+fn phase_file_copy_keeps_source_bytes_and_plain_view_keeps_table(cx: &mut TestAppContext) {
+    use gpui::{MouseButton::Left, point, px};
+    let (_, sender, cx) = setup(cx);
+    cx.simulate_accessibility_activation();
+    let text =
+        "## Phase 3b — Fix\n\nFile|Change\n---|---\n`src/été.rs`|Edit\n\n### Verify\n- [ ] Check";
+    show_structured(&sender, cx, "PLAN", text);
+    click(cx, "chapter-0");
+    tree(cx);
+    let path = cx.debug_bounds("file-path-4").unwrap();
+    let start = point(path.left() + px(1.), path.center().y);
+    let end = point(path.right() - px(1.), path.center().y);
+    cx.simulate_mouse_down(start, Left, Default::default());
+    cx.simulate_mouse_move(end, Some(Left), Default::default());
+    cx.simulate_mouse_up(end, Left, Default::default());
+    cx.simulate_keystrokes(if cfg!(target_os = "macos") {
+        "cmd-c"
+    } else {
+        "ctrl-c"
+    });
+    assert_eq!(
+        cx.read_from_clipboard().unwrap().text().unwrap(),
+        "src/été.rs"
+    );
+    click(cx, "plain-document");
+    accessible(&tree(cx), "Paragraph", "File  Change");
+    click(cx, "structured-document");
+    tree(cx);
+    assert!(cx.debug_bounds("file-path-4").is_some());
 }
