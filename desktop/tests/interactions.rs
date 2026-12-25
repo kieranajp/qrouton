@@ -1042,7 +1042,7 @@ fn hiding_a_comparison_cancels_preedit_without_redirecting_it_to_the_provider(
 }
 
 #[gpui::test]
-fn tile_and_switcher_follow_the_same_session_attention_until_the_daemon_clears_it(
+fn rail_tile_and_switcher_follow_the_same_session_attention_until_the_daemon_clears_it(
     cx: &mut TestAppContext,
 ) {
     use qrouton_rpc::v1::{AgentSummary, Sticker};
@@ -2480,4 +2480,159 @@ fn reader_find_after_zoom_reaches_marked_syntax_beyond_a_marked_blank_line(
         accessible(&tree(cx), "Heading", "Target")["description"],
         "Agent pointed here"
     );
+}
+
+#[gpui::test]
+fn rail_keeps_idle_rows_short_through_hover_and_selection_while_switcher_searches_full_names(
+    cx: &mut TestAppContext,
+) {
+    use gpui::{px, size};
+    use qrouton_rpc::v1::{AgentSummary, SessionRepo};
+    let (root, sender, cx) = setup(cx);
+    cx.simulate_accessibility_activation();
+    cx.simulate_resize(size(px(1440.), px(480.)));
+    sender.send_modify(|view| {
+        view.chrome.sessions = (0..12)
+            .map(|i| SessionRow {
+                slug: format!("project-{i}"),
+                name: format!("Session {i}"),
+                repos: vec![SessionRepo {
+                    name: if i == 0 { "north/api" } else { "south/api" }.into(),
+                    ..Default::default()
+                }],
+                summary: Some(AgentSummary {
+                    running: true,
+                    state: if i % 2 == 0 { "idle" } else { "needs_you" }.into(),
+                    ..Default::default()
+                }),
+                ..Default::default()
+            })
+            .collect()
+    });
+    cx.run_until_parked();
+    tree(cx);
+    let idle = cx.debug_bounds("session-project-0").unwrap();
+    let live = cx.debug_bounds("session-project-1").unwrap();
+    assert_eq!((idle.size.height, live.size.height), (px(54.), px(71.)));
+    cx.simulate_mouse_move(idle.center(), None, Default::default());
+    tree(cx);
+    assert_eq!(cx.debug_bounds("session-project-0").unwrap(), idle);
+    click(cx, "session-project-0");
+    sender.send_modify(|v| {
+        v.selection += 1;
+        v.choice = Some(ChoiceResult::Opened);
+        v.chrome.slug = "project-0".into();
+    });
+    cx.run_until_parked();
+    let t = tree(cx);
+    assert_eq!(
+        accessible(&t, "Button", "Session 0, Idle")["selected"],
+        true
+    );
+    assert_eq!(
+        cx.debug_bounds("session-project-0").unwrap().size.height,
+        idle.size.height
+    );
+    cx.simulate_keystrokes("f6");
+    tab_to(cx, "Session 11, Needs you");
+    tree(cx);
+    assert!(
+        cx.debug_bounds("session-project-11").unwrap().bottom()
+            <= cx.debug_bounds("new-session").unwrap().top()
+    );
+    cx.simulate_keystrokes("escape");
+    cx.simulate_keystrokes(SWITCH);
+    cx.simulate_keystrokes("n o r t h");
+    let t = tree(cx);
+    assert!(root.read_with(cx, |w, _| w.selected_session() == Some("project-0")));
+    assert!(
+        accessible(&t, "ListBoxOption", "Session 0")["description"]
+            .as_str()
+            .unwrap()
+            .contains("north/api")
+    );
+    assert_eq!(
+        cx.debug_bounds("option-project-0").unwrap().size.height,
+        live.size.height
+    );
+}
+
+fn drag_rail_to(cx: &mut VisualTestContext, x: f32) {
+    use gpui::{MouseButton, point, px};
+    let start = cx.debug_bounds("rail-divider").unwrap().center();
+    let end = point(px(x), start.y);
+    cx.simulate_mouse_down(start, MouseButton::Left, Default::default());
+    cx.simulate_mouse_move(end, Some(MouseButton::Left), Default::default());
+    cx.simulate_mouse_up(end, MouseButton::Left, Default::default());
+    cx.run_until_parked();
+    tree(cx);
+}
+
+#[gpui::test]
+fn narrow_rail_uses_a_warning_triangle_and_keeps_needs_you_accessible(cx: &mut TestAppContext) {
+    use gpui::{px, size};
+    let (_, sender, cx) = setup(cx);
+    cx.simulate_accessibility_activation();
+    cx.simulate_resize(size(px(1440.), px(860.)));
+    sender.send_modify(|view| {
+        let row = &mut view.chrome.sessions[0];
+        row.summary = Some(qrouton_rpc::v1::AgentSummary {
+            state: "needs_you".into(),
+            running: true,
+            ..Default::default()
+        });
+        row.docs = 1234;
+        row.todos = Some(qrouton_rpc::v1::TodoRollup {
+            open: 567,
+            ..Default::default()
+        });
+    });
+    cx.run_until_parked();
+    tree(cx);
+    assert!(cx.debug_bounds("rail-warning").is_none());
+    drag_rail_to(cx, 100.);
+    let warning = cx.debug_bounds("rail-warning").unwrap();
+    let docs = cx.debug_bounds("session-count-1234").unwrap();
+    let tasks = cx.debug_bounds("session-count-567").unwrap();
+    assert!(warning.left() >= cx.debug_bounds("session-second").unwrap().left());
+    assert!(warning.size.width >= px(16.) && warning.right() <= docs.left());
+    assert!(
+        docs.right() <= tasks.left()
+            && tasks.right() <= cx.debug_bounds("session-second").unwrap().right()
+    );
+    accessible(&tree(cx), "Button", "second, Needs you");
+    drag_rail_to(cx, 260.);
+    assert!(cx.debug_bounds("rail-warning").is_none());
+    cx.simulate_resize(size(px(960.), px(860.)));
+    cx.run_until_parked();
+    tree(cx);
+    assert!(cx.debug_bounds("rail-warning").is_none());
+}
+
+#[gpui::test]
+fn narrow_rail_keeps_both_large_counts_inside_an_idle_row(cx: &mut TestAppContext) {
+    use gpui::{px, size};
+    let (_, sender, cx) = setup(cx);
+    cx.simulate_accessibility_activation();
+    cx.simulate_resize(size(px(1440.), px(860.)));
+    sender.send_modify(|view| {
+        let row = &mut view.chrome.sessions[0];
+        row.summary = Some(Default::default());
+        row.opened = Some(
+            (std::time::SystemTime::now() - std::time::Duration::from_secs(31_536_000)).into(),
+        );
+        row.docs = 123;
+        row.todos = Some(qrouton_rpc::v1::TodoRollup {
+            open: 456,
+            ..Default::default()
+        });
+    });
+    cx.run_until_parked();
+    tree(cx);
+    drag_rail_to(cx, 100.);
+    let row = cx.debug_bounds("session-second").unwrap();
+    let docs = cx.debug_bounds("session-count-123").unwrap();
+    let tasks = cx.debug_bounds("session-count-456").unwrap();
+    assert!(docs.bottom() <= tasks.top());
+    assert!(docs.right() <= row.right() && tasks.right() <= row.right());
 }

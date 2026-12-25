@@ -76,6 +76,12 @@ fn main() -> ExitCode {
         eprintln!("{}", strings::READY_ERROR);
         return ExitCode::FAILURE;
     };
+    let state = match mode {
+        Mode::Fixture => socket.parent().map(|dir| dir.join("gpui-state")),
+        Mode::Attach | Mode::Normal => dirs::state_dir()
+            .or_else(dirs::data_local_dir)
+            .map(|dir| dir.join("qrouton/gpui")),
+    };
     let endpoint = if ready.is_some() {
         let Ok(endpoint) = session::Endpoint::launched(socket, notice) else {
             eprintln!("{}", strings::BAD_LAUNCHER);
@@ -92,7 +98,7 @@ fn main() -> ExitCode {
             qrouton_gpui::platform::install_menus(cx);
         }
         let bounds = Bounds::centered(None, size(px(1440.), px(860.)), cx);
-        let (commands, updates, task) = session::channels(endpoint, mode);
+        let (commands, updates, task) = session::channels_with_state(endpoint, mode, state);
         let mut startup = updates.clone();
         let opened = cx.open_window(
             WindowOptions {

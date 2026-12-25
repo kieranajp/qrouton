@@ -25,6 +25,8 @@ pub enum Button {
 }
 #[derive(Clone, Copy)]
 pub enum Tone {
+    Idle,
+    YourTurn,
     Quiet,
     Unread,
     Warning,
@@ -35,7 +37,7 @@ pub enum Tone {
 impl Tone {
     pub(crate) fn color(self) -> u32 {
         match self {
-            Self::Quiet => DIM,
+            Self::Quiet | Self::Idle | Self::YourTurn => DIM,
             Self::Unread => BRIGHT,
             Self::Warning => GOLD,
             Self::Failure => RED,

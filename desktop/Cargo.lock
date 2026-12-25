@@ -4558,6 +4558,7 @@ version = "0.1.0"
 dependencies = [
  "alacritty_terminal",
  "ashpd 0.13.13",
+ "dirs",
  "futures-util",
  "gpui",
  "gpui_platform",

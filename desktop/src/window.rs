@@ -32,6 +32,7 @@ pub struct Workbench {
     last_rem: Pixels,
     pub(crate) frame: crate::frame::Frame,
     pub(crate) session_rows: Vec<SessionContent>,
+    age_timer: Option<gpui::Task<()>>,
     pub(crate) view: View,
     last: Option<Arc<View>>,
     pub(crate) commands: Commands,
@@ -114,6 +115,7 @@ impl Workbench {
             last_rem: px(0.),
             frame: Default::default(),
             session_rows: Vec::new(),
+            age_timer: None,
             view: View::default(),
             last: None,
             commands,
@@ -222,13 +224,41 @@ impl Workbench {
                 model.refresh(&next.chrome.sessions, previous);
             }
         }
-        if rows_changed || self.view.chrome.stickers != next.chrome.stickers {
-            self.session_rows = next
-                .chrome
-                .sessions
-                .iter()
-                .map(|session| SessionContent::new(session, &next.chrome.stickers))
-                .collect();
+        if rows_changed
+            || self.view.chrome.stickers != next.chrome.stickers
+            || !Arc::ptr_eq(&self.view.repo_colours, &next.repo_colours)
+        {
+            self.session_rows = SessionContent::prepare(
+                &next.chrome.sessions,
+                &next.chrome.stickers,
+                &next.repo_colours,
+            );
+            if self.age_timer.is_none()
+                && next.chrome.sessions.iter().any(|row| row.opened.is_some())
+            {
+                self.age_timer = Some(cx.spawn(async move |this, cx| {
+                    loop {
+                        cx.background_executor()
+                            .timer(std::time::Duration::from_secs(60))
+                            .await;
+                        if this
+                            .update(cx, |this, cx| {
+                                let now = std::time::SystemTime::now();
+                                let mut changed = false;
+                                for row in &mut this.session_rows {
+                                    changed |= row.refresh_age(now);
+                                }
+                                if changed {
+                                    cx.notify();
+                                }
+                            })
+                            .is_err()
+                        {
+                            break;
+                        }
+                    }
+                }));
+            }
         }
         if reset || self.view.chrome.session_brief != next.chrome.session_brief {
             self.brief.update(next.chrome.session_brief.as_ref());

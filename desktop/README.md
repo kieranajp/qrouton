@@ -53,6 +53,13 @@ The protocol lacks historical sizes, so replay after resize may wrap differently
 
 ## Follow the work
 
+The sidebar shows activity on a third line. Idle rows show how long ago
+the session opened. Hover over a row to see full repository names. The
+pattern identifies the session folder and the colour follows its first
+editing repository. Five colours cycle in first-seen order. GPUI stores
+repository names privately in `qrouton/gpui/repositories.json` under the
+platform state directory or local application data directory.
+
 Overview shows the agents, repository roles, measured changes and documents.
 Open a plan and use its split button to keep it beside a diff in a wide window.
 Choose **Raw patch** for the complete diff. In a narrow window the terminal

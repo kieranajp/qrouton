@@ -8,6 +8,7 @@ pub const EMPTY: &str = "No sessions here. Create one with qrouton --desktop wai
 pub const CONNECTING: &str = "Connecting…";
 pub const CONNECTED: &str = "Connected";
 pub const OPENING: &str = "Opening…";
+pub const NOW: &str = "now";
 pub const OFFLINE: &str = "Disconnected";
 pub const RETRY: &str = "Retry";
 pub const TIMEOUT: &str = "The workbench didn’t respond in time.";

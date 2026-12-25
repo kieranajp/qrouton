@@ -1,5 +1,6 @@
 #[cfg(test)]
 pub(crate) mod burst;
+mod colours;
 mod documents;
 mod review;
 pub use review::{Request, Review};
@@ -18,7 +19,12 @@ use qrouton_rpc::{
     Caller, Connection, Identity, PROTOCOL,
     v1::{self, event::Payload, session_service_client::SessionServiceClient},
 };
-use std::{collections::HashMap, path::Path, sync::Arc, time::Duration};
+use std::{
+    collections::HashMap,
+    path::{Path, PathBuf},
+    sync::Arc,
+    time::Duration,
+};
 use terminals::{Change, Sync, Terminals};
 use tokio::sync::mpsc;
 use tokio::{sync::watch, time::timeout};
@@ -45,6 +51,7 @@ pub struct View {
     pub mode: Mode,
     pub ui_scale: Option<i32>,
     pub chrome: v1::ChromeFields,
+    pub repo_colours: Arc<HashMap<String, u32>>,
     pub surfaces: v1::Surfaces,
     pub tree: v1::AgentTree,
     pub instance: String,
@@ -84,7 +91,15 @@ pub struct Session {
     covered: u64,
     terminals: Terminals,
     documents: Documents,
+    colours: colours::Colours,
     content_after: u64,
+}
+
+pub(crate) fn editing_repos(row: &v1::SessionRow) -> impl Iterator<Item = &str> {
+    row.repos
+        .iter()
+        .filter(|repo| matches!(repo.role.as_str(), "" | "editing") && !repo.name.is_empty())
+        .map(|repo| repo.name.as_str())
 }
 
 impl Session {
@@ -109,6 +124,7 @@ impl Session {
                 selection: self.view.selection,
                 mode: self.view.mode,
                 notice: Some(strings::REPLACED.into()),
+                repo_colours: self.view.repo_colours.clone(),
                 ..Default::default()
             };
             self.covered = 0;
@@ -143,6 +159,7 @@ impl Session {
             self.reset_documents();
         }
         self.view.chrome = chrome;
+        self.colours.sync(&self.view);
         self.view.tree = snapshot.tree.unwrap_or_default();
         self.view.surfaces = snapshot.surfaces.unwrap_or_default();
         self.documents.sync(conn, &mut self.view);
@@ -182,6 +199,7 @@ impl Session {
                     self.reset_documents();
                 }
                 self.view.chrome = fields;
+                self.colours.sync(&self.view);
             }
             Some(Payload::WindowsOpened(tabs))
                 if newer && tabs.session == self.view.chrome.slug =>
@@ -338,6 +356,18 @@ pub fn channels(
     watch::Receiver<Arc<View>>,
     impl Future<Output = ()>,
 ) {
+    channels_with_state(endpoint, mode, None)
+}
+
+pub fn channels_with_state(
+    endpoint: Endpoint,
+    mode: Mode,
+    state: Option<PathBuf>,
+) -> (
+    Commands,
+    watch::Receiver<Arc<View>>,
+    impl Future<Output = ()>,
+) {
     let (choices, select) = watch::channel(Choice::default());
     let (actions, recv) = mpsc::channel(256);
     let (resize, sizes) = watch::channel(None);
@@ -351,11 +381,30 @@ pub fn channels(
             stop,
         },
         updates,
-        run(endpoint, mode, select, recv, sizes, shutdown, views),
+        run(
+            endpoint,
+            Session::new(mode, state),
+            select,
+            recv,
+            sizes,
+            shutdown,
+            views,
+        ),
     )
 }
 
 impl Session {
+    fn new(mode: Mode, state: Option<PathBuf>) -> Self {
+        Self {
+            view: View {
+                mode,
+                ..Default::default()
+            },
+            colours: colours::Colours::new(state),
+            ..Default::default()
+        }
+    }
+
     async fn action(&mut self, conn: &mut Connection, cmd: Command) -> Result<(), Status> {
         if !cmd.scope.matches(&self.view) {
             self.view.notice = Some(strings::CANCELLED.into());
@@ -496,15 +545,13 @@ impl Session {
 
 async fn run(
     mut endpoint: Endpoint,
-    mode: Mode,
+    mut session: Session,
     mut choices: watch::Receiver<Choice>,
     mut actions: mpsc::Receiver<Command>,
     mut sizes: watch::Receiver<Option<(Target, Size)>>,
     mut shutdown: watch::Receiver<bool>,
     views: watch::Sender<Arc<View>>,
 ) {
-    let mut session = Session::default();
-    session.view.mode = mode;
     session.view.notice = endpoint.notice.take();
     let mut retries = 0;
     let mut connected_since = None;
@@ -529,6 +576,11 @@ async fn run(
                 Some(cmd)=actions.recv()=>{
                     if let Action::Viewport(_,_) =&cmd.action { change=Change::Ignored; }
                     bounded(session.action(conn,cmd)).await
+                },
+                colours=session.colours.receive()=>{
+                    session.view.repo_colours = colours;
+                    session.colours.sync(&session.view);
+                    Ok(())
                 },
                 changed=session.documents.receive(&mut session.view)=>{
                     if !changed {continue;}

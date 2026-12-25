@@ -181,6 +181,7 @@ impl Render for Gallery {
                 0,
             ),
             ("Rotate staging keys", "infra", "idle", "", "", 1, 2),
+            ("Review retries", "billing", "your_turn", "", "", 4, 1),
             (
                 "Rerun the longest failing request against the staging environment",
                 "webhooks",

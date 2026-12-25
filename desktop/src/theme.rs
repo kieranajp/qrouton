@@ -23,7 +23,9 @@ pub const CRUMB_EDGE: u32 = 0x232638;
 pub const BRIGHT: u32 = 0xedf0fe;
 pub const TEXT: u32 = 0xd3d9f7;
 pub const ON_KEY: u32 = 0xc2c9ea;
-pub const SESSION_DETAIL: u32 = 0xb1b7d6;
+pub const SESSION_DOC: u32 = 0xcfa9e0;
+pub const WORKING: u32 = 0x8fcdd0;
+pub const REPO_INKS: [u32; 5] = [PEACH, GREEN, SESSION_DOC, WORKING, 0xb4bbf0];
 pub const DIM: u32 = 0xa1a8c5;
 pub const QUIET: u32 = 0x8d93af;
 pub const BLUE: u32 = 0x8aadf4;
@@ -268,7 +270,7 @@ pub const COMPACT: f32 = 4.;
 pub const ICON_SIZE: f32 = 16.;
 pub const ICON_SMALL: f32 = 12.;
 pub const TILE: f32 = 30.;
-pub const NAV_GAP: f32 = 9.;
+pub const NAV_GAP: f32 = 10.;
 pub const COUNT_GAP: f32 = 3.;
 pub const HEADER: f32 = 50.;
 pub const AGENT_MARGIN: f32 = 20.;
@@ -280,7 +282,11 @@ pub const TAB_GAP: f32 = 2.;
 pub const TAB_CAPTION_MAX: f32 = 144.;
 pub const BADGE_PAD: f32 = 4.;
 pub const BADGE_RADIUS: f32 = 1.;
-pub const NAV_HEIGHT: f32 = 73.;
+pub const ROW_NAME: Metrics = Metrics(14., 19.);
+pub const ROW_DETAIL: Metrics = Metrics(11.5, 16.);
+pub const ROW_GAP: f32 = 2.;
+pub const IDLE_HEIGHT: f32 = 8. + ROW_NAME.1 + 2. + ROW_DETAIL.1 + 9.;
+pub const NAV_HEIGHT: f32 = IDLE_HEIGHT + 1. + ROW_DETAIL.1;
 pub const RAIL_HEIGHT: f32 = 60.;
 pub const READER_HEADER: f32 = 62.;
 pub const READING_MARGIN: f32 = 44.;
@@ -367,6 +373,7 @@ pub enum Icon {
     Done,
     Failed,
     Alert,
+    Warning,
     Edit,
     Lock,
     Settings,
@@ -397,6 +404,7 @@ pub fn icon(kind: Icon, color: u32) -> Svg {
         Icon::Right => "M6 4l4 4-4 4",
         Icon::Working => "M8 2a6 6 0 1 1-6 6",
         Icon::Done => "M3 8.5l3 3 7-7",
+        Icon::Warning => "M8 2 14.5 13.5h-13ZM8 6v3M8 11v.1",
         Icon::Alert => "M8 2.5a5.5 5.5 0 1 0 0 11 5.5 5.5 0 0 0 0-11M8 5.2v3.4M8 10.8v.1",
         Icon::Minimize => "M4 11h8",
         Icon::Maximize => "M4 4h8v8H4Z",

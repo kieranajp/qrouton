@@ -135,10 +135,11 @@ impl Workbench {
             .aria_label(strings::SESSIONS)
             .track_scroll(&self.rail_scroll)
             .flex_1()
-            .gap(units(3.))
+            .gap(units(ROW_GAP))
             .px(units(RING_OFFSET))
             .py(units(RING_OFFSET))
             .overflow_y_scroll();
+        let narrow = wide && self.rail_width() < 220.;
         for (session, content) in chrome.sessions.iter().zip(&self.session_rows) {
             let slug = session.slug.clone();
             let item = Control::rail_item(
@@ -146,6 +147,7 @@ impl Workbench {
                 content,
                 slug == chrome.slug,
                 wide,
+                narrow,
                 self.edges.depth(&slug, slug == chrome.slug),
                 self.editor.switcher().is_none() && self.opening(&slug),
             );
@@ -159,7 +161,7 @@ impl Workbench {
         } else {
             KeySize::Small
         };
-        let pad = if wide { 10. } else { 9. };
+        let pad = if wide { 11. } else { 9. };
         let separate = self.separate_frame();
         let native = cfg!(target_os = "macos");
         let header = row()
