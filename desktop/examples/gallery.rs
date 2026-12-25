@@ -17,6 +17,7 @@ struct Gallery {
     last: &'static str,
     feedback: Option<(&'static str, gpui::Task<()>)>,
     expanded: bool,
+    plain: bool,
     tab: usize,
     option: usize,
 }
@@ -83,8 +84,8 @@ impl Render for Gallery {
                 }))
             });
         }
-        let dialog = ui::terminal_confirmation(
-            "Shell",
+        let dialog = ui::confirmation(
+            ui::Prompt::stop("Shell"),
             |key| {
                 key.on_activate(cx.listener(|this, event, _, cx| {
                     this.record(
@@ -149,7 +150,13 @@ impl Render for Gallery {
                 this.tab = index;
                 this.record(name, cx);
             }));
-            tabs = tabs.child(ui::tab_group(("sample", index), tab, None));
+            let close = (index != 0).then(|| {
+                activate(
+                    Control::icon(("close", index), "Close tab", ActionIcon::CloseTab, None),
+                    "Close tab",
+                )
+            });
+            tabs = tabs.child(ui::tab_group(("sample", index), tab, close));
         }
         tabs = tabs.child(activate(Control::tab_menu(7, false), "More tabs"));
         let mut rail = row();
@@ -269,9 +276,7 @@ impl Render for Gallery {
                 this.record(name, cx);
             })));
         }
-        let menu = div()
-            .id("menu")
-            .role(Role::Menu)
+        let menu = ui::menu_panel("menu")
             .w(px(220.))
             .flex()
             .flex_col()
@@ -317,9 +322,37 @@ impl Render for Gallery {
             .child(buttons)
             .child(
                 row()
+                    .child(ui::segmented(
+                        "Spec",
+                        "Document",
+                        self.plain,
+                        |tab, plain| {
+                            tab.on_activate(cx.listener(move |this, _, _, cx| {
+                                this.plain = plain;
+                                cx.notify();
+                            }))
+                        },
+                    ))
+                    .child(activate(
+                        Control::button("follow", "Follow", Button::Neutral).selected(true),
+                        "Follow",
+                    ))
+                    .child(ui::checkbox(ui::TaskState::Open))
+                    .child(ui::checkbox(ui::TaskState::Skipped)),
+            )
+            .child(
+                row()
                     .child(Control::button("disabled", "Save again", Button::Neutral).disabled())
                     .child(ui::caption("No unsaved changes")),
             )
+            .child(row().w(px(224.)).child(activate(
+                Control::note(
+                    "Note",
+                    "Keep this key\nthrough retries".into(),
+                    "Keep this key\nthrough retries",
+                ),
+                "Note",
+            )))
             .child(activate(
                 Control::answer_option(
                     "option",
@@ -336,7 +369,7 @@ impl Render for Gallery {
                     "Turn on retries".into(),
                     "Done".into(),
                     false,
-                    true,
+                    Some(ui::TaskState::Done),
                 ),
                 "Review",
             ))
@@ -454,6 +487,7 @@ fn main() {
                         last: "Ready",
                         feedback: None,
                         expanded: true,
+                        plain: false,
                         tab: 0,
                         option: 1,
                     }

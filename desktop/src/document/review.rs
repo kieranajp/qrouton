@@ -6,7 +6,7 @@ use crate::{
     session::Review,
     terminal::Target,
 };
-use gpui::{ClipboardItem, Window};
+use gpui::ClipboardItem;
 
 #[derive(Default)]
 pub(super) struct Reading {
@@ -65,7 +65,7 @@ impl Reading {
 
 #[derive(Clone, PartialEq)]
 pub(crate) enum Op {
-    Plain,
+    Plain(bool),
     At(usize),
     All,
     Follow,
@@ -167,6 +167,9 @@ impl Workbench {
         else {
             return;
         };
+        if field.composing() {
+            return;
+        }
         let Some(r) = self.workspace.readers.get(document) else {
             return;
         };
@@ -231,13 +234,7 @@ impl Workbench {
             _ => true,
         }
     }
-    pub(crate) fn review_action(
-        &mut self,
-        id: String,
-        op: Op,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
+    pub(crate) fn review_action(&mut self, id: String, op: Op, cx: &mut Context<Self>) {
         let r = &self.workspace.readers[&id];
         let source = r.source.clone();
         let d = &source.doc;
@@ -255,45 +252,15 @@ impl Workbench {
             return;
         }
         if let Op::Send(Some(target)) = op {
-            self.answers.entry(key.clone()).or_default().pending = true;
-            let receive = window.prompt(
-                gpui::PromptLevel::Warning,
-                "Send and press Enter?",
-                Some(if target.generation == 0 {
-                    "This takes control of the provider terminal. Clear any terminal draft first."
-                } else {
-                    "Clear any terminal draft first."
-                }),
-                &["Cancel", "Send"],
+            self.confirm_action(
+                crate::tabs::Decision::Send {
+                    id,
+                    source: d.source.clone(),
+                    hash: d.hash.clone(),
+                    target,
+                },
                 cx,
             );
-            let epoch = self.view.epoch;
-            let selection = self.view.selection;
-            cx.spawn(async move |this, cx| {
-                let confirmed = receive.await == Ok(1);
-                let _ = this.update(cx, |this, cx| {
-                    this.answers.entry(key.clone()).or_default().pending = false;
-                    cx.notify();
-                    if confirmed
-                        && this.view.chrome.slug == key.0
-                        && this.view.epoch == epoch
-                        && this.view.selection == selection
-                        && this
-                            .view
-                            .documents
-                            .get(&id)
-                            .is_some_and(|doc| doc.source == source.doc.source)
-                        && this.review_enabled(
-                            &id,
-                            &source.doc.hash,
-                            &Op::Send(Some(target.clone())),
-                        )
-                    {
-                        this.submit(&id, Review::Send(target), cx)
-                    }
-                });
-            })
-            .detach();
             return;
         }
         self.dismiss(cx);
@@ -378,8 +345,11 @@ impl Workbench {
                         r.review.list = !r.review.list;
                         r.reveal(0);
                     }
-                    Op::Plain => {
-                        r.review.plain = !r.review.plain;
+                    Op::Plain(plain) => {
+                        if r.review.plain == plain {
+                            return;
+                        }
+                        r.review.plain = plain;
                         r.review.automatic = false;
                         r.reveal(0);
                     }
@@ -389,7 +359,7 @@ impl Workbench {
             }
         }
     }
-    fn submit(&mut self, id: &str, review: Review, cx: &mut Context<Self>) {
+    pub(crate) fn submit(&mut self, id: &str, review: Review, cx: &mut Context<Self>) {
         let d = &self.view.documents[id];
         let key = self.answer_key(d);
         let edits = self.answers.entry(key.clone()).or_default();

@@ -12,8 +12,8 @@ pub const OFFLINE: &str = "Disconnected";
 pub const RETRY: &str = "Retry";
 pub const TIMEOUT: &str = "The workbench didn’t respond in time.";
 pub const CLOSED: &str = "The workbench closed the connection.";
-pub const WINDOW_ERROR: &str = "Could not open the Qrouton window";
-pub const RUNTIME_ERROR: &str = "Could not start the session worker";
+pub const WINDOW_ERROR: &str = "Couldn’t open the Qrouton window";
+pub const RUNTIME_ERROR: &str = "Couldn’t start the session worker";
 
 pub fn connection_error(error: &tonic::Status) -> String {
     if error.message() == NO_DAEMON {
@@ -30,7 +30,7 @@ pub const CANCELLED: &str = "The terminal changed. Some input may not have reach
 pub const OBSERVER: &str = "Read only · Click to request control";
 pub const DRIVER: &str = "Typing";
 pub const CONVERSATION: &str = "Conversation";
-pub const NEW_SHELL: &str = "+ New Shell";
+pub const NEW_SHELL: &str = "New shell";
 pub const COPY: &str = "Copy";
 pub const PASTE: &str = "Paste";
 pub const CLOSE_TAB: &str = "Close terminal";
@@ -44,7 +44,7 @@ pub fn exit(code: i32) -> String {
 pub const ACTIVE_LABEL: &str = "Click to focus";
 
 pub const NO_DASHBOARD: &str = "The workbench did not provide a session list.";
-pub const READY_ERROR: &str = "Could not acknowledge this window to the launcher.";
+pub const READY_ERROR: &str = "Couldn’t acknowledge this window to the launcher.";
 pub const UNLOADED: &str = "This session is not loaded. Open it in Wails first.";
 pub const NOT_RUNNING: &str = "No active provider. Open this session in Wails to start it.";
 pub const IDLE: &str = "This terminal is not running. Use Wails to start it.";
@@ -57,8 +57,8 @@ pub const UNSUPPORTED: &str =
     "This tab is available in Wails. Run qrouton --desktop wails to open it.";
 pub const IDLE_LABEL: &str = "Not running";
 pub const FIXTURE: &str = "Disposable workbench";
-pub const BAD_LAUNCHER: &str = "Could not verify the local Qrouton launcher or endpoint.";
+pub const BAD_LAUNCHER: &str = "Couldn’t verify the local Qrouton launcher or endpoint.";
 pub const NO_DAEMON: &str = "No workbench found. Start qrouton --desktop gpui and retry.";
 pub const REPLACED: &str =
     "The workbench restarted. Choose a session to reconnect. Pending input was discarded.";
-pub const RESIZE_FAILED: &str = "Could not resize the terminal.";
+pub const RESIZE_FAILED: &str = "Couldn’t resize the terminal.";

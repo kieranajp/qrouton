@@ -121,7 +121,7 @@ pub(crate) enum Intent {
     Edit(Address, EditCommand),
     Select(String),
     Close(String),
-    Stop(String),
+    Confirm,
     Keep,
     Move(String, i32),
     NewShell,
@@ -166,7 +166,7 @@ impl Workbench {
         intent: Intent,
         cx: &Context<Self>,
     ) -> ui::Action {
-        if self.switching.is_some() || self.layer() != layer {
+        if self.switching.is_some() && layer != Layer::Confirm || self.layer() != layer {
             return control.inert();
         }
         if !self.enabled(&intent) {
@@ -190,6 +190,7 @@ impl Workbench {
         };
         let generation = matches!(intent, Intent::Search(..) | Intent::EndFind(_))
             .then_some(self.editor_generation);
+        let dialog = self.confirm.as_ref().map(|d| d.keep.clone());
         let epoch = self.view.epoch;
         let selection = self.view.selection;
         let slug = self.view.chrome.slug.clone();
@@ -201,6 +202,7 @@ impl Workbench {
         let action = control.on_activate(cx.listener(
             move |this, event: &gpui::ClickEvent, window, cx| {
                 if this.layer() == layer
+                    && this.confirm.as_ref().map(|d| &d.keep) == dialog.as_ref()
                     && generation.is_none_or(|n| n == this.editor_generation)
                     && this.view.epoch == epoch
                     && this.view.selection == selection
@@ -221,7 +223,13 @@ impl Workbench {
                                 | Intent::Fallback
                         );
                     let origin = if (opens_menu
-                        || layer == Layer::Workbench && matches!(intent, Intent::Close(_)))
+                        || layer == Layer::Workbench
+                            && matches!(
+                                intent,
+                                Intent::Close(_)
+                                    | Intent::Review(_, _, crate::document::Op::Send(_))
+                                    | Intent::Desktop(Shortcut::CloseWindow)
+                            ))
                         && event.is_keyboard()
                     {
                         window.focused(cx)
@@ -303,7 +311,7 @@ impl Workbench {
 
     pub(crate) fn command_allowed(&self, command: Shortcut) -> bool {
         match command {
-            Shortcut::CloseWindow | Shortcut::Quit => true,
+            Shortcut::CloseWindow | Shortcut::Quit => self.confirm.is_none(),
             _ if self.switching.is_some() || self.discarded_preedit || self.composing() => false,
             Shortcut::Edit(_) => {
                 matches!(self.popup, Some(Popup::Edit(..)))
@@ -334,7 +342,9 @@ impl Workbench {
                 self.menu_point = None;
                 self.menu_scroll = Default::default();
             }
-            self.focus.focus(window, cx);
+            if !matches!(command, Shortcut::CloseWindow | Shortcut::Quit) || !self.navigating {
+                self.focus.focus(window, cx);
+            }
             self.navigating = false;
             self.run(intent, window, cx);
             if let Some(dialog) = &self.confirm {
@@ -351,7 +361,7 @@ impl Workbench {
             Desktop(Shortcut::Minimize) => self.frame.controls.minimize,
             Desktop(Shortcut::Maximize) => self.frame.controls.maximize,
             Desktop(Shortcut::Scale(_)) => matches!(self.view.status, State::Connected),
-            Desktop(_) | Fallback | AppMenu | DismissInfo => true,
+            Desktop(_) | Fallback | AppMenu | DismissInfo | Keep | Confirm => true,
             _ if !matches!(self.view.status, State::Connected) => false,
             Edit(at, cmd) => self.can_edit(at, *cmd),
             Review(id, hash, op) => self.review_enabled(id, hash, op),
@@ -378,10 +388,6 @@ impl Workbench {
             },
             Select(id) | TabMenu(id) => view.surfaces.tabs.iter().any(|t| t.id == *id),
             Close(id) => view.can_close(id),
-            Stop(id) => self
-                .confirm
-                .as_ref()
-                .is_some_and(|dialog| dialog.id == *id && dialog.valid(view)),
             Move(id, to) => {
                 view.can_close(id) && *to > 0 && (*to as usize) < view.surfaces.tabs.len()
             }
@@ -397,15 +403,32 @@ impl Workbench {
     }
     pub(crate) fn run(&mut self, intent: Intent, window: &mut Window, cx: &mut Context<Self>) {
         if matches!(intent, Intent::Desktop(Shortcut::Quit)) {
-            if self.allow_close(window, cx) {
+            if self.allow_close(true, window, cx) {
                 cx.quit();
             }
             return;
         }
         if matches!(intent, Intent::Desktop(Shortcut::CloseWindow)) {
-            if self.allow_close(window, cx) {
+            if self.allow_close(false, window, cx) {
                 window.remove_window();
             }
+            return;
+        }
+        if let Some(dialog) = &self.confirm {
+            if matches!(intent, Intent::Keep) {
+                self.confirm = None;
+            } else if matches!(intent, Intent::Confirm) && dialog.valid(self) {
+                use crate::tabs::Decision;
+                match self.confirm.take().unwrap().action {
+                    Decision::Stop { id, .. } => self.dispatch(Action::Close(id), cx),
+                    Decision::Send { id, target, .. } => {
+                        self.submit(&id, crate::session::Review::Send(target), cx)
+                    }
+                    Decision::Discard { quit: true } => cx.quit(),
+                    Decision::Discard { quit: false } => window.remove_window(),
+                }
+            }
+            cx.notify();
             return;
         }
         if self.switching.is_some()
@@ -467,11 +490,7 @@ impl Workbench {
                 self.dispatch(Action::NewShell, cx);
             }
             Close(id) => self.close_tab(&id, cx),
-            Stop(id) => {
-                self.confirm = None;
-                self.dispatch(Action::Close(id), cx);
-            }
-            Keep => self.confirm = None,
+            Keep | Confirm => return,
             Move(id, to) => {
                 self.popup = None;
                 self.dispatch(Action::Reorder(id, to), cx);
@@ -494,7 +513,7 @@ impl Workbench {
                 self.popup = None;
                 self.copy_with_feedback(url.clone(), Copied::Link(url), cx);
             }
-            Review(id, _, op) => self.review_action(id, op, window, cx),
+            Review(id, _, op) => self.review_action(id, op, cx),
             Patch(id) => self.workspace.toggle_patch(&id),
             Search(_, step) => self.search(step, cx),
             EndFind(_) => self.dismiss(cx),
@@ -734,7 +753,7 @@ impl Workbench {
         self.search(0, cx);
     }
     pub(crate) fn key(&mut self, e: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
-        if self.switching.is_some() {
+        if self.confirm.is_none() && self.switching.is_some() {
             if e.keystroke.key == "enter" {
                 self.held_control = Some(e.keystroke.key.clone());
             }
@@ -742,7 +761,7 @@ impl Workbench {
             cx.stop_propagation();
             return;
         }
-        if self.discarded_preedit {
+        if self.confirm.is_none() && self.discarded_preedit {
             if e.keystroke.key == "escape" {
                 self.discarded_preedit = false;
                 cx.notify();
@@ -753,7 +772,7 @@ impl Workbench {
             cx.stop_propagation();
             return;
         }
-        if e.prefer_character_input || self.composing() {
+        if self.confirm.is_none() && (e.prefer_character_input || self.composing()) {
             return;
         }
         let stroke = &e.keystroke;
@@ -778,7 +797,7 @@ impl Workbench {
         let shortcut = shortcut(stroke, terminal_shortcuts, cfg!(target_os = "macos"));
         let traversal = key == "f6"
             || key == "tab" && (control || !terminal || self.layer() != Layer::Workbench);
-        if self.popup.is_none()
+        if self.layer() == Layer::Switcher
             && let Editor::Switcher { model, .. } = &mut self.editor
             && matches!(key, "tab" | "up" | "down")
         {
@@ -863,7 +882,7 @@ impl Workbench {
                         );
                     }
                 }
-                "enter" | "down" | "up" => {
+                "enter" | "down" | "up" if self.editor.finding().is_some() => {
                     if let Some(id) = self.editor.finding() {
                         let step = if key == "up" || stroke.modifiers.shift {
                             -1

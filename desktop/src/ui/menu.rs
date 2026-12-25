@@ -49,6 +49,7 @@ impl MenuFocus {
 impl Control {
     pub(crate) fn menu_focus(mut self, menu: &MenuFocus) -> Self {
         self.menu = Some(menu.clone());
-        self
+        let link = self.role != Role::MenuItem;
+        self.content(|el| el.when(link, menu_item))
     }
 }

@@ -105,7 +105,7 @@ pub fn install_menus(cx: &mut App) {
             MenuItem::action("Quit qrouton", Quit),
         ]),
         Menu::new("File").items([
-            MenuItem::action("New shell", NewShell),
+            MenuItem::action(crate::strings::NEW_SHELL, NewShell),
             MenuItem::separator(),
             MenuItem::action("Close window", CloseWindow),
         ]),

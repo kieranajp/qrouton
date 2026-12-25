@@ -38,7 +38,7 @@ impl Tone {
             Self::Unread => BRIGHT,
             Self::Warning => GOLD,
             Self::Failure => RED,
-            Self::Working => TEAL,
+            Self::Working => TEXT,
             Self::Success => GREEN,
         }
     }
@@ -67,6 +67,8 @@ pub enum ActionIcon {
     Add,
     Previous,
     Next,
+    Left,
+    Right,
     CloseFind,
 }
 
@@ -88,6 +90,101 @@ pub struct Tab {
     pub held: bool,
     pub icon: TabIcon,
     pub status: Option<Status>,
+}
+
+#[derive(Clone, Copy)]
+pub enum TaskState {
+    Open,
+    Done,
+    Skipped,
+}
+
+pub fn checkbox(state: TaskState) -> Div {
+    let checked = matches!(state, TaskState::Done);
+    let style = if checked { SELECTED } else { STANDARD };
+    row()
+        .flex_none()
+        .w(units(16.))
+        .h(units(15.))
+        .justify_center()
+        .rounded(units(2.))
+        .bg(rgb(style.face))
+        .shadow(vec![gpui::BoxShadow::new(
+            px(0.),
+            px(2.),
+            rgb(style.edge).into(),
+        )])
+        .when(checked, |el| {
+            el.child(icon(Icon::Done, style.label).size(units(13.)))
+        })
+        .when(matches!(state, TaskState::Skipped), |el| {
+            el.child(icon(Icon::Minimize, style.label))
+        })
+}
+
+pub fn segmented(
+    first: &'static str,
+    second: &'static str,
+    second_active: bool,
+    mut bind: impl FnMut(Control, bool) -> Action,
+) -> Stateful<Div> {
+    let mut group = row()
+        .id("view-switch")
+        .role(Role::TabList)
+        .aria_label("View")
+        .flex_none()
+        .gap_0()
+        .p(units(2.))
+        .bg(rgb(WELL_DEEP))
+        .rounded(units(RADIUS));
+    for (second_tab, label) in [(false, first), (true, second)] {
+        let active = second_tab == second_active;
+        let id = if second_tab {
+            "plain-document"
+        } else {
+            "structured-document"
+        };
+        let mut tab = Control::new(id, label, Role::Tab);
+        if active {
+            tab.hover = None;
+        }
+        tab = tab.content(|el| {
+            el.aria_selected(active)
+                .h(units(KEY_SMALL))
+                .child(label)
+                .text_color(rgb(if active { BRIGHT } else { DIM }))
+                .when(active, |el| {
+                    el.bg(rgb(EDGE)).border_b(units(2.)).border_color(rgb(BLUE))
+                })
+                .on_key_down(move |event, window, cx| {
+                    match event.keystroke.key.as_str() {
+                        "left" if second_tab => window.focus_prev(cx),
+                        "right" if !second_tab => window.focus_next(cx),
+                        _ => return,
+                    }
+                    window.prevent_default();
+                    cx.stop_propagation();
+                })
+        });
+        group = group.child(bind(tab, second_tab));
+    }
+    group
+}
+
+fn menu_item(el: Stateful<Div>) -> Stateful<Div> {
+    el.h(units(30.)).px(units(9.))
+}
+
+pub fn menu_panel(id: &'static str) -> Stateful<Div> {
+    column()
+        .id(id)
+        .role(Role::Menu)
+        .shadow_lg()
+        .border_b(units(5.))
+        .border_color(rgb(PANEL))
+        .rounded(units(RADIUS))
+        .p(units(6.))
+        .bg(rgb(MENU))
 }
 
 pub enum MenuItem {
@@ -169,11 +266,7 @@ impl Key {
         let style = match self.strength {
             Button::Primary => PRIMARY,
             Button::Strong => STRONG,
-            Button::Selected => KeyStyle {
-                edge: BLUE,
-                depth: STRONG_DEPTH,
-                ..STANDARD
-            },
+            Button::Selected => SELECTED,
             Button::Danger => DANGER,
             Button::Neutral => STANDARD,
         };
@@ -350,7 +443,7 @@ impl RenderOnce for Action {
         let enabled = self.availability == Availability::Enabled;
         let mut focused = false;
         if enabled {
-            body = body.cursor_pointer();
+            body = body.when(role != Role::MultilineTextInput, |d| d.cursor_pointer());
         }
         if role != Role::ListBoxOption {
             let (handle, entered) =
@@ -464,6 +557,16 @@ impl Control {
         });
         self
     }
+    pub(crate) fn named(self, label: String) -> Self {
+        self.content(|el| el.aria_label(label))
+    }
+
+    pub fn note(label: &'static str, text: String, preview: impl IntoElement) -> Self {
+        let mut item = Self::new("review-note", label, Role::MultilineTextInput);
+        item.hover = None;
+        item.body = field_frame(true, "review-note", label, text, preview, None, false);
+        item
+    }
     pub fn answer_option(
         id: impl Into<ElementId>,
         key: String,
@@ -471,7 +574,12 @@ impl Control {
         recommendation: String,
         selected: bool,
     ) -> Self {
-        Self::new(id, format!("{key}. {label}"), Role::Button).content(|el| {
+        let style = if selected { SELECTED } else { STANDARD };
+        let mut option = Self::new(id, format!("{key}. {label}"), Role::Button);
+        if selected {
+            option.hover = None;
+        }
+        option.content(|el| {
             let mut caption = column()
                 .flex_1()
                 .min_w_0()
@@ -486,19 +594,23 @@ impl Control {
                 .py(units(8.))
                 .px(units(10.))
                 .gap(units(GAP))
-                .border_1()
-                .border_color(rgb(if selected { BLUE } else { EDGE }))
                 .aria_selected(selected)
                 .justify_start()
                 .whitespace_normal()
                 .when(selected, |d| d.bg(rgb(SELECTION)))
                 .child(
                     mono(row())
-                        .size(units(24.))
+                        .flex_none()
+                        .size(units(KEY_SMALL))
                         .justify_center()
-                        .rounded(units(4.))
-                        .bg(rgb(if selected { BLUE } else { SHELL }))
-                        .text_color(rgb(if selected { ON_BLUE } else { ACCENT_TEXT }))
+                        .rounded(units(RADIUS))
+                        .bg(rgb(style.face))
+                        .shadow(vec![gpui::BoxShadow::new(
+                            px(0.),
+                            px(style.depth),
+                            rgb(style.edge).into(),
+                        )])
+                        .text_color(rgb(style.label))
                         .child(key),
                 )
                 .child(caption)
@@ -509,9 +621,14 @@ impl Control {
         label: String,
         detail: String,
         selected: bool,
-        completed: bool,
+        task: Option<TaskState>,
     ) -> Self {
-        Self::new(id, label.clone(), Role::Button).content(|el| {
+        let name = match task {
+            Some(TaskState::Done) => format!("Done · {label}"),
+            Some(TaskState::Skipped) => format!("Not needed · {label}"),
+            _ => label.clone(),
+        };
+        Self::new(id, name, Role::Button).content(|el| {
             el.h_auto()
                 .min_h(units(34.))
                 .w_full()
@@ -520,12 +637,18 @@ impl Control {
                 .whitespace_normal()
                 .aria_selected(selected)
                 .when(selected, |d| d.bg(rgb(EDGE)))
+                .children(task.map(checkbox))
                 .child(
                     PROSE
                         .apply(div())
                         .flex_1()
                         .min_w_0()
-                        .when(completed, |d| d.line_through().text_color(rgb(DIM)))
+                        .when(matches!(task, Some(TaskState::Done)), |d| {
+                            d.line_through().text_color(rgb(DIM))
+                        })
+                        .when(matches!(task, Some(TaskState::Skipped)), |d| {
+                            d.text_color(rgb(DIM))
+                        })
                         .child(label),
                 )
                 .when(!detail.is_empty(), |d| {
@@ -594,7 +717,7 @@ impl Control {
         }
         self.content(|el| el.aria_expanded(open))
     }
-    pub(crate) fn selected(mut self, selected: bool) -> Self {
+    pub fn selected(mut self, selected: bool) -> Self {
         if selected && let Some(key) = &mut self.key {
             key.strength = Button::Selected;
         }
@@ -632,6 +755,8 @@ impl Control {
             Dashboard => Icon::Dashboard,
             Previous => Icon::Previous,
             Next => Icon::Next,
+            Left => Icon::Left,
+            Right => Icon::Right,
         };
         let tone = match kind {
             Split(true) => ON_BLUE,
@@ -656,14 +781,14 @@ impl Control {
             });
         }
         let strength = match kind {
-            Split(true) => Button::Primary,
+            Split(true) => Button::Selected,
             Add => Button::Strong,
             More(true) => Button::Danger,
             _ => Button::Neutral,
         };
         let size = match kind {
             Dashboard | Add => KeySize::Large,
-            Find | Split(_) | Previous | Next | CloseFind => KeySize::Small,
+            Find | Split(_) | Previous | Next | Left | Right | CloseFind => KeySize::Small,
             _ => KeySize::Standard,
         };
         item.key(
@@ -776,7 +901,7 @@ impl Control {
         let name = name.into();
         Self::new(id, name.clone(), Role::MenuItem).content(|el| {
             let label = div().min_w_0().flex_1().child(name);
-            let el = el.justify_start();
+            let el = menu_item(el.justify_start());
             let el = match &item {
                 MenuItem::Detail(status) => el
                     .h_auto()
@@ -885,16 +1010,44 @@ pub fn safe_enter(event: &ClickEvent) -> bool {
     matches!(event, ClickEvent::Keyboard(key) if key.button == gpui::KeyboardButton::Enter)
 }
 
-pub fn terminal_confirmation(
-    name: &str,
-    stop: impl FnOnce(Control) -> Action,
+pub struct Prompt {
+    pub title: String,
+    pub detail: &'static str,
+    pub id: &'static str,
+    pub action: &'static str,
+    pub safe: &'static str,
+}
+
+impl Prompt {
+    pub fn stop(name: &str) -> Self {
+        Self {
+            title: format!("Stop and close {name}?"),
+            detail: "The process in this terminal will stop. The session and other tabs stay open.",
+            id: "stop",
+            action: "Stop and close",
+            safe: "Keep open",
+        }
+    }
+}
+
+pub fn confirmation(
+    prompt: Prompt,
+    confirm: impl FnOnce(Control) -> Action,
     keep: impl FnOnce(Control) -> Action,
 ) -> Stateful<Div> {
-    let title = format!("Stop and close {name}?");
+    let Prompt {
+        title,
+        detail,
+        id,
+        action,
+        safe,
+    } = prompt;
     column()
         .id("confirm")
         .role(Role::AlertDialog)
         .aria_label(title.clone())
+        .aria_description(detail)
+        .shadow_lg()
         .occlude()
         .flex_none()
         .bg(rgb(RAISED))
@@ -904,23 +1057,15 @@ pub fn terminal_confirmation(
         .p(units(DIALOG_PAD))
         .pb(units(DIALOG_PAD + 2.))
         .child(crate::theme::heading(DIALOG_TITLE).child(title))
-        .child(
-            div().mt(units(GAP)).text_color(rgb(DIM)).child(
-                "The process in this terminal will stop. The session and other tabs stay open.",
-            ),
-        )
+        .child(div().mt(units(GAP)).text_color(rgb(DIM)).child(detail))
         .child(
             row()
                 .mt(units(GROUP_GAP))
                 .gap(units(MAIN_GAP))
                 .justify_end()
                 .flex_wrap()
-                .child(stop(Control::button(
-                    "stop",
-                    "Stop and close",
-                    Button::Danger,
-                )))
-                .child(keep(Control::button("keep", "Keep open", Button::Strong))),
+                .child(confirm(Control::button(id, action, Button::Danger)))
+                .child(keep(Control::button("keep", safe, Button::Strong))),
         )
 }
 
@@ -931,7 +1076,7 @@ pub fn search_frame(
     editor: impl IntoElement,
     matches: Option<(usize, usize)>,
 ) -> impl IntoElement {
-    field_frame(false, id, label, value, editor, matches)
+    field_frame(false, id, label, value, editor, matches, true)
 }
 pub(crate) fn field_frame(
     note: bool,
@@ -940,24 +1085,29 @@ pub(crate) fn field_frame(
     value: String,
     editor: impl IntoElement,
     matches: Option<(usize, usize)>,
-) -> impl IntoElement {
+    focused: bool,
+) -> Stateful<Div> {
     let count = matches.filter(|_| !value.is_empty());
     let id = id.into();
     row()
         .debug_selector(|| id.to_string())
         .id(id)
         .role(if note {
-            Role::TextInput
+            Role::MultilineTextInput
         } else {
             Role::SearchInput
         })
-        .bg(rgb(WELL_DEEP))
+        .bg(rgb(WELL))
         .aria_label(label)
         .aria_placeholder(label)
         .aria_value(value)
         .flex_1()
         .min_w_0()
-        .h(units(SEARCH_HEIGHT))
+        .h(units(if note {
+            SEARCH_HEIGHT + SEARCH.1
+        } else {
+            SEARCH_HEIGHT
+        }))
         .rounded(units(2.))
         .pl(units(11.))
         .pr(units(10.))
@@ -972,7 +1122,7 @@ pub(crate) fn field_frame(
                 .bg(gpui::black().opacity(0.35)),
         )
         .when(!note, |d| d.child(icon(Icon::Find, DIM).flex_none()))
-        .child(ring())
+        .when(focused, |el| el.child(ring()))
         .cursor(gpui::CursorStyle::IBeam)
         .text_size(units(SEARCH.0))
         .line_height(units(SEARCH.1))
@@ -980,7 +1130,7 @@ pub(crate) fn field_frame(
             div()
                 .flex_1()
                 .min_w_0()
-                .h_full()
+                .h(units(if note { SEARCH.1 * 2. } else { SEARCH.1 }))
                 .overflow_hidden()
                 .child(editor),
         )

@@ -54,7 +54,7 @@ pub fn install_fonts(cx: &App) {
     let system = cx.text_system();
     let install = |name, fallback, files| {
         if let Err(error) = system.add_fonts(files) {
-            eprintln!("Could not load {name}, using {fallback}: {error}");
+            eprintln!("Couldn’t load {name}, using {fallback}: {error}");
             return fallback;
         }
         let id = system.resolve_font(&font(name));
@@ -64,7 +64,7 @@ pub fn install_fonts(cx: &App) {
         {
             name
         } else {
-            eprintln!("Could not resolve {name}, using {fallback}");
+            eprintln!("Couldn’t resolve {name}, using {fallback}");
             fallback
         }
     };
@@ -167,6 +167,11 @@ pub const STANDARD: KeyStyle = KeyStyle {
     label: 0xdee3f9,
     weight: FontWeight::NORMAL,
     depth: KEY_DEPTH,
+};
+pub const SELECTED: KeyStyle = KeyStyle {
+    weight: STANDARD.weight,
+    depth: STANDARD.depth,
+    ..PRIMARY
 };
 pub const DANGER: KeyStyle = KeyStyle {
     hover: 0x4a4e66,
@@ -288,6 +293,7 @@ pub enum Icon {
     Down,
     Previous,
     Next,
+    Left,
     Right,
     Working,
     Done,
@@ -319,6 +325,7 @@ pub fn icon(kind: Icon, color: u32) -> Svg {
         Icon::Previous => "M8 13V3M3.5 7.5 8 3l4.5 4.5",
         Icon::Next => "M8 3v10M3.5 8.5 8 13l4.5-4.5",
         Icon::Down => "M4 6l4 4 4-4",
+        Icon::Left => "M10 4l-4 4 4 4",
         Icon::Right => "M6 4l4 4-4 4",
         Icon::Working => "M8 2a6 6 0 1 1-6 6",
         Icon::Done => "M3 8.5l3 3 7-7",

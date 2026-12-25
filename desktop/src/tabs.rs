@@ -8,11 +8,27 @@ use crate::{
 };
 use gpui::{Context, Div, MouseButton, Role, Stateful, div, prelude::*, rgb, rgba};
 
+pub(crate) enum Decision {
+    Stop {
+        id: String,
+        lifetime: Option<String>,
+    },
+    Send {
+        id: String,
+        source: String,
+        hash: String,
+        target: crate::terminal::Target,
+    },
+    Discard {
+        quit: bool,
+    },
+}
+
 pub(crate) struct Confirmation {
-    pub id: String,
+    pub action: Decision,
     pub keep: gpui::FocusHandle,
     pub origin: Option<gpui::FocusHandle>,
-    lifetime: Option<String>,
+    selection: u64,
 }
 
 impl Confirmation {
@@ -23,14 +39,49 @@ impl Confirmation {
             .map(|pane| pane.target.lifetime.as_str())
     }
 
-    pub fn valid(&self, view: &View) -> bool {
-        view.can_close(&self.id)
-            && view
-                .surfaces
-                .tabs
-                .iter()
-                .any(|tab| tab.id == self.id && tab.kind == "terminal")
-            && Self::lifetime(view, &self.id) == self.lifetime.as_deref()
+    pub fn valid(&self, workbench: &Workbench) -> bool {
+        let view = &workbench.view;
+        self.selection == view.selection
+            && match &self.action {
+                Decision::Stop { id, lifetime } => {
+                    view.can_close(id)
+                        && view.surfaces.tabs.iter().any(|tab| {
+                            &tab.id == id
+                                && tab.kind == "terminal"
+                                && !matches!(tab.status.as_str(), "succeeded" | "failed")
+                        })
+                        && Self::lifetime(view, id) == lifetime.as_deref()
+                }
+                Decision::Send {
+                    id,
+                    source,
+                    hash,
+                    target,
+                } => {
+                    view.documents
+                        .get(id)
+                        .is_some_and(|doc| &doc.source == source && &doc.hash == hash)
+                        && workbench.review_enabled(
+                            id,
+                            hash,
+                            &crate::document::Op::Send(Some(target.clone())),
+                        )
+                }
+                Decision::Discard { .. } => true,
+            }
+    }
+}
+
+impl Workbench {
+    pub(crate) fn confirm_action(&mut self, action: Decision, cx: &mut Context<Self>) {
+        self.popup = None;
+        self.confirm = Some(Confirmation {
+            keep: cx.focus_handle().tab_stop(true),
+            origin: None,
+            selection: self.view.selection,
+            action,
+        });
+        cx.notify();
     }
 }
 
@@ -56,15 +107,14 @@ impl Strip {
         let shell_label = width >= 500.;
         let shell = if shell_label { 74. } else { KEY_SMALL };
         let menu = 42. + 8. * tabs.len().max(1).ilog10() as f32;
-        let close = if view.selected_tab().is_some_and(|id| view.can_close(id)) {
-            KEY_SMALL
+        let space = width - PAD - MAIN_GAP * 2. - shell - menu;
+        let first = if tabs.iter().any(|t| t.pinned) {
+            TAB_MIN
         } else {
-            0.
+            TAB_MIN + KEY_SMALL
         };
-        let space = width - PAD - MAIN_GAP * 2. - shell - menu - close;
-        let limit = ((space + TAB_GAP) / (TAB_MIN + TAB_GAP))
-            .floor()
-            .clamp(2., 5.) as usize;
+        let limit = (1. + ((space - first) / (TAB_MIN + KEY_SMALL + TAB_GAP)).floor()).clamp(2., 5.)
+            as usize;
         let selected = view.selected_tab();
         let essential = |i: &usize| tabs[*i].pinned || Some(tabs[*i].id.as_str()) == selected;
         let failed = |i: &usize| tabs[*i].status == "failed";
@@ -83,7 +133,7 @@ impl Strip {
             visible,
             shell_label,
             hidden_failure,
-            compact_overview: space < TAB_MIN * 2. + TAB_GAP,
+            compact_overview: space < first + TAB_MIN + KEY_SMALL + TAB_GAP,
         }
     }
 }
@@ -164,17 +214,19 @@ impl Workbench {
                         this.run(Intent::TabMenu(menu_id.clone()), window, cx);
                     }),
                 );
-            let close = (selected && self.view.can_close(&id)).then(|| {
-                self.bind(
-                    Control::icon(
-                        format!("close-{id}"),
-                        "Close tab",
-                        ActionIcon::CloseTab,
-                        None,
-                    ),
-                    Intent::Close(id.clone()),
-                    cx,
-                )
+            let close = self.view.can_close(&id).then(|| {
+                let close = Control::icon(
+                    format!("close-{id}"),
+                    "Close tab",
+                    ActionIcon::CloseTab,
+                    None,
+                );
+                let close = if selected {
+                    close
+                } else {
+                    close.named(format!("Close {}", tab_name(tab)))
+                };
+                self.bind(close, Intent::Close(id.clone()), cx)
             });
             strip = strip.child(ui::tab_group(format!("tab-{id}"), label, close));
         }
@@ -194,7 +246,7 @@ impl Workbench {
                 self.bind(
                     Control::icon(
                         "shell",
-                        "New shell",
+                        strings::NEW_SHELL,
                         ActionIcon::NewShell,
                         self.strip.shell_label.then_some("Shell"),
                     )
@@ -213,12 +265,13 @@ impl Workbench {
             && let Some(tab) = self.view.surfaces.tabs.iter().find(|t| t.id == id)
         {
             if tab.kind == "terminal" && !matches!(tab.status.as_str(), "succeeded" | "failed") {
-                self.confirm = Some(Confirmation {
-                    id: id.into(),
-                    keep: cx.focus_handle().tab_stop(true),
-                    origin: None,
-                    lifetime: Confirmation::lifetime(&self.view, id).map(str::to_owned),
-                });
+                self.confirm_action(
+                    Decision::Stop {
+                        id: id.into(),
+                        lifetime: Confirmation::lifetime(&self.view, id).map(str::to_owned),
+                    },
+                    cx,
+                );
             } else {
                 self.dispatch(Action::Close(id.into()), cx);
             }
@@ -301,7 +354,7 @@ impl Workbench {
             .on_mouse_down(
                 MouseButton::Left,
                 cx.listener(|this, _, window, cx| {
-                    if this.switching.is_none() && !this.composing() {
+                    if this.confirm.is_some() || this.switching.is_none() && !this.composing() {
                         if this.confirm.is_some() {
                             this.keep_open(window, cx);
                         } else {
@@ -310,6 +363,41 @@ impl Workbench {
                     }
                 }),
             );
+        if let Some(confirm) = &self.confirm {
+            let prompt = match &confirm.action {
+                Decision::Stop { id, .. } => {
+                    let tab = self.view.surfaces.tabs.iter().find(|t| &t.id == id)?;
+                    ui::Prompt::stop(&tab.label)
+                }
+                Decision::Discard { quit } => ui::Prompt {
+                    title: "Discard all unsaved answers?".into(),
+                    detail: "Includes other sessions’ drafts.",
+                    id: "discard",
+                    action: if *quit {
+                        "Discard and quit"
+                    } else {
+                        "Discard and close"
+                    },
+                    safe: "Keep editing",
+                },
+                Decision::Send { target, .. } => ui::Prompt {
+                    title: "Send and press Enter?".into(),
+                    detail: if target.generation == 0 {
+                        "This takes control of the provider terminal and submits any unfinished input. Clear any terminal draft first."
+                    } else {
+                        "This submits any unfinished input. Clear any terminal draft first."
+                    },
+                    id: "confirm-send",
+                    action: "Send",
+                    safe: "Cancel",
+                },
+            };
+            return Some(cover.items_center().child(ui::confirmation(
+                prompt,
+                |action| self.bind_in(Layer::Confirm, action, Intent::Confirm, cx),
+                |keep| self.bind_in(Layer::Confirm, keep.track(&confirm.keep), Intent::Keep, cx),
+            )));
+        }
         if let Some(model) = self.editor.switcher() {
             return Some(
                 cover
@@ -342,18 +430,7 @@ impl Workbench {
                     }),
             );
         }
-        let confirm = self.confirm.as_ref()?;
-        let tab = self
-            .view
-            .surfaces
-            .tabs
-            .iter()
-            .find(|t| t.id == confirm.id)?;
-        Some(cover.items_center().child(ui::terminal_confirmation(
-            &tab.label,
-            |stop| self.bind_in(Layer::Confirm, stop, Intent::Stop(tab.id.clone()), cx),
-            |keep| self.bind_in(Layer::Confirm, keep.track(&confirm.keep), Intent::Keep, cx),
-        )))
+        None
     }
     pub(crate) fn popover(&self, cx: &mut Context<Self>) -> Option<Stateful<Div>> {
         self.menu_focus.clear();
@@ -363,22 +440,14 @@ impl Workbench {
         let y = f32::from(anchor.y) / self.view.scale();
         let header = HEADER + if self.separate_frame() { 38. } else { 0. };
         let height = (self.height - header - GAP).max(0.).min(self.height * 0.65);
-        let mut panel = column()
-            .id("popover")
+        let mut panel = ui::menu_panel("popover")
             .debug_selector(|| "popover".to_owned())
             .track_scroll(&self.menu_scroll)
-            .role(Role::Menu)
             .occlude()
             .absolute()
-            .shadow_xl()
-            .border_1()
-            .border_color(rgb(EDGE))
-            .rounded(units(8.))
-            .p(units(6.))
             .max_w(units((self.width - 16.).max(0.)))
             .max_h(units(height))
-            .overflow_y_scroll()
-            .bg(rgb(MENU));
+            .overflow_y_scroll();
         panel = match popup {
             Popup::Docs => panel
                 .left(units(

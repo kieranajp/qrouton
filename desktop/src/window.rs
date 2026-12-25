@@ -80,7 +80,7 @@ impl Workbench {
         let owner = cx.weak_entity();
         window.on_window_should_close(cx, move |window, cx| {
             owner
-                .update(cx, |this, cx| this.allow_close(window, cx))
+                .update(cx, |this, cx| this.allow_close(false, window, cx))
                 .unwrap_or(true)
         });
         let focus = cx.focus_handle();
@@ -145,23 +145,22 @@ impl Workbench {
         this.receive(view, cx);
         this
     }
-    pub(crate) fn allow_close(&self, window: &mut Window, cx: &mut Context<Self>) -> bool {
+    pub(crate) fn allow_close(
+        &mut self,
+        quit: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        if self.confirm.is_some() {
+            return false;
+        }
         if !self.answers.values().any(|a| !a.drafts.is_empty()) {
             return true;
         }
-        let result = window.prompt(
-            gpui::PromptLevel::Warning,
-            "Discard all unsaved answers?",
-            Some("Includes other sessions’ drafts."),
-            &["Keep editing", "Discard and close"],
-            cx,
-        );
-        cx.spawn_in(window, async move |_, cx| {
-            if result.await == Ok(1) {
-                let _ = cx.update(|window, _| window.remove_window());
-            }
-        })
-        .detach();
+        self.confirm_action(crate::tabs::Decision::Discard { quit }, cx);
+        let dialog = self.confirm.as_mut().unwrap();
+        dialog.origin = window.focused(cx).filter(|handle| handle != &self.focus);
+        dialog.keep.focus(window, cx);
         false
     }
     fn receive(&mut self, next: Arc<View>, cx: &mut Context<Self>) {
@@ -269,7 +268,7 @@ impl Workbench {
         if self
             .confirm
             .as_ref()
-            .is_some_and(|confirm| changed || !confirm.valid(&self.view))
+            .is_some_and(|confirm| changed || !confirm.valid(self))
         {
             self.confirm = None;
         }
@@ -312,8 +311,14 @@ impl Workbench {
             self.dismiss(cx);
         }
     }
+    pub(crate) fn field_blocked(&self) -> bool {
+        self.confirm.is_some()
+            || self.switching.is_some()
+            || self.popup.is_some()
+            || self.navigating
+    }
     pub(crate) fn editable_field(&mut self) -> Option<&mut crate::field::Field> {
-        if self.switching.is_some() || self.popup.is_some() || self.navigating {
+        if self.field_blocked() {
             return None;
         }
         self.editor.field_mut()

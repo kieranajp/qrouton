@@ -44,10 +44,10 @@ impl Workbench {
         let control = |label: String,
                        detail: String,
                        active: bool,
-                       completed: bool,
+                       task: Option<ui::TaskState>,
                        op: Op,
                        cx: &mut Context<Self>| {
-            let button = Control::review_row(("review-line", i), label, detail, active, completed);
+            let button = Control::review_row(("review-line", i), label, detail, active, task);
             Some(
                 marked(column())
                     .px(units(margin - 8.))
@@ -87,7 +87,7 @@ impl Workbench {
                                     format!("{hits} found")
                                 },
                                 open,
-                                false,
+                                None,
                                 Op::At(n),
                                 cx,
                             );
@@ -111,9 +111,9 @@ impl Workbench {
                             }
                             let answer = self.local(doc, item);
                             let state = match answer.choice.as_str() {
-                                "done" => "✓",
-                                "skipped" => "−",
-                                _ => "□",
+                                "done" => ui::TaskState::Done,
+                                "skipped" => ui::TaskState::Skipped,
+                                _ => ui::TaskState::Open,
                             };
                             let detail = if answer.note.is_empty() && answer.choice == "skipped" {
                                 "Not needed".into()
@@ -121,10 +121,10 @@ impl Workbench {
                                 answer.note
                             };
                             return control(
-                                format!("{state}  {}", item.title),
+                                item.title.clone(),
                                 detail,
                                 index == n,
-                                answer.choice == "done",
+                                Some(state),
                                 Op::At(n),
                                 cx,
                             );
@@ -181,7 +181,7 @@ impl Workbench {
                                 format!("{}    {}", item.key, item.title),
                                 answer.choice,
                                 index == n,
-                                false,
+                                None,
                                 Op::At(n),
                                 cx,
                             );
@@ -218,7 +218,11 @@ impl Workbench {
                                             .gap(units(GAP))
                                             .child(
                                                 mono(small())
-                                                    .text_color(rgb(GOLD))
+                                                    .text_color(rgb(if kind == Kind::Spec {
+                                                        QUIET
+                                                    } else {
+                                                        BRIGHT
+                                                    }))
                                                     .child(item.key.clone()),
                                             )
                                             .child(small().child(format!(
@@ -308,17 +312,15 @@ impl Workbench {
         if !options.is_empty() {
             let mut buttons = row().flex_wrap().gap(units(KEY_GAP));
             for &(choice, caption) in options {
-                let face = if choice == answer.choice {
-                    Button::Selected
-                } else {
-                    Button::Neutral
-                };
-                buttons = buttons.child(self.document_control(
-                    id,
-                    Control::button(choice, caption, face),
-                    Op::Pick(choice.into()),
-                    cx,
-                ));
+                buttons = buttons.child(
+                    self.document_control(
+                        id,
+                        Control::button(choice, caption, Button::Neutral)
+                            .selected(choice == answer.choice),
+                        Op::Pick(choice.into()),
+                        cx,
+                    ),
+                );
             }
             note = note.child(buttons);
         }
@@ -326,27 +328,7 @@ impl Workbench {
         if matches!(&self.editor,Editor::Note{document,..} if document==id) {
             return note.child(row().child(self.search_box(label, None, cx)));
         }
-        let text = answer.note;
-        let field = Control::review_row(
-            "review-note",
-            if text.is_empty() {
-                "Add a note".into()
-            } else {
-                text
-            },
-            "Edit".into(),
-            false,
-            false,
-        );
-        note = note.child(
-            div()
-                .bg(rgb(SHELL))
-                .border_1()
-                .border_color(rgb(EDGE))
-                .rounded(units(RADIUS))
-                .child(self.document_control(id, field, Op::Note, cx)),
-        );
-        note
+        note.child(row().child(self.note_preview(id, label, answer.note, cx)))
     }
 }
 

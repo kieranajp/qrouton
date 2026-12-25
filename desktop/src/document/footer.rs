@@ -30,16 +30,17 @@ impl Workbench {
                    button: Button,
                    op: Op,
                    cx: &mut Context<Self>| {
-            self.document_control(
-                id,
-                Control::button(name, label, button).size(if compact {
-                    ui::KeySize::Small
-                } else {
-                    ui::KeySize::Standard
-                }),
-                op,
-                cx,
-            )
+            let button = Control::button(name, label, button).size(if compact {
+                ui::KeySize::Small
+            } else {
+                ui::KeySize::Standard
+            });
+            let button = if op == Op::Follow {
+                button.selected(r.review.follow)
+            } else {
+                button
+            };
+            self.document_control(id, button, op, cx)
         };
         if let Some((k, draft)) = edits.and_then(|e| e.conflicts(&self.view.instance, d, a))
             && !edits.unwrap().pending
@@ -120,17 +121,7 @@ impl Workbench {
             }
             if kind == Kind::Plan {
                 let s = &a.sections[index];
-                nav = nav.child(key(
-                    "follow",
-                    "Follow",
-                    if r.review.follow {
-                        Button::Selected
-                    } else {
-                        Button::Neutral
-                    },
-                    Op::Follow,
-                    cx,
-                ));
+                nav = nav.child(key("follow", "Follow", Button::Neutral, Op::Follow, cx));
                 if s.phase.is_some() {
                     nav = nav.child(small().child(format!("{} of {} verified", s.met, s.total)));
                 }
@@ -227,17 +218,24 @@ impl Workbench {
                         Op::Send(target.ok()),
                         cx,
                     ));
-                    footer = footer.child(actions.child(small().child(message)));
+                    footer = footer.child(
+                        actions.child(
+                            small()
+                                .id("review-outcome")
+                                .role(gpui::Role::Status)
+                                .aria_label(message)
+                                .child(message),
+                        ),
+                    );
                 }
             }
         }
         let mut page = nav
-            .child(key(
-                "plain-document",
-                if structured { "Document" } else { kind.label() },
-                Button::Neutral,
-                Op::Plain,
-                cx,
+            .child(ui::segmented(
+                kind.label(),
+                "Document",
+                !structured,
+                |control, plain| self.document_control(id, control, Op::Plain(plain), cx),
             ))
             .child(div().flex_1());
         let count = if kind == Kind::Plan {
@@ -259,8 +257,8 @@ impl Workbench {
                 page = page.child(small().child(format!("{} of {count}", index + 1)));
             }
             for (prev, icon, name) in [
-                (true, ActionIcon::Previous, "Previous"),
-                (false, ActionIcon::Next, "Next"),
+                (true, ActionIcon::Left, "Previous"),
+                (false, ActionIcon::Right, "Next"),
             ] {
                 let pos = if prev {
                     (index + count - 1) % count

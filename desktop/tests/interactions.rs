@@ -2006,3 +2006,206 @@ fn ordinary_observer_accepts_ime_commit_but_cancels_preedit_on_transfer(cx: &mut
     tree(cx);
     assert!(cx.debug_bounds("workbench-notice").is_some());
 }
+
+fn review_spec<'a>(
+    cx: &'a mut TestAppContext,
+    answer: &str,
+) -> (Entity<Workbench>, Views, &'a mut VisualTestContext) {
+    let (root, sender, cx) = setup(cx);
+    cx.simulate_resize(gpui::size(gpui::px(1440.), gpui::px(900.)));
+    cx.simulate_accessibility_activation();
+    observe(&sender, Mode::Normal);
+    sender.send_modify(|view| {
+        let doc = Arc::make_mut(view.documents.get_mut("plan").unwrap());
+        doc.kind = Some("SPEC".into());
+        doc.source = "thoughts/shared/specs/S1.md".into();
+        doc.hash = "base".into();
+        doc.text = format!(
+            "## Open questions\n\n### Q1 — Key?\n\n- A. First\n- B. Second\n\nAnswer: {answer}\n"
+        );
+    });
+    cx.run_until_parked();
+    tree(cx);
+    (root, sender, cx)
+}
+
+#[gpui::test]
+fn send_enter_cancels_even_on_send_and_changed_provider_invalidates_held_space(
+    cx: &mut TestAppContext,
+) {
+    let (root, sender, cx) = review_spec(cx, "A");
+    cx.simulate_keystrokes("f6");
+    tab_to(cx, "Send answers");
+    press(cx, "space");
+    assert_eq!(focused(cx), "Cancel");
+    let prompt = tree(cx);
+    let dialog = accessible(&prompt, "AlertDialog", "Send and press Enter?");
+    assert!(
+        dialog["description"]
+            .as_str()
+            .unwrap()
+            .contains("unfinished input")
+    );
+    cx.simulate_keystrokes("tab");
+    assert_eq!(focused(cx), "Send");
+    press(cx, "enter");
+    assert_eq!(focused(cx), "Send answers");
+    press(cx, "space");
+    assert_eq!(focused(cx), "Cancel");
+    cx.simulate_keystrokes("tab space");
+    sender.send_modify(|view| view.panes[0].target.lifetime = "replacement".into());
+    cx.run_until_parked();
+    tree(cx);
+    assert!(cx.debug_bounds("confirm-send").is_none());
+    cx.simulate_event(gpui::KeyUpEvent {
+        keystroke: Keystroke::parse("space").unwrap(),
+    });
+    assert_ne!(
+        root.read_with(cx, |w, _| w.address().destination),
+        Destination::Blocked
+    );
+    cx.run_until_parked();
+    accessible(&tree(cx), "Status", "Not sent");
+    click(cx, "send-review");
+    assert_eq!(focused(cx), "Cancel");
+    press(cx, "escape");
+    assert!(cx.debug_bounds("confirm-send").is_none());
+}
+
+#[gpui::test]
+fn close_and_quit_keep_drafts_and_isolate_the_note_and_switcher(cx: &mut TestAppContext) {
+    let (root, _, cx) = review_spec(cx, "");
+    click(cx, "review-note");
+    cx.simulate_keystrokes("a");
+    assert!(!cx.simulate_close());
+    assert_eq!(focused(cx), "Keep editing");
+    cx.update(|window, cx| {
+        root.update(cx, |w, cx| {
+            w.replace_text_in_range(None, "leaked", window, cx)
+        })
+    });
+    cx.simulate_keystrokes("tab");
+    assert_eq!(focused(cx), "Discard and close");
+    press(cx, "enter");
+    assert_eq!(root.read_with(cx, |w, _| w.query().to_owned()), "a");
+    let quit = if cfg!(target_os = "macos") {
+        "cmd-q"
+    } else {
+        "ctrl-q"
+    };
+    cx.simulate_keystrokes("f6");
+    tab_to(cx, "Spec");
+    cx.simulate_keystrokes(quit);
+    assert_eq!(focused(cx), "Keep editing");
+    press(cx, "escape");
+    assert_eq!(focused(cx), "Spec");
+    press(cx, "escape");
+    cx.simulate_keystrokes(SWITCH);
+    cx.simulate_keystrokes("s");
+    cx.simulate_keystrokes(quit);
+    assert_eq!(focused(cx), "Keep editing");
+    cx.simulate_keystrokes("tab");
+    assert_eq!(focused(cx), "Discard and quit");
+    press(cx, "enter");
+    assert_eq!(root.read_with(cx, |w, _| w.query().to_owned()), "s");
+    cx.simulate_keystrokes("escape");
+    click(cx, "review-note");
+    assert_eq!(root.read_with(cx, |w, _| w.query().to_owned()), "a");
+}
+
+#[gpui::test]
+fn scrolled_note_keeps_utf16_selection_and_ime_on_the_painted_rows(cx: &mut TestAppContext) {
+    let (root, _, cx) = review_spec(cx, "");
+    click(cx, "review-note");
+    root.update(cx, |w, cx| {
+        w.paste_text(&w.address(), "old\r\n😀abc\nxyz", cx)
+    });
+    tree(cx);
+    let frame = cx.debug_bounds("review-field").unwrap();
+    let (first, last) = cx.update(|window, cx| {
+        root.update(cx, |w, cx| {
+            let first = w
+                .bounds_for_range(6..6, frame, window, cx)
+                .unwrap()
+                .center();
+            let last = w
+                .bounds_for_range(12..12, frame, window, cx)
+                .unwrap()
+                .center();
+            assert_eq!(w.character_index_for_point(first, window, cx), Some(6));
+            assert_eq!(w.character_index_for_point(last, window, cx), Some(12));
+            (first, last)
+        })
+    });
+    assert!(frame.contains(&first) && frame.contains(&last) && first.y < last.y);
+    cx.simulate_mouse_down(first, gpui::MouseButton::Left, Default::default());
+    cx.simulate_mouse_move(last, Some(gpui::MouseButton::Left), Default::default());
+    cx.simulate_mouse_up(last, gpui::MouseButton::Left, Default::default());
+    cx.update(|window, cx| {
+        root.update(cx, |w, cx| {
+            assert_eq!(
+                w.selected_text_range(false, window, cx).unwrap().range,
+                6..12
+            );
+            w.replace_and_mark_text_in_range(None, "日\n本", Some(3..3), window, cx);
+            assert_eq!(w.marked_text_range(window, cx), Some(6..9));
+            w.replace_text_in_range(None, "あ\nい", window, cx);
+        })
+    });
+    assert_eq!(
+        root.read_with(cx, |w, _| w.query().to_owned()),
+        "old\n😀あ\nいz"
+    );
+    tree(cx);
+    cx.simulate_keystrokes("up home x");
+    assert_eq!(
+        root.read_with(cx, |w, _| w.query().to_owned()),
+        "old\nx😀あ\nいz"
+    );
+}
+
+#[gpui::test]
+fn background_close_targets_the_running_job_without_selecting_it(cx: &mut TestAppContext) {
+    let (root, sender, cx) = running_job(cx);
+    sender.send_modify(|view| view.surfaces.selected = "plan".into());
+    cx.run_until_parked();
+    accessible(&tree(cx), "Button", "Close Tests");
+    let origin = root.read_with(cx, |w, _| w.address());
+    click(cx, "close-job");
+    accessible(&tree(cx), "AlertDialog", "Stop and close Tests?");
+    press(cx, "escape");
+    assert_eq!(root.read_with(cx, |w, _| w.address()), origin);
+    assert_eq!(accessible(&tree(cx), "Tab", "Plan")["selected"], true);
+}
+
+#[gpui::test]
+fn keyboard_view_switch_keeps_selected_view_and_follow_dimensions_with_reduced_motion(
+    cx: &mut TestAppContext,
+) {
+    let (_, sender, cx) = review_spec(cx, "");
+    cx.update(|_, cx| cx.set_reduce_motion(true));
+    assert_eq!(accessible(&tree(cx), "Tab", "Spec")["selected"], true);
+    cx.simulate_keystrokes("f6");
+    tab_to(cx, "Spec");
+    cx.simulate_keystrokes("right");
+    assert_eq!(focused(cx), "Document");
+    press(cx, "space");
+    assert_eq!(accessible(&tree(cx), "Tab", "Document")["selected"], true);
+    click(cx, "plain-document");
+    assert_eq!(accessible(&tree(cx), "Tab", "Document")["selected"], true);
+    click(cx, "structured-document");
+    assert_eq!(accessible(&tree(cx), "Tab", "Spec")["selected"], true);
+    sender.send_modify(|view| {
+        let doc = Arc::make_mut(view.documents.get_mut("plan").unwrap());
+        doc.kind = Some("PLAN".into());
+        doc.hash = "plan".into();
+        doc.text = "## Phase 1 — Setup\n\n- [ ] Test\n".into();
+    });
+    cx.run_until_parked();
+    tree(cx);
+    assert_eq!(accessible(&tree(cx), "Button", "Follow")["selected"], false);
+    let before = cx.debug_bounds("follow").unwrap();
+    click(cx, "follow");
+    assert_eq!(accessible(&tree(cx), "Button", "Follow")["selected"], true);
+    assert_eq!(cx.debug_bounds("follow").unwrap(), before);
+}
