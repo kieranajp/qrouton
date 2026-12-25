@@ -391,7 +391,7 @@ impl Workbench {
                 };
                 body = body.pt(units(8.)).child(
                     row()
-                        .child(small().child(name))
+                        .child(small().when(phase, |d| d.text_color(rgb(PLAN))).child(name))
                         .child(div().flex_1())
                         .when(phase, |d| {
                             d.child(
@@ -416,11 +416,10 @@ impl Workbench {
             let s = &a.sections[n];
             if s.verify == Some(i) {
                 return Some(
-                    body.mt(units(26.))
-                        .mb(units(8.))
+                    body.mt(units(SUBSECTION_BEFORE))
                         .child(
                             row()
-                                .child(section("Verify"))
+                                .child(section("Verify").text_color(rgb(PLAN)))
                                 .child(small().child(strings::checks(s.met, s.total))),
                         )
                         .into_any_element(),
@@ -429,13 +428,16 @@ impl Workbench {
             if let Some(range) = s.files.iter().find(|t| t.contains(&i)) {
                 if range.start == i {
                     return Some(
-                        body.mt(units(26.))
-                            .mb(units(8.))
-                            .child(section(format!(
-                                "{} file{}",
-                                range.len() - 2,
-                                if range.len() == 3 { "" } else { "s" }
-                            )))
+                        body.mt(units(SUBSECTION_BEFORE))
+                            .mb(units(SUBSECTION_AFTER))
+                            .child(
+                                section(format!(
+                                    "{} file{}",
+                                    range.len() - 2,
+                                    if range.len() == 3 { "" } else { "s" }
+                                ))
+                                .text_color(rgb(PLAN)),
+                            )
                             .into_any_element(),
                     );
                 }
@@ -448,6 +450,7 @@ impl Workbench {
                             line,
                             Marks {
                                 selected: r.selection(),
+                                plan: true,
                                 ..Default::default()
                             },
                             cx,

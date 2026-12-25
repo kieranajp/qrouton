@@ -33,5 +33,6 @@ pub(crate) struct Frame {
     pub source: bool,
     pub zoom: i32,
     pub scroll: gpui::ScrollHandle,
+    pub full_scroll: gpui::ScrollHandle,
     pub drag: std::rc::Rc<std::cell::Cell<Option<gpui::Point<gpui::Pixels>>>>,
 }

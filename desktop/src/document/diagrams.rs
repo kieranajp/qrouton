@@ -2,6 +2,23 @@ use super::*;
 use crate::{diagrams::Frame, session::Action};
 use gpui::{AnyElement, img};
 
+struct Fit {
+    width: f32,
+    height: f32,
+    viewport: f32,
+}
+fn fitted_size(width: f32, height: f32, area: f32, screen_height: Option<f32>) -> Fit {
+    let fit = (area / width)
+        .min(screen_height.map_or(1., |h| h / height))
+        .max(0.);
+    let height = height * fit;
+    Fit {
+        width: width * fit,
+        height,
+        viewport: screen_height.unwrap_or(height.max(100.)),
+    }
+}
+
 impl Reader {
     pub(super) fn shows_drawing(&self, block: &Range<usize>) -> bool {
         let doc = &self.source.doc;
@@ -156,56 +173,80 @@ impl Workbench {
     ) -> Div {
         let selected = self.view.selected_tab() == Some(id);
         let margin = if compact { 10. } else { READING_MARGIN - 12. };
-        let area = if full { self.width } else { self.work_width() } - 2. * margin;
-        let size = image.size(0);
-        let w = size.width.0 as f32 / gpui::SMOOTH_SVG_SCALE_FACTOR;
-        let h = size.height.0 as f32 / gpui::SMOOTH_SVG_SCALE_FACTOR;
-        let fit = (area / w)
-            .min(if full { (self.height - 70.) / h } else { 1. })
-            .max(0.01);
-        let zoom = fit * 1.25f32.powi(frame.zoom);
-        let height = if full {
-            self.height - 70.
+        let pane = if full {
+            self.width
+        } else if let Some(other) = self.workspace.comparison(&self.view) {
+            let partner = if selected {
+                Some(other)
+            } else {
+                self.view.selected_tab()
+            };
+            let grow = if partner
+                .and_then(|id| self.view.documents.get(id))
+                .is_some_and(|doc| doc.format == "diff")
+            {
+                PATCH_GROW
+            } else {
+                1.
+            };
+            (self.work_width() - 1.) / (1. + grow)
         } else {
-            (h * fit).clamp(100., 390.)
+            self.work_width()
         };
-        let scroll = frame.scroll.clone();
+        let screen_height = full.then_some((self.height - 70.).max(0.));
+        let size = image.size(0);
+        let fit = fitted_size(
+            size.width.0 as f32 / gpui::SMOOTH_SVG_SCALE_FACTOR,
+            size.height.0 as f32 / gpui::SMOOTH_SVG_SCALE_FACTOR,
+            pane - 2. * margin,
+            screen_height,
+        );
+        let zoom = 1.25f32.powi(frame.zoom);
+        let scroll = if full {
+            frame.full_scroll.clone()
+        } else {
+            frame.scroll.clone()
+        };
         let pan = scroll.clone();
         let drag = frame.drag.clone();
         let begin = drag.clone();
         let content = div()
             .id(("diagram", line))
             .w_full()
-            .h(units(height))
-            .overflow_scroll()
-            .track_scroll(&scroll)
-            .when(frame.zoom > 0, |d| d.cursor(gpui::CursorStyle::OpenHand))
-            .on_mouse_down(MouseButton::Left, move |e, _, _| {
-                begin.set(Some(e.position))
-            })
-            .on_mouse_move(move |e, window, cx| {
-                if e.pressed_button == Some(MouseButton::Left) {
-                    if let Some(previous) = drag.replace(Some(e.position)) {
-                        pan.set_offset(pan.offset() + e.position - previous);
-                        window.refresh();
-                    }
-                    cx.stop_propagation();
-                }
+            .h(units(fit.viewport))
+            .flex_none()
+            .when(frame.zoom > 0, |d| {
+                d.overflow_scroll()
+                    .track_scroll(&scroll)
+                    .cursor(gpui::CursorStyle::OpenHand)
+                    .on_mouse_down(MouseButton::Left, move |e, _, _| {
+                        begin.set(Some(e.position))
+                    })
+                    .on_mouse_move(move |e, window, cx| {
+                        if e.pressed_button == Some(MouseButton::Left) {
+                            if let Some(previous) = drag.replace(Some(e.position)) {
+                                pan.set_offset(pan.offset() + e.position - previous);
+                                window.refresh();
+                            }
+                            cx.stop_propagation();
+                        }
+                    })
             })
             .child(
                 div()
+                    .flex_none()
                     .min_w_full()
                     .min_h_full()
                     .flex()
                     .justify_center()
                     .items_center()
-                    .w(units(w * zoom))
-                    .h(units(h * zoom))
+                    .w(units(fit.width * zoom))
+                    .h(units(fit.height * zoom))
                     .child(
                         img(image.clone())
                             .flex_none()
-                            .w(units(w * zoom))
-                            .h(units(h * zoom)),
+                            .w(units(fit.width * zoom))
+                            .h(units(fit.height * zoom)),
                     ),
             );
         let mut keys = row()
@@ -260,13 +301,19 @@ impl Workbench {
                 ),
             );
         }
-        column()
+        let well = column()
             .w_full()
+            .when(!full, |d| d.pt(units(12.)))
             .px(units(margin))
             .bg(rgb(WELL))
             .rounded(units(RADIUS))
             .child(content)
-            .child(keys)
+            .child(keys);
+        if full {
+            well
+        } else {
+            column().w_full().pt(units(20.)).pb(units(12.)).child(well)
+        }
     }
     pub(crate) fn dismiss_diagram(&mut self) -> bool {
         self.view
@@ -302,6 +349,7 @@ impl Reader {
                     };
                     if frame.zoom == 0 {
                         frame.scroll.set_offset(Default::default());
+                        frame.full_scroll.set_offset(Default::default());
                     }
                 }
             }
@@ -320,4 +368,17 @@ impl Reader {
             _ => (),
         }
     }
+}
+
+#[test]
+fn diagram_fit_keeps_tall_nodes_visible_and_preserves_intrinsic_width() {
+    let tall = fitted_size(255., 448., 592., None);
+    assert_eq!((tall.width, tall.height), (255., 448.));
+    assert!(tall.viewport >= tall.height);
+    let narrow = fitted_size(500., 1000., 250., None);
+    assert_eq!((narrow.width, narrow.height), (250., 500.));
+    assert!(narrow.viewport >= narrow.height);
+    let full = fitted_size(500., 1000., 800., Some(600.));
+    assert_eq!((full.width, full.height), (300., 600.));
+    assert!(full.viewport >= full.height);
 }

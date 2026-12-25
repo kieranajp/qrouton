@@ -80,6 +80,7 @@ pub(crate) struct Marks<'a> {
     pub active: Option<&'a Range<usize>>,
     pub selected: Range<usize>,
     pub pointed: bool,
+    pub plan: bool,
 }
 
 impl Cell {
@@ -201,7 +202,8 @@ impl Workbench {
             (_, 0) => body,
             (false, 1) => heading_text(READER_TITLE.apply(body)),
             (false, 2) => heading_text(READER_SECTION.apply(body)),
-            _ => heading_text(READER_SUBHEADING.apply(body)),
+            _ => heading_text(READER_SUBHEADING.apply(body))
+                .when(marks.plan, |d| d.text_color(rgb(PLAN))),
         };
         if block.quote {
             body = body
@@ -282,7 +284,14 @@ impl Workbench {
                 links.push((
                     range.clone(),
                     HighlightStyle {
-                        color: Some(rgb(if open { ACCENT_TEXT } else { BRIGHT }).into()),
+                        color: Some(
+                            rgb(if open || marks.plan {
+                                ACCENT_TEXT
+                            } else {
+                                BRIGHT
+                            })
+                            .into(),
+                        ),
                         underline: Some(UnderlineStyle {
                             thickness: px(1.),
                             ..Default::default()

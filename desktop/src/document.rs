@@ -571,6 +571,8 @@ fn short_path(path: &str) -> String {
     }
 }
 
+const PATCH_GROW: f32 = 1.3;
+
 impl Workbench {
     pub fn compare(&mut self, id: &str, cx: &mut Context<Self>) {
         if self.visible_document(id) {
@@ -754,7 +756,7 @@ impl Workbench {
         div()
             .flex()
             .flex_1()
-            .when(patch, |d| d.flex_grow(1.3))
+            .when(patch, |d| d.flex_grow(PATCH_GROW))
             .min_w_0()
             .child(
                 body.child(contents.when(patch && !compact, |d| d.px(units(30.))))
@@ -964,6 +966,7 @@ impl Workbench {
                 });
         }
 
+        let structured = selected.then(|| reader.structured()).flatten();
         let content = self.page_row(
             Page::Document(id.to_owned(), doc.hash.clone()),
             i,
@@ -974,6 +977,7 @@ impl Workbench {
                 active: reader.matches.get(reader.hit),
                 selected: reader.selection(),
                 pointed: marked,
+                plan: structured == Some(crate::artifacts::Kind::Plan),
             },
             cx,
         );
@@ -1074,12 +1078,32 @@ impl Workbench {
             }
         }
         let section = parsed.level == 2;
-        if parsed.gap == 0. {
+        let gap = if matches!(
+            structured,
+            Some(crate::artifacts::Kind::Plan | crate::artifacts::Kind::Spec)
+        ) {
+            if parsed.level >= 3 {
+                SUBSECTION_BEFORE
+            } else if parsed.gap > 0.
+                && source.blocks[..i]
+                    .iter()
+                    .rev()
+                    .find(|row| !row.empty())
+                    .is_some_and(|row| row.level >= 3)
+            {
+                SUBSECTION_AFTER
+            } else {
+                parsed.gap
+            }
+        } else {
+            parsed.gap
+        };
+        if gap == 0. {
             return content;
         }
         column()
             .w_full()
-            .pt(units(parsed.gap))
+            .pt(units(gap))
             .when(section, |d| {
                 d.child(
                     div()
