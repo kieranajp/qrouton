@@ -290,10 +290,38 @@ mod tests {
             });
             self.cx.run_until_parked();
         }
+        fn visible_lines(&mut self) -> Vec<v1::LineInterval> {
+            self.cx.update(|window, cx| window.draw(cx).clear(cx));
+            let mut visible = Vec::new();
+            while let Ok(command) = self.sent.try_recv() {
+                if let Action::Viewport(_, report) = command.action {
+                    visible = report.intervals;
+                }
+            }
+            visible
+        }
         fn note(&mut self) -> String {
             self.click("review-note");
             self.root.read_with(self.cx, |w, _| w.query().into())
         }
+    }
+
+    #[gpui::test]
+    fn reader_reports_visible_prose_but_excludes_a_section_when_only_its_gap_fits(
+        cx: &mut TestAppContext,
+    ) {
+        let mut w = ReviewWindow::open(cx);
+        w.updates.send_modify(|v| {
+            let doc = Arc::make_mut(Arc::make_mut(v).documents.get_mut("work").unwrap());
+            doc.kind = None;
+        });
+        w.push("short", "Intro\n\n## Next\n\nDetails");
+        w.cx.simulate_resize(size(px(540.), px(300.)));
+        w.cx.run_until_parked();
+        assert_eq!(w.visible_lines(), [v1::LineInterval { line: 1, to: 1 }]);
+        w.cx.simulate_resize(size(px(540.), px(900.)));
+        w.cx.run_until_parked();
+        assert!(w.visible_lines().iter().any(|r| r.line == 3));
     }
 
     #[gpui::test]
@@ -306,13 +334,7 @@ mod tests {
             text.push_str(&format!("  - Run: `step {i}`\n"));
         }
         w.push("tall", &text);
-        w.cx.update(|window, cx| window.draw(cx).clear(cx));
-        let mut visible = Vec::new();
-        while let Ok(command) = w.sent.try_recv() {
-            if let Action::Viewport(_, report) = command.action {
-                visible = report.intervals;
-            }
-        }
+        let visible = w.visible_lines();
         assert!(
             visible.iter().any(|r| r.line <= 2 && r.to >= 3),
             "{visible:?}"

@@ -51,55 +51,117 @@ static HEADING_FACE: OnceLock<&str> = OnceLock::new();
 static MONO_FACE: OnceLock<&str> = OnceLock::new();
 
 pub fn install_fonts(cx: &App) {
+    use gpui::FontStyle::Normal;
     let system = cx.text_system();
-    let install = |name, fallback, files| {
+    let install = |name, fallback, faces: &[(FontWeight, gpui::FontStyle, &'static [u8])]| {
+        let files = faces
+            .iter()
+            .map(|(_, _, file)| Cow::Borrowed(*file))
+            .collect();
         if let Err(error) = system.add_fonts(files) {
             eprintln!("Couldn’t load {name}, using {fallback}: {error}");
             return fallback;
         }
-        let id = system.resolve_font(&font(name));
-        if system
-            .get_font_for_id(id)
-            .is_some_and(|face| face.family == name)
-        {
-            name
-        } else {
-            eprintln!("Couldn’t resolve {name}, using {fallback}");
-            fallback
+        let mut ids = Vec::new();
+        for &(weight, style, _) in faces {
+            let mut face = font(name);
+            face.weight = weight;
+            face.style = style;
+            let id = system.resolve_font(&face);
+            if ids.contains(&id) || system.get_font_for_id(id).is_none_or(|f| f.family != name) {
+                eprintln!("Couldn’t resolve {name} {weight:?} {style:?}, using {fallback}");
+                return fallback;
+            }
+            ids.push(id);
         }
+        name
     };
-    let mac = cfg!(target_os = "macos");
-    UI_FACE.get_or_init(|| {
-        if mac {
-            return SYSTEM;
+    let ui = UI_FACE.get_or_init(|| {
+        #[cfg(target_os = "linux")]
+        {
+            let fallback = [SYSTEM, "Noto Sans", "DejaVu Sans"]
+                .into_iter()
+                .find(|&family| {
+                    let mut face = font(family);
+                    let normal = system.resolve_font(&face);
+                    face.weight = FontWeight::BOLD;
+                    system.resolve_font(&face) != normal
+                })
+                .unwrap_or(SYSTEM);
+            install(
+                "Inter",
+                fallback,
+                &[
+                    (
+                        FontWeight::NORMAL,
+                        Normal,
+                        include_bytes!("../assets/fonts/Inter-Regular.ttf"),
+                    ),
+                    (
+                        FontWeight::MEDIUM,
+                        Normal,
+                        include_bytes!("../assets/fonts/Inter-Medium.ttf"),
+                    ),
+                    (
+                        FontWeight::SEMIBOLD,
+                        Normal,
+                        include_bytes!("../assets/fonts/Inter-SemiBold.ttf"),
+                    ),
+                    (
+                        FontWeight::NORMAL,
+                        gpui::FontStyle::Italic,
+                        include_bytes!("../assets/fonts/Inter-Italic.ttf"),
+                    ),
+                    (
+                        FontWeight::SEMIBOLD,
+                        gpui::FontStyle::Italic,
+                        include_bytes!("../assets/fonts/Inter-SemiBoldItalic.ttf"),
+                    ),
+                ],
+            )
         }
-        // GPUI can map every weight of a missing or variable system face to regular.
-        [SYSTEM, "Noto Sans", "DejaVu Sans"]
-            .into_iter()
-            .find(|&family| {
-                let mut face = font(family);
-                let normal = system.resolve_font(&face);
-                face.weight = FontWeight::BOLD;
-                system.resolve_font(&face) != normal
-            })
-            .unwrap_or(SYSTEM)
+        #[cfg(not(target_os = "linux"))]
+        {
+            SYSTEM
+        }
     });
     HEADING_FACE.get_or_init(|| {
         install(
             HEADING,
-            if mac { ".SystemUIFont" } else { "Noto Sans" },
-            vec![Cow::Borrowed(include_bytes!(
-                "../assets/fonts/SpaceGrotesk-Bold.ttf"
-            ))],
+            *ui,
+            &[
+                (
+                    FontWeight::MEDIUM,
+                    Normal,
+                    include_bytes!("../assets/fonts/SpaceGrotesk-Medium.ttf"),
+                ),
+                (
+                    FontWeight::BOLD,
+                    Normal,
+                    include_bytes!("../assets/fonts/SpaceGrotesk-Bold.ttf"),
+                ),
+            ],
         )
     });
     MONO_FACE.get_or_init(|| {
         install(
             MONO,
-            if mac { "Menlo" } else { "DejaVu Sans Mono" },
-            vec![
-                Cow::Borrowed(include_bytes!("../assets/fonts/JetBrainsMono-Regular.ttf")),
-                Cow::Borrowed(include_bytes!("../assets/fonts/JetBrainsMono-Bold.ttf")),
+            if cfg!(target_os = "macos") {
+                "Menlo"
+            } else {
+                "DejaVu Sans Mono"
+            },
+            &[
+                (
+                    FontWeight::NORMAL,
+                    Normal,
+                    include_bytes!("../assets/fonts/JetBrainsMono-Regular.ttf"),
+                ),
+                (
+                    FontWeight::BOLD,
+                    Normal,
+                    include_bytes!("../assets/fonts/JetBrainsMono-Bold.ttf"),
+                ),
             ],
         )
     });
@@ -236,6 +298,9 @@ pub const SESSION: Metrics = Metrics(16., 20.);
 pub const TITLE: Metrics = Metrics(27., 32.);
 pub const SUMMARY: Metrics = Metrics(20., 27.);
 pub const BRIEF: Metrics = Metrics(14., 21.);
+pub const READER_TITLE: Metrics = Metrics(27., 33.);
+pub const READER_SECTION: Metrics = Metrics(19., 25.);
+pub const READER_NUMBER: Metrics = Metrics(11., PROSE.1);
 pub const PROSE: Metrics = Metrics(15., 23.);
 pub const SUBHEAD: Metrics = Metrics(17., 22.);
 pub const CODE: Metrics = Metrics(12., 18.);

@@ -113,7 +113,7 @@ impl Workbench {
                 body = body.child(
                     row()
                         .child(small().w(units(48.)).child(field.name.clone()))
-                        .child(self.workspace.measurement.task_line(&r.scroll, at))
+                        .child(self.workspace.measurement.line(&r.scroll, at))
                         .child(content),
                 );
             }

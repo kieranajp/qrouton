@@ -638,9 +638,23 @@ impl Workbench {
         } else {
             self.review_footer(&id, compact, cx)
         };
-        let observer = (doc.format == "markdown" && self.view.selected_tab() == Some(&id))
+        let markdown = doc.format == "markdown";
+        let observer = (markdown && self.view.selected_tab() == Some(&id))
             .then(|| viewport::observe(id.clone(), cx));
-        let render = cx.processor(move |this, i, _, cx| this.source_row(&id, i, compact, cx));
+        let last = source.lines.len() - 1;
+        let render = cx.processor(move |this, i, _, cx| {
+            let item = this.source_row(&id, i, compact, cx);
+            if markdown && (i == 0 || i == last) {
+                column()
+                    .w_full()
+                    .when(i == 0, |d| d.pt(units(6.)))
+                    .when(i == last, |d| d.pb(units(60.)))
+                    .child(item)
+                    .into_any_element()
+            } else {
+                item
+            }
+        });
         let contents = list(scroll, render).flex_1().min_h_0().w_full();
         div()
             .flex()
@@ -662,17 +676,22 @@ impl Workbench {
         cx: &mut Context<Self>,
     ) -> gpui::AnyElement {
         let reader = &self.workspace.readers[id];
-        let i = if self.view.selected_tab() == Some(id) {
-            reader.source_line(i)
-        } else {
-            i
-        };
+        let selected = self.view.selected_tab() == Some(id);
+        let i = if selected { reader.source_line(i) } else { i };
         let source = &reader.source;
         let doc = &source.doc;
         let markdown = doc.format == "markdown";
         let patch = doc.format == "diff";
         let raw = reader.raw || doc.line > 0 || source.files.is_empty();
+        let measure = || self.workspace.measurement.line(&reader.scroll, i);
         if markdown && let Some(el) = self.review_line(id, i, compact, cx) {
+            if selected {
+                return column()
+                    .w_full()
+                    .child(el)
+                    .child(measure())
+                    .into_any_element();
+            }
             return el;
         }
         let line = &source.lines[i];
@@ -700,6 +719,7 @@ impl Workbench {
         let first = marked && n == doc.line;
         let last = marked && n == doc.to.max(doc.line);
         let margin = if compact { 12. } else { READING_MARGIN };
+        let gutter = if compact { 32. } else { READING_MARGIN };
 
         let mut literal;
         let parsed = source.blocks.get(i);
@@ -708,9 +728,7 @@ impl Workbench {
             && hits.iter().all(|hit| block.shows(hit, &doc.text))
         {
             if block.empty() {
-                return div()
-                    .h(units(if full.is_empty() { 10. } else { 0. }))
-                    .into_any_element();
+                return div().h_0().into_any_element();
             }
             block
         } else {
@@ -720,7 +738,10 @@ impl Workbench {
             &literal
         };
         row = if markdown {
-            PROSE.apply(row).when(block.level > 0, |d| d.py(units(GAP)))
+            PROSE
+                .apply(row)
+                .text_color(rgb(ON_KEY))
+                .when(selected, |d| d.child(measure()))
         } else if patch {
             CODE.apply(mono(row))
         } else {
@@ -746,13 +767,14 @@ impl Workbench {
             }
         } else {
             let width = if compact { 24. } else { 30. };
+            let number = if markdown { READER_NUMBER } else { SIDEBAR };
             row = row.pr(units(margin)).child(
-                SIDEBAR
+                number
                     .apply(mono(div()))
                     .flex_none()
                     .min_w(units(width))
                     .text_right()
-                    .mr(units(if compact { 8. } else { READING_MARGIN - width }))
+                    .mr(units(gutter - width))
                     .text_color(rgb(QUIET))
                     .when(marked, |d| {
                         d.bg(rgb(GOLD))
@@ -761,7 +783,7 @@ impl Workbench {
                             .pr(units(4.))
                             .h_full()
                     })
-                    .when(block.level > 0, |d| d.pt(units(GAP)))
+                    .when(block.level == 1, |d| d.pt(units(6.)))
                     .child(n.to_string()),
             );
         }
@@ -805,7 +827,7 @@ impl Workbench {
                 });
         }
 
-        self.page_row(
+        let content = self.page_row(
             Page::Document(id.to_owned(), doc.hash.clone()),
             i,
             block,
@@ -817,7 +839,27 @@ impl Workbench {
                 pointed: marked,
             },
             cx,
-        )
+        );
+        let Some(parsed) = parsed else { return content };
+        let section = parsed.level == 2;
+        if parsed.gap == 0. {
+            return content;
+        }
+        column()
+            .w_full()
+            .pt(units(parsed.gap))
+            .when(section, |d| {
+                d.child(
+                    div()
+                        .ml(units(gutter))
+                        .mr(units(margin))
+                        .h(units(1.))
+                        .mb(units(24.))
+                        .bg(rgb(BLUE).opacity(0.38)),
+                )
+            })
+            .child(content)
+            .into_any_element()
     }
     pub(crate) fn selectable(
         &self,
@@ -844,7 +886,7 @@ impl Workbench {
                         {
                             window.request_autoscroll(gpui::Bounds::new(
                                 point,
-                                gpui::size(px(1.), pixels(window, TITLE.1)),
+                                gpui::size(px(1.), pixels(window, READER_TITLE.1)),
                             ));
                         }
                     },

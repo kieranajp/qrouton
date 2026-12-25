@@ -2364,3 +2364,72 @@ fn unchanged_tasks_disable_send_and_a_failed_choice_keeps_the_saved_progress(
     cx.run_until_parked();
     accessible(&tree(cx), "Button", "Save again");
 }
+
+#[gpui::test]
+fn reader_groups_sections_without_counting_blank_lines_or_splitting_paragraphs(
+    cx: &mut TestAppContext,
+) {
+    use gpui::px;
+    let (_root, sender, cx) = setup(cx);
+    cx.simulate_accessibility_activation();
+    sender.send_modify(|view| {
+        let doc = Arc::make_mut(view.documents.get_mut("plan").unwrap());
+        doc.text = "# Title\n\nFirst\ncontinued\n\n\nSecond\n\n## Topic\n\nBody".into();
+    });
+    cx.run_until_parked();
+    accessible(&tree(cx), "Heading", "Topic");
+    let [title, first, continued, second, topic, body] = [
+        "document-plan-0",
+        "document-plan-2",
+        "document-plan-3",
+        "document-plan-6",
+        "document-plan-8",
+        "document-plan-10",
+    ]
+    .map(|id| cx.debug_bounds(id).unwrap());
+    assert_eq!(first.top() - title.bottom(), px(13.));
+    assert_eq!(continued.top(), first.bottom());
+    assert_eq!(second.top() - continued.bottom(), px(13.));
+    assert_eq!(topic.top() - second.bottom(), px(34. + 1. + 24.));
+    assert_eq!(body.top() - topic.bottom(), px(8.));
+}
+
+#[gpui::test]
+fn reader_find_after_zoom_reaches_marked_syntax_beyond_a_marked_blank_line(
+    cx: &mut TestAppContext,
+) {
+    use gpui::{px, size};
+    let (_root, sender, cx) = setup(cx);
+    cx.simulate_accessibility_activation();
+    cx.simulate_resize(size(px(1440.), px(860.)));
+    sender.send_modify(|view| {
+        let doc = Arc::make_mut(view.documents.get_mut("plan").unwrap());
+        doc.text = format!(
+            "Intro\n\n{}## Target\n\nDetails",
+            "paragraph\n\n".repeat(80)
+        );
+        doc.line = 2;
+        doc.to = 163;
+    });
+    cx.run_until_parked();
+    tree(cx);
+    assert!(cx.debug_bounds("document-plan-1").unwrap().size.height > px(0.));
+    assert!(cx.debug_bounds("document-plan-162").is_none());
+    sender.send_modify(|view| view.ui_scale = Some(150));
+    cx.run_until_parked();
+    cx.simulate_keystrokes(FIND);
+    cx.simulate_input("## Target");
+    let t = tree(cx);
+    assert_eq!(
+        accessible(&t, "Heading", "## Target")["description"],
+        "Agent pointed here"
+    );
+    let target = cx.debug_bounds("document-plan-162").unwrap();
+    assert!(target.top() >= cx.debug_bounds("search").unwrap().bottom());
+    assert!(target.bottom() <= px(860.));
+    cx.simulate_keystrokes("escape");
+    assert_eq!(
+        accessible(&tree(cx), "Heading", "Target")["description"],
+        "Agent pointed here"
+    );
+}

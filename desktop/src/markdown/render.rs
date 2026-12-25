@@ -166,16 +166,15 @@ impl Workbench {
             .min_w_0()
             .items_start()
             .ml(units(block.depth.saturating_sub(1).min(5) as f32 * 16.));
-        if block.level > 0 {
-            body = match (brief, block.level) {
-                (true, 1) => SUBHEAD.apply(body),
-                (false, 1) => heading_text(TITLE.apply(body)),
-                (false, 2) => heading_text(DIALOG_TITLE.apply(body)),
-                _ => body,
-            }
-            .font_weight(FontWeight::SEMIBOLD)
-            .text_color(rgb(BRIGHT));
-        }
+        body = match (brief, block.level) {
+            (_, 0) => body,
+            (false, 1) => heading_text(READER_TITLE.apply(body)),
+            (false, 2) => heading_text(READER_SECTION.apply(body)),
+            _ => body
+                .when(block.level == 1, |d| SUBHEAD.apply(d))
+                .font_weight(FontWeight::SEMIBOLD)
+                .text_color(rgb(BRIGHT)),
+        };
         if block.quote {
             body = body
                 .bg(rgb(SHELL))

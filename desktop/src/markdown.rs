@@ -9,6 +9,7 @@ pub(crate) use render::{Marks, Page};
 #[derive(Default)]
 pub(crate) struct Block {
     pub level: u8,
+    pub gap: f32,
     depth: usize,
     marker: Option<String>,
     task: Option<bool>,
@@ -135,6 +136,7 @@ impl Inline<'_> {
             cell.emphasis.push((
                 range.clone(),
                 HighlightStyle {
+                    color: (self.strong > 0).then(|| gpui::rgb(crate::theme::BRIGHT).into()),
                     font_weight: (self.strong > 0).then_some(FontWeight::SEMIBOLD),
                     font_style: (self.italic > 0).then_some(FontStyle::Italic),
                     ..Default::default()
@@ -166,6 +168,7 @@ pub(crate) fn parse(text: &str, brief: bool) -> Vec<Block> {
     let mut well = None;
     let mut join = None;
     let mut table = false;
+    let mut body_start = 0;
     let options = Options::ENABLE_TABLES
         | Options::ENABLE_TASKLISTS
         | Options::ENABLE_YAML_STYLE_METADATA_BLOCKS;
@@ -173,6 +176,9 @@ pub(crate) fn parse(text: &str, brief: bool) -> Vec<Block> {
         let first = line(span.start);
         let i = join.unwrap_or(first);
         match event {
+            Event::Start(Tag::MetadataBlock(_)) => {
+                body_start = line(span.end.saturating_sub(1)) + 1
+            }
             Event::Start(Tag::Heading { level, .. }) => rows[i].level = level as u8,
             Event::Start(Tag::BlockQuote(_)) => quote += 1,
             Event::End(TagEnd::BlockQuote(_)) => quote -= 1,
@@ -289,6 +295,24 @@ pub(crate) fn parse(text: &str, brief: bool) -> Vec<Block> {
                 }
             }
             _ => {}
+        }
+    }
+    if !brief {
+        let mut previous = None;
+        let mut blank = false;
+        for (row, raw) in rows.iter_mut().zip(text.split('\n')).skip(body_start) {
+            if row.empty() {
+                blank |= raw.trim().is_empty();
+                continue;
+            }
+            row.gap = match previous {
+                _ if row.level == 2 => 34.,
+                Some(2) => 8.,
+                Some(level) if blank || level > 0 || row.level > 0 => 13.,
+                _ => 0.,
+            };
+            previous = Some(row.level);
+            blank = false;
         }
     }
     rows
