@@ -107,16 +107,13 @@ pub fn checkbox(state: TaskState) -> Div {
     let style = if checked { SELECTED } else { STANDARD };
     row()
         .flex_none()
-        .w(units(16.))
-        .h(units(15.))
+        .w(units(14.))
+        .h(units(16.))
         .justify_center()
         .rounded(units(2.))
         .bg(rgb(style.face))
-        .shadow(vec![gpui::BoxShadow::new(
-            px(0.),
-            px(2.),
-            rgb(style.edge).into(),
-        )])
+        .border_b(units(2.))
+        .border_color(rgb(style.edge))
         .when(checked, |el| {
             el.child(icon(Icon::Done, style.label).size(units(13.)))
         })

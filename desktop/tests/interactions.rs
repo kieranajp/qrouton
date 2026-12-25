@@ -2977,3 +2977,96 @@ fn narrow_rail_keeps_both_large_counts_inside_an_idle_row(cx: &mut TestAppContex
     assert!(docs.bottom() <= tasks.top());
     assert!(docs.right() <= row.right() && tasks.right() <= row.right());
 }
+
+#[gpui::test]
+fn copy_wrapped_code_in_both_directions_preserves_unicode_and_delimiters(cx: &mut TestAppContext) {
+    use gpui::{MouseButton::Left, point, px, size};
+    let (_, sender, cx) = setup(cx);
+    cx.simulate_accessibility_activation();
+    let code = "e\u{301}中β".repeat(18);
+    sender.send_modify(|view| {
+        let doc = Arc::make_mut(view.documents.get_mut("plan").unwrap());
+        doc.text = format!("prefix `{code}` tail");
+    });
+    for width in [960., 1400.] {
+        cx.simulate_resize(size(px(width), px(860.)));
+        cx.run_until_parked();
+        tree(cx);
+        let first = cx.debug_bounds("inline-8").unwrap();
+        let row = cx.debug_bounds("document-plan-0").unwrap();
+        assert!(first.bottom() + first.size.height < row.bottom());
+        let left = point(first.left() + px(1.), first.center().y);
+        let right = point(row.right() - px(50.), row.bottom() - px(9.));
+        for (start, end) in [(left, right), (right, left)] {
+            cx.simulate_mouse_down(start, Left, Default::default());
+            cx.simulate_mouse_move(end, Some(Left), Default::default());
+            cx.simulate_mouse_up(end, Left, Default::default());
+            tree(cx);
+            cx.simulate_keystrokes(if cfg!(target_os = "macos") {
+                "cmd-c"
+            } else {
+                "ctrl-c"
+            });
+            assert_eq!(
+                cx.read_from_clipboard().unwrap().text().unwrap(),
+                format!("{code}` tail")
+            );
+        }
+    }
+}
+
+#[gpui::test]
+fn find_and_copy_linked_table_code_after_comparison_resize(cx: &mut TestAppContext) {
+    use gpui::{MouseButton::Left, point, px, size};
+    let (root, sender, cx) = setup(cx);
+    cx.update(|_, cx| qrouton_gpui::platform::install_menus(cx));
+    cx.simulate_accessibility_activation();
+    cx.simulate_resize(size(px(1908.), px(900.)));
+    cx.run_until_parked();
+    root.update(cx, |w, cx| w.compare("plan", cx));
+    sender.send_modify(|view| {
+        let doc = Arc::make_mut(view.documents.get_mut("plan").unwrap());
+        doc.text = "A | B\n--|--\n`α\\|β` | [`link`](https://example.test)".into();
+        doc.line = 3;
+        view.surfaces.tabs.push(Tab {
+            id: "other".into(),
+            kind: "document".into(),
+            ..Default::default()
+        });
+        view.surfaces.selected = "other".into();
+        view.documents
+            .insert("other".into(), Document::default().into());
+    });
+    cx.run_until_parked();
+    root.update(cx, |w, cx| w.open_find("plan", cx));
+    cx.simulate_input("link");
+    cx.simulate_resize(size(px(1440.), px(900.)));
+    cx.run_until_parked();
+    let t = tree(cx);
+    assert_eq!(accessible(&t, "Status", "Find matches")["value"], "1 of 1");
+    assert_eq!(
+        accessible(&t, "Paragraph", "α|β  link")["description"],
+        "Agent pointed here"
+    );
+    cx.simulate_keystrokes("escape");
+    tree(cx);
+    let first = cx.debug_bounds("inline-13").unwrap();
+    let second = cx.debug_bounds("inline-25").unwrap();
+    let left = point(first.left() + px(1.), first.center().y);
+    let right = point(second.right() - px(1.), second.center().y);
+    cx.simulate_mouse_down(left, Left, Default::default());
+    cx.simulate_mouse_move(right, Some(Left), Default::default());
+    cx.simulate_mouse_up(right, Left, Default::default());
+    tree(cx);
+    cx.dispatch_action(qrouton_gpui::platform::Copy);
+    cx.run_until_parked();
+    assert_eq!(
+        cx.read_from_clipboard().unwrap().text().as_deref(),
+        Some("α\\|β` | [`link")
+    );
+    click(cx, "inline-25");
+    assert_eq!(
+        cx.read_from_clipboard().unwrap().text().as_deref(),
+        Some("https://example.test")
+    );
+}

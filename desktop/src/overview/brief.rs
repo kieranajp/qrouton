@@ -29,7 +29,7 @@ impl Brief {
     }
 
     fn cells(&self) -> impl Iterator<Item = &markdown::Cell> {
-        self.blocks.iter().flat_map(|b| &b.cells)
+        self.blocks.iter().flat_map(|b| &b.cells).map(AsRef::as_ref)
     }
 
     pub fn has_link(&self, url: &str) -> bool {

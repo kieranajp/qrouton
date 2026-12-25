@@ -1,4 +1,7 @@
+mod layout;
 mod render;
+pub(crate) use layout::Layout;
+use std::rc::Rc;
 
 use gpui::{FontStyle, FontWeight, HighlightStyle};
 use pulldown_cmark::{CodeBlockKind, Event, Options, Parser, Tag, TagEnd};
@@ -15,9 +18,10 @@ pub(crate) struct Block {
     task: Option<bool>,
     quote: bool,
     table_head: bool,
+    table: Option<Rc<layout::Table>>,
     pub well: bool,
     pub copy: Option<String>,
-    pub cells: Vec<Cell>,
+    pub cells: Vec<Rc<Cell>>,
 }
 
 #[derive(Default, Clone)]
@@ -27,7 +31,8 @@ pub(crate) struct Cell {
     code: Vec<Range<usize>>,
     emphasis: Vec<(Range<usize>, HighlightStyle)>,
     pub links: Vec<(Range<usize>, String)>,
-    hover: std::rc::Rc<std::cell::Cell<bool>>,
+    hover: Rc<std::cell::Cell<bool>>,
+    flow: std::cell::RefCell<Option<layout::Cache>>,
 }
 
 #[derive(Clone)]
@@ -91,7 +96,7 @@ impl Block {
         let mut cell = Cell::default();
         cell.push(text, start..start + text.len());
         Self {
-            cells: vec![cell],
+            cells: vec![Rc::new(cell)],
             ..Default::default()
         }
     }
@@ -109,9 +114,9 @@ impl Block {
 
     fn cell(&mut self) -> &mut Cell {
         if self.cells.is_empty() {
-            self.cells.push(Cell::default());
+            self.cells.push(Rc::default());
         }
-        self.cells.last_mut().unwrap()
+        Rc::make_mut(self.cells.last_mut().unwrap())
     }
 }
 
@@ -167,7 +172,7 @@ pub(crate) fn parse(text: &str, brief: bool) -> Vec<Block> {
     let mut quote = 0usize;
     let mut well = None;
     let mut join = None;
-    let mut table = false;
+    let mut table = None;
     let mut body_start = 0;
     let options = Options::ENABLE_TABLES
         | Options::ENABLE_TASKLISTS
@@ -196,10 +201,18 @@ pub(crate) fn parse(text: &str, brief: bool) -> Vec<Block> {
                 });
             }
             Event::TaskListMarker(done) => rows[i].task = Some(done),
-            Event::Start(Tag::Table(_)) => table = true,
-            Event::End(TagEnd::Table) => table = false,
+            Event::Start(Tag::Table(_)) => table = Some(i..line(span.end.saturating_sub(1)) + 1),
+            Event::End(TagEnd::Table) => {
+                if let Some(range) = table.take() {
+                    let members = &mut rows[range];
+                    let table = Rc::new(layout::Table::new(members));
+                    for member in members {
+                        member.table = Some(table.clone());
+                    }
+                }
+            }
             Event::Start(Tag::TableHead) => rows[i].table_head = true,
-            Event::Start(Tag::TableCell) => rows[i].cells.push(Cell::default()),
+            Event::Start(Tag::TableCell) => rows[i].cells.push(Rc::default()),
             Event::Start(Tag::Link { dest_url, .. }) => inline.link = Some(dest_url),
             Event::End(TagEnd::Link) => inline.link = None,
             Event::Start(Tag::Strong) => inline.strong += 1,
@@ -255,10 +268,12 @@ pub(crate) fn parse(text: &str, brief: bool) -> Vec<Block> {
                     row.quote = quote > 0;
                     row.depth = lists.len();
                     let piece = part.trim_end_matches(['\r', '\n']);
-                    if !table || !piece.contains("\\|") {
+                    if table.is_none() || !piece.contains("\\|") {
                         inline.append(row, piece, from..from + piece.len(), true);
                     } else {
                         let mut pos = from;
+                        let start = row.cell().text.len();
+                        let count = row.cell().code.len();
                         for bit in piece.split("\\|") {
                             if pos > from {
                                 inline.append(row, "|", pos - 1..pos, true);
@@ -266,6 +281,9 @@ pub(crate) fn parse(text: &str, brief: bool) -> Vec<Block> {
                             inline.append(row, bit, pos..pos + bit.len(), true);
                             pos += bit.len() + 2;
                         }
+                        let cell = row.cell();
+                        cell.code.truncate(count);
+                        cell.code.push(start..cell.text.len());
                     }
                     from += part.len();
                 }
@@ -306,6 +324,7 @@ pub(crate) fn parse(text: &str, brief: bool) -> Vec<Block> {
                 continue;
             }
             row.gap = match previous {
+                _ if row.table_head => 18.,
                 _ if row.level == 2 => 34.,
                 Some(2) => 8.,
                 Some(level) if blank || level > 0 || row.level > 0 => 13.,

@@ -56,7 +56,28 @@ static MONO_FACE: OnceLock<&str> = OnceLock::new();
 pub fn install_fonts(cx: &App) {
     use gpui::FontStyle::Normal;
     let system = cx.text_system();
-    let install = |name, fallback, faces: &[(FontWeight, gpui::FontStyle, &'static [u8])]| {
+    let install = |name,
+                   fallback,
+                   preferred: Option<&'static str>,
+                   faces: &[(FontWeight, gpui::FontStyle, &'static [u8])]| {
+        let resolves = |name: &'static str| {
+            let mut ids = Vec::new();
+            for &(weight, style, _) in faces {
+                let mut face = font(name);
+                face.weight = weight;
+                face.style = style;
+                let id = system.resolve_font(&face);
+                if ids.contains(&id) || system.get_font_for_id(id).is_none_or(|f| f.family != name)
+                {
+                    return false;
+                }
+                ids.push(id);
+            }
+            true
+        };
+        if let Some(preferred) = preferred.filter(|name| resolves(name)) {
+            return preferred;
+        }
         let files = faces
             .iter()
             .map(|(_, _, file)| Cow::Borrowed(*file))
@@ -65,17 +86,9 @@ pub fn install_fonts(cx: &App) {
             eprintln!("Couldn’t load {name}, using {fallback}: {error}");
             return fallback;
         }
-        let mut ids = Vec::new();
-        for &(weight, style, _) in faces {
-            let mut face = font(name);
-            face.weight = weight;
-            face.style = style;
-            let id = system.resolve_font(&face);
-            if ids.contains(&id) || system.get_font_for_id(id).is_none_or(|f| f.family != name) {
-                eprintln!("Couldn’t resolve {name} {weight:?} {style:?}, using {fallback}");
-                return fallback;
-            }
-            ids.push(id);
+        if !resolves(name) {
+            eprintln!("Couldn’t resolve {name}, using {fallback}");
+            return fallback;
         }
         name
     };
@@ -94,6 +107,7 @@ pub fn install_fonts(cx: &App) {
             install(
                 "Inter",
                 fallback,
+                Some("Adwaita Sans"),
                 &[
                     (
                         FontWeight::NORMAL,
@@ -132,6 +146,7 @@ pub fn install_fonts(cx: &App) {
         install(
             HEADING,
             *ui,
+            None,
             &[
                 (
                     FontWeight::MEDIUM,
@@ -154,11 +169,22 @@ pub fn install_fonts(cx: &App) {
             } else {
                 "DejaVu Sans Mono"
             },
+            None,
             &[
                 (
                     FontWeight::NORMAL,
                     Normal,
                     include_bytes!("../assets/fonts/JetBrainsMono-Regular.ttf"),
+                ),
+                (
+                    FontWeight::MEDIUM,
+                    Normal,
+                    include_bytes!("../assets/fonts/JetBrainsMono-Medium.ttf"),
+                ),
+                (
+                    FontWeight::SEMIBOLD,
+                    Normal,
+                    include_bytes!("../assets/fonts/JetBrainsMono-SemiBold.ttf"),
                 ),
                 (
                     FontWeight::BOLD,
@@ -307,6 +333,7 @@ pub const SUMMARY: Metrics = Metrics(20., 27.);
 pub const BRIEF: Metrics = Metrics(14., 21.);
 pub const READER_TITLE: Metrics = Metrics(27., 33.);
 pub const READER_SECTION: Metrics = Metrics(19., 25.);
+pub const READER_SUBHEADING: Metrics = Metrics(15., 23.);
 pub const READER_NUMBER: Metrics = Metrics(11., PROSE.1);
 pub const PROSE: Metrics = Metrics(15., 23.);
 pub const SUBHEAD: Metrics = Metrics(17., 22.);

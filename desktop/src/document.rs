@@ -887,24 +887,20 @@ impl Workbench {
             .child(content)
             .into_any_element()
     }
-    pub(crate) fn selectable(
+    pub(crate) fn reveal_match(
         &self,
-        mut content: Div,
         id: &str,
         cell: &crate::markdown::Cell,
-        layout: &gpui::TextLayout,
-        cx: &Context<Self>,
-    ) -> Div {
+        layout: &crate::markdown::Layout,
+    ) -> Option<gpui::AnyElement> {
         let reader = &self.workspace.readers[id];
         let reveal = &reader.reveal_hit;
-        let entity = cx.weak_entity();
-        let id = id.to_owned();
         if let Some(offset) = reveal.get()
             && let Some(range) = cell.project(&(offset..offset + 1))
         {
             let reveal = reveal.clone();
             let layout = layout.clone();
-            content = content.child(
+            return Some(
                 gpui::canvas(
                     move |_, window, _| {
                         if reveal.take() == Some(offset)
@@ -919,14 +915,28 @@ impl Workbench {
                     |_, _, _, _| (),
                 )
                 .absolute()
-                .inset_0(),
+                .inset_0()
+                .into_any_element(),
             );
         }
+        None
+    }
+
+    pub(crate) fn selectable(
+        &self,
+        content: Div,
+        id: &str,
+        cell: &Rc<crate::markdown::Cell>,
+        layout: &crate::markdown::Layout,
+        cx: &Context<Self>,
+    ) -> Div {
+        let entity = cx.weak_entity();
+        let id = id.to_owned();
         let parent = entity.clone();
         let target = id.clone();
 
         let layout = layout.clone();
-        let cell = Rc::new(cell.clone());
+        let cell = cell.clone();
         let event = move |p, begin: bool, window: &mut gpui::Window, cx: &mut gpui::App| {
             let index = layout.index_for_position(p).unwrap_or_else(|i| i);
             let Some(offset) = cell.source_offset(index, false) else {
