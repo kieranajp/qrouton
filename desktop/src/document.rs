@@ -235,6 +235,19 @@ impl Reader {
             return;
         }
         let jump = doc.focus != old.focus || doc.line != old.line || doc.to != old.to;
+        if !jump
+            && doc.source == old.source
+            && !doc.hash.is_empty()
+            && doc.hash == old.hash
+            && doc.format == old.format
+        {
+            if let Some(source) = Rc::get_mut(&mut self.source) {
+                source.doc = doc;
+            } else {
+                self.source = Rc::new(Source::new(doc));
+            }
+            return;
+        }
         let top = self.scroll.logical_scroll_top();
         let query = std::mem::take(&mut self.query);
         let hit = self.hit;
@@ -936,4 +949,26 @@ fn diff_gutters_use_old_lines_for_removals_and_restart_at_each_hunk() {
             (None, Some(7))
         ]
     );
+}
+
+#[test]
+fn epoch_only_reload_keeps_selection_find_and_scroll() {
+    let doc = Document {
+        hash: "same".into(),
+        text: "one\ntwo\nthree".into(),
+        ..Default::default()
+    };
+    let mut reader = Reader::new(Arc::new(doc.clone()));
+    reader.set_query("one");
+    reader.select_all();
+    reader.reveal(2);
+    let top = reader.scroll.logical_scroll_top();
+    reader.refresh(Arc::new(Document {
+        viewport_epoch: 2,
+        ..doc
+    }));
+    assert_eq!(reader.selected(), "one\ntwo\nthree");
+    assert_eq!(reader.query, "one");
+    assert_eq!(reader.scroll.logical_scroll_top().item_ix, top.item_ix);
+    assert_eq!(reader.source.doc.viewport_epoch, 2);
 }

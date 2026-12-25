@@ -88,8 +88,10 @@ impl Documents {
     }
 
     pub fn update(&mut self, view: &mut View, id: String, document: v1::Document) {
-        if let Some(read) = self.pending.remove(&id) {
-            read.abort();
+        if view.documents.get(&id).is_some_and(|old| {
+            old.source == document.source && old.viewport_epoch > document.viewport_epoch
+        }) {
+            return;
         }
         view.document_errors.remove(&id);
         if view
@@ -100,6 +102,26 @@ impl Documents {
             view.diagrams.remove(&id);
         }
         view.documents.insert(id, Arc::new(document));
+    }
+
+    fn reconcile(
+        &mut self,
+        view: &mut View,
+        id: &str,
+        submitted: Option<&Arc<v1::Document>>,
+        fresh: v1::Document,
+    ) {
+        let Some(current) = view.documents.get(id) else {
+            return;
+        };
+        // Loading Content advances the epoch. A push at that same epoch is newer.
+        let current_request = match submitted {
+            Some(original) => Arc::ptr_eq(current, original),
+            None => fresh.viewport_epoch > current.viewport_epoch,
+        };
+        if current.source == fresh.source && current_request {
+            self.update(view, id.into(), fresh);
+        }
     }
 
     pub fn report(
@@ -188,10 +210,8 @@ impl Documents {
         tokio::select! {
             Some(result) = self.reviews.join_next(), if !self.reviews.is_empty() => {
                 let Ok(mut done) = result else { return false };
-                if view.documents.get(&done.id).is_some_and(|d| d.hash == done.base)
-                    && let Some(doc) = done.fresh.take()
-                {
-                    self.update(view, done.id.clone(), doc);
+                if let Some(doc) = done.fresh.take() {
+                    self.reconcile(view, &done.id, done.submitted.as_ref(), doc);
                 }
                 done.finish();
                 true
@@ -230,6 +250,13 @@ impl Documents {
             return false;
         }
         self.pending.remove(&id);
+        if let Some(current) = view.documents.get(&id)
+            && !result
+                .as_ref()
+                .is_ok_and(|doc| doc.viewport_epoch > current.viewport_epoch)
+        {
+            return false;
+        }
         match result {
             Ok(document) => self.update(view, id, document),
             Err(error) => {
@@ -244,6 +271,40 @@ impl Documents {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn conflict_reload_and_push_keep_the_latest_epoch_and_never_undo_a_later_edit_or_close() {
+        let doc = |text: &str, viewport_epoch| v1::Document {
+            text: text.into(),
+            hash: text.into(),
+            viewport_epoch,
+            ..Default::default()
+        };
+        for push_first in [true, false] {
+            let mut view = View::default();
+            let mut docs = Documents::default();
+            docs.update(&mut view, "id".into(), doc("base", 1));
+            if push_first {
+                docs.update(&mut view, "id".into(), doc("changed", 1));
+            }
+            docs.reconcile(&mut view, "id", None, doc("changed", 2));
+            if !push_first {
+                docs.update(&mut view, "id".into(), doc("changed", 1));
+            }
+            assert_eq!(view.documents["id"].as_ref(), &doc("changed", 2));
+            docs.update(&mut view, "id".into(), doc("again", 3));
+            docs.reconcile(&mut view, "id", None, doc("changed", 3));
+            assert_eq!(view.documents["id"].as_ref(), &doc("again", 3));
+            let original = view.documents["id"].clone();
+            docs.update(&mut view, "id".into(), doc("saved", 3));
+            docs.update(&mut view, "id".into(), doc("again", 3));
+            docs.reconcile(&mut view, "id", Some(&original), doc("saved", 3));
+            assert_eq!(view.documents["id"].as_ref(), &doc("again", 3));
+            view.documents.clear();
+            docs.reconcile(&mut view, "id", None, doc("changed", 4));
+            assert!(view.documents.is_empty());
+        }
+    }
 
     #[tokio::test]
     async fn a_completed_content_read_cannot_overwrite_a_newer_push() {

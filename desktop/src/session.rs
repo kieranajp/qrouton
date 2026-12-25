@@ -255,7 +255,7 @@ async fn bounded<T>(rpc: impl Future<Output = Result<T, Status>>) -> Result<T, S
 }
 
 pub enum Action {
-    Review(Request),
+    Review(Request, Review),
     Draw(String, String),
     Viewport(String, v1::ViewportReport),
     Zoom(Zoom),
@@ -270,10 +270,22 @@ pub enum Action {
     Reorder(String, i32),
 }
 
-struct Command {
+struct Scope {
     slug: String,
     epoch: u64,
     selection: u64,
+}
+
+impl Scope {
+    fn matches(&self, view: &View) -> bool {
+        self.slug == view.chrome.slug
+            && self.epoch == view.epoch
+            && self.selection == view.selection
+    }
+}
+
+struct Command {
+    scope: Scope,
     action: Action,
 }
 
@@ -289,9 +301,11 @@ impl Commands {
     pub fn send(&self, view: &View, action: Action) -> bool {
         self.actions
             .try_send(Command {
-                slug: view.chrome.slug.clone(),
-                epoch: view.epoch,
-                selection: view.selection,
+                scope: Scope {
+                    slug: view.chrome.slug.clone(),
+                    epoch: view.epoch,
+                    selection: view.selection,
+                },
                 action,
             })
             .is_ok()
@@ -340,15 +354,18 @@ pub fn channels(
 
 impl Session {
     async fn action(&mut self, conn: &mut Connection, cmd: Command) -> Result<(), Status> {
-        if cmd.slug != self.view.chrome.slug
-            || cmd.epoch != self.view.epoch
-            || cmd.selection != self.view.selection
-        {
+        if !cmd.scope.matches(&self.view) {
             self.view.notice = Some(strings::CANCELLED.into());
             return Ok(());
         }
         match cmd.action {
-            Action::Review(request) => request.start(conn, &self.view, &mut self.documents.reviews),
+            Action::Review(request, Review::Save(text)) => {
+                request.save(conn, &self.view, text, &mut self.documents.reviews)
+            }
+            Action::Review(request, Review::Send(target)) => {
+                self.terminals
+                    .send(conn, &mut self.view, cmd.scope, target, request)
+            }
             Action::Draw(id, hash) => self.documents.draw(conn, &mut self.view, id, hash),
             Action::Viewport(id, report) => self.documents.report(conn, &self.view, id, report),
             Action::Zoom(zoom) => self.adjust_scale(conn, zoom).await?,
@@ -595,6 +612,7 @@ async fn run(
             }
             tokio::select! {
                 _=shutdown.changed()=>return,
+                Some(_)=actions.recv()=>continue,
                 result=choices.changed()=>if result.is_err(){return},
                 _=async {tokio::time::sleep_until(retry_at.unwrap()).await}, if retry_at.is_some()=>break,
             }
@@ -701,6 +719,21 @@ mod tests {
         assert!(matches!(failure.status, State::Error(_)));
         assert_eq!(failure.epoch, 1);
         assert!(visible.accepts(&failure));
+        visible
+            .documents
+            .insert("review".into(), v1::Document::default().into());
+        let target = Target {
+            id: "provider".into(),
+            lifetime: "original".into(),
+            generation: 1,
+        };
+        let receipt = commands.review(&visible, "review", Review::Send(target));
+        assert!(
+            timeout(Duration::from_secs(2), receipt)
+                .await
+                .unwrap()
+                .is_err()
+        );
         commands
             .choices
             .send_replace(Choice::next(&mut visible, None));

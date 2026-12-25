@@ -1,5 +1,6 @@
-use super::{Action, Mode, View};
+use super::{Action, Mode, Scope, View, review};
 use crate::{
+    artifacts::Kind,
     strings,
     terminal::{Output, Size, Target, Terminal},
 };
@@ -35,6 +36,12 @@ pub(super) trait TerminalRpc {
     async fn detach(&mut self, request: v1::DetachRequest) -> Result<(), Status>;
     async fn ack(&mut self, request: v1::AckRequest) -> Result<(), Status>;
     fn write(&self, request: v1::WriteRequest) -> JoinHandle<Result<(), Status>>;
+    fn send(
+        &self,
+        window_id: String,
+        target: Target,
+        kind: Kind,
+    ) -> impl Future<Output = Result<(), Status>> + Send + 'static;
 }
 
 impl TerminalRpc for Connection {
@@ -80,6 +87,14 @@ impl TerminalRpc for Connection {
             .await
             .map(|_| ())
     }
+    fn send(
+        &self,
+        window_id: String,
+        target: Target,
+        kind: Kind,
+    ) -> impl Future<Output = Result<(), Status>> + Send + 'static {
+        review::send(self, window_id, target, kind)
+    }
     fn write(&self, request: v1::WriteRequest) -> JoinHandle<Result<(), Status>> {
         let request = self.identity.request(request);
         let mut api = TerminalServiceClient::new(self.channel.clone());
@@ -105,7 +120,12 @@ pub(super) struct Terminals {
 #[derive(Default)]
 struct Writer {
     running: Option<JoinHandle<Result<(), Status>>>,
-    queue: VecDeque<Vec<u8>>,
+    queue: VecDeque<(Target, Input)>,
+}
+
+enum Input {
+    Bytes(Vec<u8>),
+    Send(Scope, review::Request),
 }
 
 impl Writer {
@@ -475,32 +495,60 @@ impl Terminals {
         target: &Target,
         data: Vec<u8>,
     ) -> bool {
-        if !self.writable(target) {
+        self.enqueue(conn, view, target.clone(), Input::Bytes(data))
+    }
+
+    pub(super) fn send(
+        &mut self,
+        conn: &impl TerminalRpc,
+        view: &mut View,
+        scope: Scope,
+        target: Target,
+        request: review::Request,
+    ) {
+        self.enqueue(conn, view, target, Input::Send(scope, request));
+    }
+
+    fn enqueue(
+        &mut self,
+        conn: &impl TerminalRpc,
+        view: &mut View,
+        target: Target,
+        input: Input,
+    ) -> bool {
+        if !self.writable(&target) {
             view.notice = Some(strings::CANCELLED.into());
         } else if self.writer.queue.len() >= 256 {
             view.notice = Some(strings::QUEUE_FULL.into());
         } else {
-            self.writer.queue.push_back(data);
-            self.start_write(conn);
+            self.writer.queue.push_back((target, input));
+            self.start_write(conn, view);
             return true;
         }
         false
     }
 
-    fn start_write(&mut self, conn: &impl TerminalRpc) {
-        if self.writer.running.is_some() {
-            return;
+    fn start_write(&mut self, conn: &impl TerminalRpc, view: &View) {
+        while self.writer.running.is_none() {
+            let Some((target, input)) = self.writer.queue.pop_front() else {
+                return;
+            };
+            if !self.writable(&target) {
+                continue;
+            }
+            self.writer.running = match input {
+                Input::Bytes(data) => Some(conn.write(v1::WriteRequest {
+                    terminal_id: target.id,
+                    lifetime: target.lifetime,
+                    generation: target.generation,
+                    data,
+                })),
+                Input::Send(scope, request) if scope.matches(view) => {
+                    request.dispatch(conn, view, target)
+                }
+                Input::Send(..) => None,
+            };
         }
-        let Some(data) = self.writer.queue.pop_front() else {
-            return;
-        };
-        let target = &self.cache[&self.active].pane.target;
-        self.writer.running = Some(conn.write(v1::WriteRequest {
-            terminal_id: target.id.clone(),
-            lifetime: target.lifetime.clone(),
-            generation: target.generation,
-            data,
-        }));
     }
 
     pub async fn written(&mut self) -> Result<(), Status> {
@@ -517,7 +565,7 @@ impl Terminals {
             self.writer.cancel();
             view.notice = Some(strings::WRITE_FAILED.into());
         } else {
-            self.start_write(conn);
+            self.start_write(conn, view);
         }
     }
 
@@ -653,7 +701,17 @@ async fn detach(conn: &mut impl TerminalRpc, target: &Target) -> Result<(), Stat
 
 #[cfg(test)]
 pub(super) mod tests {
+    use super::super::{Review, channels};
     use super::*;
+    use tokio::sync::{mpsc, oneshot};
+
+    fn grant() -> Target {
+        Target {
+            id: "provider".into(),
+            lifetime: "original".into(),
+            generation: 3,
+        }
+    }
 
     #[tokio::test]
     async fn leaving_a_blocked_writer_cancels_both_running_and_queued_input() {
@@ -661,7 +719,7 @@ pub(super) mod tests {
         let handle = task.abort_handle();
         let mut writer = Writer {
             running: Some(task),
-            queue: VecDeque::from([vec![1]]),
+            queue: VecDeque::from([(grant(), Input::Bytes(vec![1]))]),
         };
         assert!(writer.cancel());
         tokio::task::yield_now().await;
@@ -669,12 +727,31 @@ pub(super) mod tests {
         assert!(writer.queue.is_empty());
         assert!(writer.running.is_none());
     }
+    type Gate = oneshot::Sender<Result<(), Status>>;
+
     #[derive(Default)]
     pub struct Listing {
+        writes: std::sync::Mutex<VecDeque<(Vec<u8>, Gate)>>,
         pub credits: Vec<u64>,
         tab: String,
         failure: Option<Code>,
         acquire_failure: Option<Code>,
+    }
+
+    impl Listing {
+        fn gate(&self, bytes: Vec<u8>) -> impl Future<Output = Result<(), Status>> + use<> {
+            let (done, wait) = oneshot::channel();
+            self.writes.lock().unwrap().push_back((bytes, done));
+            async move { wait.await.unwrap() }
+        }
+
+        fn only_call(&self, expected: &[u8]) -> Gate {
+            let mut calls = self.writes.lock().unwrap();
+            assert_eq!(calls.len(), 1);
+            let (bytes, gate) = calls.pop_front().unwrap();
+            assert_eq!(bytes, expected);
+            gate
+        }
     }
 
     impl TerminalRpc for Listing {
@@ -717,8 +794,28 @@ pub(super) mod tests {
             self.credits.push(req.offset);
             Ok(())
         }
-        fn write(&self, _: v1::WriteRequest) -> JoinHandle<Result<(), Status>> {
-            panic!("writer is busy")
+        fn write(&self, req: v1::WriteRequest) -> JoinHandle<Result<(), Status>> {
+            assert_eq!(
+                Target {
+                    id: req.terminal_id,
+                    lifetime: req.lifetime,
+                    generation: req.generation
+                },
+                grant()
+            );
+            tokio::spawn(self.gate(req.data))
+        }
+
+        fn send(
+            &self,
+            id: String,
+            target: Target,
+            kind: Kind,
+        ) -> impl Future<Output = Result<(), Status>> + Send + 'static {
+            assert_eq!(target, grant());
+            assert_eq!(id, "review");
+            assert_eq!(kind, Kind::Todo);
+            self.gate(b"Send".to_vec())
         }
     }
 
@@ -730,7 +827,10 @@ pub(super) mod tests {
         terms.visible.push("provider".into());
         terms.active = "provider".into();
         terms.writer.running = Some(tokio::spawn(pending()));
-        terms.writer.queue.push_back(b"first".to_vec());
+        terms.writer.queue.push_back((
+            terms.cache["provider"].pane.target.clone(),
+            Input::Bytes(b"first".to_vec()),
+        ));
         let mut view = View {
             mode: Mode::Fixture,
             status: super::super::State::Connected,
@@ -748,6 +848,181 @@ pub(super) mod tests {
             ..Default::default()
         };
         (terms, view, rpc)
+    }
+
+    fn review_fixture() -> (Terminals, View, Listing) {
+        let (mut terms, mut view, rpc) = provider_and_tab();
+        terms.writer.cancel();
+        terms
+            .cache
+            .get_mut("provider")
+            .unwrap()
+            .output(&v1::TerminalOutput {
+                terminal_id: "provider".into(),
+                lifetime: "original".into(),
+                replay: true,
+                data: vec![b'x'],
+                ..Default::default()
+            });
+        terms.publish(&mut view);
+        view.surfaces.selected = "review".into();
+        view.documents.insert(
+            "review".into(),
+            v1::Document {
+                source: "T1.md".into(),
+                hash: "saved".into(),
+                kind: Some("TODO".into()),
+                format: "markdown".into(),
+                text: "- [x] Ship".into(),
+                ..Default::default()
+            }
+            .into(),
+        );
+        (terms, view, rpc)
+    }
+
+    fn send(
+        terms: &mut Terminals,
+        view: &mut View,
+        rpc: &Listing,
+    ) -> oneshot::Receiver<review::Receipt> {
+        let (mut commands, _, _task) = channels(std::path::PathBuf::new().into(), Mode::Fixture);
+        let (actions, mut sent) = mpsc::channel(1);
+        commands.actions = actions;
+        let receipt = commands.review(view, "review", Review::Send(grant()));
+        let cmd = sent.try_recv().unwrap();
+        let Action::Review(request, Review::Send(target)) = cmd.action else {
+            panic!()
+        };
+        terms.send(rpc, view, cmd.scope, target, request);
+        receipt
+    }
+
+    async fn complete(terms: &mut Terminals, view: &mut View, rpc: &Listing, bytes: &[u8]) {
+        rpc.only_call(bytes).send(Ok(())).unwrap();
+        let result = terms.written().await;
+        terms.finish_write(rpc, view, result);
+    }
+
+    #[tokio::test]
+    async fn send_and_clear_wait_for_each_other_in_admission_order_before_later_input() {
+        for reverse in [false, true] {
+            let (mut terms, mut view, rpc) = review_fixture();
+            let clear = &[0x15][..];
+            terms.write(&rpc, &mut view, &grant(), b"draft".to_vec());
+            if !reverse {
+                terms.write(&rpc, &mut view, &grant(), clear.to_vec());
+            }
+            let mut receipt = send(&mut terms, &mut view, &rpc);
+            if reverse {
+                terms.write(&rpc, &mut view, &grant(), clear.to_vec());
+            }
+            terms.write(&rpc, &mut view, &grant(), b"later".to_vec());
+            let pair = if reverse {
+                [b"Send".as_slice(), clear]
+            } else {
+                [clear, b"Send"]
+            };
+            for bytes in [b"draft".as_slice(), pair[0], pair[1], b"later"] {
+                complete(&mut terms, &mut view, &rpc, bytes).await;
+            }
+            assert_eq!(receipt.try_recv().unwrap().unwrap(), None);
+            assert!(rpc.writes.lock().unwrap().is_empty());
+        }
+    }
+
+    #[tokio::test]
+    async fn queued_send_rechecks_the_original_session_document_and_grant_before_dispatch() {
+        for change in [
+            "slug",
+            "selection",
+            "tab",
+            "hash",
+            "source",
+            "generation",
+            "lifetime",
+            "eligibility",
+        ] {
+            let (mut terms, mut view, rpc) = review_fixture();
+            terms.write(&rpc, &mut view, &grant(), vec![1]);
+            let mut receipt = send(&mut terms, &mut view, &rpc);
+            let doc = std::sync::Arc::make_mut(view.documents.get_mut("review").unwrap());
+            match change {
+                "slug" => view.chrome.slug = "other".into(),
+                "selection" => view.selection += 1,
+                "tab" => view.surfaces.selected = "other".into(),
+                "hash" => doc.hash = "new".into(),
+                "source" => doc.source = "T2.md".into(),
+                "generation" => {
+                    terms
+                        .cache
+                        .get_mut("provider")
+                        .unwrap()
+                        .pane
+                        .target
+                        .generation += 1
+                }
+                "lifetime" => {
+                    terms
+                        .cache
+                        .get_mut("provider")
+                        .unwrap()
+                        .pane
+                        .target
+                        .lifetime = "new".into()
+                }
+                _ => doc.text.clear(),
+            }
+            terms.publish(&mut view);
+            complete(&mut terms, &mut view, &rpc, &[1]).await;
+            assert!(rpc.writes.lock().unwrap().is_empty(), "{change}");
+            if change == "eligibility" {
+                assert!(receipt.try_recv().unwrap().is_err());
+            } else {
+                assert!(
+                    matches!(
+                        receipt.try_recv(),
+                        Err(oneshot::error::TryRecvError::Closed)
+                    ),
+                    "{change}"
+                );
+            }
+        }
+    }
+
+    #[tokio::test]
+    async fn full_queues_disconnect_and_ambiguous_failures_resolve_send_without_retry() {
+        for disconnect in [true, false] {
+            let (mut terms, mut view, rpc) = review_fixture();
+            let running = send(&mut terms, &mut view, &rpc);
+            let mut queued = send(&mut terms, &mut view, &rpc);
+            for _ in 1..256 {
+                assert!(terms.write(&rpc, &mut view, &grant(), vec![1]));
+            }
+            assert!(matches!(
+                send(&mut terms, &mut view, &rpc).try_recv(),
+                Err(oneshot::error::TryRecvError::Closed)
+            ));
+            assert_eq!(view.notice.as_deref(), Some(strings::QUEUE_FULL));
+            let gate = rpc.only_call(b"Send");
+            if disconnect {
+                terms.forget();
+                assert!(running.await.is_err());
+            } else {
+                gate.send(Err(Status::unavailable("lost"))).unwrap();
+                let result = terms.written().await;
+                terms.finish_write(&rpc, &mut view, result);
+                assert_eq!(
+                    running.await.unwrap().unwrap_err().code(),
+                    Code::Unavailable
+                );
+            }
+            assert!(matches!(
+                queued.try_recv(),
+                Err(oneshot::error::TryRecvError::Closed)
+            ));
+            assert!(rpc.writes.lock().unwrap().is_empty());
+        }
     }
 
     #[tokio::test]
@@ -801,8 +1076,13 @@ pub(super) mod tests {
             send(&mut terms, &mut view, packet(&out)).await,
             Change::Screen
         );
-        assert_eq!(terms.writer.queue.back().unwrap(), b"\x1b[1;2R");
-        terms.writer.queue.resize(256, vec![]);
+        assert!(
+            matches!(&terms.writer.queue.back().unwrap().1, Input::Bytes(data) if data == b"\x1b[1;2R")
+        );
+        terms
+            .writer
+            .queue
+            .resize_with(256, || (grant(), Input::Bytes(vec![])));
         out.offset += out.data.len() as u64;
         assert_eq!(
             send(&mut terms, &mut view, packet(&out)).await,
@@ -835,7 +1115,9 @@ pub(super) mod tests {
             assert_eq!(view.current().unwrap().target, original);
             assert!(!terms.cache.contains_key("tab"));
             terms.write(&rpc, &mut view, &original, b"second".to_vec());
-            assert_eq!(terms.writer.queue, [b"first".to_vec(), b"second".to_vec()]);
+            assert!(
+                matches!(terms.writer.queue.make_contiguous(), [(_, Input::Bytes(first)), (_, Input::Bytes(second))] if first == b"first" && second == b"second")
+            );
             assert!(view.notice.is_none());
             rpc.tab = "replacement".into();
             rpc.failure = None;

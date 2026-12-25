@@ -1137,22 +1137,6 @@ async fn concurrent_review_preserves_drafts_rejects_stale_saves_and_sends_only_w
     let parsed = Artifact::parse(fresh);
     assert!(drafts.prepare(&before.instance, fresh, &parsed).is_none());
     assert_eq!(drafts.drafts["Q1"].copy(), "A\nLocal");
-    let mut stale = Session::default();
-    let mut conn = stale.connect(&path).await.unwrap();
-    stale.show(&mut conn, "harbour".into()).await.unwrap();
-    let err = WindowServiceClient::new(conn.channel.clone())
-        .save_answers(conn.identity.request(v1::WindowServiceSaveAnswersRequest {
-            window_id: id.clone(),
-            hash: doc.hash.clone(),
-            text: doc.text.clone(),
-        }))
-        .await
-        .unwrap_err();
-    assert_eq!(err.code(), Code::Aborted);
-    assert_eq!(
-        std::fs::read_to_string(root.join(&doc.source)).unwrap(),
-        theirs
-    );
     let observed = right.wait(|v| v.documents[&id].hash == hash).await;
     assert!(
         right
@@ -1170,11 +1154,64 @@ async fn concurrent_review_preserves_drafts_rejects_stale_saves_and_sends_only_w
             .is_err()
     );
     assert!(!captured.exists());
+    let external = theirs.replacen("Answer: B", "Answer: A", 1);
+    assert_ne!(external, theirs);
+    let path_on_disk = root.join(&doc.source);
+    let previous = path_on_disk.metadata().unwrap().modified().unwrap();
+    // The poller compares size and mtime. Only the save should discover the edit.
+    let replacement = path_on_disk.with_extension("tmp");
+    std::fs::write(&replacement, &external).unwrap();
+    std::fs::File::options()
+        .write(true)
+        .open(&replacement)
+        .unwrap()
+        .set_modified(previous)
+        .unwrap();
+    std::fs::rename(replacement, &path_on_disk).unwrap();
+    let conflict = left
+        .commands
+        .review(&pushed, &id, Review::Save("stale".into()))
+        .await
+        .unwrap()
+        .unwrap_err();
+    assert_eq!(conflict.code(), Code::Aborted);
+    assert_eq!(std::fs::read_to_string(&path_on_disk).unwrap(), external);
+    let recovered = left
+        .wait(|v| {
+            v.documents[&id].text == external
+                && v.documents[&id].viewport_epoch > fresh.viewport_epoch
+        })
+        .await;
+    let fresh = &recovered.documents[&id];
+    let parsed = Artifact::parse(fresh);
+    assert!(drafts.prepare(&before.instance, fresh, &parsed).is_none());
+    assert_eq!(drafts.drafts["Q1"].copy(), "A\nLocal");
+    for line in [2, 4] {
+        left.send(Action::Viewport(
+            id.clone(),
+            v1::ViewportReport {
+                epoch: fresh.viewport_epoch,
+                selected: true,
+                available: true,
+                intervals: vec![v1::LineInterval { line, to: line + 1 }],
+                ..Default::default()
+            },
+        ));
+        timeout(Duration::from_secs(3), async {
+            while daemon_viewport(&path, &id)["intervals"]
+                != serde_json::json!([{"line":line,"to":line+1}])
+            {
+                tokio::time::sleep(Duration::from_millis(10)).await;
+            }
+        })
+        .await
+        .unwrap();
+    }
     drafts.reapply(&before.instance, fresh, &parsed.items[0]);
     let mine = drafts.prepare(&before.instance, fresh, &parsed).unwrap();
     let saved = left
         .commands
-        .review(&pushed, &id, Review::Save(mine.clone()))
+        .review(&recovered, &id, Review::Save(mine.clone()))
         .await
         .unwrap()
         .unwrap()
@@ -1188,6 +1225,8 @@ async fn concurrent_review_preserves_drafts_rejects_stale_saves_and_sends_only_w
             .is_err()
     );
     assert!(!captured.exists());
+    left.send(Action::Write(grant.clone(), b"draft".to_vec()));
+    left.send(Action::Write(grant.clone(), vec![0x15]));
     assert_eq!(
         left.commands
             .review(&latest, &id, Review::Send(grant.clone()))
@@ -1209,13 +1248,30 @@ async fn concurrent_review_preserves_drafts_rejects_stale_saves_and_sends_only_w
     left.shutdown().await;
 }
 
-#[tokio::test]
-async fn diagram_replies_and_visible_lines_expire_with_their_request_and_epoch() {
+fn daemon_viewport(path: &std::path::Path, id: &str) -> serde_json::Value {
     use serde_json::{Value, json};
     use std::{
         io::{BufRead, BufReader, Write},
         os::unix::net::UnixStream,
     };
+    let provider =
+        std::fs::read_to_string(path.parent().unwrap().join("harbour/provider-socket")).unwrap();
+
+    let mut connection = UnixStream::connect(&provider).unwrap();
+    connection
+        .set_read_timeout(Some(Duration::from_secs(2)))
+        .unwrap();
+    writeln!(connection, "{}", json!({"op":"viewport","id":id})).unwrap();
+    let mut reply = String::new();
+    BufReader::new(connection).read_line(&mut reply).unwrap();
+    let response: Value = serde_json::from_str(&reply).unwrap();
+    assert!(response.get("error").is_none(), "{response}");
+    response["viewport"].clone()
+}
+
+#[tokio::test]
+async fn diagram_replies_and_visible_lines_expire_with_their_request_and_epoch() {
+    use serde_json::json;
     const SOCKET: &str = "QROUTON_GPUI_DRAW";
     let path = PathBuf::from(env::var_os(SOCKET).unwrap());
     let mut client = Desktop::open(SOCKET, "harbour").await;
@@ -1239,20 +1295,7 @@ async fn diagram_replies_and_visible_lines_expire_with_their_request_and_epoch()
         ..Default::default()
     }));
     assert!(drawings.drawings[&line].error.is_empty());
-    let provider =
-        std::fs::read_to_string(path.parent().unwrap().join("harbour/provider-socket")).unwrap();
-    let viewport = || {
-        let mut connection = UnixStream::connect(&provider).unwrap();
-        connection
-            .set_read_timeout(Some(Duration::from_secs(2)))
-            .unwrap();
-        writeln!(connection, "{}", json!({"op":"viewport","id":id})).unwrap();
-        let mut reply = String::new();
-        BufReader::new(connection).read_line(&mut reply).unwrap();
-        let response: Value = serde_json::from_str(&reply).unwrap();
-        assert!(response.get("error").is_none(), "{response}");
-        response["viewport"].clone()
-    };
+    let viewport = || daemon_viewport(&path, &id);
     let report = v1::ViewportReport {
         epoch: doc.viewport_epoch,
         seq: 1,
