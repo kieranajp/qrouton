@@ -261,6 +261,21 @@ impl Workbench {
         }
         let reset =
             switched || self.view.epoch != next.epoch || matches!(next.status, State::Error(_));
+        if matches!(self.popup, Some(Popup::Identity | Popup::Docs(_)))
+            && (!connected || self.view.selection != next.selection)
+        {
+            self.popup = None;
+        }
+        if let Some(Popup::Docs(child)) = &mut self.popup
+            && child.as_ref().is_some_and(|child| {
+                !next.chrome.repository_documents.iter().any(|r| {
+                    crate::commands::SubmenuKind::Repository(r.name.clone()) == child.kind
+                        && !r.documents.is_empty()
+                })
+            })
+        {
+            *child = None;
+        }
         let changed = self.view.selected_tab() != next.selected_tab();
         let rows_changed = self.view.chrome.sessions != next.chrome.sessions;
         if rows_changed {
@@ -367,6 +382,16 @@ impl Workbench {
             .is_some_and(|confirm| changed || !confirm.valid(self))
         {
             self.confirm = None;
+        }
+        if let Some(Popup::Session(slug, _)) = &self.popup
+            && !self
+                .view
+                .chrome
+                .sessions
+                .iter()
+                .any(|row| row.slug == *slug)
+        {
+            self.popup = None;
         }
         if let Some(Popup::Tabs(id)) = &self.popup
             && !open(id)
@@ -630,6 +655,13 @@ impl Workbench {
             && self.confirm.is_none()
             && self.popup.is_none()
     }
+    pub(crate) fn title_margin(&self) -> f32 {
+        if self.viewport().large() {
+            22.
+        } else {
+            AGENT_MARGIN
+        }
+    }
     fn agent(&self, cx: &mut Context<Self>) -> Div {
         let c = &self.view.chrome;
         let width = self.agent_width();
@@ -645,19 +677,18 @@ impl Workbench {
         let bar = row()
             .flex_none()
             .h(units(self.agent_header()))
-            .pl(units(if self.viewport().large() {
-                22.
-            } else {
-                AGENT_MARGIN
-            }))
+            .pl(units(self.title_margin()))
             .pr(units(14.))
             .gap(units(MAIN_GAP))
             .justify_between()
-            .child(self.bind(
-                Control::title("title", "Switch session", title),
-                Intent::Switch,
-                cx,
-            ));
+            .child(
+                self.bind(
+                    Control::title("title", "Session actions", title)
+                        .latched(matches!(self.popup, Some(Popup::Identity))),
+                    Intent::Identity,
+                    cx,
+                ),
+            );
         let documents = self.bind(
             Control::dropdown(
                 "documents",
@@ -665,7 +696,7 @@ impl Workbench {
                 c.documents.len(),
                 !self.viewport().resizable_rail() || width < 440.,
             )
-            .latched(matches!(self.popup, Some(Popup::Docs))),
+            .latched(matches!(self.popup, Some(Popup::Docs(_)))),
             Intent::Documents,
             cx,
         );
@@ -757,7 +788,7 @@ impl Workbench {
             }
         } else {
             workflow = workflow.child(LABEL.apply(mono(small())).child("Open-ended"));
-            if self.view.mode == Mode::Normal && width >= 392. {
+            if self.view.mode == Mode::Normal {
                 workflow = workflow.child(
                     self.bind(
                         Control::button("guide", "Switch to guided", Button::Neutral)
@@ -842,7 +873,6 @@ impl Workbench {
         let selected = self.view.selected_tab().unwrap_or_default();
         let mut work = column()
             .flex_1()
-            .mt(units(8.))
             .mr(units(WORK_RIGHT))
             .mb(units(if self.viewport().large() { 13. } else { 15. }))
             .rounded(units(RADIUS))

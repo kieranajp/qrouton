@@ -4,9 +4,9 @@ use agents::{Model, Stage};
 use std::{cell::RefCell, rc::Rc, time::SystemTime};
 pub(crate) mod brief;
 use crate::{
-    commands::{Intent, Layer},
+    commands::{Intent, Layer, Popup, SubmenuKind},
     theme::*,
-    ui::{Control, Status, Tone},
+    ui::{Control, MenuItem, Status, Tone},
     window::Workbench,
 };
 use gpui::{Context, Div, Role, div, prelude::*, rgb};
@@ -187,14 +187,37 @@ impl Render for Panel {
     }
 }
 
+pub(crate) const DOC_MENU_WIDTH: f32 = 294.;
+
+fn document_age(at: Option<prost_types::Timestamp>, now: SystemTime) -> Option<String> {
+    let at = at?;
+    if !(1..=253402300799).contains(&at.seconds) || !(0..1_000_000_000).contains(&at.nanos) {
+        return None;
+    }
+    let elapsed = now
+        .duration_since(SystemTime::try_from(at).ok()?)
+        .unwrap_or_default()
+        .as_secs();
+    Some(match elapsed {
+        0..60 => "just now".into(),
+        60..3600 => format!("{}m ago", elapsed / 60),
+        3600..86400 => format!("{}h ago", elapsed / 3600),
+        _ => format!("{}d ago", elapsed / 86400),
+    })
+}
+
+fn document_control(doc: &SessionDocument, title: String) -> Control {
+    Control::link(
+        format!("document-{}", doc.path),
+        doc.name.clone(),
+        title,
+        (!doc.id.is_empty()).then_some(doc.id.as_str()),
+        None,
+    )
+}
+
 impl Workbench {
-    pub(crate) fn doc_link(
-        &self,
-        doc: &SessionDocument,
-        layer: Layer,
-        cx: &mut Context<Self>,
-    ) -> impl IntoElement + use<> {
-        let path = doc.path.clone();
+    fn doc_link(&self, doc: &SessionDocument, cx: &mut Context<Self>) -> impl IntoElement + use<> {
         let title = doc
             .name
             .strip_prefix(&doc.id)
@@ -202,43 +225,99 @@ impl Workbench {
             .trim_start_matches('-')
             .trim_end_matches(".md")
             .replace('-', " ");
-        self.bind_in(
-            layer,
-            Control::link(
-                format!("document-{path}"),
-                doc.name.clone(),
-                title,
-                (!doc.id.is_empty()).then_some(doc.id.as_str()),
-                None,
-            ),
-            Intent::Open(path),
+        self.bind(
+            document_control(doc, title),
+            Intent::Open(doc.path.clone()),
             cx,
         )
     }
-    pub(crate) fn documents(&self, layer: Layer, cx: &mut Context<Self>) -> Div {
+
+    fn documents(&self, cx: &mut Context<Self>) -> Div {
         let chrome = &self.view.chrome;
-        let caption = if matches!(layer, Layer::Menu) {
-            menu_caption
-        } else {
-            small
-        };
         let mut docs = column();
         for doc in &chrome.documents {
-            docs = docs.child(self.doc_link(doc, layer, cx));
+            docs = docs.child(self.doc_link(doc, cx));
         }
         for repo in &chrome.repository_documents {
-            docs = docs.child(caption().px_2().py_1().child(repo.name.clone()));
+            docs = docs.child(small().px_2().py_1().child(repo.name.clone()));
             for doc in &repo.documents {
-                docs = docs.child(self.doc_link(doc, layer, cx));
+                docs = docs.child(self.doc_link(doc, cx));
             }
         }
         if chrome.documents.is_empty() && chrome.repository_documents.is_empty() {
-            docs = docs.child(caption().p_2().child("No documents yet"));
-        }
-        if layer == Layer::Menu {
-            docs = self.brief_links(docs, cx);
+            docs = docs.child(small().p_2().child("No documents yet"));
         }
         docs
+    }
+
+    pub(crate) fn documents_left(&self) -> f32 {
+        (self.rail_width() + self.agent_width() - DOC_MENU_WIDTH - 12.).max(8.)
+    }
+
+    pub(crate) fn repository(&self, name: &str) -> Option<&qrouton_rpc::v1::RepositoryDocuments> {
+        self.view
+            .chrome
+            .repository_documents
+            .iter()
+            .find(|r| r.name == name && !r.documents.is_empty())
+    }
+
+    pub(crate) fn document_menu(&self, cx: &mut Context<Self>) -> Div {
+        let chrome = &self.view.chrome;
+        let now = SystemTime::now();
+        let mut docs = column();
+        for doc in &chrome.documents {
+            let mut item = document_control(doc, crate::tabs::document_caption(&doc.name, &doc.id));
+            if let Some(age) = document_age(doc.at, now) {
+                item = item.age(age);
+            }
+            docs = docs.child(self.bind_in(Layer::Menu, item, Intent::Open(doc.path.clone()), cx));
+        }
+        let mut repos = chrome
+            .repository_documents
+            .iter()
+            .filter(|r| !r.documents.is_empty())
+            .peekable();
+        if repos.peek().is_some() {
+            docs = docs.child(
+                menu_caption()
+                    .px_2()
+                    .py_1()
+                    .border_t_1()
+                    .border_color(rgb(EDGE))
+                    .child("In-repo"),
+            );
+        } else if chrome.documents.is_empty() {
+            docs = docs.child(menu_caption().p_2().child("No documents yet"));
+        }
+        for repo in repos {
+            let kind = SubmenuKind::Repository(repo.name.clone());
+            let child = self
+                .popup
+                .as_ref()
+                .and_then(Popup::child)
+                .filter(|child| child.kind == kind);
+            let mut item = Control::menu(kind.id(), repo.name.clone(), MenuItem::Submenu)
+                .latched(child.is_some());
+            if let Some(child) = child {
+                let mut body = column();
+                for doc in &repo.documents {
+                    body = body.child(self.bind_in(
+                        Layer::Menu,
+                        document_control(doc, doc.name.clone()),
+                        Intent::RepositoryDocument(repo.name.clone(), doc.path.clone()),
+                        cx,
+                    ));
+                }
+                let flip = self.documents_left() + DOC_MENU_WIDTH * 2. - 14. > self.width;
+                item = item.content(|el| {
+                    el.bg(rgb(EDGE))
+                        .child(self.submenu(child, DOC_MENU_WIDTH, flip, body))
+                });
+            }
+            docs = docs.child(self.bind_in(Layer::Menu, item, Intent::Submenu(kind), cx));
+        }
+        self.brief_links(docs, cx)
     }
     fn overview(
         &self,
@@ -332,7 +411,7 @@ impl Workbench {
             }
         }
         body = self.activity(body, compact, cx);
-        if !chrome.repos.is_empty() {
+        if self.view.mode == crate::session::Mode::Normal || !chrome.repos.is_empty() {
             let mut repos = column().gap(units(6.));
             for repo in &chrome.repos {
                 let editable = repo.role == "editing";
@@ -364,6 +443,29 @@ impl Workbench {
                 if editable && !chrome.branch.is_empty() {
                     repos = repos.child(CODE.apply(mono(small())).child(chrome.branch.clone()));
                 }
+            }
+            if chrome.repos.is_empty() {
+                repos = repos.child(small().child("No repositories yet"));
+            }
+            if self.view.mode == crate::session::Mode::Normal {
+                repos = repos.child(
+                    row().child(
+                        self.bind(
+                            Control::icon(
+                                "add-repos",
+                                "Add repos",
+                                crate::ui::ActionIcon::Add,
+                                Some("Add repos"),
+                            )
+                            .size(crate::ui::KeySize::Small),
+                            Intent::Session(
+                                chrome.slug.clone(),
+                                crate::session_menu::Operation::Add,
+                            ),
+                            cx,
+                        ),
+                    ),
+                );
             }
             body = body.child(
                 tier(
@@ -423,7 +525,7 @@ impl Workbench {
                 .flex_none(),
             );
         }
-        body.child(tier("Documents", self.documents(Layer::Workbench, cx), compact).flex_none())
+        body.child(tier("Documents", self.documents(cx), compact).flex_none())
     }
 }
 
@@ -570,7 +672,7 @@ impl Workbench {
             }
             info = info.child(small().child(status.0));
             for doc in &node.documents {
-                info = info.child(self.doc_link(doc, Layer::Workbench, cx));
+                info = info.child(self.doc_link(doc, cx));
             }
             row = row.child(info.id(format!("details-{}-{}", node.run, node.id)));
         }
@@ -726,4 +828,30 @@ pub fn agent_row(
                 d.child(icon(if open { Icon::Down } else { Icon::Right }, QUIET))
             })
     })
+}
+
+#[test]
+fn compact_document_ages_keep_whole_days_and_omit_invalid_dates() {
+    use std::time::{Duration, UNIX_EPOCH};
+    let now = UNIX_EPOCH + Duration::from_secs(2_000_000_000);
+    for (seconds, expected) in [
+        (-1, "just now"),
+        (59, "just now"),
+        (60, "1m ago"),
+        (3599, "59m ago"),
+        (3600, "1h ago"),
+        (86399, "23h ago"),
+        (86400, "1d ago"),
+        (8640000, "100d ago"),
+    ] {
+        let at = prost_types::Timestamp {
+            seconds: 2_000_000_000 - seconds,
+            nanos: 0,
+        };
+        assert_eq!(document_age(Some(at), now).as_deref(), Some(expected));
+    }
+    assert!(document_age(None, now).is_none());
+    for (seconds, nanos) in [(0, 0), (1, -1), (1, 1_000_000_000), (253402300800, 0)] {
+        assert!(document_age(Some(prost_types::Timestamp { seconds, nanos }), now).is_none());
+    }
 }

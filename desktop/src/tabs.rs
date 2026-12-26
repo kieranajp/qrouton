@@ -1,5 +1,5 @@
 use crate::{
-    commands::{Destination, EditCommand, Intent, Layer, Popup, Shortcut},
+    commands::{Address, Destination, EditCommand, Intent, Layer, Popup, Shortcut},
     session::{Action, View},
     strings,
     theme::*,
@@ -132,7 +132,21 @@ pub(crate) fn tab_name<'a>(view: &'a View, tab: &'a qrouton_rpc::v1::Tab) -> Tab
             })
         })
         .unwrap_or_default();
-    let caption = if badge.is_empty() {
+    let caption = document_caption(name, badge);
+    let full = if badge.is_empty() || caption == badge {
+        caption.clone()
+    } else {
+        format!("{badge} {caption}")
+    };
+    TabName {
+        badge,
+        caption,
+        full,
+    }
+}
+
+pub(crate) fn document_caption(name: &str, badge: &str) -> String {
+    if badge.is_empty() {
         name.to_owned()
     } else {
         let file = name.rsplit_once('.').filter(|(_, ext)| {
@@ -153,16 +167,6 @@ pub(crate) fn tab_name<'a>(view: &'a View, tab: &'a qrouton_rpc::v1::Tab) -> Tab
         } else {
             title.to_owned()
         }
-    };
-    let full = if badge.is_empty() || caption == badge {
-        caption.clone()
-    } else {
-        format!("{badge} {caption}")
-    };
-    TabName {
-        badge,
-        caption,
-        full,
     }
 }
 
@@ -186,6 +190,26 @@ fn artifact_title(stem: &str) -> String {
     words
 }
 
+struct TabDrag {
+    source: String,
+    session: Address,
+    owner: gpui::EntityId,
+}
+
+struct Preview(String);
+
+impl Render for Preview {
+    fn render(&mut self, _: &mut gpui::Window, _: &mut Context<Self>) -> impl IntoElement {
+        menu_caption()
+            .bg(rgb(MENU))
+            .p_2()
+            .rounded_sm()
+            .max_w(units(230.))
+            .truncate()
+            .child(self.0.clone())
+    }
+}
+
 #[derive(Default)]
 pub(crate) struct Strip {
     visible: Vec<usize>,
@@ -195,6 +219,27 @@ pub(crate) struct Strip {
 }
 
 impl Strip {
+    fn drop_index(&self, view: &View, source: &str, target: &str) -> Option<i32> {
+        let slot = |id: &str| {
+            self.visible.iter().position(|&i| {
+                let tab = &view.surfaces.tabs[i];
+                !tab.pinned && tab.id == id
+            })
+        };
+        let from = self.visible[slot(source)?];
+        let onto = slot(target)?;
+        if source == target {
+            return None;
+        }
+        let predecessor = self
+            .visible
+            .iter()
+            .copied()
+            .filter(|&i| i != from)
+            .nth(onto.checked_sub(1)?)?;
+        Some((predecessor + usize::from(predecessor < from)) as i32)
+    }
+
     pub fn layout(view: &View, width: f32) -> Self {
         let tabs = &view.surfaces.tabs;
         let selected = view.selected_tab();
@@ -209,11 +254,19 @@ impl Strip {
         } else {
             TAB_MIN + KEY_SMALL
         };
+        let long_selection = tabs
+            .iter()
+            .any(|t| !t.pinned && Some(t.id.as_str()) == selected && t.label.chars().count() > 16);
         let fits = |count: usize, shell_label: bool| {
             let menu = ui::tab_menu_width(tabs.len().saturating_sub(count));
             let others = count.saturating_sub(1) as f32 * (TAB_MIN + KEY_SMALL + TAB_GAP);
             let shell = if shell_label { 74. } else { KEY_SMALL };
-            first + others + menu + shell + PAD + MAIN_GAP * 2. <= width
+            let reserve = if long_selection && count > priority.max(2) {
+                TAB_CAPTION_MAX - 56.
+            } else {
+                0.
+            };
+            first + others + reserve + menu + shell + PAD + TAB_CONTROL_GAP * 2. <= width
         };
         let limit = |label| {
             (2..=tabs.len().min(5))
@@ -310,6 +363,22 @@ impl Workbench {
                     status,
                 },
             );
+            let movable = !tab.pinned && self.command_allowed(Shortcut::TabMenu);
+            let label = if movable {
+                let payload = TabDrag {
+                    source: id.clone(),
+                    session: Address::new(&self.view, Destination::Blocked),
+                    owner: cx.entity_id(),
+                };
+                let title = name.full.clone();
+                label.content(|el| {
+                    el.on_drag(payload, move |_, _, _, cx| {
+                        cx.new(|_| Preview(title.clone()))
+                    })
+                })
+            } else {
+                label
+            };
             let menu_id = id.clone();
             let label = self
                 .bind(label, Intent::Select(id.clone()), cx)
@@ -336,11 +405,40 @@ impl Workbench {
                 };
                 self.bind(close, Intent::Close(id.clone()), cx)
             });
-            strip = strip.child(ui::tab_group(format!("tab-{id}"), label, close));
+            let group = ui::tab_group(format!("tab-{id}"), label, close);
+            let group = if movable {
+                let middle = id.clone();
+                let over = id.clone();
+                group.on_aux_click(cx.listener(move |this, event: &gpui::ClickEvent, window, cx| {
+                    if matches!(event, gpui::ClickEvent::Mouse(click) if click.down.button == MouseButton::Middle && click.up.button == MouseButton::Middle)
+                        && this.command_allowed(Shortcut::TabMenu)
+                    {
+                        this.run(Intent::Close(middle.clone()), window, cx);
+                        if let Some(dialog) = &this.confirm {
+                            dialog.keep.focus(window, cx);
+                        }
+                    }
+                }))
+                .drag_over::<TabDrag>(move |style, drag, _, _| {
+                    if drag.source != over { style.bg(rgb(EDGE)).border_1().border_color(rgb(BLUE)) } else { style }
+                })
+                .on_drop(cx.listener(move |this, drag: &TabDrag, window, cx| {
+                    if drag.owner == cx.entity_id()
+                        && drag.session.current_session(&this.view)
+                        && this.command_allowed(Shortcut::TabMenu)
+                        && let Some(to) = this.strip.drop_index(&this.view, &drag.source, &id)
+                    {
+                        this.run(Intent::Move(drag.source.clone(), to), window, cx);
+                    }
+                }))
+            } else {
+                group
+            };
+            strip = strip.child(group);
         }
         let hidden = tabs.len() - self.strip.visible.len();
         crate::frame::header(tab_header())
-            .gap(units(MAIN_GAP))
+            .gap(units(TAB_CONTROL_GAP))
             .child(strip)
             .child(
                 self.bind(
@@ -430,19 +528,6 @@ impl Workbench {
                     .border_color(rgb(EDGE))
                     .child(tab_name(&self.view, &tabs[index]).full),
             );
-            for (to, label) in [
-                (index.saturating_sub(1), "Move left"),
-                (index + 1, "Move right"),
-            ] {
-                if to > 0 && to < tabs.len() {
-                    menu = menu.child(self.bind_in(
-                        Layer::Menu,
-                        Control::menu(label, label, MenuItem::Action),
-                        Intent::Move(id.into(), to as i32),
-                        cx,
-                    ));
-                }
-            }
             menu = menu.child(self.bind_in(
                 Layer::Menu,
                 Control::menu("close", "Close tab", MenuItem::Destructive),
@@ -547,9 +632,45 @@ impl Workbench {
         }
         None
     }
+    pub(crate) fn submenu(
+        &self,
+        child: &crate::commands::Submenu,
+        width: f32,
+        flip: bool,
+        body: Div,
+    ) -> Div {
+        use gpui::Anchor;
+        div()
+            .absolute()
+            .top(units(-6.))
+            .when(flip, |d| d.left(units(8.)))
+            .when(!flip, |d| d.right(units(8.)))
+            .child(gpui::deferred(
+                gpui::anchored()
+                    .anchor(if flip {
+                        Anchor::TopRight
+                    } else {
+                        Anchor::TopLeft
+                    })
+                    .snap_to_window()
+                    .child(
+                        ui::menu_panel("submenu")
+                            .debug_selector(|| "submenu".into())
+                            .track_scroll(&child.scroll)
+                            .overflow_y_scroll()
+                            .occlude()
+                            .w(units(width.min((self.width - 16.).max(0.))))
+                            .max_h(units(self.height * 0.65))
+                            .child(body.flex_none()),
+                    ),
+            ))
+    }
     pub(crate) fn popover(&self, cx: &mut Context<Self>) -> Option<Stateful<Div>> {
         self.menu_focus.clear();
         let popup = self.popup.as_ref()?;
+        if let Some(child) = popup.child() {
+            child.focus.clear();
+        }
         let anchor = self.menu_point.unwrap_or_default();
         let x = f32::from(anchor.x) / self.view.scale();
         let y = f32::from(anchor.y) / self.view.scale();
@@ -564,23 +685,37 @@ impl Workbench {
             .max_h(units(height))
             .overflow_y_scroll();
         panel = match popup {
-            Popup::Session(slug) => panel
-                .left(units(x.min(self.width - 270.).max(8.)))
-                .top(units(y.min((self.height - height - 8.).max(0.))))
-                .w(units(262.))
-                .child(self.session_menu(slug, cx).flex_none()),
-            Popup::Docs => panel
-                .left(units(
-                    (self.rail_width() + self.agent_width() - 306.).max(8.),
-                ))
-                .w(units(294.))
-                .when(self.stacked(), |d| {
-                    let bottom = self.agent_height() + GAP;
-                    d.bottom(units(bottom))
-                        .max_h(units((self.height - bottom - GAP).max(0.)))
-                })
-                .when(!self.stacked(), |d| d.top(units(header)))
-                .child(self.documents(Layer::Menu, cx).flex_none()),
+            Popup::Session(slug, _) => panel
+                .left(units(x.min(self.width - 214.).max(8.)))
+                .top(units(y.min((self.height - 188.).max(0.))))
+                .w(units(206.))
+                .child(self.session_menu(slug, x, cx).flex_none()),
+            Popup::Docs(_) | Popup::Identity => {
+                let (left, width, body) = if matches!(popup, Popup::Identity) {
+                    (
+                        self.rail_width() + self.title_margin(),
+                        262.,
+                        self.identity_menu(cx),
+                    )
+                } else {
+                    let left = self.documents_left();
+                    (
+                        left,
+                        crate::overview::DOC_MENU_WIDTH,
+                        self.document_menu(cx),
+                    )
+                };
+                panel
+                    .left(units(left.min(self.width - width - 8.).max(8.)))
+                    .w(units(width))
+                    .when(self.stacked(), |d| {
+                        let bottom = self.agent_height() + GAP;
+                        d.bottom(units(bottom))
+                            .max_h(units((self.height - bottom - GAP).max(0.)))
+                    })
+                    .when(!self.stacked(), |d| d.top(units(header)))
+                    .child(body.flex_none())
+            }
             Popup::Tabs(id) => panel
                 .left(units((x - 220.).min(self.width - 328.).max(8.)))
                 .top(units(
@@ -726,5 +861,33 @@ impl Workbench {
                 )
                 .child(panel),
         )
+    }
+}
+
+#[test]
+fn hidden_tabs_keep_their_order_across_visible_drops() {
+    let mut view = View::default();
+    view.surfaces.tabs = (0..5)
+        .map(|i| qrouton_rpc::v1::Tab {
+            id: i.to_string(),
+            pinned: i == 0,
+            ..Default::default()
+        })
+        .collect();
+    let strip = Strip {
+        visible: vec![0, 2, 4],
+        ..Default::default()
+    };
+    assert_eq!(strip.drop_index(&view, "4", "2"), Some(1));
+    assert_eq!(strip.drop_index(&view, "2", "4"), Some(4));
+    for (from, to) in [
+        ("0", "2"),
+        ("2", "0"),
+        ("1", "2"),
+        ("2", "3"),
+        ("2", "2"),
+        ("4", "5"),
+    ] {
+        assert!(strip.drop_index(&view, from, to).is_none());
     }
 }

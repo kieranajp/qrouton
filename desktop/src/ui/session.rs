@@ -304,6 +304,36 @@ pub struct SessionContent {
 }
 
 impl SessionContent {
+    pub(crate) fn rail_tooltip(&self, item: Control) -> Control {
+        let description = self.description.clone();
+        item.content(|el| el.tooltip(move |_, cx| cx.new(|_| Tooltip(description.clone())).into()))
+    }
+    pub(crate) fn sticker_control(&self, slug: &str) -> Control {
+        let mut item = Control::new(
+            format!("sticker-{slug}"),
+            format!("Change sticker for {}", self.name),
+            Role::Button,
+        );
+        item.hover = None;
+        item.content(|el| {
+            el.absolute()
+                .block_mouse_except_scroll()
+                .top_0()
+                .right_0()
+                .w(units(20.))
+                .h(units(19.))
+                .px_0()
+                .when(self.sticker.is_none(), |el| {
+                    el.bg(rgb(EDGE))
+                        .opacity(0.)
+                        .group_hover("rail-row", |d| d.opacity(1.))
+                        .hover(|d| d.opacity(1.).bg(rgb(MENU)))
+                        .focus(|d| d.opacity(1.))
+                        .child(icon(Icon::Plus, ON_KEY).size(units(13.)))
+                })
+        })
+    }
+
     pub(crate) fn dashboard_tile(&self) -> Div {
         self.crumb.tile(false, false)
     }
@@ -571,7 +601,9 @@ impl SessionContent {
         let el = el
             .aria_selected(selected)
             .aria_description(description.clone())
-            .tooltip(move |_, cx| cx.new(|_| Tooltip(description.clone())).into())
+            .when(hit.is_some(), |el| {
+                el.tooltip(move |_, cx| cx.new(|_| Tooltip(description.clone())).into())
+            })
             .group("session")
             .px(units(if narrow { 6. } else { 9. }))
             .gap(units(NAV_GAP))

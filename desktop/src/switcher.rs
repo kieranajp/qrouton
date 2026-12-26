@@ -242,21 +242,42 @@ impl Workbench {
                 rail.edges.depth(&slug, slug == chrome.slug),
                 self.editor.switcher().is_none() && self.opening(&slug),
             );
+            let item = if self.popup.is_none() {
+                content.rail_tooltip(item)
+            } else {
+                item
+            };
+            let corner = (self.view.mode == crate::session::Mode::Normal
+                && !chrome.stickers.is_empty())
+            .then(|| {
+                self.bind(
+                    content.sticker_control(&slug),
+                    Intent::Session(slug.clone(), crate::session_menu::Operation::Sticker),
+                    cx,
+                )
+                .reveal(&rail.scroll)
+            });
+            let select = self
+                .bind(item, Intent::Choose(slug.clone()), cx)
+                .on_context(
+                    cx.listener(move |this, event: &gpui::MouseDownEvent, window, cx| {
+                        if this.view.mode == crate::session::Mode::Normal
+                            && this.layer() == Layer::Workbench
+                        {
+                            this.focus.focus(window, cx);
+                            this.menu_point = Some(event.position);
+                            this.menu_origin = None;
+                            this.run(Intent::SessionMenu(slug.clone()), window, cx);
+                        }
+                    }),
+                )
+                .reveal(&rail.scroll);
             list = list.child(
-                self.bind(item, Intent::Choose(slug.clone()), cx)
-                    .on_context(cx.listener(
-                        move |this, event: &gpui::MouseDownEvent, window, cx| {
-                            if this.view.mode == crate::session::Mode::Normal
-                                && this.layer() == Layer::Workbench
-                            {
-                                this.focus.focus(window, cx);
-                                this.menu_point = Some(event.position);
-                                this.menu_origin = None;
-                                this.run(Intent::SessionMenu(slug.clone()), window, cx);
-                            }
-                        },
-                    ))
-                    .reveal(&rail.scroll),
+                column()
+                    .flex_none()
+                    .group("rail-row")
+                    .child(select)
+                    .children(corner),
             );
         }
         let size = if wide {

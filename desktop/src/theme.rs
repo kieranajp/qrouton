@@ -311,6 +311,8 @@ pub const GROUP_GAP: f32 = 22.;
 pub const MAIN_GAP: f32 = 9.;
 pub const TAB_HEIGHT: f32 = 38.;
 pub const TAB_MIN: f32 = 95.;
+pub const TAB_INSET: f32 = 8.;
+pub const TAB_CONTROL_GAP: f32 = 10.;
 pub const TAB_GAP: f32 = 2.;
 pub const TAB_CAPTION_MAX: f32 = 144.;
 pub const BADGE_PAD: f32 = 4.;
@@ -379,19 +381,39 @@ pub fn title() -> Div {
 pub fn tab_header() -> Div {
     row()
         .flex_none()
-        .h(units(TAB_HEIGHT))
+        .h(units(TAB_HEIGHT + TAB_INSET))
+        .pt(units(TAB_INSET))
         .bg(rgb(0x11131d))
+        .overflow_hidden()
         .child(
-            div()
-                .absolute()
-                .inset_0()
-                .bg(gpui::pattern_slash(rgb(0x1a1d2b), 1.5, 5.)),
+            gpui::canvas(
+                |_, _, _| (),
+                |bounds, _, window, _| {
+                    let mut hatch = gpui::PathBuilder::stroke(pixels(window, 1.5));
+                    let step = pixels(window, 5. * std::f32::consts::SQRT_2);
+                    let mut x = bounds.left() - bounds.size.height;
+                    while x < bounds.right() {
+                        hatch.move_to(gpui::point(x, bounds.top()));
+                        hatch.line_to(gpui::point(x + bounds.size.height, bounds.bottom()));
+                        x += step;
+                    }
+                    if let Ok(path) = hatch.build() {
+                        window.paint_path(path, rgb(0x1a1d2b));
+                    }
+                },
+            )
+            .absolute()
+            .inset_0()
+            .size_full(),
         )
         .pr(units(PAD))
 }
 
 #[derive(Clone, Copy)]
 pub enum Icon {
+    Profile,
+    Stop,
+    Bin,
     Folder,
     Copy,
     Dashboard,
@@ -426,6 +448,11 @@ pub enum Icon {
 }
 pub fn icon(kind: Icon, color: u32) -> Svg {
     let path = match kind {
+        Icon::Profile => {
+            "M8 8a2.7 2.7 0 100-5.4A2.7 2.7 0 008 8zM3 13.6c.5-2.4 2.4-3.6 5-3.6s4.5 1.2 5 3.6"
+        }
+        Icon::Stop => "M4 4h8v8H4z",
+        Icon::Bin => "M3 4.5h10M6 4.5V3h4v1.5M4.5 4.5l.6 8.5h5.8l.6-8.5",
         Icon::Folder => "M2 4.5h4.5L8 6h6v7H2z",
         Icon::Dashboard => {
             "M2.5 2.5h4.5v4.5H2.5zM9 2.5h4.5v4.5H9zM2.5 9h4.5v4.5H2.5zM9 9h4.5v4.5H9z"

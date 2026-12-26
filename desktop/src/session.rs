@@ -1129,10 +1129,91 @@ mod tests {
         assert!(
             matches!(sent.try_recv().unwrap().action, Action::Select(id) if id == "replacement")
         );
-        cx.simulate_click(menu, Default::default());
-        let left = position(cx, "Move left");
-        cx.simulate_click(left, Default::default());
-        assert!(matches!(sent.try_recv().unwrap().action, Action::Reorder(id, 8) if id == "doc-9"));
+        use gpui::MouseButton::{Left, Middle};
+        cx.simulate_resize(gpui::size(gpui::px(2300.), gpui::px(900.)));
+        cx.run_until_parked();
+        let start = position(cx, "doc-9");
+        let target = position(cx, "doc-1");
+        let home = position(cx, "doc-0");
+        for (from, to, expected) in [
+            (start, target, Some(("doc-9", 1))),
+            (target, start, Some(("doc-1", 9))),
+            (start, home, None),
+            (home, target, None),
+        ] {
+            cx.simulate_mouse_down(from, Left, Default::default());
+            cx.simulate_mouse_move(to, Some(Left), Default::default());
+            cx.run_until_parked();
+            cx.simulate_mouse_up(to, Left, Default::default());
+            if let Some((source, dest)) = expected {
+                assert!(
+                    matches!(sent.try_recv().unwrap().action, Action::Reorder(id, index) if id == source && index == dest),
+                    "{source} -> {dest}"
+                );
+            }
+            assert!(sent.is_empty());
+        }
+        for point in [home, target] {
+            cx.simulate_mouse_down(point, Middle, Default::default());
+            cx.simulate_mouse_up(point, Middle, Default::default());
+        }
+        assert!(matches!(sent.try_recv().unwrap().action, Action::Close(id) if id == "doc-1"));
+        cx.simulate_mouse_down(start, Left, Default::default());
+        cx.simulate_mouse_move(target, Some(Left), Default::default());
+        sender.send_modify(|view| Arc::make_mut(view).selection += 1);
+        cx.run_until_parked();
+        cx.simulate_mouse_up(target, Left, Default::default());
+        assert!(sent.is_empty());
+    }
+
+    #[gpui::test]
+    fn repository_menu_rejects_replaced_leaves_and_opens_the_current_full_path(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        use crate::window::Workbench;
+        let (mut commands, _, _task) = channels(std::path::PathBuf::new().into(), Mode::Fixture);
+        let (actions, mut sent) = mpsc::channel(8);
+        commands.actions = actions;
+        let mut view = View {
+            status: State::Connected,
+            ..Default::default()
+        };
+        view.chrome.slug = "first".into();
+        view.chrome
+            .repository_documents
+            .push(v1::RepositoryDocuments {
+                name: "project".into(),
+                documents: vec![v1::SessionDocument {
+                    name: "Readme".into(),
+                    path: "project/old.md".into(),
+                    ..Default::default()
+                }],
+            });
+        let (sender, updates) = watch::channel(Arc::new(view));
+        let (_root, cx) =
+            cx.add_window_view(|window, cx| Workbench::new(commands, updates, window, cx));
+        let position = |cx: &mut gpui::VisualTestContext, id: &'static str| {
+            cx.update(|window, cx| window.draw(cx).clear(cx));
+            cx.debug_bounds(id).unwrap().center()
+        };
+        let trigger = position(cx, "documents");
+        cx.simulate_click(trigger, Default::default());
+        let parent = position(cx, "repository-project");
+        cx.simulate_mouse_move(parent, None, Default::default());
+        let old = position(cx, "document-project/old.md");
+        cx.simulate_mouse_down(old, gpui::MouseButton::Left, Default::default());
+        sender.send_modify(|view| {
+            Arc::make_mut(view).chrome.repository_documents[0].documents[0].path =
+                "project/new.md".into()
+        });
+        cx.run_until_parked();
+        let new = position(cx, "document-project/new.md");
+        cx.simulate_mouse_up(old, gpui::MouseButton::Left, Default::default());
+        assert!(sent.is_empty());
+        cx.simulate_click(new, Default::default());
+        assert!(
+            matches!(sent.try_recv().unwrap().action, Action::OpenDocument(path, None) if path == "project/new.md")
+        );
         assert!(sent.is_empty());
     }
 
@@ -1161,7 +1242,12 @@ mod tests {
             cx.add_window_view(|window, cx| Workbench::new(commands, updates, window, cx));
         cx.update(|window, cx| window.draw(cx).clear(cx));
         let close = cx.debug_bounds("close-job").unwrap().center();
-        cx.simulate_click(close, Default::default());
+        cx.simulate_mouse_down(close, gpui::MouseButton::Middle, Default::default());
+        cx.simulate_mouse_up(close, gpui::MouseButton::Middle, Default::default());
+        cx.simulate_keystrokes("escape");
+        assert!(sent.is_empty());
+        cx.simulate_mouse_down(close, gpui::MouseButton::Middle, Default::default());
+        cx.simulate_mouse_up(close, gpui::MouseButton::Middle, Default::default());
         cx.simulate_keystrokes("tab space");
         let space = gpui::Keystroke::parse("space").unwrap();
         cx.simulate_event(gpui::KeyDownEvent {

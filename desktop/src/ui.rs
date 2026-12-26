@@ -198,6 +198,7 @@ pub enum MenuItem {
     Destructive,
     Detail(Status),
     Shortcut(String),
+    Submenu,
 }
 
 #[derive(Clone, Copy, Default)]
@@ -507,7 +508,13 @@ impl RenderOnce for Action {
                     )
                 });
             if enabled && let Some(menu) = menu {
-                menu.add(name, handle.clone());
+                menu.add(
+                    name,
+                    handle.clone(),
+                    gpui::Element::id(&body).unwrap(),
+                    window,
+                    cx,
+                );
             }
             if self.availability != Availability::Inert {
                 body = body
@@ -881,7 +888,7 @@ impl Control {
             return item.content(|el| {
                 el.px_0()
                     .size(units(KEY_SMALL))
-                    .child(icon(symbol, DIM).size(units(14.)))
+                    .child(icon(symbol, DIM).size(units(12.)))
             });
         }
         let strength = match kind {
@@ -910,14 +917,12 @@ impl Control {
     }
     pub fn title(id: impl Into<ElementId>, name: &'static str, title: gpui::SharedString) -> Self {
         Self::new(id, name, Role::Button).content(|el| {
-            let text = title.clone();
             el.flex_shrink(1.)
                 .min_w_0()
                 .h(units(42.))
-                .px_0()
+                .px(units(PAD))
                 .gap(units(MAIN_GAP))
                 .aria_description(title.clone())
-                .tooltip(move |_, cx| cx.new(|_| Tooltip(text.clone())).into())
                 .child(mark())
                 .child(
                     crate::theme::heading(SESSION)
@@ -1006,6 +1011,35 @@ impl Control {
                 })
         })
     }
+    pub(crate) fn age(self, age: String) -> Self {
+        self.content(|el| {
+            el.aria_description(age.clone())
+                .child(div().flex_1())
+                .child(menu_caption().flex_none().child(age))
+        })
+    }
+    pub(crate) fn menu_icon(
+        id: impl Into<ElementId>,
+        name: &str,
+        glyph: Icon,
+        item: MenuItem,
+    ) -> Self {
+        Self::new(id, name.to_owned(), Role::MenuItem).content(|el| {
+            let tone = if matches!(item, MenuItem::Destructive) {
+                DANGER_ON_KEY
+            } else {
+                ON_KEY
+            };
+            menu_item(el.justify_start())
+                .text_color(rgb(tone))
+                .child(icon(glyph, tone).size(units(15.)))
+                .child(div().min_w_0().flex_1().truncate().child(name.to_owned()))
+                .when(matches!(item, MenuItem::Submenu), |el| {
+                    el.child(icon(Icon::Right, ON_KEY))
+                })
+        })
+    }
+
     pub fn menu(
         id: impl Into<ElementId>,
         name: impl Into<gpui::SharedString>,
@@ -1035,6 +1069,9 @@ impl Control {
                         _ => tone.color(),
                     };
                     el.child(small().text_color(rgb(color)).flex_none().child(label))
+                }
+                MenuItem::Submenu => {
+                    el.child(icon(Icon::Right, ON_KEY).size(units(13.)).flex_none())
                 }
                 MenuItem::Shortcut(key) => el.child(menu_caption().child(key)),
             }
@@ -1084,15 +1121,21 @@ impl Control {
             .then_some(if tab.terminal { SHELL } else { PANEL });
         item.hover = None;
         let compact = tab.caption.is_empty() && matches!(tab.icon, TabIcon::Tree);
-        item.fixed_tab =
-            matches!(tab.icon, TabIcon::Tree) || (tab.terminal && tab.status.is_some());
+        item.fixed_tab = matches!(tab.icon, TabIcon::Tree)
+            || (tab.terminal && tab.status.is_some())
+            || (tab.selected
+                && matches!(tab.icon, TabIcon::Shell)
+                && tab.caption.chars().count() <= 6);
+        let fixed = item.fixed_tab;
         item.content(|el| {
             let tone = tab.status.as_ref().map_or(DIM, |s| s.1.color());
             let el = el
                 .aria_selected(tab.selected)
                 .tooltip(move |_, cx| cx.new(|_| Tooltip(name.clone())).into())
-                .gap(units(KEY_GAP))
-                .px(units(PAD))
+                .gap(units(6.))
+                .pl(units(10.))
+                .pr(units(if fixed { 10. } else { 4. }))
+                .h_full()
                 .min_w_0()
                 .flex_shrink_1()
                 .text_color(rgb(if tab.selected { BRIGHT } else { DIM }))
@@ -1396,15 +1439,14 @@ impl Action {
         self
     }
 }
-pub fn tab_group(
-    id: impl Into<ElementId>,
-    label: Action,
-    close: Option<Action>,
-) -> impl IntoElement {
+pub fn tab_group(id: impl Into<ElementId>, label: Action, close: Option<Action>) -> Stateful<Div> {
     row()
         .id(id)
         .when(label.control.fixed_tab, |d| d.flex_none())
-        .when(!label.control.fixed_tab, |d| d.min_w_0())
+        .when(!label.control.fixed_tab, |d| {
+            d.min_w_0()
+                .when(label.control.tab_surface.is_none(), |d| d.flex_shrink(10.))
+        })
         .h(units(TAB_HEIGHT))
         .gap_0()
         .group("tab")

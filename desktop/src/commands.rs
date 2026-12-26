@@ -10,7 +10,9 @@ use crate::{
     window::Workbench,
 };
 use alacritty_terminal::grid::Scroll;
-use gpui::{ClipboardItem, Context, KeyDownEvent, Pixels, Point, Window};
+use gpui::{
+    ClipboardItem, Context, KeyDownEvent, Pixels, Point, StatefulInteractiveElement, Window,
+};
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Destination {
@@ -45,7 +47,7 @@ impl Address {
             destination,
         }
     }
-    fn current_session(&self, view: &View) -> bool {
+    pub(crate) fn current_session(&self, view: &View) -> bool {
         matches!(view.status, State::Connected)
             && self.epoch == view.epoch
             && self.selection == view.selection
@@ -95,12 +97,34 @@ pub enum Shortcut {
     MoveTab(i32),
 }
 
+#[derive(Clone, PartialEq)]
+pub(crate) enum SubmenuKind {
+    Repository(String),
+    Profiles,
+}
+
+impl SubmenuKind {
+    pub fn id(&self) -> gpui::ElementId {
+        match self {
+            Self::Repository(name) => format!("repository-{name}").into(),
+            Self::Profiles => "profiles".into(),
+        }
+    }
+}
+
+pub(crate) struct Submenu {
+    pub kind: SubmenuKind,
+    pub focus: ui::MenuFocus,
+    pub scroll: gpui::ScrollHandle,
+}
+
 pub(crate) enum Popup {
-    Session(String),
+    Session(String, Option<Submenu>),
     Edit(Point<Pixels>, Address),
     Tabs(String),
     Document { id: String, split: bool },
-    Docs,
+    Docs(Option<Submenu>),
+    Identity,
     App,
     Info(&'static str, String),
 }
@@ -125,6 +149,12 @@ pub(crate) enum Copied {
 pub(crate) enum Intent {
     Session(String, crate::session_menu::Operation),
     SessionMenu(String),
+    Identity,
+    CopyBranch,
+    CopyWorkspace,
+    RevealWorkspace,
+    Submenu(SubmenuKind),
+    RepositoryDocument(String, String),
     Refresh,
     PullRequest(String),
     Todos(String),
@@ -161,7 +191,76 @@ pub(crate) enum Intent {
     EndFind(String),
 }
 
+impl Popup {
+    pub fn child(&self) -> Option<&Submenu> {
+        match self {
+            Self::Docs(child) | Self::Session(_, child) => child.as_ref(),
+            _ => None,
+        }
+    }
+}
+
 impl Workbench {
+    pub(crate) fn show_submenu(&mut self, kind: Option<SubmenuKind>, cx: &mut Context<Self>) {
+        if let Some(Popup::Docs(child) | Popup::Session(_, child)) = &mut self.popup
+            && child.as_ref().map(|c| &c.kind) != kind.as_ref()
+        {
+            *child = kind.map(|kind| Submenu {
+                kind,
+                focus: Default::default(),
+                scroll: Default::default(),
+            });
+            cx.notify();
+        }
+    }
+
+    fn follow_submenu_focus(&mut self, window: &Window, cx: &mut Context<Self>) {
+        let Some(id) = self.menu_focus.focused(window) else {
+            return;
+        };
+        let kind = match self.popup {
+            Some(Popup::Docs(_)) => self
+                .view
+                .chrome
+                .repository_documents
+                .iter()
+                .map(|r| SubmenuKind::Repository(r.name.clone()))
+                .find(|kind| kind.id() == id),
+            Some(Popup::Session(..)) => {
+                (id == SubmenuKind::Profiles.id()).then_some(SubmenuKind::Profiles)
+            }
+            _ => return,
+        };
+        self.show_submenu(kind, cx);
+    }
+
+    fn submenu_key(
+        &mut self,
+        stroke: &gpui::Keystroke,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        if stroke.key == "right" && self.popup.as_ref().and_then(Popup::child).is_none() {
+            self.follow_submenu_focus(window, cx);
+        }
+        let Some(child) = self.popup.as_ref().and_then(Popup::child) else {
+            return false;
+        };
+        match stroke.key.as_str() {
+            "left" | "escape" => {
+                self.menu_focus.focus(&child.kind.id(), window, cx);
+                self.show_submenu(None, cx);
+                true
+            }
+            "right" => {
+                child.focus.enter(window, cx);
+                true
+            }
+            _ if child.focus.focused(window).is_some() => child.focus.navigate(stroke, window, cx),
+            _ => false,
+        }
+    }
+
     pub(crate) fn accepts_grid(&self, epoch: u64, selection: u64, target: &Target) -> bool {
         self.view.epoch == epoch
             && self.view.selection == selection
@@ -206,8 +305,28 @@ impl Workbench {
         if !self.enabled(&intent) {
             return control.disabled();
         }
-        let control = if layer == Layer::Menu {
-            control.menu_focus(&self.menu_focus)
+        let child = match (&self.popup, &intent) {
+            (
+                Some(popup),
+                Intent::RepositoryDocument(..)
+                | Intent::Session(_, crate::session_menu::Operation::Profile(_)),
+            ) => popup.child(),
+            _ => None,
+        };
+        let control = if let Some(child) = child {
+            control.menu_focus(&child.focus)
+        } else if layer == Layer::Menu {
+            let kind = match &intent {
+                Intent::Submenu(kind) => Some(kind.clone()),
+                _ => None,
+            };
+            control.menu_focus(&self.menu_focus).content(|el| {
+                el.on_hover(cx.listener(move |this, hover, _, cx| {
+                    if *hover {
+                        this.show_submenu(kind.clone(), cx);
+                    }
+                }))
+            })
         } else {
             control
         };
@@ -222,10 +341,14 @@ impl Workbench {
         let slug = self.view.chrome.slug.clone();
         let overview;
         let scroll = match (&layer, &intent) {
-            (Layer::Menu, _) => Some(&self.menu_scroll),
+            (Layer::Menu, _) => Some(child.map_or(&self.menu_scroll, |c| &c.scroll)),
             (
                 Layer::Workbench,
-                Intent::Brief | Intent::Preview(..) | Intent::Agent(..) | Intent::Open(_),
+                Intent::Session(_, crate::session_menu::Operation::Add)
+                | Intent::Brief
+                | Intent::Preview(..)
+                | Intent::Agent(..)
+                | Intent::Open(_),
             ) => {
                 overview = self.overview.read();
                 Some(&overview.scroll)
@@ -253,6 +376,7 @@ impl Workbench {
                             Intent::AppMenu
                                 | Intent::TabMenu(_)
                                 | Intent::DocumentMenu(_)
+                                | Intent::Identity
                                 | Intent::Documents
                         );
                     let origin = if (opens_menu
@@ -397,6 +521,11 @@ impl Workbench {
             Desktop(Shortcut::Scale(_)) => matches!(self.view.status, State::Connected),
             Desktop(_) | AppMenu | DismissInfo | Keep | Confirm => true,
             _ if !matches!(self.view.status, State::Connected) => false,
+            CopyBranch => !self.view.chrome.branch.is_empty(),
+            CopyWorkspace => !self.view.chrome.root.is_empty(),
+            RevealWorkspace => {
+                !self.view.chrome.root.is_empty() && !self.view.chrome.slug.is_empty()
+            }
             Edit(at, cmd) => self.can_edit(at, *cmd),
             Review(id, hash, op) => self.review_enabled(id, hash, op),
             Search(id, _) => self.reader.query(|ws| ws.has_matches(id)),
@@ -410,6 +539,19 @@ impl Workbench {
             return false;
         }
         match intent {
+            Session(slug, crate::session_menu::Operation::Profile(profile)) => {
+                view.mode == Mode::Normal
+                    && view.chrome.sessions.iter().any(|r| {
+                        &r.slug == slug
+                            && &r.profile != profile
+                            && (profile.is_empty()
+                                || self.profiles(&r.runner).iter().any(|p| &p.id == profile))
+                    })
+            }
+            Session(
+                slug,
+                crate::session_menu::Operation::Add | crate::session_menu::Operation::Guided,
+            ) => view.mode == Mode::Normal && !slug.is_empty() && &view.chrome.slug == slug,
             Session(slug, _) | SessionMenu(slug) | Todos(slug) => {
                 view.mode == Mode::Normal && view.chrome.sessions.iter().any(|r| &r.slug == slug)
             }
@@ -432,6 +574,22 @@ impl Workbench {
             }
             Agent(rev, _) => {
                 view.selected_kind() == "overview" && *rev == self.overview.read().agents.revision
+            }
+            CopyBranch | CopyWorkspace | RevealWorkspace => {
+                matches!(self.popup, Some(Popup::Identity))
+            }
+            Submenu(SubmenuKind::Repository(name)) => {
+                matches!(self.popup, Some(Popup::Docs(_))) && self.repository(name).is_some()
+            }
+            Submenu(SubmenuKind::Profiles) => matches!(self.popup, Some(Popup::Session(..))),
+            RepositoryDocument(name, path) => {
+                matches!(&self.popup, Some(Popup::Docs(Some(child))) if child.kind == SubmenuKind::Repository(name.clone()))
+                    && self
+                        .repository(name)
+                        .is_some_and(|repo| repo.documents.iter().any(|doc| &doc.path == path))
+            }
+            Open(path) if matches!(self.popup, Some(Popup::Docs(_))) => {
+                view.chrome.documents.iter().any(|doc| &doc.path == path)
             }
             Open(path) => view.has_document(path),
             CopyLink(url) => self.overview.read().brief.has_link(url),
@@ -498,7 +656,7 @@ impl Workbench {
         use Intent::*;
         match intent {
             SessionMenu(slug) => {
-                self.popup = Some(Popup::Session(slug));
+                self.popup = Some(Popup::Session(slug, None));
                 self.menu_scroll = Default::default();
             }
             Session(slug, op) => self.session_operation(slug, op, window, cx),
@@ -537,7 +695,30 @@ impl Workbench {
                 }
             }
             AppMenu => self.popup = Some(Popup::App),
-            Documents => self.popup = Some(Popup::Docs),
+            Documents => self.popup = Some(Popup::Docs(None)),
+            Identity => self.popup = Some(Popup::Identity),
+            CopyBranch | CopyWorkspace => {
+                let chrome = &self.view.chrome;
+                let value = if intent == CopyBranch {
+                    &chrome.branch
+                } else {
+                    &chrome.root
+                };
+                cx.write_to_clipboard(ClipboardItem::new_string(value.clone()));
+                self.close_popup(window, cx);
+            }
+            RevealWorkspace => self.session_operation(
+                self.view.chrome.slug.clone(),
+                crate::session_menu::Operation::ShowFiles,
+                window,
+                cx,
+            ),
+            Submenu(kind) => {
+                self.show_submenu(Some(kind), cx);
+                if let Some(child) = self.popup.as_ref().and_then(Popup::child) {
+                    child.focus.enter(window, cx);
+                }
+            }
             DocumentMenu(id) => {
                 self.popup = Some(Popup::Document {
                     id,
@@ -572,7 +753,7 @@ impl Workbench {
                 .overview
                 .update(|model| model.brief.expanded = !expanded),
             Agent(_, toggle) => self.overview.update(|model| model.agents.toggle(toggle)),
-            Open(path) => {
+            Open(path) | RepositoryDocument(_, path) => {
                 self.popup = None;
                 self.dispatch(Action::OpenDocument(path, None), cx);
             }
@@ -905,9 +1086,12 @@ impl Workbench {
                 &self.view.chrome.sessions,
             );
             cx.notify();
+        } else if self.submenu_key(stroke, window, cx) {
+            cx.notify();
         } else if self.popup.is_some() && key == "escape" {
             self.close_popup(window, cx);
         } else if self.popup.is_some() && self.menu_focus.navigate(stroke, window, cx) {
+            self.follow_submenu_focus(window, cx);
             cx.notify();
         } else if traversal && self.layer() != Layer::Switcher {
             if !self.field_blocked() {
@@ -918,6 +1102,7 @@ impl Workbench {
             } else {
                 window.focus_next(cx)
             }
+            self.follow_submenu_focus(window, cx);
             self.navigating = !self.focus.is_focused(window);
             cx.notify();
         } else if key == "escape" && self.layer() == Layer::Confirm {
