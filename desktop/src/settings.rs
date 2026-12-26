@@ -3,7 +3,7 @@ use crate::{
     frame, platform,
     session::{Action, Mode, Rpc, State, Zoom},
     setup::{Input, Placement, folder, load, orgs, request, text, traverse},
-    shortcuts,
+    shortcuts, strings,
     theme::*,
     ui::{Button, Control},
     window::Workbench,
@@ -117,12 +117,20 @@ fn merge(
 ) -> Result<v1::SettingsInput, tonic::Status> {
     macro_rules! edit{($($key:ident),*)=>{$(
  if draft.$key!=base.$key{
- if fresh.$key!=base.$key && fresh.$key!=draft.$key{return Err(tonic::Status::aborted("These settings changed elsewhere. Reload before editing again."))}
+ if fresh.$key!=base.$key && fresh.$key!=draft.$key{return Err(tonic::Status::aborted(strings::SETTINGS_CONFLICT))}
  fresh.$key=draft.$key;
  }
  )*}}
     edit!(orgs, root, editor, launch, stickers, chime, thoughts);
     Ok(fresh)
+}
+
+fn save_error(error: tonic::Status) -> tonic::Status {
+    if qrouton_rpc::transient(&error) {
+        tonic::Status::new(error.code(), strings::SETTINGS_UNCONFIRMED)
+    } else {
+        error
+    }
 }
 
 pub async fn save_changes(
@@ -137,16 +145,22 @@ pub async fn save_changes(
         let fresh = load(rpc.clone()).await?;
         (merge(input_from(&fresh), original, draft.clone())?, None)
     };
+    if !rpc.active() {
+        return Err(tonic::Status::unavailable(strings::SETTINGS_OFFLINE));
+    }
     let saved = SettingsServiceClient::new(rpc.channel.clone())
         .save(rpc.identity.request(v1::SettingsServiceSaveRequest {
             input: Some(input),
             baseline,
         }))
-        .await?
+        .await
+        .map_err(save_error)?
         .into_inner();
     Ok((
         saved.result.is_some_and(|r| r.restart_required),
-        load(rpc).await?,
+        load(rpc).await.map_err(|error| {
+            tonic::Status::new(error.code(), strings::SETTINGS_SAVED_REFRESH_FAILED)
+        })?,
     ))
 }
 
@@ -277,6 +291,27 @@ impl Sticker {
     }
 }
 
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum Pending {
+    Load,
+    Save,
+}
+
+#[derive(Default)]
+struct Recovery {
+    pending: Option<Pending>,
+    reload_required: bool,
+    unconfirmed: bool,
+}
+
+impl Recovery {
+    fn reconnect(&mut self, same_instance: bool, has_form: bool) -> bool {
+        self.reload_required |= !same_instance;
+        self.unconfirmed |= self.pending.take() == Some(Pending::Save);
+        !has_form && !self.reload_required
+    }
+}
+
 pub struct Settings {
     owner: WeakEntity<Workbench>,
     rpc: Rpc,
@@ -288,7 +323,7 @@ pub struct Settings {
     profiles: Option<v1::ProfilesView>,
     github: Option<v1::GitHubStatus>,
     search: Option<v1::OllamaStatus>,
-    busy: bool,
+    recovery: Recovery,
     restart: bool,
     discard: bool,
     message: String,
@@ -312,17 +347,8 @@ impl Settings {
                 .unwrap_or(true)
         });
         if let Some(main) = owner.upgrade() {
-            cx.observe(&main, |this, main, cx| {
-                let v = &main.read(cx).view;
-                if this.scale != v.scale() {
-                    this.scale = v.scale();
-                    cx.notify()
-                }
-                if !this.rpc.active() {
-                    cx.notify()
-                }
-            })
-            .detach()
+            cx.observe(&main, |this, _, cx| this.sync_connection(cx))
+                .detach()
         }
         let placement = cx.new(|cx| Placement::new(rpc.clone(), true, cx));
         let mut this = Self {
@@ -336,16 +362,78 @@ impl Settings {
             profiles: None,
             github: None,
             search: None,
-            busy: false,
+            recovery: Recovery::default(),
             restart: false,
             discard: false,
             message: String::new(),
         };
         this.reload(cx);
+        cx.defer_in(window, |this, _, cx| this.sync_connection(cx));
         this
     }
+    fn sync_connection(&mut self, cx: &mut Context<Self>) {
+        let Some(owner) = self.owner.upgrade() else {
+            return;
+        };
+        let view = &owner.read(cx).view;
+        let scale = view.scale();
+        let current = view
+            .rpc
+            .as_ref()
+            .filter(|rpc| {
+                view.mode == Mode::Normal && matches!(view.status, State::Connected) && rpc.active()
+            })
+            .cloned();
+        if self.scale != scale {
+            self.scale = scale;
+            cx.notify();
+        }
+        let Some(rpc) = current else {
+            cx.notify();
+            return;
+        };
+        if self.rpc.same_connection(&rpc) {
+            return;
+        }
+        let same_instance = self.rpc.identity.instance == rpc.identity.instance;
+        self.rpc = rpc.clone();
+        self.github = None;
+        self.profiles = None;
+        self.search = None;
+        self.message.clear();
+        if !same_instance {
+            self.restart = false;
+        }
+        let initial_load = self.recovery.reconnect(same_instance, self.form.is_some());
+        if !self.recovery.reload_required {
+            self.placement.update(cx, |p, cx| p.rebind(rpc.clone(), cx));
+            if initial_load {
+                self.reload(cx);
+            }
+            self.page(self.page, cx);
+        }
+        cx.notify();
+    }
+    fn writable(&self) -> bool {
+        self.rpc.active() && !self.recovery.reload_required
+    }
+    fn status(&self) -> String {
+        if !self.rpc.active() {
+            return strings::SETTINGS_OFFLINE.into();
+        }
+        if self.recovery.reload_required {
+            return format!("{} {}", strings::SETTINGS_REPLACED, self.message);
+        }
+        if self.recovery.unconfirmed {
+            return strings::SETTINGS_UNCONFIRMED.into();
+        }
+        self.form
+            .as_ref()
+            .and_then(|f| f.save_error.clone())
+            .unwrap_or_else(|| self.message.clone())
+    }
     pub(crate) fn checking(&self, cx: &App) -> bool {
-        self.placement.read(cx).checking
+        self.writable() && self.placement.read(cx).checking
     }
     fn dirty(&self, cx: &App) -> bool {
         self.form
@@ -353,7 +441,7 @@ impl Settings {
             .is_some_and(|f| input_from(&f.base) != f.draft(cx))
     }
     fn allow_close(&mut self, cx: &mut Context<Self>) -> bool {
-        if self.busy && self.rpc.active() && self.form.is_some() {
+        if self.recovery.pending.is_some() && self.rpc.active() && self.form.is_some() {
             return false;
         }
         if self.dirty(cx) {
@@ -369,38 +457,47 @@ impl Settings {
         }
     }
     fn reload(&mut self, cx: &mut Context<Self>) {
-        if self.busy {
+        if self.recovery.pending.is_some() || !self.rpc.active() {
             return;
         }
         self.message.clear();
         if let Some(f) = &mut self.form {
             f.save_error = None;
         }
-        self.busy = true;
+        self.recovery.pending = Some(Pending::Load);
         request(cx, &self.rpc, load, |this, r, cx| {
-            this.busy = false;
+            this.recovery.pending = None;
             match r {
-                Ok(view) => this.form = Some(Form::new(view, cx)),
+                Ok(view) => {
+                    this.form = Some(Form::new(view, cx));
+                    if this.recovery.reload_required {
+                        this.recovery.reload_required = false;
+                        this.placement = cx.new(|cx| Placement::new(this.rpc.clone(), true, cx));
+                        this.page(this.page, cx);
+                    }
+                    this.recovery = Recovery::default();
+                }
                 Err(e) => this.message = e,
             }
         });
     }
     fn save(&mut self, cx: &mut Context<Self>) {
-        if self.busy {
+        if self.recovery.pending.is_some() || !self.writable() {
             return;
         }
         let Some(f) = &mut self.form else { return };
         f.save_error = None;
         let base = f.base.clone();
         let draft = f.draft(cx);
-        self.busy = true;
+        self.recovery.pending = Some(Pending::Save);
+        self.recovery.unconfirmed = false;
         self.message = "Saving…".into();
         request(
             cx,
             &self.rpc,
             |rpc| async move { save_changes(rpc, &base, &draft).await },
             |this, r, cx| {
-                this.busy = false;
+                this.recovery.pending = None;
                 if let Some(restart) = this.form.as_mut().and_then(|f| f.saved(r, cx)) {
                     this.restart = restart;
                     this.message = "Saved".into();
@@ -412,6 +509,9 @@ impl Settings {
         cx.notify()
     }
     fn zoom(&mut self, zoom: Zoom, cx: &mut Context<Self>) {
+        if !self.writable() {
+            return;
+        }
         let _ = self
             .owner
             .update(cx, |main, cx| main.dispatch(Action::Zoom(zoom), cx));
@@ -440,6 +540,9 @@ impl Settings {
         cx.stop_propagation();
     }
     fn github(&mut self, cx: &mut Context<Self>) {
+        if !self.writable() {
+            return;
+        }
         self.github = None;
         request(
             cx,
@@ -461,6 +564,9 @@ impl Settings {
         );
     }
     fn profiles(&mut self, cx: &mut Context<Self>) {
+        if !self.writable() {
+            return;
+        }
         request(
             cx,
             &self.rpc,
@@ -478,6 +584,9 @@ impl Settings {
         );
     }
     fn search(&mut self, operation: &'static str, cx: &mut Context<Self>) {
+        if !self.writable() {
+            return;
+        }
         request(
             cx,
             &self.rpc,
@@ -506,12 +615,14 @@ impl Settings {
                     let pulling = status.as_ref().is_some_and(|s| s.state == "pulling");
                     this.search = status;
                     if pulling {
+                        let rpc = this.rpc.clone();
                         cx.spawn(async move |this, cx| {
                             cx.background_executor()
                                 .timer(std::time::Duration::from_secs(1))
                                 .await;
                             let _ = this.update(cx, |this, cx| {
                                 if this.page == 3
+                                    && this.rpc.same_connection(&rpc)
                                     && this.rpc.active()
                                     && this.search.as_ref().is_some_and(|s| s.state == "pulling")
                                 {
@@ -527,6 +638,9 @@ impl Settings {
         );
     }
     fn open_config(&mut self, cx: &mut Context<Self>) {
+        if !self.writable() {
+            return;
+        }
         request(
             cx,
             &self.rpc,
@@ -547,6 +661,9 @@ impl Settings {
         );
     }
     fn install_linear(&mut self, cx: &mut Context<Self>) {
+        if !self.writable() {
+            return;
+        }
         request(
             cx,
             &self.rpc,
@@ -567,6 +684,9 @@ impl Settings {
         );
     }
     fn restart(&mut self, cx: &mut Context<Self>) {
+        if !self.writable() {
+            return;
+        }
         request(
             cx,
             &self.rpc,
@@ -761,7 +881,7 @@ impl Settings {
             ))
             .child("Default thoughts folder")
             .child(folder(&f.thoughts));
-        if !self.restart {
+        if !self.restart && self.writable() {
             d = d.child(self.placement.clone())
         }
         d = d.child(group("Search")).child(
@@ -934,9 +1054,7 @@ impl Render for Settings {
                             ),
                     ),
             );
-        } else if !self.rpc.active() {
-            content = content.child("Connection changed. Reopen Settings to continue.")
-        } else if !self.busy
+        } else if (self.recovery.pending.is_none() || !self.rpc.active())
             && let Some(f) = &self.form
         {
             let body = match self.page {
@@ -957,7 +1075,7 @@ impl Render for Settings {
             );
         }
         if !self.discard {
-            if self.restart {
+            if self.restart && self.writable() {
                 content = content.child(
                     setting(
                         "Restart to use the new folders",
@@ -973,15 +1091,8 @@ impl Render for Settings {
                 row()
                     .flex_none()
                     .p(units(18.))
-                    .child(
-                        small().flex_1().child(
-                            self.form
-                                .as_ref()
-                                .and_then(|f| f.save_error.clone())
-                                .unwrap_or_else(|| self.message.clone()),
-                        ),
-                    )
-                    .when(!self.busy && self.rpc.active(), |d| {
+                    .child(small().flex_1().child(self.status()))
+                    .when(self.recovery.pending.is_none() && self.rpc.active(), |d| {
                         d.child(
                             Control::button(
                                 "settings-reload",
@@ -990,12 +1101,19 @@ impl Render for Settings {
                             )
                             .on_activate(cx.listener(|this, _, _, cx| this.reload(cx))),
                         )
-                        .when(self.form.is_some(), |d| {
-                            d.child(
-                                Control::button("settings-save", "Save changes", Button::Strong)
+                        .when(
+                            self.form.is_some() && self.writable(),
+                            |d| {
+                                d.child(
+                                    Control::button(
+                                        "settings-save",
+                                        "Save changes",
+                                        Button::Strong,
+                                    )
                                     .on_activate(cx.listener(|this, _, _, cx| this.save(cx))),
-                            )
-                        })
+                                )
+                            },
+                        )
                     }),
             );
         }
@@ -1025,6 +1143,34 @@ impl Render for Settings {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn settings_save_transport_failure_warns_about_unknown_outcome_but_conflicts_keep_their_reason()
+    {
+        let lost = save_error(tonic::Status::unavailable("lost"));
+        assert_eq!(lost.message(), strings::SETTINGS_UNCONFIRMED);
+        let conflict = save_error(tonic::Status::aborted("editor changed"));
+        assert_eq!(conflict.message(), "editor changed");
+    }
+
+    #[test]
+    fn reconnect_resumes_initial_settings_load_without_replaying_a_save() {
+        let mut recovery = Recovery {
+            pending: Some(Pending::Load),
+            ..Default::default()
+        };
+        assert!(recovery.reconnect(true, false));
+        assert_eq!(recovery.pending, None);
+        recovery.pending = Some(Pending::Save);
+        assert!(!recovery.reconnect(true, true));
+        assert_eq!(recovery.pending, None);
+        assert!(recovery.unconfirmed);
+        assert!(!recovery.reload_required);
+        assert!(!recovery.reconnect(false, true));
+        assert!(recovery.reload_required);
+        assert!(!recovery.reconnect(true, true));
+        assert!(recovery.reload_required);
+    }
+
     #[gpui::test]
     fn conflicting_save_keeps_the_edited_field_and_original_until_reload(
         cx: &mut gpui::TestAppContext,

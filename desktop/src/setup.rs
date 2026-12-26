@@ -42,14 +42,17 @@ pub(crate) fn request<
             future.await
         }
     });
+    let source = rpc.live.clone();
     cx.spawn(async move |weak, cx| {
         let result = job
             .await
             .map_err(|_| "The workbench stopped responding.".to_owned())
             .and_then(|r| r.map_err(|error| error.message().to_owned()));
         let _ = weak.update(cx, |this, cx| {
-            done(this, result, cx);
-            cx.notify()
+            source.deliver(result, |result| {
+                done(this, result, cx);
+                cx.notify()
+            });
         });
     })
     .detach();

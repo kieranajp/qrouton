@@ -1552,6 +1552,9 @@ async fn first_run_ticket_ownership_empty_session_clone_retry_roles_and_cleanup(
                 .unwrap()
         };
         let first = load().await;
+        let mut writer = Session::default();
+        let connection = writer.connect(&path).await.unwrap();
+        let old = writer.view.rpc.clone().unwrap();
         let second = load().await;
         assert!(second.supports_baseline);
         let mut original = input_from(&first);
@@ -1559,9 +1562,23 @@ async fn first_run_ticket_ownership_empty_session_clone_retry_roles_and_cleanup(
         let mut draft = input_from(&second);
         draft.editor = "zed {path}".into();
         save_changes(rpc.clone(), &first, &original).await.unwrap();
-        let conflict = save_changes(rpc.clone(), &second, &draft)
+        drop(connection);
+        let _resumed = writer.connect(&path).await.unwrap();
+        let resumed = writer.view.rpc.clone().unwrap();
+        assert_eq!(resumed.identity.instance, old.identity.instance);
+        assert_eq!(
+            save_changes(old, &second, &draft).await.unwrap_err().code(),
+            Code::Unavailable
+        );
+        assert_eq!(load().await.editor, original.editor);
+        let mut disjoint = input_from(&second);
+        disjoint.chime = !second.chime;
+        let (_, merged) = save_changes(resumed.clone(), &second, &disjoint)
             .await
-            .unwrap_err();
+            .unwrap();
+        assert_eq!(merged.editor, original.editor);
+        assert_eq!(merged.chime, disjoint.chime);
+        let conflict = save_changes(resumed, &second, &draft).await.unwrap_err();
         assert_eq!(conflict.code(), Code::Aborted);
         assert!(conflict.message().contains("Reload"));
         assert!(!conflict.details().is_empty());

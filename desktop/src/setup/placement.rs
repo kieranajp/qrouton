@@ -15,6 +15,7 @@ pub(crate) struct Placement {
     busy: bool,
     report: v1::PlacementView,
     selected: HashSet<String>,
+    refreshing: bool,
     filter: Entity<Input>,
     error: Option<String>,
     finished: bool,
@@ -56,6 +57,19 @@ fn failed(rows: &[v1::PlacementRow], outcomes: &[v1::PlacementOutcome]) -> Vec<v
         .collect()
 }
 
+fn retain_valid(
+    selected: &mut HashSet<String>,
+    previous: &v1::PlacementView,
+    current: &v1::PlacementView,
+) {
+    selected.retain(|slug| {
+        current
+            .misplaced
+            .iter()
+            .any(|row| row.slug == *slug && previous.misplaced.contains(row))
+    });
+}
+
 impl Placement {
     pub(crate) fn new(rpc: Rpc, manual: bool, cx: &mut Context<Self>) -> Self {
         let filter = text("Filter sessions", String::new(), cx);
@@ -67,12 +81,21 @@ impl Placement {
             busy: false,
             report: Default::default(),
             selected: Default::default(),
+            refreshing: false,
             filter,
             error: None,
             finished: false,
         };
         this.check(cx);
         this
+    }
+    pub(crate) fn rebind(&mut self, rpc: Rpc, cx: &mut Context<Self>) {
+        self.rpc = rpc;
+        self.busy = false;
+        self.finished = false;
+        self.refreshing |= !self.report.misplaced.is_empty();
+        self.check(cx);
+        cx.notify();
     }
     fn check(&mut self, cx: &mut Context<Self>) {
         self.checking = true;
@@ -106,7 +129,12 @@ impl Placement {
                 this.checking = false;
                 match r {
                     Ok(view) => {
-                        this.selected = view.misplaced.iter().map(|r| r.slug.clone()).collect();
+                        if this.refreshing {
+                            retain_valid(&mut this.selected, &this.report, &view);
+                        } else {
+                            this.selected = view.misplaced.iter().map(|r| r.slug.clone()).collect();
+                        }
+                        this.refreshing = false;
                         this.report = view;
                     }
                     Err(e) => this.error = Some(e),
@@ -138,7 +166,13 @@ impl Placement {
         cx.notify()
     }
     fn apply(&mut self, cx: &mut Context<Self>) {
-        if self.busy || self.selected.is_empty() || !self.report.relaunch_note.is_empty() {
+        if self.busy
+            || self.checking
+            || self.refreshing
+            || !self.rpc.active()
+            || self.selected.is_empty()
+            || !self.report.relaunch_note.is_empty()
+        {
             return;
         }
         self.busy = true;
@@ -200,10 +234,16 @@ impl Placement {
 impl Render for Placement {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let waiting = !self.report.relaunch_note.is_empty();
-        let count = self.report.misplaced.len();
+        let count = if self.refreshing {
+            0
+        } else {
+            self.report.misplaced.len()
+        };
         let blocked = self.report.skipped.len() + self.report.pending.len();
         let title = if self.checking {
             "Checking document folders…".into()
+        } else if self.refreshing {
+            "Couldn’t check document folders".into()
         } else if waiting {
             self.report.relaunch_note.clone()
         } else if self.finished && blocked > 0 {
@@ -237,7 +277,7 @@ impl Render for Placement {
                 );
             }
         }
-        if !waiting && !self.checking {
+        if !waiting && !self.checking && !self.refreshing {
             let visible = self.visible(cx);
             if count > 8 {
                 let slugs = visible
@@ -387,6 +427,36 @@ impl Render for Placement {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn reconnect_drops_moved_and_changed_rows_without_selecting_new_ones() {
+        let view = |rows: &[(&str, &str)]| v1::PlacementView {
+            misplaced: rows
+                .iter()
+                .map(|(slug, from)| v1::PlacementRow {
+                    slug: slug.to_string(),
+                    from: Some(v1::PlacementRoot {
+                        path: from.to_string(),
+                        ..Default::default()
+                    }),
+                    ..Default::default()
+                })
+                .collect(),
+            ..Default::default()
+        };
+        let mut selected = HashSet::from(["stay".into(), "moved".into(), "changed".into()]);
+        retain_valid(
+            &mut selected,
+            &view(&[
+                ("stay", "a"),
+                ("skip", "a"),
+                ("moved", "a"),
+                ("changed", "a"),
+            ]),
+            &view(&[("stay", "a"), ("skip", "a"), ("new", "a"), ("changed", "b")]),
+        );
+        assert_eq!(selected, HashSet::from(["stay".into()]));
+    }
+
     #[test]
     fn partial_move_keeps_only_refused_or_unconfirmed_documents() {
         let rows = ["a", "b", "c"].map(|s| v1::PlacementRow {

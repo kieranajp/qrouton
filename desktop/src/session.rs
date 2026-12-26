@@ -22,7 +22,10 @@ use qrouton_rpc::{
 use std::{
     collections::HashMap,
     path::{Path, PathBuf},
-    sync::Arc,
+    sync::{
+        Arc,
+        atomic::{AtomicBool, Ordering},
+    },
     time::Duration,
 };
 use terminals::{Change, Sync, Terminals};
@@ -48,12 +51,50 @@ pub struct Rpc {
     pub identity: Identity,
     pub channel: tonic::transport::Channel,
     pub runtime: tokio::runtime::Handle,
-    live: Arc<std::sync::atomic::AtomicBool>,
+    pub(crate) live: ConnectionToken,
+}
+
+#[derive(Clone)]
+pub(crate) struct ConnectionToken(Arc<AtomicBool>);
+
+impl ConnectionToken {
+    fn new() -> Self {
+        Self(Arc::new(true.into()))
+    }
+
+    fn expire(&self) {
+        self.0.store(false, Ordering::Release);
+    }
+
+    pub(crate) fn deliver<T>(&self, result: T, apply: impl FnOnce(T)) {
+        if self.0.load(Ordering::Acquire) {
+            apply(result);
+        }
+    }
+}
+
+#[cfg(test)]
+#[test]
+fn settings_and_placement_ignore_old_success_and_failure_after_disconnect() {
+    let source = ConnectionToken::new();
+    let pending = source.clone();
+    source.expire();
+    let current = ConnectionToken::new();
+    let mut replies = Vec::new();
+    for reply in [Ok("stale"), Err("closed")] {
+        pending.deliver(reply, |r| replies.push(r));
+    }
+    current.deliver(Ok("fresh"), |r| replies.push(r));
+    assert_eq!(replies, [Ok("fresh")]);
 }
 
 impl Rpc {
+    pub(crate) fn same_connection(&self, other: &Self) -> bool {
+        Arc::ptr_eq(&self.live.0, &other.live.0)
+    }
+
     pub(crate) fn active(&self) -> bool {
-        self.live.load(std::sync::atomic::Ordering::Acquire)
+        self.live.0.load(Ordering::Acquire)
     }
 }
 
@@ -120,6 +161,7 @@ pub(crate) fn editing_repos(row: &v1::SessionRow) -> impl Iterator<Item = &str> 
 
 impl Session {
     pub async fn connect(&mut self, socket: &Path) -> Result<Connection, Status> {
+        self.invalidate_rpc();
         self.view.epoch += 1;
         self.view.choice = None;
         let normal = self.view.mode == Mode::Normal;
@@ -164,7 +206,7 @@ impl Session {
                 identity: conn.identity.clone(),
                 channel: conn.channel.clone(),
                 runtime: tokio::runtime::Handle::current(),
-                live: Arc::new(true.into()),
+                live: ConnectionToken::new(),
             });
             self.load_desktop(&mut conn).await?;
         }
@@ -631,10 +673,14 @@ impl Session {
         Ok(())
     }
 
-    async fn leave(&mut self, conn: &mut Connection) {
+    fn invalidate_rpc(&mut self) {
         if let Some(rpc) = self.view.rpc.take() {
-            rpc.live.store(false, std::sync::atomic::Ordering::Release);
+            rpc.live.expire();
         }
+    }
+
+    async fn leave(&mut self, conn: &mut Connection) {
+        self.invalidate_rpc();
         let clear = self.documents.hide(conn);
         let _ = timeout(
             Duration::from_millis(450),

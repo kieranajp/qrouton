@@ -70,3 +70,14 @@ pub fn checks(met: usize, total: usize) -> String {
         format!("{met} of {total} met")
     }
 }
+
+pub const SETTINGS_OFFLINE: &str =
+    "Disconnected. Your edits are still here. Waiting for the workbench to reconnect.";
+pub const SETTINGS_REPLACED: &str =
+    "The workbench restarted. Copy any edits you need, then discard and reload before saving.";
+pub const SETTINGS_UNCONFIRMED: &str =
+    "Save could not be confirmed. Check your changes, then reload or save again.";
+pub const SETTINGS_CONFLICT: &str =
+    "These settings changed elsewhere. Reload before editing again.";
+pub const SETTINGS_SAVED_REFRESH_FAILED: &str =
+    "Settings were saved. Reload to see the latest values.";
