@@ -4,8 +4,8 @@ use alacritty_terminal::{
     grid::{Dimensions, Scroll},
     index::{Column, Line, Point, Side},
     selection::{Selection, SelectionType},
-    term::Config,
-    vte::ansi::{Processor, Rgb},
+    term::{Config, TermMode},
+    vte::ansi::{Handler, NamedPrivateMode, PrivateMode, Processor, Rgb},
 };
 use qrouton_rpc::v1;
 use std::sync::{Arc, Mutex, mpsc};
@@ -345,16 +345,26 @@ impl Terminal {
         self.pane.started |= !out.data.is_empty();
         let mut screen = self.pane.screen.lock().unwrap();
         if out.reset {
+            let previous = *screen.term.mode();
             *screen = Screen {
                 announced: screen.announced,
                 ..Screen::new(screen.size)
             };
+            if !out.replay && out.modes.is_none() {
+                for (flag, mode) in [
+                    (TermMode::APP_CURSOR, NamedPrivateMode::CursorKeys),
+                    (TermMode::BRACKETED_PASTE, NamedPrivateMode::BracketedPaste),
+                ] {
+                    if previous.contains(flag) {
+                        screen.term.set_private_mode(PrivateMode::Named(mode));
+                    }
+                }
+            }
             self.pane.exit = None;
             self.acked = out.offset;
         }
         // A contiguous replay can resume in the middle of an escape sequence.
-        if out.replay
-            && (self.next.is_none() || out.reset)
+        if (out.reset || (out.replay && self.next.is_none()))
             && let Some(modes) = &out.modes
         {
             screen.parse(modes.as_bytes(), false, self.pane.ground);
@@ -444,8 +454,6 @@ mod tests {
 
     #[test]
     fn replay_restores_lost_modes_without_replies_or_crediting_the_prefix() {
-        use alacritty_terminal::term::TermMode;
-
         let mut t = terminal();
         t.control(&control("one", 1, 1, 80));
         for (offset, reset) in [(100, false), (200, true)] {
@@ -472,6 +480,51 @@ mod tests {
             let mode = *t.pane.screen.lock().unwrap().term.mode();
             assert!(!mode.contains(TermMode::BRACKETED_PASTE));
         }
+    }
+
+    #[test]
+    fn live_gaps_restore_paste_without_crediting_or_answering_the_prefix() {
+        let mut t = terminal();
+        t.control(&control("one", 1, 1, 80));
+        t.output(&chunk(0, b"old\x1b["));
+        let paste =
+            |t: &Terminal| crate::input::paste("x\ny", *t.pane.screen.lock().unwrap().term.mode());
+        for (i, modes) in [Some("\x1b[?1h\x1b[?2004h\x1b[6n"), None, Some("")]
+            .into_iter()
+            .enumerate()
+        {
+            let offset = ACK_STEP * (i as u64 + 1);
+            let out = v1::TerminalOutput {
+                reset: true,
+                modes: modes.map(String::from),
+                ..chunk(offset, b"2J\x1b[6n\x1b[")
+            };
+            let Output::Parsed { ack, replies, .. } = t.output(&out) else {
+                panic!("reset rejected")
+            };
+            assert_eq!(ack, None);
+            assert_eq!(replies, b"\x1b[1;3R");
+            assert_eq!(t.next, Some(offset + out.data.len() as u64));
+            assert_eq!(
+                t.pane
+                    .screen
+                    .lock()
+                    .unwrap()
+                    .term
+                    .mode()
+                    .contains(TermMode::APP_CURSOR),
+                i < 2
+            );
+            if i < 2 {
+                assert_eq!(paste(&t), b"\x1b[200~x\ny\x1b[201~");
+            } else {
+                assert_eq!(paste(&t), b"x\ry");
+            }
+        }
+        t.output(&chunk(t.next.unwrap(), b"?2004h"));
+        assert_eq!(paste(&t), b"\x1b[200~x\ny\x1b[201~");
+        t.output(&chunk(t.next.unwrap(), b"\x1b[?2004l"));
+        assert_eq!(paste(&t), b"x\ry");
     }
 
     #[test]
