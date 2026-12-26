@@ -1552,9 +1552,7 @@ fn overflow_tab_key_grows_at_ten_hidden_tabs_without_clipping_the_selection(
 }
 
 #[gpui::test]
-fn crowded_tabs_keep_overview_selection_and_failed_run_reachable_after_resize(
-    cx: &mut TestAppContext,
-) {
+fn overflow_keeps_the_leading_tabs_and_selection_and_flags_later_failures(cx: &mut TestAppContext) {
     use gpui::{px, size};
     let (_root, sender, cx) = setup(cx);
     cx.simulate_accessibility_activation();
@@ -1606,15 +1604,14 @@ fn crowded_tabs_keep_overview_selection_and_failed_run_reachable_after_resize(
                 "{id} clipped at {width}"
             );
         }
-        let failed_visible = cx.debug_bounds("failed-run").is_some();
-        if width >= 960. {
-            accessible(&strip, "Tab", "Refund tests failed");
+        assert!(cx.debug_bounds("failed-run").is_none());
+        for id in ["report-1", "report-2", "report-3"]
+            .into_iter()
+            .take(visible - 2)
+        {
+            assert!(cx.debug_bounds(id).is_some());
         }
-        let trigger = if failed_visible {
-            "More tabs"
-        } else {
-            "More tabs, including failed runs"
-        };
+        let trigger = "More tabs, including failed runs";
         let hidden = accessible(&strip, "Button", trigger)["description"]
             .as_str()
             .unwrap()
@@ -1629,12 +1626,10 @@ fn crowded_tabs_keep_overview_selection_and_failed_run_reachable_after_resize(
         for tab in &sender.0.borrow().surfaces.tabs {
             accessible(&menu, "MenuItem", &tab.label);
         }
-        if !failed_visible {
-            assert_eq!(
-                accessible(&menu, "MenuItem", "Refund tests")["description"],
-                "failed"
-            );
-        }
+        assert_eq!(
+            accessible(&menu, "MenuItem", "Refund tests")["description"],
+            "failed"
+        );
         tab_to(cx, "Report 14 on settlement and reconciliation");
         tree(cx);
         let last = cx.debug_bounds("menu-report-14").unwrap();
@@ -4089,6 +4084,49 @@ fn rail_sticker_clicks_leave_selection_alone_and_profiles_belong_to_the_context_
 }
 
 #[gpui::test]
+fn failed_and_waiting_tabs_keep_their_command_names_and_daemon_order(cx: &mut TestAppContext) {
+    use gpui::{px, size};
+    let (_, sender, cx) = setup(cx);
+    cx.simulate_accessibility_activation();
+    cx.simulate_resize(size(px(1908.), px(900.)));
+    sender.send_modify(|view| {
+        let tabs = &mut view.surfaces;
+        tabs.tabs = [
+            ("Overview", ""),
+            ("Build", "failed"),
+            ("Test", "waiting"),
+            ("Lint", "failed"),
+        ]
+        .into_iter()
+        .map(|(label, status)| Tab {
+            id: label.into(),
+            label: label.into(),
+            status: status.into(),
+            pinned: status.is_empty(),
+            kind: if status.is_empty() {
+                "overview"
+            } else {
+                "terminal"
+            }
+            .into(),
+            ..Default::default()
+        })
+        .collect();
+    });
+    for selected in ["Lint", "Build", "Test"] {
+        sender.send_modify(|view| view.surfaces.selected = selected.into());
+        cx.run_until_parked();
+        let strip = tree(cx);
+        accessible(&strip, "Tab", "Build failed");
+        accessible(&strip, "Tab", "Test waiting");
+        accessible(&strip, "Tab", "Lint failed");
+        let [build, test, lint] = ["tab-caption-Build", "tab-caption-Test", "tab-caption-Lint"]
+            .map(|id| cx.debug_bounds(id).unwrap());
+        assert!(build.right() < test.left() && test.right() < lint.left());
+    }
+}
+
+#[gpui::test]
 fn crowded_tabs_protect_the_active_caption_and_keep_moves_out_of_the_dropdown(
     cx: &mut TestAppContext,
 ) {
@@ -4152,6 +4190,23 @@ fn crowded_tabs_protect_the_active_caption_and_keep_moves_out_of_the_dropdown(
         }
         cx.simulate_keystrokes("escape");
     }
+    sender.send_modify(|view| {
+        let tabs = &mut view.surfaces;
+        let active = &mut tabs.tabs[23];
+        active.label = "Api".into();
+        active.badge = "P2".into();
+        tabs.selected = active.id.clone();
+    });
+    cx.run_until_parked();
+    accessible(&tree(cx), "Tab", "P2 Api");
+    let crowded = cx.debug_bounds("tab-caption-Api").unwrap().size.width;
+    sender.send_modify(|view| drop(view.surfaces.tabs.drain(1..23)));
+    cx.run_until_parked();
+    tree(cx);
+    assert_eq!(
+        crowded,
+        cx.debug_bounds("tab-caption-Api").unwrap().size.width
+    );
 }
 
 #[gpui::test]

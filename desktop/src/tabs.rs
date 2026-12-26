@@ -243,12 +243,6 @@ impl Strip {
     pub fn layout(view: &View, width: f32) -> Self {
         let tabs = &view.surfaces.tabs;
         let selected = view.selected_tab();
-        let essential = |i: &usize| tabs[*i].pinned || Some(tabs[*i].id.as_str()) == selected;
-        let failed = |i: &usize| tabs[*i].status == "failed";
-        let priority = (0..tabs.len())
-            .filter(|i| essential(i) || failed(i))
-            .count()
-            .min(5);
         let first = if tabs.iter().any(|t| t.pinned) {
             TAB_MIN
         } else {
@@ -257,41 +251,39 @@ impl Strip {
         let long_selection = tabs
             .iter()
             .any(|t| !t.pinned && Some(t.id.as_str()) == selected && t.label.chars().count() > 16);
-        let fits = |count: usize, shell_label: bool| {
+        let shell_label = width >= 500.;
+        let fits = |count: usize| {
             let menu = ui::tab_menu_width(tabs.len().saturating_sub(count));
             let others = count.saturating_sub(1) as f32 * (TAB_MIN + KEY_SMALL + TAB_GAP);
             let shell = if shell_label { 74. } else { KEY_SMALL };
-            let reserve = if long_selection && count > priority.max(2) {
+            let reserve = if long_selection && count > 2 {
                 TAB_CAPTION_MAX - 56.
             } else {
                 0.
             };
             first + others + reserve + menu + shell + PAD + TAB_CONTROL_GAP * 2. <= width
         };
-        let limit = |label| {
-            (2..=tabs.len().min(5))
-                .rev()
-                .find(|&n| fits(n, label))
-                .unwrap_or(2)
-        };
-        let shell_label = width >= 500. && (limit(true) >= priority || limit(true) == limit(false));
-        let limit = limit(shell_label);
-        let all = 0..tabs.len();
-        let rest = all.clone().filter(|i| !essential(i));
-        let mut visible: Vec<_> = all
-            .clone()
-            .filter(essential)
-            .chain(rest.clone().filter(failed))
-            .chain(rest.filter(|i| !failed(i)))
-            .take(limit)
-            .collect();
-        let hidden_failure = all.filter(failed).any(|i| !visible.contains(&i));
-        visible.sort_unstable();
+        let limit = (2..=tabs.len().min(5))
+            .rev()
+            .find(|&n| fits(n))
+            .unwrap_or(2);
+        let mut visible: Vec<_> = (0..tabs.len().min(limit)).collect();
+        if let Some(index) = tabs
+            .iter()
+            .position(|tab| Some(tab.id.as_str()) == selected)
+            && index >= limit
+        {
+            visible[limit - 1] = index;
+        }
+        let hidden_failure = tabs
+            .iter()
+            .enumerate()
+            .any(|(i, tab)| tab.status == "failed" && !visible.contains(&i));
         Self {
             visible,
             shell_label,
             hidden_failure,
-            compact_overview: !fits(tabs.len().min(2), shell_label),
+            compact_overview: !fits(tabs.len().min(2)),
         }
     }
 }

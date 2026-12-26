@@ -1149,11 +1149,8 @@ impl Control {
             .then_some(if tab.terminal { SHELL } else { PANEL });
         item.hover = None;
         let compact = tab.caption.is_empty() && matches!(tab.icon, TabIcon::Tree);
-        item.fixed_tab = matches!(tab.icon, TabIcon::Tree)
-            || (tab.terminal && tab.status.is_some())
-            || (tab.selected
-                && matches!(tab.icon, TabIcon::Shell)
-                && tab.caption.chars().count() <= 6);
+        item.fixed_tab =
+            matches!(tab.icon, TabIcon::Tree) || (tab.selected && tab.caption.chars().count() <= 6);
         let fixed = item.fixed_tab;
         item.content(|el| {
             let tone = tab.status.as_ref().map_or(DIM, |s| s.1.color());
@@ -1180,13 +1177,8 @@ impl Control {
                 TabIcon::Failed => symbol(Icon::Alert),
                 TabIcon::Done => symbol(Icon::Done),
             };
-            let caption = if tab.terminal {
-                tab.status.map_or(tab.caption, |s| sentence(&s.0))
-            } else {
-                tab.caption
-            };
             el.child(glyph)
-                .when(!compact, |d| d.child(tab_caption(caption)))
+                .when(!compact, |d| d.child(tab_caption(tab.caption)))
                 .when(tab.held, |d| d.child(icon(Icon::Split, BLUE)))
         })
     }
@@ -1194,6 +1186,7 @@ impl Control {
 
 fn tab_caption(caption: String) -> Div {
     div()
+        .debug_selector(|| format!("tab-caption-{caption}"))
         .min_w_0()
         .max_w(units(TAB_CAPTION_MAX))
         .truncate()
