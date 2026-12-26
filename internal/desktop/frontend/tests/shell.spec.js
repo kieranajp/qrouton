@@ -173,7 +173,7 @@ test("update button appears on push, copies command, links release page, and ope
       command: "brew upgrade --cask qrouton", url: "https://github.com/kieranajp/qrouton/releases/latest",
     }),
   );
-  const tools = page.locator(".tools button");
+  const tools = page.locator(".tools button:not([title^=Connect])");
   await expect(tools.nth(0)).toHaveText("Update to 1.4.0");
   await expect(tools.nth(1)).toHaveText("Settings");
 

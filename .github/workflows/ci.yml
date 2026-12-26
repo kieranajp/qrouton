@@ -117,7 +117,7 @@ jobs:
           cache-dependency-path: internal/desktop/frontend/package-lock.json
       - uses: ./.github/actions/setup-linux
         with:
-          extra-packages: protobuf-compiler libprotobuf-dev
+          extra-packages: protobuf-compiler libprotobuf-dev openssh-server
       - uses: actions/cache@v4
         with:
           path: |

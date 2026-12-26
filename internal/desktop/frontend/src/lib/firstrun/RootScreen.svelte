@@ -2,9 +2,11 @@
   import { DEFAULT_ROOT } from "../bridge/generated.js";
   import Button from "../core/Button.svelte";
   import TextField from "../forms/TextField.svelte";
+  import { machine } from "../machine/machine.svelte.js";
 
   /** @type {{root?: string, error?: string, onChoose?: () => void}} */
   let { root = $bindable(""), error = "", onChoose } = $props();
+  const machines = machine();
 </script>
 
 <h1>Where should sessions live?</h1>
@@ -16,7 +18,7 @@
 
 <TextField bind:value={root} valueVoice="literal">
   {#snippet trailing()}
-    <Button variant="secondary" onclick={onChoose}>Choose…</Button>
+    {#if !machines.view.host}<Button variant="secondary" onclick={onChoose}>Choose…</Button>{/if}
   {/snippet}
 </TextField>
 

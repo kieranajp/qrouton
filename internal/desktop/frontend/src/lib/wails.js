@@ -2,12 +2,20 @@
 // module fails silently in a webview with no console.
 import { Browser, Clipboard, Events } from "/wails/runtime.js";
 import { followWith } from "./follow.js";
-import { isAllowedURL } from "./urlpolicy.js";
+import { isAllowedURL, localPort } from "./urlpolicy.js";
 
 export { Call, Events } from "/wails/runtime.js";
 
-export const openURL = (url) =>
-  (isAllowedURL(url) ? Browser.OpenURL(url) : Promise.resolve()).catch(() => {});
+/** @type {(port: string) => boolean} */
+let elsewhere = () => false;
+/** Gives a link to localhost to handler, which answers whether it meant another machine. */
+export const onLocalLink = (handler) => (elsewhere = handler);
+
+export const openURL = (url) => {
+  const port = localPort(url);
+  if (port && elsewhere(port)) return Promise.resolve();
+  return (isAllowedURL(url) ? Browser.OpenURL(url) : Promise.resolve()).catch(() => {});
+};
 export const copyText = (text) => Clipboard.SetText(text);
 // A clipboard the webview refuses to read is an empty one, not a failed paste.
 export const clipboardText = () => Clipboard.Text().catch(() => "");

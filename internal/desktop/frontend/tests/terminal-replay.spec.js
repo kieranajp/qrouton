@@ -109,3 +109,23 @@ test("held replay keeps typing and other terminals working, and disposal abandon
   expect(await page.evaluate(() => fixture.lines(3)[0])).toBe("fresh");
   expect(await page.evaluate(() => fixture.terminals[3].replies)).toEqual(["\x1b[?1;2c"]);
 });
+
+// Catches a paste sent line by line after a replay whose output no longer holds the mode.
+test("a replay restores the modes its output no longer sets", async ({ page }) => {
+  await setup(page);
+  await page.evaluate(() => {
+    fixture.output(0, "\x1b[?2004h", 0);
+    fixture.output(0, "x".repeat(200), 400000, { replay: true, modes: "\x1b[?2004h" });
+    fixture.done(0);
+  });
+  await completed(page);
+  await page.evaluate(() => fixture.terminals[0].term.paste("one\ntwo"));
+  expect(await page.evaluate(() => fixture.terminals[0].replies)).toEqual(["\x1b[200~one\rtwo\x1b[201~"]);
+
+  await page.evaluate(() => {
+    fixture.output(0, "\x1b[?2004l", 0, { replay: true, modes: "\x1b[?2004h" });
+    fixture.done(0);
+  });
+  await completed(page, 2);
+  expect(await page.evaluate(() => fixture.terminals[0].term.modes.bracketedPasteMode)).toBe(false);
+});

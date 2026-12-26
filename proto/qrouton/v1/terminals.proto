@@ -148,6 +148,8 @@ message TerminalOutput {
   // live output that skips bytes the client never got.
   bool reset = 8;
   string lifetime = 9;
+  // What to draw before a replay's data, to restore modes set before it began.
+  optional string modes = 10;
 }
 
 message TerminalExit {

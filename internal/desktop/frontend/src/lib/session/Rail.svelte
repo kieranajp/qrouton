@@ -9,6 +9,7 @@
   import Menu from "../shell/Menu.svelte";
   import RailItem from "./RailItem.svelte";
   import { fitMenu } from "../menu.js";
+  import { machine } from "../machine/machine.svelte.js";
   import { cleanup, cycleSticker, reload, reorder, reveal, show, showDashboard, switchProfile, uncommitted, unload } from "../sessions.js";
   import { DASHBOARD_TITLE } from "../dashboard/dashboard.js";
   import {
@@ -216,6 +217,7 @@
   }
 
   let menu = $state(/** @type {{row: any, x: number, y: number} | null} */ (null));
+  const machines = machine();
   /** @type {import("../shell/menu.js").MenuItem[]} */
   const rowMenu = $derived([
     { label: "Reload", icon: "refresh", act: reloadRow },
@@ -226,7 +228,7 @@
       act: unloadRow,
       disabled: !sessions.find((row) => row.slug === menu?.row.slug)?.terminal,
     },
-    { label: "Reveal in Finder", icon: "worktree", act: revealRow },
+    ...(machines.view.host ? [] : [/** @type {const} */ ({ label: "Reveal in Finder", icon: "worktree", act: revealRow })]),
     "-",
     { label: "Clean up…", icon: "bin", tone: "destructive", act: askCleanup },
   ]);
