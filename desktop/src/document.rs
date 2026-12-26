@@ -450,6 +450,69 @@ impl Reader {
     }
 }
 
+pub(crate) struct ReaderController {
+    pub view: gpui::Entity<DocumentPane>,
+    workspace: Rc<std::cell::RefCell<Workspace>>,
+}
+
+pub(crate) struct DocumentPane {
+    owner: gpui::WeakEntity<Workbench>,
+    workspace: Rc<std::cell::RefCell<Workspace>>,
+}
+
+impl ReaderController {
+    pub fn new(cx: &mut Context<Workbench>) -> Self {
+        let main = cx.entity();
+        let workspace = Rc::new(std::cell::RefCell::new(Workspace::default()));
+        let view = cx.new(|cx: &mut Context<DocumentPane>| {
+            cx.observe(&main, |_, window, cx| {
+                if window.read(cx).view.selected_kind() == "document" {
+                    cx.notify();
+                }
+            })
+            .detach();
+            DocumentPane {
+                owner: main.downgrade(),
+                workspace: workspace.clone(),
+            }
+        });
+        Self { view, workspace }
+    }
+
+    pub fn query<T>(&self, action: impl FnOnce(&Workspace) -> T) -> T {
+        action(&self.workspace.borrow())
+    }
+    pub fn update<T>(&self, action: impl FnOnce(&mut Workspace) -> T) -> T {
+        action(&mut self.workspace.borrow_mut())
+    }
+}
+
+impl Render for DocumentPane {
+    fn render(&mut self, _: &mut gpui::Window, cx: &mut Context<Self>) -> impl IntoElement {
+        self.owner
+            .update(cx, |main, cx| {
+                let mut docs = div().flex().size_full().min_h_0().min_w_0();
+                let workspace = self.workspace.borrow();
+                workspace.measurement.begin();
+                let comparison = workspace.comparison(&main.view);
+                if let Some(id) = comparison {
+                    docs = docs
+                        .child(main.document(id, true, cx))
+                        .child(div().w(units(1.)).bg(rgb(LINE)));
+                }
+                if let Some(selected) = main.view.selected_tab() {
+                    docs = docs.child(main.document(
+                        selected,
+                        comparison.is_some() || main.work_width() < 500.,
+                        cx,
+                    ));
+                }
+                docs
+            })
+            .unwrap_or_else(|_| div())
+    }
+}
+
 #[derive(Default)]
 pub(crate) struct Workspace {
     measurement: viewport::Measurement,
@@ -600,7 +663,7 @@ const PATCH_GROW: f32 = 1.3;
 impl Workbench {
     pub fn compare(&mut self, id: &str, cx: &mut Context<Self>) {
         if self.visible_document(id) {
-            self.workspace.compare(id);
+            self.reader.workspace.borrow_mut().compare(id);
             self.reconcile_documents(cx);
             cx.notify();
         }
@@ -609,14 +672,21 @@ impl Workbench {
     pub(crate) fn can_toggle_patch(&self, id: &str) -> bool {
         self.visible_document(id)
             && self.editor.finding().is_none()
-            && self.workspace.readers.get(id).is_some_and(|r| {
-                let source = &r.source;
-                source.doc.format == "diff" && !source.files.is_empty() && source.doc.line == 0
-            })
+            && self
+                .reader
+                .workspace
+                .borrow()
+                .readers
+                .get(id)
+                .is_some_and(|r| {
+                    let source = &r.source;
+                    source.doc.format == "diff" && !source.files.is_empty() && source.doc.line == 0
+                })
     }
     pub(crate) fn document(&self, id: &str, compact: bool, cx: &mut Context<Self>) -> Div {
         self.count_draw(|counts| counts.reader += 1);
-        let Some(reader) = self.workspace.readers.get(id) else {
+        let workspace = self.reader.workspace.borrow();
+        let Some(reader) = workspace.readers.get(id) else {
             return div().flex_1().min_w_0().p_4().child(
                 self.view.document_errors.get(id).map_or_else(
                     || "Loading document…".into(),
@@ -637,7 +707,7 @@ impl Workbench {
         } else {
             path.to_owned()
         };
-        let held = self.workspace.kept(id);
+        let held = self.reader.workspace.borrow().kept(id);
         let mut bar = row()
             .id(format!("toolbar-{}\0{}", doc.source, doc.path))
             .flex_none()
@@ -752,7 +822,14 @@ impl Workbench {
         if patch && !source.files.is_empty() {
             body = body.child(diff::overview(reader, compact));
         }
-        if held && self.workspace.comparison(&self.view).is_none() {
+        if held
+            && self
+                .reader
+                .workspace
+                .borrow()
+                .comparison(&self.view)
+                .is_none()
+        {
             body = body.child(
                 small()
                     .px_4()
@@ -805,7 +882,7 @@ impl Workbench {
         compact: bool,
         cx: &mut Context<Self>,
     ) -> gpui::AnyElement {
-        let reader = &self.workspace.readers[id];
+        let reader = &self.reader.workspace.borrow().readers[id];
         let selected = self.view.selected_tab() == Some(id);
         let i = if selected { reader.source_line(i) } else { i };
         let source = &reader.source;
@@ -813,7 +890,13 @@ impl Workbench {
         let markdown = doc.format == "markdown";
         let patch = doc.format == "diff";
         let raw = reader.raw || doc.line > 0 || source.files.is_empty();
-        let measure = || self.workspace.measurement.line(&reader.scroll, i);
+        let measure = || {
+            self.reader
+                .workspace
+                .borrow()
+                .measurement
+                .line(id, &reader.scroll, i)
+        };
         if markdown && let Some(el) = self.review_line(id, i, compact, cx) {
             let disclosure = reader.structured() == Some(crate::artifacts::Kind::Audit)
                 && !reader.review.list
@@ -1162,7 +1245,7 @@ impl Workbench {
         cell: &crate::markdown::Cell,
         layout: &crate::markdown::Layout,
     ) -> Option<gpui::AnyElement> {
-        let reader = &self.workspace.readers[id];
+        let reader = &self.reader.workspace.borrow().readers[id];
         let reveal = &reader.reveal_hit;
         if let Some(offset) = reveal.get()
             && let Some(range) = cell.project(&(offset..offset + 1))
@@ -1215,17 +1298,18 @@ impl Workbench {
                 if this.composing()
                     || !this.visible_document(&target)
                     || !begin
-                        && !(this.workspace.dragging && this.workspace.reading() == Some(&target))
+                        && !(this.reader.workspace.borrow().dragging
+                            && this.reader.workspace.borrow().reading() == Some(&target))
                 {
                     return;
                 }
                 if begin {
                     this.dismiss(cx);
                     this.focus.focus(window, cx);
-                    this.workspace.focus(target.clone());
-                    this.workspace.dragging = true;
+                    this.reader.workspace.borrow_mut().focus(target.clone());
+                    this.reader.workspace.borrow_mut().dragging = true;
                 }
-                if let Some(reader) = this.workspace.readers.get_mut(&target) {
+                if let Some(reader) = this.reader.workspace.borrow_mut().readers.get_mut(&target) {
                     reader.drag_to(
                         cell.source_offset(index, true).unwrap_or(offset)..offset,
                         begin,
@@ -1253,7 +1337,7 @@ impl Workbench {
                         return;
                     }
                     this.dismiss(cx);
-                    this.workspace.focus(target.clone());
+                    this.reader.workspace.borrow_mut().focus(target.clone());
                     this.edit_menu(e.position, cx)
                 });
             })

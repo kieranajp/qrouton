@@ -21,7 +21,10 @@ impl Page {
     pub fn current(&self, w: &Workbench) -> bool {
         match self {
             Self::Brief(n) => {
-                w.view.selected_kind() == "overview" && !w.brief_closed && w.brief.revision == *n
+                let model = w.overview.read();
+                w.view.selected_kind() == "overview"
+                    && !model.brief_closed
+                    && model.brief.revision == *n
             }
             Self::Document(id, hash) => {
                 w.visible_document(id) && w.view.documents[id].hash == *hash
@@ -165,7 +168,7 @@ impl Workbench {
         cx: &Context<Self>,
     ) -> AnyElement {
         let brief = matches!(page, Page::Brief(_));
-        let interactive = !brief || self.brief.interactive(i);
+        let interactive = !brief || self.overview.read().brief.interactive(i);
         let id = match &page {
             Page::Brief(_) => format!("brief-line-{i}"),
             Page::Document(id, _) => format!("document-{id}-{i}"),

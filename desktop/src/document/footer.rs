@@ -16,7 +16,8 @@ impl Workbench {
         if self.view.selected_tab() != Some(id) {
             return None;
         }
-        let r = self.workspace.readers.get(id)?;
+        let workspace = self.reader.workspace.borrow();
+        let r = workspace.readers.get(id)?;
         let a = &r.source.artifact;
         let d = &r.source.doc;
         let edits = self.edits(d);

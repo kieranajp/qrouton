@@ -125,7 +125,10 @@ fn terminal_burst_many_documents_preserves_output_without_copying_the_workbench(
         assert!(session.publish(&views, Change::Structural));
         cx.run_until_parked();
     }
-    assert_eq!(root.read_with(cx, |w, _| w.workspace.reader_count()), 50);
+    assert_eq!(
+        root.read_with(cx, |w, _| w.reader.query(|ws| ws.reader_count())),
+        50
+    );
     let events = (0..4096).map(packet).collect::<Vec<_>>();
     let grid = root.read_with(cx, |w, cx| w.grids.get("provider", cx).unwrap());
     let _observe = cx.update(|_, cx| cx.observe(&grid, |_, _| count(|c| c.notifications += 1)));

@@ -35,9 +35,51 @@ impl Reader {
                 .is_some_and(|f| f.image.is_some() && !f.source)
     }
 }
+
+struct Raster {
+    session: String,
+    id: String,
+    source: String,
+    hash: String,
+    request: u32,
+    line: usize,
+}
+impl Raster {
+    fn install(
+        self,
+        view: &View,
+        workspace: &mut Workspace,
+        image: Option<Arc<gpui::RenderImage>>,
+    ) -> bool {
+        if view.chrome.slug != self.session
+            || view
+                .diagrams
+                .get(&self.id)
+                .is_none_or(|d| d.request != self.request)
+        {
+            return false;
+        }
+        let Some(reader) = workspace.readers.get_mut(&self.id) else {
+            return false;
+        };
+        let doc = &reader.source.doc;
+        if doc.source != self.source || doc.hash != self.hash {
+            return false;
+        }
+        let Some(frame) = reader.drawings.frames.get_mut(&self.line) else {
+            return false;
+        };
+        frame.image = image;
+        if frame.image.is_none() {
+            frame.failure = Some(strings::DIAGRAM_FAILED.into());
+        }
+        reader.scroll.remeasure();
+        workspace.visible(view, &self.id)
+    }
+}
 impl Workbench {
     pub(crate) fn sync_diagrams(&mut self, cx: &mut Context<Self>) {
-        for (id, r) in &mut self.workspace.readers {
+        for (id, r) in &mut self.reader.workspace.borrow_mut().readers {
             let a = &r.source.artifact;
             if a.diagrams.is_empty() {
                 continue;
@@ -62,10 +104,17 @@ impl Workbench {
                     frame.failure = Some(diagram.error.clone());
                 } else {
                     let renderer = cx.svg_renderer().clone();
-                    let id = id.clone();
+                    let target = Raster {
+                        session: self.view.chrome.slug.clone(),
+                        id: id.clone(),
+                        source: r.source.doc.source.clone(),
+                        hash: r.source.doc.hash.clone(),
+                        request: diagram.request,
+                        line,
+                    };
                     let diagram = diagram.clone();
-                    cx.spawn(async move |this, cx| {
-                        let request = diagram.request;
+                    let view = self.reader.view.downgrade();
+                    cx.spawn(async move |_, cx| {
                         let image = cx
                             .background_executor()
                             .spawn(async move {
@@ -80,20 +129,11 @@ impl Workbench {
                                     .ok()
                             })
                             .await;
-                        let _ = this.update(cx, |this, cx| {
-                            if this
-                                .view
-                                .diagrams
-                                .get(&id)
-                                .is_some_and(|d| d.request == request)
-                                && let Some(reader) = this.workspace.readers.get_mut(&id)
-                                && let Some(frame) = reader.drawings.frames.get_mut(&line)
-                            {
-                                frame.image = image;
-                                if frame.image.is_none() {
-                                    frame.failure = Some("Couldn’t display the diagram.".into());
-                                }
-                                reader.scroll.remeasure();
+                        let _ = view.update(cx, |pane, cx| {
+                            let visible = pane.owner.read_with(cx, |main, _| {
+                                target.install(&main.view, &mut pane.workspace.borrow_mut(), image)
+                            });
+                            if visible.unwrap_or(false) {
                                 cx.notify();
                             }
                         });
@@ -112,7 +152,7 @@ impl Workbench {
         compact: bool,
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
-        let r = &self.workspace.readers[id];
+        let r = &self.reader.workspace.borrow().readers[id];
         let block = r.source.artifact.diagrams.iter().find(|b| b.contains(&i))?;
         let start = block.start;
         let doc = &r.source.doc;
@@ -175,7 +215,7 @@ impl Workbench {
         let margin = if compact { 10. } else { READING_MARGIN - 12. };
         let pane = if full {
             self.width
-        } else if let Some(other) = self.workspace.comparison(&self.view) {
+        } else if let Some(other) = self.reader.workspace.borrow().comparison(&self.view) {
             let partner = if selected {
                 Some(other)
             } else {
@@ -316,15 +356,17 @@ impl Workbench {
         }
     }
     pub(crate) fn dismiss_diagram(&mut self) -> bool {
+        let mut workspace = self.reader.workspace.borrow_mut();
         self.view
             .selected_tab()
-            .and_then(|id| self.workspace.readers.get_mut(id))
+            .and_then(|id| workspace.readers.get_mut(id))
             .and_then(|r| r.drawings.full.take())
             .is_some()
     }
     pub(crate) fn expanded_diagram(&self, cx: &mut Context<Self>) -> Option<Div> {
         let id = self.view.selected_tab()?;
-        let r = self.workspace.readers.get(id)?;
+        let workspace = self.reader.workspace.borrow();
+        let r = workspace.readers.get(id)?;
         let line = r.drawings.full?;
         let frame = r.drawings.frames.get(&line)?;
         Some(
@@ -381,4 +423,30 @@ fn diagram_fit_keeps_tall_nodes_visible_and_preserves_intrinsic_width() {
     let full = fitted_size(500., 1000., 800., Some(600.));
     assert_eq!((full.width, full.height), (300., 600.));
     assert!(full.viewport >= full.height);
+}
+
+#[test]
+fn raster_for_an_old_hash_cannot_replace_the_new_diagram_at_the_same_line() {
+    let mut view = View::default();
+    view.diagrams.insert("tab".into(), Default::default());
+    let mut ws = Workspace::default();
+    let mut reader = Reader::new(Arc::new(Document {
+        hash: "new".into(),
+        format: "markdown".into(),
+        ..Default::default()
+    }));
+    reader.drawings.frames.insert(0, Frame::default());
+    ws.readers.insert("tab".into(), reader);
+    let finish = |hash: &str| Raster {
+        session: String::new(),
+        id: "tab".into(),
+        source: String::new(),
+        hash: hash.into(),
+        request: 0,
+        line: 0,
+    };
+    finish("old").install(&view, &mut ws, None);
+    assert!(ws.readers["tab"].drawings.frames[&0].failure.is_none());
+    finish("new").install(&view, &mut ws, None);
+    assert!(ws.readers["tab"].drawings.frames[&0].failure.is_some());
 }

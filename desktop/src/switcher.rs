@@ -198,10 +198,7 @@ impl Rail {
         }
         if let Some(entity) = self.owner.upgrade() {
             let main = entity.read(cx);
-            if main.view.chrome.slug.is_empty()
-                || main.view.selected_kind() == "overview"
-                || (changed && main.editor.switcher().is_some())
-            {
+            if main.view.chrome.slug.is_empty() || (changed && main.editor.switcher().is_some()) {
                 gpui::App::notify(cx, entity.entity_id());
             }
         }

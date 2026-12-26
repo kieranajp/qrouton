@@ -3723,7 +3723,8 @@ fn workbench_draw_measures_coalesced_terminal_wakes_and_session_changes(cx: &mut
                 assert!(sibling.0 > 0);
             } else {
                 assert_eq!(notifications.get(), 0);
-                assert_eq!(sibling.0, if accessible { timings.len() } else { 0 });
+                let visible = if accessible { timings.len() } else { 0 };
+                assert_eq!(sibling, (visible, 0, visible));
             }
         }
     }
@@ -3780,4 +3781,49 @@ fn outside_release_or_pressing_another_grid_stops_the_previous_drag(cx: &mut Tes
         assert!(empty, "outside release={outside}");
         cx.simulate_mouse_up(end, Left, Default::default());
     }
+}
+
+#[gpui::test]
+fn workbench_draw_repaints_cached_plan_progress_scale_and_agent_activity(cx: &mut TestAppContext) {
+    let (root, sender, cx) = setup(cx);
+    let read = |cx: &mut VisualTestContext| {
+        cx.run_until_parked();
+        root.read_with(cx, |w, _| w.draw_counts())
+    };
+    cx.simulate_resize(gpui::size(gpui::px(1600.), gpui::px(900.)));
+    sender.send_modify(|view| {
+        let doc = Arc::make_mut(view.documents.get_mut("plan").unwrap());
+        doc.kind = Some("PLAN".into());
+        doc.hash = "one".into();
+        doc.text = "# Release\n## Phase 1 — Setup\n### Verify\n- [ ] Ready".into();
+    });
+    let plan = read(cx);
+    assert!(plan.reader > 0);
+    sender.send_modify(|view| {
+        let doc = Arc::make_mut(view.documents.get_mut("plan").unwrap());
+        doc.text = doc.text.replace("[ ]", "[x]");
+        doc.hash = "two".into();
+    });
+    let progress = read(cx);
+    assert!(progress.reader > plan.reader);
+    assert_eq!(progress.overview, plan.overview);
+    sender.send_modify(|view| view.ui_scale = Some(125));
+    let scaled = read(cx);
+    assert!(scaled.reader > progress.reader);
+    assert!(scaled.rail > progress.rail);
+    sender.send_modify(|view| view.surfaces.tabs.clear());
+    let opened = read(cx);
+    assert!(opened.overview > scaled.overview);
+    sender.send_modify(|view| {
+        view.tree.nodes.push(AgentNode {
+            id: "active".into(),
+            run: "run".into(),
+            stage: "plan".into(),
+            state: "working".into(),
+            ..Default::default()
+        })
+    });
+    let activity = read(cx);
+    assert!(activity.overview > opened.overview);
+    assert_eq!(activity.reader, scaled.reader);
 }

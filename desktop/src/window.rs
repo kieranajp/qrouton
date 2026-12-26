@@ -1,6 +1,6 @@
 use crate::{
     commands::{Copied, Intent, Popup},
-    document::Workspace,
+    document::{ReaderController, Workspace},
     field::Editor,
     grid::Grids,
     input::Composition,
@@ -62,7 +62,7 @@ pub struct Workbench {
     pub(crate) width: f32,
     pub(crate) height: f32,
     pub(crate) answers: std::collections::HashMap<(String, String), crate::answers::Answers>,
-    pub(crate) workspace: Workspace,
+    pub(crate) reader: ReaderController,
     pub(crate) editor: Editor,
     pub(crate) editor_generation: u64,
     pub(crate) confirm: Option<crate::tabs::Confirmation>,
@@ -74,11 +74,8 @@ pub struct Workbench {
     pub(crate) menu_focus: ui::MenuFocus,
     pub(crate) menu_origin: Option<FocusHandle>,
     pub(crate) menu_point: Option<Point<Pixels>>,
-    pub(crate) agents: crate::overview::Activity,
-    pub(crate) overview_scroll: ScrollHandle,
+    pub(crate) overview: crate::overview::Overview,
     pub(crate) strip: crate::tabs::Strip,
-    pub(crate) brief_closed: bool,
-    pub(crate) brief: crate::overview::brief::Brief,
 }
 
 impl Workbench {
@@ -186,7 +183,7 @@ impl Workbench {
             width: 1120.,
             height: 680.,
             answers: Default::default(),
-            workspace: Workspace::default(),
+            reader: ReaderController::new(cx),
             editor: Editor::Closed,
             editor_generation: 0,
             confirm: None,
@@ -198,11 +195,8 @@ impl Workbench {
             menu_focus: Default::default(),
             menu_origin: None,
             menu_point: None,
-            agents: Default::default(),
-            overview_scroll: Default::default(),
+            overview: crate::overview::Overview::new(cx),
             strip: Default::default(),
-            brief_closed: false,
-            brief: Default::default(),
         };
         this.receive(view, cx);
         this
@@ -280,18 +274,9 @@ impl Workbench {
         self.rail.update(cx, |rail, _| {
             rail.reconcile(&self.view, &next, switched && connected, rows_changed)
         });
-        if reset
-            || self.view.tree != next.tree
-            || self.view.chrome.stages_live != next.chrome.stages_live
-            || self.view.chrome.session_summary != next.chrome.session_summary
-        {
-            self.agents.update(&next, reset);
-        }
-        if reset || self.view.chrome.session_brief != next.chrome.session_brief {
-            self.brief.update(next.chrome.session_brief.as_ref());
-        }
+        self.overview.reconcile(&self.view, &next, reset);
         if changed || reset {
-            self.workspace.cancel_advance();
+            self.reader.update(|ws| ws.cancel_advance());
         }
         if let Editor::Note { document, key, .. } = &self.editor
             && let Some(old) = self.view.documents.get(document)
@@ -363,14 +348,11 @@ impl Workbench {
             self.panes.end();
             self.dismiss(cx);
             self.warning = None;
-            self.workspace = Workspace::default();
+            self.reader.update(|ws| *ws = Workspace::default());
             self.copied = None;
             self.discarded_preedit |= !self.composition.marked.is_empty();
             self.composition = Composition::default();
             self.switching = None;
-            self.brief_closed = false;
-            self.brief.expanded = false;
-            self.overview_scroll = Default::default();
         } else if connected && let Some(pending) = self.switching.take() {
             self.dismiss(cx);
             if let Some(ChoiceResult::Rejected(reason)) = &self.view.choice {
@@ -391,11 +373,11 @@ impl Workbench {
         {
             self.popup = None;
         }
-        self.workspace.sync(&self.view);
+        self.reader.update(|ws| ws.sync(&self.view));
         self.sync_answers(cx);
         if let Editor::Note { document, key, .. } = &self.editor
             && (self.view.selected_tab() != Some(document)
-                || !self.workspace.note_visible(document, key))
+                || !self.reader.query(|ws| ws.note_visible(document, key)))
         {
             self.dismiss(cx);
         }
@@ -422,7 +404,7 @@ impl Workbench {
     }
 
     pub(crate) fn visible_document(&self, id: &str) -> bool {
-        self.workspace.visible(&self.view, id)
+        self.reader.query(|ws| ws.visible(&self.view, id))
     }
 
     pub(crate) fn reconcile_documents(&mut self, cx: &mut Context<Self>) {
@@ -435,7 +417,7 @@ impl Workbench {
         };
         self.strip = crate::tabs::Strip::layout(&self.view, tab_width);
         let wide = width >= COMPARISON;
-        self.workspace.layout(&self.view, wide);
+        self.reader.update(|ws| ws.layout(&self.view, wide));
         if let Some(Popup::Document { id, split }) = &self.popup
             && (!self.visible_document(id) || *split != self.comparing())
         {
@@ -452,6 +434,9 @@ impl Workbench {
     pub(crate) fn form_open(&self) -> bool {
         self.setup.is_some()
             || self.assembly.visible() && matches!(self.view.status, State::Connected)
+    }
+    pub(crate) fn showing_form(&self) -> bool {
+        self.form_open() && self.confirm.is_none()
     }
     pub(crate) fn field_blocked(&self) -> bool {
         self.form_open()
@@ -477,7 +462,7 @@ impl Workbench {
     }
     pub(crate) fn transition(&mut self, editor: Editor, cx: &mut Context<Self>) {
         if !matches!(editor, Editor::Closed) {
-            self.workspace.cancel_advance();
+            self.reader.update(|ws| ws.cancel_advance());
         }
         self.blur_note(cx);
         self.replace_editor(editor, cx);
@@ -486,7 +471,7 @@ impl Workbench {
         self.popup = None;
         self.confirm = None;
         if let Some(id) = self.editor.finding() {
-            self.workspace.find(id, "", 0);
+            self.reader.update(|ws| ws.find(id, "", 0));
         }
         self.discarded_preedit |= self.editor.composing();
         self.editor = editor;
@@ -570,7 +555,7 @@ impl Workbench {
             } else {
                 0.
             },
-            comparison: self.workspace.comparison_requested(&self.view),
+            comparison: self.reader.query(|ws| ws.comparison_requested(&self.view)),
         }
     }
     pub(crate) fn wide_rail(&self) -> bool {
@@ -624,11 +609,11 @@ impl Workbench {
             )
     }
     fn comparing(&self) -> bool {
-        self.workspace.comparison(&self.view).is_some()
+        self.reader.query(|ws| ws.comparison(&self.view).is_some())
     }
     pub(crate) fn activate(&mut self, target: Target, window: &mut Window, cx: &mut Context<Self>) {
         self.dismiss(cx);
-        self.workspace.blur();
+        self.reader.update(|ws| ws.blur());
         self.navigating = false;
         self.focus.focus(window, cx);
         if self.view.active != target.id {
@@ -640,7 +625,7 @@ impl Workbench {
             && !self.navigating
             && self.switching.is_none()
             && self.view.active == id
-            && self.workspace.reading().is_none()
+            && self.reader.query(|ws| ws.reading().is_none())
             && !self.searching()
             && self.confirm.is_none()
             && self.popup.is_none()
@@ -853,7 +838,7 @@ impl Workbench {
             .filter(|s| !s.is_empty())
             .unwrap_or(strings::CONVERSATION)
     }
-    fn session(&self, cx: &mut Context<Self>) -> Div {
+    fn session(&self, window: &Window, cx: &mut Context<Self>) -> Div {
         let selected = self.view.selected_tab().unwrap_or_default();
         let mut work = column()
             .flex_1()
@@ -876,25 +861,28 @@ impl Workbench {
             ])
             .overflow_hidden()
             .child(self.tabs(cx));
-        let room = self.work_width();
         match self.view.selected_kind() {
             "terminal" => {
                 work = work.children(self.grids.get(selected, cx));
             }
             "document" => {
-                let mut docs = div().flex().flex_1().min_h_0().min_w_0();
-                if let Some(id) = self.workspace.comparison(&self.view) {
-                    docs = docs
-                        .child(self.document(id, true, cx))
-                        .child(div().w(units(1.)).bg(rgb(LINE)));
-                }
-                work = work.child(docs.child(self.document(
-                    selected,
-                    self.comparing() || room < 500.,
-                    cx,
-                )));
+                work = work.child(
+                    div()
+                        .flex_1()
+                        .min_h_0()
+                        .min_w_0()
+                        .child(layout::pane(&self.reader.view, window)),
+                );
             }
-            "overview" => work = work.child(self.overview(room < 470., cx)),
+            "overview" => {
+                work = work.child(
+                    div()
+                        .flex_1()
+                        .min_h_0()
+                        .min_w_0()
+                        .child(layout::pane(&self.overview.view, window)),
+                )
+            }
             _ => work = work.child(div().p_4().child(strings::UNSUPPORTED)),
         }
         if self.stacked() {
@@ -995,7 +983,7 @@ impl Render for Workbench {
                     if let Some(input) = this.editor.field_mut() {
                         input.field.dragging = false;
                     }
-                    this.workspace.end_drag();
+                    this.reader.update(|ws| ws.end_drag());
                 }),
             );
         if cx.has_global::<crate::platform::NativeMenus>() {
@@ -1009,7 +997,7 @@ impl Render for Workbench {
             };
             window.set_window_title(&format!("{title} · Qrouton"));
         }
-        if self.form_open() && self.confirm.is_none() {
+        if self.showing_form() {
             let panel = if self.setup.is_some() {
                 self.setup_panel(window, cx)
             } else {
@@ -1059,7 +1047,7 @@ impl Render for Workbench {
                         ),
                     )
             }
-            State::Connected => detail = detail.child(self.session(cx)),
+            State::Connected => detail = detail.child(self.session(window, cx)),
         }
         if self.separate_frame() {
             root = root.child(crate::frame::header(

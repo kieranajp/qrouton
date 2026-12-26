@@ -220,8 +220,9 @@ impl Workbench {
         if field.composing() {
             return;
         }
-        self.workspace.cancel_advance();
-        let Some(r) = self.workspace.readers.get(document) else {
+        self.reader.workspace.borrow_mut().cancel_advance();
+        let workspace = self.reader.workspace.borrow();
+        let Some(r) = workspace.readers.get(document) else {
             return;
         };
         let d = &r.source.doc;
@@ -275,7 +276,8 @@ impl Workbench {
         let Editor::Note { document, key, .. } = &self.editor else {
             return;
         };
-        let Some(reader) = self.workspace.readers.get(document) else {
+        let workspace = self.reader.workspace.borrow();
+        let Some(reader) = workspace.readers.get(document) else {
             return;
         };
         let d = &reader.source.doc;
@@ -287,11 +289,13 @@ impl Workbench {
             return;
         }
         edits.commit(key);
+        drop(workspace);
         self.flush(&document.clone(), cx);
     }
 
     fn flush(&mut self, id: &str, cx: &mut Context<Self>) {
-        let Some(r) = self.workspace.readers.get(id) else {
+        let workspace = self.reader.workspace.borrow();
+        let Some(r) = workspace.readers.get(id) else {
             return;
         };
         let d = &r.source.doc;
@@ -318,12 +322,13 @@ impl Workbench {
                 .copied()
                 .unwrap_or_default(),
         ) {
+            drop(workspace);
             self.submit(id, Review::Save(text), cx);
         }
     }
 
     pub(crate) fn sync_answers(&mut self, cx: &mut Context<Self>) {
-        for r in self.workspace.readers.values() {
+        for r in self.reader.workspace.borrow().readers.values() {
             if r.source.artifact.kind == Some(Kind::Todo) {
                 self.answers
                     .entry(self.answer_key(&r.source.doc))
@@ -363,14 +368,15 @@ impl Workbench {
         } else if self.view.selected_tab() == Some(&id)
             && !self.searching()
             && self.switching.is_none()
-            && let Some(reader) = self.workspace.readers.get_mut(&id)
+            && let Some(reader) = self.reader.workspace.borrow_mut().readers.get_mut(&id)
         {
             reader.after_save();
         }
     }
 
     pub(crate) fn review_enabled(&self, id: &str, hash: &str, op: &Op) -> bool {
-        let Some(r) = self.workspace.readers.get(id) else {
+        let workspace = self.reader.workspace.borrow();
+        let Some(r) = workspace.readers.get(id) else {
             return false;
         };
         let d = &r.source.doc;
@@ -428,12 +434,12 @@ impl Workbench {
         window: &mut gpui::Window,
         cx: &mut Context<Self>,
     ) {
-        let r = &self.workspace.readers[&id];
-        let source = r.source.clone();
+        let (source, index, following) = self.reader.query(|ws| {
+            let r = &ws.readers[&id];
+            (r.source.clone(), r.review.index, r.progress())
+        });
         let d = &source.doc;
         let key = self.answer_key(d);
-        let index = r.review.index;
-        let following = r.progress();
         if let Op::CopyTask(line, text) = op {
             self.copy_with_feedback(text, Copied::Task(id, line), cx);
             return;
@@ -460,9 +466,16 @@ impl Workbench {
             self.dismiss(cx);
         }
         if !matches!(op, Op::Save) {
-            self.workspace.readers.get_mut(&id).unwrap().review.advance = None;
+            self.reader
+                .workspace
+                .borrow_mut()
+                .readers
+                .get_mut(&id)
+                .unwrap()
+                .review
+                .advance = None;
         }
-        self.workspace.focus(id.clone());
+        self.reader.workspace.borrow_mut().focus(id.clone());
         match op {
             Op::Pick(_) | Op::Note => {
                 let Some(item) = source.artifact.items.get(index) else {
@@ -480,8 +493,14 @@ impl Workbench {
                             choice
                         };
                     if !value.choice.is_empty() && value.choice != "open" {
-                        self.workspace.readers.get_mut(&id).unwrap().review.advance =
-                            Some(item.key.clone());
+                        self.reader
+                            .workspace
+                            .borrow_mut()
+                            .readers
+                            .get_mut(&id)
+                            .unwrap()
+                            .review
+                            .advance = Some(item.key.clone());
                     }
                     let edits = self.answers.entry(key).or_default();
                     edits.edit(&self.view.instance, d, item, value);
@@ -521,7 +540,13 @@ impl Workbench {
                         .entry(key)
                         .or_default()
                         .reapply(&self.view.instance, d, item);
-                    self.workspace.readers.get_mut(&id).unwrap().turn(i);
+                    self.reader
+                        .workspace
+                        .borrow_mut()
+                        .readers
+                        .get_mut(&id)
+                        .unwrap()
+                        .turn(i);
                     self.flush(&id, cx);
                 }
             }
@@ -530,7 +555,8 @@ impl Workbench {
                 self.flush(&id, cx);
             }
             op => {
-                let r = self.workspace.readers.get_mut(&id).unwrap();
+                let mut workspace = self.reader.workspace.borrow_mut();
+                let r = workspace.readers.get_mut(&id).unwrap();
                 let kind = source.artifact.kind;
                 let close = match op {
                     Op::List => kind == Some(Kind::Audit),
@@ -606,7 +632,10 @@ impl Workbench {
                 edits.message = Some("Sending…");
                 Some((
                     target.lifetime.clone(),
-                    Notice::new(d, &self.workspace.readers[id].source.artifact),
+                    Notice::new(
+                        d,
+                        &self.reader.workspace.borrow().readers[id].source.artifact,
+                    ),
                 ))
             }
             Review::Save(_) => None,

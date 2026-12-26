@@ -21,7 +21,7 @@ impl Workbench {
         )
     }
     fn finding_numbers(&self, id: &str, cx: &mut Context<Self>) -> Div {
-        let r = &self.workspace.readers[id];
+        let r = &self.reader.workspace.borrow().readers[id];
         let mut numbers = row().w_full().flex_wrap().gap(units(5.));
         let mut findings: Vec<_> = r.source.artifact.items.iter().enumerate().collect();
         findings.sort_by_key(|(_, item)| (item.key.len(), &item.key));
@@ -41,7 +41,7 @@ impl Workbench {
         numbers
     }
     fn task_card(&self, id: &str, n: usize, open: bool, cx: &mut Context<Self>) -> Div {
-        let r = &self.workspace.readers[id];
+        let r = &self.reader.workspace.borrow().readers[id];
         let doc = &r.source.doc;
         let item = &r.source.artifact.items[n];
         let i = item.lines.start;
@@ -131,7 +131,13 @@ impl Workbench {
                 body = body.child(
                     row()
                         .child(small().w(units(48.)).child(field.name.clone()))
-                        .child(self.workspace.measurement.line(&r.scroll, at))
+                        .child(
+                            self.reader
+                                .workspace
+                                .borrow()
+                                .measurement
+                                .line(id, &r.scroll, at),
+                        )
                         .child(content),
                 );
             }
@@ -146,7 +152,7 @@ impl Workbench {
         card
     }
     fn item_row(&self, id: &str, n: usize, margin: f32, cx: &mut Context<Self>) -> Div {
-        let r = &self.workspace.readers[id];
+        let r = &self.reader.workspace.borrow().readers[id];
         let a = &r.source.artifact;
         let item = &a.items[n];
         let i = item.lines.start;
@@ -206,7 +212,8 @@ impl Workbench {
         compact: bool,
         cx: &mut Context<Self>,
     ) -> Option<gpui::AnyElement> {
-        let r = self.workspace.readers.get(id)?;
+        let workspace = self.reader.workspace.borrow();
+        let r = workspace.readers.get(id)?;
         let a = &r.source.artifact;
         let doc = &r.source.doc;
         let margin = if compact { 12. } else { READING_MARGIN };
@@ -570,7 +577,7 @@ impl Workbench {
     }
 
     pub(super) fn review_fields(&self, id: &str, cx: &mut Context<Self>) -> Div {
-        let r = &self.workspace.readers[id];
+        let r = &self.reader.workspace.borrow().readers[id];
         let label = if r.source.artifact.kind == Some(Kind::Spec) {
             "Note, or an answer of your own"
         } else {

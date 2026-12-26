@@ -213,12 +213,16 @@ impl Workbench {
         let epoch = self.view.epoch;
         let selection = self.view.selection;
         let slug = self.view.chrome.slug.clone();
+        let overview;
         let scroll = match (&layer, &intent) {
             (Layer::Menu, _) => Some(&self.menu_scroll),
             (
                 Layer::Workbench,
                 Intent::Brief | Intent::Preview(..) | Intent::Agent(..) | Intent::Open(_),
-            ) => Some(&self.overview_scroll),
+            ) => {
+                overview = self.overview.read();
+                Some(&overview.scroll)
+            }
             _ => None,
         };
         let action = control.on_activate(cx.listener(
@@ -296,9 +300,9 @@ impl Workbench {
             Find => Intent::Find(
                 self.editor
                     .finding()
-                    .or_else(|| self.workspace.reading())
-                    .or_else(|| self.view.selected_tab())?
-                    .into(),
+                    .map(str::to_owned)
+                    .or_else(|| self.reader.query(|ws| ws.reading().map(str::to_owned)))
+                    .or_else(tab)?,
             ),
             Edit(cmd) => Intent::Edit(
                 match &self.popup {
@@ -388,7 +392,7 @@ impl Workbench {
             _ if !matches!(self.view.status, State::Connected) => false,
             Edit(at, cmd) => self.can_edit(at, *cmd),
             Review(id, hash, op) => self.review_enabled(id, hash, op),
-            Search(id, _) => self.workspace.has_matches(id),
+            Search(id, _) => self.reader.query(|ws| ws.has_matches(id)),
             _ => true,
         }
     }
@@ -412,21 +416,26 @@ impl Workbench {
                 view.can_close(id) && *to > 0 && (*to as usize) < view.surfaces.tabs.len()
             }
             Preview(rev, expanded) => {
+                let model = self.overview.read();
                 view.selected_kind() == "overview"
-                    && !self.brief_closed
-                    && self.brief.revision == *rev
-                    && self.brief.overflowing()
-                    && self.brief.expanded == *expanded
+                    && !model.brief_closed
+                    && model.brief.revision == *rev
+                    && model.brief.overflowing()
+                    && model.brief.expanded == *expanded
             }
-            Agent(rev, _) => view.selected_kind() == "overview" && *rev == self.agents.revision,
+            Agent(rev, _) => {
+                view.selected_kind() == "overview" && *rev == self.overview.read().agents.revision
+            }
             Open(path) => view.has_document(path),
-            CopyLink(url) => self.brief.has_link(url),
+            CopyLink(url) => self.overview.read().brief.has_link(url),
             DocumentMenu(id) | Find(id) => self.visible_document(id),
             Compare(id) | Copy(id) => {
                 matches!(&self.popup, Some(Popup::Document {id:target,..}) if target == id)
                     && self.visible_document(id)
             }
-            CopyCode(page @ Page::Brief(_), i) => page.current(self) && self.brief.interactive(*i),
+            CopyCode(page @ Page::Brief(_), i) => {
+                page.current(self) && self.overview.read().brief.interactive(*i)
+            }
             CopyCode(page, _) | CopyAddress(page, _) => page.current(self),
             CopyPath(id, path) => {
                 self.visible_document(id) && crate::document::path(&self.view.documents[id]) == path
@@ -525,7 +534,7 @@ impl Workbench {
             DocumentMenu(id) => {
                 self.popup = Some(Popup::Document {
                     id,
-                    split: self.workspace.comparison(&self.view).is_some(),
+                    split: self.reader.query(|ws| ws.comparison(&self.view).is_some()),
                 })
             }
             TabMenu(id) => {
@@ -535,12 +544,12 @@ impl Workbench {
             Edit(at, cmd) => self.edit(&at, cmd, cx),
             Select(id) => {
                 self.dismiss(cx);
-                self.workspace.blur();
+                self.reader.update(|ws| ws.blur());
                 self.dispatch(Action::Select(id), cx);
             }
             NewShell => {
                 self.dismiss(cx);
-                self.workspace.blur();
+                self.reader.update(|ws| ws.blur());
                 self.dispatch(Action::NewShell, cx);
             }
             Close(id) => self.close_tab(&id, cx),
@@ -549,9 +558,13 @@ impl Workbench {
                 self.popup = None;
                 self.dispatch(Action::Reorder(id, to), cx);
             }
-            Brief => self.brief_closed = !self.brief_closed,
-            Preview(_, expanded) => self.brief.expanded = !expanded,
-            Agent(_, toggle) => self.agents.toggle(toggle),
+            Brief => self
+                .overview
+                .update(|model| model.brief_closed = !model.brief_closed),
+            Preview(_, expanded) => self
+                .overview
+                .update(|model| model.brief.expanded = !expanded),
+            Agent(_, toggle) => self.overview.update(|model| model.agents.toggle(toggle)),
             Open(path) => {
                 self.popup = None;
                 self.dispatch(Action::OpenDocument(path, None), cx);
@@ -572,11 +585,19 @@ impl Workbench {
             CopyPath(id, path) => self.copy_with_feedback(path, Copied::Path(id), cx),
             CopyCode(page, i) => {
                 let code = match &page {
-                    Page::Brief(_) => self.brief.blocks.get(i).and_then(|b| b.copy.as_deref()),
-                    Page::Document(id, _) => self.workspace.code(id, i),
+                    Page::Brief(_) => self
+                        .overview
+                        .read()
+                        .brief
+                        .blocks
+                        .get(i)
+                        .and_then(|b| b.copy.clone()),
+                    Page::Document(id, _) => {
+                        self.reader.query(|ws| ws.code(id, i).map(str::to_owned))
+                    }
                 };
                 if let Some(code) = code {
-                    self.copy_with_feedback(code.to_owned(), Copied::Code(page, i), cx);
+                    self.copy_with_feedback(code, Copied::Code(page, i), cx);
                 }
             }
             CopyLink(url) | CopyAddress(_, url) => {
@@ -584,7 +605,7 @@ impl Workbench {
                 self.copy_with_feedback(url.clone(), Copied::Link(url), cx);
             }
             Review(id, _, op) => self.review_action(id, op, window, cx),
-            Patch(id, _, op) => self.workspace.patch(&id, op),
+            Patch(id, _, op) => self.reader.update(|ws| ws.patch(&id, op)),
             Search(_, step) => self.search(step, cx),
             EndFind(_) => self.dismiss(cx),
         }
@@ -597,7 +618,7 @@ impl Workbench {
             Destination::Blocked
         } else if self.searching() {
             Destination::Search(self.editor.finding().map(str::to_owned))
-        } else if let Some(id) = self.workspace.reading() {
+        } else if let Some(id) = self.reader.query(|ws| ws.reading().map(str::to_owned)) {
             Destination::Document(id.to_owned())
         } else if let Some(pane) = self.view.current() {
             Destination::Terminal(pane.target.clone())
@@ -745,10 +766,10 @@ impl Workbench {
             }
             Destination::Document(id) => {
                 if cmd == EditCommand::SelectAll {
-                    self.workspace.select_all(id);
+                    self.reader.update(|ws| ws.select_all(id));
                 }
                 if cmd == EditCommand::Copy
-                    && let Some(text) = self.workspace.selection(id)
+                    && let Some(text) = self.reader.query(|ws| ws.selection(id).map(str::to_owned))
                 {
                     cx.write_to_clipboard(ClipboardItem::new_string(text.to_owned()));
                 }
@@ -790,7 +811,8 @@ impl Workbench {
     }
     fn search(&mut self, step: isize, cx: &mut Context<Self>) {
         if let Editor::Find { field, document } = &self.editor {
-            self.workspace.find(document, field.text(), step);
+            self.reader
+                .update(|ws| ws.find(document, field.text(), step));
         }
         cx.notify();
     }
@@ -951,11 +973,11 @@ impl Workbench {
                     None => return,
                 },
             }
-        } else if self.workspace.reading().is_some() {
+        } else if self.reader.query(|ws| ws.reading().is_some()) {
             match key {
-                "escape" => self.workspace.blur(),
-                "pageup" => self.workspace.page(-1.),
-                "pagedown" => self.workspace.page(1.),
+                "escape" => self.reader.update(|ws| ws.blur()),
+                "pageup" => self.reader.update(|ws| ws.page(-1.)),
+                "pagedown" => self.reader.update(|ws| ws.page(1.)),
                 _ => (),
             }
             cx.notify();

@@ -307,6 +307,23 @@ mod tests {
     }
 
     #[gpui::test]
+    fn hidden_reader_stops_reporting_and_returning_republishes_its_visible_lines(
+        cx: &mut TestAppContext,
+    ) {
+        let mut w = ReviewWindow::open(cx);
+        w.push("first", TASKS);
+        assert!(!w.visible_lines().is_empty());
+        w.updates
+            .send_modify(|v| Arc::make_mut(v).surfaces.tabs[0].kind = "overview".into());
+        w.push("changed", TASKS);
+        assert!(w.visible_lines().is_empty());
+        w.updates
+            .send_modify(|v| Arc::make_mut(v).surfaces.tabs[0].kind = "document".into());
+        w.cx.run_until_parked();
+        assert!(!w.visible_lines().is_empty());
+    }
+
+    #[gpui::test]
     fn reader_reports_visible_prose_but_excludes_a_section_when_only_its_gap_fits(
         cx: &mut TestAppContext,
     ) {

@@ -185,3 +185,5 @@ pub const RESTART_FOLDERS: &str = "Restart to use the new folders";
 pub const RESTART_HINT: &str = "Finish or unload running agents and shells first.";
 pub const DISCARD_RELOAD: &str = "Discard and reload";
 pub const SAVE_CHANGES: &str = "Save changes";
+
+pub const DIAGRAM_FAILED: &str = "Couldn’t display the diagram.";

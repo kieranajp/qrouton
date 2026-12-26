@@ -1,6 +1,7 @@
 pub(crate) mod agents;
+use crate::session::{State, View};
 use agents::{Model, Stage};
-use std::time::SystemTime;
+use std::{cell::RefCell, rc::Rc, time::SystemTime};
 pub(crate) mod brief;
 use crate::{
     commands::{Intent, Layer},
@@ -82,6 +83,110 @@ fn tier(label: &str, content: Div, compact: bool) -> Div {
         .child(content.when(!compact, |d| d.flex_1()).min_w_0())
 }
 
+#[derive(Default)]
+pub(crate) struct Summary {
+    pub agents: Activity,
+    pub brief: brief::Brief,
+    pub brief_closed: bool,
+    pub scroll: gpui::ScrollHandle,
+}
+
+pub(crate) struct Overview {
+    pub view: gpui::Entity<Panel>,
+    model: Rc<RefCell<Summary>>,
+}
+
+pub(crate) struct Panel {
+    owner: gpui::WeakEntity<Workbench>,
+    model: Rc<RefCell<Summary>>,
+    generation: usize,
+    clock: Option<gpui::Task<()>>,
+}
+
+impl Overview {
+    pub fn new(cx: &mut Context<Workbench>) -> Self {
+        let main = cx.entity();
+        let model = Rc::new(RefCell::new(Summary::default()));
+        let view = cx.new(|cx: &mut Context<Panel>| {
+            cx.observe(&main, |panel, main, cx| {
+                let main = main.read(cx);
+                let view = &main.view;
+                if !main.showing_form()
+                    && matches!(view.status, State::Connected)
+                    && !view.chrome.slug.is_empty()
+                    && view.selected_kind() == "overview"
+                {
+                    cx.notify();
+                } else {
+                    panel.clock = None;
+                }
+            })
+            .detach();
+            Panel {
+                owner: main.downgrade(),
+                model: model.clone(),
+                generation: 0,
+                clock: None,
+            }
+        });
+        Self { view, model }
+    }
+
+    pub fn read(&self) -> std::cell::Ref<'_, Summary> {
+        self.model.borrow()
+    }
+
+    pub fn update(&self, action: impl FnOnce(&mut Summary)) {
+        action(&mut self.model.borrow_mut())
+    }
+
+    pub fn reconcile(&self, old: &View, next: &View, reset: bool) {
+        let mut model = self.model.borrow_mut();
+        if reset {
+            model.brief_closed = false;
+            model.brief.expanded = false;
+            model.scroll = Default::default();
+        }
+        if reset
+            || old.tree != next.tree
+            || old.chrome.stages_live != next.chrome.stages_live
+            || old.chrome.session_summary != next.chrome.session_summary
+        {
+            model.agents.update(next, reset);
+        }
+        if reset || old.chrome.session_brief != next.chrome.session_brief {
+            model.brief.update(next.chrome.session_brief.as_ref());
+        }
+    }
+}
+
+impl Render for Panel {
+    fn render(&mut self, _: &mut gpui::Window, cx: &mut Context<Self>) -> impl IntoElement {
+        self.clock.get_or_insert_with(|| {
+            cx.spawn(async move |this, cx| {
+                loop {
+                    cx.background_executor()
+                        .timer(std::time::Duration::from_secs(60))
+                        .await;
+                    if this.update(cx, |_, cx| cx.notify()).is_err() {
+                        break;
+                    }
+                }
+            })
+        });
+        self.generation += 1;
+        self.owner
+            .update(cx, |main, cx| {
+                column().size_full().child(main.overview(
+                    main.work_width() < 470.,
+                    self.generation,
+                    cx,
+                ))
+            })
+            .unwrap_or_else(|_| column())
+    }
+}
+
 impl Workbench {
     pub(crate) fn doc_link(
         &self,
@@ -135,19 +240,21 @@ impl Workbench {
         }
         docs
     }
-    pub(crate) fn overview(
+    fn overview(
         &self,
         compact: bool,
+        generation: usize,
         cx: &mut Context<Self>,
     ) -> impl IntoElement + use<> {
         self.count_draw(|counts| counts.overview += 1);
         let chrome = &self.view.chrome;
         let tree = &self.view.tree;
+        let model = self.overview.read();
         let mut body = column()
             .id("overview")
             .flex_1()
             .overflow_y_scroll()
-            .track_scroll(&self.overview_scroll)
+            .track_scroll(&model.scroll)
             .px(units(if compact { 20. } else { 40. }))
             .pt(units(26.))
             .pb(units(24.));
@@ -183,7 +290,7 @@ impl Workbench {
             }
             body = body.child(div().h(units(18.)).flex_none());
         }
-        if !self.brief.is_empty() {
+        if !model.brief.is_empty() {
             let elapsed = chrome
                 .session_brief
                 .as_ref()
@@ -192,7 +299,7 @@ impl Workbench {
             let header = row()
                 .justify_between()
                 .child(self.bind(
-                    Control::disclosure("brief", "Session brief", "Brief", !self.brief_closed),
+                    Control::disclosure("brief", "Session brief", "Brief", !model.brief_closed),
                     Intent::Brief,
                     cx,
                 ))
@@ -204,8 +311,8 @@ impl Workbench {
                 .border_t_1()
                 .border_color(rgb(LINE))
                 .child(header);
-            if !self.brief_closed {
-                block = block.child(self.brief_content(cx));
+            if !model.brief_closed {
+                block = block.child(self.brief_content(generation, cx));
             }
             body = body.child(block);
         }
@@ -407,8 +514,8 @@ impl Workbench {
         };
         let status = Status::agent(&node.state);
         let timing = agents::duration(node, now);
-        let expanded = self
-            .agents
+        let activity = &self.overview.read().agents;
+        let expanded = activity
             .details
             .contains(&(node.run.clone(), node.id.clone()));
         let mut row = column();
@@ -440,7 +547,7 @@ impl Workbench {
         row = row.child(self.bind(
             control,
             Intent::Agent(
-                self.agents.revision,
+                activity.revision,
                 Toggle::Detail(node.run.clone(), node.id.clone()),
             ),
             cx,
@@ -477,7 +584,8 @@ impl Workbench {
     ) -> gpui::Stateful<Div> {
         let now = SystemTime::now();
         let tree = &self.view.tree;
-        let activity = &self.agents;
+        let model = self.overview.read();
+        let activity = &model.agents;
         for (index, run) in activity.model.runs.iter().enumerate() {
             if index > 0 {
                 body = body.child(small().mt_2().child("Previous run"));

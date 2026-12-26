@@ -72,7 +72,7 @@ impl Workbench {
         id: &str,
         cx: &mut Context<Self>,
     ) -> Option<gpui::Stateful<Div>> {
-        let r = &self.workspace.readers[id];
+        let r = &self.reader.workspace.borrow().readers[id];
         let a = &r.source.artifact;
         if r.review.plain || !r.review.list || a.kind != Some(Kind::Spec) {
             return None;
@@ -116,7 +116,7 @@ impl Workbench {
         )
     }
     pub(super) fn question_heading(&self, id: &str, cx: &mut Context<Self>) -> Div {
-        let r = &self.workspace.readers[id];
+        let r = &self.reader.workspace.borrow().readers[id];
         let a = &r.source.artifact;
         let item = &a.items[r.review.index];
         let edits = self.edits(&r.source.doc);
@@ -168,7 +168,7 @@ impl Workbench {
             })
     }
     fn chapter_row(&self, id: &str, n: usize, margin: f32, cx: &mut Context<Self>) -> Div {
-        let r = &self.workspace.readers[id];
+        let r = &self.reader.workspace.borrow().readers[id];
         let a = &r.source.artifact;
         let page = a.screens[n];
         let (key, title, status, color) = r.chapter(page);
@@ -266,11 +266,11 @@ impl Workbench {
             .child(
                 div()
                     .child(self.document_control(id, entry, Op::At(n), cx))
-                    .child(
-                        self.workspace
-                            .measurement
-                            .line(&r.scroll, a.range(page).start),
-                    ),
+                    .child(self.reader.workspace.borrow().measurement.line(
+                        id,
+                        &r.scroll,
+                        a.range(page).start,
+                    )),
             )
     }
     pub(super) fn screen_line(
@@ -281,7 +281,7 @@ impl Workbench {
         expose: bool,
         cx: &mut Context<Self>,
     ) -> Option<gpui::AnyElement> {
-        let r = &self.workspace.readers[id];
+        let r = &self.reader.workspace.borrow().readers[id];
         let a = &r.source.artifact;
         let hidden = || Some(div().h_0().into_any_element());
         let block = &r.source.blocks[i];

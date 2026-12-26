@@ -135,7 +135,7 @@ impl Workbench {
         file: &File,
         cx: &mut Context<Self>,
     ) -> Div {
-        let r = &self.workspace.readers[id];
+        let r = &self.reader.workspace.borrow().readers[id];
         let collapsed = r.collapsed.contains(&file.start);
         let label = format!(
             "{} {}",
@@ -158,7 +158,7 @@ impl Workbench {
             .child(counts(file.plus, file.minus))
     }
     pub(super) fn patch_footer(&self, id: &str, compact: bool, cx: &mut Context<Self>) -> Div {
-        let r = &self.workspace.readers[id];
+        let r = &self.reader.workspace.borrow().readers[id];
         let action = |op| Intent::Patch(id.into(), r.source.doc.hash.clone(), op);
         let mut footer = row()
             .gap(units(KEY_GAP))

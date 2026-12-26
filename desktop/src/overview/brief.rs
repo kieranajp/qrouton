@@ -64,7 +64,7 @@ impl Brief {
 impl Workbench {
     pub(super) fn brief_links(&self, mut menu: Div, cx: &Context<Self>) -> Div {
         let mut seen = HashSet::new();
-        for block in self.brief.cells() {
+        for block in self.overview.read().brief.cells() {
             for (range, url) in &block.links {
                 if !seen.insert(url) {
                     continue;
@@ -90,9 +90,10 @@ impl Workbench {
         menu
     }
 
-    pub(super) fn brief_content(&self, cx: &mut Context<Self>) -> Div {
-        let revision = self.brief.revision;
-        let owner = cx.weak_entity();
+    pub(super) fn brief_content(&self, generation: usize, cx: &mut Context<Self>) -> Div {
+        let brief = &self.overview.read().brief;
+        let revision = brief.revision;
+        let owner = self.overview.view.downgrade();
         let mut content =
             column()
                 .w_full()
@@ -112,18 +113,22 @@ impl Workbench {
                             .count(),
                     };
                     let _ = owner.update(cx, |this, cx| {
-                        if this.brief.revision == revision && this.brief.measured != Some(measure) {
-                            this.brief.measured = Some(measure);
+                        let brief = &mut this.model.borrow_mut().brief;
+                        if this.generation == generation
+                            && brief.revision == revision
+                            && brief.measured != Some(measure)
+                        {
+                            brief.measured = Some(measure);
                             cx.notify();
                         }
                     });
                 });
-        for (i, block) in self.brief.blocks.iter().enumerate() {
+        for (i, block) in brief.blocks.iter().enumerate() {
             let gap = if i == 0 || block.well && block.copy.is_none() {
                 0.
             } else if block.level > 0 {
                 15.
-            } else if self.brief.blocks[i - 1].level > 0 {
+            } else if brief.blocks[i - 1].level > 0 {
                 3.
             } else {
                 6.
@@ -142,8 +147,8 @@ impl Workbench {
                 cx,
             ));
         }
-        let expanded = self.brief.expanded;
-        let overflow = self.brief.overflowing();
+        let expanded = brief.expanded;
+        let overflow = brief.overflowing();
         let mut preview = column()
             .w_full()
             .flex_none()

@@ -14,21 +14,27 @@ impl Measurement {
     pub fn select(&mut self, view: &View) {
         let selected = view
             .selected_tab()
-            .filter(|id| view.documents.contains_key(*id));
+            .filter(|id| view.selected_kind() == "document" && view.documents.contains_key(*id));
         if self.selected.as_deref() != selected {
             self.last.take();
             self.selected = selected.map(str::to_owned);
         }
     }
 
-    pub fn line(&self, scroll: &ListState, index: usize) -> impl IntoElement + use<> {
+    pub fn begin(&self) {
+        self.visible_lines.borrow_mut().clear();
+    }
+
+    pub fn line(&self, id: &str, scroll: &ListState, index: usize) -> impl IntoElement + use<> {
+        let selected = self.selected.as_deref() == Some(id);
         let visible = self.visible_lines.clone();
         let scroll = scroll.clone();
         gpui::canvas(
             |_, _, _| (),
             move |bounds, _, _, _| {
                 let viewport = scroll.viewport_bounds();
-                if bounds.size.height > px(0.)
+                if selected
+                    && bounds.size.height > px(0.)
                     && bounds.bottom() > viewport.top()
                     && bounds.top() < viewport.bottom()
                 {
@@ -41,7 +47,8 @@ impl Measurement {
     }
 
     fn measure(&self, window: &Workbench, id: &str) {
-        let Some(reader) = window.workspace.readers.get(id) else {
+        let workspace = window.reader.workspace.borrow();
+        let Some(reader) = workspace.readers.get(id) else {
             return;
         };
         if self.selected.as_deref() != Some(id) {
@@ -105,7 +112,12 @@ pub(super) fn observe(id: String, cx: &Context<Workbench>) -> impl IntoElement {
         |_, _, _| (),
         move |_, _, _, cx| {
             let _ = owner.read_with(cx, |window, _| {
-                window.workspace.measurement.measure(window, &id)
+                window
+                    .reader
+                    .workspace
+                    .borrow()
+                    .measurement
+                    .measure(window, &id)
             });
         },
     )

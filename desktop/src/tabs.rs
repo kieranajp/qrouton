@@ -259,7 +259,9 @@ impl Workbench {
             let tab = &tabs[index];
             let id = tab.id.clone();
             let selected = self.view.selected_tab() == Some(&id);
-            let held = self.workspace.comparison(&self.view) == Some(&id);
+            let held = self
+                .reader
+                .query(|ws| ws.comparison(&self.view) == Some(&id));
             let name = tab_name(&self.view, tab);
             let icon = if !name.badge.is_empty() {
                 TabIcon::Badge(name.badge.to_owned())
@@ -587,7 +589,7 @@ impl Workbench {
                 .w(units(320.))
                 .child(self.tab_menu(id, cx).flex_none()),
             Popup::Document { id, .. } => {
-                let split = if self.workspace.kept(id) {
+                let split = if self.reader.query(|ws| ws.kept(id)) {
                     strings::REMOVE_COMPARISON
                 } else {
                     strings::KEEP_BESIDE
