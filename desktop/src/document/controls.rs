@@ -58,8 +58,7 @@ impl Workbench {
         } else {
             answer.note
         };
-        let mut button =
-            Control::task_row(("review-line", i), item.title.clone(), detail, open, state);
+        let mut button = task_row(("review-line", i), item.title.clone(), detail, open, state);
         if (open || r.review.collapsed && r.review.index == n && r.task_group_line().is_none())
             && let Some(focus) = &r.review.focus
         {
@@ -115,8 +114,13 @@ impl Workbench {
                     .child(cell);
                 if well {
                     let copied = matches!(&self.copied,Some((Copied::Task(doc,line),_)) if doc==id && *line==at);
-                    let copy = Control::feedback(("copy-task", at), "Copy", "Copied", copied)
-                        .size(ui::KeySize::Small);
+                    let copy = Control::feedback(
+                        ("copy-task", at),
+                        strings::COPY,
+                        strings::COPIED,
+                        copied,
+                    )
+                    .size(ui::KeySize::Small);
                     content = content.child(self.document_control(
                         id,
                         copy,
@@ -158,7 +162,7 @@ impl Workbench {
         if n == 0 || a.items[n - 1].group != item.group {
             let (left, target) = a.group_target(a.impact_group(n));
             let caption = if left == 0 {
-                "Decided".into()
+                strings::DECIDED.into()
             } else {
                 format!("{left} to decide")
             };
@@ -182,7 +186,7 @@ impl Workbench {
             "defer" => "Deferred",
             _ => "",
         };
-        let mut button = Control::finding_row(
+        let mut button = finding_row(
             ("review-line", i),
             item.key.clone(),
             item.title.clone(),
@@ -521,7 +525,7 @@ impl Workbench {
                                     (title.trim(), why.trim().trim_end_matches(')'))
                                 });
                             let chosen = self.local(doc, item).choice == *letter;
-                            let option = Control::answer_option(
+                            let option = answer_option(
                                 ("answer-option", i),
                                 letter.clone(),
                                 caption.to_owned(),
@@ -642,4 +646,143 @@ fn finding_a_nested_task_selects_the_child_and_keeps_fenced_commands_inert() {
         "`make check`"
     );
     assert!(r.item().unwrap().field("Check").is_none());
+}
+
+pub fn answer_option(
+    id: impl Into<gpui::ElementId>,
+    key: String,
+    label: String,
+    recommendation: String,
+    selected: bool,
+) -> Control {
+    let style = if selected { SELECTED } else { STANDARD };
+    let option = Control::feature(id, format!("{key}. {label}")).quiet_when(selected);
+    option.content(|el| {
+        let mut caption = column()
+            .flex_1()
+            .min_w_0()
+            .gap(units(4.))
+            .child(PROSE.apply(div()).child(label));
+        if !recommendation.is_empty() {
+            caption = caption.child(small().child(format!("Recommended · {recommendation}")));
+        }
+        el.h_auto()
+            .min_h(units(50.))
+            .w_full()
+            .py(units(12.))
+            .px(units(14.))
+            .gap(units(14.))
+            .aria_selected(selected)
+            .justify_start()
+            .whitespace_normal()
+            .when(selected, |d| d.bg(rgb(SELECTION)))
+            .child(
+                mono(row())
+                    .flex_none()
+                    .size(units(KEY_SMALL))
+                    .justify_center()
+                    .rounded(units(RADIUS))
+                    .bg(rgb(style.face))
+                    .shadow(vec![gpui::BoxShadow::new(
+                        px(0.),
+                        px(style.depth),
+                        rgb(style.edge).into(),
+                    )])
+                    .text_color(rgb(style.label))
+                    .child(key),
+            )
+            .child(caption)
+    })
+}
+pub fn task_row(
+    id: impl Into<gpui::ElementId>,
+    label: String,
+    detail: String,
+    selected: bool,
+    task: ui::TaskState,
+) -> Control {
+    let name = match task {
+        ui::TaskState::Done => format!("Done · {label}"),
+        ui::TaskState::Skipped => format!("Not needed · {label}"),
+        ui::TaskState::Open => label.clone(),
+    };
+    let open = matches!(task, ui::TaskState::Open);
+    Control::feature(id, name).content(|el| {
+        el.h_auto()
+            .min_h(units(if open { 44. } else { 34. }))
+            .w_full()
+            .py(units(4.))
+            .px(units(14.))
+            .justify_start()
+            .whitespace_normal()
+            .aria_selected(selected)
+            .gap(units(13.))
+            .child(ui::checkbox(task).w(units(16.)).h(units(17.)))
+            .child(
+                PROSE
+                    .apply(div())
+                    .flex_1()
+                    .min_w_0()
+                    .line_height(units(21.))
+                    .text_color(rgb(if open { STANDARD.label } else { QUIET }))
+                    .when(open && selected, |d| {
+                        d.font_weight(FontWeight::SEMIBOLD).text_color(rgb(BRIGHT))
+                    })
+                    .when(matches!(task, ui::TaskState::Done), |d| d.line_through())
+                    .child(label),
+            )
+            .when(!detail.is_empty(), |d| {
+                d.aria_description(detail.clone()).child(
+                    small()
+                        .max_w(gpui::relative(0.45))
+                        .truncate()
+                        .text_color(rgb(DIM))
+                        .child(detail),
+                )
+            })
+    })
+}
+pub fn finding_row(
+    id: impl Into<gpui::ElementId>,
+    key: String,
+    title: String,
+    caption: &'static str,
+) -> Control {
+    Control::feature(id, format!("{key}    {title}")).content(|el| {
+        let tooltip: gpui::SharedString = title.clone().into();
+        el.w_full()
+            .h(units(36.))
+            .px(units(14.))
+            .gap(units(10.))
+            .tooltip(move |_, cx| cx.new(|_| ui::Tooltip(tooltip.clone())).into())
+            .child(
+                BODY.apply(mono(div()))
+                    .flex_none()
+                    .min_w(units(24.))
+                    .text_color(rgb(DIM))
+                    .child(key),
+            )
+            .child(
+                PROSE
+                    .apply(div())
+                    .flex_1()
+                    .min_w_0()
+                    .truncate()
+                    .when(!caption.is_empty(), |d| d.text_color(rgb(QUIET)))
+                    .child(title),
+            )
+            .when(!caption.is_empty(), |d| {
+                d.aria_description(caption).child(
+                    BODY.apply(div())
+                        .flex_none()
+                        .text_color(rgb(if caption == "Accepted" {
+                            ACCENT_TEXT
+                        } else {
+                            DIM
+                        }))
+                        .child(caption),
+                )
+            })
+            .child(icon(Icon::Right, QUIET).size(units(13.)))
+    })
 }

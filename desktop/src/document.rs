@@ -2,6 +2,8 @@ mod diff;
 use crate::markdown::{Block, Marks, Page};
 pub(crate) use diff::Patch;
 mod controls;
+pub use controls::{answer_option, finding_row, task_row};
+pub use screens::chapter;
 mod diagrams;
 mod footer;
 mod review;
@@ -686,7 +688,11 @@ impl Workbench {
                         self.bind(
                             Control::icon(
                                 format!("copy-path-{id}"),
-                                if copied_path { "Copied" } else { "Copy path" },
+                                if copied_path {
+                                    strings::COPIED
+                                } else {
+                                    "Copy path"
+                                },
                                 ActionIcon::Copy(copied_path),
                                 None,
                             )
@@ -714,7 +720,11 @@ impl Workbench {
                     self.bind(
                         Control::icon(
                             format!("more-{id}"),
-                            if copied { "Copied" } else { strings::MORE },
+                            if copied {
+                                strings::COPIED
+                            } else {
+                                strings::MORE
+                            },
                             if copied {
                                 ActionIcon::Copy(true)
                             } else {

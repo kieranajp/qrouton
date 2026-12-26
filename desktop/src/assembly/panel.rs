@@ -1,10 +1,11 @@
 use super::*;
+use crate::strings;
 use crate::{
     picker::id,
     theme::*,
     ui::{Action, Button, Control, KeySize},
 };
-use gpui::{Animation, AnimationExt, Div, Role, div, rgb, rgba};
+use gpui::{Animation, AnimationExt, Div, div, rgb};
 
 fn bind(
     cx: &mut Context<Dialog>,
@@ -224,10 +225,10 @@ impl Dialog {
                     .child(self.ticket.clone()),
             );
             if self.fetching {
-                line = line.child("Loading…");
+                line = line.child(strings::LOADING);
             } else {
                 if !self.ticket_error.is_empty() {
-                    line = line.child(button(cx, "ticket-retry", "Try again", |d, cx| {
+                    line = line.child(button(cx, "ticket-retry", strings::TRY_AGAIN, |d, cx| {
                         d.fetch(d.ticket.clone(), cx)
                     }));
                 }
@@ -578,7 +579,7 @@ impl Dialog {
                     } else {
                         "Repositories"
                     }))
-                    .child(button(cx, "repos-refresh", "Refresh", |d, cx| {
+                    .child(button(cx, "repos-refresh", strings::REFRESH, |d, cx| {
                         d.repos.refresh_error.clear();
                         d.call(
                             |rpc| async move {
@@ -634,7 +635,7 @@ impl Dialog {
             list = list.child(small().child(if self.query.is_empty() {
                 "No cached repositories. Add an organisation in Settings or refresh."
             } else {
-                "No matches"
+                strings::NO_MATCHES
             }));
         }
         for (i, id) in available.into_iter().enumerate() {
@@ -668,11 +669,11 @@ impl Dialog {
 
     fn label(&self) -> &'static str {
         if self.guiding() {
-            "Switch to guided"
+            strings::SWITCH_GUIDED
         } else if self.picker.is_some() {
-            "Add repositories"
+            strings::ADD_REPOSITORIES
         } else {
-            "New session"
+            strings::NEW_SESSION
         }
     }
 
@@ -681,9 +682,9 @@ impl Dialog {
             .gap(units(14.))
             .p(units(40.))
             .child(title(if self.picker.is_some() {
-                "Adding repositories"
+                strings::ADDING_REPOSITORIES
             } else {
-                "Creating session"
+                strings::CREATING_SESSION
             }))
             .child(mono(small()).child(self.slug().to_owned()));
         if self.window_close.is_some() {
@@ -719,14 +720,14 @@ impl Dialog {
 
     fn footer(&self, cx: &mut Context<Self>) -> Div {
         let action = if self.uncertain {
-            "Check again"
+            strings::CHECK_AGAIN
         } else if self.finished {
-            "Close"
+            strings::CLOSE
         } else if !self.ready {
             if self.seed.generation > 0 {
                 "Reconnect draft"
             } else {
-                "Try again"
+                strings::TRY_AGAIN
             }
         } else if self.ask_for_summary {
             "Copy request"
@@ -765,7 +766,7 @@ impl Dialog {
                 cx,
                 Control::button(
                     "assembly-back",
-                    if back { "Back" } else { "Cancel" },
+                    if back { strings::BACK } else { strings::CANCEL },
                     Button::Neutral,
                 )
                 .track(&self.safe),
@@ -797,11 +798,7 @@ impl Render for Dialog {
         let shelf =
             self.busy.is_none() && !self.ask_for_summary && !self.finished && !self.uncertain;
         let narrow = window.viewport_size().width < pixels(window, 790.);
-        let mut main = column()
-            .bg(rgb(PANEL))
-            .border_b(units(6.))
-            .border_color(rgb(MENU))
-            .rounded(units(3.))
+        let mut main = crate::ui::raised_panel()
             .w(units(544.))
             .max_w_full()
             .flex_1();
@@ -809,17 +806,17 @@ impl Render for Dialog {
             main = main.child(self.working());
         } else if let Some(busy) = self.busy {
             main = main.child(div().p(units(40.)).child(match busy {
-                Busy::Loading => "Loading…",
+                Busy::Loading => strings::LOADING,
                 Busy::Closing => "Closing…",
                 _ => "Checking…",
             }));
         } else {
             let form = if self.uncertain {
                 column()
-                    .child(title("Checking session creation"))
+                    .child(title(strings::CHECK_CREATION))
                     .child(self.slug().to_owned())
             } else if self.finished {
-                column().child(title("Session saved"))
+                column().child(title(strings::SESSION_SAVED))
             } else if self.picker.is_some() {
                 self.picker(cx)
             } else if self.agent_step {
@@ -858,34 +855,22 @@ impl Render for Dialog {
             main = main.child(self.footer(cx));
         }
         let wide = shelf && !narrow;
-        div()
-            .absolute()
-            .inset_0()
-            .occlude()
-            .bg(rgba(0x00000066))
-            .flex()
-            .items_center()
-            .justify_center()
-            .p(units(12.))
-            .child(
-                row()
-                    .id("assembly")
-                    .role(Role::Dialog)
-                    .aria_label(self.label())
-                    .gap_0()
-                    .items_stretch()
-                    .rounded(units(10.))
-                    .shadow_lg()
-                    .w(units(if wide { 940. } else { 560. }))
-                    .max_w_full()
-                    .h(units(540.))
-                    .max_h_full()
-                    .p(units(8.))
-                    .bg(rgb(CHROME))
-                    .child(main)
-                    .when(wide, |el| {
-                        el.child(self.shelf(cx).w(units(380.)).flex_none())
-                    }),
-            )
+        crate::ui::scrim().items_center().p(units(12.)).child(
+            crate::ui::dialog(row(), "assembly", self.label())
+                .gap_0()
+                .items_stretch()
+                .rounded(units(DIALOG_RADIUS))
+                .shadow_lg()
+                .w(units(if wide { 940. } else { 560. }))
+                .max_w_full()
+                .h(units(540.))
+                .max_h_full()
+                .p(units(8.))
+                .bg(rgb(CHROME))
+                .child(main)
+                .when(wide, |el| {
+                    el.child(self.shelf(cx).w(units(380.)).flex_none())
+                }),
+        )
     }
 }

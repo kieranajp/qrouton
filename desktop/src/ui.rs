@@ -1,3 +1,4 @@
+use crate::strings;
 mod menu;
 pub(crate) use menu::MenuFocus;
 mod session;
@@ -560,7 +561,16 @@ impl Control {
             fixed_tab: false,
         }
     }
-    fn content(mut self, f: impl FnOnce(Stateful<Div>) -> Stateful<Div>) -> Self {
+    pub(crate) fn feature(id: impl Into<ElementId>, name: impl Into<gpui::SharedString>) -> Self {
+        Self::new(id, name, Role::Button)
+    }
+    pub(crate) fn quiet_when(mut self, selected: bool) -> Self {
+        if selected {
+            self.hover = None;
+        }
+        self
+    }
+    pub(crate) fn content(mut self, f: impl FnOnce(Stateful<Div>) -> Stateful<Div>) -> Self {
         self.body = f(self.body);
         self
     }
@@ -575,7 +585,7 @@ impl Control {
         }
     }
     pub fn disabled(self) -> Action {
-        self.content(|el| el.aria_description("Unavailable").opacity(0.40))
+        self.content(|el| el.aria_description(strings::UNAVAILABLE).opacity(0.40))
             .inert()
     }
     pub(crate) fn inert(self) -> Action {
@@ -613,101 +623,6 @@ impl Control {
             false,
         );
         item
-    }
-    pub fn answer_option(
-        id: impl Into<ElementId>,
-        key: String,
-        label: String,
-        recommendation: String,
-        selected: bool,
-    ) -> Self {
-        let style = if selected { SELECTED } else { STANDARD };
-        let mut option = Self::new(id, format!("{key}. {label}"), Role::Button);
-        if selected {
-            option.hover = None;
-        }
-        option.content(|el| {
-            let mut caption = column()
-                .flex_1()
-                .min_w_0()
-                .gap(units(4.))
-                .child(PROSE.apply(div()).child(label));
-            if !recommendation.is_empty() {
-                caption = caption.child(small().child(format!("Recommended · {recommendation}")));
-            }
-            el.h_auto()
-                .min_h(units(50.))
-                .w_full()
-                .py(units(12.))
-                .px(units(14.))
-                .gap(units(14.))
-                .aria_selected(selected)
-                .justify_start()
-                .whitespace_normal()
-                .when(selected, |d| d.bg(rgb(SELECTION)))
-                .child(
-                    mono(row())
-                        .flex_none()
-                        .size(units(KEY_SMALL))
-                        .justify_center()
-                        .rounded(units(RADIUS))
-                        .bg(rgb(style.face))
-                        .shadow(vec![gpui::BoxShadow::new(
-                            px(0.),
-                            px(style.depth),
-                            rgb(style.edge).into(),
-                        )])
-                        .text_color(rgb(style.label))
-                        .child(key),
-                )
-                .child(caption)
-        })
-    }
-    pub fn agent_row(
-        id: String,
-        name: String,
-        open: bool,
-        label: String,
-        status: String,
-        time: String,
-        stage: Option<u32>,
-    ) -> Self {
-        let group = stage.is_some() && !status.is_empty();
-        Self::new(id, name, Role::Button).content(|d| {
-            d.aria_expanded(open)
-                .px_0()
-                .h_auto()
-                .w_full()
-                .min_h(units(if group {
-                    36.
-                } else if stage.is_some() {
-                    20.
-                } else {
-                    26.
-                }))
-                .when_some(stage, |d, color| {
-                    d.child(div().flex_none().size(units(8.)).bg(rgb(color)))
-                })
-                .child(
-                    div()
-                        .min_w_0()
-                        .flex_1()
-                        .flex()
-                        .items_center()
-                        .overflow_hidden()
-                        .text_color(rgb(if stage.is_some() { BRIGHT } else { ON_KEY }))
-                        .child(div().truncate().child(label))
-                        .when(!status.is_empty(), |d| {
-                            d.child(small().ml(units(4.)).child(status))
-                        }),
-                )
-                .when(!time.is_empty(), |d| {
-                    d.child(CODE.apply(mono(small())).child(time))
-                })
-                .when(group || open, |d| {
-                    d.child(icon(if open { Icon::Down } else { Icon::Right }, QUIET))
-                })
-        })
     }
     pub fn section_toggle(
         id: impl Into<ElementId>,
@@ -778,109 +693,12 @@ impl Control {
                 } else {
                     TaskState::Open
                 }))
-                .child(div().flex_1().min_w_0().truncate().child(label))
+                .child(div().min_w_0().truncate().child(label))
         })
     }
 
     pub fn follow(selected: bool) -> Self {
-        Self::new("follow", "Follow", Role::Button).content(|d| {
-            d.px(units(4.))
-                .aria_selected(selected)
-                .child(checkbox(if selected {
-                    TaskState::Done
-                } else {
-                    TaskState::Open
-                }))
-                .child("Follow")
-        })
-    }
-    pub fn chapter(
-        id: impl Into<ElementId>,
-        name: String,
-        label: String,
-        caption: String,
-        detail: String,
-        status: String,
-        progress: Option<bool>,
-    ) -> Self {
-        Self::new(id, name, Role::Button).content(|d| {
-            d.w_full()
-                .h_auto()
-                .min_h(units(44.))
-                .px(units(14.))
-                .py(units(8.))
-                .whitespace_normal()
-                .gap(units(12.))
-                .justify_start()
-                .when(!label.is_empty(), |d| {
-                    d.child(mono(small()).min_w(units(24.)).child(label))
-                })
-                .child(
-                    column()
-                        .flex_1()
-                        .child(PROSE.apply(div()).child(caption))
-                        .when(!detail.is_empty(), |d| d.child(small().child(detail))),
-                )
-                .children(progress.map(|met| {
-                    div()
-                        .size(units(8.))
-                        .flex_none()
-                        .when(met, |d| d.bg(rgb(GREEN)))
-                        .when(!met, |d| d.border_1().border_color(rgb(QUIET)))
-                }))
-                .when(!status.is_empty(), |d| {
-                    d.child(small().flex_none().child(status))
-                })
-                .child(icon(Icon::Right, QUIET))
-        })
-    }
-    pub fn task_row(
-        id: impl Into<ElementId>,
-        label: String,
-        detail: String,
-        selected: bool,
-        task: TaskState,
-    ) -> Self {
-        let name = match task {
-            TaskState::Done => format!("Done · {label}"),
-            TaskState::Skipped => format!("Not needed · {label}"),
-            TaskState::Open => label.clone(),
-        };
-        let open = matches!(task, TaskState::Open);
-        Self::new(id, name, Role::Button).content(|el| {
-            el.h_auto()
-                .min_h(units(if open { 44. } else { 34. }))
-                .w_full()
-                .py(units(4.))
-                .px(units(14.))
-                .justify_start()
-                .whitespace_normal()
-                .aria_selected(selected)
-                .gap(units(13.))
-                .child(checkbox(task).w(units(16.)).h(units(17.)))
-                .child(
-                    PROSE
-                        .apply(div())
-                        .flex_1()
-                        .min_w_0()
-                        .line_height(units(21.))
-                        .text_color(rgb(if open { STANDARD.label } else { QUIET }))
-                        .when(open && selected, |d| {
-                            d.font_weight(FontWeight::SEMIBOLD).text_color(rgb(BRIGHT))
-                        })
-                        .when(matches!(task, TaskState::Done), |d| d.line_through())
-                        .child(label),
-                )
-                .when(!detail.is_empty(), |d| {
-                    d.aria_description(detail.clone()).child(
-                        small()
-                            .max_w(gpui::relative(0.45))
-                            .truncate()
-                            .text_color(rgb(DIM))
-                            .child(detail),
-                    )
-                })
-        })
+        Self::checkbox_row("follow", strings::FOLLOW, selected).content(|d| d.px(units(4.)))
     }
     pub(crate) fn location(id: impl Into<ElementId>, path: String) -> Self {
         Self::new(id, format!("Copy {path}"), Role::Button)
@@ -890,50 +708,6 @@ impl Control {
                 false,
             )
             .size(KeySize::Small)
-    }
-    pub fn finding_row(
-        id: impl Into<ElementId>,
-        key: String,
-        title: String,
-        caption: &'static str,
-    ) -> Self {
-        Self::new(id, format!("{key}    {title}"), Role::Button).content(|el| {
-            let tooltip: gpui::SharedString = title.clone().into();
-            el.w_full()
-                .h(units(36.))
-                .px(units(14.))
-                .gap(units(10.))
-                .tooltip(move |_, cx| cx.new(|_| Tooltip(tooltip.clone())).into())
-                .child(
-                    BODY.apply(mono(div()))
-                        .flex_none()
-                        .min_w(units(24.))
-                        .text_color(rgb(DIM))
-                        .child(key),
-                )
-                .child(
-                    PROSE
-                        .apply(div())
-                        .flex_1()
-                        .min_w_0()
-                        .truncate()
-                        .when(!caption.is_empty(), |d| d.text_color(rgb(QUIET)))
-                        .child(title),
-                )
-                .when(!caption.is_empty(), |d| {
-                    d.aria_description(caption).child(
-                        BODY.apply(div())
-                            .flex_none()
-                            .text_color(rgb(if caption == "Accepted" {
-                                ACCENT_TEXT
-                            } else {
-                                DIM
-                            }))
-                            .child(caption),
-                    )
-                })
-                .child(icon(Icon::Right, QUIET).size(units(13.)))
-        })
     }
     pub fn finding_number(
         id: impl Into<ElementId>,
@@ -948,7 +722,11 @@ impl Control {
         };
         let square = label.len() <= 3;
         Self::new(id, label.clone(), Role::Button)
-            .content(|el| el.when(!decision.is_empty(), |d| d.aria_description("Decided")))
+            .content(|el| {
+                el.when(!decision.is_empty(), |d| {
+                    d.aria_description(strings::DECIDED)
+                })
+            })
             .key(
                 strength,
                 row().justify_center().child(
@@ -1234,13 +1012,13 @@ impl Control {
     pub fn tab_menu(hidden: usize, failure: bool) -> Self {
         let id = "tabs-menu";
         if hidden == 0 {
-            return Self::icon(id, "All tabs and actions", ActionIcon::More(false), None)
+            return Self::icon(id, strings::ALL_TABS, ActionIcon::More(false), None)
                 .size(KeySize::Small);
         }
         let name = if failure {
-            "More tabs, including failed runs"
+            strings::MORE_TABS_FAILED
         } else {
-            "More tabs"
+            strings::MORE_TABS
         };
         let tone = if failure { DANGER_ON_KEY } else { ON_KEY };
         let glyph = if failure { Icon::Alert } else { Icon::Down };
@@ -1260,7 +1038,7 @@ impl Control {
                     .child(
                         div()
                             .text_color(rgb(tone))
-                            .child(crate::strings::more_tabs(hidden)),
+                            .child(strings::more_tabs(hidden)),
                     )
                     .child(icon(glyph, tone).size(units(13.)).ml(units(-3.))),
                 false,
@@ -1336,10 +1114,10 @@ impl Prompt {
     pub fn stop(name: &str) -> Self {
         Self {
             title: format!("Stop and close {name}?"),
-            detail: "The process in this terminal will stop. The session and other tabs stay open.",
+            detail: strings::STOP_DETAIL,
             id: "stop",
-            action: "Stop and close",
-            safe: "Keep open",
+            action: strings::STOP_AND_CLOSE,
+            safe: strings::KEEP_OPEN,
         }
     }
 }
@@ -1347,17 +1125,17 @@ impl Prompt {
 pub fn cleanup_status(check: Option<&Result<Vec<String>, String>>) -> Div {
     let area = column().mt(units(16.)).text_color(rgb(DIM));
     match check {
-        None => area.child("Checking for uncommitted changes…"),
+        None => area.child(strings::CHECKING_CHANGES),
         Some(Err(message)) => area
             .text_color(rgb(GOLD))
             .child(format!("Couldn’t check for changes. {message}")),
-        Some(Ok(list)) if list.is_empty() => area.child("No uncommitted changes."),
+        Some(Ok(list)) if list.is_empty() => area.child(strings::NO_CHANGES),
         Some(Ok(list)) => area
             .child(
                 div()
                     .text_color(rgb(RED))
                     .font_weight(gpui::FontWeight::SEMIBOLD)
-                    .child("Uncommitted changes will be lost"),
+                    .child(strings::CHANGES_LOST),
             )
             .child(
                 column()
@@ -1491,7 +1269,7 @@ pub(crate) fn field_frame(
         )
         .when_some(count, |el, (current, total)| {
             let count = if total == 0 {
-                "No matches".to_owned()
+                strings::NO_MATCHES.to_owned()
             } else {
                 format!("{current} of {total}")
             };
@@ -1502,7 +1280,7 @@ pub(crate) fn field_frame(
                     .when(total == 0, |d| d.text_color(rgb(RED)))
                     .id("match-count")
                     .role(Role::Status)
-                    .aria_label("Find matches")
+                    .aria_label(strings::FIND_MATCHES)
                     .aria_value(count.clone())
                     .child(count),
             )
@@ -1525,15 +1303,20 @@ pub fn find_bar(
         .gap(units(KEY_GAP))
         .child(field)
         .child(bind(
-            Control::icon("previous", "Previous match", ActionIcon::Previous, None),
+            Control::icon(
+                "previous",
+                strings::PREVIOUS_MATCH,
+                ActionIcon::Previous,
+                None,
+            ),
             FindAction::Previous,
         ))
         .child(bind(
-            Control::icon("next", "Next match", ActionIcon::Next, None),
+            Control::icon("next", strings::NEXT_MATCH, ActionIcon::Next, None),
             FindAction::Next,
         ))
         .child(bind(
-            Control::icon("end-find", "Close Find", ActionIcon::CloseFind, None),
+            Control::icon("end-find", strings::CLOSE_FIND, ActionIcon::CloseFind, None),
             FindAction::Close,
         ))
 }
@@ -1629,10 +1412,10 @@ impl Control {
     pub(crate) fn window_button(button: gpui::WindowButton, maximized: bool) -> Self {
         use gpui::WindowButton::*;
         let (name, symbol) = match button {
-            Close => ("Close window", Icon::Close),
-            Minimize => ("Minimize", Icon::Minimize),
-            Maximize if maximized => ("Restore", Icon::Restore),
-            Maximize => ("Maximize", Icon::Maximize),
+            Close => (strings::CLOSE_WINDOW, Icon::Close),
+            Minimize => (strings::MINIMIZE, Icon::Minimize),
+            Maximize if maximized => (strings::RESTORE, Icon::Restore),
+            Maximize => (strings::MAXIMIZE, Icon::Maximize),
         };
         let mut control = Self::new(button.id(), name, Role::Button);
         control.hover = Some(rgb(EDGE));
@@ -1645,4 +1428,54 @@ impl Control {
                 .child(icon(symbol, BRIGHT).size(units(14.)))
         })
     }
+}
+
+pub fn notice(id: impl Into<ElementId>) -> Stateful<Div> {
+    column()
+        .id(id)
+        .role(Role::Alert)
+        .bg(rgb(POINTED))
+        .border_b(units(STRONG_DEPTH))
+        .border_color(rgb(GOLD))
+        .rounded(units(RADIUS))
+}
+pub fn raised_panel() -> Div {
+    column()
+        .bg(rgb(PANEL))
+        .rounded(units(RADIUS))
+        .border_b(units(PANEL_DEPTH))
+        .border_color(rgb(MENU))
+}
+
+pub(crate) fn scrim() -> Div {
+    div()
+        .absolute()
+        .inset_0()
+        .occlude()
+        .bg(gpui::rgba(SCRIM))
+        .flex()
+        .justify_center()
+}
+pub(crate) fn dialog(
+    body: Div,
+    id: &'static str,
+    label: impl Into<gpui::SharedString>,
+) -> Stateful<Div> {
+    body.id(id).role(Role::Dialog).aria_label(label).occlude()
+}
+pub fn setting(name: &str, detail: &str) -> Div {
+    row()
+        .flex_none()
+        .p(units(12.))
+        .gap(units(10.))
+        .bg(rgb(SHELL))
+        .rounded(units(RADIUS))
+        .child(
+            column()
+                .flex_1()
+                .child(name.to_owned())
+                .when(!detail.is_empty(), |d| {
+                    d.child(small().child(detail.to_owned()))
+                }),
+        )
 }

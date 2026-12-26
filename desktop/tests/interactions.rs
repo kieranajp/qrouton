@@ -2492,10 +2492,16 @@ fn keyboard_view_switch_keeps_selected_view_and_follow_dimensions_with_reduced_m
     });
     cx.run_until_parked();
     tree(cx);
-    assert_eq!(accessible(&tree(cx), "Button", "Follow")["selected"], false);
+    assert_eq!(
+        accessible(&tree(cx), "CheckBox", "Follow")["toggled"],
+        "False"
+    );
     let before = cx.debug_bounds("follow").unwrap();
     click(cx, "follow");
-    assert_eq!(accessible(&tree(cx), "Button", "Follow")["selected"], true);
+    assert_eq!(
+        accessible(&tree(cx), "CheckBox", "Follow")["toggled"],
+        "True"
+    );
     assert_eq!(cx.debug_bounds("follow").unwrap(), before);
 }
 
@@ -3135,7 +3141,10 @@ fn plan_follow_tracks_saved_checks_until_manual_navigation_and_hides_when_met(
         accessible(&current, "Button", "2 of 4 · 3b First 1 of 1 met")["selected"],
         true
     );
-    assert_eq!(accessible(&current, "Button", "Follow")["selected"], false);
+    assert_eq!(
+        accessible(&current, "CheckBox", "Follow")["toggled"],
+        "False"
+    );
     sender.send_modify(|v| {
         v.tree.nodes.push(AgentNode {
             id: "unrelated".into(),

@@ -54,14 +54,14 @@ impl Workbench {
             let mut buttons = group()
                 .child(key(
                     "copy-draft",
-                    "Copy it",
+                    strings::COPY_DRAFT,
                     Button::Neutral,
                     Op::CopyDraft(k.clone()),
                     cx,
                 ))
                 .child(key(
                     "discard-draft",
-                    "Discard it",
+                    strings::DISCARD_DRAFT,
                     Button::Neutral,
                     Op::Discard(k.clone()),
                     cx,
@@ -71,26 +71,20 @@ impl Workbench {
             {
                 buttons = buttons.child(key(
                     "reapply",
-                    "Reapply",
+                    strings::REAPPLY,
                     Button::Neutral,
                     Op::Reapply(k.clone()),
                     cx,
                 ));
             }
             let reason = if item.is_some() {
-                "The document changed."
+                strings::DOCUMENT_CHANGED
             } else {
-                "This item was removed."
+                strings::ITEM_REMOVED
             };
-            let mut notice = column()
+            let mut notice = ui::notice("review-conflict")
                 .p_2()
-                .bg(rgb(POINTED))
-                .border_b(units(STRONG_DEPTH))
-                .border_color(rgb(GOLD))
-                .rounded(units(RADIUS))
                 .gap_1()
-                .id("review-conflict")
-                .role(Role::Alert)
                 .child(
                     small()
                         .font_weight(FontWeight::BOLD)
@@ -225,7 +219,7 @@ impl Workbench {
                             if kind == Kind::Spec {
                                 strings::TRY_AGAIN
                             } else {
-                                "Save again"
+                                strings::SAVE_AGAIN
                             },
                             Button::Strong,
                             Op::Save,
@@ -412,8 +406,8 @@ impl Workbench {
                     .child(format!("{} of {count}", position + 1)),
             );
             for (prev, icon, name) in [
-                (true, ActionIcon::Left, "Previous"),
-                (false, ActionIcon::Right, "Next"),
+                (true, ActionIcon::Left, strings::PREVIOUS),
+                (false, ActionIcon::Right, strings::NEXT),
             ] {
                 let target = if prev {
                     position.checked_sub(1)
@@ -443,8 +437,8 @@ impl Workbench {
         let count = a.items.len();
         if structured && count > 1 && !r.review.list && kind == Kind::Audit {
             for (prev, icon, name) in [
-                (true, ActionIcon::Left, "Previous"),
-                (false, ActionIcon::Right, "Next"),
+                (true, ActionIcon::Left, strings::PREVIOUS),
+                (false, ActionIcon::Right, strings::NEXT),
             ] {
                 let pos = if prev {
                     (index + count - 1) % count

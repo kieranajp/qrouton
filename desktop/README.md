@@ -252,10 +252,10 @@ setting as a fallback. Keys change state immediately if neither setting is
 available. macOS checks the workspace preference once per second.
 Native Mac display scaling and motion still need a graphical Mac.
 
-Keep colors, spacing and text metrics in `theme`. In `ui`, typed constructors
-own control roles, content, sizes and interaction states. Bind an intent in
-the feature, add a gallery sample for each new variant and put availability
-checks in `commands`. Screens choose placement, wrapping and breakpoints.
+Keep colors, spacing and text metrics in `theme`. Shared controls in `ui` own
+roles, focus, layout primitives and activation. Feature modules build their
+own rows and bind intents. Use those constructors in the gallery and put
+availability checks in `commands`. Screens choose placement, wrapping and breakpoints.
 
 - The rail and tab strip own scrolling. Overview groups agents by run and stage.
 - The editor draws its caret, selection and IME underline against the shaped

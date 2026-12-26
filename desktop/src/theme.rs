@@ -292,6 +292,8 @@ pub const PRIMARY: KeyStyle = KeyStyle {
     weight: FontWeight::SEMIBOLD,
     depth: STRONG_DEPTH,
 };
+pub const PANEL_DEPTH: f32 = 6.;
+pub const DIALOG_RADIUS: f32 = 10.;
 pub const SCRIM: u32 = 0x0c0d1280;
 pub const CONTROL_HEIGHT: f32 = 28.;
 pub const RADIUS: f32 = 3.;

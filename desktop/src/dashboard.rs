@@ -1,3 +1,4 @@
+use crate::strings;
 use crate::{
     commands::Intent,
     session::{Mode, State, View},
@@ -26,7 +27,7 @@ fn freshness(d: &v1::DashboardStatus, now: i64) -> String {
         );
     }
     if d.refreshing {
-        return "Checking GitHub…".into();
+        return strings::CHECKING_GITHUB.into();
     }
     let age = d.checked_at.map(|t| (now - t.seconds).max(0) / 60);
     let checked = match age {
@@ -365,20 +366,13 @@ impl Workbench {
     pub(crate) fn dashboard(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Div {
         let d = &self.view.dashboard;
         let rows = &self.view.chrome.sessions;
-        let mut panel = column()
-            .flex_1()
-            .bg(rgb(PANEL))
-            .rounded(units(3.))
-            .mx_2()
-            .mb_3()
-            .border_b(units(6.))
-            .border_color(rgb(MENU));
+        let mut panel = crate::ui::raised_panel().flex_1().mx_2().mb_3();
         let mut head = row()
             .px(units(28.))
             .py(units(22.))
             .flex_wrap()
             .flex_none()
-            .child(heading(READER_TITLE).flex_1().child("Dashboard"));
+            .child(heading(READER_TITLE).flex_1().child(strings::DASHBOARD));
         if self.view.mode == Mode::Normal {
             let now = SystemTime::now()
                 .duration_since(UNIX_EPOCH)
@@ -397,13 +391,13 @@ impl Workbench {
                 )
                 .when(d.signed_out, |head| {
                     head.child(self.bind(
-                        Control::button("github-settings", "Settings", Button::Neutral),
+                        Control::button("github-settings", strings::SETTINGS, Button::Neutral),
                         Intent::Desktop(crate::commands::Shortcut::Settings),
                         cx,
                     ))
                 })
                 .child(self.bind(
-                    Control::button("refresh-dashboard", "Refresh", Button::Neutral),
+                    Control::button("refresh-dashboard", strings::REFRESH, Button::Neutral),
                     Intent::Refresh,
                     cx,
                 ));
@@ -418,7 +412,7 @@ impl Workbench {
                     .child(title().child("Start your first session"))
                     .child("Start with a description. You can add repositories later.")
                     .child(self.bind(
-                        Control::button("start-first", "New session", Button::Primary),
+                        Control::button("start-first", strings::NEW_SESSION, Button::Primary),
                         Intent::Desktop(crate::commands::Shortcut::NewSession),
                         cx,
                     )),
@@ -468,7 +462,7 @@ impl Workbench {
                 "none" => "No repositories",
                 "unavailable" => "Pull requests unavailable",
                 _ if d.signed_out || d.failed => "Pull requests unavailable",
-                "pending" => "Checking GitHub…",
+                "pending" => strings::CHECKING_GITHUB,
                 _ if s.repos.is_empty() => "No repositories",
                 _ => "No open pull requests",
             };

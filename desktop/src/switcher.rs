@@ -187,15 +187,18 @@ impl Workbench {
             .when(native && wide, |d| {
                 d.pl(units(self.frame.left_width(self.view.scale())))
             })
-            .child(self.bind(
-                Control::icon("switch", "Switch session", ActionIcon::Switch, None).size(size),
-                Intent::Switch,
-                cx,
-            ))
+            .child(
+                self.bind(
+                    Control::icon("switch", strings::SWITCH_SESSION, ActionIcon::Switch, None)
+                        .size(size),
+                    Intent::Switch,
+                    cx,
+                ),
+            )
             .when(!native, |d| {
                 d.child(
                     self.bind(
-                        Control::icon("app", "Main menu", ActionIcon::Menu, None)
+                        Control::icon("app", strings::MAIN_MENU, ActionIcon::Menu, None)
                             .size(size)
                             .latched(matches!(self.popup, Some(crate::commands::Popup::App))),
                         Intent::AppMenu,
@@ -237,9 +240,9 @@ impl Workbench {
             .child(column().px(units(pad)).flex_none().child(self.bind(
                 Control::icon(
                     "new-session",
-                    "New session",
+                    strings::NEW_SESSION,
                     ActionIcon::Add,
-                    wide.then_some("New session"),
+                    wide.then_some(strings::NEW_SESSION),
                 ),
                 Intent::Desktop(crate::commands::Shortcut::NewSession),
                 cx,
@@ -293,9 +296,9 @@ impl Workbench {
             .filter(|hit| hit.session.is_some())
             .count();
         let summary = if sessions.is_empty() {
-            "No sessions yet".to_owned()
+            strings::NO_SESSIONS.to_owned()
         } else if model.results.is_empty() {
-            "No matching sessions".to_owned()
+            strings::NO_MATCHING_SESSIONS.to_owned()
         } else {
             format!("{count} session{}", if count == 1 { "" } else { "s" })
         };
@@ -333,21 +336,17 @@ impl Workbench {
             };
             choices = choices.child(action);
         }
-        column()
-            .id("switcher")
-            .role(Role::Dialog)
-            .aria_label("Switch session")
+        crate::ui::dialog(column(), "switcher", strings::SWITCH_SESSION)
             .w(units(440.))
             .max_w_full()
             .max_h_full()
             .bg(rgb(CHROME))
-            .rounded(units(10.))
+            .rounded(units(DIALOG_RADIUS))
             .shadow_xl()
             .p(units(16.))
             .pb(units(15.))
-            .occlude()
             .child(row().flex_none().mb(units(10.)).child(self.search_box(
-                "Search sessions",
+                strings::SEARCH_SESSIONS,
                 None,
                 cx,
             )))
@@ -356,7 +355,7 @@ impl Workbench {
                 small()
                     .id("session-count")
                     .role(Role::Status)
-                    .aria_label("Session results")
+                    .aria_label(strings::SESSION_RESULTS)
                     .aria_value(summary.clone())
                     .flex_none()
                     .h(units(28.))

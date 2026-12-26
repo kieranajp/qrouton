@@ -1,3 +1,4 @@
+use crate::strings;
 mod placement;
 mod scene;
 pub use crate::text_input::Input;
@@ -10,8 +11,8 @@ use crate::{
     window::Workbench,
 };
 use gpui::{
-    AnyElement, App, Context, Div, Entity, FocusHandle, KeyDownEvent, PathPromptOptions, Role,
-    Window, div, prelude::*, rgb, rgba,
+    AnyElement, App, Context, Div, Entity, FocusHandle, KeyDownEvent, PathPromptOptions, Window,
+    div, prelude::*, rgb,
 };
 use qrouton_rpc::v1::{
     self, assembly_service_client::AssemblyServiceClient,
@@ -180,9 +181,9 @@ impl Setup {
             placement,
             page: 0,
             started: Some(Instant::now()),
-            root: text("Sessions folder", String::new(), cx),
-            owners: text("Org or account name", String::new(), cx),
-            thoughts: text("Use the default folder", String::new(), cx),
+            root: text(strings::SESSIONS_FOLDER, String::new(), cx),
+            owners: text(strings::ORG_NAME, String::new(), cx),
+            thoughts: text(strings::USE_DEFAULT_FOLDER, String::new(), cx),
             derived: String::new(),
             github: None,
             agents: None,
@@ -349,7 +350,7 @@ impl Setup {
         match self.page {
             2 => {
                 let label = match self.github.as_deref() {
-                    None => "Checking GitHub…".to_owned(),
+                    None => strings::CHECKING_GITHUB.to_owned(),
                     Some("") => "Signed out of GitHub. You can connect later.".to_owned(),
                     Some(login) => format!("Signed in to GitHub as {login}"),
                 };
@@ -359,7 +360,7 @@ impl Setup {
                             .w_full()
                             .child(div().flex_1().min_w_0().whitespace_normal().child(label))
                             .child(
-                                Control::button("login", "Check again", Button::Neutral)
+                                Control::button("login", strings::CHECK_AGAIN, Button::Neutral)
                                     .on_activate(cx.listener(|this, _, _, cx| this.login(cx))),
                             ),
                     )
@@ -371,7 +372,9 @@ impl Setup {
                         ),
                     )
             }
-            3 => options.child("Sessions folder").child(folder(&self.root)),
+            3 => options
+                .child(strings::SESSIONS_FOLDER)
+                .child(folder(&self.root)),
             4 => {
                 let label = match self.agents.as_deref() {
                     None => "Checking coding agents…".to_owned(),
@@ -383,13 +386,13 @@ impl Setup {
                         .w_full()
                         .child(div().flex_1().min_w_0().whitespace_normal().child(label))
                         .child(
-                            Control::button("runners", "Check again", Button::Neutral)
+                            Control::button("runners", strings::CHECK_AGAIN, Button::Neutral)
                                 .on_activate(cx.listener(|this, _, _, cx| this.runners(cx))),
                         ),
                 )
             }
             5 => options
-                .child("Thoughts folder")
+                .child(strings::THOUGHTS_FOLDER)
                 .child(folder(&self.thoughts))
                 .when(!self.derived.is_empty(), |d| {
                     d.child(small().child(format!("Leave empty to use {}", self.derived)))
@@ -413,22 +416,18 @@ fn first_root(settings: &v1::SettingsView) -> String {
 impl Render for Setup {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let narrow = window.viewport_size().width < pixels(window, 790.);
-        let base = column()
-            .absolute()
-            .inset_0()
-            .id("setup")
-            .track_focus(&self.focus)
-            .occlude()
-            .role(Role::Dialog)
-            .aria_label(if self.placement.is_some() {
-                "Move documents"
+        let base = crate::ui::dialog(
+            crate::ui::scrim().flex_col(),
+            "setup",
+            if self.placement.is_some() {
+                strings::MOVE_DOCUMENTS
             } else {
-                "Welcome to qrouton"
-            })
-            .items_center()
-            .justify_center()
-            .bg(rgba(SCRIM))
-            .on_key_down(cx.listener(Self::key));
+                strings::WELCOME
+            },
+        )
+        .track_focus(&self.focus)
+        .items_center()
+        .on_key_down(cx.listener(Self::key));
         if let Some(placement) = &self.placement {
             return base.child(
                 column()
@@ -454,11 +453,11 @@ impl Render for Setup {
         let next = if self.busy {
             "Please wait…"
         } else if !self.loaded {
-            "Retry"
+            strings::RETRY
         } else if self.page + 1 == scene::PAGES.len() {
             "Finish setup"
         } else {
-            "Next"
+            strings::NEXT
         };
         let button = Control::button("setup-next", next, Button::Primary);
         let footer = row()
@@ -467,7 +466,7 @@ impl Render for Setup {
             .child(marks)
             .when(self.page > 0, |d| {
                 d.child(
-                    Control::button("setup-back", "Back", Button::Neutral)
+                    Control::button("setup-back", strings::BACK, Button::Neutral)
                         .on_activate(cx.listener(|this, _, _, cx| this.advance(true, cx))),
                 )
             })
@@ -515,12 +514,7 @@ impl Render for Setup {
                 d.child(div().text_color(rgb(DANGER_ON_KEY)).child(e))
             })
             .child(footer);
-        let content = column()
-            .flex_1()
-            .rounded(units(RADIUS))
-            .bg(rgb(PANEL))
-            .border_b(units(6.))
-            .border_color(rgb(MENU));
+        let content = crate::ui::raised_panel().flex_1();
         if narrow || window.viewport_size().height < pixels(window, 460.) {
             panel = panel.child(content.child(details))
         } else {

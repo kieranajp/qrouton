@@ -422,7 +422,7 @@ impl Workbench {
             status.0.clone()
         };
         let title = format!("{name} · {} {timing}", status.0);
-        let control = Control::agent_row(
+        let control = agent_row(
             format!("agent-{}-{}", node.run, node.id),
             title,
             expanded,
@@ -510,7 +510,7 @@ impl Workbench {
                     if count == 1 { "" } else { "s" }
                 );
                 groups = groups.child(self.bind(
-                    Control::agent_row(
+                    agent_row(
                         format!("group-{}-{name}", run.id),
                         title,
                         open,
@@ -570,4 +570,51 @@ impl Workbench {
         }
         body
     }
+}
+
+pub fn agent_row(
+    id: String,
+    name: String,
+    open: bool,
+    label: String,
+    status: String,
+    time: String,
+    stage: Option<u32>,
+) -> Control {
+    let group = stage.is_some() && !status.is_empty();
+    Control::feature(id, name).content(|d| {
+        d.aria_expanded(open)
+            .px_0()
+            .h_auto()
+            .w_full()
+            .min_h(units(if group {
+                36.
+            } else if stage.is_some() {
+                20.
+            } else {
+                26.
+            }))
+            .when_some(stage, |d, color| {
+                d.child(div().flex_none().size(units(8.)).bg(rgb(color)))
+            })
+            .child(
+                div()
+                    .min_w_0()
+                    .flex_1()
+                    .flex()
+                    .items_center()
+                    .overflow_hidden()
+                    .text_color(rgb(if stage.is_some() { BRIGHT } else { ON_KEY }))
+                    .child(div().truncate().child(label))
+                    .when(!status.is_empty(), |d| {
+                        d.child(small().ml(units(4.)).child(status))
+                    }),
+            )
+            .when(!time.is_empty(), |d| {
+                d.child(CODE.apply(mono(small())).child(time))
+            })
+            .when(group || open, |d| {
+                d.child(icon(if open { Icon::Down } else { Icon::Right }, QUIET))
+            })
+    })
 }

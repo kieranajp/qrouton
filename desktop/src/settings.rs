@@ -5,7 +5,7 @@ use crate::{
     setup::{Input, Placement, folder, load, orgs, request, text, traverse},
     shortcuts, strings,
     theme::*,
-    ui::{Button, Control},
+    ui::{self, Button, Control},
     window::Workbench,
 };
 use gpui::{
@@ -63,7 +63,7 @@ impl Workbench {
             WindowOptions {
                 window_bounds: Some(WindowBounds::Windowed(bounds)),
                 titlebar: Some(TitlebarOptions {
-                    title: Some("Settings".into()),
+                    title: Some(strings::SETTINGS.into()),
                     appears_transparent: cfg!(target_os = "macos"),
                     traffic_light_position: Some(gpui::point(px(10.), px(18.))),
                 }),
@@ -203,15 +203,15 @@ impl Form {
             .collect();
         Self {
             save_error: None,
-            root: text("Sessions folder", base.root.clone(), cx),
-            thoughts: text("Use the default folder", thoughts.default_root, cx),
+            root: text(strings::SESSIONS_FOLDER, base.root.clone(), cx),
+            thoughts: text(strings::USE_DEFAULT_FOLDER, thoughts.default_root, cx),
             editor: text("Your $VISUAL or $EDITOR", base.editor.clone(), cx),
             launch: cx.new(|cx| {
                 let mut field = Input::new("Runner commands", String::new(), cx).multiline();
                 field.set(base.launch.clone(), cx);
                 field
             }),
-            orgs: text("Org or account name", base.orgs.join(", "), cx),
+            orgs: text(strings::ORG_NAME, base.orgs.join(", "), cx),
             chime: base.chime,
             shared,
             stickers,
@@ -284,9 +284,9 @@ impl Sticker {
     fn new(row: v1::Sticker, cx: &mut App) -> Self {
         Self {
             id: row.id,
-            label: text("Meaning", row.label, cx),
-            symbol: text("Symbol", row.symbol, cx),
-            colour: text("Colour", row.colour, cx),
+            label: text(strings::MEANING, row.label, cx),
+            symbol: text(strings::SYMBOL, row.symbol, cx),
+            colour: text(strings::COLOUR, row.colour, cx),
         }
     }
 }
@@ -326,6 +326,8 @@ pub struct Settings {
     recovery: Recovery,
     restart: bool,
     discard: bool,
+    origin: Option<FocusHandle>,
+    keep: FocusHandle,
     message: String,
 }
 
@@ -365,6 +367,8 @@ impl Settings {
             recovery: Recovery::default(),
             restart: false,
             discard: false,
+            origin: None,
+            keep: cx.focus_handle().tab_stop(true),
             message: String::new(),
         };
         this.reload(cx);
@@ -500,7 +504,7 @@ impl Settings {
                 this.recovery.pending = None;
                 if let Some(restart) = this.form.as_mut().and_then(|f| f.saved(r, cx)) {
                     this.restart = restart;
-                    this.message = "Saved".into();
+                    this.message = strings::SAVED.into();
                 } else {
                     this.message.clear();
                 }
@@ -516,14 +520,20 @@ impl Settings {
             .owner
             .update(cx, |main, cx| main.dispatch(Action::Zoom(zoom), cx));
     }
+    fn keep_editing(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.discard = false;
+        if let Some(origin) = self.origin.take() {
+            origin.focus(window, cx);
+        }
+        cx.notify();
+    }
     fn key(&mut self, e: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
         if traverse(e, window, cx) {
             return;
         }
         if e.keystroke.key == "escape" {
             if self.discard {
-                self.discard = false;
-                cx.notify()
+                self.keep_editing(window, cx)
             } else {
                 self.close(window, cx)
             }
@@ -721,37 +731,27 @@ impl Settings {
         };
         section("Files")
             .child(
-                setting(
-                    "Open files in",
-                    "Include {path} in your command and optionally {line}.",
-                )
-                .child(f.editor.clone()),
+                ui::setting(strings::SETTINGS_EDITOR, strings::SETTINGS_EDITOR_HINT)
+                    .child(f.editor.clone()),
             )
             .child(group("Display"))
             .child(
-                setting(
-                    "Interface size",
-                    "Zoom changes this window and its workbench.",
-                )
-                .child(scale_key(
-                    "−",
-                    Zoom::Out,
-                    f.base.ui_scale_steps.iter().any(|&v| v < scale),
-                ))
-                .child(format!("{scale}%"))
-                .child(scale_key(
-                    "+",
-                    Zoom::In,
-                    f.base.ui_scale_steps.iter().any(|&v| v > scale),
-                )),
+                ui::setting(strings::INTERFACE_SIZE, strings::INTERFACE_SIZE_HINT)
+                    .child(scale_key(
+                        "−",
+                        Zoom::Out,
+                        f.base.ui_scale_steps.iter().any(|&v| v < scale),
+                    ))
+                    .child(format!("{scale}%"))
+                    .child(scale_key(
+                        "+",
+                        Zoom::In,
+                        f.base.ui_scale_steps.iter().any(|&v| v > scale),
+                    )),
             )
             .child(group("Sound"))
             .child(
-                setting(
-                    "Chime when an agent is waiting for you",
-                    "Stays quiet for the session you’re looking at.",
-                )
-                .child(
+                ui::setting(strings::CHIME, strings::CHIME_HINT).child(
                     Control::button("chime", if f.chime { "On" } else { "Off" }, Button::Neutral)
                         .selected(f.chime)
                         .on_activate(cx.listener(|this, _, _, cx| {
@@ -764,24 +764,20 @@ impl Settings {
             )
     }
     fn agents(&self, f: &Form) -> Div {
-        let mut body=section("Profiles").child(small().child("Choose a profile at session start or from its session menu. To manage accounts, run qrouton --desktop wails."));
+        let mut body = section("Profiles").child(small().child(strings::PROFILES_HINT));
         if let Some(profiles) = &self.profiles {
             for runner in &profiles.runners {
                 body = body.child(group(&runner.label));
                 for profile in &runner.profiles {
                     body = body.child(
-                        setting(&profile.label, &profile.dir)
+                        ui::setting(&profile.label, &profile.dir)
                             .child(format!("{} sessions", profile.sessions)),
                     )
                 }
             }
         }
-        body.child(group("Start commands"))
-            .child(
-                small().child(
-                    "JSON overrides for new agents. Leave empty to use the built-in commands.",
-                ),
-            )
+        body.child(group(strings::START_COMMANDS))
+            .child(small().child(strings::START_COMMANDS_HINT))
             .child(row().child(f.launch.clone()))
     }
     fn connections(&self, f: &Form, cx: &mut Context<Self>) -> Div {
@@ -789,33 +785,30 @@ impl Settings {
             Some(status) if !status.login.is_empty() => format!("Signed in as {}", status.login),
             Some(status) if !status.check.is_empty() => format!("GitHub · {}", status.check),
             Some(_) => "Sign in from a terminal with gh auth login".to_owned(),
-            None => "Checking GitHub…".to_owned(),
+            None => strings::CHECKING_GITHUB.to_owned(),
         };
         let mut d = section("GitHub")
             .child(
-                setting(&label, "").child(
-                    Control::button("github", "Check again", Button::Neutral)
+                ui::setting(&label, "").child(
+                    Control::button("github", strings::CHECK_AGAIN, Button::Neutral)
                         .on_activate(cx.listener(|this, _, _, cx| this.github(cx))),
                 ),
             )
             .child(
-                setting(
-                    "Show repositories from",
-                    "Separate organisations and accounts with commas.",
-                )
-                .child(f.orgs.clone()),
+                ui::setting(strings::SHOW_REPOS_FROM, strings::SHOW_REPOS_HINT)
+                    .child(f.orgs.clone()),
             )
             .when(f.base.pinned.as_ref().is_some_and(|p| p.orgs), |d| {
-                d.child(small().child("An environment variable overrides these accounts."))
+                d.child(small().child(strings::PINNED_ACCOUNTS))
             });
         if let Some(linear) = &f.base.linear {
             let snippet = linear.snippet.clone();
             d = d
                 .child(group("Linear"))
                 .child(
-                    setting("Start a session from an issue", &linear.path)
+                    ui::setting(strings::START_FROM_ISSUE, &linear.path)
                         .child(
-                            Control::button("copy-linear", "Copy config", Button::Neutral)
+                            Control::button("copy-linear", strings::COPY_CONFIG, Button::Neutral)
                                 .on_activate(move |_, _, cx| {
                                     cx.write_to_clipboard(ClipboardItem::new_string(
                                         snippet.clone(),
@@ -826,7 +819,7 @@ impl Settings {
                             Control::button(
                                 "linear",
                                 if linear.replaces {
-                                    "Replace entry"
+                                    strings::REPLACE_ENTRY
                                 } else {
                                     "Install"
                                 },
@@ -842,10 +835,17 @@ impl Settings {
         d
     }
     fn folders(&self, f: &Form, cx: &mut Context<Self>) -> Div {
-        let mut d=section("Sessions")
- .child(small().child(if f.base.pinned.as_ref().is_some_and(|p|p.root){"An environment variable overrides the sessions folder."}else{"Changing this folder takes effect after a restart."}))
- .child(folder(&f.root)).child(group("Thoughts folder"))
- .child(small().child("A session using only repositories from these organisations saves its documents in the shared folder."));
+        let mut d = section(strings::SESSIONS)
+            .child(
+                small().child(if f.base.pinned.as_ref().is_some_and(|p| p.root) {
+                    strings::PINNED_ROOT
+                } else {
+                    strings::ROOT_RESTART
+                }),
+            )
+            .child(folder(&f.root))
+            .child(group(strings::THOUGHTS_FOLDER))
+            .child(small().child(strings::SHARED_FOLDER_HINT));
         for (i, r) in f.shared.iter().enumerate() {
             d = d.child(
                 column()
@@ -854,7 +854,7 @@ impl Settings {
                     .gap(units(8.))
                     .child(
                         row().child(r.name.clone()).child(r.orgs.clone()).child(
-                            Control::button(("remove-folder", i), "Remove", Button::Neutral)
+                            Control::button(("remove-folder", i), strings::REMOVE, Button::Neutral)
                                 .on_activate(cx.listener(move |this, _, _, cx| {
                                     if let Some(f) = &mut this.form
                                         && i < f.shared.len()
@@ -869,33 +869,34 @@ impl Settings {
             )
         }
         d = d
-            .child(row().child(
-                Control::button("add-shared", "Add shared folder", Button::Neutral).on_activate(
-                    cx.listener(|this, _, _, cx| {
-                        if let Some(f) = &mut this.form {
-                            f.shared.push(Shared::new(Default::default(), cx));
-                            cx.notify()
-                        }
-                    }),
+            .child(
+                row().child(
+                    Control::button("add-shared", strings::ADD_SHARED_FOLDER, Button::Neutral)
+                        .on_activate(cx.listener(|this, _, _, cx| {
+                            if let Some(f) = &mut this.form {
+                                f.shared.push(Shared::new(Default::default(), cx));
+                                cx.notify()
+                            }
+                        })),
                 ),
-            ))
-            .child("Default thoughts folder")
+            )
+            .child(strings::DEFAULT_THOUGHTS_FOLDER)
             .child(folder(&f.thoughts));
         if !self.restart && self.writable() {
             d = d.child(self.placement.clone())
         }
-        d = d.child(group("Search")).child(
-            small().child("Use Ollama to search past research, specs and plans by meaning."),
-        );
+        d = d
+            .child(group("Search"))
+            .child(small().child(strings::SEARCH_HINT));
         if let Some(status) = &self.search {
-            let mut line = setting(
+            let mut line = ui::setting(
                 &status.model,
                 &format!("{} {}", status.state, status.detail),
             );
             let (action, label) = match status.state.as_str() {
-                "pulling" => ("cancel", "Cancel"),
+                "pulling" => ("cancel", strings::CANCEL),
                 "missing" | "failed" => ("pull", "Download"),
-                _ => ("check", "Check again"),
+                _ => ("check", strings::CHECK_AGAIN),
             };
             line = line.child(
                 Control::button("search-model", label, Button::Neutral)
@@ -906,8 +907,14 @@ impl Settings {
         d
     }
     fn stickers(&self, f: &Form, cx: &mut Context<Self>) -> Div {
-        let mut d=section("Session marks").child(small().child("Click the sticker on a session to cycle through these in order. Removing one also removes it from sessions."))
- .child(row().child(div().flex_1().child("Meaning")).child(div().flex_1().child("Colour")).child(div().flex_1().child("Symbol")));
+        let mut d = section(strings::SESSION_MARKS)
+            .child(small().child(strings::SESSION_MARKS_HINT))
+            .child(
+                row()
+                    .child(div().flex_1().child(strings::MEANING))
+                    .child(div().flex_1().child(strings::COLOUR))
+                    .child(div().flex_1().child(strings::SYMBOL)),
+            );
         for (i, s) in f.stickers.iter().enumerate() {
             d = d.child(
                 row()
@@ -915,7 +922,7 @@ impl Settings {
                     .child(s.colour.clone())
                     .child(s.symbol.clone())
                     .child(
-                        Control::button(("remove-sticker", i), "Remove", Button::Neutral)
+                        Control::button(("remove-sticker", i), strings::REMOVE, Button::Neutral)
                             .on_activate(cx.listener(move |this, _, _, cx| {
                                 if let Some(f) = &mut this.form
                                     && i < f.stickers.len()
@@ -949,23 +956,6 @@ fn section(label: &str) -> Div {
 fn group(label: &str) -> Div {
     heading(SESSION).mt(units(18.)).child(label.to_owned())
 }
-fn setting(name: &str, detail: &str) -> Div {
-    row()
-        .flex_none()
-        .p(units(12.))
-        .gap(units(10.))
-        .bg(rgb(SHELL))
-        .rounded(units(RADIUS))
-        .child(
-            column()
-                .flex_1()
-                .child(name.to_owned())
-                .when(!detail.is_empty(), |d| {
-                    d.child(small().child(detail.to_owned()))
-                }),
-        )
-}
-
 impl Render for Settings {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         set_scale(window, self.scale);
@@ -977,7 +967,7 @@ impl Render for Settings {
             .child(frame::header(
                 row()
                     .h(units(36.))
-                    .when(!cfg!(target_os = "macos"), |d| d.child("Settings")),
+                    .when(!cfg!(target_os = "macos"), |d| d.child(strings::SETTINGS)),
             ));
         for (i, name) in PAGES.into_iter().enumerate() {
             let current = i == self.page;
@@ -1005,21 +995,17 @@ impl Render for Settings {
         nav = nav.child(div().flex_1()).child(
             Control::link(
                 "open-config",
-                "Open config.json".into(),
-                "Open config.json".into(),
+                strings::OPEN_CONFIG.into(),
+                strings::OPEN_CONFIG.into(),
                 None,
                 None,
             )
             .on_activate(cx.listener(|this, _, _, cx| this.open_config(cx))),
         );
-        let mut content = column()
+        let mut content = crate::ui::raised_panel()
             .flex_1()
-            .rounded(units(RADIUS))
             .my(units(8.))
             .mr(units(8.))
-            .bg(rgb(PANEL))
-            .border_b(units(6.))
-            .border_color(rgb(MENU))
             .child(frame::header(
                 row()
                     .flex_none()
@@ -1027,33 +1013,43 @@ impl Render for Settings {
                     .px(units(24.))
                     .child(title().flex_1().child(PAGES[self.page]))
                     .child(
-                        Control::button("close-settings", "Close", Button::Neutral)
+                        Control::button("close-settings", strings::CLOSE, Button::Neutral)
                             .on_activate(cx.listener(|this, _, w, cx| this.close(w, cx))),
                     ),
             ));
         if self.discard {
-            content = content.child(
-                column()
-                    .px(units(24.))
-                    .gap(units(12.))
-                    .child("Discard unsaved settings?")
-                    .child(
-                        row()
-                            .child(
-                                Control::button("keep-editing", "Keep editing", Button::Neutral)
-                                    .on_activate(cx.listener(|this, _, _, cx| {
-                                        this.discard = false;
-                                        cx.notify()
-                                    })),
-                            )
-                            .child(
-                                Control::button("discard-settings", "Discard", Button::Danger)
-                                    .on_activate(
-                                        cx.listener(|_, _, window, _| window.remove_window()),
-                                    ),
-                            ),
-                    ),
-            );
+            if self.origin.is_none() {
+                self.origin = Some(window.focused(cx).unwrap_or_else(|| self.focus.clone()));
+                self.keep.focus(window, cx);
+            }
+            content = column()
+                .size_full()
+                .items_center()
+                .justify_center()
+                .child(ui::confirmation(
+                    ui::Prompt {
+                        title: strings::DISCARD_SETTINGS.into(),
+                        detail: strings::DISCARD_DETAIL,
+                        id: "discard-settings",
+                        action: strings::DISCARD,
+                        safe: strings::KEEP_EDITING,
+                    },
+                    None,
+                    |action| {
+                        action.on_activate(cx.listener(|this, event, w, cx| {
+                            if ui::safe_enter(event) {
+                                this.keep_editing(w, cx);
+                            } else {
+                                w.remove_window();
+                            }
+                        }))
+                    },
+                    |action| {
+                        action
+                            .track(&self.keep)
+                            .on_activate(cx.listener(|this, _, w, cx| this.keep_editing(w, cx)))
+                    },
+                ));
         } else if (self.recovery.pending.is_none() || !self.rpc.active())
             && let Some(f) = &self.form
         {
@@ -1077,11 +1073,7 @@ impl Render for Settings {
         if !self.discard {
             if self.restart && self.writable() {
                 content = content.child(
-                    setting(
-                        "Restart to use the new folders",
-                        "Finish or unload running agents and shells first.",
-                    )
-                    .child(
+                    ui::setting(strings::RESTART_FOLDERS, strings::RESTART_HINT).child(
                         Control::button("restart", "Restart", Button::Neutral)
                             .on_activate(cx.listener(|this, _, _, cx| this.restart(cx))),
                     ),
@@ -1096,7 +1088,7 @@ impl Render for Settings {
                         d.child(
                             Control::button(
                                 "settings-reload",
-                                "Discard and reload",
+                                strings::DISCARD_RELOAD,
                                 Button::Neutral,
                             )
                             .on_activate(cx.listener(|this, _, _, cx| this.reload(cx))),
@@ -1107,7 +1099,7 @@ impl Render for Settings {
                                 d.child(
                                     Control::button(
                                         "settings-save",
-                                        "Save changes",
+                                        strings::SAVE_CHANGES,
                                         Button::Strong,
                                     )
                                     .on_activate(cx.listener(|this, _, _, cx| this.save(cx))),
@@ -1134,7 +1126,7 @@ impl Render for Settings {
             .on_action(|_: &platform::FullScreen, w, _| w.toggle_fullscreen())
             .on_action(|_: &platform::Minimize, w, _| w.minimize_window())
             .on_action(|_: &platform::Maximize, w, _| w.zoom_window())
-            .child(nav.h_full())
+            .when(!self.discard, |d| d.child(nav.h_full()))
             .child(content.h_full())
             .children(frame::Frame::read(window, cx).edges())
     }

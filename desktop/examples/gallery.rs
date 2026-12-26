@@ -357,8 +357,8 @@ impl Render for Gallery {
                         },
                     ))
                     .child(activate(
-                        Control::button("follow", "Follow", Button::Neutral).selected(true),
-                        "Follow",
+                        Control::button("preview", "Preview", Button::Neutral).selected(true),
+                        "Preview",
                     ))
                     .child(ui::checkbox(ui::TaskState::Open))
                     .child(ui::checkbox(ui::TaskState::Skipped)),
@@ -377,7 +377,7 @@ impl Render for Gallery {
                 "Note",
             )))
             .child(activate(
-                Control::answer_option(
+                qrouton_gpui::document::answer_option(
                     "option",
                     "A".into(),
                     "After seven days".into(),
@@ -387,7 +387,7 @@ impl Render for Gallery {
                 "Select A",
             ))
             .child(activate(
-                Control::chapter(
+                qrouton_gpui::document::chapter(
                     "phase",
                     "Phase 3b".into(),
                     "3b".into(),
@@ -412,7 +412,7 @@ impl Render for Gallery {
                     ),
             )
             .child(activate(
-                Control::task_row(
+                qrouton_gpui::document::task_row(
                     "review",
                     "Turn on retries".into(),
                     "Done".into(),
@@ -423,7 +423,7 @@ impl Render for Gallery {
             ))
             .children([
                 activate(
-                    Control::task_row(
+                    qrouton_gpui::document::task_row(
                         "open-task",
                         "Confirm retries arrive after the queue has drained and the worker has restarted".into(),
                         String::new(),
@@ -433,7 +433,7 @@ impl Render for Gallery {
                     "Open task",
                 ),
                 activate(
-                    Control::task_row(
+                    qrouton_gpui::document::task_row(
                         "skipped-task",
                         "Restart the old worker".into(),
                         "Not needed".into(),
@@ -443,7 +443,7 @@ impl Render for Gallery {
                     "Skipped task",
                 ),
                 activate(
-                    Control::finding_row(
+                    qrouton_gpui::document::finding_row(
                         "accepted-finding",
                         "F1".into(),
                         "Two copies of the backoff rule disagree".into(),
@@ -452,7 +452,7 @@ impl Render for Gallery {
                     "Accepted finding",
                 ),
                 activate(
-                    Control::finding_row(
+                    qrouton_gpui::document::finding_row(
                         "open-finding",
                         "F2".into(),
                         "The queue test passes with the queue switched off".into(),
@@ -482,6 +482,11 @@ impl Render for Gallery {
                         "Send answers",
                     )),
             )
+            .child(ui::raised_panel().w(px(288.)).max_w_full().child(
+                ui::setting("Document updates","Review changes before saving").child(activate(Control::checkbox_row("watch", "Watch", true),"Watch"))
+            ).child(ui::notice("notice").p_2().child("Document changed on disk").child(
+                Control::button("retry-save","Save again",Button::Neutral).disabled()
+            )))
             .child(dialog)
             .child(ui::cleanup_status(Some(&Ok(vec!["team/billing".into(),"team/web".into()]))))
             .child(icons)
@@ -512,7 +517,7 @@ impl Render for Gallery {
                     )),
             )
             .child(activate(
-                Control::agent_row(
+                qrouton_gpui::overview::agent_row(
                     "agent".into(),
                     "Review · Finished".into(),
                     false,

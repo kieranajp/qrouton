@@ -55,7 +55,7 @@ impl Reader {
                 (
                     d.key.clone(),
                     d.title.clone(),
-                    "Decided".into(),
+                    strings::DECIDED.into(),
                     Some(GREEN),
                 )
             }
@@ -85,8 +85,8 @@ impl Workbench {
         }
         let mut actions = row();
         for (name, label, op) in [
-            ("copy-draft", "Copy", Op::CopyDraft(key.clone())),
-            ("discard-draft", "Discard", Op::Discard(key.clone())),
+            ("copy-draft", strings::COPY, Op::CopyDraft(key.clone())),
+            ("discard-draft", strings::DISCARD, Op::Discard(key.clone())),
         ] {
             actions = actions.child(self.document_control(
                 id,
@@ -96,17 +96,11 @@ impl Workbench {
             ));
         }
         Some(
-            column()
+            ui::notice("review-conflict")
                 .my(units(14.))
                 .gap(units(8.))
                 .p(units(14.))
-                .bg(rgb(POINTED))
-                .border_b(units(STRONG_DEPTH))
-                .border_color(rgb(GOLD))
-                .rounded(units(RADIUS))
-                .id("review-conflict")
-                .role(Role::Alert)
-                .child(section("An answer lost its question").text_color(rgb(GOLD)))
+                .child(section(strings::ORPHAN_ANSWER).text_color(rgb(GOLD)))
                 .child(
                     small()
                         .text_color(rgb(BRIGHT))
@@ -139,7 +133,7 @@ impl Workbench {
             let tab = self.view.surfaces.tabs.iter().find(|t| t.id == id).unwrap();
             let badge = crate::tabs::tab_name(&self.view, tab).badge;
             if badge.is_empty() {
-                "Saved".into()
+                strings::SAVED.into()
             } else {
                 format!("Saved in {badge}")
             }
@@ -249,7 +243,7 @@ impl Workbench {
             _ => (),
         }
         let label = format!("{key} {title} {status}").trim().to_owned();
-        let entry = Control::chapter(
+        let entry = chapter(
             format!("chapter-{n}"),
             label,
             if matches!(page, Screen::Decision(_)) && key.is_empty() {
@@ -487,4 +481,45 @@ impl Workbench {
         }
         None
     }
+}
+
+pub fn chapter(
+    id: impl Into<gpui::ElementId>,
+    name: String,
+    label: String,
+    caption: String,
+    detail: String,
+    status: String,
+    progress: Option<bool>,
+) -> Control {
+    Control::feature(id, name).content(|d| {
+        d.w_full()
+            .h_auto()
+            .min_h(units(44.))
+            .px(units(14.))
+            .py(units(8.))
+            .whitespace_normal()
+            .gap(units(12.))
+            .justify_start()
+            .when(!label.is_empty(), |d| {
+                d.child(mono(small()).min_w(units(24.)).child(label))
+            })
+            .child(
+                column()
+                    .flex_1()
+                    .child(PROSE.apply(div()).child(caption))
+                    .when(!detail.is_empty(), |d| d.child(small().child(detail))),
+            )
+            .children(progress.map(|met| {
+                div()
+                    .size(units(8.))
+                    .flex_none()
+                    .when(met, |d| d.bg(rgb(GREEN)))
+                    .when(!met, |d| d.border_1().border_color(rgb(QUIET)))
+            }))
+            .when(!status.is_empty(), |d| {
+                d.child(small().flex_none().child(status))
+            })
+            .child(icon(Icon::Right, QUIET))
+    })
 }

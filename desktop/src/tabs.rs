@@ -6,7 +6,7 @@ use crate::{
     ui::{self, ActionIcon, Control, KeySize, MenuItem, Status, Tab, TabIcon, Tone},
     window::Workbench,
 };
-use gpui::{Context, Div, MouseButton, Role, Stateful, div, prelude::*, rgb, rgba};
+use gpui::{Context, Div, MouseButton, Role, Stateful, div, prelude::*, rgb};
 
 pub(crate) enum Decision {
     Session(crate::session_menu::Request),
@@ -451,27 +451,18 @@ impl Workbench {
         menu
     }
     pub(crate) fn modal(&self, cx: &mut Context<Self>) -> Option<Stateful<Div>> {
-        let cover = div()
-            .id("modal")
-            .absolute()
-            .inset_0()
-            .occlude()
-            .bg(rgba(SCRIM))
-            .flex()
-            .justify_center()
-            .px_3()
-            .on_mouse_down(
-                MouseButton::Left,
-                cx.listener(|this, _, window, cx| {
-                    if this.confirm.is_some() || this.switching.is_none() && !this.composing() {
-                        if this.confirm.is_some() {
-                            this.keep_open(window, cx);
-                        } else {
-                            this.dismiss(cx);
-                        }
+        let cover = ui::scrim().id("modal").px_3().on_mouse_down(
+            MouseButton::Left,
+            cx.listener(|this, _, window, cx| {
+                if this.confirm.is_some() || this.switching.is_none() && !this.composing() {
+                    if this.confirm.is_some() {
+                        this.keep_open(window, cx);
+                    } else {
+                        this.dismiss(cx);
                     }
-                }),
-            );
+                }
+            }),
+        );
         if let Some(confirm) = &self.confirm {
             let prompt = match &confirm.action {
                 Decision::Session(req) => req.prompt(
@@ -488,26 +479,26 @@ impl Workbench {
                     ui::Prompt::stop(&tab.label)
                 }
                 Decision::Discard { quit } => ui::Prompt {
-                    title: "Discard all unsaved answers?".into(),
-                    detail: "Includes other sessions’ drafts.",
+                    title: strings::DISCARD_ANSWERS.into(),
+                    detail: strings::DISCARD_ANSWERS_DETAIL,
                     id: "discard",
                     action: if *quit {
-                        "Discard and quit"
+                        strings::DISCARD_QUIT
                     } else {
-                        "Discard and close"
+                        strings::DISCARD_CLOSE
                     },
-                    safe: "Keep editing",
+                    safe: strings::KEEP_EDITING,
                 },
                 Decision::Send { target, .. } => ui::Prompt {
-                    title: "Send and press Enter?".into(),
+                    title: strings::CONFIRM_SEND.into(),
                     detail: if target.generation == 0 {
-                        "This takes control of the provider terminal and submits any unfinished input. Clear any terminal draft first."
+                        strings::TAKE_AND_SEND_DETAIL
                     } else {
-                        "This submits any unfinished input. Clear any terminal draft first."
+                        strings::SEND_DETAIL
                     },
                     id: "confirm-send",
-                    action: "Send",
-                    safe: "Cancel",
+                    action: strings::SEND,
+                    safe: strings::CANCEL,
                 },
             };
             return Some(cover.items_center().child(ui::confirmation(
@@ -675,9 +666,9 @@ impl Workbench {
                 let mut menu = column();
                 let terminal = matches!(at.destination, Destination::Terminal(_));
                 for (cmd, label) in [
-                    (EditCommand::Copy, "Copy"),
+                    (EditCommand::Copy, strings::COPY),
                     (EditCommand::Cut, "Cut"),
-                    (EditCommand::Paste, "Paste"),
+                    (EditCommand::Paste, strings::PASTE),
                     (EditCommand::SelectAll, "Select all"),
                     (EditCommand::Undo, "Undo"),
                     (EditCommand::Redo, "Redo"),
@@ -696,7 +687,7 @@ impl Workbench {
                     } else if terminal && cmd == EditCommand::Paste {
                         "Needs control".into()
                     } else {
-                        "Unavailable".into()
+                        strings::UNAVAILABLE.into()
                     };
                     menu = menu.child(self.bind_in(
                         Layer::Menu,
