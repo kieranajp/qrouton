@@ -125,6 +125,7 @@ pub struct View {
     pub choice: Option<ChoiceResult>,
     pub status: State,
     pub active: String,
+    pub terminal_focus: u64,
     pub panes: Vec<Pane>,
     pub notice: Option<String>,
 }
@@ -452,12 +453,46 @@ struct Command {
     action: Action,
 }
 
+#[derive(Clone, Copy)]
+pub enum Slot {
+    Agent,
+    Shell,
+}
+
+impl Slot {
+    pub(crate) fn for_terminal(view: &View, id: &str) -> Self {
+        if id == view.chrome.terminal {
+            Self::Agent
+        } else {
+            Self::Shell
+        }
+    }
+}
+
+#[derive(Clone, Default)]
+struct Slots<T> {
+    agent: T,
+    shell: T,
+}
+
+type Resize = Option<(Target, Size)>;
+
+impl Slots<watch::Receiver<Resize>> {
+    async fn next(&mut self) -> Resize {
+        tokio::select! {
+            Ok(()) = self.agent.changed() => self.agent.borrow_and_update().clone(),
+            Ok(()) = self.shell.changed() => self.shell.borrow_and_update().clone(),
+            else => None,
+        }
+    }
+}
+
 #[derive(Clone)]
 pub struct Commands {
     pub choices: watch::Sender<Choice>,
     pub(crate) desktop: Arc<std::sync::Mutex<Option<mpsc::UnboundedReceiver<(u64, Payload)>>>>,
     actions: mpsc::Sender<Command>,
-    resize: watch::Sender<Option<(Target, Size)>>,
+    resize: Slots<watch::Sender<Resize>>,
     stop: watch::Sender<bool>,
 }
 
@@ -474,8 +509,12 @@ impl Commands {
             })
             .is_ok()
     }
-    pub fn resize(&self, target: Target, size: Size) {
-        self.resize.send_if_modified(|previous| {
+    pub fn resize(&self, slot: Slot, target: Target, size: Size) {
+        let sender = match slot {
+            Slot::Agent => &self.resize.agent,
+            Slot::Shell => &self.resize.shell,
+        };
+        sender.send_if_modified(|previous| {
             if previous
                 .as_ref()
                 .is_some_and(|(t, s)| t == &target && *s == size)
@@ -516,7 +555,13 @@ pub fn channels_with_state(
     session.desktop = Some(desktop);
     let (choices, select) = watch::channel(Choice::default());
     let (actions, recv) = mpsc::channel(256);
-    let (resize, sizes) = watch::channel(None);
+    let (agent, agent_sizes) = watch::channel(None);
+    let (shell, shell_sizes) = watch::channel(None);
+    let resize = Slots { agent, shell };
+    let sizes = Slots {
+        agent: agent_sizes,
+        shell: shell_sizes,
+    };
     let (stop, shutdown) = watch::channel(false);
     let (views, updates) = watch::channel(Arc::new(View::default()));
     (
@@ -704,7 +749,7 @@ async fn run(
     mut session: Session,
     mut choices: watch::Receiver<Choice>,
     mut actions: mpsc::Receiver<Command>,
-    mut sizes: watch::Receiver<Option<(Target, Size)>>,
+    mut sizes: Slots<watch::Receiver<Resize>>,
     mut shutdown: watch::Receiver<bool>,
     views: watch::Sender<Arc<View>>,
 ) {
@@ -747,9 +792,7 @@ async fn run(
                     if session.view.notice.is_none() {continue;}
                     Ok(())
                 },
-                Ok(())=sizes.changed()=>{
-                    let size=sizes.borrow_and_update().clone();
-                    let Some((target,size))=size else {continue};
+                Some((target,size))=sizes.next()=>{
                     bounded(session.terminals.resize_driver(conn,&mut session.view,&target,size)).await
                 }
                 message = conn.stream.message() => {
@@ -1137,13 +1180,117 @@ mod tests {
     }
 
     #[gpui::test]
+    fn terminal_shift_right_reaches_only_the_focused_pty(cx: &mut gpui::TestAppContext) {
+        use crate::{terminal::Terminal, window::Workbench};
+        use gpui::EntityInputHandler;
+        let (mut commands, _, _task) = channels(PathBuf::new().into(), Mode::Fixture);
+        let (actions, mut sent) = mpsc::channel(10);
+        commands.actions = actions;
+        let sizes = commands.resize.clone();
+        let mut view = View {
+            status: State::Connected,
+            active: "provider".into(),
+            ..Default::default()
+        };
+        view.chrome.slug = "first".into();
+        view.chrome.terminal = view.active.clone();
+        for id in ["provider", "shell"] {
+            let mut pane = Terminal::new(id.into(), id.into(), Size::default()).pane;
+            pane.target.generation = 1;
+            view.panes.push(pane);
+        }
+        view.surfaces.tabs.push(v1::Tab {
+            id: "shell".into(),
+            kind: "terminal".into(),
+            ..Default::default()
+        });
+        view.surfaces.selected = "shell".into();
+        let (sender, updates) = watch::channel(Arc::new(view));
+        let (root, cx) =
+            cx.add_window_view(|window, cx| Workbench::new(commands, updates, window, cx));
+        cx.simulate_resize(gpui::size(gpui::px(1600.), gpui::px(900.)));
+        cx.run_until_parked();
+        cx.update(|window, cx| window.draw(cx).clear(cx));
+        let agent = sizes.agent.borrow().clone().unwrap();
+        let shell = sizes.shell.borrow().clone().unwrap();
+        assert_eq!(agent.0.id, "provider");
+        assert_eq!(shell.0.id, "shell");
+        assert_ne!(agent.1.cols, shell.1.cols);
+        let paste = root.read_with(cx, |w, _| w.address());
+        for id in ["provider", "shell"] {
+            sender.send_modify(|v| Arc::make_mut(v).active = id.into());
+            cx.run_until_parked();
+            cx.simulate_keystrokes("shift-right");
+            let expected = sender.borrow().current().unwrap().target.clone();
+            assert!(
+                matches!(sent.try_recv().unwrap().action, Action::Write(target, data) if target == expected && data == b"\x1b[1;2C")
+            );
+            assert!(sent.is_empty());
+        }
+        sender.send_modify(|v| {
+            let v = Arc::make_mut(v);
+            v.active = "provider".into();
+            v.terminal_focus += 2;
+        });
+        cx.run_until_parked();
+        root.update(cx, |w, cx| w.paste_text(&paste, "old", cx));
+        cx.simulate_keystrokes(if cfg!(target_os = "macos") {
+            "cmd-k"
+        } else {
+            "ctrl-shift-k"
+        });
+        cx.simulate_keystrokes("a left shift-right");
+        cx.update(|window, cx| {
+            root.update(cx, |w, cx| {
+                assert_eq!(
+                    w.selected_text_range(false, window, cx).unwrap().range,
+                    0..1
+                );
+            })
+        });
+        cx.simulate_keystrokes("escape");
+        cx.update(|window, cx| {
+            root.update(cx, |w, cx| {
+                w.replace_and_mark_text_in_range(None, "か", None, window, cx)
+            })
+        });
+        cx.simulate_keystrokes("shift-right");
+        sender.send_modify(|v| Arc::make_mut(v).terminal_focus += 2);
+        cx.run_until_parked();
+        cx.update(|window, cx| {
+            root.update(cx, |w, cx| w.replace_text_in_range(None, "仮", window, cx))
+        });
+        assert!(sent.is_empty());
+    }
+
+    #[tokio::test]
+    async fn driver_resize_coalesces_each_slot_without_repeating_fixed_bounds() {
+        let (commands, _, _task) = channels(PathBuf::new().into(), Mode::Fixture);
+        let mut agent = commands.resize.agent.subscribe();
+        let mut shell = commands.resize.shell.subscribe();
+        for (slot, id, cols) in [(Slot::Agent, "one", 73), (Slot::Shell, "two", 42)] {
+            let target = crate::terminal::Terminal::new(id.into(), id.into(), Size::default())
+                .pane
+                .target;
+            commands.resize(slot, target.clone(), Size::default());
+            commands.resize(slot, target, Size { cols, rows: 30 });
+        }
+        for (slot, rx, cols) in [(Slot::Agent, &mut agent, 73), (Slot::Shell, &mut shell, 42)] {
+            let (target, size) = rx.borrow_and_update().clone().unwrap();
+            assert_eq!(size.cols, cols);
+            commands.resize(slot, target, size);
+            assert!(!rx.has_changed().unwrap());
+        }
+    }
+
+    #[gpui::test]
     fn driver_resize_tracks_capacity_while_find_document_or_controls_have_focus(
         cx: &mut gpui::TestAppContext,
     ) {
         use crate::{terminal::Terminal, window::Workbench};
         use gpui::{px, size};
         let (commands, _, _task) = channels(std::path::PathBuf::new().into(), Mode::Fixture);
-        let sizes = commands.resize.clone();
+        let sizes = commands.resize.agent.clone();
         let mut terminal = Terminal::new("provider".into(), "one".into(), Size::default());
         let mut control = v1::TerminalControl {
             lifetime: "one".into(),

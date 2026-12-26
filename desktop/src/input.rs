@@ -86,6 +86,10 @@ pub fn key(stroke: &Keystroke, mode: TermMode, mac: bool) -> Key {
                 "home" => b'H',
                 _ => b'F',
             };
+            let modifier = 1 + u8::from(m.shift) + 2 * u8::from(m.alt) + 4 * u8::from(m.control);
+            if modifier > 1 && matches!(key, "up" | "down" | "right" | "left") {
+                return Key::Bytes(vec![27, b'[', b'1', b';', b'0' + modifier, suffix]);
+            }
             let prefix = if mode.contains(TermMode::APP_CURSOR) {
                 b'O'
             } else {
@@ -125,6 +129,37 @@ mod tests {
             paste("x\x1b[201~\ny", TermMode::BRACKETED_PASTE),
             b"\x1b[200~x[201~\ny\x1b[201~"
         );
+    }
+
+    #[test]
+    fn arrows_preserve_modifiers_in_both_cursor_modes() {
+        for mode in [TermMode::empty(), TermMode::APP_CURSOR] {
+            for (arrow, suffix) in [("up", 'A'), ("down", 'B'), ("right", 'C'), ("left", 'D')] {
+                let plain = if mode.is_empty() { '[' } else { 'O' };
+                assert_eq!(
+                    key(&Keystroke::parse(arrow).unwrap(), mode, false),
+                    Key::Bytes(format!("\x1b{plain}{suffix}").into_bytes())
+                );
+                for (shift, alt, control, m) in [
+                    (true, false, false, 2),
+                    (false, true, false, 3),
+                    (true, true, false, 4),
+                    (false, false, true, 5),
+                    (true, false, true, 6),
+                    (false, true, true, 7),
+                    (true, true, true, 8),
+                ] {
+                    let mut stroke = Keystroke::parse(arrow).unwrap();
+                    stroke.modifiers.shift = shift;
+                    stroke.modifiers.alt = alt;
+                    stroke.modifiers.control = control;
+                    assert_eq!(
+                        key(&stroke, mode, false),
+                        Key::Bytes(format!("\x1b[1;{m}{suffix}").into_bytes())
+                    );
+                }
+            }
+        }
     }
 
     #[test]

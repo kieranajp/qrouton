@@ -178,7 +178,9 @@ async fn expired_client_gets_a_new_identity_and_keeps_its_session() {
 }
 
 use qrouton_gpui::{
-    session::{Action, Choice, ChoiceResult, Commands, Endpoint, Mode, State, View, channels},
+    session::{
+        Action, Choice, ChoiceResult, Commands, Endpoint, Mode, Slot, State, View, channels,
+    },
     terminal::{Size, Target},
 };
 use qrouton_rpc::v1::{
@@ -297,6 +299,112 @@ async fn dashboard_leaves_saved_sessions_unloaded_until_selected() {
     assert_eq!(listed.terminals.len(), 1);
     assert_eq!(listed.terminals[0].lifetime, target.lifetime);
     assert!(listed.terminals[0].size.is_some());
+}
+
+#[tokio::test]
+async fn switching_focus_keeps_both_visible_grants_and_sizes_until_takeover_or_hide() {
+    const SOCKET: &str = "QROUTON_GPUI_FOCUS";
+    let mut owner = Desktop::open(SOCKET, "orchard").await;
+    let overview = owner.views.borrow().selected_tab().unwrap().to_owned();
+    let agent = owner.target();
+    owner.send(Action::NewShell);
+    owner
+        .wait(|v| v.active != agent.id && text(v).contains("shell "))
+        .await;
+    let shell = owner.target();
+    let path: PathBuf = env::var_os(SOCKET).unwrap().into();
+    let other = DESKTOP.connect(&path, None, 0, "orchard").await.unwrap();
+    let mut api = TerminalServiceClient::new(other.channel.clone());
+    for target in [&agent, &shell] {
+        api.attach(other.identity.request(v1::AttachRequest {
+            terminal_id: target.id.clone(),
+            lifetime: target.lifetime.clone(),
+            ..Default::default()
+        }))
+        .await
+        .unwrap();
+    }
+    let small = Size { cols: 36, rows: 18 };
+    let request = |target: &Target, takeover| {
+        other.identity.request(v1::AcquireControlRequest {
+            terminal_id: target.id.clone(),
+            lifetime: target.lifetime.clone(),
+            size: Some(small.into()),
+            takeover,
+        })
+    };
+    let sized = |v: &View, target: &Target, size| {
+        v.panes
+            .iter()
+            .any(|p| p.target == *target && p.screen.lock().unwrap().size == size)
+    };
+    for cols in [71, 98] {
+        let left = Size { cols, rows: 30 };
+        let right = Size {
+            cols: cols - 23,
+            rows: 28,
+        };
+        owner.commands.resize(Slot::Agent, agent.clone(), left);
+        owner.commands.resize(Slot::Shell, shell.clone(), right);
+        owner
+            .wait(|v| sized(v, &agent, left) && sized(v, &shell, right))
+            .await;
+        for focus in [&agent, &shell, &agent] {
+            owner.send(Action::Activate(focus.clone()));
+            let view = owner.wait(|v| v.active == focus.id).await;
+            assert!(sized(&view, &agent, left) && sized(&view, &shell, right));
+            for target in [&agent, &shell] {
+                assert_eq!(
+                    api.acquire_control(request(target, false))
+                        .await
+                        .unwrap_err()
+                        .code(),
+                    Code::AlreadyExists
+                );
+            }
+        }
+    }
+    api.acquire_control(request(&shell, true)).await.unwrap();
+    owner
+        .wait(|v| {
+            v.panes.iter().any(|p| {
+                p.target.id == shell.id && !p.writable() && p.screen.lock().unwrap().size == small
+            })
+        })
+        .await;
+    owner
+        .commands
+        .resize(Slot::Shell, shell.clone(), Size::default());
+    let observer = owner
+        .views
+        .borrow()
+        .panes
+        .iter()
+        .find(|p| p.target.id == shell.id)
+        .unwrap()
+        .target
+        .clone();
+    owner.send(Action::Activate(observer.clone()));
+    owner.wait(|v| v.active == shell.id).await;
+    owner.send(Action::Click(observer));
+    owner
+        .wait(|v| v.current().is_some_and(|p| p.writable()))
+        .await;
+    owner.send(Action::Activate(agent.clone()));
+    owner.wait(|v| v.active == agent.id).await;
+    owner.send(Action::Select(overview));
+    let hidden = owner.wait(|v| v.panes.len() == 1).await;
+    assert_eq!(hidden.current().unwrap().target, agent);
+    api.acquire_control(request(&shell, false)).await.unwrap();
+    assert_eq!(
+        api.acquire_control(request(&agent, false))
+            .await
+            .unwrap_err()
+            .code(),
+        Code::AlreadyExists
+    );
+    owner.shutdown().await;
+    api.acquire_control(request(&agent, false)).await.unwrap();
 }
 
 #[tokio::test]
@@ -493,7 +601,9 @@ async fn ordinary_input_takes_control_once_and_fences_old_bursts_on_the_same_chi
         .parse::<u32>()
         .unwrap();
     let dimensions = Size { cols: 83, rows: 23 };
-    owner.commands.resize(driver.clone(), dimensions);
+    owner
+        .commands
+        .resize(Slot::Agent, driver.clone(), dimensions);
     owner
         .wait(|v| v.current().unwrap().screen.lock().unwrap().size == dimensions)
         .await;
@@ -516,12 +626,16 @@ async fn ordinary_input_takes_control_once_and_fences_old_bursts_on_the_same_chi
         .wait(|v| text(v).contains("received before resize"))
         .await;
     let dimensions = Size { cols: 86, rows: 25 };
-    owner.commands.resize(driver.clone(), dimensions);
+    owner
+        .commands
+        .resize(Slot::Agent, driver.clone(), dimensions);
     observer
         .wait(|v| v.current().unwrap().screen.lock().unwrap().size == dimensions)
         .await;
     let size = Size { cols: 39, rows: 11 };
-    observer.commands.resize(watching.clone(), size);
+    observer
+        .commands
+        .resize(Slot::Agent, watching.clone(), size);
     observer.send(Action::Activate(watching.clone()));
     owner.send(Action::Write(driver.clone(), b"or".to_vec()));
     owner.send(Action::Write(driver.clone(), b"dered\r".to_vec()));
@@ -974,6 +1088,15 @@ async fn background_failure_and_review_keep_provider_focus_but_never_redirect_sh
     let shell = client
         .wait(|v| v.active != provider.id && v.current().is_some_and(|p| p.writable()))
         .await;
+    let dimensions = shell
+        .panes
+        .iter()
+        .find(|p| p.target == provider)
+        .unwrap()
+        .screen
+        .lock()
+        .unwrap()
+        .size;
     client.send(Action::OpenDocument(plan_path(&shell), None));
     let displaced = client
         .wait(|v| {
@@ -982,17 +1105,14 @@ async fn background_failure_and_review_keep_provider_focus_but_never_redirect_sh
         })
         .await;
     assert!(displaced.current().is_none());
-    let provider = displaced
-        .panes
-        .iter()
-        .find(|p| p.target.id == provider.id)
-        .unwrap();
-    assert!(!provider.writable());
-    client.send(Action::Activate(provider.target.clone()));
+    assert_eq!(displaced.panes.len(), 1);
+    assert_eq!(displaced.panes[0].target, provider);
+    assert_eq!(displaced.panes[0].screen.lock().unwrap().size, dimensions);
+    client.send(Action::Activate(provider.clone()));
     client
         .wait(|v| {
             v.current()
-                .is_some_and(|p| p.target.id == provider.target.id && p.writable())
+                .is_some_and(|p| p.target == provider && p.writable())
         })
         .await;
     client.shutdown().await;

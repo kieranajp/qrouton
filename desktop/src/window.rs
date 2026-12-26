@@ -321,22 +321,24 @@ impl Workbench {
         }
         self.dash.receive(&self.view, &next);
         self.grids.sync(&next, reset, cx);
+        let focus_changed = self.view.terminal_focus != next.terminal_focus;
         self.view = next.as_ref().clone();
         self.last = Some(next);
-        self.reconcile_session(reset, connected, changed, cx);
+        self.reconcile_session(reset, connected, changed, focus_changed, cx);
     }
     fn reconcile_session(
         &mut self,
         reset: bool,
         connected: bool,
         changed: bool,
+        focus_changed: bool,
         cx: &mut Context<Self>,
     ) {
         if let Some(target) = self.composition.target.as_mut() {
             if let Some(pane) = self
                 .view
                 .current()
-                .filter(|pane| pane.accepts_source(target))
+                .filter(|pane| !reset && !focus_changed && pane.accepts_source(target))
             {
                 target.clone_from(&pane.target);
             } else {
@@ -350,8 +352,6 @@ impl Workbench {
             self.warning = None;
             self.reader.update(|ws| *ws = Workspace::default());
             self.copied = None;
-            self.discarded_preedit |= !self.composition.marked.is_empty();
-            self.composition = Composition::default();
             self.switching = None;
         } else if connected && let Some(pending) = self.switching.take() {
             self.dismiss(cx);

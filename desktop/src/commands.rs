@@ -26,6 +26,7 @@ pub struct Address {
     selection: u64,
     slug: String,
     editor_generation: Option<u64>,
+    terminal_focus: u64,
     pub destination: Destination,
 }
 
@@ -36,6 +37,11 @@ impl Address {
             selection: view.selection,
             slug: view.chrome.slug.clone(),
             editor_generation: None,
+            terminal_focus: if matches!(destination, Destination::Terminal(_)) {
+                view.terminal_focus
+            } else {
+                0
+            },
             destination,
         }
     }
@@ -49,7 +55,8 @@ impl Address {
         self.current_session(view)
             && match &self.destination {
                 Destination::Terminal(target) => {
-                    view.current().is_some_and(|p| p.target == *target)
+                    self.terminal_focus == view.terminal_focus
+                        && view.current().is_some_and(|p| p.target == *target)
                 }
                 Destination::Document(id) => view.documents.contains_key(id),
                 Destination::Search(_) => true,

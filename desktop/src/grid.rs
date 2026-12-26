@@ -326,6 +326,7 @@ impl Grid {
         let down = layout.clone();
         let drag = layout.clone();
         let commands = workbench.commands.clone();
+        let slot = crate::session::Slot::for_terminal(&workbench.view, &pane.target.id);
         let handle = workbench.focus.clone();
         let entity = cx.entity();
         let epoch = workbench.view.epoch;
@@ -437,7 +438,7 @@ impl Grid {
                         let natural = Layout::measure(bounds, window);
                         let size = natural.capacity(bounds);
                         if pane.writable() {
-                            commands.resize(pane.target.clone(), size);
+                            commands.resize(slot, pane.target.clone(), size);
                         } else {
                             pane.screen.lock().unwrap().fit(size);
                         }

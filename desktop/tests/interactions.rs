@@ -577,6 +577,49 @@ fn running_job(cx: &mut TestAppContext) -> (Entity<Workbench>, Views, &mut Visua
 }
 
 #[gpui::test]
+fn round_trip_between_owned_grids_expires_paste_and_preedit_even_when_updates_coalesce(
+    cx: &mut TestAppContext,
+) {
+    use gpui::{px, size};
+    let (root, sender, cx) = running_job(cx);
+    sender.send_modify(|v| v.panes[1].target.generation = 4);
+    cx.simulate_resize(size(px(1440.), px(900.)));
+    cx.run_until_parked();
+    tree(cx);
+    let agent = cx.debug_bounds("grid-provider").unwrap();
+    let job = cx.debug_bounds("grid-job").unwrap();
+    let paste = root.read_with(cx, |w, _| w.address());
+    cx.update(|window, cx| {
+        root.update(cx, |w, cx| {
+            w.replace_and_mark_text_in_range(None, "か", None, window, cx)
+        })
+    });
+    for id in ["job", "provider"] {
+        sender.send_modify(|v| {
+            v.active = id.into();
+            v.terminal_focus += 1;
+        });
+    }
+    cx.run_until_parked();
+    assert_ne!(root.read_with(cx, |w, _| w.address()), paste);
+    cx.update(|window, cx| {
+        root.update(cx, |w, cx| {
+            assert!(w.marked_text_range(window, cx).is_none());
+            w.replace_text_in_range(None, "仮", window, cx);
+        })
+    });
+    cx.run_until_parked();
+    tree(cx);
+    assert_eq!(cx.debug_bounds("grid-provider").unwrap(), agent);
+    assert_eq!(cx.debug_bounds("grid-job").unwrap(), job);
+    cx.simulate_resize(size(px(1800.), px(1020.)));
+    cx.run_until_parked();
+    tree(cx);
+    assert_ne!(cx.debug_bounds("grid-provider").unwrap().size, agent.size);
+    assert_ne!(cx.debug_bounds("grid-job").unwrap().size, job.size);
+}
+
+#[gpui::test]
 fn confirmation_starts_safe_and_enter_keeps_the_process_even_after_tab(cx: &mut TestAppContext) {
     let (root, _sender, cx) = running_job(cx);
     let origin = root.read_with(cx, |w, _| w.address());

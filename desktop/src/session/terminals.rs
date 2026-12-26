@@ -13,7 +13,8 @@ use qrouton_rpc::{
 };
 use std::{
     collections::{HashMap, VecDeque},
-    future::pending,
+    future::poll_fn,
+    task::Poll,
 };
 use tokio::task::JoinHandle;
 use tonic::{Code, Status};
@@ -112,17 +113,20 @@ pub(super) enum Sync {
 pub(super) struct Terminals {
     cache: HashMap<String, Terminal>,
     visible: Vec<String>,
+    pending_detach: Vec<Target>,
     active: String,
-    writer: Writer,
+    writers: HashMap<String, Writer>,
 }
 
 #[derive(Default)]
 struct Writer {
     running: Option<JoinHandle<Result<(), Status>>>,
+    replying: bool,
     queue: VecDeque<(Target, Input)>,
 }
 
 enum Input {
+    Reply(Vec<u8>),
     Bytes(Vec<u8>),
     Send(Scope, review::Request),
 }
@@ -139,13 +143,18 @@ impl Writer {
         queued
     }
 
-    async fn wait(&mut self) -> Result<(), Status> {
-        let Some(task) = &mut self.running else {
-            return pending().await;
-        };
-        let result = task.await;
-        self.running = None;
-        result.map_err(|_| Status::aborted(strings::WRITE_FAILED))?
+    fn cancel_user(&mut self) -> bool {
+        let queued = self.queue.len();
+        self.queue
+            .retain(|(_, input)| matches!(input, Input::Reply(_)));
+        let mut cancelled = queued != self.queue.len();
+        if !self.replying
+            && let Some(task) = self.running.take()
+        {
+            cancelled |= !task.is_finished();
+            task.abort();
+        }
+        cancelled
     }
 }
 
@@ -210,8 +219,9 @@ impl Terminals {
     }
 
     pub fn forget(&mut self) {
-        self.writer.cancel();
+        self.writers.clear();
         for term in self.cache.values_mut() {
+            term.release();
             term.pane.screen.lock().unwrap().term.selection = None;
         }
         self.visible.clear();
@@ -219,22 +229,16 @@ impl Terminals {
     }
 
     pub async fn shutdown(&mut self, conn: &mut impl TerminalRpc, view: &mut View) {
-        let _ = self.release(conn, view).await;
-        for id in self.visible.drain(..) {
-            let _ = detach(conn, &self.cache[&id].pane.target).await;
+        self.writers.clear();
+        self.drop_active(view);
+        self.pending_detach.extend(
+            self.visible
+                .drain(..)
+                .map(|id| self.cache[&id].pane.target.clone()),
+        );
+        for target in &self.pending_detach {
+            let _ = detach(conn, target).await;
         }
-    }
-
-    async fn release(
-        &mut self,
-        conn: &mut impl TerminalRpc,
-        view: &mut View,
-    ) -> Result<(), Status> {
-        let active = self.drop_active(view);
-        let Some(t) = self.cache.get_mut(&active) else {
-            return Ok(());
-        };
-        release_grant(conn, t).await
     }
 
     async fn activate(
@@ -257,8 +261,9 @@ impl Terminals {
             return Ok(());
         }
         if self.active != id {
-            self.release(conn, view).await?;
+            let previous = self.drop_active(view);
             self.active = id.into();
+            self.start_write(conn, view, &previous);
         }
         Ok(())
     }
@@ -337,12 +342,16 @@ impl Terminals {
         {
             wanted.push(tab.id.clone());
         }
-        if enter
-            && let Some(previous) = selected
-            && !wanted.iter().any(|id| id == previous)
-            && let Some(t) = self.cache.get(previous)
-        {
-            detach(conn, &t.pane.target).await?;
+        if reconnect {
+            // The daemon can retain both grants through a broken connection.
+            while let Some(target) = self.pending_detach.last() {
+                if let Err(err) = detach(conn, target).await
+                    && !stale(&err)
+                {
+                    return Err(err);
+                }
+                self.pending_detach.pop();
+            }
         }
         if !enter && selected.is_none() && wanted == self.visible {
             return Ok(());
@@ -363,11 +372,21 @@ impl Terminals {
             String::new()
         };
         if !wanted.contains(&self.active) {
-            self.release(conn, view).await?;
+            self.drop_active(view);
         }
         for id in &self.visible {
             if !wanted.contains(id) {
-                detach(conn, &self.cache[id].pane.target).await?;
+                self.writers.remove(id);
+                let term = self.cache.get_mut(id).unwrap();
+                if let Err(err) = detach(conn, &term.pane.target).await {
+                    if !stale(&err) {
+                        return Err(err);
+                    }
+                    if err.code() == Code::FailedPrecondition && term.pane.writable() {
+                        self.pending_detach.push(term.pane.target.clone());
+                    }
+                }
+                term.release();
             }
         }
         self.visible.retain(|id| wanted.contains(id));
@@ -381,6 +400,7 @@ impl Terminals {
                 .any(|info| info.terminal_id == *id && info.lifetime == term.pane.target.lifetime)
         });
         self.visible.retain(|id| self.cache.contains_key(id));
+        self.writers.retain(|id, _| self.visible.contains(id));
         if !self.active.is_empty() && !self.cache.contains_key(&self.active) {
             self.drop_active(view);
         }
@@ -427,7 +447,12 @@ impl Terminals {
     }
 
     fn drop_active(&mut self, view: &mut View) -> String {
-        if self.writer.cancel() {
+        view.terminal_focus += 1;
+        if self
+            .writers
+            .get_mut(&self.active)
+            .is_some_and(Writer::cancel_user)
+        {
             view.notice = Some(strings::CANCELLED.into());
         }
         std::mem::take(&mut self.active)
@@ -439,6 +464,7 @@ impl Terminals {
         if self.active == id {
             self.drop_active(view);
         }
+        self.writers.remove(id);
     }
 
     pub async fn resize_driver(
@@ -485,7 +511,7 @@ impl Terminals {
     }
 
     fn writable(&self, target: &Target) -> bool {
-        self.active == target.id
+        self.visible.contains(&target.id)
             && self
                 .cache
                 .get(&target.id)
@@ -520,28 +546,35 @@ impl Terminals {
         target: Target,
         input: Input,
     ) -> bool {
-        if !self.writable(&target) {
+        if !self.writable(&target)
+            || (!matches!(input, Input::Reply(_)) && self.active != target.id)
+        {
             view.notice = Some(strings::CANCELLED.into());
-        } else if self.writer.queue.len() >= 256 {
+            return false;
+        }
+        let writer = self.writers.entry(target.id.clone()).or_default();
+        if writer.queue.len() >= 256 {
             view.notice = Some(strings::QUEUE_FULL.into());
         } else {
-            self.writer.queue.push_back((target, input));
-            self.start_write(conn, view);
+            writer.queue.push_back((target.clone(), input));
+            self.start_write(conn, view, &target.id);
             return true;
         }
         false
     }
 
-    fn start_write(&mut self, conn: &impl TerminalRpc, view: &View) {
-        while self.writer.running.is_none() {
-            let Some((target, input)) = self.writer.queue.pop_front() else {
+    fn start_write(&mut self, conn: &impl TerminalRpc, view: &View, id: &str) {
+        while let Some(writer) = self.writers.get_mut(id).filter(|w| w.running.is_none()) {
+            let Some((target, input)) = writer.queue.pop_front() else {
                 return;
             };
             if !self.writable(&target) {
                 continue;
             }
-            self.writer.running = match input {
-                Input::Bytes(data) => Some(conn.write(v1::WriteRequest {
+            let writer = self.writers.get_mut(id).unwrap();
+            writer.replying = matches!(input, Input::Reply(_));
+            writer.running = match input {
+                Input::Bytes(data) | Input::Reply(data) => Some(conn.write(v1::WriteRequest {
                     terminal_id: target.id,
                     lifetime: target.lifetime,
                     generation: target.generation,
@@ -555,21 +588,35 @@ impl Terminals {
         }
     }
 
-    pub async fn written(&mut self) -> Result<(), Status> {
-        self.writer.wait().await
+    pub async fn written(&mut self) -> (String, Result<(), Status>) {
+        poll_fn(|cx| {
+            for (id, writer) in &mut self.writers {
+                if let Some(task) = &mut writer.running
+                    && let Poll::Ready(result) = std::pin::Pin::new(task).poll(cx)
+                {
+                    writer.running = None;
+                    return Poll::Ready((
+                        id.clone(),
+                        result.unwrap_or_else(|_| Err(Status::aborted(strings::WRITE_FAILED))),
+                    ));
+                }
+            }
+            Poll::Pending
+        })
+        .await
     }
 
     pub fn finish_write(
         &mut self,
         conn: &impl TerminalRpc,
         view: &mut View,
-        result: Result<(), Status>,
+        (id, result): (String, Result<(), Status>),
     ) {
         if result.is_err() {
-            self.writer.cancel();
+            self.writers.remove(&id);
             view.notice = Some(strings::WRITE_FAILED.into());
         } else {
-            self.start_write(conn, view);
+            self.start_write(conn, view, &id);
         }
     }
 
@@ -634,14 +681,13 @@ impl Terminals {
             Payload::TerminalExit(e) => term.pane.exit = Some(e.code),
             _ => unreachable!(),
         }
-        if id == &self.active
-            && (generation != term.pane.target.generation || term.pane.exit.is_some())
-            && self.writer.cancel()
+        if (generation != term.pane.target.generation || term.pane.exit.is_some())
+            && self.writers.remove(id).is_some_and(|mut w| w.cancel())
         {
             view.notice = Some(strings::CANCELLED.into());
         }
         if let Some((target, bytes)) = reply
-            && !self.write(conn, view, &target, bytes)
+            && !self.enqueue(conn, view, target, Input::Reply(bytes))
         {
             return Ok(Change::Structural);
         }
@@ -689,24 +735,18 @@ async fn release_grant(conn: &mut impl TerminalRpc, term: &mut Terminal) -> Resu
 }
 
 async fn detach(conn: &mut impl TerminalRpc, target: &Target) -> Result<(), Status> {
-    let result = conn
-        .detach(v1::DetachRequest {
-            terminal_id: target.id.clone(),
-            lifetime: target.lifetime.clone(),
-        })
-        .await;
-    if let Err(err) = result
-        && !stale(&err)
-    {
-        return Err(err);
-    }
-    Ok(())
+    conn.detach(v1::DetachRequest {
+        terminal_id: target.id.clone(),
+        lifetime: target.lifetime.clone(),
+    })
+    .await
 }
 
 #[cfg(test)]
 pub(super) mod tests {
     use super::super::{Review, channels};
     use super::*;
+    use std::future::pending;
     use tokio::sync::{mpsc, oneshot};
 
     fn grant() -> Target {
@@ -724,6 +764,7 @@ pub(super) mod tests {
         let handle = task.abort_handle();
         let mut writer = Writer {
             running: Some(task),
+            replying: false,
             queue: VecDeque::from([(grant(), Input::Bytes(vec![1]))]),
         };
         assert!(writer.cancel());
@@ -738,6 +779,7 @@ pub(super) mod tests {
     pub struct Listing {
         writes: std::sync::Mutex<VecDeque<(Vec<u8>, Gate)>>,
         pub credits: Vec<u64>,
+        detached: Vec<String>,
         tab: String,
         failure: Option<Code>,
         acquire_failure: Option<Code>,
@@ -799,8 +841,12 @@ pub(super) mod tests {
         async fn release(&mut self, _: v1::ReleaseControlRequest) -> Result<(), Status> {
             panic!("unexpected release")
         }
-        async fn detach(&mut self, _: v1::DetachRequest) -> Result<(), Status> {
-            panic!("unexpected detach")
+        async fn detach(&mut self, req: v1::DetachRequest) -> Result<(), Status> {
+            if let Some(code) = self.failure {
+                return Err(Status::new(code, "offline"));
+            }
+            self.detached.push(req.terminal_id);
+            Ok(())
         }
         async fn ack(&mut self, req: v1::AckRequest) -> Result<(), Status> {
             self.credits.push(req.offset);
@@ -834,8 +880,9 @@ pub(super) mod tests {
         terms.cache.insert("provider".into(), provider);
         terms.visible.push("provider".into());
         terms.active = "provider".into();
-        terms.writer.running = Some(tokio::spawn(pending()));
-        terms.writer.queue.push_back((
+        let writer = terms.writers.entry("provider".into()).or_default();
+        writer.running = Some(tokio::spawn(pending()));
+        writer.queue.push_back((
             terms.cache["provider"].pane.target.clone(),
             Input::Bytes(b"first".to_vec()),
         ));
@@ -860,7 +907,7 @@ pub(super) mod tests {
 
     fn review_fixture() -> (Terminals, View, Listing) {
         let (mut terms, mut view, rpc) = provider_and_tab();
-        terms.writer.cancel();
+        terms.writers.clear();
         terms
             .cache
             .get_mut("provider")
@@ -913,6 +960,85 @@ pub(super) mod tests {
         rpc.only_call(bytes).send(Ok(())).unwrap();
         let result = terms.written().await;
         terms.finish_write(rpc, view, result);
+    }
+
+    #[tokio::test]
+    async fn reconnect_detaches_a_hidden_shell_even_when_the_provider_had_focus() {
+        for code in [Code::Unavailable, Code::FailedPrecondition] {
+            let (mut terms, mut view, mut rpc) = provider_and_tab();
+            let mut tab = Terminal::new("tab".into(), "old".into(), Size::default());
+            tab.pane.target.generation = 4;
+            terms.cache.insert("tab".into(), tab);
+            terms.visible.push("tab".into());
+            rpc.failure = Some(code);
+            terms.shutdown(&mut rpc, &mut view).await;
+            terms.forget();
+            rpc.failure = None;
+            view.surfaces.tabs.clear();
+            terms
+                .sync(&mut rpc, &mut view, Sync::Reconnect, Some("provider"))
+                .await
+                .unwrap();
+            assert!(rpc.detached.iter().any(|id| id == "tab"));
+            assert_eq!(terms.visible, ["provider"]);
+            assert!(!terms.cache["provider"].pane.writable());
+        }
+    }
+
+    #[tokio::test]
+    async fn changing_focus_cancels_user_writes_and_send_but_keeps_background_replies_ordered() {
+        let (mut terms, mut view, mut rpc) = review_fixture();
+        let mut tab = Terminal::new("tab".into(), "old".into(), Size::default());
+        tab.pane.target.generation = 4;
+        terms.cache.insert("tab".into(), tab);
+        terms.visible.push("tab".into());
+        let provider = grant();
+        assert!(terms.write(&rpc, &mut view, &provider, b"running".to_vec()));
+        let blocked = rpc.only_call(b"running");
+        let queued = send(&mut terms, &mut view, &rpc);
+        assert!(terms.write(&rpc, &mut view, &provider, b"stale".to_vec()));
+        assert!(terms.enqueue(
+            &rpc,
+            &mut view,
+            provider.clone(),
+            Input::Reply(b"first".to_vec())
+        ));
+        let focus = view.terminal_focus;
+        terms.activate(&mut rpc, &mut view, "tab").await.unwrap();
+        assert!(queued.await.is_err());
+        tokio::task::yield_now().await;
+        assert!(blocked.is_closed());
+        assert!(!terms.write(&rpc, &mut view, &provider, b"wrong".to_vec()));
+        assert!(terms.enqueue(
+            &rpc,
+            &mut view,
+            provider.clone(),
+            Input::Reply(b"second".to_vec())
+        ));
+        terms
+            .activate(&mut rpc, &mut view, "provider")
+            .await
+            .unwrap();
+        assert_ne!(view.terminal_focus, focus);
+        complete(&mut terms, &mut view, &rpc, b"first").await;
+        let second = rpc.only_call(b"second");
+        terms.activate(&mut rpc, &mut view, "tab").await.unwrap();
+        terms
+            .event(
+                &mut rpc,
+                &mut view,
+                &Payload::TerminalControl(v1::TerminalControl {
+                    terminal_id: provider.id,
+                    lifetime: provider.lifetime,
+                    revision: 4,
+                    ..Default::default()
+                }),
+            )
+            .await
+            .unwrap();
+        tokio::task::yield_now().await;
+        assert!(second.is_closed());
+        assert!(terms.cache["tab"].pane.writable());
     }
 
     #[tokio::test]
@@ -1143,10 +1269,12 @@ pub(super) mod tests {
             Change::Screen
         );
         assert!(
-            matches!(&terms.writer.queue.back().unwrap().1, Input::Bytes(data) if data == b"\x1b[1;2R")
+            matches!(&terms.writers["provider"].queue.back().unwrap().1, Input::Reply(data) if data == b"\x1b[1;2R")
         );
         terms
-            .writer
+            .writers
+            .get_mut("provider")
+            .unwrap()
             .queue
             .resize_with(256, || (grant(), Input::Bytes(vec![])));
         out.offset += out.data.len() as u64;
@@ -1163,7 +1291,7 @@ pub(super) mod tests {
             Change::Structural
         );
         assert_eq!(terms.cache["provider"].pane.exit, Some(42));
-        assert!(terms.writer.queue.is_empty());
+        assert!(terms.writers.is_empty());
         assert_eq!(view.notice.as_deref(), Some(strings::CANCELLED));
     }
 
@@ -1182,7 +1310,7 @@ pub(super) mod tests {
             assert!(!terms.cache.contains_key("tab"));
             terms.write(&rpc, &mut view, &original, b"second".to_vec());
             assert!(
-                matches!(terms.writer.queue.make_contiguous(), [(_, Input::Bytes(first)), (_, Input::Bytes(second))] if first == b"first" && second == b"second")
+                matches!(terms.writers.get_mut("provider").unwrap().queue.make_contiguous(), [(_, Input::Bytes(first)), (_, Input::Bytes(second))] if first == b"first" && second == b"second")
             );
             assert!(view.notice.is_none());
             rpc.tab = "replacement".into();
@@ -1225,7 +1353,8 @@ pub(super) mod tests {
         assert!(view.active.is_empty());
         assert_eq!(view.panes.len(), 1);
         assert_eq!(view.panes[0].target.id, "provider");
-        assert!(terms.writer.running.is_none() && terms.writer.queue.is_empty());
+        assert!(!terms.writers.contains_key("tab"));
+        assert_eq!(terms.writers["provider"].queue.len(), 1);
         assert!(!terms.cache.contains_key("tab"));
     }
 
@@ -1263,7 +1392,7 @@ pub(super) mod tests {
                     .is_some_and(|s| s.contains("acquire failed"))
             );
             assert_eq!(view.current().unwrap().target, original);
-            assert_eq!(terms.writer.queue.len(), 1);
+            assert_eq!(terms.writers["provider"].queue.len(), 1);
             if code == Code::NotFound {
                 assert_eq!(view.panes.len(), 1);
             }

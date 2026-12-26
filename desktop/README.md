@@ -27,6 +27,9 @@ submit it yourself. GPUI will not submit unfinished terminal input for you.
 
 Choose a saved session to resume its configured provider. If it is already running, you rejoin the same process.
 Type, paste or click the terminal to take control from another window.
+GPUI keeps sizing both visible terminals it controls when you switch
+focus. Only the focused pane receives typing. Another window can take
+control of either terminal independently.
 A plain click takes control on release. Drag to select, copy, scroll or
 hold a modifier while clicking to leave the other window in control.
 Confirming **Send** also takes control of the active provider and presses
