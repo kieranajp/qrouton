@@ -1,9 +1,10 @@
+use crate::input::Wheel;
 use crate::session::Action;
 use crate::terminal::{Pane, Size, Target, palette};
 use crate::window::Workbench;
 use alacritty_terminal::{
     grid::Scroll,
-    term::{cell::Flags, color::Colors},
+    term::{TermMode, cell::Flags, color::Colors},
     vte::ansi::{Color, CursorShape, NamedColor},
 };
 use gpui::{
@@ -212,6 +213,7 @@ impl Grids {
                     if grid.read(cx).target != p.target {
                         grid.update(cx, |g, _| {
                             g.selection.take();
+                            g.wheel.take();
                             g.target.clone_from(&p.target);
                         });
                     }
@@ -223,6 +225,7 @@ impl Grids {
                         layout: Default::default(),
                         caret: Default::default(),
                         selection: Default::default(),
+                        wheel: Default::default(),
                     })
                 }
             })
@@ -253,6 +256,7 @@ pub(crate) struct Grid {
     target: Target,
     layout: Rc<Cell<Layout>>,
     caret: Rc<Cell<Bounds<Pixels>>>,
+    wheel: Rc<Cell<(u64, f32)>>,
     selection: Rc<std::cell::RefCell<Option<Selection>>>,
 }
 
@@ -341,6 +345,9 @@ impl Grid {
         let selecting = screen.clone();
         let scrolling = screen.clone();
         let scroll_layout = layout.clone();
+        let scroll_target = pane.target.clone();
+        let wheel = self.wheel.clone();
+        let writable = pane.writable();
         let caret = self.caret.clone();
         div()
             .debug_selector(|| format!("grid-{}", target.id))
@@ -417,18 +424,60 @@ impl Grid {
                     }
                 }),
             )
-            .on_scroll(cx.listener(move |_, e: &gpui::ScrollEvent, _, cx| {
+            .on_scroll(cx.listener(move |this, e: &gpui::ScrollEvent, _, cx| {
+                let layout = scroll_layout.get();
+                let delta = match e.delta {
+                    // Linux GPUI reports three lines per wheel notch.
+                    gpui::ScrollDelta::Lines(lines) if cfg!(target_os = "linux") => lines.y / 3.,
+                    gpui::ScrollDelta::Lines(lines) => lines.y,
+                    gpui::ScrollDelta::Pixels(pixels) => pixels.y / layout.height,
+                };
+                if delta == 0. || !this.accepts_grid(epoch, selection, &scroll_target) {
+                    return;
+                }
+                cx.stop_propagation();
                 if let Some(selection) = &mut *scroll_state.borrow_mut() {
                     selection.click = None;
                 }
-                let height = scroll_layout.get().height;
-                let delta = e.delta.pixel_delta(height * 3.).y / height;
-                if delta != 0. {
-                    scrolling
-                        .lock()
-                        .unwrap()
-                        .scroll(Scroll::Delta((delta.abs().ceil() * delta.signum()) as i32));
+                let mut screen = scrolling.lock().unwrap();
+                let mode = *screen.term.mode();
+                let local =
+                    !writable || !mode.intersects(TermMode::MOUSE_MODE | TermMode::ALT_SCREEN);
+                let delta = if local && matches!(e.delta, gpui::ScrollDelta::Lines(_)) {
+                    delta * 3.
+                } else {
+                    delta
+                };
+                let (previous, remainder) = wheel.get();
+                let total =
+                    if previous == screen.wheel_epoch && remainder.signum() == delta.signum() {
+                        remainder + delta
+                    } else {
+                        delta
+                    };
+                wheel.set((screen.wheel_epoch, total.fract()));
+                let steps = (total as i32).clamp(-32, 32);
+                if steps == 0 {
+                    return;
+                }
+                if local {
+                    screen.scroll(Scroll::Delta(steps));
                     cx.notify();
+                    return;
+                }
+                let (col, row) = layout.cell(e.position);
+                if let Some(data) = Wheel::encode(
+                    mode,
+                    steps,
+                    col.min(screen.size.cols - 1),
+                    row.min(screen.size.rows - 1),
+                ) {
+                    let report = Wheel {
+                        epoch: screen.wheel_epoch,
+                        data,
+                    };
+                    drop(screen);
+                    this.dispatch(Action::Wheel(scroll_target.clone(), report), cx);
                 }
             }))
             .child(

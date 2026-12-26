@@ -427,6 +427,7 @@ pub enum Action {
     Activate(Target),
     Click(Target),
     Write(Target, Vec<u8>),
+    Wheel(Target, crate::input::Wheel),
     NewShell,
     Select(String),
     Close(String),
@@ -619,6 +620,7 @@ impl Session {
             }
             action @ (Action::Activate(_)
             | Action::Click(_)
+            | Action::Wheel(..)
             | Action::Review(_, Review::Send(_))
             | Action::Write(..)) => {
                 self.terminals
@@ -1176,6 +1178,116 @@ mod tests {
         assert!(sent.is_empty());
         cx.simulate_event(gpui::KeyUpEvent { keystroke: space });
         assert!(matches!(sent.try_recv().unwrap().action, Action::Close(id) if id == "job"));
+        assert!(sent.is_empty());
+    }
+
+    #[gpui::test]
+    fn wheel_accumulates_per_pane_and_scrolls_the_hovered_program_without_moving_focus(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        use crate::{terminal::Terminal, window::Workbench};
+        use gpui::{
+            ScrollDelta::{Lines, Pixels},
+            ScrollEvent, point, px, size,
+        };
+        let (mut commands, _, _task) = channels(PathBuf::new().into(), Mode::Fixture);
+        let (actions, mut sent) = mpsc::channel(10);
+        commands.actions = actions;
+        let mut view = View {
+            status: State::Connected,
+            active: "provider".into(),
+            ..Default::default()
+        };
+        view.chrome.slug = "first".into();
+        view.chrome.terminal = view.active.clone();
+        let mut shell = Terminal::new("shell".into(), "tab".into(), Size::default());
+        let mut agent = Terminal::new("provider".into(), "one".into(), Size::default());
+        for t in [&mut agent, &mut shell] {
+            t.pane.target.generation = 1;
+            t.output(&v1::TerminalOutput {
+                terminal_id: t.pane.target.id.clone(),
+                lifetime: t.pane.target.lifetime.clone(),
+                replay: true,
+                data: [b"line\r\n".repeat(40), b"\x1b[?1002h\x1b[?1006h".to_vec()].concat(),
+                ..Default::default()
+            });
+            view.panes.push(t.pane.clone());
+        }
+        view.surfaces.tabs.push(v1::Tab {
+            id: "shell".into(),
+            kind: "terminal".into(),
+            ..Default::default()
+        });
+        let (sender, updates) = watch::channel(Arc::new(view));
+        let (_root, cx) =
+            cx.add_window_view(|window, cx| Workbench::new(commands, updates, window, cx));
+        cx.simulate_resize(size(px(1600.), px(900.)));
+        cx.run_until_parked();
+        cx.update(|window, cx| window.draw(cx).clear(cx));
+        let first = cx.debug_bounds("grid-provider").unwrap().origin + point(px(1.), px(1.));
+        let second = cx.debug_bounds("grid-shell").unwrap().origin + point(px(1.), px(20.));
+        let notch = if cfg!(target_os = "linux") { 3. } else { 1. };
+        let mut scroll = |position, delta| {
+            cx.simulate_mouse_move(position, None, Default::default());
+            cx.simulate_event(ScrollEvent {
+                position,
+                delta,
+                ..Default::default()
+            });
+        };
+        let half = Pixels(point(px(0.), px(9.)));
+        scroll(first, half);
+        scroll(second, half);
+        scroll(second, Lines(point(3., 0.)));
+        assert!(sent.is_empty());
+        scroll(second, half);
+        scroll(first, half);
+        scroll(second, half);
+        scroll(second, Lines(point(0., -notch)));
+        for (pane, bytes) in [
+            (&shell.pane, b"\x1b[<64;1;2M"),
+            (&agent.pane, b"\x1b[<64;1;1M"),
+            (&shell.pane, b"\x1b[<65;1;2M"),
+        ] {
+            let cmd = sent.try_recv().unwrap();
+            assert!(cmd.scope.matches(&sender.borrow()));
+            assert!(
+                matches!(cmd.action, Action::Wheel(target, report) if target == pane.target && report.data == bytes)
+            );
+            assert_eq!(pane.screen.lock().unwrap().term.grid().display_offset(), 0);
+        }
+        scroll(second, half);
+        shell.output(&v1::TerminalOutput {
+            terminal_id: "shell".into(),
+            lifetime: "tab".into(),
+            offset: shell.next.unwrap(),
+            data: b"\x1b[?1002l".to_vec(),
+            ..Default::default()
+        });
+        let offset = || {
+            shell
+                .pane
+                .screen
+                .lock()
+                .unwrap()
+                .term
+                .grid()
+                .display_offset()
+        };
+        scroll(second, half);
+        assert_eq!(offset(), 0);
+        scroll(second, half);
+        assert_eq!(offset(), 1);
+        scroll(second, Lines(point(0., notch)));
+        assert_eq!(offset(), 4);
+        scroll(first, half);
+        sender.send_modify(|v| Arc::make_mut(v).panes[0].target.revision += 1);
+        scroll(first, half);
+        assert!(sent.is_empty());
+        cx.simulate_keystrokes("right");
+        assert!(
+            matches!(sent.try_recv().unwrap().action, Action::Write(target, data) if target == sender.borrow().panes[0].target && data == b"\x1b[C")
+        );
         assert!(sent.is_empty());
     }
 

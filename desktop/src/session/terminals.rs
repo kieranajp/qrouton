@@ -1,6 +1,7 @@
 use super::{Action, Review, Scope, View, review};
 use crate::{
     artifacts::Kind,
+    input::Wheel,
     strings,
     terminal::{Output, Size, Target, Terminal},
 };
@@ -121,14 +122,21 @@ pub(super) struct Terminals {
 #[derive(Default)]
 struct Writer {
     running: Option<JoinHandle<Result<(), Status>>>,
-    replying: bool,
+    background: bool,
     queue: VecDeque<(Target, Input)>,
 }
 
 enum Input {
     Reply(Vec<u8>),
+    Wheel(Wheel),
     Bytes(Vec<u8>),
     Send(Scope, review::Request),
+}
+
+impl Input {
+    fn background(&self) -> bool {
+        matches!(self, Self::Reply(_) | Self::Wheel(_))
+    }
 }
 
 impl Writer {
@@ -145,10 +153,9 @@ impl Writer {
 
     fn cancel_user(&mut self) -> bool {
         let queued = self.queue.len();
-        self.queue
-            .retain(|(_, input)| matches!(input, Input::Reply(_)));
+        self.queue.retain(|(_, input)| input.background());
         let mut cancelled = queued != self.queue.len();
-        if !self.replying
+        if !self.background
             && let Some(task) = self.running.take()
         {
             cancelled |= !task.is_finished();
@@ -177,6 +184,10 @@ impl Terminals {
                 if let Some(target) = self.user_target(conn, view, &source).await? {
                     self.write(conn, view, &target, data);
                 }
+                return Ok(());
+            }
+            Action::Wheel(target, wheel) => {
+                self.enqueue(conn, view, target, Input::Wheel(wheel));
                 return Ok(());
             }
             Action::Click(source) => {
@@ -539,6 +550,17 @@ impl Terminals {
         self.enqueue(conn, view, target, Input::Send(scope, request));
     }
 
+    fn accepts(&self, target: &Target, input: &Input) -> bool {
+        self.writable(target)
+            && match input {
+                Input::Wheel(wheel) => {
+                    let pane = &self.cache[&target.id].pane;
+                    pane.ready() && pane.screen.lock().unwrap().wheel_epoch == wheel.epoch
+                }
+                _ => input.background() || self.active == target.id,
+            }
+    }
+
     fn enqueue(
         &mut self,
         conn: &impl TerminalRpc,
@@ -546,10 +568,10 @@ impl Terminals {
         target: Target,
         input: Input,
     ) -> bool {
-        if !self.writable(&target)
-            || (!matches!(input, Input::Reply(_)) && self.active != target.id)
-        {
-            view.notice = Some(strings::CANCELLED.into());
+        if !self.accepts(&target, &input) {
+            if !matches!(input, Input::Wheel(_)) {
+                view.notice = Some(strings::CANCELLED.into());
+            }
             return false;
         }
         let writer = self.writers.entry(target.id.clone()).or_default();
@@ -568,18 +590,20 @@ impl Terminals {
             let Some((target, input)) = writer.queue.pop_front() else {
                 return;
             };
-            if !self.writable(&target) {
+            if !self.accepts(&target, &input) {
                 continue;
             }
             let writer = self.writers.get_mut(id).unwrap();
-            writer.replying = matches!(input, Input::Reply(_));
+            writer.background = input.background();
             writer.running = match input {
-                Input::Bytes(data) | Input::Reply(data) => Some(conn.write(v1::WriteRequest {
-                    terminal_id: target.id,
-                    lifetime: target.lifetime,
-                    generation: target.generation,
-                    data,
-                })),
+                Input::Bytes(data) | Input::Reply(data) | Input::Wheel(Wheel { data, .. }) => {
+                    Some(conn.write(v1::WriteRequest {
+                        terminal_id: target.id,
+                        lifetime: target.lifetime,
+                        generation: target.generation,
+                        data,
+                    }))
+                }
                 Input::Send(scope, request) if scope.matches(view) => {
                     request.dispatch(conn, view, target)
                 }
@@ -764,7 +788,7 @@ pub(super) mod tests {
         let handle = task.abort_handle();
         let mut writer = Writer {
             running: Some(task),
-            replying: false,
+            background: false,
             queue: VecDeque::from([(grant(), Input::Bytes(vec![1]))]),
         };
         assert!(writer.cancel());
@@ -1039,6 +1063,77 @@ pub(super) mod tests {
         tokio::task::yield_now().await;
         assert!(second.is_closed());
         assert!(terms.cache["tab"].pane.writable());
+    }
+
+    #[tokio::test]
+    async fn wheel_never_takes_control_or_outlives_the_mode_or_grant_behind_a_stalled_write() {
+        for change in [
+            "none", "reset", "disabled", "observer", "revoked", "hidden", "replaced",
+        ] {
+            let (mut terms, mut view, mut rpc) = review_fixture();
+            let term = terms.cache.get_mut("provider").unwrap();
+            let tracking = b"\x1b[?1000h\x1b[?1006h";
+            let packet = |offset, reset, data: &[u8]| v1::TerminalOutput {
+                terminal_id: grant().id,
+                lifetime: grant().lifetime,
+                data: data.to_vec(),
+                offset,
+                reset,
+                ..Default::default()
+            };
+            term.output(&packet(1, false, tracking));
+            if change == "observer" {
+                term.release();
+            }
+            let target = term.pane.target.clone();
+            let epoch = term.pane.screen.lock().unwrap().wheel_epoch;
+            let data = b"\x1b[<64;1;1M";
+            let wheel = || Wheel {
+                epoch,
+                data: data.to_vec(),
+            };
+            if change != "observer" {
+                terms.active = "tab".into();
+                assert!(terms.enqueue(&rpc, &mut view, grant(), Input::Reply(vec![1])));
+            }
+            let scope = Scope {
+                slug: view.chrome.slug.clone(),
+                epoch: view.epoch,
+                selection: view.selection,
+            };
+            terms
+                .action(&mut rpc, &mut view, scope, Action::Wheel(target, wheel()))
+                .await
+                .unwrap();
+            if change == "observer" {
+                assert!(terms.writers.is_empty());
+                assert!(rpc.writes.lock().unwrap().is_empty());
+                continue;
+            }
+            assert_eq!(terms.active, "tab");
+            assert_eq!(terms.writers["provider"].queue.len(), 1);
+            let term = terms.cache.get_mut("provider").unwrap();
+            match change {
+                "reset" | "disabled" => {
+                    let reset = change == "reset";
+                    term.output(&packet(
+                        term.next.unwrap(),
+                        reset,
+                        if reset { tracking } else { b"\x1b[?1000l" },
+                    ));
+                    assert!(!terms.enqueue(&rpc, &mut view, grant(), Input::Wheel(wheel())));
+                }
+                "revoked" => term.pane.target.generation += 1,
+                "hidden" => terms.visible.clear(),
+                "replaced" => term.pane.target.lifetime = "replacement".into(),
+                _ => (),
+            }
+            complete(&mut terms, &mut view, &rpc, &[1]).await;
+            if change == "none" {
+                complete(&mut terms, &mut view, &rpc, data).await;
+            }
+            assert!(rpc.writes.lock().unwrap().is_empty(), "{change}");
+        }
     }
 
     #[tokio::test]
