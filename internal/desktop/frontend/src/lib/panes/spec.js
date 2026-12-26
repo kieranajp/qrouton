@@ -184,7 +184,7 @@ function isNone(section) {
  * @param {string} text */
 export function parseSpec(text) {
   const { title, preamble, sections } = sliceSections(text);
-  const lines = text.split("\n");
+  const lines = text.split(/\r?\n/);
   const named = (name) => sections.find((section) => section.name.toLowerCase() === name);
   const found = named(OPEN) ?? null;
   const decisionsSection = named(DECISIONS) ?? null;
@@ -231,14 +231,15 @@ function labelledLines(label, choice, note, isChoice) {
  * @param {{choice: string, note: string}} value */
 export function spliceLabelled(text, { label, isChoice, block, written }, { choice, note }) {
   const lines = text.split("\n");
-  const next = labelledLines(label, choice, note, isChoice);
+  const newline = text.includes("\r\n") ? "\r\n" : "\n";
+  const next = labelledLines(label, choice, note, isChoice).join(newline);
+  const to = written?.to ?? lastFilled(lines, block.from, block.to);
+  const ending = lines[to - 1].endsWith("\r") ? "\r" : "";
   if (written) {
-    lines.splice(written.from - 1, written.to - written.from + 1, ...next);
-    return lines.join("\n");
+    lines.splice(written.from - 1, to - written.from + 1, next + ending);
+  } else {
+    lines[to - 1] = lines[to - 1].replace(/\r$/, "") + newline + newline + next + ending;
   }
-  const after = lastFilled(lines, block.from, block.to);
-  const blankAfter = lines[after] !== undefined && !lines[after].trim();
-  lines.splice(after, 0, "", ...next, ...(blankAfter ? [] : [""]));
   return lines.join("\n");
 }
 

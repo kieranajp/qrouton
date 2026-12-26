@@ -92,7 +92,7 @@ function readFinding(lines, from, to, section, named, literal) {
  * @param {string} text @param {string[] | null} [chosen] */
 export function parseAudit(text, chosen = null) {
   const { title, preamble, sections } = sliceSections(text);
-  const lines = text.split("\n");
+  const lines = text.split(/\r?\n/);
   const same = (a) => (b) => a.toLowerCase() === b.toLowerCase();
   const tellOf = (name) => TELLS.find(same(name));
   const picked = chosen ?? [...new Set(sections.map((section) => tellOf(section.name)).filter(Boolean))];

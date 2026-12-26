@@ -442,3 +442,59 @@ fn decision_ranges_keep_authored_choices_and_exclude_examples_and_recommendation
     assert_eq!(a.decisions[2].chosen, None);
     assert_eq!(a.decisions[2].lines, 8..10);
 }
+
+#[test]
+fn shared_review_edits_preserve_unedited_bytes_and_round_trip_across_line_endings() {
+    let cases: serde_json::Value = serde_json::from_str(include_str!(
+        "../../internal/markdown/testdata/review-edits.json"
+    ))
+    .unwrap();
+    for case in cases.as_array().unwrap() {
+        let kind = case["kind"].as_str().unwrap();
+        let index = case["index"].as_u64().unwrap() as usize;
+        let answer = Answer {
+            choice: case["choice"].as_str().unwrap().into(),
+            note: case["note"].as_str().unwrap().into(),
+        };
+        for newline in ["\n", "\r\n"] {
+            let context = format!("{kind} {newline:?} {}", case["name"]);
+            let source = case["before"].as_str().unwrap().replace('\n', newline);
+            let expected = case["after"].as_str().unwrap().replace('\n', newline);
+            let before = Artifact::parse(&doc(kind, &source));
+            let item = &before.items[index];
+            let updated = item.replace(&source, &answer).unwrap();
+            assert_eq!(updated, expected, "{context}");
+            let after = Artifact::parse(&doc(kind, &updated));
+            let saved = &after.items[index];
+            assert_eq!(saved.key, item.key, "{context}");
+            assert_eq!(saved.lines.start, item.lines.start, "{context}");
+            assert_eq!(saved.saved, answer, "{context}");
+        }
+    }
+}
+
+#[test]
+fn removing_a_twin_does_not_redirect_a_pending_todo_edit_to_its_sibling() {
+    let mut document = doc("TODO", "- [ ] Review\n- [ ] Review\n");
+    let before = Artifact::parse(&document);
+    let mut edits = Answers::default();
+    edits.edit(
+        "daemon",
+        &document,
+        &before.items[0],
+        Answer {
+            choice: "done".into(),
+            note: "First only".into(),
+        },
+    );
+    assert!(edits.prepare("daemon", &document, &before).is_some());
+    document.text = "- [ ] Review\n".into();
+    document.hash = "changed".into();
+    let after = Artifact::parse(&document);
+    edits.reapply("daemon", &document, &after.items[0]);
+    assert!(edits.prepare("daemon", &document, &after).is_none());
+    assert_eq!(
+        edits.drafts[&before.items[0].key].copy(),
+        "done\nFirst only"
+    );
+}
