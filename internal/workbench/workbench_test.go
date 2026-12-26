@@ -8,6 +8,7 @@ import (
 	"net"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -99,8 +100,8 @@ func TestNewSocketPathStaysWellInsideTheUnixPathLimit(t *testing.T) {
 	if err != nil {
 		t.Fatal("socket directory was not created:", err)
 	}
-	if info.Mode().Perm() != socketDirMode {
-		t.Fatalf("socket directory mode = %v, want %v", info.Mode().Perm(), os.FileMode(socketDirMode))
+	if info.Mode().Perm() != 0o700 {
+		t.Fatalf("socket directory mode = %v, want %v", info.Mode().Perm(), os.FileMode(0o700))
 	}
 	second, err := NewSocketPath()
 	if err != nil {
@@ -833,4 +834,13 @@ func TestAStopIsRememberedUntilADaemonPublishes(t *testing.T) {
 	if err := Publish(socket); err != nil || MarkedStopped() {
 		t.Fatalf("publishing gave %v, still marked %v", err, MarkedStopped())
 	}
+}
+
+// socketLevels is a socket root of the test's own and the user's level below it.
+func socketLevels(t *testing.T) (root, own string) {
+	t.Helper()
+	root = filepath.Join(shortSocketDir(t), "s")
+	previous := SetSocketRootForTest(root)
+	t.Cleanup(func() { SetSocketRootForTest(previous) })
+	return root, filepath.Join(root, strconv.Itoa(os.Getuid()))
 }

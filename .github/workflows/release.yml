@@ -64,6 +64,36 @@ jobs:
             "dist/qrouton_${version}_linux_arm64_headless.tar.gz" \
             dist/checksums-linux-headless.txt --clobber
 
+  windows:
+    runs-on: windows-latest
+    defaults:
+      run:
+        shell: bash
+    env:
+      RELEASE_VERSION: ${{ github.event.release.tag_name }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ github.event.release.tag_name }}
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: internal/desktop/frontend/package-lock.json
+      - name: Build and verify Windows package
+        run: make windows-check VERSION="$RELEASE_VERSION"
+      - name: Upload Windows release assets
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          version=${RELEASE_VERSION#v}
+          gh release upload "$RELEASE_VERSION" \
+            "dist/qrouton-${version}-windows-amd64.zip" \
+            dist/checksums-windows-amd64.txt --clobber
+
   release:
     runs-on: macos-latest
     env:

@@ -7,10 +7,10 @@ import (
 	"errors"
 	"io"
 	"os"
-	"syscall"
 
 	qroutonv1 "github.com/kieranajp/qrouton/internal/api/gen/qrouton/v1"
 	"github.com/kieranajp/qrouton/internal/core"
+	"github.com/kieranajp/qrouton/internal/hostos"
 	"google.golang.org/protobuf/types/known/timestamppb"
 )
 
@@ -44,7 +44,11 @@ func (a *assetService) Stat(_ context.Context, req *qroutonv1.AssetServiceStatRe
 	if err != nil {
 		return nil, err
 	}
-	return &qroutonv1.AssetServiceStatResponse{Size: info.Size(), Modified: timestamppb.New(info.ModTime()), MediaType: media, Version: fileVersion(info)}, nil
+	version, err := fileVersion(file, info)
+	if err != nil {
+		return nil, err
+	}
+	return &qroutonv1.AssetServiceStatResponse{Size: info.Size(), Modified: timestamppb.New(info.ModTime()), MediaType: media, Version: version}, nil
 }
 
 func (a *assetService) Read(_ context.Context, req *qroutonv1.AssetServiceReadRequest) (*qroutonv1.AssetServiceReadResponse, error) {
@@ -57,7 +61,11 @@ func (a *assetService) Read(_ context.Context, req *qroutonv1.AssetServiceReadRe
 	if err != nil {
 		return nil, err
 	}
-	if !bytes.Equal(fileVersion(info), req.GetVersion()) {
+	version, err := fileVersion(file, info)
+	if err != nil {
+		return nil, err
+	}
+	if !bytes.Equal(version, req.GetVersion()) {
 		return nil, ErrAssetChanged
 	}
 	data := make([]byte, max(0, min(int(req.GetLength()), AssetChunk)))
@@ -70,10 +78,13 @@ func (a *assetService) Read(_ context.Context, req *qroutonv1.AssetServiceReadRe
 
 // fileVersion names one generation of a file by device, inode, size and
 // modification time to the nanosecond.
-func fileVersion(info os.FileInfo) []byte {
-	sys := info.Sys().(*syscall.Stat_t)
-	version := binary.BigEndian.AppendUint64(nil, uint64(sys.Dev))
-	version = binary.BigEndian.AppendUint64(version, sys.Ino)
+func fileVersion(file *os.File, info os.FileInfo) ([]byte, error) {
+	volume, id, err := hostos.FileID(file)
+	if err != nil {
+		return nil, err
+	}
+	version := binary.BigEndian.AppendUint64(nil, volume)
+	version = binary.BigEndian.AppendUint64(version, id)
 	version = binary.BigEndian.AppendUint64(version, uint64(info.Size()))
-	return binary.BigEndian.AppendUint64(version, uint64(info.ModTime().UnixNano()))
+	return binary.BigEndian.AppendUint64(version, uint64(info.ModTime().UnixNano())), nil
 }

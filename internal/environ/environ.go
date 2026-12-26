@@ -7,12 +7,16 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 	"sync/atomic"
 )
 
-const pathVar = "PATH"
+const (
+	pathVar   = "PATH"
+	windowsOS = "windows"
+)
 
 // held replaces the process environment rather than rewriting it, which C code
 // on another thread may be reading.
@@ -45,7 +49,7 @@ func Getenv(name string) string {
 
 // LookPath is exec.LookPath over this environment's PATH.
 func LookPath(name string) (string, error) {
-	if held.Load() == nil || strings.Contains(name, string(filepath.Separator)) {
+	if held.Load() == nil || filepath.Base(name) != name {
 		return exec.LookPath(name)
 	}
 	for _, dir := range filepath.SplitList(Getenv(pathVar)) {
@@ -73,14 +77,19 @@ func Command(ctx context.Context, name string, args ...string) *exec.Cmd {
 func Without(env []string, names ...string) []string {
 	return slices.DeleteFunc(slices.Clone(env), func(entry string) bool {
 		name, _, _ := strings.Cut(entry, "=")
-		return slices.Contains(names, name)
+		return slices.ContainsFunc(names, func(dropped string) bool { return sameName(name, dropped) })
 	})
+}
+
+// sameName folds case on Windows, whose PATH is usually spelled Path.
+func sameName(a, b string) bool {
+	return a == b || runtime.GOOS == windowsOS && strings.EqualFold(a, b)
 }
 
 // Lookup reads env as a process would, where the last entry for a name wins.
 func Lookup(env []string, name string) (string, bool) {
 	for _, entry := range slices.Backward(env) {
-		if key, value, _ := strings.Cut(entry, "="); key == name {
+		if key, value, _ := strings.Cut(entry, "="); sameName(key, name) {
 			return value, true
 		}
 	}

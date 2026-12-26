@@ -7,12 +7,13 @@ import (
 	"io"
 	"os"
 	"os/exec"
+	"runtime"
 	"slices"
-	"syscall"
 	"time"
 
 	"github.com/kieranajp/qrouton/internal/api"
 	"github.com/kieranajp/qrouton/internal/config"
+	"github.com/kieranajp/qrouton/internal/hostos"
 	"github.com/kieranajp/qrouton/internal/launch"
 	"github.com/kieranajp/qrouton/internal/userscope"
 	"github.com/kieranajp/qrouton/internal/workbench"
@@ -161,10 +162,16 @@ func socketDirectoryFault(err error) *fault {
 	if errors.As(err, &refused) {
 		return &fault{Problem: refused.Path + " " + refused.Problem, Fix: refused.Fix}
 	}
+	if runtime.GOOS == windowsOS {
+		return faultOf(err, listLocalCommand)
+	}
 	return faultOf(err, listTmpCommand)
 }
 
 func configFault(err error) *fault {
+	if runtime.GOOS == windowsOS {
+		return faultOf(err, fmt.Sprintf(notepadFormat, config.Path()))
+	}
 	return faultOf(err, editCommand+launch.ShellQuote(config.Path()))
 }
 
@@ -184,8 +191,11 @@ func lingerFault() *fault {
 }
 
 // loginPathFault asks a login shell as bare as the one ssh starts, since this
-// terminal's own PATH would hide the fault.
+// terminal's own PATH would hide the fault. Windows has no login shell to ask.
 func loginPathFault() *fault {
+	if runtime.GOOS == windowsOS {
+		return nil
+	}
 	shell := os.Getenv(shellEnvVar)
 	if shell == "" {
 		shell = fallbackShell
@@ -201,8 +211,8 @@ func loginPathFault() *fault {
 	}
 	// A session of its own keeps the shell off this terminal, and lets the
 	// timeout end whatever its startup files began.
-	cmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
-	cmd.Cancel = func() error { return syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL) }
+	hostos.NewSession(cmd)
+	cmd.Cancel = func() error { return hostos.KillTree(cmd.Process.Pid) }
 	err := cmd.Run()
 	if ctx.Err() != nil {
 		return &fault{Problem: fmt.Sprintf(loginShellSlowFormat, shell, loginShellWait), Fix: launch.ShellQuote(shell) + loginShellTry}

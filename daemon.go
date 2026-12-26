@@ -21,6 +21,7 @@ import (
 	"github.com/kieranajp/qrouton/internal/config"
 	"github.com/kieranajp/qrouton/internal/core"
 	"github.com/kieranajp/qrouton/internal/environ"
+	"github.com/kieranajp/qrouton/internal/hostos"
 	"github.com/kieranajp/qrouton/internal/launch"
 	"github.com/kieranajp/qrouton/internal/vault"
 	"github.com/kieranajp/qrouton/internal/workbench"
@@ -359,7 +360,7 @@ func pinBinary(bin, build string) (string, error) {
 	if err := errors.Join(err, staged.Chmod(childMode), staged.Close()); err != nil {
 		return "", err
 	}
-	pinned := filepath.Join(dir, appName)
+	pinned := filepath.Join(dir, appName+hostos.ExeSuffix)
 	return pinned, os.Rename(staged.Name(), pinned)
 }
 

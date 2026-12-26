@@ -95,7 +95,7 @@ func (t Tools) entry() (json.RawMessage, error) {
 
 // read answers the file's top-level keys, or none when there is no file.
 func (t Tools) read() (map[string]json.RawMessage, error) {
-	b, err := os.ReadFile(t.File)
+	b, err := atomicfile.Read(t.File)
 	if errors.Is(err, fs.ErrNotExist) || err == nil && len(bytes.TrimSpace(b)) == 0 {
 		return map[string]json.RawMessage{}, nil
 	}

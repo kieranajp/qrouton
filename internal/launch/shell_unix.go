@@ -1,3 +1,5 @@
+//go:build !windows
+
 package launch
 
 import (
@@ -6,6 +8,9 @@ import (
 	"os/exec"
 	"syscall"
 )
+
+// homeEnvVar is where os.UserHomeDir finds the home directory.
+const homeEnvVar = "HOME"
 
 var (
 	showShellTree = printShellTree

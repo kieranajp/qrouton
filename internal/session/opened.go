@@ -20,7 +20,7 @@ func MarkOpened(root string, at time.Time) error {
 }
 
 func LastOpened(root string) (time.Time, bool) {
-	b, err := os.ReadFile(sessionpaths.Opened(root))
+	b, err := atomicfile.Read(sessionpaths.Opened(root))
 	if err != nil {
 		return time.Time{}, false
 	}

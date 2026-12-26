@@ -24,7 +24,7 @@ BOUND    := $(wildcard internal/api/*.go internal/config/*.go internal/desktop/*
 SOURCES  := $(wildcard $(FRONTEND)/*.html $(FRONTEND)/*.js $(FRONTEND)/*/index.html) \
             $(shell find $(FRONTEND)/src -type f 2>/dev/null)
 
-.PHONY: help build eval front front-check probe-check comment-check proto proto-check test race vet fmt check ci app archive deb deb-check headless headless-check install uninstall clean distclean
+.PHONY: help build eval front front-check probe-check comment-check proto proto-check test race vet fmt check ci app archive deb deb-check headless headless-check windows windows-check install uninstall clean distclean
 
 help:
 	@echo 'make build      build ./qrouton'
@@ -34,6 +34,7 @@ help:
 	@echo 'make app        package the macOS app into dist'
 	@echo 'make deb        package for Ubuntu into dist; needs Ubuntu 24.04'
 	@echo 'make headless   build the static Linux binaries, with no window, into dist'
+	@echo 'make windows    package for Windows into dist'
 	@echo 'make clean      remove what these targets build'
 	@echo 'make distclean  clean, and remove node_modules'
 	@echo
@@ -41,7 +42,7 @@ help:
 	@echo
 	@echo 'Used by CI and other targets:'
 	@echo '  archive comment-check deb-check eval fmt front front-check headless-check'
-	@echo '  probe-check proto proto-check race test uninstall vet'
+	@echo '  probe-check proto proto-check race test uninstall vet windows-check'
 
 # The embedded asset tree is generated, and //go:embed fails to compile against
 # a directory with nothing in it — so every Go target below depends on `front`.
@@ -85,6 +86,12 @@ deb:
 
 deb-check: deb
 	@version=$${VERSION#v}; ./build/linux/verify.sh "dist/qrouton_$${version}_amd64.deb"
+
+windows: front
+	./build/windows/package.sh
+
+windows-check: windows
+	@version=$${VERSION#v}; ./build/windows/verify.sh "dist/qrouton-$${version}-windows-amd64.zip"
 
 # No window, so no page and no desktop libraries. Shared pages still carry theirs.
 headless: $(SHARE)

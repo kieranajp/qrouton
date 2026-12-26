@@ -95,6 +95,10 @@ func documentLabel(text, rel, id string) string {
 // path has been through EvalSymlinks and the root has not, so on a mac they
 // share no prefix until both have.
 func SessionRelative(root, path, name string) string {
+	return filepath.ToSlash(sessionRelative(root, path, name))
+}
+
+func sessionRelative(root, path, name string) string {
 	if real, err := filepath.EvalSymlinks(root); err == nil {
 		root = real
 	}

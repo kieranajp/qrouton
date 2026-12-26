@@ -1,3 +1,5 @@
+//go:build !windows
+
 package main
 
 import (
@@ -283,7 +285,7 @@ func TestAgentsRunTheDaemonsOwnBuildAndStopWithIt(t *testing.T) {
 	launchedEnv(t, in.records, 0)
 	agent := agentPID(t)
 	daemon := in.signal(t, syscall.SIGTERM)
-	eventually(t, "the daemon and its agent to stop", func() bool { return gone(agent) && !workbench.Answered(socket) })
+	eventually(t, "the daemon and its agent to stop", func() bool { return gone(agent) && gone(daemon) && !workbench.Answered(socket) })
 	if _, err := os.Stat(in.descriptor()); !errors.Is(err, os.ErrNotExist) {
 		t.Fatalf("daemon %d left its descriptor: %v", daemon, err)
 	}

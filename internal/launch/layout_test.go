@@ -101,6 +101,9 @@ func TestRevealArgvSelectsTheDirectoryVerbatim(t *testing.T) {
 	if got := revealArgv("darwin", dir); !reflect.DeepEqual(got, []string{"open", "-R", dir}) {
 		t.Fatalf("darwin reveal argv = %q, want open -R %q", got, dir)
 	}
+	if got := revealArgv("windows", dir); !reflect.DeepEqual(got, []string{"rundll32", "url.dll,FileProtocolHandler", dir}) {
+		t.Errorf("windows reveal = %q", got)
+	}
 	if got := revealArgv("linux", dir); !reflect.DeepEqual(got, []string{"xdg-open", dir}) {
 		t.Fatalf("linux reveal argv = %q, want xdg-open %q", got, dir)
 	}
@@ -110,6 +113,9 @@ func TestOpenTextArgvUsesTheTextEditorOnMacAndXdgOpenElsewhere(t *testing.T) {
 	path := "/home/me/.config/qrouton/config.json"
 	if got := openTextArgv("darwin", path); !reflect.DeepEqual(got, []string{"open", "-t", path}) {
 		t.Fatalf("darwin argv = %q", got)
+	}
+	if got := openTextArgv("windows", path); !reflect.DeepEqual(got, []string{"notepad", path}) {
+		t.Errorf("windows open text = %q", got)
 	}
 	if got := openTextArgv("linux", path); !reflect.DeepEqual(got, []string{"xdg-open", path}) {
 		t.Fatalf("linux argv = %q", got)

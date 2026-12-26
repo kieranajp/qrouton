@@ -8,8 +8,6 @@ import (
 	"os"
 	"path/filepath"
 	"time"
-
-	"golang.org/x/sys/unix"
 )
 
 // tmpSuffix ends the name of a staging file.
@@ -41,26 +39,30 @@ func Replace(path string, b []byte, mode os.FileMode) error {
 		os.Remove(tmp)
 		return err
 	}
-	if err := os.Rename(tmp, path); err != nil {
+	if err := rename(tmp, path); err != nil {
 		os.Remove(tmp)
 		return err
 	}
 	return nil
 }
 
+// Read returns a file Replace writes. A plain read can fail on Windows while the
+// replacement lands.
+func Read(path string) ([]byte, error) { return readFile(path) }
+
 // WithLock runs fn holding an exclusive advisory lock on path, which it creates
 // if absent. The lock is per open file description, so a nested acquire from
 // the same process blocks against itself.
 func WithLock(path string, mode os.FileMode, fn func() error) error {
-	return withLock(path, mode, fn, func(fd int) error { return unix.Flock(fd, unix.LOCK_EX) })
+	return withLock(path, mode, fn, lock)
 }
 
 // WithLockContext is WithLock that stops waiting for the lock when ctx ends.
 func WithLockContext(ctx context.Context, path string, mode os.FileMode, fn func() error) error {
-	return withLock(path, mode, fn, func(fd int) error {
+	return withLock(path, mode, fn, func(file *os.File) error {
 		for {
-			err := unix.Flock(fd, unix.LOCK_EX|unix.LOCK_NB)
-			if !errors.Is(err, unix.EWOULDBLOCK) {
+			err := tryLock(file)
+			if !errors.Is(err, errLockHeld) {
 				return err
 			}
 			select {
@@ -74,15 +76,15 @@ func WithLockContext(ctx context.Context, path string, mode os.FileMode, fn func
 
 const lockPollInterval = 25 * time.Millisecond
 
-func withLock(path string, mode os.FileMode, fn func() error, take func(fd int) error) error {
+func withLock(path string, mode os.FileMode, fn func() error, take func(*os.File) error) error {
 	file, err := os.OpenFile(path, os.O_CREATE|os.O_RDWR, mode)
 	if err != nil {
 		return err
 	}
 	defer file.Close()
-	if err := take(int(file.Fd())); err != nil {
+	if err := take(file); err != nil {
 		return err
 	}
-	defer unix.Flock(int(file.Fd()), unix.LOCK_UN)
+	defer unlock(file)
 	return fn()
 }

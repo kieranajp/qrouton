@@ -45,7 +45,7 @@ func RecordConversation(root string, c Conversation) error {
 // ReadConversation reports no conversation for a missing, unreadable or
 // malformed record alike.
 func ReadConversation(root string) (Conversation, bool) {
-	b, err := os.ReadFile(sessionpaths.Conversation(root))
+	b, err := atomicfile.Read(sessionpaths.Conversation(root))
 	if err != nil {
 		return Conversation{}, false
 	}

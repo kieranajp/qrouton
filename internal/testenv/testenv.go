@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"runtime"
 	"testing"
 
 	"github.com/kieranajp/qrouton/internal/workbench"
@@ -16,7 +17,11 @@ import (
 // directory. A goroutine that outlives its test still writes there.
 func Main(m *testing.M) int {
 	// macOS caps a socket path at 104 bytes, which its default temp dir overruns.
-	scratch, err := os.MkdirTemp("/tmp", "qrtest")
+	parent := "/tmp"
+	if runtime.GOOS == "windows" {
+		parent = ""
+	}
+	scratch, err := os.MkdirTemp(parent, "qrtest")
 	if err != nil {
 		return fail(err)
 	}

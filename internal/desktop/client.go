@@ -132,15 +132,7 @@ func (c *localClient) ChooseDirectory(showHidden bool) (string, error) {
 
 // Chime runs nothing from the session, whose files its agent can write.
 func (c *localClient) Chime(string) {
-	argv := c.launcher.Chime()
-	if len(argv) == 0 {
-		return
-	}
-	cmd := exec.Command(argv[0], argv[1:]...)
-	if err := cmd.Start(); err != nil {
-		return
-	}
-	go func() { _ = cmd.Wait() }()
+	chime(c.launcher.Chime())
 }
 
 func runLocal(argv []string, unavailable error) error {

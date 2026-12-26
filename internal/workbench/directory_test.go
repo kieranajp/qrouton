@@ -1,3 +1,5 @@
+//go:build !windows
+
 package workbench
 
 import (
@@ -5,19 +7,9 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
-	"strconv"
 	"strings"
 	"testing"
 )
-
-// socketLevels is a socket root of the test's own and the user's level below it.
-func socketLevels(t *testing.T) (root, own string) {
-	t.Helper()
-	root = filepath.Join(shortSocketDir(t), "s")
-	previous := SetSocketRootForTest(root)
-	t.Cleanup(func() { SetSocketRootForTest(previous) })
-	return root, filepath.Join(root, strconv.Itoa(os.Getuid()))
-}
 
 func makeDirectory(t *testing.T, path string, mode os.FileMode) {
 	t.Helper()

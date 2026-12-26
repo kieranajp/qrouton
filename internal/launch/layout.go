@@ -50,6 +50,9 @@ func revealArgv(goos, dir string) []string {
 	if goos == darwinOS {
 		return []string{openCommand, openRevealFlag, dir}
 	}
+	if goos == windowsOS {
+		return []string{rundllCommand, rundllOpenURL, dir}
+	}
 	return []string{xdgOpenCommand, dir}
 }
 
@@ -60,6 +63,9 @@ func OpenTextArgv(path string) []string { return openTextArgv(runtime.GOOS, path
 func openTextArgv(goos, path string) []string {
 	if goos == darwinOS {
 		return []string{openCommand, openTextFlag, path}
+	}
+	if goos == windowsOS {
+		return []string{notepadCommand, path}
 	}
 	return []string{xdgOpenCommand, path}
 }

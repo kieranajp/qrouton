@@ -9,6 +9,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/kieranajp/qrouton/internal/hostos"
 	"github.com/kieranajp/qrouton/internal/launch"
 	"github.com/kieranajp/qrouton/internal/session"
 	"github.com/kieranajp/qrouton/internal/sessionpaths"
@@ -253,7 +254,7 @@ func (m *windowManager) run(ctx context.Context, input runCommandInput) (string,
 		Label:   name,
 		Icon:    workbench.IconCommand,
 		Cwd:     cwd,
-		Command: []string{shellBin, shellLoginFlag, input.Command},
+		Command: []string{hostos.PosixTool(shellBin), shellLoginFlag, input.Command},
 		Select:  resolveForeground(input.Foreground, false),
 	}); err != nil {
 		return "", fmt.Errorf("run command: %w", err)

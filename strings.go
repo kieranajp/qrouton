@@ -69,6 +69,9 @@ const (
 	loginShellSlowFormat = "a login shell (%s) had not finished after %v"
 	editCommand          = "${EDITOR:-vi} "
 	listTmpCommand       = "ls -la /tmp"
+	windowsOS            = "windows"
+	notepadFormat        = `notepad "%s"`
+	listLocalCommand     = `icacls "%LOCALAPPDATA%\qrouton\sock"`
 	linkCommand          = "sudo ln -s "
 	linkTarget           = " /usr/local/bin/" + appName
 

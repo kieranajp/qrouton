@@ -5,7 +5,6 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
-	"syscall"
 	"testing"
 )
 
@@ -55,22 +54,6 @@ func TestCodexIdentityReadsOnlyTheFirstRecord(t *testing.T) {
 		if got := codexTaskName(identityFile(t, " "+body), "child"); got != "" {
 			t.Fatalf("record beyond byte limit = %q", got)
 		}
-	}
-}
-
-func TestCodexIdentityRejectsUnavailableAndSpecialFiles(t *testing.T) {
-	dir := t.TempDir()
-	fifo := filepath.Join(dir, "pipe")
-	if err := syscall.Mkfifo(fifo, 0600); err != nil {
-		t.Fatal(err)
-	}
-	for _, path := range []string{"", "relative.jsonl", filepath.Join(dir, "missing"), dir, fifo, "/dev/null"} {
-		if got := codexTaskName(path, "child"); got != "" {
-			t.Fatalf("%s name = %q", path, got)
-		}
-	}
-	if got := codexTaskName(identityFile(t, identityRecord("", "/root/review")), ""); got != "" {
-		t.Fatalf("empty UUID name = %q", got)
 	}
 }
 

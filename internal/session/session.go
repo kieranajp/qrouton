@@ -11,6 +11,7 @@ import (
 
 	"github.com/kieranajp/qrouton/internal/config"
 	"github.com/kieranajp/qrouton/internal/github"
+	"github.com/kieranajp/qrouton/internal/hostos"
 	"github.com/kieranajp/qrouton/internal/randomid"
 	"github.com/kieranajp/qrouton/internal/sessionpaths"
 )
@@ -150,7 +151,7 @@ func Create(ctx context.Context, cfg *config.Config, req CreateRequest, progress
 				return err
 			}
 		}
-		if err := os.Symlink(ThoughtsLink(cfg.Root, dir, home), sessionpaths.ThoughtsLink(dir)); err != nil {
+		if err := hostos.Symlink(ThoughtsLink(cfg.Root, dir, home), sessionpaths.ThoughtsLink(dir)); err != nil {
 			return err
 		}
 		if req.Context == nil {

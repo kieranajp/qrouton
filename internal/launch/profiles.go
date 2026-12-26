@@ -12,6 +12,7 @@ import (
 	"strings"
 
 	"github.com/kieranajp/qrouton/internal/environ"
+	"github.com/kieranajp/qrouton/internal/hostos"
 	"github.com/kieranajp/qrouton/internal/workbench"
 )
 
@@ -89,7 +90,7 @@ func SignInCommand(r Runner) ([]string, error) {
 	if r.Profile.ID == "" {
 		return argv, nil
 	}
-	return append([]string{envCommand, spec.ProfileEnv + envSep + r.Profile.Dir}, argv...), nil
+	return append([]string{hostos.PosixTool(envCommand), spec.ProfileEnv + envSep + r.Profile.Dir}, argv...), nil
 }
 
 // ProbeSignIn asks the runner whether r's profile is signed in. A probe that

@@ -3,17 +3,16 @@ package api
 
 import (
 	"context"
-	"errors"
 	"net"
 	"net/http"
 	"os"
 	"path/filepath"
 	"sync"
-	"syscall"
 	"time"
 
 	qroutonv1 "github.com/kieranajp/qrouton/internal/api/gen/qrouton/v1"
 	"github.com/kieranajp/qrouton/internal/core"
+	"github.com/kieranajp/qrouton/internal/hostos"
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/backoff"
 	"google.golang.org/grpc/credentials/insecure"
@@ -172,7 +171,7 @@ func (u unixSocket) remove() {
 func listenUnix(path string) (*net.UnixListener, error) {
 	addr := &net.UnixAddr{Name: path, Net: "unix"}
 	listener, err := net.ListenUnix("unix", addr)
-	if !errors.Is(err, syscall.EADDRINUSE) {
+	if !hostos.AddressInUse(err) {
 		return listener, err
 	}
 	conn, dialled := net.DialUnix("unix", nil, addr)
@@ -180,7 +179,7 @@ func listenUnix(path string) (*net.UnixListener, error) {
 		_ = conn.Close()
 		return nil, err
 	}
-	if info, statErr := os.Lstat(path); statErr != nil || info.Mode().Type() != os.ModeSocket || !errors.Is(dialled, syscall.ECONNREFUSED) {
+	if info, statErr := os.Lstat(path); statErr != nil || info.Mode().Type() != os.ModeSocket || !hostos.ConnectionRefused(dialled) {
 		return nil, err
 	}
 	if err := os.Remove(path); err != nil {
@@ -194,7 +193,7 @@ func privateSocket(path string) error {
 	if err != nil {
 		return err
 	}
-	if !filepath.IsAbs(path) || !dir.IsDir() || dir.Mode().Perm()&0o077 != 0 || dir.Sys().(*syscall.Stat_t).Uid != uint32(os.Getuid()) {
+	if !filepath.IsAbs(path) || !dir.IsDir() || !hostos.OnlyOurs(filepath.Dir(path)) {
 		return ErrSocketDirectory
 	}
 	return nil

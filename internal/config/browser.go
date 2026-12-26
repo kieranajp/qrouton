@@ -8,6 +8,7 @@ import (
 	"regexp"
 
 	"github.com/kieranajp/qrouton/internal/atomicfile"
+	"github.com/kieranajp/qrouton/internal/hostos"
 	"github.com/kieranajp/qrouton/internal/randomid"
 )
 
@@ -42,7 +43,7 @@ func BrowserToken() (string, error) {
 	if err != nil {
 		return "", err
 	}
-	if !info.Mode().IsRegular() || info.Mode().Perm()&browserTokenForbiddenBits != 0 {
+	if !info.Mode().IsRegular() || (hostos.PrivateModes && info.Mode().Perm()&browserTokenForbiddenBits != 0) {
 		return "", fmt.Errorf("%w: %s has mode %v (%#o)", ErrBrowserTokenMode, path, info.Mode(), info.Mode().Perm())
 	}
 	b, err := io.ReadAll(io.LimitReader(f, browserTokenReadLimit))

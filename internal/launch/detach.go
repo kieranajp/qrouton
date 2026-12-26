@@ -10,9 +10,9 @@ import (
 	"path/filepath"
 	"strings"
 	"sync/atomic"
-	"syscall"
 	"time"
 
+	"github.com/kieranajp/qrouton/internal/hostos"
 	"github.com/kieranajp/qrouton/internal/userscope"
 	"github.com/kieranajp/qrouton/internal/workbench"
 )
@@ -86,7 +86,7 @@ func WorkbenchArgv(qroutonBin string, spec WorkbenchSpec) []string {
 }
 
 // Detach starts argv in a session of its own and returns once it answers on
-// socket. Setsid is what lets the workbench outlive the shell that started it,
+// socket. That session is what lets the workbench outlive the shell that started it,
 // including a terminal closed the moment the prompt comes back; its stdio goes
 // to log for the same reason.
 func Detach(ctx context.Context, argv, env []string, socket, log string) error {
@@ -135,7 +135,7 @@ func (s WorkbenchSpec) answer(text string) error {
 	if filepath.Base(s.Ready) != s.Ready || !strings.HasPrefix(s.Ready, "window-") {
 		return ErrWorkbenchSpecIncomplete
 	}
-	f, err := os.OpenFile(filepath.Join(filepath.Dir(s.Socket), s.Ready), os.O_WRONLY|syscall.O_NOFOLLOW, 0)
+	f, err := os.OpenFile(filepath.Join(filepath.Dir(s.Socket), s.Ready), os.O_WRONLY|hostos.NoFollow, 0)
 	if err != nil {
 		return err
 	}
@@ -159,7 +159,7 @@ func detach(ctx context.Context, argv, env []string, socket, log string, timeout
 	cmd := exec.Command(argv[0], argv[1:]...)
 	cmd.Env = env
 	cmd.Stdout, cmd.Stderr = file, file
-	cmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
+	hostos.NewSession(cmd)
 	if err := cmd.Start(); err != nil {
 		return err
 	}
@@ -183,10 +183,10 @@ func detach(ctx context.Context, argv, env []string, socket, log string, timeout
 	return nil
 }
 
-// killProcessGroup ends a Setsid'd child and everything it spawned. A package
+// killProcessGroup ends a detached child and everything it spawned. A package
 // variable so tests can watch for the signal instead of taking it.
 var killProcessGroup = func(pid int) {
-	_ = syscall.Kill(-pid, syscall.SIGKILL)
+	_ = hostos.KillTree(pid)
 }
 
 // waitReady blocks until the process endpoint is published, the child dies, or
