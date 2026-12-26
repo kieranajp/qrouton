@@ -38,10 +38,10 @@ pub const SELECTION: u32 = 0x3a4460;
 pub const RED: u32 = 0xe08995;
 pub const DANGER_ON_KEY: u32 = 0xf2b0b8;
 pub const GREEN: u32 = 0xa0c795;
-pub const TEAL: u32 = 0x8bd5ca;
+pub const TEAL: u32 = 0x8fc4bc;
 pub const GOLD: u32 = 0xeed49f;
 pub const LAVENDER: u32 = 0xb7bdf8;
-pub const PINK: u32 = 0xf5bde6;
+pub const PINK: u32 = 0xd8b1cf;
 pub const PEACH: u32 = 0xf5a97f;
 pub const RESEARCH: u32 = 0x92c1cd;
 pub const PLAN: u32 = 0xadb4e2;
@@ -435,6 +435,9 @@ pub enum Icon {
     Edit,
     Lock,
     Settings,
+    Play,
+    Link,
+    Star,
     Menu,
     Switch,
     Refresh,
@@ -479,6 +482,11 @@ pub fn icon(kind: Icon, color: u32) -> Svg {
         Icon::Lock => "M4 7h8v6H4zM5.5 7V5a2.5 2.5 0 0 1 5 0v2",
         Icon::Menu => "M3 4h10M3 8h10M3 12h10",
         Icon::Switch => "M2 5h11l-3-3M14 11H3l3 3",
+        Icon::Play => "M5 3l7 5-7 5z",
+        Icon::Link => {
+            "M6.5 9.5l3-3M7 4.5l1.3-1.3a2.7 2.7 0 013.9 3.9L10.8 8.4M9 11.5l-1.3 1.3a2.7 2.7 0 01-3.9-3.9L5.2 7.6"
+        }
+        Icon::Star => "M8 2l1.8 3.8 4.2.5-3.1 2.9.8 4.1L8 11.3l-3.7 2 .8-4.1L2 6.3l4.2-.5z",
         Icon::Settings => "M2 5h12M2 11h12M5 3v4M11 9v4",
         Icon::Copy => "M5.5 5.5h8v8h-8zM3 10.5h-.5v-8h8V3",
         Icon::Refresh => "M13 2v4H9M13 6a5.4 5.4 0 1 0 .25 3",

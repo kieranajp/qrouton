@@ -231,6 +231,7 @@ impl Layout {
 pub(crate) enum FieldKind {
     #[default]
     Line,
+    Setting,
     Search,
     Note,
     Name,
@@ -260,6 +261,7 @@ impl FieldKind {
 
     pub fn height(self) -> f32 {
         match self {
+            Self::Setting => 30.,
             Self::Name => 50.,
             Self::Description => 12. + self.rows() as f32 * self.metrics().1 + 10.,
             Self::Note => SEARCH_HEIGHT + self.metrics().1,

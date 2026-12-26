@@ -11,6 +11,7 @@ use gpui::{
     App, ClickEvent, Div, ElementId, FocusHandle, FontWeight, MouseButton, MouseDownEvent, Role,
     ScrollHandle, Stateful, Window, canvas, div, prelude::*, px, rgb,
 };
+pub(crate) use session::{COLOURS, SYMBOLS, glyph, ink};
 pub use session::{OptionRow, SessionContent};
 pub(crate) use session::{SelectionEdges, age};
 use std::{cell::RefCell, rc::Rc};
@@ -705,6 +706,33 @@ impl Control {
                         .when(selected, |d| d.bg(rgb(BLUE))),
                 )
         })
+    }
+    pub fn switch(id: impl Into<ElementId>, label: &'static str, checked: bool) -> Self {
+        Self::new(id, label, Role::Switch).content(|d| {
+            d.aria_toggled(checked.into())
+                .w(units(46.))
+                .h(units(24.))
+                .p(units(3.))
+                .bg(rgb(WELL_DEEP))
+                .when(checked, |d| d.justify_end())
+                .when(!checked, |d| d.justify_start())
+                .child(
+                    div()
+                        .w(units(20.))
+                        .h(units(18.))
+                        .rounded(units(2.))
+                        .bg(rgb(if checked { BLUE } else { STRONG.hover }))
+                        .border_b(units(3.))
+                        .border_color(rgb(if checked { PRIMARY.edge } else { STRONG.edge })),
+                )
+        })
+    }
+    pub fn add_item(id: &'static str, label: &'static str) -> Self {
+        Self::new(id, label, Role::Button).key(
+            Button::Primary,
+            row().child(icon(Icon::Plus, ON_BLUE)).child(label),
+            false,
+        )
     }
     pub fn checkbox_row(
         id: impl Into<ElementId>,
@@ -1538,10 +1566,9 @@ pub(crate) fn dialog(
 pub fn setting(name: &str, detail: &str) -> Div {
     row()
         .flex_none()
-        .p(units(12.))
-        .gap(units(10.))
-        .bg(rgb(SHELL))
-        .rounded(units(RADIUS))
+        .min_h(units(54.))
+        .py(units(11.))
+        .gap(units(14.))
         .child(
             column()
                 .flex_1()

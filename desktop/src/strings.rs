@@ -154,29 +154,16 @@ pub const ORG_NAME: &str = "Org or account name";
 pub const CHECKING_GITHUB: &str = "Checking GitHub…";
 pub const OPEN_CONFIG: &str = "Open config.json";
 pub const SETTINGS_EDITOR: &str = "Open files in";
-pub const SETTINGS_EDITOR_HINT: &str = "Include {path} in your command and optionally {line}.";
 pub const INTERFACE_SIZE: &str = "Interface size";
-pub const INTERFACE_SIZE_HINT: &str = "Zoom changes this window and its workbench.";
 pub const CHIME: &str = "Chime when an agent is waiting for you";
 pub const CHIME_HINT: &str = "Stays quiet for the session you’re looking at.";
-pub const PROFILES_HINT: &str = "Choose a profile at session start or from its session menu. To manage accounts, run qrouton --desktop wails.";
 pub const START_COMMANDS: &str = "Start commands";
 pub const START_COMMANDS_HINT: &str =
     "JSON overrides for new agents. Leave empty to use the built-in commands.";
 pub const SHOW_REPOS_FROM: &str = "Show repositories from";
-pub const SHOW_REPOS_HINT: &str = "Separate organisations and accounts with commas.";
-pub const PINNED_ACCOUNTS: &str = "An environment variable overrides these accounts.";
 pub const START_FROM_ISSUE: &str = "Start a session from an issue";
-pub const COPY_CONFIG: &str = "Copy config";
 pub const REPLACE_ENTRY: &str = "Replace entry";
-pub const PINNED_ROOT: &str = "An environment variable overrides the sessions folder.";
-pub const ROOT_RESTART: &str = "Changing this folder takes effect after a restart.";
-pub const SHARED_FOLDER_HINT: &str = "A session using only repositories from these organisations saves its documents in the shared folder.";
-pub const ADD_SHARED_FOLDER: &str = "Add shared folder";
 pub const DEFAULT_THOUGHTS_FOLDER: &str = "Default thoughts folder";
-pub const SEARCH_HINT: &str = "Use Ollama to search past research, specs and plans by meaning.";
-pub const SESSION_MARKS: &str = "Session marks";
-pub const SESSION_MARKS_HINT: &str = "Click the sticker on a session to cycle through these in order. Removing one also removes it from sessions.";
 pub const MEANING: &str = "Meaning";
 pub const COLOUR: &str = "Colour";
 pub const SYMBOL: &str = "Symbol";
@@ -268,3 +255,161 @@ pub fn from_base(base: &str) -> String {
 
 pub const GUIDED: &str = "Guided";
 pub const OPEN_ENDED: &str = "Open-ended";
+pub(crate) mod prefs {
+    pub const CHOOSE_SESSIONS: &str = "Choose sessions";
+    pub const LEAVE: &str = "Leave them";
+    pub const PAGE_NAMES: [&str; 5] = [
+        "General",
+        "Agents",
+        "Connections",
+        "Folders and search",
+        "Stickers",
+    ];
+    pub const ATTENTION: &str = "Needs attention";
+    pub const PAGE_PICKER: &str = "Settings page";
+    pub const CLOSE_SETTINGS: &str = "Close Settings";
+    pub const RELOAD: &str = "Reload Settings";
+    pub const SAVING: &str = "Saving…";
+    pub const LOADING: &str = "Loading settings…";
+    pub const RESTART: &str = "Restart";
+    pub const FILES: &str = "Files";
+    pub const DISPLAY: &str = "Display";
+    pub const SOUND: &str = "Sound";
+    pub const EDITOR_HINT: &str = "Used when you open a file from a plan, spec or diff.";
+    pub const COMMAND: &str = "Command";
+    pub const COMMAND_HINT: &str =
+        "{path} is the file and is required. {line} is the line to jump to.";
+    pub const COMMAND_ERROR: &str = "Use {path} exactly once and close any open quotes.";
+    pub const EDITORS: [(&str, &str); 7] = [
+        ("Your $VISUAL or $EDITOR", ""),
+        ("Neovim", "nvim +{line} {path}"),
+        ("Zed", "zed {path}:{line}"),
+        ("VS Code", "code -g {path}:{line}"),
+        ("Cursor", "cursor -g {path}:{line}"),
+        ("Sublime Text", "subl {path}:{line}"),
+        ("Another command", ""),
+    ];
+    pub const ZOOM_HINT: &str = if cfg!(target_os = "macos") {
+        "⌘+ and ⌘− change this from anywhere."
+    } else {
+        "Ctrl+ and Ctrl− change this from anywhere."
+    };
+    pub const SMALLER: &str = "Decrease interface size";
+    pub const LARGER: &str = "Increase interface size";
+    pub const DEFAULT: &str = "Default";
+    pub const CHECKING: &str = "Checking…";
+    pub const UNKNOWN: &str = "Can’t tell if it’s signed in";
+    pub const SIGNED_IN: &str = "Signed in";
+    pub const SIGNED_OUT: &str = "Signed out";
+    pub const USUAL: &str = "Your usual sign-in";
+    pub const DEFAULT_COMMAND: &str = "Default start command";
+    pub const CUSTOM_COMMAND: &str = "Custom start command";
+    pub const RESET: &str = "Reset";
+    pub const START: &str = "Start command";
+    pub const ADVANCED: &str = "Advanced commands (JSON)";
+    pub const ARGS_ERROR: &str = "Enter a command and close any open quotes.";
+    pub const JSON_ERROR: &str = "Use a JSON object with a list of arguments for each runner.";
+    pub const MANAGE: &str =
+        "A session keeps the profile it started on. Manage accounts and sign in with Wails.";
+    pub const WAILS: &str = "qrouton --desktop wails";
+    pub fn signed_in(account: &str) -> String {
+        if account.is_empty() {
+            SIGNED_IN.into()
+        } else {
+            format!("{SIGNED_IN} as {account}")
+        }
+    }
+    pub fn signed_out(account: &str) -> String {
+        format!("{account} is signed out")
+    }
+    pub fn profiles_count(count: usize) -> String {
+        format!("{count} profiles")
+    }
+    pub fn usage(count: i32, uncounted: bool) -> String {
+        if uncounted {
+            "Session count unavailable".into()
+        } else if count == 1 {
+            "1 session".into()
+        } else {
+            format!("{count} sessions")
+        }
+    }
+    pub const GITHUB: &str = "GitHub";
+    pub const CLI: &str = "the GitHub CLI";
+    pub fn through(source: &str) -> String {
+        format!("Through {source}")
+    }
+    pub fn github_repair(
+        status: &qrouton_rpc::v1::GitHubStatus,
+        source: &str,
+    ) -> (String, String, Option<&'static str>) {
+        match (status.check.as_str(),status.state.as_str()){
+            ("rejected","cli")=>("GitHub rejected the CLI token".into(),"Refresh your sign-in in a terminal.".into(),Some("gh auth refresh")),
+            ("rejected",_) =>(format!("GitHub rejected the token from {source}"),format!("Update {source} and restart qrouton, or sign in with the GitHub CLI."),Some("gh auth login")),
+            ("unreachable",_)=>("Couldn’t reach GitHub".into(),format!("Check your connection to verify the token from {source}."),None),
+            (_,"missing")=>("The GitHub CLI isn’t installed".into(),"Install it, then run gh auth login in a terminal.".into(),Some(if cfg!(target_os="macos"){"brew install gh"}else{"https://cli.github.com/"})),
+            (_,"signed-out")=>("The GitHub CLI isn’t signed in".into(),"Sign in once in a terminal and qrouton uses the same account. The repository picker can’t list anything until then.".into(),Some("gh auth login")),
+            _=>("Couldn’t check GitHub".into(),status.check.clone(),None)
+        }
+    }
+    pub const ADD: &str = "Add";
+    pub const OWNER_ERROR: &str = "Enter one new organisation or account name.";
+    pub const PINNED_OWNERS: &str =
+        "Set by QROUTON_ORGS for this run. Changes are saved for later runs.";
+    pub const OWNERS_HINT: &str = "Orgs and personal accounts the picker lists.";
+    pub const LINEAR: &str = "Linear";
+    pub const SHOW_CONFIG: &str = "Show config";
+    pub const HIDE_CONFIG: &str = "Hide config";
+    pub const INSTALL: &str = "Install";
+    pub const INSTALLED: &str = "Installed Linear integration";
+    pub const LINEAR_HINT: &str = "Adds qrouton under Work on issue in Linear’s desktop app.";
+    pub const NAME: &str = "Name";
+    pub const SHARED: &str = "Shared folder";
+    pub const ORGS: &str = "Organisations, separated by commas";
+    pub const PINNED: &str =
+        "Set by QROUTON_ROOT for this run. A new choice is saved for later runs.";
+    pub const FOLDER_HINT: &str = "A folder for each session, with a worktree for each repository.";
+    pub const THOUGHTS_HINT: &str = "The repositories in a session decide where its documents are saved. Add a folder your team already syncs, and your teammates can read them too.";
+    pub const RULE: &str = "If a session uses";
+    pub const DESTINATION: &str = "Save its documents in";
+    pub const MISSING_FOLDER: &str = "Folder missing";
+    pub const SHARED_REQUIRED: &str = "Enter a name, organisations and a folder.";
+    pub const CHOOSE: &str = "Choose…";
+    pub const DONE: &str = "Done";
+    pub const EDIT: &str = "Edit…";
+    pub const FIND: &str = "Find…";
+    pub const ADD_SHARED: &str = "Add shared folder…";
+    pub fn only(orgs: &str) -> String {
+        format!("Only {orgs} repositories")
+    }
+    pub const SEARCH_LABEL: &str = "Search";
+    pub const SEARCH_HINT: &str =
+        "Search past research, specs and plans by meaning, not exact words. Agents use it too.";
+    pub const READY: &str = "Ready";
+    pub const READY_HINT: &str = "Searches all your thoughts folders.";
+    pub const ABSENT: &str = "Ollama isn’t installed";
+    pub const ABSENT_HINT: &str = "Search matches exact words until you install and open it.";
+    pub const OLLAMA_INSTALL: &str = if cfg!(target_os = "macos") {
+        "brew install ollama"
+    } else {
+        "https://ollama.com/download/linux"
+    };
+    pub const STOPPED: &str = "Ollama isn’t running";
+    pub const STOPPED_HINT: &str = "Search matches exact words until you open the app or run this.";
+    pub const MISSING_MODEL: &str = "Search model isn’t installed";
+    pub const MISSING_HINT: &str = "Search matches exact words until you download it.";
+    pub const PULLING: &str = "Downloading search model";
+    pub const PULL_HINT: &str = "You can close Settings.";
+    pub const FAILED: &str = "Download failed";
+    pub const TRY_AGAIN: &str = "Try again";
+    pub const DOWNLOAD: &str = "Download";
+    pub fn bytes(completed: i32, total: i32) -> String {
+        format!("{} of {} MB", completed / 1_000_000, total / 1_000_000)
+    }
+    pub const ADD_STICKER: &str = "Add sticker";
+    pub const REMOVE_HINT: &str = "Removing a sticker takes it off any session that has it.";
+    pub const STICKER_HINT: &str =
+        "Click the top right corner of a session to cycle through these stickers in order.";
+    pub const STICKER_ERROR: &str =
+        "Give this sticker a meaning and a unique colour and symbol combination.";
+}

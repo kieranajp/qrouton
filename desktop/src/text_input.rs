@@ -22,11 +22,16 @@ pub struct Input {
     label: &'static str,
     pub(crate) field: Field,
     pub(crate) error: Option<&'static str>,
+    pub(crate) scroll: Option<gpui::ScrollHandle>,
+    was_focused: bool,
 }
 
 impl Input {
     pub fn new(label: &'static str, text: String, cx: &mut Context<Self>) -> Self {
         Self::form(FieldKind::Line, label, text, cx)
+    }
+    pub(crate) fn setting(label: &'static str, text: String, cx: &mut Context<Self>) -> Self {
+        Self::form(FieldKind::Setting, label, text, cx)
     }
     pub fn search(label: &'static str, cx: &mut Context<Self>) -> Self {
         Self::form(FieldKind::Search, label, String::new(), cx)
@@ -43,6 +48,8 @@ impl Input {
             field: Field::new(kind, text),
             label,
             error: None,
+            scroll: None,
+            was_focused: false,
         }
     }
     pub(crate) fn embedded(focus: &FocusHandle, mut field: Field) -> Self {
@@ -54,6 +61,8 @@ impl Input {
             field,
             label: "",
             error: None,
+            scroll: None,
+            was_focused: false,
         }
     }
     pub fn multiline(mut self) -> Self {
@@ -258,6 +267,13 @@ impl Render for Input {
                 MouseButton::Left,
                 cx.listener(|this, _, _, _| this.field.dragging = false),
             );
+        if focused
+            && !self.was_focused
+            && let Some(scroll) = &self.scroll
+        {
+            frame = ui::reveal_on_focus(frame, scroll.clone())
+        }
+        self.was_focused = focused;
         for &(command, action) in platform::ACTIONS {
             if let Shortcut::Edit(edit) = command {
                 frame = frame.on_boxed_action(

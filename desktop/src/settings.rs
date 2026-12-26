@@ -2,7 +2,7 @@ use crate::{
     commands::Shortcut,
     frame, platform,
     session::{Action, Mode, Rpc, State, Zoom},
-    setup::{Input, Placement, folder, load, orgs, request, text, traverse},
+    setup::{Input, Placement, load, request, traverse},
     shortcuts, strings,
     theme::*,
     ui::{self, Button, Control},
@@ -17,13 +17,20 @@ use qrouton_rpc::v1::{
     settings_service_client::SettingsServiceClient,
 };
 
-const PAGES: [&str; 5] = [
-    "General",
-    "Agents",
-    "Connections",
-    "Folders and search",
-    "Stickers",
-];
+fn text(label: &'static str, value: String, cx: &mut App) -> Entity<Input> {
+    cx.new(|cx| Input::setting(label, value, cx))
+}
+mod agents;
+mod connections;
+mod folders;
+mod general;
+mod layout;
+mod search;
+mod stickers;
+
+use agents::Commands;
+use layout::*;
+use strings::prefs::*;
 
 impl Workbench {
     pub(crate) fn settings_can_close(&self, cx: &mut Context<Self>) -> bool {
@@ -165,6 +172,8 @@ pub async fn save_changes(
 }
 
 struct Shared {
+    missing_path: Option<String>,
+    editing: bool,
     name: Entity<Input>,
     path: Entity<Input>,
     orgs: Entity<Input>,
@@ -172,8 +181,8 @@ struct Shared {
 struct Sticker {
     id: String,
     label: Entity<Input>,
-    symbol: Entity<Input>,
-    colour: Entity<Input>,
+    symbol: String,
+    colour: String,
 }
 struct Form {
     base: v1::SettingsView,
@@ -181,8 +190,13 @@ struct Form {
     root: Entity<Input>,
     thoughts: Entity<Input>,
     editor: Entity<Input>,
-    launch: Entity<Input>,
-    orgs: Entity<Input>,
+    commands: Commands,
+    editor_explicit: bool,
+    new_owner: Entity<Input>,
+    owners: Vec<String>,
+    selected: usize,
+    expanded: Option<usize>,
+    config: bool,
     chime: bool,
     shared: Vec<Shared>,
     stickers: Vec<Sticker>,
@@ -205,13 +219,14 @@ impl Form {
             save_error: None,
             root: text(strings::SESSIONS_FOLDER, base.root.clone(), cx),
             thoughts: text(strings::USE_DEFAULT_FOLDER, thoughts.default_root, cx),
-            editor: text("Your $VISUAL or $EDITOR", base.editor.clone(), cx),
-            launch: cx.new(|cx| {
-                let mut field = Input::new("Runner commands", String::new(), cx).multiline();
-                field.set(base.launch.clone(), cx);
-                field
-            }),
-            orgs: text(strings::ORG_NAME, base.orgs.join(", "), cx),
+            editor: text(COMMAND, base.editor.clone(), cx),
+            editor_explicit: !base.editor.is_empty(),
+            commands: Commands::new(&base, cx),
+            owners: base.orgs.clone(),
+            new_owner: text(strings::ORG_NAME, String::new(), cx),
+            selected: 0,
+            expanded: Some(0),
+            config: false,
             chime: base.chime,
             shared,
             stickers,
@@ -239,12 +254,15 @@ impl Form {
         let get = |input: &Entity<Input>| input.read(cx).text().to_owned();
         v1::SettingsInput {
             root: get(&self.root),
-            orgs: orgs(&get(&self.orgs)),
+            orgs: self.owners.clone(),
             editor: get(&self.editor),
-            launch: get(&self.launch),
+            launch: self.commands.value(cx).unwrap_or_default(),
             chime: self.chime,
             ui_scale: self.base.ui_scale,
-            thoughts: Some(v1::ThoughtsInput {
+            thoughts: (self.base.thoughts.is_some()
+                || !self.shared.is_empty()
+                || !get(&self.thoughts).is_empty())
+            .then(|| v1::ThoughtsInput {
                 default_root: get(&self.thoughts),
                 roots: self
                     .shared
@@ -263,8 +281,8 @@ impl Form {
                 .map(|s| v1::Sticker {
                     id: s.id.clone(),
                     label: get(&s.label),
-                    symbol: get(&s.symbol),
-                    colour: get(&s.colour),
+                    symbol: s.symbol.clone(),
+                    colour: s.colour.clone(),
                 })
                 .collect(),
         }
@@ -274,9 +292,11 @@ impl Form {
 impl Shared {
     fn new(row: v1::ThoughtsRow, cx: &mut App) -> Self {
         Self {
-            name: text("Name", row.id, cx),
-            path: text("Shared folder", row.path, cx),
-            orgs: text("Orgs", row.orgs, cx),
+            missing_path: row.missing.then(|| row.path.clone()),
+            editing: row.id.is_empty(),
+            name: text(NAME, row.id, cx),
+            path: text(SHARED, row.path, cx),
+            orgs: text(ORGS, row.orgs, cx),
         }
     }
 }
@@ -285,8 +305,8 @@ impl Sticker {
         Self {
             id: row.id,
             label: text(strings::MEANING, row.label, cx),
-            symbol: text(strings::SYMBOL, row.symbol, cx),
-            colour: text(strings::COLOUR, row.colour, cx),
+            symbol: row.symbol,
+            colour: row.colour,
         }
     }
 }
@@ -317,7 +337,22 @@ pub struct Settings {
     rpc: Rpc,
     focus: FocusHandle,
     scale: f32,
-    page: usize,
+    page: Page,
+    probe: u64,
+    download: search::Download,
+    statuses: Option<Vec<v1::ProfileStatus>>,
+    profile_error: Option<String>,
+    github_error: Option<String>,
+    search_error: Option<String>,
+    installing: bool,
+    linear_result: Option<Result<(), String>>,
+    editing_root: bool,
+    editing_default: bool,
+    picker: bool,
+    editor_menu: bool,
+    stacked: bool,
+    copied: Option<(&'static str, std::time::Instant)>,
+    scroll: [gpui::ScrollHandle; 5],
     form: Option<Form>,
     placement: Entity<Placement>,
     profiles: Option<v1::ProfilesView>,
@@ -358,7 +393,22 @@ impl Settings {
             rpc,
             focus,
             scale,
-            page: 0,
+            page: Page::General,
+            probe: 0,
+            download: Default::default(),
+            statuses: None,
+            profile_error: None,
+            github_error: None,
+            search_error: None,
+            installing: false,
+            linear_result: None,
+            editing_root: false,
+            editing_default: false,
+            picker: false,
+            editor_menu: false,
+            stacked: false,
+            copied: None,
+            scroll: Default::default(),
             form: None,
             placement,
             profiles: None,
@@ -401,6 +451,12 @@ impl Settings {
         }
         let same_instance = self.rpc.identity.instance == rpc.identity.instance;
         self.rpc = rpc.clone();
+        self.installing = false;
+        self.linear_result = None;
+        self.github_error = None;
+        self.profile_error = None;
+        self.search_error = None;
+        self.statuses = None;
         self.github = None;
         self.profiles = None;
         self.search = None;
@@ -422,19 +478,47 @@ impl Settings {
         self.rpc.active() && !self.recovery.reload_required
     }
     fn status(&self) -> String {
-        if !self.rpc.active() {
-            return strings::SETTINGS_OFFLINE.into();
+        let connection = if !self.rpc.active() {
+            strings::SETTINGS_OFFLINE
+        } else if self.recovery.reload_required {
+            strings::SETTINGS_REPLACED
+        } else if self.recovery.unconfirmed {
+            strings::SETTINGS_UNCONFIRMED
+        } else {
+            ""
+        };
+        [
+            connection,
+            self.form
+                .as_ref()
+                .and_then(|f| f.save_error.as_deref())
+                .unwrap_or_default(),
+            if self.rpc.active() { &self.message } else { "" },
+        ]
+        .into_iter()
+        .filter(|s| !s.is_empty())
+        .collect::<Vec<_>>()
+        .join(" ")
+    }
+    fn observe_fields(&self, cx: &mut Context<Self>) {
+        let Some(f) = &self.form else { return };
+        let watch =
+            |field, page, cx: &mut Context<Self>| observe(field, &self.scroll[page as usize], cx);
+        watch(&f.editor, Page::General, cx);
+        watch(&f.new_owner, Page::Connections, cx);
+        watch(&f.commands.raw, Page::Agents, cx);
+        for (_, field) in &f.commands.fields {
+            watch(field, Page::Agents, cx)
         }
-        if self.recovery.reload_required {
-            return format!("{} {}", strings::SETTINGS_REPLACED, self.message);
+        for field in [&f.root, &f.thoughts]
+            .into_iter()
+            .chain(f.shared.iter().flat_map(|r| [&r.name, &r.orgs, &r.path]))
+        {
+            watch(field, Page::Folders, cx)
         }
-        if self.recovery.unconfirmed {
-            return strings::SETTINGS_UNCONFIRMED.into();
+        for sticker in &f.stickers {
+            watch(&sticker.label, Page::Stickers, cx)
         }
-        self.form
-            .as_ref()
-            .and_then(|f| f.save_error.clone())
-            .unwrap_or_else(|| self.message.clone())
     }
     pub(crate) fn checking(&self, cx: &App) -> bool {
         self.writable() && self.placement.read(cx).checking
@@ -442,7 +526,7 @@ impl Settings {
     fn dirty(&self, cx: &App) -> bool {
         self.form
             .as_ref()
-            .is_some_and(|f| input_from(&f.base) != f.draft(cx))
+            .is_some_and(|f| f.commands.value(cx).is_err() || input_from(&f.base) != f.draft(cx))
     }
     fn allow_close(&mut self, cx: &mut Context<Self>) -> bool {
         if self.recovery.pending.is_some() && self.rpc.active() && self.form.is_some() {
@@ -461,41 +545,45 @@ impl Settings {
         }
     }
     fn reload(&mut self, cx: &mut Context<Self>) {
-        if self.recovery.pending.is_some() || !self.rpc.active() {
+        if self.installing || self.recovery.pending.is_some() || !self.rpc.active() {
             return;
         }
         self.message.clear();
-        if let Some(f) = &mut self.form {
-            f.save_error = None;
-        }
+
         self.recovery.pending = Some(Pending::Load);
+        cx.notify();
         request(cx, &self.rpc, load, |this, r, cx| {
             this.recovery.pending = None;
             match r {
                 Ok(view) => {
                     this.form = Some(Form::new(view, cx));
+                    this.observe_fields(cx);
+                    this.linear_result = None;
                     if this.recovery.reload_required {
                         this.recovery.reload_required = false;
                         this.placement = cx.new(|cx| Placement::new(this.rpc.clone(), true, cx));
-                        this.page(this.page, cx);
                     }
                     this.recovery = Recovery::default();
+                    this.page(this.page, cx);
                 }
                 Err(e) => this.message = e,
             }
         });
     }
     fn save(&mut self, cx: &mut Context<Self>) {
-        if self.recovery.pending.is_some() || !self.writable() {
+        if self.installing || self.recovery.pending.is_some() || !self.writable() {
             return;
         }
         let Some(f) = &mut self.form else { return };
+        if f.invalid(cx) {
+            return;
+        }
         f.save_error = None;
         let base = f.base.clone();
         let draft = f.draft(cx);
         self.recovery.pending = Some(Pending::Save);
         self.recovery.unconfirmed = false;
-        self.message = "Saving…".into();
+        self.message = SAVING.into();
         request(
             cx,
             &self.rpc,
@@ -503,8 +591,21 @@ impl Settings {
             |this, r, cx| {
                 this.recovery.pending = None;
                 if let Some(restart) = this.form.as_mut().and_then(|f| f.saved(r, cx)) {
+                    this.observe_fields(cx);
                     this.restart = restart;
                     this.message = strings::SAVED.into();
+                    cx.spawn(async move |this, cx| {
+                        cx.background_executor()
+                            .timer(std::time::Duration::from_millis(1600))
+                            .await;
+                        let _ = this.update(cx, |this, cx| {
+                            if this.message == strings::SAVED {
+                                this.message.clear();
+                                cx.notify()
+                            }
+                        });
+                    })
+                    .detach();
                 } else {
                     this.message.clear();
                 }
@@ -531,7 +632,20 @@ impl Settings {
         if traverse(e, window, cx) {
             return;
         }
-        if e.keystroke.key == "escape" {
+        if e.keystroke.key == "enter"
+            && !self.discard
+            && self
+                .form
+                .as_ref()
+                .is_some_and(|f| f.new_owner.read(cx).focus.is_focused(window))
+        {
+            self.add_owner(cx)
+        } else if e.keystroke.key == "escape" && (self.picker || self.editor_menu) && !self.discard
+        {
+            self.picker = false;
+            self.editor_menu = false;
+            cx.notify()
+        } else if e.keystroke.key == "escape" {
             if self.discard {
                 self.keep_editing(window, cx)
             } else {
@@ -553,7 +667,10 @@ impl Settings {
         if !self.writable() {
             return;
         }
+        let ticket = self.next_probe();
+        self.github_error = None;
         self.github = None;
+        cx.notify();
         request(
             cx,
             &self.rpc,
@@ -567,35 +684,25 @@ impl Settings {
                     .into_inner()
                     .status)
             },
-            |this, r, _| match r {
-                Ok(status) => this.github = status,
-                Err(e) => this.message = e,
-            },
-        );
-    }
-    fn profiles(&mut self, cx: &mut Context<Self>) {
-        if !self.writable() {
-            return;
-        }
-        request(
-            cx,
-            &self.rpc,
-            |rpc| async move {
-                Ok(ProfileServiceClient::new(rpc.channel)
-                    .view(rpc.identity.request(v1::ProfileServiceViewRequest {}))
-                    .await?
-                    .into_inner()
-                    .view)
-            },
-            |this, r, _| match r {
-                Ok(view) => this.profiles = view,
-                Err(e) => this.message = e,
+            move |this, r, _| {
+                if this.current(ticket) {
+                    match r {
+                        Ok(Some(status)) => this.github = Some(status),
+                        Ok(None) => this.github_error = Some(strings::UNAVAILABLE.into()),
+                        Err(e) => this.github_error = Some(e),
+                    }
+                }
             },
         );
     }
     fn search(&mut self, operation: &'static str, cx: &mut Context<Self>) {
         if !self.writable() {
             return;
+        }
+        let ticket = self.next_probe();
+        self.search_error = None;
+        if operation != "check" {
+            self.download = Default::default()
         }
         request(
             cx,
@@ -620,30 +727,42 @@ impl Settings {
                     .into_inner()
                     .status)
             },
-            |this, r, cx| match r {
-                Ok(status) => {
-                    let pulling = status.as_ref().is_some_and(|s| s.state == "pulling");
-                    this.search = status;
-                    if pulling {
-                        let rpc = this.rpc.clone();
-                        cx.spawn(async move |this, cx| {
-                            cx.background_executor()
-                                .timer(std::time::Duration::from_secs(1))
-                                .await;
-                            let _ = this.update(cx, |this, cx| {
-                                if this.page == 3
-                                    && this.rpc.same_connection(&rpc)
-                                    && this.rpc.active()
-                                    && this.search.as_ref().is_some_and(|s| s.state == "pulling")
-                                {
-                                    this.search("check", cx)
-                                }
-                            });
-                        })
-                        .detach()
+            move |this, r, cx| {
+                if this.current(ticket) {
+                    match r {
+                        Ok(None) => this.search_error = Some(strings::UNAVAILABLE.into()),
+                        Ok(Some(status)) => {
+                            let pulling = status.state == "pulling";
+                            if pulling && operation == "check" {
+                                this.download.accept(&status.state);
+                            }
+                            this.set_model(Some(status));
+                            if pulling {
+                                let rpc = this.rpc.clone();
+                                cx.spawn(async move |this, cx| {
+                                    cx.background_executor()
+                                        .timer(std::time::Duration::from_secs(1))
+                                        .await;
+                                    let _ = this.update(cx, |this, cx| {
+                                        if this.current(ticket)
+                                            && this.page == Page::Folders
+                                            && this.rpc.same_connection(&rpc)
+                                            && this.rpc.active()
+                                            && this
+                                                .search
+                                                .as_ref()
+                                                .is_some_and(|s| s.state == "pulling")
+                                        {
+                                            this.search("check", cx)
+                                        }
+                                    });
+                                })
+                                .detach()
+                            }
+                        }
+                        Err(e) => this.search_error = Some(e),
                     }
                 }
-                Err(e) => this.message = e,
             },
         );
     }
@@ -671,25 +790,34 @@ impl Settings {
         );
     }
     fn install_linear(&mut self, cx: &mut Context<Self>) {
-        if !self.writable() {
+        if !self.writable() || self.installing || self.recovery.pending.is_some() {
             return;
         }
+        self.installing = true;
+        self.linear_result = None;
+        cx.notify();
         request(
             cx,
             &self.rpc,
             |rpc| async move {
-                SettingsServiceClient::new(rpc.channel)
+                Ok(SettingsServiceClient::new(rpc.channel)
                     .install_linear(
                         rpc.identity
                             .request(v1::SettingsServiceInstallLinearRequest {}),
                     )
-                    .await?;
-                Ok(())
+                    .await?
+                    .into_inner()
+                    .linear)
             },
             |this, r, _| {
-                this.message = r
-                    .err()
-                    .unwrap_or_else(|| "Installed Linear integration".into())
+                this.installing = false;
+                this.linear_result = Some(r.and_then(|linear| {
+                    let linear = linear.ok_or_else(|| strings::UNAVAILABLE.to_string())?;
+                    if let Some(f) = &mut this.form {
+                        f.base.linear = Some(linear);
+                    }
+                    Ok(())
+                }));
             },
         );
     }
@@ -709,429 +837,32 @@ impl Settings {
             |this, r, _| this.message = r.err().unwrap_or_else(|| "Reconnecting…".into()),
         );
     }
-    fn page(&mut self, index: usize, cx: &mut Context<Self>) {
-        self.page = index;
-        match index {
-            1 => self.profiles(cx),
-            2 => self.github(cx),
-            3 => self.search("check", cx),
+    fn next_probe(&mut self) -> u64 {
+        self.probe += 1;
+        self.probe
+    }
+    fn current(&self, ticket: u64) -> bool {
+        self.probe == ticket && self.writable()
+    }
+    fn page(&mut self, page: Page, cx: &mut Context<Self>) {
+        self.next_probe();
+        self.download = Default::default();
+        self.page = page;
+        self.picker = false;
+        self.editor_menu = false;
+        match page {
+            Page::Agents => self.profiles(cx),
+            Page::Connections => self.github(cx),
+            Page::Folders => self.search("check", cx),
             _ => (),
         }
         cx.notify()
     }
-    fn general(&self, f: &Form, cx: &mut Context<Self>) -> Div {
-        let scale = (self.scale * 100.).round() as i32;
-        let scale_key = |caption: &'static str, zoom: Zoom, enabled: bool| {
-            let key = Control::button(format!("zoom-{caption}"), caption, Button::Neutral);
-            if enabled {
-                key.on_activate(cx.listener(move |this, _, _, cx| this.zoom(zoom, cx)))
-            } else {
-                key.disabled()
-            }
-        };
-        section("Files")
-            .child(
-                ui::setting(strings::SETTINGS_EDITOR, strings::SETTINGS_EDITOR_HINT)
-                    .child(f.editor.clone()),
-            )
-            .child(group("Display"))
-            .child(
-                ui::setting(strings::INTERFACE_SIZE, strings::INTERFACE_SIZE_HINT)
-                    .child(scale_key(
-                        "−",
-                        Zoom::Out,
-                        f.base.ui_scale_steps.iter().any(|&v| v < scale),
-                    ))
-                    .child(format!("{scale}%"))
-                    .child(scale_key(
-                        "+",
-                        Zoom::In,
-                        f.base.ui_scale_steps.iter().any(|&v| v > scale),
-                    )),
-            )
-            .child(group("Sound"))
-            .child(
-                ui::setting(strings::CHIME, strings::CHIME_HINT).child(
-                    Control::button("chime", if f.chime { "On" } else { "Off" }, Button::Neutral)
-                        .selected(f.chime)
-                        .on_activate(cx.listener(|this, _, _, cx| {
-                            if let Some(f) = &mut this.form {
-                                f.chime = !f.chime;
-                                cx.notify()
-                            }
-                        })),
-                ),
-            )
-    }
-    fn agents(&self, f: &Form) -> Div {
-        let mut body = section("Profiles").child(small().child(strings::PROFILES_HINT));
-        if let Some(profiles) = &self.profiles {
-            for runner in &profiles.runners {
-                body = body.child(group(&runner.label));
-                for profile in &runner.profiles {
-                    body = body.child(
-                        ui::setting(&profile.label, &profile.dir)
-                            .child(format!("{} sessions", profile.sessions)),
-                    )
-                }
-            }
-        }
-        body.child(group(strings::START_COMMANDS))
-            .child(small().child(strings::START_COMMANDS_HINT))
-            .child(row().child(f.launch.clone()))
-    }
-    fn connections(&self, f: &Form, cx: &mut Context<Self>) -> Div {
-        let label = match self.github.as_ref() {
-            Some(status) if !status.login.is_empty() => format!("Signed in as {}", status.login),
-            Some(status) if !status.check.is_empty() => format!("GitHub · {}", status.check),
-            Some(_) => "Sign in from a terminal with gh auth login".to_owned(),
-            None => strings::CHECKING_GITHUB.to_owned(),
-        };
-        let mut d = section("GitHub")
-            .child(
-                ui::setting(&label, "").child(
-                    Control::button("github", strings::CHECK_AGAIN, Button::Neutral)
-                        .on_activate(cx.listener(|this, _, _, cx| this.github(cx))),
-                ),
-            )
-            .child(
-                ui::setting(strings::SHOW_REPOS_FROM, strings::SHOW_REPOS_HINT)
-                    .child(f.orgs.clone()),
-            )
-            .when(f.base.pinned.as_ref().is_some_and(|p| p.orgs), |d| {
-                d.child(small().child(strings::PINNED_ACCOUNTS))
-            });
-        if let Some(linear) = &f.base.linear {
-            let snippet = linear.snippet.clone();
-            d = d
-                .child(group("Linear"))
-                .child(
-                    ui::setting(strings::START_FROM_ISSUE, &linear.path)
-                        .child(
-                            Control::button("copy-linear", strings::COPY_CONFIG, Button::Neutral)
-                                .on_activate(move |_, _, cx| {
-                                    cx.write_to_clipboard(ClipboardItem::new_string(
-                                        snippet.clone(),
-                                    ))
-                                }),
-                        )
-                        .child(
-                            Control::button(
-                                "linear",
-                                if linear.replaces {
-                                    strings::REPLACE_ENTRY
-                                } else {
-                                    "Install"
-                                },
-                                Button::Neutral,
-                            )
-                            .on_activate(cx.listener(|this, _, _, cx| this.install_linear(cx))),
-                        ),
-                )
-                .when(!linear.error.is_empty(), |d| {
-                    d.child(small().child(linear.error.clone()))
-                });
-        }
-        d
-    }
-    fn folders(&self, f: &Form, cx: &mut Context<Self>) -> Div {
-        let mut d = section(strings::SESSIONS)
-            .child(
-                small().child(if f.base.pinned.as_ref().is_some_and(|p| p.root) {
-                    strings::PINNED_ROOT
-                } else {
-                    strings::ROOT_RESTART
-                }),
-            )
-            .child(folder(&f.root))
-            .child(group(strings::THOUGHTS_FOLDER))
-            .child(small().child(strings::SHARED_FOLDER_HINT));
-        for (i, r) in f.shared.iter().enumerate() {
-            d = d.child(
-                column()
-                    .bg(rgb(SHELL))
-                    .p(units(12.))
-                    .gap(units(8.))
-                    .child(
-                        row().child(r.name.clone()).child(r.orgs.clone()).child(
-                            Control::button(("remove-folder", i), strings::REMOVE, Button::Neutral)
-                                .on_activate(cx.listener(move |this, _, _, cx| {
-                                    if let Some(f) = &mut this.form
-                                        && i < f.shared.len()
-                                    {
-                                        f.shared.remove(i);
-                                        cx.notify()
-                                    }
-                                })),
-                        ),
-                    )
-                    .child(folder(&r.path)),
-            )
-        }
-        d = d
-            .child(
-                row().child(
-                    Control::button("add-shared", strings::ADD_SHARED_FOLDER, Button::Neutral)
-                        .on_activate(cx.listener(|this, _, _, cx| {
-                            if let Some(f) = &mut this.form {
-                                f.shared.push(Shared::new(Default::default(), cx));
-                                cx.notify()
-                            }
-                        })),
-                ),
-            )
-            .child(strings::DEFAULT_THOUGHTS_FOLDER)
-            .child(folder(&f.thoughts));
-        if !self.restart && self.writable() {
-            d = d.child(self.placement.clone())
-        }
-        d = d
-            .child(group("Search"))
-            .child(small().child(strings::SEARCH_HINT));
-        if let Some(status) = &self.search {
-            let mut line = ui::setting(
-                &status.model,
-                &format!("{} {}", status.state, status.detail),
-            );
-            let (action, label) = match status.state.as_str() {
-                "pulling" => ("cancel", strings::CANCEL),
-                "missing" | "failed" => ("pull", "Download"),
-                _ => ("check", strings::CHECK_AGAIN),
-            };
-            line = line.child(
-                Control::button("search-model", label, Button::Neutral)
-                    .on_activate(cx.listener(move |this, _, _, cx| this.search(action, cx))),
-            );
-            d = d.child(line)
-        }
-        d
-    }
-    fn stickers(&self, f: &Form, cx: &mut Context<Self>) -> Div {
-        let mut d = section(strings::SESSION_MARKS)
-            .child(small().child(strings::SESSION_MARKS_HINT))
-            .child(
-                row()
-                    .child(div().flex_1().child(strings::MEANING))
-                    .child(div().flex_1().child(strings::COLOUR))
-                    .child(div().flex_1().child(strings::SYMBOL)),
-            );
-        for (i, s) in f.stickers.iter().enumerate() {
-            d = d.child(
-                row()
-                    .child(s.label.clone())
-                    .child(s.colour.clone())
-                    .child(s.symbol.clone())
-                    .child(
-                        Control::button(("remove-sticker", i), strings::REMOVE, Button::Neutral)
-                            .on_activate(cx.listener(move |this, _, _, cx| {
-                                if let Some(f) = &mut this.form
-                                    && i < f.stickers.len()
-                                {
-                                    f.stickers.remove(i);
-                                    cx.notify()
-                                }
-                            })),
-                    ),
-            )
-        }
-        d.child(row().child(
-            Control::button("add-sticker", "Add sticker", Button::Neutral).on_activate(
-                cx.listener(|this, _, _, cx| {
-                    if let Some(f) = &mut this.form {
-                        f.stickers.push(Sticker::new(Default::default(), cx));
-                        cx.notify()
-                    }
-                }),
-            ),
-        ))
-    }
 }
-
-fn section(label: &str) -> Div {
-    column()
-        .flex_none()
-        .gap(units(10.))
-        .child(heading(SESSION).child(label.to_owned()))
+fn observe(field: &Entity<Input>, scroll: &gpui::ScrollHandle, cx: &mut Context<Settings>) {
+    field.update(cx, |field, _| field.scroll = Some(scroll.clone()));
+    cx.observe(field, |_, _, cx| cx.notify()).detach()
 }
-fn group(label: &str) -> Div {
-    heading(SESSION).mt(units(18.)).child(label.to_owned())
-}
-impl Render for Settings {
-    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        set_scale(window, self.scale);
-        let mut nav = column()
-            .flex_none()
-            .w(units(192.))
-            .p(units(12.))
-            .gap(units(5.))
-            .child(frame::header(
-                row()
-                    .h(units(36.))
-                    .when(!cfg!(target_os = "macos"), |d| d.child(strings::SETTINGS)),
-            ));
-        for (i, name) in PAGES.into_iter().enumerate() {
-            let current = i == self.page;
-            nav = nav.child(
-                div()
-                    .rounded(units(RADIUS))
-                    .when(current, |d| {
-                        d.bg(rgb(SESSION_SELECTED))
-                            .border_b(units(5.))
-                            .border_color(rgb(BLUE))
-                    })
-                    .child(
-                        Control::link(
-                            ("settings", i),
-                            name.to_owned(),
-                            name.to_owned(),
-                            None,
-                            None,
-                        )
-                        .selected(current)
-                        .on_activate(cx.listener(move |this, _, _, cx| this.page(i, cx))),
-                    ),
-            );
-        }
-        nav = nav.child(div().flex_1()).child(
-            Control::link(
-                "open-config",
-                strings::OPEN_CONFIG.into(),
-                strings::OPEN_CONFIG.into(),
-                None,
-                None,
-            )
-            .on_activate(cx.listener(|this, _, _, cx| this.open_config(cx))),
-        );
-        let mut content = crate::ui::raised_panel()
-            .flex_1()
-            .my(units(8.))
-            .mr(units(8.))
-            .child(frame::header(
-                row()
-                    .flex_none()
-                    .h(units(74.))
-                    .px(units(24.))
-                    .child(title().flex_1().child(PAGES[self.page]))
-                    .child(
-                        Control::button("close-settings", strings::CLOSE, Button::Neutral)
-                            .on_activate(cx.listener(|this, _, w, cx| this.close(w, cx))),
-                    ),
-            ));
-        if self.discard {
-            if self.origin.is_none() {
-                self.origin = Some(window.focused(cx).unwrap_or_else(|| self.focus.clone()));
-                self.keep.focus(window, cx);
-            }
-            content = column()
-                .size_full()
-                .items_center()
-                .justify_center()
-                .child(ui::confirmation(
-                    ui::Prompt {
-                        title: strings::DISCARD_SETTINGS.into(),
-                        detail: strings::DISCARD_DETAIL,
-                        id: "discard-settings",
-                        action: strings::DISCARD,
-                        safe: strings::KEEP_EDITING,
-                    },
-                    None,
-                    |action| {
-                        action.on_activate(cx.listener(|this, event, w, cx| {
-                            if ui::safe_enter(event) {
-                                this.keep_editing(w, cx);
-                            } else {
-                                w.remove_window();
-                            }
-                        }))
-                    },
-                    |action| {
-                        action
-                            .track(&self.keep)
-                            .on_activate(cx.listener(|this, _, w, cx| this.keep_editing(w, cx)))
-                    },
-                ));
-        } else if (self.recovery.pending.is_none() || !self.rpc.active())
-            && let Some(f) = &self.form
-        {
-            let body = match self.page {
-                0 => self.general(f, cx),
-                1 => self.agents(f),
-                2 => self.connections(f, cx),
-                3 => self.folders(f, cx),
-                _ => self.stickers(f, cx),
-            };
-            content = content.child(
-                column()
-                    .flex_1()
-                    .id(("settings-page", self.page))
-                    .overflow_y_scroll()
-                    .px(units(32.))
-                    .py(units(12.))
-                    .child(body),
-            );
-        }
-        if !self.discard {
-            if self.restart && self.writable() {
-                content = content.child(
-                    ui::setting(strings::RESTART_FOLDERS, strings::RESTART_HINT).child(
-                        Control::button("restart", "Restart", Button::Neutral)
-                            .on_activate(cx.listener(|this, _, _, cx| this.restart(cx))),
-                    ),
-                )
-            }
-            content = content.child(
-                row()
-                    .flex_none()
-                    .p(units(18.))
-                    .child(small().flex_1().child(self.status()))
-                    .when(self.recovery.pending.is_none() && self.rpc.active(), |d| {
-                        d.child(
-                            Control::button(
-                                "settings-reload",
-                                strings::DISCARD_RELOAD,
-                                Button::Neutral,
-                            )
-                            .on_activate(cx.listener(|this, _, _, cx| this.reload(cx))),
-                        )
-                        .when(
-                            self.form.is_some() && self.writable(),
-                            |d| {
-                                d.child(
-                                    Control::button(
-                                        "settings-save",
-                                        strings::SAVE_CHANGES,
-                                        Button::Strong,
-                                    )
-                                    .on_activate(cx.listener(|this, _, _, cx| this.save(cx))),
-                                )
-                            },
-                        )
-                    }),
-            );
-        }
-        interface(row())
-            .gap_0()
-            .size_full()
-            .bg(rgb(CHROME))
-            .text_color(rgb(TEXT))
-            .id("settings-window")
-            .track_focus(&self.focus)
-            .on_key_down(cx.listener(Self::key))
-            .on_action(cx.listener(|this, _: &platform::CloseWindow, w, cx| this.close(w, cx)))
-            .on_action(cx.listener(|this, _: &platform::ZoomIn, _, cx| this.zoom(Zoom::In, cx)))
-            .on_action(cx.listener(|this, _: &platform::ZoomOut, _, cx| this.zoom(Zoom::Out, cx)))
-            .on_action(
-                cx.listener(|this, _: &platform::ActualSize, _, cx| this.zoom(Zoom::Reset, cx)),
-            )
-            .on_action(|_: &platform::FullScreen, w, _| w.toggle_fullscreen())
-            .on_action(|_: &platform::Minimize, w, _| w.minimize_window())
-            .on_action(|_: &platform::Maximize, w, _| w.zoom_window())
-            .when(!self.discard, |d| d.child(nav.h_full()))
-            .child(content.h_full())
-            .children(frame::Frame::read(window, cx).edges())
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;

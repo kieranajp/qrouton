@@ -2055,3 +2055,95 @@ fn picker_enter_replaces_query_and_retains_role_after_resize(cx: &mut gpui::Test
         "lost draft"
     );
 }
+
+#[gpui::test]
+fn settings_keeps_cross_page_edits_and_restores_focus_after_cancelled_close(
+    cx: &mut gpui::TestAppContext,
+) {
+    use gpui::{VisualTestContext, px, size};
+    use qrouton_gpui::{platform, window::Workbench};
+    let rt = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .unwrap();
+    let path = PathBuf::from(env::var_os("QROUTON_GPUI_SETTINGS").unwrap());
+    let mut session = Session::default();
+    let _conn = rt.block_on(session.connect(&path)).unwrap();
+    session.view.chrome.welcoming = false;
+    session.view.status = State::Connected;
+    let (_sender, updates) = watch::channel(Arc::new(session.view));
+    let (commands, _, _task) = channels(path.into(), Mode::Fixture);
+    let (_, main) = cx.add_window_view(|w, cx| Workbench::new(commands, updates, w, cx));
+    main.simulate_resize(size(px(1200.), px(900.)));
+    main.update(|w, cx| {
+        platform::install_menus(cx);
+        w.refresh()
+    });
+    main.run_until_parked();
+    main.dispatch_action(platform::Settings);
+    main.run_until_parked();
+    let window = main
+        .windows()
+        .into_iter()
+        .find(|w| w.downcast::<qrouton_gpui::settings::Settings>().is_some())
+        .expect("Settings window");
+    let cx = &mut VisualTestContext::from_window(window, main);
+    cx.simulate_accessibility_activation();
+    cx.simulate_resize(size(px(920.), px(690.)));
+    let start = std::time::Instant::now();
+    while cx.debug_bounds("chime").is_none() {
+        assert!(
+            start.elapsed() < Duration::from_secs(5),
+            "settings did not load"
+        );
+        rt.block_on(async { tokio::time::sleep(Duration::from_millis(5)).await });
+        cx.run_until_parked()
+    }
+    let click = |cx: &mut VisualTestContext, id: &'static str| {
+        let bounds = cx
+            .debug_bounds(id)
+            .unwrap_or_else(|| panic!("missing {id}"));
+        cx.simulate_click(bounds.center(), Default::default())
+    };
+    assert!(cx.debug_bounds("settings-save").is_none());
+    cx.simulate_keystrokes("tab tab tab tab tab enter");
+    cx.simulate_event(gpui::KeyUpEvent {
+        keystroke: gpui::Keystroke::parse("enter").unwrap(),
+    });
+    assert!(cx.debug_bounds("add-sticker").is_some());
+    click(cx, "input");
+    cx.simulate_keystrokes("x");
+    assert!(cx.debug_bounds("settings-save").is_some());
+    cx.simulate_keystrokes(if cfg!(target_os = "macos") {
+        "cmd-z"
+    } else {
+        "ctrl-z"
+    });
+    assert!(cx.debug_bounds("settings-save").is_none());
+    cx.simulate_keystrokes("x escape");
+    assert!(cx.debug_bounds("discard-settings").is_some());
+    cx.simulate_keystrokes("escape");
+    cx.simulate_keystrokes(if cfg!(target_os = "macos") {
+        "cmd-z"
+    } else {
+        "ctrl-z"
+    });
+    assert!(cx.debug_bounds("settings-save").is_none());
+    cx.simulate_keystrokes("x");
+    click(cx, "settings-0");
+    assert!(cx.debug_bounds("settings-save").is_some());
+    cx.simulate_resize(size(px(520.), px(690.)));
+    click(cx, "settings-picker");
+    click(cx, "settings-4");
+    assert!(cx.debug_bounds("settings-save").is_some());
+    click(cx, "settings-reload");
+    while cx.debug_bounds("add-sticker").is_none() {
+        assert!(
+            start.elapsed() < Duration::from_secs(10),
+            "settings did not reload"
+        );
+        rt.block_on(async { tokio::time::sleep(Duration::from_millis(5)).await });
+        cx.run_until_parked()
+    }
+    assert!(cx.debug_bounds("settings-save").is_none());
+}

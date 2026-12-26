@@ -177,6 +177,13 @@ impl Workbench {
                     rpc.answer(reply, operation);
                 }
             }
+            Payload::Ollama(status) => {
+                if let Some(window) = self.settings {
+                    let _ = window.update(cx, |settings, _, cx| {
+                        settings.download_event(&rpc, status, cx)
+                    });
+                }
+            }
             Payload::AssemblyRequested(offer) => {
                 if !self.assembly.claimed(&offer.ticket, cx) {
                     self.ticket = Some(offer.ticket);

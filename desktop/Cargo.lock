@@ -4570,6 +4570,7 @@ dependencies = [
  "qrouton-rpc",
  "regex",
  "serde_json",
+ "shlex",
  "tempfile",
  "tokio",
  "tonic",

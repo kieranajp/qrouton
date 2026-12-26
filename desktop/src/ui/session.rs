@@ -92,6 +92,56 @@ impl Status {
     }
 }
 
+pub(crate) const COLOURS: [(&str, u32); 12] = [
+    ("blue", BLUE),
+    ("sapphire", 0x7dc4e4),
+    ("teal", TEAL),
+    ("green", GREEN),
+    ("yellow", GOLD),
+    ("orange", PEACH),
+    ("red", RED),
+    ("maroon", 0xee99a0),
+    ("pink", PINK),
+    ("mauve", 0xc6a0f6),
+    ("lavender", PLAN),
+    ("grey", 0xa5adcb),
+];
+pub(crate) fn ink(name: &str) -> u32 {
+    COLOURS.iter().find(|c| c.0 == name).map_or(DIM, |c| c.1)
+}
+pub(crate) const SYMBOLS: [(&str, &str, &str); 14] = [
+    (
+        "star",
+        "M8 1.5l2 4 4.3.6-3.1 3 .7 4.3L8 11.3l-3.9 2.1.7-4.3-3.1-3L6 5.5Z",
+        "",
+    ),
+    ("bookmark", "M4 2h8v12l-4-3-4 3Z", ""),
+    (
+        "question",
+        "M7 12h2v2H7Z",
+        "M5 5a3 2.5 0 1 1 6 0c0 2.5-3 2-3 4.5",
+    ),
+    ("exclamation", "M7 12h2v2H7Z", "M8 2.5v7"),
+    ("dot", "M3 8a5 5 0 1 0 10 0a5 5 0 1 0-10 0Z", ""),
+    ("square", "M3 3h10v10H3Z", ""),
+    ("diamond", "M8 1.5 14.5 8 8 14.5 1.5 8Z", ""),
+    ("triangle", "M8 2 14.5 14h-13Z", ""),
+    (
+        "heart",
+        "M8 14 2.5 8.5A3.5 3.5 0 0 1 8 4a3.5 3.5 0 0 1 5.5 4.5Z",
+        "",
+    ),
+    ("bolt", "M10 1 3 9h4l-1 6 7-8H9Z", ""),
+    ("flag", "M3 2h10l-2 3 2 3H5v6H3Z", ""),
+    ("check", "", "M3 8l3 3 7-7"),
+    ("cross", "", "M4 4l8 8M12 4l-8 8"),
+    ("pause", "M4 3h3v10H4ZM9 3h3v10H9Z", ""),
+];
+pub(crate) fn glyph(name: &str, colour: u32) -> gpui::Svg {
+    let (_, solid, line) = SYMBOLS.iter().find(|s| s.0 == name).unwrap_or(&SYMBOLS[4]);
+    svg().data(format!(r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16" width="16" height="16"><path d="{solid}" fill="white"/><path d="{line}" fill="none" stroke="white" stroke-width="2.2" stroke-linecap="round"/></svg>"#).as_bytes()).size(units(16.)).text_color(rgb(colour))
+}
+
 struct Corner {
     colour: u32,
     glyph: SharedString,
@@ -100,20 +150,7 @@ struct Corner {
 
 impl Corner {
     fn sticker(s: &Sticker) -> Self {
-        let colour = match s.colour.as_str() {
-            "blue" => BLUE,
-            "sapphire" => 0x7dc4e4,
-            "teal" => TEAL,
-            "green" => GREEN,
-            "yellow" => GOLD,
-            "orange" => PEACH,
-            "red" => RED,
-            "maroon" => 0xee99a0,
-            "pink" => PINK,
-            "mauve" => 0xc6a0f6,
-            "lavender" => LAVENDER,
-            _ => DIM,
-        };
+        let colour = ink(&s.colour);
         let label = if s.label.is_empty() {
             s.symbol.clone()
         } else {
@@ -126,31 +163,27 @@ impl Corner {
         }
     }
     fn render(&self, left: bool) -> Div {
-        let (solid, line) = match self.glyph.as_ref() {
-            "star" => (
-                "M8 1.5l2 4 4.3.6-3.1 3 .7 4.3L8 11.3l-3.9 2.1.7-4.3-3.1-3L6 5.5Z",
-                "",
-            ),
-            "bookmark" => ("M4 2h8v12l-4-3-4 3Z", ""),
-            "question" => ("M7 12h2v2H7Z", "M5 5a3 2.5 0 1 1 6 0c0 2.5-3 2-3 4.5"),
-            "exclamation" => ("M7 12h2v2H7Z", "M8 2.5v7"),
-            "square" => ("M3 3h10v10H3Z", ""),
-            "diamond" => ("M8 1.5 14.5 8 8 14.5 1.5 8Z", ""),
-            "triangle" => ("M8 2 14.5 14h-13Z", ""),
-            "heart" => ("M8 14 2.5 8.5A3.5 3.5 0 0 1 8 4a3.5 3.5 0 0 1 5.5 4.5Z", ""),
-            "bolt" => ("M10 1 3 9h4l-1 6 7-8H9Z", ""),
-            "flag" => ("M3 2h10l-2 3 2 3H5v6H3Z", ""),
-            "check" => ("", "M3 8l3 3 7-7"),
-            "cross" => ("", "M4 4l8 8M12 4l-8 8"),
-            "pause" => ("M4 3h3v10H4ZM9 3h3v10H9Z", ""),
-            _ => ("M3 8a5 5 0 1 0 10 0a5 5 0 1 0-10 0Z", ""),
-        };
         let colour = rgb(self.colour);
-        row().absolute().top_0().w(units(20.)).h(units(19.)).justify_center()
-            .when(left, |d| d.left_0().rounded_tl(units(RADIUS)).rounded_br(units(RADIUS)))
-            .when(!left, |d| d.right_0().rounded_tr(units(RADIUS)).rounded_bl(units(RADIUS)))
-            .bg(colour).border_b(units(3.)).border_color(colour.blend(rgb(CHROME).opacity(0.35)))
-            .child(svg().data(format!(r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16" width="16" height="16"><path d="{solid}" fill="white"/><path d="{line}" fill="none" stroke="white" stroke-width="2.2" stroke-linecap="round"/></svg>"#).as_bytes()).size(units(15.)).text_color(rgb(ON_TAG)))
+        row()
+            .absolute()
+            .top_0()
+            .w(units(20.))
+            .h(units(19.))
+            .justify_center()
+            .when(left, |d| {
+                d.left_0()
+                    .rounded_tl(units(RADIUS))
+                    .rounded_br(units(RADIUS))
+            })
+            .when(!left, |d| {
+                d.right_0()
+                    .rounded_tr(units(RADIUS))
+                    .rounded_bl(units(RADIUS))
+            })
+            .bg(colour)
+            .border_b(units(3.))
+            .border_color(colour.blend(rgb(CHROME).opacity(0.35)))
+            .child(glyph(&self.glyph, ON_TAG).size(units(15.)))
     }
 }
 

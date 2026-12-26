@@ -60,36 +60,40 @@ pub(crate) fn orgs(value: &str) -> Vec<String> {
 }
 
 pub(crate) fn folder(field: &Entity<Input>) -> Div {
+    row()
+        .flex_none()
+        .child(field.clone())
+        .child(choose_folder(field, strings::prefs::CHOOSE))
+}
+pub(crate) fn choose_folder(field: &Entity<Input>, label: &'static str) -> crate::ui::Action {
     let target = field.downgrade();
-    row().flex_none().child(field.clone()).child(
-        Control::button(("folder", field.entity_id()), "Choose…", Button::Neutral).on_activate(
-            move |_, _, cx| {
-                let result = cx.prompt_for_paths(PathPromptOptions {
-                    files: false,
-                    directories: true,
-                    multiple: false,
-                    prompt: Some("Choose folder".into()),
+    Control::button(("folder", field.entity_id()), label, Button::Neutral).on_activate(
+        move |_, _, cx| {
+            let result = cx.prompt_for_paths(PathPromptOptions {
+                files: false,
+                directories: true,
+                multiple: false,
+                prompt: Some("Choose folder".into()),
+            });
+            let target = target.clone();
+            cx.spawn(async move |cx| {
+                let selected = match result.await {
+                    Ok(Ok(Some(mut paths))) => paths
+                        .pop()
+                        .and_then(|path| path.into_os_string().into_string().ok()),
+                    Ok(Ok(None)) => return,
+                    _ => None,
+                };
+                let _ = target.update(cx, |input, cx| match selected {
+                    Some(value) => input.set(value, cx),
+                    None => {
+                        input.error = Some("Couldn’t use this folder. Enter a UTF-8 path.");
+                        cx.notify()
+                    }
                 });
-                let target = target.clone();
-                cx.spawn(async move |cx| {
-                    let selected = match result.await {
-                        Ok(Ok(Some(mut paths))) => paths
-                            .pop()
-                            .and_then(|path| path.into_os_string().into_string().ok()),
-                        Ok(Ok(None)) => return,
-                        _ => None,
-                    };
-                    let _ = target.update(cx, |input, cx| match selected {
-                        Some(value) => input.set(value, cx),
-                        None => {
-                            input.error = Some("Couldn’t use this folder. Enter a UTF-8 path.");
-                            cx.notify()
-                        }
-                    });
-                })
-                .detach();
-            },
-        ),
+            })
+            .detach();
+        },
     )
 }
 

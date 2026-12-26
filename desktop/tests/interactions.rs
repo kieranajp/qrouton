@@ -4153,3 +4153,44 @@ fn crowded_tabs_protect_the_active_caption_and_keep_moves_out_of_the_dropdown(
         cx.simulate_keystrokes("escape");
     }
 }
+
+#[gpui::test]
+fn settings_switch_announces_its_value_and_disabled_switch_skips_keyboard_focus(
+    cx: &mut TestAppContext,
+) {
+    use gpui::{div, prelude::*};
+    use qrouton_gpui::ui::Control;
+    struct Switches(bool);
+    impl Render for Switches {
+        fn render(
+            &mut self,
+            _: &mut gpui::Window,
+            cx: &mut gpui::Context<Self>,
+        ) -> impl IntoElement {
+            div()
+                .on_key_down(|e, w, cx| {
+                    if e.keystroke.key == "tab" {
+                        w.focus_next(cx)
+                    }
+                })
+                .child(Control::switch("unavailable", "Unavailable", false).disabled())
+                .child(
+                    Control::switch("chime", "Chime", self.0).on_activate(cx.listener(
+                        |this, _, _, cx| {
+                            this.0 = !this.0;
+                            cx.notify()
+                        },
+                    )),
+                )
+        }
+    }
+    let (root, cx) = cx.add_window_view(|_, _| Switches(false));
+    cx.simulate_accessibility_activation();
+    cx.update(|w, cx| w.focus_next(cx));
+    assert_eq!(focused(cx), "Chime");
+    let before = tree(cx);
+    press(cx, "space");
+    assert!(root.read_with(cx, |v, _| v.0));
+    assert_eq!(accessible(&before, "Switch", "Chime")["toggled"], "False");
+    assert_eq!(accessible(&tree(cx), "Switch", "Chime")["toggled"], "True");
+}

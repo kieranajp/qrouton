@@ -11,6 +11,7 @@ use std::collections::{BTreeMap, HashSet};
 pub(crate) struct Placement {
     rpc: Rpc,
     manual: bool,
+    choosing: bool,
     pub(crate) checking: bool,
     busy: bool,
     report: v1::PlacementView,
@@ -77,6 +78,7 @@ impl Placement {
         let mut this = Self {
             rpc,
             manual,
+            choosing: false,
             checking: false,
             busy: false,
             report: Default::default(),
@@ -262,10 +264,30 @@ impl Render for Placement {
         } else {
             "All documents are in the right folder.".into()
         };
+        if self.manual
+            && !waiting
+            && !self.checking
+            && !self.refreshing
+            && self.error.is_none()
+            && !self.finished
+            && blocked == 0
+            && count == 0
+        {
+            return div();
+        }
         let mut root = column()
             .gap(units(12.))
-            .max_h_full()
-            .child(heading(DIALOG_TITLE).child(title));
+            .when(!self.manual, |d| {
+                d.max_h_full()
+                    .child(heading(DIALOG_TITLE).child(title.clone()))
+            })
+            .when(self.manual, |d| {
+                d.flex_none()
+                    .p(units(14.))
+                    .bg(rgb(RAISED))
+                    .rounded(units(RADIUS))
+                    .child(row().child(icon(Icon::Doc, DIM)).child(title))
+            });
         if let Some(error) = self.error.clone() {
             root = root.child(div().text_color(rgb(DANGER_ON_KEY)).child(error));
             if !self.finished && count == 0 {
@@ -279,7 +301,7 @@ impl Render for Placement {
         }
         if !waiting && !self.checking && !self.refreshing {
             let visible = self.visible(cx);
-            if count > 8 {
+            if count > 8 && (!self.manual || self.choosing) {
                 let slugs = visible
                     .iter()
                     .map(|row| row.slug.clone())
@@ -335,6 +357,10 @@ impl Render for Placement {
                 if leaving {
                     group=group.child(small().child("They’ll stop being shared in the old folder. Syncing usually deletes teammates’ copies too."))
                 }
+                if self.manual && !self.choosing {
+                    list = list.child(group);
+                    continue;
+                }
                 for item in rows {
                     let slug = item.slug.clone();
                     let selected = self.selected.contains(&slug);
@@ -380,7 +406,11 @@ impl Render for Placement {
             }
             root = root.child(list)
         }
-        let mut actions = row().flex_none().justify_end();
+        let mut actions = row()
+            .flex_none()
+            .flex_wrap()
+            .gap(units(8.))
+            .when(!self.manual, |d| d.justify_end());
         if !self.manual {
             actions = actions.child(
                 Control::button(
@@ -388,7 +418,7 @@ impl Render for Placement {
                     if count == 0 || waiting {
                         "Done"
                     } else {
-                        "Leave them"
+                        crate::strings::prefs::LEAVE
                     },
                     Button::Neutral,
                 )
@@ -413,6 +443,35 @@ impl Render for Placement {
             } else {
                 move_button.on_activate(cx.listener(|this, _, _, cx| this.apply(cx)))
             })
+        }
+        if self.manual && count > 0 && !waiting && !self.busy {
+            if !self.choosing {
+                actions = actions.child(
+                    Control::button(
+                        "choose-documents",
+                        crate::strings::prefs::CHOOSE_SESSIONS,
+                        Button::Neutral,
+                    )
+                    .on_activate(cx.listener(|this, _, _, cx| {
+                        this.choosing = true;
+                        cx.notify()
+                    })),
+                )
+            }
+            actions = actions.child(
+                Control::button(
+                    "leave-documents",
+                    crate::strings::prefs::LEAVE,
+                    Button::Neutral,
+                )
+                .on_activate(cx.listener(|this, _, _, cx| {
+                    if !this.busy {
+                        this.report.misplaced.clear();
+                        this.selected.clear();
+                        cx.notify()
+                    }
+                })),
+            )
         }
         root.child(actions)
     }

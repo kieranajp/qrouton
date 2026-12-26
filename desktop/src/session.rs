@@ -305,6 +305,14 @@ impl Session {
         let newer = event.seq > self.covered;
         let mut changed = true;
         match event.payload {
+            Some(Payload::Ollama(status))
+                if matches!(status.state.as_str(), "failed" | "pulling")
+                    && self.view.mode == Mode::Normal
+                    && event.seq > self.after =>
+            {
+                self.forward(Payload::Ollama(status));
+                changed = false;
+            }
             Some(Payload::Dashboard(status)) if self.view.mode == Mode::Normal => {
                 self.view.dashboard = Arc::new(status)
             }
