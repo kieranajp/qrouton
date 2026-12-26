@@ -135,7 +135,6 @@ pub const ORPHAN_ANSWER: &str = "An answer lost its question";
 pub const UNAVAILABLE: &str = "Unavailable";
 pub const FOLLOW: &str = "Follow";
 pub const ALL_TABS: &str = "All tabs and actions";
-pub const MORE_TABS_FAILED: &str = "More tabs, including failed runs";
 pub const MORE_TABS: &str = "More tabs";
 pub const NO_MATCHES: &str = "No matches";
 pub const FIND_MATCHES: &str = "Find matches";

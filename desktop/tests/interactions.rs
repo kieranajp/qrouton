@@ -1552,7 +1552,9 @@ fn overflow_tab_key_grows_at_ten_hidden_tabs_without_clipping_the_selection(
 }
 
 #[gpui::test]
-fn overflow_keeps_the_leading_tabs_and_selection_and_flags_later_failures(cx: &mut TestAppContext) {
+fn overflow_keeps_the_leading_tabs_and_selection_and_only_flags_individual_failures(
+    cx: &mut TestAppContext,
+) {
     use gpui::{px, size};
     let (_root, sender, cx) = setup(cx);
     cx.simulate_accessibility_activation();
@@ -1611,7 +1613,7 @@ fn overflow_keeps_the_leading_tabs_and_selection_and_flags_later_failures(cx: &m
         {
             assert!(cx.debug_bounds(id).is_some());
         }
-        let trigger = "More tabs, including failed runs";
+        let trigger = "More tabs";
         let hidden = accessible(&strip, "Button", trigger)["description"]
             .as_str()
             .unwrap()
@@ -1630,7 +1632,16 @@ fn overflow_keeps_the_leading_tabs_and_selection_and_flags_later_failures(cx: &m
             accessible(&menu, "MenuItem", "Refund tests")["description"],
             "failed"
         );
-        tab_to(cx, "Report 14 on settlement and reconciliation");
+        accessible(&menu, "Button", "Close Refund tests");
+        assert!(cx.debug_bounds("menu-close-home").is_none());
+        tab_to(cx, "Report 13 on settlement and reconciliation");
+        cx.simulate_keystrokes("down");
+        assert_eq!(focused(cx), "Report 14 on settlement and reconciliation");
+        cx.simulate_keystrokes("tab");
+        assert_eq!(
+            focused(cx),
+            "Close Report 14 on settlement and reconciliation"
+        );
         tree(cx);
         let last = cx.debug_bounds("menu-report-14").unwrap();
         let panel = cx.debug_bounds("popover").unwrap();
@@ -4248,4 +4259,69 @@ fn settings_switch_announces_its_value_and_disabled_switch_skips_keyboard_focus(
     assert!(root.read_with(cx, |v, _| v.0));
     assert_eq!(accessible(&before, "Switch", "Chime")["toggled"], "False");
     assert_eq!(accessible(&tree(cx), "Switch", "Chime")["toggled"], "True");
+}
+
+#[gpui::test]
+fn overview_and_documents_share_group_order_titles_tag_columns_and_ages(cx: &mut TestAppContext) {
+    use gpui::{px, size};
+    let (_, sender, cx) = setup(cx);
+    cx.simulate_accessibility_activation();
+    cx.simulate_resize(size(px(1908.), px(1080.)));
+    sender.send_modify(|v| {
+        v.surfaces.tabs = vec![Tab {
+            id: "home".into(),
+            kind: "overview".into(),
+            label: "Overview".into(),
+            pinned: true,
+            ..Default::default()
+        }];
+        v.chrome.documents = [
+            ("plan", "P1", "first"),
+            ("spec", "S3", "details"),
+            ("research", "R2", "notes"),
+            ("plan", "P99", "last"),
+        ]
+        .into_iter()
+        .map(|(kind, id, title)| qrouton_rpc::v1::SessionDocument {
+            id: id.into(),
+            kind: kind.into(),
+            path: title.into(),
+            name: format!("{id}-2026-12-26-{title}.md"),
+            at: Some(std::time::SystemTime::now().into()),
+        })
+        .collect();
+    });
+    cx.run_until_parked();
+    for menu in [false, true] {
+        if menu {
+            sender.send_modify(|v| {
+                v.surfaces.tabs[0].kind = "document".into();
+                v.surfaces.tabs[0].id = "plan".into();
+            });
+            cx.run_until_parked();
+            tree(cx);
+            click(cx, "documents");
+        }
+        let t = tree(cx);
+        for heading in ["Research", "Spec", "Plan"] {
+            accessible(&t, "Heading", heading);
+        }
+        let [r, s, p99, p1] = [
+            "document-title-Notes",
+            "document-title-Details",
+            "document-title-Last",
+            "document-title-First",
+        ]
+        .map(|name| cx.debug_bounds(name).unwrap());
+        assert!(r.top() < s.top() && s.top() < p99.top() && p99.top() < p1.top());
+        assert_eq!(p1.left(), p99.left());
+        assert_eq!(
+            cx.debug_bounds("document-tag-P1").unwrap().size.width,
+            cx.debug_bounds("document-tag-P99").unwrap().size.width
+        );
+        assert_eq!(
+            accessible(&t, "Button", "P1-2026-12-26-first.md")["description"],
+            "just now"
+        );
+    }
 }

@@ -98,7 +98,6 @@ pub struct Tab {
     pub terminal: bool,
     pub held: bool,
     pub icon: TabIcon,
-    pub status: Option<Status>,
 }
 
 #[derive(Clone, Copy)]
@@ -197,7 +196,6 @@ pub fn menu_panel(id: &'static str) -> Stateful<Div> {
 pub enum MenuItem {
     Action,
     Destructive,
-    Detail(Status),
     Shortcut(String),
     Submenu,
 }
@@ -1039,13 +1037,49 @@ impl Control {
                 })
         })
     }
-    pub(crate) fn age(self, age: String) -> Self {
-        self.content(|el| {
-            el.aria_description(age.clone())
-                .child(div().flex_1())
-                .child(menu_caption().flex_none().child(age))
+    pub(crate) fn session_document(
+        id: String,
+        name: String,
+        caption: String,
+        badge: &str,
+        age: Option<String>,
+    ) -> Self {
+        Self::new(id, name, Role::Button).content(|el| {
+            el.justify_start()
+                .w_full()
+                .child(document_tag(badge).debug_selector(|| format!("document-tag-{badge}")))
+                .child(
+                    div()
+                        .debug_selector(|| format!("document-title-{caption}"))
+                        .min_w_0()
+                        .flex_1()
+                        .truncate()
+                        .child(caption),
+                )
+                .when_some(age, |el, age| {
+                    el.aria_description(age.clone())
+                        .child(small().flex_none().child(age))
+                })
         })
     }
+
+    pub(crate) fn menu_tab(
+        id: String,
+        name: String,
+        caption: String,
+        glyph: TabIcon,
+        status: String,
+    ) -> Self {
+        Self::new(id, name, Role::MenuItem).content(|el| {
+            menu_item(el.justify_start())
+                .min_w_0()
+                .flex_1()
+                .when(!status.is_empty(), |el| el.aria_description(status))
+                .child(glyph.render())
+                .child(div().min_w_0().flex_1().truncate().child(caption))
+        })
+    }
+
     pub(crate) fn menu_icon(
         id: impl Into<ElementId>,
         name: &str,
@@ -1077,27 +1111,10 @@ impl Control {
         Self::new(id, name.clone(), Role::MenuItem).content(|el| {
             let label = div().min_w_0().flex_1().child(name);
             let el = menu_item(el.justify_start());
-            let el = match &item {
-                MenuItem::Detail(status) => el
-                    .h_auto()
-                    .min_h(units(30.))
-                    .py(units(COMPACT))
-                    .whitespace_normal()
-                    .aria_description(status.0.clone())
-                    .child(label),
-                _ => el.child(label.truncate()),
-            };
+            let el = el.child(label.truncate());
             match item {
                 MenuItem::Action => el,
                 MenuItem::Destructive => el.text_color(rgb(DANGER_ON_KEY)),
-                MenuItem::Detail(Status(label, tone)) => {
-                    let color = match tone {
-                        Tone::Failure => DANGER_ON_KEY,
-                        Tone::Quiet => ON_KEY,
-                        _ => tone.color(),
-                    };
-                    el.child(small().text_color(rgb(color)).flex_none().child(label))
-                }
                 MenuItem::Submenu => {
                     el.child(icon(Icon::Right, ON_KEY).size(units(13.)).flex_none())
                 }
@@ -1105,19 +1122,13 @@ impl Control {
             }
         })
     }
-    pub fn tab_menu(hidden: usize, failure: bool) -> Self {
+    pub fn tab_menu(hidden: usize) -> Self {
         let id = "tabs-menu";
         if hidden == 0 {
             return Self::icon(id, strings::ALL_TABS, ActionIcon::More(false), None)
                 .size(KeySize::Small);
         }
-        let name = if failure {
-            strings::MORE_TABS_FAILED
-        } else {
-            strings::MORE_TABS
-        };
-        let tone = if failure { DANGER_ON_KEY } else { ON_KEY };
-        let glyph = if failure { Icon::Alert } else { Icon::Down };
+        let name = strings::MORE_TABS;
         Self::new(id, name, Role::Button)
             .content(|el| {
                 el.w(units(tab_menu_width(hidden)))
@@ -1125,18 +1136,14 @@ impl Control {
                     .tooltip(move |_, cx| cx.new(|_| Tooltip(name.into())).into())
             })
             .key(
-                if failure {
-                    Button::Danger
-                } else {
-                    Button::Neutral
-                },
+                Button::Neutral,
                 row()
                     .child(
                         div()
-                            .text_color(rgb(tone))
+                            .text_color(rgb(ON_KEY))
                             .child(strings::more_tabs(hidden)),
                     )
-                    .child(icon(glyph, tone).size(units(13.)).ml(units(-3.))),
+                    .child(icon(Icon::Down, ON_KEY).size(units(13.)).ml(units(-3.))),
                 false,
             )
             .size(KeySize::Small)
@@ -1153,7 +1160,6 @@ impl Control {
             matches!(tab.icon, TabIcon::Tree) || (tab.selected && tab.caption.chars().count() <= 6);
         let fixed = item.fixed_tab;
         item.content(|el| {
-            let tone = tab.status.as_ref().map_or(DIM, |s| s.1.color());
             let el = el
                 .aria_selected(tab.selected)
                 .tooltip(move |_, cx| cx.new(|_| Tooltip(name.clone())).into())
@@ -1167,20 +1173,30 @@ impl Control {
                 .when(!tab.selected, |d| {
                     d.group_hover("tab", |el| el.text_color(rgb(STANDARD.label)))
                 });
-            let symbol = |glyph| icon(glyph, tone).size(units(14.)).into_any_element();
-            let glyph = match tab.icon {
-                TabIcon::Badge(text) => tag(&text).into_any_element(),
-                TabIcon::Tree => symbol(Icon::Tree),
-                TabIcon::Shell => symbol(Icon::Shell),
-                TabIcon::Document => symbol(Icon::Doc),
-                TabIcon::Working | TabIcon::Waiting => symbol(Icon::Working),
-                TabIcon::Failed => symbol(Icon::Alert),
-                TabIcon::Done => symbol(Icon::Done),
-            };
-            el.child(glyph)
+            el.child(tab.icon.render())
                 .when(!compact, |d| d.child(tab_caption(tab.caption)))
                 .when(tab.held, |d| d.child(icon(Icon::Split, BLUE)))
         })
+    }
+}
+
+impl TabIcon {
+    fn render(self) -> gpui::AnyElement {
+        let tone = match self {
+            Self::Failed => Tone::Failure.color(),
+            Self::Waiting => Tone::Warning.color(),
+            _ => DIM,
+        };
+        let symbol = |glyph| icon(glyph, tone).size(units(14.)).into_any_element();
+        match self {
+            TabIcon::Badge(text) => tag(&text).into_any_element(),
+            TabIcon::Tree => symbol(Icon::Tree),
+            TabIcon::Shell => symbol(Icon::Shell),
+            TabIcon::Document => symbol(Icon::Doc),
+            TabIcon::Working | TabIcon::Waiting => symbol(Icon::Working),
+            TabIcon::Failed => symbol(Icon::Alert),
+            TabIcon::Done => symbol(Icon::Done),
+        }
     }
 }
 
@@ -1443,6 +1459,13 @@ pub(crate) fn reveal_on_focus(body: Stateful<Div>, scroll: ScrollHandle) -> Stat
 }
 
 impl Action {
+    pub(crate) fn menu_accessory(mut self) -> Self {
+        // Arrow keys choose rows. Tab reaches the secondary action.
+        self.control.menu = None;
+        self.control.body = self.control.body.px_0();
+        self
+    }
+
     pub(crate) fn reveal(mut self, handle: &ScrollHandle) -> Self {
         self.scroll = Some(handle.clone());
         self

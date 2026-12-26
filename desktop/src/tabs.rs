@@ -3,10 +3,14 @@ use crate::{
     session::{Action, View},
     strings,
     theme::*,
-    ui::{self, ActionIcon, Control, KeySize, MenuItem, Status, Tab, TabIcon, Tone},
+    ui::{self, ActionIcon, Control, KeySize, MenuItem, Tab, TabIcon},
     window::Workbench,
 };
 use gpui::{Context, Div, MouseButton, Role, Stateful, div, prelude::*, rgb};
+
+fn middle_click(event: &gpui::ClickEvent) -> bool {
+    matches!(event, gpui::ClickEvent::Mouse(click) if click.down.button == MouseButton::Middle && click.up.button == MouseButton::Middle)
+}
 
 pub(crate) enum Decision {
     Session(crate::session_menu::Request),
@@ -94,6 +98,24 @@ pub(crate) struct TabName<'a> {
     pub badge: &'a str,
     caption: String,
     pub full: String,
+}
+
+impl TabName<'_> {
+    fn icon(&self, tab: &qrouton_rpc::v1::Tab) -> TabIcon {
+        if !self.badge.is_empty() {
+            TabIcon::Badge(self.badge.to_owned())
+        } else {
+            match (tab.kind.as_str(), tab.status.as_str()) {
+                ("overview", _) => TabIcon::Tree,
+                (_, "failed") => TabIcon::Failed,
+                (_, "waiting") => TabIcon::Waiting,
+                ("terminal", "succeeded") => TabIcon::Done,
+                ("terminal", _) if tab.icon == "shell" => TabIcon::Shell,
+                ("terminal", "running") => TabIcon::Working,
+                _ => TabIcon::Document,
+            }
+        }
+    }
 }
 
 pub(crate) fn tab_name<'a>(view: &'a View, tab: &'a qrouton_rpc::v1::Tab) -> TabName<'a> {
@@ -214,7 +236,6 @@ impl Render for Preview {
 pub(crate) struct Strip {
     visible: Vec<usize>,
     shell_label: bool,
-    hidden_failure: bool,
     compact_overview: bool,
 }
 
@@ -275,14 +296,9 @@ impl Strip {
         {
             visible[limit - 1] = index;
         }
-        let hidden_failure = tabs
-            .iter()
-            .enumerate()
-            .any(|(i, tab)| tab.status == "failed" && !visible.contains(&i));
         Self {
             visible,
             shell_label,
-            hidden_failure,
             compact_overview: !fits(tabs.len().min(2)),
         }
     }
@@ -308,20 +324,7 @@ impl Workbench {
                 .reader
                 .query(|ws| ws.comparison(&self.view) == Some(&id));
             let name = tab_name(&self.view, tab);
-            let icon = if !name.badge.is_empty() {
-                TabIcon::Badge(name.badge.to_owned())
-            } else {
-                match (tab.kind.as_str(), tab.status.as_str()) {
-                    ("overview", _) => TabIcon::Tree,
-                    (_, "failed") => TabIcon::Failed,
-                    (_, "waiting") => TabIcon::Waiting,
-                    ("terminal", "succeeded") => TabIcon::Done,
-                    ("terminal", _) if tab.icon == "shell" => TabIcon::Shell,
-                    ("terminal", "running") => TabIcon::Working,
-                    _ => TabIcon::Document,
-                }
-            };
-
+            let icon = name.icon(tab);
             let caption = if (tab.pinned && self.strip.compact_overview)
                 || (!name.badge.is_empty() && name.caption == name.badge)
             {
@@ -336,11 +339,6 @@ impl Workbench {
             } else {
                 name.caption
             };
-            let status = match tab.status.as_str() {
-                "failed" => Some(Status(tab.status.clone(), Tone::Failure)),
-                "waiting" => Some(Status(tab.status.clone(), Tone::Warning)),
-                _ => None,
-            };
             let label = Control::tab(
                 id.clone(),
                 Tab {
@@ -352,7 +350,6 @@ impl Workbench {
                     terminal: tab.kind == "terminal",
                     held,
                     icon,
-                    status,
                 },
             );
             let movable = !tab.pinned && self.command_allowed(Shortcut::TabMenu);
@@ -401,28 +398,33 @@ impl Workbench {
             let group = if movable {
                 let middle = id.clone();
                 let over = id.clone();
-                group.on_aux_click(cx.listener(move |this, event: &gpui::ClickEvent, window, cx| {
-                    if matches!(event, gpui::ClickEvent::Mouse(click) if click.down.button == MouseButton::Middle && click.up.button == MouseButton::Middle)
-                        && this.command_allowed(Shortcut::TabMenu)
-                    {
-                        this.run(Intent::Close(middle.clone()), window, cx);
-                        if let Some(dialog) = &this.confirm {
-                            dialog.keep.focus(window, cx);
+                group
+                    .on_aux_click(
+                        cx.listener(move |this, event: &gpui::ClickEvent, window, cx| {
+                            if middle_click(event) && this.command_allowed(Shortcut::TabMenu) {
+                                this.run(Intent::Close(middle.clone()), window, cx);
+                                if let Some(dialog) = &this.confirm {
+                                    dialog.keep.focus(window, cx);
+                                }
+                            }
+                        }),
+                    )
+                    .drag_over::<TabDrag>(move |style, drag, _, _| {
+                        if drag.source != over {
+                            style.bg(rgb(EDGE)).border_1().border_color(rgb(BLUE))
+                        } else {
+                            style
                         }
-                    }
-                }))
-                .drag_over::<TabDrag>(move |style, drag, _, _| {
-                    if drag.source != over { style.bg(rgb(EDGE)).border_1().border_color(rgb(BLUE)) } else { style }
-                })
-                .on_drop(cx.listener(move |this, drag: &TabDrag, window, cx| {
-                    if drag.owner == cx.entity_id()
-                        && drag.session.current_session(&this.view)
-                        && this.command_allowed(Shortcut::TabMenu)
-                        && let Some(to) = this.strip.drop_index(&this.view, &drag.source, &id)
-                    {
-                        this.run(Intent::Move(drag.source.clone(), to), window, cx);
-                    }
-                }))
+                    })
+                    .on_drop(cx.listener(move |this, drag: &TabDrag, window, cx| {
+                        if drag.owner == cx.entity_id()
+                            && drag.session.current_session(&this.view)
+                            && this.command_allowed(Shortcut::TabMenu)
+                            && let Some(to) = this.strip.drop_index(&this.view, &drag.source, &id)
+                        {
+                            this.run(Intent::Move(drag.source.clone(), to), window, cx);
+                        }
+                    }))
             } else {
                 group
             };
@@ -432,14 +434,11 @@ impl Workbench {
         crate::frame::header(tab_header())
             .gap(units(TAB_CONTROL_GAP))
             .child(strip)
-            .child(
-                self.bind(
-                    Control::tab_menu(hidden, self.strip.hidden_failure)
-                        .latched(matches!(self.popup, Some(Popup::Tabs(_)))),
-                    Intent::TabMenu(self.view.selected_tab().unwrap_or_default().into()),
-                    cx,
-                ),
-            )
+            .child(self.bind(
+                Control::tab_menu(hidden).latched(matches!(self.popup, Some(Popup::Tabs(_)))),
+                Intent::TabMenu(self.view.selected_tab().unwrap_or_default().into()),
+                cx,
+            ))
             .child(
                 self.bind(
                     Control::icon(
@@ -491,21 +490,67 @@ impl Workbench {
                 if self.strip.visible.contains(&i) != in_strip {
                     continue;
                 }
-                let tone = if tab.status == "failed" {
-                    Tone::Failure
+                let name = tab_name(&self.view, tab);
+                let icon = name.icon(tab);
+                let caption = if name.caption == name.badge {
+                    String::new()
                 } else {
-                    Tone::Quiet
+                    name.caption
                 };
-                menu = menu.child(self.bind_in(
+                let id = tab.id.clone();
+                let select = self.bind_in(
                     Layer::Menu,
-                    Control::menu(
-                        format!("menu-{}", tab.id),
-                        tab_name(&self.view, tab).full,
-                        MenuItem::Detail(Status(tab.status.clone(), tone)),
+                    Control::menu_tab(
+                        format!("menu-{id}"),
+                        name.full.clone(),
+                        caption,
+                        icon,
+                        tab.status.clone(),
                     ),
-                    Intent::Select(tab.id.clone()),
+                    Intent::Select(id.clone()),
                     cx,
-                ));
+                );
+                let mut entry = row()
+                    .id(format!("menu-row-{id}"))
+                    .group("menu-tab")
+                    .gap_0()
+                    .w_full()
+                    .flex_none()
+                    .child(select);
+                if self.view.can_close(&id) {
+                    let close = Control::icon(
+                        format!("menu-close-{id}"),
+                        "Close tab",
+                        ActionIcon::CloseTab,
+                        None,
+                    )
+                    .named(format!("Close {}", name.full))
+                    .content(|el| {
+                        el.opacity(0.)
+                            .group_hover("menu-tab", |el| el.opacity(1.))
+                            .focus(|el| el.opacity(1.))
+                    });
+                    let session = Address::new(&self.view, Destination::Blocked);
+                    let close = self
+                        .bind_in(Layer::Menu, close, Intent::Close(id.clone()), cx)
+                        .menu_accessory();
+                    entry = entry.child(close).on_aux_click(cx.listener(
+                        move |this, event: &gpui::ClickEvent, window, cx| {
+                            if middle_click(event)
+                                && matches!(this.popup, Some(Popup::Tabs(_)))
+                                && this.layer() == Layer::Menu
+                                && session.current_session(&this.view)
+                            {
+                                cx.stop_propagation();
+                                this.run(Intent::Close(id.clone()), window, cx);
+                                if let Some(dialog) = &this.confirm {
+                                    dialog.keep.focus(window, cx);
+                                }
+                            }
+                        },
+                    ));
+                }
+                menu = menu.child(entry);
             }
         }
         if self.view.can_close(id)

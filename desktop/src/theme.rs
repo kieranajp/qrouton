@@ -533,3 +533,14 @@ pub fn tag(text: &str) -> Div {
         .rounded(units(BADGE_RADIUS))
         .child(text.to_uppercase())
 }
+
+pub fn document_tag(text: &str) -> Div {
+    let badge = if text.is_empty() {
+        div().flex_none()
+    } else {
+        tag(text)
+    };
+    badge
+        .min_w(units(3. * BADGE.0 * 0.65 + 2. * BADGE_PAD))
+        .text_center()
+}

@@ -206,6 +206,39 @@ fn document_age(at: Option<prost_types::Timestamp>, now: SystemTime) -> Option<S
     })
 }
 
+fn document_groups(docs: &[SessionDocument]) -> Vec<(String, Vec<&SessionDocument>)> {
+    let mut groups = ["Research", "Spec", "Plan"]
+        .map(|kind| (kind.to_owned(), Vec::new()))
+        .to_vec();
+    for doc in docs {
+        let kind = if doc.kind.is_empty() {
+            "Other"
+        } else {
+            &doc.kind
+        };
+        if let Some((_, rows)) = groups
+            .iter_mut()
+            .find(|(name, _)| name.eq_ignore_ascii_case(kind))
+        {
+            rows.push(doc);
+        } else {
+            groups.push((sentence(kind), vec![doc]));
+        }
+    }
+    groups.retain(|(_, rows)| !rows.is_empty());
+    for (_, rows) in &mut groups {
+        rows.sort_by_key(|doc| {
+            std::cmp::Reverse(
+                doc.id
+                    .trim_start_matches(|c: char| c.is_ascii_alphabetic())
+                    .parse::<u64>()
+                    .ok(),
+            )
+        });
+    }
+    groups
+}
+
 fn document_control(doc: &SessionDocument, title: String) -> Control {
     Control::link(
         format!("document-{}", doc.path),
@@ -232,12 +265,37 @@ impl Workbench {
         )
     }
 
+    fn session_documents(&self, layer: Layer, cx: &Context<Self>) -> Div {
+        let now = SystemTime::now();
+        let mut docs = column();
+        for (kind, rows) in document_groups(&self.view.chrome.documents) {
+            docs = docs.child(
+                small()
+                    .px_2()
+                    .py_1()
+                    .flex_none()
+                    .id(format!("group-{kind}"))
+                    .role(Role::Heading)
+                    .aria_label(kind.clone())
+                    .child(kind),
+            );
+            for doc in rows {
+                let item = Control::session_document(
+                    format!("document-{}", doc.path),
+                    doc.name.clone(),
+                    crate::tabs::document_caption(&doc.name, &doc.id),
+                    &doc.id,
+                    document_age(doc.at, now),
+                );
+                docs = docs.child(self.bind_in(layer, item, Intent::Open(doc.path.clone()), cx));
+            }
+        }
+        docs
+    }
+
     fn documents(&self, cx: &mut Context<Self>) -> Div {
         let chrome = &self.view.chrome;
-        let mut docs = column();
-        for doc in &chrome.documents {
-            docs = docs.child(self.doc_link(doc, cx));
-        }
+        let mut docs = self.session_documents(Layer::Workbench, cx);
         for repo in &chrome.repository_documents {
             docs = docs.child(small().px_2().py_1().child(repo.name.clone()));
             for doc in &repo.documents {
@@ -264,15 +322,7 @@ impl Workbench {
 
     pub(crate) fn document_menu(&self, cx: &mut Context<Self>) -> Div {
         let chrome = &self.view.chrome;
-        let now = SystemTime::now();
-        let mut docs = column();
-        for doc in &chrome.documents {
-            let mut item = document_control(doc, crate::tabs::document_caption(&doc.name, &doc.id));
-            if let Some(age) = document_age(doc.at, now) {
-                item = item.age(age);
-            }
-            docs = docs.child(self.bind_in(Layer::Menu, item, Intent::Open(doc.path.clone()), cx));
-        }
+        let mut docs = self.session_documents(Layer::Menu, cx);
         let mut repos = chrome
             .repository_documents
             .iter()
@@ -854,4 +904,49 @@ fn compact_document_ages_keep_whole_days_and_omit_invalid_dates() {
     for (seconds, nanos) in [(0, 0), (1, -1), (1, 1_000_000_000), (253402300800, 0)] {
         assert!(document_age(Some(prost_types::Timestamp { seconds, nanos }), now).is_none());
     }
+}
+
+#[test]
+fn review_order_is_numeric_even_when_older_and_stable_for_ties_and_missing_ids() {
+    let docs = [
+        ("PLAN", "P1"),
+        ("audit", "A5"),
+        ("plan", ""),
+        ("spec", "S7"),
+        ("PLAN", "P9"),
+        ("PLAN", "P10"),
+        ("RESEARCH", "R2"),
+        ("PLAN", "P99"),
+        ("plan", "P9"),
+        ("todo", "T3"),
+    ]
+    .into_iter()
+    .enumerate()
+    .map(|(i, (kind, id))| SessionDocument {
+        kind: kind.into(),
+        id: id.into(),
+        path: i.to_string(),
+        at: Some(prost_types::Timestamp {
+            seconds: 100 - i as i64,
+            nanos: 0,
+        }),
+        ..Default::default()
+    })
+    .collect::<Vec<_>>();
+    let groups = document_groups(&docs);
+    assert_eq!(
+        groups
+            .iter()
+            .map(|(kind, _)| kind.as_str())
+            .collect::<Vec<_>>(),
+        ["Research", "Spec", "Plan", "Audit", "Todo"]
+    );
+    assert_eq!(
+        groups[2]
+            .1
+            .iter()
+            .map(|doc| doc.path.as_str())
+            .collect::<Vec<_>>(),
+        ["7", "5", "4", "8", "0", "2"]
+    );
 }

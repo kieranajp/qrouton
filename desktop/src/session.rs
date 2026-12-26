@@ -1095,7 +1095,7 @@ mod tests {
     }
 
     #[gpui::test]
-    fn overflow_rejects_replaced_rows_and_moves_selected_tabs_in_daemon_order(
+    fn overflow_rejects_stale_rows_closes_background_tabs_and_confirms_live_stops(
         cx: &mut gpui::TestAppContext,
     ) {
         use crate::window::Workbench;
@@ -1126,6 +1126,13 @@ mod tests {
         };
         let menu = position(cx, "tabs-menu");
         cx.simulate_click(menu, Default::default());
+        let stale = position(cx, "menu-doc-5");
+        cx.simulate_mouse_down(stale, gpui::MouseButton::Middle, Default::default());
+        sender.send_modify(|view| Arc::make_mut(view).surfaces.tabs[5].id = "changed".into());
+        cx.run_until_parked();
+        position(cx, "menu-changed");
+        cx.simulate_mouse_up(stale, gpui::MouseButton::Middle, Default::default());
+        assert!(sent.is_empty());
         let target = position(cx, "menu-doc-6");
         cx.simulate_mouse_down(target, gpui::MouseButton::Left, Default::default());
         sender.send_modify(|view| Arc::make_mut(view).surfaces.tabs[6].id = "replacement".into());
@@ -1140,6 +1147,43 @@ mod tests {
         use gpui::MouseButton::{Left, Middle};
         cx.simulate_resize(gpui::size(gpui::px(2300.), gpui::px(900.)));
         cx.run_until_parked();
+        let menu = position(cx, "tabs-menu");
+        for (row, button, expected) in [
+            ("menu-replacement", Middle, "replacement"),
+            ("menu-close-doc-1", Left, "doc-1"),
+        ] {
+            cx.simulate_click(menu, Default::default());
+            let home = position(cx, "menu-doc-0");
+            assert!(cx.debug_bounds("menu-close-doc-0").is_none());
+            cx.simulate_mouse_down(home, Middle, Default::default());
+            cx.simulate_mouse_up(home, Middle, Default::default());
+            let point = position(cx, row);
+            cx.simulate_mouse_move(point, None, Default::default());
+            cx.simulate_mouse_down(point, button, Default::default());
+            cx.simulate_mouse_up(point, button, Default::default());
+            assert!(matches!(sent.try_recv().unwrap().action,Action::Close(id) if id==expected));
+            assert!(sent.is_empty());
+            assert!(_root.read_with(cx, |w, _| w.view.selected_tab() == Some("doc-9")));
+        }
+        sender.send_modify(|view| {
+            let shell = &mut Arc::make_mut(view).surfaces.tabs[7];
+            shell.kind = "terminal".into();
+            shell.status = "running".into();
+        });
+        cx.run_until_parked();
+        for choice in ["keep", "stop"] {
+            cx.simulate_click(menu, Default::default());
+            let point = position(cx, "menu-doc-7");
+            cx.simulate_mouse_down(point, Middle, Default::default());
+            cx.simulate_mouse_up(point, Middle, Default::default());
+            let point = position(cx, choice);
+            assert!(sent.is_empty());
+            cx.simulate_click(point, Default::default());
+            if choice == "stop" {
+                assert!(matches!(sent.try_recv().unwrap().action,Action::Close(id) if id=="doc-7"));
+            }
+            assert!(sent.is_empty());
+        }
         let start = position(cx, "doc-9");
         let target = position(cx, "doc-1");
         let home = position(cx, "doc-0");
@@ -1204,6 +1248,35 @@ mod tests {
             cx.update(|window, cx| window.draw(cx).clear(cx));
             cx.debug_bounds(id).unwrap().center()
         };
+        sender.send_modify(|view| {
+            let view = Arc::make_mut(view);
+            view.surfaces.tabs.push(v1::Tab {
+                id: "home".into(),
+                kind: "overview".into(),
+                pinned: true,
+                ..Default::default()
+            });
+            view.chrome.documents.push(v1::SessionDocument {
+                name: "P9-project.md".into(),
+                path: "plans/project.md".into(),
+                kind: "plan".into(),
+                id: "P9".into(),
+                ..Default::default()
+            });
+        });
+        cx.simulate_resize(gpui::size(gpui::px(1908.), gpui::px(1080.)));
+        cx.run_until_parked();
+        for menu in [false, true] {
+            if menu {
+                let trigger = position(cx, "documents");
+                cx.simulate_click(trigger, Default::default());
+            }
+            let point = position(cx, "document-plans/project.md");
+            cx.simulate_click(point, Default::default());
+            assert!(
+                matches!(sent.try_recv().unwrap().action,Action::OpenDocument(path,None) if path=="plans/project.md")
+            );
+        }
         let trigger = position(cx, "documents");
         cx.simulate_click(trigger, Default::default());
         let parent = position(cx, "repository-project");
