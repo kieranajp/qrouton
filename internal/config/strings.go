@@ -5,6 +5,9 @@ const (
 	appDirName = "qrouton"
 
 	configFileName     = "config.json"
+	clientFileName     = "client.json"
+	clientHostsKey     = "hosts"
+	clientFileMode     = 0o600
 	cacheFileName      = "repos.json"
 	pullsCacheFileName = "pulls.json"
 	webglLogFileName   = "webgl.jsonl"

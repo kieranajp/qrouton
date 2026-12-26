@@ -4,12 +4,14 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"syscall"
 	"testing"
 	"time"
 
+	qroutonv1 "github.com/kieranajp/qrouton/internal/api/gen/qrouton/v1"
 	"github.com/kieranajp/qrouton/internal/config"
 	"github.com/kieranajp/qrouton/internal/core"
 	"github.com/kieranajp/qrouton/internal/sessionpaths"
@@ -62,11 +64,11 @@ func TestShowingASessionRetitlesTheWindow(t *testing.T) {
 		return r.titles[mainWindowName]
 	}
 
-	waitFor(t, "the window titled for the first session", func() bool { return title() == windowTitle(opts.SessionRoot) })
+	waitFor(t, "the window titled for the first session", func() bool { return title() == windowTitle("", opts.SessionRoot) })
 	if err := reg.Show("kraken"); err != nil {
 		t.Fatal(err)
 	}
-	waitFor(t, "the window titled for the session switched to", func() bool { return title() == windowTitle(kraken) })
+	waitFor(t, "the window titled for the session switched to", func() bool { return title() == windowTitle("", kraken) })
 }
 
 // Refusing after writing would leave a fresh config.json behind for a button
@@ -213,5 +215,31 @@ func TestAnOpenerThatStaysWithItsEditorDoesNotHoldClose(t *testing.T) {
 	case <-closed:
 	case <-time.After(openTextGrace + 5*time.Second):
 		t.Fatal("Close waited for the editor the opener stayed with")
+	}
+}
+
+// Catches a host's window offering the daemon there a file action, or running
+// one that a daemon sends anyway.
+func TestARemoteWindowRunsNothingHere(t *testing.T) {
+	boot := newStubBoot()
+	boot.chime = []string{"/bin/true"}
+	local := newLocalClient(newFakeRenderer(), boot, func(bool) (string, error) { return "/here", nil })
+	local.showHost("forge")
+	if got := advertised(local); !slices.Equal(got, []string{string(core.CapabilityWindow), string(core.CapabilityChime)}) {
+		t.Fatalf("a host's window advertises %q", got)
+	}
+	sent := &recordingAnswers{answers: make(chan *qroutonv1.CapabilityServiceAnswerRequest, 1)}
+	a := &answerer{ctx: t.Context(), local: local, answers: sent}
+	path := []byte("/etc/hostname")
+	for _, req := range []*qroutonv1.CapabilityRequest{
+		{Call: &qroutonv1.CapabilityRequest_Reveal{Reveal: &qroutonv1.RevealCall{Path: path}}},
+		{Call: &qroutonv1.CapabilityRequest_OpenText{OpenText: &qroutonv1.OpenTextCall{Path: path}}},
+		{Call: &qroutonv1.CapabilityRequest_CopyImage{CopyImage: &qroutonv1.CopyImageCall{Path: path}}},
+		{Call: &qroutonv1.CapabilityRequest_CopyFile{CopyFile: &qroutonv1.CopyFileCall{Path: path}}},
+	} {
+		a.handle(1, req)
+		if answer := <-sent.answers; !answer.GetUnavailable() {
+			t.Errorf("%T was answered %v", req.GetCall(), answer)
+		}
 	}
 }

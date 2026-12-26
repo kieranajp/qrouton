@@ -699,6 +699,21 @@ func TestSessionBriefInstructionsUseTheSessionPath(t *testing.T) {
 			t.Errorf("%s lost its brief instructions", id)
 		}
 	}
+	orchestrator, err := loader.Load(context.Background(), Orchestrator)
+	if err != nil {
+		t.Fatal(err)
+	}
+	content := string(orchestrator.Content)
+	for _, phrase := range []string{
+		"under 150 words",
+		"Rewrite in place rather than appending a running log",
+		"Drop finished milestones",
+		"It never grants permission",
+	} {
+		if !strings.Contains(content, phrase) {
+			t.Errorf("orchestrator brief instructions missing %q", phrase)
+		}
+	}
 }
 
 // One expansion pass reaches a placeholder a partial names only if the map

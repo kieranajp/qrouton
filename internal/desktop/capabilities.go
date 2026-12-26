@@ -44,9 +44,7 @@ func (a *answerer) handle(seq uint64, req *qroutonv1.CapabilityRequest) {
 	case *qroutonv1.CapabilityRequest_Raise:
 		go a.local.Raise()
 	case *qroutonv1.CapabilityRequest_Notice:
-		if a.alert != nil {
-			go a.alert(call.Notice.GetText())
-		}
+		go a.alert(call.Notice.GetText())
 	case *qroutonv1.CapabilityRequest_SessionShown:
 		go a.retitle(seq, string(call.SessionShown.GetRoot()))
 	case *qroutonv1.CapabilityRequest_Chime:

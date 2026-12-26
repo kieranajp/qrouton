@@ -478,3 +478,34 @@ func TestASizeIsAnnouncedBeforeItIsAppliedAndTakenBackOnFailure(t *testing.T) {
 	nextControl(t, a, "")
 	saysControl(t, "a window watching a start fail", nextControl(t, a, ""), 0, 7, 80)
 }
+
+// Catches a daemon that keeps a terminal's modes but never tells a window that attaches later.
+func TestModesReachAFreshAttach(t *testing.T) {
+	script := `printf '\033[?1h\033[?2004h\033[?1l'; head -c 307200 /dev/zero | tr '\0' x; printf done; exec cat`
+	s, _, tab := serveTerminals(t, "/bin/sh", "-c", script)
+	a, _ := observer(t, s.hub)
+	if _, err := s.Attach(a, &qroutonv1.AttachRequest{TerminalId: tab}); err != nil {
+		t.Fatal(err)
+	}
+	acquire(t, s, a, tab, false)
+	var replay *qroutonv1.TerminalOutput
+	for deadline := time.Now().Add(10 * time.Second); !strings.HasSuffix(string(replay.GetData()), "done"); time.Sleep(10 * time.Millisecond) {
+		if time.Now().After(deadline) {
+			t.Fatal("the terminal's output never ended")
+		}
+		ctx, sub := observer(t, s.hub)
+		if _, err := s.Attach(ctx, &qroutonv1.AttachRequest{TerminalId: tab}); err != nil {
+			t.Fatal(err)
+		}
+		for replay = nil; replay == nil; {
+			replay = (<-sub.queue).GetTerminalOutput()
+		}
+		s.hub.unsubscribe(sub)
+	}
+	if strings.Contains(string(replay.GetData()), "\x1b") {
+		t.Fatal("the ring still holds the sequence, so the replay proves nothing")
+	}
+	if got := replay.GetModes(); got != "\x1b[?2004h" {
+		t.Fatalf("modes = %q, want bracketed paste alone", got)
+	}
+}

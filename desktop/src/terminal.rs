@@ -352,6 +352,13 @@ impl Terminal {
             self.pane.exit = None;
             self.acked = out.offset;
         }
+        // A contiguous replay can resume in the middle of an escape sequence.
+        if out.replay
+            && (self.next.is_none() || out.reset)
+            && let Some(modes) = &out.modes
+        {
+            screen.parse(modes.as_bytes(), false, self.pane.ground);
+        }
         let reply = self.pane.writable()
             && self.stream_generation == target.generation
             && (!out.replay || out.first);
@@ -432,6 +439,38 @@ mod tests {
             generation,
             size: (cols > 0).then_some(v1::TerminalSize { cols, rows: 24 }),
             ..Default::default()
+        }
+    }
+
+    #[test]
+    fn replay_restores_lost_modes_without_replies_or_crediting_the_prefix() {
+        use alacritty_terminal::term::TermMode;
+
+        let mut t = terminal();
+        t.control(&control("one", 1, 1, 80));
+        for (offset, reset) in [(100, false), (200, true)] {
+            let out = v1::TerminalOutput {
+                replay: true,
+                first: true,
+                reset,
+                modes: Some("\x1b[?1h\x1b[?2004h\x1b[6n".into()),
+                ..chunk(offset, b"x\x1b[")
+            };
+            let Output::Parsed { ack, replies, .. } = t.output(&out) else {
+                panic!("replay rejected");
+            };
+            assert!(replies.is_empty());
+            assert_eq!(ack, Some(offset + 3));
+            assert_eq!(t.attach_request().from_offset, ack);
+            let mode = *t.pane.screen.lock().unwrap().term.mode();
+            assert!(mode.contains(TermMode::APP_CURSOR | TermMode::BRACKETED_PASTE));
+            t.output(&v1::TerminalOutput {
+                replay: true,
+                modes: Some("\x1b[?2004h".into()),
+                ..chunk(offset + 3, b"?2004l")
+            });
+            let mode = *t.pane.screen.lock().unwrap().term.mode();
+            assert!(!mode.contains(TermMode::BRACKETED_PASTE));
         }
     }
 

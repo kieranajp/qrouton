@@ -333,4 +333,37 @@ test("brief renders safe Markdown, read-only checklists, legacy digests, and pre
 
   await open(page, "?brief=legacy");
   expect(await page.locator(".brief .prose").innerText()).toBe("Changed <button> to <a>.\nWaiting on approval.");
+  await expect(page.locator(".brief .more")).toHaveCount(0);
+});
+
+test("long brief clamps to preview height and toggles full view", async ({ page }) => {
+  await open(page, "?pulls=rows&brief=long");
+  const brief = page.locator(".brief");
+  const prose = brief.locator(".prose");
+  const toggle = brief.getByRole("button", { name: "Show more" });
+
+  await expect(toggle).toBeVisible();
+  await expect(toggle).toHaveAttribute("aria-expanded", "false");
+  const clamped = await prose.evaluate((el) => ({ client: el.clientHeight, scroll: el.scrollHeight }));
+  expect(clamped.scroll).toBeGreaterThan(clamped.client);
+
+  await toggle.click();
+  const collapse = brief.getByRole("button", { name: "Show less" });
+  await expect(collapse).toHaveAttribute("aria-expanded", "true");
+  const expanded = await prose.evaluate((el) => ({ client: el.clientHeight, scroll: el.scrollHeight }));
+  expect(expanded.client).toBeGreaterThan(clamped.client);
+  expect(expanded.client).toBe(expanded.scroll);
+
+  await collapse.click();
+  await expect(brief.getByRole("button", { name: "Show more" })).toBeVisible();
+  expect((await prose.evaluate((el) => el.clientHeight))).toBe(clamped.client);
+
+  await brief.getByRole("button", { name: "Show more" }).click();
+  await page.evaluate(() => window.pushBrief("Short update."));
+  await expect(brief.locator(".more")).toHaveCount(0);
+
+  await brief.locator("summary").click();
+  await page.evaluate(() => window.pushBrief(Array.from({ length: 14 }, (_, i) => `- Line ${i + 1}`).join("\n")));
+  await brief.locator("summary").click();
+  await expect(brief.getByRole("button", { name: "Show more" })).toBeVisible();
 });

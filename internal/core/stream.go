@@ -10,11 +10,12 @@ import (
 type outputStream struct {
 	mu      sync.Mutex
 	ring    *Ring
+	modes   *modeTracker
 	retired bool
 }
 
 func newOutputStream(limit int) *outputStream {
-	return &outputStream{ring: NewRing(limit)}
+	return &outputStream{ring: NewRing(limit), modes: newModeTracker()}
 }
 
 // publish copies b, because the pump reads its next chunk into the same buffer
@@ -22,6 +23,7 @@ func newOutputStream(limit int) *outputStream {
 func (s *outputStream) publish(b []byte, emit func(Output)) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	s.modes.write(b)
 	emit(Output{Data: bytes.Clone(b), Offset: s.ring.Write(b)})
 }
 
@@ -34,7 +36,7 @@ func (s *outputStream) attach(from *uint64, deliver func(Output) error) error {
 	if s.retired {
 		return ErrNotFound
 	}
-	out := Output{Replay: true}
+	out := Output{Replay: true, Modes: s.modes.sequence()}
 	if from == nil {
 		// Since(0) is the whole ring whether or not it has wrapped.
 		out.Data, out.Offset, _ = s.ring.Since(0)

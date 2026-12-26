@@ -40,6 +40,7 @@ func TestGPUIRejectsRemovedFlagAndUntrustedCompanionBeforeStartup(t *testing.T) 
 	for _, tc := range []struct{ arg, want string }{
 		{"--attach", "flag provided but not defined: -attach"},
 		{"octopus", errGPUIUnsupported.Error()},
+		{`--workbench-spec={"host":"forge"}`, errGPUIUnsupported.Error()},
 		{"", errGPUIBinary.Error()},
 	} {
 		args := []string{"--desktop", "gpui"}
