@@ -1,0 +1,365 @@
+use crate::{
+    commands::{Intent, Layer},
+    session::Rpc,
+    tabs::Decision,
+    theme::*,
+    ui::{self, Control, MenuItem},
+    window::Workbench,
+};
+use gpui::{Context, Div, Window, prelude::*};
+use qrouton_rpc::v1::{self, session_service_client::SessionServiceClient};
+
+#[derive(Clone, PartialEq)]
+pub(crate) enum Operation {
+    Reload,
+    Unload,
+    Profile(String),
+    Clean,
+    ShowFiles,
+    Sticker,
+    Add,
+    Guided,
+}
+
+pub(crate) struct Request {
+    pub slug: String,
+    pub operation: Operation,
+    pub check: Option<Result<Vec<String>, String>>,
+}
+
+impl Request {
+    pub fn ready(&self) -> bool {
+        self.operation != Operation::Clean || matches!(self.check, Some(Ok(_)))
+    }
+    pub fn prompt(&self, name: &str) -> ui::Prompt {
+        let (action, detail) = match self.operation {
+            Operation::Clean => (
+                "Clean up",
+                "Stops the agent and deletes its worktrees and session files. Commits, branches and documents stay.",
+            ),
+            Operation::Profile(_) => (
+                "Switch account",
+                "Stops the agent, copies its saved conversation to the chosen account and resumes it there.",
+            ),
+            Operation::Unload => (
+                "Stop session",
+                "Stops the agent and running tabs. You can resume this session later.",
+            ),
+            _ => (
+                "Reload",
+                "Stops the agent and its running tabs, then resumes the saved conversation.",
+            ),
+        };
+        let clean = self.operation == Operation::Clean;
+        let dirty = clean && matches!(&self.check,Some(Ok(repos)) if !repos.is_empty());
+        ui::Prompt {
+            title: if clean {
+                format!("Clean up {name}?")
+            } else {
+                format!("{action} · {name}?")
+            },
+            detail,
+            id: "apply-session",
+            action: if dirty {
+                "Clean up and lose them"
+            } else {
+                action
+            },
+            safe: if clean { "Keep it" } else { "Cancel" },
+        }
+    }
+
+    pub fn warning(&self) -> Option<Div> {
+        (self.operation == Operation::Clean).then(|| ui::cleanup_status(self.check.as_ref()))
+    }
+}
+
+impl Rpc {
+    async fn dirty(&self, slug: String) -> Result<Vec<String>, tonic::Status> {
+        Ok(SessionServiceClient::new(self.channel.clone())
+            .uncommitted(
+                self.identity
+                    .request(v1::SessionServiceUncommittedRequest { slug }),
+            )
+            .await?
+            .into_inner()
+            .repositories)
+    }
+    async fn execute(&self, req: Request) -> Result<(), tonic::Status> {
+        let mut client = SessionServiceClient::new(self.channel.clone());
+        let id = &self.identity;
+        let slug = req.slug;
+        match req.operation {
+            Operation::Reload => {
+                client
+                    .reload(id.request(v1::SessionServiceReloadRequest { slug }))
+                    .await?;
+            }
+            Operation::Unload => {
+                client
+                    .unload(id.request(v1::SessionServiceUnloadRequest { slug }))
+                    .await?;
+            }
+            Operation::Profile(profile) => {
+                client
+                    .switch_profile(
+                        id.request(v1::SessionServiceSwitchProfileRequest { slug, profile }),
+                    )
+                    .await?;
+            }
+            Operation::Sticker => {
+                client
+                    .cycle_sticker(id.request(v1::SessionServiceCycleStickerRequest { slug }))
+                    .await?;
+            }
+            Operation::ShowFiles => {
+                client
+                    .reveal(id.request(v1::SessionServiceRevealRequest { slug }))
+                    .await?;
+            }
+            Operation::Clean => {
+                let current = self.dirty(slug.clone()).await?;
+                if !self.active() || req.check != Some(Ok(current)) {
+                    return Err(tonic::Status::aborted(
+                        "The session changed. Check again before cleaning up.",
+                    ));
+                }
+                client
+                    .cleanup(id.request(v1::SessionServiceCleanupRequest { slug }))
+                    .await?;
+            }
+            _ => (),
+        }
+        Ok(())
+    }
+}
+
+impl Workbench {
+    pub(crate) fn session_menu(&self, slug: &str, cx: &mut Context<Self>) -> Div {
+        let Some(row) = self.view.chrome.sessions.iter().find(|s| s.slug == slug) else {
+            return column();
+        };
+        let mut menu = column().child(menu_caption().p_2().truncate().child(row.name.clone()));
+        let item = |label: String, op: Operation| {
+            let kind = if op == Operation::Clean {
+                MenuItem::Destructive
+            } else {
+                MenuItem::Action
+            };
+            self.bind_in(
+                Layer::Menu,
+                Control::menu(format!("session-{label}"), label, kind),
+                Intent::Session(slug.into(), op),
+                cx,
+            )
+        };
+        if self.view.chrome.slug == slug {
+            menu = menu.child(item("Add repositories…".into(), Operation::Add));
+            if self.view.chrome.mode != "RPI" {
+                menu = menu.child(item("Switch to guided…".into(), Operation::Guided));
+            }
+        }
+        menu = menu
+            .child(item("Show files".into(), Operation::ShowFiles))
+            .child(item("Change sticker".into(), Operation::Sticker));
+        if !row.terminal.is_empty() {
+            menu = menu
+                .child(item("Reload…".into(), Operation::Reload))
+                .child(item("Stop session…".into(), Operation::Unload));
+        }
+        if let Some(group) = self
+            .view
+            .chrome
+            .profiles
+            .iter()
+            .find(|g| g.runner == row.runner)
+        {
+            if !row.profile.is_empty() {
+                menu = menu.child(item(
+                    "Switch to default account…".into(),
+                    Operation::Profile(String::new()),
+                ));
+            }
+            for p in &group.profiles {
+                if p.id != row.profile {
+                    menu = menu.child(item(
+                        format!("Switch to {}…", p.label),
+                        Operation::Profile(p.id.clone()),
+                    ));
+                }
+            }
+        }
+        menu.child(item("Clean up…".into(), Operation::Clean))
+    }
+
+    pub(crate) fn session_operation(
+        &mut self,
+        slug: String,
+        operation: Operation,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.popup = None;
+        let Some(rpc) = self.view.rpc.clone() else {
+            return;
+        };
+        if operation == Operation::Add {
+            self.add_repos(cx);
+            return;
+        }
+        if operation == Operation::Guided {
+            self.switch_guided(cx);
+            return;
+        }
+        let request = Request {
+            slug: slug.clone(),
+            operation: operation.clone(),
+            check: None,
+        };
+        if matches!(operation, Operation::Sticker | Operation::ShowFiles) {
+            self.apply_session(request, cx);
+            return;
+        }
+        let keep = self.confirm_session(request, window, cx);
+        if operation == Operation::Clean {
+            let task = rpc
+                .runtime
+                .clone()
+                .spawn(async move { rpc.dirty(slug).await.map_err(|e| e.message().to_string()) });
+            cx.spawn(async move |this, cx| {
+                let result = task.await.unwrap_or_else(|e| Err(e.to_string()));
+                let _ = this.update(cx, |this, cx| {
+                    if let Some(dialog) = &mut this.confirm
+                        && dialog.keep == keep
+                        && let Decision::Session(req) = &mut dialog.action
+                    {
+                        req.check = Some(result);
+                        cx.notify();
+                    }
+                });
+            })
+            .detach();
+        }
+    }
+    fn confirm_session(
+        &mut self,
+        request: Request,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> gpui::FocusHandle {
+        self.confirm_action(Decision::Session(request), cx);
+        let keep = self.confirm.as_ref().unwrap().keep.clone();
+        keep.focus(window, cx);
+        keep
+    }
+
+    pub(crate) fn apply_session(&mut self, request: Request, cx: &mut Context<Self>) {
+        if !request.ready() {
+            return;
+        }
+        let Some(rpc) = self.view.rpc.clone() else {
+            return;
+        };
+        let slug = request.slug.clone();
+        let task = rpc
+            .runtime
+            .clone()
+            .spawn(async move { rpc.execute(request).await });
+        cx.spawn(async move |this, cx| {
+            if let Err(message) = task
+                .await
+                .map_err(|e| e.to_string())
+                .and_then(|r| r.map_err(|e| e.message().to_string()))
+            {
+                let _ = this.update(cx, |this, cx| {
+                    this.warning = Some(format!("{slug} · {message}"));
+                    cx.notify();
+                });
+            }
+        })
+        .detach();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{
+        commands::Destination,
+        session::{self, Mode, State, View},
+    };
+    use gpui::TestAppContext;
+    use std::{path::PathBuf, sync::Arc};
+    #[gpui::test]
+    fn cleanup_blocks_typing_and_targets_the_original_slug_until_it_disappears(
+        cx: &mut TestAppContext,
+    ) {
+        let (commands, _, _task) = session::channels(PathBuf::new().into(), Mode::Fixture);
+        let mut view = View {
+            status: State::Connected,
+            ..Default::default()
+        };
+        view.chrome.slug = "first".into();
+        view.chrome.sessions = ["first", "second"]
+            .map(|slug| v1::SessionRow {
+                slug: slug.into(),
+                name: slug.into(),
+                ..Default::default()
+            })
+            .to_vec();
+        let (sender, updates) = tokio::sync::watch::channel(Arc::new(view));
+        let (root, cx) =
+            cx.add_window_view(|window, cx| Workbench::new(commands, updates, window, cx));
+        cx.run_until_parked();
+        for (i, check) in [
+            None,
+            Some(Err("offline".to_owned())),
+            Some(Ok(vec![])),
+            Some(Ok((0..40).map(|i| format!("repo-{i}")).collect())),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            cx.update(|window, cx| {
+                root.update(cx, |w, cx| {
+                    let req = Request {
+                        slug: "second".into(),
+                        operation: Operation::Clean,
+                        check,
+                    };
+                    assert_eq!(req.ready(), i >= 2);
+                    let prompt = req.prompt("second");
+                    assert_eq!(prompt.safe, "Keep it");
+                    assert_eq!(prompt.action == "Clean up and lose them", i == 3);
+                    w.confirm_session(req, window, cx);
+                })
+            });
+            sender.send_modify(|view| Arc::make_mut(view).chrome.sessions.reverse());
+            cx.run_until_parked();
+            cx.update(|window, cx| {
+                root.read_with(cx, |w, _| {
+                    let dialog = w.confirm.as_ref().unwrap();
+                    assert!(dialog.keep.is_focused(window));
+                    assert!(dialog.valid(w));
+                    assert!(matches!(&dialog.action,Decision::Session(r) if r.slug=="second"));
+                    assert_eq!(w.address().destination, Destination::Blocked);
+                })
+            });
+            if i == 3 {
+                sender.send_modify(|view| {
+                    Arc::make_mut(view)
+                        .chrome
+                        .sessions
+                        .retain(|row| row.slug != "second")
+                });
+            } else {
+                cx.simulate_keystrokes("enter");
+                cx.simulate_event(gpui::KeyUpEvent {
+                    keystroke: gpui::Keystroke::parse("enter").unwrap(),
+                });
+            }
+            cx.run_until_parked();
+            assert!(root.read_with(cx, |w, _| w.confirm.is_none()), "case {i}");
+        }
+    }
+}

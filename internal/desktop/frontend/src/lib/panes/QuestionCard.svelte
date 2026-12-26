@@ -3,7 +3,7 @@
   import CapsLabel from "../core/CapsLabel.svelte";
   import { fragment, inline, render } from "./markdown.js";
 
-  /** @type {{question: import("./spec.js").Question, draft: {letter: string, note: string}, focused?: boolean, readonly?: boolean, state?: string, message?: string, onPick?: (letter: string) => void, onNote?: (text: string) => void, onCommit?: () => void, onFocus?: () => void}} */
+  /** @type {{question: import("./spec.js").Question, draft: {letter: string, note: string}, focused?: boolean, readonly?: boolean, state?: string, message?: string, onPick?: (letter: string) => void, onNote?: (text: string) => void, onCommit?: (explicit: boolean) => void, onFocus?: () => void}} */
   let { question, draft, focused = false, readonly = false, state = "", message = "", onPick, onNote, onCommit, onFocus } = $props();
 
   const STATES = { unsaved: "Not saved", saving: "Saving…", saved: "Saved", failed: "Not saved", reloaded: "Not saved" };

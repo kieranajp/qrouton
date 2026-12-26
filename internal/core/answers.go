@@ -2,11 +2,13 @@ package core
 
 import (
 	"fmt"
+	"io"
 	"os"
 
 	"github.com/kieranajp/qrouton/internal/atomicfile"
 	"github.com/kieranajp/qrouton/internal/kinds"
 	"github.com/kieranajp/qrouton/internal/status"
+	"github.com/kieranajp/qrouton/internal/workbench"
 )
 
 // answerableWindow is the only kind of window the page may write a file
@@ -30,23 +32,37 @@ func answerableWindow(window *agentWindow) (*documentContent, string, string, er
 // SaveAnswers replaces an answerable document's text when the file still
 // hashes to what the page last read, and returns the new hash.
 func (w *Windows) SaveAnswers(id, hash, text string) (string, error) {
+	w.documents.publish.Lock()
+	defer w.documents.publish.Unlock()
 	var saved string
+	var changed Document
 	err := w.with(id, func(window *agentWindow) error {
 		rendered, path, _, err := answerableWindow(window)
 		if err != nil {
 			return err
 		}
-		current, err := os.ReadFile(path)
+		file, err := os.Open(path)
 		if err != nil {
 			return err
 		}
-		info, err := os.Stat(path)
+		defer file.Close()
+		current, err := io.ReadAll(io.LimitReader(file, workbench.DocumentLimit+1))
+		if err != nil {
+			return err
+		}
+		if len(current) > workbench.DocumentLimit || len(text) > workbench.DocumentLimit {
+			return ErrAnswerTooLarge
+		}
+		info, err := file.Stat()
 		if err != nil {
 			return err
 		}
 		// The page re-fetches after a refusal, so it must get the disk's text, not the poll's.
 		if contentHash(string(current)) != hash {
-			window.opts.Content = string(current)
+			if window.opts.Content != string(current) {
+				window.opts.Content = string(current)
+				changed = documentFor(window)
+			}
 			if info.Size() == int64(len(current)) {
 				rendered.read.at, rendered.read.size = info.ModTime(), info.Size()
 			}
@@ -59,9 +75,13 @@ func (w *Windows) SaveAnswers(id, hash, text string) (string, error) {
 			rendered.read.at, rendered.read.size = info.ModTime(), info.Size()
 		}
 		window.opts.Content = text
-		saved = contentHash(text)
+		changed = documentFor(window)
+		saved = changed.Hash
 		return nil
 	})
+	if changed.Hash != "" {
+		w.events.WindowContent(id, changed)
+	}
 	return saved, err
 }
 

@@ -1,0 +1,119 @@
+[
+  {
+    "name": "replaces only the real label and preserves its sibling",
+    "kind": "SPEC",
+    "before": "## Open questions\n\n### Q1 — Café?\n\n```md\nAnswer: example\n```\n\n- A. One\n- B. Two\n\nAnswer: A\nOld note\n\n### Q2 — Café\n\nAnswer: Unchanged\n",
+    "after": "## Open questions\n\n### Q1 — Café?\n\n```md\nAnswer: example\n```\n\n- A. One\n- B. Two\n\nAnswer: B\n日本語\n😀\n\n### Q2 — Café\n\nAnswer: Unchanged\n",
+    "choice": "B",
+    "note": "日本語\n😀",
+    "index": 0
+  },
+  {
+    "name": "inserts a missing label without adding a final newline",
+    "kind": "SPEC",
+    "before": "## Open questions\n\n### Q1 — Café?\n\n```md\nAnswer: example\n```\n\n- A. One\n- B. Two",
+    "after": "## Open questions\n\n### Q1 — Café?\n\n```md\nAnswer: example\n```\n\n- A. One\n- B. Two\n\nAnswer: B",
+    "choice": "B",
+    "note": "",
+    "index": 0
+  },
+  {
+    "name": "leaves a choice-like note on its own line",
+    "kind": "SPEC",
+    "before": "## Open questions\n\n### Q1 — Café?\n\n```md\nAnswer: example\n```\n\n- A. One\n- B. Two\n\nAnswer:\n",
+    "after": "## Open questions\n\n### Q1 — Café?\n\n```md\nAnswer: example\n```\n\n- A. One\n- B. Two\n\nAnswer:\nB\nDetails\n",
+    "choice": "",
+    "note": "B\nDetails",
+    "index": 0
+  },
+  {
+    "name": "clears a saved value without deleting its label",
+    "kind": "SPEC",
+    "before": "## Open questions\n\n### Q1 — Café?\n\n```md\nAnswer: example\n```\n\n- A. One\n- B. Two\n\nAnswer: B",
+    "after": "## Open questions\n\n### Q1 — Café?\n\n```md\nAnswer: example\n```\n\n- A. One\n- B. Two\n\nAnswer:",
+    "choice": "",
+    "note": "",
+    "index": 0
+  },
+  {
+    "name": "writes a fenced note without treating its example as a label",
+    "kind": "SPEC",
+    "before": "## Open questions\n\n### Q1 — Café?\n\n```md\nAnswer: example\n```\n\n- A. One\n- B. Two\n\nAnswer:",
+    "after": "## Open questions\n\n### Q1 — Café?\n\n```md\nAnswer: example\n```\n\n- A. One\n- B. Two\n\nAnswer:\n```md\nAnswer: sample\n```",
+    "choice": "",
+    "note": "```md\nAnswer: sample\n```",
+    "index": 0
+  },
+  {
+    "name": "replaces only the real label and preserves its sibling",
+    "kind": "AUDIT",
+    "before": "## Evidence\n\n### F1 — Café\n\nEvidence: intact\n```md\nTriage: example\n```\n\nTriage: reject\nOld note\n\n### F2 — Café\n\nTriage: Unchanged\n",
+    "after": "## Evidence\n\n### F1 — Café\n\nEvidence: intact\n```md\nTriage: example\n```\n\nTriage: accept\n日本語\n😀\n\n### F2 — Café\n\nTriage: Unchanged\n",
+    "choice": "accept",
+    "note": "日本語\n😀",
+    "index": 0
+  },
+  {
+    "name": "inserts a missing label without adding a final newline",
+    "kind": "AUDIT",
+    "before": "## Evidence\n\n### F1 — Café\n\nEvidence: intact\n```md\nTriage: example\n```",
+    "after": "## Evidence\n\n### F1 — Café\n\nEvidence: intact\n```md\nTriage: example\n```\n\nTriage: accept",
+    "choice": "accept",
+    "note": "",
+    "index": 0
+  },
+  {
+    "name": "leaves a choice-like note on its own line",
+    "kind": "AUDIT",
+    "before": "## Evidence\n\n### F1 — Café\n\nEvidence: intact\n```md\nTriage: example\n```\n\nTriage:\n",
+    "after": "## Evidence\n\n### F1 — Café\n\nEvidence: intact\n```md\nTriage: example\n```\n\nTriage:\naccept\nDetails\n",
+    "choice": "",
+    "note": "accept\nDetails",
+    "index": 0
+  },
+  {
+    "name": "clears a saved value without deleting its label",
+    "kind": "AUDIT",
+    "before": "## Evidence\n\n### F1 — Café\n\nEvidence: intact\n```md\nTriage: example\n```\n\nTriage: accept",
+    "after": "## Evidence\n\n### F1 — Café\n\nEvidence: intact\n```md\nTriage: example\n```\n\nTriage:",
+    "choice": "",
+    "note": "",
+    "index": 0
+  },
+  {
+    "name": "writes a fenced note without treating its example as a label",
+    "kind": "AUDIT",
+    "before": "## Evidence\n\n### F1 — Café\n\nEvidence: intact\n```md\nTriage: example\n```\n\nTriage:",
+    "after": "## Evidence\n\n### F1 — Café\n\nEvidence: intact\n```md\nTriage: example\n```\n\nTriage:\n```md\nTriage: sample\n```",
+    "choice": "",
+    "note": "```md\nTriage: sample\n```",
+    "index": 0
+  },
+  {
+    "name": "edits the second twin and keeps its siblings",
+    "kind": "TODO",
+    "before": "## Ship\n\n- [ ] Review\n- [ ] Review\n- [x] Publish",
+    "after": "## Ship\n\n- [ ] Review\n- [x] Review — Déjà vu\n- [x] Publish",
+    "choice": "done",
+    "note": "Déjà vu",
+    "index": 1
+  },
+  {
+    "name": "skips without dropping nested steps",
+    "kind": "TODO",
+    "before": "- [ ] Ship — old\n  Run: go test\n  - [ ] Child\n",
+    "after": "- [-] Ship — pending\n  Run: go test\n  - [ ] Child\n",
+    "choice": "skipped",
+    "note": "pending",
+    "index": 0
+  },
+  {
+    "name": "reopens and clears the note without adding a final newline",
+    "kind": "TODO",
+    "before": "- [x] Publish — ready",
+    "after": "- [ ] Publish",
+    "choice": "open",
+    "note": "",
+    "index": 0
+  }
+]

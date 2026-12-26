@@ -1,0 +1,795 @@
+use super::*;
+use crate::{artifacts::Kind, field::Editor};
+impl Reader {
+    fn pointed(&self, line: usize) -> bool {
+        let doc = &self.source.doc;
+        doc.line > 0 && (doc.line..=doc.to.max(doc.line)).contains(&(line as i32 + 1))
+    }
+}
+impl Workbench {
+    pub(super) fn document_control(
+        &self,
+        id: &str,
+        control: Control,
+        op: Op,
+        cx: &mut Context<Self>,
+    ) -> ui::Action {
+        self.bind(
+            control,
+            Intent::Review(id.into(), self.view.documents[id].hash.clone(), op),
+            cx,
+        )
+    }
+    fn finding_numbers(&self, id: &str, cx: &mut Context<Self>) -> Div {
+        let r = &self.reader.workspace.borrow().readers[id];
+        let mut numbers = row().w_full().flex_wrap().gap(units(5.));
+        let mut findings: Vec<_> = r.source.artifact.items.iter().enumerate().collect();
+        findings.sort_by_key(|(_, item)| (item.key.len(), &item.key));
+        for (n, item) in findings {
+            let selected = !r.review.list && n == r.review.index;
+            let mut number = Control::finding_number(
+                ("finding", n),
+                item.key[1..].into(),
+                selected,
+                &item.saved.choice,
+            );
+            if selected && let Some(focus) = &r.review.focus {
+                number = number.track(focus);
+            }
+            numbers = numbers.child(self.document_control(id, number, Op::At(n), cx));
+        }
+        numbers
+    }
+    fn task_card(&self, id: &str, n: usize, open: bool, cx: &mut Context<Self>) -> Div {
+        let r = &self.reader.workspace.borrow().readers[id];
+        let doc = &r.source.doc;
+        let item = &r.source.artifact.items[n];
+        let i = item.lines.start;
+        let answer = self.local(doc, item);
+        let state = match answer.choice.as_str() {
+            "done" => ui::TaskState::Done,
+            "skipped" => ui::TaskState::Skipped,
+            _ => ui::TaskState::Open,
+        };
+        let detail = if open {
+            String::new()
+        } else if answer.note.is_empty() && answer.choice == "skipped" {
+            "Not needed".into()
+        } else {
+            answer.note
+        };
+        let mut button = task_row(("review-line", i), item.title.clone(), detail, open, state);
+        if (open || r.review.collapsed && r.review.index == n && r.task_group_line().is_none())
+            && let Some(focus) = &r.review.focus
+        {
+            button = button.track(focus);
+        }
+        let mut card = column()
+            .w_full()
+            .child(self.document_control(id, button, Op::At(n), cx));
+        if open {
+            let mut body = column()
+                .w_full()
+                .gap(units(10.))
+                .pl(units(if self.work_width() < 500. { 14. } else { 43. }))
+                .pr(units(14.))
+                .pb(units(14.));
+            for field in &item.fields {
+                let name = field.name.as_str();
+                let at = field.lines.start;
+                let span = r.source.lines[at].span.clone();
+                if !overlapping(&r.matches, &span).is_empty() || r.pointed(at) {
+                    continue;
+                }
+                let value = field.value.as_str();
+                let code = value.strip_prefix('`').and_then(|s| s.strip_suffix('`'));
+                let well = name == "Run" || code.is_some();
+                let value = code.unwrap_or(value);
+                let start = span.start + doc.text[span].rfind(value).unwrap_or_default();
+                let block = Block::literal(value, start);
+                let cell = self.page_row(
+                    Page::Document(id.into(), doc.hash.clone()),
+                    at,
+                    &block,
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .when(well, |d| mono(CODE.apply(d)).text_color(rgb(ACCENT_TEXT))),
+                    Marks {
+                        selected: r.selection(),
+                        ..Default::default()
+                    },
+                    cx,
+                );
+                let mut content = row()
+                    .flex_1()
+                    .min_w_0()
+                    .when(well, |d| {
+                        d.bg(rgb(WELL))
+                            .min_h(units(38.))
+                            .rounded(units(RADIUS))
+                            .py(units(4.))
+                            .px(units(8.))
+                    })
+                    .child(cell);
+                if well {
+                    let copied = matches!(&self.copied,Some((Copied::Task(doc,line),_)) if doc==id && *line==at);
+                    let copy = Control::feedback(
+                        ("copy-task", at),
+                        strings::COPY,
+                        strings::COPIED,
+                        copied,
+                    )
+                    .size(ui::KeySize::Small);
+                    content = content.child(self.document_control(
+                        id,
+                        copy,
+                        Op::CopyTask(at, value.to_owned()),
+                        cx,
+                    ));
+                }
+                body = body.child(
+                    row()
+                        .child(small().w(units(48.)).child(field.name.clone()))
+                        .child(
+                            self.reader
+                                .workspace
+                                .borrow()
+                                .measurement
+                                .line(id, &r.scroll, at),
+                        )
+                        .child(content),
+                );
+            }
+            card = card
+                .bg(rgb(RAISED))
+                .rounded(units(RADIUS))
+                .border_b(units(STRONG_DEPTH))
+                .border_color(rgb(BLUE))
+                .mb(units(7.))
+                .child(body.child(self.review_fields(id, cx)));
+        }
+        card
+    }
+    fn item_row(&self, id: &str, n: usize, margin: f32, cx: &mut Context<Self>) -> Div {
+        let r = &self.reader.workspace.borrow().readers[id];
+        let a = &r.source.artifact;
+        let item = &a.items[n];
+        let i = item.lines.start;
+        let mut body = column().w_full().px(units((margin - 14.).max(2.)));
+        if n == 0 && a.title_line.is_none() {
+            body = body.child(
+                column()
+                    .px(units(14.))
+                    .py(units(4.))
+                    .child(self.finding_numbers(id, cx)),
+            );
+        }
+        if n == 0 || a.items[n - 1].group != item.group {
+            let (left, target) = a.group_target(a.impact_group(n));
+            let caption = if left == 0 {
+                strings::DECIDED.into()
+            } else {
+                format!("{left} to decide")
+            };
+            let jump = Control::group_jump(
+                ("impact", n),
+                format!("{} · {caption}", item.group),
+                caption,
+            );
+            body = body.child(
+                row()
+                    .flex_wrap()
+                    .px(units(14.))
+                    .pt(units(18.))
+                    .child(heading(SESSION).child(item.group.clone()))
+                    .child(self.document_control(id, jump, Op::Jump(target.unwrap()), cx)),
+            );
+        }
+        let caption = match item.saved.choice.as_str() {
+            "accept" => "Accepted",
+            "reject" => "Rejected",
+            "defer" => "Deferred",
+            _ => "",
+        };
+        let mut button = finding_row(
+            ("review-line", i),
+            item.key.clone(),
+            item.title.clone(),
+            caption,
+        );
+        if r.review.index == n
+            && let Some(focus) = &r.review.focus
+        {
+            button = button.track(focus);
+        }
+        body.child(self.document_control(id, button, Op::At(n), cx))
+    }
+    pub(super) fn review_line(
+        &self,
+        id: &str,
+        i: usize,
+        compact: bool,
+        cx: &mut Context<Self>,
+    ) -> Option<gpui::AnyElement> {
+        let workspace = self.reader.workspace.borrow();
+        let r = workspace.readers.get(id)?;
+        let a = &r.source.artifact;
+        let doc = &r.source.doc;
+        let margin = if compact { 12. } else { READING_MARGIN };
+        let hidden = || Some(div().h(units(0.)).into_any_element());
+        let mark = r.pointed(i);
+        let hit = !overlapping(&r.matches, &r.source.lines[i].span).is_empty();
+        if !mark && !hit && a.metadata.contains(&i) {
+            return hidden();
+        }
+        let marked = |el: Div| {
+            el.w_full().when(mark, |d| {
+                d.bg(rgb(POINTED)).child(
+                    small()
+                        .text_color(rgb(GOLD))
+                        .child(format!("Agent pointed here · {}", i + 1)),
+                )
+            })
+        };
+        let selected = self.view.selected_tab() == Some(id);
+        if selected && let Some(kind) = r.structured() {
+            let index = r.review.index;
+            if matches!(kind, Kind::Plan | Kind::Spec | Kind::Research) {
+                if let Some(row) = self.screen_line(id, i, margin, mark || hit, cx) {
+                    return Some(row);
+                }
+                if kind != Kind::Spec || r.review.list || r.item().is_none() {
+                    return self.diagram_line(id, i, compact, cx);
+                }
+            }
+            match kind {
+                Kind::Todo => {
+                    if !hit {
+                        let group = a.sections.iter().find(|s| s.lines.start == i);
+                        if a.title_line == Some(i) || group.is_some() {
+                            let range = group.map_or(0..a.items.len(), |s| {
+                                let start =
+                                    a.items.partition_point(|t| t.lines.start < s.lines.start);
+                                let end = a.items.partition_point(|t| t.lines.start < s.lines.end);
+                                start..end
+                            });
+                            let (n, target) = a.group_target(range);
+                            let text = if n == 0 {
+                                "Nothing left to do".into()
+                            } else {
+                                format!("{n} left")
+                            };
+                            let heading = if group.is_some() {
+                                heading(SESSION)
+                            } else {
+                                title()
+                            };
+                            let line = self.page_row(
+                                Page::Document(id.into(), doc.hash.clone()),
+                                i,
+                                &r.source.blocks[i],
+                                heading,
+                                Marks {
+                                    selected: r.selection(),
+                                    ..Default::default()
+                                },
+                                cx,
+                            );
+                            let block = if group.is_some() {
+                                row().flex_wrap()
+                            } else {
+                                column().items_start()
+                            };
+                            let count = if let Some(target) = target {
+                                let name = group.map_or("To-dos", |g| &g.title);
+                                let mut jump = Control::group_jump(
+                                    ("task-group", i),
+                                    format!("{name} · {text}"),
+                                    text,
+                                );
+                                if r.review.collapsed
+                                    && r.task_group_line() == Some(i)
+                                    && let Some(focus) = &r.review.focus
+                                {
+                                    jump = jump.track(focus);
+                                }
+                                self.document_control(id, jump, Op::Jump(target), cx)
+                                    .into_any_element()
+                            } else {
+                                small().child(text).into_any_element()
+                            };
+                            return Some(
+                                marked(block)
+                                    .w_full()
+                                    .px(units(margin))
+                                    .pt(units(14.))
+                                    .gap(units(GAP))
+                                    .child(line)
+                                    .child(count)
+                                    .into_any_element(),
+                            );
+                        }
+                    }
+                    if let Some((n, item)) = a
+                        .items
+                        .iter()
+                        .enumerate()
+                        .rev()
+                        .find(|(_, item)| item.lines.contains(&i))
+                    {
+                        if hit || mark && i != item.lines.start {
+                            return None;
+                        }
+                        let open = index == n && !r.review.collapsed;
+                        if i != item.lines.start {
+                            if !open || item.fields.iter().any(|f| f.lines.contains(&i)) {
+                                return hidden();
+                            }
+                            return self.diagram_line(id, i, compact, cx);
+                        }
+                        let card = self.task_card(id, n, open, cx);
+                        return Some(
+                            marked(column())
+                                .px(units((margin - 14.).max(2.)))
+                                .child(card)
+                                .into_any_element(),
+                        );
+                    }
+                }
+                Kind::Spec | Kind::Audit if !a.items.is_empty() => {
+                    if r.review.list {
+                        if a.title_line == Some(i) && !hit && !mark {
+                            let title = self.page_row(
+                                Page::Document(id.into(), doc.hash.clone()),
+                                i,
+                                &r.source.blocks[i],
+                                title(),
+                                Marks {
+                                    selected: r.selection(),
+                                    ..Default::default()
+                                },
+                                cx,
+                            );
+                            let total = a.items.len();
+                            let done = a.items.iter().filter(|item| item.answered()).count();
+                            let summary = if total == done {
+                                format!("All {total} decided")
+                            } else {
+                                format!("{done} of {total} decided")
+                            };
+                            return Some(
+                                column()
+                                    .w_full()
+                                    .px(units(margin))
+                                    .gap(units(8.))
+                                    .child(self.finding_numbers(id, cx).mb(units(14.)))
+                                    .child(title)
+                                    .child(
+                                        PROSE
+                                            .apply(div())
+                                            .text_color(rgb(if total == done {
+                                                GREEN
+                                            } else {
+                                                QUIET
+                                            }))
+                                            .child(summary),
+                                    )
+                                    .into_any_element(),
+                            );
+                        }
+                        if let Some(n) = a.items.iter().position(|item| item.lines.start == i) {
+                            return Some(self.item_row(id, n, margin, cx).into_any_element());
+                        }
+                        if kind == Kind::Audit && a.sections.iter().any(|s| s.lines.contains(&i)) {
+                            return hidden();
+                        }
+                    } else {
+                        let item = r.item()?;
+                        if !item.lines.contains(&i) {
+                            return hidden();
+                        }
+                        if hit
+                            || mark
+                                && i != item.lines.start
+                                && item.answer_line != Some(i)
+                                && !item.options.iter().any(|(line, _)| *line == i)
+                        {
+                            return None;
+                        }
+                        if i == item.lines.start {
+                            let mut body = marked(column())
+                                .px(units(margin))
+                                .gap(units(7.))
+                                .pt(units(8.));
+                            if kind == Kind::Audit {
+                                body = body.child(self.finding_numbers(id, cx).mb(units(14.)));
+                            }
+                            if kind == Kind::Spec {
+                                body = body.child(self.question_heading(id, cx));
+                            } else {
+                                let group = a.impact_group(index);
+                                body = body.child(
+                                    row()
+                                        .child(
+                                            mono(small())
+                                                .text_color(rgb(BRIGHT))
+                                                .child(item.key.clone()),
+                                        )
+                                        .child(small().child(format!(
+                                            "{} · {} of {}",
+                                            item.group,
+                                            index - group.start + 1,
+                                            group.len()
+                                        ))),
+                                );
+                            }
+                            return Some(
+                                body.child(heading(READER_TITLE).child(item.title.clone()))
+                                    .into_any_element(),
+                            );
+                        }
+                        if kind == Kind::Audit {
+                            let reason = |f: &crate::artifacts::Field| {
+                                matches!(
+                                    f.name.as_str(),
+                                    "Tell" | "Behaviour risk" | "Impact" | "Confidence" | "Source"
+                                )
+                            };
+                            if item.answer_line == Some(i) {
+                                if mark {
+                                    return None;
+                                }
+                                if !item.fields.iter().any(reason) {
+                                    return hidden();
+                                }
+                                let toggle = Control::button(
+                                    "why-finding",
+                                    "Why it was flagged",
+                                    Button::Neutral,
+                                )
+                                .size(ui::KeySize::Small)
+                                .selected(r.review.reasons);
+                                return Some(
+                                    marked(row())
+                                        .px(units(margin))
+                                        .py(units(12.))
+                                        .child(self.document_control(id, toggle, Op::Reasons, cx))
+                                        .into_any_element(),
+                                );
+                            }
+                            if !r.review.reasons
+                                && item.answer_line.is_some_and(|at| {
+                                    !r.pointed(at)
+                                        && overlapping(&r.matches, &r.source.lines[at].span)
+                                            .is_empty()
+                                })
+                                && item
+                                    .fields
+                                    .iter()
+                                    .any(|f| reason(f) && f.lines.contains(&i))
+                            {
+                                return hidden();
+                            }
+                        }
+                        if let Some(field) = item.fields.iter().find(|f| f.lines.start == i) {
+                            let span = r.source.lines[i].span.clone();
+                            let raw = &doc.text[span.clone()];
+                            let value = raw.split_once(':').unwrap().1.trim_start();
+                            let mut body = column()
+                                .w_full()
+                                .px(units(margin))
+                                .py(units(5.))
+                                .gap(units(5.));
+                            match field.name.as_str() {
+                                "Locations" => {
+                                    let mut keys = row().flex_wrap();
+                                    for (n, path) in value
+                                        .split(',')
+                                        .map(|s| s.trim().trim_matches('`'))
+                                        .filter(|s| !s.is_empty())
+                                        .enumerate()
+                                    {
+                                        let copy =
+                                            Control::location(("location", n), path.to_owned());
+                                        keys = keys.child(self.document_control(
+                                            id,
+                                            copy,
+                                            Op::CopyTask(i, path.into()),
+                                            cx,
+                                        ));
+                                    }
+                                    return Some(body.child(keys).into_any_element());
+                                }
+                                "Proposed fix" => body = body.child(small().child("Suggested fix")),
+                                "Evidence" | "Verdict" => (),
+                                _ => body = body.child(small().child(field.name.clone())),
+                            }
+                            let block = Block::literal(value, span.end - value.len());
+                            let line = self.page_row(
+                                Page::Document(id.into(), doc.hash.clone()),
+                                i,
+                                &block,
+                                PROSE.apply(div()),
+                                Marks {
+                                    selected: r.selection(),
+                                    ..Default::default()
+                                },
+                                cx,
+                            );
+                            return Some(body.child(line).into_any_element());
+                        }
+                        if let Some((_, letter)) = item.options.iter().find(|(line, _)| *line == i)
+                        {
+                            let text = &doc.text[r.source.lines[i].span.clone()];
+                            let label = text
+                                .split_once(". ")
+                                .map_or(text, |(_, s)| s)
+                                .replace("**", "");
+                            let (caption, reason) = label
+                                .split_once("(recommended:")
+                                .map_or((label.as_str(), ""), |(title, why)| {
+                                    (title.trim(), why.trim().trim_end_matches(')'))
+                                });
+                            let chosen = self.local(doc, item).choice == *letter;
+                            let option = answer_option(
+                                ("answer-option", i),
+                                letter.clone(),
+                                caption.to_owned(),
+                                reason.to_owned(),
+                                chosen,
+                            );
+                            return Some(
+                                marked(column())
+                                    .px(units((margin - 14.).max(0.)))
+                                    .py(units(4.))
+                                    .when(
+                                        item.options.first().is_some_and(|(line, _)| *line == i),
+                                        |d| d.mt(units(12.)),
+                                    )
+                                    .child(self.document_control(
+                                        id,
+                                        option,
+                                        Op::Pick(letter.clone()),
+                                        cx,
+                                    ))
+                                    .into_any_element(),
+                            );
+                        }
+                        if item.answer_line == Some(i) {
+                            return Some(
+                                marked(column())
+                                    .px(units(margin))
+                                    .pt(units(20.))
+                                    .child(self.review_fields(id, cx))
+                                    .into_any_element(),
+                            );
+                        }
+                        if item.answer_line.is_some_and(|start| i >= start) {
+                            return hidden();
+                        }
+                    }
+                }
+                _ => (),
+            }
+        }
+        self.diagram_line(id, i, compact, cx)
+    }
+
+    pub(super) fn review_fields(&self, id: &str, cx: &mut Context<Self>) -> Div {
+        let r = &self.reader.workspace.borrow().readers[id];
+        let label = if r.source.artifact.kind == Some(Kind::Spec) {
+            "Note, or an answer of your own"
+        } else {
+            "Note"
+        };
+        let mut note = column().gap(units(6.));
+        let answer = r
+            .item()
+            .map(|item| self.local(&r.source.doc, item))
+            .unwrap_or_default();
+        let options: &[(&str, &str)] = match r.source.artifact.kind {
+            Some(Kind::Audit) => &[
+                ("accept", "Accept"),
+                ("reject", "Reject"),
+                ("defer", "Defer"),
+            ],
+            Some(Kind::Todo) if answer.choice != "open" => &[("open", "Reopen")],
+            Some(Kind::Todo) => &[("skipped", "Not needed"), ("done", "Done")],
+            _ => &[],
+        };
+        if options.is_empty() {
+            note = note.child(small().child(label));
+        }
+        note = if matches!(&self.editor,Editor::Note{document,..} if document==id) {
+            note.child(row().child(self.search_box(label, None, cx)))
+        } else {
+            note.child(row().child(self.note_preview(id, label, answer.note, cx)))
+        };
+        if !options.is_empty() {
+            let mut buttons = row().flex_wrap().justify_end().gap(units(KEY_GAP));
+            for &(choice, caption) in options {
+                buttons = buttons.child(
+                    self.document_control(
+                        id,
+                        Control::button(
+                            choice,
+                            caption,
+                            if choice == "done" {
+                                Button::Primary
+                            } else {
+                                Button::Neutral
+                            },
+                        )
+                        .selected(choice == answer.choice),
+                        Op::Pick(choice.into()),
+                        cx,
+                    ),
+                );
+            }
+            let fields = row().w_full().flex_wrap();
+            let input = note.flex_1().min_w(units(132.));
+            return if r.source.artifact.kind == Some(Kind::Audit) {
+                fields.child(buttons).child(input)
+            } else {
+                fields.child(input).child(buttons)
+            };
+        }
+        note
+    }
+}
+
+#[test]
+fn finding_a_nested_task_selects_the_child_and_keeps_fenced_commands_inert() {
+    let mut r=Reader::new(Arc::new(Document{
+        format:"markdown".into(),kind:Some("TODO".into()),
+        text:"- [ ] Parent\n  - [ ] Child\n    - Run: `make check`\n    ```sh\n    Check: `example`\n    ```\n".into(),
+        ..Default::default()
+    }));
+    r.find("make check", 0);
+    assert_eq!(r.item().unwrap().title, "Child");
+    assert_eq!(
+        r.item().unwrap().field("Run").unwrap().value,
+        "`make check`"
+    );
+    assert!(r.item().unwrap().field("Check").is_none());
+}
+
+pub fn answer_option(
+    id: impl Into<gpui::ElementId>,
+    key: String,
+    label: String,
+    recommendation: String,
+    selected: bool,
+) -> Control {
+    let style = if selected { SELECTED } else { STANDARD };
+    let option = Control::feature(id, format!("{key}. {label}")).quiet_when(selected);
+    option.content(|el| {
+        let mut caption = column()
+            .flex_1()
+            .min_w_0()
+            .gap(units(4.))
+            .child(PROSE.apply(div()).child(label));
+        if !recommendation.is_empty() {
+            caption = caption.child(small().child(format!("Recommended · {recommendation}")));
+        }
+        el.h_auto()
+            .min_h(units(50.))
+            .w_full()
+            .py(units(12.))
+            .px(units(14.))
+            .gap(units(14.))
+            .aria_selected(selected)
+            .justify_start()
+            .whitespace_normal()
+            .when(selected, |d| d.bg(rgb(SELECTION)))
+            .child(
+                mono(row())
+                    .flex_none()
+                    .size(units(KEY_SMALL))
+                    .justify_center()
+                    .rounded(units(RADIUS))
+                    .bg(rgb(style.face))
+                    .shadow(vec![gpui::BoxShadow::new(
+                        px(0.),
+                        px(style.depth),
+                        rgb(style.edge).into(),
+                    )])
+                    .text_color(rgb(style.label))
+                    .child(key),
+            )
+            .child(caption)
+    })
+}
+pub fn task_row(
+    id: impl Into<gpui::ElementId>,
+    label: String,
+    detail: String,
+    selected: bool,
+    task: ui::TaskState,
+) -> Control {
+    let name = match task {
+        ui::TaskState::Done => format!("Done · {label}"),
+        ui::TaskState::Skipped => format!("Not needed · {label}"),
+        ui::TaskState::Open => label.clone(),
+    };
+    let open = matches!(task, ui::TaskState::Open);
+    Control::feature(id, name).content(|el| {
+        el.h_auto()
+            .min_h(units(if open { 44. } else { 34. }))
+            .w_full()
+            .py(units(4.))
+            .px(units(14.))
+            .justify_start()
+            .whitespace_normal()
+            .aria_selected(selected)
+            .gap(units(13.))
+            .child(ui::checkbox(task).w(units(16.)).h(units(17.)))
+            .child(
+                PROSE
+                    .apply(div())
+                    .flex_1()
+                    .min_w_0()
+                    .line_height(units(21.))
+                    .text_color(rgb(if open { STANDARD.label } else { QUIET }))
+                    .when(open && selected, |d| {
+                        d.font_weight(FontWeight::SEMIBOLD).text_color(rgb(BRIGHT))
+                    })
+                    .when(matches!(task, ui::TaskState::Done), |d| d.line_through())
+                    .child(label),
+            )
+            .when(!detail.is_empty(), |d| {
+                d.aria_description(detail.clone()).child(
+                    small()
+                        .max_w(gpui::relative(0.45))
+                        .truncate()
+                        .text_color(rgb(DIM))
+                        .child(detail),
+                )
+            })
+    })
+}
+pub fn finding_row(
+    id: impl Into<gpui::ElementId>,
+    key: String,
+    title: String,
+    caption: &'static str,
+) -> Control {
+    Control::feature(id, format!("{key}    {title}")).content(|el| {
+        let tooltip: gpui::SharedString = title.clone().into();
+        el.w_full()
+            .h(units(36.))
+            .px(units(14.))
+            .gap(units(10.))
+            .tooltip(move |_, cx| cx.new(|_| ui::Tooltip(tooltip.clone())).into())
+            .child(
+                BODY.apply(mono(div()))
+                    .flex_none()
+                    .min_w(units(24.))
+                    .text_color(rgb(DIM))
+                    .child(key),
+            )
+            .child(
+                PROSE
+                    .apply(div())
+                    .flex_1()
+                    .min_w_0()
+                    .truncate()
+                    .when(!caption.is_empty(), |d| d.text_color(rgb(QUIET)))
+                    .child(title),
+            )
+            .when(!caption.is_empty(), |d| {
+                d.aria_description(caption).child(
+                    BODY.apply(div())
+                        .flex_none()
+                        .text_color(rgb(if caption == "Accepted" {
+                            ACCENT_TEXT
+                        } else {
+                            DIM
+                        }))
+                        .child(caption),
+                )
+            })
+            .child(icon(Icon::Right, QUIET).size(units(13.)))
+    })
+}

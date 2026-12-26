@@ -16,11 +16,12 @@ import (
 // reel is a terminal without a process: a ring, and the lock that orders what
 // it emits.
 type reel struct {
-	h    *Hub
-	mu   sync.Mutex
-	ring *core.Ring
-	all  []byte
-	exit *int
+	h     *Hub
+	mu    sync.Mutex
+	ring  *core.Ring
+	all   []byte
+	exit  *int
+	modes string
 }
 
 const reelID = "window-1"
@@ -53,7 +54,7 @@ func (r *reel) catchUp(_ string, fill core.Fill) error {
 	defer r.mu.Unlock()
 	fill(func(from uint64, limit int) (core.Output, bool) {
 		data, start, more := r.ring.Next(from, limit)
-		return core.Output{Data: data, Offset: start, Reset: start != from, ExitCode: r.exit}, more
+		return core.Output{Data: data, Offset: start, Reset: start != from, Modes: r.modes, ExitCode: r.exit}, more
 	})
 	return nil
 }
@@ -525,5 +526,19 @@ func TestPacingDeliversEveryByteOrSaysItJumped(t *testing.T) {
 			}
 		}
 		cancel()
+	}
+}
+
+func TestPacingPreservesExplicitResetModesEvenWhenAllOff(t *testing.T) {
+	for _, modes := range []string{"", "\x1b[?2004h"} {
+		h, r, d := paced(t)
+		r.modes = modes
+		r.flood(2 << 20)
+		d.drain(r)
+		ackTo(t, h, d.sub.client, d.next)
+		out := (<-d.sub.queue).GetTerminalOutput()
+		if !out.GetReset_() || out.GetReplay() || out.Modes == nil || out.GetModes() != modes {
+			t.Fatalf("reset modes = %q, want %q", out.GetModes(), modes)
+		}
 	}
 }

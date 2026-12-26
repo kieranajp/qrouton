@@ -1,4 +1,6 @@
 /qrouton
+/qrouton-gpui
+/qrouton-gpui.new
 /qrouton-eval
 /dist/
 eval/results/
@@ -18,3 +20,7 @@ internal/desktop/frontend/tests/theme.css
 thoughts/
 
 /probe/target/
+/desktop/target/
+/rpc-rs/target/
+/rpc-rs/Cargo.lock
+/qrouton-server

@@ -25,23 +25,28 @@ SOURCES  := $(wildcard $(FRONTEND)/*.html $(FRONTEND)/*.js $(FRONTEND)/*/index.h
             $(shell find $(FRONTEND)/src -type f 2>/dev/null)
 
 .PHONY: help build eval front front-check probe-check comment-check proto proto-check test race vet fmt check ci app archive deb deb-check headless headless-check install uninstall clean distclean
+.PHONY: gpui-build server-build server-binary gpui-boundary-check gpui-check gpui-run
 
 help:
-	@echo 'make build      build ./qrouton'
-	@echo 'make install    build, then copy it to BINDIR ($(BINDIR))'
-	@echo 'make check      run every check that needs no Docker or Rust'
-	@echo 'make ci         run what CI runs on Linux, except the .deb; needs Rust and Docker'
-	@echo 'make app        package the macOS app into dist'
-	@echo 'make deb        package for Ubuntu into dist; needs Ubuntu 24.04'
-	@echo 'make headless   build the static Linux binaries, with no window, into dist'
-	@echo 'make clean      remove what these targets build'
-	@echo 'make distclean  clean, and remove node_modules'
+	@echo 'make build         build ./qrouton'
+	@echo 'make gpui-build    build ./qrouton-gpui for use with --desktop gpui'
+	@echo 'make server-build  build ./qrouton-server without a window'
+	@echo 'make gpui-run      open GPUI with a disposable workbench'
+	@echo 'make gpui-check    run GPUI and private daemon tests'
+	@echo 'make install       build, then copy it to BINDIR ($(BINDIR))'
+	@echo 'make check         run every check that needs no Docker or Rust'
+	@echo 'make ci            run what CI runs on Linux, except the .deb; needs Rust and Docker'
+	@echo 'make app           package the macOS app into dist'
+	@echo 'make deb           package for Ubuntu into dist; needs Ubuntu 24.04'
+	@echo 'make headless      build the static Linux binaries, with no window, into dist'
+	@echo 'make clean         remove what these targets build'
+	@echo 'make distclean     clean, and remove node_modules'
 	@echo
 	@echo 'Set VERSION=1.2.3 to package a release.'
 	@echo
 	@echo 'Used by CI and other targets:'
 	@echo '  archive comment-check deb-check eval fmt front front-check headless-check'
-	@echo '  probe-check proto proto-check race test uninstall vet'
+	@echo '  gpui-boundary-check probe-check proto proto-check race server-binary test uninstall vet'
 
 # The embedded asset tree is generated, and //go:embed fails to compile against
 # a directory with nothing in it — so every Go target below depends on `front`.
@@ -71,6 +76,20 @@ $(SHARE): $(FRONTEND)/node_modules $(BRIDGE) $(SOURCES)
 
 build: front
 	go build -o $(BIN) .
+
+server-build: $(SHARE)
+	$(MAKE) server-binary
+
+server-binary:
+	CGO_ENABLED=0 go build -tags headless -o qrouton-server .
+
+gpui-boundary-check: $(SHARE)
+	QROUTON_BUILD="$$(git rev-parse HEAD)" ./build/gpui-boundary.sh
+
+gpui-build:
+	cd desktop && QROUTON_BUILD="$${QROUTON_BUILD:-$$(git rev-parse HEAD)}" cargo build --locked --release
+	install -m 755 desktop/target/release/qrouton-gpui ./qrouton-gpui.new
+	mv -f ./qrouton-gpui.new ./qrouton-gpui
 
 app: front
 	./build/macos/package.sh
@@ -135,6 +154,15 @@ probe-check: front
 	status=$$?; cat $(PROBE).log; test $$status -eq 0 && \
 	grep -q '^--- PASS: TestRustProbe ' $(PROBE).log && grep -q '^--- PASS: TestDaemonSurvivesDesktop ' $(PROBE).log
 
+gpui-check: $(SHARE)
+	cd desktop && cargo test --locked --lib --bins --test interactions --test artifacts
+	CGO_ENABLED=0 QROUTON_TEST_GPUI=check go test -tags headless -count=1 -v -run '^TestGPUIIntegration$$' . > desktop/target/check.log 2>&1; \
+	status=$$?; cat desktop/target/check.log; test $$status -eq 0 && grep -q '^--- PASS: TestGPUIIntegration ' desktop/target/check.log
+
+gpui-run: front
+	cd desktop && cargo build --locked
+	QROUTON_GPUI_REPEAT="$(REPEAT)" QROUTON_TEST_GPUI=run go test -timeout 0 -count=1 -v -run '^TestGPUIIntegration$$' .
+
 comment-check: $(FRONTEND)/node_modules
 	go run ./cmd/commentdiscipline -policy comment-discipline.json -root .
 	cd $(FRONTEND) && npm run test:comments && npm run check:comments
@@ -158,8 +186,8 @@ uninstall:
 	rm -f $(BINDIR)/$(BIN)
 
 clean:
-	rm -f $(BIN) $(EVAL)
-	rm -rf internal/desktop/assets internal/share/assets $(PALETTE) dist probe/target
+	rm -f $(BIN) $(EVAL) qrouton-server qrouton-gpui qrouton-gpui.new
+	rm -rf internal/desktop/assets internal/share/assets $(PALETTE) dist probe/target desktop/target
 
 distclean: clean
 	rm -rf $(FRONTEND)/node_modules

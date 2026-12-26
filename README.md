@@ -227,6 +227,12 @@ with the command below. Replace `<version>` with the downloaded version:
 sudo apt install ./qrouton_<version>_amd64.deb
 ```
 
+## Building from source
+
+Wails remains the default. To try the [GPUI desktop](desktop/README.md)
+with a disposable workbench, run `make gpui-run`. Run `make gpui-check`
+to test it without opening a window.
+
 Building, testing and configuring this thing are documented in
 [`AGENTS.md`](./AGENTS.md), for the agent. A release is cut by creating a
 GitHub release: [`release.yml`](./.github/workflows/release.yml) builds and

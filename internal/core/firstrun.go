@@ -63,13 +63,16 @@ func (f *FirstRun) Save(in *qroutonv1.FirstRunInput) (*qroutonv1.FirstRunResult,
 	if err != nil {
 		return nil, err
 	}
+	if err := createSettingsRoot(expanded); err != nil {
+		return nil, err
+	}
 	thoughts := strings.TrimSpace(in.GetThoughts())
 	if filepath.Clean(config.ExpandHome(thoughts)) == config.DefaultThoughtsRoot(expanded) {
 		thoughts = ""
 	}
 	changed := false
 	err = f.cfg.Transact(func(current *config.Config) error {
-		next, live, restart, err := stageConfig(current, f.pinnedRoot, false, func(next, live *config.Config) {
+		next, live, restart, err := stageConfig(current, f.pinnedRoot, false, func(next, live *config.Config) error {
 			next.Orgs, next.Root, next.Welcomed = orgs, root, true
 			next.Thoughts.Default = thoughts
 			if !config.OrgsOverridden() {
@@ -77,6 +80,7 @@ func (f *FirstRun) Save(in *qroutonv1.FirstRunInput) (*qroutonv1.FirstRunResult,
 			}
 			live.Welcomed = true
 			live.Thoughts.Default = config.ExpandHome(thoughts)
+			return nil
 		})
 		if err != nil {
 			return err

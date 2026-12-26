@@ -1,0 +1,881 @@
+use super::*;
+use crate::session::editing_repos;
+use gpui::{Bounds, SharedString, fill, point, size, svg};
+use qrouton_rpc::v1::{AgentSummary, SessionRow, Sticker};
+use std::{
+    collections::HashMap,
+    time::{Duration, Instant, SystemTime},
+};
+
+#[derive(Default)]
+pub(crate) struct SelectionEdges(std::collections::HashMap<String, Transition>);
+
+impl SelectionEdges {
+    pub fn change(&mut self, old: &str, new: &str) {
+        for (slug, target) in [(old, false), (new, true)] {
+            if slug.is_empty() {
+                continue;
+            }
+            let edge = self.0.entry(slug.to_owned()).or_insert_with(|| Transition {
+                value: f32::from(!target),
+                ..Default::default()
+            });
+            edge.start = Some((std::time::Instant::now(), edge.value));
+            edge.target = target;
+        }
+    }
+
+    pub fn sample(&mut self, window: &Window, reduced: bool) {
+        self.0.retain(|_, edge| {
+            edge.sample(window, reduced, 0.130, false);
+            edge.start.is_some()
+        });
+    }
+
+    pub fn depth(&self, slug: &str, selected: bool) -> f32 {
+        self.0
+            .get(slug)
+            .map_or(f32::from(selected), |edge| edge.value)
+    }
+}
+
+fn highlighted(text: SharedString, marks: &[std::ops::Range<usize>]) -> gpui::StyledText {
+    gpui::StyledText::new(text).with_highlights(marks.iter().cloned().map(|range| {
+        (
+            range,
+            gpui::HighlightStyle {
+                color: Some(rgb(BRIGHT).into()),
+                background_color: Some(rgb(SELECTION).into()),
+                ..Default::default()
+            },
+        )
+    }))
+}
+
+impl Status {
+    pub(crate) fn agent(state: &str) -> Self {
+        let (text, tone) = match state {
+            "waiting" => ("Waiting", Tone::Quiet),
+            "needs_you" => ("Needs you", Tone::Warning),
+            "failed" => ("Failed", Tone::Failure),
+            "waiting_agents" => ("Waiting on agents", Tone::Quiet),
+            "your_turn" => ("Your turn", Tone::YourTurn),
+            "idle" => ("Idle", Tone::Idle),
+            "working" => ("Working", Tone::Working),
+            "done" => ("Finished", Tone::Success),
+            "ended" => ("Ended", Tone::Quiet),
+            _ => ("Unknown", Tone::Quiet),
+        };
+        Self(text.into(), tone)
+    }
+
+    pub(crate) fn summary(summary: Option<&AgentSummary>) -> Self {
+        let Some(s) = summary else {
+            return Self::agent("unknown");
+        };
+        if !s.running {
+            return Self::agent("idle");
+        }
+        match s.state.as_str() {
+            "failed" | "needs_you" => Self::agent(&s.state),
+            _ if s.attention == "unread" => Self("Unread".into(), Tone::Unread),
+            _ if s.coverage == "full" && s.active > 1 => {
+                let children = s.active - 1;
+                Self(
+                    format!("{children} agent{}", if children == 1 { "" } else { "s" }),
+                    Tone::Working,
+                )
+            }
+            "" => Self::agent("working"),
+            _ => Self::agent(&s.state),
+        }
+    }
+}
+
+struct Corner {
+    colour: u32,
+    glyph: SharedString,
+    label: String,
+}
+
+impl Corner {
+    fn sticker(s: &Sticker) -> Self {
+        let colour = match s.colour.as_str() {
+            "blue" => BLUE,
+            "sapphire" => 0x7dc4e4,
+            "teal" => TEAL,
+            "green" => GREEN,
+            "yellow" => GOLD,
+            "orange" => PEACH,
+            "red" => RED,
+            "maroon" => 0xee99a0,
+            "pink" => PINK,
+            "mauve" => 0xc6a0f6,
+            "lavender" => LAVENDER,
+            _ => DIM,
+        };
+        let label = if s.label.is_empty() {
+            s.symbol.clone()
+        } else {
+            s.label.clone()
+        };
+        Self {
+            colour,
+            glyph: s.symbol.clone().into(),
+            label,
+        }
+    }
+    fn render(&self, left: bool) -> Div {
+        let (solid, line) = match self.glyph.as_ref() {
+            "star" => (
+                "M8 1.5l2 4 4.3.6-3.1 3 .7 4.3L8 11.3l-3.9 2.1.7-4.3-3.1-3L6 5.5Z",
+                "",
+            ),
+            "bookmark" => ("M4 2h8v12l-4-3-4 3Z", ""),
+            "question" => ("M7 12h2v2H7Z", "M5 5a3 2.5 0 1 1 6 0c0 2.5-3 2-3 4.5"),
+            "exclamation" => ("M7 12h2v2H7Z", "M8 2.5v7"),
+            "square" => ("M3 3h10v10H3Z", ""),
+            "diamond" => ("M8 1.5 14.5 8 8 14.5 1.5 8Z", ""),
+            "triangle" => ("M8 2 14.5 14h-13Z", ""),
+            "heart" => ("M8 14 2.5 8.5A3.5 3.5 0 0 1 8 4a3.5 3.5 0 0 1 5.5 4.5Z", ""),
+            "bolt" => ("M10 1 3 9h4l-1 6 7-8H9Z", ""),
+            "flag" => ("M3 2h10l-2 3 2 3H5v6H3Z", ""),
+            "check" => ("", "M3 8l3 3 7-7"),
+            "cross" => ("", "M4 4l8 8M12 4l-8 8"),
+            "pause" => ("M4 3h3v10H4ZM9 3h3v10H9Z", ""),
+            _ => ("M3 8a5 5 0 1 0 10 0a5 5 0 1 0-10 0Z", ""),
+        };
+        let colour = rgb(self.colour);
+        row().absolute().top_0().w(units(20.)).h(units(19.)).justify_center()
+            .when(left, |d| d.left_0().rounded_tl(units(RADIUS)).rounded_br(units(RADIUS)))
+            .when(!left, |d| d.right_0().rounded_tr(units(RADIUS)).rounded_bl(units(RADIUS)))
+            .bg(colour).border_b(units(3.)).border_color(colour.blend(rgb(CHROME).opacity(0.35)))
+            .child(svg().data(format!(r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16" width="16" height="16"><path d="{solid}" fill="white"/><path d="{line}" fill="none" stroke="white" stroke-width="2.2" stroke-linecap="round"/></svg>"#).as_bytes()).size(units(15.)).text_color(rgb(ON_TAG)))
+    }
+}
+
+#[derive(Clone, Copy)]
+struct Crumb {
+    cells: u32,
+    ink: u32,
+}
+
+impl Crumb {
+    fn new(slug: &str, ink: u32) -> Self {
+        // The pattern uses the first UTF-16 unit of each Unicode scalar.
+        let mut seeds: [_; 15] = std::array::from_fn(|i| {
+            let hash = format!("{slug}{i}")
+                .chars()
+                .map(|c| c.encode_utf16(&mut [0; 2])[0])
+                .fold(2166136261u32, |h, c| {
+                    (h ^ u32::from(c)).wrapping_mul(16777619)
+                });
+            let hash = (hash ^ (hash >> 13)).wrapping_mul(1540483477);
+            (hash ^ (hash >> 15), i)
+        });
+        seeds.sort_unstable();
+        let mut cells = 0;
+        for (_, i) in &seeds[..8] {
+            let x = i % 3;
+            cells |= ((1 << x) | (1 << (4 - x))) << (5 * (i / 3));
+        }
+        Self { cells, ink }
+    }
+    fn tile(self, selected: bool, idle: bool) -> Div {
+        let (face, edge) = if selected {
+            (STRONG.face, MENU)
+        } else {
+            (RAISED, CRUMB_EDGE)
+        };
+        row()
+            .flex_none()
+            .w(units(TILE))
+            .h(units(28.))
+            .rounded(units(2.))
+            .justify_center()
+            .bg(rgb(face))
+            .shadow(vec![gpui::BoxShadow::new(px(0.), px(4.), rgb(edge).into())])
+            .child(
+                div()
+                    .size(units(20.))
+                    .when(idle, |d| {
+                        d.opacity(0.5).group_hover("session", |s| s.opacity(1.))
+                    })
+                    .child(
+                        canvas(
+                            |_, _, _| (),
+                            move |bounds, _, window, _| {
+                                let scale = window.scale_factor();
+                                let step = (bounds.size.width * scale / 5.).round();
+                                let origin = (bounds.center() * scale
+                                    - point(step * 2.5, step * 2.5))
+                                .map(|p| p.round());
+                                for i in 0..25 {
+                                    if self.cells & (1 << i) != 0 {
+                                        let top = origin
+                                            + point(step * (i % 5) as f32, step * (i / 5) as f32);
+                                        window.paint_quad(fill(
+                                            Bounds::new(
+                                                top / scale,
+                                                size(step / scale, step / scale),
+                                            ),
+                                            rgb(self.ink),
+                                        ));
+                                    }
+                                }
+                            },
+                        )
+                        .size_full(),
+                    ),
+            )
+    }
+}
+
+#[derive(Clone, Default)]
+struct Pulse(Rc<RefCell<Option<gpui::Task<()>>>>);
+
+impl Pulse {
+    fn square(&self) -> impl IntoElement + use<> {
+        let wake = self.0.clone();
+        canvas(
+            |_, _, _| (),
+            move |bounds, _, window, cx| {
+                if !window.content_mask().bounds.intersects(&bounds) {
+                    return;
+                }
+                let mut opacity = 1.;
+                if !cx.reduce_motion() {
+                    static START: std::sync::LazyLock<Instant> =
+                        std::sync::LazyLock::new(Instant::now);
+                    let phase = START.elapsed().as_secs_f32() / 1.4;
+                    opacity = 0.625 + 0.375 * (phase * std::f32::consts::TAU).cos();
+                    let mut timer = wake.borrow_mut();
+                    if timer.as_ref().is_none_or(gpui::Task::is_ready) {
+                        let view = window.current_view();
+                        *timer = Some(window.spawn(cx, async move |cx| {
+                            cx.background_executor()
+                                .timer(Duration::from_millis(50))
+                                .await;
+                            cx.update(move |_, cx| cx.notify(view)).ok();
+                        }));
+                    }
+                }
+                window.paint_quad(fill(bounds, rgb(WORKING).opacity(opacity)));
+            },
+        )
+        .size(units(8.))
+        .flex_none()
+    }
+}
+
+fn basename(name: &str) -> &str {
+    name.rsplit('/').next().unwrap_or(name)
+}
+
+pub(crate) fn age(opened: SystemTime, now: SystemTime) -> Option<SharedString> {
+    let minutes = now.duration_since(opened).ok()?.as_secs() / 60;
+    let (interval, suffix) = match minutes {
+        0 => return Some(crate::strings::NOW.into()),
+        1..60 => (1, "m"),
+        60..1440 => (60, "h"),
+        1440..10080 => (1440, "d"),
+        10080..43200 => (10080, "w"),
+        _ => (43200, "mo"),
+    };
+    Some(format!("{}{suffix}", minutes / interval).into())
+}
+
+pub struct SessionContent {
+    pub(crate) name: SharedString,
+    detail: SharedString,
+    opened: Option<SystemTime>,
+    age: Option<SharedString>,
+    pulse: Pulse,
+    description: SharedString,
+    status: Status,
+    crumb: Crumb,
+    sticker: Option<Corner>,
+    face: gpui::Rgba,
+    rail_face: gpui::Rgba,
+    selected: gpui::Rgba,
+    hover: gpui::Rgba,
+    documents: i32,
+    todos: i32,
+}
+
+impl SessionContent {
+    pub(crate) fn dashboard_tile(&self) -> Div {
+        self.crumb.tile(false, false)
+    }
+    pub(crate) fn dashboard_sticker(&self) -> Option<Div> {
+        self.sticker.as_ref().map(|s| s.render(false))
+    }
+    pub(crate) fn prepare(
+        sessions: &[SessionRow],
+        stickers: &[Sticker],
+        colours: &HashMap<String, u32>,
+    ) -> Vec<Self> {
+        let mut names = HashMap::new();
+        for full in sessions.iter().flat_map(editing_repos) {
+            let first = names.entry(basename(full)).or_insert(Some(full));
+            if *first != Some(full) {
+                *first = None;
+            }
+        }
+        let pulse = Pulse::default();
+        sessions
+            .iter()
+            .map(|session| {
+                let repo = editing_repos(session).next();
+                let label = repo.map(|full| {
+                    if names[basename(full)].is_none() {
+                        full
+                    } else {
+                        basename(full)
+                    }
+                });
+                let ink = repo
+                    .and_then(|name| colours.get(name))
+                    .copied()
+                    .unwrap_or(DIM);
+                Self::build(session, stickers, label, ink, pulse.clone())
+            })
+            .collect()
+    }
+
+    pub(crate) fn refresh_age(&mut self, now: SystemTime) -> bool {
+        let next = self.opened.and_then(|opened| age(opened, now));
+        if self.age == next {
+            return false;
+        }
+        self.age = next;
+        true
+    }
+
+    pub fn new(session: &SessionRow, stickers: &[Sticker]) -> Self {
+        let label = editing_repos(session).next().map(basename);
+        Self::build(
+            session,
+            stickers,
+            label,
+            if label.is_some() { REPO_INKS[0] } else { DIM },
+            Pulse::default(),
+        )
+    }
+
+    fn build(
+        session: &SessionRow,
+        stickers: &[Sticker],
+        label: Option<&str>,
+        ink: u32,
+        pulse: Pulse,
+    ) -> Self {
+        let name = if session.name.is_empty() {
+            &session.slug
+        } else {
+            &session.name
+        };
+        let detail = match label {
+            None => session.slug.clone().into(),
+            Some(name) => repository_label(session, name),
+        };
+        let status = Status::summary(session.summary.as_ref());
+        let opened = session
+            .opened
+            .as_ref()
+            .filter(|t| {
+                matches!(status.1, Tone::Idle)
+                    && t.seconds > 0
+                    && (0..1_000_000_000).contains(&t.nanos)
+            })
+            .and_then(|t| SystemTime::try_from(*t).ok());
+        let age = opened.and_then(|opened| age(opened, SystemTime::now()));
+        let sticker = stickers
+            .iter()
+            .find(|s| !s.id.is_empty() && s.id == session.sticker)
+            .map(Corner::sticker);
+        let tint = |base| {
+            sticker
+                .as_ref()
+                .map_or(rgb(base), |s| rgb(base).blend(rgb(s.colour).opacity(0.10)))
+        };
+        let todos = session.todos.as_ref().map_or(0, |t| t.open);
+        let repositories = editing_repos(session).collect::<Vec<_>>().join(", ");
+        let mut description = format!("{name}, {}, {}", session.slug, status.0);
+        if !repositories.is_empty() {
+            description.push_str(&format!(", {repositories}"));
+        }
+        description.push_str(&format!(", {} documents, {todos} to-dos", session.docs));
+        if let Some(s) = &sticker {
+            description.push_str(&format!(", {}", s.label));
+        }
+        Self {
+            name: name.clone().into(),
+            detail,
+            age,
+            opened,
+            pulse,
+            description: description.into(),
+            status,
+            crumb: Crumb::new(&session.slug, ink),
+            face: tint(CHROME),
+            rail_face: tint(RAIL),
+            selected: tint(RAISED),
+            hover: tint(SESSION_SELECTED),
+            sticker,
+            documents: session.docs,
+            todos,
+        }
+    }
+
+    fn facts(&self, state: RowState, idle: bool) -> Div {
+        let RowState {
+            selected,
+            hit,
+            current,
+            opening,
+            narrow,
+            ..
+        } = state;
+        let detail = hit.and_then(|m| m.detail.as_ref());
+        let marks = hit.map_or(&[][..], |m| m.name.as_slice());
+        let compact = idle && hit.is_none();
+        let bright = selected || !idle;
+        let split_counts = narrow && compact && self.documents > 0 && self.todos > 0;
+        let mut text = column().flex_1().child(
+            row()
+                .gap(units(MAIN_GAP))
+                .when(self.sticker.is_some(), |d| d.pr(units(13.)))
+                .child(
+                    crate::theme::heading(ROW_NAME)
+                        .when(split_counts, |d| d.flex_1())
+                        .min_w_0()
+                        .truncate()
+                        .when(!bright, |d| {
+                            d.font_weight(FontWeight::MEDIUM).text_color(rgb(ON_KEY))
+                        })
+                        .child(highlighted(self.name.clone(), marks)),
+                )
+                .when(split_counts, |el| {
+                    el.child(count(self.documents, Icon::Doc, SESSION_DOC))
+                })
+                .when(current, |el| el.child(small().flex_none().child("Current"))),
+        );
+        let mut facts = ROW_DETAIL
+            .apply(mono(row()))
+            .gap(units(if narrow { 3. } else { 7. }))
+            .text_color(rgb(DIM))
+            .mt(units(2.));
+        if compact {
+            facts = facts
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .truncate()
+                        .child(self.detail.clone()),
+                )
+                .when_some(self.age.clone(), |d, age| {
+                    d.child(div().min_w_0().truncate().child(age))
+                });
+        } else {
+            text = text.child(
+                ROW_DETAIL
+                    .apply(mono(div()))
+                    .mt(units(1.))
+                    .text_color(rgb(DIM))
+                    .truncate()
+                    .child(if let Some((text, ranges)) = detail {
+                        highlighted(text.clone().into(), ranges)
+                    } else {
+                        highlighted(self.detail.clone(), &[])
+                    }),
+            );
+            let (label, tone) = if opening {
+                (crate::strings::OPENING, Tone::Quiet)
+            } else {
+                (self.status.0.as_str(), self.status.1)
+            };
+            let triangle = narrow && matches!(tone, Tone::Warning);
+            if triangle {
+                facts = facts.justify_end();
+            } else if narrow {
+                facts = facts.ml(units(-TILE - NAV_GAP));
+            }
+            let mut status = div().min_w_0().flex_1().truncate();
+            match tone {
+                Tone::Unread => {
+                    facts = facts.child(unread_square());
+                    status = status
+                        .text_color(rgb(BRIGHT))
+                        .font_weight(FontWeight::SEMIBOLD);
+                }
+                Tone::Warning => {
+                    status = status.text_color(rgb(GOLD)).font_weight(FontWeight::MEDIUM)
+                }
+                Tone::YourTurn => {
+                    status = status.text_color(rgb(BRIGHT)).font_weight(FontWeight::BOLD)
+                }
+                Tone::Working => {
+                    facts = facts.child(self.pulse.square());
+                    status = status.text_color(rgb(BRIGHT));
+                }
+                Tone::Failure => status = status.text_color(rgb(DANGER_ON_KEY)),
+                _ => {}
+            }
+            facts = facts.child(if triangle {
+                status
+                    .min_w(units(ICON_SIZE))
+                    .debug_selector(|| "rail-warning".into())
+                    .child(icon(Icon::Warning, GOLD))
+            } else {
+                status.child(label.to_owned())
+            });
+        }
+        if self.documents > 0 && !split_counts {
+            facts = facts.child(count(self.documents, Icon::Doc, SESSION_DOC));
+        }
+        if self.todos > 0 {
+            facts = facts.child(count(self.todos, Icon::Todo, TODO));
+        }
+        text.child(facts)
+    }
+    fn render(&self, el: Stateful<Div>, state: RowState) -> Stateful<Div> {
+        let RowState {
+            selected,
+            wide,
+            narrow,
+            current,
+            opening,
+            hit,
+            edge,
+        } = state;
+        let mut description = self.description.clone();
+        if let Some((text, _)) = hit.and_then(|m| m.detail.as_ref()) {
+            description = format!("{description}, {text}").into();
+        }
+        if current {
+            description = format!("{description}, Current").into();
+        }
+        if opening {
+            description = format!("{description}, {}", crate::strings::OPENING).into();
+        }
+        let idle = !opening && matches!(self.status.1, Tone::Idle);
+        let height = if !wide {
+            RAIL_HEIGHT
+        } else if idle && hit.is_none() {
+            IDLE_HEIGHT
+        } else {
+            NAV_HEIGHT
+        };
+        let el = el
+            .aria_selected(selected)
+            .aria_description(description.clone())
+            .tooltip(move |_, cx| cx.new(|_| Tooltip(description.clone())).into())
+            .group("session")
+            .px(units(if narrow { 6. } else { 9. }))
+            .gap(units(NAV_GAP))
+            .h(units(height))
+            .when(selected && hit.is_none(), |el| el.mb(units(STRONG_DEPTH)))
+            .bg(if selected {
+                self.selected
+            } else if hit.is_some() {
+                self.face
+            } else {
+                self.rail_face
+            })
+            .when(edge > 0., |el| {
+                el.child(
+                    div()
+                        .absolute()
+                        .bottom(units(-STRONG_DEPTH * edge))
+                        .left_0()
+                        .right_0()
+                        .h(units(STRONG_DEPTH * edge))
+                        .bg(rgb(BLUE))
+                        .rounded_b(units(RADIUS)),
+                )
+            })
+            .when(wide, |d| d.items_start().pt(units(8.)))
+            .when(!wide, |d| d.items_end().justify_center().pb(units(8.)))
+            .child(
+                self.crumb
+                    .tile(selected, idle)
+                    .when(wide, |d| d.mt(units(2.))),
+            )
+            .when_some(self.sticker.as_ref(), |d, s| d.child(s.render(false)));
+        if wide {
+            return el.child(self.facts(state, idle));
+        }
+        match self.status.1 {
+            Tone::Warning => el.child(
+                Corner {
+                    glyph: "exclamation".into(),
+                    colour: GOLD,
+                    label: String::new(),
+                }
+                .render(true),
+            ),
+            Tone::Unread => el.child(unread_square().absolute().top(units(6.)).left(units(5.))),
+            Tone::Failure => el.child(
+                icon(Icon::Failed, RED)
+                    .absolute()
+                    .top(units(2.))
+                    .left(units(2.)),
+            ),
+            _ => el,
+        }
+    }
+}
+
+fn count(n: i32, symbol: Icon, colour: u32) -> Div {
+    ROW_DETAIL
+        .apply(mono(row()))
+        .gap(units(COUNT_GAP))
+        .flex_none()
+        .text_color(rgb(DIM))
+        .debug_selector(|| format!("session-count-{n}"))
+        .child(icon(symbol, colour).size(units(ICON_SMALL)))
+        .child(n.to_string())
+}
+
+fn repository_label(session: &SessionRow, label: &str) -> SharedString {
+    let extra = editing_repos(session).skip(1).count();
+    if extra > 0 {
+        format!("{label} +{extra}").into()
+    } else {
+        label.to_owned().into()
+    }
+}
+
+fn unread_square() -> Div {
+    div().flex_none().size(units(7.)).bg(rgb(BRIGHT))
+}
+
+struct RowState<'a> {
+    selected: bool,
+    wide: bool,
+    narrow: bool,
+    current: bool,
+    opening: bool,
+    hit: Option<&'a SessionMatch>,
+    edge: f32,
+}
+
+pub struct OptionRow<'a> {
+    pub hit: &'a SessionMatch,
+    pub opening: bool,
+    pub session: Option<&'a SessionContent>,
+    pub current: bool,
+    pub index: usize,
+    pub count: usize,
+    pub selected: bool,
+}
+
+impl Control {
+    pub fn navigation(
+        id: impl Into<ElementId>,
+        session: &SessionContent,
+        selected: bool,
+        wide: bool,
+    ) -> Self {
+        Self::rail_item(
+            id,
+            session,
+            selected,
+            wide,
+            false,
+            f32::from(selected),
+            false,
+        )
+    }
+    pub(crate) fn rail_item(
+        id: impl Into<ElementId>,
+        session: &SessionContent,
+        selected: bool,
+        wide: bool,
+        narrow: bool,
+        edge: f32,
+        opening: bool,
+    ) -> Self {
+        let name = format!("{}, {}", session.name, session.status.0);
+        let mut item = Self::new(id, name, Role::Button);
+        item.hover = (!selected).then_some(session.hover);
+        item.content(|el| {
+            session.render(
+                el,
+                RowState {
+                    selected,
+                    wide,
+                    narrow,
+                    edge,
+                    opening,
+                    hit: None,
+                    current: false,
+                },
+            )
+        })
+    }
+
+    pub fn option(id: impl Into<ElementId>, option: OptionRow<'_>) -> Self {
+        let name = option
+            .session
+            .map_or_else(|| crate::strings::DASHBOARD.into(), |s| s.name.clone());
+        let mut item = Self::new(id, name, Role::ListBoxOption);
+        item.hover = (!option.selected).then(|| option.session.map_or(rgb(HOVER), |s| s.hover));
+        item.content(|el| {
+            let el = el
+                .aria_selected(option.selected)
+                .aria_position_in_set(option.index + 1)
+                .aria_size_of_set(option.count)
+                .when(option.selected, |el| {
+                    el.aria_active_descendant().bg(rgb(SESSION_SELECTED))
+                })
+                .justify_start()
+                .gap(units(NAV_GAP));
+            if let Some(session) = option.session {
+                session.render(
+                    el,
+                    RowState {
+                        selected: option.selected,
+                        wide: true,
+                        narrow: false,
+                        current: option.current,
+                        opening: option.opening,
+                        hit: Some(option.hit),
+                        edge: f32::from(option.selected),
+                    },
+                )
+            } else {
+                el.h(units(KEY_LARGE))
+                    .mb(units(9.))
+                    .justify_center()
+                    .bg(rgb(if option.selected {
+                        STANDARD.hover
+                    } else {
+                        STANDARD.face
+                    }))
+                    .shadow(vec![gpui::BoxShadow::new(
+                        px(0.),
+                        px(if option.selected {
+                            STRONG_DEPTH
+                        } else {
+                            KEY_DEPTH
+                        }),
+                        rgb(if option.selected { BLUE } else { STANDARD.edge }).into(),
+                    )])
+                    .child(icon(Icon::Dashboard, ON_KEY))
+                    .child(highlighted(
+                        crate::strings::DASHBOARD.into(),
+                        &option.hit.name,
+                    ))
+                    .when(option.current, |el| {
+                        el.aria_description("Current")
+                            .child(menu_caption().child("Current"))
+                    })
+                    .when(option.opening, |el| {
+                        el.aria_description(crate::strings::OPENING)
+                            .child(menu_caption().child(crate::strings::OPENING))
+                    })
+            }
+        })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use qrouton_rpc::v1::SessionRepo;
+
+    #[test]
+    fn idle_uses_opening_time_and_yields_to_attention_or_active_children() {
+        let start = SystemTime::UNIX_EPOCH + Duration::from_secs(12345);
+        let mut row = SessionRow {
+            opened: Some(start.into()),
+            summary: Some(AgentSummary {
+                running: true,
+                state: "idle".into(),
+                active: 3,
+                coverage: "full".into(),
+                attention: "unread".into(),
+                ..Default::default()
+            }),
+            ..Default::default()
+        };
+        let resolve = |row: &SessionRow| SessionContent::new(row, &[]);
+        assert!(matches!(resolve(&row).status.1, Tone::Unread));
+        row.summary.as_mut().unwrap().attention.clear();
+        let working = resolve(&row);
+        assert!(matches!(working.status.1, Tone::Working));
+        assert!(working.age.is_none());
+        row.summary.as_mut().unwrap().active = 1;
+        let mut idle = resolve(&row);
+        assert!(matches!(idle.status.1, Tone::Idle));
+        idle.refresh_age(SystemTime::UNIX_EPOCH);
+        assert!(idle.age.is_none());
+        for (minutes, expected) in [
+            (0, "now"),
+            (1, "1m"),
+            (59, "59m"),
+            (60, "1h"),
+            (1440, "1d"),
+            (10080, "1w"),
+            (43199, "4w"),
+            (43200, "1mo"),
+        ] {
+            let now = start + Duration::from_secs(minutes * 60);
+            assert!(idle.refresh_age(now));
+            assert_eq!(idle.age.as_deref(), Some(expected));
+            assert!(!idle.refresh_age(now));
+        }
+        row.opened = Some(SystemTime::UNIX_EPOCH.into());
+        assert!(resolve(&row).age.is_none());
+    }
+
+    #[test]
+    fn only_colliding_basenames_keep_the_owner_and_ink_follows_the_full_name() {
+        let session = |slug: &str, repos: &[&str]| SessionRow {
+            slug: slug.into(),
+            repos: repos
+                .iter()
+                .map(|name| SessionRepo {
+                    name: (*name).into(),
+                    ..Default::default()
+                })
+                .collect(),
+            ..Default::default()
+        };
+        let sessions = [
+            session("a", &["one/api", "one/docs"]),
+            session("b", &["two/api"]),
+            session("c", &["one/docs"]),
+            session("d", &[]),
+        ];
+        let rows = SessionContent::prepare(
+            &sessions,
+            &[],
+            &HashMap::from([("one/api".into(), GREEN), ("two/api".into(), PEACH)]),
+        );
+        assert_eq!(rows[0].detail.as_ref(), "one/api +1");
+        assert_eq!(rows[1].detail.as_ref(), "two/api");
+        assert_eq!(rows[2].detail.as_ref(), "docs");
+        assert_eq!(rows[3].detail.as_ref(), "d");
+        assert!(rows[0].description.contains("one/docs"));
+        assert_eq!(
+            (rows[0].crumb.ink, rows[1].crumb.ink, rows[3].crumb.ink),
+            (GREEN, PEACH, DIM)
+        );
+    }
+
+    #[test]
+    fn mirrored_crumb_keeps_the_same_cells_even_for_non_bmp_folder_names() {
+        assert_eq!(
+            Crumb::new("gpui", DIM).cells,
+            0b10101_00100_00100_10101_10101
+        );
+        assert_eq!(
+            Crumb::new("bread🍞", DIM).cells,
+            0b10001_01110_00100_01110_11011
+        );
+    }
+}

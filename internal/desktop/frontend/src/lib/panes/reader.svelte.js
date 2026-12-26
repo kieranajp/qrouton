@@ -2,16 +2,18 @@ import { untrack } from "svelte";
 
 /** Which of a pane's two views is showing. A push carries the span along with
  * the text, so only a reload — which moves the epoch — reloads the pane.
- * @param {{structured: string, doc: () => {viewportEpoch?: number}, reload: () => void}} of */
+ * @param {{structured: string, doc: () => {viewportEpoch?: number, hash?: string, focus?: number, line?: number}, reload: () => void}} of */
 export function reader({ structured, doc, reload }) {
   let mode = $state(structured);
-  let epoch = untrack(() => doc().viewportEpoch);
+  let previous = untrack(doc);
 
   $effect(() => {
-    const at = doc().viewportEpoch;
+    const next = doc();
     untrack(() => {
-      if (at === epoch) return;
-      epoch = at;
+      const old = previous;
+      previous = next;
+      if (next.viewportEpoch === old.viewportEpoch) return;
+      if (next.hash !== old.hash && next.focus === old.focus && next.line === old.line) return;
       reload();
     });
   });

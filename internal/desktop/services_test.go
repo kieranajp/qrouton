@@ -957,10 +957,13 @@ func assemblyRows() []adapterRow {
 		}},
 		{"Assembly.Create", func(t *testing.T) {
 			_, in, root := assemblyCore(t)
-			if err := (&Assembly{assembly: in.assembly}).Create(unslugged); !refusedFor(err, assembly.FieldRepos) {
+			overlay := &Assembly{assembly: in.assembly}
+			seed := pageOf(t)(overlay.Begin())
+			draft := json.RawMessage(fmt.Sprintf(`{"name":"Cleanup","entropy":%q,"prefix":"feat"}`, seed["entropy"]))
+			if err := overlay.Create(draft); !refusedFor(err, assembly.FieldRepos) {
 				t.Fatalf("Create with no editing repository = %v", err)
 			}
-			if _, err := os.Stat(filepath.Join(root, "cleanup-4f3a")); !os.IsNotExist(err) {
+			if _, err := os.Stat(filepath.Join(root, "cleanup-"+seed["entropy"].(string))); !os.IsNotExist(err) {
 				t.Fatalf("a refused Create left a session directory: %v", err)
 			}
 		}},
@@ -1571,5 +1574,21 @@ func pageOf(t *testing.T) func(json.RawMessage, error) map[string]any {
 			t.Fatal(err)
 		}
 		return got
+	}
+}
+
+func TestSettingsBridgeForwardsBothDraftAndBaselineToRejectAStaleEditor(t *testing.T) {
+	_, in, cfg, _ := settingsCore(t, Options{})
+	bridge := &Settings{settings: in.settings}
+	save := func(editor string) error {
+		body := fmt.Sprintf(`{"input":{"editor":%q,"root":%q},"baseline":{"editor":"code --wait","root":%q}}`, editor, cfg.Root, cfg.Root)
+		_, err := bridge.Save(json.RawMessage(body))
+		return err
+	}
+	if err := save("zed"); err != nil {
+		t.Fatal(err)
+	}
+	if err := save("vim"); !errors.Is(err, core.ErrSettingsChanged) || !slices.Equal(cfg.Snapshot().Editor, []string{"zed"}) {
+		t.Fatalf("stale editor save = %v, live = %v", err, cfg.Snapshot().Editor)
 	}
 }

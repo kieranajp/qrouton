@@ -177,6 +177,21 @@ func TestTermAttachStartsOnlyOnce(t *testing.T) {
 	}
 }
 
+func TestTakeoverAfterObservedProcessStopsCannotRestartIt(t *testing.T) {
+	term, state := testTerm(t, func(string, any) {}, t.TempDir(), []string{"/bin/cat"}, os.Environ())
+	if err := term.Drive(state.terminal, DefaultSize); err != nil {
+		t.Fatal(err)
+	}
+	size := state.size()
+	if size == nil {
+		t.Fatal("running conversation had no size")
+	}
+	state.stop()
+	if err := term.Drive(state.terminal, *size); err == nil || state.size() != nil {
+		t.Fatalf("takeover after stop = %v, size %v", err, state.size())
+	}
+}
+
 // A conversation is addressed by its own terminal id, so two sessions are two
 // agents rather than two views of one.
 func TestTermStartsOneProcessPerTerminal(t *testing.T) {

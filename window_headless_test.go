@@ -4,6 +4,7 @@ package main
 
 import (
 	"errors"
+	"slices"
 	"strings"
 	"testing"
 
@@ -31,6 +32,13 @@ func TestHeadlessQroutonPointsAtPossessWithoutTakingTheLaunchLock(t *testing.T) 
 func TestHeadlessOffersNothingThatNeedsAWindow(t *testing.T) {
 	if help := helpFor(t); strings.Contains(help, "--"+ticketFlag) || !strings.Contains(help, possessName) {
 		t.Errorf("help = %q", help)
+	}
+	for _, flag := range commandLine().Flags {
+		for _, name := range []string{desktopFlag, gpuiEndpointFlag} {
+			if slices.Contains(flag.Names(), name) {
+				t.Errorf("headless launcher accepts --%s", name)
+			}
+		}
 	}
 	if err := commandLine().Run([]string{appName, "stop"}); !errors.Is(err, errUnknownCommand) {
 		t.Errorf("qrouton stop = %v", err)

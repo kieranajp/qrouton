@@ -222,7 +222,7 @@
                   message={saves.get(finding.id)?.message}
                   onChoose={(choice) => choose(finding.id, choice)}
                   onNote={(note) => edit(finding.id, { note }, true)}
-                  onCommit={() => answers.commit(finding.id)} />
+                  onCommit={(explicit) => answers.commit(finding.id, explicit)} />
               {/each}
             </div>
           {/if}

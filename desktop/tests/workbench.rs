@@ -1,0 +1,2057 @@
+use qrouton_gpui::session::{DESKTOP, Session};
+use qrouton_rpc::{
+    Caller, PROTOCOL,
+    v1::{self, event::Payload},
+};
+use std::{env, path::PathBuf, sync::Arc, time::Duration};
+use tonic::Code;
+
+fn socket() -> PathBuf {
+    env::var_os("QROUTON_GPUI_SOCKET")
+        .expect("use make gpui-check")
+        .into()
+}
+
+#[tokio::test]
+async fn incompatible_protocol_stops_before_registration() {
+    let bad = Caller {
+        protocol: PROTOCOL + 1,
+        ..DESKTOP
+    };
+    let err = bad
+        .connect(&socket(), None, 0, "")
+        .await
+        .err()
+        .expect("bad protocol accepted");
+    assert_eq!(err.code(), Code::FailedPrecondition);
+    assert!(!qrouton_rpc::transient(&err));
+}
+
+#[tokio::test]
+async fn switching_sessions_leaves_other_clients_on_their_own_views() {
+    let mut left = Session::default();
+    let mut right = Session::default();
+    let mut a = left.connect(&socket()).await.unwrap();
+    let mut b = right.connect(&socket()).await.unwrap();
+    assert!(left.view.chrome.slug.is_empty());
+    let mut slugs: Vec<_> = left
+        .view
+        .chrome
+        .sessions
+        .iter()
+        .map(|row| row.slug.as_str())
+        .collect();
+    slugs.sort_unstable();
+    assert_eq!(slugs, ["harbour", "orchard"]);
+
+    let stale = a.snapshot(None).await.unwrap();
+    right.show(&mut b, "harbour".into()).await.unwrap();
+    for slug in ["harbour", "orchard"] {
+        left.show(&mut a, slug.into()).await.unwrap();
+        assert_eq!(left.view.chrome.slug, slug);
+        assert_eq!(left.view.surfaces.session, slug);
+        let tab = left.view.surfaces.tabs.first().unwrap();
+        assert!(tab.pinned);
+        assert_eq!(tab.label, "Overview");
+        assert_eq!(left.view.selected_tab(), Some(tab.id.as_str()));
+    }
+    assert_eq!(
+        b.snapshot(None).await.unwrap().chrome.unwrap().slug,
+        "harbour"
+    );
+    let rejected = left.show(&mut a, "missing".into()).await.unwrap_err();
+    assert_eq!(rejected.code(), Code::NotFound);
+    assert_eq!(left.view.chrome.slug, "orchard");
+    assert!(
+        !left
+            .apply(
+                &mut a,
+                v1::Event {
+                    seq: stale.seq,
+                    payload: stale.chrome.map(Payload::Chrome),
+                }
+            )
+            .await
+            .unwrap()
+    );
+    assert_eq!(left.view.chrome.slug, "orchard");
+    let id = a.identity.clone();
+    assert_eq!(id.protocol, PROTOCOL);
+    assert!(!id.build.is_empty());
+    drop(a);
+    let resumed = left.connect(&socket()).await.unwrap();
+    assert_eq!(resumed.identity.id(), id.id());
+    assert_eq!(left.view.chrome.slug, "orchard");
+
+    drop(resumed);
+    let other: PathBuf = env::var_os("QROUTON_GPUI_OTHER").unwrap().into();
+    let mut existing = Session::default();
+    let mut another = existing.connect(&other).await.unwrap();
+    existing.show(&mut another, "orchard".into()).await.unwrap();
+    let replacement = left.connect(&other).await.unwrap();
+    assert_ne!(replacement.identity.instance, id.instance);
+    assert!(left.view.chrome.slug.is_empty());
+    assert!(left.view.chrome.terminal.is_empty());
+    assert!(left.view.surfaces.tabs.is_empty());
+    assert_eq!(
+        b.snapshot(None).await.unwrap().chrome.unwrap().slug,
+        "harbour"
+    );
+}
+
+#[tokio::test]
+async fn snapshot_discards_stale_view_updates_but_keeps_sequence_gaps_and_resync() {
+    let mut left = Session::default();
+    let mut resumed = left.connect(&socket()).await.unwrap();
+    let before = resumed.snapshot(None).await.unwrap().seq;
+    left.show(&mut resumed, "orchard".into()).await.unwrap();
+    let covered = resumed.snapshot(None).await.unwrap().seq;
+    let mut fields = left.view.chrome.clone();
+    fields.activity = "fresh".into();
+    let event = |seq, payload| v1::Event {
+        seq,
+        payload: Some(payload),
+    };
+    assert!(
+        !left
+            .apply(
+                &mut resumed,
+                event(before, Payload::Chrome(Default::default()))
+            )
+            .await
+            .unwrap()
+    );
+    assert_eq!(left.view.chrome.slug, "orchard");
+    let gap = covered + 1_000_000;
+    assert!(
+        left.apply(&mut resumed, event(gap, Payload::Chrome(fields)))
+            .await
+            .unwrap()
+    );
+    assert_eq!(left.view.chrome.activity, "fresh");
+    assert!(
+        left.apply(&mut resumed, event(0, Payload::Resync(v1::Resync {})))
+            .await
+            .unwrap()
+    );
+    assert_ne!(left.view.chrome.activity, "fresh");
+    drop(resumed);
+    let mut resumed = left.connect(&socket()).await.unwrap();
+    assert_eq!(resumed.after_seq, gap);
+    // A cursor ahead of the daemon forces Resync only if it reached Subscribe.
+    let response = tokio::time::timeout(Duration::from_secs(3), resumed.stream.message())
+        .await
+        .unwrap()
+        .unwrap()
+        .unwrap();
+    assert!(matches!(
+        response.event.unwrap().payload,
+        Some(Payload::Resync(_))
+    ));
+}
+
+#[tokio::test]
+async fn expired_client_gets_a_new_identity_and_keeps_its_session() {
+    let mut session = Session::default();
+    session.view.mode = Mode::Fixture;
+    let mut conn = session.connect(&socket()).await.unwrap();
+    session.show(&mut conn, "orchard".into()).await.unwrap();
+    let old = conn.identity.clone();
+    // A resumed window recovers its private zoom. A new identity starts at the configured size.
+    let initial = session.view.ui_scale.unwrap();
+    session
+        .adjust_scale(&mut conn, qrouton_gpui::session::Zoom::In)
+        .await
+        .unwrap();
+    assert_eq!(session.view.ui_scale, Some(initial));
+    drop(conn);
+    let same = session.connect(&socket()).await.unwrap();
+    assert_eq!(same.identity.id(), old.id());
+    assert!(session.view.ui_scale.is_some_and(|s| s > initial));
+    drop(same);
+    tokio::time::sleep(Duration::from_secs(u64::from(old.grace_seconds) + 1)).await;
+    let resumed = session.connect(&socket()).await.unwrap();
+    assert_ne!(resumed.identity.id(), old.id());
+    assert_eq!(resumed.identity.instance, old.instance);
+    assert_eq!(session.view.ui_scale, Some(initial));
+    assert_eq!(session.view.chrome.slug, "orchard");
+}
+
+use qrouton_gpui::{
+    session::{
+        Action, Choice, ChoiceResult, Commands, Endpoint, Mode, Slot, State, View, channels,
+    },
+    terminal::{Size, Target},
+};
+use qrouton_rpc::v1::{
+    terminal_service_client::TerminalServiceClient, window_service_client::WindowServiceClient,
+};
+use tokio::{sync::watch, task::JoinHandle, time::timeout};
+
+struct Desktop {
+    commands: Commands,
+    views: watch::Receiver<Arc<View>>,
+    worker: JoinHandle<()>,
+}
+
+impl Desktop {
+    async fn dashboard(socket: &str, mode: Mode) -> Self {
+        Self::connect(PathBuf::from(env::var_os(socket).unwrap()), mode).await
+    }
+
+    async fn connect(path: impl Into<Endpoint>, mode: Mode) -> Self {
+        let (commands, views, task) = channels(path.into(), mode);
+        let mut desktop = Self {
+            commands,
+            views,
+            worker: tokio::spawn(task),
+        };
+        let view = desktop.wait(|_| true).await;
+        assert!(view.chrome.slug.is_empty());
+        desktop
+    }
+
+    async fn choose(&mut self, slug: &str) -> View {
+        let mut view = self.views.borrow().as_ref().clone();
+        self.commands
+            .choices
+            .send_replace(Choice::next(&mut view, Some(slug.into())));
+        self.wait(|v| v.selection == view.selection).await
+    }
+
+    async fn open(socket: &str, slug: &str) -> Self {
+        let mut desktop = Self::dashboard(socket, Mode::Fixture).await;
+        desktop.choose(slug).await;
+        desktop
+            .wait(|v| v.chrome.slug == slug && text(v).contains("started "))
+            .await;
+        desktop
+    }
+
+    async fn wait(&mut self, ready: impl Fn(&View) -> bool) -> View {
+        let view = timeout(
+            Duration::from_secs(12),
+            self.views.wait_for(|v| {
+                if let State::Error(e) = &v.status {
+                    panic!("{e}");
+                }
+                matches!(v.status, State::Connected) && ready(v)
+            }),
+        )
+        .await
+        .expect("timed out waiting for desktop")
+        .unwrap();
+        view.as_ref().clone()
+    }
+
+    fn send(&self, action: Action) {
+        assert!(self.commands.send(&self.views.borrow(), action));
+    }
+
+    fn target(&self) -> Target {
+        self.views.borrow().current().unwrap().target.clone()
+    }
+
+    async fn shutdown(self) {
+        self.commands.shutdown();
+        timeout(Duration::from_secs(2), self.worker)
+            .await
+            .unwrap()
+            .unwrap();
+    }
+}
+
+fn text(view: &View) -> String {
+    view.current()
+        .map(|pane| pane.screen.lock().unwrap().text())
+        .unwrap_or_default()
+}
+
+#[tokio::test]
+async fn dashboard_leaves_saved_sessions_unloaded_until_selected() {
+    const SOCKET: &str = "QROUTON_GPUI_IDLE";
+    let mut observer = Desktop::dashboard(SOCKET, Mode::Normal).await;
+    let mut loader = Session::default();
+    let mut conn = loader
+        .connect(&PathBuf::from(env::var_os(SOCKET).unwrap()))
+        .await
+        .unwrap();
+    assert_eq!(
+        conn.snapshot(Some("harbour".into()))
+            .await
+            .unwrap_err()
+            .code(),
+        Code::NotFound
+    );
+    let opened = observer.choose("harbour").await;
+    assert!(matches!(opened.choice, Some(ChoiceResult::Opened)));
+    observer.wait(|v| text(v).contains("started ")).await;
+    let target = observer.target();
+    assert_ne!(target.generation, 0);
+    observer.shutdown().await;
+    let listed = WindowServiceClient::new(conn.channel.clone())
+        .list_terminals(conn.identity.request(v1::ListTerminalsRequest {
+            session: "harbour".into(),
+        }))
+        .await
+        .unwrap()
+        .into_inner();
+    assert_eq!(listed.terminals.len(), 1);
+    assert_eq!(listed.terminals[0].lifetime, target.lifetime);
+    assert!(listed.terminals[0].size.is_some());
+}
+
+#[tokio::test]
+async fn switching_focus_keeps_both_visible_grants_and_sizes_until_takeover_or_hide() {
+    const SOCKET: &str = "QROUTON_GPUI_FOCUS";
+    let mut owner = Desktop::open(SOCKET, "orchard").await;
+    let overview = owner.views.borrow().selected_tab().unwrap().to_owned();
+    let agent = owner.target();
+    owner.send(Action::NewShell);
+    owner
+        .wait(|v| v.active != agent.id && text(v).contains("shell "))
+        .await;
+    let shell = owner.target();
+    let path: PathBuf = env::var_os(SOCKET).unwrap().into();
+    let other = DESKTOP.connect(&path, None, 0, "orchard").await.unwrap();
+    let mut api = TerminalServiceClient::new(other.channel.clone());
+    for target in [&agent, &shell] {
+        api.attach(other.identity.request(v1::AttachRequest {
+            terminal_id: target.id.clone(),
+            lifetime: target.lifetime.clone(),
+            ..Default::default()
+        }))
+        .await
+        .unwrap();
+    }
+    let small = Size { cols: 36, rows: 18 };
+    let request = |target: &Target, takeover| {
+        other.identity.request(v1::AcquireControlRequest {
+            terminal_id: target.id.clone(),
+            lifetime: target.lifetime.clone(),
+            size: Some(small.into()),
+            takeover,
+        })
+    };
+    let sized = |v: &View, target: &Target, size| {
+        v.panes
+            .iter()
+            .any(|p| p.target == *target && p.screen.lock().unwrap().size == size)
+    };
+    for cols in [71, 98] {
+        let left = Size { cols, rows: 30 };
+        let right = Size {
+            cols: cols - 23,
+            rows: 28,
+        };
+        owner.commands.resize(Slot::Agent, agent.clone(), left);
+        owner.commands.resize(Slot::Shell, shell.clone(), right);
+        owner
+            .wait(|v| sized(v, &agent, left) && sized(v, &shell, right))
+            .await;
+        for focus in [&agent, &shell, &agent] {
+            owner.send(Action::Activate(focus.clone()));
+            let view = owner.wait(|v| v.active == focus.id).await;
+            assert!(sized(&view, &agent, left) && sized(&view, &shell, right));
+            for target in [&agent, &shell] {
+                assert_eq!(
+                    api.acquire_control(request(target, false))
+                        .await
+                        .unwrap_err()
+                        .code(),
+                    Code::AlreadyExists
+                );
+            }
+        }
+    }
+    api.acquire_control(request(&shell, true)).await.unwrap();
+    owner
+        .wait(|v| {
+            v.panes.iter().any(|p| {
+                p.target.id == shell.id && !p.writable() && p.screen.lock().unwrap().size == small
+            })
+        })
+        .await;
+    owner
+        .commands
+        .resize(Slot::Shell, shell.clone(), Size::default());
+    let observer = owner
+        .views
+        .borrow()
+        .panes
+        .iter()
+        .find(|p| p.target.id == shell.id)
+        .unwrap()
+        .target
+        .clone();
+    owner.send(Action::Activate(observer.clone()));
+    owner.wait(|v| v.active == shell.id).await;
+    owner.send(Action::Click(observer));
+    owner
+        .wait(|v| v.current().is_some_and(|p| p.writable()))
+        .await;
+    owner.send(Action::Activate(agent.clone()));
+    owner.wait(|v| v.active == agent.id).await;
+    owner.send(Action::Select(overview));
+    let hidden = owner.wait(|v| v.panes.len() == 1).await;
+    assert_eq!(hidden.current().unwrap().target, agent);
+    api.acquire_control(request(&shell, false)).await.unwrap();
+    assert_eq!(
+        api.acquire_control(request(&agent, false))
+            .await
+            .unwrap_err()
+            .code(),
+        Code::AlreadyExists
+    );
+    owner.shutdown().await;
+    api.acquire_control(request(&agent, false)).await.unwrap();
+}
+
+#[tokio::test]
+async fn closing_a_second_window_returns_control_without_restarting_the_provider() {
+    const SOCKET: &str = "QROUTON_GPUI_HANDOFF";
+    let mut owner = Desktop::dashboard(SOCKET, Mode::Normal).await;
+    owner.choose("harbour").await;
+    owner.wait(|v| text(v).contains("started ")).await;
+    let driver = owner.target();
+    let pid: u32 = text(&owner.views.borrow())
+        .split_whitespace()
+        .nth(1)
+        .unwrap()
+        .parse()
+        .unwrap();
+    let mut guest = Desktop::dashboard(SOCKET, Mode::Normal).await;
+    guest.choose("harbour").await;
+    guest
+        .wait(|v| text(v).contains(&format!("started {pid}")))
+        .await;
+    let watching = guest.target();
+    assert_eq!(watching.generation, 0);
+    assert_eq!(owner.target(), driver);
+    guest.send(Action::Click(watching));
+    guest.wait(|v| v.current().unwrap().writable()).await;
+    owner.wait(|v| !v.current().unwrap().writable()).await;
+    let first = guest.target();
+    assert_eq!(first.generation, driver.generation + 1);
+    owner.send(Action::Write(driver, b"stale\r".to_vec()));
+    owner.wait(|v| v.notice.is_some()).await;
+    guest.send(Action::Write(first, b"handoff\r".to_vec()));
+    let output = owner
+        .wait(|v| text(v).contains(&format!("child {pid} received handoff")))
+        .await;
+    assert!(!text(&output).contains("stale"));
+    guest.shutdown().await;
+
+    owner.send(Action::Activate(owner.target()));
+    owner.wait(|v| v.current().unwrap().writable()).await;
+    let mut reopened = Desktop::dashboard(SOCKET, Mode::Normal).await;
+    reopened.choose("harbour").await;
+    reopened
+        .wait(|v| text(v).contains("received handoff"))
+        .await;
+    assert_eq!(reopened.target().generation, 0);
+    owner.send(Action::Write(owner.target(), b"returned\r".to_vec()));
+    reopened
+        .wait(|v| text(v).contains(&format!("child {pid} received returned")))
+        .await;
+    reopened.shutdown().await;
+    owner.shutdown().await;
+}
+
+fn forward(path: &std::path::Path) -> (PathBuf, JoinHandle<()>) {
+    use tokio::net::{UnixListener, UnixStream};
+    let relay = path.with_extension("relay.grpc");
+    let listener = UnixListener::bind(&relay).unwrap();
+    let host = path.to_owned();
+    let bridge = tokio::spawn(async move {
+        let (mut client, _) = listener.accept().await.unwrap();
+        let mut daemon = UnixStream::connect(host).await.unwrap();
+        let _ = tokio::io::copy_bidirectional(&mut client, &mut daemon).await;
+    });
+    (relay, bridge)
+}
+
+#[tokio::test]
+async fn replacement_socket_discards_drafts_and_requires_explicit_resume() {
+    let path = PathBuf::from(env::var_os("QROUTON_GPUI_REPLACE").unwrap());
+    let (relay, bridge) = forward(&path);
+    let endpoint = Endpoint::launched(relay.clone(), Some("startup notice".into())).unwrap();
+    let mut client = Desktop::connect(endpoint, Mode::Normal).await;
+    assert_eq!(
+        client.views.borrow().notice.as_deref(),
+        Some("startup notice")
+    );
+    client.choose("harbour").await;
+    let live = client.wait(|v| text(v).contains("started ")).await;
+    let old = client.target();
+    assert!(live.current().unwrap().writable());
+    client.send(Action::Write(old.clone(), b"old draft".to_vec()));
+    client.wait(|v| text(v).contains("old draft")).await;
+    let replacement = PathBuf::from(env::var_os("QROUTON_GPUI_NEXT").unwrap());
+    std::fs::remove_file(&relay).unwrap();
+    std::os::unix::fs::symlink(&replacement, path.with_extension("grpc.next.grpc")).unwrap();
+    bridge.abort();
+    let dashboard = timeout(
+        Duration::from_secs(8),
+        client
+            .views
+            .wait_for(|v| v.epoch > live.epoch && matches!(v.status, State::Connected)),
+    )
+    .await
+    .unwrap()
+    .unwrap()
+    .clone();
+    assert!(
+        dashboard.chrome.slug.is_empty()
+            && dashboard.panes.is_empty()
+            && dashboard.surfaces.tabs.is_empty()
+    );
+    assert_eq!(
+        dashboard.notice.as_deref(),
+        Some(qrouton_gpui::strings::REPLACED)
+    );
+    let mut inspector = DESKTOP.connect(&replacement, None, 0, "").await.unwrap();
+    assert_eq!(
+        inspector
+            .snapshot(Some("harbour".into()))
+            .await
+            .unwrap_err()
+            .code(),
+        Code::NotFound
+    );
+    client.choose("harbour").await;
+    client.wait(|v| text(v).contains("started ")).await;
+    assert_ne!(client.target().lifetime, old.lifetime);
+    assert!(
+        client
+            .commands
+            .send(&live, Action::Write(old, b"late".to_vec()))
+    );
+    let mut stale = client.views.borrow().as_ref().clone();
+    stale.epoch = live.epoch;
+    assert!(client.commands.send(&stale, Action::NewShell));
+    client.send(Action::Write(client.target(), b"fresh\r".to_vec()));
+    let output = client.wait(|v| text(v).contains("received fresh")).await;
+    assert_eq!(output.surfaces.tabs.len(), 1);
+    assert!(!text(&output).contains("old draft") && !text(&output).contains("late"));
+    client.shutdown().await;
+}
+
+#[tokio::test]
+async fn retry_during_grace_releases_the_retained_grant_and_resumes_as_observer() {
+    const SOCKET: &str = "QROUTON_GPUI_RETRY";
+    let mut owner = Desktop::open(SOCKET, "harbour").await;
+    let path = PathBuf::from(env::var_os(SOCKET).unwrap());
+    let (relay, bridge) = forward(&path);
+    let mut guest = Desktop::connect(relay.clone(), Mode::Normal).await;
+    guest.choose("harbour").await;
+    guest.wait(|v| text(v).contains("started ")).await;
+    guest.send(Action::Click(guest.target()));
+    guest.wait(|v| v.current().unwrap().writable()).await;
+    owner.wait(|v| !v.current().unwrap().writable()).await;
+    let previous = guest.target();
+    bridge.abort();
+    let mut offline = timeout(
+        Duration::from_secs(5),
+        guest
+            .views
+            .wait_for(|v| matches!(v.status, State::Error(_))),
+    )
+    .await
+    .unwrap()
+    .unwrap()
+    .as_ref()
+    .clone();
+    std::fs::remove_file(&relay).unwrap();
+    std::os::unix::fs::symlink(path, relay).unwrap();
+    guest
+        .commands
+        .choices
+        .send_replace(Choice::next(&mut offline, None));
+    timeout(
+        Duration::from_secs(10),
+        guest.views.wait_for(|v| v.epoch > offline.epoch),
+    )
+    .await
+    .unwrap()
+    .unwrap();
+    guest
+        .wait(|v| v.current().is_some_and(|p| p.ready()) && text(v).contains("started "))
+        .await;
+    assert_eq!(guest.target().lifetime, previous.lifetime);
+    assert_eq!(guest.target().generation, 0);
+    owner.send(Action::Activate(owner.target()));
+    owner.wait(|v| v.current().unwrap().writable()).await;
+    guest.shutdown().await;
+    owner.shutdown().await;
+}
+
+const TERMINALS: &str = "QROUTON_GPUI_TERMINALS";
+
+#[tokio::test]
+async fn ordinary_input_takes_control_once_and_fences_old_bursts_on_the_same_child() {
+    let mut owner = Desktop::open(TERMINALS, "harbour").await;
+    let driver = owner.target();
+    assert_ne!(driver.generation, 0);
+    let initial = text(&owner.views.borrow());
+    let pid = initial
+        .split_whitespace()
+        .nth(1)
+        .unwrap()
+        .parse::<u32>()
+        .unwrap();
+    let dimensions = Size { cols: 83, rows: 23 };
+    owner
+        .commands
+        .resize(Slot::Agent, driver.clone(), dimensions);
+    owner
+        .wait(|v| v.current().unwrap().screen.lock().unwrap().size == dimensions)
+        .await;
+    let mut observer = Desktop::open(TERMINALS, "harbour").await;
+    let watching = observer.target();
+    assert_eq!(watching.generation, 0);
+    assert_eq!(watching.lifetime, driver.lifetime);
+    let path: PathBuf = env::var_os(TERMINALS).unwrap().into();
+    let mut monitor = DESKTOP.connect(&path, None, 0, "harbour").await.unwrap();
+    TerminalServiceClient::new(monitor.channel.clone())
+        .attach(monitor.identity.request(v1::AttachRequest {
+            terminal_id: driver.id.clone(),
+            lifetime: driver.lifetime.clone(),
+            ..Default::default()
+        }))
+        .await
+        .unwrap();
+    owner.send(Action::Write(driver.clone(), b"before resize\r".to_vec()));
+    observer
+        .wait(|v| text(v).contains("received before resize"))
+        .await;
+    let dimensions = Size { cols: 86, rows: 25 };
+    owner
+        .commands
+        .resize(Slot::Agent, driver.clone(), dimensions);
+    observer
+        .wait(|v| v.current().unwrap().screen.lock().unwrap().size == dimensions)
+        .await;
+    let size = Size { cols: 39, rows: 11 };
+    observer
+        .commands
+        .resize(Slot::Agent, watching.clone(), size);
+    observer.send(Action::Activate(watching.clone()));
+    owner.send(Action::Write(driver.clone(), b"or".to_vec()));
+    owner.send(Action::Write(driver.clone(), b"dered\r".to_vec()));
+    let output = observer
+        .wait(|v| text(v).contains(&format!("child {pid} received ordered")))
+        .await;
+    assert_eq!(output.current().unwrap().target, watching);
+    // A slow observer must parse the first line at 83 columns and the next at 86.
+    let mut slow = qrouton_gpui::terminal::Terminal::new(
+        driver.id.clone(),
+        driver.lifetime.clone(),
+        Size::default(),
+    );
+    timeout(Duration::from_secs(3), async {
+        let mut saw_first = false;
+        loop {
+            let item = monitor.stream.message().await.unwrap().unwrap();
+            match item.event.and_then(|event| event.payload) {
+                Some(Payload::TerminalControl(control)) => slow.control(&control),
+                Some(Payload::TerminalOutput(out)) => {
+                    slow.output(&out);
+                    let screen = slow.pane.screen.lock().unwrap();
+                    if !saw_first && screen.text().contains("received before resize") {
+                        assert_eq!(screen.size.cols, 83);
+                        saw_first = true;
+                    }
+                    if screen.text().contains("received ordered") {
+                        assert!(saw_first);
+                        assert_eq!(screen.size, dimensions);
+                        break;
+                    }
+                }
+                _ => (),
+            }
+        }
+    })
+    .await
+    .unwrap();
+    let listed = WindowServiceClient::new(monitor.channel.clone())
+        .list_terminals(monitor.identity.request(v1::ListTerminalsRequest {
+            session: "harbour".into(),
+        }))
+        .await
+        .unwrap()
+        .into_inner();
+    let terminal = listed
+        .terminals
+        .iter()
+        .find(|t| t.terminal_id == driver.id)
+        .unwrap();
+    assert_eq!(terminal.size, Some(dimensions.into()));
+
+    for bytes in [b"f".as_slice(), b"ir", b"st", b"\r"] {
+        observer.send(Action::Write(watching.clone(), bytes.to_vec()));
+    }
+    owner
+        .wait(|v| text(v).contains("received first") && !v.current().unwrap().writable())
+        .await;
+    let acquired = observer.target();
+    assert_eq!(acquired.generation, driver.generation + 1);
+    let watch_owner = owner.target();
+    owner.send(Action::Click(watch_owner.clone()));
+    owner.wait(|v| v.current().unwrap().writable()).await;
+    observer.wait(|v| !v.current().unwrap().writable()).await;
+    observer.send(Action::Write(
+        watching.clone(),
+        b"stale observer\r".to_vec(),
+    ));
+    observer.send(Action::Write(acquired, b"stale driver\r".to_vec()));
+    observer.wait(|v| v.notice.is_some()).await;
+    owner.send(Action::Write(watch_owner, b"returned\r".to_vec()));
+    let output = observer
+        .wait(|v| text(v).contains("received returned"))
+        .await;
+    assert!(!text(&output).contains("stale"));
+    assert_eq!(text(&output).matches("received first").count(), 1);
+    owner.shutdown().await;
+    observer.send(Action::Activate(observer.target()));
+    observer.wait(|v| v.current().unwrap().writable()).await;
+    assert!(observer.target().generation > driver.generation);
+    observer.shutdown().await;
+
+    let mut reopened = Desktop::open(TERMINALS, "harbour").await;
+    assert!(text(&reopened.views.borrow()).contains("received ordered"));
+    reopened.send(Action::Write(reopened.target(), b"again\r".to_vec()));
+    reopened
+        .wait(|v| text(v).contains(&format!("child {pid} received again")))
+        .await;
+    reopened.shutdown().await;
+
+    let mut replacement = Desktop::open("QROUTON_GPUI_OTHER", "harbour").await;
+    let current = replacement.target();
+    assert_ne!(current.lifetime, driver.lifetime);
+    replacement.send(Action::Write(
+        Target {
+            lifetime: driver.lifetime,
+            ..current
+        },
+        b"wrong\r".to_vec(),
+    ));
+    replacement.wait(|v| v.notice.is_some()).await;
+    replacement.shutdown().await;
+}
+
+#[tokio::test]
+async fn paced_shell_reaches_the_last_byte_before_exit_and_only_explicit_close_removes_it() {
+    let mut client = Desktop::open(TERMINALS, "orchard").await;
+    let overview = client.views.borrow().selected_tab().unwrap().to_owned();
+    client.send(Action::NewShell);
+    client
+        .wait(|v| v.active != v.chrome.terminal && text(v).contains("shell "))
+        .await;
+    let shell = client.target();
+    let path: PathBuf = env::var_os(TERMINALS).unwrap().into();
+    let mut monitor = DESKTOP.connect(&path, None, 0, "orchard").await.unwrap();
+    let mut api = TerminalServiceClient::new(monitor.channel.clone());
+    api.attach(monitor.identity.request(v1::AttachRequest {
+        terminal_id: shell.id.clone(),
+        lifetime: shell.lifetime.clone(),
+        acks: true,
+        ..Default::default()
+    }))
+    .await
+    .unwrap();
+    client.send(Action::Write(
+        shell.clone(),
+        b"exec /bin/sh ./burst.sh\r".to_vec(),
+    ));
+    let (mut asks, mut bytes, mut small) = (0, 0, 0);
+    timeout(Duration::from_secs(15), async {
+        loop {
+            let item = monitor.stream.message().await.unwrap().unwrap();
+            match item.event.and_then(|e| e.payload) {
+                Some(Payload::TerminalOutput(out)) if out.terminal_id == shell.id => {
+                    bytes += out.data.len();
+                    if !out.replay && out.data.is_empty() {
+                        asks += 1;
+                    } else if out.data.len() < 64 {
+                        small += 1;
+                    }
+                    if out.data.is_empty() || out.data.len() >= 64 {
+                        api.ack(monitor.identity.request(v1::AckRequest {
+                            terminal_id: out.terminal_id,
+                            lifetime: out.lifetime,
+                            offset: out.offset + out.data.len() as u64,
+                        }))
+                        .await
+                        .unwrap();
+                    }
+                }
+                Some(Payload::TerminalExit(e)) if e.terminal_id == shell.id => break,
+                _ => (),
+            }
+        }
+    })
+    .await
+    .unwrap();
+    assert!(
+        asks > 0 && bytes > 128 * 1024 && small > 256,
+        "{asks} requests, {bytes} bytes, {small} small packets"
+    );
+    let done = client
+        .wait(|v| v.current().is_some_and(|p| p.exit == Some(7)))
+        .await;
+    assert!(text(&done).contains("last line of burst"));
+    client.send(Action::Select(overview.clone()));
+    client.wait(|v| v.active == v.chrome.terminal).await;
+    client.send(Action::Select(shell.id.clone()));
+    client
+        .wait(|v| v.active == shell.id && text(v).contains("last line of burst"))
+        .await;
+    client.shutdown().await;
+    let mut reopened = Desktop::open(TERMINALS, "orchard").await;
+    assert!(reopened.views.borrow().can_close(&shell.id));
+    reopened.send(Action::Close(shell.id.clone()));
+    let left = reopened.wait(|v| !v.can_close(&shell.id)).await;
+    assert_eq!(left.selected_tab(), Some(overview.as_str()));
+    assert_eq!(left.surfaces.tabs.len(), 1);
+    reopened.shutdown().await;
+}
+
+fn plan_path(view: &View) -> String {
+    view.chrome
+        .documents
+        .iter()
+        .find(|doc| doc.id == "P1")
+        .unwrap()
+        .path
+        .clone()
+}
+
+fn diff_id(view: &View) -> Option<&str> {
+    view.documents
+        .iter()
+        .find(|(_, doc)| doc.format == "diff")
+        .map(|(id, _)| id.as_str())
+}
+
+#[tokio::test]
+async fn nested_agent_activity_and_repository_roles_survive_a_snapshot() {
+    const SOCKET: &str = "QROUTON_GPUI_TREE";
+    let mut client = Desktop::open(SOCKET, "harbour").await;
+    let active = client
+        .wait(|v| {
+            v.tree
+                .nodes
+                .iter()
+                .any(|node| node.id == "retry" && node.parent == "refunds")
+        })
+        .await;
+    assert_eq!(active.tree.provider, "codex");
+    assert!(active.chrome.documents.iter().any(|doc| doc.id == "R1"));
+    assert!(
+        active
+            .chrome
+            .repos
+            .iter()
+            .any(|r| r.role == "editing" && r.name.ends_with("billing"))
+    );
+    assert!(
+        active
+            .chrome
+            .repos
+            .iter()
+            .any(|r| r.role == "reference" && r.name.ends_with("gateway"))
+    );
+    let mut observer = Desktop::dashboard(SOCKET, Mode::Normal).await;
+    let snapshot = observer.choose("harbour").await;
+    assert!(
+        snapshot
+            .tree
+            .nodes
+            .iter()
+            .any(|node| node.id == "retry" && node.parent == "refunds")
+    );
+    let rejected = observer.choose("missing").await;
+    assert_eq!(rejected.chrome.slug, "harbour");
+    assert!(matches!(rejected.choice, Some(ChoiceResult::Rejected(_))));
+    assert_eq!(
+        rejected.current().unwrap().target,
+        snapshot.current().unwrap().target
+    );
+    assert_eq!(rejected.surfaces.session, "harbour");
+    let dashboard = observer.choose("").await;
+    assert!(
+        dashboard.tree.nodes.is_empty()
+            && dashboard.surfaces.tabs.is_empty()
+            && dashboard.documents.is_empty()
+    );
+    observer.shutdown().await;
+    client.shutdown().await;
+}
+
+#[tokio::test]
+async fn two_views_share_tab_order_and_close_but_keep_their_own_selection() {
+    const SOCKET: &str = "QROUTON_GPUI_TABS";
+    let mut left = Desktop::open(SOCKET, "harbour").await;
+    let mut right = Desktop::open(SOCKET, "harbour").await;
+    let initial = left.wait(|v| diff_id(v).is_some()).await;
+    let diff = diff_id(&initial).unwrap().to_owned();
+    left.send(Action::Select(diff.clone()));
+    left.wait(|v| v.selected_tab() == Some(&diff)).await;
+    right.send(Action::OpenDocument(plan_path(&initial), None));
+    let opened = right
+        .wait(|v| {
+            v.selected_tab().is_some_and(|id| {
+                v.documents
+                    .get(id)
+                    .is_some_and(|doc| doc.source == plan_path(&initial))
+            })
+        })
+        .await;
+    let plan = opened.selected_tab().unwrap().to_owned();
+    right.send(Action::Reorder(plan.clone(), 1));
+    let shared = left
+        .wait(|v| v.surfaces.tabs.get(1).is_some_and(|t| t.id == plan))
+        .await;
+    assert!(shared.surfaces.tabs[0].pinned);
+    assert_eq!(shared.selected_tab(), Some(diff.as_str()));
+    assert_eq!(shared.active, shared.chrome.terminal);
+    left.send(Action::Close(plan.clone()));
+    let closed = right.wait(|v| !v.can_close(&plan)).await;
+    assert_ne!(closed.selected_tab(), Some(plan.as_str()));
+    assert!(!closed.documents.contains_key(&plan));
+    left.shutdown().await;
+    right.shutdown().await;
+}
+
+#[tokio::test]
+async fn ordered_document_updates_keep_per_client_positions_and_ignore_late_content() {
+    const SOCKET: &str = "QROUTON_GPUI_DOCUMENT";
+    let mut client = Desktop::open(SOCKET, "harbour").await;
+    let path = plan_path(&client.views.borrow());
+    client.send(Action::OpenDocument(path.clone(), Some(3)));
+    let opened = client
+        .wait(|v| {
+            v.selected_tab()
+                .is_some_and(|id| v.documents.get(id).is_some_and(|doc| doc.line == 3))
+        })
+        .await;
+    let id = opened.selected_tab().unwrap().to_owned();
+    let mut observer = Desktop::open(SOCKET, "harbour").await;
+    observer.send(Action::OpenDocument(path.clone(), Some(7)));
+    observer
+        .wait(|v| v.documents.get(&id).is_some_and(|doc| doc.line == 7))
+        .await;
+    client.send(Action::OpenDocument(path.clone(), Some(5)));
+    client
+        .wait(|v| {
+            v.documents[&id].line == 5 && v.documents[&id].focus > opened.documents[&id].focus
+        })
+        .await;
+    let socket = PathBuf::from(env::var_os(SOCKET).unwrap());
+    let file = socket
+        .parent()
+        .unwrap()
+        .join("harbour")
+        .join("thoughts/shared/plans/P1-refunds.md");
+    let provider = text(&client.wait(|v| text(v).contains("PASS")).await);
+    let plan = "# Revised plan\n\n## Phase 3b — First\n### Verify\n- [ ] One\n## Phase 4b — Second\n### Verify\n- [ ] Two\n";
+    std::fs::write(&file, plan).unwrap();
+    client.wait(|v| v.documents[&id].text == plan).await;
+    observer.wait(|v| v.documents[&id].text == plan).await;
+    let met = plan.replacen("[ ]", "[x]", 1);
+    std::fs::write(file, &met).unwrap();
+    let revised = client.wait(|v| v.documents[&id].text == met).await;
+    let other = observer.wait(|v| v.documents[&id].text == met).await;
+    assert_eq!(revised.documents[&id].line, 5);
+    assert_eq!(other.documents[&id].line, 7);
+    for (view, phase) in [(&revised, "3b"), (&other, "4b")] {
+        let d = &view.documents[&id];
+        let a = qrouton_gpui::artifacts::Artifact::parse(d);
+        assert!(
+            a.sections
+                .iter()
+                .any(|s| s.phase.as_deref() == Some(phase)
+                    && s.lines.contains(&(d.line as usize - 1)))
+        );
+        assert_eq!(a.sections[0].met, 1);
+        assert_eq!(text(view), provider);
+    }
+    let mut reader = Session::default();
+    let mut conn = reader.connect(&socket).await.unwrap();
+    reader.show(&mut conn, "harbour".into()).await.unwrap();
+    let seq = conn.snapshot(None).await.unwrap().seq + 10;
+    let content = |seq, doc| v1::Event {
+        seq,
+        payload: Some(Payload::WindowContent(v1::WindowContent {
+            id: id.clone(),
+            document: Some(doc),
+        })),
+    };
+    assert!(
+        reader
+            .apply(&mut conn, content(seq, (*revised.documents[&id]).clone()))
+            .await
+            .unwrap()
+    );
+    assert!(
+        !reader
+            .apply(
+                &mut conn,
+                content(seq - 1, (*opened.documents[&id]).clone())
+            )
+            .await
+            .unwrap()
+    );
+    assert!(reader.view.documents[&id].text.contains("Revised plan"));
+    reader.show(&mut conn, "orchard".into()).await.unwrap();
+    assert!(
+        !reader
+            .apply(
+                &mut conn,
+                content(seq + 100, (*opened.documents[&id]).clone())
+            )
+            .await
+            .unwrap()
+    );
+    assert!(reader.view.documents.is_empty());
+    observer.shutdown().await;
+    client.shutdown().await;
+}
+
+#[tokio::test]
+async fn background_failure_and_review_keep_provider_focus_but_never_redirect_shell_input() {
+    let mut client = Desktop::open("QROUTON_GPUI_BACKGROUND", "harbour").await;
+    let provider = client.target();
+    client.send(Action::Write(provider.clone(), b"draft".to_vec()));
+    let failed = client
+        .wait(|v| {
+            v.surfaces.tabs.iter().any(|t| t.status == "failed")
+                && text(v).contains("draft")
+                && diff_id(v).is_some()
+        })
+        .await;
+    assert_eq!(
+        failed.selected_tab(),
+        Some(failed.surfaces.tabs[0].id.as_str())
+    );
+    assert!(
+        failed.documents[diff_id(&failed).unwrap()]
+            .text
+            .contains("+\treceipts.Save")
+    );
+    let command = failed
+        .surfaces
+        .tabs
+        .iter()
+        .find(|t| t.status == "failed")
+        .unwrap()
+        .id
+        .clone();
+    // A live supervisor refuses Show. The original provider must still receive the draft.
+    let refused = client.choose("orchard").await;
+    assert!(matches!(refused.choice, Some(ChoiceResult::Rejected(_))));
+    assert_eq!(client.target(), provider);
+    client.send(Action::Write(
+        provider.clone(),
+        b" continued\rreview\r".to_vec(),
+    ));
+    client
+        .wait(|v| {
+            text(v).contains("received draft continued")
+                && v.selected_tab().is_some_and(|id| {
+                    v.documents
+                        .get(id)
+                        .is_some_and(|doc| doc.text.contains("before merging"))
+                })
+        })
+        .await;
+    assert_eq!(client.target(), provider);
+    client.send(Action::Select(command.clone()));
+    let terminal = client
+        .wait(|v| {
+            v.active == provider.id
+                && v.selected_tab() == Some(command.as_str())
+                && v.panes
+                    .iter()
+                    .any(|pane| pane.target.id == command && pane.exit == Some(7))
+        })
+        .await;
+    assert_eq!(terminal.panes.len(), 2);
+    assert!(
+        terminal
+            .panes
+            .iter()
+            .any(|pane| pane.target.id == provider.id)
+    );
+    client.send(Action::NewShell);
+    let shell = client
+        .wait(|v| v.active != provider.id && v.current().is_some_and(|p| p.writable()))
+        .await;
+    let dimensions = shell
+        .panes
+        .iter()
+        .find(|p| p.target == provider)
+        .unwrap()
+        .screen
+        .lock()
+        .unwrap()
+        .size;
+    client.send(Action::OpenDocument(plan_path(&shell), None));
+    let displaced = client
+        .wait(|v| {
+            v.selected_tab()
+                .is_some_and(|id| v.documents.contains_key(id))
+        })
+        .await;
+    assert!(displaced.current().is_none());
+    assert_eq!(displaced.panes.len(), 1);
+    assert_eq!(displaced.panes[0].target, provider);
+    assert_eq!(displaced.panes[0].screen.lock().unwrap().size, dimensions);
+    client.send(Action::Activate(provider.clone()));
+    client
+        .wait(|v| {
+            v.current()
+                .is_some_and(|p| p.target == provider && p.writable())
+        })
+        .await;
+    client.shutdown().await;
+}
+
+#[tokio::test]
+async fn vanished_tab_keeps_provider_writable() {
+    const SOCKET: &str = "QROUTON_GPUI_VANISHED";
+    let mut driver = Desktop::open(SOCKET, "harbour").await;
+    let provider = driver.target();
+    let epoch = driver.views.borrow().epoch;
+    let path: PathBuf = env::var_os(SOCKET).unwrap().into();
+    let mut client = DESKTOP.connect(&path, None, 0, "").await.unwrap();
+    client.snapshot(Some("harbour".into())).await.unwrap();
+    let mut windows = WindowServiceClient::new(client.channel.clone());
+    let id = windows
+        .open_shell(client.identity.request(v1::WindowServiceOpenShellRequest {
+            session: "harbour".into(),
+        }))
+        .await
+        .unwrap()
+        .into_inner()
+        .window_id;
+    driver.wait(|view| view.can_close(&id)).await;
+    let listed = windows
+        .list_terminals(client.identity.request(v1::ListTerminalsRequest {
+            session: "harbour".into(),
+        }))
+        .await
+        .unwrap()
+        .into_inner()
+        .terminals
+        .into_iter()
+        .find(|t| t.terminal_id == id)
+        .unwrap();
+    assert!(!listed.lifetime.is_empty());
+    driver.send(Action::Close(id.clone()));
+    let closed = driver.wait(|view| !view.can_close(&id)).await;
+    assert!(!closed.panes.iter().any(|pane| pane.target.id == id));
+    let err = TerminalServiceClient::new(client.channel.clone())
+        .attach(client.identity.request(v1::AttachRequest {
+            terminal_id: id,
+            lifetime: listed.lifetime,
+            acks: true,
+            ..Default::default()
+        }))
+        .await
+        .unwrap_err();
+    assert_eq!(err.code(), Code::NotFound);
+    driver.send(Action::Write(provider.clone(), b"still driving\r".to_vec()));
+    let echoed = driver
+        .wait(|view| text(view).contains("received still driving"))
+        .await;
+    assert_eq!(echoed.epoch, epoch);
+    assert_eq!(driver.target(), provider);
+    driver.shutdown().await;
+}
+
+#[tokio::test]
+async fn zoom_is_private_and_keeps_the_same_provider_grant() {
+    use qrouton_gpui::session::Zoom;
+    const SOCKET: &str = "QROUTON_GPUI_SCALE";
+    let mut driver = Desktop::open(SOCKET, "harbour").await;
+    let mut observer = Desktop::dashboard(SOCKET, Mode::Normal).await;
+    let initial = observer.choose("harbour").await.ui_scale.unwrap();
+    let grant = driver.target();
+    driver.send(Action::Zoom(Zoom::In));
+    let enlarged = driver.wait(|v| v.ui_scale > Some(initial)).await;
+    assert_eq!(enlarged.current().unwrap().target, grant);
+    observer.send(Action::Zoom(Zoom::Out));
+    let smaller = observer
+        .wait(|v| v.ui_scale.is_some_and(|s| s < initial))
+        .await;
+    driver.send(Action::Write(grant.clone(), b"scaled\r".to_vec()));
+    observer.wait(|v| text(v).contains("received scaled")).await;
+    assert_eq!(observer.views.borrow().ui_scale, smaller.ui_scale);
+    assert_eq!(observer.target().generation, 0);
+    assert_eq!(driver.views.borrow().ui_scale, enlarged.ui_scale);
+    driver.send(Action::Zoom(Zoom::Reset));
+    driver.wait(|v| v.ui_scale == Some(initial)).await;
+    assert_eq!(driver.target(), grant);
+    observer.shutdown().await;
+    driver.shutdown().await;
+}
+
+impl Desktop {
+    async fn review_document(&mut self, code: &str) -> (View, String) {
+        let path = {
+            let view = self.views.borrow();
+            view.chrome
+                .documents
+                .iter()
+                .find(|doc| doc.id == code)
+                .map(|d| d.path.clone())
+                .or_else(|| {
+                    view.chrome
+                        .todo_documents
+                        .iter()
+                        .find(|d| d.path.contains(&format!("/{code}-")))
+                        .map(|d| d.path.clone())
+                })
+                .unwrap()
+        };
+        self.send(Action::OpenDocument(path.clone(), None));
+        let opened = self
+            .wait(|v| {
+                v.selected_tab()
+                    .and_then(|id| v.documents.get(id))
+                    .is_some_and(|doc| doc.source == path)
+            })
+            .await;
+        let id = opened.selected_tab().unwrap().to_owned();
+        (opened, id)
+    }
+}
+
+#[tokio::test]
+async fn concurrent_review_preserves_drafts_rejects_stale_saves_and_sends_only_with_control() {
+    use qrouton_gpui::{
+        answers::Answers,
+        artifacts::{Answer, Artifact},
+        session::Review,
+    };
+    const SOCKET: &str = "QROUTON_GPUI_ANSWERS";
+    let path = PathBuf::from(env::var_os(SOCKET).unwrap());
+    let root = path.parent().unwrap().join("harbour");
+    let captured = root.join("spec-notices");
+    let mut left = Desktop::open(SOCKET, "harbour").await;
+    let (before, id) = left.review_document("S1").await;
+    let grant = before.conversation().unwrap().clone();
+    let doc = &before.documents[&id];
+    let mut drafts = Answers::default();
+    let parsed = Artifact::parse(doc);
+    drafts.edit(
+        &before.instance,
+        doc,
+        &parsed.items[0],
+        Answer {
+            choice: "A".into(),
+            note: "Local".into(),
+        },
+    );
+    let mut right = Desktop::dashboard(SOCKET, Mode::Normal).await;
+    right.choose("harbour").await;
+    let (other, shared) = right.review_document("S1").await;
+    assert_eq!(id, shared);
+    assert_eq!(other.conversation().unwrap().generation, 0);
+    let theirs = doc.text.replace("Answer:", "Answer: B");
+    let hash = right
+        .commands
+        .review(&other, &id, Review::Save(theirs.clone()))
+        .await
+        .unwrap()
+        .unwrap()
+        .unwrap();
+    let pushed = left.wait(|v| v.documents[&id].hash == hash).await;
+    let fresh = &pushed.documents[&id];
+    assert_eq!(fresh.text, theirs);
+    let parsed = Artifact::parse(fresh);
+    assert!(drafts.prepare(&before.instance, fresh, &parsed).is_none());
+    assert_eq!(drafts.drafts["Q1"].copy(), "A\nLocal");
+    let observed = right.wait(|v| v.documents[&id].hash == hash).await;
+    assert!(
+        right
+            .commands
+            .review(&observed, &id, Review::Send(grant.clone()))
+            .await
+            .is_err()
+    );
+    let mut old = grant.clone();
+    old.generation += 1;
+    assert!(
+        left.commands
+            .review(&pushed, &id, Review::Send(old))
+            .await
+            .is_err()
+    );
+    assert!(!captured.exists());
+    let external = theirs.replacen("Answer: B", "Answer: A", 1);
+    assert_ne!(external, theirs);
+    let path_on_disk = root.join(&doc.source);
+    let previous = path_on_disk.metadata().unwrap().modified().unwrap();
+    // The poller compares size and mtime. Only the save should discover the edit.
+    let replacement = path_on_disk.with_extension("tmp");
+    std::fs::write(&replacement, &external).unwrap();
+    std::fs::File::options()
+        .write(true)
+        .open(&replacement)
+        .unwrap()
+        .set_modified(previous)
+        .unwrap();
+    std::fs::rename(replacement, &path_on_disk).unwrap();
+    let conflict = left
+        .commands
+        .review(&pushed, &id, Review::Save("stale".into()))
+        .await
+        .unwrap()
+        .unwrap_err();
+    assert_eq!(conflict.code(), Code::Aborted);
+    assert_eq!(std::fs::read_to_string(&path_on_disk).unwrap(), external);
+    let recovered = left
+        .wait(|v| {
+            v.documents[&id].text == external
+                && v.documents[&id].viewport_epoch > fresh.viewport_epoch
+        })
+        .await;
+    let fresh = &recovered.documents[&id];
+    let parsed = Artifact::parse(fresh);
+    assert!(drafts.prepare(&before.instance, fresh, &parsed).is_none());
+    assert_eq!(drafts.drafts["Q1"].copy(), "A\nLocal");
+    for line in [2, 4] {
+        left.send(Action::Viewport(
+            id.clone(),
+            v1::ViewportReport {
+                epoch: fresh.viewport_epoch,
+                selected: true,
+                available: true,
+                intervals: vec![v1::LineInterval { line, to: line + 1 }],
+                ..Default::default()
+            },
+        ));
+        timeout(Duration::from_secs(3), async {
+            while daemon_viewport(&path, &id)["intervals"]
+                != serde_json::json!([{"line":line,"to":line+1}])
+            {
+                tokio::time::sleep(Duration::from_millis(10)).await;
+            }
+        })
+        .await
+        .unwrap();
+    }
+    drafts.reapply(&before.instance, fresh, &parsed.items[0]);
+    let mine = drafts.prepare(&before.instance, fresh, &parsed).unwrap();
+    let saved = left
+        .commands
+        .review(&recovered, &id, Review::Save(mine.clone()))
+        .await
+        .unwrap()
+        .unwrap()
+        .unwrap();
+    right.wait(|v| v.documents[&id].text == mine).await;
+    let latest = left.wait(|v| v.documents[&id].hash == saved).await;
+    assert!(
+        left.commands
+            .review(&pushed, &id, Review::Send(grant.clone()))
+            .await
+            .is_err()
+    );
+    assert!(!captured.exists());
+    left.send(Action::Write(grant.clone(), b"draft".to_vec()));
+    left.send(Action::Write(grant.clone(), vec![0x15]));
+    assert_eq!(
+        left.commands
+            .review(&latest, &id, Review::Send(grant.clone()))
+            .await
+            .unwrap()
+            .unwrap(),
+        None
+    );
+    left.send(Action::Write(grant, b"barrier\r".to_vec()));
+    left.wait(|v| text(v).contains("received barrier")).await;
+    assert_eq!(
+        std::fs::read_to_string(captured).unwrap(),
+        format!(
+            "\x1b[200~I've answered the design questions in {}. Please fold them into Decisions.\x1b[201~\n",
+            doc.source
+        )
+    );
+    let mut observer = Desktop::open(SOCKET, "harbour").await;
+    let (observed, shared) = observer.review_document("S1").await;
+    let target = observed.conversation().unwrap().clone();
+    assert_eq!(target.generation, 0);
+    assert!(left.target().generation != 0);
+    assert_eq!(
+        observer
+            .commands
+            .review(&observed, &shared, Review::Send(target))
+            .await
+            .unwrap()
+            .unwrap(),
+        None
+    );
+    left.wait(|v| !v.current().unwrap().writable()).await;
+    observer.send(Action::Write(observer.target(), b"sent again\r".to_vec()));
+    left.wait(|v| text(v).contains("received sent again")).await;
+    assert_eq!(
+        std::fs::read_to_string(root.join("spec-notices"))
+            .unwrap()
+            .lines()
+            .count(),
+        2
+    );
+    let captured = root.join("other-notices");
+    let mut notices = String::new();
+    for (code, choice, line) in [
+        (
+            "A1",
+            "accept",
+            "I've triaged the findings in thoughts/shared/audits/A1-retries.md. Please plan the accepted findings.",
+        ),
+        (
+            "T1",
+            "done",
+            "I've updated the todos in thoughts/shared/todos/T1-launch.md.",
+        ),
+    ] {
+        let (opened, id) = observer.review_document(code).await;
+        let doc = &opened.documents[&id];
+        let a = Artifact::parse(doc);
+        let item = &a.items[0];
+        let mut edits = Answers::default();
+        edits.edit(
+            &opened.instance,
+            doc,
+            item,
+            Answer {
+                choice: choice.into(),
+                note: "Confirmed".into(),
+            },
+        );
+        edits.commit(&item.key);
+        let saved = edits.begin(&opened.instance, doc, &a, 0).unwrap();
+        let hash = observer
+            .commands
+            .review(&opened, &id, Review::Save(saved.clone()))
+            .await
+            .unwrap()
+            .unwrap()
+            .unwrap();
+        edits.acknowledge(hash.clone());
+        let latest = observer.wait(|v| v.documents[&id].hash == hash).await;
+        assert!(edits.reconcile(&latest.instance, Some(&latest.documents[&id]), 1));
+        assert!(edits.drafts.is_empty());
+        let shared = right
+            .wait(|v| v.documents.get(&id).is_some_and(|d| d.text == saved))
+            .await;
+        assert_eq!(
+            std::fs::read_to_string(root.join(&doc.source)).unwrap(),
+            saved
+        );
+        let target = latest.conversation().unwrap().clone();
+        observer.send(Action::Write(
+            target.clone(),
+            format!("saved {code}\r").into_bytes(),
+        ));
+        observer
+            .wait(|v| text(v).contains(&format!("received saved {code}")))
+            .await;
+        assert_eq!(
+            std::fs::read_to_string(&captured).unwrap_or_default(),
+            notices
+        );
+        assert!(
+            observer
+                .commands
+                .review(&latest, &id, Review::Send(target.clone()))
+                .await
+                .unwrap()
+                .unwrap()
+                .is_none()
+        );
+        observer.send(Action::Write(target, format!("done {code}\r").into_bytes()));
+        observer
+            .wait(|v| text(v).contains(&format!("received done {code}")))
+            .await;
+        notices.push_str(&format!("\x1b[200~{line}\x1b[201~\n"));
+        assert_eq!(std::fs::read_to_string(&captured).unwrap(), notices);
+        let saved_doc = &shared.documents[&id];
+        let parsed = Artifact::parse(saved_doc);
+        let mut answer = parsed.items[0].saved.clone();
+        answer.note = "Unsaved".into();
+        edits.edit(&shared.instance, saved_doc, &parsed.items[0], answer);
+        let removed = String::from("# All clear\n");
+        observer
+            .commands
+            .review(&latest, &id, Review::Save(removed.clone()))
+            .await
+            .unwrap()
+            .unwrap();
+        right.wait(|v| v.documents[&id].text == removed).await;
+        right.shutdown().await;
+        right = Desktop::dashboard(SOCKET, Mode::Normal).await;
+        right.choose("harbour").await;
+        let reopened = right
+            .wait(|v| v.documents.get(&id).is_some_and(|d| d.text == removed))
+            .await;
+        let gone = &reopened.documents[&id];
+        let missing = Artifact::parse(gone);
+        assert!(missing.items.is_empty());
+        assert_eq!(
+            edits
+                .conflicts(&reopened.instance, gone, &missing)
+                .unwrap()
+                .1
+                .answer
+                .note,
+            "Unsaved"
+        );
+        assert!(edits.prepare(&reopened.instance, gone, &missing).is_none());
+    }
+    observer.shutdown().await;
+    right.shutdown().await;
+    left.shutdown().await;
+}
+
+fn daemon_viewport(path: &std::path::Path, id: &str) -> serde_json::Value {
+    use serde_json::{Value, json};
+    use std::{
+        io::{BufRead, BufReader, Write},
+        os::unix::net::UnixStream,
+    };
+    let provider =
+        std::fs::read_to_string(path.parent().unwrap().join("harbour/provider-socket")).unwrap();
+
+    let mut connection = UnixStream::connect(&provider).unwrap();
+    connection
+        .set_read_timeout(Some(Duration::from_secs(2)))
+        .unwrap();
+    writeln!(connection, "{}", json!({"op":"viewport","id":id})).unwrap();
+    let mut reply = String::new();
+    BufReader::new(connection).read_line(&mut reply).unwrap();
+    let response: Value = serde_json::from_str(&reply).unwrap();
+    assert!(response.get("error").is_none(), "{response}");
+    response["viewport"].clone()
+}
+
+#[tokio::test]
+async fn diagram_replies_and_visible_lines_expire_with_their_request_and_epoch() {
+    use serde_json::json;
+    const SOCKET: &str = "QROUTON_GPUI_DRAW";
+    let path = PathBuf::from(env::var_os(SOCKET).unwrap());
+    let mut client = Desktop::open(SOCKET, "harbour").await;
+    let (opened, id) = client.review_document("R1").await;
+    let doc = &opened.documents[&id];
+    client.send(Action::Draw(id.clone(), doc.hash.clone()));
+    let mut rendered = client
+        .wait(|v| v.diagrams.get(&id).is_some_and(|d| !d.drawings.is_empty()))
+        .await;
+    let drawings = rendered.diagrams.get_mut(&id).unwrap();
+    let line = doc.text.lines().position(|l| l == "```d2").unwrap() as i32 + 1;
+    assert!(drawings.drawings[&line].svg.contains("<svg"));
+    let mut late = (*drawings.drawings[&line]).clone();
+    late.request = late.request.wrapping_add(1);
+    late.svg.clear();
+    late.error = "earlier failure".into();
+    assert!(!drawings.accept(late));
+    assert!(!drawings.accept(v1::RenderedDiagram {
+        line,
+        request: drawings.request,
+        ..Default::default()
+    }));
+    assert!(drawings.drawings[&line].error.is_empty());
+    let viewport = || daemon_viewport(&path, &id);
+    let report = v1::ViewportReport {
+        epoch: doc.viewport_epoch,
+        seq: 1,
+        selected: true,
+        available: true,
+        intervals: vec![v1::LineInterval { line, to: line + 2 }],
+    };
+    client.send(Action::Viewport(id.clone(), report.clone()));
+    timeout(Duration::from_secs(3), async {
+        while viewport()["available"] != true {
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    })
+    .await
+    .unwrap();
+    assert_eq!(viewport()["intervals"], json!([{"line":line,"to":line+2}]));
+    client.send(Action::Select(opened.surfaces.tabs[0].id.clone()));
+    timeout(Duration::from_secs(3), async {
+        while viewport()["selected"] != false {
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    })
+    .await
+    .unwrap();
+    let mut observer = Session::default();
+    let mut connection = observer.connect(&path).await.unwrap();
+    observer
+        .show(&mut connection, "harbour".into())
+        .await
+        .unwrap();
+    let mut api = WindowServiceClient::new(connection.channel.clone());
+    let fresh = api
+        .content(
+            connection
+                .identity
+                .request(v1::WindowServiceContentRequest {
+                    window_id: id.clone(),
+                }),
+        )
+        .await
+        .unwrap()
+        .into_inner()
+        .document
+        .unwrap();
+    assert_ne!(fresh.viewport_epoch, report.epoch);
+    api.report_viewport(
+        connection
+            .identity
+            .request(v1::WindowServiceReportViewportRequest {
+                window_id: id.clone(),
+                report: Some(v1::ViewportReport { seq: 100, ..report }),
+            }),
+    )
+    .await
+    .unwrap();
+    assert_eq!(viewport()["available"], false);
+    client.shutdown().await;
+}
+
+#[tokio::test]
+async fn first_run_ticket_ownership_empty_session_clone_retry_roles_and_cleanup() {
+    use v1::{
+        assembly_service_client::AssemblyServiceClient,
+        first_run_service_client::FirstRunServiceClient,
+        picker_service_client::PickerServiceClient, session_service_client::SessionServiceClient,
+        workbench_service_client::WorkbenchServiceClient,
+    };
+    let path = PathBuf::from(env::var_os("QROUTON_GPUI_SETUP").unwrap());
+    let mut desktop = Desktop::dashboard("QROUTON_GPUI_SETUP", Mode::Normal).await;
+    let first = desktop.views.borrow().clone();
+    assert!(first.chrome.welcoming);
+    let rpc = first.rpc.as_ref().unwrap();
+    let id = &rpc.identity;
+    let chan = rpc.channel.clone();
+    let mut setup = FirstRunServiceClient::new(chan.clone());
+    setup
+        .save(id.request(v1::FirstRunServiceSaveRequest {
+            input: Some(v1::FirstRunInput {
+                root: path.parent().unwrap().to_str().unwrap().into(),
+                orgs: vec!["fixture".into()],
+                ..Default::default()
+            }),
+        }))
+        .await
+        .unwrap();
+    desktop.wait(|v| !v.chrome.welcoming).await;
+    let peer = Caller {
+        name: "wails",
+        ..DESKTOP
+    }
+    .subscribe(&path, None, 0, "", &["window"], true)
+    .await
+    .unwrap();
+    // A second stale editor draft must reach the daemon and return a conflict.
+    {
+        use qrouton_gpui::settings::{input_from, save_changes};
+        let load = || async {
+            v1::settings_service_client::SettingsServiceClient::new(chan.clone())
+                .load(id.request(v1::SettingsServiceLoadRequest {}))
+                .await
+                .unwrap()
+                .into_inner()
+                .view
+                .unwrap()
+        };
+        let first = load().await;
+        let mut writer = Session::default();
+        let connection = writer.connect(&path).await.unwrap();
+        let old = writer.view.rpc.clone().unwrap();
+        let second = load().await;
+        assert!(second.supports_baseline);
+        let mut original = input_from(&first);
+        original.editor = "code {path}".into();
+        let mut draft = input_from(&second);
+        draft.editor = "zed {path}".into();
+        save_changes(rpc.clone(), &first, &original).await.unwrap();
+        drop(connection);
+        let _resumed = writer.connect(&path).await.unwrap();
+        let resumed = writer.view.rpc.clone().unwrap();
+        assert_eq!(resumed.identity.instance, old.identity.instance);
+        assert_eq!(
+            save_changes(old, &second, &draft).await.unwrap_err().code(),
+            Code::Unavailable
+        );
+        assert_eq!(load().await.editor, original.editor);
+        let mut disjoint = input_from(&second);
+        disjoint.chime = !second.chime;
+        let (_, merged) = save_changes(resumed.clone(), &second, &disjoint)
+            .await
+            .unwrap();
+        assert_eq!(merged.editor, original.editor);
+        assert_eq!(merged.chime, disjoint.chime);
+        let conflict = save_changes(resumed, &second, &draft).await.unwrap_err();
+        assert_eq!(conflict.code(), Code::Aborted);
+        assert!(conflict.message().contains("Reload"));
+        assert!(!conflict.details().is_empty());
+        assert_eq!(load().await.editor, original.editor);
+    }
+    let mut workbench = WorkbenchServiceClient::new(chan.clone());
+    let mut assembly = AssemblyServiceClient::new(chan.clone());
+    let mut other = AssemblyServiceClient::new(peer.channel.clone());
+    let ticket = "https://github.com/fixture/api/issues/42";
+    for _ in 0..2 {
+        assert_eq!(
+            workbench
+                .offer(id.request(v1::WorkbenchServiceOfferRequest {
+                    url: ticket.into(),
+                    ..Default::default()
+                }))
+                .await
+                .unwrap()
+                .into_inner()
+                .outcome,
+            "queued"
+        );
+    }
+    assert!(
+        assembly
+            .pending(id.request(v1::AssemblyServicePendingRequest {}))
+            .await
+            .unwrap()
+            .into_inner()
+            .ticket
+            .is_empty()
+    );
+    let claim = other
+        .begin(peer.identity.request(v1::AssemblyServiceBeginRequest {}))
+        .await
+        .unwrap()
+        .into_inner()
+        .seed
+        .unwrap();
+    assert_eq!(claim.ticket, ticket);
+    assert!(
+        assembly
+            .begin(id.request(v1::AssemblyServiceBeginRequest {}))
+            .await
+            .is_err()
+    );
+    other
+        .end(peer.identity.request(v1::AssemblyServiceEndRequest {
+            generation: claim.generation as u64,
+        }))
+        .await
+        .unwrap();
+    let seed = assembly
+        .begin(id.request(v1::AssemblyServiceBeginRequest {}))
+        .await
+        .unwrap()
+        .into_inner()
+        .seed
+        .unwrap();
+    assert!(
+        other
+            .begin(peer.identity.request(v1::AssemblyServiceBeginRequest {}))
+            .await
+            .is_err()
+    );
+    assert!(
+        workbench
+            .offer(id.request(v1::WorkbenchServiceOfferRequest {
+                url: ticket.into(),
+                ..Default::default()
+            }))
+            .await
+            .is_err()
+    );
+    let draft = v1::DraftInput {
+        name: "Scratch".into(),
+        mode: "assistant".into(),
+        runner: "codex".into(),
+        profile: "offline".into(),
+        prefix: "feat".into(),
+        entropy: seed.entropy.clone(),
+        ..Default::default()
+    };
+    let scratch = format!("scratch-{}", seed.entropy);
+    assembly
+        .create(id.request(v1::AssemblyServiceCreateRequest {
+            draft: Some(draft.clone()),
+        }))
+        .await
+        .unwrap();
+    assembly
+        .end(id.request(v1::AssemblyServiceEndRequest {
+            generation: seed.generation as u64,
+        }))
+        .await
+        .unwrap();
+    desktop
+        .wait(|v| {
+            v.chrome.slug == scratch
+                && v.chrome
+                    .sessions
+                    .iter()
+                    .any(|row| row.slug == scratch && row.profile == "offline")
+        })
+        .await;
+    let mut picker = PickerServiceClient::new(chan.clone());
+    picker
+        .escalate(id.request(v1::PickerServiceEscalateRequest {
+            slug: scratch.clone(),
+        }))
+        .await
+        .unwrap();
+    let request_id = desktop.wait(|v| v.chrome.picker).await.chrome.picker_id;
+    picker
+        .cancel(id.request(v1::PickerServiceCancelRequest {
+            slug: scratch.clone(),
+            request_id,
+        }))
+        .await
+        .unwrap();
+    desktop.wait(|v| !v.chrome.picker).await;
+    let seed = assembly
+        .begin(id.request(v1::AssemblyServiceBeginRequest {}))
+        .await
+        .unwrap()
+        .into_inner()
+        .seed
+        .unwrap();
+    let repo = |id: &str, role: &str| v1::RepoPick {
+        id: format!("fixture/{id}"),
+        role: role.into(),
+        base: String::new(),
+    };
+    let mut retry = v1::DraftInput {
+        name: "Pair".into(),
+        entropy: seed.entropy.clone(),
+        repos: vec![repo("broken", "editing")],
+        ..draft
+    };
+    assert!(
+        assembly
+            .create(id.request(v1::AssemblyServiceCreateRequest {
+                draft: Some(retry.clone())
+            }))
+            .await
+            .is_err()
+    );
+    let pair = format!("pair-{}", seed.entropy);
+    assert!(
+        !path
+            .parent()
+            .unwrap()
+            .join(&pair)
+            .join("qrouton.json")
+            .exists()
+    );
+    retry.repos = vec![repo("api", "editing"), repo("docs", "reference")];
+    assembly
+        .create(id.request(v1::AssemblyServiceCreateRequest { draft: Some(retry) }))
+        .await
+        .unwrap();
+    assembly
+        .end(id.request(v1::AssemblyServiceEndRequest {
+            generation: seed.generation as u64,
+        }))
+        .await
+        .unwrap();
+    let shown = desktop
+        .wait(|v| v.chrome.slug == pair && v.chrome.repos.len() == 2)
+        .await;
+    assert_eq!(shown.chrome.repos[0].role, "editing");
+    assert_eq!(shown.chrome.repos[1].role, "reference");
+    let mut sessions = SessionServiceClient::new(chan);
+    let root = path.parent().unwrap().join(&pair);
+    std::fs::write(root.join("src/api/pending"), "local").unwrap();
+    let dirty = sessions
+        .uncommitted(id.request(v1::SessionServiceUncommittedRequest { slug: pair.clone() }))
+        .await
+        .unwrap()
+        .into_inner()
+        .repositories;
+    assert_eq!(dirty, ["fixture/api"]);
+    sessions
+        .cleanup(id.request(v1::SessionServiceCleanupRequest { slug: pair }))
+        .await
+        .unwrap();
+    assert!(!root.exists());
+    assert!(path.parent().unwrap().join(&scratch).exists());
+    let request = v1::WorkbenchServiceOfferRequest {
+        url: ticket.into(),
+        ..Default::default()
+    };
+    workbench.offer(id.request(request)).await.unwrap();
+    let interrupted = other
+        .begin(peer.identity.request(v1::AssemblyServiceBeginRequest {}))
+        .await
+        .unwrap()
+        .into_inner()
+        .seed
+        .unwrap();
+    drop(peer);
+    drop(other);
+    let reclaimed = tokio::time::timeout(std::time::Duration::from_secs(3), async {
+        loop {
+            let waiting = assembly
+                .pending(id.request(v1::AssemblyServicePendingRequest {}))
+                .await
+                .unwrap()
+                .into_inner();
+            if !waiting.ticket.is_empty() {
+                assert_eq!(waiting.ticket, ticket);
+                return assembly
+                    .begin(id.request(v1::AssemblyServiceBeginRequest {}))
+                    .await
+                    .unwrap()
+                    .into_inner()
+                    .seed
+                    .unwrap();
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+        }
+    })
+    .await
+    .unwrap();
+    assert_eq!(reclaimed.ticket, ticket);
+    assert_eq!(reclaimed.entropy, interrupted.entropy);
+    assert!(reclaimed.generation > interrupted.generation);
+    assembly
+        .end(id.request(v1::AssemblyServiceEndRequest {
+            generation: reclaimed.generation as u64,
+        }))
+        .await
+        .unwrap();
+    desktop.shutdown().await;
+}
+
+#[test]
+fn raw_socket_arguments_cannot_open_an_unlaunched_desktop() {
+    let dir = tempfile::tempdir().unwrap();
+    let socket = dir.path().join("host.grpc");
+    for name in [None, Some("window-1")] {
+        let output = std::process::Command::new(env!("CARGO_BIN_EXE_qrouton-gpui"))
+            .arg(&socket)
+            .args(name)
+            .output()
+            .unwrap();
+        assert!(!output.status.success());
+        assert_eq!(
+            String::from_utf8_lossy(&output.stderr).trim(),
+            qrouton_gpui::strings::USAGE
+        );
+    }
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn startup_with_full_stderr_returns_failure_without_panicking() {
+    let dir = tempfile::tempdir().unwrap();
+    let full = std::fs::File::options()
+        .write(true)
+        .open("/dev/full")
+        .unwrap();
+    let status = std::process::Command::new(env!("CARGO_BIN_EXE_qrouton-gpui"))
+        .arg(dir.path().join("host.grpc"))
+        .args(["window-1", "--start", ""])
+        .stderr(full)
+        .status()
+        .unwrap();
+    assert_eq!(status.code(), Some(1));
+}
+
+#[gpui::test]
+fn picker_enter_replaces_query_and_retains_role_after_resize(cx: &mut gpui::TestAppContext) {
+    use qrouton_gpui::window::Workbench;
+    let rt = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .unwrap();
+    let mut session = Session::default();
+    let path = PathBuf::from(env::var_os("QROUTON_GPUI_PICK").unwrap());
+    let _conn = rt.block_on(session.connect(&path)).unwrap();
+    session.view.chrome.welcoming = false;
+    session.view.status = State::Connected;
+    let (_sender, updates) = watch::channel(Arc::new(session.view));
+    let (commands, _, _task) = channels(path.into(), Mode::Fixture);
+    let (_root, cx) =
+        cx.add_window_view(|window, cx| Workbench::new(commands, updates, window, cx));
+    cx.simulate_accessibility_activation();
+    cx.simulate_resize(gpui::size(gpui::px(1440.), gpui::px(900.)));
+    let click = |cx: &mut gpui::VisualTestContext, id: &'static str| {
+        let bounds = cx
+            .debug_bounds(id)
+            .unwrap_or_else(|| panic!("missing {id}"));
+        cx.simulate_click(bounds.center(), Default::default());
+    };
+    click(cx, "new-session");
+    let start = std::time::Instant::now();
+    while cx.debug_bounds("pick-fixture/api").is_none() {
+        assert!(
+            start.elapsed() < Duration::from_secs(5),
+            "cached repositories not displayed"
+        );
+        rt.block_on(async { tokio::time::sleep(Duration::from_millis(5)).await });
+        cx.run_until_parked();
+    }
+    cx.simulate_keystrokes("n a m e");
+    assert_eq!(
+        cx.debug_bounds("search").unwrap().size.height,
+        gpui::px(34.)
+    );
+    click(cx, "search");
+    cx.simulate_keystrokes("a p");
+    click(cx, "owners");
+    assert!(cx.debug_bounds("org-fixture").is_some());
+    cx.simulate_keystrokes("escape");
+    assert!(cx.debug_bounds("org-fixture").is_none());
+    cx.simulate_keystrokes("escape");
+    assert!(cx.debug_bounds("pick-fixture/docs").is_some());
+    cx.simulate_keystrokes("z z enter");
+    assert!(cx.debug_bounds("picked").is_none());
+    cx.simulate_keystrokes("escape a p i enter");
+    assert!(cx.debug_bounds("picked").is_some());
+    cx.simulate_keystrokes("o");
+    let second = if cx.debug_bounds("pick-fixture/docs").unwrap().top()
+        > cx.debug_bounds("pick-fixture/broken").unwrap().top()
+    {
+        "fixture/docs"
+    } else {
+        "fixture/broken"
+    };
+    cx.simulate_keystrokes("down enter escape");
+    click(cx, "edit-fixture/api");
+    cx.simulate_resize(gpui::size(gpui::px(640.), gpui::px(900.)));
+    assert!(
+        cx.debug_bounds("search").unwrap().bottom()
+            < cx.debug_bounds("assembly-next").unwrap().top()
+    );
+    let tree = cx.update(|window, cx| {
+        window.draw(cx).clear(cx);
+        window.debug_a11y_tree_json().unwrap()
+    });
+    assert!(tree.contains("fixture/api · Read only"), "lost role");
+    assert!(
+        tree.contains(&format!("{second} · Edit")),
+        "lost second pick"
+    );
+    let parsed: serde_json::Value = serde_json::from_str(&tree).unwrap();
+    assert!(
+        parsed["nodes"]
+            .as_object()
+            .unwrap()
+            .values()
+            .any(|n| n["aria"]["value"] == "name"),
+        "lost draft"
+    );
+}

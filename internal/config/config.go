@@ -450,7 +450,7 @@ func WebGLLogPath() string {
 // owners, so nothing may block a launch here, and an empty owner list is simply
 // an empty repository list. QROUTON_ROOT / QROUTON_ORGS override at runtime.
 func Load() (*Config, error) {
-	cfg, err := resolve()
+	cfg, err := Resolve()
 	if err != nil {
 		return nil, err
 	}
@@ -459,11 +459,12 @@ func Load() (*Config, error) {
 
 // Check reports whether config.json reads and resolves, and makes nothing.
 func Check() error {
-	_, err := resolve()
+	_, err := Resolve()
 	return err
 }
 
-func resolve() (*Config, error) {
+// Resolve applies runtime overrides without creating the sessions root.
+func Resolve() (*Config, error) {
 	cfg, err := ReadFile()
 	if err != nil {
 		return nil, err

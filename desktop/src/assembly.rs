@@ -1,0 +1,841 @@
+mod panel;
+mod rpc;
+mod ticket;
+
+use crate::strings;
+use crate::{
+    picker::{Picker, Repositories},
+    session::{Mode, Rpc, State},
+    setup::Input,
+    window::Workbench,
+};
+use gpui::{
+    AnyElement, Context, Entity, EventEmitter, FocusHandle, KeyDownEvent, Window, prelude::*,
+};
+use qrouton_rpc::v1::{self, event::Payload, repository_service_client::RepositoryServiceClient};
+use std::collections::HashMap;
+use std::time::Duration;
+use ticket::Source;
+use tonic::Status;
+
+#[derive(Default)]
+pub(crate) struct Assembly {
+    dialog: Option<Entity<Dialog>>,
+    dismissed: Option<Picker>,
+}
+
+impl Assembly {
+    pub(crate) fn claimed(&self, ticket: &str, cx: &gpui::App) -> bool {
+        !ticket.is_empty()
+            && self
+                .dialog
+                .as_ref()
+                .is_some_and(|d| d.read(cx).seed.ticket == ticket)
+    }
+
+    pub fn visible(&self) -> bool {
+        self.dialog.is_some()
+    }
+}
+
+impl Workbench {
+    pub(crate) fn assembly_can_close(
+        &mut self,
+        quit: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        let Some(dialog) = self.assembly.dialog.clone() else {
+            return true;
+        };
+        let state = dialog.read(cx);
+        if state.picker.is_some() || !state.rpc.active() {
+            return true;
+        }
+        let Some(handle) = window.window_handle().downcast::<Self>() else {
+            return false;
+        };
+        dialog.update(cx, |dialog, cx| {
+            dialog.window_close = Some((quit, handle));
+            dialog.close(cx);
+            cx.notify();
+        });
+        false
+    }
+
+    pub(crate) fn new_session(&mut self, ticket: String, cx: &mut Context<Self>) {
+        if self.assembly.visible() {
+            if !ticket.is_empty()
+                && self
+                    .assembly
+                    .dialog
+                    .as_ref()
+                    .is_some_and(|d| d.read(cx).picker.is_some())
+            {
+                self.ticket = Some(ticket);
+            }
+            return;
+        }
+        self.open_assembly(None, cx);
+    }
+
+    pub(crate) fn add_repos(&mut self, cx: &mut Context<Self>) {
+        let slug = self.view.chrome.slug.clone();
+        if !slug.is_empty() {
+            self.open_assembly(
+                Some(Picker {
+                    slug,
+                    request: String::new(),
+                }),
+                cx,
+            );
+        }
+    }
+
+    pub(crate) fn switch_guided(&mut self, cx: &mut Context<Self>) {
+        if self.assembly.visible() {
+            return;
+        }
+        if let Some(picker) = Picker::pending(&self.view.chrome) {
+            self.open_assembly(Some(picker), cx);
+        } else if !self.view.chrome.slug.is_empty() {
+            self.add_repos(cx);
+            if let Some(dialog) = &self.assembly.dialog {
+                dialog.update(cx, |dialog, _| {
+                    dialog.ask_for_summary = true;
+                    dialog.focus = Some(dialog.safe.clone());
+                });
+            }
+        }
+    }
+
+    fn open_assembly(&mut self, picker: Option<Picker>, cx: &mut Context<Self>) {
+        if self.view.mode != Mode::Normal
+            || self.assembly.visible()
+            || !matches!(self.view.status, State::Connected)
+        {
+            return;
+        }
+        let Some(rpc) = self.view.rpc.clone() else {
+            return;
+        };
+        let session_name = self
+            .view
+            .chrome
+            .sessions
+            .iter()
+            .find(|r| r.slug == self.view.chrome.slug)
+            .map(|r| r.name.clone())
+            .unwrap_or_default();
+        let dialog = cx.new(|cx| Dialog::new(rpc, picker, session_name, cx));
+        cx.subscribe(&dialog, |this, dialog, _: &Closed, cx| {
+            this.assembly.dismissed = dialog
+                .read(cx)
+                .picker
+                .clone()
+                .filter(|p| !p.request.is_empty());
+            this.assembly.dialog = None;
+            if this.ticket.as_ref() == Some(&dialog.read(cx).seed.ticket) {
+                this.ticket = None;
+            }
+            if let Some((quit, handle)) = dialog.read(cx).window_close {
+                cx.defer(move |cx| {
+                    _ = handle.update(cx, |this, window, cx| {
+                        if this.allow_close(quit, window, cx) {
+                            if quit {
+                                cx.quit();
+                            } else {
+                                window.remove_window();
+                            }
+                        }
+                    });
+                });
+            } else {
+                this.offer_ticket(cx);
+                this.assembly_sync(cx);
+            }
+            cx.notify();
+        })
+        .detach();
+        self.assembly.dialog = Some(dialog);
+        cx.notify();
+    }
+
+    pub(crate) fn assembly_sync(&mut self, cx: &mut Context<Self>) {
+        if self.view.mode != Mode::Normal || !matches!(self.view.status, State::Connected) {
+            return;
+        }
+        let Some(rpc) = self.view.rpc.clone() else {
+            return;
+        };
+        let current = Picker::pending(&self.view.chrome);
+        if self.assembly.dismissed != current {
+            self.assembly.dismissed = None;
+        }
+        if let Some(dialog) = &self.assembly.dialog {
+            let state = dialog.read(cx);
+            let expired = state.rpc.identity.instance != rpc.identity.instance
+                || state
+                    .picker
+                    .as_ref()
+                    .is_some_and(|p| !p.matches(&self.view.chrome));
+            if (expired || !state.rpc.same_connection(&rpc))
+                && let Some(pending) = &state.abort
+            {
+                pending.abort();
+            }
+            if expired {
+                self.assembly.dialog = None;
+            } else {
+                if !state.rpc.same_connection(&rpc) {
+                    dialog.update(cx, |d, cx| {
+                        d.rpc = rpc;
+                        d.window_close = None;
+                        d.fetching = false;
+                        d.menu = None;
+                        d.repos.refreshing = false;
+                        d.abort = None;
+                        d.preview_seq += 1;
+                        let busy = d.busy.take();
+                        if d.picker.is_some() {
+                            if !d.ready || busy.is_some() {
+                                d.load(cx);
+                            }
+                        } else if !d.finished {
+                            d.uncertain |= busy == Some(Busy::Working);
+                            if !d.uncertain {
+                                d.ready = false;
+                                d.error = crate::strings::RESUME_DRAFT.into();
+                            }
+                        }
+                        cx.notify();
+                    });
+                }
+                return;
+            }
+        }
+        if current.is_some() && self.assembly.dismissed != current {
+            self.open_assembly(current, cx);
+        }
+    }
+
+    pub(crate) fn assembly_event(&mut self, payload: &Payload, cx: &mut Context<Self>) {
+        if let Some(dialog) = &self.assembly.dialog {
+            dialog.update(cx, |d, cx| {
+                match payload {
+                    Payload::RepositoryRefresh(update) => {
+                        let current = d.highlight();
+                        d.repos.refresh(update);
+                        d.restore_highlight(current);
+                    }
+                    Payload::AssemblyProgress(update)
+                        if d.busy == Some(Busy::Working) && update.session == d.slug() =>
+                    {
+                        d.progress.record(update);
+                    }
+                    _ => return,
+                }
+                cx.notify();
+            });
+        }
+    }
+
+    pub(crate) fn assembly_overlay(
+        &mut self,
+        _window: &mut Window,
+        _cx: &mut Context<Self>,
+    ) -> AnyElement {
+        self.assembly.dialog.clone().unwrap().into_any_element()
+    }
+
+    pub(crate) fn assembly_key(
+        &mut self,
+        event: &KeyDownEvent,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if let Some(dialog) = &self.assembly.dialog {
+            dialog.update(cx, |d, cx| d.key(event, window, cx));
+        }
+    }
+}
+
+struct Closed;
+impl EventEmitter<Closed> for Dialog {}
+
+#[derive(Clone, Copy, PartialEq)]
+enum Busy {
+    Loading,
+    Checking,
+    Working,
+    Closing,
+}
+
+#[derive(Default)]
+struct Progress(HashMap<String, v1::AssemblyProgress>);
+
+impl Progress {
+    fn start(&mut self) {
+        self.0.clear();
+    }
+
+    fn record(&mut self, update: &v1::AssemblyProgress) {
+        self.0.insert(update.repo.clone(), update.clone());
+    }
+
+    fn failure(&self, id: &str) -> Option<&str> {
+        self.0
+            .get(id)
+            .filter(|p| p.status == "failed" && !p.error.is_empty())
+            .map(|p| p.error.as_str())
+    }
+}
+
+enum Menu {
+    Owners,
+    Runners,
+    Bases(String, Option<Vec<String>>),
+}
+
+struct Dialog {
+    rpc: Rpc,
+    picker: Option<Picker>,
+    ask_for_summary: bool,
+    seed: v1::AssemblySeed,
+    repos: Repositories,
+    name: Entity<Input>,
+    description: Entity<Input>,
+    branch: Entity<Input>,
+    search: Entity<Input>,
+    focus: Option<FocusHandle>,
+    safe: FocusHandle,
+    agent_focus: FocusHandle,
+    accounts: Vec<v1::ProfileStatus>,
+    window_close: Option<(bool, gpui::WindowHandle<Workbench>)>,
+    uncertain: bool,
+    query: String,
+    highlighted: Option<usize>,
+    session_name: String,
+    owners_focus: FocusHandle,
+    menu: Option<Menu>,
+    menu_focus: crate::ui::MenuFocus,
+    menu_scroll: gpui::ScrollHandle,
+    first_item: FocusHandle,
+    body_scroll: gpui::ScrollHandle,
+    scroll: gpui::ScrollHandle,
+    movement: Option<panel::Movement>,
+    source: Source,
+    github: Option<String>,
+    choose_github: bool,
+    ticket: String,
+    fetching: bool,
+    ticket_error: String,
+    editing_branch: bool,
+    prefixes: Vec<String>,
+    prefix: usize,
+    preview: String,
+    preview_seq: u64,
+    agent_step: bool,
+    runners: Vec<v1::Runner>,
+    runner: usize,
+    guided: bool,
+    busy: Option<Busy>,
+    abort: Option<tokio::task::AbortHandle>,
+    progress: Progress,
+    error: String,
+    ready: bool,
+    finished: bool,
+}
+
+impl Dialog {
+    fn new(rpc: Rpc, picker: Option<Picker>, session_name: String, cx: &mut Context<Self>) -> Self {
+        let name = cx.new(|cx| Input::name(strings::SESSION_NAME, String::new(), cx));
+        let description = cx.new(|cx| Input::description(strings::DESCRIPTION, String::new(), cx));
+        let branch = cx.new(|cx| Input::new(strings::BRANCH, String::new(), cx));
+        let search = cx.new(|cx| Input::search(strings::SEARCH_REPOS, cx));
+        for input in [&name, &branch] {
+            cx.observe(input, |this, _, cx| {
+                this.preview(cx);
+                cx.notify();
+            })
+            .detach();
+        }
+        cx.observe(&search, |this, field, cx| {
+            let q = field.read(cx).text();
+            if this.query != q {
+                this.query = q.into();
+                this.movement = None;
+                this.highlighted = Some(0);
+                this.scroll.set_offset(Default::default());
+                cx.notify();
+            }
+        })
+        .detach();
+        let focus = Some(
+            if picker.is_some() { &search } else { &name }
+                .read(cx)
+                .focus
+                .clone(),
+        );
+        let mut this = Self {
+            rpc,
+            picker,
+            ask_for_summary: false,
+            seed: Default::default(),
+            repos: Default::default(),
+            name,
+            description,
+            branch,
+            search,
+            focus,
+            safe: cx.focus_handle().tab_stop(true),
+            agent_focus: cx.focus_handle().tab_stop(true),
+            accounts: Vec::new(),
+            window_close: None,
+            uncertain: false,
+            query: String::new(),
+            highlighted: Some(0),
+            session_name,
+            owners_focus: cx.focus_handle().tab_stop(true),
+            first_item: cx.focus_handle().tab_stop(true),
+            menu: None,
+            menu_focus: Default::default(),
+            menu_scroll: Default::default(),
+            body_scroll: Default::default(),
+            scroll: Default::default(),
+            movement: None,
+            source: Source::Name,
+            github: None,
+            choose_github: false,
+            ticket: String::new(),
+            fetching: false,
+            ticket_error: String::new(),
+            editing_branch: false,
+            prefixes: Vec::new(),
+            prefix: 0,
+            preview: String::new(),
+            preview_seq: 0,
+            agent_step: false,
+            runners: Vec::new(),
+            runner: 0,
+            guided: true,
+            busy: None,
+            abort: None,
+            progress: Progress::default(),
+            error: String::new(),
+            ready: false,
+            finished: false,
+        };
+        this.load(cx);
+        this
+    }
+
+    fn call<T: Send + 'static, F: Future<Output = Result<T, Status>> + Send + 'static>(
+        &self,
+        run: impl FnOnce(Rpc) -> F,
+        finish: impl FnOnce(&mut Self, Result<T, Status>, &mut Context<Self>) + 'static,
+        cx: &mut Context<Self>,
+    ) -> tokio::task::AbortHandle {
+        use crate::session::request::Failure;
+        self.rpc.dispatch(cx, run, move |this, result, cx| {
+            finish(
+                this,
+                result.map_err(|e| match e {
+                    Failure::Service(status) => status,
+                    Failure::Interrupted => Status::unavailable(crate::strings::INTERRUPTED),
+                }),
+                cx,
+            )
+        })
+    }
+
+    fn load(&mut self, cx: &mut Context<Self>) {
+        self.busy = Some(Busy::Loading);
+        let generation = self.repos.generation;
+        self.call(
+            |rpc| async move {
+                Ok(RepositoryServiceClient::new(rpc.channel)
+                    .cached(rpc.identity.request(v1::RepositoryServiceCachedRequest {}))
+                    .await?
+                    .into_inner()
+                    .repos)
+            },
+            move |this, result, _| {
+                if generation == this.repos.generation {
+                    match result {
+                        Ok(list) => {
+                            let current = this.highlight();
+                            this.repos.available = list;
+                            this.restore_highlight(current);
+                        }
+                        Err(error) => this.repos.refresh_error = error.message().into(),
+                    }
+                }
+            },
+            cx,
+        );
+        if let Some(picker) = self.picker.clone() {
+            self.call(
+                move |rpc| async move { picker.load(&rpc).await },
+                |this, result, _| {
+                    this.busy = None;
+                    this.ready = result.is_ok();
+                    match result {
+                        Ok(fields) => {
+                            this.preview = fields.branch;
+                            this.repos.loaded(fields.repos);
+                        }
+                        Err(error) => this.error = error.message().into(),
+                    }
+                },
+                cx,
+            );
+        } else {
+            let connection = self.rpc.clone();
+            self.call(
+                rpc::begin,
+                move |this, result, cx| {
+                    this.busy = None;
+                    this.ready = result.is_ok() && connection.active();
+                    match result {
+                        Ok(start) => {
+                            let resumed = same_draft(&this.seed, &start.seed);
+                            if !resumed && this.seed.generation > 0 {
+                                this.reset_draft(cx);
+                            }
+                            this.seed = start.seed;
+                            if !resumed {
+                                this.prefixes = start.prefixes;
+                                this.runners = start.runners;
+                                if this.window_close.is_none() && !this.seed.ticket.is_empty() {
+                                    this.fetch(this.seed.ticket.clone(), cx);
+                                }
+                            }
+                        }
+                        Err(error) => this.error = error.message().into(),
+                    }
+                    if this.window_close.is_some() {
+                        this.close(cx);
+                    }
+                },
+                cx,
+            );
+        }
+    }
+
+    fn reset_draft(&mut self, cx: &mut Context<Self>) {
+        for input in [&self.name, &self.description, &self.branch, &self.search] {
+            input.update(cx, |field, cx| field.set(String::new(), cx));
+        }
+        self.repos.input = Default::default();
+        self.ticket.clear();
+        self.ticket_error.clear();
+        self.github = None;
+        self.choose_source(Source::Name, cx);
+        self.editing_branch = false;
+        self.menu = None;
+        self.progress.start();
+        self.movement = None;
+        self.preview.clear();
+        self.preview_seq += 1;
+        self.runner = 0;
+        self.prefix = 0;
+        self.guided = true;
+        self.accounts.clear();
+        self.agent_step = false;
+        self.focus = Some(self.name.read(cx).focus.clone());
+        self.error =
+            "The previous draft ended in another window. Review this new draft before continuing."
+                .into();
+    }
+
+    fn load_accounts(&mut self, cx: &mut Context<Self>) {
+        use v1::profile_service_client::ProfileServiceClient;
+        let generation = self.seed.generation;
+        self.call(
+            |rpc| async move {
+                Ok(ProfileServiceClient::new(rpc.channel)
+                    .status(rpc.identity.request(v1::ProfileServiceStatusRequest {}))
+                    .await?
+                    .into_inner()
+                    .statuses)
+            },
+            move |this, result, _| {
+                if this.seed.generation == generation {
+                    this.accounts = result.unwrap_or_default();
+                }
+            },
+            cx,
+        );
+    }
+
+    fn draft(&self, cx: &gpui::App) -> v1::DraftInput {
+        let runner = self.runners.get(self.runner);
+        v1::DraftInput {
+            name: self.name.read(cx).text().trim().into(),
+            description: self.description.read(cx).text().into(),
+            branch_description: self.branch.read(cx).text().trim().into(),
+            entropy: self.seed.entropy.clone(),
+            ticket: self.ticket.clone(),
+            prefix: self.prefixes.get(self.prefix).cloned().unwrap_or_default(),
+            repos: self.repos.input.repos.clone(),
+            mode: if self.guided { "rpi" } else { "assistant" }.into(),
+            runner: runner.map(|r| r.id.clone()).unwrap_or_default(),
+            profile: runner.map(|r| r.profile.clone()).unwrap_or_default(),
+        }
+    }
+
+    fn preview(&mut self, cx: &mut Context<Self>) {
+        if self.picker.is_some()
+            || !self.ready
+            || self.busy.is_some()
+            || self.uncertain
+            || self.finished
+        {
+            return;
+        }
+        self.preview_seq += 1;
+        let seq = self.preview_seq;
+        let draft = self.draft(cx);
+        cx.spawn(async move |this, cx| {
+            cx.background_executor()
+                .timer(Duration::from_millis(150))
+                .await;
+            _ = this.update(cx, |d, cx| {
+                if d.preview_seq == seq && d.busy.is_none() {
+                    d.call(
+                        move |rpc| async move { rpc::preview(&rpc, draft).await },
+                        move |d, result, _| {
+                            if d.preview_seq == seq && d.busy.is_none() {
+                                match result {
+                                    Ok(branch) => d.preview = branch,
+                                    Err(e) => d.error = e.message().into(),
+                                }
+                            }
+                        },
+                        cx,
+                    );
+                }
+            });
+        })
+        .detach();
+    }
+
+    fn slug(&self) -> &str {
+        self.picker
+            .as_ref()
+            .map_or_else(|| rpc::slug(&self.preview), |p| &p.slug)
+    }
+
+    fn next(&mut self, cx: &mut Context<Self>) {
+        if self.busy.is_some() || self.fetching || !self.rpc.active() {
+            return;
+        }
+        self.error.clear();
+        self.menu = None;
+        self.movement = None;
+        if self.uncertain {
+            self.busy = Some(Busy::Checking);
+            let branch = self.preview.clone();
+            self.call(move |rpc| rpc::reconcile(rpc, branch), Self::complete, cx);
+            return;
+        }
+        if self.finished {
+            self.close(cx);
+            return;
+        }
+        if !self.ready {
+            self.load(cx);
+            return;
+        }
+        if self.ask_for_summary {
+            cx.write_to_clipboard(gpui::ClipboardItem::new_string("Please switch to guided. First write a summary of this conversation in .qrouton/handoff.md, then call escalate.".into()));
+            self.close(cx);
+            return;
+        }
+        if let Some(picker) = self.picker.clone() {
+            let input = self.repos.input.clone();
+            if picker.request.is_empty() && input.repos.is_empty() && input.upgrades.is_empty() {
+                self.error = "Choose a repository to add or edit.".into();
+                return;
+            }
+            self.busy = Some(Busy::Working);
+            self.progress.start();
+            self.abort = Some(self.call(move |rpc| picker.confirm(rpc, input), Self::complete, cx));
+            return;
+        }
+        let draft = self.draft(cx);
+        if !self.agent_step
+            && self.ticket.is_empty()
+            && (self.source != Source::Name
+                || draft.name.starts_with("https://")
+                || draft.name.starts_with("http://"))
+        {
+            self.resolve(cx);
+            return;
+        }
+        if self.agent_step && draft.runner.is_empty() {
+            self.error = "Install a coding agent, then reopen New session.".into();
+            return;
+        }
+        self.busy = Some(Busy::Checking);
+        let check = draft.clone();
+        let connection = self.rpc.clone();
+        self.call(
+            move |rpc| async move { rpc::check(&rpc, &check).await },
+            move |d, result, cx| {
+                d.busy = None;
+                if d.window_close.is_some() {
+                    d.close(cx);
+                    return;
+                }
+                if !connection.active() {
+                    d.error = "Connection changed. Review the session and try again.".into();
+                    return;
+                }
+                match result {
+                    Err(e) => d.error = e.message().into(),
+                    Ok(branch) => {
+                        d.preview = branch.clone();
+                        if d.agent_step {
+                            d.progress.start();
+                            d.busy = Some(Busy::Working);
+                            d.call(
+                                move |rpc| rpc::create(rpc, draft, branch),
+                                Self::complete,
+                                cx,
+                            );
+                        } else {
+                            d.agent_step = true;
+                            d.focus = Some(if d.runners.is_empty() {
+                                d.safe.clone()
+                            } else {
+                                d.agent_focus.clone()
+                            });
+                            d.load_accounts(cx);
+                        }
+                    }
+                }
+            },
+            cx,
+        );
+    }
+
+    fn complete(&mut self, result: Result<(), Status>, cx: &mut Context<Self>) {
+        self.abort = None;
+        self.busy = None;
+        match result {
+            Ok(()) => {
+                self.finished = true;
+                self.close(cx);
+            }
+            Err(error) => {
+                self.error = error.message().into();
+                self.window_close = None;
+                if self
+                    .repos
+                    .input
+                    .repos
+                    .iter()
+                    .any(|pick| self.progress.failure(&pick.id).is_some())
+                {
+                    if self
+                        .repos
+                        .input
+                        .repos
+                        .iter()
+                        .any(|p| self.progress.failure(&p.id) == Some(self.error.as_str()))
+                    {
+                        self.error.clear();
+                    }
+                    self.agent_step = false;
+                    self.clear_query(cx);
+                    self.scroll.set_offset(Default::default());
+                }
+                if self.picker.is_none() {
+                    self.finished = error.code() == tonic::Code::AlreadyExists;
+                    self.uncertain = error.code() == tonic::Code::Unavailable;
+                    self.focus = Some(self.safe.clone());
+                } else {
+                    self.load(cx);
+                }
+            }
+        }
+    }
+
+    fn close(&mut self, cx: &mut Context<Self>) {
+        if self.busy.is_some() {
+            return;
+        }
+        self.busy = Some(Busy::Closing);
+        let finish = |this: &mut Self, result: Result<(), Status>, cx: &mut Context<Self>| {
+            this.busy = None;
+            match result {
+                Ok(()) => cx.emit(Closed),
+                Err(error) => {
+                    this.window_close = None;
+                    this.error = error.message().into();
+                }
+            }
+        };
+        if let Some(picker) = self
+            .picker
+            .clone()
+            .filter(|p| !self.finished && !p.request.is_empty())
+        {
+            self.call(move |rpc| picker.cancel(rpc), finish, cx);
+        } else if self.seed.generation > 0 {
+            let generation = self.seed.generation as u64;
+            self.call(move |rpc| rpc::end(rpc, generation), finish, cx);
+        } else {
+            cx.emit(Closed);
+        }
+    }
+}
+
+fn same_draft(previous: &v1::AssemblySeed, next: &v1::AssemblySeed) -> bool {
+    previous.generation > 0
+        && next.generation > previous.generation
+        && previous.entropy == next.entropy
+        && previous.ticket == next.ticket
+}
+
+#[test]
+fn reconnect_reuses_form_only_for_same_ticket_and_entropy_with_a_fresh_claim() {
+    let seed = v1::AssemblySeed {
+        generation: 1,
+        ticket: "A".into(),
+        entropy: "one".into(),
+    };
+    let mut next = seed.clone();
+    assert!(!same_draft(&seed, &next));
+    next.generation += 1;
+    assert!(same_draft(&seed, &next));
+    next.entropy = "two".into();
+    assert!(!same_draft(&seed, &next));
+    next.entropy = seed.entropy.clone();
+    next.ticket = "B".into();
+    assert!(!same_draft(&seed, &next));
+}
+
+#[test]
+fn picker_interleaved_progress_keeps_each_failure_until_a_fresh_attempt() {
+    let mut progress = Progress::default();
+    for (repo, status, error) in [
+        ("org/a", "started", ""),
+        ("org/b", "failed", "denied"),
+        ("org/a", "completed", ""),
+    ] {
+        progress.record(&v1::AssemblyProgress {
+            repo: repo.into(),
+            status: status.into(),
+            error: error.into(),
+            ..Default::default()
+        });
+    }
+    assert_eq!(progress.failure("org/b"), Some("denied"));
+    assert_eq!(progress.0["org/a"].status, "completed");
+    assert_eq!(progress.failure("org/a"), None);
+    progress.start();
+    assert_eq!(progress.failure("org/b"), None);
+}

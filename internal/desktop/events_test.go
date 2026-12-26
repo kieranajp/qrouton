@@ -146,7 +146,7 @@ func TestEveryEventPageJSONMatchesTheCoreType(t *testing.T) {
 		{windowDiagramEvent + "window-4", func() { hub.WindowDiagram("window-4", diagram) }, diagram},
 		{reposRefreshEvent, func() { hub.RepositoryRefresh(refresh) }, refresh},
 		{assemblyProgressEvent, func() { hub.AssemblyProgress(progress) }, progress},
-		{assemblyRequestedEvent, func() { hub.AssemblyRequested("https://linear.app/x") }, "https://linear.app/x"},
+		{assemblyRequestedEvent, func() { hub.AssemblyRequested("https://linear.app/x", nil) }, "https://linear.app/x"},
 		{orgsChangedEvent, func() { hub.OrgsChanged([]string{"acme", "beta"}) }, []string{"acme", "beta"}},
 		{uiScaleEvent, func() { hub.UIScale(110) }, 110},
 	} {

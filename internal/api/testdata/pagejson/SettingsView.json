@@ -30,6 +30,7 @@
       "symbol": "stickers.symbol"
     }
   ],
+  "supportsBaseline": true,
   "thoughts": {
     "default": "thoughts.default",
     "derived": "thoughts.derived",

@@ -137,9 +137,10 @@ func (p *Placement) Close() error {
 func (p *Placement) markChecked() error {
 	return p.cfg.Transact(func(current *config.Config) error {
 		fingerprint := current.ThoughtsFingerprint()
-		next, live, _, err := stageConfig(current, p.pinnedRoot, false, func(next, live *config.Config) {
+		next, live, _, err := stageConfig(current, p.pinnedRoot, false, func(next, live *config.Config) error {
 			next.ThoughtsPlacement, live.ThoughtsPlacement = fingerprint, fingerprint
 			next.ThoughtsPlacementChecked, live.ThoughtsPlacementChecked = false, false
+			return nil
 		})
 		if err != nil {
 			return err

@@ -1,0 +1,560 @@
+use super::*;
+use crate::{
+    commands::{Copied, Intent, Layer},
+    theme::*,
+    ui::{self, Control, Tooltip},
+    window::Workbench,
+};
+use gpui::{
+    AnyElement, App, AvailableSpace, Bounds, ClickEvent, Context, Div, Element, ElementId,
+    GlobalElementId, InspectorElementId, InteractiveText, LayoutId, MouseButton, Pixels, Role,
+    Stateful, StyledText, TextStyle, UnderlineStyle, Window, div, prelude::*, px, rgb, size,
+};
+
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) enum Page {
+    Brief(usize),
+    Document(String, String),
+}
+
+impl Page {
+    pub fn current(&self, w: &Workbench) -> bool {
+        match self {
+            Self::Brief(n) => {
+                let model = w.overview.read();
+                w.view.selected_kind() == "overview"
+                    && !model.brief_closed
+                    && model.brief.revision == *n
+            }
+            Self::Document(id, hash) => {
+                w.visible_document(id) && w.view.documents[id].hash == *hash
+            }
+        }
+    }
+}
+
+fn listed_link(source: &str, url: &str, listed: impl Fn(&str) -> bool) -> Option<String> {
+    use std::path::{Component, Path};
+    let path = url.split('#').next()?;
+    if path.is_empty() || path.contains(':') {
+        return None;
+    }
+    let mut resolved = Path::new(source)
+        .parent()
+        .unwrap_or(Path::new(""))
+        .to_owned();
+    for component in Path::new(path).components() {
+        match component {
+            Component::Normal(name) => resolved.push(name),
+            Component::CurDir => (),
+            Component::ParentDir if resolved.pop() => (),
+            _ => return None,
+        }
+    }
+    let relative = resolved.to_str()?;
+    if listed(relative) {
+        Some(relative.to_owned())
+    } else {
+        listed(path).then(|| path.to_owned())
+    }
+}
+
+#[test]
+fn sibling_document_links_resolve_from_the_page_and_stay_on_the_list() {
+    let source = "thoughts/shared/plans/P5.md";
+    let target = "thoughts/shared/specs/S1.md";
+    let listed = |p: &str| p == target || p == "specs/S1.md";
+    assert_eq!(
+        listed_link(source, "../specs/S1.md#notes", listed).as_deref(),
+        Some(target)
+    );
+    assert_eq!(listed_link(source, target, listed).as_deref(), Some(target));
+    assert_eq!(listed_link(source, "../specs/S2.md", listed), None);
+    assert_eq!(listed_link(source, "../../../../specs/S1.md", listed), None);
+    assert_eq!(
+        listed_link(source, "https://example.test/a.md", |_| true),
+        None
+    );
+}
+
+#[derive(Default)]
+pub(crate) struct Marks<'a> {
+    pub hits: &'a [Range<usize>],
+    pub active: Option<&'a Range<usize>>,
+    pub selected: Range<usize>,
+    pub pointed: bool,
+    pub plan: bool,
+}
+
+impl Cell {
+    fn highlights(
+        &self,
+        marks: &Marks,
+        links: Vec<(Range<usize>, HighlightStyle)>,
+    ) -> Vec<(Range<usize>, HighlightStyle)> {
+        let mut styles = self.emphasis.clone();
+        styles.extend(links);
+        if let Some(selected) = self.project(&marks.selected) {
+            styles.push((
+                selected,
+                HighlightStyle {
+                    background_color: Some(rgb(SELECTION).into()),
+                    ..Default::default()
+                },
+            ));
+        }
+        let hits = marks.hits.iter().filter_map(|hit| {
+            let (ink, bg) = if Some(hit) == marks.active {
+                (ON_BLUE, BLUE)
+            } else {
+                (BRIGHT, MATCH)
+            };
+            Some((
+                self.project(hit)?,
+                HighlightStyle {
+                    color: Some(rgb(ink).into()),
+                    background_color: Some(rgb(bg).into()),
+                    ..Default::default()
+                },
+            ))
+        });
+        gpui::combine_highlights(styles, hits).collect()
+    }
+}
+
+struct Column {
+    cell: Rc<Cell>,
+    outer: Stateful<Div>,
+    layout: Layout,
+    styles: Vec<(Range<usize>, HighlightStyle)>,
+    tips: Rc<Vec<(Range<usize>, String)>>,
+}
+
+impl Column {
+    fn text(&self, range: Range<usize>, height: Pixels) -> AnyElement {
+        let start = range.start;
+        let text = StyledText::new(self.cell.text[range.clone()].to_owned())
+            .with_highlights(layout::highlights(&self.styles, range));
+        self.layout.push(start, text.layout(), height);
+        if self.tips.is_empty() {
+            return text.into_any_element();
+        }
+        let hover = self.cell.hover.clone();
+        let tips = self.tips.clone();
+        let links = self.cell.clone();
+        InteractiveText::new(("source-links", start), text)
+            .on_hover(move |index, _, _, _| {
+                hover
+                    .set(index.is_some_and(|n| {
+                        links.links.iter().any(|(r, _)| r.contains(&(start + n)))
+                    }));
+            })
+            .tooltip(move |index, _, cx| {
+                let (_, url) = tips.iter().find(|(r, _)| r.contains(&(start + index)))?;
+                Some(cx.new(|_| Tooltip(url.clone().into())).into())
+            })
+            .into_any_element()
+    }
+}
+
+impl Workbench {
+    pub(crate) fn page_row(
+        &self,
+        page: Page,
+        i: usize,
+        block: &Block,
+        line: Div,
+        marks: Marks,
+        cx: &Context<Self>,
+    ) -> AnyElement {
+        let brief = matches!(page, Page::Brief(_));
+        let interactive = !brief || self.overview.read().brief.interactive(i);
+        let id = match &page {
+            Page::Brief(_) => format!("brief-line-{i}"),
+            Page::Document(id, _) => format!("document-{id}-{i}"),
+        };
+        let label = block
+            .cells
+            .iter()
+            .map(|c| c.text.as_str())
+            .collect::<Vec<_>>()
+            .join("  ");
+        let mut line = line
+            .flex()
+            .items_start()
+            .min_w_0()
+            .debug_selector(|| id.clone())
+            .id(id)
+            .aria_label(label)
+            .role(if block.level > 0 {
+                Role::Heading
+            } else if block.marker.is_some() {
+                Role::ListItem
+            } else {
+                Role::Paragraph
+            })
+            .when(marks.pointed, |d| d.aria_description("Agent pointed here"))
+            .when(block.level > 0, |d| d.aria_level(block.level as usize));
+        let mut body = div()
+            .flex()
+            .flex_1()
+            .min_w_0()
+            .items_start()
+            .ml(units(block.depth.saturating_sub(1).min(5) as f32 * 16.));
+        body = match (brief, block.level) {
+            (_, 0) => body,
+            (false, 1) => heading_text(READER_TITLE.apply(body)),
+            (false, 2) => heading_text(READER_SECTION.apply(body)),
+            _ => heading_text(READER_SUBHEADING.apply(body))
+                .when(marks.plan, |d| d.text_color(rgb(PLAN))),
+        };
+        if block.quote {
+            body = body
+                .bg(rgb(SHELL))
+                .px(units(16.))
+                .py(units(GAP))
+                .text_color(rgb(ON_KEY));
+        }
+        if block.well {
+            body = CODE
+                .apply(mono(body))
+                .bg(rgb(WELL))
+                .px(units(12.))
+                .min_h(units(CODE.1));
+        }
+        if block.table_head {
+            body = layout::HEADER
+                .apply(body)
+                .font_weight(FontWeight::MEDIUM)
+                .text_color(rgb(DIM))
+                .pb(units(7.))
+                .border_b_1()
+                .border_color(rgb(0x4e536a));
+        } else if block.table.is_some() {
+            body = body
+                .pt(units(9.))
+                .pb(units(10.))
+                .border_b_1()
+                .border_color(rgb(0xffffff).opacity(0.07));
+        }
+        if let Some(done) = block.task {
+            body = body.child(
+                div()
+                    .pt(units(3.))
+                    .mr(units(GAP))
+                    .child(ui::checkbox(if done {
+                        ui::TaskState::Done
+                    } else {
+                        ui::TaskState::Open
+                    })),
+            );
+        } else if let Some(marker) = &block.marker {
+            body = body.child(
+                div()
+                    .min_w(units(18.))
+                    .pr(units(GAP))
+                    .flex_none()
+                    .text_color(rgb(DIM))
+                    .child(marker.clone()),
+            );
+        }
+        let measured = block.table.is_some() || block.cells.iter().any(|c| !c.code.is_empty());
+        let mut columns = Vec::new();
+        let mut reveal = None;
+        for (j, cell) in block.cells.iter().enumerate() {
+            let mut actions = Vec::new();
+            let mut tips = Vec::new();
+            let mut links = Vec::new();
+            for (range, url) in &cell.links {
+                let source = match &page {
+                    Page::Brief(_) => ".qrouton/brief.md",
+                    Page::Document(id, _) => &self.view.documents[id].source,
+                };
+                let path = listed_link(source, url, |candidate| self.view.has_document(candidate));
+                let open = path.is_some();
+                let label = if let Some(path) = path {
+                    actions.push(Intent::Open(path));
+                    "Open document"
+                } else {
+                    actions.push(Intent::CopyAddress(page.clone(), url.clone()));
+                    if matches!(&self.copied, Some((Copied::Link(address), _)) if address == url) {
+                        "Copied"
+                    } else {
+                        "Copy link address"
+                    }
+                };
+                tips.push((range.clone(), format!("{label} · {url}")));
+                links.push((
+                    range.clone(),
+                    HighlightStyle {
+                        color: Some(
+                            rgb(if open || marks.plan {
+                                ACCENT_TEXT
+                            } else {
+                                BRIGHT
+                            })
+                            .into(),
+                        ),
+                        underline: Some(UnderlineStyle {
+                            thickness: px(1.),
+                            ..Default::default()
+                        }),
+                        ..Default::default()
+                    },
+                ));
+            }
+            let layout = Layout::default();
+            let mut column = div().min_w_0();
+            if let Page::Document(id, _) = &page {
+                column = self.selectable(column, id, cell, &layout, cx);
+                reveal = reveal.or_else(|| self.reveal_match(id, cell, &layout));
+            }
+            if !marks.pointed && !tips.is_empty() {
+                line = line.aria_description(
+                    tips.iter()
+                        .map(|(_, url)| url.as_str())
+                        .collect::<Vec<_>>()
+                        .join(", "),
+                );
+            }
+            // GPUI retains a press by ID across document list changes.
+            let targets = actions
+                .iter()
+                .map(|action| match action {
+                    Intent::Open(path) => Some(path),
+                    _ => None,
+                })
+                .collect::<Vec<_>>();
+            let key = if tips.is_empty() {
+                ElementId::from(("column", j))
+            } else {
+                ElementId::from(format!("source-links-{page:?}-{i}-{j}-{targets:?}"))
+            };
+            let mut column = column
+                .id(key)
+                .when(cell.hover.get(), |d| d.cursor_pointer());
+            if !cell.links.is_empty() && self.layer() == Layer::Workbench {
+                let layout = layout.clone();
+                let ranges: Vec<_> = cell.links.iter().map(|(range, _)| range.clone()).collect();
+                let epoch = self.view.epoch;
+                let selection = self.view.selection;
+                let page = page.clone();
+                column =
+                    column.on_click(cx.listener(move |this, event: &ClickEvent, window, cx| {
+                        if let ClickEvent::Mouse(click) = event
+                            && click.up.button == MouseButton::Left
+                            && this.layer() == Layer::Workbench
+                            && page.current(this)
+                            && this.view.epoch == epoch
+                            && this.view.selection == selection
+                            && let Ok(start) = layout.index_for_position(click.down.position)
+                            && let Ok(end) = layout.index_for_position(click.up.position)
+                            && let Some(index) = ranges
+                                .iter()
+                                .position(|r| r.contains(&start) && r.contains(&end))
+                            && (brief || start == end)
+                        {
+                            this.run(actions[index].clone(), window, cx);
+                        }
+                    }));
+            }
+            let column = Column {
+                cell: cell.clone(),
+                outer: column,
+                layout,
+                styles: cell.highlights(&marks, links),
+                tips: Rc::new(tips),
+            };
+            if measured {
+                columns.push(column);
+            } else {
+                let text = column.text(0..cell.text.len(), px(0.));
+                body = body.child(column.outer.flex_1().child(text));
+            }
+        }
+        if measured {
+            body = body.child(Measured {
+                columns: Some(columns),
+                table: block.table.clone(),
+            });
+        }
+        body = body.children(reveal);
+        if block.copy.is_some() {
+            let copied =
+                matches!(&self.copied, Some((Copied::Code(p,n),_)) if p == &page && *n == i);
+            body = body
+                .py(units(GAP))
+                .child(div().id(format!("code-{page:?}")).child(if interactive {
+                    self.bind_in(
+                        Layer::Workbench,
+                        Control::feedback(format!("copy-code-{i}"), "Copy", "Copied", copied)
+                            .size(ui::KeySize::Small),
+                        Intent::CopyCode(page, i),
+                        cx,
+                    )
+                    .into_any_element()
+                } else {
+                    div().h(units(KEY_SMALL)).w(units(60.)).into_any_element()
+                }));
+        }
+        line.child(body).into_any_element()
+    }
+}
+
+struct Measured {
+    columns: Option<Vec<Column>>,
+    table: Option<Rc<layout::Table>>,
+}
+
+struct Row {
+    style: TextStyle,
+    cells: Vec<Rc<Cell>>,
+    table: Option<Rc<layout::Widths>>,
+    line_height: Pixels,
+}
+
+impl Row {
+    fn flow(
+        &self,
+        width: Pixels,
+        window: &Window,
+    ) -> (Pixels, Vec<(Pixels, Rc<Vec<layout::Piece>>)>, bool) {
+        let widths = self.table.as_ref().map(|t| t.at(width)).unwrap_or_default();
+        let stacked = widths.is_empty();
+        let mut height = px(0.);
+        let mut columns = Vec::new();
+        for (i, cell) in self.cells.iter().enumerate() {
+            let width = widths.get(i).copied().unwrap_or(width);
+            let pieces = cell.pieces(width, &self.style, window);
+            let h = self.line_height * pieces.last().map_or(1., |p| (p.line + 1) as f32);
+            height = if stacked { height + h } else { height.max(h) };
+            columns.push((width, pieces));
+        }
+        (height, columns, stacked)
+    }
+}
+
+impl Element for Measured {
+    type RequestLayoutState = Rc<Row>;
+    type PrepaintState = AnyElement;
+    fn id(&self) -> Option<ElementId> {
+        None
+    }
+    fn source_location(&self) -> Option<&'static std::panic::Location<'static>> {
+        None
+    }
+    fn request_layout(
+        &mut self,
+        _: Option<&GlobalElementId>,
+        _: Option<&InspectorElementId>,
+        window: &mut Window,
+        _: &mut App,
+    ) -> (LayoutId, Rc<Row>) {
+        let style = window.text_style();
+        let row = Rc::new(Row {
+            table: self.table.as_ref().map(|table| table.widths(window)),
+            cells: self
+                .columns
+                .as_ref()
+                .unwrap()
+                .iter()
+                .map(|c| c.cell.clone())
+                .collect(),
+            line_height: style.line_height_in_pixels(window.rem_size()),
+            style,
+        });
+        let measure = row.clone();
+        let mut style = gpui::Style::default();
+        style.size.width = gpui::relative(1.).into();
+        style.min_size.width = px(0.).into();
+        let id = window.request_measured_layout(style, move |known, available, window, _| {
+            let width = known.width.unwrap_or_else(|| match available.width {
+                AvailableSpace::Definite(w) => w,
+                _ => window.viewport_size().width,
+            });
+            size(width, measure.flow(width, window).0)
+        });
+        (id, row)
+    }
+    fn prepaint(
+        &mut self,
+        _: Option<&GlobalElementId>,
+        _: Option<&InspectorElementId>,
+        bounds: Bounds<Pixels>,
+        row: &mut Rc<Row>,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> AnyElement {
+        let (_, columns, stacked) = row.flow(bounds.size.width, window);
+        let mut body = div()
+            .flex()
+            .items_start()
+            .w(bounds.size.width)
+            .when(stacked, |d| d.flex_col())
+            .when(!stacked, |d| d.gap(units(layout::GAP)));
+        for (col, (width, pieces)) in self.columns.take().unwrap().into_iter().zip(columns) {
+            let mut lines = column().w_full();
+            let numeric =
+                !stacked && row.table.is_some() && col.cell.text.trim().parse::<f64>().is_ok();
+            let start = || {
+                div()
+                    .flex()
+                    .items_center()
+                    .when(numeric, |d| d.justify_end())
+                    .h(row.line_height)
+                    .flex_none()
+                    .whitespace_nowrap()
+            };
+            let mut line = start();
+            let mut n = 0;
+            for piece in pieces.iter() {
+                while n < piece.line {
+                    lines = lines.child(line);
+                    line = start();
+                    n += 1;
+                }
+                let text = col.text(piece.range.clone(), row.line_height);
+                line = line.child(
+                    div()
+                        .flex_none()
+                        .when(piece.code, |d| {
+                            layout::INLINE
+                                .apply(mono(d))
+                                .debug_selector(|| {
+                                    format!(
+                                        "inline-{}",
+                                        col.cell.source_offset(piece.range.start, false).unwrap()
+                                    )
+                                })
+                                .px(units(layout::PAD))
+                                .bg(rgb(WELL))
+                                .rounded(units(2.))
+                                .text_color(rgb(RESEARCH))
+                        })
+                        .child(text),
+                );
+            }
+            body = body.child(col.outer.flex_none().w(width).child(lines.child(line)));
+        }
+        let mut child = body.into_any_element();
+        child.prepaint_as_root(
+            bounds.origin,
+            bounds.size.map(AvailableSpace::Definite),
+            window,
+            cx,
+        );
+        child
+    }
+    fn paint(
+        &mut self,
+        _: Option<&GlobalElementId>,
+        _: Option<&InspectorElementId>,
+        _: Bounds<Pixels>,
+        _: &mut Rc<Row>,
+        child: &mut AnyElement,
+        window: &mut Window,
+        cx: &mut App,
+    ) {
+        child.paint(window, cx);
+    }
+}

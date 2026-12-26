@@ -11,6 +11,14 @@ const (
 	appName  = "qrouton"
 	appUsage = "assemble a multi-repo session and run a coding agent in it"
 
+	desktopFlag      = "desktop"
+	desktopGPUI      = "gpui"
+	desktopWails     = "wails"
+	desktopFlagUsage = "desktop to open (wails or gpui)"
+	gpuiEndpointFlag = "gpui-endpoint"
+	gpuiName         = "qrouton-gpui"
+	gpuiSubject      = "the GPUI desktop"
+
 	// linearIssueFlag is hidden, but Linear's config on users' machines calls it.
 	linearIssueFlag    = "linear-issue"
 	ticketFlag         = "ticket"
@@ -140,10 +148,13 @@ const (
 	restoreFailedLogFormat = "daemon: cannot publish its descriptor again: %v"
 	pinFailedLogFormat     = "daemon: sessions will run the installed binary, whichever build that becomes: %v"
 
-	olderBuildNotice      = "the workbench is still on an older build because it has work running; finish or unload it, then open qrouton again"
-	unknownBuildNotice    = "the running workbench is too old to be refreshed; finish its work, stop it, then open qrouton again"
-	rootPendingNotice     = "the new sessions root or thoughts folders apply once running sessions and tabs are finished or unloaded and qrouton is opened again"
-	browserPortNotice     = "browserStart.port applies once the workbench daemon restarts"
-	configUnappliedFormat = "config.json was not applied: %v"
-	successorFailedFormat = "a fresh workbench daemon did not start, so the running one carries on: %v"
+	launchQuotaFormat      = "Couldn’t open Qrouton. Your disk quota is exhausted in %s. Free space there or request a higher quota, then try again."
+	launchFullFormat       = "Couldn’t open Qrouton. The filesystem containing %s is full. Free space there, then try again."
+	olderBuildNotice       = "Your work continues on the older workbench. To apply the update, finish or unload running sessions and tabs, then open qrouton again."
+	legacyOlderBuildNotice = "the workbench is still on an older build because it has work running; finish or unload it, then open qrouton again"
+	unknownBuildNotice     = "the running workbench is too old to be refreshed; finish its work, stop it, then open qrouton again"
+	rootPendingNotice      = "the new sessions root or thoughts folders apply once running sessions and tabs are finished or unloaded and qrouton is opened again"
+	browserPortNotice      = "browserStart.port applies once the workbench daemon restarts"
+	configUnappliedFormat  = "config.json was not applied: %v"
+	successorFailedFormat  = "a fresh workbench daemon did not start, so the running one carries on: %v"
 )

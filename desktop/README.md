@@ -1,0 +1,270 @@
+# Use Qrouton in GPUI
+
+## Create or resume a session
+
+Build and open the desktop from the repository root.
+
+```sh
+make build gpui-build
+./qrouton --desktop gpui
+```
+
+The launcher starts the daemon if needed. You can finish setup without
+GitHub or an agent. Choose **New session** to start with a name or ticket.
+Add repositories now or later. Right-click a session for **Show files**,
+**Reload**, account switching when supported, and **Clean up**. Cleanup
+shows which repositories have uncommitted changes. It deletes worktrees
+and session files, keeping documents and branches.
+
+Use a matching daemon and desktop for session creation. Older daemons can
+broadcast a ticket to several windows or refuse setup without GitHub.
+Cleanup shows repository names only and rechecks them before deletion.
+It cannot detect a change to the files within an already dirty repository.
+
+**Switch to guided** needs a matching, identified build and a fresh summary
+from the outgoing agent. Copy the request into the provider terminal and
+submit it yourself. GPUI will not submit unfinished terminal input for you.
+
+Choose a saved session to resume its configured provider. If it is already running, you rejoin the same process.
+Type, paste or click the terminal to take control from another window.
+GPUI keeps sizing both visible terminals it controls when you switch
+focus. Only the focused pane receives typing. Another window can take
+control of either terminal independently.
+A plain click takes control on release. Drag to select, copy, scroll or
+hold a modifier while clicking to leave the other window in control.
+Confirming **Send** also takes control of the active provider and presses
+Enter. Clear any unfinished terminal input first.
+
+If the connection drops, GPUI looks for the published daemon three times.
+**Retry** checks again. Reconnecting to the same daemon restores the terminal
+as an observer. A replacement opens the dashboard and discards pending input.
+Choose the session again to resume. After an intentional stop, launch a desktop
+again to start the daemon.
+
+## Open another window
+
+Run `./qrouton --desktop gpui` again to join the same compatible daemon.
+Each window has **New session** and **Settings**. Selecting a running
+session leaves its current driver in control. You can also use **+ Shell**
+to start a separate shell in that session.
+
+Close the main window or choose **Quit** to leave the provider and shells running.
+The × on a shell tab closes the tab and can stop the process. Return to the
+open Wails window or run `./qrouton --desktop wails` and select the session.
+Plain `./qrouton` also opens Wails. Use it for account administration and workbench tabs that GPUI cannot display.
+
+Observers follow the current terminal size when the daemon supplies it.
+The protocol lacks historical sizes, so replay after resize may wrap differently.
+
+## Follow the work
+
+The sidebar shows activity on a third line. Idle rows show how long ago
+the session opened. Hover over a row to see full repository names. The
+pattern identifies the session folder and the colour follows its first
+editing repository. Five colours cycle in first-seen order. GPUI stores
+repository names privately in `qrouton/gpui/repositories.json` under the
+platform state directory or local application data directory.
+
+In Overview, **Show more** expands a long Brief. **Show less** restores the
+eight-line preview. The current stage shows its five newest agents. Expand
+a stage or agent for older work, details and related documents. Stage times
+sum overlapping intervals and mark incomplete totals as partial. Earlier
+runs stay separate. Repository roles, measured changes and documents follow.
+
+In the document’s **…** menu, choose **Keep beside another document**.
+Open a second document or diff in a wide window. Choose **Remove comparison**
+from the kept document’s menu to return to one pane.
+Choose **Raw patch** for the complete diff. In a narrow window the terminal
+sits below the tabs. The tab strip’s **N more** menu lists all tabs and lets
+you move or close them. It shows **…** when all tabs fit.
+
+From a Linux terminal, Ctrl+Shift+K switches sessions and Ctrl+Shift+F
+searches the selected document. Outside the terminal use Ctrl+K and Ctrl+F.
+On macOS use ⌘K and ⌘F. Escape returns to the previous input target.
+If a document hides the shell you were typing in, click the terminal you
+want to use next.
+
+In a document, drag to select text and use Ctrl+C or ⌘C for the original
+Markdown. Choose **Copy document** in the document’s **…** menu for the
+entire source. The button beside the path copies the full path. **Copy** inside a
+code block copies just its contents. Links to listed documents open in
+the workbench. Other links copy their address. In **Files**, Find opens
+the file containing the current match. Collapse files to scan the change
+counts. Copying the whole patch still includes the folded lines.
+
+## Review decisions
+
+Choose a spec answer, triage an audit finding or mark a to-do to save it
+immediately. A note saves when you leave its field or press Enter.
+Shift+Enter starts a second line. Choosing a decision while editing a
+note saves both together. Only a saved decision moves you to the next
+unanswered item.
+
+If saving fails, use **Save again**. If the file changed elsewhere,
+choose **Copy it** to keep a separate copy or **Discard it** to drop the
+draft. **Reapply** saves it against the current file when the item still
+matches. Drafts stay in this window while you switch sessions, close
+tabs or reconnect. A crash or forced quit loses unsaved edits.
+
+Saving never types into the terminal. **Send answers**, **Plan the
+accepted fixes** and **Tell the agent** each ask before sending a fixed
+line to the provider. Clear unfinished input before confirming. Enter
+cancels the prompt. After an unconfirmed Send, check the conversation
+before trying again. **Tell the agent** stays disabled until the saved
+list differs from the initial list or the last confirmed update.
+
+## Menus and window controls
+
+On Linux open **Main menu** at the top of the sidebar. On macOS use the
+system menu bar. Ctrl+, on Linux or ⌘, on macOS opens Settings in a separate window. Shell tabs have their own close
+button. Use your window manager’s close action on Linux or ⌘W on macOS to
+leave the whole workbench. Quit uses Ctrl+Shift+Q in a Linux terminal,
+Ctrl+Q elsewhere on Linux and ⌘Q on macOS.
+
+| Action | Linux | macOS |
+| --- | --- | --- |
+| Copy or paste in a terminal | Ctrl+Shift+C or V | ⌘C or ⌘V |
+| Copy or paste in a text field | Ctrl+C or Ctrl+V | ⌘C or ⌘V |
+| Zoom in, zoom out, actual size | Ctrl+=, Ctrl+−, Ctrl+0 | ⌘=, ⌘−, ⌘0 |
+| Toggle full screen | F11 where supported | ⌃⌘F |
+
+Terminal Ctrl+C still interrupts the process. Right-click a terminal or
+field for its available edits. In a popup menu use the arrow keys or
+type the first letter, then press Enter. Escape returns to the opener.
+F6 moves from a terminal to the controls.
+
+Drag the sidebar’s right edge to resize it between 160 and 360 logical pixels.
+Pull past the minimum to snap to icons. Drag the same edge right to reopen.
+Drag the divider beside the work pane to resize that pane independently.
+Each window keeps both preferences across session switches. Below 1100 logical
+pixels the sidebar temporarily shows crumbs only. Below 760 the work pane
+stacks above the agent. Widen the window to restore the previous layout.
+
+Zoom changes text, controls and terminal cells for this window. Other
+windows keep their zoom. Only the terminal driver can resize the process.
+Display scaling remains a system setting.
+
+Drag empty header space to move a floating window. Linux keeps server
+decorations where the window manager supplies them. In a client-drawn
+frame, GPUI uses the desktop’s button layout and advertised controls.
+In a tile the compositor owns the frame and resize edges.
+
+## Try a disposable workbench
+
+Run `make gpui-run` from the repository root. GPUI opens a dashboard on a
+private Go daemon. Choose **Prevent duplicate refunds in Harbour**
+to see a plan, research, a patch and a failing command. Close the
+window or use **Quit** to stop the fixture and remove its temporary directories.
+The fixture echoes input in place of a coding agent. Enter `review` in
+Harbour to open a document while keeping the provider keyboard focus.
+
+Choose **+ Shell** to start a real interactive shell in the temporary
+session. The fixture uses the same keyboard and click controls as a saved session. The ×
+beside a shell closes just that tab and can stop its process.
+
+Use `make gpui-run REPEAT=1` to open three windows in succession on the same
+daemon. Run `echo $$` in a shell, close the window and select the same session
+and tab. Repeat with **Quit**. The PID should stay the same. In a separate shell,
+`exec sh ./burst.sh` exercises scrollback and leaves a final line with exit code 7.
+The fixture is removed after the third window closes.
+
+To try the connection error and Retry, run the built client with an unused
+socket path.
+
+```sh
+desktop/target/debug/qrouton-gpui --fixture "$PWD/desktop/target/missing.grpc"
+```
+
+Use `--fixture` only with a disposable daemon. It requires an absolute
+`.grpc` path. Choosing a session in this mode can start its provider.
+
+## Build and test
+
+The GPUI client lives in `desktop/`. Wails lives in `internal/desktop/`.
+The Rust client builds from `desktop/`, `rpc-rs/` and `proto/` with rustup,
+protoc and native dependencies. For the launcher and tests, also install
+Go 1.27, Node.js with npm and Make. `make server-build` builds the headless
+`qrouton-server` with standalone share assets. `make gpui-boundary-check`
+tests both builds with separate source trees and tool paths. `make gpui-check`
+runs the private daemon with the headless Go build and shared assets.
+`make gpui-run` also builds the Wails frontend and links the desktop.
+The client has its own Rust 1.100.1 toolchain
+and lockfile. Run its Cargo commands from this directory. The probe still builds
+on Rust 1.85.
+
+- On Arch Linux the build used `protobuf` 37.1, `gtk3`, `webkit2gtk-4.1`,
+  `libxcb`, `libxkbcommon`, `libxkbcommon-x11`, `wayland` and
+  `vulkan-icd-loader`. Install a Vulkan driver and a system font. The build
+  enables Wayland and X11. Isolated Sway and Xvfb with Openbox ran with
+  Mesa llvmpipe from `vulkan-swrast`. These checks cover virtual displays.
+  Physical input methods and screen readers still need testing.
+- On macOS use a graphical login, Xcode with the Metal tools, and Homebrew
+  `protobuf`. Check `xcrun -f metal` and `xcrun -f metallib`. Apple Silicon
+  dependencies resolved on Linux. Native compilation and launch still need a Mac.
+
+If protoc cannot find `google/protobuf/timestamp.proto`, set `PROTOC_INCLUDE`
+to the directory containing `google/`. Use `/usr/include` on Arch or
+`"$(brew --prefix protobuf)/include"` on Homebrew.
+
+From the repository root on either system, run
+
+```sh
+(cd desktop && cargo fmt --check && cargo build --locked)
+make gpui-check
+make probe-check
+make gpui-run
+```
+
+`gpui-check` runs without a display and supplies the private sockets required
+by the Rust integration tests. One test waits for the daemon’s 30-second
+client identity grace period to expire. Use `cd desktop && cargo test --locked --lib`
+for a quick check while editing the view.
+
+## Preview shared controls offline
+
+From `desktop/` run `cargo run --locked --example gallery`. The example opens a
+local window with sample data. It needs no daemon, credentials or terminal
+process. Resize to a narrow tile, hover and hold a button, or press Tab,
+Shift+Tab and Enter or Space. The counter reports activations. Try the
+disabled Paste, switch tabs, expand Brief and use the arrow keys to select a
+session. The search frame shows sample content. Try the real editors in
+Find and the switcher with `make gpui-run` from the repository root.
+
+In the workbench, F6 enters the controls from a terminal. Tab and Shift+Tab
+move between enabled controls. Escape returns to the typing target.
+The terminal keeps Tab and Shift+Tab while it has focus. In the switcher,
+Tab and the arrow keys cycle through results.
+
+Compare **Switch session** in the gallery and on the disposable dashboard.
+Hold the top edge of the key, drag off and release. The activation count
+should stay put. Tab back and press Space once. Try **Copy** and **Reload**
+to see feedback without moving the next key.
+
+In Harbour, open a shell and run `echo $$`. Use × to compare the live
+confirmation with the gallery. **Keep open** receives focus. Enter keeps
+the process running even after Tab moves to **Stop and close**. Check
+`echo $$` again. To stop the process, click **Stop and close** or focus
+it and press Space. Cancelling a keyboard-opened dialog returns to the
+close key. Press Escape again to resume typing.
+
+Use your desktop's display settings to check scaling. On Sway, compare
+`swaymsg output <name> scale 1`, `1.5` and `2` on a test output. On macOS,
+use Displays and Accessibility → Display → Reduce motion. Linux follows
+the desktop portal's reduced-motion setting, with GNOME's animation
+setting as a fallback. Keys change state immediately if neither setting is
+available. macOS checks the workspace preference once per second.
+Native Mac display scaling and motion still need a graphical Mac.
+
+Keep colors, spacing and text metrics in `theme`. Shared controls in `ui` own
+roles, focus, layout primitives and activation. Feature modules build their
+own rows and bind intents. Use those constructors in the gallery and put
+availability checks in `commands`. Screens choose placement, wrapping and breakpoints.
+
+- The rail and tab strip own scrolling. Overview groups agents by run and stage.
+- The editor draws its caret, selection and IME underline against the shaped
+  search line. The document reader owns gutters and source offsets for hits.
+- The terminal has an independent font and line height because changing cell
+  width or height resizes the PTY and changes observer scaling and pointer hits.
+  Its ANSI palette, cursor and selection paint belong to the terminal.
+- Pointer drags, text selection and dismissing overlays use mouse events
+  directly. Click activation belongs to shared controls.
