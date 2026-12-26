@@ -5,6 +5,7 @@ use crate::{
     input::{self, Key},
     session::{Action, Choice, Mode, State, View, Zoom},
     terminal::Target,
+    text_input::{Input, Outcome},
     ui::{self, Control},
     window::Workbench,
 };
@@ -665,9 +666,9 @@ impl Workbench {
         match at.destination {
             Destination::Search(_) => {
                 if let Some(field) = self.editor.field_mut() {
-                    field.insert(None, text, false, None);
+                    let outcome = field.replace(None, text, false, None);
+                    self.changed(outcome, cx);
                 }
-                self.changed(cx);
             }
             Destination::Terminal(_) if self.input_target().is_some() => {
                 let mode = *self
@@ -713,7 +714,10 @@ impl Workbench {
         if !self.can_edit(at, cmd) {
             return;
         }
-        if cmd == EditCommand::Paste {
+        if cmd == EditCommand::Paste && self.navigating {
+            return;
+        }
+        if cmd == EditCommand::Paste && matches!(at.destination, Destination::Terminal(_)) {
             if let Some(text) = cx.read_from_clipboard().and_then(|item| item.text()) {
                 self.paste_text(at, &text, cx);
             }
@@ -724,22 +728,8 @@ impl Workbench {
                 let Some(field) = self.editor.field_mut() else {
                     return;
                 };
-                match cmd {
-                    EditCommand::Copy | EditCommand::Cut => {
-                        if !field.selected().is_empty() {
-                            cx.write_to_clipboard(ClipboardItem::new_string(
-                                field.selected().to_owned(),
-                            ));
-                            if cmd == EditCommand::Cut {
-                                field.insert(None, "", false, None)
-                            }
-                        }
-                    }
-                    EditCommand::SelectAll => field.select_all(),
-                    EditCommand::Undo | EditCommand::Redo => field.undo(cmd == EditCommand::Redo),
-                    _ => (),
-                }
-                self.changed(cx)
+                let outcome = field.edit(cmd, cx);
+                self.changed(outcome, cx)
             }
             Destination::Document(id) => {
                 if cmd == EditCommand::SelectAll {
@@ -780,7 +770,7 @@ impl Workbench {
             self.transition(
                 Editor::Find {
                     document: id.into(),
-                    field: Default::default(),
+                    field: Input::embedded(&self.focus, Default::default()),
                 },
                 cx,
             );
@@ -792,7 +782,11 @@ impl Workbench {
         }
         cx.notify();
     }
-    pub(crate) fn changed(&mut self, cx: &mut Context<Self>) {
+    pub(crate) fn changed(&mut self, outcome: Outcome, cx: &mut Context<Self>) {
+        if outcome == Outcome::Selection {
+            cx.notify();
+            return;
+        }
         if let Editor::Switcher { model, field } = &mut self.editor {
             model.filter(
                 field.text(),
@@ -801,7 +795,9 @@ impl Workbench {
                 &self.recent_sessions,
             );
         }
-        self.note_changed();
+        if outcome == Outcome::Changed {
+            self.note_changed();
+        }
         self.search(0, cx);
     }
     pub(crate) fn key(&mut self, e: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
@@ -923,17 +919,6 @@ impl Workbench {
                         self.run(Intent::Choose(slug.into()), window, cx);
                     }
                 }
-                "enter" if matches!(self.editor, Editor::Note { .. }) => {
-                    if stroke.modifiers.shift {
-                        self.editor
-                            .field_mut()
-                            .unwrap()
-                            .insert(None, "\n", false, None);
-                        self.changed(cx);
-                    } else {
-                        self.dismiss(cx);
-                    }
-                }
                 "enter" | "down" | "up" if self.editor.finding().is_some() => {
                     if let Some(id) = self.editor.finding() {
                         let step = if key == "up" || stroke.modifiers.shift {
@@ -944,14 +929,15 @@ impl Workbench {
                         self.run(Intent::Search(id.to_owned(), step), window, cx);
                     }
                 }
-                _ if self
-                    .editor
-                    .field_mut()
-                    .is_some_and(|field| field.edit_key(key, stroke.modifiers.shift)) =>
-                {
-                    self.changed(cx)
-                }
-                _ => return,
+                _ => match self.editor.field_mut().unwrap().edit_key(
+                    key,
+                    stroke.modifiers.shift,
+                    true,
+                ) {
+                    Some(Outcome::Submit) => self.dismiss(cx),
+                    Some(outcome) => self.changed(outcome, cx),
+                    None => return,
+                },
             }
         } else if self.workspace.reading().is_some() {
             match key {

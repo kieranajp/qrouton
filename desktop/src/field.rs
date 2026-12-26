@@ -1,4 +1,4 @@
-use crate::{theme::*, ui, window::Workbench};
+use crate::{text_input::Input, theme::*, ui, window::Workbench};
 use gpui::{
     Bounds, ElementInputHandler, MouseButton, Pixels, Point, ShapedLine, TextAlign, TextRun,
     UTF16Selection, canvas, fill, point, prelude::*, px, rgb, size,
@@ -11,22 +11,22 @@ pub(crate) enum Editor {
     #[default]
     Closed,
     Switcher {
-        field: Field,
+        field: Input,
         model: crate::switcher::Switcher,
     },
     Note {
-        field: Field,
+        field: Input,
         document: String,
         key: String,
     },
     Find {
-        field: Field,
+        field: Input,
         document: String,
     },
 }
 
 impl Editor {
-    pub fn field(&self) -> Option<&Field> {
+    pub fn field(&self) -> Option<&Input> {
         match self {
             Self::Closed => None,
             Self::Note { field, .. } | Self::Switcher { field, .. } | Self::Find { field, .. } => {
@@ -35,7 +35,7 @@ impl Editor {
         }
     }
 
-    pub fn field_mut(&mut self) -> Option<&mut Field> {
+    pub fn field_mut(&mut self) -> Option<&mut Input> {
         match self {
             Self::Closed => None,
             Self::Note { field, .. } | Self::Switcher { field, .. } | Self::Find { field, .. } => {
@@ -45,7 +45,7 @@ impl Editor {
     }
 
     pub fn composing(&self) -> bool {
-        self.field().is_some_and(Field::composing)
+        self.field().is_some_and(Input::composing)
     }
 
     pub fn switcher(&self) -> Option<&crate::switcher::Switcher> {
@@ -222,7 +222,7 @@ impl Layout {
 
 #[derive(Default)]
 pub struct Field {
-    note: bool,
+    pub(crate) note: bool,
     edit: Edit,
     undo: Vec<Edit>,
     redo: Vec<Edit>,
@@ -551,8 +551,7 @@ impl Workbench {
                     if let Editor::Note { field, .. } = &mut this.editor
                         && field.text() == preview.text()
                     {
-                        field.move_to(preview.position(e.position), false);
-                        field.dragging = true;
+                        field.press(e, preview.position(e.position));
                     }
                 }),
             )
@@ -567,49 +566,22 @@ impl Workbench {
     ) -> impl IntoElement + use<> {
         let blocked = self.field_blocked();
         let field = self.editor.field().expect("active search");
-        let input = (!blocked).then(|| (self.focus.clone(), cx.entity()));
-        ui::field_frame(
-            field.note,
-            if field.note { "review-field" } else { "search" },
-            label,
-            field.text().to_owned(),
-            gpui::div()
-                .size_full()
-                .on_mouse_down(
-                    MouseButton::Left,
-                    cx.listener(|this, e: &gpui::MouseDownEvent, window, cx| {
-                        this.focus.focus(window, cx);
+        field
+            .frame(
+                Some(label),
+                matches,
+                !blocked,
+                |this, pressed| {
+                    if pressed {
                         this.navigating = false;
-                        if let Some(field) = this.editable_field()
-                            && !field.composing()
-                        {
-                            let pos = field.position(e.position);
-                            field.move_to(pos, e.modifiers.shift);
-                            field.dragging = true;
-                            cx.notify()
-                        }
-                    }),
-                )
-                .on_mouse_down(
-                    MouseButton::Right,
-                    cx.listener(|this, e: &gpui::MouseDownEvent, _, cx| {
-                        this.edit_menu(e.position, cx)
-                    }),
-                )
-                .on_mouse_move(cx.listener(|this, e: &gpui::MouseMoveEvent, _, cx| {
-                    if let Some(field) = this.editable_field()
-                        && field.dragging
-                        && e.pressed_button == Some(MouseButton::Left)
-                    {
-                        let pos = field.position(e.position);
-                        field.move_to(pos, true);
-                        cx.notify()
                     }
-                }))
-                .child(field.canvas(if field.note { "Add a note" } else { label }, input)),
-            matches,
-            !blocked,
-            !field.note,
-        )
+                    this.editable_field()
+                },
+                cx,
+            )
+            .on_mouse_down(
+                MouseButton::Right,
+                cx.listener(|this, e: &gpui::MouseDownEvent, _, cx| this.edit_menu(e.position, cx)),
+            )
     }
 }

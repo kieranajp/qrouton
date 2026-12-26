@@ -484,7 +484,7 @@ impl Workbench {
             || self.popup.is_some()
             || self.navigating
     }
-    pub(crate) fn editable_field(&mut self) -> Option<&mut crate::field::Field> {
+    pub(crate) fn editable_field(&mut self) -> Option<&mut crate::text_input::Input> {
         if self.field_blocked() {
             return None;
         }
@@ -1027,9 +1027,9 @@ impl Render for Workbench {
             .on_mouse_up(
                 MouseButton::Left,
                 cx.listener(|this, _, _, cx| {
-                    if let Editor::Note { field, .. } = &this.editor
-                        && !field.dragging
-                        && !field.composing()
+                    if let Editor::Note { field: input, .. } = &this.editor
+                        && !input.field.dragging
+                        && !input.composing()
                         && !this.field_blocked()
                     {
                         let generation = this.editor_generation;
@@ -1045,8 +1045,8 @@ impl Render for Workbench {
                     }
                     this.panes.end();
                     this.selecting = None;
-                    if let Some(field) = this.editor.field_mut() {
-                        field.dragging = false;
+                    if let Some(input) = this.editor.field_mut() {
+                        input.field.dragging = false;
                     }
                     this.workspace.end_drag();
                 }),
@@ -1196,8 +1196,8 @@ impl EntityInputHandler for Workbench {
         _: &mut Window,
         _: &mut Context<Self>,
     ) -> Option<String> {
-        if let Some(field) = self.editor.field() {
-            return Some(field.range_text(range, actual));
+        if let Some(input) = self.editor.field() {
+            return Some(input.field.range_text(range, actual));
         }
         let chars: Vec<_> = self.composition.marked.encode_utf16().collect();
         let slice = chars.get(range.clone())?;
@@ -1210,8 +1210,8 @@ impl EntityInputHandler for Workbench {
         _: &mut Window,
         _: &mut Context<Self>,
     ) -> Option<UTF16Selection> {
-        if let Some(field) = self.editor.field() {
-            return Some(field.selected_range());
+        if let Some(input) = self.editor.field() {
+            return Some(input.field.selected_range());
         }
         let end = self.composition.marked.encode_utf16().count();
         Some(UTF16Selection {
@@ -1220,16 +1220,16 @@ impl EntityInputHandler for Workbench {
         })
     }
     fn marked_text_range(&self, _: &mut Window, _: &mut Context<Self>) -> Option<Range<usize>> {
-        if let Some(field) = self.editor.field() {
-            return field.marked_range();
+        if let Some(input) = self.editor.field() {
+            return input.field.marked_range();
         }
         (!self.composition.marked.is_empty())
             .then(|| 0..self.composition.marked.encode_utf16().count())
     }
     fn unmark_text(&mut self, _: &mut Window, cx: &mut Context<Self>) {
         self.discarded_preedit = false;
-        if let Some(field) = self.editable_field() {
-            field.unmark();
+        if let Some(input) = self.editable_field() {
+            input.field.unmark();
             self.note_changed();
         }
         self.composition = Composition::default();
@@ -1246,9 +1246,9 @@ impl EntityInputHandler for Workbench {
             cx.notify();
             return;
         }
-        if let Some(field) = self.editable_field() {
-            field.insert(range, text, false, None);
-            self.changed(cx);
+        if let Some(input) = self.editable_field() {
+            let outcome = input.replace(range, text, false, None);
+            self.changed(outcome, cx);
             return;
         }
         if let Some(target) = self.input_target()
@@ -1269,9 +1269,9 @@ impl EntityInputHandler for Workbench {
         if self.discarded_preedit {
             return;
         }
-        if let Some(field) = self.editable_field() {
-            field.insert(range, text, true, selection);
-            self.changed(cx);
+        if let Some(input) = self.editable_field() {
+            let outcome = input.replace(range, text, true, selection);
+            self.changed(outcome, cx);
             return;
         }
         if let Some(target) = self.input_target() {
@@ -1291,8 +1291,8 @@ impl EntityInputHandler for Workbench {
         _: &mut Window,
         _: &mut Context<Self>,
     ) -> Option<Bounds<Pixels>> {
-        if let Some(field) = self.editor.field() {
-            field.bounds(range)
+        if let Some(input) = self.editor.field() {
+            input.field.bounds(range)
         } else {
             Some(self.caret.get())
         }
@@ -1303,7 +1303,7 @@ impl EntityInputHandler for Workbench {
         _: &mut Window,
         _: &mut Context<Self>,
     ) -> Option<usize> {
-        self.editor.field().map(|field| field.index(p))
+        self.editor.field().map(|input| input.field.index(p))
     }
     fn set_selected_text_range(
         &mut self,
@@ -1311,8 +1311,8 @@ impl EntityInputHandler for Workbench {
         _: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if let Some(field) = self.editable_field() {
-            field.select_range(range);
+        if let Some(input) = self.editable_field() {
+            input.field.select_range(range);
             cx.notify();
         }
     }

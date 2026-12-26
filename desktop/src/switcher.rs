@@ -250,7 +250,7 @@ impl Workbench {
     pub(crate) fn open_switcher(&mut self, cx: &mut Context<Self>) {
         self.transition(
             Editor::Switcher {
-                field: Default::default(),
+                field: crate::text_input::Input::embedded(&self.focus, Default::default()),
                 model: Switcher::new(
                     &self.view.chrome.sessions,
                     &self.view.chrome.slug,

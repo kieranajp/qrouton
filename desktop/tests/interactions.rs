@@ -3563,3 +3563,46 @@ fn checkbox_box_label_and_space_toggle_once_and_release_outside_cancels(cx: &mut
     press(cx, "space");
     assert_eq!(choices.read_with(cx, |v, _| v.0), 3);
 }
+
+fn double_click_field(cx: &mut VisualTestContext, id: &'static str) {
+    let position = cx.debug_bounds(id).unwrap().center();
+    let button = gpui::MouseButton::Left;
+    cx.simulate_event(gpui::MouseDownEvent {
+        position,
+        button,
+        click_count: 2,
+        modifiers: Default::default(),
+        first_mouse: false,
+    });
+    cx.simulate_mouse_up(position, button, Default::default());
+}
+
+#[gpui::test]
+fn double_click_selects_the_whole_find_and_switcher_query_for_replacement(cx: &mut TestAppContext) {
+    let (root, _sender, cx) = setup(cx);
+    for command in [FIND, SWITCH] {
+        cx.simulate_keystrokes(command);
+        cx.simulate_keystrokes("a b c");
+        double_click_field(cx, "search");
+        cx.simulate_keystrokes("x");
+        assert_eq!(root.read_with(cx, |w, _| w.query().to_owned()), "x");
+        cx.simulate_keystrokes("escape");
+    }
+}
+
+#[gpui::test]
+fn double_click_selects_all_note_lines_without_dismissing_the_editor(cx: &mut TestAppContext) {
+    let (root, _sender, cx) = review_spec(cx, "");
+    click(cx, "review-note");
+    cx.simulate_keystrokes("a shift-enter b");
+    assert_eq!(root.read_with(cx, |w, _| w.query().to_owned()), "a\nb");
+    double_click_field(cx, "review-field");
+    cx.simulate_keystrokes("x");
+    assert_eq!(root.read_with(cx, |w, _| w.query().to_owned()), "x");
+    cx.simulate_keystrokes(if cfg!(target_os = "macos") {
+        "cmd-z"
+    } else {
+        "ctrl-z"
+    });
+    assert_eq!(root.read_with(cx, |w, _| w.query().to_owned()), "a\nb");
+}

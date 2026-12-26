@@ -493,7 +493,10 @@ impl Workbench {
                         Editor::Note {
                             document: id,
                             key: item.key.clone(),
-                            field: Field::note(value.note),
+                            field: crate::text_input::Input::embedded(
+                                &self.focus,
+                                Field::note(value.note),
+                            ),
                         },
                         cx,
                     );

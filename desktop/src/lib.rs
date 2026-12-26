@@ -24,6 +24,7 @@ pub mod strings;
 mod switcher;
 mod tabs;
 pub mod terminal;
+mod text_input;
 mod theme;
 pub mod ui;
 pub mod window;

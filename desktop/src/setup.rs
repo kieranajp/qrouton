@@ -1,7 +1,6 @@
-mod input;
 mod placement;
 mod scene;
-pub use input::Input;
+pub use crate::text_input::Input;
 pub(crate) use placement::Placement;
 
 use crate::{
