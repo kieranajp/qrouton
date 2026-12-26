@@ -763,6 +763,25 @@ impl Control {
                 )
         })
     }
+    pub fn checkbox_row(
+        id: impl Into<ElementId>,
+        label: impl Into<gpui::SharedString>,
+        checked: bool,
+    ) -> Self {
+        let label = label.into();
+        Self::new(id, label.clone(), Role::CheckBox).content(|d| {
+            d.aria_toggled(checked.into())
+                .justify_start()
+                .px(units(8.))
+                .child(checkbox(if checked {
+                    TaskState::Done
+                } else {
+                    TaskState::Open
+                }))
+                .child(div().flex_1().min_w_0().truncate().child(label))
+        })
+    }
+
     pub fn follow(selected: bool) -> Self {
         Self::new("follow", "Follow", Role::Button).content(|d| {
             d.px(units(4.))

@@ -17,6 +17,7 @@ struct Gallery {
     last: &'static str,
     feedback: Option<(&'static str, gpui::Task<()>)>,
     expanded: bool,
+    moved: [bool; 2],
     plain: bool,
     tab: usize,
     option: usize,
@@ -329,6 +330,19 @@ impl Render for Gallery {
             ))
             .child(format!("Activations {} · {}", self.count, self.last))
             .child(buttons)
+            .children(
+                ["Move documents", "A long session title that should truncate in narrow layouts"]
+                    .into_iter()
+                    .enumerate()
+                    .map(|(i, name)| {
+                        Control::checkbox_row(("move", i), name, self.moved[i])
+                            .on_activate(cx.listener(move |this, _, _, cx| {
+                                this.moved[i] = !this.moved[i];
+                                this.record(name, cx)
+                            }))
+                    }),
+            )
+            .child(Control::checkbox_row("locked", "Moving documents", true).disabled())
             .child(
                 row()
                     .child(ui::segmented(
@@ -576,6 +590,7 @@ fn main() {
                         last: "Ready",
                         feedback: None,
                         expanded: true,
+                        moved: [true, false],
                         plain: false,
                         tab: 0,
                         option: 1,

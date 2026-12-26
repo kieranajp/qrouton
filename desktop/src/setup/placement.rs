@@ -2,7 +2,7 @@ use super::{Input, request, text};
 use crate::{
     session::Rpc,
     theme::*,
-    ui::{self, Button, Control, TaskState},
+    ui::{Button, Control},
 };
 use gpui::{App, Context, Entity, Window, div, prelude::*, rgb};
 use qrouton_rpc::v1::{self, placement_service_client::PlacementServiceClient};
@@ -338,36 +338,30 @@ impl Render for Placement {
                 for item in rows {
                     let slug = item.slug.clone();
                     let selected = self.selected.contains(&slug);
-                    let toggle = Control::link(
-                        format!("move-{slug}"),
-                        item.name.clone(),
-                        item.name.clone(),
-                        None,
-                        None,
-                    )
-                    .selected(selected);
-                    group = group.child(
-                        row()
-                            .px(units(8.))
-                            .py(units(3.))
-                            .bg(rgb(WELL))
-                            .child(ui::checkbox(if selected {
-                                TaskState::Done
-                            } else {
-                                TaskState::Open
-                            }))
-                            .child(div().flex_1().min_w_0().child(toggle.on_activate(
-                                cx.listener(move |this, _, _, cx| {
-                                    if this.busy {
-                                        return;
-                                    }
-                                    if !this.selected.remove(&slug) {
-                                        this.selected.insert(slug.clone());
-                                    }
-                                    cx.notify()
-                                }),
-                            ))),
-                    );
+                    let toggle =
+                        Control::checkbox_row(format!("move-{slug}"), item.name.clone(), selected);
+                    group = group.child(if self.busy || !self.rpc.active() {
+                        toggle.disabled()
+                    } else {
+                        toggle.on_activate(cx.listener(move |this, _, _, cx| {
+                            if this.busy
+                                || this.checking
+                                || this.refreshing
+                                || !this.rpc.active()
+                                || !this
+                                    .report
+                                    .misplaced
+                                    .iter()
+                                    .any(|r| r.slug == slug && r.to.is_some())
+                            {
+                                return;
+                            }
+                            if !this.selected.remove(&slug) {
+                                this.selected.insert(slug.clone());
+                            }
+                            cx.notify()
+                        }))
+                    });
                 }
                 list = list.child(group)
             }

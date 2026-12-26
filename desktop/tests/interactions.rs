@@ -3500,3 +3500,66 @@ fn brief_preview_clips_link_hits_within_a_single_overflowing_paragraph(cx: &mut 
         Some("https://hidden.example")
     );
 }
+
+#[gpui::test]
+fn checkbox_box_label_and_space_toggle_once_and_release_outside_cancels(cx: &mut TestAppContext) {
+    use gpui::{MouseButton::Left, div, point, prelude::*, px};
+    use qrouton_gpui::ui::Control;
+    struct Choices(usize);
+    impl Render for Choices {
+        fn render(
+            &mut self,
+            _: &mut gpui::Window,
+            cx: &mut gpui::Context<Self>,
+        ) -> impl IntoElement {
+            div()
+                .w(px(250.))
+                .flex()
+                .flex_col()
+                .child(
+                    Control::checkbox_row("move", "Documents", self.0 % 2 == 1).on_activate(
+                        cx.listener(|this, _, _, cx| {
+                            this.0 += 1;
+                            cx.notify()
+                        }),
+                    ),
+                )
+                .child(Control::checkbox_row("blocked", "Unavailable", true).disabled())
+        }
+    }
+    let (choices, cx) = cx.add_window_view(|_, _| Choices(0));
+    cx.simulate_accessibility_activation();
+    let t = tree(cx);
+    let node = accessible(&t, "CheckBox", "Documents");
+    assert_eq!(node["toggled"], "False");
+    assert!(
+        node["on_action"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|a| a == "Click")
+    );
+    assert!(accessible(&t, "CheckBox", "Unavailable")["on_action"].is_null());
+    let bounds = cx.debug_bounds("move").unwrap();
+    let tick = point(bounds.left() + px(15.), bounds.center().y);
+    cx.simulate_click(tick, Default::default());
+    assert_eq!(choices.read_with(cx, |v, _| v.0), 1);
+    assert_eq!(
+        accessible(&tree(cx), "CheckBox", "Documents")["toggled"],
+        "True"
+    );
+    cx.simulate_click(point(bounds.left() + px(45.), tick.y), Default::default());
+    assert_eq!(choices.read_with(cx, |v, _| v.0), 2);
+    cx.simulate_mouse_down(tick, Left, Default::default());
+    cx.simulate_mouse_up(
+        point(bounds.right() + px(30.), tick.y),
+        Left,
+        Default::default(),
+    );
+    click(cx, "blocked");
+    assert_eq!(choices.read_with(cx, |v, _| v.0), 2);
+    cx.update(|window, cx| window.focus_next(cx));
+    assert_eq!(focused(cx), "Documents");
+    press(cx, "space");
+    assert_eq!(choices.read_with(cx, |v, _| v.0), 3);
+}
