@@ -112,7 +112,7 @@ impl Layout {
     fn shape(
         text: &str,
         label: &'static str,
-        note: bool,
+        kind: FieldKind,
         width: Pixels,
         window: &gpui::Window,
     ) -> Option<Vec<Row>> {
@@ -120,12 +120,19 @@ impl Layout {
         let run = TextRun {
             len: shown.len(),
             font: window.text_style().font(),
-            color: rgb(if text.is_empty() { QUIET } else { TEXT }).into(),
+            color: rgb(if text.is_empty() {
+                QUIET
+            } else if kind == FieldKind::Name {
+                BRIGHT
+            } else {
+                TEXT
+            })
+            .into(),
             background_color: None,
             underline: None,
             strikethrough: None,
         };
-        let font_size = pixels(window, SEARCH.0);
+        let font_size = pixels(window, kind.metrics().0);
 
         let mut rows = vec![];
         let shape = |start: usize, slice: &str| Row {
@@ -140,7 +147,7 @@ impl Layout {
                 None,
             ),
         };
-        if note {
+        if kind.multiline() {
             let width = (width - px(2.)).max(px(1.));
             let Ok(lines) = window.text_system().shape_text(
                 shown.to_owned().into(),
@@ -220,9 +227,50 @@ impl Layout {
     }
 }
 
+#[derive(Clone, Copy, PartialEq, Eq, Default)]
+pub(crate) enum FieldKind {
+    #[default]
+    Line,
+    Search,
+    Note,
+    Name,
+    Description,
+}
+
+impl FieldKind {
+    pub fn metrics(self) -> Metrics {
+        match self {
+            Self::Name => Metrics(21., 27.),
+            Self::Description => Metrics(14., 21.),
+            _ => SEARCH,
+        }
+    }
+
+    pub fn rows(self) -> usize {
+        match self {
+            Self::Note => 2,
+            Self::Description => 4,
+            _ => 1,
+        }
+    }
+
+    pub fn multiline(self) -> bool {
+        self.rows() > 1
+    }
+
+    pub fn height(self) -> f32 {
+        match self {
+            Self::Name => 50.,
+            Self::Description => 12. + self.rows() as f32 * self.metrics().1 + 10.,
+            Self::Note => SEARCH_HEIGHT + self.metrics().1,
+            _ => SEARCH_HEIGHT,
+        }
+    }
+}
+
 #[derive(Default)]
 pub struct Field {
-    pub(crate) note: bool,
+    pub(crate) kind: FieldKind,
     edit: Edit,
     undo: Vec<Edit>,
     redo: Vec<Edit>,
@@ -244,15 +292,15 @@ fn utf8(text: &str, offset: usize) -> usize {
 
 impl Field {
     pub fn line(text: String) -> Self {
-        Self {
-            note: false,
-            ..Self::note(text)
-        }
+        Self::new(FieldKind::Line, text)
     }
     pub fn note(text: String) -> Self {
+        Self::new(FieldKind::Note, text)
+    }
+    pub(crate) fn new(kind: FieldKind, text: String) -> Self {
         let caret = text.len();
         Self {
-            note: true,
+            kind,
             edit: Edit {
                 text,
                 caret,
@@ -322,7 +370,7 @@ impl Field {
             self.undo.push(self.edit.clone());
             self.redo.clear();
         }
-        let s = if self.note {
+        let s = if self.kind.multiline() {
             s.replace("\r\n", "\n").replace('\r', "\n")
         } else {
             s.replace(['\n', '\r'], " ")
@@ -356,7 +404,7 @@ impl Field {
         let caret = self.edit.caret;
         let selection = self.selection();
         let range = match key {
-            "up" | "down" if self.note => {
+            "up" | "down" if self.kind.multiline() => {
                 let layout = self.layout.borrow();
                 if layout.rows.is_empty() || layout.text != self.text() {
                     return false;
@@ -374,8 +422,10 @@ impl Field {
                     ))
                 }
             }
-            "home" if self.note => self.text()[..caret].rfind('\n').map_or(0, |i| i + 1),
-            "end" if self.note => self.text()[caret..]
+            "home" if self.kind.multiline() => {
+                self.text()[..caret].rfind('\n').map_or(0, |i| i + 1)
+            }
+            "end" if self.kind.multiline() => self.text()[caret..]
                 .find('\n')
                 .map_or(self.text().len(), |i| caret + i),
             "home" => 0,
@@ -435,7 +485,7 @@ impl Field {
         label: &'static str,
         input: Option<(gpui::FocusHandle, gpui::Entity<T>)>,
     ) -> impl IntoElement + use<T> {
-        let note = self.note;
+        let kind = self.kind;
         let text = self.text().to_owned();
         let selection = self.selection();
         let marked = self.marked.clone();
@@ -448,11 +498,11 @@ impl Field {
                 if let Some((handle, entity)) = input {
                     window.handle_input(&handle, ElementInputHandler::new(bounds, entity), cx);
                 }
-                let Some(rows) = Layout::shape(&text, label, note, bounds.size.width, window)
+                let Some(rows) = Layout::shape(&text, label, kind, bounds.size.width, window)
                 else {
                     return;
                 };
-                let height = pixels(window, SEARCH.1);
+                let height = pixels(window, kind.metrics().1);
                 let mut layout = layout.borrow_mut();
                 let previous = layout.first;
                 *layout = Layout {
@@ -462,7 +512,7 @@ impl Field {
                     ..Default::default()
                 };
                 let n = layout.row(caret);
-                let count = if note { 2 } else { 1 };
+                let count = kind.rows();
                 layout.first = previous.clamp(
                     (n + 1).saturating_sub(count),
                     n.min(layout.rows.len().saturating_sub(count)),

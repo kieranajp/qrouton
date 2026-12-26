@@ -2,6 +2,7 @@ mod panel;
 mod rpc;
 mod ticket;
 
+use crate::strings;
 use crate::{
     picker::{Picker, Repositories},
     session::{Mode, Rpc, State},
@@ -12,6 +13,7 @@ use gpui::{
     AnyElement, Context, Entity, EventEmitter, FocusHandle, KeyDownEvent, Window, prelude::*,
 };
 use qrouton_rpc::v1::{self, event::Payload, repository_service_client::RepositoryServiceClient};
+use std::collections::HashMap;
 use std::time::Duration;
 use ticket::Source;
 use tonic::Status;
@@ -117,7 +119,15 @@ impl Workbench {
         let Some(rpc) = self.view.rpc.clone() else {
             return;
         };
-        let dialog = cx.new(|cx| Dialog::new(rpc, picker, cx));
+        let session_name = self
+            .view
+            .chrome
+            .sessions
+            .iter()
+            .find(|r| r.slug == self.view.chrome.slug)
+            .map(|r| r.name.clone())
+            .unwrap_or_default();
+        let dialog = cx.new(|cx| Dialog::new(rpc, picker, session_name, cx));
         cx.subscribe(&dialog, |this, dialog, _: &Closed, cx| {
             this.assembly.dismissed = dialog
                 .read(cx)
@@ -182,6 +192,8 @@ impl Workbench {
                         d.rpc = rpc;
                         d.window_close = None;
                         d.fetching = false;
+                        d.menu = None;
+                        d.repos.refreshing = false;
                         d.abort = None;
                         d.preview_seq += 1;
                         let busy = d.busy.take();
@@ -211,11 +223,15 @@ impl Workbench {
         if let Some(dialog) = &self.assembly.dialog {
             dialog.update(cx, |d, cx| {
                 match payload {
-                    Payload::RepositoryRefresh(update) => d.repos.refresh(update),
+                    Payload::RepositoryRefresh(update) => {
+                        let current = d.highlight();
+                        d.repos.refresh(update);
+                        d.restore_highlight(current);
+                    }
                     Payload::AssemblyProgress(update)
                         if d.busy == Some(Busy::Working) && update.session == d.slug() =>
                     {
-                        d.progress = Some(update.clone());
+                        d.progress.record(update);
                     }
                     _ => return,
                 }
@@ -255,6 +271,32 @@ enum Busy {
     Closing,
 }
 
+#[derive(Default)]
+struct Progress(HashMap<String, v1::AssemblyProgress>);
+
+impl Progress {
+    fn start(&mut self) {
+        self.0.clear();
+    }
+
+    fn record(&mut self, update: &v1::AssemblyProgress) {
+        self.0.insert(update.repo.clone(), update.clone());
+    }
+
+    fn failure(&self, id: &str) -> Option<&str> {
+        self.0
+            .get(id)
+            .filter(|p| p.status == "failed" && !p.error.is_empty())
+            .map(|p| p.error.as_str())
+    }
+}
+
+enum Menu {
+    Owners,
+    Runners,
+    Bases(String, Option<Vec<String>>),
+}
+
 struct Dialog {
     rpc: Rpc,
     picker: Option<Picker>,
@@ -272,7 +314,14 @@ struct Dialog {
     window_close: Option<(bool, gpui::WindowHandle<Workbench>)>,
     uncertain: bool,
     query: String,
-    highlighted: usize,
+    highlighted: Option<usize>,
+    session_name: String,
+    owners_focus: FocusHandle,
+    menu: Option<Menu>,
+    menu_focus: crate::ui::MenuFocus,
+    menu_scroll: gpui::ScrollHandle,
+    first_item: FocusHandle,
+    body_scroll: gpui::ScrollHandle,
     scroll: gpui::ScrollHandle,
     movement: Option<panel::Movement>,
     source: Source,
@@ -286,25 +335,24 @@ struct Dialog {
     prefix: usize,
     preview: String,
     preview_seq: u64,
-    bases: Option<(String, Vec<String>)>,
     agent_step: bool,
     runners: Vec<v1::Runner>,
     runner: usize,
     guided: bool,
     busy: Option<Busy>,
     abort: Option<tokio::task::AbortHandle>,
-    progress: Option<v1::AssemblyProgress>,
+    progress: Progress,
     error: String,
     ready: bool,
     finished: bool,
 }
 
 impl Dialog {
-    fn new(rpc: Rpc, picker: Option<Picker>, cx: &mut Context<Self>) -> Self {
-        let name = cx.new(|cx| Input::new("Name, or a ticket link", String::new(), cx));
-        let description = cx.new(|cx| Input::new("Description", String::new(), cx).multiline());
-        let branch = cx.new(|cx| Input::new("Branch", String::new(), cx));
-        let search = cx.new(|cx| Input::new("Search repositories", String::new(), cx));
+    fn new(rpc: Rpc, picker: Option<Picker>, session_name: String, cx: &mut Context<Self>) -> Self {
+        let name = cx.new(|cx| Input::name(strings::SESSION_NAME, String::new(), cx));
+        let description = cx.new(|cx| Input::description(strings::DESCRIPTION, String::new(), cx));
+        let branch = cx.new(|cx| Input::new(strings::BRANCH, String::new(), cx));
+        let search = cx.new(|cx| Input::search(strings::SEARCH_REPOS, cx));
         for input in [&name, &branch] {
             cx.observe(input, |this, _, cx| {
                 this.preview(cx);
@@ -317,7 +365,7 @@ impl Dialog {
             if this.query != q {
                 this.query = q.into();
                 this.movement = None;
-                this.highlighted = 0;
+                this.highlighted = Some(0);
                 this.scroll.set_offset(Default::default());
                 cx.notify();
             }
@@ -346,7 +394,14 @@ impl Dialog {
             window_close: None,
             uncertain: false,
             query: String::new(),
-            highlighted: 0,
+            highlighted: Some(0),
+            session_name,
+            owners_focus: cx.focus_handle().tab_stop(true),
+            first_item: cx.focus_handle().tab_stop(true),
+            menu: None,
+            menu_focus: Default::default(),
+            menu_scroll: Default::default(),
+            body_scroll: Default::default(),
             scroll: Default::default(),
             movement: None,
             source: Source::Name,
@@ -360,14 +415,13 @@ impl Dialog {
             prefix: 0,
             preview: String::new(),
             preview_seq: 0,
-            bases: None,
             agent_step: false,
             runners: Vec::new(),
             runner: 0,
             guided: true,
             busy: None,
             abort: None,
-            progress: None,
+            progress: Progress::default(),
             error: String::new(),
             ready: false,
             finished: false,
@@ -409,7 +463,11 @@ impl Dialog {
             move |this, result, _| {
                 if generation == this.repos.generation {
                     match result {
-                        Ok(list) => this.repos.available = list,
+                        Ok(list) => {
+                            let current = this.highlight();
+                            this.repos.available = list;
+                            this.restore_highlight(current);
+                        }
                         Err(error) => this.repos.refresh_error = error.message().into(),
                     }
                 }
@@ -473,10 +531,10 @@ impl Dialog {
         self.ticket.clear();
         self.ticket_error.clear();
         self.github = None;
-        self.source = Source::Name;
-        self.choose_github = false;
+        self.choose_source(Source::Name, cx);
         self.editing_branch = false;
-        self.bases = None;
+        self.menu = None;
+        self.progress.start();
         self.movement = None;
         self.preview.clear();
         self.preview_seq += 1;
@@ -574,6 +632,8 @@ impl Dialog {
             return;
         }
         self.error.clear();
+        self.menu = None;
+        self.movement = None;
         if self.uncertain {
             self.busy = Some(Busy::Checking);
             let branch = self.preview.clone();
@@ -600,7 +660,7 @@ impl Dialog {
                 return;
             }
             self.busy = Some(Busy::Working);
-            self.progress = None;
+            self.progress.start();
             self.abort = Some(self.call(move |rpc| picker.confirm(rpc, input), Self::complete, cx));
             return;
         }
@@ -638,7 +698,7 @@ impl Dialog {
                     Ok(branch) => {
                         d.preview = branch.clone();
                         if d.agent_step {
-                            d.progress = None;
+                            d.progress.start();
                             d.busy = Some(Busy::Working);
                             d.call(
                                 move |rpc| rpc::create(rpc, draft, branch),
@@ -672,6 +732,26 @@ impl Dialog {
             Err(error) => {
                 self.error = error.message().into();
                 self.window_close = None;
+                if self
+                    .repos
+                    .input
+                    .repos
+                    .iter()
+                    .any(|pick| self.progress.failure(&pick.id).is_some())
+                {
+                    if self
+                        .repos
+                        .input
+                        .repos
+                        .iter()
+                        .any(|p| self.progress.failure(&p.id) == Some(self.error.as_str()))
+                    {
+                        self.error.clear();
+                    }
+                    self.agent_step = false;
+                    self.clear_query(cx);
+                    self.scroll.set_offset(Default::default());
+                }
                 if self.picker.is_none() {
                     self.finished = error.code() == tonic::Code::AlreadyExists;
                     self.uncertain = error.code() == tonic::Code::Unavailable;
@@ -736,4 +816,26 @@ fn reconnect_reuses_form_only_for_same_ticket_and_entropy_with_a_fresh_claim() {
     next.entropy = seed.entropy.clone();
     next.ticket = "B".into();
     assert!(!same_draft(&seed, &next));
+}
+
+#[test]
+fn picker_interleaved_progress_keeps_each_failure_until_a_fresh_attempt() {
+    let mut progress = Progress::default();
+    for (repo, status, error) in [
+        ("org/a", "started", ""),
+        ("org/b", "failed", "denied"),
+        ("org/a", "completed", ""),
+    ] {
+        progress.record(&v1::AssemblyProgress {
+            repo: repo.into(),
+            status: status.into(),
+            error: error.into(),
+            ..Default::default()
+        });
+    }
+    assert_eq!(progress.failure("org/b"), Some("denied"));
+    assert_eq!(progress.0["org/a"].status, "completed");
+    assert_eq!(progress.failure("org/a"), None);
+    progress.start();
+    assert_eq!(progress.failure("org/b"), None);
 }

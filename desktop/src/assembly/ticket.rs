@@ -57,6 +57,19 @@ fn repository<'a>(explicit: Option<&'a str>, selected: &'a [v1::RepoPick]) -> Op
 }
 
 impl Dialog {
+    pub(super) fn choose_source(&mut self, source: Source, cx: &mut Context<Self>) {
+        self.source = source;
+        self.choose_github = false;
+        self.error.clear();
+        let label = match source {
+            Source::Name => strings::SESSION_NAME,
+            Source::Linear => strings::LINEAR_EXAMPLE,
+            Source::GitHub => strings::GITHUB_EXAMPLE,
+        };
+        self.name.update(cx, |field, cx| field.set_label(label, cx));
+        self.focus = Some(self.name.read(cx).focus.clone());
+    }
+
     pub(super) fn issue_repo(&self) -> Option<&str> {
         repository(self.github.as_deref(), &self.repos.input.repos)
     }
@@ -64,7 +77,7 @@ impl Dialog {
     pub(super) fn fetch(&mut self, ticket: String, cx: &mut Context<Self>) {
         self.choose_github = false;
         self.error.clear();
-        self.source = Source::Name;
+        self.choose_source(Source::Name, cx);
         self.ticket_error.clear();
         self.ticket = ticket.clone();
         self.fetching = true;
@@ -117,8 +130,9 @@ impl Dialog {
                     && self.issue_repo().is_none()
                     && positive_number(text.trim().trim_start_matches('#'))
                 {
+                    self.choose_source(Source::GitHub, cx);
                     self.choose_github = true;
-                    self.source = Source::GitHub;
+                    self.clear_query(cx);
                     self.focus = Some(self.search.read(cx).focus.clone());
                 }
             }

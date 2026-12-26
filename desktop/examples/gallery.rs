@@ -13,6 +13,7 @@ const DUPLICATES: [&str; 2] = ["harbour-1", "harbour-2"];
 const PROJECT: &str = "Prevent duplicate refunds in Harbour";
 struct Gallery {
     focus: FocusHandle,
+    fields: [[gpui::Entity<ui::Input>; 3]; 2],
     count: usize,
     last: &'static str,
     feedback: Option<(&'static str, gpui::Task<()>)>,
@@ -360,7 +361,8 @@ impl Render for Gallery {
                         Control::button("preview", "Preview", Button::Neutral).selected(true),
                         "Preview",
                     ))
-                    .child(ui::checkbox(ui::TaskState::Open))
+                    .child(activate(Control::button("editing", "Edit", Button::Editing).size(KeySize::Small), "Edit"))
+.child(ui::checkbox(ui::TaskState::Open))
                     .child(ui::checkbox(ui::TaskState::Skipped)),
             )
             .child(
@@ -554,6 +556,10 @@ impl Render for Gallery {
                 "Harbour",
                 None,
             )))
+            .children([464., 220.].into_iter().zip(&self.fields).map(|(width, fields)| {
+                div().flex().flex_col().flex_none().w(px(width)).max_w_full().gap_3()
+                    .children(fields.iter().cloned())
+            }))
             .child(options)
             .children(
                 [("", (0, 0)), ("receipt", (2, 8)), ("webhook", (0, 0))]
@@ -591,6 +597,22 @@ fn main() {
                     focus.focus(window, cx);
                     Gallery {
                         focus,
+                        fields: std::array::from_fn(|_| {
+                            [
+                                cx.new(|cx| ui::Input::search("Search repositories", cx)),
+                                cx.new(|cx| {
+                                    ui::Input::name("Name, or a ticket link", PROJECT.into(), cx)
+                                }),
+                                cx.new(|cx| {
+                                    ui::Input::description(
+                                        "Description",
+                                        "Review the refund flow across the API and checkout."
+                                            .into(),
+                                        cx,
+                                    )
+                                }),
+                            ]
+                        }),
                         count: 0,
                         last: "Ready",
                         feedback: None,

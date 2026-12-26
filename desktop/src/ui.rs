@@ -1,4 +1,6 @@
+use crate::field::FieldKind;
 use crate::strings;
+pub use crate::text_input::Input;
 mod menu;
 pub(crate) use menu::MenuFocus;
 mod session;
@@ -17,6 +19,7 @@ pub const FEEDBACK_DURATION: std::time::Duration = std::time::Duration::from_mil
 
 #[derive(Clone, Copy)]
 pub enum Button {
+    Editing,
     Accepted,
     Decided,
     Primary,
@@ -271,6 +274,15 @@ impl Key {
             Button::Primary => PRIMARY,
             Button::Strong => STRONG,
             Button::Selected => SELECTED,
+            Button::Editing => KeyStyle {
+                face: 0x202b26,
+                hover: 0x26332d,
+                pressed: 0x131a17,
+                edge: 0x131a17,
+                label: 0xa9d19e,
+                weight: FontWeight::MEDIUM,
+                ..STANDARD
+            },
             Button::Accepted => KeyStyle {
                 face: 0x313d59,
                 hover: 0x3b496a,
@@ -357,30 +369,36 @@ impl Key {
         let fill = rgb(style.face)
             .blend(rgb(style.hover).opacity(hover))
             .blend(rgb(style.pressed).opacity(drop.clamp(0., 1.)));
+        let editing = matches!(self.strength, Button::Editing);
         body.items_start()
             .when(self.square, |el| el.w(units(height)).self_center())
             .px_0()
             .h(units(height + style.depth))
-            .child(
-                div()
-                    .absolute()
-                    .left_0()
-                    .right_0()
-                    .bottom_0()
-                    .h(units(height))
-                    .rounded(units(RADIUS))
-                    .bg(rgb(style.edge))
-                    .shadow(vec![gpui::BoxShadow::new(
-                        px(0.),
-                        px(1.),
-                        gpui::black().opacity(0.48),
-                    )]),
-            )
+            .when(!editing, |el| {
+                el.child(
+                    div()
+                        .absolute()
+                        .left_0()
+                        .right_0()
+                        .bottom_0()
+                        .h(units(height))
+                        .rounded(units(RADIUS))
+                        .bg(rgb(style.edge))
+                        .shadow(vec![gpui::BoxShadow::new(
+                            px(0.),
+                            px(1.),
+                            gpui::black().opacity(0.48),
+                        )]),
+                )
+            })
             .child(
                 self.face
                     .flex_auto()
                     .relative()
-                    .top(units(style.depth * drop))
+                    .top(units(style.depth * if editing { 1. } else { drop }))
+                    .when(editing, |el| {
+                        el.border_t(units(2.)).border_color(rgb(style.edge))
+                    })
                     .h(units(height))
                     .px(units(pad))
                     .gap(units(if matches!(self.size, KeySize::Small) {
@@ -391,7 +409,11 @@ impl Key {
                     .when(style.depth == STRONG_DEPTH, |d| d.pt(units(2.)))
                     .rounded(units(RADIUS))
                     .bg(fill)
-                    .text_color(rgb(style.label))
+                    .text_color(if editing {
+                        rgb(style.label).blend(rgb(0xb4d8a9).opacity(hover))
+                    } else {
+                        rgb(style.label)
+                    })
                     .font_weight(style.weight),
             )
     }
@@ -613,13 +635,12 @@ impl Control {
         let mut item = Self::new("review-note", label, Role::MultilineTextInput);
         item.hover = None;
         item.body = field_frame(
-            true,
+            FieldKind::Note,
             "review-note",
             label,
             text,
             preview,
             None,
-            false,
             false,
         );
         item
@@ -922,6 +943,16 @@ impl Control {
                 )
         })
     }
+    pub(crate) fn select(id: &'static str, caption: String) -> Self {
+        Self::new(id, caption.clone(), Role::Button).key(
+            Button::Neutral,
+            row()
+                .child(div().min_w_0().flex_1().truncate().child(caption))
+                .child(icon(Icon::Down, ON_KEY).size(units(13.))),
+            false,
+        )
+    }
+
     pub fn dropdown(
         id: impl Into<ElementId>,
         name: &'static str,
@@ -1206,44 +1237,45 @@ pub fn search_frame(
     editor: impl IntoElement,
     matches: Option<(usize, usize)>,
 ) -> impl IntoElement {
-    field_frame(false, id, label, value, editor, matches, true, true)
+    field_frame(FieldKind::Search, id, label, value, editor, matches, true)
 }
 pub(crate) fn field_frame(
-    note: bool,
+    kind: FieldKind,
     id: impl Into<ElementId>,
     label: &'static str,
     value: String,
     editor: impl IntoElement,
     matches: Option<(usize, usize)>,
     focused: bool,
-    search: bool,
 ) -> Stateful<Div> {
     let count = matches.filter(|_| !value.is_empty());
     let id = id.into();
-    row()
+    let search = kind == FieldKind::Search;
+    let metrics = kind.metrics();
+    let wide = matches!(kind, FieldKind::Name | FieldKind::Description);
+    metrics
+        .apply(row())
+        .when(kind == FieldKind::Name, heading_text)
         .debug_selector(|| id.to_string())
         .id(id)
-        .role(if note {
+        .role(if kind.multiline() {
             Role::MultilineTextInput
         } else if search {
             Role::SearchInput
         } else {
             Role::TextInput
         })
-        .bg(rgb(WELL))
+        .bg(rgb(if search { WELL_DEEP } else { WELL }))
         .aria_label(label)
         .aria_placeholder(label)
         .aria_value(value)
         .flex_1()
         .min_w_0()
-        .h(units(if note {
-            SEARCH_HEIGHT + SEARCH.1
-        } else {
-            SEARCH_HEIGHT
-        }))
+        .h(units(kind.height()))
         .rounded(units(2.))
-        .pl(units(11.))
-        .pr(units(10.))
+        .pl(units(if wide { 14. } else { 11. }))
+        .pr(units(if wide { 14. } else { 10. }))
+        .when(wide, |d| d.pt(units(2.)))
         .gap(units(MAIN_GAP))
         .child(
             div()
@@ -1257,13 +1289,11 @@ pub(crate) fn field_frame(
         .when(search, |d| d.child(icon(Icon::Find, DIM).flex_none()))
         .when(focused, |el| el.child(ring()))
         .cursor(gpui::CursorStyle::IBeam)
-        .text_size(units(SEARCH.0))
-        .line_height(units(SEARCH.1))
         .child(
             div()
                 .flex_1()
                 .min_w_0()
-                .h(units(if note { SEARCH.1 * 2. } else { SEARCH.1 }))
+                .h(units(metrics.1 * kind.rows() as f32))
                 .overflow_hidden()
                 .child(editor),
         )
@@ -1324,7 +1354,7 @@ pub fn surface() -> Div {
     interface(column()).bg(rgb(PANEL)).text_color(rgb(TEXT))
 }
 
-fn reveal_on_focus(body: Stateful<Div>, scroll: ScrollHandle) -> Stateful<Div> {
+pub(crate) fn reveal_on_focus(body: Stateful<Div>, scroll: ScrollHandle) -> Stateful<Div> {
     body.child(
         canvas(
             move |bounds, window, _| {

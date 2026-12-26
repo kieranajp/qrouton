@@ -1,11 +1,43 @@
 use super::*;
 use crate::strings;
+use crate::ui;
 use crate::{
     picker::id,
     theme::*,
     ui::{Action, Button, Control, KeySize},
 };
-use gpui::{Animation, AnimationExt, Div, div, rgb};
+use gpui::{Animation, AnimationExt, Div, FontWeight, div, rgb};
+
+mod form;
+mod progress;
+mod shelf;
+
+fn symbol(
+    key: impl Into<gpui::ElementId>,
+    label: impl Into<gpui::SharedString>,
+    shape: Icon,
+) -> Control {
+    let label = label.into();
+    Control::feature(key, label.clone()).content(|el| {
+        el.px_0()
+            .size(units(24.))
+            .tooltip(move |_, cx| cx.new(|_| ui::Tooltip(label.clone())).into())
+            .child(icon(shape, DIM).size(units(14.)))
+    })
+}
+
+fn dropdown(key: impl Into<gpui::ElementId>, name: String, text: String, open: bool) -> Control {
+    Control::feature(key, name.clone())
+        .latched(open)
+        .content(|el| {
+            el.min_w_0()
+                .px_0()
+                .gap(units(3.))
+                .tooltip(move |_, cx| cx.new(|_| ui::Tooltip(name.clone().into())).into())
+                .child(small().truncate().child(text))
+                .child(icon(Icon::Down, DIM).size(units(13.)))
+        })
+}
 
 fn bind(
     cx: &mut Context<Dialog>,
@@ -37,13 +69,27 @@ fn title(text: &str) -> Div {
     heading(Metrics(27., 32.)).child(text.to_owned())
 }
 
+type ControlAction = (Control, Box<dyn Fn(&mut Dialog, &mut Context<Dialog>)>);
+
 pub(super) struct Movement {
-    before: Vec<String>,
+    before: HashMap<String, usize>,
+    picked: usize,
     changed: String,
     generation: u64,
 }
 
 impl Dialog {
+    fn reveal_field(&self, window: &Window, cx: &gpui::App) {
+        if window.viewport_size().width < pixels(window, 790.)
+            && self.search.read(cx).focus.is_focused(window)
+        {
+            self.body_scroll.scroll_to_item(1);
+        } else if self.name.read(cx).focus.is_focused(window) || self.agent_focus.is_focused(window)
+        {
+            self.body_scroll.set_offset(Default::default());
+        }
+    }
+
     pub(super) fn key(
         &mut self,
         event: &KeyDownEvent,
@@ -52,6 +98,17 @@ impl Dialog {
     ) {
         let search = self.search.read(cx).focus.is_focused(window);
         let key = event.keystroke.key.as_str();
+        if self.menu.is_some() {
+            if key == "escape" || key == "tab" {
+                self.dismiss_menu(cx);
+            } else if !self.menu_focus.navigate(&event.keystroke, window, cx) {
+                return;
+            }
+            window.prevent_default();
+            cx.stop_propagation();
+            cx.notify();
+            return;
+        }
         match key {
             "tab" => {
                 if event.keystroke.modifiers.shift {
@@ -59,31 +116,34 @@ impl Dialog {
                 } else {
                     window.focus_next(cx)
                 }
+                self.focus = window.focused(cx);
             }
             "escape" if !event.is_held => {
-                if self.bases.take().is_some() || self.choose_github {
-                    self.choose_github = false;
-                } else if search && !self.query.is_empty() {
+                if !self.query.is_empty() {
                     self.clear_query(cx);
+                } else if self.choose_github {
+                    self.choose_github = false;
+                    self.focus = Some(self.name.read(cx).focus.clone());
+                } else if self.source != Source::Name && self.name.read(cx).focus.is_focused(window)
+                {
+                    self.choose_source(Source::Name, cx);
                 } else {
                     self.close(cx);
                 }
             }
             "up" | "down" if search => {
                 let len = self.candidates().len();
-                let next = if key == "up" {
-                    self.highlighted.saturating_sub(1)
-                } else {
-                    self.highlighted + 1
+                if len == 0 {
+                    return;
+                }
+                let next = match self.highlighted {
+                    Some(i) if key == "up" => i.saturating_sub(1),
+                    Some(i) => (i + 1).min(len - 1),
+                    None => 0,
                 };
-                self.highlighted = next.min(len.saturating_sub(1));
+                self.highlighted = Some(next);
                 self.scroll.scroll_to_item(
-                    self.highlighted
-                        + if self.query.is_empty() && !self.choose_github {
-                            self.repos.input.repos.len()
-                        } else {
-                            0
-                        },
+                    next + usize::from(self.show_tray()) * (self.repos.input.repos.len() + 1),
                 );
             }
             "enter" if !event.is_held && self.busy.is_none() => {
@@ -92,12 +152,16 @@ impl Dialog {
                     && !event.keystroke.modifiers.control
                     && !event.keystroke.modifiers.platform
                 {
-                    if let Some(id) = self.candidates().get(self.highlighted) {
-                        self.toggle(id.clone(), cx);
+                    if let Some(id) = self.highlight() {
+                        let issue = self.choose_github;
+                        self.toggle(id, cx);
+                        if !issue {
+                            self.search.update(cx, |input, cx| input.select_all(cx));
+                        }
                     }
                 } else if self.name.read(cx).focus.is_focused(window)
                     && self.ticket.is_empty()
-                    && self.suggest_ticket(cx)
+                    && (self.source != Source::Name || self.suggest_ticket(cx))
                 {
                     self.resolve(cx);
                 } else if self.name.read(cx).focus.is_focused(window)
@@ -118,31 +182,103 @@ impl Dialog {
         cx.notify();
     }
 
-    fn clear_query(&mut self, cx: &mut Context<Self>) {
+    pub(super) fn clear_query(&mut self, cx: &mut Context<Self>) {
         self.search
             .update(cx, |field, cx| field.set(String::new(), cx));
         self.focus = Some(self.search.read(cx).focus.clone());
     }
 
     fn candidates(&self) -> Vec<String> {
-        let mut rows = self.repos.candidates(&self.query);
-        if self.choose_github && self.query.trim().is_empty() {
-            rows.splice(..0, self.repos.input.repos.iter().map(|p| p.id.clone()));
+        self.repos
+            .candidates(&self.query, self.picker.is_some() || self.choose_github)
+    }
+
+    pub(super) fn highlight(&self) -> Option<String> {
+        self.candidates().get(self.highlighted?).cloned()
+    }
+    pub(super) fn restore_highlight(&mut self, current: Option<String>) {
+        self.movement = None;
+        if let Some(id) = current {
+            self.highlighted = self.candidates().iter().position(|v| v == &id);
+            if let Some(i) = self.highlighted
+                && !self.query.is_empty()
+            {
+                self.scroll.scroll_to_item(i);
+            }
         }
-        rows
+    }
+
+    fn show_tray(&self) -> bool {
+        self.picker.is_none()
+            && !self.choose_github
+            && self.query.trim().is_empty()
+            && !self.repos.input.repos.is_empty()
+    }
+
+    fn open_menu(&mut self, menu: Menu) {
+        self.menu = Some(menu);
+        self.menu_scroll.set_offset(Default::default());
+        self.focus = Some(self.first_item.clone());
+    }
+
+    fn dismiss_menu(&mut self, cx: &gpui::App) {
+        self.focus = match self.menu.take() {
+            Some(Menu::Owners) => Some(self.owners_focus.clone()),
+            Some(Menu::Runners) => Some(self.agent_focus.clone()),
+            Some(Menu::Bases(..)) => Some(self.search.read(cx).focus.clone()),
+            None => None,
+        };
+    }
+
+    fn popup(&self, cx: &mut Context<Self>, items: Vec<ControlAction>) -> impl IntoElement + use<> {
+        let mut menu = ui::menu_panel("picker-menu")
+            .w(units(224.))
+            .max_h(units(178.))
+            .overflow_y_scroll()
+            .occlude()
+            .track_scroll(&self.menu_scroll)
+            .on_mouse_down_out(cx.listener(|d, _, _, cx| {
+                d.menu = None;
+                cx.notify();
+            }));
+        if items.is_empty() {
+            menu = menu.child(
+                small().child(if matches!(self.menu, Some(Menu::Bases(_, None))) {
+                    strings::FINDING_BRANCHES
+                } else {
+                    strings::NO_BRANCHES
+                }),
+            );
+        }
+        for (i, (mut control, activate)) in items.into_iter().enumerate() {
+            if i == 0 {
+                control = control.track(&self.first_item);
+            }
+            menu = menu.child(
+                bind(cx, control.menu_focus(&self.menu_focus), activate).reveal(&self.menu_scroll),
+            );
+        }
+        div().h_0().flex_none().child(gpui::deferred(
+            gpui::anchored().snap_to_window().child(menu),
+        ))
     }
 
     fn toggle(&mut self, id: String, cx: &mut Context<Self>) {
         if self.choose_github {
             self.error.clear();
             self.github = Some(id);
+            self.clear_query(cx);
             self.choose_github = false;
             self.focus = Some(self.name.read(cx).focus.clone());
             return;
         }
-        self.bases = None;
+        if self.repos.held.iter().any(|r| r.id == id) {
+            return;
+        }
+        self.menu = None;
+        self.progress.0.remove(&id);
         self.error.clear();
-        if self.query.is_empty() && !cx.reduce_motion() {
+        if self.picker.is_none() && self.query.is_empty() && !cx.reduce_motion() {
             let generation = self.movement.as_ref().map_or(1, |m| m.generation + 1);
             let before = self
                 .repos
@@ -150,10 +286,13 @@ impl Dialog {
                 .repos
                 .iter()
                 .map(|p| p.id.clone())
-                .chain(self.repos.candidates(""))
+                .chain(self.repos.candidates("", false))
+                .enumerate()
+                .map(|(index, id)| (id, index))
                 .collect();
             self.movement = Some(Movement {
                 before,
+                picked: self.repos.input.repos.len(),
                 changed: id.clone(),
                 generation,
             });
@@ -162,10 +301,11 @@ impl Dialog {
     }
 
     fn bases(&mut self, id: String, cx: &mut Context<Self>) {
-        if self.bases.take().is_some_and(|(current, _)| current == id) {
+        if matches!(&self.menu,Some(Menu::Bases(current,_)) if *current==id) {
+            self.dismiss_menu(cx);
             return;
         }
-        self.bases = Some((id.clone(), Vec::new()));
+        self.menu = Some(Menu::Bases(id.clone(), None));
         let target = id.clone();
         self.call(
             move |rpc| async move {
@@ -177,490 +317,25 @@ impl Dialog {
                     .await?
                     .into_inner()
                     .branches
-                    .ok_or_else(|| Status::data_loss("No branches found"))
+                    .ok_or_else(|| Status::data_loss(strings::NO_BRANCHES))
             },
             move |this, result, _| {
-                if !this.bases.as_ref().is_some_and(|(id, _)| *id == target) {
+                if !matches!(&this.menu,Some(Menu::Bases(id,None)) if *id==target) {
                     return;
                 }
                 match result {
                     Ok(branches) => {
                         this.error = branches.error;
-                        this.bases = Some((target, branches.branches));
+                        this.open_menu(Menu::Bases(target, Some(branches.branches)));
                     }
                     Err(error) => {
                         this.error = error.message().into();
-                        this.bases = None;
+                        this.menu = None;
                     }
                 }
             },
             cx,
         );
-    }
-
-    fn suggest_ticket(&self, cx: &gpui::App) -> bool {
-        let name = self.name.read(cx).text().trim();
-        (name.contains('-') || name.contains('#') || name.contains("://"))
-            && Source::Name.resolve(name, Some("owner/repo")).is_ok()
-    }
-
-    fn details(&self, cx: &mut Context<Self>) -> Div {
-        let form = column()
-            .gap(units(14.))
-            .child(title("What are you working on?"))
-            .child(
-                column()
-                    .h(units(50.))
-                    .flex_none()
-                    .mt(units(10.))
-                    .child(self.name.clone()),
-            );
-        let mut line = row().flex_wrap();
-        if !self.ticket.is_empty() {
-            line = line.child(
-                mono(small())
-                    .min_w_0()
-                    .flex_1()
-                    .truncate()
-                    .child(self.ticket.clone()),
-            );
-            if self.fetching {
-                line = line.child(strings::LOADING);
-            } else {
-                if !self.ticket_error.is_empty() {
-                    line = line.child(button(cx, "ticket-retry", strings::TRY_AGAIN, |d, cx| {
-                        d.fetch(d.ticket.clone(), cx)
-                    }));
-                }
-                if self.seed.ticket.is_empty() {
-                    line = line.child(button(cx, "ticket-clear", "Remove ticket", |d, cx| {
-                        d.github = None;
-                        d.ticket.clear();
-                        d.ticket_error.clear();
-                        d.preview(cx);
-                    }));
-                }
-            }
-        } else if self.source == Source::Name {
-            if self.suggest_ticket(cx) {
-                line = line.child(button(cx, "ticket-load", "Load ticket", Self::resolve));
-            } else {
-                line = line.child(small().child("Or enter a ticket number from"));
-                for (source, label) in [(Source::Linear, "Linear"), (Source::GitHub, "GitHub")] {
-                    line = line.child(button(cx, label, label, move |d, cx| {
-                        d.source = source;
-                        d.choose_github = source == Source::GitHub && d.issue_repo().is_none();
-                        d.focus = Some(d.name.read(cx).focus.clone());
-                    }));
-                }
-            }
-        } else {
-            if self.source == Source::GitHub {
-                let name = self.issue_repo().unwrap_or("Choose repository").to_owned();
-                line = line.child(button(cx, "choose-github", name, |d, _| {
-                    d.choose_github = true
-                }));
-            } else {
-                line = line.child(small().child("Linear ticket, e.g. PAY-212"));
-            }
-            line = line
-                .child(button(cx, "load", "Load", Self::resolve))
-                .child(button(cx, "as-name", "Use name", |d, _| {
-                    d.source = Source::Name;
-                    d.choose_github = false;
-                }));
-        }
-        let mut form = form
-            .child(line)
-            .when(!self.ticket_error.is_empty(), |el| {
-                el.child(
-                    small()
-                        .text_color(rgb(GOLD))
-                        .child(self.ticket_error.clone()),
-                )
-            })
-            .child(
-                column()
-                    .h(units(90.))
-                    .flex_none()
-                    .child(self.description.clone()),
-            );
-        if !self.preview.is_empty() && !self.name.read(cx).text().is_empty() {
-            form = form.child(
-                row()
-                    .child(
-                        mono(small())
-                            .flex_1()
-                            .truncate()
-                            .child(self.preview.clone()),
-                    )
-                    .child(button(
-                        cx,
-                        "branch-change",
-                        if self.editing_branch {
-                            "Done"
-                        } else {
-                            "Change"
-                        },
-                        |d, _| d.editing_branch = !d.editing_branch,
-                    )),
-            );
-        }
-        if self.editing_branch {
-            let mut prefixes = row().flex_wrap();
-            for (i, prefix) in self.prefixes.iter().enumerate() {
-                prefixes = prefixes.child(bind(
-                    cx,
-                    Control::button(("prefix", i), prefix.clone(), Button::Neutral)
-                        .size(KeySize::Small)
-                        .selected(self.prefix == i),
-                    move |d, cx| {
-                        d.prefix = i;
-                        d.preview(cx);
-                    },
-                ));
-            }
-            form = form.child(prefixes).child(self.branch.clone());
-        }
-        form
-    }
-
-    fn agent(&self, cx: &mut Context<Self>) -> Div {
-        let mut agents = row().flex_wrap();
-        for (i, r) in self.runners.iter().enumerate() {
-            let name = if r.profile_label.is_empty() {
-                if r.profile.is_empty() {
-                    r.label.clone()
-                } else {
-                    format!("{}, {}", r.label, r.profile)
-                }
-            } else {
-                format!("{}, {}", r.label, r.profile_label)
-            };
-            agents = agents.child(bind(
-                cx,
-                if i == self.runner {
-                    Control::button(("runner", i), name, Button::Neutral)
-                        .selected(true)
-                        .track(&self.agent_focus)
-                } else {
-                    Control::button(("runner", i), name, Button::Neutral)
-                },
-                move |d, _| d.runner = i,
-            ));
-        }
-        if self.runners.is_empty() {
-            agents = agents.child("No coding agent found. Install one and reopen New session.");
-        }
-        let mut form = column()
-            .gap(units(22.))
-            .child(title("Who runs it, and how?"))
-            .child(agents);
-        if let Some(selected) = self.runners.get(self.runner) {
-            let profile = if selected.profile.is_empty() {
-                "Default account"
-            } else if selected.profile_label.is_empty() {
-                selected.profile.as_str()
-            } else {
-                selected.profile_label.as_str()
-            };
-            let status = self
-                .accounts
-                .iter()
-                .find(|r| r.runner == selected.id && r.profile == selected.profile);
-            let detail = match status {
-                Some(s) if s.state == "signed-in" && !s.email.is_empty() => s.email.as_str(),
-                Some(s) if s.state == "signed-in" => "Signed in",
-                Some(s) if s.state == "signed-out" => "Signed out",
-                _ => "Sign-in unknown",
-            };
-            form = form.child(
-                small()
-                    .mt(units(-10.))
-                    .text_color(rgb(if status.is_some_and(|s| s.state == "signed-out") {
-                        GOLD
-                    } else {
-                        DIM
-                    }))
-                    .child(format!("{} · {profile} · {detail}", selected.label)),
-            );
-        }
-        for (guided, label, desc) in [
-            (
-                true,
-                "Guided",
-                "Research, plan, then implement. You can read the plan first.",
-            ),
-            (
-                false,
-                "Open-ended",
-                "No set workflow. You can switch to guided at any point.",
-            ),
-        ] {
-            let selected = self.guided == guided;
-            form = form.child(
-                column()
-                    .bg(rgb(if selected { SELECTION } else { HOVER }))
-                    .rounded(units(3.))
-                    .border_b(units(5.))
-                    .border_color(rgb(if selected { BLUE } else { RAIL }))
-                    .p(units(12.))
-                    .gap(units(9.))
-                    .child(
-                        row()
-                            .child(bind(
-                                cx,
-                                Control::button(label, label, Button::Neutral).selected(selected),
-                                move |d, _| d.guided = guided,
-                            ))
-                            .child(div().flex_1())
-                            .children(
-                                if guided {
-                                    vec![RESEARCH, PLAN, GREEN]
-                                } else {
-                                    vec![ON_KEY]
-                                }
-                                .into_iter()
-                                .map(|c| div().size(units(9.)).bg(rgb(c))),
-                            ),
-                    )
-                    .child(div().text_color(rgb(DIM)).child(desc)),
-            );
-        }
-        form
-    }
-
-    fn picker(&self, cx: &mut Context<Self>) -> Div {
-        let mut panel = column().gap(units(14.)).child(title(self.label()));
-        if self.ask_for_summary {
-            return panel.child("Copy the request and paste it into your conversation. The current agent writes a summary, then opens the repository picker. You can switch without adding repositories.");
-        }
-        if self.guiding() {
-            panel=panel.child("The new agent starts with the current agent’s summary, then researches and plans before it changes anything. Adding repositories is optional.");
-        }
-        if !self.preview.is_empty() {
-            panel = panel.child(mono(small()).child(self.preview.clone()));
-        }
-        for r in &self.repos.held {
-            let mut held = row().child(div().min_w_0().flex_1().truncate().child(r.id.clone()));
-            if r.role == "reference" {
-                held = held.child(self.edit(&r.id, self.repos.input.upgrades.contains(&r.id), cx));
-            } else {
-                held = held.child(small().child("Editing"));
-            }
-            panel = panel.child(held);
-        }
-        panel.child(small().child("Choose repositories to add from the list."))
-    }
-
-    fn edit(&self, id: &str, editing: bool, cx: &mut Context<Self>) -> Action {
-        let target = id.to_owned();
-        bind(
-            cx,
-            Control::button(
-                format!("edit-{id}"),
-                if editing { "Edit" } else { "Read only" },
-                if editing {
-                    Button::Accepted
-                } else {
-                    Button::Neutral
-                },
-            )
-            .size(KeySize::Small),
-            move |d, _| d.repos.flip(&target),
-        )
-    }
-
-    fn picked(&self, pick: &v1::RepoPick, cx: &mut Context<Self>) -> Div {
-        let target = pick.id.clone();
-        let drop_id = pick.id.clone();
-        let base = if pick.base.is_empty() {
-            self.repos
-                .available
-                .iter()
-                .find(|r| id(r) == pick.id)
-                .map(|r| r.default_branch.as_str())
-                .filter(|s| !s.is_empty())
-                .unwrap_or("Base")
-        } else {
-            pick.base.as_str()
-        };
-        let mut item = column().flex_none().bg(rgb(HOVER)).child(
-            row()
-                .h(units(36.))
-                .px(units(6.))
-                .child(div().flex_1().min_w_0().truncate().child(pick.id.clone()))
-                .child(button(
-                    cx,
-                    format!("base-{}", pick.id),
-                    base.chars().take(12).collect::<String>(),
-                    move |d, cx| d.bases(target.clone(), cx),
-                ))
-                .child(self.edit(&pick.id, pick.role == "editing", cx))
-                .child(button(
-                    cx,
-                    format!("remove-{}", pick.id),
-                    "×",
-                    move |d, cx| d.toggle(drop_id.clone(), cx),
-                )),
-        );
-        if let Some((id, choices)) = &self.bases
-            && *id == pick.id
-        {
-            let mut menu = column()
-                .id("branches")
-                .max_h(units(150.))
-                .overflow_y_scroll();
-            if choices.is_empty() {
-                menu = menu.child(small().child("Looking for branches…"));
-            }
-            for name in choices {
-                let target = id.clone();
-                let value = name.clone();
-                menu = menu.child(bind(
-                    cx,
-                    Control::link(
-                        format!("branch-{name}"),
-                        name.to_owned(),
-                        name.to_owned(),
-                        None,
-                        None,
-                    ),
-                    move |d, _| {
-                        if let Some(pick) = d.repos.input.repos.iter_mut().find(|p| p.id == target)
-                        {
-                            pick.base = value.clone();
-                        }
-                        d.bases = None;
-                    },
-                ));
-            }
-            item = item.child(menu);
-        }
-        item
-    }
-
-    fn moving(&self, id: &str, i: usize, child: Div, cx: &gpui::App) -> AnyElement {
-        if let Some(m) = &self.movement
-            && !cx.reduce_motion()
-            && self.query.is_empty()
-            && let Some(from) = m.before.iter().position(|v| v == id)
-            && i != from
-        {
-            let dy = 36. * (from as f32 - i as f32);
-            let ms = if id == m.changed { 280 } else { 200 };
-            return child
-                .relative()
-                .with_animation(
-                    format!("pick-{}-{id}", m.generation),
-                    Animation::new(Duration::from_millis(ms)),
-                    move |el, t| el.top(units(dy * (1. - t).powi(3))),
-                )
-                .into_any_element();
-        }
-        child.into_any_element()
-    }
-
-    fn shelf(&self, cx: &mut Context<Self>) -> Div {
-        let mut content = column()
-            .gap(units(10.))
-            .p(units(12.))
-            .flex_1()
-            .child(
-                column()
-                    .h(units(34.))
-                    .flex_none()
-                    .child(self.search.clone()),
-            )
-            .child(
-                row()
-                    .child(small().flex_1().child(if self.choose_github {
-                        "Choose the GitHub issue repository"
-                    } else {
-                        "Repositories"
-                    }))
-                    .child(button(cx, "repos-refresh", strings::REFRESH, |d, cx| {
-                        d.repos.refresh_error.clear();
-                        d.call(
-                            |rpc| async move {
-                                RepositoryServiceClient::new(rpc.channel)
-                                    .refresh(
-                                        rpc.identity
-                                            .request(v1::RepositoryServiceRefreshRequest {}),
-                                    )
-                                    .await?;
-                                Ok(())
-                            },
-                            |d, result, _| {
-                                if let Err(error) = result {
-                                    d.repos.refresh_error = error.message().into()
-                                }
-                            },
-                            cx,
-                        );
-                    })),
-            );
-        if !self.repos.refresh_error.is_empty() {
-            content = content.child(
-                small()
-                    .text_color(rgb(GOLD))
-                    .child(self.repos.refresh_error.clone()),
-            );
-        }
-        let picks = &self.repos.input.repos;
-        let mut list = column()
-            .id("repository-list")
-            .track_scroll(&self.scroll)
-            .flex_1()
-            .overflow_y_scroll();
-        let mut picked = 0;
-        if !picks.is_empty() && !self.choose_github {
-            if self.query.is_empty() {
-                for (i, pick) in picks.iter().enumerate() {
-                    list = list.child(self.moving(&pick.id, i, self.picked(pick, cx), cx));
-                }
-                picked = picks.len();
-                list = list.child(div().flex_none().h(units(5.)).bg(rgb(BLUE)));
-            } else {
-                content = content.child(button(
-                    cx,
-                    "picked",
-                    format!("{} picked", picks.len()),
-                    Self::clear_query,
-                ));
-            }
-        }
-        let available = self.candidates();
-        if available.is_empty() && picked == 0 {
-            list = list.child(small().child(if self.query.is_empty() {
-                "No cached repositories. Add an organisation in Settings or refresh."
-            } else {
-                strings::NO_MATCHES
-            }));
-        }
-        for (i, id) in available.into_iter().enumerate() {
-            let target = id.clone();
-            let caption = if picks.iter().any(|p| p.id == id) {
-                format!("✓  {id}")
-            } else {
-                format!("+  {id}")
-            };
-            let link = bind(
-                cx,
-                Control::link(format!("pick-{id}"), id.clone(), caption, None, None),
-                move |d, cx| d.toggle(target.clone(), cx),
-            );
-            let item = row()
-                .flex_none()
-                .h(units(36.))
-                .when(
-                    i == self.highlighted && (self.choose_github || !self.query.is_empty()),
-                    |el| el.bg(rgb(SESSION_SELECTED)),
-                )
-                .child(link.reveal(&self.scroll));
-            list = list.child(self.moving(&id, i + picked, item, cx));
-        }
-        content.child(list)
     }
 
     fn guiding(&self) -> bool {
@@ -677,47 +352,6 @@ impl Dialog {
         }
     }
 
-    fn working(&self) -> Div {
-        let mut panel = column()
-            .gap(units(14.))
-            .p(units(40.))
-            .child(title(if self.picker.is_some() {
-                strings::ADDING_REPOSITORIES
-            } else {
-                strings::CREATING_SESSION
-            }))
-            .child(mono(small()).child(self.slug().to_owned()));
-        if self.window_close.is_some() {
-            panel = panel.child("The window will close when creation finishes.");
-        }
-        if let Some(progress) = &self.progress {
-            panel = panel
-                .child(progress.repo.clone())
-                .child(format!(
-                    "{} {} {}",
-                    progress.step, progress.phase, progress.status
-                ))
-                .child(
-                    div().h(units(5.)).bg(rgb(RAISED)).child(
-                        div()
-                            .h_full()
-                            .bg(rgb(GREEN))
-                            .w(gpui::relative(progress.percent.clamp(0, 100) as f32 / 100.)),
-                    ),
-                );
-        }
-        if let Some(abort) = self.abort.clone() {
-            // Dropping this Confirm stream cancels only this add. Abort targets the whole session.
-            panel = panel.child(
-                row().child(
-                    Control::button("abort-add", "Stop adding", Button::Neutral)
-                        .on_activate(move |_, _, _| abort.abort()),
-                ),
-            );
-        }
-        panel
-    }
-
     fn footer(&self, cx: &mut Context<Self>) -> Div {
         let action = if self.uncertain {
             strings::CHECK_AGAIN
@@ -725,26 +359,26 @@ impl Dialog {
             strings::CLOSE
         } else if !self.ready {
             if self.seed.generation > 0 {
-                "Reconnect draft"
+                strings::RECONNECT_DRAFT
             } else {
                 strings::TRY_AGAIN
             }
         } else if self.ask_for_summary {
-            "Copy request"
+            strings::COPY_REQUEST
         } else if self.picker.is_some() {
             self.label()
         } else if self.agent_step {
-            "Create session"
+            strings::CREATE
         } else {
-            "Choose an agent"
+            strings::CHOOSE_AGENT
         };
         let mut footer = row()
             .flex_none()
             .flex_wrap()
             .justify_end()
-            .px(units(36.))
-            .pt(units(12.))
-            .pb(units(20.))
+            .px(units(40.))
+            .pt(units(14.))
+            .pb(units(14.))
             .bg(rgb(RAIL));
         if self.picker.is_none() {
             for step in [false, true] {
@@ -790,11 +424,12 @@ impl Dialog {
 
 impl Render for Dialog {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        if self.busy.is_none()
-            && let Some(handle) = self.focus.take()
-        {
+        let reveal = self.busy.is_none() && self.focus.is_some();
+        if reveal && let Some(handle) = self.focus.take() {
             handle.focus(window, cx);
+            self.reveal_field(window, cx);
         }
+        self.menu_focus.clear();
         let shelf =
             self.busy.is_none() && !self.ask_for_summary && !self.finished && !self.uncertain;
         let narrow = window.viewport_size().width < pixels(window, 790.);
@@ -803,7 +438,7 @@ impl Render for Dialog {
             .max_w_full()
             .flex_1();
         if self.busy == Some(Busy::Working) {
-            main = main.child(self.working());
+            main = main.child(self.working(cx));
         } else if let Some(busy) = self.busy {
             main = main.child(div().p(units(40.)).child(match busy {
                 Busy::Loading => strings::LOADING,
@@ -822,10 +457,11 @@ impl Render for Dialog {
             } else if self.agent_step {
                 self.agent(cx)
             } else {
-                self.details(cx)
+                self.details(window, reveal, cx)
             };
             let mut body = column()
                 .id("assembly-body")
+                .track_scroll(&self.body_scroll)
                 .flex_1()
                 .overflow_y_scroll()
                 .px(units(if narrow { 18. } else { 40. }))
@@ -834,8 +470,10 @@ impl Render for Dialog {
             if narrow && shelf {
                 body = body.child(
                     div()
-                        .h(units(310.))
-                        .flex_none()
+                        .mt(units(14.))
+                        .bg(rgb(CHROME))
+                        .min_h(units(275.))
+                        .flex_1()
                         .child(self.shelf(cx).h_full()),
                 );
             }
@@ -846,7 +484,7 @@ impl Render for Dialog {
                         .id("assembly-error")
                         .max_h(units(80.))
                         .overflow_y_scroll()
-                        .px(units(36.))
+                        .px(units(40.))
                         .py(units(8.))
                         .text_color(rgb(GOLD))
                         .child(self.error.clone()),
@@ -861,9 +499,17 @@ impl Render for Dialog {
                 .items_stretch()
                 .rounded(units(DIALOG_RADIUS))
                 .shadow_lg()
-                .w(units(if wide { 940. } else { 560. }))
+                .when(narrow && shelf, |el| el.size_full())
+                .when(!narrow || !shelf, |el| {
+                    el.w(units(if wide { 940. } else { 560. })).h(units(
+                        if self.busy == Some(Busy::Working) {
+                            360.
+                        } else {
+                            540.
+                        },
+                    ))
+                })
                 .max_w_full()
-                .h(units(540.))
                 .max_h_full()
                 .p(units(8.))
                 .bg(rgb(CHROME))

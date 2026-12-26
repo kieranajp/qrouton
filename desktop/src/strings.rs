@@ -187,3 +187,84 @@ pub const DISCARD_RELOAD: &str = "Discard and reload";
 pub const SAVE_CHANGES: &str = "Save changes";
 
 pub const DIAGRAM_FAILED: &str = "Couldn’t display the diagram.";
+
+pub const SESSION_NAME: &str = "Name, or a ticket link";
+pub const DESCRIPTION: &str = "Description";
+pub const BRANCH: &str = "Branch";
+pub const SEARCH_REPOS: &str = "Search repositories";
+pub const ALL_ORGS: &str = "All organisations";
+pub const NO_ORGS: &str = "No organisations";
+pub const REFRESH_REPOS: &str = "Refresh repositories";
+pub const REFRESHING: &str = "Refreshing…";
+pub const NO_REPOS: &str = "No cached repositories. Add an organisation in Settings or refresh.";
+pub const REPOS: &str = "Repositories";
+pub const HELD: &str = "In this session";
+pub const EDIT_REPO: &str = "Edit";
+pub const READ_ONLY: &str = "Read only";
+pub const DEFAULT_BASE: &str = "Base";
+pub const FINDING_BRANCHES: &str = "Looking for branches…";
+pub const NO_BRANCHES: &str = "No branches found";
+pub const CHOOSE_REPO: &str = "Choose repository";
+pub const CHOOSE_ISSUE: &str = "Choose the GitHub issue repository";
+pub const WHAT: &str = "What are you working on?";
+pub const WHO: &str = "Who runs it, and how?";
+pub const CHOOSE_AGENT: &str = "Choose an agent";
+pub const CREATE: &str = "Create session";
+pub const NO_RUNNERS: &str = "No coding agent found. Install one and reopen New session.";
+pub const GUIDED_DETAIL: &str = "Research, plan, then implement. You can read the plan first.";
+pub const OPEN_DETAIL: &str = "No set workflow. You can switch to guided at any point.";
+pub const SWITCH_DETAIL: &str = "The agent starts a new conversation with a summary of this one, then researches and plans before it changes anything.";
+pub const COPY_GUIDED: &str = "Copy the request and paste it into your conversation. The current agent writes a summary, then opens the repository picker. You can switch without adding repositories.";
+pub const TICKET_FROM: &str = "Or enter a ticket number from";
+pub const LINEAR: &str = "Linear";
+pub const GITHUB: &str = "GitHub";
+pub const LOAD_TICKET: &str = "Load ticket";
+pub const LOAD: &str = "Load";
+pub const CLEAR_TICKET: &str = "Remove ticket";
+pub const AS_NAME: &str = "Use name";
+pub const LINEAR_EXAMPLE: &str = "LSX-123";
+pub const GITHUB_EXAMPLE: &str = "#123";
+pub const CHANGE_BRANCH: &str = "Change";
+pub const CHECKING_OUT: &str = "Checking out";
+pub const CLONING: &str = "Cloning";
+pub const READY: &str = "Ready";
+pub const WAITING: &str = "Waiting";
+pub const STOP_ADDING: &str = "Stop adding";
+pub const WAIT_WINDOW: &str = "The window will close when creation finishes.";
+pub const RECONNECT_DRAFT: &str = "Reconnect draft";
+pub const COPY_REQUEST: &str = "Copy request";
+pub const UNKNOWN_SIGN_IN: &str = "Sign-in unknown";
+pub const SIGNED_IN: &str = "Signed in";
+pub const SIGNED_OUT: &str = "Signed out";
+pub const FINISH_BRANCH: &str = "Done";
+pub fn load_from(key: &str, source: &str) -> String {
+    format!("Load {key} from {source}")
+}
+pub fn filled_from(source: &str) -> String {
+    format!("Filled in from {source}")
+}
+pub fn remove_pick(id: &str) -> String {
+    format!("Remove {id}")
+}
+pub fn base_for(id: &str, branch: &str) -> String {
+    format!("Base branch for {id}, {branch}")
+}
+pub fn picked_count(n: usize) -> String {
+    format!("{n} picked")
+}
+pub fn role_for(id: &str, editing: bool) -> String {
+    if editing {
+        format!("{id} · Edit. Press for read only.")
+    } else {
+        format!("{id} · Read only. Press to allow editing.")
+    }
+}
+pub fn read_only_owner(org: &str) -> String {
+    format!("{org}, read only")
+}
+pub fn from_base(base: &str) -> String {
+    format!("from {base}")
+}
+
+pub const GUIDED: &str = "Guided";
+pub const OPEN_ENDED: &str = "Open-ended";

@@ -1,6 +1,6 @@
 use crate::{
     commands::{EditCommand, Shortcut},
-    field::Field,
+    field::{Field, FieldKind},
     platform, shortcuts, ui,
 };
 use gpui::{
@@ -26,14 +26,29 @@ pub struct Input {
 
 impl Input {
     pub fn new(label: &'static str, text: String, cx: &mut Context<Self>) -> Self {
+        Self::form(FieldKind::Line, label, text, cx)
+    }
+    pub fn search(label: &'static str, cx: &mut Context<Self>) -> Self {
+        Self::form(FieldKind::Search, label, String::new(), cx)
+    }
+    pub fn name(label: &'static str, text: String, cx: &mut Context<Self>) -> Self {
+        Self::form(FieldKind::Name, label, text, cx)
+    }
+    pub fn description(label: &'static str, text: String, cx: &mut Context<Self>) -> Self {
+        Self::form(FieldKind::Description, label, text, cx)
+    }
+    fn form(kind: FieldKind, label: &'static str, text: String, cx: &mut Context<Self>) -> Self {
         Self {
             focus: cx.focus_handle().tab_stop(true),
-            field: Field::line(text),
+            field: Field::new(kind, text),
             label,
             error: None,
         }
     }
-    pub(crate) fn embedded(focus: &FocusHandle, field: Field) -> Self {
+    pub(crate) fn embedded(focus: &FocusHandle, mut field: Field) -> Self {
+        if field.kind == FieldKind::Line {
+            field.kind = FieldKind::Search;
+        }
         Self {
             focus: focus.clone(),
             field,
@@ -51,14 +66,20 @@ impl Input {
     pub fn text(&self) -> &str {
         self.field.text()
     }
+    pub(crate) fn set_label(&mut self, label: &'static str, cx: &mut Context<Self>) {
+        self.label = label;
+        cx.notify();
+    }
+    pub fn select_all(&mut self, cx: &mut Context<Self>) {
+        if !self.composing() {
+            self.field.select_all();
+            cx.notify();
+        }
+    }
     pub fn set(&mut self, text: String, cx: &mut Context<Self>) {
         self.error = None;
         if self.text() != text {
-            self.field = if self.field.note {
-                Field::note(text)
-            } else {
-                Field::line(text)
-            };
+            self.field = Field::new(self.field.kind, text);
             cx.notify();
         }
     }
@@ -116,11 +137,13 @@ impl Input {
         submit_on_enter: bool,
     ) -> Option<Outcome> {
         if key == "enter" {
-            return Some(if self.field.note && (!submit_on_enter || shift) {
-                self.replace(None, "\n", false, None)
-            } else {
-                Outcome::Submit
-            });
+            return Some(
+                if self.field.kind.multiline() && (!submit_on_enter || shift) {
+                    self.replace(None, "\n", false, None)
+                } else {
+                    Outcome::Submit
+                },
+            );
         }
         self.field
             .edit_key(key, shift)
@@ -153,21 +176,19 @@ impl Input {
     ) -> gpui::Stateful<gpui::Div> {
         let input = focused.then(|| (self.focus.clone(), cx.entity()));
         let focus = self.focus.clone();
-        let note = self.field.note;
-        let embedded = embedded_label.is_some();
         let label = embedded_label.unwrap_or(self.label);
-        let id = match (embedded, note) {
-            (false, _) => "input",
-            (true, false) => "search",
-            (true, true) => "review-field",
+        let id = match self.field.kind {
+            FieldKind::Search => "search",
+            FieldKind::Note if embedded_label.is_some() => "review-field",
+            _ => "input",
         };
-        let placeholder = if embedded && note {
+        let placeholder = if embedded_label.is_some() && self.field.kind == FieldKind::Note {
             "Add a note"
         } else {
             label
         };
         ui::field_frame(
-            note,
+            self.field.kind,
             id,
             label,
             self.text().to_owned(),
@@ -176,7 +197,6 @@ impl Input {
                 .child(self.field.canvas(placeholder, input)),
             matches,
             focused,
-            embedded && !note,
         )
         .on_mouse_down(
             MouseButton::Left,
@@ -252,7 +272,7 @@ impl Render for Input {
         }
         crate::theme::column()
             .flex_1()
-            .min_h(crate::theme::units(if self.field.note { 52. } else { 34. }))
+            .min_h(crate::theme::units(self.field.kind.height()))
             .child(frame)
             .when_some(self.error, |d, e| {
                 d.child(

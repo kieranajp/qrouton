@@ -376,6 +376,7 @@ printf '%s' "$QROUTON_GPUI_REPLACE.next.grpc"
 		}
 		tests.Env = append(tests.Env, "QROUTON_GPUI_"+name+"="+endpoint)
 	}
+	tests.Env = append(tests.Env, "QROUTON_GPUI_PICK="+gpuiSetup(t))
 	tests.Env = append(tests.Env, "QROUTON_GPUI_SETUP="+gpuiSetup(t))
 	var result bytes.Buffer
 	tests.Stdout, tests.Stderr = io.MultiWriter(os.Stdout, &result), os.Stderr
@@ -385,6 +386,7 @@ printf '%s' "$QROUTON_GPUI_REPLACE.next.grpc"
 	for _, name := range []string{
 		"incompatible_protocol_stops_before_registration",
 		"first_run_ticket_ownership_empty_session_clone_retry_roles_and_cleanup",
+		"picker_enter_replaces_query_and_retains_role_after_resize",
 		"vanished_tab_keeps_provider_writable",
 		"zoom_is_private_and_keeps_the_same_provider_grant",
 		"nested_agent_activity_and_repository_roles_survive_a_snapshot",

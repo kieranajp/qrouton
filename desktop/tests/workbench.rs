@@ -1849,3 +1849,89 @@ fn startup_with_full_stderr_returns_failure_without_panicking() {
         .unwrap();
     assert_eq!(status.code(), Some(1));
 }
+
+#[gpui::test]
+fn picker_enter_replaces_query_and_retains_role_after_resize(cx: &mut gpui::TestAppContext) {
+    use qrouton_gpui::window::Workbench;
+    let rt = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .unwrap();
+    let mut session = Session::default();
+    let path = PathBuf::from(env::var_os("QROUTON_GPUI_PICK").unwrap());
+    let _conn = rt.block_on(session.connect(&path)).unwrap();
+    session.view.chrome.welcoming = false;
+    session.view.status = State::Connected;
+    let (_sender, updates) = watch::channel(Arc::new(session.view));
+    let (commands, _, _task) = channels(path.into(), Mode::Fixture);
+    let (_root, cx) =
+        cx.add_window_view(|window, cx| Workbench::new(commands, updates, window, cx));
+    cx.simulate_accessibility_activation();
+    cx.simulate_resize(gpui::size(gpui::px(1440.), gpui::px(900.)));
+    let click = |cx: &mut gpui::VisualTestContext, id: &'static str| {
+        let bounds = cx
+            .debug_bounds(id)
+            .unwrap_or_else(|| panic!("missing {id}"));
+        cx.simulate_click(bounds.center(), Default::default());
+    };
+    click(cx, "new-session");
+    let start = std::time::Instant::now();
+    while cx.debug_bounds("pick-fixture/api").is_none() {
+        assert!(
+            start.elapsed() < Duration::from_secs(5),
+            "cached repositories not displayed"
+        );
+        rt.block_on(async { tokio::time::sleep(Duration::from_millis(5)).await });
+        cx.run_until_parked();
+    }
+    cx.simulate_keystrokes("n a m e");
+    assert_eq!(
+        cx.debug_bounds("search").unwrap().size.height,
+        gpui::px(34.)
+    );
+    click(cx, "search");
+    cx.simulate_keystrokes("a p");
+    click(cx, "owners");
+    assert!(cx.debug_bounds("org-fixture").is_some());
+    cx.simulate_keystrokes("escape");
+    assert!(cx.debug_bounds("org-fixture").is_none());
+    cx.simulate_keystrokes("escape");
+    assert!(cx.debug_bounds("pick-fixture/docs").is_some());
+    cx.simulate_keystrokes("z z enter");
+    assert!(cx.debug_bounds("picked").is_none());
+    cx.simulate_keystrokes("escape a p i enter");
+    assert!(cx.debug_bounds("picked").is_some());
+    cx.simulate_keystrokes("o");
+    let second = if cx.debug_bounds("pick-fixture/docs").unwrap().top()
+        > cx.debug_bounds("pick-fixture/broken").unwrap().top()
+    {
+        "fixture/docs"
+    } else {
+        "fixture/broken"
+    };
+    cx.simulate_keystrokes("down enter escape");
+    click(cx, "edit-fixture/api");
+    cx.simulate_resize(gpui::size(gpui::px(640.), gpui::px(900.)));
+    assert!(
+        cx.debug_bounds("search").unwrap().bottom()
+            < cx.debug_bounds("assembly-next").unwrap().top()
+    );
+    let tree = cx.update(|window, cx| {
+        window.draw(cx).clear(cx);
+        window.debug_a11y_tree_json().unwrap()
+    });
+    assert!(tree.contains("fixture/api · Read only"), "lost role");
+    assert!(
+        tree.contains(&format!("{second} · Edit")),
+        "lost second pick"
+    );
+    let parsed: serde_json::Value = serde_json::from_str(&tree).unwrap();
+    assert!(
+        parsed["nodes"]
+            .as_object()
+            .unwrap()
+            .values()
+            .any(|n| n["aria"]["value"] == "name"),
+        "lost draft"
+    );
+}

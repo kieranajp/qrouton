@@ -96,6 +96,8 @@ pub(crate) struct Repositories {
     pub available: Vec<v1::Repository>,
     pub held: Vec<v1::HeldRepo>,
     pub input: v1::PickerInput,
+    pub excluded: std::collections::BTreeSet<String>,
+    pub refreshing: bool,
     pub refresh_error: String,
     pub generation: i32,
 }
@@ -116,7 +118,8 @@ impl Repositories {
         if !update.error.is_empty() {
             self.refresh_error = update.error.clone();
         }
-        if update.state == "complete" {
+        self.refreshing = update.state != "complete";
+        if !self.refreshing {
             self.available = update.repos.clone();
         }
     }
@@ -131,20 +134,41 @@ impl Repositories {
         self.held = held;
     }
 
-    pub fn candidates(&self, query: &str) -> Vec<String> {
+    pub fn owners(&self) -> std::collections::BTreeSet<&str> {
+        self.available.iter().map(|r| r.org.as_str()).collect()
+    }
+
+    pub fn candidates(&self, query: &str, include_picks: bool) -> Vec<String> {
         let q = query.trim().to_lowercase();
         self.available
             .iter()
+            .filter(|repo| !self.excluded.contains(&repo.org))
             .map(id)
-            .filter(|id| !self.held.iter().any(|r| &r.id == id))
             .filter(|id| {
-                if q.is_empty() {
-                    !self.input.repos.iter().any(|p| &p.id == id)
-                } else {
-                    id.to_lowercase().contains(&q)
-                }
+                include_picks || !q.is_empty() || !self.input.repos.iter().any(|p| &p.id == id)
             })
+            .filter(|id| q.is_empty() || id.to_lowercase().contains(&q))
             .collect()
+    }
+
+    pub fn display_name<'a>(&self, target: &'a str) -> &'a str {
+        let name = target.rsplit('/').next().unwrap_or(target);
+        if self
+            .available
+            .iter()
+            .any(|r| r.name == name && id(r) != target)
+            || self
+                .input
+                .repos
+                .iter()
+                .map(|p| &p.id)
+                .chain(self.held.iter().map(|p| &p.id))
+                .any(|id| id != target && id.rsplit('/').next() == Some(name))
+        {
+            target
+        } else {
+            name
+        }
     }
 
     pub fn toggle(&mut self, id: String) {
@@ -260,7 +284,7 @@ fn old_refresh_must_not_erase_a_selected_base_or_replace_the_current_cache() {
         state: "complete".into(),
         ..Default::default()
     });
-    assert_eq!(list.candidates("APP"), ["team/app"]);
+    assert_eq!(list.candidates("APP", false), ["team/app"]);
     assert_eq!(list.input.repos[0].base, "release");
 }
 
@@ -271,4 +295,27 @@ fn guided_handoff_refuses_a_mismatched_daemon_or_an_unknown_build() {
     }
     assert!(!same_release("1.2.3", "1.2.4"));
     assert!(same_release("1.2.3", "1.2.3"));
+}
+
+#[test]
+fn organisation_filters_do_not_hide_picked_state_or_merge_same_named_repositories() {
+    let mut list = Repositories::default();
+    for org in ["one", "two"] {
+        list.available.push(v1::Repository {
+            org: org.into(),
+            name: "api".into(),
+            ..Default::default()
+        });
+    }
+    list.toggle("one/api".into());
+    list.input.repos[0].base = "stable".into();
+    list.flip("one/api");
+    assert_eq!(list.display_name("one/api"), "one/api");
+    list.excluded.insert("one".into());
+    assert_eq!(list.candidates("API", false), ["two/api"]);
+    list.excluded.clear();
+    assert_eq!(list.candidates("", false), ["two/api"]);
+    assert_eq!(list.candidates("", true), ["one/api", "two/api"]);
+    assert_eq!(list.input.repos[0].base, "stable");
+    assert_eq!(list.input.repos[0].role, "reference");
 }

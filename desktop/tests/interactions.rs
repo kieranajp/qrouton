@@ -3827,3 +3827,22 @@ fn workbench_draw_repaints_cached_plan_progress_scale_and_agent_activity(cx: &mu
     assert!(activity.overview > opened.overview);
     assert_eq!(activity.reader, scaled.reader);
 }
+
+#[gpui::test]
+fn repository_search_uses_switcher_and_find_semantics_and_height(cx: &mut TestAppContext) {
+    let (_root, _views, workbench) = setup(cx);
+    workbench.simulate_accessibility_activation();
+    for (key, label) in [(SWITCH, "Search sessions"), (FIND, "Find")] {
+        workbench.simulate_keystrokes(key);
+        accessible(&tree(workbench), "SearchInput", label);
+        assert_eq!(
+            workbench.debug_bounds("search").unwrap().size.height,
+            gpui::px(34.)
+        );
+        workbench.simulate_keystrokes("escape");
+    }
+    let (_input, form) =
+        cx.add_window_view(|_, cx| qrouton_gpui::ui::Input::search("Search repositories", cx));
+    form.simulate_accessibility_activation();
+    accessible(&tree(form), "SearchInput", "Search repositories");
+}
