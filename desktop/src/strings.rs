@@ -81,3 +81,7 @@ pub const SETTINGS_CONFLICT: &str =
     "These settings changed elsewhere. Reload before editing again.";
 pub const SETTINGS_SAVED_REFRESH_FAILED: &str =
     "Settings were saved. Reload to see the latest values.";
+
+pub const INTERRUPTED: &str = "The workbench request was interrupted. Check the current selection.";
+pub const RESUME_DRAFT: &str =
+    "Reconnect this draft to verify that it still belongs to this window.";

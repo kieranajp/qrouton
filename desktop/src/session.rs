@@ -2,6 +2,7 @@
 pub(crate) mod burst;
 mod colours;
 mod documents;
+pub(crate) mod request;
 mod review;
 pub use review::{Request, Review};
 mod endpoint;
@@ -51,23 +52,27 @@ pub struct Rpc {
     pub identity: Identity,
     pub channel: tonic::transport::Channel,
     pub runtime: tokio::runtime::Handle,
-    pub(crate) live: ConnectionToken,
+    live: ConnectionToken,
 }
 
 #[derive(Clone)]
-pub(crate) struct ConnectionToken(Arc<AtomicBool>);
+struct ConnectionToken(Arc<AtomicBool>);
 
 impl ConnectionToken {
     fn new() -> Self {
         Self(Arc::new(true.into()))
     }
 
+    fn active(&self) -> bool {
+        self.0.load(Ordering::Acquire)
+    }
+
     fn expire(&self) {
         self.0.store(false, Ordering::Release);
     }
 
-    pub(crate) fn deliver<T>(&self, result: T, apply: impl FnOnce(T)) {
-        if self.0.load(Ordering::Acquire) {
+    fn deliver<T>(&self, result: T, apply: impl FnOnce(T)) {
+        if self.active() {
             apply(result);
         }
     }
@@ -94,7 +99,7 @@ impl Rpc {
     }
 
     pub(crate) fn active(&self) -> bool {
-        self.live.0.load(Ordering::Acquire)
+        self.live.active()
     }
 }
 

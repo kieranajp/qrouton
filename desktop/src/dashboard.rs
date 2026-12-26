@@ -347,20 +347,19 @@ impl Workbench {
         let Some(rpc) = self.view.rpc.clone() else {
             return;
         };
-        let task = rpc.runtime.spawn(async move {
-            DashboardServiceClient::new(rpc.channel)
-                .refresh(rpc.identity.request(v1::DashboardServiceRefreshRequest {}))
-                .await
-        });
-        cx.spawn(async move |this, cx| {
-            if let Ok(Err(err)) = task.await {
-                let _ = this.update(cx, |this, cx| {
+        rpc.dispatch(
+            cx,
+            |rpc| async move {
+                DashboardServiceClient::new(rpc.channel)
+                    .refresh(rpc.identity.request(v1::DashboardServiceRefreshRequest {}))
+                    .await
+            },
+            |this, result, _| {
+                if let Err(err) = result {
                     this.warning = Some(err.message().into());
-                    cx.notify();
-                });
-            }
-        })
-        .detach();
+                }
+            },
+        );
     }
 
     pub(crate) fn dashboard(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Div {

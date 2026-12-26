@@ -32,30 +32,9 @@ pub(crate) fn request<
     run: impl FnOnce(Rpc) -> F,
     done: impl FnOnce(&mut T, Result<R, String>, &mut Context<T>) + 'static,
 ) {
-    let job = rpc.runtime.spawn({
-        let handle = rpc.clone();
-        let future = run(rpc.clone());
-        async move {
-            if !handle.active() {
-                return Err(Status::unavailable("Reconnect to continue."));
-            }
-            future.await
-        }
+    rpc.dispatch(cx, run, move |this, result, cx| {
+        done(this, result.map_err(|e| e.message().to_owned()), cx)
     });
-    let source = rpc.live.clone();
-    cx.spawn(async move |weak, cx| {
-        let result = job
-            .await
-            .map_err(|_| "The workbench stopped responding.".to_owned())
-            .and_then(|r| r.map_err(|error| error.message().to_owned()));
-        let _ = weak.update(cx, |this, cx| {
-            source.deliver(result, |result| {
-                done(this, result, cx);
-                cx.notify()
-            });
-        });
-    })
-    .detach();
 }
 
 pub(crate) async fn load(rpc: Rpc) -> Result<v1::SettingsView, Status> {

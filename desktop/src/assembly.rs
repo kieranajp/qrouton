@@ -164,20 +164,37 @@ impl Workbench {
         }
         if let Some(dialog) = &self.assembly.dialog {
             let state = dialog.read(cx);
-            if state.rpc.identity.instance != rpc.identity.instance
+            let expired = state.rpc.identity.instance != rpc.identity.instance
                 || state
                     .picker
                     .as_ref()
-                    .is_some_and(|p| !p.matches(&self.view.chrome))
+                    .is_some_and(|p| !p.matches(&self.view.chrome));
+            if (expired || !state.rpc.same_connection(&rpc))
+                && let Some(pending) = &state.abort
             {
+                pending.abort();
+            }
+            if expired {
                 self.assembly.dialog = None;
             } else {
-                if !state.rpc.active() || state.rpc.identity.id() != rpc.identity.id() {
+                if !state.rpc.same_connection(&rpc) {
                     dialog.update(cx, |d, cx| {
-                        d.rpc=rpc;
-                        if d.picker.is_none() && !d.finished && !d.uncertain {
-                            d.ready=false;
-                            d.error="Reconnect this draft to verify that it still belongs to this window.".into();
+                        d.rpc = rpc;
+                        d.window_close = None;
+                        d.fetching = false;
+                        d.abort = None;
+                        d.preview_seq += 1;
+                        let busy = d.busy.take();
+                        if d.picker.is_some() {
+                            if !d.ready || busy.is_some() {
+                                d.load(cx);
+                            }
+                        } else if !d.finished {
+                            d.uncertain |= busy == Some(Busy::Working);
+                            if !d.uncertain {
+                                d.ready = false;
+                                d.error = crate::strings::RESUME_DRAFT.into();
+                            }
                         }
                         cx.notify();
                     });
@@ -365,28 +382,17 @@ impl Dialog {
         finish: impl FnOnce(&mut Self, Result<T, Status>, &mut Context<Self>) + 'static,
         cx: &mut Context<Self>,
     ) -> tokio::task::AbortHandle {
-        let rpc = self.rpc.clone();
-        let invocation = run(rpc.clone());
-        let task = self.rpc.runtime.spawn(async move {
-            if !rpc.active() {
-                return Err(Status::unavailable("Reconnect to continue."));
-            }
-            invocation.await
-        });
-        let handle = task.abort_handle();
-        cx.spawn(async move |this, cx| {
-            let result = task.await.unwrap_or_else(|_| {
-                Err(Status::cancelled(
-                    "Request interrupted. Check the current selection.",
-                ))
-            });
-            _ = this.update(cx, |this, cx| {
-                finish(this, result, cx);
-                cx.notify();
-            });
+        use crate::session::request::Failure;
+        self.rpc.dispatch(cx, run, move |this, result, cx| {
+            finish(
+                this,
+                result.map_err(|e| match e {
+                    Failure::Service(status) => status,
+                    Failure::Interrupted => Status::unavailable(crate::strings::INTERRUPTED),
+                }),
+                cx,
+            )
         })
-        .detach();
-        handle
     }
 
     fn load(&mut self, cx: &mut Context<Self>) {
