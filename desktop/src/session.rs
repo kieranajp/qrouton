@@ -907,7 +907,7 @@ impl View {
         }
     }
 
-    pub(crate) fn has_document(&self, path: &str) -> bool {
+    pub(crate) fn document_entry(&self, path: &str) -> Option<&qrouton_rpc::v1::SessionDocument> {
         self.chrome
             .documents
             .iter()
@@ -918,7 +918,11 @@ impl View {
                     .flat_map(|repo| &repo.documents),
             )
             .chain(self.tree.nodes.iter().flat_map(|node| &node.documents))
-            .any(|document| document.path == path)
+            .find(|document| document.path == path)
+    }
+
+    pub(crate) fn has_document(&self, path: &str) -> bool {
+        self.document_entry(path).is_some()
             || self
                 .chrome
                 .todo_documents
@@ -1148,15 +1152,12 @@ mod tests {
         cx.simulate_resize(gpui::size(gpui::px(2300.), gpui::px(900.)));
         cx.run_until_parked();
         let menu = position(cx, "tabs-menu");
+        cx.simulate_click(menu, Default::default());
         for (row, button, expected) in [
             ("menu-replacement", Middle, "replacement"),
-            ("menu-close-doc-1", Left, "doc-1"),
+            ("menu-close-changed", Left, "changed"),
         ] {
-            cx.simulate_click(menu, Default::default());
-            let home = position(cx, "menu-doc-0");
-            assert!(cx.debug_bounds("menu-close-doc-0").is_none());
-            cx.simulate_mouse_down(home, Middle, Default::default());
-            cx.simulate_mouse_up(home, Middle, Default::default());
+            assert!(cx.debug_bounds("menu-doc-0").is_none());
             let point = position(cx, row);
             cx.simulate_mouse_move(point, None, Default::default());
             cx.simulate_mouse_down(point, button, Default::default());
@@ -1172,7 +1173,6 @@ mod tests {
         });
         cx.run_until_parked();
         for choice in ["keep", "stop"] {
-            cx.simulate_click(menu, Default::default());
             let point = position(cx, "menu-doc-7");
             cx.simulate_mouse_down(point, Middle, Default::default());
             cx.simulate_mouse_up(point, Middle, Default::default());
@@ -1184,6 +1184,7 @@ mod tests {
             }
             assert!(sent.is_empty());
         }
+        cx.simulate_keystrokes("escape");
         let start = position(cx, "doc-9");
         let target = position(cx, "doc-1");
         let home = position(cx, "doc-0");
@@ -1215,6 +1216,86 @@ mod tests {
         sender.send_modify(|view| Arc::make_mut(view).selection += 1);
         cx.run_until_parked();
         cx.simulate_mouse_up(target, Left, Default::default());
+        assert!(sent.is_empty());
+    }
+
+    #[gpui::test]
+    fn filtered_overflow_preserves_scroll_across_removal_and_confirmed_stop_until_it_empties(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        use crate::window::Workbench;
+        use gpui::{MouseButton, point, px};
+        let (mut commands, _, _task) = channels(std::path::PathBuf::new().into(), Mode::Fixture);
+        let (actions, mut sent) = mpsc::channel(8);
+        commands.actions = actions;
+        let mut view = View {
+            status: State::Connected,
+            ..Default::default()
+        };
+        view.chrome.slug = "first".into();
+        view.surfaces.tabs = (0..35)
+            .map(|i| v1::Tab {
+                id: format!("t{i}"),
+                label: if i == 10 {
+                    "Excluded".into()
+                } else {
+                    format!("Report {i}")
+                },
+                pinned: i == 0,
+                kind: match i {
+                    0 => "overview",
+                    13 => "terminal",
+                    _ => "document",
+                }
+                .into(),
+                status: if i == 13 { "running" } else { "" }.into(),
+                ..Default::default()
+            })
+            .collect();
+        view.surfaces.selected = "t1".into();
+        let (sender, updates) = watch::channel(Arc::new(view));
+        let (root, cx) =
+            cx.add_window_view(|window, cx| Workbench::new(commands, updates, window, cx));
+        let draw = |cx: &mut gpui::VisualTestContext| cx.update(|w, cx| w.draw(cx).clear(cx));
+        draw(cx);
+        let key = cx.debug_bounds("tabs-menu").unwrap().center();
+        cx.simulate_click(key, Default::default());
+        draw(cx);
+        cx.simulate_keystrokes("r e p");
+        draw(cx);
+        root.read_with(cx, |w, _| w.menu_scroll.set_offset(point(px(0.), px(-90.))));
+        draw(cx);
+        for (row, target, button) in [
+            ("menu-close-t11", "t11", MouseButton::Left),
+            ("menu-t12", "t12", MouseButton::Middle),
+            ("menu-t13", "t13", MouseButton::Middle),
+        ] {
+            let at = cx.debug_bounds(row).unwrap().center();
+            cx.simulate_mouse_move(at, None, Default::default());
+            cx.simulate_mouse_down(at, button, Default::default());
+            cx.simulate_mouse_up(at, button, Default::default());
+            if target == "t13" {
+                draw(cx);
+                let stop = cx.debug_bounds("stop").unwrap().center();
+                cx.simulate_click(stop, Default::default());
+            }
+            assert!(matches!(sent.try_recv().unwrap().action,Action::Close(id) if id==target));
+            sender.send_modify(|view| Arc::make_mut(view).surfaces.tabs.retain(|t| t.id != target));
+            cx.run_until_parked();
+            draw(cx);
+            assert!(cx.debug_bounds("menu-search").is_some());
+            assert!(cx.debug_bounds("menu-t10").is_none());
+            assert!(cx.debug_bounds(row).is_none());
+            root.read_with(cx, |w, _| {
+                assert_eq!(w.view.selected_tab(), Some("t1"));
+                assert_eq!(w.menu_query, "rep");
+                assert_eq!(w.menu_scroll.offset().y, px(-90.));
+            });
+        }
+        sender.send_modify(|view| Arc::make_mut(view).surfaces.tabs.truncate(2));
+        cx.run_until_parked();
+        draw(cx);
+        assert!(cx.debug_bounds("popover").is_none());
         assert!(sent.is_empty());
     }
 

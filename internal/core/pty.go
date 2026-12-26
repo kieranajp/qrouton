@@ -25,7 +25,7 @@ type PTY struct {
 	file   *os.File
 	cmd    *exec.Cmd
 	exited chan struct{}
-	code   int
+	result processExit
 	grace  time.Duration
 	// drain bounds the wait for a killed group to go.
 	drain  time.Duration
@@ -58,14 +58,14 @@ func StartPTY(argv, env []string, dir, unit string, cols, rows int) (*PTY, error
 	go func() {
 		err := cmd.Wait()
 		p.mu.Lock()
-		p.code = exitCode(err)
+		p.result = processResult(err)
 		p.mu.Unlock()
 		close(p.exited)
 	}()
 	return p, nil
 }
 
-func (p *PTY) Pump(onData func([]byte), onExit func(code int)) {
+func (p *PTY) Pump(onData func([]byte), onExit func(processExit)) {
 	p.mu.Lock()
 	file := p.file
 	p.mu.Unlock()
@@ -81,9 +81,9 @@ func (p *PTY) Pump(onData func([]byte), onExit func(code int)) {
 		if err != nil {
 			<-p.exited
 			p.mu.Lock()
-			code := p.code
+			result := p.result
 			p.mu.Unlock()
-			onExit(code)
+			onExit(result)
 			return
 		}
 	}
@@ -224,13 +224,19 @@ func groupGone(group int, within time.Duration) bool {
 	}
 }
 
-func exitCode(err error) int {
+type processExit struct {
+	code    int
+	stopped bool
+}
+
+func processResult(err error) processExit {
 	if err == nil {
-		return 0
+		return processExit{}
 	}
 	var exit *exec.ExitError
 	if errors.As(err, &exit) {
-		return exit.ExitCode()
+		status, _ := exit.Sys().(syscall.WaitStatus)
+		return processExit{code: exit.ExitCode(), stopped: status.Signaled()}
 	}
-	return -1
+	return processExit{code: -1}
 }

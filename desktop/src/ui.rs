@@ -2,14 +2,14 @@ use crate::field::FieldKind;
 use crate::strings;
 pub use crate::text_input::Input;
 mod menu;
-pub(crate) use menu::MenuFocus;
+pub(crate) use menu::*;
 mod session;
 pub use crate::switcher::search::{SessionMatch, session_matches};
 pub use crate::theme::install_fonts;
 use crate::theme::*;
 use gpui::{
-    App, ClickEvent, Div, ElementId, FocusHandle, FontWeight, MouseButton, MouseDownEvent, Role,
-    ScrollHandle, Stateful, Window, canvas, div, prelude::*, px, rgb,
+    App, ClickEvent, Div, ElementId, FocusHandle, FontWeight, MouseButton, Role, ScrollHandle,
+    Stateful, Window, canvas, div, prelude::*, px, rgb,
 };
 pub(crate) use session::{COLOURS, SYMBOLS, glyph, ink};
 pub use session::{OptionRow, SessionContent};
@@ -67,7 +67,7 @@ pub enum ActionIcon {
     Copy(bool),
     Find,
     CloseTab,
-    More(bool),
+
     NewShell,
     Settings,
     Menu,
@@ -81,14 +81,20 @@ pub enum ActionIcon {
     CloseFind,
 }
 
+#[derive(Clone, Debug, PartialEq)]
 pub enum TabIcon {
     Tree,
     Shell,
-    Document,
-    Working,
+    Page(u32),
+    Note,
+    Changes,
+    Gallery,
+    Slides,
+    Running,
     Waiting,
-    Failed,
+    Failed(Option<i32>),
     Done,
+    Stopped,
     Badge(String),
 }
 pub struct Tab {
@@ -177,22 +183,6 @@ pub fn segmented(
     group
 }
 
-fn menu_item(el: Stateful<Div>) -> Stateful<Div> {
-    el.h(units(30.)).px(units(9.))
-}
-
-pub fn menu_panel(id: &'static str) -> Stateful<Div> {
-    column()
-        .id(id)
-        .role(Role::Menu)
-        .shadow_lg()
-        .border_b(units(5.))
-        .border_color(rgb(PANEL))
-        .rounded(units(RADIUS))
-        .p(units(6.))
-        .bg(rgb(MENU))
-}
-
 pub enum MenuItem {
     Action,
     Destructive,
@@ -215,6 +205,7 @@ struct Key {
     size: KeySize,
     square: bool,
     latched: bool,
+    label: bool,
 }
 
 #[derive(Default)]
@@ -312,7 +303,7 @@ impl Key {
             (_, _, KeySize::Small) => 9.,
             _ => 11.,
         };
-        let (mut drop, mut hover) = (f32::from(self.latched), 0.);
+        let (mut drop, mut hover) = (0., 0.);
         if enabled {
             let state = window.with_global_id(gpui::Element::id(&body).unwrap(), |id, window| {
                 window.with_element_state(id, |state: Option<Rc<RefCell<Gesture>>>, _| {
@@ -366,6 +357,9 @@ impl Key {
                     gesture.press.set(false, window);
                 });
         }
+        if self.latched {
+            drop = 1.;
+        }
         let fill = rgb(style.face)
             .blend(rgb(style.hover).opacity(hover))
             .blend(rgb(style.pressed).opacity(drop.clamp(0., 1.)));
@@ -414,7 +408,14 @@ impl Key {
                     } else {
                         rgb(style.label)
                     })
-                    .font_weight(style.weight),
+                    .font_weight(style.weight)
+                    .when(self.label, |el| {
+                        key_text(
+                            el,
+                            matches!(self.strength, Button::Primary | Button::Strong),
+                            matches!(self.size, KeySize::Small | KeySize::Toolbar),
+                        )
+                    }),
             )
     }
 }
@@ -444,6 +445,7 @@ pub struct Control {
     hover: Option<gpui::Rgba>,
     tab_surface: Option<u32>,
     fixed_tab: bool,
+    opens_menu: bool,
 }
 
 #[derive(Clone, Copy, PartialEq)]
@@ -457,10 +459,10 @@ enum Availability {
 pub struct Action {
     control: Control,
     availability: Availability,
-    scroll: Option<ScrollHandle>,
+    scroll: Option<(ScrollHandle, f32)>,
 }
 
-fn ring() -> Div {
+pub(crate) fn ring() -> Div {
     div()
         .absolute()
         .inset(units(-RING_OFFSET))
@@ -506,6 +508,7 @@ impl RenderOnce for Action {
                         },
                     )
                 });
+            let is_menu = menu.is_some();
             if enabled && let Some(menu) = menu {
                 menu.add(
                     name,
@@ -527,11 +530,15 @@ impl RenderOnce for Action {
                         }
                     })
                     .on_mouse_down(MouseButton::Left, |_, window, _| window.prevent_default());
-                if focused && window.last_input_was_keyboard() {
+                if enabled && is_menu {
+                    body = body
+                        .when(focused, |el| el.bg(rgb(MENU_HOVER)).text_color(rgb(BRIGHT)))
+                        .hover(|el| el.bg(rgb(MENU_HOVER)).text_color(rgb(BRIGHT)));
+                } else if focused && window.last_input_was_keyboard() {
                     body = body.child(ring());
                 }
-                if entered && let Some(scroll) = self.scroll {
-                    body = reveal_on_focus(body, scroll);
+                if entered && let Some((scroll, heading)) = self.scroll {
+                    body = reveal_below(body, scroll, heading);
                 }
             }
         }
@@ -545,11 +552,11 @@ impl RenderOnce for Action {
     }
 }
 
-pub(crate) fn tab_menu_width(hidden: usize) -> f32 {
+pub(crate) fn tab_menu_width(hidden: usize, compact: bool) -> f32 {
     if hidden == 0 {
         KEY_SMALL
     } else {
-        80. + 9. * hidden.ilog10() as f32
+        (if compact { 52. } else { 86. }) + 9. * hidden.ilog10() as f32
     }
 }
 
@@ -584,9 +591,10 @@ impl Control {
             key: None,
             focus: None,
             role,
-            hover: Some(rgb(if role == Role::MenuItem { EDGE } else { HOVER })),
+            hover: (role != Role::MenuItem).then_some(rgb(HOVER)),
             tab_surface: None,
             fixed_tab: false,
+            opens_menu: false,
         }
     }
     pub(crate) fn feature(id: impl Into<ElementId>, name: impl Into<gpui::SharedString>) -> Self {
@@ -606,15 +614,36 @@ impl Control {
         self,
         listener: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
     ) -> Action {
+        let control = if self.opens_menu {
+            let listener = Rc::new(listener);
+            let down = listener.clone();
+            self.content(|el| {
+                el.on_key_down(move |event, w, cx| {
+                    if event.keystroke.key == "down" && !event.keystroke.modifiers.modified() {
+                        down(&ClickEvent::default(), w, cx);
+                        w.prevent_default();
+                        cx.stop_propagation();
+                    }
+                })
+                .on_click(move |e, w, cx| listener(e, w, cx))
+            })
+        } else {
+            self.content(|el| el.on_click(listener))
+        };
         Action {
-            control: self.content(|el| el.on_click(listener)),
+            control,
             availability: Availability::Enabled,
             scroll: None,
         }
     }
     pub fn disabled(self) -> Action {
-        self.content(|el| el.aria_description(strings::UNAVAILABLE).opacity(0.40))
-            .inert()
+        let menu = self.role == Role::MenuItem;
+        self.content(|el| {
+            el.aria_description(strings::UNAVAILABLE)
+                .when(menu, |d| d.text_color(rgb(QUIET)))
+                .when(!menu, |d| d.opacity(0.40))
+        })
+        .inert()
     }
     pub(crate) fn inert(self) -> Action {
         Action {
@@ -630,7 +659,14 @@ impl Control {
             square,
             size: KeySize::Standard,
             latched: false,
+            label: true,
         });
+        self
+    }
+    pub(crate) fn value(mut self) -> Self {
+        if let Some(key) = &mut self.key {
+            key.label = false;
+        }
         self
     }
     pub(crate) fn named(self, label: String) -> Self {
@@ -762,6 +798,7 @@ impl Control {
                 false,
             )
             .size(KeySize::Small)
+            .value()
     }
     pub fn finding_number(
         id: impl Into<ElementId>,
@@ -797,6 +834,7 @@ impl Control {
             )
             .size(KeySize::Small)
             .selected(selected)
+            .value()
     }
     pub fn group_jump(id: impl Into<ElementId>, name: String, caption: String) -> Self {
         Self::new(id, name, Role::Button).content(|el| {
@@ -815,6 +853,7 @@ impl Control {
             )
             .size(KeySize::Small)
             .selected(selected)
+            .value()
     }
     pub fn button(
         id: impl Into<ElementId>,
@@ -863,6 +902,13 @@ impl Control {
     pub(crate) fn latched(mut self, open: bool) -> Self {
         if let Some(key) = &mut self.key {
             key.latched = open;
+        } else if open {
+            let fill = if self.role == Role::MenuItem {
+                MENU_HOVER
+            } else {
+                PANEL
+            };
+            self.body = self.body.bg(rgb(fill)).text_color(rgb(BRIGHT));
         }
         self.content(|el| el.aria_expanded(open))
     }
@@ -870,7 +916,14 @@ impl Control {
         if selected && let Some(key) = &mut self.key {
             key.strength = Button::Selected;
         }
-        self.content(|d| d.aria_selected(selected))
+        let current = self.role == Role::MenuItem && selected;
+        self.content(|d| {
+            d.aria_selected(selected).when(current, |el| {
+                el.bg(rgb(MENU_CURRENT))
+                    .text_color(rgb(BRIGHT))
+                    .font_weight(FontWeight::MEDIUM)
+            })
+        })
     }
     pub fn shortcut(self, key: &'static str) -> Self {
         self.content(|el| el.aria_keyshortcuts(key))
@@ -888,7 +941,7 @@ impl Control {
             Copy(false) => Icon::Copy,
             Find => Icon::Find,
             CloseTab | CloseFind => Icon::Close,
-            More(_) => Icon::More,
+
             NewShell | Add => Icon::Plus,
             Settings => Icon::Settings,
             Menu => Icon::Menu,
@@ -900,7 +953,6 @@ impl Control {
             Right => Icon::Right,
         };
         let tone = match kind {
-            More(true) => DANGER_ON_KEY,
             Add => ACCENT_TEXT,
             NewShell => BLUE,
             _ => STANDARD.label,
@@ -919,7 +971,7 @@ impl Control {
         }
         let strength = match kind {
             Add => Button::Strong,
-            More(true) => Button::Danger,
+
             _ => Button::Neutral,
         };
         let size = match kind {
@@ -931,11 +983,15 @@ impl Control {
             strength,
             row()
                 .justify_center()
-                .child(icon(symbol, tone).size(units(if caption.is_some() {
-                    15.
-                } else {
-                    ICON_SIZE
-                })))
+                .child(icon(symbol, tone).size(units(
+                    if matches!(kind, NewShell) && caption.is_some() {
+                        14.
+                    } else if caption.is_some() {
+                        15.
+                    } else {
+                        ICON_SIZE
+                    },
+                )))
                 .children(caption),
             caption.is_none() && !matches!(kind, Add | Dashboard),
         )
@@ -945,11 +1001,11 @@ impl Control {
         Self::new(id, name, Role::Button).content(|el| {
             el.flex_shrink(1.)
                 .min_w_0()
-                .h(units(42.))
-                .px(units(PAD))
+                .h(units(32.))
+                .ml(units(-6.))
+                .px(units(6.))
                 .gap(units(MAIN_GAP))
                 .aria_description(title.clone())
-                .child(mark())
                 .child(
                     crate::theme::heading(SESSION)
                         .min_w_0()
@@ -975,13 +1031,15 @@ impl Control {
         })
     }
     pub(crate) fn select(id: &'static str, caption: String) -> Self {
-        Self::new(id, caption.clone(), Role::Button).key(
-            Button::Neutral,
-            row()
-                .child(div().min_w_0().flex_1().truncate().child(caption))
-                .child(icon(Icon::Down, ON_KEY).size(units(13.))),
-            false,
-        )
+        Self::new(id, caption.clone(), Role::Button)
+            .key(
+                Button::Neutral,
+                row()
+                    .child(div().min_w_0().flex_1().truncate().child(caption))
+                    .child(icon(Icon::Down, ON_KEY).size(units(13.))),
+                false,
+            )
+            .value()
     }
 
     pub fn dropdown(
@@ -1001,7 +1059,12 @@ impl Control {
                 row()
                     .child(icon(Icon::Doc, ON_KEY).size(units(15.)))
                     .when(!compact, |d| d.child(name))
-                    .child(small().text_color(rgb(ON_KEY)).child(count.to_string()))
+                    .child(
+                        div()
+                            .flex_none()
+                            .text_color(rgb(ON_KEY))
+                            .child(count.to_string()),
+                    )
                     .child(icon(Icon::Down, ON_KEY).size(units(13.)).ml(units(-2.))),
                 false,
             )
@@ -1037,116 +1100,28 @@ impl Control {
                 })
         })
     }
-    pub(crate) fn session_document(
-        id: String,
-        name: String,
-        caption: String,
-        badge: &str,
-        age: Option<String>,
-    ) -> Self {
-        Self::new(id, name, Role::Button).content(|el| {
-            el.justify_start()
-                .w_full()
-                .child(document_tag(badge).debug_selector(|| format!("document-tag-{badge}")))
-                .child(
-                    div()
-                        .debug_selector(|| format!("document-title-{caption}"))
-                        .min_w_0()
-                        .flex_1()
-                        .truncate()
-                        .child(caption),
-                )
-                .when_some(age, |el, age| {
-                    el.aria_description(age.clone())
-                        .child(small().flex_none().child(age))
-                })
-        })
-    }
-
-    pub(crate) fn menu_tab(
-        id: String,
-        name: String,
-        caption: String,
-        glyph: TabIcon,
-        status: String,
-    ) -> Self {
-        Self::new(id, name, Role::MenuItem).content(|el| {
-            menu_item(el.justify_start())
-                .min_w_0()
-                .flex_1()
-                .when(!status.is_empty(), |el| el.aria_description(status))
-                .child(glyph.render())
-                .child(div().min_w_0().flex_1().truncate().child(caption))
-        })
-    }
-
-    pub(crate) fn menu_icon(
-        id: impl Into<ElementId>,
-        name: &str,
-        glyph: Icon,
-        item: MenuItem,
-    ) -> Self {
-        Self::new(id, name.to_owned(), Role::MenuItem).content(|el| {
-            let tone = if matches!(item, MenuItem::Destructive) {
-                DANGER_ON_KEY
-            } else {
-                ON_KEY
-            };
-            menu_item(el.justify_start())
-                .text_color(rgb(tone))
-                .child(icon(glyph, tone).size(units(15.)))
-                .child(div().min_w_0().flex_1().truncate().child(name.to_owned()))
-                .when(matches!(item, MenuItem::Submenu), |el| {
-                    el.child(icon(Icon::Right, ON_KEY))
-                })
-        })
-    }
-
-    pub fn menu(
-        id: impl Into<ElementId>,
-        name: impl Into<gpui::SharedString>,
-        item: MenuItem,
-    ) -> Self {
-        let name = name.into();
-        Self::new(id, name.clone(), Role::MenuItem).content(|el| {
-            let label = div().min_w_0().flex_1().child(name);
-            let el = menu_item(el.justify_start());
-            let el = el.child(label.truncate());
-            match item {
-                MenuItem::Action => el,
-                MenuItem::Destructive => el.text_color(rgb(DANGER_ON_KEY)),
-                MenuItem::Submenu => {
-                    el.child(icon(Icon::Right, ON_KEY).size(units(13.)).flex_none())
-                }
-                MenuItem::Shortcut(key) => el.child(menu_caption().child(key)),
-            }
-        })
-    }
-    pub fn tab_menu(hidden: usize) -> Self {
+    pub fn tab_menu(hidden: usize, compact: bool) -> Self {
         let id = "tabs-menu";
-        if hidden == 0 {
-            return Self::icon(id, strings::ALL_TABS, ActionIcon::More(false), None)
-                .size(KeySize::Small);
-        }
         let name = strings::MORE_TABS;
         Self::new(id, name, Role::Button)
             .content(|el| {
-                el.w(units(tab_menu_width(hidden)))
+                el.w(units(tab_menu_width(hidden, compact)))
                     .aria_description(hidden.to_string())
                     .tooltip(move |_, cx| cx.new(|_| Tooltip(name.into())).into())
             })
             .key(
                 Button::Neutral,
                 row()
-                    .child(
-                        div()
-                            .text_color(rgb(ON_KEY))
-                            .child(strings::more_tabs(hidden)),
-                    )
+                    .justify_center()
+                    .child(div().flex_none().text_color(rgb(ON_KEY)).child(if compact {
+                        hidden.to_string()
+                    } else {
+                        strings::more_tabs(hidden)
+                    }))
                     .child(icon(Icon::Down, ON_KEY).size(units(13.)).ml(units(-3.))),
                 false,
             )
-            .size(KeySize::Small)
+            .size(KeySize::Standard)
     }
     pub fn tab(id: impl Into<ElementId>, tab: Tab) -> Self {
         let name: gpui::SharedString = tab.name.into();
@@ -1173,7 +1148,7 @@ impl Control {
                 .when(!tab.selected, |d| {
                     d.group_hover("tab", |el| el.text_color(rgb(STANDARD.label)))
                 });
-            el.child(tab.icon.render())
+            el.child(tab.icon.render(false))
                 .when(!compact, |d| d.child(tab_caption(tab.caption)))
                 .when(tab.held, |d| d.child(icon(Icon::Split, BLUE)))
         })
@@ -1181,22 +1156,79 @@ impl Control {
 }
 
 impl TabIcon {
-    fn render(self) -> gpui::AnyElement {
-        let tone = match self {
-            Self::Failed => Tone::Failure.color(),
-            Self::Waiting => Tone::Warning.color(),
-            _ => DIM,
-        };
-        let symbol = |glyph| icon(glyph, tone).size(units(14.)).into_any_element();
-        match self {
-            TabIcon::Badge(text) => tag(&text).into_any_element(),
-            TabIcon::Tree => symbol(Icon::Tree),
-            TabIcon::Shell => symbol(Icon::Shell),
-            TabIcon::Document => symbol(Icon::Doc),
-            TabIcon::Working | TabIcon::Waiting => symbol(Icon::Working),
-            TabIcon::Failed => symbol(Icon::Alert),
-            TabIcon::Done => symbol(Icon::Done),
+    pub fn document(kind: &str, badge: &str) -> Self {
+        let (_, _, code, color) = DOCUMENT_TYPES[document_type(kind, badge)];
+        if code == 'N' {
+            Self::Note
+        } else if badge.len() > 1
+            && badge.starts_with(code)
+            && badge[1..].bytes().all(|b| b.is_ascii_digit())
+        {
+            Self::Badge(badge.into())
+        } else {
+            Self::Page(color)
         }
+    }
+    pub fn state(&self) -> Option<String> {
+        Some(match self {
+            Self::Running => "Running".into(),
+            Self::Waiting => "Needs you".into(),
+            Self::Done => "Finished".into(),
+            Self::Stopped => "Stopped".into(),
+            Self::Failed(Some(code)) => format!("Exited {code}"),
+            Self::Failed(None) => "Failed".into(),
+            _ => return None,
+        })
+    }
+    pub fn render(&self, list: bool) -> Div {
+        let size = if list { 15. } else { 14. };
+        let shape = match self {
+            Self::Badge(text) => {
+                return tag(text).when(list, |el| el.px_0().w(units(MARK_COLUMN)).text_center());
+            }
+            Self::Tree => (Icon::Tree, DIM),
+            Self::Shell => (Icon::Shell, DIM),
+            Self::Page(color) => (Icon::Doc, *color),
+            Self::Note => (Icon::Note, DOCUMENT_TYPES[document_type("note", "")].3),
+            Self::Changes => (Icon::Changes, DIM),
+            Self::Gallery => (Icon::Gallery, DIM),
+            Self::Slides => (Icon::Slides, DIM),
+            Self::Running => (Icon::Box, WORKING),
+            Self::Waiting => (Icon::CommandWaiting, GOLD),
+            Self::Failed(_) => (Icon::CommandFailed, RED),
+            Self::Done => (Icon::CommandDone, GREEN),
+            Self::Stopped => (Icon::CommandStopped, QUIET),
+        };
+        row()
+            .justify_center()
+            .flex_none()
+            .w(units(if list { MARK_COLUMN } else { size }))
+            .h(units(size))
+            .child(icon(shape.0, shape.1).size(units(size)))
+            .when(matches!(self, Self::Running), |el| {
+                el.child(
+                    canvas(
+                        |_, _, _| (),
+                        |bounds, _, window, cx| {
+                            let opacity = if cx.reduce_motion() {
+                                1.
+                            } else {
+                                static START: std::sync::LazyLock<std::time::Instant> =
+                                    std::sync::LazyLock::new(std::time::Instant::now);
+                                window.request_animation_frame();
+                                0.625
+                                    + 0.375
+                                        * (START.elapsed().as_secs_f32() * std::f32::consts::TAU
+                                            / 1.4)
+                                            .cos()
+                            };
+                            window.paint_quad(gpui::fill(bounds, rgb(WORKING).opacity(opacity)));
+                        },
+                    )
+                    .absolute()
+                    .size(units(size / 3.)),
+                )
+            })
     }
 }
 
@@ -1330,7 +1362,8 @@ pub(crate) fn field_frame(
 ) -> Stateful<Div> {
     let count = matches.filter(|_| !value.is_empty());
     let id = id.into();
-    let search = kind == FieldKind::Search;
+    let menu_search = kind == FieldKind::MenuSearch;
+    let search = kind == FieldKind::Search || menu_search;
     let metrics = kind.metrics();
     let wide = matches!(kind, FieldKind::Name | FieldKind::Description);
     metrics
@@ -1345,7 +1378,11 @@ pub(crate) fn field_frame(
         } else {
             Role::TextInput
         })
-        .bg(rgb(if search { WELL_DEEP } else { WELL }))
+        .bg(rgb(if search && !menu_search {
+            WELL_DEEP
+        } else {
+            WELL
+        }))
         .aria_label(label)
         .aria_placeholder(label)
         .aria_value(value)
@@ -1367,7 +1404,8 @@ pub(crate) fn field_frame(
                 .bg(gpui::black().opacity(0.35)),
         )
         .when(search, |d| d.child(icon(Icon::Find, DIM).flex_none()))
-        .when(focused, |el| el.child(ring()))
+        .when(menu_search, |d| d.pl(units(10.)).gap(units(7.)))
+        .when(focused && !menu_search, |el| el.child(ring()))
         .cursor(gpui::CursorStyle::IBeam)
         .child(
             div()
@@ -1435,6 +1473,10 @@ pub fn surface() -> Div {
 }
 
 pub(crate) fn reveal_on_focus(body: Stateful<Div>, scroll: ScrollHandle) -> Stateful<Div> {
+    reveal_below(body, scroll, 0.)
+}
+
+fn reveal_below(body: Stateful<Div>, scroll: ScrollHandle, heading: f32) -> Stateful<Div> {
     body.child(
         canvas(
             move |bounds, window, _| {
@@ -1442,7 +1484,7 @@ pub(crate) fn reveal_on_focus(body: Stateful<Div>, scroll: ScrollHandle) -> Stat
                 let delta = gpui::point(
                     (viewport.left() - bounds.left()).max(px(0.))
                         + (viewport.right() - bounds.right()).min(px(0.)),
-                    (viewport.top() - bounds.top()).max(px(0.))
+                    (viewport.top() + pixels(window, heading) - bounds.top()).max(px(0.))
                         + (viewport.bottom() - bounds.bottom()).min(px(0.)),
                 );
                 if delta != Default::default() {
@@ -1462,24 +1504,19 @@ impl Action {
     pub(crate) fn menu_accessory(mut self) -> Self {
         // Arrow keys choose rows. Tab reaches the secondary action.
         self.control.menu = None;
+        self.control.hover = None;
         self.control.body = self.control.body.px_0();
         self
     }
 
-    pub(crate) fn reveal(mut self, handle: &ScrollHandle) -> Self {
-        self.scroll = Some(handle.clone());
+    pub(crate) fn below_heading(mut self, height: f32) -> Self {
+        if let Some((_, heading)) = &mut self.scroll {
+            *heading = height;
+        }
         self
     }
-
-    pub(crate) fn on_context(
-        mut self,
-        listener: impl Fn(&MouseDownEvent, &mut Window, &mut App) + 'static,
-    ) -> Self {
-        if self.availability == Availability::Enabled {
-            self.control = self
-                .control
-                .content(|el| el.on_mouse_down(MouseButton::Right, listener));
-        }
+    pub(crate) fn reveal(mut self, handle: &ScrollHandle) -> Self {
+        self.scroll = Some((handle.clone(), 0.));
         self
     }
 }

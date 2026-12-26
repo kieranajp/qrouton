@@ -357,6 +357,9 @@ pub struct Settings {
     editing_default: bool,
     picker: bool,
     editor_menu: bool,
+    menu_focus: ui::MenuFocus,
+    menu_origin: Option<FocusHandle>,
+    menu_scroll: gpui::ScrollHandle,
     stacked: bool,
     copied: Option<(&'static str, std::time::Instant)>,
     scroll: [gpui::ScrollHandle; 5],
@@ -416,6 +419,9 @@ impl Settings {
             editing_default: false,
             picker: false,
             editor_menu: false,
+            menu_focus: Default::default(),
+            menu_origin: None,
+            menu_scroll: Default::default(),
             stacked: false,
             copied: None,
             scroll: Default::default(),
@@ -658,6 +664,17 @@ impl Settings {
         cx.notify();
     }
     fn key(&mut self, e: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
+        if (self.picker || self.editor_menu || self.profile_menu_open()) && !self.discard {
+            if matches!(e.keystroke.key.as_str(), "escape" | "tab") {
+                self.dismiss_menu(window, cx);
+            } else if !self.menu_focus.navigate(&e.keystroke, window, cx) {
+                return;
+            }
+            window.prevent_default();
+            cx.stop_propagation();
+            cx.notify();
+            return;
+        }
         if traverse(e, window, cx) {
             return;
         }
@@ -678,11 +695,6 @@ impl Settings {
                 .is_some_and(|f| f.new_owner.read(cx).focus.is_focused(window))
         {
             self.add_owner(cx)
-        } else if e.keystroke.key == "escape" && (self.picker || self.editor_menu) && !self.discard
-        {
-            self.picker = false;
-            self.editor_menu = false;
-            cx.notify()
         } else if e.keystroke.key == "escape" {
             if self.discard {
                 self.keep_editing(window, cx)
@@ -701,6 +713,49 @@ impl Settings {
         window.prevent_default();
         cx.stop_propagation();
     }
+    fn dismiss_menu(&mut self, w: &mut Window, cx: &mut Context<Self>) {
+        self.picker = false;
+        self.editor_menu = false;
+        if self.profile_menu_open() {
+            self.dismiss(false, cx);
+        }
+        if let Some(origin) = self.menu_origin.take() {
+            origin.focus(w, cx);
+        }
+        cx.notify();
+    }
+    fn open_menu(&mut self, w: &mut Window, cx: &mut Context<Self>) {
+        self.menu_origin = w.focused(cx);
+        self.menu_scroll = Default::default();
+        self.menu_focus.clear();
+        self.menu_focus.enter(w, cx);
+        cx.notify();
+    }
+    fn choices(
+        &self,
+        key: ui::MenuKey,
+        width: f32,
+        items: Div,
+        cx: &Context<Self>,
+    ) -> impl IntoElement + use<> {
+        let scroll = self.menu_scroll.clone();
+        let owner = cx.weak_entity();
+        ui::floating_menu(
+            "settings-menu",
+            ui::Placement::Below(key),
+            width,
+            move |panel| {
+                panel
+                    .track_scroll(&scroll)
+                    .overflow_y_scroll()
+                    .child(items.flex_none())
+            },
+            move |w, cx| {
+                let _ = owner.update(cx, |this, cx| this.dismiss_menu(w, cx));
+            },
+        )
+    }
+
     fn github(&mut self, cx: &mut Context<Self>) {
         if !self.writable() {
             return;

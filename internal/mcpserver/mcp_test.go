@@ -700,7 +700,7 @@ func TestRunCommandOpensATerminalWindowInTheResolvedCwd(t *testing.T) {
 	if opts.Cwd != realRepo {
 		t.Fatalf("cwd = %q, want %q", opts.Cwd, realRepo)
 	}
-	if opts.Label != "dev" || opts.Icon != workbench.IconCommand {
+	if opts.Label != "dev" || opts.Icon != workbench.IconCommand || opts.CommandName != "" {
 		t.Fatalf("command tab reads %q with icon %q, want the bare name and the command icon", opts.Label, opts.Icon)
 	}
 	if want := []string{shellBin, shellLoginFlag, "npm run dev"}; !slices.Equal(opts.Command, want) {
@@ -2159,5 +2159,26 @@ func TestMCPReadReturnsNullableAndZeroTerminalStateInStructuredAndTextOutput(t *
 				t.Fatalf("structured output body = %#v", output["output"])
 			}
 		})
+	}
+}
+
+func TestGenericCommandCaptionsHideArgumentsAndKeepTheRegistryName(t *testing.T) {
+	for _, tc := range []struct{ command, want string }{
+		{"env KEY='secret value' /usr/bin/go test -token secret", "go test"},
+		{"curl --header 'secret'", "curl"},
+		{"go secret", "go"},
+		{"TOKEN=$(echo secret value) go test", ""},
+		{"sh -lc 'echo secret'", ""},
+		{"env -S'printf %s https://example.invalid/SecretToken'", ""},
+		{"env --chdir=/tmp/SecretToken go test", ""},
+	} {
+		m, host, _ := newTestManager(t)
+		if _, err := m.run(t.Context(), runCommandInput{Command: tc.command}); err != nil {
+			t.Fatal(err)
+		}
+		opts := host.opens[0]
+		if opts.CommandName != tc.want || opts.Label != defaultCommandWindowName || !slices.Equal(m.list(t.Context()), []string{defaultCommandWindowName}) {
+			t.Errorf("command %q has caption %q and label %q, want %q and the default name", tc.command, opts.CommandName, opts.Label, tc.want)
+		}
 	}
 }

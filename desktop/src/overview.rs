@@ -6,7 +6,7 @@ pub(crate) mod brief;
 use crate::{
     commands::{Intent, Layer, Popup, SubmenuKind},
     theme::*,
-    ui::{Control, MenuItem, Status, Tone},
+    ui::{self, Control, Status, TabIcon, Tone},
     window::Workbench,
 };
 use gpui::{Context, Div, Role, div, prelude::*, rgb};
@@ -187,8 +187,6 @@ impl Render for Panel {
     }
 }
 
-pub(crate) const DOC_MENU_WIDTH: f32 = 294.;
-
 fn document_age(at: Option<prost_types::Timestamp>, now: SystemTime) -> Option<String> {
     let at = at?;
     if !(1..=253402300799).contains(&at.seconds) || !(0..1_000_000_000).contains(&at.nanos) {
@@ -199,175 +197,293 @@ fn document_age(at: Option<prost_types::Timestamp>, now: SystemTime) -> Option<S
         .unwrap_or_default()
         .as_secs();
     Some(match elapsed {
-        0..60 => "just now".into(),
-        60..3600 => format!("{}m ago", elapsed / 60),
-        3600..86400 => format!("{}h ago", elapsed / 3600),
-        _ => format!("{}d ago", elapsed / 86400),
+        0..60 => "0m".into(),
+        60..3600 => format!("{}m", elapsed / 60),
+        3600..86400 => format!("{}h", elapsed / 3600),
+        _ => format!("{}d", elapsed / 86400),
     })
 }
 
-fn document_groups(docs: &[SessionDocument]) -> Vec<(String, Vec<&SessionDocument>)> {
-    let mut groups = ["Research", "Spec", "Plan"]
-        .map(|kind| (kind.to_owned(), Vec::new()))
-        .to_vec();
-    for doc in docs {
-        let kind = if doc.kind.is_empty() {
-            "Other"
-        } else {
-            &doc.kind
-        };
-        if let Some((_, rows)) = groups
-            .iter_mut()
-            .find(|(name, _)| name.eq_ignore_ascii_case(kind))
-        {
-            rows.push(doc);
-        } else {
-            groups.push((sentence(kind), vec![doc]));
-        }
+pub(crate) fn repository_key<'a>(
+    all: &[qrouton_rpc::v1::RepositoryDocuments],
+    repo: &'a qrouton_rpc::v1::RepositoryDocuments,
+) -> &'a str {
+    if all.iter().filter(|r| r.name == repo.name).nth(1).is_some()
+        && let Some(doc) = repo.documents.first()
+    {
+        return doc
+            .path
+            .split_once("/thoughts/")
+            .map_or(doc.path.as_str(), |(dir, _)| dir.trim_start_matches("src/"));
     }
-    groups.retain(|(_, rows)| !rows.is_empty());
-    for (_, rows) in &mut groups {
-        rows.sort_by_key(|doc| {
-            std::cmp::Reverse(
-                doc.id
-                    .trim_start_matches(|c: char| c.is_ascii_alphabetic())
-                    .parse::<u64>()
-                    .ok(),
-            )
-        });
-    }
-    groups
+    &repo.name
 }
 
-fn document_control(doc: &SessionDocument, title: String) -> Control {
-    Control::link(
-        format!("document-{}", doc.path),
-        doc.name.clone(),
-        title,
-        (!doc.id.is_empty()).then_some(doc.id.as_str()),
-        None,
-    )
+fn document_groups<'a>(
+    docs: impl IntoIterator<Item = &'a SessionDocument>,
+) -> Vec<(String, Vec<&'a SessionDocument>)> {
+    let mut groups = DOCUMENT_TYPES.map(|(_, heading, _, _)| (heading.to_owned(), Vec::new()));
+    for doc in docs {
+        groups[document_type(&doc.kind, &doc.id)].1.push(doc);
+    }
+    for (heading, rows) in &mut groups {
+        if heading == "Notes" {
+            rows.sort_by_key(|doc| std::cmp::Reverse(doc.at.map(|at| (at.seconds, at.nanos))));
+        } else {
+            rows.sort_by_key(|doc| {
+                std::cmp::Reverse(doc.id.get(1..).and_then(|n| n.parse::<u64>().ok()))
+            });
+        }
+    }
+    groups
+        .into_iter()
+        .filter(|(_, rows)| !rows.is_empty())
+        .collect()
 }
 
 impl Workbench {
-    fn doc_link(&self, doc: &SessionDocument, cx: &mut Context<Self>) -> impl IntoElement + use<> {
-        let title = doc
-            .name
-            .strip_prefix(&doc.id)
-            .unwrap_or(&doc.name)
-            .trim_start_matches('-')
-            .trim_end_matches(".md")
-            .replace('-', " ");
-        self.bind(
-            document_control(doc, title),
-            Intent::Open(doc.path.clone()),
-            cx,
+    pub(crate) fn document_count(&self) -> usize {
+        self.view.chrome.documents.len()
+            + self
+                .view
+                .chrome
+                .repository_documents
+                .iter()
+                .map(|r| r.documents.len())
+                .sum::<usize>()
+    }
+
+    fn matching_documents(&self) -> Vec<(String, Vec<&SessionDocument>)> {
+        let chrome = &self.view.chrome;
+        let query = &self.menu_query;
+        document_groups(
+            chrome
+                .documents
+                .iter()
+                .chain(
+                    chrome
+                        .repository_documents
+                        .iter()
+                        .filter(|_| !query.is_empty())
+                        .flat_map(|r| &r.documents),
+                )
+                .filter(|doc| {
+                    query.is_empty()
+                        || format!(
+                            "{} {}",
+                            doc.id,
+                            crate::tabs::document_title(&self.view, doc)
+                        )
+                        .to_lowercase()
+                        .contains(query)
+                }),
         )
     }
 
-    fn session_documents(&self, layer: Layer, cx: &Context<Self>) -> Div {
-        let now = SystemTime::now();
-        let mut docs = column();
-        for (kind, rows) in document_groups(&self.view.chrome.documents) {
-            docs = docs.child(
-                small()
-                    .px_2()
-                    .py_1()
-                    .flex_none()
-                    .id(format!("group-{kind}"))
+    pub(crate) fn first_document(&self) -> Option<Intent> {
+        self.matching_documents()
+            .first()?
+            .1
+            .first()
+            .map(|doc| Intent::Open(doc.path.clone()))
+    }
+
+    fn document_item(
+        &self,
+        doc: &SessionDocument,
+        layer: Layer,
+        repo: Option<&str>,
+        cx: &Context<Self>,
+    ) -> ui::Action {
+        let title = crate::tabs::document_title(&self.view, doc);
+        let id = format!("document-{}", doc.path);
+        let age = document_age(doc.at, SystemTime::now());
+        let mark = TabIcon::document(&doc.kind, &doc.id);
+        let selected = self.view.selected_tab().is_some_and(|id| {
+            self.view
+                .documents
+                .get(id)
+                .is_some_and(|d| d.source == doc.path || d.path == doc.path)
+                || self
+                    .view
+                    .surfaces
+                    .tabs
+                    .iter()
+                    .any(|t| t.id == id && !doc.path.is_empty() && t.source == doc.path)
+        });
+        let item = if layer == Layer::Menu {
+            Control::menu_row(id, title.clone()).selected(selected)
+        } else {
+            Control::feature(id, title.clone()).content(|el| {
+                el.w_full()
+                    .justify_start()
+                    .px(units(MENU_INSET))
+                    .gap(units(10.))
+                    .h(units(MENU_ROW))
+                    .tooltip({
+                        let title = title.clone();
+                        move |_, cx| cx.new(|_| ui::Tooltip(title.clone().into())).into()
+                    })
+            })
+        };
+        let item = item.content(|el| {
+            el.child(
+                mark.render(true)
+                    .debug_selector(|| format!("document-tag-{}", doc.id)),
+            )
+            .child(
+                ui::menu_label(title.clone()).debug_selector(|| format!("document-title-{title}")),
+            )
+            .when_some(age, |el, age| {
+                el.aria_description(age.clone()).child(ui::menu_meta(age))
+            })
+        });
+        let action = match repo {
+            Some(name) => Intent::RepositoryDocument(name.into(), doc.path.clone()),
+            None => Intent::Open(doc.path.clone()),
+        };
+        self.bind_in(layer, item, action, cx)
+    }
+
+    fn doc_link(&self, doc: &SessionDocument, cx: &mut Context<Self>) -> impl IntoElement + use<> {
+        self.document_item(doc, Layer::Workbench, None, cx)
+    }
+
+    fn grouped_documents(
+        &self,
+        groups: Vec<(String, Vec<&SessionDocument>)>,
+        layer: Layer,
+        repo: Option<&str>,
+        cx: &Context<Self>,
+    ) -> Div {
+        let mut body = column().flex_none();
+        let mut sticky = Vec::new();
+        let mut offset = 0.;
+        for (i, (heading, rows)) in groups.into_iter().enumerate() {
+            sticky.push((offset, heading.clone()));
+            offset += ui::heading_height(i) + rows.len() as f32 * MENU_ROW;
+            body = body.child(
+                ui::menu_heading(i, heading.clone())
+                    .id(format!("group-{heading}"))
                     .role(Role::Heading)
-                    .aria_label(kind.clone())
-                    .child(kind),
+                    .aria_label(heading),
             );
             for doc in rows {
-                let item = Control::session_document(
-                    format!("document-{}", doc.path),
-                    doc.name.clone(),
-                    crate::tabs::document_caption(&doc.name, &doc.id),
-                    &doc.id,
-                    document_age(doc.at, now),
-                );
-                docs = docs.child(self.bind_in(layer, item, Intent::Open(doc.path.clone()), cx));
+                let mut item = self.document_item(doc, layer, repo, cx);
+                if layer == Layer::Menu {
+                    item = item.below_heading(ui::heading_height(i));
+                }
+                body = body.child(item);
             }
         }
-        docs
+        if layer == Layer::Menu {
+            let scroll = repo
+                .and_then(|_| self.popup.as_ref()?.child())
+                .map_or(&self.menu_scroll, |c| &c.scroll);
+            body = body.child(ui::sticky_headings(scroll.clone(), sticky));
+        }
+        body
     }
 
     fn documents(&self, cx: &mut Context<Self>) -> Div {
         let chrome = &self.view.chrome;
-        let mut docs = self.session_documents(Layer::Workbench, cx);
-        for repo in &chrome.repository_documents {
-            docs = docs.child(small().px_2().py_1().child(repo.name.clone()));
-            for doc in &repo.documents {
-                docs = docs.child(self.doc_link(doc, cx));
-            }
-        }
-        if chrome.documents.is_empty() && chrome.repository_documents.is_empty() {
-            docs = docs.child(small().p_2().child("No documents yet"));
-        }
-        docs
-    }
-
-    pub(crate) fn documents_left(&self) -> f32 {
-        (self.rail_width() + self.agent_width() - DOC_MENU_WIDTH - 12.).max(8.)
-    }
-
-    pub(crate) fn repository(&self, name: &str) -> Option<&qrouton_rpc::v1::RepositoryDocuments> {
-        self.view
-            .chrome
-            .repository_documents
-            .iter()
-            .find(|r| r.name == name && !r.documents.is_empty())
-    }
-
-    pub(crate) fn document_menu(&self, cx: &mut Context<Self>) -> Div {
-        let chrome = &self.view.chrome;
-        let mut docs = self.session_documents(Layer::Menu, cx);
-        let mut repos = chrome
+        let mut docs = self.grouped_documents(
+            document_groups(&chrome.documents),
+            Layer::Workbench,
+            None,
+            cx,
+        );
+        for repo in chrome
             .repository_documents
             .iter()
             .filter(|r| !r.documents.is_empty())
-            .peekable();
-        if repos.peek().is_some() {
-            docs = docs.child(
-                menu_caption()
-                    .px_2()
-                    .py_1()
-                    .border_t_1()
-                    .border_color(rgb(EDGE))
-                    .child("In-repo"),
-            );
-        } else if chrome.documents.is_empty() {
-            docs = docs.child(menu_caption().p_2().child("No documents yet"));
+        {
+            docs = docs
+                .child(
+                    small()
+                        .px_2()
+                        .py_1()
+                        .child(repository_key(&chrome.repository_documents, repo).to_owned()),
+                )
+                .child(self.grouped_documents(
+                    document_groups(&repo.documents),
+                    Layer::Workbench,
+                    None,
+                    cx,
+                ));
         }
-        for repo in repos {
-            let kind = SubmenuKind::Repository(repo.name.clone());
-            let child = self
+        docs.when(self.document_count() == 0, |d| {
+            d.child(small().p_2().child("No documents yet"))
+        })
+    }
+
+    pub(crate) fn repository(&self, name: &str) -> Option<&qrouton_rpc::v1::RepositoryDocuments> {
+        self.view.chrome.repository_documents.iter().find(|r| {
+            !r.documents.is_empty()
+                && repository_key(&self.view.chrome.repository_documents, r) == name
+        })
+    }
+
+    pub(crate) fn document_menu(&self, cx: &mut Context<Self>) -> Div {
+        let groups = self.matching_documents();
+        let mut docs = column();
+        if !groups.is_empty() {
+            docs = docs.child(
+                ui::menu_list(&self.menu_scroll, 560.).child(self.grouped_documents(
+                    groups,
+                    Layer::Menu,
+                    None,
+                    cx,
+                )),
+            );
+        } else if !self.menu_query.is_empty() {
+            return docs.child(ui::empty_menu("No documents match"));
+        }
+        if !self.menu_query.is_empty() {
+            return docs;
+        }
+        let repos = self
+            .view
+            .chrome
+            .repository_documents
+            .iter()
+            .filter(|r| !r.documents.is_empty());
+        for (i, repo) in repos.enumerate() {
+            if i == 0 && !self.view.chrome.documents.is_empty() {
+                docs = docs.child(ui::separator());
+            }
+            let key = repository_key(&self.view.chrome.repository_documents, repo);
+            let kind = SubmenuKind::Repository(key.into());
+            let title = format!("In {key}");
+            let mut item = Control::menu_row(kind.id(), title.clone()).content(|el| {
+                el.child(
+                    row()
+                        .w(units(MARK_COLUMN))
+                        .flex_none()
+                        .justify_center()
+                        .child(icon(Icon::Folder, DIM).size(units(15.))),
+                )
+                .child(ui::menu_label(title))
+                .child(ui::menu_meta(repo.documents.len().to_string()))
+                .child(icon(Icon::Right, DIM).size(units(13.)))
+            });
+            if let Some(child) = self
                 .popup
                 .as_ref()
                 .and_then(Popup::child)
-                .filter(|child| child.kind == kind);
-            let mut item = Control::menu(kind.id(), repo.name.clone(), MenuItem::Submenu)
-                .latched(child.is_some());
-            if let Some(child) = child {
-                let mut body = column();
-                for doc in &repo.documents {
-                    body = body.child(self.bind_in(
-                        Layer::Menu,
-                        document_control(doc, doc.name.clone()),
-                        Intent::RepositoryDocument(repo.name.clone(), doc.path.clone()),
-                        cx,
-                    ));
-                }
-                let flip = self.documents_left() + DOC_MENU_WIDTH * 2. - 14. > self.width;
-                item = item.content(|el| {
-                    el.bg(rgb(EDGE))
-                        .child(self.submenu(child, DOC_MENU_WIDTH, flip, body))
-                });
+                .filter(|child| child.kind == kind)
+            {
+                let body = self.grouped_documents(
+                    document_groups(&repo.documents),
+                    Layer::Menu,
+                    Some(key),
+                    cx,
+                );
+                item = item.submenu(300., body, &child.scroll);
             }
             docs = docs.child(self.bind_in(Layer::Menu, item, Intent::Submenu(kind), cx));
         }
-        self.brief_links(docs, cx)
+        docs
     }
     fn overview(
         &self,
@@ -885,14 +1001,14 @@ fn compact_document_ages_keep_whole_days_and_omit_invalid_dates() {
     use std::time::{Duration, UNIX_EPOCH};
     let now = UNIX_EPOCH + Duration::from_secs(2_000_000_000);
     for (seconds, expected) in [
-        (-1, "just now"),
-        (59, "just now"),
-        (60, "1m ago"),
-        (3599, "59m ago"),
-        (3600, "1h ago"),
-        (86399, "23h ago"),
-        (86400, "1d ago"),
-        (8640000, "100d ago"),
+        (-1, "0m"),
+        (59, "0m"),
+        (60, "1m"),
+        (3599, "59m"),
+        (3600, "1h"),
+        (86399, "23h"),
+        (86400, "1d"),
+        (8640000, "100d"),
     ] {
         let at = prost_types::Timestamp {
             seconds: 2_000_000_000 - seconds,
@@ -939,7 +1055,7 @@ fn review_order_is_numeric_even_when_older_and_stable_for_ties_and_missing_ids()
             .iter()
             .map(|(kind, _)| kind.as_str())
             .collect::<Vec<_>>(),
-        ["Research", "Spec", "Plan", "Audit", "Todo"]
+        ["Research", "Specs", "Plans", "Audits", "To-dos"]
     );
     assert_eq!(
         groups[2]

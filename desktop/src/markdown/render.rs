@@ -128,6 +128,7 @@ struct Column {
     layout: Layout,
     styles: Vec<(Range<usize>, HighlightStyle)>,
     tips: Rc<Vec<(Range<usize>, String)>>,
+    icons: Vec<(usize, ui::TabIcon)>,
 }
 
 impl Column {
@@ -258,13 +259,18 @@ impl Workbench {
                     .child(marker.clone()),
             );
         }
-        let measured = block.table.is_some() || block.cells.iter().any(|c| !c.code.is_empty());
+        let measured = block.table.is_some()
+            || block
+                .cells
+                .iter()
+                .any(|c| !c.code.is_empty() || !c.links.is_empty());
         let mut columns = Vec::new();
         let mut reveal = None;
         for (j, cell) in block.cells.iter().enumerate() {
             let mut actions = Vec::new();
             let mut tips = Vec::new();
             let mut links = Vec::new();
+            let mut icons = Vec::new();
             for (range, url) in &cell.links {
                 let source = match &page {
                     Page::Brief(_) => ".qrouton/brief.md",
@@ -273,6 +279,14 @@ impl Workbench {
                 let path = listed_link(source, url, |candidate| self.view.has_document(candidate));
                 let open = path.is_some();
                 let label = if let Some(path) = path {
+                    let icon = self.view.document_entry(&path).map_or_else(
+                        || ui::TabIcon::document("todo", ""),
+                        |entry| ui::TabIcon::document(&entry.kind, &entry.id),
+                    );
+                    let start = range.end - cell.text[range.clone()].trim_start().len();
+                    if start < range.end {
+                        icons.push((start, icon));
+                    }
                     actions.push(Intent::Open(path));
                     "Open document"
                 } else {
@@ -334,6 +348,39 @@ impl Workbench {
                 .id(key)
                 .when(cell.hover.get(), |d| d.cursor_pointer());
             if !cell.links.is_empty() && self.layer() == Layer::Workbench {
+                let hit = layout.clone();
+                let links = cell.links.clone();
+                let target = page.clone();
+                let paths = actions
+                    .iter()
+                    .map(|action| match action {
+                        Intent::Open(path) => Some(path.clone()),
+                        _ => None,
+                    })
+                    .collect::<Vec<_>>();
+                column = column.on_mouse_down(
+                    MouseButton::Right,
+                    cx.listener(move |this, e: &gpui::MouseDownEvent, w, cx| {
+                        if !target.current(this) || this.composing() {
+                            return;
+                        }
+                        if let Ok(index) = hit.index_for_position(e.position)
+                            && let Some(n) = links.iter().position(|(r, _)| r.contains(&index))
+                        {
+                            this.context_menu(
+                                e.position,
+                                crate::commands::Popup::Link(
+                                    target.clone(),
+                                    links[n].1.clone(),
+                                    paths[n].clone(),
+                                ),
+                                w,
+                                cx,
+                            );
+                            cx.stop_propagation();
+                        }
+                    }),
+                );
                 let layout = layout.clone();
                 let ranges: Vec<_> = cell.links.iter().map(|(range, _)| range.clone()).collect();
                 let epoch = self.view.epoch;
@@ -364,6 +411,7 @@ impl Workbench {
                 layout,
                 styles: cell.highlights(&marks, links),
                 tips: Rc::new(tips),
+                icons,
             };
             if measured {
                 columns.push(column);
@@ -408,7 +456,7 @@ struct Measured {
 
 struct Row {
     style: TextStyle,
-    cells: Vec<Rc<Cell>>,
+    cells: Vec<(Rc<Cell>, Vec<usize>)>,
     table: Option<Rc<layout::Widths>>,
     line_height: Pixels,
 }
@@ -423,9 +471,9 @@ impl Row {
         let stacked = widths.is_empty();
         let mut height = px(0.);
         let mut columns = Vec::new();
-        for (i, cell) in self.cells.iter().enumerate() {
+        for (i, (cell, marks)) in self.cells.iter().enumerate() {
             let width = widths.get(i).copied().unwrap_or(width);
-            let pieces = cell.pieces(width, &self.style, window);
+            let pieces = cell.pieces(width, &self.style, window, marks);
             let h = self.line_height * pieces.last().map_or(1., |p| (p.line + 1) as f32);
             height = if stacked { height + h } else { height.max(h) };
             columns.push((width, pieces));
@@ -458,7 +506,12 @@ impl Element for Measured {
                 .as_ref()
                 .unwrap()
                 .iter()
-                .map(|c| c.cell.clone())
+                .map(|c| {
+                    (
+                        c.cell.clone(),
+                        c.icons.iter().map(|(start, _)| *start).collect(),
+                    )
+                })
                 .collect(),
             line_height: style.line_height_in_pixels(window.rem_size()),
             style,
@@ -512,6 +565,17 @@ impl Element for Measured {
                     lines = lines.child(line);
                     line = start();
                     n += 1;
+                }
+                if let Some((_, icon)) = col
+                    .icons
+                    .iter()
+                    .find(|(offset, _)| *offset == piece.range.start)
+                {
+                    line = line.child(
+                        icon.render(true)
+                            .mr(units(layout::PAD))
+                            .debug_selector(|| format!("reference-mark-{}", piece.range.start)),
+                    );
                 }
                 let text = col.text(piece.range.clone(), row.line_height);
                 line = line.child(

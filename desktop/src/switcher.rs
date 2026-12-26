@@ -257,27 +257,37 @@ impl Workbench {
                 )
                 .reveal(&rail.scroll)
             });
+            let lit = matches!(&self.popup,Some(crate::commands::Popup::Session(target,_)) if *target==slug);
+            let item = item.content(|el| {
+                el.when(lit, |el| {
+                    el.bg(rgb(if chrome.slug == slug { RAISED } else { HOVER }))
+                })
+            });
             let select = self
                 .bind(item, Intent::Choose(slug.clone()), cx)
-                .on_context(
-                    cx.listener(move |this, event: &gpui::MouseDownEvent, window, cx| {
-                        if this.view.mode == crate::session::Mode::Normal
-                            && this.layer() == Layer::Workbench
-                        {
-                            this.focus.focus(window, cx);
-                            this.menu_point = Some(event.position);
-                            this.menu_origin = None;
-                            this.run(Intent::SessionMenu(slug.clone()), window, cx);
-                        }
-                    }),
-                )
                 .reveal(&rail.scroll);
             list = list.child(
                 column()
                     .flex_none()
                     .group("rail-row")
                     .child(select)
-                    .children(corner),
+                    .children(corner)
+                    .on_mouse_down(
+                        gpui::MouseButton::Right,
+                        cx.listener(move |this, event: &gpui::MouseDownEvent, window, cx| {
+                            if this.view.mode == crate::session::Mode::Normal
+                                && this.layer() == Layer::Workbench
+                                && !this.composing()
+                            {
+                                this.context_menu(
+                                    event.position,
+                                    crate::commands::Popup::Session(slug.clone(), None),
+                                    window,
+                                    cx,
+                                );
+                            }
+                        }),
+                    ),
             );
         }
         let size = if wide {
@@ -311,7 +321,8 @@ impl Workbench {
                     self.bind(
                         Control::icon("app", strings::MAIN_MENU, ActionIcon::Menu, None)
                             .size(size)
-                            .latched(matches!(self.popup, Some(crate::commands::Popup::App))),
+                            .latched(matches!(self.popup, Some(crate::commands::Popup::App)))
+                            .menu_key(&self.app_key),
                         Intent::AppMenu,
                         cx,
                     ),

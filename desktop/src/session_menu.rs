@@ -6,7 +6,7 @@ use crate::{
     ui::{self, Control, MenuItem},
     window::Workbench,
 };
-use gpui::{Context, Div, Window, div, prelude::*, rgb};
+use gpui::{Context, Div, Window, div, prelude::*};
 use qrouton_rpc::v1::{self, session_service_client::SessionServiceClient};
 
 #[derive(Clone, PartialEq)]
@@ -135,42 +135,6 @@ impl Rpc {
 }
 
 impl Workbench {
-    pub(crate) fn identity_menu(&self, cx: &Context<Self>) -> Div {
-        let chrome = &self.view.chrome;
-        let mut menu = column();
-        if !chrome.branch.is_empty() {
-            menu = menu
-                .child(menu_caption().px_2().py_1().child("Branch"))
-                .child(
-                    div()
-                        .px_2()
-                        .pb_2()
-                        .truncate()
-                        .id("branch")
-                        .role(gpui::Role::Label)
-                        .aria_label(chrome.branch.clone())
-                        .child(chrome.branch.clone()),
-                );
-        }
-        for (id, label, action) in [
-            ("copy-branch", "Copy branch name", Intent::CopyBranch),
-            (
-                "copy-workspace",
-                "Copy workspace path",
-                Intent::CopyWorkspace,
-            ),
-            ("show-files", "Show files", Intent::RevealWorkspace),
-        ] {
-            menu = menu.child(self.bind_in(
-                Layer::Menu,
-                Control::menu(id, label, MenuItem::Action),
-                action,
-                cx,
-            ));
-        }
-        menu
-    }
-
     pub(crate) fn profiles(&self, runner: &str) -> &[v1::Profile] {
         self.view
             .chrome
@@ -180,72 +144,132 @@ impl Workbench {
             .map_or(&[], |g| g.profiles.as_slice())
     }
 
-    pub(crate) fn session_menu(&self, slug: &str, x: f32, cx: &Context<Self>) -> Div {
-        let Some(row) = self.view.chrome.sessions.iter().find(|s| s.slug == slug) else {
-            return column();
-        };
+    pub(crate) fn session_menu(&self, slug: &str, identity: bool, cx: &Context<Self>) -> Div {
+        let chrome = &self.view.chrome;
+        let row = chrome.sessions.iter().find(|row| row.slug == slug);
         let item = |label: &str, glyph, op: Operation| {
             let kind = if op == Operation::Clean {
                 MenuItem::Destructive
             } else {
                 MenuItem::Action
             };
-            let control = Control::menu_icon(format!("session-{label}"), label, glyph, kind);
-            if op == Operation::Unload && row.terminal.is_empty() {
-                control.disabled()
-            } else {
-                self.bind_in(Layer::Menu, control, Intent::Session(slug.into(), op), cx)
-            }
-        };
-        let mut menu = column().child(item("Reload", Icon::Refresh, Operation::Reload));
-        let profiles = self.profiles(&row.runner);
-        if !profiles.is_empty() || !row.profile.is_empty() {
-            let kind = SubmenuKind::Profiles;
-            let child = self.popup.as_ref().and_then(Popup::child);
-            let mut switch = Control::menu_icon(
-                kind.id(),
-                "Switch profile",
-                Icon::Profile,
-                MenuItem::Submenu,
+            let show = op == Operation::ShowFiles && identity;
+            let enabled = row.is_some_and(|r| op != Operation::Unload || !r.terminal.is_empty())
+                || show && !chrome.root.is_empty();
+            let control = Control::menu_icon(
+                if show {
+                    "show-files".into()
+                } else {
+                    format!("session-{label}")
+                },
+                label,
+                glyph,
+                kind,
+                None,
+                enabled,
+            );
+            self.bind_in(
+                Layer::Menu,
+                control,
+                if show {
+                    Intent::RevealWorkspace
+                } else {
+                    Intent::Session(slug.into(), op)
+                },
+                cx,
             )
-            .latched(child.is_some());
-            if let Some(child) = child {
-                let mut options = column();
-                for (id, label) in std::iter::once(("", "Default"))
-                    .chain(profiles.iter().map(|p| (p.id.as_str(), p.label.as_str())))
-                {
-                    let current = row.profile == id;
-                    let choice =
-                        Control::menu(format!("profile-{id}"), label.to_owned(), MenuItem::Action)
-                            .content(|el| {
-                                el.aria_selected(current)
-                                    .when(current, |el| el.child(icon(Icon::Done, BLUE)))
-                            });
-                    options = options.child(if current {
-                        choice.inert()
-                    } else {
-                        self.bind_in(
-                            Layer::Menu,
-                            choice,
-                            Intent::Session(slug.into(), Operation::Profile(id.into())),
-                            cx,
-                        )
+        };
+        let mut menu = column();
+        if identity {
+            let copied = |branch| matches!(&self.copied,Some((crate::commands::Copied::Value(which),_)) if *which==branch);
+            if !chrome.branch.is_empty() {
+                menu = menu.child(self.bind_in(
+                    Layer::Menu,
+                    Control::copy_value("copy-branch", "Branch", &chrome.branch, copied(true)),
+                    Intent::CopyBranch,
+                    cx,
+                ));
+            }
+            let folder = dirs::home_dir()
+                .and_then(|home| {
+                    std::path::Path::new(&chrome.root)
+                        .strip_prefix(home)
+                        .ok()
+                        .map(|p| format!("~/{}", p.display()))
+                })
+                .unwrap_or_else(|| chrome.root.clone());
+            menu = menu
+                .child(self.bind_in(
+                    Layer::Menu,
+                    Control::copy_value("copy-workspace", "Folder", &folder, copied(false)),
+                    Intent::CopyWorkspace,
+                    cx,
+                ))
+                .child(ui::separator())
+                .child(item("Show files", Icon::Folder, Operation::ShowFiles));
+        }
+        menu = menu.child(item("Reload", Icon::Refresh, Operation::Reload));
+        let profiles = row.map_or(&[][..], |row| self.profiles(&row.runner));
+        let current = row.map_or("", |r| r.profile.as_str());
+        let label = profiles.iter().find(|p| p.id == current).map_or(
+            if current.is_empty() {
+                "Default"
+            } else {
+                current
+            },
+            |p| p.label.as_str(),
+        );
+        let kind = SubmenuKind::Profiles;
+        let enabled = !profiles.is_empty() || !current.is_empty();
+        let mut switch = Control::menu_icon(
+            kind.id(),
+            "Switch profile",
+            Icon::Profile,
+            MenuItem::Submenu,
+            Some(label.into()),
+            enabled,
+        );
+        if enabled && let Some(child) = self.popup.as_ref().and_then(Popup::child) {
+            let mut options = column();
+            for (id, label) in std::iter::once(("", "Default"))
+                .chain(profiles.iter().map(|p| (p.id.as_str(), p.label.as_str())))
+            {
+                let active = current == id;
+                let choice =
+                    Control::menu_row(format!("profile-{id}"), label.to_owned()).content(|el| {
+                        el.aria_selected(active)
+                            .child(
+                                div()
+                                    .size(units(15.))
+                                    .flex_none()
+                                    .when(active, |d| d.child(icon(Icon::Done, BLUE).size_full())),
+                            )
+                            .child(ui::menu_label(label.to_owned()))
                     });
-                }
-                switch = switch.content(|el| {
-                    el.bg(rgb(EDGE)).child(self.submenu(
-                        child,
-                        164.,
-                        x + 356. > self.width,
-                        options,
-                    ))
+                options = options.child(if active {
+                    choice.inert()
+                } else {
+                    self.bind_in(
+                        Layer::Menu,
+                        choice,
+                        Intent::Session(slug.into(), Operation::Profile(id.into())),
+                        cx,
+                    )
                 });
             }
-            menu = menu.child(self.bind_in(Layer::Menu, switch, Intent::Submenu(kind), cx));
+            switch = switch.submenu(168., options, &child.scroll);
         }
-        menu.child(item("Unload", Icon::Stop, Operation::Unload))
-            .child(item("Show files", Icon::Folder, Operation::ShowFiles))
-            .child(div().mx(units(9.)).my(units(6.)).h(units(1.)).bg(rgb(EDGE)))
+        menu = menu
+            .child(if enabled {
+                self.bind_in(Layer::Menu, switch, Intent::Submenu(kind), cx)
+            } else {
+                switch.disabled()
+            })
+            .child(item("Unload", Icon::Stop, Operation::Unload));
+        if !identity {
+            menu = menu.child(item("Show files", Icon::Folder, Operation::ShowFiles));
+        }
+        menu.child(ui::separator())
             .child(item("Clean up…", Icon::Bin, Operation::Clean))
     }
 

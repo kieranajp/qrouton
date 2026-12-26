@@ -11,7 +11,8 @@ use crate::{
 };
 use alacritty_terminal::grid::Scroll;
 use gpui::{
-    ClipboardItem, Context, KeyDownEvent, Pixels, Point, StatefulInteractiveElement, Window,
+    AppContext, ClipboardItem, Context, KeyDownEvent, Pixels, Point, StatefulInteractiveElement,
+    Window,
 };
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -121,10 +122,13 @@ pub(crate) struct Submenu {
 pub(crate) enum Popup {
     Session(String, Option<Submenu>),
     Edit(Point<Pixels>, Address),
-    Tabs(String),
-    Document { id: String, split: bool },
+    More,
+    Tab(String),
+    Header { id: String, split: bool },
     Docs(Option<Submenu>),
-    Identity,
+    Identity(Option<Submenu>),
+    Link(Page, String, Option<String>),
+    Image(Page, i32),
     App,
     Info(&'static str, String),
 }
@@ -143,6 +147,7 @@ pub(crate) enum Copied {
     Task(String, usize),
     Document(String),
     Link(String),
+    Value(bool),
 }
 
 #[derive(Clone, PartialEq)]
@@ -165,8 +170,9 @@ pub(crate) enum Intent {
     AppMenu,
     DismissInfo,
     Documents,
-    TabMenu(String),
-    DocumentMenu(String),
+
+    MoreTabs,
+    OpenLink(Page, String),
     Edit(Address, EditCommand),
     Select(String),
     Close(String),
@@ -181,9 +187,10 @@ pub(crate) enum Intent {
     Find(String),
     Compare(String),
     Copy(String),
-    CopyLink(String),
+
     CopyAddress(Page, String),
     CopyCode(Page, usize),
+    CopyImage(Page, i32),
     CopyPath(String, String),
     Review(String, String, crate::document::Op),
     Patch(String, String, crate::document::Patch),
@@ -194,7 +201,7 @@ pub(crate) enum Intent {
 impl Popup {
     pub fn child(&self) -> Option<&Submenu> {
         match self {
-            Self::Docs(child) | Self::Session(_, child) => child.as_ref(),
+            Self::Docs(child) | Self::Session(_, child) | Self::Identity(child) => child.as_ref(),
             _ => None,
         }
     }
@@ -202,7 +209,8 @@ impl Popup {
 
 impl Workbench {
     pub(crate) fn show_submenu(&mut self, kind: Option<SubmenuKind>, cx: &mut Context<Self>) {
-        if let Some(Popup::Docs(child) | Popup::Session(_, child)) = &mut self.popup
+        if let Some(Popup::Docs(child) | Popup::Session(_, child) | Popup::Identity(child)) =
+            &mut self.popup
             && child.as_ref().map(|c| &c.kind) != kind.as_ref()
         {
             *child = kind.map(|kind| Submenu {
@@ -224,9 +232,14 @@ impl Workbench {
                 .chrome
                 .repository_documents
                 .iter()
-                .map(|r| SubmenuKind::Repository(r.name.clone()))
+                .map(|r| {
+                    SubmenuKind::Repository(
+                        crate::overview::repository_key(&self.view.chrome.repository_documents, r)
+                            .into(),
+                    )
+                })
                 .find(|kind| kind.id() == id),
-            Some(Popup::Session(..)) => {
+            Some(Popup::Session(..) | Popup::Identity(_)) => {
                 (id == SubmenuKind::Profiles.id()).then_some(SubmenuKind::Profiles)
             }
             _ => return,
@@ -274,10 +287,10 @@ impl Workbench {
     }
 
     pub(crate) fn layer(&self) -> Layer {
-        if self.popup.is_some() {
-            Layer::Menu
-        } else if self.confirm.is_some() {
+        if self.confirm.is_some() {
             Layer::Confirm
+        } else if self.popup.is_some() {
+            Layer::Menu
         } else if self.editor.switcher().is_some() {
             Layer::Switcher
         } else {
@@ -302,7 +315,7 @@ impl Workbench {
         if self.switching.is_some() && layer != Layer::Confirm || self.layer() != layer {
             return control.inert();
         }
-        if !self.enabled(&intent) {
+        if !self.enabled(&intent) || layer == Layer::Menu && !self.available(&intent) {
             return control.disabled();
         }
         let child = match (&self.popup, &intent) {
@@ -374,8 +387,7 @@ impl Workbench {
                         && matches!(
                             intent,
                             Intent::AppMenu
-                                | Intent::TabMenu(_)
-                                | Intent::DocumentMenu(_)
+                                | Intent::MoreTabs
                                 | Intent::Identity
                                 | Intent::Documents
                         );
@@ -387,9 +399,9 @@ impl Workbench {
                                     | Intent::Review(_, _, crate::document::Op::Send(_))
                                     | Intent::Desktop(Shortcut::CloseWindow)
                             ))
-                        && event.is_keyboard()
+                        && (opens_menu || event.is_keyboard())
                     {
-                        window.focused(cx)
+                        window.focused(cx).filter(|handle| handle != &this.focus)
                     } else {
                         None
                     };
@@ -397,10 +409,13 @@ impl Workbench {
                     this.navigating = false;
                     if opens_menu {
                         this.menu_origin = origin.clone();
-                        this.menu_point = Some(event.position());
+                        this.menu_point = None;
                         this.menu_scroll = Default::default();
                     }
                     this.run(intent.clone(), window, cx);
+                    if opens_menu && matches!(event,gpui::ClickEvent::Keyboard(k) if k.bounds==Default::default()) && this.menu_search.is_none() {
+                        this.menu_focus.enter(window,cx);
+                    }
                     if let Some(dialog) = &mut this.confirm {
                         dialog.origin = origin;
                         dialog.keep.focus(window, cx);
@@ -452,7 +467,7 @@ impl Workbench {
             NewShell => Intent::NewShell,
             Documents if self.view.chrome.slug.is_empty() => return None,
             Documents => Intent::Documents,
-            TabMenu => Intent::TabMenu(tab()?),
+            TabMenu => Intent::MoreTabs,
             MoveTab(step) => {
                 let id = tab()?;
                 let index = self.view.surfaces.tabs.iter().position(|t| t.id == id)?;
@@ -488,7 +503,10 @@ impl Workbench {
         {
             if matches!(
                 intent,
-                Intent::TabMenu(_) | Intent::Documents | Intent::Desktop(Shortcut::About)
+                Intent::MoreTabs
+                    | Intent::Documents
+                    | Intent::Desktop(Shortcut::About)
+                    | Intent::SessionMenu(_)
             ) {
                 self.menu_origin = None;
                 self.menu_point = None;
@@ -521,6 +539,8 @@ impl Workbench {
             Desktop(Shortcut::Scale(_)) => matches!(self.view.status, State::Connected),
             Desktop(_) | AppMenu | DismissInfo | Keep | Confirm => true,
             _ if !matches!(self.view.status, State::Connected) => false,
+            Documents => self.document_count() > 0,
+            MoreTabs => self.strip.hidden(&self.view) > 0,
             CopyBranch => !self.view.chrome.branch.is_empty(),
             CopyWorkspace => !self.view.chrome.root.is_empty(),
             RevealWorkspace => {
@@ -552,6 +572,14 @@ impl Workbench {
                 slug,
                 crate::session_menu::Operation::Add | crate::session_menu::Operation::Guided,
             ) => view.mode == Mode::Normal && !slug.is_empty() && &view.chrome.slug == slug,
+            Session(slug, crate::session_menu::Operation::Unload) => {
+                view.mode == Mode::Normal
+                    && view
+                        .chrome
+                        .sessions
+                        .iter()
+                        .any(|r| &r.slug == slug && !r.terminal.is_empty())
+            }
             Session(slug, _) | SessionMenu(slug) | Todos(slug) => {
                 view.mode == Mode::Normal && view.chrome.sessions.iter().any(|r| &r.slug == slug)
             }
@@ -559,10 +587,22 @@ impl Workbench {
                 Some(model) => model.contains(slug, &view.chrome.sessions),
                 None => slug.is_empty() || view.chrome.sessions.iter().any(|s| &s.slug == slug),
             },
-            Select(id) | TabMenu(id) => view.surfaces.tabs.iter().any(|t| t.id == *id),
-            Close(id) => view.can_close(id),
+            Select(id) => {
+                view.surfaces.tabs.iter().any(|t| t.id == *id)
+                    && (!matches!(self.popup, Some(Popup::More)) || self.strip.is_hidden(view, id))
+            }
+            Close(id) => {
+                view.can_close(id)
+                    && (!matches!(self.popup, Some(Popup::More)) || self.strip.is_hidden(view, id))
+            }
             Move(id, to) => {
-                view.can_close(id) && *to > 0 && (*to as usize) < view.surfaces.tabs.len()
+                view.can_close(id)
+                    && *to >= 0
+                    && view
+                        .surfaces
+                        .tabs
+                        .get(*to as usize)
+                        .is_some_and(|other| !other.pinned && &other.id != id)
             }
             Preview(rev, expanded) => {
                 let model = self.overview.read();
@@ -576,12 +616,14 @@ impl Workbench {
                 view.selected_kind() == "overview" && *rev == self.overview.read().agents.revision
             }
             CopyBranch | CopyWorkspace | RevealWorkspace => {
-                matches!(self.popup, Some(Popup::Identity))
+                matches!(self.popup, Some(Popup::Identity(_)))
             }
             Submenu(SubmenuKind::Repository(name)) => {
                 matches!(self.popup, Some(Popup::Docs(_))) && self.repository(name).is_some()
             }
-            Submenu(SubmenuKind::Profiles) => matches!(self.popup, Some(Popup::Session(..))),
+            Submenu(SubmenuKind::Profiles) => {
+                matches!(self.popup, Some(Popup::Session(..) | Popup::Identity(_)))
+            }
             RepositoryDocument(name, path) => {
                 matches!(&self.popup, Some(Popup::Docs(Some(child))) if child.kind == SubmenuKind::Repository(name.clone()))
                     && self
@@ -590,17 +632,36 @@ impl Workbench {
             }
             Open(path) if matches!(self.popup, Some(Popup::Docs(_))) => {
                 view.chrome.documents.iter().any(|doc| &doc.path == path)
+                    || !self.menu_query.is_empty()
+                        && view
+                            .chrome
+                            .repository_documents
+                            .iter()
+                            .flat_map(|r| &r.documents)
+                            .any(|doc| &doc.path == path)
             }
             Open(path) => view.has_document(path),
-            CopyLink(url) => self.overview.read().brief.has_link(url),
-            DocumentMenu(id) | Find(id) => self.visible_document(id),
+            OpenLink(page, url) => {
+                page.current(self) && (url.starts_with("https://") || url.starts_with("http://"))
+            }
+            Find(id) => self.visible_document(id),
             Compare(id) | Copy(id) => {
-                matches!(&self.popup, Some(Popup::Document {id:target,..}) if target == id)
+                matches!(&self.popup, Some(Popup::Header {id:target,..}) if target == id)
                     && self.visible_document(id)
             }
             CopyCode(page @ Page::Brief(_), i) => {
                 page.current(self) && self.overview.read().brief.interactive(*i)
             }
+            CopyImage(page @ Page::Document(id, _), line) => {
+                page.current(self)
+                    && self
+                        .view
+                        .diagrams
+                        .get(id)
+                        .and_then(|d| d.drawings.get(line))
+                        .is_some_and(|image| !image.svg.is_empty())
+            }
+            CopyImage(Page::Brief(_), _) => false,
             CopyCode(page, _) | CopyAddress(page, _) => page.current(self),
             CopyPath(id, path) => {
                 self.visible_document(id) && crate::document::path(&self.view.documents[id]) == path
@@ -695,8 +756,16 @@ impl Workbench {
                 }
             }
             AppMenu => self.popup = Some(Popup::App),
-            Documents => self.popup = Some(Popup::Docs(None)),
-            Identity => self.popup = Some(Popup::Identity),
+            Documents => {
+                self.open_list(
+                    Popup::Docs(None),
+                    self.document_count(),
+                    "Find a document",
+                    window,
+                    cx,
+                );
+            }
+            Identity => self.popup = Some(Popup::Identity(None)),
             CopyBranch | CopyWorkspace => {
                 let chrome = &self.view.chrome;
                 let value = if intent == CopyBranch {
@@ -704,8 +773,7 @@ impl Workbench {
                 } else {
                     &chrome.root
                 };
-                cx.write_to_clipboard(ClipboardItem::new_string(value.clone()));
-                self.close_popup(window, cx);
+                self.copy_with_feedback(value.clone(), Copied::Value(intent == CopyBranch), cx);
             }
             RevealWorkspace => self.session_operation(
                 self.view.chrome.slug.clone(),
@@ -719,15 +787,16 @@ impl Workbench {
                     child.focus.enter(window, cx);
                 }
             }
-            DocumentMenu(id) => {
-                self.popup = Some(Popup::Document {
-                    id,
-                    split: self.reader.query(|ws| ws.comparison(&self.view).is_some()),
-                })
-            }
-            TabMenu(id) => {
-                self.menu_scroll = Default::default();
-                self.popup = Some(Popup::Tabs(id));
+            MoreTabs => self.open_list(
+                Popup::More,
+                self.strip.hidden(&self.view),
+                "Find a tab",
+                window,
+                cx,
+            ),
+            OpenLink(_, url) => {
+                self.close_popup(window, cx);
+                cx.open_url(&url);
             }
             Edit(at, cmd) => self.edit(&at, cmd, cx),
             Select(id) => {
@@ -771,6 +840,19 @@ impl Workbench {
                 );
             }
             CopyPath(id, path) => self.copy_with_feedback(path, Copied::Path(id), cx),
+            CopyImage(page, line) => {
+                if let Page::Document(id, _) = page {
+                    let image = gpui::Image::from_bytes(
+                        gpui::ImageFormat::Svg,
+                        self.view.diagrams[&id].drawings[&line]
+                            .svg
+                            .as_bytes()
+                            .to_vec(),
+                    );
+                    cx.write_to_clipboard(gpui::ClipboardItem::new_image(&image));
+                    self.close_popup(window, cx);
+                }
+            }
             CopyCode(page, i) => {
                 let code = match &page {
                     Page::Brief(_) => self
@@ -788,7 +870,7 @@ impl Workbench {
                     self.copy_with_feedback(code, Copied::Code(page, i), cx);
                 }
             }
-            CopyLink(url) | CopyAddress(_, url) => {
+            CopyAddress(_, url) => {
                 self.popup = None;
                 self.copy_with_feedback(url.clone(), Copied::Link(url), cx);
             }
@@ -819,8 +901,55 @@ impl Workbench {
         }
         at
     }
+    pub(crate) fn open_list(
+        &mut self,
+        popup: Popup,
+        count: usize,
+        label: &'static str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.popup = Some(popup);
+        self.menu_scroll = Default::default();
+        self.menu_search = None;
+        self.menu_query.clear();
+        if count > 12 {
+            let input = cx.new(|cx| Input::menu_search(label, cx));
+            let subscription = cx.observe(&input, |this, field, cx| {
+                let query = field.read(cx).text().trim().to_lowercase();
+                if query != this.menu_query {
+                    this.menu_query = query;
+                    this.menu_scroll.set_offset(Default::default());
+                    this.show_submenu(None, cx);
+                    cx.notify();
+                }
+            });
+            input.read(cx).focus.clone().focus(window, cx);
+            self.menu_search = Some((input, subscription));
+        }
+    }
+
+    pub(crate) fn context_menu(
+        &mut self,
+        point: Point<Pixels>,
+        popup: Popup,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.popup.is_none() {
+            self.menu_origin = window.focused(cx).filter(|h| h != &self.focus);
+        }
+        self.focus.focus(window, cx);
+        self.navigating = false;
+        self.menu_point = Some(point);
+        self.menu_scroll = Default::default();
+        self.popup = Some(popup);
+        cx.notify();
+    }
+
     pub(crate) fn close_popup(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.popup = None;
+        self.menu_search = None;
         let origin = self.menu_origin.take();
         self.navigating = origin.is_some();
         origin.as_ref().unwrap_or(&self.focus).focus(window, cx);
@@ -910,18 +1039,43 @@ impl Workbench {
         if self.composing() {
             return false;
         }
+        if let Destination::Document(id) = &at.destination
+            && cmd == EditCommand::Copy
+            && !self.reader.query(|ws| ws.selection(id).is_some())
+        {
+            return false;
+        }
+        if matches!(at.destination, Destination::Search(_))
+            && matches!(cmd, EditCommand::Cut | EditCommand::Copy)
+            && !self.editor.field().is_some_and(|f| f.has_selection())
+        {
+            return false;
+        }
         if matches!(at.destination, Destination::Document(_))
             && !matches!(cmd, EditCommand::Copy | EditCommand::SelectAll)
         {
             return false;
         }
         if let Destination::Terminal(target) = &at.destination {
-            if !matches!(cmd, EditCommand::Copy | EditCommand::Paste) {
+            if !matches!(
+                cmd,
+                EditCommand::Copy | EditCommand::Paste | EditCommand::SelectAll
+            ) {
                 return false;
             }
-            if cmd == EditCommand::Copy {
+            if matches!(cmd, EditCommand::Copy | EditCommand::SelectAll) {
                 return at.current_session(&self.view)
-                    && self.view.panes.iter().any(|pane| pane.target == *target);
+                    && self.view.panes.iter().any(|pane| {
+                        pane.target == *target
+                            && (cmd == EditCommand::SelectAll
+                                || pane
+                                    .screen
+                                    .lock()
+                                    .unwrap()
+                                    .term
+                                    .selection_to_string()
+                                    .is_some_and(|s| !s.is_empty()))
+                    });
             }
             if !self.view.current().is_some_and(|pane| pane.accepts_input()) {
                 return false;
@@ -960,6 +1114,12 @@ impl Workbench {
                     && let Some(text) = self.reader.query(|ws| ws.selection(id).map(str::to_owned))
                 {
                     cx.write_to_clipboard(ClipboardItem::new_string(text.to_owned()));
+                }
+            }
+            Destination::Terminal(target) if cmd == EditCommand::SelectAll => {
+                if let Some(pane) = self.view.panes.iter().find(|p| p.target == *target) {
+                    pane.screen.lock().unwrap().select_all();
+                    self.grids.wake(cx);
                 }
             }
             Destination::Terminal(target) if cmd == EditCommand::Copy => {
@@ -1086,11 +1246,27 @@ impl Workbench {
                 &self.view.chrome.sessions,
             );
             cx.notify();
-        } else if self.submenu_key(stroke, window, cx) {
+        } else if matches!(self.popup, Some(Popup::More | Popup::Docs(_)))
+            && self.confirm.is_none()
+            && let Some((field, _)) = &self.menu_search
+            && field.read(cx).focus.is_focused(window)
+            && !matches!(
+                key,
+                "down" | "up" | "home" | "end" | "escape" | "tab" | "f6"
+            )
+        {
+            if key != "enter" {
+                return;
+            }
+            if let Some(action) = self.first_match() {
+                self.focus.focus(window, cx);
+                self.run(action, window, cx);
+            }
+        } else if self.confirm.is_none() && self.submenu_key(stroke, window, cx) {
             cx.notify();
-        } else if self.popup.is_some() && key == "escape" {
+        } else if self.layer() == Layer::Menu && key == "escape" {
             self.close_popup(window, cx);
-        } else if self.popup.is_some() && self.menu_focus.navigate(stroke, window, cx) {
+        } else if self.layer() == Layer::Menu && self.menu_focus.navigate(stroke, window, cx) {
             self.follow_submenu_focus(window, cx);
             cx.notify();
         } else if traversal && self.layer() != Layer::Switcher {

@@ -32,33 +32,32 @@ impl Form {
 impl Settings {
     pub(super) fn general(&self, f: &Form, cx: &mut Context<Self>) -> Div {
         let choice = f.choice(cx);
+        let key = ui::MenuKey::default();
         let mut files = group(FILES).child(
             self.setting(strings::SETTINGS_EDITOR, EDITOR_HINT).child(
                 row().child(
                     Control::select("editor-choice", EDITORS[choice].0.into())
                         .content(|d| d.w(units(204.)))
                         .latched(self.editor_menu)
-                        .on_activate(cx.listener(|this, _, _, cx| {
-                            this.editor_menu = !this.editor_menu;
+                        .menu_key(&key)
+                        .on_activate(cx.listener(|this, _, w, cx| {
+                            this.open_menu(w, cx);
+                            this.editor_menu = true;
                             cx.notify()
                         }))
-                        .reveal(self.scroll()),
+                        .reveal(&self.menu_scroll),
                 ),
             ),
         );
         if self.editor_menu {
-            let mut list = column()
-                .p(units(5.))
-                .rounded(units(RADIUS))
-                .bg(rgb(MENU))
-                .w(units(204.))
-                .self_end();
+            let mut list = column();
             for (index, (name, _)) in EDITORS.iter().enumerate() {
                 list = list.child(
                     Control::menu(("editor-option", index), *name, ui::MenuItem::Action)
                         .selected(index == choice)
+                        .menu_focus(&self.menu_focus)
                         .on_activate(cx.listener(move |this, _, w, cx| {
-                            this.editor_menu = false;
+                            this.dismiss_menu(w, cx);
                             if let Some(f) = &mut this.form {
                                 f.choose_editor(index, cx);
                                 if index != 0 {
@@ -70,10 +69,10 @@ impl Settings {
                             }
                             cx.notify()
                         }))
-                        .reveal(self.scroll()),
+                        .reveal(&self.menu_scroll),
                 )
             }
-            files = files.child(list);
+            files = files.child(self.choices(key, 204., list, cx));
         }
         if choice != 0 {
             files = files.child(

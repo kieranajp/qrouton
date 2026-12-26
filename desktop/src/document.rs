@@ -702,7 +702,9 @@ impl Workbench {
         let tab = self.view.surfaces.tabs.iter().find(|t| t.id == id).unwrap();
         let title = crate::tabs::tab_name(&self.view, tab);
         let path = path(doc);
-        let name = if path.is_empty() {
+        let name = if path.is_empty() && tab.label.is_empty() {
+            "Untitled".to_string()
+        } else if path.is_empty() {
             tab.label.clone()
         } else {
             path.to_owned()
@@ -728,15 +730,10 @@ impl Workbench {
                 },
             ));
         } else {
-            if !title.badge.is_empty() {
-                bar = bar.child(tag(title.badge));
-            } else if let Some(kind) = doc.kind.as_deref().filter(|s| !s.is_empty()) {
-                bar = bar.child(tag(kind));
-            }
-            let copied_path = matches!(&self.copied, Some((Copied::Path(target),_)) if target==id);
-            let copied = matches!(&self.copied, Some((Copied::Document(target),_)) if target==id);
-            let open =
-                matches!(&self.popup, Some(Popup::Document { id: target, .. }) if target == id);
+            bar = bar.child(title.icon.render(false));
+            let copied_path = matches!(&self.copied,Some((Copied::Path(target),_)) if target==id);
+            let copied = matches!(&self.copied,Some((Copied::Document(target),_)) if target==id);
+            let target = id.to_owned();
             bar = bar
                 .child(
                     CODE.apply(mono(div()))
@@ -747,6 +744,25 @@ impl Workbench {
                         .text_ellipsis_start()
                         .id("document-source")
                         .debug_selector(|| format!("document-source-{id}"))
+                        .on_mouse_down(
+                            MouseButton::Right,
+                            cx.listener(move |this, e: &gpui::MouseDownEvent, w, cx| {
+                                if this.visible_document(&target)
+                                    && this.popup.is_none()
+                                    && !this.composing()
+                                {
+                                    this.context_menu(
+                                        e.position,
+                                        Popup::Header {
+                                            id: target.clone(),
+                                            split: this.comparing(),
+                                        },
+                                        w,
+                                        cx,
+                                    );
+                                }
+                            }),
+                        )
                         .child(if path.is_empty() {
                             name.clone()
                         } else {
@@ -787,28 +803,16 @@ impl Workbench {
                         cx,
                     ),
                 )
-                .child(
-                    self.bind(
-                        Control::icon(
-                            format!("more-{id}"),
-                            if copied {
-                                strings::COPIED
-                            } else {
-                                strings::MORE
-                            },
-                            if copied {
-                                ActionIcon::Copy(true)
-                            } else {
-                                ActionIcon::More(false)
-                            },
-                            None,
-                        )
-                        .size(ui::KeySize::Toolbar)
-                        .latched(open),
-                        Intent::DocumentMenu(id.to_owned()),
-                        cx,
-                    ),
-                );
+                .when(copied, |d| {
+                    d.child(
+                        div()
+                            .id("document-copied")
+                            .role(Role::Status)
+                            .aria_label(strings::COPIED)
+                            .text_color(rgb(GREEN))
+                            .child(strings::COPIED),
+                    )
+                });
         }
         let mut body = column()
             .flex_1()

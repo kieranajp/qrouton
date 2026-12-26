@@ -732,7 +732,8 @@
     "id": "",
     "kind": "",
     "name": "",
-    "path": ""
+    "path": "",
+    "title": ""
   },
   "SessionRepo": {
     "name": "",
@@ -952,12 +953,17 @@
   "Tab": {
     "artifact": "",
     "badge": "",
+    "commandName": "",
+    "deck": false,
+    "format": "",
     "icon": "",
     "id": "",
     "kind": "",
     "label": "",
     "pinned": false,
-    "status": ""
+    "source": "",
+    "status": "",
+    "stopped": false
   },
   "TerminalControl": {
     "controlled": false,

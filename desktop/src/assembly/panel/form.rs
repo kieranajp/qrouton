@@ -149,6 +149,7 @@ impl Dialog {
                 prefixes = prefixes.child(bind(
                     cx,
                     Control::button(("prefix", i), prefix.clone(), Button::Neutral)
+                        .value()
                         .size(KeySize::Small)
                         .selected(self.prefix == i),
                     move |d, cx| {
@@ -168,9 +169,11 @@ impl Dialog {
         let mut form = column().gap(units(12.)).child(title(strings::WHO));
         if let Some(selected) = self.runners.get(self.runner) {
             let open = matches!(self.menu, Some(Menu::Runners));
+            let key = ui::MenuKey::default();
             let select = Control::select("runner", runner_name(selected))
                 .latched(open)
-                .track(&self.agent_focus);
+                .track(&self.agent_focus)
+                .menu_key(&key);
             let mut runner =
                 column()
                     .w(units(200.))
@@ -188,7 +191,7 @@ impl Dialog {
                         }),
                     ));
                 }
-                runner = runner.child(self.popup(cx, items));
+                runner = runner.child(self.popup(key, cx, items));
             }
             let status = self
                 .accounts

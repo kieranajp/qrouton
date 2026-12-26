@@ -83,7 +83,9 @@ impl Confirmation {
 
 impl Workbench {
     pub(crate) fn confirm_action(&mut self, action: Decision, cx: &mut Context<Self>) {
-        self.popup = None;
+        if !matches!(self.popup, Some(Popup::More)) {
+            self.popup = None;
+        }
         self.confirm = Some(Confirmation {
             keep: cx.focus_handle().tab_stop(true),
             origin: None,
@@ -94,77 +96,125 @@ impl Workbench {
     }
 }
 
-pub(crate) struct TabName<'a> {
-    pub badge: &'a str,
+pub(crate) struct TabName {
+    pub icon: TabIcon,
     caption: String,
     pub full: String,
 }
 
-impl TabName<'_> {
-    fn icon(&self, tab: &qrouton_rpc::v1::Tab) -> TabIcon {
-        if !self.badge.is_empty() {
-            TabIcon::Badge(self.badge.to_owned())
-        } else {
-            match (tab.kind.as_str(), tab.status.as_str()) {
-                ("overview", _) => TabIcon::Tree,
-                (_, "failed") => TabIcon::Failed,
-                (_, "waiting") => TabIcon::Waiting,
-                ("terminal", "succeeded") => TabIcon::Done,
-                ("terminal", _) if tab.icon == "shell" => TabIcon::Shell,
-                ("terminal", "running") => TabIcon::Working,
-                _ => TabIcon::Document,
-            }
-        }
-    }
+pub(crate) fn one_line(text: &str) -> String {
+    text.split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ")
+        .replace(char::is_control, "")
 }
 
-pub(crate) fn tab_name<'a>(view: &'a View, tab: &'a qrouton_rpc::v1::Tab) -> TabName<'a> {
+fn tab_icon(tab: &qrouton_rpc::v1::Tab) -> Option<TabIcon> {
+    if tab.status == "waiting" {
+        return Some(TabIcon::Waiting);
+    }
+    Some(match tab.kind.as_str() {
+        "overview" => TabIcon::Tree,
+        "terminal" => match tab.status.as_str() {
+            _ if tab.stopped => TabIcon::Stopped,
+            "succeeded" => TabIcon::Done,
+            "failed" => TabIcon::Failed(tab.exit_code),
+            _ if tab.icon == "shell" => TabIcon::Shell,
+            _ => TabIcon::Running,
+        },
+        "assets" | "gallery" => TabIcon::Gallery,
+        _ if tab.format == "assets" => TabIcon::Gallery,
+        _ if tab.format == "diff" => TabIcon::Changes,
+        _ if tab.deck => TabIcon::Slides,
+        _ => return None,
+    })
+}
+
+pub(crate) fn tab_name(view: &View, tab: &qrouton_rpc::v1::Tab) -> TabName {
     let doc = view.documents.get(&tab.id);
-    let meta = doc.and_then(|doc| {
-        view.chrome
-            .documents
-            .iter()
-            .chain(
-                view.chrome
-                    .repository_documents
-                    .iter()
-                    .flat_map(|repo| &repo.documents),
-            )
-            .find(|entry| {
-                !entry.path.is_empty() && (entry.path == doc.source || entry.path == doc.path)
-            })
-    });
+    let meta = view
+        .chrome
+        .documents
+        .iter()
+        .chain(
+            view.chrome
+                .repository_documents
+                .iter()
+                .flat_map(|repo| &repo.documents),
+        )
+        .find(|entry| {
+            !entry.path.is_empty()
+                && (entry.path == tab.source
+                    || doc.is_some_and(|doc| entry.path == doc.source || entry.path == doc.path))
+        });
     let badge = if tab.badge.is_empty() {
-        meta.map_or("", |entry| entry.id.as_str())
+        meta.map_or("", |entry| &entry.id)
     } else {
         &tab.badge
     };
-    let name = meta
-        .map(|entry| entry.name.as_str())
-        .filter(|name| !name.is_empty())
-        .or_else(|| (!tab.label.is_empty()).then_some(tab.label.as_str()))
-        .or_else(|| {
-            doc.and_then(|doc| {
-                let path = if doc.source.is_empty() {
-                    &doc.path
-                } else {
-                    &doc.source
-                };
-                path.rsplit('/').next()
-            })
-        })
-        .unwrap_or_default();
-    let caption = document_caption(name, badge);
-    let full = if badge.is_empty() || caption == badge {
+    let kind = meta
+        .map(|entry| entry.kind.as_str())
+        .or_else(|| doc.and_then(|doc| doc.kind.as_deref()))
+        .unwrap_or(&tab.artifact);
+    let icon = tab_icon(tab).unwrap_or_else(|| {
+        if doc.is_some_and(|d| d.format == "diff") {
+            TabIcon::Changes
+        } else if doc.is_some_and(|d| d.deck) {
+            TabIcon::Slides
+        } else {
+            TabIcon::document(kind, badge)
+        }
+    });
+    let caption = if !tab.command_name.is_empty() {
+        one_line(&tab.command_name)
+    } else if let Some(meta) = meta {
+        document_title(view, meta)
+    } else {
+        document_caption(&one_line(&tab.label), badge)
+    };
+    let full = if badge.is_empty() || caption.eq_ignore_ascii_case(badge) {
         caption.clone()
     } else {
         format!("{badge} {caption}")
     };
     TabName {
-        badge,
-        caption,
+        caption: if caption == badge {
+            String::new()
+        } else {
+            caption
+        },
+        icon,
         full,
     }
+}
+
+pub(crate) fn document_title(view: &View, doc: &qrouton_rpc::v1::SessionDocument) -> String {
+    if !doc.title.is_empty() {
+        return one_line(&doc.title);
+    }
+    if let Some(loaded) = view
+        .documents
+        .values()
+        .find(|d| !doc.path.is_empty() && (d.source == doc.path || d.path == doc.path))
+    {
+        let mut lines = loaded
+            .text
+            .lines()
+            .map(str::trim)
+            .skip_while(|line| line.is_empty())
+            .peekable();
+        if lines.peek() == Some(&"---") {
+            lines.next();
+            lines.by_ref().find(|line| *line == "---");
+        }
+        if let Some(title) = lines
+            .find(|line| !line.is_empty())
+            .and_then(|line| line.strip_prefix("# "))
+        {
+            return one_line(title);
+        }
+    }
+    document_caption(&one_line(&doc.name), &doc.id)
 }
 
 pub(crate) fn document_caption(name: &str, badge: &str) -> String {
@@ -237,6 +287,10 @@ pub(crate) struct Strip {
     visible: Vec<usize>,
     shell_label: bool,
     compact_overview: bool,
+    compact_more: bool,
+    scroll: bool,
+    width: f32,
+    selection: String,
 }
 
 impl Strip {
@@ -261,45 +315,98 @@ impl Strip {
         Some((predecessor + usize::from(predecessor < from)) as i32)
     }
 
-    pub fn layout(view: &View, width: f32) -> Self {
+    pub(crate) fn hidden(&self, view: &View) -> usize {
+        view.surfaces.tabs.len().saturating_sub(self.visible.len())
+    }
+    pub(crate) fn is_hidden(&self, view: &View, id: &str) -> bool {
+        view.surfaces
+            .tabs
+            .iter()
+            .position(|t| t.id == id)
+            .is_some_and(|i| !self.visible.contains(&i))
+    }
+    pub fn layout(view: &View, width: f32, window: &gpui::Window) -> Self {
         let tabs = &view.surfaces.tabs;
-        let selected = view.selected_tab();
-        let first = if tabs.iter().any(|t| t.pinned) {
-            TAB_MIN
-        } else {
-            TAB_MIN + KEY_SMALL
-        };
-        let long_selection = tabs
+        let selection = view.selected_tab().unwrap_or_default();
+        let mut visible: Vec<_> = tabs
             .iter()
-            .any(|t| !t.pinned && Some(t.id.as_str()) == selected && t.label.chars().count() > 16);
+            .enumerate()
+            .filter(|(_, t)| {
+                t.pinned
+                    || t.id == selection
+                    || matches!(tab_icon(t), Some(TabIcon::Failed(_) | TabIcon::Waiting))
+            })
+            .map(|(i, _)| i)
+            .collect();
         let shell_label = width >= 500.;
-        let fits = |count: usize| {
-            let menu = ui::tab_menu_width(tabs.len().saturating_sub(count));
-            let others = count.saturating_sub(1) as f32 * (TAB_MIN + KEY_SMALL + TAB_GAP);
-            let shell = if shell_label { 74. } else { KEY_SMALL };
-            let reserve = if long_selection && count > 2 {
-                TAB_CAPTION_MAX - 56.
+        let compact_more = width < 460.;
+        let compact_overview = width < 410.;
+        let measure = |index: usize| {
+            let tab = &tabs[index];
+            if tab.pinned {
+                return if compact_overview { 34. } else { 105. };
+            }
+            let name = tab_name(view, tab);
+            let len = name.caption.len();
+            let text = window.text_system().layout_line(
+                name.caption,
+                pixels(window, BODY.0),
+                &[gpui::TextRun {
+                    len,
+                    font: interface_font(),
+                    color: rgb(TEXT).into(),
+                    background_color: None,
+                    underline: None,
+                    strikethrough: None,
+                }],
+                None,
+            );
+            let max = if tab.id == selection {
+                TAB_CAPTION_MAX
             } else {
-                0.
+                54.
             };
-            first + others + reserve + menu + shell + PAD + TAB_CONTROL_GAP * 2. <= width
+            let mark = if matches!(name.icon, TabIcon::Badge(_)) {
+                28.
+            } else {
+                14.
+            };
+            (f32::from(text.width) / view.scale()).min(max) + mark + 10. + 7. + 4. + KEY_SMALL
         };
-        let limit = (2..=tabs.len().min(5))
-            .rev()
-            .find(|&n| fits(n))
-            .unwrap_or(2);
-        let mut visible: Vec<_> = (0..tabs.len().min(limit)).collect();
-        if let Some(index) = tabs
-            .iter()
-            .position(|tab| Some(tab.id.as_str()) == selected)
-            && index >= limit
-        {
-            visible[limit - 1] = index;
+        let controls = |count: usize| {
+            let hidden = tabs.len() - count;
+            let more = if hidden == 0 {
+                0.
+            } else {
+                ui::tab_menu_width(hidden, compact_more) + TAB_CONTROL_GAP
+            };
+            more + if shell_label { 78. } else { CONTROL_HEIGHT } + PAD + TAB_CONTROL_GAP
+        };
+        let mut used = visible.iter().map(|&i| measure(i) + TAB_GAP).sum::<f32>();
+        for index in 0..tabs.len() {
+            if visible.len() >= 5 {
+                break;
+            }
+            if visible.contains(&index) {
+                continue;
+            }
+            let next = used + measure(index) + TAB_GAP;
+            if next + controls(visible.len() + 1) > width {
+                break;
+            }
+            used = next;
+            visible.push(index);
         }
+        visible.sort_unstable_by_key(|&i| (!tabs[i].pinned, i));
+        let scroll = used + controls(visible.len()) > width;
         Self {
             visible,
+            compact_overview,
+            compact_more,
             shell_label,
-            compact_overview: !fits(tabs.len().min(2)),
+            scroll,
+            selection: selection.into(),
+            width,
         }
     }
 }
@@ -314,7 +421,8 @@ impl Workbench {
             .h(units(TAB_HEIGHT))
             .min_w_0()
             .flex_1()
-            .overflow_hidden();
+            .track_scroll(&self.strip_scroll)
+            .overflow_x_scroll();
         let tabs = &self.view.surfaces.tabs;
         for &index in &self.strip.visible {
             let tab = &tabs[index];
@@ -324,32 +432,22 @@ impl Workbench {
                 .reader
                 .query(|ws| ws.comparison(&self.view) == Some(&id));
             let name = tab_name(&self.view, tab);
-            let icon = name.icon(tab);
-            let caption = if (tab.pinned && self.strip.compact_overview)
-                || (!name.badge.is_empty() && name.caption == name.badge)
-            {
+            let state = name.icon.state();
+            let caption = if tab.pinned && self.strip.compact_overview {
                 String::new()
-            } else if self
-                .view
-                .documents
-                .get(&id)
-                .is_some_and(|d| d.format == "diff")
-            {
-                "Diff".into()
             } else {
                 name.caption
             };
             let label = Control::tab(
                 id.clone(),
                 Tab {
-                    name: format!("{} {}", name.full, tab.status)
-                        .trim_end()
-                        .to_owned(),
+                    name: state
+                        .map_or_else(|| name.full.clone(), |s| format!("{} · {s}", name.full)),
                     caption,
                     selected,
                     terminal: tab.kind == "terminal",
                     held,
-                    icon,
+                    icon: name.icon,
                 },
             );
             let movable = !tab.pinned && self.command_allowed(Shortcut::TabMenu);
@@ -368,18 +466,9 @@ impl Workbench {
             } else {
                 label
             };
-            let menu_id = id.clone();
             let label = self
                 .bind(label, Intent::Select(id.clone()), cx)
-                .on_context(
-                    cx.listener(move |this, event: &gpui::MouseDownEvent, window, cx| {
-                        window.prevent_default();
-                        this.menu_origin = None;
-                        this.menu_point = Some(event.position);
-                        this.focus.focus(window, cx);
-                        this.run(Intent::TabMenu(menu_id.clone()), window, cx);
-                    }),
-                );
+                .reveal(&self.strip_scroll);
             let close = self.view.can_close(&id).then(|| {
                 let close = Control::icon(
                     format!("close-{id}"),
@@ -394,7 +483,20 @@ impl Workbench {
                 };
                 self.bind(close, Intent::Close(id.clone()), cx)
             });
-            let group = ui::tab_group(format!("tab-{id}"), label, close);
+            let target = id.clone();
+            let group = ui::tab_group(format!("tab-{id}"), label, close)
+                .when(self.strip.scroll, |el| {
+                    el.flex_none()
+                        .max_w(units((self.strip.width - 120.).max(60.)))
+                })
+                .on_mouse_down(
+                    MouseButton::Right,
+                    cx.listener(move |this, e: &gpui::MouseDownEvent, w, cx| {
+                        if this.command_allowed(Shortcut::TabMenu) {
+                            this.context_menu(e.position, Popup::Tab(target.clone()), w, cx);
+                        }
+                    }),
+                );
             let group = if movable {
                 let middle = id.clone();
                 let over = id.clone();
@@ -434,11 +536,18 @@ impl Workbench {
         crate::frame::header(tab_header())
             .gap(units(TAB_CONTROL_GAP))
             .child(strip)
-            .child(self.bind(
-                Control::tab_menu(hidden).latched(matches!(self.popup, Some(Popup::Tabs(_)))),
-                Intent::TabMenu(self.view.selected_tab().unwrap_or_default().into()),
-                cx,
-            ))
+            .when(hidden > 0, |header| {
+                header.child(
+                    self.bind(
+                        Control::tab_menu(hidden, self.strip.compact_more)
+                            .content(|el| el.relative().top(units(-2.)))
+                            .latched(matches!(self.popup, Some(Popup::More)))
+                            .menu_key(&self.more_key),
+                        Intent::MoreTabs,
+                        cx,
+                    ),
+                )
+            })
             .child(
                 self.bind(
                     Control::icon(
@@ -447,7 +556,8 @@ impl Workbench {
                         ActionIcon::NewShell,
                         self.strip.shell_label.then_some("Shell"),
                     )
-                    .size(KeySize::Small),
+                    .size(KeySize::Standard)
+                    .content(|el| el.relative().top(units(-2.))),
                     Intent::NewShell,
                     cx,
                 ),
@@ -457,7 +567,9 @@ impl Workbench {
             })
     }
     pub(crate) fn close_tab(&mut self, id: &str, cx: &mut Context<Self>) {
-        self.popup = None;
+        if !matches!(self.popup, Some(Popup::More)) {
+            self.popup = None;
+        }
         if self.view.can_close(id)
             && let Some(tab) = self.view.surfaces.tabs.iter().find(|t| t.id == id)
         {
@@ -478,102 +590,166 @@ impl Workbench {
         }
         cx.notify();
     }
-    fn tab_menu(&self, id: &str, cx: &mut Context<Self>) -> Div {
-        let mut menu = column();
-        let tabs = &self.view.surfaces.tabs;
-        let overflowing = tabs.len() > self.strip.visible.len();
-        for (in_strip, heading) in [(false, "Also open"), (true, "In tab strip")] {
-            if overflowing {
-                menu = menu.child(menu_caption().px_2().py_1().child(heading));
-            }
-            for (i, tab) in tabs.iter().enumerate() {
-                if self.strip.visible.contains(&i) != in_strip {
-                    continue;
-                }
-                let name = tab_name(&self.view, tab);
-                let icon = name.icon(tab);
-                let caption = if name.caption == name.badge {
-                    String::new()
-                } else {
-                    name.caption
-                };
-                let id = tab.id.clone();
-                let select = self.bind_in(
-                    Layer::Menu,
-                    Control::menu_tab(
-                        format!("menu-{id}"),
-                        name.full.clone(),
-                        caption,
-                        icon,
-                        tab.status.clone(),
-                    ),
-                    Intent::Select(id.clone()),
-                    cx,
-                );
-                let mut entry = row()
-                    .id(format!("menu-row-{id}"))
-                    .group("menu-tab")
-                    .gap_0()
-                    .w_full()
-                    .flex_none()
-                    .child(select);
-                if self.view.can_close(&id) {
-                    let close = Control::icon(
-                        format!("menu-close-{id}"),
-                        "Close tab",
-                        ActionIcon::CloseTab,
-                        None,
-                    )
-                    .named(format!("Close {}", name.full))
-                    .content(|el| {
-                        el.opacity(0.)
-                            .group_hover("menu-tab", |el| el.opacity(1.))
-                            .focus(|el| el.opacity(1.))
-                    });
-                    let session = Address::new(&self.view, Destination::Blocked);
-                    let close = self
-                        .bind_in(Layer::Menu, close, Intent::Close(id.clone()), cx)
-                        .menu_accessory();
-                    entry = entry.child(close).on_aux_click(cx.listener(
-                        move |this, event: &gpui::ClickEvent, window, cx| {
-                            if middle_click(event)
-                                && matches!(this.popup, Some(Popup::Tabs(_)))
-                                && this.layer() == Layer::Menu
-                                && session.current_session(&this.view)
-                            {
-                                cx.stop_propagation();
-                                this.run(Intent::Close(id.clone()), window, cx);
-                                if let Some(dialog) = &this.confirm {
-                                    dialog.keep.focus(window, cx);
-                                }
-                            }
-                        },
-                    ));
-                }
-                menu = menu.child(entry);
-            }
-        }
-        if self.view.can_close(id)
-            && let Some(index) = tabs.iter().position(|t| t.id == id)
+    pub(crate) fn layout_strip(&mut self, width: f32, window: &gpui::Window) {
+        let strip = Strip::layout(&self.view, width, window);
+        if strip.scroll
+            && (self.strip.selection != strip.selection
+                || self.strip.visible != strip.visible
+                || self.strip.width != width
+                || !self.strip.scroll)
+            && let Some(i) = strip
+                .visible
+                .iter()
+                .position(|&i| self.view.surfaces.tabs[i].id == strip.selection)
         {
-            menu = menu.child(
-                menu_caption()
-                    .mt_2()
-                    .pt_2()
-                    .px_2()
-                    .border_t_1()
-                    .border_color(rgb(EDGE))
-                    .child(tab_name(&self.view, &tabs[index]).full),
-            );
-            menu = menu.child(self.bind_in(
+            self.strip_scroll.scroll_to_item(i);
+        }
+        self.strip = strip;
+    }
+    fn hidden_tabs(&self) -> impl Iterator<Item = (&qrouton_rpc::v1::Tab, TabName)> {
+        self.view
+            .surfaces
+            .tabs
+            .iter()
+            .enumerate()
+            .filter_map(|(i, t)| {
+                if self.strip.visible.contains(&i) {
+                    return None;
+                }
+                let name = tab_name(&self.view, t);
+                name.full
+                    .to_lowercase()
+                    .contains(&self.menu_query)
+                    .then_some((t, name))
+            })
+    }
+
+    pub(crate) fn first_match(&self) -> Option<Intent> {
+        match self.popup {
+            Some(Popup::More) => self
+                .hidden_tabs()
+                .next()
+                .map(|(t, _)| Intent::Select(t.id.clone())),
+            Some(Popup::Docs(_)) => self.first_document(),
+            _ => None,
+        }
+    }
+
+    fn more_tabs(&self, cx: &mut Context<Self>) -> Div {
+        let mut list = ui::menu_list(&self.menu_scroll, 408.);
+        let mut empty = true;
+        for (tab, name) in self.hidden_tabs() {
+            empty = false;
+            let id = tab.id.clone();
+            let state = name.icon.state();
+            let item = Control::menu_row(format!("menu-{id}"), name.full.clone()).content(|el| {
+                el.pr(units(32.))
+                    .group_hover("menu-tab", |d| {
+                        d.bg(rgb(MENU_HOVER)).text_color(rgb(BRIGHT))
+                    })
+                    .child(name.icon.render(true))
+                    .child(ui::menu_label(name.caption))
+                    .when_some(state, |el, state| {
+                        el.aria_description(state.clone()).child(
+                            div()
+                                .flex_none()
+                                .text_color(rgb(if matches!(name.icon, TabIcon::Running) {
+                                    TEXT
+                                } else {
+                                    DIM
+                                }))
+                                .child(state),
+                        )
+                    })
+            });
+            let select = self.bind_in(Layer::Menu, item, Intent::Select(id.clone()), cx);
+            let close = Control::icon(
+                format!("menu-close-{id}"),
+                "Close tab",
+                ActionIcon::CloseTab,
+                None,
+            )
+            .named(format!("Close {}", name.full))
+            .content(|d| {
+                d.absolute()
+                    .occlude()
+                    .right(units(5.))
+                    .top(units(4.))
+                    .size(units(22.))
+                    .rounded(units(2.))
+                    .opacity(0.)
+                    .group_hover("menu-tab", |d| d.opacity(1.))
+                    .focus(|d| d.opacity(1.))
+                    .hover(|d| d.bg(rgb(0x686d86)).text_color(rgb(BRIGHT)))
+            });
+            let close = self
+                .bind_in(Layer::Menu, close, Intent::Close(id.clone()), cx)
+                .menu_accessory();
+            let session = Address::new(&self.view, Destination::Blocked);
+            let target = id.clone();
+            let entry = row()
+                .id(format!("menu-row-{id}"))
+                .group("menu-tab")
+                .gap_0()
+                .w_full()
+                .h(units(MENU_ROW))
+                .flex_none()
+                .child(select)
+                .child(close)
+                .on_mouse_down(
+                    MouseButton::Right,
+                    cx.listener(move |this, e: &gpui::MouseDownEvent, w, cx| {
+                        if matches!(this.popup, Some(Popup::More))
+                            && this.strip.is_hidden(&this.view, &target)
+                        {
+                            this.context_menu(e.position, Popup::Tab(target.clone()), w, cx);
+                            cx.stop_propagation();
+                        }
+                    }),
+                )
+                .on_aux_click(cx.listener(move |this, event: &gpui::ClickEvent, w, cx| {
+                    if middle_click(event)
+                        && matches!(this.popup, Some(Popup::More))
+                        && this.layer() == Layer::Menu
+                        && session.current_session(&this.view)
+                    {
+                        cx.stop_propagation();
+                        this.run(Intent::Close(id.clone()), w, cx);
+                        if let Some(dialog) = &this.confirm {
+                            dialog.keep.focus(w, cx);
+                        }
+                    }
+                }));
+            list = list.child(entry);
+        }
+        column().child(list.when(empty, |d| d.child(ui::empty_menu("No tabs match"))))
+    }
+
+    fn tab_actions(&self, id: &str, cx: &Context<Self>) -> Div {
+        let mut items = column();
+        let index = self
+            .view
+            .surfaces
+            .tabs
+            .iter()
+            .position(|t| t.id == id)
+            .unwrap_or_default() as i32;
+        for (label, step) in [("Move left", -1), ("Move right", 1)] {
+            items = items.child(self.bind_in(
                 Layer::Menu,
-                Control::menu("close", "Close tab", MenuItem::Destructive),
-                Intent::Close(id.into()),
+                Control::menu(label, label, MenuItem::Action),
+                Intent::Move(id.into(), index + step),
                 cx,
             ));
         }
-        menu
+        items.child(ui::separator()).child(self.bind_in(
+            Layer::Menu,
+            Control::menu("close", "Close tab", MenuItem::Action),
+            Intent::Close(id.into()),
+            cx,
+        ))
     }
+
     pub(crate) fn modal(&self, cx: &mut Context<Self>) -> Option<Stateful<Div>> {
         let cover = ui::scrim().id("modal").px_3().on_mouse_down(
             MouseButton::Left,
@@ -669,143 +845,121 @@ impl Workbench {
         }
         None
     }
-    pub(crate) fn submenu(
-        &self,
-        child: &crate::commands::Submenu,
-        width: f32,
-        flip: bool,
-        body: Div,
-    ) -> Div {
-        use gpui::Anchor;
-        div()
-            .absolute()
-            .top(units(-6.))
-            .when(flip, |d| d.left(units(8.)))
-            .when(!flip, |d| d.right(units(8.)))
-            .child(gpui::deferred(
-                gpui::anchored()
-                    .anchor(if flip {
-                        Anchor::TopRight
-                    } else {
-                        Anchor::TopLeft
-                    })
-                    .snap_to_window()
-                    .child(
-                        ui::menu_panel("submenu")
-                            .debug_selector(|| "submenu".into())
-                            .track_scroll(&child.scroll)
-                            .overflow_y_scroll()
-                            .occlude()
-                            .w(units(width.min((self.width - 16.).max(0.))))
-                            .max_h(units(self.height * 0.65))
-                            .child(body.flex_none()),
-                    ),
-            ))
-    }
     pub(crate) fn popover(&self, cx: &mut Context<Self>) -> Option<Stateful<Div>> {
+        use ui::Placement::*;
+        if self.confirm.is_some() {
+            return None;
+        }
         self.menu_focus.clear();
         let popup = self.popup.as_ref()?;
         if let Some(child) = popup.child() {
             child.focus.clear();
         }
-        let anchor = self.menu_point.unwrap_or_default();
-        let x = f32::from(anchor.x) / self.view.scale();
-        let y = f32::from(anchor.y) / self.view.scale();
-        let header = self.agent_header() + if self.separate_frame() { 38. } else { 0. };
-        let height = (self.height - header - GAP).max(0.).min(self.height * 0.65);
-        let mut panel = ui::menu_panel("popover")
-            .debug_selector(|| "popover".to_owned())
-            .track_scroll(&self.menu_scroll)
-            .occlude()
-            .absolute()
-            .max_w(units((self.width - 16.).max(0.)))
-            .max_h(units(height))
-            .overflow_y_scroll();
-        panel = match popup {
-            Popup::Session(slug, _) => panel
-                .left(units(x.min(self.width - 214.).max(8.)))
-                .top(units(y.min((self.height - 188.).max(0.))))
-                .w(units(206.))
-                .child(self.session_menu(slug, x, cx).flex_none()),
-            Popup::Docs(_) | Popup::Identity => {
-                let (left, width, body) = if matches!(popup, Popup::Identity) {
-                    (
-                        self.rail_width() + self.title_margin(),
-                        262.,
-                        self.identity_menu(cx),
-                    )
-                } else {
-                    let left = self.documents_left();
-                    (
-                        left,
-                        crate::overview::DOC_MENU_WIDTH,
-                        self.document_menu(cx),
-                    )
-                };
-                panel
-                    .left(units(left.min(self.width - width - 8.).max(8.)))
-                    .w(units(width))
-                    .when(self.stacked(), |d| {
-                        let bottom = self.agent_height() + GAP;
-                        d.bottom(units(bottom))
-                            .max_h(units((self.height - bottom - GAP).max(0.)))
-                    })
-                    .when(!self.stacked(), |d| d.top(units(header)))
-                    .child(body.flex_none())
-            }
-            Popup::Tabs(id) => panel
-                .left(units((x - 220.).min(self.width - 328.).max(8.)))
-                .top(units(
-                    y.max(header).min((self.height - height - GAP).max(0.)),
-                ))
-                .w(units(320.))
-                .child(self.tab_menu(id, cx).flex_none()),
-            Popup::Document { id, .. } => {
+        let pointer = Pointer(
+            self.menu_point
+                .unwrap_or_else(|| gpui::point(gpui::px(8.), gpui::px(50.))),
+        );
+        let (placement, width, body) = match popup {
+            Popup::Session(slug, _) => (pointer, 234., self.session_menu(slug, false, cx)),
+            Popup::Identity(_) => (
+                Below(self.title_key.clone()),
+                316.,
+                self.session_menu(&self.view.chrome.slug, true, cx),
+            ),
+            Popup::Docs(_) => (Below(self.docs_key.clone()), 400., self.document_menu(cx)),
+            Popup::More => (Below(self.more_key.clone()), 372., self.more_tabs(cx)),
+            Popup::Tab(id) => (pointer, 176., self.tab_actions(id, cx)),
+            Popup::Header { id, .. } => {
                 let split = if self.reader.query(|ws| ws.kept(id)) {
                     strings::REMOVE_COMPARISON
                 } else {
                     strings::KEEP_BESIDE
                 };
-                panel
-                    .w(units(244.))
-                    .left(units((x - 224.).min(self.width - 252.).max(8.)))
-                    .top(units((y + 18.).min((self.height - 90.).max(0.))))
-                    .child(self.bind_in(
-                        Layer::Menu,
-                        Control::menu("compare", split, MenuItem::Action),
-                        Intent::Compare(id.clone()),
-                        cx,
-                    ))
-                    .child(self.bind_in(
-                        Layer::Menu,
-                        Control::menu("copy-document", strings::COPY_DOCUMENT, MenuItem::Action),
-                        Intent::Copy(id.clone()),
-                        cx,
-                    ))
+                (
+                    pointer,
+                    244.,
+                    column()
+                        .child(self.bind_in(
+                            Layer::Menu,
+                            Control::menu("compare", split, MenuItem::Action),
+                            Intent::Compare(id.clone()),
+                            cx,
+                        ))
+                        .child(self.bind_in(
+                            Layer::Menu,
+                            Control::menu(
+                                "copy-document",
+                                strings::COPY_DOCUMENT,
+                                MenuItem::Action,
+                            ),
+                            Intent::Copy(id.clone()),
+                            cx,
+                        )),
+                )
             }
-            Popup::Info(title, text) => panel
-                .top(units(header))
-                .left(units(((self.width - 320.) / 2.).max(8.)))
-                .w(units(320.))
-                .role(Role::Dialog)
-                .aria_label(*title)
-                .p_4()
-                .gap_3()
-                .child(heading(DIALOG_TITLE).child(*title))
-                .child(text.clone())
-                .child(self.bind_in(
+            Popup::Image(page, line) => (
+                pointer,
+                160.,
+                column().child(self.bind_in(
                     Layer::Menu,
-                    Control::button("dismiss-info", "OK", ui::Button::Primary),
-                    Intent::DismissInfo,
+                    Control::menu("copy-image", "Copy", MenuItem::Action),
+                    Intent::CopyImage(page.clone(), *line),
                     cx,
                 )),
+            ),
+            Popup::Link(page, url, path) => {
+                let open = path
+                    .clone()
+                    .map(Intent::Open)
+                    .unwrap_or_else(|| Intent::OpenLink(page.clone(), url.clone()));
+                (
+                    pointer,
+                    160.,
+                    column()
+                        .child(self.bind_in(
+                            Layer::Menu,
+                            Control::menu("open-link", "Open link", MenuItem::Action),
+                            open,
+                            cx,
+                        ))
+                        .child(self.bind_in(
+                            Layer::Menu,
+                            Control::menu("copy-link", "Copy link", MenuItem::Action),
+                            Intent::CopyAddress(page.clone(), url.clone()),
+                            cx,
+                        )),
+                )
+            }
+            Popup::Info(title, text) => {
+                return Some(
+                    ui::scrim()
+                        .id("about")
+                        .items_center()
+                        .justify_center()
+                        .child(
+                            column()
+                                .id("about-dialog")
+                                .role(Role::Dialog)
+                                .aria_label(*title)
+                                .p_4()
+                                .gap_3()
+                                .bg(rgb(PANEL))
+                                .rounded(units(DIALOG_RADIUS))
+                                .child(heading(DIALOG_TITLE).child(*title))
+                                .child(text.clone())
+                                .child(self.bind_in(
+                                    Layer::Menu,
+                                    Control::button("dismiss-info", "OK", ui::Button::Primary),
+                                    Intent::DismissInfo,
+                                    cx,
+                                )),
+                        ),
+                );
+            }
             Popup::App => {
                 let terminal = self.menu_origin.is_none()
                     && matches!(self.address().destination, Destination::Terminal(_));
-                panel = panel
-                    .top(units(header))
-                    .left(units((x - 16.).min(self.width - 284.).max(8.)))
-                    .w(units(276.));
+                let mut panel = column();
                 use crate::session::Zoom;
                 for (id, label, cmd) in [
                     ("switch-menu", "Switch session…", Shortcut::Switch),
@@ -823,7 +977,7 @@ impl Workbench {
                     ("quit", strings::QUIT, Shortcut::Quit),
                 ] {
                     if matches!(cmd, Shortcut::About | Shortcut::Scale(Zoom::In)) {
-                        panel = panel.child(div().flex_none().h(units(8.)));
+                        panel = panel.child(ui::separator());
                     }
                     let control =
                         Control::menu(id, label, MenuItem::Shortcut(cmd.hint(terminal, false)));
@@ -834,69 +988,48 @@ impl Workbench {
                     };
                     panel = panel.child(item);
                 }
-                panel
+
+                (Below(self.app_key.clone()), 276., panel)
             }
             Popup::Edit(p, at) => {
-                let mut menu = column();
-                let terminal = matches!(at.destination, Destination::Terminal(_));
-                for (cmd, label) in [
-                    (EditCommand::Copy, strings::COPY),
-                    (EditCommand::Cut, "Cut"),
-                    (EditCommand::Paste, strings::PASTE),
-                    (EditCommand::SelectAll, "Select all"),
-                    (EditCommand::Undo, "Undo"),
-                    (EditCommand::Redo, "Redo"),
-                ] {
-                    if matches!(at.destination, Destination::Document(_))
-                        && !matches!(cmd, EditCommand::Copy | EditCommand::SelectAll)
-                    {
-                        continue;
+                let mut items = column();
+                for (command, label) in ui::edit_items(
+                    matches!(at.destination, Destination::Search(_)),
+                    matches!(at.destination, Destination::Document(_)),
+                ) {
+                    if command == EditCommand::SelectAll {
+                        items = items.child(ui::separator());
                     }
-                    if terminal && !matches!(cmd, EditCommand::Copy | EditCommand::Paste) {
-                        continue;
-                    }
-                    let address = at.clone();
-                    let hint = if self.can_edit(at, cmd) {
-                        Shortcut::Edit(cmd).hint(terminal, cfg!(target_os = "macos"))
-                    } else if terminal && cmd == EditCommand::Paste {
-                        "Needs control".into()
-                    } else {
-                        strings::UNAVAILABLE.into()
-                    };
-                    menu = menu.child(self.bind_in(
+                    items = items.child(self.bind_in(
                         Layer::Menu,
-                        Control::menu(label, label, MenuItem::Shortcut(hint)),
-                        Intent::Edit(address, cmd),
+                        Control::menu(label, label, MenuItem::Action),
+                        Intent::Edit(at.clone(), command),
                         cx,
                     ));
                 }
-                panel
-                    .left(units(
-                        (f32::from(p.x) / self.view.scale())
-                            .min(self.width - 228.)
-                            .max(4.),
-                    ))
-                    .top(units(
-                        (f32::from(p.y) / self.view.scale())
-                            .min(self.height - 196.)
-                            .max(4.),
-                    ))
-                    .max_h(units((self.height - 8.).clamp(0., 188.)))
-                    .w(units(220.))
-                    .child(menu)
+                (Pointer(*p), 160., items)
             }
         };
+        let list = matches!(popup, Popup::More | Popup::Docs(_));
+        let search = self
+            .menu_search
+            .as_ref()
+            .filter(|_| list)
+            .map(|(f, _)| f.clone());
+        let scroll = self.menu_scroll.clone();
+        let owner = cx.weak_entity();
         Some(
-            div()
-                .id("dismiss-menu")
-                .absolute()
-                .inset_0()
-                .occlude()
-                .on_mouse_down(
-                    MouseButton::Left,
-                    cx.listener(|this, _, window, cx| this.close_popup(window, cx)),
-                )
-                .child(panel),
+            ui::menu_cover("dismiss-menu", move |window, cx| {
+                let _ = owner.update(cx, |this, cx| this.close_popup(window, cx));
+            })
+            .child(ui::menu_panel("popover", placement, width, move |panel| {
+                panel
+                    .when(!list, |d| d.track_scroll(&scroll).overflow_y_scroll())
+                    .when_some(search, |d, field| {
+                        d.child(div().flex_none().h(units(32.)).mb(units(GAP)).child(field))
+                    })
+                    .child(body.when(!list, |d| d.flex_none()))
+            })),
         )
     }
 }

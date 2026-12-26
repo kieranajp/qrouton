@@ -73,6 +73,13 @@ pub struct Workbench {
     pub(crate) menu_scroll: ScrollHandle,
     pub(crate) menu_focus: ui::MenuFocus,
     pub(crate) menu_origin: Option<FocusHandle>,
+    pub(crate) docs_key: ui::MenuKey,
+    pub(crate) title_key: ui::MenuKey,
+    pub(crate) app_key: ui::MenuKey,
+    pub(crate) more_key: ui::MenuKey,
+    pub(crate) strip_scroll: ScrollHandle,
+    pub(crate) menu_search: Option<(gpui::Entity<ui::Input>, gpui::Subscription)>,
+    pub(crate) menu_query: String,
     pub(crate) menu_point: Option<Point<Pixels>>,
     pub(crate) overview: crate::overview::Overview,
     pub(crate) strip: crate::tabs::Strip,
@@ -194,6 +201,13 @@ impl Workbench {
             menu_scroll: Default::default(),
             menu_focus: Default::default(),
             menu_origin: None,
+            docs_key: Default::default(),
+            title_key: Default::default(),
+            app_key: Default::default(),
+            more_key: Default::default(),
+            strip_scroll: Default::default(),
+            menu_search: None,
+            menu_query: String::new(),
             menu_point: None,
             overview: crate::overview::Overview::new(cx),
             strip: Default::default(),
@@ -261,15 +275,27 @@ impl Workbench {
         }
         let reset =
             switched || self.view.epoch != next.epoch || matches!(next.status, State::Error(_));
-        if matches!(self.popup, Some(Popup::Identity | Popup::Docs(_)))
-            && (!connected || self.view.selection != next.selection)
+        if matches!(
+            self.popup,
+            Some(
+                Popup::Identity(_)
+                    | Popup::Docs(_)
+                    | Popup::More
+                    | Popup::Tab(_)
+                    | Popup::Link(..)
+                    | Popup::Image(..)
+            )
+        ) && (!connected || self.view.selection != next.selection)
         {
             self.popup = None;
         }
         if let Some(Popup::Docs(child)) = &mut self.popup
             && child.as_ref().is_some_and(|child| {
                 !next.chrome.repository_documents.iter().any(|r| {
-                    crate::commands::SubmenuKind::Repository(r.name.clone()) == child.kind
+                    crate::commands::SubmenuKind::Repository(
+                        crate::overview::repository_key(&next.chrome.repository_documents, r)
+                            .into(),
+                    ) == child.kind
                         && !r.documents.is_empty()
                 })
             })
@@ -316,7 +342,7 @@ impl Workbench {
             }
             self.replace_editor(Editor::Closed, cx);
         }
-        if let Some(Popup::Document { id, .. }) = &self.popup
+        if let Some(Popup::Header { id, .. }) = &self.popup
             && (changed
                 || self.view.selection != next.selection
                 || !connected
@@ -393,7 +419,7 @@ impl Workbench {
         {
             self.popup = None;
         }
-        if let Some(Popup::Tabs(id)) = &self.popup
+        if let Some(Popup::Tab(id)) = &self.popup
             && !open(id)
         {
             self.popup = None;
@@ -435,15 +461,14 @@ impl Workbench {
     pub(crate) fn reconcile_documents(&mut self, cx: &mut Context<Self>) {
         self.panes.reconcile(self.viewport());
         let width = self.work_width();
-        let tab_width = if self.separate_frame() {
-            width
-        } else {
-            width - self.frame.right_width()
-        };
-        self.strip = crate::tabs::Strip::layout(&self.view, tab_width);
+        if let Some(Popup::Link(page, ..) | Popup::Image(page, _)) = &self.popup
+            && !page.current(self)
+        {
+            self.popup = None;
+        }
         let wide = width >= COMPARISON;
         self.reader.update(|ws| ws.layout(&self.view, wide));
-        if let Some(Popup::Document { id, split }) = &self.popup
+        if let Some(Popup::Header { id, split }) = &self.popup
             && (!self.visible_document(id) || *split != self.comparing())
         {
             self.popup = None;
@@ -633,7 +658,7 @@ impl Workbench {
                 }),
             )
     }
-    fn comparing(&self) -> bool {
+    pub(crate) fn comparing(&self) -> bool {
         self.reader.query(|ws| ws.comparison(&self.view).is_some())
     }
     pub(crate) fn activate(&mut self, target: Target, window: &mut Window, cx: &mut Context<Self>) {
@@ -682,11 +707,14 @@ impl Workbench {
             .gap(units(MAIN_GAP))
             .justify_between()
             .child(
-                self.bind(
-                    Control::title("title", "Session actions", title)
-                        .latched(matches!(self.popup, Some(Popup::Identity))),
-                    Intent::Identity,
-                    cx,
+                row().min_w_0().gap(units(16.)).child(mark()).child(
+                    self.bind(
+                        Control::title("title", "Session actions", title)
+                            .latched(matches!(self.popup, Some(Popup::Identity(_))))
+                            .menu_key(&self.title_key),
+                        Intent::Identity,
+                        cx,
+                    ),
                 ),
             );
         let documents = self.bind(
@@ -696,7 +724,8 @@ impl Workbench {
                 c.documents.len(),
                 !self.viewport().resizable_rail() || width < 440.,
             )
-            .latched(matches!(self.popup, Some(Popup::Docs(_)))),
+            .latched(matches!(self.popup, Some(Popup::Docs(_))))
+            .menu_key(&self.docs_key),
             Intent::Documents,
             cx,
         );
@@ -952,6 +981,22 @@ impl Render for Workbench {
         if self.width != previous || self.frame != frame {
             self.frame = frame;
             self.reconcile_documents(cx);
+        }
+        let width = self.work_width();
+        let tab_width = if self.separate_frame() {
+            width
+        } else {
+            width - self.frame.right_width()
+        };
+        self.layout_strip(tab_width, window);
+        if matches!(self.popup, Some(Popup::More)) && self.strip.hidden(&self.view) == 0
+            || matches!(self.popup, Some(Popup::Docs(_))) && self.document_count() == 0
+        {
+            self.close_popup(window, cx);
+        }
+        if !matches!(self.popup, Some(Popup::More | Popup::Docs(_))) {
+            self.menu_search = None;
+            self.menu_query.clear();
         }
         let mut root = ui::surface()
             .id(format!(

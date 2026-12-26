@@ -335,7 +335,13 @@ impl Settings {
             focus.focus(window, cx)
         }
     }
-    fn dismiss(&mut self, deleted: bool, cx: &mut Context<Self>) {
+    pub(super) fn profile_menu_open(&self) -> bool {
+        self.accounts
+            .editor
+            .as_ref()
+            .is_some_and(|e| e.mode == Mode::Menu)
+    }
+    pub(super) fn dismiss(&mut self, deleted: bool, cx: &mut Context<Self>) {
         let Some(mut edit) = self.accounts.editor.take() else {
             return;
         };
@@ -368,7 +374,9 @@ impl Settings {
         observe(&name, self.scroll(), cx);
         cx.observe(&name, |this, _, cx| this.suggest(cx)).detach();
         let safe = cx.focus_handle().tab_stop(true);
-        if mode == Mode::Delete {
+        if mode == Mode::Menu {
+            self.open_menu(w, cx);
+        } else if mode == Mode::Delete {
             safe.focus(w, cx)
         } else if mode != Mode::Menu {
             name.read(cx).focus.clone().focus(w, cx)
@@ -657,6 +665,7 @@ impl Settings {
                 move |this, _, _, cx| this.login(target.clone(), cx),
                 cx,
             ));
+            let anchor = ui::MenuKey::default();
             if !id.is_empty() {
                 let button = Control::feature(
                     format!("profile-{}-{id}", r.id),
@@ -668,7 +677,7 @@ impl Settings {
                         .size(units(26.))
                         .child(icon(Icon::More, DIM))
                 });
-                let button = self.origin_key(button, &key);
+                let button = self.origin_key(button, &key).menu_key(&anchor);
                 let name = name.to_owned();
                 actions = actions.child(self.profile_action(
                     button,
@@ -680,7 +689,34 @@ impl Settings {
             line = line.child(actions);
             body = body.child(line);
             if let Some(edit) = edit {
-                body = body.child(self.profile_editor(edit, r, p, cx))
+                if edit.mode == Mode::Menu {
+                    let mut list = column();
+                    for (id, caption, mode, kind) in [
+                        ("rename-profile", RENAME, Mode::Rename, ui::MenuItem::Action),
+                        (
+                            "delete-profile",
+                            DELETE,
+                            Mode::Delete,
+                            ui::MenuItem::Destructive,
+                        ),
+                    ] {
+                        if mode == Mode::Delete {
+                            list = list.child(ui::separator());
+                        }
+                        let key = edit.key.clone();
+                        let name = name.to_owned();
+                        list = list.child(
+                            Control::menu(id, caption, kind)
+                                .menu_focus(&self.menu_focus)
+                                .on_activate(cx.listener(move |this, _, w, cx| {
+                                    this.begin(key.clone(), mode, name.clone(), w, cx)
+                                })),
+                        );
+                    }
+                    body = body.child(self.choices(anchor, 168., list, cx));
+                } else {
+                    body = body.child(self.profile_editor(edit, r, p, cx))
+                }
             }
         }
         let key = Key::new(&r.id, "");
@@ -734,22 +770,6 @@ impl Settings {
         };
         if self.accounts.saving {
             return panel.child(SAVING);
-        }
-        if e.mode == Mode::Menu {
-            for (id, caption, mode, button) in [
-                ("rename-profile", RENAME, Mode::Rename, Button::Neutral),
-                ("delete-profile", DELETE, Mode::Delete, Button::Danger),
-            ] {
-                let key = e.key.clone();
-                let name = name.to_owned();
-                actions = actions.child(self.profile_action(
-                    action(id, caption, button),
-                    true,
-                    move |this, _, w, cx| this.begin(key.clone(), mode, name.clone(), w, cx),
-                    cx,
-                ))
-            }
-            return panel.child(actions);
         }
         let cancel = |this: &mut Self,
                       _: &gpui::ClickEvent,

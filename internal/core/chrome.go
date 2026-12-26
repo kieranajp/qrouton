@@ -262,8 +262,9 @@ func (c *Chrome) push(watched []*SessionState, measured map[string][]status.Repo
 
 func sessionFields(shown *SessionState, measured map[string][]status.RepoStat, pulls pullRequestSource) status.Fields {
 	shownRoot := shown.Root()
-	fields := status.Read(shownRoot)
+	fields := status.EmptyFields()
 	if shown != nil {
+		fields = shown.statusReader.Read(shownRoot)
 		shown.mu.Lock()
 		if report := shown.bugReports[shown.latestBugReport]; report != nil {
 			fields.BugReportID, fields.BugReportStatus, fields.BugReportLabel = report.outcome.ID, report.outcome.Status, bugReportReviewLabel

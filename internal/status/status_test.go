@@ -7,6 +7,7 @@ import (
 	"reflect"
 	"slices"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 
@@ -287,7 +288,7 @@ func TestReadListsThoughtsFromEachRepositoryInManifestOrder(t *testing.T) {
 		t.Fatalf("api documents = %#v, want %#v", got[0].Documents, want)
 	}
 	for i, document := range got[0].Documents {
-		if document.Name != want[i].name || document.Path != want[i].path || document.Kind != want[i].kind {
+		if document.Title != strings.TrimSpace(strings.TrimPrefix(files[document.Path], "# ")) || document.Name != want[i].name || document.Path != want[i].path || document.Kind != want[i].kind {
 			t.Errorf("api document %d = %#v, want name %q, path %q, kind %q", i, document, want[i].name, want[i].path, want[i].kind)
 		}
 	}
@@ -747,5 +748,114 @@ func TestMarkdownVariantsAppearInDocumentMenuAndCount(t *testing.T) {
 	}
 	if got := DocumentCounts(root)["markdown"]; got != 2 {
 		t.Fatalf("supported Markdown omitted from document count: %d", got)
+	}
+}
+
+func TestCatalogueUsesAnOpeningHeadingThenExplicitTitleAndBoundsTheRead(t *testing.T) {
+	root := t.TempDir()
+	dir := sessionDir(t, root, session.Manifest{Slug: "titles"})
+	if err := os.Symlink(t.TempDir(), sessionpaths.ThoughtsLink(dir)); err != nil {
+		t.Fatal(err)
+	}
+	home := sessionpaths.Thoughts(dir)
+	if err := os.MkdirAll(home, 0755); err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(home, "P1-filename.md")
+	var reader Reader
+	for _, tc := range []struct{ text, want string }{
+		{"---\ntitle: Stale\n---\n# GPUI on macOS\n", "GPUI on macOS"},
+		{"---\ntitle: 'API: Settings'\n---\nBody\n", "API: Settings"},
+		{"Body\n\n# Later heading\n", "Untitled"},
+		{strings.Repeat("\n", titlePrefixLimit) + "# Too far\n", "Untitled"},
+	} {
+		if err := os.WriteFile(path, []byte(tc.text), 0644); err != nil {
+			t.Fatal(err)
+		}
+		docs := reader.Read(dir).Documents
+		if len(docs) != 1 || docs[0].Title != tc.want || docs[0].Name != "P1-filename.md" || docs[0].ID != "P1" {
+			t.Fatalf("got %+v, want the title %q and existing identity", docs, tc.want)
+		}
+	}
+}
+
+func TestCatalogueSkipsExternalLinksAndNonRegularDocuments(t *testing.T) {
+	root := t.TempDir()
+	dir := sessionDir(t, root, session.Manifest{Slug: "safe", Repos: []session.ManifestRepo{{Name: "api", WorktreePath: "src/api"}}})
+	outside := t.TempDir()
+	for _, folder := range []string{sessionpaths.Thoughts(dir), sessionpaths.Src(dir), sessionpaths.ThoughtsLink(outside)} {
+		if err := os.MkdirAll(folder, 0755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	path := filepath.Join(sessionpaths.ThoughtsLink(outside), "private.md")
+	if err := os.WriteFile(path, []byte("# Private"), 0644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(outside, filepath.Join(sessionpaths.Src(dir), "api")); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(path, filepath.Join(sessionpaths.Thoughts(dir), "link.md")); err != nil {
+		t.Fatal(err)
+	}
+	if err := syscall.Mkfifo(filepath.Join(sessionpaths.Thoughts(dir), "pipe.md"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	fields := Read(dir)
+	if len(fields.Documents) != 0 || len(fields.RepositoryDocuments) != 0 || DocumentCounts(root)["safe"] != 0 {
+		t.Fatalf("listed unsafe sources: %+v, %+v", fields.Documents, fields.RepositoryDocuments)
+	}
+}
+
+func TestRepositoryThoughtsLinkCannotCatalogueTheCheckout(t *testing.T) {
+	dir := sessionDir(t, t.TempDir(), session.Manifest{Slug: "linked", Repos: []session.ManifestRepo{{Name: "api", WorktreePath: "src/api"}}})
+	repo := filepath.Join(dir, "src", "api")
+	if err := os.MkdirAll(repo, 0755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(repo, "README.md"), []byte("# Private"), 0644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(".", filepath.Join(repo, "thoughts")); err != nil {
+		t.Fatal(err)
+	}
+	if docs := Read(dir).RepositoryDocuments; len(docs) != 0 {
+		t.Fatalf("indexed outside thoughts: %+v", docs)
+	}
+}
+
+func TestTitleRefreshReusesOnlyUnchangedFiles(t *testing.T) {
+	dir := sessionDir(t, t.TempDir(), session.Manifest{Slug: "cached"})
+	sessionDoc(t, dir, "note.md", time.Now())
+	if err := os.WriteFile(filepath.Join(sessionpaths.Thoughts(dir), "note.md"), []byte("# Original"), 0644); err != nil {
+		t.Fatal(err)
+	}
+	var reader Reader
+	original := reader.Read(dir).Documents[0]
+	cached := reader.titles[original.Path]
+	reader.Read(dir)
+	if cached.info == nil || reader.titles[original.Path].info != cached.info {
+		t.Fatal("unchanged document was read again")
+	}
+	path := filepath.Join(dir, original.Path)
+	if err := os.WriteFile(path+".tmp", []byte("# Replaced"), 0644); err != nil {
+		t.Fatal(err)
+	}
+	stamp := cached.info.ModTime()
+	if err := os.Chtimes(path+".tmp", stamp, stamp); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Rename(path+".tmp", path); err != nil {
+		t.Fatal(err)
+	}
+	if got := reader.Read(dir).Documents[0].Title; got != "Replaced" {
+		t.Fatalf("replacement title = %q", got)
+	}
+	if err := os.Remove(path); err != nil {
+		t.Fatal(err)
+	}
+	reader.Read(dir)
+	if len(reader.titles) != 0 {
+		t.Fatal("deleted title remained cached")
 	}
 }

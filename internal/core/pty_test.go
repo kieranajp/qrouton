@@ -23,7 +23,7 @@ func startTestPTY(t *testing.T, argv ...string) *PTY {
 	// Every child here ignores SIGTERM, so each stop waits out the grace.
 	p.grace = 50 * time.Millisecond
 	t.Cleanup(p.Stop)
-	go p.Pump(func([]byte) {}, func(int) {})
+	go p.Pump(func([]byte) {}, func(processExit) {})
 	return p
 }
 
@@ -205,7 +205,7 @@ func TestABlockedWriteHoldsUpNeitherResizeNorStop(t *testing.T) {
 				close(deaf)
 			}
 		}
-	}, func(int) {})
+	}, func(processExit) {})
 	<-deaf
 	written := make(chan error, 1)
 	go func() { written <- p.Write(make([]byte, 1<<20)) }()

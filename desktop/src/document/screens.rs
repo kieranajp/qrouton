@@ -131,11 +131,10 @@ impl Workbench {
             }
         } else if item.answered() {
             let tab = self.view.surfaces.tabs.iter().find(|t| t.id == id).unwrap();
-            let badge = crate::tabs::tab_name(&self.view, tab).badge;
-            if badge.is_empty() {
-                strings::SAVED.into()
-            } else {
+            if let crate::ui::TabIcon::Badge(badge) = crate::tabs::tab_name(&self.view, tab).icon {
                 format!("Saved in {badge}")
+            } else {
+                strings::SAVED.into()
             }
         } else {
             "Open".into()

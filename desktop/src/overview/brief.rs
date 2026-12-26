@@ -1,5 +1,5 @@
 use crate::{
-    commands::{Intent, Layer},
+    commands::Intent,
     markdown::{self, Block, Page},
     theme::*,
     ui::Control,
@@ -7,7 +7,6 @@ use crate::{
 };
 use gpui::{Context, Div, Pixels, div, linear_color_stop, linear_gradient, prelude::*, rgb};
 use qrouton_rpc::v1::SessionBrief;
-use std::collections::HashSet;
 
 const PREVIEW: f32 = BRIEF.1 * 8.;
 #[derive(Clone, Copy, PartialEq)]
@@ -46,50 +45,12 @@ impl Brief {
     pub fn interactive(&self, i: usize) -> bool {
         self.expanded || self.measured.is_some_and(|m| !m.overflow || i < m.visible)
     }
-    fn cells(&self) -> impl Iterator<Item = &markdown::Cell> {
-        self.blocks.iter().flat_map(|b| &b.cells).map(AsRef::as_ref)
-    }
-
-    pub fn has_link(&self, url: &str) -> bool {
-        self.cells()
-            .flat_map(|b| &b.links)
-            .any(|(_, target)| target == url)
-    }
-
     pub fn is_empty(&self) -> bool {
         self.blocks.is_empty()
     }
 }
 
 impl Workbench {
-    pub(super) fn brief_links(&self, mut menu: Div, cx: &Context<Self>) -> Div {
-        let mut seen = HashSet::new();
-        for block in self.overview.read().brief.cells() {
-            for (range, url) in &block.links {
-                if !seen.insert(url) {
-                    continue;
-                }
-                if seen.len() == 1 {
-                    menu = menu.child(menu_caption().px_2().py_1().child("Copy Brief link"));
-                }
-                let label = format!("{} · {url}", &block.text[range.clone()]);
-                menu = menu.child(self.bind_in(
-                    Layer::Menu,
-                    Control::link(
-                        format!("copy-link-{url}"),
-                        format!("Copy {label}"),
-                        label,
-                        None,
-                        None,
-                    ),
-                    Intent::CopyLink(url.clone()),
-                    cx,
-                ));
-            }
-        }
-        menu
-    }
-
     pub(super) fn brief_content(&self, generation: usize, cx: &mut Context<Self>) -> Div {
         let brief = &self.overview.read().brief;
         let revision = brief.revision;

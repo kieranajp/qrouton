@@ -250,8 +250,23 @@ impl Workbench {
         let pan = scroll.clone();
         let drag = frame.drag.clone();
         let begin = drag.clone();
+        let page = Page::Document(id.to_owned(), self.view.documents[id].hash.clone());
         let content = div()
             .id(("diagram", line))
+            .on_mouse_down(
+                MouseButton::Right,
+                cx.listener(move |this, event: &gpui::MouseDownEvent, w, cx| {
+                    if page.current(this) {
+                        this.context_menu(
+                            event.position,
+                            Popup::Image(page.clone(), line as i32 + 1),
+                            w,
+                            cx,
+                        );
+                        cx.stop_propagation();
+                    }
+                }),
+            )
             .w_full()
             .h(units(fit.viewport))
             .flex_none()

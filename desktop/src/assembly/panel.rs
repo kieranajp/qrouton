@@ -225,22 +225,23 @@ impl Dialog {
         self.focus = match self.menu.take() {
             Some(Menu::Owners) => Some(self.owners_focus.clone()),
             Some(Menu::Runners) => Some(self.agent_focus.clone()),
-            Some(Menu::Bases(..)) => Some(self.search.read(cx).focus.clone()),
+            Some(Menu::Bases(id, ..)) => self
+                .base_focus
+                .borrow()
+                .get(&id)
+                .cloned()
+                .or_else(|| Some(self.search.read(cx).focus.clone())),
             None => None,
         };
     }
 
-    fn popup(&self, cx: &mut Context<Self>, items: Vec<ControlAction>) -> impl IntoElement + use<> {
-        let mut menu = ui::menu_panel("picker-menu")
-            .w(units(224.))
-            .max_h(units(178.))
-            .overflow_y_scroll()
-            .occlude()
-            .track_scroll(&self.menu_scroll)
-            .on_mouse_down_out(cx.listener(|d, _, _, cx| {
-                d.menu = None;
-                cx.notify();
-            }));
+    fn popup(
+        &self,
+        key: ui::MenuKey,
+        cx: &mut Context<Self>,
+        items: Vec<ControlAction>,
+    ) -> impl IntoElement + use<> {
+        let mut menu = column().flex_none();
         if items.is_empty() {
             menu = menu.child(
                 small().child(if matches!(self.menu, Some(Menu::Bases(_, None))) {
@@ -258,9 +259,26 @@ impl Dialog {
                 bind(cx, control.menu_focus(&self.menu_focus), activate).reveal(&self.menu_scroll),
             );
         }
-        div().h_0().flex_none().child(gpui::deferred(
-            gpui::anchored().snap_to_window().child(menu),
-        ))
+        let owner = cx.weak_entity();
+        let scroll = self.menu_scroll.clone();
+        ui::floating_menu(
+            "picker-menu",
+            ui::Placement::Below(key),
+            224.,
+            move |panel| {
+                panel
+                    .track_scroll(&scroll)
+                    .max_h(units(178.))
+                    .overflow_y_scroll()
+                    .child(menu)
+            },
+            move |_, cx| {
+                let _ = owner.update(cx, |this, cx| {
+                    this.dismiss_menu(cx);
+                    cx.notify();
+                });
+            },
+        )
     }
 
     fn toggle(&mut self, id: String, cx: &mut Context<Self>) {

@@ -13,6 +13,11 @@ pub const SHELL: u32 = 0x1d202f;
 pub const PANEL: u32 = 0x26293c;
 pub const HOVER: u32 = 0x2f3247;
 pub const RAISED: u32 = 0x34384d;
+pub const MENU_HOVER: u32 = 0x4e536a;
+pub const MENU_CURRENT: u32 = 0x444960;
+pub const MENU_ROW: f32 = 30.;
+pub const MENU_INSET: f32 = 9.;
+pub const MARK_COLUMN: f32 = 31.;
 pub const MENU: u32 = 0x383c52;
 pub const LINE: u32 = RAISED;
 pub const EDGE: u32 = 0x44485f;
@@ -158,6 +163,11 @@ pub fn install_fonts(cx: &App) {
                     include_bytes!("../assets/fonts/SpaceGrotesk-Medium.ttf"),
                 ),
                 (
+                    FontWeight::SEMIBOLD,
+                    Normal,
+                    include_bytes!("../assets/fonts/SpaceGrotesk-SemiBold.ttf"),
+                ),
+                (
                     FontWeight::BOLD,
                     Normal,
                     include_bytes!("../assets/fonts/SpaceGrotesk-Bold.ttf"),
@@ -200,6 +210,9 @@ pub fn install_fonts(cx: &App) {
     });
 }
 
+pub fn interface_font() -> gpui::Font {
+    font(*UI_FACE.get().unwrap_or(&SYSTEM))
+}
 pub fn interface(el: Div) -> Div {
     BODY.apply(el)
         .font_family(*UI_FACE.get().unwrap_or(&SYSTEM))
@@ -310,12 +323,12 @@ pub const AGENT_MARGIN: f32 = 20.;
 pub const GROUP_GAP: f32 = 22.;
 pub const MAIN_GAP: f32 = 9.;
 pub const TAB_HEIGHT: f32 = 38.;
-pub const TAB_MIN: f32 = 95.;
+
 pub const TAB_INSET: f32 = 8.;
 pub const TAB_CONTROL_GAP: f32 = 10.;
 pub const TAB_GAP: f32 = 2.;
 pub const TAB_CAPTION_MAX: f32 = 144.;
-pub const BADGE_PAD: f32 = 4.;
+
 pub const BADGE_RADIUS: f32 = 1.;
 pub const ROW_NAME: Metrics = Metrics(14., 19.);
 pub const ROW_DETAIL: Metrics = Metrics(11.5, 16.);
@@ -370,6 +383,17 @@ pub fn menu_caption() -> Div {
 pub fn heading(metrics: Metrics) -> Div {
     heading_text(metrics.apply(div()))
 }
+pub(crate) fn key_text(el: Div, strong: bool, small: bool) -> Div {
+    let (size, weight) = if strong {
+        (14., FontWeight::BOLD)
+    } else {
+        (if small { 13. } else { 13.5 }, FontWeight::SEMIBOLD)
+    };
+    Metrics(size, 18.)
+        .apply(el)
+        .font_family(*HEADING_FACE.get().unwrap_or(&HEADING))
+        .font_weight(weight)
+}
 pub fn heading_text(el: Div) -> Div {
     el.font_family(*HEADING_FACE.get().unwrap_or(&HEADING))
         .font_weight(FontWeight::BOLD)
@@ -417,6 +441,15 @@ pub enum Icon {
     Folder,
     Copy,
     Dashboard,
+    Note,
+    Changes,
+    Gallery,
+    Slides,
+    Box,
+    CommandDone,
+    CommandFailed,
+    CommandWaiting,
+    CommandStopped,
     Tree,
     Shell,
     Doc,
@@ -460,6 +493,15 @@ pub fn icon(kind: Icon, color: u32) -> Svg {
         Icon::Dashboard => {
             "M2.5 2.5h4.5v4.5H2.5zM9 2.5h4.5v4.5H9zM2.5 9h4.5v4.5H2.5zM9 9h4.5v4.5H9z"
         }
+        Icon::Note => "M3 2.5h10.5V10L10 13.5H3zM10 13.5V10h3.5M5.5 5.5H11M5.5 8h3",
+        Icon::Changes => "M3 2h6l4 4v8H3zM8 5.5V9M6.3 7.2h3.4M6.3 11.5h3.4",
+        Icon::Gallery => "M2.5 3h11v10h-11zM2.5 11 6 7.5 8.5 10 10.5 8l3 3M10.2 5.8v.1",
+        Icon::Slides => "M2 3h12v8H2zM8 11v3M5.5 14h5",
+        Icon::Box => "M2.5 2.5h11v11h-11z",
+        Icon::CommandDone => "M2.5 2.5h11v11h-11zM5.3 8.2l1.9 1.9 3.5-4",
+        Icon::CommandFailed => "M2.5 2.5h11v11h-11zM6 6l4 4M10 6l-4 4",
+        Icon::CommandWaiting => "M2.5 2.5h11v11h-11zM8 5.3v3.2M8 10.6v.1",
+        Icon::CommandStopped => "M2.5 2.5h11v11h-11zM5.8 8h4.4",
         Icon::Tree => "M2.5 1.5h6v5h-6zM5.5 6.5v7h4M5.5 9.5h4M9.5 8h4v3h-4zM9.5 12h4v3h-4z",
         Icon::Shell => "M3 4l4 4-4 4M9 12h4",
         Icon::Doc => "M3 2h6l4 4v8H3zM9 2v4h4",
@@ -514,33 +556,52 @@ pub fn sentence(text: &str) -> String {
     first + &letters.as_str().to_lowercase()
 }
 
+pub const DOCUMENT_TYPES: [(&str, &str, char, u32); 7] = [
+    ("research", "Research", 'R', RESEARCH),
+    ("spec", "Specs", 'S', PINK),
+    ("plan", "Plans", 'P', PLAN),
+    ("explainer", "Explainers", 'E', 0xdc9f9a),
+    ("audit", "Audits", 'A', 0xd3a6b4),
+    ("todo", "To-dos", 'T', TODO),
+    ("note", "Notes", 'N', 0xd9c2c0),
+];
+
+pub fn document_type(kind: &str, badge: &str) -> usize {
+    let code = badge.chars().next().map(|c| c.to_ascii_uppercase());
+    DOCUMENT_TYPES
+        .iter()
+        .position(|(_, _, letter, _)| {
+            Some(*letter) == code
+                && badge.len() > 1
+                && badge[1..].bytes().all(|b| b.is_ascii_digit())
+        })
+        .or_else(|| {
+            DOCUMENT_TYPES
+                .iter()
+                .position(|(name, _, _, _)| kind.eq_ignore_ascii_case(name))
+        })
+        .unwrap_or(DOCUMENT_TYPES.len() - 1)
+}
+
 pub fn tag(text: &str) -> Div {
-    let tone = match text.chars().next() {
-        Some('R') => RESEARCH,
-        Some('P') => PLAN,
-        Some('S') => 0xd8b1cf,
-        Some('T') => TODO,
-        Some('A') => 0xd3a6b4,
-        _ => ON_KEY,
-    };
+    let tone = DOCUMENT_TYPES[document_type("", text)].3;
     BADGE
         .apply(mono(div()))
         .flex_none()
         .bg(rgb(tone))
         .text_color(rgb(ON_TAG))
         .font_weight(FontWeight::BOLD)
-        .px(units(BADGE_PAD))
+        .px(units(5.))
+        .pb(units(2.))
         .rounded(units(BADGE_RADIUS))
+        .child(
+            div()
+                .absolute()
+                .bottom_0()
+                .left_0()
+                .right_0()
+                .h(units(2.))
+                .bg(gpui::black().opacity(0.24)),
+        )
         .child(text.to_uppercase())
-}
-
-pub fn document_tag(text: &str) -> Div {
-    let badge = if text.is_empty() {
-        div().flex_none()
-    } else {
-        tag(text)
-    };
-    badge
-        .min_w(units(3. * BADGE.0 * 0.65 + 2. * BADGE_PAD))
-        .text_center()
 }

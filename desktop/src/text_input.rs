@@ -24,6 +24,8 @@ pub struct Input {
     pub(crate) error: Option<&'static str>,
     pub(crate) scroll: Option<gpui::ScrollHandle>,
     was_focused: bool,
+    menu: Option<Point<Pixels>>,
+    menu_focus: ui::MenuFocus,
 }
 
 impl Input {
@@ -32,6 +34,12 @@ impl Input {
     }
     pub(crate) fn setting(label: &'static str, text: String, cx: &mut Context<Self>) -> Self {
         Self::form(FieldKind::Setting, label, text, cx)
+    }
+    pub(crate) fn has_selection(&self) -> bool {
+        !self.field.selected().is_empty()
+    }
+    pub(crate) fn menu_search(label: &'static str, cx: &mut Context<Self>) -> Self {
+        Self::form(FieldKind::MenuSearch, label, String::new(), cx)
     }
     pub fn search(label: &'static str, cx: &mut Context<Self>) -> Self {
         Self::form(FieldKind::Search, label, String::new(), cx)
@@ -50,6 +58,8 @@ impl Input {
             error: None,
             scroll: None,
             was_focused: false,
+            menu: None,
+            menu_focus: Default::default(),
         }
     }
     pub(crate) fn embedded(focus: &FocusHandle, mut field: Field) -> Self {
@@ -63,6 +73,8 @@ impl Input {
             error: None,
             scroll: None,
             was_focused: false,
+            menu: None,
+            menu_focus: Default::default(),
         }
     }
     pub fn multiline(mut self) -> Self {
@@ -188,6 +200,7 @@ impl Input {
         let label = embedded_label.unwrap_or(self.label);
         let id = match self.field.kind {
             FieldKind::Search => "search",
+            FieldKind::MenuSearch => "menu-search",
             FieldKind::Note if embedded_label.is_some() => "review-field",
             _ => "input",
         };
@@ -231,6 +244,29 @@ impl Input {
     fn key(&mut self, e: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
         self.error = None;
         let key = &e.keystroke;
+        if self.menu.is_some() {
+            if matches!(key.key.as_str(), "escape" | "tab") {
+                self.menu = None;
+                self.focus.focus(window, cx);
+            } else if matches!(key.key.as_str(), "enter" | "space") {
+                if self.menu_focus.focused(window).is_some() {
+                    return;
+                }
+            } else {
+                self.menu_focus.navigate(key, window, cx);
+            }
+            cx.stop_propagation();
+            window.prevent_default();
+            cx.notify();
+            return;
+        }
+        if self.field.kind == FieldKind::MenuSearch
+            && !self.field.composing()
+            && (matches!(key.key.as_str(), "up" | "down" | "enter")
+                || (self.text().is_empty() && matches!(key.key.as_str(), "home" | "end")))
+        {
+            return;
+        }
         if self.field.composing() {
             cx.stop_propagation();
             return;
@@ -257,8 +293,25 @@ impl Render for Input {
         let focused = self.focus.is_focused(window);
         let mut frame = self
             .frame(None, None, focused, |this, _| Some(this), cx)
+            .when(
+                self.field.kind == FieldKind::MenuSearch
+                    && focused
+                    && window.last_input_was_keyboard(),
+                |el| el.child(ui::ring().inset(crate::theme::units(-2.))),
+            )
             .track_focus(&self.focus)
             .on_key_down(cx.listener(Self::key))
+            .on_mouse_down(
+                MouseButton::Right,
+                cx.listener(|this, e: &MouseDownEvent, w, cx| {
+                    if !this.composing() {
+                        this.focus.focus(w, cx);
+                        this.menu = Some(e.position);
+                        cx.stop_propagation();
+                        cx.notify();
+                    }
+                }),
+            )
             .on_mouse_up(
                 MouseButton::Left,
                 cx.listener(|this, _, _, _| this.field.dragging = false),
@@ -285,6 +338,46 @@ impl Render for Input {
                     }),
                 );
             }
+        }
+        self.menu_focus.clear();
+        if let Some(point) = self.menu {
+            let mut list = crate::theme::column().flex_none();
+            for (cmd, label) in ui::edit_items(true, false) {
+                if cmd == EditCommand::SelectAll {
+                    list = list.child(ui::separator());
+                }
+                let row = ui::Control::menu(label, label, ui::MenuItem::Action);
+                list = list.child(
+                    if matches!(cmd, EditCommand::Copy | EditCommand::Cut) && !self.has_selection()
+                    {
+                        row.disabled()
+                    } else {
+                        row.menu_focus(&self.menu_focus).on_activate(cx.listener(
+                            move |this, _, w, cx| {
+                                this.menu = None;
+                                this.edit(cmd, cx);
+                                this.focus.focus(w, cx);
+                                cx.stop_propagation();
+                                cx.notify();
+                            },
+                        ))
+                    },
+                );
+            }
+            let owner = cx.weak_entity();
+            frame = frame.child(ui::floating_menu(
+                "field-menu",
+                ui::Placement::Pointer(point),
+                160.,
+                move |d| d.overflow_y_scroll().child(list),
+                move |w, cx| {
+                    let _ = owner.update(cx, |this, cx| {
+                        this.menu = None;
+                        this.focus.focus(w, cx);
+                        cx.notify();
+                    });
+                },
+            ));
         }
         crate::theme::column()
             .flex_1()

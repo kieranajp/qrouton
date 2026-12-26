@@ -29,7 +29,10 @@ impl Dialog {
             checked.join(", ")
         };
         let open = matches!(self.menu, Some(Menu::Owners));
-        let opener = dropdown("owners", caption.clone(), caption, open).track(&self.owners_focus);
+        let key = ui::MenuKey::default();
+        let opener = dropdown("owners", caption.clone(), caption, open)
+            .track(&self.owners_focus)
+            .menu_key(&key);
         let mut panel = column().min_w_0().child(if owners.is_empty() {
             opener.disabled()
         } else {
@@ -44,7 +47,13 @@ impl Dialog {
                         format!("org-{owner}"),
                         key.clone(),
                         !self.repos.excluded.contains(owner),
-                    ),
+                    )
+                    .content(|d| {
+                        d.w_full()
+                            .h(units(MENU_ROW))
+                            .px(units(MENU_INSET))
+                            .gap(units(10.))
+                    }),
                     Box::new(move |d, _| {
                         if !d.repos.excluded.remove(&key) {
                             d.repos.excluded.insert(key.clone());
@@ -55,7 +64,7 @@ impl Dialog {
                     }),
                 ));
             }
-            panel = panel.child(self.popup(cx, items));
+            panel = panel.child(self.popup(key, cx, items));
         }
         panel
     }
@@ -74,12 +83,20 @@ impl Dialog {
         };
         let target = pick.id.clone();
         let open = matches!(&self.menu,Some(Menu::Bases(id,_)) if *id==target);
+        let key = ui::MenuKey::default();
         let control = dropdown(
             format!("base-{target}"),
             strings::base_for(&target, base),
             base.into(),
             open,
-        );
+        )
+        .track(
+            self.base_focus
+                .borrow_mut()
+                .entry(target.clone())
+                .or_insert_with(|| cx.focus_handle().tab_stop(true)),
+        )
+        .menu_key(&key);
         let mut panel =
             column()
                 .min_w_0()
@@ -106,7 +123,7 @@ impl Dialog {
                     }),
                 ));
             }
-            panel = panel.child(self.popup(cx, items));
+            panel = panel.child(self.popup(key, cx, items));
         }
         panel
     }

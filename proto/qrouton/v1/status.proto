@@ -151,6 +151,7 @@ message SessionDocument {
   string kind = 3;
   string id = 4;
   google.protobuf.Timestamp at = 5;
+  string title = 6;
 }
 
 message RepositoryDocuments {

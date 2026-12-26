@@ -290,6 +290,7 @@ impl Settings {
 impl Render for Settings {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         set_scale(window, self.scale);
+        self.menu_focus.clear();
         self.restore_account_focus(window, cx);
         let width = f32::from(window.viewport_size().width) / self.scale;
         let compact = width < 640.;
@@ -331,6 +332,7 @@ impl Render for Settings {
             .pl(units(pad))
             .pr(units(14.))
             .pt(units(if compact { 0. } else { 10. }));
+        let picker = ui::MenuKey::default();
         if compact {
             header = header
                 .child(
@@ -338,8 +340,10 @@ impl Render for Settings {
                         .named(PAGE_PICKER.into())
                         .content(|d| d.flex_shrink(1.).min_w_0())
                         .latched(self.picker)
-                        .on_activate(cx.listener(|this, _, _, cx| {
-                            this.picker = !this.picker;
+                        .menu_key(&picker)
+                        .on_activate(cx.listener(|this, _, w, cx| {
+                            this.open_menu(w, cx);
+                            this.picker = true;
                             cx.notify()
                         })),
                 )
@@ -374,15 +378,29 @@ impl Render for Settings {
             .when(compact && cfg!(target_os = "macos"), |d| d.pt(units(34.)))
             .child(frame::header(header));
         if compact && self.picker {
-            content = content.child(
-                column()
-                    .id("settings-picker-list")
-                    .overflow_y_scroll()
-                    .flex_1()
-                    .p(units(12.))
-                    .child(self.navigation(cx)),
-            );
-        } else if self.recovery.pending.is_none() || !self.rpc.active() {
+            let mut list = column();
+            for page in PAGES {
+                let key = Control::menu_icon(
+                    ("settings", page as usize),
+                    page.label(),
+                    page.icon(),
+                    ui::MenuItem::Action,
+                    None,
+                    true,
+                )
+                .selected(self.page == page)
+                .menu_focus(&self.menu_focus);
+                list = list.child(
+                    key.on_activate(cx.listener(move |this, _, w, cx| {
+                        this.dismiss_menu(w, cx);
+                        this.page(page, cx);
+                    }))
+                    .reveal(&self.menu_scroll),
+                );
+            }
+            content = content.child(self.choices(picker, 210., list, cx));
+        }
+        if self.recovery.pending.is_none() || !self.rpc.active() {
             if let Some(f) = &self.form {
                 let body = match self.page {
                     Page::General => self.general(f, cx),

@@ -233,6 +233,7 @@ pub(crate) enum FieldKind {
     Line,
     Setting,
     Search,
+    MenuSearch,
     Note,
     Name,
     Description,
@@ -261,6 +262,7 @@ impl FieldKind {
 
     pub fn height(self) -> f32 {
         match self {
+            Self::MenuSearch => 32.,
             Self::Setting => 30.,
             Self::Name => 50.,
             Self::Description => 12. + self.rows() as f32 * self.metrics().1 + 10.,

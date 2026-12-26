@@ -245,6 +245,7 @@ pub(super) struct Piece {
 
 #[derive(Clone)]
 pub(super) struct Cache {
+    marks: Vec<usize>,
     width: Pixels,
     rem: Pixels,
     pieces: Rc<Vec<Piece>>,
@@ -256,19 +257,22 @@ impl Cell {
         width: Pixels,
         style: &TextStyle,
         window: &Window,
+        marks: &[usize],
     ) -> Rc<Vec<Piece>> {
         let rem = window.rem_size();
         let mut cache = self.flow.borrow_mut();
         if let Some(entry) = cache.as_ref()
+            && entry.marks == marks
             && entry.width == width
             && entry.rem == rem
         {
             return entry.pieces.clone();
         }
-        let pieces = Rc::new(wrap(self, width, pixels(window, PAD), |r, code| {
+        let pieces = Rc::new(wrap(self, width, pixels(window, PAD), marks, |r, code| {
             advance(self, r, code, style, window)
         }));
         *cache = Some(Cache {
+            marks: marks.to_vec(),
             width,
             rem,
             pieces: pieces.clone(),
@@ -277,10 +281,11 @@ impl Cell {
     }
 }
 
-fn append(result: &mut Vec<Piece>, range: Range<usize>, code: bool, line: usize) {
+fn append(result: &mut Vec<Piece>, range: Range<usize>, code: bool, line: usize, marks: &[usize]) {
     if let Some(last) = result.last_mut()
         && !code
         && !last.code
+        && !marks.contains(&range.start)
         && last.line == line
     {
         last.range.end = range.end;
@@ -293,6 +298,7 @@ fn wrap(
     cell: &Cell,
     width: Pixels,
     pad: Pixels,
+    marks: &[usize],
     mut measure: impl FnMut(Range<usize>, bool) -> Pixels,
 ) -> Vec<Piece> {
     let mut result = Vec::new();
@@ -302,7 +308,13 @@ fn wrap(
     for (range, code) in slices(cell) {
         let mut start = range.start;
         while start < range.end {
-            let rest = &cell.text[start..range.end];
+            let limit = marks
+                .iter()
+                .copied()
+                .find(|&at| at > start)
+                .unwrap_or(range.end)
+                .min(range.end);
+            let rest = &cell.text[start..limit];
             if !code && rest.starts_with('\n') {
                 line += 1;
                 used = px(0.);
@@ -321,35 +333,40 @@ fn wrap(
                 continue;
             }
             let end = if code {
-                range.end
+                limit
             } else {
                 start + rest.find(char::is_whitespace).unwrap_or(rest.len())
             };
             let inset = if code { pad * 2. } else { px(0.) };
-            let mut size = measure(start..end, code) + inset;
+            let mark = if marks.contains(&start) {
+                pad * ((MARK_COLUMN + PAD) / PAD)
+            } else {
+                px(0.)
+            };
+            let mut size = measure(start..end, code) + inset + mark;
             let gap = space.take();
             if used > px(0.) && used + gap.map_or(px(0.), |(_, w)| w) + size > width {
                 line += 1;
                 used = px(0.);
             } else if let Some((before, w)) = gap {
-                append(&mut result, before..start, false, line);
+                append(&mut result, before..start, false, line, marks);
                 used += w;
             }
             if size > width {
                 let base = start;
                 let mut split = None;
-                size = inset;
+                size = inset + mark;
                 for (offset, g) in cell.text[start..end].grapheme_indices(true) {
                     let i = base + offset;
                     let w = measure(i..i + g.len(), code);
                     if i > start && size + w > width {
                         let (at, advance) = split.take().unwrap_or((i, size));
-                        append(&mut result, start..at, code, line);
+                        append(&mut result, start..at, code, line, marks);
                         line += 1;
                         start = at;
                         size = size - advance + inset;
                         if i > at && size + w > width {
-                            append(&mut result, at..i, code, line);
+                            append(&mut result, at..i, code, line, marks);
                             line += 1;
                             start = i;
                             size = inset;
@@ -361,12 +378,13 @@ fn wrap(
                     }
                 }
             }
-            append(&mut result, start..end, code, line);
+            append(&mut result, start..end, code, line, marks);
             used += size;
             start = end;
         }
     }
-    if !cell.code.is_empty()
+    if marks.is_empty()
+        && !cell.code.is_empty()
         && let [.., prev, last] = result.as_mut_slice()
         && !prev.code
         && !last.code
@@ -388,7 +406,7 @@ fn padded_code_moves_intact_and_splits_only_at_path_or_grapheme_boundaries() {
     let pieces = |input: &str, width| {
         let blocks = super::parse(input, false);
         let cell = &blocks[0].cells[0];
-        wrap(cell, px(width), px(1.), |r, _| {
+        wrap(cell, px(width), px(1.), &[], |r, _| {
             px(cell.text[r].graphemes(true).count() as f32)
         })
         .into_iter()
@@ -436,7 +454,7 @@ fn late_rows_size_the_whole_table_once_per_scale_and_narrow_columns_stack() {
 fn brief_preserves_an_explicit_break_before_a_single_word() {
     let blocks = super::parse("`x` one two  \nthree", true);
     let cell = &blocks[0].cells[0];
-    let pieces = wrap(cell, px(100.), px(1.), |r, _| px(r.len() as f32));
+    let pieces = wrap(cell, px(100.), px(1.), &[], |r, _| px(r.len() as f32));
     let last = pieces.last().unwrap();
     assert_eq!((last.line, &cell.text[last.range.clone()]), (1, "three"));
 }

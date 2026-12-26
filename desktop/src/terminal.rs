@@ -115,6 +115,20 @@ impl Screen {
         self.term.scroll_display(scroll);
     }
 
+    pub fn select_all(&mut self) {
+        use alacritty_terminal::grid::Dimensions;
+        let mut selection = Selection::new(
+            SelectionType::Simple,
+            Point::new(self.term.topmost_line(), Column(0)),
+            Side::Left,
+        );
+        selection.update(
+            Point::new(self.term.bottommost_line(), self.term.last_column()),
+            Side::Right,
+        );
+        self.term.selection = Some(selection);
+    }
+
     pub fn select(&mut self, col: usize, row: usize, start: bool) {
         let point = Point::new(
             Line(row.min(self.size.rows - 1) as i32 - self.term.grid().display_offset() as i32),

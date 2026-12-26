@@ -23,6 +23,12 @@ message Tab {
   string status = 6;
   bool pinned = 7;
   string artifact = 8;
+  optional int32 exit_code = 9;
+  bool stopped = 10;
+  string command_name = 11;
+  string source = 12;
+  string format = 13;
+  bool deck = 14;
 }
 
 // WindowService reaches a session's tabs.
