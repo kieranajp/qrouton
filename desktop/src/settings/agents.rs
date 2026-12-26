@@ -100,10 +100,10 @@ impl Commands {
 }
 impl Settings {
     pub(super) fn profiles(&mut self, cx: &mut Context<Self>) {
-        if !self.writable() {
+        if !self.writable() || self.accounts.saving {
             return;
         }
-        let ticket = self.next_probe();
+        let ticket = self.accounts.next_probe();
         self.profile_error = None;
         self.statuses = None;
         request(
@@ -117,11 +117,15 @@ impl Settings {
                     .view)
             },
             move |this, r, cx| {
-                if !this.current(ticket) {
+                if !this.accounts.current(ticket) || !this.writable() {
                     return;
                 }
                 match r {
-                    Ok(Some(view)) => this.profiles = Some(view),
+                    Ok(Some(view)) => {
+                        this.accounts.refreshed(&view);
+                        this.profiles = Some(view);
+                        this.suggest(cx)
+                    }
                     Ok(None) => {
                         this.profile_error = Some(strings::UNAVAILABLE.into());
                         return;
@@ -142,7 +146,7 @@ impl Settings {
                             .statuses)
                     },
                     move |this, result, _| {
-                        if this.current(ticket) {
+                        if this.accounts.current(ticket) && this.writable() {
                             match result {
                                 Ok(statuses) => this.statuses = Some(statuses),
                                 Err(e) => this.profile_error = Some(e),
@@ -153,7 +157,7 @@ impl Settings {
             },
         );
     }
-    fn sign_in(&self, id: &str, profile: &str) -> (String, bool) {
+    pub(super) fn sign_in(&self, id: &str, profile: &str) -> (String, bool) {
         let Some(statuses) = &self.statuses else {
             return (
                 if self.profile_error.is_some() {
@@ -174,44 +178,20 @@ impl Settings {
             _ => (UNKNOWN.into(), false),
         }
     }
-    fn account(&self, id: &str, profile: Option<&v1::ProfileRow>) -> Div {
-        let (status, out) = self.sign_in(id, profile.map_or("", |p| &p.id));
-        let info = if let Some(p) = profile {
-            column()
-                .child(p.label.clone())
-                .child(code(p.dir.clone()))
-                .child(small().child(usage(p.sessions, p.uncounted)))
-        } else {
-            column().child(DEFAULT).child(small().child(USUAL))
-        };
-        self.flow()
-            .py(units(10.))
-            .when(profile.is_some(), divider)
-            .child(info.when(!self.stacked, |d| d.flex_1()))
-            .child(
-                row()
-                    .min_w_0()
-                    .text_color(rgb(if out { GOLD } else { DIM }))
-                    .child(icon(
-                        if out {
-                            Icon::Alert
-                        } else if status.starts_with(SIGNED_IN) {
-                            Icon::Done
-                        } else {
-                            Icon::Working
-                        },
-                        if out { GOLD } else { DIM },
-                    ))
-                    .child(div().min_w_0().child(status)),
-            )
-    }
     pub(super) fn agents(&self, f: &Form, cx: &mut Context<Self>) -> Div {
         let mut body = column().flex_none();
-        if let Some(error) = &self.profile_error {
+        if let Some(error) = self
+            .profile_error
+            .as_ref()
+            .or(self.accounts.notice.as_ref())
+        {
             body = body.child(
                 self.flow().child(warning(error.clone())).child(
                     Control::button("retry-profiles", strings::CHECK_AGAIN, Button::Neutral)
-                        .on_activate(cx.listener(|this, _, _, cx| this.profiles(cx))),
+                        .on_activate(cx.listener(|this, _, _, cx| {
+                            this.accounts.notice = None;
+                            this.profiles(cx)
+                        })),
                 ),
             )
         }
@@ -224,12 +204,14 @@ impl Settings {
             let field = &f.commands.fields[index].1;
             let custom = !field.read(cx).text().is_empty();
             let invalid = !f.commands.advanced && Commands::args(field, cx).is_err();
-            let (summary, out) = if invalid {
+            let (summary, out) = if self.accounts.editing(&runner.id) {
+                (RESUME_PROFILE.into(), false)
+            } else if invalid {
                 (ARGS_ERROR.into(), true)
             } else if let Some(r) = profiles {
                 if let Some(p) = r.profiles.iter().find(|p| self.sign_in(&r.id, &p.id).1) {
                     (signed_out(&p.label), true)
-                } else if r.profiles.is_empty() {
+                } else if r.profiles.is_empty() || self.sign_in(&r.id, "").1 {
                     self.sign_in(&r.id, "")
                 } else {
                     (profiles_count(r.profiles.len() + 1), false)
@@ -283,17 +265,7 @@ impl Settings {
                     if !r.warning.is_empty() {
                         pane = pane.child(warning(r.warning.clone()))
                     }
-                    pane = pane.child(self.account(&r.id, None));
-                    for profile in &r.profiles {
-                        pane = pane.child(self.account(&r.id, Some(profile)))
-                    }
-                    pane = pane.child(
-                        divider(column())
-                            .py(units(12.))
-                            .gap(units(6.))
-                            .child(small().child(MANAGE))
-                            .child(self.snippet("copy-wails", WAILS, cx)),
-                    );
+                    pane = pane.child(self.profile_rows(r, cx));
                 }
                 if !f.commands.advanced {
                     let mut line = row().child(div().flex_1().child(START));

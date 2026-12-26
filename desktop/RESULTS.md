@@ -38,7 +38,7 @@ The workbench accepts daemon snapshots, routes commands and keeps pending saves 
 Keep Wails available until each workflow has a verified replacement. These items record coverage gaps, without setting a switch date.
 
 - [ ] Qualify SSH workspaces, reconnect and host selection against [remote](../internal/remote/). GPUI remote access is untested.
-- [ ] Replace Wails account administration. GPUI supports profile selection. See [Settings](README.md).
+- [x] [Manage accounts in GPUI](README.md#manage-accounts). Private daemon tests use synthetic sign-in terminals. Live provider authentication remains unverified.
 - [ ] Provide the [asset gallery, slide presentation and speaker notes](../internal/desktop/frontend/src/lib/panes/) in GPUI. Dedicated views are unsupported.
 - [ ] Verify [page sharing](../internal/share/) from a GPUI session. End-to-end sharing is untested.
 - [ ] Replace the Wails [update control](../internal/desktop/frontend/src/lib/UpdateButton.svelte) and test upgrade and recovery.

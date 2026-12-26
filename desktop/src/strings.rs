@@ -310,8 +310,55 @@ pub(crate) mod prefs {
     pub const ARGS_ERROR: &str = "Enter a command and close any open quotes.";
     pub const JSON_ERROR: &str = "Use a JSON object with a list of arguments for each runner.";
     pub const MANAGE: &str =
-        "A session keeps the profile it started on. Manage accounts and sign in with Wails.";
-    pub const WAILS: &str = "qrouton --desktop wails";
+        "Profile changes apply immediately. Sessions keep their original profile.";
+    pub const DASHBOARD_LOGIN: &str = "Open a session to sign in.";
+    pub fn login_destination(slug: &str) -> String {
+        format!("Sign in opens a tab in {slug}.")
+    }
+    pub const RESUME_PROFILE: &str = "Resume profile edit";
+    pub const PROFILE_NAME: &str = "Profile name";
+    pub const ADD_PROFILE: &str = "Add profile…";
+    pub const PROFILE_MENU: &str = "More options";
+    pub const RENAME: &str = "Rename";
+    pub const SAVE_NAME: &str = "Save name";
+    pub const DELETE: &str = "Delete…";
+    pub const DELETE_PROFILE: &str = "Delete profile";
+    pub const KEEP: &str = "Keep it";
+    pub const LOGIN: &str = "Sign in";
+    pub const LOGIN_AGAIN: &str = "Sign in again";
+    pub const SIGNING_IN: &str = "Signing in…";
+    pub const PROFILE_LOCKED: &str = "The ID and folder stay the same when you rename a profile.";
+    pub const NAME_ERROR: &str = "Enter a name that contains letters or numbers.";
+    pub const FOLDER_ERROR: &str = "Couldn’t open this folder. Choose a different one.";
+    pub const PROFILE_UNCERTAIN: &str =
+        "Couldn’t confirm the change. Check the profiles before trying again.";
+    pub const LOGIN_UNCERTAIN: &str =
+        "Couldn’t follow the sign-in tab. Check again when you finish.";
+    pub fn profile_action(action: &str, runner: &str, profile: &str) -> String {
+        format!("{action} · {runner} · {profile}")
+    }
+    pub fn profile_id(id: &str) -> String {
+        format!("Profile ID · {id}")
+    }
+    pub fn deleting(name: &str) -> String {
+        format!("Delete the {name} profile?")
+    }
+    pub fn pinned(id: &str, count: i32, uncounted: bool) -> String {
+        let note = if uncounted {
+            "Couldn’t count the sessions using it. Any pinned sessions".into()
+        } else if count == 0 {
+            return format!(
+                "No sessions use it. The folder, login and history stay. Profile ID · {id}"
+            );
+        } else if count == 1 {
+            "One pinned session".into()
+        } else {
+            format!("{count} pinned sessions")
+        };
+        format!(
+            "{note} won’t start until you add a profile with ID “{id}” and this folder again. The folder, login and history stay."
+        )
+    }
     pub fn signed_in(account: &str) -> String {
         if account.is_empty() {
             SIGNED_IN.into()

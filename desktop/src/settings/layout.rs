@@ -255,7 +255,12 @@ impl Settings {
                     ),
             )
         }
-        if !self.installing && self.recovery.pending.is_none() && self.rpc.active() && dirty {
+        if !self.accounts.saving
+            && !self.installing
+            && self.recovery.pending.is_none()
+            && self.rpc.active()
+            && dirty
+        {
             let save = Control::button("settings-save", strings::SAVE_CHANGES, Button::Primary);
             bar = bar.child(
                 row()
@@ -285,6 +290,7 @@ impl Settings {
 impl Render for Settings {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         set_scale(window, self.scale);
+        self.restore_account_focus(window, cx);
         let width = f32::from(window.viewport_size().width) / self.scale;
         let compact = width < 640.;
         let rail = if compact {
@@ -345,7 +351,12 @@ impl Render for Settings {
         if self.message == strings::SAVED && !dirty && width >= 400. {
             header = header.child(code(strings::SAVED))
         }
-        if !dirty && !self.installing && self.recovery.pending.is_none() && self.rpc.active() {
+        if !dirty
+            && !self.accounts.saving
+            && !self.installing
+            && self.recovery.pending.is_none()
+            && self.rpc.active()
+        {
             header = header.child(
                 icon_button("settings-reload", RELOAD, Icon::Refresh)
                     .on_activate(cx.listener(|this, _, _, cx| this.reload(cx))),

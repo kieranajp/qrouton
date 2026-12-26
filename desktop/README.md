@@ -51,10 +51,25 @@ to start a separate shell in that session.
 Close the main window or choose **Quit** to leave the provider and shells running.
 The × on a shell tab closes the tab and can stop the process. Return to the
 open Wails window or run `./qrouton --desktop wails` and select the session.
-Plain `./qrouton` also opens Wails. Use it for account administration and workbench tabs that GPUI cannot display.
+Plain `./qrouton` also opens Wails. Use it for workbench tabs that GPUI cannot display.
 
 Observers follow the current terminal size when the daemon supplies it.
 The protocol lacks historical sizes, so replay after resize may wrap differently.
+
+## Manage accounts
+
+Open **Settings → Agents** and expand an installed provider. **Add profile**
+suggests an ID and folder. The profile menu lets you rename the label or
+delete the profile. These changes apply immediately. **Discard and reload**
+only discards other draft edits, including changes to start commands.
+
+A session keeps its profile ID. Deleting a profile leaves its folder,
+login and history intact. To resume a pinned session, add a profile with
+the same ID and choose the original folder.
+
+Choose a session before using **Sign in**. Finish the login in the terminal
+tab that opens in that session. Return to Settings to see the updated status.
+If the connection drops, use **Check again** after signing in.
 
 ## Follow the work
 

@@ -25,6 +25,7 @@ mod connections;
 mod folders;
 mod general;
 mod layout;
+mod profiles;
 mod search;
 mod stickers;
 
@@ -48,7 +49,7 @@ impl Workbench {
             .unwrap_or(true)
     }
 
-    pub(crate) fn open_settings(&mut self, _: &mut Window, cx: &mut Context<Self>) {
+    pub(crate) fn open_settings(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if let Some(window) = self.settings
             && window
                 .update(cx, |_, window, _| window.activate_window())
@@ -64,6 +65,7 @@ impl Workbench {
             return;
         };
         let parent = cx.weak_entity();
+        let main = window.window_handle();
         let scale = self.view.scale();
         let bounds = Bounds::centered(None, size(px(920.), px(690.)), cx);
         let task = cx.open_window(
@@ -77,7 +79,7 @@ impl Workbench {
                 window_decorations: Some(gpui::WindowDecorations::Client),
                 ..Default::default()
             },
-            move |window, cx| cx.new(|cx| Settings::new(parent, rpc, scale, window, cx)),
+            move |window, cx| cx.new(|cx| Settings::new(parent, main, rpc, scale, window, cx)),
         );
         cx.spawn(async move |this, cx| {
             let result = task.await;
@@ -203,7 +205,10 @@ struct Form {
 }
 
 impl Form {
-    fn new(base: v1::SettingsView, cx: &mut App) -> Self {
+    fn new(mut base: v1::SettingsView, cx: &mut App) -> Self {
+        // Runner legends may repeat the provider for each named profile.
+        let mut seen = std::collections::HashSet::new();
+        base.runners.retain(|r| seen.insert(r.id.clone()));
         let thoughts = base.thoughts.clone().unwrap_or_default();
         let shared = thoughts
             .roots
@@ -334,6 +339,7 @@ impl Recovery {
 
 pub struct Settings {
     owner: WeakEntity<Workbench>,
+    main: gpui::AnyWindowHandle,
     rpc: Rpc,
     focus: FocusHandle,
     scale: f32,
@@ -342,6 +348,7 @@ pub struct Settings {
     download: search::Download,
     statuses: Option<Vec<v1::ProfileStatus>>,
     profile_error: Option<String>,
+    accounts: profiles::Accounts,
     github_error: Option<String>,
     search_error: Option<String>,
     installing: bool,
@@ -369,6 +376,7 @@ pub struct Settings {
 impl Settings {
     fn new(
         owner: WeakEntity<Workbench>,
+        main: gpui::AnyWindowHandle,
         rpc: Rpc,
         scale: f32,
         window: &mut Window,
@@ -390,6 +398,7 @@ impl Settings {
         let placement = cx.new(|cx| Placement::new(rpc.clone(), true, cx));
         let mut this = Self {
             owner,
+            main,
             rpc,
             focus,
             scale,
@@ -398,6 +407,7 @@ impl Settings {
             download: Default::default(),
             statuses: None,
             profile_error: None,
+            accounts: Default::default(),
             github_error: None,
             search_error: None,
             installing: false,
@@ -442,6 +452,7 @@ impl Settings {
             self.scale = scale;
             cx.notify();
         }
+        self.observe_accounts(&owner, current.as_ref(), cx);
         let Some(rpc) = current else {
             cx.notify();
             return;
@@ -450,6 +461,7 @@ impl Settings {
             return;
         }
         let same_instance = self.rpc.identity.instance == rpc.identity.instance;
+        self.accounts.reconnect(same_instance);
         self.rpc = rpc.clone();
         self.installing = false;
         self.linear_result = None;
@@ -529,7 +541,10 @@ impl Settings {
             .is_some_and(|f| f.commands.value(cx).is_err() || input_from(&f.base) != f.draft(cx))
     }
     fn allow_close(&mut self, cx: &mut Context<Self>) -> bool {
-        if self.recovery.pending.is_some() && self.rpc.active() && self.form.is_some() {
+        if (self.accounts.saving || self.recovery.pending.is_some())
+            && self.rpc.active()
+            && self.form.is_some()
+        {
             return false;
         }
         if self.dirty(cx) {
@@ -545,7 +560,11 @@ impl Settings {
         }
     }
     fn reload(&mut self, cx: &mut Context<Self>) {
-        if self.installing || self.recovery.pending.is_some() || !self.rpc.active() {
+        if self.accounts.saving
+            || self.installing
+            || self.recovery.pending.is_some()
+            || !self.rpc.active()
+        {
             return;
         }
         self.message.clear();
@@ -571,7 +590,11 @@ impl Settings {
         });
     }
     fn save(&mut self, cx: &mut Context<Self>) {
-        if self.installing || self.recovery.pending.is_some() || !self.writable() {
+        if self.accounts.saving
+            || self.installing
+            || self.recovery.pending.is_some()
+            || !self.writable()
+        {
             return;
         }
         let Some(f) = &mut self.form else { return };
@@ -592,6 +615,12 @@ impl Settings {
                 this.recovery.pending = None;
                 if let Some(restart) = this.form.as_mut().and_then(|f| f.saved(r, cx)) {
                     this.observe_fields(cx);
+                    this.accounts.next_probe();
+                    this.profiles = None;
+                    this.statuses = None;
+                    if this.page == Page::Agents {
+                        this.profiles(cx)
+                    }
                     this.restart = restart;
                     this.message = strings::SAVED.into();
                     cx.spawn(async move |this, cx| {
@@ -630,6 +659,15 @@ impl Settings {
     }
     fn key(&mut self, e: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
         if traverse(e, window, cx) {
+            return;
+        }
+        if !self.discard
+            && self.page == Page::Agents
+            && !self.picker
+            && self.profile_key(&e.keystroke.key, window, cx)
+        {
+            window.prevent_default();
+            cx.stop_propagation();
             return;
         }
         if e.keystroke.key == "enter"

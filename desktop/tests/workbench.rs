@@ -2057,7 +2057,7 @@ fn picker_enter_replaces_query_and_retains_role_after_resize(cx: &mut gpui::Test
 }
 
 #[gpui::test]
-fn settings_keeps_cross_page_edits_and_restores_focus_after_cancelled_close(
+fn settings_preserves_cross_page_drafts_and_close_focus_while_managing_profiles_and_targeting_login(
     cx: &mut gpui::TestAppContext,
 ) {
     use gpui::{VisualTestContext, px, size};
@@ -2068,11 +2068,11 @@ fn settings_keeps_cross_page_edits_and_restores_focus_after_cancelled_close(
         .unwrap();
     let path = PathBuf::from(env::var_os("QROUTON_GPUI_SETTINGS").unwrap());
     let mut session = Session::default();
-    let _conn = rt.block_on(session.connect(&path)).unwrap();
+    let mut conn = rt.block_on(session.connect(&path)).unwrap();
     session.view.chrome.welcoming = false;
     session.view.status = State::Connected;
-    let (_sender, updates) = watch::channel(Arc::new(session.view));
-    let (commands, _, _task) = channels(path.into(), Mode::Fixture);
+    let (sender, updates) = watch::channel(Arc::new(session.view.clone()));
+    let (commands, _, _task) = channels(path.clone().into(), Mode::Fixture);
     let (_, main) = cx.add_window_view(|w, cx| Workbench::new(commands, updates, w, cx));
     main.simulate_resize(size(px(1200.), px(900.)));
     main.update(|w, cx| {
@@ -2146,4 +2146,202 @@ fn settings_keeps_cross_page_edits_and_restores_focus_after_cancelled_close(
         cx.run_until_parked()
     }
     assert!(cx.debug_bounds("settings-save").is_none());
+    cx.simulate_resize(size(px(920.), px(960.)));
+    click(cx, "settings-0");
+    click(cx, "chime");
+    click(cx, "settings-1");
+    let pump = |cx: &mut VisualTestContext| {
+        rt.block_on(async { tokio::time::sleep(Duration::from_millis(8)).await });
+        cx.run_until_parked()
+    };
+    let wait = |cx: &mut VisualTestContext, id: &'static str, shown: bool| {
+        let start = std::time::Instant::now();
+        while cx.debug_bounds(id).is_some() != shown {
+            assert!(
+                start.elapsed() < Duration::from_secs(5),
+                "expected {id} visible={shown}"
+            );
+            pump(cx)
+        }
+    };
+    let tree = |cx: &mut VisualTestContext| {
+        cx.update(|window, cx| {
+            window.draw(cx).clear(cx);
+            window.debug_a11y_tree_json().unwrap()
+        })
+    };
+    wait(cx, "add-profile", true);
+    assert!(cx.debug_bounds("profile-codex-").is_none());
+    assert!(
+        cx.debug_bounds("runner-2").is_none(),
+        "profile duplicated the command editor"
+    );
+    let dashboard: serde_json::Value = serde_json::from_str(&tree(cx)).unwrap();
+    assert!(
+        dashboard["nodes"]
+            .as_object()
+            .unwrap()
+            .values()
+            .any(|n| n["aria"]["label"] == "Sign in · Codex · Default"
+                && n["aria"]["description"] == "Unavailable")
+    );
+    click(cx, "login-codex-");
+    pump(cx);
+    assert!(
+        cx.debug_bounds("retry-profiles").is_none(),
+        "attempted dashboard login"
+    );
+    click(cx, "input");
+    cx.simulate_keystrokes("f a k e");
+    wait(cx, "reset-command-0", true);
+    click(cx, "add-profile");
+    cx.simulate_keystrokes("w escape");
+    assert!(cx.debug_bounds("submit-profile").is_none());
+    click(cx, "add-profile");
+    cx.simulate_keystrokes("o f f l i n e");
+    wait(cx, "profile-suggestion", true);
+    cx.simulate_keystrokes("enter");
+    wait(cx, "profile-error", true);
+    let rejected: serde_json::Value = serde_json::from_str(&tree(cx)).unwrap();
+    assert!(
+        rejected["nodes"]
+            .as_object()
+            .unwrap()
+            .values()
+            .any(|n| n["aria"]["value"] == "offline")
+    );
+    click(cx, "cancel-profile");
+    click(cx, "add-profile");
+    cx.simulate_keystrokes("w a i t");
+    wait(cx, "profile-suggestion", true);
+    cx.simulate_keystrokes("enter");
+    wait(cx, "profile-codex-wait", true);
+    click(cx, "profile-codex-wait");
+    click(cx, "rename-profile");
+    cx.simulate_keystrokes(if cfg!(target_os = "macos") {
+        "cmd-a w o r k enter"
+    } else {
+        "ctrl-a w o r k enter"
+    });
+    let deadline = std::time::Instant::now() + Duration::from_secs(5);
+    while !tree(cx).contains("More options · Codex · work") {
+        assert!(
+            std::time::Instant::now() < deadline,
+            "rename did not commit"
+        );
+        pump(cx);
+    }
+    click(cx, "profile-codex-wait");
+    click(cx, "delete-profile");
+    cx.simulate_keystrokes("enter");
+    cx.simulate_event(gpui::KeyUpEvent {
+        keystroke: gpui::Keystroke::parse("enter").unwrap(),
+    });
+    wait(cx, "keep-profile", false);
+    assert!(cx.debug_bounds("profile-codex-wait").is_some());
+    assert!(cx.debug_bounds("reset-command-0").is_some());
+    assert!(cx.debug_bounds("settings-save").is_some());
+    let mut other = Session::default();
+    let mut b = rt.block_on(other.connect(&path)).unwrap();
+    rt.block_on(other.show(&mut b, "orchard".into())).unwrap();
+    rt.block_on(session.show(&mut conn, "harbour".into()))
+        .unwrap();
+    sender.send(Arc::new(session.view.clone())).unwrap();
+    pump(cx);
+    for (index, (action, expected)) in [
+        ("login-codex-", "succeeded"),
+        ("login-codex-offline", "failed"),
+        ("login-codex-wait", "running"),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        click(cx, action);
+        click(cx, action);
+        let deadline = std::time::Instant::now() + Duration::from_secs(5);
+        loop {
+            pump(cx);
+            let tabs = rt.block_on(conn.snapshot(None)).unwrap().surfaces.unwrap();
+            let done = tabs
+                .tabs
+                .iter()
+                .any(|t| t.id == tabs.selected && t.status == expected);
+            assert!(
+                std::time::Instant::now() < deadline,
+                "expected {expected} in {tabs:?}"
+            );
+            session.view.surfaces = tabs;
+            sender.send(Arc::new(session.view.clone())).unwrap();
+            pump(cx);
+            if done {
+                assert_eq!(session.view.surfaces.tabs.len(), index + 2);
+                break;
+            }
+        }
+        let peer = rt.block_on(b.snapshot(None)).unwrap();
+        assert_eq!(peer.chrome.unwrap().slug, "orchard");
+        assert_eq!(peer.surfaces.unwrap().tabs.len(), 1);
+    }
+    rt.block_on(session.show(&mut conn, "orchard".into()))
+        .unwrap();
+    sender.send(Arc::new(session.view.clone())).unwrap();
+    pump(cx);
+    assert!(tree(cx).contains("Signing in… · Codex · work"));
+    std::fs::write(path.parent().unwrap().join("resume"), "").unwrap();
+    let deadline = std::time::Instant::now() + Duration::from_secs(5);
+    while !tree(cx).contains("Sign in again · Codex · work") {
+        assert!(
+            std::time::Instant::now() < deadline,
+            "login never rechecked"
+        );
+        session.view.surfaces = rt.block_on(conn.snapshot(None)).unwrap().surfaces.unwrap();
+        sender.send(Arc::new(session.view.clone())).unwrap();
+        pump(cx);
+    }
+    assert_eq!(
+        rt.block_on(conn.snapshot(None))
+            .unwrap()
+            .chrome
+            .unwrap()
+            .slug,
+        "orchard"
+    );
+    assert!(cx.debug_bounds("retry-profiles").is_none());
+    click(cx, "settings-save");
+    wait(cx, "add-profile", true);
+    let saved = rt.block_on(async {
+        v1::settings_service_client::SettingsServiceClient::new(conn.channel.clone())
+            .load(conn.identity.request(v1::SettingsServiceLoadRequest {}))
+            .await
+            .unwrap()
+            .into_inner()
+            .view
+            .unwrap()
+    });
+    assert!(!saved.chime);
+    assert!(saved.launch.contains("fake"));
+    assert!(cx.debug_bounds("settings-save").is_none());
+    assert!(tree(cx).contains("fake"));
+    click(cx, "settings-reload");
+    wait(cx, "profile-codex-wait", true);
+    let profiles = rt.block_on(async {
+        v1::profile_service_client::ProfileServiceClient::new(conn.channel.clone())
+            .view(conn.identity.request(v1::ProfileServiceViewRequest {}))
+            .await
+            .unwrap()
+            .into_inner()
+            .view
+            .unwrap()
+    });
+    let profile = profiles.runners[0]
+        .profiles
+        .iter()
+        .find(|p| p.id == "wait")
+        .unwrap();
+    assert_eq!(profile.label, "work");
+    click(cx, "profile-codex-wait");
+    click(cx, "delete-profile");
+    click(cx, "confirm-delete");
+    wait(cx, "profile-codex-wait", false);
+    assert!(std::path::Path::new(&profile.dir).is_dir());
 }
