@@ -168,7 +168,7 @@ func TestGPUIWindowFailureReusesTheDaemonAndResolverFollowsOnlyPublishedReplacem
 	if out, err := run("--gpui-endpoint"); err == nil || !strings.Contains(out, errGPUIAbsent.Error()) {
 		t.Fatalf("cold lookup = %q, %v", out, err)
 	}
-	if err := os.WriteFile(stub, []byte("#!/bin/sh\nexit 3\n"), 0700); err != nil {
+	if err := os.WriteFile(stub, []byte("#!/bin/sh\necho failed >&2\nexit 3\n"), 0700); err != nil {
 		t.Fatal(err)
 	}
 	if out, err := start(); err == nil || !strings.Contains(out, "log") {

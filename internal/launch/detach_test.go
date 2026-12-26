@@ -7,7 +7,9 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"runtime"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 
@@ -363,9 +365,29 @@ func TestGPUIReady(t *testing.T) {
 			if !errors.Is(err, test.want) {
 				t.Fatalf("window = %v, want %v", err, test.want)
 			}
+			if err != nil && strings.Contains(err.Error(), log) {
+				t.Fatalf("referred to empty log: %v", err)
+			}
 			if !workbench.Answered(socket) || !workbench.Answered(workbench.GRPCPath(socket)) {
 				t.Fatal("daemon stopped")
 			}
 		})
+	}
+}
+
+func TestFullLogPreventsDaemonAndWindowSpawn(t *testing.T) {
+	if runtime.GOOS != "linux" {
+		t.Skip("requires /dev/full")
+	}
+	dir := shortDir(t)
+	socket := filepath.Join(dir, "host.sock")
+	missing := filepath.Join(dir, "no-such-binary")
+	for _, err := range []error{
+		Detach(context.Background(), []string{missing}, os.Environ(), socket, "/dev/full"),
+		DetachDesktop(missing, windowSpec(t, dir), os.Environ(), "/dev/full"),
+	} {
+		if !errors.Is(err, syscall.ENOSPC) {
+			t.Errorf("launch = %v, want full log before exec", err)
+		}
 	}
 }

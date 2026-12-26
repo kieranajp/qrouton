@@ -12,6 +12,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 
@@ -592,5 +593,43 @@ func TestRunnersPortListsDefaultThenNamedProfiles(t *testing.T) {
 	want := []string{"claude//", "claude/work/Work", "claude/lifesum/Lifesum", "codex//"}
 	if strings.Join(got, ",") != strings.Join(want, ",") {
 		t.Fatalf("runner rows = %q, want %q", got, want)
+	}
+}
+
+func TestLaunchStorageAdviceKeepsPathAndCause(t *testing.T) {
+	for _, tc := range []struct {
+		cause  error
+		advice string
+	}{
+		{syscall.EDQUOT, "higher quota"},
+		{syscall.ENOSPC, "filesystem containing"},
+		{syscall.EACCES, ""},
+	} {
+		path := filepath.Join(t.TempDir(), "window-123")
+		err := fmt.Errorf("startup: %w", &os.PathError{Op: "write", Path: path, Err: tc.cause})
+		got := launchError(err)
+		if tc.advice == "" {
+			if got != err {
+				t.Errorf("unrelated error changed to %v", got)
+			}
+			continue
+		}
+		var original *os.PathError
+		if !errors.Is(got, tc.cause) || !errors.As(got, &original) || original.Path != path ||
+			!strings.Contains(got.Error(), filepath.Dir(path)) || strings.Contains(got.Error(), filepath.Base(path)) || !strings.Contains(got.Error(), tc.advice) {
+			t.Errorf("%v became %v", err, got)
+		}
+	}
+}
+
+func TestLegacyBusyNoticeReachesTerminalAndWindowWithoutChangingOtherNotes(t *testing.T) {
+	// Installed daemons send this exact text over the control socket.
+	const wire = "the workbench is still on an older build because it has work running; finish or unload it, then open qrouton again"
+	notes := []string{wire, wire + "!"}
+	var terminal bytes.Buffer
+	reportLaunchNotes(&terminal, notes)
+	want := fmt.Sprintln(logPrefix, olderBuildNotice) + fmt.Sprintln(logPrefix, wire+"!")
+	if !slices.Equal(notes, []string{olderBuildNotice, wire + "!"}) || terminal.String() != want {
+		t.Fatalf("window %q, terminal %q", notes, terminal.String())
 	}
 }

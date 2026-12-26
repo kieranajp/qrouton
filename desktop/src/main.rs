@@ -61,17 +61,17 @@ fn main() -> ExitCode {
             notice.to_str().filter(|n| !n.is_empty()).map(str::to_owned),
         ),
         _ => {
-            eprintln!("{}", strings::USAGE);
+            let _ = writeln!(io::stderr(), "{}", strings::USAGE);
             return ExitCode::FAILURE;
         }
     };
     let socket = PathBuf::from(path);
     if !socket.is_absolute() || socket.extension().is_none_or(|ext| ext != "grpc") {
-        eprintln!("{}", strings::USAGE);
+        let _ = writeln!(io::stderr(), "{}", strings::USAGE);
         return ExitCode::FAILURE;
     }
     let Ok(ready) = ready.map(|name| readiness(&socket, name)).transpose() else {
-        eprintln!("{}", strings::READY_ERROR);
+        let _ = writeln!(io::stderr(), "{}", strings::READY_ERROR);
         return ExitCode::FAILURE;
     };
     let state = match mode {
@@ -82,7 +82,7 @@ fn main() -> ExitCode {
     };
     let endpoint = if ready.is_some() {
         let Ok(endpoint) = session::Endpoint::launched(socket, notice) else {
-            eprintln!("{}", strings::BAD_LAUNCHER);
+            let _ = writeln!(io::stderr(), "{}", strings::BAD_LAUNCHER);
             return ExitCode::FAILURE;
         };
         endpoint
@@ -143,7 +143,7 @@ fn main() -> ExitCode {
         );
         cx.spawn(async move |_| {
             if let Err(error) = opened.await {
-                eprintln!("{}: {error:#}", strings::WINDOW_ERROR);
+                let _ = writeln!(io::stderr(), "{}: {error:#}", strings::WINDOW_ERROR);
                 std::process::exit(1);
             }
             if let Some(mut file) = ready {
@@ -153,7 +153,7 @@ fn main() -> ExitCode {
                 if !matches!(initial, Ok(ref v) if matches!(v.status,State::Connected))
                     || file.write_all(&[1]).is_err()
                 {
-                    eprintln!("{}", strings::READY_ERROR);
+                    let _ = writeln!(io::stderr(), "{}", strings::READY_ERROR);
                     std::process::exit(1);
                 }
             }

@@ -6,10 +6,12 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"slices"
 	"strings"
+	"syscall"
 	"time"
 
 	agentcmd "github.com/kieranajp/qrouton/cmd/agent"
@@ -102,7 +104,27 @@ func launchDesktop(c *cli.Context, start startDesktop) error {
 	if err != nil {
 		return err
 	}
-	return workbench.WithLaunchLock(func() error { return openLocked(reference, prompt, start) })
+	err = workbench.WithLaunchLock(func() error { return openLocked(reference, prompt, start) })
+	return launchError(err)
+}
+
+func launchError(err error) error {
+	var path *os.PathError
+	if !errors.As(err, &path) {
+		return err
+	}
+	dir := filepath.Dir(path.Path)
+	if path.Op == "mkdir" {
+		dir = path.Path
+	}
+	switch {
+	case errors.Is(path, syscall.EDQUOT):
+		return &storageError{fmt.Sprintf(launchQuotaFormat, dir), err}
+	case errors.Is(path, syscall.ENOSPC):
+		return &storageError{fmt.Sprintf(launchFullFormat, dir), err}
+	default:
+		return err
+	}
 }
 
 // offeredTicket is the ticket this invocation is opening on, canonical and ready
@@ -184,10 +206,17 @@ func takeRunning(ticket, interactive bool) (workbench.Discovery, workbench.Launc
 	if answer.Replaced {
 		discovery = discoverProcess()
 	}
-	for _, note := range answer.Notes {
-		fmt.Fprintln(os.Stderr, logPrefix, note)
-	}
+	reportLaunchNotes(os.Stderr, answer.Notes)
 	return discovery, answer, nil
+}
+
+func reportLaunchNotes(out io.Writer, notes []string) {
+	for i, note := range notes {
+		if note == legacyOlderBuildNotice {
+			notes[i] = olderBuildNotice
+		}
+		fmt.Fprintln(out, logPrefix, notes[i])
+	}
 }
 
 // freshDaemon is a daemon to start where none is running.

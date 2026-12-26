@@ -3,6 +3,7 @@ package launch
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"os/exec"
@@ -99,6 +100,9 @@ func detachWindow(socket string, env []string, log string, timeout time.Duration
 	}
 	defer os.Remove(file.Name())
 	defer file.Close()
+	if err := checkWritable(file); err != nil {
+		return err
+	}
 	name := filepath.Base(file.Name())
 	return detach(context.Background(), argv(name), env, file.Name(), log, timeout, readyInterval, func(path string) bool {
 		info, err := file.Stat()
@@ -127,6 +131,24 @@ func (s WorkbenchSpec) WindowReady() error {
 	return err
 }
 
+// Creating an empty file can succeed even when quota prevents the first write.
+func checkWritable(file *os.File) error {
+	if _, err := file.WriteAt([]byte{0}, 0); err != nil {
+		return err
+	}
+	return file.Truncate(0)
+}
+
+func probeLogDirectory(log string) error {
+	file, err := os.CreateTemp(filepath.Dir(log), ".probe-")
+	if err != nil {
+		return err
+	}
+	defer os.Remove(file.Name())
+	defer file.Close()
+	return checkWritable(file)
+}
+
 func detach(ctx context.Context, argv, env []string, socket, log string, timeout, interval time.Duration,
 	ready func(string) bool,
 ) error {
@@ -138,6 +160,10 @@ func detach(ctx context.Context, argv, env []string, socket, log string, timeout
 		return err
 	}
 	defer file.Close()
+
+	if err := checkWritable(file); err != nil {
+		return err
+	}
 
 	cmd := exec.Command(argv[0], argv[1:]...)
 	cmd.Env = env
@@ -160,6 +186,16 @@ func detach(ctx context.Context, argv, env []string, socket, log string, timeout
 		// id is the kernel's to hand to somebody else, so only a live one is signalled.
 		if cmd.Process != nil && !reaped.Load() {
 			killProcessGroup(cmd.Process.Pid)
+		}
+		info, statErr := file.Stat()
+		if statErr != nil {
+			return err
+		}
+		if info.Size() == 0 {
+			if probe := probeLogDirectory(log); errors.Is(probe, syscall.ENOSPC) || errors.Is(probe, syscall.EDQUOT) {
+				return errors.Join(err, probe)
+			}
+			return err
 		}
 		return fmt.Errorf(workbenchFailureFormat, err, log)
 	}

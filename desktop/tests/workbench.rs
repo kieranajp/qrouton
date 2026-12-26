@@ -1787,3 +1787,20 @@ fn raw_socket_arguments_cannot_open_an_unlaunched_desktop() {
         );
     }
 }
+
+#[cfg(target_os = "linux")]
+#[test]
+fn startup_with_full_stderr_returns_failure_without_panicking() {
+    let dir = tempfile::tempdir().unwrap();
+    let full = std::fs::File::options()
+        .write(true)
+        .open("/dev/full")
+        .unwrap();
+    let status = std::process::Command::new(env!("CARGO_BIN_EXE_qrouton-gpui"))
+        .arg(dir.path().join("host.grpc"))
+        .args(["window-1", "--start", ""])
+        .stderr(full)
+        .status()
+        .unwrap();
+    assert_eq!(status.code(), Some(1));
+}

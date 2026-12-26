@@ -10,3 +10,11 @@ var (
 	errGPUILegacy      = errors.New("this workbench has no published gRPC endpoint, use qrouton --desktop wails")
 	errGPUIBinary      = errors.New("expected a trusted executable qrouton-gpui beside qrouton, run make gpui-build or use --desktop wails")
 )
+
+type storageError struct {
+	message string
+	cause   error
+}
+
+func (e *storageError) Error() string { return e.message }
+func (e *storageError) Unwrap() error { return e.cause }

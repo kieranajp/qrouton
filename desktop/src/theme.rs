@@ -1,6 +1,7 @@
 use gpui::{App, Div, FontFeatures, FontWeight, Svg, div, font, prelude::*, rgb, svg};
 use std::{
     borrow::Cow,
+    io::{self, Write},
     sync::{LazyLock, OnceLock},
 };
 
@@ -83,11 +84,14 @@ pub fn install_fonts(cx: &App) {
             .map(|(_, _, file)| Cow::Borrowed(*file))
             .collect();
         if let Err(error) = system.add_fonts(files) {
-            eprintln!("Couldn’t load {name}, using {fallback}: {error}");
+            let _ = writeln!(
+                io::stderr(),
+                "Couldn’t load {name}, using {fallback}: {error}"
+            );
             return fallback;
         }
         if !resolves(name) {
-            eprintln!("Couldn’t resolve {name}, using {fallback}");
+            let _ = writeln!(io::stderr(), "Couldn’t resolve {name}, using {fallback}");
             return fallback;
         }
         name
