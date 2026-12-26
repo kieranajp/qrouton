@@ -17,7 +17,7 @@ mod picker;
 pub mod platform;
 pub mod session;
 mod session_menu;
-mod settings;
+pub mod settings;
 mod setup;
 mod shortcuts;
 pub mod strings;

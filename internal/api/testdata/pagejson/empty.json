@@ -891,6 +891,7 @@
   "SettingsServiceRelaunchRequest": {},
   "SettingsServiceRelaunchResponse": {},
   "SettingsServiceSaveRequest": {
+    "baseline": null,
     "input": null
   },
   "SettingsServiceSaveResponse": {
@@ -906,6 +907,7 @@
     "root": "",
     "runners": [],
     "stickers": [],
+    "supportsBaseline": false,
     "thoughts": null,
     "uiScale": 0,
     "uiScaleSteps": []

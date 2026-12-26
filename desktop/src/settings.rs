@@ -86,7 +86,7 @@ impl Workbench {
     }
 }
 
-fn input_from(view: &v1::SettingsView) -> v1::SettingsInput {
+pub fn input_from(view: &v1::SettingsView) -> v1::SettingsInput {
     v1::SettingsInput {
         orgs: view.orgs.clone(),
         root: view.root.clone(),
@@ -125,6 +125,31 @@ fn merge(
     Ok(fresh)
 }
 
+pub async fn save_changes(
+    rpc: Rpc,
+    base: &v1::SettingsView,
+    draft: &v1::SettingsInput,
+) -> Result<(bool, v1::SettingsView), tonic::Status> {
+    let original = input_from(base);
+    let (input, baseline) = if base.supports_baseline {
+        (draft.clone(), Some(original))
+    } else {
+        let fresh = load(rpc.clone()).await?;
+        (merge(input_from(&fresh), original, draft.clone())?, None)
+    };
+    let saved = SettingsServiceClient::new(rpc.channel.clone())
+        .save(rpc.identity.request(v1::SettingsServiceSaveRequest {
+            input: Some(input),
+            baseline,
+        }))
+        .await?
+        .into_inner();
+    Ok((
+        saved.result.is_some_and(|r| r.restart_required),
+        load(rpc).await?,
+    ))
+}
+
 struct Shared {
     name: Entity<Input>,
     path: Entity<Input>,
@@ -138,6 +163,7 @@ struct Sticker {
 }
 struct Form {
     base: v1::SettingsView,
+    save_error: Option<String>,
     root: Entity<Input>,
     thoughts: Entity<Input>,
     editor: Entity<Input>,
@@ -162,6 +188,7 @@ impl Form {
             .map(|s| Sticker::new(s.clone(), cx))
             .collect();
         Self {
+            save_error: None,
             root: text("Sessions folder", base.root.clone(), cx),
             thoughts: text("Use the default folder", thoughts.default_root, cx),
             editor: text("Your $VISUAL or $EDITOR", base.editor.clone(), cx),
@@ -177,6 +204,23 @@ impl Form {
             base,
         }
     }
+    fn saved(
+        &mut self,
+        result: Result<(bool, v1::SettingsView), String>,
+        cx: &mut App,
+    ) -> Option<bool> {
+        match result {
+            Err(error) => {
+                self.save_error = Some(error);
+                None
+            }
+            Ok((restart, view)) => {
+                *self = Self::new(view, cx);
+                Some(restart)
+            }
+        }
+    }
+
     fn draft(&self, cx: &App) -> v1::SettingsInput {
         let get = |input: &Entity<Input>| input.read(cx).text().to_owned();
         v1::SettingsInput {
@@ -329,6 +373,9 @@ impl Settings {
             return;
         }
         self.message.clear();
+        if let Some(f) = &mut self.form {
+            f.save_error = None;
+        }
         self.busy = true;
         request(cx, &self.rpc, load, |this, r, cx| {
             this.busy = false;
@@ -342,38 +389,23 @@ impl Settings {
         if self.busy {
             return;
         }
-        let Some(f) = &self.form else { return };
-        let base = input_from(&f.base);
+        let Some(f) = &mut self.form else { return };
+        f.save_error = None;
+        let base = f.base.clone();
         let draft = f.draft(cx);
         self.busy = true;
         self.message = "Saving…".into();
         request(
             cx,
             &self.rpc,
-            |rpc| async move {
-                let fresh = load(rpc.clone()).await?;
-                let input = merge(input_from(&fresh), base, draft)?;
-                let saved = SettingsServiceClient::new(rpc.channel.clone())
-                    .save(
-                        rpc.identity
-                            .request(v1::SettingsServiceSaveRequest { input: Some(input) }),
-                    )
-                    .await?
-                    .into_inner();
-                Ok((
-                    saved.result.is_some_and(|r| r.restart_required),
-                    load(rpc).await?,
-                ))
-            },
+            |rpc| async move { save_changes(rpc, &base, &draft).await },
             |this, r, cx| {
                 this.busy = false;
-                match r {
-                    Err(e) => this.message = e,
-                    Ok((restart, view)) => {
-                        this.restart = restart;
-                        this.message = "Saved".into();
-                        this.form = Some(Form::new(view, cx));
-                    }
+                if let Some(restart) = this.form.as_mut().and_then(|f| f.saved(r, cx)) {
+                    this.restart = restart;
+                    this.message = "Saved".into();
+                } else {
+                    this.message.clear();
                 }
             },
         );
@@ -941,7 +973,14 @@ impl Render for Settings {
                 row()
                     .flex_none()
                     .p(units(18.))
-                    .child(small().flex_1().child(self.message.clone()))
+                    .child(
+                        small().flex_1().child(
+                            self.form
+                                .as_ref()
+                                .and_then(|f| f.save_error.clone())
+                                .unwrap_or_else(|| self.message.clone()),
+                        ),
+                    )
                     .when(!self.busy && self.rpc.active(), |d| {
                         d.child(
                             Control::button(
@@ -986,6 +1025,34 @@ impl Render for Settings {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[gpui::test]
+    fn conflicting_save_keeps_the_edited_field_and_original_until_reload(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        cx.update(|cx| {
+            let mut form = Form::new(
+                v1::SettingsView {
+                    editor: "vim".into(),
+                    ..Default::default()
+                },
+                cx,
+            );
+            form.editor
+                .update(cx, |field, cx| field.set("zed".into(), cx));
+            assert_eq!(form.saved(Err("Reload Settings".into()), cx), None);
+            assert_eq!(form.draft(cx).editor, "zed");
+            assert_eq!(form.base.editor, "vim");
+            assert_eq!(form.save_error.as_deref(), Some("Reload Settings"));
+            let latest = v1::SettingsView {
+                editor: "code".into(),
+                ..Default::default()
+            };
+            form = Form::new(latest, cx);
+            assert_eq!(form.draft(cx).editor, "code");
+            assert!(form.save_error.is_none());
+        });
+    }
+
     #[test]
     fn changing_chime_keeps_another_windows_zoom_and_folders() {
         let base = v1::SettingsInput {

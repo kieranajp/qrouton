@@ -206,20 +206,18 @@ func TestChangedRootHoldsTheConfigWriterUntilTheSuccessorIsReady(t *testing.T) {
 	if disk := savedConfig(t); disk.Root != newRoot || !disk.Welcomed || !reflect.DeepEqual(disk.Orgs, []string{"first"}) {
 		t.Fatalf("disk before successor readiness = %+v", disk)
 	}
-	secondValidated := make(chan struct{})
+	secondStarted := make(chan struct{})
 	secondDone := make(chan error, 1)
-	settings := testSettings(t, cfg, func([]string) error {
-		close(secondValidated)
-		return nil
-	}, nil, nil)
+	settings := testSettings(t, cfg, nil, nil, nil)
 	go func() {
+		close(secondStarted)
 		_, err := settings.Save(&qroutonv1.SettingsInput{
 			Orgs: []string{"second"}, Root: oldRoot, Editor: "code",
 			Stickers: stickerMessages(defaultStickers()),
 		})
 		secondDone <- err
 	}()
-	<-secondValidated
+	<-secondStarted
 	requireBlocked(t, secondDone, "queued Settings writer")
 	if disk := savedConfig(t); disk.Root != newRoot || !disk.Welcomed || !reflect.DeepEqual(disk.Orgs, []string{"first"}) {
 		t.Fatalf("queued writer changed disk before successor readiness: %+v", disk)

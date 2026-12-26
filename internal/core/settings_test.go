@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -585,18 +586,20 @@ func TestSaveConfigSerializesOverlappingWritersThroughDiskAndLiveState(t *testin
 	errs := make(chan error, 2)
 
 	go func() {
-		err := saveConfig(cfg, "", func(next, live *config.Config) {
+		err := saveConfig(cfg, "", func(next, live *config.Config) error {
 			close(firstEntered)
 			<-releaseFirst
 			next.Orgs, live.Orgs = []string{"first"}, []string{"first"}
+			return nil
 		}, nil, nil)
 		errs <- err
 	}()
 	<-firstEntered
 	go func() {
 		close(secondStarted)
-		err := saveConfig(cfg, "", func(next, live *config.Config) {
+		err := saveConfig(cfg, "", func(next, live *config.Config) error {
 			next.Orgs, live.Orgs = []string{"second"}, []string{"second"}
+			return nil
 		}, nil, nil)
 		errs <- err
 	}()
@@ -789,11 +792,8 @@ func TestOverlappingSettingsSavesAnnounceOrgsInCommitOrder(t *testing.T) {
 		close(firstEmitting)
 		<-releaseFirst
 	})
-	secondValidated := make(chan struct{})
-	second := testSettings(t, cfg, func([]string) error {
-		close(secondValidated)
-		return nil
-	}, nil, nil)
+	secondStarted := make(chan struct{})
+	second := testSettings(t, cfg, nil, nil, nil)
 	second.events = emitFunc(func(event string, payload any) {
 		if event != orgsChangedName {
 			return
@@ -814,13 +814,14 @@ func TestOverlappingSettingsSavesAnnounceOrgsInCommitOrder(t *testing.T) {
 	<-firstEmitting
 	secondDone := make(chan error, 1)
 	go func() {
+		close(secondStarted)
 		_, err := second.Save(&qroutonv1.SettingsInput{
 			Orgs: []string{"second"}, Root: root, Editor: "code",
 			Stickers: stickerMessages(defaultStickers()),
 		})
 		secondDone <- err
 	}()
-	<-secondValidated
+	<-secondStarted
 	requireBlocked(t, secondDone, "second Settings save")
 	mu.Lock()
 	beforeRelease := append([][]string(nil), announced...)
@@ -1594,5 +1595,126 @@ func TestAReloadHoldsANewRootForAFreshDaemon(t *testing.T) {
 	pending, _, err := s.Reload()
 	if live := cfg.Snapshot(); err != nil || !pending || live.Root != root || !live.Quiet {
 		t.Fatalf("reload = pending %v, %v, with root %q and quiet %v", pending, err, live.Root, live.Quiet)
+	}
+}
+
+func TestConcurrentSettingsMergeDisjointAndIdenticalEditsButRefuseConflictsAtomically(t *testing.T) {
+	for _, kind := range []string{"disjoint", "identical", "conflict"} {
+		for _, reverse := range []bool{false, true} {
+			t.Run(fmt.Sprintf("%s/reverse=%t", kind, reverse), func(t *testing.T) {
+				t.Setenv("QROUTON_ORGS", "")
+				cfg := &config.Config{Root: t.TempDir(), Editor: []string{"vim"}}
+				writeConfigFile(t, cfg)
+				entered, release := make(chan struct{}), make(chan struct{})
+				first := testSettings(t, cfg, func([]string) error { close(entered); <-release; return nil }, nil, nil)
+				second := testSettings(t, cfg, nil, nil, nil)
+				var events []string
+				first.events = emitFunc(func(event string, _ any) { events = append(events, event) })
+				second.events = first.events
+				load := func(s *Settings) *qroutonv1.SettingsInput {
+					v := s.Load()
+					return &qroutonv1.SettingsInput{Root: v.Root, Editor: v.Editor, Orgs: v.Orgs, Stickers: v.Stickers, UiScale: v.UiScale, Chime: v.Chime, Thoughts: &qroutonv1.ThoughtsInput{}}
+				}
+				a, b := load(first), load(second)
+				left, right := proto.CloneOf(a), proto.CloneOf(b)
+				left.Orgs = []string{"team"}
+				right.UiScale = 130
+				if kind != "disjoint" {
+					left.Editor = "zed   {path}"
+					right.Editor = "zed   {path}"
+				}
+				if kind == "conflict" {
+					right.Editor = "code"
+				}
+				if reverse {
+					left, right = right, left
+				}
+				done := make(chan error, 1)
+				go func() { _, err := first.SaveChanges(left, a); done <- err }()
+				select {
+				case <-entered:
+				case err := <-done:
+					t.Fatalf("first writer failed before validation: %v", err)
+				case <-time.After(waitCeiling):
+					t.Fatal("writer stalled")
+				}
+				started := make(chan struct{})
+				other := make(chan error, 1)
+				go func() { close(started); _, err := second.SaveChanges(right, b); other <- err }()
+				<-started
+				close(release)
+				if err := <-done; err != nil {
+					t.Fatal(err)
+				}
+				err := <-other
+				want := proto.CloneOf(left)
+				if want.Editor == "zed   {path}" {
+					want.Editor = "zed {path}"
+				}
+				expected := []string{orgsChangedName, uiScaleName}
+				if reverse {
+					slices.Reverse(expected)
+				}
+				if kind == "conflict" {
+					if !errors.Is(err, ErrSettingsChanged) {
+						t.Fatalf("conflict = %v", err)
+					}
+					expected = expected[:1]
+				} else {
+					if err != nil {
+						t.Fatal(err)
+					}
+					want.Orgs = []string{"team"}
+					want.UiScale = 130
+				}
+				disk, err := config.ReadFile()
+				if err != nil {
+					t.Fatal(err)
+				}
+				if !proto.Equal(settingsInput(disk), want) || !proto.Equal(settingsInput(cfg.Snapshot()), want) || !slices.Equal(events, expected) {
+					t.Fatalf("disk %v, live %v, events %v, want %v and %v", settingsInput(disk), settingsInput(cfg.Snapshot()), events, want, expected)
+				}
+			})
+		}
+	}
+}
+
+func TestSettingsIdenticalStickerAdditionsKeepTheAssignedIDAndDivergentListsConflict(t *testing.T) {
+	cfg := &config.Config{Root: t.TempDir()}
+	writeConfigFile(t, cfg)
+	s := testSettings(t, cfg, nil, nil, nil)
+	base := settingsInput(cfg)
+	draft := proto.CloneOf(base)
+	draft.Stickers = append(draft.Stickers, &qroutonv1.Sticker{Colour: "pink", Symbol: "heart", Label: "Ship"})
+	if _, err := s.SaveChanges(draft, base); err != nil {
+		t.Fatal(err)
+	}
+	assigned := s.Load().Stickers[len(base.Stickers)].Id
+	if _, err := s.SaveChanges(draft, base); err != nil || assigned == "" || draft.Stickers[len(base.Stickers)].Id != "" || s.Load().Stickers[len(base.Stickers)].Id != assigned {
+		t.Fatalf("identical save changed the assigned ID or the draft: %v", err)
+	}
+	draft.Stickers[0].Label = "Different"
+	if _, err := s.SaveChanges(draft, base); !errors.Is(err, ErrSettingsChanged) {
+		t.Fatalf("different list accepted: %v", err)
+	}
+}
+
+func TestSettingsConflictCannotReuseAnExistingStickerIDOrCreateADraftFolder(t *testing.T) {
+	cfg := &config.Config{Root: t.TempDir()}
+	writeConfigFile(t, cfg)
+	s := testSettings(t, cfg, nil, nil, nil)
+	base := settingsInput(cfg)
+	draft := proto.CloneOf(base)
+	draft.Stickers[0].Label = "Renamed"
+	if _, err := s.SaveChanges(draft, base); err != nil {
+		t.Fatal(err)
+	}
+	draft.Stickers[0].Id = ""
+	draft.Root = filepath.Join(t.TempDir(), "unsaved")
+	if _, err := s.SaveChanges(draft, base); !errors.Is(err, ErrSettingsChanged) {
+		t.Fatalf("new sticker reused the existing one: %v", err)
+	}
+	if _, err := os.Stat(draft.Root); !os.IsNotExist(err) {
+		t.Fatalf("refused save created %s: %v", draft.Root, err)
 	}
 }

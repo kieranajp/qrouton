@@ -41,7 +41,7 @@
 {#snippet agents()}<AgentsTab />{/snippet}
 {#snippet advanced()}<AdvancedTab {panel} />{/snippet}
 
-<div class="settings">
+<div class="settings" inert={panel.saving}>
   <nav class="index">
     <h1>Settings</h1>
     <div class="tabs" role="tablist" aria-orientation="vertical" tabindex="-1" onkeydown={key}>

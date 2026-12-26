@@ -391,3 +391,30 @@ test("Agents Sign in disables without a session, deduplicates double-click, and 
   expect(await profileCalls(page, "SignIn")).toEqual([{ method: "SignIn", args: ["claude", "work"] }]);
   await expect(lifesum).toContainText("Signed out");
 });
+
+test("conflicts keep an editable draft and restart saves refresh the next baseline", async ({ page }) => {
+  const editor = page.getByRole("textbox", { name: "Editor command" });
+  const baselines = () => page.evaluate(() => window.settingsFixture.baselines());
+  await page.goto("/tests/settings.html?invalid=conflict");
+  await editor.fill("zed {path}");
+  await page.getByRole("button", { name: "150%" }).click();
+  await page.evaluate(() => window.settingsFixture.announceScale(90));
+  await save(page);
+  await expect(status(page)).toContainText("Reload Settings");
+  await expect(editor).toHaveValue("zed {path}");
+  await expect(editor).toBeEditable();
+  expect((await baselines())[0]).toMatchObject({ editor: "", uiScale: 130 });
+  expect((await saves(page))[0].uiScale).toBe(150);
+
+  await page.goto("/tests/settings.html?restart=1");
+  await open(page, "Folders");
+  await root(page).fill("/moved");
+  await save(page);
+  await open(page, "General");
+  await expect(editor).toHaveValue("updated {path}");
+  await editor.fill("vim {path}");
+  await save(page);
+  await expect.poll(baselines).toHaveLength(2);
+  expect((await baselines())[1].editor).toBe("updated {path}");
+  expect((await saves(page))[1].editor).toBe("vim {path}");
+});

@@ -76,6 +76,7 @@ var (
 	ErrNoVaultRequest         = errors.New("thoughts request carries no query or reference")
 	ErrAnswerTooLarge         = errors.New("document exceeds the workbench size limit")
 	ErrDocumentChanged        = errors.New("the document changed on disk since the pane read it")
+	ErrSettingsChanged        = errors.New("Settings changed elsewhere. Reload Settings and reapply your changes.")
 	ErrNotAnswerable          = errors.New("window is not a spec or an audit")
 	ErrWrongSend              = errors.New("that line is not the one this document sends")
 	ErrNoSuchAsset            = NotFound("no open deck or gallery serves that asset")

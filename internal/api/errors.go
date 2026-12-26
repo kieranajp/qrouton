@@ -68,6 +68,7 @@ var wireErrors = []struct {
 	{core.ErrNoViewport, codes.FailedPrecondition, "NO_VIEWPORT"},
 	{core.ErrAnswerTooLarge, codes.ResourceExhausted, "ANSWER_TOO_LARGE"},
 	{core.ErrDocumentChanged, codes.Aborted, "DOCUMENT_CHANGED"},
+	{core.ErrSettingsChanged, codes.Aborted, "SETTINGS_CHANGED"},
 	{core.ErrWrongSend, codes.InvalidArgument, "WRONG_SEND"},
 	{core.ErrBugReportStale, codes.FailedPrecondition, "BUG_REPORT_STALE"},
 	{core.ErrNoSession, codes.FailedPrecondition, "NO_SESSION"},

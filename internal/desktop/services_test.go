@@ -1576,3 +1576,19 @@ func pageOf(t *testing.T) func(json.RawMessage, error) map[string]any {
 		return got
 	}
 }
+
+func TestSettingsBridgeForwardsBothDraftAndBaselineToRejectAStaleEditor(t *testing.T) {
+	_, in, cfg, _ := settingsCore(t, Options{})
+	bridge := &Settings{settings: in.settings}
+	save := func(editor string) error {
+		body := fmt.Sprintf(`{"input":{"editor":%q,"root":%q},"baseline":{"editor":"code --wait","root":%q}}`, editor, cfg.Root, cfg.Root)
+		_, err := bridge.Save(json.RawMessage(body))
+		return err
+	}
+	if err := save("zed"); err != nil {
+		t.Fatal(err)
+	}
+	if err := save("vim"); !errors.Is(err, core.ErrSettingsChanged) || !slices.Equal(cfg.Snapshot().Editor, []string{"zed"}) {
+		t.Fatalf("stale editor save = %v, live = %v", err, cfg.Snapshot().Editor)
+	}
+}

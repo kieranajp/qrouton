@@ -1539,6 +1539,34 @@ async fn first_run_ticket_ownership_empty_session_clone_retry_roles_and_cleanup(
     .subscribe(&path, None, 0, "", &["window"], true)
     .await
     .unwrap();
+    // A second stale editor draft must reach the daemon and return a conflict.
+    {
+        use qrouton_gpui::settings::{input_from, save_changes};
+        let load = || async {
+            v1::settings_service_client::SettingsServiceClient::new(chan.clone())
+                .load(id.request(v1::SettingsServiceLoadRequest {}))
+                .await
+                .unwrap()
+                .into_inner()
+                .view
+                .unwrap()
+        };
+        let first = load().await;
+        let second = load().await;
+        assert!(second.supports_baseline);
+        let mut original = input_from(&first);
+        original.editor = "code {path}".into();
+        let mut draft = input_from(&second);
+        draft.editor = "zed {path}".into();
+        save_changes(rpc.clone(), &first, &original).await.unwrap();
+        let conflict = save_changes(rpc.clone(), &second, &draft)
+            .await
+            .unwrap_err();
+        assert_eq!(conflict.code(), Code::Aborted);
+        assert!(conflict.message().contains("Reload"));
+        assert!(!conflict.details().is_empty());
+        assert_eq!(load().await.editor, original.editor);
+    }
     let mut workbench = WorkbenchServiceClient::new(chan.clone());
     let mut assembly = AssemblyServiceClient::new(chan.clone());
     let mut other = AssemblyServiceClient::new(peer.channel.clone());
