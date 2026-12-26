@@ -1,0 +1,131 @@
+# Working with sessions
+
+## Start with the issue
+
+Give the session a name or paste a Linear, Asana or GitHub issue link.
+You can also run `qrouton --ticket "$url"` with the issue URL in `url`.
+In the default Wails desktop, **Settings → Advanced** can add qrouton to
+**Work on issue** in Linear Desktop. Opening a ticket opens a window if
+none is attached.
+
+Choose **Open-ended** for a conversation or **Guided (RPI)** for Research →
+Plan → Implement. You can ask the agent to switch to guided later.
+Switching starts a fresh conversation from a written handoff. Save what
+matters before you switch. The [GPUI instructions](../desktop/README.md)
+cover its manual handoff and matching build requirement.
+
+## Add repositories as you go
+
+You can start with no repos. Your first selection must include at least
+one for editing. In Wails, choose **Overview → Add repos** to bring more
+into the session without restarting the conversation.
+
+| Role | Checkout | Use it for |
+| --- | --- | --- |
+| Editing | Session branch from the chosen base, normally the default branch | Changes you want in the diff |
+| Reference | Detached worktree at a pinned commit | Reading a contract or checking a caller |
+
+Each session gets its own worktrees in `src/`. The Git mirrors live under
+`.mirrors/` in the sessions root. Roles describe where the agent may edit.
+Review the [launch permissions](install.md#before-your-first-session) when
+working with sensitive repos.
+
+**Clean up** removes the session files and its worktrees, including
+uncommitted edits. Check each repo and commit or copy anything you want
+to keep first. The branches and separate thoughts folder survive.
+
+## Share research with a team
+
+The session’s `thoughts` link points to a folder for this session. By
+default that folder is under `<sessions root>/thoughts/`. Research, specs
+and plans live under `thoughts/shared/`. qrouton records the author, date,
+session and repo revisions when creating a document. Set `author` in
+`config.json` to override Git’s `user.name`.
+
+To make these documents searchable across machines, use a sync tool that
+keeps complete local files. qrouton reads and writes the local copies.
+
+1. Share a folder such as `~/Sync/thoughts` through [Syncthing](https://syncthing.net/).
+   Enable staggered file versioning to keep older copies after remote edits.
+2. In Wails, open **Settings → Folders**, choose **Add shared folder** and
+   list the GitHub owners whose repos belong there. A new session uses
+   that folder if all its repos map to it. Empty sessions, mixed mappings
+   and missing shared folders fall back to the default.
+3. Relaunch to apply folder changes. Wails offers to move documents that
+   belong elsewhere. Use **Check session placement** to repeat the check
+   after adding more repos.
+   Review the destination before moving. Moving out of a synced folder can
+   delete the copies on teammates’ machines.
+
+**Everyone syncing that folder can read the entire session’s thoughts**,
+including scratch notes and assets. Check where the link points before
+writing private material. Keep one writer per document. qrouton skips
+Syncthing conflict copies. Avoid online-only placeholders that download
+on search and sync clients whose conflict copies look like new documents.
+
+## Rejoin a running session
+
+Closing the desktop leaves agents, shells and command tabs running in
+the daemon. Launch qrouton again and select the session. Closing a shell
+tab itself can stop its process. When a provider has exited, resuming
+depends on the history available to that CLI and account.
+
+You can attach several windows to one daemon. Each terminal has one
+driver. Type, paste or click the terminal to take control at your
+window’s size. Other windows follow that size. The shell and agent can
+have different drivers.
+
+## Upgrade or stop the daemon
+
+Run `qrouton possess status` on the host to see its build and activity.
+This check creates no directories, so it cannot tell you whether it could
+create the sessions folder. It exits with status 1 if no daemon is running.
+
+Launching from a terminal refreshes the environment for future agents and
+reloads `config.json` (normally in `~/.config/qrouton/`). A launch from
+Linear keeps the terminal environment. On a headless host, run
+`qrouton possess` to refresh it.
+
+After an upgrade, launch again when there are no live agents, tab
+processes or session starts. Until then the daemon keeps its current
+build, with a copy for sessions in `~/.cache/qrouton/bin/` by default.
+Changes to the sessions root and thoughts folders also wait for an idle
+daemon. Closing the window alone won’t make a running agent idle.
+
+- `qrouton possess stop` refuses while there is work in progress.
+- **`qrouton possess stop --force` ends every running session on the host,
+  including agents and shells in other windows.** Save work first.
+
+An intentional stop leaves Wails waiting for the next daemon you launch.
+If the local daemon crashes, Wails tries to start a replacement up to
+three times. Inspect the reported failure and run `qrouton possess` to
+diagnose startup. GPUI looks for a published daemon and offers **Retry**.
+
+The private directory `/tmp/qrouton-sock` and its user subdirectory must
+belong to the account running qrouton. Only one account can own that
+directory at a time. If another account owns it, have the owner stop
+their daemon and remove the directory once it is idle. Deleting a live
+socket directory can disconnect every window. For a full filesystem,
+free space on the affected volume and retry.
+
+## Work over SSH
+
+Use Wails for remote sessions. GPUI currently connects locally.
+
+1. [Install the headless build](install.md#linux-without-a-desktop) or
+   the full app on the host. Run `qrouton possess` there as the account
+   that will own the sessions. The SSH relay needs a running daemon.
+2. In Wails choose **This computer** in the title bar and enter an SSH
+   destination, including a host alias if you use one. The new window
+   uses the remote machine’s sessions, repos and accounts.
+3. Use the same control to return. Agents on both machines keep running.
+
+qrouton uses the system `ssh` and its keys, jump hosts and host-key rules.
+It needs no extra listening port. A connection you start can ask for a
+host confirmation, password or passphrase. qrouton never stores the answer.
+If a host key changes unexpectedly, verify it before reconnecting.
+
+A dropped link retries the same host. After a refused sign-in, fix access
+and choose **Retry**. If the relay cannot find the daemon, check
+`qrouton possess status` on that host and confirm that the login shell
+can find `qrouton`.
