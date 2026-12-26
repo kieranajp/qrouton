@@ -2,20 +2,20 @@ use crate::{
     commands::{Copied, Intent, Popup},
     document::Workspace,
     field::Editor,
-    grid::{Selection, grid},
+    grid::Grids,
     input::Composition,
     session::{Action, Choice, ChoiceResult, Commands, Mode, State, View},
     strings,
-    terminal::{Pane, Target},
+    terminal::Target,
     theme::*,
-    ui::{self, Button, Control, SessionContent, Status, Tone},
+    ui::{self, Button, Control},
 };
 use gpui::{
     Animation, AnimationExt, Bounds, ClipboardItem, Context, CursorStyle, Div, EntityInputHandler,
     FocusHandle, MouseButton, Pixels, Point, ScrollHandle, UTF16Selection, Window, div, prelude::*,
     px, rgb,
 };
-use std::{cell::Cell, ops::Range, rc::Rc, sync::Arc};
+use std::{cell::Cell, ops::Range, sync::Arc};
 use tokio::sync::watch;
 
 mod layout;
@@ -27,7 +27,17 @@ pub(crate) struct Pending {
     delay: Option<gpui::Task<()>>,
 }
 
+#[derive(Default, Debug, Clone, Copy)]
+pub struct DrawCounts {
+    pub root: usize,
+    pub rail: usize,
+    pub reader: usize,
+    pub overview: usize,
+    pub terminals: usize,
+}
+
 pub struct Workbench {
+    pub(crate) draws: Cell<DrawCounts>,
     pub(crate) assembly: crate::assembly::Assembly,
     pub(crate) dash: crate::dashboard::Motion,
     pub(crate) setup: Option<gpui::Entity<crate::setup::Setup>>,
@@ -37,16 +47,14 @@ pub struct Workbench {
     #[cfg(target_os = "macos")]
     last_rem: Pixels,
     pub(crate) frame: crate::frame::Frame,
-    pub(crate) session_rows: Vec<SessionContent>,
-    age_timer: Option<gpui::Task<()>>,
+    pub(crate) rail: gpui::Entity<crate::switcher::Rail>,
     pub(crate) view: View,
     last: Option<Arc<View>>,
     pub(crate) commands: Commands,
     pub(crate) focus: FocusHandle,
     pub(crate) navigating: bool,
     pub(crate) held_control: Option<String>,
-    pub(crate) caret: Rc<Cell<Bounds<Pixels>>>,
-    pub(crate) selecting: Option<Selection>,
+    pub(crate) grids: Grids,
     pub(crate) composition: Composition,
     pub(crate) discarded_preedit: bool,
     panes: Preferences,
@@ -62,8 +70,6 @@ pub struct Workbench {
     pub(crate) popup: Option<Popup>,
     pub(crate) switching: Option<Pending>,
     pub(crate) recent_sessions: Vec<String>,
-    pub(crate) edges: ui::SelectionEdges,
-    pub(crate) rail_scroll: ScrollHandle,
     pub(crate) menu_scroll: ScrollHandle,
     pub(crate) menu_focus: ui::MenuFocus,
     pub(crate) menu_origin: Option<FocusHandle>,
@@ -76,6 +82,14 @@ pub struct Workbench {
 }
 
 impl Workbench {
+    pub fn draw_counts(&self) -> DrawCounts {
+        self.draws.get()
+    }
+    pub(crate) fn count_draw(&self, count: impl FnOnce(&mut DrawCounts)) {
+        let mut draws = self.draws.get();
+        count(&mut draws);
+        self.draws.set(draws);
+    }
     pub fn new(
         commands: Commands,
         mut updates: watch::Receiver<Arc<View>>,
@@ -156,16 +170,15 @@ impl Workbench {
             ticket: None,
             todo_session: None,
             frame: Default::default(),
-            session_rows: Vec::new(),
-            age_timer: None,
+            draws: Default::default(),
+            rail: crate::switcher::Rail::new(cx),
             view: View::default(),
             last: None,
             commands,
             focus,
             navigating: false,
             held_control: None,
-            caret: Default::default(),
-            selecting: None,
+            grids: Default::default(),
             composition: Composition::default(),
             discarded_preedit: false,
             panes: Preferences::default(),
@@ -181,8 +194,6 @@ impl Workbench {
             popup: None,
             switching: None,
             recent_sessions: Vec::new(),
-            edges: Default::default(),
-            rail_scroll: Default::default(),
             menu_scroll: Default::default(),
             menu_focus: Default::default(),
             menu_origin: None,
@@ -230,7 +241,9 @@ impl Workbench {
             .as_ref()
             .is_some_and(|last| Arc::ptr_eq(last, &next))
         {
-            cx.notify();
+            if self.switching.is_none() {
+                self.grids.wake(cx);
+            }
             return;
         }
         let connected = matches!(next.status, State::Connected);
@@ -241,21 +254,15 @@ impl Workbench {
         {
             return;
         }
+        self.accept(next, connected, cx);
+    }
+    fn accept(&mut self, next: Arc<View>, connected: bool, cx: &mut Context<Self>) {
         let switched = self.view.chrome.slug != next.chrome.slug;
         if switched && connected {
             let old = &self.view.chrome.slug;
             if !old.is_empty() {
                 self.recent_sessions.retain(|slug| slug != old);
                 self.recent_sessions.push(old.clone());
-            }
-            self.edges.change(old, &next.chrome.slug);
-            if let Some(index) = next
-                .chrome
-                .sessions
-                .iter()
-                .position(|row| row.slug == next.chrome.slug)
-            {
-                self.rail_scroll.scroll_to_item(index);
             }
         }
         let reset =
@@ -270,49 +277,9 @@ impl Workbench {
                 model.refresh(&next.chrome.sessions, previous);
             }
         }
-        if rows_changed
-            || self.view.chrome.stickers != next.chrome.stickers
-            || !Arc::ptr_eq(&self.view.repo_colours, &next.repo_colours)
-        {
-            self.session_rows = SessionContent::prepare(
-                &next.chrome.sessions,
-                &next.chrome.stickers,
-                &next.repo_colours,
-            );
-        }
-        if self.age_timer.is_none()
-            && (next.chrome.slug.is_empty()
-                || !next.tree.nodes.is_empty()
-                || next.chrome.session_summary.is_some()
-                || next.chrome.session_brief.is_some()
-                || next.chrome.sessions.iter().any(|row| row.opened.is_some()))
-        {
-            self.age_timer = Some(cx.spawn(async move |this, cx| {
-                loop {
-                    cx.background_executor()
-                        .timer(std::time::Duration::from_secs(60))
-                        .await;
-                    if this
-                        .update(cx, |this, cx| {
-                            let now = std::time::SystemTime::now();
-                            let mut changed = false;
-                            for row in &mut this.session_rows {
-                                changed |= row.refresh_age(now);
-                            }
-                            if changed
-                                || this.view.chrome.slug.is_empty()
-                                || this.view.selected_kind() == "overview"
-                            {
-                                cx.notify();
-                            }
-                        })
-                        .is_err()
-                    {
-                        break;
-                    }
-                }
-            }));
-        }
+        self.rail.update(cx, |rail, _| {
+            rail.reconcile(&self.view, &next, switched && connected, rows_changed)
+        });
         if reset
             || self.view.tree != next.tree
             || self.view.chrome.stages_live != next.chrome.stages_live
@@ -368,8 +335,18 @@ impl Workbench {
             self.ticket = None;
         }
         self.dash.receive(&self.view, &next);
+        self.grids.sync(&next, reset, cx);
         self.view = next.as_ref().clone();
         self.last = Some(next);
+        self.reconcile_session(reset, connected, changed, cx);
+    }
+    fn reconcile_session(
+        &mut self,
+        reset: bool,
+        connected: bool,
+        changed: bool,
+        cx: &mut Context<Self>,
+    ) {
         if let Some(target) = self.composition.target.as_mut() {
             if let Some(pane) = self
                 .view
@@ -385,7 +362,6 @@ impl Workbench {
         if reset {
             self.panes.end();
             self.dismiss(cx);
-            self.selecting = None;
             self.warning = None;
             self.workspace = Workspace::default();
             self.copied = None;
@@ -580,6 +556,12 @@ impl Workbench {
         }
         cx.notify();
     }
+    pub(crate) fn large(&self) -> bool {
+        self.viewport().large()
+    }
+    pub(crate) fn resizable_rail(&self) -> bool {
+        self.viewport().resizable_rail()
+    }
     fn viewport(&self) -> Viewport {
         Viewport {
             width: self.width,
@@ -663,49 +645,13 @@ impl Workbench {
             && self.confirm.is_none()
             && self.popup.is_none()
     }
-    fn terminal(&self, p: &Pane, cx: &mut Context<Self>) -> Div {
-        let mut body = column().flex_1().bg(rgb(p.ground)).overflow_hidden();
-        if let Some(code) = p.exit {
-            body = body.child(
-                Status(
-                    strings::exit(code),
-                    if code == 0 {
-                        Tone::Success
-                    } else {
-                        Tone::Failure
-                    },
-                )
-                .label()
-                .px_4()
-                .pt_2(),
-            );
-        }
-        body.child(
-            column()
-                .flex_1()
-                .when_else(
-                    p.target.id == self.view.chrome.terminal,
-                    |d| {
-                        if self.viewport().large() {
-                            d.pl(units(22.)).pr(units(18.))
-                        } else {
-                            d.px(units(AGENT_MARGIN))
-                        }
-                    },
-                    |d| d.px(units(16.)),
-                )
-                .py(units(14.))
-                .overflow_hidden()
-                .child(grid(p.clone(), self.typing(&p.target.id), self, cx)),
-        )
-    }
     fn agent(&self, cx: &mut Context<Self>) -> Div {
         let c = &self.view.chrome;
         let width = self.agent_width();
         let title = c
             .sessions
             .iter()
-            .zip(&self.session_rows)
+            .zip(self.rail.read(cx).rows.iter())
             .find(|(s, _)| s.slug == c.slug)
             .map(|(_, row)| row.name.clone())
             .unwrap_or_else(|| c.slug.clone().into());
@@ -881,8 +827,8 @@ impl Workbench {
                 crate::frame::header(bar)
             })
             .children(second);
-        if let Some(p) = self.view.panes.iter().find(|p| p.target.id == c.terminal) {
-            left = left.child(self.terminal(p, cx));
+        if let Some(grid) = self.grids.get(&c.terminal, cx) {
+            left = left.child(grid);
         } else {
             let info = if self.view.mode == Mode::Normal {
                 "No active provider. Use Session Actions to reload the session."
@@ -933,9 +879,7 @@ impl Workbench {
         let room = self.work_width();
         match self.view.selected_kind() {
             "terminal" => {
-                if let Some(p) = self.view.panes.iter().find(|p| p.target.id == selected) {
-                    work = work.child(self.terminal(p, cx));
-                }
+                work = work.children(self.grids.get(selected, cx));
             }
             "document" => {
                 let mut docs = div().flex().flex_1().min_h_0().min_w_0();
@@ -966,6 +910,7 @@ impl Workbench {
 }
 impl Render for Workbench {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        self.count_draw(|counts| counts.root += 1);
         let previous = self.width;
         let old_height = self.height;
         let scale = self.view.scale();
@@ -977,7 +922,6 @@ impl Render for Workbench {
         {
             model.reveal(&self.view.chrome.sessions);
         }
-        self.edges.sample(window, cx.reduce_motion());
         let frame = crate::frame::Frame::read(window, cx);
         #[cfg(target_os = "macos")]
         if window.rem_size() != self.last_rem {
@@ -1022,7 +966,10 @@ impl Render for Workbench {
             }))
             .on_mouse_up_out(
                 MouseButton::Left,
-                cx.listener(|this, _, _, _| this.panes.end()),
+                cx.listener(|this, _, _, cx| {
+                    this.panes.end();
+                    this.grids.release(cx);
+                }),
             )
             .on_mouse_up(
                 MouseButton::Left,
@@ -1044,7 +991,7 @@ impl Render for Workbench {
                         .detach();
                     }
                     this.panes.end();
-                    this.selecting = None;
+                    this.grids.release(cx);
                     if let Some(input) = this.editor.field_mut() {
                         input.field.dragging = false;
                     }
@@ -1143,7 +1090,13 @@ impl Render for Workbench {
                 .flex()
                 .flex_1()
                 .min_h_0()
-                .child(self.rail(self.viewport().resizable_rail(), cx))
+                .child(
+                    div()
+                        .w(units(self.rail_width()))
+                        .flex_none()
+                        .h_full()
+                        .child(layout::pane(&self.rail, window)),
+                )
                 .child(detail),
         );
         if self.discarded_preedit {
@@ -1289,12 +1242,12 @@ impl EntityInputHandler for Workbench {
         range: Range<usize>,
         _: Bounds<Pixels>,
         _: &mut Window,
-        _: &mut Context<Self>,
+        cx: &mut Context<Self>,
     ) -> Option<Bounds<Pixels>> {
         if let Some(input) = self.editor.field() {
             input.field.bounds(range)
         } else {
-            Some(self.caret.get())
+            self.grids.caret(&self.view.active, cx)
         }
     }
     fn character_index_for_point(

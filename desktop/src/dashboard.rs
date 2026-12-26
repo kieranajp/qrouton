@@ -434,9 +434,10 @@ impl Workbench {
         let bind = |control, intent, cx: &mut Context<Self>| {
             self.bind(control, intent, cx).reveal(&self.dash.scroll)
         };
+        let sessions = self.rail.read(cx).rows.clone();
         let by_slug: HashMap<_, _> = rows
             .iter()
-            .zip(&self.session_rows)
+            .zip(sessions.iter())
             .zip(&self.dash.groups)
             .map(|((row, content), group)| (row.slug.as_str(), (row, content, group)))
             .collect();

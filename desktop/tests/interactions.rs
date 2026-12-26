@@ -120,7 +120,7 @@ fn coalesced_screen_wakes_repaint_both_panes_without_losing_grants_or_reviving_a
     output(&mut shell, b"\x1b[48;2;44;55;66mB");
     sender.repaint();
     cx.run_until_parked();
-    assert_eq!(notifications.get(), 1);
+    assert_eq!(notifications.get(), 0);
     cx.update(|window, cx| {
         window.draw(cx).clear(cx);
         for color in [0x0b1621, 0x2c3742] {
@@ -3614,4 +3614,170 @@ fn double_click_selects_all_note_lines_without_dismissing_the_editor(cx: &mut Te
         "ctrl-z"
     });
     assert_eq!(root.read_with(cx, |w, _| w.query().to_owned()), "a\nb");
+}
+
+#[gpui::test]
+fn workbench_draw_measures_coalesced_terminal_wakes_and_session_changes(cx: &mut TestAppContext) {
+    use qrouton_rpc::v1::TerminalOutput;
+    use std::{cell::Cell, rc::Rc, time::Instant};
+    let (root, sender, cx) = setup(cx);
+    cx.simulate_resize(gpui::size(gpui::px(1908.), gpui::px(1030.)));
+    let notifications = Rc::new(Cell::new(0));
+    let count = notifications.clone();
+    let _observe = cx.update(|_, cx| cx.observe(&root, move |_, _| count.set(count.get() + 1)));
+    let draws = |cx: &mut VisualTestContext| root.read_with(cx, |w, _| w.draw_counts());
+    let mut provider = Terminal::new("provider".into(), "one".into(), Size::default());
+    let output = |provider: &mut Terminal, replay| {
+        provider.output(&TerminalOutput {
+            terminal_id: provider.pane.target.id.clone(),
+            lifetime: provider.pane.target.lifetime.clone(),
+            replay,
+            offset: provider.next.unwrap_or_default(),
+            data: b"qrouton\r\n".to_vec(),
+            ..Default::default()
+        })
+    };
+    output(&mut provider, true);
+    let paint = |cx: &mut VisualTestContext| {
+        let start = Instant::now();
+        // GPUI's test dispatcher draws and clears dirty windows before it parks.
+        cx.run_until_parked();
+        start.elapsed().as_micros()
+    };
+    for (sessions, agents, kind, accessible) in [
+        (1, 0, "document", false),
+        (30, 0, "document", false),
+        (200, 0, "document", false),
+        (30, 30, "document", false),
+        (30, 30, "overview", false),
+        (30, 30, "overview", true),
+    ] {
+        if accessible {
+            cx.simulate_accessibility_activation();
+        }
+        sender.send_modify(|v| {
+            v.chrome.sessions = (0..sessions)
+                .map(|i| SessionRow {
+                    slug: if i == 0 {
+                        "first".into()
+                    } else {
+                        format!("session-{i}")
+                    },
+                    ..Default::default()
+                })
+                .collect();
+            v.tree.nodes = (0..agents)
+                .map(|i| AgentNode {
+                    id: i.to_string(),
+                    run: "run".into(),
+                    stage: "plan".into(),
+                    state: "done".into(),
+                    ..Default::default()
+                })
+                .collect();
+            v.surfaces.tabs[0].kind = kind.into();
+            v.surfaces.selected = "plan".into();
+            v.panes[0] = provider.pane.clone();
+            Arc::make_mut(v.documents.get_mut("plan").unwrap()).text = if agents > 0 {
+                "# Long plan\n\n".to_owned() + &"Read and verify the deployment.\n\n".repeat(1000)
+            } else {
+                "# Deployment".into()
+            };
+        });
+        for _ in 0..3 {
+            sender.repaint();
+            paint(cx);
+        }
+        for structural in [false, true] {
+            let start = draws(cx);
+            notifications.set(0);
+            let mut timings = Vec::new();
+            for i in 0..if cfg!(debug_assertions) { 3 } else { 21 } {
+                if structural {
+                    sender.send_modify(|v| v.chrome.sessions[0].name = format!("renamed-{i}"));
+                } else {
+                    output(&mut provider, false);
+                    sender.repaint();
+                }
+                timings.push(paint(cx));
+            }
+            timings.sort_unstable();
+            let end = draws(cx);
+            let sibling = (
+                end.rail - start.rail,
+                end.reader - start.reader,
+                end.overview - start.overview,
+            );
+            println!(
+                "{sessions}/{agents}/{kind} a11y={accessible} structural={structural} n={} us={} ({}..{}) notified={} root={} grids={} rail/reader/overview={sibling:?}",
+                timings.len(),
+                timings[timings.len() / 2],
+                timings[0],
+                timings.last().unwrap(),
+                notifications.get(),
+                end.root - start.root,
+                end.terminals - start.terminals
+            );
+            assert_eq!(end.terminals - start.terminals, timings.len());
+            if structural {
+                assert!(sibling.0 > 0);
+            } else {
+                assert_eq!(notifications.get(), 0);
+                assert_eq!(sibling.0, if accessible { timings.len() } else { 0 });
+            }
+        }
+    }
+}
+
+#[gpui::test]
+fn workbench_draw_preserves_keyboard_switching_before_and_after_accessibility_activation(
+    cx: &mut TestAppContext,
+) {
+    let (root, sender, cx) = setup(cx);
+    for accessibility in [false, true] {
+        if accessibility {
+            cx.simulate_accessibility_activation();
+        }
+        for _ in 0..3 {
+            sender.repaint();
+            cx.run_until_parked();
+        }
+        cx.simulate_keystrokes("f6");
+        if accessibility {
+            assert_eq!(focused(cx), "Switch session");
+        }
+        press(cx, "enter");
+        assert!(root.read_with(cx, |w, _| w.searching()));
+        cx.simulate_keystrokes("escape");
+        assert!(!root.read_with(cx, |w, _| w.searching()));
+    }
+}
+
+#[gpui::test]
+fn outside_release_or_pressing_another_grid_stops_the_previous_drag(cx: &mut TestAppContext) {
+    use gpui::{MouseButton::Left, point, px};
+    let (_, sender, cx) = running_job(cx);
+    let screen = sender.0.borrow().panes[0].screen.clone();
+    let start = cx.debug_bounds("grid-provider").unwrap().center();
+    let job = cx.debug_bounds("grid-job").unwrap().center();
+    let end = point(start.x + px(56.), start.y);
+    for outside in [true, false] {
+        cx.simulate_mouse_down(start, Left, Default::default());
+        if outside {
+            cx.simulate_mouse_up(point(px(-4.), px(-4.)), Left, Default::default());
+        } else {
+            cx.simulate_mouse_down(job, Left, Default::default());
+        }
+        cx.simulate_mouse_move(end, Some(Left), Default::default());
+        let empty = screen
+            .lock()
+            .unwrap()
+            .term
+            .selection
+            .as_ref()
+            .unwrap()
+            .is_empty();
+        assert!(empty, "outside release={outside}");
+        cx.simulate_mouse_up(end, Left, Default::default());
+    }
 }

@@ -140,6 +140,7 @@ impl Workbench {
         compact: bool,
         cx: &mut Context<Self>,
     ) -> impl IntoElement + use<> {
+        self.count_draw(|counts| counts.overview += 1);
         let chrome = &self.view.chrome;
         let tree = &self.view.tree;
         let mut body = column()

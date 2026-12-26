@@ -155,6 +155,18 @@ pub(crate) enum Intent {
 }
 
 impl Workbench {
+    pub(crate) fn accepts_grid(&self, epoch: u64, selection: u64, target: &Target) -> bool {
+        self.view.epoch == epoch
+            && self.view.selection == selection
+            && self.layer() == Layer::Workbench
+            && self.switching.is_none()
+            && !self.form_open()
+            && !self.composing()
+            && (target.id == self.view.chrome.terminal
+                || self.view.selected_tab() == Some(target.id.as_str()))
+            && self.view.panes.iter().any(|pane| pane.target == *target)
+    }
+
     pub(crate) fn layer(&self) -> Layer {
         if self.popup.is_some() {
             Layer::Menu

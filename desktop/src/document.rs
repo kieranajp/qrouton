@@ -615,6 +615,7 @@ impl Workbench {
             })
     }
     pub(crate) fn document(&self, id: &str, compact: bool, cx: &mut Context<Self>) -> Div {
+        self.count_draw(|counts| counts.reader += 1);
         let Some(reader) = self.workspace.readers.get(id) else {
             return div().flex_1().min_w_0().p_4().child(
                 self.view.document_errors.get(id).map_or_else(

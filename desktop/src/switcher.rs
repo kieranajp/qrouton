@@ -2,9 +2,11 @@ pub(crate) mod search;
 use crate::{
     commands::{Intent, Layer},
     field::Editor,
+    session::View,
     strings,
     theme::*,
     ui::{ActionIcon, Control, KeySize, OptionRow},
+    ui::{SelectionEdges, SessionContent},
     window::{Divider, Workbench},
 };
 use gpui::{Context, Div, Role, prelude::*, rgb};
@@ -126,22 +128,113 @@ impl Switcher {
     }
 }
 
+pub(crate) struct Rail {
+    owner: gpui::WeakEntity<Workbench>,
+    pub(crate) rows: std::rc::Rc<[SessionContent]>,
+    scroll: gpui::ScrollHandle,
+    edges: SelectionEdges,
+}
+
+impl Rail {
+    pub fn new(cx: &mut Context<Workbench>) -> gpui::Entity<Self> {
+        let main = cx.entity();
+        cx.new(move |cx: &mut Context<Self>| {
+            cx.observe(&main, |_, _, cx| cx.notify()).detach();
+            cx.spawn(async move |this, cx| {
+                loop {
+                    cx.background_executor()
+                        .timer(std::time::Duration::from_secs(60))
+                        .await;
+                    if this.update(cx, |rail, cx| rail.tick(cx)).is_err() {
+                        break;
+                    }
+                }
+            })
+            .detach();
+            Self {
+                owner: main.downgrade(),
+                rows: Default::default(),
+                scroll: Default::default(),
+                edges: Default::default(),
+            }
+        })
+    }
+
+    pub fn reconcile(&mut self, old: &View, next: &View, switched: bool, rows_changed: bool) {
+        if switched {
+            self.edges.change(&old.chrome.slug, &next.chrome.slug);
+            if let Some(index) = next
+                .chrome
+                .sessions
+                .iter()
+                .position(|row| row.slug == next.chrome.slug)
+            {
+                self.scroll.scroll_to_item(index);
+            }
+        }
+        if rows_changed
+            || old.chrome.stickers != next.chrome.stickers
+            || !std::sync::Arc::ptr_eq(&old.repo_colours, &next.repo_colours)
+        {
+            self.rows = SessionContent::prepare(
+                &next.chrome.sessions,
+                &next.chrome.stickers,
+                &next.repo_colours,
+            )
+            .into();
+        }
+    }
+
+    fn tick(&mut self, cx: &mut Context<Self>) {
+        let now = std::time::SystemTime::now();
+        let mut changed = false;
+        if let Some(rows) = std::rc::Rc::get_mut(&mut self.rows) {
+            for row in rows {
+                changed |= row.refresh_age(now);
+            }
+        }
+        if changed {
+            cx.notify();
+        }
+        if let Some(entity) = self.owner.upgrade() {
+            let main = entity.read(cx);
+            if main.view.chrome.slug.is_empty()
+                || main.view.selected_kind() == "overview"
+                || (changed && main.editor.switcher().is_some())
+            {
+                gpui::App::notify(cx, entity.entity_id());
+            }
+        }
+    }
+}
+
+impl Render for Rail {
+    fn render(&mut self, window: &mut gpui::Window, cx: &mut Context<Self>) -> impl IntoElement {
+        self.edges.sample(window, cx.reduce_motion());
+        self.owner
+            .update(cx, |main, cx| {
+                main.rail_body(self, main.resizable_rail(), cx)
+            })
+            .unwrap_or_else(|_| column())
+    }
+}
 impl Workbench {
-    pub(crate) fn rail(&self, resizable: bool, cx: &mut Context<Self>) -> Div {
+    fn rail_body(&self, rail: &Rail, resizable: bool, cx: &mut Context<Self>) -> Div {
+        self.count_draw(|counts| counts.rail += 1);
         let wide = self.wide_rail();
         let chrome = &self.view.chrome;
         let mut list = column()
             .id("sessions")
             .role(Role::Group)
             .aria_label(strings::SESSIONS)
-            .track_scroll(&self.rail_scroll)
+            .track_scroll(&rail.scroll)
             .flex_1()
             .gap(units(ROW_GAP))
             .px(units(RING_OFFSET))
             .py(units(RING_OFFSET))
             .overflow_y_scroll();
         let narrow = wide && self.rail_width() < 220.;
-        for (session, content) in chrome.sessions.iter().zip(&self.session_rows) {
+        for (session, content) in chrome.sessions.iter().zip(rail.rows.iter()) {
             let slug = session.slug.clone();
             let item = Control::rail_item(
                 format!("session-{slug}"),
@@ -149,7 +242,7 @@ impl Workbench {
                 slug == chrome.slug,
                 wide,
                 narrow,
-                self.edges.depth(&slug, slug == chrome.slug),
+                rail.edges.depth(&slug, slug == chrome.slug),
                 self.editor.switcher().is_none() && self.opening(&slug),
             );
             list = list.child(
@@ -166,7 +259,7 @@ impl Workbench {
                             }
                         },
                     ))
-                    .reveal(&self.rail_scroll),
+                    .reveal(&rail.scroll),
             );
         }
         let size = if wide {
@@ -219,7 +312,7 @@ impl Workbench {
         );
         column()
             .flex_none()
-            .w(units(self.rail_width()))
+            .size_full()
             .bg(rgb(RAIL))
             .pb(units(13.))
             .when(native && !wide, |d| {
@@ -311,6 +404,7 @@ impl Workbench {
                     .child(summary.clone()),
             );
         }
+        let rows = self.rail.read(cx).rows.clone();
         for (i, hit) in model.results.iter().enumerate() {
             let slug = hit
                 .session
@@ -320,7 +414,7 @@ impl Workbench {
             let item = Control::option(
                 format!("option-{slug}"),
                 OptionRow {
-                    session: hit.session.map(|j| &self.session_rows[j]),
+                    session: hit.session.map(|j| &rows[j]),
                     hit,
                     current,
                     selected: Some(i) == selected,

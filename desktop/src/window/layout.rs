@@ -1,3 +1,18 @@
+pub(super) fn pane<T: gpui::Render + 'static>(
+    view: &gpui::Entity<T>,
+    window: &gpui::Window,
+) -> gpui::AnyElement {
+    use gpui::{IntoElement, Styled};
+    // GPUI rebuilds the accessibility tree from fresh paint callbacks each frame.
+    if window.is_a11y_active() {
+        view.clone().into_any_element()
+    } else {
+        view.clone()
+            .cached(gpui::StyleRefinement::default().size_full())
+            .into_any_element()
+    }
+}
+
 pub(super) const DIVIDER: f32 = 4.;
 pub(super) const WORK_RIGHT: f32 = 8.;
 pub(super) const COMPARISON: f32 = 620.;

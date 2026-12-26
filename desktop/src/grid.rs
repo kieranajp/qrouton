@@ -12,7 +12,9 @@ use gpui::{
 };
 use std::{cell::Cell, rc::Rc};
 
-use crate::theme::{TERMINAL, mono_font, pixels};
+use crate::strings;
+use crate::theme::*;
+use crate::ui::{Status, Tone};
 
 #[derive(Clone, Copy, Default)]
 struct Layout {
@@ -185,143 +187,280 @@ impl Selection {
     }
 }
 
-pub fn grid(
-    pane: Pane,
-    typing: bool,
-    workbench: &Workbench,
-    cx: &mut Context<Workbench>,
-) -> impl IntoElement + use<> {
-    let layout = Rc::new(Cell::new(Layout::default()));
-    let down = layout.clone();
-    let drag = layout.clone();
-    let commands = workbench.commands.clone();
-    let handle = workbench.focus.clone();
-    let entity = cx.entity();
-    let target = pane.target.clone();
-    let menu_target = target.clone();
-    let selecting_target = target.clone();
-    let up_target = target.clone();
-    let take = pane.ready() && !pane.writable();
-    let input = typing && pane.accepts_input();
-    let screen = pane.screen.clone();
-    let selecting = screen.clone();
-    let scrolling = screen.clone();
-    let scroll_layout = layout.clone();
-    let caret = workbench.caret.clone();
-    div()
-        .debug_selector(|| format!("grid-{}", target.id))
-        .id(format!("grid-{}", target.id))
-        .flex_1()
-        .min_h_0()
-        .overflow_hidden()
-        .bg(rgb(pane.ground))
-        .cursor(CursorStyle::IBeam)
-        .on_mouse_down(
-            MouseButton::Left,
-            cx.listener(move |this, e: &gpui::MouseDownEvent, window, cx| {
-                if this.composing() {
-                    return;
-                }
-                this.activate(target.clone(), window, cx);
-                let (col, row) = down.get().cell(e.position);
-                screen.lock().unwrap().select(col, row, true);
-                this.selecting = Some(Selection {
-                    target: target.clone(),
-                    click: (take && !e.modifiers.modified()).then_some(e.position),
-                });
-                cx.notify();
-            }),
-        )
-        .on_mouse_down(
-            MouseButton::Right,
-            cx.listener(move |this, e: &gpui::MouseDownEvent, _, cx| {
-                use crate::commands::{Address, Destination, Popup};
-                if this.composing() {
-                    return;
-                }
-                let target = Destination::Terminal(menu_target.clone());
-                this.menu_origin = None;
-                this.menu_scroll = Default::default();
-                this.popup = Some(Popup::Edit(e.position, Address::new(&this.view, target)));
-                cx.notify();
-            }),
-        )
-        .on_mouse_move(cx.listener(move |this, e: &gpui::MouseMoveEvent, _, cx| {
-            if e.pressed_button == Some(MouseButton::Left)
-                && let Some(selection) = &mut this.selecting
-                && selection.target == selecting_target
-                && !selection.still(e.position)
-            {
-                selection.click = None;
-                let (col, row) = drag.get().cell(e.position);
-                selecting.lock().unwrap().select(col, row, false);
-                cx.notify();
-            }
-        }))
-        .on_mouse_up(
-            MouseButton::Left,
-            cx.listener(move |this, e: &gpui::MouseUpEvent, _, cx| {
-                if !e.modifiers.modified()
-                    && let Some(selection) = this.selecting.take()
-                    && selection.target == up_target
-                    && selection.still(e.position)
-                    && this.view.panes.iter().any(|pane| {
-                        pane.target == up_target
-                            && pane
-                                .screen
-                                .lock()
-                                .unwrap()
-                                .term
-                                .selection
-                                .as_ref()
-                                .is_none_or(|s| s.is_empty())
+#[derive(Default)]
+pub(crate) struct Grids(Vec<gpui::Entity<Grid>>);
+impl Grids {
+    pub fn sync(&mut self, next: &crate::session::View, reset: bool, cx: &mut Context<Workbench>) {
+        if reset {
+            self.0.clear();
+        }
+        let shell = next
+            .selected_tab()
+            .filter(|_| next.selected_kind() == "terminal");
+        let visible = next.panes.iter().filter(|p| {
+            !next.chrome.slug.is_empty()
+                && matches!(next.status, crate::session::State::Connected)
+                && (p.target.id == next.chrome.terminal || Some(p.target.id.as_str()) == shell)
+        });
+        let owner = cx.weak_entity();
+        self.0 = visible
+            .map(|p| {
+                if let Some(grid) = self.0.iter().find(|grid| {
+                    let t = &grid.read(cx).target;
+                    t.id == p.target.id && t.lifetime == p.target.lifetime
+                }) {
+                    if grid.read(cx).target != p.target {
+                        grid.update(cx, |g, _| {
+                            g.selection.take();
+                            g.target.clone_from(&p.target);
+                        });
+                    }
+                    grid.clone()
+                } else {
+                    cx.new(|_| Grid {
+                        owner: owner.clone(),
+                        target: p.target.clone(),
+                        layout: Default::default(),
+                        caret: Default::default(),
+                        selection: Default::default(),
                     })
-                {
-                    this.dispatch(Action::Click(up_target.clone()), cx);
                 }
-            }),
-        )
-        .on_scroll(cx.listener(move |this, e: &gpui::ScrollEvent, _, cx| {
-            if let Some(selection) = &mut this.selecting {
-                selection.click = None;
-            }
-            let height = scroll_layout.get().height;
-            let delta = e.delta.pixel_delta(height * 3.).y / height;
-            if delta != 0. {
-                scrolling
-                    .lock()
-                    .unwrap()
-                    .scroll(Scroll::Delta((delta.abs().ceil() * delta.signum()) as i32));
-                cx.notify();
-            }
-        }))
-        .child(
-            canvas(
-                |_, _, _| (),
-                move |bounds, _, window, cx| {
-                    let natural = Layout::measure(bounds, window);
-                    let size = natural.capacity(bounds);
-                    if pane.writable() {
-                        commands.resize(pane.target.clone(), size);
-                    } else {
-                        pane.screen.lock().unwrap().fit(size);
-                    }
-                    layout.set(if pane.writable() {
-                        natural
-                    } else {
-                        natural.observing(bounds, pane.screen.lock().unwrap().size)
-                    });
-                    let cursor = paint(&pane, input, bounds, layout.get(), window, cx);
-                    if input {
-                        caret.set(cursor);
-                        window.handle_input(&handle, ElementInputHandler::new(bounds, entity), cx);
-                    }
-                },
-            )
-            .size_full(),
-        )
+            })
+            .collect();
+    }
+    pub fn get(&self, id: &str, cx: &App) -> Option<gpui::Entity<Grid>> {
+        self.0
+            .iter()
+            .find(|grid| grid.read(cx).target.id == id)
+            .cloned()
+    }
+    pub fn caret(&self, id: &str, cx: &App) -> Option<Bounds<Pixels>> {
+        Some(self.get(id, cx)?.read(cx).caret.get())
+    }
+    pub fn release(&self, cx: &App) {
+        for grid in &self.0 {
+            grid.read(cx).selection.take();
+        }
+    }
+    pub fn wake(&self, cx: &mut App) {
+        for grid in &self.0 {
+            cx.notify(grid.entity_id());
+        }
+    }
+}
+pub(crate) struct Grid {
+    owner: gpui::WeakEntity<Workbench>,
+    target: Target,
+    layout: Rc<Cell<Layout>>,
+    caret: Rc<Cell<Bounds<Pixels>>>,
+    selection: Rc<std::cell::RefCell<Option<Selection>>>,
 }
 
+impl Render for Grid {
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        self.owner
+            .update(cx, |main, cx| {
+                main.view
+                    .panes
+                    .iter()
+                    .find(|p| p.target == self.target)
+                    .map(|p| main.terminal(p, self, cx))
+            })
+            .ok()
+            .flatten()
+            .unwrap_or_else(div)
+    }
+}
+impl Workbench {
+    fn terminal(&self, p: &Pane, grid: &Grid, cx: &mut Context<Self>) -> gpui::Div {
+        self.count_draw(|counts| counts.terminals += 1);
+        let mut body = column().flex_1().bg(rgb(p.ground)).overflow_hidden();
+        if let Some(code) = p.exit {
+            body = body.child(
+                Status(
+                    strings::exit(code),
+                    if code == 0 {
+                        Tone::Success
+                    } else {
+                        Tone::Failure
+                    },
+                )
+                .label()
+                .px_4()
+                .pt_2(),
+            );
+        }
+        body.child(
+            column()
+                .flex_1()
+                .when_else(
+                    p.target.id == self.view.chrome.terminal,
+                    |d| {
+                        if self.large() {
+                            d.pl(units(22.)).pr(units(18.))
+                        } else {
+                            d.px(units(AGENT_MARGIN))
+                        }
+                    },
+                    |d| d.px(units(16.)),
+                )
+                .py(units(14.))
+                .overflow_hidden()
+                .child(grid.element(p.clone(), self.typing(&p.target.id), self, cx)),
+        )
+    }
+}
+impl Grid {
+    fn element(
+        &self,
+        pane: Pane,
+        typing: bool,
+        workbench: &Workbench,
+        cx: &mut Context<Workbench>,
+    ) -> impl IntoElement + use<> {
+        let layout = self.layout.clone();
+        let down_state = self.selection.clone();
+        let drag_state = self.selection.clone();
+        let up_state = self.selection.clone();
+        let scroll_state = self.selection.clone();
+        let down = layout.clone();
+        let drag = layout.clone();
+        let commands = workbench.commands.clone();
+        let handle = workbench.focus.clone();
+        let entity = cx.entity();
+        let epoch = workbench.view.epoch;
+        let selection = workbench.view.selection;
+        let target = pane.target.clone();
+        let menu_target = target.clone();
+        let selecting_target = target.clone();
+        let up_target = target.clone();
+        let take = pane.ready() && !pane.writable();
+        let input = typing && pane.accepts_input();
+        let screen = pane.screen.clone();
+        let selecting = screen.clone();
+        let scrolling = screen.clone();
+        let scroll_layout = layout.clone();
+        let caret = self.caret.clone();
+        div()
+            .debug_selector(|| format!("grid-{}", target.id))
+            .id(format!("grid-{}", target.id))
+            .flex_1()
+            .min_h_0()
+            .overflow_hidden()
+            .bg(rgb(pane.ground))
+            .cursor(CursorStyle::IBeam)
+            .on_mouse_down(
+                MouseButton::Left,
+                cx.listener(move |this, e: &gpui::MouseDownEvent, window, cx| {
+                    if !this.accepts_grid(epoch, selection, &target) {
+                        return;
+                    }
+                    this.grids.release(cx);
+                    this.activate(target.clone(), window, cx);
+                    let (col, row) = down.get().cell(e.position);
+                    screen.lock().unwrap().select(col, row, true);
+                    *down_state.borrow_mut() = Some(Selection {
+                        target: target.clone(),
+                        click: (take && !e.modifiers.modified()).then_some(e.position),
+                    });
+                    cx.notify();
+                }),
+            )
+            .on_mouse_down(
+                MouseButton::Right,
+                cx.listener(move |this, e: &gpui::MouseDownEvent, _, cx| {
+                    use crate::commands::{Address, Destination, Popup};
+                    if !this.accepts_grid(epoch, selection, &menu_target) {
+                        return;
+                    }
+                    let target = Destination::Terminal(menu_target.clone());
+                    this.menu_origin = None;
+                    this.menu_scroll = Default::default();
+                    this.popup = Some(Popup::Edit(e.position, Address::new(&this.view, target)));
+                    cx.notify();
+                }),
+            )
+            .on_mouse_move(cx.listener(move |_, e: &gpui::MouseMoveEvent, _, cx| {
+                if e.pressed_button == Some(MouseButton::Left)
+                    && let Some(selection) = &mut *drag_state.borrow_mut()
+                    && selection.target == selecting_target
+                    && !selection.still(e.position)
+                {
+                    selection.click = None;
+                    let (col, row) = drag.get().cell(e.position);
+                    selecting.lock().unwrap().select(col, row, false);
+                    cx.notify();
+                }
+            }))
+            .on_mouse_up(
+                MouseButton::Left,
+                cx.listener(move |this, e: &gpui::MouseUpEvent, _, cx| {
+                    if !e.modifiers.modified()
+                        && this.accepts_grid(epoch, selection, &up_target)
+                        && let Some(selection) = up_state.take()
+                        && selection.target == up_target
+                        && selection.still(e.position)
+                        && this.view.panes.iter().any(|pane| {
+                            pane.target == up_target
+                                && pane
+                                    .screen
+                                    .lock()
+                                    .unwrap()
+                                    .term
+                                    .selection
+                                    .as_ref()
+                                    .is_none_or(|s| s.is_empty())
+                        })
+                    {
+                        this.dispatch(Action::Click(up_target.clone()), cx);
+                    }
+                }),
+            )
+            .on_scroll(cx.listener(move |_, e: &gpui::ScrollEvent, _, cx| {
+                if let Some(selection) = &mut *scroll_state.borrow_mut() {
+                    selection.click = None;
+                }
+                let height = scroll_layout.get().height;
+                let delta = e.delta.pixel_delta(height * 3.).y / height;
+                if delta != 0. {
+                    scrolling
+                        .lock()
+                        .unwrap()
+                        .scroll(Scroll::Delta((delta.abs().ceil() * delta.signum()) as i32));
+                    cx.notify();
+                }
+            }))
+            .child(
+                canvas(
+                    |_, _, _| (),
+                    move |bounds, _, window, cx| {
+                        let natural = Layout::measure(bounds, window);
+                        let size = natural.capacity(bounds);
+                        if pane.writable() {
+                            commands.resize(pane.target.clone(), size);
+                        } else {
+                            pane.screen.lock().unwrap().fit(size);
+                        }
+                        layout.set(if pane.writable() {
+                            natural
+                        } else {
+                            natural.observing(bounds, pane.screen.lock().unwrap().size)
+                        });
+                        let cursor = paint(&pane, input, bounds, layout.get(), window, cx);
+                        if input {
+                            caret.set(cursor);
+                            window.handle_input(
+                                &handle,
+                                ElementInputHandler::new(bounds, entity),
+                                cx,
+                            );
+                        }
+                    },
+                )
+                .size_full(),
+            )
+    }
+}
 #[cfg(test)]
 #[gpui::test]
 fn ui_font_changes_leave_controller_rows_and_scaled_observer_hits_intact(
