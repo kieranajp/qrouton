@@ -25,10 +25,11 @@ type Picker struct {
 	assembler assembly.Assembler
 
 	// ctx ends every add when the core shuts down.
-	ctx     context.Context
-	mu      sync.Mutex
-	adding  map[string]context.CancelCauseFunc
-	running sync.WaitGroup
+	ctx       context.Context
+	mu        sync.Mutex
+	decisions sync.Mutex
+	adding    map[string]context.CancelCauseFunc
+	running   sync.WaitGroup
 }
 
 func newPicker(ctx context.Context, cfg *config.Config, reg *Sessions, repos *Repositories, events Events, signal func(string)) *Picker {
@@ -91,28 +92,28 @@ func (p *Picker) ConfirmFor(ctx context.Context, slug, requestID string, in *qro
 	if err != nil {
 		return err
 	}
-	escalation, err := pendingFor(state, requestID)
-	if err != nil {
-		return err
-	}
 	ctx, done, err := p.begin(ctx, root)
 	if err != nil {
 		return err
 	}
 	defer done()
-	m, err := session.Load(root)
+	m, escalation, err := p.snapshot(root, state, requestID)
 	if err != nil {
 		return err
 	}
 	assembler := p.assembler
-	if requireSummary && escalation != nil {
-		assembler.BeforeEscalation = func() error {
-			if _, err := pendingFor(state, requestID); err != nil {
+	if escalation != nil {
+		assembler.BeforeEscalation = func(current session.Manifest) error {
+			// Cancellation reaches disk before its pending request is cleared.
+			if current.Escalation != nil && (m.Escalation == nil || *current.Escalation != *m.Escalation) {
+				return ErrPickerStale
+			}
+			if _, err := pendingFor(state, requestID); err != nil || !requireSummary {
 				return err
 			}
 			return checkHandoff(root, state, m)
 		}
-		if err := assembler.BeforeEscalation(); err != nil {
+		if err := assembler.BeforeEscalation(m); err != nil {
 			return err
 		}
 	}
@@ -130,6 +131,17 @@ func (p *Picker) ConfirmFor(ctx context.Context, slug, requestID string, in *qro
 	}
 	state.ClearPickerIf(requestID)
 	return nil
+}
+
+func (p *Picker) snapshot(root string, state *SessionState, id string) (session.Manifest, *workbench.PickerRequest, error) {
+	p.decisions.Lock()
+	defer p.decisions.Unlock()
+	req, err := pendingFor(state, id)
+	if err != nil {
+		return session.Manifest{}, nil, err
+	}
+	m, err := session.Load(root)
+	return m, req, err
 }
 
 // pendingFor is the escalation requestID names, nil for a plain add.
@@ -202,6 +214,8 @@ func (p *Picker) Cancel(slug, requestID string) error {
 	if err != nil {
 		return err
 	}
+	p.decisions.Lock()
+	defer p.decisions.Unlock()
 	if escalation, _ := pendingFor(state, requestID); escalation == nil {
 		return nil
 	}

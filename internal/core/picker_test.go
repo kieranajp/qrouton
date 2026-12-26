@@ -11,6 +11,7 @@ import (
 	"time"
 
 	qroutonv1 "github.com/kieranajp/qrouton/internal/api/gen/qrouton/v1"
+	"github.com/kieranajp/qrouton/internal/assembly"
 	"github.com/kieranajp/qrouton/internal/config"
 	"github.com/kieranajp/qrouton/internal/github"
 	"github.com/kieranajp/qrouton/internal/gittest"
@@ -520,29 +521,60 @@ func TestGuidedPickerCannotReplaceTheAgentWithAMissingOrStaleSummary(t *testing.
 }
 
 func TestGuidedPickerRechecksTheRequestAfterCloningAndKeepsTheCheckout(t *testing.T) {
-	kernel, shown, _ := pickerCore(t)
-	state := kernel.Sessions.Current()
-	cfg := &config.Config{Root: filepath.Dir(shown)}
-	repo := github.Repo{Org: "org", Name: "svc", SSHURL: gittest.Origin(t, "svc"), DefaultBranch: "main"}
-	req := queueEscalation(t, kernel.Sessions, shown)
-	path := sessionpaths.Handoff(shown)
-	if err := os.MkdirAll(filepath.Dir(path), 0700); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(path, []byte("continue here"), 0600); err != nil {
-		t.Fatal(err)
-	}
-	p := newPicker(t.Context(), cfg, kernel.Sessions, &Repositories{cfg: cfg, errs: map[string]error{}, repos: []github.Repo{repo}}, emitFunc(func(event string, _ any) {
-		if event == assemblyProgressName {
-			state.ClearPickerIf(req.ID)
+	for client, requireSummary := range map[string]bool{"Wails": false, "GPUI": true} {
+		for action, replace := range map[string]bool{"cancel": false, "replace": true, "cancel on disk": false} {
+			t.Run(client+"/"+action, func(t *testing.T) {
+				kernel, shown, _ := pickerCore(t)
+				state := kernel.Sessions.Current()
+				cfg := &config.Config{Root: filepath.Dir(shown)}
+				repo := github.Repo{Org: "org", Name: "svc", SSHURL: gittest.Origin(t, "svc"), DefaultBranch: "main"}
+				req := queueEscalation(t, kernel.Sessions, shown)
+				if requireSummary {
+					path := sessionpaths.Handoff(shown)
+					if err := os.MkdirAll(filepath.Dir(path), 0700); err != nil {
+						t.Fatal(err)
+					}
+					if err := os.WriteFile(path, []byte("continue here"), 0600); err != nil {
+						t.Fatal(err)
+					}
+				}
+				var once sync.Once
+				var replacement *workbench.PickerRequest
+				var p *Picker
+				p = newPicker(t.Context(), cfg, kernel.Sessions, &Repositories{cfg: cfg, errs: map[string]error{}, repos: []github.Repo{repo}}, emitFunc(func(event string, _ any) {
+					if event == assemblyProgressName {
+						once.Do(func() {
+							if action == "cancel on disk" {
+								if err := assembly.Cancel(shown, true); err != nil {
+									t.Error(err)
+								}
+								replacement = req
+								return
+							}
+							if replace {
+								replacement = queueEscalation(t, kernel.Sessions, shown)
+							} else if err := p.Cancel("shown", req.ID); err != nil {
+								t.Error(err)
+							}
+						})
+					}
+				}), func(string) { t.Error("stale escalation signalled the runner") })
+				if err := p.ConfirmFor(t.Context(), "shown", req.ID, pickSvc, requireSummary); !errors.Is(err, ErrPickerStale) {
+					t.Fatalf("stale confirm: %v", err)
+				}
+				got, err := session.Load(shown)
+				if err != nil || len(got.Repos) != 1 || got.Repos[0].Name != "svc" || got.EffectiveMode() != session.ModeAssistant || got.Name == req.Name {
+					t.Fatalf("updated session: %v, %v", got, err)
+				}
+
+				if pending := state.PendingPicker(); pending != replacement {
+					t.Fatalf("pending = %+v, want %+v", pending, replacement)
+				}
+				if replace && (replacement == nil || got.Escalation != nil) || !replace && (got.Escalation == nil || got.Escalation.Status != session.EscalationCancelled) {
+					t.Fatalf("outcome = %+v", got.Escalation)
+				}
+			})
 		}
-	}), func(string) { t.Error("stale escalation signalled the runner") })
-	if err := p.ConfirmFor(t.Context(), "shown", req.ID, pickSvc, true); !errors.Is(err, ErrPickerStale) {
-		t.Fatalf("stale confirm: %v", err)
-	}
-	got, err := session.Load(shown)
-	if err != nil || len(got.Repos) != 1 || got.Escalation != nil {
-		t.Fatalf("updated session: %v, %v", got, err)
 	}
 }
 

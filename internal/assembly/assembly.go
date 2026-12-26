@@ -93,7 +93,7 @@ func branchTitleClause(title string) string {
 type Assembler struct {
 	Cfg              *config.Config
 	Signal           func(root string)
-	BeforeEscalation func() error
+	BeforeEscalation func(session.Manifest) error
 }
 
 // Prefixes is the branch-prefix vocabulary, and the only copy of it.
