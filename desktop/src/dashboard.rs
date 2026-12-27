@@ -410,7 +410,7 @@ impl Workbench {
                     .items_start()
                     .gap_3()
                     .child(title().child("Start your first session"))
-                    .child("Start with a description. You can add repositories later.")
+                    .child("Start with a description and at least one repository to edit. You can add more later.")
                     .child(self.bind(
                         Control::button("start-first", strings::NEW_SESSION, Button::Primary),
                         Intent::Desktop(crate::commands::Shortcut::NewSession),

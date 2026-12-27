@@ -16,9 +16,9 @@ cover its manual handoff and matching build requirement.
 
 ## Add repositories as you go
 
-You can start with no repos. Your first selection must include at least
-one for editing. In Wails, choose **Overview → Add repos** to bring more
-into the session without restarting the conversation.
+A new session needs at least one repo for editing. In Wails, choose
+**Overview → Add repos** to bring more into the session without
+restarting the conversation.
 
 | Role | Checkout | Use it for |
 | --- | --- | --- |

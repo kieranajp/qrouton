@@ -11,6 +11,7 @@ const opened = async (page, search = "") => {
 const toAgentStep = async (page) => {
   await name(page).fill("thing");
   await page.getByRole("button", { name: "Choose repositories" }).click();
+  await page.locator(".rows").getByRole("button", { name: "Editing", exact: true }).click();
   await page.getByRole("button", { name: "Choose an agent" }).click();
   await expect(page.getByText("Who runs it, and how?")).toBeVisible();
 };

@@ -1630,7 +1630,7 @@ async fn diagram_replies_and_visible_lines_expire_with_their_request_and_epoch()
 }
 
 #[tokio::test]
-async fn first_run_ticket_ownership_empty_session_clone_retry_roles_and_cleanup() {
+async fn first_run_ticket_ownership_empty_draft_refusal_clone_retry_roles_and_cleanup() {
     use v1::{
         assembly_service_client::AssemblyServiceClient,
         first_run_service_client::FirstRunServiceClient,
@@ -1777,6 +1777,11 @@ async fn first_run_ticket_ownership_empty_session_clone_retry_roles_and_cleanup(
             .await
             .is_err()
     );
+    let repo = |id: &str, role: &str| v1::RepoPick {
+        id: format!("fixture/{id}"),
+        role: role.into(),
+        base: String::new(),
+    };
     let draft = v1::DraftInput {
         name: "Scratch".into(),
         mode: "assistant".into(),
@@ -1784,9 +1789,24 @@ async fn first_run_ticket_ownership_empty_session_clone_retry_roles_and_cleanup(
         profile: "offline".into(),
         prefix: "feat".into(),
         entropy: seed.entropy.clone(),
+        repos: vec![repo("api", "editing")],
         ..Default::default()
     };
     let scratch = format!("scratch-{}", seed.entropy);
+    for mode in ["rpi", "assistant"] {
+        let refused = assembly
+            .create(id.request(v1::AssemblyServiceCreateRequest {
+                draft: Some(v1::DraftInput {
+                    mode: mode.into(),
+                    repos: Vec::new(),
+                    ..draft.clone()
+                }),
+            }))
+            .await
+            .unwrap_err();
+        assert_eq!(refused.code(), Code::InvalidArgument);
+        assert!(refused.message().contains("At least one editing repo"));
+    }
     assembly
         .create(id.request(v1::AssemblyServiceCreateRequest {
             draft: Some(draft.clone()),
@@ -1831,11 +1851,6 @@ async fn first_run_ticket_ownership_empty_session_clone_retry_roles_and_cleanup(
         .into_inner()
         .seed
         .unwrap();
-    let repo = |id: &str, role: &str| v1::RepoPick {
-        id: format!("fixture/{id}"),
-        role: role.into(),
-        base: String::new(),
-    };
     let mut retry = v1::DraftInput {
         name: "Pair".into(),
         entropy: seed.entropy.clone(),
@@ -2009,6 +2024,25 @@ fn picker_enter_replaces_query_and_retains_role_after_resize(cx: &mut gpui::Test
         cx.run_until_parked();
     }
     cx.simulate_keystrokes("n a m e");
+    // Catches a draft with no repositories reaching the agent step or failing silently.
+    click(cx, "assembly-next");
+    let start = std::time::Instant::now();
+    let refused = loop {
+        let tree = cx.update(|window, cx| {
+            window.draw(cx).clear(cx);
+            window.debug_a11y_tree_json().unwrap()
+        });
+        if tree.contains("At least one editing repo is needed.") {
+            break tree;
+        }
+        assert!(
+            start.elapsed() < Duration::from_secs(5),
+            "a draft with no repositories was not refused"
+        );
+        rt.block_on(async { tokio::time::sleep(Duration::from_millis(5)).await });
+        cx.run_until_parked();
+    };
+    assert!(refused.contains(qrouton_gpui::strings::CHOOSE_AGENT));
     assert_eq!(
         cx.debug_bounds("search").unwrap().size.height,
         gpui::px(34.)
