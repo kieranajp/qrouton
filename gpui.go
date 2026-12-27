@@ -115,6 +115,6 @@ func openGPUI(bin string, spec launch.WorkbenchSpec, env []string) error {
 	if err := launch.DetachGPUI(bin, spec, env, log); err != nil {
 		return err
 	}
-	fmt.Fprintf(os.Stdout, openedFormat, gpuiSubject, log, workbench.ProcessLog(spec.Socket))
+	fmt.Fprintf(os.Stdout, openedFormat, gpuiSubject, log, daemonLog(spec.Socket))
 	return nil
 }

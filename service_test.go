@@ -1,0 +1,823 @@
+package main
+
+import (
+	"errors"
+	"fmt"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"slices"
+	"strings"
+	"syscall"
+	"testing"
+	"time"
+
+	"github.com/kieranajp/qrouton/internal/api"
+	"github.com/kieranajp/qrouton/internal/config"
+	"github.com/kieranajp/qrouton/internal/environ"
+	"github.com/kieranajp/qrouton/internal/launch"
+	"github.com/kieranajp/qrouton/internal/service"
+	"github.com/kieranajp/qrouton/internal/workbench"
+)
+
+func (h *host) succeeds(t *testing.T, args ...string) string {
+	t.Helper()
+	out, err := h.run(args...)
+	if err != nil {
+		t.Fatalf("possess %v = %q, %v", args, out, err)
+	}
+	return out
+}
+
+func serving(t *testing.T) workbench.Discovery {
+	t.Helper()
+	d, err := workbench.Look()
+	if err != nil || d.GRPC == "" {
+		t.Fatalf("found %+v, %v", d, err)
+	}
+	return d
+}
+
+func (h *host) dies(t *testing.T, sig syscall.Signal) {
+	t.Helper()
+	pid := h.signal(t, sig)
+	eventually(t, "the daemon to die", func() bool { return gone(pid) })
+}
+
+// startsAgent fails if the daemon at socket has stopped taking work.
+func (h *host) startsAgent(t *testing.T, socket string) {
+	t.Helper()
+	h.runAgent(t, h.window(t, socket))
+	launchedEnv(t, h.records, 0)
+}
+
+func asVersion(t *testing.T, name string) {
+	t.Helper()
+	previous := version
+	t.Cleanup(func() { version = previous })
+	version = name
+}
+
+// Catches a daemon whose exit code tells systemd to restart what should stay
+// down, or to leave down what should come back.
+func TestManagedDaemonExitCodesSayWhetherToRestart(t *testing.T) {
+	h, _ := newManagedHost(t)
+	run := func() *exec.Cmd {
+		t.Helper()
+		cmd := exec.Command(h.ports.bin, launch.InternalCommand, service.DaemonSubcommand)
+		cmd.Env = os.Environ()
+		if err := cmd.Start(); err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { _ = cmd.Process.Kill() })
+		return cmd
+	}
+	ended := func(cmd *exec.Cmd, want int) {
+		t.Helper()
+		_ = cmd.Wait()
+		if got := cmd.ProcessState.ExitCode(); got != want {
+			t.Fatalf("the daemon exited with %d, want %d", got, want)
+		}
+	}
+	up := func(cmd *exec.Cmd) {
+		t.Helper()
+		eventually(t, "the daemon to publish", func() bool { d, err := workbench.Look(); return err == nil && d.Managed })
+	}
+
+	for _, sig := range []syscall.Signal{syscall.SIGTERM, syscall.SIGINT} {
+		cmd := run()
+		up(cmd)
+		if err := cmd.Process.Signal(sig); err != nil {
+			t.Fatal(err)
+		}
+		ended(cmd, service.ExitTerminated)
+		if !workbench.MarkedStopped() {
+			t.Fatalf("%v left windows free to start a daemon", sig)
+		}
+	}
+
+	stopped := run()
+	up(stopped)
+	if workbench.MarkedStopped() {
+		t.Fatal("a daemon that published left the last one marked as stopped")
+	}
+	h.succeeds(t, possessStopName)
+	ended(stopped, 0)
+
+	h.succeeds(t)
+	first := serving(t)
+	ended(run(), service.ExitServing)
+	if d := serving(t); d != first {
+		t.Fatalf("a service start displaced %+v with %+v", first, d)
+	}
+
+	if err := os.WriteFile(config.Path(), []byte("{"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	ended(run(), service.ExitConfig)
+}
+
+// Catches a daemon that systemd calls ready before anyone can find it, or that
+// lets its agents answer systemd in its place.
+func TestManagedDaemonIsPublishedBeforeItIsReady(t *testing.T) {
+	h, s := newManagedHost(t)
+	h.succeeds(t, possessEnableName)
+	h.succeeds(t, possessStopName)
+	s.await(t, "inactive")
+	if err := service.Start(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	d := serving(t)
+	if !d.Managed {
+		t.Fatalf("systemd's daemon is found as %+v", d)
+	}
+	h.runAgent(t, h.window(t, d.Socket))
+	if env := launchedEnv(t, h.records, 0); slices.ContainsFunc(env, func(e string) bool { return strings.HasPrefix(e, notifySocketEnvVar+"=") }) {
+		t.Fatal("an agent was given systemd's notification socket")
+	}
+}
+
+// Catches a restart whose launcher returns to nothing, to the old daemon, or
+// with its environment lost.
+func TestManagedDaemonGivesWayToANewBuildThroughSystemd(t *testing.T) {
+	h, s := newManagedHost(t)
+	h.succeeds(t, possessEnableName)
+	first := serving(t)
+	s.told()
+	s.set(func() { s.version = "2.0.0" })
+	asVersion(t, "2.0.0")
+	t.Setenv("QR_WHO", "newest")
+	h.succeeds(t)
+	next := serving(t)
+	if !next.Managed || next.Socket == first.Socket || workbench.Answered(first.Socket) {
+		t.Fatalf("after the handover %+v serves in place of %+v", next, first)
+	}
+	if status, err := workbench.Status(t.Context(), next.Socket); err != nil || status.Build != "2.0.0" {
+		t.Fatalf("the new daemon is %+v, %v", status, err)
+	}
+	if told := s.told(); !slices.Contains(told, "restart") || slices.Index(told, "reset-failed") > slices.Index(told, "restart") {
+		t.Fatalf("systemd was told %q", told)
+	}
+	h.runAgent(t, h.window(t, next.Socket))
+	if env := launchedEnv(t, h.records, 0); !slices.Contains(env, "QR_WHO=newest") {
+		t.Fatal("the launch's environment did not reach the daemon systemd started")
+	}
+}
+
+// Catches a managed daemon that restarts under work, a ticket or a launcher
+// that would be left with nothing, and one that takes no more work once it has
+// failed to.
+func TestManagedDaemonRefusesAHandoverItCannotFinish(t *testing.T) {
+	broken := func(t *testing.T, _ *host, s *systemd) {
+		body, err := os.ReadFile(s.unit)
+		if err != nil {
+			t.Fatal(err)
+		}
+		bin, _ := os.Executable()
+		if err := os.WriteFile(s.unit, []byte(strings.ReplaceAll(string(body), bin, brokenBuild(t))), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	unitBinary := func(t *testing.T) string {
+		state, err := service.Query(t.Context())
+		if err != nil {
+			t.Fatal(err)
+		}
+		return state.Binary
+	}
+	for name, tc := range map[string]struct {
+		spoil func(t *testing.T, h *host, s *systemd)
+		req   workbench.LaunchRequest
+		note  string
+	}{
+		"a launcher that cannot wait": {req: workbench.LaunchRequest{}, note: olderBuildNotice},
+		"another program":             {req: workbench.LaunchRequest{Waits: true, Bin: "/elsewhere/qrouton"}, note: "attached to it"},
+		"a ticket nobody has claimed": {req: workbench.LaunchRequest{Waits: true}, note: olderBuildNotice, spoil: func(t *testing.T, h *host, _ *systemd) {
+			if _, err := workbench.OpenTicket(t.Context(), serving(t).Socket, "https://linear.app/issue/LIF-2841", ""); err != nil {
+				t.Fatal(err)
+			}
+		}},
+		"a program that cannot start": {req: workbench.LaunchRequest{Waits: true}, note: errBuildUnfit.Error(), spoil: broken},
+		"systemd refusing": {req: workbench.LaunchRequest{Waits: true}, note: "refused to restart", spoil: func(_ *testing.T, _ *host, s *systemd) {
+			s.set(func() { s.refuse = "restart" })
+		}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			h, s := newManagedHost(t)
+			h.succeeds(t, possessEnableName)
+			first := serving(t)
+			if tc.spoil != nil {
+				tc.spoil(t, h, s)
+			}
+			s.told()
+			req := tc.req
+			req.Build, req.Protocol, req.Env = "newer", api.ProtocolVersion, os.Environ()
+			if req.Bin == "" {
+				req.Bin = unitBinary(t)
+			}
+			answer, err := workbench.Launch(t.Context(), first.Socket, req)
+			if err != nil || answer.Replaced || answer.Managed || !strings.Contains(strings.Join(answer.Notes, "\n"), tc.note) {
+				t.Fatalf("the launch got %+v, %v", answer, err)
+			}
+			if d := serving(t); d != first {
+				t.Fatalf("%+v gave way to %+v", first, d)
+			}
+			h.startsAgent(t, first.Socket)
+			if status, err := workbench.Status(t.Context(), first.Socket); err != nil || !status.Working {
+				t.Fatalf("after refusing, the daemon is %+v, %v", status, err)
+			}
+			if answer, err := workbench.Launch(t.Context(), first.Socket, workbench.LaunchRequest{Build: "newer", Bin: unitBinary(t), Env: os.Environ(), Waits: true}); err != nil || answer.Replaced {
+				t.Fatalf("a daemon with an agent running answered %+v, %v", answer, err)
+			}
+			if told := s.told(); slices.Contains(told, "start") || slices.Contains(told, "stop") || tc.note != "refused to restart" && slices.Contains(told, "restart") {
+				t.Fatalf("systemd was told %q", told)
+			}
+		})
+	}
+}
+
+// Catches saved settings that a managed daemon applies by starting a detached one.
+func TestManagedDaemonTakesUpSavedRootsThroughSystemd(t *testing.T) {
+	h, s := newManagedHost(t)
+	h.succeeds(t, possessEnableName)
+	first := serving(t)
+	h.save(t, &config.Config{Root: t.TempDir(), Welcomed: true})
+	s.told()
+	h.succeeds(t)
+	if next := serving(t); !next.Managed || next.Socket == first.Socket {
+		t.Fatalf("after the change %+v serves", next)
+	}
+	if told := s.told(); !slices.Contains(told, "restart") {
+		t.Fatalf("systemd was told %q", told)
+	}
+}
+
+// Catches a possess that starts a detached daemon beside the service, uses a
+// service meant for something else, or never says why it did not.
+func TestPossessUsesTheServiceOnlyWhenItIsOnAndMeantForThis(t *testing.T) {
+	for name, tc := range map[string]struct {
+		lay     func(t *testing.T, h *host, s *systemd)
+		managed bool
+		says    string
+	}{
+		"never enabled": {lay: func(*testing.T, *host, *systemd) {}},
+		"enabled":       {managed: true, says: service.JournalCommand, lay: enabledAndStopped},
+		"disabled": {says: serviceOffNote, lay: func(t *testing.T, h *host, s *systemd) {
+			enabledAndStopped(t, h, s)
+			h.succeeds(t, possessDisableName)
+		}},
+		"masked": {says: serviceMaskedNote, lay: func(t *testing.T, h *host, s *systemd) {
+			enabledAndStopped(t, h, s)
+			s.set(func() { s.masked = true })
+		}},
+		"somebody else's": {says: serviceForeignNote, lay: func(t *testing.T, h *host, s *systemd) {
+			enabledAndStopped(t, h, s)
+			if err := os.WriteFile(s.unit, []byte("[Service]\nExecStart=/bin/true\n"), 0o644); err != nil {
+				t.Fatal(err)
+			}
+		}},
+		"another program": {says: "/elsewhere/qrouton", lay: func(t *testing.T, h *host, s *systemd) {
+			enabledAndStopped(t, h, s)
+			if err := service.Enable(t.Context(), "/elsewhere/qrouton"); err != nil {
+				t.Fatal(err)
+			}
+		}},
+		"another config folder": {says: serviceOtherFoldersNote, lay: func(t *testing.T, h *host, s *systemd) {
+			enabledAndStopped(t, h, s)
+			t.Setenv("XDG_CONFIG_HOME", t.TempDir())
+			h.save(t, &config.Config{Root: h.root, Welcomed: true})
+		}},
+		"an overridden root": {says: serviceOtherFoldersNote, lay: func(t *testing.T, h *host, s *systemd) {
+			enabledAndStopped(t, h, s)
+			t.Setenv("QROUTON_ROOT", t.TempDir())
+		}},
+		"no user manager": {lay: func(t *testing.T, h *host, s *systemd) {
+			enabledAndStopped(t, h, s)
+			h.tool(t, "systemctl", "exit 1")
+		}},
+		"too many crashes": {managed: true, lay: func(t *testing.T, h *host, s *systemd) {
+			enabledAndStopped(t, h, s)
+			s.set(func() { s.active, s.sub, s.result, s.starts = "failed", "failed", "start-limit-hit", crashLimit })
+		}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			h, s := newManagedHost(t)
+			tc.lay(t, h, s)
+			s.told()
+			out := h.succeeds(t)
+			if d := serving(t); d.Managed != tc.managed {
+				t.Fatalf("possess left %+v running", d)
+			}
+			if !strings.Contains(out, tc.says) || !tc.managed && !strings.Contains(out, ".log") {
+				t.Fatalf("possess said %q, want %q", out, tc.says)
+			}
+			if told := s.told(); slices.Contains(told, "start") != tc.managed {
+				t.Fatalf("systemd was told %q", told)
+			}
+		})
+	}
+}
+
+func enabledAndStopped(t *testing.T, h *host, s *systemd) {
+	t.Helper()
+	h.succeeds(t, possessEnableName)
+	h.succeeds(t, possessStopName)
+	s.await(t, "inactive")
+}
+
+// Catches a possess that hides why the service failed, or covers it up with a
+// detached daemon.
+func TestPossessSaysWhyTheServiceDidNotStart(t *testing.T) {
+	h, s := newManagedHost(t)
+	enabledAndStopped(t, h, s)
+	// The daemon finds a config that possess did not, as it would after an edit.
+	good, err := os.ReadFile(config.Path())
+	if err != nil {
+		t.Fatal(err)
+	}
+	s.set(func() {
+		s.before = func() { _ = os.WriteFile(config.Path(), []byte("{"), 0o644) }
+	})
+	_, err = h.run()
+	if !errors.Is(err, errServiceDown) || !strings.Contains(err.Error(), "config.json") || !strings.Contains(err.Error(), service.JournalCommand) {
+		t.Fatalf("possess = %v", err)
+	}
+	if d, _ := workbench.Look(); d.Socket != "" {
+		t.Fatalf("possess covered the failure up with %+v", d)
+	}
+	if out, _ := h.run(possessStatusName); !strings.Contains(out, "config.json cannot be used") || !strings.Contains(out, statusServiceOn) {
+		t.Fatalf("status = %q", out)
+	}
+	s.set(func() { s.before = nil })
+	if err := os.WriteFile(config.Path(), good, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	h.succeeds(t)
+	if d := serving(t); !d.Managed {
+		t.Fatalf("a second possess left %+v", d)
+	}
+}
+
+// Catches a possess that calls a failed start a failure when the service only
+// gave way to a daemon that is there to be used.
+func TestPossessUsesTheDaemonTheServiceGaveWayTo(t *testing.T) {
+	h, s := newManagedHost(t)
+	enabledAndStopped(t, h, s)
+	s.set(func() {
+		s.before = func() {
+			spec, err := freshDaemon()
+			if err == nil {
+				err = launch.Detach(t.Context(), launch.WorkbenchArgv(h.ports.bin, spec), h.ports.env, spec.Socket, workbenchLog(spec))
+			}
+			if err != nil {
+				t.Error(err)
+			}
+		}
+	})
+	if out := h.succeeds(t); !strings.Contains(out, serviceLaterText) {
+		t.Fatalf("possess = %q", out)
+	}
+	if d := serving(t); d.Managed {
+		t.Fatalf("the service displaced a daemon: %+v", d)
+	}
+}
+
+// Catches an idle daemon left outside the service, one moved with its
+// environment or ticket lost, and one moved from under an agent.
+func TestServiceTakesOverOnlyAnIdleDaemon(t *testing.T) {
+	const ticket = "https://linear.app/issue/LIF-2841"
+	h, _ := newManagedHost(t)
+	h.start(t)
+	first := serving(t)
+	if _, err := workbench.OpenTicket(t.Context(), first.Socket, ticket, "fix it"); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("QR_WHO", "terminal")
+	if out := h.succeeds(t, possessEnableName); !strings.Contains(out, serviceEnabledText) || strings.Contains(out, serviceLaterText) {
+		t.Fatalf("enable = %q", out)
+	}
+	next := serving(t)
+	if !next.Managed || next.Socket == first.Socket {
+		t.Fatalf("enabling left %+v running", next)
+	}
+	eventually(t, "the old daemon to go", func() bool { return !workbench.Answered(first.Socket) })
+	if outcome, err := workbench.OpenTicket(t.Context(), next.Socket, ticket, ""); err != nil || outcome == "" {
+		t.Fatalf("offering the ticket again = %q, %v", outcome, err)
+	}
+	if answer := h.present(t, next.Socket, "newer"); answer.Replaced {
+		t.Fatal("the ticket did not reach the daemon that took over")
+	}
+	h.runAgent(t, h.window(t, next.Socket))
+	if env := launchedEnv(t, h.records, 0); !slices.Contains(env, "QR_WHO=terminal") {
+		t.Fatal("the environment did not reach the daemon that took over")
+	}
+
+	busy, _ := newManagedHost(t)
+	busy.start(t)
+	first = serving(t)
+	busy.startsAgent(t, first.Socket)
+	agent := agentPID(t)
+	if out := busy.succeeds(t, possessEnableName); !strings.Contains(out, serviceLaterText) {
+		t.Fatalf("enabling over a running agent = %q", out)
+	}
+	if d := serving(t); d != first || gone(agent) {
+		t.Fatalf("enabling over a running agent left %+v, agent gone %v", d, gone(agent))
+	}
+}
+
+// Catches a failed move that leaves no daemon, one that takes no more work, one
+// the service can still displace, or a failure to blame for its end.
+func TestServiceThatFailsToTakeOverLeavesTheDaemonServing(t *testing.T) {
+	for name, spoil := range map[string]func(s *systemd){
+		"refused":  func(s *systemd) { s.refuse = "start" },
+		"crashing": func(s *systemd) { s.crash = true },
+	} {
+		t.Run(name, func(t *testing.T) {
+			h, s := newManagedHost(t)
+			h.start(t)
+			first := serving(t)
+			s.set(func() { spoil(s) })
+			if out := h.succeeds(t, possessEnableName); !strings.Contains(out, serviceLaterText) {
+				t.Fatalf("enable = %q", out)
+			}
+			if d := serving(t); d != first {
+				t.Fatalf("after the failed move %+v serves, want %+v", d, first)
+			}
+			s.set(func() { s.refuse, s.crash = "", false })
+			if state, err := service.Query(t.Context()); err != nil || state.Failed() || state.Restarting() {
+				t.Fatalf("the failed move left the service %+v, %v", state, err)
+			}
+			if err := service.Start(t.Context()); err == nil {
+				t.Fatal("the service displaced the daemon it had failed to take over from")
+			}
+			if d := serving(t); d != first {
+				t.Fatalf("a later service start left %+v serving", d)
+			}
+			h.startsAgent(t, first.Socket)
+			h.dies(t, syscall.SIGKILL)
+			if d := h.start(t); d == first.Socket {
+				t.Fatal("no daemon was revived")
+			}
+		})
+	}
+}
+
+// Catches a service enabled over settings it cannot carry, or without the
+// checks that would have stopped it, and a choice that is not remembered.
+func TestServiceIsEnabledOnlyWhereItCouldWork(t *testing.T) {
+	h, s := newManagedHost(t)
+	choice := filepath.Join(filepath.Dir(config.Path()), serviceChoiceName)
+	refused := func(want error) {
+		t.Helper()
+		if _, err := h.run(possessEnableName); !errors.Is(err, want) {
+			t.Fatalf("enable = %v, want %v", err, want)
+		}
+		if _, err := os.Stat(s.unit); !errors.Is(err, os.ErrNotExist) {
+			t.Fatalf("a refused enable wrote a unit: %v", err)
+		}
+		if _, err := os.Stat(choice); !errors.Is(err, os.ErrNotExist) {
+			t.Fatalf("a refused enable was remembered: %v", err)
+		}
+	}
+	for _, name := range []string{"QROUTON_ROOT", "QROUTON_ORGS"} {
+		t.Setenv(name, "/somewhere")
+		refused(errServiceOverrides)
+		t.Setenv(name, "")
+	}
+	good, _ := os.ReadFile(config.Path())
+	_ = os.WriteFile(config.Path(), []byte("{"), 0o644)
+	refused(errNotPossessed)
+	_ = os.WriteFile(config.Path(), good, 0o644)
+
+	h.tool(t, "loginctl", "echo no")
+	h.loginShell(t, "exit 1")
+	h.succeeds(t, possessEnableName)
+	if _, err := os.Stat(choice); err != nil {
+		t.Fatalf("turning the service on was not remembered: %v", err)
+	}
+	if err := os.Remove(choice); err != nil {
+		t.Fatal(err)
+	}
+	first := serving(t)
+	h.succeeds(t, possessDisableName)
+	if _, err := os.Stat(choice); err != nil {
+		t.Fatalf("turning the service off was not remembered: %v", err)
+	}
+	if d := serving(t); d != first {
+		t.Fatalf("disabling left %+v running", d)
+	}
+	state, err := service.Query(t.Context())
+	if err != nil || state.Enabled {
+		t.Fatalf("after disabling the service is %+v, %v", state, err)
+	}
+}
+
+// Catches a status that misreports the service, or changes it.
+func TestPossessStatusDescribesTheService(t *testing.T) {
+	h, s := newManagedHost(t)
+	expect := func(wants ...string) {
+		t.Helper()
+		s.told()
+		out, _ := h.run(possessStatusName)
+		for _, want := range wants {
+			if !strings.Contains(out, want) {
+				t.Errorf("status = %q, want %q", out, want)
+			}
+		}
+		if told := s.told(); len(told) != 0 {
+			t.Errorf("status told systemd to %q", told)
+		}
+	}
+	expect(statusServiceNone)
+	h.start(t)
+	h.startsAgent(t, serving(t).Socket)
+	h.succeeds(t, possessEnableName)
+	expect(fmt.Sprintf(statusServiceFormat, statusServiceOn, h.ports.bin), fmt.Sprintf(statusServiceDaemon, statusNo))
+	h.succeeds(t, possessStopName, "--"+forceFlag)
+	h.succeeds(t)
+	expect(fmt.Sprintf(statusServiceDaemon, statusYes))
+	h.succeeds(t, possessDisableName)
+	expect(fmt.Sprintf(statusServiceFormat, statusServiceOff, h.ports.bin))
+	s.set(func() { s.masked = true })
+	expect(statusServiceMasked)
+	s.set(func() { s.masked = false })
+	h.tool(t, "systemctl", "exit 1")
+	expect(statusServiceNoManager)
+}
+
+// Catches a stop that systemd undoes, one that misses a daemon on its way up,
+// and windows left free to start another.
+func TestStopLeavesTheServiceDown(t *testing.T) {
+	for name, tc := range map[string]struct {
+		lay  func(t *testing.T, h *host, s *systemd)
+		says string
+	}{
+		"serving": {says: stoppedText, lay: func(*testing.T, *host, *systemd) {}},
+		"waiting to restart": {says: serviceRestartCancelled, lay: func(t *testing.T, h *host, s *systemd) {
+			s.set(func() { s.restartAfter = time.Hour })
+			h.dies(t, syscall.SIGKILL)
+		}},
+		"starting": {says: stoppedText, lay: func(t *testing.T, h *host, s *systemd) {
+			h.succeeds(t, possessStopName)
+			s.await(t, "inactive")
+			s.set(func() { s.before = func() { time.Sleep(time.Second) } })
+			go func() { _ = service.Start(t.Context()) }()
+			eventually(t, "the service to start", func() bool { state, err := service.Query(t.Context()); return err == nil && state.Moving() })
+		}},
+		"stopped": {says: nothingToStop, lay: func(t *testing.T, h *host, s *systemd) {
+			h.succeeds(t, possessStopName)
+			s.await(t, "inactive")
+		}},
+		"failed": {says: nothingToStop, lay: func(t *testing.T, h *host, s *systemd) {
+			h.succeeds(t, possessStopName)
+			s.await(t, "inactive")
+			s.set(func() { s.active, s.sub, s.result = "failed", "failed", "start-limit-hit" })
+		}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			h, s := newManagedHost(t)
+			h.succeeds(t, possessEnableName)
+			tc.lay(t, h, s)
+			if out := h.succeeds(t, possessStopName); !strings.Contains(out, tc.says) {
+				t.Fatalf("stop = %q, want %q", out, tc.says)
+			}
+			if !workbench.MarkedStopped() {
+				t.Fatal("windows may start another daemon")
+			}
+			time.Sleep(2 * s.restartAfter % time.Second)
+			if d, _ := workbench.Look(); d.Socket != "" || d.Legacy {
+				t.Fatalf("after the stop %+v is running", d)
+			}
+			state, err := service.Query(t.Context())
+			if err != nil || state.Moving() || state.Running() {
+				t.Fatalf("after the stop the service is %+v, %v", state, err)
+			}
+		})
+	}
+}
+
+// Catches a stop that ends work the service's daemon is doing.
+func TestStopRefusesOverWorkInTheService(t *testing.T) {
+	h, _ := newManagedHost(t)
+	h.succeeds(t, possessEnableName)
+	first := serving(t)
+	h.startsAgent(t, first.Socket)
+	if _, err := h.run(possessStopName); !errors.Is(err, errStopBusy) {
+		t.Fatalf("stop = %v", err)
+	}
+	if d := serving(t); d != first || workbench.MarkedStopped() {
+		t.Fatalf("a refused stop left %+v, marked %v", d, workbench.MarkedStopped())
+	}
+}
+
+// Catches a window that starts a rival beside the service, undoes a stop, or
+// hides why the service failed.
+func TestRevivingFollowsTheService(t *testing.T) {
+	for name, tc := range map[string]struct {
+		lay     func(t *testing.T, h *host, s *systemd)
+		managed bool
+		fails   error
+		says    string
+	}{
+		"a restart in progress": {managed: true, lay: func(t *testing.T, _ *host, _ *systemd) {
+			if err := service.Restart(t.Context()); err != nil {
+				t.Fatal(err)
+			}
+		}},
+		"a crash": {managed: true, lay: func(t *testing.T, h *host, _ *systemd) { h.dies(t, syscall.SIGKILL) }},
+		"a crash systemd has yet to notice": {managed: true, lay: func(t *testing.T, h *host, s *systemd) {
+			s.set(func() { s.noticeAfter = time.Second })
+			h.dies(t, syscall.SIGKILL)
+			if state, err := service.Query(t.Context()); err != nil || !state.Running() {
+				t.Fatalf("the service is %+v, %v, want active", state, err)
+			}
+		}},
+		"a stray SIGTERM": {managed: true, lay: func(t *testing.T, h *host, _ *systemd) { h.dies(t, syscall.SIGTERM) }},
+		"systemctl stop": {fails: api.ErrWorkbenchStopped, lay: func(t *testing.T, _ *host, _ *systemd) {
+			if err := service.Stop(t.Context()); err != nil {
+				t.Fatal(err)
+			}
+		}},
+		"too many crashes": {fails: errServiceDown, says: "too many times", lay: func(t *testing.T, h *host, s *systemd) {
+			s.set(func() { s.starts = crashLimit })
+			h.dies(t, syscall.SIGKILL)
+			s.await(t, "failed")
+		}},
+		"a stop and then a failure": {fails: errServiceDown, says: "config.json", lay: func(t *testing.T, h *host, s *systemd) {
+			if err := os.WriteFile(config.Path(), []byte("{"), 0o644); err != nil {
+				t.Fatal(err)
+			}
+			if err := service.Restart(t.Context()); err != nil {
+				t.Fatal(err)
+			}
+			s.await(t, "failed")
+			if !workbench.MarkedStopped() {
+				t.Fatal("the daemon systemd ended left no mark")
+			}
+		}},
+		"a service that gave way": {lay: func(t *testing.T, h *host, s *systemd) {
+			enabledAndStopped(t, h, s)
+			_ = os.Remove(filepath.Join(filepath.Dir(h.descriptor()), "stopped"))
+			s.set(func() {
+				s.active, s.sub, s.result, s.code, s.status = "failed", "failed", "exit-code", 1, service.ExitServing
+			})
+		}},
+		"an old failure before a detached daemon": {lay: func(t *testing.T, h *host, s *systemd) {
+			enabledAndStopped(t, h, s)
+			s.set(func() { s.active, s.sub, s.result = "failed", "failed", "start-limit-hit" })
+			if err := opened(t); err != nil {
+				t.Fatal(err)
+			}
+			if d := serving(t); d.Managed {
+				t.Fatalf("a desktop launch left %+v", d)
+			}
+			h.dies(t, syscall.SIGKILL)
+		}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			h, s := newManagedHost(t)
+			h.succeeds(t, possessEnableName)
+			tc.lay(t, h, s)
+			s.told()
+			socket, err := h.ports.Revive(t.Context())
+			if told := s.told(); slices.Contains(told, "start") || slices.Contains(told, "restart") {
+				t.Errorf("a window told systemd to %q", told)
+			}
+			if tc.fails != nil {
+				if !errors.Is(err, tc.fails) || !strings.Contains(err.Error(), tc.says) {
+					t.Fatalf("reviving = %q, %v", socket, err)
+				}
+				if d, _ := workbench.Look(); d.Socket != "" {
+					t.Fatalf("a window started %+v", d)
+				}
+				return
+			}
+			if d := serving(t); err != nil || d.Socket != socket || d.Managed != tc.managed {
+				t.Fatalf("reviving = %q, %v with %+v serving", socket, err, d)
+			}
+		})
+	}
+}
+
+// opened launches the desktop with a window that never draws.
+func opened(t *testing.T) error {
+	t.Helper()
+	previous := detachProcess
+	defer func() { detachProcess = previous }()
+	detachProcess = func(spec launch.WorkbenchSpec, env []string) error {
+		return detachWith(spec, env, func(string, launch.WorkbenchSpec, []string) error { return nil })
+	}
+	return launchDesktop(rootContext(t), detachProcess)
+}
+
+// Catches a desktop launch at login that calls the starting service an old
+// qrouton, or starts a second daemon beside it.
+func TestDesktopLaunchWaitsForAServiceThatIsStarting(t *testing.T) {
+	h, s := newManagedHost(t)
+	enabledAndStopped(t, h, s)
+	s.set(func() { s.before = func() { time.Sleep(time.Second) } })
+	started := make(chan error, 1)
+	go func() { started <- service.Start(t.Context()) }()
+	eventually(t, "the service to start", func() bool { state, err := service.Query(t.Context()); return err == nil && state.Moving() })
+	if err := errors.Join(opened(t), <-started); err != nil {
+		t.Fatal(err)
+	}
+	if d := serving(t); !d.Managed {
+		t.Fatalf("the launch left %+v serving", d)
+	}
+}
+
+// Catches a desktop launch that starts the service, which only possess may, or
+// that is stopped by one that has failed.
+func TestDesktopLaunchNeverStartsTheService(t *testing.T) {
+	for _, active := range []string{"inactive", "failed"} {
+		t.Run(active, func(t *testing.T) {
+			h, s := newManagedHost(t)
+			enabledAndStopped(t, h, s)
+			s.set(func() { s.active = active })
+			s.told()
+			if err := opened(t); err != nil {
+				t.Fatal(err)
+			}
+			if d := serving(t); d.Managed {
+				t.Fatalf("a desktop launch left %+v", d)
+			}
+			told := s.told()
+			if slices.Contains(told, "start") || slices.Contains(told, "enable") || slices.Contains(told, "reset-failed") != (active == "failed") {
+				t.Fatalf("systemd was told %q", told)
+			}
+		})
+	}
+}
+
+// Catches a desktop launch of a new build that returns before the service's
+// daemon is back, or leaves the old one.
+func TestDesktopLaunchWaitsOutAManagedHandover(t *testing.T) {
+	h, s := newManagedHost(t)
+	h.succeeds(t, possessEnableName)
+	first := serving(t)
+	s.set(func() { s.version = "2.0.0" })
+	asVersion(t, "2.0.0")
+	if err := opened(t); err != nil {
+		t.Fatal(err)
+	}
+	if d := serving(t); !d.Managed || d.Socket == first.Socket {
+		t.Fatalf("the launch left %+v", d)
+	}
+}
+
+// Catches a wait on systemd with no end, or one that says nothing of where to look.
+func TestDesktopLaunchGivesUpOnAServiceThatNeverSettles(t *testing.T) {
+	h, s := newManagedHost(t)
+	enabledAndStopped(t, h, s)
+	s.set(func() { s.active, s.sub = "activating", "start-pre" })
+	previous := serviceWait
+	t.Cleanup(func() { serviceWait = previous })
+	serviceWait = 500 * time.Millisecond
+	if err := opened(t); !errors.Is(err, errServiceUnsettled) || !strings.Contains(err.Error(), service.JournalCommand) {
+		t.Fatalf("a launch over a stuck service = %v", err)
+	}
+}
+
+// Catches a restart that ends the old daemon before its launcher has the answer.
+func TestManagedDaemonAnswersBeforeSystemdEndsIt(t *testing.T) {
+	h, s := newManagedHost(t)
+	h.succeeds(t, possessEnableName)
+	first := serving(t)
+	s.set(func() { s.version = "2.0.0" })
+	bin, _ := os.Executable()
+	answer, err := workbench.Launch(t.Context(), first.Socket, workbench.LaunchRequest{Build: "2.0.0", Protocol: api.ProtocolVersion, Bin: bin, Env: environ.Environ(), Waits: true})
+	if err != nil || !answer.Replaced || !answer.Managed {
+		t.Fatalf("the launch got %+v, %v", answer, err)
+	}
+	if err := service.Start(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if d := serving(t); d.Socket == first.Socket || workbench.Answered(first.Socket) {
+		t.Fatalf("waiting for the restart returned with %+v serving", d)
+	}
+}
+
+// Catches the startup check passing a program that is not this command, or one
+// that hangs holding up the daemon that asked.
+func TestManagedStartupCheckIsStrict(t *testing.T) {
+	h, _ := newManagedHost(t)
+	if err := checkBuild(h.ports.bin); err != nil {
+		t.Fatalf("this build = %v", err)
+	}
+	for _, body := range []string{"echo fine", "exit 1", "exit 0"} {
+		if err := checkBuild(h.tool(t, "candidate", body)); !errors.Is(err, errBuildUnfit) {
+			t.Errorf("%q = %v", body, err)
+		}
+	}
+	began := time.Now()
+	if err := checkBuild(h.tool(t, "candidate", "sleep 60 & wait")); !errors.Is(err, errBuildUnfit) || time.Since(began) > 2*daemonCheckWait {
+		t.Errorf("a program that hangs = %v after %v", err, time.Since(began))
+	}
+	if err := os.WriteFile(config.Path(), []byte("{"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := checkBuild(h.ports.bin); !errors.Is(err, errBuildUnfit) || !strings.Contains(err.Error(), "config.json") {
+		t.Errorf("a config it cannot read = %v", err)
+	}
+}

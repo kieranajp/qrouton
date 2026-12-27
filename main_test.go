@@ -32,8 +32,12 @@ const runMainEnvVar = "QROUTON_TEST_RUN_MAIN"
 // socketRootEnvVar keeps that process in the test's own socket directory.
 const socketRootEnvVar = "QROUTON_TEST_SOCKET_ROOT"
 
+// versionEnvVar is the release that process says it is.
+const versionEnvVar = "QROUTON_TEST_VERSION"
+
 func TestMain(m *testing.M) {
 	if os.Getenv(runMainEnvVar) == "1" {
+		version = os.Getenv(versionEnvVar)
 		if root := os.Getenv(socketRootEnvVar); root != "" {
 			workbench.SetSocketRootForTest(root)
 		}

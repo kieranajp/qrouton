@@ -5,6 +5,7 @@ import (
 	"time"
 
 	"github.com/kieranajp/qrouton/internal/launch"
+	"github.com/kieranajp/qrouton/internal/service"
 )
 
 const (
@@ -42,6 +43,13 @@ const (
 	forceFlag        = "force"
 	forceFlagUsage   = "stop even with work running, which ends every agent and tab"
 
+	possessEnableName        = "enable"
+	possessEnableUsage       = "have systemd start the daemon at login and after a crash"
+	possessEnableDescription = "enable has the systemd user service run this qrouton, then does as possess does. An\n" +
+		"idle daemon moves to the service at once, and a busy one at a later possess."
+	possessDisableName  = "disable"
+	possessDisableUsage = "stop systemd starting the daemon, leaving the current one running"
+
 	possessedFormat      = "qrouton is running on this machine — daemon log: %s\n"
 	daemonRunning        = "daemon: running"
 	daemonAbsent         = "daemon: not running; qrouton possess starts one"
@@ -55,6 +63,48 @@ const (
 	workIdle             = "no"
 	workUnknown          = "unknown, because the daemon is too old to say"
 	checksPassed         = "checks: no problems found"
+
+	serviceLogHint          = service.JournalCommand + " says more"
+	serviceNoReason         = "systemd gave no reason"
+	serviceEnabledText      = "systemd will start the daemon when you log in and after a crash. To undo this, run qrouton possess disable."
+	serviceDisabledText     = "systemd will no longer start the daemon when you log in. One that is running carries on until qrouton possess stop."
+	serviceLaterText        = "systemd does not run this daemon yet; run qrouton possess again once no work is running"
+	serviceRestartCancelled = "stopped the qrouton service, which was about to start a new daemon"
+
+	serviceOffNote           = "the service is off, so this daemon will not come back by itself; qrouton possess enable turns it on"
+	serviceMaskedNote        = "the service is masked, so this daemon will not come back by itself; systemctl --user unmask qrouton.service allows it"
+	serviceForeignNote       = "qrouton did not write the qrouton.service that systemd has, so it is not used"
+	serviceOtherBinaryFormat = "the service runs %s, so it is not used for this qrouton; qrouton possess enable switches it to this one"
+	serviceOtherFoldersNote  = "the service uses other settings than this terminal, so it is not used here"
+	serviceIncompatibleHint  = "to run this build's own daemon, use qrouton possess stop first"
+	otherServiceFormat       = "a different qrouton, build %s, is running as a service, so this one attached to it. To run this build's own daemon, use qrouton possess stop first."
+
+	statusServiceNoManager = "service: unavailable, because no systemd user manager answers"
+	statusServiceNone      = "service: not set up"
+	statusServiceMasked    = "service: masked"
+	statusServiceForeign   = "service: qrouton.service was not written by qrouton, so it is not used"
+	statusServiceFormat    = "service: %s, for %s\n"
+	statusServiceOn        = "enabled"
+	statusServiceOff       = "disabled"
+	statusServiceDaemon    = "service runs this daemon: %s\n"
+	statusServiceStarting  = "service is starting or stopping"
+	statusServiceFailed    = "service last stopped because %s; " + serviceLogHint + "\n"
+	statusYes              = "yes"
+	statusNo               = "no"
+
+	serviceChoiceName = "service-choice"
+	serviceChoiceMode = 0o600
+	configDirMode     = 0o755
+
+	daemonUsage    = "the daemon, as systemd starts it"
+	checkFlag      = "check"
+	checkFlagUsage = "only check that this build could start"
+	daemonChecked  = "qrouton daemon: ready to start"
+
+	notifySocketEnvVar = "NOTIFY_SOCKET"
+	notifyReady        = "READY=1"
+	configHomeEnvVar   = "XDG_CONFIG_HOME"
+	cacheHomeEnvVar    = "XDG_CACHE_HOME"
 
 	internalUsage       = "commands qrouton runs itself"
 	internalDescription = "These commands are for qrouton itself and may change without notice."
@@ -121,8 +171,6 @@ var bundledUserBinDirs = [][]string{
 }
 
 var (
-	possessSubcommands = []string{possessStatusName, possessStopName}
-
 	loginEnvVars   = []string{"HOME", "USER", "LOGNAME"}
 	loginShellArgs = []string{"-l", "-c", loginProbe}
 	loginShellWait = 20 * time.Second
@@ -147,6 +195,9 @@ const (
 	browserStartLogFormat  = "browser start: not serving: %v"
 	restoreFailedLogFormat = "daemon: cannot publish its descriptor again: %v"
 	pinFailedLogFormat     = "daemon: sessions will run the installed binary, whichever build that becomes: %v"
+
+	markFailedLogFormat  = "daemon: cannot tell windows that it was stopped: %v"
+	briefFailedLogFormat = "daemon: the service took over without this daemon's environment or ticket: %v"
 
 	launchQuotaFormat      = "Couldn’t open Qrouton. Your disk quota is exhausted in %s. Free space there or request a higher quota, then try again."
 	launchFullFormat       = "Couldn’t open Qrouton. The filesystem containing %s is full. Free space there, then try again."

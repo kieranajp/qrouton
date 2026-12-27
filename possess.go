@@ -7,6 +7,7 @@ import (
 	"io"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"slices"
 	"syscall"
 	"time"
@@ -14,6 +15,7 @@ import (
 	"github.com/kieranajp/qrouton/internal/api"
 	"github.com/kieranajp/qrouton/internal/config"
 	"github.com/kieranajp/qrouton/internal/launch"
+	"github.com/kieranajp/qrouton/internal/service"
 	"github.com/kieranajp/qrouton/internal/userscope"
 	"github.com/kieranajp/qrouton/internal/workbench"
 	"github.com/urfave/cli/v2"
@@ -24,7 +26,7 @@ var possessCommand = &cli.Command{
 	Usage:       possessUsage,
 	Description: possessDescription,
 	Action:      possess,
-	Subcommands: []*cli.Command{{
+	Subcommands: append([]*cli.Command{{
 		Name:        possessStatusName,
 		Usage:       possessStatusUsage,
 		Description: possessStatusDescription,
@@ -34,7 +36,16 @@ var possessCommand = &cli.Command{
 		Usage:  possessStopUsage,
 		Flags:  []cli.Flag{&cli.BoolFlag{Name: forceFlag, Usage: forceFlagUsage}},
 		Action: possessStop,
-	}},
+	}}, onlyWithService(&cli.Command{
+		Name:        possessEnableName,
+		Usage:       possessEnableUsage,
+		Description: possessEnableDescription,
+		Action:      possessEnable,
+	}, &cli.Command{
+		Name:   possessDisableName,
+		Usage:  possessDisableUsage,
+		Action: possessDisable,
+	})...),
 }
 
 // fault is one thing that would stop a daemon here being of use, and the one
@@ -52,7 +63,10 @@ func possessFaults() []*fault {
 }
 
 func faults(directory, settings error) []*fault {
-	found := []*fault{socketDirectoryFault(directory), configFault(settings), lingerFault(), loginPathFault()}
+	return present(socketDirectoryFault(directory), configFault(settings), lingerFault(), loginPathFault())
+}
+
+func present(found ...*fault) []*fault {
 	return slices.DeleteFunc(found, func(f *fault) bool { return f == nil })
 }
 
@@ -64,7 +78,7 @@ func possess(c *cli.Context) error {
 		report(os.Stderr, found)
 		return errNotPossessed
 	}
-	return workbench.WithLaunchLock(func() error { return possessLocked(c) })
+	return withService(c.Context, func(state service.State) error { return possessLocked(c, state) })
 }
 
 func report(out io.Writer, found []*fault) {
@@ -78,6 +92,7 @@ func possessStatus(c *cli.Context) error {
 		return fmt.Errorf(unknownPossessFormat, errUnknownCommand, arg)
 	}
 	err := reportDaemon(c.Context, c.App.Writer)
+	reportService(c.Context, c.App.Writer)
 	found := faults(workbench.CheckSocketDirectory(), config.Check())
 	report(c.App.Writer, found)
 	if len(found) == 0 {
@@ -124,25 +139,41 @@ func reportDaemon(ctx context.Context, out io.Writer) error {
 	return nil
 }
 
-func possessLocked(c *cli.Context) error {
-	// Someone ran this for its environment, whether or not ssh gave them a terminal.
-	discovery, _, err := takeRunning(false, true)
+func possessLocked(c *cli.Context, state service.State) error {
+	bin, err := os.Executable()
 	if err != nil {
 		return err
+	}
+	serves, note := serviceServes(state, bin)
+	// Someone ran this for its environment, whether or not ssh gave them a terminal.
+	p := presence{interactive: true, waits: state.Manager, move: serves}
+	discovery, _, err := takeRunning(c.Context, p)
+	if err != nil {
+		return err
+	}
+	if discovery.Socket == "" && serves {
+		if discovery, err = startService(c.Context, ""); err != nil {
+			return err
+		}
+		// If the service gave way to another daemon, this launch settles for that.
+		answer, err := presentLaunch(discovery.Socket, presence{interactive: true})
+		if err != nil {
+			return err
+		}
+		reportLaunchNotes(os.Stderr, answer.Notes)
 	}
 	if discovery.Socket != "" {
 		if discovery.GRPC == "" {
 			return errWorkbenchRunning
 		}
-		if _, err := daemonWindows(discovery.GRPC); err != nil {
+		if _, err := reachable(discovery); err != nil {
 			return err
 		}
-		fmt.Fprintf(c.App.Writer, possessedFormat, workbench.ProcessLog(discovery.Socket))
+		fmt.Fprintf(c.App.Writer, possessedFormat, daemonLog(discovery.Socket))
+		if serves && !discovery.Managed {
+			fmt.Fprintln(c.App.Writer, serviceLaterText)
+		}
 		return nil
-	}
-	bin, err := os.Executable()
-	if err != nil {
-		return err
 	}
 	spec, err := freshDaemon()
 	if err != nil {
@@ -153,7 +184,107 @@ func possessLocked(c *cli.Context) error {
 		return err
 	}
 	fmt.Fprintf(c.App.Writer, possessedFormat, workbenchLog(spec))
+	if note != "" {
+		fmt.Fprintln(c.App.Writer, note)
+	}
 	return nil
+}
+
+func possessEnable(c *cli.Context) error {
+	if arg := c.Args().First(); arg != "" {
+		return fmt.Errorf(unknownPossessFormat, errUnknownCommand, arg)
+	}
+	if config.RootOverridden() || config.OrgsOverridden() {
+		return errServiceOverrides
+	}
+	_, directory := workbench.SocketDirectory()
+	_, settings := config.Load()
+	if found := present(socketDirectoryFault(directory), configFault(settings)); len(found) > 0 {
+		report(os.Stderr, found)
+		return errNotPossessed
+	}
+	bin, err := os.Executable()
+	if err != nil {
+		return err
+	}
+	return withService(c.Context, func(service.State) error {
+		if err := service.Enable(c.Context, bin); err != nil {
+			return err
+		}
+		if err := recordServiceChoice(); err != nil {
+			return err
+		}
+		fmt.Fprintln(c.App.Writer, serviceEnabledText)
+		state, err := service.Query(c.Context)
+		if err != nil {
+			return err
+		}
+		return possessLocked(c, state)
+	})
+}
+
+func possessDisable(c *cli.Context) error {
+	if arg := c.Args().First(); arg != "" {
+		return fmt.Errorf(unknownPossessFormat, errUnknownCommand, arg)
+	}
+	return workbench.WithLaunchLockContext(c.Context, func() error {
+		if err := recordServiceChoice(); err != nil {
+			return err
+		}
+		if err := service.Disable(c.Context); err != nil {
+			return err
+		}
+		fmt.Fprintln(c.App.Writer, serviceDisabledText)
+		return nil
+	})
+}
+
+// recordServiceChoice notes that someone has turned the service on or off, so
+// that nothing later decides for them.
+func recordServiceChoice() error {
+	path := filepath.Join(filepath.Dir(config.Path()), serviceChoiceName)
+	if err := os.MkdirAll(filepath.Dir(path), configDirMode); err != nil {
+		return err
+	}
+	return os.WriteFile(path, nil, serviceChoiceMode)
+}
+
+func reportService(ctx context.Context, out io.Writer) {
+	if !service.Supported {
+		return
+	}
+	state, err := service.Query(ctx)
+	switch {
+	case err != nil:
+		fmt.Fprintln(out, statusServiceNoManager)
+		return
+	case state.Masked:
+		fmt.Fprintln(out, statusServiceMasked)
+		return
+	case state.Owner == service.OwnerForeign:
+		fmt.Fprintln(out, statusServiceForeign)
+		return
+	case state.Owner == service.OwnerNone:
+		fmt.Fprintln(out, statusServiceNone)
+		return
+	}
+	enabled, runs := statusServiceOff, statusNo
+	if state.Enabled {
+		enabled = statusServiceOn
+	}
+	fmt.Fprintf(out, statusServiceFormat, enabled, state.Binary)
+	if d, err := workbench.Look(); err == nil && d.Socket != "" {
+		if d.Managed {
+			runs = statusYes
+		}
+		fmt.Fprintf(out, statusServiceDaemon, runs)
+	}
+	if state.Moving() {
+		fmt.Fprintln(out, statusServiceStarting)
+	}
+	if reason := state.Reason(); reason != "" && !state.Running() {
+		fmt.Fprintf(out, statusServiceFailed, reason)
+	}
 }
 
 func socketDirectoryFault(err error) *fault {
@@ -218,7 +349,11 @@ func possessStop(c *cli.Context) error {
 	if arg := c.Args().First(); arg != "" {
 		return fmt.Errorf(unknownPossessFormat, errUnknownCommand, arg)
 	}
-	return workbench.WithLaunchLock(func() error {
+	return workbench.WithLaunchLockContext(c.Context, func() error {
+		cancelled, err := quietService(c.Context)
+		if err != nil {
+			return err
+		}
 		discovery, err := awaitClosing(c.Context)
 		if err != nil {
 			return errStopLegacy
@@ -227,9 +362,14 @@ func possessStop(c *cli.Context) error {
 			if err := workbench.MarkStopped(); err != nil {
 				return err
 			}
-			fmt.Fprintln(c.App.Writer, nothingToStop)
+			if cancelled {
+				fmt.Fprintln(c.App.Writer, serviceRestartCancelled)
+			} else {
+				fmt.Fprintln(c.App.Writer, nothingToStop)
+			}
 			return nil
 		}
+		log := daemonLog(discovery.Socket)
 		answer, err := workbench.Stop(c.Context, discovery.Socket, c.Bool(forceFlag))
 		switch {
 		case errors.Is(err, workbench.ErrWorkbenchUnreachable):
@@ -239,14 +379,15 @@ func possessStop(c *cli.Context) error {
 		case answer.Refused != "":
 			return errStopBusy
 		}
-		if err := workbench.MarkStopped(); err != nil {
-			return err
-		}
 		// The control socket goes last, once every agent has.
 		for deadline := time.Now().Add(stoppingWait); workbench.Answered(discovery.Socket) || workbench.Answered(discovery.GRPC); time.Sleep(closingInterval) {
 			if time.Now().After(deadline) {
-				return fmt.Errorf("%w: %s", errStillStopping, workbench.ProcessLog(discovery.Socket))
+				return errors.Join(fmt.Errorf("%w: %s", errStillStopping, log), workbench.MarkStopped())
 			}
+		}
+		// Last, since any daemon that published until now took it away.
+		if err := workbench.MarkStopped(); err != nil {
+			return err
 		}
 		fmt.Fprintln(c.App.Writer, stoppedText)
 		if answer.Windows != 0 {
@@ -254,4 +395,24 @@ func possessStop(c *cli.Context) error {
 		}
 		return nil
 	})
+}
+
+// quietService waits out a start or stop that systemd has begun, and cancels a
+// restart it has yet to begin.
+func quietService(ctx context.Context) (cancelled bool, err error) {
+	limited, cancel := context.WithTimeout(ctx, serviceWait)
+	defer cancel()
+	for {
+		state, err := service.Settle(limited, func(s service.State) bool { return s.Ours() && s.Restarting() || serviceSettled(s) })
+		if err != nil {
+			return cancelled, unsettled(ctx, err)
+		}
+		if !state.Ours() || !state.Restarting() {
+			return cancelled, nil
+		}
+		if err := service.Stop(limited); err != nil {
+			return cancelled, unsettled(ctx, err)
+		}
+		cancelled = true
+	}
 }

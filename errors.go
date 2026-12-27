@@ -11,6 +11,29 @@ var (
 	errGPUIBinary      = errors.New("expected a trusted executable qrouton-gpui beside qrouton, run make gpui-build or use --desktop wails")
 )
 
+var (
+	errServiceUnsettled = errors.New("systemd has not finished starting or stopping the qrouton service; " + serviceLogHint)
+	errServiceDown      = errors.New("the qrouton service is not running a daemon")
+	errServiceGone      = errors.New("the qrouton service that runs this daemon is no longer set up")
+	errServiceOverrides = errors.New("the service reads its settings from config.json, so save QROUTON_ROOT and QROUTON_ORGS there as root and orgs and unset them, then try again")
+	errBuildUnfit       = errors.New("the program the qrouton service runs did not pass its startup check")
+	errSocketsGone      = errors.New("the daemon's sockets were removed as it started")
+	errTerminated       = errors.New("ended by a signal")
+)
+
+// exitError is a reason systemd reads from the exit code.
+type exitError struct {
+	code int
+	error
+}
+
+func (e *exitError) Unwrap() error { return e.error }
+
+// incompatibleError is a daemon that speaks another protocol than this build.
+type incompatibleError struct{ error }
+
+func (e *incompatibleError) Unwrap() error { return e.error }
+
 type storageError struct {
 	message string
 	cause   error

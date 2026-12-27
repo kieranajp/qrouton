@@ -27,6 +27,7 @@ import (
 	"github.com/kieranajp/qrouton/internal/core"
 	"github.com/kieranajp/qrouton/internal/launch"
 	"github.com/kieranajp/qrouton/internal/remote"
+	"github.com/kieranajp/qrouton/internal/service"
 	"github.com/kieranajp/qrouton/internal/sessionpaths"
 	"github.com/kieranajp/qrouton/internal/ticket"
 	"github.com/kieranajp/qrouton/internal/userscope"
@@ -46,8 +47,16 @@ func main() {
 	prepareEnvironment()
 	if err := commandLine().Run(os.Args); err != nil {
 		fmt.Fprintln(os.Stderr, logPrefix, err)
-		os.Exit(1)
+		os.Exit(exitCode(err))
 	}
+}
+
+func exitCode(err error) int {
+	var coded *exitError
+	if errors.As(err, &coded) {
+		return coded.code
+	}
+	return 1
 }
 
 func commandLine() *cli.App {
@@ -75,7 +84,15 @@ var internalCommand = &cli.Command{
 	Usage:       internalUsage,
 	Description: internalDescription,
 	Hidden:      true,
-	Subcommands: []*cli.Command{agentcmd.Command, mcpcmd.Command, agenteventcmd.EventCommand, agenteventcmd.NoticeCommand, shellcmd.Command, relaycmd.Command},
+	Subcommands: append([]*cli.Command{agentcmd.Command, mcpcmd.Command, agenteventcmd.EventCommand, agenteventcmd.NoticeCommand, shellcmd.Command, relaycmd.Command},
+		onlyWithService(daemonCommand)...),
+}
+
+func onlyWithService(commands ...*cli.Command) []*cli.Command {
+	if !service.Supported {
+		return nil
+	}
+	return commands
 }
 
 // versionText names the release, if this is one, and the commit it was built from.
@@ -96,7 +113,7 @@ func open(c *cli.Context) error {
 	if spec := c.String(workbenchSpecFlag); spec != "" {
 		return workbenchProcess(spec)
 	}
-	if arg := c.Args().First(); slices.Contains(possessSubcommands, arg) {
+	if arg := c.Args().First(); slices.ContainsFunc(possessCommand.Subcommands, func(sub *cli.Command) bool { return sub.Name == arg }) {
 		return fmt.Errorf(misplacedPossessFormat, errUnknownCommand, arg, arg)
 	} else if arg != "" {
 		return fmt.Errorf(unknownCommandFormat, errUnknownCommand, arg)
@@ -111,7 +128,7 @@ func launchDesktop(c *cli.Context, start startDesktop) error {
 	if err != nil {
 		return err
 	}
-	err = workbench.WithLaunchLock(func() error { return openLocked(reference, prompt, start) })
+	err = withService(c.Context, func(state service.State) error { return openLocked(c.Context, state, reference, prompt, start) })
 	return launchError(err)
 }
 
@@ -154,8 +171,8 @@ func offeredTicket(c *cli.Context) (string, string, error) {
 	return canonical, prompt, nil
 }
 
-func openLocked(offered, prompt string, start startDesktop) error {
-	discovery, answer, err := takeRunning(offered != "", fromTerminal())
+func openLocked(ctx context.Context, state service.State, offered, prompt string, start startDesktop) error {
+	discovery, answer, err := takeRunning(ctx, presence{ticket: offered != "", interactive: fromTerminal(), waits: state.Manager})
 	if err != nil {
 		return err
 	}
@@ -164,7 +181,7 @@ func openLocked(offered, prompt string, start startDesktop) error {
 		windows := uint32(1)
 		if discovery.GRPC != "" {
 			var err error
-			windows, err = daemonWindows(discovery.GRPC)
+			windows, err = reachable(discovery)
 			if err != nil {
 				return err
 			}
@@ -193,12 +210,20 @@ func openLocked(offered, prompt string, start startDesktop) error {
 	return start(spec, os.Environ())
 }
 
+// presence is how a launch presents itself to the running daemon.
+type presence struct {
+	ticket, interactive bool
+	// waits says systemd answers this launcher, and move that its service would
+	// run the daemon this launch wants.
+	waits, move bool
+}
+
 // takeRunning presents this launch to the daemon already running, if there is
 // one, and finds whichever serves afterwards.
-func takeRunning(ticket, interactive bool) (workbench.Discovery, workbench.LaunchAnswer, error) {
+func takeRunning(ctx context.Context, p presence) (workbench.Discovery, workbench.LaunchAnswer, error) {
 	discovery := discoverProcess()
 	if discovery.Legacy {
-		if ticket {
+		if p.ticket {
 			return discovery, workbench.LaunchAnswer{}, errLegacyWorkbench
 		}
 		return discovery, workbench.LaunchAnswer{}, errWorkbenchRunning
@@ -206,11 +231,24 @@ func takeRunning(ticket, interactive bool) (workbench.Discovery, workbench.Launc
 	if discovery.GRPC == "" {
 		return discovery, workbench.LaunchAnswer{}, nil
 	}
-	answer, err := presentLaunch(discovery.Socket, ticket, interactive)
+	answer, err := presentLaunch(discovery.Socket, p)
 	if err != nil {
 		return discovery, answer, err
 	}
-	if answer.Replaced {
+	switch {
+	case answer.Replaced && answer.Managed:
+		if discovery, err = startService(ctx, discovery.Socket); err != nil {
+			return discovery, answer, err
+		}
+		// The new daemon has only systemd's environment until a launch brings one.
+		// Not waiting stops an install under way from asking for yet another.
+		p.waits = false
+		again, err := presentLaunch(discovery.Socket, p)
+		if err != nil {
+			return discovery, answer, err
+		}
+		answer.Notes = append(answer.Notes, again.Notes...)
+	case answer.Replaced:
 		discovery = discoverProcess()
 	}
 	reportLaunchNotes(os.Stderr, answer.Notes)
@@ -244,13 +282,14 @@ var (
 
 // presentLaunch tells the running daemon about this launch. One from before
 // launches were presented can only be attached to as it is.
-func presentLaunch(socket string, ticket, interactive bool) (workbench.LaunchAnswer, error) {
+func presentLaunch(socket string, p presence) (workbench.LaunchAnswer, error) {
 	bin, err := os.Executable()
 	if err != nil {
 		return workbench.LaunchAnswer{}, err
 	}
 	answer, err := workbench.Launch(context.Background(), socket, workbench.LaunchRequest{
-		Build: api.Build(version), Protocol: api.ProtocolVersion, Bin: bin, Env: os.Environ(), Interactive: interactive, Ticket: ticket,
+		Build: api.Build(version), Protocol: api.ProtocolVersion, Bin: bin, Env: os.Environ(), Interactive: p.interactive, Ticket: p.ticket,
+		Waits: p.waits, Move: p.move,
 	})
 	switch {
 	case errors.Is(err, workbench.ErrWorkbenchUnreachable):
@@ -305,7 +344,7 @@ func detachWith(spec launch.WorkbenchSpec, env []string, window func(string, lau
 }
 
 func startDaemon(bin string, spec launch.WorkbenchSpec, env []string) error {
-	return launch.Detach(context.Background(), launch.WorkbenchArgv(bin, spec), env, spec.Socket, workbenchLog(spec))
+	return startDetached(context.Background(), bin, spec, env)
 }
 
 func openWindow(bin string, spec launch.WorkbenchSpec, env []string) error {
@@ -313,7 +352,7 @@ func openWindow(bin string, spec launch.WorkbenchSpec, env []string) error {
 	if err := launch.DetachDesktop(context.Background(), bin, spec, env, log); err != nil {
 		return err
 	}
-	fmt.Fprintf(os.Stdout, openedFormat, subject(spec.SessionRoot), log, workbenchLog(spec))
+	fmt.Fprintf(os.Stdout, openedFormat, subject(spec.SessionRoot), log, daemonLog(spec.Socket))
 	return nil
 }
 
@@ -339,14 +378,18 @@ func runWorkbench(spec launch.WorkbenchSpec) error {
 		return err
 	}
 	warnConfig(cfg)
-	if userscope.Supported && !spec.Scoped {
-		fmt.Fprintln(os.Stderr, logPrefix, unscopedNotice)
-	}
+	warnUnscoped(spec)
 	ports := workbenchPorts{cfg: cfg, bin: bin, spec: spec, env: os.Environ()}
 	if spec.Daemon {
 		return ports.daemon()
 	}
 	return ports.window()
+}
+
+func warnUnscoped(spec launch.WorkbenchSpec) {
+	if userscope.Supported && !spec.Scoped {
+		fmt.Fprintln(os.Stderr, logPrefix, unscopedNotice)
+	}
 }
 
 // workbenchPorts is launch, as the workbench reaches it. desktop names the ports
@@ -505,10 +548,11 @@ func (p workbenchPorts) Find() (string, bool) {
 }
 
 // Revive is the launcher's own path for a window whose daemon has gone: it
-// takes the daemon that is running, or starts one.
+// takes the daemon that is running, or starts one. systemd brings back its own
+// daemon, so a window waits for that, and never undoes a stop or a failure.
 func (p workbenchPorts) Revive(ctx context.Context) (string, error) {
 	var socket string
-	err := workbench.WithLaunchLockContext(ctx, func() error {
+	err := withService(ctx, func(state service.State) error {
 		d, err := awaitClosing(ctx)
 		if err != nil {
 			return err
@@ -518,6 +562,9 @@ func (p workbenchPorts) Revive(ctx context.Context) (string, error) {
 			_, err := daemonWindows(d.GRPC)
 			return err
 		}
+		if state.Ours() && state.Failed() {
+			return serviceFailure(state, nil)
+		}
 		if workbench.MarkedStopped() {
 			return api.ErrWorkbenchStopped
 		}
@@ -525,7 +572,7 @@ func (p workbenchPorts) Revive(ctx context.Context) (string, error) {
 			return err
 		}
 		next := launch.WorkbenchSpec{Daemon: true, Socket: socket, Runner: p.spec.Runner, Scoped: p.spec.Scoped, Interactive: p.spec.Interactive}
-		return launch.Detach(ctx, launch.WorkbenchArgv(p.bin, next), p.env, socket, workbenchLog(next))
+		return startDetached(ctx, p.bin, next, p.env)
 	})
 	return socket, err
 }

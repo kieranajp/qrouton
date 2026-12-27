@@ -1,0 +1,144 @@
+package main
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"os"
+	"time"
+
+	"github.com/kieranajp/qrouton/internal/config"
+	"github.com/kieranajp/qrouton/internal/launch"
+	"github.com/kieranajp/qrouton/internal/service"
+	"github.com/kieranajp/qrouton/internal/workbench"
+)
+
+// serviceWait outlasts a stopping daemon and the start that follows it.
+var serviceWait = 45 * time.Second
+
+// serviceSettled reports whether a look for the daemon can be believed. One that
+// is starting looks like an old qrouton, and systemd takes a moment to notice a crash.
+func serviceSettled(s service.State) bool {
+	if !s.Ours() {
+		return true
+	}
+	d := discoverProcess()
+	if d.GRPC != "" && !d.Managed {
+		return true
+	}
+	return !s.Moving() && (!s.Running() || d.GRPC != "")
+}
+
+// withService holds the launch lock for fn, once systemd has finished whatever
+// it was doing. It waits without the lock, so that a stop can cut the wait short.
+func withService(ctx context.Context, fn func(service.State) error) error {
+	for {
+		if err := settleService(ctx); err != nil {
+			return err
+		}
+		moved := false
+		err := workbench.WithLaunchLockContext(ctx, func() error {
+			state, _ := service.Query(ctx)
+			if err := ctx.Err(); err != nil {
+				return err
+			}
+			if moved = !serviceSettled(state); moved {
+				return nil
+			}
+			return fn(state)
+		})
+		if !moved {
+			return err
+		}
+	}
+}
+
+func settleService(ctx context.Context) error {
+	limited, cancel := context.WithTimeout(ctx, serviceWait)
+	defer cancel()
+	_, err := service.Settle(limited, serviceSettled)
+	return unsettled(ctx, err)
+}
+
+// unsettled names the log when it was the wait that ran out, and not ctx.
+func unsettled(ctx context.Context, err error) error {
+	if ctx.Err() == nil && errors.Is(err, context.DeadlineExceeded) {
+		return errServiceUnsettled
+	}
+	return err
+}
+
+// startService has systemd start the daemon, or joins a start it has queued. It
+// answers whichever daemon then serves other than the one at old, since a
+// service that gave way to another daemon has failed and is no worse for it.
+func startService(ctx context.Context, old string) (workbench.Discovery, error) {
+	limited, cancel := context.WithTimeout(ctx, serviceWait)
+	defer cancel()
+	err := unsettled(ctx, service.Start(limited))
+	if d := discoverProcess(); d.GRPC != "" && d.Socket != old {
+		return d, nil
+	}
+	state, _ := service.Query(ctx)
+	return workbench.Discovery{}, serviceFailure(state, err)
+}
+
+func serviceFailure(state service.State, err error) error {
+	reason := state.Reason()
+	if reason == "" && err != nil {
+		reason = err.Error()
+	}
+	if reason == "" {
+		reason = serviceNoReason
+	}
+	return fmt.Errorf("%w: %s; %s", errServiceDown, reason, serviceLogHint)
+}
+
+// serviceServes reports whether the service would run bin as this launch means
+// to, or says what stands in the way. A service nobody has set up says nothing.
+func serviceServes(state service.State, bin string) (serves bool, note string) {
+	home, _ := os.UserHomeDir()
+	switch {
+	case !state.Manager:
+		return false, ""
+	case state.Masked:
+		return false, serviceMaskedNote
+	case state.Owner == service.OwnerForeign:
+		return false, serviceForeignNote
+	case state.Owner == service.OwnerNone:
+		return false, ""
+	case !state.Enabled:
+		return false, serviceOffNote
+	case state.Binary != bin:
+		return false, fmt.Sprintf(serviceOtherBinaryFormat, state.Binary)
+	case config.RootOverridden() || config.OrgsOverridden() ||
+		!state.Runs(bin, os.Getenv(configHomeEnvVar), os.Getenv(cacheHomeEnvVar), home):
+		return false, serviceOtherFoldersNote
+	}
+	return true, ""
+}
+
+// startDetached starts every daemon that systemd does not run. A failure of the
+// service's is no longer news once one does.
+func startDetached(ctx context.Context, bin string, spec launch.WorkbenchSpec, env []string) error {
+	service.ClearFailure(ctx)
+	return launch.Detach(ctx, launch.WorkbenchArgv(bin, spec), env, spec.Socket, workbenchLog(spec))
+}
+
+// daemonLog is where the daemon at socket logs. systemd keeps a managed one's.
+func daemonLog(socket string) string {
+	if d := discoverProcess(); d.Managed && d.Socket == socket {
+		return service.JournalCommand
+	}
+	return workbench.ProcessLog(socket)
+}
+
+// reachable is daemonWindows for a launcher that may be of another build, and
+// says how to be rid of a managed daemon no window of this build can speak to.
+func reachable(d workbench.Discovery) (uint32, error) {
+	windows, err := daemonWindows(d.GRPC)
+	var incompatible *incompatibleError
+	if d.Managed && errors.As(err, &incompatible) {
+		return windows, fmt.Errorf("%w; %s", err, serviceIncompatibleHint)
+	}
+	return windows, err
+}
