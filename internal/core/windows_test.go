@@ -79,7 +79,7 @@ func TestSelectionAndProcessStatusEmitWithoutPersisting(t *testing.T) {
 		t.Fatalf("selection emitted %d times, want one more", emissions)
 	}
 
-	w.terminals.exited(id, 7)
+	w.terminals.exited(id, processExit{code: 7})
 	if emissions != 3 || len(latest.Tabs) != 1 || latest.Tabs[0].Status != tabStatusFailed {
 		t.Fatalf("failed exit emitted %d times with payload %+v", emissions, latest)
 	}
@@ -232,6 +232,7 @@ func TestContentReportsTheSessionFileTheDocumentCameFrom(t *testing.T) {
 	const source = "thoughts/shared/plans/P007-2026-08-11-document-panes.md"
 	id, err := w.openWindow(w.shown(), workbench.WindowOptions{
 		Kind: workbench.KindDocument, Label: "P007", Source: source, Content: "# Document panes",
+		Deck: true, Format: workbench.FormatMarkdown,
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -242,6 +243,9 @@ func TestContentReportsTheSessionFileTheDocumentCameFrom(t *testing.T) {
 	}
 	if page.Source != source {
 		t.Fatalf("Content source = %q, want %q", page.Source, source)
+	}
+	if tab := w.surfaces(w.shown()).Tabs[0]; tab.Source != source || !tab.Deck || tab.Format != workbench.FormatMarkdown {
+		t.Fatalf("document tab lost identity: %+v", tab)
 	}
 	wantPath := filepath.Join(w.shown().Root(), source)
 	if page.Path != wantPath || page.Kind != "PLAN" {
@@ -1514,13 +1518,15 @@ func TestRetainedTerminalReadsRunningAndFinalOutputAcrossInputBarrier(t *testing
 	}
 }
 
-func TestSilentTerminalSnapshotsDistinguishRunningSuccessAndFailure(t *testing.T) {
+func TestSilentTerminalTabsDistinguishRunningSuccessFailureAndSignals(t *testing.T) {
 	for _, tc := range []struct {
 		name, command, status string
 		code                  int
+		stopped               bool
 	}{
-		{"success", "IFS= read -r release; exit 0", tabStatusSucceeded, 0},
-		{"failure", "IFS= read -r release; exit 3", tabStatusFailed, 3},
+		{"success", "IFS= read -r release; exit 0", tabStatusSucceeded, 0, false},
+		{"failure", "IFS= read -r release; exit 137", tabStatusFailed, 137, false},
+		{"signal", "IFS= read -r release; kill -KILL $$", tabStatusFailed, -1, true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			w, _ := testWindows(t)
@@ -1535,6 +1541,9 @@ func TestSilentTerminalSnapshotsDistinguishRunningSuccessAndFailure(t *testing.T
 			if err != nil || read.Text != "" || read.Terminal == nil || read.Terminal.Status != tabStatusRunning || read.Terminal.ExitCode != nil {
 				t.Fatalf("silent running snapshot = %+v, %v", read, err)
 			}
+			if tab := w.surfaces(w.shown()).Tabs[0]; tab.Status != tabStatusRunning || tab.ExitCode != nil || tab.Stopped {
+				t.Fatalf("running tab = %+v", tab)
+			}
 			if err := w.Write(id, []byte("\n")); err != nil {
 				t.Fatal(err)
 			}
@@ -1544,6 +1553,10 @@ func TestSilentTerminalSnapshotsDistinguishRunningSuccessAndFailure(t *testing.T
 			})
 			if strings.TrimSpace(read.Text) != "" || read.Terminal.Status != tc.status || *read.Terminal.ExitCode != tc.code {
 				t.Fatalf("silent completed snapshot = %+v", read)
+			}
+			tab := w.surfaces(w.shown()).Tabs[0]
+			if tab.Status != tc.status || tab.Stopped != tc.stopped || (tab.ExitCode == nil) != tc.stopped || (tab.ExitCode != nil && int(*tab.ExitCode) != tc.code) {
+				t.Fatalf("completed tab = %+v, want %s, code %d, stopped %t", tab, tc.status, tc.code, tc.stopped)
 			}
 		})
 	}
@@ -1564,7 +1577,7 @@ func TestTerminalCompletionCommitsBeforeLiveExitAndSerializesReadsAndReplay(t *t
 			t.Error("live exit escaped terminal stream ordering")
 		}
 		if err := w.with(id, func(window *agentWindow) error {
-			if terminal.exit == nil || *terminal.exit != payload.(int) {
+			if terminal.exit == nil || terminal.exit.code != payload.(int) {
 				t.Error("live exit preceded committed completion metadata")
 			}
 			return nil
@@ -1591,7 +1604,7 @@ func TestTerminalCompletionCommitsBeforeLiveExitAndSerializesReadsAndReplay(t *t
 	terminal.process = &PTY{exited: completed}
 	terminal.stream.ring.Write([]byte("final-marker"))
 	exited := make(chan struct{})
-	go func() { w.terminals.exited(id, 0); close(exited) }()
+	go func() { w.terminals.exited(id, processExit{}); close(exited) }()
 	<-entered
 	readDone := make(chan workbench.WindowRead, 1)
 	go func() {
@@ -1879,5 +1892,32 @@ func TestTerminalsListsEachSessionsConversationAndTerminalTabs(t *testing.T) {
 	}
 	if got := listed("beta"); !reflect.DeepEqual(got, map[string]SessionTerminal{beta.terminal: want[beta.terminal], shell: want[shell]}) {
 		t.Fatalf("beta's terminals = %+v", got)
+	}
+}
+
+func TestExitPreservesShellIdentityAndWaitingCommandStatus(t *testing.T) {
+	w, _ := testWindows(t)
+	owner := w.shown()
+	shell, err := w.openShell(owner, workbench.WindowOptions{
+		Kind: workbench.KindTerminal, Icon: workbench.IconShell, Command: []string{"sh"},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	command, err := w.openWindow(owner, workbench.WindowOptions{
+		Kind: workbench.KindTerminal, Icon: workbench.IconCommand, Command: []string{"go", "test"},
+		Label: "command", CommandName: "go test", Attention: true,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	w.terminals.exited(shell, processExit{code: 2})
+	w.terminals.exited(command, processExit{code: 3})
+	tabs := w.surfaces(owner).Tabs
+	if tabs[0].Icon != workbench.IconShell || tabs[0].Status != tabStatusFailed || tabs[0].ExitCode == nil || *tabs[0].ExitCode != 2 {
+		t.Fatalf("shell = %+v", tabs[0])
+	}
+	if tabs[1].Status != tabStatusWaiting || tabs[1].ExitCode == nil || *tabs[1].ExitCode != 3 || tabs[1].CommandName != "go test" || tabs[1].Label != "command" {
+		t.Fatalf("waiting command = %+v", tabs[1])
 	}
 }

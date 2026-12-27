@@ -10,6 +10,7 @@ const (
 	modeRPILabel       = "RPI"
 
 	KindNote = "NOTE"
+	untitled = "Untitled"
 
 	repoSeparator  = "/"
 	fieldSeparator = " "

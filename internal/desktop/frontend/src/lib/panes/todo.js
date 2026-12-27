@@ -44,7 +44,7 @@ function lead(lines, node) {
 /** @param {string} text */
 export function parseTodo(text) {
   const { title, preamble, sections } = sliceSections(text);
-  const lines = text.split("\n");
+  const lines = text.split(/\r?\n/);
   const tree = /** @type {any} */ (parser.parse(text));
   const sectionOf = (/** @type {number} */ line) => sections.find((section) => line >= section.from && line <= section.to)?.name ?? "";
 
@@ -116,7 +116,8 @@ export function setState(text, item, state, note) {
   if (!found || split(found[2]).text !== item.text) return null;
   // A spaced em dash would split the note again on the next read.
   const kept = (note ?? item.note).replace(/\s+/g, " ").trim().replaceAll(NOTE, " – ");
-  lines[item.line - 1] = `${LEAD.exec(source)?.[0] ?? "- "}[${BOXES[state]}] ${item.text}${kept ? `${NOTE}${kept}` : ""}`;
+  const ending = source.endsWith("\r") ? "\r" : "";
+  lines[item.line - 1] = `${LEAD.exec(source)?.[0] ?? "- "}[${BOXES[state]}] ${item.text}${kept ? `${NOTE}${kept}` : ""}${ending}`;
   return lines.join("\n");
 }
 

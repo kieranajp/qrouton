@@ -1,0 +1,122 @@
+# Decisions behind qrouton
+
+## Let the work determine the repositories
+
+A person can open a session before they know which services a change
+touches. Keep the [empty draft](../internal/core/assembly.go) valid.
+[Adding a repo](../internal/assembly/picker_test.go) should leave the agent
+running. A change of workflow has its own handoff.
+
+Show the cached repository list immediately. A slow GitHub owner should
+leave the rest usable. [Refresh](../internal/core/repos.go) cancels the
+previous request, drops events from older generations and lets the user
+retry failed owners. [Tests](../internal/core/repos_test.go) cover late
+events, timeouts and retaining the displayed list on credential failure.
+
+The [session layout](../internal/sessionpaths/sessionpaths.go) is shared
+by several processes. [Assembly](../internal/session/session.go) publishes
+the manifest after the worktrees and thoughts link exist. Subsequent
+writers take the [manifest lock](../internal/session/manifest.go) across
+load, mutation and atomic replacement so concurrent edits survive.
+[Cleanup](../internal/session/lifecycle.go) checks the slug before deleting
+anything. The session owns the link to its documents, so removing the
+session leaves the documents in their own folder.
+
+## Keep the provider in charge of the conversation
+
+People bring a CLI with its own interaction model, credentials and history.
+Run it as an interactive child. Render terminal bytes and use
+[runner hooks](../internal/launch/runner.go) for activity. Never parse a
+model’s prose to decide that it has finished or choose a reply.
+
+Selection and typing are separate. A person may be halfway through a
+prompt when an agent opens a document or a build. Show it beside the
+conversation, keep the keyboard in place and let background tabs show
+their state. [Window tools](../internal/mcpserver/windows.go) and
+[GPUI interaction tests](../desktop/tests/interactions.rs) cover that split.
+
+Saving a spec answer, audit decision or to-do updates the document.
+[Only an explicit send action](../internal/core/answers_test.go) submits
+the fixed line for its kind. Check for a changed file before saving.
+When delivery is uncertain, let the user check the terminal before retrying.
+
+## Keep delegation bounded and approval with the user
+
+The [orchestrator](../prompts/orchestrator.md) handles the conversation.
+Leads own larger tasks and delegate narrow questions to specialists.
+Keep writes serial in this repo. Read-only investigations can run together.
+
+[Agent definitions](../prompts/agents_test.go) give leads inherited tools.
+Specialists declare their tools and omit both `Agent` and `Task` to end
+the tree there. [Codex launch](../internal/launch/runner_test.go) allows
+the two levels below the root and respects a higher setting.
+
+Only the person in the main conversation can approve the next step.
+Route questions back to them. A completed plan or a delegate’s report
+cannot grant permission to implement. During [research](../prompts/agents/qrouton-research-lead.md),
+pass approved questions and safe code pointers. Withhold the ticket, the
+intended solution, `qrouton.json` and `.qrouton/brief.md` so researchers
+can test the assumptions independently.
+
+## Resume from disk
+
+Reconcile the plan and session brief with the commits and working tree.
+The [document creator](../internal/artefact/artefact.go) records provenance.
+Keep progress and remaining checks in the plan so a new conversation can
+continue even after the provider loses context. Preserve the selected runner
+and profile and use the [provider’s resume arguments](../internal/launch/runner.go).
+Switching to guided deliberately starts fresh with a written handoff.
+
+[Launch](../internal/launch/assets.go) and [eval](../internal/evalharness/materialize.go)
+use [the same stamper](../prompts/stamp.go). A launch selects the session
+mode. Evals use the orchestrator and a snapshot of the prompt sources.
+Fixtures use real session manifests. The stamper owns `.qrouton/prompts/`
+and protects unmarked user files and links outside it. Provider-specific
+agent definitions stay separate.
+
+This checkout’s `CLAUDE.md` and `.claude` link to the shared repository
+instructions and skills. Expose only the development and eval skills
+directly. Workflow templates need [rendering](../prompts/render.go) before
+a runner can use them in a generated session.
+
+## Let windows come and go
+
+The [Go core](../internal/core/core.go) owns processes and tabs. Both
+desktops connect over [gRPC](../internal/api/server.go). A closing window
+releases its client connection and leaves the daemon running. Keep Wails
+imports out of core and the [window port](../internal/workbench/workbench.go)
+so headless builds and tests can run without desktop libraries.
+
+- Each terminal has a [single driver](../internal/api/terminals_test.go).
+  Keyboard focus can move between terminals without resizing the other one.
+  Keep [input ordered](../internal/desktop/input.go). Only a refusal that
+  proves non-delivery permits a retry. Terminal replies and mouse reports
+  require the original grant and must never take control.
+- A slow viewer must never stall the child. [Pace each viewer](../internal/api/pacing_test.go)
+  separately. Acknowledge parsed output, replay retained bytes on reattach
+  and reset at a gap with the [saved input modes](../internal/core/modes.go).
+  Deliver exit after held output. [Reconnect](../internal/api/reconnect_test.go)
+  can reuse an event cursor only within the same server instance.
+- The [launcher](../daemon.go) receives credentials in the environment.
+  Check [socket ownership](../internal/workbench/socket.go) before sending
+  it. During replacement, close admission before checking for work and
+  wait for the successor to publish. A failed replacement must reopen
+  admission on the old daemon.
+- The [SSH relay](../internal/remote/relay.go) connects to an existing
+  daemon. Keep [remote windows](../internal/desktop/remotelink.go) on the
+  chosen host. A remote daemon must never direct local file operations
+  or restart the local app.
+
+## Keep browser starts private
+
+Setting `browserStart.origins` enables the [browser API](../internal/api/browser.go)
+on loopback, port 7477 by default. It can start an agent, so keep the Host
+check, the live Origin allowlist and the `X-Qrouton-Token` check in order.
+The [token](../internal/config/browser.go) lives in `browser-token` beside
+`config.json` with mode 0600. Never log it.
+
+`POST /v1/sessions:start` accepts strict JSON up to 128 KiB.
+`GET /v1/sessions` and `GET /v1/sessions/{slug}` expose only sessions
+started by the [same origin](../internal/api/browser_test.go). Calls
+without an Origin have their own scope. An inaccessible session and a
+missing one both return 404.

@@ -12,6 +12,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 
@@ -132,14 +133,17 @@ func TestAColdStartWithSessionsOnDiskOpensNoSession(t *testing.T) {
 		return nil
 	}
 
-	if err := open(rootContext(t)); err != nil {
-		t.Fatal(err)
-	}
-	if got.SessionRoot != "" || got.Resume || got.Socket == "" {
-		t.Fatalf("cold workbench spec = %+v, want a socket and no session to resume", got)
-	}
-	if len(got.Editor.Argv) != 0 {
-		t.Fatalf("spec editor = %#v, want none", got.Editor)
+	for _, args := range [][]string{{appName}, {appName, "--desktop", "wails"}} {
+		got = launch.WorkbenchSpec{}
+		if err := commandLine().Run(args); err != nil {
+			t.Fatal(err)
+		}
+		if got.SessionRoot != "" || got.Resume || got.Socket == "" {
+			t.Fatalf("%v cold workbench spec = %+v, want a socket and no session to resume", args, got)
+		}
+		if len(got.Editor.Argv) != 0 {
+			t.Fatalf("spec editor = %#v, want none", got.Editor)
+		}
 	}
 }
 
@@ -220,13 +224,15 @@ func TestHelpListsOnlyWhatIsPublic(t *testing.T) {
 	if !slices.Equal(names, []string{possessName, "help,"}) {
 		t.Errorf("--help lists the commands %q", names)
 	}
-	for _, hidden := range []string{"--runner", "--" + linearIssueFlag, "--" + workbenchSpecFlag} {
+	for _, hidden := range []string{"--attach", "--runner", "--" + gpuiEndpointFlag, "--" + linearIssueFlag, "--" + workbenchSpecFlag} {
 		if strings.Contains(options, hidden) {
 			t.Errorf("--help shows %s", hidden)
 		}
 	}
-	if strings.Contains(options, "--"+ticketFlag) != hasWindow {
-		t.Errorf("a build with a window %v lists the options %q", hasWindow, options)
+	for _, flag := range []string{ticketFlag, desktopFlag} {
+		if strings.Contains(options, "--"+flag) != hasWindow {
+			t.Errorf("a build with a window %v lists the options %q", hasWindow, options)
+		}
 	}
 	internal := helpFor(t, launch.InternalCommand)
 	for _, want := range []string{"may change without notice", launch.AgentSubcommand + " ", launch.MCPSubcommand + " ",
@@ -587,5 +593,43 @@ func TestRunnersPortListsDefaultThenNamedProfiles(t *testing.T) {
 	want := []string{"claude//", "claude/work/Work", "claude/lifesum/Lifesum", "codex//"}
 	if strings.Join(got, ",") != strings.Join(want, ",") {
 		t.Fatalf("runner rows = %q, want %q", got, want)
+	}
+}
+
+func TestLaunchStorageAdviceKeepsPathAndCause(t *testing.T) {
+	for _, tc := range []struct {
+		cause  error
+		advice string
+	}{
+		{syscall.EDQUOT, "higher quota"},
+		{syscall.ENOSPC, "filesystem containing"},
+		{syscall.EACCES, ""},
+	} {
+		path := filepath.Join(t.TempDir(), "window-123")
+		err := fmt.Errorf("startup: %w", &os.PathError{Op: "write", Path: path, Err: tc.cause})
+		got := launchError(err)
+		if tc.advice == "" {
+			if got != err {
+				t.Errorf("unrelated error changed to %v", got)
+			}
+			continue
+		}
+		var original *os.PathError
+		if !errors.Is(got, tc.cause) || !errors.As(got, &original) || original.Path != path ||
+			!strings.Contains(got.Error(), filepath.Dir(path)) || strings.Contains(got.Error(), filepath.Base(path)) || !strings.Contains(got.Error(), tc.advice) {
+			t.Errorf("%v became %v", err, got)
+		}
+	}
+}
+
+func TestLegacyBusyNoticeReachesTerminalAndWindowWithoutChangingOtherNotes(t *testing.T) {
+	// Installed daemons send this exact text over the control socket.
+	const wire = "the workbench is still on an older build because it has work running; finish or unload it, then open qrouton again"
+	notes := []string{wire, wire + "!"}
+	var terminal bytes.Buffer
+	reportLaunchNotes(&terminal, notes)
+	want := fmt.Sprintln(logPrefix, olderBuildNotice) + fmt.Sprintln(logPrefix, wire+"!")
+	if !slices.Equal(notes, []string{olderBuildNotice, wire + "!"}) || terminal.String() != want {
+		t.Fatalf("window %q, terminal %q", notes, terminal.String())
 	}
 }

@@ -10,14 +10,20 @@ func surfaces(s core.Surfaces) *qroutonv1.Surfaces {
 	out := &qroutonv1.Surfaces{Session: s.Session, Selected: s.Selected}
 	for _, tab := range s.Tabs {
 		out.Tabs = append(out.Tabs, &qroutonv1.Tab{
-			Id:       tab.ID,
-			Label:    tab.Label,
-			Badge:    tab.Badge,
-			Icon:     string(tab.Icon),
-			Kind:     tab.Kind,
-			Status:   tab.Status,
-			Pinned:   tab.Pinned,
-			Artifact: tab.Artifact,
+			Id:          tab.ID,
+			Label:       tab.Label,
+			Badge:       tab.Badge,
+			Icon:        string(tab.Icon),
+			Kind:        tab.Kind,
+			Status:      tab.Status,
+			Pinned:      tab.Pinned,
+			Artifact:    tab.Artifact,
+			ExitCode:    tab.ExitCode,
+			Stopped:     tab.Stopped,
+			CommandName: tab.CommandName,
+			Source:      tab.Source,
+			Format:      string(tab.Format),
+			Deck:        tab.Deck,
 		})
 	}
 	return out

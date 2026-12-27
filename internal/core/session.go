@@ -28,15 +28,17 @@ import (
 type SessionState struct {
 	// terminal addresses the conversation PTY rather than the session, because
 	// the page attaches its stream before the supervisor is running.
-	terminal    string
-	agents      *agentActivity
-	provider    string
-	profile     string
-	argv        []string
-	env         []string
-	sessionSlug string
-	sessionRoot string
-	scoped      bool
+	terminal     string
+	agents       *agentActivity
+	provider     string
+	profile      string
+	argv         []string
+	env          []string
+	sessionSlug  string
+	sessionRoot  string
+	statusReader status.Reader
+	startedAt    time.Time
+	scoped       bool
 	// control is the session's own listener, and nil for a session whose control
 	// arrives on the process socket instead.
 	control io.Closer
@@ -230,7 +232,7 @@ func (s *SessionState) startLocked(events Events, exited func(*SessionState, int
 			s.agents.output()
 			s.output.publish(b, func(out Output) { events.TerminalOutput(TerminalConversation, s.terminal, out) })
 		},
-		func(code int) { s.childExited(events, exited, code) },
+		func(result processExit) { s.childExited(events, exited, result.code) },
 	)
 	return nil
 }
@@ -996,6 +998,7 @@ func (s *Sessions) add(root string, argv, env []string) *SessionState {
 		s.agents[slug] = tracker
 	}
 	state := &SessionState{
+		startedAt:   time.Now(),
 		terminal:    fmt.Sprintf(terminalIDFormat, s.seq),
 		agents:      tracker,
 		argv:        argv,

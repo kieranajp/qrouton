@@ -111,3 +111,22 @@ func TestRepairingAReplyLeavesTheCoresOwnSliceAlone(t *testing.T) {
 		t.Fatalf("the repair rewrote the core's own slice to %q", tells[1])
 	}
 }
+
+func TestLegacyTabsHaveNoExitCodeAndZeroReachesThePage(t *testing.T) {
+	var legacy core.Surfaces
+	if err := json.Unmarshal([]byte(`{"tabs":[{"id":"one","label":"run","kind":"terminal","status":"failed"}]}`), &legacy); err != nil {
+		t.Fatal(err)
+	}
+	tab := surfaces(legacy).GetTabs()[0]
+	if tab.ExitCode != nil || tab.Stopped || tab.CommandName != "" || tab.Status != "failed" {
+		t.Fatalf("legacy result = %+v", tab)
+	}
+	legacy.Tabs[0].ExitCode = new(int32)
+	var page map[string]any
+	if err := json.Unmarshal(pagejson.Marshal(surfaces(legacy).GetTabs()[0]), &page); err != nil {
+		t.Fatal(err)
+	}
+	if page["exitCode"] != float64(0) {
+		t.Fatalf("successful tab = %+v", page)
+	}
+}

@@ -130,7 +130,7 @@ func stages(s status.Stages) *qroutonv1.Stages {
 }
 
 func sessionDocument(d status.Document) *qroutonv1.SessionDocument {
-	return &qroutonv1.SessionDocument{Name: d.Name, Path: d.Path, Kind: d.Kind, Id: d.ID, At: timestamp(d.At)}
+	return &qroutonv1.SessionDocument{Name: d.Name, Title: d.Title, Path: d.Path, Kind: d.Kind, Id: d.ID, At: timestamp(d.At)}
 }
 
 func repositoryDocuments(r status.RepositoryDocuments) *qroutonv1.RepositoryDocuments {

@@ -23,8 +23,9 @@ func newOutputStream(limit int) *outputStream {
 func (s *outputStream) publish(b []byte, emit func(Output)) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	s.modes.write(b)
-	emit(Output{Data: bytes.Clone(b), Offset: s.ring.Write(b)})
+	offset := s.ring.Write(b)
+	s.modes.write(b, offset, uint64(s.ring.limit))
+	emit(Output{Data: bytes.Clone(b), Offset: offset})
 }
 
 // attach hands deliver the replay from offset from, or the whole ring when from
@@ -59,7 +60,11 @@ func (s *outputStream) catchUp(exit func() (*int, error), fill Fill) error {
 	}
 	fill(func(from uint64, limit int) (Output, bool) {
 		data, start, more := s.ring.Next(from, limit)
-		return Output{Data: data, Offset: start, Reset: start != from, ExitCode: code}, more
+		out := Output{Data: data, Offset: start, Reset: start != from, ExitCode: code}
+		if out.Reset {
+			out.Modes = s.modes.beforeRing
+		}
+		return out, more
 	})
 	return nil
 }

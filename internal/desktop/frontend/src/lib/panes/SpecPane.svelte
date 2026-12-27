@@ -373,7 +373,7 @@
                       onFocus={() => (focus = at)}
                       onPick={(letter) => pick(at, letter)}
                       onNote={(text) => note(at, text)}
-                      onCommit={() => commit(draftKey(question))} />
+                      onCommit={(explicit) => commit(draftKey(question), explicit)} />
                   {/each}
                 </div>
                 {#if laid.detached.length > 0}

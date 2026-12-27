@@ -92,6 +92,12 @@ type Tab struct {
 	Status        string                 `protobuf:"bytes,6,opt,name=status,proto3" json:"status,omitempty"`
 	Pinned        bool                   `protobuf:"varint,7,opt,name=pinned,proto3" json:"pinned,omitempty"`
 	Artifact      string                 `protobuf:"bytes,8,opt,name=artifact,proto3" json:"artifact,omitempty"`
+	ExitCode      *int32                 `protobuf:"varint,9,opt,name=exit_code,json=exitCode,proto3,oneof" json:"exit_code,omitempty"`
+	Stopped       bool                   `protobuf:"varint,10,opt,name=stopped,proto3" json:"stopped,omitempty"`
+	CommandName   string                 `protobuf:"bytes,11,opt,name=command_name,json=commandName,proto3" json:"command_name,omitempty"`
+	Source        string                 `protobuf:"bytes,12,opt,name=source,proto3" json:"source,omitempty"`
+	Format        string                 `protobuf:"bytes,13,opt,name=format,proto3" json:"format,omitempty"`
+	Deck          bool                   `protobuf:"varint,14,opt,name=deck,proto3" json:"deck,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -180,6 +186,48 @@ func (x *Tab) GetArtifact() string {
 		return x.Artifact
 	}
 	return ""
+}
+
+func (x *Tab) GetExitCode() int32 {
+	if x != nil && x.ExitCode != nil {
+		return *x.ExitCode
+	}
+	return 0
+}
+
+func (x *Tab) GetStopped() bool {
+	if x != nil {
+		return x.Stopped
+	}
+	return false
+}
+
+func (x *Tab) GetCommandName() string {
+	if x != nil {
+		return x.CommandName
+	}
+	return ""
+}
+
+func (x *Tab) GetSource() string {
+	if x != nil {
+		return x.Source
+	}
+	return ""
+}
+
+func (x *Tab) GetFormat() string {
+	if x != nil {
+		return x.Format
+	}
+	return ""
+}
+
+func (x *Tab) GetDeck() bool {
+	if x != nil {
+		return x.Deck
+	}
+	return false
 }
 
 type ListTerminalsRequest struct {
@@ -1980,7 +2028,7 @@ const file_qrouton_v1_windows_proto_rawDesc = "" +
 	"\bSurfaces\x12\x18\n" +
 	"\asession\x18\x01 \x01(\tR\asession\x12\x1a\n" +
 	"\bselected\x18\x02 \x01(\tR\bselected\x12#\n" +
-	"\x04tabs\x18\x03 \x03(\v2\x0f.qrouton.v1.TabR\x04tabs\"\xb5\x01\n" +
+	"\x04tabs\x18\x03 \x03(\v2\x0f.qrouton.v1.TabR\x04tabs\"\xe6\x02\n" +
 	"\x03Tab\x12\x0e\n" +
 	"\x02id\x18\x01 \x01(\tR\x02id\x12\x14\n" +
 	"\x05label\x18\x02 \x01(\tR\x05label\x12\x14\n" +
@@ -1989,7 +2037,16 @@ const file_qrouton_v1_windows_proto_rawDesc = "" +
 	"\x04kind\x18\x05 \x01(\tR\x04kind\x12\x16\n" +
 	"\x06status\x18\x06 \x01(\tR\x06status\x12\x16\n" +
 	"\x06pinned\x18\a \x01(\bR\x06pinned\x12\x1a\n" +
-	"\bartifact\x18\b \x01(\tR\bartifact\"0\n" +
+	"\bartifact\x18\b \x01(\tR\bartifact\x12 \n" +
+	"\texit_code\x18\t \x01(\x05H\x00R\bexitCode\x88\x01\x01\x12\x18\n" +
+	"\astopped\x18\n" +
+	" \x01(\bR\astopped\x12!\n" +
+	"\fcommand_name\x18\v \x01(\tR\vcommandName\x12\x16\n" +
+	"\x06source\x18\f \x01(\tR\x06source\x12\x16\n" +
+	"\x06format\x18\r \x01(\tR\x06format\x12\x12\n" +
+	"\x04deck\x18\x0e \x01(\bR\x04deckB\f\n" +
+	"\n" +
+	"_exit_code\"0\n" +
 	"\x14ListTerminalsRequest\x12\x18\n" +
 	"\asession\x18\x01 \x01(\tR\asession\"R\n" +
 	"\x15ListTerminalsResponse\x129\n" +
@@ -2231,6 +2288,7 @@ func file_qrouton_v1_windows_proto_init() {
 	}
 	file_qrouton_v1_documents_proto_init()
 	file_qrouton_v1_terminals_proto_init()
+	file_qrouton_v1_windows_proto_msgTypes[1].OneofWrappers = []any{}
 	file_qrouton_v1_windows_proto_msgTypes[10].OneofWrappers = []any{}
 	type x struct{}
 	out := protoimpl.TypeBuilder{

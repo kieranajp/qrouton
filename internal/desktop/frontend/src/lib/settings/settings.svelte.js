@@ -38,7 +38,12 @@ export function settings(onClose, initialTab = "general") {
   let saving = $state(false);
   let restartRequired = $state(false);
 
-  call(go.load()).then((answer) => {
+  /** @type {import("./calls.js").SettingsInput | undefined} */
+  let baseline;
+  let loadedOnce = false;
+
+  async function reload() {
+    const answer = await call(go.load());
     if (!answer.ok) {
       status = loadFailure(answer.error);
       return;
@@ -57,9 +62,16 @@ export function settings(onClose, initialTab = "general") {
     form.pinned = { root: !!loaded?.pinned?.root, orgs: !!loaded?.pinned?.orgs };
     form.runners = loaded?.runners ?? [];
     loadedThoughts = { ...fromView(loaded?.thoughts), derived: loaded?.thoughts?.derived ?? "" };
-  });
+    baseline = loaded?.supportsBaseline ? input() : undefined;
+    loadedOnce = true;
+  }
+  void reload();
 
-  $effect(() => onScale((percent) => (form.uiScale = percent)));
+  $effect(() => onScale((percent) => {
+    if (baseline && form.uiScale !== baseline.uiScale) return;
+    form.uiScale = percent;
+    if (baseline) baseline.uiScale = percent;
+  }));
 
   function add() {
     form.orgs = addOrg(form.orgs, orgInput);
@@ -79,35 +91,36 @@ export function settings(onClose, initialTab = "general") {
     form.thoughts = removeRow(form.thoughts, index);
   }
 
+  function input() {
+    return {
+      orgs: [...form.orgs],
+      root: form.root,
+      editor: form.editor,
+      launch: form.launch,
+      stickers: stickersInput(form.stickers),
+      chime: form.chime,
+      uiScale: form.uiScale,
+      thoughts: toInput(form.thoughts),
+    };
+  }
+
   async function save() {
-    if (saving) return;
+    if (saving || !loadedOnce) return;
     saving = true;
     let result, err;
     try {
-      result = await go.save({
-        orgs: form.orgs,
-        root: form.root,
-        editor: form.editor,
-        launch: form.launch,
-        stickers: stickersInput(form.stickers),
-        chime: form.chime,
-        uiScale: form.uiScale,
-        thoughts: toInput(form.thoughts),
-      });
+      result = await go.save(input(), baseline);
     } catch (thrown) {
       err = thrown;
     }
-    saving = false;
 
     const outcome = saveOutcome(result, err);
     fields = outcome.fields;
     status = outcome.status;
     if (outcome.restartRequired !== undefined) restartRequired = outcome.restartRequired;
     tab = firstErroredTab(fields) ?? tab;
-    if (!err) {
-      form.thoughts = fromView(toInput(form.thoughts));
-      loadedThoughts = { ...fromView(toInput(form.thoughts)), derived: loadedThoughts.derived };
-    }
+    if (outcome.restartRequired) await reload();
+    saving = false;
     if (outcome.close) onClose();
   }
 

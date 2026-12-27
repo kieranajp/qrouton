@@ -18,8 +18,12 @@ var mouseReports, mouseEncodings = []int{9, 1000, 1002, 1003}, []int{1006, 1016}
 
 // modeTracker follows a terminal's output, so a sequence may span two writes.
 type modeTracker struct {
-	parser *ansi.Parser
-	set    map[int]bool
+	parser     *ansi.Parser
+	set        map[int]bool
+	start      uint64
+	changed    bool
+	history    []modeChange
+	beforeRing string
 }
 
 func newModeTracker() *modeTracker {
@@ -30,9 +34,27 @@ func newModeTracker() *modeTracker {
 	return m
 }
 
-func (m *modeTracker) write(b []byte) {
-	for _, c := range b {
+type modeChange struct {
+	start uint64
+	modes string
+}
+
+func (m *modeTracker) write(b []byte, offset, limit uint64) {
+	for i, c := range b {
+		// A reset cannot parse a mode change whose introducer has left the ring.
+		if c == 0x1b || c == 0x9b {
+			m.start = offset + uint64(i)
+		}
 		m.parser.Advance(c)
+		if m.changed {
+			m.history = append(m.history, modeChange{m.start, m.sequence()})
+			m.changed = false
+		}
+	}
+	end := offset + uint64(len(b))
+	for len(m.history) > 0 && end-m.history[0].start > limit {
+		m.beforeRing = m.history[0].modes
+		m.history = m.history[1:]
 	}
 }
 
@@ -50,6 +72,7 @@ func (m *modeTracker) csi(cmd ansi.Cmd, params ansi.Params) {
 			}
 			if slices.Contains(keptModes, mode) && cmd.Final() == 'h' {
 				m.set[mode] = true
+				m.changed = true
 			}
 		})
 	}
@@ -57,12 +80,16 @@ func (m *modeTracker) csi(cmd ansi.Cmd, params ansi.Params) {
 
 func (m *modeTracker) drop(modes ...int) {
 	for _, mode := range modes {
-		delete(m.set, mode)
+		if m.set[mode] {
+			delete(m.set, mode)
+			m.changed = true
+		}
 	}
 }
 
 func (m *modeTracker) esc(cmd ansi.Cmd) {
 	if cmd.Final() == 'c' && cmd.Intermediate() == 0 {
+		m.changed = len(m.set) > 0
 		clear(m.set)
 	}
 }

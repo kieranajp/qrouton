@@ -226,3 +226,46 @@ test("d2 fences draw across question, decision, and section screens and survive 
   await expect.poll(() => shown(page)).toEqual(["Risks"]);
   await expect(fence("Risks")).toHaveCount(1);
 });
+
+test("a pushed answer cannot be overwritten by blurring a pending note", async ({ page }) => {
+  await questions(page);
+  const field = card(page, "Q2").locator("textarea");
+  await field.fill("local draft");
+  await page.evaluate(() => window.pushContent(window.OPEN.replace("Answer:\n\n### Q3", "Answer: B\n\n### Q3")));
+  await expect(card(page, "Q2").locator(".message")).toContainText("changed on disk");
+  await page.getByRole("heading", { name: "Open questions" }).click();
+  await expect(field).toHaveValue("local draft");
+  expect(await page.evaluate(() => window.saves())).toEqual([]);
+  await field.press("ControlOrMeta+Enter");
+  await expect.poll(() => page.evaluate(() => window.saves().length)).toBe(1);
+});
+
+test("late echoes from earlier saves never roll back an in-flight answer or reset the reader", async ({ page }) => {
+  await questions(page);
+  const q = card(page, "Q2");
+  const pick = (letter) => q.locator('[data-letter="' + letter + '"]').click();
+  await pick("A");
+  await expect(q.locator(".state")).toHaveText("Saved");
+  await pick("B");
+  await expect(q.locator(".state")).toHaveText("Saved");
+  await page.evaluate(() => window.holdSaves());
+  await pick("A");
+  await expect.poll(() => page.evaluate(() => window.saves().length)).toBe(3);
+  for (const index of [0, 1, 2]) {
+    await page.evaluate((i) => window.echoSave(i), index);
+    await expect.poll(() => shown(page)).toEqual(["questions"]);
+  }
+  await page.evaluate(() => window.releaseSaves());
+  await expect(q.locator(".state")).toHaveText("Saved");
+  await expect(q.locator(".option.chosen")).toHaveAttribute("data-letter", "A");
+});
+
+test("an unclosed fence cannot swallow the next question during save", async ({ page }) => {
+  await questions(page);
+  const field = card(page, "Q2").locator("textarea");
+  await field.fill("```md\nunclosed example");
+  await field.press("ControlOrMeta+Enter");
+  await expect(card(page, "Q2").locator(".message")).toContainText("code fences");
+  expect(await page.evaluate(() => window.saves())).toEqual([]);
+  await expect(field).toHaveValue("```md\nunclosed example");
+});

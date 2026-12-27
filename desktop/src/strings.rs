@@ -1,0 +1,460 @@
+pub const USAGE: &str = "Use qrouton --desktop gpui to open the workbench.";
+pub const TITLE: &str = "Qrouton";
+pub const QUIT: &str = "Quit";
+pub const SESSIONS: &str = "Sessions";
+pub const DASHBOARD: &str = "Dashboard";
+pub const PICK: &str = "Choose a saved session to resume its provider.";
+pub const EMPTY: &str = "No sessions here.";
+pub const CONNECTING: &str = "Connecting…";
+pub const OPENING: &str = "Opening…";
+pub const NOW: &str = "now";
+pub const OFFLINE: &str = "Disconnected";
+pub const RETRY: &str = "Retry";
+pub const TIMEOUT: &str = "The workbench didn’t respond in time.";
+pub const CLOSED: &str = "The workbench closed the connection.";
+pub const WINDOW_ERROR: &str = "Couldn’t open the Qrouton window";
+pub const RUNTIME_ERROR: &str = "Couldn’t start the session worker";
+
+pub fn connection_error(error: &tonic::Status) -> String {
+    if error.message() == NO_DAEMON {
+        return NO_DAEMON.into();
+    }
+    format!(
+        "{} Check the workbench or use qrouton --desktop wails.",
+        error.message()
+    )
+}
+pub const WRITE_FAILED: &str = "Input failed. Check terminal control before typing again.";
+pub const QUEUE_FULL: &str = "The terminal input queue is full. Input was not sent.";
+pub const CANCELLED: &str = "The terminal changed. Some input may not have reached it.";
+pub const CONVERSATION: &str = "Conversation";
+pub const NEW_SHELL: &str = "New shell";
+pub const MORE: &str = "More";
+pub const KEEP_BESIDE: &str = "Keep beside another document";
+pub const REMOVE_COMPARISON: &str = "Remove comparison";
+pub const COPY_DOCUMENT: &str = "Copy document";
+pub const COPY: &str = "Copy";
+pub const PASTE: &str = "Paste";
+pub fn exit(code: i32) -> String {
+    format!("Exited · {code}")
+}
+
+pub const NO_DASHBOARD: &str = "The workbench did not provide a session list.";
+pub const READY_ERROR: &str = "Couldn’t acknowledge this window to the launcher.";
+pub const UNSUPPORTED: &str =
+    "This tab is available in Wails. Run qrouton --desktop wails to open it.";
+pub const BAD_LAUNCHER: &str = "Couldn’t verify the local Qrouton launcher or endpoint.";
+pub const NO_DAEMON: &str = "No workbench found. Start qrouton --desktop gpui and retry.";
+pub const REPLACED: &str =
+    "The workbench restarted. Choose a session to reconnect. Pending input was discarded.";
+pub const RESIZE_FAILED: &str = "Couldn’t resize the terminal.";
+
+pub fn more_tabs(hidden: usize) -> String {
+    format!("{hidden} more")
+}
+
+pub const NO_CHECKS: &str = "No checks stated";
+pub const NO_OPEN_QUESTIONS: &str = "No open questions";
+pub const TRY_AGAIN: &str = "Try again";
+pub fn checks(met: usize, total: usize) -> String {
+    if total == 0 {
+        NO_CHECKS.into()
+    } else {
+        format!("{met} of {total} met")
+    }
+}
+
+pub const SETTINGS_OFFLINE: &str =
+    "Disconnected. Your edits are still here. Waiting for the workbench to reconnect.";
+pub const SETTINGS_REPLACED: &str =
+    "The workbench restarted. Copy any edits you need, then discard and reload before saving.";
+pub const SETTINGS_UNCONFIRMED: &str =
+    "Save could not be confirmed. Check your changes, then reload or save again.";
+pub const SETTINGS_CONFLICT: &str =
+    "These settings changed elsewhere. Reload before editing again.";
+pub const SETTINGS_SAVED_REFRESH_FAILED: &str =
+    "Settings were saved. Reload to see the latest values.";
+
+pub const INTERRUPTED: &str = "The workbench request was interrupted. Check the current selection.";
+pub const RESUME_DRAFT: &str =
+    "Reconnect this draft to verify that it still belongs to this window.";
+
+pub const DISCARD_SETTINGS: &str = "Discard unsaved settings?";
+pub const DISCARD_DETAIL: &str = "Your changes in this window will be lost.";
+pub const DISCARD: &str = "Discard";
+pub const KEEP_EDITING: &str = "Keep editing";
+pub const SWITCH_SESSION: &str = "Switch session";
+
+pub const NEW_SESSION: &str = "New session";
+pub const MAIN_MENU: &str = "Main menu";
+pub const NO_SESSIONS: &str = "No sessions yet";
+pub const NO_MATCHING_SESSIONS: &str = "No matching sessions";
+pub const SEARCH_SESSIONS: &str = "Search sessions";
+pub const SESSION_RESULTS: &str = "Session results";
+pub const MOVE_DOCUMENTS: &str = "Move documents";
+pub const WELCOME: &str = "Welcome to qrouton";
+pub const SWITCH_GUIDED: &str = "Switch to guided";
+pub const ADD_REPOSITORIES: &str = "Add repositories";
+pub const CHECK_CREATION: &str = "Checking session creation";
+pub const SESSION_SAVED: &str = "Session saved";
+pub const ADDING_REPOSITORIES: &str = "Adding repositories";
+pub const CREATING_SESSION: &str = "Creating session";
+pub const LOADING: &str = "Loading…";
+pub const CLOSE: &str = "Close";
+pub const CANCEL: &str = "Cancel";
+pub const CHECK_AGAIN: &str = "Check again";
+pub const BACK: &str = "Back";
+pub const NEXT: &str = "Next";
+pub const PREVIOUS: &str = "Previous";
+pub const REFRESH: &str = "Refresh";
+pub const COPIED: &str = "Copied";
+pub const SAVE_AGAIN: &str = "Save again";
+pub const SAVED: &str = "Saved";
+pub const DECIDED: &str = "Decided";
+pub const DISCARD_ANSWERS: &str = "Discard all unsaved answers?";
+pub const DISCARD_ANSWERS_DETAIL: &str = "Includes other sessions’ drafts.";
+pub const DISCARD_QUIT: &str = "Discard and quit";
+pub const DISCARD_CLOSE: &str = "Discard and close";
+pub const CONFIRM_SEND: &str = "Send and press Enter?";
+pub const TAKE_AND_SEND_DETAIL: &str = "This takes control of the provider terminal and submits any unfinished input. Clear any terminal draft first.";
+pub const SEND_DETAIL: &str = "This submits any unfinished input. Clear any terminal draft first.";
+pub const SEND: &str = "Send";
+pub const STOP_DETAIL: &str =
+    "The process in this terminal will stop. The session and other tabs stay open.";
+pub const STOP_AND_CLOSE: &str = "Stop and close";
+pub const KEEP_OPEN: &str = "Keep open";
+pub const CHECKING_CHANGES: &str = "Checking for uncommitted changes…";
+pub const NO_CHANGES: &str = "No uncommitted changes.";
+pub const CHANGES_LOST: &str = "Uncommitted changes will be lost";
+pub const COPY_DRAFT: &str = "Copy it";
+pub const DISCARD_DRAFT: &str = "Discard it";
+pub const REAPPLY: &str = "Reapply";
+pub const DOCUMENT_CHANGED: &str = "The document changed.";
+pub const ITEM_REMOVED: &str = "This item was removed.";
+pub const ORPHAN_ANSWER: &str = "An answer lost its question";
+pub const UNAVAILABLE: &str = "Unavailable";
+pub const FOLLOW: &str = "Follow";
+pub const MORE_TABS: &str = "More tabs";
+pub const NO_MATCHES: &str = "No matches";
+pub const FIND_MATCHES: &str = "Find matches";
+pub const PREVIOUS_MATCH: &str = "Previous match";
+pub const NEXT_MATCH: &str = "Next match";
+pub const CLOSE_FIND: &str = "Close Find";
+pub const CLOSE_WINDOW: &str = "Close window";
+pub const MINIMIZE: &str = "Minimize";
+pub const RESTORE: &str = "Restore";
+pub const MAXIMIZE: &str = "Maximize";
+pub const SETTINGS: &str = "Settings";
+pub const SESSIONS_FOLDER: &str = "Sessions folder";
+pub const THOUGHTS_FOLDER: &str = "Thoughts folder";
+pub const USE_DEFAULT_FOLDER: &str = "Use the default folder";
+pub const ORG_NAME: &str = "Org or account name";
+pub const CHECKING_GITHUB: &str = "Checking GitHub…";
+pub const OPEN_CONFIG: &str = "Open config.json";
+pub const SETTINGS_EDITOR: &str = "Open files in";
+pub const INTERFACE_SIZE: &str = "Interface size";
+pub const CHIME: &str = "Chime when an agent is waiting for you";
+pub const CHIME_HINT: &str = "Stays quiet for the session you’re looking at.";
+pub const START_COMMANDS: &str = "Start commands";
+pub const START_COMMANDS_HINT: &str =
+    "JSON overrides for new agents. Leave empty to use the built-in commands.";
+pub const SHOW_REPOS_FROM: &str = "Show repositories from";
+pub const START_FROM_ISSUE: &str = "Start a session from an issue";
+pub const REPLACE_ENTRY: &str = "Replace entry";
+pub const DEFAULT_THOUGHTS_FOLDER: &str = "Default thoughts folder";
+pub const MEANING: &str = "Meaning";
+pub const COLOUR: &str = "Colour";
+pub const SYMBOL: &str = "Symbol";
+pub const REMOVE: &str = "Remove";
+pub const RESTART_FOLDERS: &str = "Restart to use the new folders";
+pub const RESTART_HINT: &str = "Finish or unload running agents and shells first.";
+pub const DISCARD_RELOAD: &str = "Discard and reload";
+pub const SAVE_CHANGES: &str = "Save changes";
+
+pub const DIAGRAM_FAILED: &str = "Couldn’t display the diagram.";
+
+pub const SESSION_NAME: &str = "Name, or a ticket link";
+pub const DESCRIPTION: &str = "Description";
+pub const BRANCH: &str = "Branch";
+pub const SEARCH_REPOS: &str = "Search repositories";
+pub const ALL_ORGS: &str = "All organisations";
+pub const NO_ORGS: &str = "No organisations";
+pub const REFRESH_REPOS: &str = "Refresh repositories";
+pub const REFRESHING: &str = "Refreshing…";
+pub const NO_REPOS: &str = "No cached repositories. Add an organisation in Settings or refresh.";
+pub const REPOS: &str = "Repositories";
+pub const HELD: &str = "In this session";
+pub const EDIT_REPO: &str = "Edit";
+pub const READ_ONLY: &str = "Read only";
+pub const DEFAULT_BASE: &str = "Base";
+pub const FINDING_BRANCHES: &str = "Looking for branches…";
+pub const NO_BRANCHES: &str = "No branches found";
+pub const CHOOSE_REPO: &str = "Choose repository";
+pub const CHOOSE_ISSUE: &str = "Choose the GitHub issue repository";
+pub const WHAT: &str = "What are you working on?";
+pub const WHO: &str = "Who runs it, and how?";
+pub const CHOOSE_AGENT: &str = "Choose an agent";
+pub const CREATE: &str = "Create session";
+pub const NO_RUNNERS: &str = "No coding agent found. Install one and reopen New session.";
+pub const GUIDED_DETAIL: &str = "Research, plan, then implement. You can read the plan first.";
+pub const OPEN_DETAIL: &str = "No set workflow. You can switch to guided at any point.";
+pub const SWITCH_DETAIL: &str = "The agent starts a new conversation with a summary of this one, then researches and plans before it changes anything.";
+pub const COPY_GUIDED: &str = "Copy the request and paste it into your conversation. The current agent writes a summary, then opens the repository picker. You can switch without adding repositories.";
+pub const TICKET_FROM: &str = "Or enter a ticket number from";
+pub const LINEAR: &str = "Linear";
+pub const GITHUB: &str = "GitHub";
+pub const LOAD_TICKET: &str = "Load ticket";
+pub const LOAD: &str = "Load";
+pub const CLEAR_TICKET: &str = "Remove ticket";
+pub const AS_NAME: &str = "Use name";
+pub const LINEAR_EXAMPLE: &str = "LSX-123";
+pub const GITHUB_EXAMPLE: &str = "#123";
+pub const CHANGE_BRANCH: &str = "Change";
+pub const CHECKING_OUT: &str = "Checking out";
+pub const CLONING: &str = "Cloning";
+pub const READY: &str = "Ready";
+pub const WAITING: &str = "Waiting";
+pub const STOP_ADDING: &str = "Stop adding";
+pub const WAIT_WINDOW: &str = "The window will close when creation finishes.";
+pub const RECONNECT_DRAFT: &str = "Reconnect draft";
+pub const COPY_REQUEST: &str = "Copy request";
+pub const UNKNOWN_SIGN_IN: &str = "Sign-in unknown";
+pub const SIGNED_IN: &str = "Signed in";
+pub const SIGNED_OUT: &str = "Signed out";
+pub const FINISH_BRANCH: &str = "Done";
+pub fn load_from(key: &str, source: &str) -> String {
+    format!("Load {key} from {source}")
+}
+pub fn filled_from(source: &str) -> String {
+    format!("Filled in from {source}")
+}
+pub fn remove_pick(id: &str) -> String {
+    format!("Remove {id}")
+}
+pub fn base_for(id: &str, branch: &str) -> String {
+    format!("Base branch for {id}, {branch}")
+}
+pub fn picked_count(n: usize) -> String {
+    format!("{n} picked")
+}
+pub fn role_for(id: &str, editing: bool) -> String {
+    if editing {
+        format!("{id} · Edit. Press for read only.")
+    } else {
+        format!("{id} · Read only. Press to allow editing.")
+    }
+}
+pub fn read_only_owner(org: &str) -> String {
+    format!("{org}, read only")
+}
+pub fn from_base(base: &str) -> String {
+    format!("from {base}")
+}
+
+pub const GUIDED: &str = "Guided";
+pub const OPEN_ENDED: &str = "Open-ended";
+pub(crate) mod prefs {
+    pub const CHOOSE_SESSIONS: &str = "Choose sessions";
+    pub const LEAVE: &str = "Leave them";
+    pub const PAGE_NAMES: [&str; 5] = [
+        "General",
+        "Agents",
+        "Connections",
+        "Folders and search",
+        "Stickers",
+    ];
+    pub const ATTENTION: &str = "Needs attention";
+    pub const PAGE_PICKER: &str = "Settings page";
+    pub const CLOSE_SETTINGS: &str = "Close Settings";
+    pub const RELOAD: &str = "Reload Settings";
+    pub const SAVING: &str = "Saving…";
+    pub const LOADING: &str = "Loading settings…";
+    pub const RESTART: &str = "Restart";
+    pub const FILES: &str = "Files";
+    pub const DISPLAY: &str = "Display";
+    pub const SOUND: &str = "Sound";
+    pub const EDITOR_HINT: &str = "Used when you open a file from a plan, spec or diff.";
+    pub const COMMAND: &str = "Command";
+    pub const COMMAND_HINT: &str =
+        "{path} is the file and is required. {line} is the line to jump to.";
+    pub const COMMAND_ERROR: &str = "Use {path} exactly once and close any open quotes.";
+    pub const EDITORS: [(&str, &str); 7] = [
+        ("Your $VISUAL or $EDITOR", ""),
+        ("Neovim", "nvim +{line} {path}"),
+        ("Zed", "zed {path}:{line}"),
+        ("VS Code", "code -g {path}:{line}"),
+        ("Cursor", "cursor -g {path}:{line}"),
+        ("Sublime Text", "subl {path}:{line}"),
+        ("Another command", ""),
+    ];
+    pub const ZOOM_HINT: &str = if cfg!(target_os = "macos") {
+        "⌘+ and ⌘− change this from anywhere."
+    } else {
+        "Ctrl+ and Ctrl− change this from anywhere."
+    };
+    pub const SMALLER: &str = "Decrease interface size";
+    pub const LARGER: &str = "Increase interface size";
+    pub const DEFAULT: &str = "Default";
+    pub const CHECKING: &str = "Checking…";
+    pub const UNKNOWN: &str = "Can’t tell if it’s signed in";
+    pub const SIGNED_IN: &str = "Signed in";
+    pub const SIGNED_OUT: &str = "Signed out";
+    pub const USUAL: &str = "Your usual sign-in";
+    pub const DEFAULT_COMMAND: &str = "Default start command";
+    pub const CUSTOM_COMMAND: &str = "Custom start command";
+    pub const RESET: &str = "Reset";
+    pub const START: &str = "Start command";
+    pub const ADVANCED: &str = "Advanced commands (JSON)";
+    pub const ARGS_ERROR: &str = "Enter a command and close any open quotes.";
+    pub const JSON_ERROR: &str = "Use a JSON object with a list of arguments for each runner.";
+    pub const MANAGE: &str =
+        "Profile changes apply immediately. Sessions keep their original profile.";
+    pub const DASHBOARD_LOGIN: &str = "Open a session to sign in.";
+    pub fn login_destination(slug: &str) -> String {
+        format!("Sign in opens a tab in {slug}.")
+    }
+    pub const RESUME_PROFILE: &str = "Resume profile edit";
+    pub const PROFILE_NAME: &str = "Profile name";
+    pub const ADD_PROFILE: &str = "Add profile…";
+    pub const PROFILE_MENU: &str = "More options";
+    pub const RENAME: &str = "Rename";
+    pub const SAVE_NAME: &str = "Save name";
+    pub const DELETE: &str = "Delete…";
+    pub const DELETE_PROFILE: &str = "Delete profile";
+    pub const KEEP: &str = "Keep it";
+    pub const LOGIN: &str = "Sign in";
+    pub const LOGIN_AGAIN: &str = "Sign in again";
+    pub const SIGNING_IN: &str = "Signing in…";
+    pub const PROFILE_LOCKED: &str = "The ID and folder stay the same when you rename a profile.";
+    pub const NAME_ERROR: &str = "Enter a name that contains letters or numbers.";
+    pub const FOLDER_ERROR: &str = "Couldn’t open this folder. Choose a different one.";
+    pub const PROFILE_UNCERTAIN: &str =
+        "Couldn’t confirm the change. Check the profiles before trying again.";
+    pub const LOGIN_UNCERTAIN: &str =
+        "Couldn’t follow the sign-in tab. Check again when you finish.";
+    pub fn profile_action(action: &str, runner: &str, profile: &str) -> String {
+        format!("{action} · {runner} · {profile}")
+    }
+    pub fn profile_id(id: &str) -> String {
+        format!("Profile ID · {id}")
+    }
+    pub fn deleting(name: &str) -> String {
+        format!("Delete the {name} profile?")
+    }
+    pub fn pinned(id: &str, count: i32, uncounted: bool) -> String {
+        let note = if uncounted {
+            "Couldn’t count the sessions using it. Any pinned sessions".into()
+        } else if count == 0 {
+            return format!(
+                "No sessions use it. The folder, login and history stay. Profile ID · {id}"
+            );
+        } else if count == 1 {
+            "One pinned session".into()
+        } else {
+            format!("{count} pinned sessions")
+        };
+        format!(
+            "{note} won’t start until you add a profile with ID “{id}” and this folder again. The folder, login and history stay."
+        )
+    }
+    pub fn signed_in(account: &str) -> String {
+        if account.is_empty() {
+            SIGNED_IN.into()
+        } else {
+            format!("{SIGNED_IN} as {account}")
+        }
+    }
+    pub fn signed_out(account: &str) -> String {
+        format!("{account} is signed out")
+    }
+    pub fn profiles_count(count: usize) -> String {
+        format!("{count} profiles")
+    }
+    pub fn usage(count: i32, uncounted: bool) -> String {
+        if uncounted {
+            "Session count unavailable".into()
+        } else if count == 1 {
+            "1 session".into()
+        } else {
+            format!("{count} sessions")
+        }
+    }
+    pub const GITHUB: &str = "GitHub";
+    pub const CLI: &str = "the GitHub CLI";
+    pub fn through(source: &str) -> String {
+        format!("Through {source}")
+    }
+    pub fn github_repair(
+        status: &qrouton_rpc::v1::GitHubStatus,
+        source: &str,
+    ) -> (String, String, Option<&'static str>) {
+        match (status.check.as_str(),status.state.as_str()){
+            ("rejected","cli")=>("GitHub rejected the CLI token".into(),"Refresh your sign-in in a terminal.".into(),Some("gh auth refresh")),
+            ("rejected",_) =>(format!("GitHub rejected the token from {source}"),format!("Update {source} and restart qrouton, or sign in with the GitHub CLI."),Some("gh auth login")),
+            ("unreachable",_)=>("Couldn’t reach GitHub".into(),format!("Check your connection to verify the token from {source}."),None),
+            (_,"missing")=>("The GitHub CLI isn’t installed".into(),"Install it, then run gh auth login in a terminal.".into(),Some(if cfg!(target_os="macos"){"brew install gh"}else{"https://cli.github.com/"})),
+            (_,"signed-out")=>("The GitHub CLI isn’t signed in".into(),"Sign in once in a terminal and qrouton uses the same account. The repository picker can’t list anything until then.".into(),Some("gh auth login")),
+            _=>("Couldn’t check GitHub".into(),status.check.clone(),None)
+        }
+    }
+    pub const ADD: &str = "Add";
+    pub const OWNER_ERROR: &str = "Enter one new organisation or account name.";
+    pub const PINNED_OWNERS: &str =
+        "Set by QROUTON_ORGS for this run. Changes are saved for later runs.";
+    pub const OWNERS_HINT: &str = "Orgs and personal accounts the picker lists.";
+    pub const LINEAR: &str = "Linear";
+    pub const SHOW_CONFIG: &str = "Show config";
+    pub const HIDE_CONFIG: &str = "Hide config";
+    pub const INSTALL: &str = "Install";
+    pub const INSTALLED: &str = "Installed Linear integration";
+    pub const LINEAR_HINT: &str = "Adds qrouton under Work on issue in Linear’s desktop app.";
+    pub const NAME: &str = "Name";
+    pub const SHARED: &str = "Shared folder";
+    pub const ORGS: &str = "Organisations, separated by commas";
+    pub const PINNED: &str =
+        "Set by QROUTON_ROOT for this run. A new choice is saved for later runs.";
+    pub const FOLDER_HINT: &str = "A folder for each session, with a worktree for each repository.";
+    pub const THOUGHTS_HINT: &str = "The repositories in a session decide where its documents are saved. Add a folder your team already syncs, and your teammates can read them too.";
+    pub const RULE: &str = "If a session uses";
+    pub const DESTINATION: &str = "Save its documents in";
+    pub const MISSING_FOLDER: &str = "Folder missing";
+    pub const SHARED_REQUIRED: &str = "Enter a name, organisations and a folder.";
+    pub const CHOOSE: &str = "Choose…";
+    pub const DONE: &str = "Done";
+    pub const EDIT: &str = "Edit…";
+    pub const FIND: &str = "Find…";
+    pub const ADD_SHARED: &str = "Add shared folder…";
+    pub fn only(orgs: &str) -> String {
+        format!("Only {orgs} repositories")
+    }
+    pub const SEARCH_LABEL: &str = "Search";
+    pub const SEARCH_HINT: &str =
+        "Search past research, specs and plans by meaning, not exact words. Agents use it too.";
+    pub const READY: &str = "Ready";
+    pub const READY_HINT: &str = "Searches all your thoughts folders.";
+    pub const ABSENT: &str = "Ollama isn’t installed";
+    pub const ABSENT_HINT: &str = "Search matches exact words until you install and open it.";
+    pub const OLLAMA_INSTALL: &str = if cfg!(target_os = "macos") {
+        "brew install ollama"
+    } else {
+        "https://ollama.com/download/linux"
+    };
+    pub const STOPPED: &str = "Ollama isn’t running";
+    pub const STOPPED_HINT: &str = "Search matches exact words until you open the app or run this.";
+    pub const MISSING_MODEL: &str = "Search model isn’t installed";
+    pub const MISSING_HINT: &str = "Search matches exact words until you download it.";
+    pub const PULLING: &str = "Downloading search model";
+    pub const PULL_HINT: &str = "You can close Settings.";
+    pub const FAILED: &str = "Download failed";
+    pub const TRY_AGAIN: &str = "Try again";
+    pub const DOWNLOAD: &str = "Download";
+    pub fn bytes(completed: i32, total: i32) -> String {
+        format!("{} of {} MB", completed / 1_000_000, total / 1_000_000)
+    }
+    pub const ADD_STICKER: &str = "Add sticker";
+    pub const REMOVE_HINT: &str = "Removing a sticker takes it off any session that has it.";
+    pub const STICKER_HINT: &str =
+        "Click the top right corner of a session to cycle through these stickers in order.";
+    pub const STICKER_ERROR: &str =
+        "Give this sticker a meaning and a unique colour and symbol combination.";
+}

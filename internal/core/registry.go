@@ -40,7 +40,7 @@ type terminalContent struct {
 	// served is set once a driver has been shown the output, live or replayed.
 	served bool
 	// exit is nil while the process is still running.
-	exit *int
+	exit *processExit
 	// foreground marks a user shell, which is busy only while a job holds its
 	// terminal. busy is the last read of its terminal.
 	foreground bool
@@ -77,7 +77,7 @@ func (t *terminalContent) lifecycleStatus() string {
 	switch {
 	case t.exit == nil:
 		return tabStatusRunning
-	case *t.exit == 0:
+	case t.exit.code == 0:
 		return tabStatusSucceeded
 	default:
 		return tabStatusFailed
@@ -374,7 +374,7 @@ func (r *registry) readWindow(id string, full bool) (workbench.WindowRead, error
 func (t *terminalContent) state() *workbench.TerminalState {
 	state := &workbench.TerminalState{Status: t.lifecycleStatus()}
 	if t.exit != nil {
-		code := *t.exit
+		code := t.exit.code
 		state.ExitCode = &code
 	}
 	return state
@@ -493,13 +493,19 @@ func (r *registry) announce(owner *SessionState) {
 }
 
 type drawnWindow struct {
-	ID     string               `json:"id"`
-	Label  string               `json:"label"`
-	Badge  string               `json:"badge,omitempty"`
-	Icon   workbench.WindowIcon `json:"icon,omitempty"`
-	Kind   string               `json:"kind"`
-	Status string               `json:"status,omitempty"`
-	Pinned bool                 `json:"pinned,omitempty"`
+	ID          string                   `json:"id"`
+	Label       string                   `json:"label"`
+	Badge       string                   `json:"badge,omitempty"`
+	Icon        workbench.WindowIcon     `json:"icon,omitempty"`
+	Kind        string                   `json:"kind"`
+	Status      string                   `json:"status,omitempty"`
+	Pinned      bool                     `json:"pinned,omitempty"`
+	ExitCode    *int32                   `json:"exitCode,omitempty"`
+	Stopped     bool                     `json:"stopped"`
+	CommandName string                   `json:"commandName"`
+	Source      string                   `json:"source"`
+	Format      workbench.DocumentFormat `json:"format"`
+	Deck        bool                     `json:"deck"`
 
 	// Artifact colours the badge. Kind is the window's own, terminal or
 	// document, which says nothing about which artifact a document holds.
@@ -529,6 +535,16 @@ func (r *registry) surfaces(owner *SessionState) Surfaces {
 			ID: fmt.Sprintf(windowIDFormat, window.seq), Label: window.opts.Label,
 			Badge: window.opts.Badge, Icon: window.opts.Icon, Kind: string(window.opts.Kind), Status: tabStatus(window),
 			Pinned: pinned(window),
+			Source: window.opts.Source, Format: window.opts.Format, Deck: window.opts.Deck,
+		}
+		if terminal, ok := window.terminal(); ok {
+			drawn.CommandName = window.opts.CommandName
+			if exit := terminal.exit; exit != nil {
+				drawn.Stopped = exit.stopped
+				if exit.code >= 0 {
+					drawn.ExitCode = new(int32(exit.code))
+				}
+			}
 		}
 		if window.opts.Badge != "" {
 			drawn.Artifact = status.DocumentKind(window.opts.Source)

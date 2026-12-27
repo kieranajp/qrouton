@@ -1,0 +1,1042 @@
+use crate::{
+    commands::Shortcut,
+    frame, platform,
+    session::{Action, Mode, Rpc, State, Zoom},
+    setup::{Input, Placement, load, request, traverse},
+    shortcuts, strings,
+    theme::*,
+    ui::{self, Button, Control},
+    window::Workbench,
+};
+use gpui::{
+    App, Bounds, ClipboardItem, Context, Div, Entity, FocusHandle, KeyDownEvent, TitlebarOptions,
+    WeakEntity, Window, WindowBounds, WindowOptions, div, prelude::*, px, rgb, size,
+};
+use qrouton_rpc::v1::{
+    self, ollama_service_client::OllamaServiceClient, profile_service_client::ProfileServiceClient,
+    settings_service_client::SettingsServiceClient,
+};
+
+fn text(label: &'static str, value: String, cx: &mut App) -> Entity<Input> {
+    cx.new(|cx| Input::setting(label, value, cx))
+}
+mod agents;
+mod connections;
+mod folders;
+mod general;
+mod layout;
+mod profiles;
+mod search;
+mod stickers;
+
+use agents::Commands;
+use layout::*;
+use strings::prefs::*;
+
+impl Workbench {
+    pub(crate) fn settings_can_close(&self, cx: &mut Context<Self>) -> bool {
+        let Some(handle) = self.settings else {
+            return true;
+        };
+        handle
+            .update(cx, |settings, window, cx| {
+                let allowed = settings.allow_close(cx);
+                if !allowed {
+                    window.activate_window();
+                }
+                allowed
+            })
+            .unwrap_or(true)
+    }
+
+    pub(crate) fn open_settings(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(window) = self.settings
+            && window
+                .update(cx, |_, window, _| window.activate_window())
+                .is_ok()
+        {
+            return;
+        }
+        let Some(rpc) = self.view.rpc.clone().filter(|_| {
+            self.view.mode == Mode::Normal && matches!(self.view.status, State::Connected)
+        }) else {
+            self.warning = Some("For settings, run qrouton --desktop wails.".into());
+            cx.notify();
+            return;
+        };
+        let parent = cx.weak_entity();
+        let main = window.window_handle();
+        let scale = self.view.scale();
+        let bounds = Bounds::centered(None, size(px(920.), px(690.)), cx);
+        let task = cx.open_window(
+            WindowOptions {
+                window_bounds: Some(WindowBounds::Windowed(bounds)),
+                titlebar: Some(TitlebarOptions {
+                    title: Some(strings::SETTINGS.into()),
+                    appears_transparent: cfg!(target_os = "macos"),
+                    traffic_light_position: Some(gpui::point(px(10.), px(18.))),
+                }),
+                window_decorations: Some(gpui::WindowDecorations::Client),
+                ..Default::default()
+            },
+            move |window, cx| cx.new(|cx| Settings::new(parent, main, rpc, scale, window, cx)),
+        );
+        cx.spawn(async move |this, cx| {
+            let result = task.await;
+            let _ = this.update(cx, |this, cx| {
+                match result {
+                    Ok(handle) => this.settings = Some(handle),
+                    Err(e) => this.warning = Some(format!("Couldn’t open Settings. {e}")),
+                }
+                cx.notify()
+            });
+        })
+        .detach();
+    }
+}
+
+pub fn input_from(view: &v1::SettingsView) -> v1::SettingsInput {
+    v1::SettingsInput {
+        orgs: view.orgs.clone(),
+        root: view.root.clone(),
+        editor: view.editor.clone(),
+        launch: view.launch.clone(),
+        stickers: view.stickers.clone(),
+        chime: view.chime,
+        ui_scale: view.ui_scale,
+        thoughts: view.thoughts.as_ref().map(|t| v1::ThoughtsInput {
+            default_root: t.default_root.clone(),
+            roots: t
+                .roots
+                .iter()
+                .cloned()
+                .map(|mut row| {
+                    row.missing = false;
+                    row
+                })
+                .collect(),
+        }),
+    }
+}
+
+fn merge(
+    mut fresh: v1::SettingsInput,
+    base: v1::SettingsInput,
+    draft: v1::SettingsInput,
+) -> Result<v1::SettingsInput, tonic::Status> {
+    macro_rules! edit{($($key:ident),*)=>{$(
+ if draft.$key!=base.$key{
+ if fresh.$key!=base.$key && fresh.$key!=draft.$key{return Err(tonic::Status::aborted(strings::SETTINGS_CONFLICT))}
+ fresh.$key=draft.$key;
+ }
+ )*}}
+    edit!(orgs, root, editor, launch, stickers, chime, thoughts);
+    Ok(fresh)
+}
+
+fn save_error(error: tonic::Status) -> tonic::Status {
+    if qrouton_rpc::transient(&error) {
+        tonic::Status::new(error.code(), strings::SETTINGS_UNCONFIRMED)
+    } else {
+        error
+    }
+}
+
+pub async fn save_changes(
+    rpc: Rpc,
+    base: &v1::SettingsView,
+    draft: &v1::SettingsInput,
+) -> Result<(bool, v1::SettingsView), tonic::Status> {
+    let original = input_from(base);
+    let (input, baseline) = if base.supports_baseline {
+        (draft.clone(), Some(original))
+    } else {
+        let fresh = load(rpc.clone()).await?;
+        (merge(input_from(&fresh), original, draft.clone())?, None)
+    };
+    if !rpc.active() {
+        return Err(tonic::Status::unavailable(strings::SETTINGS_OFFLINE));
+    }
+    let saved = SettingsServiceClient::new(rpc.channel.clone())
+        .save(rpc.identity.request(v1::SettingsServiceSaveRequest {
+            input: Some(input),
+            baseline,
+        }))
+        .await
+        .map_err(save_error)?
+        .into_inner();
+    Ok((
+        saved.result.is_some_and(|r| r.restart_required),
+        load(rpc).await.map_err(|error| {
+            tonic::Status::new(error.code(), strings::SETTINGS_SAVED_REFRESH_FAILED)
+        })?,
+    ))
+}
+
+struct Shared {
+    missing_path: Option<String>,
+    editing: bool,
+    name: Entity<Input>,
+    path: Entity<Input>,
+    orgs: Entity<Input>,
+}
+struct Sticker {
+    id: String,
+    label: Entity<Input>,
+    symbol: String,
+    colour: String,
+}
+struct Form {
+    base: v1::SettingsView,
+    save_error: Option<String>,
+    root: Entity<Input>,
+    thoughts: Entity<Input>,
+    editor: Entity<Input>,
+    commands: Commands,
+    editor_explicit: bool,
+    new_owner: Entity<Input>,
+    owners: Vec<String>,
+    selected: usize,
+    expanded: Option<usize>,
+    config: bool,
+    chime: bool,
+    shared: Vec<Shared>,
+    stickers: Vec<Sticker>,
+}
+
+impl Form {
+    fn new(mut base: v1::SettingsView, cx: &mut App) -> Self {
+        // Runner legends may repeat the provider for each named profile.
+        let mut seen = std::collections::HashSet::new();
+        base.runners.retain(|r| seen.insert(r.id.clone()));
+        let thoughts = base.thoughts.clone().unwrap_or_default();
+        let shared = thoughts
+            .roots
+            .into_iter()
+            .map(|r| Shared::new(r, cx))
+            .collect();
+        let stickers = base
+            .stickers
+            .iter()
+            .map(|s| Sticker::new(s.clone(), cx))
+            .collect();
+        Self {
+            save_error: None,
+            root: text(strings::SESSIONS_FOLDER, base.root.clone(), cx),
+            thoughts: text(strings::USE_DEFAULT_FOLDER, thoughts.default_root, cx),
+            editor: text(COMMAND, base.editor.clone(), cx),
+            editor_explicit: !base.editor.is_empty(),
+            commands: Commands::new(&base, cx),
+            owners: base.orgs.clone(),
+            new_owner: text(strings::ORG_NAME, String::new(), cx),
+            selected: 0,
+            expanded: Some(0),
+            config: false,
+            chime: base.chime,
+            shared,
+            stickers,
+            base,
+        }
+    }
+    fn saved(
+        &mut self,
+        result: Result<(bool, v1::SettingsView), String>,
+        cx: &mut App,
+    ) -> Option<bool> {
+        match result {
+            Err(error) => {
+                self.save_error = Some(error);
+                None
+            }
+            Ok((restart, view)) => {
+                *self = Self::new(view, cx);
+                Some(restart)
+            }
+        }
+    }
+
+    fn draft(&self, cx: &App) -> v1::SettingsInput {
+        let get = |input: &Entity<Input>| input.read(cx).text().to_owned();
+        v1::SettingsInput {
+            root: get(&self.root),
+            orgs: self.owners.clone(),
+            editor: get(&self.editor),
+            launch: self.commands.value(cx).unwrap_or_default(),
+            chime: self.chime,
+            ui_scale: self.base.ui_scale,
+            thoughts: (self.base.thoughts.is_some()
+                || !self.shared.is_empty()
+                || !get(&self.thoughts).is_empty())
+            .then(|| v1::ThoughtsInput {
+                default_root: get(&self.thoughts),
+                roots: self
+                    .shared
+                    .iter()
+                    .map(|r| v1::ThoughtsRow {
+                        id: get(&r.name),
+                        orgs: get(&r.orgs),
+                        path: get(&r.path),
+                        missing: false,
+                    })
+                    .collect(),
+            }),
+            stickers: self
+                .stickers
+                .iter()
+                .map(|s| v1::Sticker {
+                    id: s.id.clone(),
+                    label: get(&s.label),
+                    symbol: s.symbol.clone(),
+                    colour: s.colour.clone(),
+                })
+                .collect(),
+        }
+    }
+}
+
+impl Shared {
+    fn new(row: v1::ThoughtsRow, cx: &mut App) -> Self {
+        Self {
+            missing_path: row.missing.then(|| row.path.clone()),
+            editing: row.id.is_empty(),
+            name: text(NAME, row.id, cx),
+            path: text(SHARED, row.path, cx),
+            orgs: text(ORGS, row.orgs, cx),
+        }
+    }
+}
+impl Sticker {
+    fn new(row: v1::Sticker, cx: &mut App) -> Self {
+        Self {
+            id: row.id,
+            label: text(strings::MEANING, row.label, cx),
+            symbol: row.symbol,
+            colour: row.colour,
+        }
+    }
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum Pending {
+    Load,
+    Save,
+}
+
+#[derive(Default)]
+struct Recovery {
+    pending: Option<Pending>,
+    reload_required: bool,
+    unconfirmed: bool,
+}
+
+impl Recovery {
+    fn reconnect(&mut self, same_instance: bool, has_form: bool) -> bool {
+        self.reload_required |= !same_instance;
+        self.unconfirmed |= self.pending.take() == Some(Pending::Save);
+        !has_form && !self.reload_required
+    }
+}
+
+pub struct Settings {
+    owner: WeakEntity<Workbench>,
+    main: gpui::AnyWindowHandle,
+    rpc: Rpc,
+    focus: FocusHandle,
+    scale: f32,
+    page: Page,
+    probe: u64,
+    download: search::Download,
+    statuses: Option<Vec<v1::ProfileStatus>>,
+    profile_error: Option<String>,
+    accounts: profiles::Accounts,
+    github_error: Option<String>,
+    search_error: Option<String>,
+    installing: bool,
+    linear_result: Option<Result<(), String>>,
+    editing_root: bool,
+    editing_default: bool,
+    picker: bool,
+    editor_menu: bool,
+    menu_focus: ui::MenuFocus,
+    menu_origin: Option<FocusHandle>,
+    menu_scroll: gpui::ScrollHandle,
+    stacked: bool,
+    copied: Option<(&'static str, std::time::Instant)>,
+    scroll: [gpui::ScrollHandle; 5],
+    form: Option<Form>,
+    placement: Entity<Placement>,
+    profiles: Option<v1::ProfilesView>,
+    github: Option<v1::GitHubStatus>,
+    search: Option<v1::OllamaStatus>,
+    recovery: Recovery,
+    restart: bool,
+    discard: bool,
+    origin: Option<FocusHandle>,
+    keep: FocusHandle,
+    message: String,
+}
+
+impl Settings {
+    fn new(
+        owner: WeakEntity<Workbench>,
+        main: gpui::AnyWindowHandle,
+        rpc: Rpc,
+        scale: f32,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Self {
+        let focus = cx.focus_handle();
+        cx.on_focus_lost(window, |this, window, cx| this.focus.focus(window, cx))
+            .detach();
+        focus.focus(window, cx);
+        let weak = cx.weak_entity();
+        window.on_window_should_close(cx, move |_, cx| {
+            weak.update(cx, |this, cx| this.allow_close(cx))
+                .unwrap_or(true)
+        });
+        if let Some(main) = owner.upgrade() {
+            cx.observe(&main, |this, _, cx| this.sync_connection(cx))
+                .detach()
+        }
+        let placement = cx.new(|cx| Placement::new(rpc.clone(), true, cx));
+        let mut this = Self {
+            owner,
+            main,
+            rpc,
+            focus,
+            scale,
+            page: Page::General,
+            probe: 0,
+            download: Default::default(),
+            statuses: None,
+            profile_error: None,
+            accounts: Default::default(),
+            github_error: None,
+            search_error: None,
+            installing: false,
+            linear_result: None,
+            editing_root: false,
+            editing_default: false,
+            picker: false,
+            editor_menu: false,
+            menu_focus: Default::default(),
+            menu_origin: None,
+            menu_scroll: Default::default(),
+            stacked: false,
+            copied: None,
+            scroll: Default::default(),
+            form: None,
+            placement,
+            profiles: None,
+            github: None,
+            search: None,
+            recovery: Recovery::default(),
+            restart: false,
+            discard: false,
+            origin: None,
+            keep: cx.focus_handle().tab_stop(true),
+            message: String::new(),
+        };
+        this.reload(cx);
+        cx.defer_in(window, |this, _, cx| this.sync_connection(cx));
+        this
+    }
+    fn sync_connection(&mut self, cx: &mut Context<Self>) {
+        let Some(owner) = self.owner.upgrade() else {
+            return;
+        };
+        let view = &owner.read(cx).view;
+        let scale = view.scale();
+        let current = view
+            .rpc
+            .as_ref()
+            .filter(|rpc| {
+                view.mode == Mode::Normal && matches!(view.status, State::Connected) && rpc.active()
+            })
+            .cloned();
+        if self.scale != scale {
+            self.scale = scale;
+            cx.notify();
+        }
+        self.observe_accounts(&owner, current.as_ref(), cx);
+        let Some(rpc) = current else {
+            cx.notify();
+            return;
+        };
+        if self.rpc.same_connection(&rpc) {
+            return;
+        }
+        let same_instance = self.rpc.identity.instance == rpc.identity.instance;
+        self.accounts.reconnect(same_instance);
+        self.rpc = rpc.clone();
+        self.installing = false;
+        self.linear_result = None;
+        self.github_error = None;
+        self.profile_error = None;
+        self.search_error = None;
+        self.statuses = None;
+        self.github = None;
+        self.profiles = None;
+        self.search = None;
+        self.message.clear();
+        if !same_instance {
+            self.restart = false;
+        }
+        let initial_load = self.recovery.reconnect(same_instance, self.form.is_some());
+        if !self.recovery.reload_required {
+            self.placement.update(cx, |p, cx| p.rebind(rpc.clone(), cx));
+            if initial_load {
+                self.reload(cx);
+            }
+            self.page(self.page, cx);
+        }
+        cx.notify();
+    }
+    fn writable(&self) -> bool {
+        self.rpc.active() && !self.recovery.reload_required
+    }
+    fn status(&self) -> String {
+        let connection = if !self.rpc.active() {
+            strings::SETTINGS_OFFLINE
+        } else if self.recovery.reload_required {
+            strings::SETTINGS_REPLACED
+        } else if self.recovery.unconfirmed {
+            strings::SETTINGS_UNCONFIRMED
+        } else {
+            ""
+        };
+        [
+            connection,
+            self.form
+                .as_ref()
+                .and_then(|f| f.save_error.as_deref())
+                .unwrap_or_default(),
+            if self.rpc.active() { &self.message } else { "" },
+        ]
+        .into_iter()
+        .filter(|s| !s.is_empty())
+        .collect::<Vec<_>>()
+        .join(" ")
+    }
+    fn observe_fields(&self, cx: &mut Context<Self>) {
+        let Some(f) = &self.form else { return };
+        let watch =
+            |field, page, cx: &mut Context<Self>| observe(field, &self.scroll[page as usize], cx);
+        watch(&f.editor, Page::General, cx);
+        watch(&f.new_owner, Page::Connections, cx);
+        watch(&f.commands.raw, Page::Agents, cx);
+        for (_, field) in &f.commands.fields {
+            watch(field, Page::Agents, cx)
+        }
+        for field in [&f.root, &f.thoughts]
+            .into_iter()
+            .chain(f.shared.iter().flat_map(|r| [&r.name, &r.orgs, &r.path]))
+        {
+            watch(field, Page::Folders, cx)
+        }
+        for sticker in &f.stickers {
+            watch(&sticker.label, Page::Stickers, cx)
+        }
+    }
+    pub(crate) fn checking(&self, cx: &App) -> bool {
+        self.writable() && self.placement.read(cx).checking
+    }
+    fn dirty(&self, cx: &App) -> bool {
+        self.form
+            .as_ref()
+            .is_some_and(|f| f.commands.value(cx).is_err() || input_from(&f.base) != f.draft(cx))
+    }
+    fn allow_close(&mut self, cx: &mut Context<Self>) -> bool {
+        if (self.accounts.saving || self.recovery.pending.is_some())
+            && self.rpc.active()
+            && self.form.is_some()
+        {
+            return false;
+        }
+        if self.dirty(cx) {
+            self.discard = true;
+            cx.notify();
+            return false;
+        }
+        true
+    }
+    fn close(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.allow_close(cx) {
+            window.remove_window()
+        }
+    }
+    fn reload(&mut self, cx: &mut Context<Self>) {
+        if self.accounts.saving
+            || self.installing
+            || self.recovery.pending.is_some()
+            || !self.rpc.active()
+        {
+            return;
+        }
+        self.message.clear();
+
+        self.recovery.pending = Some(Pending::Load);
+        cx.notify();
+        request(cx, &self.rpc, load, |this, r, cx| {
+            this.recovery.pending = None;
+            match r {
+                Ok(view) => {
+                    this.form = Some(Form::new(view, cx));
+                    this.observe_fields(cx);
+                    this.linear_result = None;
+                    if this.recovery.reload_required {
+                        this.recovery.reload_required = false;
+                        this.placement = cx.new(|cx| Placement::new(this.rpc.clone(), true, cx));
+                    }
+                    this.recovery = Recovery::default();
+                    this.page(this.page, cx);
+                }
+                Err(e) => this.message = e,
+            }
+        });
+    }
+    fn save(&mut self, cx: &mut Context<Self>) {
+        if self.accounts.saving
+            || self.installing
+            || self.recovery.pending.is_some()
+            || !self.writable()
+        {
+            return;
+        }
+        let Some(f) = &mut self.form else { return };
+        if f.invalid(cx) {
+            return;
+        }
+        f.save_error = None;
+        let base = f.base.clone();
+        let draft = f.draft(cx);
+        self.recovery.pending = Some(Pending::Save);
+        self.recovery.unconfirmed = false;
+        self.message = SAVING.into();
+        request(
+            cx,
+            &self.rpc,
+            |rpc| async move { save_changes(rpc, &base, &draft).await },
+            |this, r, cx| {
+                this.recovery.pending = None;
+                if let Some(restart) = this.form.as_mut().and_then(|f| f.saved(r, cx)) {
+                    this.observe_fields(cx);
+                    this.accounts.next_probe();
+                    this.profiles = None;
+                    this.statuses = None;
+                    if this.page == Page::Agents {
+                        this.profiles(cx)
+                    }
+                    this.restart = restart;
+                    this.message = strings::SAVED.into();
+                    cx.spawn(async move |this, cx| {
+                        cx.background_executor()
+                            .timer(std::time::Duration::from_millis(1600))
+                            .await;
+                        let _ = this.update(cx, |this, cx| {
+                            if this.message == strings::SAVED {
+                                this.message.clear();
+                                cx.notify()
+                            }
+                        });
+                    })
+                    .detach();
+                } else {
+                    this.message.clear();
+                }
+            },
+        );
+        cx.notify()
+    }
+    fn zoom(&mut self, zoom: Zoom, cx: &mut Context<Self>) {
+        if !self.writable() {
+            return;
+        }
+        let _ = self
+            .owner
+            .update(cx, |main, cx| main.dispatch(Action::Zoom(zoom), cx));
+    }
+    fn keep_editing(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.discard = false;
+        if let Some(origin) = self.origin.take() {
+            origin.focus(window, cx);
+        }
+        cx.notify();
+    }
+    fn key(&mut self, e: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
+        if (self.picker || self.editor_menu || self.profile_menu_open()) && !self.discard {
+            if matches!(e.keystroke.key.as_str(), "escape" | "tab") {
+                self.dismiss_menu(window, cx);
+            } else if !self.menu_focus.navigate(&e.keystroke, window, cx) {
+                return;
+            }
+            window.prevent_default();
+            cx.stop_propagation();
+            cx.notify();
+            return;
+        }
+        if traverse(e, window, cx) {
+            return;
+        }
+        if !self.discard
+            && self.page == Page::Agents
+            && !self.picker
+            && self.profile_key(&e.keystroke.key, window, cx)
+        {
+            window.prevent_default();
+            cx.stop_propagation();
+            return;
+        }
+        if e.keystroke.key == "enter"
+            && !self.discard
+            && self
+                .form
+                .as_ref()
+                .is_some_and(|f| f.new_owner.read(cx).focus.is_focused(window))
+        {
+            self.add_owner(cx)
+        } else if e.keystroke.key == "escape" {
+            if self.discard {
+                self.keep_editing(window, cx)
+            } else {
+                self.close(window, cx)
+            }
+        } else if let Some(Shortcut::Scale(zoom)) =
+            shortcuts::shortcut(&e.keystroke, false, cfg!(target_os = "macos"))
+        {
+            self.zoom(zoom, cx)
+        } else if e.keystroke.key == "f11" {
+            window.toggle_fullscreen()
+        } else {
+            return;
+        }
+        window.prevent_default();
+        cx.stop_propagation();
+    }
+    fn dismiss_menu(&mut self, w: &mut Window, cx: &mut Context<Self>) {
+        self.picker = false;
+        self.editor_menu = false;
+        if self.profile_menu_open() {
+            self.dismiss(false, cx);
+        }
+        if let Some(origin) = self.menu_origin.take() {
+            origin.focus(w, cx);
+        }
+        cx.notify();
+    }
+    fn open_menu(&mut self, w: &mut Window, cx: &mut Context<Self>) {
+        self.menu_origin = w.focused(cx);
+        self.menu_scroll = Default::default();
+        self.menu_focus.clear();
+        self.menu_focus.enter(w, cx);
+        cx.notify();
+    }
+    fn choices(
+        &self,
+        key: ui::MenuKey,
+        width: f32,
+        items: Div,
+        cx: &Context<Self>,
+    ) -> impl IntoElement + use<> {
+        let scroll = self.menu_scroll.clone();
+        let owner = cx.weak_entity();
+        ui::floating_menu(
+            "settings-menu",
+            ui::Placement::Below(key),
+            width,
+            move |panel| {
+                panel
+                    .track_scroll(&scroll)
+                    .overflow_y_scroll()
+                    .child(items.flex_none())
+            },
+            move |w, cx| {
+                let _ = owner.update(cx, |this, cx| this.dismiss_menu(w, cx));
+            },
+        )
+    }
+
+    fn github(&mut self, cx: &mut Context<Self>) {
+        if !self.writable() {
+            return;
+        }
+        let ticket = self.next_probe();
+        self.github_error = None;
+        self.github = None;
+        cx.notify();
+        request(
+            cx,
+            &self.rpc,
+            |rpc| async move {
+                Ok(SettingsServiceClient::new(rpc.channel)
+                    .git_hub_status(
+                        rpc.identity
+                            .request(v1::SettingsServiceGitHubStatusRequest {}),
+                    )
+                    .await?
+                    .into_inner()
+                    .status)
+            },
+            move |this, r, _| {
+                if this.current(ticket) {
+                    match r {
+                        Ok(Some(status)) => this.github = Some(status),
+                        Ok(None) => this.github_error = Some(strings::UNAVAILABLE.into()),
+                        Err(e) => this.github_error = Some(e),
+                    }
+                }
+            },
+        );
+    }
+    fn search(&mut self, operation: &'static str, cx: &mut Context<Self>) {
+        if !self.writable() {
+            return;
+        }
+        let ticket = self.next_probe();
+        self.search_error = None;
+        if operation != "check" {
+            self.download = Default::default()
+        }
+        request(
+            cx,
+            &self.rpc,
+            move |rpc| async move {
+                let mut client = OllamaServiceClient::new(rpc.channel);
+                let id = rpc.identity;
+                match operation {
+                    "pull" => {
+                        client.pull(id.request(v1::PullRequest {})).await?;
+                    }
+                    "cancel" => {
+                        client
+                            .cancel_pull(id.request(v1::CancelPullRequest {}))
+                            .await?;
+                    }
+                    _ => (),
+                }
+                Ok(client
+                    .check(id.request(v1::CheckRequest {}))
+                    .await?
+                    .into_inner()
+                    .status)
+            },
+            move |this, r, cx| {
+                if this.current(ticket) {
+                    match r {
+                        Ok(None) => this.search_error = Some(strings::UNAVAILABLE.into()),
+                        Ok(Some(status)) => {
+                            let pulling = status.state == "pulling";
+                            if pulling && operation == "check" {
+                                this.download.accept(&status.state);
+                            }
+                            this.set_model(Some(status));
+                            if pulling {
+                                let rpc = this.rpc.clone();
+                                cx.spawn(async move |this, cx| {
+                                    cx.background_executor()
+                                        .timer(std::time::Duration::from_secs(1))
+                                        .await;
+                                    let _ = this.update(cx, |this, cx| {
+                                        if this.current(ticket)
+                                            && this.page == Page::Folders
+                                            && this.rpc.same_connection(&rpc)
+                                            && this.rpc.active()
+                                            && this
+                                                .search
+                                                .as_ref()
+                                                .is_some_and(|s| s.state == "pulling")
+                                        {
+                                            this.search("check", cx)
+                                        }
+                                    });
+                                })
+                                .detach()
+                            }
+                        }
+                        Err(e) => this.search_error = Some(e),
+                    }
+                }
+            },
+        );
+    }
+    fn open_config(&mut self, cx: &mut Context<Self>) {
+        if !self.writable() {
+            return;
+        }
+        request(
+            cx,
+            &self.rpc,
+            |rpc| async move {
+                SettingsServiceClient::new(rpc.channel)
+                    .open_config(
+                        rpc.identity
+                            .request(v1::SettingsServiceOpenConfigRequest {}),
+                    )
+                    .await?;
+                Ok(())
+            },
+            |this, r, _| {
+                if let Err(e) = r {
+                    this.message = e
+                }
+            },
+        );
+    }
+    fn install_linear(&mut self, cx: &mut Context<Self>) {
+        if !self.writable() || self.installing || self.recovery.pending.is_some() {
+            return;
+        }
+        self.installing = true;
+        self.linear_result = None;
+        cx.notify();
+        request(
+            cx,
+            &self.rpc,
+            |rpc| async move {
+                Ok(SettingsServiceClient::new(rpc.channel)
+                    .install_linear(
+                        rpc.identity
+                            .request(v1::SettingsServiceInstallLinearRequest {}),
+                    )
+                    .await?
+                    .into_inner()
+                    .linear)
+            },
+            |this, r, _| {
+                this.installing = false;
+                this.linear_result = Some(r.and_then(|linear| {
+                    let linear = linear.ok_or_else(|| strings::UNAVAILABLE.to_string())?;
+                    if let Some(f) = &mut this.form {
+                        f.base.linear = Some(linear);
+                    }
+                    Ok(())
+                }));
+            },
+        );
+    }
+    fn restart(&mut self, cx: &mut Context<Self>) {
+        if !self.writable() {
+            return;
+        }
+        request(
+            cx,
+            &self.rpc,
+            |rpc| async move {
+                SettingsServiceClient::new(rpc.channel)
+                    .relaunch(rpc.identity.request(v1::SettingsServiceRelaunchRequest {}))
+                    .await?;
+                Ok(())
+            },
+            |this, r, _| this.message = r.err().unwrap_or_else(|| "Reconnecting…".into()),
+        );
+    }
+    fn next_probe(&mut self) -> u64 {
+        self.probe += 1;
+        self.probe
+    }
+    fn current(&self, ticket: u64) -> bool {
+        self.probe == ticket && self.writable()
+    }
+    fn page(&mut self, page: Page, cx: &mut Context<Self>) {
+        self.next_probe();
+        self.download = Default::default();
+        self.page = page;
+        self.picker = false;
+        self.editor_menu = false;
+        match page {
+            Page::Agents => self.profiles(cx),
+            Page::Connections => self.github(cx),
+            Page::Folders => self.search("check", cx),
+            _ => (),
+        }
+        cx.notify()
+    }
+}
+fn observe(field: &Entity<Input>, scroll: &gpui::ScrollHandle, cx: &mut Context<Settings>) {
+    field.update(cx, |field, _| field.scroll = Some(scroll.clone()));
+    cx.observe(field, |_, _, cx| cx.notify()).detach()
+}
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn settings_save_transport_failure_warns_about_unknown_outcome_but_conflicts_keep_their_reason()
+    {
+        let lost = save_error(tonic::Status::unavailable("lost"));
+        assert_eq!(lost.message(), strings::SETTINGS_UNCONFIRMED);
+        let conflict = save_error(tonic::Status::aborted("editor changed"));
+        assert_eq!(conflict.message(), "editor changed");
+    }
+
+    #[test]
+    fn reconnect_resumes_initial_settings_load_without_replaying_a_save() {
+        let mut recovery = Recovery {
+            pending: Some(Pending::Load),
+            ..Default::default()
+        };
+        assert!(recovery.reconnect(true, false));
+        assert_eq!(recovery.pending, None);
+        recovery.pending = Some(Pending::Save);
+        assert!(!recovery.reconnect(true, true));
+        assert_eq!(recovery.pending, None);
+        assert!(recovery.unconfirmed);
+        assert!(!recovery.reload_required);
+        assert!(!recovery.reconnect(false, true));
+        assert!(recovery.reload_required);
+        assert!(!recovery.reconnect(true, true));
+        assert!(recovery.reload_required);
+    }
+
+    #[gpui::test]
+    fn conflicting_save_keeps_the_edited_field_and_original_until_reload(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        cx.update(|cx| {
+            let mut form = Form::new(
+                v1::SettingsView {
+                    editor: "vim".into(),
+                    ..Default::default()
+                },
+                cx,
+            );
+            form.editor
+                .update(cx, |field, cx| field.set("zed".into(), cx));
+            assert_eq!(form.saved(Err("Reload Settings".into()), cx), None);
+            assert_eq!(form.draft(cx).editor, "zed");
+            assert_eq!(form.base.editor, "vim");
+            assert_eq!(form.save_error.as_deref(), Some("Reload Settings"));
+            let latest = v1::SettingsView {
+                editor: "code".into(),
+                ..Default::default()
+            };
+            form = Form::new(latest, cx);
+            assert_eq!(form.draft(cx).editor, "code");
+            assert!(form.save_error.is_none());
+        });
+    }
+
+    #[test]
+    fn changing_chime_keeps_another_windows_zoom_and_folders() {
+        let base = v1::SettingsInput {
+            chime: true,
+            ..Default::default()
+        };
+        let mut fresh = base.clone();
+        fresh.ui_scale = 130;
+        fresh.root = "~/projects".into();
+        let mut draft = base.clone();
+        draft.chime = false;
+        let merged = merge(fresh.clone(), base, draft).unwrap();
+        fresh.chime = false;
+        assert_eq!(merged, fresh);
+    }
+    #[test]
+    fn a_second_window_cannot_overwrite_a_concurrent_editor_change() {
+        let base = v1::SettingsInput::default();
+        let mut fresh = base.clone();
+        fresh.editor = "zed {path}".into();
+        let mut draft = base.clone();
+        draft.editor = "code {path}".into();
+        assert!(merge(fresh, base, draft).is_err());
+    }
+}

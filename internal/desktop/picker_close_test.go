@@ -95,10 +95,13 @@ func TestClosingDuringACreateReturnsAndLeavesNoSession(t *testing.T) {
 	kernel := testWorkbench(t, r, &opts)
 	in := translate(t, kernel, &opts, r)
 
+	overlay := &Assembly{assembly: in.assembly}
+	seed := pageOf(t)(overlay.Begin())
+	entropy := seed["entropy"].(string)
 	created := make(chan error, 1)
 	go func() {
-		created <- (&Assembly{assembly: in.assembly}).Create(json.RawMessage(
-			`{"name":"Tidy","branchDescription":"tidy","entropy":"4f3a","description":"","ticket":"","prefix":"feat","mode":"rpi","runner":"","profile":"","repos":[{"id":"org/svc","role":"editing","base":""}]}`))
+		created <- overlay.Create(json.RawMessage(
+			`{"name":"Tidy","branchDescription":"tidy","entropy":"` + entropy + `","description":"","ticket":"","prefix":"feat","mode":"rpi","runner":"","profile":"","repos":[{"id":"org/svc","role":"editing","base":""}]}`))
 	}()
 	waitFor(t, "the create to start cloning", cloning)
 
@@ -115,7 +118,7 @@ func TestClosingDuringACreateReturnsAndLeavesNoSession(t *testing.T) {
 	if err := <-created; err == nil {
 		t.Fatal("a create Close cut short reported success")
 	}
-	if _, err := os.Stat(filepath.Join(opts.Root, "tidy-4f3a")); !os.IsNotExist(err) {
+	if _, err := os.Stat(filepath.Join(opts.Root, "tidy-"+entropy)); !os.IsNotExist(err) {
 		t.Fatalf("the cut-short create left its session directory: %v", err)
 	}
 }

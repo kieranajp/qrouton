@@ -1,0 +1,4785 @@
+use gpui::{Entity, EntityInputHandler, Keystroke, TestAppContext, VisualTestContext};
+use prost::Message;
+use qrouton_gpui::{
+    commands::{Address, Destination, Shortcut, shortcut},
+    document::Reader,
+    overview::{changes, hierarchy},
+    session::{self, ChoiceResult, Mode, State, View},
+    terminal::{Size, Terminal},
+    window::Workbench,
+};
+use qrouton_rpc::v1::{AgentNode, ChromeFields, Document, RepoStat, SessionRow, Tab};
+use std::{path::PathBuf, sync::Arc};
+use tokio::sync::watch;
+
+struct Views(watch::Sender<Arc<View>>);
+
+impl Views {
+    fn send_modify(&self, change: impl FnOnce(&mut View)) {
+        self.0.send_modify(|view| change(Arc::make_mut(view)));
+    }
+
+    fn repaint(&self) {
+        let latest = self.0.borrow().clone();
+        self.0.send_replace(latest);
+    }
+}
+
+fn setup(cx: &mut TestAppContext) -> (Entity<Workbench>, Views, &mut VisualTestContext) {
+    let (commands, _, _task) = session::channels(PathBuf::new().into(), Mode::Fixture);
+    let mut pane = Terminal::new("provider".into(), "one".into(), Size::default()).pane;
+    pane.target.generation = 3;
+    let mut view = View {
+        active: pane.target.id.clone(),
+        panes: vec![pane],
+        status: State::Connected,
+        ..Default::default()
+    };
+    view.chrome.slug = "first".into();
+    view.chrome.terminal = view.active.clone();
+    view.chrome.sessions.push(SessionRow {
+        slug: "second".into(),
+        ..Default::default()
+    });
+    view.surfaces.tabs.push(Tab {
+        id: "plan".into(),
+        kind: "document".into(),
+        label: "Plan".into(),
+        ..Default::default()
+    });
+    view.documents.insert(
+        "plan".into(),
+        Document {
+            text: "# Deployment".into(),
+            format: "markdown".into(),
+            ..Default::default()
+        }
+        .into(),
+    );
+    let (sender, updates) = watch::channel(Arc::new(view));
+    let (root, cx) = cx.add_window_view(|window, cx| Workbench::new(commands, updates, window, cx));
+    (root, Views(sender), cx)
+}
+const SWITCH: &str = if cfg!(target_os = "macos") {
+    "cmd-k"
+} else {
+    "ctrl-shift-k"
+};
+const FIND: &str = if cfg!(target_os = "macos") {
+    "cmd-f"
+} else {
+    "ctrl-shift-f"
+};
+
+#[gpui::test]
+fn coalesced_screen_wakes_repaint_both_panes_without_losing_grants_or_reviving_a_switch(
+    cx: &mut TestAppContext,
+) {
+    use qrouton_rpc::v1::TerminalOutput;
+    use std::{cell::Cell, rc::Rc};
+
+    let (root, sender, cx) = setup(cx);
+    let mut provider = Terminal::new("provider".into(), "one".into(), Size::default());
+    let mut shell = Terminal::new("shell".into(), "two".into(), Size::default());
+    let output = |terminal: &mut Terminal, data: &[u8]| {
+        terminal.output(&TerminalOutput {
+            terminal_id: terminal.pane.target.id.clone(),
+            lifetime: terminal.pane.target.lifetime.clone(),
+            replay: terminal.next.is_none(),
+            offset: terminal.next.unwrap_or_default(),
+            data: data.to_vec(),
+            ..Default::default()
+        });
+    };
+    output(&mut provider, b"ready");
+    output(&mut shell, b"ready");
+    provider.pane.target.generation = 4;
+    sender.send_modify(|view| {
+        view.panes = vec![provider.pane.clone(), shell.pane.clone()];
+        view.surfaces.tabs.push(Tab {
+            id: "shell".into(),
+            kind: "terminal".into(),
+            ..Default::default()
+        });
+        view.surfaces.selected = "shell".into();
+    });
+    sender.repaint();
+    cx.run_until_parked();
+    let destination =
+        |cx: &mut VisualTestContext| root.read_with(cx, |w, _| w.address().destination);
+    assert_eq!(
+        destination(cx),
+        Destination::Terminal(provider.pane.target.clone())
+    );
+
+    let notifications = Rc::new(Cell::new(0));
+    let count = notifications.clone();
+    let _observe = cx.update(|_, cx| cx.observe(&root, move |_, _| count.set(count.get() + 1)));
+    output(&mut provider, b"\x1b[48;2;11;22;33mA");
+    sender.repaint();
+    output(&mut shell, b"\x1b[48;2;44;55;66mB");
+    sender.repaint();
+    cx.run_until_parked();
+    assert_eq!(notifications.get(), 0);
+    cx.update(|window, cx| {
+        window.draw(cx).clear(cx);
+        for color in [0x0b1621, 0x2c3742] {
+            assert!(
+                window
+                    .painted_quads()
+                    .iter()
+                    .any(|q| q.background.as_solid() == Some(gpui::rgb(color).into()))
+            );
+        }
+    });
+    sender.repaint();
+    sender.send_modify(|view| view.panes[0].target.generation = 0);
+    cx.run_until_parked();
+    assert!(matches!(destination(cx), Destination::Terminal(t) if t.generation == 0));
+
+    cx.simulate_keystrokes(SWITCH);
+    cx.simulate_keystrokes("s e c enter");
+    let before = notifications.get();
+    sender.repaint();
+    cx.run_until_parked();
+    assert_eq!(notifications.get(), before);
+    assert_eq!(destination(cx), Destination::Blocked);
+}
+
+#[gpui::test]
+fn switcher_contains_tab_and_find_and_cancel_restores_the_draft_target(cx: &mut TestAppContext) {
+    let (root, _sender, cx) = setup(cx);
+    let origin = root.read_with(cx, |w, _| w.address());
+    cx.simulate_keystrokes(SWITCH);
+    cx.simulate_keystrokes("tab");
+    assert!(root.read_with(cx, |w, _| w.selected_session() == Some("")));
+    cx.simulate_keystrokes("shift-tab");
+    assert!(root.read_with(cx, |w, _| w.selected_session() == Some("second")));
+    cx.simulate_keystrokes("s e c");
+    cx.simulate_keystrokes(FIND);
+    assert_eq!(root.read_with(cx, |w, _| w.query().to_owned()), "sec");
+    cx.simulate_keystrokes("escape");
+    assert_eq!(root.read_with(cx, |w, _| w.address()), origin);
+}
+
+#[gpui::test]
+fn composing_search_ignores_escape_until_commit_and_undo_restores_the_preedit_text(
+    cx: &mut TestAppContext,
+) {
+    let (root, _sender, cx) = setup(cx);
+    cx.simulate_keystrokes(SWITCH);
+    cx.simulate_keystrokes("a");
+    cx.update(|window, cx| {
+        root.update(cx, |w, cx| {
+            w.replace_and_mark_text_in_range(None, "か", None, window, cx);
+            w.replace_and_mark_text_in_range(None, "かな", None, window, cx);
+        })
+    });
+    cx.simulate_keystrokes("escape");
+    assert_eq!(root.read_with(cx, |w, _| w.query().to_owned()), "aかな");
+    cx.update(|window, cx| {
+        root.update(cx, |w, cx| {
+            w.replace_text_in_range(None, "仮名", window, cx)
+        })
+    });
+    assert_eq!(root.read_with(cx, |w, _| w.query().to_owned()), "a仮名");
+    cx.simulate_keystrokes(if cfg!(target_os = "macos") {
+        "cmd-z"
+    } else {
+        "ctrl-z"
+    });
+    assert_eq!(root.read_with(cx, |w, _| w.query().to_owned()), "a");
+}
+
+#[gpui::test]
+fn a_failed_switch_and_background_failure_leave_the_provider_as_the_typing_target(
+    cx: &mut TestAppContext,
+) {
+    let (root, sender, cx) = setup(cx);
+    cx.simulate_keystrokes(SWITCH);
+    cx.simulate_keystrokes("s e c enter");
+    assert_eq!(
+        root.read_with(cx, |w, _| w.address().destination),
+        Destination::Blocked
+    );
+    cx.simulate_accessibility_activation();
+    sender.send_modify(|view| {
+        view.selection = 1;
+        view.notice = Some("Unrelated notification".into());
+        view.surfaces.tabs.push(Tab {
+            id: "tests".into(),
+            kind: "terminal".into(),
+            status: "failed".into(),
+            ..Default::default()
+        });
+    });
+    cx.run_until_parked();
+    cx.simulate_keystrokes("tab escape enter x");
+    tree(cx);
+    click(cx, "grid-provider");
+    assert!(root.read_with(cx, |w, _| w.query() == "sec"
+        && w.address().destination == Destination::Blocked));
+    sender.send_modify(|view| view.choice = Some(ChoiceResult::Rejected("Unavailable".into())));
+    cx.run_until_parked();
+    accessible(&tree(cx), "Alert", "Couldn’t open second. Unavailable");
+    assert!(
+        matches!(root.read_with(cx,|w,_|w.address().destination),Destination::Terminal(t) if t.id=="provider")
+    );
+}
+
+#[gpui::test]
+fn removing_the_searched_tab_dismisses_find_and_cannot_retarget_it(cx: &mut TestAppContext) {
+    let (root, sender, cx) = setup(cx);
+    cx.simulate_keystrokes(FIND);
+    assert!(root.read_with(cx, |w, _| w.searching()));
+    sender.send_modify(|view| {
+        view.documents.clear();
+        view.surfaces.tabs.clear();
+    });
+    cx.run_until_parked();
+    assert!(!root.read_with(cx, |w, _| w.searching()));
+}
+
+#[gpui::test]
+fn closing_the_comparison_dismisses_find_and_rejects_its_delayed_ime_commit(
+    cx: &mut TestAppContext,
+) {
+    let (root, sender, cx) = setup(cx);
+    cx.simulate_resize(gpui::size(gpui::px(1440.), gpui::px(900.)));
+    cx.run_until_parked();
+    root.update(cx, |w, cx| w.compare("plan", cx));
+    sender.send_modify(|view| {
+        view.surfaces.tabs.push(Tab {
+            id: "diff".into(),
+            kind: "document".into(),
+            ..Default::default()
+        });
+        view.surfaces.selected = "diff".into();
+        view.documents.insert(
+            "diff".into(),
+            Document {
+                format: "diff".into(),
+                ..Default::default()
+            }
+            .into(),
+        );
+    });
+    cx.run_until_parked();
+    root.update(cx, |w, cx| w.open_find("plan", cx));
+    assert!(root.read_with(cx, |w, _| w.searching()));
+    cx.update(|window, cx| {
+        root.update(cx, |w, cx| {
+            w.replace_and_mark_text_in_range(None, "か", None, window, cx);
+            w.compare("plan", cx);
+        })
+    });
+    cx.run_until_parked();
+    assert!(!root.read_with(cx, |w, _| w.searching()));
+    cx.update(|window, cx| {
+        root.update(cx, |w, cx| {
+            w.open_find("diff", cx);
+            w.replace_text_in_range(None, "仮名", window, cx);
+        })
+    });
+    assert!(root.read_with(cx, |w, _| w.searching() && w.query().is_empty()));
+    cx.update(|window, cx| {
+        root.update(cx, |w, cx| {
+            w.replace_and_mark_text_in_range(None, "x", None, window, cx);
+            w.compare("diff", cx);
+        })
+    });
+    sender.send_modify(|view| {
+        view.documents.remove("diff");
+        view.surfaces.tabs.pop();
+        view.surfaces.selected = "plan".into();
+    });
+    cx.run_until_parked();
+    root.update(cx, |w, cx| w.open_find("plan", cx));
+    cx.simulate_keystrokes("x s");
+    assert_eq!(root.read_with(cx, |w, _| w.query().to_owned()), "s");
+}
+
+#[gpui::test]
+fn a_deck_has_no_invisible_find_to_intercept_provider_input(cx: &mut TestAppContext) {
+    let (root, sender, cx) = setup(cx);
+    sender.send_modify(|view| {
+        view.documents.insert(
+            "plan".into(),
+            Document {
+                deck: true,
+                ..Default::default()
+            }
+            .into(),
+        );
+    });
+    cx.run_until_parked();
+    cx.simulate_keystrokes(FIND);
+    assert!(!root.read_with(cx, |w, _| w.searching()));
+}
+
+#[gpui::test]
+fn delayed_paste_cannot_move_from_find_to_the_switcher(cx: &mut TestAppContext) {
+    let (root, _sender, cx) = setup(cx);
+    cx.simulate_keystrokes(FIND);
+    let find = root.read_with(cx, |w, _| w.address());
+    cx.simulate_keystrokes(SWITCH);
+    root.update(cx, |w, cx| {
+        w.paste_text(&find, "stale", cx);
+        w.paste_text(&w.address(), "second", cx);
+    });
+    assert_eq!(root.read_with(cx, |w, _| w.query().to_owned()), "second");
+}
+
+#[test]
+fn paste_cannot_cross_a_control_transfer_session_or_connection() {
+    let mut pane = Terminal::new("provider".into(), "one".into(), Size::default()).pane;
+    pane.target.generation = 3;
+    let mut view = View {
+        status: State::Connected,
+        active: pane.target.id.clone(),
+        panes: vec![pane],
+        ..Default::default()
+    };
+    let at = Address::new(
+        &view,
+        Destination::Terminal(view.current().unwrap().target.clone()),
+    );
+    assert!(at.valid(&view));
+    view.panes[0].target.generation += 1;
+    assert!(!at.valid(&view));
+    view.panes[0].target.generation -= 1;
+    view.chrome.slug = "other".into();
+    assert!(!at.valid(&view));
+    view.chrome.slug.clear();
+    view.epoch += 1;
+    assert!(!at.valid(&view));
+}
+
+#[test]
+fn terminal_control_chords_stay_with_the_process_while_fields_use_native_keys() {
+    let key =
+        |s: &'static str, terminal, mac| shortcut(&Keystroke::parse(s).unwrap(), terminal, mac);
+    for command in ["ctrl-k", "ctrl-f", "ctrl-w", "ctrl-c", "ctrl-q", "ctrl-v"] {
+        assert_eq!(key(command, true, false), None);
+        assert_eq!(key(command, true, true), None);
+    }
+    assert_eq!(key("ctrl-k", false, false), Some(Shortcut::Switch));
+    assert_eq!(key("ctrl-shift-f", true, false), Some(Shortcut::Find));
+    assert_eq!(key("cmd-f", true, true), Some(Shortcut::Find));
+    assert_eq!(key("ctrl-shift-q", true, false), Some(Shortcut::Quit));
+    for (mac, settings, larger, smaller) in [
+        (false, "ctrl-,", "ctrl-=", "ctrl--"),
+        (true, "cmd-,", "cmd-=", "cmd--"),
+    ] {
+        assert_eq!(key(settings, true, mac), Some(Shortcut::Settings));
+        assert_eq!(
+            key(larger, true, mac),
+            Some(Shortcut::Scale(session::Zoom::In))
+        );
+        assert_eq!(
+            key(smaller, true, mac),
+            Some(Shortcut::Scale(session::Zoom::Out))
+        );
+    }
+}
+
+#[gpui::test]
+fn legacy_digest_and_literal_brief_do_not_confuse_markdown_headings(cx: &mut TestAppContext) {
+    let (_, sender, cx) = setup(cx);
+    cx.simulate_accessibility_activation();
+    let fields =
+        ChromeFields::decode(&[0xba, 0x01, 0x05, 0x0a, 0x03, b'#', b' ', b'X'][..]).unwrap();
+    sender.send_modify(|view| {
+        view.surfaces.tabs.clear();
+        view.chrome.session_brief = fields.session_brief;
+    });
+    cx.run_until_parked();
+    accessible(&tree(cx), "Heading", "X");
+    sender.send_modify(|view| view.chrome.session_brief.as_mut().unwrap().plain_text = true);
+    cx.run_until_parked();
+    accessible(&tree(cx), "Paragraph", "# X");
+}
+
+#[test]
+fn prior_run_ids_cannot_adopt_current_children_or_turn_missing_measurements_into_zero() {
+    let node = |id: &str, run: &str, parent: &str, state: &str| AgentNode {
+        id: id.into(),
+        run: run.into(),
+        parent: parent.into(),
+        root: parent.is_empty(),
+        state: state.into(),
+        ..Default::default()
+    };
+    let nodes = [
+        node("lead", "old", "", "done"),
+        node("child", "new", "lead", "working"),
+        node("lead", "new", "", "working"),
+    ];
+    let rows = hierarchy(&nodes);
+    assert_eq!(
+        rows.iter()
+            .map(|(level, n)| (*level, n.run.as_str()))
+            .collect::<Vec<_>>(),
+        [(0, "new"), (1, "new"), (0, "old")]
+    );
+    let mut repo = RepoStat {
+        role: "editing".into(),
+        ..Default::default()
+    };
+    assert!(changes(&repo).contains("unknown"));
+    repo.measured = true;
+    assert!(changes(&repo).contains("0 commits"));
+    repo.role = "reference".into();
+    assert_eq!(changes(&repo), "Read-only reference");
+}
+
+#[test]
+fn new_content_invalidates_the_selection_and_recomputes_unicode_find_results() {
+    let doc = |text: &str| {
+        Document {
+            text: text.into(),
+            format: "markdown".into(),
+            ..Default::default()
+        }
+        .into()
+    };
+    let mut reader = Reader::new(doc("# Å\nÅ\n"));
+    reader.find("å", 0);
+    reader.find("å", 1);
+    assert_eq!(reader.position(), (2, 2));
+    reader.at(2, true);
+    reader.at(4, false);
+    assert_eq!(reader.selected(), "Å");
+    reader.refresh(doc("Å"));
+    assert_eq!(reader.selected(), "");
+    assert_eq!(reader.position(), (1, 1));
+}
+
+fn tree(cx: &mut VisualTestContext) -> serde_json::Value {
+    cx.update(|window, cx| {
+        window.draw(cx).clear(cx);
+        serde_json::from_str(&window.debug_a11y_tree_json().expect("accessibility tree")).unwrap()
+    })
+}
+
+fn accessible<'a>(tree: &'a serde_json::Value, role: &str, label: &str) -> &'a serde_json::Value {
+    tree["nodes"]
+        .as_object()
+        .unwrap()
+        .values()
+        .map(|node| &node["aria"])
+        .find(|a| a["role"] == role && a["label"] == label)
+        .unwrap_or_else(|| panic!("missing {role} {label} in {tree}"))
+}
+
+fn focused(cx: &mut VisualTestContext) -> String {
+    let t = tree(cx);
+    t["nodes"][t["gpui_focus"].as_str().expect("focus")]["aria"]["label"]
+        .as_str()
+        .unwrap()
+        .to_string()
+}
+
+fn tab_to(cx: &mut VisualTestContext, label: &str) {
+    let count = tree(cx)["nodes"].as_object().unwrap().len();
+    for _ in 0..count {
+        if focused(cx) == label {
+            return;
+        }
+        cx.simulate_keystrokes("tab");
+    }
+    panic!("cannot reach {label} by keyboard");
+}
+
+fn press(cx: &mut VisualTestContext, key: &'static str) {
+    cx.simulate_keystrokes(key);
+    cx.simulate_event(gpui::KeyUpEvent {
+        keystroke: Keystroke::parse(key).unwrap(),
+    });
+}
+
+fn context(cx: &mut VisualTestContext, id: &'static str) {
+    let point = cx
+        .debug_bounds(id)
+        .unwrap_or_else(|| panic!("missing {id}"))
+        .center();
+    cx.simulate_mouse_down(point, gpui::MouseButton::Right, Default::default());
+    cx.simulate_mouse_up(point, gpui::MouseButton::Right, Default::default());
+}
+
+fn click(cx: &mut VisualTestContext, id: &'static str) {
+    let bounds = cx
+        .debug_bounds(id)
+        .unwrap_or_else(|| panic!("missing {id}"));
+    cx.simulate_click(bounds.center(), Default::default());
+}
+
+#[gpui::test]
+fn terminal_tab_stays_in_the_pty_and_f6_reaches_the_switcher_without_stealing_its_tab(
+    cx: &mut TestAppContext,
+) {
+    let (root, _sender, cx) = setup(cx);
+    cx.simulate_accessibility_activation();
+    let origin = root.read_with(cx, |w, _| w.address());
+    let t = tree(cx);
+    assert_eq!(accessible(&t, "Tab", "Plan")["selected"], true);
+    accessible(&t, "Button", "Find in document");
+    cx.simulate_keystrokes("tab");
+    assert_eq!(focused(cx), qrouton_gpui::strings::TITLE);
+    // The test worker is disconnected, so a PTY write produces a queue warning.
+    assert!(cx.debug_bounds("workbench-notice").is_some());
+    cx.simulate_keystrokes("f6");
+    assert_eq!(focused(cx), "Switch session");
+    if cfg!(target_os = "linux") {
+        tab_to(cx, "Main menu");
+        cx.simulate_keystrokes("shift-tab");
+    }
+    assert_eq!(focused(cx), "Switch session");
+    press(cx, "enter");
+    cx.simulate_keystrokes("tab tab");
+    let t = tree(cx);
+    accessible(&t, "SearchInput", "Search sessions");
+    let result = accessible(&t, "ListBoxOption", "second");
+    assert_eq!(result["selected"], true);
+    assert_eq!(result["position_in_set"], 2);
+    assert_eq!(result["size_of_set"], 2);
+    assert_eq!(
+        t["nodes"][t["active_descendant_focus"]
+            .as_str()
+            .expect("active result")]["aria"],
+        *result
+    );
+    cx.simulate_keystrokes("escape");
+    assert_eq!(root.read_with(cx, |w, _| w.address()), origin);
+    click(cx, "find-plan");
+    let t = tree(cx);
+    for label in ["Previous match", "Next match", "Close Find"] {
+        accessible(&t, "Button", label);
+    }
+    click(cx, "end-find");
+    assert_eq!(root.read_with(cx, |w, _| w.address()), origin);
+    cx.simulate_keystrokes("f6");
+    cx.simulate_keystrokes(SWITCH);
+    assert!(root.read_with(cx, |w, _| w.searching()));
+    cx.simulate_keystrokes("escape");
+    assert_eq!(root.read_with(cx, |w, _| w.address()), origin);
+}
+
+fn running_job(cx: &mut TestAppContext) -> (Entity<Workbench>, Views, &mut VisualTestContext) {
+    let (root, sender, cx) = setup(cx);
+    cx.simulate_accessibility_activation();
+    sender.send_modify(|v| {
+        v.surfaces.tabs.push(Tab {
+            id: "job".into(),
+            label: "Tests".into(),
+            kind: "terminal".into(),
+            status: "running".into(),
+            ..Default::default()
+        });
+        v.panes
+            .push(Terminal::new("job".into(), "original".into(), Size::default()).pane);
+        v.surfaces.selected = "job".into();
+    });
+    cx.run_until_parked();
+    tree(cx);
+    (root, sender, cx)
+}
+
+#[gpui::test]
+fn round_trip_between_owned_grids_expires_paste_and_preedit_even_when_updates_coalesce(
+    cx: &mut TestAppContext,
+) {
+    use gpui::{px, size};
+    let (root, sender, cx) = running_job(cx);
+    sender.send_modify(|v| v.panes[1].target.generation = 4);
+    cx.simulate_resize(size(px(1440.), px(900.)));
+    cx.run_until_parked();
+    tree(cx);
+    let agent = cx.debug_bounds("grid-provider").unwrap();
+    let job = cx.debug_bounds("grid-job").unwrap();
+    let paste = root.read_with(cx, |w, _| w.address());
+    cx.update(|window, cx| {
+        root.update(cx, |w, cx| {
+            w.replace_and_mark_text_in_range(None, "か", None, window, cx)
+        })
+    });
+    for id in ["job", "provider"] {
+        sender.send_modify(|v| {
+            v.active = id.into();
+            v.terminal_focus += 1;
+        });
+    }
+    cx.run_until_parked();
+    assert_ne!(root.read_with(cx, |w, _| w.address()), paste);
+    cx.update(|window, cx| {
+        root.update(cx, |w, cx| {
+            assert!(w.marked_text_range(window, cx).is_none());
+            w.replace_text_in_range(None, "仮", window, cx);
+        })
+    });
+    cx.run_until_parked();
+    tree(cx);
+    assert_eq!(cx.debug_bounds("grid-provider").unwrap(), agent);
+    assert_eq!(cx.debug_bounds("grid-job").unwrap(), job);
+    cx.simulate_resize(size(px(1800.), px(1020.)));
+    cx.run_until_parked();
+    tree(cx);
+    assert_ne!(cx.debug_bounds("grid-provider").unwrap().size, agent.size);
+    assert_ne!(cx.debug_bounds("grid-job").unwrap().size, job.size);
+}
+
+#[gpui::test]
+fn confirmation_starts_safe_and_enter_keeps_the_process_even_after_tab(cx: &mut TestAppContext) {
+    let (root, _sender, cx) = running_job(cx);
+    let origin = root.read_with(cx, |w, _| w.address());
+    for (traverse, key) in [(false, "enter"), (true, "enter"), (true, "escape")] {
+        click(cx, "close-job");
+        let t = tree(cx);
+        accessible(&t, "AlertDialog", "Stop and close Tests?");
+        for name in ["Stop and close", "Keep open"] {
+            let actions = accessible(&t, "Button", name)["on_action"]
+                .as_array()
+                .unwrap();
+            assert!(actions.iter().any(|a| a == "Click"));
+        }
+        assert!(accessible(&t, "Button", "Close tab")["on_action"].is_null());
+        assert_eq!(focused(cx), "Keep open");
+        assert_eq!(
+            root.read_with(cx, |w, _| w.address().destination),
+            Destination::Blocked
+        );
+        if traverse {
+            cx.simulate_keystrokes("tab");
+            assert_eq!(focused(cx), "Stop and close");
+            cx.simulate_keystrokes("tab");
+            assert_eq!(focused(cx), "Keep open");
+            cx.simulate_keystrokes("shift-tab");
+            assert_eq!(focused(cx), "Stop and close");
+        }
+        press(cx, key);
+        assert_eq!(focused(cx), qrouton_gpui::strings::TITLE);
+        assert_eq!(root.read_with(cx, |w, _| w.address()), origin);
+        assert!(cx.debug_bounds("workbench-notice").is_none());
+    }
+}
+
+#[gpui::test]
+fn cancelling_a_keyboard_close_returns_to_the_close_key_before_typing(cx: &mut TestAppContext) {
+    let (_root, _sender, cx) = running_job(cx);
+    cx.simulate_keystrokes("f6");
+    tab_to(cx, "Close tab");
+    for key in ["escape", "enter"] {
+        press(cx, "enter");
+        assert_eq!(focused(cx), "Keep open");
+        press(cx, key);
+        assert_eq!(focused(cx), "Close tab");
+    }
+    cx.simulate_keystrokes("escape");
+    assert_eq!(focused(cx), qrouton_gpui::strings::TITLE);
+    assert!(cx.debug_bounds("workbench-notice").is_none());
+}
+
+#[gpui::test]
+fn holding_space_while_tabbing_from_keep_cannot_arm_stop(cx: &mut TestAppContext) {
+    let (_root, _sender, cx) = running_job(cx);
+    click(cx, "close-job");
+    cx.simulate_keystrokes("space tab");
+    assert_eq!(focused(cx), "Stop and close");
+    let space = Keystroke::parse("space").unwrap();
+    cx.simulate_event(gpui::KeyDownEvent {
+        keystroke: space.clone(),
+        is_held: true,
+        prefer_character_input: false,
+    });
+    cx.simulate_event(gpui::KeyUpEvent { keystroke: space });
+    assert_eq!(focused(cx), "Stop and close");
+    assert!(cx.debug_bounds("workbench-notice").is_none());
+}
+
+#[gpui::test]
+fn an_enter_held_across_dialog_removal_cannot_submit_the_terminal_draft(cx: &mut TestAppContext) {
+    let (_root, sender, cx) = running_job(cx);
+    click(cx, "close-job");
+    cx.simulate_keystrokes("enter");
+    sender.send_modify(|v| {
+        v.surfaces.tabs.pop();
+    });
+    cx.run_until_parked();
+    assert_eq!(focused(cx), qrouton_gpui::strings::TITLE);
+    let enter = Keystroke::parse("enter").unwrap();
+    let repeat = gpui::KeyDownEvent {
+        keystroke: enter.clone(),
+        is_held: true,
+        prefer_character_input: false,
+    };
+    cx.simulate_event(repeat.clone());
+    tree(cx);
+    assert!(cx.debug_bounds("workbench-notice").is_none());
+    cx.simulate_event(gpui::KeyUpEvent { keystroke: enter });
+    cx.simulate_event(repeat);
+    tree(cx);
+    assert!(cx.debug_bounds("workbench-notice").is_some());
+}
+
+#[gpui::test]
+fn releasing_stop_cannot_close_a_hidden_removed_or_replaced_terminal(cx: &mut TestAppContext) {
+    let (root, sender, cx) = running_job(cx);
+    let origin = root.read_with(cx, |w, _| w.address());
+    for change in ["replaced", "hidden", "removed"] {
+        sender.send_modify(|v| v.surfaces.selected = "job".into());
+        cx.run_until_parked();
+        tree(cx);
+        click(cx, "close-job");
+        cx.simulate_keystrokes("tab");
+        assert_eq!(focused(cx), "Stop and close");
+        cx.simulate_keystrokes("space");
+        sender.send_modify(|v| match change {
+            "removed" => {
+                v.surfaces.tabs.pop();
+            }
+            "hidden" => v.surfaces.selected = "plan".into(),
+            _ => v.panes[1].target.lifetime = "replacement".into(),
+        });
+        cx.run_until_parked();
+        tree(cx);
+        cx.simulate_event(gpui::KeyUpEvent {
+            keystroke: Keystroke::parse("space").unwrap(),
+        });
+        assert_eq!(root.read_with(cx, |w, _| w.address()), origin);
+        assert_eq!(focused(cx), qrouton_gpui::strings::TITLE);
+        assert!(cx.debug_bounds("stop").is_none());
+        assert!(cx.debug_bounds("workbench-notice").is_none());
+    }
+}
+
+#[gpui::test]
+fn key_top_edge_stays_clickable_but_dragging_out_cancels_the_press(cx: &mut TestAppContext) {
+    let (root, _sender, cx) = running_job(cx);
+    click(cx, "close-job");
+    tree(cx);
+    let keep = cx.debug_bounds("keep").unwrap();
+    let top = gpui::point(keep.center().x, keep.top() + gpui::px(0.5));
+    let outside = cx.debug_bounds("stop").unwrap().center();
+    let left = gpui::MouseButton::Left;
+    for release in [outside, top] {
+        cx.simulate_mouse_down(top, left, Default::default());
+        tree(cx);
+        assert_eq!(
+            root.read_with(cx, |w, _| w.address().destination),
+            Destination::Blocked
+        );
+        cx.simulate_mouse_move(release, Some(left), Default::default());
+        cx.simulate_mouse_up(release, left, Default::default());
+        tree(cx);
+        assert_eq!(cx.debug_bounds("keep").is_some(), release == outside);
+        assert!(cx.debug_bounds("workbench-notice").is_none());
+    }
+}
+
+#[gpui::test]
+fn document_copy_reports_success_in_place_and_preserves_the_typing_target(cx: &mut TestAppContext) {
+    let (root, _sender, cx) = setup(cx);
+    cx.simulate_accessibility_activation();
+    let origin = root.read_with(cx, |w, _| w.address());
+    tree(cx);
+    context(cx, "document-source-plan");
+    tree(cx);
+    click(cx, "copy-document");
+    accessible(&tree(cx), "Status", "Copied");
+    assert_eq!(
+        cx.read_from_clipboard().unwrap().text().as_deref(),
+        Some("# Deployment")
+    );
+    assert_eq!(root.read_with(cx, |w, _| w.address()), origin);
+}
+
+#[gpui::test]
+fn comparison_copy_and_find_use_each_pane_and_escape_restores_the_opener(cx: &mut TestAppContext) {
+    use gpui::{px, size};
+    let (root, sender, cx) = setup(cx);
+    cx.simulate_accessibility_activation();
+    cx.simulate_resize(size(px(1908.), px(1030.)));
+    sender.send_modify(|view| {
+        let doc = Arc::make_mut(view.documents.get_mut("plan").unwrap());
+        doc.source = "plans/deploy.md".into();
+        doc.path = "/work/session/plans/deploy.md".into();
+        view.surfaces.tabs.push(Tab {
+            id: "other".into(),
+            kind: "document".into(),
+            label: "Details".into(),
+            ..Default::default()
+        });
+        view.documents.insert(
+            "other".into(),
+            Document {
+                text: "# Other".into(),
+                format: "markdown".into(),
+                source: "plans/other.md".into(),
+                ..Default::default()
+            }
+            .into(),
+        );
+    });
+    cx.run_until_parked();
+    let origin = root.read_with(cx, |w, _| w.address());
+    cx.simulate_keystrokes("f6");
+    tab_to(cx, "Copy path");
+    context(cx, "document-source-plan");
+    cx.simulate_keystrokes("down escape");
+    assert_eq!(focused(cx), "Copy path");
+    context(cx, "document-source-plan");
+    cx.simulate_keystrokes("home");
+    assert_eq!(focused(cx), "Keep beside another document");
+    press(cx, "enter");
+    sender.send_modify(|view| view.surfaces.selected = "other".into());
+    cx.run_until_parked();
+    tree(cx);
+    for (find, more, path, full, source, id, first) in [
+        (
+            "find-plan",
+            "document-source-plan",
+            "copy-path-plan",
+            "/work/session/plans/deploy.md",
+            "# Deployment",
+            "plan",
+            "document-plan-0",
+        ),
+        (
+            "find-other",
+            "document-source-other",
+            "copy-path-other",
+            "plans/other.md",
+            "# Other",
+            "other",
+            "document-other-0",
+        ),
+    ] {
+        click(cx, path);
+        assert_eq!(
+            cx.read_from_clipboard().unwrap().text().as_deref(),
+            Some(full)
+        );
+        tree(cx);
+        context(cx, more);
+        cx.simulate_keystrokes("end");
+        assert_eq!(focused(cx), "Copy document");
+        press(cx, "enter");
+        assert_eq!(
+            cx.read_from_clipboard().unwrap().text().as_deref(),
+            Some(source)
+        );
+        tree(cx);
+        let y = cx.debug_bounds(first).unwrap().top();
+        click(cx, find);
+        tree(cx);
+        assert_eq!(cx.debug_bounds(first).unwrap().top(), y);
+        assert_eq!(
+            root.read_with(cx, |w, _| w.address().destination),
+            Destination::Search(Some(id.into()))
+        );
+        cx.simulate_keystrokes("escape");
+        assert_eq!(root.read_with(cx, |w, _| w.address()), origin);
+        tree(cx);
+    }
+    context(cx, "document-source-plan");
+    accessible(&tree(cx), "MenuItem", "Remove comparison");
+    click(cx, "compare");
+    tree(cx);
+    assert!(cx.debug_bounds("document-source-plan").is_none());
+    assert!(cx.debug_bounds("document-source-other").is_some());
+}
+
+#[gpui::test]
+fn comparison_changes_cancel_a_held_copy_without_retargeting_it(cx: &mut TestAppContext) {
+    use gpui::{px, size};
+    let (root, sender, cx) = setup(cx);
+    cx.simulate_accessibility_activation();
+    cx.simulate_resize(size(px(1440.), px(900.)));
+    cx.run_until_parked();
+    root.update(cx, |w, cx| w.compare("plan", cx));
+    sender.send_modify(|view| {
+        view.surfaces.tabs.push(Tab {
+            id: "other".into(),
+            kind: "document".into(),
+            ..Default::default()
+        });
+        view.surfaces.selected = "other".into();
+        view.documents.insert(
+            "other".into(),
+            Document {
+                format: "markdown".into(),
+                text: "Replacement".into(),
+                ..Default::default()
+            }
+            .into(),
+        );
+    });
+    cx.run_until_parked();
+    let hold = |cx: &mut VisualTestContext| {
+        tree(cx);
+        context(cx, "document-source-other");
+        cx.simulate_keystrokes("end space");
+        assert_eq!(focused(cx), "Copy document");
+    };
+    let release = |cx: &mut VisualTestContext| {
+        cx.run_until_parked();
+        tree(cx);
+        assert!(cx.debug_bounds("popover").is_none());
+        cx.simulate_event(gpui::KeyUpEvent {
+            keystroke: Keystroke::parse("space").unwrap(),
+        });
+        assert!(cx.read_from_clipboard().is_none());
+    };
+    hold(cx);
+    cx.simulate_resize(size(px(960.), px(860.)));
+    release(cx);
+    hold(cx);
+    sender.send_modify(|v| {
+        Arc::make_mut(v.documents.get_mut("other").unwrap()).source = "replacement.md".into()
+    });
+    release(cx);
+    hold(cx);
+    sender.send_modify(|v| v.surfaces.tabs.retain(|t| t.id != "other"));
+    release(cx);
+}
+
+#[gpui::test]
+fn held_copy_path_cannot_copy_a_replacement_in_the_same_tab(cx: &mut TestAppContext) {
+    let (_, sender, cx) = setup(cx);
+    cx.simulate_accessibility_activation();
+    let replace = |name: &str| {
+        sender.send_modify(|view| {
+            let doc = Arc::make_mut(view.documents.get_mut("plan").unwrap());
+            doc.source = format!("plans/{name}.md");
+            doc.path = format!("/work/{}", doc.source);
+        })
+    };
+    replace("first");
+    cx.run_until_parked();
+    cx.simulate_keystrokes("f6");
+    tab_to(cx, "Copy path");
+    cx.simulate_keystrokes("space");
+    replace("other");
+    cx.run_until_parked();
+    tree(cx);
+    cx.simulate_event(gpui::KeyUpEvent {
+        keystroke: Keystroke::parse("space").unwrap(),
+    });
+    assert!(cx.read_from_clipboard().is_none());
+}
+
+#[gpui::test]
+fn idle_terminal_menu_without_a_selection_skips_copy_and_unavailable_paste(
+    cx: &mut TestAppContext,
+) {
+    let (_root, sender, cx) = setup(cx);
+    cx.simulate_accessibility_activation();
+    sender.send_modify(|v| {
+        v.panes[0].target.generation = 0;
+    });
+    cx.run_until_parked();
+    tree(cx);
+    let pos = cx.debug_bounds("grid-provider").unwrap().center();
+    cx.simulate_mouse_down(pos, gpui::MouseButton::Right, Default::default());
+    cx.simulate_mouse_up(pos, gpui::MouseButton::Right, Default::default());
+    let t = tree(cx);
+    let paste = accessible(&t, "MenuItem", "Paste");
+    assert_eq!(paste["description"], "Unavailable");
+    assert!(paste["on_action"].is_null());
+    assert!(accessible(&t, "MenuItem", "Copy")["on_action"].is_null());
+    click(cx, "Paste");
+    cx.simulate_keystrokes("tab");
+    assert_eq!(focused(cx), "Select all");
+    press(cx, "space");
+    tree(cx);
+    assert!(cx.debug_bounds("Paste").is_none());
+}
+
+#[gpui::test]
+fn pointer_and_keyboard_toggle_the_same_brief_once_per_gesture(cx: &mut TestAppContext) {
+    let (_root, sender, cx) = setup(cx);
+    cx.simulate_accessibility_activation();
+    sender.send_modify(|v| {
+        v.surfaces.tabs.clear();
+        v.chrome.session_brief = Some(qrouton_rpc::v1::SessionBrief {
+            text: "# Goal\n\nKeep receipt IDs stable.".into(),
+            ..Default::default()
+        });
+    });
+    cx.run_until_parked();
+    let expanded = |cx: &mut VisualTestContext| {
+        accessible(&tree(cx), "Button", "Session brief")["expanded"]
+            .as_bool()
+            .unwrap()
+    };
+    assert!(expanded(cx));
+    accessible(&tree(cx), "Heading", "Goal");
+    click(cx, "brief");
+    assert!(!expanded(cx));
+    cx.simulate_keystrokes("shift-f6 shift-tab");
+    assert_eq!(focused(cx), "Session brief");
+    cx.simulate_keystrokes("enter");
+    assert!(!expanded(cx));
+    cx.simulate_event(gpui::KeyUpEvent {
+        keystroke: Keystroke::parse("enter").unwrap(),
+    });
+    assert!(expanded(cx));
+}
+
+#[gpui::test]
+fn keyboard_focus_reveals_rail_items_below_the_viewport(cx: &mut TestAppContext) {
+    let (_root, sender, cx) = setup(cx);
+    cx.simulate_accessibility_activation();
+    cx.simulate_resize(gpui::size(gpui::px(520.), gpui::px(450.)));
+    sender.send_modify(|v| {
+        v.chrome.sessions = (0..12)
+            .map(|i| SessionRow {
+                slug: format!("project-{i}"),
+                ..Default::default()
+            })
+            .collect();
+    });
+    cx.run_until_parked();
+    tree(cx);
+    let id = "session-project-11";
+    assert!(cx.debug_bounds(id).unwrap().bottom() > gpui::px(450.));
+    cx.simulate_keystrokes("f6");
+    tab_to(cx, "project-11, Unknown");
+    tree(cx);
+    let end = cx.debug_bounds(id).unwrap();
+    assert!(
+        end.bottom() <= cx.debug_bounds("new-session").unwrap().top(),
+        "{end:?}"
+    );
+}
+
+#[gpui::test]
+fn switcher_keeps_the_highlight_and_active_descendant_on_the_same_live_session(
+    cx: &mut TestAppContext,
+) {
+    let (root, sender, cx) = setup(cx);
+    cx.simulate_accessibility_activation();
+    cx.simulate_keystrokes(SWITCH);
+    assert!(root.read_with(cx, |w, _| w.selected_session() == Some("second")));
+    sender.send_modify(|v| {
+        v.chrome.sessions.insert(
+            0,
+            SessionRow {
+                slug: "new".into(),
+                ..Default::default()
+            },
+        )
+    });
+    for position in [3, 2] {
+        cx.run_until_parked();
+        let t = tree(cx);
+        let selected = accessible(&t, "ListBoxOption", "second");
+        assert_eq!(selected["selected"], true);
+        assert_eq!(selected["position_in_set"], position);
+        assert_eq!(
+            t["nodes"][t["active_descendant_focus"].as_str().unwrap()]["aria"],
+            *selected
+        );
+        if position == 3 {
+            sender.send_modify(|v| v.chrome.sessions.reverse());
+        }
+    }
+    cx.simulate_keystrokes("enter");
+    assert_eq!(
+        root.read_with(cx, |w, _| w.address().destination),
+        Destination::Blocked
+    );
+}
+
+#[gpui::test]
+fn switcher_cannot_submit_a_replacement_after_removal_until_navigation_or_a_query_edit(
+    cx: &mut TestAppContext,
+) {
+    let (root, sender, cx) = setup(cx);
+    cx.simulate_accessibility_activation();
+    cx.simulate_keystrokes(SWITCH);
+    for slug in ["third", "second"] {
+        sender.send_modify(|v| v.chrome.sessions[0].slug = slug.into());
+        cx.run_until_parked();
+        cx.simulate_keystrokes("left enter");
+        assert!(root.read_with(cx, |w, _| w.searching() && w.selected_session().is_none()));
+        let t = tree(cx);
+        assert!(t["active_descendant_focus"].is_null());
+        assert_ne!(accessible(&t, "ListBoxOption", slug)["selected"], true);
+    }
+    cx.simulate_keystrokes("up");
+    assert!(root.read_with(cx, |w, _| w.selected_session() == Some("second")));
+    cx.simulate_keystrokes("down");
+    assert!(root.read_with(cx, |w, _| w.selected_session() == Some("")));
+    cx.simulate_keystrokes("z tab enter");
+    assert!(root.read_with(cx, |w, _| w.searching() && w.selected_session().is_none()));
+    cx.simulate_keystrokes("backspace s e c");
+    assert!(root.read_with(cx, |w, _| w.selected_session() == Some("second")));
+}
+
+#[gpui::test]
+fn replacing_find_clears_matches_and_undo_and_rejects_a_paste_into_a_reopened_field(
+    cx: &mut TestAppContext,
+) {
+    let (root, _sender, cx) = setup(cx);
+    cx.simulate_accessibility_activation();
+    tree(cx);
+    click(cx, "document-plan-0");
+    let origin = root.read_with(cx, |w, _| w.address());
+    assert_eq!(origin.destination, Destination::Document("plan".into()));
+    cx.simulate_keystrokes(FIND);
+    cx.simulate_keystrokes("d e p");
+    assert_eq!(
+        accessible(&tree(cx), "Status", "Find matches")["value"],
+        "1 of 1"
+    );
+    let find = root.read_with(cx, |w, _| w.address());
+    assert_eq!(find.destination, Destination::Search(Some("plan".into())));
+    cx.simulate_keystrokes(SWITCH);
+    cx.simulate_keystrokes(FIND);
+    cx.simulate_keystrokes(if cfg!(target_os = "macos") {
+        "cmd-z"
+    } else {
+        "ctrl-z"
+    });
+    assert_eq!(
+        root.read_with(cx, |w, _| w.address().destination),
+        Destination::Search(None)
+    );
+    assert!(root.read_with(cx, |w, _| w.query().is_empty()));
+    cx.simulate_keystrokes("escape");
+    assert_eq!(root.read_with(cx, |w, _| w.address()), origin);
+    assert_eq!(focused(cx), qrouton_gpui::strings::TITLE);
+    assert!(!root.read_with(cx, |w, _| w.searching()));
+    assert!(cx.debug_bounds("end-find").is_none());
+    cx.simulate_keystrokes(FIND);
+    let reopened = tree(cx);
+    assert_eq!(
+        accessible(&reopened, "Button", "Next match")["description"],
+        "Unavailable"
+    );
+    assert!(
+        !reopened["nodes"]
+            .as_object()
+            .unwrap()
+            .values()
+            .any(|node| node["aria"]["label"] == "Find matches")
+    );
+    cx.simulate_keystrokes(if cfg!(target_os = "macos") {
+        "cmd-z"
+    } else {
+        "ctrl-z"
+    });
+    root.update(cx, |w, cx| w.paste_text(&find, "stale", cx));
+    assert!(root.read_with(cx, |w, _| w.query().is_empty()));
+}
+
+#[gpui::test]
+fn hiding_a_comparison_cancels_preedit_without_redirecting_it_to_the_provider(
+    cx: &mut TestAppContext,
+) {
+    let (root, sender, cx) = setup(cx);
+    cx.simulate_accessibility_activation();
+    cx.simulate_resize(gpui::size(gpui::px(1440.), gpui::px(900.)));
+    cx.run_until_parked();
+    root.update(cx, |w, cx| w.compare("plan", cx));
+    sender.send_modify(|view| {
+        view.surfaces.tabs.push(Tab {
+            id: "other".into(),
+            kind: "document".into(),
+            ..Default::default()
+        });
+        view.surfaces.selected = "other".into();
+        view.documents
+            .insert("other".into(), Document::default().into());
+    });
+    cx.run_until_parked();
+    let origin = root.read_with(cx, |w, _| w.address());
+    root.update(cx, |w, cx| w.open_find("plan", cx));
+    cx.update(|window, cx| {
+        root.update(cx, |w, cx| {
+            w.replace_and_mark_text_in_range(None, "か", None, window, cx)
+        })
+    });
+    cx.simulate_resize(gpui::size(gpui::px(1060.), gpui::px(900.)));
+    cx.run_until_parked();
+    cx.simulate_keystrokes(SWITCH);
+    tree(cx);
+    click(cx, "grid-provider");
+    assert!(root.read_with(cx, |w, _| w.query() == "か"));
+    cx.simulate_resize(gpui::size(gpui::px(520.), gpui::px(680.)));
+    cx.run_until_parked();
+    tree(cx);
+    assert_eq!(root.read_with(cx, |w, _| w.address()), origin);
+    cx.update(|window, cx| {
+        root.update(cx, |w, cx| {
+            w.replace_text_in_range(None, "仮名", window, cx)
+        })
+    });
+    tree(cx);
+    assert!(cx.debug_bounds("workbench-notice").is_none());
+    cx.simulate_resize(gpui::size(gpui::px(1440.), gpui::px(900.)));
+    cx.run_until_parked();
+    root.update(cx, |w, cx| w.open_find("plan", cx));
+    assert!(root.read_with(cx, |w, _| w.searching() && w.query().is_empty()));
+    let divider = cx.debug_bounds("divider").unwrap().center();
+    let end = gpui::point(gpui::px(1100.), divider.y);
+    cx.simulate_mouse_down(divider, gpui::MouseButton::Left, Default::default());
+    cx.simulate_mouse_move(end, Some(gpui::MouseButton::Left), Default::default());
+    cx.simulate_mouse_up(end, gpui::MouseButton::Left, Default::default());
+    cx.run_until_parked();
+    assert_eq!(root.read_with(cx, |w, _| w.address()), origin);
+}
+
+#[gpui::test]
+fn rail_tile_and_switcher_follow_the_same_session_attention_until_the_daemon_clears_it(
+    cx: &mut TestAppContext,
+) {
+    use qrouton_rpc::v1::{AgentSummary, Sticker};
+    let (root, sender, cx) = setup(cx);
+    cx.simulate_accessibility_activation();
+    sender.send_modify(|view| {
+        let session = &mut view.chrome.sessions[0];
+        session.name = "Invoices".into();
+        session.sticker = "star".into();
+        session.summary = Some(AgentSummary {
+            running: true,
+            attention: "unread".into(),
+            state: "needs_you".into(),
+            active: 3,
+            coverage: "full".into(),
+            ..Default::default()
+        });
+        view.chrome.stickers.push(Sticker {
+            id: "star".into(),
+            symbol: "star".into(),
+            label: "Important".into(),
+            ..Default::default()
+        });
+    });
+    cx.run_until_parked();
+    cx.simulate_keystrokes(SWITCH);
+    for (state, expected) in [
+        ("failed", "Failed"),
+        ("needs_you", "Needs you"),
+        ("working", "Unread"),
+    ] {
+        sender.send_modify(|view| {
+            view.chrome.sessions[0].summary.as_mut().unwrap().state = state.into()
+        });
+        cx.run_until_parked();
+        let t = tree(cx);
+        let row = accessible(&t, "Button", &format!("Invoices, {expected}"));
+        let option = accessible(&t, "ListBoxOption", "Invoices");
+        assert_eq!(option["description"], row["description"]);
+        let description = option["description"].as_str().unwrap();
+        assert!(description.contains(expected) && description.contains("Important"));
+    }
+    cx.simulate_keystrokes("escape");
+    cx.simulate_resize(gpui::size(gpui::px(520.), gpui::px(680.)));
+    cx.run_until_parked();
+    tree(cx);
+    click(cx, "session-second");
+    assert_eq!(
+        root.read_with(cx, |w, _| w.address().destination),
+        Destination::Blocked
+    );
+    sender.send_modify(|view| {
+        view.selection += 1;
+        view.choice = Some(ChoiceResult::Opened);
+        view.chrome.slug = "second".into();
+        let summary = view.chrome.sessions[0].summary.as_mut().unwrap();
+        summary.attention.clear();
+        summary.state = "idle".into();
+    });
+    cx.run_until_parked();
+    assert_eq!(
+        accessible(&tree(cx), "Button", "Invoices, 2 agents")["selected"],
+        true
+    );
+    sender.send_modify(|view| {
+        view.chrome.sessions[0].summary.as_mut().unwrap().coverage = "root".into()
+    });
+    cx.run_until_parked();
+    accessible(&tree(cx), "Button", "Invoices, Idle");
+}
+
+#[gpui::test]
+fn dragging_at_zoom_keeps_the_other_edge_and_terminal_target_and_cancels_on_capture_loss(
+    cx: &mut TestAppContext,
+) {
+    use gpui::{MouseButton, point, px, size};
+    let (root, sender, cx) = running_job(cx);
+    let origin = root.read_with(cx, |w, _| w.address());
+    for percent in [100, 125, 150] {
+        let scale = percent as f32 / 100.;
+        sender.send_modify(|v| v.ui_scale = Some(percent));
+        cx.simulate_resize(size(px(1908. * scale), px(1030. * scale)));
+        cx.run_until_parked();
+        tree(cx);
+        for (moving, fixed, dx) in [
+            ("rail-divider", "divider", 64.),
+            ("divider", "rail-divider", -48.),
+            ("rail-divider", "divider", -64.),
+            ("divider", "rail-divider", 48.),
+        ] {
+            let start = cx.debug_bounds(moving).unwrap().center();
+            let stationary = cx.debug_bounds(fixed).unwrap();
+            let end = start + point(px(dx * scale), px(0.));
+            cx.simulate_mouse_down(start, MouseButton::Left, Default::default());
+            cx.simulate_mouse_move(end, Some(MouseButton::Left), Default::default());
+            cx.simulate_mouse_up(end, MouseButton::Left, Default::default());
+            cx.run_until_parked();
+            tree(cx);
+            assert_eq!(cx.debug_bounds(moving).unwrap().center(), end);
+            assert_eq!(cx.debug_bounds(fixed).unwrap(), stationary);
+            assert_eq!(focused(cx), qrouton_gpui::strings::TITLE);
+            assert_eq!(root.read_with(cx, |w, _| w.address()), origin);
+            assert!(cx.debug_bounds("workbench-notice").is_none());
+        }
+        let rail = cx.debug_bounds("rail-divider").unwrap();
+        cx.simulate_mouse_down(rail.center(), MouseButton::Left, Default::default());
+        cx.simulate_mouse_move(rail.center(), None, Default::default());
+        cx.simulate_mouse_move(
+            rail.center() + point(px(50.), px(0.)),
+            Some(MouseButton::Left),
+            Default::default(),
+        );
+        cx.simulate_mouse_up(rail.center(), MouseButton::Left, Default::default());
+        cx.run_until_parked();
+        tree(cx);
+        assert_eq!(cx.debug_bounds("rail-divider").unwrap(), rail);
+    }
+}
+
+#[gpui::test]
+fn resizing_and_extreme_drags_keep_both_terminals_reachable_and_restore_the_split(
+    cx: &mut TestAppContext,
+) {
+    use gpui::{MouseButton, point, px, size};
+    fn drag(cx: &mut VisualTestContext, x: gpui::Pixels) {
+        let start = cx.debug_bounds("divider").unwrap().center();
+        let end = point(x, start.y);
+        cx.simulate_mouse_down(start, MouseButton::Left, Default::default());
+        cx.simulate_mouse_move(end, Some(MouseButton::Left), Default::default());
+        cx.simulate_mouse_up(end, MouseButton::Left, Default::default());
+        cx.run_until_parked();
+    }
+    let (root, sender, cx) = running_job(cx);
+    let origin = root.read_with(cx, |w, _| w.address());
+    let mut split = None;
+    for width in [1440., 640., 520., 1440., 980.] {
+        cx.simulate_resize(size(px(width), px(680.)));
+        cx.run_until_parked();
+        tree(cx);
+        let provider = cx.debug_bounds("grid-provider").unwrap();
+        let job = cx.debug_bounds("grid-job").unwrap();
+        assert!(provider.size.width > px(0.) && job.size.width > px(0.));
+        assert!(provider.size.height > px(0.) && job.size.height > px(0.));
+        if width <= 640. {
+            assert!(job.bottom() <= provider.top());
+        } else {
+            assert!(provider.right() <= job.left());
+            if width == 1440. {
+                if let Some(saved) = split {
+                    assert_eq!(provider.size.width, saved);
+                } else {
+                    drag(cx, provider.center().x);
+                    let moved = cx.debug_bounds("grid-provider").unwrap();
+                    assert!(moved.size.width < provider.size.width);
+                    split = Some(moved.size.width);
+                }
+            } else {
+                for edge in [px(0.), px(width)] {
+                    drag(cx, edge);
+                    let left = cx.debug_bounds("grid-provider").unwrap();
+                    let right = cx.debug_bounds("grid-job").unwrap();
+                    let documents = cx.debug_bounds("documents").unwrap();
+                    let shell = cx.debug_bounds("shell").unwrap();
+                    assert!(left.size.width > documents.size.width);
+                    assert!(right.size.width > shell.size.width);
+                    assert!(documents.right() <= right.left() && shell.right() <= px(width));
+                    assert!(left.right() <= right.left() && right.right() <= px(width));
+                    cx.simulate_resize(size(px(1440.), px(680.)));
+                    cx.run_until_parked();
+                    tree(cx);
+                    assert!(cx.debug_bounds("grid-provider").unwrap().size.width > left.size.width);
+                    assert!(cx.debug_bounds("grid-job").unwrap().size.width > right.size.width);
+                    cx.simulate_resize(size(px(width), px(680.)));
+                    cx.run_until_parked();
+                    tree(cx);
+                }
+            }
+        }
+        for (id, selector) in [("job", "grid-job"), ("provider", "grid-provider")] {
+            click(cx, selector);
+            if id == "job" {
+                // Activating the other terminal reaches the disconnected worker.
+                tree(cx);
+                assert!(cx.debug_bounds("workbench-notice").is_some());
+            }
+            let view = sender.0.borrow();
+            let pane = view.panes.iter().find(|p| p.target.id == id).unwrap();
+            assert!(
+                pane.screen.lock().unwrap().term.selection.take().is_some(),
+                "{id} did not receive the click"
+            );
+        }
+        assert_eq!(root.read_with(cx, |w, _| w.address()), origin);
+    }
+}
+
+#[gpui::test]
+fn the_first_and_last_documents_remain_reachable_above_a_stacked_provider(cx: &mut TestAppContext) {
+    use gpui::{px, size};
+    let (_root, sender, cx) = setup(cx);
+    cx.simulate_accessibility_activation();
+    sender.send_modify(|view| {
+        view.chrome.documents = (1..=34)
+            .map(|i| qrouton_rpc::v1::SessionDocument {
+                name: format!("Plan {i}"),
+                path: format!("plan-{i}"),
+                ..Default::default()
+            })
+            .collect();
+    });
+    cx.simulate_resize(size(px(640.), px(900.)));
+    cx.run_until_parked();
+    tree(cx);
+    click(cx, "documents");
+    tree(cx);
+    let menu_bottom = cx.debug_bounds("popover").unwrap().bottom();
+    let first = cx.debug_bounds("document-plan-1").unwrap();
+    assert!(first.top() >= px(0.) && first.bottom() <= menu_bottom);
+    tab_to(cx, "Plan 34");
+    tree(cx);
+    let last = cx.debug_bounds("document-plan-34").unwrap();
+    assert!(last.top() >= px(0.) && last.bottom() <= menu_bottom);
+}
+
+#[gpui::test]
+fn same_kind_tabs_use_matching_document_titles_and_show_each_badge_once(cx: &mut TestAppContext) {
+    use gpui::{px, size};
+    let (_root, sender, cx) = setup(cx);
+    cx.simulate_accessibility_activation();
+    cx.simulate_resize(size(px(1908.), px(1030.)));
+    sender.send_modify(|view| {
+        view.surfaces.tabs.clear();
+        for (id, name) in [
+            ("S1", "shared/specs/s1_2026-12-24-merchant-ledger.MARKDOWN"),
+            ("S10", "S10 API lifecycle"),
+            ("S11", "S11.md"),
+        ] {
+            let source = if id == "S1" {
+                format!("src/shop/thoughts/{name}")
+            } else {
+                format!("thoughts/shared/specs/{id}.md")
+            };
+            view.surfaces.tabs.push(Tab {
+                id: id.into(),
+                kind: "document".into(),
+                label: "Spec".into(),
+                artifact: "SPEC".into(),
+                ..Default::default()
+            });
+            view.chrome
+                .documents
+                .push(qrouton_rpc::v1::SessionDocument {
+                    path: source.clone(),
+                    name: name.into(),
+                    id: id.into(),
+                    ..Default::default()
+                });
+            view.documents.insert(
+                id.into(),
+                Document {
+                    format: "markdown".into(),
+                    source,
+                    ..Default::default()
+                }
+                .into(),
+            );
+        }
+        view.chrome
+            .repository_documents
+            .push(qrouton_rpc::v1::RepositoryDocuments {
+                documents: vec![view.chrome.documents.remove(0)],
+                ..Default::default()
+            });
+    });
+    cx.run_until_parked();
+    let strip = tree(cx);
+    for title in ["S1 Merchant ledger", "S10 API lifecycle", "S11"] {
+        accessible(&strip, "Tab", title);
+    }
+    assert!(cx.debug_bounds("tabs-menu").is_none());
+}
+
+#[gpui::test]
+fn overflow_tab_key_grows_at_ten_hidden_tabs_without_clipping_the_selection(
+    cx: &mut TestAppContext,
+) {
+    use gpui::{px, size};
+    let (_root, sender, cx) = setup(cx);
+    cx.simulate_accessibility_activation();
+    cx.simulate_resize(size(px(1908.), px(1030.)));
+    let mut previous = px(0.);
+    for hidden in [9, 10] {
+        sender.send_modify(|view| {
+            let tabs = &mut view.surfaces;
+            tabs.tabs = (0..hidden + 3)
+                .map(|i| Tab {
+                    id: format!("item-{i}"),
+                    label: format!("Document {i}"),
+                    kind: "document".into(),
+                    ..Default::default()
+                })
+                .collect();
+            tabs.tabs[0].pinned = true;
+            tabs.tabs[0].kind = "overview".into();
+            tabs.selected = "item-11".into();
+        });
+        cx.run_until_parked();
+        let strip = tree(cx);
+        assert_eq!(
+            accessible(&strip, "Button", "More tabs")["description"],
+            hidden.to_string()
+        );
+        let key = cx.debug_bounds("tabs-menu").unwrap();
+        assert!(
+            key.size.width > previous && key.right() <= cx.debug_bounds("shell").unwrap().left()
+        );
+        assert!(cx.debug_bounds("close-item-11").unwrap().right() <= key.left());
+        previous = key.size.width;
+    }
+}
+
+#[gpui::test]
+fn overflow_keeps_the_leading_tabs_and_selection_and_only_flags_individual_failures(
+    cx: &mut TestAppContext,
+) {
+    use gpui::{px, size};
+    let (_root, sender, cx) = setup(cx);
+    cx.simulate_accessibility_activation();
+    sender.send_modify(|view| {
+        let tabs = &mut view.surfaces;
+        tabs.tabs = vec![Tab {
+            id: "home".into(),
+            kind: "overview".into(),
+            label: "Overview".into(),
+            pinned: true,
+            ..Default::default()
+        }];
+        tabs.tabs.extend((1..=15).map(|i| Tab {
+            id: format!("report-{i}"),
+            kind: "document".into(),
+            label: format!("Report {i} on settlement and reconciliation"),
+            ..Default::default()
+        }));
+        tabs.tabs.push(Tab {
+            id: "failed-run".into(),
+            label: "Refund tests".into(),
+            kind: "terminal".into(),
+            status: "failed".into(),
+            ..Default::default()
+        });
+        tabs.selected = "report-15".into();
+    });
+    for width in [1440., 960., 760., 520., 360.] {
+        cx.simulate_resize(size(px(width), px(680.)));
+        cx.run_until_parked();
+        let strip = tree(cx);
+        accessible(&strip, "Tab", "Overview");
+        assert_eq!(
+            accessible(&strip, "Tab", "Report 15 on settlement and reconciliation")["selected"],
+            true
+        );
+        let visible = strip["nodes"]
+            .as_object()
+            .unwrap()
+            .values()
+            .filter(|n| n["aria"]["role"] == "Tab")
+            .count();
+        assert!(visible <= 5);
+        let viewport = cx.debug_bounds("tabs").unwrap();
+        for id in ["report-15", "close-report-15"] {
+            let item = cx.debug_bounds(id).unwrap();
+            assert!(
+                item.right() <= viewport.right() && item.left() >= viewport.left(),
+                "{id} clipped at {width} {item:?} within {viewport:?}"
+            );
+        }
+        assert!(cx.debug_bounds("failed-run").is_some());
+        for id in ["report-1", "report-2", "report-3"]
+            .into_iter()
+            .take(visible - 3)
+        {
+            assert!(cx.debug_bounds(id).is_some());
+        }
+        let trigger = "More tabs";
+        let hidden = accessible(&strip, "Button", trigger)["description"]
+            .as_str()
+            .unwrap()
+            .parse::<usize>()
+            .unwrap();
+        assert_eq!(visible + hidden, sender.0.borrow().surfaces.tabs.len());
+        cx.simulate_keystrokes("f6");
+        tab_to(cx, trigger);
+        press(cx, "enter");
+        let menu = tree(cx);
+        assert_eq!(accessible(&menu, "Button", trigger)["expanded"], true);
+        let items = menu["nodes"]
+            .as_object()
+            .unwrap()
+            .values()
+            .filter(|n| n["aria"]["role"] == "MenuItem")
+            .count();
+        assert_eq!(items, hidden);
+        assert!(cx.debug_bounds("menu-failed-run").is_none());
+        assert!(cx.debug_bounds("menu-report-15").is_none());
+        assert!(cx.debug_bounds("menu-close-home").is_none());
+        tab_to(cx, "Report 13 on settlement and reconciliation");
+        cx.simulate_keystrokes("down");
+        assert_eq!(focused(cx), "Report 14 on settlement and reconciliation");
+        cx.simulate_keystrokes("tab");
+        assert_eq!(
+            focused(cx),
+            "Close Report 14 on settlement and reconciliation"
+        );
+        tree(cx);
+        let last = cx.debug_bounds("menu-report-14").unwrap();
+        let panel = cx.debug_bounds("popover").unwrap();
+        assert!(last.top() >= panel.top() && last.bottom() <= panel.bottom());
+        cx.simulate_keystrokes("escape");
+    }
+}
+
+#[gpui::test]
+fn switcher_remembers_the_last_successful_visit_through_failure_and_forgets_removed_sessions(
+    cx: &mut TestAppContext,
+) {
+    let (root, sender, cx) = setup(cx);
+    cx.simulate_accessibility_activation();
+    sender.send_modify(|view| {
+        for slug in ["third", "first"] {
+            view.chrome.sessions.push(SessionRow {
+                slug: slug.into(),
+                ..Default::default()
+            });
+        }
+    });
+    cx.run_until_parked();
+    cx.simulate_keystrokes(SWITCH);
+    let t = tree(cx);
+    assert!(
+        accessible(&t, "ListBoxOption", "first")["description"]
+            .as_str()
+            .unwrap()
+            .contains("Current")
+    );
+    click(cx, "option-third");
+    cx.simulate_keystrokes("enter");
+    assert!(root.read_with(cx, |w, _| w.selected_session() == Some("third")));
+    sender.send_modify(|view| {
+        view.selection = 1;
+        view.choice = Some(ChoiceResult::Opened);
+        view.chrome.slug = "third".into();
+        view.chrome.terminal = "new-provider".into();
+        view.active = view.chrome.terminal.clone();
+        view.panes[0].target.id = view.active.clone();
+    });
+    cx.run_until_parked();
+    assert!(
+        matches!(root.read_with(cx, |w,_|w.address().destination),Destination::Terminal(t) if t.id=="new-provider")
+    );
+    // A repeat from a blocked Enter must not submit the new provider’s draft.
+    let enter = Keystroke::parse("enter").unwrap();
+    cx.simulate_event(gpui::KeyDownEvent {
+        keystroke: enter.clone(),
+        is_held: true,
+        prefer_character_input: false,
+    });
+    tree(cx);
+    assert!(cx.debug_bounds("workbench-notice").is_none());
+    cx.simulate_event(gpui::KeyUpEvent { keystroke: enter });
+    cx.simulate_keystrokes(SWITCH);
+    assert!(root.read_with(cx, |w, _| w.selected_session() == Some("first")));
+    cx.simulate_keystrokes("s e c enter");
+    sender.send_modify(|view| view.notice = Some("Late view".into()));
+    cx.run_until_parked();
+    assert!(root.read_with(cx, |w, _| w.address().destination == Destination::Blocked));
+    sender.send_modify(|view| {
+        view.selection = 2;
+        view.choice = Some(ChoiceResult::Rejected("Busy".into()));
+    });
+    cx.run_until_parked();
+    cx.simulate_keystrokes(SWITCH);
+    assert!(root.read_with(cx, |w, _| w.selected_session() == Some("first")));
+    cx.simulate_keystrokes("escape");
+    sender.send_modify(|view| {
+        view.chrome.sessions.pop();
+    });
+    cx.run_until_parked();
+    sender.send_modify(|view| {
+        view.chrome.sessions.push(SessionRow {
+            slug: "first".into(),
+            ..Default::default()
+        });
+    });
+    cx.run_until_parked();
+    cx.simulate_keystrokes(SWITCH);
+    assert!(root.read_with(cx, |w, _| w.selected_session() == Some("second")));
+}
+
+#[gpui::test]
+fn switcher_reveals_the_last_choice_after_resize_and_ignores_enter_without_results(
+    cx: &mut TestAppContext,
+) {
+    let (root, sender, cx) = setup(cx);
+    cx.simulate_accessibility_activation();
+    sender.send_modify(|view| {
+        view.chrome.sessions = (0..300)
+            .map(|i| SessionRow {
+                slug: format!("item-{i}"),
+                ..Default::default()
+            })
+            .collect();
+    });
+    cx.simulate_resize(gpui::size(gpui::px(520.), gpui::px(680.)));
+    cx.run_until_parked();
+    cx.simulate_keystrokes(SWITCH);
+    for resize in [false, true] {
+        if resize {
+            cx.simulate_resize(gpui::size(gpui::px(520.), gpui::px(340.)));
+        } else {
+            cx.simulate_keystrokes("up up");
+        }
+        cx.run_until_parked();
+        let t = tree(cx);
+        let option = accessible(&t, "ListBoxOption", "item-299");
+        assert_eq!(option["selected"], true);
+        assert_eq!(
+            t["nodes"][t["active_descendant_focus"].as_str().unwrap()]["aria"],
+            *option
+        );
+        let viewport = cx.debug_bounds("choices").unwrap();
+        let last = cx.debug_bounds("option-item-299").unwrap();
+        assert!(
+            last.top() >= viewport.top() && last.bottom() <= viewport.bottom(),
+            "{last:?} outside {viewport:?}"
+        );
+    }
+    cx.simulate_keystrokes("z enter");
+    let t = tree(cx);
+    assert_eq!(
+        accessible(&t, "Status", "Session results")["value"],
+        "No matching sessions"
+    );
+    assert!(root.read_with(cx, |w, _| w.query() == "z"
+        && w.selected_session().is_none()));
+    cx.simulate_keystrokes("escape");
+    sender.send_modify(|view| view.chrome.sessions.clear());
+    cx.run_until_parked();
+    cx.simulate_keystrokes(SWITCH);
+    let t = tree(cx);
+    assert_eq!(
+        accessible(&t, "Status", "Session results")["value"],
+        "No sessions yet"
+    );
+    assert_eq!(
+        accessible(&t, "ListBoxOption", "Dashboard")["selected"],
+        true
+    );
+}
+
+#[gpui::test]
+fn switcher_keeps_ime_and_click_positions_together_after_horizontal_scrolling(
+    cx: &mut TestAppContext,
+) {
+    let (root, _sender, cx) = setup(cx);
+    cx.simulate_accessibility_activation();
+    cx.simulate_keystrokes(SWITCH);
+    let query = "long phrase ".repeat(20);
+    root.update(cx, |w, cx| w.paste_text(&w.address(), &query, cx));
+    tree(cx);
+    let frame = cx.debug_bounds("search").unwrap();
+    let index = query.len() - 3;
+    let pos = cx.update(|window, cx| {
+        root.update(cx, |w, cx| {
+            w.bounds_for_range(index..index, frame, window, cx)
+                .unwrap()
+                .center()
+        })
+    });
+    assert!(frame.contains(&pos));
+    cx.simulate_click(pos, Default::default());
+    cx.simulate_keystrokes("x");
+    let mut expected = query;
+    expected.insert(index, 'x');
+    assert!(root.read_with(cx, |w, _| w.query() == expected));
+}
+
+#[gpui::test]
+fn brief_preserves_link_labels_and_rejects_a_release_over_rewritten_content(
+    cx: &mut TestAppContext,
+) {
+    use gpui::{MouseButton, point};
+    let (root, sender, cx) = setup(cx);
+    cx.simulate_accessibility_activation();
+    let origin = root.read_with(cx, |w, _| w.address());
+    let show = |url: &str| {
+        sender.send_modify(|view| {
+            view.surfaces.tabs.clear();
+            view.chrome.session_brief = Some(qrouton_rpc::v1::SessionBrief {
+                text: format!(
+                    "# Goal\n\n- Run `cargo test`\n\n[Spec](https://one.example)  \n[Spec details]({url})"
+                ),
+                ..Default::default()
+            });
+        })
+    };
+    show("https://two.example");
+    cx.run_until_parked();
+    let t = tree(cx);
+    accessible(&t, "Heading", "Goal");
+    accessible(&t, "ListItem", "Run cargo test");
+    accessible(&t, "Paragraph", "Spec\nSpec details");
+    let bounds = cx.debug_bounds("brief-line-2").unwrap();
+    let inset = bounds.size.height / 4.;
+    let first = point(bounds.left() + inset, bounds.top() + inset);
+    let p = point(first.x, bounds.bottom() - inset);
+    cx.simulate_click(p, Default::default());
+    assert_eq!(
+        cx.read_from_clipboard().unwrap().text().as_deref(),
+        Some("https://two.example")
+    );
+    cx.simulate_mouse_down(p, MouseButton::Left, Default::default());
+    show("https://changed.example");
+    cx.run_until_parked();
+    tree(cx);
+    cx.simulate_mouse_up(p, MouseButton::Left, Default::default());
+    assert_eq!(
+        cx.read_from_clipboard().unwrap().text().as_deref(),
+        Some("https://two.example")
+    );
+    cx.simulate_mouse_down(p, MouseButton::Right, Default::default());
+    cx.simulate_mouse_up(p, MouseButton::Right, Default::default());
+    accessible(&tree(cx), "MenuItem", "Copy link");
+    cx.simulate_keystrokes("escape");
+    assert_eq!(
+        cx.read_from_clipboard().unwrap().text().as_deref(),
+        Some("https://two.example")
+    );
+    cx.simulate_mouse_down(first, MouseButton::Left, Default::default());
+    cx.simulate_mouse_up(p, MouseButton::Left, Default::default());
+    assert_eq!(
+        cx.read_from_clipboard().unwrap().text().as_deref(),
+        Some("https://two.example")
+    );
+    let outside = cx.debug_bounds("brief-line-0").unwrap().center();
+    cx.simulate_mouse_down(p, MouseButton::Left, Default::default());
+    cx.simulate_mouse_up(outside, MouseButton::Left, Default::default());
+    cx.simulate_mouse_down(outside, MouseButton::Left, Default::default());
+    cx.simulate_mouse_up(p, MouseButton::Left, Default::default());
+    assert_eq!(
+        cx.read_from_clipboard().unwrap().text().as_deref(),
+        Some("https://two.example")
+    );
+    show("../notes.md");
+    sender.send_modify(|v| {
+        v.chrome.documents.push(qrouton_rpc::v1::SessionDocument {
+            path: "notes.md".into(),
+            name: "Notes".into(),
+            ..Default::default()
+        })
+    });
+    cx.run_until_parked();
+    tree(cx);
+    let mark = cx.debug_bounds("reference-mark-5").unwrap();
+    assert_eq!(mark.size.width, gpui::px(31.));
+    let p = point(mark.right() + gpui::px(11.), mark.center().y);
+    cx.simulate_mouse_down(p, MouseButton::Right, Default::default());
+    cx.simulate_mouse_up(p, MouseButton::Right, Default::default());
+    let open = tree(cx);
+    assert_ne!(
+        accessible(&open, "MenuItem", "Open link")["description"],
+        qrouton_gpui::strings::UNAVAILABLE
+    );
+    cx.simulate_keystrokes("escape");
+    cx.simulate_mouse_down(p, MouseButton::Left, Default::default());
+    sender.send_modify(|v| v.chrome.documents.clear());
+    cx.run_until_parked();
+    tree(cx);
+    cx.simulate_mouse_up(p, MouseButton::Left, Default::default());
+    assert_eq!(
+        cx.read_from_clipboard().unwrap().text().as_deref(),
+        Some("https://two.example")
+    );
+
+    cx.simulate_mouse_down(first, MouseButton::Right, Default::default());
+    cx.simulate_mouse_up(first, MouseButton::Right, Default::default());
+    tree(cx);
+    click(cx, "copy-link");
+    assert_eq!(
+        cx.read_from_clipboard().unwrap().text().as_deref(),
+        Some("https://one.example")
+    );
+    assert_eq!(root.read_with(cx, |w, _| w.address()), origin);
+}
+
+#[gpui::test]
+fn find_disables_empty_navigation_and_reveals_matches_after_resize_and_refresh(
+    cx: &mut TestAppContext,
+) {
+    use gpui::{px, size};
+    let (root, sender, cx) = setup(cx);
+    cx.simulate_accessibility_activation();
+    let origin = root.read_with(cx, |w, _| w.address());
+    let content = |suffix: &str| {
+        sender.send_modify(|view| {
+            let doc = Arc::make_mut(view.documents.get_mut("plan").unwrap());
+            doc.text = format!(
+                "# Receipt\n{}Second receipt\n{}\n{}",
+                "intermediate\n".repeat(300),
+                suffix,
+                "after\n".repeat(300)
+            );
+        })
+    };
+    content("");
+    cx.run_until_parked();
+    cx.simulate_keystrokes(FIND);
+    let status = |cx: &mut VisualTestContext| {
+        accessible(&tree(cx), "Status", "Find matches")["value"].clone()
+    };
+    for query in ["", "nothing"] {
+        if !query.is_empty() {
+            cx.simulate_input(query);
+            assert_eq!(status(cx), "No matches");
+        }
+        let t = tree(cx);
+        for name in ["Previous match", "Next match"] {
+            let action = accessible(&t, "Button", name);
+            assert_eq!(action["description"], "Unavailable");
+            assert!(action["on_action"].is_null());
+        }
+    }
+    cx.simulate_keystrokes(if cfg!(target_os = "macos") {
+        "cmd-a"
+    } else {
+        "ctrl-a"
+    });
+    cx.simulate_input("receipt");
+    assert_eq!(status(cx), "1 of 2");
+    cx.simulate_keystrokes("shift-enter");
+    assert_eq!(status(cx), "2 of 2");
+    accessible(&tree(cx), "Paragraph", "Second receipt");
+    content("third receipt");
+    cx.simulate_resize(size(px(520.), px(680.)));
+    cx.run_until_parked();
+    assert_eq!(status(cx), "2 of 3");
+    accessible(&tree(cx), "Paragraph", "Second receipt");
+    click(cx, "next");
+    assert_eq!(status(cx), "3 of 3");
+    accessible(&tree(cx), "Paragraph", "third receipt");
+    cx.simulate_keystrokes("enter");
+    assert_eq!(status(cx), "1 of 3");
+    accessible(&tree(cx), "Heading", "Receipt");
+    cx.simulate_keystrokes("escape");
+    assert_eq!(root.read_with(cx, |w, _| w.address()), origin);
+}
+
+#[gpui::test]
+fn find_reveals_hidden_patch_metadata_without_losing_the_readers_view_choice(
+    cx: &mut TestAppContext,
+) {
+    let (_root, sender, cx) = setup(cx);
+    cx.simulate_accessibility_activation();
+    let text = "diff --git a/a b/a\nindex abc..def\n@@ -1 +1 @@\n-old\n+new";
+    sender.send_modify(|view| {
+        let doc = Arc::make_mut(view.documents.get_mut("plan").unwrap());
+        doc.format = "diff".into();
+        doc.text = text.into();
+    });
+    cx.run_until_parked();
+    tree(cx);
+    assert!(cx.debug_bounds("document-plan-1").is_none());
+    cx.simulate_keystrokes(FIND);
+    cx.simulate_input("abc");
+    accessible(&tree(cx), "Paragraph", "index abc..def");
+    accessible(&tree(cx), "Paragraph", "a");
+    cx.simulate_keystrokes("escape");
+    tree(cx);
+    assert!(cx.debug_bounds("document-plan-1").is_none());
+    click(cx, "plain-document");
+    cx.simulate_keystrokes(FIND);
+    cx.simulate_input("new");
+    cx.simulate_keystrokes("escape");
+    accessible(&tree(cx), "Paragraph", "index abc..def");
+    context(cx, "document-source-plan");
+    tree(cx);
+    click(cx, "copy-document");
+    assert_eq!(
+        cx.read_from_clipboard().unwrap().text().as_deref(),
+        Some(text)
+    );
+}
+
+#[gpui::test]
+fn searching_marked_markdown_can_reveal_heading_syntax_without_clearing_the_agent_mark(
+    cx: &mut TestAppContext,
+) {
+    let (_root, sender, cx) = setup(cx);
+    cx.simulate_accessibility_activation();
+    sender.send_modify(|view| {
+        let doc = Arc::make_mut(view.documents.get_mut("plan").unwrap());
+        doc.line = 1;
+        doc.text = "# Ångström `Å`".into();
+    });
+    cx.run_until_parked();
+    cx.simulate_keystrokes(FIND);
+    cx.simulate_input("# Å");
+    let t = tree(cx);
+    assert_eq!(accessible(&t, "Status", "Find matches")["value"], "1 of 1");
+    assert_eq!(
+        accessible(&t, "Heading", "# Ångström `Å`")["description"],
+        "Agent pointed here"
+    );
+    cx.simulate_keystrokes("escape");
+    assert_eq!(
+        accessible(&tree(cx), "Heading", "Ångström Å")["description"],
+        "Agent pointed here"
+    );
+}
+
+#[cfg(target_os = "linux")]
+#[gpui::test]
+fn main_menu_switch_matches_the_shortcut_and_escape_restores_the_invoking_key(
+    cx: &mut TestAppContext,
+) {
+    let (root, _sender, cx) = setup(cx);
+    cx.simulate_accessibility_activation();
+    tree(cx);
+    click(cx, "app");
+    assert_eq!(
+        accessible(&tree(cx), "Button", "Main menu")["expanded"],
+        true
+    );
+    click(cx, "switch-menu");
+    let switcher = root.read_with(cx, |w, _| w.address().destination);
+    assert_eq!(switcher, Destination::Search(None));
+    cx.simulate_keystrokes("escape");
+    cx.simulate_keystrokes(SWITCH);
+    assert_eq!(root.read_with(cx, |w, _| w.address().destination), switcher);
+    cx.simulate_keystrokes("escape f6");
+    tab_to(cx, "Main menu");
+    press(cx, "enter");
+    cx.simulate_keystrokes("f");
+    assert_eq!(focused(cx), "Full screen");
+    cx.simulate_keystrokes("up");
+    assert_eq!(focused(cx), "Settings…");
+    cx.simulate_keystrokes("escape");
+    assert_eq!(focused(cx), "Main menu");
+    cx.simulate_keystrokes("ctrl-k");
+    assert_eq!(root.read_with(cx, |w, _| w.address().destination), switcher);
+}
+
+#[gpui::test]
+fn native_edit_actions_follow_the_field_and_never_paste_into_an_idle_terminal(
+    cx: &mut TestAppContext,
+) {
+    use qrouton_gpui::platform;
+    let (root, sender, cx) = setup(cx);
+    cx.update(|window, cx| {
+        platform::install_menus(cx);
+        window.refresh();
+    });
+    cx.run_until_parked();
+    cx.update(|window, cx| {
+        assert!(window.is_action_available(&platform::Settings, cx));
+        assert!(window.is_action_available(&platform::NewSession, cx));
+    });
+    cx.dispatch_action(platform::Find);
+    cx.simulate_keystrokes("o l d");
+    assert_eq!(root.read_with(cx, |w, _| w.query().to_owned()), "old");
+    cx.dispatch_action(platform::SelectAll);
+    cx.update(|_, cx| cx.write_to_clipboard(gpui::ClipboardItem::new_string("new".into())));
+    cx.dispatch_action(platform::Paste);
+    assert_eq!(root.read_with(cx, |w, _| w.query().to_owned()), "new");
+    cx.dispatch_action(platform::Undo);
+    assert_eq!(root.read_with(cx, |w, _| w.query().to_owned()), "old");
+    let center = cx.debug_bounds("search").unwrap().center();
+    cx.simulate_mouse_down(center, gpui::MouseButton::Right, Default::default());
+    cx.simulate_mouse_up(center, gpui::MouseButton::Right, Default::default());
+    cx.simulate_keystrokes(if cfg!(target_os = "macos") {
+        "cmd-v"
+    } else {
+        "ctrl-v"
+    });
+    assert_eq!(root.read_with(cx, |w, _| w.query().to_owned()), "new");
+    cx.dispatch_action(platform::Switch);
+    cx.dispatch_action(platform::Paste);
+    assert_eq!(root.read_with(cx, |w, _| w.query().to_owned()), "new");
+    cx.update(|window, cx| {
+        assert!(!window.is_action_available(&platform::Find, cx));
+        assert!(!window.is_action_available(&platform::NewShell, cx));
+    });
+    cx.simulate_keystrokes("escape");
+    sender.send_modify(|v| v.panes[0].target.generation = 0);
+    cx.run_until_parked();
+    cx.update(|window, cx| {
+        assert!(!window.is_action_available(&platform::Copy, cx));
+        assert!(!window.is_action_available(&platform::Paste, cx));
+        assert!(window.is_action_available(&platform::CloseWindow, cx));
+    });
+    cx.dispatch_action(platform::Paste);
+    cx.run_until_parked();
+    assert!(cx.debug_bounds("workbench-notice").is_none());
+}
+
+#[gpui::test]
+fn changing_ui_scale_reflows_the_workbench_and_keeps_find_clicks_at_the_caret(
+    cx: &mut TestAppContext,
+) {
+    use gpui::{px, size};
+    let (root, sender, cx) = setup(cx);
+    cx.simulate_accessibility_activation();
+    cx.simulate_resize(size(px(940.), px(800.)));
+    cx.run_until_parked();
+    cx.simulate_keystrokes(FIND);
+    cx.simulate_keystrokes("a b c");
+    tree(cx);
+    assert!(cx.debug_bounds("divider").is_some());
+    sender.send_modify(|view| view.ui_scale = Some(150));
+    cx.run_until_parked();
+    tree(cx);
+    assert!(cx.debug_bounds("divider").is_none());
+    let field = cx.debug_bounds("search").unwrap();
+    let caret = cx.update(|window, cx| {
+        root.update(cx, |w, cx| {
+            w.bounds_for_range(1..1, field, window, cx)
+                .unwrap()
+                .center()
+        })
+    });
+    assert!(field.contains(&caret));
+    cx.simulate_keystrokes("f6");
+    cx.simulate_click(caret, Default::default());
+    cx.simulate_keystrokes("x");
+    assert_eq!(root.read_with(cx, |w, _| w.query().to_owned()), "axbc");
+    cx.simulate_keystrokes("escape");
+    assert!(matches!(
+        root.read_with(cx, |w, _| w.address().destination),
+        Destination::Terminal(_)
+    ));
+}
+
+#[gpui::test]
+fn a_note_survives_failed_save_tab_closure_session_switch_and_reconnect_without_crossing_sessions(
+    cx: &mut TestAppContext,
+) {
+    let (root, sender, cx) = setup(cx);
+    cx.simulate_resize(gpui::size(gpui::px(1440.), gpui::px(900.)));
+    cx.simulate_accessibility_activation();
+    let spec = Document {
+        line: 5,
+        format: "markdown".into(),
+        kind: Some("SPEC".into()),
+        source: "thoughts/shared/specs/S1.md".into(),
+        text: "## Open questions\n\n### Q1 — Key?\n\nAnswer:\n".into(),
+        hash: "same".into(),
+        ..Default::default()
+    };
+    let open = |view: &mut View| {
+        view.surfaces.tabs = vec![Tab {
+            id: "plan".into(),
+            kind: "document".into(),
+            label: "Spec".into(),
+            ..Default::default()
+        }];
+        view.documents.insert("plan".into(), spec.clone().into());
+    };
+    sender.send_modify(open);
+    cx.run_until_parked();
+    click(cx, "review-note");
+    cx.simulate_keystrokes("n o t e");
+    assert_eq!(root.read_with(cx, |w, _| w.query().to_owned()), "note");
+    assert!(cx.debug_bounds("save-review").is_none());
+    cx.simulate_keystrokes("escape");
+    cx.run_until_parked();
+    accessible(&tree(cx), "Button", "Try again");
+    sender.send_modify(|view| {
+        view.documents.clear();
+        view.surfaces.tabs.clear();
+    });
+    cx.run_until_parked();
+    sender.send_modify(|view| {
+        view.chrome.slug = "second".into();
+        open(view);
+    });
+    cx.run_until_parked();
+    click(cx, "review-note");
+    assert_eq!(root.read_with(cx, |w, _| w.query().to_owned()), "");
+    // An untouched field cannot splice its old text into a fresher answer.
+    sender.send_modify(|view| {
+        let changed = Arc::make_mut(view.documents.get_mut("plan").unwrap());
+        changed.hash = "remote".into();
+        changed.text = changed.text.replace("Answer:", "Answer: Changed");
+    });
+    cx.run_until_parked();
+    assert!(!root.read_with(cx, |w, _| w.searching()));
+    click(cx, "review-note");
+    assert_eq!(root.read_with(cx, |w, _| w.query().to_owned()), "Changed");
+    sender.send_modify(|view| {
+        open(view);
+        view.chrome.slug = "first".into();
+        view.epoch += 1;
+    });
+    cx.run_until_parked();
+    click(cx, "review-note");
+    assert_eq!(root.read_with(cx, |w, _| w.query().to_owned()), "note");
+    sender.send_modify(|view| {
+        let changed = Arc::make_mut(view.documents.get_mut("plan").unwrap());
+        changed.hash = "new".into();
+        changed.text = "## Decisions\n".into();
+    });
+    cx.run_until_parked();
+    assert!(!root.read_with(cx, |w, _| w.searching()));
+    assert!(cx.debug_bounds("reapply").is_none());
+    click(cx, "copy-draft");
+    assert_eq!(
+        cx.read_from_clipboard().unwrap().text().as_deref(),
+        Some("note")
+    );
+    click(cx, "discard-draft");
+    assert!(cx.debug_bounds("copy-draft").is_none());
+}
+
+fn observe(sender: &Views) {
+    let mut provider = Terminal::new("provider".into(), "one".into(), Size::default());
+    provider.output(&qrouton_rpc::v1::TerminalOutput {
+        terminal_id: "provider".into(),
+        lifetime: "one".into(),
+        data: b"ready".to_vec(),
+        replay: true,
+        ..Default::default()
+    });
+    sender.send_modify(|view| {
+        view.panes[0] = provider.pane;
+    });
+}
+
+#[gpui::test]
+fn only_a_plain_release_on_the_same_ordinary_observer_requests_control(cx: &mut TestAppContext) {
+    use gpui::{Modifiers, MouseButton::Left, point, px};
+    let (_root, sender, cx) = setup(cx);
+    cx.simulate_accessibility_activation();
+    observe(&sender);
+    cx.run_until_parked();
+    tree(cx);
+    let at = cx.debug_bounds("grid-provider").unwrap().center();
+    let far = at + point(px(30.), px(0.));
+    cx.simulate_click(
+        at,
+        Modifiers {
+            shift: true,
+            ..Default::default()
+        },
+    );
+    cx.simulate_mouse_down(at, Left, Default::default());
+    cx.simulate_mouse_move(far, Some(Left), Default::default());
+    cx.simulate_mouse_up(far, Left, Default::default());
+    cx.simulate_keystrokes(if cfg!(target_os = "macos") {
+        "cmd-c"
+    } else {
+        "ctrl-shift-c"
+    });
+    cx.simulate_event(gpui::ScrollEvent {
+        position: at,
+        delta: gpui::ScrollDelta::Lines(point(0., 1.)),
+        ..Default::default()
+    });
+    cx.simulate_mouse_down(at, Left, Default::default());
+    sender.send_modify(|view| view.panes[0].target.revision += 1);
+    cx.run_until_parked();
+    tree(cx);
+    cx.simulate_mouse_up(at, Left, Default::default());
+    cx.simulate_mouse_down(at, Left, Default::default());
+    tree(cx);
+    // The test window has a closed command queue, so dispatch shows a notice.
+    assert!(cx.debug_bounds("workbench-notice").is_none());
+    cx.simulate_mouse_up(at, Left, Default::default());
+    tree(cx);
+    assert!(cx.debug_bounds("workbench-notice").is_some());
+}
+
+#[gpui::test]
+fn ordinary_observer_accepts_ime_commit_but_cancels_preedit_on_transfer(cx: &mut TestAppContext) {
+    use qrouton_gpui::platform;
+    let (root, sender, cx) = setup(cx);
+    cx.simulate_accessibility_activation();
+    cx.update(|_, cx| platform::install_menus(cx));
+    observe(&sender);
+    cx.run_until_parked();
+    tree(cx);
+    cx.update(|window, cx| {
+        assert!(window.is_action_available(&platform::Paste, cx));
+    });
+    cx.simulate_keystrokes(FIND);
+    cx.simulate_keystrokes("a escape");
+    let mark = |cx: &mut VisualTestContext| {
+        cx.update(|window, cx| {
+            root.update(cx, |w, cx| {
+                w.replace_and_mark_text_in_range(None, "か", None, window, cx);
+                assert!(w.marked_text_range(window, cx).is_some());
+            })
+        })
+    };
+    let commit = |cx: &mut VisualTestContext| {
+        cx.update(|window, cx| {
+            root.update(cx, |w, cx| w.replace_text_in_range(None, "仮", window, cx))
+        })
+    };
+    mark(cx);
+    sender.send_modify(|view| view.panes[0].target.revision += 1);
+    cx.run_until_parked();
+    commit(cx);
+    mark(cx);
+    let mut own = Terminal::new("provider".into(), "one".into(), Size::default());
+    own.pane.target.revision = 1;
+    own.acquired(qrouton_rpc::v1::AcquireControlResponse {
+        generation: 2,
+        revision: 2,
+    });
+    sender.send_modify(|view| view.panes[0] = own.pane);
+    cx.run_until_parked();
+    tree(cx);
+    assert!(cx.debug_bounds("workbench-notice").is_none());
+    commit(cx);
+    tree(cx);
+    assert!(cx.debug_bounds("workbench-notice").is_some());
+}
+
+fn review_spec<'a>(
+    cx: &'a mut TestAppContext,
+    answer: &str,
+) -> (Entity<Workbench>, Views, &'a mut VisualTestContext) {
+    let (root, sender, cx) = setup(cx);
+    cx.simulate_resize(gpui::size(gpui::px(1440.), gpui::px(900.)));
+    cx.simulate_accessibility_activation();
+    observe(&sender);
+    sender.send_modify(|view| {
+        let doc = Arc::make_mut(view.documents.get_mut("plan").unwrap());
+        doc.kind = Some("SPEC".into());
+        doc.source = "thoughts/shared/specs/S1.md".into();
+        doc.hash = "base".into();
+        doc.text = format!(
+            "## Open questions\n\n### Q1 — Key?\n\n- A. First\n- B. Second\n\nAnswer: {answer}\n"
+        );
+    });
+    cx.run_until_parked();
+    tree(cx);
+    click(cx, "chapter-0");
+    (root, sender, cx)
+}
+
+#[gpui::test]
+fn send_enter_cancels_even_on_send_and_changed_provider_invalidates_held_space(
+    cx: &mut TestAppContext,
+) {
+    let (root, sender, cx) = review_spec(cx, "A");
+    cx.simulate_keystrokes("f6");
+    tab_to(cx, "Send answers");
+    press(cx, "space");
+    assert_eq!(focused(cx), "Cancel");
+    let prompt = tree(cx);
+    let dialog = accessible(&prompt, "AlertDialog", "Send and press Enter?");
+    assert!(
+        dialog["description"]
+            .as_str()
+            .unwrap()
+            .contains("unfinished input")
+    );
+    cx.simulate_keystrokes("tab");
+    assert_eq!(focused(cx), "Send");
+    press(cx, "enter");
+    assert_eq!(focused(cx), "Send answers");
+    press(cx, "space");
+    assert_eq!(focused(cx), "Cancel");
+    cx.simulate_keystrokes("tab space");
+    sender.send_modify(|view| view.panes[0].target.lifetime = "replacement".into());
+    cx.run_until_parked();
+    tree(cx);
+    assert!(cx.debug_bounds("confirm-send").is_none());
+    cx.simulate_event(gpui::KeyUpEvent {
+        keystroke: Keystroke::parse("space").unwrap(),
+    });
+    assert_ne!(
+        root.read_with(cx, |w, _| w.address().destination),
+        Destination::Blocked
+    );
+    cx.run_until_parked();
+    accessible(&tree(cx), "Status", "Not sent");
+    click(cx, "send-review");
+    assert_eq!(focused(cx), "Cancel");
+    press(cx, "escape");
+    assert!(cx.debug_bounds("confirm-send").is_none());
+}
+
+#[gpui::test]
+fn close_and_quit_keep_drafts_and_isolate_the_note_and_switcher(cx: &mut TestAppContext) {
+    let (root, _, cx) = review_spec(cx, "");
+    click(cx, "review-note");
+    cx.simulate_keystrokes("a");
+    assert!(!cx.simulate_close());
+    assert_eq!(focused(cx), "Keep editing");
+    cx.update(|window, cx| {
+        root.update(cx, |w, cx| {
+            w.replace_text_in_range(None, "leaked", window, cx)
+        })
+    });
+    cx.simulate_keystrokes("tab");
+    assert_eq!(focused(cx), "Discard and close");
+    press(cx, "enter");
+    assert_eq!(root.read_with(cx, |w, _| w.query().to_owned()), "a");
+    let quit = if cfg!(target_os = "macos") {
+        "cmd-q"
+    } else {
+        "ctrl-q"
+    };
+    cx.simulate_keystrokes("f6");
+    tab_to(cx, "Spec");
+    cx.simulate_keystrokes(quit);
+    assert_eq!(focused(cx), "Keep editing");
+    press(cx, "escape");
+    assert_eq!(focused(cx), "Spec");
+    press(cx, "escape");
+    cx.simulate_keystrokes(SWITCH);
+    cx.simulate_keystrokes("s");
+    cx.simulate_keystrokes(quit);
+    assert_eq!(focused(cx), "Keep editing");
+    cx.simulate_keystrokes("tab");
+    assert_eq!(focused(cx), "Discard and quit");
+    press(cx, "enter");
+    assert_eq!(root.read_with(cx, |w, _| w.query().to_owned()), "s");
+    cx.simulate_keystrokes("escape");
+    click(cx, "review-note");
+    assert_eq!(root.read_with(cx, |w, _| w.query().to_owned()), "a");
+}
+
+#[gpui::test]
+fn scrolled_note_keeps_utf16_selection_and_ime_on_the_painted_rows(cx: &mut TestAppContext) {
+    let (root, _, cx) = review_spec(cx, "");
+    click(cx, "review-note");
+    root.update(cx, |w, cx| {
+        w.paste_text(&w.address(), "old\r\n😀abc\nxyz", cx)
+    });
+    tree(cx);
+    let frame = cx.debug_bounds("review-field").unwrap();
+    let (first, last) = cx.update(|window, cx| {
+        root.update(cx, |w, cx| {
+            let first = w
+                .bounds_for_range(6..6, frame, window, cx)
+                .unwrap()
+                .center();
+            let last = w
+                .bounds_for_range(12..12, frame, window, cx)
+                .unwrap()
+                .center();
+            assert_eq!(w.character_index_for_point(first, window, cx), Some(6));
+            assert_eq!(w.character_index_for_point(last, window, cx), Some(12));
+            (first, last)
+        })
+    });
+    assert!(frame.contains(&first) && frame.contains(&last) && first.y < last.y);
+    cx.simulate_mouse_down(first, gpui::MouseButton::Left, Default::default());
+    cx.simulate_mouse_move(last, Some(gpui::MouseButton::Left), Default::default());
+    cx.simulate_mouse_up(last, gpui::MouseButton::Left, Default::default());
+    cx.update(|window, cx| {
+        root.update(cx, |w, cx| {
+            assert_eq!(
+                w.selected_text_range(false, window, cx).unwrap().range,
+                6..12
+            );
+            w.replace_and_mark_text_in_range(None, "日\n本", Some(3..3), window, cx);
+            assert_eq!(w.marked_text_range(window, cx), Some(6..9));
+            w.replace_text_in_range(None, "あ\nい", window, cx);
+        })
+    });
+    assert_eq!(
+        root.read_with(cx, |w, _| w.query().to_owned()),
+        "old\n😀あ\nいz"
+    );
+    tree(cx);
+    cx.simulate_keystrokes("up home x");
+    assert_eq!(
+        root.read_with(cx, |w, _| w.query().to_owned()),
+        "old\nx😀あ\nいz"
+    );
+}
+
+#[gpui::test]
+fn background_close_targets_the_running_job_without_selecting_it(cx: &mut TestAppContext) {
+    let (root, sender, cx) = running_job(cx);
+    sender.send_modify(|view| view.surfaces.selected = "plan".into());
+    cx.run_until_parked();
+    accessible(&tree(cx), "Button", "Close Tests");
+    let origin = root.read_with(cx, |w, _| w.address());
+    click(cx, "close-job");
+    accessible(&tree(cx), "AlertDialog", "Stop and close Tests?");
+    press(cx, "escape");
+    assert_eq!(root.read_with(cx, |w, _| w.address()), origin);
+    assert_eq!(accessible(&tree(cx), "Tab", "Plan")["selected"], true);
+}
+
+#[gpui::test]
+fn keyboard_view_switch_keeps_selected_view_and_follow_dimensions_with_reduced_motion(
+    cx: &mut TestAppContext,
+) {
+    let (_, sender, cx) = review_spec(cx, "");
+    cx.update(|_, cx| cx.set_reduce_motion(true));
+    assert_eq!(accessible(&tree(cx), "Tab", "Spec")["selected"], true);
+    cx.simulate_keystrokes("f6");
+    tab_to(cx, "Spec");
+    cx.simulate_keystrokes("right");
+    assert_eq!(focused(cx), "Document");
+    press(cx, "space");
+    assert_eq!(accessible(&tree(cx), "Tab", "Document")["selected"], true);
+    click(cx, "plain-document");
+    assert_eq!(accessible(&tree(cx), "Tab", "Document")["selected"], true);
+    click(cx, "structured-document");
+    assert_eq!(accessible(&tree(cx), "Tab", "Spec")["selected"], true);
+    sender.send_modify(|view| {
+        let doc = Arc::make_mut(view.documents.get_mut("plan").unwrap());
+        doc.kind = Some("PLAN".into());
+        doc.hash = "plan".into();
+        doc.text = "## Phase 1 — Setup\n\n- [ ] Test\n".into();
+    });
+    cx.run_until_parked();
+    tree(cx);
+    assert_eq!(
+        accessible(&tree(cx), "CheckBox", "Follow")["toggled"],
+        "False"
+    );
+    let before = cx.debug_bounds("follow").unwrap();
+    click(cx, "follow");
+    assert_eq!(
+        accessible(&tree(cx), "CheckBox", "Follow")["toggled"],
+        "True"
+    );
+    assert_eq!(cx.debug_bounds("follow").unwrap(), before);
+}
+
+#[gpui::test]
+fn copy_path_code_and_a_dragged_unicode_selection_keep_distinct_source_bytes(
+    cx: &mut TestAppContext,
+) {
+    use gpui::{MouseButton, point, px};
+    let (_root, sender, cx) = setup(cx);
+    cx.simulate_accessibility_activation();
+    sender.send_modify(|view| {
+        let doc = Arc::make_mut(view.documents.get_mut("plan").unwrap());
+        doc.source = "notes/α.md".into();
+        doc.text = "**Å &amp; β**\r\n\r\n```rs\r\nlet a = \"β\";\r\n  a\r\n```".into();
+    });
+    cx.run_until_parked();
+    accessible(&tree(cx), "Paragraph", "Å & β");
+    let line = cx.debug_bounds("document-plan-0").unwrap();
+    let left = point(line.left() + px(44.5), line.center().y);
+    let right = point(line.right() - px(50.), line.center().y);
+    cx.simulate_mouse_down(left, MouseButton::Left, Default::default());
+    cx.simulate_mouse_move(right, Some(MouseButton::Left), Default::default());
+    cx.simulate_mouse_up(right, MouseButton::Left, Default::default());
+    for (key, expected) in [
+        ("selection", "Å &amp; β"),
+        ("copy-path-plan", "notes/α.md"),
+        ("copy-code-2", "let a = \"β\";\r\n  a\r\n"),
+        (
+            "copy-document",
+            "**Å &amp; β**\r\n\r\n```rs\r\nlet a = \"β\";\r\n  a\r\n```",
+        ),
+    ] {
+        tree(cx);
+        match key {
+            "selection" => cx.simulate_keystrokes(if cfg!(target_os = "macos") {
+                "cmd-c"
+            } else {
+                "ctrl-c"
+            }),
+            "copy-document" => {
+                context(cx, "document-source-plan");
+                tree(cx);
+                click(cx, key);
+            }
+            _ => click(cx, key),
+        }
+        assert_eq!(
+            cx.read_from_clipboard().unwrap().text().as_deref(),
+            Some(expected),
+            "{key}"
+        );
+    }
+}
+
+#[gpui::test]
+fn find_expands_the_matching_file_and_folds_preserve_the_raw_crlf_patch(cx: &mut TestAppContext) {
+    let (_root, sender, cx) = setup(cx);
+    cx.simulate_accessibility_activation();
+    let text = "diff --git a/a b/a\r\nnew file mode 100644\r\n@@ -0,0 +1 @@\r\n+added Å\r\ndiff --git a/b b/b\r\ndeleted file mode 100644\r\n@@ -4 +0,0 @@\r\n-deleted β Å\r\n";
+    sender.send_modify(|view| {
+        let doc = Arc::make_mut(view.documents.get_mut("plan").unwrap());
+        doc.format = "diff".into();
+        doc.text = text.into();
+    });
+    cx.run_until_parked();
+    tree(cx);
+    click(cx, "collapse-files");
+    let t = tree(cx);
+    assert_eq!(accessible(&t, "Button", "Expand a")["expanded"], false);
+    assert!(cx.debug_bounds("document-plan-3").is_none());
+    cx.simulate_keystrokes(FIND);
+    cx.simulate_input("Å");
+    let t = tree(cx);
+    accessible(&t, "Paragraph", "+added Å");
+    assert_eq!(accessible(&t, "Button", "Expand b")["expanded"], false);
+    assert!(cx.debug_bounds("document-plan-7").is_none());
+    cx.simulate_keystrokes("escape");
+    tree(cx);
+    click(cx, "collapse-files");
+    cx.simulate_keystrokes(FIND);
+    cx.simulate_input("β");
+    let t = tree(cx);
+    accessible(&t, "Paragraph", "-deleted β Å");
+    assert_eq!(accessible(&t, "Button", "Collapse b")["expanded"], true);
+    assert!(cx.debug_bounds("document-plan-3").is_none());
+    cx.simulate_keystrokes("escape");
+    tree(cx);
+    click(cx, "file-4");
+    tree(cx);
+    assert!(cx.debug_bounds("document-plan-7").is_none());
+    click(cx, "expand-files");
+    accessible(&tree(cx), "Paragraph", "+added Å");
+    context(cx, "document-source-plan");
+    tree(cx);
+    click(cx, "copy-document");
+    assert_eq!(
+        cx.read_from_clipboard().unwrap().text().as_deref(),
+        Some(text)
+    );
+}
+
+#[gpui::test]
+fn audit_finding_values_render_markdown_and_keep_review_actions(cx: &mut TestAppContext) {
+    use gpui::{point, px, size};
+    let (_, sender, cx) = setup(cx);
+    cx.simulate_resize(size(px(1440.), px(900.)));
+    cx.simulate_accessibility_activation();
+    sender.send_modify(|v| {
+        Arc::make_mut(v.documents.get_mut("plan").unwrap()).tells = vec!["Duplicates".into()]
+    });
+    let url = "https://html.spec.whatwg.org/multipage/canvas.html#dom-context-2d-ispointinpath-dev";
+    let evidence = format!("Evidence: [HTML Standard]({url}) defines `evenodd`.");
+    let audit = format!(
+        "# Review\n## Duplicates\n### F1 — Other\nImpact: low\nTriage:\n\
+         ### F4 — Hit testing\nImpact: high\nLocations: `map.js:160`\n{evidence}\n\
+         More **evidence**.\nVerdict: **Fails** step 2.\nProposed fix: Use `Path2D`.\n\
+         Source: *Canvas* API\nTriage:"
+    );
+    show_structured(&sender, cx, "AUDIT", &audit);
+    click(cx, "finding-0");
+    let detail = tree(cx);
+    let rendered = "HTML Standard defines evenodd.";
+    for label in [rendered, "More evidence.", "Fails step 2.", "Use Path2D."] {
+        accessible(&detail, "Paragraph", label);
+    }
+    assert!(cx.debug_bounds("document-plan-12").is_none());
+    let line = cx.debug_bounds("document-plan-8").unwrap();
+    cx.simulate_click(
+        point(line.left() + px(8.), line.center().y),
+        Default::default(),
+    );
+    assert_eq!(
+        cx.read_from_clipboard().unwrap().text().as_deref(),
+        Some(url)
+    );
+    click(cx, "location-0");
+    assert_eq!(
+        cx.read_from_clipboard().unwrap().text().as_deref(),
+        Some("map.js:160")
+    );
+    click(cx, "why-finding");
+    accessible(&tree(cx), "Paragraph", "Canvas API");
+
+    for (query, expected) in [
+        ("evenodd", format!("Evidence: {rendered}")),
+        ("ispointinpath", evidence),
+    ] {
+        cx.simulate_keystrokes(FIND);
+        cx.simulate_input(query);
+        let found = tree(cx);
+        assert_eq!(
+            accessible(&found, "Status", "Find matches")["value"],
+            "1 of 1"
+        );
+        accessible(&found, "Paragraph", &expected);
+        cx.simulate_keystrokes("escape");
+        let restored = tree(cx);
+        accessible(&restored, "Paragraph", rendered);
+        assert_eq!(accessible(&restored, "Button", "4")["selected"], true);
+    }
+}
+
+#[gpui::test]
+fn the_audit_opens_ranked_with_every_number_and_keyboard_triage_uses_the_original_finding(
+    cx: &mut TestAppContext,
+) {
+    let (_root, sender, cx) = review_spec(cx, "");
+    let mut audit = String::from("# Review\n## Duplicated\n");
+    for i in 1..=10 {
+        let rank = if i == 10 { "high" } else { "low" };
+        audit.push_str(&format!(
+            "### F{i} — Issue {i}\nImpact: {rank}\nTriage:\n\n"
+        ));
+    }
+    sender.send_modify(|v| {
+        let doc = Arc::make_mut(v.documents.get_mut("plan").unwrap());
+        doc.kind = Some("AUDIT".into());
+        doc.tells = vec!["Duplicated".into()];
+        doc.hash = "audit".into();
+        doc.text = audit.clone();
+    });
+    cx.run_until_parked();
+    let list = tree(cx);
+    accessible(&list, "Button", "F10    Issue 10");
+    accessible(&list, "Button", "10");
+    accessible(&list, "Status", "Nothing accepted yet");
+    cx.simulate_keystrokes("f6");
+    tab_to(cx, "10");
+    press(cx, "space");
+    let detail = tree(cx);
+    assert_eq!(accessible(&detail, "Button", "10")["selected"], true);
+    accessible(&detail, "Button", "1");
+    cx.simulate_keystrokes("f6");
+    tab_to(cx, "Accept");
+    press(cx, "space");
+    cx.run_until_parked();
+    accessible(&tree(cx), "Button", "Save again");
+    sender.send_modify(|v| {
+        let doc = Arc::make_mut(v.documents.get_mut("plan").unwrap());
+        doc.hash = "changed".into();
+        doc.text = audit.split("### F10").next().unwrap().into();
+    });
+    cx.run_until_parked();
+    assert!(cx.debug_bounds("reapply").is_none());
+    click(cx, "copy-draft");
+    assert_eq!(cx.read_from_clipboard().unwrap().text().unwrap(), "accept");
+}
+
+#[gpui::test]
+fn audit_jump_skips_saved_findings_and_returns_focus_to_the_same_key_after_reranking(
+    cx: &mut TestAppContext,
+) {
+    let (_, sender, cx) = review_spec(cx, "");
+    sender.send_modify(|v| {
+        Arc::make_mut(v.documents.get_mut("plan").unwrap()).tells = vec!["Duplicates".into()]
+    });
+    let mut audit =
+        String::from("# Review\n## Duplicates\n### F9 — Fixed\nImpact: high\nTriage: accept\n");
+    for i in 10..36 {
+        audit.push_str(&format!(
+            "### F{i} — Other\nImpact: medium\nTriage: defer\n"
+        ));
+    }
+    let source = format!("{audit}### F37 — Last\nImpact: high\nTriage:\n");
+    show_structured(&sender, cx, "AUDIT", &source);
+    accessible(&tree(cx), "Status", "Accepted: F9");
+    cx.simulate_keystrokes("f6");
+    tab_to(cx, "High impact · 1 to decide");
+    press(cx, "space");
+    assert_eq!(focused(cx), "37");
+    show_structured(
+        &sender,
+        cx,
+        "AUDIT",
+        &source.replace("Last\nImpact: high", "Last\nImpact: low"),
+    );
+    assert_eq!(accessible(&tree(cx), "Button", "37")["selected"], true);
+    click(cx, "review-index");
+    assert_eq!(focused(cx), "F37    Last");
+    press(cx, "space");
+    show_structured(&sender, cx, "AUDIT", &audit);
+    accessible(&tree(cx), "Button", "F9    Fixed");
+    cx.simulate_keystrokes("f6");
+    tab_to(cx, "High impact · Decided");
+    press(cx, "space");
+    assert_eq!(focused(cx), "9");
+}
+
+#[gpui::test]
+fn a_finished_group_can_reopen_its_last_nested_task_and_return_focus_to_the_group(
+    cx: &mut TestAppContext,
+) {
+    let (_, sender, cx) = review_spec(cx, "");
+    let list = "# Tasks\n## Prepare\n- [ ] Other\n\n## Ship\n- [-] Parent\n  - [x] Child\n    - Run: `make check`\n";
+    sender.send_modify(|v| Arc::make_mut(v.documents.get_mut("plan").unwrap()).line = 5);
+    show_structured(&sender, cx, "TODO", list);
+    cx.simulate_keystrokes("f6");
+    tab_to(cx, "Ship · Nothing left to do");
+    press(cx, "space");
+    assert_eq!(focused(cx), "Not needed · Parent");
+    tab_to(cx, "Done · Child");
+    press(cx, "space");
+    accessible(&tree(cx), "Button", "Copy");
+    cx.simulate_keystrokes("f6");
+    tab_to(cx, "Done · Child");
+    press(cx, "space");
+    assert_eq!(focused(cx), "Ship · Nothing left to do");
+    show_structured(&sender, cx, "TODO", &list.replace("[x]", "[ ]"));
+    assert_eq!(focused(cx), "Ship · 1 left");
+    press(cx, "space");
+    assert_eq!(focused(cx), "Child");
+    accessible(&tree(cx), "Status", "1 of 3 finished");
+    show_structured(&sender, cx, "TODO", list);
+    click(cx, "open");
+    cx.run_until_parked();
+    accessible(&tree(cx), "Button", "Done");
+    accessible(&tree(cx), "Status", "2 of 3 finished");
+    accessible(&tree(cx), "Button", "Ship · Nothing left to do");
+}
+
+#[gpui::test]
+fn unchanged_tasks_disable_send_and_a_failed_choice_keeps_the_saved_progress(
+    cx: &mut TestAppContext,
+) {
+    let (_root, sender, cx) = review_spec(cx, "");
+    sender.send_modify(|v| {
+        let doc = Arc::make_mut(v.documents.get_mut("plan").unwrap());
+        doc.kind = Some("TODO".into());
+        doc.hash = "tasks".into();
+        doc.text = "# Rollout\n## Ship\n- [ ] First\n  - Run: `make check`\n- [ ] Next\n".into();
+    });
+    cx.run_until_parked();
+    let first = tree(cx);
+    accessible(&first, "Status", "Nothing new to tell it");
+    assert!(accessible(&first, "Button", "Tell the agent")["on_action"].is_null());
+    click(cx, "done");
+    cx.run_until_parked();
+    let failed = tree(cx);
+    accessible(&failed, "Status", "Couldn’t save this");
+    accessible(&failed, "Status", "0 of 2 finished");
+    accessible(&failed, "Button", "Reopen");
+    assert!(accessible(&failed, "Button", "Tell the agent")["on_action"].is_null());
+    click(cx, "save-review");
+    cx.run_until_parked();
+    accessible(&tree(cx), "Button", "Save again");
+}
+
+#[gpui::test]
+fn reader_groups_sections_without_counting_blank_lines_or_splitting_paragraphs(
+    cx: &mut TestAppContext,
+) {
+    use gpui::px;
+    let (_root, sender, cx) = setup(cx);
+    cx.simulate_accessibility_activation();
+    sender.send_modify(|view| {
+        let doc = Arc::make_mut(view.documents.get_mut("plan").unwrap());
+        doc.text = "# Title\n\nFirst\ncontinued\n\n\nSecond\n\n## Topic\n\nBody".into();
+    });
+    cx.run_until_parked();
+    accessible(&tree(cx), "Heading", "Topic");
+    let [title, first, continued, second, topic, body] = [
+        "document-plan-0",
+        "document-plan-2",
+        "document-plan-3",
+        "document-plan-6",
+        "document-plan-8",
+        "document-plan-10",
+    ]
+    .map(|id| cx.debug_bounds(id).unwrap());
+    assert_eq!(first.top() - title.bottom(), px(13.));
+    assert_eq!(continued.top(), first.bottom());
+    assert_eq!(second.top() - continued.bottom(), px(13.));
+    assert_eq!(topic.top() - second.bottom(), px(34. + 1. + 24.));
+    assert_eq!(body.top() - topic.bottom(), px(8.));
+}
+
+#[gpui::test]
+fn reader_find_after_zoom_reaches_marked_syntax_beyond_a_marked_blank_line(
+    cx: &mut TestAppContext,
+) {
+    use gpui::{px, size};
+    let (_root, sender, cx) = setup(cx);
+    cx.simulate_accessibility_activation();
+    cx.simulate_resize(size(px(1440.), px(860.)));
+    sender.send_modify(|view| {
+        let doc = Arc::make_mut(view.documents.get_mut("plan").unwrap());
+        doc.text = format!(
+            "Intro\n\n{}## Target\n\nDetails",
+            "paragraph\n\n".repeat(80)
+        );
+        doc.line = 2;
+        doc.to = 163;
+    });
+    cx.run_until_parked();
+    tree(cx);
+    assert!(cx.debug_bounds("document-plan-1").unwrap().size.height > px(0.));
+    assert!(cx.debug_bounds("document-plan-162").is_none());
+    sender.send_modify(|view| view.ui_scale = Some(150));
+    cx.run_until_parked();
+    cx.simulate_keystrokes(FIND);
+    cx.simulate_input("## Target");
+    let t = tree(cx);
+    assert_eq!(
+        accessible(&t, "Heading", "## Target")["description"],
+        "Agent pointed here"
+    );
+    let target = cx.debug_bounds("document-plan-162").unwrap();
+    assert!(target.top() >= cx.debug_bounds("search").unwrap().bottom());
+    assert!(target.bottom() <= px(860.));
+    cx.simulate_keystrokes("escape");
+    assert_eq!(
+        accessible(&tree(cx), "Heading", "Target")["description"],
+        "Agent pointed here"
+    );
+}
+
+#[gpui::test]
+fn rail_keeps_idle_rows_short_through_hover_and_selection_while_switcher_searches_full_names(
+    cx: &mut TestAppContext,
+) {
+    use gpui::{px, size};
+    use qrouton_rpc::v1::{AgentSummary, SessionRepo};
+    let (root, sender, cx) = setup(cx);
+    cx.simulate_accessibility_activation();
+    cx.simulate_resize(size(px(1440.), px(480.)));
+    sender.send_modify(|view| {
+        view.chrome.sessions = (0..12)
+            .map(|i| SessionRow {
+                slug: format!("project-{i}"),
+                name: format!("Session {i}"),
+                repos: vec![SessionRepo {
+                    name: if i == 0 { "north/api" } else { "south/api" }.into(),
+                    ..Default::default()
+                }],
+                summary: Some(AgentSummary {
+                    running: true,
+                    state: if i % 2 == 0 { "idle" } else { "needs_you" }.into(),
+                    ..Default::default()
+                }),
+                ..Default::default()
+            })
+            .collect()
+    });
+    cx.run_until_parked();
+    tree(cx);
+    let idle = cx.debug_bounds("session-project-0").unwrap();
+    let live = cx.debug_bounds("session-project-1").unwrap();
+    assert_eq!((idle.size.height, live.size.height), (px(54.), px(71.)));
+    cx.simulate_mouse_move(idle.center(), None, Default::default());
+    tree(cx);
+    assert_eq!(cx.debug_bounds("session-project-0").unwrap(), idle);
+    click(cx, "session-project-0");
+    sender.send_modify(|v| {
+        v.selection += 1;
+        v.choice = Some(ChoiceResult::Opened);
+        v.chrome.slug = "project-0".into();
+    });
+    cx.run_until_parked();
+    let t = tree(cx);
+    assert_eq!(
+        accessible(&t, "Button", "Session 0, Idle")["selected"],
+        true
+    );
+    assert_eq!(
+        cx.debug_bounds("session-project-0").unwrap().size.height,
+        idle.size.height
+    );
+    cx.simulate_keystrokes("f6");
+    tab_to(cx, "Session 11, Needs you");
+    tree(cx);
+    assert!(
+        cx.debug_bounds("session-project-11").unwrap().bottom()
+            <= cx.debug_bounds("new-session").unwrap().top()
+    );
+    cx.simulate_keystrokes("escape");
+    cx.simulate_keystrokes(SWITCH);
+    cx.simulate_keystrokes("n o r t h");
+    let t = tree(cx);
+    assert!(root.read_with(cx, |w, _| w.selected_session() == Some("project-0")));
+    assert!(
+        accessible(&t, "ListBoxOption", "Session 0")["description"]
+            .as_str()
+            .unwrap()
+            .contains("north/api")
+    );
+    assert_eq!(
+        cx.debug_bounds("option-project-0").unwrap().size.height,
+        live.size.height
+    );
+}
+
+fn drag_rail_to(cx: &mut VisualTestContext, x: f32) {
+    use gpui::{MouseButton, point, px};
+    let start = cx.debug_bounds("rail-divider").unwrap().center();
+    let end = point(px(x), start.y);
+    cx.simulate_mouse_down(start, MouseButton::Left, Default::default());
+    cx.simulate_mouse_move(end, Some(MouseButton::Left), Default::default());
+    cx.simulate_mouse_up(end, MouseButton::Left, Default::default());
+    cx.run_until_parked();
+    tree(cx);
+}
+
+#[gpui::test]
+fn dragging_the_rail_to_icons_and_back_keeps_terminal_focus_and_wide_header(
+    cx: &mut TestAppContext,
+) {
+    use gpui::{px, size};
+    let (root, sender, cx) = running_job(cx);
+    let origin = root.read_with(cx, |w, _| w.address());
+    for percent in [100, 125, 150] {
+        let scale = percent as f32 / 100.;
+        sender.send_modify(|v| v.ui_scale = Some(percent));
+        cx.simulate_resize(size(px(960. * scale), px(860. * scale)));
+        cx.run_until_parked();
+        tree(cx);
+        assert!(cx.debug_bounds("rail-divider").is_none());
+        let icons = f32::from(cx.debug_bounds("dashboard").unwrap().center().x) * 2. / scale;
+        cx.simulate_resize(size(px(1908. * scale), px(1030. * scale)));
+        cx.run_until_parked();
+        tree(cx);
+        let work = cx.debug_bounds("divider").unwrap();
+        let documents = cx.debug_bounds("documents").unwrap();
+        for (x, rail) in [(125., icons), (icons + 10., 160.), (260., 262.)] {
+            drag_rail_to(cx, x * scale);
+            assert_eq!(
+                cx.debug_bounds("rail-divider").unwrap().right(),
+                px(rail * scale)
+            );
+            assert_eq!(cx.debug_bounds("divider").unwrap(), work);
+            assert_eq!(cx.debug_bounds("documents").unwrap(), documents);
+            assert_eq!(focused(cx), qrouton_gpui::strings::TITLE);
+            assert_eq!(root.read_with(cx, |w, _| w.address()), origin);
+        }
+    }
+}
+
+#[gpui::test]
+fn narrow_rail_uses_a_warning_triangle_and_keeps_needs_you_accessible(cx: &mut TestAppContext) {
+    use gpui::{px, size};
+    let (_, sender, cx) = setup(cx);
+    cx.simulate_accessibility_activation();
+    cx.simulate_resize(size(px(1440.), px(860.)));
+    sender.send_modify(|view| {
+        let row = &mut view.chrome.sessions[0];
+        row.summary = Some(qrouton_rpc::v1::AgentSummary {
+            state: "needs_you".into(),
+            running: true,
+            ..Default::default()
+        });
+        row.docs = 1234;
+        row.todos = Some(qrouton_rpc::v1::TodoRollup {
+            open: 567,
+            ..Default::default()
+        });
+    });
+    cx.run_until_parked();
+    tree(cx);
+    assert!(cx.debug_bounds("rail-warning").is_none());
+    drag_rail_to(cx, 158.);
+    let warning = cx.debug_bounds("rail-warning").unwrap();
+    let docs = cx.debug_bounds("session-count-1234").unwrap();
+    let tasks = cx.debug_bounds("session-count-567").unwrap();
+    assert!(warning.left() >= cx.debug_bounds("session-second").unwrap().left());
+    assert!(warning.size.width >= px(16.) && warning.right() <= docs.left());
+    assert!(
+        docs.right() <= tasks.left()
+            && tasks.right() <= cx.debug_bounds("session-second").unwrap().right()
+    );
+    accessible(&tree(cx), "Button", "second, Needs you");
+    drag_rail_to(cx, 125.);
+    assert!(cx.debug_bounds("rail-warning").is_none());
+    let icon_row = cx.debug_bounds("session-second").unwrap();
+    assert_eq!(icon_row.size.height, px(58.));
+    let edge = cx.debug_bounds("rail-divider").unwrap();
+    assert_eq!(icon_row.size.width, edge.right() - px(18.));
+    accessible(&tree(cx), "Button", "second, Needs you");
+    drag_rail_to(cx, f32::from(edge.center().x) + 12.);
+    assert!(cx.debug_bounds("rail-warning").is_some());
+    drag_rail_to(cx, 260.);
+    assert!(cx.debug_bounds("rail-warning").is_none());
+    cx.simulate_resize(size(px(960.), px(860.)));
+    cx.run_until_parked();
+    tree(cx);
+    assert!(cx.debug_bounds("rail-warning").is_none());
+}
+
+#[gpui::test]
+fn narrow_rail_keeps_both_large_counts_inside_an_idle_row(cx: &mut TestAppContext) {
+    use gpui::{px, size};
+    let (_, sender, cx) = setup(cx);
+    cx.simulate_accessibility_activation();
+    cx.simulate_resize(size(px(1440.), px(860.)));
+    sender.send_modify(|view| {
+        let row = &mut view.chrome.sessions[0];
+        row.summary = Some(Default::default());
+        row.opened = Some(
+            (std::time::SystemTime::now() - std::time::Duration::from_secs(31_536_000)).into(),
+        );
+        row.docs = 123;
+        row.todos = Some(qrouton_rpc::v1::TodoRollup {
+            open: 456,
+            ..Default::default()
+        });
+    });
+    cx.run_until_parked();
+    tree(cx);
+    drag_rail_to(cx, 158.);
+    let row = cx.debug_bounds("session-second").unwrap();
+    let docs = cx.debug_bounds("session-count-123").unwrap();
+    let tasks = cx.debug_bounds("session-count-456").unwrap();
+    assert!(docs.bottom() <= tasks.top());
+    assert!(docs.right() <= row.right() && tasks.right() <= row.right());
+}
+
+#[gpui::test]
+fn copy_wrapped_code_in_both_directions_preserves_unicode_and_delimiters(cx: &mut TestAppContext) {
+    use gpui::{MouseButton::Left, point, px, size};
+    let (_, sender, cx) = setup(cx);
+    cx.simulate_accessibility_activation();
+    let code = "e\u{301}中β".repeat(18);
+    sender.send_modify(|view| {
+        let doc = Arc::make_mut(view.documents.get_mut("plan").unwrap());
+        doc.text = format!("prefix `{code}` tail");
+    });
+    for width in [960., 1400.] {
+        cx.simulate_resize(size(px(width), px(860.)));
+        cx.run_until_parked();
+        tree(cx);
+        let first = cx.debug_bounds("inline-8").unwrap();
+        let row = cx.debug_bounds("document-plan-0").unwrap();
+        assert!(first.bottom() + first.size.height < row.bottom());
+        let left = point(first.left() + px(1.), first.center().y);
+        let right = point(row.right() - px(50.), row.bottom() - px(9.));
+        for (start, end) in [(left, right), (right, left)] {
+            cx.simulate_mouse_down(start, Left, Default::default());
+            cx.simulate_mouse_move(end, Some(Left), Default::default());
+            cx.simulate_mouse_up(end, Left, Default::default());
+            tree(cx);
+            cx.simulate_keystrokes(if cfg!(target_os = "macos") {
+                "cmd-c"
+            } else {
+                "ctrl-c"
+            });
+            assert_eq!(
+                cx.read_from_clipboard().unwrap().text().unwrap(),
+                format!("{code}` tail")
+            );
+        }
+    }
+}
+
+#[gpui::test]
+fn find_and_copy_linked_table_code_after_comparison_resize(cx: &mut TestAppContext) {
+    use gpui::{MouseButton::Left, point, px, size};
+    let (root, sender, cx) = setup(cx);
+    cx.update(|_, cx| qrouton_gpui::platform::install_menus(cx));
+    cx.simulate_accessibility_activation();
+    cx.simulate_resize(size(px(1908.), px(900.)));
+    cx.run_until_parked();
+    root.update(cx, |w, cx| w.compare("plan", cx));
+    sender.send_modify(|view| {
+        let doc = Arc::make_mut(view.documents.get_mut("plan").unwrap());
+        doc.text = "A | B\n--|--\n`α\\|β` | [`link`](https://example.test)".into();
+        doc.line = 3;
+        view.surfaces.tabs.push(Tab {
+            id: "other".into(),
+            kind: "document".into(),
+            ..Default::default()
+        });
+        view.surfaces.selected = "other".into();
+        view.documents
+            .insert("other".into(), Document::default().into());
+    });
+    cx.run_until_parked();
+    root.update(cx, |w, cx| w.open_find("plan", cx));
+    cx.simulate_input("link");
+    cx.simulate_resize(size(px(1440.), px(900.)));
+    cx.run_until_parked();
+    let t = tree(cx);
+    assert_eq!(accessible(&t, "Status", "Find matches")["value"], "1 of 1");
+    assert_eq!(
+        accessible(&t, "Paragraph", "α|β  link")["description"],
+        "Agent pointed here"
+    );
+    cx.simulate_keystrokes("escape");
+    tree(cx);
+    let first = cx.debug_bounds("inline-13").unwrap();
+    let second = cx.debug_bounds("inline-25").unwrap();
+    let left = point(first.left() + px(1.), first.center().y);
+    let right = point(second.right() - px(1.), second.center().y);
+    cx.simulate_mouse_down(left, Left, Default::default());
+    cx.simulate_mouse_move(right, Some(Left), Default::default());
+    cx.simulate_mouse_up(right, Left, Default::default());
+    tree(cx);
+    cx.dispatch_action(qrouton_gpui::platform::Copy);
+    cx.run_until_parked();
+    assert_eq!(
+        cx.read_from_clipboard().unwrap().text().as_deref(),
+        Some("α\\|β` | [`link")
+    );
+    click(cx, "inline-25");
+    assert_eq!(
+        cx.read_from_clipboard().unwrap().text().as_deref(),
+        Some("https://example.test")
+    );
+}
+
+fn show_structured(sender: &Views, cx: &mut VisualTestContext, kind: &str, text: &str) {
+    sender.send_modify(|v| {
+        let doc = Arc::make_mut(v.documents.get_mut("plan").unwrap());
+        doc.kind = Some(kind.into());
+        doc.hash.push('x');
+        doc.text = text.to_owned();
+    });
+    cx.run_until_parked();
+    tree(cx);
+}
+#[gpui::test]
+fn plan_follow_tracks_saved_checks_until_manual_navigation_and_hides_when_met(
+    cx: &mut TestAppContext,
+) {
+    let (_, sender, cx) = setup(cx);
+    cx.simulate_accessibility_activation();
+    cx.simulate_resize(gpui::size(gpui::px(1908.), gpui::px(1030.)));
+    let plan = "# Release\n## Notes\nOther\n## Phase 3b — First\n### Verify\n- [ ] One\n## Phase 4b — Next\n### Verify\n- [ ] Two";
+    show_structured(&sender, cx, "PLAN", plan);
+    accessible(&tree(cx), "Button", "3b First 0 of 1 met");
+    cx.simulate_keystrokes("f6");
+    tab_to(cx, "Follow");
+    press(cx, "space");
+    accessible(&tree(cx), "ListItem", "One");
+    let next = plan.replace("[ ] One", "[x] One");
+    show_structured(&sender, cx, "PLAN", &next);
+    accessible(&tree(cx), "ListItem", "Two");
+    click(cx, "marker-1");
+    let current = tree(cx);
+    assert_eq!(
+        accessible(&current, "Button", "2 of 4 · 3b First 1 of 1 met")["selected"],
+        true
+    );
+    assert_eq!(
+        accessible(&current, "CheckBox", "Follow")["toggled"],
+        "False"
+    );
+    sender.send_modify(|v| {
+        v.tree.nodes.push(AgentNode {
+            id: "unrelated".into(),
+            state: "running".into(),
+            ..Default::default()
+        })
+    });
+    cx.run_until_parked();
+    accessible(&tree(cx), "ListItem", "One");
+    show_structured(&sender, cx, "PLAN", plan);
+    accessible(&tree(cx), "ListItem", "One");
+    click(cx, "go-phase");
+    show_structured(&sender, cx, "PLAN", &plan.replace("[ ]", "[x]"));
+    assert!(cx.debug_bounds("follow").is_none() && cx.debug_bounds("go-phase").is_none());
+    click(cx, "review-index");
+}
+
+#[gpui::test]
+fn plan_all_fifteen_markers_remain_clickable_when_narrow(cx: &mut TestAppContext) {
+    let (_, sender, cx) = setup(cx);
+    cx.simulate_accessibility_activation();
+    let mut plan = (1..=8)
+        .map(|i| format!("## Phase {i} — More\n"))
+        .collect::<String>();
+    for i in 1..=6 {
+        plan.push_str(&format!("## Other {i}\n"));
+    }
+    for width in [1908., 674., 394.] {
+        cx.simulate_resize(gpui::size(gpui::px(width), gpui::px(1030.)));
+        show_structured(&sender, cx, "PLAN", &plan);
+        for (i, id) in [
+            "marker-1",
+            "marker-2",
+            "marker-3",
+            "marker-4",
+            "marker-5",
+            "marker-6",
+            "marker-7",
+            "marker-8",
+            "marker-9",
+            "marker-10",
+            "marker-11",
+            "marker-12",
+            "marker-13",
+            "marker-14",
+        ]
+        .iter()
+        .enumerate()
+        {
+            click(cx, id);
+            accessible(&tree(cx), "Group", &format!("{} of 15", i + 2));
+        }
+        click(cx, "review-index");
+        accessible(&tree(cx), "Group", "1 of 15");
+    }
+}
+
+#[gpui::test]
+fn plan_overflow_scrolls_the_selected_marker_into_view_on_jump_and_resize(cx: &mut TestAppContext) {
+    let (_, sender, cx) = setup(cx);
+    cx.simulate_accessibility_activation();
+    cx.simulate_resize(gpui::size(gpui::px(1908.), gpui::px(1030.)));
+    let plan = (1..=80)
+        .map(|i| format!("## Phase {i} — Next\n"))
+        .collect::<String>();
+    show_structured(&sender, cx, "PLAN", &plan);
+    sender.send_modify(|v| Arc::make_mut(v.documents.get_mut("plan").unwrap()).line = 80);
+    cx.run_until_parked();
+    for width in [1908., 394.] {
+        cx.simulate_resize(gpui::size(gpui::px(width), gpui::px(1030.)));
+        tree(cx);
+        tree(cx);
+        let marker = cx.debug_bounds("marker-79").unwrap();
+        cx.simulate_click(marker.center(), Default::default());
+        accessible(&tree(cx), "Group", "80 of 81");
+        click(cx, "Next");
+        accessible(&tree(cx), "Group", "81 of 81");
+    }
+}
+#[gpui::test]
+fn research_preserves_independent_expansion_on_edit_switch_find_and_requested_line(
+    cx: &mut TestAppContext,
+) {
+    let (_, sender, cx) = setup(cx);
+    cx.simulate_accessibility_activation();
+    let text = "# Research\n## Summary\nAlways\n## Input\nFirst\n## Output\nSecond\n## Open questions\n- Why";
+    show_structured(&sender, cx, "RESEARCH", text);
+    click(cx, "section-1");
+    tree(cx);
+    click(cx, "section-2");
+    tree(cx);
+    click(cx, "plain-document");
+    tree(cx);
+    click(cx, "structured-document");
+    show_structured(&sender, cx, "RESEARCH", &text.replace("First", "Edited"));
+    let open = tree(cx);
+    accessible(&open, "Paragraph", "Edited");
+    accessible(&open, "Paragraph", "Second");
+    click(cx, "collapse-sections");
+    accessible(&tree(cx), "Paragraph", "Always");
+    assert!(cx.debug_bounds("document-plan-4").is_none());
+    cx.simulate_keystrokes(FIND);
+    cx.simulate_keystrokes("s e c o n d");
+    accessible(&tree(cx), "Paragraph", "Second");
+    cx.simulate_keystrokes("escape");
+    sender.send_modify(|v| Arc::make_mut(v.documents.get_mut("plan").unwrap()).line = 5);
+    cx.run_until_parked();
+    accessible(&tree(cx), "Paragraph", "Edited");
+    click(cx, "expand-sections");
+    accessible(&tree(cx), "ListItem", "Why");
+    sender.send_modify(|v| Arc::make_mut(v.documents.get_mut("plan").unwrap()).line = 4);
+    cx.run_until_parked();
+    click(cx, "collapse-sections");
+    tree(cx);
+    click(cx, "section-1");
+    accessible(&tree(cx), "Paragraph", "Edited");
+}
+#[gpui::test]
+fn spec_round_trip_restores_question_and_settled_decisions_cannot_send(cx: &mut TestAppContext) {
+    let (_, sender, cx) = setup(cx);
+    cx.simulate_accessibility_activation();
+    cx.simulate_resize(gpui::size(gpui::px(1908.), gpui::px(1030.)));
+    let decisions = "## Decisions\n### Q3 — Retry?\nChosen: Repeat\nRejected: Never";
+    let text = format!(
+        "# Test\n## Open questions\n### Q1 — Key?\nAnswer: Yes\n### Q2 — Timeout?\nAnswer:\n{decisions}"
+    );
+    show_structured(&sender, cx, "SPEC", &text);
+    click(cx, "next-question");
+    accessible(&tree(cx), "Status", "Open");
+    click(cx, "marker-3");
+    accessible(&tree(cx), "Paragraph", "Chosen: Repeat");
+    assert!(cx.debug_bounds("review-note").is_none());
+    click(cx, "back-question");
+    accessible(&tree(cx), "Status", "Open");
+    click(cx, "review-note");
+    cx.simulate_keystrokes("n o t e escape");
+    cx.run_until_parked();
+    accessible(&tree(cx), "Status", "Not saved");
+    click(cx, "retry-answer");
+    cx.run_until_parked();
+    accessible(&tree(cx), "Button", "Try again");
+    show_structured(&sender, cx, "SPEC", &text.replace("Timeout?", "Different?"));
+    assert!(cx.debug_bounds("reapply").is_none());
+    click(cx, "copy-draft");
+    assert_eq!(cx.read_from_clipboard().unwrap().text().unwrap(), "note");
+    click(cx, "discard-draft");
+    tree(cx);
+    click(cx, "marker-3");
+    tree(cx);
+    assert!(cx.debug_bounds("back-question").is_none());
+    show_structured(&sender, cx, "SPEC", decisions);
+    click(cx, "review-index");
+    tree(cx);
+    assert!(cx.debug_bounds("send-review").is_none());
+    click(cx, "chapter-0");
+    accessible(&tree(cx), "Paragraph", "Rejected: Never");
+}
+
+#[gpui::test]
+fn phase_file_copy_keeps_source_bytes_and_plain_view_keeps_table(cx: &mut TestAppContext) {
+    use gpui::{MouseButton::Left, point, px};
+    let (_, sender, cx) = setup(cx);
+    cx.simulate_accessibility_activation();
+    let text =
+        "## Phase 3b — Fix\n\nFile|Change\n---|---\n`src/été.rs`|Edit\n\n### Verify\n- [ ] Check";
+    show_structured(&sender, cx, "PLAN", text);
+    click(cx, "chapter-0");
+    tree(cx);
+    let path = cx.debug_bounds("file-path-4").unwrap();
+    let start = point(path.left() + px(1.), path.center().y);
+    let end = point(path.right() - px(1.), path.center().y);
+    cx.simulate_mouse_down(start, Left, Default::default());
+    cx.simulate_mouse_move(end, Some(Left), Default::default());
+    cx.simulate_mouse_up(end, Left, Default::default());
+    cx.simulate_keystrokes(if cfg!(target_os = "macos") {
+        "cmd-c"
+    } else {
+        "ctrl-c"
+    });
+    assert_eq!(
+        cx.read_from_clipboard().unwrap().text().unwrap(),
+        "src/été.rs"
+    );
+    click(cx, "plain-document");
+    accessible(&tree(cx), "Paragraph", "File  Change");
+    click(cx, "structured-document");
+    tree(cx);
+    assert!(cx.debug_bounds("file-path-4").is_some());
+}
+
+#[gpui::test]
+fn brief_preview_measures_exact_lines_and_reflows_on_resize(cx: &mut TestAppContext) {
+    use gpui::{px, size};
+    let (_, sender, cx) = setup(cx);
+    cx.simulate_accessibility_activation();
+    cx.simulate_resize(size(px(1908.), px(1030.)));
+    let show = |text: String| {
+        sender.send_modify(|v| {
+            v.surfaces.tabs.clear();
+            v.chrome.session_brief = Some(qrouton_rpc::v1::SessionBrief {
+                text,
+                plain_text: true,
+                ..Default::default()
+            });
+        })
+    };
+    let preview = |cx: &mut VisualTestContext| {
+        cx.run_until_parked();
+        tree(cx);
+        tree(cx);
+        cx.debug_bounds("brief-preview").is_some()
+    };
+    show(["short"; 8].join("\n"));
+    assert!(!preview(cx));
+    show(["short"; 9].join("\n"));
+    assert!(preview(cx));
+    show("longer words wrapping over multiple lines ".repeat(6));
+    assert!(!preview(cx));
+    cx.simulate_resize(size(px(360.), px(820.)));
+    assert!(preview(cx));
+    cx.simulate_resize(size(px(1908.), px(1030.)));
+    assert!(!preview(cx));
+}
+
+#[gpui::test]
+fn brief_preview_keeps_hidden_copy_out_of_keyboard_navigation(cx: &mut TestAppContext) {
+    let (_, sender, cx) = setup(cx);
+    cx.simulate_accessibility_activation();
+    cx.simulate_resize(gpui::size(gpui::px(1908.), gpui::px(1030.)));
+    sender.send_modify(|v| {
+        v.surfaces.tabs = vec![Tab {
+            id: "workbench-0".into(),
+            kind: "overview".into(),
+            label: "Overview".into(),
+            ..Default::default()
+        }];
+        v.chrome.session_brief = Some(qrouton_rpc::v1::SessionBrief {
+            text: format!(
+                "{}\n\n```\ncargo test\n```",
+                ["A short paragraph"; 8].join("\n\n")
+            ),
+            ..Default::default()
+        });
+    });
+    cx.run_until_parked();
+    tree(cx);
+    tree(cx);
+    cx.simulate_keystrokes("shift-f6");
+    assert_eq!(focused(cx), "Add repos");
+    cx.simulate_keystrokes("shift-tab");
+    assert_eq!(focused(cx), "Show more");
+    assert!(cx.debug_bounds("copy-code-8").is_none());
+    press(cx, "enter");
+    tree(cx);
+    assert!(cx.debug_bounds("copy-code-8").is_some());
+    cx.simulate_keystrokes("shift-f6 shift-tab shift-tab");
+    assert_eq!(focused(cx), "Copy");
+    click(cx, "brief-preview");
+    tree(cx);
+    assert!(cx.debug_bounds("copy-code-8").is_none());
+    click(cx, "brief-preview");
+    tree(cx);
+    assert!(cx.debug_bounds("copy-code-8").is_some());
+}
+
+#[gpui::test]
+fn overview_puts_repositories_after_brief_before_pull_requests_and_agents(cx: &mut TestAppContext) {
+    use qrouton_rpc::v1::{GitHubPullRequest, PullRequestList, SessionBrief, SessionSummary};
+
+    let (_, sender, cx) = setup(cx);
+    cx.simulate_accessibility_activation();
+    cx.simulate_resize(gpui::size(gpui::px(1908.), gpui::px(1030.)));
+    sender.send_modify(|v| {
+        v.mode = Mode::Normal;
+        v.surfaces.tabs.clear();
+        v.chrome.session_summary = Some(SessionSummary {
+            text: "Session summary".into(),
+            ..Default::default()
+        });
+        v.chrome.session_brief = Some(SessionBrief {
+            text: "Session brief".into(),
+            ..Default::default()
+        });
+        v.chrome.repos = vec![RepoStat {
+            name: "workbench".into(),
+            role: "editing".into(),
+            ..Default::default()
+        }];
+        v.chrome.pull_requests = Some(PullRequestList {
+            items: [24, 25]
+                .into_iter()
+                .map(|number| GitHubPullRequest {
+                    repo: "workbench".into(),
+                    number,
+                    title: format!("Update {number}"),
+                    ..Default::default()
+                })
+                .collect(),
+            ..Default::default()
+        });
+        v.tree.nodes = (1..=2)
+            .map(|id| AgentNode {
+                id: id.to_string(),
+                run: "run".into(),
+                stage: "plan".into(),
+                state: "done".into(),
+                started: Some((std::time::UNIX_EPOCH + std::time::Duration::from_secs(id)).into()),
+                ..Default::default()
+            })
+            .collect();
+    });
+
+    let assert_order = |cx: &mut VisualTestContext, preceding| {
+        cx.run_until_parked();
+        tree(cx);
+        let mut bounds = |id| {
+            cx.debug_bounds(id)
+                .unwrap_or_else(|| panic!("missing Overview element {id}"))
+        };
+        let add_repos = bounds("add-repos");
+        assert!(bounds(preceding).bottom() <= add_repos.top());
+        for id in ["pr-workbench-24", "pr-workbench-25"] {
+            let pull_request = bounds(id);
+            assert!(
+                add_repos.bottom() <= pull_request.top(),
+                "{id} precedes Add repos"
+            );
+            for agent in ["group-run-Plan", "agent-run-1", "agent-run-2"] {
+                assert!(
+                    pull_request.bottom() <= bounds(agent).top(),
+                    "{agent} precedes {id}"
+                );
+            }
+        }
+        add_repos.top()
+    };
+
+    assert_order(cx, "brief-line-0");
+    sender.send_modify(|v| v.chrome.repos.clear());
+    let add_repos_top = assert_order(cx, "brief-line-0");
+    sender.send_modify(|v| {
+        v.chrome.pull_requests = None;
+        v.tree.nodes.clear();
+    });
+    cx.run_until_parked();
+    tree(cx);
+    assert_eq!(cx.debug_bounds("add-repos").unwrap().top(), add_repos_top);
+
+    sender.send_modify(|v| v.chrome.session_brief = None);
+    cx.run_until_parked();
+    tree(cx);
+    assert!(
+        cx.debug_bounds("summary").unwrap().bottom() <= cx.debug_bounds("add-repos").unwrap().top()
+    );
+}
+
+#[gpui::test]
+fn overview_keeps_stage_choices_on_refresh_and_resets_them_across_sessions(
+    cx: &mut TestAppContext,
+) {
+    use qrouton_rpc::v1::{AgentNode, GitHubPullRequest, PullRequestList};
+    let (_, sender, cx) = setup(cx);
+    cx.simulate_accessibility_activation();
+    cx.simulate_resize(gpui::size(gpui::px(1908.), gpui::px(1030.)));
+    sender.send_modify(|v| {
+        v.surfaces.tabs = vec![Tab {
+            id: "workbench-0".into(),
+            kind: "overview".into(),
+            label: "Overview".into(),
+            ..Default::default()
+        }];
+        v.chrome.pull_requests = Some(PullRequestList {
+            items: vec![GitHubPullRequest {
+                state: "draft".into(),
+                number: 24,
+                title: "Add references".into(),
+                ..Default::default()
+            }],
+            ..Default::default()
+        });
+        v.tree.nodes = (1..=6)
+            .map(|id| AgentNode {
+                id: id.to_string(),
+                run: "run".into(),
+                stage: "plan".into(),
+                state: "done".into(),
+                started: Some((std::time::UNIX_EPOCH + std::time::Duration::from_secs(id)).into()),
+                ..Default::default()
+            })
+            .collect();
+    });
+    cx.run_until_parked();
+    accessible(&tree(cx), "Group", "Draft #24 · Add references");
+    assert!(cx.debug_bounds("agent-run-1").is_none());
+    click(cx, "more-run-Plan");
+    tree(cx);
+    assert!(cx.debug_bounds("agent-run-1").is_some());
+    click(cx, "group-run-Plan");
+    sender.send_modify(|v| {
+        v.tree.nodes[0].reason = "Finished".into();
+        v.chrome.pull_requests = None;
+    });
+    cx.run_until_parked();
+    assert!(!tree(cx).to_string().contains("Add references"));
+    assert!(cx.debug_bounds("agent-run-6").is_none());
+    cx.simulate_keystrokes("shift-f6");
+    assert!(focused(cx).starts_with("Plan · 6 agents"));
+    press(cx, "enter");
+    tree(cx);
+    assert!(cx.debug_bounds("agent-run-1").is_some());
+    sender.send_modify(|v| v.chrome.slug = "second".into());
+    cx.run_until_parked();
+    tree(cx);
+    assert!(cx.debug_bounds("agent-run-6").is_some());
+    assert!(cx.debug_bounds("agent-run-1").is_none());
+}
+
+#[gpui::test]
+fn brief_preview_clips_link_hits_within_a_single_overflowing_paragraph(cx: &mut TestAppContext) {
+    let (_, sender, cx) = setup(cx);
+    cx.simulate_accessibility_activation();
+    cx.simulate_resize(gpui::size(gpui::px(1908.), gpui::px(1030.)));
+    sender.send_modify(|v| {
+        v.surfaces.tabs.clear();
+        v.chrome.session_brief = Some(qrouton_rpc::v1::SessionBrief {
+            text: format!(
+                "[Visible](https://visible.example)  \n{}[Hidden](https://hidden.example)",
+                "line  \n".repeat(9)
+            ),
+            ..Default::default()
+        });
+    });
+    cx.run_until_parked();
+    tree(cx);
+    tree(cx);
+    let bounds = cx.debug_bounds("brief-line-0").unwrap();
+    let inset = bounds.size.height / 20.;
+    let visible = gpui::point(bounds.left() + inset, bounds.top() + inset);
+    let hidden = gpui::point(visible.x, bounds.bottom() - inset);
+    cx.simulate_click(visible, Default::default());
+    assert_eq!(
+        cx.read_from_clipboard().unwrap().text().as_deref(),
+        Some("https://visible.example")
+    );
+    cx.simulate_click(hidden, Default::default());
+    assert_eq!(
+        cx.read_from_clipboard().unwrap().text().as_deref(),
+        Some("https://visible.example")
+    );
+    click(cx, "brief-preview");
+    tree(cx);
+    cx.simulate_click(hidden, Default::default());
+    assert_eq!(
+        cx.read_from_clipboard().unwrap().text().as_deref(),
+        Some("https://hidden.example")
+    );
+}
+
+#[gpui::test]
+fn checkbox_box_label_and_space_toggle_once_and_release_outside_cancels(cx: &mut TestAppContext) {
+    use gpui::{MouseButton::Left, div, point, prelude::*, px};
+    use qrouton_gpui::ui::Control;
+    struct Choices(usize);
+    impl Render for Choices {
+        fn render(
+            &mut self,
+            _: &mut gpui::Window,
+            cx: &mut gpui::Context<Self>,
+        ) -> impl IntoElement {
+            div()
+                .w(px(250.))
+                .flex()
+                .flex_col()
+                .child(
+                    Control::checkbox_row("move", "Documents", self.0 % 2 == 1).on_activate(
+                        cx.listener(|this, _, _, cx| {
+                            this.0 += 1;
+                            cx.notify()
+                        }),
+                    ),
+                )
+                .child(Control::checkbox_row("blocked", "Unavailable", true).disabled())
+        }
+    }
+    let (choices, cx) = cx.add_window_view(|_, _| Choices(0));
+    cx.simulate_accessibility_activation();
+    let t = tree(cx);
+    let node = accessible(&t, "CheckBox", "Documents");
+    assert_eq!(node["toggled"], "False");
+    assert!(
+        node["on_action"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|a| a == "Click")
+    );
+    assert!(accessible(&t, "CheckBox", "Unavailable")["on_action"].is_null());
+    let bounds = cx.debug_bounds("move").unwrap();
+    let tick = point(bounds.left() + px(15.), bounds.center().y);
+    cx.simulate_click(tick, Default::default());
+    assert_eq!(choices.read_with(cx, |v, _| v.0), 1);
+    assert_eq!(
+        accessible(&tree(cx), "CheckBox", "Documents")["toggled"],
+        "True"
+    );
+    cx.simulate_click(point(bounds.left() + px(45.), tick.y), Default::default());
+    assert_eq!(choices.read_with(cx, |v, _| v.0), 2);
+    cx.simulate_mouse_down(tick, Left, Default::default());
+    cx.simulate_mouse_up(
+        point(bounds.right() + px(30.), tick.y),
+        Left,
+        Default::default(),
+    );
+    click(cx, "blocked");
+    assert_eq!(choices.read_with(cx, |v, _| v.0), 2);
+    cx.update(|window, cx| window.focus_next(cx));
+    assert_eq!(focused(cx), "Documents");
+    press(cx, "space");
+    assert_eq!(choices.read_with(cx, |v, _| v.0), 3);
+}
+
+fn double_click_field(cx: &mut VisualTestContext, id: &'static str) {
+    let position = cx.debug_bounds(id).unwrap().center();
+    let button = gpui::MouseButton::Left;
+    cx.simulate_event(gpui::MouseDownEvent {
+        position,
+        button,
+        click_count: 2,
+        modifiers: Default::default(),
+        first_mouse: false,
+    });
+    cx.simulate_mouse_up(position, button, Default::default());
+}
+
+#[gpui::test]
+fn double_click_selects_the_whole_find_and_switcher_query_for_replacement(cx: &mut TestAppContext) {
+    let (root, _sender, cx) = setup(cx);
+    for command in [FIND, SWITCH] {
+        cx.simulate_keystrokes(command);
+        cx.simulate_keystrokes("a b c");
+        double_click_field(cx, "search");
+        cx.simulate_keystrokes("x");
+        assert_eq!(root.read_with(cx, |w, _| w.query().to_owned()), "x");
+        cx.simulate_keystrokes("escape");
+    }
+}
+
+#[gpui::test]
+fn double_click_selects_all_note_lines_without_dismissing_the_editor(cx: &mut TestAppContext) {
+    let (root, _sender, cx) = review_spec(cx, "");
+    click(cx, "review-note");
+    cx.simulate_keystrokes("a shift-enter b");
+    assert_eq!(root.read_with(cx, |w, _| w.query().to_owned()), "a\nb");
+    double_click_field(cx, "review-field");
+    cx.simulate_keystrokes("x");
+    assert_eq!(root.read_with(cx, |w, _| w.query().to_owned()), "x");
+    cx.simulate_keystrokes(if cfg!(target_os = "macos") {
+        "cmd-z"
+    } else {
+        "ctrl-z"
+    });
+    assert_eq!(root.read_with(cx, |w, _| w.query().to_owned()), "a\nb");
+}
+
+#[gpui::test]
+fn workbench_draw_measures_coalesced_terminal_wakes_and_session_changes(cx: &mut TestAppContext) {
+    use qrouton_rpc::v1::TerminalOutput;
+    use std::{cell::Cell, rc::Rc, time::Instant};
+    let (root, sender, cx) = setup(cx);
+    cx.simulate_resize(gpui::size(gpui::px(1908.), gpui::px(1030.)));
+    let notifications = Rc::new(Cell::new(0));
+    let count = notifications.clone();
+    let _observe = cx.update(|_, cx| cx.observe(&root, move |_, _| count.set(count.get() + 1)));
+    let draws = |cx: &mut VisualTestContext| root.read_with(cx, |w, _| w.draw_counts());
+    let mut provider = Terminal::new("provider".into(), "one".into(), Size::default());
+    let output = |provider: &mut Terminal, replay| {
+        provider.output(&TerminalOutput {
+            terminal_id: provider.pane.target.id.clone(),
+            lifetime: provider.pane.target.lifetime.clone(),
+            replay,
+            offset: provider.next.unwrap_or_default(),
+            data: b"qrouton\r\n".to_vec(),
+            ..Default::default()
+        })
+    };
+    output(&mut provider, true);
+    let paint = |cx: &mut VisualTestContext| {
+        let start = Instant::now();
+        // GPUI's test dispatcher draws and clears dirty windows before it parks.
+        cx.run_until_parked();
+        start.elapsed().as_micros()
+    };
+    for (sessions, agents, kind, accessible) in [
+        (1, 0, "document", false),
+        (30, 0, "document", false),
+        (200, 0, "document", false),
+        (30, 30, "document", false),
+        (30, 30, "overview", false),
+        (30, 30, "overview", true),
+    ] {
+        if accessible {
+            cx.simulate_accessibility_activation();
+        }
+        sender.send_modify(|v| {
+            v.chrome.sessions = (0..sessions)
+                .map(|i| SessionRow {
+                    slug: if i == 0 {
+                        "first".into()
+                    } else {
+                        format!("session-{i}")
+                    },
+                    ..Default::default()
+                })
+                .collect();
+            v.tree.nodes = (0..agents)
+                .map(|i| AgentNode {
+                    id: i.to_string(),
+                    run: "run".into(),
+                    stage: "plan".into(),
+                    state: "done".into(),
+                    ..Default::default()
+                })
+                .collect();
+            v.surfaces.tabs[0].kind = kind.into();
+            v.surfaces.selected = "plan".into();
+            v.panes[0] = provider.pane.clone();
+            Arc::make_mut(v.documents.get_mut("plan").unwrap()).text = if agents > 0 {
+                "# Long plan\n\n".to_owned() + &"Read and verify the deployment.\n\n".repeat(1000)
+            } else {
+                "# Deployment".into()
+            };
+        });
+        for _ in 0..3 {
+            sender.repaint();
+            paint(cx);
+        }
+        for structural in [false, true] {
+            let start = draws(cx);
+            notifications.set(0);
+            let mut timings = Vec::new();
+            for i in 0..if cfg!(debug_assertions) { 3 } else { 21 } {
+                if structural {
+                    sender.send_modify(|v| v.chrome.sessions[0].name = format!("renamed-{i}"));
+                } else {
+                    output(&mut provider, false);
+                    sender.repaint();
+                }
+                timings.push(paint(cx));
+            }
+            timings.sort_unstable();
+            let end = draws(cx);
+            let sibling = (
+                end.rail - start.rail,
+                end.reader - start.reader,
+                end.overview - start.overview,
+            );
+            println!(
+                "{sessions}/{agents}/{kind} a11y={accessible} structural={structural} n={} us={} ({}..{}) notified={} root={} grids={} rail/reader/overview={sibling:?}",
+                timings.len(),
+                timings[timings.len() / 2],
+                timings[0],
+                timings.last().unwrap(),
+                notifications.get(),
+                end.root - start.root,
+                end.terminals - start.terminals
+            );
+            assert_eq!(end.terminals - start.terminals, timings.len());
+            if structural {
+                assert!(sibling.0 > 0);
+            } else {
+                assert_eq!(notifications.get(), 0);
+                let visible = if accessible { timings.len() } else { 0 };
+                assert_eq!(sibling, (visible, 0, visible));
+            }
+        }
+    }
+}
+
+#[gpui::test]
+fn workbench_draw_preserves_keyboard_switching_before_and_after_accessibility_activation(
+    cx: &mut TestAppContext,
+) {
+    let (root, sender, cx) = setup(cx);
+    for accessibility in [false, true] {
+        if accessibility {
+            cx.simulate_accessibility_activation();
+        }
+        for _ in 0..3 {
+            sender.repaint();
+            cx.run_until_parked();
+        }
+        cx.simulate_keystrokes("f6");
+        if accessibility {
+            assert_eq!(focused(cx), "Switch session");
+        }
+        press(cx, "enter");
+        assert!(root.read_with(cx, |w, _| w.searching()));
+        cx.simulate_keystrokes("escape");
+        assert!(!root.read_with(cx, |w, _| w.searching()));
+    }
+}
+
+#[gpui::test]
+fn outside_release_or_pressing_another_grid_stops_the_previous_drag(cx: &mut TestAppContext) {
+    use gpui::{MouseButton::Left, point, px};
+    let (_, sender, cx) = running_job(cx);
+    let screen = sender.0.borrow().panes[0].screen.clone();
+    let start = cx.debug_bounds("grid-provider").unwrap().center();
+    let job = cx.debug_bounds("grid-job").unwrap().center();
+    let end = point(start.x + px(56.), start.y);
+    for outside in [true, false] {
+        cx.simulate_mouse_down(start, Left, Default::default());
+        if outside {
+            cx.simulate_mouse_up(point(px(-4.), px(-4.)), Left, Default::default());
+        } else {
+            cx.simulate_mouse_down(job, Left, Default::default());
+        }
+        cx.simulate_mouse_move(end, Some(Left), Default::default());
+        let empty = screen
+            .lock()
+            .unwrap()
+            .term
+            .selection
+            .as_ref()
+            .unwrap()
+            .is_empty();
+        assert!(empty, "outside release={outside}");
+        cx.simulate_mouse_up(end, Left, Default::default());
+    }
+}
+
+#[gpui::test]
+fn workbench_draw_repaints_cached_plan_progress_scale_and_agent_activity(cx: &mut TestAppContext) {
+    let (root, sender, cx) = setup(cx);
+    let read = |cx: &mut VisualTestContext| {
+        cx.run_until_parked();
+        root.read_with(cx, |w, _| w.draw_counts())
+    };
+    cx.simulate_resize(gpui::size(gpui::px(1600.), gpui::px(900.)));
+    sender.send_modify(|view| {
+        let doc = Arc::make_mut(view.documents.get_mut("plan").unwrap());
+        doc.kind = Some("PLAN".into());
+        doc.hash = "one".into();
+        doc.text = "# Release\n## Phase 1 — Setup\n### Verify\n- [ ] Ready".into();
+    });
+    let plan = read(cx);
+    assert!(plan.reader > 0);
+    sender.send_modify(|view| {
+        let doc = Arc::make_mut(view.documents.get_mut("plan").unwrap());
+        doc.text = doc.text.replace("[ ]", "[x]");
+        doc.hash = "two".into();
+    });
+    let progress = read(cx);
+    assert!(progress.reader > plan.reader);
+    assert_eq!(progress.overview, plan.overview);
+    sender.send_modify(|view| view.ui_scale = Some(125));
+    let scaled = read(cx);
+    assert!(scaled.reader > progress.reader);
+    assert!(scaled.rail > progress.rail);
+    sender.send_modify(|view| view.surfaces.tabs.clear());
+    let opened = read(cx);
+    assert!(opened.overview > scaled.overview);
+    sender.send_modify(|view| {
+        view.tree.nodes.push(AgentNode {
+            id: "active".into(),
+            run: "run".into(),
+            stage: "plan".into(),
+            state: "working".into(),
+            ..Default::default()
+        })
+    });
+    let activity = read(cx);
+    assert!(activity.overview > opened.overview);
+    assert_eq!(activity.reader, scaled.reader);
+}
+
+#[gpui::test]
+fn repository_search_uses_switcher_and_find_semantics_and_height(cx: &mut TestAppContext) {
+    let (_root, _views, workbench) = setup(cx);
+    workbench.simulate_accessibility_activation();
+    for (key, label) in [(SWITCH, "Search sessions"), (FIND, "Find")] {
+        workbench.simulate_keystrokes(key);
+        accessible(&tree(workbench), "SearchInput", label);
+        assert_eq!(
+            workbench.debug_bounds("search").unwrap().size.height,
+            gpui::px(34.)
+        );
+        workbench.simulate_keystrokes("escape");
+    }
+    let (_input, form) =
+        cx.add_window_view(|_, cx| qrouton_gpui::ui::Input::search("Search repositories", cx));
+    form.simulate_accessibility_activation();
+    accessible(&tree(form), "SearchInput", "Search repositories");
+}
+
+#[gpui::test]
+fn title_uses_current_workspace_and_branch_without_stealing_the_switch_shortcut(
+    cx: &mut TestAppContext,
+) {
+    let (root, sender, cx) = setup(cx);
+    cx.simulate_accessibility_activation();
+    tree(cx);
+    click(cx, "title");
+    let empty = tree(cx);
+    assert_eq!(
+        accessible(&empty, "Button", "Session actions")["expanded"],
+        true
+    );
+    assert!(cx.debug_bounds("copy-branch").is_none());
+    for label in ["Copy Folder", "Show files"] {
+        assert_eq!(
+            accessible(&empty, "MenuItem", label)["description"],
+            qrouton_gpui::strings::UNAVAILABLE
+        );
+    }
+    assert!(cx.debug_bounds("branch").is_none());
+    sender.send_modify(|view| {
+        view.chrome.branch = "feature/example".into();
+        view.chrome.root = "/a real path/first".into();
+    });
+    cx.run_until_parked();
+    accessible(&tree(cx), "Label", "feature/example");
+    click(cx, "copy-branch");
+    assert_eq!(
+        cx.read_from_clipboard().unwrap().text().unwrap(),
+        "feature/example"
+    );
+    tree(cx);
+    assert!(cx.debug_bounds("copied").is_some());
+    cx.executor()
+        .advance_clock(std::time::Duration::from_millis(1401));
+    cx.run_until_parked();
+    tree(cx);
+    assert!(cx.debug_bounds("copied").is_none());
+    click(cx, "copy-workspace");
+    assert_eq!(
+        cx.read_from_clipboard().unwrap().text().unwrap(),
+        "/a real path/first"
+    );
+    cx.simulate_keystrokes("escape f6");
+    tab_to(cx, "Session actions");
+    press(cx, "enter");
+    cx.simulate_keystrokes("down escape");
+    assert_eq!(focused(cx), "Session actions");
+    cx.simulate_keystrokes(if cfg!(target_os = "macos") {
+        "cmd-k"
+    } else {
+        "ctrl-k"
+    });
+    assert!(root.read_with(cx, |w, _| w.searching()));
+}
+
+#[gpui::test]
+fn documents_keep_ages_on_session_rows_and_return_from_scrolled_repository_menus(
+    cx: &mut TestAppContext,
+) {
+    use gpui::{px, size};
+    use qrouton_rpc::v1::{RepositoryDocuments, SessionDocument};
+    let (_, sender, cx) = setup(cx);
+    cx.simulate_accessibility_activation();
+    let doc = |i| SessionDocument {
+        name: format!("Document {i}"),
+        path: format!("file-{i}"),
+        at: Some((std::time::UNIX_EPOCH + std::time::Duration::from_secs(2_000_000_000)).into()),
+        ..Default::default()
+    };
+    sender.send_modify(|view| {
+        view.chrome.repository_documents = vec![
+            RepositoryDocuments {
+                name: "project".into(),
+                documents: (1..=35).map(doc).collect(),
+            },
+            RepositoryDocuments {
+                name: "empty".into(),
+                documents: vec![],
+            },
+        ];
+    });
+    cx.simulate_resize(size(px(640.), px(900.)));
+    cx.run_until_parked();
+    tree(cx);
+    click(cx, "documents");
+    tree(cx);
+    assert!(cx.debug_bounds("document-file-1").is_none());
+    assert!(cx.debug_bounds("repository-empty").is_none());
+    let row = cx.debug_bounds("repository-project").unwrap();
+    cx.simulate_mouse_move(row.center(), None, Default::default());
+    let submenu = tree(cx);
+    assert_eq!(
+        accessible(&submenu, "MenuItem", "Document 1")["description"],
+        "0m"
+    );
+    let first = cx.debug_bounds("document-file-1").unwrap();
+    assert!(first.left() >= px(0.) && first.right() <= px(632.) && first.left() < row.left());
+    cx.simulate_mouse_move(first.center(), None, Default::default());
+    tree(cx);
+    click(cx, "document-file-1");
+    tree(cx);
+    assert!(cx.debug_bounds("popover").is_none());
+    sender.send_modify(|view| view.chrome.documents.push(doc(0)));
+    cx.run_until_parked();
+    cx.simulate_keystrokes("f6");
+    tab_to(cx, "Documents");
+    press(cx, "enter");
+    assert_eq!(
+        accessible(&tree(cx), "MenuItem", "Document 0")["description"],
+        "0m"
+    );
+    cx.simulate_keystrokes("down down");
+    assert_eq!(focused(cx), "In project");
+    cx.simulate_keystrokes("right");
+    assert_eq!(focused(cx), "Document 1");
+    sender.send_modify(|view| {
+        view.chrome.repository_documents[0]
+            .documents
+            .insert(0, doc(36))
+    });
+    cx.run_until_parked();
+    assert_eq!(focused(cx), "Document 1");
+    cx.simulate_keystrokes("end");
+    assert_eq!(focused(cx), "Document 35");
+    tree(cx);
+    assert!(
+        cx.debug_bounds("document-file-35").unwrap().bottom()
+            <= cx.debug_bounds("submenu").unwrap().bottom()
+    );
+    cx.simulate_keystrokes("left");
+    assert_eq!(focused(cx), "In project");
+    press(cx, "enter");
+    cx.run_until_parked();
+    assert_eq!(focused(cx), "Document 36");
+    cx.simulate_keystrokes("escape");
+    assert_eq!(focused(cx), "In project");
+    cx.simulate_keystrokes("escape");
+    assert_eq!(focused(cx), "Documents");
+}
+
+#[gpui::test]
+fn rail_sticker_clicks_leave_selection_alone_and_profiles_belong_to_the_context_row(
+    cx: &mut TestAppContext,
+) {
+    use gpui::{MouseButton, px, size};
+    use qrouton_rpc::v1::{Profile, RunnerProfiles, Sticker};
+    let (root, sender, cx) = setup(cx);
+    cx.simulate_accessibility_activation();
+    sender.send_modify(|view| {
+        view.chrome.sessions[0].runner = "codex".into();
+        view.chrome.sessions[0].name = "Second".into();
+        view.chrome.stickers.push(Sticker {
+            id: "star".into(),
+            symbol: "star".into(),
+            ..Default::default()
+        });
+        view.chrome.profiles.push(RunnerProfiles {
+            runner: "codex".into(),
+            profiles: vec![Profile {
+                id: "work".into(),
+                label: "Work".into(),
+            }],
+        });
+    });
+    for width in [1400., 640.] {
+        cx.simulate_resize(size(px(width), px(860.)));
+        cx.run_until_parked();
+        tree(cx);
+        let row = cx.debug_bounds("session-second").unwrap();
+        let corner = cx.debug_bounds("sticker-second").unwrap();
+        assert_eq!(corner.top_right(), row.top_right());
+        click(cx, "sticker-second");
+        assert!(root.read_with(cx, |w, _| matches!(
+            w.address().destination,
+            Destination::Terminal(_)
+        )));
+        cx.simulate_mouse_down(row.center(), MouseButton::Right, Default::default());
+        cx.simulate_mouse_up(row.center(), MouseButton::Right, Default::default());
+        let menu = tree(cx);
+        assert!(cx.debug_bounds("session-Change sticker").is_none());
+        assert!(cx.debug_bounds("session-Add repositories…").is_none());
+        assert_eq!(
+            accessible(&menu, "MenuItem", "Unload")["description"],
+            qrouton_gpui::strings::UNAVAILABLE
+        );
+        for label in ["Reload", "Show files", "Switch profile", "Clean up…"] {
+            accessible(&menu, "MenuItem", label);
+        }
+        cx.simulate_keystrokes("down down right");
+        assert_eq!(focused(cx), if width > 1000. { "Work" } else { "Default" });
+        cx.simulate_keystrokes("escape escape");
+        sender.send_modify(|view| {
+            view.chrome.sessions[0].sticker = "star".into();
+            view.chrome.sessions[0].profile = "old".into();
+            view.chrome.profiles.clear();
+        });
+    }
+}
+
+#[gpui::test]
+fn failed_and_waiting_tabs_keep_their_command_names_and_daemon_order(cx: &mut TestAppContext) {
+    use gpui::{px, size};
+    let (_, sender, cx) = setup(cx);
+    cx.simulate_accessibility_activation();
+    cx.simulate_resize(size(px(1908.), px(900.)));
+    sender.send_modify(|view| {
+        let tabs = &mut view.surfaces;
+        tabs.tabs = [
+            ("Overview", ""),
+            ("Build", "failed"),
+            ("Test", "waiting"),
+            ("Lint", "failed"),
+        ]
+        .into_iter()
+        .map(|(label, status)| Tab {
+            id: label.into(),
+            label: label.into(),
+            status: status.into(),
+            pinned: status.is_empty(),
+            kind: if status.is_empty() {
+                "overview"
+            } else {
+                "terminal"
+            }
+            .into(),
+            ..Default::default()
+        })
+        .collect();
+    });
+    for selected in ["Lint", "Build", "Test"] {
+        sender.send_modify(|view| view.surfaces.selected = selected.into());
+        cx.run_until_parked();
+        let strip = tree(cx);
+        accessible(&strip, "Tab", "Build · Failed");
+        accessible(&strip, "Tab", "Test · Needs you");
+        accessible(&strip, "Tab", "Lint · Failed");
+        let [build, test, lint] = ["tab-caption-Build", "tab-caption-Test", "tab-caption-Lint"]
+            .map(|id| cx.debug_bounds(id).unwrap());
+        assert!(build.right() < test.left() && test.right() < lint.left());
+    }
+}
+
+#[gpui::test]
+fn crowded_tabs_protect_the_active_caption_and_keep_moves_out_of_the_dropdown(
+    cx: &mut TestAppContext,
+) {
+    use gpui::{px, size};
+    let (_, sender, cx) = setup(cx);
+    cx.simulate_accessibility_activation();
+    cx.simulate_resize(size(px(1908.), px(900.)));
+    for shell in [false, true] {
+        sender.send_modify(|view| {
+            let tabs = &mut view.surfaces;
+            tabs.tabs = (0..24)
+                .map(|i| Tab {
+                    id: format!("tab{i}"),
+                    label: match i {
+                        0 => "Overview".into(),
+                        1 if shell => "shell".into(),
+                        1 => "Qrouton desktop design and layout".into(),
+                        _ => format!("Shared components and document tools {i}"),
+                    },
+                    pinned: i == 0,
+                    badge: if i == 1 && !shell {
+                        "S2".into()
+                    } else {
+                        String::new()
+                    },
+                    kind: match i {
+                        0 => "overview",
+                        1 if shell => "terminal",
+                        _ => "document",
+                    }
+                    .into(),
+                    icon: if i == 1 && shell {
+                        "shell".into()
+                    } else {
+                        String::new()
+                    },
+                    ..Default::default()
+                })
+                .collect();
+            tabs.selected = "tab1".into();
+        });
+        cx.run_until_parked();
+        let strip = tree(cx);
+        let active = cx.debug_bounds("tab1").unwrap();
+        assert_eq!(active.size.height, px(38.));
+        assert!(
+            active.size.width >= px(if shell { 68. } else { 162. }),
+            "{active:?}"
+        );
+        if !shell {
+            assert_eq!(
+                accessible(&strip, "Button", "More tabs")["description"],
+                "21"
+            );
+            assert!(active.size.width > cx.debug_bounds("tab2").unwrap().size.width);
+        }
+        click(cx, "tabs-menu");
+        tree(cx);
+        for id in ["Move left", "Move right"] {
+            assert!(cx.debug_bounds(id).is_none());
+        }
+        cx.simulate_keystrokes("escape");
+    }
+    sender.send_modify(|view| {
+        let tabs = &mut view.surfaces;
+        let active = &mut tabs.tabs[23];
+        active.label = "Api".into();
+        active.badge = "P2".into();
+        tabs.selected = active.id.clone();
+    });
+    cx.run_until_parked();
+    accessible(&tree(cx), "Tab", "P2 Api");
+    let crowded = cx.debug_bounds("tab-caption-Api").unwrap().size.width;
+    sender.send_modify(|view| drop(view.surfaces.tabs.drain(1..23)));
+    cx.run_until_parked();
+    tree(cx);
+    assert_eq!(
+        crowded,
+        cx.debug_bounds("tab-caption-Api").unwrap().size.width
+    );
+}
+
+#[gpui::test]
+fn settings_switch_announces_its_value_and_disabled_switch_skips_keyboard_focus(
+    cx: &mut TestAppContext,
+) {
+    use gpui::{div, prelude::*};
+    use qrouton_gpui::ui::Control;
+    struct Switches(bool);
+    impl Render for Switches {
+        fn render(
+            &mut self,
+            _: &mut gpui::Window,
+            cx: &mut gpui::Context<Self>,
+        ) -> impl IntoElement {
+            div()
+                .on_key_down(|e, w, cx| {
+                    if e.keystroke.key == "tab" {
+                        w.focus_next(cx)
+                    }
+                })
+                .child(Control::switch("unavailable", "Unavailable", false).disabled())
+                .child(
+                    Control::switch("chime", "Chime", self.0).on_activate(cx.listener(
+                        |this, _, _, cx| {
+                            this.0 = !this.0;
+                            cx.notify()
+                        },
+                    )),
+                )
+        }
+    }
+    let (root, cx) = cx.add_window_view(|_, _| Switches(false));
+    cx.simulate_accessibility_activation();
+    cx.update(|w, cx| w.focus_next(cx));
+    assert_eq!(focused(cx), "Chime");
+    let before = tree(cx);
+    press(cx, "space");
+    assert!(root.read_with(cx, |v, _| v.0));
+    assert_eq!(accessible(&before, "Switch", "Chime")["toggled"], "False");
+    assert_eq!(accessible(&tree(cx), "Switch", "Chime")["toggled"], "True");
+}
+
+#[gpui::test]
+fn overview_and_documents_share_group_order_titles_tag_columns_and_ages(cx: &mut TestAppContext) {
+    use gpui::{px, size};
+    let (_, sender, cx) = setup(cx);
+    cx.simulate_accessibility_activation();
+    cx.simulate_resize(size(px(1908.), px(1080.)));
+    sender.send_modify(|v| {
+        v.surfaces.tabs = vec![Tab {
+            id: "home".into(),
+            kind: "overview".into(),
+            label: "Overview".into(),
+            pinned: true,
+            ..Default::default()
+        }];
+        v.chrome.documents = [
+            ("plan", "P1", "first"),
+            ("spec", "S3", "details"),
+            ("research", "R2", "notes"),
+            ("plan", "P99", "last"),
+        ]
+        .into_iter()
+        .map(|(kind, id, title)| qrouton_rpc::v1::SessionDocument {
+            id: id.into(),
+            kind: kind.into(),
+            path: title.into(),
+            name: format!("{id}-2026-12-26-legacy.md"),
+            title: format!("{}{}", title[..1].to_uppercase(), &title[1..]),
+            at: Some(std::time::SystemTime::now().into()),
+        })
+        .collect();
+    });
+    cx.run_until_parked();
+    for menu in [false, true] {
+        if menu {
+            sender.send_modify(|v| {
+                v.surfaces.tabs[0].kind = "document".into();
+                v.surfaces.tabs[0].id = "plan".into();
+            });
+            cx.run_until_parked();
+            tree(cx);
+            click(cx, "documents");
+        }
+        let t = tree(cx);
+        for heading in ["Research", "Specs", "Plans"] {
+            accessible(&t, "Heading", heading);
+        }
+        let [r, s, p99, p1] = [
+            "document-title-Notes",
+            "document-title-Details",
+            "document-title-Last",
+            "document-title-First",
+        ]
+        .map(|name| cx.debug_bounds(name).unwrap());
+        assert!(r.top() < s.top() && s.top() < p99.top() && p99.top() < p1.top());
+        assert_eq!(p1.left(), p99.left());
+        assert_eq!(
+            cx.debug_bounds("document-tag-P1").unwrap().size.width,
+            cx.debug_bounds("document-tag-P99").unwrap().size.width
+        );
+        assert_eq!(
+            cx.debug_bounds("document-tag-P1").unwrap().size.width,
+            gpui::px(31.)
+        );
+        assert_eq!(
+            accessible(&t, if menu { "MenuItem" } else { "Button" }, "First")["description"],
+            "0m"
+        );
+    }
+}
+
+#[gpui::test]
+fn documents_autofocus_at_thirteen_and_search_titles_and_ids_across_same_named_repos(
+    cx: &mut TestAppContext,
+) {
+    use gpui::{px, size};
+    use qrouton_rpc::v1::{RepositoryDocuments, SessionDocument};
+    let (_, sender, cx) = setup(cx);
+    cx.simulate_accessibility_activation();
+    cx.simulate_resize(size(px(1908.), px(1030.)));
+    cx.update(|_, cx| cx.set_reduce_motion(true));
+    let entry = |id: &str, path: &str, title: &str| SessionDocument {
+        id: id.into(),
+        kind: "plan".into(),
+        path: path.into(),
+        title: title.into(),
+        ..Default::default()
+    };
+    sender.send_modify(|view| {
+        view.chrome.documents = (0..10)
+            .map(|i| entry(&format!("P{i}"), &format!("plan-{i}"), "Session"))
+            .collect();
+        view.chrome.repository_documents = ["one", "two"]
+            .into_iter()
+            .map(|repo| RepositoryDocuments {
+                name: "api".into(),
+                documents: vec![entry("P79", &format!("src/{repo}-api/thoughts/doc"), repo)],
+            })
+            .collect();
+    });
+    cx.run_until_parked();
+    tree(cx);
+    click(cx, "documents");
+    tree(cx);
+    assert!(cx.debug_bounds("menu-search").is_none());
+    cx.simulate_keystrokes("end right");
+    assert_eq!(focused(cx), "two");
+    cx.simulate_keystrokes("left");
+    assert_eq!(focused(cx), "In two-api");
+    let second = cx.debug_bounds("repository-two-api").unwrap();
+    cx.simulate_mouse_move(second.center(), None, Default::default());
+    tree(cx);
+    assert!(
+        cx.debug_bounds("document-src/two-api/thoughts/doc")
+            .is_some()
+    );
+    assert!(
+        cx.debug_bounds("document-src/one-api/thoughts/doc")
+            .is_none()
+    );
+    cx.simulate_keystrokes("escape escape");
+    sender.send_modify(|v| {
+        v.chrome
+            .documents
+            .push(entry("P11", "long", &"wide ".repeat(80)))
+    });
+    cx.run_until_parked();
+    tree(cx);
+    click(cx, "documents");
+    assert_eq!(focused(cx), "Find a document");
+    let field = cx.debug_bounds("menu-search").unwrap();
+    assert_eq!(field.size.height, px(32.));
+    context(cx, "menu-search");
+    let edit = tree(cx);
+    assert_eq!(
+        accessible(&edit, "MenuItem", "Cut")["description"],
+        qrouton_gpui::strings::UNAVAILABLE
+    );
+    cx.simulate_keystrokes("enter escape");
+    assert_eq!(focused(cx), "Find a document");
+    assert_eq!(
+        cx.debug_bounds("document-long").unwrap().size.height,
+        px(30.)
+    );
+    assert_eq!(cx.debug_bounds("popover").unwrap().size.width, px(400.));
+    cx.simulate_keystrokes("p 7 9");
+    assert_eq!(focused(cx), "Find a document");
+    for repo in ["one", "two"] {
+        accessible(&tree(cx), "MenuItem", repo);
+    }
+    assert!(cx.debug_bounds("document-long").is_none());
+    assert!(cx.debug_bounds("repository-one-api").is_none());
+    cx.simulate_keystrokes("x");
+    tree(cx);
+    assert!(cx.debug_bounds("menu-list").is_none());
+    assert_eq!(cx.debug_bounds("menu-search").unwrap(), field);
+    cx.simulate_keystrokes("backspace backspace backspace backspace t w o");
+    accessible(&tree(cx), "MenuItem", "two");
+    assert!(
+        cx.debug_bounds("document-src/one-api/thoughts/doc")
+            .is_none()
+    );
+    cx.simulate_keystrokes("enter");
+    tree(cx);
+    assert!(cx.debug_bounds("popover").is_none());
+}
+
+#[gpui::test]
+fn keyboard_highlight_stays_below_the_sticky_heading_while_search_stays_fixed(
+    cx: &mut TestAppContext,
+) {
+    use gpui::{px, size};
+    let (_, sender, cx) = setup(cx);
+    cx.simulate_accessibility_activation();
+    cx.simulate_resize(size(px(1908.), px(1030.)));
+    cx.update(|_, cx| cx.set_reduce_motion(true));
+    sender.send_modify(|view| {
+        view.chrome.documents = (1..=42)
+            .map(|i| qrouton_rpc::v1::SessionDocument {
+                id: format!("P{i}"),
+                kind: "plan".into(),
+                path: format!("plan-{i}"),
+                title: format!("Plan {i}"),
+                ..Default::default()
+            })
+            .collect();
+    });
+    cx.run_until_parked();
+    tree(cx);
+    click(cx, "documents");
+    tree(cx);
+    let search = cx.debug_bounds("menu-search").unwrap();
+    assert_eq!(cx.debug_bounds("menu-list").unwrap().size.height, px(560.));
+    cx.simulate_keystrokes("end");
+    assert_eq!(focused(cx), "Plan 1");
+    for _ in 0..22 {
+        cx.simulate_keystrokes("up");
+        tree(cx);
+    }
+    assert_eq!(focused(cx), "Plan 23");
+    let sticky = cx.debug_bounds("sticky-heading").unwrap();
+    assert!(cx.debug_bounds("document-plan-23").unwrap().top() >= sticky.bottom());
+    assert_eq!(cx.debug_bounds("menu-search").unwrap(), search);
+    assert_eq!(search.bottom() + px(6.), sticky.top());
+    cx.simulate_keystrokes("home");
+    assert_eq!(focused(cx), "Plan 42");
+}
+
+#[gpui::test]
+fn command_status_boxes_use_the_real_result_and_pin_document_notifications(
+    cx: &mut TestAppContext,
+) {
+    use gpui::{px, size};
+    let (_, sender, cx) = setup(cx);
+    cx.simulate_accessibility_activation();
+    cx.simulate_resize(size(px(1908.), px(1030.)));
+    sender.send_modify(|view| {
+        view.surfaces.tabs = (0..15)
+            .map(|i| Tab {
+                id: format!("r-{i}"),
+                kind: if i == 0 {
+                    "overview"
+                } else if i == 14 {
+                    "document"
+                } else {
+                    "terminal"
+                }
+                .into(),
+                pinned: i == 0,
+                label: format!("Run {i}"),
+                status: match i {
+                    11 => "succeeded",
+                    12 | 13 => "failed",
+                    14 => "waiting",
+                    _ => "running",
+                }
+                .into(),
+                stopped: i == 12,
+                exit_code: (i == 13).then_some(137),
+                ..Default::default()
+            })
+            .collect();
+        view.surfaces.selected = "r-1".into();
+    });
+    cx.run_until_parked();
+    let t = tree(cx);
+    accessible(&t, "Tab", "Run 13 · Exited 137");
+    accessible(&t, "Tab", "Run 14 · Needs you");
+    click(cx, "tabs-menu");
+    let t = tree(cx);
+    for (name, result) in [
+        ("Run 9", "Running"),
+        ("Run 11", "Finished"),
+        ("Run 12", "Stopped"),
+    ] {
+        assert_eq!(accessible(&t, "MenuItem", name)["description"], result);
+    }
+    assert!(cx.debug_bounds("menu-r-14").is_none());
+    context(cx, "menu-r-12");
+    let t = tree(cx);
+    for label in ["Move left", "Move right", "Close tab"] {
+        accessible(&t, "MenuItem", label);
+    }
+    assert_eq!(cx.debug_bounds("popover").unwrap().size.width, px(176.));
+    cx.simulate_keystrokes("escape");
+    tree(cx);
+    context(cx, "r-0");
+    let t = tree(cx);
+    for label in ["Move left", "Move right", "Close tab"] {
+        assert_eq!(
+            accessible(&t, "MenuItem", label)["description"],
+            qrouton_gpui::strings::UNAVAILABLE
+        );
+    }
+}
+
+#[gpui::test]
+fn gallery_push_preserves_terminal_focus_and_grid_owns_keys_until_escape(cx: &mut TestAppContext) {
+    let (root, sender, cx) = setup(cx);
+    cx.simulate_accessibility_activation();
+    let terminal = root.read_with(cx, |w, _| w.address());
+    sender.send_modify(|v| {
+        v.surfaces.tabs.push(Tab {
+            id: "photos".into(),
+            kind: "document".into(),
+            label: "GPUI critique".into(),
+            format: "assets".into(),
+            ..Default::default()
+        });
+        v.surfaces.selected = "photos".into();
+        v.documents.insert(
+            "photos".into(),
+            Document {
+                format: "assets".into(),
+                current_index: 1,
+                revision: 1,
+                assets: (1..=4)
+                    .map(|i| qrouton_rpc::v1::DocumentAsset {
+                        source: format!("image-{i}.png"),
+                        kind: "image".into(),
+                        url: format!("/gallery/abc/{i}"),
+                        ..Default::default()
+                    })
+                    .collect(),
+                ..Default::default()
+            }
+            .into(),
+        );
+    });
+    cx.run_until_parked();
+    let t = tree(cx);
+    accessible(&t, "Label", "image-1.png");
+    assert_eq!(root.read_with(cx, |w, _| w.address()), terminal);
+    assert!(cx.debug_bounds("document-source-photos").is_none());
+    cx.simulate_keystrokes("right");
+    assert!(cx.debug_bounds("workbench-notice").is_some());
+    sender.send_modify(|v| {
+        let doc = Arc::make_mut(v.documents.get_mut("photos").unwrap());
+        doc.current_index = 2;
+        doc.revision = 2;
+    });
+    cx.run_until_parked();
+    accessible(&tree(cx), "Label", "image-2.png");
+    assert_eq!(root.read_with(cx, |w, _| w.address()), terminal);
+    click(cx, "plain-document");
+    let t = tree(cx);
+    assert_eq!(accessible(&t, "Tab", "All")["selected"], true);
+    assert_eq!(
+        root.read_with(cx, |w, _| w.address().destination),
+        Destination::Blocked
+    );
+    let tile = cx.debug_bounds("gallery-tile-1").unwrap();
+    assert_eq!(tile.size.width, gpui::px(172.));
+    cx.simulate_keystrokes("shift-f10");
+    accessible(&tree(cx), "MenuItem", "Copy path");
+    cx.simulate_keystrokes("escape");
+    click(cx, "gallery-tile-2");
+    assert_eq!(accessible(&tree(cx), "Tab", "One")["selected"], true);
+    cx.simulate_keystrokes("right");
+    accessible(&tree(cx), "Alert", "Couldn’t change the gallery selection.");
+    cx.simulate_keystrokes("escape");
+    assert_eq!(root.read_with(cx, |w, _| w.address()), terminal);
+    context(cx, "gallery");
+    accessible(&tree(cx), "MenuItem", "Show file");
+    sender.send_modify(|v| v.surfaces.selected = "plan".into());
+    cx.run_until_parked();
+    tree(cx);
+    assert!(cx.debug_bounds("gallery").is_none());
+    assert!(cx.debug_bounds("Show file").is_none());
+}

@@ -134,16 +134,18 @@ func (a *Assembly) OfferFor(raw, prompt string, view SessionView) (string, error
 		return "", err
 	}
 	if taken && a.events != nil {
-		a.events.AssemblyRequested(canonical)
+		a.events.AssemblyRequested(canonical, a.Pending)
 	}
 	return outcome, nil
 }
 
 // Create clones on the core's context, beside the starts, so Close cancels it
 // first rather than waiting out the clone.
-func (a *Assembly) Create(in *qroutonv1.DraftInput) error { return a.CreateFor(in, nil) }
+func (a *Assembly) Create(in *qroutonv1.DraftInput) error { return a.CreateFor(in, nil, a.Prompt()) }
 
-func (a *Assembly) CreateFor(in *qroutonv1.DraftInput, view SessionView) error {
+func (a *Assembly) Prompt() string { return a.offers.Prompt() }
+
+func (a *Assembly) CreateFor(in *qroutonv1.DraftInput, view SessionView, prompt string) error {
 	release, err := a.starts.track()
 	if err != nil {
 		return err
@@ -174,7 +176,7 @@ func (a *Assembly) CreateFor(in *qroutonv1.DraftInput, view SessionView) error {
 	slug := draft.Slug()
 	root, err := session.Create(a.startCtx, cfg, session.CreateRequest{
 		Name: draft.Name, Slug: slug, Description: draft.Description, Ticket: draft.Ticket,
-		InitialPrompt: a.offers.Prompt(), Prefix: draft.Prefix, Mode: mode, Runner: in.GetRunner(), Profile: in.GetProfile(),
+		InitialPrompt: prompt, Prefix: draft.Prefix, Mode: mode, Runner: in.GetRunner(), Profile: in.GetProfile(),
 		Repos: draft.Repos, Entropy: draft.Entropy,
 	}, progressTo(a.events, slug))
 	if a.startCtx.Err() != nil {
@@ -187,7 +189,7 @@ func (a *Assembly) CreateFor(in *qroutonv1.DraftInput, view SessionView) error {
 }
 
 func (a *Assembly) draft(in *qroutonv1.DraftInput) assembly.Draft {
-	return assembly.Draft{Name: in.GetName(), BranchDescription: in.GetBranchDescription(), Entropy: in.GetEntropy(),
+	return assembly.Draft{AllowEmpty: len(in.GetRepos()) == 0 && in.GetMode() != "", Name: in.GetName(), BranchDescription: in.GetBranchDescription(), Entropy: in.GetEntropy(),
 		Description: in.GetDescription(), Ticket: in.GetTicket(), Prefix: in.GetPrefix(),
 		Mode: session.SessionMode(in.GetMode()), Repos: a.repos.Select(in.GetRepos())}
 }

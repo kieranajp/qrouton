@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"runtime"
 	"strconv"
 	"strings"
 	"syscall"
@@ -335,8 +336,63 @@ func TestWindowReadyWritesOnlyTheLaunchersFile(t *testing.T) {
 	}
 }
 
-// Catches a failed window whose reason stays in its log, and one that wrote
-// nothing reported as if it had.
+// A stale file, replacement or live daemon must never satisfy a new window's wait.
+func TestGPUIReady(t *testing.T) {
+	dir := shortDir(t)
+	socket := filepath.Join(dir, "host.sock")
+	listen(t, socket)
+	listen(t, workbench.GRPCPath(socket))
+	log := filepath.Join(dir, "client.log")
+	if err := os.WriteFile(filepath.Join(dir, "window-stale"), []byte("failed: stale"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	for _, test := range []struct {
+		name, body string
+		want       error
+	}{
+		{"early exit", "exit 3", ErrWorkbenchExited},
+		{"symlink", `rm "$ready"; ln -s "$root/window-stale" "$ready"; sleep 3`, ErrWorkbenchNotReady},
+		{"replacement", `rm "$ready"; printf 1 > "$ready"; sleep 3`, ErrWorkbenchNotReady},
+		{"timeout", "sleep 3", ErrWorkbenchNotReady},
+		{"ready", `printf 1 > "$ready"; sleep .1`, nil},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			err := detachWindow(t.Context(), socket, os.Environ(), log, 350*time.Millisecond, func(name string) []string {
+				if filepath.Base(name) != name || !strings.HasPrefix(name, "window-") {
+					t.Fatalf("unsafe readiness name %q", name)
+				}
+				return []string{"/bin/sh", "-c", `root=$1; ready=$1/$2; ` + test.body, "sh", dir, name}
+			})
+			if !errors.Is(err, test.want) {
+				t.Fatalf("window = %v, want %v", err, test.want)
+			}
+			if err != nil && strings.Contains(err.Error(), log) {
+				t.Fatalf("referred to empty log: %v", err)
+			}
+			if !workbench.Answered(socket) || !workbench.Answered(workbench.GRPCPath(socket)) {
+				t.Fatal("daemon stopped")
+			}
+		})
+	}
+}
+
+func TestFullLogPreventsDaemonAndWindowSpawn(t *testing.T) {
+	if runtime.GOOS != "linux" {
+		t.Skip("requires /dev/full")
+	}
+	dir := shortDir(t)
+	socket := filepath.Join(dir, "host.sock")
+	missing := filepath.Join(dir, "no-such-binary")
+	for _, err := range []error{
+		Detach(context.Background(), []string{missing}, os.Environ(), socket, "/dev/full"),
+		DetachDesktop(t.Context(), missing, windowSpec(t, dir), os.Environ(), "/dev/full"),
+	} {
+		if !errors.Is(err, syscall.ENOSPC) {
+			t.Errorf("launch = %v, want full log before exec", err)
+		}
+	}
+}
+
 func TestDetachDesktopReturnsTheReasonAWindowGives(t *testing.T) {
 	dir := shortDir(t)
 	spec, log := windowSpec(t, dir), filepath.Join(dir, "window.log")
@@ -345,7 +401,7 @@ func TestDetachDesktopReturnsTheReasonAWindowGives(t *testing.T) {
 	if err == nil || err.Error() != "no route\nto forge" {
 		t.Fatalf("a window that gave its reason = %v", err)
 	}
-	err = DetachDesktop(t.Context(), windowBin(t, dir, "exit 1\n"), spec, os.Environ(), log)
+	err = DetachDesktop(t.Context(), windowBin(t, dir, "echo boom; exit 1\n"), spec, os.Environ(), log)
 	if !errors.Is(err, ErrWorkbenchExited) || !strings.Contains(err.Error(), log) {
 		t.Fatalf("a window that gave none = %v, want its log", err)
 	}

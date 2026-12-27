@@ -185,7 +185,7 @@ func indexProfile(profiles []config.RunnerProfile, id string) int {
 // save applies edit to the runner's profiles in config.json as written and in
 // the running config alike.
 func (p *Profiles) save(edit func([]config.RunnerProfile) []config.RunnerProfile, runner string) (*qroutonv1.ProfilesView, error) {
-	err := saveConfig(p.cfg, p.pinnedRoot, func(next, live *config.Config) {
+	err := saveConfig(p.cfg, p.pinnedRoot, func(next, live *config.Config) error {
 		for _, c := range []*config.Config{next, live} {
 			profiles := edit(slices.Clone(c.Profiles[runner]))
 			if c.Profiles == nil {
@@ -199,6 +199,7 @@ func (p *Profiles) save(edit func([]config.RunnerProfile) []config.RunnerProfile
 				c.Profiles = nil
 			}
 		}
+		return nil
 	}, p.reconfigure, nil)
 	if err != nil {
 		return nil, err

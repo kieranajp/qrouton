@@ -7,11 +7,13 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"slices"
 	"strings"
+	"syscall"
 	"time"
 
 	agentcmd "github.com/kieranajp/qrouton/cmd/agent"
@@ -50,7 +52,7 @@ func main() {
 
 func commandLine() *cli.App {
 	revision, modified := api.Revision()
-	return &cli.App{
+	app := &cli.App{
 		Name:        appName,
 		Usage:       appUsage,
 		Description: appDescription,
@@ -63,6 +65,8 @@ func commandLine() *cli.App {
 		Commands: []*cli.Command{possessCommand, internalCommand},
 		Action:   open,
 	}
+	configureDesktop(app)
+	return app
 }
 
 // internalCommand holds the commands qrouton starts itself with.
@@ -97,14 +101,37 @@ func open(c *cli.Context) error {
 	} else if arg != "" {
 		return fmt.Errorf(unknownCommandFormat, errUnknownCommand, arg)
 	}
-	if !hasWindow {
-		return errNoWindow
-	}
+	return openDesktop(c)
+}
+
+type startDesktop func(launch.WorkbenchSpec, []string) error
+
+func launchDesktop(c *cli.Context, start startDesktop) error {
 	reference, prompt, err := offeredTicket(c)
 	if err != nil {
 		return err
 	}
-	return workbench.WithLaunchLock(func() error { return openLocked(reference, prompt) })
+	err = workbench.WithLaunchLock(func() error { return openLocked(reference, prompt, start) })
+	return launchError(err)
+}
+
+func launchError(err error) error {
+	var path *os.PathError
+	if !errors.As(err, &path) {
+		return err
+	}
+	dir := filepath.Dir(path.Path)
+	if path.Op == "mkdir" {
+		dir = path.Path
+	}
+	switch {
+	case errors.Is(path, syscall.EDQUOT):
+		return &storageError{fmt.Sprintf(launchQuotaFormat, dir), err}
+	case errors.Is(path, syscall.ENOSPC):
+		return &storageError{fmt.Sprintf(launchFullFormat, dir), err}
+	default:
+		return err
+	}
 }
 
 // offeredTicket is the ticket this invocation is opening on, canonical and ready
@@ -127,7 +154,7 @@ func offeredTicket(c *cli.Context) (string, string, error) {
 	return canonical, prompt, nil
 }
 
-func openLocked(offered, prompt string) error {
+func openLocked(offered, prompt string, start startDesktop) error {
 	discovery, answer, err := takeRunning(offered != "", fromTerminal())
 	if err != nil {
 		return err
@@ -156,14 +183,14 @@ func openLocked(offered, prompt string) error {
 				return nil
 			}
 		}
-		return detachProcess(launch.WorkbenchSpec{Socket: socket, Runner: answer.Runner, Notices: answer.Notes}, os.Environ())
+		return start(launch.WorkbenchSpec{Socket: socket, Runner: answer.Runner, Notices: answer.Notes}, os.Environ())
 	}
 	spec, err := freshDaemon()
 	if err != nil {
 		return err
 	}
 	spec.Ticket, spec.TicketPrompt = offered, prompt
-	return detachProcess(spec, os.Environ())
+	return start(spec, os.Environ())
 }
 
 // takeRunning presents this launch to the daemon already running, if there is
@@ -186,10 +213,17 @@ func takeRunning(ticket, interactive bool) (workbench.Discovery, workbench.Launc
 	if answer.Replaced {
 		discovery = discoverProcess()
 	}
-	for _, note := range answer.Notes {
-		fmt.Fprintln(os.Stderr, logPrefix, note)
-	}
+	reportLaunchNotes(os.Stderr, answer.Notes)
 	return discovery, answer, nil
+}
+
+func reportLaunchNotes(out io.Writer, notes []string) {
+	for i, note := range notes {
+		if note == legacyOlderBuildNotice {
+			notes[i] = olderBuildNotice
+		}
+		fmt.Fprintln(out, logPrefix, notes[i])
+	}
 }
 
 // freshDaemon is a daemon to start where none is running.
@@ -249,6 +283,10 @@ func editorFor(cfg *config.Config) launch.EditorCommand {
 
 // The daemon and each window have separate process groups and readiness checks.
 func detach(spec launch.WorkbenchSpec, env []string) error {
+	return detachWith(spec, env, openWindow)
+}
+
+func detachWith(spec launch.WorkbenchSpec, env []string, window func(string, launch.WorkbenchSpec, []string) error) error {
 	bin, err := os.Executable()
 	if err != nil {
 		return err
@@ -263,7 +301,7 @@ func detach(spec launch.WorkbenchSpec, env []string) error {
 		}
 		spec.Daemon, spec.Ticket, spec.TicketPrompt = false, "", ""
 	}
-	return openWindow(bin, spec, env)
+	return window(bin, spec, env)
 }
 
 func startDaemon(bin string, spec launch.WorkbenchSpec, env []string) error {

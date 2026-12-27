@@ -90,3 +90,11 @@ export function dealt(html) {
     return { html: node.outerHTML, from: at.from, to: at.to };
   });
 }
+
+/** @param {string} text */
+export function outline(text) {
+  const tree = /** @type {any} */ (parser.parse(text));
+  return JSON.stringify(tree.children
+    .filter((node) => node.type === "heading" && node.depth <= 3)
+    .map((node) => [node.depth, plainText(node)]));
+}

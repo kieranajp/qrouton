@@ -430,7 +430,7 @@ func TestQueueOverflowImmediatelyEndsPendingCalls(t *testing.T) {
 	go func() { done <- (fileClient{r, t.Context(), sub}).OpenText("/x") }()
 	request := (<-sub.queue).GetCapabilityRequest()
 	for range queueSize + 1 {
-		h.AssemblyRequested("flood")
+		h.AssemblyRequested("flood", nil)
 	}
 	select {
 	case err := <-done:

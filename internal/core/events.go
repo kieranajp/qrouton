@@ -18,7 +18,7 @@ type Events interface {
 	TerminalExit(kind TerminalKind, id string, code int)
 	RepositoryRefresh(RefreshEvent)
 	AssemblyProgress(ProgressEvent)
-	AssemblyRequested(ticket string)
+	AssemblyRequested(ticket string, pending func() string)
 	OrgsChanged(orgs []string)
 	UIScale(scale int)
 }

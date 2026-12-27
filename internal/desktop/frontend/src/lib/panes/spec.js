@@ -36,10 +36,23 @@ export function readAnswer(first, rest, options) {
   return { letter: "", note: [first, rest].join("\n").trim() };
 }
 
-/** The first line matching Answer: ends the options, even inside an option Markdown reads as continuing.
- * @param {string[]} lines @param {number} from @param {number} to */
-function findAnswer(lines, from, to) {
-  for (let at = from + 1; at <= to; at++) if (ANSWER.test(lines[at - 1])) return at;
+/** @param {any[]} nodes */
+export function codeLines(nodes) {
+  const lines = new Set();
+  /** @param {any} node */
+  function visit(node) {
+    if (node.type === "code") {
+      for (let at = line(node); at <= node.position.end.line; at++) lines.add(at);
+    } else node.children?.forEach(visit);
+  }
+  nodes.forEach(visit);
+  return lines;
+}
+
+/** @param {string[]} lines @param {number} from @param {number} to @param {any[]} nodes */
+function findAnswer(lines, from, to, nodes) {
+  const literal = codeLines(nodes);
+  for (let at = from + 1; at <= to; at++) if (!literal.has(at) && ANSWER.test(lines[at - 1])) return at;
   return 0;
 }
 
@@ -83,7 +96,7 @@ const candidates = (lines, lists) =>
 /** @param {string[]} lines @param {any} heading @param {number} to @param {RegExpExecArray} named @param {any[]} nodes */
 function readQuestion(lines, heading, to, named, nodes) {
   const from = line(heading);
-  const answerAt = findAnswer(lines, from, to);
+  const answerAt = findAnswer(lines, from, to, nodes);
   const last = answerAt ? answerAt - 1 : to;
   const read = candidates(lines, nodes.filter((node) => node.type === "list"))
     .filter((item) => line(item) <= last)
@@ -171,7 +184,7 @@ function isNone(section) {
  * @param {string} text */
 export function parseSpec(text) {
   const { title, preamble, sections } = sliceSections(text);
-  const lines = text.split("\n");
+  const lines = text.split(/\r?\n/);
   const named = (name) => sections.find((section) => section.name.toLowerCase() === name);
   const found = named(OPEN) ?? null;
   const decisionsSection = named(DECISIONS) ?? null;
@@ -209,7 +222,7 @@ function labelledLines(label, choice, note, isChoice) {
   if (!text) return [choice ? `${label}: ${choice}` : `${label}:`];
   const body = text.split("\n");
   if (choice) return [`${label}: ${choice}`, ...body];
-  return isChoice(body[0].trim()) ? [`${label}:`, ...body] : [`${label}: ${body[0]}`, ...body.slice(1)];
+  return isChoice(body[0].trim()) || /^(```|~~~)/.test(body[0]) ? [`${label}:`, ...body] : [`${label}: ${body[0]}`, ...body.slice(1)];
 }
 
 /** A note that would read back as a choice starts on the line below the label.
@@ -218,14 +231,15 @@ function labelledLines(label, choice, note, isChoice) {
  * @param {{choice: string, note: string}} value */
 export function spliceLabelled(text, { label, isChoice, block, written }, { choice, note }) {
   const lines = text.split("\n");
-  const next = labelledLines(label, choice, note, isChoice);
+  const newline = text.includes("\r\n") ? "\r\n" : "\n";
+  const next = labelledLines(label, choice, note, isChoice).join(newline);
+  const to = written?.to ?? lastFilled(lines, block.from, block.to);
+  const ending = lines[to - 1].endsWith("\r") ? "\r" : "";
   if (written) {
-    lines.splice(written.from - 1, written.to - written.from + 1, ...next);
-    return lines.join("\n");
+    lines.splice(written.from - 1, to - written.from + 1, next + ending);
+  } else {
+    lines[to - 1] = lines[to - 1].replace(/\r$/, "") + newline + newline + next + ending;
   }
-  const after = lastFilled(lines, block.from, block.to);
-  const blankAfter = lines[after] !== undefined && !lines[after].trim();
-  lines.splice(after, 0, "", ...next, ...(blankAfter ? [] : [""]));
   return lines.join("\n");
 }
 

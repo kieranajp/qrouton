@@ -1,6 +1,6 @@
 import { AUDIT_HEADINGS } from "../bridge/generated.js";
 import { plainText, sliceSections } from "./sections.js";
-import { lastFilled, spliceLabelled } from "./spec.js";
+import { codeLines, lastFilled, spliceLabelled } from "./spec.js";
 
 export const TELLS = [AUDIT_HEADINGS.DUPLICATED, AUDIT_HEADINGS.DEAD, AUDIT_HEADINGS.HOMEGROWN, AUDIT_HEADINGS.VOLKSWAGEN];
 export const CHOICES = ["accept", "reject", "defer"];
@@ -42,19 +42,19 @@ export function readTriage(first, rest) {
 /** @param {any} node */
 const line = (node) => node.position?.start?.line ?? 0;
 
-/** @param {string[]} lines @param {number} from @param {number} to @param {string} section @param {RegExpExecArray} named */
-function readFinding(lines, from, to, section, named) {
+/** @param {string[]} lines @param {number} from @param {number} to @param {string} section @param {RegExpExecArray} named @param {Set<number>} literal */
+function readFinding(lines, from, to, section, named, literal) {
   /** @type {Record<string, string>} */
   const raw = {};
   let field = "";
   let triageAt = 0;
   for (let at = from + 1; at <= to; at++) {
     const source = lines[at - 1];
-    if (TRIAGE.test(source)) {
+    if (!literal.has(at) && TRIAGE.test(source)) {
       triageAt = at;
       break;
     }
-    const opened = FIELD.exec(source);
+    const opened = literal.has(at) ? null : FIELD.exec(source);
     if (opened) {
       field = KEYS[opened[1]];
       raw[field] = opened[2];
@@ -92,7 +92,7 @@ function readFinding(lines, from, to, section, named) {
  * @param {string} text @param {string[] | null} [chosen] */
 export function parseAudit(text, chosen = null) {
   const { title, preamble, sections } = sliceSections(text);
-  const lines = text.split("\n");
+  const lines = text.split(/\r?\n/);
   const same = (a) => (b) => a.toLowerCase() === b.toLowerCase();
   const tellOf = (name) => TELLS.find(same(name));
   const picked = chosen ?? [...new Set(sections.map((section) => tellOf(section.name)).filter(Boolean))];
@@ -106,13 +106,14 @@ export function parseAudit(text, chosen = null) {
   for (const section of sections) {
     const tell = chosenOf(section.name);
     if (!tell || found.has(tell)) continue;
+    const literal = codeLines(section.nodes);
     const heads = section.nodes.filter((node) => node.type === "heading" && node.depth === 3);
     let count = 0;
     heads.forEach((heading, at) => {
       const named = FINDING.exec(plainText(heading).trim());
       if (!named) return;
       const to = heads[at + 1] ? line(heads[at + 1]) - 1 : section.to;
-      findings.push(readFinding(lines, line(heading), to, tell, named));
+      findings.push(readFinding(lines, line(heading), to, tell, named, literal));
       count++;
     });
     found.set(tell, { name: tell, from: section.from, to: section.to, count });

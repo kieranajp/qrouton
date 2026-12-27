@@ -131,6 +131,10 @@ func TestEveryExpectedSetupRefusalArrivesWithItsReason(t *testing.T) {
 	path := os.Getenv("PATH")
 	t.Setenv("PATH", t.TempDir())
 	t.Setenv("GITHUB_TOKEN", "")
+	seed, err := assembler.Begin(ctx, &qroutonv1.AssemblyServiceBeginRequest{})
+	if err != nil {
+		t.Fatal(err)
+	}
 	signedOut := refusal(assembler.Fetch(ctx, &qroutonv1.AssemblyServiceFetchRequest{Url: "https://github.com/acme/api/issues/42"}))
 	t.Setenv("PATH", path)
 	for _, tc := range []struct {
@@ -142,7 +146,7 @@ func TestEveryExpectedSetupRefusalArrivesWithItsReason(t *testing.T) {
 	}{
 		{"Assembly.Runners with no launcher", refusal(assembler.Runners(ctx, &qroutonv1.AssemblyServiceRunnersRequest{})),
 			codes.Internal, "NO_AGENT_COMMAND", core.ErrNoAgentCommand},
-		{"Assembly.Create with no editing repository", refusal(assembler.Create(ctx, &qroutonv1.AssemblyServiceCreateRequest{Draft: &qroutonv1.DraftInput{Name: "Tidy"}})),
+		{"Assembly.Create with no editing repository", refusal(assembler.Create(ctx, &qroutonv1.AssemblyServiceCreateRequest{Draft: &qroutonv1.DraftInput{Name: "Tidy", Entropy: seed.GetSeed().GetEntropy()}})),
 			codes.InvalidArgument, "DRAFT_REFUSED", core.ErrDraftRefused},
 		{"Assembly.Fetch of no ticket", refusal(assembler.Fetch(ctx, &qroutonv1.AssemblyServiceFetchRequest{Url: "not a ticket"})),
 			codes.InvalidArgument, "TICKET_UNSUPPORTED", ticket.ErrUnsupportedProvider},
@@ -150,11 +154,11 @@ func TestEveryExpectedSetupRefusalArrivesWithItsReason(t *testing.T) {
 			codes.FailedPrecondition, "GITHUB_NO_TOKEN", github.ErrNoToken},
 		{"Settings.AdjustUIScale sideways", refusal(settings.AdjustUIScale(ctx, &qroutonv1.SettingsServiceAdjustUIScaleRequest{Action: "sideways"})),
 			codes.InvalidArgument, "UI_SCALE_ACTION", core.ErrUIScaleAction},
-		{"Settings.Save with no owners", refusal(settings.Save(ctx, &qroutonv1.SettingsServiceSaveRequest{Input: &qroutonv1.SettingsInput{Root: t.TempDir()}})),
+		{"Settings.Save with blank owners", refusal(settings.Save(ctx, &qroutonv1.SettingsServiceSaveRequest{Input: &qroutonv1.SettingsInput{Orgs: []string{" "}, Root: t.TempDir()}})),
 			codes.InvalidArgument, "SETTINGS_REFUSED", core.ErrSettingsRefused},
 		{"Settings.Relaunch with no relauncher", refusal(settings.Relaunch(ctx, &qroutonv1.SettingsServiceRelaunchRequest{})),
 			codes.Internal, "NO_RELAUNCH", core.ErrNoRelaunch},
-		{"FirstRun.Save with no owners", refusal(firstRun.Save(ctx, &qroutonv1.FirstRunServiceSaveRequest{Input: &qroutonv1.FirstRunInput{Root: t.TempDir()}})),
+		{"FirstRun.Save with blank owners", refusal(firstRun.Save(ctx, &qroutonv1.FirstRunServiceSaveRequest{Input: &qroutonv1.FirstRunInput{Orgs: []string{" "}, Root: t.TempDir()}})),
 			codes.InvalidArgument, "SETTINGS_REFUSED", core.ErrSettingsRefused},
 		{"Profiles.Rename of a gone profile", refusal(profiles.Rename(ctx, &qroutonv1.ProfileServiceRenameRequest{Runner: "claude", Id: "ghost", Label: "Ghost"})),
 			codes.FailedPrecondition, "PROFILE_MISSING", core.ErrProfileMissing},

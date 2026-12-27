@@ -16,6 +16,7 @@ import (
 
 var (
 	ErrSocketDirectory  = errors.New("the workbench socket needs an absolute path in a private directory owned by this user")
+	ErrOtherDraft       = errors.New("finish the new session draft in the other window first")
 	ErrNoClient         = errors.New("this call carries no client id from Hello")
 	ErrStreamReplaced   = errors.New("another subscription replaced this event stream")
 	ErrSubscriberBehind = errors.New("this subscriber fell too far behind the event stream; subscribe again")
@@ -65,7 +66,9 @@ var wireErrors = []struct {
 	{core.ErrGroupNotDrained, codes.Aborted, "GROUP_NOT_DRAINED"},
 	{core.ErrNoEditorCommand, codes.FailedPrecondition, "NO_EDITOR_COMMAND"},
 	{core.ErrNoViewport, codes.FailedPrecondition, "NO_VIEWPORT"},
+	{core.ErrAnswerTooLarge, codes.ResourceExhausted, "ANSWER_TOO_LARGE"},
 	{core.ErrDocumentChanged, codes.Aborted, "DOCUMENT_CHANGED"},
+	{core.ErrSettingsChanged, codes.Aborted, "SETTINGS_CHANGED"},
 	{core.ErrWrongSend, codes.InvalidArgument, "WRONG_SEND"},
 	{core.ErrBugReportStale, codes.FailedPrecondition, "BUG_REPORT_STALE"},
 	{core.ErrNoSession, codes.FailedPrecondition, "NO_SESSION"},
@@ -98,6 +101,8 @@ var wireErrors = []struct {
 	{core.ErrUIScaleAction, codes.InvalidArgument, "UI_SCALE_ACTION"},
 	{core.ErrAddRunning, codes.FailedPrecondition, "ADD_RUNNING"},
 	{core.ErrAddCancelled, codes.Aborted, "ADD_CANCELLED"},
+	{ErrOtherDraft, codes.FailedPrecondition, "OTHER_DRAFT"},
+	{core.ErrMissingHandoff, codes.FailedPrecondition, "MISSING_HANDOFF"},
 	{core.ErrPickerStale, codes.FailedPrecondition, "PICKER_STALE"},
 	{core.ErrNoSessionShown, codes.FailedPrecondition, "NO_SESSION_SHOWN"},
 	{core.ErrProfileMissing, codes.FailedPrecondition, "PROFILE_MISSING"},

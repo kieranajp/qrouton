@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -93,31 +94,48 @@ func Detach(ctx context.Context, argv, env []string, socket, log string) error {
 	return detach(ctx, argv, env, socket, log, readyTimeout, readyInterval, workbench.Published)
 }
 
-// DetachDesktop waits for this window. A daemon can have answered for days
-// before the new client even tries to attach. Ending ctx ends the window too.
+// Cancelling a pending launch ends the window and its SSH process together.
 func DetachDesktop(ctx context.Context, bin string, spec WorkbenchSpec, env []string, log string) error {
 	limit := readyTimeout
 	if spec.Host != "" {
 		limit = hostTimeout
 	}
-	file, err := os.CreateTemp(filepath.Dir(spec.Socket), "window-")
+	return detachWindow(ctx, spec.Socket, env, log, limit, func(ready string) []string {
+		spec.Ready = ready
+		return WorkbenchArgv(bin, spec)
+	})
+}
+
+func detachWindow(ctx context.Context, socket string, env []string, log string, timeout time.Duration, argv func(string) []string) error {
+	file, err := os.CreateTemp(filepath.Dir(socket), "window-")
 	if err != nil {
 		return err
 	}
 	defer os.Remove(file.Name())
-	if err := file.Close(); err != nil {
+	defer file.Close()
+	if err := checkWritable(file); err != nil {
 		return err
 	}
-	spec.Ready = filepath.Base(file.Name())
-	err = detach(ctx, WorkbenchArgv(bin, spec), env, file.Name(), log, limit, readyInterval, func(path string) bool {
-		info, err := os.Stat(path)
-		return err == nil && info.Size() > 0
+	name := filepath.Base(file.Name())
+	err = detach(ctx, argv(name), env, file.Name(), log, timeout, readyInterval, func(path string) bool {
+		info, err := file.Stat()
+		if err != nil || info.Size() == 0 {
+			return false
+		}
+		current, err := os.Lstat(path)
+		return err == nil && os.SameFile(info, current)
 	})
-	// A window that gave its reason may have exited before that was seen.
-	if answer, _ := os.ReadFile(file.Name()); strings.HasPrefix(string(answer), windowFailed) {
+	if err != nil {
+		return err
+	}
+	answer, err := io.ReadAll(file)
+	if err != nil {
+		return err
+	}
+	if strings.HasPrefix(string(answer), windowFailed) {
 		return errors.New(strings.TrimPrefix(string(answer), windowFailed))
 	}
-	return err
+	return nil
 }
 
 // WindowReady acknowledges the launcher's one-use file in the socket directory.
@@ -144,6 +162,24 @@ func (s WorkbenchSpec) answer(text string) error {
 	return err
 }
 
+// Creating an empty file can succeed even when quota prevents the first write.
+func checkWritable(file *os.File) error {
+	if _, err := file.WriteAt([]byte{0}, 0); err != nil {
+		return err
+	}
+	return file.Truncate(0)
+}
+
+func probeLogDirectory(log string) error {
+	file, err := os.CreateTemp(filepath.Dir(log), ".probe-")
+	if err != nil {
+		return err
+	}
+	defer os.Remove(file.Name())
+	defer file.Close()
+	return checkWritable(file)
+}
+
 func detach(ctx context.Context, argv, env []string, socket, log string, timeout, interval time.Duration,
 	ready func(string) bool,
 ) error {
@@ -155,6 +191,10 @@ func detach(ctx context.Context, argv, env []string, socket, log string, timeout
 		return err
 	}
 	defer file.Close()
+
+	if err := checkWritable(file); err != nil {
+		return err
+	}
 
 	cmd := exec.Command(argv[0], argv[1:]...)
 	cmd.Env = env
@@ -177,6 +217,16 @@ func detach(ctx context.Context, argv, env []string, socket, log string, timeout
 		// id is the kernel's to hand to somebody else, so only a live one is signalled.
 		if cmd.Process != nil && !reaped.Load() {
 			killProcessGroup(cmd.Process.Pid)
+		}
+		info, statErr := file.Stat()
+		if statErr != nil {
+			return err
+		}
+		if info.Size() == 0 {
+			if probe := probeLogDirectory(log); errors.Is(probe, syscall.ENOSPC) || errors.Is(probe, syscall.EDQUOT) {
+				return errors.Join(err, probe)
+			}
+			return err
 		}
 		return fmt.Errorf(workbenchFailureFormat, err, log)
 	}
@@ -202,6 +252,9 @@ func waitReady(ctx context.Context, socket string, exited <-chan error, timeout,
 		}
 		select {
 		case err := <-exited:
+			if ready(socket) {
+				return nil
+			}
 			if err == nil {
 				return ErrWorkbenchExited
 			}

@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"sort"
+	"sync"
 	"time"
 
 	"github.com/kieranajp/qrouton/internal/kinds"
@@ -54,6 +55,8 @@ type ViewportReport struct {
 }
 
 type documents struct {
+	// Keep changes and their pushes in the same order without holding the registry during delivery.
+	publish  sync.Mutex
 	events   Events
 	registry *registry
 }
@@ -185,6 +188,8 @@ func (d *documents) follow(ctx context.Context) {
 // sequence, so the epoch is reused and the sequence left where it is. Bumping
 // either would fence off reports the page is still entitled to send.
 func (d *documents) rescan() {
+	d.publish.Lock()
+	defer d.publish.Unlock()
 	type push struct {
 		id  string
 		doc Document

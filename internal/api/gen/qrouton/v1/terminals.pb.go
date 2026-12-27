@@ -1064,7 +1064,8 @@ type TerminalOutput struct {
 	// live output that skips bytes the client never got.
 	Reset_   bool   `protobuf:"varint,8,opt,name=reset,proto3" json:"reset,omitempty"`
 	Lifetime string `protobuf:"bytes,9,opt,name=lifetime,proto3" json:"lifetime,omitempty"`
-	// What to draw before a replay's data, to restore modes set before it began.
+	// Apply silently before replay or live reset data. On a live reset an empty
+	// string means all tracked modes are off. Absence means unknown.
 	Modes         *string `protobuf:"bytes,10,opt,name=modes,proto3,oneof" json:"modes,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache

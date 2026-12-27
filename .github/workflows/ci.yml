@@ -125,13 +125,48 @@ jobs:
             ~/.cargo/registry/cache/
             ~/.cargo/git/db/
             probe/target/
-          key: cargo-probe-${{ runner.os }}-${{ hashFiles('probe/Cargo.lock') }}-${{ hashFiles('probe/src/**', 'probe/build.rs', 'proto/**') }}
+          key: cargo-probe-${{ runner.os }}-${{ hashFiles('probe/Cargo.lock') }}-${{ hashFiles('probe/src/**', 'rpc-rs/**', 'proto/**') }}
           restore-keys: |
             cargo-probe-${{ runner.os }}-${{ hashFiles('probe/Cargo.lock') }}-
             cargo-probe-${{ runner.os }}-
       - run: make front
       - run: go test -race ./... && go vet ./... && go build -o qrouton .
       - run: make probe-check
+
+  gpui:
+    if: github.event_name != 'workflow_dispatch'
+    runs-on: ubuntu-24.04
+    env:
+      CARGO_INCREMENTAL: '0'
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: internal/desktop/frontend/package-lock.json
+      - uses: ./.github/actions/setup-linux
+        with:
+          wails: 'false'
+          extra-packages: >-
+            protobuf-compiler libprotobuf-dev fonts-dejavu-core libfontconfig1-dev
+            libxcb1-dev
+            libxkbcommon-dev libxkbcommon-x11-dev libwayland-dev libvulkan-dev
+      - run: rustup show active-toolchain
+        working-directory: desktop
+      - uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry/index/
+            ~/.cargo/registry/cache/
+            desktop/target/
+          key: cargo-gpui-${{ runner.os }}-${{ hashFiles('desktop/rust-toolchain.toml', 'desktop/Cargo.lock') }}
+      - run: make gpui-check
 
   # No setup-linux here, so nothing on the machine could satisfy a link to GTK.
   headless:

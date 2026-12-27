@@ -1,7 +1,7 @@
 <script>
   import CapsLabel from "../core/CapsLabel.svelte";
 
-  /** @type {{text: string, label: string, disabled?: boolean, onNote?: (text: string) => void, onCommit?: () => void}} */
+  /** @type {{text: string, label: string, disabled?: boolean, onNote?: (text: string) => void, onCommit?: (explicit: boolean) => void}} */
   let { text, label, disabled = false, onNote, onCommit } = $props();
 </script>
 
@@ -12,11 +12,11 @@
     value={text}
     {disabled}
     oninput={(event) => onNote?.(event.currentTarget.value)}
-    onblur={() => onCommit?.()}
+    onblur={() => onCommit?.(false)}
     onkeydown={(event) => {
       if (event.key === "Enter" && (event.metaKey || event.ctrlKey)) {
         event.preventDefault();
-        onCommit?.();
+        onCommit?.(true);
       }
     }}></textarea>
 </label>

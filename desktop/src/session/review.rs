@@ -1,0 +1,504 @@
+use super::{Action, Commands, View, bounded, terminals::TerminalRpc};
+use crate::{
+    artifacts::{Artifact, Kind},
+    terminal::Target,
+};
+use qrouton_rpc::{
+    Connection, MAX_MESSAGE,
+    v1::{self, window_service_client::WindowServiceClient},
+};
+use tokio::{
+    sync::oneshot,
+    task::{JoinHandle, JoinSet},
+};
+use tonic::Status;
+
+pub enum Review {
+    Save(String),
+    Send(Target),
+}
+pub type Receipt = Result<Option<String>, Status>;
+
+pub struct Request {
+    id: String,
+    hash: String,
+    source: String,
+    reply: oneshot::Sender<Receipt>,
+}
+impl Commands {
+    pub fn review(&self, view: &View, id: &str, action: Review) -> oneshot::Receiver<Receipt> {
+        let (reply, receiver) = oneshot::channel();
+        if let Some(doc) = view.documents.get(id) {
+            self.send(
+                view,
+                Action::Review(
+                    Request {
+                        id: id.into(),
+                        hash: doc.hash.clone(),
+                        source: doc.source.clone(),
+                        reply,
+                    },
+                    action,
+                ),
+            );
+        }
+        receiver
+    }
+}
+
+pub(super) struct Completed {
+    pub id: String,
+    pub submitted: Option<std::sync::Arc<v1::Document>>,
+    pub fresh: Option<v1::Document>,
+    result: Receipt,
+    reply: oneshot::Sender<Receipt>,
+}
+
+impl Completed {
+    pub fn finish(self) {
+        let _ = self.reply.send(self.result);
+    }
+}
+
+impl Request {
+    fn document<'a>(&self, view: &'a View) -> Option<&'a std::sync::Arc<v1::Document>> {
+        view.documents.get(&self.id).filter(|d| {
+            d.hash == self.hash
+                && !d.hash.is_empty()
+                && d.source == self.source
+                && !d.source.is_empty()
+                && view.selected_tab() == Some(self.id.as_str())
+        })
+    }
+
+    pub(super) fn save(
+        self,
+        conn: &Connection,
+        view: &View,
+        text: String,
+        tasks: &mut JoinSet<Completed>,
+    ) {
+        let Some(doc) = self.document(view).cloned() else {
+            return;
+        };
+        let identity = conn.identity.clone();
+        let mut api =
+            WindowServiceClient::new(conn.channel.clone()).max_decoding_message_size(MAX_MESSAGE);
+        tasks.spawn(async move {
+            let window_id = self.id.clone();
+            let fresh;
+            let req = identity.request(v1::WindowServiceSaveAnswersRequest {
+                window_id: window_id.clone(),
+                hash: self.hash.clone(),
+                text: text.clone(),
+            });
+            let result = match bounded(api.save_answers(req)).await {
+                Ok(saved) => {
+                    let hash = saved.into_inner().hash;
+                    fresh = Some(v1::Document {
+                        text,
+                        hash: hash.clone(),
+                        ..doc.as_ref().clone()
+                    });
+                    Ok(Some(hash))
+                }
+                Err(error) => {
+                    fresh =
+                        bounded(api.content(
+                            identity.request(v1::WindowServiceContentRequest { window_id }),
+                        ))
+                        .await
+                        .ok()
+                        .and_then(|r| r.into_inner().document);
+                    Err(error)
+                }
+            };
+            Completed {
+                id: self.id,
+                submitted: result.is_ok().then_some(doc),
+                fresh,
+                result,
+                reply: self.reply,
+            }
+        });
+    }
+
+    pub(super) fn eligible(&self, view: &View) -> bool {
+        !self.reply.is_closed()
+            && self
+                .document(view)
+                .is_some_and(|doc| Artifact::parse(doc).can_send())
+    }
+
+    pub(super) fn dispatch(
+        self,
+        conn: &impl TerminalRpc,
+        view: &View,
+        target: Target,
+    ) -> Option<JoinHandle<Result<(), Status>>> {
+        if target.generation == 0 || view.conversation() != Some(&target) || self.reply.is_closed()
+        {
+            return None;
+        }
+        let artifact = Artifact::parse(self.document(view)?);
+        let Some(kind) = artifact.kind.filter(|_| artifact.can_send()) else {
+            let _ = self.reply.send(Err(Status::failed_precondition(
+                "No saved decisions to send.",
+            )));
+            return None;
+        };
+        let rpc = conn.send(self.id, target, kind);
+        Some(tokio::spawn(async move {
+            let result = bounded(rpc).await;
+            let _ = self.reply.send(result.clone().map(|_| None));
+            result
+        }))
+    }
+}
+
+pub(super) fn send(
+    conn: &Connection,
+    window_id: String,
+    target: Target,
+    kind: Kind,
+) -> impl Future<Output = Result<(), Status>> + Send + 'static {
+    let identity = conn.identity.clone();
+    let mut api = WindowServiceClient::new(conn.channel.clone());
+    async move {
+        let Target {
+            id: terminal_id,
+            lifetime,
+            generation,
+            ..
+        } = target;
+        match kind {
+            Kind::Spec => api
+                .send_spec_answers(identity.request(v1::WindowServiceSendSpecAnswersRequest {
+                    window_id,
+                    terminal_id,
+                    lifetime,
+                    generation,
+                }))
+                .await
+                .map(|_| ()),
+            Kind::Audit => api
+                .send_audit_triage(identity.request(v1::WindowServiceSendAuditTriageRequest {
+                    window_id,
+                    terminal_id,
+                    lifetime,
+                    generation,
+                }))
+                .await
+                .map(|_| ()),
+            Kind::Todo => api
+                .send_todo_update(identity.request(v1::WindowServiceSendTodoUpdateRequest {
+                    window_id,
+                    terminal_id,
+                    lifetime,
+                    generation,
+                }))
+                .await
+                .map(|_| ()),
+            _ => unreachable!(),
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{
+        session::{Command, Mode, State, channels},
+        window::Workbench,
+    };
+    use gpui::{Entity, EntityInputHandler, TestAppContext, VisualTestContext, px, size};
+    use std::{path::PathBuf, sync::Arc};
+    use tokio::sync::{mpsc, watch};
+
+    struct ReviewWindow<'a> {
+        root: Entity<Workbench>,
+        cx: &'a mut VisualTestContext,
+        updates: watch::Sender<Arc<View>>,
+        sent: mpsc::Receiver<Command>,
+    }
+    const TASKS: &str = "# Ship\n\n## Deploy\n- [ ] First\n- [ ] Next\n";
+
+    impl<'a> ReviewWindow<'a> {
+        fn open(cx: &'a mut TestAppContext) -> Self {
+            let (mut commands, _, _task) = channels(PathBuf::new().into(), Mode::Fixture);
+            let (actions, sent) = mpsc::channel(32);
+            commands.actions = actions;
+            let mut view = View {
+                status: State::Connected,
+                ..Default::default()
+            };
+            view.chrome.slug = "first".into();
+            view.surfaces.tabs.push(v1::Tab {
+                id: "work".into(),
+                kind: "document".into(),
+                ..Default::default()
+            });
+            view.documents.insert(
+                "work".into(),
+                v1::Document {
+                    text: TASKS.into(),
+                    kind: Some("TODO".into()),
+                    format: "markdown".into(),
+                    source: "tasks.md".into(),
+                    hash: "old".into(),
+                    ..Default::default()
+                }
+                .into(),
+            );
+            let (updates, rx) = watch::channel(Arc::new(view));
+            let (root, cx) =
+                cx.add_window_view(|window, cx| Workbench::new(commands, rx, window, cx));
+            cx.simulate_resize(size(px(1440.), px(900.)));
+            Self {
+                root,
+                cx,
+                updates,
+                sent,
+            }
+        }
+        fn click(&mut self, selector: &'static str) {
+            self.cx.run_until_parked();
+            self.cx.update(|window, cx| window.draw(cx).clear(cx));
+            let at = self
+                .cx
+                .debug_bounds(selector)
+                .unwrap_or_else(|| panic!("missing {selector}"))
+                .center();
+            self.cx.simulate_click(at, Default::default());
+        }
+        fn save(&mut self) -> Option<(Request, String)> {
+            self.cx.run_until_parked();
+            while let Ok(command) = self.sent.try_recv() {
+                match command.action {
+                    Action::Review(request, Review::Save(text)) => return Some((request, text)),
+                    Action::Viewport(..) => (),
+                    _ => panic!("only saves and viewport reports are allowed"),
+                }
+            }
+            None
+        }
+        fn push(&mut self, hash: &str, text: &str) {
+            self.updates.send_modify(|v| {
+                let d = Arc::make_mut(Arc::make_mut(v).documents.get_mut("work").unwrap());
+                d.hash = hash.into();
+                d.text = text.into();
+            });
+            self.cx.run_until_parked();
+        }
+        fn visible_lines(&mut self) -> Vec<v1::LineInterval> {
+            self.cx.update(|window, cx| window.draw(cx).clear(cx));
+            let mut visible = Vec::new();
+            while let Ok(command) = self.sent.try_recv() {
+                if let Action::Viewport(_, report) = command.action {
+                    visible = report.intervals;
+                }
+            }
+            visible
+        }
+        fn note(&mut self) -> String {
+            self.click("review-note");
+            self.root.read_with(self.cx, |w, _| w.query().into())
+        }
+    }
+
+    #[gpui::test]
+    fn hidden_reader_stops_reporting_and_returning_republishes_its_visible_lines(
+        cx: &mut TestAppContext,
+    ) {
+        let mut w = ReviewWindow::open(cx);
+        w.push("first", TASKS);
+        assert!(!w.visible_lines().is_empty());
+        w.updates
+            .send_modify(|v| Arc::make_mut(v).surfaces.tabs[0].kind = "overview".into());
+        w.push("changed", TASKS);
+        assert!(w.visible_lines().is_empty());
+        w.updates
+            .send_modify(|v| Arc::make_mut(v).surfaces.tabs[0].kind = "document".into());
+        w.cx.run_until_parked();
+        assert!(!w.visible_lines().is_empty());
+    }
+
+    #[gpui::test]
+    fn reader_reports_visible_prose_but_excludes_a_section_when_only_its_gap_fits(
+        cx: &mut TestAppContext,
+    ) {
+        let mut w = ReviewWindow::open(cx);
+        w.updates.send_modify(|v| {
+            let doc = Arc::make_mut(Arc::make_mut(v).documents.get_mut("work").unwrap());
+            doc.kind = None;
+        });
+        w.push("short", "Intro\n\n## Next\n\nDetails");
+        w.cx.simulate_resize(size(px(540.), px(300.)));
+        w.cx.run_until_parked();
+        assert_eq!(w.visible_lines(), [v1::LineInterval { line: 1, to: 1 }]);
+        w.cx.simulate_resize(size(px(540.), px(900.)));
+        w.cx.run_until_parked();
+        assert!(w.visible_lines().iter().any(|r| r.line == 3));
+    }
+
+    #[gpui::test]
+    fn audit_disclosure_reports_no_hidden_lines_and_pointing_at_triage_reveals_reasons(
+        cx: &mut TestAppContext,
+    ) {
+        let mut w = ReviewWindow::open(cx);
+        let audit =
+            "## Duplicated\n### F8 — Retry\nImpact: high\nEvidence: Same check\nTriage: accept";
+        let updates = w.updates.clone();
+        let point = |line| {
+            updates.send_modify(|v| {
+                let d = Arc::make_mut(Arc::make_mut(v).documents.get_mut("work").unwrap());
+                d.kind = Some("AUDIT".into());
+                d.tells = vec!["Duplicated".into()];
+                d.hash = "audit".into();
+                d.text = audit.into();
+                d.line = line;
+            });
+        };
+        point(2);
+        w.cx.run_until_parked();
+        let hidden = w.visible_lines();
+        assert!(
+            hidden.iter().any(|r| r.line == 4 && r.to == 4),
+            "{hidden:?}"
+        );
+        point(5);
+        w.cx.run_until_parked();
+        let visible = w.visible_lines();
+        assert!(
+            visible.iter().any(|r| r.line <= 3 && r.to == 5),
+            "{visible:?}"
+        );
+    }
+
+    #[gpui::test]
+    fn repeated_run_fields_report_only_the_commands_visible_in_a_tall_card(
+        cx: &mut TestAppContext,
+    ) {
+        let mut w = ReviewWindow::open(cx);
+        let mut text = String::from("- [ ] Deploy\n");
+        for i in 1..=40 {
+            text.push_str(&format!("  - Run: `step {i}`\n"));
+        }
+        w.push("tall", &text);
+        let visible = w.visible_lines();
+        assert!(
+            visible.iter().any(|r| r.line <= 2 && r.to >= 3),
+            "{visible:?}"
+        );
+        assert!(visible.iter().all(|r| r.to < 41), "{visible:?}");
+    }
+
+    #[gpui::test]
+    fn one_click_saves_note_with_decision_once_and_retries_before_advancing(
+        cx: &mut TestAppContext,
+    ) {
+        let mut w = ReviewWindow::open(cx);
+        w.note();
+        w.cx.simulate_keystrokes("n o w");
+        assert!(w.save().is_none());
+        w.click("done");
+        let (first, text) = w.save().unwrap();
+        assert_eq!(text, TASKS.replace("[ ] First", "[x] First — now"));
+        assert!(w.save().is_none());
+        first.reply.send(Err(Status::unavailable("retry"))).unwrap();
+        w.click("save-review");
+        let (second, retried) = w.save().unwrap();
+        assert_eq!(retried, text);
+        w.push("mine", &retried);
+        assert!(w.save().is_none());
+        second.reply.send(Ok(Some("mine".into()))).unwrap();
+        assert_eq!(w.note(), "");
+        w.cx.simulate_keystrokes("n escape");
+        let (_, text) = w.save().unwrap();
+        assert!(text.contains("Next — n"));
+        assert!(w.save().is_none());
+    }
+
+    #[gpui::test]
+    fn rapid_reopen_waits_for_the_acknowledged_base_and_preserves_later_typing(
+        cx: &mut TestAppContext,
+    ) {
+        let mut w = ReviewWindow::open(cx);
+        w.click("done");
+        let (first, done) = w.save().unwrap();
+        w.click("open");
+        w.note();
+        w.cx.simulate_keystrokes("l a");
+        assert!(w.save().is_none());
+        first.reply.send(Ok(Some("mine".into()))).unwrap();
+        assert!(w.save().is_none());
+        w.push("mine", &done);
+        let (second, reopened) = w.save().unwrap();
+        assert_eq!(second.hash, "mine");
+        assert_eq!(reopened, TASKS);
+
+        w.push("old", &reopened);
+        w.cx.simulate_keystrokes("t e");
+        second.reply.send(Ok(Some("old".into()))).unwrap();
+        assert!(w.save().is_none());
+        w.cx.simulate_keystrokes("escape");
+        let (third, blurred) = w.save().unwrap();
+        assert_eq!(third.hash, "old");
+        assert_eq!(blurred, TASKS.replace("First", "First — late"));
+        w.push("note", &blurred);
+        third.reply.send(Ok(Some("note".into()))).unwrap();
+        assert_eq!(w.note(), "late");
+        assert!(w.save().is_none());
+    }
+
+    #[gpui::test]
+    fn a_replaced_document_cannot_save_preedit_or_receive_the_late_blur(cx: &mut TestAppContext) {
+        let mut w = ReviewWindow::open(cx);
+        w.note();
+        w.cx.simulate_keystrokes("a");
+        w.cx.update(|window, cx| {
+            w.root.update(cx, |w, cx| {
+                w.replace_and_mark_text_in_range(None, "候", None, window, cx)
+            })
+        });
+        assert!(w.save().is_none());
+        w.push("external", &TASKS.replace("First", "Removed"));
+        assert!(w.save().is_none());
+        w.cx.simulate_keystrokes("escape");
+        w.click("copy-draft");
+        assert_eq!(
+            w.cx.read_from_clipboard().unwrap().text().unwrap(),
+            "open\na"
+        );
+        assert!(w.save().is_none());
+    }
+
+    #[gpui::test]
+    fn returning_to_the_document_before_ack_does_not_resume_automatic_advance(
+        cx: &mut TestAppContext,
+    ) {
+        let mut w = ReviewWindow::open(cx);
+        w.note();
+        w.cx.simulate_keystrokes("n");
+        w.click("done");
+        let (first, text) = w.save().unwrap();
+        for selected in ["other", "work"] {
+            w.updates.send_modify(|v| {
+                let v = Arc::make_mut(v);
+                if selected == "other" {
+                    v.surfaces.tabs.push(v1::Tab {
+                        id: "other".into(),
+                        kind: "overview".into(),
+                        ..Default::default()
+                    });
+                }
+                v.surfaces.selected = selected.into();
+            });
+            w.cx.run_until_parked();
+        }
+        w.push("mine", &text);
+        first.reply.send(Ok(Some("mine".into()))).unwrap();
+        assert_eq!(w.note(), "n");
+        assert!(w.save().is_none());
+    }
+}
