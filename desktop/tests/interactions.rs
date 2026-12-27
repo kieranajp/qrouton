@@ -3476,6 +3476,97 @@ fn brief_preview_keeps_hidden_copy_out_of_keyboard_navigation(cx: &mut TestAppCo
 }
 
 #[gpui::test]
+fn overview_puts_repositories_after_brief_before_pull_requests_and_agents(cx: &mut TestAppContext) {
+    use qrouton_rpc::v1::{GitHubPullRequest, PullRequestList, SessionBrief, SessionSummary};
+
+    let (_, sender, cx) = setup(cx);
+    cx.simulate_accessibility_activation();
+    cx.simulate_resize(gpui::size(gpui::px(1908.), gpui::px(1030.)));
+    sender.send_modify(|v| {
+        v.mode = Mode::Normal;
+        v.surfaces.tabs.clear();
+        v.chrome.session_summary = Some(SessionSummary {
+            text: "Session summary".into(),
+            ..Default::default()
+        });
+        v.chrome.session_brief = Some(SessionBrief {
+            text: "Session brief".into(),
+            ..Default::default()
+        });
+        v.chrome.repos = vec![RepoStat {
+            name: "workbench".into(),
+            role: "editing".into(),
+            ..Default::default()
+        }];
+        v.chrome.pull_requests = Some(PullRequestList {
+            items: [24, 25]
+                .into_iter()
+                .map(|number| GitHubPullRequest {
+                    repo: "workbench".into(),
+                    number,
+                    title: format!("Update {number}"),
+                    ..Default::default()
+                })
+                .collect(),
+            ..Default::default()
+        });
+        v.tree.nodes = (1..=2)
+            .map(|id| AgentNode {
+                id: id.to_string(),
+                run: "run".into(),
+                stage: "plan".into(),
+                state: "done".into(),
+                started: Some((std::time::UNIX_EPOCH + std::time::Duration::from_secs(id)).into()),
+                ..Default::default()
+            })
+            .collect();
+    });
+
+    let assert_order = |cx: &mut VisualTestContext, preceding| {
+        cx.run_until_parked();
+        tree(cx);
+        let mut bounds = |id| {
+            cx.debug_bounds(id)
+                .unwrap_or_else(|| panic!("missing Overview element {id}"))
+        };
+        let add_repos = bounds("add-repos");
+        assert!(bounds(preceding).bottom() <= add_repos.top());
+        for id in ["pr-workbench-24", "pr-workbench-25"] {
+            let pull_request = bounds(id);
+            assert!(
+                add_repos.bottom() <= pull_request.top(),
+                "{id} precedes Add repos"
+            );
+            for agent in ["group-run-Plan", "agent-run-1", "agent-run-2"] {
+                assert!(
+                    pull_request.bottom() <= bounds(agent).top(),
+                    "{agent} precedes {id}"
+                );
+            }
+        }
+        add_repos.top()
+    };
+
+    assert_order(cx, "brief-line-0");
+    sender.send_modify(|v| v.chrome.repos.clear());
+    let add_repos_top = assert_order(cx, "brief-line-0");
+    sender.send_modify(|v| {
+        v.chrome.pull_requests = None;
+        v.tree.nodes.clear();
+    });
+    cx.run_until_parked();
+    tree(cx);
+    assert_eq!(cx.debug_bounds("add-repos").unwrap().top(), add_repos_top);
+
+    sender.send_modify(|v| v.chrome.session_brief = None);
+    cx.run_until_parked();
+    tree(cx);
+    assert!(
+        cx.debug_bounds("summary").unwrap().bottom() <= cx.debug_bounds("add-repos").unwrap().top()
+    );
+}
+
+#[gpui::test]
 fn overview_keeps_stage_choices_on_refresh_and_resets_them_across_sessions(
     cx: &mut TestAppContext,
 ) {
@@ -3524,7 +3615,7 @@ fn overview_keeps_stage_choices_on_refresh_and_resets_them_across_sessions(
     cx.run_until_parked();
     assert!(!tree(cx).to_string().contains("Add references"));
     assert!(cx.debug_bounds("agent-run-6").is_none());
-    cx.simulate_keystrokes("shift-f6 shift-tab");
+    cx.simulate_keystrokes("shift-f6");
     assert!(focused(cx).starts_with("Plan · 6 agents"));
     press(cx, "enter");
     tree(cx);

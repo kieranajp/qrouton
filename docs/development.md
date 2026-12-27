@@ -22,8 +22,18 @@ make build
 
 This launches Wails and can attach to your running daemon. For an isolated
 setup, follow [Testing first run](first-run.md). Changing the config path
-alone still shares the daemon. `make install` copies the executable to
-`~/.local/bin` unless you set `BINDIR`.
+alone still shares the daemon.
+
+## Install from source
+
+`make install` builds and installs `qrouton` and `qrouton-gpui` together in
+`~/.local/bin`. Set `BINDIR` to install elsewhere. Run `make uninstall` with
+the same destination to remove both executables.
+
+Run `qrouton --desktop gpui` to open GPUI from the installed launcher.
+Plain `qrouton` opens Wails. In addition to the Wails toolchain above,
+installation requires Rust, protoc and the platform packages listed in the
+[GPUI build instructions](../desktop/README.md#build-and-test).
 
 ## Change the right source
 

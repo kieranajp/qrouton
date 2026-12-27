@@ -511,6 +511,7 @@ impl Workbench {
             body = body.child(
                 heading(SUMMARY)
                     .id("summary")
+                    .debug_selector(|| "summary".into())
                     .role(Role::Heading)
                     .aria_label(summary.text.clone())
                     .flex_none()
@@ -561,22 +562,6 @@ impl Workbench {
             }
             body = body.child(block);
         }
-        if let Some(list) = &chrome.pull_requests {
-            for pr in &list.items {
-                let title = format!("{} #{} · {}", sentence(&pr.state), pr.number, pr.title);
-                let content = row()
-                    .id(format!("pr-{}-{}", pr.repo, pr.number))
-                    .role(Role::Group)
-                    .aria_label(title)
-                    .child(icon(Icon::Tree, DIM))
-                    .child(div().min_w_0().flex_1().child(pr.title.clone()))
-                    .child(div().text_color(rgb(DIM)).child(sentence(&pr.state)))
-                    .child(CODE.apply(mono(small())).child(format!("#{}", pr.number)));
-                body =
-                    body.child(tier("Pull request", column().child(content), compact).flex_none());
-            }
-        }
-        body = self.activity(body, compact, cx);
         if self.view.mode == crate::session::Mode::Normal || !chrome.repos.is_empty() {
             let mut repos = column().gap(units(6.));
             for repo in &chrome.repos {
@@ -646,6 +631,24 @@ impl Workbench {
                 .flex_none(),
             );
         }
+        if let Some(list) = &chrome.pull_requests {
+            for pr in &list.items {
+                let id = format!("pr-{}-{}", pr.repo, pr.number);
+                let title = format!("{} #{} · {}", sentence(&pr.state), pr.number, pr.title);
+                let content = row()
+                    .debug_selector(|| id.clone())
+                    .id(id)
+                    .role(Role::Group)
+                    .aria_label(title)
+                    .child(icon(Icon::Tree, DIM))
+                    .child(div().min_w_0().flex_1().child(pr.title.clone()))
+                    .child(div().text_color(rgb(DIM)).child(sentence(&pr.state)))
+                    .child(CODE.apply(mono(small())).child(format!("#{}", pr.number)));
+                body =
+                    body.child(tier("Pull request", column().child(content), compact).flex_none());
+            }
+        }
+        body = self.activity(body, compact, cx);
 
         if !chrome.branch.is_empty() && !chrome.repos.iter().any(|r| r.role == "editing") {
             body = body.child(

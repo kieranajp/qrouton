@@ -1,4 +1,5 @@
 BIN      := qrouton
+GPUI     := qrouton-gpui
 EVAL     := qrouton-eval
 BINDIR   ?= $(HOME)/.local/bin
 FRONTEND := internal/desktop/frontend
@@ -29,11 +30,12 @@ SOURCES  := $(wildcard $(FRONTEND)/*.html $(FRONTEND)/*.js $(FRONTEND)/*/index.h
 
 help:
 	@echo 'make build         build ./qrouton'
-	@echo 'make gpui-build    build ./qrouton-gpui for use with --desktop gpui'
+	@echo 'make gpui-build    build ./$(GPUI) for use with --desktop gpui'
 	@echo 'make server-build  build ./qrouton-server without a window'
 	@echo 'make gpui-run      open GPUI with a disposable workbench'
 	@echo 'make gpui-check    run GPUI and private daemon tests'
-	@echo 'make install       build, then copy it to BINDIR ($(BINDIR))'
+	@echo 'make install       build and copy $(BIN) and $(GPUI) to BINDIR ($(BINDIR))'
+	@echo 'make uninstall     remove $(BIN) and $(GPUI) from BINDIR ($(BINDIR))'
 	@echo 'make check         run every check that needs no Docker or Rust'
 	@echo 'make ci            run what CI runs on Linux, except the .deb; needs Rust and Docker'
 	@echo 'make app           package the macOS app into dist'
@@ -46,7 +48,7 @@ help:
 	@echo
 	@echo 'Used by CI and other targets:'
 	@echo '  archive comment-check deb-check eval fmt front front-check headless-check'
-	@echo '  gpui-boundary-check probe-check proto proto-check race server-binary test uninstall vet'
+	@echo '  gpui-boundary-check probe-check proto proto-check race server-binary test vet'
 
 # The embedded asset tree is generated, and //go:embed fails to compile against
 # a directory with nothing in it — so every Go target below depends on `front`.
@@ -88,8 +90,8 @@ gpui-boundary-check: $(SHARE)
 
 gpui-build:
 	cd desktop && QROUTON_BUILD="$${QROUTON_BUILD:-$$(git rev-parse HEAD)}" cargo build --locked --release
-	install -m 755 desktop/target/release/qrouton-gpui ./qrouton-gpui.new
-	mv -f ./qrouton-gpui.new ./qrouton-gpui
+	install -m 755 desktop/target/release/$(GPUI) ./$(GPUI).new
+	mv -f ./$(GPUI).new ./$(GPUI)
 
 app: front
 	./build/macos/package.sh
@@ -178,15 +180,15 @@ ci: check probe-check headless-check
 	go test -tags headless -run 'TestHeadless|TestPossess|TestStop' .
 
 # Running sessions keep a copy of the build that started them.
-install: build
-	mkdir -p $(BINDIR)
-	install -m 755 $(BIN) $(BINDIR)/$(BIN)
+install: build gpui-build
+	mkdir -p "$(BINDIR)"
+	install -m 755 $(BIN) $(GPUI) "$(BINDIR)/"
 
 uninstall:
-	rm -f $(BINDIR)/$(BIN)
+	rm -f "$(BINDIR)/$(BIN)" "$(BINDIR)/$(GPUI)"
 
 clean:
-	rm -f $(BIN) $(EVAL) qrouton-server qrouton-gpui qrouton-gpui.new
+	rm -f $(BIN) $(EVAL) qrouton-server $(GPUI) $(GPUI).new
 	rm -rf internal/desktop/assets internal/share/assets $(PALETTE) dist probe/target desktop/target
 
 distclean: clean

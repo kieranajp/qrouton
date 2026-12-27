@@ -9,6 +9,10 @@ make build gpui-build
 ./qrouton --desktop gpui
 ```
 
+You can also run `make install` and launch with `qrouton --desktop gpui`
+when the install directory is on your `PATH`.
+See [Install from source](../docs/development.md#install-from-source).
+
 The launcher starts the daemon if needed. You can finish setup without
 GitHub or an agent. Choose **New session** to start with a name or ticket.
 Add repositories now or later. Right-click a session for **Show files**,
@@ -81,10 +85,11 @@ repository names privately in `qrouton/gpui/repositories.json` under the
 platform state directory or local application data directory.
 
 In Overview, **Show more** expands a long Brief. **Show less** restores the
-eight-line preview. The current stage shows its five newest agents. Expand
-a stage or agent for older work, details and related documents. Stage times
-sum overlapping intervals and mark incomplete totals as partial. Earlier
-runs stay separate. Repository roles, measured changes and documents follow.
+eight-line preview. Repository roles, measured changes and **Add repos**
+appear below the Brief, above pull requests and agents. The current stage
+shows its five newest agents. Expand a stage or agent for older work, details
+and related documents. Stage times sum overlapping intervals and mark
+incomplete totals as partial. Earlier runs stay separate.
 
 In the document’s **…** menu, choose **Keep beside another document**.
 Open a second document or diff in a wide window. Choose **Remove comparison**
