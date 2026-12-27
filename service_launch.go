@@ -68,16 +68,15 @@ func unsettled(ctx context.Context, err error) error {
 	return err
 }
 
-// startService has systemd start the daemon, or joins a start it has queued. It
-// answers whichever daemon then serves other than the one at old, since a
-// service that gave way to another daemon has failed and is no worse for it.
-// systemctl fails with the first attempt, so any retry under way is waited out.
+// startService has systemd start the daemon, or joins a start it has queued, and
+// answers whichever daemon then serves in place of the one at old.
 func startService(ctx context.Context, old string) (workbench.Discovery, error) {
 	limited, cancel := context.WithTimeout(ctx, serviceWait)
 	defer cancel()
 	err := unsettled(ctx, service.Start(limited))
 	d := discoverProcess()
 	if d.GRPC == "" {
+		// systemctl fails as soon as one start does, with a retry a second away.
 		_, _ = service.Settle(limited, serviceSettled)
 		d = discoverProcess()
 	}

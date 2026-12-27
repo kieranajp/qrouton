@@ -152,9 +152,8 @@ func publishManaged(socket, notify string) error {
 	return err
 }
 
-// restartService has systemd replace this daemon with the service's program.
-// The successor starts once this one has gone, so a ticket nobody has claimed
-// would be lost, and nothing here can check more than that the program runs.
+// restartService has systemd replace this daemon with the service's program. The
+// successor starts only once this one has gone, taking any unclaimed ticket.
 func (d *daemon) restartService(offer func() (string, string)) error {
 	if ticket, _ := offer(); ticket != "" {
 		return core.ErrHostBusy
@@ -196,9 +195,8 @@ func checkBuild(bin string) error {
 	return nil
 }
 
-// moveToService has systemd start the daemon that takes over from this one, then
-// passes on the environment and any unclaimed ticket. This one keeps its
-// descriptor if the service never publishes.
+// moveToService has systemd start the daemon that takes over from this one. This
+// one keeps its descriptor if the service never publishes.
 func (d *daemon) moveToService(next successor, offer func() (string, string)) error {
 	own := d.ports.spec.Socket
 	if err := workbench.BeginHandingOver(own); err != nil {
@@ -254,9 +252,8 @@ func (d *daemon) reclaim(cause error) error {
 	return serviceFailure(state, cause)
 }
 
-// restartsFor reports whether systemd may replace this daemon for a launch. A
-// launcher that cannot wait would find nothing running, and one of another
-// build would replace the service with the same build it already runs.
+// restartsFor reports whether systemd may replace this daemon for a launch, which
+// must be of the service's own program and able to wait for the next daemon.
 func (d *daemon) restartsFor(req workbench.LaunchRequest) (ok bool, note string) {
 	state, err := service.Query(context.Background())
 	switch {

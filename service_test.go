@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"os"
@@ -15,6 +16,7 @@ import (
 	"github.com/kieranajp/qrouton/internal/api"
 	qroutonv1 "github.com/kieranajp/qrouton/internal/api/gen/qrouton/v1"
 	"github.com/kieranajp/qrouton/internal/config"
+	"github.com/kieranajp/qrouton/internal/core"
 	"github.com/kieranajp/qrouton/internal/environ"
 	"github.com/kieranajp/qrouton/internal/launch"
 	"github.com/kieranajp/qrouton/internal/service"
@@ -499,6 +501,42 @@ func TestServiceThatFailsToTakeOverLeavesTheDaemonServing(t *testing.T) {
 				t.Fatal("no daemon was revived")
 			}
 		})
+	}
+}
+
+// Catches a ticket that is lost in a move without a word to the launcher.
+func TestServiceMoveNoticesALostTicket(t *testing.T) {
+	d, _ := presented(t, launch.WorkbenchSpec{})
+	serveOldDaemon(t)
+	for ticket, lost := range map[string]bool{"": false, "https://linear.app/issue/LIF-2841": true} {
+		err := d.brief(discoverProcess().Socket, successor{}, func() (string, string) { return ticket, "" })
+		if err == nil || d.ticketLost != lost {
+			t.Errorf("a move refused with the ticket %q = %v, lost %v", ticket, err, d.ticketLost)
+		}
+	}
+}
+
+// Catches a managed daemon deleting the binary of the daemon it takes over from
+// while that one may still have to carry on, or never deleting it.
+func TestManagedDaemonPrunesOldBuildsOnlyOnceItHasLasted(t *testing.T) {
+	t.Setenv("XDG_CACHE_HOME", t.TempDir())
+	old := filepath.Join(childrenDir(), "old")
+	if err := os.MkdirAll(old, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	there := func() bool { _, err := os.Stat(old); return err == nil }
+	cfg := &config.Config{Root: t.TempDir(), Welcomed: true}
+	d := newDaemon(workbenchPorts{cfg: cfg, spec: launch.WorkbenchSpec{Socket: fixtureSocket(t)}})
+	d.managed, d.restoreEvery = true, 500*time.Millisecond
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	kept := make(chan bool, 1)
+	err := d.serve(ctx, core.Options{Root: cfg.Root, Config: cfg, Launcher: d.ports}, func(string) error {
+		time.AfterFunc(100*time.Millisecond, func() { kept <- there() })
+		return nil
+	}, func(string) error { cancel(); return nil })
+	if first := <-kept; err != nil || !first || there() {
+		t.Fatalf("the old build's copy was kept %v at first and %v later, %v", first, there(), err)
 	}
 }
 
