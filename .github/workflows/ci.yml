@@ -245,7 +245,7 @@ jobs:
 
   macos:
     if: github.event_name != 'workflow_dispatch'
-    runs-on: macos-latest
+    runs-on: macos-26
     steps:
       - uses: actions/checkout@v7
         with:
@@ -260,3 +260,24 @@ jobs:
           cache-dependency-path: internal/desktop/frontend/package-lock.json
       - run: make front
       - run: go test ./...
+      - run: make app
+      - name: Verify minimum macOS
+        run: |
+          minimum=$(make -pn help | sed -n 's/^MACOSX_DEPLOYMENT_TARGET = //p')
+          test -n "$minimum"
+          app=dist/qrouton.app/Contents
+          plist=$(/usr/libexec/PlistBuddy -c 'Print :LSMinimumSystemVersion' "$app/Info.plist")
+          echo "Info.plist: $plist, expected $minimum"
+          test "$plist" = "$minimum"
+          for arch in arm64 x86_64; do
+            minos=$(xcrun vtool -arch "$arch" -show-build "$app/MacOS/qrouton" | awk '$1 == "minos" { print $2 }')
+            echo "$arch: $minos, expected $minimum"
+            test "$minos" = "$minimum"
+          done
+      - name: Check release can set the cask minimum
+        run: |
+          cask="$RUNNER_TEMP/qrouton.rb"
+          cp Casks/qrouton.rb "$cask"
+          make cask-minimum CASK="$cask"
+          ruby -c "$cask"
+          grep -x '  depends_on macos: :tahoe' "$cask"
