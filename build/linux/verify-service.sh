@@ -64,7 +64,7 @@ status_says() {
 }
 managed() { status_says '^service runs this daemon: yes$'; }
 # daemons lists every daemon the account runs, by whoever started it.
-daemons() { pgrep -u "$uid" -f '^[^ ]*/qrouton (internal daemon|--workbench-spec)' || true; }
+daemons() { pgrep -u "$uid" -f '^/.*/qrouton (internal daemon|--workbench-spec)' || true; }
 in_state() { [ "$(property ActiveState)/$(property SubState)" = "$1" ]; }
 replaced() { [ "$(property MainPID)" != "$1" ] && [ "$(property MainPID)" != 0 ] && serving; }
 
