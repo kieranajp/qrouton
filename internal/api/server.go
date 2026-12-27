@@ -16,6 +16,7 @@ import (
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/backoff"
 	"google.golang.org/grpc/credentials/insecure"
+	"google.golang.org/grpc/keepalive"
 	"google.golang.org/grpc/test/bufconn"
 )
 
@@ -24,6 +25,16 @@ const (
 	bufferSize = 1 << 20
 	rpcTarget  = "passthrough:///qrouton"
 )
+
+// silence drops a client that is frozen or cut off. Its terminals then free
+// up after the usual grace. gRPC answers these pings itself.
+var silence = keepalive.ServerParameters{Time: 20 * time.Second, Timeout: 15 * time.Second}
+
+// localConnect suits a socket on this machine.
+var localConnect = grpc.ConnectParams{
+	Backoff:           backoff.Config{BaseDelay: 50 * time.Millisecond, Multiplier: 1.6, Jitter: 0.2, MaxDelay: time.Second},
+	MinConnectTimeout: 5 * time.Second,
+}
 
 // InProcess is the core served on an in-memory listener and a connection to it.
 type InProcess struct {
@@ -74,6 +85,7 @@ func Serve(kernel *core.Core, remote *Remote, socket, build string) (*InProcess,
 		grpc.WaitForHandlers(true),
 		grpc.MaxRecvMsgSize(maxMessage),
 		grpc.MaxSendMsgSize(maxMessage),
+		grpc.KeepaliveParams(silence),
 		grpc.ChainUnaryInterceptor(ids.unary, validReplies),
 		grpc.StreamInterceptor(ids.stream),
 	)
@@ -90,7 +102,7 @@ func Serve(kernel *core.Core, remote *Remote, socket, build string) (*InProcess,
 	qroutonv1.RegisterDashboardServiceServer(server, &dashboardService{dashboard: kernel.Dashboard})
 	qroutonv1.RegisterAssemblyServiceServer(server, &assemblyService{hub: hub, assembly: kernel.Assembly})
 	qroutonv1.RegisterRepositoryServiceServer(server, &repositoryService{repos: kernel.Repositories, orgs: kernel.Orgs})
-	qroutonv1.RegisterPickerServiceServer(server, &pickerService{picker: kernel.Picker})
+	qroutonv1.RegisterPickerServiceServer(server, &pickerService{hub: hub, picker: kernel.Picker})
 	qroutonv1.RegisterSettingsServiceServer(server, &settingsService{remote: remote, settings: kernel.Settings})
 	qroutonv1.RegisterFirstRunServiceServer(server, &firstRunService{firstRun: kernel.FirstRun})
 	qroutonv1.RegisterPlacementServiceServer(server, &placementService{placement: kernel.Placement})
@@ -100,7 +112,7 @@ func Serve(kernel *core.Core, remote *Remote, socket, build string) (*InProcess,
 	}
 	p := &InProcess{core: kernel, remote: remote, server: server, writes: &terminals.writes, browserGrace: browserShutdownGrace}
 	p.serve(listener)
-	conn, err := dial(func(ctx context.Context, _ string) (net.Conn, error) { return listener.DialContext(ctx) })
+	conn, err := Dial(listener.DialContext, localConnect)
 	if err != nil {
 		p.Close()
 		return nil, err
@@ -198,20 +210,21 @@ func DialUnix(path string) (*grpc.ClientConn, error) {
 // DialUnixAt reads the path each time it connects, so one connection can
 // follow the workbench to another server.
 func DialUnixAt(path func() string) (*grpc.ClientConn, error) {
-	return dial(func(ctx context.Context, _ string) (net.Conn, error) {
+	return Dial(func(ctx context.Context) (net.Conn, error) {
 		at := path()
 		if err := privateSocket(at); err != nil {
 			return nil, err
 		}
 		return (&net.Dialer{}).DialContext(ctx, "unix", at)
-	})
+	}, localConnect)
 }
 
-func dial(connect func(context.Context, string) (net.Conn, error)) (*grpc.ClientConn, error) {
+// Dial opens a client connection over whatever connect returns, each time it connects.
+func Dial(connect func(context.Context) (net.Conn, error), params grpc.ConnectParams) (*grpc.ClientConn, error) {
 	return grpc.NewClient(rpcTarget,
-		grpc.WithContextDialer(connect),
+		grpc.WithContextDialer(func(ctx context.Context, _ string) (net.Conn, error) { return connect(ctx) }),
 		grpc.WithTransportCredentials(insecure.NewCredentials()),
-		grpc.WithConnectParams(grpc.ConnectParams{Backoff: backoff.Config{BaseDelay: 50 * time.Millisecond, Multiplier: 1.6, Jitter: 0.2, MaxDelay: time.Second}, MinConnectTimeout: 5 * time.Second}),
+		grpc.WithConnectParams(params),
 		grpc.WithDefaultCallOptions(grpc.MaxCallRecvMsgSize(maxMessage), grpc.MaxCallSendMsgSize(maxMessage)),
 	)
 }

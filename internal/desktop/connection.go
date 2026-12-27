@@ -59,10 +59,11 @@ func dialDaemon(link *daemonLink, version string, emit emitter, local core.Clien
 		return nil, err
 	}
 	link.redial = conn.ResetConnectBackoff
-	return attachClient(conn, func() { _ = conn.Close() }, version, emit, local, link)
+	in, err := attachClient(conn, func() { _ = conn.Close() }, version, emit, local, link)
+	return in, api.FromStatus(err)
 }
 
-func attachClient(raw *grpc.ClientConn, closeConn func(), version string, emit emitter, local core.Client, link *daemonLink) (*workbenchClient, error) {
+func attachClient(raw *grpc.ClientConn, closeConn func(), version string, emit emitter, local core.Client, link link) (*workbenchClient, error) {
 	reg := &registration{workbench: qroutonv1.NewWorkbenchServiceClient(raw), request: &qroutonv1.HelloRequest{
 		Protocol:     api.ProtocolVersion,
 		Build:        api.Build(version),
@@ -73,7 +74,7 @@ func attachClient(raw *grpc.ClientConn, closeConn func(), version string, emit e
 	defer cancel()
 	if _, err := reg.hello(hello); err != nil {
 		closeConn()
-		return nil, api.FromStatus(err)
+		return nil, err
 	}
 	conn := api.IdentifiedBy(raw, reg.id)
 	ctx, stop := context.WithCancel(context.Background())
@@ -88,16 +89,13 @@ func attachClient(raw *grpc.ClientConn, closeConn func(), version string, emit e
 		windows:      windows,
 		terminals:    terminals,
 		emit:         emit,
-		capabilities: &answerer{ctx: ctx, local: local, answers: qroutonv1.NewCapabilityServiceClient(conn)},
-	}
-	if link != nil {
-		events.capabilities.alert = link.alert
+		capabilities: &answerer{ctx: ctx, local: local, answers: qroutonv1.NewCapabilityServiceClient(conn), alert: link.page().alert},
 	}
 	stream, err := events.subscribe(ctx)
 	if err != nil {
 		stop()
 		closeConn()
-		return nil, api.FromStatus(err)
+		return nil, err
 	}
 	in := &workbenchClient{
 		Conn:       raw,

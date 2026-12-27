@@ -3,7 +3,9 @@ package launch
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -18,7 +20,12 @@ import (
 
 const (
 	readyTimeout  = 20 * time.Second
+	hostTimeout   = 3 * time.Minute
 	readyInterval = 25 * time.Millisecond
+
+	// What a window writes to its launcher's file.
+	windowReady  = "ready"
+	windowFailed = "failed: "
 
 	logMode = 0o600
 	dirMode = 0o755
@@ -28,10 +35,14 @@ const (
 // SessionRoot opens on no session at all, which is where the assembly overlay
 // draws.
 type WorkbenchSpec struct {
-	Daemon       bool   `json:"daemon,omitempty"`
-	Ready        string `json:"ready,omitempty"`
-	SessionRoot  string `json:"session_root,omitempty"`
-	Socket       string `json:"socket"`
+	Daemon      bool   `json:"daemon,omitempty"`
+	Ready       string `json:"ready,omitempty"`
+	SessionRoot string `json:"session_root,omitempty"`
+	Socket      string `json:"socket"`
+	// Host is the machine a window reaches over ssh, or empty for this one. Its
+	// Socket is then only an address for files beside it. Asker takes ssh's questions.
+	Host         string `json:"host,omitempty"`
+	Asker        string `json:"asker,omitempty"`
 	Runner       string `json:"runner,omitempty"`
 	Resume       bool   `json:"resume,omitempty"`
 	Ticket       string `json:"ticket,omitempty"`
@@ -83,26 +94,59 @@ func Detach(ctx context.Context, argv, env []string, socket, log string) error {
 	return detach(ctx, argv, env, socket, log, readyTimeout, readyInterval, workbench.Published)
 }
 
-// DetachDesktop waits for this window. A daemon can have answered for days
-// before the new client even tries to attach.
-func DetachDesktop(bin string, spec WorkbenchSpec, env []string, log string) error {
-	file, err := os.CreateTemp(filepath.Dir(spec.Socket), "window-")
+// Cancelling a pending launch ends the window and its SSH process together.
+func DetachDesktop(ctx context.Context, bin string, spec WorkbenchSpec, env []string, log string) error {
+	limit := readyTimeout
+	if spec.Host != "" {
+		limit = hostTimeout
+	}
+	return detachWindow(ctx, spec.Socket, env, log, limit, func(ready string) []string {
+		spec.Ready = ready
+		return WorkbenchArgv(bin, spec)
+	})
+}
+
+func detachWindow(ctx context.Context, socket string, env []string, log string, timeout time.Duration, argv func(string) []string) error {
+	file, err := os.CreateTemp(filepath.Dir(socket), "window-")
 	if err != nil {
 		return err
 	}
 	defer os.Remove(file.Name())
-	if err := file.Close(); err != nil {
+	defer file.Close()
+	if err := checkWritable(file); err != nil {
 		return err
 	}
-	spec.Ready = filepath.Base(file.Name())
-	return detach(context.Background(), WorkbenchArgv(bin, spec), env, file.Name(), log, readyTimeout, readyInterval, func(path string) bool {
-		info, err := os.Stat(path)
-		return err == nil && info.Size() > 0
+	name := filepath.Base(file.Name())
+	err = detach(ctx, argv(name), env, file.Name(), log, timeout, readyInterval, func(path string) bool {
+		info, err := file.Stat()
+		if err != nil || info.Size() == 0 {
+			return false
+		}
+		current, err := os.Lstat(path)
+		return err == nil && os.SameFile(info, current)
 	})
+	if err != nil {
+		return err
+	}
+	answer, err := io.ReadAll(file)
+	if err != nil {
+		return err
+	}
+	if strings.HasPrefix(string(answer), windowFailed) {
+		return errors.New(strings.TrimPrefix(string(answer), windowFailed))
+	}
+	return nil
 }
 
 // WindowReady acknowledges the launcher's one-use file in the socket directory.
-func (s WorkbenchSpec) WindowReady() error {
+func (s WorkbenchSpec) WindowReady() error { return s.answer(windowReady) }
+
+// WindowFailed gives the launcher the reason there will be no window.
+func (s WorkbenchSpec) WindowFailed(reason error) error {
+	return s.answer(windowFailed + reason.Error())
+}
+
+func (s WorkbenchSpec) answer(text string) error {
 	if s.Ready == "" {
 		return nil
 	}
@@ -114,8 +158,26 @@ func (s WorkbenchSpec) WindowReady() error {
 		return err
 	}
 	defer f.Close()
-	_, err = f.Write([]byte{1})
+	_, err = f.WriteString(text)
 	return err
+}
+
+// Creating an empty file can succeed even when quota prevents the first write.
+func checkWritable(file *os.File) error {
+	if _, err := file.WriteAt([]byte{0}, 0); err != nil {
+		return err
+	}
+	return file.Truncate(0)
+}
+
+func probeLogDirectory(log string) error {
+	file, err := os.CreateTemp(filepath.Dir(log), ".probe-")
+	if err != nil {
+		return err
+	}
+	defer os.Remove(file.Name())
+	defer file.Close()
+	return checkWritable(file)
 }
 
 func detach(ctx context.Context, argv, env []string, socket, log string, timeout, interval time.Duration,
@@ -129,6 +191,10 @@ func detach(ctx context.Context, argv, env []string, socket, log string, timeout
 		return err
 	}
 	defer file.Close()
+
+	if err := checkWritable(file); err != nil {
+		return err
+	}
 
 	cmd := exec.Command(argv[0], argv[1:]...)
 	cmd.Env = env
@@ -151,6 +217,16 @@ func detach(ctx context.Context, argv, env []string, socket, log string, timeout
 		// id is the kernel's to hand to somebody else, so only a live one is signalled.
 		if cmd.Process != nil && !reaped.Load() {
 			killProcessGroup(cmd.Process.Pid)
+		}
+		info, statErr := file.Stat()
+		if statErr != nil {
+			return err
+		}
+		if info.Size() == 0 {
+			if probe := probeLogDirectory(log); hostos.DiskFull(probe) || hostos.QuotaExceeded(probe) {
+				return errors.Join(err, probe)
+			}
+			return err
 		}
 		return fmt.Errorf(workbenchFailureFormat, err, log)
 	}
@@ -176,6 +252,9 @@ func waitReady(ctx context.Context, socket string, exited <-chan error, timeout,
 		}
 		select {
 		case err := <-exited:
+			if ready(socket) {
+				return nil
+			}
 			if err == nil {
 				return ErrWorkbenchExited
 			}

@@ -84,7 +84,8 @@ func ownDigest() string {
 	return hex.EncodeToString(digest.Sum(nil))[:12]
 }
 
-const clientGrace = 30 * time.Second
+// clientGrace is how long a client without a stream keeps its terminals.
+var clientGrace = 30 * time.Second
 
 type client struct {
 	viewState

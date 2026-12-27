@@ -1,9 +1,11 @@
 <script>
   import Button from "../core/Button.svelte";
   import TextField from "../forms/TextField.svelte";
+  import { machine } from "../machine/machine.svelte.js";
 
   /** @type {{thoughts?: string, derived?: string, error?: string, onChoose?: () => void}} */
   let { thoughts = $bindable(""), derived = "", error = "", onChoose } = $props();
+  const machines = machine();
 </script>
 
 <h1>Where should thoughts go?</h1>
@@ -15,7 +17,7 @@
 
 <TextField bind:value={thoughts} valueVoice="literal">
   {#snippet trailing()}
-    <Button variant="secondary" onclick={onChoose}>Choose…</Button>
+    {#if !machines.view.host}<Button variant="secondary" onclick={onChoose}>Choose…</Button>{/if}
   {/snippet}
 </TextField>
 

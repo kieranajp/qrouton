@@ -724,3 +724,17 @@ func TestACancelledAddKeepsFinishedRepositories(t *testing.T) {
 		t.Fatalf("notices after the cancel = %q, %v; want one naming only the finished repository", notices, err)
 	}
 }
+
+func TestLateCancelCannotOverwriteAConfirmedEscalation(t *testing.T) {
+	a, dir := scratch(t)
+	if err := a.Confirm(t.Context(), dir, Draft{Name: "guided", Prefix: "feat"}, true, nil); err != nil {
+		t.Fatal(err)
+	}
+	if err := Cancel(dir, true); err != nil {
+		t.Fatal(err)
+	}
+	got, err := session.Load(dir)
+	if err != nil || got.Escalation == nil || got.Escalation.Status != session.EscalationConfirmed {
+		t.Fatalf("after late cancel: %+v, %v", got.Escalation, err)
+	}
+}

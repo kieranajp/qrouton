@@ -132,7 +132,7 @@ export function createTerminalPainter(term, ack) {
 
     completed = false;
     replaying = !chunk.first;
-    term.write("\x1bc", () => {
+    term.write("\x1bc" + (chunk.modes ?? ""), () => {
       if (!live) return;
       draw(chunk, () => {
         replaying = false;

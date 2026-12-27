@@ -2,11 +2,14 @@
 package main
 
 import (
+	"bytes"
 	"cmp"
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -15,12 +18,15 @@ import (
 	agentcmd "github.com/kieranajp/qrouton/cmd/agent"
 	agenteventcmd "github.com/kieranajp/qrouton/cmd/agentevent"
 	mcpcmd "github.com/kieranajp/qrouton/cmd/mcp"
+	relaycmd "github.com/kieranajp/qrouton/cmd/relay"
 	shellcmd "github.com/kieranajp/qrouton/cmd/shell"
 	"github.com/kieranajp/qrouton/internal/api"
 	"github.com/kieranajp/qrouton/internal/assembly"
 	"github.com/kieranajp/qrouton/internal/config"
 	"github.com/kieranajp/qrouton/internal/core"
+	"github.com/kieranajp/qrouton/internal/hostos"
 	"github.com/kieranajp/qrouton/internal/launch"
+	"github.com/kieranajp/qrouton/internal/remote"
 	"github.com/kieranajp/qrouton/internal/sessionpaths"
 	"github.com/kieranajp/qrouton/internal/ticket"
 	"github.com/kieranajp/qrouton/internal/userscope"
@@ -34,6 +40,9 @@ import (
 var version string
 
 func main() {
+	if asker := os.Getenv(remote.AskpassEnvVar); asker != "" {
+		os.Exit(remote.Askpass(asker, os.Args[1:]))
+	}
 	prepareEnvironment()
 	if err := commandLine().Run(os.Args); err != nil {
 		fmt.Fprintln(os.Stderr, logPrefix, err)
@@ -43,7 +52,7 @@ func main() {
 
 func commandLine() *cli.App {
 	revision, modified := api.Revision()
-	return &cli.App{
+	app := &cli.App{
 		Name:        appName,
 		Usage:       appUsage,
 		Description: appDescription,
@@ -56,6 +65,8 @@ func commandLine() *cli.App {
 		Commands: []*cli.Command{possessCommand, internalCommand},
 		Action:   open,
 	}
+	configureDesktop(app)
+	return app
 }
 
 // internalCommand holds the commands qrouton starts itself with.
@@ -64,7 +75,7 @@ var internalCommand = &cli.Command{
 	Usage:       internalUsage,
 	Description: internalDescription,
 	Hidden:      true,
-	Subcommands: []*cli.Command{agentcmd.Command, mcpcmd.Command, agenteventcmd.EventCommand, agenteventcmd.NoticeCommand, shellcmd.Command},
+	Subcommands: []*cli.Command{agentcmd.Command, mcpcmd.Command, agenteventcmd.EventCommand, agenteventcmd.NoticeCommand, shellcmd.Command, relaycmd.Command},
 }
 
 // versionText names the release, if this is one, and the commit it was built from.
@@ -90,14 +101,37 @@ func open(c *cli.Context) error {
 	} else if arg != "" {
 		return fmt.Errorf(unknownCommandFormat, errUnknownCommand, arg)
 	}
-	if !hasWindow {
-		return errNoWindow
-	}
+	return openDesktop(c)
+}
+
+type startDesktop func(launch.WorkbenchSpec, []string) error
+
+func launchDesktop(c *cli.Context, start startDesktop) error {
 	reference, prompt, err := offeredTicket(c)
 	if err != nil {
 		return err
 	}
-	return workbench.WithLaunchLock(func() error { return openLocked(reference, prompt) })
+	err = workbench.WithLaunchLock(func() error { return openLocked(reference, prompt, start) })
+	return launchError(err)
+}
+
+func launchError(err error) error {
+	var path *os.PathError
+	if !errors.As(err, &path) {
+		return err
+	}
+	dir := filepath.Dir(path.Path)
+	if path.Op == "mkdir" {
+		dir = path.Path
+	}
+	switch {
+	case hostos.QuotaExceeded(path):
+		return &storageError{fmt.Sprintf(launchQuotaFormat, dir), err}
+	case hostos.DiskFull(path):
+		return &storageError{fmt.Sprintf(launchFullFormat, dir), err}
+	default:
+		return err
+	}
 }
 
 // offeredTicket is the ticket this invocation is opening on, canonical and ready
@@ -120,7 +154,7 @@ func offeredTicket(c *cli.Context) (string, string, error) {
 	return canonical, prompt, nil
 }
 
-func openLocked(offered, prompt string) error {
+func openLocked(offered, prompt string, start startDesktop) error {
 	discovery, answer, err := takeRunning(offered != "", fromTerminal())
 	if err != nil {
 		return err
@@ -149,14 +183,14 @@ func openLocked(offered, prompt string) error {
 				return nil
 			}
 		}
-		return detachProcess(launch.WorkbenchSpec{Socket: socket, Runner: answer.Runner, Notices: answer.Notes}, os.Environ())
+		return start(launch.WorkbenchSpec{Socket: socket, Runner: answer.Runner, Notices: answer.Notes}, os.Environ())
 	}
 	spec, err := freshDaemon()
 	if err != nil {
 		return err
 	}
 	spec.Ticket, spec.TicketPrompt = offered, prompt
-	return detachProcess(spec, os.Environ())
+	return start(spec, os.Environ())
 }
 
 // takeRunning presents this launch to the daemon already running, if there is
@@ -179,10 +213,17 @@ func takeRunning(ticket, interactive bool) (workbench.Discovery, workbench.Launc
 	if answer.Replaced {
 		discovery = discoverProcess()
 	}
-	for _, note := range answer.Notes {
-		fmt.Fprintln(os.Stderr, logPrefix, note)
-	}
+	reportLaunchNotes(os.Stderr, answer.Notes)
 	return discovery, answer, nil
+}
+
+func reportLaunchNotes(out io.Writer, notes []string) {
+	for i, note := range notes {
+		if note == legacyOlderBuildNotice {
+			notes[i] = olderBuildNotice
+		}
+		fmt.Fprintln(out, logPrefix, notes[i])
+	}
 }
 
 // freshDaemon is a daemon to start where none is running.
@@ -242,6 +283,10 @@ func editorFor(cfg *config.Config) launch.EditorCommand {
 
 // The daemon and each window have separate process groups and readiness checks.
 func detach(spec launch.WorkbenchSpec, env []string) error {
+	return detachWith(spec, env, openWindow)
+}
+
+func detachWith(spec launch.WorkbenchSpec, env []string, window func(string, launch.WorkbenchSpec, []string) error) error {
 	bin, err := os.Executable()
 	if err != nil {
 		return err
@@ -256,7 +301,7 @@ func detach(spec launch.WorkbenchSpec, env []string) error {
 		}
 		spec.Daemon, spec.Ticket, spec.TicketPrompt = false, "", ""
 	}
-	return openWindow(bin, spec, env)
+	return window(bin, spec, env)
 }
 
 func startDaemon(bin string, spec launch.WorkbenchSpec, env []string) error {
@@ -265,7 +310,7 @@ func startDaemon(bin string, spec launch.WorkbenchSpec, env []string) error {
 
 func openWindow(bin string, spec launch.WorkbenchSpec, env []string) error {
 	log := workbench.WindowLog(spec.Socket)
-	if err := launch.DetachDesktop(bin, spec, env, log); err != nil {
+	if err := launch.DetachDesktop(context.Background(), bin, spec, env, log); err != nil {
 		return err
 	}
 	fmt.Fprintf(os.Stdout, openedFormat, subject(spec.SessionRoot), log, workbenchLog(spec))
@@ -277,6 +322,14 @@ func workbenchProcess(marshalled string) error {
 	if err != nil {
 		return err
 	}
+	err = runWorkbench(spec)
+	if err != nil && spec.Host != "" {
+		_ = spec.WindowFailed(err)
+	}
+	return err
+}
+
+func runWorkbench(spec launch.WorkbenchSpec) error {
 	bin, err := os.Executable()
 	if err != nil {
 		return err
@@ -415,8 +468,34 @@ func (p workbenchPorts) Relaunch(_ func() (string, string)) error {
 			return err
 		}
 		next := launch.WorkbenchSpec{Socket: d.Socket, Runner: p.spec.Runner, Scoped: p.spec.Scoped, Interactive: p.spec.Interactive}
-		return launch.DetachDesktop(p.bin, next, config.WithoutOverrides(p.env), workbench.WindowLog(d.Socket))
+		return launch.DetachDesktop(context.Background(), p.bin, next, config.WithoutOverrides(p.env), workbench.WindowLog(d.Socket))
 	})
+}
+
+// Open opens a window on host, or on this machine when host is empty, and
+// returns once it is up. asker takes ssh's questions. No lock is held here.
+func (p workbenchPorts) Open(ctx context.Context, host, asker string) error {
+	if host == "" {
+		return p.openHere(ctx)
+	}
+	socket, err := workbench.NewSocketPath()
+	if err != nil {
+		return err
+	}
+	spec := launch.WorkbenchSpec{Host: host, Asker: asker, Socket: socket, Scoped: p.spec.Scoped}
+	return launch.DetachDesktop(ctx, p.bin, spec, p.env, workbench.WindowLog(socket))
+}
+
+// openHere is a launch as a menu would make it, which waits for its window.
+func (p workbenchPorts) openHere(ctx context.Context) error {
+	var said bytes.Buffer
+	cmd := exec.CommandContext(ctx, p.bin)
+	cmd.Env, cmd.Stderr = p.env, &said
+	err := cmd.Run()
+	if text := strings.TrimSpace(said.String()); err != nil && text != "" && ctx.Err() == nil {
+		return errors.New(text)
+	}
+	return cmp.Or(ctx.Err(), err)
 }
 
 // Find names the control socket of a daemon that is already serving.

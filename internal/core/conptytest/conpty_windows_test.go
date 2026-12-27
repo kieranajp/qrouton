@@ -41,12 +41,17 @@ func start(t *testing.T, dir string, argv ...string) (*core.PTY, *screen) {
 	}
 	s := &screen{exit: make(chan int, 1)}
 	t.Cleanup(p.Stop)
-	go p.Pump(func(b []byte) {
+	go pump(p.Pump, func(b []byte) {
 		s.mu.Lock()
 		defer s.mu.Unlock()
 		s.text.Write(b)
 	}, func(code int) { s.exit <- code })
 	return p, s
+}
+
+// pump names the exit type that core keeps to itself.
+func pump[E interface{ ExitCode() int }](run func(func([]byte), func(E)), onData func([]byte), onExit func(int)) {
+	run(onData, func(e E) { onExit(e.ExitCode()) })
 }
 
 func eventually(t *testing.T, what string, s *screen, done func() bool) {

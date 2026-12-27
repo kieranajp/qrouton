@@ -594,11 +594,15 @@ func (s *Settings) Load() (json.RawMessage, error) {
 }
 
 func (s *Settings) Save(in json.RawMessage) (json.RawMessage, error) {
-	input, err := pageInput(in, &qroutonv1.SettingsInput{})
-	if err != nil {
-		return nil, err
+	req, err := pageInput(in, &qroutonv1.SettingsServiceSaveRequest{})
+	if err != nil || req.Input == nil {
+		input, err := pageInput(in, &qroutonv1.SettingsInput{})
+		if err != nil {
+			return nil, err
+		}
+		req = &qroutonv1.SettingsServiceSaveRequest{Input: input}
 	}
-	resp, err := s.settings.Save(context.Background(), &qroutonv1.SettingsServiceSaveRequest{Input: input})
+	resp, err := s.settings.Save(context.Background(), req)
 	return pageReply(resp.GetResult(), err)
 }
 

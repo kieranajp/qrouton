@@ -4,11 +4,13 @@ import (
 	"context"
 	"fmt"
 	"path/filepath"
+	"regexp"
 	"sort"
 	"strings"
 	"sync"
 	"time"
 
+	"github.com/google/shlex"
 	"github.com/kieranajp/qrouton/internal/hostos"
 	"github.com/kieranajp/qrouton/internal/launch"
 	"github.com/kieranajp/qrouton/internal/session"
@@ -250,12 +252,13 @@ func (m *windowManager) run(ctx context.Context, input runCommandInput) (string,
 		cwd = dir
 	}
 	if _, err := m.open(ctx, name, workbench.WindowOptions{
-		Kind:    workbench.KindTerminal,
-		Label:   name,
-		Icon:    workbench.IconCommand,
-		Cwd:     cwd,
-		Command: []string{hostos.PosixTool(shellBin), shellLoginFlag, input.Command},
-		Select:  resolveForeground(input.Foreground, false),
+		Kind:        workbench.KindTerminal,
+		Label:       name,
+		Icon:        workbench.IconCommand,
+		Cwd:         cwd,
+		Command:     []string{hostos.PosixTool(shellBin), shellLoginFlag, input.Command},
+		CommandName: commandName(name, input.Command),
+		Select:      resolveForeground(input.Foreground, false),
 	}); err != nil {
 		return "", fmt.Errorf("run command: %w", err)
 	}
@@ -264,6 +267,52 @@ func (m *windowManager) run(ctx context.Context, input runCommandInput) (string,
 		where = rel
 	}
 	return fmt.Sprintf(runningFormat, name, where, name, name), nil
+}
+
+var (
+	executableName = regexp.MustCompile(`^[a-zA-Z0-9_][a-zA-Z0-9_.+-]{0,39}$`)
+	assignment     = regexp.MustCompile(`^[a-zA-Z_][a-zA-Z0-9_]*=`)
+)
+
+func commandName(label, command string) string {
+	if !strings.EqualFold(label, defaultCommandWindowName) {
+		return ""
+	}
+	words, err := shlex.Split(command)
+	if err != nil {
+		return ""
+	}
+	for i, word := range words {
+		if strings.ContainsAny(word, "`(){};|&<>") {
+			return ""
+		}
+		if assignment.MatchString(word) {
+			continue
+		}
+		if strings.HasPrefix(word, "-") || strings.ContainsAny(word, "=$: \t\r\n") {
+			return ""
+		}
+		bin := filepath.Base(word)
+		switch bin {
+		case "env", "exec", "command":
+			continue
+		case "sh", "bash", "zsh", "dash", "fish", "ksh":
+			return ""
+		}
+		if !executableName.MatchString(bin) {
+			return ""
+		}
+		// Only known subcommands are safe to show alongside the executable.
+		if i+1 < len(words) {
+			switch sub := bin + " " + words[i+1]; sub {
+			case "go test", "go run", "go build", "go vet", "cargo test", "cargo build", "cargo run", "cargo check", "cargo clippy",
+				"npm run", "npm test", "pnpm run", "pnpm test", "yarn test", "git status", "git diff", "make test", "make check":
+				return sub
+			}
+		}
+		return bin
+	}
+	return ""
 }
 
 func (m *windowManager) read(ctx context.Context, input readWindowInput) (readWindowResult, error) {

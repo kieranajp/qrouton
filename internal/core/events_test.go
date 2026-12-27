@@ -53,11 +53,11 @@ func (e emitFunc) TerminalExit(kind TerminalKind, id string, code int) {
 	}
 	e(windowExitName+id, code)
 }
-func (e emitFunc) RepositoryRefresh(r RefreshEvent) { e(reposRefreshName, r) }
-func (e emitFunc) AssemblyProgress(p ProgressEvent) { e(assemblyProgressName, p) }
-func (e emitFunc) AssemblyRequested(ticket string)  { e(assemblyRequestedName, ticket) }
-func (e emitFunc) OrgsChanged(orgs []string)        { e(orgsChangedName, orgs) }
-func (e emitFunc) UIScale(scale int)                { e(uiScaleName, scale) }
+func (e emitFunc) RepositoryRefresh(r RefreshEvent)                 { e(reposRefreshName, r) }
+func (e emitFunc) AssemblyProgress(p ProgressEvent)                 { e(assemblyProgressName, p) }
+func (e emitFunc) AssemblyRequested(ticket string, _ func() string) { e(assemblyRequestedName, ticket) }
+func (e emitFunc) OrgsChanged(orgs []string)                        { e(orgsChangedName, orgs) }
+func (e emitFunc) UIScale(scale int)                                { e(uiScaleName, scale) }
 
 func startTerm(term *Term, id string, cols, rows int) error {
 	return term.Drive(id, Size{Cols: cols, Rows: rows})

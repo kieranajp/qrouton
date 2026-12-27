@@ -27,6 +27,10 @@
   import PickerOverlay from "./lib/assembly/PickerOverlay.svelte";
   import { ADD_KEY } from "./lib/assembly/steps.js";
   import FirstRunOverlay from "./lib/firstrun/FirstRunOverlay.svelte";
+  import ConnectDialog from "./lib/machine/ConnectDialog.svelte";
+  import LostLink from "./lib/machine/LostLink.svelte";
+  import MachineButton from "./lib/machine/MachineButton.svelte";
+  import { machine } from "./lib/machine/machine.svelte.js";
   import PlacementOverlay from "./lib/placement/PlacementOverlay.svelte";
   import SettingsOverlay from "./lib/settings/SettingsOverlay.svelte";
   import PresentOverlay from "./lib/panes/PresentOverlay.svelte";
@@ -37,7 +41,11 @@
 
   const view = shell();
   const pulls = dashboard();
+  const machines = machine();
   let fields = $derived(view.fields);
+  let lost = $derived(Boolean(machines.view.lost));
+  // An overlay with no way out, or a lost host, leaves only the machine button in reach.
+  let raised = $derived(lost || fields.welcoming || (view.assembling && view.gated));
 
   /** @type {HTMLDivElement} */
   let work;
@@ -52,8 +60,8 @@
 </script>
 
 <div class="session">
-  <div class="titlebar" inert={view.switcher.visible}>
-    <div class="identity">
+  <div class="titlebar" class:raised inert={view.switcher.visible}>
+    <div class="identity" inert={raised}>
       <CubeMark size={20} />
       {#if view.dashboard}
         <span class="said">{DASHBOARD_TITLE}</span>
@@ -77,12 +85,15 @@
       {/if}
     </div>
     <span class="tools">
-      <UpdateButton />
-      <Button variant="ghost" size="sm" icon="settings" onclick={() => view.openSettings()}>Settings</Button>
+      <MachineButton />
+      {#if !raised}
+        <UpdateButton />
+        <Button variant="ghost" size="sm" icon="settings" onclick={() => view.openSettings()}>Settings</Button>
+      {/if}
     </span>
   </div>
 
-  <div class="panels" inert={view.switcher.visible} bind:clientWidth={view.panels}>
+  <div class="panels" inert={view.switcher.visible || lost} bind:clientWidth={view.panels}>
     <Rail
       bind:this={rail}
       sessions={fields.sessions}
@@ -255,6 +266,13 @@
   {#if present.active}
     <PresentOverlay />
   {/if}
+
+  {#if lost}
+    <LostLink />
+  {/if}
+  {#if machines.open}
+    <ConnectDialog />
+  {/if}
 </div>
 
 <style>
@@ -282,6 +300,10 @@
     /* Above the panes, so the menu the session name opens is not painted over by
        a pane header or a tab strip, each of which stacks itself above the pane. */
     z-index: 6;
+  }
+
+  .titlebar.raised {
+    z-index: 36;
   }
 
   /* Centred on the window rather than on the room the lights and the tools

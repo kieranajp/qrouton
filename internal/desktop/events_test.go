@@ -49,7 +49,7 @@ func translated(t *testing.T) (*api.Hub, *fakeRenderer) {
 	if _, err := reg.hello(t.Context()); err != nil {
 		t.Fatal(err)
 	}
-	tr := &translator{reg: reg, events: qroutonv1.NewEventServiceClient(api.IdentifiedBy(served.Conn, reg.id)), emit: r.Emit}
+	tr := &translator{link: unlinked(), reg: reg, events: qroutonv1.NewEventServiceClient(api.IdentifiedBy(served.Conn, reg.id)), emit: r.Emit}
 	stream, err := tr.subscribe(t.Context())
 	if err != nil {
 		t.Fatal(err)
@@ -146,7 +146,7 @@ func TestEveryEventPageJSONMatchesTheCoreType(t *testing.T) {
 		{windowDiagramEvent + "window-4", func() { hub.WindowDiagram("window-4", diagram) }, diagram},
 		{reposRefreshEvent, func() { hub.RepositoryRefresh(refresh) }, refresh},
 		{assemblyProgressEvent, func() { hub.AssemblyProgress(progress) }, progress},
-		{assemblyRequestedEvent, func() { hub.AssemblyRequested("https://linear.app/x") }, "https://linear.app/x"},
+		{assemblyRequestedEvent, func() { hub.AssemblyRequested("https://linear.app/x", nil) }, "https://linear.app/x"},
 		{orgsChangedEvent, func() { hub.OrgsChanged([]string{"acme", "beta"}) }, []string{"acme", "beta"}},
 		{uiScaleEvent, func() { hub.UIScale(110) }, 110},
 	} {
@@ -293,7 +293,7 @@ func (noTerminals) ListTerminals(context.Context, *qroutonv1.ListTerminalsReques
 func scripted(t *testing.T, script *scriptedEvents, emit emitter) {
 	t.Helper()
 	script.events = make(chan *qroutonv1.Event, 8)
-	tr := &translator{events: script, chrome: &Chrome{}, windows: noTerminals{}, terminals: newTerminals(nil), emit: emit}
+	tr := &translator{link: unlinked(), events: script, chrome: &Chrome{}, windows: noTerminals{}, terminals: newTerminals(nil), emit: emit}
 	ctx, cancel := context.WithCancel(t.Context())
 	stream, err := tr.subscribe(ctx)
 	if err != nil {

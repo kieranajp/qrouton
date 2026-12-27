@@ -5,6 +5,7 @@
   import TextField from "../forms/TextField.svelte";
   import { PROFILE_DEFAULT_LABEL } from "../bridge/generated.js";
   import { Events, call } from "../wails.js";
+  import { machine } from "../machine/machine.svelte.js";
   import * as go from "./calls.js";
   import { badge, byProfile, followSignIn, pinnedNote, statusKey } from "./profiles.js";
   import SignInBadge from "./SignInBadge.svelte";
@@ -18,6 +19,7 @@
 
   /** @type {{labelledby?: string}} */
   let { labelledby } = $props();
+  const machines = machine();
 
   let view = $state(/** @type {import("./calls.js").ProfilesView | null} */ (null));
   let loadError = $state("");
@@ -299,7 +301,7 @@
             <div class="folder-row">
               <output class="path" class:empty={!adding.dir} aria-label="Profile folder"
                 >{adding.dir || "Follows the name"}</output>
-              {#if view?.canChooseFolder}
+              {#if view?.canChooseFolder && !machines.view.host}
                 <Button variant="secondary" disabled={adding.picking} onclick={chooseFolder}>Choose…</Button>
               {/if}
             </div>

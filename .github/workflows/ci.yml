@@ -59,10 +59,6 @@ jobs:
   browser:
     if: github.event_name != 'workflow_dispatch'
     runs-on: ubuntu-24.04
-    strategy:
-      fail-fast: false
-      matrix:
-        shard: [1, 2, 3, 4]
     steps:
       - uses: actions/checkout@v7
         with:
@@ -89,7 +85,7 @@ jobs:
         if: steps.playwright-cache.outputs.cache-hit != 'true'
         run: cd internal/desktop/frontend && npx playwright install chromium
       - run: go generate ./internal/desktop/bridge/
-      - run: cd internal/desktop/frontend && npx playwright test --shard=${{ matrix.shard }}/${{ strategy.job-total }}
+      - run: cd internal/desktop/frontend && npm run test:browser
 
   go:
     if: github.event_name != 'workflow_dispatch'
@@ -121,7 +117,7 @@ jobs:
           cache-dependency-path: internal/desktop/frontend/package-lock.json
       - uses: ./.github/actions/setup-linux
         with:
-          extra-packages: protobuf-compiler libprotobuf-dev
+          extra-packages: protobuf-compiler libprotobuf-dev openssh-server
       - uses: actions/cache@v4
         with:
           path: |
@@ -129,13 +125,48 @@ jobs:
             ~/.cargo/registry/cache/
             ~/.cargo/git/db/
             probe/target/
-          key: cargo-probe-${{ runner.os }}-${{ hashFiles('probe/Cargo.lock') }}-${{ hashFiles('probe/src/**', 'probe/build.rs', 'proto/**') }}
+          key: cargo-probe-${{ runner.os }}-${{ hashFiles('probe/Cargo.lock') }}-${{ hashFiles('probe/src/**', 'rpc-rs/**', 'proto/**') }}
           restore-keys: |
             cargo-probe-${{ runner.os }}-${{ hashFiles('probe/Cargo.lock') }}-
             cargo-probe-${{ runner.os }}-
       - run: make front
       - run: go test -race ./... && go vet ./... && go build -o qrouton .
       - run: make probe-check
+
+  gpui:
+    if: github.event_name != 'workflow_dispatch'
+    runs-on: ubuntu-24.04
+    env:
+      CARGO_INCREMENTAL: '0'
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: internal/desktop/frontend/package-lock.json
+      - uses: ./.github/actions/setup-linux
+        with:
+          wails: 'false'
+          extra-packages: >-
+            protobuf-compiler libprotobuf-dev fonts-dejavu-core libfontconfig1-dev
+            libxcb1-dev
+            libxkbcommon-dev libxkbcommon-x11-dev libwayland-dev libvulkan-dev
+      - run: rustup show active-toolchain
+        working-directory: desktop
+      - uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry/index/
+            ~/.cargo/registry/cache/
+            desktop/target/
+          key: cargo-gpui-${{ runner.os }}-${{ hashFiles('desktop/rust-toolchain.toml', 'desktop/Cargo.lock') }}
+      - run: make gpui-check
 
   # No setup-linux here, so nothing on the machine could satisfy a link to GTK.
   headless:
@@ -257,6 +288,8 @@ jobs:
       # Windows does differently run here.
       - run: QROUTON_TEST_BIN="$(cygpath -m "$RUNNER_TEMP")/qrouton.exe" go test -v ./internal/hostos ./internal/environ ./internal/core/conptytest
       - run: go test -v -run OnWindows ./internal/launch
+        if: ${{ !cancelled() }}
+      - run: go test -v -run OnWindows ./internal/remote
         if: ${{ !cancelled() }}
       - run: go test -v -run Concurrent ./internal/atomicfile
         if: ${{ !cancelled() }}

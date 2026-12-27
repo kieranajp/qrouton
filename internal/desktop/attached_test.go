@@ -34,7 +34,7 @@ func stall(t *testing.T, r *fakeRenderer) func() {
 // overflow ends a stalled translator's stream by filling its queue.
 func overflow(a *adapterWorkbench) {
 	for range 8 * 4096 {
-		hubOf(a.kernel).AssemblyRequested("flood")
+		hubOf(a.kernel).AssemblyRequested("flood", nil)
 	}
 }
 
@@ -179,10 +179,9 @@ func (p *pausedAttach) Attach(ctx context.Context, req *qroutonv1.AttachRequest,
 func TestAReattachDoesNotUndoAResizeMadeBeforeItsReplay(t *testing.T) {
 	marker := filepath.Join(t.TempDir(), "size")
 	a := newAdapterWorkbench(t, "/bin/sh", "-c", `printf 'resize-marker\n'; `+sizeToMarker, "sh", marker)
-	id := a.conversation(t)
-	// The event stream reads this client once a terminal has output.
 	gate := &pausedAttach{TerminalServiceClient: a.in.terminals.TerminalServiceClient, inflight: make(chan struct{}), release: make(chan struct{})}
 	a.in.terminals.TerminalServiceClient = gate
+	id := a.conversation(t)
 	term := &Term{terminals: a.in.terminals}
 	if err := term.Start(id, 80, 24); err != nil {
 		t.Fatal(err)
@@ -229,7 +228,7 @@ func firstMount(t *testing.T, a *adapterWorkbench, id string) bool {
 func passMount(t *testing.T, a *adapterWorkbench) {
 	t.Helper()
 	mark := fmt.Sprintf("after-mount-%d", time.Now().UnixNano())
-	hubOf(a.kernel).AssemblyRequested(mark)
+	hubOf(a.kernel).AssemblyRequested(mark, nil)
 	waitFor(t, "the page to pass the mount", func() bool {
 		a.r.mu.Lock()
 		defer a.r.mu.Unlock()
@@ -614,7 +613,7 @@ func TestAReopenedDesktopCanDriveImmediatelyAfterANormalQuit(t *testing.T) {
 	a := newAdapterWorkbench(t, "/bin/sh", "-c", child)
 	terms := map[string]string{a.conversation(t): ptyDataEvent, a.shell(t, child): windowDataEvent}
 	r := newFakeRenderer()
-	other, err := attachClient(a.in.Conn, func() {}, "", r.Emit, newLocalClient(r, a.boot, nil), nil)
+	other, err := attachClient(a.in.Conn, func() {}, "", r.Emit, newLocalClient(r, a.boot, nil), unlinked())
 	if err != nil {
 		t.Fatal(err)
 	}

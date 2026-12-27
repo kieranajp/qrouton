@@ -120,7 +120,7 @@ func TestRustProbe(t *testing.T) {
 
 	// Evict the probe's event cursor while its byte offset is still in the ring.
 	for range 2048 {
-		hubOf(a.kernel).AssemblyRequested("flood")
+		hubOf(a.kernel).AssemblyRequested("flood", nil)
 	}
 	if err := term.Write(id, encoded("away\n")); err != nil {
 		t.Fatal(err)

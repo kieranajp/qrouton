@@ -22,7 +22,7 @@ type emitter func(event string, payload any)
 // translator turns the core's event stream back into the page's named events.
 // It owns those names, and remembers the last event so a resubscribe resumes.
 type translator struct {
-	link         *daemonLink
+	link         link
 	reg          *registration
 	chrome       *Chrome
 	events       qroutonv1.EventServiceClient
@@ -118,11 +118,11 @@ func (t *translator) run(ctx context.Context, stream *eventStream) {
 	for {
 		// The stream is already registered, so it buffers events while the snapshot is in flight.
 		err := t.snapshot(ctx)
-		if err == nil && t.link != nil {
+		if err == nil {
 			t.link.attached()
 			if t.reborn {
 				t.reborn = false
-				t.link.reborn()
+				t.link.page().reborn()
 			}
 		}
 		for err == nil {

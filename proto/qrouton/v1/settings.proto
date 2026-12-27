@@ -33,6 +33,7 @@ message SettingsView {
   ThoughtsView thoughts = 10;
   SettingsPinned pinned = 11;
   repeated RunnerLegend runners = 12;
+  bool supports_baseline = 13;
 }
 
 // LinearView is what Install would write for Linear, and where.
@@ -107,6 +108,7 @@ message SettingsServiceLoadResponse {
 
 message SettingsServiceSaveRequest {
   SettingsInput input = 1;
+  SettingsInput baseline = 2;
 }
 
 message SettingsServiceSaveResponse {

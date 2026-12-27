@@ -7,10 +7,14 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"runtime"
+	"strconv"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 
+	"github.com/kieranajp/qrouton/internal/hostos"
 	"github.com/kieranajp/qrouton/internal/userscope"
 	"github.com/kieranajp/qrouton/internal/workbench"
 )
@@ -193,7 +197,7 @@ func TestWaitReadyDoesNotAcceptAnUnpublishedSocket(t *testing.T) {
 // the round trip is a workbench that opens on nothing.
 func TestWorkbenchSpecRoundTrips(t *testing.T) {
 	spec := WorkbenchSpec{SessionRoot: "/sessions/api", Socket: "/tmp/qrouton-sock/501/ab.sock",
-		Runner: "codex", Resume: true, Ticket: "https://linear.app/issue/LIF-2841", TicketPrompt: "Fix it",
+		Runner: "codex", Resume: true, Host: "forge", Ticket: "https://linear.app/issue/LIF-2841", TicketPrompt: "Fix it",
 		Editor: EditorCommand{Argv: []string{"nvim", "+{line}", "{path}"}, Template: true}}
 
 	argv := WorkbenchArgv("/bin/qrouton", spec)
@@ -284,11 +288,11 @@ func TestDetachDesktopWaitsForItsOwnWindow(t *testing.T) {
 	spec := windowSpec(t, dir)
 	listen(t, spec.Socket)
 	log := filepath.Join(dir, "window.log")
-	err := DetachDesktop(windowBin(t, dir, "echo boom; exit 3\n"), spec, os.Environ(), log)
+	err := DetachDesktop(t.Context(), windowBin(t, dir, "echo boom; exit 3\n"), spec, os.Environ(), log)
 	if !errors.Is(err, ErrWorkbenchExited) || !strings.Contains(err.Error(), log) {
 		t.Fatalf("a window that died = %v, want its exit and its log", err)
 	}
-	if err := DetachDesktop(windowBin(t, dir, "sleep 0.2; printf 1 > \"$ready\"; touch \"$0.up\"; exec sleep 5\n"), spec, os.Environ(), log); err != nil {
+	if err := DetachDesktop(t.Context(), windowBin(t, dir, "sleep 0.2; printf 1 > \"$ready\"; touch \"$0.up\"; exec sleep 5\n"), spec, os.Environ(), log); err != nil {
 		t.Fatal(err)
 	}
 	if left, _ := filepath.Glob(filepath.Join(dir, "window-*")); len(left) != 0 {
@@ -330,5 +334,115 @@ func TestWindowReadyWritesOnlyTheLaunchersFile(t *testing.T) {
 	}
 	if err := spec.WindowReady(); err == nil {
 		t.Fatal("followed a link out of the launcher's file")
+	}
+}
+
+// A stale file, replacement or live daemon must never satisfy a new window's wait.
+func TestGPUIReady(t *testing.T) {
+	dir := shortDir(t)
+	socket := filepath.Join(dir, "host.sock")
+	listen(t, socket)
+	listen(t, workbench.GRPCPath(socket))
+	log := filepath.Join(dir, "client.log")
+	if err := os.WriteFile(filepath.Join(dir, "window-stale"), []byte("failed: stale"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	for _, test := range []struct {
+		name, body string
+		want       error
+	}{
+		{"early exit", "exit 3", ErrWorkbenchExited},
+		{"symlink", `rm "$ready"; ln -s "$root/window-stale" "$ready"; sleep 3`, ErrWorkbenchNotReady},
+		{"replacement", `rm "$ready"; printf 1 > "$ready"; sleep 3`, ErrWorkbenchNotReady},
+		{"timeout", "sleep 3", ErrWorkbenchNotReady},
+		{"ready", `printf 1 > "$ready"; sleep .1`, nil},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			err := detachWindow(t.Context(), socket, os.Environ(), log, 350*time.Millisecond, func(name string) []string {
+				if filepath.Base(name) != name || !strings.HasPrefix(name, "window-") {
+					t.Fatalf("unsafe readiness name %q", name)
+				}
+				return []string{"/bin/sh", "-c", `root=$1; ready=$1/$2; ` + test.body, "sh", dir, name}
+			})
+			if !errors.Is(err, test.want) {
+				t.Fatalf("window = %v, want %v", err, test.want)
+			}
+			if err != nil && strings.Contains(err.Error(), log) {
+				t.Fatalf("referred to empty log: %v", err)
+			}
+			if !workbench.Answered(socket) || !workbench.Answered(workbench.GRPCPath(socket)) {
+				t.Fatal("daemon stopped")
+			}
+		})
+	}
+}
+
+func TestFullLogPreventsDaemonAndWindowSpawn(t *testing.T) {
+	if runtime.GOOS != "linux" {
+		t.Skip("requires /dev/full")
+	}
+	dir := shortDir(t)
+	socket := filepath.Join(dir, "host.sock")
+	missing := filepath.Join(dir, "no-such-binary")
+	for _, err := range []error{
+		Detach(context.Background(), []string{missing}, os.Environ(), socket, "/dev/full"),
+		DetachDesktop(t.Context(), missing, windowSpec(t, dir), os.Environ(), "/dev/full"),
+	} {
+		if !errors.Is(err, syscall.ENOSPC) {
+			t.Errorf("launch = %v, want full log before exec", err)
+		}
+	}
+}
+
+func TestDetachDesktopReturnsTheReasonAWindowGives(t *testing.T) {
+	dir := shortDir(t)
+	spec, log := windowSpec(t, dir), filepath.Join(dir, "window.log")
+	spec.Host = "forge"
+	err := DetachDesktop(t.Context(), windowBin(t, dir, "printf 'failed: no route\\nto forge' > \"$ready\"; exit 1\n"), spec, os.Environ(), log)
+	if err == nil || err.Error() != "no route\nto forge" {
+		t.Fatalf("a window that gave its reason = %v", err)
+	}
+	err = DetachDesktop(t.Context(), windowBin(t, dir, "echo boom; exit 1\n"), spec, os.Environ(), log)
+	if !errors.Is(err, ErrWorkbenchExited) || !strings.Contains(err.Error(), log) {
+		t.Fatalf("a window that gave none = %v, want its log", err)
+	}
+	spec.Ready = "window-1"
+	if err := os.WriteFile(filepath.Join(dir, spec.Ready), nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := spec.WindowFailed(errors.New("refused")); err != nil {
+		t.Fatal(err)
+	}
+	if body, _ := os.ReadFile(filepath.Join(dir, spec.Ready)); string(body) != "failed: refused" {
+		t.Fatalf("the window wrote %q", body)
+	}
+}
+
+// Catches a cancelled attempt that leaves its window, or that window's ssh, running.
+func TestDetachDesktopEndsTheWindowAndItsChildWhenCancelled(t *testing.T) {
+	dir := shortDir(t)
+	pids := filepath.Join(dir, "pids")
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	go func() {
+		for ctx.Err() == nil {
+			if body, _ := os.ReadFile(pids); strings.Count(string(body), "\n") == 2 {
+				cancel()
+			}
+			time.Sleep(5 * time.Millisecond)
+		}
+	}()
+	bin := windowBin(t, dir, "sleep 30 & echo $! >> \"$(dirname \"$0\")/pids\"; echo $$ >> \"$(dirname \"$0\")/pids\"; wait\n")
+	if err := DetachDesktop(ctx, bin, windowSpec(t, dir), os.Environ(), filepath.Join(dir, "window.log")); !errors.Is(err, context.Canceled) {
+		t.Fatalf("a cancelled window = %v", err)
+	}
+	body, _ := os.ReadFile(pids)
+	for field := range strings.FieldsSeq(string(body)) {
+		pid, _ := strconv.Atoi(field)
+		for deadline := time.Now().Add(5 * time.Second); hostos.Alive(pid); time.Sleep(5 * time.Millisecond) {
+			if time.Now().After(deadline) {
+				t.Fatalf("process %d outlived the cancel", pid)
+			}
+		}
 	}
 }

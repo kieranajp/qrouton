@@ -36,6 +36,10 @@ type Options struct {
 	// Socket names the daemon control socket. Ready acknowledges this window.
 	Socket string
 	Ready  func() error
+	// Host is the machine to reach over ssh, or empty for this one.
+	Host string
+	// Asker is where the first connection to Host sends ssh's questions.
+	Asker string
 	// Inspect leaves the webview its own right-click menu, for Inspect Element,
 	// and logs the page's WebGL renderers coming and going.
 	Inspect bool
@@ -58,6 +62,8 @@ type Options struct {
 	Launcher   Launcher
 	Validator  Validator
 	Relauncher Relauncher
+	// Opener opens the window that replaces this one on another machine.
+	Opener Opener
 	// Reviver finds the next daemon when this window's goes; nil leaves it waiting.
 	Reviver Reviver
 	// Notices are shown once the window is up.
@@ -74,6 +80,8 @@ type Options struct {
 	asked   *askedQuit
 	connect func(string, string, emitter, core.Client) (*workbenchClient, error)
 	local   *localClient
+	// remote is the link to Host, which the page may retry.
+	remote *remoteLink
 }
 
 // Run attaches a desktop until its window closes. Sessions live in the daemon.
@@ -99,13 +107,21 @@ func Run(opts Options) error {
 	decks, galleries := coreAssets(served.Load)
 	r := newWailsRenderer(assets, opts.Icon, opts.Config.EffectiveUIScale, decks, galleries)
 	client := newLocalClient(r, opts.Launcher, r.chooseDirectory)
+	client.showHost(opts.Host)
 	opts.local = client
 	opts.asked = &askedQuit{relaunch: opts.Relauncher}
-	quit := quitter(stack(&served), r)
+	machine := &Machine{host: opts.Host, opener: opts.Opener, emit: r.Emit}
+	quit := machine.quitWith(stack(&served), r)
 	opts.asked.quit = quit
 	updates := newUpdates(opts.Version, r.Emit, http.DefaultClient, updateEndpoint)
 	opts.updates = updates
 	r.register(application.NewService(updates))
+	if opts.Host != "" {
+		opts.remote = newRemoteLink(opts.Host, hooksInto(r, opts.Host), machine.announce)
+		opts.remote.asker, opts.remote.machine = opts.Asker, machine
+		machine.link = opts.remote
+	}
+	r.register(application.NewService(machine))
 	opts.bind = func(in *workbenchClient) {
 		r.register(application.NewService(&Ollama{ollama: in.ollama}))
 		r.register(application.NewService(&Term{terminals: in.terminals}))
@@ -190,11 +206,11 @@ func run(r renderer, opts Options, quit func()) error {
 	connect := opts.connect
 	if connect == nil {
 		connect = func(socket, version string, emit emitter, local core.Client) (*workbenchClient, error) {
-			link := newDaemonLink(socket, opts.Reviver, func(text string) { r.Alert(alertTitle, text) }, func() {
-				r.Retitle(mainWindowName, windowTitle(""))
-				r.Reload(mainWindowName)
-			})
-			return dialDaemon(link, version, emit, local)
+			if opts.remote != nil {
+				return dialHost(opts.remote, version, emit, local)
+			}
+			page := hooksInto(r, "")
+			return dialDaemon(newDaemonLink(socket, opts.Reviver, page.alert, page.reborn), version, emit, local)
 		}
 	}
 	in, err := connect(opts.Socket, opts.Version, r.Emit, local)
@@ -230,7 +246,7 @@ func run(r renderer, opts Options, quit func()) error {
 	// Closing the conversation window ends the app.
 	if err := r.Open(windowSpec{
 		Name:    mainWindowName,
-		Title:   windowTitle(titleRoot),
+		Title:   windowTitle(opts.Host, titleRoot),
 		URL:     pageURL(opts.Inspect),
 		Width:   mainWindowWidth,
 		Height:  mainWindowHeight,
@@ -255,11 +271,22 @@ func run(r renderer, opts Options, quit func()) error {
 	return r.Run()
 }
 
-func windowTitle(root string) string {
-	if root == "" {
-		return mainWindowTitle
+func hooksInto(r renderer, host string) pageHooks {
+	return pageHooks{alert: func(text string) { r.Alert(alertTitle, text) }, reborn: func() {
+		r.Retitle(mainWindowName, windowTitle(host, ""))
+		r.Reload(mainWindowName)
+	}}
+}
+
+func windowTitle(host, root string) string {
+	title, separator := mainWindowTitle, titleSeparator
+	if host != "" {
+		title, separator = title+separator+host, hostSeparator
 	}
-	return mainWindowTitle + titleSeparator + filepath.Base(root)
+	if root == "" {
+		return title
+	}
+	return title + separator + filepath.Base(root)
 }
 
 func frontend() (fs.FS, error) {

@@ -16,14 +16,14 @@ type PTY struct {
 	file terminalFile
 	ptyChild
 	exited chan struct{}
-	code   int
+	result processExit
 	grace  time.Duration
 	// drain bounds the wait for a killed group to go.
 	drain time.Duration
 	size  atomic.Pointer[Size]
 }
 
-func (p *PTY) Pump(onData func([]byte), onExit func(code int)) {
+func (p *PTY) Pump(onData func([]byte), onExit func(processExit)) {
 	p.mu.Lock()
 	file := p.file
 	p.mu.Unlock()
@@ -39,9 +39,9 @@ func (p *PTY) Pump(onData func([]byte), onExit func(code int)) {
 		if err != nil {
 			<-p.exited
 			p.mu.Lock()
-			code := p.code
+			result := p.result
 			p.mu.Unlock()
-			onExit(code)
+			onExit(result)
 			return
 		}
 	}
@@ -89,3 +89,10 @@ func (p *PTY) Size() *Size {
 	}
 	return nil
 }
+
+type processExit struct {
+	code    int
+	stopped bool
+}
+
+func (e processExit) ExitCode() int { return e.code }

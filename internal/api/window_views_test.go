@@ -136,7 +136,7 @@ func TestAReplayedTabListCannotForgetTheChoiceMadeAfterIt(t *testing.T) {
 	}
 	earlier := &qroutonv1.Surfaces{Session: slug, Selected: "one", Tabs: []*qroutonv1.Tab{{Id: "one"}}}
 	current := &qroutonv1.Surfaces{Session: slug, Selected: "one", Tabs: []*qroutonv1.Tab{{Id: "one"}, {Id: "two"}}}
-	h.AssemblyRequested("seen")
+	h.AssemblyRequested("seen", nil)
 	seen := (<-sub.queue).GetSeq()
 	publish(earlier)
 	publish(current)

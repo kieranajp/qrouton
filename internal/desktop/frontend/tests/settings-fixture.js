@@ -25,6 +25,7 @@ const linear = {
   replaces: params.get("linear") === "replaces",
 };
 const saves = [];
+const baselines = [];
 const calls = [];
 let closes = 0;
 
@@ -117,13 +118,14 @@ window.settingsFixture = {
     emitWailsEvent(WINDOWS_EVENT, { session: "octopus", selected: id, tabs: [{ id, status: "succeeded" }] });
   },
   saves: () => [...saves],
+  baselines: () => [...baselines],
   calls: () => [...calls],
   closes: () => closes,
   announceScale: (percent) => emitWailsEvent(UI_SCALE_EVENT, percent),
 };
 
 window.wailsCall = async (name, ...args) => {
-  const [input] = args;
+  const input = args[0]?.input ?? args[0];
   calls.push(name.split(".").pop());
   if (name.includes(".Profiles.")) return profilesCall(name.split(".").pop(), args);
   if (name.endsWith("Placement.Check")) window.placementChecks = (window.placementChecks ?? 0) + 1;
@@ -135,9 +137,10 @@ window.wailsCall = async (name, ...args) => {
   }
   if (name.endsWith(".Load"))
     return {
+      supportsBaseline: true,
       orgs: ["acme"],
       root: "/sessions",
-      editor: "",
+      editor: restart && saves.length ? "updated {path}" : "",
       launch: "",
       linear,
       stickers: [
@@ -168,6 +171,8 @@ window.wailsCall = async (name, ...args) => {
   if (name.endsWith(".InstallLinear")) return { ...linear, replaces: false };
   if (name.endsWith(".Save")) {
     saves.push(input);
+    baselines.push(args[0].baseline);
+    if (invalid === "conflict") throw new Error("Settings changed elsewhere. Reload Settings and reapply your changes.");
     if (invalid === "thoughts") throw new Error("thoughts: an org maps to two thoughts roots");
     const blank = (input?.stickers ?? []).findIndex((item) => !item.label.trim());
     if (invalid === "stickers" && blank >= 0) throw new Error(`stickers.${blank}: cannot be empty`);

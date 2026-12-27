@@ -69,6 +69,14 @@ func AddressInUse(err error) bool { return errors.Is(err, windows.WSAEADDRINUSE)
 // ConnectionRefused reports a dial that found nothing listening.
 func ConnectionRefused(err error) bool { return errors.Is(err, windows.WSAECONNREFUSED) }
 
+// DiskFull reports a write that found no space left on its volume.
+func DiskFull(err error) bool {
+	return errors.Is(err, windows.ERROR_DISK_FULL) || errors.Is(err, windows.ERROR_HANDLE_DISK_FULL)
+}
+
+// QuotaExceeded reports a write past what this user may store.
+func QuotaExceeded(err error) bool { return errors.Is(err, windows.ERROR_DISK_QUOTA_EXCEEDED) }
+
 // FileID names the volume an open file is on and the file within it.
 func FileID(file *os.File) (volume, id uint64, err error) {
 	var info windows.ByHandleFileInformation

@@ -24,6 +24,7 @@ export const emitWailsEvent = (name, data) => {
 };
 export const Call = {
   ByName: async (name, ...args) => {
+    if (name.endsWith(".Machine.View")) return window.machineView;
     if (window.wailsCall) return window.wailsCall(name, ...args);
     return name.endsWith(".Content")
       ? {

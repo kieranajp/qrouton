@@ -130,7 +130,7 @@ func TestViewFiltersLiveAndReplayedDetailsButKeepsTheWholeRail(t *testing.T) {
 	a, b := h.add(client{}), h.add(client{})
 	first, _, _, _ := h.subscribeView(a, &qroutonv1.SubscribeRequest{Session: text("eel")})
 	second, _, _, _ := h.subscribeView(b, &qroutonv1.SubscribeRequest{Session: text("otter")})
-	h.AssemblyRequested("ticket")
+	h.AssemblyRequested("ticket", nil)
 	after := (<-first.queue).GetSeq()
 	<-second.queue
 	rows := []status.SessionRow{{Slug: "eel"}, {Slug: "otter"}}
@@ -163,7 +163,7 @@ func TestByteLimitEndsOnlyTheSlowStreamAndChargesHeldOutput(t *testing.T) {
 	}
 	block := strings.Repeat("x", 1<<20)
 	for range queueBytes / len(block) {
-		h.AssemblyRequested(block)
+		h.AssemblyRequested(block, nil)
 		if len(fast.queue) != 1 {
 			t.Fatal("lost the fast subscriber")
 		}

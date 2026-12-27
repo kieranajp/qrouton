@@ -72,7 +72,7 @@ func (s *spiedTerminals) counts() (acquires, sizes int) {
 func anotherWindow(t *testing.T, a *adapterWorkbench) (*workbenchClient, *fakeRenderer, *spiedTerminals) {
 	t.Helper()
 	r := newFakeRenderer()
-	other, err := attachClient(a.in.Conn, func() {}, "", r.Emit, newLocalClient(r, a.boot, nil), nil)
+	other, err := attachClient(a.in.Conn, func() {}, "", r.Emit, newLocalClient(r, a.boot, nil), unlinked())
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -41,6 +41,7 @@ import { Call } from "../wails.js";
  * @property {import("../session/stickers.js").Sticker[]} stickers
  * @property {boolean} chime
  * @property {number} uiScale
+ * @property {boolean} [supportsBaseline]
  * @property {number[]} [uiScaleSteps]
  * @property {{default: string, derived?: string, roots: {id: string, path: string, orgs: string, missing?: boolean}[]}} thoughts
  * @property {LinearView} [linear]
@@ -53,9 +54,10 @@ export const load = () => Call.ByName(SETTINGS_LOAD);
 
 /**
  * @param {SettingsInput} input
+ * @param {SettingsInput} [baseline]
  * @returns {Promise<{restartRequired: boolean}>}
  */
-export const save = (input) => Call.ByName(SETTINGS_SAVE, input);
+export const save = (input, baseline) => Call.ByName(SETTINGS_SAVE, baseline ? { input, baseline } : input);
 
 export const relaunch = () => Call.ByName(SETTINGS_RELAUNCH);
 

@@ -206,20 +206,18 @@ func TestChangedRootHoldsTheConfigWriterUntilTheSuccessorIsReady(t *testing.T) {
 	if disk := savedConfig(t); disk.Root != newRoot || !disk.Welcomed || !reflect.DeepEqual(disk.Orgs, []string{"first"}) {
 		t.Fatalf("disk before successor readiness = %+v", disk)
 	}
-	secondValidated := make(chan struct{})
+	secondStarted := make(chan struct{})
 	secondDone := make(chan error, 1)
-	settings := testSettings(t, cfg, func([]string) error {
-		close(secondValidated)
-		return nil
-	}, nil, nil)
+	settings := testSettings(t, cfg, nil, nil, nil)
 	go func() {
+		close(secondStarted)
 		_, err := settings.Save(&qroutonv1.SettingsInput{
 			Orgs: []string{"second"}, Root: oldRoot, Editor: "code",
 			Stickers: stickerMessages(defaultStickers()),
 		})
 		secondDone <- err
 	}()
-	<-secondValidated
+	<-secondStarted
 	requireBlocked(t, secondDone, "queued Settings writer")
 	if disk := savedConfig(t); disk.Root != newRoot || !disk.Welcomed || !reflect.DeepEqual(disk.Orgs, []string{"first"}) {
 		t.Fatalf("queued writer changed disk before successor readiness: %+v", disk)
@@ -304,17 +302,14 @@ func TestFirstRunSaveRefusesAnUnusableRootAndTouchesNothing(t *testing.T) {
 	}
 }
 
-// The binding is callable without the screens, and an owner list saved empty
-// would be marked welcomed: no owners, no question to come back to, and a
-// session-less workbench has no route to Settings either.
-func TestFirstRunSaveRefusesAnEmptyOwnerListAndTouchesNothing(t *testing.T) {
+func TestFirstRunSaveRefusesBlankOwnerEntriesAndTouchesNothing(t *testing.T) {
 	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
 	cfg := &config.Config{Root: t.TempDir()}
 	stubs := &firstRunStubs{}
 	f := newFirstRun(cfg, func() {}, stubs.relaunch, stubs.quit, nil)
 
 	root := filepath.Join(t.TempDir(), "sessions")
-	for _, orgs := range [][]string{nil, {}, {"", "   "}} {
+	for _, orgs := range [][]string{{"", "   "}} {
 		_, err := f.Save(&qroutonv1.FirstRunInput{Orgs: orgs, Root: root})
 		if !errors.Is(err, ErrNoOwners) {
 			t.Fatalf("Save(%q) error = %v, want ErrNoOwners", orgs, err)
@@ -663,5 +658,23 @@ func TestACoreWithNoRelaunchRefusesToRestart(t *testing.T) {
 	}
 	if kernel.FirstRun.relaunch != nil {
 		t.Fatal("first run was given a relaunch with none to give")
+	}
+}
+
+func TestSetupAndSettingsCanSaveWithoutGitHubOwners(t *testing.T) {
+	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
+	t.Setenv("QROUTON_ROOT", "")
+	cfg := &config.Config{Root: t.TempDir()}
+	f := newFirstRun(cfg, func() {}, nil, nil, nil)
+	if _, err := f.Save(&qroutonv1.FirstRunInput{Root: cfg.Root}); err != nil {
+		t.Fatal(err)
+	}
+	s := testSettings(t, cfg, nil, nil, nil)
+	if _, err := s.Save(&qroutonv1.SettingsInput{Root: cfg.Root}); err != nil {
+		t.Fatal(err)
+	}
+	saved, err := config.ReadFile()
+	if err != nil || !saved.Welcomed || len(saved.Orgs) != 0 {
+		t.Fatalf("save failed: %v", err)
 	}
 }

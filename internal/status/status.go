@@ -11,6 +11,7 @@ import (
 	"regexp"
 	"sort"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/kieranajp/qrouton/internal/kinds"
@@ -250,11 +251,12 @@ type SessionRepo struct {
 // the session root. ID is the numbered prefix its filename opens with, which is
 // how a tab or a menu row names it in the room it has; a loose note has none.
 type Document struct {
-	Name string    `json:"name"`
-	Path string    `json:"path"`
-	Kind string    `json:"kind"`
-	ID   string    `json:"id"`
-	At   time.Time `json:"at"`
+	Name  string    `json:"name"`
+	Title string    `json:"title"`
+	Path  string    `json:"path"`
+	Kind  string    `json:"kind"`
+	ID    string    `json:"id"`
+	At    time.Time `json:"at"`
 }
 
 type RepositoryDocuments struct {
@@ -277,6 +279,15 @@ type RepoStat struct {
 // Read reports everything a file read can answer about a session. A root with no
 // manifest answers with the session-level fields empty rather than nothing at all.
 func Read(root string) Fields {
+	return new(Reader).Read(root)
+}
+
+type Reader struct {
+	mu     sync.Mutex
+	titles map[string]cachedTitle
+}
+
+func (r *Reader) Read(root string) Fields {
 	fields := EmptyFields()
 	m, err := session.Load(root)
 	if err != nil {
@@ -288,8 +299,12 @@ func Read(root string) Fields {
 	fields.Branch = m.Branch()
 	fields.Slug = m.Slug
 	fields.Repos = manifestRepos(m.Repos)
-	fields.Documents = documents(root)
-	fields.RepositoryDocuments = repositoryDocuments(root, m.Repos)
+	r.mu.Lock()
+	scan := titleScan{previous: r.titles, next: make(map[string]cachedTitle)}
+	fields.Documents = documents(root, &scan)
+	fields.RepositoryDocuments = repositoryDocuments(root, m.Repos, &scan)
+	r.titles = scan.next
+	r.mu.Unlock()
 	fields.Root = root
 	fields.SessionSummary = sessionSummary(m.Summary)
 	fields.SessionBrief = sessionBrief(root, m.Digest)
@@ -404,7 +419,7 @@ func DocumentCounts(root string) map[string]int {
 	}
 	out := make(map[string]int, len(found))
 	for _, m := range found {
-		out[m.Slug] = len(documents(filepath.Join(root, m.Slug)))
+		out[m.Slug] = len(documents(filepath.Join(root, m.Slug), nil))
 	}
 	return out
 }
@@ -438,16 +453,15 @@ func initials(name string) string {
 
 var nonLetter = regexp.MustCompile(`[^a-z0-9]+`)
 
-func documents(root string) []Document {
-	dir := sessionpaths.Thoughts(root)
-	out := documentsUnder(root, dir, func(path string) string { return filepath.Base(path) })
+func documents(root string, scan *titleScan) []Document {
+	out := documentsUnder(sessionpaths.ThoughtsLink(root), sessionpaths.SharedDirName, sessionpaths.ThoughtsDirName, scan, filepath.Base)
 	sort.Slice(out, func(i, j int) bool { return out[i].At.After(out[j].At) })
 	return out
 }
 
 // repositoryDocuments lists repository-owned thoughts in manifest order. An
 // empty thoughts directory has no row in the picker.
-func repositoryDocuments(root string, repos []session.ManifestRepo) []RepositoryDocuments {
+func repositoryDocuments(root string, repos []session.ManifestRepo, scan *titleScan) []RepositoryDocuments {
 	out := []RepositoryDocuments{}
 	src := sessionpaths.Src(root)
 	for _, repo := range repos {
@@ -459,10 +473,9 @@ func repositoryDocuments(root string, repos []session.ManifestRepo) []Repository
 		if !inside || rel == "." {
 			continue
 		}
-		dir := filepath.Join(worktree, sessionpaths.ThoughtsDirName)
-		documents := documentsUnder(root, dir, func(path string) string {
-			name, _ := filepath.Rel(dir, path)
-			return filepath.ToSlash(name)
+		dir := filepath.Join(sessionpaths.SrcDirName, rel, sessionpaths.ThoughtsDirName)
+		documents := documentsUnder(root, dir, "", scan, func(path string) string {
+			return strings.TrimPrefix(path, dir+"/")
 		})
 		if len(documents) == 0 {
 			continue
@@ -473,9 +486,17 @@ func repositoryDocuments(root string, repos []session.ManifestRepo) []Repository
 	return out
 }
 
-func documentsUnder(root, dir string, name func(string) string) []Document {
+func documentsUnder(home, dir, prefix string, scan *titleScan, name func(string) string) []Document {
 	out := []Document{}
-	_ = filepath.WalkDir(dir, func(path string, entry fs.DirEntry, err error) error {
+	root, err := os.OpenRoot(home)
+	if err != nil {
+		return out
+	}
+	defer root.Close()
+	if info, err := root.Lstat(dir); err != nil || !info.IsDir() {
+		return out
+	}
+	_ = fs.WalkDir(root.FS(), dir, func(path string, entry fs.DirEntry, err error) error {
 		if err != nil {
 			return nil
 		}
@@ -486,15 +507,16 @@ func documentsUnder(root, dir string, name func(string) string) []Document {
 			return nil
 		}
 		info, err := entry.Info()
-		if err != nil {
+		if err != nil || !info.Mode().IsRegular() {
 			return nil
 		}
-		rel, err := filepath.Rel(root, path)
-		if err != nil {
-			return nil
+		rel := filepath.Join(prefix, path)
+		var title string
+		if scan != nil {
+			title = scan.title(root, path, rel, info)
 		}
 		out = append(out, Document{
-			Name: name(path), Path: rel, Kind: DocumentKind(rel), ID: ArtifactID(rel),
+			Name: name(path), Title: title, Path: rel, Kind: DocumentKind(rel), ID: ArtifactID(rel),
 			At: info.ModTime(),
 		})
 		return nil

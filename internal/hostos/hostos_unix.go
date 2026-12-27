@@ -56,6 +56,12 @@ func AddressInUse(err error) bool { return errors.Is(err, syscall.EADDRINUSE) }
 // ConnectionRefused reports a dial that found nothing listening.
 func ConnectionRefused(err error) bool { return errors.Is(err, syscall.ECONNREFUSED) }
 
+// DiskFull reports a write that found no space left on its volume.
+func DiskFull(err error) bool { return errors.Is(err, syscall.ENOSPC) }
+
+// QuotaExceeded reports a write past what this user may store.
+func QuotaExceeded(err error) bool { return errors.Is(err, syscall.EDQUOT) }
+
 // OnlyOurs reports whether dir is this user's and closed to every other.
 func OnlyOurs(dir string) bool {
 	info, err := os.Lstat(dir)

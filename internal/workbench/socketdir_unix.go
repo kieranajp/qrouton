@@ -89,3 +89,34 @@ func trustedDirectory(path string) (os.FileMode, error) {
 	}
 	return mode, nil
 }
+
+// ValidateSocketDirectory checks both levels before a launcher opens lock files.
+func ValidateSocketDirectory() error {
+	dir := socketDir()
+	for _, path := range []string{filepath.Dir(dir), dir} {
+		info, err := os.Lstat(path)
+		if err != nil {
+			return err
+		}
+		if !info.IsDir() || info.Sys().(*syscall.Stat_t).Uid != uint32(os.Getuid()) || info.Mode().Perm()&0o077 != 0 {
+			return fmt.Errorf("%w: %s", ErrUnsafeSocket, path)
+		}
+	}
+	return nil
+}
+
+func (d Discovery) ValidateSockets() error {
+	if filepath.Clean(d.Socket) != d.Socket || filepath.Dir(d.Socket) != socketDir() || !strings.HasSuffix(d.Socket, socketSuffix) || d.GRPC != GRPCPath(d.Socket) {
+		return ErrInvalidProcessDescriptor
+	}
+	for _, path := range []string{d.Socket, d.GRPC} {
+		info, err := os.Lstat(path)
+		if err != nil {
+			return err
+		}
+		if info.Mode()&os.ModeSocket == 0 || info.Sys().(*syscall.Stat_t).Uid != uint32(os.Getuid()) {
+			return fmt.Errorf("%w: %s", ErrUnsafeSocket, path)
+		}
+	}
+	return nil
+}

@@ -302,7 +302,7 @@
                           aria-label="Note for {item.text}"
                           value={row.note}
                           oninput={(event) => edit(row, { note: event.currentTarget.value }, true)}
-                          onblur={() => answers.commit(row.key)}
+                          onblur={() => answers.commit(row.key, false)}
                           onkeydown={(event) => {
                             if (event.key === "Enter") {
                               event.preventDefault();

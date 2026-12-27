@@ -10,6 +10,7 @@ import (
 	"github.com/kieranajp/qrouton/internal/core"
 	"github.com/kieranajp/qrouton/internal/status"
 	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/metadata"
 	grpcstatus "google.golang.org/grpc/status"
 )
 
@@ -74,11 +75,11 @@ func TestTheHubDeliversEventsInOrderWithRisingSeq(t *testing.T) {
 func TestAResubscribeResumesFromTheBacklog(t *testing.T) {
 	p, hub := served(t)
 	first := subscribeAfter(t, p, 0)
-	hub.AssemblyRequested("one")
+	hub.AssemblyRequested("one", nil)
 	seen := first.next().GetSeq()
-	hub.AssemblyRequested("two")
+	hub.AssemblyRequested("two", nil)
 	hub.TerminalOutput(core.TerminalTab, "window-1", core.Output{Data: []byte("x")})
-	hub.AssemblyRequested("three")
+	hub.AssemblyRequested("three", nil)
 
 	resumed := subscribeAfter(t, p, seen)
 	for _, want := range []string{"two", "three"} {
@@ -86,7 +87,7 @@ func TestAResubscribeResumesFromTheBacklog(t *testing.T) {
 			t.Fatalf("resumed with %q, want %q", got, want)
 		}
 	}
-	hub.AssemblyRequested("four")
+	hub.AssemblyRequested("four", nil)
 	if got := resumed.next().GetAssemblyRequested().GetTicket(); got != "four" {
 		t.Fatalf("after the backlog came %q, want the live event", got)
 	}
@@ -97,13 +98,13 @@ func TestAResubscribeResumesFromTheBacklog(t *testing.T) {
 func TestAResubscribePastTheBacklogResyncsFirst(t *testing.T) {
 	p, hub := served(t)
 	for range backlogSize + 2 {
-		hub.AssemblyRequested("old")
+		hub.AssemblyRequested("old", nil)
 	}
 	sub := subscribeAfter(t, p, 1)
 	if sub.next().GetResync() == nil {
 		t.Fatal("a resume from an evicted seq did not start with Resync")
 	}
-	hub.AssemblyRequested("live")
+	hub.AssemblyRequested("live", nil)
 	if got := sub.next().GetAssemblyRequested().GetTicket(); got != "live" {
 		t.Fatalf("after Resync came %q, want the live event", got)
 	}
@@ -116,7 +117,7 @@ func TestAnOverflowingSubscriberEndsWithResourceExhausted(t *testing.T) {
 	sub := subscribeAfter(t, p, 0)
 	// The transport buffers some of the flood before the queue starts filling.
 	for range 8 * queueSize {
-		hub.AssemblyRequested("flood")
+		hub.AssemblyRequested("flood", nil)
 	}
 	for {
 		_, err := sub.stream.Recv()
@@ -136,7 +137,7 @@ func TestAnEventWithInvalidUTF8CrossesTheStream(t *testing.T) {
 	p, hub := served(t)
 	sub := subscribeAfter(t, p, 0)
 	hub.Chrome(status.Fields{Documents: []status.Document{{Name: "bad\xffname"}}, Branch: "main\xfe"})
-	hub.AssemblyRequested("after")
+	hub.AssemblyRequested("after", nil)
 	chrome := sub.next().GetChrome()
 	if chrome.GetBranch() != "main\uFFFD" || chrome.GetDocuments()[0].GetName() != "bad\uFFFDname" {
 		t.Fatalf("the chrome arrived as %q and %q", chrome.GetBranch(), chrome.GetDocuments()[0].GetName())
@@ -246,7 +247,7 @@ func TestAReplayReachesOnlyTheClientThatAttached(t *testing.T) {
 	}
 	id := clientOf(t, attaching)
 	hub.deliver(id, output("window-1", 0, "replayed"))
-	hub.AssemblyRequested("after")
+	hub.AssemblyRequested("after", nil)
 	resp, err := stream.Recv()
 	if err != nil || string(resp.GetEvent().GetTerminalOutput().GetData()) != "replayed" {
 		t.Fatalf("the attaching client got %v, %v", resp, err)
@@ -262,7 +263,7 @@ func TestAReplayReachesOnlyTheClientThatAttached(t *testing.T) {
 func TestSubscribeNamesTheSeqItResumesAfter(t *testing.T) {
 	p, hub := served(t)
 	watching := subscribeAfter(t, p, 0)
-	hub.AssemblyRequested("two")
+	hub.AssemblyRequested("two", nil)
 	var two uint64
 	for two == 0 {
 		if event := watching.next(); event.GetAssemblyRequested().GetTicket() == "two" {
@@ -283,5 +284,117 @@ func TestSubscribeNamesTheSeqItResumesAfter(t *testing.T) {
 	}
 	if seq, err := strconv.ParseUint(got[0], 10, 64); err != nil || seq < two {
 		t.Fatalf("the stream's header named seq %v, before the event at %d it cannot carry", got, two)
+	}
+}
+
+func TestOnlyOneWindowReceivesAnOfferAndDisconnectPassesItOn(t *testing.T) {
+	h := NewHub()
+	window := func() *subscriber {
+		sub, _, _, _ := h.subscribe(h.add(client{capabilities: []string{string(core.CapabilityWindow)}}), 0)
+		return sub
+	}
+	first, second := window(), window()
+	observer, _, _, _ := h.subscribe(h.add(client{}), 0)
+	h.AssemblyRequested("ticket", func() string { return "ticket" })
+	if len(observer.queue) != 0 || len(first.queue) != 0 || len(second.queue) != 1 {
+		t.Fatal("offer must reach the newest window alone")
+	}
+	h.unsubscribe(second)
+	if len(first.queue) != 1 || (<-first.queue).GetAssemblyRequested().GetTicket() != "ticket" {
+		t.Fatal("lost the pending offer")
+	}
+}
+
+func TestAnOfferWithoutAWindowNeverReplaysAndALateCallbackCannotReopenADraft(t *testing.T) {
+	h := NewHub()
+	observer, _, _, _ := h.subscribe(h.add(client{}), 0)
+	h.AssemblyRequested("ticket", func() string { return "ticket" })
+	if len(observer.queue) != 0 || len(h.backlog) != 0 {
+		t.Fatal("pending ticket was broadcast")
+	}
+	sub, _, _, _ := h.subscribe(h.add(client{capabilities: []string{string(core.CapabilityWindow)}}), 0)
+	h.AssemblyRequested("ticket", func() string { return "" })
+	if len(sub.queue) != 0 {
+		t.Fatal("already claimed ticket arrived after Begin")
+	}
+}
+
+func TestDraftOwnerDisconnectRequiresANewGenerationAndRejectsLateCreateAndEnd(t *testing.T) {
+	h := NewHub()
+	service := &assemblyService{hub: h, assembly: &core.Assembly{}}
+	connect := func() (context.Context, *subscriber) {
+		id := h.add(client{capabilities: []string{string(core.CapabilityWindow)}})
+		sub, _, _, _ := h.subscribe(id, 0)
+		return metadata.NewIncomingContext(t.Context(), metadata.Pairs(ClientHeader, id)), sub
+	}
+	one, first := connect()
+	two, _ := connect()
+	old, err := service.Begin(one, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	h.unsubscribe(first)
+	fresh, err := service.Begin(two, nil)
+	if err != nil || fresh.Seed.Generation == old.Seed.Generation || fresh.Seed.Entropy != old.Seed.Entropy {
+		t.Fatalf("reclaim %v %v", fresh, err)
+	}
+	for _, ctx := range []context.Context{one, two} {
+		_, _ = service.End(ctx, &qroutonv1.AssemblyServiceEndRequest{Generation: uint64(old.Seed.Generation)})
+	}
+	_, _ = service.End(one, &qroutonv1.AssemblyServiceEndRequest{Generation: uint64(fresh.Seed.Generation)})
+	if _, err := service.Begin(one, nil); err != ErrOtherDraft {
+		t.Fatalf("old owner took over: %v", err)
+	}
+	for _, tc := range []struct {
+		ctx     context.Context
+		entropy string
+	}{{one, old.Seed.Entropy}, {two, "other"}} {
+		if _, err := service.Create(tc.ctx, &qroutonv1.AssemblyServiceCreateRequest{Draft: &qroutonv1.DraftInput{Entropy: tc.entropy}}); err != ErrOtherDraft {
+			t.Fatalf("stale create: %v", err)
+		}
+	}
+	_, _ = service.End(two, &qroutonv1.AssemblyServiceEndRequest{Generation: uint64(fresh.Seed.Generation)})
+	if _, err := service.Create(one, &qroutonv1.AssemblyServiceCreateRequest{Draft: &qroutonv1.DraftInput{Entropy: old.Seed.Entropy}}); err != ErrOtherDraft {
+		t.Fatal("ended claim was reused")
+	}
+}
+
+func TestCancellingAReofferedTicketBeforeReclaimLetsTheNextTicketThrough(t *testing.T) {
+	h := NewHub()
+	p := serveHub(t, newFakeOllama(), h, h)
+	service := &assemblyService{hub: h, assembly: p.core.Assembly}
+	id := h.add(client{capabilities: []string{string(core.CapabilityWindow)}})
+	ctx := metadata.NewIncomingContext(t.Context(), metadata.Pairs(ClientHeader, id))
+	sub, _, _, _ := h.subscribe(id, 0)
+	if _, err := p.core.Offer("DEV-42", "first"); err != nil {
+		t.Fatal(err)
+	}
+	first, err := service.Begin(ctx, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	h.unsubscribe(sub)
+	h.subscribe(id, 0)
+	pending, err := service.Pending(ctx, nil)
+	if err != nil || pending.GetTicket() != first.GetSeed().GetTicket() || pending.GetTicket() == "" {
+		t.Fatalf("reconnected: %v, %v", pending, err)
+	}
+	end := func(generation int32) {
+		_, err := service.End(ctx, &qroutonv1.AssemblyServiceEndRequest{Generation: uint64(generation)})
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	end(first.Seed.Generation - 1)
+	if _, err := p.core.Offer("DEV-43", "second"); err == nil {
+		t.Fatal("stale End released the draft")
+	}
+	end(first.Seed.Generation)
+	if _, err := p.core.Offer("DEV-43", "second"); err != nil {
+		t.Fatal(err)
+	}
+	next, err := service.Begin(ctx, nil)
+	if err != nil || next.GetSeed().GetTicket() != "https://linear.app/issue/DEV-43" || service.assembly.Prompt() != "second" {
+		t.Fatalf("after Cancel: %v, %v", next, err)
 	}
 }

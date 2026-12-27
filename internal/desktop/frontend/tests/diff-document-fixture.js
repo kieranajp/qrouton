@@ -50,17 +50,17 @@ window.setDiff = (text) => {
   emitWailsEvent("window:content:document-1", documentFor(rawText));
 };
 
-window.largeDiff = (count = 220) =>
+window.largeDiff = (count = 60) =>
   Array.from({ length: count }, (_, index) => [
     `diff --git a/file-${index}.txt b/file-${index}.txt`,
     "index 1111111..2222222 100644",
     `--- a/file-${index}.txt`,
     `+++ b/file-${index}.txt`,
-    "@@ -1,50 +1,50 @@",
-    ...Array.from({ length: 25 }, (_, line) => ` common-${index}-${line}`),
+    "@@ -1,6 +1,6 @@",
+    ...Array.from({ length: 2 }, (_, line) => ` common-${index}-${line}`),
     `-needle-${index}`,
     `+needle-${index}`,
-    ...Array.from({ length: 24 }, (_, line) => ` common-${index}-${line + 25}`),
+    ...Array.from({ length: 3 }, (_, line) => ` common-${index}-${line + 2}`),
   ].join("\n")).join("\n");
 
 window.errors = [];

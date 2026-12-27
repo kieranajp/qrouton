@@ -433,3 +433,40 @@ func TestPacingCatchesUpToWhereLiveOutputResumes(t *testing.T) {
 		}
 	})
 }
+
+func TestCatchUpRestoresModesAtTheGapBeforeLaterChanges(t *testing.T) {
+	const on, off = "\x1b[?2004h", "\x1b[?2004l"
+	s := newOutputStream(4 + len(off))
+	for i, want := range []string{on, ""} {
+		data := "text" + []string{off, on}[i]
+		s.publish([]byte(on+"more"+off[:4]), func(Output) {})
+		s.publish([]byte(off[4:]+want+data), func(Output) {})
+		if err := s.catchUp(func() (*int, error) { return nil, nil }, func(next func(uint64, int) (Output, bool)) {
+			out, more := next(0, 4)
+			if !more || out.Replay || !out.Reset || out.Modes != want || out.Offset != s.ring.total-uint64(len(data)) || string(out.Data) != "text" {
+				t.Fatalf("reset = %+v", out)
+			}
+			tail, more := next(out.Offset+4, len(off))
+			if more || tail.Reset || tail.Replay || tail.Modes != "" || string(tail.Data) != data[4:] {
+				t.Fatalf("continuation = %+v", tail)
+			}
+		}); err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+
+func TestCatchUpIncludesModesWhoseEscapeWasEvicted(t *testing.T) {
+	s := newOutputStream(4)
+	for _, tc := range []struct{ change, want string }{{"\x1b[?2004h", "\x1b[?2004h"}, {"\x1b[?2004l", ""}} {
+		s.publish([]byte(tc.change), func(Output) {})
+		if err := s.catchUp(func() (*int, error) { return nil, nil }, func(next func(uint64, int) (Output, bool)) {
+			out, _ := next(0, 4)
+			if !out.Reset || out.Modes != tc.want {
+				t.Fatalf("split %q: reset = %+v", tc.change, out)
+			}
+		}); err != nil {
+			t.Fatal(err)
+		}
+	}
+}

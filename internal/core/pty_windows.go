@@ -106,7 +106,7 @@ func StartPTY(argv, env []string, dir, _ string, cols, rows int) (*PTY, error) {
 	go func() {
 		code := waitExit(process)
 		p.mu.Lock()
-		p.code = code
+		p.result = processExit{code: code}
 		p.mu.Unlock()
 		close(p.exited)
 		file.hangUp()

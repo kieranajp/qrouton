@@ -1,6 +1,10 @@
 name: Set up Linux build dependencies
 description: Install native dependencies for Ubuntu checks and packaging.
 inputs:
+  wails:
+    description: Include dependencies for the Wails desktop and Debian packaging.
+    required: false
+    default: 'true'
   extra-packages:
     description: Additional apt packages to install alongside the base dependencies.
     required: false
@@ -12,10 +16,11 @@ runs:
       env:
         DEBIAN_FRONTEND: noninteractive
         NEEDRESTART_MODE: l
+        WAILS_PACKAGES: ${{ inputs.wails == 'true' && 'libgtk-4-dev libwebkitgtk-6.0-dev dpkg-dev desktop-file-utils' || '' }}
         EXTRA_PACKAGES: ${{ inputs.extra-packages }}
       run: |
         sudo -E apt-get update -qq
         sudo -E apt-get install -y --no-install-recommends \
           -o Dpkg::Options::="--force-unsafe-io" \
-          build-essential pkg-config libgtk-4-dev libwebkitgtk-6.0-dev dpkg-dev desktop-file-utils \
+          build-essential pkg-config $WAILS_PACKAGES \
           $EXTRA_PACKAGES

@@ -3,6 +3,7 @@
   import CapsLabel from "../core/CapsLabel.svelte";
   import TextField from "../forms/TextField.svelte";
   import { flash } from "../flash.svelte.js";
+  import { machine } from "../machine/machine.svelte.js";
   import { copyText } from "../wails.js";
   import Legend from "./Legend.svelte";
   import TabHeader from "./TabHeader.svelte";
@@ -10,6 +11,7 @@
   /** @type {{panel: ReturnType<typeof import("./settings.svelte.js").settings>, labelledby?: string}} */
   let { panel, labelledby } = $props();
 
+  const machines = machine();
   let form = $derived(panel.form);
   let linear = $derived(panel.linear);
   let runners = $derived(form.runners.map((runner) => ({ term: runner.id, meaning: runner.label })));
@@ -29,7 +31,7 @@
 <TabHeader title="Advanced" id={labelledby}>
   Change how agents start and connect other tools to qrouton.
   {#snippet aside()}
-    <div class="open-config">
+    <div class="open-config" class:elsewhere={machines.view.host}>
       <Button variant="cube" icon="document" onclick={panel.openConfig}>Open config.json</Button>
       <span class:failed={panel.actionError}>
         {panel.actionError || "Opens in your default text editor. Every setting lives here."}
@@ -52,7 +54,7 @@
   {#if runners.length}<Legend title="Runner ids" rows={runners} />{/if}
 </div>
 
-<section class="linear" aria-labelledby="linear-label">
+<section class="linear" class:elsewhere={machines.view.host} aria-labelledby="linear-label">
   <CapsLabel id="linear-label">Linear</CapsLabel>
   <p>
     Adds qrouton as a custom script under Work on issue in Linear's desktop app. Choosing it starts a session for
@@ -175,5 +177,10 @@
   .copy:focus-visible {
     color: var(--text-primary);
     outline: none;
+  }
+
+  /* Both act on the machine the window is on, and this one shows another. */
+  .elsewhere {
+    display: none;
   }
 </style>

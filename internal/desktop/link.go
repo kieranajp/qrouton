@@ -33,16 +33,31 @@ type Reviver interface {
 	Revive(ctx context.Context) (socket string, err error)
 }
 
+// link is what the translator tells of its connection, and asks for the next.
+type link interface {
+	attached()
+	stopped()
+	// recover answers a failed subscribe, and returns once it is worth trying again.
+	recover(ctx context.Context, err error)
+	page() pageHooks
+}
+
+type pageHooks struct {
+	alert func(text string)
+	// reborn runs once a window is attached to a daemon other than its last.
+	reborn func()
+}
+
+func (h pageHooks) page() pageHooks { return h }
+
 // daemonLink follows the workbench from one daemon to the next. Only the
 // translator's goroutine calls it, apart from path.
 type daemonLink struct {
+	pageHooks
 	reviver Reviver
 	socket  atomic.Pointer[string]
 	// redial drops the wait before the next connection attempt.
 	redial func()
-	alert  func(text string)
-	// reborn runs once a window is attached to a daemon other than its last.
-	reborn func()
 
 	revivals int
 	// connected is zero until the current daemon has taken a stream.
@@ -53,7 +68,7 @@ type daemonLink struct {
 }
 
 func newDaemonLink(socket string, reviver Reviver, alert func(string), reborn func()) *daemonLink {
-	l := &daemonLink{reviver: reviver, alert: alert, reborn: reborn, redial: func() {}}
+	l := &daemonLink{pageHooks: pageHooks{alert: alert, reborn: reborn}, reviver: reviver, redial: func() {}}
 	l.socket.Store(&socket)
 	return l
 }
@@ -75,17 +90,15 @@ func (l *daemonLink) attached() {
 // stopped says once that the user stopped the daemon, and starts no other. It
 // forgets the connection, or a steady one would excuse the next start.
 func (l *daemonLink) stopped() {
-	if l == nil || l.halted {
+	if l.halted {
 		return
 	}
 	l.halted, l.gaveUp, l.connected = true, false, time.Time{}
 	l.giveUp(stoppedDaemonAlert)
 }
 
-// recover answers a failed subscribe. It returns with a daemon to try, or once
-// it is worth trying again.
 func (l *daemonLink) recover(ctx context.Context, err error) {
-	if l == nil || l.reviver == nil || ctx.Err() != nil {
+	if l.reviver == nil || ctx.Err() != nil {
 		return
 	}
 	if errors.Is(api.FromStatus(err), api.ErrWorkbenchStopped) {

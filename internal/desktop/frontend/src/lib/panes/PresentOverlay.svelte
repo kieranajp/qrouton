@@ -6,7 +6,7 @@
   import { Events } from "../wails.js";
   import { closeNotes, openNotes, showNote } from "./calls.js";
   import { present } from "./present.svelte.js";
-  import { SLIDE_HEIGHT, SLIDE_WIDTH } from "./slides.js";
+  import { SLIDE_HEIGHT, SLIDE_WIDTH } from "./slide-source.js";
 
   // Space and the page keys are what a presenter remote sends.
   const STEPS = { ArrowRight: 1, PageDown: 1, " ": 1, ArrowLeft: -1, PageUp: -1 };

@@ -18,7 +18,7 @@ func (s *settingsService) Load(context.Context, *qroutonv1.SettingsServiceLoadRe
 }
 
 func (s *settingsService) Save(_ context.Context, req *qroutonv1.SettingsServiceSaveRequest) (*qroutonv1.SettingsServiceSaveResponse, error) {
-	result, err := s.settings.Save(req.GetInput())
+	result, err := s.settings.SaveChanges(req.GetInput(), req.GetBaseline())
 	if err != nil {
 		return nil, err
 	}

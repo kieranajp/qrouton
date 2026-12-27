@@ -76,7 +76,7 @@ func (t *terminals) fork(id string, size *Size, served bool) (*terminalContent, 
 		func(b []byte) {
 			terminal.stream.publish(b, func(out Output) { t.events.TerminalOutput(TerminalTab, id, out) })
 		},
-		func(code int) { t.exited(id, code) },
+		func(result processExit) { t.exited(id, result) },
 	)
 	return terminal, true, nil
 }
@@ -177,7 +177,7 @@ func (t *terminals) process(id string) (*PTY, error) {
 	return process, err
 }
 
-func (t *terminals) exited(id string, code int) {
+func (t *terminals) exited(id string, result processExit) {
 	var terminal *terminalContent
 	if err := t.registry.with(id, func(window *agentWindow) error {
 		var ok bool
@@ -197,18 +197,18 @@ func (t *terminals) exited(id string, code int) {
 			if content, ok := window.terminal(); !ok || content != terminal {
 				return noSuchWindow(id)
 			}
-			terminal.exit = &code
+			terminal.exit = &result
 			owner, closeOnExit = window.session, window.opts.CloseOnExit
 			return nil
 		})
 		if err == nil {
-			t.events.TerminalExit(TerminalTab, id, code)
+			t.events.TerminalExit(TerminalTab, id, result.code)
 		}
 	})
 	if err != nil {
 		return
 	}
-	if code == 0 && closeOnExit {
+	if result.code == 0 && closeOnExit {
 		t.registry.discard(id)
 		return
 	}

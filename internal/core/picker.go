@@ -2,6 +2,7 @@ package core
 
 import (
 	"context"
+	"os"
 	"strings"
 	"sync"
 
@@ -10,6 +11,7 @@ import (
 	"github.com/kieranajp/qrouton/internal/config"
 	"github.com/kieranajp/qrouton/internal/github"
 	"github.com/kieranajp/qrouton/internal/session"
+	"github.com/kieranajp/qrouton/internal/sessionpaths"
 	"github.com/kieranajp/qrouton/internal/workbench"
 )
 
@@ -23,10 +25,11 @@ type Picker struct {
 	assembler assembly.Assembler
 
 	// ctx ends every add when the core shuts down.
-	ctx     context.Context
-	mu      sync.Mutex
-	adding  map[string]context.CancelCauseFunc
-	running sync.WaitGroup
+	ctx       context.Context
+	mu        sync.Mutex
+	decisions sync.Mutex
+	adding    map[string]context.CancelCauseFunc
+	running   sync.WaitGroup
 }
 
 func newPicker(ctx context.Context, cfg *config.Config, reg *Sessions, repos *Repositories, events Events, signal func(string)) *Picker {
@@ -81,11 +84,11 @@ func (p *Picker) Load(slug string) (*qroutonv1.PickerFields, error) {
 // Confirm answers the escalation requestID names, or makes a plain add when it
 // is empty, even while an escalation waits on the session.
 func (p *Picker) Confirm(ctx context.Context, slug, requestID string, in *qroutonv1.PickerInput) error {
+	return p.ConfirmFor(ctx, slug, requestID, in, false)
+}
+
+func (p *Picker) ConfirmFor(ctx context.Context, slug, requestID string, in *qroutonv1.PickerInput, requireSummary bool) error {
 	state, root, err := p.root(slug)
-	if err != nil {
-		return err
-	}
-	escalation, err := pendingFor(state, requestID)
 	if err != nil {
 		return err
 	}
@@ -94,15 +97,31 @@ func (p *Picker) Confirm(ctx context.Context, slug, requestID string, in *qrouto
 		return err
 	}
 	defer done()
-	m, err := session.Load(root)
+	m, escalation, err := p.snapshot(root, state, requestID)
 	if err != nil {
 		return err
 	}
+	assembler := p.assembler
+	if escalation != nil {
+		assembler.BeforeEscalation = func(current session.Manifest) error {
+			// Cancellation reaches disk before its pending request is cleared.
+			if current.Escalation != nil && (m.Escalation == nil || *current.Escalation != *m.Escalation) {
+				return ErrPickerStale
+			}
+			if _, err := pendingFor(state, requestID); err != nil || !requireSummary {
+				return err
+			}
+			return checkHandoff(root, state, m)
+		}
+		if err := assembler.BeforeEscalation(m); err != nil {
+			return err
+		}
+	}
 	draft := p.draft(m, escalation, in)
+	draft.AllowEmpty = requireSummary && escalation != nil && len(in.GetRepos()) == 0 && len(in.GetUpgrades()) == 0
 	if problems := assembly.CheckAdditions(m, draft); len(problems) > 0 {
 		return draftRefused(problems[0])
 	}
-	assembler := p.assembler
 	assembler.Cfg = p.cfg.Snapshot()
 	err = assembler.Confirm(ctx, root, draft, escalation != nil, progressTo(p.events, slug))
 	// A failed or cancelled add can still have kept the repositories it finished.
@@ -112,6 +131,17 @@ func (p *Picker) Confirm(ctx context.Context, slug, requestID string, in *qrouto
 	}
 	state.ClearPickerIf(requestID)
 	return nil
+}
+
+func (p *Picker) snapshot(root string, state *SessionState, id string) (session.Manifest, *workbench.PickerRequest, error) {
+	p.decisions.Lock()
+	defer p.decisions.Unlock()
+	req, err := pendingFor(state, id)
+	if err != nil {
+		return session.Manifest{}, nil, err
+	}
+	m, err := session.Load(root)
+	return m, req, err
 }
 
 // pendingFor is the escalation requestID names, nil for a plain add.
@@ -184,6 +214,8 @@ func (p *Picker) Cancel(slug, requestID string) error {
 	if err != nil {
 		return err
 	}
+	p.decisions.Lock()
+	defer p.decisions.Unlock()
 	if escalation, _ := pendingFor(state, requestID); escalation == nil {
 		return nil
 	}
@@ -243,4 +275,17 @@ func (p *Picker) root(slug string) (*SessionState, string, error) {
 		return nil, "", UnknownSession(slug)
 	}
 	return state, root, nil
+}
+
+func checkHandoff(root string, state *SessionState, m session.Manifest) error {
+	path := sessionpaths.Handoff(root)
+	info, err := os.Lstat(path)
+	if err != nil || !info.Mode().IsRegular() || info.ModTime().Before(state.startedAt) || (m.Escalation != nil && !info.ModTime().After(m.Escalation.At)) {
+		return ErrMissingHandoff
+	}
+	summary, err := os.ReadFile(path)
+	if err != nil || strings.TrimSpace(string(summary)) == "" {
+		return ErrMissingHandoff
+	}
+	return nil
 }

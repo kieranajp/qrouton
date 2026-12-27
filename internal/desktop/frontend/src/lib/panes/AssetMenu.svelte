@@ -3,6 +3,7 @@
   import { MEDIA_KINDS } from "../bridge/generated.js";
   import { MENU_WIDTH } from "../contextmenu.js";
   import { dismissible } from "../core/dismiss.js";
+  import { machine } from "../machine/machine.svelte.js";
   import { fitMenu } from "../menu.js";
   import { macOS } from "../platform.js";
   import { copyAsset, revealPath } from "../sessions.js";
@@ -11,14 +12,15 @@
   /** @type {{slug?: string, at: {asset: {source: string, path?: string, kind: import("../bridge/generated.js").MediaKind}, x: number, y: number}, onDismiss: () => void, onNotice?: (text: string) => void}} */
   let { slug = "", at, onDismiss, onNotice } = $props();
 
+  const machines = machine();
   // A gallery the workbench has no session for names no file on disk, so the
   // two items that reach for one are left out rather than drawn dead.
   let items = $derived(
     at.asset.path && slug
       ? [
-          ...(macOS ? [{ label: "Copy", act: "copy" }] : []),
+          ...(macOS && !machines.view.host ? [{ label: "Copy", act: "copy" }] : []),
           { label: "Copy Path", act: "copyPath" },
-          { label: "Reveal", act: "reveal" },
+          ...(machines.view.host ? [] : [{ label: "Reveal", act: "reveal" }]),
         ]
       : [],
   );

@@ -128,6 +128,13 @@ func (in *install) window(t *testing.T, socket string) grpc.ClientConnInterface 
 	if err != nil {
 		t.Fatal(err)
 	}
+	conn, _ := attached(t, raw)
+	return conn
+}
+
+// attached introduces a windowless client on raw and subscribes it to the dashboard.
+func attached(t *testing.T, raw *grpc.ClientConn) (grpc.ClientConnInterface, grpc.ServerStreamingClient[qroutonv1.SubscribeResponse]) {
+	t.Helper()
 	t.Cleanup(func() { _ = raw.Close() })
 	hello, err := qroutonv1.NewWorkbenchServiceClient(raw).Hello(t.Context(), &qroutonv1.HelloRequest{
 		Protocol: api.ProtocolVersion, Capabilities: []string{string(core.CapabilityWindow)}})
@@ -142,10 +149,10 @@ func (in *install) window(t *testing.T, socket string) grpc.ClientConnInterface 
 	if _, err := stream.Header(); err != nil {
 		t.Fatal(err)
 	}
-	return conn
+	return conn, stream
 }
 
-func (in *install) runAgent(t *testing.T, conn grpc.ClientConnInterface) {
+func (in *install) runAgent(t *testing.T, conn grpc.ClientConnInterface) *qroutonv1.WriteRequest {
 	t.Helper()
 	if _, err := qroutonv1.NewSessionServiceClient(conn).Show(t.Context(), &qroutonv1.SessionServiceShowRequest{Slug: "octopus"}); err != nil {
 		t.Fatal(err)
@@ -159,10 +166,12 @@ func (in *install) runAgent(t *testing.T, conn grpc.ClientConnInterface) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := terminals.AcquireControl(t.Context(), &qroutonv1.AcquireControlRequest{TerminalId: id, Lifetime: attached.GetLifetime(),
-		Size: &qroutonv1.TerminalSize{Cols: 80, Rows: 24}}); err != nil {
+	acquired, err := terminals.AcquireControl(t.Context(), &qroutonv1.AcquireControlRequest{TerminalId: id, Lifetime: attached.GetLifetime(),
+		Size: &qroutonv1.TerminalSize{Cols: 80, Rows: 24}})
+	if err != nil {
 		t.Fatal(err)
 	}
+	return &qroutonv1.WriteRequest{TerminalId: id, Lifetime: attached.GetLifetime(), Generation: acquired.GetGeneration()}
 }
 
 func (in *install) present(t *testing.T, socket, build string) workbench.LaunchAnswer {
@@ -276,7 +285,7 @@ func TestAgentsRunTheDaemonsOwnBuildAndStopWithIt(t *testing.T) {
 	launchedEnv(t, in.records, 0)
 	agent := agentPID(t)
 	daemon := in.signal(t, syscall.SIGTERM)
-	eventually(t, "the daemon and its agent to stop", func() bool { return gone(agent) && gone(daemon) && !workbench.Answered(socket) })
+	eventually(t, "the daemon and its agent to stop", func() bool { return gone(daemon) && gone(agent) && !workbench.Answered(socket) })
 	if _, err := os.Stat(in.descriptor()); !errors.Is(err, os.ErrNotExist) {
 		t.Fatalf("daemon %d left its descriptor: %v", daemon, err)
 	}

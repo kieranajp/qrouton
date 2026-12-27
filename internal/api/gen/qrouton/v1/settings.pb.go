@@ -22,21 +22,22 @@ const (
 )
 
 type SettingsView struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	Orgs          []string               `protobuf:"bytes,1,rep,name=orgs,proto3" json:"orgs,omitempty"`
-	Root          string                 `protobuf:"bytes,2,opt,name=root,proto3" json:"root,omitempty"`
-	Editor        string                 `protobuf:"bytes,3,opt,name=editor,proto3" json:"editor,omitempty"`
-	Launch        string                 `protobuf:"bytes,4,opt,name=launch,proto3" json:"launch,omitempty"`
-	Linear        *LinearView            `protobuf:"bytes,5,opt,name=linear,proto3" json:"linear,omitempty"`
-	Stickers      []*Sticker             `protobuf:"bytes,6,rep,name=stickers,proto3" json:"stickers,omitempty"`
-	Chime         bool                   `protobuf:"varint,7,opt,name=chime,proto3" json:"chime,omitempty"`
-	UiScale       int32                  `protobuf:"varint,8,opt,name=ui_scale,json=uiScale,proto3" json:"ui_scale,omitempty"`
-	UiScaleSteps  []int32                `protobuf:"varint,9,rep,packed,name=ui_scale_steps,json=uiScaleSteps,proto3" json:"ui_scale_steps,omitempty"`
-	Thoughts      *ThoughtsView          `protobuf:"bytes,10,opt,name=thoughts,proto3" json:"thoughts,omitempty"`
-	Pinned        *SettingsPinned        `protobuf:"bytes,11,opt,name=pinned,proto3" json:"pinned,omitempty"`
-	Runners       []*RunnerLegend        `protobuf:"bytes,12,rep,name=runners,proto3" json:"runners,omitempty"`
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
+	state            protoimpl.MessageState `protogen:"open.v1"`
+	Orgs             []string               `protobuf:"bytes,1,rep,name=orgs,proto3" json:"orgs,omitempty"`
+	Root             string                 `protobuf:"bytes,2,opt,name=root,proto3" json:"root,omitempty"`
+	Editor           string                 `protobuf:"bytes,3,opt,name=editor,proto3" json:"editor,omitempty"`
+	Launch           string                 `protobuf:"bytes,4,opt,name=launch,proto3" json:"launch,omitempty"`
+	Linear           *LinearView            `protobuf:"bytes,5,opt,name=linear,proto3" json:"linear,omitempty"`
+	Stickers         []*Sticker             `protobuf:"bytes,6,rep,name=stickers,proto3" json:"stickers,omitempty"`
+	Chime            bool                   `protobuf:"varint,7,opt,name=chime,proto3" json:"chime,omitempty"`
+	UiScale          int32                  `protobuf:"varint,8,opt,name=ui_scale,json=uiScale,proto3" json:"ui_scale,omitempty"`
+	UiScaleSteps     []int32                `protobuf:"varint,9,rep,packed,name=ui_scale_steps,json=uiScaleSteps,proto3" json:"ui_scale_steps,omitempty"`
+	Thoughts         *ThoughtsView          `protobuf:"bytes,10,opt,name=thoughts,proto3" json:"thoughts,omitempty"`
+	Pinned           *SettingsPinned        `protobuf:"bytes,11,opt,name=pinned,proto3" json:"pinned,omitempty"`
+	Runners          []*RunnerLegend        `protobuf:"bytes,12,rep,name=runners,proto3" json:"runners,omitempty"`
+	SupportsBaseline bool                   `protobuf:"varint,13,opt,name=supports_baseline,json=supportsBaseline,proto3" json:"supports_baseline,omitempty"`
+	unknownFields    protoimpl.UnknownFields
+	sizeCache        protoimpl.SizeCache
 }
 
 func (x *SettingsView) Reset() {
@@ -151,6 +152,13 @@ func (x *SettingsView) GetRunners() []*RunnerLegend {
 		return x.Runners
 	}
 	return nil
+}
+
+func (x *SettingsView) GetSupportsBaseline() bool {
+	if x != nil {
+		return x.SupportsBaseline
+	}
+	return false
 }
 
 // LinearView is what Install would write for Linear, and where.
@@ -807,6 +815,7 @@ func (x *SettingsServiceLoadResponse) GetView() *SettingsView {
 type SettingsServiceSaveRequest struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	Input         *SettingsInput         `protobuf:"bytes,1,opt,name=input,proto3" json:"input,omitempty"`
+	Baseline      *SettingsInput         `protobuf:"bytes,2,opt,name=baseline,proto3" json:"baseline,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -844,6 +853,13 @@ func (*SettingsServiceSaveRequest) Descriptor() ([]byte, []int) {
 func (x *SettingsServiceSaveRequest) GetInput() *SettingsInput {
 	if x != nil {
 		return x.Input
+	}
+	return nil
+}
+
+func (x *SettingsServiceSaveRequest) GetBaseline() *SettingsInput {
+	if x != nil {
+		return x.Baseline
 	}
 	return nil
 }
@@ -1289,7 +1305,7 @@ var File_qrouton_v1_settings_proto protoreflect.FileDescriptor
 const file_qrouton_v1_settings_proto_rawDesc = "" +
 	"\n" +
 	"\x19qrouton/v1/settings.proto\x12\n" +
-	"qrouton.v1\x1a\x17qrouton/v1/status.proto\"\xbc\x03\n" +
+	"qrouton.v1\x1a\x17qrouton/v1/status.proto\"\xe9\x03\n" +
 	"\fSettingsView\x12\x12\n" +
 	"\x04orgs\x18\x01 \x03(\tR\x04orgs\x12\x12\n" +
 	"\x04root\x18\x02 \x01(\tR\x04root\x12\x16\n" +
@@ -1303,7 +1319,8 @@ const file_qrouton_v1_settings_proto_rawDesc = "" +
 	"\bthoughts\x18\n" +
 	" \x01(\v2\x18.qrouton.v1.ThoughtsViewR\bthoughts\x122\n" +
 	"\x06pinned\x18\v \x01(\v2\x1a.qrouton.v1.SettingsPinnedR\x06pinned\x122\n" +
-	"\arunners\x18\f \x03(\v2\x18.qrouton.v1.RunnerLegendR\arunners\"l\n" +
+	"\arunners\x18\f \x03(\v2\x18.qrouton.v1.RunnerLegendR\arunners\x12+\n" +
+	"\x11supports_baseline\x18\r \x01(\bR\x10supportsBaseline\"l\n" +
 	"\n" +
 	"LinearView\x12\x12\n" +
 	"\x04path\x18\x01 \x01(\tR\x04path\x12\x18\n" +
@@ -1347,9 +1364,10 @@ const file_qrouton_v1_settings_proto_rawDesc = "" +
 	"\x10restart_required\x18\x01 \x01(\bR\x0frestartRequired\"\x1c\n" +
 	"\x1aSettingsServiceLoadRequest\"K\n" +
 	"\x1bSettingsServiceLoadResponse\x12,\n" +
-	"\x04view\x18\x01 \x01(\v2\x18.qrouton.v1.SettingsViewR\x04view\"M\n" +
+	"\x04view\x18\x01 \x01(\v2\x18.qrouton.v1.SettingsViewR\x04view\"\x84\x01\n" +
 	"\x1aSettingsServiceSaveRequest\x12/\n" +
-	"\x05input\x18\x01 \x01(\v2\x19.qrouton.v1.SettingsInputR\x05input\"M\n" +
+	"\x05input\x18\x01 \x01(\v2\x19.qrouton.v1.SettingsInputR\x05input\x125\n" +
+	"\bbaseline\x18\x02 \x01(\v2\x19.qrouton.v1.SettingsInputR\bbaseline\"M\n" +
 	"\x1bSettingsServiceSaveResponse\x12.\n" +
 	"\x06result\x18\x01 \x01(\v2\x16.qrouton.v1.SaveResultR\x06result\"=\n" +
 	"#SettingsServiceAdjustUIScaleRequest\x12\x16\n" +
@@ -1428,28 +1446,29 @@ var file_qrouton_v1_settings_proto_depIdxs = []int32{
 	5,  // 8: qrouton.v1.SettingsInput.thoughts:type_name -> qrouton.v1.ThoughtsInput
 	0,  // 9: qrouton.v1.SettingsServiceLoadResponse.view:type_name -> qrouton.v1.SettingsView
 	8,  // 10: qrouton.v1.SettingsServiceSaveRequest.input:type_name -> qrouton.v1.SettingsInput
-	9,  // 11: qrouton.v1.SettingsServiceSaveResponse.result:type_name -> qrouton.v1.SaveResult
-	7,  // 12: qrouton.v1.SettingsServiceGitHubStatusResponse.status:type_name -> qrouton.v1.GitHubStatus
-	1,  // 13: qrouton.v1.SettingsServiceInstallLinearResponse.linear:type_name -> qrouton.v1.LinearView
-	10, // 14: qrouton.v1.SettingsService.Load:input_type -> qrouton.v1.SettingsServiceLoadRequest
-	12, // 15: qrouton.v1.SettingsService.Save:input_type -> qrouton.v1.SettingsServiceSaveRequest
-	14, // 16: qrouton.v1.SettingsService.AdjustUIScale:input_type -> qrouton.v1.SettingsServiceAdjustUIScaleRequest
-	16, // 17: qrouton.v1.SettingsService.GitHubStatus:input_type -> qrouton.v1.SettingsServiceGitHubStatusRequest
-	18, // 18: qrouton.v1.SettingsService.Relaunch:input_type -> qrouton.v1.SettingsServiceRelaunchRequest
-	20, // 19: qrouton.v1.SettingsService.OpenConfig:input_type -> qrouton.v1.SettingsServiceOpenConfigRequest
-	22, // 20: qrouton.v1.SettingsService.InstallLinear:input_type -> qrouton.v1.SettingsServiceInstallLinearRequest
-	11, // 21: qrouton.v1.SettingsService.Load:output_type -> qrouton.v1.SettingsServiceLoadResponse
-	13, // 22: qrouton.v1.SettingsService.Save:output_type -> qrouton.v1.SettingsServiceSaveResponse
-	15, // 23: qrouton.v1.SettingsService.AdjustUIScale:output_type -> qrouton.v1.SettingsServiceAdjustUIScaleResponse
-	17, // 24: qrouton.v1.SettingsService.GitHubStatus:output_type -> qrouton.v1.SettingsServiceGitHubStatusResponse
-	19, // 25: qrouton.v1.SettingsService.Relaunch:output_type -> qrouton.v1.SettingsServiceRelaunchResponse
-	21, // 26: qrouton.v1.SettingsService.OpenConfig:output_type -> qrouton.v1.SettingsServiceOpenConfigResponse
-	23, // 27: qrouton.v1.SettingsService.InstallLinear:output_type -> qrouton.v1.SettingsServiceInstallLinearResponse
-	21, // [21:28] is the sub-list for method output_type
-	14, // [14:21] is the sub-list for method input_type
-	14, // [14:14] is the sub-list for extension type_name
-	14, // [14:14] is the sub-list for extension extendee
-	0,  // [0:14] is the sub-list for field type_name
+	8,  // 11: qrouton.v1.SettingsServiceSaveRequest.baseline:type_name -> qrouton.v1.SettingsInput
+	9,  // 12: qrouton.v1.SettingsServiceSaveResponse.result:type_name -> qrouton.v1.SaveResult
+	7,  // 13: qrouton.v1.SettingsServiceGitHubStatusResponse.status:type_name -> qrouton.v1.GitHubStatus
+	1,  // 14: qrouton.v1.SettingsServiceInstallLinearResponse.linear:type_name -> qrouton.v1.LinearView
+	10, // 15: qrouton.v1.SettingsService.Load:input_type -> qrouton.v1.SettingsServiceLoadRequest
+	12, // 16: qrouton.v1.SettingsService.Save:input_type -> qrouton.v1.SettingsServiceSaveRequest
+	14, // 17: qrouton.v1.SettingsService.AdjustUIScale:input_type -> qrouton.v1.SettingsServiceAdjustUIScaleRequest
+	16, // 18: qrouton.v1.SettingsService.GitHubStatus:input_type -> qrouton.v1.SettingsServiceGitHubStatusRequest
+	18, // 19: qrouton.v1.SettingsService.Relaunch:input_type -> qrouton.v1.SettingsServiceRelaunchRequest
+	20, // 20: qrouton.v1.SettingsService.OpenConfig:input_type -> qrouton.v1.SettingsServiceOpenConfigRequest
+	22, // 21: qrouton.v1.SettingsService.InstallLinear:input_type -> qrouton.v1.SettingsServiceInstallLinearRequest
+	11, // 22: qrouton.v1.SettingsService.Load:output_type -> qrouton.v1.SettingsServiceLoadResponse
+	13, // 23: qrouton.v1.SettingsService.Save:output_type -> qrouton.v1.SettingsServiceSaveResponse
+	15, // 24: qrouton.v1.SettingsService.AdjustUIScale:output_type -> qrouton.v1.SettingsServiceAdjustUIScaleResponse
+	17, // 25: qrouton.v1.SettingsService.GitHubStatus:output_type -> qrouton.v1.SettingsServiceGitHubStatusResponse
+	19, // 26: qrouton.v1.SettingsService.Relaunch:output_type -> qrouton.v1.SettingsServiceRelaunchResponse
+	21, // 27: qrouton.v1.SettingsService.OpenConfig:output_type -> qrouton.v1.SettingsServiceOpenConfigResponse
+	23, // 28: qrouton.v1.SettingsService.InstallLinear:output_type -> qrouton.v1.SettingsServiceInstallLinearResponse
+	22, // [22:29] is the sub-list for method output_type
+	15, // [15:22] is the sub-list for method input_type
+	15, // [15:15] is the sub-list for extension type_name
+	15, // [15:15] is the sub-list for extension extendee
+	0,  // [0:15] is the sub-list for field type_name
 }
 
 func init() { file_qrouton_v1_settings_proto_init() }

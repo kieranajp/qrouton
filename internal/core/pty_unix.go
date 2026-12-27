@@ -48,7 +48,7 @@ func StartPTY(argv, env []string, dir, unit string, cols, rows int) (*PTY, error
 	go func() {
 		err := cmd.Wait()
 		p.mu.Lock()
-		p.code = exitCode(err)
+		p.result = processResult(err)
 		p.mu.Unlock()
 		close(p.exited)
 	}()
@@ -150,13 +150,14 @@ func groupGone(group int, within time.Duration) bool {
 	}
 }
 
-func exitCode(err error) int {
+func processResult(err error) processExit {
 	if err == nil {
-		return 0
+		return processExit{}
 	}
 	var exit *exec.ExitError
 	if errors.As(err, &exit) {
-		return exit.ExitCode()
+		status, _ := exit.Sys().(syscall.WaitStatus)
+		return processExit{code: exit.ExitCode(), stopped: status.Signaled()}
 	}
-	return -1
+	return processExit{code: -1}
 }

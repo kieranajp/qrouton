@@ -1,3 +1,4 @@
+import { readFileSync } from "node:fs";
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { draftKey, parseSpec, readAnswer, reapply, spliceAnswer } from "./spec.js";
@@ -708,4 +709,16 @@ test("a marker opening a paragraph keeps the paragraph break before it", () => {
   const [a] = optionsOf("- A. One", "", "  **(recommended: x)** Because", "- B. Two", "").options;
   assert.equal(a.text, "One\n\nBecause");
   assert.equal(a.reason, "x");
+});
+
+test("the shared fenced example survives replacing the real answer with a code block", () => {
+  const text = readFileSync(new URL("../../../../../markdown/testdata/review-spec.md", import.meta.url), "utf8");
+  const [first] = parseSpec(text).open;
+  assert.equal(first.answer?.letter, "A");
+  const note = "```md\nAnswer: Still an example\n```";
+  const updated = spliceAnswer(text, first, { letter: "", note });
+  assert.equal(updated, text.replace("Answer (choose): A\nFirst line\nSecond line", "Answer:\n" + note));
+  const [one, two] = parseSpec(updated).open;
+  assert.equal(one.answer?.note, note);
+  assert.equal(two.id, "Q2");
 });

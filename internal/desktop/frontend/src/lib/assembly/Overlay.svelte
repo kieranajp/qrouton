@@ -7,7 +7,8 @@
   import RepositoriesStep from "./RepositoriesStep.svelte";
   import { assembling } from "./draft.svelte.js";
   import { begin, end } from "./calls.js";
-  import { destination, labels, last, primary, stepKey } from "./steps.js";
+  import { call } from "../wails.js";
+  import { destination, labels, last, primary, refusal, stepKey } from "./steps.js";
 
   /** @type {{onClose: () => void, gated?: boolean, settingsOpen?: boolean, onSettings?: (tab: import("../settings/tabs.js").SettingsTab) => void}} */
   let { onClose, gated = false, settingsOpen = false, onSettings } = $props();
@@ -34,21 +35,33 @@
     covered = settingsOpen;
   });
 
+  let live = true;
+  let generation = 0;
+  let failure = $state("");
+  let opening = $state(false);
+
+  async function openDraft() {
+    if (opening) return;
+    opening = true;
+    const answer = await call(begin());
+    opening = false;
+    if (!answer.ok) {
+      failure = refusal(answer.error) || "Could not open a new session.";
+      return;
+    }
+    const seed = answer.value;
+    if (!live) {
+      if (seed?.generation) end(seed.generation).catch(() => {});
+      return;
+    }
+    generation = seed?.generation ?? 0;
+    wizard.form.entropy = seed?.entropy ?? "";
+    if (seed?.ticket) wizard.seed(seed.ticket);
+    owned = true;
+  }
+
   onMount(() => {
-    let live = true;
-    let generation = 0;
-    begin()
-      .then((seed) => {
-        if (!live) {
-          if (seed?.generation) end(seed.generation).catch(() => {});
-          return;
-        }
-        generation = seed?.generation ?? 0;
-        wizard.form.entropy = seed?.entropy ?? "";
-        if (seed?.ticket) wizard.seed(seed.ticket);
-        owned = true;
-      })
-      .catch(() => {});
+    openDraft();
     return () => {
       live = false;
       if (generation) end(generation).catch(() => {});
@@ -118,4 +131,15 @@
     {@render renderers[stepKey(wizard.step)]()}
   {/if}
 </Dialog>
+{:else if failure}
+  <Dialog
+    compact
+    primary="Try again"
+    secondary={trapped ? undefined : "Cancel"}
+    busy={opening}
+    onPrimary={openDraft}
+    onSecondary={onClose}
+    onEscape={trapped ? undefined : onClose}>
+    <div role="alert">{failure}</div>
+  </Dialog>
 {/if}

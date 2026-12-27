@@ -15,71 +15,54 @@ const STATE_WAITING = "rgb(14, 0, 0)";
 const BORDER_SUBTLE = "rgb(15, 0, 0)";
 const BORDER_DEFAULT = "rgb(16, 0, 0)";
 
-const style = (page, selector) => page.evaluate((it) => window.slideStyle(it), selector);
-
-test.beforeEach(async ({ page }) => {
+test("slide theme resolves app tokens, layouts, components, cols, and unstyled fallbacks", async ({ page }) => {
   await page.goto("/tests/slide-theme.html");
-});
+  const style = (selector) => page.evaluate((it) => window.slideStyle(it), selector);
 
-test("a slide resolves the app's own custom properties", async ({ page }) => {
-  const slide = await style(page, "div.marpit > section");
-  const heading = await style(page, "div.marpit > section h1");
-
+  const slide = await style("div.marpit > section");
+  const heading = await style("div.marpit > section h1");
   expect(slide.background).toBe(SURFACE_APP);
   expect(slide.color).toBe(TEXT_SECONDARY);
   expect(slide.family).toContain("JetBrains Mono Fixture");
   expect(heading.color).toBe(TEXT_PRIMARY);
   expect(heading.family).toContain("Space Grotesk Fixture");
-});
 
-test("each layout carries its own ground", async ({ page }) => {
-  expect((await style(page, "section:not([class])")).background).toBe(SURFACE_APP);
-  expect((await style(page, "section.title")).background).toBe(SURFACE_TERMINAL);
-  expect((await style(page, "section.statement")).background).toBe(SURFACE_TERMINAL);
-  expect((await style(page, "section.alt")).background).toBe(SURFACE_CHROME);
+  expect((await style("section:not([class])")).background).toBe(SURFACE_APP);
+  expect((await style("section.title")).background).toBe(SURFACE_TERMINAL);
+  expect((await style("section.statement")).background).toBe(SURFACE_TERMINAL);
+  expect((await style("section.alt")).background).toBe(SURFACE_CHROME);
+  expect((await style("section.title h1")).color).toBe(TEXT_PRIMARY);
+  expect((await style("section.statement h1")).color).toBe(ACCENT_LABEL);
 
-  expect((await style(page, "section.title h1")).color).toBe(TEXT_PRIMARY);
-  expect((await style(page, "section.statement h1")).color).toBe(ACCENT_LABEL);
-});
+  expect((await style(".shot img")).border).toBe(BORDER_SUBTLE);
+  expect((await style(".shot figcaption")).color).toBe(TEXT_MUTED);
+  expect((await style(".cards > :not(.accent)")).background).toBe(SURFACE_RAISED);
+  expect((await style(".cards > .accent")).background).toBe(ACCENT_LABEL);
+  expect((await style(".cards > .accent")).color).toBe(TEXT_ON_ACCENT);
+  expect((await style(".cards > .accent h3")).color).toBe(TEXT_ON_ACCENT);
+  expect((await style(".cards > .accent strong")).color).toBe(TEXT_ON_ACCENT);
+  expect((await style(".cards > .accent code")).color).toBe(TEXT_ON_ACCENT);
 
-test("each component carries its own border or ground", async ({ page }) => {
-  expect((await style(page, ".shot img")).border).toBe(BORDER_SUBTLE);
-  expect((await style(page, ".shot figcaption")).color).toBe(TEXT_MUTED);
+  expect((await style(".callout:not(.note):not(.good):not(.warn)")).edge).toBe(BORDER_DEFAULT);
+  expect((await style(".callout.note")).edge).toBe(ACCENT_LITERAL);
+  expect((await style(".callout.good")).edge).toBe(STATE_SUCCESS);
+  expect((await style(".callout.warn")).edge).toBe(STATE_WAITING);
 
-  expect((await style(page, ".cards > :not(.accent)")).background).toBe(SURFACE_RAISED);
-  expect((await style(page, ".cards > .accent")).background).toBe(ACCENT_LABEL);
-  expect((await style(page, ".cards > .accent")).color).toBe(TEXT_ON_ACCENT);
-  expect((await style(page, ".cards > .accent h3")).color).toBe(TEXT_ON_ACCENT);
-  expect((await style(page, ".cards > .accent strong")).color).toBe(TEXT_ON_ACCENT);
-  expect((await style(page, ".cards > .accent code")).color).toBe(TEXT_ON_ACCENT);
-
-  expect((await style(page, ".callout:not(.note):not(.good):not(.warn)")).edge).toBe(BORDER_DEFAULT);
-  expect((await style(page, ".callout.note")).edge).toBe(ACCENT_LITERAL);
-  expect((await style(page, ".callout.good")).edge).toBe(STATE_SUCCESS);
-  expect((await style(page, ".callout.warn")).edge).toBe(STATE_WAITING);
-
-  const note = await style(page, ".note:not(.callout)");
-  const callout = await style(page, ".callout.note");
+  const note = await style(".note:not(.callout)");
+  const callout = await style(".callout.note");
   expect(note.color).toBe(TEXT_MUTED);
-  // The callout keeps its own ground and body size when it takes the note tone.
   expect(callout.background).toBe(SURFACE_CHROME);
   expect(callout.size).toBeGreaterThan(note.size);
-});
 
-test("cols divides the slide and wide-left unbalances it", async ({ page }) => {
   const [left, right] = await page.evaluate(() => window.slideBoxes(".cols > *"));
-
   expect(left.width).toBeGreaterThan(right.width * 1.5);
   expect(right.left).toBeGreaterThan(left.left);
-});
 
-test("an invented class draws as an unstyled block", async ({ page }) => {
   const invented = await page.evaluate(() => {
-    const slide = document.querySelector("div.marpit > section:last-child");
-    slide.insertAdjacentHTML("beforeend", '<div class="ledger">not in the vocabulary</div>');
+    const last = document.querySelector("div.marpit > section:last-child");
+    last.insertAdjacentHTML("beforeend", '<div class="ledger">not in the vocabulary</div>');
     return window.slideStyle(".ledger");
   });
-
   expect(invented.background).toBe("rgba(0, 0, 0, 0)");
   expect(invented.border).toBe(TEXT_SECONDARY);
   expect(invented.color).toBe(TEXT_SECONDARY);

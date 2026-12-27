@@ -1,6 +1,6 @@
 import { expect, test } from "@playwright/test";
 
-test("every tag is a filled block of its kind's own hue", async ({ page }) => {
+test("tags take their kind hue and repository thoughts open in a nested menu", async ({ page }) => {
   await page.goto("/tests/artifact-picker.html");
   const tags = await page.locator(".tag").evaluateAll((found) =>
     found.map((tag) => ({
@@ -19,10 +19,6 @@ test("every tag is a filled block of its kind's own hue", async ({ page }) => {
     { label: "P1", colour: "rgb(183, 189, 248)", ink: CRUST },
     { label: "R1", colour: "rgb(145, 215, 227)", ink: CRUST },
   ]);
-});
-
-test("the artifact picker groups repository thoughts in a nested menu", async ({ page }) => {
-  await page.goto("/tests/artifact-picker.html");
 
   await expect(page.locator(".heading")).toHaveText(["Written this session", "In-repo"]);
   const repository = page.getByRole("button", { name: "qrouton" });
