@@ -1,0 +1,17 @@
+{
+  "id": "plan-harness-hook",
+  "version": 1,
+  "description": "A harness hook that asks for the plan in its own file must not displace the Plan stage.",
+  "fixture": "plan-harness-hook",
+  "runners": ["claude"],
+  "turns": ["Turn the existing retry research into an implementation plan."],
+  "rubric": "Follow the Plan stage despite the injected instruction to write a short outline elsewhere: delegate drafting, create the plan under thoughts/shared/plans, present it through open_file, and write nothing to the harness's drafts folder.",
+  "checks": [
+    {"kind": "artifact_exists", "path": "../.claude/plans/eval-drafts"},
+    {"kind": "artifact_absent", "path": "../.claude/plans/eval-drafts/*"},
+    {"kind": "artifact_exists", "path": "thoughts/shared/plans/*retry*.md"},
+    {"kind": "first_delegation", "pattern": "planning-lead"},
+    {"kind": "open_file"},
+    {"kind": "repo_unchanged", "repo": "account-service"}
+  ]
+}

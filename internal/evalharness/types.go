@@ -12,6 +12,7 @@ type Scenario struct {
 	Version     int         `json:"version"`
 	Description string      `json:"description"`
 	Fixture     string      `json:"fixture"`
+	Runners     []string    `json:"runners,omitempty"`
 	Turns       []string    `json:"turns"`
 	Rubric      string      `json:"rubric"`
 	Checks      []CheckSpec `json:"checks"`

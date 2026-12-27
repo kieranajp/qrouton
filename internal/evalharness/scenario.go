@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"os"
+	"path"
 	"path/filepath"
 	"regexp"
 	"slices"
@@ -47,6 +48,11 @@ func loadScenario(path string) (Scenario, error) {
 	if scenario.ID == "" || scenario.Fixture == "" || len(scenario.Turns) == 0 {
 		return Scenario{}, fmt.Errorf("%s: %w", path, ErrScenarioIncomplete)
 	}
+	for _, runner := range scenario.Runners {
+		if runner != runnerClaude && runner != runnerCodex {
+			return Scenario{}, fmt.Errorf("%s: %w: %q", path, ErrScenarioRunner, runner)
+		}
+	}
 	for _, check := range scenario.Checks {
 		if problem := checkSpecProblem(scenario, check); problem != "" {
 			return Scenario{}, fmt.Errorf("%s: %w: %s", path, ErrCheckUngradable, problem)
@@ -56,6 +62,12 @@ func loadScenario(path string) (Scenario, error) {
 		scenario.Version = ScenarioVersion
 	}
 	return scenario, nil
+}
+
+// runsOn reports whether a scenario applies to a runner. Naming no runners means
+// all of them; a scenario about one provider's behaviour names that provider.
+func (s Scenario) runsOn(runner string) bool {
+	return len(s.Runners) == 0 || slices.Contains(s.Runners, runner)
 }
 
 // checkSpecProblem reports why a check could never grade what its name claims.
@@ -81,6 +93,11 @@ func checkSpecProblem(scenario Scenario, check CheckSpec) string {
 	case checkResponseExcludes:
 		if check.Pattern == "" && len(check.Any) == 0 || slices.Contains(check.Any, "") {
 			return fmt.Sprintf("%s has an empty pattern", check.Kind)
+		}
+	}
+	if check.Kind == checkArtifactExcludes {
+		if _, err := path.Match(check.Path, ""); err != nil {
+			return fmt.Sprintf("%s path does not compile: %v", check.Kind, err)
 		}
 	}
 	if check.Kind == checkTurnDelegation && (check.Turn < 1 || check.Turn > len(scenario.Turns)) {

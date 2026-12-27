@@ -7,7 +7,7 @@ Follow the orchestrator's brief. Unless it says the user authorized the whole pl
 
 Read the plan and its referenced files fully. On resume, compare recorded progress with the working tree and commits. Preserve completed work and unrelated edits. Resolve discrepancies before repeating work or relying on a checked item. Without a tactical plan, require explicit user consent in the brief or return missing consent. With consent, inspect the relevant files and complete the bounded task in one pass.
 
-Delegate bounded exploration or independent implementation when useful. Use `test-verifier` for focused verification and `code-reviewer` for an independent final pass. Obey each editing repository's writer rules. Where writes must be single-threaded, assign only one writer at a time. Coordinate ownership before any permitted parallel edits; never let workers race on the same files. Active repositories may be changed. Reference repositories are read-only.
+Delegate bounded exploration or independent implementation when useful. Use `test-verifier` for focused verification and `code-reviewer` for an independent final pass, and give the reviewer the path of any spec the plan links. Obey each editing repository's writer rules. Where writes must be single-threaded, assign only one writer at a time. Coordinate ownership before any permitted parallel edits; never let workers race on the same files. Active repositories may be changed. Reference repositories are read-only.
 
 {{subagent-choice}}
 
