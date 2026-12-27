@@ -79,10 +79,8 @@ If the connection drops, use **Check again** after signing in.
 
 The sidebar shows activity on a third line. Idle rows show how long ago
 the session opened. Hover over a row to see full repository names. The
-pattern identifies the session folder and the colour follows its first
-editing repository. Five colours cycle in first-seen order. GPUI stores
-repository names privately in `qrouton/gpui/repositories.json` under the
-platform state directory or local application data directory.
+pattern and colour of its icon both come from the session folder name, so
+they stay the same after a restart. Two sessions can share a colour.
 
 In Overview, **Show more** expands a long Brief. **Show less** restores the
 eight-line preview. Repository roles, measured changes and **Add repos**

@@ -521,7 +521,7 @@ The most important one to share, because it carries the most state: name, repos,
 - A **live** session has three lines: name, repo, status. An **idle** one has two, with the repo and its age on the second, and its crumb at half strength. Live sessions stand out and a long list stays short.
 - A pulsing 8 px teal square sits before the status while agents work.
 - The repo is shown without its owner, which is in the tooltip. Document counts have a pink icon `#cfa9e0` and to-dos an orange one `#e6b08c`.
-- The **crumb** is generated from the session’s folder name: a 3 by 5 pattern mirrored to 5 by 5, always eight cells. Keep the exact pattern the boards use, or every session changes its face. It is the function called `crumb` in the script of the Agent working board.
+- The **crumb** is generated from the session’s folder name: a 3 by 5 pattern mirrored to 5 by 5, always eight cells. Keep the exact pattern the boards use, or every session changes its face. It is the function called `crumb` in the script of the Agent working board. The ink also comes from the folder name. It is one of eight and carries no meaning, so two sessions can share one.
 - **Status text** has one source and one order: failed message, Needs you, Unread, agents working, idle with its age.
 
 ## Search box
@@ -837,6 +837,8 @@ The shape says what a tab is. For a command, a small box holds how it is going. 
 > Drawn on the canvas: Each session gets its own, made from its folder name.
 
 A mirrored pixel pattern tells sessions apart at a glance, even when their names share initials, and it fits the bread. Cells must land on whole pixels, so size it in multiples of five: 10, 15, 20, 30. Never smooth it.
+
+The ink comes from the folder name too, never from the repo. It is one of eight and carries no meaning, so two sessions can share one.
 
 ## Stickers
 
