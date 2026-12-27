@@ -67,8 +67,9 @@ pub fn key(stroke: &Keystroke, mode: TermMode, mac: bool) -> Key {
             _ => (),
         }
     }
-    let bytes = match key {
-        "enter" if m.shift => b"\x1b[200~\n\x1b[201~".as_slice(),
+    let bytes: &[u8] = match key {
+        "enter" if m.shift && !mode.contains(TermMode::BRACKETED_PASTE) => return Key::Reserved,
+        "enter" if m.shift => return Key::Bytes(paste("\n", mode)),
         "enter" => b"\r",
         "backspace" => b"\x7f",
         "escape" => b"\x1b",
@@ -237,7 +238,21 @@ mod tests {
     }
 
     #[test]
-    fn app_shortcuts_do_not_swallow_linux_control_keys_or_submit_shift_enter() {
+    fn shift_enter_only_inserts_a_newline_with_bracketed_paste() {
+        let shifted = Keystroke::parse("shift-enter").unwrap();
+        let enter = Keystroke::parse("enter").unwrap();
+        for mode in [TermMode::empty(), TermMode::BRACKETED_PASTE] {
+            assert_eq!(key(&enter, mode, false), Key::Bytes(vec![b'\r']));
+        }
+        assert_eq!(key(&shifted, TermMode::empty(), false), Key::Reserved);
+        assert_eq!(
+            key(&shifted, TermMode::BRACKETED_PASTE, false),
+            Key::Bytes(b"\x1b[200~\n\x1b[201~".to_vec())
+        );
+    }
+
+    #[test]
+    fn app_shortcuts_do_not_swallow_linux_control_keys() {
         let stroke = |s| key(&Keystroke::parse(s).unwrap(), TermMode::empty(), false);
         for (name, byte) in [
             ("ctrl-c", 3),
@@ -253,10 +268,6 @@ mod tests {
         assert_eq!(stroke("ctrl-shift-f"), Key::Reserved);
         assert_eq!(stroke("ctrl-shift-c"), Key::Copy);
         assert_eq!(stroke("ctrl-shift-v"), Key::Paste);
-        assert_eq!(
-            stroke("shift-enter"),
-            Key::Bytes(b"\x1b[200~\n\x1b[201~".to_vec())
-        );
         assert_eq!(stroke("left"), Key::Bytes(b"\x1b[D".to_vec()));
         assert_eq!(
             key(
