@@ -59,10 +59,14 @@ type assetLink struct {
 
 // Stamp renders all prompts and links primary into both discovery locations.
 // Existing unmarked files and symlinks are user-owned and never replaced.
+// It also makes the scratch folder the prompts name, keeping what is in it.
 func Stamp(ctx context.Context, dir string, loader PromptLoader, primary string) error {
 	canonical := sessionpaths.CanonicalPrompts(dir)
 	loaded, err := loader.List(ctx)
 	if err != nil {
+		return err
+	}
+	if err := os.MkdirAll(sessionpaths.Scratch(dir), dirMode); err != nil {
 		return err
 	}
 	handoff := handoffSection(dir)

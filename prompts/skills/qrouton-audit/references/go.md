@@ -4,8 +4,8 @@ This is how one ecosystem's detectors were chosen, run and distrusted. Read it
 for the method. In any other ecosystem, pick that ecosystem's own tools the
 same way and treat them as equal choices.
 
-Run each command against the target and write its output to a scratch
-directory outside it. Never pass a flag that rewrites code, never write a config file
+Run each command against the target and write its output to your
+audit directory, outside the target. Never pass a flag that rewrites code, never write a config file
 into the target, and never add a dependency to the target during the audit
 run: `go run pkg@version` fetches into the module cache, not the target's
 `go.mod`. A proposed fix may add one.
@@ -15,7 +15,7 @@ run: `go run pkg@version` fetches into the module cache, not the target's
 Run the repo's own checks first. Read the Makefile's check and lint targets
 and the CI config. Run the linter config the repo carries, such as
 `.golangci.yml`, at the version the repo pins, and `go vet ./...`, with output
-to scratch. Run a target that formats or fixes in place as its underlying
+to the audit directory. Run a target that formats or fixes in place as its underlying
 command without those flags. Non-Go file types in scope get their own
 ecosystem's checks, or a stated skip that names the file type and why.
 

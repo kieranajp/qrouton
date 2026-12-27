@@ -65,3 +65,24 @@ func TestStampReplacesItsOwnAgentFiles(t *testing.T) {
 		}
 	}
 }
+
+// Catches a launch that leaves the folder the prompts name missing, or a relaunch
+// that deletes work in progress.
+func TestStampCreatesTheScratchFolder(t *testing.T) {
+	dir := t.TempDir()
+	stamp := func() {
+		t.Helper()
+		if err := Stamp(context.Background(), dir, agentLoader("Ours."), OrchestratorAsset); err != nil {
+			t.Fatal(err)
+		}
+	}
+	stamp()
+	work := filepath.Join(dir, ".qrouton", "scratch", "in-progress.txt")
+	if err := os.WriteFile(work, []byte("half done"), fileMode); err != nil {
+		t.Fatal(err)
+	}
+	stamp()
+	if content, err := os.ReadFile(work); err != nil || string(content) != "half done" {
+		t.Fatalf("scratch work after a second stamp = %q, %v", content, err)
+	}
+}

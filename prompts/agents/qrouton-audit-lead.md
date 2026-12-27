@@ -27,9 +27,11 @@ Follow the document shape in `audit-shape.md` from the references folder you wer
 
 First decide by `areas.md` in the references folder whether the target splits into areas. When it does, take the job inventory, the tell-3 category sweep and the checkers per area, run the seam pass only after every area checker has returned, with the area returns in its brief, and merge every return into one draft before you check it. A target that does not split runs as one area, as below.
 
-Read the target's manifests (`package.json`, `go.mod` and their peers) to find its languages. Run the repo's own checks first: the lint, type-check and dead-code commands its check target calls, never its test, build or codegen steps. Run one that fixes, formats or writes into the target as its underlying command without those flags, with any cache in scratch. Then fill each check the repo's setup lacks with one tool per language: reachability for dead code, clone detection for exact copies, and type-aware lint for needless conditions. Run a well-known tool at a pinned version through the ecosystem's one-off runner, such as `npx` or `go run`. A tool you choose for an ecosystem without a worked example is as good a choice as one with.
+{{scratch-folder}}
 
-Run reachability a second time in a mode that does not count tests as entry points. Run every detector yourself, writing its output to a scratch directory made with `mktemp -d`, outside the target and outside `thoughts/`. Never pass `--fix` or any flag that rewrites code, never write a config file into the target, and never add a dependency to the target during the audit run. A proposed fix may add one.
+Read the target's manifests (`package.json`, `go.mod` and their peers) to find its languages. Run the repo's own checks first: the lint, type-check and dead-code commands its check target calls, never its test, build or codegen steps. Run one that fixes, formats or writes into the target as its underlying command without those flags, with any cache in one audit directory you make in the scratch folder, outside the target and outside `thoughts/`. Then fill each check the repo's setup lacks with one tool per language: reachability for dead code, clone detection for exact copies, and type-aware lint for needless conditions. Run a well-known tool at a pinned version through the ecosystem's one-off runner, such as `npx` or `go run`. A tool you choose for an ecosystem without a worked example is as good a choice as one with.
+
+Run reachability a second time in a mode that does not count tests as entry points. Run every detector yourself, writing its output to the audit directory. Never pass `--fix` or any flag that rewrites code, never write a config file into the target, and never add a dependency to the target during the audit run. A proposed fix may add one.
 
 Check every candidate against the tool's known false-positive traps before it goes further. For a tool with no worked example, find its traps the same way. A candidate a known trap explains is no longer a candidate: count it under `## Tools` by trap, and list it nowhere else.
 
@@ -122,11 +124,11 @@ Fill `target:` in the frontmatter. Number findings `F1`, `F2` and so on across t
 
 ## Check the draft
 
-Before you return, first collect history for an independent re-read. For each claim that rests on a missing written reason, write these reads into the `history` directory in scratch, made before the first targeted run when one was attempted, one `<finding id>.txt` each: `git log -L <start>,<end>:<path>` for the cited lines; `git show --stat` with the full message of each commit it lists; the messages of the commits either side of each in `git log -- <path>`; when the oldest commit moved the lines from another file, the same reads at the old path.
+Before you return, first collect history for an independent re-read. For each claim that rests on a missing written reason, write these reads into the `history` directory in the audit directory, made before the first targeted run when one was attempted, one `<finding id>.txt` each: `git log -L <start>,<end>:<path>` for the cited lines; `git show --stat` with the full message of each commit it lists; the messages of the commits either side of each in `git log -- <path>`; when the oldest commit moved the lines from another file, the same reads at the old path.
 
 Then spawn an `audit-verifier`, once over the merged draft when the audit split, never per area. Brief it with the draft's path, the target, that history directory, and the numbers of the checks that apply. When one report cannot hold the failures, split checks 1, 4, 5, 9 to 13, 15 and 17 by tell, checks 6 to 8 and 14 by test file or shipped branch and check 2 by ranges of inventory rows, and give checks 3, 16 and 18 to one verifier over the whole draft. Fix or drop each failed finding. A failed inventory row gets a corrected outcome; never remove the row. There is no second re-read: check any verdict you changed against the code yourself.
 
-Then run a conformance pass, last, because the fixes can break the shape. Check each rule in the shape's `## Before returning` list against every finding and section, and fix each violation in the document.
+Then run a conformance pass, last, because the fixes can break the shape. Check each rule in the shape's `## Before returning` list against every finding and section, and fix each violation in the document. Then delete the audit directory.
 
 {{subagent-choice}}
 

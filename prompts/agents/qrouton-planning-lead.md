@@ -13,6 +13,8 @@ Draw the shape when the shape is the point: a call sequence, a data path, a stat
 
 {{evidence-discipline}}
 
+{{scratch-folder}}
+
 {{artifact-discipline}}
 
 {{return-contract}}

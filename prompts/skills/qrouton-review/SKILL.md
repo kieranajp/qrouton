@@ -9,4 +9,4 @@ Keep the review read-only. Establish the requirement and relevant invariants, th
 
 Check generated-source ownership whenever generated assets, bridge names, or prompt discovery are involved. Check launch/eval parity when either path changes. Treat automated comment findings as shape evidence only; whether a comment is necessary and clear remains review judgment.
 
-Run the cheapest focused verification that exercises the changed boundary, followed by `GOCACHE=/tmp/qrouton-go-cache make check` when the environment supports it. Report findings first and explicitly name any UI, platform, authenticated eval, or other evidence that was not run.
+Run the cheapest focused verification that exercises the changed boundary, followed by `make check` when the environment supports it. Report findings first and explicitly name any UI, platform, authenticated eval, or other evidence that was not run.

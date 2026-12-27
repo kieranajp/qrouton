@@ -48,6 +48,8 @@ const (
 	// sharePagesDirName holds rendered pages staged for the agent to publish.
 	// Distinct from thoughts/shared, which holds the documents themselves.
 	sharePagesDirName = "share"
+
+	scratchDirName = "scratch"
 )
 
 // Dir is the session-private directory inside a session root.
@@ -164,6 +166,11 @@ func AgentNoticeLock(root string) string {
 // each one waiting for the agent to hand it to somebody.
 func SharePages(root string) string {
 	return filepath.Join(Dir(root), sharePagesDirName)
+}
+
+// Scratch holds the agents' temporary files. Its contents belong to them.
+func Scratch(root string) string {
+	return filepath.Join(Dir(root), scratchDirName)
 }
 
 // Within reports whether path is base or sits underneath it, and where it sits
