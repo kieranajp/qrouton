@@ -89,7 +89,7 @@ systemctl --version | head -1
 sudo sed -i '/^XDG_RUNTIME_DIR=/d' /etc/environment
 sudo loginctl enable-linger "$account"
 until_true 30 'the account to get a user manager with no login' sctl show --property=Version
-sctl is-active default.target
+until_true 30 'the user manager to finish starting' sctl is-active default.target
 pass linger
 
 install_as "$work/1.0.0" "$program"

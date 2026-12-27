@@ -505,6 +505,9 @@ func TestServiceThatFailsToTakeOverLeavesTheDaemonServing(t *testing.T) {
 
 // Catches a ticket that is lost in a move without a word to the launcher.
 func TestServiceMoveSaysWhenATicketIsLost(t *testing.T) {
+	if !service.Supported {
+		t.Skip("no systemd here")
+	}
 	d, _ := presented(t, launch.WorkbenchSpec{})
 	if _, err := workbench.OpenTicket(t.Context(), d.ports.spec.Socket, "https://linear.app/issue/LIF-2841", ""); err != nil {
 		t.Fatal(err)
