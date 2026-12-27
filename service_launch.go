@@ -98,9 +98,18 @@ func serviceFailure(state service.State, err error) error {
 	return fmt.Errorf("%w: %s; %s", errServiceDown, reason, serviceLogHint)
 }
 
-func serviceUp(ctx context.Context) bool {
+// serviceEnded reports whether systemd has seen the last of a daemon told to
+// stop, and cancels the restart it plans if that daemon crashed on its way out.
+func serviceEnded(ctx context.Context) bool {
 	state, err := service.Query(ctx)
-	return err == nil && state.Ours() && (state.Running() || state.Moving())
+	if err != nil || !state.Ours() {
+		return true
+	}
+	if state.Restarting() {
+		_ = service.Stop(ctx)
+		return false
+	}
+	return !state.Running() && !state.Moving()
 }
 
 // serviceServes reports whether the service would run bin as this launch means

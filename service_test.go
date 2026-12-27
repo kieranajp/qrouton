@@ -387,9 +387,9 @@ func TestDesktopLaunchWaitsForASlowSystemd(t *testing.T) {
 	h, s := newManagedHost(t)
 	h.succeeds(t, possessEnableName)
 	first := serving(t)
-	s.set(func() { s.restartAfter = time.Second })
+	s.set(func() { s.restartAfter = 15 * time.Second })
 	h.dies(t, syscall.SIGKILL)
-	s.set(func() { s.mute = 1 })
+	s.set(func() { s.mute = 2 })
 	if err := opened(t); err != nil {
 		t.Fatal(err)
 	}
@@ -505,14 +505,44 @@ func TestServiceThatFailsToTakeOverLeavesTheDaemonServing(t *testing.T) {
 }
 
 // Catches a ticket that is lost in a move without a word to the launcher.
-func TestServiceMoveNoticesALostTicket(t *testing.T) {
+func TestServiceMoveSaysWhenATicketIsLost(t *testing.T) {
 	d, _ := presented(t, launch.WorkbenchSpec{})
+	if _, err := workbench.OpenTicket(t.Context(), d.ports.spec.Socket, "https://linear.app/issue/LIF-2841", ""); err != nil {
+		t.Fatal(err)
+	}
+	// The start is over once a daemon that takes no tickets has published.
+	dir := t.TempDir()
+	began, over := filepath.Join(dir, "began"), filepath.Join(dir, "over")
+	fake := filepath.Join(dir, "systemctl")
+	script := fmt.Sprintf("#!/bin/sh\n[ \"$2\" = start ] || exit 0\ntouch %q\nwhile [ ! -e %q ]; do sleep 0.05; done\n", began, over)
+	if err := os.WriteFile(fake, []byte(script), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv(service.FakeSystemctlEnvVar, fake)
+	answered := make(chan workbench.LaunchAnswer, 1)
+	go func() {
+		answer, _ := d.launched(workbench.LaunchRequest{Build: d.build, Env: os.Environ(), Interactive: true, Move: true})
+		answered <- answer
+	}()
+	eventually(t, "the service to start", func() bool { _, err := os.Stat(began); return err == nil })
 	serveOldDaemon(t)
-	for ticket, lost := range map[string]bool{"": false, "https://linear.app/issue/LIF-2841": true} {
-		err := d.brief(discoverProcess().Socket, successor{}, func() (string, string) { return ticket, "" })
-		if err == nil || d.ticketLost != lost {
-			t.Errorf("a move refused with the ticket %q = %v, lost %v", ticket, err, d.ticketLost)
-		}
+	if err := os.WriteFile(over, nil, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if answer := <-answered; !answer.Replaced || !slices.Contains(answer.Notes, ticketLostNotice) {
+		t.Fatalf("the launch got %+v", answer)
+	}
+}
+
+// Catches a daemon that crashes while stopping being brought back by systemd.
+func TestStopCancelsTheRestartOfADaemonThatCrashedStopping(t *testing.T) {
+	h, s := newManagedHost(t)
+	h.succeeds(t, possessEnableName)
+	s.set(func() { s.restartAfter = time.Hour })
+	h.dies(t, syscall.SIGKILL)
+	eventually(t, "systemd to be done with the daemon", func() bool { return serviceEnded(t.Context()) })
+	if state, err := service.Query(t.Context()); err != nil || state.Moving() || state.Running() {
+		t.Fatalf("the service is %+v, %v", state, err)
 	}
 }
 
@@ -520,23 +550,33 @@ func TestServiceMoveNoticesALostTicket(t *testing.T) {
 // while that one may still have to carry on, or never deleting it.
 func TestManagedDaemonPrunesOldBuildsOnlyOnceItHasLasted(t *testing.T) {
 	t.Setenv("XDG_CACHE_HOME", t.TempDir())
+	previous := workbench.SetSocketRootForTest(filepath.Dir(fixtureSocket(t)))
+	t.Cleanup(func() { workbench.SetSocketRootForTest(previous) })
 	old := filepath.Join(childrenDir(), "old")
 	if err := os.MkdirAll(old, 0o755); err != nil {
 		t.Fatal(err)
 	}
 	there := func() bool { _, err := os.Stat(old); return err == nil }
+	socket, err := workbench.NewSocketPath()
+	if err != nil {
+		t.Fatal(err)
+	}
 	cfg := &config.Config{Root: t.TempDir(), Welcomed: true}
-	d := newDaemon(workbenchPorts{cfg: cfg, spec: launch.WorkbenchSpec{Socket: fixtureSocket(t)}})
-	d.managed, d.restoreEvery = true, 500*time.Millisecond
+	d := newDaemon(workbenchPorts{cfg: cfg, spec: launch.WorkbenchSpec{Socket: socket}})
+	d.managed, d.restoreEvery = true, 300*time.Millisecond
 	ctx, cancel := context.WithCancel(t.Context())
 	defer cancel()
-	kept := make(chan bool, 1)
-	err := d.serve(ctx, core.Options{Root: cfg.Root, Config: cfg, Launcher: d.ports}, func(string) error {
-		time.AfterFunc(100*time.Millisecond, func() { kept <- there() })
+	var kept []bool
+	err = d.serve(ctx, core.Options{Root: cfg.Root, Config: cfg, Launcher: d.ports}, func(string) error { return nil }, func(string) error {
+		// Each check restores the descriptor after any pruning. The first finds none.
+		if kept = append(kept, there()); len(kept) == 1 {
+			return workbench.PublishManaged(socket)
+		}
+		cancel()
 		return nil
-	}, func(string) error { cancel(); return nil })
-	if first := <-kept; err != nil || !first || there() {
-		t.Fatalf("the old build's copy was kept %v at first and %v later, %v", first, there(), err)
+	})
+	if err != nil || !slices.Equal(kept, []bool{true, false}) {
+		t.Fatalf("the old build's copy was there at each check: %v, %v", kept, err)
 	}
 }
 
@@ -630,7 +670,9 @@ func TestStopLeavesTheServiceDown(t *testing.T) {
 		lay  func(t *testing.T, h *host, s *systemd)
 		says string
 	}{
-		"serving": {says: stoppedText, lay: func(*testing.T, *host, *systemd) {}},
+		"serving": {says: stoppedText, lay: func(_ *testing.T, _ *host, s *systemd) {
+			s.set(func() { s.noticeAfter = 500 * time.Millisecond })
+		}},
 		"waiting to restart": {says: serviceRestartCancelled, lay: func(t *testing.T, h *host, s *systemd) {
 			s.set(func() { s.restartAfter = time.Hour })
 			h.dies(t, syscall.SIGKILL)
@@ -659,6 +701,9 @@ func TestStopLeavesTheServiceDown(t *testing.T) {
 			_ = os.Remove(filepath.Join(filepath.Dir(h.descriptor()), "stopped"))
 			if out := h.succeeds(t, possessStopName); !strings.Contains(out, tc.says) {
 				t.Fatalf("stop = %q, want %q", out, tc.says)
+			}
+			if state, err := service.Query(t.Context()); err != nil || state.Moving() || state.Running() {
+				t.Fatalf("stop returned with the service %+v, %v", state, err)
 			}
 			if !workbench.MarkedStopped() {
 				t.Fatal("windows may start another daemon")

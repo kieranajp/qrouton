@@ -225,7 +225,6 @@ func (d *daemon) brief(socket string, next successor, offer func() (string, stri
 	defer cancel()
 	_, err := workbench.Launch(launching, socket, workbench.LaunchRequest{Build: next.build, Protocol: api.ProtocolVersion,
 		Bin: next.bin, Env: next.env, Interactive: d.interactive.Load()})
-	d.ticketLost = false
 	if ticket, prompt := offer(); ticket != "" {
 		opening, cancel := context.WithTimeout(context.Background(), handoverWait)
 		defer cancel()

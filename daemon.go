@@ -194,7 +194,7 @@ func (d *daemon) serve(ctx context.Context, opts core.Options, publish, restore 
 			d.host.Stop()
 			return nil
 		case <-check.C:
-			if !pruned {
+			if !pruned && workbench.Published(socket) {
 				pruned = true
 				pruneBinaries(d.build)
 			}
@@ -280,6 +280,7 @@ func (d *daemon) takeUp(req workbench.LaunchRequest) (workbench.LaunchAnswer, fu
 			// The successor has no window to raise when the ticket reaches it.
 			d.remote.Raise()
 		}
+		d.ticketLost = false
 		err := d.core.HandOver(func(offer func() (string, string)) error { return d.succeed(next, offer) })
 		if err == nil {
 			answer.Replaced, answer.Managed = true, d.managed

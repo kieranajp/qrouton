@@ -382,7 +382,7 @@ func possessStop(c *cli.Context) error {
 		// The control socket goes last, once every agent has. A systemctl start
 		// does nothing until systemd has seen a managed daemon exit.
 		for deadline := time.Now().Add(stoppingWait); workbench.Answered(discovery.Socket) || workbench.Answered(discovery.GRPC) ||
-			discovery.Managed && serviceUp(c.Context); time.Sleep(closingInterval) {
+			discovery.Managed && !serviceEnded(c.Context); time.Sleep(closingInterval) {
 			if time.Now().After(deadline) {
 				return errors.Join(fmt.Errorf("%w: %s", errStillStopping, log), workbench.MarkStopped())
 			}
