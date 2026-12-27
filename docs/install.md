@@ -8,6 +8,8 @@ platform’s checksum file is on the same release page.
 
 Use the [Homebrew cask](../Casks/qrouton.rb) on macOS 26 Tahoe or later.
 Version 0.21.0 and earlier also run on macOS 12 Monterey to macOS 15 Sequoia.
+If Homebrew no longer offers them, download one from the
+[releases page](https://github.com/kieranajp/qrouton/releases).
 
 The [trust command](https://docs.brew.sh/Manpage#trust-options-target-) lets
 Homebrew load casks and commands from this tap.

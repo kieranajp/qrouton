@@ -277,7 +277,7 @@ jobs:
       - name: Check release can set the cask minimum
         run: |
           cask="$RUNNER_TEMP/qrouton.rb"
-          cp Casks/qrouton.rb "$cask"
+          sed 's/^  depends_on macos:.*/  depends_on macos: :monterey/' Casks/qrouton.rb > "$cask"
           make cask-minimum CASK="$cask"
           ruby -c "$cask"
           grep -x '  depends_on macos: :tahoe' "$cask"
