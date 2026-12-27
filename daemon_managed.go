@@ -153,7 +153,7 @@ func publishManaged(socket, notify string) error {
 }
 
 // restartService has systemd replace this daemon with the service's program. The
-// successor starts only once this one has gone, taking any unclaimed ticket.
+// successor starts only once this one has gone, so an unclaimed ticket would be lost.
 func (d *daemon) restartService(offer func() (string, string)) error {
 	if ticket, _ := offer(); ticket != "" {
 		return core.ErrHostBusy
