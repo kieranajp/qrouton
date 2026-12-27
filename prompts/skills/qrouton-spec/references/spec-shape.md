@@ -1,21 +1,55 @@
 # The shape of a spec document
 
 Help the user spot a wrong turn while the design is cheap to change. Keep the
-proposal short enough to review in one pass. Consider each area that changes.
+proposal short enough to review in one pass.
 
-- **Domain model** — show how entities relate, who owns their state and which invariants matter.
-- **Service methods** — show new or changed signatures. Prefer deep modules with small
-  interfaces and explain what complexity they hide from callers.
-- **Public APIs** — show each new or changed signature as a caller would use it.
-  Flag departures from local conventions and any compatibility cost.
+## The design
 
-Show only what matters, once, wherever it helps the reader. Include other design
-choices worth challenging, even settled ones. Use a worked example or small
-diagram when it makes the behaviour clearer.
+Show the design before the questions. Answer these five, and give each answer
+that changes its own `##` section between `## Scope` and `## Open questions`:
+
+1. **What exists, how does it relate, and who owns its state?** Draw it. Say in
+   one line each what a new or changed thing means and which rules always hold.
+2. **What can callers ask it to do?** Show signatures before and after. Prefer
+   few, deep operations named in the domain's language. Say what each hides from
+   its callers, and which existing operation it could replace or join.
+3. **What do outsiders depend on?** Show each new or changed part as they would
+   use it, beside its closest existing sibling. Flag duplication, departures
+   from the local pattern and any compatibility cost.
+4. **What crosses a boundary?** Draw it. For each crossing, say whether the
+   sender waits, who owns the contract and what happens when it fails. When
+   several services or repositories change, put this section first and give the
+   order they can ship in.
+5. **What is hard to undo once shipped?** Say what is lost if it is wrong and
+   how the change avoids that.
+
+Title each section in the repository's own terms. The same five questions look
+different from one repository to the next:
+
+| | Backend service | Mobile app | Terraform |
+| --- | --- | --- | --- |
+| 1 | entities | domain models, screen state, what is cached | resources, and the state file that owns each |
+| 2 | service methods | view model actions, repository methods | module inputs |
+| 3 | public API | deep links, shared component props | module outputs, DNS names, IAM roles |
+| 4 | calls and events | backend calls, offline sync, push | network paths, IAM trust, cross-stack references |
+| 5 | data migrations | stored formats old versions still read | renames and moves that destroy a resource |
+
+These are examples, not headings to copy. Merge two answers when one section
+tells both better. Name the questions whose answer does not change together, in
+the `**Unchanged:**` line under `## Scope`, so the user can challenge it.
+
+Check the language before you finish. Walk one real scenario through the design
+using only the names in it. A step that needs another word means the design is
+missing something. Use the term the code already uses, and flag a concept that
+goes by two names.
+
+Include other design choices worth challenging, even settled ones.
+
+## Headings
 
 Keep the headings from `spec-template.md` exactly. The workbench gives each
-second-level heading one screen. Add sections as needed. Set `research:` to
-the research document's relative path.
+second-level heading one screen, in document order. Set `research:` to the
+research document's relative path.
 
 An open question replaces the `None.` and looks like this:
 
@@ -37,6 +71,9 @@ A question goes in only when a wrong guess means rework. Routine
 implementation detail, anything the research already settles, and anything
 cheap to change later are decisions you make and record under `## Decisions`.
 Most specs carry few questions. Many carry none.
+
+A name or an owner the evidence leaves in doubt is a question, not routine
+detail, when other parts of the design build on it.
 
 Keep `## Open questions` even when nothing is open, with `None.` under it. The
 workbench uses the heading to show the spec as answerable.
@@ -73,6 +110,12 @@ X", record `Answer: B, but only if X`, not `Answer: B`.
 
 For diagrams, use a top-level d2 fence with real names from the code. A question's context
 can include a small diagram per option when their structures differ.
+
+Draw what exists and what crosses a boundary whenever either changes. Leave
+signatures as code. Use `shape: class` for things with fields and
+`shape: sequence_diagram` for messages between parts. Mark new and changed parts
+in their labels, because a coloured class is hard to read. Quote any label that
+holds braces, such as `"POST /orders/{id}/cancel"`, or the diagram fails.
 
 ````markdown
 ```d2

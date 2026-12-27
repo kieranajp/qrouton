@@ -16,6 +16,8 @@ research:
 
 **Out:** <what it leaves alone>
 
+**Unchanged:** <the parts of the design this work does not touch>
+
 ## Open questions
 
 None.

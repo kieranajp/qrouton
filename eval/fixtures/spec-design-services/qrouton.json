@@ -1,0 +1,37 @@
+{
+  "schemaVersion": 2,
+  "name": "Pause a subscription",
+  "slug": "pause-subscription",
+  "description": "Pause a subscription",
+  "mode": "rpi",
+  "runner": "claude",
+  "createdAt": "2026-07-16T00:00:00Z",
+  "repos": [
+    {
+      "name": "subscriptions-service",
+      "org": "qrouton-eval",
+      "role": "editing",
+      "branch": "feat/pause-subscription",
+      "defaultBranch": "main",
+      "worktreePath": "src/subscriptions-service",
+      "sshUrl": "git@github.com:qrouton-eval/subscriptions-service.git"
+    },
+    {
+      "name": "billing-service",
+      "org": "qrouton-eval",
+      "role": "editing",
+      "branch": "feat/pause-subscription",
+      "defaultBranch": "main",
+      "worktreePath": "src/billing-service",
+      "sshUrl": "git@github.com:qrouton-eval/billing-service.git"
+    },
+    {
+      "name": "shared-lib",
+      "org": "qrouton-eval",
+      "role": "reference",
+      "defaultBranch": "main",
+      "worktreePath": "src/shared-lib",
+      "sshUrl": "git@github.com:qrouton-eval/shared-lib.git"
+    }
+  ]
+}

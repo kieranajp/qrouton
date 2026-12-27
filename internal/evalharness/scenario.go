@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"os"
+	"path"
 	"path/filepath"
 	"regexp"
 	"slices"
@@ -92,6 +93,11 @@ func checkSpecProblem(scenario Scenario, check CheckSpec) string {
 	case checkResponseExcludes:
 		if check.Pattern == "" && len(check.Any) == 0 || slices.Contains(check.Any, "") {
 			return fmt.Sprintf("%s has an empty pattern", check.Kind)
+		}
+	}
+	if check.Kind == checkArtifactExcludes {
+		if _, err := path.Match(check.Path, ""); err != nil {
+			return fmt.Sprintf("%s path does not compile: %v", check.Kind, err)
 		}
 	}
 	if check.Kind == checkTurnDelegation && (check.Turn < 1 || check.Turn > len(scenario.Turns)) {
