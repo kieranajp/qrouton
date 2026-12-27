@@ -420,6 +420,52 @@ mod tests {
     }
 
     #[gpui::test]
+    fn choosing_a_document_by_mouse_saves_the_open_note_before_opening_it(cx: &mut TestAppContext) {
+        for repository in [false, true] {
+            let mut w = ReviewWindow::open(cx);
+            w.updates.send_modify(|v| {
+                let chrome = &mut Arc::make_mut(v).chrome;
+                let doc = v1::SessionDocument {
+                    name: "Next".into(),
+                    path: "next.md".into(),
+                    ..Default::default()
+                };
+                if repository {
+                    chrome.repository_documents = vec![v1::RepositoryDocuments {
+                        name: "project".into(),
+                        documents: vec![doc],
+                    }];
+                } else {
+                    chrome.documents = vec![doc];
+                }
+            });
+            w.note();
+            w.cx.simulate_keystrokes("n o w");
+            w.click("documents");
+            if repository {
+                w.click("repository-project");
+            }
+            assert!(w.save().is_none());
+            w.click("document-next.md");
+            let mut sent = Vec::new();
+            while let Ok(command) = w.sent.try_recv() {
+                match command.action {
+                    Action::Review(_, Review::Save(text)) => sent.push(text),
+                    Action::OpenDocument(path, None) => sent.push(path),
+                    Action::Viewport(..) => (),
+                    _ => panic!("only the save, the open and viewport reports are allowed"),
+                }
+            }
+            let saved = TASKS.replace("First", "First — now");
+            assert_eq!(
+                sent,
+                [saved.as_str(), "next.md"],
+                "repository: {repository}"
+            );
+        }
+    }
+
+    #[gpui::test]
     fn rapid_reopen_waits_for_the_acknowledged_base_and_preserves_later_typing(
         cx: &mut TestAppContext,
     ) {

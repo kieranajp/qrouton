@@ -828,7 +828,7 @@ impl Workbench {
                 .update(|model| model.brief.expanded = !expanded),
             Agent(_, toggle) => self.overview.update(|model| model.agents.toggle(toggle)),
             Open(path) | RepositoryDocument(_, path) => {
-                self.popup = None;
+                self.dismiss(cx);
                 self.dispatch(Action::OpenDocument(path, None), cx);
             }
             Find(id) => self.open_find(&id, cx),
