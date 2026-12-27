@@ -57,7 +57,12 @@ install_as() {
 property() { sctl show "$unit" --property="$1" --value; }
 published_pid() { as cat "$socket_directory/active-workbench.json" | jq .pid; }
 serving() { qrouton possess status >/dev/null; }
-managed() { qrouton possess status | grep -qx 'service runs this daemon: yes'; }
+# status_says keeps the whole output, since pipefail would blame grep for leaving early.
+status_says() {
+	qrouton possess status > "$work/status" || true
+	grep -q -- "$1" "$work/status"
+}
+managed() { status_says '^service runs this daemon: yes$'; }
 # daemons lists every daemon the account runs, by whoever started it.
 daemons() { pgrep -u "$uid" -f '^[^ ]*/qrouton (internal daemon|--workbench-spec)' || true; }
 in_state() { [ "$(property ActiveState)/$(property SubState)" = "$1" ]; }
@@ -84,12 +89,18 @@ until_true 30 'the account to get a user manager with no login' sctl show --prop
 sctl is-active default.target
 pass linger
 
+scope='systemd-run --user --scope --quiet --expand-environment=no --collect -- true'
+echo "scope from outside: $(as $scope 2>&1; echo "exit $?")"
+as systemd-run --user --wait --pipe --quiet sh -c "env; cat /proc/self/cgroup; $scope; echo exit \$?" || true
+ls -la "/run/user/$uid" || sudo ls -la "/run/user/$uid"
+
 install_as "$work/1.0.0" "$program"
 qrouton possess enable
 only_managed enable
 as systemd-analyze --user verify "$home/.config/systemd/user/$unit" 2>&1 | tee "$work/verify"
 if grep -q qrouton "$work/verify"; then fail 'systemd-analyze complains about the unit'; fi
-if as journalctl --user -u qrouton --no-pager | grep -q 'share the workbench'; then fail 'the daemon found no scopes for its agents'; fi
+as journalctl --user -u qrouton --no-pager > "$work/journal"
+if grep -q 'share the workbench' "$work/journal"; then fail 'the daemon found no scopes for its agents'; fi
 pass verify
 
 odd='/opt/a b%h$HOME/qrouton'
@@ -143,7 +154,7 @@ for i in $(seq 20); do
 	pid=$(property MainPID)
 	install_as "$work/$version" "$program"
 	qrouton possess
-	qrouton possess status | grep -q "^build: $version, the same" || fail "handover $i: $version is not serving"
+	status_says "^build: $version, the same" || fail "handover $i: $version is not serving"
 	[ "$(property MainPID)" != "$pid" ] || fail "handover $i: the old daemon is still there"
 	only_managed "handover $i"
 done
@@ -211,8 +222,6 @@ echo '{' | as tee "$settings" >/dev/null
 if sctl start "$unit"; then fail 'bad-config: a daemon with no config was taken for a ready one'; fi
 stays_down bad-config failed/failed
 [ "$(property ExecMainStatus)" = 78 ] || fail "bad-config: the daemon exited with $(property ExecMainStatus)"
-qrouton possess status > "$work/status" || true
-cat "$work/status"
-grep -q 'service last stopped because config.json cannot be used' "$work/status" || fail 'bad-config: status gives no reason'
+status_says 'service last stopped because config.json cannot be used' || fail 'bad-config: status gives no reason'
 as rm "$settings"
 pass bad-config
