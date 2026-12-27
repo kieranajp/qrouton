@@ -36,6 +36,46 @@ until_true() {
 	done
 }
 
+program=/usr/local/bin/qrouton
+unit=qrouton.service
+settings=$home/.config/qrouton/config.json
+socket_directory=/tmp/qrouton-sock/$uid
+qrouton() { as "$program" "$@"; }
+
+for version in 1.0.0 2.0.0; do
+	(
+		export CGO_ENABLED=0 RELEASE=$version
+		build_qrouton headless "$work/$version"
+	)
+done
+
+# install_as replaces a program in one step, as a package manager does.
+install_as() {
+	sudo install -m 755 "$1" "$2.new"
+	sudo mv -f "$2.new" "$2"
+}
+property() { sctl show "$unit" --property="$1" --value; }
+published_pid() { as cat "$socket_directory/active-workbench.json" | jq .pid; }
+serving() { qrouton possess status >/dev/null; }
+managed() { qrouton possess status | grep -qx 'service runs this daemon: yes'; }
+# daemons lists every daemon the account runs, by whoever started it.
+daemons() { pgrep -u "$uid" -f '^[^ ]*/qrouton (internal daemon|--workbench-spec)' || true; }
+in_state() { [ "$(property ActiveState)/$(property SubState)" = "$1" ]; }
+replaced() { [ "$(property MainPID)" != "$1" ] && [ "$(property MainPID)" != 0 ] && serving; }
+
+# only_managed fails unless systemd's daemon is the only one, and is published.
+only_managed() {
+	managed || fail "$1: systemd does not run the daemon"
+	[ "$(daemons)" = "$(property MainPID)" ] || fail "$1: the daemons are $(daemons | xargs), and systemd runs $(property MainPID)"
+	[ "$(published_pid)" = "$(property MainPID)" ] || fail "$1: the published daemon is $(published_pid), and systemd runs $(property MainPID)"
+}
+# stays_down gives systemd longer than RestartSec to bring the daemon back.
+stays_down() {
+	sleep 3
+	in_state "$2" || fail "$1: the service is $(property ActiveState)/$(property SubState), not $2"
+	[ -z "$(daemons)" ] || fail "$1: still running: $(daemons | xargs)"
+}
+
 trap 'status=$?; if [ "$status" -ne 0 ]; then sctl status qrouton.service --no-pager || true; as journalctl --user -u qrouton --no-pager -n 200 || sudo journalctl _UID="$uid" --no-pager -n 200 || true; fi' EXIT
 
 systemctl --version | head -1
@@ -43,3 +83,136 @@ sudo loginctl enable-linger "$account"
 until_true 30 'the account to get a user manager with no login' sctl show --property=Version
 sctl is-active default.target
 pass linger
+
+install_as "$work/1.0.0" "$program"
+qrouton possess enable
+only_managed enable
+as systemd-analyze --user verify "$home/.config/systemd/user/$unit" 2>&1 | tee "$work/verify"
+if grep -q qrouton "$work/verify"; then fail 'systemd-analyze complains about the unit'; fi
+if as journalctl --user -u qrouton --no-pager | grep -q 'share the workbench'; then fail 'the daemon found no scopes for its agents'; fi
+pass verify
+
+odd='/opt/a b%h$HOME/qrouton'
+sudo mkdir -p "${odd%/*}"
+install_as "$work/1.0.0" "$odd"
+qrouton possess stop
+as "$odd" possess enable
+only_managed odd-path
+[ "$(sudo readlink "/proc/$(property MainPID)/exe")" = "$odd" ] || fail 'odd-path: systemd runs another program'
+qrouton possess stop
+qrouton possess enable
+only_managed odd-path
+pass odd-path
+
+for _ in $(seq 5); do
+	qrouton possess stop
+	sctl reset-failed "$unit" || true
+	sctl start "$unit"
+	serving || fail 'ready: systemctl start returned before the daemon was published'
+done
+only_managed ready
+pass ready
+
+for case in crash:KILL sigterm:TERM; do
+	sctl reset-failed "$unit"
+	pid=$(property MainPID)
+	as kill "-${case#*:}" "$pid"
+	until_true 20 "a new daemon after ${case%:*}" replaced "$pid"
+	only_managed "${case%:*}"
+	pass "${case%:*}"
+done
+
+qrouton possess stop
+stays_down stop inactive/dead
+qrouton possess
+as kill -KILL "$(property MainPID)"
+until_true 5 'systemd to plan a restart' in_state activating/auto-restart
+qrouton possess stop | tee "$work/stop"
+grep -q 'about to start a new daemon' "$work/stop" || fail 'stop: the pending restart was not cancelled'
+stays_down stop inactive/dead
+pass stop
+
+qrouton possess
+sudo systemctl restart "user@$uid.service"
+until_true 30 'the daemon to start with the user manager' serving
+only_managed login
+pass login
+
+for i in $(seq 20); do
+	version=$((i % 2 + 1)).0.0
+	pid=$(property MainPID)
+	install_as "$work/$version" "$program"
+	qrouton possess
+	qrouton possess status | grep -q "^build: $version, the same" || fail "handover $i: $version is not serving"
+	[ "$(property MainPID)" != "$pid" ] || fail "handover $i: the old daemon is still there"
+	only_managed "handover $i"
+done
+pass handover
+
+for i in $(seq 20); do
+	sctl reset-failed "$unit"
+	pid=$(property MainPID)
+	sctl restart --no-block "$unit"
+	sctl start "$unit"
+	[ "$(property MainPID)" != "$pid" ] || fail "join $i: systemctl start returned with the old daemon"
+	only_managed "join $i"
+done
+pass join
+
+for i in $(seq 20); do
+	qrouton possess stop
+	sctl reset-failed "$unit" || true
+	# Move the two starts past each other, since either may be first.
+	(sleep "0.0$((i % 10))" && sctl start "$unit") &
+	(sleep "0.0$((10 - i % 10))" 2>/dev/null; qrouton possess)
+	wait $! || fail "login-race $i: systemctl start failed"
+	only_managed "login-race $i"
+done
+sleep 2
+only_managed login-race
+pass login-race
+
+qrouton possess disable
+qrouton possess stop
+qrouton possess
+if managed; then fail 'move: a disabled service was started'; fi
+detached=$(daemons)
+[ -n "$detached" ] || fail 'move: no detached daemon to move'
+qrouton possess enable
+until_true 20 'the detached daemon to go' sh -c "! kill -0 $detached"
+only_managed move
+pass move
+
+qrouton possess stop
+printf '#!/bin/sh\nexec sleep 1000\n' > "$work/hung"
+install_as "$work/hung" "$program"
+began=$SECONDS
+if sctl start "$unit"; then fail 'hung: systemd took a silent program for a ready one'; fi
+[ "$((SECONDS - began))" -ge 18 ] && [ "$((SECONDS - began))" -le 45 ] || fail "hung: the start took $((SECONDS - began)) seconds to fail"
+[ "$(property Result)" = timeout ] || fail "hung: the result is $(property Result)"
+sctl stop "$unit"
+pass hung
+
+printf '#!/bin/sh\necho started >> %s/starts\nexit 1\n' "$home" > "$work/crashing"
+install_as "$work/crashing" "$program"
+sctl reset-failed "$unit" || true
+if sctl start "$unit"; then fail 'limit: a program that failed was taken for a ready one'; fi
+until_true 30 'systemd to give up' in_state failed/failed
+stays_down limit failed/failed
+[ "$(as cat "$home/starts" | wc -l)" = 5 ] || fail "limit: systemd made $(as cat "$home/starts" | wc -l) starts"
+install_as "$work/2.0.0" "$program"
+qrouton possess
+only_managed limit
+pass limit
+
+qrouton possess stop
+as mkdir -p "${settings%/*}"
+echo '{' | as tee "$settings" >/dev/null
+if sctl start "$unit"; then fail 'bad-config: a daemon with no config was taken for a ready one'; fi
+stays_down bad-config failed/failed
+[ "$(property ExecMainStatus)" = 78 ] || fail "bad-config: the daemon exited with $(property ExecMainStatus)"
+qrouton possess status > "$work/status" || true
+cat "$work/status"
+grep -q 'service last stopped because config.json cannot be used' "$work/status" || fail 'bad-config: status gives no reason'
+as rm "$settings"
+pass bad-config
