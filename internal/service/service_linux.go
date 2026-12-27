@@ -1,0 +1,223 @@
+package service
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"io/fs"
+	"os"
+	"path/filepath"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/kieranajp/qrouton/internal/atomicfile"
+)
+
+const Supported = true
+
+var shown = strings.Join([]string{"LoadState", "ActiveState", "SubState", "UnitFileState", "FragmentPath", "Job",
+	"Result", "ExecMainCode", "ExecMainStatus", "ConditionResult", "ConditionTimestampMonotonic"}, ",")
+
+// Query asks systemd about the service and changes nothing. It returns
+// ErrNoManager where there is no user manager to ask.
+func Query(ctx context.Context) (State, error) {
+	out, err := quickly(ctx, "show", unitName, propertyFlag+shown)
+	if ctx.Err() != nil {
+		return State{}, ctx.Err()
+	}
+	if err != nil {
+		return State{}, fmt.Errorf("%w (%w)", ErrNoManager, err)
+	}
+	found := map[string]string{}
+	for line := range strings.Lines(out) {
+		name, value, _ := strings.Cut(strings.TrimSpace(line), "=")
+		found[name] = value
+	}
+	s := State{
+		Manager: true,
+		Active:  found["ActiveState"],
+		Sub:     found["SubState"],
+		Job:     found["Job"] != "" && found["Job"] != "0",
+		Masked:  found["LoadState"] == "masked" || strings.HasPrefix(found["UnitFileState"], "masked"),
+		Enabled: found["UnitFileState"] == "enabled" || found["UnitFileState"] == "enabled-runtime",
+		Result:  found["Result"],
+		Skipped: found["ConditionResult"] == "no" && found["ConditionTimestampMonotonic"] != "" && found["ConditionTimestampMonotonic"] != "0",
+	}
+	status, _ := strconv.Atoi(found["ExecMainStatus"])
+	switch found["ExecMainCode"] {
+	case "", "0":
+	case "1":
+		s.ExitCode = status
+	default:
+		s.Signal = status
+	}
+	if path := found["FragmentPath"]; path != "" && !s.Masked {
+		if err := s.readUnit(path); err != nil {
+			return State{}, err
+		}
+	}
+	return s, nil
+}
+
+func (s *State) readUnit(path string) error {
+	own, err := unitPath()
+	if err != nil {
+		return err
+	}
+	body, err := os.ReadFile(path)
+	if errors.Is(err, fs.ErrNotExist) && path == own {
+		// systemd keeps a deleted unit until its next reload.
+		s.Owner = OwnerQrouton
+		return nil
+	}
+	s.Owner = OwnerForeign
+	if err == nil {
+		if u, ok := parseUnit(string(body)); ok && sameFile(path, own) {
+			s.Owner, s.Binary, s.ConfigHome, s.CacheHome = OwnerQrouton, u.binary, u.configHome, u.cacheHome
+		}
+	}
+	return nil
+}
+
+func sameFile(a, b string) bool {
+	first, err := os.Stat(a)
+	second, missing := os.Stat(b)
+	return err == nil && missing == nil && os.SameFile(first, second)
+}
+
+// usable is Query for a caller about to change a unit, which must be qrouton's
+// own or not there.
+func usable(ctx context.Context) (State, error) {
+	s, err := Query(ctx)
+	switch {
+	case err != nil:
+		return s, err
+	case s.Masked:
+		return s, ErrMasked
+	case s.Owner == OwnerForeign:
+		return s, ErrForeign
+	}
+	return s, nil
+}
+
+// Enable has systemd start bin's daemon at each login, over the config and cache
+// folders this process uses. It starts nothing now.
+func Enable(ctx context.Context, bin string) error {
+	if _, err := usable(ctx); err != nil {
+		return err
+	}
+	if err := write(unit{binary: bin, configHome: os.Getenv(configHomeEnvVar), cacheHome: os.Getenv(cacheHomeEnvVar)}); err != nil {
+		return err
+	}
+	if _, err := quickly(ctx, "daemon-reload"); err != nil {
+		return err
+	}
+	if _, err := quickly(ctx, "enable", unitName); err != nil {
+		return err
+	}
+	if s, err := usable(ctx); err != nil {
+		return err
+	} else if !s.Ours() || !s.Enabled || s.Binary != bin {
+		return ErrNotLoaded
+	}
+	return nil
+}
+
+func write(u unit) error {
+	body, err := u.render()
+	if err != nil {
+		return err
+	}
+	path, err := unitPath()
+	if err != nil {
+		return err
+	}
+	// systemd may not have read a unit someone has just put here.
+	if target, err := os.Readlink(path); err == nil && target == os.DevNull {
+		return ErrMasked
+	}
+	found, err := os.ReadFile(path)
+	switch {
+	case errors.Is(err, fs.ErrNotExist):
+	case err != nil:
+		return err
+	case string(found) == body:
+		return nil
+	default:
+		if _, ours := parseUnit(string(found)); !ours {
+			return ErrForeign
+		}
+	}
+	if err := os.MkdirAll(filepath.Dir(path), unitDirMode); err != nil {
+		return err
+	}
+	return atomicfile.Replace(path, []byte(body), unitMode)
+}
+
+// Disable stops systemd starting the daemon at the next login. The one running
+// now is left alone, and so is a unit that is not there.
+func Disable(ctx context.Context) error {
+	s, err := usable(ctx)
+	if errors.Is(err, ErrMasked) || err == nil && s.Owner == OwnerNone {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	_, err = quickly(ctx, "disable", unitName)
+	return err
+}
+
+// Start returns once the daemon is ready, or has failed or been skipped. It
+// joins a start or restart already under way, and forgets earlier failures.
+func Start(ctx context.Context) error {
+	forget(ctx)
+	_, err := command(ctx, "start", unitName)
+	return err
+}
+
+// Restart queues a restart and returns before it begins, so that the daemon
+// asking for it can still answer its caller.
+func Restart(ctx context.Context) error {
+	forget(ctx)
+	_, err := quickly(ctx, "restart", noBlockFlag, unitName)
+	return err
+}
+
+// Stop ends the daemon or cancels the restart systemd is waiting to make.
+func Stop(ctx context.Context) error {
+	_, err := command(ctx, "stop", unitName)
+	return err
+}
+
+// forget resets the count of starts, which otherwise includes the ones people
+// ask for. systemd refuses for a unit it has not loaded, which has no count.
+func forget(ctx context.Context) { _, _ = quickly(ctx, "reset-failed", unitName) }
+
+// ClearFailure forgets a failure once a daemon that systemd does not run has
+// taken over, or the failure would later be blamed for that daemon's end.
+func ClearFailure(ctx context.Context) {
+	if s, err := Query(ctx); err == nil && s.Ours() && s.Active == activeFailed {
+		forget(ctx)
+	}
+}
+
+// Settle polls until done accepts the state, and answers that state. With no
+// user manager it answers the zero State at once.
+func Settle(ctx context.Context, done func(State) bool) (State, error) {
+	for {
+		s, err := Query(ctx)
+		if errors.Is(err, ErrNoManager) {
+			return State{}, nil
+		}
+		if err != nil || done(s) {
+			return s, err
+		}
+		select {
+		case <-ctx.Done():
+			return s, ctx.Err()
+		case <-time.After(settleInterval):
+		}
+	}
+}

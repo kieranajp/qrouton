@@ -1,0 +1,118 @@
+// Package service has systemd's user manager run the qrouton daemon. Only Linux
+// has one; elsewhere nothing is supported and every query finds nothing.
+package service
+
+import (
+	"errors"
+	"fmt"
+	"path/filepath"
+)
+
+var (
+	ErrUnsupported = errors.New("only Linux with systemd can run the qrouton service")
+	ErrNoManager   = errors.New("no systemd user manager answers here")
+	ErrMasked      = errors.New("the qrouton service is masked; run systemctl --user unmask qrouton.service first")
+	ErrForeign     = errors.New("qrouton.service was not written by qrouton, so it is left alone; move it aside first")
+	ErrPath        = errors.New("systemd cannot run a program or use a folder whose path is relative or holds a quote, a backslash or a control character")
+	ErrNotLoaded   = errors.New("systemd did not load the qrouton service that was written")
+)
+
+// Owner is who wrote the unit that systemd would run.
+type Owner int
+
+const (
+	OwnerNone Owner = iota
+	OwnerQrouton
+	OwnerForeign
+)
+
+const (
+	// ExitServing is a daemon that found another one serving.
+	ExitServing = 69
+	// ExitConfig is a daemon whose config.json cannot be used.
+	ExitConfig = 78
+	// ExitTerminated is a daemon ended by SIGTERM or SIGINT.
+	ExitTerminated = 143
+)
+
+// State is what systemd says of the service. The zero State is a machine with
+// no user manager.
+type State struct {
+	Manager bool
+	Owner   Owner
+	Enabled bool
+	Masked  bool
+
+	// Active and Sub are systemd's own words for the run state.
+	Active, Sub string
+	// Job is a start, stop or restart that systemd has yet to finish.
+	Job bool
+
+	// Binary, ConfigHome and CacheHome are what the unit runs the daemon with.
+	Binary, ConfigHome, CacheHome string
+
+	// Result, ExitCode and Signal describe how the last run ended.
+	Result           string
+	ExitCode, Signal int
+	// Skipped is a start that systemd passed over because the binary has gone.
+	Skipped bool
+}
+
+// Ours reports whether systemd holds a unit that qrouton wrote.
+func (s State) Ours() bool { return s.Manager && !s.Masked && s.Owner == OwnerQrouton }
+
+// Restarting is a service waiting out the pause before systemd starts it again.
+func (s State) Restarting() bool {
+	return s.Active == activeActivating && (s.Sub == subAutoRestart || s.Sub == subAutoRestartQueued)
+}
+
+// Moving reports whether the service is on its way up or down.
+func (s State) Moving() bool {
+	return s.Job || s.Active == activeActivating || s.Active == activeDeactivating || s.Active == activeReloading
+}
+
+// Running reports whether systemd believes the daemon is up, which it can for a
+// moment after the daemon has died.
+func (s State) Running() bool { return s.Active == activeActive }
+
+// Failed reports whether the last daemon ended badly. One that gave way to
+// another daemon did not.
+func (s State) Failed() bool { return s.Active == activeFailed && s.ExitCode != ExitServing }
+
+// Reason says why the service is not running a daemon, or is empty.
+func (s State) Reason() string {
+	switch {
+	case s.Masked:
+		return reasonMasked
+	case s.Skipped:
+		return fmt.Sprintf(reasonSkippedFormat, s.Binary)
+	case s.ExitCode == ExitServing:
+		return reasonServing
+	case s.ExitCode == ExitConfig:
+		return reasonConfig
+	case s.Result == resultStartLimit:
+		return reasonStartLimit
+	case s.Result == resultTimeout:
+		return reasonTimeout
+	case s.Signal != 0:
+		return fmt.Sprintf(reasonSignalFormat, s.Signal)
+	case s.ExitCode != 0 && s.ExitCode != ExitTerminated:
+		return fmt.Sprintf(reasonExitFormat, s.ExitCode)
+	case s.Result != "" && s.Result != resultSuccess:
+		return fmt.Sprintf(reasonResultFormat, s.Result)
+	}
+	return ""
+}
+
+// Runs reports whether the service would start bin over the same config and
+// cache folders. Each folder is empty where the environment names none.
+func (s State) Runs(bin, configHome, cacheHome, home string) bool {
+	at := func(dir, fallback string) string {
+		if dir == "" {
+			return filepath.Join(home, fallback)
+		}
+		return filepath.Clean(dir)
+	}
+	return s.Binary == bin && at(s.ConfigHome, configHomeFallback) == at(configHome, configHomeFallback) &&
+		at(s.CacheHome, cacheHomeFallback) == at(cacheHome, cacheHomeFallback)
+}
