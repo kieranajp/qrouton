@@ -3495,6 +3495,42 @@ fn brief_preview_measures_exact_lines_and_reflows_on_resize(cx: &mut TestAppCont
     assert!(!preview(cx));
 }
 
+fn show_brief(sender: &Views, cx: &mut VisualTestContext, tab: &str, lines: usize) {
+    sender.send_modify(|v| {
+        v.surfaces.tabs[0].kind = tab.into();
+        v.chrome.session_brief = Some(qrouton_rpc::v1::SessionBrief {
+            text: vec!["short"; lines].join("\n"),
+            plain_text: true,
+            ..Default::default()
+        });
+    });
+    cx.run_until_parked();
+}
+
+#[gpui::test]
+fn show_more_appears_without_another_redraw_when_a_visible_brief_grows(cx: &mut TestAppContext) {
+    let (_, sender, cx) = setup(cx);
+    cx.simulate_resize(gpui::size(gpui::px(1908.), gpui::px(1030.)));
+    show_brief(&sender, cx, "overview", 8);
+    assert!(cx.debug_bounds("brief-line-0").is_some());
+    assert!(cx.debug_bounds("brief-preview").is_none());
+    show_brief(&sender, cx, "overview", 9);
+    assert!(cx.debug_bounds("brief-preview").is_some());
+}
+
+#[gpui::test]
+fn show_more_appears_without_another_redraw_when_overview_opens_on_a_long_brief(
+    cx: &mut TestAppContext,
+) {
+    let (_, sender, cx) = setup(cx);
+    cx.simulate_resize(gpui::size(gpui::px(1908.), gpui::px(1030.)));
+    show_brief(&sender, cx, "document", 9);
+    assert!(cx.debug_bounds("brief-line-0").is_none());
+    show_brief(&sender, cx, "overview", 9);
+    assert!(cx.debug_bounds("brief-line-0").is_some());
+    assert!(cx.debug_bounds("brief-preview").is_some());
+}
+
 #[gpui::test]
 fn brief_preview_keeps_hidden_copy_out_of_keyboard_navigation(cx: &mut TestAppContext) {
     let (_, sender, cx) = setup(cx);

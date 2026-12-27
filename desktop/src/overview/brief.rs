@@ -80,7 +80,9 @@ impl Workbench {
                             && brief.measured != Some(measure)
                         {
                             brief.measured = Some(measure);
-                            cx.notify();
+                            // GPUI schedules no frame for a notify made during a draw.
+                            let panel = cx.entity_id();
+                            cx.defer(move |cx| cx.notify(panel));
                         }
                     });
                 });
