@@ -38,6 +38,10 @@ func Run(ctx context.Context, config Config) (Report, error) {
 	}
 	for _, scenario := range scenarios {
 		for _, adapter := range runners {
+			if !scenario.runsOn(adapter.Name) {
+				report.Warnings = append(report.Warnings, fmt.Sprintf(warnScenarioSkipped, scenario.ID, adapter.Name))
+				continue
+			}
 			for sample := 1; sample <= config.Samples; sample++ {
 				result := runCase(ctx, config, scenario, adapter, sample)
 				report.Cases = append(report.Cases, result)
