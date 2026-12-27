@@ -13,11 +13,13 @@ import (
 	"time"
 
 	"github.com/kieranajp/qrouton/internal/api"
+	qroutonv1 "github.com/kieranajp/qrouton/internal/api/gen/qrouton/v1"
 	"github.com/kieranajp/qrouton/internal/config"
 	"github.com/kieranajp/qrouton/internal/environ"
 	"github.com/kieranajp/qrouton/internal/launch"
 	"github.com/kieranajp/qrouton/internal/service"
 	"github.com/kieranajp/qrouton/internal/workbench"
+	"google.golang.org/grpc"
 )
 
 func (h *host) succeeds(t *testing.T, args ...string) string {
@@ -128,9 +130,11 @@ func TestManagedDaemonIsPublishedBeforeItIsReady(t *testing.T) {
 		t.Fatal(err)
 	}
 	d := serving(t)
-	if !d.Managed {
-		t.Fatalf("systemd's daemon is found as %+v", d)
-	}
+	s.set(func() {
+		if !s.found.Managed || s.found != d {
+			t.Errorf("as systemd heard it was ready, the daemon was found as %+v, and later as %+v", s.found, d)
+		}
+	})
 	h.runAgent(t, h.window(t, d.Socket))
 	if env := launchedEnv(t, h.records, 0); slices.ContainsFunc(env, func(e string) bool { return strings.HasPrefix(e, notifySocketEnvVar+"=") }) {
 		t.Fatal("an agent was given systemd's notification socket")
@@ -401,11 +405,8 @@ func TestServiceTakesOverOnlyAnIdleDaemon(t *testing.T) {
 		t.Fatalf("enabling left %+v running", next)
 	}
 	eventually(t, "the old daemon to go", func() bool { return !workbench.Answered(first.Socket) })
-	if outcome, err := workbench.OpenTicket(t.Context(), next.Socket, ticket, ""); err != nil || outcome == "" {
-		t.Fatalf("offering the ticket again = %q, %v", outcome, err)
-	}
-	if answer := h.present(t, next.Socket, "newer"); answer.Replaced {
-		t.Fatal("the ticket did not reach the daemon that took over")
+	if pending := pendingTicket(t, h.window(t, next.Socket)); pending != ticket {
+		t.Fatalf("the daemon that took over holds the ticket %q", pending)
 	}
 	h.runAgent(t, h.window(t, next.Socket))
 	if env := launchedEnv(t, h.records, 0); !slices.Contains(env, "QR_WHO=terminal") {
@@ -429,8 +430,9 @@ func TestServiceTakesOverOnlyAnIdleDaemon(t *testing.T) {
 // the service can still displace, or a failure to blame for its end.
 func TestServiceThatFailsToTakeOverLeavesTheDaemonServing(t *testing.T) {
 	for name, spoil := range map[string]func(s *systemd){
-		"refused":  func(s *systemd) { s.refuse = "start" },
-		"crashing": func(s *systemd) { s.crash = true },
+		"refused":                 func(s *systemd) { s.refuse = "start" },
+		"crashing":                func(s *systemd) { s.crash = true },
+		"crashing past the limit": func(s *systemd) { s.crash, s.failAt = true, 1 },
 	} {
 		t.Run(name, func(t *testing.T) {
 			h, s := newManagedHost(t)
@@ -444,7 +446,7 @@ func TestServiceThatFailsToTakeOverLeavesTheDaemonServing(t *testing.T) {
 				t.Fatalf("after the failed move %+v serves, want %+v", d, first)
 			}
 			s.set(func() { s.refuse, s.crash = "", false })
-			if state, err := service.Query(t.Context()); err != nil || state.Failed() || state.Restarting() {
+			if state, err := service.Query(t.Context()); err != nil || state.Active != "inactive" {
 				t.Fatalf("the failed move left the service %+v, %v", state, err)
 			}
 			if err := service.Start(t.Context()); err == nil {
@@ -578,13 +580,14 @@ func TestStopLeavesTheServiceDown(t *testing.T) {
 			h, s := newManagedHost(t)
 			h.succeeds(t, possessEnableName)
 			tc.lay(t, h, s)
+			_ = os.Remove(filepath.Join(filepath.Dir(h.descriptor()), "stopped"))
 			if out := h.succeeds(t, possessStopName); !strings.Contains(out, tc.says) {
 				t.Fatalf("stop = %q, want %q", out, tc.says)
 			}
 			if !workbench.MarkedStopped() {
 				t.Fatal("windows may start another daemon")
 			}
-			time.Sleep(2 * s.restartAfter % time.Second)
+			time.Sleep(min(2*s.restartAfter, time.Second))
 			if d, _ := workbench.Look(); d.Socket != "" || d.Legacy {
 				t.Fatalf("after the stop %+v is running", d)
 			}
@@ -619,7 +622,8 @@ func TestRevivingFollowsTheService(t *testing.T) {
 		fails   error
 		says    string
 	}{
-		"a restart in progress": {managed: true, lay: func(t *testing.T, _ *host, _ *systemd) {
+		"a restart in progress": {managed: true, lay: func(t *testing.T, _ *host, s *systemd) {
+			s.set(func() { s.before = func() { time.Sleep(time.Second) } })
 			if err := service.Restart(t.Context()); err != nil {
 				t.Fatal(err)
 			}
@@ -677,6 +681,7 @@ func TestRevivingFollowsTheService(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			h, s := newManagedHost(t)
 			h.succeeds(t, possessEnableName)
+			first := serving(t)
 			tc.lay(t, h, s)
 			s.told()
 			socket, err := h.ports.Revive(t.Context())
@@ -692,7 +697,7 @@ func TestRevivingFollowsTheService(t *testing.T) {
 				}
 				return
 			}
-			if d := serving(t); err != nil || d.Socket != socket || d.Managed != tc.managed {
+			if d := serving(t); err != nil || d.Socket != socket || d.Socket == first.Socket || d.Managed != tc.managed {
 				t.Fatalf("reviving = %q, %v with %+v serving", socket, err, d)
 			}
 		})
@@ -756,7 +761,7 @@ func TestDesktopLaunchWaitsOutAManagedHandover(t *testing.T) {
 	h, s := newManagedHost(t)
 	h.succeeds(t, possessEnableName)
 	first := serving(t)
-	s.set(func() { s.version = "2.0.0" })
+	s.set(func() { s.version, s.before = "2.0.0", func() { time.Sleep(time.Second) } })
 	asVersion(t, "2.0.0")
 	if err := opened(t); err != nil {
 		t.Fatal(err)
@@ -820,4 +825,14 @@ func TestManagedStartupCheckIsStrict(t *testing.T) {
 	if err := checkBuild(h.ports.bin); !errors.Is(err, errBuildUnfit) || !strings.Contains(err.Error(), "config.json") {
 		t.Errorf("a config it cannot read = %v", err)
 	}
+}
+
+// pendingTicket is what a window's new-session page would open on.
+func pendingTicket(t *testing.T, conn grpc.ClientConnInterface) string {
+	t.Helper()
+	begun, err := qroutonv1.NewAssemblyServiceClient(conn).Begin(t.Context(), &qroutonv1.AssemblyServiceBeginRequest{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return begun.GetSeed().GetTicket()
 }

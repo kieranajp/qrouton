@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/kieranajp/qrouton/internal/service"
+	"github.com/kieranajp/qrouton/internal/workbench"
 )
 
 const crashLimit = 5
@@ -53,12 +54,15 @@ type systemd struct {
 	job, stopping, again bool
 	process              *os.Process
 	calls                []string
-	version              string
+	// found is what a launcher would have seen as the daemon said it was ready.
+	found   workbench.Discovery
+	version string
 	// refuse makes a verb fail, and before runs ahead of the daemon's start.
 	refuse string
 	before func()
-	// crash has the program exit at once.
-	crash bool
+	// crash has the program exit at once, and failAt gives up after that many starts.
+	crash  bool
+	failAt int
 	// restartAfter is RestartSec, and noticeAfter how long a death goes unseen.
 	restartAfter, noticeAfter time.Duration
 	closed                    bool
@@ -213,6 +217,9 @@ func (s *systemd) restart() {
 func (s *systemd) stop() {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	for s.process == nil && s.sub == "start" {
+		s.changed.Wait()
+	}
 	if s.process == nil {
 		if s.sub == "auto-restart" {
 			s.active, s.sub = "inactive", "dead"
@@ -281,7 +288,8 @@ func (s *systemd) launch() {
 		go func() {
 			buf := make([]byte, 64)
 			if n, _ := ready.Read(buf); string(buf[:n]) == "READY=1" {
-				s.set(func() { s.active, s.sub, s.job = "active", "running", false })
+				found, _ := workbench.Look()
+				s.set(func() { s.found = found; s.active, s.sub, s.job = "active", "running", false })
 			}
 		}()
 		_ = cmd.Wait()
@@ -312,6 +320,8 @@ func (s *systemd) ended(status syscall.WaitStatus) {
 	case stopping, s.code == 1 && s.status == 0:
 		s.active, s.sub, s.job = "inactive", "dead", false
 	case s.code == 1 && (s.status == 69 || s.status == 78):
+		s.active, s.sub, s.job = "failed", "failed", false
+	case s.starts == s.failAt:
 		s.active, s.sub, s.job = "failed", "failed", false
 	default:
 		s.active, s.sub, s.job = "activating", "auto-restart", false

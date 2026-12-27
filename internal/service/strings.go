@@ -62,6 +62,8 @@ const (
 	unitMark          = "# Written by qrouton."
 	execPrefix        = "ExecStart="
 	environmentPrefix = "Environment="
+	unsetPrefix       = "UnsetEnvironment="
+	overrideEnvVars   = "QROUTON_ROOT QROUTON_ORGS"
 	noExpansion       = ":"
 
 	unitTemplate = unitMark + `

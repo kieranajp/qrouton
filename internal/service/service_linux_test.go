@@ -81,6 +81,7 @@ StartLimitBurst=5
 
 [Service]
 Type=notify
+UnsetEnvironment=QROUTON_ROOT QROUTON_ORGS XDG_CONFIG_HOME XDG_CACHE_HOME
 ExecStart=/usr/bin/qrouton internal daemon
 TimeoutStartSec=20
 Restart=on-failure
@@ -111,7 +112,8 @@ func TestPathsSurviveTheUnit(t *testing.T) {
 		{unit{binary: "/opt/100%/qrouton"}, "/opt/100%%/qrouton", "/opt/100%%/qrouton internal", ""},
 		{unit{binary: "/opt/a$HOME/qrouton"}, "/opt/a$HOME/qrouton", ":/opt/a$HOME/qrouton internal", ""},
 		{unit{binary: "/opt/a $b%/qrouton"}, "/opt/a $b%%/qrouton", `":/opt/a $b%%/qrouton" internal`, ""},
-		{unit{binary: "/q", configHome: "/a b%$c", cacheHome: "/cache"}, "/q", "/q internal", "Environment=\"XDG_CONFIG_HOME=/a b%%$c\"\nEnvironment=\"XDG_CACHE_HOME=/cache\"\n"},
+		{unit{binary: "/q", configHome: "/a b%$c", cacheHome: "/cache"}, "/q", "/q internal", "Environment=\"XDG_CONFIG_HOME=/a b%%$c\"\nEnvironment=\"XDG_CACHE_HOME=/cache\"\nUnsetEnvironment=QROUTON_ROOT QROUTON_ORGS\n"},
+		{unit{binary: "/q", cacheHome: "/cache"}, "/q", "/q internal", "XDG_CACHE_HOME=/cache\"\nUnsetEnvironment=QROUTON_ROOT QROUTON_ORGS XDG_CONFIG_HOME\n"},
 	} {
 		body, err := tc.render()
 		if err != nil {
@@ -175,8 +177,8 @@ func TestStatesAreRead(t *testing.T) {
 			func(s State) bool { return s.Masked && !s.Ours() && s.Reason() == reasonMasked }},
 		"someone else's": {"[Service]\nExecStart=/usr/bin/qrouton internal daemon\n", []string{"LoadState=loaded", "ActiveState=active", "UnitFileState=enabled", "FragmentPath=UNIT"},
 			func(s State) bool { return s.Owner == OwnerForeign && !s.Ours() && s.Binary == "" }},
-		"packaged elsewhere": {ours, []string{"LoadState=loaded", "ActiveState=active", "FragmentPath=/usr/lib/systemd/user/qrouton.service"},
-			func(s State) bool { return s.Owner == OwnerForeign }},
+		"qrouton's, but in another folder": {ours, []string{"LoadState=loaded", "ActiveState=active", "FragmentPath=ELSEWHERE"},
+			func(s State) bool { return s.Owner == OwnerForeign && s.Binary == "" }},
 		"deleted while running": {"", []string{"LoadState=loaded", "ActiveState=active", "FragmentPath=UNIT"},
 			func(s State) bool { return s.Ours() && s.Binary == "" }},
 	} {
@@ -185,7 +187,12 @@ func TestStatesAreRead(t *testing.T) {
 			if tc.unit != "" {
 				fake.write(t, tc.unit)
 			}
+			elsewhere := filepath.Join(t.TempDir(), unitName)
+			if err := os.WriteFile(elsewhere, []byte(tc.unit), 0o644); err != nil {
+				t.Fatal(err)
+			}
 			for i, line := range tc.lines {
+				line = strings.ReplaceAll(line, "ELSEWHERE", elsewhere)
 				tc.lines[i] = strings.ReplaceAll(line, "UNIT", fake.unit)
 			}
 			fake.show(t, tc.lines...)
@@ -258,15 +265,17 @@ func TestEnablingRewritesQroutonsOwnUnitThenReloads(t *testing.T) {
 }
 
 // Catches success reported for a unit that systemd never read, as when it looks
-// for units in another folder.
-func TestEnablingFailsWhenSystemdDoesNotLoadTheUnit(t *testing.T) {
-	fake := newSystemd(t)
-	script := "#!/bin/sh\n[ \"$2\" = show ] && echo LoadState=not-found\nexit 0\n"
-	if err := os.WriteFile(os.Getenv(FakeSystemctlEnvVar), []byte(script), 0o755); err != nil {
-		t.Fatal(err)
-	}
-	if err := Enable(t.Context(), "/usr/bin/qrouton"); !errors.Is(err, ErrNotLoaded) {
-		t.Fatalf("enabling a unit at %s = %v", fake.unit, err)
+// for units in another folder, or that it did not enable.
+func TestEnablingFailsWhenSystemdDoesNotTakeTheUnit(t *testing.T) {
+	for name, state := range map[string]string{"not found": "LoadState=not-found", "not enabled": "UnitFileState=disabled\nFragmentPath=UNIT"} {
+		fake := newSystemd(t)
+		script := "#!/bin/sh\n[ \"$2\" = show ] && echo '" + strings.ReplaceAll(state, "UNIT", fake.unit) + "'\nexit 0\n"
+		if err := os.WriteFile(os.Getenv(FakeSystemctlEnvVar), []byte(script), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := Enable(t.Context(), "/usr/bin/qrouton"); !errors.Is(err, ErrNotLoaded) {
+			t.Errorf("enabling a unit that was %s = %v", name, err)
+		}
 	}
 }
 

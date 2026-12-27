@@ -93,6 +93,11 @@ func serviceFailure(state service.State, err error) error {
 	return fmt.Errorf("%w: %s; %s", errServiceDown, reason, serviceLogHint)
 }
 
+func serviceUp(ctx context.Context) bool {
+	state, err := service.Query(ctx)
+	return err == nil && state.Ours() && (state.Running() || state.Moving())
+}
+
 // serviceServes reports whether the service would run bin as this launch means
 // to, or says what stands in the way. A service nobody has set up says nothing.
 func serviceServes(state service.State, bin string) (serves bool, note string) {

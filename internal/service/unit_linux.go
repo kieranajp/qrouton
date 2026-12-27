@@ -21,12 +21,18 @@ func (u unit) render() (string, error) {
 	if u.binary == "" {
 		return "", ErrPath
 	}
+	// The user manager can hold values that this terminal does not, and any of
+	// them would send the daemon to other settings.
 	var environment strings.Builder
+	unset := overrideEnvVars
 	for _, set := range []struct{ name, value string }{{configHomeEnvVar, u.configHome}, {cacheHomeEnvVar, u.cacheHome}} {
-		if set.value != "" {
-			fmt.Fprintf(&environment, "%s\"%s=%s\"\n", environmentPrefix, set.name, escapeSpecifiers(set.value))
+		if set.value == "" {
+			unset += " " + set.name
+			continue
 		}
+		fmt.Fprintf(&environment, "%s\"%s=%s\"\n", environmentPrefix, set.name, escapeSpecifiers(set.value))
 	}
+	environment.WriteString(unsetPrefix + unset + "\n")
 	// systemd neither unquotes the condition's path nor halves a $ in a
 	// program's, so $ is kept by turning expansion off.
 	program := escapeSpecifiers(u.binary)
