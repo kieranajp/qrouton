@@ -1,0 +1,167 @@
+package workbench
+
+import (
+	"encoding/json"
+	"errors"
+	"net"
+	"os"
+	"path/filepath"
+	"testing"
+)
+
+// served is a socket something answers on, beside its gRPC endpoint.
+func served(t *testing.T) (socket string, end func()) {
+	t.Helper()
+	socket, err := NewSocketPath()
+	if err != nil {
+		t.Fatal(err)
+	}
+	var listeners []net.Listener
+	end = func() {
+		for _, listener := range listeners {
+			_ = listener.Close()
+		}
+	}
+	t.Cleanup(end)
+	for _, path := range []string{socket, GRPCPath(socket)} {
+		listener, err := net.Listen("unix", path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		listeners = append(listeners, listener)
+		go func() {
+			for {
+				conn, err := listener.Accept()
+				if err != nil {
+					return
+				}
+				_ = conn.Close()
+			}
+		}()
+	}
+	return socket, end
+}
+
+func ownSockets(t *testing.T) {
+	t.Helper()
+	root, err := os.MkdirTemp("/tmp", "qrdesc")
+	if err != nil {
+		t.Fatal(err)
+	}
+	previous := SetSocketRootForTest(root)
+	t.Cleanup(func() { SetSocketRootForTest(previous); _ = os.RemoveAll(root) })
+}
+
+// Catches a start at login that takes the endpoint from a daemon with agents
+// running, and one that never gives way once that daemon has gone.
+func TestAManagedDaemonPublishesOnlyOverADeadOrWillingOne(t *testing.T) {
+	ownSockets(t)
+	first, end := served(t)
+	second, _ := served(t)
+	if err := Publish(first); err != nil {
+		t.Fatal(err)
+	}
+	if err := PublishManaged(second); !errors.Is(err, ErrDaemonServing) || !Published(first) {
+		t.Fatalf("publishing over a live daemon = %v, first still published %v", err, Published(first))
+	}
+	if err := BeginHandingOver(first); err != nil {
+		t.Fatal(err)
+	}
+	if d := Discover(); d.Socket != first || d.Managed {
+		t.Fatalf("a daemon handing over is found as %+v", d)
+	}
+	if err := PublishManaged(second); err != nil {
+		t.Fatal(err)
+	}
+	if d := Discover(); d.Socket != second || !d.Managed || d.GRPC == "" {
+		t.Fatalf("the managed daemon is found as %+v", d)
+	}
+	if d, err := Look(); err != nil || !d.Managed {
+		t.Fatalf("status sees %+v, %v", d, err)
+	}
+	if err := Publish(first); err != nil {
+		t.Fatal(err)
+	}
+	end()
+	if err := PublishManaged(second); err != nil {
+		t.Fatalf("publishing over a dead daemon = %v", err)
+	}
+}
+
+// Catches a mark that outlives a failed move, or that a dead writer leaves for
+// the next daemon to be displaced by.
+func TestTheMarkEndsWithTheMoveOrItsWriter(t *testing.T) {
+	ownSockets(t)
+	first, end := served(t)
+	second, endSecond := served(t)
+	third, _ := served(t)
+	if err := errors.Join(Publish(first), BeginHandingOver(first)); err != nil {
+		t.Fatal(err)
+	}
+	if next, err := EndHandingOver(first); err != nil || next != "" {
+		t.Fatalf("a move that nobody took up ended with %q, %v", next, err)
+	}
+	if err := PublishManaged(second); !errors.Is(err, ErrDaemonServing) {
+		t.Fatalf("publishing after the mark was cleared = %v", err)
+	}
+
+	if err := errors.Join(BeginHandingOver(first), PublishManaged(second)); err != nil {
+		t.Fatal(err)
+	}
+	if next, err := EndHandingOver(first); err != nil || next != second || !Published(second) {
+		t.Fatalf("a move that was taken up ended with %q, %v", next, err)
+	}
+	endSecond()
+	if next, err := EndHandingOver(first); err != nil || next != "" || !Published(first) {
+		t.Fatalf("after the successor died, %q, %v, first published %v", next, err, Published(first))
+	}
+
+	if err := BeginHandingOver(first); err != nil {
+		t.Fatal(err)
+	}
+	end()
+	if d := Discover(); d.Socket != "" {
+		t.Fatalf("a dead daemon's mark is still found as %+v", d)
+	}
+	if err := errors.Join(Publish(third), BeginHandingOver(third)); err != nil {
+		t.Fatal(err)
+	}
+	if err := BeginHandingOver(first); !errors.Is(err, ErrWorkbenchUnreachable) {
+		t.Fatalf("marking a daemon that is not published = %v", err)
+	}
+}
+
+// Catches a descriptor that the last release cannot read, which would make it
+// start a second daemon, and one left behind when a marked daemon goes.
+func TestOlderBuildsReadTheNewDescriptor(t *testing.T) {
+	ownSockets(t)
+	socket, _ := served(t)
+	path := filepath.Join(socketDir(), activeName)
+	for _, publish := range []func() error{
+		func() error { return PublishManaged(socket) },
+		func() error { return BeginHandingOver(socket) },
+	} {
+		if err := publish(); err != nil {
+			t.Fatal(err)
+		}
+		body, err := os.ReadFile(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var old struct {
+			Version int    `json:"version"`
+			Socket  string `json:"socket"`
+			PID     int    `json:"pid"`
+		}
+		if err := json.Unmarshal(body, &old); err != nil || old.Version != 2 || old.Socket != socket || old.PID != os.Getpid() {
+			t.Fatalf("an older build reads %s as %+v, %v", body, old, err)
+		}
+	}
+	Unpublish(socket)
+	if _, err := os.Stat(path); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("a marked, managed descriptor outlived its daemon: %v", err)
+	}
+	if err := RestoreManaged(socket); err != nil || !Discover().Managed {
+		t.Fatalf("a restored managed daemon is found as %+v, %v", Discover(), err)
+	}
+}

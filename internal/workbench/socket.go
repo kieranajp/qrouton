@@ -28,12 +28,22 @@ type Discovery struct {
 	GRPC   string
 	Socket string
 	Legacy bool
+	// Managed says that systemd runs the daemon.
+	Managed bool
 }
 
 type processDescriptor struct {
 	Version int    `json:"version"`
 	Socket  string `json:"socket"`
 	PID     int    `json:"pid"`
+	Managed bool   `json:"managed,omitempty"`
+	// HandingOver lets a managed daemon publish over this one. It counts only
+	// while the socket answers, so it lapses with the daemon that wrote it.
+	HandingOver bool `json:"handing_over,omitempty"`
+}
+
+func (d processDescriptor) names(other processDescriptor) bool {
+	return d.Socket == other.Socket && d.PID == other.PID
 }
 
 // Request is one call on the control socket.
@@ -94,14 +104,20 @@ type LaunchRequest struct {
 	Interactive bool     `json:"interactive,omitempty"`
 	// Ticket says the launch opens no window if one is already up.
 	Ticket bool `json:"ticket,omitempty"`
+	// Waits says the launcher can wait for a daemon that systemd restarts.
+	Waits bool `json:"waits,omitempty"`
+	// Move asks a daemon that systemd does not run to give way to the service.
+	Move bool `json:"move,omitempty"`
 }
 
 // LaunchAnswer is what the daemon made of a launch. Notes are for the user.
-// Replaced means a successor now holds the process endpoint. Windows counts
-// those open at the time that can follow the daemon.
+// Replaced means a successor now holds the process endpoint, unless Managed says
+// that systemd has yet to start it. The launcher then waits, and presents itself
+// again. Windows counts those open at the time that can follow the daemon.
 type LaunchAnswer struct {
 	Notes    []string `json:"notes,omitempty"`
 	Replaced bool     `json:"replaced,omitempty"`
+	Managed  bool     `json:"managed,omitempty"`
 	Runner   string   `json:"runner,omitempty"`
 	Windows  uint32   `json:"windows,omitempty"`
 }
@@ -415,7 +431,7 @@ func Look() (Discovery, error) {
 	dir := socketDir()
 	if descriptor, _, ok := readDescriptor(dir); ok && validDescriptor(dir, descriptor) && Answered(descriptor.Socket) {
 		if rpc := GRPCPath(descriptor.Socket); Answered(rpc) {
-			return Discovery{Socket: descriptor.Socket, GRPC: rpc}, nil
+			return Discovery{Socket: descriptor.Socket, GRPC: rpc, Managed: descriptor.Managed}, nil
 		}
 		return Discovery{Legacy: true}, nil
 	}
@@ -424,14 +440,14 @@ func Look() (Discovery, error) {
 }
 
 func discover(dir string) Discovery {
-	active := ""
+	var active processDescriptor
 	_ = withFileLock(dir, descriptorLockName, func() error {
 		descriptor, _, ok := readDescriptor(dir)
 		if !ok {
 			return nil
 		}
 		if validDescriptor(dir, descriptor) && Answered(descriptor.Socket) {
-			active = descriptor.Socket
+			active = descriptor
 			return nil
 		}
 		err := os.Remove(filepath.Join(dir, activeName))
@@ -440,9 +456,9 @@ func discover(dir string) Discovery {
 		}
 		return err
 	})
-	if active != "" {
-		d := Discovery{Socket: active}
-		if rpc := GRPCPath(active); Answered(rpc) {
+	if active.Socket != "" {
+		d := Discovery{Socket: active.Socket, Managed: active.Managed}
+		if rpc := GRPCPath(active.Socket); Answered(rpc) {
 			d.GRPC = rpc
 		}
 		return d
@@ -475,20 +491,81 @@ func Publish(socket string) error {
 	if err != nil {
 		return err
 	}
-	descriptor := processDescriptor{Version: descriptorVersion, Socket: socket, PID: os.Getpid()}
-	return publish(dir, descriptor)
+	return publish(dir, processDescriptor{Version: descriptorVersion, Socket: socket, PID: os.Getpid()})
 }
 
 func publish(dir string, descriptor processDescriptor) error {
-	if !validDescriptor(dir, descriptor) {
+	return withDescriptorLock(dir, descriptor, func() error { return announce(dir, descriptor) })
+}
+
+// PublishManaged is Publish for a daemon that systemd runs. It returns
+// ErrDaemonServing rather than displace a live daemon that has not said it is
+// handing over, since a start at login takes no launch lock.
+func PublishManaged(socket string) error {
+	return withDescriptor(socket, func(dir string, own processDescriptor) error {
+		if other, live := liveOther(dir, own); live && !other.HandingOver {
+			return ErrDaemonServing
+		}
+		own.Managed = true
+		return announce(dir, own)
+	})
+}
+
+// BeginHandingOver lets a managed daemon publish over the one at socket. It
+// fails unless that is the daemon published.
+func BeginHandingOver(socket string) error {
+	return withDescriptor(socket, func(dir string, own processDescriptor) error {
+		found, _, ok := readDescriptor(dir)
+		if !ok || !found.names(own) {
+			return ErrWorkbenchUnreachable
+		}
+		found.HandingOver = true
+		return writeDescriptor(dir, found)
+	})
+}
+
+// EndHandingOver answers the socket of the live daemon that took over from the
+// one at socket. With none it answers nothing and publishes socket again, unmarked.
+func EndHandingOver(socket string) (successor string, err error) {
+	err = withDescriptor(socket, func(dir string, own processDescriptor) error {
+		if other, live := liveOther(dir, own); live {
+			successor = other.Socket
+			return nil
+		}
+		return writeDescriptor(dir, own)
+	})
+	return successor, err
+}
+
+// withDescriptor runs fn under the descriptor lock with this process's own
+// descriptor for socket.
+func withDescriptor(socket string, fn func(dir string, own processDescriptor) error) error {
+	dir, err := SocketDirectory()
+	if err != nil {
+		return err
+	}
+	own := processDescriptor{Version: descriptorVersion, Socket: socket, PID: os.Getpid()}
+	return withDescriptorLock(dir, own, func() error { return fn(dir, own) })
+}
+
+func withDescriptorLock(dir string, own processDescriptor, fn func() error) error {
+	if !validDescriptor(dir, own) {
 		return ErrInvalidProcessDescriptor
 	}
-	return withFileLock(dir, descriptorLockName, func() error {
-		if err := os.Remove(filepath.Join(dir, stoppedName)); err != nil && !os.IsNotExist(err) {
-			return err
-		}
-		return writeDescriptor(dir, descriptor)
-	})
+	return withFileLock(dir, descriptorLockName, fn)
+}
+
+// liveOther is the published daemon, if it answers and is not own.
+func liveOther(dir string, own processDescriptor) (processDescriptor, bool) {
+	found, _, ok := readDescriptor(dir)
+	return found, ok && found.Socket != own.Socket && validDescriptor(dir, found) && Answered(found.Socket)
+}
+
+func announce(dir string, descriptor processDescriptor) error {
+	if err := os.Remove(filepath.Join(dir, stoppedName)); err != nil && !os.IsNotExist(err) {
+		return err
+	}
+	return writeDescriptor(dir, descriptor)
 }
 
 // MarkStopped records that the user stopped the daemon, until another
@@ -520,20 +597,18 @@ func writeDescriptor(dir string, descriptor processDescriptor) error {
 
 // Restore publishes socket again when its descriptor has gone, as a cleaner of
 // old temporary files leaves it. A descriptor naming another live process stays.
-func Restore(socket string) error {
-	dir, err := SocketDirectory()
-	if err != nil {
-		return err
-	}
-	descriptor := processDescriptor{Version: descriptorVersion, Socket: socket, PID: os.Getpid()}
-	if !validDescriptor(dir, descriptor) {
-		return ErrInvalidProcessDescriptor
-	}
-	return withFileLock(dir, descriptorLockName, func() error {
+func Restore(socket string) error { return restore(socket, false) }
+
+// RestoreManaged is Restore for a daemon that systemd runs.
+func RestoreManaged(socket string) error { return restore(socket, true) }
+
+func restore(socket string, managed bool) error {
+	return withDescriptor(socket, func(dir string, own processDescriptor) error {
 		if found, _, ok := readDescriptor(dir); ok && validDescriptor(dir, found) && Answered(found.Socket) {
 			return nil
 		}
-		return writeDescriptor(dir, descriptor)
+		own.Managed = managed
+		return writeDescriptor(dir, own)
 	})
 }
 
@@ -549,7 +624,7 @@ func Unpublish(socket string) {
 func unpublish(dir string, expected processDescriptor) {
 	_ = withFileLock(dir, descriptorLockName, func() error {
 		descriptor, _, ok := readDescriptor(dir)
-		if !ok || descriptor != expected {
+		if !ok || !descriptor.names(expected) {
 			return nil
 		}
 		err := os.Remove(filepath.Join(dir, activeName))
