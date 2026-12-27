@@ -40,7 +40,7 @@ The clarification above comes first. When the request is clear enough to act on,
 | The research document holds a heading that carries only its blockquote | `qrouton-research` |
 | No research document covers this work | `qrouton-questions` |
 
-Small work touches one or two files in one repository and leaves open no choice where a wrong guess means rework. Choices are explicit when the user has stated each one, in the request or earlier in the conversation. Everything else gets a spec, even large work whose research settles every choice: the spec then records those decisions and holds no open questions.
+Small work touches one or two files in one repository and leaves open no choice where a wrong guess means rework. Work is not small when it changes something others depend on, such as an interface, a stored format or a message between services, moves ownership of state, or is hard to undo. Choices are explicit when the user has stated each one, in the request or earlier in the conversation. Everything else gets a spec, even large work whose research settles every choice: the spec then records those decisions and holds no open questions.
 
 The table is internal machinery. Use the skill a row names. Tell the user the stage in plain English. A spec's open questions are design questions within Plan, never a stage of their own. An audit is Research to the user, and its triage is the bridge to Plan.
 

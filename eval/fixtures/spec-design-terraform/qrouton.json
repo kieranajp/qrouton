@@ -1,0 +1,28 @@
+{
+  "schemaVersion": 2,
+  "name": "Orders read replica",
+  "slug": "orders-read-replica",
+  "description": "Orders read replica",
+  "mode": "rpi",
+  "runner": "claude",
+  "createdAt": "2026-07-16T00:00:00Z",
+  "repos": [
+    {
+      "name": "platform-infra",
+      "org": "qrouton-eval",
+      "role": "editing",
+      "branch": "feat/orders-read-replica",
+      "defaultBranch": "main",
+      "worktreePath": "src/platform-infra",
+      "sshUrl": "git@github.com:qrouton-eval/platform-infra.git"
+    },
+    {
+      "name": "infra-conventions",
+      "org": "qrouton-eval",
+      "role": "reference",
+      "defaultBranch": "main",
+      "worktreePath": "src/infra-conventions",
+      "sshUrl": "git@github.com:qrouton-eval/infra-conventions.git"
+    }
+  ]
+}

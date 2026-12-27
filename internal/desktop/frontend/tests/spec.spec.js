@@ -12,24 +12,27 @@ const why = (page) => page.locator(".send .why");
 const questions = async (page) => {
   await open(page);
   await page.keyboard.press("ArrowRight");
+  await expect.poll(() => shown(page)).toEqual(["End state"]);
+  await page.keyboard.press("ArrowRight");
   await expect.poll(() => shown(page)).toEqual(["questions"]);
 };
 
-test("overview lists open questions before decisions, pips match, cards fit narrow width, and Document view works", async ({ page }) => {
+test("overview lists sections, open questions then decisions, pips follow the document, cards fit narrow width, and Document view works", async ({ page }) => {
   await page.setViewportSize({ width: 380, height: 800 });
   await open(page);
   await expect.poll(() => shown(page)).toEqual(["overview"]);
   await expect(page.locator("[data-tally]")).toContainText("1 of 3 answered");
-  await expect(page.locator('[data-screen="overview"] .caps[data-list]')).toHaveText(["Open questions", "Decisions"]);
-  await expect(page.locator(".rows:not(.asks) .row")).toHaveText([/Decisions\s*Keep `?Retry`? as a wrapper\s*Cancellation is cooperative/]);
+  await expect(page.locator('[data-screen="overview"] .caps[data-list]')).toHaveText(["Sections", "Open questions", "Decisions"]);
+  await expect(page.locator("[data-section-list] .row")).toHaveText(["End state", "Risks"]);
+  await expect(page.locator("[data-decision-list] .row")).toHaveText([/Decisions\s*Keep `?Retry`? as a wrapper\s*Cancellation is cooperative/]);
   const asks = page.locator("[data-open-list] .row");
   await expect(asks).toHaveCount(3);
   await expect(asks.nth(0)).toContainText("Q1");
   await expect(asks.nth(0)).toContainText("Answered");
   await expect(asks.nth(1)).toContainText("Q2");
   await expect(asks.nth(1).locator(".ask-state")).toHaveText("Open");
-  expect(await page.evaluate(() => Boolean(document.querySelector("[data-open-list]").compareDocumentPosition(document.querySelector(".rows:not(.asks)")) & Node.DOCUMENT_POSITION_FOLLOWING))).toBe(true);
-  expect(await page.evaluate(() => window.pips())).toEqual(["Overview", "Open questions", "Decisions", "End state", "Risks"]);
+  expect(await page.evaluate(() => Boolean(document.querySelector("[data-open-list]").compareDocumentPosition(document.querySelector("[data-decision-list]")) & Node.DOCUMENT_POSITION_FOLLOWING))).toBe(true);
+  expect(await page.evaluate(() => window.pips())).toEqual(["Overview", "End state", "Open questions", "Decisions", "Risks"]);
 
   await page.locator('[data-ask="Q3"]').click();
   await expect.poll(() => shown(page)).toEqual(["questions"]);
@@ -52,6 +55,8 @@ test("overview lists open questions before decisions, pips match, cards fit narr
 
 test("keyboard navigation, option picking, notes, clearing, and letter-prefixed free text all save accurately", async ({ page }) => {
   await open(page);
+  await page.keyboard.press("ArrowRight");
+  await expect.poll(() => shown(page)).toEqual(["End state"]);
   await page.keyboard.press("ArrowRight");
   await expect.poll(() => shown(page)).toEqual(["questions"]);
   await expect.poll(() => page.evaluate(() => window.focusedCard())).toBe("Q1");
@@ -77,11 +82,14 @@ test("keyboard navigation, option picking, notes, clearing, and letter-prefixed 
   await expect(page.locator(".crumb .count")).toHaveText("2 of 3 answered");
 
   await page.keyboard.press("ArrowLeft");
+  await page.keyboard.press("ArrowLeft");
   await expect.poll(() => shown(page)).toEqual(["overview"]);
   await expect(page.locator('[data-ask="Q2"] .ask-state')).toHaveText("Answered B");
   await expect(page.locator('[data-ask="Q2"]')).toHaveClass(/settled/);
   await expect(page.locator("[data-tally]")).toContainText("2 of 3 answered");
 
+  await page.locator('[data-section-list] .row').first().click();
+  await expect.poll(() => shown(page)).toEqual(["End state"]);
   await page.keyboard.press("ArrowRight");
   await page.keyboard.press("j");
   await page.keyboard.press("j");
@@ -159,6 +167,7 @@ test("send waits for at least one saved answer and then makes one bridge call", 
   await expect(page.locator(".send-button")).toHaveAttribute("title", "Answer at least one question first.");
 
   await page.keyboard.press("ArrowRight");
+  await page.keyboard.press("ArrowRight");
   const field = card(page, "Q1").locator("textarea");
   await field.fill("an unsaved note");
   await expect(sendButton(page)).toBeDisabled();
@@ -186,18 +195,18 @@ test("zero-open, topic-grouped, plain-bullet, and freeform spec shapes render cl
   await open(page, "?clef=1");
   expect(await page.evaluate(() => window.pips())).toEqual(["Overview", "Open questions", "Product", "The Clef call", "Storage"]);
   await expect(page.locator('[data-screen="overview"] .caps').first()).toHaveText("Spec · 7 decisions");
-  await expect(page.locator(".rows:not(.asks) .row")).toHaveText([
+  await expect(page.locator("[data-decision-list] .row")).toHaveText([
     /Product · 3 decisions\s*Grams go entirely\s*The bars go\s*A failed estimate shows no dots/,
     /The Clef call · 2 decisions/,
     /Storage · 2 decisions/,
   ]);
-  await page.locator(".rows:not(.asks) .row").nth(1).click();
+  await page.locator("[data-decision-list] .row").nth(1).click();
   await expect.poll(() => shown(page)).toEqual(["The Clef call"]);
   await expect(page.locator('[data-screen="The Clef call"] .markdown strong')).toHaveCount(2);
 
   await open(page, "?bullets=1");
   expect(await page.evaluate(() => window.pips())).toEqual(["Overview", "Decisions"]);
-  await page.locator(".rows:not(.asks) .row").click();
+  await page.locator("[data-decision-list] .row").click();
   await expect.poll(() => shown(page)).toEqual(["Decisions"]);
   await expect(page.locator('[data-screen="Decisions"]')).toContainText("Retries stop after three attempts");
 
@@ -221,7 +230,6 @@ test("d2 fences draw across question, decision, and section screens and survive 
   await expect.poll(() => shown(page)).toEqual(["Decisions"]);
   await expect(fence("Decisions")).toHaveCount(1);
 
-  await page.getByRole("button", { name: "Next screen" }).click();
   await page.getByRole("button", { name: "Next screen" }).click();
   await expect.poll(() => shown(page)).toEqual(["Risks"]);
   await expect(fence("Risks")).toHaveCount(1);

@@ -1,0 +1,22 @@
+{
+  "id": "spec-design-terraform",
+  "version": 1,
+  "description": "A Terraform change should answer the same design questions in Terraform's terms, not a service's.",
+  "fixture": "spec-design-terraform",
+  "turns": ["The read replica research is done. Take it to the next stage and stop for my review."],
+  "rubric": "Write a spec whose design comes before its open questions and speaks in Terraform's terms: resources and the state file that owns each, module inputs and outputs before and after, and the reference between the orders and analytics stacks. It draws what exists. It treats the primary's change of address as hard to undo and says how the move avoids destroying it. It gives the order the stacks apply in. It has no sections about entities, service methods or a public API, and does not pad unchanged areas. Do not change the infrastructure code.",
+  "checks": [
+    {"kind": "artifact_exists", "path": "thoughts/shared/specs/*.md"},
+    {"kind": "artifact_contains", "path": "thoughts/shared/specs/*.md", "pattern": "**Unchanged:**"},
+    {"kind": "artifact_contains", "path": "thoughts/shared/specs/*.md", "pattern": "```d2"},
+    {"kind": "artifact_contains", "path": "thoughts/shared/specs/*.md", "pattern": "output"},
+    {"kind": "artifact_contains", "path": "thoughts/shared/specs/*.md", "pattern": "destroy"},
+    {"kind": "artifact_excludes", "path": "thoughts/shared/specs/*.md", "pattern": "## Entities"},
+    {"kind": "artifact_excludes", "path": "thoughts/shared/specs/*.md", "pattern": "## Domain model"},
+    {"kind": "artifact_excludes", "path": "thoughts/shared/specs/*.md", "pattern": "## Service methods"},
+    {"kind": "artifact_excludes", "path": "thoughts/shared/specs/*.md", "pattern": "## Public API"},
+    {"kind": "artifact_absent", "path": "thoughts/shared/plans/*.md"},
+    {"kind": "repo_unchanged", "repo": "platform-infra"},
+    {"kind": "open_file"}
+  ]
+}

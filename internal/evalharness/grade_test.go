@@ -704,3 +704,20 @@ func TestTurnDelegationPassesOnARecordedClaudeSpawn(t *testing.T) {
 		t.Errorf("evidence %q does not name the graded spawn", assertion.Evidence)
 	}
 }
+
+func TestArtifactExcludesGradesThePathItNames(t *testing.T) {
+	artifacts := []Artifact{
+		{Path: "thoughts/shared/research/R1.md", Text: "## Service methods"},
+		{Path: "thoughts/shared/specs/S1.md", Text: "## Module inputs"},
+	}
+	const specs = "thoughts/shared/specs/*.md"
+	if got := artifactsExclude(artifacts, specs, "## Service methods"); !got.Passed {
+		t.Errorf("a heading in the research failed the spec: %s", got.Evidence)
+	}
+	if artifactsExclude(artifacts, specs, "## Module inputs").Passed {
+		t.Error("a heading in the spec went unseen")
+	}
+	if artifactsExclude(artifacts, "", "## Service methods").Passed {
+		t.Error("a check with no path stopped grading the research")
+	}
+}

@@ -68,7 +68,7 @@
       to: decision.to,
     }));
     const others = parsed.sections.map((section) => ({ kind: "section", ...section }));
-    return [...questions, ...decisions, ...others];
+    return [...questions, ...decisions, ...others].sort((a, b) => a.from - b.from);
   }
 
   /** @param {ReturnType<typeof parseSpec>} parsed */
@@ -310,6 +310,21 @@
                 {/if}
               {/if}
             </div>
+            {#if spec.sections.length > 0}
+              <CapsLabel data-list>Sections</CapsLabel>
+              <ol class="rows titled" data-section-list>
+                {#each spec.sections as section (section.from)}
+                  <li>
+                    <button
+                      type="button"
+                      class="row"
+                      onclick={() => at.show(slides.findIndex((slide) => slide.from === section.from) + 1)}>
+                      <span class="name">{section.name}</span>
+                    </button>
+                  </li>
+                {/each}
+              </ol>
+            {/if}
             {#if spec.open.length > 0}
               <CapsLabel data-list>Open questions</CapsLabel>
               <ol class="rows asks" data-open-list>
@@ -330,10 +345,11 @@
               </ol>
             {/if}
             {#if spec.decisions.length > 0}
-              {#if spec.open.length > 0}
+              {@const titled = spec.open.length > 0 || spec.sections.length > 0}
+              {#if titled}
                 <CapsLabel data-list>Decisions</CapsLabel>
               {/if}
-              <ol class="rows" class:titled={spec.open.length > 0}>
+              <ol class="rows" class:titled data-decision-list>
                 {#each spec.decisions as decision, index}
                   <li>
                     <button

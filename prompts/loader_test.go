@@ -912,7 +912,7 @@ func TestSpecSkillDefersItsShapeToAReference(t *testing.T) {
 			reference = string(file.Content)
 		}
 	}
-	for _, want := range []string{"## Open questions", "### Q1", "Answer:", "Chosen:", "Rejected:"} {
+	for _, want := range []string{"## Open questions", "What exists", "What can callers ask", "What do outsiders depend on", "What crosses a boundary", "What is hard to undo", "**Unchanged:**", "### Q1", "Answer:", "Chosen:", "Rejected:"} {
 		if !strings.Contains(reference, want) {
 			t.Errorf("the spec shape lacks %q", want)
 		}
