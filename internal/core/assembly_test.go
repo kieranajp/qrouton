@@ -383,12 +383,36 @@ func TestCreateRefusesAModeTheSessionDoesNotHave(t *testing.T) {
 	}
 }
 
-func TestCreateRefusesADraftItsOwnRulesReject(t *testing.T) {
-	cfg := &config.Config{Root: t.TempDir()}
-	a := newAssembly(t.Context(), cfg, &Repositories{cfg: cfg, errs: map[string]error{}}, nil, nil, nil, nil)
-	err := a.Create(&qroutonv1.DraftInput{Name: "Cleanup", Prefix: "feat"})
-	if err == nil || !strings.Contains(err.Error(), "editing") {
-		t.Fatalf("Create with no editing repo answered %v", err)
+// Catches either mode exempting a new session from needing an editing repo.
+func TestCheckAndCreateRefuseADraftWithNoEditingRepoInEitherMode(t *testing.T) {
+	picks := map[string][]*qroutonv1.RepoPick{
+		"no repos":       nil,
+		"reference only": {{Id: "acme/api", Role: "reference"}},
+	}
+	for _, mode := range []session.SessionMode{session.ModeRPI, session.ModeAssistant} {
+		for name, repos := range picks {
+			t.Run(string(mode)+"/"+name, func(t *testing.T) {
+				root := t.TempDir()
+				cfg := &config.Config{Root: root}
+				reg, _, _ := testSessions(t, root, newStubBoot("/bin/cat"))
+				listed := &Repositories{cfg: cfg, errs: map[string]error{},
+					repos: []github.Repo{{Org: "acme", Name: "api", DefaultBranch: "main"}}}
+				a := newAssembly(t.Context(), cfg, listed, reg, emitFunc(func(string, any) {}), nil, nil)
+				in := &qroutonv1.DraftInput{Name: "Cleanup", Entropy: "4f3a", Prefix: "feat", Mode: string(mode), Repos: repos}
+
+				const want = "At least one editing repo is needed."
+				problems := a.Check(in)
+				if len(problems) != 1 || problems[0].Field != assembly.FieldRepos || problems[0].Message != want {
+					t.Errorf("Check = %+v, want only the repository problem", problems)
+				}
+				if err := a.Create(in); !errors.Is(err, ErrDraftRefused) || !strings.Contains(err.Error(), want) {
+					t.Errorf("Create = %v, want the draft refused for its repositories", err)
+				}
+				if _, err := os.Stat(filepath.Join(root, "cleanup-4f3a")); !os.IsNotExist(err) {
+					t.Errorf("a refused draft left a session directory: %v", err)
+				}
+			})
+		}
 	}
 }
 

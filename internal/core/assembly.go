@@ -189,7 +189,7 @@ func (a *Assembly) CreateFor(in *qroutonv1.DraftInput, view SessionView, prompt 
 }
 
 func (a *Assembly) draft(in *qroutonv1.DraftInput) assembly.Draft {
-	return assembly.Draft{AllowEmpty: len(in.GetRepos()) == 0 && in.GetMode() != "", Name: in.GetName(), BranchDescription: in.GetBranchDescription(), Entropy: in.GetEntropy(),
+	return assembly.Draft{Name: in.GetName(), BranchDescription: in.GetBranchDescription(), Entropy: in.GetEntropy(),
 		Description: in.GetDescription(), Ticket: in.GetTicket(), Prefix: in.GetPrefix(),
 		Mode: session.SessionMode(in.GetMode()), Repos: a.repos.Select(in.GetRepos())}
 }

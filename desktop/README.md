@@ -14,11 +14,11 @@ when the install directory is on your `PATH`.
 See [Install from source](../docs/development.md#install-from-source).
 
 The launcher starts the daemon if needed. You can finish setup without
-GitHub or an agent. Choose **New session** to start with a name or ticket.
-Add repositories now or later. Right-click a session for **Show files**,
-**Reload**, account switching when supported, and **Clean up**. Cleanup
-shows which repositories have uncommitted changes. It deletes worktrees
-and session files, keeping documents and branches.
+GitHub or an agent. Choose **New session** to start with a name or ticket
+and at least one repository to edit. You can add more later. Right-click
+a session for **Show files**, **Reload**, account switching when
+supported, and **Clean up**. Cleanup shows which repositories have
+uncommitted changes. It deletes worktrees and session files, keeping documents and branches.
 
 Use a matching daemon and desktop for session creation. Older daemons can
 broadcast a ticket to several windows or refuse setup without GitHub.
