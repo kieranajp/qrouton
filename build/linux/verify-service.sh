@@ -84,15 +84,13 @@ stays_down() {
 trap 'status=$?; if [ "$status" -ne 0 ]; then sctl status qrouton.service --no-pager || true; as journalctl --user -u qrouton --no-pager -n 200 || sudo journalctl _UID="$uid" --no-pager -n 200 || true; fi' EXIT
 
 systemctl --version | head -1
+# The runner gives every account its own user's runtime folder, which no real
+# machine does. Its XDG_CONFIG_HOME stays, since the service must not follow it.
+sudo sed -i '/^XDG_RUNTIME_DIR=/d' /etc/environment
 sudo loginctl enable-linger "$account"
 until_true 30 'the account to get a user manager with no login' sctl show --property=Version
 sctl is-active default.target
 pass linger
-
-scope='systemd-run --user --scope --quiet --expand-environment=no --collect -- true'
-echo "scope from outside: $(as $scope 2>&1; echo "exit $?")"
-as systemd-run --user --wait --pipe --quiet sh -c "env; cat /proc/self/cgroup; $scope; echo exit \$?" || true
-ls -la "/run/user/$uid" || sudo ls -la "/run/user/$uid"
 
 install_as "$work/1.0.0" "$program"
 qrouton possess enable
@@ -141,6 +139,14 @@ until_true 5 'systemd to plan a restart' in_state activating/auto-restart
 qrouton possess stop | tee "$work/stop"
 grep -q 'about to start a new daemon' "$work/stop" || fail 'stop: the pending restart was not cancelled'
 stays_down stop inactive/dead
+qrouton possess
+as kill -KILL "$(property MainPID)"
+until_true 5 'systemd to plan a restart' in_state activating/auto-restart
+sctl stop "$unit"
+in_state inactive/dead || fail 'stop: systemctl stop did not cancel the restart'
+[ "$(property Result)" = signal ] || fail "stop: a cancelled restart leaves the result $(property Result), which windows rely on"
+sctl reset-failed "$unit"
+[ "$(property Result)" = success ] || fail 'stop: reset-failed keeps the result of an inactive unit'
 pass stop
 
 qrouton possess
