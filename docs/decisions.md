@@ -21,7 +21,8 @@ the manifest after the worktrees and thoughts link exist. Subsequent
 writers take the [manifest lock](../internal/session/manifest.go) across
 load, mutation and atomic replacement so concurrent edits survive.
 [Cleanup](../internal/session/lifecycle.go) checks the slug before deleting
-anything. The session owns the link to its documents, so removing the
+anything. It removes the manifest last, so a failed cleanup stays listed and
+can be retried. The session owns the link to its documents, so removing the
 session leaves the documents in their own folder.
 
 ## Keep the provider in charge of the conversation
