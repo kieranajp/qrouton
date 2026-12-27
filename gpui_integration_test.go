@@ -4,6 +4,9 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"image"
+	"image/color"
+	"image/png"
 	"io"
 	"os"
 	"os/exec"
@@ -88,6 +91,7 @@ func (p gpuiPorts) Agent(req core.AgentRequest) (core.AgentCommand, error) {
 echo "started $$"
 "$1" -test.run=^TestGPUIActivity$ || exit 1
 while read -r line; do
+  if [ "$line" = "gallery" ]; then QROUTON_GPUI_GALLERY=1 "$1" -test.run=^TestGPUIActivity$; fi
   if [ "$line" = "review" ]; then QROUTON_GPUI_REVIEW=1 "$1" -test.run=^TestGPUIActivity$; fi
   case "$line" in
     *"thoughts/shared/specs/S1-refunds.md"*) printf '%s\n' "$line" >>"$HOME/spec-notices" ;;
@@ -113,6 +117,14 @@ func TestGPUIActivity(t *testing.T) {
 		if _, err := handle.WindowHost().Open(ctx, opts); err != nil {
 			t.Fatal(err)
 		}
+	}
+	if os.Getenv("QROUTON_GPUI_GALLERY") == "1" {
+		var assets []workbench.AssetRef
+		for _, name := range []string{"portrait.png", "landscape.png", "portrait.png", "broken.png", "printing.mp4"} {
+			assets = append(assets, workbench.AssetRef{Source: name})
+		}
+		open(workbench.WindowOptions{Kind: workbench.KindDocument, Label: "GPUI critique", Select: true, Format: workbench.FormatAssets, Assets: assets})
+		return
 	}
 	if os.Getenv("QROUTON_GPUI_REVIEW") == "1" {
 		open(workbench.WindowOptions{Kind: workbench.KindDocument, Select: true,
@@ -156,7 +168,28 @@ func gpuiWorkbench(t *testing.T, demo bool) string {
 			t.Fatal(err)
 		}
 	}
+	for name, size := range map[string]image.Point{"portrait.png": {595, 842}, "landscape.png": {1000, 460}} {
+		img := image.NewRGBA(image.Rectangle{Max: size})
+		for y := 0; y < size.Y; y++ {
+			for x := 0; x < size.X; x++ {
+				img.SetRGBA(x, y, color.RGBA{R: uint8(255 * x / size.X), G: uint8(255 * y / size.Y), B: 170, A: 255})
+			}
+		}
+		var pngData bytes.Buffer
+		if err := png.Encode(&pngData, img); err != nil {
+			t.Fatal(err)
+		}
+		write(filepath.Join(harbour, name), pngData.String())
+	}
+	write(filepath.Join(harbour, "broken.png"), "unreadable image")
+	video := filepath.Join(harbour, "printing.mp4")
+	write(video, "video fixture")
 	if demo {
+		if _, err := exec.LookPath("ffmpeg"); err == nil {
+			if err := exec.CommandContext(t.Context(), "ffmpeg", "-v", "error", "-y", "-f", "lavfi", "-i", "testsrc2=s=320x240:d=2", "-c:v", "mpeg4", video).Run(); err != nil {
+				t.Log(err)
+			}
+		}
 		write(filepath.Join(harbour, "burst.sh"), burstScript)
 		write(filepath.Join(orchard, "burst.sh"), burstScript)
 	}
@@ -377,7 +410,7 @@ printf '%s' "$QROUTON_GPUI_REPLACE.next.grpc"
 		}
 		tests.Env = append(tests.Env, "QROUTON_GPUI_"+name+"="+endpoint)
 	}
-	for _, name := range []string{"TREE", "TABS", "DOCUMENT", "BACKGROUND", "ANSWERS", "DRAW"} {
+	for _, name := range []string{"TREE", "TABS", "DOCUMENT", "BACKGROUND", "ANSWERS", "DRAW", "GALLERY"} {
 		endpoint := gpuiWorkbench(t, false)
 		if name == "BACKGROUND" {
 			pid := sessionpaths.AgentPID(filepath.Join(filepath.Dir(endpoint), "orchard"))
@@ -403,6 +436,7 @@ printf '%s' "$QROUTON_GPUI_REPLACE.next.grpc"
 		"nested_agent_activity_and_repository_roles_survive_a_snapshot",
 		"two_views_share_tab_order_and_close_but_keep_their_own_selection",
 		"ordered_document_updates_keep_per_client_positions_and_ignore_late_content",
+		"gallery_updates_host_without_selecting_another_view_and_reopens_with_fresh_pixels",
 		"concurrent_review_preserves_drafts_rejects_stale_saves_and_sends_only_with_control",
 		"diagram_replies_and_visible_lines_expire_with_their_request_and_epoch",
 		"background_failure_and_review_keep_provider_focus_but_never_redirect_shell_input",

@@ -5,6 +5,9 @@ edition = "2024"
 publish = false
 
 [dependencies]
+image = { version = "0.25", default-features = false, features = ["png", "jpeg", "gif", "webp"] }
+av1oxide = "0.6.2"
+arboard = { version = "3.7", features = ["wayland-data-control"] }
 dirs = "6"
 tempfile = "3"
 serde_json = "1"

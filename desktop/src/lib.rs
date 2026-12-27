@@ -8,6 +8,7 @@ pub mod diagrams;
 pub mod document;
 pub mod field;
 mod frame;
+mod gallery;
 mod grid;
 pub mod input;
 mod markdown;

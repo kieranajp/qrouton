@@ -12,9 +12,13 @@ pub(super) struct Measurement {
 
 impl Measurement {
     pub fn select(&mut self, view: &View) {
-        let selected = view
-            .selected_tab()
-            .filter(|id| view.selected_kind() == "document" && view.documents.contains_key(*id));
+        let selected = view.selected_tab().filter(|id| {
+            view.selected_kind() == "document"
+                && view
+                    .documents
+                    .get(*id)
+                    .is_some_and(|d| d.format != "assets")
+        });
         if self.selected.as_deref() != selected {
             self.last.take();
             self.selected = selected.map(str::to_owned);

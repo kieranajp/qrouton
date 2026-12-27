@@ -120,6 +120,7 @@ pub(crate) struct Submenu {
 }
 
 pub(crate) enum Popup {
+    Gallery(u64),
     Session(String, Option<Submenu>),
     Edit(Point<Pixels>, Address),
     More,
@@ -152,6 +153,7 @@ pub(crate) enum Copied {
 
 #[derive(Clone, PartialEq)]
 pub(crate) enum Intent {
+    Gallery(u64, crate::gallery::Op),
     Session(String, crate::session_menu::Operation),
     SessionMenu(String),
     Identity,
@@ -482,6 +484,7 @@ impl Workbench {
         match command {
             _ if self.form_open() => false,
             Shortcut::CloseWindow | Shortcut::Quit => self.confirm.is_none(),
+            _ if self.gallery.fullscreen() => false,
             _ if self.switching.is_some() || self.discarded_preedit || self.composing() => false,
             Shortcut::Edit(_) => {
                 matches!(self.popup, Some(Popup::Edit(..)))
@@ -539,6 +542,7 @@ impl Workbench {
             Desktop(Shortcut::Scale(_)) => matches!(self.view.status, State::Connected),
             Desktop(_) | AppMenu | DismissInfo | Keep | Confirm => true,
             _ if !matches!(self.view.status, State::Connected) => false,
+            Gallery(stamp, op) => self.gallery_enabled(*stamp, *op),
             Documents => self.document_count() > 0,
             MoreTabs => self.strip.hidden(&self.view) > 0,
             CopyBranch => !self.view.chrome.branch.is_empty(),
@@ -716,6 +720,7 @@ impl Workbench {
         }
         use Intent::*;
         match intent {
+            Gallery(_, op) => self.gallery_action(op, window, cx),
             SessionMenu(slug) => {
                 self.popup = Some(Popup::Session(slug, None));
                 self.menu_scroll = Default::default();
@@ -888,6 +893,8 @@ impl Workbench {
             Destination::Blocked
         } else if self.searching() {
             Destination::Search(self.editor.finding().map(str::to_owned))
+        } else if self.gallery.focused {
+            Destination::Blocked
         } else if let Some(id) = self.reader.query(|ws| ws.reading().map(str::to_owned)) {
             Destination::Document(id.to_owned())
         } else if let Some(pane) = self.view.current() {
@@ -1269,6 +1276,7 @@ impl Workbench {
         } else if self.layer() == Layer::Menu && self.menu_focus.navigate(stroke, window, cx) {
             self.follow_submenu_focus(window, cx);
             cx.notify();
+        } else if self.gallery_key(stroke, window, cx) {
         } else if traversal && self.layer() != Layer::Switcher {
             if !self.field_blocked() {
                 self.blur_note(cx);
@@ -1341,6 +1349,7 @@ impl Workbench {
                     None => return,
                 },
             }
+        } else if self.gallery.focused {
         } else if self.reader.query(|ws| ws.reading().is_some()) {
             match key {
                 "escape" => self.reader.update(|ws| ws.blur()),

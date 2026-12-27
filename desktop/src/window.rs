@@ -63,6 +63,7 @@ pub struct Workbench {
     pub(crate) height: f32,
     pub(crate) answers: std::collections::HashMap<(String, String), crate::answers::Answers>,
     pub(crate) reader: ReaderController,
+    pub(crate) gallery: crate::gallery::Gallery,
     pub(crate) editor: Editor,
     pub(crate) editor_generation: u64,
     pub(crate) confirm: Option<crate::tabs::Confirmation>,
@@ -129,6 +130,7 @@ impl Workbench {
             })
             .detach();
         }
+        cx.on_release(|this, cx| this.gallery.release(cx)).detach();
         let owner = cx.weak_entity();
         window.on_window_should_close(cx, move |window, cx| {
             owner
@@ -191,6 +193,7 @@ impl Workbench {
             height: 680.,
             answers: Default::default(),
             reader: ReaderController::new(cx),
+            gallery: Default::default(),
             editor: Editor::Closed,
             editor_generation: 0,
             confirm: None,
@@ -316,6 +319,7 @@ impl Workbench {
             rail.reconcile(&self.view, &next, switched && connected, rows_changed)
         });
         self.overview.reconcile(&self.view, &next, reset);
+        self.reconcile_gallery(&next, cx);
         if changed || reset {
             self.reader.update(|ws| ws.cancel_advance());
         }
@@ -664,6 +668,7 @@ impl Workbench {
     pub(crate) fn activate(&mut self, target: Target, window: &mut Window, cx: &mut Context<Self>) {
         self.dismiss(cx);
         self.reader.update(|ws| ws.blur());
+        self.gallery.focused = false;
         self.navigating = false;
         self.focus.focus(window, cx);
         if self.view.active != target.id {
@@ -675,6 +680,7 @@ impl Workbench {
             && !self.navigating
             && self.switching.is_none()
             && self.view.active == id
+            && !self.gallery.focused
             && self.reader.query(|ws| ws.reading().is_none())
             && !self.searching()
             && self.confirm.is_none()
@@ -898,7 +904,7 @@ impl Workbench {
             .filter(|s| !s.is_empty())
             .unwrap_or(strings::CONVERSATION)
     }
-    fn session(&self, window: &Window, cx: &mut Context<Self>) -> Div {
+    fn session(&mut self, window: &Window, cx: &mut Context<Self>) -> Div {
         let selected = self.view.selected_tab().unwrap_or_default();
         let mut work = column()
             .flex_1()
@@ -923,6 +929,9 @@ impl Workbench {
         match self.view.selected_kind() {
             "terminal" => {
                 work = work.children(self.grids.get(selected, cx));
+            }
+            "document" if self.view.gallery_tab() => {
+                work = work.child(self.gallery_panel(cx));
             }
             "document" => {
                 work = work.child(
@@ -986,7 +995,13 @@ impl Render for Workbench {
         let tab_width = if self.separate_frame() {
             width
         } else {
-            width - self.frame.right_width()
+            width
+                - self.frame.right_width()
+                - if self.frame.right_width() > 0. {
+                    TAB_CONTROL_GAP - PAD
+                } else {
+                    0.
+                }
         };
         self.layout_strip(tab_width, window);
         if matches!(self.popup, Some(Popup::More)) && self.strip.hidden(&self.view) == 0
@@ -1071,6 +1086,13 @@ impl Render for Workbench {
                 self.session_name(&self.view.chrome.slug)
             };
             window.set_window_title(&format!("{title} · Qrouton"));
+        }
+        self.gallery.restore(window);
+        if self.gallery.fullscreen() && !self.showing_form() {
+            return root
+                .child(self.gallery_panel(cx))
+                .children(self.modal(cx))
+                .children(self.popover(cx));
         }
         if self.showing_form() {
             let panel = if self.setup.is_some() {

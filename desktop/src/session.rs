@@ -120,6 +120,7 @@ pub struct View {
     pub documents: HashMap<String, Arc<v1::Document>>,
     pub completed_saves: HashMap<String, u64>,
     pub document_errors: HashMap<String, String>,
+    pub gallery_reply: Option<(u64, bool)>,
     pub epoch: u64,
     pub selection: u64,
     pub choice: Option<ChoiceResult>,
@@ -171,11 +172,10 @@ impl Session {
         self.view.epoch += 1;
         self.view.choice = None;
         let normal = self.view.mode == Mode::Normal;
-        let groups = if normal {
-            crate::capabilities::supported()
-        } else {
-            Vec::new()
-        };
+        let mut groups = crate::capabilities::supported();
+        if !normal {
+            groups.retain(|name| matches!(*name, "reveal" | "copyFile"));
+        }
         let mut conn = DESKTOP
             .subscribe(
                 socket,
@@ -207,13 +207,13 @@ impl Session {
         self.view.instance = conn.identity.instance.clone();
         self.identity = Some(conn.identity.clone());
         self.refresh(&mut conn).await?;
+        self.view.rpc = Some(Rpc {
+            identity: conn.identity.clone(),
+            channel: conn.channel.clone(),
+            runtime: tokio::runtime::Handle::current(),
+            live: ConnectionToken::new(),
+        });
         if normal {
-            self.view.rpc = Some(Rpc {
-                identity: conn.identity.clone(),
-                channel: conn.channel.clone(),
-                runtime: tokio::runtime::Handle::current(),
-                live: ConnectionToken::new(),
-            });
             self.load_desktop(&mut conn).await?;
         }
         Ok(conn)
@@ -315,6 +315,19 @@ impl Session {
             }
             Some(Payload::Dashboard(status)) if self.view.mode == Mode::Normal => {
                 self.view.dashboard = Arc::new(status)
+            }
+            Some(
+                payload @ Payload::CapabilityRequest(v1::CapabilityRequest {
+                    call:
+                        Some(
+                            v1::capability_request::Call::Reveal(_)
+                            | v1::capability_request::Call::CopyFile(_),
+                        ),
+                    ..
+                }),
+            ) => {
+                self.forward(payload);
+                changed = false;
             }
             Some(
                 payload @ (Payload::CapabilityRequest(_)
@@ -440,6 +453,12 @@ pub enum Action {
     Select(String),
     Close(String),
     OpenDocument(String, Option<i32>),
+    FocusAsset {
+        id: String,
+        index: i32,
+        token: String,
+        request: u64,
+    },
     Reorder(String, i32),
 }
 
@@ -610,6 +629,16 @@ impl Session {
             Action::Draw(id, hash) => self.documents.draw(conn, &mut self.view, id, hash),
             Action::Viewport(id, report) => self.documents.report(conn, &self.view, id, report),
             Action::Zoom(zoom) => self.adjust_scale(conn, zoom).await?,
+            Action::FocusAsset {
+                id,
+                index,
+                token,
+                request,
+            } => {
+                self.documents
+                    .focus_asset(conn, &mut self.view, id, index, token, request)
+                    .await;
+            }
             Action::OpenDocument(name, line) => {
                 self.documents
                     .open(conn, &mut self.view, name, line)
@@ -1096,6 +1125,113 @@ mod tests {
         cx.simulate_keystrokes("enter");
         assert_eq!(choices.borrow().selection, 1);
         assert!(root.read_with(cx, |w, _| w.searching()));
+    }
+
+    #[gpui::test]
+    fn overflow_pins_overview_and_reveals_the_selected_gallery_between_fixed_controls(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        use crate::window::Workbench;
+        use gpui::{point, px, size};
+        let (mut commands, _, _task) = channels(PathBuf::new().into(), Mode::Fixture);
+        let (actions, mut sent) = mpsc::channel(16);
+        commands.actions = actions;
+        let mut view = View {
+            status: State::Connected,
+            ..Default::default()
+        };
+        view.chrome.slug = "first".into();
+        view.surfaces.tabs = (0..10)
+            .map(|i| v1::Tab {
+                id: format!("t{i}"),
+                label: match i {
+                    0 => "Overview",
+                    9 => "GPUI critique",
+                    _ => "Verify Overview order",
+                }
+                .into(),
+                pinned: i == 0,
+                kind: match i {
+                    0 => "overview",
+                    1..=4 => "terminal",
+                    _ => "document",
+                }
+                .into(),
+                status: match i {
+                    1..=3 => "failed",
+                    4 => "waiting",
+                    _ => "",
+                }
+                .into(),
+                format: if i == 9 { "assets" } else { "" }.into(),
+                ..Default::default()
+            })
+            .collect();
+        view.surfaces.selected = "t9".into();
+        let (sender, updates) = watch::channel(Arc::new(view));
+        let (root, cx) =
+            cx.add_window_view(|window, cx| Workbench::new(commands, updates, window, cx));
+        let draw =
+            |cx: &mut gpui::VisualTestContext| cx.update(|window, cx| window.draw(cx).clear(cx));
+        let handle = root.read_with(cx, |w, _| w.strip_scroll.clone());
+        for width in [514., 480., 544.] {
+            cx.simulate_resize(size(px(width), px(860.)));
+            cx.run_until_parked();
+            draw(cx);
+            let fixed = |cx: &mut gpui::VisualTestContext| {
+                ["t0", "tabs-menu", "shell"].map(|id| cx.debug_bounds(id).unwrap())
+            };
+            let bounds = fixed(cx);
+            assert_eq!(
+                bounds[0].size.width,
+                px(if width < 484. { 34. } else { 105. })
+            );
+            assert_eq!(root.read_with(cx, |w, _| w.strip.hidden(&w.view)), 4);
+            let strip = cx.debug_bounds("scrolling-tabs").unwrap();
+            let gallery = cx.debug_bounds("t9").unwrap();
+            assert!(handle.offset().x < px(0.));
+            assert!(
+                gallery.left() >= strip.left() && gallery.right() <= strip.right(),
+                "{gallery:?} vs {strip:?}"
+            );
+            for x in [px(0.), -handle.max_offset().x] {
+                handle.set_offset(point(x, px(0.)));
+                draw(cx);
+                assert_eq!(handle.offset().x, x);
+                assert_eq!(fixed(cx), bounds);
+                cx.simulate_click(bounds[0].center(), Default::default());
+                assert!(matches!(sent.try_recv().unwrap().action,Action::Select(id) if id=="t0"));
+            }
+            for first in [true, false] {
+                sender.send_modify(|v| Arc::make_mut(v).surfaces.tabs.swap(1, 9));
+                cx.run_until_parked();
+                draw(cx);
+                assert_eq!(handle.offset().x == px(0.), first);
+                assert_eq!(fixed(cx), bounds);
+            }
+            sender.send_modify(|v| Arc::make_mut(v).surfaces.selected = "t1".into());
+            cx.run_until_parked();
+            draw(cx);
+            assert_eq!(handle.offset().x, px(0.));
+            cx.simulate_click(bounds[1].center(), Default::default());
+            draw(cx);
+            assert!(cx.debug_bounds("menu-t5").is_some());
+            cx.simulate_keystrokes("home");
+            draw(cx);
+            cx.simulate_keystrokes("enter");
+            cx.simulate_event(gpui::KeyUpEvent {
+                keystroke: gpui::Keystroke::parse("enter").unwrap(),
+            });
+            assert!(matches!(sent.try_recv().unwrap().action,Action::Select(id) if id=="t5"));
+            sender.send_modify(|v| Arc::make_mut(v).surfaces.selected = "t5".into());
+            cx.run_until_parked();
+            draw(cx);
+            assert!(handle.offset().x < px(0.));
+            sender.send_modify(|v| Arc::make_mut(v).surfaces.selected = "t9".into());
+            cx.run_until_parked();
+            draw(cx);
+            assert!(handle.offset().x < px(0.));
+        }
     }
 
     #[gpui::test]

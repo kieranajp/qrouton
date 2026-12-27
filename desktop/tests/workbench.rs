@@ -1519,7 +1519,11 @@ async fn concurrent_review_preserves_drafts_rejects_stale_saves_and_sends_only_w
 }
 
 fn daemon_viewport(path: &std::path::Path, id: &str) -> serde_json::Value {
-    use serde_json::{Value, json};
+    daemon_window(path, serde_json::json!({"op":"viewport","id":id}))["viewport"].clone()
+}
+
+fn daemon_window(path: &std::path::Path, request: serde_json::Value) -> serde_json::Value {
+    use serde_json::Value;
     use std::{
         io::{BufRead, BufReader, Write},
         os::unix::net::UnixStream,
@@ -1531,12 +1535,12 @@ fn daemon_viewport(path: &std::path::Path, id: &str) -> serde_json::Value {
     connection
         .set_read_timeout(Some(Duration::from_secs(2)))
         .unwrap();
-    writeln!(connection, "{}", json!({"op":"viewport","id":id})).unwrap();
+    writeln!(connection, "{request}").unwrap();
     let mut reply = String::new();
     BufReader::new(connection).read_line(&mut reply).unwrap();
     let response: Value = serde_json::from_str(&reply).unwrap();
     assert!(response.get("error").is_none(), "{response}");
-    response["viewport"].clone()
+    response
 }
 
 #[tokio::test]
@@ -2344,4 +2348,105 @@ fn settings_preserves_cross_page_drafts_and_close_focus_while_managing_profiles_
     click(cx, "confirm-delete");
     wait(cx, "profile-codex-wait", false);
     assert!(std::path::Path::new(&profile.dir).is_dir());
+}
+
+#[tokio::test]
+async fn gallery_updates_host_without_selecting_another_view_and_reopens_with_fresh_pixels() {
+    use serde_json::json;
+    use v1::{asset_ref::Asset, asset_service_client::AssetServiceClient};
+    const SOCKET: &str = "QROUTON_GPUI_GALLERY";
+    let path = PathBuf::from(env::var_os(SOCKET).unwrap());
+    let mut left = Desktop::open(SOCKET, "harbour").await;
+    let mut right = Desktop::open(SOCKET, "harbour").await;
+    let open = || {
+        let request = json!({"op":"open","options":{
+            "kind":"document","label":"GPUI critique","format":"assets","select":true,
+            "assets":[{"source":"portrait.png"},{"source":"landscape.png"},{"source":"portrait.png"}]
+        }});
+        daemon_window(&path, request)["id"]
+            .as_str()
+            .unwrap()
+            .to_owned()
+    };
+    let id = open();
+    let loaded = left
+        .wait(|v| v.documents.contains_key(&id) && diff_id(v).is_some())
+        .await;
+    let diff = diff_id(&loaded).unwrap().to_owned();
+    right.send(Action::Select(diff.clone()));
+    right.wait(|v| v.selected_tab() == Some(&diff)).await;
+    left.send(Action::Select(id.clone()));
+    let initial = left.wait(|v| v.selected_tab() == Some(&id)).await;
+    let token = |id: &str, view: &View| {
+        view.documents[id].assets[0]
+            .url
+            .split('/')
+            .nth(2)
+            .unwrap()
+            .to_owned()
+    };
+    let pixels = async |key: String| {
+        let rpc = initial.rpc.as_ref().unwrap();
+        let mut api = AssetServiceClient::new(rpc.channel.clone());
+        let asset = Some(v1::AssetRef {
+            token: key,
+            asset: Some(Asset::GalleryIndex(1)),
+        });
+        let stat = api
+            .stat(rpc.identity.request(v1::AssetServiceStatRequest {
+                asset: asset.clone(),
+            }))
+            .await
+            .unwrap()
+            .into_inner();
+        let bytes = api
+            .read(rpc.identity.request(v1::AssetServiceReadRequest {
+                asset,
+                version: stat.version,
+                offset: 0,
+                length: stat.size as i32,
+            }))
+            .await
+            .unwrap()
+            .into_inner()
+            .data;
+        image::load_from_memory(&bytes)
+            .unwrap()
+            .into_rgba8()
+            .dimensions()
+    };
+    assert_eq!(pixels(token(&id, &initial)).await, (595, 842));
+    left.send(Action::FocusAsset {
+        id: id.clone(),
+        index: 2,
+        token: token(&id, &initial),
+        request: 1,
+    });
+    left.wait(|v| v.gallery_reply == Some((1, true)) && v.documents[&id].current_index == 2)
+        .await;
+    let read = daemon_window(&path, json!({"op":"read","id":id}));
+    assert!(
+        read["text"]
+            .as_str()
+            .unwrap()
+            .contains("3. portrait.png\nCurrent asset: 2 of 3")
+    );
+    let other = right.wait(|v| v.documents[&id].current_index == 2).await;
+    assert_eq!(other.selected_tab(), Some(diff.as_str()));
+    daemon_window(
+        &path,
+        json!({"op":"focus-asset","id":id,"asset_focus":{"index":3}}),
+    );
+    left.wait(|v| v.documents[&id].current_index == 3).await;
+    daemon_window(&path, json!({"op":"close","id":id}));
+    left.wait(|v| !v.documents.contains_key(&id)).await;
+    let root = path.parent().unwrap().join("harbour");
+    std::fs::copy(root.join("landscape.png"), root.join("portrait.png")).unwrap();
+    let fresh = open();
+    let renewed = left.wait(|v| v.documents.contains_key(&fresh)).await;
+    assert_ne!(fresh, id);
+    assert_eq!(renewed.documents[&fresh].current_index, 1);
+    assert_eq!(pixels(token(&fresh, &renewed)).await, (1000, 460));
+    left.shutdown().await;
+    right.shutdown().await;
 }

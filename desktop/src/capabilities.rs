@@ -4,8 +4,68 @@ use qrouton_rpc::v1::{
     self, capability_request::Call, capability_service_client::CapabilityServiceClient,
     event::Payload,
 };
+use std::sync::{Arc, LazyLock, Mutex};
 use std::{ffi::OsString, os::unix::ffi::OsStringExt, path::PathBuf, process::Stdio};
 use tokio::process::Command;
+use tonic::Status;
+
+static CLIPBOARD: LazyLock<Option<Mutex<arboard::Clipboard>>> =
+    LazyLock::new(|| arboard::Clipboard::new().ok().map(Mutex::new));
+pub(crate) fn clipboard_available() -> bool {
+    CLIPBOARD.is_some()
+}
+fn pasteboard(
+    write: impl FnOnce(&mut arboard::Clipboard) -> Result<(), arboard::Error>,
+) -> Result<(), Status> {
+    let failed = || Status::unavailable("Clipboard unavailable.");
+    let mut clipboard = CLIPBOARD
+        .as_ref()
+        .ok_or_else(failed)?
+        .lock()
+        .map_err(|_| failed())?;
+    write(&mut clipboard).map_err(|_| failed())
+}
+fn picture(image: &gpui::RenderImage) -> arboard::ImageData<'static> {
+    let size = image.size(0);
+    let mut bytes = image.as_bytes(0).unwrap().to_vec();
+    for pixel in bytes.chunks_exact_mut(4) {
+        pixel.swap(0, 2)
+    }
+    arboard::ImageData {
+        width: size.width.into(),
+        height: size.height.into(),
+        bytes: bytes.into(),
+    }
+}
+pub(crate) fn copy_image(image: Arc<gpui::RenderImage>) -> Result<(), Status> {
+    pasteboard(|c| c.set_image(picture(&image)))
+}
+pub(crate) fn copy_path(path: PathBuf) -> Result<(), Status> {
+    pasteboard(|c| c.set_text(path.to_string_lossy()))
+}
+pub(crate) async fn open_video(path: PathBuf) -> Result<(), Status> {
+    let mut cmd = Command::new(if cfg!(target_os = "macos") {
+        "/usr/bin/open"
+    } else {
+        "xdg-open"
+    });
+    let status = cmd
+        .arg(path)
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .status()
+        .await;
+    if status.is_ok_and(|s| s.success()) {
+        Ok(())
+    } else {
+        Err(Status::unavailable("No video player available."))
+    }
+}
+pub(crate) fn can_open() -> bool {
+    static OPEN: LazyLock<bool> = LazyLock::new(|| supported().contains(&"reveal"));
+    *OPEN
+}
 
 pub(crate) fn supported() -> Vec<&'static str> {
     let mut groups = vec!["window", "chooseDirectory"];
@@ -27,6 +87,9 @@ pub(crate) fn supported() -> Vec<&'static str> {
     );
     if open {
         groups.extend(["reveal", "openText"])
+    }
+    if clipboard_available() {
+        groups.push("copyFile")
     }
     if chime {
         groups.push("chime")
@@ -79,6 +142,17 @@ impl Rpc {
             }
             let mut requested = operation.is_some();
             let operation = match operation {
+                Some(Call::CopyFile(c)) => {
+                    requested = false;
+                    let target = PathBuf::from(OsString::from_vec(c.path));
+                    if !target.is_absolute()
+                        || !target.is_file()
+                        || pasteboard(|cb| cb.set().file_list(&[target])).is_err()
+                    {
+                        reply.error = Some("Couldn’t copy this file.".into());
+                    }
+                    None
+                }
                 Some(Call::Reveal(c)) => local(c.path, true),
                 Some(Call::OpenText(c)) => local(c.path, false),
                 Some(Call::Chime(c)) => {
@@ -164,6 +238,9 @@ impl Workbench {
                     Some(Call::Notice(msg)) => self.warning = Some(msg.text),
                     Some(Call::SessionShown(_)) => (),
                     Some(c @ (Call::Reveal(_) | Call::OpenText(_))) => operation = Some(c),
+                    Some(Call::CopyFile(c)) if self.gallery.copying_file(&c.path) => {
+                        operation = Some(Call::CopyFile(c))
+                    }
                     Some(Call::Chime(chime)) => {
                         if !window.is_window_active()
                             || chime.session_root != self.view.chrome.root.as_bytes()
@@ -244,4 +321,16 @@ mod tests {
         );
         assert!(local(b"-test".to_vec(), false).is_none());
     }
+}
+
+#[test]
+fn gallery_clipboard_uses_rgba_pixels_instead_of_a_filename_or_bgra() {
+    let frame = image::Frame::new(image::RgbaImage::from_pixel(
+        3,
+        2,
+        image::Rgba([1, 2, 3, 200]),
+    ));
+    let clip = picture(&gpui::RenderImage::new([frame]));
+    assert_eq!((clip.width, clip.height), (3, 2));
+    assert_eq!(clip.bytes.as_ref(), [3, 2, 1, 200].repeat(6));
 }

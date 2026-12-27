@@ -4708,3 +4708,78 @@ fn command_status_boxes_use_the_real_result_and_pin_document_notifications(
         );
     }
 }
+
+#[gpui::test]
+fn gallery_push_preserves_terminal_focus_and_grid_owns_keys_until_escape(cx: &mut TestAppContext) {
+    let (root, sender, cx) = setup(cx);
+    cx.simulate_accessibility_activation();
+    let terminal = root.read_with(cx, |w, _| w.address());
+    sender.send_modify(|v| {
+        v.surfaces.tabs.push(Tab {
+            id: "photos".into(),
+            kind: "document".into(),
+            label: "GPUI critique".into(),
+            format: "assets".into(),
+            ..Default::default()
+        });
+        v.surfaces.selected = "photos".into();
+        v.documents.insert(
+            "photos".into(),
+            Document {
+                format: "assets".into(),
+                current_index: 1,
+                revision: 1,
+                assets: (1..=4)
+                    .map(|i| qrouton_rpc::v1::DocumentAsset {
+                        source: format!("image-{i}.png"),
+                        kind: "image".into(),
+                        url: format!("/gallery/abc/{i}"),
+                        ..Default::default()
+                    })
+                    .collect(),
+                ..Default::default()
+            }
+            .into(),
+        );
+    });
+    cx.run_until_parked();
+    let t = tree(cx);
+    accessible(&t, "Label", "image-1.png");
+    assert_eq!(root.read_with(cx, |w, _| w.address()), terminal);
+    assert!(cx.debug_bounds("document-source-photos").is_none());
+    cx.simulate_keystrokes("right");
+    assert!(cx.debug_bounds("workbench-notice").is_some());
+    sender.send_modify(|v| {
+        let doc = Arc::make_mut(v.documents.get_mut("photos").unwrap());
+        doc.current_index = 2;
+        doc.revision = 2;
+    });
+    cx.run_until_parked();
+    accessible(&tree(cx), "Label", "image-2.png");
+    assert_eq!(root.read_with(cx, |w, _| w.address()), terminal);
+    click(cx, "plain-document");
+    let t = tree(cx);
+    assert_eq!(accessible(&t, "Tab", "All")["selected"], true);
+    assert_eq!(
+        root.read_with(cx, |w, _| w.address().destination),
+        Destination::Blocked
+    );
+    let tile = cx.debug_bounds("gallery-tile-1").unwrap();
+    assert_eq!(tile.size.width, gpui::px(172.));
+    cx.simulate_keystrokes("shift-f10");
+    accessible(&tree(cx), "MenuItem", "Copy path");
+    cx.simulate_keystrokes("escape");
+    click(cx, "gallery-tile-2");
+    assert_eq!(accessible(&tree(cx), "Tab", "One")["selected"], true);
+    cx.simulate_keystrokes("right");
+    accessible(&tree(cx), "Alert", "Couldn’t change the gallery selection.");
+    cx.simulate_keystrokes("escape");
+    assert_eq!(root.read_with(cx, |w, _| w.address()), terminal);
+    context(cx, "gallery");
+    accessible(&tree(cx), "MenuItem", "Show file");
+    sender.send_modify(|v| v.surfaces.selected = "plan".into());
+    cx.run_until_parked();
+    tree(cx);
+    assert!(cx.debug_bounds("gallery").is_none());
+    assert!(cx.debug_bounds("Show file").is_none());
+}

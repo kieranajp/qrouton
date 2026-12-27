@@ -545,10 +545,12 @@ impl Workspace {
         #[cfg(test)]
         crate::session::burst::count(|c| c.reconciliations += 1);
         let open = |id: &String| {
-            view.surfaces
-                .tabs
-                .iter()
-                .any(|t| t.kind == "document" && &t.id == id)
+            view.surfaces.tabs.iter().any(|t| {
+                t.kind == "document"
+                    && &t.id == id
+                    && t.format != "assets"
+                    && view.documents.get(id).is_none_or(|d| d.format != "assets")
+            })
         };
         self.readers
             .retain(|id, _| open(id) && view.documents.contains_key(id));
@@ -585,7 +587,7 @@ impl Workspace {
     pub fn comparison_requested(&self, view: &View) -> bool {
         self.companion.as_deref().is_some_and(|id| {
             view.selected_tab()
-                .is_some_and(|current| id != current && view.documents.contains_key(current))
+                .is_some_and(|current| id != current && self.readers.contains_key(current))
         })
     }
     pub fn comparison(&self, view: &View) -> Option<&str> {

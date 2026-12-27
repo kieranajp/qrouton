@@ -91,12 +91,16 @@ shows its five newest agents. Expand a stage or agent for older work, details
 and related documents. Stage times sum overlapping intervals and mark
 incomplete totals as partial. Earlier runs stay separate.
 
-In the document’s **…** menu, choose **Keep beside another document**.
+Overview stays at the left of the tab strip. It becomes a tree icon in
+a narrow pane. When tabs overflow, scroll the tabs between Overview and
+the controls on the right. **N more** lists only hidden tabs in tab order.
+Use a row’s close key to close a tab without opening it.
+
+In a document’s context menu, choose **Keep beside another document**.
 Open a second document or diff in a wide window. Choose **Remove comparison**
 from the kept document’s menu to return to one pane.
 Choose **Raw patch** for the complete diff. In a narrow window the terminal
-sits below the tabs. The tab strip’s **N more** menu lists all tabs and lets
-you move or close them. It shows **…** when all tabs fit.
+sits below the tabs.
 
 From a Linux terminal, Ctrl+Shift+K switches sessions and Ctrl+Shift+F
 searches the selected document. Outside the terminal use Ctrl+K and Ctrl+F.
@@ -105,12 +109,36 @@ If a document hides the shell you were typing in, click the terminal you
 want to use next.
 
 In a document, drag to select text and use Ctrl+C or ⌘C for the original
-Markdown. Choose **Copy document** in the document’s **…** menu for the
+Markdown. Choose **Copy document** in the document’s context menu for the
 entire source. The button beside the path copies the full path. **Copy** inside a
 code block copies just its contents. Links to listed documents open in
 the workbench. Other links copy their address. In **Files**, Find opens
 the file containing the current match. Collapse files to scan the change
 counts. Copying the whole patch still includes the folded lines.
+
+## View a gallery
+
+An agent can open a gallery or select a numbered entry without taking the
+keyboard from your terminal. **One** fits the image in the pane. **All**
+shows numbered previews. Choose a preview to return to One. Use Previous
+and Next or, with the viewer focused, the left and right arrows. The agent
+and other viewers see the same position. Reopening the gallery starts
+at the first entry and reads fresh files.
+
+Click a picture or choose **Full screen**. Move the pointer to bring the
+controls back. Escape or **Close** returns to the pane. Escape in the
+pane returns input to the terminal. Right-click or use Shift+F10 with
+the viewer focused for Copy, Copy path and Show file. Pictures copy as
+images and videos copy as files when the system clipboard supports it.
+GPUI opens videos in your default player. On Linux, Show file opens the
+containing folder.
+
+GPUI reads PNG, JPEG, GIF, WebP and AVIF through the daemon. Images are
+limited to 32 MiB, 8,192 pixels per side and 24 million decoded pixels
+in total. GIF playback uses up to 120 frames within that budget. Other
+formats and clipboard copies use a single frame. Two workers share the
+load. GPUI keeps the selected picture and up to 48 visible previews of
+at most 344 × 236 pixels each, under 107 MiB of decoded pixel data.
 
 ## Review decisions
 
@@ -177,6 +205,9 @@ to see a plan, research, a patch and a failing command. Close the
 window or use **Quit** to stop the fixture and remove its temporary directories.
 The fixture echoes input in place of a coding agent. Enter `review` in
 Harbour to open a document while keeping the provider keyboard focus.
+Enter `gallery` to try portrait and landscape images, a duplicate, a
+broken image and a video. The video plays when ffmpeg was available
+to generate the sample.
 
 Choose **+ Shell** to start a real interactive shell in the temporary
 session. The fixture uses the same keyboard and click controls as a saved session. The ×

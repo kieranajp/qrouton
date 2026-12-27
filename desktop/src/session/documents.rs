@@ -1,5 +1,5 @@
 use super::{View, bounded};
-use crate::strings;
+use crate::{gallery::media::token, strings};
 use qrouton_rpc::{
     Connection, MAX_MESSAGE,
     v1::{self, window_service_client::WindowServiceClient},
@@ -89,8 +89,24 @@ impl Documents {
     }
 
     pub fn update(&mut self, view: &mut View, id: String, document: v1::Document) {
-        if view.documents.get(&id).is_some_and(|old| {
-            old.source == document.source && old.viewport_epoch > document.viewport_epoch
+        let current = view.documents.get(&id);
+        if document.format == "assets" {
+            let Some(key) = token(&document) else {
+                if current.is_none() {
+                    view.document_errors.insert(id, "Invalid gallery.".into());
+                }
+                return;
+            };
+            if current.is_some_and(|old| {
+                token(old) != Some(key)
+                    || old.revision >= document.revision
+                    || old.assets != document.assets
+            }) {
+                return;
+            }
+        } else if current.is_some_and(|old| {
+            old.format == "assets"
+                || old.source == document.source && old.viewport_epoch > document.viewport_epoch
         }) {
             return;
         }
@@ -103,6 +119,49 @@ impl Documents {
             view.diagrams.remove(&id);
         }
         view.documents.insert(id, Arc::new(document));
+    }
+
+    pub async fn focus_asset(
+        &mut self,
+        conn: &mut Connection,
+        view: &mut View,
+        id: String,
+        index: i32,
+        key: String,
+        request: u64,
+    ) {
+        let Some(current) = view.documents.get(&id).filter(|doc| {
+            view.selected_tab() == Some(id.as_str())
+                && token(doc) == Some(&key)
+                && (1..=doc.assets.len() as i32).contains(&index)
+        }) else {
+            view.gallery_reply = Some((request, false));
+            return;
+        };
+        let mut api = WindowServiceClient::new(conn.channel.clone());
+        let mut req = conn.identity.request(v1::WindowServiceFocusAssetRequest {
+            session: view.chrome.slug.clone(),
+            window_id: id.clone(),
+            index,
+        });
+        req.set_timeout(std::time::Duration::from_secs(3));
+        let reply = api
+            .focus_asset(req)
+            .await
+            .ok()
+            .and_then(|r| r.into_inner().selection)
+            .filter(|s| {
+                s.current_index == index
+                    && s.count == current.assets.len() as i32
+                    && s.revision > current.revision
+            });
+        view.gallery_reply = Some((request, reply.is_some()));
+        if let Some(selected) = reply {
+            let mut next = current.as_ref().clone();
+            next.current_index = selected.current_index;
+            next.revision = selected.revision;
+            self.update(view, id, next);
+        }
     }
 
     fn reconcile(
@@ -136,7 +195,7 @@ impl Documents {
             || view
                 .documents
                 .get(&id)
-                .is_none_or(|doc| doc.viewport_epoch != report.epoch)
+                .is_none_or(|doc| doc.format == "assets" || doc.viewport_epoch != report.epoch)
         {
             return;
         }
@@ -255,9 +314,13 @@ impl Documents {
         }
         self.pending.remove(&id);
         if let Some(current) = view.documents.get(&id)
-            && !result
-                .as_ref()
-                .is_ok_and(|doc| doc.viewport_epoch > current.viewport_epoch)
+            && !result.as_ref().is_ok_and(|doc| {
+                if current.format == "assets" {
+                    token(doc) == token(current) && doc.revision > current.revision
+                } else {
+                    doc.viewport_epoch > current.viewport_epoch
+                }
+            })
         {
             return false;
         }
@@ -331,5 +394,38 @@ mod tests {
         );
         assert!(!docs.receive(&mut view).await);
         assert_eq!(view.documents["plan"].text, "latest");
+    }
+}
+
+#[tokio::test]
+async fn gallery_only_accepts_newer_revisions_of_the_same_window_from_reads_and_pushes() {
+    let mut docs = Documents::default();
+    let mut view = View::default();
+    let make = |token: &str, index, revision| v1::Document {
+        assets: (1..=3)
+            .map(|i| v1::DocumentAsset {
+                url: format!("/gallery/{token}/{i}"),
+                source: "photo.png".into(),
+                ..Default::default()
+            })
+            .collect(),
+        current_index: index,
+        revision,
+        format: "assets".into(),
+        ..Default::default()
+    };
+    docs.update(&mut view, "id".into(), make("first", 2, 3));
+    docs.update(&mut view, "id".into(), make("first", 1, 2));
+    docs.update(&mut view, "id".into(), make("first", 4, 4));
+    docs.update(&mut view, "id".into(), make("stale", 1, 8));
+    for (revision, accept) in [(1, false), (3, false), (4, true)] {
+        let result = make("first", 3, revision);
+        let read = docs.reads.spawn(async move { ("id".into(), Ok(result)) });
+        docs.pending.insert("id".into(), read);
+        assert_eq!(docs.receive(&mut view).await, accept);
+        assert_eq!(
+            view.documents["id"].current_index,
+            if accept { 3 } else { 2 }
+        );
     }
 }

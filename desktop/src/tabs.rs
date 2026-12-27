@@ -289,8 +289,11 @@ pub(crate) struct Strip {
     compact_overview: bool,
     compact_more: bool,
     scroll: bool,
-    width: f32,
+    viewport: f32,
+    pinned_width: f32,
+    shell_width: f32,
     selection: String,
+    selected_slot: Option<usize>,
 }
 
 impl Strip {
@@ -341,10 +344,12 @@ impl Strip {
         let shell_label = width >= 500.;
         let compact_more = width < 460.;
         let compact_overview = width < 410.;
+        let pinned_width = if compact_overview { 34. } else { 105. };
+        let shell_width = if shell_label { 78. } else { CONTROL_HEIGHT };
         let measure = |index: usize| {
             let tab = &tabs[index];
             if tab.pinned {
-                return if compact_overview { 34. } else { 105. };
+                return pinned_width;
             }
             let name = tab_name(view, tab);
             let len = name.caption.len();
@@ -380,9 +385,10 @@ impl Strip {
             } else {
                 ui::tab_menu_width(hidden, compact_more) + TAB_CONTROL_GAP
             };
-            more + if shell_label { 78. } else { CONTROL_HEIGHT } + PAD + TAB_CONTROL_GAP
+            more + shell_width + PAD + TAB_CONTROL_GAP
         };
-        let mut used = visible.iter().map(|&i| measure(i) + TAB_GAP).sum::<f32>();
+        let mut used = visible.iter().map(|&i| measure(i)).sum::<f32>()
+            + visible.len().saturating_sub(1) as f32 * TAB_GAP;
         for index in 0..tabs.len() {
             if visible.len() >= 5 {
                 break;
@@ -399,26 +405,44 @@ impl Strip {
         }
         visible.sort_unstable_by_key(|&i| (!tabs[i].pinned, i));
         let scroll = used + controls(visible.len()) > width;
+        let reserved =
+            visible.iter().filter(|&&i| tabs[i].pinned).count() as f32 * (pinned_width + TAB_GAP);
+        let viewport = (width - reserved - controls(visible.len())).max(0.);
+        let selected_slot = visible
+            .iter()
+            .filter(|&&i| !tabs[i].pinned)
+            .position(|&i| tabs[i].id == selection);
         Self {
+            selected_slot,
             visible,
             compact_overview,
             compact_more,
             shell_label,
             scroll,
             selection: selection.into(),
-            width,
+            viewport,
+            pinned_width,
+            shell_width,
         }
     }
 }
 
 impl Workbench {
     pub(crate) fn tabs(&self, cx: &mut Context<Self>) -> Div {
-        let mut strip = row()
+        let mut list = row()
             .id("tabs")
             .debug_selector(|| "tabs".to_owned())
             .role(Role::TabList)
             .gap(units(TAB_GAP))
             .h(units(TAB_HEIGHT))
+            .min_w_0()
+            .flex_1()
+            .overflow_hidden();
+        let mut strip = row()
+            .id("scrolling-tabs")
+            .debug_selector(|| "scrolling-tabs".into())
+            .gap(units(TAB_GAP))
+            .h_full()
             .min_w_0()
             .flex_1()
             .track_scroll(&self.strip_scroll)
@@ -450,6 +474,11 @@ impl Workbench {
                     icon: name.icon,
                 },
             );
+            let label = if tab.pinned {
+                label.content(|el| el.w_full())
+            } else {
+                label
+            };
             let movable = !tab.pinned && self.command_allowed(Shortcut::TabMenu);
             let label = if movable {
                 let payload = TabDrag {
@@ -466,9 +495,12 @@ impl Workbench {
             } else {
                 label
             };
-            let label = self
-                .bind(label, Intent::Select(id.clone()), cx)
-                .reveal(&self.strip_scroll);
+            let label = self.bind(label, Intent::Select(id.clone()), cx);
+            let label = if tab.pinned {
+                label
+            } else {
+                label.reveal(&self.strip_scroll)
+            };
             let close = self.view.can_close(&id).then(|| {
                 let close = Control::icon(
                     format!("close-{id}"),
@@ -482,12 +514,17 @@ impl Workbench {
                     close.named(format!("Close {}", name.full))
                 };
                 self.bind(close, Intent::Close(id.clone()), cx)
+                    .reveal(&self.strip_scroll)
             });
             let target = id.clone();
             let group = ui::tab_group(format!("tab-{id}"), label, close)
-                .when(self.strip.scroll, |el| {
-                    el.flex_none()
-                        .max_w(units((self.strip.width - 120.).max(60.)))
+                .when(tab.pinned, |el| {
+                    el.flex_none().w(units(self.strip.pinned_width))
+                })
+                .when(!tab.pinned, |el| {
+                    el.max_w(units(self.strip.viewport))
+                        .overflow_hidden()
+                        .when(self.strip.scroll, |el| el.flex_none())
                 })
                 .on_mouse_down(
                     MouseButton::Right,
@@ -530,12 +567,16 @@ impl Workbench {
             } else {
                 group
             };
-            strip = strip.child(group);
+            if tab.pinned {
+                list = list.child(group);
+            } else {
+                strip = strip.child(group);
+            }
         }
         let hidden = tabs.len() - self.strip.visible.len();
         crate::frame::header(tab_header())
             .gap(units(TAB_CONTROL_GAP))
-            .child(strip)
+            .child(list.child(strip))
             .when(hidden > 0, |header| {
                 header.child(
                     self.bind(
@@ -557,7 +598,11 @@ impl Workbench {
                         self.strip.shell_label.then_some("Shell"),
                     )
                     .size(KeySize::Standard)
-                    .content(|el| el.relative().top(units(-2.))),
+                    .content(|el| {
+                        el.w(units(self.strip.shell_width))
+                            .relative()
+                            .top(units(-2.))
+                    }),
                     Intent::NewShell,
                     cx,
                 ),
@@ -592,15 +637,12 @@ impl Workbench {
     }
     pub(crate) fn layout_strip(&mut self, width: f32, window: &gpui::Window) {
         let strip = Strip::layout(&self.view, width, window);
-        if strip.scroll
-            && (self.strip.selection != strip.selection
-                || self.strip.visible != strip.visible
-                || self.strip.width != width
-                || !self.strip.scroll)
-            && let Some(i) = strip
-                .visible
-                .iter()
-                .position(|&i| self.view.surfaces.tabs[i].id == strip.selection)
+        if (self.strip.selection != strip.selection
+            || self.strip.selected_slot != strip.selected_slot
+            || self.strip.visible != strip.visible
+            || self.strip.viewport != strip.viewport
+            || self.strip.scroll != strip.scroll)
+            && let Some(i) = strip.selected_slot
         {
             self.strip_scroll.scroll_to_item(i);
         }
@@ -869,6 +911,7 @@ impl Workbench {
             Popup::Docs(_) => (Below(self.docs_key.clone()), 400., self.document_menu(cx)),
             Popup::More => (Below(self.more_key.clone()), 372., self.more_tabs(cx)),
             Popup::Tab(id) => (pointer, 176., self.tab_actions(id, cx)),
+            Popup::Gallery(stamp) => (pointer, 160., self.gallery_menu(*stamp, cx)),
             Popup::Header { id, .. } => {
                 let split = if self.reader.query(|ws| ws.kept(id)) {
                     strings::REMOVE_COMPARISON
