@@ -289,7 +289,7 @@ jobs:
       - run: QROUTON_TEST_BIN="$(cygpath -m "$RUNNER_TEMP")/qrouton.exe" go test -v ./internal/hostos ./internal/environ ./internal/core/conptytest
       - run: go test -v -run OnWindows ./internal/launch
         if: ${{ !cancelled() }}
-      - run: go test -v -run OnWindows ./internal/remote
+      - run: go test -v -run OnWindows ./internal/remote ./internal/status
         if: ${{ !cancelled() }}
       - run: go test -v -run Concurrent ./internal/atomicfile
         if: ${{ !cancelled() }}

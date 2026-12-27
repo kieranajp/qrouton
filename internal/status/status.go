@@ -473,7 +473,7 @@ func repositoryDocuments(root string, repos []session.ManifestRepo, scan *titleS
 		if !inside || rel == "." {
 			continue
 		}
-		dir := filepath.Join(sessionpaths.SrcDirName, rel, sessionpaths.ThoughtsDirName)
+		dir := filepath.ToSlash(filepath.Join(sessionpaths.SrcDirName, rel, sessionpaths.ThoughtsDirName))
 		documents := documentsUnder(root, dir, "", scan, func(path string) string {
 			return strings.TrimPrefix(path, dir+"/")
 		})
