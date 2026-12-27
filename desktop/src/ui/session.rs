@@ -187,6 +187,19 @@ impl Corner {
     }
 }
 
+// Changing this hash redraws and recolours every session.
+fn crumb_hash(text: &str) -> u32 {
+    // Only the first UTF-16 unit of each Unicode scalar counts.
+    let hash = text
+        .chars()
+        .map(|c| c.encode_utf16(&mut [0; 2])[0])
+        .fold(2166136261u32, |h, c| {
+            (h ^ u32::from(c)).wrapping_mul(16777619)
+        });
+    let hash = (hash ^ (hash >> 13)).wrapping_mul(1540483477);
+    hash ^ (hash >> 15)
+}
+
 #[derive(Clone, Copy)]
 struct Crumb {
     cells: u32,
@@ -194,25 +207,19 @@ struct Crumb {
 }
 
 impl Crumb {
-    fn new(slug: &str, ink: u32) -> Self {
-        // The pattern uses the first UTF-16 unit of each Unicode scalar.
-        let mut seeds: [_; 15] = std::array::from_fn(|i| {
-            let hash = format!("{slug}{i}")
-                .chars()
-                .map(|c| c.encode_utf16(&mut [0; 2])[0])
-                .fold(2166136261u32, |h, c| {
-                    (h ^ u32::from(c)).wrapping_mul(16777619)
-                });
-            let hash = (hash ^ (hash >> 13)).wrapping_mul(1540483477);
-            (hash ^ (hash >> 15), i)
-        });
+    fn new(slug: &str) -> Self {
+        let mut seeds: [_; 15] = std::array::from_fn(|i| (crumb_hash(&format!("{slug}{i}")), i));
         seeds.sort_unstable();
         let mut cells = 0;
         for (_, i) in &seeds[..8] {
             let x = i % 3;
             cells |= ((1 << x) | (1 << (4 - x))) << (5 * (i / 3));
         }
-        Self { cells, ink }
+        let ink = crumb_hash(&format!("{slug}ink")) as usize % CRUMB_INKS.len();
+        Self {
+            cells,
+            ink: CRUMB_INKS[ink],
+        }
     }
     fn tile(self, selected: bool, idle: bool) -> Div {
         let (face, edge) = if selected {
@@ -373,11 +380,7 @@ impl SessionContent {
     pub(crate) fn dashboard_sticker(&self) -> Option<Div> {
         self.sticker.as_ref().map(|s| s.render(false))
     }
-    pub(crate) fn prepare(
-        sessions: &[SessionRow],
-        stickers: &[Sticker],
-        colours: &HashMap<String, u32>,
-    ) -> Vec<Self> {
+    pub(crate) fn prepare(sessions: &[SessionRow], stickers: &[Sticker]) -> Vec<Self> {
         let mut names = HashMap::new();
         for full in sessions.iter().flat_map(editing_repos) {
             let first = names.entry(basename(full)).or_insert(Some(full));
@@ -389,19 +392,14 @@ impl SessionContent {
         sessions
             .iter()
             .map(|session| {
-                let repo = editing_repos(session).next();
-                let label = repo.map(|full| {
+                let label = editing_repos(session).next().map(|full| {
                     if names[basename(full)].is_none() {
                         full
                     } else {
                         basename(full)
                     }
                 });
-                let ink = repo
-                    .and_then(|name| colours.get(name))
-                    .copied()
-                    .unwrap_or(DIM);
-                Self::build(session, stickers, label, ink, pulse.clone())
+                Self::build(session, stickers, label, pulse.clone())
             })
             .collect()
     }
@@ -417,20 +415,13 @@ impl SessionContent {
 
     pub fn new(session: &SessionRow, stickers: &[Sticker]) -> Self {
         let label = editing_repos(session).next().map(basename);
-        Self::build(
-            session,
-            stickers,
-            label,
-            if label.is_some() { REPO_INKS[0] } else { DIM },
-            Pulse::default(),
-        )
+        Self::build(session, stickers, label, Pulse::default())
     }
 
     fn build(
         session: &SessionRow,
         stickers: &[Sticker],
         label: Option<&str>,
-        ink: u32,
         pulse: Pulse,
     ) -> Self {
         let name = if session.name.is_empty() {
@@ -480,7 +471,7 @@ impl SessionContent {
             pulse,
             description: description.into(),
             status,
-            crumb: Crumb::new(&session.slug, ink),
+            crumb: Crumb::new(&session.slug),
             face: tint(CHROME),
             rail_face: tint(RAIL),
             selected: tint(RAISED),
@@ -898,7 +889,7 @@ mod tests {
     }
 
     #[test]
-    fn only_colliding_basenames_keep_the_owner_and_ink_follows_the_full_name() {
+    fn only_colliding_basenames_keep_the_owner() {
         let session = |slug: &str, repos: &[&str]| SessionRow {
             slug: slug.into(),
             repos: repos
@@ -916,31 +907,57 @@ mod tests {
             session("c", &["one/docs"]),
             session("d", &[]),
         ];
-        let rows = SessionContent::prepare(
-            &sessions,
-            &[],
-            &HashMap::from([("one/api".into(), GREEN), ("two/api".into(), PEACH)]),
-        );
+        let rows = SessionContent::prepare(&sessions, &[]);
         assert_eq!(rows[0].detail.as_ref(), "one/api +1");
         assert_eq!(rows[1].detail.as_ref(), "two/api");
         assert_eq!(rows[2].detail.as_ref(), "docs");
         assert_eq!(rows[3].detail.as_ref(), "d");
         assert!(rows[0].description.contains("one/docs"));
-        assert_eq!(
-            (rows[0].crumb.ink, rows[1].crumb.ink, rows[3].crumb.ink),
-            (GREEN, PEACH, DIM)
-        );
     }
 
     #[test]
     fn mirrored_crumb_keeps_the_same_cells_even_for_non_bmp_folder_names() {
-        assert_eq!(
-            Crumb::new("gpui", DIM).cells,
-            0b10101_00100_00100_10101_10101
-        );
-        assert_eq!(
-            Crumb::new("bread🍞", DIM).cells,
-            0b10001_01110_00100_01110_11011
-        );
+        assert_eq!(Crumb::new("gpui").cells, 0b10101_00100_00100_10101_10101);
+        assert_eq!(Crumb::new("bread🍞").cells, 0b10001_01110_00100_01110_11011);
+    }
+
+    #[test]
+    fn a_changed_hash_suffix_or_palette_order_cannot_recolour_sessions() {
+        for (slug, ink) in [
+            ("session-2", 0xf5a97f),
+            ("session-1", 0xcdd78a),
+            ("session-21", 0x86c98f),
+            ("session-12", 0x84d6cf),
+            ("session-4", 0x7dbfe6),
+            ("session-7", 0xb3b0f5),
+            ("session-0", 0xd79be0),
+            ("session-3", 0xf5b0cb),
+        ] {
+            assert_eq!(Crumb::new(slug).ink, ink, "{slug}");
+        }
+    }
+
+    #[test]
+    fn editing_repos_cannot_change_a_session_ink() {
+        for repo in [Some("one/api"), Some("two/web"), None] {
+            let row = SessionRow {
+                slug: "session-4".into(),
+                repos: repo
+                    .into_iter()
+                    .map(|name| SessionRepo {
+                        name: name.into(),
+                        ..Default::default()
+                    })
+                    .collect(),
+                ..Default::default()
+            };
+            let prepared = SessionContent::prepare(std::slice::from_ref(&row), &[]);
+            assert_eq!(prepared[0].crumb.ink, 0x7dbfe6, "{repo:?}");
+            assert_eq!(
+                SessionContent::new(&row, &[]).crumb.ink,
+                0x7dbfe6,
+                "{repo:?}"
+            );
+        }
     }
 }
