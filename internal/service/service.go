@@ -11,6 +11,7 @@ import (
 var (
 	ErrUnsupported = errors.New("only Linux with systemd can run the qrouton service")
 	ErrNoManager   = errors.New("no systemd user manager answers here")
+	ErrSlow        = errors.New("systemd did not answer in time")
 	ErrMasked      = errors.New("the qrouton service is masked; run systemctl --user unmask qrouton.service first")
 	ErrForeign     = errors.New("qrouton.service was not written by qrouton, so it is left alone; move it aside first")
 	ErrPath        = errors.New("systemd cannot run a program or use a folder whose path is relative or holds a quote, a backslash or a control character")
@@ -78,6 +79,12 @@ func (s State) Running() bool { return s.Active == activeActive }
 // Failed reports whether the last daemon ended badly. One that gave way to
 // another daemon did not.
 func (s State) Failed() bool { return s.Active == activeFailed && s.ExitCode != ExitServing }
+
+// Cancelled is a service told to stop while it waited to restart. The daemon had
+// already gone, so only its last result says that it did not end well.
+func (s State) Cancelled() bool {
+	return s.Active == activeInactive && s.Result != "" && s.Result != resultSuccess
+}
 
 // Reason says why the service is not running a daemon, or is empty.
 func (s State) Reason() string {

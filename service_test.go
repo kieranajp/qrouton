@@ -362,6 +362,40 @@ func TestPossessSaysWhyTheServiceDidNotStart(t *testing.T) {
 	}
 }
 
+// Catches a possess that gives up as systemd is about to succeed.
+func TestPossessWaitsOutARetry(t *testing.T) {
+	h, s := newManagedHost(t)
+	enabledAndStopped(t, h, s)
+	s.set(func() { s.crashes = 2 })
+	t.Setenv("QR_WHO", "terminal")
+	h.succeeds(t)
+	d := serving(t)
+	if !d.Managed {
+		t.Fatalf("possess left %+v", d)
+	}
+	h.runAgent(t, h.window(t, d.Socket))
+	if env := launchedEnv(t, h.records, 0); !slices.Contains(env, "QR_WHO=terminal") {
+		t.Fatal("the environment did not reach the daemon systemd retried")
+	}
+}
+
+// Catches a slow systemd taken for a machine without one, which would start a
+// rival to the service.
+func TestDesktopLaunchWaitsForASlowSystemd(t *testing.T) {
+	h, s := newManagedHost(t)
+	h.succeeds(t, possessEnableName)
+	first := serving(t)
+	s.set(func() { s.restartAfter = time.Second })
+	h.dies(t, syscall.SIGKILL)
+	s.set(func() { s.mute = 1 })
+	if err := opened(t); err != nil {
+		t.Fatal(err)
+	}
+	if d := serving(t); !d.Managed || d.Socket == first.Socket {
+		t.Fatalf("the launch left %+v", d)
+	}
+}
+
 // Catches a possess that calls a failed start a failure when the service only
 // gave way to a daemon that is there to be used.
 func TestPossessUsesTheDaemonTheServiceGaveWayTo(t *testing.T) {
@@ -429,7 +463,9 @@ func TestServiceTakesOverOnlyAnIdleDaemon(t *testing.T) {
 // Catches a failed move that leaves no daemon, one that takes no more work, one
 // the service can still displace, or a failure to blame for its end.
 func TestServiceThatFailsToTakeOverLeavesTheDaemonServing(t *testing.T) {
+	t.Setenv(moveWaitEnvVar, "1s")
 	for name, spoil := range map[string]func(s *systemd){
+		"hung":                    func(s *systemd) { s.hang = true },
 		"refused":                 func(s *systemd) { s.refuse = "start" },
 		"crashing":                func(s *systemd) { s.crash = true },
 		"crashing past the limit": func(s *systemd) { s.crash, s.failAt = true, 1 },
@@ -445,10 +481,12 @@ func TestServiceThatFailsToTakeOverLeavesTheDaemonServing(t *testing.T) {
 			if d := serving(t); d != first {
 				t.Fatalf("after the failed move %+v serves, want %+v", d, first)
 			}
-			s.set(func() { s.refuse, s.crash = "", false })
-			if state, err := service.Query(t.Context()); err != nil || state.Active != "inactive" {
-				t.Fatalf("the failed move left the service %+v, %v", state, err)
-			}
+			s.set(func() { s.refuse, s.crash, s.failAt, s.hang = "", false, 0, false })
+			var state service.State
+			eventually(t, "the failed move to be forgotten", func() bool {
+				state, _ = service.Query(t.Context())
+				return state.Active == "inactive" && state.Result == "success"
+			})
 			if err := service.Start(t.Context()); err == nil {
 				t.Fatal("the service displaced the daemon it had failed to take over from")
 			}
@@ -638,6 +676,14 @@ func TestRevivingFollowsTheService(t *testing.T) {
 		}},
 		"a stray SIGTERM": {managed: true, lay: func(t *testing.T, h *host, _ *systemd) { h.dies(t, syscall.SIGTERM) }},
 		"systemctl stop": {fails: api.ErrWorkbenchStopped, lay: func(t *testing.T, _ *host, _ *systemd) {
+			if err := service.Stop(t.Context()); err != nil {
+				t.Fatal(err)
+			}
+		}},
+		"systemctl stop before the restart": {fails: api.ErrWorkbenchStopped, lay: func(t *testing.T, h *host, s *systemd) {
+			s.set(func() { s.restartAfter = time.Hour })
+			h.dies(t, syscall.SIGKILL)
+			eventually(t, "systemd to plan a restart", func() bool { state, err := service.Query(t.Context()); return err == nil && state.Restarting() })
 			if err := service.Stop(t.Context()); err != nil {
 				t.Fatal(err)
 			}

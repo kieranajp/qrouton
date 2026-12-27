@@ -565,7 +565,7 @@ func (p workbenchPorts) Revive(ctx context.Context) (string, error) {
 		if state.Ours() && state.Failed() {
 			return serviceFailure(state, nil)
 		}
-		if workbench.MarkedStopped() {
+		if workbench.MarkedStopped() || state.Ours() && state.Cancelled() {
 			return api.ErrWorkbenchStopped
 		}
 		if socket, err = workbench.NewSocketPath(); err != nil {

@@ -38,11 +38,11 @@ func withService(ctx context.Context, fn func(service.State) error) error {
 		}
 		moved := false
 		err := workbench.WithLaunchLockContext(ctx, func() error {
-			state, _ := service.Query(ctx)
+			state, err := service.Query(ctx)
 			if err := ctx.Err(); err != nil {
 				return err
 			}
-			if moved = !serviceSettled(state); moved {
+			if moved = errors.Is(err, service.ErrSlow) || !serviceSettled(state); moved {
 				return nil
 			}
 			return fn(state)
@@ -71,11 +71,17 @@ func unsettled(ctx context.Context, err error) error {
 // startService has systemd start the daemon, or joins a start it has queued. It
 // answers whichever daemon then serves other than the one at old, since a
 // service that gave way to another daemon has failed and is no worse for it.
+// systemctl fails with the first attempt, so any retry under way is waited out.
 func startService(ctx context.Context, old string) (workbench.Discovery, error) {
 	limited, cancel := context.WithTimeout(ctx, serviceWait)
 	defer cancel()
 	err := unsettled(ctx, service.Start(limited))
-	if d := discoverProcess(); d.GRPC != "" && d.Socket != old {
+	d := discoverProcess()
+	if d.GRPC == "" {
+		_, _ = service.Settle(limited, serviceSettled)
+		d = discoverProcess()
+	}
+	if d.GRPC != "" && d.Socket != old {
 		return d, nil
 	}
 	state, _ := service.Query(ctx)

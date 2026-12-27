@@ -93,6 +93,9 @@ type daemon struct {
 	// told is the last notice shown in a window, so each ticket does not repeat it.
 	told string
 
+	// ticketLost says a move went ahead without the ticket this daemon held.
+	ticketLost bool
+
 	replaced chan struct{}
 	retire   func()
 	stopped  chan struct{}
@@ -166,7 +169,11 @@ func (d *daemon) serve(ctx context.Context, opts core.Options, publish, restore 
 	if err != nil {
 		return err
 	}
-	pruneBinaries(d.build)
+	// A managed daemon may yet fail, and the one it took over from then needs its copy.
+	pruned := !d.managed
+	if pruned {
+		pruneBinaries(d.build)
+	}
 	check := time.NewTicker(d.restoreEvery)
 	defer check.Stop()
 	for {
@@ -187,6 +194,10 @@ func (d *daemon) serve(ctx context.Context, opts core.Options, publish, restore 
 			d.host.Stop()
 			return nil
 		case <-check.C:
+			if !pruned {
+				pruned = true
+				pruneBinaries(d.build)
+			}
 			if err := restore(socket); err != nil {
 				log.Printf(restoreFailedLogFormat, err)
 			}
@@ -272,6 +283,9 @@ func (d *daemon) takeUp(req workbench.LaunchRequest) (workbench.LaunchAnswer, fu
 		err := d.core.HandOver(func(offer func() (string, string)) error { return d.succeed(next, offer) })
 		if err == nil {
 			answer.Replaced, answer.Managed = true, d.managed
+			if d.ticketLost {
+				answer.Notes = append(answer.Notes, ticketLostNotice)
+			}
 			if req.Protocol != api.ProtocolVersion {
 				answer.Windows = 0
 			}

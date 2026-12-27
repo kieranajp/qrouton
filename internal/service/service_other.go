@@ -18,6 +18,8 @@ func Restart(context.Context) error { return ErrUnsupported }
 
 func Stop(context.Context) error { return ErrUnsupported }
 
+func QueueStop(context.Context) error { return ErrUnsupported }
+
 func ClearFailure(context.Context) {}
 
 func Settle(context.Context, func(State) bool) (State, error) { return State{}, nil }

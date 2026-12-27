@@ -20,11 +20,15 @@ var shown = strings.Join([]string{"LoadState", "ActiveState", "SubState", "UnitF
 	"Result", "ExecMainCode", "ExecMainStatus", "ConditionResult", "ConditionTimestampMonotonic"}, ",")
 
 // Query asks systemd about the service and changes nothing. It returns
-// ErrNoManager where there is no user manager to ask.
+// ErrNoManager where there is no user manager to ask, and ErrSlow where one that
+// may be running the service does not answer in time.
 func Query(ctx context.Context) (State, error) {
 	out, err := quickly(ctx, "show", unitName, propertyFlag+shown)
 	if ctx.Err() != nil {
 		return State{}, ctx.Err()
+	}
+	if errors.Is(err, context.DeadlineExceeded) && unitWritten() {
+		return State{}, ErrSlow
 	}
 	if err != nil {
 		return State{}, fmt.Errorf("%w (%w)", ErrNoManager, err)
@@ -78,6 +82,15 @@ func (s *State) readUnit(path string) error {
 		}
 	}
 	return nil
+}
+
+func unitWritten() bool {
+	path, err := unitPath()
+	if err != nil {
+		return false
+	}
+	_, err = os.Lstat(path)
+	return err == nil
 }
 
 func sameFile(a, b string) bool {
@@ -191,6 +204,12 @@ func Stop(ctx context.Context) error {
 	return err
 }
 
+// QueueStop is Stop that returns before it begins.
+func QueueStop(ctx context.Context) error {
+	_, err := quickly(ctx, "stop", noBlockFlag, unitName)
+	return err
+}
+
 // forget resets the count of starts, which otherwise includes the ones people
 // ask for. systemd refuses for a unit it has not loaded, which has no count.
 func forget(ctx context.Context) { _, _ = quickly(ctx, "reset-failed", unitName) }
@@ -198,7 +217,7 @@ func forget(ctx context.Context) { _, _ = quickly(ctx, "reset-failed", unitName)
 // ClearFailure forgets a failure once a daemon that systemd does not run has
 // taken over, or the failure would later be blamed for that daemon's end.
 func ClearFailure(ctx context.Context) {
-	if s, err := Query(ctx); err == nil && s.Ours() && s.Active == activeFailed {
+	if s, err := Query(ctx); err == nil && s.Ours() && (s.Active == activeFailed || s.Cancelled()) {
 		forget(ctx)
 	}
 }
@@ -211,7 +230,7 @@ func Settle(ctx context.Context, done func(State) bool) (State, error) {
 		if errors.Is(err, ErrNoManager) {
 			return State{}, nil
 		}
-		if err != nil || done(s) {
+		if err != nil && !errors.Is(err, ErrSlow) || err == nil && done(s) {
 			return s, err
 		}
 		select {

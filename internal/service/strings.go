@@ -31,6 +31,7 @@ const (
 	activeActivating   = "activating"
 	activeDeactivating = "deactivating"
 	activeReloading    = "reloading"
+	activeInactive     = "inactive"
 	activeFailed       = "failed"
 
 	subAutoRestart       = "auto-restart"

@@ -29,14 +29,15 @@ import (
 const (
 	// daemonCheckWait bounds the check of a build that may hang.
 	daemonCheckWait = 5 * time.Second
-	// moveWait and reclaimWait end before the launcher that asked for the move
-	// gives up on its answer.
-	moveWait    = 22 * time.Second
-	reclaimWait = 5 * time.Second
+	// reclaimWait leaves a launcher time to hear that its move failed.
+	reclaimWait = 3 * time.Second
 	// answerWait is how long a restarting daemon lets its launcher's answer go
 	// out once systemd has told it to stop.
 	answerWait = 2 * time.Second
 )
+
+// moveWait ends before the launcher that asked for the move gives up on its answer.
+var moveWait = 22 * time.Second
 
 // daemonCommand is the daemon as systemd starts it, with no launcher to choose
 // its socket or probe for scopes.
@@ -222,15 +223,16 @@ func (d *daemon) moveToService(next successor, offer func() (string, string)) er
 
 // brief gives the daemon at socket what a detached successor would start with.
 func (d *daemon) brief(socket string, next successor, offer func() (string, string)) error {
-	ctx, cancel := context.WithTimeout(context.Background(), handoverWait)
+	launching, cancel := context.WithTimeout(context.Background(), handoverWait)
 	defer cancel()
-	_, err := workbench.Launch(ctx, socket, workbench.LaunchRequest{Build: next.build, Protocol: api.ProtocolVersion,
+	_, err := workbench.Launch(launching, socket, workbench.LaunchRequest{Build: next.build, Protocol: api.ProtocolVersion,
 		Bin: next.bin, Env: next.env, Interactive: d.interactive.Load()})
-	if err != nil {
-		return err
-	}
+	d.ticketLost = false
 	if ticket, prompt := offer(); ticket != "" {
-		_, err = workbench.OpenTicket(ctx, socket, ticket, prompt)
+		opening, cancel := context.WithTimeout(context.Background(), handoverWait)
+		defer cancel()
+		_, lost := workbench.OpenTicket(opening, socket, ticket, prompt)
+		d.ticketLost, err = lost != nil, errors.Join(err, lost)
 	}
 	return err
 }
@@ -241,8 +243,14 @@ func (d *daemon) reclaim(cause error) error {
 	ctx, cancel := context.WithTimeout(context.Background(), reclaimWait)
 	defer cancel()
 	state, _ := service.Query(ctx)
-	_ = service.Stop(ctx)
-	service.ClearFailure(ctx)
+	_ = service.QueueStop(ctx)
+	// A hung program outlives this answer, and the unit fails only once it has gone.
+	go func() {
+		ctx, cancel := context.WithTimeout(context.Background(), serviceWait)
+		defer cancel()
+		_, _ = service.Settle(ctx, func(s service.State) bool { return !s.Moving() })
+		service.ClearFailure(ctx)
+	}()
 	return serviceFailure(state, cause)
 }
 

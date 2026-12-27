@@ -205,6 +205,7 @@ const (
 	legacyOlderBuildNotice = "the workbench is still on an older build because it has work running; finish or unload it, then open qrouton again"
 	unknownBuildNotice     = "the running workbench is too old to be refreshed; finish its work, stop it, then open qrouton again"
 	rootPendingNotice      = "the new sessions root or thoughts folders apply once running sessions and tabs are finished or unloaded and qrouton is opened again"
+	ticketLostNotice       = "the ticket that was waiting did not reach the new daemon, so open it again"
 	browserPortNotice      = "browserStart.port applies once the workbench daemon restarts"
 	configUnappliedFormat  = "config.json was not applied: %v"
 	successorFailedFormat  = "a fresh workbench daemon did not start, so the running one carries on: %v"

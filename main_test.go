@@ -35,9 +35,15 @@ const socketRootEnvVar = "QROUTON_TEST_SOCKET_ROOT"
 // versionEnvVar is the release that process says it is.
 const versionEnvVar = "QROUTON_TEST_VERSION"
 
+// moveWaitEnvVar shortens how long that process waits for the service.
+const moveWaitEnvVar = "QROUTON_TEST_MOVE_WAIT"
+
 func TestMain(m *testing.M) {
 	if os.Getenv(runMainEnvVar) == "1" {
 		version = os.Getenv(versionEnvVar)
+		if wait, err := time.ParseDuration(os.Getenv(moveWaitEnvVar)); err == nil {
+			moveWait = wait
+		}
 		if root := os.Getenv(socketRootEnvVar); root != "" {
 			workbench.SetSocketRootForTest(root)
 		}

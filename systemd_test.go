@@ -63,6 +63,12 @@ type systemd struct {
 	// crash has the program exit at once, and failAt gives up after that many starts.
 	crash  bool
 	failAt int
+	// crashes has that many starts fail before one works, and hang has the
+	// program neither get ready nor heed SIGTERM.
+	crashes int
+	hang    bool
+	// mute leaves that many questions about the unit unanswered.
+	mute int
 	// restartAfter is RestartSec, and noticeAfter how long a death goes unseen.
 	restartAfter, noticeAfter time.Duration
 	closed                    bool
@@ -131,16 +137,27 @@ func (s *systemd) do(args []string) systemctlAnswer {
 	if refused {
 		return systemctlAnswer{Err: "refused to " + verb + "\n", Code: 1}
 	}
+	if verb == "stop" && slices.Contains(args, "--no-block") {
+		go s.stop()
+		return systemctlAnswer{}
+	}
 	switch verb {
 	case "show":
+		s.mu.Lock()
+		muted := s.mute > 0
+		s.mute--
+		s.mu.Unlock()
+		if muted {
+			time.Sleep(processWait)
+		}
 		return systemctlAnswer{Out: s.show()}
 	case "enable", "disable":
 		s.set(func() { s.enabled = verb == "enable" })
 	case "reset-failed":
 		s.set(func() {
-			s.starts = 0
+			s.starts, s.result = 0, "success"
 			if s.active == "failed" {
-				s.active, s.sub, s.result = "inactive", "dead", "success"
+				s.active, s.sub = "inactive", "dead"
 			}
 		})
 	case "restart":
@@ -270,8 +287,12 @@ func (s *systemd) launch() {
 		}
 	}
 	cmd := exec.Command(program, "internal", "daemon")
-	if s.crash {
+	if s.crash || s.crashes > 0 {
+		s.crashes--
 		cmd = exec.Command("/bin/sh", "-c", "exit 1")
+	}
+	if s.hang {
+		cmd = exec.Command("/bin/sh", "-c", "trap '' TERM; for i in 1 2 3; do sleep 1; done; exit 1")
 	}
 	cmd.Env, cmd.Stdout, cmd.Stderr = env, s.journal, s.journal
 	go func() {
@@ -310,9 +331,11 @@ func (s *systemd) ended(status syscall.WaitStatus) {
 	} else if !slices.Contains([]int{0, 143}, s.status) {
 		s.result = "exit-code"
 	}
-	stopping, again := s.stopping, s.again
+	stopping, again, hung := s.stopping, s.again, s.hang
 	s.stopping, s.again = false, false
 	switch {
+	case hung:
+		s.active, s.sub, s.result, s.job = "failed", "failed", "timeout", false
 	case again:
 		s.launch()
 		// The restart job lasts until the daemon is ready or has failed.
