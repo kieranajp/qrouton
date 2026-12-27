@@ -332,7 +332,7 @@ func TestDeleteChangesNothingBehindASymlink(t *testing.T) {
 	}
 }
 
-// A src replaced by a link must not lead the fallback to a directory outside.
+// A src replaced by a link must not lead cleanup, or its fallback, outside.
 func TestDeleteRefusesACheckoutReachedThroughALinkedSrc(t *testing.T) {
 	root := t.TempDir()
 	dir := filepath.Join(root, "checkout")
@@ -355,14 +355,166 @@ func TestDeleteRefusesACheckoutReachedThroughALinkedSrc(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	if err := Delete(root, m); err == nil {
-		t.Error("cleanup followed a linked src out of the session")
+	if err := Delete(root, m); !errors.Is(err, ErrLinkedCheckout) {
+		t.Errorf("Delete = %v, want ErrLinkedCheckout", err)
+	}
+	if err := removeInSession(dir, m.Repos[0].WorktreePath); err == nil {
+		t.Error("the fallback followed a linked src out of the session")
 	}
 	if _, err := os.Stat(victim); err != nil {
 		t.Errorf("cleanup reached outside the session: %v", err)
 	}
 	if _, err := os.Stat(sessionpaths.Manifest(dir)); err != nil {
 		t.Errorf("the refused cleanup lost the manifest: %v", err)
+	}
+}
+
+// Git resolves a link to the worktree it registered, so cleaning up one session
+// would delete another's uncommitted work. The intact repo comes first, so a
+// refusal that arrives late has already deleted something.
+func TestDeleteRefusesALinkToAnotherSessionsWorktree(t *testing.T) {
+	requireGit(t)
+	for _, linked := range []string{"src", filepath.Join("src", "web")} {
+		t.Run(linked, func(t *testing.T) {
+			root := sessionsRoot(t)
+			cfg := &config.Config{Root: root}
+			repos := []RepoSelection{selection(t, "api", RepoRoleEditing), selection(t, "web", RepoRoleEditing)}
+			create := func(name string) string {
+				t.Helper()
+				dir, err := Create(t.Context(), cfg, CreateRequest{Name: name, Prefix: "feat", Mode: ModeAssistant, Repos: repos}, nil)
+				if err != nil {
+					t.Fatal(err)
+				}
+				return dir
+			}
+			victim, offender := create("victim-1a2b"), create("offender-3c4d")
+			work := filepath.Join(victim, "src", "web", "uncommitted.txt")
+			if err := os.WriteFile(work, []byte("precious\n"), 0o644); err != nil {
+				t.Fatal(err)
+			}
+			// With the offender's own registration gone, git can only match the victim's.
+			for _, repo := range loadManifest(t, offender).Repos {
+				if strings.HasPrefix(repo.WorktreePath, linked) {
+					gitIn(t, mirrorPath(root, repo.Org, repo.Name), "worktree", "remove", "--force", repo.Dir(offender))
+				}
+			}
+			if err := os.RemoveAll(filepath.Join(offender, linked)); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.Symlink(filepath.Join(victim, linked), filepath.Join(offender, linked)); err != nil {
+				t.Fatal(err)
+			}
+
+			if err := Remove(root, offender); !errors.Is(err, ErrLinkedCheckout) {
+				t.Errorf("Remove = %v, want ErrLinkedCheckout", err)
+			}
+			if body, err := os.ReadFile(work); err != nil || string(body) != "precious\n" {
+				t.Errorf("the other session's work = %q, %v", body, err)
+			}
+			for _, repo := range loadManifest(t, victim).Repos {
+				list := gitIn(t, mirrorPath(root, repo.Org, repo.Name), "worktree", "list")
+				if !strings.Contains(list, repo.Dir(victim)) {
+					t.Errorf("the mirror lost the other session's %s worktree:\n%s", repo.Name, list)
+				}
+			}
+			if linked != "src" {
+				if _, err := os.Stat(filepath.Join(offender, "src", "api", "README.md")); err != nil {
+					t.Errorf("the refusal came after a deletion: %v", err)
+				}
+			}
+			if listed, err := Scan(root); err != nil || len(listed) != 2 {
+				t.Errorf("sessions after the refusal = %v, %v", listed, err)
+			}
+
+			if err := os.Remove(filepath.Join(offender, linked)); err != nil {
+				t.Fatal(err)
+			}
+			if err := Remove(root, offender); err != nil {
+				t.Fatalf("cleanup after removing the link: %v", err)
+			}
+			requireGone(t, offender)
+			if _, err := os.Stat(work); err != nil {
+				t.Errorf("the retry reached the other session: %v", err)
+			}
+		})
+	}
+}
+
+// A locked src hides a link behind it. Missing it until an earlier checkout has
+// been unlocked and removed would delete work before the refusal.
+func TestDeleteRefusesALinkHiddenByALockedDirectory(t *testing.T) {
+	requirePermissionChecks(t)
+	requireGit(t)
+	root, m := createdSession(t, selection(t, "api", RepoRoleEditing), selection(t, "web", RepoRoleEditing))
+	dir := filepath.Join(root, m.Slug)
+	other := filepath.Join(root, "other")
+	mirror := mirrorPath(root, m.Repos[1].Org, m.Repos[1].Name)
+	gitIn(t, mirror, "worktree", "add", "--detach", other, "origin/main")
+	web := m.Repos[1].Dir(dir)
+	if err := os.RemoveAll(web); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(other, web); err != nil {
+		t.Fatal(err)
+	}
+	lockDir(t, sessionpaths.Src(dir), 0o000)
+
+	if err := Delete(root, m); !errors.Is(err, ErrLinkedCheckout) {
+		t.Errorf("Delete = %v, want ErrLinkedCheckout", err)
+	}
+	if _, err := os.Stat(filepath.Join(other, "README.md")); err != nil {
+		t.Errorf("cleanup deleted the linked worktree: %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(m.Repos[0].Dir(dir), "README.md")); err != nil {
+		t.Errorf("the refusal came after a deletion: %v", err)
+	}
+	if _, err := os.Stat(sessionpaths.Manifest(dir)); err != nil {
+		t.Errorf("the refused cleanup lost the manifest: %v", err)
+	}
+}
+
+// The guard must not strand sessions cleanup has always accepted: a checkout
+// that is gone, a link to nothing, no recorded path, or a linked sessions root.
+func TestDeleteStillAcceptsSessionsWithNothingToFollow(t *testing.T) {
+	src := filepath.Join("src", "api")
+	for name, tc := range map[string]struct {
+		path    string
+		arrange func(t *testing.T, dir string)
+	}{
+		"missing checkout": {src, func(*testing.T, string) {}},
+		"dangling src": {src, func(t *testing.T, dir string) {
+			if err := os.Symlink(filepath.Join(dir, "nowhere"), sessionpaths.Src(dir)); err != nil {
+				t.Fatal(err)
+			}
+		}},
+		"no recorded path": {"", func(*testing.T, string) {}},
+		"real checkout": {src, func(t *testing.T, dir string) {
+			if err := os.MkdirAll(filepath.Join(dir, src), 0o755); err != nil {
+				t.Fatal(err)
+			}
+		}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			real := sessionsRoot(t)
+			root := filepath.Join(t.TempDir(), "linked-root")
+			if err := os.Symlink(real, root); err != nil {
+				t.Fatal(err)
+			}
+			dir := filepath.Join(root, "checkout")
+			if err := os.Mkdir(dir, 0o755); err != nil {
+				t.Fatal(err)
+			}
+			m := Manifest{Slug: "checkout", Mode: ModeAssistant,
+				Repos: []ManifestRepo{{Org: "acme", Name: "api", WorktreePath: tc.path}}}
+			if err := WriteManifest(dir, m); err != nil {
+				t.Fatal(err)
+			}
+			tc.arrange(t, dir)
+			if err := Remove(root, dir); err != nil {
+				t.Fatal(err)
+			}
+			requireGone(t, dir)
+		})
 	}
 }
 

@@ -58,8 +58,13 @@ func Delete(root string, m Manifest) error {
 	}
 	dir := filepath.Join(root, m.Slug)
 	for _, repo := range m.Repos {
+		if err := refuseLinkedCheckout(dir, repo); err != nil {
+			return err
+		}
+	}
+	for _, repo := range m.Repos {
 		path := repo.Dir(dir)
-		if _, err := os.Stat(path); os.IsNotExist(err) {
+		if _, err := os.Stat(path); repo.WorktreePath == "" || os.IsNotExist(err) {
 			continue
 		}
 		mirror := mirrorPath(root, repo.Org, repo.Name)
@@ -79,8 +84,42 @@ func Delete(root string, m Manifest) error {
 	return nil
 }
 
-// removeSessionDir takes the manifest last, so a session whose cleanup fails
-// stays listed and can be cleaned up again.
+// refuseLinkedCheckout stops git following a link inside the session to a
+// worktree that is not the session's own. It unlocks a directory that hides
+// whether there is a link. A checkout that is not there has nothing to follow.
+func refuseLinkedCheckout(dir string, repo ManifestRepo) error {
+	if repo.WorktreePath == "" {
+		return nil
+	}
+	path := dir
+	for _, part := range strings.Split(filepath.Clean(repo.WorktreePath), string(filepath.Separator)) {
+		path = filepath.Join(path, part)
+		info, err := os.Lstat(path)
+		if errors.Is(err, fs.ErrPermission) {
+			if err := unlockSession(dir); err != nil {
+				return refuseRepo(err, repo.Org, repo.Name)
+			}
+			info, err = os.Lstat(path)
+		}
+		if os.IsNotExist(err) {
+			return nil
+		}
+		if err != nil {
+			return refuseRepo(err, repo.Org, repo.Name)
+		}
+		if info.Mode()&os.ModeSymlink == 0 {
+			continue
+		}
+		if _, err := os.Stat(repo.Dir(dir)); os.IsNotExist(err) {
+			return nil
+		}
+		return linkedCheckout(path, repo.Org, repo.Name)
+	}
+	return nil
+}
+
+// removeSessionDir takes the manifest last, so a failure before
+// that leaves the session listed and it can be cleaned up again.
 func removeSessionDir(dir string, remove func(rel string) error) error {
 	info, err := os.Lstat(dir)
 	if os.IsNotExist(err) {
@@ -129,7 +168,17 @@ func removeInSession(dir, rel string) error {
 	return root.RemoveAll(rel)
 }
 
-// unlockDirectories skips what it cannot change: the removal that follows
+func unlockSession(dir string) error {
+	root, err := os.OpenRoot(dir)
+	if err != nil {
+		return err
+	}
+	defer root.Close()
+	unlockDirectories(root, dir)
+	return nil
+}
+
+// unlockDirectories skips what it cannot change: the step that follows
 // reports anything still in the way.
 func unlockDirectories(root *os.Root, dir string) {
 	_ = filepath.WalkDir(dir, func(path string, entry fs.DirEntry, err error) error {

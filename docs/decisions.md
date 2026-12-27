@@ -21,9 +21,12 @@ the manifest after the worktrees and thoughts link exist. Subsequent
 writers take the [manifest lock](../internal/session/manifest.go) across
 load, mutation and atomic replacement so concurrent edits survive.
 [Cleanup](../internal/session/lifecycle.go) checks the slug before deleting
-anything. It removes the manifest last, so a failed cleanup stays listed and
-can be retried. The session owns the link to its documents, so removing the
-session leaves the documents in their own folder.
+anything. It refuses a checkout reached through a link inside the session,
+because git would delete the worktree the link points at. The manifest goes
+last, so a failure before that stays listed and can be retried. Only removing
+the folder itself comes after it, and a failure there leaves an unlisted
+folder. The session owns the link to its documents, so removing the session
+leaves the documents in their own folder.
 
 ## Keep the provider in charge of the conversation
 

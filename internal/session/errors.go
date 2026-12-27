@@ -11,6 +11,10 @@ var ErrInvalidMode = errors.New("invalid session mode")
 
 var ErrCheckoutOutsideSrc = errors.New("repository checkout is outside the session's src directory")
 
+// ErrLinkedCheckout means removing the checkout would delete what a link points
+// at, which can be another session's worktree.
+var ErrLinkedCheckout = errors.New("repository checkout is reached through a symbolic link; remove the link and clean up again")
+
 var ErrNoPinnedRevision = errors.New("reference repository has no pinned revision")
 
 // ErrNoCloneURL means a manifest cannot be resumed: Create always records a
@@ -44,6 +48,10 @@ func invalidRole(role RepoRole, org, name string) error {
 
 func outsideSrc(path, org, name string) error {
 	return fmt.Errorf("%w: %s/%s at %q", ErrCheckoutOutsideSrc, org, name, path)
+}
+
+func linkedCheckout(link, org, name string) error {
+	return fmt.Errorf("%w: %s/%s through %q", ErrLinkedCheckout, org, name, link)
 }
 
 func refuseRepo(err error, org, name string) error {
