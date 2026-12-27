@@ -1,6 +1,7 @@
 import "../src/tokens/scale.css";
 import { mount } from "svelte";
 import Overlay from "../src/lib/assembly/Overlay.svelte";
+import { checkRepos } from "./draft-check.js";
 
 // ?fail=<method> makes that one bridge call reject and ?runners=none has it
 // answer with nothing, which is how a workbench that cannot say what it runs is
@@ -17,6 +18,9 @@ window.wailsCall = async (name, ...args) => {
   if (name.endsWith(".Begin")) return { ticket: "", entropy: "4f3a", generation: 3 };
   if (name.endsWith(".Prefixes")) return ["feat"];
   if (name.endsWith(".Runners")) return agents;
+  if (name.endsWith(".Check")) return checkRepos(args[0]);
+  if (name.endsWith("Orgs.List")) return ["acme"];
+  if (name.endsWith(".Cached")) return [{ org: "acme", name: "api", default_branch: "main" }];
   if (name.endsWith(".Preview")) return "feat/thing-4f3a";
   if (name.endsWith(".Fetch")) {
     return {

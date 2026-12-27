@@ -2,6 +2,7 @@ import "../src/tokens/scale.css";
 import { mount, unmount } from "svelte";
 import Overlay from "../src/lib/assembly/Overlay.svelte";
 import { PROFILES_STATUS } from "../src/lib/bridge/generated.js";
+import { checkRepos } from "./draft-check.js";
 import { reactiveProps } from "./reactive-props.svelte.js";
 import { emitWailsEvent } from "./wails-runtime.js";
 
@@ -27,7 +28,8 @@ window.wailsCall = (name, ...args) => {
   if (name.endsWith("Repositories.Branches")) return new Promise((resolve) => (resolveBranches = resolve));
   if (name.endsWith(".Runners")) return structuredClone(window.runnerRows ?? DEFAULT_RUNNERS);
   if (name === PROFILES_STATUS) return structuredClone(window.profileStatuses ?? []);
-  if (name.endsWith(".Prefixes") || name.endsWith(".List") || name.endsWith(".Check")) return [];
+  if (name.endsWith(".Check")) return checkRepos(args[0]);
+  if (name.endsWith(".Prefixes") || name.endsWith(".List")) return [];
   if (name.endsWith(".Preview")) return window.previewBranch ?? "";
   return undefined;
 };

@@ -500,6 +500,8 @@ impl Render for Dialog {
                 main = main.child(
                     div()
                         .id("assembly-error")
+                        .role(gpui::Role::Status)
+                        .aria_label(self.error.clone())
                         .max_h(units(80.))
                         .overflow_y_scroll()
                         .px(units(40.))

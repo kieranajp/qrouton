@@ -2,8 +2,10 @@
 
 ## Let the work determine the repositories
 
-A person can open a session before they know which services a change
-touches. Keep the [empty draft](../internal/core/assembly.go) valid.
+A person can open a session before they know every service a change
+touches. A new session needs [one editing repo](../internal/assembly/check.go).
+Sessions that already have none must still open. GPUI can also switch
+them to guided without adding one.
 [Adding a repo](../internal/assembly/picker_test.go) should leave the agent
 running. A change of workflow has its own handoff.
 

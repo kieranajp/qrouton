@@ -6,7 +6,8 @@ The Go daemon owns live sessions. Closing a desktop leaves them running.
 ## Protect the checkout
 
 - Preserve unrelated edits. Keep one writer at a time in this repo.
-- A session can start empty. Use session branches for editing repos.
+- A new session needs an editing repo. Older sessions can have none.
+  Use session branches for editing repos.
   Leave reference worktrees detached at their pinned commits and read-only.
 - Share bare mirrors under `<root>/.mirrors`. Keep session worktrees under
   `<session>/src`. Cleanup removes them, so validate paths before use.

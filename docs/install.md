@@ -53,8 +53,8 @@ In the default desktop, **Settings → Advanced → Launch overrides** accepts
 a JSON object of complete commands. For example, `{"codex":["codex"]}`
 uses your Codex permission settings. qrouton still adds its tools and hooks.
 
-Choose **New session**, enter a name, select any repos you need and choose
-an agent and mode. [Working with sessions](sessions.md) covers tickets,
+Choose **New session**, enter a name, select at least one repo to edit
+and choose an agent and mode. [Working with sessions](sessions.md) covers tickets,
 shared research and returning to a running agent.
 
 ## Linux without a desktop

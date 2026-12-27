@@ -428,7 +428,7 @@ printf '%s' "$QROUTON_GPUI_REPLACE.next.grpc"
 	}
 	for _, name := range []string{
 		"incompatible_protocol_stops_before_registration",
-		"first_run_ticket_ownership_empty_session_clone_retry_roles_and_cleanup",
+		"first_run_ticket_ownership_empty_draft_refusal_clone_retry_roles_and_cleanup",
 		"picker_enter_replaces_query_and_retains_role_after_resize",
 		settings,
 		"vanished_tab_keeps_provider_writable",

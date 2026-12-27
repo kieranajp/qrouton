@@ -26,9 +26,9 @@ Codex CLI, OpenCode or Antigravity CLI. You use the CLI itself, with its
 usual commands and keyboard shortcuts. Check the [launch permissions](docs/install.md#before-your-first-session)
 before starting.
 
-You can start with an empty session. In **Overview**, choose **Add repos**
-as you discover what you need. Each repo you edit gets a session branch,
-so you can leave your everyday checkout exactly as it is.
+Pick at least one repo to edit. In **Overview**, choose **Add repos** to
+bring in more as you discover what you need. Each repo you edit gets a
+session branch, so you can leave your everyday checkout exactly as it is.
 
 ## See the failure for yourself
 

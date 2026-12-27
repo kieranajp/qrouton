@@ -1,4 +1,5 @@
 import { expect, test } from "@playwright/test";
+import { NO_EDITING_REPO } from "./draft-check.js";
 import { ASSEMBLY_PROGRESS_EVENT, PROFILES_STATUS, REFRESH_STATES, REPOS_REFRESH_EVENT, SIGN_IN_STATES } from "../src/lib/bridge/generated.js";
 
 async function begin(page) {
@@ -176,11 +177,31 @@ const agentStep = async (page, init, arg) => {
   if (init) await page.addInitScript(init, arg);
   await begin(page);
   await page.getByRole("button", { name: "Choose repositories" }).click();
+  await page.locator(".rows").getByRole("button", { name: "Editing", exact: true }).click();
   await page.getByRole("button", { name: "Choose an agent" }).click();
   return page.locator(".group").first().locator(".card");
 };
 const created = (page) =>
   page.evaluate(() => window.assembly.calls().find(({ name }) => name.endsWith("Assembly.Create"))?.args[0]);
+
+// Catches the wizard advancing past the repository step, or not saying why it stopped.
+test("a draft with no editing repository stops at the repository step and says why", async ({ page }) => {
+  await begin(page);
+  await page.getByRole("button", { name: "Choose repositories" }).click();
+  const heading = page.getByText("Which repositories?");
+  const status = page.locator(".footer .status");
+  const next = page.getByRole("button", { name: "Choose an agent" });
+  await expect(heading).toBeVisible();
+  await expect(status).not.toHaveText(NO_EDITING_REPO);
+
+  await next.click();
+  await expect(status).toHaveText(NO_EDITING_REPO);
+  await expect(heading).toBeVisible();
+
+  await page.locator(".rows").getByRole("button", { name: "Editing", exact: true }).click();
+  await next.click();
+  await expect(page.getByText("Who runs it, and how?")).toBeVisible();
+});
 
 test("unprofiled agent step skips status probe and creates progress filtered by session slug", async ({ page }) => {
   await page.addInitScript(() => (window.previewBranch = "feat/api-cleanup-4f3a"));
@@ -190,7 +211,7 @@ test("unprofiled agent step skips status probe and creates progress filtered by 
   await expect(page.locator(".badge")).toHaveCount(0);
   await expect(page.getByRole("button", { name: "Manage accounts" })).toHaveCount(0);
   expect(await page.evaluate((n) => window.assembly.calls().some((c) => c.name === n), PROFILES_STATUS)).toBe(false);
-  await expect(page.locator(".footer .status")).toHaveText("0 repos into api-cleanup-4f3a");
+  await expect(page.locator(".footer .status")).toHaveText("1 repo into api-cleanup-4f3a");
 
   await page.getByRole("button", { name: "Create session" }).click();
   await expect.poll(() => created(page)).toMatchObject({ runner: "claude", profile: "" });
