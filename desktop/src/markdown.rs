@@ -42,6 +42,26 @@ struct Segment {
 }
 
 impl Cell {
+    fn suffix(&self, source: usize) -> Option<Self> {
+        let start = self.project(&(source..usize::MAX))?.start;
+        let rebase = |range: &mut Range<usize>| {
+            range.start = range.start.saturating_sub(start);
+            range.end = range.end.saturating_sub(start);
+            range.start < range.end
+        };
+        let mut cell = self.clone();
+        cell.flow = Default::default();
+        cell.text.drain(..start);
+        cell.map.retain_mut(|segment| {
+            segment.source.start = segment.source.start.max(source);
+            rebase(&mut segment.visible)
+        });
+        cell.code.retain_mut(rebase);
+        cell.emphasis.retain_mut(|(range, _)| rebase(range));
+        cell.links.retain_mut(|(range, _)| rebase(range));
+        Some(cell)
+    }
+
     fn push(&mut self, text: &str, source: Range<usize>) -> Range<usize> {
         let start = self.text.len();
         self.text.push_str(text);
@@ -92,6 +112,17 @@ impl Cell {
 }
 
 impl Block {
+    pub fn prose_from(&self, source: usize) -> Self {
+        Self {
+            cells: self
+                .cells
+                .iter()
+                .filter_map(|cell| cell.suffix(source).map(Rc::new))
+                .collect(),
+            ..Default::default()
+        }
+    }
+
     pub fn literal(text: &str, start: usize) -> Self {
         let mut cell = Cell::default();
         cell.push(text, start..start + text.len());
@@ -366,6 +397,29 @@ pub(crate) fn parse(text: &str, brief: bool) -> Vec<Block> {
         }
     }
     rows
+}
+
+#[test]
+fn prose_suffix_keeps_inline_styles_and_selects_original_unicode_bytes() {
+    let source = "# Review\nEvidence: Café **Δ** [spec](ref.md#rule) `evenødd`\nVerdict:";
+    let rows = parse(source, false);
+    let start = source.find("Café").unwrap();
+    let value = rows[1].prose_from(start);
+    let cell = &value.cells[0];
+    assert_eq!(cell.text, "Café Δ spec evenødd");
+    assert_eq!(&cell.text[cell.emphasis[0].0.clone()], "Δ");
+    assert_eq!(&cell.text[cell.code[0].clone()], "evenødd");
+    assert_eq!(&cell.text[cell.links[0].0.clone()], "spec");
+    assert_eq!(cell.links[0].1, "ref.md#rule");
+    assert_eq!(cell.project(&(0..start)), None);
+    for word in ["Café", "Δ", "spec", "evenødd"] {
+        let at = source.find(word).unwrap();
+        let visible = cell.project(&(at..at + word.len())).unwrap();
+        assert_eq!(&cell.text[visible.clone()], word);
+        assert_eq!(cell.source_offset(visible.start, false), Some(at));
+        assert_eq!(cell.source_offset(visible.end, true), Some(at + word.len()));
+    }
+    assert!(rows[2].prose_from(source.len()).empty());
 }
 
 #[test]

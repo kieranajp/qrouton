@@ -505,7 +505,7 @@ impl Workbench {
                                 "Evidence" | "Verdict" => (),
                                 _ => body = body.child(small().child(field.name.clone())),
                             }
-                            let block = Block::literal(value, span.end - value.len());
+                            let block = r.source.blocks[i].prose_from(span.end - value.len());
                             let line = self.page_row(
                                 Page::Document(id.into(), doc.hash.clone()),
                                 i,

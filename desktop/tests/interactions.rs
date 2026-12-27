@@ -2669,6 +2669,67 @@ fn find_expands_the_matching_file_and_folds_preserve_the_raw_crlf_patch(cx: &mut
 }
 
 #[gpui::test]
+fn audit_finding_values_render_markdown_and_keep_review_actions(cx: &mut TestAppContext) {
+    use gpui::{point, px, size};
+    let (_, sender, cx) = setup(cx);
+    cx.simulate_resize(size(px(1440.), px(900.)));
+    cx.simulate_accessibility_activation();
+    sender.send_modify(|v| {
+        Arc::make_mut(v.documents.get_mut("plan").unwrap()).tells = vec!["Duplicates".into()]
+    });
+    let url = "https://html.spec.whatwg.org/multipage/canvas.html#dom-context-2d-ispointinpath-dev";
+    let evidence = format!("Evidence: [HTML Standard]({url}) defines `evenodd`.");
+    let audit = format!(
+        "# Review\n## Duplicates\n### F1 — Other\nImpact: low\nTriage:\n\
+         ### F4 — Hit testing\nImpact: high\nLocations: `map.js:160`\n{evidence}\n\
+         More **evidence**.\nVerdict: **Fails** step 2.\nProposed fix: Use `Path2D`.\n\
+         Source: *Canvas* API\nTriage:"
+    );
+    show_structured(&sender, cx, "AUDIT", &audit);
+    click(cx, "finding-0");
+    let detail = tree(cx);
+    let rendered = "HTML Standard defines evenodd.";
+    for label in [rendered, "More evidence.", "Fails step 2.", "Use Path2D."] {
+        accessible(&detail, "Paragraph", label);
+    }
+    assert!(cx.debug_bounds("document-plan-12").is_none());
+    let line = cx.debug_bounds("document-plan-8").unwrap();
+    cx.simulate_click(
+        point(line.left() + px(8.), line.center().y),
+        Default::default(),
+    );
+    assert_eq!(
+        cx.read_from_clipboard().unwrap().text().as_deref(),
+        Some(url)
+    );
+    click(cx, "location-0");
+    assert_eq!(
+        cx.read_from_clipboard().unwrap().text().as_deref(),
+        Some("map.js:160")
+    );
+    click(cx, "why-finding");
+    accessible(&tree(cx), "Paragraph", "Canvas API");
+
+    for (query, expected) in [
+        ("evenodd", format!("Evidence: {rendered}")),
+        ("ispointinpath", evidence),
+    ] {
+        cx.simulate_keystrokes(FIND);
+        cx.simulate_input(query);
+        let found = tree(cx);
+        assert_eq!(
+            accessible(&found, "Status", "Find matches")["value"],
+            "1 of 1"
+        );
+        accessible(&found, "Paragraph", &expected);
+        cx.simulate_keystrokes("escape");
+        let restored = tree(cx);
+        accessible(&restored, "Paragraph", rendered);
+        assert_eq!(accessible(&restored, "Button", "4")["selected"], true);
+    }
+}
+
+#[gpui::test]
 fn the_audit_opens_ranked_with_every_number_and_keyboard_triage_uses_the_original_finding(
     cx: &mut TestAppContext,
 ) {
