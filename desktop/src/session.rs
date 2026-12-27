@@ -94,6 +94,18 @@ fn settings_and_placement_ignore_old_success_and_failure_after_disconnect() {
 }
 
 impl Rpc {
+    #[cfg(test)]
+    pub(crate) fn unreachable(runtime: &tokio::runtime::Runtime) -> Self {
+        let _guard = runtime.enter();
+        let (identity, channel) = Identity::unreachable();
+        Self {
+            identity,
+            channel,
+            runtime: runtime.handle().clone(),
+            live: ConnectionToken::new(),
+        }
+    }
+
     pub(crate) fn same_connection(&self, other: &Self) -> bool {
         Arc::ptr_eq(&self.live.0, &other.live.0)
     }

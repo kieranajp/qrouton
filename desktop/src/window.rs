@@ -1,9 +1,11 @@
 use crate::{
-    commands::{Copied, Intent, Popup},
+    commands::{Copied, Intent, Layer, Popup},
     document::{ReaderController, Workspace},
     field::Editor,
+    gallery::{self, Gallery},
     grid::Grids,
     input::Composition,
+    pane::{Controls, Draws, Sink, Stamp},
     session::{Action, Choice, ChoiceResult, Commands, Mode, State, View},
     strings,
     terminal::Target,
@@ -15,12 +17,26 @@ use gpui::{
     FocusHandle, MouseButton, Pixels, Point, ScrollHandle, UTF16Selection, Window, div, prelude::*,
     px, rgb,
 };
-use std::{cell::Cell, ops::Range, sync::Arc};
+use std::{ops::Range, sync::Arc};
 use tokio::sync::watch;
 
 mod layout;
 pub(crate) use layout::Divider;
 use layout::{COMPARISON, DIVIDER, Preferences, Viewport, WORK_RIGHT};
+
+/// The pane that takes keys instead of the active terminal.
+#[derive(Clone, Copy, Default, PartialEq)]
+pub(crate) enum Keyboard {
+    #[default]
+    None,
+    Gallery,
+}
+
+/// What leaving the full-screen gallery puts back.
+pub(crate) struct Full {
+    pub restore_window: bool,
+    pub keyboard: Keyboard,
+}
 
 pub(crate) struct Pending {
     slug: String,
@@ -33,11 +49,12 @@ pub struct DrawCounts {
     pub rail: usize,
     pub reader: usize,
     pub overview: usize,
+    pub gallery: usize,
     pub terminals: usize,
 }
 
 pub struct Workbench {
-    pub(crate) draws: Cell<DrawCounts>,
+    pub(crate) draws: Draws,
     pub(crate) assembly: crate::assembly::Assembly,
     pub(crate) dash: crate::dashboard::Motion,
     pub(crate) setup: Option<gpui::Entity<crate::setup::Setup>>,
@@ -63,7 +80,10 @@ pub struct Workbench {
     pub(crate) height: f32,
     pub(crate) answers: std::collections::HashMap<(String, String), crate::answers::Answers>,
     pub(crate) reader: ReaderController,
-    pub(crate) gallery: crate::gallery::Gallery,
+    pub(crate) gallery: gpui::Entity<Gallery>,
+    pub(crate) keyboard: Keyboard,
+    pub(crate) gallery_full: Option<Full>,
+    restore_window: bool,
     pub(crate) editor: Editor,
     pub(crate) editor_generation: u64,
     pub(crate) confirm: Option<crate::tabs::Confirmation>,
@@ -91,9 +111,7 @@ impl Workbench {
         self.draws.get()
     }
     pub(crate) fn count_draw(&self, count: impl FnOnce(&mut DrawCounts)) {
-        let mut draws = self.draws.get();
-        count(&mut draws);
-        self.draws.set(draws);
+        self.draws.count(count);
     }
     pub fn new(
         commands: Commands,
@@ -130,7 +148,6 @@ impl Workbench {
             })
             .detach();
         }
-        cx.on_release(|this, cx| this.gallery.release(cx)).detach();
         let owner = cx.weak_entity();
         window.on_window_should_close(cx, move |window, cx| {
             owner
@@ -166,6 +183,13 @@ impl Workbench {
             }
         })
         .detach();
+        cx.observe_self(|this, cx| this.push(false, cx)).detach();
+        let draws = Draws::default();
+        let gallery = cx.new(|cx| Gallery::new(draws.clone(), cx));
+        cx.subscribe_in(&gallery, window, |this, _, event, window, cx| {
+            this.on_pane(event, window, cx)
+        })
+        .detach();
         let mut this = Self {
             #[cfg(target_os = "macos")]
             last_rem: px(0.),
@@ -176,7 +200,7 @@ impl Workbench {
             ticket: None,
             todo_session: None,
             frame: Default::default(),
-            draws: Default::default(),
+            draws,
             rail: crate::switcher::Rail::new(cx),
             view: View::default(),
             last: None,
@@ -193,7 +217,10 @@ impl Workbench {
             height: 680.,
             answers: Default::default(),
             reader: ReaderController::new(cx),
-            gallery: Default::default(),
+            gallery,
+            keyboard: Default::default(),
+            gallery_full: None,
+            restore_window: false,
             editor: Editor::Closed,
             editor_generation: 0,
             confirm: None,
@@ -216,6 +243,7 @@ impl Workbench {
             strip: Default::default(),
         };
         this.receive(view, cx);
+        this.push(false, cx);
         this
     }
     pub(crate) fn allow_close(
@@ -458,6 +486,51 @@ impl Workbench {
         cx.notify();
     }
 
+    fn controls(&self, sink: Sink) -> Controls {
+        Controls {
+            stamp: Stamp::new(&self.view),
+            editor: None,
+            top: self.layer() == Layer::Workbench,
+            switching: self.switching.is_some(),
+            scale: self.view.scale(),
+            sink,
+        }
+    }
+    fn push(&self, drawing: bool, cx: &mut Context<Self>) {
+        let inputs = gallery::Inputs {
+            controls: self.controls(self.gallery.read(cx).sink()),
+            width: self.work_width(),
+            full: self.gallery_full.is_some(),
+        };
+        self.gallery
+            .update(cx, |gallery, cx| gallery.accept(inputs, drawing, cx));
+    }
+
+    fn reconcile_gallery(&mut self, next: &View, cx: &mut Context<Self>) {
+        let replaced = self
+            .gallery
+            .update(cx, |gallery, cx| gallery.reconcile(&self.view, next, cx));
+        if replaced {
+            self.close_full();
+            self.keyboard = Keyboard::None;
+        }
+        let live = self.gallery.read(cx).generation();
+        if matches!(self.popup, Some(Popup::Gallery(stamp)) if stamp != live) {
+            self.popup = None
+        }
+    }
+    pub(crate) fn close_full(&mut self) {
+        if let Some(full) = self.gallery_full.take() {
+            self.restore_window = full.restore_window;
+            self.keyboard = full.keyboard;
+        }
+    }
+    pub(crate) fn restore_window(&mut self, window: &mut Window) {
+        if std::mem::take(&mut self.restore_window) && window.is_fullscreen() {
+            window.toggle_fullscreen()
+        }
+    }
+
     pub(crate) fn visible_document(&self, id: &str) -> bool {
         self.reader.query(|ws| ws.visible(&self.view, id))
     }
@@ -668,7 +741,7 @@ impl Workbench {
     pub(crate) fn activate(&mut self, target: Target, window: &mut Window, cx: &mut Context<Self>) {
         self.dismiss(cx);
         self.reader.update(|ws| ws.blur());
-        self.gallery.focused = false;
+        self.keyboard = Keyboard::None;
         self.navigating = false;
         self.focus.focus(window, cx);
         if self.view.active != target.id {
@@ -680,7 +753,7 @@ impl Workbench {
             && !self.navigating
             && self.switching.is_none()
             && self.view.active == id
-            && !self.gallery.focused
+            && self.keyboard == Keyboard::None
             && self.reader.query(|ws| ws.reading().is_none())
             && !self.searching()
             && self.confirm.is_none()
@@ -931,25 +1004,13 @@ impl Workbench {
                 work = work.children(self.grids.get(selected, cx));
             }
             "document" if self.view.gallery_tab() => {
-                work = work.child(self.gallery_panel(cx));
+                work = work.child(layout::fill(&self.gallery, window));
             }
             "document" => {
-                work = work.child(
-                    div()
-                        .flex_1()
-                        .min_h_0()
-                        .min_w_0()
-                        .child(layout::pane(&self.reader.view, window)),
-                );
+                work = work.child(layout::fill(&self.reader.view, window));
             }
             "overview" => {
-                work = work.child(
-                    div()
-                        .flex_1()
-                        .min_h_0()
-                        .min_w_0()
-                        .child(layout::pane(&self.overview.view, window)),
-                )
+                work = work.child(layout::fill(&self.overview.view, window));
             }
             _ => work = work.child(div().p_4().child(strings::UNSUPPORTED)),
         }
@@ -1087,10 +1148,11 @@ impl Render for Workbench {
             };
             window.set_window_title(&format!("{title} · Qrouton"));
         }
-        self.gallery.restore(window);
-        if self.gallery.fullscreen() && !self.showing_form() {
+        self.restore_window(window);
+        self.push(true, cx);
+        if self.gallery_full.is_some() && !self.showing_form() {
             return root
-                .child(self.gallery_panel(cx))
+                .child(layout::fill(&self.gallery, window))
                 .children(self.modal(cx))
                 .children(self.popover(cx));
         }

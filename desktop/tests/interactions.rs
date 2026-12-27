@@ -3904,6 +3904,7 @@ fn workbench_draw_measures_coalesced_terminal_wakes_and_session_changes(cx: &mut
         (30, 0, "document", false),
         (200, 0, "document", false),
         (30, 30, "document", false),
+        (30, 0, "gallery", false),
         (30, 30, "overview", false),
         (30, 30, "overview", true),
     ] {
@@ -3930,8 +3931,21 @@ fn workbench_draw_measures_coalesced_terminal_wakes_and_session_changes(cx: &mut
                     ..Default::default()
                 })
                 .collect();
-            v.surfaces.tabs[0].kind = kind.into();
-            v.surfaces.selected = "plan".into();
+            v.surfaces.tabs.truncate(1);
+            if kind == "gallery" {
+                v.surfaces.tabs.push(Tab {
+                    id: "photos".into(),
+                    kind: "document".into(),
+                    format: "assets".into(),
+                    ..Default::default()
+                });
+                v.surfaces.selected = "photos".into();
+                v.documents
+                    .insert("photos".into(), gallery_document().into());
+            } else {
+                v.surfaces.tabs[0].kind = kind.into();
+                v.surfaces.selected = "plan".into();
+            }
             v.panes[0] = provider.pane.clone();
             Arc::make_mut(v.documents.get_mut("plan").unwrap()).text = if agents > 0 {
                 "# Long plan\n\n".to_owned() + &"Read and verify the deployment.\n\n".repeat(1000)
@@ -3964,14 +3978,15 @@ fn workbench_draw_measures_coalesced_terminal_wakes_and_session_changes(cx: &mut
                 end.overview - start.overview,
             );
             println!(
-                "{sessions}/{agents}/{kind} a11y={accessible} structural={structural} n={} us={} ({}..{}) notified={} root={} grids={} rail/reader/overview={sibling:?}",
+                "{sessions}/{agents}/{kind} a11y={accessible} structural={structural} n={} us={} ({}..{}) notified={} root={} grids={} rail/reader/overview={sibling:?} gallery={}",
                 timings.len(),
                 timings[timings.len() / 2],
                 timings[0],
                 timings.last().unwrap(),
                 notifications.get(),
                 end.root - start.root,
-                end.terminals - start.terminals
+                end.terminals - start.terminals,
+                end.gallery - start.gallery
             );
             assert_eq!(end.terminals - start.terminals, timings.len());
             if structural {
@@ -4818,4 +4833,46 @@ fn gallery_push_preserves_terminal_focus_and_grid_owns_keys_until_escape(cx: &mu
     tree(cx);
     assert!(cx.debug_bounds("gallery").is_none());
     assert!(cx.debug_bounds("Show file").is_none());
+}
+
+// Pane events arrive after GPUI has moved focus to the window for the same mouse press.
+#[gpui::test]
+fn closing_a_gallery_menu_returns_focus_to_the_control_that_had_it(cx: &mut TestAppContext) {
+    let (_, sender, cx) = setup(cx);
+    cx.simulate_accessibility_activation();
+    sender.send_modify(|v| {
+        v.surfaces.tabs.push(Tab {
+            id: "photos".into(),
+            kind: "document".into(),
+            format: "assets".into(),
+            ..Default::default()
+        });
+        v.surfaces.selected = "photos".into();
+        v.documents
+            .insert("photos".into(), gallery_document().into());
+    });
+    cx.run_until_parked();
+    cx.simulate_keystrokes("f6");
+    tab_to(cx, "All");
+    context(cx, "gallery");
+    accessible(&tree(cx), "MenuItem", "Copy path");
+    cx.simulate_keystrokes("escape");
+    assert_eq!(focused(cx), "All");
+}
+
+fn gallery_document() -> Document {
+    Document {
+        format: "assets".into(),
+        current_index: 1,
+        revision: 1,
+        assets: (1..=4)
+            .map(|i| qrouton_rpc::v1::DocumentAsset {
+                source: format!("image-{i}.png"),
+                kind: "image".into(),
+                url: format!("/gallery/abc/{i}"),
+                ..Default::default()
+            })
+            .collect(),
+        ..Default::default()
+    }
 }

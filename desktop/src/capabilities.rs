@@ -238,7 +238,7 @@ impl Workbench {
                     Some(Call::Notice(msg)) => self.warning = Some(msg.text),
                     Some(Call::SessionShown(_)) => (),
                     Some(c @ (Call::Reveal(_) | Call::OpenText(_))) => operation = Some(c),
-                    Some(Call::CopyFile(c)) if self.gallery.copying_file(&c.path) => {
+                    Some(Call::CopyFile(c)) if self.gallery.read(cx).copying_file(&c.path) => {
                         operation = Some(Call::CopyFile(c))
                     }
                     Some(Call::Chime(chime)) => {

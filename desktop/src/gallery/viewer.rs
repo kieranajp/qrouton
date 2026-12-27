@@ -1,9 +1,10 @@
 use super::*;
 use crate::{
+    pane::MenuTarget,
     theme::*,
-    ui::{self, ActionIcon, Button, Control, KeySize, MenuItem},
+    ui::{self, ActionIcon, Button, Control, KeySize},
 };
-use gpui::{Div, MouseButton, Role, div, img, prelude::*, rgb};
+use gpui::{Div, MouseButton, Role, Window, div, img, prelude::*, rgb};
 
 fn count(text: String) -> Div {
     key_text(div(), false, false)
@@ -11,40 +12,27 @@ fn count(text: String) -> Div {
         .child(text)
 }
 
-impl Workbench {
-    pub(crate) fn gallery_menu(&self, stamp: u64, cx: &Context<Self>) -> Div {
-        let mut menu = column();
-        for (label, op) in [
-            ("Copy", Op::Copy),
-            ("Copy path", Op::Path),
-            ("Show file", Op::Reveal),
-        ] {
-            menu = menu.child(self.bind_in(
-                Layer::Menu,
-                Control::menu(label, label, MenuItem::Action),
-                Intent::Gallery(stamp, op),
-                cx,
-            ))
-        }
-        menu
+impl Render for Gallery {
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        self.draws.count(|draws| draws.gallery += 1);
+        self.panel(cx).size_full()
     }
+}
 
-    fn gallery_navigation(&self, full: bool, cx: &mut Context<Self>) -> Div {
-        let g = &self.gallery;
-        let doc = self.view.gallery_doc().unwrap();
-        let mut pos = count(format!("{} of {}", g.index, doc.assets.len()))
+impl Gallery {
+    fn navigation(&self, full: bool) -> Div {
+        let doc = self.shown.doc.as_ref().unwrap();
+        let mut pos = count(format!("{} of {}", self.index, doc.assets.len()))
             .min_w(units(54.))
             .text_center();
         let prev = self.bind(
             Control::icon("gallery-prev", "Previous", ActionIcon::Left, None)
                 .size(KeySize::Standard),
-            self.gallery_intent(Op::Step(-1)),
-            cx,
+            Op::Step(-1),
         );
         let next = self.bind(
             Control::icon("gallery-next", "Next", ActionIcon::Right, None).size(KeySize::Standard),
-            self.gallery_intent(Op::Step(1)),
-            cx,
+            Op::Step(1),
         );
         if full {
             pos = pos.text_color(rgb(TEXT));
@@ -72,13 +60,12 @@ impl Workbench {
                         .child(div().w(units(14.)))
                         .child(self.bind(
                             Control::button("gallery-close", "Close", Button::Neutral),
-                            self.gallery_intent(Op::Leave),
-                            cx,
+                            Op::Leave,
                         )),
                 );
         }
-        let switch = ui::segmented("One", "All", g.all, |control, all| {
-            self.bind(control, self.gallery_intent(Op::All(all)), cx)
+        let switch = ui::segmented("One", "All", self.all, |control, all| {
+            self.bind(control, Op::All(all))
         });
         row()
             .h(units(54.))
@@ -89,7 +76,7 @@ impl Workbench {
             .child(row().gap(units(6.)).child(prev).child(next))
     }
 
-    fn gallery_well(&self, full: bool, cx: &mut Context<Self>) -> Div {
+    fn well(&self, full: bool) -> Div {
         let mut well = column()
             .flex_1()
             .relative()
@@ -108,7 +95,7 @@ impl Workbench {
                         .bg(rgb(0x11131d)),
                 )
             });
-        let item = self.gallery.current();
+        let item = self.current();
         let message = match item.map(|a| &a.content) {
             Some(Ok(Some(image))) => {
                 let image = img(image.clone())
@@ -122,8 +109,7 @@ impl Workbench {
                         Control::feature("gallery-image", "Open full screen")
                             .quiet_when(true)
                             .content(|d| d.size_full().px_0().child(image)),
-                        self.gallery_intent(Op::Full),
-                        cx,
+                        Op::Full,
                     ),
                 );
             }
@@ -146,21 +132,20 @@ impl Workbench {
                     "Open in your video player",
                     Button::Neutral,
                 ),
-                self.gallery_intent(Op::Play),
-                cx,
+                Op::Play,
             )))
         }
         well
     }
 
-    fn gallery_grid(&mut self, inset: f32, cx: &mut Context<Self>) -> Div {
-        let available = self.work_width() - 2. * inset;
+    fn thumbnails(&mut self, inset: f32, cx: &mut Context<Self>) -> Div {
+        let available = self.inputs.width - 2. * inset;
         let cols = (((available + 18.) / 190.).floor() as usize).clamp(1, 3);
         let tile = ((available - (cols - 1) as f32 * 18.) / cols as f32).clamp(1., 172.);
-        let len = self.view.gallery_doc().unwrap().assets.len();
-        if std::mem::take(&mut self.gallery.reveal) {
-            self.gallery.grid.scroll_to_item(
-                (self.gallery.index as usize - 1) / cols,
+        let len = self.shown.doc.as_ref().unwrap().assets.len();
+        if std::mem::take(&mut self.reveal) {
+            self.grid.scroll_to_item(
+                (self.index as usize - 1) / cols,
                 gpui::ScrollStrategy::Nearest,
             );
         }
@@ -187,7 +172,7 @@ impl Workbench {
                                 gpui::canvas(
                                     move |_, _, cx| {
                                         let _ = owner.update(cx, |this, cx| {
-                                            this.gallery.prune(
+                                            this.prune(
                                                 |(index, thumb)| {
                                                     !thumb
                                                         || visible.contains(&(index as usize - 1))
@@ -207,8 +192,8 @@ impl Workbench {
                         }
                         for i in row_ix * cols..((row_ix + 1) * cols).min(len) {
                             let index = i as i32 + 1;
-                            let current = this.gallery.index == index;
-                            let item = &this.view.gallery_doc().unwrap().assets[i];
+                            let current = this.index == index;
+                            let item = &this.shown.doc.as_ref().unwrap().assets[i];
                             let label = item
                                 .source
                                 .rsplit('/')
@@ -226,7 +211,7 @@ impl Workbench {
                             frame = if item.kind == "video" {
                                 frame.child(icon(Icon::Play, QUIET).size(units(26.)))
                             } else {
-                                match this.gallery.images.get(&(index, true)).map(|l| &l.content) {
+                                match this.images.get(&(index, true)).map(|l| &l.content) {
                                     Some(Ok(Some(image))) => {
                                         frame.child(img(image.clone()).size_full())
                                     }
@@ -271,67 +256,67 @@ impl Workbench {
                                     })))
                                     .child(caption)
                             });
-                            line = line.child(this.bind(
-                                control,
-                                this.gallery_intent(Op::Choose(index)),
-                                cx,
-                            ));
+                            line = line.child(this.bind(control, Op::Choose(index)));
                         }
                         line
                     })
                     .collect::<Vec<_>>()
             }),
         )
-        .track_scroll(&self.gallery.grid)
+        .track_scroll(&self.grid)
         .size_full();
         column().flex_1().overflow_hidden().child(list)
     }
 
-    pub(crate) fn gallery_panel(&mut self, cx: &mut Context<Self>) -> Div {
-        let Some(doc) = self.view.gallery_doc() else {
+    fn panel(&mut self, cx: &mut Context<Self>) -> Div {
+        let Some(doc) = self.shown.doc.as_ref() else {
             let error = self
-                .view
-                .selected_tab()
-                .and_then(|id| self.view.document_errors.get(id))
-                .cloned()
+                .shown
+                .error
+                .clone()
                 .unwrap_or_else(|| "Loading gallery…".into());
             return column().p_4().child(error);
         };
-        let index = self.gallery.index;
+        let index = self.index;
         let item = doc.assets[index as usize - 1].clone();
         self.fetch_image(index, false, cx);
-        let g = &self.gallery;
         let mut panel = column()
             .flex_1()
             .relative()
             .overflow_hidden()
-            .id(format!("gallery-{}", g.generation))
+            .id(format!("gallery-{}", self.generation))
             .debug_selector(|| "gallery".into())
             .role(Role::Group)
             .aria_label("Gallery")
             .on_mouse_down(
                 MouseButton::Right,
                 cx.listener(|this, event: &gpui::MouseDownEvent, window, cx| {
-                    if this.layer() == Layer::Workbench && !this.composing() {
-                        this.context_menu(
-                            event.position,
-                            Popup::Gallery(this.gallery.generation),
-                            window,
-                            cx,
-                        )
+                    let controls = &this.inputs.controls;
+                    if controls.top {
+                        // Keeps focus in place until the menu has recorded where to return it.
+                        window.prevent_default();
+                        cx.emit(Event::Menu {
+                            stamp: controls.stamp.clone(),
+                            at: event.position,
+                            on: MenuTarget::Gallery,
+                        })
                     }
                 }),
             );
-        if let Some(full) = &g.full {
+        if self.inputs.full {
             panel = panel
-                .on_mouse_move(cx.listener(|this, _, _, cx| this.wake_gallery(cx)))
-                .child(self.gallery_well(true, cx));
-            if full.timer.is_some() {
-                panel = panel.child(self.gallery_navigation(true, cx))
+                .on_mouse_move(cx.listener(|this, _, _, cx| this.wake(cx)))
+                .child(self.well(true));
+            if self.bar.is_some() {
+                panel = panel.child(self.navigation(true))
             }
         } else {
-            let inset = if self.work_width() >= 550. { 44. } else { 14. };
-            let copied = |op| g.copied.as_ref().is_some_and(|(active, _)| *active == op);
+            let inset = if self.inputs.width >= 550. { 44. } else { 14. };
+            let copied = |op| {
+                self.copied
+                    .as_ref()
+                    .is_some_and(|(active, _)| *active == op)
+            };
             let header = row()
                 .flex_none()
                 .h(units(64.))
@@ -368,11 +353,10 @@ impl Workbench {
                             None,
                         )
                         .size(KeySize::Small),
-                        self.gallery_intent(Op::Path),
-                        cx,
+                        Op::Path,
                     ),
                 );
-            let small = self.work_width() < 360.;
+            let small = self.inputs.width < 360.;
             let mut keys = row()
                 .flex_none()
                 .flex_wrap()
@@ -399,7 +383,7 @@ impl Workbench {
                 } else {
                     KeySize::Standard
                 });
-                keys = keys.child(self.bind(key, self.gallery_intent(op), cx));
+                keys = keys.child(self.bind(key, op));
             }
             let footer = column()
                 .flex_none()
@@ -407,20 +391,20 @@ impl Workbench {
                 .pl(units(inset))
                 .pr(units(20.))
                 .child(keys)
-                .child(self.gallery_navigation(false, cx));
-            let content = if g.all {
-                self.gallery_grid(inset, cx)
+                .child(self.navigation(false));
+            let content = if self.all {
+                self.thumbnails(inset, cx)
             } else {
                 column()
                     .flex_1()
                     .px(units(inset))
                     .pt(units(8.))
                     .pb(units(20.))
-                    .child(self.gallery_well(false, cx))
+                    .child(self.well(false))
             };
             panel = panel.child(header).child(content).child(footer);
         }
-        if let Some(error) = self.gallery.error {
+        if let Some(error) = self.error {
             panel = panel.child(
                 small()
                     .absolute()

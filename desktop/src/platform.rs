@@ -157,7 +157,7 @@ impl Workbench {
             if !self.command_allowed(command) {
                 continue;
             }
-            let Some(intent) = self.resolve(command) else {
+            let Some(intent) = self.resolve(command, cx) else {
                 continue;
             };
             let epoch = self.view.epoch;
@@ -167,7 +167,7 @@ impl Workbench {
                 cx.listener(move |this, _: &dyn gpui::Action, window: &mut Window, cx| {
                     if this.view.epoch == epoch
                         && this.view.selection == selection
-                        && this.resolve(command).as_ref() == Some(&intent)
+                        && this.resolve(command, cx).as_ref() == Some(&intent)
                     {
                         this.invoke(command, window, cx);
                     }

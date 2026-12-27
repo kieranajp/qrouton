@@ -887,6 +887,23 @@ impl Workbench {
         }
         None
     }
+    fn gallery_menu(&self, stamp: u64, cx: &Context<Self>) -> Div {
+        use crate::gallery::Op;
+        let mut menu = column();
+        for (label, op) in [
+            ("Copy", Op::Copy),
+            ("Copy path", Op::Path),
+            ("Show file", Op::Reveal),
+        ] {
+            menu = menu.child(self.bind_in(
+                Layer::Menu,
+                Control::menu(label, label, MenuItem::Action),
+                Intent::Gallery(stamp, op),
+                cx,
+            ))
+        }
+        menu
+    }
     pub(crate) fn popover(&self, cx: &mut Context<Self>) -> Option<Stateful<Div>> {
         use ui::Placement::*;
         if self.confirm.is_some() {
@@ -1024,7 +1041,7 @@ impl Workbench {
                     }
                     let control =
                         Control::menu(id, label, MenuItem::Shortcut(cmd.hint(terminal, false)));
-                    let item = if let Some(intent) = self.resolve(cmd) {
+                    let item = if let Some(intent) = self.resolve(cmd, cx) {
                         self.bind_in(Layer::Menu, control, intent, cx)
                     } else {
                         control.disabled()

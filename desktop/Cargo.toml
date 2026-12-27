@@ -35,6 +35,7 @@ objc2-app-kit = { version = "0.3", default-features = false, features = ["NSWork
 [dev-dependencies]
 gpui = { version = "=0.3.0", features = ["test-support"] }
 prost = "0.13"
+qrouton-rpc = { path = "../rpc-rs", features = ["test-support"] }
 
 [profile.dev]
 debug = 0

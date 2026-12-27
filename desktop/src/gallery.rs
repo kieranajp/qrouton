@@ -3,14 +3,17 @@ pub(crate) mod media;
 mod viewer;
 
 use crate::{
-    commands::{Intent, Layer, Popup},
-    session::{Action, State, View},
-    window::Workbench,
+    commands::Intent,
+    pane::{Controls, Draws, Event, Sink, sink},
+    session::{Rpc, State, View},
+    ui::{self, Control},
 };
-use gpui::{Context, Window};
+use gpui::{App, Context, EventEmitter};
 use qrouton_rpc::v1;
-use std::{collections::HashMap, time::Duration};
+use std::{collections::HashMap, sync::Arc, time::Duration};
 use tokio::task::AbortHandle;
+
+const REFUSED: &str = "Couldn’t change the gallery selection.";
 
 #[derive(Clone, Copy, PartialEq)]
 pub(crate) enum Op {
@@ -25,19 +28,29 @@ pub(crate) enum Op {
     Play,
 }
 
-struct Full {
-    restore_window: bool,
-    previous_focus: bool,
-    timer: Option<gpui::Task<()>>,
+#[derive(Clone, Default, PartialEq)]
+pub(crate) struct Inputs {
+    pub controls: Controls,
+    pub width: f32,
+    pub full: bool,
+}
+
+/// The part of the snapshot the gallery draws.
+#[derive(Clone, Default, PartialEq)]
+struct Shown {
+    doc: Option<Arc<v1::Document>>,
+    error: Option<String>,
 }
 
 #[derive(Default)]
 pub(crate) struct Gallery {
-    pub focused: bool,
+    inputs: Inputs,
+    shown: Shown,
+    rpc: Option<Rpc>,
+    draws: Draws,
     index: i32,
     all: bool,
-    full: Option<Full>,
-    restore_window: bool,
+    bar: Option<gpui::Task<()>>,
     pending: Option<u64>,
     generation: u64,
     grid: gpui::UniformListScrollHandle,
@@ -48,6 +61,8 @@ pub(crate) struct Gallery {
     error: Option<&'static str>,
     copied: Option<(Op, gpui::Task<()>)>,
 }
+
+impl EventEmitter<Event> for Gallery {}
 
 impl View {
     pub(crate) fn gallery_tab(&self) -> bool {
@@ -63,7 +78,7 @@ impl View {
             )
         })
     }
-    fn gallery_doc(&self) -> Option<&v1::Document> {
+    pub(crate) fn gallery_doc(&self) -> Option<&Arc<v1::Document>> {
         let doc = self.documents.get(self.selected_tab()?)?;
         media::token(doc)?;
         Some(doc)
@@ -71,11 +86,56 @@ impl View {
 }
 
 impl Gallery {
-    pub(crate) fn release(&mut self, cx: &mut gpui::App) {
+    pub(crate) fn new(draws: Draws, cx: &mut Context<Self>) -> Self {
+        cx.on_release(|this, cx| this.release(cx)).detach();
+        Self {
+            inputs: Inputs {
+                controls: Controls {
+                    sink: sink(cx),
+                    ..Default::default()
+                },
+                ..Default::default()
+            },
+            draws,
+            ..Default::default()
+        }
+    }
+    pub(crate) fn sink(&self) -> Sink {
+        self.inputs.controls.sink.clone()
+    }
+    pub(crate) fn generation(&self) -> u64 {
+        self.generation
+    }
+    /// `drawing` says the window is mid-draw, when GPUI ignores a notify.
+    pub(crate) fn accept(&mut self, next: Inputs, drawing: bool, cx: &mut Context<Self>) {
+        if self.inputs == next {
+            return;
+        }
+        let previous = std::mem::replace(&mut self.inputs, next);
+        if !self.inputs.full {
+            self.bar = None;
+        }
+        if !drawing {
+            cx.notify();
+            return;
+        }
+        // A new width also moves the pane's bounds, which already redraws it in this frame.
+        let resized = Inputs {
+            width: self.inputs.width,
+            ..previous
+        };
+        if self.inputs != resized {
+            let pane = cx.weak_entity();
+            cx.defer(move |cx| {
+                let _ = pane.update(cx, |_, cx| cx.notify());
+            });
+        }
+    }
+    fn release(&mut self, cx: &mut App) {
         self.operation = None;
         self.prune(|_| false, cx);
     }
-    fn prune(&mut self, keep: impl Fn((i32, bool)) -> bool, cx: &mut gpui::App) {
+    fn prune(&mut self, keep: impl Fn((i32, bool)) -> bool, cx: &mut App) {
         self.jobs.retain(|&key, job| {
             if keep(key) {
                 true
@@ -94,7 +154,7 @@ impl Gallery {
             false
         });
     }
-    fn select(&mut self, index: i32, cx: &mut Context<Workbench>) {
+    fn select(&mut self, index: i32, cx: &mut Context<Self>) {
         self.generation += 1;
         self.operation = None;
         self.copied = None;
@@ -103,84 +163,88 @@ impl Gallery {
         self.index = index;
         let all = self.all;
         self.prune(|(i, thumb)| if thumb { all } else { i == index }, cx);
+        cx.notify();
     }
     fn current(&self) -> Option<&media::Loaded> {
         self.images.get(&(self.index, false))
     }
-    fn close_full(&mut self) {
-        if let Some(full) = self.full.take() {
-            self.restore_window = full.restore_window;
-            self.focused = full.previous_focus;
-        }
-    }
-    pub(crate) fn fullscreen(&self) -> bool {
-        self.full.is_some()
-    }
-    pub(crate) fn restore(&mut self, window: &mut Window) {
-        if std::mem::take(&mut self.restore_window) && window.is_fullscreen() {
-            window.toggle_fullscreen()
-        }
-    }
-}
 
-impl Workbench {
-    pub(crate) fn reconcile_gallery(&mut self, next: &View, cx: &mut Context<Self>) {
-        let old = self.view.gallery_doc();
-        let new = next
+    /// Returns whether a different gallery, or none, replaced this one.
+    pub(crate) fn reconcile(&mut self, old: &View, next: &View, cx: &mut Context<Self>) -> bool {
+        // A cached gallery would not otherwise retry the images it had no connection for.
+        if self.rpc.is_some() != next.rpc.is_some() {
+            cx.notify();
+        }
+        self.rpc.clone_from(&next.rpc);
+        let before = old.gallery_doc();
+        let doc = next
             .gallery_doc()
             .filter(|_| matches!(next.status, State::Connected));
-        if old.is_none() && new.is_none() {
-            return;
+        let shown = Shown {
+            doc: doc.cloned(),
+            error: next
+                .selected_tab()
+                .and_then(|id| next.document_errors.get(id))
+                .cloned(),
+        };
+        if self.shown != shown {
+            self.shown = shown;
+            cx.notify();
         }
-        let g = &mut self.gallery;
-        let same = self.view.epoch == next.epoch
-            && self.view.instance == next.instance
-            && self.view.chrome.slug == next.chrome.slug
-            && self.view.selection == next.selection
-            && self.view.selected_tab() == next.selected_tab()
-            && old
-                .zip(new)
+        if before.is_none() && doc.is_none() {
+            return false;
+        }
+        let same = old.epoch == next.epoch
+            && old.instance == next.instance
+            && old.chrome.slug == next.chrome.slug
+            && old.selection == next.selection
+            && old.selected_tab() == next.selected_tab()
+            && before
+                .zip(doc)
                 .is_some_and(|(a, b)| a.assets[0].url == b.assets[0].url);
         if !same {
-            g.close_full();
-            g.release(cx);
-            *g = Gallery {
-                generation: g.generation + 1,
-                restore_window: g.restore_window,
+            self.release(cx);
+            *self = Self {
+                inputs: self.inputs.clone(),
+                shown: self.shown.clone(),
+                rpc: self.rpc.clone(),
+                draws: self.draws.clone(),
+                generation: self.generation + 1,
                 ..Default::default()
             };
+            cx.notify();
         }
-        let mut failed = false;
-        if let Some(doc) = new {
+        if let Some(doc) = doc {
+            let mut failed = false;
             if let Some((request, ok)) = next.gallery_reply
-                && g.pending == Some(request)
+                && self.pending == Some(request)
             {
-                g.pending = None;
+                self.pending = None;
                 failed = !ok;
+                cx.notify();
             }
-            if g.pending.is_none()
-                && (g.index != doc.current_index || old.is_some_and(|o| o.revision != doc.revision))
+            if self.pending.is_none()
+                && (self.index != doc.current_index
+                    || before.is_some_and(|old| old.revision != doc.revision))
             {
-                g.select(doc.current_index, cx);
+                self.select(doc.current_index, cx);
             }
             if failed {
-                g.error = Some("Couldn’t change the gallery selection.")
+                self.error = Some(REFUSED)
             }
         }
-        if matches!(self.popup,Some(Popup::Gallery(stamp)) if stamp!=g.generation) {
-            self.popup = None
-        }
+        !same
     }
 
     fn fetch_image(&mut self, index: i32, thumb: bool, cx: &mut Context<Self>) {
         let slot = (index, thumb);
-        if self.gallery.images.contains_key(&slot) || self.gallery.jobs.contains_key(&slot) {
+        if self.images.contains_key(&slot) || self.jobs.contains_key(&slot) {
             return;
         }
-        let Some(doc) = self.view.gallery_doc() else {
+        let Some(doc) = &self.shown.doc else {
             return;
         };
-        let Some(rpc) = self.view.rpc.as_ref() else {
+        let Some(rpc) = &self.rpc else {
             return;
         };
         let item = doc.assets[index as usize - 1].clone();
@@ -189,12 +253,11 @@ impl Workbench {
         let job = rpc.dispatch(cx, move |rpc| media::load(rpc, asset, item, thumb), {
             let id = id.clone();
             move |this, result, _| {
-                let g = &mut this.gallery;
-                if g.jobs.get(&slot).map(|h| h.id()).as_ref() != id.get() {
+                if this.jobs.get(&slot).map(|h| h.id()).as_ref() != id.get() {
                     return;
                 }
-                g.jobs.remove(&slot);
-                g.images.insert(
+                this.jobs.remove(&slot);
+                this.images.insert(
                     slot,
                     result.unwrap_or_else(|_| media::Loaded {
                         version: Vec::new(),
@@ -204,159 +267,105 @@ impl Workbench {
             }
         });
         id.set(job.id()).unwrap();
-        self.gallery.jobs.insert(slot, job);
+        self.jobs.insert(slot, job);
     }
-    fn gallery_intent(&self, op: Op) -> Intent {
-        Intent::Gallery(self.gallery.generation, op)
-    }
-    pub(crate) fn gallery_enabled(&self, stamp: u64, op: Op) -> bool {
-        let g = &self.gallery;
-        let Some(doc) = self
-            .view
-            .gallery_doc()
-            .filter(|_| g.generation == stamp && g.index > 0)
-        else {
+
+    /// The caller supplies the document and full-screen state, because a press must be judged
+    /// against the window's live values and a drawing against the pushed ones.
+    pub(crate) fn enabled(
+        &self,
+        doc: Option<&v1::Document>,
+        full: bool,
+        stamp: u64,
+        op: Op,
+    ) -> bool {
+        let Some(doc) = doc.filter(|_| self.generation == stamp && self.index > 0) else {
             return false;
         };
-        let item = &doc.assets[g.index as usize - 1];
+        let item = &doc.assets[self.index as usize - 1];
         let count = doc.assets.len() as i32;
         use Op::*;
         match op {
-            Step(n) => (1..=count).contains(&(g.index + n)),
-            Choose(i) => g.all && (1..=count).contains(&i),
+            Step(n) => (1..=count).contains(&(self.index + n)),
+            Choose(i) => self.all && (1..=count).contains(&i),
             Full => {
-                !g.fullscreen()
-                    && g.current()
+                !full
+                    && self
+                        .current()
                         .is_some_and(|a| matches!(a.content, Ok(Some(_))))
             }
-            Leave => g.fullscreen(),
-            All(_) => !g.fullscreen(),
-            _ => g.file_enabled(item, op),
+            Leave => full,
+            All(_) => !full,
+            _ => self.file_enabled(item, op),
         }
     }
+    fn bind(&self, control: Control, op: Op) -> ui::Action {
+        let doc = self.shown.doc.as_deref();
+        self.inputs.controls.bind(
+            control,
+            Intent::Gallery(self.generation, op),
+            self.enabled(doc, self.inputs.full, self.generation, op),
+        )
+    }
 
-    pub(crate) fn gallery_action(&mut self, op: Op, window: &mut Window, cx: &mut Context<Self>) {
-        self.popup = None;
-        let g = &mut self.gallery;
+    /// `send` queues a selection by index, gallery token and request, and reports whether it fitted.
+    pub(crate) fn act(
+        &mut self,
+        op: Op,
+        root: &str,
+        slug: &str,
+        send: impl FnOnce(i32, String, u64) -> bool,
+        cx: &mut Context<Self>,
+    ) {
         match op {
-            Op::Full => {
-                let restore_window = !window.is_fullscreen() && window.window_controls().fullscreen;
-                if restore_window {
-                    window.toggle_fullscreen()
-                }
-                g.full = Some(Full {
-                    restore_window,
-                    previous_focus: g.focused,
-                    timer: None,
-                });
-                g.focused = true;
-                self.wake_gallery(cx);
-            }
-            Op::Leave => {
-                g.close_full();
-                g.restore(window);
-                self.focus.focus(window, cx);
-                self.navigating = false;
-            }
+            Op::Full => self.wake(cx),
+            Op::Leave => (),
             Op::All(all) => {
-                g.focused = true;
-                g.all = all;
+                self.all = all;
                 if !all {
-                    g.prune(|(_, thumb)| !thumb, cx);
+                    self.prune(|(_, thumb)| !thumb, cx);
                 }
-                g.reveal = true;
+                self.reveal = true;
             }
             Op::Step(_) | Op::Choose(_) => {
                 let index = match op {
-                    Op::Step(delta) => g.index + delta,
+                    Op::Step(delta) => self.index + delta,
                     Op::Choose(i) => {
-                        g.all = false;
-                        g.prune(|(_, thumb)| !thumb, cx);
+                        self.all = false;
+                        self.prune(|(_, thumb)| !thumb, cx);
                         i
                     }
                     _ => unreachable!(),
                 };
-                g.focused = true;
-                if index != g.index {
-                    let doc = self.view.gallery_doc().unwrap();
-                    let action = Action::FocusAsset {
-                        id: self.view.selected_tab().unwrap().into(),
-                        index,
-                        token: media::token(doc).unwrap().into(),
-                        request: g.generation + 1,
-                    };
-                    if self.commands.send(&self.view, action) {
-                        g.select(index, cx);
-                        g.pending = Some(g.generation);
+                if index != self.index {
+                    let doc = self.shown.doc.as_ref().unwrap();
+                    let token = media::token(doc).unwrap().to_owned();
+                    if send(index, token, self.generation + 1) {
+                        self.select(index, cx);
+                        self.pending = Some(self.generation);
                     } else {
-                        g.error = Some("Couldn’t change the gallery selection.")
+                        self.error = Some(REFUSED)
                     }
                 }
             }
-            _ => self.gallery_file(op, cx),
+            _ => self.file(op, root, slug, cx),
         }
         cx.notify();
     }
 
-    fn wake_gallery(&mut self, cx: &mut Context<Self>) {
-        if let Some(full) = self.gallery.full.as_mut() {
-            if full.timer.is_none() {
-                cx.notify()
-            }
-            full.timer = Some(cx.spawn(async move |this, cx| {
-                cx.background_executor()
-                    .timer(Duration::from_millis(2500))
-                    .await;
-                let _ = this.update(cx, |this, cx| {
-                    if let Some(full) = this.gallery.full.as_mut() {
-                        full.timer = None;
-                        cx.notify();
-                    }
-                });
-            }));
+    fn wake(&mut self, cx: &mut Context<Self>) {
+        if self.bar.is_none() {
+            cx.notify()
         }
-    }
-
-    pub(crate) fn gallery_key(
-        &mut self,
-        stroke: &gpui::Keystroke,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) -> bool {
-        if self.layer() != Layer::Workbench
-            || self.searching()
-            || !self.gallery.focused
-            || (!self.gallery.fullscreen() && self.navigating)
-        {
-            return false;
-        }
-        let key = stroke.key.as_str();
-        if key == "menu" || key == "f10" && stroke.modifiers.shift {
-            self.context_menu(
-                window.mouse_position(),
-                Popup::Gallery(self.gallery.generation),
-                window,
-                cx,
-            );
-            self.menu_focus.enter(window, cx);
-            return true;
-        }
-        if stroke.modifiers.modified() {
-            return false;
-        }
-        let op = match key {
-            "left" => Op::Step(-1),
-            "right" => Op::Step(1),
-            "escape" if self.gallery.fullscreen() => Op::Leave,
-            "escape" => {
-                self.gallery.focused = false;
+        self.bar = Some(cx.spawn(async move |this, cx| {
+            cx.background_executor()
+                .timer(Duration::from_millis(2500))
+                .await;
+            let _ = this.update(cx, |this, cx| {
+                this.bar = None;
                 cx.notify();
-                return true;
-            }
-            _ => return false,
-        };
-        self.run(self.gallery_intent(op), window, cx);
-        true
+            });
+        }));
     }
 }
 
@@ -364,9 +373,12 @@ impl Workbench {
 fn gallery_fullscreen_wakes_on_motion_preserves_rapid_steps_and_discards_closed_jobs(
     cx: &mut gpui::TestAppContext,
 ) {
-    use crate::session::{Mode, channels};
+    use crate::{
+        session::{Mode, channels},
+        window::{Keyboard, Workbench},
+    };
     use gpui::{point, px};
-    use std::{path::PathBuf, sync::Arc};
+    use std::path::PathBuf;
     let (commands, _, _task) = channels(PathBuf::new().into(), Mode::Fixture);
     let mut view = View {
         status: State::Connected,
@@ -399,9 +411,10 @@ fn gallery_fullscreen_wakes_on_motion_preserves_rapid_steps_and_discards_closed_
     );
     let (sender, updates) = tokio::sync::watch::channel(Arc::new(view));
     let (root, cx) = cx.add_window_view(|window, cx| Workbench::new(commands, updates, window, cx));
-    root.update(cx, |this, cx| {
+    let gallery = root.read_with(cx, |w, _| w.gallery.clone());
+    gallery.update(cx, |this, cx| {
         let frame = image::Frame::new(image::RgbaImage::new(8, 4));
-        this.gallery.images.insert(
+        this.images.insert(
             (1, false),
             media::Loaded {
                 version: vec![1],
@@ -421,28 +434,280 @@ fn gallery_fullscreen_wakes_on_motion_preserves_rapid_steps_and_discards_closed_
     draw(cx);
     assert!(cx.debug_bounds("gallery-bar").is_none());
     cx.simulate_keystrokes("right right right");
-    assert_eq!(root.read_with(cx, |w, _| w.gallery.index), 3);
-    let pending = root.read_with(cx, |w, _| w.gallery.pending.unwrap());
+    assert_eq!(gallery.read_with(cx, |g, _| g.index), 3);
+    let pending = gallery.read_with(cx, |g, _| g.pending.unwrap());
     sender.send_modify(|v| Arc::make_mut(v).gallery_reply = Some((pending - 1, false)));
     cx.run_until_parked();
-    assert_eq!(root.read_with(cx, |w, _| w.gallery.index), 3);
+    assert_eq!(gallery.read_with(cx, |g, _| g.index), 3);
     cx.simulate_mouse_move(point(px(300.), px(270.)), None, Default::default());
     draw(cx);
     assert!(cx.debug_bounds("gallery-bar").is_some());
     cx.simulate_keystrokes("escape");
-    assert!(!root.read_with(cx, |w, _| w.gallery.fullscreen() || w.gallery.focused));
+    assert!(!root.read_with(cx, |w, _| w.gallery_full.is_some()
+        || w.keyboard == Keyboard::Gallery));
     sender.send_modify(|v| Arc::make_mut(v).gallery_reply = Some((pending, false)));
     cx.run_until_parked();
-    assert_eq!(root.read_with(cx, |w, _| w.gallery.index), 1);
+    assert_eq!(gallery.read_with(cx, |g, _| g.index), 1);
     let runtime = tokio::runtime::Builder::new_current_thread()
         .build()
         .unwrap();
     let job = runtime.spawn(std::future::pending::<()>());
-    root.update(cx, |w, _| {
-        w.gallery.jobs.insert((1, false), job.abort_handle());
+    gallery.update(cx, |g, _| {
+        g.jobs.insert((1, false), job.abort_handle());
     });
     sender.send_modify(|v| Arc::make_mut(v).surfaces.tabs.clear());
     cx.run_until_parked();
     runtime.block_on(tokio::task::yield_now());
     assert!(job.is_finished());
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{
+        commands::Popup,
+        session::{ChoiceResult, Mode, channels},
+        terminal::{Size, Terminal},
+        window::{DrawCounts, Workbench},
+    };
+    use gpui::{Entity, TestAppContext, VisualTestContext};
+    use std::path::PathBuf;
+    use tokio::sync::watch;
+
+    struct Fixture {
+        root: Entity<Workbench>,
+        gallery: Entity<Gallery>,
+        views: watch::Sender<Arc<View>>,
+        provider: Terminal,
+    }
+
+    impl Fixture {
+        fn open(cx: &mut TestAppContext) -> (Self, &mut VisualTestContext) {
+            let (commands, _, _) = channels(PathBuf::new().into(), Mode::Fixture);
+            let provider = Terminal::new("provider".into(), "one".into(), Size::default());
+            let mut view = View {
+                status: State::Connected,
+                active: "provider".into(),
+                panes: vec![provider.pane.clone()],
+                ..Default::default()
+            };
+            view.chrome.slug = "first".into();
+            view.chrome.terminal = "provider".into();
+            view.chrome.sessions.push(v1::SessionRow {
+                slug: "second".into(),
+                ..Default::default()
+            });
+            view.chrome.documents.push(Default::default());
+            view.surfaces.tabs.push(v1::Tab {
+                id: "photos".into(),
+                kind: "document".into(),
+                format: "assets".into(),
+                ..Default::default()
+            });
+            let asset = |i| v1::DocumentAsset {
+                url: format!("/gallery/key/{i}"),
+                source: format!("{i}.png"),
+                kind: "image".into(),
+                ..Default::default()
+            };
+            let photos = v1::Document {
+                format: "assets".into(),
+                current_index: 1,
+                revision: 1,
+                assets: (1..=3).map(asset).collect(),
+                ..Default::default()
+            };
+            view.documents.insert("photos".into(), photos.into());
+            let (views, updates) = watch::channel(Arc::new(view));
+            let (root, cx) =
+                cx.add_window_view(|window, cx| Workbench::new(commands, updates, window, cx));
+            let gallery = root.read_with(cx, |w, _| w.gallery.clone());
+            let mut this = Self {
+                root,
+                gallery,
+                views,
+                provider,
+            };
+            this.output(cx);
+            this.output(cx);
+            (this, cx)
+        }
+        fn change(&self, cx: &mut VisualTestContext, change: impl FnOnce(&mut View)) {
+            self.views.send_modify(|v| change(Arc::make_mut(v)));
+            cx.run_until_parked();
+        }
+        fn output(&mut self, cx: &mut VisualTestContext) {
+            self.provider.output(&v1::TerminalOutput {
+                terminal_id: "provider".into(),
+                lifetime: "one".into(),
+                replay: self.provider.next.is_none(),
+                offset: self.provider.next.unwrap_or_default(),
+                data: b"qrouton".to_vec(),
+                ..Default::default()
+            });
+            let latest = self.views.borrow().clone();
+            self.views.send_replace(latest);
+            cx.run_until_parked();
+        }
+        fn run(&self, op: Op, cx: &mut VisualTestContext) {
+            self.root.update_in(cx, |w, window, cx| {
+                let generation = w.gallery.read(cx).generation;
+                w.run(Intent::Gallery(generation, op), window, cx)
+            });
+            cx.run_until_parked();
+        }
+        fn enter_full_screen(&self, cx: &mut VisualTestContext) {
+            self.gallery.update(cx, |g, _| {
+                let frame = image::Frame::new(image::RgbaImage::new(8, 4));
+                g.images.insert(
+                    (1, false),
+                    media::Loaded {
+                        version: vec![1],
+                        content: Ok(Some(Arc::new(gpui::RenderImage::new([frame])))),
+                    },
+                );
+            });
+            self.run(Op::Full, cx);
+            assert!(self.gallery.read_with(cx, |g, _| g.inputs.full));
+        }
+        fn popup(&self, popup: Option<Popup>, cx: &mut VisualTestContext) {
+            self.root.update(cx, |w, cx| {
+                w.popup = popup;
+                cx.notify();
+            });
+            cx.run_until_parked();
+        }
+        fn draws(&self, cx: &mut VisualTestContext) -> DrawCounts {
+            self.root.read_with(cx, |w, _| w.draw_counts())
+        }
+    }
+
+    #[gpui::test]
+    fn terminal_output_draws_the_grid_and_leaves_an_open_gallery_cached(cx: &mut TestAppContext) {
+        let (mut f, cx) = Fixture::open(cx);
+        for all in [false, true] {
+            f.run(Op::All(all), cx);
+            let start = f.draws(cx);
+            f.output(cx);
+            let end = f.draws(cx);
+            assert_eq!(end.terminals, start.terminals + 1);
+            assert_eq!(end.gallery, start.gallery, "all={all}");
+        }
+    }
+
+    #[gpui::test]
+    fn an_unrelated_snapshot_leaves_a_full_screen_gallery_cached(cx: &mut TestAppContext) {
+        let (f, cx) = Fixture::open(cx);
+        f.enter_full_screen(cx);
+        let start = f.draws(cx);
+        f.change(cx, |v| v.chrome.sessions[0].name = "renamed".into());
+        let end = f.draws(cx);
+        assert_eq!(end.root, start.root + 1);
+        assert_eq!(end.gallery, start.gallery);
+    }
+
+    // A cached pane would vanish from the accessibility tree on the next frame.
+    #[gpui::test]
+    fn accessibility_draws_the_gallery_once_for_each_terminal_wake(cx: &mut TestAppContext) {
+        let (mut f, cx) = Fixture::open(cx);
+        cx.simulate_accessibility_activation();
+        f.output(cx);
+        for _ in 0..2 {
+            let start = f.draws(cx);
+            f.output(cx);
+            assert_eq!(f.draws(cx).gallery, start.gallery + 1);
+        }
+    }
+
+    // In full screen a new scale leaves the pane's bounds alone, so only the pushed value redraws it.
+    #[gpui::test]
+    fn a_popup_and_a_new_scale_each_redraw_the_gallery(cx: &mut TestAppContext) {
+        let (f, cx) = Fixture::open(cx);
+        let start = f.draws(cx).gallery;
+        f.popup(Some(Popup::App), cx);
+        assert_eq!(f.draws(cx).gallery, start + 1);
+        f.popup(None, cx);
+        assert_eq!(f.draws(cx).gallery, start + 2);
+        f.enter_full_screen(cx);
+        let start = f.draws(cx).gallery;
+        f.change(cx, |v| v.ui_scale = Some(150));
+        assert_eq!(f.draws(cx).gallery, start + 1);
+    }
+
+    #[gpui::test]
+    fn a_finished_image_redraws_the_gallery_without_notifying_the_window(cx: &mut TestAppContext) {
+        use std::{cell::Cell, rc::Rc};
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .unwrap();
+        let (f, cx) = Fixture::open(cx);
+        f.change(cx, |v| v.rpc = Some(Rpc::unreachable(&runtime)));
+        let slot = (1, false);
+        let finished = (0..5000).any(|_| {
+            runtime.block_on(async { tokio::time::sleep(Duration::from_millis(1)).await });
+            f.gallery.read_with(cx, |g, _| g.jobs[&slot].is_finished())
+        });
+        assert!(finished);
+        let notified = Rc::new(Cell::new(0));
+        let count = notified.clone();
+        let _observe =
+            cx.update(|_, cx| cx.observe(&f.root, move |_, _| count.set(count.get() + 1)));
+        let start = f.draws(cx).gallery;
+        cx.run_until_parked();
+        assert!(f.gallery.read_with(cx, |g, _| g.images.contains_key(&slot)));
+        assert_eq!(f.draws(cx).gallery, start + 1);
+        assert_eq!(notified.get(), 0);
+    }
+
+    // The window closes an emptied menu while drawing, when GPUI ignores a notify.
+    #[gpui::test]
+    fn a_menu_closed_during_a_draw_leaves_the_gallery_with_live_controls(cx: &mut TestAppContext) {
+        let (f, cx) = Fixture::open(cx);
+        f.popup(Some(Popup::Docs(None)), cx);
+        assert!(!f.gallery.read_with(cx, |g, _| g.inputs.controls.top));
+        f.change(cx, |v| v.chrome.documents.clear());
+        assert!(f.root.read_with(cx, |w, _| w.popup.is_none()));
+        let all = cx.debug_bounds("plain-document").unwrap().center();
+        cx.simulate_click(all, Default::default());
+        assert!(f.gallery.read_with(cx, |g, _| g.all));
+    }
+
+    // Full screen hides the rejection notice, whose height would redraw the gallery anyway.
+    #[gpui::test]
+    fn a_rejected_session_switch_leaves_the_gallery_with_live_controls(cx: &mut TestAppContext) {
+        let (f, cx) = Fixture::open(cx);
+        f.enter_full_screen(cx);
+        f.root.update(cx, |w, cx| w.choose("second".into(), cx));
+        cx.run_until_parked();
+        assert!(f.gallery.read_with(cx, |g, _| g.inputs.controls.switching));
+        let selection = f.root.read_with(cx, |w, _| w.view.selection);
+        f.change(cx, |v| {
+            v.selection = selection;
+            v.choice = Some(ChoiceResult::Rejected("busy".into()));
+        });
+        let close = cx.debug_bounds("gallery-close").unwrap().center();
+        cx.simulate_click(close, Default::default());
+        assert!(f.root.read_with(cx, |w, _| w.gallery_full.is_none()));
+    }
+
+    #[gpui::test]
+    fn a_press_delivered_after_the_selection_changed_does_nothing(cx: &mut TestAppContext) {
+        let (f, cx) = Fixture::open(cx);
+        for (changed, all) in [(1, false), (0, true)] {
+            cx.update(|_, cx| {
+                f.gallery.update(cx, |g, cx| {
+                    cx.emit(Event::Press {
+                        stamp: g.inputs.controls.stamp.clone(),
+                        editor: None,
+                        intent: Intent::Gallery(g.generation, Op::All(true)),
+                        keyboard: false,
+                    })
+                });
+                f.root.update(cx, |w, _| w.view.selection += changed);
+            });
+            assert_eq!(f.gallery.read_with(cx, |g, _| g.all), all);
+            f.root.update(cx, |w, _| w.view.selection -= changed);
+        }
+    }
 }

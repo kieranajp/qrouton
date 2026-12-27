@@ -14,6 +14,7 @@ pub mod input;
 mod markdown;
 pub mod motion;
 pub mod overview;
+mod pane;
 mod picker;
 pub mod platform;
 pub mod session;
