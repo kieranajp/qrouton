@@ -17,7 +17,6 @@ import (
 	qroutonv1 "github.com/kieranajp/qrouton/internal/api/gen/qrouton/v1"
 	"github.com/kieranajp/qrouton/internal/config"
 	"github.com/kieranajp/qrouton/internal/core"
-	"github.com/kieranajp/qrouton/internal/environ"
 	"github.com/kieranajp/qrouton/internal/launch"
 	"github.com/kieranajp/qrouton/internal/service"
 	"github.com/kieranajp/qrouton/internal/workbench"
@@ -917,18 +916,20 @@ func TestDesktopLaunchGivesUpOnAServiceThatNeverSettles(t *testing.T) {
 func TestManagedDaemonAnswersBeforeSystemdEndsIt(t *testing.T) {
 	h, s := newManagedHost(t)
 	h.succeeds(t, possessEnableName)
-	first := serving(t)
-	s.set(func() { s.version = "2.0.0" })
-	bin, _ := os.Executable()
-	answer, err := workbench.Launch(t.Context(), first.Socket, workbench.LaunchRequest{Build: "2.0.0", Protocol: api.ProtocolVersion, Bin: bin, Env: environ.Environ(), Waits: true})
-	if err != nil || !answer.Replaced || !answer.Managed {
-		t.Fatalf("the launch got %+v, %v", answer, err)
-	}
-	if err := service.Start(t.Context()); err != nil {
-		t.Fatal(err)
-	}
-	if d := serving(t); d.Socket == first.Socket || workbench.Answered(first.Socket) {
-		t.Fatalf("waiting for the restart returned with %+v serving", d)
+	// A daemon that did not wait would still win this race now and then.
+	for _, build := range []string{"2.0.0", "3.0.0", "4.0.0", "5.0.0"} {
+		first := serving(t)
+		s.set(func() { s.version = build })
+		answer, err := workbench.Launch(t.Context(), first.Socket, workbench.LaunchRequest{Build: build, Protocol: api.ProtocolVersion, Bin: h.ports.bin, Env: os.Environ(), Waits: true})
+		if err != nil || !answer.Replaced || !answer.Managed {
+			t.Fatalf("the launch of %s got %+v, %v", build, answer, err)
+		}
+		if err := service.Start(t.Context()); err != nil {
+			t.Fatal(err)
+		}
+		if d := serving(t); d.Socket == first.Socket || workbench.Answered(first.Socket) {
+			t.Fatalf("waiting for the restart returned with %+v serving", d)
+		}
 	}
 }
 
