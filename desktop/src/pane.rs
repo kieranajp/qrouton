@@ -252,8 +252,8 @@ impl Workbench {
                         id: id.clone(),
                         split: self.comparing(),
                     }),
-                    MenuTarget::Image(page, line) => page
-                        .current(self)
+                    MenuTarget::Image(page, line) => self
+                        .shows_page(page, cx)
                         .then(|| Popup::Image(page.clone(), *line)),
                     MenuTarget::Field => {
                         self.focus.focus(window, cx);
@@ -262,8 +262,8 @@ impl Workbench {
                         }
                         return;
                     }
-                    MenuTarget::Link(page, url, path) => page
-                        .current(self)
+                    MenuTarget::Link(page, url, path) => self
+                        .shows_page(page, cx)
                         .then(|| Popup::Link(page.clone(), url.clone(), path.clone())),
                 };
                 if let Some(popup) = popup.filter(|_| live) {
@@ -280,7 +280,7 @@ impl Workbench {
             } => {
                 if self.layer() == Layer::Workbench
                     && *stamp == Stamp::new(&self.view)
-                    && page.current(self)
+                    && self.shows_page(page, cx)
                 {
                     self.run(intent.clone(), window, cx);
                 }

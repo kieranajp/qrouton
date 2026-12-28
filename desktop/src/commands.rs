@@ -255,7 +255,7 @@ impl Workbench {
                 .iter()
                 .map(|r| {
                     SubmenuKind::Repository(
-                        crate::overview::repository_key(&self.view.chrome.repository_documents, r)
+                        crate::documents::repository_key(&self.view.chrome.repository_documents, r)
                             .into(),
                     )
                 })
@@ -369,22 +369,6 @@ impl Workbench {
             editor: intent.edits().then_some(self.editor_generation),
             dialog: self.confirm.as_ref().map(|d| d.keep.clone()),
         };
-        let overview;
-        let scroll = match (&layer, &intent) {
-            (Layer::Menu, _) => Some(child.map_or(&self.menu_scroll, |c| &c.scroll)),
-            (
-                Layer::Workbench,
-                Intent::Session(_, crate::session_menu::Operation::Add)
-                | Intent::Brief
-                | Intent::Preview(..)
-                | Intent::Agent(..)
-                | Intent::Open(_),
-            ) => {
-                overview = self.overview.read();
-                Some(&overview.scroll)
-            }
-            _ => None,
-        };
         let action = control.on_activate(cx.listener(
             move |this, event: &gpui::ClickEvent, window, cx| {
                 let intent = if layer == Layer::Confirm && ui::safe_enter(event) {
@@ -403,8 +387,8 @@ impl Workbench {
                 }
             },
         ));
-        if let Some(handle) = scroll {
-            action.reveal(handle)
+        if layer == Layer::Menu {
+            action.reveal(child.map_or(&self.menu_scroll, |c| &c.scroll))
         } else {
             action
         }
@@ -637,7 +621,7 @@ impl Workbench {
                         .is_some_and(|other| !other.pinned && &other.id != id)
             }
             Preview(rev, expanded) => {
-                let model = self.overview.read();
+                let model = &self.overview.read(cx).summary;
                 view.selected_kind() == "overview"
                     && !model.brief_closed
                     && model.brief.revision == *rev
@@ -645,7 +629,8 @@ impl Workbench {
                     && model.brief.expanded == *expanded
             }
             Agent(rev, _) => {
-                view.selected_kind() == "overview" && *rev == self.overview.read().agents.revision
+                view.selected_kind() == "overview"
+                    && *rev == self.overview.read(cx).summary.agents.revision
             }
             CopyBranch | CopyWorkspace | RevealWorkspace => {
                 matches!(self.popup, Some(Popup::Identity(_)))
@@ -674,7 +659,8 @@ impl Workbench {
             }
             Open(path) => view.has_document(path),
             OpenLink(page, url) => {
-                page.current(self) && (url.starts_with("https://") || url.starts_with("http://"))
+                self.shows_page(page, cx)
+                    && (url.starts_with("https://") || url.starts_with("http://"))
             }
             Find(id) => self.visible_document(id),
             Compare(id) | Copy(id) => {
@@ -682,10 +668,10 @@ impl Workbench {
                     && self.visible_document(id)
             }
             CopyCode(page @ Page::Brief(_), i) => {
-                page.current(self) && self.overview.read().brief.interactive(*i)
+                self.shows_page(page, cx) && self.overview.read(cx).summary.brief.interactive(*i)
             }
             CopyImage(page @ Page::Document(id, _), line) => {
-                page.current(self)
+                self.shows_page(page, cx)
                     && self
                         .view
                         .diagrams
@@ -694,7 +680,7 @@ impl Workbench {
                         .is_some_and(|image| !image.svg.is_empty())
             }
             CopyImage(Page::Brief(_), _) => false,
-            CopyCode(page, _) | CopyAddress(page, _) => page.current(self),
+            CopyCode(page, _) | CopyAddress(page, _) => self.shows_page(page, cx),
             CopyPath(id, path) => {
                 self.visible_document(id) && crate::document::path(&self.view.documents[id]) == path
             }
@@ -816,6 +802,20 @@ impl Workbench {
     pub(crate) fn review_enabled(&self, id: &str, hash: &str, op: &document::Op, cx: &App) -> bool {
         let workspace = &self.reader.read(cx).workspace;
         workspace.review_enabled(&self.scope(id, cx), id, hash, op)
+    }
+    /// Whether a page is on screen with the content it was drawn from.
+    pub(crate) fn shows_page(&self, page: &Page, cx: &App) -> bool {
+        match page {
+            Page::Brief(revision) => {
+                let summary = &self.overview.read(cx).summary;
+                self.view.selected_kind() == "overview"
+                    && !summary.brief_closed
+                    && summary.brief.revision == *revision
+            }
+            Page::Document(id, hash) => {
+                self.visible_document(id) && self.view.documents[id].hash == *hash
+            }
+        }
     }
     fn dismiss_diagram(&self, cx: &mut Context<Self>) -> bool {
         self.view.selected_tab().is_some_and(|id| {
@@ -1089,13 +1089,15 @@ impl Workbench {
                 self.popup = None;
                 self.dispatch(Action::Reorder(id, to), cx);
             }
-            Brief => self
-                .overview
-                .update(|model| model.brief_closed = !model.brief_closed),
-            Preview(_, expanded) => self
-                .overview
-                .update(|model| model.brief.expanded = !expanded),
-            Agent(_, toggle) => self.overview.update(|model| model.agents.toggle(toggle)),
+            Brief => self.overview.update(cx, |pane, cx| {
+                pane.change(cx, |model| model.brief_closed = !model.brief_closed)
+            }),
+            Preview(_, expanded) => self.overview.update(cx, |pane, cx| {
+                pane.change(cx, |model| model.brief.expanded = !expanded)
+            }),
+            Agent(_, toggle) => self.overview.update(cx, |pane, cx| {
+                pane.change(cx, |model| model.agents.toggle(toggle))
+            }),
             Open(path) | RepositoryDocument(_, path) => {
                 self.dismiss(cx);
                 self.dispatch(Action::OpenDocument(path, None), cx);
@@ -1131,7 +1133,8 @@ impl Workbench {
                 let code = match &page {
                     Page::Brief(_) => self
                         .overview
-                        .read()
+                        .read(cx)
+                        .summary
                         .brief
                         .blocks
                         .get(i)

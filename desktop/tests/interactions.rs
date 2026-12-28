@@ -4995,6 +4995,187 @@ fn a_menu_closed_during_a_draw_leaves_the_reader_with_live_controls(cx: &mut Tes
     assert!(root.read_with(cx, |w, _| w.searching()));
 }
 
+fn show_overview(sender: &Views, cx: &mut VisualTestContext) {
+    cx.simulate_resize(gpui::size(gpui::px(1440.), gpui::px(900.)));
+    sender.send_modify(|v| {
+        v.surfaces.tabs.insert(
+            0,
+            Tab {
+                id: "home".into(),
+                kind: "overview".into(),
+                label: "Overview".into(),
+                pinned: true,
+                ..Default::default()
+            },
+        );
+        v.surfaces.selected = "home".into();
+    });
+    cx.run_until_parked();
+}
+
+#[gpui::test]
+fn editing_a_listed_document_redraws_overview_only_when_its_shown_heading_changes(
+    cx: &mut TestAppContext,
+) {
+    let (root, sender, cx) = setup(cx);
+    sender.send_modify(|v| {
+        Arc::make_mut(v.documents.get_mut("plan").unwrap()).source = "plan.md".into();
+        v.chrome.documents.push(qrouton_rpc::v1::SessionDocument {
+            path: "plan.md".into(),
+            name: "plan.md".into(),
+            ..Default::default()
+        });
+    });
+    show_overview(&sender, cx);
+    let edit = |cx: &mut VisualTestContext, text: &str| {
+        let start = root.read_with(cx, |w, _| w.draw_counts());
+        sender.send_modify(|v| {
+            let doc = Arc::make_mut(v.documents.get_mut("plan").unwrap());
+            doc.text = text.into();
+            doc.hash = text.into();
+        });
+        cx.run_until_parked();
+        let end = root.read_with(cx, |w, _| w.draw_counts());
+        assert!(end.root > start.root);
+        end.overview - start.overview
+    };
+    assert!(cx.debug_bounds("document-title-Deployment").is_some());
+    assert_eq!(edit(cx, "# Deployment\n\nNew body"), 0);
+    assert_eq!(edit(cx, "# Rollback\n\nNew body"), 1);
+    assert!(cx.debug_bounds("document-title-Rollback").is_some());
+}
+
+#[gpui::test]
+fn a_document_an_agent_adds_turns_a_brief_link_into_one_that_opens_it(cx: &mut TestAppContext) {
+    let (_, sender, cx) = setup(cx);
+    cx.simulate_accessibility_activation();
+    sender.send_modify(|v| {
+        v.tree.nodes.push(AgentNode {
+            id: "lead".into(),
+            run: "run".into(),
+            ..Default::default()
+        });
+        v.chrome.session_brief = Some(qrouton_rpc::v1::SessionBrief {
+            text: "[Spec](../spec.md)".into(),
+            ..Default::default()
+        });
+    });
+    show_overview(&sender, cx);
+    let link = |cx: &mut VisualTestContext| {
+        let t = tree(cx);
+        let line = accessible(&t, "Paragraph", "Spec");
+        line["description"].as_str().unwrap().to_owned()
+    };
+    assert_eq!(link(cx), "Copy link address · ../spec.md");
+    assert!(cx.debug_bounds("reference-mark-0").is_none());
+    sender.send_modify(|v| {
+        v.tree.nodes[0]
+            .documents
+            .push(qrouton_rpc::v1::SessionDocument {
+                path: "spec.md".into(),
+                ..Default::default()
+            })
+    });
+    cx.run_until_parked();
+    assert_eq!(link(cx), "Open document · ../spec.md");
+    assert!(cx.debug_bounds("reference-mark-0").is_some());
+}
+
+// The menu opens after the press, so the press itself must not move focus.
+#[gpui::test]
+fn closing_a_brief_link_menu_returns_focus_to_the_control_that_had_it(cx: &mut TestAppContext) {
+    let (_, sender, cx) = setup(cx);
+    cx.simulate_accessibility_activation();
+    sender.send_modify(|v| {
+        v.chrome.session_brief = Some(qrouton_rpc::v1::SessionBrief {
+            text: "[A link](https://one.example)".into(),
+            ..Default::default()
+        })
+    });
+    show_overview(&sender, cx);
+    cx.simulate_keystrokes("f6");
+    tab_to(cx, "Session brief");
+    let line = cx.debug_bounds("brief-line-0").unwrap();
+    let at = gpui::point(line.left() + gpui::px(8.), line.center().y);
+    cx.simulate_mouse_down(at, gpui::MouseButton::Right, Default::default());
+    cx.simulate_mouse_up(at, gpui::MouseButton::Right, Default::default());
+    accessible(&tree(cx), "MenuItem", "Copy link");
+    cx.simulate_keystrokes("escape");
+    assert_eq!(focused(cx), "Session brief");
+}
+
+// A pane left with the old selection would have every press refused as stale.
+#[gpui::test]
+fn overview_controls_work_after_the_selection_changes(cx: &mut TestAppContext) {
+    let (_, sender, cx) = setup(cx);
+    sender.send_modify(|v| {
+        v.chrome.session_brief = Some(qrouton_rpc::v1::SessionBrief {
+            text: "Brief".into(),
+            ..Default::default()
+        })
+    });
+    show_overview(&sender, cx);
+    sender.send_modify(|v| v.selection += 1);
+    cx.run_until_parked();
+    assert!(cx.debug_bounds("brief-line-0").is_some());
+    click(cx, "brief");
+    cx.run_until_parked();
+    assert!(cx.debug_bounds("brief-line-0").is_none());
+}
+
+#[gpui::test]
+fn keyboard_focus_scrolls_overview_to_a_document_below_the_fold(cx: &mut TestAppContext) {
+    let (_, sender, cx) = setup(cx);
+    cx.simulate_accessibility_activation();
+    sender.send_modify(|v| {
+        v.chrome.documents = (1..=40)
+            .map(|i| qrouton_rpc::v1::SessionDocument {
+                title: format!("Plan {i}"),
+                path: format!("plan-{i}"),
+                ..Default::default()
+            })
+            .collect()
+    });
+    show_overview(&sender, cx);
+    let bottom = gpui::px(900.);
+    assert!(cx.debug_bounds("document-plan-40").unwrap().top() > bottom);
+    cx.simulate_keystrokes("f6");
+    tab_to(cx, "Plan 40");
+    tree(cx);
+    let last = cx.debug_bounds("document-plan-40").unwrap();
+    assert!(last.top() > gpui::px(0.) && last.bottom() <= bottom);
+}
+
+// The window closes an emptied menu while drawing, when GPUI ignores a notify.
+#[gpui::test]
+fn a_menu_closed_during_a_draw_leaves_overview_with_live_controls(cx: &mut TestAppContext) {
+    let (_, sender, cx) = setup(cx);
+    sender.send_modify(|v| {
+        v.chrome.session_brief = Some(qrouton_rpc::v1::SessionBrief {
+            text: "Brief".into(),
+            ..Default::default()
+        });
+        v.surfaces.tabs = (0..12)
+            .map(|i| Tab {
+                id: format!("job-{i}"),
+                kind: "terminal".into(),
+                label: format!("Job {i}"),
+                ..Default::default()
+            })
+            .collect();
+    });
+    show_overview(&sender, cx);
+    click(cx, "tabs-menu");
+    cx.run_until_parked();
+    assert!(cx.debug_bounds("popover").is_some());
+    sender.send_modify(|v| v.surfaces.tabs.truncate(1));
+    cx.run_until_parked();
+    assert!(cx.debug_bounds("popover").is_none());
+    click(cx, "brief");
+    cx.run_until_parked();
+    assert!(cx.debug_bounds("brief-line-0").is_none());
+}
+
 fn gallery_document() -> Document {
     Document {
         format: "assets".into(),

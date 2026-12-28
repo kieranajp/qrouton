@@ -169,7 +169,7 @@ pub(crate) fn tab_name(view: &View, tab: &qrouton_rpc::v1::Tab) -> TabName {
     let caption = if !tab.command_name.is_empty() {
         one_line(&tab.command_name)
     } else if let Some(meta) = meta {
-        document_title(view, meta)
+        listed_title(view, meta)
     } else {
         document_caption(&one_line(&tab.label), badge)
     };
@@ -189,33 +189,47 @@ pub(crate) fn tab_name(view: &View, tab: &qrouton_rpc::v1::Tab) -> TabName {
     }
 }
 
-pub(crate) fn document_title(view: &View, doc: &qrouton_rpc::v1::SessionDocument) -> String {
-    if !doc.title.is_empty() {
-        return one_line(&doc.title);
+/// The first heading of a loaded document, when its listing has no title to use instead.
+pub(crate) fn loaded_heading(
+    view: &View,
+    doc: &qrouton_rpc::v1::SessionDocument,
+) -> Option<String> {
+    if !doc.title.is_empty() || doc.path.is_empty() {
+        return None;
     }
-    if let Some(loaded) = view
+    let loaded = view
         .documents
         .values()
-        .find(|d| !doc.path.is_empty() && (d.source == doc.path || d.path == doc.path))
-    {
-        let mut lines = loaded
-            .text
-            .lines()
-            .map(str::trim)
-            .skip_while(|line| line.is_empty())
-            .peekable();
-        if lines.peek() == Some(&"---") {
-            lines.next();
-            lines.by_ref().find(|line| *line == "---");
-        }
-        if let Some(title) = lines
-            .find(|line| !line.is_empty())
-            .and_then(|line| line.strip_prefix("# "))
-        {
-            return one_line(title);
-        }
+        .find(|d| d.source == doc.path || d.path == doc.path)?;
+    let mut lines = loaded
+        .text
+        .lines()
+        .map(str::trim)
+        .skip_while(|line| line.is_empty())
+        .peekable();
+    if lines.peek() == Some(&"---") {
+        lines.next();
+        lines.by_ref().find(|line| *line == "---");
     }
-    document_caption(&one_line(&doc.name), &doc.id)
+    let title = lines.find(|line| !line.is_empty())?.strip_prefix("# ")?;
+    Some(one_line(title))
+}
+
+pub(crate) fn document_title(
+    doc: &qrouton_rpc::v1::SessionDocument,
+    heading: Option<&str>,
+) -> String {
+    if !doc.title.is_empty() {
+        one_line(&doc.title)
+    } else if let Some(heading) = heading {
+        heading.to_owned()
+    } else {
+        document_caption(&one_line(&doc.name), &doc.id)
+    }
+}
+
+pub(crate) fn listed_title(view: &View, doc: &qrouton_rpc::v1::SessionDocument) -> String {
+    document_title(doc, loaded_heading(view, doc).as_deref())
 }
 
 pub(crate) fn document_caption(name: &str, badge: &str) -> String {

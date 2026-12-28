@@ -6,6 +6,7 @@ pub mod commands;
 mod dashboard;
 pub mod diagrams;
 pub mod document;
+mod documents;
 pub mod field;
 mod frame;
 mod gallery;

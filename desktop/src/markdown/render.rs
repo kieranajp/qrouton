@@ -2,37 +2,19 @@ use super::*;
 use crate::{
     commands::{Copied, Intent},
     pane::{Controls, Event, LinkTargets, MenuTarget},
-    session::State,
     theme::*,
     ui::{self, Control, Tooltip},
-    window::Workbench,
 };
 use gpui::{
-    AnyElement, App, AvailableSpace, Bounds, ClickEvent, Context, Div, Element, ElementId,
-    GlobalElementId, InspectorElementId, InteractiveText, LayoutId, MouseButton, Pixels, Role,
-    Stateful, StyledText, TextStyle, UnderlineStyle, Window, div, prelude::*, px, rgb, size,
+    AnyElement, App, AvailableSpace, Bounds, ClickEvent, Div, Element, ElementId, GlobalElementId,
+    InspectorElementId, InteractiveText, LayoutId, MouseButton, Pixels, Role, Stateful, StyledText,
+    TextStyle, UnderlineStyle, Window, div, prelude::*, px, rgb, size,
 };
 
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) enum Page {
     Brief(usize),
     Document(String, String),
-}
-
-impl Page {
-    pub fn current(&self, w: &Workbench) -> bool {
-        match self {
-            Self::Brief(n) => {
-                let model = w.overview.read();
-                w.view.selected_kind() == "overview"
-                    && !model.brief_closed
-                    && model.brief.revision == *n
-            }
-            Self::Document(id, hash) => {
-                w.visible_document(id) && w.view.documents[id].hash == *hash
-            }
-        }
-    }
 }
 
 fn listed_link(source: &str, url: &str, listed: impl Fn(&str) -> bool) -> Option<String> {
@@ -174,35 +156,6 @@ pub(crate) struct Sheet<'a> {
 
 /// Lets the owner add behaviour to a cell, and an element that covers its row.
 pub(crate) type Decorate<'a> = &'a dyn Fn(Div, &Rc<Cell>, &Layout) -> (Div, Option<AnyElement>);
-
-impl Workbench {
-    /// Draws a row of the brief, whose pane still belongs to the window.
-    pub(crate) fn page_row(
-        &self,
-        page: Page,
-        i: usize,
-        block: &Block,
-        line: Div,
-        marks: Marks,
-        cx: &Context<Self>,
-    ) -> AnyElement {
-        let window = cx.weak_entity();
-        let controls = self.controls(Rc::new(move |event, w, cx| {
-            let _ = window.update(cx, |this, cx| this.on_pane(&event, w, cx));
-        }));
-        let sheet = Sheet {
-            controls: &controls,
-            links: &self.links,
-            source: ".qrouton/brief.md",
-            copied: self.copied.as_ref().map(|(copied, _)| copied),
-            interactive: self.overview.read().brief.interactive(i),
-            connected: matches!(self.view.status, State::Connected),
-        };
-        page_row(&sheet, page, i, block, line, marks, &|cell, _, _| {
-            (cell, None)
-        })
-    }
-}
 
 pub(crate) fn page_row(
     sheet: &Sheet,

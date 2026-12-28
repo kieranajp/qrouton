@@ -5,6 +5,7 @@ use crate::{
     gallery::{self, Gallery},
     grid::Grids,
     input::Composition,
+    overview::{self, Panel},
     pane::{Controls, Draws, LinkTargets, Sink, Stamp},
     session::{Action, Choice, ChoiceResult, Commands, Mode, State, View},
     strings,
@@ -116,7 +117,7 @@ pub struct Workbench {
     pub(crate) menu_search: Option<(gpui::Entity<ui::Input>, gpui::Subscription)>,
     pub(crate) menu_query: String,
     pub(crate) menu_point: Option<Point<Pixels>>,
-    pub(crate) overview: crate::overview::Overview,
+    pub(crate) overview: gpui::Entity<Panel>,
     pub(crate) strip: crate::tabs::Strip,
 }
 
@@ -210,6 +211,11 @@ impl Workbench {
             this.on_pane(event, window, cx)
         })
         .detach();
+        let overview = cx.new(|cx| Panel::new(draws.clone(), cx));
+        cx.subscribe_in(&overview, window, |this, _, event, window, cx| {
+            this.on_pane(event, window, cx)
+        })
+        .detach();
         let mut this = Self {
             #[cfg(target_os = "macos")]
             last_rem: px(0.),
@@ -262,7 +268,7 @@ impl Workbench {
             menu_search: None,
             menu_query: String::new(),
             menu_point: None,
-            overview: crate::overview::Overview::new(cx),
+            overview,
             strip: Default::default(),
         };
         this.receive(view, cx);
@@ -347,7 +353,7 @@ impl Workbench {
             && child.as_ref().is_some_and(|child| {
                 !next.chrome.repository_documents.iter().any(|r| {
                     crate::commands::SubmenuKind::Repository(
-                        crate::overview::repository_key(&next.chrome.repository_documents, r)
+                        crate::documents::repository_key(&next.chrome.repository_documents, r)
                             .into(),
                     ) == child.kind
                         && !r.documents.is_empty()
@@ -369,7 +375,8 @@ impl Workbench {
         self.rail.update(cx, |rail, _| {
             rail.reconcile(&self.view, &next, switched && connected, rows_changed)
         });
-        self.overview.reconcile(&self.view, &next, reset);
+        self.overview
+            .update(cx, |pane, cx| pane.reconcile(&self.view, &next, reset, cx));
         self.reconcile_gallery(&next, cx);
         if changed || reset {
             self.reader
@@ -424,6 +431,9 @@ impl Workbench {
         if *self.links != links {
             self.links = Arc::new(links);
         }
+        self.overview.update(cx, |pane, cx| {
+            pane.sync(&self.view, self.provider(), &self.links, cx)
+        });
         self.last = Some(next);
         self.reconcile_session(reset, connected, changed, focus_changed, cx);
     }
@@ -581,6 +591,17 @@ impl Workbench {
         };
         self.reader
             .update(cx, |reader, cx| reader.accept(inputs, drawing, cx));
+        let inputs = overview::Inputs {
+            controls: self.controls(self.overview.read(cx).sink()),
+            width: self.work_width(),
+            copied: self.copied.as_ref().map(|(copied, _)| copied.clone()),
+            on_screen: !self.showing_form()
+                && matches!(self.view.status, State::Connected)
+                && !self.view.chrome.slug.is_empty()
+                && self.view.selected_kind() == "overview",
+        };
+        self.overview
+            .update(cx, |pane, cx| pane.accept(inputs, drawing, cx));
     }
 
     fn reconcile_gallery(&mut self, next: &View, cx: &mut Context<Self>) {
@@ -651,7 +672,7 @@ impl Workbench {
         self.panes.reconcile(self.viewport());
         let width = self.work_width();
         if let Some(Popup::Link(page, ..) | Popup::Image(page, _)) = &self.popup
-            && !page.current(self)
+            && !self.shows_page(page, cx)
         {
             self.popup = None;
         }
@@ -1126,7 +1147,7 @@ impl Workbench {
                 work = work.child(layout::fill(&self.reader, window));
             }
             "overview" => {
-                work = work.child(layout::fill(&self.overview.view, window));
+                work = work.child(layout::fill(&self.overview, window));
             }
             _ => work = work.child(div().p_4().child(strings::UNSUPPORTED)),
         }
