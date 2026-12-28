@@ -9,46 +9,89 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
-	"sync/atomic"
+	"sync"
 )
 
 const pathVar = "PATH"
 
-// held replaces the process environment rather than rewriting it, which C code
-// on another thread may be reading.
-var held atomic.Pointer[[]string]
+var (
+	mu sync.Mutex
+	// held replaces the process environment rather than rewriting it, which C code
+	// on another thread may be reading.
+	held []string
+	from *source
+)
 
-// Use makes env what everything started later inherits.
+// Use makes env what everything started later inherits, and releases whoever
+// was waiting for a Resolver to supply one.
 func Use(env []string) {
-	own := slices.Clone(env)
-	held.Store(&own)
+	mu.Lock()
+	defer mu.Unlock()
+	held = slices.Clone(env)
+	if held == nil {
+		held = []string{}
+	}
+	from.supersede()
 }
 
 // Reset goes back to the process's own environment.
-func Reset() { held.Store(nil) }
+func Reset() {
+	mu.Lock()
+	defer mu.Unlock()
+	from.supersede()
+	held, from = nil, nil
+}
 
-func Environ() []string {
-	if env := held.Load(); env != nil {
-		return slices.Clone(*env)
+// Now is the environment in use, without waiting for a better one.
+func Now() []string {
+	env, _ := current()
+	return env
+}
+
+// current also reports whether the environment is still the process's own.
+func current() (env []string, own bool) {
+	mu.Lock()
+	defer mu.Unlock()
+	if held == nil {
+		return os.Environ(), true
 	}
-	return os.Environ()
+	return slices.Clone(held), false
+}
+
+// awaited is current once a Resolver that has yet to answer has done so.
+func awaited(ctx context.Context) (env []string, own bool) {
+	_ = await(ctx, firstAnswer)
+	return current()
+}
+
+// Environ is what a program started now should inherit. Like every lookup here
+// but Now, it first waits for a Resolver that has yet to answer.
+func Environ() []string {
+	env, _ := awaited(context.Background())
+	return env
 }
 
 func Getenv(name string) string {
-	env := held.Load()
-	if env == nil {
+	env, own := awaited(context.Background())
+	if own {
 		return os.Getenv(name)
 	}
-	value, _ := Lookup(*env, name)
+	value, _ := Lookup(env, name)
 	return value
 }
 
 // LookPath is exec.LookPath over this environment's PATH.
 func LookPath(name string) (string, error) {
-	if held.Load() == nil || strings.Contains(name, string(filepath.Separator)) {
+	env, own := awaited(context.Background())
+	return lookPath(env, own, name)
+}
+
+func lookPath(env []string, own bool, name string) (string, error) {
+	if own || strings.Contains(name, string(filepath.Separator)) {
 		return exec.LookPath(name)
 	}
-	for _, dir := range filepath.SplitList(Getenv(pathVar)) {
+	path, _ := Lookup(env, pathVar)
+	for _, dir := range filepath.SplitList(path) {
 		if !filepath.IsAbs(dir) {
 			continue
 		}
@@ -61,11 +104,12 @@ func LookPath(name string) (string, error) {
 
 // Command is a cmd that is found on this environment's PATH and runs in it.
 func Command(ctx context.Context, name string, args ...string) *exec.Cmd {
+	env, own := awaited(ctx)
 	cmd := exec.CommandContext(ctx, name, args...)
-	if path, err := LookPath(name); err == nil {
+	if path, err := lookPath(env, own, name); err == nil {
 		cmd.Path, cmd.Err = path, nil
 	}
-	cmd.Env = Environ()
+	cmd.Env = env
 	return cmd
 }
 
