@@ -54,8 +54,8 @@ sit in the last section.
 Only the `### F<n> — <title>` heading and an empty `Triage:` line are needed.
 Number findings once across the whole document and never give two the same
 number. A number never changes once written, unless two findings share it: then
-renumber all but the first. Write one finding per defect, and keep every finding
-under a named section.
+renumber the repeats. Write one finding per defect, and keep every finding under
+a named section.
 
 Add the fields that help the user decide, and leave out the rest:
 

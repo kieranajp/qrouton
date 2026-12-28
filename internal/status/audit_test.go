@@ -101,10 +101,12 @@ func TestReadAuditReportsWhatItCannotMatch(t *testing.T) {
 		{"findings under a blank heading", frontedAudit("sections: [Settings]", settings+"##\n\n### F1 — One\n"),
 			Audit{Headings: []string{"Settings"}, BySection: true, Problems: []string{`A section with no name holds 1 finding.`}}},
 		{"an ID shared with a finding outside any section", frontedAudit("sections: [Dashboard]", dashboard+"# Appendix\n\n### F1 — Other\n"),
-			Audit{Headings: []string{"Dashboard"}, BySection: true, Problems: []string{`The document has 1 finding outside any "##" section.`, `More than one finding uses each of these IDs, so renumber all but the first: F1.`}}},
+			Audit{Headings: []string{"Dashboard"}, BySection: true, Problems: []string{`The document has 1 finding outside any "##" section.`, `F1 is used by more than one finding. Renumber the repeats.`}}},
 		{"shared IDs", frontedAudit("sections: [Dashboard, Settings]", dashboard+"### F2 — Two\n\n### F2 — Again\n\n## Settings\n\n### F1 — Other\n\n### F2 — Third\n"),
-			Audit{Headings: []string{"Dashboard", "Settings"}, BySection: true, Problems: []string{`More than one finding uses each of these IDs, so renumber all but the first: F2, F1.`}}},
+			Audit{Headings: []string{"Dashboard", "Settings"}, BySection: true, Problems: []string{`F2 and F1 are each used by more than one finding. Renumber the repeats.`}}},
 
+		{"three shared IDs", frontedAudit("sections: [Settings]", settings+strings.Repeat("### F2 — A\n\n### F4 — B\n\n### F7 — C\n\n", 2)),
+			Audit{Headings: []string{"Settings"}, BySection: true, Problems: []string{`F2, F4 and F7 are each used by more than one finding. Renumber the repeats.`}}},
 		{"no custom fields", frontedAudit("sections: [Settings]\nfields: []", settings),
 			Audit{Headings: []string{"Settings"}, BySection: true, Finished: true}},
 		{"bad field names", frontedAudit(`sections: [Settings]

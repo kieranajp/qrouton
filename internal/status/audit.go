@@ -83,8 +83,10 @@ func ReadAudit(text string) Audit {
 		}
 	}
 	reportMisplaced(sections, outside, named, report)
-	if repeated := repeatedIDs(sections, outside); len(repeated) > 0 {
-		report(auditRepeatedIDFormat, strings.Join(repeated, ", "))
+	if repeated := repeatedIDs(sections, outside); len(repeated) == 1 {
+		report(auditRepeatedIDFormat, repeated[0])
+	} else if last := len(repeated) - 1; last > 0 {
+		report(auditRepeatedIDsFormat, strings.Join(repeated[:last], ", "), repeated[last])
 	}
 
 	if bySection {

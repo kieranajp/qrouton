@@ -84,7 +84,8 @@ const (
 	auditSummaryFindingsFormat = `"%s" holds %s, which must move to another section.`
 	auditUntitledFormat        = `A section with no name holds %s.`
 	auditOutsideFormat         = `The document has %s outside any "##" section.`
-	auditRepeatedIDFormat      = `More than one finding uses each of these IDs, so renumber all but the first: %s.`
+	auditRepeatedIDFormat      = `%s is used by more than one finding. Renumber the repeats.`
+	auditRepeatedIDsFormat     = `%s and %s are each used by more than one finding. Renumber the repeats.`
 
 	oneFinding     = "1 finding"
 	findingsFormat = "%d findings"
