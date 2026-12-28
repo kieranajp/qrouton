@@ -1080,3 +1080,28 @@ func TestEveryRunnerStartsTheInternalMCPServer(t *testing.T) {
 		}
 	}
 }
+
+// Catches an agy launch that writes its server into a linked configuration root,
+// which could be the user's own.
+func TestAgyRefusesALinkedShim(t *testing.T) {
+	t.Setenv("HOME", t.TempDir())
+	for _, linked := range []string{"agy", filepath.Join("agy", agyConfigDirName)} {
+		t.Run(linked, func(t *testing.T) {
+			session, outside := t.TempDir(), t.TempDir()
+			path := filepath.Join(sessionpaths.Dir(session), linked)
+			if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.Symlink(outside, path); err != nil {
+				t.Fatal(err)
+			}
+			_, _, err := runnerLaunch(agyRunner(t), "/bin/qrouton", session, EditorCommand{}, testHandle(), 1, false, "")
+			if !errors.Is(err, sessionpaths.ErrNotRealDirectory) {
+				t.Errorf("runnerLaunch = %v, want ErrNotRealDirectory", err)
+			}
+			if entries, err := os.ReadDir(outside); err != nil || len(entries) != 0 {
+				t.Errorf("the link's target holds %v, %v", entries, err)
+			}
+		})
+	}
+}

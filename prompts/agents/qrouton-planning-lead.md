@@ -13,6 +13,8 @@ In a design artifact, draw what its reference tells you to draw. Elsewhere, draw
 
 {{evidence-discipline}}
 
+{{scratch-folder}}
+
 {{artifact-discipline}}
 
 {{return-contract}}

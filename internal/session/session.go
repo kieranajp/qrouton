@@ -119,7 +119,7 @@ func Create(ctx context.Context, cfg *config.Config, req CreateRequest, progress
 		return "", err
 	}
 	if strings.TrimSpace(req.InitialPrompt) != "" {
-		if err := os.MkdirAll(sessionpaths.Dir(dir), dirMode); err != nil {
+		if err := sessionpaths.MakeDir(dir); err != nil {
 			return "", err
 		}
 		if err := os.WriteFile(sessionpaths.InitialPrompt(dir), []byte(req.InitialPrompt), privateFileMode); err != nil {

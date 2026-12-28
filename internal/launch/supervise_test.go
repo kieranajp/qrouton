@@ -722,3 +722,47 @@ func TestSuperviseKeepsTheConversationWhenItsRunnerFails(t *testing.T) {
 		})
 	}
 }
+
+// Catches a refused launch that has already written through the link, or has
+// spent the opening prompt the user would need for the next try.
+func TestARefusedLaunchWritesNothingAndKeepsTheOpeningPrompt(t *testing.T) {
+	for _, linked := range []string{".qrouton", filepath.Join(".qrouton", "scratch"), filepath.Join(".qrouton", "prompts")} {
+		t.Run(linked, func(t *testing.T) {
+			dir := superviseTestDir(t, session.ModeAssistant)
+			outside := t.TempDir()
+			path := filepath.Join(dir, linked)
+			if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.Symlink(outside, path); err != nil {
+				t.Fatal(err)
+			}
+			prompt := sessionpaths.InitialPrompt(dir)
+			if err := os.WriteFile(prompt, []byte("start here"), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			private, err := os.ReadDir(sessionpaths.Dir(dir))
+			if err != nil {
+				t.Fatal(err)
+			}
+			swapRunAgent(t, func([]string, []string, string, <-chan os.Signal) (bool, error) {
+				t.Error("the runner started")
+				return false, nil
+			})
+
+			if _, _, err := Launch(dir, testRunner(), "/bin/qrouton", "/tmp/qrouton/501/deadbeef.sock", EditorCommand{}, false); !errors.Is(err, sessionpaths.ErrNotRealDirectory) {
+				t.Errorf("Launch = %v, want ErrNotRealDirectory", err)
+			}
+			if err := Supervise(dir, testRunner(), testHandle(), EditorCommand{}, false); !errors.Is(err, sessionpaths.ErrNotRealDirectory) {
+				t.Errorf("Supervise = %v, want ErrNotRealDirectory", err)
+			}
+			after, err := os.ReadDir(sessionpaths.Dir(dir))
+			if err != nil || len(after) != len(private) {
+				t.Errorf("the private folder holds %v, %v; want %v", after, err, private)
+			}
+			if content, err := os.ReadFile(prompt); err != nil || string(content) != "start here" {
+				t.Errorf("the opening prompt = %q, %v", content, err)
+			}
+		})
+	}
+}

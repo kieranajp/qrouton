@@ -12,7 +12,7 @@ Start verification at the touched boundary: focused Go package tests, `npm run t
 Before handoff, run the repository gate:
 
 ```sh
-GOCACHE=/tmp/qrouton-go-cache make check
+make check
 ```
 
 Build and release commands remain those in the Makefile and packaging scripts; do not infer that a release path runs the full repository gate.

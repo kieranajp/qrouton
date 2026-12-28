@@ -2,7 +2,9 @@ package session
 
 import (
 	"context"
+	"errors"
 	"fmt"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"slices"
@@ -13,6 +15,9 @@ import (
 )
 
 func DirtyWorktrees(root string, m Manifest) ([]string, error) {
+	if linkedSession(filepath.Join(root, m.Slug)) {
+		return nil, nil
+	}
 	var dirty []string
 	for _, repo := range m.Repos {
 		path := repo.Dir(filepath.Join(root, m.Slug))
@@ -50,30 +55,142 @@ func outlivedCheckout(output string) bool {
 	})
 }
 
+// linkedSession reports a session folder that is a link. What it points at is
+// not this root's to change, so cleaning it up removes only the link.
+func linkedSession(dir string) bool {
+	info, err := os.Lstat(dir)
+	return err == nil && info.Mode()&os.ModeSymlink != 0
+}
+
 func Delete(root string, m Manifest) error {
 	if err := m.validate(); err != nil {
 		return err
 	}
 	dir := filepath.Join(root, m.Slug)
+	if linkedSession(dir) {
+		if err := os.Remove(dir); err != nil {
+			return fmt.Errorf("remove the link to session %q: %w", m.Slug, err)
+		}
+		return nil
+	}
+	for _, repo := range m.Repos {
+		if err := refuseLinkedCheckout(dir, repo); err != nil {
+			return err
+		}
+	}
 	for _, repo := range m.Repos {
 		path := repo.Dir(dir)
-		if _, err := os.Stat(path); os.IsNotExist(err) {
+		if _, err := os.Stat(path); repo.WorktreePath == "" || os.IsNotExist(err) {
 			continue
 		}
 		mirror := mirrorPath(root, repo.Org, repo.Name)
 		if err := git(context.Background(), dirFlag, mirror, worktreeCmd, worktreeRemove, forceFlag, path); err != nil {
 			// Broken or missing worktree metadata should not strand a session.
 			// The user has already confirmed destructive deletion at this point.
-			if removeErr := os.RemoveAll(path); removeErr != nil {
+			if removeErr := removeInSession(dir, repo.WorktreePath); removeErr != nil {
 				return fmt.Errorf("remove %s/%s worktree after git cleanup failed: %w", repo.Org, repo.Name, removeErr)
 			}
 			_ = git(context.Background(), dirFlag, mirror, worktreeCmd, worktreePrune)
 		}
 	}
-	if err := os.RemoveAll(dir); err != nil {
+	remove := func(rel string) error { return removeInSession(dir, rel) }
+	if err := removeSessionDir(dir, remove); err != nil {
 		return fmt.Errorf("remove session %q: %w", m.Slug, err)
 	}
 	return nil
+}
+
+// refuseLinkedCheckout stops git following a link inside the session to a
+// worktree that is not the session's own. It changes nothing, so a folder that
+// hides whether there is a link is refused too. A checkout that is not there has
+// nothing to follow.
+func refuseLinkedCheckout(dir string, repo ManifestRepo) error {
+	if repo.WorktreePath == "" {
+		return nil
+	}
+	path := dir
+	for _, part := range strings.Split(filepath.Clean(repo.WorktreePath), string(filepath.Separator)) {
+		path = filepath.Join(path, part)
+		info, err := os.Lstat(path)
+		if errors.Is(err, fs.ErrPermission) {
+			return hiddenCheckout(filepath.Dir(path), repo.Org, repo.Name, err)
+		}
+		if os.IsNotExist(err) {
+			return nil
+		}
+		if err != nil {
+			return refuseRepo(err, repo.Org, repo.Name)
+		}
+		if info.Mode()&os.ModeSymlink == 0 {
+			continue
+		}
+		if _, err := os.Stat(repo.Dir(dir)); os.IsNotExist(err) {
+			return nil
+		}
+		return linkedCheckout(path, repo.Org, repo.Name)
+	}
+	return nil
+}
+
+// removeSessionDir takes the manifest last, so a failure before
+// that leaves the session listed and it can be cleaned up again.
+func removeSessionDir(dir string, remove func(rel string) error) error {
+	entries, err := os.ReadDir(dir)
+	if os.IsNotExist(err) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	var failures []error
+	for _, entry := range entries {
+		if entry.Name() == sessionpaths.ManifestName {
+			continue
+		}
+		if err := remove(entry.Name()); err != nil {
+			failures = append(failures, err)
+		}
+	}
+	if err := errors.Join(failures...); err != nil {
+		return err
+	}
+	if err := remove(sessionpaths.ManifestName); err != nil {
+		return err
+	}
+	return os.RemoveAll(dir)
+}
+
+// removeInSession deletes rel, making the session's directories writable when
+// permissions block it. A link inside dir never leads it outside.
+func removeInSession(dir, rel string) error {
+	root, err := os.OpenRoot(dir)
+	if err != nil {
+		return err
+	}
+	defer root.Close()
+	if err := root.RemoveAll(rel); !errors.Is(err, fs.ErrPermission) {
+		return err
+	}
+	unlockDirectories(root, dir)
+	return root.RemoveAll(rel)
+}
+
+// unlockDirectories skips what it cannot change: the removal that follows
+// reports anything still in the way.
+func unlockDirectories(root *os.Root, dir string) {
+	_ = filepath.WalkDir(dir, func(path string, entry fs.DirEntry, err error) error {
+		if err != nil || !entry.IsDir() {
+			return nil
+		}
+		info, err := entry.Info()
+		if err != nil || info.Mode()&ownerAccess == ownerAccess {
+			return nil
+		}
+		if rel, err := filepath.Rel(dir, path); err == nil {
+			_ = root.Chmod(rel, info.Mode()|ownerAccess)
+		}
+		return nil
+	})
 }
 
 // Resumable is the directory slug names under the sessions root, and empty when

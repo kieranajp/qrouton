@@ -88,6 +88,10 @@ Some work needs the user to act outside the conversation: merging a pull request
 
 Todos are not a stage. Never present them as one, and they choose no row in the routing table.
 
+## Temporary files
+
+{{scratch-folder}}
+
 ## Durable state
 
 Work survives conversation loss through code and documents, not chat. Store artifacts under `thoughts/shared/{research,audits,specs,plans,todos}/` and keep the active plan current as implementation progresses. When presenting a document, summarize its purpose and key decisions, then open it with `open_file`.

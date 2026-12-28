@@ -52,7 +52,7 @@ Add a focused regression test for each behaviour change. Run `gofmt` on
 changed Go files, then run the repository checks from the root.
 
 ```sh
-GOCACHE=/tmp/qrouton-go-cache make check
+make check
 ```
 
 For GPUI or shared client protocol changes, also run `make gpui-check`.

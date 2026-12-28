@@ -16,7 +16,7 @@ func QueueAgentNotice(dir, notice string) error {
 	if strings.TrimSpace(notice) == "" {
 		return nil
 	}
-	if err := os.MkdirAll(sessionpaths.Dir(dir), dirMode); err != nil {
+	if err := sessionpaths.MakeDir(dir); err != nil {
 		return err
 	}
 	line, _ := json.Marshal(notice) // marshalling a string cannot fail

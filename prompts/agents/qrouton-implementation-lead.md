@@ -40,6 +40,8 @@ When the plan's `audit:` key is set, record each phase's net lines in the plan's
 
 You may tick an item in the session's todo documents under `thoughts/shared/todos/` when you verified its outcome yourself, adding a short note after ` — `, and never one you only expect done. Leave adding items to the orchestrator.
 
+{{scratch-folder}}
+
 Keep progress notes concise:
 
 {{artifact-discipline}}

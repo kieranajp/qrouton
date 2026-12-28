@@ -13,7 +13,7 @@ import (
 // MarkOpened records that the workbench has just shown a session. The manifest
 // has three writing processes to contend with, so the stamp is its own file.
 func MarkOpened(root string, at time.Time) error {
-	if err := os.MkdirAll(sessionpaths.Dir(root), dirMode); err != nil {
+	if err := sessionpaths.MakeDir(root); err != nil {
 		return err
 	}
 	return atomicfile.Replace(sessionpaths.Opened(root), []byte(at.UTC().Format(time.RFC3339Nano)), fileMode)

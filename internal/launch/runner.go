@@ -412,6 +412,9 @@ func injectOpenCode(argv []string, c injectContext) ([]string, []string, error) 
 func injectAgy(argv []string, c injectContext) ([]string, []string, error) {
 	home := sessionpaths.AgyHome(c.dir)
 	config := filepath.Join(home, agyMCPConfigPath())
+	if err := sessionpaths.CheckReal(c.dir, filepath.Dir(config)); err != nil {
+		return nil, nil, err
+	}
 	if err := os.MkdirAll(filepath.Dir(config), dirMode); err != nil {
 		return nil, nil, err
 	}

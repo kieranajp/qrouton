@@ -59,6 +59,19 @@ func TestOpenedLineNamesTheSessionAndItsLog(t *testing.T) {
 	}
 }
 
+// Catches a daemon that writes its log through a linked private folder before
+// the launch that would refuse it.
+func TestALinkedPrivateFolderKeepsTheLogBesideTheSocket(t *testing.T) {
+	root := t.TempDir()
+	if err := os.Symlink(t.TempDir(), filepath.Join(root, ".qrouton")); err != nil {
+		t.Fatal(err)
+	}
+	spec := launch.WorkbenchSpec{SessionRoot: root, Socket: "/tmp/qrouton-sock/501/ab.sock"}
+	if got := workbenchLog(spec); got != "/tmp/qrouton-sock/501/ab.log" {
+		t.Fatalf("log = %q, want it beside the socket", got)
+	}
+}
+
 // The agent learns its own address only through the command the workbench builds
 // as it boots that session.
 func TestTheAgentCommandCarriesEachSessionsOwnSocket(t *testing.T) {

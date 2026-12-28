@@ -24,6 +24,10 @@ A hook or the coding CLI may add a note to the user's message telling you to wri
 
 {{workspace-windows}}
 
+## Temporary files
+
+{{scratch-folder}}
+
 ## Escalating to the RPI workflow
 
 A full **Research → Plan → Implement** workflow is available, in a fresh context, for work that has outgrown this one: research, a plan, something spanning multiple repos or files. When you notice that shape — or the user says anything like "switch to RPI", "do this properly", or "run the full workflow" — do this:

@@ -95,6 +95,42 @@ func TestAgentDepthAndSandboxAreDeclared(t *testing.T) {
 	}
 }
 
+// Catches an agent that can run commands but is never told where scratch work goes.
+func TestEveryAgentWithAShellCarriesTheScratchRule(t *testing.T) {
+	loader := NewEmbeddedLoader()
+	loaded, err := loader.List(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	rule, err := fs.ReadFile(embedded, scratchFolderFileName)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var shells int
+	for _, prompt := range loaded {
+		if !strings.HasPrefix(string(prompt.ID), agentIDPrefix) {
+			continue
+		}
+		tools, declared := frontmatterEntry(string(prompt.Content), toolsKey)
+		if declared && !holdsTool(tools, "Bash") {
+			continue
+		}
+		shells++
+		if !strings.Contains(string(prompt.Content), string(rule)) {
+			t.Errorf("%s can run commands but does not carry %s", prompt.ID, scratchFolderFileName)
+		}
+	}
+	if shells == 0 {
+		t.Fatal("no agent with a shell was found")
+	}
+}
+
+func holdsTool(tools, name string) bool {
+	return slices.ContainsFunc(strings.Split(tools, ","), func(tool string) bool {
+		return strings.TrimSpace(tool) == name
+	})
+}
+
 // spawnTool returns the first tool in a tools: list that can start a subagent.
 func spawnTool(tools string) string {
 	for _, tool := range strings.Split(tools, ",") {
@@ -590,7 +626,7 @@ func TestAuditPromptsCarryMethod(t *testing.T) {
 	// The read-only checker and verifier cannot run code, so a copy rule there
 	// would tell them to do what their sandbox forbids.
 	for _, where := range []string{checker, verifier} {
-		for _, phrase := range []string{"scratch copy", "`mktemp -d`"} {
+		for _, phrase := range []string{"scratch copy", "mktemp -d"} {
 			if strings.Contains(texts[where], phrase) {
 				t.Errorf("the %s carries %q, but it cannot run code", where, phrase)
 			}
@@ -611,6 +647,30 @@ func TestAuditPromptsCarryMethod(t *testing.T) {
 				t.Errorf("%s still says %q", where, gone)
 			}
 		}
+	}
+}
+
+// Catches an audit that deletes its history before the verifier reads it, or
+// never deletes its directory at all.
+func TestTheAuditDirectoryOutlivesTheVerifier(t *testing.T) {
+	lead, err := fs.ReadFile(embedded, agentIDPrefix+AuditLead+promptFileExt)
+	if err != nil {
+		t.Fatal(err)
+	}
+	rest := string(lead)
+	for _, step := range []string{"`history` directory in the audit directory", "Then spawn an `audit-verifier`", "Then run a conformance pass", "delete the audit directory"} {
+		before, after, found := strings.Cut(rest, step)
+		if !found || strings.Contains(strings.ToLower(before), "delete the audit directory") {
+			t.Fatalf("the audit lead lost %q, or its place in the order", step)
+		}
+		rest = after
+	}
+	runs, err := fs.ReadFile(embedded, skillIDPrefix+"qrouton-audit/references/test-runs.md")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(runs), "`history` in the audit directory, outside the copy") {
+		t.Error("the run history may be deleted with the scratch copy")
 	}
 }
 
