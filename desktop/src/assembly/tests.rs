@@ -376,3 +376,17 @@ fn a_ticket_waits_for_the_open_form_to_close(cx: &mut TestAppContext) {
     bench.cancel(cx);
     assert_eq!(bench.typed(cx), ["agent x"]);
 }
+
+// Catches Documents covering Switch to guided, which it did in windows about 1440 wide.
+#[gpui::test]
+fn switch_to_guided_sits_below_documents_at_every_width(cx: &mut TestAppContext) {
+    let (bench, cx) = Bench::open(cx);
+    bench.change(cx, |view| view.chrome.mode = "Open-ended".into());
+    for width in [640., 760., 1100., 1440., 1908., 2600.] {
+        cx.simulate_resize(size(px(width), px(900.)));
+        bench.draw(cx);
+        let documents = cx.debug_bounds("documents").unwrap();
+        let guide = cx.debug_bounds("guide").unwrap();
+        assert!(guide.top() >= documents.bottom(), "{width}");
+    }
+}

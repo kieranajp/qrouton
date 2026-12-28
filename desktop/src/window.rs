@@ -952,7 +952,8 @@ impl Workbench {
             .map(|(_, row)| row.name.clone())
             .unwrap_or_else(|| c.slug.clone().into());
         let controls_width = if c.mode == "RPI" { 320. } else { 170. };
-        let inline = width >= controls_width + 330.;
+        let open_ended = !matches!(c.mode.as_str(), "" | "RPI");
+        let inline = !open_ended && width >= controls_width + 330.;
         let bar = row()
             .flex_none()
             .h(units(self.agent_header()))
