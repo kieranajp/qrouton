@@ -335,7 +335,7 @@ func (s *server) finish(a *attempt, shared *remote.Shared, build string, failed 
 		}
 	case s.state.State == Up && failed.reason == "":
 		// Such as one session too many, which costs nobody else theirs.
-		s.answer(a.member, failed.event(Retrying))
+		s.answer(a.member, failed.event(Stopped))
 		s.next()
 		return
 	default:

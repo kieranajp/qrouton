@@ -8,11 +8,15 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
+	"strconv"
 	"strings"
+	"syscall"
 	"testing"
 
 	v1 "github.com/kieranajp/qrouton/internal/api/gen/qrouton/v1"
 	"github.com/kieranajp/qrouton/internal/config"
+	"github.com/kieranajp/qrouton/internal/remote"
 	"github.com/kieranajp/qrouton/internal/workbench"
 )
 
@@ -221,4 +225,108 @@ printf 1 > "${1%/*}/$2"
 		t.Fatal("replaced a busy daemon")
 	}
 	open(next.GRPC)
+}
+
+// remoteLauncher is a qrouton whose companion is this script, and a link to a far
+// daemon held by a connect of its own.
+func remoteLauncher(t *testing.T, script string) (connector, string) {
+	t.Helper()
+	needsSession(t)
+	f := newConnector(t)
+	f.start(t)
+	bin := f.gpuiLauncher(t)
+	if err := os.WriteFile(filepath.Join(f.sockets, gpuiName), []byte("#!/bin/sh\n"+script+"\n"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	return f, bin
+}
+
+// Catches --host quietly ignored, which would open this machine's sessions, and a
+// launch that signs in for itself.
+func TestGPUIHostIsRefusedRatherThanIgnored(t *testing.T) {
+	in := newInstall(t)
+	bin := in.gpuiLauncher(t)
+	stub := filepath.Join(in.sockets, gpuiName)
+	if err := os.WriteFile(stub, []byte("#!/bin/sh\necho opened > \"$0.opened\"\n"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", t.TempDir())
+	for _, tc := range []struct {
+		args []string
+		want string
+	}{
+		{[]string{"--host", "forge"}, errGPUIHost.Error()},
+		{[]string{"--desktop", "wails", "--host", "forge"}, errGPUIHost.Error()},
+		{[]string{"--desktop", "gpui", "--host", "forge", "octopus"}, errGPUIHost.Error()},
+		{[]string{"--desktop", "gpui", "--host", "forge", "--ticket", "https://linear.app/acme/issue/T-1"}, errGPUIHost.Error()},
+		{[]string{"--desktop", "gpui", "--host", ""}, remote.ErrNoHost.Error()},
+		{[]string{"--desktop", "gpui", "--host=-oProxyCommand=true"}, remote.ErrNoHost.Error()},
+		{[]string{"--desktop", "gpui", "--host", "forge"}, "qrouton connect forge"},
+	} {
+		if out, err := exec.CommandContext(t.Context(), bin, tc.args...).CombinedOutput(); err == nil || !strings.Contains(string(out), tc.want) {
+			t.Errorf("%v = %q, %v, want %q", tc.args, out, err, tc.want)
+		}
+	}
+	if _, err := os.Stat(stub + ".opened"); err == nil {
+		t.Error("a window opened")
+	}
+	if d := workbench.Discover(); d.Socket != "" || d.Legacy {
+		t.Error("a daemon started here")
+	}
+}
+
+// Catches a window sent to a daemon other than the host's, a failure whose reason
+// is lost, and a host remembered although no window opened.
+func TestGPUIHostOpensOnTheLinkAndRemembersOnlyAWindowThatOpened(t *testing.T) {
+	f, bin := remoteLauncher(t, `[ "$#" = 6 ] && [ "$3 $5 $6" = "--start --host forge" ] || exit 4
+printf '%s' "$1" > "$0.endpoint"
+if [ -f "$0.refuse" ]; then printf 'failed: forge said no' > "${1%/*}/$2"; exit 1; fi
+printf 1 > "${1%/*}/$2"`)
+	stub := filepath.Join(f.sockets, gpuiName)
+	socket := f.connect(t, farHost).socket(t)
+	signedIn := len(f.pids("sshs"))
+	open := func() (string, error) {
+		out, err := exec.CommandContext(t.Context(), bin, "--desktop", "gpui", "--host", farHost).CombinedOutput()
+		return string(out), err
+	}
+	if err := os.WriteFile(stub+".refuse", nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if out, err := open(); err == nil || !strings.Contains(out, "forge said no") || len(config.RecentHosts()) != 0 {
+		t.Fatalf("a failed window = %q, %v, and remembered %v", out, err, config.RecentHosts())
+	}
+	if err := os.Remove(stub + ".refuse"); err != nil {
+		t.Fatal(err)
+	}
+	if out, err := open(); err != nil || !strings.Contains(out, "on forge") {
+		t.Fatalf("open = %q, %v", out, err)
+	}
+	if got, err := os.ReadFile(stub + ".endpoint"); err != nil || string(got) != socket {
+		t.Fatalf("the window got %q, %v, want %q", got, err, socket)
+	}
+	if got := config.RecentHosts(); !slices.Equal(got, []string{farHost}) {
+		t.Fatalf("remembered %v", got)
+	}
+	if ran := len(f.pids("sshs")) - signedIn; ran != 0 {
+		t.Fatalf("the launcher ran ssh %d times", ran)
+	}
+}
+
+// Catches a window that opens after the user has given up on it.
+func TestInterruptingAGPUIHostLaunchEndsItsWindow(t *testing.T) {
+	f, bin := remoteLauncher(t, `echo $$ > "$0.pid"; exec sleep 60`)
+	f.connect(t, farHost).socket(t)
+	pidFile := filepath.Join(f.sockets, gpuiName+".pid")
+	launch := run(t, exec.Command(bin, "--desktop", "gpui", "--host", farHost))
+	var pid int
+	eventually(t, "the window to start", func() bool {
+		body, _ := os.ReadFile(pidFile)
+		pid, _ = strconv.Atoi(strings.TrimSpace(string(body)))
+		return pid != 0
+	})
+	if err := launch.cmd.Process.Signal(syscall.SIGINT); err != nil {
+		t.Fatal(err)
+	}
+	launch.exits(t, 1)
+	eventually(t, "the window to end", func() bool { return gone(pid) })
 }
