@@ -143,16 +143,22 @@ impl Input {
     }
 }
 
+/// Stops a write, and says whether it may not have arrived.
+fn uncertain(mut task: JoinHandle<Result<(), Status>>) -> bool {
+    let mut cx = std::task::Context::from_waker(std::task::Waker::noop());
+    let arrived = matches!(
+        std::pin::Pin::new(&mut task).poll(&mut cx),
+        Poll::Ready(Ok(Ok(())))
+    );
+    task.abort();
+    !arrived
+}
+
 impl Writer {
     fn cancel(&mut self) -> bool {
         let queued = !self.queue.is_empty();
         self.queue.clear();
-        if let Some(task) = self.running.take() {
-            let pending = !task.is_finished();
-            task.abort();
-            return queued || pending;
-        }
-        queued
+        self.running.take().is_some_and(uncertain) || queued
     }
 
     fn cancel_user(&mut self) -> bool {
@@ -162,8 +168,7 @@ impl Writer {
         if !self.background
             && let Some(task) = self.running.take()
         {
-            cancelled |= !task.is_finished();
-            task.abort();
+            cancelled |= uncertain(task);
         }
         cancelled
     }
@@ -1035,6 +1040,24 @@ pub(super) mod tests {
                 let want = warns.then_some(strings::CANCELLED);
                 assert_eq!(view.notice.as_deref(), want, "behind {behind}");
             }
+        }
+    }
+
+    // Catches a write that failed with its connection being taken for one that arrived.
+    #[tokio::test]
+    async fn a_write_that_failed_before_the_disconnect_was_seen_still_warns() {
+        for (result, warns) in [(Ok(()), false), (Err(Status::unavailable("lost")), true)] {
+            let (mut terms, mut view, mut rpc) = review_fixture();
+            view.notice = None;
+            assert!(terms.write(&rpc, &mut view, &grant(), vec![1]));
+            rpc.only_call(&[1]).send(result).unwrap();
+            let writer = &terms.writers[&grant().id];
+            while !writer.running.as_ref().unwrap().is_finished() {
+                tokio::task::yield_now().await;
+            }
+            terms.shutdown(&mut rpc, &mut view).await;
+            let want = warns.then_some(strings::CANCELLED);
+            assert_eq!(view.notice.as_deref(), want);
         }
     }
 
