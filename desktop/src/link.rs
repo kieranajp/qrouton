@@ -202,11 +202,18 @@ pub(crate) mod tests {
     use super::*;
     use std::os::unix::fs::PermissionsExt;
 
+    // Some shells' echo would turn the \n in a message into a new line.
+    const SAY: &str = r#"say() { printf '%s\n' "$1"; }"#;
+
     /// A qrouton whose connect --json is this shell script.
     pub(crate) fn scripted(dir: &Path, script: &str) -> PathBuf {
         let bin = dir.join("qrouton");
         let mut file = tempfile::NamedTempFile::new_in(dir).unwrap();
-        std::io::Write::write_all(&mut file, format!("#!/bin/sh\n{script}\n").as_bytes()).unwrap();
+        std::io::Write::write_all(
+            &mut file,
+            format!("#!/bin/sh\n{SAY}\n{script}\n").as_bytes(),
+        )
+        .unwrap();
         file.as_file()
             .set_permissions(std::fs::Permissions::from_mode(0o700))
             .unwrap();
@@ -243,15 +250,15 @@ pub(crate) mod tests {
             dir.path(),
             &format!(
                 r#"[ "$*" = "connect --json -- forge" ] || exit 9
-echo '{{"format":1,"kind":"state","state":"up","socket":"{0}"}}'
+say '{{"format":1,"kind":"state","state":"up","socket":"{0}"}}'
 read -r try; echo "$try" >> "$0.asked"
-echo '{{"format":1,"kind":"output","output":"aGk="}}'
-echo '{{"format":1,"kind":"state","state":"connecting"}}'
-echo '{{"format":1,"kind":"state","state":"stopped","reason":"refused","text":"  a: Permission denied.\n\nbye","tried":true}}'
+say '{{"format":1,"kind":"output","output":"aGk="}}'
+say '{{"format":1,"kind":"state","state":"connecting"}}'
+say '{{"format":1,"kind":"state","state":"stopped","reason":"refused","text":"  a: Permission denied.\n\nbye","tried":true}}'
 read -r try; echo "$try" >> "$0.asked"
-echo '{{"format":1,"kind":"state","state":"up","socket":"{0}","tried":true}}'
-echo '{{"format":1,"kind":"state","state":"retrying","reason":"lost","text":"gone"}}'
-echo '{{"format":1,"kind":"state","state":"up","socket":"{0}"}}'
+say '{{"format":1,"kind":"state","state":"up","socket":"{0}","tried":true}}'
+say '{{"format":1,"kind":"state","state":"retrying","reason":"lost","text":"gone"}}'
+say '{{"format":1,"kind":"state","state":"up","socket":"{0}"}}'
 read -r end"#,
                 socket.display()
             ),
@@ -291,7 +298,7 @@ read -r end"#,
             let dir = tempfile::tempdir().unwrap();
             let mut link = link(
                 dir.path(),
-                &format!("echo '{line}'\nread -r end; read -r end"),
+                &format!("say '{line}'\nread -r end; read -r end"),
             );
             assert_eq!(next(&mut link).await, down(false, want), "{line}");
         }
@@ -326,7 +333,7 @@ read -r end"#,
         let mut link = link(
             dir.path(),
             r#"read -r try
-echo '{"format":1,"kind":"state","state":"stopped","text":"x","tried":true}'
+say '{"format":1,"kind":"state","state":"stopped","text":"x","tried":true}'
 read -r end; echo ended > "$0.ended""#,
         );
         next(&mut link).await;

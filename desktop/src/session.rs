@@ -1157,9 +1157,9 @@ mod tests {
             dir.path(),
             r#"[ "$1" = connect ] || { echo "$*" >> "$0.wrong"; exit 1; }
 read -r try
-echo '{"format":1,"kind":"state","state":"stopped","text":"a: Permission denied.","tried":true}'
+say '{"format":1,"kind":"state","state":"stopped","text":"a: Permission denied.","tried":true}'
 read -r try
-echo '{"format":1,"kind":"state","state":"retrying","text":"No route to host","tried":true}'
+say '{"format":1,"kind":"state","state":"retrying","text":"No route to host","tried":true}'
 read -r end"#,
         );
         let (commands, mut updates, worker) = channels(endpoint, Mode::Normal);
@@ -1188,7 +1188,7 @@ read -r end"#,
         let dir = tempfile::tempdir().unwrap();
         let script = format!(
             r#"read -r try
-echo '{{"format":1,"kind":"state","state":"up","socket":"{}/link-1-ab.grpc","tried":true}}'
+say '{{"format":1,"kind":"state","state":"up","socket":"{}/link-1-ab.grpc","tried":true}}'
 read -r end"#,
             dir.path().display()
         );
