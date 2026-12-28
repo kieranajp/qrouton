@@ -269,7 +269,7 @@ impl Element for Behind {
     }
 }
 
-// Catches a screen reader hearing the session behind an open form.
+// Catches the cover over a session no longer hiding it from a screen reader.
 #[test]
 fn only_what_a_form_covers_is_hidden_from_a_screen_reader() {
     let behind = |hidden| Behind {

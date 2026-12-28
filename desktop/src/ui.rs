@@ -1584,7 +1584,13 @@ pub(crate) fn still_working(agents: i32) -> Option<Div> {
         1 => "1 agent is still working. It will be stopped.".to_owned(),
         n => format!("{n} agents are still working. They will be stopped."),
     };
-    Some(div().mt(units(10.)).text_color(rgb(TEXT)).child(text))
+    Some(
+        div()
+            .debug_selector(|| "still-working".to_owned())
+            .mt(units(10.))
+            .text_color(rgb(TEXT))
+            .child(text),
+    )
 }
 
 pub fn cleanup_status(check: Option<&Result<Vec<String>, String>>) -> Div {

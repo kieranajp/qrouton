@@ -427,6 +427,11 @@ mod tests {
             .map(|slug| v1::SessionRow {
                 slug: slug.into(),
                 name: slug.into(),
+                summary: Some(v1::AgentSummary {
+                    running: true,
+                    active: 1,
+                    ..Default::default()
+                }),
                 ..Default::default()
             })
             .to_vec();
@@ -459,6 +464,7 @@ mod tests {
             });
             sender.send_modify(|view| Arc::make_mut(view).chrome.sessions.reverse());
             cx.run_until_parked();
+            assert!(cx.debug_bounds("still-working").is_some());
             cx.update(|window, cx| {
                 root.read_with(cx, |w, cx| {
                     let dialog = w.confirm.as_ref().unwrap();

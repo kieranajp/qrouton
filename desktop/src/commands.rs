@@ -226,6 +226,9 @@ impl Popup {
     }
 }
 
+/// More tab stops than any window draws, so a search for one always ends.
+const TAB_STOPS: usize = 4096;
+
 impl Workbench {
     pub(crate) fn show_submenu(&mut self, kind: Option<SubmenuKind>, cx: &mut Context<Self>) {
         if let Some(Popup::Docs(child) | Popup::Session(_, child) | Popup::Identity(child)) =
@@ -1571,7 +1574,7 @@ impl Workbench {
                 self.blur_note(cx);
             }
             let start = window.focused(cx);
-            loop {
+            for _ in 0..TAB_STOPS {
                 if stroke.modifiers.shift {
                     window.focus_prev(cx)
                 } else {

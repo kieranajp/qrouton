@@ -122,6 +122,20 @@ impl Bench {
     }
 }
 
+/// The accessibility tree of the last frame.
+fn tree(cx: &mut VisualTestContext) -> serde_json::Value {
+    cx.update(|window, cx| {
+        window.draw(cx).clear(cx);
+        serde_json::from_str(&window.debug_a11y_tree_json().unwrap()).unwrap()
+    })
+}
+
+fn named(node: &serde_json::Value, id: &str) -> bool {
+    node["element_id"]
+        .as_str()
+        .is_some_and(|found| found.contains(&format!("\"{id}\"")))
+}
+
 // Catches keys, pastes, input methods or the pointer leaking through a form.
 #[gpui::test]
 fn keys_typed_over_a_form_never_reach_the_terminal(cx: &mut TestAppContext) {
@@ -243,6 +257,68 @@ fn cancelling_a_form_types_to_the_agent_once_the_old_tab_has_gone(cx: &mut TestA
     assert_eq!(bench.typed(cx), ["agent x"]);
 }
 
+// Catches typing being dropped after Cancel until something else redraws the window.
+#[gpui::test]
+fn keys_reach_the_agent_at_once_when_the_control_that_opened_a_form_has_gone(
+    cx: &mut TestAppContext,
+) {
+    let (mut bench, cx) = Bench::open(cx);
+    bench.change(cx, |view| {
+        view.surfaces.tabs.push(v1::Tab {
+            id: "home".into(),
+            kind: "overview".into(),
+            ..Default::default()
+        });
+        view.surfaces.selected = "home".into();
+    });
+    cx.simulate_accessibility_activation();
+    for step in 0.. {
+        assert!(step < 60, "no key for adding repositories");
+        cx.simulate_keystrokes("f6");
+        let tree = tree(cx);
+        let focus = tree["gpui_focus"].as_str().unwrap_or_default();
+        if named(&tree["nodes"][focus], "add-repos") {
+            break;
+        }
+    }
+    bench.new_session(cx);
+    bench.change(cx, |view| view.surfaces.selected = "plan".into());
+    cx.simulate_keystrokes("escape");
+    cx.run_until_parked();
+    assert_eq!(bench.typed(cx), ["agent x"]);
+}
+
+// Catches a new session leaving keys on the control that opened the form.
+#[gpui::test]
+fn creating_a_session_types_to_its_agent(cx: &mut TestAppContext) {
+    let (mut bench, cx) = Bench::open(cx);
+    cx.simulate_keystrokes("f6");
+    bench.new_session(cx);
+    bench
+        .dialog(cx)
+        .update(cx, |dialog, cx| dialog.complete(Ok(()), cx));
+    bench.draw(cx);
+    assert!(!bench.root.read_with(cx, |w, _| w.form_open()));
+    assert_eq!(bench.typed(cx), ["agent x"]);
+}
+
+// Catches a screen reader hearing the session behind an open form.
+#[gpui::test]
+fn a_form_hides_the_session_from_a_screen_reader(cx: &mut TestAppContext) {
+    let (bench, cx) = Bench::open(cx);
+    cx.simulate_accessibility_activation();
+    let hidden = |cx: &mut VisualTestContext| {
+        let tree = tree(cx);
+        let mut nodes = tree["nodes"].as_object().unwrap().values();
+        nodes.any(|node| named(node, "content"))
+    };
+    assert!(!hidden(cx));
+    bench.new_session(cx);
+    assert!(hidden(cx));
+    bench.cancel(cx);
+    assert!(!hidden(cx));
+}
+
 // Catches a form changing the layout under it, which would resize the running program.
 #[gpui::test]
 fn opening_a_form_does_not_resize_the_terminal(cx: &mut TestAppContext) {
@@ -361,10 +437,8 @@ fn a_switch_under_a_form_forgets_the_control_that_opened_it(cx: &mut TestAppCont
 #[gpui::test]
 fn a_ticket_waits_for_the_open_form_to_close(cx: &mut TestAppContext) {
     let (mut bench, cx) = Bench::open(cx);
-    bench.root.update(cx, |w, cx| w.add_repos(cx));
-    bench.draw(cx);
+    bench.new_session(cx);
     let first = bench.dialog(cx);
-    first.update(cx, |d, _| d.busy = None);
     bench.root.update(cx, |w, cx| {
         w.ticket = Some("LIN-1".into());
         w.offer_ticket(cx);

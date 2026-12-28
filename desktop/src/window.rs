@@ -177,8 +177,14 @@ impl Workbench {
             cx.notify();
         })
         .detach();
-        cx.on_focus_lost(window, |this, window, cx| this.focus.focus(window, cx))
-            .detach();
+        cx.on_focus_lost(window, |this, window, cx| {
+            this.focus.focus(window, cx);
+            this.navigating = false;
+            // GPUI schedules no frame here, and ignores a notify made while it draws.
+            let workbench = cx.entity_id();
+            cx.defer(move |cx| cx.notify(workbench));
+        })
+        .detach();
         cx.observe_window_activation(window, |this, window, cx| {
             if !window.is_window_active() {
                 this.panes.end();
