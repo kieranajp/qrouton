@@ -66,6 +66,8 @@ const (
 	othersWrite        = 0o022
 	descriptorMode     = 0o600
 	descriptorVersion  = 2
+	linkNameFormat     = "link-%d-%x"
+	linkKeyBytes       = 8
 )
 
 const (

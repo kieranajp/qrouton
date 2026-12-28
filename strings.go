@@ -65,6 +65,21 @@ const (
 	workUnknown          = "unknown, because the daemon is too old to say"
 	checksPassed         = "checks: no problems found"
 
+	connectName        = "connect"
+	connectUsage       = "keep a connection to the daemon on another machine, over ssh"
+	connectArgs        = "<host>"
+	connectDescription = "connect signs in with ssh, prints the path of a local socket that reaches the\n" +
+		"daemon on the host, and stays until you interrupt it. It never starts a daemon:\n" +
+		"run qrouton possess on the host first.\n\n" +
+		"It exits with 0 when interrupted, 3 when ssh refused the sign-in or the host\n" +
+		"key, 4 when the host has no daemon running or no qrouton, 5 when the two\n" +
+		"versions cannot talk, 6 when ssh could not reach the host, and 1 otherwise."
+	connectCheckUsage = "sign in, print the host and its version, and exit"
+	jsonFlag          = "json"
+	linkUsage         = "hold one ssh connection to a host for whoever uses it"
+
+	linkStartFormat = "the process that runs ssh did not start: %w"
+
 	serviceLogHint          = service.JournalCommand + " says more"
 	serviceUndoHint         = "qrouton possess disable has possess do without systemd"
 	serviceNoReason         = "systemd gave no reason"
@@ -191,6 +206,9 @@ var (
 	errStopLegacy     = errors.New("what is running is a qrouton from before the daemon, or one that will not close; quit its window, then try again")
 	errTooOldToStop   = errors.New("the running daemon is too old to be told to stop; run qrouton possess first, which replaces it when idle, then stop that one")
 	errStillStopping  = errors.New("the daemon has not finished stopping; its log says why")
+
+	errConnectArgs = errors.New("name one host, after any options")
+	errConnectMode = errors.New("use --check or --json, not both")
 
 	errWorkbenchRunning = errors.New(`a qrouton workbench is already open — use "+ New session" in it`)
 	errTwoTickets       = errors.New("--ticket and --linear-issue both name a ticket; use one")
