@@ -418,10 +418,10 @@ mod tests {
             sender.send_modify(|view| Arc::make_mut(view).chrome.sessions.reverse());
             cx.run_until_parked();
             cx.update(|window, cx| {
-                root.read_with(cx, |w, _| {
+                root.read_with(cx, |w, cx| {
                     let dialog = w.confirm.as_ref().unwrap();
                     assert!(dialog.keep.is_focused(window));
-                    assert!(dialog.valid(w));
+                    assert!(dialog.valid(w, cx));
                     assert!(matches!(&dialog.action,Decision::Session(r) if r.slug=="second"));
                     assert_eq!(w.address().destination, Destination::Blocked);
                 })

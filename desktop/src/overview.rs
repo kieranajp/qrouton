@@ -1,17 +1,25 @@
 pub(crate) mod agents;
-use crate::session::{State, View};
-use agents::{Model, Stage};
-use std::{cell::RefCell, rc::Rc, time::SystemTime};
 pub(crate) mod brief;
 use crate::{
-    commands::{Intent, Layer, Popup, SubmenuKind},
+    commands::{Copied, Intent},
+    documents::{self, document_groups, repository_key},
+    pane::{Controls, Draws, Event, LinkTargets, Sink, redraw, sink},
+    session::{Mode, State, View},
+    tabs::{document_title, loaded_heading},
     theme::*,
-    ui::{self, Control, Status, TabIcon, Tone},
-    window::Workbench,
+    ui::{self, Control, Status, Tone},
 };
-use gpui::{Context, Div, Role, div, prelude::*, rgb};
-use qrouton_rpc::v1::{AgentNode, RepoStat, SessionDocument};
-use std::collections::{HashMap, HashSet};
+use agents::{Model, Stage};
+use gpui::{Context, Div, EventEmitter, Role, div, prelude::*, rgb};
+use qrouton_rpc::v1::{
+    AgentNode, AgentTree, PullRequestList, RepoStat, RepositoryDocuments, SessionDocument,
+    SessionSummary, TodoDocument,
+};
+use std::{
+    collections::{HashMap, HashSet},
+    sync::Arc,
+    time::{Duration, SystemTime},
+};
 
 pub fn changes(repo: &RepoStat) -> String {
     match repo.role.as_str() {
@@ -91,410 +99,219 @@ pub(crate) struct Summary {
     pub scroll: gpui::ScrollHandle,
 }
 
-pub(crate) struct Overview {
-    pub view: gpui::Entity<Panel>,
-    model: Rc<RefCell<Summary>>,
+#[derive(Clone, Default, PartialEq)]
+pub(crate) struct Inputs {
+    pub controls: Controls,
+    pub width: f32,
+    pub copied: Option<Copied>,
+    /// Whether the window shows Overview, which is when its clock runs.
+    pub on_screen: bool,
+}
+
+/// The part of the snapshot Overview draws besides what `Summary` works out from it.
+#[derive(Default, PartialEq)]
+struct Shown {
+    connected: bool,
+    mode: Mode,
+    slug: String,
+    summary: Option<SessionSummary>,
+    /// When the brief was written.
+    brief_at: String,
+    tree: AgentTree,
+    provider: String,
+    repos: Vec<RepoStat>,
+    pull_requests: Option<PullRequestList>,
+    branch: String,
+    todos: Vec<TodoDocument>,
+    activity: String,
+    documents: Vec<SessionDocument>,
+    repository_documents: Vec<RepositoryDocuments>,
+    links: Arc<LinkTargets>,
+    /// The first heading of each loaded document whose listing has no title, by path.
+    headings: HashMap<String, String>,
+}
+
+impl Shown {
+    fn new(view: &View, provider: &str, links: &Arc<LinkTargets>) -> Self {
+        let chrome = &view.chrome;
+        let brief = chrome.session_brief.as_ref();
+        Self {
+            connected: matches!(view.status, State::Connected),
+            mode: view.mode,
+            slug: chrome.slug.clone(),
+            summary: chrome.session_summary.clone(),
+            brief_at: brief.map(|b| b.at.clone()).unwrap_or_default(),
+            tree: view.tree.clone(),
+            provider: provider.to_owned(),
+            repos: chrome.repos.clone(),
+            pull_requests: chrome.pull_requests.clone(),
+            branch: chrome.branch.clone(),
+            todos: chrome.todo_documents.clone(),
+            activity: chrome.activity.clone(),
+            documents: chrome.documents.clone(),
+            repository_documents: chrome.repository_documents.clone(),
+            links: links.clone(),
+            headings: view
+                .document_entries()
+                .filter_map(|doc| Some((doc.path.clone(), loaded_heading(view, doc)?)))
+                .collect(),
+        }
+    }
 }
 
 pub(crate) struct Panel {
-    owner: gpui::WeakEntity<Workbench>,
-    model: Rc<RefCell<Summary>>,
+    pub summary: Summary,
+    inputs: Inputs,
+    shown: Shown,
+    draws: Draws,
     generation: usize,
-    clock: Option<gpui::Task<()>>,
+    /// How often the clock redraws, and the task that does it.
+    clock: Option<(Duration, gpui::Task<()>)>,
 }
 
-impl Overview {
-    pub fn new(cx: &mut Context<Workbench>) -> Self {
-        let main = cx.entity();
-        let model = Rc::new(RefCell::new(Summary::default()));
-        let view = cx.new(|cx: &mut Context<Panel>| {
-            cx.observe(&main, |panel, main, cx| {
-                let main = main.read(cx);
-                let view = &main.view;
-                if !main.showing_form()
-                    && matches!(view.status, State::Connected)
-                    && !view.chrome.slug.is_empty()
-                    && view.selected_kind() == "overview"
-                {
-                    cx.notify();
-                } else {
-                    panel.clock = None;
-                }
-            })
-            .detach();
-            Panel {
-                owner: main.downgrade(),
-                model: model.clone(),
-                generation: 0,
-                clock: None,
-            }
-        });
-        Self { view, model }
+impl EventEmitter<Event> for Panel {}
+
+impl Panel {
+    pub fn new(draws: Draws, cx: &mut Context<Self>) -> Self {
+        Self {
+            summary: Summary::default(),
+            inputs: Inputs {
+                controls: Controls {
+                    sink: sink(cx),
+                    ..Default::default()
+                },
+                ..Default::default()
+            },
+            shown: Shown::default(),
+            draws,
+            generation: 0,
+            clock: None,
+        }
+    }
+    pub fn sink(&self) -> Sink {
+        self.inputs.controls.sink.clone()
+    }
+    /// `drawing` says the window is mid-draw, when GPUI ignores a notify.
+    pub fn accept(&mut self, next: Inputs, drawing: bool, cx: &mut Context<Self>) {
+        if self.inputs == next {
+            return;
+        }
+        let previous = std::mem::replace(&mut self.inputs, next);
+        if !self.inputs.on_screen {
+            // Coming back changes the inputs again, which redraws it and restarts the clock.
+            self.clock = None;
+            return;
+        }
+        let resized = Inputs {
+            width: self.inputs.width,
+            ..previous
+        };
+        redraw(drawing, self.inputs == resized, cx);
+    }
+    /// Changes something Overview draws.
+    pub fn change(&mut self, cx: &mut Context<Self>, action: impl FnOnce(&mut Summary)) {
+        cx.notify();
+        action(&mut self.summary)
     }
 
-    pub fn read(&self) -> std::cell::Ref<'_, Summary> {
-        self.model.borrow()
-    }
-
-    pub fn update(&self, action: impl FnOnce(&mut Summary)) {
-        action(&mut self.model.borrow_mut())
-    }
-
-    pub fn reconcile(&self, old: &View, next: &View, reset: bool) {
-        let mut model = self.model.borrow_mut();
+    pub fn reconcile(&mut self, old: &View, next: &View, reset: bool, cx: &mut Context<Self>) {
+        let summary = &mut self.summary;
         if reset {
-            model.brief_closed = false;
-            model.brief.expanded = false;
-            model.scroll = Default::default();
+            summary.brief_closed = false;
+            summary.brief.expanded = false;
+            summary.scroll = Default::default();
+            cx.notify();
         }
         if reset
             || old.tree != next.tree
             || old.chrome.stages_live != next.chrome.stages_live
             || old.chrome.session_summary != next.chrome.session_summary
         {
-            model.agents.update(next, reset);
+            summary.agents.update(next, reset);
+            cx.notify();
         }
         if reset || old.chrome.session_brief != next.chrome.session_brief {
-            model.brief.update(next.chrome.session_brief.as_ref());
+            summary.brief.update(next.chrome.session_brief.as_ref());
+            cx.notify();
         }
+    }
+    /// Takes a new snapshot, after `reconcile` has compared it with the last one.
+    pub fn sync(
+        &mut self,
+        view: &View,
+        provider: &str,
+        links: &Arc<LinkTargets>,
+        cx: &mut Context<Self>,
+    ) {
+        let shown = Shown::new(view, provider, links);
+        if self.shown != shown {
+            self.shown = shown;
+            cx.notify();
+        }
+    }
+
+    fn bind(&self, control: Control, intent: Intent) -> ui::Action {
+        self.inputs
+            .controls
+            .bind(control, intent, self.shown.connected)
+            .reveal(&self.summary.scroll)
     }
 }
 
 impl Render for Panel {
     fn render(&mut self, _: &mut gpui::Window, cx: &mut Context<Self>) -> impl IntoElement {
-        self.clock.get_or_insert_with(|| {
-            cx.spawn(async move |this, cx| {
+        let now = SystemTime::now();
+        let nodes = &self.shown.tree.nodes;
+        let counting = nodes.iter().any(|node| agents::counts_seconds(node, now));
+        let every = Duration::from_secs(if counting { 1 } else { 60 });
+        if self
+            .clock
+            .as_ref()
+            .is_none_or(|(period, _)| *period != every)
+        {
+            let task = cx.spawn(async move |this, cx| {
                 loop {
-                    cx.background_executor()
-                        .timer(std::time::Duration::from_secs(60))
-                        .await;
+                    cx.background_executor().timer(every).await;
                     if this.update(cx, |_, cx| cx.notify()).is_err() {
                         break;
                     }
                 }
-            })
-        });
-        self.generation += 1;
-        self.owner
-            .update(cx, |main, cx| {
-                column().size_full().child(main.overview(
-                    main.work_width() < 470.,
-                    self.generation,
-                    cx,
-                ))
-            })
-            .unwrap_or_else(|_| column())
-    }
-}
-
-fn document_age(at: Option<prost_types::Timestamp>, now: SystemTime) -> Option<String> {
-    let at = at?;
-    if !(1..=253402300799).contains(&at.seconds) || !(0..1_000_000_000).contains(&at.nanos) {
-        return None;
-    }
-    let elapsed = now
-        .duration_since(SystemTime::try_from(at).ok()?)
-        .unwrap_or_default()
-        .as_secs();
-    Some(match elapsed {
-        0..60 => "0m".into(),
-        60..3600 => format!("{}m", elapsed / 60),
-        3600..86400 => format!("{}h", elapsed / 3600),
-        _ => format!("{}d", elapsed / 86400),
-    })
-}
-
-pub(crate) fn repository_key<'a>(
-    all: &[qrouton_rpc::v1::RepositoryDocuments],
-    repo: &'a qrouton_rpc::v1::RepositoryDocuments,
-) -> &'a str {
-    if all.iter().filter(|r| r.name == repo.name).nth(1).is_some()
-        && let Some(doc) = repo.documents.first()
-    {
-        return doc
-            .path
-            .split_once("/thoughts/")
-            .map_or(doc.path.as_str(), |(dir, _)| dir.trim_start_matches("src/"));
-    }
-    &repo.name
-}
-
-fn document_groups<'a>(
-    docs: impl IntoIterator<Item = &'a SessionDocument>,
-) -> Vec<(String, Vec<&'a SessionDocument>)> {
-    let mut groups = DOCUMENT_TYPES.map(|(_, heading, _, _)| (heading.to_owned(), Vec::new()));
-    for doc in docs {
-        groups[document_type(&doc.kind, &doc.id)].1.push(doc);
-    }
-    for (heading, rows) in &mut groups {
-        if heading == "Notes" {
-            rows.sort_by_key(|doc| std::cmp::Reverse(doc.at.map(|at| (at.seconds, at.nanos))));
-        } else {
-            rows.sort_by_key(|doc| {
-                std::cmp::Reverse(doc.id.get(1..).and_then(|n| n.parse::<u64>().ok()))
             });
+            self.clock = Some((every, task));
         }
+        self.generation += 1;
+        self.draws.count(|counts| counts.overview += 1);
+        column().size_full().child(self.overview(cx))
     }
-    groups
-        .into_iter()
-        .filter(|(_, rows)| !rows.is_empty())
-        .collect()
 }
 
-impl Workbench {
-    pub(crate) fn document_count(&self) -> usize {
-        self.view.chrome.documents.len()
-            + self
-                .view
-                .chrome
-                .repository_documents
-                .iter()
-                .map(|r| r.documents.len())
-                .sum::<usize>()
+impl Panel {
+    fn doc_link(&self, doc: &SessionDocument) -> ui::Action {
+        let heading = self.shown.headings.get(&doc.path);
+        let title = document_title(doc, heading.map(String::as_str));
+        self.bind(documents::link(doc, title), Intent::Open(doc.path.clone()))
     }
 
-    fn matching_documents(&self) -> Vec<(String, Vec<&SessionDocument>)> {
-        let chrome = &self.view.chrome;
-        let query = &self.menu_query;
-        document_groups(
-            chrome
-                .documents
-                .iter()
-                .chain(
-                    chrome
-                        .repository_documents
-                        .iter()
-                        .filter(|_| !query.is_empty())
-                        .flat_map(|r| &r.documents),
-                )
-                .filter(|doc| {
-                    query.is_empty()
-                        || format!(
-                            "{} {}",
-                            doc.id,
-                            crate::tabs::document_title(&self.view, doc)
-                        )
-                        .to_lowercase()
-                        .contains(query)
-                }),
+    fn documents(&self) -> Div {
+        let repositories = &self.shown.repository_documents;
+        let grouped = |docs| documents::grouped(document_groups(docs), |_, doc| self.doc_link(doc));
+        let mut docs = grouped(&self.shown.documents);
+        for repo in repositories.iter().filter(|r| !r.documents.is_empty()) {
+            let name = repository_key(repositories, repo).to_owned();
+            docs = docs
+                .child(small().px_2().py_1().child(name))
+                .child(grouped(&repo.documents));
+        }
+        docs.when(
+            documents::count(&self.shown.documents, repositories) == 0,
+            |d| d.child(small().p_2().child("No documents yet")),
         )
     }
 
-    pub(crate) fn first_document(&self) -> Option<Intent> {
-        self.matching_documents()
-            .first()?
-            .1
-            .first()
-            .map(|doc| Intent::Open(doc.path.clone()))
-    }
-
-    fn document_item(
-        &self,
-        doc: &SessionDocument,
-        layer: Layer,
-        repo: Option<&str>,
-        cx: &Context<Self>,
-    ) -> ui::Action {
-        let title = crate::tabs::document_title(&self.view, doc);
-        let id = format!("document-{}", doc.path);
-        let age = document_age(doc.at, SystemTime::now());
-        let mark = TabIcon::document(&doc.kind, &doc.id);
-        let selected = self.view.selected_tab().is_some_and(|id| {
-            self.view
-                .documents
-                .get(id)
-                .is_some_and(|d| d.source == doc.path || d.path == doc.path)
-                || self
-                    .view
-                    .surfaces
-                    .tabs
-                    .iter()
-                    .any(|t| t.id == id && !doc.path.is_empty() && t.source == doc.path)
-        });
-        let item = if layer == Layer::Menu {
-            Control::menu_row(id, title.clone()).selected(selected)
-        } else {
-            Control::feature(id, title.clone()).content(|el| {
-                el.w_full()
-                    .justify_start()
-                    .px(units(MENU_INSET))
-                    .gap(units(10.))
-                    .h(units(MENU_ROW))
-                    .tooltip({
-                        let title = title.clone();
-                        move |_, cx| cx.new(|_| ui::Tooltip(title.clone().into())).into()
-                    })
-            })
-        };
-        let item = item.content(|el| {
-            el.child(
-                mark.render(true)
-                    .debug_selector(|| format!("document-tag-{}", doc.id)),
-            )
-            .child(
-                ui::menu_label(title.clone()).debug_selector(|| format!("document-title-{title}")),
-            )
-            .when_some(age, |el, age| {
-                el.aria_description(age.clone()).child(ui::menu_meta(age))
-            })
-        });
-        let action = match repo {
-            Some(name) => Intent::RepositoryDocument(name.into(), doc.path.clone()),
-            None => Intent::Open(doc.path.clone()),
-        };
-        self.bind_in(layer, item, action, cx)
-    }
-
-    fn doc_link(&self, doc: &SessionDocument, cx: &mut Context<Self>) -> impl IntoElement + use<> {
-        self.document_item(doc, Layer::Workbench, None, cx)
-    }
-
-    fn grouped_documents(
-        &self,
-        groups: Vec<(String, Vec<&SessionDocument>)>,
-        layer: Layer,
-        repo: Option<&str>,
-        cx: &Context<Self>,
-    ) -> Div {
-        let mut body = column().flex_none();
-        let mut sticky = Vec::new();
-        let mut offset = 0.;
-        for (i, (heading, rows)) in groups.into_iter().enumerate() {
-            sticky.push((offset, heading.clone()));
-            offset += ui::heading_height(i) + rows.len() as f32 * MENU_ROW;
-            body = body.child(
-                ui::menu_heading(i, heading.clone())
-                    .id(format!("group-{heading}"))
-                    .role(Role::Heading)
-                    .aria_label(heading),
-            );
-            for doc in rows {
-                let mut item = self.document_item(doc, layer, repo, cx);
-                if layer == Layer::Menu {
-                    item = item.below_heading(ui::heading_height(i));
-                }
-                body = body.child(item);
-            }
-        }
-        if layer == Layer::Menu {
-            let scroll = repo
-                .and_then(|_| self.popup.as_ref()?.child())
-                .map_or(&self.menu_scroll, |c| &c.scroll);
-            body = body.child(ui::sticky_headings(scroll.clone(), sticky));
-        }
-        body
-    }
-
-    fn documents(&self, cx: &mut Context<Self>) -> Div {
-        let chrome = &self.view.chrome;
-        let mut docs = self.grouped_documents(
-            document_groups(&chrome.documents),
-            Layer::Workbench,
-            None,
-            cx,
-        );
-        for repo in chrome
-            .repository_documents
-            .iter()
-            .filter(|r| !r.documents.is_empty())
-        {
-            docs = docs
-                .child(
-                    small()
-                        .px_2()
-                        .py_1()
-                        .child(repository_key(&chrome.repository_documents, repo).to_owned()),
-                )
-                .child(self.grouped_documents(
-                    document_groups(&repo.documents),
-                    Layer::Workbench,
-                    None,
-                    cx,
-                ));
-        }
-        docs.when(self.document_count() == 0, |d| {
-            d.child(small().p_2().child("No documents yet"))
-        })
-    }
-
-    pub(crate) fn repository(&self, name: &str) -> Option<&qrouton_rpc::v1::RepositoryDocuments> {
-        self.view.chrome.repository_documents.iter().find(|r| {
-            !r.documents.is_empty()
-                && repository_key(&self.view.chrome.repository_documents, r) == name
-        })
-    }
-
-    pub(crate) fn document_menu(&self, cx: &mut Context<Self>) -> Div {
-        let groups = self.matching_documents();
-        let mut docs = column();
-        if !groups.is_empty() {
-            docs = docs.child(
-                ui::menu_list(&self.menu_scroll, 560.).child(self.grouped_documents(
-                    groups,
-                    Layer::Menu,
-                    None,
-                    cx,
-                )),
-            );
-        } else if !self.menu_query.is_empty() {
-            return docs.child(ui::empty_menu("No documents match"));
-        }
-        if !self.menu_query.is_empty() {
-            return docs;
-        }
-        let repos = self
-            .view
-            .chrome
-            .repository_documents
-            .iter()
-            .filter(|r| !r.documents.is_empty());
-        for (i, repo) in repos.enumerate() {
-            if i == 0 && !self.view.chrome.documents.is_empty() {
-                docs = docs.child(ui::separator());
-            }
-            let key = repository_key(&self.view.chrome.repository_documents, repo);
-            let kind = SubmenuKind::Repository(key.into());
-            let title = format!("In {key}");
-            let mut item = Control::menu_row(kind.id(), title.clone()).content(|el| {
-                el.child(
-                    row()
-                        .w(units(MARK_COLUMN))
-                        .flex_none()
-                        .justify_center()
-                        .child(icon(Icon::Folder, DIM).size(units(15.))),
-                )
-                .child(ui::menu_label(title))
-                .child(ui::menu_meta(repo.documents.len().to_string()))
-                .child(icon(Icon::Right, DIM).size(units(13.)))
-            });
-            if let Some(child) = self
-                .popup
-                .as_ref()
-                .and_then(Popup::child)
-                .filter(|child| child.kind == kind)
-            {
-                let body = self.grouped_documents(
-                    document_groups(&repo.documents),
-                    Layer::Menu,
-                    Some(key),
-                    cx,
-                );
-                item = item.submenu(300., body, &child.scroll);
-            }
-            docs = docs.child(self.bind_in(Layer::Menu, item, Intent::Submenu(kind), cx));
-        }
-        docs
-    }
-    fn overview(
-        &self,
-        compact: bool,
-        generation: usize,
-        cx: &mut Context<Self>,
-    ) -> impl IntoElement + use<> {
-        self.count_draw(|counts| counts.overview += 1);
-        let chrome = &self.view.chrome;
-        let tree = &self.view.tree;
-        let model = self.overview.read();
+    fn overview(&self, cx: &Context<Self>) -> gpui::Stateful<Div> {
+        let shown = &self.shown;
+        let model = &self.summary;
+        let compact = self.inputs.width < 470.;
         let mut body = column()
             .id("overview")
             .flex_1()
@@ -503,11 +320,7 @@ impl Workbench {
             .px(units(if compact { 20. } else { 40. }))
             .pt(units(26.))
             .pb(units(24.));
-        if let Some(summary) = chrome
-            .session_summary
-            .as_ref()
-            .filter(|s| !s.text.is_empty())
-        {
+        if let Some(summary) = shown.summary.as_ref().filter(|s| !s.text.is_empty()) {
             body = body.child(
                 heading(SUMMARY)
                     .id("summary")
@@ -537,17 +350,12 @@ impl Workbench {
             body = body.child(div().h(units(18.)).flex_none());
         }
         if !model.brief.is_empty() {
-            let elapsed = chrome
-                .session_brief
-                .as_ref()
-                .map(|b| age(&b.at))
-                .unwrap_or_default();
+            let elapsed = age(&shown.brief_at);
             let header = row()
                 .justify_between()
                 .child(self.bind(
                     Control::disclosure("brief", "Session brief", "Brief", !model.brief_closed),
                     Intent::Brief,
-                    cx,
                 ))
                 .child(div().text_color(rgb(QUIET)).child(elapsed));
             let mut block = column()
@@ -558,13 +366,13 @@ impl Workbench {
                 .border_color(rgb(LINE))
                 .child(header);
             if !model.brief_closed {
-                block = block.child(self.brief_content(generation, cx));
+                block = block.child(self.brief_content(cx));
             }
             body = body.child(block);
         }
-        if self.view.mode == crate::session::Mode::Normal || !chrome.repos.is_empty() {
+        if shown.mode == Mode::Normal || !shown.repos.is_empty() {
             let mut repos = column().gap(units(6.));
-            for repo in &chrome.repos {
+            for repo in &shown.repos {
                 let editable = repo.role == "editing";
                 let mut line = row()
                     .flex_wrap()
@@ -591,14 +399,14 @@ impl Workbench {
                         );
                 }
                 repos = repos.child(line);
-                if editable && !chrome.branch.is_empty() {
-                    repos = repos.child(CODE.apply(mono(small())).child(chrome.branch.clone()));
+                if editable && !shown.branch.is_empty() {
+                    repos = repos.child(CODE.apply(mono(small())).child(shown.branch.clone()));
                 }
             }
-            if chrome.repos.is_empty() {
+            if shown.repos.is_empty() {
                 repos = repos.child(small().child("No repositories yet"));
             }
-            if self.view.mode == crate::session::Mode::Normal {
+            if shown.mode == Mode::Normal {
                 repos = repos.child(
                     row().child(
                         self.bind(
@@ -610,17 +418,16 @@ impl Workbench {
                             )
                             .size(crate::ui::KeySize::Small),
                             Intent::Session(
-                                chrome.slug.clone(),
+                                shown.slug.clone(),
                                 crate::session_menu::Operation::Add,
                             ),
-                            cx,
                         ),
                     ),
                 );
             }
             body = body.child(
                 tier(
-                    if chrome.repos.len() == 1 {
+                    if shown.repos.len() == 1 {
                         "Repository"
                     } else {
                         "Repositories"
@@ -631,7 +438,7 @@ impl Workbench {
                 .flex_none(),
             );
         }
-        if let Some(list) = &chrome.pull_requests {
+        if let Some(list) = &shown.pull_requests {
             for pr in &list.items {
                 let id = format!("pr-{}-{}", pr.repo, pr.number);
                 let title = format!("{} #{} · {}", sentence(&pr.state), pr.number, pr.title);
@@ -648,27 +455,27 @@ impl Workbench {
                     body.child(tier("Pull request", column().child(content), compact).flex_none());
             }
         }
-        body = self.activity(body, compact, cx);
+        body = self.activity(body, compact);
 
-        if !chrome.branch.is_empty() && !chrome.repos.iter().any(|r| r.role == "editing") {
+        if !shown.branch.is_empty() && !shown.repos.iter().any(|r| r.role == "editing") {
             body = body.child(
                 tier(
                     "Branch",
-                    column().child(CODE.apply(mono(small())).child(chrome.branch.clone())),
+                    column().child(CODE.apply(mono(small())).child(shown.branch.clone())),
                     compact,
                 )
                 .flex_none(),
             );
         }
-        for detail in [&tree.coverage, &tree.profile_label]
+        for detail in [&shown.tree.coverage, &shown.tree.profile_label]
             .into_iter()
             .filter(|s| !s.is_empty())
         {
             body = body.child(small().mb_1().child(detail.clone()));
         }
-        if !chrome.todo_documents.is_empty() {
+        if !shown.todos.is_empty() {
             let mut todos = column();
-            for todo in &chrome.todo_documents {
+            for todo in &shown.todos {
                 let path = todo.path.clone();
                 todos = todos.child(self.bind(
                     Control::link(
@@ -679,22 +486,21 @@ impl Workbench {
                         Some(todo.open),
                     ),
                     Intent::Open(path),
-                    cx,
                 ));
             }
             body = body.child(tier("Todos", todos, compact).flex_none());
         }
-        if !chrome.activity.is_empty() {
+        if !shown.activity.is_empty() {
             body = body.child(
                 tier(
                     "Activity",
-                    column().child(Status::agent(&chrome.activity).inline()),
+                    column().child(Status::agent(&shown.activity).inline()),
                     compact,
                 )
                 .flex_none(),
             );
         }
-        body.child(tier("Documents", self.documents(cx), compact).flex_none())
+        body.child(tier("Documents", self.documents(), compact).flex_none())
     }
 }
 
@@ -766,16 +572,10 @@ fn age(at: &str) -> String {
     }
 }
 
-impl Workbench {
-    fn agent_info(
-        &self,
-        node: &AgentNode,
-        root: bool,
-        now: SystemTime,
-        cx: &mut Context<Self>,
-    ) -> Div {
+impl Panel {
+    fn agent_info(&self, node: &AgentNode, root: bool, now: SystemTime) -> Div {
         let name: &str = if root {
-            self.provider()
+            &self.shown.provider
         } else if !node.task_name.is_empty() {
             &node.task_name
         } else if !node.r#type.is_empty() {
@@ -785,7 +585,7 @@ impl Workbench {
         };
         let status = Status::agent(&node.state);
         let timing = agents::duration(node, now);
-        let activity = &self.overview.read().agents;
+        let activity = &self.summary.agents;
         let expanded = activity
             .details
             .contains(&(node.run.clone(), node.id.clone()));
@@ -821,7 +621,6 @@ impl Workbench {
                 activity.revision,
                 Toggle::Detail(node.run.clone(), node.id.clone()),
             ),
-            cx,
         ));
         if expanded {
             let mut info = column().gap(units(3.)).p_2().bg(rgb(SHELL));
@@ -841,22 +640,16 @@ impl Workbench {
             }
             info = info.child(small().child(status.0));
             for doc in &node.documents {
-                info = info.child(self.doc_link(doc, cx));
+                info = info.child(self.doc_link(doc));
             }
             row = row.child(info.id(format!("details-{}-{}", node.run, node.id)));
         }
         row
     }
-    fn activity(
-        &self,
-        mut body: gpui::Stateful<Div>,
-        compact: bool,
-        cx: &mut Context<Self>,
-    ) -> gpui::Stateful<Div> {
+    fn activity(&self, mut body: gpui::Stateful<Div>, compact: bool) -> gpui::Stateful<Div> {
         let now = SystemTime::now();
-        let tree = &self.view.tree;
-        let model = self.overview.read();
-        let activity = &model.agents;
+        let tree = &self.shown.tree;
+        let activity = &self.summary.agents;
         for (index, run) in activity.model.runs.iter().enumerate() {
             if index > 0 {
                 body = body.child(small().mt_2().child("Previous run"));
@@ -864,8 +657,8 @@ impl Workbench {
             if let Some(i) = run.root {
                 body = body.child(
                     tier(
-                        self.provider(),
-                        self.agent_info(&tree.nodes[i], true, now, cx),
+                        &self.shown.provider,
+                        self.agent_info(&tree.nodes[i], true, now),
                         compact,
                     )
                     .flex_none(),
@@ -900,7 +693,6 @@ impl Workbench {
                         Some(group.stage.color()),
                     ),
                     Intent::Agent(activity.revision, Toggle::Stage(key.clone(), !open)),
-                    cx,
                 ));
                 if !open {
                     continue;
@@ -912,7 +704,7 @@ impl Workbench {
                 };
                 let mut rows = column().pl(units(17.)).pr(units(20.));
                 for &i in &group.rows[..visible] {
-                    rows = rows.child(self.agent_info(&tree.nodes[i], false, now, cx));
+                    rows = rows.child(self.agent_info(&tree.nodes[i], false, now));
                 }
                 if count > visible {
                     let more = Control::button(
@@ -921,11 +713,9 @@ impl Workbench {
                         crate::ui::Button::Neutral,
                     )
                     .size(crate::ui::KeySize::Small);
-                    rows = rows.child(row().mt(units(6.)).child(self.bind(
-                        more,
-                        Intent::Agent(activity.revision, Toggle::More(key)),
-                        cx,
-                    )));
+                    rows = rows.child(row().mt(units(6.)).child(
+                        self.bind(more, Intent::Agent(activity.revision, Toggle::More(key))),
+                    ));
                 }
                 groups = groups.child(rows);
             }
@@ -999,73 +789,200 @@ pub fn agent_row(
     })
 }
 
-#[test]
-fn compact_document_ages_keep_whole_days_and_omit_invalid_dates() {
-    use std::time::{Duration, UNIX_EPOCH};
-    let now = UNIX_EPOCH + Duration::from_secs(2_000_000_000);
-    for (seconds, expected) in [
-        (-1, "0m"),
-        (59, "0m"),
-        (60, "1m"),
-        (3599, "59m"),
-        (3600, "1h"),
-        (86399, "23h"),
-        (86400, "1d"),
-        (8640000, "100d"),
-    ] {
-        let at = prost_types::Timestamp {
-            seconds: 2_000_000_000 - seconds,
-            nanos: 0,
-        };
-        assert_eq!(document_age(Some(at), now).as_deref(), Some(expected));
-    }
-    assert!(document_age(None, now).is_none());
-    for (seconds, nanos) in [(0, 0), (1, -1), (1, 1_000_000_000), (253402300800, 0)] {
-        assert!(document_age(Some(prost_types::Timestamp { seconds, nanos }), now).is_none());
-    }
-}
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{
+        commands::Popup,
+        session::{Rpc, channels},
+        window::{DrawCounts, Workbench},
+    };
+    use gpui::{Entity, TestAppContext, VisualTestContext};
+    use qrouton_rpc::v1::{GitHubPullRequest, SessionBrief, SessionRow, Stages, Tab};
+    use std::path::PathBuf;
 
-#[test]
-fn review_order_is_numeric_even_when_older_and_stable_for_ties_and_missing_ids() {
-    let docs = [
-        ("PLAN", "P1"),
-        ("audit", "A5"),
-        ("plan", ""),
-        ("spec", "S7"),
-        ("PLAN", "P9"),
-        ("PLAN", "P10"),
-        ("RESEARCH", "R2"),
-        ("PLAN", "P99"),
-        ("plan", "P9"),
-        ("todo", "T3"),
-    ]
-    .into_iter()
-    .enumerate()
-    .map(|(i, (kind, id))| SessionDocument {
-        kind: kind.into(),
-        id: id.into(),
-        path: i.to_string(),
-        at: Some(prost_types::Timestamp {
-            seconds: 100 - i as i64,
-            nanos: 0,
-        }),
-        ..Default::default()
-    })
-    .collect::<Vec<_>>();
-    let groups = document_groups(&docs);
-    assert_eq!(
-        groups
-            .iter()
-            .map(|(kind, _)| kind.as_str())
-            .collect::<Vec<_>>(),
-        ["Research", "Specs", "Plans", "Audits", "To-dos"]
-    );
-    assert_eq!(
-        groups[2]
-            .1
-            .iter()
-            .map(|doc| doc.path.as_str())
-            .collect::<Vec<_>>(),
-        ["7", "5", "4", "8", "0", "2"]
-    );
+    fn open(cx: &mut TestAppContext) -> (Entity<Workbench>, &mut VisualTestContext) {
+        let (commands, _, _) = channels(PathBuf::new().into(), Mode::Normal);
+        let mut view = View {
+            status: State::Connected,
+            ..Default::default()
+        };
+        view.chrome.slug = "first".into();
+        view.chrome.sessions.push(SessionRow {
+            slug: "first".into(),
+            ..Default::default()
+        });
+        for kind in ["overview", "other"] {
+            view.surfaces.tabs.push(Tab {
+                id: kind.into(),
+                kind: kind.into(),
+                ..Default::default()
+            });
+        }
+        let (_, updates) = tokio::sync::watch::channel(Arc::new(view));
+        let (root, cx) =
+            cx.add_window_view(|window, cx| Workbench::new(commands, updates, window, cx));
+        cx.run_until_parked();
+        (root, cx)
+    }
+    fn change(
+        root: &Entity<Workbench>,
+        cx: &mut VisualTestContext,
+        change: impl FnOnce(&mut View),
+    ) {
+        root.update(cx, |w, cx| {
+            let mut next = w.view.clone();
+            change(&mut next);
+            w.receive(Arc::new(next), cx);
+        });
+        cx.run_until_parked();
+    }
+    fn draws(root: &Entity<Workbench>, cx: &mut VisualTestContext) -> DrawCounts {
+        root.read_with(cx, |w, _| w.draw_counts())
+    }
+
+    #[gpui::test]
+    fn the_clock_stops_off_screen_and_restarts_with_overview(cx: &mut TestAppContext) {
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .unwrap();
+        let (root, cx) = open(cx);
+        change(&root, cx, |v| v.rpc = Some(Rpc::unreachable(&runtime)));
+        let running = |cx: &mut VisualTestContext| {
+            let start = draws(&root, cx).overview;
+            cx.executor().advance_clock(Duration::from_secs(60));
+            cx.run_until_parked();
+            let clock = root.read_with(cx, |w, cx| w.overview.read(cx).clock.is_some());
+            (clock, draws(&root, cx).overview - start)
+        };
+        assert_eq!(running(cx), (true, 1));
+        change(&root, cx, |v| v.surfaces.selected = "other".into());
+        assert_eq!(running(cx), (false, 0));
+        change(&root, cx, |v| v.surfaces.selected = "overview".into());
+        assert_eq!(running(cx), (true, 1));
+        root.update(cx, |w, cx| w.new_session(String::new(), cx));
+        cx.run_until_parked();
+        assert!(root.read_with(cx, |w, _| w.showing_form()));
+        assert_eq!(running(cx), (false, 0));
+        // A restarted daemon closes the form.
+        change(&root, cx, |v| {
+            v.rpc.as_mut().unwrap().identity.instance = "restarted".into()
+        });
+        assert!(!root.read_with(cx, |w, _| w.showing_form()));
+        assert_eq!(running(cx), (true, 1));
+    }
+
+    // Agent times show seconds, so a minute's clock would leave them standing still.
+    #[gpui::test]
+    fn a_working_agent_redraws_overview_each_second_until_it_finishes(cx: &mut TestAppContext) {
+        let (root, cx) = open(cx);
+        let seconds = |cx: &mut VisualTestContext| {
+            let start = draws(&root, cx).overview;
+            for _ in 0..5 {
+                cx.executor().advance_clock(Duration::from_secs(1));
+                cx.run_until_parked();
+            }
+            draws(&root, cx).overview - start
+        };
+        assert_eq!(seconds(cx), 0);
+        change(&root, cx, |v| {
+            v.tree.nodes.push(AgentNode {
+                state: "working".into(),
+                ..Default::default()
+            })
+        });
+        assert_eq!(seconds(cx), 0);
+        change(&root, cx, |v| {
+            let started = SystemTime::now() - Duration::from_secs(65);
+            v.tree.nodes[0].started = Some(started.into());
+        });
+        assert_eq!(seconds(cx), 5);
+        change(&root, cx, |v| v.tree.nodes[0].state = "done".into());
+        assert_eq!(seconds(cx), 0);
+    }
+
+    #[gpui::test]
+    fn each_value_the_window_pushes_redraws_overview(cx: &mut TestAppContext) {
+        type Change = fn(&mut Workbench, &mut Context<Workbench>);
+        let changes: [(&str, Change); 4] = [
+            ("nothing", |_, _| ()),
+            ("menu", |w, _| w.popup = Some(Popup::App)),
+            ("no menu", |w, _| w.popup = None),
+            ("copied", |w, cx| {
+                w.copy_with_feedback("".into(), Copied::Link("a".into()), cx)
+            }),
+        ];
+        let (root, cx) = open(cx);
+        for (name, change) in changes {
+            let start = draws(&root, cx);
+            root.update(cx, |w, cx| {
+                change(w, cx);
+                cx.notify();
+            });
+            cx.run_until_parked();
+            let end = draws(&root, cx);
+            assert!(end.root > start.root, "{name}");
+            assert_eq!(end.overview > start.overview, name != "nothing", "{name}");
+        }
+    }
+
+    #[gpui::test]
+    fn each_part_of_a_snapshot_overview_shows_redraws_it(cx: &mut TestAppContext) {
+        let changes: [(&str, fn(&mut View)); 17] = [
+            ("nothing", |v| v.chrome.sessions[0].name = "renamed".into()),
+            ("mode", |v| v.mode = Mode::Fixture),
+            ("summary", |v| {
+                v.chrome.session_summary.get_or_insert_default().text = "Done".into()
+            }),
+            ("brief", |v| {
+                v.chrome.session_brief = Some(SessionBrief {
+                    text: "Brief".into(),
+                    ..Default::default()
+                })
+            }),
+            ("brief time", |v| {
+                v.chrome.session_brief.as_mut().unwrap().at = "2026-12-28T00:00:00Z".into()
+            }),
+            ("agents", |v| v.tree.nodes.push(AgentNode::default())),
+            ("live stage", |v| {
+                v.chrome.stages_live = Some(Stages {
+                    plan: true,
+                    ..Default::default()
+                })
+            }),
+            ("provider", |v| v.chrome.sessions[0].runner = "codex".into()),
+            ("repositories", |v| v.chrome.repos.push(RepoStat::default())),
+            ("pull requests", |v| {
+                let list = v.chrome.pull_requests.get_or_insert_default();
+                list.items.push(GitHubPullRequest::default())
+            }),
+            ("branch", |v| v.chrome.branch = "other".into()),
+            ("to-dos", |v| {
+                v.chrome.todo_documents.push(TodoDocument::default())
+            }),
+            ("to-do count", |v| v.chrome.todo_documents[0].open = 1),
+            ("activity", |v| v.chrome.activity = "working".into()),
+            ("documents", |v| {
+                v.chrome.documents.push(SessionDocument::default())
+            }),
+            ("document title", |v| {
+                v.chrome.documents[0].title = "Plan".into()
+            }),
+            ("repository documents", |v| {
+                v.chrome
+                    .repository_documents
+                    .push(RepositoryDocuments::default())
+            }),
+        ];
+        let (root, cx) = open(cx);
+        for (name, edit) in changes {
+            let start = draws(&root, cx);
+            change(&root, cx, edit);
+            let end = draws(&root, cx);
+            assert!(end.root > start.root, "{name}");
+            let unseen = name == "nothing";
+            assert_eq!(end.overview > start.overview, !unseen, "{name}");
+        }
+    }
 }

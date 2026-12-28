@@ -1,5 +1,5 @@
 use super::*;
-use crate::{diagrams::Frame, session::Action};
+use crate::diagrams::Frame;
 use gpui::{AnyElement, img};
 
 struct Fit {
@@ -47,15 +47,15 @@ struct Raster {
 impl Raster {
     fn install(
         self,
-        view: &View,
+        shown: &Shown,
         workspace: &mut Workspace,
         image: Option<Arc<gpui::RenderImage>>,
     ) -> bool {
-        if view.chrome.slug != self.session
-            || view
+        if shown.slug != self.session
+            || shown
                 .diagrams
                 .get(&self.id)
-                .is_none_or(|d| d.request != self.request)
+                .is_none_or(|&(request, _)| request != self.request)
         {
             return false;
         }
@@ -74,21 +74,24 @@ impl Raster {
             frame.failure = Some(strings::DIAGRAM_FAILED.into());
         }
         reader.scroll.remeasure();
-        workspace.visible(view, &self.id)
+        true
     }
 }
-impl Workbench {
-    pub(crate) fn sync_diagrams(&mut self, cx: &mut Context<Self>) {
-        for (id, r) in &mut self.reader.workspace.borrow_mut().readers {
+impl DocumentPane {
+    /// Returns the documents, by ID and hash, whose diagrams the daemon still has to draw.
+    pub(crate) fn sync_diagrams(
+        &mut self,
+        view: &View,
+        cx: &mut Context<Self>,
+    ) -> Vec<(String, String)> {
+        let mut requests = Vec::new();
+        for (id, r) in &mut self.workspace.readers {
             let a = &r.source.artifact;
             if a.diagrams.is_empty() {
                 continue;
             }
-            let Some(draw) = self.view.diagrams.get(id) else {
-                self.commands.send(
-                    &self.view,
-                    Action::Draw(id.clone(), r.source.doc.hash.clone()),
-                );
+            let Some(draw) = view.diagrams.get(id) else {
+                requests.push((id.clone(), r.source.doc.hash.clone()));
                 continue;
             };
             for block in &a.diagrams {
@@ -105,7 +108,7 @@ impl Workbench {
                 } else {
                     let renderer = cx.svg_renderer().clone();
                     let target = Raster {
-                        session: self.view.chrome.slug.clone(),
+                        session: view.chrome.slug.clone(),
                         id: id.clone(),
                         source: r.source.doc.source.clone(),
                         hash: r.source.doc.hash.clone(),
@@ -113,8 +116,7 @@ impl Workbench {
                         line,
                     };
                     let diagram = diagram.clone();
-                    let view = self.reader.view.downgrade();
-                    cx.spawn(async move |_, cx| {
+                    cx.spawn(async move |this, cx| {
                         let image = cx
                             .background_executor()
                             .spawn(async move {
@@ -129,11 +131,11 @@ impl Workbench {
                                     .ok()
                             })
                             .await;
-                        let _ = view.update(cx, |pane, cx| {
-                            let visible = pane.owner.read_with(cx, |main, _| {
-                                target.install(&main.view, &mut pane.workspace.borrow_mut(), image)
-                            });
-                            if visible.unwrap_or(false) {
+                        let _ = this.update(cx, |pane, cx| {
+                            let id = target.id.clone();
+                            if target.install(&pane.shown, &mut pane.workspace, image)
+                                && pane.shows(&id)
+                            {
                                 cx.notify();
                             }
                         });
@@ -141,18 +143,14 @@ impl Workbench {
                     .detach();
                 }
                 r.drawings.frames.insert(line, frame);
+                cx.notify();
             }
         }
+        requests
     }
 
-    pub(super) fn diagram_line(
-        &self,
-        id: &str,
-        i: usize,
-        compact: bool,
-        cx: &mut Context<Self>,
-    ) -> Option<AnyElement> {
-        let r = &self.reader.workspace.borrow().readers[id];
+    pub(super) fn diagram_line(&self, id: &str, i: usize, compact: bool) -> Option<AnyElement> {
+        let r = &self.workspace.readers[id];
         let block = r.source.artifact.diagrams.iter().find(|b| b.contains(&i))?;
         let start = block.start;
         let doc = &r.source.doc;
@@ -172,14 +170,14 @@ impl Workbench {
                 return Some(div().h(units(0.)).into_any_element());
             }
             return Some(
-                self.drawing(id, start, image, frame, compact, false, cx)
+                self.drawing(id, start, image, frame, compact, None)
                     .into_any_element(),
             );
         }
         if i != start {
             return None;
         }
-        let failed = self.view.diagrams.get(id).is_some_and(|d| d.failed);
+        let failed = self.shown.diagrams.get(id).is_some_and(|d| d.1);
         let error = frame
             .and_then(|f| f.failure.as_deref())
             .or(failed.then_some("Couldn’t request this diagram."));
@@ -189,7 +187,6 @@ impl Workbench {
                 id,
                 Control::button(("drawing", start), "Show diagram", Button::Neutral),
                 Op::Source(start),
-                cx,
             ));
         } else {
             status = status.child(
@@ -201,6 +198,7 @@ impl Workbench {
         Some(status.into_any_element())
     }
 
+    /// `window` is the size to fill in full screen.
     fn drawing(
         &self,
         id: &str,
@@ -208,32 +206,32 @@ impl Workbench {
         image: &Arc<gpui::RenderImage>,
         frame: &Frame,
         compact: bool,
-        full: bool,
-        cx: &mut Context<Self>,
+        window: Option<(f32, f32)>,
     ) -> Div {
-        let selected = self.view.selected_tab() == Some(id);
+        let selected = self.selected(id);
+        let full = window.is_some();
         let margin = if compact { 10. } else { READING_MARGIN - 12. };
-        let pane = if full {
-            self.width
-        } else if let Some(other) = self.reader.workspace.borrow().comparison(&self.view) {
+        let pane = if let Some((width, _)) = window {
+            width
+        } else if let Some(other) = self.comparison() {
             let partner = if selected {
                 Some(other)
             } else {
-                self.view.selected_tab()
+                self.inputs.selected.as_deref()
             };
             let grow = if partner
-                .and_then(|id| self.view.documents.get(id))
-                .is_some_and(|doc| doc.format == "diff")
+                .and_then(|id| self.workspace.readers.get(id))
+                .is_some_and(|r| r.source.doc.format == "diff")
             {
                 PATCH_GROW
             } else {
                 1.
             };
-            (self.work_width() - 1.) / (1. + grow)
+            (self.inputs.width - 1.) / (1. + grow)
         } else {
-            self.work_width()
+            self.inputs.width
         };
-        let screen_height = full.then_some((self.height - 70.).max(0.));
+        let screen_height = window.map(|(_, height)| (height - 70.).max(0.));
         let size = image.size(0);
         let fit = fitted_size(
             size.width.0 as f32 / gpui::SMOOTH_SVG_SCALE_FACTOR,
@@ -250,22 +248,24 @@ impl Workbench {
         let pan = scroll.clone();
         let drag = frame.drag.clone();
         let begin = drag.clone();
-        let page = Page::Document(id.to_owned(), self.view.documents[id].hash.clone());
+        let hash = &self.workspace.readers[id].source.doc.hash;
+        let page = Page::Document(id.to_owned(), hash.clone());
+        let stamp = self.inputs.controls.stamp.clone();
+        let sink = self.inputs.controls.sink.clone();
         let content = div()
             .id(("diagram", line))
             .on_mouse_down(
                 MouseButton::Right,
-                cx.listener(move |this, event: &gpui::MouseDownEvent, w, cx| {
-                    if page.current(this) {
-                        this.context_menu(
-                            event.position,
-                            Popup::Image(page.clone(), line as i32 + 1),
-                            w,
-                            cx,
-                        );
-                        cx.stop_propagation();
-                    }
-                }),
+                move |event: &gpui::MouseDownEvent, w, cx| {
+                    w.prevent_default();
+                    cx.stop_propagation();
+                    let menu = Event::Menu {
+                        stamp: stamp.clone(),
+                        at: event.position,
+                        on: MenuTarget::Image(page.clone(), line as i32 + 1),
+                    };
+                    sink(menu, w, cx);
+                },
             )
             .w_full()
             .h(units(fit.viewport))
@@ -318,7 +318,7 @@ impl Workbench {
                     if (step < 0 && frame.zoom == 0) || (step > 0 && frame.zoom >= 10) {
                         key.disabled()
                     } else {
-                        self.document_control(id, key, Op::Zoom(line, step), cx)
+                        self.document_control(id, key, Op::Zoom(line, step))
                     },
                 );
                 if step < 0 {
@@ -326,7 +326,6 @@ impl Workbench {
                         id,
                         Control::number(("zoom", line), format!("{:.0}%", zoom * 100.), false),
                         Op::Zoom(line, 0),
-                        cx,
                     ));
                 }
             }
@@ -338,7 +337,6 @@ impl Workbench {
                         Control::button(("source", line), "Source", Button::Neutral)
                             .size(ui::KeySize::Small),
                         Op::Source(line),
-                        cx,
                     ),
                 );
             }
@@ -352,7 +350,6 @@ impl Workbench {
                     )
                     .size(ui::KeySize::Small),
                     Op::Full(line),
-                    cx,
                 ),
             );
         }
@@ -370,18 +367,10 @@ impl Workbench {
             column().w_full().pt(units(20.)).pb(units(12.)).child(well)
         }
     }
-    pub(crate) fn dismiss_diagram(&mut self) -> bool {
-        let mut workspace = self.reader.workspace.borrow_mut();
-        self.view
-            .selected_tab()
-            .and_then(|id| workspace.readers.get_mut(id))
-            .and_then(|r| r.drawings.full.take())
-            .is_some()
-    }
-    pub(crate) fn expanded_diagram(&self, cx: &mut Context<Self>) -> Option<Div> {
-        let id = self.view.selected_tab()?;
-        let workspace = self.reader.workspace.borrow();
-        let r = workspace.readers.get(id)?;
+    /// Drawn by the window, which it covers.
+    pub(crate) fn expanded_diagram(&self, width: f32, height: f32) -> Option<Div> {
+        let id = self.inputs.selected.as_deref()?;
+        let r = self.workspace.readers.get(id)?;
         let line = r.drawings.full?;
         let frame = r.drawings.frames.get(&line)?;
         Some(
@@ -390,8 +379,23 @@ impl Workbench {
                 .inset_0()
                 .bg(rgb(WELL))
                 .occlude()
-                .child(self.drawing(id, line, frame.image.as_ref()?, frame, true, true, cx)),
+                .child(self.drawing(
+                    id,
+                    line,
+                    frame.image.as_ref()?,
+                    frame,
+                    true,
+                    Some((width, height)),
+                )),
         )
+    }
+}
+impl Workspace {
+    pub fn dismiss_diagram(&mut self, id: &str) -> bool {
+        self.readers
+            .get_mut(id)
+            .and_then(|r| r.drawings.full.take())
+            .is_some()
     }
 }
 impl Reader {
@@ -452,6 +456,7 @@ fn raster_for_an_old_hash_cannot_replace_the_new_diagram_at_the_same_line() {
     }));
     reader.drawings.frames.insert(0, Frame::default());
     ws.readers.insert("tab".into(), reader);
+    let shown = Shown::new(&view, None, &Default::default());
     let finish = |hash: &str| Raster {
         session: String::new(),
         id: "tab".into(),
@@ -460,8 +465,8 @@ fn raster_for_an_old_hash_cannot_replace_the_new_diagram_at_the_same_line() {
         request: 0,
         line: 0,
     };
-    finish("old").install(&view, &mut ws, None);
+    finish("old").install(&shown, &mut ws, None);
     assert!(ws.readers["tab"].drawings.frames[&0].failure.is_none());
-    finish("new").install(&view, &mut ws, None);
+    finish("new").install(&shown, &mut ws, None);
     assert!(ws.readers["tab"].drawings.frames[&0].failure.is_some());
 }

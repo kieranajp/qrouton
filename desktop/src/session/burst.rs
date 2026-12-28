@@ -126,7 +126,7 @@ fn terminal_burst_many_documents_preserves_output_without_copying_the_workbench(
         cx.run_until_parked();
     }
     assert_eq!(
-        root.read_with(cx, |w, _| w.reader.query(|ws| ws.reader_count())),
+        root.read_with(cx, |w, cx| w.reader.read(cx).workspace.reader_count()),
         50
     );
     let events = (0..4096).map(packet).collect::<Vec<_>>();

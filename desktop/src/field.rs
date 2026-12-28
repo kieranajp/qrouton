@@ -1,7 +1,7 @@
 use crate::{text_input::Input, theme::*, ui, window::Workbench};
 use gpui::{
-    Bounds, ElementInputHandler, MouseButton, Pixels, Point, ShapedLine, TextAlign, TextRun,
-    UTF16Selection, canvas, fill, point, prelude::*, px, rgb, size,
+    App, Bounds, MouseButton, Pixels, Point, ShapedLine, TextAlign, TextRun, UTF16Selection,
+    Window, canvas, fill, point, prelude::*, px, rgb, size,
 };
 use std::{cell::RefCell, ops::Range, rc::Rc};
 use unicode_segmentation::UnicodeSegmentation;
@@ -191,6 +191,11 @@ impl Layout {
                 row.line.x_for_index(index - row.start),
                 self.height * n as f32,
             )
+    }
+
+    /// The position under a press, if these rows were shaped from `text`.
+    fn press(&self, text: &str, p: Point<Pixels>) -> Option<usize> {
+        (self.text == text).then(|| self.position(p))
     }
 
     fn position(&self, p: Point<Pixels>) -> usize {
@@ -465,10 +470,17 @@ impl Field {
     }
     pub fn position(&self, p: Point<Pixels>) -> usize {
         let layout = self.layout.borrow();
-        if layout.text != self.text() {
-            return self.edit.caret;
+        layout.press(self.text(), p).unwrap_or(self.edit.caret)
+    }
+    pub(crate) fn drawn(&self) -> DrawnField {
+        DrawnField {
+            kind: self.kind,
+            text: self.text().to_owned(),
+            selection: self.selection(),
+            caret: self.edit.caret,
+            marked: self.marked.clone(),
+            layout: self.layout.clone(),
         }
-        layout.position(p)
     }
     pub fn index(&self, p: Point<Pixels>) -> usize {
         self.units(0..self.position(p)).end
@@ -483,24 +495,79 @@ impl Field {
         b.size.width = b.size.width.max(px(1.));
         Some(b)
     }
+}
 
-    pub(crate) fn canvas<T: gpui::EntityInputHandler + 'static>(
-        &self,
+/// Routes the platform's text input to the field's owner while the field is on screen.
+pub(crate) type Register = Rc<dyn Fn(Bounds<Pixels>, &mut Window, &mut App)>;
+
+/// Everything needed to draw a field without its owner. Painting fills the owner's layout.
+#[derive(Clone)]
+pub(crate) struct DrawnField {
+    kind: FieldKind,
+    text: String,
+    selection: Range<usize>,
+    caret: usize,
+    marked: Option<Range<usize>>,
+    layout: Rc<RefCell<Layout>>,
+}
+
+impl PartialEq for DrawnField {
+    fn eq(&self, other: &Self) -> bool {
+        self.kind == other.kind
+            && self.text == other.text
+            && self.selection == other.selection
+            && self.caret == other.caret
+            && self.marked == other.marked
+            && Rc::ptr_eq(&self.layout, &other.layout)
+    }
+}
+
+impl DrawnField {
+    pub fn position(&self, p: Point<Pixels>) -> usize {
+        let layout = self.layout.borrow();
+        layout.press(&self.text, p).unwrap_or(self.caret)
+    }
+
+    pub fn frame(
+        self,
+        embedded: bool,
         label: &'static str,
-        input: Option<(gpui::FocusHandle, gpui::Entity<T>)>,
-    ) -> impl IntoElement + use<T> {
-        let kind = self.kind;
-        let text = self.text().to_owned();
-        let selection = self.selection();
-        let marked = self.marked.clone();
-        let caret = self.edit.caret;
-        let layout = self.layout.clone();
+        matches: Option<(usize, usize)>,
+        input: Option<Register>,
+    ) -> gpui::Stateful<gpui::Div> {
+        let id = match self.kind {
+            FieldKind::Search => "search",
+            FieldKind::MenuSearch => "menu-search",
+            FieldKind::Note if embedded => "review-field",
+            _ => "input",
+        };
+        let placeholder = if embedded && self.kind == FieldKind::Note {
+            "Add a note"
+        } else {
+            label
+        };
+        let (kind, text, focused) = (self.kind, self.text.clone(), input.is_some());
+        let editor = gpui::div()
+            .size_full()
+            .child(self.canvas(placeholder, input));
+        ui::field_frame(kind, id, label, text, editor, matches, focused)
+    }
+
+    pub fn canvas(self, label: &'static str, input: Option<Register>) -> impl IntoElement + use<> {
+        let Self {
+            kind,
+            text,
+            selection,
+            caret,
+            marked,
+            layout,
+        } = self;
         canvas(
             |_, _, _| (),
             move |bounds, _, window, cx| {
                 let active = input.is_some();
-                if let Some((handle, entity)) = input {
-                    window.handle_input(&handle, ElementInputHandler::new(bounds, entity), cx);
+                if let Some(register) = input {
+                    register(bounds, window, cx);
                 }
                 let Some(rows) = Layout::shape(&text, label, kind, bounds.size.width, window)
                 else {
@@ -570,48 +637,6 @@ impl Field {
 }
 
 impl Workbench {
-    pub(crate) fn note_preview(
-        &self,
-        id: &str,
-        label: &'static str,
-        text: String,
-        cx: &mut gpui::Context<Self>,
-    ) -> ui::Action {
-        use crate::{
-            commands::{Intent, Layer},
-            document::Op,
-        };
-        let mut preview = Field::note(text.clone());
-        preview.move_to(0, false);
-        let canvas = preview.canvas::<Workbench>("Add a note", None);
-        let hash = self.view.documents[id].hash.clone();
-        let intent = Intent::Review(id.to_owned(), hash.clone(), Op::Note);
-        let pointer = intent.clone();
-        let id = id.to_owned();
-        let ready = self.layer() == Layer::Workbench && self.review_enabled(&id, &hash, &Op::Note);
-        let editor = gpui::div().size_full().child(canvas).when(ready, |el| {
-            el.on_mouse_down(
-                MouseButton::Left,
-                cx.listener(move |this, e: &gpui::MouseDownEvent, window, cx| {
-                    if this.layer() != Layer::Workbench
-                        || !this.review_enabled(&id, &hash, &Op::Note)
-                        || this.composing()
-                    {
-                        return;
-                    }
-                    this.focus.focus(window, cx);
-                    this.navigating = false;
-                    this.run(pointer.clone(), window, cx);
-                    if let Editor::Note { field, .. } = &mut this.editor
-                        && field.text() == preview.text()
-                    {
-                        field.press(e, preview.position(e.position));
-                    }
-                }),
-            )
-        });
-        self.bind(ui::Control::note(label, text, editor), intent, cx)
-    }
     pub(crate) fn search_box(
         &self,
         label: &'static str,

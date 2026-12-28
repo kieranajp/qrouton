@@ -1,12 +1,13 @@
 use super::*;
-use crate::session::Action;
 use qrouton_rpc::v1::{LineInterval, ViewportReport};
 use std::cell::RefCell;
 
 #[derive(Default)]
 pub(super) struct Measurement {
     selected: Option<String>,
-    last: RefCell<Option<ViewportReport>>,
+    last: Option<ViewportReport>,
+    /// Set while the window has refused the last report, so that the next snapshot retries it.
+    pub owed: bool,
     visible_lines: Rc<RefCell<Vec<usize>>>,
 }
 
@@ -20,7 +21,8 @@ impl Measurement {
                     .is_some_and(|d| d.format != "assets")
         });
         if self.selected.as_deref() != selected {
-            self.last.take();
+            self.last = None;
+            self.owed = false;
             self.selected = selected.map(str::to_owned);
         }
     }
@@ -50,14 +52,8 @@ impl Measurement {
         .inset_0()
     }
 
-    fn measure(&self, window: &Workbench, id: &str) {
-        let workspace = window.reader.workspace.borrow();
-        let Some(reader) = workspace.readers.get(id) else {
-            return;
-        };
-        if self.selected.as_deref() != Some(id) {
-            return;
-        }
+    /// Returns the report for a painted document unless it matches the last one.
+    fn measure(&mut self, reader: &Reader) -> Option<ViewportReport> {
         let source = &reader.source;
         let scroll = &reader.scroll;
         let viewport = scroll.viewport_bounds();
@@ -85,14 +81,26 @@ impl Measurement {
         {
             include(&mut report.intervals, full + 1, block.end);
         }
-        let mut last = self.last.borrow_mut();
-        if last.as_ref() != Some(&report)
-            && window
-                .commands
-                .send(&window.view, Action::Viewport(id.into(), report.clone()))
-        {
-            *last = Some(report);
+        if self.last.as_ref() == Some(&report) {
+            return None;
         }
+        self.last = Some(report.clone());
+        self.owed = false;
+        Some(report)
+    }
+}
+
+impl Workspace {
+    pub fn refuse_report(&mut self) {
+        self.measurement.last = None;
+        self.measurement.owed = true;
+    }
+    fn measure(&mut self, id: &str) -> Option<ViewportReport> {
+        let reader = self.readers.get(id)?;
+        if self.measurement.selected.as_deref() != Some(id) {
+            return None;
+        }
+        self.measurement.measure(reader)
     }
 }
 
@@ -110,18 +118,15 @@ fn include(intervals: &mut Vec<LineInterval>, line: usize, end: usize) {
     intervals.splice(start..stop, [next]);
 }
 
-pub(super) fn observe(id: String, cx: &Context<Workbench>) -> impl IntoElement {
-    let owner = cx.weak_entity();
+pub(super) fn observe(id: String, cx: &Context<DocumentPane>) -> impl IntoElement + use<> {
+    let pane = cx.weak_entity();
     gpui::canvas(
         |_, _, _| (),
         move |_, _, _, cx| {
-            let _ = owner.read_with(cx, |window, _| {
-                window
-                    .reader
-                    .workspace
-                    .borrow()
-                    .measurement
-                    .measure(window, &id)
+            let _ = pane.update(cx, |pane, cx| {
+                if let Some(report) = pane.workspace.measure(&id) {
+                    cx.emit(Event::Viewport(id, report));
+                }
             });
         },
     )

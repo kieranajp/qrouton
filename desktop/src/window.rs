@@ -1,9 +1,12 @@
 use crate::{
-    commands::{Copied, Intent, Popup},
-    document::{ReaderController, Workspace},
+    commands::{Copied, Intent, Layer, Popup},
+    document::{self, DocumentPane, Editing, Edits},
     field::Editor,
+    gallery::{self, Gallery},
     grid::Grids,
     input::{Composition, Mouse},
+    overview::{self, Panel},
+    pane::{Controls, Draws, LinkTargets, Sink, Stamp},
     session::{Action, Choice, ChoiceResult, Commands, Mode, State, View},
     strings,
     terminal::Target,
@@ -15,12 +18,36 @@ use gpui::{
     FocusHandle, MouseButton, Pixels, Point, ScrollHandle, UTF16Selection, Window, div, prelude::*,
     px, rgb,
 };
-use std::{cell::Cell, ops::Range, sync::Arc};
+use std::{ops::Range, sync::Arc};
 use tokio::sync::watch;
 
 mod layout;
 pub(crate) use layout::Divider;
 use layout::{COMPARISON, DIVIDER, Preferences, Viewport, WORK_RIGHT};
+
+/// The pane that takes keys instead of the active terminal.
+#[derive(Clone, Default, PartialEq)]
+pub(crate) enum Keyboard {
+    #[default]
+    None,
+    Gallery,
+    Document(String),
+}
+
+impl Keyboard {
+    pub fn document(&self) -> Option<&str> {
+        match self {
+            Self::Document(id) => Some(id),
+            _ => None,
+        }
+    }
+}
+
+/// What leaving the full-screen gallery puts back.
+pub(crate) struct Full {
+    pub restore_window: bool,
+    pub keyboard: Keyboard,
+}
 
 pub(crate) struct Pending {
     slug: String,
@@ -33,11 +60,12 @@ pub struct DrawCounts {
     pub rail: usize,
     pub reader: usize,
     pub overview: usize,
+    pub gallery: usize,
     pub terminals: usize,
 }
 
 pub struct Workbench {
-    pub(crate) draws: Cell<DrawCounts>,
+    pub(crate) draws: Draws,
     pub(crate) assembly: crate::assembly::Assembly,
     pub(crate) dash: crate::dashboard::Motion,
     pub(crate) setup: Option<gpui::Entity<crate::setup::Setup>>,
@@ -61,9 +89,16 @@ pub struct Workbench {
     pub(crate) warning: Option<String>,
     pub(crate) width: f32,
     pub(crate) height: f32,
-    pub(crate) answers: std::collections::HashMap<(String, String), crate::answers::Answers>,
-    pub(crate) reader: ReaderController,
-    pub(crate) gallery: crate::gallery::Gallery,
+    pub(crate) answers: crate::answers::Sheets,
+    pub(crate) links: Arc<LinkTargets>,
+    pub(crate) reader: gpui::Entity<DocumentPane>,
+    pub(crate) gallery: gpui::Entity<Gallery>,
+    pub(crate) keyboard: Keyboard,
+    /// The document kept beside whichever one is selected.
+    pub(crate) companion: Option<String>,
+    wide: bool,
+    pub(crate) gallery_full: Option<Full>,
+    restore_window: bool,
     pub(crate) editor: Editor,
     pub(crate) editor_generation: u64,
     pub(crate) confirm: Option<crate::tabs::Confirmation>,
@@ -82,7 +117,7 @@ pub struct Workbench {
     pub(crate) menu_search: Option<(gpui::Entity<ui::Input>, gpui::Subscription)>,
     pub(crate) menu_query: String,
     pub(crate) menu_point: Option<Point<Pixels>>,
-    pub(crate) overview: crate::overview::Overview,
+    pub(crate) overview: gpui::Entity<Panel>,
     pub(crate) strip: crate::tabs::Strip,
 }
 
@@ -91,9 +126,7 @@ impl Workbench {
         self.draws.get()
     }
     pub(crate) fn count_draw(&self, count: impl FnOnce(&mut DrawCounts)) {
-        let mut draws = self.draws.get();
-        count(&mut draws);
-        self.draws.set(draws);
+        self.draws.count(count);
     }
     pub fn new(
         commands: Commands,
@@ -130,7 +163,6 @@ impl Workbench {
             })
             .detach();
         }
-        cx.on_release(|this, cx| this.gallery.release(cx)).detach();
         let owner = cx.weak_entity();
         window.on_window_should_close(cx, move |window, cx| {
             owner
@@ -166,6 +198,24 @@ impl Workbench {
             }
         })
         .detach();
+        cx.observe_self(|this, cx| this.push(false, cx)).detach();
+        let draws = Draws::default();
+        let gallery = cx.new(|cx| Gallery::new(draws.clone(), cx));
+        cx.subscribe_in(&gallery, window, |this, _, event, window, cx| {
+            this.on_pane(event, window, cx)
+        })
+        .detach();
+        let register = crate::text_input::register(focus.clone(), cx);
+        let reader = cx.new(|cx| DocumentPane::new(draws.clone(), register, cx));
+        cx.subscribe_in(&reader, window, |this, _, event, window, cx| {
+            this.on_pane(event, window, cx)
+        })
+        .detach();
+        let overview = cx.new(|cx| Panel::new(draws.clone(), cx));
+        cx.subscribe_in(&overview, window, |this, _, event, window, cx| {
+            this.on_pane(event, window, cx)
+        })
+        .detach();
         let mut this = Self {
             #[cfg(target_os = "macos")]
             last_rem: px(0.),
@@ -176,7 +226,7 @@ impl Workbench {
             ticket: None,
             todo_session: None,
             frame: Default::default(),
-            draws: Default::default(),
+            draws,
             rail: crate::switcher::Rail::new(cx),
             view: View::default(),
             last: None,
@@ -192,8 +242,14 @@ impl Workbench {
             width: 1120.,
             height: 680.,
             answers: Default::default(),
-            reader: ReaderController::new(cx),
-            gallery: Default::default(),
+            links: Default::default(),
+            reader,
+            gallery,
+            keyboard: Default::default(),
+            companion: None,
+            wide: false,
+            gallery_full: None,
+            restore_window: false,
             editor: Editor::Closed,
             editor_generation: 0,
             confirm: None,
@@ -212,10 +268,11 @@ impl Workbench {
             menu_search: None,
             menu_query: String::new(),
             menu_point: None,
-            overview: crate::overview::Overview::new(cx),
+            overview,
             strip: Default::default(),
         };
         this.receive(view, cx);
+        this.push(false, cx);
         this
     }
     pub(crate) fn allow_close(
@@ -243,7 +300,7 @@ impl Workbench {
         dialog.keep.focus(window, cx);
         false
     }
-    fn receive(&mut self, next: Arc<View>, cx: &mut Context<Self>) {
+    pub(crate) fn receive(&mut self, next: Arc<View>, cx: &mut Context<Self>) {
         if !self.view.accepts(&next) {
             return;
         }
@@ -296,7 +353,7 @@ impl Workbench {
             && child.as_ref().is_some_and(|child| {
                 !next.chrome.repository_documents.iter().any(|r| {
                     crate::commands::SubmenuKind::Repository(
-                        crate::overview::repository_key(&next.chrome.repository_documents, r)
+                        crate::documents::repository_key(&next.chrome.repository_documents, r)
                             .into(),
                     ) == child.kind
                         && !r.documents.is_empty()
@@ -318,10 +375,12 @@ impl Workbench {
         self.rail.update(cx, |rail, _| {
             rail.reconcile(&self.view, &next, switched && connected, rows_changed)
         });
-        self.overview.reconcile(&self.view, &next, reset);
+        self.overview
+            .update(cx, |pane, cx| pane.reconcile(&self.view, &next, reset, cx));
         self.reconcile_gallery(&next, cx);
         if changed || reset {
-            self.reader.update(|ws| ws.cancel_advance());
+            self.reader
+                .update(cx, |pane, _| pane.workspace.cancel_advance());
         }
         if let Editor::Note { document, key, .. } = &self.editor
             && let Some(old) = self.view.documents.get(document)
@@ -342,7 +401,7 @@ impl Workbench {
                 && edits.drafts.contains_key(key)
                 && !edits.pending()
             {
-                edits.failed();
+                Arc::make_mut(edits).failed();
             }
             self.replace_editor(Editor::Closed, cx);
         }
@@ -368,6 +427,13 @@ impl Workbench {
         self.grids.sync(&next, reset, cx);
         let focus_changed = self.view.terminal_focus != next.terminal_focus;
         self.view = next.as_ref().clone();
+        let links = LinkTargets::new(&self.view);
+        if *self.links != links {
+            self.links = Arc::new(links);
+        }
+        self.overview.update(cx, |pane, cx| {
+            pane.sync(&self.view, self.provider(), &self.links, cx)
+        });
         self.last = Some(next);
         self.reconcile_session(reset, connected, changed, focus_changed, cx);
     }
@@ -395,7 +461,10 @@ impl Workbench {
             self.panes.end();
             self.dismiss(cx);
             self.warning = None;
-            self.reader.update(|ws| *ws = Workspace::default());
+            self.leave_document(cx);
+            self.reader.update(cx, |pane, cx| pane.reset(cx));
+            self.companion = None;
+            self.wide = false;
             self.copied = None;
             self.switching = None;
         } else if connected && let Some(pending) = self.switching.take() {
@@ -409,7 +478,7 @@ impl Workbench {
         if self
             .confirm
             .as_ref()
-            .is_some_and(|confirm| changed || !confirm.valid(self))
+            .is_some_and(|confirm| changed || !confirm.valid(self, cx))
         {
             self.confirm = None;
         }
@@ -428,11 +497,20 @@ impl Workbench {
         {
             self.popup = None;
         }
-        self.reader.update(|ws| ws.sync(&self.view));
+        if self
+            .companion
+            .as_ref()
+            .is_some_and(|id| !self.view.document_tab(id))
+        {
+            self.companion = None;
+        }
+        self.reader.update(cx, |pane, cx| {
+            pane.sync(&self.view, self.companion.as_deref(), &self.links, cx)
+        });
         self.sync_answers(cx);
         if let Editor::Note { document, key, .. } = &self.editor
             && (self.view.selected_tab() != Some(document)
-                || !self.reader.query(|ws| ws.note_visible(document, key)))
+                || !self.reader.read(cx).workspace.note_visible(document, key))
         {
             self.dismiss(cx);
         }
@@ -453,25 +531,159 @@ impl Workbench {
         {
             self.dispatch(Action::OpenDocument(todo.path.clone(), None), cx);
         }
-        self.sync_diagrams(cx);
+        let requests = self
+            .reader
+            .update(cx, |pane, cx| pane.sync_diagrams(&self.view, cx));
+        for (id, hash) in requests {
+            self.commands.send(&self.view, Action::Draw(id, hash));
+        }
         self.reconcile_documents(cx);
         cx.notify();
     }
 
+    pub(crate) fn controls(&self, sink: Sink) -> Controls {
+        Controls {
+            stamp: Stamp::new(&self.view),
+            editor: None,
+            top: self.layer() == Layer::Workbench,
+            switching: self.switching.is_some(),
+            scale: self.view.scale(),
+            sink,
+        }
+    }
+    fn push(&self, drawing: bool, cx: &mut Context<Self>) {
+        let inputs = gallery::Inputs {
+            controls: self.controls(self.gallery.read(cx).sink()),
+            width: self.work_width(),
+            full: self.gallery_full.is_some(),
+        };
+        self.gallery
+            .update(cx, |gallery, cx| gallery.accept(inputs, drawing, cx));
+        let editing = match &self.editor {
+            Editor::Find { field, document } => Some((field, document, false)),
+            Editor::Note {
+                field, document, ..
+            } => Some((field, document, true)),
+            Editor::Closed | Editor::Switcher { .. } => None,
+        };
+        let selected = self.view.selected_tab();
+        let inputs = document::Inputs {
+            controls: Controls {
+                editor: Some(self.editor_generation),
+                ..self.controls(self.reader.read(cx).sink())
+            },
+            width: self.work_width(),
+            selected: selected.map(str::to_owned),
+            companion: self.companion.clone(),
+            comparing: self.comparing(),
+            copied: self.copied.as_ref().map(|(copied, _)| copied.clone()),
+            editing: editing.map(|(input, document, note)| Editing {
+                document: document.clone(),
+                note,
+                field: input.field.drawn(),
+                blocked: self.field_blocked(),
+            }),
+            edits: selected
+                .and_then(|id| self.shared_edits(id, cx))
+                .cloned()
+                .map(Edits),
+            target: self.view.send_target().cloned(),
+        };
+        self.reader
+            .update(cx, |reader, cx| reader.accept(inputs, drawing, cx));
+        let inputs = overview::Inputs {
+            controls: self.controls(self.overview.read(cx).sink()),
+            width: self.work_width(),
+            copied: self.copied.as_ref().map(|(copied, _)| copied.clone()),
+            on_screen: !self.showing_form()
+                && matches!(self.view.status, State::Connected)
+                && !self.view.chrome.slug.is_empty()
+                && self.view.selected_kind() == "overview",
+        };
+        self.overview
+            .update(cx, |pane, cx| pane.accept(inputs, drawing, cx));
+    }
+
+    fn reconcile_gallery(&mut self, next: &View, cx: &mut Context<Self>) {
+        let replaced = self
+            .gallery
+            .update(cx, |gallery, cx| gallery.reconcile(&self.view, next, cx));
+        if replaced {
+            self.close_full();
+            if self.keyboard == Keyboard::Gallery {
+                self.keyboard = Keyboard::None;
+            }
+        }
+        let live = self.gallery.read(cx).generation();
+        if matches!(self.popup, Some(Popup::Gallery(stamp)) if stamp != live) {
+            self.popup = None
+        }
+    }
+    pub(crate) fn close_full(&mut self) {
+        if let Some(full) = self.gallery_full.take() {
+            self.restore_window = full.restore_window;
+            self.keyboard = full.keyboard;
+        }
+    }
+    pub(crate) fn restore_window(&mut self, window: &mut Window) {
+        if std::mem::take(&mut self.restore_window) && window.is_fullscreen() {
+            window.toggle_fullscreen()
+        }
+    }
+
     pub(crate) fn visible_document(&self, id: &str) -> bool {
-        self.reader.query(|ws| ws.visible(&self.view, id))
+        self.view.document_tab(id)
+            && self.view.documents.get(id).is_some_and(|doc| !doc.deck)
+            && (self.view.selected_tab() == Some(id) || self.comparison() == Some(id))
+    }
+    fn comparison_requested(&self) -> bool {
+        self.companion.as_deref().is_some_and(|id| {
+            self.view.selected_tab().is_some_and(|current| {
+                id != current
+                    && self.view.document_tab(current)
+                    && self.view.documents.contains_key(current)
+            })
+        })
+    }
+    pub(crate) fn comparison(&self) -> Option<&str> {
+        self.companion
+            .as_deref()
+            .filter(|_| self.wide && self.comparison_requested())
+    }
+    pub(crate) fn comparing(&self) -> bool {
+        self.comparison().is_some()
+    }
+    pub fn compare(&mut self, id: &str, cx: &mut Context<Self>) {
+        if self.visible_document(id) {
+            self.companion = (self.companion.as_deref() != Some(id)).then(|| id.to_owned());
+            self.reconcile_documents(cx);
+            cx.notify();
+        }
+    }
+    /// Takes the keyboard from a document and leaves it with a gallery.
+    pub(crate) fn leave_document(&mut self, cx: &mut Context<Self>) {
+        if self.keyboard.document().is_some() {
+            self.keyboard = Keyboard::None;
+        }
+        self.reader.update(cx, |pane, _| pane.workspace.end_drag());
     }
 
     pub(crate) fn reconcile_documents(&mut self, cx: &mut Context<Self>) {
         self.panes.reconcile(self.viewport());
         let width = self.work_width();
         if let Some(Popup::Link(page, ..) | Popup::Image(page, _)) = &self.popup
-            && !page.current(self)
+            && !self.shows_page(page, cx)
         {
             self.popup = None;
         }
-        let wide = width >= COMPARISON;
-        self.reader.update(|ws| ws.layout(&self.view, wide));
+        self.wide = width >= COMPARISON;
+        if self
+            .keyboard
+            .document()
+            .is_some_and(|id| !self.visible_document(id))
+        {
+            self.leave_document(cx);
+        }
         if let Some(Popup::Header { id, split }) = &self.popup
             && (!self.visible_document(id) || *split != self.comparing())
         {
@@ -516,7 +728,8 @@ impl Workbench {
     }
     pub(crate) fn transition(&mut self, editor: Editor, cx: &mut Context<Self>) {
         if !matches!(editor, Editor::Closed) {
-            self.reader.update(|ws| ws.cancel_advance());
+            self.reader
+                .update(cx, |pane, _| pane.workspace.cancel_advance());
         }
         self.blur_note(cx);
         self.replace_editor(editor, cx);
@@ -525,7 +738,8 @@ impl Workbench {
         self.popup = None;
         self.confirm = None;
         if let Some(id) = self.editor.finding() {
-            self.reader.update(|ws| ws.find(id, "", 0));
+            self.reader
+                .update(cx, |pane, cx| pane.change(cx, |ws| ws.find(id, "", 0)));
         }
         self.discarded_preedit |= self.editor.composing();
         self.editor = editor;
@@ -638,7 +852,7 @@ impl Workbench {
             } else {
                 0.
             },
-            comparison: self.reader.query(|ws| ws.comparison_requested(&self.view)),
+            comparison: self.comparison_requested(),
         }
     }
     pub(crate) fn wide_rail(&self) -> bool {
@@ -691,13 +905,10 @@ impl Workbench {
                 }),
             )
     }
-    pub(crate) fn comparing(&self) -> bool {
-        self.reader.query(|ws| ws.comparison(&self.view).is_some())
-    }
     pub(crate) fn activate(&mut self, target: Target, window: &mut Window, cx: &mut Context<Self>) {
         self.dismiss(cx);
-        self.reader.update(|ws| ws.blur());
-        self.gallery.focused = false;
+        self.leave_document(cx);
+        self.keyboard = Keyboard::None;
         self.navigating = false;
         self.focus.focus(window, cx);
         if self.view.active != target.id {
@@ -709,8 +920,7 @@ impl Workbench {
             && !self.navigating
             && self.switching.is_none()
             && self.view.active == id
-            && !self.gallery.focused
-            && self.reader.query(|ws| ws.reading().is_none())
+            && self.keyboard == Keyboard::None
             && !self.searching()
             && self.confirm.is_none()
             && self.popup.is_none()
@@ -960,25 +1170,13 @@ impl Workbench {
                 work = work.children(self.grids.get(selected, cx));
             }
             "document" if self.view.gallery_tab() => {
-                work = work.child(self.gallery_panel(cx));
+                work = work.child(layout::fill(&self.gallery, window));
             }
             "document" => {
-                work = work.child(
-                    div()
-                        .flex_1()
-                        .min_h_0()
-                        .min_w_0()
-                        .child(layout::pane(&self.reader.view, window)),
-                );
+                work = work.child(layout::fill(&self.reader, window));
             }
             "overview" => {
-                work = work.child(
-                    div()
-                        .flex_1()
-                        .min_h_0()
-                        .min_w_0()
-                        .child(layout::pane(&self.overview.view, window)),
-                )
+                work = work.child(layout::fill(&self.overview, window));
             }
             _ => work = work.child(div().p_4().child(strings::UNSUPPORTED)),
         }
@@ -1103,7 +1301,7 @@ impl Render for Workbench {
                     if let Some(input) = this.editor.field_mut() {
                         input.field.dragging = false;
                     }
-                    this.reader.update(|ws| ws.end_drag());
+                    this.reader.update(cx, |pane, _| pane.workspace.end_drag());
                 }),
             );
         if cx.has_global::<crate::platform::NativeMenus>() {
@@ -1117,10 +1315,11 @@ impl Render for Workbench {
             };
             window.set_window_title(&format!("{title} · Qrouton"));
         }
-        self.gallery.restore(window);
-        if self.gallery.fullscreen() && !self.showing_form() {
+        self.restore_window(window);
+        self.push(true, cx);
+        if self.gallery_full.is_some() && !self.showing_form() {
             return root
-                .child(self.gallery_panel(cx))
+                .child(layout::fill(&self.gallery, window))
                 .children(self.modal(cx))
                 .children(self.popover(cx));
         }
@@ -1251,7 +1450,11 @@ impl Render for Workbench {
             root = root.child(div().px_3().child(self.composition.marked.clone()));
         }
         root.children(self.frame.edges())
-            .children(self.expanded_diagram(cx))
+            .children(
+                self.reader
+                    .read(cx)
+                    .expanded_diagram(self.width, self.height),
+            )
             .children(self.modal(cx))
             .children(self.popover(cx))
     }
@@ -1298,7 +1501,7 @@ impl EntityInputHandler for Workbench {
         self.discarded_preedit = false;
         if let Some(input) = self.editable_field() {
             input.field.unmark();
-            self.note_changed();
+            self.note_changed(cx);
         }
         self.composition = Composition::default();
         cx.notify();

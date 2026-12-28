@@ -91,29 +91,26 @@ impl Gallery {
             _ => false,
         }
     }
-}
 
-impl Workbench {
-    pub(super) fn gallery_file(&mut self, op: Op, cx: &mut Context<Self>) {
-        let Some(rpc) = self.view.rpc.as_ref() else {
+    pub(super) fn file(&mut self, op: Op, root: &str, slug: &str, cx: &mut Context<Self>) {
+        let Some(rpc) = &self.rpc else {
             return;
         };
-        let doc = self.view.gallery_doc().unwrap();
-        let g = &mut self.gallery;
-        let item = doc.assets[g.index as usize - 1].clone();
-        let asset = media::reference(media::token(doc).unwrap(), g.index);
-        let loaded = g.current().unwrap();
+        let doc = self.shown.doc.as_ref().unwrap();
+        let item = doc.assets[self.index as usize - 1].clone();
+        let asset = media::reference(media::token(doc).unwrap(), self.index);
+        let loaded = self.current().unwrap();
         let version = loaded.version.clone();
         let image = loaded.content.as_ref().ok().cloned().flatten();
-        let root = PathBuf::from(&self.view.chrome.root);
-        let slug = self.view.chrome.slug.clone();
+        let root = PathBuf::from(root);
+        let slug = slug.to_owned();
         let live = Arc::new(AtomicBool::new(true));
         let active = live.clone();
         let copy_file = Arc::new(OnceLock::new());
         let approved = copy_file.clone();
         let display_path = item.path.clone();
-        let stamp = g.generation;
-        g.error = None;
+        let stamp = self.generation;
+        self.error = None;
         let job = rpc.dispatch(
             cx,
             move |rpc| async move {
@@ -165,22 +162,21 @@ impl Workbench {
                 Ok(())
             },
             move |this, result, cx| {
-                let g = &mut this.gallery;
-                if g.generation != stamp {
+                if this.generation != stamp {
                     return;
                 }
-                g.operation = None;
+                this.operation = None;
                 if result.is_err() {
-                    g.error = Some("Couldn’t use this file. Reopen the gallery and try again.")
+                    this.error = Some("Couldn’t use this file. Reopen the gallery and try again.")
                 } else if matches!(op, Op::Copy | Op::Path) {
-                    g.copied = Some((
+                    this.copied = Some((
                         op,
                         cx.spawn(async move |this, cx| {
                             cx.background_executor()
                                 .timer(Duration::from_millis(1400))
                                 .await;
                             let _ = this.update(cx, |this, cx| {
-                                this.gallery.copied = None;
+                                this.copied = None;
                                 cx.notify()
                             });
                         }),
@@ -188,7 +184,7 @@ impl Workbench {
                 }
             },
         );
-        g.operation = Some(Operation {
+        self.operation = Some(Operation {
             job,
             live,
             copy_file,

@@ -6,21 +6,15 @@ pub(super) struct Pager {
     layout: Cell<Option<(usize, usize, f32, f32, bool)>>,
 }
 
-impl Workbench {
-    pub(super) fn review_footer(
-        &self,
-        id: &str,
-        compact: bool,
-        cx: &mut Context<Self>,
-    ) -> Option<Div> {
-        if self.view.selected_tab() != Some(id) {
+impl DocumentPane {
+    pub(super) fn review_footer(&self, id: &str, compact: bool) -> Option<Div> {
+        if !self.selected(id) {
             return None;
         }
-        let workspace = self.reader.workspace.borrow();
-        let r = workspace.readers.get(id)?;
+        let r = self.workspace.readers.get(id)?;
         let a = &r.source.artifact;
         let d = &r.source.doc;
-        let edits = self.edits(d);
+        let edits = self.scope().edits;
         let kind = a.kind;
         if !r.review.plain && r.structured().is_none() && edits.is_none() {
             return None;
@@ -33,19 +27,15 @@ impl Workbench {
             .gap(units(14.))
             .bg(rgb(SHELL));
         let group = || row().flex_wrap().gap(units(KEY_GAP)).min_w_0();
-        let key = |name: &'static str,
-                   label: &'static str,
-                   button: Button,
-                   op: Op,
-                   cx: &mut Context<Self>| {
+        let key = |name: &'static str, label: &'static str, button: Button, op: Op| {
             let button = Control::button(name, label, button).size(if compact {
                 ui::KeySize::Small
             } else {
                 ui::KeySize::Standard
             });
-            self.document_control(id, button, op, cx)
+            self.document_control(id, button, op)
         };
-        if let Some((k, draft)) = edits.and_then(|e| e.conflicts(&self.view.instance, d, a))
+        if let Some((k, draft)) = edits.and_then(|e| e.conflicts(&self.shown.instance, d, a))
             && !edits.unwrap().pending()
             && !(r.review.list
                 && r.structured() == Some(Kind::Spec)
@@ -58,14 +48,12 @@ impl Workbench {
                     strings::COPY_DRAFT,
                     Button::Neutral,
                     Op::CopyDraft(k.clone()),
-                    cx,
                 ))
                 .child(key(
                     "discard-draft",
                     strings::DISCARD_DRAFT,
                     Button::Neutral,
                     Op::Discard(k.clone()),
-                    cx,
                 ));
             if let Some(i) = item
                 && draft.compatible(i)
@@ -75,7 +63,6 @@ impl Workbench {
                     strings::REAPPLY,
                     Button::Neutral,
                     Op::Reapply(k.clone()),
-                    cx,
                 ));
             }
             let reason = if item.is_some() {
@@ -117,7 +104,7 @@ impl Workbench {
                     (true, "expand-sections", "Expand all"),
                     (false, "collapse-sections", "Collapse all"),
                 ] {
-                    nav = nav.child(key(name, label, Button::Neutral, Op::All(open), cx));
+                    nav = nav.child(key(name, label, Button::Neutral, Op::All(open)));
                 }
             }
             if kind == Kind::Plan && a.sections.iter().any(|s| s.phase.is_some()) {
@@ -142,14 +129,12 @@ impl Workbench {
                                 )
                                 .size(ui::KeySize::Small),
                                 Op::At(n),
-                                cx,
                             ),
                         )
                         .child(self.document_control(
                             id,
                             Control::follow(r.review.follow),
                             Op::Follow,
-                            cx,
                         ));
                 } else {
                     progress =
@@ -183,7 +168,6 @@ impl Workbench {
                         "All findings",
                         Button::Neutral,
                         Op::List,
-                        cx,
                     ));
                 }
                 if kind != Kind::Spec {
@@ -204,12 +188,12 @@ impl Workbench {
                             })
                         })
                 {
-                    footer = footer.child(self.review_fields(id, cx));
+                    footer = footer.child(self.review_fields(id));
                 }
                 if count > 0 {
                     let mut actions = group();
                     if edits.is_some_and(|e| {
-                        e.retryable() && e.conflicts(&self.view.instance, d, a).is_none()
+                        e.retryable() && e.conflicts(&self.shown.instance, d, a).is_none()
                     }) && !(kind == Kind::Spec
                         && !r.review.list
                         && r.item()
@@ -224,7 +208,6 @@ impl Workbench {
                             },
                             Button::Strong,
                             Op::Save,
-                            cx,
                         ));
                     }
                     if detail {
@@ -260,7 +243,7 @@ impl Workbench {
                             Kind::Audit => "Plan the accepted fixes",
                             _ => "Tell the agent",
                         };
-                        let target = self.send_status(r);
+                        let target = r.send_status(&self.scope());
                         let message = match target {
                             Err(reason) => reason.into(),
                             Ok(_) if edits.and_then(|e| e.message).is_some() => {
@@ -285,7 +268,6 @@ impl Workbench {
                             send,
                             Button::Primary,
                             Op::Send(target.ok().cloned()),
-                            cx,
                         ));
                         footer = footer.child(
                             actions.child(
@@ -301,7 +283,7 @@ impl Workbench {
             }
         }
         let switch = ui::segmented(kind.label(), "Document", !structured, |control, plain| {
-            self.document_control(id, control, Op::Plain(plain), cx)
+            self.document_control(id, control, Op::Plain(plain))
         });
         if structured && !a.screens.is_empty() {
             let count = a.screens.len() + 1;
@@ -320,21 +302,20 @@ impl Workbench {
                     "Back to question",
                     Button::Neutral,
                     Op::At(n),
-                    cx,
                 ));
             }
             let layout = (
                 position,
                 count,
-                self.work_width(),
-                self.view.scale(),
+                self.inputs.width,
+                self.inputs.controls.scale,
                 compact,
             );
             if r.pager.layout.replace(Some(layout)) != Some(layout) {
                 r.pager.scroll.scroll_to_item(position);
             }
             let dense = compact || count > 12;
-            let own_row = compact || count > 16 || count >= 12 && self.work_width() < 600.;
+            let own_row = compact || count > 16 || count >= 12 && self.inputs.width < 600.;
             let mut markers = row()
                 .gap_0()
                 .id("review-position")
@@ -389,7 +370,6 @@ impl Workbench {
                                     dense,
                                 ),
                                 op,
-                                cx,
                             )
                             .reveal(&r.pager.scroll),
                         ),
@@ -417,12 +397,7 @@ impl Workbench {
                 };
                 let button = Control::icon(name, name, icon, None);
                 arrows = arrows.child(if let Some(p) = target {
-                    self.document_control(
-                        id,
-                        button,
-                        if p == 0 { Op::List } else { Op::At(p - 1) },
-                        cx,
-                    )
+                    self.document_control(id, button, if p == 0 { Op::List } else { Op::At(p - 1) })
                 } else {
                     button.disabled()
                 });
@@ -450,7 +425,6 @@ impl Workbench {
                     id,
                     Control::icon(name, name, icon, None),
                     Op::At(pos),
-                    cx,
                 ));
             }
         }

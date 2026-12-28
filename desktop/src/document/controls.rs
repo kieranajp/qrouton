@@ -1,27 +1,18 @@
 use super::*;
-use crate::{artifacts::Kind, field::Editor};
+use crate::{artifacts::Kind, field::Field, pane::FieldInput};
 impl Reader {
     fn pointed(&self, line: usize) -> bool {
         let doc = &self.source.doc;
         doc.line > 0 && (doc.line..=doc.to.max(doc.line)).contains(&(line as i32 + 1))
     }
 }
-impl Workbench {
-    pub(super) fn document_control(
-        &self,
-        id: &str,
-        control: Control,
-        op: Op,
-        cx: &mut Context<Self>,
-    ) -> ui::Action {
-        self.bind(
-            control,
-            Intent::Review(id.into(), self.view.documents[id].hash.clone(), op),
-            cx,
-        )
+impl DocumentPane {
+    pub(super) fn document_control(&self, id: &str, control: Control, op: Op) -> ui::Action {
+        let hash = self.workspace.readers[id].source.doc.hash.clone();
+        self.bind(control, Intent::Review(id.into(), hash, op))
     }
-    fn finding_numbers(&self, id: &str, cx: &mut Context<Self>) -> Div {
-        let r = &self.reader.workspace.borrow().readers[id];
+    fn finding_numbers(&self, id: &str) -> Div {
+        let r = &self.workspace.readers[id];
         let mut numbers = row().w_full().flex_wrap().gap(units(5.));
         let mut findings: Vec<_> = r.source.artifact.items.iter().enumerate().collect();
         findings.sort_by_key(|(_, item)| (item.key.len(), &item.key));
@@ -36,16 +27,16 @@ impl Workbench {
             if selected && let Some(focus) = &r.review.focus {
                 number = number.track(focus);
             }
-            numbers = numbers.child(self.document_control(id, number, Op::At(n), cx));
+            numbers = numbers.child(self.document_control(id, number, Op::At(n)));
         }
         numbers
     }
     fn task_card(&self, id: &str, n: usize, open: bool, cx: &mut Context<Self>) -> Div {
-        let r = &self.reader.workspace.borrow().readers[id];
+        let r = &self.workspace.readers[id];
         let doc = &r.source.doc;
         let item = &r.source.artifact.items[n];
         let i = item.lines.start;
-        let answer = self.local(doc, item);
+        let answer = self.scope().local(doc, item);
         let state = match answer.choice.as_str() {
             "done" => ui::TaskState::Done,
             "skipped" => ui::TaskState::Skipped,
@@ -66,12 +57,12 @@ impl Workbench {
         }
         let mut card = column()
             .w_full()
-            .child(self.document_control(id, button, Op::At(n), cx));
+            .child(self.document_control(id, button, Op::At(n)));
         if open {
             let mut body = column()
                 .w_full()
                 .gap(units(10.))
-                .pl(units(if self.work_width() < 500. { 14. } else { 43. }))
+                .pl(units(if self.inputs.width < 500. { 14. } else { 43. }))
                 .pr(units(14.))
                 .pb(units(14.));
             for field in &item.fields {
@@ -88,7 +79,7 @@ impl Workbench {
                 let start = span.start + doc.text[span].rfind(value).unwrap_or_default();
                 let block = Block::literal(value, start);
                 let cell = self.page_row(
-                    Page::Document(id.into(), doc.hash.clone()),
+                    id,
                     at,
                     &block,
                     div()
@@ -113,7 +104,7 @@ impl Workbench {
                     })
                     .child(cell);
                 if well {
-                    let copied = matches!(&self.copied,Some((Copied::Task(doc,line),_)) if doc==id && *line==at);
+                    let copied = matches!(&self.inputs.copied,Some(Copied::Task(doc,line)) if doc==id && *line==at);
                     let copy = Control::feedback(
                         ("copy-task", at),
                         strings::COPY,
@@ -125,19 +116,12 @@ impl Workbench {
                         id,
                         copy,
                         Op::CopyTask(at, value.to_owned()),
-                        cx,
                     ));
                 }
                 body = body.child(
                     row()
                         .child(small().w(units(48.)).child(field.name.clone()))
-                        .child(
-                            self.reader
-                                .workspace
-                                .borrow()
-                                .measurement
-                                .line(id, &r.scroll, at),
-                        )
+                        .child(self.workspace.measurement.line(id, &r.scroll, at))
                         .child(content),
                 );
             }
@@ -147,12 +131,12 @@ impl Workbench {
                 .border_b(units(STRONG_DEPTH))
                 .border_color(rgb(BLUE))
                 .mb(units(7.))
-                .child(body.child(self.review_fields(id, cx)));
+                .child(body.child(self.review_fields(id)));
         }
         card
     }
-    fn item_row(&self, id: &str, n: usize, margin: f32, cx: &mut Context<Self>) -> Div {
-        let r = &self.reader.workspace.borrow().readers[id];
+    fn item_row(&self, id: &str, n: usize, margin: f32) -> Div {
+        let r = &self.workspace.readers[id];
         let a = &r.source.artifact;
         let item = &a.items[n];
         let i = item.lines.start;
@@ -162,7 +146,7 @@ impl Workbench {
                 column()
                     .px(units(14.))
                     .py(units(4.))
-                    .child(self.finding_numbers(id, cx)),
+                    .child(self.finding_numbers(id)),
             );
         }
         if n == 0 || a.items[n - 1].group != item.group {
@@ -183,7 +167,7 @@ impl Workbench {
                     .px(units(14.))
                     .pt(units(18.))
                     .child(heading(SESSION).child(item.group.clone()))
-                    .child(self.document_control(id, jump, Op::Jump(target.unwrap()), cx)),
+                    .child(self.document_control(id, jump, Op::Jump(target.unwrap()))),
             );
         }
         let caption = match item.saved.choice.as_str() {
@@ -203,7 +187,7 @@ impl Workbench {
         {
             button = button.track(focus);
         }
-        body.child(self.document_control(id, button, Op::At(n), cx))
+        body.child(self.document_control(id, button, Op::At(n)))
     }
     pub(super) fn review_line(
         &self,
@@ -212,8 +196,7 @@ impl Workbench {
         compact: bool,
         cx: &mut Context<Self>,
     ) -> Option<gpui::AnyElement> {
-        let workspace = self.reader.workspace.borrow();
-        let r = workspace.readers.get(id)?;
+        let r = self.workspace.readers.get(id)?;
         let a = &r.source.artifact;
         let doc = &r.source.doc;
         let margin = if compact { 12. } else { READING_MARGIN };
@@ -232,7 +215,7 @@ impl Workbench {
                 )
             })
         };
-        let selected = self.view.selected_tab() == Some(id);
+        let selected = self.selected(id);
         if selected && let Some(kind) = r.structured() {
             let index = r.review.index;
             if matches!(kind, Kind::Plan | Kind::Spec | Kind::Research) {
@@ -240,7 +223,7 @@ impl Workbench {
                     return Some(row);
                 }
                 if kind != Kind::Spec || r.review.list || r.item().is_none() {
-                    return self.diagram_line(id, i, compact, cx);
+                    return self.diagram_line(id, i, compact);
                 }
             }
             match kind {
@@ -266,7 +249,7 @@ impl Workbench {
                                 title()
                             };
                             let line = self.page_row(
-                                Page::Document(id.into(), doc.hash.clone()),
+                                id,
                                 i,
                                 &r.source.blocks[i],
                                 heading,
@@ -294,7 +277,7 @@ impl Workbench {
                                 {
                                     jump = jump.track(focus);
                                 }
-                                self.document_control(id, jump, Op::Jump(target), cx)
+                                self.document_control(id, jump, Op::Jump(target))
                                     .into_any_element()
                             } else {
                                 small().child(text).into_any_element()
@@ -326,7 +309,7 @@ impl Workbench {
                             if !open || item.fields.iter().any(|f| f.lines.contains(&i)) {
                                 return hidden();
                             }
-                            return self.diagram_line(id, i, compact, cx);
+                            return self.diagram_line(id, i, compact);
                         }
                         let card = self.task_card(id, n, open, cx);
                         return Some(
@@ -341,7 +324,7 @@ impl Workbench {
                     if r.review.list {
                         if a.title_line == Some(i) && !hit && !mark {
                             let title = self.page_row(
-                                Page::Document(id.into(), doc.hash.clone()),
+                                id,
                                 i,
                                 &r.source.blocks[i],
                                 title(),
@@ -363,7 +346,7 @@ impl Workbench {
                                     .w_full()
                                     .px(units(margin))
                                     .gap(units(8.))
-                                    .child(self.finding_numbers(id, cx).mb(units(14.)))
+                                    .child(self.finding_numbers(id).mb(units(14.)))
                                     .child(title)
                                     .child(
                                         PROSE
@@ -379,7 +362,7 @@ impl Workbench {
                             );
                         }
                         if let Some(n) = a.items.iter().position(|item| item.lines.start == i) {
-                            return Some(self.item_row(id, n, margin, cx).into_any_element());
+                            return Some(self.item_row(id, n, margin).into_any_element());
                         }
                         if kind == Kind::Audit && a.sections.iter().any(|s| s.lines.contains(&i)) {
                             return hidden();
@@ -403,10 +386,10 @@ impl Workbench {
                                 .gap(units(7.))
                                 .pt(units(8.));
                             if kind == Kind::Audit {
-                                body = body.child(self.finding_numbers(id, cx).mb(units(14.)));
+                                body = body.child(self.finding_numbers(id).mb(units(14.)));
                             }
                             if kind == Kind::Spec {
-                                body = body.child(self.question_heading(id, cx));
+                                body = body.child(self.question_heading(id));
                             } else {
                                 let group = a.impact_group(index);
                                 body = body.child(
@@ -454,7 +437,7 @@ impl Workbench {
                                     marked(row())
                                         .px(units(margin))
                                         .py(units(12.))
-                                        .child(self.document_control(id, toggle, Op::Reasons, cx))
+                                        .child(self.document_control(id, toggle, Op::Reasons))
                                         .into_any_element(),
                                 );
                             }
@@ -496,7 +479,6 @@ impl Workbench {
                                             id,
                                             copy,
                                             Op::CopyTask(i, path.into()),
-                                            cx,
                                         ));
                                     }
                                     return Some(body.child(keys).into_any_element());
@@ -507,7 +489,7 @@ impl Workbench {
                             }
                             let block = r.source.blocks[i].prose_from(span.end - value.len());
                             let line = self.page_row(
-                                Page::Document(id.into(), doc.hash.clone()),
+                                id,
                                 i,
                                 &block,
                                 PROSE.apply(div()),
@@ -531,7 +513,7 @@ impl Workbench {
                                 .map_or((label.as_str(), ""), |(title, why)| {
                                     (title.trim(), why.trim().trim_end_matches(')'))
                                 });
-                            let chosen = self.local(doc, item).choice == *letter;
+                            let chosen = self.scope().local(doc, item).choice == *letter;
                             let option = answer_option(
                                 ("answer-option", i),
                                 letter.clone(),
@@ -551,7 +533,6 @@ impl Workbench {
                                         id,
                                         option,
                                         Op::Pick(letter.clone()),
-                                        cx,
                                     ))
                                     .into_any_element(),
                             );
@@ -561,7 +542,7 @@ impl Workbench {
                                 marked(column())
                                     .px(units(margin))
                                     .pt(units(20.))
-                                    .child(self.review_fields(id, cx))
+                                    .child(self.review_fields(id))
                                     .into_any_element(),
                             );
                         }
@@ -573,11 +554,88 @@ impl Workbench {
                 _ => (),
             }
         }
-        self.diagram_line(id, i, compact, cx)
+        self.diagram_line(id, i, compact)
     }
 
-    pub(super) fn review_fields(&self, id: &str, cx: &mut Context<Self>) -> Div {
-        let r = &self.reader.workspace.borrow().readers[id];
+    fn note_preview(&self, id: &str, label: &'static str, text: String) -> ui::Action {
+        let mut preview = Field::note(text.clone());
+        preview.move_to(0, false);
+        let preview = preview.drawn();
+        let hash = self.workspace.readers[id].source.doc.hash.clone();
+        let intent = Intent::Review(id.to_owned(), hash.clone(), Op::Note);
+        let controls = &self.inputs.controls;
+        let ready = controls.top && self.workspace.enabled(&self.scope(), &intent);
+        let editor = div()
+            .size_full()
+            .child(preview.clone().canvas("Add a note", None))
+            .when(ready, |el| {
+                let stamp = controls.stamp.clone();
+                let sink = controls.sink.clone();
+                let (id, text) = (id.to_owned(), text.clone());
+                el.on_mouse_down(MouseButton::Left, move |e, window, cx| {
+                    window.prevent_default();
+                    let note = Event::Note {
+                        stamp: stamp.clone(),
+                        id: id.clone(),
+                        hash: hash.clone(),
+                        text: text.clone(),
+                        press: e.clone(),
+                        position: preview.position(e.position),
+                    };
+                    sink(note, window, cx);
+                })
+            });
+        self.bind(Control::note(label, text, editor), intent)
+    }
+
+    /// Draws the open editor. The window owns its text and applies what happens to it here.
+    pub(super) fn field(
+        &self,
+        editing: &Editing,
+        label: &'static str,
+        matches: Option<(usize, usize)>,
+    ) -> gpui::Stateful<Div> {
+        let controls = &self.inputs.controls;
+        let editor = controls.editor;
+        let writable = controls.top && !controls.switching;
+        let input = (!editing.blocked).then(|| self.register.clone());
+        let (press, drag, menu) = (
+            controls.sink.clone(),
+            controls.sink.clone(),
+            controls.sink.clone(),
+        );
+        let stamp = controls.stamp.clone();
+        editing
+            .field
+            .clone()
+            .frame(true, label, matches, input)
+            .on_mouse_down(MouseButton::Left, move |e, window, cx| {
+                window.prevent_default();
+                if writable {
+                    cx.stop_propagation();
+                }
+                let press_at = FieldInput::Press(e.clone());
+                press(Event::Field(editor, press_at), window, cx);
+            })
+            .on_mouse_move(move |e, window, cx| {
+                if e.pressed_button == Some(MouseButton::Left) {
+                    let at = FieldInput::Drag(e.position);
+                    drag(Event::Field(editor, at), window, cx);
+                }
+            })
+            .on_mouse_down(MouseButton::Right, move |e, window, cx| {
+                window.prevent_default();
+                let event = Event::Menu {
+                    stamp: stamp.clone(),
+                    at: e.position,
+                    on: MenuTarget::Field,
+                };
+                menu(event, window, cx);
+            })
+    }
+
+    pub(super) fn review_fields(&self, id: &str) -> Div {
+        let r = &self.workspace.readers[id];
         let label = if r.source.artifact.kind == Some(Kind::Spec) {
             "Note, or an answer of your own"
         } else {
@@ -586,7 +644,7 @@ impl Workbench {
         let mut note = column().gap(units(6.));
         let answer = r
             .item()
-            .map(|item| self.local(&r.source.doc, item))
+            .map(|item| self.scope().local(&r.source.doc, item))
             .unwrap_or_default();
         let options: &[(&str, &str)] = match r.source.artifact.kind {
             Some(Kind::Audit) => &[
@@ -601,10 +659,10 @@ impl Workbench {
         if options.is_empty() {
             note = note.child(small().child(label));
         }
-        note = if matches!(&self.editor,Editor::Note{document,..} if document==id) {
-            note.child(row().child(self.search_box(label, None, cx)))
+        note = if let Some(editing) = self.editing(id).filter(|e| e.note) {
+            note.child(row().child(self.field(editing, label, None)))
         } else {
-            note.child(row().child(self.note_preview(id, label, answer.note, cx)))
+            note.child(row().child(self.note_preview(id, label, answer.note)))
         };
         if !options.is_empty() {
             let mut buttons = row().flex_wrap().justify_end().gap(units(KEY_GAP));
@@ -623,7 +681,6 @@ impl Workbench {
                         )
                         .selected(choice == answer.choice),
                         Op::Pick(choice.into()),
-                        cx,
                     ),
                 );
             }

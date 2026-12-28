@@ -1,9 +1,9 @@
+use super::Panel;
 use crate::{
     commands::Intent,
-    markdown::{self, Block, Page},
+    markdown::{self, Block, Page, Sheet, page_row},
     theme::*,
     ui::Control,
-    window::Workbench,
 };
 use gpui::{Context, Div, Pixels, div, linear_color_stop, linear_gradient, prelude::*, rgb};
 use qrouton_rpc::v1::SessionBrief;
@@ -50,11 +50,12 @@ impl Brief {
     }
 }
 
-impl Workbench {
-    pub(super) fn brief_content(&self, generation: usize, cx: &mut Context<Self>) -> Div {
-        let brief = &self.overview.read().brief;
+impl Panel {
+    pub(super) fn brief_content(&self, cx: &Context<Self>) -> Div {
+        let brief = &self.summary.brief;
+        let generation = self.generation;
         let revision = brief.revision;
-        let owner = self.overview.view.downgrade();
+        let owner = cx.weak_entity();
         let mut content =
             column()
                 .w_full()
@@ -74,13 +75,15 @@ impl Workbench {
                             .count(),
                     };
                     let _ = owner.update(cx, |this, cx| {
-                        let brief = &mut this.model.borrow_mut().brief;
+                        let brief = &mut this.summary.brief;
                         if this.generation == generation
                             && brief.revision == revision
                             && brief.measured != Some(measure)
                         {
                             brief.measured = Some(measure);
-                            cx.notify();
+                            // GPUI schedules no frame for a notify made during a draw.
+                            let panel = cx.entity_id();
+                            cx.defer(move |cx| cx.notify(panel));
                         }
                     });
                 });
@@ -99,13 +102,23 @@ impl Workbench {
                 .flex_none()
                 .mt(units(gap))
                 .text_color(rgb(ON_KEY));
-            content = content.child(self.page_row(
-                Page::Brief(revision),
+            let sheet = Sheet {
+                controls: &self.inputs.controls,
+                links: &self.shown.links,
+                source: ".qrouton/brief.md",
+                copied: self.inputs.copied.as_ref(),
+                interactive: brief.interactive(i),
+                connected: self.shown.connected,
+            };
+            let page = Page::Brief(revision);
+            content = content.child(page_row(
+                &sheet,
+                page,
                 i,
                 block,
                 line,
                 Default::default(),
-                cx,
+                &|cell, _, _| (cell, None),
             ));
         }
         let expanded = brief.expanded;
@@ -138,11 +151,11 @@ impl Workbench {
                 crate::ui::Button::Neutral,
             )
             .size(crate::ui::KeySize::Small);
-            body = body.child(row().mt(units(8.)).child(self.bind(
-                key,
-                Intent::Preview(revision, expanded),
-                cx,
-            )));
+            body = body.child(
+                row()
+                    .mt(units(8.))
+                    .child(self.bind(key, Intent::Preview(revision, expanded))),
+            );
         }
         body
     }

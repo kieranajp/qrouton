@@ -13,6 +13,18 @@ pub(super) fn pane<T: gpui::Render + 'static>(
     }
 }
 
+pub(super) fn fill<T: gpui::Render + 'static>(
+    view: &gpui::Entity<T>,
+    window: &gpui::Window,
+) -> gpui::Div {
+    use gpui::{ParentElement, Styled};
+    gpui::div()
+        .flex_1()
+        .min_h_0()
+        .min_w_0()
+        .child(pane(view, window))
+}
+
 pub(super) const DIVIDER: f32 = 4.;
 pub(super) const WORK_RIGHT: f32 = 8.;
 pub(super) const COMPARISON: f32 = 620.;

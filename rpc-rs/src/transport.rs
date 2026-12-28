@@ -29,6 +29,25 @@ impl Identity {
         self.client.to_str().expect("ASCII client id")
     }
 
+    #[cfg(feature = "test-support")]
+    pub fn unreachable() -> (Self, Channel) {
+        let channel = Endpoint::from_static("http://localhost").connect_with_connector_lazy(
+            service_fn(|_| async {
+                Err::<TokioIo<UnixStream>, _>(std::io::Error::from(
+                    std::io::ErrorKind::ConnectionRefused,
+                ))
+            }),
+        );
+        let identity = Self {
+            client: MetadataValue::from_static("test"),
+            instance: "test".into(),
+            build: String::new(),
+            protocol: crate::PROTOCOL,
+            grace_seconds: 0,
+        };
+        (identity, channel)
+    }
+
     pub fn request<T>(&self, body: T) -> Request<T> {
         let mut req = Request::new(body);
         req.metadata_mut()

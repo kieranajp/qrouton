@@ -1,19 +1,24 @@
 use crate::markdown::Page;
 pub use crate::shortcuts::shortcut;
 use crate::{
-    field::Editor,
+    artifacts::Kind,
+    document::{self, Scope},
+    field::{Editor, Field},
+    gallery::Op,
     input::{self, Key},
+    pane::{Drawn, Stamp},
     session::{Action, Choice, Mode, State, View, Zoom},
     terminal::Target,
     text_input::{Input, Outcome},
     ui::{self, Control},
-    window::Workbench,
+    window::{Full, Keyboard, Workbench},
 };
 use alacritty_terminal::grid::Scroll;
 use gpui::{
-    AppContext, ClipboardItem, Context, KeyDownEvent, Pixels, Point, StatefulInteractiveElement,
-    Window,
+    App, AppContext, ClipboardItem, Context, KeyDownEvent, Pixels, Point,
+    StatefulInteractiveElement, Window,
 };
+use std::sync::Arc;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Destination {
@@ -142,6 +147,7 @@ pub(crate) enum Layer {
     Confirm,
 }
 
+#[derive(Clone, PartialEq)]
 pub(crate) enum Copied {
     Path(String),
     Code(Page, usize),
@@ -153,7 +159,7 @@ pub(crate) enum Copied {
 
 #[derive(Clone, PartialEq)]
 pub(crate) enum Intent {
-    Gallery(u64, crate::gallery::Op),
+    Gallery(u64, Op),
     Session(String, crate::session_menu::Operation),
     SessionMenu(String),
     Identity,
@@ -200,6 +206,19 @@ pub(crate) enum Intent {
     EndFind(String),
 }
 
+impl Intent {
+    /// Whether the editor must still be the one the control was drawn beside.
+    pub fn edits(&self) -> bool {
+        matches!(self, Self::Search(..) | Self::EndFind(_) | Self::Review(..))
+    }
+    fn opens_menu(&self) -> bool {
+        matches!(
+            self,
+            Self::AppMenu | Self::MoreTabs | Self::Identity | Self::Documents
+        )
+    }
+}
+
 impl Popup {
     pub fn child(&self) -> Option<&Submenu> {
         match self {
@@ -236,7 +255,7 @@ impl Workbench {
                 .iter()
                 .map(|r| {
                     SubmenuKind::Repository(
-                        crate::overview::repository_key(&self.view.chrome.repository_documents, r)
+                        crate::documents::repository_key(&self.view.chrome.repository_documents, r)
                             .into(),
                     )
                 })
@@ -317,7 +336,7 @@ impl Workbench {
         if self.switching.is_some() && layer != Layer::Confirm || self.layer() != layer {
             return control.inert();
         }
-        if !self.enabled(&intent) || layer == Layer::Menu && !self.available(&intent) {
+        if !self.enabled(&intent, cx) || layer == Layer::Menu && !self.available(&intent, cx) {
             return control.disabled();
         }
         let child = match (&self.popup, &intent) {
@@ -345,91 +364,82 @@ impl Workbench {
         } else {
             control
         };
-        let generation = matches!(
-            intent,
-            Intent::Search(..) | Intent::EndFind(_) | Intent::Review(..)
-        )
-        .then_some(self.editor_generation);
-        let dialog = self.confirm.as_ref().map(|d| d.keep.clone());
-        let epoch = self.view.epoch;
-        let selection = self.view.selection;
-        let slug = self.view.chrome.slug.clone();
-        let overview;
-        let scroll = match (&layer, &intent) {
-            (Layer::Menu, _) => Some(child.map_or(&self.menu_scroll, |c| &c.scroll)),
-            (
-                Layer::Workbench,
-                Intent::Session(_, crate::session_menu::Operation::Add)
-                | Intent::Brief
-                | Intent::Preview(..)
-                | Intent::Agent(..)
-                | Intent::Open(_),
-            ) => {
-                overview = self.overview.read();
-                Some(&overview.scroll)
-            }
-            _ => None,
+        let drawn = Drawn {
+            stamp: Stamp::new(&self.view),
+            editor: intent.edits().then_some(self.editor_generation),
+            dialog: self.confirm.as_ref().map(|d| d.keep.clone()),
         };
         let action = control.on_activate(cx.listener(
             move |this, event: &gpui::ClickEvent, window, cx| {
-                if this.layer() == layer
-                    && this.confirm.as_ref().map(|d| &d.keep) == dialog.as_ref()
-                    && generation.is_none_or(|n| n == this.editor_generation)
-                    && this.view.epoch == epoch
-                    && this.view.selection == selection
-                    && this.view.chrome.slug == slug
+                let intent = if layer == Layer::Confirm && ui::safe_enter(event) {
+                    Intent::Keep
+                } else {
+                    intent.clone()
+                };
+                let enters_menu = layer == Layer::Workbench
+                    && intent.opens_menu()
+                    && matches!(event, gpui::ClickEvent::Keyboard(k) if k.bounds == Default::default());
+                if this.press(layer, &drawn, intent, event.is_keyboard(), window, cx)
+                    && enters_menu
+                    && this.menu_search.is_none()
                 {
-                    if layer == Layer::Confirm
-                        && (matches!(intent, Intent::Keep) || ui::safe_enter(event))
-                    {
-                        this.keep_open(window, cx);
-                        return;
-                    }
-                    let opens_menu = layer == Layer::Workbench
-                        && matches!(
-                            intent,
-                            Intent::AppMenu
-                                | Intent::MoreTabs
-                                | Intent::Identity
-                                | Intent::Documents
-                        );
-                    let origin = if (opens_menu
-                        || layer == Layer::Workbench
-                            && matches!(
-                                intent,
-                                Intent::Close(_)
-                                    | Intent::Review(_, _, crate::document::Op::Send(_))
-                                    | Intent::Desktop(Shortcut::CloseWindow)
-                            ))
-                        && (opens_menu || event.is_keyboard())
-                    {
-                        window.focused(cx).filter(|handle| handle != &this.focus)
-                    } else {
-                        None
-                    };
-                    this.focus.focus(window, cx);
-                    this.navigating = false;
-                    if opens_menu {
-                        this.menu_origin = origin.clone();
-                        this.menu_point = None;
-                        this.menu_scroll = Default::default();
-                    }
-                    this.run(intent.clone(), window, cx);
-                    if opens_menu && matches!(event,gpui::ClickEvent::Keyboard(k) if k.bounds==Default::default()) && this.menu_search.is_none() {
-                        this.menu_focus.enter(window,cx);
-                    }
-                    if let Some(dialog) = &mut this.confirm {
-                        dialog.origin = origin;
-                        dialog.keep.focus(window, cx);
-                    }
+                    this.menu_focus.enter(window, cx);
                 }
             },
         ));
-        if let Some(handle) = scroll {
-            action.reveal(handle)
+        if layer == Layer::Menu {
+            action.reveal(child.map_or(&self.menu_scroll, |c| &c.scroll))
         } else {
             action
         }
+    }
+    /// Runs a control's intent if nothing it was drawn against has changed. Returns whether it did.
+    pub(crate) fn press(
+        &mut self,
+        layer: Layer,
+        drawn: &Drawn,
+        intent: Intent,
+        keyboard: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        if self.layer() != layer
+            || self.confirm.as_ref().map(|d| &d.keep) != drawn.dialog.as_ref()
+            || drawn.editor.is_some_and(|n| n != self.editor_generation)
+            || drawn.stamp != Stamp::new(&self.view)
+        {
+            return false;
+        }
+        if layer == Layer::Confirm && matches!(intent, Intent::Keep) {
+            self.keep_open(window, cx);
+            return true;
+        }
+        let opens_menu = layer == Layer::Workbench && intent.opens_menu();
+        let may_confirm = layer == Layer::Workbench
+            && matches!(
+                intent,
+                Intent::Close(_)
+                    | Intent::Review(_, _, crate::document::Op::Send(_))
+                    | Intent::Desktop(Shortcut::CloseWindow)
+            );
+        let origin = if opens_menu || may_confirm && keyboard {
+            window.focused(cx).filter(|handle| handle != &self.focus)
+        } else {
+            None
+        };
+        self.focus.focus(window, cx);
+        self.navigating = false;
+        if opens_menu {
+            self.menu_origin = origin.clone();
+            self.menu_point = None;
+            self.menu_scroll = Default::default();
+        }
+        self.run(intent, window, cx);
+        if let Some(dialog) = &mut self.confirm {
+            dialog.origin = origin;
+            dialog.keep.focus(window, cx);
+        }
+        true
     }
     pub(crate) fn keep_open(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let origin = self
@@ -440,7 +450,7 @@ impl Workbench {
         self.navigating = origin.is_some();
         origin.as_ref().unwrap_or(&self.focus).focus(window, cx);
     }
-    pub(crate) fn resolve(&self, command: Shortcut) -> Option<Intent> {
+    pub(crate) fn resolve(&self, command: Shortcut, cx: &App) -> Option<Intent> {
         use Shortcut::*;
         let tab = || self.view.selected_tab().map(str::to_owned);
         let intent = match command {
@@ -449,7 +459,7 @@ impl Workbench {
                 self.editor
                     .finding()
                     .map(str::to_owned)
-                    .or_else(|| self.reader.query(|ws| ws.reading().map(str::to_owned)))
+                    .or_else(|| self.keyboard.document().map(str::to_owned))
                     .or_else(tab)?,
             ),
             Edit(cmd) => Intent::Edit(
@@ -477,14 +487,14 @@ impl Workbench {
             }
             _ => Intent::Desktop(command),
         };
-        self.available(&intent).then_some(intent)
+        self.available(&intent, cx).then_some(intent)
     }
 
     pub(crate) fn command_allowed(&self, command: Shortcut) -> bool {
         match command {
             _ if self.form_open() => false,
             Shortcut::CloseWindow | Shortcut::Quit => self.confirm.is_none(),
-            _ if self.gallery.fullscreen() => false,
+            _ if self.gallery_full.is_some() => false,
             _ if self.switching.is_some() || self.discarded_preedit || self.composing() => false,
             Shortcut::Edit(_) => {
                 matches!(self.popup, Some(Popup::Edit(..)))
@@ -502,7 +512,7 @@ impl Workbench {
         cx: &mut Context<Self>,
     ) {
         if self.command_allowed(command)
-            && let Some(intent) = self.resolve(command)
+            && let Some(intent) = self.resolve(command, cx)
         {
             if matches!(
                 intent,
@@ -526,7 +536,7 @@ impl Workbench {
         }
     }
 
-    fn enabled(&self, intent: &Intent) -> bool {
+    fn enabled(&self, intent: &Intent, cx: &App) -> bool {
         use Intent::*;
         match intent {
             Confirm if matches!(self.confirm.as_ref().map(|d|&d.action),Some(crate::tabs::Decision::Session(r)) if !r.ready()) => {
@@ -542,7 +552,7 @@ impl Workbench {
             Desktop(Shortcut::Scale(_)) => matches!(self.view.status, State::Connected),
             Desktop(_) | AppMenu | DismissInfo | Keep | Confirm => true,
             _ if !matches!(self.view.status, State::Connected) => false,
-            Gallery(stamp, op) => self.gallery_enabled(*stamp, *op),
+            Gallery(stamp, op) => self.gallery_enabled(*stamp, *op, cx),
             Documents => self.document_count() > 0,
             MoreTabs => self.strip.hidden(&self.view) > 0,
             CopyBranch => !self.view.chrome.branch.is_empty(),
@@ -550,16 +560,18 @@ impl Workbench {
             RevealWorkspace => {
                 !self.view.chrome.root.is_empty() && !self.view.chrome.slug.is_empty()
             }
-            Edit(at, cmd) => self.can_edit(at, *cmd),
-            Review(id, hash, op) => self.review_enabled(id, hash, op),
-            Search(id, _) => self.reader.query(|ws| ws.has_matches(id)),
+            Edit(at, cmd) => self.can_edit(at, *cmd, cx),
+            Review(id, ..) | Search(id, _) => {
+                let workspace = &self.reader.read(cx).workspace;
+                workspace.enabled(&self.scope(id, cx), intent)
+            }
             _ => true,
         }
     }
-    fn available(&self, intent: &Intent) -> bool {
+    fn available(&self, intent: &Intent, cx: &App) -> bool {
         use Intent::*;
         let view = &self.view;
-        if !self.enabled(intent) {
+        if !self.enabled(intent, cx) {
             return false;
         }
         match intent {
@@ -609,7 +621,7 @@ impl Workbench {
                         .is_some_and(|other| !other.pinned && &other.id != id)
             }
             Preview(rev, expanded) => {
-                let model = self.overview.read();
+                let model = &self.overview.read(cx).summary;
                 view.selected_kind() == "overview"
                     && !model.brief_closed
                     && model.brief.revision == *rev
@@ -617,7 +629,8 @@ impl Workbench {
                     && model.brief.expanded == *expanded
             }
             Agent(rev, _) => {
-                view.selected_kind() == "overview" && *rev == self.overview.read().agents.revision
+                view.selected_kind() == "overview"
+                    && *rev == self.overview.read(cx).summary.agents.revision
             }
             CopyBranch | CopyWorkspace | RevealWorkspace => {
                 matches!(self.popup, Some(Popup::Identity(_)))
@@ -646,7 +659,8 @@ impl Workbench {
             }
             Open(path) => view.has_document(path),
             OpenLink(page, url) => {
-                page.current(self) && (url.starts_with("https://") || url.starts_with("http://"))
+                self.shows_page(page, cx)
+                    && (url.starts_with("https://") || url.starts_with("http://"))
             }
             Find(id) => self.visible_document(id),
             Compare(id) | Copy(id) => {
@@ -654,10 +668,10 @@ impl Workbench {
                     && self.visible_document(id)
             }
             CopyCode(page @ Page::Brief(_), i) => {
-                page.current(self) && self.overview.read().brief.interactive(*i)
+                self.shows_page(page, cx) && self.overview.read(cx).summary.brief.interactive(*i)
             }
             CopyImage(page @ Page::Document(id, _), line) => {
-                page.current(self)
+                self.shows_page(page, cx)
                     && self
                         .view
                         .diagrams
@@ -666,17 +680,272 @@ impl Workbench {
                         .is_some_and(|image| !image.svg.is_empty())
             }
             CopyImage(Page::Brief(_), _) => false,
-            CopyCode(page, _) | CopyAddress(page, _) => page.current(self),
+            CopyCode(page, _) | CopyAddress(page, _) => self.shows_page(page, cx),
             CopyPath(id, path) => {
                 self.visible_document(id) && crate::document::path(&self.view.documents[id]) == path
             }
             Patch(id, hash, _) => {
-                self.can_toggle_patch(id) && self.view.documents[id].hash == *hash
+                self.visible_document(id)
+                    && self.editor.finding().is_none()
+                    && self.reader.read(cx).workspace.foldable(id)
+                    && self.view.documents[id].hash == *hash
             }
             Search(id, _) | EndFind(id) => {
                 self.editor.finding() == Some(id) && self.visible_document(id)
             }
             _ => true,
+        }
+    }
+    fn gallery_enabled(&self, stamp: u64, op: Op, cx: &App) -> bool {
+        self.gallery.read(cx).enabled(
+            self.view.gallery_doc().map(|doc| &**doc),
+            self.gallery_full.is_some(),
+            stamp,
+            op,
+        )
+    }
+
+    fn gallery_action(&mut self, op: Op, window: &mut Window, cx: &mut Context<Self>) {
+        self.popup = None;
+        match op {
+            Op::Full => {
+                let restore_window = !window.is_fullscreen() && window.window_controls().fullscreen;
+                if restore_window {
+                    window.toggle_fullscreen()
+                }
+                self.gallery_full = Some(Full {
+                    restore_window,
+                    keyboard: std::mem::replace(&mut self.keyboard, Keyboard::Gallery),
+                });
+            }
+            Op::Leave => {
+                self.close_full();
+                self.restore_window(window);
+                self.focus.focus(window, cx);
+                self.navigating = false;
+            }
+            Op::All(_) | Op::Step(_) | Op::Choose(_) => self.keyboard = Keyboard::Gallery,
+            Op::Copy | Op::Path | Op::Reveal | Op::Play => (),
+        }
+        let (view, commands) = (&self.view, &self.commands);
+        let send = |index, token, request| {
+            let id = view.selected_tab().unwrap().into();
+            commands.send(
+                view,
+                Action::FocusAsset {
+                    id,
+                    index,
+                    token,
+                    request,
+                },
+            )
+        };
+        self.gallery.update(cx, |gallery, cx| {
+            gallery.act(op, &view.chrome.root, &view.chrome.slug, send, cx)
+        });
+        cx.notify();
+    }
+
+    fn gallery_key(
+        &mut self,
+        stroke: &gpui::Keystroke,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        let full = self.gallery_full.is_some();
+        if self.layer() != Layer::Workbench
+            || self.searching()
+            || self.keyboard != Keyboard::Gallery
+            || (!full && self.navigating)
+        {
+            return false;
+        }
+        let generation = self.gallery.read(cx).generation();
+        let key = stroke.key.as_str();
+        if key == "menu" || key == "f10" && stroke.modifiers.shift {
+            self.context_menu(
+                window.mouse_position(),
+                Popup::Gallery(generation),
+                window,
+                cx,
+            );
+            self.menu_focus.enter(window, cx);
+            return true;
+        }
+        if stroke.modifiers.modified() {
+            return false;
+        }
+        let op = match key {
+            "left" => Op::Step(-1),
+            "right" => Op::Step(1),
+            "escape" if full => Op::Leave,
+            "escape" => {
+                self.keyboard = Keyboard::None;
+                cx.notify();
+                return true;
+            }
+            _ => return false,
+        };
+        self.run(Intent::Gallery(generation, op), window, cx);
+        true
+    }
+    /// The live values that decide whether a control on document `id` may act.
+    pub(crate) fn scope(&self, id: &str, cx: &App) -> Scope<'_> {
+        Scope {
+            selected: self.view.selected_tab(),
+            connected: matches!(self.view.status, State::Connected),
+            instance: &self.view.instance,
+            edits: self.shared_edits(id, cx).map(|edits| &**edits),
+            target: self.view.send_target(),
+        }
+    }
+    pub(crate) fn review_enabled(&self, id: &str, hash: &str, op: &document::Op, cx: &App) -> bool {
+        let workspace = &self.reader.read(cx).workspace;
+        workspace.review_enabled(&self.scope(id, cx), id, hash, op)
+    }
+    /// Whether a page is on screen with the content it was drawn from.
+    pub(crate) fn shows_page(&self, page: &Page, cx: &App) -> bool {
+        match page {
+            Page::Brief(revision) => {
+                let summary = &self.overview.read(cx).summary;
+                self.view.selected_kind() == "overview"
+                    && !summary.brief_closed
+                    && summary.brief.revision == *revision
+            }
+            Page::Document(id, hash) => {
+                self.visible_document(id) && self.view.documents[id].hash == *hash
+            }
+        }
+    }
+    fn dismiss_diagram(&self, cx: &mut Context<Self>) -> bool {
+        self.view.selected_tab().is_some_and(|id| {
+            self.reader.update(cx, |pane, cx| {
+                let open = pane.workspace.dismiss_diagram(id);
+                if open {
+                    cx.notify();
+                }
+                open
+            })
+        })
+    }
+    /// Gives a document the keyboard. Another document's drag ends.
+    pub(crate) fn read_document(&mut self, id: &str, cx: &mut Context<Self>) {
+        if self.keyboard.document() != Some(id) {
+            self.leave_document(cx);
+            self.keyboard = Keyboard::Document(id.to_owned());
+        }
+    }
+    fn review_action(
+        &mut self,
+        id: String,
+        op: document::Op,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        use document::Op;
+        let workspace = &self.reader.read(cx).workspace;
+        let (source, index) = (workspace.source(&id).unwrap(), workspace.index(&id));
+        let d = &source.doc;
+        let key = self.answer_key(d);
+        if let Op::CopyTask(line, text) = op {
+            self.copy_with_feedback(text, Copied::Task(id, line), cx);
+            return;
+        }
+        if let Op::CopyDraft(ref k) = op {
+            cx.write_to_clipboard(ClipboardItem::new_string(
+                self.answers[&key].drafts[k].copy(),
+            ));
+            return;
+        }
+        if let Op::Send(Some(target)) = op {
+            self.confirm_action(
+                crate::tabs::Decision::Send {
+                    id,
+                    source: d.source.clone(),
+                    hash: d.hash.clone(),
+                    target,
+                },
+                cx,
+            );
+            return;
+        }
+        if !matches!(op, Op::Pick(_)) {
+            self.dismiss(cx);
+        }
+        if !matches!(op, Op::Save) {
+            self.reader
+                .update(cx, |pane, _| pane.workspace.advance(&id, None));
+        }
+        self.read_document(&id, cx);
+        match op {
+            Op::Pick(_) | Op::Note => {
+                let Some(item) = source.artifact.items.get(index) else {
+                    return;
+                };
+                let mut value = self.scope(&id, cx).local(d, item);
+                let Op::Pick(choice) = op else {
+                    let field = Input::embedded(&self.focus, Field::note(value.note));
+                    self.transition(
+                        Editor::Note {
+                            document: id,
+                            key: item.key.clone(),
+                            field,
+                        },
+                        cx,
+                    );
+                    return;
+                };
+                if !item.accepts(&choice) {
+                    return;
+                }
+                value.choice = if choice == value.choice && source.artifact.kind != Some(Kind::Todo)
+                {
+                    String::new()
+                } else {
+                    choice
+                };
+                if !value.choice.is_empty() && value.choice != "open" {
+                    let next = Some(item.key.clone());
+                    self.reader
+                        .update(cx, |pane, _| pane.workspace.advance(&id, next));
+                }
+                let edits = Arc::make_mut(self.answers.entry(key).or_default());
+                edits.edit(&self.view.instance, d, item, value);
+                edits.commit(&item.key);
+                self.dismiss(cx);
+                self.flush(&id, cx);
+            }
+            Op::CopyDraft(_) | Op::Send(_) => (),
+            Op::Discard(k) => {
+                let edits = Arc::make_mut(self.answers.get_mut(&key).unwrap());
+                edits.drafts.remove(&k);
+                edits.message = None;
+                self.flush(&id, cx);
+            }
+            Op::Reapply(k) => {
+                let items = &source.artifact.items;
+                if let Some(i) = items.iter().position(|item| item.key == k) {
+                    let edits = Arc::make_mut(self.answers.entry(key).or_default());
+                    edits.reapply(&self.view.instance, d, &items[i]);
+                    self.reader
+                        .update(cx, |pane, cx| pane.change(cx, |ws| ws.turn(&id, i)));
+                    self.flush(&id, cx);
+                }
+            }
+            Op::Save => {
+                Arc::make_mut(self.answers.get_mut(&key).unwrap()).retry();
+                self.flush(&id, cx);
+            }
+            op => {
+                let focus = self.reader.update(cx, |pane, cx| {
+                    let handle = cx.focus_handle().tab_stop(true);
+                    pane.change(cx, |ws| ws.navigate(&id, op, handle))
+                });
+                if let Some(focus) = focus {
+                    focus.focus(window, cx);
+                    self.navigating = true;
+                }
+            }
         }
     }
     pub(crate) fn run(&mut self, intent: Intent, window: &mut Window, cx: &mut Context<Self>) {
@@ -695,7 +964,7 @@ impl Workbench {
         if let Some(dialog) = &self.confirm {
             if matches!(intent, Intent::Keep) {
                 self.confirm = None;
-            } else if matches!(intent, Intent::Confirm) && dialog.valid(self) {
+            } else if matches!(intent, Intent::Confirm) && dialog.valid(self, cx) {
                 use crate::tabs::Decision;
                 match self.confirm.take().unwrap().action {
                     Decision::Session(req) => self.apply_session(req, cx),
@@ -712,7 +981,7 @@ impl Workbench {
             return;
         }
         if self.switching.is_some()
-            || !self.available(&intent)
+            || !self.available(&intent, cx)
             || self.discarded_preedit
             || self.composing()
         {
@@ -806,12 +1075,12 @@ impl Workbench {
             Edit(at, cmd) => self.edit(&at, cmd, cx),
             Select(id) => {
                 self.dismiss(cx);
-                self.reader.update(|ws| ws.blur());
+                self.leave_document(cx);
                 self.dispatch(Action::Select(id), cx);
             }
             NewShell => {
                 self.dismiss(cx);
-                self.reader.update(|ws| ws.blur());
+                self.leave_document(cx);
                 self.dispatch(Action::NewShell, cx);
             }
             Close(id) => self.close_tab(&id, cx),
@@ -820,15 +1089,17 @@ impl Workbench {
                 self.popup = None;
                 self.dispatch(Action::Reorder(id, to), cx);
             }
-            Brief => self
-                .overview
-                .update(|model| model.brief_closed = !model.brief_closed),
-            Preview(_, expanded) => self
-                .overview
-                .update(|model| model.brief.expanded = !expanded),
-            Agent(_, toggle) => self.overview.update(|model| model.agents.toggle(toggle)),
+            Brief => self.overview.update(cx, |pane, cx| {
+                pane.change(cx, |model| model.brief_closed = !model.brief_closed)
+            }),
+            Preview(_, expanded) => self.overview.update(cx, |pane, cx| {
+                pane.change(cx, |model| model.brief.expanded = !expanded)
+            }),
+            Agent(_, toggle) => self.overview.update(cx, |pane, cx| {
+                pane.change(cx, |model| model.agents.toggle(toggle))
+            }),
             Open(path) | RepositoryDocument(_, path) => {
-                self.popup = None;
+                self.dismiss(cx);
                 self.dispatch(Action::OpenDocument(path, None), cx);
             }
             Find(id) => self.open_find(&id, cx),
@@ -862,13 +1133,15 @@ impl Workbench {
                 let code = match &page {
                     Page::Brief(_) => self
                         .overview
-                        .read()
+                        .read(cx)
+                        .summary
                         .brief
                         .blocks
                         .get(i)
                         .and_then(|b| b.copy.clone()),
                     Page::Document(id, _) => {
-                        self.reader.query(|ws| ws.code(id, i).map(str::to_owned))
+                        let workspace = &self.reader.read(cx).workspace;
+                        workspace.code(id, i).map(str::to_owned)
                     }
                 };
                 if let Some(code) = code {
@@ -880,7 +1153,9 @@ impl Workbench {
                 self.copy_with_feedback(url.clone(), Copied::Link(url), cx);
             }
             Review(id, _, op) => self.review_action(id, op, window, cx),
-            Patch(id, _, op) => self.reader.update(|ws| ws.patch(&id, op)),
+            Patch(id, _, op) => self
+                .reader
+                .update(cx, |pane, cx| pane.change(cx, |ws| ws.patch(&id, op))),
             Search(_, step) => self.search(step, cx),
             EndFind(_) => self.dismiss(cx),
         }
@@ -893,9 +1168,9 @@ impl Workbench {
             Destination::Blocked
         } else if self.searching() {
             Destination::Search(self.editor.finding().map(str::to_owned))
-        } else if self.gallery.focused {
+        } else if self.keyboard == Keyboard::Gallery {
             Destination::Blocked
-        } else if let Some(id) = self.reader.query(|ws| ws.reading().map(str::to_owned)) {
+        } else if let Some(id) = self.keyboard.document() {
             Destination::Document(id.to_owned())
         } else if let Some(pane) = self.view.current() {
             Destination::Terminal(pane.target.clone())
@@ -1042,13 +1317,13 @@ impl Workbench {
             _ => (),
         }
     }
-    pub(crate) fn can_edit(&self, at: &Address, cmd: EditCommand) -> bool {
+    pub(crate) fn can_edit(&self, at: &Address, cmd: EditCommand, cx: &App) -> bool {
         if self.composing() {
             return false;
         }
         if let Destination::Document(id) = &at.destination
             && cmd == EditCommand::Copy
-            && !self.reader.query(|ws| ws.selection(id).is_some())
+            && self.reader.read(cx).workspace.selection(id).is_none()
         {
             return false;
         }
@@ -1093,7 +1368,7 @@ impl Workbench {
     pub(crate) fn edit(&mut self, at: &Address, cmd: EditCommand, cx: &mut Context<Self>) {
         self.popup = None;
         cx.notify();
-        if !self.can_edit(at, cmd) {
+        if !self.can_edit(at, cmd, cx) {
             return;
         }
         if cmd == EditCommand::Paste && self.navigating {
@@ -1115,10 +1390,11 @@ impl Workbench {
             }
             Destination::Document(id) => {
                 if cmd == EditCommand::SelectAll {
-                    self.reader.update(|ws| ws.select_all(id));
+                    self.reader
+                        .update(cx, |pane, cx| pane.change(cx, |ws| ws.select_all(id)));
                 }
                 if cmd == EditCommand::Copy
-                    && let Some(text) = self.reader.query(|ws| ws.selection(id).map(str::to_owned))
+                    && let Some(text) = self.reader.read(cx).workspace.selection(id)
                 {
                     cx.write_to_clipboard(ClipboardItem::new_string(text.to_owned()));
                 }
@@ -1166,8 +1442,9 @@ impl Workbench {
     }
     fn search(&mut self, step: isize, cx: &mut Context<Self>) {
         if let Editor::Find { field, document } = &self.editor {
-            self.reader
-                .update(|ws| ws.find(document, field.text(), step));
+            self.reader.update(cx, |pane, cx| {
+                pane.change(cx, |ws| ws.find(document, field.text(), step))
+            });
         }
         cx.notify();
     }
@@ -1185,7 +1462,7 @@ impl Workbench {
             );
         }
         if outcome == Outcome::Changed {
-            self.note_changed();
+            self.note_changed(cx);
         }
         self.search(0, cx);
     }
@@ -1291,7 +1568,7 @@ impl Workbench {
             cx.notify();
         } else if key == "escape" && self.layer() == Layer::Confirm {
             self.keep_open(window, cx);
-        } else if key == "escape" && self.dismiss_diagram() {
+        } else if key == "escape" && self.dismiss_diagram(cx) {
             self.focus.focus(window, cx);
             cx.notify();
         } else if key == "escape" && control {
@@ -1349,12 +1626,15 @@ impl Workbench {
                     None => return,
                 },
             }
-        } else if self.gallery.focused {
-        } else if self.reader.query(|ws| ws.reading().is_some()) {
+        } else if self.keyboard == Keyboard::Gallery {
+        } else if let Some(id) = self.keyboard.document() {
             match key {
-                "escape" => self.reader.update(|ws| ws.blur()),
-                "pageup" => self.reader.update(|ws| ws.page(-1.)),
-                "pagedown" => self.reader.update(|ws| ws.page(1.)),
+                "escape" => self.leave_document(cx),
+                "pageup" | "pagedown" => {
+                    let direction = if key == "pageup" { -1. } else { 1. };
+                    self.reader
+                        .update(cx, |pane, cx| pane.change(cx, |ws| ws.page(id, direction)));
+                }
                 _ => (),
             }
             cx.notify();

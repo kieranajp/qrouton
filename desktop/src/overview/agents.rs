@@ -191,6 +191,14 @@ pub(crate) fn duration(node: &AgentNode, now: SystemTime) -> String {
         .unwrap_or_default()
 }
 
+/// Whether the agent is working and its time still shows seconds.
+pub(crate) fn counts_seconds(node: &AgentNode, now: SystemTime) -> bool {
+    node.state == "working"
+        && node.finished.is_none()
+        && timestamp(node.started)
+            .is_some_and(|start| now.duration_since(start).unwrap_or_default().as_secs() < 3600)
+}
+
 impl Group {
     pub(crate) fn duration(&self, nodes: &[AgentNode], now: SystemTime) -> String {
         let mut partial = false;

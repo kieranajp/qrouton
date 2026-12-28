@@ -66,20 +66,16 @@ impl Reader {
 fn section(label: impl Into<String>) -> Div {
     heading(READER_SUBHEADING).child(label.into())
 }
-impl Workbench {
-    pub(super) fn lost_answer(
-        &self,
-        id: &str,
-        cx: &mut Context<Self>,
-    ) -> Option<gpui::Stateful<Div>> {
-        let r = &self.reader.workspace.borrow().readers[id];
+impl DocumentPane {
+    pub(super) fn lost_answer(&self, id: &str) -> Option<gpui::Stateful<Div>> {
+        let r = &self.workspace.readers[id];
         let a = &r.source.artifact;
         if r.review.plain || !r.review.list || a.kind != Some(Kind::Spec) {
             return None;
         }
         let d = &r.source.doc;
-        let edits = self.edits(d)?;
-        let (key, draft) = edits.conflicts(&self.view.instance, d, a)?;
+        let edits = self.scope().edits?;
+        let (key, draft) = edits.conflicts(&self.shown.instance, d, a)?;
         if edits.pending() || a.item(key).is_some_and(|item| item.title == draft.title) {
             return None;
         }
@@ -92,7 +88,6 @@ impl Workbench {
                 id,
                 Control::button(name, label, Button::Neutral).size(ui::KeySize::Small),
                 op,
-                cx,
             ));
         }
         Some(
@@ -115,11 +110,11 @@ impl Workbench {
                 .child(actions),
         )
     }
-    pub(super) fn question_heading(&self, id: &str, cx: &mut Context<Self>) -> Div {
-        let r = &self.reader.workspace.borrow().readers[id];
+    pub(super) fn question_heading(&self, id: &str) -> Div {
+        let r = &self.workspace.readers[id];
         let a = &r.source.artifact;
         let item = &a.items[r.review.index];
-        let edits = self.edits(&r.source.doc);
+        let edits = self.scope().edits;
         let dirty = edits
             .and_then(|e| e.drafts.get(&item.key))
             .is_some_and(|d| d.title == item.title);
@@ -130,8 +125,7 @@ impl Workbench {
                 "Not saved".into()
             }
         } else if item.answered() {
-            let tab = self.view.surfaces.tabs.iter().find(|t| t.id == id).unwrap();
-            if let crate::ui::TabIcon::Badge(badge) = crate::tabs::tab_name(&self.view, tab).icon {
+            if let ui::TabIcon::Badge(badge) = &self.shown.names[id].icon {
                 format!("Saved in {badge}")
             } else {
                 strings::SAVED.into()
@@ -161,20 +155,19 @@ impl Workbench {
                         Control::button("retry-answer", strings::TRY_AGAIN, Button::Strong)
                             .size(ui::KeySize::Small),
                         Op::Save,
-                        cx,
                     ),
                 )
             })
     }
-    fn chapter_row(&self, id: &str, n: usize, margin: f32, cx: &mut Context<Self>) -> Div {
-        let r = &self.reader.workspace.borrow().readers[id];
+    fn chapter_row(&self, id: &str, n: usize, margin: f32) -> Div {
+        let r = &self.workspace.readers[id];
         let a = &r.source.artifact;
         let page = a.screens[n];
         let (key, title, status, color) = r.chapter(page);
         let mut frame = column().w_full().px(units((margin - 14.).max(0.)));
         let head = |d: Div| d.mx(units(14.)).mt(units(26.)).mb(units(8.));
         if n == 0 {
-            frame = frame.children(self.lost_answer(id, cx));
+            frame = frame.children(self.lost_answer(id));
             if a.kind == Some(Kind::Plan) {
                 let met: usize = a.sections.iter().map(|s| s.met).sum();
                 let total: usize = a.sections.iter().map(|s| s.total).sum();
@@ -208,7 +201,6 @@ impl Workbench {
                             Control::button("next-question", "Next question", Button::Neutral)
                                 .size(ui::KeySize::Small),
                             Op::At(next),
-                            cx,
                         ),
                     );
                 }
@@ -264,12 +256,12 @@ impl Workbench {
             )
             .child(
                 div()
-                    .child(self.document_control(id, entry, Op::At(n), cx))
-                    .child(self.reader.workspace.borrow().measurement.line(
-                        id,
-                        &r.scroll,
-                        a.range(page).start,
-                    )),
+                    .child(self.document_control(id, entry, Op::At(n)))
+                    .child(
+                        self.workspace
+                            .measurement
+                            .line(id, &r.scroll, a.range(page).start),
+                    ),
             )
     }
     pub(super) fn screen_line(
@@ -280,7 +272,7 @@ impl Workbench {
         expose: bool,
         cx: &mut Context<Self>,
     ) -> Option<gpui::AnyElement> {
-        let r = &self.reader.workspace.borrow().readers[id];
+        let r = &self.workspace.readers[id];
         let a = &r.source.artifact;
         let hidden = || Some(div().h_0().into_any_element());
         let block = &r.source.blocks[i];
@@ -334,7 +326,7 @@ impl Workbench {
                             div()
                                 .border_t_1()
                                 .border_color(rgb(0xffffff).opacity(0.07))
-                                .child(self.document_control(id, key, Op::At(n), cx)),
+                                .child(self.document_control(id, key, Op::At(n))),
                         )
                         .into_any_element(),
                     );
@@ -347,7 +339,7 @@ impl Workbench {
         }
         if r.review.list {
             if let Some(n) = a.screens.iter().position(|&p| a.range(p).start == i) {
-                return Some(self.chapter_row(id, n, margin, cx).into_any_element());
+                return Some(self.chapter_row(id, n, margin).into_any_element());
             }
             if let Some(s) = a.sections.iter().find(|s| s.lines.contains(&i)) {
                 if a.introduction.as_ref() == Some(&s.lines) && (expose || i != s.lines.start) {
@@ -437,7 +429,7 @@ impl Workbench {
                 if let Some((path, description)) = block.file_parts() {
                     let render = |block: &Block, line| {
                         self.page_row(
-                            Page::Document(id.into(), r.source.doc.hash.clone()),
+                            id,
                             i,
                             block,
                             line,

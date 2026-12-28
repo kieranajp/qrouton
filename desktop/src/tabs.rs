@@ -44,7 +44,7 @@ impl Confirmation {
             .map(|pane| pane.target.lifetime.as_str())
     }
 
-    pub fn valid(&self, workbench: &Workbench) -> bool {
+    pub fn valid(&self, workbench: &Workbench, cx: &gpui::App) -> bool {
         let view = &workbench.view;
         self.selection == view.selection
             && match &self.action {
@@ -74,6 +74,7 @@ impl Confirmation {
                             id,
                             hash,
                             &crate::document::Op::Send(Some(target.clone())),
+                            cx,
                         )
                 }
                 Decision::Discard { .. } => true,
@@ -168,7 +169,7 @@ pub(crate) fn tab_name(view: &View, tab: &qrouton_rpc::v1::Tab) -> TabName {
     let caption = if !tab.command_name.is_empty() {
         one_line(&tab.command_name)
     } else if let Some(meta) = meta {
-        document_title(view, meta)
+        listed_title(view, meta)
     } else {
         document_caption(&one_line(&tab.label), badge)
     };
@@ -188,33 +189,47 @@ pub(crate) fn tab_name(view: &View, tab: &qrouton_rpc::v1::Tab) -> TabName {
     }
 }
 
-pub(crate) fn document_title(view: &View, doc: &qrouton_rpc::v1::SessionDocument) -> String {
-    if !doc.title.is_empty() {
-        return one_line(&doc.title);
+/// The first heading of a loaded document, when its listing has no title to use instead.
+pub(crate) fn loaded_heading(
+    view: &View,
+    doc: &qrouton_rpc::v1::SessionDocument,
+) -> Option<String> {
+    if !doc.title.is_empty() || doc.path.is_empty() {
+        return None;
     }
-    if let Some(loaded) = view
+    let loaded = view
         .documents
         .values()
-        .find(|d| !doc.path.is_empty() && (d.source == doc.path || d.path == doc.path))
-    {
-        let mut lines = loaded
-            .text
-            .lines()
-            .map(str::trim)
-            .skip_while(|line| line.is_empty())
-            .peekable();
-        if lines.peek() == Some(&"---") {
-            lines.next();
-            lines.by_ref().find(|line| *line == "---");
-        }
-        if let Some(title) = lines
-            .find(|line| !line.is_empty())
-            .and_then(|line| line.strip_prefix("# "))
-        {
-            return one_line(title);
-        }
+        .find(|d| d.source == doc.path || d.path == doc.path)?;
+    let mut lines = loaded
+        .text
+        .lines()
+        .map(str::trim)
+        .skip_while(|line| line.is_empty())
+        .peekable();
+    if lines.peek() == Some(&"---") {
+        lines.next();
+        lines.by_ref().find(|line| *line == "---");
     }
-    document_caption(&one_line(&doc.name), &doc.id)
+    let title = lines.find(|line| !line.is_empty())?.strip_prefix("# ")?;
+    Some(one_line(title))
+}
+
+pub(crate) fn document_title(
+    doc: &qrouton_rpc::v1::SessionDocument,
+    heading: Option<&str>,
+) -> String {
+    if !doc.title.is_empty() {
+        one_line(&doc.title)
+    } else if let Some(heading) = heading {
+        heading.to_owned()
+    } else {
+        document_caption(&one_line(&doc.name), &doc.id)
+    }
+}
+
+pub(crate) fn listed_title(view: &View, doc: &qrouton_rpc::v1::SessionDocument) -> String {
+    document_title(doc, loaded_heading(view, doc).as_deref())
 }
 
 pub(crate) fn document_caption(name: &str, badge: &str) -> String {
@@ -452,9 +467,7 @@ impl Workbench {
             let tab = &tabs[index];
             let id = tab.id.clone();
             let selected = self.view.selected_tab() == Some(&id);
-            let held = self
-                .reader
-                .query(|ws| ws.comparison(&self.view) == Some(&id));
+            let held = self.comparison() == Some(&id);
             let name = tab_name(&self.view, tab);
             let state = name.icon.state();
             let caption = if tab.pinned && self.strip.compact_overview {
@@ -887,6 +900,23 @@ impl Workbench {
         }
         None
     }
+    fn gallery_menu(&self, stamp: u64, cx: &Context<Self>) -> Div {
+        use crate::gallery::Op;
+        let mut menu = column();
+        for (label, op) in [
+            ("Copy", Op::Copy),
+            ("Copy path", Op::Path),
+            ("Show file", Op::Reveal),
+        ] {
+            menu = menu.child(self.bind_in(
+                Layer::Menu,
+                Control::menu(label, label, MenuItem::Action),
+                Intent::Gallery(stamp, op),
+                cx,
+            ))
+        }
+        menu
+    }
     pub(crate) fn popover(&self, cx: &mut Context<Self>) -> Option<Stateful<Div>> {
         use ui::Placement::*;
         if self.confirm.is_some() {
@@ -913,7 +943,7 @@ impl Workbench {
             Popup::Tab(id) => (pointer, 176., self.tab_actions(id, cx)),
             Popup::Gallery(stamp) => (pointer, 160., self.gallery_menu(*stamp, cx)),
             Popup::Header { id, .. } => {
-                let split = if self.reader.query(|ws| ws.kept(id)) {
+                let split = if self.companion.as_ref() == Some(id) {
                     strings::REMOVE_COMPARISON
                 } else {
                     strings::KEEP_BESIDE
@@ -1024,7 +1054,7 @@ impl Workbench {
                     }
                     let control =
                         Control::menu(id, label, MenuItem::Shortcut(cmd.hint(terminal, false)));
-                    let item = if let Some(intent) = self.resolve(cmd) {
+                    let item = if let Some(intent) = self.resolve(cmd, cx) {
                         self.bind_in(Layer::Menu, control, intent, cx)
                     } else {
                         control.disabled()

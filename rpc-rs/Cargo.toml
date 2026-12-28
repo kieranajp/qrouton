@@ -5,6 +5,9 @@ edition = "2021"
 publish = false
 rust-version = "1.85"
 
+[features]
+test-support = []
+
 [dependencies]
 hyper-util = { version = "0.1", features = ["tokio"] }
 prost = "0.13"

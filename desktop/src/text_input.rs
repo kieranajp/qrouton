@@ -1,13 +1,14 @@
 use crate::{
     commands::{EditCommand, Shortcut},
-    field::{Field, FieldKind},
+    field::{Field, FieldKind, Register},
     platform, shortcuts, ui,
 };
 use gpui::{
-    Bounds, ClipboardItem, Context, EntityInputHandler, FocusHandle, KeyDownEvent, MouseButton,
-    MouseDownEvent, MouseMoveEvent, Pixels, Point, UTF16Selection, Window, div, prelude::*,
+    Bounds, ClipboardItem, Context, ElementInputHandler, EntityInputHandler, FocusHandle,
+    KeyDownEvent, MouseButton, MouseDownEvent, MouseMoveEvent, Pixels, Point, UTF16Selection,
+    Window, prelude::*,
 };
-use std::ops::Range;
+use std::{ops::Range, rc::Rc};
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Outcome {
@@ -15,6 +16,19 @@ pub(crate) enum Outcome {
     Preedit,
     Changed,
     Submit,
+}
+
+/// Sends text input to this entity whenever `focus` has the keyboard.
+pub(crate) fn register<T: EntityInputHandler + 'static>(
+    focus: FocusHandle,
+    cx: &Context<T>,
+) -> Register {
+    let owner = cx.weak_entity();
+    Rc::new(move |bounds, window, cx| {
+        if let Some(owner) = owner.upgrade() {
+            window.handle_input(&focus, ElementInputHandler::new(bounds, owner), cx);
+        }
+    })
 }
 
 pub struct Input {
@@ -195,51 +209,36 @@ impl Input {
         access: fn(&mut T, bool) -> Option<&mut Self>,
         cx: &mut Context<T>,
     ) -> gpui::Stateful<gpui::Div> {
-        let input = focused.then(|| (self.focus.clone(), cx.entity()));
         let focus = self.focus.clone();
-        let label = embedded_label.unwrap_or(self.label);
-        let id = match self.field.kind {
-            FieldKind::Search => "search",
-            FieldKind::MenuSearch => "menu-search",
-            FieldKind::Note if embedded_label.is_some() => "review-field",
-            _ => "input",
-        };
-        let placeholder = if embedded_label.is_some() && self.field.kind == FieldKind::Note {
-            "Add a note"
-        } else {
-            label
-        };
-        ui::field_frame(
-            self.field.kind,
-            id,
-            label,
-            self.text().to_owned(),
-            div()
-                .size_full()
-                .child(self.field.canvas(placeholder, input)),
-            matches,
-            focused,
-        )
-        .on_mouse_down(
-            MouseButton::Left,
-            cx.listener(move |this, e: &MouseDownEvent, w, cx| {
-                focus.focus(w, cx);
-                if let Some(input) = access(this, true) {
-                    input.press(e, input.field.position(e.position));
-                    cx.stop_propagation();
+        let input = focused.then(|| register(focus.clone(), cx));
+        let drawn = self.field.drawn();
+        drawn
+            .frame(
+                embedded_label.is_some(),
+                embedded_label.unwrap_or(self.label),
+                matches,
+                input,
+            )
+            .on_mouse_down(
+                MouseButton::Left,
+                cx.listener(move |this, e: &MouseDownEvent, w, cx| {
+                    focus.focus(w, cx);
+                    if let Some(input) = access(this, true) {
+                        input.press(e, input.field.position(e.position));
+                        cx.stop_propagation();
+                        cx.notify()
+                    }
+                }),
+            )
+            .on_mouse_move(cx.listener(move |this, e: &MouseMoveEvent, _, cx| {
+                if let Some(input) = access(this, false)
+                    && input.field.dragging
+                    && e.pressed_button == Some(MouseButton::Left)
+                {
+                    input.field.move_to(input.field.position(e.position), true);
                     cx.notify()
                 }
-            }),
-        )
-        .on_mouse_move(cx.listener(move |this, e: &MouseMoveEvent, _, cx| {
-            if let Some(input) = access(this, false)
-                && input.field.dragging
-                && e.pressed_button == Some(MouseButton::Left)
-            {
-                input.field.move_to(input.field.position(e.position), true);
-                cx.notify()
-            }
-        }))
+            }))
     }
     fn key(&mut self, e: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
         self.error = None;

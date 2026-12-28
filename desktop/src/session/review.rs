@@ -208,6 +208,9 @@ pub(super) fn send(
 mod tests {
     use super::*;
     use crate::{
+        commands::Intent,
+        document::Op,
+        pane::{Event, Stamp},
         session::{Command, Mode, State, channels},
         window::Workbench,
     };
@@ -417,6 +420,138 @@ mod tests {
         let (_, text) = w.save().unwrap();
         assert!(text.contains("Next — n"));
         assert!(w.save().is_none());
+    }
+
+    #[gpui::test]
+    fn an_unrelated_snapshot_leaves_the_reader_alone_while_a_save_is_pending(
+        cx: &mut TestAppContext,
+    ) {
+        let mut w = ReviewWindow::open(cx);
+        w.click("done");
+        let (request, text) = w.save().unwrap();
+        let update = |w: &mut ReviewWindow, name: &str| {
+            let draws = |w: &ReviewWindow| w.root.read_with(w.cx, |w, _| w.draw_counts());
+            let before = draws(w);
+            w.updates
+                .send_modify(|v| Arc::make_mut(v).chrome.branch = name.into());
+            w.cx.run_until_parked();
+            let after = draws(w);
+            assert!(after.root > before.root);
+            assert_eq!(after.reader, before.reader, "{name}");
+        };
+        update(&mut w, "before the receipt or the document");
+        w.push("saved", &text);
+        w.root.read_with(w.cx, |w, _| {
+            let (doc, edits) = (
+                &w.view.documents["work"],
+                w.answers.values().next().unwrap(),
+            );
+            assert!(edits.pending() && edits.drafts.values().all(|d| d.current("", doc)));
+        });
+        update(&mut w, "after the document");
+        request.reply.send(Ok(Some("saved".into()))).unwrap();
+        w.cx.run_until_parked();
+        w.root.read_with(w.cx, |w, _| {
+            assert!(
+                w.answers
+                    .values()
+                    .all(|e| !e.pending() && e.drafts.is_empty())
+            )
+        });
+        update(&mut w, "after the save");
+    }
+
+    #[gpui::test]
+    fn a_decision_delivered_after_its_document_changed_saves_nothing(cx: &mut TestAppContext) {
+        for replaced in [true, false] {
+            let mut w = ReviewWindow::open(cx);
+            let mut next = w.updates.borrow().clone();
+            let doc = Arc::make_mut(&mut next).documents.get_mut("work").unwrap();
+            Arc::make_mut(doc).hash = "new".into();
+            w.cx.update(|_, cx| {
+                let reader = w.root.read(cx).reader.clone();
+                let press = Event::Press {
+                    stamp: Stamp::new(&w.root.read(cx).view),
+                    editor: Some(w.root.read(cx).editor_generation),
+                    intent: Intent::Review("work".into(), "old".into(), Op::Pick("done".into())),
+                    keyboard: false,
+                };
+                reader.update(cx, |_, cx| cx.emit(press));
+                if replaced {
+                    w.root.update(cx, |w, cx| w.receive(next, cx));
+                }
+            });
+            assert_eq!(w.save().is_none(), replaced);
+        }
+    }
+
+    #[gpui::test]
+    fn a_viewport_report_refused_by_a_full_queue_is_sent_after_the_next_snapshot(
+        cx: &mut TestAppContext,
+    ) {
+        let mut w = ReviewWindow::open(cx);
+        assert!(!w.visible_lines().is_empty());
+        w.root.read_with(
+            w.cx,
+            |w, _| {
+                while w.commands.send(&w.view, Action::NewShell) {}
+            },
+        );
+        w.push("longer", &format!("{TASKS}- [ ] Last\n"));
+        while let Ok(command) = w.sent.try_recv() {
+            assert!(matches!(command.action, Action::NewShell));
+        }
+        w.updates
+            .send_modify(|v| Arc::make_mut(v).chrome.branch = "other".into());
+        w.cx.run_until_parked();
+        let report = w.sent.try_recv().unwrap();
+        assert!(matches!(report.action, Action::Viewport(..)));
+    }
+
+    #[gpui::test]
+    fn choosing_a_document_by_mouse_saves_the_open_note_before_opening_it(cx: &mut TestAppContext) {
+        for repository in [false, true] {
+            let mut w = ReviewWindow::open(cx);
+            w.updates.send_modify(|v| {
+                let chrome = &mut Arc::make_mut(v).chrome;
+                let doc = v1::SessionDocument {
+                    name: "Next".into(),
+                    path: "next.md".into(),
+                    ..Default::default()
+                };
+                if repository {
+                    chrome.repository_documents = vec![v1::RepositoryDocuments {
+                        name: "project".into(),
+                        documents: vec![doc],
+                    }];
+                } else {
+                    chrome.documents = vec![doc];
+                }
+            });
+            w.note();
+            w.cx.simulate_keystrokes("n o w");
+            w.click("documents");
+            if repository {
+                w.click("repository-project");
+            }
+            assert!(w.save().is_none());
+            w.click("document-next.md");
+            let mut sent = Vec::new();
+            while let Ok(command) = w.sent.try_recv() {
+                match command.action {
+                    Action::Review(_, Review::Save(text)) => sent.push(text),
+                    Action::OpenDocument(path, None) => sent.push(path),
+                    Action::Viewport(..) => (),
+                    _ => panic!("only the save, the open and viewport reports are allowed"),
+                }
+            }
+            let saved = TASKS.replace("First", "First — now");
+            assert_eq!(
+                sent,
+                [saved.as_str(), "next.md"],
+                "repository: {repository}"
+            );
+        }
     }
 
     #[gpui::test]
