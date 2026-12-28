@@ -141,6 +141,31 @@ formats and clipboard copies use a single frame. Two workers share the
 load. GPUI keeps the selected picture and up to 48 visible previews of
 at most 344 × 236 pixels each, under 107 MiB of decoded pixel data.
 
+## Read a deck
+
+A Markdown document with `marp: true` in its frontmatter opens as slides.
+**Slide** shows one with its speaker note below. **All slides** shows a
+numbered grid. Choose a tile to open it. Use Previous and Next or, after
+using any of these controls, the left and right arrows. Escape returns
+input to the terminal. Each deck tab keeps its place while it is open,
+including when slides are added or removed before the current one.
+
+Pictures come from files beside the deck or elsewhere in its session. The
+gallery’s formats and limits apply, and SVG works too. GPUI checks for a
+newer file each time a slide appears. A video opens in your own player.
+Emoji and scripts the bundled fonts lack need a font on your machine.
+
+A slide with too much text shrinks to 70% at most, then its end is cut off
+and a warning appears below it. GPUI cannot present yet. Use
+`qrouton --desktop wails` for that.
+
+To check how a deck draws without opening a window, run this from `desktop/`
+on Linux. It needs Go and a GPU, and writes each slide at four widths:
+
+```sh
+cargo run --locked --example slides -- path/to/deck.md target/slides
+```
+
 ## Review decisions
 
 Choose a spec answer, triage an audit finding or mark a to-do to save it

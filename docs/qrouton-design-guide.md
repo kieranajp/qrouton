@@ -466,10 +466,14 @@ One component for every menu: Documents, more tabs, the session’s name, right-
 
 Slides use the same parts at projector size: solid blocks, crusts and the same three fonts. They are 1280 by 720 and always scaled as a whole.
 
-- Titles are Space Grotesk at 66 px, body text is the system font at 37, and nothing in the content is under 26.
-- Blocks have a 10 px crust. A callout says what kind it is with the colour of its crust: grey, green or butter.
+- Headings are Space Grotesk at 66 px, 92 on the title slide and 112 on a statement. Body text is the system font at 37, card text 30. Letter spacing stays normal.
+- A slide has 572 px between its top and bottom margins. Pictures and diagrams shrink into the room the text leaves. If the text is still too tall, all type and gaps go to 90%, 80%, then 70%. After that the end is cut off, and the pane says so.
+- Blocks have a 10 px crust, a callout 9, and the title slide’s crumb 14. A callout says what kind it is with the colour of its crust: grey, green or butter.
 - Orange marks the one thing a slide is about: a card, a box in a diagram, or the whole of a statement slide. One per slide.
-- The title slide shows a crumb made from the deck’s title, in the same way as a session’s.
+- The title slide shows a crumb made from the deck’s title, in the same way as a session’s. It is always orange.
+- Content and `alt` slides show their number in the bottom right corner. Position is always “4 of 10”, with no loaves.
+- Emoji are drawn in colour. Each takes 1.25 times the size of the text around it, so lines break in the same places on every machine.
+- A diagram grows to twice its own size or until it fills the width. On an `alt` or statement slide it stands on a block of the ordinary slide colour, because its grey lines are too faint there.
 - Next to a slide in the app, speaker notes are body text. They often hold the argument the slide is too short for.
 
 ## The states every component needs
