@@ -512,6 +512,7 @@ pub(crate) mod prefs {
 pub mod slides {
     pub const NAME: &str = "Slides";
     pub const VIDEO: &str = "Videos open outside qrouton";
+    pub const VIDEO_THERE: &str = "The video is on another machine, so it can’t play here.";
     pub const PLAY: &str = "Open in your video player";
     pub const FOREIGN: &str = "This can’t be shown on a slide.";
     pub const LOADING: &str = "Loading…";

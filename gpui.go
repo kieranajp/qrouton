@@ -146,6 +146,9 @@ func openRemoteGPUI(ctx context.Context, bin, host string) error {
 	if errors.Is(err, link.ErrDown) {
 		return fmt.Errorf(notConnectedFormat, host, host)
 	}
+	if ctx.Err() != nil {
+		return cli.Exit("", exitOther)
+	}
 	if err != nil {
 		return err
 	}

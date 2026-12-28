@@ -249,6 +249,9 @@ impl Slides {
             );
         }
         let videos = self.here().map_or(0, |_| layout.videos.len());
+        if self.rpc.is_some() && videos < layout.videos.len() {
+            body = body.child(small().mt(units(12.)).child(words::VIDEO_THERE));
+        }
         for i in 0..videos {
             let key = Control::button(("slides-play", i), words::PLAY, Button::Neutral);
             body = body.child(row().mt(units(12.)).child(self.bind(key, Op::Play(i))));
