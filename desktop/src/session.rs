@@ -1,6 +1,5 @@
 #[cfg(test)]
 pub(crate) mod burst;
-mod colours;
 mod documents;
 pub(crate) mod request;
 mod review;
@@ -22,7 +21,7 @@ use qrouton_rpc::{
 };
 use std::{
     collections::HashMap,
-    path::{Path, PathBuf},
+    path::Path,
     sync::{
         Arc,
         atomic::{AtomicBool, Ordering},
@@ -112,7 +111,6 @@ pub struct View {
     pub mode: Mode,
     pub ui_scale: Option<i32>,
     pub chrome: v1::ChromeFields,
-    pub repo_colours: Arc<HashMap<String, u32>>,
     pub surfaces: v1::Surfaces,
     pub tree: v1::AgentTree,
     pub instance: String,
@@ -155,7 +153,6 @@ pub struct Session {
     covered: u64,
     terminals: Terminals,
     documents: Documents,
-    colours: colours::Colours,
     content_after: u64,
 }
 
@@ -196,7 +193,6 @@ impl Session {
                 selection: self.view.selection,
                 mode: self.view.mode,
                 notice: (!self.view.chrome.welcoming).then(|| strings::REPLACED.into()),
-                repo_colours: self.view.repo_colours.clone(),
                 ..Default::default()
             };
             self.covered = 0;
@@ -275,7 +271,6 @@ impl Session {
             self.reset_documents();
         }
         self.view.chrome = chrome;
-        self.colours.sync(&self.view);
         self.view.tree = snapshot.tree.unwrap_or_default();
         self.view.surfaces = snapshot.surfaces.unwrap_or_default();
         self.documents.sync(conn, &mut self.view);
@@ -360,7 +355,6 @@ impl Session {
                     self.reset_documents();
                 }
                 self.view.chrome = fields;
-                self.colours.sync(&self.view);
             }
             Some(Payload::WindowsOpened(tabs))
                 if newer && tabs.session == self.view.chrome.slug =>
@@ -584,20 +578,8 @@ pub fn channels(
     watch::Receiver<Arc<View>>,
     impl Future<Output = ()>,
 ) {
-    channels_with_state(endpoint, mode, None)
-}
-
-pub fn channels_with_state(
-    endpoint: Endpoint,
-    mode: Mode,
-    state: Option<PathBuf>,
-) -> (
-    Commands,
-    watch::Receiver<Arc<View>>,
-    impl Future<Output = ()>,
-) {
     let (desktop, events) = mpsc::unbounded_channel();
-    let mut session = Session::new(mode, state);
+    let mut session = Session::new(mode);
     session.desktop = Some(desktop);
     let (choices, select) = watch::channel(Choice::default());
     let (actions, recv) = mpsc::channel(256);
@@ -624,13 +606,12 @@ pub fn channels_with_state(
 }
 
 impl Session {
-    fn new(mode: Mode, state: Option<PathBuf>) -> Self {
+    fn new(mode: Mode) -> Self {
         Self {
             view: View {
                 mode,
                 ..Default::default()
             },
-            colours: colours::Colours::new(state),
             ..Default::default()
         }
     }
@@ -841,11 +822,6 @@ async fn run(
                 Some(cmd)=actions.recv()=>{
                     change=cmd.action.change();
                     bounded(session.action(conn,cmd)).await
-                },
-                colours=session.colours.receive()=>{
-                    session.view.repo_colours = colours;
-                    session.colours.sync(&session.view);
-                    Ok(())
                 },
                 changed=session.documents.receive(&mut session.view)=>{
                     if !changed {continue;}
@@ -1157,7 +1133,7 @@ mod tests {
     ) {
         use crate::window::Workbench;
         use gpui::{point, px, size};
-        let (mut commands, _, _task) = channels(PathBuf::new().into(), Mode::Fixture);
+        let (mut commands, _, _task) = channels(std::path::PathBuf::new().into(), Mode::Fixture);
         let (actions, mut sent) = mpsc::channel(16);
         commands.actions = actions;
         let mut view = View {
@@ -1611,7 +1587,7 @@ mod tests {
 
     fn mice<'a>(cx: &'a mut gpui::TestAppContext, modes: &[u8], capacity: usize) -> Mice<'a> {
         use crate::{terminal::Terminal, window::Workbench};
-        let (mut commands, _, _task) = channels(PathBuf::new().into(), Mode::Fixture);
+        let (mut commands, _, _task) = channels(std::path::PathBuf::new().into(), Mode::Fixture);
         let (actions, sent) = mpsc::channel(capacity);
         commands.actions = actions;
         let mut view = View {
@@ -2017,7 +1993,7 @@ mod tests {
     fn terminal_shift_right_reaches_only_the_focused_pty(cx: &mut gpui::TestAppContext) {
         use crate::{terminal::Terminal, window::Workbench};
         use gpui::EntityInputHandler;
-        let (mut commands, _, _task) = channels(PathBuf::new().into(), Mode::Fixture);
+        let (mut commands, _, _task) = channels(std::path::PathBuf::new().into(), Mode::Fixture);
         let (actions, mut sent) = mpsc::channel(10);
         commands.actions = actions;
         let sizes = commands.resize.clone();
@@ -2099,7 +2075,7 @@ mod tests {
 
     #[tokio::test]
     async fn driver_resize_coalesces_each_slot_without_repeating_fixed_bounds() {
-        let (commands, _, _task) = channels(PathBuf::new().into(), Mode::Fixture);
+        let (commands, _, _task) = channels(std::path::PathBuf::new().into(), Mode::Fixture);
         let mut agent = commands.resize.agent.subscribe();
         let mut shell = commands.resize.shell.subscribe();
         for (slot, id, cols) in [(Slot::Agent, "one", 73), (Slot::Shell, "two", 42)] {
