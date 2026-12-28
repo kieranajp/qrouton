@@ -16,6 +16,7 @@ import (
 	qroutonv1 "github.com/kieranajp/qrouton/internal/api/gen/qrouton/v1"
 	"github.com/kieranajp/qrouton/internal/assembly"
 	"github.com/kieranajp/qrouton/internal/config"
+	"github.com/kieranajp/qrouton/internal/environ"
 	"github.com/kieranajp/qrouton/internal/github"
 	"github.com/kieranajp/qrouton/internal/launch"
 	"github.com/kieranajp/qrouton/internal/lineartools"
@@ -205,6 +206,10 @@ func (s *Settings) mergeSettings(next, live *config.Config, base, draft *qrouton
 
 func (s *Settings) SaveChanges(in, baseline *qroutonv1.SettingsInput) (*qroutonv1.SaveResult, error) {
 	result := &qroutonv1.SaveResult{}
+	// The checks look for programs while they hold up every launch.
+	if err := settled(); err != nil {
+		return nil, err
+	}
 	err := saveConfig(s.cfg, s.pinnedRoot, func(next, live *config.Config) error {
 		if baseline != nil {
 			if err := s.mergeSettings(next, live, baseline, in); err != nil {
@@ -403,6 +408,7 @@ func NextUIScale(current int, action string) (int, error) {
 // GitHubStatus checks the credential each time it is asked, so Check again sees
 // a gh install or sign-in that happened since.
 func (s *Settings) GitHubStatus(ctx context.Context) *qroutonv1.GitHubStatus {
+	_ = environ.Settle(ctx)
 	ctx, cancel := context.WithTimeout(ctx, githubCheckTimeout)
 	defer cancel()
 	state, token := github.ResolveCredential(ctx)

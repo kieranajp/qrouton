@@ -5,7 +5,9 @@ import (
 	"context"
 	"os"
 	"path/filepath"
+	"runtime"
 	"sync"
+	"sync/atomic"
 	"testing"
 )
 
@@ -81,5 +83,31 @@ func TestReplaceKeepsTheRequestedMode(t *testing.T) {
 	}
 	if info.Mode().Perm() != 0o600 {
 		t.Fatalf("mode = %v, want 0600", info.Mode().Perm())
+	}
+}
+
+// Catches two holders at once, when the one before them removed the lock file
+// that the first of them was waiting on.
+func TestARemovedLockStillExcludes(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "lock")
+	var inside, most atomic.Int32
+	var holders sync.WaitGroup
+	for range 8 {
+		holders.Go(func() {
+			for range 50 {
+				if err := WithLock(path, 0o600, func() error {
+					most.Store(max(most.Load(), inside.Add(1)))
+					runtime.Gosched()
+					inside.Add(-1)
+					return os.Remove(path)
+				}); err != nil {
+					t.Error(err)
+				}
+			}
+		})
+	}
+	holders.Wait()
+	if most.Load() != 1 {
+		t.Fatalf("%d held the lock at once", most.Load())
 	}
 }

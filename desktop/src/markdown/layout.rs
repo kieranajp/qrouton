@@ -237,7 +237,7 @@ fn natural(cell: &Cell, style: &TextStyle, window: &Window) -> Pixels {
 }
 
 #[derive(Debug, PartialEq)]
-pub(super) struct Piece {
+pub(crate) struct Piece {
     pub range: Range<usize>,
     pub code: bool,
     pub line: usize,
@@ -294,7 +294,7 @@ fn append(result: &mut Vec<Piece>, range: Range<usize>, code: bool, line: usize,
     }
 }
 
-fn wrap(
+pub(crate) fn wrap(
     cell: &Cell,
     width: Pixels,
     pad: Pixels,

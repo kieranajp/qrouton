@@ -168,7 +168,7 @@ export const AGENT_STAGES = Object.freeze({
   IMPLEMENT: "implement",
 });
 
-/** @typedef {"RESEARCH"|"SPEC"|"PLAN"|"EXPLAINER"|"AUDIT"|"TODO"|"NOTE"} ArtifactKind */
+/** @typedef {"RESEARCH"|"SPEC"|"PLAN"|"EXPLAINER"|"AUDIT"|"TODO"|"NOTE"|"SLIDES"} ArtifactKind */
 export const ARTIFACT_KINDS = Object.freeze({
   RESEARCH: "RESEARCH",
   SPEC: "SPEC",
@@ -177,6 +177,7 @@ export const ARTIFACT_KINDS = Object.freeze({
   AUDIT: "AUDIT",
   TODO: "TODO",
   NOTE: "NOTE",
+  SLIDES: "SLIDES",
 });
 
 /** @typedef {"Summary"|"Duplicated behaviour or facts"|"Dead or needlessly defensive code"|"Homegrown library or platform behaviour"|"Tests that pass or fail for the wrong reason"} AuditHeading */

@@ -824,6 +824,33 @@ func TestRepositoryThoughtsLinkCannotCatalogueTheCheckout(t *testing.T) {
 	}
 }
 
+// A deck filed as a note gives no sign that it opens as slides.
+func TestADeckNoOtherKindClaimsIsListedAsSlides(t *testing.T) {
+	const deck = "---\nmarp: true\n---\n# Talk\n"
+	dir := sessionDir(t, t.TempDir(), session.Manifest{Slug: "decks"})
+	var reader Reader
+	for _, tc := range []struct{ name, text, want string }{
+		{"talk.md", deck, KindSlides},
+		{"talk.md", "# Talk\n", KindNote},
+		{"S1-talk.md", deck, kinds.Spec.Label()},
+	} {
+		sessionDoc(t, dir, tc.name, time.Now())
+		path := filepath.Join(sessionpaths.Thoughts(dir), tc.name)
+		if err := os.WriteFile(path, []byte(tc.text), 0644); err != nil {
+			t.Fatal(err)
+		}
+		for range 2 {
+			docs := reader.Read(dir).Documents
+			if len(docs) != 1 || docs[0].Kind != tc.want || docs[0].Title != "Talk" {
+				t.Fatalf("%s listed as %+v, want %s", tc.name, docs, tc.want)
+			}
+		}
+		if err := os.Remove(path); err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+
 func TestTitleRefreshReusesOnlyUnchangedFiles(t *testing.T) {
 	dir := sessionDir(t, t.TempDir(), session.Manifest{Slug: "cached"})
 	sessionDoc(t, dir, "note.md", time.Now())

@@ -786,7 +786,7 @@ pub(crate) fn path(doc: &Document) -> &str {
     }
 }
 
-fn short_path(path: &str) -> String {
+pub(crate) fn short_path(path: &str) -> String {
     let mut parts = path.rsplitn(3, '/');
     match (parts.next(), parts.next(), parts.next()) {
         (Some(file), Some(folder), Some(_)) if !folder.is_empty() => format!("…/{folder}/{file}"),
@@ -1682,6 +1682,49 @@ mod tests {
                 assert_eq!(w.popup.is_some(), opens);
             });
         }
+    }
+
+    // A bitmap of another size blurs when stretched and breaks up small text when shrunk.
+    #[gpui::test]
+    fn a_diagram_is_redrawn_at_each_size_it_is_shown(cx: &mut TestAppContext) {
+        let (root, _worker, cx) = open(cx);
+        root.update(cx, |w, cx| {
+            let mut next = w.view.clone();
+            let doc = Arc::make_mut(next.documents.get_mut("plan").unwrap());
+            (doc.text, doc.hash) = ("```d2\na\n```".into(), "two".into());
+            let mut diagrams = crate::diagrams::Diagrams::default();
+            assert!(diagrams.accept(qrouton_rpc::v1::RenderedDiagram {
+                line: 1,
+                svg:
+                    r#"<svg xmlns="http://www.w3.org/2000/svg" width="4000" height="200"/>"#.into(),
+                ..Default::default()
+            }));
+            next.diagrams.insert("plan".into(), diagrams);
+            w.receive(Arc::new(next), cx);
+        });
+        let act = |op: Option<Op>, cx: &mut VisualTestContext| {
+            root.update(cx, |w, cx| {
+                w.reader.update(cx, |pane, cx| {
+                    let reader = pane.workspace.readers.get_mut("plan").unwrap();
+                    op.into_iter().for_each(|op| reader.diagram_action(op));
+                    cx.notify();
+                });
+                cx.notify();
+            });
+            cx.run_until_parked();
+            root.read_with(cx, |w, cx| {
+                let frames = &w.reader.read(cx).workspace.readers["plan"].drawings.frames;
+                let image = frames[&0].picture.as_ref().unwrap().image((0, 0)).unwrap();
+                image.size(0).width.0 as f32
+            })
+        };
+        let pane = act(None, cx);
+        assert!(pane < 2000., "{pane}");
+        let zoomed = act(Some(Op::Zoom(0, 1)), cx);
+        assert!((zoomed / pane - 1.25).abs() < 0.01, "{pane} to {zoomed}");
+        assert_eq!(act(Some(Op::Zoom(0, 0)), cx), pane);
+        assert!(act(Some(Op::Full(0)), cx) > pane);
+        assert_eq!(act(Some(Op::Full(0)), cx), pane);
     }
 
     #[gpui::test]

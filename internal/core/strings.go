@@ -48,8 +48,8 @@ const (
 	// git stats; dashboardShownInterval paces pull requests alone while a session is shown.
 	dashboardInterval      = 5 * time.Minute
 	dashboardShownInterval = 60 * time.Second
-	dashboardTimeout       = 10 * time.Second
 	dashboardLogFormat     = "pull requests: %v"
+	ticketShowLogFormat    = "a ticket's session, %s, could not be shown: %v"
 
 	pullsCacheSchemaVersion = 1
 	pullsCacheDirMode       = 0o755

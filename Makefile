@@ -19,13 +19,13 @@ override VERSION := 0.0.0
 endif
 BUILD_NUMBER ?= 1
 SIGN_IDENTITY ?= -
-MACOSX_DEPLOYMENT_TARGET ?= 12.0
+MACOSX_DEPLOYMENT_TARGET ?= 26.0
 export VERSION RELEASE BUILD_NUMBER SIGN_IDENTITY MACOSX_DEPLOYMENT_TARGET
 BOUND    := $(wildcard internal/api/*.go internal/config/*.go internal/desktop/*.go internal/core/*.go internal/status/*.go internal/kinds/*.go internal/theme/*.go internal/workbench/*.go internal/session/*.go internal/github/*.go internal/assembly/*.go internal/placement/*.go internal/vault/*.go internal/desktop/bridge/*.go prompts/*.go)
 SOURCES  := $(wildcard $(FRONTEND)/*.html $(FRONTEND)/*.js $(FRONTEND)/*/index.html) \
             $(shell find $(FRONTEND)/src -type f 2>/dev/null)
 
-.PHONY: help build eval front front-check probe-check comment-check proto proto-check test race vet fmt check ci app archive deb deb-check headless headless-check install uninstall clean distclean
+.PHONY: help build eval front front-check probe-check comment-check proto proto-check test race vet fmt check ci app archive cask-minimum deb deb-check headless headless-check install uninstall clean distclean
 .PHONY: gpui-build server-build server-binary gpui-boundary-check gpui-check gpui-run
 
 help:
@@ -47,7 +47,7 @@ help:
 	@echo 'Set VERSION=1.2.3 to package a release.'
 	@echo
 	@echo 'Used by CI and other targets:'
-	@echo '  archive comment-check deb-check eval fmt front front-check headless-check'
+	@echo '  archive cask-minimum comment-check deb-check eval fmt front front-check headless-check'
 	@echo '  gpui-boundary-check probe-check proto proto-check race server-binary test vet'
 
 # The embedded asset tree is generated, and //go:embed fails to compile against
@@ -98,6 +98,9 @@ app: front
 
 archive:
 	./build/macos/archive.sh
+
+cask-minimum:
+	./build/macos/cask-minimum.sh "$(CASK)"
 
 deb:
 	./build/linux/package.sh --check
@@ -157,7 +160,12 @@ probe-check: front
 	grep -q '^--- PASS: TestRustProbe ' $(PROBE).log && grep -q '^--- PASS: TestDaemonSurvivesDesktop ' $(PROBE).log
 
 gpui-check: $(SHARE)
-	cd desktop && cargo test --locked --lib --bins --examples --test interactions --test artifacts
+	@if [ "$$(uname -s)" = Darwin ]; then \
+		features=$$(cd desktop && cargo tree --locked -e features -i gpui_platform_macos) || exit $$?; \
+		printf '%s\n' "$$features" | grep -Fq 'gpui_platform_macos feature "font-kit"' || \
+			{ echo "GPUI macOS needs font-kit to render text"; exit 1; }; \
+	fi
+	cd desktop && cargo test --locked --lib --bins --examples --test interactions --test artifacts --test slides
 	CGO_ENABLED=0 QROUTON_TEST_GPUI=check go test -tags headless -count=1 -v -run '^TestGPUIIntegration$$' . > desktop/target/check.log 2>&1; \
 	status=$$?; cat desktop/target/check.log; test $$status -eq 0 && grep -q '^--- PASS: TestGPUIIntegration ' desktop/target/check.log
 
@@ -177,7 +185,7 @@ check: proto-check comment-check race vet build front-check
 
 # The .deb can only be built on Ubuntu 24.04, so its check is left to CI.
 ci: check probe-check headless-check
-	go test -tags headless -run 'TestHeadless|TestPossess|TestStop' .
+	go test -tags headless -run 'TestHeadless|TestPossess|TestStop|TestConnect' .
 
 # Running sessions keep a copy of the build that started them.
 install: build gpui-build

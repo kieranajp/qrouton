@@ -27,6 +27,10 @@ const ProtocolVersion uint32 = 2
 // ClientHeader carries the id Hello issued on every later call.
 const ClientHeader = "x-qrouton-client"
 
+// BuildTrailer carries the daemon's build when Hello refuses a protocol, since
+// there is then no response to hold it.
+const BuildTrailer = "x-qrouton-build"
+
 // SeqHeader names the last seq a new event stream will not carry.
 const SeqHeader = "x-qrouton-seq"
 
@@ -203,6 +207,7 @@ type workbenchService struct {
 // Hello accepts a different build, which the client reports, but not a different protocol.
 func (w *workbenchService) Hello(ctx context.Context, req *qroutonv1.HelloRequest) (*qroutonv1.HelloResponse, error) {
 	if req.GetProtocol() != ProtocolVersion {
+		_ = grpc.SetTrailer(ctx, metadata.Pairs(BuildTrailer, w.build))
 		return nil, status.Error(codes.FailedPrecondition, protocolMismatch(req.GetProtocol(), ProtocolVersion).Error())
 	}
 	var windows uint32

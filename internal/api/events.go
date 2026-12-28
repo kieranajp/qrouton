@@ -33,6 +33,7 @@ func (e *eventService) Subscribe(req *qroutonv1.SubscribeRequest, stream grpc.Se
 	}
 	defer e.hub.unsubscribe(sub)
 	e.core.Sessions.Touch()
+	e.core.Dashboard.Arrived()
 	if err := stream.SendHeader(metadata.Pairs(SeqHeader, strconv.FormatUint(now, 10))); err != nil {
 		return err
 	}

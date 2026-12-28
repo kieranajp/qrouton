@@ -1,17 +1,31 @@
 package remote
 
-import "errors"
+import (
+	"errors"
+	"fmt"
+)
 
 var (
 	// ErrRefused marks a sign-in the host turned down. Repeating one can get an
 	// address blocked.
 	ErrRefused = errors.New("ssh refused the sign-in")
+	// ErrHostKey is a refusal by this end, which did not trust the host.
+	ErrHostKey = fmt.Errorf("%w over the host key", ErrRefused)
 	ErrNoHost  = errors.New("name a host, as ssh would take it")
+
+	ErrNoDaemon = errors.New("the host has no daemon running")
+	ErrNotFound = errors.New("the host has no qrouton on its login path")
+	ErrTooOld   = errors.New("the host's qrouton has no relay")
 )
 
-// refusal keeps ssh's words as the whole message.
-type refusal struct{ text string }
+// Failure is why an ssh that ran has ended. Its words are ssh's, unless Own
+// says that they are qrouton's.
+type Failure struct {
+	Text  string
+	Own   bool
+	cause error
+}
 
-func (r refusal) Error() string { return r.text }
+func (f *Failure) Error() string { return f.Text }
 
-func (refusal) Unwrap() error { return ErrRefused }
+func (f *Failure) Unwrap() error { return f.cause }

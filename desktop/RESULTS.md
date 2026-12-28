@@ -69,7 +69,7 @@ Keep Wails available until each workflow has a verified replacement. These items
 - [ ] Qualify SSH workspaces, reconnect and host selection against [remote](../internal/remote/). GPUI remote access is untested.
 - [x] [Manage accounts in GPUI](README.md#manage-accounts). Private daemon tests use synthetic sign-in terminals. Live provider authentication remains unverified.
 - [x] [View galleries](README.md#view-a-gallery) in GPUI. The private daemon test covers navigation and reopening. Videos open externally.
-- [ ] Provide [slide presentation and speaker notes](../internal/desktop/frontend/src/lib/panes/) in GPUI.
+- [x] [Present slides with speaker notes](README.md#read-a-deck) in GPUI. Window tests cover the keys, edits during a talk and both windows. macOS and two monitors remain unverified.
 - [ ] Verify [page sharing](../internal/share/) from a GPUI session. End-to-end sharing is untested.
 - [ ] Replace the Wails [update control](../internal/desktop/frontend/src/lib/UpdateButton.svelte) and test upgrade and recovery.
 - [ ] Extend [review edit fixtures](../internal/markdown/testdata/review-edits.json) to cover the remaining editor workflows, including external changes and draft recovery. Shared fixtures cover a subset of parity.

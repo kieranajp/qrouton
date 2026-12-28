@@ -206,18 +206,23 @@ struct Crumb {
     ink: u32,
 }
 
+/// A mirrored pattern of five by five cells, one bit each.
+pub(crate) fn crumb_cells(name: &str) -> u32 {
+    let mut seeds: [_; 15] = std::array::from_fn(|i| (crumb_hash(&format!("{name}{i}")), i));
+    seeds.sort_unstable();
+    let mut cells = 0;
+    for (_, i) in &seeds[..8] {
+        let x = i % 3;
+        cells |= ((1 << x) | (1 << (4 - x))) << (5 * (i / 3));
+    }
+    cells
+}
+
 impl Crumb {
     fn new(slug: &str) -> Self {
-        let mut seeds: [_; 15] = std::array::from_fn(|i| (crumb_hash(&format!("{slug}{i}")), i));
-        seeds.sort_unstable();
-        let mut cells = 0;
-        for (_, i) in &seeds[..8] {
-            let x = i % 3;
-            cells |= ((1 << x) | (1 << (4 - x))) << (5 * (i / 3));
-        }
         let ink = crumb_hash(&format!("{slug}ink")) as usize % CRUMB_INKS.len();
         Self {
-            cells,
+            cells: crumb_cells(slug),
             ink: CRUMB_INKS[ink],
         }
     }

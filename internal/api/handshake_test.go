@@ -10,6 +10,7 @@ import (
 	qroutonv1 "github.com/kieranajp/qrouton/internal/api/gen/qrouton/v1"
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/metadata"
 	"google.golang.org/grpc/status"
 )
 
@@ -17,9 +18,13 @@ import (
 // refusal leaves the user unable to tell which side is out of date.
 func TestHelloRefusesAnotherProtocolAndNamesBoth(t *testing.T) {
 	p := serve(t, newFakeOllama())
-	_, err := qroutonv1.NewWorkbenchServiceClient(p.Conn).Hello(context.Background(), &qroutonv1.HelloRequest{Protocol: 1})
+	var trailer metadata.MD
+	_, err := qroutonv1.NewWorkbenchServiceClient(p.Conn).Hello(context.Background(), &qroutonv1.HelloRequest{Protocol: 1}, grpc.Trailer(&trailer))
 	if status.Code(err) != codes.FailedPrecondition {
 		t.Fatalf("Hello with another protocol = %v, want FailedPrecondition", err)
+	}
+	if build := trailer.Get(BuildTrailer); len(build) != 1 || build[0] != "test-build" {
+		t.Fatalf("the refusal names the build %q", build)
 	}
 	for _, n := range []string{"1", "2"} {
 		if !strings.Contains(status.Convert(err).Message(), n) {

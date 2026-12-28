@@ -32,8 +32,18 @@ const runMainEnvVar = "QROUTON_TEST_RUN_MAIN"
 // socketRootEnvVar keeps that process in the test's own socket directory.
 const socketRootEnvVar = "QROUTON_TEST_SOCKET_ROOT"
 
+// versionEnvVar is the release that process says it is.
+const versionEnvVar = "QROUTON_TEST_VERSION"
+
+// moveWaitEnvVar shortens how long that process waits for the service.
+const moveWaitEnvVar = "QROUTON_TEST_MOVE_WAIT"
+
 func TestMain(m *testing.M) {
 	if os.Getenv(runMainEnvVar) == "1" {
+		version = os.Getenv(versionEnvVar)
+		if wait, err := time.ParseDuration(os.Getenv(moveWaitEnvVar)); err == nil {
+			moveWait = wait
+		}
 		if root := os.Getenv(socketRootEnvVar); root != "" {
 			workbench.SetSocketRootForTest(root)
 		}
@@ -234,7 +244,7 @@ func TestHelpListsOnlyWhatIsPublic(t *testing.T) {
 			names = append(names, fields[0])
 		}
 	}
-	if !slices.Equal(names, []string{possessName, "help,"}) {
+	if !slices.Equal(names, []string{possessName, connectName, "help,"}) {
 		t.Errorf("--help lists the commands %q", names)
 	}
 	for _, hidden := range []string{"--attach", "--runner", "--" + gpuiEndpointFlag, "--" + linearIssueFlag, "--" + workbenchSpecFlag} {
@@ -249,7 +259,7 @@ func TestHelpListsOnlyWhatIsPublic(t *testing.T) {
 	}
 	internal := helpFor(t, launch.InternalCommand)
 	for _, want := range []string{"may change without notice", launch.AgentSubcommand + " ", launch.MCPSubcommand + " ",
-		launch.AgentEventSubcommand + " ", launch.AgentNoticeSubcommand + " ", launch.ShellSubcommand + " "} {
+		launch.AgentEventSubcommand + " ", launch.AgentNoticeSubcommand + " ", launch.ShellSubcommand + " ", launch.LinkSubcommand + " "} {
 		if !strings.Contains(internal, want) {
 			t.Errorf("internal --help lacks %q", want)
 		}

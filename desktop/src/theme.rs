@@ -215,6 +215,12 @@ pub fn install_fonts(cx: &App) {
 pub fn interface_font() -> gpui::Font {
     font(*UI_FACE.get().unwrap_or(&SYSTEM))
 }
+/// The interface font with figures of one width, as `interface` sets it.
+pub fn text_font() -> gpui::Font {
+    let mut face = interface_font();
+    face.features = FIGURES.clone();
+    face
+}
 pub fn interface(el: Div) -> Div {
     BODY.apply(el)
         .font_family(*UI_FACE.get().unwrap_or(&SYSTEM))
@@ -225,6 +231,12 @@ static FIGURES: LazyLock<FontFeatures> =
 static MACHINE: LazyLock<FontFeatures> = LazyLock::new(|| {
     FontFeatures(vec![("tnum".into(), 1), ("calt".into(), 0), ("liga".into(), 0)].into())
 });
+pub fn heading_font() -> gpui::Font {
+    let mut face = font(*HEADING_FACE.get().unwrap_or(&HEADING));
+    face.weight = FontWeight::BOLD;
+    face.features = FIGURES.clone();
+    face
+}
 pub fn mono_font() -> gpui::Font {
     let mut face = font(*MONO_FACE.get().unwrap_or(&MONO));
     face.features = MACHINE.clone();
@@ -558,13 +570,14 @@ pub fn sentence(text: &str) -> String {
     first + &letters.as_str().to_lowercase()
 }
 
-pub const DOCUMENT_TYPES: [(&str, &str, char, u32); 7] = [
+pub const DOCUMENT_TYPES: [(&str, &str, char, u32); 8] = [
     ("research", "Research", 'R', RESEARCH),
     ("spec", "Specs", 'S', PINK),
     ("plan", "Plans", 'P', PLAN),
     ("explainer", "Explainers", 'E', 0xdc9f9a),
     ("audit", "Audits", 'A', 0xd3a6b4),
     ("todo", "To-dos", 'T', TODO),
+    ("slides", "Slides", 'S', DIM),
     ("note", "Notes", 'N', 0xd9c2c0),
 ];
 

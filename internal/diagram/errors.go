@@ -15,5 +15,6 @@ var (
 	ErrMalformedSVG     = errors.New(malformedError)
 	ErrUnknownConstruct = errors.New(unknownConstructError)
 	ErrTimedOut         = errors.New(timedOutError)
+	ErrPanicked         = errors.New(panickedError)
 	ErrNoRuler          = errors.New(noRulerError)
 )

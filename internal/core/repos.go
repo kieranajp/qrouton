@@ -9,6 +9,7 @@ import (
 
 	qroutonv1 "github.com/kieranajp/qrouton/internal/api/gen/qrouton/v1"
 	"github.com/kieranajp/qrouton/internal/config"
+	"github.com/kieranajp/qrouton/internal/environ"
 	"github.com/kieranajp/qrouton/internal/github"
 	"github.com/kieranajp/qrouton/internal/session"
 	"google.golang.org/protobuf/proto"
@@ -26,7 +27,12 @@ type gh struct {
 
 func liveGitHub() gh {
 	return gh{
-		token: github.TokenContext,
+		token: func(ctx context.Context) (string, error) {
+			if err := environ.Settle(ctx); err != nil {
+				return "", err
+			}
+			return github.TokenContext(ctx)
+		},
 		all: func(ctx context.Context, token string, orgs []string, cached []github.Repo) <-chan github.RefreshMsg {
 			return github.RefreshRepos(ctx, http.DefaultClient, token, orgs, repoRefreshTimeout, cached)
 		},

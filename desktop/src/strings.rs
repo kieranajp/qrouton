@@ -459,3 +459,49 @@ pub(crate) mod prefs {
     pub const STICKER_ERROR: &str =
         "Give this sticker a meaning and a unique colour and symbol combination.";
 }
+pub mod slides {
+    pub const NAME: &str = "Slides";
+    pub const VIDEO: &str = "Videos open outside qrouton";
+    pub const PLAY: &str = "Open in your video player";
+    pub const FOREIGN: &str = "This can’t be shown on a slide.";
+    pub const LOADING: &str = "Loading…";
+    pub const REMOTE: &str = "Pictures from the web aren’t loaded. Save this one beside the deck.";
+    pub const OUTSIDE: &str = "Use a path that starts from the deck’s folder.";
+    pub const OUTSIDE_SVG: &str = "This drawing uses another file, which isn’t loaded.";
+    pub const TOO_LONG: &str = "This slide is too long. The end is cut off.";
+    pub const SMALL_DIAGRAM: &str =
+        "The text in this diagram is small. Use fewer boxes or split it.";
+    pub const NO_REQUEST: &str = "Couldn’t request this diagram.";
+    pub const NO_NOTE: &str = "No speaker note";
+    pub const PRESENT: &str = "Present";
+    pub const NO_PLAYER: &str = "Couldn’t open this video.";
+    pub fn page(number: usize) -> String {
+        format!("Slide {number}")
+    }
+    pub fn tile(number: usize, title: &str) -> String {
+        format!("Slide {number}, {title}")
+    }
+    pub const PRESENTING: &str = "Presenting slides";
+    pub const STOP: &str = "Stop presenting";
+    pub const NOTES: &str = "Speaker notes";
+    pub const CLOSE_NOTES: &str = "Close notes";
+    pub const ELAPSED: &str = "Time since you started";
+    pub const NEXT: &str = "Next";
+    pub const LAST: &str = "Last slide";
+    pub const NOT_A_DECK: &str = "This file is no longer a deck. Showing the last version.";
+    pub const NO_DIAGRAM: &str = "This diagram couldn’t be drawn";
+    pub const NOT_IN_NOTES: &str = "Pictures aren’t shown in notes.";
+    /// `at` counts from 0.
+    pub fn from(at: usize) -> String {
+        match at {
+            0 => "Full screen".into(),
+            _ => format!("Full screen, from slide {}", at + 1),
+        }
+    }
+    pub fn upcoming(title: &str) -> String {
+        format!("{NEXT}, {title}")
+    }
+    pub fn no_notes(reason: impl std::fmt::Display) -> String {
+        format!("Couldn’t open speaker notes. {reason}")
+    }
+}

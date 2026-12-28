@@ -42,6 +42,7 @@ const (
 	AgentNoticeSubcommand = "agent-notice"
 	AgentSubcommand       = "agent"
 	ShellSubcommand       = "shell"
+	LinkSubcommand        = "link"
 
 	SessionRootFlag   = "session-root"
 	RunnerFlag        = "runner"

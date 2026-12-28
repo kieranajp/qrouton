@@ -474,7 +474,7 @@ printf '%s' "$QROUTON_GPUI_REPLACE.next.grpc"
 		}
 		tests.Env = append(tests.Env, "QROUTON_GPUI_"+name+"="+endpoint)
 	}
-	for _, name := range []string{"TREE", "TABS", "DOCUMENT", "BACKGROUND", "ANSWERS", "DRAW", "GALLERY"} {
+	for _, name := range []string{"TREE", "TABS", "DOCUMENT", "BACKGROUND", "ANSWERS", "DRAW", "GALLERY", "DECK"} {
 		endpoint := gpuiWorkbench(t, false)
 		if name == "BACKGROUND" {
 			pid := sessionpaths.AgentPID(filepath.Join(filepath.Dir(endpoint), "orchard"))
@@ -503,6 +503,7 @@ printf '%s' "$QROUTON_GPUI_REPLACE.next.grpc"
 		"gallery_updates_host_without_selecting_another_view_and_reopens_with_fresh_pixels",
 		"concurrent_review_preserves_drafts_rejects_stale_saves_and_sends_only_with_control",
 		"diagram_replies_and_visible_lines_expire_with_their_request_and_epoch",
+		"deck_media_checks_type_size_path_and_deck_flag",
 		"background_failure_and_review_keep_provider_focus_but_never_redirect_shell_input",
 		"switching_sessions_leaves_other_clients_on_their_own_views",
 		"snapshot_discards_stale_view_updates_but_keeps_sequence_gaps_and_resync",
