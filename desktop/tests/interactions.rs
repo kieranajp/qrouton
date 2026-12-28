@@ -3857,6 +3857,100 @@ fn overview_puts_repositories_after_brief_before_pull_requests_and_agents(cx: &m
     );
 }
 
+/// Catches Overview and the Dashboard wording one pull request differently, at any width.
+#[gpui::test]
+fn overview_and_dashboard_describe_a_pull_request_alike(cx: &mut TestAppContext) {
+    use qrouton_rpc::v1::{DashboardSession, DashboardStatus, GitHubPullRequest, PullRequestList};
+
+    let (_, sender, cx) = setup(cx);
+    cx.simulate_accessibility_activation();
+    let items = [("draft", "changes-requested", true), ("open", "", false)]
+        .into_iter()
+        .zip(24..)
+        .map(
+            |((state, review, checks_failing), number)| GitHubPullRequest {
+                repo: "harbour/workbench".into(),
+                number,
+                title: format!("Update {number}"),
+                state: state.into(),
+                review: review.into(),
+                checks_failing,
+                ..Default::default()
+            },
+        )
+        .collect::<Vec<_>>();
+    let labels = [
+        "Draft harbour/workbench #24 · Update 24 · Changes requested · Checks failing",
+        "Open harbour/workbench #25 · Update 25 · In review",
+    ];
+    sender.send_modify(|v| {
+        v.mode = Mode::Normal;
+        v.surfaces.tabs.clear();
+        v.chrome.pull_requests = Some(PullRequestList {
+            items: items.clone(),
+            ..Default::default()
+        });
+        v.dashboard = std::sync::Arc::new(DashboardStatus {
+            sessions: [(
+                "second".to_owned(),
+                DashboardSession {
+                    pull_requests: items,
+                    ..Default::default()
+                },
+            )]
+            .into(),
+            ..Default::default()
+        });
+    });
+    for width in [386., 1908.] {
+        cx.simulate_resize(gpui::size(gpui::px(width), gpui::px(1030.)));
+        for (slug, role) in [("first", "Group"), ("", "Button")] {
+            sender.send_modify(|v| v.chrome.slug = slug.into());
+            cx.run_until_parked();
+            let tree = tree(cx);
+            for label in labels {
+                accessible(&tree, role, label);
+            }
+        }
+    }
+}
+
+/// Catches an agent’s long or many-lined question resizing its block or hiding the session’s name.
+#[gpui::test]
+fn a_long_question_keeps_its_waiting_block_the_same_size(cx: &mut TestAppContext) {
+    use qrouton_rpc::v1::AgentSummary;
+
+    let (_, sender, cx) = setup(cx);
+    cx.simulate_accessibility_activation();
+    cx.simulate_resize(gpui::size(gpui::px(1440.), gpui::px(874.)));
+    let long = "Should the worker keep the refund key?\n\n".repeat(20);
+    sender.send_modify(|v| {
+        v.mode = Mode::Normal;
+        v.chrome.slug.clear();
+        v.chrome.sessions = [("short", "Keep it?"), ("long", &long)]
+            .map(|(slug, reason)| SessionRow {
+                name: format!("The {slug} one"),
+                slug: slug.into(),
+                summary: Some(AgentSummary {
+                    running: true,
+                    state: "needs_you".into(),
+                    reason: reason.into(),
+                    ..Default::default()
+                }),
+                ..Default::default()
+            })
+            .to_vec();
+    });
+    cx.run_until_parked();
+    let tree = tree(cx);
+    accessible(&tree, "Button", "Keep it? · The short one");
+    let question = long.split_whitespace().collect::<Vec<_>>().join(" ");
+    accessible(&tree, "Button", &format!("{question} · The long one"));
+    let short = cx.debug_bounds("wait-short").unwrap();
+    let long = cx.debug_bounds("wait-long").unwrap();
+    assert_eq!((short.left(), short.size), (long.left(), long.size));
+}
+
 #[gpui::test]
 fn overview_keeps_stage_choices_on_refresh_and_resets_them_across_sessions(
     cx: &mut TestAppContext,

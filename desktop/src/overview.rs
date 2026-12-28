@@ -7,7 +7,10 @@ use crate::{
     session::{Mode, State, View},
     tabs::{document_title, loaded_heading},
     theme::*,
-    ui::{self, Control, Status, Tone},
+    ui::{
+        self, Control, Status, Tone,
+        pulls::{pull_label, pull_row},
+    },
 };
 use agents::{Model, Stage};
 use gpui::{Context, Div, EventEmitter, Role, div, prelude::*, rgb};
@@ -439,18 +442,15 @@ impl Panel {
             );
         }
         if let Some(list) = &shown.pull_requests {
+            let room = self.inputs.width - if compact { 40. } else { 192. };
             for pr in &list.items {
                 let id = format!("pr-{}-{}", pr.repo, pr.number);
-                let title = format!("{} #{} · {}", sentence(&pr.state), pr.number, pr.title);
                 let content = row()
                     .debug_selector(|| id.clone())
                     .id(id)
                     .role(Role::Group)
-                    .aria_label(title)
-                    .child(icon(Icon::Tree, DIM))
-                    .child(div().min_w_0().flex_1().child(pr.title.clone()))
-                    .child(div().text_color(rgb(DIM)).child(sentence(&pr.state)))
-                    .child(CODE.apply(mono(small())).child(format!("#{}", pr.number)));
+                    .aria_label(pull_label(pr))
+                    .child(pull_row(pr, room, None));
                 body =
                     body.child(tier("Pull request", column().child(content), compact).flex_none());
             }

@@ -478,8 +478,12 @@ pub fn tab_header() -> Div {
         .pr(units(PAD))
 }
 
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, PartialEq)]
 pub enum Icon {
+    PullOpen,
+    PullDraft,
+    PullMerged,
+    PullClosed,
     Profile,
     Stop,
     Bin,
@@ -532,6 +536,14 @@ pub fn icon(kind: Icon, color: u32) -> Svg {
 }
 pub fn icon_line(kind: Icon, color: u32, line: f32) -> Svg {
     let path = match kind {
+        Icon::PullOpen => {
+            "M2.5 2h3v3h-3zM4 5v6M2.5 11h3v3h-3zM10.5 11h3v3h-3zM12 11V4.5H8.5M10 3L8.5 4.5 10 6"
+        }
+        Icon::PullDraft => "M2.5 2h3v3h-3zM4 5v6M2.5 11h3v3h-3zM10.5 11h3v3h-3zM12 8.5v.5M12 5v.5",
+        Icon::PullMerged => "M2.5 2h3v3h-3zM4 5v6M2.5 11h3v3h-3zM4 5l3.5 3.5h3M10.5 7h3v3h-3z",
+        Icon::PullClosed => {
+            "M2.5 2h3v3h-3zM4 5v6M2.5 11h3v3h-3zM10.5 11h3v3h-3zM12 11V8M10.5 2.5l3 3M13.5 2.5l-3 3"
+        }
         Icon::Profile => {
             "M8 8a2.7 2.7 0 100-5.4A2.7 2.7 0 008 8zM3 13.6c.5-2.4 2.4-3.6 5-3.6s4.5 1.2 5 3.6"
         }

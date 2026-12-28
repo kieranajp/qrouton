@@ -345,6 +345,7 @@ pub struct SessionContent {
     sticker: Option<Corner>,
     face: gpui::Rgba,
     rail_face: gpui::Rgba,
+    heading: Option<gpui::Rgba>,
     selected: gpui::Rgba,
     hover: gpui::Rgba,
     documents: i32,
@@ -384,6 +385,10 @@ impl SessionContent {
 
     pub(crate) fn dashboard_tile(&self) -> Div {
         self.crumb.tile(false, false)
+    }
+    /// The sticker’s tint for a Dashboard heading, clear enough for a hover to show beneath it.
+    pub(crate) fn dashboard_tint(&self) -> Option<gpui::Rgba> {
+        self.heading
     }
     pub(crate) fn dashboard_sticker(&self) -> Option<Div> {
         self.sticker.as_ref().map(|s| s.render(false))
@@ -482,6 +487,7 @@ impl SessionContent {
             crumb: Crumb::new(&session.slug),
             face: tint(CHROME),
             rail_face: tint(RAIL),
+            heading: sticker.as_ref().map(|s| rgb(s.colour).opacity(0.12)),
             selected: tint(RAISED),
             hover: tint(SESSION_SELECTED),
             sticker,
@@ -943,6 +949,21 @@ mod tests {
         ] {
             assert_eq!(Crumb::new(slug).ink, ink, "{slug}");
         }
+    }
+
+    /// Catches a Dashboard heading losing its sticker’s colour, or gaining one without a sticker.
+    #[test]
+    fn a_dashboard_heading_takes_a_wash_of_its_sticker() {
+        let mut session = SessionRow::default();
+        let stickers = [Sticker {
+            id: "star".into(),
+            colour: "blue".into(),
+            ..Default::default()
+        }];
+        let tint = |session: &_| SessionContent::new(session, &stickers).dashboard_tint();
+        assert_eq!(tint(&session), None);
+        session.sticker = "star".into();
+        assert_eq!(tint(&session), Some(rgb(BLUE).opacity(0.12)));
     }
 
     #[test]

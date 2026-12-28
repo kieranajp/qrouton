@@ -3,6 +3,7 @@ use crate::strings;
 pub use crate::text_input::Input;
 mod menu;
 pub(crate) use menu::*;
+pub(crate) mod pulls;
 mod session;
 pub use crate::switcher::search::{SessionMatch, session_matches};
 pub use crate::theme::install_fonts;

@@ -3,7 +3,10 @@ use crate::{
     commands::Intent,
     session::{Mode, State, View},
     theme::*,
-    ui::{Button, Control, Status, Tone},
+    ui::{
+        Button, Control, Status, Tone,
+        pulls::{PullState, pull_label, pull_row},
+    },
     window::Workbench,
 };
 use gpui::{Context, Div, ScrollHandle, Window, div, prelude::*, rgb};
@@ -57,7 +60,7 @@ fn waiting(s: &v1::SessionRow) -> bool {
     )
 }
 fn open(pr: &Pull) -> bool {
-    !matches!(pr.state.as_str(), "merged" | "closed")
+    PullState::of(pr).live()
 }
 
 impl Group {
@@ -253,82 +256,23 @@ fn card() -> Div {
         .border_b(units(5.))
         .border_color(rgb(WELL_DEEP))
 }
-fn pull_row(pr: &Pull, width: f32, light: f32) -> Div {
-    let (review, ink) = match (pr.state.as_str(), pr.review.as_str()) {
-        ("merged", _) => ("Merged", SESSION_DOC),
-        ("closed", _) => ("Closed", DIM),
-        (_, "changes-requested") => ("Changes requested", GOLD),
-        (_, "approved") => ("Approved", GREEN),
-        ("draft", _) => ("Draft", DIM),
-        _ => ("In review", QUIET),
-    };
-    let reference = format!(
-        "{}#{}",
-        pr.repo.rsplit('/').next().unwrap_or(&pr.repo),
-        pr.number
-    );
-    let age = pr
-        .updated_at
-        .and_then(|at| SystemTime::try_from(at).ok())
-        .and_then(|at| crate::ui::age(at, SystemTime::now()))
+/// What a waiting block says. An agent’s question is its own words, so it is put on one line.
+fn asking(summary: Option<&v1::AgentSummary>, status: &Status) -> String {
+    let question = summary
+        .filter(|_| matches!(status.1, Tone::Warning))
+        .map(|s| {
+            s.reason
+                .split(|c: char| c.is_whitespace() || c.is_control())
+                .filter(|word| !word.is_empty())
+                .collect::<Vec<_>>()
+                .join(" ")
+        })
         .unwrap_or_default();
-    let checks = pr.checks_failing && open(pr);
-    row()
-        .size_full()
-        .gap(units(12.))
-        .px(units(14.))
-        .border_t_1()
-        .border_color(gpui::white().opacity(0.06))
-        .bg(gpui::white().opacity(0.13 * light))
-        .child(icon(
-            Icon::Tree,
-            if pr.state == "merged" {
-                SESSION_DOC
-            } else if pr.state == "draft" {
-                DIM
-            } else {
-                GREEN
-            },
-        ))
-        .child(
-            div()
-                .flex_1()
-                .min_w_0()
-                .truncate()
-                .text_color(rgb(STANDARD.label))
-                .font_weight(gpui::FontWeight::MEDIUM)
-                .child(pr.title.clone()),
-        )
-        .child(
-            small()
-                .w(units(if width > 580. { 132. } else { 90. }))
-                .truncate()
-                .child(reference),
-        )
-        .when(width > 580. || checks, |d| {
-            d.child(
-                small()
-                    .w(units(if width > 500. { 104. } else { 15. }))
-                    .text_color(rgb(DANGER_ON_KEY))
-                    .when(checks, |d| {
-                        if width > 500. {
-                            d.child("Checks failing")
-                        } else {
-                            d.child(icon(Icon::Warning, DANGER_ON_KEY))
-                        }
-                    }),
-            )
-        })
-        .child(
-            small()
-                .w(units(if width > 500. { 122. } else { 76. }))
-                .truncate()
-                .text_color(rgb(ink))
-                .child(review),
-        )
-        .when(width > 500., |d| {
-            d.child(small().w(units(30.)).text_right().child(age))
-        })
+    if question.is_empty() {
+        status.0.to_string()
+    } else {
+        question
+    }
 }
 
 fn landing(t: f32) -> f32 {
@@ -479,6 +423,8 @@ impl Workbench {
                 .pl(units(10.))
                 .pr(units(30.))
                 .gap(units(11.))
+                .rounded(units(RADIUS))
+                .when_some(content.dashboard_tint(), |d, tint| d.bg(tint))
                 .child(tile())
                 .child(heading(ROW_NAME).min_w_0().truncate().child(name.clone()))
                 .child(
@@ -531,25 +477,17 @@ impl Workbench {
                     continue;
                 }
                 let light = if t > 0. { (1. - t / 1.4).max(0.) } else { 0. };
-                let label = format!(
-                    "{} #{} · {} · {} {} {}",
-                    pr.repo,
-                    pr.number,
-                    pr.title,
-                    pr.state,
-                    pr.review,
-                    if pr.checks_failing {
-                        "Checks failing"
-                    } else {
-                        ""
-                    }
-                );
                 let intent = if pr.url.starts_with("https://github.com/") {
                     Intent::PullRequest(pr.url.clone())
                 } else {
                     choose.clone()
                 };
-                let control = Control::dashboard(key, label, pull_row(pr, left, light), 37.);
+                let control = Control::dashboard(
+                    key,
+                    pull_label(pr).to_string(),
+                    pull_row(pr, left, Some(light)),
+                    37.,
+                );
                 let action = if live.is_some() {
                     bind(control, intent, cx)
                 } else {
@@ -573,6 +511,7 @@ impl Workbench {
                 } else {
                     1.
                 };
+                let title = asking(s.summary.as_ref(), &status);
                 let face = row()
                     .h(units(52.))
                     .px(units(11.))
@@ -585,7 +524,7 @@ impl Workbench {
                                 div()
                                     .truncate()
                                     .text_color(rgb(BRIGHT))
-                                    .child(status.0.clone()),
+                                    .child(title.clone()),
                             )
                             .child(small().truncate().child(name.clone())),
                     );
@@ -600,7 +539,7 @@ impl Workbench {
                 }
                 let button = Control::raised(
                     key,
-                    format!("{} · {name}", status.0),
+                    format!("{title} · {name}"),
                     face,
                     (fill, rgb(hover)),
                     edge,
@@ -701,6 +640,29 @@ mod tests {
         assert!(freshness(&d, 181).contains("2 min ago"));
         d.signed_out = true;
         assert!(freshness(&d, 181).contains("Signed out"));
+    }
+
+    #[test]
+    fn a_waiting_block_shows_the_question_or_falls_back_to_needs_you() {
+        let says = |state: &str, attention: &str, reason: &str| {
+            let summary = v1::AgentSummary {
+                running: true,
+                state: state.into(),
+                attention: attention.into(),
+                reason: reason.into(),
+                ..Default::default()
+            };
+            asking(Some(&summary), &Status::summary(Some(&summary)))
+        };
+        assert_eq!(
+            says("needs_you", "", " Keep the key?\n\n- yes\u{1b}\t- no"),
+            "Keep the key? - yes - no"
+        );
+        for empty in ["", " \n\t"] {
+            assert_eq!(says("needs_you", "", empty), "Needs you");
+        }
+        assert_eq!(says("failed", "", "exit status 1"), "Failed");
+        assert_eq!(says("your_turn", "unread", "All done"), "Unread");
     }
 
     fn dashboard(pulls: &[(i32, &str, &str)], todos: i32) -> View {
