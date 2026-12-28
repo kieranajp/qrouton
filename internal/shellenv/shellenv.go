@@ -135,7 +135,8 @@ func ask(ctx context.Context, shell string, flags []string, helper string, base 
 	}
 	// Each start of an agent can run the shell again, so nothing it leaves in the
 	// background may stay. An ssh-agent has a session of its own.
-	defer endSession(cmd.Process.Pid)
+	reaped := false
+	defer func() { endSession(cmd.Process.Pid, reaped) }()
 	ended := make(chan error, 1)
 	go func() { ended <- cmd.Wait() }()
 
@@ -144,9 +145,11 @@ func ask(ctx context.Context, shell string, flags []string, helper string, base 
 	case env = <-answers:
 		select {
 		case <-ended:
+			reaped = true
 		case <-time.After(leavingWait):
 		}
 	case err := <-ended:
+		reaped = true
 		select {
 		case env = <-answers:
 		case <-time.After(deliveryWait):
@@ -164,9 +167,11 @@ func ask(ctx context.Context, shell string, flags []string, helper string, base 
 
 // endSession kills every process still in the session that leader began. Some
 // shells give each command a group of its own, which a signal to the leader's
-// group would miss.
-func endSession(leader int) {
-	_ = syscall.Kill(-leader, syscall.SIGKILL)
+// group would miss. Once the leader is reaped its number may be another group's.
+func endSession(leader int, reaped bool) {
+	if !reaped {
+		_ = syscall.Kill(-leader, syscall.SIGKILL)
+	}
 	// One that is starting others as this looks can be missed the first time.
 	for range sweeps {
 		found := false

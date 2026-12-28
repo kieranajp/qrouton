@@ -613,40 +613,45 @@ func TestStopKeepsDownADaemonThatCrashesStopping(t *testing.T) {
 // Catches a stop that gives up on a daemon that crashed as it was asked, which
 // systemd then brings back, or that acts on a daemon it does not run.
 func TestStopKeepsDownADaemonThatCrashesFirst(t *testing.T) {
-	for _, managed := range []bool{true, false} {
-		h, s := newManagedHost(t)
-		h.start(t)
-		if managed {
-			h.succeeds(t, possessEnableName)
-		}
-		s.set(func() { s.restartAfter = 500 * time.Millisecond })
-		s.told()
-		// The request follows the last look, which is the second where there is a
-		// service to wait for.
-		looks := 1
-		if managed {
-			looks = 2
-		}
-		previous := discoverProcess
-		discoverProcess = func() workbench.Discovery {
-			d := previous()
-			if looks--; looks == 0 {
-				h.dies(t, syscall.SIGKILL)
+	for name, tc := range map[string]struct {
+		managed bool
+		// after is the look at the daemon that its crash follows. With a service to
+		// wait for there are two, and the request follows the last.
+		after int
+	}{
+		"between the looks":  {managed: true, after: 1},
+		"before the request": {managed: true, after: 2},
+		"with no service":    {after: 1},
+	} {
+		t.Run(name, func(t *testing.T) {
+			h, s := newManagedHost(t)
+			h.start(t)
+			if tc.managed {
+				h.succeeds(t, possessEnableName)
 			}
-			return d
-		}
-		_, err := h.run(possessStopName)
-		discoverProcess = previous
-		if (err == nil) != managed {
-			t.Fatalf("with the service running the daemon %v, stop = %v", managed, err)
-		}
-		if told := s.told(); slices.Contains(told, "stop") != managed {
-			t.Fatalf("systemd was told %q", told)
-		}
-		time.Sleep(time.Second)
-		if d, _ := workbench.Look(); d.Socket != "" {
-			t.Fatalf("after the stop %+v serves", d)
-		}
+			s.set(func() { s.restartAfter = 500 * time.Millisecond })
+			s.told()
+			previous, looks := discoverProcess, 0
+			discoverProcess = func() workbench.Discovery {
+				d := previous()
+				if looks++; looks == tc.after {
+					h.dies(t, syscall.SIGKILL)
+				}
+				return d
+			}
+			_, err := h.run(possessStopName)
+			discoverProcess = previous
+			if (err == nil) != tc.managed {
+				t.Fatalf("stop = %v", err)
+			}
+			if told := s.told(); slices.Contains(told, "stop") != tc.managed {
+				t.Fatalf("systemd was told %q", told)
+			}
+			time.Sleep(time.Second)
+			if d, _ := workbench.Look(); d.Socket != "" {
+				t.Fatalf("after the stop %+v serves", d)
+			}
+		})
 	}
 }
 

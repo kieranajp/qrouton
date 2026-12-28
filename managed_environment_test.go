@@ -1,6 +1,7 @@
 package main
 
 import (
+	"errors"
 	"fmt"
 	"net"
 	"net/http"
@@ -14,6 +15,8 @@ import (
 	"github.com/kieranajp/qrouton/internal/api"
 	qroutonv1 "github.com/kieranajp/qrouton/internal/api/gen/qrouton/v1"
 	"github.com/kieranajp/qrouton/internal/config"
+	"github.com/kieranajp/qrouton/internal/core"
+	"github.com/kieranajp/qrouton/internal/launch"
 	"github.com/kieranajp/qrouton/internal/service"
 	"github.com/kieranajp/qrouton/internal/session"
 	"github.com/kieranajp/qrouton/internal/shellenv"
@@ -240,5 +243,23 @@ func TestManagedEnvironmentFallsBackWhenTheShellFails(t *testing.T) {
 	}
 	if journal, err := os.ReadFile(s.journal.Name()); err != nil || !strings.Contains(string(journal), "exit status 3") || strings.Contains(string(journal), h.manager) {
 		t.Errorf("the journal = %q, %v", journal, err)
+	}
+}
+
+// Catches a daemon that cannot start waiting out the shell before it says so.
+func TestManagedEnvironmentIsNotWaitedForByADaemonThatCannotPublish(t *testing.T) {
+	previous := workbench.SetSocketRootForTest(filepath.Dir(fixtureSocket(t)))
+	t.Cleanup(func() { workbench.SetSocketRootForTest(previous) })
+	socket, err := workbench.NewSocketPath()
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfg := &config.Config{Root: t.TempDir(), Welcomed: true}
+	d := newDaemon(workbenchPorts{cfg: cfg, spec: launch.WorkbenchSpec{Socket: socket}})
+	abandoned := false
+	d.abandon = func() { abandoned = true }
+	err = d.serve(t.Context(), core.Options{Root: cfg.Root, Config: cfg, Launcher: d.ports}, func(string) error { return workbench.ErrDaemonServing }, workbench.RestoreManaged)
+	if !errors.Is(err, workbench.ErrDaemonServing) || !abandoned {
+		t.Fatalf("serving = %v, with the wait abandoned %v", err, abandoned)
 	}
 }

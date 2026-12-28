@@ -129,8 +129,12 @@ func TestAStartRefreshesTheEnvironmentFirst(t *testing.T) {
 	if !slices.Equal(before, []int32{1, 2}) {
 		t.Fatalf("the shell had run %v times as each runner was picked", before)
 	}
-	if _, err := f.core.Assembly.Start(t.Context(), StartRequest{Repo: "nowhere"}); err == nil || asked.Load() != 2 {
-		t.Fatalf("a start that cannot succeed = %v, after the shell ran %d times", err, asked.Load())
+	unknown := validStart()
+	unknown.Repo = "acme/unknown"
+	for _, req := range []StartRequest{{Repo: "nowhere"}, unknown} {
+		if _, err := f.core.Assembly.Start(t.Context(), req); err == nil || asked.Load() != 2 {
+			t.Fatalf("a start that cannot succeed = %v, after the shell ran %d times", err, asked.Load())
+		}
 	}
 	stop()
 	if _, err := f.core.Assembly.Start(t.Context(), validStart()); !errors.Is(err, ErrShuttingDown) {
@@ -218,8 +222,28 @@ func TestATicketIsAnsweredWithoutWaitingForTheEnvironment(t *testing.T) {
 	if f.core.Working() || f.core.Sessions.BySlug("octopus") != nil {
 		t.Fatal("the session was shown without an environment")
 	}
+	replaced := func(func() (string, string)) error {
+		t.Error("a daemon that owes a ticket its session was replaced")
+		return nil
+	}
+	if err := f.core.Replace(replaced); !errors.Is(err, ErrHostBusy) {
+		t.Fatalf("replacing it = %v", err)
+	}
 	environ.Use(os.Environ())
 	waitFor(t, "the ticket's session", func() bool { return f.core.Sessions.BySlug("octopus") != nil })
+}
+
+// Catches a ticket that has its session shown by a daemon that is stopping.
+func TestATicketIsRefusedOnceStartsAreCancelled(t *testing.T) {
+	f := newStartFixture(t)
+	if err := session.WriteManifest(sessionDir(t, f.root, "octopus"), session.Manifest{Slug: "octopus", TicketURL: "https://linear.app/issue/LIF-2841"}); err != nil {
+		t.Fatal(err)
+	}
+	slowShell(t, true)
+	f.core.CancelStarts()
+	if _, err := f.core.Offer("LIF-2841", ""); !errors.Is(err, ErrShuttingDown) {
+		t.Fatalf("a ticket during a stop = %v", err)
+	}
 }
 
 // Catches a daemon that starts at login running the user's shell to ask GitHub

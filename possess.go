@@ -416,6 +416,13 @@ func possessStop(c *cli.Context) error {
 			return errStopLegacy
 		}
 		if discovery.Socket == "" {
+			// It may have crashed since quietService looked, and be on its way back.
+			if state, err := service.Query(c.Context); err == nil && state.Ours() && (state.Running() || state.Moving()) {
+				if err := endService(c.Context); err != nil {
+					return errors.Join(err, workbench.MarkStopped())
+				}
+				cancelled = true
+			}
 			if err := workbench.MarkStopped(); err != nil {
 				return err
 			}

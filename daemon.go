@@ -290,7 +290,7 @@ func (d *daemon) takeUp(req workbench.LaunchRequest) (workbench.LaunchAnswer, fu
 			d.remote.Raise()
 		}
 		d.ticketLost = false
-		err := d.core.HandOver(func(offer func() (string, string)) error { return d.succeed(next, offer) })
+		err := d.core.Replace(func(offer func() (string, string)) error { return d.succeed(next, offer) })
 		if err == nil {
 			answer.Replaced, answer.Managed = true, d.managed
 			if d.ticketLost {
