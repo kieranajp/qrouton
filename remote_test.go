@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"log"
 	"net"
 	"os"
@@ -25,7 +26,13 @@ import (
 	"google.golang.org/grpc/backoff"
 )
 
-const farHost = "forge"
+const (
+	farHost = "forge"
+
+	// sudoSSHDEnvVar runs the far sshd as root, which macOS needs before it will
+	// open a session. Only a machine that sets it has sudo run.
+	sudoSSHDEnvVar = "QROUTON_TEST_SUDO_SSHD"
+)
 
 // far is a second machine behind the real ssh: an install of its own, reached
 // through sshd -i with throwaway keys and no listener.
@@ -68,6 +75,8 @@ func newFar(t *testing.T) *far {
 	}
 	f.write(t, "sshd_config", "HostKey "+f.path("host")+"\nAuthorizedKeysFile "+f.path("authorized")+
 		"\nLogLevel DEBUG\nUsePAM no\nStrictModes no\nPidFile none\nPermitUserRC no\nPrintMotd no\nPasswordAuthentication no\nKbdInteractiveAuthentication no\nSetEnv "+strings.Join(far, " ")+"\n", 0o600)
+	// Made here so that an sshd run by root leaves it readable.
+	f.write(t, "sshd.log", "", 0o600)
 	f.config(t, "")
 	f.write(t, "bin/ssh", fmt.Sprintf("#!/bin/sh\necho $$ >> %q\nexec /usr/bin/ssh -F %q \"$@\"\n", f.path("sshs"), f.path("ssh_config")), 0o755)
 	t.Setenv("PATH", f.path("bin")+string(os.PathListSeparator)+os.Getenv("PATH"))
@@ -78,9 +87,17 @@ func newFar(t *testing.T) *far {
 // for each login, which only root may do.
 func needsSession(t *testing.T) {
 	t.Helper()
-	if runtime.GOOS == "darwin" {
-		t.Skip("macOS's sshd cannot open a session without root")
+	if runtime.GOOS == "darwin" && os.Getenv(sudoSSHDEnvVar) == "" {
+		t.Skip("macOS's sshd cannot open a session without root, which " + sudoSSHDEnvVar + "=1 gives it")
 	}
+}
+
+// farSudo goes before a command that starts or signals the far sshd.
+func farSudo() []string {
+	if os.Getenv(sudoSSHDEnvVar) == "" {
+		return nil
+	}
+	return []string{"/usr/bin/sudo", "-n"}
 }
 
 func (f *far) path(name string) string { return filepath.Join(f.dir, name) }
@@ -124,7 +141,7 @@ func (f *far) profile(t *testing.T, extra string) {
 // config is the near side's ssh config, starting with extra.
 func (f *far) config(t *testing.T, extra string) {
 	t.Helper()
-	f.write(t, "ssh_config", "Host *\n"+extra+"\nProxyCommand /usr/sbin/sshd -i -E "+f.path("sshd.log")+" -f "+f.path("sshd_config")+"\nIdentityFile "+f.path("user")+
+	f.write(t, "ssh_config", "Host *\n"+extra+"\nProxyCommand "+strings.Join(append(farSudo(), "/usr/sbin/sshd"), " ")+" -i -E "+f.path("sshd.log")+" -f "+f.path("sshd_config")+"\nIdentityFile "+f.path("user")+
 		"\nIdentitiesOnly yes\nIdentityAgent none\nUserKnownHostsFile "+f.path("known")+"\nGlobalKnownHostsFile none\n", 0o600)
 }
 
@@ -443,5 +460,386 @@ func TestSigningIn(t *testing.T) {
 	questions, err = f.signIn(t, "yes", testPassphrase)
 	if quiet(err); err == nil || !strings.Contains(err.Error(), "REMOTE HOST IDENTIFICATION HAS CHANGED") || !errors.Is(err, remote.ErrRefused) || len(questions) != 0 {
 		t.Fatalf("a changed host key = %v after %q", err, questions)
+	}
+}
+
+// control is a path short enough for a socket on macOS, with room for the
+// suffix ssh adds while it makes one.
+func (f *far) control() string { return filepath.Join(f.sockets, "shared.ctl") }
+
+// share signs in once with no questions, for relays to use.
+func (f *far) share(t *testing.T) *remote.Shared {
+	t.Helper()
+	ctx, cancel := context.WithTimeout(t.Context(), processWait)
+	defer cancel()
+	shared, err := remote.SignIn(ctx, farHost, f.control(), "", io.Discard)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = shared.Close() })
+	return shared
+}
+
+func relayed(t *testing.T, shared *remote.Shared) net.Conn {
+	t.Helper()
+	conn, err := shared.Relay(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	return conn
+}
+
+func (f *far) dialShared(t *testing.T, shared *remote.Shared) *grpc.ClientConn {
+	t.Helper()
+	conn, err := api.Dial(shared.Relay, grpc.ConnectParams{Backoff: backoff.DefaultConfig, MinConnectTimeout: processWait})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return conn
+}
+
+func (f *far) acceptedSignIns() int {
+	said, _ := os.ReadFile(f.path("sshd.log"))
+	return strings.Count(string(said), "Accepted publickey for ")
+}
+
+// Catches a sign-in, and so a password, asked for by each window on a host.
+func TestSharedRelaysCarryGRPCAtOnceOverOneSignIn(t *testing.T) {
+	needsSession(t)
+	f := newFar(t)
+	f.start(t)
+	shared := f.share(t)
+	one, first := attached(t, f.dialShared(t, shared))
+	two, second := attached(t, f.dialShared(t, shared))
+
+	typed := f.runAgent(t, one)
+	if _, err := qroutonv1.NewSessionServiceClient(two).Show(t.Context(), &qroutonv1.SessionServiceShowRequest{Slug: "octopus"}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := qroutonv1.NewTerminalServiceClient(two).Attach(t.Context(), &qroutonv1.AttachRequest{TerminalId: typed.TerminalId}); err != nil {
+		t.Fatal(err)
+	}
+	typed.Data = []byte("both\n")
+	if _, err := qroutonv1.NewTerminalServiceClient(one).Write(t.Context(), typed); err != nil {
+		t.Fatal(err)
+	}
+	heard(t, first, "heard both 1")
+	heard(t, second, "heard both 1")
+
+	if signIns, relays := f.acceptedSignIns(), len(f.pids("relays")); signIns != 1 || relays != 2 {
+		t.Fatalf("%d relays took %d sign-ins, want 2 over 1", relays, signIns)
+	}
+}
+
+// Catches sharing that hides why a host failed, or passes off a login shell's
+// words as a refused sign-in, which would stop every later attempt.
+func TestSharedRelaySaysWhyTheHostFailed(t *testing.T) {
+	needsSession(t)
+	f := newFar(t)
+	shared := f.share(t)
+	fails := func(want string) {
+		t.Helper()
+		conn, err := shared.Relay(t.Context())
+		if err == nil {
+			_ = conn.Close()
+			t.Fatal("the relay worked")
+		}
+		if !strings.Contains(err.Error(), want) || errors.Is(err, remote.ErrRefused) || shared.Err() != nil {
+			t.Fatalf("got %v, refused %v, and the sign-in ended with %v", err, errors.Is(err, remote.ErrRefused), shared.Err())
+		}
+	}
+	fails("Run qrouton possess there")
+	f.script(t, "home/bin/qrouton", "echo Permission denied >&2; exit 1")
+	fails("Permission denied")
+}
+
+// Catches a relay whose ssh signs in again by itself, unseen, once the
+// connection it should share has gone.
+func TestSharedRelayNeverSignsInAgain(t *testing.T) {
+	needsSession(t)
+	f := newFar(t)
+	f.start(t)
+	refuses := func(shared *remote.Shared) {
+		t.Helper()
+		conn, err := shared.Relay(t.Context())
+		if err == nil {
+			_ = conn.Close()
+		}
+		if signIns := f.acceptedSignIns(); err == nil || errors.Is(err, remote.ErrRefused) || signIns != 1 {
+			t.Fatalf("a relay with nothing to share = %v after %d sign-ins", err, signIns)
+		}
+	}
+	shared := f.share(t)
+	if err := os.Remove(f.control()); err != nil {
+		t.Fatal(err)
+	}
+	refuses(shared)
+	if err := syscall.Kill(f.pids("sshs")[0], syscall.SIGKILL); err != nil {
+		t.Fatal(err)
+	}
+	<-shared.Done()
+	refuses(shared)
+	if _, err := shared.Relay(t.Context()); err == nil || err.Error() != shared.Err().Error() {
+		t.Fatalf("a relay after the sign-in ended says %v, want %v", err, shared.Err())
+	}
+}
+
+// Catches a host that stays unreachable after qrouton or ssh has crashed.
+func TestSharedSignInReplacesALeftoverSocket(t *testing.T) {
+	needsSession(t)
+	f := newFar(t)
+	f.start(t)
+	left, err := net.ListenUnix("unix", &net.UnixAddr{Name: f.control(), Net: "unix"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	left.SetUnlinkOnClose(false)
+	if err := left.Close(); err != nil {
+		t.Fatal(err)
+	}
+	shared := f.share(t)
+	relayed(t, shared)
+	if err := syscall.Kill(f.pids("sshs")[0], syscall.SIGKILL); err != nil {
+		t.Fatal(err)
+	}
+	<-shared.Done()
+	if _, err := os.Lstat(f.control()); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("a killed ssh left its socket: %v", err)
+	}
+	relayed(t, f.share(t))
+}
+
+// Catches the user's own shared connection being used, or closed with ours,
+// and config that sends the shared ssh to the background or runs another command.
+func TestSharedIgnoresTheUsersConnectionAndConfig(t *testing.T) {
+	needsSession(t)
+	f := newFar(t)
+	f.start(t)
+	theirs := filepath.Join(f.sockets, "user.ctl")
+	f.config(t, "ControlMaster auto\nControlPath "+theirs+"\nControlPersist 60\nLocalForward 127.0.0.1:1 127.0.0.1:2\nExitOnForwardFailure yes")
+	user := exec.Command("ssh", "-N", "-o", "ClearAllForwardings=yes", "-o", "ControlPersist=no", farHost)
+	if err := user.Start(); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = user.Process.Kill(); _ = user.Wait() })
+	eventually(t, "the user's own connection", func() bool { return workbench.Answered(theirs) })
+	f.config(t, "ControlMaster auto\nControlPath "+theirs+"\nControlPersist 60\nForkAfterAuthentication yes\nSessionType subsystem\nRemoteCommand echo hijacked\nRequestTTY force\nForwardAgent yes\nLocalForward 127.0.0.1:1 127.0.0.1:2\nExitOnForwardFailure yes")
+
+	shared := f.share(t)
+	attached(t, f.dialShared(t, shared))
+	if signIns := f.acceptedSignIns(); signIns != 2 {
+		t.Fatalf("%d sign-ins, want the user's and ours", signIns)
+	}
+	select {
+	case <-shared.Done():
+		t.Fatalf("our ssh left its process: %v", shared.Err())
+	default:
+	}
+	_ = shared.Close()
+	// By its socket, since an ssh that went to the background has a new pid.
+	if out, err := exec.Command("ps", "-A", "-ww", "-o", "args=").Output(); err != nil || strings.Contains(string(out), f.control()) {
+		t.Fatalf("Close left an ssh in the background, or ps failed: %v", err)
+	}
+	if gone(user.Process.Pid) || !workbench.Answered(theirs) {
+		t.Fatal("closing ours ended the user's own connection")
+	}
+}
+
+// Catches lost keepalives, which leave every window waiting on a dead link.
+func TestSharedRelayEndsWhenTheHostFreezes(t *testing.T) {
+	needsSession(t)
+	f := newFar(t)
+	f.start(t)
+	shared := f.share(t)
+	conn := relayed(t, shared)
+	ended := make(chan struct{})
+	go func() {
+		defer close(ended)
+		_, _ = io.Copy(io.Discard, conn)
+	}()
+	frozen := descendants(t, f.pids("sshs")[0])
+	if len(frozen) < 3 {
+		t.Fatalf("found %v below ssh, want an sshd, its session and the relay", frozen)
+	}
+	t.Cleanup(func() { signalFar(t, "KILL", frozen) })
+	signalFar(t, "STOP", frozen)
+	select {
+	case <-ended:
+	case <-time.After(processWait):
+		t.Fatal("a relay outlived a frozen host")
+	}
+	<-shared.Done()
+	if err := shared.Err(); !strings.Contains(err.Error(), "not responding") {
+		t.Fatalf("the lost link says %v", err)
+	}
+}
+
+// descendants are the processes below pid, which the test's own ssh started.
+func descendants(t *testing.T, pid int) (below []int) {
+	t.Helper()
+	out, err := exec.Command("ps", "-A", "-o", "pid=,ppid=").Output()
+	if err != nil {
+		t.Fatal(err)
+	}
+	children := map[int][]int{}
+	for line := range strings.Lines(string(out)) {
+		var child, parent int
+		if _, err := fmt.Sscan(line, &child, &parent); err != nil {
+			t.Fatal(err)
+		}
+		children[parent] = append(children[parent], child)
+	}
+	for next := children[pid]; len(next) > 0; next = next[1:] {
+		below = append(below, next[0])
+		next = append(next, children[next[0]]...)
+	}
+	return below
+}
+
+func signalFar(t *testing.T, signal string, pids []int) {
+	t.Helper()
+	args := append(farSudo(), "/bin/kill", "-"+signal)
+	for _, pid := range pids {
+		if pid <= 1 {
+			t.Fatalf("refusing to signal %d", pid)
+		}
+		args = append(args, strconv.Itoa(pid))
+	}
+	if out, err := exec.Command(args[0], args[1:]...).CombinedOutput(); err != nil && signal != "KILL" {
+		t.Fatalf("%q: %v, %s", args, err, out)
+	}
+}
+
+// Catches a process or socket left behind when the last window on a host goes.
+func TestSharedCloseLeavesNothing(t *testing.T) {
+	needsSession(t)
+	f := newFar(t)
+	f.start(t)
+	_ = f.share(t).Close()
+	if !gone(f.pids("sshs")[0]) {
+		t.Fatal("Close returned before the shared ssh had gone")
+	}
+	shared := f.share(t)
+	relayed(t, shared)
+	_ = relayed(t, shared).Close()
+	relayed(t, shared)
+	eventually(t, "the closed relay to end alone", func() bool { return gone(f.pids("relays")[1]) })
+	if gone(f.pids("relays")[0]) || gone(f.pids("relays")[2]) {
+		t.Fatal("closing one relay ended another")
+	}
+	f.write(t, "bin/ssh", fmt.Sprintf("#!/bin/sh\ntrap : TERM\necho $$ >> %q\n/usr/bin/ssh -F %q \"$@\"\nsleep 0.3\n", f.path("sshs"), f.path("ssh_config")), 0o755)
+	relayed(t, shared)
+	_ = shared.Close()
+	for _, pid := range f.pids("sshs") {
+		if !gone(pid) {
+			t.Fatalf("Close returned before ssh %d had gone", pid)
+		}
+	}
+	f.allGone(t)
+	if _, err := os.Lstat(f.control()); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("Close left the socket: %v", err)
+	}
+	if _, err := shared.Relay(t.Context()); !errors.Is(err, net.ErrClosed) || len(f.pids("sshs")) != 6 {
+		t.Fatalf("a relay after Close = %v with %d ssh runs", err, len(f.pids("sshs")))
+	}
+	_ = shared.Close()
+}
+
+// Catches a relay that asks again, and a refused sign-in not marked as one.
+func TestSharedSignInAsksOnlyOnce(t *testing.T) {
+	needsSession(t)
+	f := newFar(t)
+	f.start(t)
+	if err := errors.Join(os.Remove(f.path("user")), os.Remove(f.path("user.pub"))); err != nil {
+		t.Fatal(err)
+	}
+	f.keygen(t, "user", testPassphrase)
+	f.copyFile(t, "user.pub", "authorized", "")
+	for _, answer := range []string{"wrong", testPassphrase} {
+		user := &asked{answers: []string{answer}}
+		asker, stop, err := remote.Listen(t.Context(), user.ask)
+		if err != nil {
+			t.Fatal(err)
+		}
+		shared, err := remote.SignIn(t.Context(), farHost, f.control(), asker, io.Discard)
+		if err == nil {
+			t.Cleanup(func() { _ = shared.Close() })
+			relayed(t, shared)
+			relayed(t, shared)
+		}
+		stop()
+		if errors.Is(err, remote.ErrRefused) != (answer == "wrong") || len(user.questions) != 1 {
+			t.Fatalf("answering %q = %v after %q", answer, err, user.questions)
+		}
+	}
+}
+
+// Catches a cancelled sign-in that leaves ssh waiting on a host that never answers.
+func TestSharedSignInEndsWhenCancelled(t *testing.T) {
+	f := newFar(t)
+	f.config(t, "ProxyCommand sleep 30")
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	go func() {
+		for len(f.pids("sshs")) == 0 && ctx.Err() == nil {
+			time.Sleep(10 * time.Millisecond)
+		}
+		cancel()
+	}()
+	if _, err := remote.SignIn(ctx, farHost, f.control(), "", io.Discard); !errors.Is(err, context.Canceled) || !gone(f.pids("sshs")[0]) {
+		t.Fatalf("a cancelled sign-in = %v", err)
+	}
+}
+
+// Catches ssh's words cut short, lost with a listener that has gone, held back
+// until it ends, or used later to explain something else.
+func TestSharedSignInPassesOnAllThatSSHSays(t *testing.T) {
+	f := newFar(t)
+	var long strings.Builder
+	for n := range 1000 {
+		fmt.Fprintf(&long, "line %d of what the proxy says\n", n)
+	}
+	f.write(t, "words", long.String(), 0o600)
+	f.config(t, "ProxyCommand sh -c 'cat "+f.path("words")+" >&2; exit 1'")
+	said := &lockedBuffer{}
+	_, err := remote.SignIn(t.Context(), farHost, f.control(), "", said)
+	if err == nil || !strings.Contains(err.Error(), strings.TrimSpace(long.String())) || !strings.HasPrefix(said.String(), long.String()) {
+		t.Fatalf("ssh's words were cut to %v, and %q passed on", err, said)
+	}
+	read, write := io.Pipe()
+	_ = read.Close()
+	if _, err := remote.SignIn(t.Context(), farHost, f.control(), "", write); err == nil || !strings.Contains(err.Error(), strings.TrimSpace(long.String())) {
+		t.Fatalf("with nobody listening ssh's words were cut to %v", err)
+	}
+	for _, host := range []string{"", "-oProxyCommand=true"} {
+		if _, err := remote.SignIn(t.Context(), host, f.control(), "", said); !errors.Is(err, remote.ErrNoHost) {
+			t.Fatalf("host %q = %v", host, err)
+		}
+	}
+
+	needsSession(t)
+	proxy := f.script(t, "proxy", fmt.Sprintf(`echo early: Permission denied >&2
+(n=0; while [ ! -e %q ] && [ $n -lt 300 ]; do sleep 0.1; n=$((n+1)); done; echo late: Permission denied >&2) &
+exec %s -i -E %q -f %q`, f.path("late"), strings.Join(append(farSudo(), "/usr/sbin/sshd"), " "), f.path("sshd.log"), f.path("sshd_config")))
+	f.config(t, "ProxyCommand "+proxy)
+	said = &lockedBuffer{}
+	ctx, cancel := context.WithTimeout(t.Context(), processWait)
+	defer cancel()
+	shared, err := remote.SignIn(ctx, farHost, f.control(), "", said)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = shared.Close() })
+	if !strings.Contains(said.String(), "early") {
+		t.Fatalf("a sign-in that worked passed on %q", said)
+	}
+	f.write(t, "late", "", 0o600)
+	eventually(t, "the later words", func() bool { return strings.Contains(said.String(), "late") })
+	if err := syscall.Kill(f.pids("sshs")[2], syscall.SIGKILL); err != nil {
+		t.Fatal(err)
+	}
+	<-shared.Done()
+	if err := shared.Err(); err == nil || errors.Is(err, remote.ErrRefused) || strings.Contains(err.Error(), "early") || !strings.Contains(err.Error(), "late") {
+		t.Fatalf("a killed link says %v", err)
 	}
 }
