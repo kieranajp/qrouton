@@ -597,6 +597,166 @@ func TestAHolderDoesNotWaitForSomebodyElsesAnswerForEver(t *testing.T) {
 	until(t, person, "the connection", is(Up))
 }
 
+func shortAskingLimit(t *testing.T, limit time.Duration) {
+	t.Helper()
+	previous := askingLimit
+	askingLimit = limit
+	t.Cleanup(func() { askingLimit = previous })
+}
+
+// Catches an ssh that stalls before it asks anything, and so keeps everybody
+// from the host for ever.
+func TestASilentSignInThatMayAskEnds(t *testing.T) {
+	shortAskingLimit(t, time.Second)
+	h := newHost(t)
+	h.does(t, "signin", "hangs")
+	person, script := h.join(t), h.join(t)
+	defer person.Close()
+	defer script.Close()
+	send(t, person, Request{Verb: Try, Ask: true})
+	eventually(t, "the stalled sign-in", func() bool { return len(h.runs("signin")) == 1 })
+	h.does(t, "signin", "")
+	send(t, script, Request{Verb: Try})
+	if e := until(t, person, "an end to the stall", tried); e.State != Stopped || e.Reason != Unreachable || !e.Own || !strings.Contains(e.Text, "longer than 1s") {
+		t.Fatalf("the stall ended as %+v", e)
+	}
+	if e := until(t, script, "its own attempt", tried); e.State != Up {
+		t.Fatalf("the holder behind it was told %+v", e)
+	}
+}
+
+// Catches a prompt taken away from somebody who is slow to answer it.
+func TestAQuestionOutlastsTheLimitOnSilence(t *testing.T) {
+	shortAskingLimit(t, 2*time.Second)
+	h := newHost(t)
+	h.does(t, "signin", "asks")
+	person := h.join(t)
+	defer person.Close()
+	send(t, person, Request{Verb: Try, Ask: true})
+	q := until(t, person, "the question", func(e Event) bool { return e.Kind == KindQuestion })
+	time.Sleep(askingLimit * 3 / 2)
+	send(t, person, Request{Verb: Answer, ID: q.ID, Text: "sesame"})
+	if e := until(t, person, "the outcome", func(e Event) bool { return e.Tried || e.Kind == KindWithdrawn }); e.State != Up {
+		t.Fatalf("a slow answer ended as %+v", e)
+	}
+}
+
+// Catches a limit that an answer ends for good, or that gives ssh only what was
+// left of it.
+func TestTheLimitOnSilenceRestartsAfterAnAnswer(t *testing.T) {
+	shortAskingLimit(t, 2*time.Second)
+	h := newHost(t)
+	h.does(t, "signin", "asks, then hangs")
+	person := h.join(t)
+	defer person.Close()
+	send(t, person, Request{Verb: Try, Ask: true})
+	q := until(t, person, "the question", func(e Event) bool { return e.Kind == KindQuestion })
+	answered := time.Now()
+	send(t, person, Request{Verb: Answer, ID: q.ID, Text: "sesame"})
+	if e := until(t, person, "an end to the stall", tried); e.State != Stopped || e.Reason != Unreachable {
+		t.Fatalf("the stall ended as %+v", e)
+	}
+	if took := time.Since(answered); took < askingLimit {
+		t.Fatalf("ssh had only %v after the answer", took)
+	}
+}
+
+// printed is what a follower prints, a line at a time.
+type printed chan string
+
+func (p printed) Write(line []byte) (int, error) {
+	p <- string(line)
+	return len(line), nil
+}
+
+// Catches a socket given to a script when nothing is behind it, because the
+// link has not yet noticed that its daemon stopped.
+func TestAFollowerThatJoinsFindsAStoppedDaemon(t *testing.T) {
+	h := newHost(t)
+	holder := h.connected(t)
+	defer holder.Close()
+	h.daemon.Stop()
+	joiner := h.join(t)
+	defer joiner.Close()
+	var out, said strings.Builder
+	var stopped *StoppedError
+	ctx, cancel := context.WithTimeout(t.Context(), wait)
+	defer cancel()
+	if err := (Follower{Host: "forge", Out: &out, Err: &said}).Follow(ctx, joiner); !errors.As(err, &stopped) || stopped.Reason != NoDaemon {
+		t.Fatalf("it ended with %v", err)
+	}
+	if out.String() != "" || strings.Contains(said.String(), "Connected") {
+		t.Fatalf("it printed %q and %q", out.String(), said.String())
+	}
+	if e := until(t, holder, "the news", is(Retrying)); e.Reason != NoDaemon {
+		t.Fatalf("the other holder was told %+v", e)
+	}
+	h.serves(t, daemon{build: "next-build"})
+	until(t, holder, "the daemon's return", is(Up))
+	if runs := h.runs("signin"); len(runs) != 1 {
+		t.Fatalf("ssh signed in %d times", len(runs))
+	}
+}
+
+// Catches followers that wait on each other for ever, announce each other's
+// attempts too, or disturb a holder of a link that works.
+func TestFollowersThatJoinTogetherEachAnnounceOnce(t *testing.T) {
+	h := newHost(t)
+	holder := h.connected(t)
+	defer holder.Close()
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	const followers = 5
+	out, said, ended := make(printed, 100), make(printed, 100), make(chan error, followers)
+	for range followers {
+		joiner := h.join(t)
+		defer joiner.Close()
+		go func() { ended <- Follower{Host: "forge", Out: out, Err: said}.Follow(ctx, joiner) }()
+	}
+	eventually(t, "every socket path", func() bool { return len(out) >= followers })
+	send(t, holder, Request{Verb: Try})
+	until(t, holder, "a working link", func(e Event) bool {
+		if e.State != Up {
+			t.Fatalf("a holder of a working link was told %+v", e)
+		}
+		return e.Tried
+	})
+	time.Sleep(300 * time.Millisecond)
+	cancel()
+	for range followers {
+		if err := <-ended; err != nil {
+			t.Error(err)
+		}
+	}
+	if len(out) != followers || len(said) != followers || len(h.runs("signin")) != 1 {
+		t.Fatalf("%d paths, %d announcements and %d sign-ins", len(out), len(said), len(h.runs("signin")))
+	}
+}
+
+// Catches holders that come and go on a working link putting off its first retry
+// when it is lost.
+func TestInterruptedJoinersDoNotSlowALaterRetry(t *testing.T) {
+	h := newHost(t)
+	holder := h.connected(t)
+	defer holder.Close()
+	h.does(t, "relay", "freezes")
+	for range 8 {
+		relays := len(h.runs("relay"))
+		joiner := h.join(t)
+		send(t, joiner, Request{Verb: Try})
+		eventually(t, "its attempt", func() bool { return len(h.runs("relay")) > relays })
+		joiner.Close()
+	}
+	h.does(t, "relay", "")
+	h.drop(t)
+	until(t, holder, "the loss", is(Retrying))
+	lost := time.Now()
+	until(t, holder, "the link to come back", is(Up))
+	if took := time.Since(lost); took > 5*firstRetry {
+		t.Fatalf("the first retry took %v", took)
+	}
+}
+
 // Catches a holder suspended by its shell filling memory, or missing the news
 // that follows ssh's words.
 func TestAStalledHolderLosesOnlyOutput(t *testing.T) {

@@ -57,8 +57,9 @@ func fakeSSH(dir string, args []string) int {
 	if err != nil {
 		return says(err.Error(), 1)
 	}
-	fmt.Fprintln(runs, os.Getpid())
+	// Read first, since a test may change it once it sees the pid.
 	does, _ := os.ReadFile(filepath.Join(dir, role))
+	fmt.Fprintln(runs, os.Getpid())
 	switch string(does) {
 	case "refuses":
 		return says("me@forge: Permission denied (publickey).", 255)
@@ -68,10 +69,16 @@ func fakeSSH(dir string, args []string) int {
 		return says("ssh: connect to host forge port 22: No route to host", 255)
 	case "hangs", "freezes":
 		time.Sleep(time.Minute)
-	case "asks":
+	case "asks", "asks, then hangs":
+		if string(does) != "asks" {
+			time.Sleep(500 * time.Millisecond)
+		}
 		ask := exec.Command(os.Getenv("SSH_ASKPASS"), "me@forge's password: ")
 		if answer, err := ask.Output(); err != nil || strings.TrimSpace(string(answer)) != "sesame" {
 			return says("me@forge: Permission denied (password).", 255)
+		}
+		if string(does) != "asks" {
+			time.Sleep(time.Minute)
 		}
 	case "full":
 		return says("Session open refused by peer", 255)

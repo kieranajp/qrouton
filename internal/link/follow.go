@@ -26,9 +26,13 @@ func (f Follower) Follow(ctx context.Context, h *Holder) error {
 	defer asking.end()
 	defer cancel()
 
-	var trying, wasUp bool
+	// Even a link that is up may have lost its daemon and not know.
+	if err := h.Send(Request{Verb: Try, Ask: f.Terminal != nil}); err != nil {
+		return ErrEnded
+	}
+	trying, wasUp := true, false
 	var last Event
-	for first := true; ; first = false {
+	for {
 		var e Event
 		var ok bool
 		select {
@@ -52,16 +56,8 @@ func (f Follower) Follow(ctx context.Context, h *Holder) error {
 			asking.end()
 			continue
 		}
-		// A check asks even a link that is up, whose daemon may have changed.
-		if first && (f.Check || e.State != Up) {
-			trying = true
-			if err := h.Send(Request{Verb: Try, Ask: f.Terminal != nil}); err != nil {
-				return ErrEnded
-			}
-			continue
-		}
-		// Until this holder's own attempt ends, a failure is somebody else's.
-		if trying && !e.Tried && (f.Check || e.State != Up) {
+		// Until this holder's own attempt ends, the news is somebody else's.
+		if trying && !e.Tried {
 			continue
 		}
 		trying = false

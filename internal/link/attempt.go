@@ -98,18 +98,18 @@ func (s *server) greet(ctx context.Context, shared *remote.Shared) (string, *fai
 
 // answered reports a failure that only a host still connected could give.
 func answered(err error) bool {
-	var hello *helloError
+	var own *ownError
 	return errors.Is(err, remote.ErrNoDaemon) || errors.Is(err, remote.ErrNotFound) || errors.Is(err, remote.ErrTooOld) ||
-		errors.As(err, &hello) && hello.reason == Version
+		errors.As(err, &own) && own.reason == Version
 }
 
 func (s *server) explain(err error, otherwise, slow Reason) *failure {
 	if errors.Is(err, context.DeadlineExceeded) {
 		return &failure{reason: slow, text: fmt.Sprintf(slowFormat, s.host, quietLimit), own: true}
 	}
-	var hello *helloError
-	if errors.As(err, &hello) {
-		return &failure{reason: hello.reason, text: hello.text, own: true}
+	var own *ownError
+	if errors.As(err, &own) {
+		return &failure{reason: own.reason, text: own.text, own: true}
 	}
 	return describe(otherwise, err)
 }
@@ -120,20 +120,36 @@ func (s *server) signIn(ctx context.Context, t *try) (*remote.Shared, error) {
 		defer cancel()
 		return remote.SignIn(ctx, s.host, s.files.Control, "", s)
 	}
-	asker, stop, err := remote.Listen(ctx, s.ask(t.member))
+	limit := askingLimit
+	slow := &ownError{reason: Unreachable, text: fmt.Sprintf(slowFormat, s.host, limit)}
+	ctx, cancel := context.WithCancelCause(ctx)
+	defer cancel(nil)
+	silence := time.AfterFunc(limit, func() { cancel(slow) })
+	defer silence.Stop()
+	ask := s.ask(t.member)
+	asker, stop, err := remote.Listen(ctx, func(ctx context.Context, text string) (string, bool) {
+		silence.Stop()
+		defer silence.Reset(limit)
+		return ask(ctx, text)
+	})
 	if err != nil {
 		return nil, err
 	}
 	defer stop()
-	return remote.SignIn(ctx, s.host, s.files.Control, asker, s)
+	shared, err := remote.SignIn(ctx, s.host, s.files.Control, asker, s)
+	if errors.Is(err, context.Canceled) {
+		err = context.Cause(ctx)
+	}
+	return shared, err
 }
 
-type helloError struct {
+// ownError is a failure in qrouton's words.
+type ownError struct {
 	reason Reason
 	text   string
 }
 
-func (e *helloError) Error() string { return e.text }
+func (e *ownError) Error() string { return e.text }
 
 // hello checks that a daemon answers and speaks this protocol. It gives the
 // daemon's build, with an error too if the daemon sent it.
@@ -171,8 +187,8 @@ func (s *server) hello(ctx context.Context, shared *remote.Shared) (string, erro
 		if sent := trailer.Get(api.BuildTrailer); len(sent) == 1 {
 			build = sent[0]
 		}
-		return build, &helloError{reason: Version, text: api.FromStatus(err).Error()}
+		return build, &ownError{reason: Version, text: api.FromStatus(err).Error()}
 	default:
-		return "", &helloError{reason: NoDaemon, text: fmt.Sprintf(silentFormat, s.host, api.FromStatus(err))}
+		return "", &ownError{reason: NoDaemon, text: fmt.Sprintf(silentFormat, s.host, api.FromStatus(err))}
 	}
 }

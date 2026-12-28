@@ -20,8 +20,11 @@ import (
 var (
 	// joinWait is how long a link that nobody holds waits for its starter.
 	joinWait = 10 * time.Second
-	// quietLimit bounds everything that is not waiting for a person.
+	// quietLimit bounds everything that no person could be holding up.
 	quietLimit = 30 * time.Second
+	// askingLimit bounds a sign-in that may ask, except while a question waits.
+	// ssh is silent too while somebody approves it on a phone or a security key.
+	askingLimit = 2 * time.Minute
 )
 
 const (
@@ -327,7 +330,9 @@ func (s *server) finish(a *attempt, shared *remote.Shared, build string, failed 
 		s.next()
 		return
 	case cancelled:
-		s.schedule()
+		if s.state.State == Retrying {
+			s.schedule()
+		}
 	case s.state.State == Up && failed.reason == "":
 		// Such as one session too many, which costs nobody else theirs.
 		s.answer(a.member, failed.event(Retrying))

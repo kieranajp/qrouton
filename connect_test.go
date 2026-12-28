@@ -511,6 +511,22 @@ func TestConnectKeepsItsSignInWhileTheDaemonRestarts(t *testing.T) {
 	}
 }
 
+// Catches a script handed the socket of a link whose daemon has stopped.
+func TestConnectJoiningAStoppedDaemonPrintsNoSocket(t *testing.T) {
+	needsSession(t)
+	f := newConnector(t)
+	socket := f.start(t)
+	first := f.connect(t, farHost)
+	first.socket(t)
+	f.signal(t, syscall.SIGTERM)
+	eventually(t, "the daemon to stop", func() bool { return !workbench.Answered(socket) })
+	joiner := f.connect(t, farHost)
+	joiner.exits(t, 4)
+	if joiner.out.String() != "" || strings.Contains(joiner.err.String(), "Connected") || f.acceptedSignIns() != 1 {
+		t.Fatalf("stdout %q, stderr %q, and %d sign-ins", joiner.out.String(), joiner.err.String(), f.acceptedSignIns())
+	}
+}
+
 // typist is a user at a terminal running connect.
 type typist struct {
 	*connecting
