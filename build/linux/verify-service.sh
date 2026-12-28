@@ -246,6 +246,7 @@ agent_starts() {
 	until_true 20 "the agent of $1" sudo test -e "$given"
 	only_managed "$1"
 	given QR_MANAGER=set || fail "$1: the agent lacks what systemd was told"
+	if given "XDG_CONFIG_HOME=$home/shells"; then fail "$1: the agent was sent to other settings"; fi
 	# An agent's scope has an INVOCATION_ID of its own.
 	if given "INVOCATION_ID=$(property InvocationID)"; then fail "$1: the agent was given the daemon's INVOCATION_ID"; fi
 	for name in JOURNAL_STREAM NOTIFY_SOCKET SYSTEMD_EXEC_PID; do
@@ -258,8 +259,11 @@ agent_starts() {
 as rm -f "$home/.bash_profile"
 printf 'echo noise\nexport QR_SHELL=bash\n' | as tee -a "$home/.bashrc" >/dev/null
 printf 'echo noise\nexport QR_SHELL=zsh\n' | as tee "$home/.zshrc" >/dev/null
-as mkdir -p "$home/.config/fish"
-printf 'if status is-interactive\n\techo noise\n\tset -gx QR_SHELL fish\nend\n' | as tee "$home/.config/fish/config.fish" >/dev/null
+# Shells look where the user manager says, as they would in a terminal, while the
+# agent keeps the daemon's own settings.
+sctl set-environment XDG_CONFIG_HOME="$home/shells"
+as mkdir -p "$home/shells/fish"
+printf 'if status is-interactive\n\techo noise\n\tset -gx QR_SHELL fish\nend\n' | as tee "$home/shells/fish/config.fish" >/dev/null
 for shell in bash zsh fish; do
 	sudo usermod --shell "$(command -v "$shell")" "$account"
 	agent_starts "env-$shell"
@@ -269,7 +273,7 @@ for shell in bash zsh fish; do
 done
 
 # fish gives what it runs a process group of its own, which must not outlive it.
-echo 'sleep 4321' | as tee "$home/.config/fish/config.fish" >/dev/null
+echo 'sleep 4321' | as tee "$home/shells/fish/config.fish" >/dev/null
 agent_starts env-hung
 if given QR_SHELL=fish; then fail 'env-hung: the shell answered after all'; fi
 until_true 5 'what the hung shell ran to go' sh -c '! pgrep -f "sleep 432[1]"'
