@@ -264,15 +264,36 @@ mod tests {
                 sent,
             }
         }
-        fn click(&mut self, selector: &'static str) {
+        fn at(&mut self, selector: &'static str) -> gpui::Point<gpui::Pixels> {
             self.cx.run_until_parked();
             self.cx.update(|window, cx| window.draw(cx).clear(cx));
-            let at = self
-                .cx
+            self.cx
                 .debug_bounds(selector)
                 .unwrap_or_else(|| panic!("missing {selector}"))
-                .center();
+                .center()
+        }
+        fn click(&mut self, selector: &'static str) {
+            let at = self.at(selector);
             self.cx.simulate_click(at, Default::default());
+        }
+        /// Presses a control, runs `change`, then lets go in the same place.
+        fn hold(&mut self, selector: &'static str, change: impl FnOnce(&mut Self)) {
+            let at = self.at(selector);
+            self.cx
+                .simulate_mouse_down(at, gpui::MouseButton::Left, Default::default());
+            change(self);
+            self.cx.run_until_parked();
+            self.cx.update(|window, cx| window.draw(cx).clear(cx));
+            self.cx
+                .simulate_mouse_up(at, gpui::MouseButton::Left, Default::default());
+        }
+        fn show(&mut self, kind: &str, text: &str) {
+            self.updates.send_modify(|v| {
+                let doc = Arc::make_mut(Arc::make_mut(v).documents.get_mut("work").unwrap());
+                doc.kind = Some(kind.into());
+                doc.tells = vec!["Duplicated".into()];
+            });
+            self.push("shown", text);
         }
         fn save(&mut self) -> Option<(Request, String)> {
             self.cx.run_until_parked();
@@ -420,6 +441,59 @@ mod tests {
         let (_, text) = w.save().unwrap();
         assert!(text.contains("Next — n"));
         assert!(w.save().is_none());
+    }
+
+    #[gpui::test]
+    fn a_held_press_picks_an_option_only_if_its_wording_stays(cx: &mut TestAppContext) {
+        let spec =
+            "## Open questions\n\n### Q1 — When?\n\n- A. Now\n- B. Later\n  30 days\n\nAnswer:\n";
+        for (from, to, answers) in [
+            ("B. Later", "B. Never", false),
+            ("30 days", "90 days", false),
+            ("- A. Now\n- B. Later", "- A. Later\n- B. Now", false),
+            ("## Open", "Intro\n\n## Open", true),
+            ("Answer:\n", "Answer:\n\n### Q2 — Who?\n\nAnswer:\n", true),
+        ] {
+            let mut w = ReviewWindow::open(cx);
+            w.show("SPEC", spec);
+            w.click("chapter-0");
+            w.hold("answer-option", |w| {
+                w.push("edited", &spec.replace(from, to))
+            });
+            assert_eq!(w.save().is_some(), answers, "{from} to {to}");
+        }
+    }
+
+    #[gpui::test]
+    fn a_press_held_while_a_save_moves_to_the_next_finding_leaves_it_undecided(
+        cx: &mut TestAppContext,
+    ) {
+        let mut w = ReviewWindow::open(cx);
+        w.show(
+            "AUDIT",
+            "## Duplicated\n### F1 — One\nImpact: low\nTriage:\n\n### F2 — Two\nImpact: low\nTriage:\n",
+        );
+        w.click("finding-0");
+        w.click("accept");
+        let (request, text) = w.save().unwrap();
+        w.hold("accept", |w| {
+            w.push("saved", &text);
+            request.reply.send(Ok(Some("saved".into()))).unwrap();
+            w.cx.run_until_parked();
+            let reader = w.root.read_with(w.cx, |w, _| w.reader.clone());
+            assert_eq!(reader.read_with(w.cx, |r, _| r.workspace.index("work")), 1);
+        });
+        assert!(w.save().is_none());
+    }
+
+    #[gpui::test]
+    fn a_press_held_on_done_survives_an_edit_to_another_task(cx: &mut TestAppContext) {
+        let mut w = ReviewWindow::open(cx);
+        w.hold("done", |w| {
+            w.push("edited", &TASKS.replace("Next", "Other"))
+        });
+        let (_, text) = w.save().unwrap();
+        assert_eq!(text, "# Ship\n\n## Deploy\n- [x] First\n- [ ] Other\n");
     }
 
     #[gpui::test]

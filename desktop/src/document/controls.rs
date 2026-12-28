@@ -1,5 +1,9 @@
 use super::*;
-use crate::{artifacts::Kind, field::Field, pane::FieldInput};
+use crate::{
+    artifacts::{Item, Kind},
+    field::Field,
+    pane::FieldInput,
+};
 impl Reader {
     fn pointed(&self, line: usize) -> bool {
         let doc = &self.source.doc;
@@ -515,7 +519,7 @@ impl DocumentPane {
                                 });
                             let chosen = self.scope().local(doc, item).choice == *letter;
                             let option = answer_option(
-                                ("answer-option", i),
+                                "answer-option",
                                 letter.clone(),
                                 caption.to_owned(),
                                 reason.to_owned(),
@@ -523,6 +527,7 @@ impl DocumentPane {
                             );
                             return Some(
                                 marked(column())
+                                    .id(asking(item, item.option(letter).unwrap_or_default()))
                                     .px(units((margin - 14.).max(0.)))
                                     .py(units(4.))
                                     .when(
@@ -664,8 +669,12 @@ impl DocumentPane {
         } else {
             note.child(row().child(self.note_preview(id, label, answer.note)))
         };
-        if !options.is_empty() {
-            let mut buttons = row().flex_wrap().justify_end().gap(units(KEY_GAP));
+        if let Some(item) = r.item().filter(|_| !options.is_empty()) {
+            let mut buttons = row()
+                .id(asking(item, ""))
+                .flex_wrap()
+                .justify_end()
+                .gap(units(KEY_GAP));
             for &(choice, caption) in options {
                 buttons = buttons.child(
                     self.document_control(
@@ -710,6 +719,12 @@ fn finding_a_nested_task_selects_the_child_and_keeps_fenced_commands_inert() {
         "`make check`"
     );
     assert!(r.item().unwrap().field("Check").is_none());
+}
+
+/// Goes in the ID around an item's answers. GPUI matches a release to its press by ID, so without
+/// it a press held while the document changes could answer a different item.
+fn asking(item: &Item, option: &str) -> String {
+    format!("{}\0{}\0{option}", item.key, item.title)
 }
 
 pub fn answer_option(
