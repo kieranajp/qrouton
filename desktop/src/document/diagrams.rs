@@ -1,6 +1,9 @@
 use super::*;
-use crate::diagrams::Frame;
-use gpui::{AnyElement, img};
+use crate::{
+    diagrams::{Frame, Picture},
+    svg::Drawing,
+};
+use gpui::{AnyElement, canvas, img};
 
 struct Fit {
     width: f32,
@@ -32,7 +35,7 @@ impl Reader {
                 .drawings
                 .frames
                 .get(&block.start)
-                .is_some_and(|f| f.image.is_some() && !f.source)
+                .is_some_and(|f| f.picture.is_some() && !f.source)
     }
 }
 
@@ -49,7 +52,7 @@ impl Raster {
         self,
         shown: &Shown,
         workspace: &mut Workspace,
-        image: Option<Arc<gpui::RenderImage>>,
+        picture: Option<Rc<Picture>>,
     ) -> bool {
         if shown.slug != self.session
             || shown
@@ -69,8 +72,8 @@ impl Raster {
         let Some(frame) = reader.drawings.frames.get_mut(&self.line) else {
             return false;
         };
-        frame.image = image;
-        if frame.image.is_none() {
+        frame.picture = picture;
+        if frame.picture.is_none() {
             frame.failure = Some(strings::DIAGRAM_FAILED.into());
         }
         reader.scroll.remeasure();
@@ -106,7 +109,6 @@ impl DocumentPane {
                 if !diagram.error.is_empty() {
                     frame.failure = Some(diagram.error.clone());
                 } else {
-                    let renderer = cx.svg_renderer().clone();
                     let target = Raster {
                         session: view.chrome.slug.clone(),
                         id: id.clone(),
@@ -117,23 +119,16 @@ impl DocumentPane {
                     };
                     let diagram = diagram.clone();
                     cx.spawn(async move |this, cx| {
-                        let image = cx
+                        let drawing = cx
                             .background_executor()
-                            .spawn(async move {
-                                // D2 embeds webfonts. The local rasterizer resolves system faces only.
-                                let svg = diagram.svg.replacen(
-                                    "</svg>",
-                                    r#"<style>svg text, svg tspan {font-family: 'DejaVu Sans', 'Arial', sans-serif !important;}</style></svg>"#,
-                                    1,
-                                );
-                                renderer
-                                    .render_single_frame(svg.as_bytes(), 1.)
-                                    .ok()
-                            })
+                            .spawn(async move { Drawing::parse(&diagram.svg) })
                             .await;
                         let _ = this.update(cx, |pane, cx| {
                             let id = target.id.clone();
-                            if target.install(&pane.shown, &mut pane.workspace, image)
+                            let picture = drawing
+                                .ok()
+                                .map(|drawing| Rc::new(Picture::new(drawing, cx.entity_id())));
+                            if target.install(&pane.shown, &mut pane.workspace, picture)
                                 && pane.shows(&id)
                             {
                                 cx.notify();
@@ -163,14 +158,14 @@ impl DocumentPane {
         let frame = r.drawings.frames.get(&start);
         let margin = if compact { 12. } else { READING_MARGIN };
         if let Some(frame) = frame
-            && let Some(image) = &frame.image
+            && let Some(picture) = &frame.picture
             && r.shows_drawing(block)
         {
             if i != start {
                 return Some(div().h(units(0.)).into_any_element());
             }
             return Some(
-                self.drawing(id, start, image, frame, compact, None)
+                self.drawing(id, start, picture, frame, compact, None)
                     .into_any_element(),
             );
         }
@@ -203,7 +198,7 @@ impl DocumentPane {
         &self,
         id: &str,
         line: usize,
-        image: &Arc<gpui::RenderImage>,
+        picture: &Rc<Picture>,
         frame: &Frame,
         compact: bool,
         window: Option<(f32, f32)>,
@@ -232,13 +227,8 @@ impl DocumentPane {
             self.inputs.width
         };
         let screen_height = window.map(|(_, height)| (height - 70.).max(0.));
-        let size = image.size(0);
-        let fit = fitted_size(
-            size.width.0 as f32 / gpui::SMOOTH_SVG_SCALE_FACTOR,
-            size.height.0 as f32 / gpui::SMOOTH_SVG_SCALE_FACTOR,
-            pane - 2. * margin,
-            screen_height,
-        );
+        let (width, height) = picture.drawing.size();
+        let fit = fitted_size(width, height, pane - 2. * margin, screen_height);
         let zoom = 1.25f32.powi(frame.zoom);
         let scroll = if full {
             frame.full_scroll.clone()
@@ -252,6 +242,9 @@ impl DocumentPane {
         let page = Page::Document(id.to_owned(), hash.clone());
         let stamp = self.inputs.controls.stamp.clone();
         let sink = self.inputs.controls.sink.clone();
+        // Full screen covers the pane's copy, which would ask for another size.
+        let covered = !full && self.workspace.readers[id].drawings.full == Some(line);
+        let shown = (!covered).then(|| picture.clone());
         let content = div()
             .id(("diagram", line))
             .on_mouse_down(
@@ -298,10 +291,25 @@ impl DocumentPane {
                     .w(units(fit.width * zoom))
                     .h(units(fit.height * zoom))
                     .child(
-                        img(image.clone())
+                        div()
+                            .relative()
                             .flex_none()
                             .w(units(fit.width * zoom))
-                            .h(units(fit.height * zoom)),
+                            .h(units(fit.height * zoom))
+                            .children(picture.image((0, 0)).map(|image| img(image).size_full()))
+                            .child(
+                                canvas(
+                                    move |bounds, window, cx| {
+                                        if let Some(shown) = shown {
+                                            let width = f32::from(bounds.size.width);
+                                            shown.fit((0, 0), width * window.scale_factor(), cx);
+                                        }
+                                    },
+                                    |_, _, _, _| {},
+                                )
+                                .absolute()
+                                .size_full(),
+                            ),
                     ),
             );
         let mut keys = row()
@@ -382,7 +390,7 @@ impl DocumentPane {
                 .child(self.drawing(
                     id,
                     line,
-                    frame.image.as_ref()?,
+                    frame.picture.as_ref()?,
                     frame,
                     true,
                     Some((width, height)),

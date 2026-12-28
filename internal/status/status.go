@@ -512,11 +512,16 @@ func documentsUnder(home, dir, prefix string, scan *titleScan, name func(string)
 		}
 		rel := filepath.Join(prefix, path)
 		var title string
+		kind := DocumentKind(rel)
 		if scan != nil {
-			title = scan.title(root, path, rel, info)
+			var deck bool
+			title, deck = scan.title(root, path, rel, info)
+			if deck && kind == KindNote {
+				kind = KindSlides
+			}
 		}
 		out = append(out, Document{
-			Name: name(path), Title: title, Path: rel, Kind: DocumentKind(rel), ID: ArtifactID(rel),
+			Name: name(path), Title: title, Path: rel, Kind: kind, ID: ArtifactID(rel),
 			At: info.ModTime(),
 		})
 		return nil

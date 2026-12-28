@@ -1,4 +1,4 @@
-mod layout;
+pub(crate) mod layout;
 mod render;
 pub(crate) use layout::Layout;
 use std::rc::Rc;
@@ -28,8 +28,8 @@ pub(crate) struct Block {
 pub(crate) struct Cell {
     pub text: String,
     map: Vec<Segment>,
-    code: Vec<Range<usize>>,
-    emphasis: Vec<(Range<usize>, HighlightStyle)>,
+    pub code: Vec<Range<usize>>,
+    pub emphasis: Vec<(Range<usize>, HighlightStyle)>,
     pub links: Vec<(Range<usize>, String)>,
     hover: Rc<std::cell::Cell<bool>>,
     flow: std::cell::RefCell<Option<layout::Cache>>,
@@ -62,7 +62,7 @@ impl Cell {
         Some(cell)
     }
 
-    fn push(&mut self, text: &str, source: Range<usize>) -> Range<usize> {
+    pub fn push(&mut self, text: &str, source: Range<usize>) -> Range<usize> {
         let start = self.text.len();
         self.text.push_str(text);
         let visible = start..self.text.len();
