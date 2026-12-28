@@ -527,7 +527,7 @@ impl DocumentPane {
                             );
                             return Some(
                                 marked(column())
-                                    .id(asking(item, text))
+                                    .id(asking(item, item.option(letter).unwrap_or_default()))
                                     .px(units((margin - 14.).max(0.)))
                                     .py(units(4.))
                                     .when(

@@ -445,9 +445,11 @@ mod tests {
 
     #[gpui::test]
     fn a_held_press_picks_an_option_only_if_its_wording_stays(cx: &mut TestAppContext) {
-        let spec = "## Open questions\n\n### Q1 — When?\n\n- A. Now\n- B. Later\n\nAnswer:\n";
+        let spec =
+            "## Open questions\n\n### Q1 — When?\n\n- A. Now\n- B. Later\n  30 days\n\nAnswer:\n";
         for (from, to, answers) in [
             ("B. Later", "B. Never", false),
+            ("30 days", "90 days", false),
             ("- A. Now\n- B. Later", "- A. Later\n- B. Now", false),
             ("## Open", "Intro\n\n## Open", true),
             ("Answer:\n", "Answer:\n\n### Q2 — Who?\n\nAnswer:\n", true),
