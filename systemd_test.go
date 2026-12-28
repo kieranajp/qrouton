@@ -2,6 +2,7 @@ package main
 
 import (
 	"bufio"
+	"encoding/json"
 	"fmt"
 	"net"
 	"os"
@@ -15,6 +16,7 @@ import (
 	"time"
 
 	"github.com/kieranajp/qrouton/internal/service"
+	"github.com/kieranajp/qrouton/internal/shellenv"
 	"github.com/kieranajp/qrouton/internal/workbench"
 )
 
@@ -129,7 +131,7 @@ func (s *systemd) serve(bus *os.File) {
 func (s *systemd) do(args []string) systemctlAnswer {
 	verb := args[1]
 	s.mu.Lock()
-	if verb != "show" {
+	if !strings.HasPrefix(verb, "show") {
 		s.calls = append(s.calls, verb)
 	}
 	refused := s.refuse == verb
@@ -151,6 +153,14 @@ func (s *systemd) do(args []string) systemctlAnswer {
 			time.Sleep(processWait)
 		}
 		return systemctlAnswer{Out: s.show()}
+	case "show-environment":
+		found := map[string]string{"QR_MANAGER": "systemd"}
+		for _, entry := range managerEnv() {
+			name, value, _ := strings.Cut(entry, "=")
+			found[name] = value
+		}
+		body, _ := json.Marshal(found)
+		return systemctlAnswer{Out: string(body)}
 	case "enable", "disable":
 		s.set(func() { s.enabled = verb == "enable" })
 	case "reset-failed":
@@ -252,6 +262,14 @@ func (s *systemd) stop() {
 	}
 }
 
+// managerEnv is all that the user manager knows of this test.
+func managerEnv() (env []string) {
+	for _, name := range []string{"HOME", "PATH", "SHELL", runMainEnvVar, socketRootEnvVar, service.FakeSystemctlEnvVar, shellenv.FakeAccountsEnvVar} {
+		env = append(env, name+"="+os.Getenv(name))
+	}
+	return env
+}
+
 // launch runs the unit's program with none of the test's own environment, and
 // holds mu throughout.
 func (s *systemd) launch() {
@@ -273,10 +291,7 @@ func (s *systemd) launch() {
 		return
 	}
 	var program string
-	env := []string{"NOTIFY_SOCKET=" + notify, versionEnvVar + "=" + s.version}
-	for _, name := range []string{"HOME", "PATH", "SHELL", runMainEnvVar, socketRootEnvVar, service.FakeSystemctlEnvVar} {
-		env = append(env, name+"="+os.Getenv(name))
-	}
+	env := append(managerEnv(), "NOTIFY_SOCKET="+notify, "INVOCATION_ID=unit", versionEnvVar+"="+s.version)
 	for line := range strings.Lines(string(body)) {
 		line = strings.TrimSpace(line)
 		if exec, ok := strings.CutPrefix(line, "ExecStart="); ok {

@@ -159,7 +159,7 @@ const (
 	localSbinDir            = "/usr/local/sbin"
 )
 
-var bundledUserBinDirs = [][]string{
+var userBinDirs = [][]string{
 	{".local", "bin"},
 	{".opencode", "bin"},
 	{".bun", "bin"},

@@ -9,6 +9,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/kieranajp/qrouton/internal/environ"
 	"github.com/kieranajp/qrouton/internal/sessionpaths"
 )
 
@@ -129,6 +130,7 @@ type RepoStat struct {
 // reference repository is pinned, so it has nothing to be ahead of, and one
 // naming no branch at all is left unmeasured rather than built into a bad ref.
 func RepoStats(ctx context.Context, root string, m Manifest) []RepoStat {
+	_ = environ.Await(ctx)
 	dir := filepath.Join(root, m.Slug)
 	stats := make([]RepoStat, 0, len(m.Repos))
 	for _, repo := range m.Repos {

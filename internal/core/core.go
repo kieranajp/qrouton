@@ -127,6 +127,7 @@ func New(opts Options, client WorkbenchClient, events Events) *Core {
 	}
 	c.Dashboard = newDashboard(opts.Root, func() bool { return reg.Current() != nil }, events,
 		dashboardAPI, time.Now, config.PullsCachePath())
+	c.Dashboard.attached = func() bool { return client.Supports(CapabilityWindow) }
 	reg.views, _ = client.(sessionViews)
 	c.Chrome.bindSessions(reg, opts.Root, opts.Config, c.Dashboard)
 	c.Orgs = &Orgs{cfg: opts.Config}

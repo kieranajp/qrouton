@@ -18,6 +18,7 @@ import (
 
 	agentcmd "github.com/kieranajp/qrouton/cmd/agent"
 	agenteventcmd "github.com/kieranajp/qrouton/cmd/agentevent"
+	environmentcmd "github.com/kieranajp/qrouton/cmd/environment"
 	mcpcmd "github.com/kieranajp/qrouton/cmd/mcp"
 	relaycmd "github.com/kieranajp/qrouton/cmd/relay"
 	shellcmd "github.com/kieranajp/qrouton/cmd/shell"
@@ -85,7 +86,7 @@ var internalCommand = &cli.Command{
 	Description: internalDescription,
 	Hidden:      true,
 	Subcommands: append([]*cli.Command{agentcmd.Command, mcpcmd.Command, agenteventcmd.EventCommand, agenteventcmd.NoticeCommand, shellcmd.Command, relaycmd.Command},
-		onlyWithService(daemonCommand)...),
+		onlyWithService(daemonCommand, environmentcmd.Command)...),
 }
 
 func onlyWithService(commands ...*cli.Command) []*cli.Command {

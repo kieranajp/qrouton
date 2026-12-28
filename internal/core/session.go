@@ -447,6 +447,11 @@ type SessionView func(*SessionState)
 func (s *Sessions) Show(slug string) error { return s.ShowFor(slug, nil) }
 
 func (s *Sessions) ShowFor(slug string, view SessionView) error {
+	if !s.BySlug(slug).alive() {
+		if err := settled(); err != nil {
+			return err
+		}
+	}
 	s.showMu.Lock()
 	defer s.showMu.Unlock()
 	state := s.BySlug(slug)
@@ -480,6 +485,9 @@ func (s *Sessions) ShowFor(slug string, view SessionView) error {
 func (s *Sessions) Reload(slug string) error { return s.ReloadFor(slug, nil) }
 
 func (s *Sessions) ReloadFor(slug string, view SessionView) error {
+	if err := settled(); err != nil {
+		return err
+	}
 	s.showMu.Lock()
 	defer s.showMu.Unlock()
 	root := s.boot.root(slug)
@@ -607,6 +615,9 @@ func (s *Sessions) SwitchProfile(slug, profileID string) error {
 }
 
 func (s *Sessions) SwitchProfileFor(slug, profileID string, view SessionView) error {
+	if err := settled(); err != nil {
+		return err
+	}
 	s.showMu.Lock()
 	defer s.showMu.Unlock()
 	root, err := s.validatedRoot(slug)
@@ -819,6 +830,9 @@ func (s *Sessions) Uncommitted(slug string) ([]string, error) {
 // Cleanup ends a session and removes it from disk: its worktrees and its
 // directory go, and the mirrors, its branch inside them and its documents stay.
 func (s *Sessions) Cleanup(slug string) error {
+	if err := settled(); err != nil {
+		return err
+	}
 	s.showMu.Lock()
 	defer s.showMu.Unlock()
 	root := s.boot.root(slug)
@@ -895,6 +909,9 @@ func (s *Sessions) Adopt(root, runnerID, profileID string) error {
 }
 
 func (s *Sessions) adopt(root, runnerID, profileID string, resume bool, view SessionView) error {
+	if err := settled(); err != nil {
+		return err
+	}
 	s.showMu.Lock()
 	defer s.showMu.Unlock()
 	state := s.BySlug(slugFor(root))

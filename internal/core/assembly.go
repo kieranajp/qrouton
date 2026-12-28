@@ -7,6 +7,7 @@ import (
 	qroutonv1 "github.com/kieranajp/qrouton/internal/api/gen/qrouton/v1"
 	"github.com/kieranajp/qrouton/internal/assembly"
 	"github.com/kieranajp/qrouton/internal/config"
+	"github.com/kieranajp/qrouton/internal/environ"
 	"github.com/kieranajp/qrouton/internal/session"
 	"github.com/kieranajp/qrouton/internal/ticket"
 )
@@ -75,6 +76,9 @@ func (a *Assembly) Preview(in *qroutonv1.DraftInput) string { return assembly.Pr
 // Fetch loads a ticket's fields for the form. It writes nothing, so its
 // caller's context bounds it.
 func (a *Assembly) Fetch(ctx context.Context, url string) (*qroutonv1.TicketFields, error) {
+	if err := environmentReady(environ.Settle(ctx)); err != nil {
+		return nil, err
+	}
 	ctx, cancel := context.WithTimeout(ctx, ticketFetchTimeout)
 	defer cancel()
 	loaded, err := a.fetch(ctx, url)

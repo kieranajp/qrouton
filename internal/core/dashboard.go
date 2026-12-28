@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/kieranajp/qrouton/internal/atomicfile"
+	"github.com/kieranajp/qrouton/internal/environ"
 	"github.com/kieranajp/qrouton/internal/github"
 	"github.com/kieranajp/qrouton/internal/session"
 	"github.com/kieranajp/qrouton/internal/status"
@@ -49,6 +50,7 @@ type dashboardAPI struct {
 func liveDashboardAPI(client *http.Client) dashboardAPI {
 	return dashboardAPI{
 		credential: func(ctx context.Context) (github.Credential, string) {
+			_ = environ.Await(ctx)
 			ctx, cancel := context.WithTimeout(ctx, dashboardTimeout)
 			defer cancel()
 			return github.ResolveCredential(ctx)
@@ -76,8 +78,10 @@ type pullsCache struct {
 // and the git stats the cards show. Triggers never block: they leave a wake-up
 // the loop takes once the refresh in flight is done.
 type Dashboard struct {
-	root      string
-	showing   func() bool
+	root    string
+	showing func() bool
+	// attached reports whether a window is there to show the dashboard; nil never does.
+	attached  func() bool
 	events    Events
 	api       dashboardAPI
 	now       func() time.Time
@@ -86,6 +90,7 @@ type Dashboard struct {
 	every, shownEvery time.Duration
 
 	wake        chan struct{}
+	arrived     chan struct{}
 	measureNext atomic.Bool
 
 	mu          sync.Mutex
@@ -115,7 +120,7 @@ func newDashboard(root string, showing func() bool, events Events, api dashboard
 	d := &Dashboard{
 		root: root, showing: showing, events: events, api: api, now: now, cachePath: cachePath,
 		every: dashboardInterval, shownEvery: dashboardShownInterval,
-		wake:  make(chan struct{}, 1),
+		wake: make(chan struct{}, 1), arrived: make(chan struct{}, 1),
 		pulls: map[string]map[string]map[string][]status.PullRequest{},
 		stats: map[string][]status.RepoStat{}, logged: map[string]string{},
 	}
@@ -152,6 +157,15 @@ func (d *Dashboard) Refresh() {
 	d.Request()
 }
 
+// Arrived says a client has attached, which ends the wait of a daemon that has
+// refreshed nothing yet.
+func (d *Dashboard) Arrived() {
+	select {
+	case d.arrived <- struct{}{}:
+	default:
+	}
+}
+
 func (d *Dashboard) start(parent context.Context) {
 	ctx, cancel := context.WithCancel(parent)
 	d.mu.Lock()
@@ -178,7 +192,19 @@ func (d *Dashboard) loop(ctx context.Context) {
 	refreshed := make(chan struct{}, 1)
 	measured := make(chan struct{}, 1)
 	refreshing, measuring, measureAgain := false, false, false
+	// Asking gh or git anything would run the user's shell, so a daemon that
+	// started by itself holds back until something else has needed it.
+	answered := environ.Answered()
+	first, held := answered, false
 	run := func(stats bool) {
+		select {
+		case <-answered:
+		default:
+			if held = d.attached == nil || !d.attached(); held {
+				return
+			}
+		}
+		held = false
 		if stats && measuring {
 			measureAgain = true
 		} else if stats {
@@ -199,6 +225,15 @@ func (d *Dashboard) loop(ctx context.Context) {
 		select {
 		case <-ctx.Done():
 			return
+		case <-first:
+			first = nil
+			if held {
+				run(true)
+			}
+		case <-d.arrived:
+			if held {
+				run(true)
+			}
 		case <-refreshed:
 			refreshing = false
 		case <-measured:

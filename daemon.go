@@ -85,6 +85,8 @@ type daemon struct {
 	restarting atomic.Bool
 	// interactive says the environment in use came from a terminal.
 	interactive atomic.Bool
+	// abandon ends any wait for the environment, so that nothing holds up a stop.
+	abandon func()
 
 	// mu serialises launches. A settings change waits for a launcher while it
 	// holds the config writer, which a launch needs, so it must never take mu.
@@ -105,7 +107,8 @@ type daemon struct {
 }
 
 func newDaemon(p workbenchPorts) *daemon {
-	d := &daemon{ports: p, build: api.Build(version), replaced: make(chan struct{}), stopped: make(chan struct{}), restoreEvery: restoreInterval}
+	d := &daemon{ports: p, build: api.Build(version), replaced: make(chan struct{}), stopped: make(chan struct{}), restoreEvery: restoreInterval,
+		abandon: func() {}}
 	d.interactive.Store(p.spec.Interactive)
 	d.retire = sync.OnceFunc(func() { close(d.replaced) })
 	d.stop = sync.OnceFunc(func() { close(d.stopped) })
@@ -179,6 +182,7 @@ func (d *daemon) serve(ctx context.Context, opts core.Options, publish, restore 
 	for {
 		select {
 		case <-ctx.Done():
+			d.abandon()
 			if d.restarting.Load() {
 				select {
 				case <-d.replaced:
@@ -188,9 +192,11 @@ func (d *daemon) serve(ctx context.Context, opts core.Options, publish, restore 
 			}
 			return nil
 		case <-d.replaced:
+			d.abandon()
 			d.host.Drain()
 			return nil
 		case <-d.stopped:
+			d.abandon()
 			d.host.Stop()
 			return nil
 		case <-check.C:
@@ -209,6 +215,10 @@ func (d *daemon) serve(ctx context.Context, opts core.Options, publish, restore 
 // environment and any hand edit to config.json, then gives way to the
 // launcher's build if nothing would be lost.
 func (d *daemon) launched(req workbench.LaunchRequest) (workbench.LaunchAnswer, func()) {
+	if d.managed && req.Interactive {
+		// The launch that holds mu may itself be waiting for an environment.
+		d.adopt(req.Env)
+	}
 	d.mu.Lock()
 	defer d.mu.Unlock()
 	answer, then := d.takeUp(req)
@@ -251,9 +261,11 @@ func (d *daemon) status() workbench.StatusAnswer {
 
 func (d *daemon) takeUp(req workbench.LaunchRequest) (workbench.LaunchAnswer, func()) {
 	answer := workbench.LaunchAnswer{Runner: d.ports.spec.Runner, Windows: d.remote.Windows()}
-	next := successor{bin: req.Bin, env: environ.Environ(), build: req.Build, move: req.Move}
-	if req.Interactive || !d.interactive.Load() {
-		environ.Use(agentEnvironment(os.Environ(), req.Env))
+	next := successor{bin: req.Bin, env: environ.Now(), build: req.Build, move: req.Move}
+	// Before the config is reloaded, since a settings change that is waiting for an
+	// environment holds that up.
+	if req.Interactive || !d.managed && !d.interactive.Load() {
+		d.adopt(req.Env)
 		d.interactive.Store(req.Interactive)
 		next.env = environ.Without(req.Env, linearPromptEnvVar)
 	}
@@ -308,6 +320,8 @@ func (d *daemon) takeUp(req workbench.LaunchRequest) (workbench.LaunchAnswer, fu
 	return answer, nil
 }
 
+func (d *daemon) adopt(env []string) { environ.Use(agentEnvironment(os.Environ(), env)) }
+
 // successor is the daemon a launch wants in place of this one.
 type successor struct {
 	bin, build string
@@ -352,7 +366,7 @@ func (d *daemon) replaceHost(offer func() (string, string)) error {
 		if !workbench.Published(d.ports.spec.Socket) {
 			return workbench.ErrWorkbenchUnreachable
 		}
-		return d.succeed(successor{bin: d.ports.bin, build: d.build, env: config.WithoutOverrides(environ.Environ())}, offer)
+		return d.succeed(successor{bin: d.ports.bin, build: d.build, env: config.WithoutOverrides(environ.Now())}, offer)
 	})
 	if errors.Is(err, context.DeadlineExceeded) {
 		return core.ErrHostBusy

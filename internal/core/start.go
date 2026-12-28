@@ -14,6 +14,7 @@ import (
 
 	"github.com/kieranajp/qrouton/internal/assembly"
 	"github.com/kieranajp/qrouton/internal/config"
+	"github.com/kieranajp/qrouton/internal/environ"
 	"github.com/kieranajp/qrouton/internal/github"
 	"github.com/kieranajp/qrouton/internal/launch"
 	"github.com/kieranajp/qrouton/internal/session"
@@ -68,6 +69,10 @@ type startPlan struct {
 // caller's context bounds only the wait for a turn: once running, a start runs
 // on the core's context, so a caller that leaves cannot leave half a session.
 func (a *Assembly) Start(ctx context.Context, req StartRequest) (StartResult, error) {
+	// An agent socket from an earlier start may have gone since.
+	if err := environmentReady(environ.Refresh(ctx)); err != nil {
+		return StartResult{}, err
+	}
 	plan, err := a.planStart(req)
 	if err != nil {
 		return StartResult{}, err

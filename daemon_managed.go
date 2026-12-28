@@ -15,12 +15,14 @@ import (
 	"syscall"
 	"time"
 
+	environmentcmd "github.com/kieranajp/qrouton/cmd/environment"
 	"github.com/kieranajp/qrouton/internal/api"
 	"github.com/kieranajp/qrouton/internal/config"
 	"github.com/kieranajp/qrouton/internal/core"
 	"github.com/kieranajp/qrouton/internal/environ"
 	"github.com/kieranajp/qrouton/internal/launch"
 	"github.com/kieranajp/qrouton/internal/service"
+	"github.com/kieranajp/qrouton/internal/shellenv"
 	"github.com/kieranajp/qrouton/internal/userscope"
 	"github.com/kieranajp/qrouton/internal/workbench"
 	"github.com/urfave/cli/v2"
@@ -107,6 +109,11 @@ func managedDaemon() error {
 	warnUnscoped(spec)
 	d := newDaemon(workbenchPorts{cfg: cfg, bin: bin, spec: spec, env: os.Environ()}.adopted())
 	d.managed = true
+	looking, abandon := context.WithCancel(context.Background())
+	defer abandon()
+	d.abandon = abandon
+	d.adopt(shellenv.WithoutSystemd(os.Environ()))
+	environ.Install(looking, d.ports.shellEnvironment)
 	defer workbench.Unpublish(socket)
 	err = d.serve(ctx, d.options(d.ports), func(socket string) error { return publishManaged(socket, notify) }, workbench.RestoreManaged)
 	switch {
@@ -118,6 +125,17 @@ func managedDaemon() error {
 		return &exitError{service.ExitTerminated, errTerminated}
 	}
 	return nil
+}
+
+// shellEnvironment is what agents start in until a terminal's launch brings its own.
+func (p workbenchPorts) shellEnvironment(ctx context.Context) ([]string, error) {
+	env, err := shellenv.Resolve(ctx, environmentcmd.Line(p.childBin()))
+	if err != nil {
+		home, _ := os.UserHomeDir()
+		path, _ := environ.Lookup(env, pathEnvVar)
+		env = workbench.WithEnv(env, pathEnvVar, withToolDirectories(home, path))
+	}
+	return agentEnvironment(os.Environ(), env), err
 }
 
 // markTerminated tells windows that systemd may have been asked to stop the
