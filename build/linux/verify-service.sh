@@ -246,7 +246,11 @@ agent_starts() {
 	until_true 20 "the agent of $1" sudo test -e "$given"
 	only_managed "$1"
 	given QR_MANAGER=set || fail "$1: the agent lacks what systemd was told"
-	if sudo grep -qE '^(INVOCATION_ID|NOTIFY_SOCKET|SHLVL)=' "$given"; then fail "$1: the agent was given the daemon's own variables"; fi
+	# An agent's scope has an INVOCATION_ID of its own.
+	if given "INVOCATION_ID=$(property InvocationID)"; then fail "$1: the agent was given the daemon's INVOCATION_ID"; fi
+	for name in JOURNAL_STREAM NOTIFY_SOCKET SYSTEMD_EXEC_PID; do
+		if sudo grep -q "^$name=" "$given"; then fail "$1: the agent was given the daemon's $name"; fi
+	done
 	[ -z "$(as find "$socket_directory" -name '*.env')" ] || fail "$1: a socket for the shell was left behind"
 }
 printf 'echo noise\nexport QR_SHELL=bash\n' | as tee -a "$home/.bashrc" >/dev/null
