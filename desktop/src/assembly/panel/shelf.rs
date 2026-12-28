@@ -276,13 +276,12 @@ impl Dialog {
                 return child.into_any_element();
             }
             let changed = id == m.changed;
-            let ms = if changed { 280 } else { 200 };
             let scroll = self.scroll.clone();
             return child
                 .into_any_element()
                 .with_animation(
                     format!("pick-{}-{id}", m.generation),
-                    Animation::new(Duration::from_millis(ms)),
+                    Animation::new(Duration::from_millis(200)),
                     move |child, t| {
                         let row = div()
                             .flex_none()
@@ -384,13 +383,23 @@ impl Dialog {
                     list = list.child(self.moving(&pick.id, i, self.picked(pick, cx), cx));
                 }
                 picked = picks.len();
-                list = list.child(
-                    div()
-                        .flex_none()
-                        .h(units(EDGE_HEIGHT))
-                        .mb(units(TRAY_GAP))
-                        .bg(rgb(BLUE)),
-                );
+                let crust = div()
+                    .flex_none()
+                    .h(units(EDGE_HEIGHT))
+                    .mb(units(TRAY_GAP))
+                    .bg(rgb(BLUE));
+                let first = self.movement.as_ref().is_some_and(|m| m.picked == 0);
+                list = list.child(if first && !cx.reduce_motion() {
+                    crust
+                        .with_animation(
+                            "first-crust",
+                            Animation::new(Duration::from_millis(120)),
+                            |crust, t| crust.opacity(1. - (1. - t).powi(2)),
+                        )
+                        .into_any_element()
+                } else {
+                    crust.into_any_element()
+                });
             } else {
                 content = content.child(button(
                     cx,
@@ -420,38 +429,40 @@ impl Dialog {
             };
             let active =
                 Some(i) == self.highlighted && (self.choose_github || !self.query.is_empty());
-            let control = Control::feature(format!("pick-{id}"), id.clone()).content(|el| {
-                el.w_full()
-                    .h(units(ROW))
-                    .justify_start()
-                    .gap_0()
-                    .px(units(12.))
-                    .aria_toggled(checked.into())
-                    .when(active, |el| el.bg(rgb(SESSION_SELECTED)))
-                    .child(
-                        div()
-                            .max_w(gpui::relative(0.45))
-                            .truncate()
-                            .text_color(rgb(QUIET))
-                            .child(format!("{owner}/")),
-                    )
-                    .child(
-                        div()
-                            .min_w_0()
-                            .flex_1()
-                            .truncate()
-                            .text_color(rgb(BRIGHT))
-                            .font_weight(FontWeight::MEDIUM)
-                            .child(name.to_owned()),
-                    )
-                    .child(
-                        icon(
-                            if checked { Icon::Done } else { Icon::Plus },
-                            if checked { BLUE } else { DIM },
+            let control = Control::feature(format!("pick-{id}"), id.clone())
+                .hovered(rgb(SESSION_SELECTED))
+                .content(|el| {
+                    el.w_full()
+                        .h(units(ROW))
+                        .justify_start()
+                        .gap_0()
+                        .px(units(12.))
+                        .aria_toggled(checked.into())
+                        .when(active, |el| el.bg(rgb(SESSION_SELECTED)))
+                        .child(
+                            div()
+                                .max_w(gpui::relative(0.45))
+                                .truncate()
+                                .text_color(rgb(QUIET))
+                                .child(format!("{owner}/")),
                         )
-                        .size(units(14.)),
-                    )
-            });
+                        .child(
+                            div()
+                                .min_w_0()
+                                .flex_1()
+                                .truncate()
+                                .text_color(rgb(BRIGHT))
+                                .font_weight(FontWeight::MEDIUM)
+                                .child(name.to_owned()),
+                        )
+                        .child(
+                            icon(
+                                if checked { Icon::Done } else { Icon::Plus },
+                                if checked { BLUE } else { DIM },
+                            )
+                            .size(units(14.)),
+                        )
+                });
             let link = if held && !self.choose_github {
                 control.disabled()
             } else {

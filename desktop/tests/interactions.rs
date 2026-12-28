@@ -4142,6 +4142,71 @@ fn workbench_draw_measures_coalesced_terminal_wakes_and_session_changes(cx: &mut
     }
 }
 
+// Catches a tab left looking pressed after a drag that ends where it began.
+#[gpui::test]
+fn dropping_a_tab_on_itself_lets_it_back_up(cx: &mut TestAppContext) {
+    let (_, sender, cx) = setup(cx);
+    cx.simulate_resize(gpui::size(gpui::px(1440.), gpui::px(900.)));
+    cx.update(|_, cx| cx.set_reduce_motion(true));
+    sender.send_modify(|view| {
+        view.surfaces.tabs.push(Tab {
+            id: "other".into(),
+            kind: "document".into(),
+            label: "Other".into(),
+            ..Default::default()
+        });
+        view.surfaces.selected = "plan".into();
+    });
+    cx.run_until_parked();
+    let start = cx.debug_bounds("other").unwrap().center();
+    let end = gpui::point(start.x + gpui::px(8.), start.y);
+    let away = gpui::point(gpui::px(700.), gpui::px(700.));
+    let left = gpui::MouseButton::Left;
+    cx.simulate_mouse_move(away, None, Default::default());
+    let resting = fills(cx);
+    cx.simulate_mouse_move(start, None, Default::default());
+    cx.simulate_mouse_down(start, left, Default::default());
+    assert_ne!(fills(cx), resting);
+    cx.simulate_mouse_move(end, Some(left), Default::default());
+    cx.simulate_mouse_up(end, left, Default::default());
+    cx.simulate_mouse_move(away, None, Default::default());
+    assert_eq!(fills(cx), resting);
+}
+
+fn fills(cx: &mut VisualTestContext) -> Vec<gpui::Hsla> {
+    cx.run_until_parked();
+    cx.update(|window, cx| {
+        window.draw(cx).clear(cx);
+        let quads = window.painted_quads();
+        let solid = quads.iter().filter_map(|quad| quad.background.as_solid());
+        solid.collect()
+    })
+}
+
+// Catches a hover fade redrawing the document beside the rail as well as the rail.
+#[gpui::test]
+fn workbench_draw_keeps_the_document_cached_while_rows_and_keys_light(cx: &mut TestAppContext) {
+    let (root, sender, cx) = setup(cx);
+    cx.simulate_resize(gpui::size(gpui::px(1440.), gpui::px(900.)));
+    sender.repaint();
+    cx.run_until_parked();
+    let draws = |cx: &mut VisualTestContext| root.read_with(cx, |w, _| w.draw_counts());
+    let hover = |cx: &mut VisualTestContext, x, y| {
+        cx.simulate_mouse_move(gpui::point(x, y), None, Default::default());
+        cx.run_until_parked();
+        draws(cx)
+    };
+    // GPUI redraws everything when the pointer takes over from the keyboard.
+    hover(cx, gpui::px(700.), gpui::px(700.));
+    for id in ["session-second", "switch"] {
+        let before = hover(cx, gpui::px(700.), gpui::px(700.));
+        let target = cx.debug_bounds(id).unwrap().center();
+        let after = hover(cx, target.x, target.y);
+        assert!(after.rail > before.rail, "{id} did not light");
+        assert_eq!(after.reader, before.reader, "{id} redrew the document");
+    }
+}
+
 #[gpui::test]
 fn workbench_draw_preserves_keyboard_switching_before_and_after_accessibility_activation(
     cx: &mut TestAppContext,

@@ -101,6 +101,7 @@ impl Render for Gallery {
                 }))
             },
             |key| activate(key, "Keep open"),
+            1.,
         );
         let mut icons = row();
         for (label, icon) in [
@@ -159,7 +160,11 @@ impl Render for Gallery {
                     "Close tab",
                 )
             });
-            tabs = tabs.child(ui::tab_group(("sample", index), tab, close));
+            let idle = tab.idle_tab();
+            tabs = tabs.child(ui::FadingTab::new(
+                ui::tab_group(("sample", index), tab, close),
+                idle,
+            ));
         }
         tabs = tabs.child(activate(Control::tab_menu(7, false), "More tabs"));
         let mut rail = row();

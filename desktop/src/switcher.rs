@@ -452,33 +452,38 @@ impl Workbench {
             };
             choices = choices.child(action);
         }
-        crate::ui::dialog(column(), "switcher", strings::SWITCH_SESSION)
-            .w(units(440.))
-            .max_w_full()
-            .max_h_full()
-            .bg(rgb(CHROME))
-            .rounded(units(DIALOG_RADIUS))
-            .shadow_xl()
-            .p(units(16.))
-            .pb(units(15.))
-            .child(row().flex_none().mb(units(10.)).child(self.search_box(
-                strings::SEARCH_SESSIONS,
-                None,
-                cx,
-            )))
-            .child(choices)
-            .child(
-                small()
-                    .id("session-count")
-                    .role(Role::Status)
-                    .aria_label(strings::SESSION_RESULTS)
-                    .aria_value(summary.clone())
-                    .flex_none()
-                    .h(units(28.))
-                    .line_height(units(28.))
-                    .pl(units(6.))
-                    .mt(units(7.))
-                    .when(!model.results.is_empty(), |el| el.child(summary)),
-            )
+        crate::ui::dialog(
+            column(),
+            "switcher",
+            strings::SWITCH_SESSION,
+            crate::ui::Edge::Outline,
+            self.view.scale(),
+        )
+        .w(units(440.))
+        .max_w_full()
+        .max_h_full()
+        .bg(rgb(CHROME))
+        .rounded(units(DIALOG_RADIUS))
+        .p(units(16.))
+        .pb(units(15.))
+        .child(row().flex_none().mb(units(10.)).child(self.search_box(
+            strings::SEARCH_SESSIONS,
+            None,
+            cx,
+        )))
+        .child(choices)
+        .child(
+            small()
+                .id("session-count")
+                .role(Role::Status)
+                .aria_label(strings::SESSION_RESULTS)
+                .aria_value(summary.clone())
+                .flex_none()
+                .h(units(28.))
+                .line_height(units(28.))
+                .pl(units(6.))
+                .mt(units(7.))
+                .when(!model.results.is_empty(), |el| el.child(summary)),
+        )
     }
 }

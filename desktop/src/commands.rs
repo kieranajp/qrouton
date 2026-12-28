@@ -14,10 +14,7 @@ use crate::{
     window::{Full, Keyboard, Workbench},
 };
 use alacritty_terminal::grid::Scroll;
-use gpui::{
-    App, AppContext, ClipboardItem, Context, KeyDownEvent, Pixels, Point,
-    StatefulInteractiveElement, Window,
-};
+use gpui::{App, AppContext, ClipboardItem, Context, KeyDownEvent, Pixels, Point, Window};
 use std::sync::Arc;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -354,13 +351,13 @@ impl Workbench {
                 Intent::Submenu(kind) => Some(kind.clone()),
                 _ => None,
             };
-            control.menu_focus(&self.menu_focus).content(|el| {
-                el.on_hover(cx.listener(move |this, hover, _, cx| {
+            control
+                .menu_focus(&self.menu_focus)
+                .on_hover(cx.listener(move |this, hover, _, cx| {
                     if *hover {
                         this.show_submenu(kind.clone(), cx);
                     }
                 }))
-            })
         } else {
             control
         };

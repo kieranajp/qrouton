@@ -27,7 +27,7 @@ impl SelectionEdges {
 
     pub fn sample(&mut self, window: &Window, reduced: bool) {
         self.0.retain(|_, edge| {
-            edge.sample(window, reduced, 0.130, false);
+            edge.sample(window, reduced, 0.130, Ease::Out);
             edge.start.is_some()
         });
     }
@@ -640,13 +640,13 @@ impl SessionContent {
             .px(units(if narrow { 6. } else { 9. }))
             .gap(units(NAV_GAP))
             .h(units(height))
-            .when(selected && hit.is_none(), |el| el.mb(units(STRONG_DEPTH)))
-            .bg(if selected {
+            .when(hit.is_none(), |el| el.mb(units(SELECTED_MARGIN * edge)))
+            .bg(if hit.is_none() {
+                self.rail_face.blend(self.selected.opacity(edge))
+            } else if selected {
                 self.selected
-            } else if hit.is_some() {
-                self.face
             } else {
-                self.rail_face
+                self.face
             })
             .when(edge > 0., |el| {
                 el.child(

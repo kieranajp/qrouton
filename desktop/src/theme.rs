@@ -23,6 +23,12 @@ pub const MARK_COLUMN: f32 = 31.;
 pub const MENU: u32 = 0x383c52;
 pub const SWITCH_WELL: u32 = 0x131521;
 pub const SWITCH_FACE: u32 = 0x484c64;
+pub const DIALOG_EDGE: u32 = SWITCH_FACE;
+pub const DIALOG_DEPTH: f32 = 6.;
+/// White over the surface beneath: a flat row, a row in a dashboard block, an answer.
+pub const TINT: u32 = 0xffffff0d;
+pub const BLOCK_TINT: u32 = 0xffffff0a;
+pub const ANSWER_TINT: u32 = 0xffffff08;
 pub const LINE: u32 = RAISED;
 pub const EDGE: u32 = 0x44485f;
 pub const TAB: u32 = 0x191c29;
@@ -47,6 +53,8 @@ pub const ACCENT_TEXT: u32 = 0xa9c3f7;
 pub const ON_BLUE: u32 = 0x1b2238;
 pub const MATCH: u32 = 0x3b4c74;
 pub const POINTED: u32 = 0x4b4534;
+pub const WAITING_HOVER: u32 = 0x575039;
+pub const BLOCK_HOVER: u32 = 0x3c4056;
 pub const SELECTION: u32 = 0x3a4460;
 pub const RED: u32 = 0xe08995;
 pub const DANGER_ON_KEY: u32 = 0xf2b0b8;
@@ -265,6 +273,10 @@ pub fn pixels(window: &gpui::Window, value: f32) -> gpui::Pixels {
     units(value).to_pixels(window.rem_size())
 }
 
+pub fn scale(window: &gpui::Window) -> f32 {
+    window.rem_size() / gpui::px(BASE_REM)
+}
+
 pub fn set_scale(window: &mut gpui::Window, scale: f32) {
     window.set_rem_size(gpui::px(BASE_REM * scale));
 }
@@ -278,6 +290,7 @@ pub const KEY_FORM: f32 = 30.;
 pub const KEY_LARGE: f32 = 32.;
 pub const KEY_DEPTH: f32 = 3.;
 pub const STRONG_DEPTH: f32 = 5.;
+pub const SELECTED_MARGIN: f32 = 7.;
 pub const RING: f32 = 2.;
 pub const RING_OFFSET: f32 = RING + 2.;
 

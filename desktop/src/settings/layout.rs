@@ -467,6 +467,7 @@ impl Render for Settings {
                             .track(&self.keep)
                             .on_activate(cx.listener(|this, _, w, cx| this.keep_editing(w, cx)))
                     },
+                    self.scale,
                 ));
         }
         interface(row())

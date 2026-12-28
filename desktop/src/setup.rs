@@ -439,6 +439,8 @@ impl Render for Setup {
             } else {
                 strings::WELCOME
             },
+            crate::ui::Edge::Bare,
+            1.,
         )
         .track_focus(&self.focus)
         .items_center()

@@ -457,7 +457,7 @@ impl Render for Dialog {
             .max_w_full()
             .flex_1();
         if self.busy == Some(Busy::Working) {
-            main = main.child(self.working(cx));
+            main = main.child(self.working(window, cx));
         } else if let Some(busy) = self.busy {
             main = main.child(div().p(units(40.)).child(match busy {
                 Busy::Loading => strings::LOADING,
@@ -515,29 +515,34 @@ impl Render for Dialog {
         }
         let wide = shelf && !narrow;
         crate::ui::scrim().items_center().p(units(12.)).child(
-            crate::ui::dialog(row(), "assembly", self.label())
-                .gap_0()
-                .items_stretch()
-                .rounded(units(DIALOG_RADIUS))
-                .shadow_lg()
-                .when(narrow && shelf, |el| el.size_full())
-                .when(!narrow || !shelf, |el| {
-                    el.w(units(if wide { 940. } else { 560. })).h(units(
-                        if self.busy == Some(Busy::Working) {
-                            360.
-                        } else {
-                            540.
-                        },
-                    ))
-                })
-                .max_w_full()
-                .max_h_full()
-                .p(units(8.))
-                .bg(rgb(CHROME))
-                .child(main)
-                .when(wide, |el| {
-                    el.child(self.shelf(cx).w(units(380.)).flex_none())
-                }),
+            crate::ui::dialog(
+                row(),
+                "assembly",
+                self.label(),
+                ui::Edge::Outline,
+                scale(window),
+            )
+            .gap_0()
+            .items_stretch()
+            .rounded(units(DIALOG_RADIUS))
+            .when(narrow && shelf, |el| el.size_full())
+            .when(!narrow || !shelf, |el| {
+                el.w(units(if wide { 940. } else { 560. })).h(units(
+                    if self.busy == Some(Busy::Working) {
+                        360.
+                    } else {
+                        540.
+                    },
+                ))
+            })
+            .max_w_full()
+            .max_h_full()
+            .p(units(8.))
+            .bg(rgb(CHROME))
+            .child(main)
+            .when(wide, |el| {
+                el.child(self.shelf(cx).w(units(380.)).flex_none())
+            }),
         )
     }
 }

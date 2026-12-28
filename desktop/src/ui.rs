@@ -280,6 +280,177 @@ struct Gesture {
     keyboard: bool,
 }
 
+/// How far a control has got into being hovered and pressed, from 0 to 1.
+#[derive(Clone, Copy, Default)]
+pub(crate) struct Held {
+    hover: f32,
+    pub drop: f32,
+}
+
+impl Held {
+    /// The face of a block that drops onto its crust, inside a control that keeps its size.
+    fn block(self, face: Div, (fill, hover): (gpui::Rgba, gpui::Rgba), edge: u32) -> Div {
+        let depth = STRONG_DEPTH;
+        let sunk = depth * self.drop;
+        div()
+            .w_full()
+            .relative()
+            .top(units(sunk))
+            .mb(units(sunk))
+            .border_b(units(depth - sunk))
+            .border_color(rgb(edge))
+            .rounded(units(RADIUS))
+            .bg(fill.blend(hover.opacity(self.hover)))
+            .child(face)
+    }
+}
+
+type Draw = Box<dyn FnOnce(Held, &mut Window, &App) -> Div>;
+type HoverListener = Box<dyn Fn(&bool, &mut Window, &mut App)>;
+
+/// Follows the pointer and the keyboard over a control, and says how far each change has got.
+fn gesture(
+    body: Stateful<Div>,
+    listener: Option<HoverListener>,
+    focused: bool,
+    window: &mut Window,
+    cx: &App,
+) -> (Stateful<Div>, Held) {
+    let state = window.with_global_id(gpui::Element::id(&body).unwrap(), |id, window| {
+        window.with_element_state(id, |state: Option<Rc<RefCell<Gesture>>>, _| {
+            let state = state.unwrap_or_default();
+            (state.clone(), state)
+        })
+    });
+    // Notifying only this view leaves the cached panes alone.
+    let view = window.current_view();
+    let held = {
+        let mut gesture = state.borrow_mut();
+        if gesture.keyboard && !focused {
+            gesture.keyboard = false;
+            gesture.press.set(false);
+        }
+        let reduced = cx.reduce_motion();
+        let (time, ease) = if gesture.press.target {
+            (0.040, Ease::Linear)
+        } else {
+            (0.130, Ease::Bounce)
+        };
+        Held {
+            drop: gesture.press.sample(window, reduced, time, ease),
+            hover: gesture.hover.sample(window, reduced, 0.120, Ease::Linear),
+        }
+    };
+    let change = move |state: &Rc<RefCell<Gesture>>, hover: bool, press: bool, cx: &mut App| {
+        let mut gesture = state.borrow_mut();
+        if gesture.hover.set(hover) | gesture.press.set(press) {
+            cx.notify(view);
+        }
+    };
+    let [over, down, up, outside, key] = std::array::from_fn(|_| state.clone());
+    let body = body
+        .on_hover(move |hover, window, cx| {
+            // GPUI reports no hover while the button is down.
+            let press = over.borrow().press.target;
+            change(&over, *hover || press, press, cx);
+            if let Some(listener) = &listener {
+                listener(hover, window, cx);
+            }
+        })
+        .on_mouse_down(MouseButton::Left, move |_, _, cx| {
+            change(&down, true, true, cx)
+        })
+        // A drop ends the event before it reaches ordinary release listeners.
+        .capture_any_mouse_up(move |event, _, cx| {
+            if event.button == MouseButton::Left {
+                change(&up, true, false, cx)
+            }
+        })
+        .on_mouse_up_out(MouseButton::Left, move |_, _, cx| {
+            change(&outside, false, false, cx)
+        })
+        .on_key_down(move |event, _, cx| {
+            let press = matches!(event.keystroke.key.as_str(), "enter" | "space")
+                && !event.keystroke.modifiers.modified();
+            let hover = {
+                let mut gesture = key.borrow_mut();
+                gesture.keyboard = press;
+                gesture.hover.target
+            };
+            change(&key, hover, press, cx);
+        })
+        .on_key_up(move |_, _, cx| {
+            let hover = {
+                let mut gesture = state.borrow_mut();
+                gesture.keyboard = false;
+                gesture.hover.target
+            };
+            change(&state, hover, false, cx);
+        });
+    (body, held)
+}
+
+/// Fades a hover colour in over whatever fill the element already has.
+fn fade(mut body: Stateful<Div>, hover: gpui::Rgba, held: Held) -> Stateful<Div> {
+    if held.hover == 0. {
+        return body;
+    }
+    let tint = hover.opacity(held.hover);
+    let fill = body.style().background.as_ref().and_then(|fill| {
+        let gpui::Fill::Color(colour) = fill;
+        colour.as_solid()
+    });
+    body.bg(fill.map_or(tint, |fill| gpui::Rgba::from(fill).blend(tint)))
+}
+
+/// Moves a value to its target at a steady pace, starting from wherever it is.
+pub(crate) fn glide(
+    id: impl Into<ElementId>,
+    target: f32,
+    duration: f32,
+    window: &mut Window,
+    cx: &App,
+) -> f32 {
+    let reduced = cx.reduce_motion();
+    window.with_global_id(id.into(), |id, window| {
+        window.with_element_state(
+            id,
+            |state: Option<(f32, f32, std::time::Instant)>, window| {
+                let now = std::time::Instant::now();
+                let (mut from, mut to, mut start) = state.unwrap_or((target, target, now));
+                let at = |from: f32, to: f32, start: std::time::Instant| {
+                    from + (to - from) * ((now - start).as_secs_f32() / duration).min(1.)
+                };
+                if to != target {
+                    (from, to, start) = (at(from, to, start), target, now);
+                }
+                let value = if reduced { target } else { at(from, to, start) };
+                if value != target {
+                    window.request_animation_frame();
+                }
+                (value, (from, to, start))
+            },
+        )
+    })
+}
+
+#[derive(Clone, Copy)]
+enum Ease {
+    Linear,
+    Out,
+    Bounce,
+}
+
+impl Ease {
+    fn at(self, t: f32) -> f32 {
+        match self {
+            Self::Linear => t,
+            Self::Out => 1. - (1. - t).powi(2),
+            Self::Bounce => 1. + (t - 1.).powi(2) * (2. * t - 1.),
+        }
+    }
+}
+
 #[derive(Default)]
 struct Transition {
     target: bool,
@@ -288,26 +459,23 @@ struct Transition {
 }
 
 impl Transition {
-    fn set(&mut self, target: bool, window: &mut Window) {
-        if self.target != target {
+    /// Returns whether the target changed.
+    fn set(&mut self, target: bool) -> bool {
+        let changed = self.target != target;
+        if changed {
             self.start = Some((std::time::Instant::now(), self.value));
             self.target = target;
-            window.refresh();
         }
+        changed
     }
 
-    fn sample(&mut self, window: &Window, reduced: bool, duration: f32, bounce: bool) -> f32 {
+    fn sample(&mut self, window: &Window, reduced: bool, duration: f32, ease: Ease) -> f32 {
         let target = f32::from(self.target);
         if !reduced && let Some((start, from)) = self.start {
             let t = start.elapsed().as_secs_f32() / duration;
             if t < 1. {
                 window.request_animation_frame();
-                let t = if bounce {
-                    1. + (t - 1.).powi(2) * (2. * t - 1.)
-                } else {
-                    t
-                };
-                self.value = from + (target - from) * t;
+                self.value = from + (target - from) * ease.at(t);
                 return self.value;
             }
         }
@@ -334,60 +502,11 @@ impl Key {
             (_, _, KeySize::Small) => 9.,
             _ => 11.,
         };
-        let (mut drop, mut hover) = (0., 0.);
+        let mut held = Held::default();
         if enabled {
-            let state = window.with_global_id(gpui::Element::id(&body).unwrap(), |id, window| {
-                window.with_element_state(id, |state: Option<Rc<RefCell<Gesture>>>, _| {
-                    let state = state.unwrap_or_default();
-                    (state.clone(), state)
-                })
-            });
-            {
-                let mut gesture = state.borrow_mut();
-                if gesture.keyboard && !focused {
-                    gesture.keyboard = false;
-                    gesture.press.set(false, window);
-                }
-                let down = gesture.press.target;
-                drop = gesture.press.sample(
-                    window,
-                    cx.reduce_motion(),
-                    if down { 0.040 } else { 0.130 },
-                    !down,
-                );
-                hover = gesture
-                    .hover
-                    .sample(window, cx.reduce_motion(), 0.120, false);
-            }
-            let over = state.clone();
-            let down = state.clone();
-            let up = state.clone();
-            let outside = state.clone();
-            let key = state.clone();
-            body = body
-                .on_hover(move |hover, window, _| over.borrow_mut().hover.set(*hover, window))
-                .on_mouse_down(MouseButton::Left, move |_, window, _| {
-                    down.borrow_mut().press.set(true, window)
-                })
-                .on_mouse_up(MouseButton::Left, move |_, window, _| {
-                    up.borrow_mut().press.set(false, window)
-                })
-                .on_mouse_up_out(MouseButton::Left, move |_, window, _| {
-                    outside.borrow_mut().press.set(false, window)
-                })
-                .on_key_down(move |event, window, _| {
-                    let mut gesture = key.borrow_mut();
-                    gesture.keyboard = matches!(event.keystroke.key.as_str(), "enter" | "space")
-                        && !event.keystroke.modifiers.modified();
-                    let pressed = gesture.keyboard;
-                    gesture.press.set(pressed, window);
-                })
-                .on_key_up(move |_, window, _| {
-                    let mut gesture = state.borrow_mut();
-                    gesture.keyboard = false;
-                    gesture.press.set(false, window);
-                });
+            (body, held) = gesture(body, None, focused, window, cx);
         }
+        let Held { hover, mut drop } = held;
         if self.latched {
             drop = 1.;
         }
@@ -522,6 +641,8 @@ pub struct Control {
     role: Role,
     focus: Option<FocusHandle>,
     hover: Option<gpui::Rgba>,
+    on_hover: Option<HoverListener>,
+    draw: Option<Draw>,
     tab_surface: Option<u32>,
     fixed_tab: bool,
     opens_menu: bool,
@@ -558,15 +679,14 @@ impl RenderOnce for Action {
             menu,
             key,
             hover,
+            on_hover,
+            draw,
             role,
             focus,
             ..
         } = self.control;
         let enabled = self.availability == Availability::Enabled;
         let mut focused = false;
-        if enabled {
-            body = body.when(role != Role::MultilineTextInput, |d| d.cursor_pointer());
-        }
         if role != Role::ListBoxOption {
             let (handle, entered) =
                 window.with_global_id(gpui::Element::id(&body).unwrap(), |id, window| {
@@ -612,7 +732,7 @@ impl RenderOnce for Action {
                 if enabled && is_menu {
                     body = body
                         .when(focused, |el| el.bg(rgb(MENU_HOVER)).text_color(rgb(BRIGHT)))
-                        .hover(|el| el.bg(rgb(MENU_HOVER)).text_color(rgb(BRIGHT)));
+                        .hover(|el| el.text_color(rgb(BRIGHT)));
                 } else if focused && window.last_input_was_keyboard() {
                     body = body.child(ring());
                 }
@@ -622,12 +742,18 @@ impl RenderOnce for Action {
             }
         }
         if let Some(key) = key {
-            key.render(body, enabled, focused, window, cx)
-        } else if enabled && let Some(hover) = hover {
-            body.hover(move |el| el.bg(hover))
-        } else {
-            body
+            return key.render(body, enabled, focused, window, cx);
         }
+        let mut held = Held::default();
+        if enabled && (hover.is_some() || on_hover.is_some() || draw.is_some()) {
+            (body, held) = gesture(body, on_hover, focused, window, cx);
+        }
+        if let Some(hover) = hover {
+            body = fade(body, hover, held);
+        }
+        let id = gpui::Element::id(&body).unwrap();
+        let drawn = draw.map(|draw| window.with_global_id(id, |_, window| draw(held, window, cx)));
+        body.children(drawn)
     }
 }
 
@@ -641,13 +767,15 @@ pub(crate) fn tab_menu_width(hidden: usize, compact: bool) -> f32 {
 
 impl Control {
     pub(crate) fn dashboard(id: String, name: String, body: Div, height: f32) -> Self {
-        Self::new(id, name, Role::Button).content(|d| {
-            d.w_full()
-                .h(units(height))
-                .px_0()
-                .justify_start()
-                .child(body)
-        })
+        Self::new(id, name, Role::Button)
+            .hovered(gpui::rgba(BLOCK_TINT))
+            .content(|d| {
+                d.w_full()
+                    .h(units(height))
+                    .px_0()
+                    .justify_start()
+                    .child(body)
+            })
     }
     fn new(id: impl Into<ElementId>, name: impl Into<gpui::SharedString>, role: Role) -> Self {
         let id = id.into();
@@ -670,7 +798,13 @@ impl Control {
             key: None,
             focus: None,
             role,
-            hover: (role != Role::MenuItem).then_some(rgb(HOVER)),
+            hover: Some(if role == Role::MenuItem {
+                rgb(MENU_HOVER)
+            } else {
+                gpui::rgba(TINT)
+            }),
+            on_hover: None,
+            draw: None,
             tab_surface: None,
             fixed_tab: false,
             opens_menu: false,
@@ -678,6 +812,45 @@ impl Control {
     }
     pub(crate) fn feature(id: impl Into<ElementId>, name: impl Into<gpui::SharedString>) -> Self {
         Self::new(id, name, Role::Button)
+    }
+    /// A block that drops onto its crust when pressed. The area that takes the press stays still.
+    pub(crate) fn raised(
+        id: impl Into<ElementId>,
+        name: impl Into<gpui::SharedString>,
+        face: Div,
+        fill: (gpui::Rgba, gpui::Rgba),
+        edge: u32,
+    ) -> Self {
+        Self::new(id, name, Role::Button)
+            .quiet_when(true)
+            .content(|el| el.w_full().h_auto().p_0().whitespace_normal())
+            .drawn(move |held, _, _| held.block(face, fill, edge))
+    }
+    pub(crate) fn hovered(mut self, fill: gpui::Rgba) -> Self {
+        self.hover = Some(fill);
+        self
+    }
+    /// Document panes light a row with one solid colour, whatever is beneath it.
+    pub(crate) fn on_pane(mut self) -> Self {
+        if self.hover == Some(gpui::rgba(TINT)) {
+            self.hover = Some(rgb(HOVER));
+        }
+        self
+    }
+    pub(crate) fn on_hover(
+        mut self,
+        listener: impl Fn(&bool, &mut Window, &mut App) + 'static,
+    ) -> Self {
+        self.on_hover = Some(Box::new(listener));
+        self
+    }
+    /// Adds a last child that is drawn again as the pointer or keyboard holds the control.
+    pub(crate) fn drawn(
+        mut self,
+        draw: impl FnOnce(Held, &mut Window, &App) -> Div + 'static,
+    ) -> Self {
+        self.draw = Some(Box::new(draw));
+        self
     }
     pub(crate) fn quiet_when(mut self, selected: bool) -> Self {
         if selected {
@@ -823,24 +996,28 @@ impl Control {
         })
     }
     pub fn switch(id: impl Into<ElementId>, label: &'static str, checked: bool) -> Self {
-        Self::new(id, label, Role::Switch).content(|d| {
-            d.aria_toggled(checked.into())
-                .w(units(46.))
-                .h(units(24.))
-                .p(units(3.))
-                .bg(rgb(WELL_DEEP))
-                .when(checked, |d| d.justify_end())
-                .when(!checked, |d| d.justify_start())
-                .child(
-                    div()
-                        .w(units(20.))
-                        .h(units(18.))
-                        .rounded(units(2.))
-                        .bg(rgb(if checked { BLUE } else { STRONG.hover }))
-                        .border_b(units(3.))
-                        .border_color(rgb(if checked { PRIMARY.edge } else { STRONG.edge })),
-                )
-        })
+        Self::new(id, label, Role::Switch)
+            .quiet_when(true)
+            .content(|d| {
+                d.aria_toggled(checked.into())
+                    .w(units(46.))
+                    .h(units(24.))
+                    .p(units(3.))
+                    .justify_start()
+                    .bg(rgb(WELL_DEEP))
+            })
+            .drawn(move |_, window, cx| {
+                let slid = glide("thumb", f32::from(checked), 0.130, window, cx);
+                div()
+                    .relative()
+                    .left(units(20. * slid))
+                    .w(units(20.))
+                    .h(units(18.))
+                    .rounded(units(2.))
+                    .bg(rgb(if checked { BLUE } else { STRONG.hover }))
+                    .border_b(units(3.))
+                    .border_color(rgb(if checked { PRIMARY.edge } else { STRONG.edge }))
+            })
     }
     pub fn add_item(id: &'static str, label: &'static str) -> Self {
         Self::new(id, label, Role::Button).key(
@@ -1052,6 +1229,7 @@ impl Control {
                     .child(
                         icon(symbol, if selected { SOFT } else { MARK })
                             .size(units(12.))
+                            .group_hover("tab", |el| el.text_color(rgb(SOFT)))
                             .group_hover("close-tab", |el| el.text_color(rgb(BRIGHT))),
                     )
             });
@@ -1402,6 +1580,7 @@ pub fn confirmation(
     warning: Option<Div>,
     confirm: impl FnOnce(Control) -> Action,
     keep: impl FnOnce(Control) -> Action,
+    scale: f32,
 ) -> Stateful<Div> {
     let Prompt {
         title,
@@ -1410,13 +1589,9 @@ pub fn confirmation(
         action,
         safe,
     } = prompt;
-    column()
-        .id("confirm")
+    dialog(column(), "confirm", title.clone(), Edge::Crust, scale)
         .role(Role::AlertDialog)
-        .aria_label(title.clone())
         .aria_description(detail)
-        .shadow_lg()
-        .occlude()
         .flex_none()
         .bg(rgb(RAISED))
         .rounded(units(RADIUS))
@@ -1605,6 +1780,11 @@ impl Action {
         self
     }
 
+    /// Whether this is a tab that can be chosen and is not the current one.
+    pub fn idle_tab(&self) -> bool {
+        self.availability == Availability::Enabled && self.control.tab_surface.is_none()
+    }
+
     pub(crate) fn below_heading(mut self, height: f32) -> Self {
         if let Some((_, heading)) = &mut self.scroll {
             *heading = height;
@@ -1639,15 +1819,32 @@ pub fn tab_group(id: impl Into<ElementId>, label: Action, close: Option<Action>)
                     .bg(rgb(BLUE)),
             )
         })
-        .when(
-            label.availability == Availability::Enabled && label.control.tab_surface.is_none(),
-            |el| {
-                el.hover(|el| el.bg(rgb(TAB_HOVER)))
-                    .active(|el| el.bg(rgb(TAB_PRESSED)))
-            },
-        )
         .child(label)
         .children(close)
+}
+
+/// A tab that fades to its hover colour, unless it is the selected one.
+#[derive(IntoElement)]
+pub struct FadingTab {
+    group: Stateful<Div>,
+    idle: bool,
+}
+
+impl FadingTab {
+    pub fn new(group: Stateful<Div>, idle: bool) -> Self {
+        Self { group, idle }
+    }
+}
+
+impl RenderOnce for FadingTab {
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+        if !self.idle {
+            return self.group;
+        }
+        let (group, held) = gesture(self.group, None, false, window, cx);
+        let pressed = rgb(TAB_PRESSED).opacity(held.drop.clamp(0., 1.));
+        fade(group, rgb(TAB_HOVER).blend(pressed), held)
+    }
 }
 
 pub fn heading(text: &'static str) -> impl IntoElement {
@@ -1705,12 +1902,48 @@ pub(crate) fn scrim() -> Div {
         .flex()
         .justify_center()
 }
+#[derive(Clone, Copy)]
+pub(crate) enum Edge {
+    /// The dimmed cover around a form that draws its own panel.
+    Bare,
+    /// A solid block that asks a question.
+    Crust,
+    /// A form that floats like a window.
+    Outline,
+}
+
+impl Edge {
+    fn shadows(self, scale: f32) -> Vec<gpui::BoxShadow> {
+        let shadow = |y: f32, colour: gpui::Hsla| {
+            gpui::BoxShadow::new(px(0.), px((y * scale).round()), colour)
+        };
+        match self {
+            Self::Bare => Vec::new(),
+            Self::Crust => vec![
+                shadow(20., gpui::black().opacity(0.5)).blur_radius(px(50. * scale)),
+                shadow(DIALOG_DEPTH + 1., gpui::black().opacity(0.5)),
+                shadow(DIALOG_DEPTH, rgb(DIALOG_EDGE).into()),
+            ],
+            Self::Outline => vec![
+                shadow(30., gpui::black().opacity(0.65)).blur_radius(px(80. * scale)),
+                shadow(0., gpui::white().opacity(0.09)).spread_radius(px(1.)),
+            ],
+        }
+    }
+}
+
 pub(crate) fn dialog(
     body: Div,
     id: &'static str,
     label: impl Into<gpui::SharedString>,
+    edge: Edge,
+    scale: f32,
 ) -> Stateful<Div> {
-    body.id(id).role(Role::Dialog).aria_label(label).occlude()
+    body.id(id)
+        .role(Role::Dialog)
+        .aria_label(label)
+        .occlude()
+        .shadow(edge.shadows(scale))
 }
 pub fn setting(name: &str, detail: &str) -> Div {
     row()

@@ -516,6 +516,7 @@ impl Workbench {
                 label
             };
             let label = self.bind(label, Intent::Select(id.clone()), cx);
+            let idle = label.idle_tab();
             let label = if tab.pinned {
                 label
             } else {
@@ -587,6 +588,7 @@ impl Workbench {
             } else {
                 group
             };
+            let group = ui::FadingTab::new(group, idle);
             if tab.pinned {
                 list = list.child(group);
             } else {
@@ -865,6 +867,7 @@ impl Workbench {
                 },
                 |action| self.bind_in(Layer::Confirm, action, Intent::Confirm, cx),
                 |keep| self.bind_in(Layer::Confirm, keep.track(&confirm.keep), Intent::Keep, cx),
+                self.view.scale(),
             )));
         }
         if let Some(model) = self.editor.switcher() {

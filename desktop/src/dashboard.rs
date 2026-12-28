@@ -573,8 +573,8 @@ impl Workbench {
                 } else {
                     1.
                 };
-                let action = row()
-                    .size_full()
+                let face = row()
+                    .h(units(52.))
                     .px(units(11.))
                     .gap(units(12.))
                     .child(tile())
@@ -589,20 +589,27 @@ impl Workbench {
                             )
                             .child(small().truncate().child(name.clone())),
                     );
-                let hot = matches!(status.1, Tone::Warning);
-                let button = Control::dashboard(key, format!("{} · {name}", status.0), action, 52.);
+                let (mut fill, hover, edge) = if matches!(status.1, Tone::Warning) {
+                    (rgb(POINTED), WAITING_HOVER, GOLD)
+                } else {
+                    (rgb(RAISED), BLOCK_HOVER, SHELL)
+                };
+                if change == Some(Change::Update) {
+                    let light = 0.13 * (1. - t / 1.4).max(0.);
+                    fill = rgb(RAISED).blend(rgb(BRIGHT).opacity(light));
+                }
+                let button = Control::raised(
+                    key,
+                    format!("{} · {name}", status.0),
+                    face,
+                    (fill, rgb(hover)),
+                    edge,
+                );
                 let item = div()
                     .flex_none()
                     .relative()
                     .top(units(landing(k)))
                     .h(units(57.))
-                    .bg(rgb(if hot { POINTED } else { RAISED }))
-                    .rounded(units(RADIUS))
-                    .border_b(units(5.))
-                    .border_color(rgb(if hot { GOLD } else { SHELL }))
-                    .when(change == Some(Change::Update), |d| {
-                        d.bg(rgb(RAISED).blend(rgb(BRIGHT).opacity(0.13 * (1. - t / 1.4).max(0.))))
-                    })
                     .child(bind(button, choose, cx));
                 waiting = waiting.child(
                     div()

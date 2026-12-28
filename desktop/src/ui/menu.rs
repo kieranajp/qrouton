@@ -405,7 +405,7 @@ impl MenuFocus {
 
 impl Control {
     pub(crate) fn menu_focus(mut self, menu: &MenuFocus) -> Self {
-        self.hover = None;
+        self.hover = Some(rgb(MENU_HOVER));
         self.menu = Some(menu.clone());
         self
     }

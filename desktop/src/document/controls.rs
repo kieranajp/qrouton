@@ -737,47 +737,50 @@ pub fn answer_option(
     selected: bool,
 ) -> Control {
     let style = if selected { SELECTED } else { STANDARD };
-    let option = Control::feature(id, format!("{key}. {label}")).quiet_when(selected);
-    option.content(|el| {
-        let mut caption = column()
-            .flex_1()
-            .min_w_0()
-            .gap(units(4.))
-            .child(PROSE.apply(div()).child(label));
-        if !recommendation.is_empty() {
-            caption = caption.child(
-                secondary()
-                    .line_height(units(19.))
-                    .child(format!("Recommended · {recommendation}")),
-            );
-        }
-        el.h_auto()
-            .min_h(units(50.))
-            .w_full()
-            .py(units(12.))
-            .px(units(14.))
-            .gap(units(14.))
-            .aria_selected(selected)
-            .justify_start()
-            .whitespace_normal()
-            .when(selected, |d| d.bg(rgb(SELECTION)))
-            .child(
-                mono(row())
-                    .flex_none()
-                    .size(units(KEY_SMALL))
-                    .justify_center()
-                    .rounded(units(RADIUS))
-                    .bg(rgb(style.face))
-                    .shadow(vec![gpui::BoxShadow::new(
-                        px(0.),
-                        px(style.depth),
-                        rgb(style.edge).into(),
-                    )])
-                    .text_color(rgb(style.label))
-                    .child(key),
-            )
-            .child(caption)
-    })
+    Control::feature(id, format!("{key}. {label}"))
+        .hovered(gpui::rgba(ANSWER_TINT))
+        .quiet_when(selected)
+        .content(|el| {
+            el.h_auto()
+                .min_h(units(50.))
+                .w_full()
+                .py(units(12.))
+                .px(units(14.))
+                .aria_selected(selected)
+                .justify_start()
+                .whitespace_normal()
+                .when(selected, |d| d.bg(rgb(SELECTION)))
+        })
+        .drawn(move |held, _, _| {
+            let mut caption = column()
+                .flex_1()
+                .min_w_0()
+                .gap(units(4.))
+                .child(PROSE.apply(div()).child(label));
+            if !recommendation.is_empty() {
+                caption = caption.child(
+                    secondary()
+                        .line_height(units(19.))
+                        .child(format!("Recommended · {recommendation}")),
+                );
+            }
+            let tile = mono(row())
+                .flex_none()
+                .size(units(KEY_SMALL))
+                .justify_center()
+                .rounded(units(RADIUS))
+                .relative()
+                .top(units(style.depth * held.drop))
+                .bg(rgb(style.face))
+                .shadow(vec![gpui::BoxShadow::new(
+                    px(0.),
+                    px(style.depth * (1. - held.drop)),
+                    rgb(style.edge).into(),
+                )])
+                .text_color(rgb(style.label))
+                .child(key);
+            row().w_full().gap(units(14.)).child(tile).child(caption)
+        })
 }
 pub fn task_row(
     id: impl Into<gpui::ElementId>,
