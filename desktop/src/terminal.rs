@@ -72,7 +72,7 @@ pub struct Screen {
     replies: mpsc::Receiver<Event>,
     pub size: Size,
     announced: bool,
-    pub(crate) wheel_epoch: u64,
+    pub(crate) mouse_epoch: u64,
 }
 
 impl Screen {
@@ -84,7 +84,7 @@ impl Screen {
             replies,
             size,
             announced: false,
-            wheel_epoch: 0,
+            mouse_epoch: 0,
         }
     }
 
@@ -101,7 +101,7 @@ impl Screen {
         }
     }
 
-    fn wheel_modes(&self) -> TermMode {
+    fn mouse_modes(&self) -> TermMode {
         *self.term.mode()
             & (TermMode::MOUSE_MODE
                 | TermMode::SGR_MOUSE
@@ -370,12 +370,12 @@ impl Terminal {
         self.pane.waiting = false;
         self.pane.started |= !out.data.is_empty();
         let mut screen = self.pane.screen.lock().unwrap();
-        let wheel_modes = screen.wheel_modes();
+        let mouse_modes = screen.mouse_modes();
         if out.reset {
             let previous = *screen.term.mode();
             *screen = Screen {
                 announced: screen.announced,
-                wheel_epoch: screen.wheel_epoch,
+                mouse_epoch: screen.mouse_epoch,
                 ..Screen::new(screen.size)
             };
             if !out.replay && out.modes.is_none() {
@@ -401,8 +401,8 @@ impl Terminal {
             && self.stream_generation == target.generation
             && (!out.replay || out.first);
         let replies = screen.parse(&out.data, reply, self.pane.ground);
-        if out.reset || screen.wheel_modes() != wheel_modes {
-            screen.wheel_epoch += 1;
+        if out.reset || screen.mouse_modes() != mouse_modes {
+            screen.mouse_epoch += 1;
         }
         let next = out.offset + out.data.len() as u64;
         self.next = Some(next);

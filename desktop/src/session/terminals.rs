@@ -1,7 +1,7 @@
 use super::{Action, Review, Scope, View, review};
 use crate::{
     artifacts::Kind,
-    input::Wheel,
+    input::Mouse,
     strings,
     terminal::{Output, Size, Target, Terminal},
 };
@@ -128,14 +128,18 @@ struct Writer {
 
 enum Input {
     Reply(Vec<u8>),
-    Wheel(Wheel),
+    Mouse(Mouse),
     Bytes(Vec<u8>),
     Send(Scope, review::Request),
 }
 
 impl Input {
     fn background(&self) -> bool {
-        matches!(self, Self::Reply(_) | Self::Wheel(_))
+        matches!(self, Self::Reply(_) | Self::Mouse(_))
+    }
+
+    fn motion(&self) -> bool {
+        matches!(self, Self::Mouse(report) if report.motion)
     }
 }
 
@@ -186,8 +190,8 @@ impl Terminals {
                 }
                 return Ok(());
             }
-            Action::Wheel(target, wheel) => {
-                self.enqueue(conn, view, target, Input::Wheel(wheel));
+            Action::Mouse(target, report) => {
+                self.enqueue(conn, view, target, Input::Mouse(report));
                 return Ok(());
             }
             Action::Click(source) => {
@@ -553,9 +557,9 @@ impl Terminals {
     fn accepts(&self, target: &Target, input: &Input) -> bool {
         self.writable(target)
             && match input {
-                Input::Wheel(wheel) => {
+                Input::Mouse(report) => {
                     let pane = &self.cache[&target.id].pane;
-                    pane.ready() && pane.screen.lock().unwrap().wheel_epoch == wheel.epoch
+                    pane.ready() && pane.screen.lock().unwrap().mouse_epoch == report.epoch
                 }
                 _ => input.background() || self.active == target.id,
             }
@@ -569,14 +573,24 @@ impl Terminals {
         input: Input,
     ) -> bool {
         if !self.accepts(&target, &input) {
-            if !matches!(input, Input::Wheel(_)) {
+            if !matches!(input, Input::Mouse(_)) {
                 view.notice = Some(strings::CANCELLED.into());
             }
             return false;
         }
         let writer = self.writers.entry(target.id.clone()).or_default();
+        if input.motion()
+            && let Some((queued, last)) = writer.queue.back_mut()
+            && *queued == target
+            && last.motion()
+        {
+            *last = input;
+            return true;
+        }
         if writer.queue.len() >= 256 {
-            view.notice = Some(strings::QUEUE_FULL.into());
+            if !input.motion() {
+                view.notice = Some(strings::QUEUE_FULL.into());
+            }
         } else {
             writer.queue.push_back((target.clone(), input));
             self.start_write(conn, view, &target.id);
@@ -596,7 +610,7 @@ impl Terminals {
             let writer = self.writers.get_mut(id).unwrap();
             writer.background = input.background();
             writer.running = match input {
-                Input::Bytes(data) | Input::Reply(data) | Input::Wheel(Wheel { data, .. }) => {
+                Input::Bytes(data) | Input::Reply(data) | Input::Mouse(Mouse { data, .. }) => {
                     Some(conn.write(v1::WriteRequest {
                         terminal_id: target.id,
                         lifetime: target.lifetime,
@@ -635,12 +649,14 @@ impl Terminals {
         conn: &impl TerminalRpc,
         view: &mut View,
         (id, result): (String, Result<(), Status>),
-    ) {
+    ) -> Change {
         if result.is_err() {
             self.writers.remove(&id);
             view.notice = Some(strings::WRITE_FAILED.into());
+            Change::Structural
         } else {
             self.start_write(conn, view, &id);
+            Change::Ignored
         }
     }
 
@@ -983,7 +999,8 @@ pub(super) mod tests {
     async fn complete(terms: &mut Terminals, view: &mut View, rpc: &Listing, bytes: &[u8]) {
         rpc.only_call(bytes).send(Ok(())).unwrap();
         let result = terms.written().await;
-        terms.finish_write(rpc, view, result);
+        // Publishing here would copy the whole view for every hovered cell.
+        assert_eq!(terms.finish_write(rpc, view, result), Change::Ignored);
     }
 
     #[tokio::test]
@@ -1086,32 +1103,48 @@ pub(super) mod tests {
                 term.release();
             }
             let target = term.pane.target.clone();
-            let epoch = term.pane.screen.lock().unwrap().wheel_epoch;
-            let data = b"\x1b[<64;1;1M";
-            let wheel = || Wheel {
-                epoch,
-                data: data.to_vec(),
+            let epoch = term.pane.screen.lock().unwrap().mouse_epoch;
+            let reports = || {
+                [
+                    (&b"\x1b[<64;1;1M"[..], false),
+                    (b"\x1b[<0;1;1M", false),
+                    (b"\x1b[<32;2;1M", true),
+                    (b"\x1b[<0;2;1m", false),
+                ]
+                .map(|(data, motion)| Mouse {
+                    epoch,
+                    motion,
+                    data: data.to_vec(),
+                })
             };
             if change != "observer" {
                 terms.active = "tab".into();
                 assert!(terms.enqueue(&rpc, &mut view, grant(), Input::Reply(vec![1])));
             }
-            let scope = Scope {
-                slug: view.chrome.slug.clone(),
-                epoch: view.epoch,
-                selection: view.selection,
-            };
-            terms
-                .action(&mut rpc, &mut view, scope, Action::Wheel(target, wheel()))
-                .await
-                .unwrap();
+            for report in reports() {
+                let scope = Scope {
+                    slug: view.chrome.slug.clone(),
+                    epoch: view.epoch,
+                    selection: view.selection,
+                };
+                terms
+                    .action(
+                        &mut rpc,
+                        &mut view,
+                        scope,
+                        Action::Mouse(target.clone(), report),
+                    )
+                    .await
+                    .unwrap();
+            }
+            assert_eq!(view.notice, None);
             if change == "observer" {
                 assert!(terms.writers.is_empty());
                 assert!(rpc.writes.lock().unwrap().is_empty());
                 continue;
             }
             assert_eq!(terms.active, "tab");
-            assert_eq!(terms.writers["provider"].queue.len(), 1);
+            assert_eq!(terms.writers["provider"].queue.len(), 4);
             let term = terms.cache.get_mut("provider").unwrap();
             match change {
                 "reset" | "disabled" => {
@@ -1121,7 +1154,9 @@ pub(super) mod tests {
                         reset,
                         if reset { tracking } else { b"\x1b[?1000l" },
                     ));
-                    assert!(!terms.enqueue(&rpc, &mut view, grant(), Input::Wheel(wheel())));
+                    for report in reports() {
+                        assert!(!terms.enqueue(&rpc, &mut view, grant(), Input::Mouse(report)));
+                    }
                 }
                 "revoked" => term.pane.target.generation += 1,
                 "hidden" => terms.visible.clear(),
@@ -1130,9 +1165,58 @@ pub(super) mod tests {
             }
             complete(&mut terms, &mut view, &rpc, &[1]).await;
             if change == "none" {
-                complete(&mut terms, &mut view, &rpc, data).await;
+                for report in reports() {
+                    complete(&mut terms, &mut view, &rpc, &report.data).await;
+                }
             }
             assert!(rpc.writes.lock().unwrap().is_empty(), "{change}");
+        }
+    }
+
+    // Catches hovering that floods the queue, and a press or release lost or reordered by it.
+    #[tokio::test]
+    async fn mouse_moves_behind_a_stalled_write_collapse_without_displacing_a_press_or_release() {
+        let (mut terms, mut view, rpc) = review_fixture();
+        let epoch = terms.cache["provider"]
+            .pane
+            .screen
+            .lock()
+            .unwrap()
+            .mouse_epoch;
+        let mut mouse = |terms: &mut Terminals, motion, data: String| {
+            let data = data.into_bytes();
+            let input = Input::Mouse(Mouse {
+                epoch,
+                motion,
+                data,
+            });
+            let queued = terms.enqueue(&rpc, &mut view, grant(), input);
+            (queued, view.notice.clone())
+        };
+        mouse(&mut terms, false, "stalled".into());
+        mouse(&mut terms, false, "press".into());
+        for i in 0..300 {
+            assert_eq!(mouse(&mut terms, true, format!("move {i}")), (true, None));
+        }
+        assert_eq!(terms.writers["provider"].queue.len(), 2);
+        mouse(&mut terms, false, "release".into());
+        mouse(&mut terms, true, "hover".into());
+        mouse(&mut terms, false, "again".into());
+        let mut filled = 5;
+        while mouse(&mut terms, false, "fill".into()).0 {
+            filled += 1;
+        }
+        assert_eq!(filled, 256);
+        assert_eq!(view.notice.take().as_deref(), Some(strings::QUEUE_FULL));
+        let crowded = Input::Mouse(Mouse {
+            epoch,
+            motion: true,
+            data: vec![1],
+        });
+        assert!(!terms.enqueue(&rpc, &mut view, grant(), crowded));
+        assert_eq!(view.notice, None);
+        for expected in ["stalled", "press", "move 299", "release", "hover", "again"] {
+            complete(&mut terms, &mut view, &rpc, expected.as_bytes()).await;
         }
     }
 
@@ -1298,7 +1382,8 @@ pub(super) mod tests {
             } else {
                 gate.send(Err(Status::unavailable("lost"))).unwrap();
                 let result = terms.written().await;
-                terms.finish_write(&rpc, &mut view, result);
+                let change = terms.finish_write(&rpc, &mut view, result);
+                assert_eq!(change, Change::Structural);
                 assert_eq!(
                     running.await.unwrap().unwrap_err().code(),
                     Code::Unavailable

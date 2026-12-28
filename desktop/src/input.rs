@@ -1,6 +1,6 @@
-use crate::terminal::Target;
+use crate::terminal::{Screen, Target};
 use alacritty_terminal::term::TermMode;
-use gpui::Keystroke;
+use gpui::{Keystroke, Modifiers};
 
 #[derive(Default)]
 pub struct Composition {
@@ -108,39 +108,99 @@ fn cursor(mode: TermMode, suffix: u8) -> Vec<u8> {
     vec![27, prefix, suffix]
 }
 
-pub struct Wheel {
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Gesture {
+    Press,
+    Drag,
+    Hover,
+    Release,
+}
+
+pub struct Mouse {
     pub(crate) epoch: u64,
+    pub(crate) motion: bool,
     pub(crate) data: Vec<u8>,
 }
 
-impl Wheel {
-    pub(crate) fn encode(mode: TermMode, steps: i32, col: usize, row: usize) -> Option<Vec<u8>> {
-        let up = steps > 0;
-        let bytes = if mode.intersects(TermMode::MOUSE_MODE) {
-            let button = if up { 64 } else { 65 };
-            if mode.contains(TermMode::SGR_MOUSE) {
-                format!("\x1b[<{button};{};{}M", col + 1, row + 1).into_bytes()
-            } else if mode.contains(TermMode::UTF8_MOUSE) {
-                let coord = |n: usize| (n < 2015).then(|| char::from_u32(n as u32 + 33).unwrap());
-                format!(
-                    "\x1b[M{}{}{}",
-                    char::from(button + 32),
-                    coord(col)?,
-                    coord(row)?
-                )
-                .into_bytes()
-            } else if col < 223 && row < 223 {
-                vec![27, b'[', b'M', button + 32, col as u8 + 33, row as u8 + 33]
-            } else {
-                return None;
-            }
-        } else if mode.contains(TermMode::ALT_SCREEN | TermMode::ALTERNATE_SCROLL) {
-            cursor(mode, if up { b'A' } else { b'B' })
-        } else {
-            return None;
-        };
-        Some(bytes.repeat(steps.unsigned_abs() as usize))
+impl Mouse {
+    pub(crate) fn wheel(screen: &Screen, steps: i32, cell: (usize, usize)) -> Option<Self> {
+        Some(Self {
+            epoch: screen.mouse_epoch,
+            motion: false,
+            data: encode_wheel(*screen.term.mode(), steps, cell)?,
+        })
     }
+
+    pub(crate) fn left(
+        screen: &Screen,
+        gesture: Gesture,
+        modifiers: Modifiers,
+        cell: (usize, usize),
+    ) -> Option<Self> {
+        Some(Self {
+            epoch: screen.mouse_epoch,
+            motion: matches!(gesture, Gesture::Drag | Gesture::Hover),
+            data: encode_left(*screen.term.mode(), gesture, modifiers, cell)?,
+        })
+    }
+}
+
+fn encode_left(
+    mode: TermMode,
+    gesture: Gesture,
+    modifiers: Modifiers,
+    cell: (usize, usize),
+) -> Option<Vec<u8>> {
+    let (wanted, button) = match gesture {
+        Gesture::Press | Gesture::Release => (TermMode::MOUSE_MODE, 0),
+        Gesture::Drag => (TermMode::MOUSE_DRAG | TermMode::MOUSE_MOTION, 32),
+        Gesture::Hover => (TermMode::MOUSE_MOTION, 35),
+    };
+    let held = 4 * u8::from(modifiers.shift)
+        + 8 * u8::from(modifiers.alt)
+        + 16 * u8::from(modifiers.control);
+    mode.intersects(wanted)
+        .then(|| report(mode, button + held, gesture == Gesture::Release, cell))?
+}
+
+fn encode_wheel(mode: TermMode, steps: i32, cell: (usize, usize)) -> Option<Vec<u8>> {
+    let up = steps > 0;
+    let bytes = if mode.intersects(TermMode::MOUSE_MODE) {
+        report(mode, if up { 64 } else { 65 }, false, cell)?
+    } else if mode.contains(TermMode::ALT_SCREEN | TermMode::ALTERNATE_SCROLL) {
+        cursor(mode, if up { b'A' } else { b'B' })
+    } else {
+        return None;
+    };
+    Some(bytes.repeat(steps.unsigned_abs() as usize))
+}
+
+fn report(
+    mode: TermMode,
+    button: u8,
+    release: bool,
+    (mut col, mut row): (usize, usize),
+) -> Option<Vec<u8>> {
+    if mode.contains(TermMode::SGR_MOUSE) {
+        let end = if release { 'm' } else { 'M' };
+        return Some(format!("\x1b[<{button};{};{}{end}", col + 1, row + 1).into_bytes());
+    }
+    let utf8 = mode.contains(TermMode::UTF8_MOUSE);
+    let limit = if utf8 { 2015 } else { 223 };
+    if release {
+        // A dropped release would leave the program holding the button.
+        col = col.min(limit - 1);
+        row = row.min(limit - 1);
+    } else if col >= limit || row >= limit {
+        return None;
+    }
+    let button = 32 + if release { button | 3 } else { button };
+    Some(if utf8 {
+        let coord = |n: usize| char::from_u32(n as u32 + 33).unwrap();
+        format!("\x1b[M{}{}{}", char::from(button), coord(col), coord(row)).into_bytes()
+    } else {
+        vec![27, b'[', b'M', button, col as u8 + 33, row as u8 + 33]
+    })
 }
 
 #[cfg(test)]
@@ -153,33 +213,102 @@ mod tests {
         let sgr = mouse | TermMode::SGR_MOUSE;
         let alt = TermMode::ALT_SCREEN;
         let arrows = alt | TermMode::ALTERNATE_SCROLL;
-        assert_eq!(Wheel::encode(sgr, 1, 0, 0).unwrap(), b"\x1b[<64;1;1M");
+        assert_eq!(encode_wheel(sgr, 1, (0, 0)).unwrap(), b"\x1b[<64;1;1M");
         assert_eq!(
-            Wheel::encode(sgr | arrows, -1, 223, 4).unwrap(),
+            encode_wheel(sgr | arrows, -1, (223, 4)).unwrap(),
             b"\x1b[<65;224;5M"
         );
         assert_eq!(
-            Wheel::encode(mouse | alt, 1, 0, 0).unwrap(),
+            encode_wheel(mouse | alt, 1, (0, 0)).unwrap(),
             b"\x1b[M\x60!!"
         );
         assert_eq!(
-            Wheel::encode(mouse, -1, 222, 1).unwrap(),
+            encode_wheel(mouse, -1, (222, 1)).unwrap(),
             b"\x1b[Ma\xff\x22"
         );
-        assert!(Wheel::encode(mouse, 1, 223, 0).is_none());
-        assert!(Wheel::encode(mouse, -1, 0, 223).is_none());
+        assert!(encode_wheel(mouse, 1, (223, 0)).is_none());
+        assert!(encode_wheel(mouse, -1, (0, 223)).is_none());
         let utf8 = mouse | TermMode::UTF8_MOUSE;
         assert_eq!(
-            Wheel::encode(utf8, 1, 95, 2014).unwrap(),
+            encode_wheel(utf8, 1, (95, 2014)).unwrap(),
             b"\x1b[M\x60\xc2\x80\xdf\xbf"
         );
-        assert!(Wheel::encode(utf8, -1, 0, 2015).is_none());
-        assert!(Wheel::encode(alt, 1, 0, 0).is_none());
-        assert_eq!(Wheel::encode(arrows, 2, 0, 0).unwrap(), b"\x1b[A\x1b[A");
+        assert!(encode_wheel(utf8, -1, (0, 2015)).is_none());
+        assert!(encode_wheel(alt, 1, (0, 0)).is_none());
+        assert_eq!(encode_wheel(arrows, 2, (0, 0)).unwrap(), b"\x1b[A\x1b[A");
         assert_eq!(
-            Wheel::encode(arrows | TermMode::APP_CURSOR, -1, 0, 0).unwrap(),
+            encode_wheel(arrows | TermMode::APP_CURSOR, -1, (0, 0)).unwrap(),
             b"\x1bOB"
         );
+    }
+
+    // Catches wrong button codes and coordinates that wrap into another cell.
+    #[test]
+    fn mouse_reports_match_each_encoding_and_only_a_release_clamps_to_its_limit() {
+        use Gesture::*;
+        let click = TermMode::MOUSE_REPORT_CLICK;
+        let drag = TermMode::MOUSE_DRAG;
+        let any = TermMode::MOUSE_MOTION;
+        let sgr = TermMode::SGR_MOUSE;
+        let utf8 = TermMode::UTF8_MOUSE;
+        let none = Modifiers::default();
+        let held = Modifiers {
+            shift: true,
+            alt: true,
+            control: true,
+            ..none
+        };
+        let alt = Modifiers { alt: true, ..none };
+        let control = Modifiers {
+            control: true,
+            ..none
+        };
+        for (mode, gesture, modifiers, cell, expected) in [
+            (click | sgr, Press, none, (0, 0), &b"\x1b[<0;1;1M"[..]),
+            (click | sgr, Press, alt, (299, 4), b"\x1b[<8;300;5M"),
+            (drag | sgr, Drag, control, (2, 3), b"\x1b[<48;3;4M"),
+            (any | sgr, Drag, none, (2, 3), b"\x1b[<32;3;4M"),
+            (any | sgr, Hover, held, (2, 3), b"\x1b[<63;3;4M"),
+            (any | sgr, Release, held, (2999, 3), b"\x1b[<28;3000;4m"),
+            (click, Press, none, (222, 1), b"\x1b[M \xff\x22"),
+            (drag, Drag, none, (0, 0), b"\x1b[M@!!"),
+            (any, Hover, none, (0, 0), b"\x1b[MC!!"),
+            (click, Release, none, (0, 0), b"\x1b[M#!!"),
+            (click, Release, control, (223, 900), b"\x1b[M3\xff\xff"),
+            (
+                click | utf8,
+                Press,
+                none,
+                (95, 2014),
+                b"\x1b[M \xc2\x80\xdf\xbf",
+            ),
+            (drag | utf8, Drag, none, (0, 0), b"\x1b[M@!!"),
+            (any | utf8, Hover, none, (0, 0), b"\x1b[MC!!"),
+            (click | utf8, Release, alt, (2015, 0), b"\x1b[M+\xdf\xbf!"),
+        ] {
+            let bytes = encode_left(mode, gesture, modifiers, cell).unwrap();
+            assert_eq!(
+                bytes,
+                expected,
+                "{} is not {}",
+                bytes.escape_ascii(),
+                expected.escape_ascii()
+            );
+        }
+        for (mode, gesture, cell) in [
+            (sgr, Press, (0, 0)),
+            (sgr, Release, (0, 0)),
+            (click | sgr, Drag, (0, 0)),
+            (click | sgr, Hover, (0, 0)),
+            (drag | sgr, Hover, (0, 0)),
+            (click, Press, (223, 0)),
+            (any, Drag, (0, 223)),
+            (any, Hover, (223, 0)),
+            (click | utf8, Press, (0, 2015)),
+            (any | utf8, Hover, (2015, 0)),
+        ] {
+            assert!(encode_left(mode, gesture, none, cell).is_none());
+        }
     }
 
     #[test]

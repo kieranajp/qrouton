@@ -1,6 +1,6 @@
-use crate::input::Wheel;
+use crate::input::{Gesture, Mouse};
 use crate::session::Action;
-use crate::terminal::{Pane, Size, Target, palette};
+use crate::terminal::{Pane, Screen, Size, Target, palette};
 use crate::window::Workbench;
 use alacritty_terminal::{
     grid::Scroll,
@@ -8,10 +8,14 @@ use alacritty_terminal::{
     vte::ansi::{Color, CursorShape, NamedColor},
 };
 use gpui::{
-    App, Bounds, Context, CursorStyle, ElementInputHandler, FontWeight, MouseButton, Pixels, Point,
-    TextAlign, TextRun, Window, canvas, div, fill, point, prelude::*, px, rgb, size,
+    App, Bounds, Context, CursorStyle, ElementInputHandler, FontWeight, Modifiers, MouseButton,
+    Pixels, Point, TextAlign, TextRun, Window, canvas, div, fill, point, prelude::*, px, rgb, size,
 };
-use std::{cell::Cell, rc::Rc};
+use std::{
+    cell::Cell,
+    rc::Rc,
+    sync::{Arc, Mutex},
+};
 
 use crate::strings;
 use crate::theme::*;
@@ -61,6 +65,10 @@ impl Layout {
             ((p.x - self.origin.x) / self.width) as usize,
             ((p.y - self.origin.y) / self.height) as usize,
         )
+    }
+    fn clamped(self, p: Point<Pixels>, grid: Size) -> (usize, usize) {
+        let (col, row) = self.cell(p);
+        (col.min(grid.cols - 1), row.min(grid.rows - 1))
     }
 }
 
@@ -184,16 +192,19 @@ fn paint(
 
 pub(crate) struct Selection {
     target: Target,
-    click: Option<Point<Pixels>>,
+    owner: Owner,
 }
 
-impl Selection {
-    fn still(&self, position: Point<Pixels>) -> bool {
-        self.click.is_some_and(|origin| {
-            let delta = position - origin;
-            f32::from(delta.x).hypot(f32::from(delta.y)) <= 4.
-        })
-    }
+enum Owner {
+    Local { click: Option<Point<Pixels>> },
+    Program(Arc<Mutex<Screen>>),
+}
+
+fn still(click: Option<Point<Pixels>>, position: Point<Pixels>) -> bool {
+    click.is_some_and(|origin| {
+        let delta = position - origin;
+        f32::from(delta.x).hypot(f32::from(delta.y)) <= 4.
+    })
 }
 
 #[derive(Default)]
@@ -222,6 +233,7 @@ impl Grids {
                         grid.update(cx, |g, _| {
                             g.selection.take();
                             g.wheel.take();
+                            g.reported.take();
                             g.target.clone_from(&p.target);
                         });
                     }
@@ -234,6 +246,7 @@ impl Grids {
                         caret: Default::default(),
                         selection: Default::default(),
                         wheel: Default::default(),
+                        reported: Default::default(),
                     })
                 }
             })
@@ -248,10 +261,35 @@ impl Grids {
     pub fn caret(&self, id: &str, cx: &App) -> Option<Bounds<Pixels>> {
         Some(self.get(id, cx)?.read(cx).caret.get())
     }
-    pub fn release(&self, cx: &App) {
+    pub fn pressed(&self, cx: &App) -> bool {
+        self.0.iter().any(|grid| {
+            let held = grid.read(cx).selection.borrow();
+            held.as_ref()
+                .is_some_and(|held| matches!(held.owner, Owner::Program(_)))
+        })
+    }
+    pub fn release(
+        &self,
+        position: Point<Pixels>,
+        modifiers: Modifiers,
+        cx: &App,
+    ) -> Option<(Target, Mouse)> {
+        let mut report = None;
         for grid in &self.0 {
-            grid.read(cx).selection.take();
+            let grid = grid.read(cx);
+            if let Some(Selection {
+                target,
+                owner: Owner::Program(screen),
+            }) = grid.selection.take()
+            {
+                let screen = screen.lock().unwrap();
+                let cell = grid.layout.get().clamped(position, screen.size);
+                grid.reported.set(Some(cell));
+                report = Mouse::left(&screen, Gesture::Release, modifiers, cell)
+                    .map(|report| (target, report));
+            }
         }
+        report
     }
     pub fn wake(&self, cx: &mut App) {
         for grid in &self.0 {
@@ -265,6 +303,7 @@ pub(crate) struct Grid {
     layout: Rc<Cell<Layout>>,
     caret: Rc<Cell<Bounds<Pixels>>>,
     wheel: Rc<Cell<(u64, f32)>>,
+    reported: Rc<Cell<Option<(usize, usize)>>>,
     selection: Rc<std::cell::RefCell<Option<Selection>>>,
 }
 
@@ -356,6 +395,8 @@ impl Grid {
         let scroll_target = pane.target.clone();
         let wheel = self.wheel.clone();
         let writable = pane.writable();
+        let pressed_cell = self.reported.clone();
+        let moved_cell = self.reported.clone();
         let caret = self.caret.clone();
         div()
             .debug_selector(|| format!("grid-{}", target.id))
@@ -371,15 +412,35 @@ impl Grid {
                     if !this.accepts_grid(epoch, selection, &target) {
                         return;
                     }
-                    this.grids.release(cx);
+                    this.release_grids(e.position, e.modifiers, cx);
                     this.activate(target.clone(), window, cx);
-                    let (col, row) = down.get().cell(e.position);
-                    screen.lock().unwrap().select(col, row, true);
+                    cx.notify();
+                    let mut current = screen.lock().unwrap();
+                    let program = writable
+                        && !e.modifiers.shift
+                        && current.term.mode().intersects(TermMode::MOUSE_MODE);
+                    let owner = if program {
+                        current.term.selection = None;
+                        let cell = down.get().clamped(e.position, current.size);
+                        let report = Mouse::left(&current, Gesture::Press, e.modifiers, cell);
+                        drop(current);
+                        // A press the program never got must not be followed by a drag or release.
+                        if !report.is_some_and(|report| this.report(target.clone(), report, cx)) {
+                            return;
+                        }
+                        pressed_cell.set(Some(cell));
+                        Owner::Program(screen.clone())
+                    } else {
+                        let (col, row) = down.get().cell(e.position);
+                        current.select(col, row, true);
+                        Owner::Local {
+                            click: (take && !e.modifiers.modified()).then_some(e.position),
+                        }
+                    };
                     *down_state.borrow_mut() = Some(Selection {
                         target: target.clone(),
-                        click: (take && !e.modifiers.modified()).then_some(e.position),
+                        owner,
                     });
-                    cx.notify();
                 }),
             )
             .on_mouse_down(
@@ -396,16 +457,39 @@ impl Grid {
                     cx.notify();
                 }),
             )
-            .on_mouse_move(cx.listener(move |_, e: &gpui::MouseMoveEvent, _, cx| {
-                if e.pressed_button == Some(MouseButton::Left)
-                    && let Some(selection) = &mut *drag_state.borrow_mut()
-                    && selection.target == selecting_target
-                    && !selection.still(e.position)
-                {
-                    selection.click = None;
-                    let (col, row) = drag.get().cell(e.position);
-                    selecting.lock().unwrap().select(col, row, false);
-                    cx.notify();
+            .on_mouse_move(cx.listener(move |this, e: &gpui::MouseMoveEvent, _, cx| {
+                this.release_missed(e, cx);
+                let gesture = match e.pressed_button {
+                    None if writable && !e.modifiers.shift => Gesture::Hover,
+                    Some(MouseButton::Left) => match &mut *drag_state.borrow_mut() {
+                        Some(held) if held.target == selecting_target => match &mut held.owner {
+                            Owner::Program(_) => Gesture::Drag,
+                            Owner::Local { click } => {
+                                if !still(*click, e.position) {
+                                    *click = None;
+                                    let (col, row) = drag.get().cell(e.position);
+                                    selecting.lock().unwrap().select(col, row, false);
+                                    cx.notify();
+                                }
+                                return;
+                            }
+                        },
+                        _ => return,
+                    },
+                    _ => return,
+                };
+                if !this.accepts_grid(epoch, selection, &selecting_target) {
+                    return;
+                }
+                let current = selecting.lock().unwrap();
+                let cell = drag.get().clamped(e.position, current.size);
+                if moved_cell.get() == Some(cell) {
+                    return;
+                }
+                let report = Mouse::left(&current, gesture, e.modifiers, cell);
+                drop(current);
+                if report.is_some_and(|report| this.report(selecting_target.clone(), report, cx)) {
+                    moved_cell.set(Some(cell));
                 }
             }))
             .on_mouse_up(
@@ -413,9 +497,12 @@ impl Grid {
                 cx.listener(move |this, e: &gpui::MouseUpEvent, _, cx| {
                     if !e.modifiers.modified()
                         && this.accepts_grid(epoch, selection, &up_target)
-                        && let Some(selection) = up_state.take()
-                        && selection.target == up_target
-                        && selection.still(e.position)
+                        && let Some(Selection {
+                            target: held,
+                            owner: Owner::Local { click },
+                        }) = &*up_state.borrow()
+                        && *held == up_target
+                        && still(*click, e.position)
                         && this.view.panes.iter().any(|pane| {
                             pane.target == up_target
                                 && pane
@@ -444,8 +531,12 @@ impl Grid {
                     return;
                 }
                 cx.stop_propagation();
-                if let Some(selection) = &mut *scroll_state.borrow_mut() {
-                    selection.click = None;
+                if let Some(Selection {
+                    owner: Owner::Local { click },
+                    ..
+                }) = &mut *scroll_state.borrow_mut()
+                {
+                    *click = None;
                 }
                 let mut screen = scrolling.lock().unwrap();
                 let mode = *screen.term.mode();
@@ -458,12 +549,12 @@ impl Grid {
                 };
                 let (previous, remainder) = wheel.get();
                 let total =
-                    if previous == screen.wheel_epoch && remainder.signum() == delta.signum() {
+                    if previous == screen.mouse_epoch && remainder.signum() == delta.signum() {
                         remainder + delta
                     } else {
                         delta
                     };
-                wheel.set((screen.wheel_epoch, total.fract()));
+                wheel.set((screen.mouse_epoch, total.fract()));
                 let steps = (total as i32).clamp(-32, 32);
                 if steps == 0 {
                     return;
@@ -473,19 +564,10 @@ impl Grid {
                     cx.notify();
                     return;
                 }
-                let (col, row) = layout.cell(e.position);
-                if let Some(data) = Wheel::encode(
-                    mode,
-                    steps,
-                    col.min(screen.size.cols - 1),
-                    row.min(screen.size.rows - 1),
-                ) {
-                    let report = Wheel {
-                        epoch: screen.wheel_epoch,
-                        data,
-                    };
+                let cell = layout.clamped(e.position, screen.size);
+                if let Some(report) = Mouse::wheel(&screen, steps, cell) {
                     drop(screen);
-                    this.dispatch(Action::Wheel(scroll_target.clone(), report), cx);
+                    this.report(scroll_target.clone(), report, cx);
                 }
             }))
             .child(
