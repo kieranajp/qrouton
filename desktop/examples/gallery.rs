@@ -3,8 +3,7 @@ use gpui::{
     WindowOptions, div, prelude::*, px, size,
 };
 use qrouton_gpui::ui::{
-    self, ActionIcon, Button, Control, KeySize, MenuItem, OptionRow, SessionContent, Status, Tab,
-    TabIcon, Tone,
+    self, ActionIcon, Button, Control, KeySize, MenuItem, OptionRow, SessionContent, Tab, TabIcon,
 };
 
 use qrouton_rpc::v1::{AgentSummary, SessionRepo, SessionRow, Sticker, TodoRollup};
@@ -109,10 +108,10 @@ impl Render for Gallery {
             ("Add", ActionIcon::Add),
             ("Settings", ActionIcon::Settings),
             ("New shell", ActionIcon::NewShell),
-            ("Tab menu", ActionIcon::More(true)),
+            ("App menu", ActionIcon::Menu),
             ("Close tab", ActionIcon::CloseTab),
             ("Find", ActionIcon::Find),
-            ("More", ActionIcon::More(false)),
+            ("Switch session", ActionIcon::Switch),
             ("Previous match", ActionIcon::Previous),
             ("Next match", ActionIcon::Next),
             ("Close Find", ActionIcon::CloseFind),
@@ -120,7 +119,7 @@ impl Render for Gallery {
             icons = icons.child(activate(
                 {
                     let control = Control::icon(format!("icon-{label}"), label, icon, None);
-                    if matches!(label, "Find" | "More") {
+                    if label == "Find" {
                         control.size(KeySize::Toolbar)
                     } else {
                         control
@@ -130,15 +129,11 @@ impl Render for Gallery {
             ));
         }
         let mut tabs = row().id("tabs").role(Role::TabList);
-        for (index, (name, icon, status)) in [
-            ("Overview", TabIcon::Tree, None),
-            ("Plan", TabIcon::Badge("P2".into()), None),
-            (
-                "Unit tests",
-                TabIcon::Failed,
-                Some(Status("failed".into(), Tone::Failure)),
-            ),
-            ("Shell", TabIcon::Shell, None),
+        for (index, (name, icon)) in [
+            ("Overview", TabIcon::Tree),
+            ("Plan", TabIcon::Badge("P2".into())),
+            ("Unit tests", TabIcon::Failed(Some(1))),
+            ("Shell", TabIcon::Shell),
         ]
         .into_iter()
         .enumerate()
@@ -150,10 +145,9 @@ impl Render for Gallery {
                     name: name.into(),
                     caption: name.into(),
                     selected,
-                    terminal: matches!(icon, TabIcon::Shell | TabIcon::Failed),
+                    terminal: matches!(icon, TabIcon::Shell | TabIcon::Failed(_)),
                     held: index == 1,
                     icon,
-                    status,
                 },
             )
             .on_activate(cx.listener(move |this, _, _, cx| {
@@ -287,7 +281,10 @@ impl Render for Gallery {
                 this.record(name, cx);
             })));
         }
-        let menu = ui::menu_panel("menu")
+        let menu = ui::raised_panel()
+            .id("menu")
+            .role(Role::Menu)
+            .flex_none()
             .w(px(220.))
             .flex()
             .flex_col()
@@ -304,12 +301,8 @@ impl Render for Gallery {
                 "Move left",
             ))
             .child(activate(
-                Control::menu(
-                    "test",
-                    "Run checks",
-                    MenuItem::Detail(Status("waiting".into(), Tone::Warning)),
-                ),
-                "Run checks",
+                Control::menu("repository", "payments-api", MenuItem::Submenu),
+                "payments-api",
             ))
             .child(activate(
                 Control::menu("close", "Close tab", MenuItem::Destructive),
