@@ -4165,12 +4165,15 @@ fn dropping_a_tab_on_itself_lets_it_back_up(cx: &mut TestAppContext) {
     cx.simulate_mouse_move(away, None, Default::default());
     let resting = fills(cx);
     cx.simulate_mouse_move(start, None, Default::default());
+    let hovered = fills(cx);
     cx.simulate_mouse_down(start, left, Default::default());
-    assert_ne!(fills(cx), resting);
+    assert_ne!(fills(cx), hovered);
     cx.simulate_mouse_move(end, Some(left), Default::default());
     cx.simulate_mouse_up(end, left, Default::default());
     cx.simulate_mouse_move(away, None, Default::default());
     assert_eq!(fills(cx), resting);
+    cx.simulate_mouse_move(start, None, Default::default());
+    assert_eq!(fills(cx), hovered);
 }
 
 fn fills(cx: &mut VisualTestContext) -> Vec<gpui::Hsla> {
