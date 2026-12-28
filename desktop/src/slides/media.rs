@@ -1,6 +1,8 @@
 use super::{
-    Slides,
+    Slides, Tab,
+    draw::COPY,
     layout::{EMOJI, Extent, Source},
+    presentation::Presentation,
 };
 use crate::{
     diagrams::{Diagrams, Drawn, Picture},
@@ -316,7 +318,7 @@ impl Media {
     /// Frees the pictures that `keep` does not name, and the bitmaps of slides not in `slides`.
     pub fn prune(&mut self, keep: &HashSet<Source>, slides: Range<usize>, cx: &mut App) {
         for picture in keep.iter().filter_map(|source| self.picture(source)) {
-            picture.keep(|(slide, _)| slides.contains(&slide), cx);
+            picture.keep(|(slide, _)| slide >= COPY || slides.contains(&slide), cx);
         }
         let mut freed = Vec::new();
         for (src, file) in &mut self.files {
@@ -353,6 +355,18 @@ impl Media {
     }
 }
 
+/// The tab with this ID, which a talk can be holding.
+fn find_tab<'a>(
+    talk: &'a mut Option<Presentation>,
+    tabs: &'a mut HashMap<String, Tab>,
+    id: &str,
+) -> Option<&'a mut Tab> {
+    match talk {
+        Some(talk) if talk.id == id => Some(&mut talk.tab),
+        _ => tabs.get_mut(id),
+    }
+}
+
 impl Slides {
     /// Loads what a source needs, unless it is here or on its way.
     pub(super) fn want(&mut self, id: &str, source: &Source, full: bool, cx: &mut Context<Self>) {
@@ -364,7 +378,7 @@ impl Slides {
     }
 
     fn want_file(&mut self, id: &str, src: &str, full: bool, cx: &mut Context<Self>) {
-        let Some(tab) = self.tabs.get_mut(id) else {
+        let Some(tab) = find_tab(&mut self.talk, &mut self.tabs, id) else {
             return;
         };
         let Ok((path, mime)) = locate(src) else {
@@ -389,9 +403,7 @@ impl Slides {
             move |rpc| load(rpc, asset, mime, known, full),
             move |this, result, cx| {
                 let owner = cx.entity_id();
-                let Some(file) = this
-                    .tabs
-                    .get_mut(&tab)
+                let Some(file) = find_tab(&mut this.talk, &mut this.tabs, &tab)
                     .and_then(|tab| tab.media.files.get_mut(&name))
                     .filter(|file| file.serial == serial)
                 else {
@@ -430,7 +442,7 @@ impl Slides {
     }
 
     fn want_emoji(&mut self, id: &str, cluster: &str, size: u32, cx: &mut Context<Self>) {
-        let Some(tab) = self.tabs.get_mut(id) else {
+        let Some(tab) = find_tab(&mut self.talk, &mut self.tabs, id) else {
             return;
         };
         let key = (cluster.to_owned(), size);
@@ -447,9 +459,7 @@ impl Slides {
                 .await;
             let _ = this.update(cx, |this, cx| {
                 let owner = cx.entity_id();
-                if let Some(slot) = this
-                    .tabs
-                    .get_mut(&id)
+                if let Some(slot) = find_tab(&mut this.talk, &mut this.tabs, &id)
                     .and_then(|tab| tab.media.emoji.get_mut(&key))
                     && let Some(drawing) = drawing
                 {
@@ -463,7 +473,7 @@ impl Slides {
 
     /// Takes the daemon's drawings for a deck's fences.
     pub(super) fn drawn(&mut self, id: &str, replies: Option<&Diagrams>, cx: &mut Context<Self>) {
-        let Some(tab) = self.tabs.get_mut(id) else {
+        let Some(tab) = find_tab(&mut self.talk, &mut self.tabs, id) else {
             return;
         };
         let undrawn = replies.is_some_and(|r| r.failed);
@@ -528,9 +538,7 @@ impl Slides {
                     .await;
                 let _ = this.update(cx, |this, cx| {
                     let owner = cx.entity_id();
-                    let Some(held) = this
-                        .tabs
-                        .get_mut(&id)
+                    let Some(held) = find_tab(&mut this.talk, &mut this.tabs, &id)
                         .and_then(|tab| tab.media.diagrams.get_mut(&source))
                         .filter(|held| Arc::ptr_eq(&held.reply, &reply))
                     else {

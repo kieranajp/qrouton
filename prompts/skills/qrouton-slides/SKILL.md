@@ -70,7 +70,8 @@ A plain HTML comment is a speaker note, rendered under its card:
 ```
 
 Present the deck from the pane's Present control and those notes open in a window of their own,
-which the presenter drags to a second display to keep them off a screen share.
+which the presenter drags to a second display to keep them off a screen share. That works in both desktops.
+A note can hold paragraphs, lists, bold text and emoji. Pictures and diagrams don't show there.
 
 An underscore-prefixed comment is a directive to Marp and is not shown: `<!-- _class: title -->`,
 `<!-- _paginate: false -->`.

@@ -3,7 +3,7 @@ use crate::{
     pane::MenuTarget,
     theme::*,
     ui::{self, ActionIcon, Button, Control, KeySize},
-    viewer::{self, Grid, Stepper},
+    viewer::{self, Bar, Grid, Stepper},
 };
 use gpui::{Div, MouseButton, Role, Window, div, img, prelude::*, rgb};
 
@@ -25,33 +25,8 @@ impl Gallery {
             |control, by| self.bind(control, Op::Step(by)),
         );
         if full {
-            return row()
-                .absolute()
-                .bottom(units(30.))
-                .left_0()
-                .right_0()
-                .justify_center()
-                .child(
-                    row()
-                        .id("gallery-bar")
-                        .debug_selector(|| "gallery-bar".into())
-                        .gap(units(9.))
-                        .px(units(12.))
-                        .py(units(11.))
-                        .rounded(units(RADIUS))
-                        .bg(rgb(RAISED))
-                        .border_b(units(5.))
-                        .border_color(rgb(RAIL))
-                        .shadow_lg()
-                        .child(step.previous)
-                        .child(step.position.text_color(rgb(TEXT)))
-                        .child(step.next)
-                        .child(div().w(units(14.)))
-                        .child(self.bind(
-                            Control::button("gallery-close", "Close", Button::Neutral),
-                            Op::Leave,
-                        )),
-                );
+            let close = Control::button("gallery-close", "Close", Button::Neutral);
+            return Bar::draw("gallery-bar", step, [self.bind(close, Op::Leave)], None);
         }
         let switch = ui::segmented("One", "All", self.all, |control, all| {
             self.bind(control, Op::All(all))
@@ -219,7 +194,7 @@ impl Gallery {
             panel = panel
                 .on_mouse_move(cx.listener(|this, _, _, cx| this.wake(cx)))
                 .child(self.well(true));
-            if self.bar.is_some() {
+            if self.bar.shown() {
                 panel = panel.child(self.navigation(true))
             }
         } else {

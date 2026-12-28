@@ -1,4 +1,4 @@
-use super::layout::{HEIGHT, Item, Rect, SlideLayout, WIDTH};
+use super::layout::{Item, Rect, SlideLayout, WIDTH};
 use crate::diagrams::Picture;
 use gpui::{
     AnyElement, App, Bounds, Pixels, TextAlign, Window, canvas, div, fill, img, point, prelude::*,
@@ -18,7 +18,9 @@ impl Rect {
     }
     /// An empty element over this part of a slide `width` wide.
     pub(super) fn over(&self, width: Pixels) -> gpui::Div {
-        let k = width / px(WIDTH);
+        self.scaled(width / px(WIDTH))
+    }
+    fn scaled(&self, k: f32) -> gpui::Div {
         div()
             .absolute()
             .left(px(self.x * k))
@@ -28,18 +30,50 @@ impl Rect {
     }
 }
 
+/// Added to a slide's number for its copy in the notes window. The words there come after.
+pub(super) const COPY: usize = 1 << 32;
+
 impl SlideLayout {
+    /// Makes the bitmaps that `copy` needs at a width.
+    pub(super) fn prepare(
+        &self,
+        copy: usize,
+        width: Pixels,
+        pictures: Pictures,
+        window: &Window,
+        cx: &mut App,
+    ) {
+        let k = width / px(self.size.0) * window.scale_factor();
+        for (i, item) in self.items.iter().enumerate() {
+            if let Item::Picture { at, source, .. } = item
+                && let Some(picture) = pictures(source)
+            {
+                picture.fit((copy, i), at.w * k, cx);
+            }
+        }
+    }
+
     /// Draws the slide at any width. Lines keep the breaks they were measured with.
     pub(super) fn draw(self: &Rc<Self>, width: Pixels, pictures: Pictures) -> AnyElement {
+        self.draw_as(self.index, width, pictures)
+    }
+
+    /// Draws it as `copy`, so that one slide can be shown at two sizes.
+    pub(super) fn draw_as(
+        self: &Rc<Self>,
+        copy: usize,
+        width: Pixels,
+        pictures: Pictures,
+    ) -> AnyElement {
         let layout = self.clone();
-        let k = width / px(WIDTH);
+        let k = width / px(self.size.0);
         let mut slide = div()
             .relative()
             .flex_none()
             .w(width)
-            .h(width * (HEIGHT / WIDTH))
+            .h(px(self.size.1 * k))
             .overflow_hidden()
-            .bg(rgb(self.ground))
+            .when_some(self.ground, |d, ground| d.bg(rgb(ground)))
             .child(
                 canvas(
                     |_, _, _| (),
@@ -55,9 +89,9 @@ impl SlideLayout {
             let Some(picture) = pictures(source) else {
                 continue;
             };
-            let place = (self.index, i);
+            let place = (copy, i);
             slide = slide.child(
-                at.over(width)
+                at.scaled(k)
                     .children(
                         picture
                             .image(place)
@@ -80,7 +114,7 @@ impl SlideLayout {
     }
 
     fn paint(&self, bounds: Bounds<Pixels>, window: &mut Window, cx: &mut App) {
-        let k = bounds.size.width / px(WIDTH);
+        let k = bounds.size.width / px(self.size.0);
         for item in &self.items {
             match item {
                 Item::Fill { at, colour, radius } => {

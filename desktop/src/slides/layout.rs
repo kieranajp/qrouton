@@ -68,6 +68,8 @@ pub enum Extent {
         text: Option<f32>,
     },
     Failed(String),
+    /// A diagram that failed, kept from an audience.
+    Hidden,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
@@ -107,8 +109,10 @@ pub(super) struct Line {
 /// A slide measured once at 1280 by 720.
 pub struct SlideLayout {
     pub(super) index: usize,
+    /// The width and height it was measured at.
+    pub(super) size: (f32, f32),
     pub(super) items: Vec<Item>,
-    pub(super) ground: u32,
+    pub(super) ground: Option<u32>,
     /// The size of the type, where 1 is full size.
     pub scale: f32,
     /// Whether the end is cut off even at the smallest size.
@@ -150,6 +154,9 @@ struct Ink {
     code: u32,
     /// Whether text is at card size.
     card: bool,
+    /// The line height of body text, and the gap between two paragraphs.
+    leading: f32,
+    apart: f32,
 }
 
 impl Ink {
@@ -163,6 +170,8 @@ impl Ink {
             bullet: GREY,
             code: BLOCK,
             card: false,
+            leading: 53.,
+            apart: 26.,
         };
         match layout {
             Layout::Content => plain,
@@ -286,12 +295,13 @@ impl SlideLayout {
         }
         Self {
             index,
+            size: (WIDTH, HEIGHT),
             items,
-            ground: match slide.layout {
+            ground: Some(match slide.layout {
                 Layout::Content | Layout::Title => GROUND,
                 Layout::Statement => theme::PEACH,
                 Layout::Alt => 0x39415c,
-            },
+            }),
             scale,
             clipped: height > ROOM,
             small_diagram: m.small,
@@ -299,6 +309,83 @@ impl SlideLayout {
             videos: m.videos,
             lines: m.lines,
         }
+    }
+
+    /// The words of the notes window, `width` wide in the interface's units: a title, then the
+    /// note if one is given. Emoji are pictures, as on a slide.
+    pub(super) fn spoken(
+        index: usize,
+        title: &str,
+        note: Option<&[Block]>,
+        width: f32,
+        system: &Arc<TextSystem>,
+    ) -> Self {
+        const SCALE: f32 = 20. / 37.;
+        let mut m = Measure {
+            system: WindowTextSystem::new(system.clone()),
+            extent: &|_| Extent::Failed(words::NOT_IN_NOTES.into()),
+            k: SCALE,
+            cap: ROOM,
+            pictures: false,
+            small: false,
+            items: Vec::new(),
+            links: Vec::new(),
+            videos: Vec::new(),
+            lines: Vec::new(),
+        };
+        let ink = Ink {
+            leading: 31. / SCALE,
+            apart: 16. / SCALE,
+            ..Ink::new(Layout::Content)
+        };
+        let cell = |text: &str| {
+            let mut cell = Cell::default();
+            cell.push(text, 0..0);
+            cell
+        };
+        let (face, size, height) = match note {
+            Some(_) => (Face::Heading, 27., 33.),
+            None => (Face::Medium, 15., 21.),
+        };
+        let style = Type {
+            face,
+            size: size / SCALE,
+            height: height / SCALE,
+            ink: rgb(theme::BRIGHT).into(),
+        };
+        let mut tall = m.text(&cell(title), style, (0., 0., width), Align::Left, ink);
+        if let Some(blocks) = note {
+            tall += 16.;
+            tall += if blocks.is_empty() {
+                let quiet = Ink {
+                    text: theme::QUIET,
+                    ..ink
+                };
+                m.styled(Kind::Body, &cell(words::NO_NOTE), 0., tall, width, quiet)
+            } else {
+                m.flow(blocks, 0., tall, width, ink)
+            };
+        }
+        Self {
+            index,
+            size: (width, tall),
+            items: m.items,
+            ground: None,
+            scale: 1.,
+            clipped: false,
+            small_diagram: false,
+            links: m.links,
+            videos: m.videos,
+            lines: m.lines,
+        }
+    }
+
+    /// The pictures it draws.
+    pub(super) fn pictures(&self) -> impl Iterator<Item = &Source> {
+        self.items.iter().filter_map(|item| match item {
+            Item::Picture { source, .. } => Some(source),
+            _ => None,
+        })
     }
 
     /// Text that leaves its box, with how far it goes.
@@ -378,7 +465,7 @@ impl Measure<'_> {
             (_, Block::Text(Kind::Note, _)) if !ink.card => 44.,
             _ if ink.card => 12.,
             _ if crusted(above) => 44.,
-            (Block::Text(Kind::Body, _), Block::Text(Kind::Body, _)) => 26.,
+            (Block::Text(Kind::Body, _), Block::Text(Kind::Body, _)) => ink.apart,
             _ => 32.,
         };
         self.s(gap)
@@ -513,7 +600,7 @@ impl Measure<'_> {
             (_, Kind::Heading(3)) => (heading(38., 46.), width),
             (_, Kind::Heading(_)) => (heading(32., 42.), width),
             (_, Kind::Body) if ink.card => (plain(30., 42., body), width),
-            (_, Kind::Body) => (plain(37., 53., body), width),
+            (_, Kind::Body) => (plain(37., ink.leading, body), width),
             (_, Kind::Note) => (plain(30., 42., muted), width),
             (_, Kind::Caption) => (plain(29., 38., muted), width),
         };
@@ -817,7 +904,7 @@ impl Measure<'_> {
         let (size, height, gap) = if ink.card {
             (30., 42., 10.)
         } else {
-            (37., 53., 26.)
+            (37., ink.leading, 26.)
         };
         let style = Type {
             face: Face::Body,
@@ -1082,7 +1169,7 @@ impl Measure<'_> {
                 at.h
             }
             Extent::Failed(reason) => self.notice(&reason, alt, x, y, width),
-            Extent::Waiting => self.notice(words::LOADING, alt, x, y, width),
+            Extent::Waiting | Extent::Hidden => self.notice(words::LOADING, alt, x, y, width),
         }
     }
 
@@ -1131,6 +1218,7 @@ impl Measure<'_> {
                 let most = (self.cap - above).max(0.);
                 above + self.code(source, x, y + above, width, Some(most), 1.)
             }
+            Extent::Hidden => self.notice(words::NO_DIAGRAM, "", x, y, width),
             Extent::Waiting => self.code(source, x, y, width, Some(self.cap), 0.5),
         }
     }
@@ -1368,6 +1456,28 @@ mod tests {
         assert_eq!(layout.lines, ["Gone.", "A chart"]);
         let layout = lay("```d2\na -> b\n```", &system, &gone);
         assert_eq!(layout.lines, ["Gone.", "a -> b"]);
+    }
+
+    // GPUI's own fallback can draw an emoji in a font without colour.
+    #[test]
+    fn notes_draw_emoji_as_pictures_and_stay_inside_their_width() {
+        let (_cx, system) = system();
+        let text =
+            "Smile 🚀 at the **front row** and wait\n\n- Then say `hello` ❤️ to everyone here";
+        let blocks = super::super::deck::note(text);
+        let notes = |title, note| SlideLayout::spoken(0, title, note, 200., &system);
+        let layout = notes("A title 🚀 that wraps", Some(blocks.as_slice()));
+        let found: Vec<_> = pictures(&layout).into_iter().map(|(_, s)| s).collect();
+        let emoji = |text: &str, size| Source::Emoji(text.into(), size);
+        assert_eq!(found, [emoji("🚀", 27), emoji("🚀", 20), emoji("❤️", 20)]);
+        assert!(layout.strays().is_empty(), "{:?}", layout.strays());
+        let lines = layout.lines.len() as f32;
+        assert!(layout.size.1 > 31. * lines, "{:?}", layout.size);
+        let empty = notes("Title", Some(&[]));
+        assert_eq!(empty.lines, ["Title", words::NO_NOTE]);
+        assert_eq!(empty.size, (200., 33. + 16. + 31.));
+        let next = notes("Next 🚀", None);
+        assert_eq!(pictures(&next)[0].1, emoji("🚀", 15));
     }
 
     #[test]

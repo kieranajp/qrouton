@@ -4,7 +4,9 @@ mod host;
 mod html;
 mod layout;
 mod media;
+mod notes;
 mod pane;
+mod presentation;
 mod still;
 
 pub use deck::{Deck, Layout, Slide};
@@ -20,6 +22,7 @@ use crate::{
 };
 use gpui::{Context, EventEmitter, TextSystem, UniformListScrollHandle};
 use media::Media;
+use presentation::Presentation;
 use qrouton_rpc::v1::{Document, LineInterval, ViewportReport};
 use std::{collections::HashMap, ops::Range, rc::Rc, sync::Arc};
 
@@ -31,6 +34,10 @@ pub(crate) enum Op {
     All(bool),
     /// Plays a video on the current slide, counted from 0.
     Play(usize),
+    Present,
+    Stop,
+    /// Opens or closes the speaker notes.
+    Notes,
 }
 
 #[derive(Clone, Default, PartialEq)]
@@ -50,6 +57,8 @@ struct Tab {
     layouts: HashMap<usize, (Vec<Extent>, Rc<SlideLayout>)>,
     media: Media,
     reported: Option<ViewportReport>,
+    /// Whether it is on screen for others, who see no reasons for a failure.
+    audience: bool,
 }
 
 impl Tab {
@@ -69,12 +78,13 @@ impl Tab {
             layouts: HashMap::new(),
             media,
             reported: None,
+            audience: false,
         }
     }
 
-    /// Takes a newer copy of the document. Returns whether its text changed, and whether it
-    /// points at another line.
-    fn refresh(&mut self, doc: Arc<Document>) -> (bool, bool) {
+    /// Takes a newer copy of the document and keeps the same slide. Returns whether its text
+    /// changed, and whether it points at another line.
+    fn take(&mut self, doc: Arc<Document>) -> (bool, bool) {
         let old = std::mem::replace(&mut self.doc, doc);
         let doc = &self.doc;
         let edited = doc.text != old.text;
@@ -89,8 +99,14 @@ impl Tab {
         }
         let pointed =
             doc.line > 0 && (doc.focus != old.focus || doc.line != old.line || doc.to != old.to);
+        (edited, pointed)
+    }
+
+    /// Takes a newer copy, and goes to the line it points at.
+    fn refresh(&mut self, doc: Arc<Document>) -> (bool, bool) {
+        let (edited, pointed) = self.take(doc);
         if pointed {
-            self.at = self.deck.slide_at(doc.line as usize);
+            self.at = self.deck.slide_at(self.doc.line as usize);
             self.all = false;
         }
         (edited, pointed)
@@ -100,18 +116,27 @@ impl Tab {
         &self.deck.slides[self.at]
     }
 
+    fn extent(&self, source: &Source) -> Extent {
+        match self.media.extent(source) {
+            Extent::Failed(_) if self.audience && matches!(source, Source::Diagram(_)) => {
+                Extent::Hidden
+            }
+            extent => extent,
+        }
+    }
+
     fn layout(&mut self, index: usize, system: &Arc<TextSystem>) -> Rc<SlideLayout> {
         let sizes: Vec<_> = self.deck.slides[index]
             .sources()
             .iter()
-            .map(|source| self.media.extent(source))
+            .map(|source| self.extent(source))
             .collect();
         if let Some((known, layout)) = self.layouts.get(&index)
             && *known == sizes
         {
             return layout.clone();
         }
-        let extent = |source: &Source| self.media.extent(source);
+        let extent = |source: &Source| self.extent(source);
         let layout = Rc::new(SlideLayout::new(&self.deck, index, &extent, system));
         self.layouts.insert(index, (sizes, layout.clone()));
         layout
@@ -134,8 +159,10 @@ pub(crate) struct Slides {
     links: Arc<LinkTargets>,
     slug: String,
     tabs: HashMap<String, Tab>,
-    /// The deck on screen.
+    /// The selected deck.
     shown: Option<String>,
+    /// The talk, which holds its deck's tab while it lasts.
+    talk: Option<Presentation>,
     generation: u64,
     serial: u64,
     grid: UniformListScrollHandle,
@@ -162,7 +189,8 @@ impl View {
 impl Slides {
     pub fn new(draws: Draws, cx: &mut Context<Self>) -> Self {
         cx.on_release(|this, cx| {
-            for tab in this.tabs.values_mut() {
+            let talk = this.talk.iter_mut().map(|talk| &mut talk.tab);
+            for tab in this.tabs.values_mut().chain(talk) {
                 tab.media.clear(cx);
             }
         })
@@ -198,13 +226,18 @@ impl Slides {
         redraw(drawing, self.inputs == resized, cx);
     }
 
-    /// Takes a new snapshot. Returns whether another deck, or none, is on screen now.
+    /// Takes a new snapshot. Returns whether another deck, or none, is selected now, and whether
+    /// that ended a talk.
     pub fn reconcile(
         &mut self,
         next: &View,
         links: &Arc<LinkTargets>,
         cx: &mut Context<Self>,
-    ) -> bool {
+    ) -> (bool, bool) {
+        let ended = self.talk.as_ref().is_some_and(|talk| talk.over(next));
+        if ended {
+            self.stop(cx);
+        }
         // A cached pane would not otherwise retry the files it had no connection for.
         if self.rpc.is_some() != next.rpc.is_some() || std::mem::take(&mut self.owed) {
             cx.notify();
@@ -238,7 +271,14 @@ impl Slides {
             self.reveal = true;
             self.moved(cx);
         }
-        if let Some((id, doc)) = shown {
+        if let Some(talk) = &mut self.talk {
+            let id = talk.id.clone();
+            if connected && talk.follow(next) {
+                self.moved(cx);
+            }
+            self.drawn(&id, next.diagrams.get(&id), cx);
+        }
+        if let Some((id, doc)) = shown.filter(|(id, _)| !self.presents(id)) {
             match self.tabs.get_mut(id) {
                 Some(tab) if Arc::ptr_eq(&tab.doc, doc) => (),
                 Some(tab) if tab.doc.source == doc.source => {
@@ -261,7 +301,11 @@ impl Slides {
             }
             self.drawn(id, next.diagrams.get(id), cx);
         }
-        changed
+        (changed, ended)
+    }
+
+    fn presents(&self, id: &str) -> bool {
+        self.talk.as_ref().is_some_and(|talk| talk.id == id)
     }
 
     /// Makes controls drawn before now stale.
@@ -272,22 +316,45 @@ impl Slides {
         cx.notify();
     }
 
+    /// The deck on screen.
+    fn id(&self) -> Option<&String> {
+        let talk = self.talk.as_ref().map(|talk| &talk.id);
+        talk.or(self.shown.as_ref())
+    }
     fn tab(&self) -> Option<&Tab> {
-        self.tabs.get(self.shown.as_ref()?)
+        match &self.talk {
+            Some(talk) => Some(&talk.tab),
+            None => self.tabs.get(self.shown.as_ref()?),
+        }
     }
     fn tab_mut(&mut self) -> Option<&mut Tab> {
-        self.tabs.get_mut(self.shown.as_ref()?)
+        match &mut self.talk {
+            Some(talk) => Some(&mut talk.tab),
+            None => self.tabs.get_mut(self.shown.as_ref()?),
+        }
     }
 
     /// The deck on screen and its hash, if it has diagrams.
     pub fn diagrams(&self) -> Option<(String, String)> {
         let tab = self.tab()?;
         (!tab.deck.diagrams().is_empty())
-            .then(|| (self.shown.clone().unwrap(), tab.doc.hash.clone()))
+            .then(|| (self.id().cloned().unwrap(), tab.doc.hash.clone()))
     }
 
-    /// `live` is the deck the window shows now, which a drawing can lag behind.
+    /// `live` is the deck the window shows now, which a drawing can lag behind. A talk's keys work
+    /// whatever the window behind it shows.
     pub fn enabled(&self, live: Option<&str>, stamp: u64, op: Op) -> bool {
+        if let Some(talk) = &self.talk {
+            let (at, count) = (talk.tab.at, talk.tab.deck.slides.len());
+            return match op {
+                Op::Step(by) => at
+                    .checked_add_signed(by as isize)
+                    .is_some_and(|at| at < count),
+                Op::Choose(at) => at < count,
+                Op::Stop | Op::Notes => true,
+                Op::All(_) | Op::Play(_) | Op::Present => false,
+            };
+        }
         let Some(tab) = self
             .tab()
             .filter(|_| self.generation == stamp && self.shown.as_deref() == live)
@@ -301,7 +368,8 @@ impl Slides {
                 .checked_add_signed(by as isize)
                 .is_some_and(|at| at < count),
             Op::Choose(at) => tab.all && at < count,
-            Op::All(_) => true,
+            Op::All(_) | Op::Present => true,
+            Op::Stop | Op::Notes => false,
             Op::Play(_) => !tab.all && self.playing.is_none() && crate::capabilities::can_open(),
         }
     }
@@ -316,6 +384,7 @@ impl Slides {
 
     /// `root` is the session's folder.
     pub fn act(&mut self, op: Op, root: &str, cx: &mut Context<Self>) {
+        let talking = self.talk.is_some();
         let Some(tab) = self.tab_mut() else {
             return;
         };
@@ -324,9 +393,12 @@ impl Slides {
             Op::Step(by) => tab.at = tab.at.saturating_add_signed(by as isize),
             Op::Choose(at) => {
                 tab.at = at;
-                tab.all = false;
+                // A talk started from the grid goes back to it.
+                tab.all &= talking;
             }
             Op::All(all) => tab.all = all,
+            Op::Present => return self.present(cx),
+            Op::Stop | Op::Notes => return,
             Op::Play(index) => return self.play(index, root, cx),
         }
         if tab.at != before || !tab.all {
@@ -369,10 +441,14 @@ impl Slides {
     /// Returns the lines on screen unless they match the last report.
     fn report(&mut self) -> Option<(String, ViewportReport)> {
         let id = self.shown.clone()?;
+        let talking = self.talk.is_some();
+        if talking && !self.presents(&id) {
+            return None;
+        }
         let visible = self.visible.clone();
         let tab = self.tab_mut()?;
         let count = tab.deck.slides.len();
-        let slides = if tab.all {
+        let slides = if tab.all && !talking {
             visible.start.min(count)..visible.end.min(count)
         } else {
             tab.at..tab.at + 1
@@ -512,5 +588,31 @@ mod tests {
         assert!(plain.read_with(cx, |slides, _| slides.diagrams().is_none()));
         let drawn = open("# A\n\n---\n\n```d2\na\n```", None, cx);
         assert!(drawn.read_with(cx, |slides, _| slides.diagrams().is_some()));
+    }
+
+    // An audience would read the daemon's error and the diagram's source.
+    #[gpui::test]
+    fn a_failed_diagram_gives_its_reason_in_the_pane_and_not_on_screen(cx: &mut TestAppContext) {
+        let slides = open("```d2\na ->\n```", None, cx);
+        let lines = |slides: &mut Slides, cx: &mut Context<Slides>| {
+            let system = cx.text_system().clone();
+            let layout = slides.tab_mut().unwrap().layout(0, &system);
+            layout.lines.join(" ")
+        };
+        slides.update(cx, |slides, cx| {
+            let mut replies = crate::diagrams::Diagrams::default();
+            let failed = qrouton_rpc::v1::RenderedDiagram {
+                line: 1,
+                error: "Line 1 is unfinished.".into(),
+                ..Default::default()
+            };
+            assert!(replies.accept(failed));
+            slides.drawn("deck", Some(&replies), cx);
+            assert!(lines(slides, cx).contains("Line 1 is unfinished. a ->"));
+            slides.present(cx);
+            assert_eq!(lines(slides, cx), crate::strings::slides::NO_DIAGRAM);
+            slides.stop(cx);
+            assert!(lines(slides, cx).contains("a ->"));
+        });
     }
 }

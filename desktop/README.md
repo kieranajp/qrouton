@@ -156,8 +156,19 @@ newer file each time a slide appears. A video opens in your own player.
 Emoji and scripts the bundled fonts lack need a font on your machine.
 
 A slide with too much text shrinks to 70% at most, then its end is cut off
-and a warning appears below it. GPUI cannot present yet. Use
-`qrouton --desktop wails` for that.
+and a warning appears below it.
+
+**Present** fills the screen from the current slide. A click, Right, Space
+or Page Down moves on. Left or Page Up goes back, and Home and End go to
+the first and last slides. Move the pointer to bring the controls back.
+Escape or **Stop presenting** returns to the pane on the slide last shown.
+Edits to the deck appear while you present. A lost connection or an agent
+opening another tab does not end a talk. Closing the deck’s tab does.
+
+**Speaker notes** opens a second window with the note, the next slide and
+the time since you started. The same keys work there, and closing it leaves
+the talk running. On macOS it opens on another display if there is one. On
+Linux, drag it to the screen your audience can’t see.
 
 To check how a deck draws without opening a window, run this from `desktop/`
 on Linux. It needs Go and a GPU, and writes each slide at four widths:

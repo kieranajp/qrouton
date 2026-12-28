@@ -7,6 +7,7 @@ use crate::{
     pane::{Controls, Draws, Event, Sink, redraw, sink},
     session::{Rpc, State, View},
     ui::{self, Control},
+    viewer::Bar,
 };
 use gpui::{App, Context, EventEmitter};
 use qrouton_rpc::v1;
@@ -50,7 +51,7 @@ pub(crate) struct Gallery {
     draws: Draws,
     index: i32,
     all: bool,
-    bar: Option<gpui::Task<()>>,
+    bar: Bar,
     pending: Option<u64>,
     generation: u64,
     grid: gpui::UniformListScrollHandle,
@@ -113,7 +114,7 @@ impl Gallery {
         }
         let previous = std::mem::replace(&mut self.inputs, next);
         if !self.inputs.full {
-            self.bar = None;
+            self.bar = Bar::default();
         }
         let resized = Inputs {
             width: self.inputs.width,
@@ -344,18 +345,7 @@ impl Gallery {
     }
 
     fn wake(&mut self, cx: &mut Context<Self>) {
-        if self.bar.is_none() {
-            cx.notify()
-        }
-        self.bar = Some(cx.spawn(async move |this, cx| {
-            cx.background_executor()
-                .timer(Duration::from_millis(2500))
-                .await;
-            let _ = this.update(cx, |this, cx| {
-                this.bar = None;
-                cx.notify();
-            });
-        }));
+        self.bar.wake(|this| Some(&mut this.bar), cx);
     }
 }
 

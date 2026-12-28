@@ -1,7 +1,4 @@
-use super::{
-    Op, Slides, Source,
-    layout::{Item, SlideLayout},
-};
+use super::{Op, Slides, Source, layout::SlideLayout};
 use crate::{
     commands::{Copied, Intent},
     document::{path, short_path},
@@ -12,7 +9,9 @@ use crate::{
     ui::{self, ActionIcon, Button, Control, KeySize},
     viewer::{self, Grid, Stepper},
 };
-use gpui::{AnyElement, Context, Div, MouseButton, Pixels, Role, Window, div, prelude::*, px, rgb};
+use gpui::{
+    AnyElement, Context, Div, MouseButton, Pixels, Role, Stateful, Window, div, prelude::*, px, rgb,
+};
 use std::{collections::HashSet, ops::Range, rc::Rc};
 
 const CRUST: u32 = 0x131521;
@@ -20,7 +19,12 @@ const CRUST: u32 = 0x131521;
 impl Render for Slides {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.draws.count(|draws| draws.slides += 1);
-        self.panel(window, cx).size_full()
+        let body = if self.talk.is_some() {
+            div().child(self.stage(window, cx))
+        } else {
+            self.panel(window, cx)
+        };
+        body.child(self.watch(cx)).size_full()
     }
 }
 
@@ -40,8 +44,24 @@ impl Slides {
         } else {
             self.one(inset, window, cx)
         };
+        column().flex_1().child(
+            column()
+                .flex_1()
+                .overflow_hidden()
+                .id(format!("slides-{}", self.generation))
+                .debug_selector(|| "slides".into())
+                .role(Role::Group)
+                .aria_label(words::NAME)
+                .child(self.header(inset))
+                .child(content)
+                .child(self.footer(inset)),
+        )
+    }
+
+    /// Reports the lines on screen whenever they are painted.
+    fn watch(&self, cx: &Context<Self>) -> impl IntoElement + use<> {
         let owner = cx.weak_entity();
-        let watch = gpui::canvas(
+        gpui::canvas(
             |_, _, _| (),
             move |_, _, _, cx| {
                 let _ = owner.update(cx, |this, cx| {
@@ -52,22 +72,24 @@ impl Slides {
             },
         )
         .absolute()
-        .size_0();
-        column()
-            .flex_1()
-            .child(
-                column()
-                    .flex_1()
-                    .overflow_hidden()
-                    .id(format!("slides-{}", self.generation))
-                    .debug_selector(|| "slides".into())
-                    .role(Role::Group)
-                    .aria_label(words::NAME)
-                    .child(self.header(inset))
-                    .child(content)
-                    .child(self.footer(inset)),
-            )
-            .child(watch)
+        .size_0()
+    }
+
+    /// A slide at its place in the deck, with a name and its words for a screen reader.
+    pub(super) fn frame(&self, layout: &Rc<SlideLayout>, width: Pixels) -> Stateful<Div> {
+        let tab = self.tab().unwrap();
+        let number = tab.at + 1;
+        let pictures = |source: &Source| tab.media.picture(source);
+        div()
+            .relative()
+            .flex_none()
+            .w(width)
+            .id(format!("slide-{number}"))
+            .debug_selector(move || format!("slide-{number}"))
+            .role(Role::Image)
+            .aria_label(words::tile(number, &tab.slide().title))
+            .aria_description(layout.lines.join("\n"))
+            .child(layout.draw(width, &pictures))
     }
 
     fn header(&self, inset: f32) -> Div {
@@ -129,6 +151,8 @@ impl Slides {
             tab.deck.slides.len(),
             |control, by| self.bind(control, Op::Step(by)),
         );
+        let present =
+            Control::button("slides-present", words::PRESENT, Button::Primary).size(KeySize::Large);
         column()
             .flex_none()
             .bg(rgb(RAIL))
@@ -138,13 +162,14 @@ impl Slides {
                 row()
                     .pt(units(14.))
                     .pb(units(8.))
-                    .min_h(units(46.))
-                    .id("slides-present")
-                    .debug_selector(|| "slides-present".into())
-                    .role(Role::Label)
-                    .aria_label(words::PRESENT)
-                    .text_color(rgb(DIM))
-                    .child(words::PRESENT),
+                    .gap(units(13.))
+                    .child(self.bind(present, Op::Present))
+                    .child(
+                        div()
+                            .min_w_0()
+                            .text_color(rgb(DIM))
+                            .child(words::from(tab.at)),
+                    ),
             )
             .child(step.row(switch))
     }
@@ -152,16 +177,17 @@ impl Slides {
     /// Loads what these slides show and frees everything else.
     pub(super) fn load(&mut self, slides: Range<usize>, full: bool, cx: &mut Context<Self>) {
         let system = cx.text_system().clone();
-        let id = self.shown.clone().unwrap();
+        let id = self.id().cloned().unwrap();
+        let mut keep: HashSet<_> = self
+            .talk
+            .iter()
+            .flat_map(|talk| talk.spoken().cloned())
+            .collect();
         let tab = self.tab_mut().unwrap();
-        let mut keep = HashSet::new();
         for i in slides.clone() {
             keep.extend(tab.deck.slides[i].sources());
             let layout = tab.layout(i, &system);
-            keep.extend(layout.items.iter().filter_map(|item| match item {
-                Item::Picture { source, .. } => Some(source.clone()),
-                _ => None,
-            }));
+            keep.extend(layout.pictures().cloned());
         }
         for source in &keep {
             self.want(&id, source, full, cx);
@@ -172,30 +198,18 @@ impl Slides {
     fn one(&mut self, inset: f32, window: &Window, cx: &mut Context<Self>) -> Div {
         let id = self.shown.clone().unwrap();
         let system = cx.text_system().clone();
-        let tab = self.tab_mut().unwrap();
-        let at = tab.at;
-        let near = at.saturating_sub(1)..(at + 2).min(tab.deck.slides.len());
-        self.load(near, true, cx);
+        let at = self.tab().unwrap().at;
+        self.load(self.near(), true, cx);
         let layout = self.tab_mut().unwrap().layout(at, &system);
-        let tab = self.tab().unwrap();
         let width = pixels(window, (self.inputs.width - 2. * inset).max(1.)).floor();
-        let pictures = |source: &Source| tab.media.picture(source);
-        let frame = div()
-            .relative()
-            .flex_none()
-            .w(width)
+        let frame = self
+            .frame(&layout, width)
             .rounded(units(RADIUS))
             .shadow(vec![gpui::BoxShadow::new(
                 px(0.),
                 pixels(window, 6.),
                 rgb(CRUST).into(),
             )])
-            .id(format!("slide-{}", at + 1))
-            .debug_selector(move || format!("slide-{}", at + 1))
-            .role(Role::Image)
-            .aria_label(words::tile(at + 1, &tab.slide().title))
-            .aria_description(layout.lines.join("\n"))
-            .child(layout.draw(width, &pictures))
             .child(
                 // A link on the part that is cut off must not cover what is below.
                 div()

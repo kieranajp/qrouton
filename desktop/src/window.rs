@@ -285,6 +285,10 @@ impl Workbench {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> bool {
+        if self.presenting() && self.form_open() {
+            // The form behind the talk may have something to ask.
+            self.stop_presenting(window, cx);
+        }
         if self.confirm.is_some()
             || !self.settings_can_close(cx)
             || !self.assembly_can_close(quit, window, cx)
@@ -1241,11 +1245,17 @@ impl Render for Workbench {
             self.menu_search = None;
             self.menu_query.clear();
         }
-        let mut root = ui::surface()
-            .id(format!(
+        let id = if self.presenting() {
+            // The window behind a talk can change between a press and its release.
+            "workbench-presenting".into()
+        } else {
+            format!(
                 "workbench-{}-{}-{}",
                 self.view.epoch, self.view.selection, self.view.chrome.slug
-            ))
+            )
+        };
+        let mut root = ui::surface()
+            .id(id)
             .role(gpui::Role::Group)
             .aria_label(strings::TITLE)
             .size_full()
@@ -1318,6 +1328,11 @@ impl Render for Workbench {
         }
         self.settle_full_screen(window, cx);
         self.push(true, cx);
+        if self.presenting() {
+            return root
+                .child(layout::fill(&self.slides, window))
+                .children(self.modal(cx));
+        }
         if self.full_screen.shows(Viewer::Gallery) && !self.showing_form() {
             return root
                 .child(layout::fill(&self.gallery, window))

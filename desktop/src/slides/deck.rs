@@ -174,101 +174,114 @@ impl Draft {
     }
 }
 
+/// The blocks of a speaker note.
+pub(super) fn note(text: &str) -> Vec<Block> {
+    let last = text.lines().count().max(1);
+    let slides = split(text, 1, last).into_iter();
+    slides.flat_map(|slide| slide.blocks).collect()
+}
+
+/// Splits Markdown at its top-level breaks. `first` is its first line and `last` the document's
+/// last.
+fn split(body: &str, first: usize, last: usize) -> Vec<Slide> {
+    let starts: Vec<_> = std::iter::once(0)
+        .chain(body.match_indices('\n').map(|(i, _)| i + 1))
+        .collect();
+    let line = |byte: usize| first + starts.partition_point(|s| *s <= byte) - 1;
+    let mut slides = Vec::new();
+    let mut draft = Draft::default();
+    let mut from = 0;
+    let mut html: Option<String> = None;
+    let mut columns: Vec<Alignment> = Vec::new();
+    let mut column = 0;
+    let mut head = false;
+    // Metadata blocks stay off. With them on, a break followed by text hides
+    // everything up to the next break.
+    let options = Options::ENABLE_TABLES | Options::ENABLE_STRIKETHROUGH;
+    for (event, span) in Parser::new_ext(body, options).into_offset_iter() {
+        let top = draft.tree.top_level();
+        let tree = &mut draft.tree;
+        match event {
+            Event::Rule if top => {
+                let source = &body[from..span.start];
+                let slide = draft.finish(slides.len() + 1, source, line(from), last);
+                slides.push(slide);
+                from = body[span.start..]
+                    .find('\n')
+                    .map_or(body.len(), |n| span.start + n + 1);
+            }
+            Event::Rule => (),
+            Event::Start(Tag::HtmlBlock) => html = Some(String::new()),
+            Event::End(TagEnd::HtmlBlock) => {
+                if let Some(html) = html.take() {
+                    draft.html(&html);
+                }
+            }
+            Event::Html(part) | Event::InlineHtml(part) => match &mut html {
+                Some(html) => html.push_str(&part),
+                None => draft.html(&part),
+            },
+            Event::Start(tag) => match tag {
+                Tag::Paragraph => tree.open("p", &[]),
+                Tag::Heading { level, .. } => tree.open(&level.to_string(), &[]),
+                Tag::BlockQuote(_) => tree.open("blockquote", &[]),
+                Tag::CodeBlock(kind) => {
+                    let d2 = matches!(&kind, CodeBlockKind::Fenced(info)
+                            if info.split_whitespace().next() == Some("d2"));
+                    if d2 && top {
+                        tree.open("pre", &[("line", &line(span.start).to_string())]);
+                    } else {
+                        tree.open("pre", &[]);
+                    }
+                }
+                Tag::List(None) => tree.open("ul", &[]),
+                Tag::List(Some(n)) => tree.open("ol", &[("start", &n.to_string())]),
+                Tag::Item => tree.open("li", &[]),
+                Tag::Table(alignments) => {
+                    columns = alignments;
+                    tree.open("table", &[]);
+                }
+                Tag::TableHead | Tag::TableRow => {
+                    column = 0;
+                    head = matches!(tag, Tag::TableHead);
+                    tree.open("tr", &[]);
+                }
+                Tag::TableCell => {
+                    let align = match columns.get(column) {
+                        Some(Alignment::Right) => "right",
+                        Some(Alignment::Center) => "center",
+                        _ => "left",
+                    };
+                    column += 1;
+                    tree.open(if head { "th" } else { "td" }, &[("align", align)]);
+                }
+                Tag::Emphasis => tree.open("em", &[]),
+                Tag::Strong => tree.open("strong", &[]),
+                Tag::Strikethrough => tree.open("del", &[]),
+                Tag::Link { dest_url, .. } => tree.open("a", &[("href", &dest_url)]),
+                Tag::Image { dest_url, .. } => tree.open("img", &[("src", &dest_url)]),
+                _ => tree.open("div", &[]),
+            },
+            Event::End(_) => tree.close(),
+            Event::Text(text) => tree.text(&text),
+            Event::Code(text) => {
+                tree.open("code", &[]);
+                tree.text(&text);
+                tree.close();
+            }
+            Event::SoftBreak | Event::HardBreak => tree.line_break(),
+            _ => (),
+        }
+    }
+    let slide = draft.finish(slides.len() + 1, &body[from..], line(from), last);
+    slides.push(slide);
+    slides
+}
+
 impl Deck {
     pub fn parse(text: &str) -> Self {
         let (body, first) = body(text);
-        let starts: Vec<_> = std::iter::once(0)
-            .chain(body.match_indices('\n').map(|(i, _)| i + 1))
-            .collect();
-        let line = |byte: usize| first + starts.partition_point(|s| *s <= byte) - 1;
-        let last = text.lines().count().max(1);
-        let mut slides = Vec::new();
-        let mut draft = Draft::default();
-        let mut from = 0;
-        let mut html: Option<String> = None;
-        let mut columns: Vec<Alignment> = Vec::new();
-        let mut column = 0;
-        let mut head = false;
-        // Metadata blocks stay off. With them on, a break followed by text hides
-        // everything up to the next break.
-        let options = Options::ENABLE_TABLES | Options::ENABLE_STRIKETHROUGH;
-        for (event, span) in Parser::new_ext(body, options).into_offset_iter() {
-            let top = draft.tree.top_level();
-            let tree = &mut draft.tree;
-            match event {
-                Event::Rule if top => {
-                    let source = &body[from..span.start];
-                    let slide = draft.finish(slides.len() + 1, source, line(from), last);
-                    slides.push(slide);
-                    from = body[span.start..]
-                        .find('\n')
-                        .map_or(body.len(), |n| span.start + n + 1);
-                }
-                Event::Rule => (),
-                Event::Start(Tag::HtmlBlock) => html = Some(String::new()),
-                Event::End(TagEnd::HtmlBlock) => {
-                    if let Some(html) = html.take() {
-                        draft.html(&html);
-                    }
-                }
-                Event::Html(part) | Event::InlineHtml(part) => match &mut html {
-                    Some(html) => html.push_str(&part),
-                    None => draft.html(&part),
-                },
-                Event::Start(tag) => match tag {
-                    Tag::Paragraph => tree.open("p", &[]),
-                    Tag::Heading { level, .. } => tree.open(&level.to_string(), &[]),
-                    Tag::BlockQuote(_) => tree.open("blockquote", &[]),
-                    Tag::CodeBlock(kind) => {
-                        let d2 = matches!(&kind, CodeBlockKind::Fenced(info)
-                            if info.split_whitespace().next() == Some("d2"));
-                        if d2 && top {
-                            tree.open("pre", &[("line", &line(span.start).to_string())]);
-                        } else {
-                            tree.open("pre", &[]);
-                        }
-                    }
-                    Tag::List(None) => tree.open("ul", &[]),
-                    Tag::List(Some(n)) => tree.open("ol", &[("start", &n.to_string())]),
-                    Tag::Item => tree.open("li", &[]),
-                    Tag::Table(alignments) => {
-                        columns = alignments;
-                        tree.open("table", &[]);
-                    }
-                    Tag::TableHead | Tag::TableRow => {
-                        column = 0;
-                        head = matches!(tag, Tag::TableHead);
-                        tree.open("tr", &[]);
-                    }
-                    Tag::TableCell => {
-                        let align = match columns.get(column) {
-                            Some(Alignment::Right) => "right",
-                            Some(Alignment::Center) => "center",
-                            _ => "left",
-                        };
-                        column += 1;
-                        tree.open(if head { "th" } else { "td" }, &[("align", align)]);
-                    }
-                    Tag::Emphasis => tree.open("em", &[]),
-                    Tag::Strong => tree.open("strong", &[]),
-                    Tag::Strikethrough => tree.open("del", &[]),
-                    Tag::Link { dest_url, .. } => tree.open("a", &[("href", &dest_url)]),
-                    Tag::Image { dest_url, .. } => tree.open("img", &[("src", &dest_url)]),
-                    _ => tree.open("div", &[]),
-                },
-                Event::End(_) => tree.close(),
-                Event::Text(text) => tree.text(&text),
-                Event::Code(text) => {
-                    tree.open("code", &[]);
-                    tree.text(&text);
-                    tree.close();
-                }
-                Event::SoftBreak | Event::HardBreak => tree.line_break(),
-                _ => (),
-            }
-        }
-        let slide = draft.finish(slides.len() + 1, &body[from..], line(from), last);
-        slides.push(slide);
+        let slides = split(body, first, text.lines().count().max(1));
         Self {
             title: slides[0].title.clone(),
             slides,

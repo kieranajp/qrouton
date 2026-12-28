@@ -472,12 +472,35 @@ pub mod slides {
         "The text in this diagram is small. Use fewer boxes or split it.";
     pub const NO_REQUEST: &str = "Couldn’t request this diagram.";
     pub const NO_NOTE: &str = "No speaker note";
-    pub const PRESENT: &str = "To present, run qrouton --desktop wails.";
+    pub const PRESENT: &str = "Present";
     pub const NO_PLAYER: &str = "Couldn’t open this video.";
     pub fn page(number: usize) -> String {
         format!("Slide {number}")
     }
     pub fn tile(number: usize, title: &str) -> String {
         format!("Slide {number}, {title}")
+    }
+    pub const PRESENTING: &str = "Presenting slides";
+    pub const STOP: &str = "Stop presenting";
+    pub const NOTES: &str = "Speaker notes";
+    pub const CLOSE_NOTES: &str = "Close notes";
+    pub const ELAPSED: &str = "Time since you started";
+    pub const NEXT: &str = "Next";
+    pub const LAST: &str = "Last slide";
+    pub const NOT_A_DECK: &str = "This file is no longer a deck. Showing the last version.";
+    pub const NO_DIAGRAM: &str = "This diagram couldn’t be drawn";
+    pub const NOT_IN_NOTES: &str = "Pictures aren’t shown in notes.";
+    /// `at` counts from 0.
+    pub fn from(at: usize) -> String {
+        match at {
+            0 => "Full screen".into(),
+            _ => format!("Full screen, from slide {}", at + 1),
+        }
+    }
+    pub fn upcoming(title: &str) -> String {
+        format!("{NEXT}, {title}")
+    }
+    pub fn no_notes(reason: impl std::fmt::Display) -> String {
+        format!("Couldn’t open speaker notes. {reason}")
     }
 }

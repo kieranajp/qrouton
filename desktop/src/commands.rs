@@ -494,7 +494,8 @@ impl Workbench {
 
     pub(crate) fn command_allowed(&self, command: Shortcut) -> bool {
         match command {
-            _ if self.form_open() => false,
+            Shortcut::CloseWindow | Shortcut::Quit if self.presenting() => self.confirm.is_none(),
+            _ if self.form_open() || self.presenting() => false,
             Shortcut::CloseWindow | Shortcut::Quit => self.confirm.is_none(),
             _ if self.full_screen.shows(Viewer::Gallery) => false,
             _ if self.switching.is_some() || self.discarded_preedit || self.composing() => false,
@@ -986,7 +987,7 @@ impl Workbench {
         use Intent::*;
         match intent {
             Gallery(_, op) => self.gallery_action(op, window, cx),
-            Slides(_, op) => self.slides_action(op, cx),
+            Slides(_, op) => self.slides_action(op, window, cx),
             SessionMenu(slug) => {
                 self.popup = Some(Popup::Session(slug, None));
                 self.menu_scroll = Default::default();
@@ -1464,6 +1465,9 @@ impl Workbench {
         self.search(0, cx);
     }
     pub(crate) fn key(&mut self, e: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
+        if self.presenting_key(e, window, cx) {
+            return;
+        }
         if self.confirm.is_none() && self.form_open() {
             if self.setup.is_none() {
                 self.assembly_key(e, window, cx);

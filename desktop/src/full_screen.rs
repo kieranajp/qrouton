@@ -11,6 +11,7 @@ const REST: Duration = Duration::from_millis(if cfg!(target_os = "macos") { 1000
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) enum Viewer {
     Gallery,
+    Slides,
 }
 
 struct Sent {

@@ -558,9 +558,11 @@ Slides and the gallery are the same part with different contents: one at a time,
 | All | Grid of three, numbered, with titles | The same grid, with file names |
 | Footer action | Present, the main action | Full screen, Copy and Show file, all plain keys |
 | Full screen | A click moves on | A click does nothing |
-| The bar | Position, notes, Stop presenting | Position, Close |
+| The bar | Previous, position, next, Speaker notes, Stop presenting | Previous, position, next, Close |
 
 - The bar hides 2.5 seconds after the pointer stops and comes back when it moves. Arrow keys work whether or not it is showing.
+- Speaker notes are a second window, 520 by 720, so an audience never sees them. They show the time since Present, the slide’s title at 27 px, its note at 20, then the next slide with its title. On the last slide they say “Last slide”.
+- A problem with a slide shows in the pane or the notes. The audience sees at most a plain sentence in its place.
 - If something can’t be shown, say so in the same space and offer a way to open it. A video says “Videos open outside qrouton” with Open in your video player.
 - A diagram opened full screen uses the same bar, with zoom keys where the position goes.
 
