@@ -646,11 +646,10 @@ func (f LinkFiles) Clear() {
 	_ = os.Remove(f.Status)
 }
 
-// Remove leaves only the log. It needs the lock, whose own file goes last
-// because that lets the next holder in.
+// Remove leaves the log, and Control while an ssh may still be using it. It
+// needs the lock, whose own file goes last because that lets the next holder in.
 func (f LinkFiles) Remove() {
 	f.Clear()
-	_ = os.Remove(f.Control)
 	_ = os.Remove(f.lock)
 }
 

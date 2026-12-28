@@ -1,0 +1,545 @@
+package link
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"io"
+	"net"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strconv"
+	"strings"
+	"syscall"
+	"testing"
+	"time"
+
+	qroutonv1 "github.com/kieranajp/qrouton/internal/api/gen/qrouton/v1"
+	"github.com/kieranajp/qrouton/internal/workbench"
+	"google.golang.org/grpc"
+	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/status"
+)
+
+const wait = 20 * time.Second
+
+func eventually(t *testing.T, what string, condition func() bool) {
+	t.Helper()
+	for deadline := time.Now().Add(wait); !condition(); time.Sleep(10 * time.Millisecond) {
+		if time.Now().After(deadline) {
+			t.Fatalf("timed out waiting for %s", what)
+		}
+	}
+}
+
+// host is a machine behind a fake ssh, with a daemon that only says Hello.
+type host struct {
+	dir    string
+	daemon *grpc.Server
+	served chan error
+	stop   context.CancelFunc
+}
+
+type daemon struct {
+	qroutonv1.UnimplementedWorkbenchServiceServer
+	build   string
+	refuses bool
+}
+
+func (d daemon) Hello(context.Context, *qroutonv1.HelloRequest) (*qroutonv1.HelloResponse, error) {
+	if d.refuses {
+		return nil, status.Error(codes.FailedPrecondition, "another protocol")
+	}
+	return &qroutonv1.HelloResponse{Build: d.build}, nil
+}
+
+func newHost(t *testing.T) *host {
+	t.Helper()
+	dir, err := os.MkdirTemp("/tmp", "qrl-")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.RemoveAll(dir) })
+	h := &host{dir: dir}
+	bin, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	script := fmt.Sprintf("#!/bin/sh\nexec env %s=%q %q \"$@\"\n", fakeSSHEnvVar, dir, bin)
+	if err := os.WriteFile(filepath.Join(dir, "ssh"), []byte(script), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", dir+":"+os.Getenv("PATH"))
+	h.serves(t, daemon{build: "far-build"})
+	return h
+}
+
+func (h *host) serves(t *testing.T, d daemon) {
+	t.Helper()
+	if h.daemon != nil {
+		h.daemon.Stop()
+	}
+	listener, err := net.Listen("unix", filepath.Join(h.dir, "daemon"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	h.daemon = grpc.NewServer()
+	qroutonv1.RegisterWorkbenchServiceServer(h.daemon, d)
+	server := h.daemon
+	go func() { _ = server.Serve(listener) }()
+	t.Cleanup(server.Stop)
+}
+
+// does sets how the next sign-in or relay behaves. An empty one works.
+func (h *host) does(t *testing.T, role, what string) {
+	t.Helper()
+	next := filepath.Join(h.dir, "next")
+	if err := errors.Join(os.WriteFile(next, []byte(what), 0o600), os.Rename(next, filepath.Join(h.dir, role))); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func (h *host) runs(role string) (pids []int) {
+	body, _ := os.ReadFile(filepath.Join(h.dir, role+".pids"))
+	for _, field := range strings.Fields(string(body)) {
+		pid, _ := strconv.Atoi(field)
+		pids = append(pids, pid)
+	}
+	return pids
+}
+
+// drop kills the newest ssh, as a dead network ends one.
+func (h *host) drop(t *testing.T) {
+	t.Helper()
+	runs := h.runs("signin")
+	if err := syscall.Kill(runs[len(runs)-1], syscall.SIGKILL); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func (h *host) files(t *testing.T) workbench.LinkFiles {
+	t.Helper()
+	files, err := workbench.NewLinkFiles(Format, "forge")
+	if err != nil {
+		t.Fatal(err)
+	}
+	return files
+}
+
+// start serves a link in this process.
+func (h *host) start(t *testing.T) Starter {
+	return func(_ context.Context, files workbench.LinkFiles) error {
+		ctx, stop := context.WithCancel(context.Background())
+		served := make(chan error, 1)
+		h.served, h.stop = served, stop
+		go func() { served <- Serve(ctx, "forge", "near-build") }()
+		t.Cleanup(func() {
+			stop()
+			select {
+			case err := <-served:
+				if err != nil {
+					t.Error(err)
+				}
+				served <- nil
+			case <-time.After(wait):
+				t.Error("the link never ended")
+			}
+			for _, pid := range append(h.runs("signin"), h.runs("relay")...) {
+				if !errors.Is(syscall.Kill(pid, 0), syscall.ESRCH) {
+					t.Errorf("ssh %d outlived the link", pid)
+				}
+			}
+			if left, _ := filepath.Glob(strings.TrimSuffix(files.Data, ".grpc") + "*"); len(left) != 0 {
+				t.Errorf("the link left %q", left)
+			}
+		})
+		eventually(t, "the link to listen", func() bool { return workbench.Answered(files.Status) })
+		return nil
+	}
+}
+
+func (h *host) join(t *testing.T) *Holder {
+	t.Helper()
+	holder, err := Join(t.Context(), "forge", h.start(t))
+	if err != nil {
+		t.Fatal(err)
+	}
+	return holder
+}
+
+func send(t *testing.T, h *Holder, r Request) {
+	t.Helper()
+	if err := h.Send(r); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func until(t *testing.T, h *Holder, what string, wanted func(Event) bool) Event {
+	t.Helper()
+	for limit := time.After(wait); ; {
+		select {
+		case e, ok := <-h.Events():
+			if !ok {
+				t.Fatalf("the link went before %s", what)
+			}
+			if wanted(e) {
+				return e
+			}
+		case <-limit:
+			t.Fatalf("timed out waiting for %s", what)
+		}
+	}
+}
+
+func is(state State) func(Event) bool { return func(e Event) bool { return e.State == state } }
+
+func tried(e Event) bool { return e.Tried }
+
+// connected is a holder whose attempt has worked.
+func (h *host) connected(t *testing.T) *Holder {
+	t.Helper()
+	holder := h.join(t)
+	send(t, holder, Request{Verb: Try})
+	if e := until(t, holder, "the connection", tried); e.State != Up || e.Build != "far-build" {
+		t.Fatalf("the first attempt ended as %+v", e)
+	}
+	return holder
+}
+
+// Catches a first attempt that is retried unasked, or that gives the wrong
+// reason, which picks the headline and the exit code.
+func TestAFirstAttemptThatFailsStops(t *testing.T) {
+	for _, tc := range []struct {
+		role, does string
+		reason     Reason
+		own        bool
+	}{
+		{"signin", "refuses", Refused, false},
+		{"signin", "distrusts", HostKey, false},
+		{"signin", "unreachable", Unreachable, false},
+		{"relay", "no daemon", NoDaemon, true},
+		{"relay", "no qrouton", NotFound, true},
+		{"relay", "old qrouton", Version, true},
+		{"relay", "full", "", false},
+	} {
+		t.Run(tc.does, func(t *testing.T) {
+			h := newHost(t)
+			h.does(t, tc.role, tc.does)
+			holder := h.join(t)
+			defer holder.Close()
+			send(t, holder, Request{Verb: Try})
+			until(t, holder, "the attempt", is(Connecting))
+			if e := until(t, holder, "its end", tried); e.State != Stopped || e.Reason != tc.reason || e.Own != tc.own || e.Text == "" {
+				t.Fatalf("ended as %+v", e)
+			}
+			if tc.does == "unreachable" {
+				time.Sleep(firstRetry * 3 / 2)
+			}
+			if runs := h.runs("signin"); len(runs) != 1 {
+				t.Fatalf("ssh signed in %d times", len(runs))
+			}
+		})
+	}
+}
+
+// Catches a lost link that is not mended, a refused retry that is repeated until
+// the host blocks the address, and a stopped link that cannot be tried again.
+func TestALostLinkIsRetriedUntilItIsRefused(t *testing.T) {
+	h := newHost(t)
+	holder := h.connected(t)
+	defer holder.Close()
+	h.does(t, "signin", "unreachable")
+	h.drop(t)
+	if e := until(t, holder, "the loss", is(Retrying)); e.Reason != Lost {
+		t.Fatalf("a killed ssh is %+v", e)
+	}
+	until(t, holder, "a failed retry", func(e Event) bool { return e.State == Retrying && e.Reason == Unreachable })
+	h.does(t, "signin", "")
+	until(t, holder, "the link to come back", is(Up))
+
+	h.does(t, "signin", "refuses")
+	h.drop(t)
+	if e := until(t, holder, "the refusal", is(Stopped)); e.Reason != Refused || e.Tried {
+		t.Fatalf("a refused retry is %+v", e)
+	}
+	before := len(h.runs("signin"))
+	time.Sleep(firstRetry * 5 / 2)
+	if after := len(h.runs("signin")); after != before {
+		t.Fatalf("a refused sign-in was repeated %d times", after-before)
+	}
+	h.does(t, "signin", "")
+	send(t, holder, Request{Verb: Try})
+	until(t, holder, "a new attempt", is(Connecting))
+	until(t, holder, "the link to work again", is(Up))
+}
+
+// Catches a daemon's restart that costs a sign-in, a client left waiting on a
+// link that is down, and a daemon of another protocol retried for ever.
+func TestAMissingDaemonIsAwaitedOverTheSameSignIn(t *testing.T) {
+	h := newHost(t)
+	holder := h.connected(t)
+	defer holder.Close()
+	h.does(t, "relay", "no daemon")
+	client := func() {
+		t.Helper()
+		conn, err := net.Dial("unix", h.files(t).Data)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer conn.Close()
+		_ = conn.SetReadDeadline(time.Now().Add(wait))
+		if n, err := conn.Read(make([]byte, 1)); n != 0 || !errors.Is(err, io.EOF) {
+			t.Fatalf("a client of a link that is down read %d bytes, %v", n, err)
+		}
+	}
+	client()
+	if e := until(t, holder, "the daemon to be missed", is(Retrying)); e.Reason != NoDaemon || !e.Own {
+		t.Fatalf("a missing daemon is %+v", e)
+	}
+	client()
+	h.does(t, "relay", "")
+	until(t, holder, "the daemon's return", is(Up))
+	if runs := h.runs("signin"); len(runs) != 1 {
+		t.Fatalf("ssh signed in %d times", len(runs))
+	}
+
+	h.serves(t, daemon{refuses: true})
+	h.drop(t)
+	if e := until(t, holder, "the refusal", is(Stopped)); e.Reason != Version || e.Text != "another protocol" {
+		t.Fatalf("another protocol is %+v", e)
+	}
+}
+
+// Catches one client too many, which sshd refuses, taking the others down.
+func TestARefusedClientLeavesTheLinkUp(t *testing.T) {
+	h := newHost(t)
+	holder := h.connected(t)
+	defer holder.Close()
+	h.does(t, "relay", "full")
+	conn, err := net.Dial("unix", h.files(t).Data)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer conn.Close()
+	if e := until(t, holder, "ssh's words", func(e Event) bool { return e.Kind != KindState || e.State != Up }); !strings.Contains(string(e.Output), "refused by peer") {
+		t.Fatalf("got %+v", e)
+	}
+	_, _ = conn.Read(make([]byte, 1))
+	send(t, holder, Request{Verb: Try})
+	if e := until(t, holder, "a refused check", tried); e.State == Up || !strings.Contains(e.Text, "refused by peer") {
+		t.Fatalf("a check that was refused says %+v", e)
+	}
+	other := h.join(t)
+	defer other.Close()
+	if e := until(t, other, "the state", func(Event) bool { return true }); e.State != Up {
+		t.Fatalf("the link is %+v", e)
+	}
+}
+
+// Catches a check of a link that is up reporting a version since replaced.
+func TestTryingAnUpLinkAsksTheDaemonAgain(t *testing.T) {
+	h := newHost(t)
+	holder := h.connected(t)
+	defer holder.Close()
+	h.serves(t, daemon{build: "next-build"})
+	send(t, holder, Request{Verb: Try})
+	if e := until(t, holder, "the answer", tried); e.State != Up || e.Build != "next-build" || len(h.runs("signin")) != 1 {
+		t.Fatalf("got %+v after %d sign-ins", e, len(h.runs("signin")))
+	}
+}
+
+// Catches a Try now that waits behind an attempt that can ask nobody, an
+// automatic attempt that asks, and a failure that ends the retries of others.
+func TestTryNowReplacesAnAutomaticAttempt(t *testing.T) {
+	h := newHost(t)
+	holder := h.connected(t)
+	defer holder.Close()
+	h.does(t, "signin", "hangs")
+	h.drop(t)
+	eventually(t, "the automatic attempt", func() bool { return len(h.runs("signin")) == 2 })
+	h.does(t, "signin", "unreachable")
+	send(t, holder, Request{Verb: Try})
+	if e := until(t, holder, "its end", tried); e.State != Retrying || e.Reason != Unreachable {
+		t.Fatalf("a failed Try now ended as %+v", e)
+	}
+	h.does(t, "signin", "asks")
+	send(t, holder, Request{Verb: Try, Ask: true})
+	q := until(t, holder, "the question", func(e Event) bool { return e.Kind == KindQuestion })
+	if q.Question != "me@forge's password: " {
+		t.Fatalf("asked %q", q.Question)
+	}
+	send(t, holder, Request{Verb: Answer, ID: q.ID + 1, Text: "wrong"})
+	send(t, holder, Request{Verb: Answer, ID: q.ID, Text: "sesame"})
+	until(t, holder, "the connection", is(Up))
+}
+
+// Catches a holder given the outcome of an attempt that somebody else made.
+func TestEachHolderGetsItsOwnAttempt(t *testing.T) {
+	h := newHost(t)
+	h.does(t, "signin", "asks")
+	person, script := h.join(t), h.join(t)
+	defer person.Close()
+	defer script.Close()
+	send(t, person, Request{Verb: Try, Ask: true})
+	q := until(t, person, "the question", func(e Event) bool { return e.Kind == KindQuestion })
+	send(t, script, Request{Verb: Try})
+	send(t, person, Request{Verb: Answer, ID: q.ID, Text: "wrong"})
+	if e := until(t, person, "the refusal", tried); e.Reason != Refused {
+		t.Fatalf("a wrong password is %+v", e)
+	}
+	if e := until(t, script, "its own attempt", tried); e.Reason != Refused {
+		t.Fatalf("the second attempt ended as %+v", e)
+	}
+	if runs := h.runs("signin"); len(runs) != 2 {
+		t.Fatalf("two holders made %d attempts", len(runs))
+	}
+}
+
+// Catches a link nobody joined, because its starter died, living for ever.
+func TestALinkThatNobodyJoinsEnds(t *testing.T) {
+	previous := joinWait
+	joinWait = 100 * time.Millisecond
+	t.Cleanup(func() { joinWait = previous })
+	h := newHost(t)
+	served := make(chan error, 1)
+	go func() { served <- Serve(t.Context(), "forge", "") }()
+	select {
+	case err := <-served:
+		if err != nil {
+			t.Fatal(err)
+		}
+	case <-time.After(wait):
+		t.Fatal("the link waited for ever")
+	}
+	if _, err := os.Lstat(h.files(t).Data); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("it left its socket: %v", err)
+	}
+}
+
+// Catches a logout that leaves ssh behind, and a holder that never learns of it.
+func TestALinkToldToEndTakesEverythingWithIt(t *testing.T) {
+	h := newHost(t)
+	holder := h.connected(t)
+	defer holder.Close()
+	h.stop()
+	for limit := time.After(wait); ; {
+		select {
+		case _, ok := <-holder.Events():
+			if !ok {
+				return
+			}
+		case <-limit:
+			t.Fatal("the holder was not told")
+		}
+	}
+}
+
+// Catches files of a killed link that stop another from ever starting.
+func TestAKilledLinksFilesAreReplaced(t *testing.T) {
+	h := newHost(t)
+	files := h.files(t)
+	for _, path := range []string{files.Data, files.Status, files.Control} {
+		left, err := net.ListenUnix("unix", &net.UnixAddr{Name: path, Net: "unix"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		left.SetUnlinkOnClose(false)
+		_ = left.Close()
+	}
+	h.connected(t).Close()
+}
+
+// Catches a link that outlives its last holder, until some later limit.
+func TestALinkEndsWithItsLastHolder(t *testing.T) {
+	h := newHost(t)
+	first, last := h.connected(t), h.join(t)
+	first.Close()
+	if e := until(t, last, "the state", is(Up)); e.Socket == "" {
+		t.Fatalf("got %+v", e)
+	}
+	last.Close()
+	select {
+	case err := <-h.served:
+		h.served <- err
+	case <-time.After(joinWait / 2):
+		t.Fatal("the link is still there")
+	}
+}
+
+// Catches a sign-in that a killed link left behind, which would stay open for
+// as long as the host does.
+func TestALinkEndsTheSignInOfAKilledOne(t *testing.T) {
+	h := newHost(t)
+	files := h.files(t)
+	orphan := exec.Command("ssh", "-N", "-S", files.Control)
+	if err := orphan.Start(); err != nil {
+		t.Fatal(err)
+	}
+	ended := make(chan struct{})
+	go func() { _ = orphan.Wait(); close(ended) }()
+	t.Cleanup(func() { _ = orphan.Process.Kill() })
+	eventually(t, "the orphan to share", func() bool { return workbench.Answered(files.Control) })
+	h.join(t).Close()
+	select {
+	case <-ended:
+	case <-time.After(wait):
+		t.Fatal("it is still signed in")
+	}
+}
+
+// Catches a Try now that spends its one chance to ask on a sign-in that died
+// unnoticed, as one does while a laptop sleeps.
+func TestTryNowSignsInAgainWhenTheOldSignInHasDied(t *testing.T) {
+	h := newHost(t)
+	holder := h.connected(t)
+	defer holder.Close()
+	h.does(t, "signin", "asks")
+	h.does(t, "relay", "freezes")
+	relays := len(h.runs("relay"))
+	send(t, holder, Request{Verb: Try, Ask: true})
+	eventually(t, "the attempt", func() bool { return len(h.runs("relay")) > relays })
+	h.does(t, "relay", "")
+	h.drop(t)
+	q := until(t, holder, "the question", func(e Event) bool { return e.Kind == KindQuestion })
+	send(t, holder, Request{Verb: Answer, ID: q.ID, Text: "sesame"})
+	if e := until(t, holder, "the outcome", tried); e.State != Up {
+		t.Fatalf("the try ended as %+v", e)
+	}
+}
+
+// Catches a script that hangs behind a prompt somebody has walked away from.
+func TestAHolderDoesNotWaitForSomebodyElsesAnswerForEver(t *testing.T) {
+	previous := quietLimit
+	quietLimit = time.Second
+	t.Cleanup(func() { quietLimit = previous })
+	h := newHost(t)
+	h.does(t, "signin", "asks")
+	person, script := h.join(t), h.join(t)
+	defer person.Close()
+	defer script.Close()
+	send(t, person, Request{Verb: Try, Ask: true})
+	q := until(t, person, "the question", func(e Event) bool { return e.Kind == KindQuestion })
+	send(t, script, Request{Verb: Try})
+	if e := until(t, script, "an end to the wait", tried); e.State != Stopped || !e.Own || !strings.Contains(e.Text, "waiting for an answer") {
+		t.Fatalf("the wait ended as %+v", e)
+	}
+	send(t, person, Request{Verb: Answer, ID: q.ID, Text: "sesame"})
+	until(t, person, "the connection", is(Up))
+}
+
+// Catches a holder suspended by its shell filling memory, or missing the news
+// that follows ssh's words.
+func TestAStalledHolderLosesOnlyOutput(t *testing.T) {
+	near, far := net.Pipe()
+	defer far.Close()
+	m := newMember(near)
+	defer m.close()
+	for range 100 {
+		m.send(Event{Kind: KindOutput, Output: make([]byte, outputKept/10)})
+	}
+	m.send(Event{Kind: KindState, State: Stopped})
+	if len(m.queue) != 11 || m.queue[10].State != Stopped {
+		t.Fatalf("%d messages are waiting", len(m.queue))
+	}
+}

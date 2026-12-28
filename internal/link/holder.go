@@ -39,10 +39,10 @@ func Join(ctx context.Context, host string, start Starter) (*Holder, error) {
 		}
 		files.Clear()
 		if err := start(ctx, files); err != nil {
-			files.Remove()
 			if ctx.Err() != nil {
 				_ = os.Remove(files.Log)
 			}
+			files.Remove()
 			return err
 		}
 		h, err = join(ctx, files)

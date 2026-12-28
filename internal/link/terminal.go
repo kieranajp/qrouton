@@ -22,30 +22,27 @@ const (
 type Terminal struct{ File *os.File }
 
 // Ask prints question and reads a line, with echo off unless it is yes or no.
-// It leaves the terminal as it was, whether or not it is answered.
+// It leaves the terminal as it was, whether or not it is answered. It waits
+// while in the background, where touching the terminal would suspend it.
 func (t *Terminal) Ask(ctx context.Context, out io.Writer, question string) (string, error) {
 	fd := int(t.File.Fd())
-	before, err := unix.IoctlGetTermios(fd, readTermios)
-	if err != nil {
-		return "", err
-	}
-	during := *before
-	hidden := !yesOrNo(question)
-	if hidden {
-		during.Lflag &^= unix.ECHO | unix.ECHONL
-	}
 	continued := make(chan os.Signal, 1)
 	signal.Notify(continued, syscall.SIGCONT)
 	defer signal.Stop(continued)
-	defer func() { _ = unix.IoctlSetTermios(fd, flushTermios, before) }()
-	if err := unix.IoctlSetTermios(fd, flushTermios, &during); err != nil {
-		return "", err
-	}
-	_, _ = io.WriteString(out, question)
-	if hidden {
-		// Nothing echoes the user's own.
-		defer func() { _, _ = io.WriteString(out, "\n") }()
-	}
+
+	hidden := !yesOrNo(question)
+	var before *unix.Termios
+	asked := false
+	defer func() {
+		if !asked || !foreground(fd) {
+			return
+		}
+		if hidden {
+			// Nothing echoed the user's own.
+			_, _ = io.WriteString(out, "\n")
+		}
+		_ = unix.IoctlSetTermios(fd, flushTermios, before)
+	}()
 
 	var line []byte
 	for buffer := make([]byte, lineSize); ; {
@@ -54,11 +51,30 @@ func (t *Terminal) Ask(ctx context.Context, out io.Writer, question string) (str
 			return "", ctx.Err()
 		case <-continued:
 			// The shell put echo back on while this was suspended.
-			if err := unix.IoctlSetTermios(fd, flushTermios, &during); err != nil {
+			asked = false
+		default:
+		}
+		if !foreground(fd) {
+			asked = false
+			time.Sleep(terminalPoll)
+			continue
+		}
+		if !asked {
+			settings, err := unix.IoctlGetTermios(fd, readTermios)
+			if err != nil {
 				return "", err
 			}
+			if before == nil {
+				before = new(*settings)
+			}
+			if hidden {
+				settings.Lflag &^= unix.ECHO | unix.ECHONL
+			}
+			if err := unix.IoctlSetTermios(fd, flushTermios, settings); err != nil {
+				return "", err
+			}
+			asked, line = true, nil
 			_, _ = io.WriteString(out, question)
-		default:
 		}
 		ready, err := readable(fd)
 		if err != nil {
@@ -79,6 +95,11 @@ func (t *Terminal) Ask(ctx context.Context, out io.Writer, question string) (str
 			return strings.TrimRight(string(line), "\r\n"), nil
 		}
 	}
+}
+
+func foreground(fd int) bool {
+	group, err := unix.IoctlGetInt(fd, unix.TIOCGPGRP)
+	return err != nil || group == unix.Getpgrp()
 }
 
 func yesOrNo(question string) bool {

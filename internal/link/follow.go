@@ -52,7 +52,8 @@ func (f Follower) Follow(ctx context.Context, h *Holder) error {
 			asking.end()
 			continue
 		}
-		if first && e.State != Up {
+		// A check asks even a link that is up, whose daemon may have changed.
+		if first && (f.Check || e.State != Up) {
 			trying = true
 			if err := h.Send(Request{Verb: Try, Ask: f.Terminal != nil}); err != nil {
 				return ErrEnded
@@ -60,7 +61,7 @@ func (f Follower) Follow(ctx context.Context, h *Holder) error {
 			continue
 		}
 		// Until this holder's own attempt ends, a failure is somebody else's.
-		if trying && !e.Tried && e.State != Up {
+		if trying && !e.Tried && (f.Check || e.State != Up) {
 			continue
 		}
 		trying = false

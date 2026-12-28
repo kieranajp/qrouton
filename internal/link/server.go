@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"math/rand/v2"
 	"net"
@@ -16,10 +17,14 @@ import (
 	"github.com/kieranajp/qrouton/internal/workbench"
 )
 
-const (
-	joinWait   = 10 * time.Second
+var (
+	// joinWait is how long a link that nobody holds waits for its starter.
+	joinWait = 10 * time.Second
+	// quietLimit bounds everything that is not waiting for a person.
 	quietLimit = 30 * time.Second
+)
 
+const (
 	firstRetry  = time.Second
 	lastRetry   = 30 * time.Second
 	retryGrowth = 1.6
@@ -42,7 +47,7 @@ type server struct {
 	// wasUp says that a failure is a loss, to be mended without being asked.
 	wasUp   bool
 	running *attempt
-	waiting []try
+	waiting []*try
 	retry   *time.Timer
 	delay   time.Duration
 	asked   *question
@@ -61,7 +66,7 @@ type try struct {
 }
 
 type attempt struct {
-	try
+	*try
 	cancel context.CancelFunc
 }
 
@@ -81,17 +86,19 @@ func Serve(ctx context.Context, host, build string) error {
 	if err != nil {
 		return err
 	}
-	data, err := net.Listen("unix", files.Data)
-	if err != nil {
-		return err
-	}
-	defer data.Close()
-	// Last, because a holder takes it as the sign that all of this is ready.
+	// First, so that of two links racing to start only one touches the rest. A
+	// holder is not greeted until all of it is ready.
 	status, err := net.Listen("unix", files.Status)
 	if err != nil {
 		return err
 	}
 	defer status.Close()
+	remote.EndOrphan(ctx, host, files.Control)
+	data, err := net.Listen("unix", files.Data)
+	if err != nil {
+		return err
+	}
+	defer data.Close()
 
 	s := &server{
 		host: host, build: build, files: files,
@@ -147,7 +154,7 @@ func (s *server) loop() {
 			f()
 		case <-s.retry.C:
 			if s.state.State == Retrying && s.running == nil {
-				s.start(try{})
+				s.start(&try{})
 			}
 		}
 	}
@@ -201,7 +208,7 @@ func (s *server) everyone() []*member {
 func (s *server) handle(m *member, r Request) {
 	switch r.Verb {
 	case Try:
-		s.wantAttempt(try{member: m, ask: r.Ask})
+		s.wantAttempt(&try{member: m, ask: r.Ask})
 	case Cancel:
 		s.withdraw(m)
 	case Answer:
@@ -212,22 +219,38 @@ func (s *server) handle(m *member, r Request) {
 	}
 }
 
-func (s *server) wantAttempt(t try) {
-	if s.state.State == Up {
-		s.tell(t.member)
-		return
-	}
+func (s *server) wantAttempt(t *try) {
 	s.withdraw(t.member)
 	s.waiting = append(s.waiting, t)
 	if s.running != nil && s.running.member == nil {
 		s.running.cancel()
 	}
+	s.limitWait(t)
 	s.next()
+}
+
+func (s *server) limitWait(t *try) {
+	time.AfterFunc(quietLimit, func() { s.post(func() { s.giveUp(t) }) })
+}
+
+// giveUp ends the wait of a try that is behind a question nobody has answered.
+func (s *server) giveUp(t *try) {
+	place := slices.Index(s.waiting, t)
+	if place < 0 {
+		return
+	}
+	if s.asked == nil {
+		s.limitWait(t)
+		return
+	}
+	s.waiting = slices.Delete(s.waiting, place, place+1)
+	busy := failure{text: fmt.Sprintf(busyFormat, s.host), own: true}
+	s.answer(t.member, busy.event(Stopped))
 }
 
 // withdraw ends the attempt that m asked for, or its place in the queue.
 func (s *server) withdraw(m *member) {
-	s.waiting = slices.DeleteFunc(s.waiting, func(t try) bool { return t.member == m })
+	s.waiting = slices.DeleteFunc(s.waiting, func(t *try) bool { return t.member == m })
 	if s.running != nil && s.running.member == m {
 		s.running.cancel()
 	}
@@ -242,7 +265,7 @@ func (s *server) next() {
 	s.start(t)
 }
 
-func (s *server) start(t try) {
+func (s *server) start(t *try) {
 	s.retry.Stop()
 	ctx, cancel := context.WithCancel(context.Background())
 	a := &attempt{try: t, cancel: cancel}
@@ -260,6 +283,9 @@ func (s *server) start(t try) {
 }
 
 func (s *server) finish(a *attempt, shared *remote.Shared, build string, failed *failure, cancelled bool) {
+	if shared != nil && shared != s.shared {
+		go s.watch(shared)
+	}
 	s.running, s.shared = nil, shared
 	if failed == nil {
 		s.wasUp, s.delay = true, firstRetry
@@ -269,34 +295,34 @@ func (s *server) finish(a *attempt, shared *remote.Shared, build string, failed 
 			s.tell(t.member)
 		}
 		s.waiting = nil
-		go s.watch(shared)
 		return
 	}
-	if cancelled {
-		s.rest()
-	} else {
+	switch {
+	case cancelled && !s.wasUp:
+		s.drop()
+		s.answer(a.member, Event{State: Stopped})
+		if len(s.waiting) == 0 {
+			s.set(Event{State: Stopped})
+		}
+		s.next()
+		return
+	case cancelled:
+		s.schedule()
+	case s.state.State == Up && failed.reason == "":
+		// Such as one session too many, which costs nobody else theirs.
+		s.answer(a.member, failed.event(Retrying))
+		s.next()
+		return
+	default:
 		s.fail(failed)
 	}
 	s.tell(a.member)
 	s.next()
 }
 
-// rest is where a cancelled attempt leaves the link. What failed before it, if
-// anything did, still stands.
-func (s *server) rest() {
-	if s.wasUp {
-		s.schedule()
-		return
-	}
-	s.drop()
-	if len(s.waiting) == 0 {
-		s.set(Event{State: Stopped})
-	}
-}
-
 // fail keeps a sign-in that still works, since the daemon may only be restarting.
 func (s *server) fail(f *failure) {
-	e := Event{State: Retrying, Build: f.build, Reason: f.reason, Text: f.text, Own: f.own}
+	e := f.event(Retrying)
 	if s.wasUp && !f.reason.final() {
 		s.set(e)
 		s.schedule()
@@ -346,14 +372,14 @@ func (s *server) set(e Event) {
 	}
 }
 
-// tell gives a holder the outcome of the attempt it asked for.
-func (s *server) tell(m *member) {
-	if m == nil {
-		return
+// tell gives a holder the state as the outcome of the attempt it asked for.
+func (s *server) tell(m *member) { s.answer(m, s.state) }
+
+func (s *server) answer(m *member, e Event) {
+	if m != nil {
+		e.Kind, e.Socket, e.Tried = KindState, s.files.Data, true
+		m.send(e)
 	}
-	e := s.state
-	e.Tried = true
-	m.send(e)
 }
 
 // Write passes on what ssh prints. It must not wait for the loop, which may be
@@ -429,8 +455,8 @@ func (s *server) leave() {
 		}
 		<-s.over
 	}
-	s.files.Remove()
 	_ = os.Remove(s.files.Log)
+	s.files.Remove()
 }
 
 // carry joins one client to the daemon. While the link is down it closes the

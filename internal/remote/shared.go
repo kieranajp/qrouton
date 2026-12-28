@@ -47,7 +47,6 @@ func SignIn(ctx context.Context, host, control, asker string, said io.Writer) (*
 	if !Named(host) {
 		return nil, ErrNoHost
 	}
-	endOrphan(ctx, host, control)
 	// ssh will not share over a socket that a killed one left behind.
 	if err := os.Remove(control); err != nil && !errors.Is(err, os.ErrNotExist) {
 		return nil, err
@@ -79,14 +78,15 @@ func SignIn(ctx context.Context, host, control, asker string, said io.Writer) (*
 	return s, nil
 }
 
-// endOrphan ends an ssh whose qrouton was killed, which nothing else ever would.
-func endOrphan(ctx context.Context, host, control string) {
-	if !workbench.Answered(control) {
-		return
+// EndOrphan ends an ssh left sharing at control by a qrouton that was killed,
+// which nothing else would.
+func EndOrphan(ctx context.Context, host, control string) {
+	if workbench.Answered(control) {
+		ctx, cancel := context.WithTimeout(ctx, stopGrace)
+		defer cancel()
+		_ = exec.CommandContext(ctx, "ssh", "-S", control, "-O", "exit", "--", host).Run()
 	}
-	ctx, cancel := context.WithTimeout(ctx, stopGrace)
-	defer cancel()
-	_ = exec.CommandContext(ctx, "ssh", "-S", control, "-O", "exit", "--", host).Run()
+	_ = os.Remove(control)
 }
 
 func (s *Shared) await(ctx context.Context) error {

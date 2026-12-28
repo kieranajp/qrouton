@@ -613,6 +613,34 @@ func TestConnectAsksAtTheTerminalAndKeepsTheAnswer(t *testing.T) {
 	<-u.ended
 }
 
+// Catches a connect in the background suspended by its own prompt, where no
+// kill would reach it.
+func TestConnectInTheBackgroundCanBeEnded(t *testing.T) {
+	f := newConnector(t)
+	if err := os.Remove(f.path("known")); err != nil {
+		t.Fatal(err)
+	}
+	shell := exec.Command("sh", "-c", `set -m; "$0" connect "$1" & echo $! > "$2"; wait`, f.ports.bin, farHost, f.path("background"))
+	terminal, err := pty.Start(shell)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ended := make(chan struct{})
+	go func() { _, _ = io.Copy(io.Discard, terminal) }()
+	go func() { _ = shell.Wait(); close(ended) }()
+	t.Cleanup(func() { _ = shell.Process.Kill(); <-ended; _ = terminal.Close() })
+	eventually(t, "ssh", func() bool { return len(f.pids("sshs")) == 1 })
+	time.Sleep(500 * time.Millisecond)
+	connect := f.pids("background")[0]
+	t.Cleanup(func() { _ = syscall.Kill(connect, syscall.SIGKILL) })
+	signalAll(t, syscall.SIGTERM, []int{connect})
+	select {
+	case <-ended:
+	case <-time.After(processWait):
+		t.Fatal("it is still there")
+	}
+}
+
 // Catches a question passed to somebody else once the holder it was put to has
 // gone, and one left standing for a window that has cancelled.
 func TestConnectWithdrawsItsQuestions(t *testing.T) {
