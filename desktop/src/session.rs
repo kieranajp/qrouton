@@ -904,7 +904,7 @@ async fn run(
                         Some(tokio::time::Instant::now() + Duration::from_millis(BACKOFF[retries]));
                     retries += 1;
                 }
-                session.view.status = State::Error(strings::connection_error(&error));
+                session.view.status = State::Error(error.message().to_owned());
             }
         }
         loop {
@@ -941,7 +941,7 @@ impl View {
         match result {
             Ok(value) => Ok(Some(value)),
             Err(error) if !qrouton_rpc::transient(&error) => {
-                self.notice = Some(strings::connection_error(&error));
+                self.notice = Some(error.message().to_owned());
                 Ok(None)
             }
             Err(error) => Err(error),
