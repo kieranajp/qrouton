@@ -941,7 +941,7 @@ async fn run(
                         Some(host) if retry_at.is_some() => {
                             strings::link_down(host, true, error.message())
                         }
-                        _ => strings::connection_error(&error, machine),
+                        _ => error.message().to_owned(),
                     })
                 });
             }
@@ -991,7 +991,7 @@ impl View {
         match result {
             Ok(value) => Ok(Some(value)),
             Err(error) if !qrouton_rpc::transient(&error) => {
-                self.notice = Some(strings::connection_error(&error, &self.machine));
+                self.notice = Some(error.message().to_owned());
                 Ok(None)
             }
             Err(error) => Err(error),

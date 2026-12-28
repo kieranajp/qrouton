@@ -1,4 +1,9 @@
+import { readFileSync } from "node:fs";
 import { expect, test } from "@playwright/test";
+
+const shared = JSON.parse(
+  readFileSync(new URL("../../../markdown/testdata/slide-decks.json", import.meta.url), "utf8"),
+);
 
 const deck = `---
 marp: true
@@ -77,4 +82,19 @@ test("marp slide contract: sections, directives, scoped theme, media, d2 spans, 
   expect(sanitized.html).toContain('<div class="cols">');
   expect(sanitized.html).not.toContain("onclick");
   expect(sanitized.html).not.toContain("flex: 2");
+});
+
+// GPUI reads the same decks with its own parser. A new Marp release that splits
+// or names a slide differently must show up here.
+test("the shared decks split into the slides GPUI shows, apart from the listed differences", async ({ page }) => {
+  const layouts = ["title", "statement", "alt"];
+  await page.goto("/tests/slide-contract.html");
+  for (const { name, text, slides, marp } of shared) {
+    const rendered = await page.evaluate((source) => window.deck(source), text);
+    expect(rendered.children, name).toHaveLength(marp?.count ?? slides.length);
+    if (marp && !marp.layouts) continue;
+    const found = rendered.children.map(({ classes }) => layouts.find((layout) => classes.includes(layout)) ?? "content");
+    expect(found, name).toEqual(marp?.layouts ?? slides.map((slide) => slide.layout));
+    expect(rendered.comments, name).toEqual(slides.map((slide) => slide.notes));
+  }
 });

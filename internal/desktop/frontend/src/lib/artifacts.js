@@ -11,6 +11,7 @@ const KINDS = {
   [ARTIFACT_KINDS.AUDIT]: { tone: "var(--artifact-audit)", short: "AUDT", long: "AUDIT" },
   [ARTIFACT_KINDS.TODO]: { tone: "var(--artifact-todo)", short: "TODO", long: "TODO" },
   [ARTIFACT_KINDS.NOTE]: { tone: "var(--artifact-note)", short: "NOTE", long: "NOTE" },
+  [ARTIFACT_KINDS.SLIDES]: { tone: "var(--artifact-note)", short: "DECK", long: "SLIDES" },
   [ARTIFACT_KINDS.EXPLAINER]: { tone: "var(--artifact-explainer)", short: "EXPL", long: "EXPLAINER" },
 };
 

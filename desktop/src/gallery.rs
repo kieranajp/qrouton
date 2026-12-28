@@ -1,4 +1,4 @@
-mod files;
+pub(crate) mod files;
 pub(crate) mod media;
 mod viewer;
 
@@ -7,6 +7,7 @@ use crate::{
     pane::{Controls, Draws, Event, Sink, redraw, sink},
     session::{Rpc, State, View},
     ui::{self, Control},
+    viewer::Bar,
 };
 use gpui::{App, Context, EventEmitter};
 use qrouton_rpc::v1;
@@ -50,7 +51,7 @@ pub(crate) struct Gallery {
     draws: Draws,
     index: i32,
     all: bool,
-    bar: Option<gpui::Task<()>>,
+    bar: Bar,
     pending: Option<u64>,
     generation: u64,
     grid: gpui::UniformListScrollHandle,
@@ -113,7 +114,7 @@ impl Gallery {
         }
         let previous = std::mem::replace(&mut self.inputs, next);
         if !self.inputs.full {
-            self.bar = None;
+            self.bar = Bar::default();
         }
         let resized = Inputs {
             width: self.inputs.width,
@@ -344,18 +345,7 @@ impl Gallery {
     }
 
     fn wake(&mut self, cx: &mut Context<Self>) {
-        if self.bar.is_none() {
-            cx.notify()
-        }
-        self.bar = Some(cx.spawn(async move |this, cx| {
-            cx.background_executor()
-                .timer(Duration::from_millis(2500))
-                .await;
-            let _ = this.update(cx, |this, cx| {
-                this.bar = None;
-                cx.notify();
-            });
-        }));
+        self.bar.wake(|this| Some(&mut this.bar), cx);
     }
 }
 
@@ -364,6 +354,7 @@ fn gallery_fullscreen_wakes_on_motion_preserves_rapid_steps_and_discards_closed_
     cx: &mut gpui::TestAppContext,
 ) {
     use crate::{
+        full_screen::Viewer,
         session::{Mode, channels},
         window::{Keyboard, Workbench},
     };
@@ -433,8 +424,10 @@ fn gallery_fullscreen_wakes_on_motion_preserves_rapid_steps_and_discards_closed_
     draw(cx);
     assert!(cx.debug_bounds("gallery-bar").is_some());
     cx.simulate_keystrokes("escape");
-    assert!(!root.read_with(cx, |w, _| w.gallery_full.is_some()
-        || w.keyboard == Keyboard::Gallery));
+    assert!(
+        !root.read_with(cx, |w, _| w.full_screen.shows(Viewer::Gallery)
+            || w.keyboard == Keyboard::Gallery)
+    );
     sender.send_modify(|v| Arc::make_mut(v).gallery_reply = Some((pending, false)));
     cx.run_until_parked();
     assert_eq!(gallery.read_with(cx, |g, _| g.index), 1);
@@ -456,6 +449,7 @@ mod tests {
     use super::*;
     use crate::{
         commands::Popup,
+        full_screen::Viewer,
         session::{ChoiceResult, Mode, channels},
         terminal::{Size, Terminal},
         window::{DrawCounts, Workbench},
@@ -546,7 +540,7 @@ mod tests {
             });
             cx.run_until_parked();
         }
-        fn enter_full_screen(&self, cx: &mut VisualTestContext) {
+        fn picture(&self, cx: &mut VisualTestContext) {
             self.gallery.update(cx, |g, _| {
                 let frame = image::Frame::new(image::RgbaImage::new(8, 4));
                 g.images.insert(
@@ -557,6 +551,9 @@ mod tests {
                     },
                 );
             });
+        }
+        fn enter_full_screen(&self, cx: &mut VisualTestContext) {
+            self.picture(cx);
             self.run(Op::Full, cx);
             assert!(self.gallery.read_with(cx, |g, _| g.inputs.full));
         }
@@ -678,7 +675,37 @@ mod tests {
         });
         let close = cx.debug_bounds("gallery-close").unwrap().center();
         cx.simulate_click(close, Default::default());
-        assert!(f.root.read_with(cx, |w, _| w.gallery_full.is_none()));
+        assert!(
+            f.root
+                .read_with(cx, |w, _| !w.full_screen.shows(Viewer::Gallery))
+        );
+    }
+
+    // The late change would leave the window in full screen with nothing to undo it.
+    #[gpui::test]
+    fn leaving_full_screen_restores_the_window_when_the_native_change_is_late(
+        cx: &mut TestAppContext,
+    ) {
+        let (f, cx) = Fixture::open(cx);
+        f.picture(cx);
+        let run =
+            |w: &mut Workbench, op, window: &mut gpui::Window, cx: &mut Context<Workbench>| {
+                let generation = w.gallery.read(cx).generation;
+                w.run(Intent::Gallery(generation, op), window, cx)
+            };
+        f.root.update_in(cx, |w, window, cx| {
+            run(w, Op::Full, window, cx);
+            assert!(window.is_fullscreen());
+            // The test window answers at once, so this takes the answer back.
+            window.toggle_fullscreen();
+            run(w, Op::Leave, window, cx);
+            assert!(!window.is_fullscreen());
+        });
+        cx.run_until_parked();
+        assert!(!cx.update(|window, _| window.is_fullscreen()));
+        cx.update(|window, _| window.toggle_fullscreen());
+        cx.run_until_parked();
+        assert!(!cx.update(|window, _| window.is_fullscreen()));
     }
 
     #[gpui::test]

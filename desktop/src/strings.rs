@@ -17,16 +17,6 @@ pub const CLOSED: &str = "The workbench closed the connection.";
 pub const WINDOW_ERROR: &str = "Couldn’t open the Qrouton window";
 pub const RUNTIME_ERROR: &str = "Couldn’t start the session worker";
 
-pub fn connection_error(error: &tonic::Status, machine: &Machine) -> String {
-    // The advice is about this computer, where a remote window's daemon is not.
-    if error.message() == NO_DAEMON || machine.here().is_none() {
-        return error.message().into();
-    }
-    format!(
-        "{} Check the workbench or use qrouton --desktop wails.",
-        error.message()
-    )
-}
 pub const WRITE_FAILED: &str = "Input failed. Check terminal control before typing again.";
 pub const QUEUE_FULL: &str = "The terminal input queue is full. Input was not sent.";
 pub const CANCELLED: &str = "The terminal changed. Some input may not have reached it.";
@@ -44,19 +34,18 @@ pub fn exit(code: i32) -> String {
 
 pub const NO_DASHBOARD: &str = "The workbench did not provide a session list.";
 pub const READY_ERROR: &str = "Couldn’t acknowledge this window to the launcher.";
-pub fn unsupported(machine: &Machine) -> &'static str {
-    if machine.here().is_some() {
-        "This tab is available in Wails. Run qrouton --desktop wails to open it."
-    } else {
-        "This window cannot show it yet."
-    }
-}
 /// Names the machine that a repair is for, where it is not this one.
 pub fn repair(hint: String, machine: &Machine) -> String {
     match machine.host() {
         Some(host) => format!("{hint} Do this on {host}."),
         None => hint,
     }
+}
+pub const UNSUPPORTED: &str = "This version of Qrouton can’t show this tab.";
+pub const NO_DOCUMENT: &str = "The workbench did not send this document.";
+pub const SETTINGS_CLOSED: &str = "Reconnect to the workbench to open Settings.";
+pub fn document_error(error: &str) -> String {
+    format!("Couldn’t open this document. {error}")
 }
 pub const BAD_LAUNCHER: &str = "Couldn’t verify the local Qrouton launcher or endpoint.";
 pub const NO_DAEMON: &str = "No workbench found. Start qrouton --desktop gpui and retry.";
@@ -520,21 +509,61 @@ pub(crate) mod prefs {
     pub const STICKER_ERROR: &str =
         "Give this sticker a meaning and a unique colour and symbol combination.";
 }
+pub mod slides {
+    pub const NAME: &str = "Slides";
+    pub const VIDEO: &str = "Videos open outside qrouton";
+    pub const PLAY: &str = "Open in your video player";
+    pub const FOREIGN: &str = "This can’t be shown on a slide.";
+    pub const LOADING: &str = "Loading…";
+    pub const REMOTE: &str = "Pictures from the web aren’t loaded. Save this one beside the deck.";
+    pub const OUTSIDE: &str = "Use a path that starts from the deck’s folder.";
+    pub const OUTSIDE_SVG: &str = "This drawing uses another file, which isn’t loaded.";
+    pub const TOO_LONG: &str = "This slide is too long. The end is cut off.";
+    pub const SMALL_DIAGRAM: &str =
+        "The text in this diagram is small. Use fewer boxes or split it.";
+    pub const NO_REQUEST: &str = "Couldn’t request this diagram.";
+    pub const NO_NOTE: &str = "No speaker note";
+    pub const PRESENT: &str = "Present";
+    pub const NO_PLAYER: &str = "Couldn’t open this video.";
+    pub fn page(number: usize) -> String {
+        format!("Slide {number}")
+    }
+    pub fn tile(number: usize, title: &str) -> String {
+        format!("Slide {number}, {title}")
+    }
+    pub const PRESENTING: &str = "Presenting slides";
+    pub const STOP: &str = "Stop presenting";
+    pub const NOTES: &str = "Speaker notes";
+    pub const CLOSE_NOTES: &str = "Close notes";
+    pub const ELAPSED: &str = "Time since you started";
+    pub const NEXT: &str = "Next";
+    pub const LAST: &str = "Last slide";
+    pub const NOT_A_DECK: &str = "This file is no longer a deck. Showing the last version.";
+    pub const NO_DIAGRAM: &str = "This diagram couldn’t be drawn";
+    pub const NOT_IN_NOTES: &str = "Pictures aren’t shown in notes.";
+    /// `at` counts from 0.
+    pub fn from(at: usize) -> String {
+        match at {
+            0 => "Full screen".into(),
+            _ => format!("Full screen, from slide {}", at + 1),
+        }
+    }
+    pub fn upcoming(title: &str) -> String {
+        format!("{NEXT}, {title}")
+    }
+    pub fn no_notes(reason: impl std::fmt::Display) -> String {
+        format!("Couldn’t open speaker notes. {reason}")
+    }
+}
 
-// Catches a remote window whose advice, followed here, changes the wrong machine.
+// Catches a repair followed on this computer when it is the host that needs it.
 #[test]
-fn advice_in_a_remote_window_is_about_its_host() {
-    let (here, away) = (Machine::default(), Machine::away("forge"));
-    assert!(unsupported(&here).contains("qrouton --desktop"));
-    assert!(!unsupported(&away).contains("qrouton"));
-    let error = tonic::Status::unavailable("gone");
-    assert!(connection_error(&error, &here).contains("qrouton --desktop"));
-    assert_eq!(connection_error(&error, &away), "gone");
+fn a_repair_in_a_remote_window_names_its_host() {
     let status = qrouton_rpc::v1::GitHubStatus {
         state: "signed-out".into(),
         ..Default::default()
     };
-    let hint = |machine| prefs::github_repair(&status, prefs::CLI, machine).1;
-    assert!(hint(&away).ends_with("Do this on forge."));
-    assert!(!hint(&here).contains("Do this on"));
+    let hint = |machine: Machine| prefs::github_repair(&status, prefs::CLI, &machine).1;
+    assert!(hint(Machine::away("forge")).ends_with("Do this on forge."));
+    assert!(!hint(Machine::default()).contains("Do this on"));
 }

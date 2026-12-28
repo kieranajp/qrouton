@@ -10,7 +10,9 @@ const (
 	modeRPILabel       = "RPI"
 
 	KindNote = "NOTE"
-	untitled = "Untitled"
+	// KindSlides lists a deck that no other kind claims.
+	KindSlides = "SLIDES"
+	untitled   = "Untitled"
 
 	repoSeparator  = "/"
 	fieldSeparator = " "

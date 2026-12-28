@@ -154,6 +154,27 @@ pub(crate) struct Sheet<'a> {
     pub connected: bool,
 }
 
+impl Sheet<'_> {
+    /// What a click on a link does, and the tooltip that says so.
+    pub fn link(&self, page: &Page, url: &str) -> (Intent, String) {
+        let path = listed_link(self.source, url, |path| self.links.has(path));
+        let (action, label) = if let Some(path) = path {
+            (Intent::Open(path), "Open document")
+        } else {
+            let copied = matches!(self.copied, Some(Copied::Link(address)) if address == url);
+            (
+                Intent::CopyAddress(page.clone(), url.to_owned()),
+                if copied {
+                    "Copied"
+                } else {
+                    "Copy link address"
+                },
+            )
+        };
+        (action, format!("{label} · {url}"))
+    }
+}
+
 /// Lets the owner add behaviour to a cell, and an element that covers its row.
 pub(crate) type Decorate<'a> = &'a dyn Fn(Div, &Rc<Cell>, &Layout) -> (Div, Option<AnyElement>);
 
@@ -269,25 +290,17 @@ pub(crate) fn page_row(
         let mut links = Vec::new();
         let mut icons = Vec::new();
         for (range, url) in &cell.links {
-            let path = listed_link(sheet.source, url, |path| sheet.links.has(path));
-            let open = path.is_some();
-            let label = if let Some(path) = path {
-                let icon = sheet.links.icon(&path);
+            let (action, tip) = sheet.link(&page, url);
+            let open = matches!(action, Intent::Open(_));
+            if let Intent::Open(path) = &action {
+                let icon = sheet.links.icon(path);
                 let start = range.end - cell.text[range.clone()].trim_start().len();
                 if start < range.end {
                     icons.push((start, icon));
                 }
-                actions.push(Intent::Open(path));
-                "Open document"
-            } else {
-                actions.push(Intent::CopyAddress(page.clone(), url.clone()));
-                if matches!(sheet.copied, Some(Copied::Link(address)) if address == url) {
-                    "Copied"
-                } else {
-                    "Copy link address"
-                }
-            };
-            tips.push((range.clone(), format!("{label} · {url}")));
+            }
+            actions.push(action);
+            tips.push((range.clone(), tip));
             links.push((
                 range.clone(),
                 HighlightStyle {

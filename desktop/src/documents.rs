@@ -52,7 +52,7 @@ pub(crate) fn document_groups<'a>(
         groups[document_type(&doc.kind, &doc.id)].1.push(doc);
     }
     for (heading, rows) in &mut groups {
-        if heading == "Notes" {
+        if matches!(heading.as_str(), "Slides" | "Notes") {
             rows.sort_by_key(|doc| std::cmp::Reverse(doc.at.map(|at| (at.seconds, at.nanos))));
         } else {
             rows.sort_by_key(|doc| {
@@ -333,4 +333,32 @@ fn review_order_is_numeric_even_when_older_and_stable_for_ties_and_missing_ids()
             .collect::<Vec<_>>(),
         ["7", "5", "4", "8", "0", "2"]
     );
+}
+
+#[test]
+fn decks_have_a_group_and_a_mark_of_their_own_before_notes() {
+    let docs = [("NOTE", 9), ("SLIDES", 1), ("SPEC", 3), ("SLIDES", 5)].map(|(kind, seconds)| {
+        SessionDocument {
+            kind: kind.into(),
+            at: Some(prost_types::Timestamp { seconds, nanos: 0 }),
+            ..Default::default()
+        }
+    });
+    let groups: Vec<_> = document_groups(&docs)
+        .into_iter()
+        .map(|(heading, rows)| {
+            (
+                heading,
+                rows.iter().map(|d| d.at.unwrap().seconds).collect(),
+            )
+        })
+        .collect();
+    let expected = [
+        ("Specs", vec![3]),
+        ("Slides", vec![5, 1]),
+        ("Notes", vec![9]),
+    ];
+    assert_eq!(groups, expected.map(|(name, rows)| (name.to_owned(), rows)));
+    assert!(matches!(TabIcon::document("SLIDES", ""), TabIcon::Slides));
+    assert!(matches!(TabIcon::document("NOTE", ""), TabIcon::Note));
 }

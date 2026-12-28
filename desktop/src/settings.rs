@@ -60,7 +60,7 @@ impl Workbench {
         let Some(rpc) = self.view.rpc.clone().filter(|_| {
             self.view.mode == Mode::Normal && matches!(self.view.status, State::Connected)
         }) else {
-            self.warning = Some("For settings, run qrouton --desktop wails.".into());
+            self.warning = Some(strings::SETTINGS_CLOSED.into());
             cx.notify();
             return;
         };
