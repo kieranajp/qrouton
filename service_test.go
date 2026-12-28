@@ -8,6 +8,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"syscall"
 	"testing"
@@ -432,8 +433,19 @@ func TestServiceTakesOverOnlyAnIdleDaemon(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Setenv("QR_WHO", "terminal")
-	if out := h.succeeds(t, possessEnableName); !strings.Contains(out, serviceEnabledText) || strings.Contains(out, serviceLaterText) {
-		t.Fatalf("enable = %q", out)
+	notes, err := os.Create(filepath.Join(t.TempDir(), "notes"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	terminal := os.Stderr
+	os.Stderr = notes
+	out, err := h.run(possessEnableName)
+	os.Stderr = terminal
+	if err != nil || !strings.Contains(out, serviceEnabledText) || strings.Contains(out, serviceLaterText) {
+		t.Fatalf("enable = %q, %v", out, err)
+	}
+	if said, _ := os.ReadFile(notes.Name()); strings.Contains(string(said), ticketLostNotice) {
+		t.Fatal("a ticket that arrived was reported lost")
 	}
 	next := serving(t)
 	if !next.Managed || next.Socket == first.Socket {
@@ -503,48 +515,91 @@ func TestServiceThatFailsToTakeOverLeavesTheDaemonServing(t *testing.T) {
 	}
 }
 
-// Catches a ticket that is lost in a move without a word to the launcher.
+// Catches a ticket that is lost in a move without a word to the launcher, and a
+// loss from an earlier move reported again.
 func TestServiceMoveSaysWhenATicketIsLost(t *testing.T) {
 	if !service.Supported {
 		t.Skip("no systemd here")
 	}
-	d, _ := presented(t, launch.WorkbenchSpec{})
-	if _, err := workbench.OpenTicket(t.Context(), d.ports.spec.Socket, "https://linear.app/issue/LIF-2841", ""); err != nil {
-		t.Fatal(err)
-	}
-	// The start is over once a daemon that takes no tickets has published.
-	dir := t.TempDir()
-	began, over := filepath.Join(dir, "began"), filepath.Join(dir, "over")
-	fake := filepath.Join(dir, "systemctl")
-	script := fmt.Sprintf("#!/bin/sh\n[ \"$2\" = start ] || exit 0\ntouch %q\nwhile [ ! -e %q ]; do sleep 0.05; done\n", began, over)
-	if err := os.WriteFile(fake, []byte(script), 0o755); err != nil {
-		t.Fatal(err)
-	}
-	t.Setenv(service.FakeSystemctlEnvVar, fake)
-	answered := make(chan workbench.LaunchAnswer, 1)
-	go func() {
-		answer, _ := d.launched(workbench.LaunchRequest{Build: d.build, Env: os.Environ(), Interactive: true, Move: true})
-		answered <- answer
-	}()
-	eventually(t, "the service to start", func() bool { _, err := os.Stat(began); return err == nil })
-	serveOldDaemon(t)
-	if err := os.WriteFile(over, nil, 0o644); err != nil {
-		t.Fatal(err)
-	}
-	if answer := <-answered; !answer.Replaced || !slices.Contains(answer.Notes, ticketLostNotice) {
-		t.Fatalf("the launch got %+v", answer)
+	for _, waiting := range []bool{true, false} {
+		t.Run(fmt.Sprintf("a ticket waiting %v", waiting), func(t *testing.T) {
+			d, _ := presented(t, launch.WorkbenchSpec{})
+			if waiting {
+				if _, err := workbench.OpenTicket(t.Context(), d.ports.spec.Socket, "https://linear.app/issue/LIF-2841", ""); err != nil {
+					t.Fatal(err)
+				}
+			} else {
+				d.ticketLost = true
+			}
+			// The start is over once a daemon that takes no tickets has published.
+			dir := t.TempDir()
+			began, over := filepath.Join(dir, "began"), filepath.Join(dir, "over")
+			fake := filepath.Join(dir, "systemctl")
+			script := fmt.Sprintf("#!/bin/sh\n[ \"$2\" = start ] || exit 0\ntouch %q\nwhile [ ! -e %q ]; do sleep 0.05; done\n", began, over)
+			if err := os.WriteFile(fake, []byte(script), 0o755); err != nil {
+				t.Fatal(err)
+			}
+			t.Setenv(service.FakeSystemctlEnvVar, fake)
+			answered := make(chan workbench.LaunchAnswer, 1)
+			go func() {
+				answer, _ := d.launched(workbench.LaunchRequest{Build: d.build, Env: os.Environ(), Interactive: true, Move: true})
+				answered <- answer
+			}()
+			eventually(t, "the service to start", func() bool { _, err := os.Stat(began); return err == nil })
+			serveOldDaemon(t)
+			if err := os.WriteFile(over, nil, 0o644); err != nil {
+				t.Fatal(err)
+			}
+			if answer := <-answered; !answer.Replaced || slices.Contains(answer.Notes, ticketLostNotice) != waiting {
+				t.Fatalf("the launch got %+v", answer)
+			}
+		})
 	}
 }
 
-// Catches a daemon that crashes while stopping being brought back by systemd.
-func TestStopCancelsTheRestartOfADaemonThatCrashedStopping(t *testing.T) {
-	h, s := newManagedHost(t)
-	h.succeeds(t, possessEnableName)
-	s.set(func() { s.restartAfter = time.Hour })
-	h.dies(t, syscall.SIGKILL)
-	eventually(t, "systemd to be done with the daemon", func() bool { return serviceEnded(t.Context()) })
-	if state, err := service.Query(t.Context()); err != nil || state.Moving() || state.Running() {
-		t.Fatalf("the service is %+v, %v", state, err)
+// Catches a daemon that crashes while stopping being brought back by systemd,
+// even by one too slow to say that it is about to, or one already back.
+func TestStopKeepsDownADaemonThatCrashesStopping(t *testing.T) {
+	for name, lay := range map[string]func(s *systemd){
+		"about to restart":  func(s *systemd) { s.restartAfter = time.Hour },
+		"already restarted": func(s *systemd) { s.restartAfter = time.Millisecond },
+		"slow to answer":    func(s *systemd) { s.restartAfter, s.mute = time.Second, 1 },
+	} {
+		t.Run(name, func(t *testing.T) {
+			h, s := newManagedHost(t)
+			// An agent that will not go leaves the daemon time to crash.
+			up := filepath.Join(h.records, "up")
+			stubborn := h.tool(t, "stubborn", fmt.Sprintf("trap '' HUP INT TERM\necho $$ > %q\nfor i in $(seq 40); do sleep 1; done", up))
+			h.save(t, &config.Config{Root: h.root, Welcomed: true, Launch: map[string][]string{"codex": {stubborn}}})
+			h.succeeds(t, possessEnableName)
+			d := serving(t)
+			h.runAgent(t, h.window(t, d.Socket))
+			eventually(t, "the agent to start", func() bool { body, _ := os.ReadFile(up); return len(body) > 0 })
+			t.Cleanup(func() {
+				body, _ := os.ReadFile(up)
+				if pid, err := strconv.Atoi(strings.TrimSpace(string(body))); err == nil {
+					_ = syscall.Kill(pid, syscall.SIGKILL)
+				}
+			})
+			pid := h.pid(t)
+			crashed := make(chan error, 1)
+			go func() {
+				for workbench.Answered(d.GRPC) {
+					time.Sleep(time.Millisecond)
+				}
+				s.set(func() { lay(s) })
+				crashed <- syscall.Kill(pid, syscall.SIGKILL)
+			}()
+			out, err := h.run(possessStopName, "--"+forceFlag)
+			if killed := <-crashed; err != nil || killed != nil || !strings.Contains(out, stoppedText) {
+				t.Fatalf("stop = %q, %v, with the daemon killed %v", out, err, killed)
+			}
+			time.Sleep(1500 * time.Millisecond)
+			state, err := service.Query(t.Context())
+			if d, _ := workbench.Look(); err != nil || state.Moving() || state.Running() || d.Socket != "" || !workbench.MarkedStopped() {
+				t.Fatalf("after the stop the service is %+v, %v, with %+v serving", state, err, d)
+			}
+		})
 	}
 }
 

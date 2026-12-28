@@ -425,18 +425,24 @@ func possessStop(c *cli.Context) error {
 		answer, err := workbench.Stop(c.Context, discovery.Socket, c.Bool(forceFlag))
 		switch {
 		case errors.Is(err, workbench.ErrWorkbenchUnreachable):
-			return err
+			// systemd is about to bring back one that crashed as it was asked.
+			if !discovery.Managed || workbench.Answered(discovery.Socket) {
+				return err
+			}
 		case err != nil:
 			return errTooOldToStop
 		case answer.Refused != "":
 			return errStopBusy
 		}
-		// The control socket goes last, once every agent has. A systemctl start
-		// does nothing until systemd has seen a managed daemon exit.
-		for deadline := time.Now().Add(stoppingWait); workbench.Answered(discovery.Socket) || workbench.Answered(discovery.GRPC) ||
-			discovery.Managed && !serviceEnded(c.Context); time.Sleep(closingInterval) {
+		// The control socket goes last, once every agent has.
+		for deadline := time.Now().Add(stoppingWait); workbench.Answered(discovery.Socket) || workbench.Answered(discovery.GRPC); time.Sleep(closingInterval) {
 			if time.Now().After(deadline) {
 				return errors.Join(fmt.Errorf("%w: %s", errStillStopping, log), workbench.MarkStopped())
+			}
+		}
+		if discovery.Managed {
+			if err := endService(c.Context); err != nil {
+				return errors.Join(err, workbench.MarkStopped())
 			}
 		}
 		// Last, since any daemon that published until now took it away.

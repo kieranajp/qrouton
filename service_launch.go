@@ -98,18 +98,17 @@ func serviceFailure(state service.State, err error) error {
 	return fmt.Errorf("%w: %s; %s", errServiceDown, reason, serviceLogHint)
 }
 
-// serviceEnded reports whether systemd has seen the last of a daemon told to
-// stop, and cancels the restart it plans if that daemon crashed on its way out.
-func serviceEnded(ctx context.Context) bool {
-	state, err := service.Query(ctx)
-	if err != nil || !state.Ours() {
-		return true
+// endService has systemd see out a daemon that has closed its sockets. Until it
+// does, systemctl start does nothing, and a daemon that crashed on its way out is
+// brought back too soon for a look to be sure of catching it.
+func endService(ctx context.Context) error {
+	limited, cancel := context.WithTimeout(ctx, serviceWait)
+	defer cancel()
+	state, err := service.Query(limited)
+	if errors.Is(err, service.ErrNoManager) || err == nil && state.Owner != service.OwnerQrouton && !state.Masked {
+		return nil
 	}
-	if state.Restarting() {
-		_ = service.Stop(ctx)
-		return false
-	}
-	return !state.Running() && !state.Moving()
+	return unsettled(ctx, service.Stop(limited))
 }
 
 // serviceServes reports whether the service would run bin as this launch means
