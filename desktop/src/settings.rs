@@ -492,6 +492,10 @@ impl Settings {
         }
         cx.notify();
     }
+    /// Whether the daemon's files are on this computer.
+    fn here(&self) -> bool {
+        self.rpc.machine.here().is_some()
+    }
     fn writable(&self) -> bool {
         self.rpc.active() && !self.recovery.reload_required
     }
@@ -860,7 +864,7 @@ impl Settings {
         );
     }
     fn open_config(&mut self, cx: &mut Context<Self>) {
-        if !self.writable() {
+        if !self.here() || !self.writable() {
             return;
         }
         request(
@@ -883,7 +887,7 @@ impl Settings {
         );
     }
     fn install_linear(&mut self, cx: &mut Context<Self>) {
-        if !self.writable() || self.installing || self.recovery.pending.is_some() {
+        if !self.here() || !self.writable() || self.installing || self.recovery.pending.is_some() {
             return;
         }
         self.installing = true;
@@ -1038,5 +1042,74 @@ mod tests {
         let mut draft = base.clone();
         draft.editor = "code {path}".into();
         assert!(merge(fresh, base, draft).is_err());
+    }
+
+    // Catches a Settings window that opens, picks or installs something on this
+    // computer for a daemon that is on another.
+    #[gpui::test]
+    fn remote_settings_have_no_control_that_acts_here(cx: &mut gpui::TestAppContext) {
+        use crate::{machine::Machine, session, session::View};
+        let runtime = tokio::runtime::Runtime::new().unwrap();
+        for (machine, here) in [(Machine::default(), true), (Machine::away("forge"), false)] {
+            let endpoint = std::path::PathBuf::new().into();
+            let (commands, _, _task) = session::channels(endpoint, Mode::Normal);
+            let mut view = View {
+                status: State::Connected,
+                rpc: Some(Rpc::away(&runtime, machine.clone())),
+                machine,
+                ..Default::default()
+            };
+            view.chrome.slug = "first".into();
+            let (_sender, updates) = tokio::sync::watch::channel(std::sync::Arc::new(view));
+            let (root, main) =
+                cx.add_window_view(|window, cx| Workbench::new(commands, updates, window, cx));
+            root.update_in(main, |w, window, cx| w.open_settings(window, cx));
+            main.run_until_parked();
+            let handle = root.read_with(main, |w, _| w.settings.unwrap());
+            let settings = handle.root(main).unwrap();
+            let cx = &mut gpui::VisualTestContext::from_window(handle.into(), main);
+            // A request has nowhere to go, so sending one leaves its failure behind.
+            let spoke = |cx: &mut gpui::VisualTestContext| {
+                for _ in 0..40 {
+                    std::thread::sleep(std::time::Duration::from_millis(10));
+                    cx.run_until_parked();
+                    if settings.update(cx, |s, _| !std::mem::take(&mut s.message).is_empty()) {
+                        return true;
+                    }
+                }
+                false
+            };
+            assert!(spoke(cx), "the first load is still going");
+            settings.update(cx, |s, cx| {
+                s.recovery.pending = None;
+                s.profiles = Some(v1::ProfilesView {
+                    can_choose_folder: true,
+                    ..Default::default()
+                });
+                let view = v1::SettingsView {
+                    linear: Some(Default::default()),
+                    ..Default::default()
+                };
+                s.form = Some(Form::new(view, cx));
+                assert_eq!(s.picker().is_some(), here);
+                let root = s.form.as_ref().unwrap().root.clone();
+                assert_eq!(s.choose(&root, CHOOSE).is_some(), here);
+                s.page = Page::Connections;
+                cx.notify();
+            });
+            cx.run_until_parked();
+            cx.update(|window, cx| window.draw(cx).clear(cx));
+            assert!(cx.debug_bounds("add-owner").is_some());
+            for control in ["open-config", "show-linear", "linear"] {
+                assert_eq!(cx.debug_bounds(control).is_some(), here, "{control}");
+            }
+            settings.update(cx, |s, cx| {
+                s.install_linear(cx);
+                assert_eq!(s.installing, here);
+                s.installing = false;
+                s.open_config(cx);
+            });
+            assert_eq!(spoke(cx), here);
+        }
     }
 }

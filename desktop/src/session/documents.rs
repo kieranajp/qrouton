@@ -328,7 +328,7 @@ impl Documents {
             Ok(document) => self.update(view, id, document),
             Err(error) => {
                 view.document_errors
-                    .insert(id, strings::connection_error(&error));
+                    .insert(id, strings::connection_error(&error, &view.machine));
             }
         }
         true

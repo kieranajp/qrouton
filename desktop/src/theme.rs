@@ -483,6 +483,7 @@ pub enum Icon {
     Restore,
     Close,
     More,
+    Machine,
 }
 pub fn icon(kind: Icon, color: u32) -> Svg {
     let path = match kind {
@@ -537,6 +538,7 @@ pub fn icon(kind: Icon, color: u32) -> Svg {
         Icon::Find => "M10.5 10.5l3 3M11.5 7a4.5 4.5 0 1 1-9 0 4.5 4.5 0 0 1 9 0",
         Icon::Split => "M2 2.5h12v11H2zM8 2.5v11",
         Icon::More => "M3 8h.5M7.75 8h.5M12.5 8h.5",
+        Icon::Machine => "M2.5 3h11v4h-11zM2.5 9h11v4h-11zM5 5h.1M5 11h.1",
     };
     svg().data(format!(r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16" width="16" height="16"><path d="{path}" fill="none" stroke="white" stroke-width="1.35" stroke-linecap="round" stroke-linejoin="round"/></svg>"#).as_bytes()).size(units(ICON_SIZE)).flex_none().text_color(rgb(color))
 }

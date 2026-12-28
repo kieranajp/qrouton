@@ -389,6 +389,7 @@ printf '%s' "$QROUTON_GPUI_REPLACE.next.grpc"
 	if err := os.WriteFile(filepath.Join(dir, appName), []byte(resolver), 0700); err != nil {
 		t.Fatal(err)
 	}
+	t.Run("remote", func(t *testing.T) { gpuiRemote(t, ctx, binary) })
 	const settings = "settings_preserves_cross_page_drafts_and_close_focus_while_managing_profiles_and_targeting_login"
 	// The first-run and Settings fixtures write the same disposable config.
 	var result bytes.Buffer
@@ -398,7 +399,7 @@ printf '%s' "$QROUTON_GPUI_REPLACE.next.grpc"
 	if err := accounts.Run(); err != nil {
 		t.Fatal(err)
 	}
-	tests := exec.CommandContext(ctx, client, "--format", "pretty", "--skip", settings)
+	tests := exec.CommandContext(ctx, client, "--format", "pretty", "--skip", settings, "--skip", gpuiRemotePrefix)
 	tests.Env = append(os.Environ(), "QROUTON_GPUI_SOCKET="+path)
 	for _, name := range []string{"OTHER", "SCALE", "VANISHED", "TERMINALS", "IDLE", "HANDOFF", "FOCUS", "RETRY", "REPLACE", "NEXT"} {
 		endpoint := gpuiDaemon(t, ctx)
@@ -456,8 +457,60 @@ printf '%s' "$QROUTON_GPUI_REPLACE.next.grpc"
 			t.Errorf("GPUI integration case did not pass: %s", name)
 		}
 	}
-	if !regexp.MustCompile(`(?m)^test result: ok\. [1-9][0-9]* passed; 0 failed; 0 ignored; 0 measured; 1 filtered out;`).Match(result.Bytes()) {
+	if !regexp.MustCompile(`(?m)^test result: ok\. [1-9][0-9]* passed; 0 failed; 0 ignored; 0 measured; 3 filtered out;`).Match(result.Bytes()) {
 		t.Fatal("missing or skipped GPUI integration tests")
+	}
+}
+
+const gpuiRemotePrefix = "remote_window_"
+
+// gpuiRemote runs the client against a far side behind the real ssh. Its cleanup
+// catches a hold or an ssh that outlives its window, however the window ends.
+func gpuiRemote(t *testing.T, ctx context.Context, binary string) {
+	needsSession(t)
+	f := newConnector(t)
+	f.start(t)
+	link, err := workbench.NewLinkFiles(1, farHost)
+	if err != nil {
+		t.Fatal(err)
+	}
+	dir, err := os.MkdirTemp(filepath.Dir(binary), "remote-")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.RemoveAll(dir) })
+	client := filepath.Join(dir, gpuiName)
+	if err := os.Link(binary, client); err != nil {
+		t.Fatal(err)
+	}
+	launcher := "#!/bin/sh\n[ \"$1\" = " + connectName + " ] || { echo \"$*\" >> \"$0.wrong\"; exit 1; }\nexec " + strconv.Quote(f.ports.bin) + " \"$@\"\n"
+	if err := os.WriteFile(filepath.Join(dir, appName), []byte(launcher), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	start := func(name string) (*exec.Cmd, *lockedBuffer) {
+		cmd, out := exec.CommandContext(ctx, client, "--format", "pretty", "--nocapture", "--exact", name), &lockedBuffer{}
+		cmd.Env = append(os.Environ(), "QROUTON_GPUI_REMOTE="+link.Data, "QROUTON_GPUI_SSHS="+f.path("sshs"))
+		cmd.Stdout, cmd.Stderr = out, out
+		if err := cmd.Start(); err != nil {
+			t.Fatal(err)
+		}
+		return cmd, out
+	}
+	const resumes = gpuiRemotePrefix + "resumes_the_same_terminal_after_its_ssh_dies"
+	cmd, out := start(resumes)
+	if err := cmd.Wait(); err != nil || !strings.Contains(out.String(), "test result: ok. 1 passed") {
+		t.Fatalf("%s: %v\n%s", resumes, err, out)
+	}
+	f.nothingLeft(t)
+	cmd, out = start(gpuiRemotePrefix + "waits_to_be_killed")
+	eventually(t, "a window to hold the link", func() bool { return strings.Contains(out.String(), "\nholding") })
+	if err := cmd.Process.Kill(); err != nil {
+		t.Fatal(err)
+	}
+	_ = cmd.Wait()
+	f.nothingLeft(t)
+	if wrong, err := os.ReadFile(filepath.Join(dir, appName+".wrong")); err == nil {
+		t.Fatalf("a remote window asked its launcher for %q", wrong)
 	}
 }
 

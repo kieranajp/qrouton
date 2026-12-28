@@ -12,6 +12,8 @@ mod frame;
 mod gallery;
 mod grid;
 pub mod input;
+mod link;
+pub mod machine;
 mod markdown;
 pub mod motion;
 pub mod overview;

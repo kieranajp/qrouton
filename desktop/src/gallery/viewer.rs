@@ -1,6 +1,7 @@
 use super::*;
 use crate::{
     pane::MenuTarget,
+    strings,
     theme::*,
     ui::{self, ActionIcon, Button, Control, KeySize},
 };
@@ -114,6 +115,7 @@ impl Gallery {
                 );
             }
             Some(Err(message)) => *message,
+            Some(Ok(None)) if self.here().is_none() => strings::VIDEO_ELSEWHERE,
             Some(Ok(None)) => "Videos open outside qrouton",
             None => "Loading…",
         };
@@ -125,7 +127,7 @@ impl Gallery {
                 .text_color(rgb(BRIGHT))
                 .child(message),
         );
-        if item.is_some_and(|a| matches!(a.content, Ok(None))) {
+        if self.here().is_some() && item.is_some_and(|a| matches!(a.content, Ok(None))) {
             well = well.child(div().mt(units(16.)).child(self.bind(
                 Control::button(
                     "gallery-player",
@@ -378,6 +380,9 @@ impl Gallery {
                 ),
                 ("gallery-show", "Show file", Op::Reveal),
             ] {
+                if op != Op::Full && self.here().is_none() {
+                    continue;
+                }
                 let key = Control::button(id, label, Button::Neutral).size(if small {
                     KeySize::Small
                 } else {

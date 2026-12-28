@@ -1,49 +1,127 @@
-use crate::strings;
+use super::State;
+use crate::{
+    link::{self, Link},
+    machine::Machine,
+    strings,
+};
 use std::{
     ffi::OsString,
-    os::unix::{ffi::OsStringExt, fs::MetadataExt},
-    path::PathBuf,
+    os::unix::ffi::OsStringExt,
+    path::{Path, PathBuf},
     process::Stdio,
 };
 use tokio::process::Command;
 use tonic::Status;
 
+/// How a window finds its daemon. One on another machine never looks here.
 pub struct Endpoint {
-    socket: PathBuf,
-    launcher: Option<PathBuf>,
+    way: Way,
+    pub(super) machine: Machine,
     pub(super) notice: Option<String>,
+}
+
+enum Way {
+    Socket(PathBuf),
+    /// The daemon published at a socket, or the one that has since replaced it.
+    Published {
+        socket: PathBuf,
+        launcher: PathBuf,
+    },
+    Link(Box<Link>),
 }
 
 impl From<PathBuf> for Endpoint {
     fn from(socket: PathBuf) -> Self {
         Self {
-            socket,
-            launcher: None,
+            way: Way::Socket(socket),
+            machine: Machine::default(),
             notice: None,
         }
     }
 }
 
+fn sibling() -> std::io::Result<PathBuf> {
+    Ok(std::env::current_exe()?.with_file_name("qrouton"))
+}
+
 impl Endpoint {
     pub fn launched(socket: PathBuf, notice: Option<String>) -> std::io::Result<Self> {
-        let launcher = std::env::current_exe()?.with_file_name("qrouton");
+        let launcher = sibling()?;
         Ok(Self {
-            socket,
-            launcher: Some(launcher),
+            way: Way::Published { socket, launcher },
+            machine: Machine::default(),
             notice,
         })
     }
 
+    /// The daemon on host, through the link whose sockets are beside socket.
+    pub fn remote(socket: &Path, host: &str, notice: Option<String>) -> std::io::Result<Self> {
+        Ok(Self::linked(socket, host, sibling()?, notice))
+    }
+
+    pub(super) fn linked(
+        socket: &Path,
+        host: &str,
+        launcher: PathBuf,
+        notice: Option<String>,
+    ) -> Self {
+        let dir = socket.parent().unwrap_or(socket).to_owned();
+        Self {
+            way: Way::Link(Box::new(Link::new(host.into(), launcher, dir))),
+            machine: Machine::away(host),
+            notice,
+        }
+    }
+
+    /// Why the window cannot attach yet, if a link says so.
+    pub(super) fn waiting(&self) -> Option<State> {
+        let Way::Link(link) = &self.way else {
+            return None;
+        };
+        match link.status() {
+            link::Status::Up(_) => None,
+            link::Status::Connecting => Some(State::Connecting),
+            link::Status::Down { again, text } => {
+                let host = self.machine.host().unwrap_or_default();
+                Some(State::Error(strings::link_down(host, *again, text)))
+            }
+        }
+    }
+
+    /// Whether attaching goes on being tried for as long as the way is open.
+    pub(super) fn persistent(&self) -> bool {
+        matches!(self.way, Way::Link(_))
+    }
+
+    /// Returns when waiting may answer differently.
+    pub(super) async fn changed(&mut self) {
+        match &mut self.way {
+            Way::Link(link) => link.changed().await,
+            _ => std::future::pending().await,
+        }
+    }
+
+    /// Looks again because the user asked.
+    pub(super) fn retry(&mut self) {
+        if let Way::Link(link) = &mut self.way {
+            link.retry();
+        }
+    }
+
     pub(super) async fn resolve(&self, reconnect: bool) -> Result<PathBuf, Status> {
-        let Some(bin) = self.launcher.as_ref().filter(|_| reconnect) else {
-            return Ok(self.socket.clone());
+        let (socket, bin) = match &self.way {
+            Way::Socket(socket) => return Ok(socket.clone()),
+            Way::Published { socket, .. } if !reconnect => return Ok(socket.clone()),
+            Way::Published { socket, launcher } => (socket, launcher),
+            Way::Link(link) => {
+                return match link.status() {
+                    link::Status::Up(socket) => Ok(socket.clone()),
+                    _ => Err(Status::unavailable(strings::CLOSED)),
+                };
+            }
         };
         let invalid = || Status::permission_denied(strings::BAD_LAUNCHER);
-        let info = bin.symlink_metadata().map_err(|_| invalid())?;
-        if !info.is_file()
-            || info.mode() & 0o022 != 0
-            || (info.uid() != 0 && info.uid() != unsafe { libc::getuid() })
-        {
+        if !link::trusted(bin) {
             return Err(invalid());
         }
         let output = Command::new(bin)
@@ -59,7 +137,7 @@ impl Endpoint {
         }
         let path = PathBuf::from(OsString::from_vec(output.stdout));
         if !path.is_absolute()
-            || path.parent() != self.socket.parent()
+            || path.parent() != socket.parent()
             || path.extension().is_none_or(|ext| ext != "grpc")
         {
             return Err(invalid());

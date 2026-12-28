@@ -21,6 +21,7 @@ use gpui::{
 use std::{ops::Range, sync::Arc};
 use tokio::sync::watch;
 
+mod away;
 mod layout;
 pub(crate) use layout::Divider;
 use layout::{COMPARISON, DIVIDER, Preferences, Viewport, WORK_RIGHT};
@@ -103,6 +104,7 @@ pub struct Workbench {
     pub(crate) editor_generation: u64,
     pub(crate) confirm: Option<crate::tabs::Confirmation>,
     pub(crate) copied: Option<(Copied, gpui::Task<()>)>,
+    forward: Option<(String, gpui::Task<()>)>,
     pub(crate) popup: Option<Popup>,
     pub(crate) switching: Option<Pending>,
     pub(crate) recent_sessions: Vec<String>,
@@ -254,6 +256,7 @@ impl Workbench {
             editor_generation: 0,
             confirm: None,
             copied: None,
+            forward: None,
             popup: None,
             switching: None,
             recent_sessions: Vec::new(),
@@ -466,6 +469,7 @@ impl Workbench {
             self.companion = None;
             self.wide = false;
             self.copied = None;
+            self.forward = None;
             self.switching = None;
         } else if connected && let Some(pending) = self.switching.take() {
             self.dismiss(cx);
@@ -943,7 +947,12 @@ impl Workbench {
             .map(|(_, row)| row.name.clone())
             .unwrap_or_else(|| c.slug.clone().into());
         let controls_width = if c.mode == "RPI" { 320. } else { 170. };
-        let inline = width >= controls_width + 330.;
+        let named = if self.view.machine.host().is_some() {
+            190.
+        } else {
+            0.
+        };
+        let inline = width >= controls_width + 330. + named;
         let bar = row()
             .flex_none()
             .h(units(self.agent_header()))
@@ -962,15 +971,12 @@ impl Workbench {
                     ),
                 ),
             );
+        let compact = !self.viewport().resizable_rail() || width < 440.;
+        let machine = self.host_label(compact);
         let documents = self.bind(
-            Control::dropdown(
-                "documents",
-                "Documents",
-                c.documents.len(),
-                !self.viewport().resizable_rail() || width < 440.,
-            )
-            .latched(matches!(self.popup, Some(Popup::Docs(_))))
-            .menu_key(&self.docs_key),
+            Control::dropdown("documents", "Documents", c.documents.len(), compact)
+                .latched(matches!(self.popup, Some(Popup::Docs(_))))
+                .menu_key(&self.docs_key),
             Intent::Documents,
             cx,
         );
@@ -1101,9 +1107,12 @@ impl Workbench {
                     .tooltip(move |_, cx| cx.new(|_| ui::Tooltip(provider.clone().into())).into()),
             );
         let (bar, second) = if inline {
-            (bar.child(controls).child(documents), None)
+            (bar.child(controls).children(machine).child(documents), None)
         } else {
-            (bar.child(documents), Some(controls))
+            (
+                bar.child(div().flex_1()).children(machine).child(documents),
+                Some(controls),
+            )
         };
         let mut left = column()
             .flex_none()
@@ -1180,6 +1189,7 @@ impl Workbench {
             }
             _ => work = work.child(div().p_4().child(strings::UNSUPPORTED)),
         }
+        work = work.children(self.forward_notice());
         if self.stacked() {
             return column().size_full().child(work).child(self.agent(cx));
         }
@@ -1333,7 +1343,10 @@ impl Render for Workbench {
         }
         let mut detail = column().flex_1().overflow_hidden();
         match &self.view.status {
-            State::Connecting => detail = detail.p_6().child(strings::CONNECTING),
+            State::Connecting => {
+                let text = strings::connecting(self.view.machine.host());
+                detail = detail.p_6().child(text)
+            }
             State::Error(message) => {
                 detail = detail
                     .p_6()

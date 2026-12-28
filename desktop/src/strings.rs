@@ -15,9 +15,10 @@ pub const CLOSED: &str = "The workbench closed the connection.";
 pub const WINDOW_ERROR: &str = "Couldn’t open the Qrouton window";
 pub const RUNTIME_ERROR: &str = "Couldn’t start the session worker";
 
-pub fn connection_error(error: &tonic::Status) -> String {
-    if error.message() == NO_DAEMON {
-        return NO_DAEMON.into();
+pub fn connection_error(error: &tonic::Status, machine: &crate::machine::Machine) -> String {
+    // The advice is about this computer, where a remote window's daemon is not.
+    if error.message() == NO_DAEMON || machine.here().is_none() {
+        return error.message().into();
     }
     format!(
         "{} Check the workbench or use qrouton --desktop wails.",
@@ -45,6 +46,40 @@ pub const UNSUPPORTED: &str =
     "This tab is available in Wails. Run qrouton --desktop wails to open it.";
 pub const BAD_LAUNCHER: &str = "Couldn’t verify the local Qrouton launcher or endpoint.";
 pub const NO_DAEMON: &str = "No workbench found. Start qrouton --desktop gpui and retry.";
+pub const ELSEWHERE: &str = "These files are on another machine.";
+pub const VIDEO_ELSEWHERE: &str =
+    "This video is on another machine. Copy its path to open it there.";
+/// The launcher prints what follows this in place of its own reason.
+pub const LAUNCH_FAILED: &str = "failed: ";
+pub const LINK_ENDED: &str = "The process that held the connection ended without saying why.";
+pub const REOPEN: &str = "qrouton changed on this computer while the window was open. Close the window and open it again.";
+/// Puts ssh's own words, unchanged, under what they mean for the window.
+pub fn link_down(host: &str, again: bool, text: &str) -> String {
+    let state = if again {
+        format!("Lost the connection to {host}. Trying again.")
+    } else {
+        format!("Not connected to {host}.")
+    };
+    if text.is_empty() {
+        state
+    } else {
+        format!("{state}\n\n{text}")
+    }
+}
+pub fn connecting(host: Option<&str>) -> String {
+    host.map_or_else(
+        || CONNECTING.into(),
+        |host| format!("Connecting to {host}…"),
+    )
+}
+pub fn showing(host: &str) -> String {
+    format!("This window shows {host}")
+}
+pub fn link_there(host: &str) -> String {
+    format!("That link is on {host}")
+}
+pub const LINK_COPIED: &str =
+    "Copied the command that brings it here. Run it, then copy the link into your browser.";
 pub const REPLACED: &str =
     "The workbench restarted. Choose a session to reconnect. Pending input was discarded.";
 pub const RESIZE_FAILED: &str = "Couldn’t resize the terminal.";
@@ -327,6 +362,7 @@ pub(crate) mod prefs {
     pub const SIGNING_IN: &str = "Signing in…";
     pub const PROFILE_LOCKED: &str = "The ID and folder stay the same when you rename a profile.";
     pub const NAME_ERROR: &str = "Enter a name that contains letters or numbers.";
+    pub const PROFILE_FOLDER: &str = "Another folder on that machine";
     pub const FOLDER_ERROR: &str = "Couldn’t open this folder. Choose a different one.";
     pub const PROFILE_UNCERTAIN: &str =
         "Couldn’t confirm the change. Check the profiles before trying again.";
@@ -387,12 +423,13 @@ pub(crate) mod prefs {
     pub fn github_repair(
         status: &qrouton_rpc::v1::GitHubStatus,
         source: &str,
+        here: bool,
     ) -> (String, String, Option<&'static str>) {
         match (status.check.as_str(),status.state.as_str()){
             ("rejected","cli")=>("GitHub rejected the CLI token".into(),"Refresh your sign-in in a terminal.".into(),Some("gh auth refresh")),
             ("rejected",_) =>(format!("GitHub rejected the token from {source}"),format!("Update {source} and restart qrouton, or sign in with the GitHub CLI."),Some("gh auth login")),
             ("unreachable",_)=>("Couldn’t reach GitHub".into(),format!("Check your connection to verify the token from {source}."),None),
-            (_,"missing")=>("The GitHub CLI isn’t installed".into(),"Install it, then run gh auth login in a terminal.".into(),Some(if cfg!(target_os="macos"){"brew install gh"}else{"https://cli.github.com/"})),
+            (_,"missing")=>("The GitHub CLI isn’t installed".into(),"Install it, then run gh auth login in a terminal.".into(),Some(if here && cfg!(target_os="macos"){"brew install gh"}else{"https://cli.github.com/"})),
             (_,"signed-out")=>("The GitHub CLI isn’t signed in".into(),"Sign in once in a terminal and qrouton uses the same account. The repository picker can’t list anything until then.".into(),Some("gh auth login")),
             _=>("Couldn’t check GitHub".into(),status.check.clone(),None)
         }
@@ -434,11 +471,15 @@ pub(crate) mod prefs {
     pub const READY_HINT: &str = "Searches all your thoughts folders.";
     pub const ABSENT: &str = "Ollama isn’t installed";
     pub const ABSENT_HINT: &str = "Search matches exact words until you install and open it.";
-    pub const OLLAMA_INSTALL: &str = if cfg!(target_os = "macos") {
-        "brew install ollama"
-    } else {
-        "https://ollama.com/download/linux"
-    };
+    pub const fn ollama_install(here: bool) -> &'static str {
+        if !here {
+            "https://ollama.com/download"
+        } else if cfg!(target_os = "macos") {
+            "brew install ollama"
+        } else {
+            "https://ollama.com/download/linux"
+        }
+    }
     pub const STOPPED: &str = "Ollama isn’t running";
     pub const STOPPED_HINT: &str = "Search matches exact words until you open the app or run this.";
     pub const MISSING_MODEL: &str = "Search model isn’t installed";

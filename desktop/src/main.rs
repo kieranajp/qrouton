@@ -41,9 +41,13 @@ fn readiness(socket: &Path, name: &OsStr) -> io::Result<File> {
     Ok(file)
 }
 
+fn said(arg: &OsStr) -> Option<String> {
+    arg.to_str().filter(|n| !n.is_empty()).map(str::to_owned)
+}
+
 fn main() -> ExitCode {
     let args: Vec<_> = env::args_os().skip(1).collect();
-    let (path, mode, ready, notice) = match args.as_slice() {
+    let (path, mode, ready, notice, host) = match args.as_slice() {
         [flag] if flag == "--font-licenses" => {
             println!(
                 "{}\n{}\n{}",
@@ -53,13 +57,15 @@ fn main() -> ExitCode {
             );
             return ExitCode::SUCCESS;
         }
-        [fixture, socket] if fixture == "--fixture" => (socket, Mode::Fixture, None, None),
-        [socket, name, flag, notice] if flag == "--start" => (
-            socket,
-            Mode::Normal,
-            Some(name),
-            notice.to_str().filter(|n| !n.is_empty()).map(str::to_owned),
-        ),
+        [fixture, socket] if fixture == "--fixture" => (socket, Mode::Fixture, None, None, None),
+        [socket, name, flag, notice] if flag == "--start" => {
+            (socket, Mode::Normal, Some(name), said(notice), None)
+        }
+        [socket, name, flag, notice, remote, host]
+            if flag == "--start" && remote == "--host" && said(host).is_some() =>
+        {
+            (socket, Mode::Normal, Some(name), said(notice), said(host))
+        }
         _ => {
             let _ = writeln!(io::stderr(), "{}", strings::USAGE);
             return ExitCode::FAILURE;
@@ -74,8 +80,13 @@ fn main() -> ExitCode {
         let _ = writeln!(io::stderr(), "{}", strings::READY_ERROR);
         return ExitCode::FAILURE;
     };
+    let remote = host.is_some();
     let endpoint = if ready.is_some() {
-        let Ok(endpoint) = session::Endpoint::launched(socket, notice) else {
+        let endpoint = match host {
+            Some(host) => session::Endpoint::remote(&socket, &host, notice),
+            None => session::Endpoint::launched(socket, notice),
+        };
+        let Ok(endpoint) = endpoint else {
             let _ = writeln!(io::stderr(), "{}", strings::BAD_LAUNCHER);
             return ExitCode::FAILURE;
         };
@@ -144,6 +155,16 @@ fn main() -> ExitCode {
                 let initial = startup
                     .wait_for(|v| matches!(v.status, State::Connected | State::Error(_)))
                     .await;
+                if let Ok(view) = &initial
+                    && let State::Error(reason) = &view.status
+                    && remote
+                {
+                    // In one write, because the launcher reads as soon as there is any.
+                    let _ =
+                        file.write_all(format!("{}{reason}", strings::LAUNCH_FAILED).as_bytes());
+                    let _ = writeln!(io::stderr(), "{reason}");
+                    std::process::exit(1);
+                }
                 if !matches!(initial, Ok(ref v) if matches!(v.status,State::Connected))
                     || file.write_all(&[1]).is_err()
                 {

@@ -154,7 +154,7 @@ jobs:
         with:
           wails: 'false'
           extra-packages: >-
-            protobuf-compiler libprotobuf-dev fonts-dejavu-core libfontconfig1-dev
+            openssh-server protobuf-compiler libprotobuf-dev fonts-dejavu-core libfontconfig1-dev
             libxcb1-dev
             libxkbcommon-dev libxkbcommon-x11-dev libwayland-dev libvulkan-dev
       - run: rustup show active-toolchain

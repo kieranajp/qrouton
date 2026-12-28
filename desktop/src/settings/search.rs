@@ -105,7 +105,7 @@ impl Settings {
             Absent => (
                 ABSENT,
                 ABSENT_HINT,
-                Some(OLLAMA_INSTALL),
+                Some(ollama_install(self.here())),
                 Some(action("check", strings::CHECK_AGAIN)),
             ),
             Stopped => (

@@ -1,6 +1,7 @@
 use crate::{
     commands::{Intent, Layer, Popup, SubmenuKind},
     session::Rpc,
+    strings,
     tabs::Decision,
     theme::*,
     ui::{self, Control, MenuItem},
@@ -112,6 +113,9 @@ impl Rpc {
                     .cycle_sticker(id.request(v1::SessionServiceCycleStickerRequest { slug }))
                     .await?;
             }
+            Operation::ShowFiles if self.machine.here().is_none() => {
+                return Err(tonic::Status::failed_precondition(strings::ELSEWHERE));
+            }
             Operation::ShowFiles => {
                 client
                     .reveal(id.request(v1::SessionServiceRevealRequest { slug }))
@@ -179,6 +183,8 @@ impl Workbench {
                 cx,
             )
         };
+        let here = self.view.machine.here().is_some();
+        let show = || here.then(|| item("Show files", Icon::Folder, Operation::ShowFiles));
         let mut menu = column();
         if identity {
             let copied = |branch| matches!(&self.copied,Some((crate::commands::Copied::Value(which),_)) if *which==branch);
@@ -191,6 +197,7 @@ impl Workbench {
                 ));
             }
             let folder = dirs::home_dir()
+                .filter(|_| here)
                 .and_then(|home| {
                     std::path::Path::new(&chrome.root)
                         .strip_prefix(home)
@@ -206,7 +213,7 @@ impl Workbench {
                     cx,
                 ))
                 .child(ui::separator())
-                .child(item("Show files", Icon::Folder, Operation::ShowFiles));
+                .children(show());
         }
         menu = menu.child(item("Reload", Icon::Refresh, Operation::Reload));
         let profiles = row.map_or(&[][..], |row| self.profiles(&row.runner));
@@ -267,7 +274,7 @@ impl Workbench {
             })
             .child(item("Unload", Icon::Stop, Operation::Unload));
         if !identity {
-            menu = menu.child(item("Show files", Icon::Folder, Operation::ShowFiles));
+            menu = menu.children(show());
         }
         menu.child(ui::separator())
             .child(item("Clean up…", Icon::Bin, Operation::Clean))
@@ -441,6 +448,66 @@ mod tests {
             }
             cx.run_until_parked();
             assert!(root.read_with(cx, |w, _| w.confirm.is_none()), "case {i}");
+        }
+    }
+
+    // Catches Show files left in a menu, or refused only where it is drawn.
+    #[gpui::test]
+    fn a_remote_window_has_no_show_files_in_either_menu_and_refuses_it(cx: &mut TestAppContext) {
+        use crate::{commands::Shortcut, machine::Machine};
+        let runtime = tokio::runtime::Runtime::new().unwrap();
+        for (machine, shown) in [(Machine::default(), true), (Machine::away("forge"), false)] {
+            let (commands, _, _task) = session::channels(PathBuf::new().into(), Mode::Normal);
+            let rpc = Rpc::away(&runtime, machine.clone());
+            let request = || Request {
+                slug: "first".into(),
+                operation: Operation::ShowFiles,
+                check: None,
+            };
+            let refused = runtime.block_on(rpc.execute(request())).unwrap_err();
+            assert_eq!(refused.message() == strings::ELSEWHERE, !shown);
+            let mut view = View {
+                status: State::Connected,
+                rpc: Some(rpc),
+                machine,
+                ..Default::default()
+            };
+            view.chrome.slug = "first".into();
+            view.chrome.root = dirs::home_dir().unwrap().to_str().unwrap().into();
+            view.chrome.sessions.push(v1::SessionRow {
+                slug: "first".into(),
+                ..Default::default()
+            });
+            let (_sender, updates) = tokio::sync::watch::channel(Arc::new(view));
+            let (root, cx) =
+                cx.add_window_view(|window, cx| Workbench::new(commands, updates, window, cx));
+            for (open, control) in [
+                (Intent::Identity, "show-files"),
+                (Intent::SessionMenu("first".into()), "session-Show files"),
+            ] {
+                root.update_in(cx, |w, window, cx| w.run(open, window, cx));
+                cx.run_until_parked();
+                cx.update(|window, cx| window.draw(cx).clear(cx));
+                assert!(cx.debug_bounds("session-Reload").is_some());
+                assert_eq!(cx.debug_bounds(control).is_some(), shown, "{control}");
+                let still_open = |w: &Workbench| w.popup.is_some();
+                for action in [
+                    Intent::RevealWorkspace,
+                    Intent::Session("first".into(), Operation::ShowFiles),
+                ] {
+                    if !shown {
+                        root.update_in(cx, |w, window, cx| w.run(action, window, cx));
+                        assert!(root.read_with(cx, |w, _| still_open(w)), "the action ran");
+                    }
+                }
+                root.update_in(cx, |w, window, cx| w.close_popup(window, cx));
+            }
+            root.update_in(cx, |w, window, cx| {
+                w.invoke(Shortcut::SessionActions, window, cx)
+            });
+            cx.run_until_parked();
+            cx.update(|window, cx| window.draw(cx).clear(cx));
+            assert_eq!(cx.debug_bounds("session-Show files").is_some(), shown);
         }
     }
 }

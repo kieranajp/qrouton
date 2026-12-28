@@ -159,7 +159,7 @@ impl Settings {
                 self.github_error.is_some()
                     || self.github.as_ref().is_some_and(|s| s.check != "valid")
                     || self.linear_result.as_ref().is_some_and(Result::is_err)
-                    || f.base.linear.as_ref().is_some_and(|l| !l.error.is_empty())
+                    || self.here() && f.base.linear.as_ref().is_some_and(|l| !l.error.is_empty())
             }
             Page::Folders => {
                 f.shared.iter().any(|r| r.missing(cx) || r.invalid(cx))
@@ -208,7 +208,10 @@ impl Settings {
         }
         nav
     }
-    fn config_key(&self, compact: bool, cx: &mut Context<Self>) -> ui::Action {
+    fn config_key(&self, compact: bool, cx: &mut Context<Self>) -> Option<ui::Action> {
+        if !self.here() {
+            return None;
+        }
         let key = Control::feature("open-config", strings::OPEN_CONFIG).content(|d| {
             d.justify_start()
                 .px(units(10.))
@@ -218,11 +221,11 @@ impl Settings {
                 .child(icon(Icon::Doc, DIM))
                 .when(!compact, |d| d.child(strings::OPEN_CONFIG))
         });
-        if self.writable() {
+        Some(if self.writable() {
             key.on_activate(cx.listener(|this, _, _, cx| this.open_config(cx)))
         } else {
             key.disabled()
-        }
+        })
     }
     fn footer(&self, cx: &mut Context<Self>) -> Div {
         let dirty = self.dirty(cx);
@@ -324,7 +327,7 @@ impl Render for Settings {
                     .overflow_y_scroll()
                     .child(self.navigation(cx)),
             )
-            .child(self.config_key(false, cx));
+            .children(self.config_key(false, cx));
         let dirty = self.dirty(cx);
         let mut header = row()
             .flex_none()
@@ -348,7 +351,7 @@ impl Render for Settings {
                         })),
                 )
                 .child(div().flex_1())
-                .child(self.config_key(true, cx));
+                .children(self.config_key(true, cx));
         } else {
             header = header.child(title().flex_1().child(self.page.label()))
         }

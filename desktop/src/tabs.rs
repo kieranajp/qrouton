@@ -902,12 +902,16 @@ impl Workbench {
     }
     fn gallery_menu(&self, stamp: u64, cx: &Context<Self>) -> Div {
         use crate::gallery::Op;
+        let here = self.view.machine.here().is_some();
         let mut menu = column();
         for (label, op) in [
             ("Copy", Op::Copy),
             ("Copy path", Op::Path),
             ("Show file", Op::Reveal),
         ] {
+            if !here && op != Op::Path {
+                continue;
+            }
             menu = menu.child(self.bind_in(
                 Layer::Menu,
                 Control::menu(label, label, MenuItem::Action),

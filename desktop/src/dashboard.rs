@@ -396,6 +396,7 @@ impl Workbench {
                         cx,
                     ))
                 })
+                .children(self.host_label(false))
                 .child(self.bind(
                     Control::button("refresh-dashboard", strings::REFRESH, Button::Neutral),
                     Intent::Refresh,

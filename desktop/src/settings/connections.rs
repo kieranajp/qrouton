@@ -71,7 +71,7 @@ impl Settings {
                 )
                 .child(check(false));
         }
-        let (title, hint, cmd) = github_repair(status, source);
+        let (title, hint, cmd) = github_repair(status, source, self.here());
         let retry = check(true);
         let mut info = column().flex_1().child(title).child(small().child(hint));
         let mut actions = row().mt(units(9.)).flex_wrap().gap(units(8.));
@@ -139,7 +139,7 @@ impl Settings {
         .when(self.stacked, |d| d.items_stretch())
         .child(list);
         let body = section().child(group(GITHUB).child(self.credential(cx)).child(owners));
-        let Some(linear) = &f.base.linear else {
+        let Some(linear) = f.base.linear.as_ref().filter(|_| self.here()) else {
             return body;
         };
         let show = Control::button(

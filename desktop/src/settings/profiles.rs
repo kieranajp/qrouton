@@ -1,5 +1,5 @@
 use super::*;
-use crate::session::request::Failure;
+use crate::{machine::Here, session::request::Failure};
 use v1::window_service_client::WindowServiceClient;
 
 #[derive(Clone, PartialEq, Eq)]
@@ -33,6 +33,8 @@ struct Editor {
     last: String,
     suggested: Option<v1::ProfileSuggestion>,
     manual: Option<String>,
+    /// Where the daemon's folders are not here to choose from.
+    typed: Option<Entity<Input>>,
     choosing: bool,
     error: Option<String>,
     safe: FocusHandle,
@@ -53,9 +55,12 @@ impl Editor {
             Mode::Delete => !self.key.id.is_empty(),
         }
     }
-    fn folder(&self) -> Option<&str> {
-        self.manual
-            .as_deref()
+    fn folder<'a>(&'a self, cx: &'a App) -> Option<&'a str> {
+        self.typed
+            .as_ref()
+            .map(|field| field.read(cx).text().trim())
+            .filter(|path| !path.is_empty())
+            .or(self.manual.as_deref())
             .or_else(|| self.suggested.as_ref().map(|s| s.dir.as_str()))
     }
 }
@@ -381,7 +386,13 @@ impl Settings {
         } else if mode != Mode::Menu {
             name.read(cx).focus.clone().focus(w, cx)
         }
+        let typed = (mode == Mode::Add && !self.here()).then(|| {
+            let field = text(PROFILE_FOLDER, String::new(), cx);
+            observe(&field, self.scroll(), cx);
+            field
+        });
         self.accounts.editor = Some(Editor {
+            typed,
             mode,
             key,
             name,
@@ -441,10 +452,17 @@ impl Settings {
             },
         )
     }
+    pub(super) fn picker(&self) -> Option<Here> {
+        let here = self.rpc.machine.here()?;
+        self.profiles
+            .as_ref()
+            .is_some_and(|v| v.can_choose_folder)
+            .then_some(here)
+    }
     fn choose_profile(&mut self, cx: &mut Context<Self>) {
-        if !self.can_manage() || !self.profiles.as_ref().is_some_and(|v| v.can_choose_folder) {
+        let Some(here) = self.picker().filter(|_| self.can_manage()) else {
             return;
-        }
+        };
         let Some(edit) = &mut self.accounts.editor else {
             return;
         };
@@ -454,7 +472,7 @@ impl Settings {
         edit.choosing = true;
         self.accounts.generation += 1;
         let ticket = self.accounts.generation;
-        let result = crate::setup::prompt_folder(cx);
+        let result = crate::setup::prompt_folder(here, cx);
         cx.spawn(async move |this, cx| {
             let result = result.await;
             let _ = this.update(cx, |this, cx| {
@@ -517,7 +535,7 @@ impl Settings {
         let Key { runner, id } = edit.key.clone();
         let mode = edit.mode;
         let label = edit.name.read(cx).text().to_owned();
-        let dir = edit.folder().unwrap_or_default().into();
+        let dir = edit.folder(cx).unwrap_or_default().into();
         self.accounts.next_probe();
         self.accounts.saving = true;
         self.accounts.notice = None;
@@ -812,10 +830,10 @@ impl Settings {
                     )
                 }
                 let mut path = self.flow().child(
-                    code(e.folder().unwrap_or_default().to_owned())
+                    code(e.folder(cx).unwrap_or_default().to_owned())
                         .when(!self.stacked, |d| d.flex_1()),
                 );
-                if self.profiles.as_ref().is_some_and(|v| v.can_choose_folder) {
+                if self.picker().is_some() {
                     path = path.child(self.profile_action(
                         action("choose-profile", CHOOSE, Button::Neutral),
                         !e.choosing,
@@ -823,7 +841,9 @@ impl Settings {
                         cx,
                     ));
                 }
-                panel = panel.child(path)
+                panel = panel
+                    .child(path)
+                    .children(e.typed.clone().map(|field| mono(row()).child(field)))
             }
             panel = panel.child(small().child(PROFILE_LOCKED));
             actions = actions
@@ -931,6 +951,7 @@ mod tests {
                         dir: "default".into(),
                     }),
                     manual: Some("chosen".into()),
+                    typed: None,
                     choosing: false,
                     error: None,
                     safe: cx.focus_handle(),
@@ -939,7 +960,7 @@ mod tests {
             };
             assert!(a.editor(2).is_none());
             let e = a.editor(3).unwrap();
-            assert_eq!(e.folder(), Some("chosen"));
+            assert_eq!(e.folder(cx), Some("chosen"));
             assert!(e.ready(cx));
             e.choosing = true;
             assert!(!e.ready(cx));

@@ -586,6 +586,62 @@ async fn retry_during_grace_releases_the_retained_grant_and_resumes_as_observer(
     owner.shutdown().await;
 }
 
+fn remote_endpoint() -> Endpoint {
+    let socket = PathBuf::from(env::var_os("QROUTON_GPUI_REMOTE").unwrap());
+    Endpoint::remote(&socket, "forge", None).unwrap()
+}
+
+// Catches a dropped link that costs a remote window its terminal or its place at
+// the daemon, and typing that is repeated when it returns.
+#[tokio::test]
+async fn remote_window_resumes_the_same_terminal_after_its_ssh_dies() {
+    let mut desktop = Desktop::connect(remote_endpoint(), Mode::Normal).await;
+    assert_eq!(desktop.views.borrow().machine.host(), Some("forge"));
+    desktop.choose("octopus").await;
+    desktop
+        .wait(|v| v.current().is_some_and(|p| p.writable()))
+        .await;
+    desktop.send(Action::Write(desktop.target(), b"before\r".to_vec()));
+    let live = desktop.wait(|v| text(v).contains("heard before 1")).await;
+    let old = desktop.target();
+    let client = live.rpc.as_ref().unwrap().identity.id().to_owned();
+
+    let pids = std::fs::read_to_string(env::var_os("QROUTON_GPUI_SSHS").unwrap()).unwrap();
+    let ssh = pids.lines().next().unwrap();
+    let killed = std::process::Command::new("kill")
+        .args(["-9", ssh])
+        .status();
+    assert!(killed.unwrap().success());
+    desktop.send(Action::Write(desktop.target(), b"lost\r".to_vec()));
+    let lost = desktop.views.wait_for(
+        |v| matches!(&v.status, State::Error(e) if e.starts_with("Lost the connection to forge.")),
+    );
+    timeout(Duration::from_secs(10), lost)
+        .await
+        .unwrap()
+        .unwrap();
+    let back = desktop
+        .views
+        .wait_for(|v| matches!(v.status, State::Connected) && v.current().is_some());
+    timeout(Duration::from_secs(20), back)
+        .await
+        .unwrap()
+        .unwrap();
+    desktop.send(Action::Write(desktop.target(), b"after\r".to_vec()));
+    let back = desktop.wait(|v| text(v).contains("heard after 2")).await;
+    assert_eq!(desktop.target().lifetime, old.lifetime);
+    assert_eq!(back.rpc.as_ref().unwrap().identity.id(), client);
+    assert_eq!(back.machine.host(), Some("forge"));
+    desktop.shutdown().await;
+}
+
+#[tokio::test]
+async fn remote_window_waits_to_be_killed() {
+    let _desktop = Desktop::connect(remote_endpoint(), Mode::Normal).await;
+    println!("\nholding");
+    std::future::pending::<()>().await;
+}
+
 const TERMINALS: &str = "QROUTON_GPUI_TERMINALS";
 
 #[tokio::test]
@@ -1965,6 +2021,20 @@ fn raw_socket_arguments_cannot_open_an_unlaunched_desktop() {
             .output()
             .unwrap();
         assert!(!output.status.success());
+        assert_eq!(
+            String::from_utf8_lossy(&output.stderr).trim(),
+            qrouton_gpui::strings::USAGE
+        );
+    }
+    // Catches a host that is dropped, which would open this computer's daemon.
+    for host in [&["--host"][..], &["--host", ""], &["--hots", "forge"]] {
+        let output = std::process::Command::new(env!("CARGO_BIN_EXE_qrouton-gpui"))
+            .arg(&socket)
+            .args(["window-1", "--start", ""])
+            .args(host)
+            .output()
+            .unwrap();
+        assert_eq!(output.status.code(), Some(1));
         assert_eq!(
             String::from_utf8_lossy(&output.stderr).trim(),
             qrouton_gpui::strings::USAGE

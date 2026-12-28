@@ -6,6 +6,7 @@ use crate::{
     field::{Editor, Field},
     gallery::Op,
     input::{self, Key},
+    machine::Reach,
     pane::{Drawn, Stamp},
     session::{Action, Choice, Mode, State, View, Zoom},
     terminal::Target,
@@ -552,6 +553,11 @@ impl Workbench {
             Desktop(Shortcut::Scale(_)) => matches!(self.view.status, State::Connected),
             Desktop(_) | AppMenu | DismissInfo | Keep | Confirm => true,
             _ if !matches!(self.view.status, State::Connected) => false,
+            RevealWorkspace | Session(_, crate::session_menu::Operation::ShowFiles)
+                if self.view.machine.here().is_none() =>
+            {
+                false
+            }
             Gallery(stamp, op) => self.gallery_enabled(*stamp, *op, cx),
             Documents => self.document_count() > 0,
             MoreTabs => self.strip.hidden(&self.view) > 0,
@@ -1070,7 +1076,11 @@ impl Workbench {
             ),
             OpenLink(_, url) => {
                 self.close_popup(window, cx);
-                cx.open_url(&url);
+                match self.view.machine.reach(&url) {
+                    Reach::Anywhere => cx.open_url(&url),
+                    Reach::There(port) => self.copy_forward(port, cx),
+                    Reach::Unreadable => (),
+                }
             }
             Edit(at, cmd) => self.edit(&at, cmd, cx),
             Select(id) => {

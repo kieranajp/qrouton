@@ -1991,6 +1991,91 @@ fn brief_preserves_link_labels_and_rejects_a_release_over_rewritten_content(
     assert_eq!(root.read_with(cx, |w, _| w.address()), origin);
 }
 
+// Catches a link to the host's own server opening this computer's instead, and a
+// host name that is missing or in the wrong place.
+#[gpui::test]
+fn a_remote_window_names_its_host_and_never_opens_a_localhost_link(cx: &mut TestAppContext) {
+    use qrouton_gpui::machine::Machine;
+    let (_root, sender, cx) = setup(cx);
+    cx.simulate_accessibility_activation();
+    let show = |machine: Machine, url: &str| {
+        sender.send_modify(|view| {
+            view.machine = machine;
+            view.surfaces.tabs.clear();
+            view.chrome.session_brief = Some(qrouton_rpc::v1::SessionBrief {
+                text: format!("[Preview]({url})"),
+                ..Default::default()
+            });
+        })
+    };
+    let copied = |cx: &mut VisualTestContext| cx.read_from_clipboard().unwrap().text().unwrap();
+    const LOCAL: &str = "http://localhost:5173/app";
+    const COMMAND: &str = "ssh -N -L 5173:localhost:5173 forge";
+
+    show(Machine::default(), LOCAL);
+    cx.run_until_parked();
+    tree(cx);
+    assert!(cx.debug_bounds("machine").is_none());
+    let link = |cx: &mut VisualTestContext| {
+        let line = cx.debug_bounds("brief-line-0").unwrap();
+        gpui::point(line.left() + gpui::px(8.), line.center().y)
+    };
+    let open = |cx: &mut VisualTestContext| {
+        let at = link(cx);
+        cx.simulate_mouse_down(at, gpui::MouseButton::Right, Default::default());
+        cx.simulate_mouse_up(at, gpui::MouseButton::Right, Default::default());
+        tree(cx);
+        click(cx, "open-link");
+        cx.run_until_parked();
+        tree(cx);
+    };
+    let at = link(cx);
+    cx.simulate_click(at, Default::default());
+    assert_eq!(copied(cx), LOCAL);
+
+    show(Machine::away("forge"), LOCAL);
+    cx.run_until_parked();
+    tree(cx);
+    let host = cx.debug_bounds("machine").unwrap();
+    let documents = cx.debug_bounds("documents").unwrap();
+    assert!(
+        host.right() <= documents.left() && host.center().y - documents.center().y < gpui::px(3.)
+    );
+    let at = link(cx);
+    cx.simulate_click(at, Default::default());
+    assert_eq!(copied(cx), COMMAND);
+    tree(cx);
+    assert!(cx.debug_bounds("link-elsewhere").is_some());
+    cx.executor()
+        .advance_clock(std::time::Duration::from_millis(6001));
+    cx.run_until_parked();
+    tree(cx);
+    assert!(cx.debug_bounds("link-elsewhere").is_none());
+    cx.write_to_clipboard(gpui::ClipboardItem::new_string("other".into()));
+    open(cx);
+    assert_eq!(copied(cx), COMMAND);
+    assert_eq!(cx.opened_url(), None);
+
+    show(Machine::away("forge"), "https://two.example");
+    cx.run_until_parked();
+    tree(cx);
+    open(cx);
+    assert_eq!(cx.opened_url().as_deref(), Some("https://two.example"));
+    show(Machine::default(), LOCAL);
+    cx.run_until_parked();
+    tree(cx);
+    open(cx);
+    assert_eq!(cx.opened_url().as_deref(), Some(LOCAL));
+
+    show(Machine::away("forge"), LOCAL);
+    sender.send_modify(|view| {
+        view.status = State::Error("Not connected to forge.\n\nssh: no".into())
+    });
+    cx.run_until_parked();
+    tree(cx);
+    assert!(cx.debug_bounds("retry").is_some());
+}
+
 #[gpui::test]
 fn find_disables_empty_navigation_and_reveals_matches_after_resize_and_refresh(
     cx: &mut TestAppContext,
