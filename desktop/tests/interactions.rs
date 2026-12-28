@@ -4163,9 +4163,7 @@ fn workbench_draw_repaints_cached_plan_progress_scale_and_agent_activity(cx: &mu
 }
 
 #[gpui::test]
-fn workbench_draw_repaints_the_reader_for_a_new_linked_document_but_not_other_agent_activity(
-    cx: &mut TestAppContext,
-) {
+fn reader_repaints_for_a_new_linked_document_but_not_other_agent_activity(cx: &mut TestAppContext) {
     let (root, sender, cx) = setup(cx);
     let read = |cx: &mut VisualTestContext| {
         cx.run_until_parked();
