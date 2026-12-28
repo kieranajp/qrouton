@@ -73,6 +73,8 @@ type systemd struct {
 	hang    bool
 	// mute leaves that many questions about the unit unanswered.
 	mute int
+	// muteKilled is mute once a signal has ended a run.
+	muteKilled int
 	// restartAfter is RestartSec, and noticeAfter how long a death goes unseen.
 	restartAfter, noticeAfter time.Duration
 	closed                    bool
@@ -346,6 +348,7 @@ func (s *systemd) ended(status syscall.WaitStatus) {
 	if status.Signaled() {
 		s.code, s.status, s.result = 2, int(status.Signal()), "signal"
 		s.killed++
+		s.mute = s.muteKilled
 	} else if !slices.Contains([]int{0, 143}, s.status) {
 		s.result = "exit-code"
 	}

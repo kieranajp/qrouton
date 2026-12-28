@@ -164,21 +164,28 @@ func (d *daemon) serve(ctx context.Context, opts core.Options, publish func(sock
 			return err
 		}
 		return publish(socket, func() error {
+			if ctx.Err() != nil {
+				return ctx.Err()
+			}
 			if spec := d.ports.spec; spec.Ticket != "" {
 				if _, err := workbench.OpenTicket(ctx, socket, spec.Ticket, spec.TicketPrompt); err != nil {
 					return err
 				}
 			}
 			d.serveBrowser()
-			return nil
+			return ctx.Err()
 		})
 	}()
 	if d.host != nil {
 		defer d.host.Close()
 	}
 	defer d.abandon()
-	if err != nil {
+	if err != nil && ctx.Err() == nil {
 		return err
+	}
+	if err != nil {
+		// Told to stop before it served, which publishing would have hidden.
+		return nil
 	}
 	// A managed daemon may yet fail, and the one it took over from then needs its copy.
 	pruned := !d.managed

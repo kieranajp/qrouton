@@ -9,7 +9,6 @@ import (
 	"os/exec"
 	"path/filepath"
 	"slices"
-	"strconv"
 	"strings"
 	"syscall"
 	"testing"
@@ -566,37 +565,24 @@ func TestStopKeepsDownADaemonThatCrashesStopping(t *testing.T) {
 	for name, lay := range map[string]func(s *systemd){
 		"about to restart":  func(s *systemd) { s.restartAfter = time.Hour },
 		"already restarted": func(s *systemd) { s.restartAfter = time.Millisecond },
-		"slow to answer":    func(s *systemd) { s.restartAfter, s.mute = time.Second, 1 },
+		"slow to answer":    func(s *systemd) { s.restartAfter, s.muteKilled = time.Second, 1 },
 	} {
 		t.Run(name, func(t *testing.T) {
 			h, s := newManagedHost(t)
-			// An agent that will not go leaves the daemon time to crash.
-			up := filepath.Join(h.records, "up")
-			stubborn := h.tool(t, "stubborn", fmt.Sprintf("trap '' HUP INT TERM\necho $$ > %q\nfor i in $(seq 40); do sleep 1; done", up))
-			h.save(t, &config.Config{Root: h.root, Welcomed: true, Launch: map[string][]string{"codex": {stubborn}}})
+			// The agent ends the daemon as the daemon waits for it to go.
+			up, daemon := filepath.Join(h.records, "up"), filepath.Join(h.records, "daemon")
+			vengeful := h.tool(t, "vengeful", fmt.Sprintf("trap 'kill -KILL $(cat %q); exit' HUP INT TERM\necho up > %q\nfor i in $(seq 60); do sleep 1 & wait $!; done", daemon, up))
+			h.save(t, &config.Config{Root: h.root, Welcomed: true, Launch: map[string][]string{"codex": {vengeful}}})
 			h.succeeds(t, possessEnableName)
-			d := serving(t)
-			h.runAgent(t, h.window(t, d.Socket))
+			if err := os.WriteFile(daemon, fmt.Append(nil, h.pid(t)), 0o644); err != nil {
+				t.Fatal(err)
+			}
+			h.runAgent(t, h.window(t, serving(t).Socket))
 			eventually(t, "the agent to start", func() bool { body, _ := os.ReadFile(up); return len(body) > 0 })
-			t.Cleanup(func() {
-				body, _ := os.ReadFile(up)
-				if pid, err := strconv.Atoi(strings.TrimSpace(string(body))); err == nil {
-					_ = syscall.Kill(pid, syscall.SIGKILL)
-				}
-			})
-			pid := h.pid(t)
-			crashed := make(chan error, 1)
-			s.set(func() { s.killed = 0 })
-			go func() {
-				for workbench.Answered(d.GRPC) {
-					time.Sleep(time.Millisecond)
-				}
-				s.set(func() { lay(s) })
-				crashed <- syscall.Kill(pid, syscall.SIGKILL)
-			}()
+			s.set(func() { lay(s) })
 			out, err := h.run(possessStopName, "--"+forceFlag)
-			if killed := <-crashed; err != nil || killed != nil || !strings.Contains(out, stoppedText) {
-				t.Fatalf("stop = %q, %v, with the daemon killed %v", out, err, killed)
+			if err != nil || !strings.Contains(out, stoppedText) {
+				t.Fatalf("stop = %q, %v", out, err)
 			}
 			s.set(func() {
 				if s.killed == 0 {
@@ -786,6 +772,11 @@ func TestPossessStatusDescribesTheService(t *testing.T) {
 	s.set(func() { s.masked = true })
 	expect(statusServiceMasked)
 	s.set(func() { s.masked = false })
+	linked := s.unit + ".away"
+	if err := errors.Join(os.Rename(s.unit, linked), os.Symlink(linked, s.unit)); err != nil {
+		t.Fatal(err)
+	}
+	expect(statusServiceLinked)
 	h.tool(t, "systemctl", "exit 1")
 	expect(statusServiceNoManager)
 }
@@ -1049,8 +1040,11 @@ exec "$@"`, began, service.FakeSystemctlEnvVar))
 			if told := s.told(); !slices.Equal(told, []string{"start"}) {
 				t.Fatalf("systemd was told %q", told)
 			}
-			if logs, _ := filepath.Glob(filepath.Join(filepath.Dir(h.descriptor()), "*.sock")); !slices.Equal(logs, []string{d.Socket}) {
-				t.Fatalf("the sockets left are %q", logs)
+			own := filepath.Dir(h.descriptor())
+			sockets, _ := filepath.Glob(filepath.Join(own, "*.sock"))
+			logs, _ := filepath.Glob(filepath.Join(own, "*.log"))
+			if !slices.Contains(sockets, d.Socket) || len(sockets) != 1 && !tc.shown || len(logs) != 0 {
+				t.Fatalf("the daemon that gave way left %q and %q", sockets, logs)
 			}
 			eventually(t, "the service to hold the browser port", func() bool {
 				conn, err := net.Dial("tcp", fmt.Sprintf("127.0.0.1:%d", port))
@@ -1081,6 +1075,56 @@ exec "$@"`, began, service.FakeSystemctlEnvVar))
 				t.Fatalf("agents were started %d times", len(found))
 			}
 		})
+	}
+}
+
+// Catches a launch that goes on losing for ever.
+func TestServiceThatAlwaysStartsFirstEndsTheLaunch(t *testing.T) {
+	h, _ := newManagedHost(t)
+	began := filepath.Join(t.TempDir(), "began")
+	h.tool(t, "systemd-run", fmt.Sprintf(`while [ "$1" != -- ]; do shift; done; shift
+case "$*" in *--workbench-spec*) echo >> %q; exit %d ;; esac
+exec "$@"`, began, service.ExitServing))
+	if err := opened(t); !errors.Is(err, errOvertaken) || ran(began) != overtakenLimit+1 {
+		t.Fatalf("the launch = %v, after %d daemons", err, ran(began))
+	}
+}
+
+// Catches a launch, or a stop, that fails over a unit folder it has no use for.
+func TestServiceFolderThatCannotBeReadStopsNothing(t *testing.T) {
+	h, s := newManagedHost(t)
+	if err := errors.Join(os.MkdirAll(filepath.Dir(filepath.Dir(s.unit)), 0o755), os.WriteFile(filepath.Dir(s.unit), nil, 0o644)); err != nil {
+		t.Fatal(err)
+	}
+	if err := opened(t); err != nil {
+		t.Fatal(err)
+	}
+	h.succeeds(t, possessStopName)
+	h.succeeds(t)
+	if _, err := h.run(possessEnableName); err == nil || serving(t).Managed {
+		t.Fatalf("enabling a service there = %v", err)
+	}
+}
+
+// Catches a daemon that systemd is told to stop as it starts publishing anyway,
+// which would let a window undo the stop.
+func TestServiceStoppedBeforeItServesStaysStopped(t *testing.T) {
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	previous := workbench.SetSocketRootForTest(filepath.Dir(fixtureSocket(t)))
+	t.Cleanup(func() { workbench.SetSocketRootForTest(previous) })
+	socket, err := workbench.NewSocketPath()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := workbench.MarkStopped(); err != nil {
+		t.Fatal(err)
+	}
+	cfg := &config.Config{Root: t.TempDir(), Welcomed: true}
+	d := newDaemon(workbenchPorts{cfg: cfg, spec: launch.WorkbenchSpec{Socket: socket}})
+	err = d.serve(ctx, core.Options{Root: cfg.Root, Config: cfg, Launcher: d.ports}, workbench.ClaimManaged, workbench.RestoreManaged)
+	if err != nil || workbench.Published(socket) || !workbench.MarkedStopped() {
+		t.Fatalf("serving = %v, published %v, still marked %v", err, workbench.Published(socket), workbench.MarkedStopped())
 	}
 }
 

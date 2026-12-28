@@ -122,6 +122,8 @@ func managedDaemon() error {
 	case err != nil:
 		return err
 	case terminated.Load() && !d.wasStopped():
+		// Publishing may have taken back the mark made as the signal came.
+		markTerminated(socket)
 		return &exitError{service.ExitTerminated, errTerminated}
 	}
 	return nil

@@ -10,7 +10,6 @@ import (
 	"os/exec"
 	"path/filepath"
 	"slices"
-	"sync"
 	"syscall"
 	"time"
 
@@ -255,7 +254,6 @@ func possessEnable(c *cli.Context) error {
 	if err != nil {
 		return err
 	}
-	announce := sync.OnceFunc(func() { fmt.Fprintln(c.App.Writer, serviceEnabledText) })
 	return withService(c.Context, func(service.State) error {
 		if err := service.Enable(c.Context, bin); err != nil {
 			return err
@@ -263,7 +261,7 @@ func possessEnable(c *cli.Context) error {
 		if err := recordServiceChoice(); err != nil {
 			return err
 		}
-		announce()
+		fmt.Fprintln(c.App.Writer, serviceEnabledText)
 		state, err := service.Query(c.Context)
 		if err != nil {
 			return err

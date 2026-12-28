@@ -114,7 +114,7 @@ func endService(ctx context.Context) error {
 	limited, cancel := context.WithTimeout(ctx, serviceWait)
 	defer cancel()
 	state, err := service.Query(limited)
-	if errors.Is(err, service.ErrNoManager) || err == nil && state.Owner != service.OwnerQrouton && !state.Masked {
+	if errors.Is(err, service.ErrNoManager) || err == nil && state.Owner != service.OwnerQrouton && !state.Masked && !state.Linked {
 		return nil
 	}
 	err = service.Stop(limited)

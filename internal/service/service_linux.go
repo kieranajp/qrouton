@@ -74,8 +74,9 @@ func (s *State) readUnit(path string) error {
 		return err
 	}
 	switch entry, err := entryAt(own); {
-	case err != nil:
-		return err
+	case err != nil && path == "":
+		// A folder nobody can read matters only to someone who wants a unit there.
+		return nil
 	case entry == entryMask:
 		s.Masked = true
 		return nil
