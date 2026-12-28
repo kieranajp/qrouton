@@ -1,3 +1,5 @@
+use crate::machine::Machine;
+
 pub const USAGE: &str = "Use qrouton --desktop gpui to open the workbench.";
 pub const TITLE: &str = "Qrouton";
 pub const QUIT: &str = "Quit";
@@ -15,7 +17,7 @@ pub const CLOSED: &str = "The workbench closed the connection.";
 pub const WINDOW_ERROR: &str = "Couldn’t open the Qrouton window";
 pub const RUNTIME_ERROR: &str = "Couldn’t start the session worker";
 
-pub fn connection_error(error: &tonic::Status, machine: &crate::machine::Machine) -> String {
+pub fn connection_error(error: &tonic::Status, machine: &Machine) -> String {
     // The advice is about this computer, where a remote window's daemon is not.
     if error.message() == NO_DAEMON || machine.here().is_none() {
         return error.message().into();
@@ -42,8 +44,20 @@ pub fn exit(code: i32) -> String {
 
 pub const NO_DASHBOARD: &str = "The workbench did not provide a session list.";
 pub const READY_ERROR: &str = "Couldn’t acknowledge this window to the launcher.";
-pub const UNSUPPORTED: &str =
-    "This tab is available in Wails. Run qrouton --desktop wails to open it.";
+pub fn unsupported(machine: &Machine) -> &'static str {
+    if machine.here().is_some() {
+        "This tab is available in Wails. Run qrouton --desktop wails to open it."
+    } else {
+        "This window cannot show it yet."
+    }
+}
+/// Names the machine that a repair is for, where it is not this one.
+pub fn repair(hint: String, machine: &Machine) -> String {
+    match machine.host() {
+        Some(host) => format!("{hint} Do this on {host}."),
+        None => hint,
+    }
+}
 pub const BAD_LAUNCHER: &str = "Couldn’t verify the local Qrouton launcher or endpoint.";
 pub const NO_DAEMON: &str = "No workbench found. Start qrouton --desktop gpui and retry.";
 pub const ELSEWHERE: &str = "These files are on another machine.";
@@ -423,16 +437,23 @@ pub(crate) mod prefs {
     pub fn github_repair(
         status: &qrouton_rpc::v1::GitHubStatus,
         source: &str,
-        here: bool,
+        machine: &super::Machine,
     ) -> (String, String, Option<&'static str>) {
-        match (status.check.as_str(),status.state.as_str()){
+        let here = machine.here().is_some();
+        let (title, hint, command) = match (status.check.as_str(),status.state.as_str()){
             ("rejected","cli")=>("GitHub rejected the CLI token".into(),"Refresh your sign-in in a terminal.".into(),Some("gh auth refresh")),
             ("rejected",_) =>(format!("GitHub rejected the token from {source}"),format!("Update {source} and restart qrouton, or sign in with the GitHub CLI."),Some("gh auth login")),
             ("unreachable",_)=>("Couldn’t reach GitHub".into(),format!("Check your connection to verify the token from {source}."),None),
             (_,"missing")=>("The GitHub CLI isn’t installed".into(),"Install it, then run gh auth login in a terminal.".into(),Some(if here && cfg!(target_os="macos"){"brew install gh"}else{"https://cli.github.com/"})),
             (_,"signed-out")=>("The GitHub CLI isn’t signed in".into(),"Sign in once in a terminal and qrouton uses the same account. The repository picker can’t list anything until then.".into(),Some("gh auth login")),
             _=>("Couldn’t check GitHub".into(),status.check.clone(),None)
-        }
+        };
+        let hint = if command.is_some() {
+            super::repair(hint, machine)
+        } else {
+            hint
+        };
+        (title, hint, command)
     }
     pub const ADD: &str = "Add";
     pub const OWNER_ERROR: &str = "Enter one new organisation or account name.";
@@ -498,4 +519,22 @@ pub(crate) mod prefs {
         "Click the top right corner of a session to cycle through these stickers in order.";
     pub const STICKER_ERROR: &str =
         "Give this sticker a meaning and a unique colour and symbol combination.";
+}
+
+// Catches a remote window whose advice, followed here, changes the wrong machine.
+#[test]
+fn advice_in_a_remote_window_is_about_its_host() {
+    let (here, away) = (Machine::default(), Machine::away("forge"));
+    assert!(unsupported(&here).contains("qrouton --desktop"));
+    assert!(!unsupported(&away).contains("qrouton"));
+    let error = tonic::Status::unavailable("gone");
+    assert!(connection_error(&error, &here).contains("qrouton --desktop"));
+    assert_eq!(connection_error(&error, &away), "gone");
+    let status = qrouton_rpc::v1::GitHubStatus {
+        state: "signed-out".into(),
+        ..Default::default()
+    };
+    let hint = |machine| prefs::github_repair(&status, prefs::CLI, machine).1;
+    assert!(hint(&away).ends_with("Do this on forge."));
+    assert!(!hint(&here).contains("Do this on"));
 }

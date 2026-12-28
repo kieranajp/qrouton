@@ -327,7 +327,7 @@ func TestARefusedClientLeavesTheLinkUp(t *testing.T) {
 	}
 	_, _ = conn.Read(make([]byte, 1))
 	send(t, holder, Request{Verb: Try})
-	if e := until(t, holder, "a refused check", tried); e.State == Up || !strings.Contains(e.Text, "refused by peer") {
+	if e := until(t, holder, "a refused check", tried); e.State != Stopped || !strings.Contains(e.Text, "refused by peer") {
 		t.Fatalf("a check that was refused says %+v", e)
 	}
 	other := h.join(t)

@@ -1187,7 +1187,7 @@ impl Workbench {
             "overview" => {
                 work = work.child(layout::fill(&self.overview, window));
             }
-            _ => work = work.child(div().p_4().child(strings::UNSUPPORTED)),
+            _ => work = work.child(div().p_4().child(strings::unsupported(&self.view.machine))),
         }
         work = work.children(self.forward_notice());
         if self.stacked() {

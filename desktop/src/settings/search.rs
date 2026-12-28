@@ -151,7 +151,12 @@ impl Settings {
             .child(if state == Failed {
                 code(hint.to_owned())
             } else {
-                small().child(hint.to_owned())
+                let hint = hint.to_owned();
+                small().child(if matches!(state, Absent | Stopped) {
+                    strings::repair(hint, &self.rpc.machine)
+                } else {
+                    hint
+                })
             });
         if let Some(cmd) = cmd {
             info = info.child(

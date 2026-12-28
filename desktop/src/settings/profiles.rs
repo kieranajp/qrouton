@@ -962,6 +962,11 @@ mod tests {
             let e = a.editor(3).unwrap();
             assert_eq!(e.folder(cx), Some("chosen"));
             assert!(e.ready(cx));
+            // Catches a folder typed for another machine being ignored.
+            e.typed = Some(text(PROFILE_FOLDER, " /srv/work ".into(), cx));
+            assert_eq!(e.folder(cx), Some("/srv/work"));
+            e.typed = Some(text(PROFILE_FOLDER, " ".into(), cx));
+            assert_eq!(e.folder(cx), Some("chosen"));
             e.choosing = true;
             assert!(!e.ready(cx));
             e.choosing = false;

@@ -75,12 +75,13 @@ impl Documents {
                 window_id: id.clone(),
             });
             let window = id.clone();
+            let machine = view.machine.clone();
             let handle = self.reads.spawn(async move {
                 let result = bounded(api.content(request)).await.and_then(|reply| {
                     reply
                         .into_inner()
                         .document
-                        .ok_or_else(|| Status::data_loss(strings::UNSUPPORTED))
+                        .ok_or_else(|| Status::data_loss(strings::unsupported(&machine)))
                 });
                 (window, result)
             });

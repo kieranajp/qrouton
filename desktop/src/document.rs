@@ -498,6 +498,7 @@ struct Name {
 /// The part of the snapshot the reader draws besides its documents.
 #[derive(Default, PartialEq)]
 struct Shown {
+    machine: crate::machine::Machine,
     connected: bool,
     slug: String,
     instance: String,
@@ -526,6 +527,7 @@ impl Shown {
         };
         let error = |id: &str| Some((id.to_owned(), view.document_errors.get(id)?.clone()));
         Self {
+            machine: view.machine.clone(),
             connected: matches!(view.status, State::Connected),
             slug: view.chrome.slug.clone(),
             instance: view.instance.clone(),
@@ -805,13 +807,17 @@ impl DocumentPane {
                 .p_4()
                 .child(self.shown.errors.get(id).map_or_else(
                     || "Loading document…".into(),
-                    |error| format!("{error} {}", strings::UNSUPPORTED),
+                    |error| format!("{error} {}", strings::unsupported(&self.shown.machine)),
                 ));
         };
         let source = reader.source.clone();
         let doc = &source.doc;
         if !reader.supported() {
-            return div().flex_1().min_w_0().p_4().child(strings::UNSUPPORTED);
+            return div()
+                .flex_1()
+                .min_w_0()
+                .p_4()
+                .child(strings::unsupported(&self.shown.machine));
         }
         let path = path(doc);
         let name = if path.is_empty() && title.label.is_empty() {

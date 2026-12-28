@@ -71,7 +71,7 @@ impl Settings {
                 )
                 .child(check(false));
         }
-        let (title, hint, cmd) = github_repair(status, source, self.here());
+        let (title, hint, cmd) = github_repair(status, source, &self.rpc.machine);
         let retry = check(true);
         let mut info = column().flex_1().child(title).child(small().child(hint));
         let mut actions = row().mt(units(9.)).flex_wrap().gap(units(8.));

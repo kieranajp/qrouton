@@ -169,7 +169,7 @@ const (
 	// again, and the log is where to look if the window vanishes.
 	openedFormat       = "opened %s — window log: %s, daemon log: %s\n"
 	openedRemoteFormat = "opened %s on %s — window log: %s\n"
-	notConnectedFormat = "there is no connection to %s; run qrouton connect %s in another terminal and leave it running, then try again"
+	notConnectedFormat = "there is no working connection to %s; run qrouton connect %s in another terminal, leave it running once it has connected, then try again"
 	noSessionSubject   = "an empty workbench"
 
 	unscopedNotice = "systemd-run --user --scope is unavailable (it needs systemd 254 or later and a user manager), so sessions and tabs share the workbench's cgroup"

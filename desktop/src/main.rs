@@ -45,6 +45,28 @@ fn said(arg: &OsStr) -> Option<String> {
     arg.to_str().filter(|n| !n.is_empty()).map(str::to_owned)
 }
 
+/// What the launcher is told once the window has settled, if anything.
+fn answer(status: &State, remote: bool) -> Option<Vec<u8>> {
+    match status {
+        State::Connected => Some(vec![1]),
+        State::Error(reason) if remote => {
+            Some(format!("{}{reason}", strings::LAUNCH_FAILED).into_bytes())
+        }
+        _ => None,
+    }
+}
+
+// Catches a remote window that fails without telling the launcher why, or in a way
+// that reads as success.
+#[test]
+fn a_remote_window_gives_the_launcher_its_reason() {
+    let refused = State::Error("Not connected to forge.\n\nssh: no".into());
+    let told = answer(&refused, true).unwrap();
+    assert_eq!(told, b"failed: Not connected to forge.\n\nssh: no");
+    assert_eq!(answer(&refused, false), None);
+    assert_eq!(answer(&State::Connected, true), Some(vec![1]));
+}
+
 fn main() -> ExitCode {
     let args: Vec<_> = env::args_os().skip(1).collect();
     let (path, mode, ready, notice, host) = match args.as_slice() {
@@ -155,20 +177,16 @@ fn main() -> ExitCode {
                 let initial = startup
                     .wait_for(|v| matches!(v.status, State::Connected | State::Error(_)))
                     .await;
-                if let Ok(view) = &initial
-                    && let State::Error(reason) = &view.status
-                    && remote
-                {
-                    // In one write, because the launcher reads as soon as there is any.
-                    let _ =
-                        file.write_all(format!("{}{reason}", strings::LAUNCH_FAILED).as_bytes());
+                let status = initial.as_ref().map(|view| &view.status).ok();
+                let answer = status.and_then(|status| answer(status, remote));
+                // In one write, because the launcher reads as soon as there is any.
+                let sent = answer.is_some_and(|answer| file.write_all(&answer).is_ok());
+                if !sent || !matches!(status, Some(State::Connected)) {
+                    let reason = match status {
+                        Some(State::Error(reason)) if remote => reason,
+                        _ => strings::READY_ERROR,
+                    };
                     let _ = writeln!(io::stderr(), "{reason}");
-                    std::process::exit(1);
-                }
-                if !matches!(initial, Ok(ref v) if matches!(v.status,State::Connected))
-                    || file.write_all(&[1]).is_err()
-                {
-                    let _ = writeln!(io::stderr(), "{}", strings::READY_ERROR);
                     std::process::exit(1);
                 }
             }

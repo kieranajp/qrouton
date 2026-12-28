@@ -9,7 +9,7 @@ pub struct Machine(Option<Arc<str>>);
 #[derive(Clone, Copy, Debug)]
 pub struct Here(());
 
-/// A link to a web server on the machine that wrote it.
+/// Where a link in the daemon's documents leads.
 #[derive(Debug, PartialEq, Eq)]
 pub(crate) enum Reach {
     /// The page is the same from anywhere.

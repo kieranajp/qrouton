@@ -287,7 +287,7 @@ impl Workbench {
                     // only good on the host.
                     let intent = match intent {
                         Intent::CopyAddress(page, url)
-                            if self.view.machine.reach(url) != Reach::Anywhere =>
+                            if matches!(self.view.machine.reach(url), Reach::There(_)) =>
                         {
                             Intent::OpenLink(page.clone(), url.clone())
                         }

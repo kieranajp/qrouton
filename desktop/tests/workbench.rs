@@ -623,10 +623,12 @@ async fn remote_window_resumes_the_same_terminal_after_its_ssh_dies() {
     let back = desktop
         .views
         .wait_for(|v| matches!(v.status, State::Connected) && v.current().is_some());
-    timeout(Duration::from_secs(20), back)
+    let back = timeout(Duration::from_secs(20), back)
         .await
         .unwrap()
         .unwrap();
+    assert!(back.notice.is_some(), "nothing says that input was lost");
+    drop(back);
     desktop.send(Action::Write(desktop.target(), b"after\r".to_vec()));
     let back = desktop.wait(|v| text(v).contains("heard after 2")).await;
     assert_eq!(desktop.target().lifetime, old.lifetime);

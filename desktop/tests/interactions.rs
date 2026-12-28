@@ -2039,7 +2039,8 @@ fn a_remote_window_names_its_host_and_never_opens_a_localhost_link(cx: &mut Test
     let host = cx.debug_bounds("machine").unwrap();
     let documents = cx.debug_bounds("documents").unwrap();
     assert!(
-        host.right() <= documents.left() && host.center().y - documents.center().y < gpui::px(3.)
+        host.right() <= documents.left()
+            && (host.center().y - documents.center().y).abs() < gpui::px(3.)
     );
     let at = link(cx);
     cx.simulate_click(at, Default::default());
@@ -2066,6 +2067,13 @@ fn a_remote_window_names_its_host_and_never_opens_a_localhost_link(cx: &mut Test
     tree(cx);
     open(cx);
     assert_eq!(cx.opened_url().as_deref(), Some(LOCAL));
+
+    show(Machine::away("forge"), "mailto:me@example.com");
+    cx.run_until_parked();
+    tree(cx);
+    let at = link(cx);
+    cx.simulate_click(at, Default::default());
+    assert_eq!(copied(cx), "mailto:me@example.com");
 
     show(Machine::away("forge"), LOCAL);
     sender.send_modify(|view| {

@@ -310,6 +310,11 @@ printf 1 > "${1%/*}/$2"`)
 	if ran := len(f.pids("sshs")) - signedIn; ran != 0 {
 		t.Fatalf("the launcher ran ssh %d times", ran)
 	}
+	f.signal(t, syscall.SIGTERM)
+	f.connect(t, "--check", farHost).exits(t, 4)
+	if out, err := open(); err == nil || !strings.Contains(out, "qrouton connect forge") {
+		t.Fatalf("on a link that is down = %q, %v", out, err)
+	}
 }
 
 // Catches a window that opens after the user has given up on it.
