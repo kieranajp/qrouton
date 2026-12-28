@@ -589,6 +589,17 @@ func MarkStopped() error {
 	return os.WriteFile(filepath.Join(dir, stoppedName), nil, descriptorMode)
 }
 
+// MarkStoppedBy is MarkStopped for the daemon at socket, which leaves no mark
+// beside another that is live.
+func MarkStoppedBy(socket string) error {
+	return withDescriptor(socket, func(dir string, own processDescriptor) error {
+		if _, live := liveOther(dir, own); live {
+			return nil
+		}
+		return MarkStopped()
+	})
+}
+
 func MarkedStopped() bool {
 	dir, err := SocketDirectory()
 	if err != nil {

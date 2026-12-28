@@ -92,8 +92,8 @@ func managedDaemon() error {
 	go func() {
 		<-signals
 		terminated.Store(true)
-		markTerminated(socket)
 		cancel()
+		markTerminated(socket)
 	}()
 
 	cfg, err := managedConfig()
@@ -143,10 +143,7 @@ func (p workbenchPorts) shellEnvironment(ctx context.Context) ([]string, error) 
 // markTerminated tells windows that systemd may have been asked to stop the
 // daemon. If it starts another instead, that one's publishing takes this back.
 func markTerminated(socket string) {
-	if d, err := workbench.Look(); err == nil && d.GRPC != "" && d.Socket != socket {
-		return
-	}
-	if err := workbench.MarkStopped(); err != nil {
+	if err := workbench.MarkStoppedBy(socket); err != nil {
 		log.Printf(markFailedLogFormat, err)
 	}
 }

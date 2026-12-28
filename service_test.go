@@ -643,6 +643,49 @@ func TestStopKeepsDownADaemonThatCrashesFirst(t *testing.T) {
 	}
 }
 
+// Catches a stop that calls a linked service's daemon gone while systemd is about
+// to bring it back.
+func TestStopEndsALinkedServiceThatIsRestarting(t *testing.T) {
+	h, s := newManagedHost(t)
+	h.succeeds(t, possessEnableName)
+	linked := s.unit + ".away"
+	if err := errors.Join(os.Rename(s.unit, linked), os.Symlink(linked, s.unit)); err != nil {
+		t.Fatal(err)
+	}
+	s.set(func() { s.restartAfter = time.Second })
+	h.dies(t, syscall.SIGKILL)
+	h.succeeds(t, possessStopName)
+	time.Sleep(1500 * time.Millisecond)
+	if d, _ := workbench.Look(); d.Socket != "" || !workbench.MarkedStopped() {
+		t.Fatalf("after the stop %+v serves", d)
+	}
+}
+
+// Catches a daemon that systemd stops leaving no mark, if another start took
+// back the one it made as it was told.
+func TestManagedDaemonMarksItsStopAsItGoes(t *testing.T) {
+	h, s := newManagedHost(t)
+	stubborn := h.tool(t, "stubborn", "trap '' HUP INT TERM\nfor i in $(seq 5); do sleep 1; done")
+	h.save(t, &config.Config{Root: h.root, Welcomed: true, Launch: map[string][]string{"codex": {stubborn}}})
+	h.succeeds(t, possessEnableName)
+	h.runAgent(t, h.window(t, serving(t).Socket))
+	pid := h.pid(t)
+	if err := service.QueueStop(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	eventually(t, "the daemon to mark that it was told to stop", workbench.MarkedStopped)
+	if err := os.Remove(filepath.Join(filepath.Dir(h.descriptor()), "stopped")); err != nil {
+		t.Fatal(err)
+	}
+	if gone(pid) {
+		t.Fatal("the daemon had already gone")
+	}
+	s.await(t, "inactive")
+	if !workbench.MarkedStopped() {
+		t.Fatal("the daemon went without a mark")
+	}
+}
+
 // Catches a stop that fails where there is no user manager, or that stops
 // somebody else's service.
 func TestStopLeavesOtherServicesAlone(t *testing.T) {

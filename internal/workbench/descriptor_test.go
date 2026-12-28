@@ -124,6 +124,20 @@ func TestADetachedDaemonNeverPublishesOverALiveManagedOne(t *testing.T) {
 	}
 }
 
+// Catches a daemon on its way out marking the one that has taken over as stopped.
+func TestAStopIsNotMarkedBesideALiveDaemon(t *testing.T) {
+	ownSockets(t)
+	leaving, _ := served(t)
+	next, end := served(t)
+	if err := errors.Join(Publish(next), MarkStoppedBy(leaving)); err != nil || MarkedStopped() {
+		t.Fatalf("marking beside a live daemon = %v, marked %v", err, MarkedStopped())
+	}
+	end()
+	if err := MarkStoppedBy(leaving); err != nil || !MarkedStopped() {
+		t.Fatalf("marking with none = %v, marked %v", err, MarkedStopped())
+	}
+}
+
 // Catches a daemon publishing while another is at the work that goes before it,
 // and one that fails at that work being published.
 func TestNobodyPublishesDuringTheWorkBeforeAClaim(t *testing.T) {
