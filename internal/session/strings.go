@@ -19,6 +19,7 @@ const (
 	dirMode         = 0o755
 	fileMode        = 0o644
 	privateFileMode = 0o600
+	ownerAccess     = 0o700
 
 	agentNoticeSeparator = "\n\n"
 

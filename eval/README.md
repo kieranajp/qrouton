@@ -29,6 +29,9 @@ directory under `eval/results/`, which is ignored by Git.
 Pairwise judging requires `--runner all`. Use `--no-judge` for fast structural
 runs that apply only deterministic assertions.
 
+A scenario can set `runners` to limit itself to one provider's behaviour, as
+`plan-harness-hook` does for Claude Code. Other runners skip it with a warning.
+
 Compare two completed runs without invoking a model:
 
 ```sh

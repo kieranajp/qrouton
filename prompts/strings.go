@@ -35,6 +35,9 @@ const (
 	scratchCopyFileName    = "scratch-copy.md"
 	scratchCopyPlaceholder = "{{scratch-copy}}"
 
+	scratchFolderFileName    = "scratch-folder.md"
+	scratchFolderPlaceholder = "{{scratch-folder}}"
+
 	fixDisciplineFileName    = "fix-discipline.md"
 	fixDisciplinePlaceholder = "{{fix-discipline}}"
 
@@ -71,6 +74,7 @@ var partials = map[string]string{
 	returnContractPlaceholder:     returnContractFileName,
 	sessionSummaryPlaceholder:     sessionSummaryFileName,
 	scratchCopyPlaceholder:        scratchCopyFileName,
+	scratchFolderPlaceholder:      scratchFolderFileName,
 	fixDisciplinePlaceholder:      fixDisciplineFileName,
 	runTablePlaceholder:           runTableFileName,
 	todoBarPlaceholder:            todoBarFileName,

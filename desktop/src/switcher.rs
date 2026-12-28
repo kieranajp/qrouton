@@ -172,16 +172,9 @@ impl Rail {
                 self.scroll.scroll_to_item(index);
             }
         }
-        if rows_changed
-            || old.chrome.stickers != next.chrome.stickers
-            || !std::sync::Arc::ptr_eq(&old.repo_colours, &next.repo_colours)
-        {
-            self.rows = SessionContent::prepare(
-                &next.chrome.sessions,
-                &next.chrome.stickers,
-                &next.repo_colours,
-            )
-            .into();
+        if rows_changed || old.chrome.stickers != next.chrome.stickers {
+            self.rows =
+                SessionContent::prepare(&next.chrome.sessions, &next.chrome.stickers).into();
         }
     }
 

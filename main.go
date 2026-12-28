@@ -551,9 +551,10 @@ func awaitClosing(ctx context.Context) (workbench.Discovery, error) {
 
 // workbenchLog is where the detached process's stdio lands: inside the session
 // when there is one, and beside its control socket on the landing-list path,
-// which has not chosen a session yet.
+// which has not chosen a session yet. A session whose private folder leads
+// elsewhere cannot launch, so its log goes beside the socket too.
 func workbenchLog(spec launch.WorkbenchSpec) string {
-	if spec.SessionRoot == "" {
+	if spec.SessionRoot == "" || sessionpaths.CheckPrivate(spec.SessionRoot) != nil {
 		return workbench.ProcessLog(spec.Socket)
 	}
 	return sessionpaths.WorkbenchLog(spec.SessionRoot)

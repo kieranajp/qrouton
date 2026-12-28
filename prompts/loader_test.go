@@ -86,7 +86,7 @@ func TestQroutonSkillsAreNarrowSoloEntrypoints(t *testing.T) {
 		{
 			name:              "qrouton-development",
 			descriptionClaims: []string{"Implement or debug qrouton's", "Do not use for operating qrouton on an unrelated project"},
-			bodyClaims:        []string{"nearest `AGENTS.md`", "src/lib/bridge/generated.js", "`prompts/`", "npm run test:unit", "npm run test:browser", "GOCACHE=/tmp/qrouton-go-cache make check", "do not infer that a release path runs"},
+			bodyClaims:        []string{"nearest `AGENTS.md`", "src/lib/bridge/generated.js", "`prompts/`", "npm run test:unit", "npm run test:browser", "make check", "do not infer that a release path runs"},
 		},
 		{
 			name:              "qrouton-evals",
@@ -96,7 +96,7 @@ func TestQroutonSkillsAreNarrowSoloEntrypoints(t *testing.T) {
 		{
 			name:              "qrouton-review",
 			descriptionClaims: []string{"pre-merge diff review", "Do not use to implement"},
-			bodyClaims:        []string{"review read-only", "generated-source ownership", "launch/eval parity", "GOCACHE=/tmp/qrouton-go-cache make check", "UI, platform, authenticated eval"},
+			bodyClaims:        []string{"review read-only", "generated-source ownership", "launch/eval parity", "make check", "UI, platform, authenticated eval"},
 		},
 	}
 
@@ -127,7 +127,7 @@ func TestQroutonSkillsAreNarrowSoloEntrypoints(t *testing.T) {
 					t.Errorf("body is missing verified routing claim %q", claim)
 				}
 			}
-			for _, unsupported := range []string{"CI runs authenticated evals", "release runs make check", "comment checks decide comment quality"} {
+			for _, unsupported := range []string{"CI runs authenticated evals", "release runs make check", "comment checks decide comment quality", "GOCACHE="} {
 				if strings.Contains(strings.ToLower(body), strings.ToLower(unsupported)) {
 					t.Errorf("body makes unsupported claim %q", unsupported)
 				}
@@ -540,6 +540,17 @@ var (
 		ID(agentIDPrefix + "test-verifier"),
 	}
 
+	scratchFolderHomes = []ID{
+		Orchestrator,
+		Assistant,
+		ID(agentIDPrefix + ResearchLead),
+		ID(agentIDPrefix + AuditLead),
+		ID(agentIDPrefix + PlanningLead),
+		ID(agentIDPrefix + ImplementationLead),
+		ID(agentIDPrefix + "test-verifier"),
+		ID(agentIDPrefix + "code-reviewer"),
+	}
+
 	fixDisciplineHomes = []ID{
 		ID(agentIDPrefix + "audit-checker"),
 		ID(agentIDPrefix + "qrouton-implementation-lead"),
@@ -581,6 +592,7 @@ func TestPartialsReachEveryHomeVerbatim(t *testing.T) {
 		returnContractFileName:     returnContractHomes,
 		sessionSummaryFileName:     sessionSummaryHomes,
 		scratchCopyFileName:        scratchCopyHomes,
+		scratchFolderFileName:      scratchFolderHomes,
 		fixDisciplineFileName:      fixDisciplineHomes,
 		runTableFileName:           runTableHomes,
 		todoBarFileName:            todoBarHomes,
@@ -632,9 +644,23 @@ func TestTheScratchCopyKeepsRunsOutOfTheCheckout(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, phrase := range []string{"`mktemp -d`", "hard links", "--exclude=/.git", "Run no git command", "--no-optional-locks", "`git status --porcelain`", "the checkout you were given", "names the checkout as a destination"} {
+	for _, phrase := range []string{"`mktemp -d \"<scratch>/copy.XXXXXX\"`", "`mktemp -d \"<scratch>/originals.XXXXXX\"`", "hard links", "--exclude=/.git", "Run no git command", "--no-optional-locks", "`git status --porcelain`", "the checkout you were given", "names the checkout as a destination"} {
 		if !strings.Contains(string(partial), phrase) {
 			t.Errorf("%s does not carry %q", scratchCopyFileName, phrase)
+		}
+	}
+}
+
+// Catches a scratch rule that loses the folder, its precedence over the runner's
+// own directory, or a limit that keeps the work deletable and off the original.
+func TestTheScratchFolderRuleKeepsItsParts(t *testing.T) {
+	partial, err := fs.ReadFile(embedded, scratchFolderFileName)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, phrase := range []string{"`.qrouton/scratch/`", "This rule replaces that instruction", "absolute path", "Make your own new directory", "Never move `GOMODCACHE`", "Leave `.git` out", "Delete your directory"} {
+		if !strings.Contains(string(partial), phrase) {
+			t.Errorf("%s does not carry %q", scratchFolderFileName, phrase)
 		}
 	}
 }
@@ -912,7 +938,7 @@ func TestSpecSkillDefersItsShapeToAReference(t *testing.T) {
 			reference = string(file.Content)
 		}
 	}
-	for _, want := range []string{"## Open questions", "### Q1", "Answer:", "Chosen:", "Rejected:"} {
+	for _, want := range []string{"## Open questions", "What exists", "What can callers ask", "What do outsiders depend on", "What crosses a boundary", "What is hard to undo", "**Unchanged:**", "### Q1", "Answer:", "Chosen:", "Rejected:"} {
 		if !strings.Contains(reference, want) {
 			t.Errorf("the spec shape lacks %q", want)
 		}
@@ -1086,10 +1112,13 @@ func TestFixStagePromptsCarryPrevention(t *testing.T) {
 			}
 		}
 	}
-	for _, phrase := range []string{"scratch copy", "`mktemp -d`"} {
+	for _, phrase := range []string{"scratch copy", "mktemp -d"} {
 		if strings.Contains(reviewer, phrase) {
 			t.Errorf("code-reviewer carries %q, but its sandbox is read-only", phrase)
 		}
+	}
+	if !strings.Contains(reviewer, "Do not edit files or copy the repository.") {
+		t.Error("code-reviewer may copy the repository")
 	}
 	if !readOnlyAgents["code-reviewer"] {
 		t.Error("code-reviewer is no longer read-only")

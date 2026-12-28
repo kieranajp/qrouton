@@ -191,6 +191,7 @@ const (
 	outputFileMode = 0o644
 
 	warnPairwiseNeedsBoth = "pairwise judging requires --runner all"
+	warnScenarioSkipped   = "%s does not apply to %s and was skipped"
 )
 
 // Keys in the report's invocation metadata.

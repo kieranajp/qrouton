@@ -1,6 +1,5 @@
 #[cfg(test)]
 pub(crate) mod burst;
-mod colours;
 mod documents;
 pub(crate) mod request;
 mod review;
@@ -22,7 +21,7 @@ use qrouton_rpc::{
 };
 use std::{
     collections::HashMap,
-    path::{Path, PathBuf},
+    path::Path,
     sync::{
         Arc,
         atomic::{AtomicBool, Ordering},
@@ -124,7 +123,6 @@ pub struct View {
     pub mode: Mode,
     pub ui_scale: Option<i32>,
     pub chrome: v1::ChromeFields,
-    pub repo_colours: Arc<HashMap<String, u32>>,
     pub surfaces: v1::Surfaces,
     pub tree: v1::AgentTree,
     pub instance: String,
@@ -167,7 +165,6 @@ pub struct Session {
     covered: u64,
     terminals: Terminals,
     documents: Documents,
-    colours: colours::Colours,
     content_after: u64,
 }
 
@@ -208,7 +205,6 @@ impl Session {
                 selection: self.view.selection,
                 mode: self.view.mode,
                 notice: (!self.view.chrome.welcoming).then(|| strings::REPLACED.into()),
-                repo_colours: self.view.repo_colours.clone(),
                 ..Default::default()
             };
             self.covered = 0;
@@ -287,7 +283,6 @@ impl Session {
             self.reset_documents();
         }
         self.view.chrome = chrome;
-        self.colours.sync(&self.view);
         self.view.tree = snapshot.tree.unwrap_or_default();
         self.view.surfaces = snapshot.surfaces.unwrap_or_default();
         self.documents.sync(conn, &mut self.view);
@@ -372,7 +367,6 @@ impl Session {
                     self.reset_documents();
                 }
                 self.view.chrome = fields;
-                self.colours.sync(&self.view);
             }
             Some(Payload::WindowsOpened(tabs))
                 if newer && tabs.session == self.view.chrome.slug =>
@@ -460,7 +454,7 @@ pub enum Action {
     Activate(Target),
     Click(Target),
     Write(Target, Vec<u8>),
-    Wheel(Target, crate::input::Wheel),
+    Mouse(Target, crate::input::Mouse),
     NewShell,
     Select(String),
     Close(String),
@@ -472,6 +466,20 @@ pub enum Action {
         request: u64,
     },
     Reorder(String, i32),
+}
+
+impl Action {
+    fn motion(&self) -> bool {
+        matches!(self, Self::Mouse(_, report) if report.motion)
+    }
+
+    fn change(&self) -> Change {
+        if self.motion() || matches!(self, Self::Viewport(..)) {
+            Change::Ignored
+        } else {
+            Change::Structural
+        }
+    }
 }
 
 struct Scope {
@@ -538,6 +546,10 @@ pub struct Commands {
 
 impl Commands {
     pub fn send(&self, view: &View, action: Action) -> bool {
+        // Hovering must leave room for keys and clicks.
+        if action.motion() && self.actions.capacity() * 2 <= self.actions.max_capacity() {
+            return false;
+        }
         self.actions
             .try_send(Command {
                 scope: Scope {
@@ -578,20 +590,8 @@ pub fn channels(
     watch::Receiver<Arc<View>>,
     impl Future<Output = ()>,
 ) {
-    channels_with_state(endpoint, mode, None)
-}
-
-pub fn channels_with_state(
-    endpoint: Endpoint,
-    mode: Mode,
-    state: Option<PathBuf>,
-) -> (
-    Commands,
-    watch::Receiver<Arc<View>>,
-    impl Future<Output = ()>,
-) {
     let (desktop, events) = mpsc::unbounded_channel();
-    let mut session = Session::new(mode, state);
+    let mut session = Session::new(mode);
     session.desktop = Some(desktop);
     let (choices, select) = watch::channel(Choice::default());
     let (actions, recv) = mpsc::channel(256);
@@ -618,20 +618,26 @@ pub fn channels_with_state(
 }
 
 impl Session {
-    fn new(mode: Mode, state: Option<PathBuf>) -> Self {
+    fn new(mode: Mode) -> Self {
         Self {
             view: View {
                 mode,
                 ..Default::default()
             },
-            colours: colours::Colours::new(state),
             ..Default::default()
         }
     }
 
-    async fn action(&mut self, conn: &mut Connection, cmd: Command) -> Result<(), Status> {
-        if !cmd.scope.matches(&self.view) {
+    fn admits(&mut self, cmd: &Command) -> bool {
+        let current = cmd.scope.matches(&self.view);
+        if !current && !matches!(cmd.action, Action::Mouse(..)) {
             self.view.notice = Some(strings::CANCELLED.into());
+        }
+        current
+    }
+
+    async fn action(&mut self, conn: &mut Connection, cmd: Command) -> Result<(), Status> {
+        if !self.admits(&cmd) {
             return Ok(());
         }
         match cmd.action {
@@ -669,7 +675,7 @@ impl Session {
             }
             action @ (Action::Activate(_)
             | Action::Click(_)
-            | Action::Wheel(..)
+            | Action::Mouse(..)
             | Action::Review(_, Review::Send(_))
             | Action::Write(..)) => {
                 self.terminals
@@ -826,21 +832,15 @@ async fn run(
                     }
                 }
                 Some(cmd)=actions.recv()=>{
-                    if let Action::Viewport(_,_) =&cmd.action { change=Change::Ignored; }
+                    change=cmd.action.change();
                     bounded(session.action(conn,cmd)).await
-                },
-                colours=session.colours.receive()=>{
-                    session.view.repo_colours = colours;
-                    session.colours.sync(&session.view);
-                    Ok(())
                 },
                 changed=session.documents.receive(&mut session.view)=>{
                     if !changed {continue;}
                     Ok(())
                 },
                 result=session.terminals.written()=>{
-                    session.terminals.finish_write(conn,&mut session.view,result);
-                    if session.view.notice.is_none() {continue;}
+                    change=session.terminals.finish_write(conn,&mut session.view,result);
                     Ok(())
                 },
                 Some((target,size))=sizes.next()=>{
@@ -1157,7 +1157,7 @@ mod tests {
     ) {
         use crate::window::Workbench;
         use gpui::{point, px, size};
-        let (mut commands, _, _task) = channels(PathBuf::new().into(), Mode::Fixture);
+        let (mut commands, _, _task) = channels(std::path::PathBuf::new().into(), Mode::Fixture);
         let (actions, mut sent) = mpsc::channel(16);
         commands.actions = actions;
         let mut view = View {
@@ -1589,17 +1589,30 @@ mod tests {
         assert!(sent.is_empty());
     }
 
-    #[gpui::test]
-    fn wheel_accumulates_per_pane_and_scrolls_the_hovered_program_without_moving_focus(
-        cx: &mut gpui::TestAppContext,
-    ) {
+    struct Mice<'a> {
+        root: gpui::Entity<crate::window::Workbench>,
+        sender: watch::Sender<Arc<View>>,
+        sent: mpsc::Receiver<Command>,
+        agent: crate::terminal::Terminal,
+        shell: crate::terminal::Terminal,
+        cx: &'a mut gpui::VisualTestContext,
+    }
+
+    fn feed(terminal: &mut crate::terminal::Terminal, data: &[u8]) {
+        terminal.output(&v1::TerminalOutput {
+            terminal_id: terminal.pane.target.id.clone(),
+            lifetime: terminal.pane.target.lifetime.clone(),
+            replay: terminal.next.is_none(),
+            offset: terminal.next.unwrap_or_default(),
+            data: data.to_vec(),
+            ..Default::default()
+        });
+    }
+
+    fn mice<'a>(cx: &'a mut gpui::TestAppContext, modes: &[u8], capacity: usize) -> Mice<'a> {
         use crate::{terminal::Terminal, window::Workbench};
-        use gpui::{
-            ScrollDelta::{Lines, Pixels},
-            ScrollEvent, point, px, size,
-        };
-        let (mut commands, _, _task) = channels(PathBuf::new().into(), Mode::Fixture);
-        let (actions, mut sent) = mpsc::channel(10);
+        let (mut commands, _, _task) = channels(std::path::PathBuf::new().into(), Mode::Fixture);
+        let (actions, sent) = mpsc::channel(capacity);
         commands.actions = actions;
         let mut view = View {
             status: State::Connected,
@@ -1612,13 +1625,7 @@ mod tests {
         let mut agent = Terminal::new("provider".into(), "one".into(), Size::default());
         for t in [&mut agent, &mut shell] {
             t.pane.target.generation = 1;
-            t.output(&v1::TerminalOutput {
-                terminal_id: t.pane.target.id.clone(),
-                lifetime: t.pane.target.lifetime.clone(),
-                replay: true,
-                data: [b"line\r\n".repeat(40), b"\x1b[?1002h\x1b[?1006h".to_vec()].concat(),
-                ..Default::default()
-            });
+            feed(t, &[&b"line\r\n".repeat(40), modes].concat());
             view.panes.push(t.pane.clone());
         }
         view.surfaces.tabs.push(v1::Tab {
@@ -1627,11 +1634,390 @@ mod tests {
             ..Default::default()
         });
         let (sender, updates) = watch::channel(Arc::new(view));
-        let (_root, cx) =
+        let (root, cx) =
             cx.add_window_view(|window, cx| Workbench::new(commands, updates, window, cx));
-        cx.simulate_resize(size(px(1600.), px(900.)));
+        cx.simulate_resize(gpui::size(gpui::px(1600.), gpui::px(900.)));
         cx.run_until_parked();
         cx.update(|window, cx| window.draw(cx).clear(cx));
+        Mice {
+            root,
+            sender,
+            sent,
+            agent,
+            shell,
+            cx,
+        }
+    }
+
+    impl Mice<'_> {
+        fn cell(
+            &mut self,
+            grid: &'static str,
+            col: usize,
+            row: usize,
+        ) -> gpui::Point<gpui::Pixels> {
+            use gpui::{point, px};
+            let width = self.cx.update(|window, _| {
+                let system = window.text_system();
+                let font = system.resolve_font(&crate::theme::mono_font());
+                system
+                    .ch_advance(font, crate::theme::pixels(window, crate::theme::TERMINAL.0))
+                    .unwrap_or(px(9.))
+                    .ceil()
+            });
+            self.cx.debug_bounds(grid).unwrap().origin
+                + point(width * (col as f32 + 0.5), px(18. * (row as f32 + 0.5)))
+        }
+
+        fn reports(&mut self) -> Vec<String> {
+            let mut reports = Vec::new();
+            while let Ok(cmd) = self.sent.try_recv() {
+                assert!(cmd.scope.matches(&self.sender.borrow()));
+                reports.push(match cmd.action {
+                    Action::Mouse(target, report) => {
+                        let text = report.data.escape_ascii().to_string();
+                        format!("{} {}", target.id, text.replace("\\x1b[", ""))
+                    }
+                    Action::Activate(target) => format!("{} activate", target.id),
+                    Action::Click(target) => format!("{} click", target.id),
+                    Action::Write(target, data) => {
+                        format!("{} write {}", target.id, data.escape_ascii())
+                    }
+                    _ => panic!("unexpected action"),
+                });
+            }
+            reports
+        }
+
+        fn selected(&self) -> bool {
+            let screen = self.agent.pane.screen.lock().unwrap();
+            screen
+                .term
+                .selection
+                .as_ref()
+                .is_some_and(|s| !s.is_empty())
+        }
+
+        fn warning(&self) -> Option<String> {
+            self.root.read_with(self.cx, |w, _| w.warning.clone())
+        }
+    }
+
+    const SHIFT: gpui::Modifiers = gpui::Modifiers {
+        shift: true,
+        control: false,
+        alt: false,
+        platform: false,
+        function: false,
+    };
+
+    // Catches a drag going to the wrong owner.
+    #[gpui::test]
+    fn mouse_drag_belongs_to_the_program_unless_shift_observing_or_no_mode_claims_it(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        use gpui::MouseButton::Left;
+        let mut mice = mice(cx, b"\x1b[?1002h\x1b[?1006h", 10);
+        let from = mice.cell("grid-provider", 2, 1);
+        let to = mice.cell("grid-provider", 6, 3);
+        let drag = |mice: &mut Mice, down: gpui::Modifiers, rest: gpui::Modifiers| {
+            mice.cx.simulate_mouse_down(from, Left, down);
+            mice.cx.simulate_mouse_move(to, Some(Left), rest);
+            mice.cx.simulate_mouse_up(to, Left, rest);
+            mice.reports()
+        };
+        let none = gpui::Modifiers::default();
+
+        assert!(drag(&mut mice, SHIFT, none).is_empty());
+        assert!(mice.selected());
+
+        assert_eq!(
+            drag(&mut mice, none, SHIFT),
+            ["provider <0;3;2M", "provider <36;7;4M", "provider <4;7;4m"]
+        );
+        assert!(!mice.selected());
+
+        feed(&mut mice.agent, b"\x1b[?1002l");
+        mice.cx.simulate_mouse_down(from, Left, none);
+        feed(&mut mice.agent, b"\x1b[?1002h");
+        mice.cx.simulate_mouse_move(to, Some(Left), none);
+        mice.cx.simulate_mouse_up(to, Left, none);
+        assert!(mice.reports().is_empty());
+        assert!(mice.selected());
+
+        mice.sender.send_modify(|view| {
+            let target = &mut Arc::make_mut(view).panes[0].target;
+            target.generation = 0;
+            target.revision += 1;
+        });
+        mice.cx.run_until_parked();
+        mice.cx.update(|window, cx| window.draw(cx).clear(cx));
+        assert!(drag(&mut mice, none, none).is_empty());
+        assert!(mice.selected());
+        mice.cx.simulate_click(from, none);
+        assert_eq!(mice.reports(), ["provider click"]);
+    }
+
+    // Catches a program left holding the button, and a release sent without a grant.
+    #[gpui::test]
+    fn mouse_release_follows_a_press_exactly_once_wherever_the_button_comes_up(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        use gpui::{
+            MouseButton::{Left, Right},
+            point, px,
+        };
+        let mut mice = mice(cx, b"\x1b[?1000h\x1b[?1006h", 10);
+        let none = gpui::Modifiers::default();
+        let start = mice.cell("grid-provider", 2, 1);
+        let inside = mice.cell("grid-provider", 6, 3);
+        let shell = mice.cell("grid-shell", 4, 2);
+        let above = point(start.x, px(2.));
+        let outside = point(px(-4.), px(-4.));
+        for (end, expected) in [
+            ("pane", Some("provider <0;3;1m")),
+            ("window", Some("provider <0;1;1m")),
+            ("menu", Some("provider <0;3;2m")),
+            ("shift", Some("provider <4;3;2m")),
+            ("lost", Some("provider <0;3;1m")),
+            ("hover", Some("provider <0;7;4m")),
+            ("encoding", Some(r#"provider M##\""#)),
+            ("off", None),
+            ("grant", None),
+        ] {
+            mice.cx.simulate_mouse_down(start, Left, none);
+            assert_eq!(mice.reports(), ["provider <0;3;2M"], "{end}");
+            match end {
+                "pane" => mice.cx.simulate_mouse_up(above, Left, none),
+                "window" => mice.cx.simulate_mouse_up(outside, Left, none),
+                "menu" => {
+                    mice.cx.simulate_mouse_down(start, Right, none);
+                    mice.cx.update(|window, cx| window.draw(cx).clear(cx));
+                    assert!(mice.root.read_with(mice.cx, |w, _| w.popup.is_some()));
+                }
+                "shift" => mice.cx.simulate_mouse_up(start, Left, SHIFT),
+                "lost" => mice.cx.simulate_mouse_move(above, None, none),
+                "hover" => {
+                    feed(&mut mice.agent, b"\x1b[?1003h");
+                    mice.cx.simulate_mouse_move(inside, None, none);
+                }
+                "encoding" => feed(&mut mice.agent, b"\x1b[?1006l"),
+                "off" => feed(&mut mice.agent, b"\x1b[?1000l"),
+                _ => {
+                    mice.sender
+                        .send_modify(|view| Arc::make_mut(view).panes[0].target.revision += 1);
+                    mice.cx.run_until_parked();
+                    mice.cx.update(|window, cx| window.draw(cx).clear(cx));
+                }
+            }
+            for _ in 0..2 {
+                mice.cx.simulate_mouse_up(start, Left, none);
+            }
+            assert_eq!(mice.reports(), Vec::from_iter(expected), "{end}");
+            feed(&mut mice.agent, b"\x1b[?1000h\x1b[?1006h");
+            if end == "menu" {
+                mice.cx.simulate_keystrokes("escape");
+                mice.cx.update(|window, cx| window.draw(cx).clear(cx));
+            }
+        }
+
+        mice.cx.simulate_mouse_down(start, Left, none);
+        mice.cx.simulate_mouse_down(shell, Left, none);
+        mice.cx.simulate_mouse_up(shell, Left, none);
+        assert_eq!(
+            mice.reports(),
+            [
+                "provider <0;3;2M",
+                "provider <0;80;3m",
+                "shell activate",
+                "shell <0;5;3M",
+                "shell <0;5;3m"
+            ]
+        );
+    }
+
+    // Catches a click on old output reaching whatever the program shows in that row now.
+    #[gpui::test]
+    fn mouse_and_wheel_stay_local_while_scrolled_back_but_a_held_press_is_still_released(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        use alacritty_terminal::grid::Scroll;
+        use gpui::{
+            MouseButton::Left,
+            ScrollDelta::{Lines, Pixels},
+            point, px,
+        };
+        let mut mice = mice(cx, b"\x1b[?1003h\x1b[?1006h", 10);
+        let none = gpui::Modifiers::default();
+        let from = mice.cell("grid-provider", 2, 1);
+        let to = mice.cell("grid-provider", 6, 3);
+        let screen = mice.agent.pane.screen.clone();
+        let offset = || screen.lock().unwrap().term.grid().display_offset();
+        let notch = if cfg!(target_os = "linux") { 3. } else { 1. };
+        let half = Pixels(point(px(0.), px(-9.)));
+        let scroll = |mice: &mut Mice, delta| {
+            mice.cx.simulate_event(gpui::ScrollEvent {
+                position: to,
+                delta,
+                ..Default::default()
+            });
+        };
+
+        // Released over the live screen, then over history above it.
+        for (back, end, expected) in [(1, to, "provider <0;7;3m"), (2, from, "provider <0;3;1m")] {
+            mice.cx.simulate_mouse_down(from, Left, none);
+            assert_eq!(mice.reports(), ["provider <0;3;2M"]);
+            screen.lock().unwrap().scroll(Scroll::Delta(back));
+            mice.cx.simulate_mouse_move(to, Some(Left), none);
+            assert!(mice.reports().is_empty(), "drag");
+            mice.cx.simulate_mouse_up(end, Left, none);
+            assert_eq!(mice.reports(), [expected]);
+            screen.lock().unwrap().scroll(Scroll::Bottom);
+        }
+
+        screen.lock().unwrap().scroll(Scroll::Delta(2));
+        mice.cx.simulate_mouse_move(from, None, none);
+        assert!(mice.reports().is_empty(), "hover");
+        mice.cx.simulate_mouse_down(from, Left, none);
+        mice.cx.simulate_mouse_move(to, Some(Left), none);
+        mice.cx.simulate_mouse_up(to, Left, none);
+        assert!(mice.reports().is_empty(), "press");
+        assert!(mice.selected());
+
+        scroll(&mut mice, Lines(point(0., notch)));
+        assert_eq!(offset(), 5);
+        scroll(&mut mice, half);
+        for remaining in [2, 0] {
+            scroll(&mut mice, Lines(point(0., -notch)));
+            assert_eq!(offset(), remaining);
+        }
+        scroll(&mut mice, half);
+        assert!(mice.reports().is_empty(), "wheel");
+
+        scroll(&mut mice, half);
+        mice.cx.simulate_mouse_move(to, None, none);
+        mice.cx.simulate_click(from, none);
+        assert_eq!(
+            mice.reports(),
+            [
+                "provider <65;7;4M",
+                "provider <35;7;4M",
+                "provider <0;3;2M",
+                "provider <0;3;2m"
+            ]
+        );
+    }
+
+    // Catches a release for a press that never left the window.
+    #[gpui::test]
+    fn mouse_press_that_cannot_be_sent_is_not_followed_by_a_drag_or_release(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        use gpui::MouseButton::Left;
+        let mut mice = mice(cx, b"\x1b[?1002h\x1b[?1006h", 1);
+        let none = gpui::Modifiers::default();
+        let from = mice.cell("grid-provider", 2, 1);
+        let to = mice.cell("grid-provider", 6, 3);
+        mice.cx.simulate_keystrokes("a");
+        mice.cx.simulate_mouse_down(from, Left, none);
+        assert_eq!(mice.warning().as_deref(), Some(strings::QUEUE_FULL));
+        assert_eq!(mice.reports(), ["provider write a"]);
+        mice.cx.simulate_mouse_move(to, Some(Left), none);
+        mice.cx.simulate_mouse_up(to, Left, none);
+        assert!(mice.reports().is_empty());
+    }
+
+    // Catches hovering that blocks typing.
+    #[gpui::test]
+    fn mouse_motion_is_sent_once_per_cell_and_leaves_room_for_keys_and_clicks(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        use gpui::MouseButton::{Left, Right};
+        let mut mice = mice(cx, b"\x1b[?1002h\x1b[?1006h", 8);
+        let none = gpui::Modifiers::default();
+        let at = |mice: &mut Mice, col| mice.cell("grid-provider", col, 0);
+        let first = at(&mut mice, 0);
+        mice.cx.simulate_mouse_move(first, None, none);
+        assert!(mice.reports().is_empty());
+
+        feed(&mut mice.agent, b"\x1b[?1003h");
+        mice.cx.simulate_mouse_move(first, None, SHIFT);
+        mice.cx.simulate_mouse_move(first, Some(Right), none);
+        mice.cx.simulate_mouse_move(first, Some(Left), none);
+        assert!(mice.reports().is_empty());
+        for _ in 0..3 {
+            mice.cx.simulate_mouse_move(first, None, none);
+        }
+        assert_eq!(mice.reports(), ["provider <35;1;1M"]);
+
+        for col in 1..8 {
+            let next = at(&mut mice, col);
+            mice.cx.simulate_mouse_move(next, None, none);
+        }
+        assert_eq!(mice.warning(), None);
+        mice.cx.simulate_click(first, none);
+        mice.cx.simulate_keystrokes("a");
+        assert_eq!(mice.warning(), None);
+        assert_eq!(
+            mice.reports(),
+            [
+                "provider <35;2;1M",
+                "provider <35;3;1M",
+                "provider <35;4;1M",
+                "provider <35;5;1M",
+                "provider <0;1;1M",
+                "provider <0;1;1m",
+                "provider write a"
+            ]
+        );
+    }
+
+    // Catches a view copied for every hovered cell, and a notice for reports the user never typed.
+    #[test]
+    fn mouse_motion_is_an_ignored_change_and_stale_reports_are_dropped_without_a_notice() {
+        let mouse = |motion| {
+            let target = crate::terminal::Terminal::new("a".into(), "b".into(), Size::default());
+            let report = crate::input::Mouse {
+                epoch: 0,
+                motion,
+                data: vec![1],
+            };
+            Action::Mouse(target.pane.target, report)
+        };
+        assert_eq!(mouse(true).change(), Change::Ignored);
+        assert_eq!(mouse(false).change(), Change::Structural);
+        let mut session = Session::default();
+        for (action, notice) in [
+            (mouse(true), None),
+            (mouse(false), None),
+            (Action::NewShell, Some(strings::CANCELLED)),
+        ] {
+            let scope = Scope {
+                slug: String::new(),
+                epoch: 0,
+                selection: 1,
+            };
+            assert!(!session.admits(&Command { scope, action }));
+            assert_eq!(session.view.notice.as_deref(), notice);
+        }
+    }
+
+    #[gpui::test]
+    fn wheel_accumulates_per_pane_and_scrolls_the_hovered_program_without_moving_focus(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        use gpui::{
+            ScrollDelta::{Lines, Pixels},
+            ScrollEvent, point, px,
+        };
+        let Mice {
+            sender,
+            mut sent,
+            agent,
+            mut shell,
+            cx,
+            ..
+        } = mice(cx, b"\x1b[?1002h\x1b[?1006h", 10);
         let first = cx.debug_bounds("grid-provider").unwrap().origin + point(px(1.), px(1.));
         let second = cx.debug_bounds("grid-shell").unwrap().origin + point(px(1.), px(20.));
         let notch = if cfg!(target_os = "linux") { 3. } else { 1. };
@@ -1660,7 +2046,7 @@ mod tests {
             let cmd = sent.try_recv().unwrap();
             assert!(cmd.scope.matches(&sender.borrow()));
             assert!(
-                matches!(cmd.action, Action::Wheel(target, report) if target == pane.target && report.data == bytes)
+                matches!(cmd.action, Action::Mouse(target, report) if target == pane.target && report.data == bytes)
             );
             assert_eq!(pane.screen.lock().unwrap().term.grid().display_offset(), 0);
         }
@@ -1703,7 +2089,7 @@ mod tests {
     fn terminal_shift_right_reaches_only_the_focused_pty(cx: &mut gpui::TestAppContext) {
         use crate::{terminal::Terminal, window::Workbench};
         use gpui::EntityInputHandler;
-        let (mut commands, _, _task) = channels(PathBuf::new().into(), Mode::Fixture);
+        let (mut commands, _, _task) = channels(std::path::PathBuf::new().into(), Mode::Fixture);
         let (actions, mut sent) = mpsc::channel(10);
         commands.actions = actions;
         let sizes = commands.resize.clone();
@@ -1785,7 +2171,7 @@ mod tests {
 
     #[tokio::test]
     async fn driver_resize_coalesces_each_slot_without_repeating_fixed_bounds() {
-        let (commands, _, _task) = channels(PathBuf::new().into(), Mode::Fixture);
+        let (commands, _, _task) = channels(std::path::PathBuf::new().into(), Mode::Fixture);
         let mut agent = commands.resize.agent.subscribe();
         let mut shell = commands.resize.shell.subscribe();
         for (slot, id, cols) in [(Slot::Agent, "one", 73), (Slot::Shell, "two", 42)] {

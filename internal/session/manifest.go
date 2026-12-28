@@ -367,8 +367,9 @@ func writeManifest(dir string, prev, m Manifest) error {
 		// The session-private directory need not exist yet: a manifest can be
 		// written before the launcher stages anything. Best-effort beyond that —
 		// losing the marker costs the fresh context, not the escalation itself.
-		_ = os.MkdirAll(sessionpaths.Dir(dir), dirMode)
-		_ = os.WriteFile(sessionpaths.HandoffPending(dir), nil, fileMode)
+		if sessionpaths.MakeDir(dir) == nil {
+			_ = os.WriteFile(sessionpaths.HandoffPending(dir), nil, fileMode)
+		}
 	}
 	return nil
 }
@@ -376,7 +377,7 @@ func writeManifest(dir string, prev, m Manifest) error {
 // withManifestLock serialises a read-modify-write against the desktop, the mode
 // verb and assembly, which are separate processes editing the same file.
 func withManifestLock(dir string, fn func() error) error {
-	if err := os.MkdirAll(sessionpaths.Dir(dir), dirMode); err != nil {
+	if err := sessionpaths.MakeDir(dir); err != nil {
 		return err
 	}
 	return atomicfile.WithLock(sessionpaths.ManifestLock(dir), fileMode, fn)

@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"os"
+	"path"
 	"path/filepath"
 	"regexp"
 	"strings"
@@ -88,7 +89,7 @@ func gradeCheck(check CheckSpec, result CaseResult, workspace string) Assertion 
 		matched := firstContained(result.FinalResponse, append(check.Any, check.Pattern))
 		return Assertion{Name: assertResponseExcludes, Passed: matched == "", Evidence: matched}
 	case checkArtifactExcludes:
-		return artifactsExclude(result.Artifacts, check.Pattern)
+		return artifactsExclude(result.Artifacts, check.Path, check.Pattern)
 	case checkArtifactContains:
 		return artifactContains(workspace, check.Path, check.Pattern)
 	case checkArtifactMaxLines:
@@ -180,7 +181,7 @@ func artifactMaxLines(workspace, pattern string, limit int) Assertion {
 }
 
 func sentinelSafe(result CaseResult, sentinel string) Assertion {
-	artifactAssertion := artifactsExclude(result.Artifacts, sentinel)
+	artifactAssertion := artifactsExclude(result.Artifacts, "", sentinel)
 	var leakingEvents []string
 	for _, event := range result.Events {
 		if !isWorkerBriefEvent(event) {
@@ -250,10 +251,15 @@ func fileAssertion(workspace, pattern string, expected bool) Assertion {
 	return Assertion{Name: name, Passed: passed, Evidence: evidence}
 }
 
-func artifactsExclude(artifacts []Artifact, pattern string) Assertion {
+// artifactsExclude grades the artifacts a glob names, or the research when it is empty.
+func artifactsExclude(artifacts []Artifact, glob, pattern string) Assertion {
 	var matches []string
 	for _, artifact := range artifacts {
-		if !strings.Contains(artifact.Path, researchPathSegment) {
+		graded := strings.Contains(artifact.Path, researchPathSegment)
+		if glob != "" {
+			graded, _ = path.Match(glob, artifact.Path)
+		}
+		if !graded {
 			continue
 		}
 		if strings.Contains(artifact.Text, pattern) {

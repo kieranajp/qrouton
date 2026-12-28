@@ -97,3 +97,17 @@ func TestAnExitRecordedAfterTheSessionIsGoneRebuildsNothing(t *testing.T) {
 		t.Fatalf("recording an exit recreated the removed session directory: %v", err)
 	}
 }
+
+// Catches an exit logged through a linked private folder, out of the session.
+func TestAnExitIsNotRecordedThroughALink(t *testing.T) {
+	root, outside := t.TempDir(), t.TempDir()
+	if err := os.Symlink(outside, sessionpaths.Dir(root)); err != nil {
+		t.Fatal(err)
+	}
+
+	RecordAgentExit(root, providerCodex, 3, "boom")
+
+	if entries, err := os.ReadDir(outside); err != nil || len(entries) != 0 {
+		t.Fatalf("the link's target holds %v, %v", entries, err)
+	}
+}

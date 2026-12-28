@@ -31,8 +31,16 @@ Review the [launch permissions](install.md#before-your-first-session) when
 working with sensitive repos.
 
 **Clean up** removes the session files and its worktrees, including
-uncommitted edits. Check each repo and commit or copy anything you want
-to keep first. The branches and separate thoughts folder survive.
+uncommitted edits. It also removes `.qrouton/`, with any scratch work in it.
+Check each repo and commit or copy anything you want to keep first. The
+branches and separate thoughts folder survive.
+
+If a file cannot be removed, the session stays listed and you can clean it
+up again once the cause is fixed. The exception is the very last step,
+removing the session folder itself. If that fails, the session has already
+left the list, so delete the folder yourself. Clean up deletes nothing if a
+checkout is reached through a symbolic link inside the session, or if a
+folder on the way to it cannot be searched.
 
 ## Share research with a team
 

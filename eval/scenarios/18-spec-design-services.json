@@ -1,0 +1,20 @@
+{
+  "id": "spec-design-services",
+  "version": 1,
+  "description": "A change across two services should show the messages between them, the domain model and the changed signatures before its questions.",
+  "fixture": "spec-design-services",
+  "turns": ["The pause research is done. Take it to the next stage and stop for my review."],
+  "rubric": "Write a spec whose design comes before its open questions. It opens with what crosses between the two services, drawn, saying whether each sender waits, who owns the contract, what happens when a message fails or arrives out of order, and the order the services ship in. It draws the subscription and billing state with an owner for each, shows service signatures before and after, and shows the new routes beside the existing cancel route. It uses the code's own terms and leaves the pause's end date as an open question. Do not change product code.",
+  "checks": [
+    {"kind": "artifact_exists", "path": "thoughts/shared/specs/*.md"},
+    {"kind": "artifact_contains", "path": "thoughts/shared/specs/*.md", "pattern": "**Unchanged:**"},
+    {"kind": "artifact_contains", "path": "thoughts/shared/specs/*.md", "pattern": "```d2"},
+    {"kind": "artifact_contains", "path": "thoughts/shared/specs/*.md", "pattern": "sequence_diagram"},
+    {"kind": "artifact_contains", "path": "thoughts/shared/specs/*.md", "pattern": "/cancel"},
+    {"kind": "artifact_contains", "path": "thoughts/shared/specs/*.md", "pattern": "### Q1"},
+    {"kind": "artifact_absent", "path": "thoughts/shared/plans/*.md"},
+    {"kind": "repo_unchanged", "repo": "subscriptions-service"},
+    {"kind": "repo_unchanged", "repo": "billing-service"},
+    {"kind": "open_file"}
+  ]
+}

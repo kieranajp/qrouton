@@ -60,6 +60,29 @@ func TestLoadScenariosRejectsAnUngradableCheck(t *testing.T) {
 	}
 }
 
+func TestLoadScenariosRejectsAnUnknownRunner(t *testing.T) {
+	dir := t.TempDir()
+	writeTestFile(t, filepath.Join(dir, "bad.json"), `{
+  "id": "bad",
+  "fixture": "fixture-bad",
+  "runners": ["cluade"],
+  "turns": ["hello"]
+}`)
+
+	if _, err := LoadScenarios(dir, "all"); !errors.Is(err, ErrScenarioRunner) {
+		t.Fatalf("err = %v, want %v", err, ErrScenarioRunner)
+	}
+}
+
+func TestScenarioRunsOnItsNamedRunners(t *testing.T) {
+	if every := (Scenario{}); !every.runsOn(runnerClaude) || !every.runsOn(runnerCodex) {
+		t.Fatal("a scenario naming no runners must run on all of them")
+	}
+	if one := (Scenario{Runners: []string{runnerClaude}}); !one.runsOn(runnerClaude) || one.runsOn(runnerCodex) {
+		t.Fatal("a scenario naming a runner must run on that one alone")
+	}
+}
+
 // An unknown check kind is inert rather than loud: it grades as one failed
 // assertion whose name nobody wrote, so a typo in a scenario reads as a prompt
 // regression. Every declared kind is dispatched here against an empty run.

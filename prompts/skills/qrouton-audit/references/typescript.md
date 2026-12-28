@@ -4,8 +4,8 @@ This is how one ecosystem's detectors were chosen, run and distrusted. Read it
 for the method. In any other ecosystem, pick that ecosystem's own tools the
 same way and treat them as equal choices.
 
-Run each command against the target and write its output to a scratch
-directory outside it. Never pass `--fix`, never write a config file into the target,
+Run each command against the target and write its output to your
+audit directory, outside the target. Never pass `--fix`, never write a config file into the target,
 and never add a dependency to the target during the audit run. A proposed fix
 may add one.
 
@@ -14,10 +14,10 @@ may add one.
 Run the repo's own checks first. Read the `package.json` scripts and the
 check target the CI config or Makefile runs. Run the repo's ESLint config and
 its type-check, such as `tsc --noEmit` against its `tsconfig`, with output to
-scratch. When the repo runs a framework's own component checker, run that too.
+the audit directory. When the repo runs a framework's own component checker, run that too.
 Never run its test or build scripts. Run a script that passes `--fix` or
 writes files as its underlying command without that flag, and point ESLint's
-cache and any `.tsbuildinfo` at scratch. Every file type in scope that none of these parses gets a
+cache and any `.tsbuildinfo` at the audit directory. Every file type in scope that none of these parses gets a
 stated skip that names the file type and why.
 
 ## Reachability: knip
@@ -47,7 +47,7 @@ Check every candidate against these traps before it becomes a finding:
 
 jscpd finds token-level copies.
 
-- `npx --yes jscpd@4.3.0 --reporters json --output <scratch> --ignore "**/node_modules/**,**/dist/**" <target>`.
+- `npx --yes jscpd@4.3.0 --reporters json --output <audit directory> --ignore "**/node_modules/**,**/dist/**" <target>`.
 - It finds token copies only. Two helpers that do the same job in different
   words do not match, so its output must not make up most of tell 1. Hunt the
   semantic copies with the lead's tell-1 method.
@@ -60,7 +60,8 @@ cannot vary.
 - The rule needs typed linting, so it runs only where the repo's ESLint
   config points typescript-eslint at a `tsconfig`.
 - Use the repo's own ESLint and typescript-eslint when it has them, run with
-  that rule enabled from the command line and output to scratch.
+  that rule enabled from the command line and output to the audit
+  directory.
 - The rule trusts declared types. At an unparsed boundary, such as network
   input, storage or a bridge, the declared type is a claim, not a fact. Trace
   every flagged guard to the producer of its value before calling it dead.

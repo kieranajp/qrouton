@@ -18,6 +18,8 @@ var (
 
 	ErrScenarioIncomplete = errors.New("id, fixture, and turns are required")
 
+	ErrScenarioRunner = errors.New("scenario runners must be " + runnerClaude + " or " + runnerCodex)
+
 	ErrCheckUngradable = errors.New("check can never grade what it names")
 
 	// ErrNoEvents means a runner produced no parseable output, which is an

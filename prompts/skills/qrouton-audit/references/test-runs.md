@@ -13,7 +13,7 @@ other step's verdict from the code.
 
 Make one scratch copy per audit, by the scratch-copy rules you were given, and
 run everything in it. Every edit below is to a file in the copy. Before the
-first run, make the history directory in scratch, outside the copy, so each
+first run, make `history` in the audit directory, outside the copy, so each
 run's output survives the copy's deletion.
 
 1. Find the ecosystem's command that runs one test alone. The worked examples
