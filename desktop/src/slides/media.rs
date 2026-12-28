@@ -252,6 +252,8 @@ struct File {
     full: bool,
     /// Whether the version was read since the slide appeared.
     checked: bool,
+    /// Whether that check failed and the picture was kept.
+    kept: bool,
     job: Option<Job>,
     serial: u64,
 }
@@ -305,6 +307,15 @@ impl Media {
     pub fn renew(&mut self, token: &str) {
         self.token = token.into();
         self.recheck(|_| true);
+    }
+
+    /// Asks again for what a lost connection failed or will never answer.
+    pub fn abandon(&mut self) {
+        for file in self.files.values_mut() {
+            file.job = None;
+            file.serial = 0;
+            file.checked = false;
+        }
     }
 
     pub fn recheck(&mut self, which: impl Fn(&str) -> bool) {
@@ -387,7 +398,9 @@ impl Slides {
         let file = tab.media.files.entry(src.to_owned()).or_default();
         let held = file.picture.is_some() && (file.full || !full);
         let failed = matches!(file.extent, Some(Extent::Failed(_)));
-        if file.job.is_some() || file.checked && (held || failed) {
+        if file.job.is_some()
+            || file.checked && (held || failed || file.kept && file.picture.is_some())
+        {
             return;
         }
         let Some(rpc) = &self.rpc else {
@@ -403,15 +416,25 @@ impl Slides {
             move |rpc| load(rpc, asset, mime, known, full),
             move |this, result, cx| {
                 let owner = cx.entity_id();
-                let Some(file) = find_tab(&mut this.talk, &mut this.tabs, &tab)
-                    .and_then(|tab| tab.media.files.get_mut(&name))
-                    .filter(|file| file.serial == serial)
+                let Some(tab) = find_tab(&mut this.talk, &mut this.tabs, &tab) else {
+                    return;
+                };
+                let audience = tab.audience;
+                let Some(file) =
+                    (tab.media.files.get_mut(&name)).filter(|file| file.serial == serial)
                 else {
                     return;
                 };
                 file.job = None;
                 file.checked = true;
+                file.kept = false;
+                let held = audience && file.picture.is_some();
                 let art = match result {
+                    // An audience keeps the picture it has.
+                    Err(_) if held => {
+                        file.kept = true;
+                        return;
+                    }
                     Ok(loaded) => {
                         file.version = loaded.version;
                         let Some(art) = loaded.art else {

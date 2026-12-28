@@ -242,6 +242,17 @@ impl Slides {
         if self.rpc.is_some() != next.rpc.is_some() || std::mem::take(&mut self.owed) {
             cx.notify();
         }
+        let same = match (&self.rpc, &next.rpc) {
+            (Some(old), Some(new)) => old.same_connection(new),
+            (old, new) => old.is_none() && new.is_none(),
+        };
+        if !same {
+            let talk = self.talk.iter_mut().map(|talk| &mut talk.tab);
+            for tab in self.tabs.values_mut().chain(talk) {
+                tab.media.abandon();
+            }
+            cx.notify();
+        }
         self.rpc.clone_from(&next.rpc);
         if self.links != *links {
             self.links = links.clone();
@@ -588,6 +599,112 @@ mod tests {
         assert!(plain.read_with(cx, |slides, _| slides.diagrams().is_none()));
         let drawn = open("# A\n\n---\n\n```d2\na\n```", None, cx);
         assert!(drawn.read_with(cx, |slides, _| slides.diagrams().is_some()));
+    }
+
+    fn settle(runtime: &tokio::runtime::Runtime, cx: &mut TestAppContext) {
+        for _ in 0..200 {
+            let nap = tokio::time::sleep(std::time::Duration::from_millis(1));
+            runtime.block_on(async { nap.await });
+            cx.run_until_parked();
+        }
+    }
+
+    // The deck's token stops working while its file is not a deck.
+    #[gpui::test]
+    fn a_picture_on_screen_outlasts_a_failed_check_during_a_talk(cx: &mut TestAppContext) {
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .unwrap();
+        let _guard = runtime.enter();
+        let slides = open("![](a.png)", Some(Rpc::unreachable(&runtime)), cx);
+        let a = Source::File("a.png".into());
+        let ready = |slides: &Slides| {
+            matches!(slides.tab().unwrap().media.extent(&a), Extent::Ready { .. })
+        };
+        for talking in [true, false] {
+            slides.update(cx, |slides, cx| {
+                let mut png = std::io::Cursor::new(Vec::new());
+                let image = image::RgbaImage::new(4, 4);
+                image.write_to(&mut png, image::ImageFormat::Png).unwrap();
+                let files = HashMap::from([("a.png".to_owned(), png.into_inner())]);
+                let media = Media::offline(&files, &HashMap::new(), cx.entity_id());
+                slides.tab_mut().unwrap().media = media;
+                if talking {
+                    slides.present(cx);
+                }
+                slides.tab_mut().unwrap().arrive();
+                assert!(ready(slides));
+                slides.load(0..1, talking, cx);
+            });
+            settle(&runtime, cx);
+            // Each failure redraws, so asking again at once would never end.
+            slides.update(cx, |slides, cx| {
+                let asked = slides.serial;
+                slides.load(0..1, talking, cx);
+                assert_eq!(slides.serial, asked);
+                if talking {
+                    // Freed once its slide is far away, it is wanted again beside it.
+                    let media = &mut slides.tab_mut().unwrap().media;
+                    media.prune(&Default::default(), 0..0, cx);
+                    slides.load(0..1, true, cx);
+                    assert_eq!(slides.serial, asked + 1);
+                }
+            });
+            assert_eq!(slides.read_with(cx, |s, _| ready(s)), talking);
+            slides.update(cx, |slides, cx| {
+                slides.stop(cx);
+            });
+        }
+    }
+
+    // The slide would say Loading, or that its file is unavailable, for the rest of the talk.
+    #[gpui::test]
+    fn a_picture_is_asked_for_again_once_the_connection_or_the_flag_returns(
+        cx: &mut TestAppContext,
+    ) {
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .unwrap();
+        let _guard = runtime.enter();
+        let text = "![](a.png)";
+        for (failed, flag) in [(false, false), (true, false), (true, true)] {
+            let rpc = Rpc::unreachable(&runtime);
+            let slides = open(text, Some(rpc.clone()), cx);
+            slides.update(cx, |slides, cx| {
+                slides.present(cx);
+                slides.load(0..1, true, cx);
+            });
+            if failed {
+                settle(&runtime, cx);
+            }
+            slides.update(cx, |slides, cx| {
+                let asked = slides.serial;
+                let mut view = View {
+                    rpc: flag.then_some(rpc),
+                    status: if flag {
+                        State::Connected
+                    } else {
+                        State::Error("gone".into())
+                    },
+                    ..Default::default()
+                };
+                let mut doc = Document {
+                    text: text.into(),
+                    ..Default::default()
+                };
+                view.documents.insert("deck".into(), doc.clone().into());
+                slides.reconcile(&view, &Default::default(), cx);
+                doc.deck = true;
+                view.documents.insert("deck".into(), doc.into());
+                view.status = State::Connected;
+                view.rpc = view.rpc.or_else(|| Some(Rpc::unreachable(&runtime)));
+                slides.reconcile(&view, &Default::default(), cx);
+                slides.load(0..1, true, cx);
+                assert_eq!(slides.serial, asked + 1, "failed={failed} flag={flag}");
+            });
+        }
     }
 
     // An audience would read the daemon's error and the diagram's source.

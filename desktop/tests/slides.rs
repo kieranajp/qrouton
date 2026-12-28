@@ -250,12 +250,18 @@ fn the_note_and_the_hint_beside_present_follow_the_slide(cx: &mut TestAppContext
     let found = labels(cx);
     let has = |found: &[String], label: &str| found.iter().any(|l| l == label);
     assert!(has(&found, "Present"), "{found:?}");
+    let described = |cx: &mut VisualTestContext, hint: &str| {
+        let tree = cx.update(|window, _| window.debug_a11y_tree_json().unwrap());
+        tree.contains(hint)
+    };
+    assert!(!described(cx, "Full screen, from slide"));
     assert!(
         has(&found, "Slide 1, One") && has(&found, "First note"),
         "{found:?}"
     );
     f.click(cx, "slides-next");
     let found = labels(cx);
+    assert!(described(cx, "Full screen, from slide 2"));
     assert!(
         has(&found, "Slide 2, Two") && !has(&found, "First note"),
         "{found:?}"
@@ -475,6 +481,8 @@ fn a_talk_outlasts_a_bad_save_a_lost_connection_and_another_tab(cx: &mut TestApp
     f.change(cx, |view| view.status = State::Error("gone".into()));
     going(cx, 1, "a lost connection");
     let connected = f.views.borrow().clone();
+    f.change(cx, |view| view.surfaces = Default::default());
+    going(cx, 1, "a lost connection with no tabs");
     f.change(cx, |view| {
         view.status = State::Connected;
         view.epoch += 1;
@@ -601,26 +609,28 @@ fn closing_the_notes_leaves_the_talk_running_and_they_open_again(cx: &mut TestAp
 fn stopping_before_the_notes_arrive_leaves_no_window_behind(cx: &mut TestAppContext) {
     let (f, cx) = setup(cx);
     f.click(cx, "slides-present");
-    let notes = cx.debug_bounds("present-notes").unwrap().center();
+    let position = cx.debug_bounds("present-notes").unwrap().center();
+    let button = MouseButton::Left;
+    // Each update ends before the window that was asked for can open.
     cx.update(|window, cx| {
-        for event in [
-            gpui::PlatformInput::MouseDown(gpui::MouseDownEvent {
-                position: notes,
-                button: MouseButton::Left,
-                click_count: 1,
-                ..Default::default()
-            }),
-            gpui::PlatformInput::MouseUp(gpui::MouseUpEvent {
-                position: notes,
-                button: MouseButton::Left,
-                click_count: 1,
-                ..Default::default()
-            }),
-        ] {
-            window.dispatch_event(event, cx);
-        }
-        window.dispatch_keystroke(gpui::Keystroke::parse("escape").unwrap(), cx);
+        let down = gpui::MouseDownEvent {
+            position,
+            button,
+            click_count: 1,
+            ..Default::default()
+        };
+        window.dispatch_event(gpui::PlatformInput::MouseDown(down), cx);
+        let up = gpui::MouseUpEvent {
+            position,
+            button,
+            click_count: 1,
+            ..Default::default()
+        };
+        window.dispatch_event(gpui::PlatformInput::MouseUp(up), cx);
+    });
+    cx.update(|window, cx| {
         assert_eq!(cx.windows().len(), 1, "the notes must not be open yet");
+        window.dispatch_keystroke(gpui::Keystroke::parse("escape").unwrap(), cx);
     });
     f.draw(cx);
     assert!(!presenting(cx));
@@ -701,4 +711,66 @@ fn closing_or_quitting_during_a_talk_still_asks_about_unsaved_answers(cx: &mut T
     assert!(!cx.simulate_close());
     f.press(cx, "escape right");
     assert_eq!(shown(cx), 2);
+}
+
+// Both clicks are judged before a redraw can disable the key.
+#[gpui::test]
+fn two_presses_before_a_redraw_neither_pass_the_end_nor_start_twice(cx: &mut TestAppContext) {
+    let (f, cx) = setup(cx);
+    let twice = |cx: &mut VisualTestContext, id: &'static str| {
+        let position = cx.debug_bounds(id).unwrap().center();
+        cx.update(|window, cx| {
+            for _ in 0..2 {
+                let button = MouseButton::Left;
+                let down = gpui::MouseDownEvent {
+                    position,
+                    button,
+                    click_count: 1,
+                    ..Default::default()
+                };
+                window.dispatch_event(gpui::PlatformInput::MouseDown(down), cx);
+                let up = gpui::MouseUpEvent {
+                    position,
+                    button,
+                    click_count: 1,
+                    ..Default::default()
+                };
+                window.dispatch_event(gpui::PlatformInput::MouseUp(up), cx);
+            }
+        });
+        f.draw(cx);
+    };
+    twice(cx, "slides-present");
+    assert!(presenting(cx) && full(cx));
+    f.press(cx, "right");
+    f.move_pointer(cx);
+    twice(cx, "present-next");
+    assert_eq!(shown(cx), 3);
+    f.press(cx, "escape");
+    assert!(!presenting(cx) && !full(cx));
+    let at = f.root.read_with(cx, |w, _| w.address().destination);
+    assert!(matches!(at, Destination::Terminal(_)));
+}
+
+// Typing would go nowhere, with no slides on screen to take it.
+#[gpui::test]
+fn a_talk_that_ends_without_its_deck_leaves_the_keyboard_to_the_terminal(cx: &mut TestAppContext) {
+    for closed in [true, false] {
+        let mut cx = cx.new_app();
+        let (f, cx) = setup(&mut cx);
+        f.click(cx, "slides-next");
+        f.click(cx, "slides-present");
+        if closed {
+            f.change(cx, |view| view.surfaces.selected = "plan".into());
+            f.change(cx, |view| {
+                view.surfaces.tabs.remove(0);
+            });
+        } else {
+            f.deck(cx, |doc| doc.deck = false);
+            f.press(cx, "escape");
+        }
+        assert!(!presenting(cx));
+        let at = f.root.read_with(cx, |w, _| w.address().destination);
+        assert!(matches!(at, Destination::Terminal(_)), "closed={closed}");
+    }
 }

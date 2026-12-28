@@ -151,8 +151,9 @@ impl Slides {
             tab.deck.slides.len(),
             |control, by| self.bind(control, Op::Step(by)),
         );
-        let present =
-            Control::button("slides-present", words::PRESENT, Button::Primary).size(KeySize::Large);
+        let present = Control::button("slides-present", words::PRESENT, Button::Primary)
+            .size(KeySize::Large)
+            .content(|key| key.aria_description(words::from(tab.at)));
         column()
             .flex_none()
             .bg(rgb(RAIL))

@@ -96,6 +96,10 @@ impl Notes {
             return;
         }
         if let Some(op) = self.slides.read(cx).talk_key(stroke) {
+            if op == Op::Stop {
+                let held = stroke.key.clone();
+                self.ask(|this, _, _| this.held_control = Some(held), cx);
+            }
             self.turn(op, cx);
         } else if let Some(Shortcut::Quit) =
             shortcuts::shortcut(stroke, false, cfg!(target_os = "macos"))

@@ -77,6 +77,10 @@ impl Presentation {
         };
         let stale = !doc.deck || doc.text.trim().is_empty();
         let mut changed = std::mem::replace(&mut self.stale, stale) != stale;
+        if changed {
+            // The files can be read again once the flag is back.
+            self.tab.media.recheck(|_| true);
+        }
         if !stale && !std::sync::Arc::ptr_eq(doc, &self.tab.doc) {
             self.tab.take(doc.clone());
             changed = true;
@@ -148,6 +152,7 @@ impl Slides {
         }
         talk.tab.audience = false;
         talk.tab.reported = None;
+        talk.tab.media.recheck(|_| true);
         if self.shown.as_ref() != Some(&talk.id) {
             talk.tab.media.prune(&Default::default(), 0..0, cx);
         }

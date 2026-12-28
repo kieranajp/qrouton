@@ -24,7 +24,8 @@ impl Workbench {
         if ended {
             self.close_viewer();
         }
-        if changed && self.keyboard == Keyboard::Slides && !self.presenting() {
+        let gone = changed || next.deck_doc().is_none();
+        if gone && self.keyboard == Keyboard::Slides && !self.presenting() {
             self.keyboard = Keyboard::None;
         }
     }
@@ -62,7 +63,7 @@ impl Workbench {
             } = event
         {
             // What the window behind the talk shows does not matter.
-            if self.confirm.is_none() {
+            if self.confirm.is_none() && self.slides_enabled(0, *op, cx) {
                 self.slides_action(*op, window, cx);
             }
             return;
@@ -112,6 +113,9 @@ impl Workbench {
             return;
         };
         self.close_viewer();
+        if self.keyboard == Keyboard::Slides && self.view.deck_doc().is_none() {
+            self.keyboard = Keyboard::None;
+        }
         self.settle_full_screen(window, cx);
         self.focus.focus(window, cx);
         self.navigating = false;
@@ -173,10 +177,16 @@ impl Workbench {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> bool {
+        let stroke = &e.keystroke;
+        // Escape still held after it stopped a talk must not reach the terminal.
+        if e.is_held && stroke.key == "escape" && self.held_control.as_ref() == Some(&stroke.key) {
+            window.prevent_default();
+            cx.stop_propagation();
+            return true;
+        }
         if !self.presenting() || self.confirm.is_some() {
             return false;
         }
-        let stroke = &e.keystroke;
         let control = !self.focus.is_focused(window);
         if control && matches!(stroke.key.as_str(), "enter" | "space") {
             // GPUI pairs the key with its release to emit one click.
@@ -188,6 +198,9 @@ impl Workbench {
         window.prevent_default();
         cx.stop_propagation();
         if let Some(op) = self.slides.read(cx).talk_key(stroke) {
+            if op == Op::Stop {
+                self.held_control = Some(stroke.key.clone());
+            }
             if self.slides_enabled(0, op, cx) {
                 self.slides_action(op, window, cx);
             }

@@ -278,6 +278,20 @@ mod tests {
         assert!(!d.rests());
     }
 
+    // The window would stay in full screen for good.
+    #[test]
+    fn an_ignored_exit_is_still_owed_after_another_viewer() {
+        let mut d = Desktop::new(false);
+        d.enter();
+        d.land();
+        d.leave();
+        d.toggles = 0;
+        d.wait(3);
+        d.enter();
+        d.leave();
+        assert!(!d.rests());
+    }
+
     #[test]
     fn a_window_taken_out_of_full_screen_during_a_viewer_is_left_alone() {
         let mut d = Desktop::new(false);
