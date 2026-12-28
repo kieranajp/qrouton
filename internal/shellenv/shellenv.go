@@ -167,9 +167,10 @@ func ask(ctx context.Context, shell string, flags []string, helper string, base 
 
 // endSession kills every process still in the session that leader began. Some
 // shells give each command a group of its own, which a signal to the leader's
-// group would miss. Once the leader is reaped its number may be another group's.
+// group would miss. Once the leader is reaped its number may be another group's,
+// so that signal is then only for a system with no list of processes.
 func endSession(leader int, reaped bool) {
-	if !reaped {
+	if _, err := os.Stat(processes); err != nil || !reaped {
 		_ = syscall.Kill(-leader, syscall.SIGKILL)
 	}
 	// One that is starting others as this looks can be missed the first time.
