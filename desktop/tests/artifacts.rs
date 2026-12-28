@@ -705,3 +705,128 @@ fn renumbering_a_repeated_finding_detaches_its_draft() {
         );
     }
 }
+
+const GEAR: &str = "### F1 — Missing icon\nEvidence: no gear icon\nTriage:\n";
+const EXIT: &str = "### F1 — Missing icon\nEvidence: no exit icon\nTriage:\n";
+
+fn sectioned(sections: &[&str], text: &str) -> Document {
+    let mut d = doc("AUDIT", text);
+    d.tells = sections.iter().map(|&name| name.into()).collect();
+    d.by_section = true;
+    d.hash = format!("{sections:?}{text}");
+    d
+}
+
+/// Checks that a draft on the exit finding in `before` reaches no finding in `after`.
+fn assert_exit_draft_detaches(name: &str, before: &Document, after: &Document) {
+    let parsed = Artifact::parse(before);
+    let exit = parsed
+        .items
+        .iter()
+        .find(|item| {
+            before.text[..].lines().nth(item.lines.start + 1) == Some("Evidence: no exit icon")
+        })
+        .unwrap();
+    let mut edits = Answers::default();
+    let draft = Answer {
+        choice: "accept".into(),
+        note: "Exit only".into(),
+    };
+    edits.edit("daemon", before, exit, draft);
+    assert_eq!(
+        edits.prepare("daemon", before, &parsed).unwrap(),
+        before.text.replace(
+            "no exit icon\nTriage:",
+            "no exit icon\nTriage: accept\nExit only"
+        ),
+        "{name}"
+    );
+    let next = Artifact::parse(after);
+    for item in &next.items {
+        edits.reapply("daemon", after, item);
+    }
+    assert_eq!(edits.prepare("daemon", after, &next), None, "{name}");
+    let (key, kept) = edits.drafts.first_key_value().unwrap();
+    assert!(next.item(key).is_none(), "{name}");
+    assert_eq!(kept.copy(), "accept\nExit only", "{name}");
+}
+
+/// Catches a decision moving to a twin that was misplaced, so unseen, when it was made.
+#[test]
+fn correcting_a_misspelt_section_never_hands_its_finding_a_twins_draft() {
+    let exit = EXIT.replace("F1", "F2");
+    assert_exit_draft_detaches(
+        "a heading corrected",
+        &sectioned(&["Menus"], &format!("## Setings\n{GEAR}## Menus\n{EXIT}")),
+        &sectioned(
+            &["Menus", "Settings"],
+            &format!("## Settings\n{GEAR}## Menus\n{exit}"),
+        ),
+    );
+}
+
+/// Catches other edits around a hidden twin that reattach a draft by its ID alone.
+#[test]
+fn a_draft_never_follows_its_id_to_a_twin_outside_the_named_sections() {
+    let exit = EXIT.replace("F1", "F2");
+    let other = "### F1 — Third\nTriage:\n";
+    let both = format!("## Settings\n{GEAR}## Menus\n{EXIT}");
+    for (name, before, after) in [
+        (
+            "a section named in place of another",
+            sectioned(&["Menus"], &both),
+            sectioned(&["Settings"], &both),
+        ),
+        (
+            "a section named and the draft's finding renumbered",
+            sectioned(&["Menus"], &both),
+            sectioned(
+                &["Settings", "Menus"],
+                &format!("## Settings\n{GEAR}## Menus\n{exit}"),
+            ),
+        ),
+        (
+            "a section named and the draft's finding deleted",
+            sectioned(&["Menus"], &both),
+            sectioned(
+                &["Settings", "Menus"],
+                &format!("## Settings\n{GEAR}## Menus\nNone.\n"),
+            ),
+        ),
+        (
+            "a twin moved in from above the first section",
+            sectioned(&["Menus"], &format!("{GEAR}## Menus\n{EXIT}")),
+            sectioned(&["Menus"], &format!("## Menus\n{GEAR}{exit}")),
+        ),
+        (
+            "a twin moved in from under a later title",
+            sectioned(&["Menus"], &format!("## Menus\n{EXIT}# Appendix\n{GEAR}")),
+            sectioned(&["Menus"], &format!("## Menus\n{exit}{GEAR}")),
+        ),
+        (
+            "a unique ID passed to a finding that then has a hidden twin",
+            sectioned(&["Menus"], &format!("## Menus\n{EXIT}")),
+            sectioned(
+                &["Menus"],
+                &format!("## Menus\n{exit}{GEAR}## Setings\n{other}"),
+            ),
+        ),
+        (
+            "a misplaced twin deleted",
+            sectioned(&["Menus"], &both),
+            sectioned(&["Menus"], &format!("## Menus\n{EXIT}")),
+        ),
+    ] {
+        assert_exit_draft_detaches(name, &before, &after);
+    }
+}
+
+/// Catches a misplaced finding changing the keys of audits whose IDs are all different.
+#[test]
+fn findings_with_their_own_ids_keep_plain_keys_beside_misplaced_ones() {
+    let text =
+        format!("### F3 — Loose\n## Menus\n{EXIT}### F2 — Next\n## Setings\n### F4 — Lost\n");
+    let parsed = Artifact::parse(&sectioned(&["Menus"], &text));
+    let keys: Vec<_> = parsed.items.iter().map(|item| item.key.as_str()).collect();
+    assert_eq!(keys, ["F1", "F2"]);
+}

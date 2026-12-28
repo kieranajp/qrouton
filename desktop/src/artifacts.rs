@@ -359,8 +359,17 @@ impl Artifact {
             md.todos(&mut result);
         }
         let mut counts = HashMap::new();
-        for item in &result.items {
-            *counts.entry(item.key.clone()).or_insert(0) += 1;
+        if result.kind == Some(Kind::Audit) {
+            // Findings outside a named section count too: an edit can bring one in under a shared ID.
+            for head in md.heads.iter().filter(|h| h.level == 3) {
+                if let Some(m) = ITEM.captures(&head.title) {
+                    *counts.entry(m[1].to_owned()).or_insert(0) += 1;
+                }
+            }
+        } else {
+            for item in &result.items {
+                *counts.entry(item.key.clone()).or_insert(0) += 1;
+            }
         }
         if result.kind == Some(Kind::Todo) {
             let mut seen = HashMap::new();
