@@ -102,6 +102,19 @@ so headless builds and tests can run without desktop libraries.
   it. During replacement, close admission before checking for work and
   wait for the successor to publish. A failed replacement must reopen
   admission on the old daemon.
+- A daemon that [systemd runs](../daemon_managed.go) gives way to one already
+  serving. A login start takes no launch lock, so it could otherwise displace
+  a daemon with agents running.
+- [systemd restarts its own daemon](../internal/service/service_linux.go) for
+  a new build. It cannot adopt a process that the old daemon started, and a
+  special exit code would leave nothing to recover if the restart failed.
+  The old daemon first refuses new work and checks that the new build runs.
+- Nobody’s terminal gives that daemon an environment, so
+  [something that needs one](../internal/environ/resolve.go) has the
+  [account’s shell](../internal/shellenv/shellenv.go) supply it. Running the
+  shell at login would be too early for a desktop’s agent sockets, and a slow
+  profile would delay the endpoint. Wait for it before taking a lock or
+  setting a time limit. The launch path never waits.
 - The [SSH relay](../internal/remote/relay.go) connects to an existing
   daemon. Keep [remote windows](../internal/desktop/remotelink.go) on the
   chosen host. A remote daemon must never direct local file operations

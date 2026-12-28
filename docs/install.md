@@ -40,6 +40,10 @@ APT install the desktop dependencies.
 sudo apt install ./qrouton_0.21.0_amd64.deb
 ```
 
+Opening qrouton starts its daemon. To have the daemon start when you log in
+and come back after a crash, run `qrouton possess enable` once. See
+[Keep the daemon running](sessions.md#keep-the-daemon-running).
+
 ## Before your first session
 
 Install Git and sign in to a supported agent in your terminal. qrouton
@@ -79,6 +83,16 @@ shell’s ability to find `qrouton`. On systems with a systemd user manager,
 run `loginctl enable-linger` if prompted so it can stay up after logout.
 Fix any reported problem and run `qrouton possess` again. Then
 [connect over SSH](sessions.md#work-over-ssh) from the default desktop.
+
+Where there is a systemd user manager, the first `qrouton possess` also has
+systemd start the daemon at login, or at boot with linger on, and after a
+crash. It says so when it does. `qrouton possess disable` undoes it, and
+qrouton never turns it back on by itself. See
+[Keep the daemon running](sessions.md#keep-the-daemon-running).
+
+To remove qrouton, run `qrouton possess disable` and `qrouton possess stop`,
+then delete the program. If you delete it first, systemd skips the service.
+You can then delete `~/.config/systemd/user/qrouton.service`.
 
 For a local build or the opt-in GPUI desktop, follow the
 [development guide](development.md).
