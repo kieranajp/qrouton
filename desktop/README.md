@@ -144,6 +144,8 @@ at most 344 × 236 pixels each, under 107 MiB of decoded pixel data.
 ## Read a deck
 
 A Markdown document with `marp: true` in its frontmatter opens as slides.
+Save it under the session's `thoughts/shared/` or a repository's
+`thoughts/`, then choose it from **Documents**, under Slides.
 **Slide** shows one with its speaker note below. **All slides** shows a
 numbered grid. Choose a tile to open it. Use Previous and Next or, after
 using any of these controls, the left and right arrows. Escape returns

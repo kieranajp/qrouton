@@ -1157,8 +1157,10 @@ impl Control {
 
 impl TabIcon {
     pub fn document(kind: &str, badge: &str) -> Self {
-        let (_, _, code, color) = DOCUMENT_TYPES[document_type(kind, badge)];
-        if code == 'N' {
+        let (name, _, code, color) = DOCUMENT_TYPES[document_type(kind, badge)];
+        if name == "slides" {
+            Self::Slides
+        } else if name == "note" {
             Self::Note
         } else if badge.len() > 1
             && badge.starts_with(code)

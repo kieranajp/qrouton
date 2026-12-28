@@ -570,13 +570,14 @@ pub fn sentence(text: &str) -> String {
     first + &letters.as_str().to_lowercase()
 }
 
-pub const DOCUMENT_TYPES: [(&str, &str, char, u32); 7] = [
+pub const DOCUMENT_TYPES: [(&str, &str, char, u32); 8] = [
     ("research", "Research", 'R', RESEARCH),
     ("spec", "Specs", 'S', PINK),
     ("plan", "Plans", 'P', PLAN),
     ("explainer", "Explainers", 'E', 0xdc9f9a),
     ("audit", "Audits", 'A', 0xd3a6b4),
     ("todo", "To-dos", 'T', TODO),
+    ("slides", "Slides", 'S', DIM),
     ("note", "Notes", 'N', 0xd9c2c0),
 ];
 
