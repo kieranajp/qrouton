@@ -48,6 +48,9 @@ type systemd struct {
 
 	mu      sync.Mutex
 	changed *sync.Cond
+	// loaded is the unit as it was when last read, at readAt.
+	loaded  string
+	readAt  time.Time
 	enabled bool
 	masked  bool
 	// active and sub are systemd's names for the state.
@@ -167,6 +170,8 @@ func (s *systemd) do(args []string) systemctlAnswer {
 		return systemctlAnswer{Out: string(body)}
 	case "enable", "disable":
 		s.set(func() { s.enabled = verb == "enable" })
+	case "daemon-reload":
+		s.set(func() { s.loaded = ""; s.load() })
 	case "reset-failed":
 		s.set(func() {
 			s.starts, s.result = 0, "success"
@@ -199,11 +204,36 @@ func (s *systemd) told() (calls []string) {
 	return calls
 }
 
+// load reads the unit unless it is held already. One in use is held even once
+// its file has changed or gone.
+func (s *systemd) load() {
+	info, err := os.Stat(s.unit)
+	if err != nil && s.active == "inactive" {
+		s.loaded = ""
+	}
+	if err != nil || s.loaded != "" {
+		return
+	}
+	body, _ := os.ReadFile(s.unit)
+	s.loaded, s.readAt = string(body), info.ModTime()
+}
+
+// setting is the loaded unit's value for a name.
+func (s *systemd) setting(name string) string {
+	_, rest, _ := strings.Cut(s.loaded, "\n"+name+"=")
+	value, _, _ := strings.Cut(rest, "\n")
+	return value
+}
+
 func (s *systemd) show() string {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	load, path, file := "not-found", "", ""
-	if _, err := os.Stat(s.unit); err == nil {
+	s.load()
+	load, path, file, stale, runs := "not-found", "", "", "no", ""
+	if s.loaded != "" {
+		if info, err := os.Stat(s.unit); err != nil || info.ModTime().After(s.readAt) {
+			stale = "yes"
+		}
 		load, path, file = "loaded", s.unit, "disabled"
 		if s.enabled {
 			file = "enabled"
@@ -211,13 +241,18 @@ func (s *systemd) show() string {
 	}
 	if s.masked {
 		load, file = "masked", "masked"
+	} else if s.loaded != "" {
+		argv := s.setting("ExecStart")
+		program, _, _ := strings.Cut(argv, " ")
+		runs = fmt.Sprintf("ExecStart={ path=%s ; argv[]=%s ; ignore_errors=no ; start_time=[n/a] ; stop_time=[n/a] ; pid=0 ; code=(null) ; status=0/0 }\nUnsetEnvironment=%s\n",
+			program, argv, s.setting("UnsetEnvironment"))
 	}
 	job := ""
 	if s.job {
 		job = "Job=7\n"
 	}
-	return fmt.Sprintf("LoadState=%s\nActiveState=%s\nSubState=%s\nUnitFileState=%s\nFragmentPath=%s\n%sResult=%s\nExecMainCode=%d\nExecMainStatus=%d\n",
-		load, s.active, s.sub, file, path, job, s.result, s.code, s.status)
+	return fmt.Sprintf("LoadState=%s\nActiveState=%s\nSubState=%s\nUnitFileState=%s\nFragmentPath=%s\nNeedDaemonReload=%s\n%s%sResult=%s\nExecMainCode=%d\nExecMainStatus=%d\n",
+		load, s.active, s.sub, file, path, stale, runs, job, s.result, s.code, s.status)
 }
 
 func (s *systemd) start() bool {
@@ -286,7 +321,7 @@ func (s *systemd) launch() {
 	}
 	s.active, s.sub, s.result, s.code, s.status = "activating", "start", "success", 0, 0
 	before := s.before
-	body, _ := os.ReadFile(s.unit)
+	s.load()
 	notify := filepath.Join(s.dir, fmt.Sprintf("notify-%d", time.Now().UnixNano()))
 	address := &net.UnixAddr{Name: notify, Net: "unixgram"}
 	ready, err := net.ListenUnixgram("unixgram", address)
@@ -296,7 +331,7 @@ func (s *systemd) launch() {
 	}
 	var program string
 	env := append(managerEnv(), "NOTIFY_SOCKET="+notify, "INVOCATION_ID=unit", versionEnvVar+"="+s.version)
-	for line := range strings.Lines(string(body)) {
+	for line := range strings.Lines(s.loaded) {
 		line = strings.TrimSpace(line)
 		if exec, ok := strings.CutPrefix(line, "ExecStart="); ok {
 			program = strings.TrimSuffix(exec, " internal daemon")

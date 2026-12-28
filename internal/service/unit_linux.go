@@ -2,7 +2,9 @@ package service
 
 import (
 	"fmt"
+	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"unicode"
 )
@@ -52,6 +54,33 @@ func escapeSpecifiers(s string) string { return strings.ReplaceAll(s, "%", "%%")
 
 func unescapeSpecifiers(s string) string { return strings.ReplaceAll(s, "%%", "%") }
 
+// runsDaemon reports whether the unit that systemd holds, as show describes it,
+// runs what render writes. The unit's file may say something else by now.
+func runsDaemon(shown map[string]string) bool {
+	program, rest, _ := strings.Cut(strings.TrimPrefix(shown["ExecStart"], shownPathPrefix), shownArguments)
+	unset := strings.Fields(shown["UnsetEnvironment"])
+	return program != "" && strings.HasPrefix(rest, program+daemonArguments+shownFieldEnd) &&
+		!slices.ContainsFunc(strings.Fields(overrideEnvVars), func(name string) bool { return !slices.Contains(unset, name) })
+}
+
+// runsWritten reports whether systemd holds a program that the unit or one of its
+// drop-ins sets. Someone may have edited the one that qrouton wrote.
+func runsWritten(shown map[string]string, body string) bool {
+	_, rest, _ := strings.Cut(shown["ExecStart"], shownArguments)
+	for _, path := range strings.Fields(shown["DropInPaths"]) {
+		dropIn, _ := os.ReadFile(path)
+		body += "\n" + string(dropIn)
+	}
+	for line := range strings.Lines(body) {
+		exec, ok := strings.CutPrefix(strings.TrimSpace(line), execPrefix)
+		exec = unescapeSpecifiers(strings.TrimLeft(strings.ReplaceAll(exec, `"`, ""), execPrefixes))
+		if ok && exec != "" && strings.HasPrefix(rest, exec+shownFieldEnd) {
+			return true
+		}
+	}
+	return false
+}
+
 // parseUnit reads back a unit that render wrote, and refuses any other.
 func parseUnit(body string) (unit, bool) {
 	if first, _, _ := strings.Cut(body, "\n"); first != unitMark {
@@ -61,7 +90,7 @@ func parseUnit(body string) (unit, bool) {
 	for line := range strings.Lines(body) {
 		line = strings.TrimSuffix(line, "\n")
 		if exec, ok := strings.CutPrefix(line, execPrefix); ok {
-			exec = strings.TrimSuffix(exec, " internal "+DaemonSubcommand)
+			exec = strings.TrimSuffix(exec, daemonArguments)
 			u.binary = unescapeSpecifiers(strings.TrimPrefix(strings.Trim(exec, `"`), noExpansion))
 		}
 		if set, ok := strings.CutPrefix(line, environmentPrefix); ok {

@@ -14,13 +14,14 @@ var (
 	ErrSlow        = errors.New("systemd did not answer in time")
 	ErrMasked      = errors.New("the qrouton service is masked; run systemctl --user unmask qrouton.service first")
 	ErrForeign     = errors.New("qrouton.service was not written by qrouton, so it is left alone; move it aside first")
+	ErrOccupied    = errors.New("systemd is still running a qrouton.service that qrouton did not write, or cannot tell that it wrote, so it is left alone; stop it first")
 	ErrLinked      = errors.New("~/.config/systemd/user/qrouton.service is a symbolic link, so it is left alone; move it aside first")
 	ErrPath        = errors.New("systemd cannot run a program or use a folder whose path is relative or holds a quote, a backslash or a control character")
 	ErrEnvironment = errors.New("systemd's environment could not be read")
 	ErrNotLoaded   = errors.New("systemd did not load the qrouton service that was written")
 )
 
-// Owner is who wrote the unit that systemd would run.
+// Owner is who wrote a unit. One that nothing shows to be qrouton's is foreign.
 type Owner int
 
 const (
@@ -42,9 +43,13 @@ const (
 // no user manager.
 type State struct {
 	Manager bool
-	Owner   Owner
-	// Linked is a unit file that is a symbolic link. Replacing it would undo
-	// somebody's arrangement, so it is foreign whatever it leads to.
+	// Owner is who wrote the unit's file as it is now.
+	Owner Owner
+	// Loaded is who wrote the unit that systemd holds and acts on, which can
+	// differ from the file until systemd next reloads.
+	Loaded Owner
+	// Linked is a unit file that is a symbolic link, which somebody arranged. It
+	// says nothing of who wrote what the link leads to.
 	Linked  bool
 	Enabled bool
 	Masked  bool
@@ -64,8 +69,11 @@ type State struct {
 	Skipped bool
 }
 
-// Ours reports whether systemd holds a unit that qrouton wrote.
-func (s State) Ours() bool { return s.Manager && !s.Masked && s.Owner == OwnerQrouton }
+// Ours reports whether the service is qrouton's to use: its own file, not linked
+// or masked, and loaded by systemd.
+func (s State) Ours() bool {
+	return s.Manager && !s.Masked && !s.Linked && s.Owner == OwnerQrouton && s.Loaded == OwnerQrouton
+}
 
 // Restarting is a service waiting out the pause before systemd starts it again.
 func (s State) Restarting() bool {
@@ -80,6 +88,9 @@ func (s State) Moving() bool {
 // Running reports whether systemd believes the daemon is up, which it can for a
 // moment after the daemon has died.
 func (s State) Running() bool { return s.Active == activeActive }
+
+// Up reports whether the service is running or on its way up or down.
+func (s State) Up() bool { return s.Running() || s.Moving() }
 
 // Failed reports whether the last daemon ended badly. One that gave way to
 // another daemon did not.

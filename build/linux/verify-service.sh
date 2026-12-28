@@ -166,6 +166,39 @@ sctl reset-failed "$unit"
 [ "$(property Result)" = success ] || fail 'stop: reset-failed keeps the result of an inactive unit'
 pass stop
 
+# A linked unit is stopped only if the one systemd holds is qrouton's, even once
+# the link leads nowhere.
+installed=$home/.config/systemd/user/$unit
+as mv "$installed" "$home/linked.service"
+as ln -s "$home/linked.service" "$installed"
+for case in linked dangling; do
+	as cp "$home/linked.service" "$home/kept.service"
+	sctl daemon-reload
+	sctl start "$unit"
+	as kill -KILL "$(property MainPID)"
+	until_true 5 'systemd to plan a restart' in_state activating/auto-restart
+	if [ "$case" = dangling ]; then as rm "$home/linked.service"; fi
+	qrouton possess stop | tee "$work/stop"
+	grep -q 'about to start a new daemon' "$work/stop" || fail "$case: the pending restart was not cancelled"
+	stays_down "$case" inactive/dead
+	as mv "$home/kept.service" "$home/linked.service"
+done
+printf '[Service]\nExecStart=/bin/sleep 1000\n' | as tee "$home/linked.service" >/dev/null
+sctl daemon-reload
+sctl start "$unit"
+for case in linked dangling; do
+	qrouton possess stop | tee "$work/stop"
+	grep -q 'left alone' "$work/stop" || fail "$case: stop does not say that it left somebody else's service"
+	in_state active/running || fail "$case: stop ended somebody else's service"
+	as rm -f "$home/linked.service"
+done
+sctl stop "$unit"
+as rm "$installed"
+sctl daemon-reload
+qrouton possess enable
+only_managed linked
+pass linked
+
 qrouton possess
 sudo systemctl restart "user@$uid.service"
 until_true 30 'the daemon to start with the user manager' serving

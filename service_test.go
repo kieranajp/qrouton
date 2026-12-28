@@ -284,6 +284,10 @@ func TestPossessUsesTheServiceOnlyWhenItIsOnAndMeantForThis(t *testing.T) {
 				t.Fatal(err)
 			}
 		}},
+		"somebody else's, until systemd reads qrouton's": {says: serviceForeignNote, lay: func(t *testing.T, h *host, s *systemd) {
+			enabledAndStopped(t, h, s)
+			s.set(func() { s.loaded = "[Service]\nExecStart=/bin/true\n" })
+		}},
 		"another program": {says: "/elsewhere/qrouton", lay: func(t *testing.T, h *host, s *systemd) {
 			enabledAndStopped(t, h, s)
 			if err := service.Enable(t.Context(), "/elsewhere/qrouton"); err != nil {
@@ -673,12 +677,158 @@ func TestStopEndsALinkedServiceThatIsRestarting(t *testing.T) {
 	if err := errors.Join(os.Rename(s.unit, linked), os.Symlink(linked, s.unit)); err != nil {
 		t.Fatal(err)
 	}
-	s.set(func() { s.restartAfter = time.Second })
+	s.set(func() { s.restartAfter = time.Hour })
 	h.dies(t, syscall.SIGKILL)
-	h.succeeds(t, possessStopName)
+	eventually(t, "systemd to plan a restart", func() bool { state, err := service.Query(t.Context()); return err == nil && state.Restarting() })
+	// systemd is slow to answer whatever is asked after a look for the daemon.
+	previous := discoverProcess
+	discoverProcess = func() workbench.Discovery { s.set(func() { s.mute = 1 }); return previous() }
+	out := h.succeeds(t, possessStopName)
+	discoverProcess = previous
+	if !strings.Contains(out, serviceRestartCancelled) {
+		t.Fatalf("stop = %q", out)
+	}
+	s.set(func() { s.mute = 0 })
 	time.Sleep(1500 * time.Millisecond)
 	if d, _ := workbench.Look(); d.Socket != "" || !workbench.MarkedStopped() {
 		t.Fatalf("after the stop %+v serves", d)
+	}
+}
+
+// Catches a stop that acts on somebody else's service, or says that it did,
+// because its unit is a link, is masked or has a file that says something else.
+func TestStopGoesByTheUnitSystemdHolds(t *testing.T) {
+	const theirs = "[Service]\nExecStart=/bin/sleep 1000\n"
+	previous := foreignWait
+	t.Cleanup(func() { foreignWait = previous })
+	foreignWait = 300 * time.Millisecond
+	replace := func(t *testing.T, path, body string) {
+		t.Helper()
+		if err := errors.Join(os.WriteFile(path, []byte(body), 0o644), os.Chtimes(path, time.Time{}, time.Now().Add(time.Minute))); err != nil {
+			t.Fatal(err)
+		}
+	}
+	remove := func(t *testing.T, path string) {
+		t.Helper()
+		if err := os.Remove(path); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for name, tc := range map[string]struct {
+		// ours says qrouton wrote what systemd loads, and unmarked that its first
+		// line was taken out. regular puts it at the unit's own name.
+		ours, unmarked, regular bool
+		// change happens to the file, at its own name, once systemd has loaded it.
+		change func(t *testing.T, target, ours string)
+		masked bool
+		stops  bool
+		// awaited is qrouton's own service, whose daemon a stop would wait to see.
+		awaited bool
+	}{
+		"a link to theirs":                       {},
+		"a link to theirs, now gone":             {change: func(t *testing.T, target, _ string) { remove(t, target) }},
+		"a link to theirs, now qrouton's":        {change: func(t *testing.T, target, ours string) { replace(t, target, ours) }},
+		"a link to theirs that runs the daemon":  {ours: true, unmarked: true},
+		"a link to theirs, masked":               {masked: true},
+		"theirs, now gone":                       {regular: true, change: func(t *testing.T, target, _ string) { remove(t, target) }},
+		"theirs, now qrouton's":                  {regular: true, change: func(t *testing.T, target, ours string) { replace(t, target, ours) }},
+		"a link to qrouton's":                    {ours: true, stops: true},
+		"a link to qrouton's, now gone":          {ours: true, stops: true, change: func(t *testing.T, target, _ string) { remove(t, target) }},
+		"a link to qrouton's, now theirs":        {ours: true, stops: true, change: func(t *testing.T, target, _ string) { replace(t, target, theirs) }},
+		"qrouton's, now gone":                    {ours: true, regular: true, stops: true, awaited: true, change: func(t *testing.T, target, _ string) { remove(t, target) }},
+		"qrouton's, replaced and yet to be read": {ours: true, regular: true, stops: true, change: func(t *testing.T, target, _ string) { replace(t, target, theirs) }},
+	} {
+		for _, state := range [][2]string{{"active", "running"}, {"activating", "auto-restart"}} {
+			if tc.awaited && state[0] == "active" {
+				continue
+			}
+			t.Run(name+" "+state[1], func(t *testing.T) {
+				h, s := newManagedHost(t)
+				enabledAndStopped(t, h, s)
+				ours, err := os.ReadFile(s.unit)
+				if err != nil {
+					t.Fatal(err)
+				}
+				body := theirs
+				if tc.ours {
+					body = string(ours)
+				}
+				if tc.unmarked {
+					_, body, _ = strings.Cut(body, "\n")
+				}
+				target := s.unit
+				if !tc.regular {
+					target += ".away"
+					remove(t, s.unit)
+					if err := os.Symlink(target, s.unit); err != nil {
+						t.Fatal(err)
+					}
+				}
+				if err := os.WriteFile(target, []byte(body), 0o644); err != nil {
+					t.Fatal(err)
+				}
+				s.set(func() { s.loaded = ""; s.load(); s.active, s.sub, s.masked = state[0], state[1], tc.masked })
+				if tc.change != nil {
+					tc.change(t, target, string(ours))
+				}
+				s.told()
+				out := h.succeeds(t, possessStopName)
+				told := s.told()
+				if slices.Contains(told, "stop") != tc.stops || !tc.stops && len(told) != 0 {
+					t.Fatalf("systemd was told %q", told)
+				}
+				if tc.stops && (!strings.Contains(out, serviceRestartCancelled) || strings.Contains(out, serviceLeftNote)) ||
+					!tc.stops && (!strings.Contains(out, nothingToStop) || !strings.Contains(out, serviceLeftNote) || strings.Contains(out, serviceRestartCancelled)) {
+					t.Fatalf("stop = %q", out)
+				}
+			})
+		}
+	}
+}
+
+// Catches a stop that asks systemd to end a service it cannot place once its
+// daemon has gone, or that hides the daemon systemd is about to start.
+func TestStopLeavesAServiceItCannotPlaceToEndByItself(t *testing.T) {
+	for name, tc := range map[string]struct {
+		masked, crashes, left bool
+	}{
+		"theirs":              {},
+		"theirs that crashes": {crashes: true, left: true},
+		"masked":              {masked: true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			h, s := newManagedHost(t)
+			daemon := filepath.Join(t.TempDir(), "daemon")
+			atStop := ""
+			if tc.crashes {
+				atStop = fmt.Sprintf("kill -KILL $(cat %q); exit", daemon)
+			}
+			h.opensTab(t, atStop)
+			if err := os.WriteFile(daemon, fmt.Append(nil, h.pid(t)), 0o644); err != nil {
+				t.Fatal(err)
+			}
+			if !tc.masked {
+				body, err := os.ReadFile(s.unit)
+				if err != nil {
+					t.Fatal(err)
+				}
+				_, unmarked, _ := strings.Cut(string(body), "\n")
+				away := s.unit + ".away"
+				if err := errors.Join(os.Remove(s.unit), os.WriteFile(away, []byte(unmarked), 0o644), os.Symlink(away, s.unit)); err != nil {
+					t.Fatal(err)
+				}
+				s.set(func() { s.loaded = ""; s.load() })
+			}
+			s.set(func() { s.masked, s.noticeAfter, s.restartAfter = tc.masked, 500*time.Millisecond, time.Hour })
+			s.told()
+			out := h.succeeds(t, possessStopName, "--"+forceFlag)
+			if !strings.Contains(out, stoppedText) || strings.Contains(out, serviceLeftNote) != tc.left {
+				t.Fatalf("stop = %q", out)
+			}
+			if told := s.told(); len(told) != 0 {
+				t.Fatalf("systemd was told %q", told)
+			}
+		})
 	}
 }
 
@@ -832,7 +982,10 @@ func TestPossessStatusDescribesTheService(t *testing.T) {
 	expect(fmt.Sprintf(statusServiceFormat, statusServiceOff, h.ports.bin))
 	s.set(func() { s.masked = true })
 	expect(statusServiceMasked)
-	s.set(func() { s.masked = false })
+	held := ""
+	s.set(func() { s.masked, held, s.loaded = false, s.loaded, "[Service]\nExecStart=/bin/true\n" })
+	expect(statusServiceForeign)
+	s.set(func() { s.loaded = held })
 	linked := s.unit + ".away"
 	if err := errors.Join(os.Rename(s.unit, linked), os.Symlink(linked, s.unit)); err != nil {
 		t.Fatal(err)
@@ -1361,6 +1514,12 @@ func TestPossessTurnsTheServiceOnOnlyWhereNobodyHasChosen(t *testing.T) {
 		"a build that is not a release":     {lay: func(t *testing.T, _ *host, _ *systemd) { asVersion(t, "") }},
 		"an earlier choice":                 {chosen: true, lay: func(t *testing.T, _ *host, _ *systemd) { choose(t) }},
 		"a unit from somebody else":         {chosen: true, says: serviceForeignNote, lay: func(t *testing.T, _ *host, s *systemd) { foreign(t, s) }},
+		"a running unit from somebody else that has gone": {chosen: true, says: serviceForeignNote, lay: func(t *testing.T, _ *host, s *systemd) {
+			s.set(func() { s.loaded, s.active, s.sub = "[Service]\nExecStart=/bin/true\n", "active", "running" })
+		}},
+		"a running unit that systemd has forgotten": {chosen: true, lay: func(t *testing.T, _ *host, s *systemd) {
+			s.set(func() { s.active, s.sub = "active", "running" })
+		}},
 		"a link that leads nowhere": {chosen: true, says: serviceLinkedNote, lay: func(t *testing.T, _ *host, s *systemd) {
 			if err := errors.Join(os.MkdirAll(filepath.Dir(s.unit), 0o755), os.Symlink("/unmounted/qrouton.service", s.unit)); err != nil {
 				t.Fatal(err)

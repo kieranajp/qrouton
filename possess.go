@@ -100,7 +100,7 @@ func enableOnce(ctx context.Context, state service.State) (enabled bool, err err
 	if !state.Manager || serviceChosen() {
 		return false, nil
 	}
-	if state.Masked || state.Owner != service.OwnerNone {
+	if state.Masked || state.Linked || state.Owner != service.OwnerNone || state.Up() {
 		_ = recordServiceChoice()
 		return false, nil
 	}
@@ -321,7 +321,7 @@ func reportService(ctx context.Context, out io.Writer) {
 	case state.Linked:
 		fmt.Fprintln(out, statusServiceLinked)
 		return
-	case state.Owner == service.OwnerForeign:
+	case state.Owner == service.OwnerForeign || state.Loaded == service.OwnerForeign:
 		fmt.Fprintln(out, statusServiceForeign)
 		return
 	case state.Owner == service.OwnerNone:
@@ -410,6 +410,7 @@ func possessStop(c *cli.Context) error {
 		return fmt.Errorf(unknownPossessFormat, errUnknownCommand, arg)
 	}
 	return workbench.WithLaunchLockContext(c.Context, func() error {
+		note := ""
 		cancelled, err := quietService(c.Context)
 		if err != nil {
 			return err
@@ -420,11 +421,21 @@ func possessStop(c *cli.Context) error {
 		}
 		if discovery.Socket == "" {
 			// It may have crashed since quietService looked, and be on its way back.
-			if state, err := service.Query(c.Context); err == nil && (state.Ours() || state.Linked) && (state.Running() || state.Moving()) {
-				if err := endService(c.Context); err != nil {
+			limited, cancel := context.WithTimeout(c.Context, serviceWait)
+			defer cancel()
+			state, err := service.Settle(limited, func(service.State) bool { return true })
+			if err != nil {
+				return errors.Join(unsettled(c.Context, err), workbench.MarkStopped())
+			}
+			if state.Up() {
+				switch err := endService(c.Context); {
+				case errors.Is(err, service.ErrForeign):
+					note = serviceLeftNote
+				case err != nil:
 					return errors.Join(err, workbench.MarkStopped())
+				case state.Loaded == service.OwnerQrouton:
+					cancelled = true
 				}
-				cancelled = true
 			}
 			if err := workbench.MarkStopped(); err != nil {
 				return err
@@ -433,6 +444,9 @@ func possessStop(c *cli.Context) error {
 				fmt.Fprintln(c.App.Writer, serviceRestartCancelled)
 			} else {
 				fmt.Fprintln(c.App.Writer, nothingToStop)
+			}
+			if note != "" {
+				fmt.Fprintln(c.App.Writer, note)
 			}
 			return nil
 		}
@@ -456,7 +470,10 @@ func possessStop(c *cli.Context) error {
 			}
 		}
 		if discovery.Managed {
-			if err := endService(c.Context); err != nil {
+			err := endService(c.Context)
+			if errors.Is(err, service.ErrForeign) {
+				note = serviceLeftNote
+			} else if err != nil {
 				return errors.Join(err, workbench.MarkStopped())
 			}
 		}
@@ -465,6 +482,9 @@ func possessStop(c *cli.Context) error {
 			return err
 		}
 		fmt.Fprintln(c.App.Writer, stoppedText)
+		if note != "" {
+			fmt.Fprintln(c.App.Writer, note)
+		}
 		if answer.Windows != 0 {
 			fmt.Fprintf(c.App.Writer, stoppedWindowsFormat, answer.Windows)
 		}

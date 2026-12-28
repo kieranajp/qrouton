@@ -18,7 +18,8 @@ import (
 const Supported = true
 
 var shown = strings.Join([]string{"LoadState", "ActiveState", "SubState", "UnitFileState", "FragmentPath", "Job",
-	"Result", "ExecMainCode", "ExecMainStatus", "ConditionResult", "ConditionTimestampMonotonic"}, ",")
+	"Result", "ExecMainCode", "ExecMainStatus", "ConditionResult", "ConditionTimestampMonotonic",
+	"NeedDaemonReload", "DropInPaths", "ExecStart", "UnsetEnvironment"}, ",")
 
 // Query asks systemd about the service and changes nothing. It returns
 // ErrNoManager where there is no user manager to ask, and ErrSlow where one that
@@ -57,47 +58,48 @@ func Query(ctx context.Context) (State, error) {
 	default:
 		s.Signal = status
 	}
-	if s.Masked {
-		return s, nil
-	}
-	if err := s.readUnit(found["FragmentPath"]); err != nil {
+	if err := s.readUnit(found); err != nil {
 		return State{}, err
 	}
 	return s, nil
 }
 
-// readUnit settles who wrote the unit that systemd loaded from path. systemd says
-// nothing of a link that leads nowhere, or of a mask or link it has yet to read.
-func (s *State) readUnit(path string) error {
+// readUnit settles who wrote the unit's file and the unit that systemd loaded.
+// systemd says nothing of a mask or link it has yet to read.
+func (s *State) readUnit(shown map[string]string) error {
 	own, err := unitPath()
 	if err != nil {
 		return err
 	}
-	switch entry, err := entryAt(own); {
-	case err != nil && path == "":
-		// A folder nobody can read matters only to someone who wants a unit there.
-		return nil
-	case entry == entryMask:
-		s.Masked = true
-		return nil
-	case entry == entryLink:
-		s.Owner, s.Linked = OwnerForeign, true
-		return nil
-	}
+	path := shown["FragmentPath"]
+	// A folder nobody can read matters only to someone who wants a unit there.
+	entry, _ := entryAt(own)
+	s.Masked, s.Linked = s.Masked || entry == entryMask, entry == entryLink
 	if path == "" {
 		return nil
 	}
-	body, err := os.ReadFile(path)
-	if errors.Is(err, fs.ErrNotExist) && path == own {
-		// systemd keeps a deleted unit until its next reload.
-		s.Owner = OwnerQrouton
+	s.Owner, s.Loaded = OwnerForeign, OwnerForeign
+	if !s.Linked && path != own && !sameFile(path, own) {
 		return nil
 	}
-	s.Owner = OwnerForeign
-	if err == nil {
-		if u, ok := parseUnit(string(body)); ok && sameFile(path, own) {
-			s.Owner, s.Binary, s.ConfigHome, s.CacheHome = OwnerQrouton, u.binary, u.configHome, u.cacheHome
-		}
+	body, err := os.ReadFile(path)
+	u, marked := parseUnit(string(body))
+	// A mask hides the file, so only what systemd holds counts.
+	current := err == nil && !s.Masked && shown["NeedDaemonReload"] != "yes"
+	switch {
+	case current && !marked:
+		s.Loaded = OwnerForeign
+	case runsDaemon(shown), current && runsWritten(shown, string(body)):
+		s.Loaded = OwnerQrouton
+	}
+	switch {
+	case err == nil && marked:
+		s.Owner, s.Binary, s.ConfigHome, s.CacheHome = OwnerQrouton, u.binary, u.configHome, u.cacheHome
+	case errors.Is(err, fs.ErrNotExist) && s.Loaded == OwnerQrouton:
+		// systemd keeps a deleted unit until its next reload.
+		s.Owner = OwnerQrouton
+	case errors.Is(err, fs.ErrNotExist):
+		s.Owner = OwnerNone
 	}
 	return nil
 }
@@ -156,6 +158,8 @@ func usable(ctx context.Context) (State, error) {
 		return s, ErrLinked
 	case s.Owner == OwnerForeign:
 		return s, ErrForeign
+	case s.Loaded != OwnerQrouton && s.Up():
+		return s, ErrOccupied
 	}
 	return s, nil
 }
@@ -243,7 +247,7 @@ func write(u unit) (created bool, err error) {
 // now is left alone, and so is a unit that is not there.
 func Disable(ctx context.Context) error {
 	s, err := usable(ctx)
-	if errors.Is(err, ErrMasked) || err == nil && s.Owner == OwnerNone {
+	if errors.Is(err, ErrMasked) || (err == nil || errors.Is(err, ErrOccupied)) && s.Owner == OwnerNone {
 		return nil
 	}
 	if err != nil {
@@ -269,14 +273,30 @@ func Restart(ctx context.Context) error {
 	return err
 }
 
-// Stop ends the daemon or cancels the restart systemd is waiting to make.
+// Stop ends the daemon or cancels the restart systemd is waiting to make. It
+// returns ErrForeign for a service that is up and not known to be qrouton's.
 func Stop(ctx context.Context) error {
+	if ours, err := stoppable(ctx); !ours {
+		return err
+	}
 	_, err := command(ctx, "stop", unitName)
 	return err
 }
 
+// stoppable goes by the unit that systemd holds, since that is what a stop ends.
+func stoppable(ctx context.Context) (bool, error) {
+	s, err := Settle(ctx, func(State) bool { return true })
+	if err == nil && s.Loaded != OwnerQrouton && s.Up() {
+		err = ErrForeign
+	}
+	return err == nil && s.Loaded == OwnerQrouton, err
+}
+
 // QueueStop is Stop that returns before it begins.
 func QueueStop(ctx context.Context) error {
+	if ours, err := stoppable(ctx); !ours {
+		return err
+	}
 	_, err := quickly(ctx, "stop", noBlockFlag, unitName)
 	return err
 }

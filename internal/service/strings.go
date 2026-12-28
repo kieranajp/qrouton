@@ -13,6 +13,8 @@ const (
 	// DaemonSubcommand follows qrouton's internal command in the unit.
 	DaemonSubcommand = "daemon"
 
+	daemonArguments = " internal " + DaemonSubcommand
+
 	unitName      = "qrouton.service"
 	unitDir       = ".config/systemd/user"
 	unitDirMode   = 0o755
@@ -67,6 +69,12 @@ const (
 	unsetPrefix       = "UnsetEnvironment="
 	overrideEnvVars   = "QROUTON_ROOT QROUTON_ORGS"
 	noExpansion       = ":"
+	execPrefixes      = "@-:+!|"
+
+	// systemctl show describes a program as "{ path=/a ; argv[]=/a b ; ... }".
+	shownPathPrefix = "{ path="
+	shownArguments  = " ; argv[]="
+	shownFieldEnd   = " ;"
 
 	unitTemplate = unitMark + `
 [Unit]
@@ -76,7 +84,7 @@ StartLimitBurst=5
 
 [Service]
 Type=notify
-%s` + execPrefix + `%s internal ` + DaemonSubcommand + `
+%s` + execPrefix + `%s` + daemonArguments + `
 TimeoutStartSec=20
 Restart=on-failure
 RestartSec=1

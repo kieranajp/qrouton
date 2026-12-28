@@ -76,6 +76,7 @@ const (
 
 	serviceOffNote           = "the service is off, so this daemon will not come back by itself; qrouton possess enable turns it on"
 	serviceMaskedNote        = "the service is masked, so this daemon will not come back by itself; systemctl --user unmask qrouton.service allows it"
+	serviceLeftNote          = "systemd is running or about to restart a qrouton.service that qrouton did not write, or cannot tell that it wrote, so it was left alone; systemctl --user stop qrouton.service ends it"
 	serviceForeignNote       = "qrouton did not write the qrouton.service that systemd has, so it is not used"
 	serviceLinkedNote        = "~/.config/systemd/user/qrouton.service is a symbolic link, which qrouton leaves alone, so the service is not used; move it aside and run qrouton possess enable to use it"
 	serviceOtherBinaryFormat = "the service runs %s, so it is not used for this qrouton; qrouton possess enable switches it to this one"

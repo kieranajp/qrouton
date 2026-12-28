@@ -26,7 +26,9 @@ func newSystemd(t *testing.T) *systemd {
 echo "$*" >> ` + s.calls + `
 case "$2" in
 show) cat ` + s.shown + ` ;;
-enable) echo UnitFileState=enabled >> ` + s.shown + `; echo FragmentPath=` + s.unit + ` >> ` + s.shown + ` ;;
+enable) echo UnitFileState=enabled >> ` + s.shown + `; echo FragmentPath=` + s.unit + ` >> ` + s.shown + `
+	echo 'ExecStart={ path=/usr/bin/qrouton ; argv[]=/usr/bin/qrouton internal daemon ; ignore_errors=no }' >> ` + s.shown + `
+	echo UnsetEnvironment=QROUTON_ROOT QROUTON_ORGS >> ` + s.shown + ` ;;
 esac
 `
 	fake := filepath.Join(dir, "systemctl")
@@ -74,7 +76,7 @@ func elsewhere(t *testing.T, body string) string {
 func (s *systemd) verbs(t *testing.T) (verbs []string) {
 	t.Helper()
 	body, err := os.ReadFile(s.calls)
-	if err != nil {
+	if err != nil && !errors.Is(err, os.ErrNotExist) {
 		t.Fatal(err)
 	}
 	for line := range strings.Lines(string(body)) {
@@ -158,6 +160,10 @@ func TestPathsSurviveTheUnit(t *testing.T) {
 // for one that is not coming.
 func TestStatesAreRead(t *testing.T) {
 	ours, _ := unit{binary: "/usr/bin/qrouton", configHome: "/c"}.render()
+	const (
+		runsOurs   = "ExecStart={ path=/opt/a b/qrouton ; argv[]=/opt/a b/qrouton internal daemon ; ignore_errors=no ; start_time=[n/a] ; pid=0 }"
+		unsetsOurs = "UnsetEnvironment=QROUTON_ROOT QROUTON_ORGS XDG_CACHE_HOME"
+	)
 	for name, tc := range map[string]struct {
 		unit  string
 		lines []string
@@ -195,8 +201,24 @@ func TestStatesAreRead(t *testing.T) {
 			func(s State) bool { return s.Owner == OwnerForeign && !s.Ours() && s.Binary == "" }},
 		"qrouton's, but in another folder": {ours, []string{"LoadState=loaded", "ActiveState=active", "FragmentPath=ELSEWHERE"},
 			func(s State) bool { return s.Owner == OwnerForeign && s.Binary == "" }},
-		"deleted while running": {"", []string{"LoadState=loaded", "ActiveState=active", "FragmentPath=UNIT"},
+		"deleted while running": {"", []string{"LoadState=loaded", "ActiveState=active", "FragmentPath=UNIT", "NeedDaemonReload=yes", runsOurs, unsetsOurs},
 			func(s State) bool { return s.Ours() && s.Binary == "" }},
+		"someone else's, deleted while running": {"", []string{"LoadState=loaded", "ActiveState=active", "FragmentPath=UNIT", "NeedDaemonReload=yes", runsOurs},
+			func(s State) bool { return !s.Ours() && s.Owner == OwnerNone && s.Loaded == OwnerForeign }},
+		"qrouton's, with someone else's loaded": {ours, []string{"LoadState=loaded", "ActiveState=active", "FragmentPath=UNIT", "NeedDaemonReload=yes", "ExecStart={ path=/bin/true ; argv[]=/bin/true ; ignore_errors=no }"},
+			func(s State) bool { return !s.Ours() && s.Owner == OwnerQrouton && s.Loaded == OwnerForeign }},
+		"qrouton's, with someone else's loaded and a file too old to notice": {ours, []string{"LoadState=loaded", "ActiveState=active", "FragmentPath=UNIT", "NeedDaemonReload=no", "ExecStart={ path=/bin/true ; argv[]=/bin/true ; ignore_errors=no }"},
+			func(s State) bool { return !s.Ours() && s.Loaded == OwnerForeign }},
+		"qrouton's, with a drop-in that wraps the program": {ours, []string{"LoadState=loaded", "ActiveState=active", "FragmentPath=UNIT", "NeedDaemonReload=no", "DropInPaths=DROPIN", "ExecStart={ path=/bin/nice ; argv[]=/bin/nice /usr/bin/qrouton internal daemon ; ignore_errors=no }"},
+			func(s State) bool { return s.Ours() }},
+		"qrouton's, with someone else's loaded and a drop-in": {ours, []string{"LoadState=loaded", "ActiveState=active", "FragmentPath=UNIT", "NeedDaemonReload=no", "DropInPaths=DROPIN", "ExecStart={ path=/bin/true ; argv[]=/bin/true ; ignore_errors=no }"},
+			func(s State) bool { return !s.Ours() && s.Loaded == OwnerForeign }},
+		"qrouton's, with someone else's drop-in until a reload": {ours, []string{"LoadState=loaded", "ActiveState=active", "FragmentPath=UNIT", "NeedDaemonReload=yes", "DropInPaths=DROPIN", "ExecStart={ path=/bin/nice ; argv[]=/bin/nice /usr/bin/qrouton internal daemon ; ignore_errors=no }"},
+			func(s State) bool { return !s.Ours() && s.Loaded == OwnerForeign }},
+		"qrouton's, with its program edited": {strings.ReplaceAll(ours, "ExecStart=", "ExecStart=-/bin/env "), []string{"LoadState=loaded", "ActiveState=active", "FragmentPath=UNIT", "NeedDaemonReload=no", "ExecStart={ path=/bin/env ; argv[]=/bin/env /usr/bin/qrouton internal daemon ; ignore_errors=yes }"},
+			func(s State) bool { return s.Ours() }},
+		"qrouton's, changed since it was loaded": {ours, []string{"LoadState=loaded", "ActiveState=active", "FragmentPath=UNIT", "NeedDaemonReload=yes", runsOurs, unsetsOurs},
+			func(s State) bool { return s.Ours() && s.Loaded == OwnerQrouton }},
 	} {
 		t.Run(name, func(t *testing.T) {
 			fake := newSystemd(t)
@@ -207,9 +229,17 @@ func TestStatesAreRead(t *testing.T) {
 			if err := os.WriteFile(elsewhere, []byte(tc.unit), 0o644); err != nil {
 				t.Fatal(err)
 			}
+			dropIn := filepath.Join(t.TempDir(), "wrap.conf")
+			if err := os.WriteFile(dropIn, []byte("[Service]\nExecStart=\nExecStart=/bin/nice /usr/bin/qrouton internal daemon\n"), 0o644); err != nil {
+				t.Fatal(err)
+			}
 			for i, line := range tc.lines {
+				line = strings.ReplaceAll(line, "DROPIN", dropIn)
 				line = strings.ReplaceAll(line, "ELSEWHERE", elsewhere)
 				tc.lines[i] = strings.ReplaceAll(line, "UNIT", fake.unit)
+			}
+			if tc.unit == ours && !strings.Contains(strings.Join(tc.lines, "\n"), "ExecStart=") {
+				tc.lines = append(tc.lines, runsOurs, unsetsOurs)
 			}
 			fake.show(t, tc.lines...)
 			s, err := Query(t.Context())
@@ -280,6 +310,53 @@ func TestAUnitQroutonDidNotWriteIsLeftAlone(t *testing.T) {
 				t.Fatalf("systemd was told to %v", verbs)
 			}
 		})
+	}
+}
+
+// Catches enabling that takes over somebody else's running service once its file
+// has gone, or that refuses for good over one that has ended.
+func TestEnablingWaitsForAServiceWhoseUnitHasGone(t *testing.T) {
+	const program = "\nExecStart={ path=/bin/true ; argv[]=/bin/true ; ignore_errors=no }"
+	for active, want := range map[string]error{
+		"ActiveState=active\nFragmentPath=UNIT" + program:   ErrOccupied,
+		"ActiveState=inactive\nFragmentPath=UNIT" + program: nil,
+		"LoadState=not-found\nActiveState=active":           ErrOccupied,
+	} {
+		fake := newSystemd(t)
+		fake.show(t, strings.ReplaceAll(active, "UNIT", fake.unit))
+		if err := Disable(t.Context()); err != nil || len(fake.verbs(t)) != 0 {
+			t.Errorf("disabling a unit that is %s = %v", active, err)
+		}
+		if err := Enable(t.Context(), "/usr/bin/qrouton"); !errors.Is(err, want) {
+			t.Errorf("enabling over a unit that is %s = %v, want %v", active, err, want)
+		}
+		if _, err := os.Stat(fake.unit); (err == nil) != (want == nil) {
+			t.Errorf("enabling over a unit that is %s wrote it: %v", active, err == nil)
+		}
+	}
+}
+
+// Catches a queued stop, or one asked of a service that is up, reaching a unit
+// that qrouton did not write.
+func TestStopsReachOnlyQroutonsUnit(t *testing.T) {
+	for name, stop := range map[string]func(context.Context) error{"stop": Stop, "queued stop": QueueStop} {
+		fake := newSystemd(t)
+		fake.link(t, elsewhere(t, "[Service]\nExecStart=/bin/true\n"))
+		fake.show(t, "LoadState=loaded", "ActiveState=active", "FragmentPath="+fake.unit)
+		if err := stop(t.Context()); !errors.Is(err, ErrForeign) || len(fake.verbs(t)) != 0 {
+			t.Errorf("a %s = %v, and systemd was told to %v", name, err, fake.verbs(t))
+		}
+	}
+}
+
+// Catches a mask that systemd has yet to read hiding that it holds qrouton's unit.
+func TestAStopReachesQroutonsUnitBehindANewMask(t *testing.T) {
+	fake := newSystemd(t)
+	fake.link(t, os.DevNull)
+	fake.show(t, "LoadState=loaded", "ActiveState=active", "FragmentPath="+fake.unit, "UnsetEnvironment="+overrideEnvVars,
+		"ExecStart={ path=/q ; argv[]=/q internal daemon ; ignore_errors=no }")
+	if err := Stop(t.Context()); err != nil || !slices.Equal(fake.verbs(t), []string{"stop"}) {
+		t.Fatalf("stop = %v, and systemd was told to %v", err, fake.verbs(t))
 	}
 }
 

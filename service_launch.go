@@ -1,6 +1,7 @@
 package main
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -16,6 +17,9 @@ import (
 
 // serviceWait outlasts a stopping daemon and the start that follows it.
 var serviceWait = 45 * time.Second
+
+// foreignWait is how long a service that is not qrouton's has to end by itself.
+var foreignWait = 3 * time.Second
 
 // overtakenLimit is how often a launch lets a service that comes and goes beat it.
 const overtakenLimit = 5
@@ -107,18 +111,22 @@ func serviceFailure(state service.State, err error) error {
 	return fmt.Errorf("%w: %s; %s", errServiceDown, reason, serviceLogHint)
 }
 
-// endService has systemd see out a daemon that has closed its sockets. Until it
-// does, systemctl start does nothing, and a daemon that crashed on its way out is
-// brought back too soon for a look to be sure of catching it.
+// endService has systemd see out a daemon that has closed its sockets, or undo its
+// crash. It returns service.ErrForeign for one it left up as perhaps not qrouton's.
 func endService(ctx context.Context) error {
 	limited, cancel := context.WithTimeout(ctx, serviceWait)
 	defer cancel()
-	state, err := service.Query(limited)
-	if errors.Is(err, service.ErrNoManager) || err == nil && state.Owner != service.OwnerQrouton && !state.Masked && !state.Linked {
+	err := service.Stop(limited)
+	if errors.Is(err, service.ErrForeign) {
+		// systemd may only have yet to see its daemon go.
+		brief, cancel := context.WithTimeout(ctx, foreignWait)
+		defer cancel()
+		if _, waited := service.Settle(brief, func(s service.State) bool { return !s.Up() }); waited != nil {
+			return cmp.Or(ctx.Err(), err)
+		}
 		return nil
 	}
-	err = service.Stop(limited)
-	if state, queried := service.Query(limited); queried == nil && !state.Running() && !state.Moving() {
+	if state, queried := service.Query(limited); queried == nil && !state.Up() {
 		// A unit whose file has gone cannot be stopped, or need to be.
 		return nil
 	}
@@ -136,7 +144,7 @@ func serviceServes(state service.State, bin string) (serves bool, note string) {
 		return false, serviceMaskedNote
 	case state.Linked:
 		return false, serviceLinkedNote
-	case state.Owner == service.OwnerForeign:
+	case state.Owner == service.OwnerForeign || state.Loaded == service.OwnerForeign:
 		return false, serviceForeignNote
 	case state.Owner == service.OwnerNone:
 		return false, ""
