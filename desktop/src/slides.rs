@@ -278,6 +278,9 @@ impl Slides {
                 tab.media.prune(&Default::default(), 0..0, cx);
                 tab.reported = None;
             }
+            if let Some(talk) = &mut self.talk {
+                talk.tab.reported = None;
+            }
             self.shown = id;
             self.reveal = true;
             self.moved(cx);
@@ -498,7 +501,7 @@ mod tests {
     use gpui::{AppContext, Entity, TestAppContext};
     use qrouton_rpc::v1::Tab as Window;
 
-    fn open(text: &str, rpc: Option<Rpc>, cx: &mut TestAppContext) -> Entity<Slides> {
+    fn deck(text: &str, rpc: Option<Rpc>) -> View {
         let mut view = View {
             status: State::Connected,
             rpc,
@@ -517,6 +520,11 @@ mod tests {
             ..Default::default()
         };
         view.documents.insert("deck".into(), doc.into());
+        view
+    }
+
+    fn open(text: &str, rpc: Option<Rpc>, cx: &mut TestAppContext) -> Entity<Slides> {
+        let view = deck(text, rpc);
         let slides = cx.new(|cx| Slides::new(Draws::default(), cx));
         slides.update(cx, |slides, cx| {
             slides.reconcile(&view, &Default::default(), cx)
@@ -593,6 +601,24 @@ mod tests {
         });
     }
 
+    // The daemon is told a deck is hidden when another tab is selected.
+    #[gpui::test]
+    fn a_deck_selected_again_during_a_talk_reports_its_lines_again(cx: &mut TestAppContext) {
+        let mut view = deck("# A", None);
+        let slides = open("# A", None, cx);
+        slides.update(cx, |slides, cx| {
+            slides.present(cx);
+            assert!(slides.report().is_some());
+            assert!(slides.report().is_none());
+            view.surfaces.selected = "shell".into();
+            slides.reconcile(&view, &Default::default(), cx);
+            assert!(slides.report().is_none());
+            view.surfaces.selected = "deck".into();
+            slides.reconcile(&view, &Default::default(), cx);
+            assert!(slides.report().is_some());
+        });
+    }
+
     #[gpui::test]
     fn only_a_deck_with_a_diagram_asks_for_drawings(cx: &mut TestAppContext) {
         let plain = open("# A\n\n```go\nx\n```", None, cx);
@@ -632,10 +658,14 @@ mod tests {
                 slides.tab_mut().unwrap().media = media;
                 if talking {
                     slides.present(cx);
+                } else {
+                    slides.tab_mut().unwrap().arrive();
                 }
-                slides.tab_mut().unwrap().arrive();
                 assert!(ready(slides));
+                let asked = slides.serial;
                 slides.load(0..1, talking, cx);
+                // The file may have changed since the pane read it.
+                assert_eq!(slides.serial, asked + 1);
             });
             settle(&runtime, cx);
             // Each failure redraws, so asking again at once would never end.

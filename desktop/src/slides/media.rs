@@ -665,6 +665,8 @@ impl Media {
                 Art::read(bytes, mime)
             });
             let file = media.files.entry(src.clone()).or_default();
+            file.full = true;
+            file.checked = true;
             match art {
                 Ok(art) => {
                     file.extent = Some(art.extent());

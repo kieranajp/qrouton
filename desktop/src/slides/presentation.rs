@@ -128,6 +128,7 @@ impl Slides {
             return;
         };
         tab.audience = true;
+        tab.arrive();
         self.talk = Some(Presentation {
             id,
             tab,
