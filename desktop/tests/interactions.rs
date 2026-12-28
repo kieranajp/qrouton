@@ -286,9 +286,61 @@ fn a_failed_switch_and_background_failure_leave_the_provider_as_the_typing_targe
     sender.send_modify(|view| view.choice = Some(ChoiceResult::Rejected("Unavailable".into())));
     cx.run_until_parked();
     accessible(&tree(cx), "Alert", "Couldn’t open second. Unavailable");
+    assert!(root.read_with(cx, |w, _| w.query() == "sec"));
+    cx.simulate_keystrokes("escape");
     assert!(
         matches!(root.read_with(cx,|w,_|w.address().destination),Destination::Terminal(t) if t.id=="provider")
     );
+}
+
+// Catches the reason for a failed open being lost, or shown after it no longer applies.
+#[gpui::test]
+fn a_failed_open_keeps_the_switcher_and_can_be_retried(cx: &mut TestAppContext) {
+    let (root, sender, cx) = setup(cx);
+    cx.simulate_accessibility_activation();
+    let asked = |cx: &mut VisualTestContext| {
+        root.read_with(cx, |w, _| w.address().destination == Destination::Blocked)
+    };
+    let reject = |cx: &mut VisualTestContext| {
+        assert!(asked(cx));
+        sender.send_modify(|view| {
+            view.selection += 1;
+            view.choice = Some(ChoiceResult::Rejected("Its folder is missing.".into()));
+        });
+        cx.run_until_parked();
+        assert!(!asked(cx));
+    };
+    let shown = |cx: &mut VisualTestContext| {
+        tree(cx)
+            .to_string()
+            .contains("Couldn’t open second. Its folder is missing.")
+    };
+    cx.simulate_keystrokes(SWITCH);
+    cx.simulate_keystrokes("s e c enter");
+    reject(cx);
+    assert!(shown(cx));
+    assert!(root.read_with(cx, |w, _| w.query() == "sec"));
+
+    // A click tries the session again, and a second refusal is shown again.
+    click(cx, "switch-again");
+    assert!(!shown(cx));
+    reject(cx);
+    assert!(shown(cx));
+
+    // Enter does the same.
+    cx.simulate_keystrokes("enter");
+    assert!(!shown(cx));
+    reject(cx);
+    assert!(shown(cx));
+
+    cx.simulate_keystrokes("down");
+    assert!(!shown(cx));
+    cx.simulate_keystrokes("enter");
+    reject(cx);
+    assert!(shown(cx));
+    cx.simulate_keystrokes("backspace");
+    assert!(!shown(cx));
+    assert!(root.read_with(cx, |w, _| w.query() == "se"));
 }
 
 #[gpui::test]

@@ -474,10 +474,17 @@ impl Workbench {
             self.copied = None;
             self.switching = None;
         } else if connected && let Some(pending) = self.switching.take() {
-            self.dismiss(cx);
-            if let Some(ChoiceResult::Rejected(reason)) = &self.view.choice {
-                let name = self.session_name(&pending.slug);
-                self.warning = Some(format!("Couldn’t open {name}. {reason}"));
+            match (&self.view.choice, &mut self.editor) {
+                (Some(ChoiceResult::Rejected(reason)), Editor::Switcher { model, .. }) => {
+                    model.fail(pending.slug, reason.clone());
+                }
+                (Some(ChoiceResult::Rejected(reason)), _) => {
+                    let name = self.session_name(&pending.slug);
+                    let warning = format!("Couldn’t open {name}. {reason}");
+                    self.dismiss(cx);
+                    self.warning = Some(warning);
+                }
+                _ => self.dismiss(cx),
             }
         }
         let open = |id: &String| self.view.surfaces.tabs.iter().any(|t| &t.id == id);
@@ -765,6 +772,7 @@ impl Workbench {
             return;
         }
         if let Editor::Switcher { model, .. } = &mut self.editor {
+            model.retry();
             model.highlight(&slug, &self.view.chrome.sessions);
         } else {
             self.dismiss(cx);
@@ -787,7 +795,7 @@ impl Workbench {
             .choices
             .send_replace(Choice::next(&mut self.view, Some(slug)));
     }
-    fn session_name<'a>(&'a self, slug: &'a str) -> &'a str {
+    pub(crate) fn session_name<'a>(&'a self, slug: &'a str) -> &'a str {
         if slug.is_empty() {
             return strings::DASHBOARD;
         }

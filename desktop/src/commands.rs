@@ -507,6 +507,10 @@ impl Workbench {
                     || (!self.navigating
                         && matches!(self.layer(), Layer::Workbench | Layer::Switcher))
             }
+            // After a failed open, the shortcut starts the switcher afresh.
+            Shortcut::Switch if self.layer() == Layer::Switcher => {
+                self.editor.switcher().is_some_and(|model| model.failing())
+            }
             _ => self.layer() == Layer::Workbench,
         }
     }

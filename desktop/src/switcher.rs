@@ -5,7 +5,7 @@ use crate::{
     session::View,
     strings,
     theme::*,
-    ui::{ActionIcon, Control, KeySize, OptionRow},
+    ui::{ActionIcon, Button, Control, KeySize, OptionRow},
     ui::{SelectionEdges, SessionContent},
     window::{Divider, Workbench},
 };
@@ -19,9 +19,28 @@ pub(crate) struct Switcher {
     selected: Option<String>,
     scroll: gpui::ScrollHandle,
     query: String,
+    failed: Option<Failure>,
+}
+
+/// A session that would not open.
+struct Failure {
+    slug: String,
+    reason: String,
 }
 
 impl Switcher {
+    pub fn fail(&mut self, slug: String, reason: String) {
+        self.failed = Some(Failure { slug, reason });
+    }
+
+    pub fn failing(&self) -> bool {
+        self.failed.is_some()
+    }
+
+    pub fn retry(&mut self) {
+        self.failed = None;
+    }
+
     pub fn new(sessions: &[SessionRow], current: &str, recent: &[String]) -> Self {
         let mut model = Self::default();
         model.refresh(sessions, None);
@@ -55,6 +74,7 @@ impl Switcher {
             return;
         }
         self.query = query.to_owned();
+        self.failed = None;
         self.results = session_matches(query, sessions);
         self.scroll.set_offset(Default::default());
         let index = if query.trim().is_empty() {
@@ -73,6 +93,9 @@ impl Switcher {
 
     pub fn refresh(&mut self, sessions: &[SessionRow], previous: Option<usize>) {
         self.results = session_matches(&self.query, sessions);
+        self.failed.take_if(|failed| {
+            !failed.slug.is_empty() && !sessions.iter().any(|row| row.slug == failed.slug)
+        });
         if let Some(i) = self.position(sessions) {
             if Some(i) != previous {
                 self.scroll.scroll_to_item(i);
@@ -118,6 +141,7 @@ impl Switcher {
     }
 
     pub fn advance(&mut self, step: isize, sessions: &[SessionRow]) {
+        self.failed = None;
         let len = self.results.len();
         if len > 0 {
             let from = self
@@ -472,7 +496,9 @@ impl Workbench {
             cx,
         )))
         .child(choices)
-        .child(
+        .child(if let Some(failed) = &model.failed {
+            self.open_failed(failed, cx)
+        } else {
             small()
                 .id("session-count")
                 .role(Role::Status)
@@ -483,7 +509,33 @@ impl Workbench {
                 .line_height(units(28.))
                 .pl(units(6.))
                 .mt(units(7.))
-                .when(!model.results.is_empty(), |el| el.child(summary)),
-        )
+                .when(!model.results.is_empty(), |el| el.child(summary))
+        })
+    }
+    fn open_failed(&self, failed: &Failure, cx: &mut Context<Self>) -> gpui::Stateful<Div> {
+        let title = format!("Couldn’t open {}", self.session_name(&failed.slug));
+        row()
+            .id("switch-failed")
+            .role(Role::Alert)
+            .aria_label(format!("{title}. {}", failed.reason))
+            .flex_none()
+            .min_h(units(28.))
+            .mt(units(7.))
+            .pl(units(6.))
+            .gap(units(MAIN_GAP))
+            .child(
+                column()
+                    .flex_1()
+                    .child(gpui::div().text_color(rgb(RED)).child(title))
+                    .when(!failed.reason.is_empty(), |el| {
+                        el.child(small().child(failed.reason.clone()))
+                    }),
+            )
+            .child(self.bind_in(
+                Layer::Switcher,
+                Control::button("switch-again", strings::TRY_AGAIN, Button::Neutral),
+                Intent::Choose(failed.slug.clone()),
+                cx,
+            ))
     }
 }
