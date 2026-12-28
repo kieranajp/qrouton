@@ -93,6 +93,20 @@ impl Bench {
         self.draw(cx);
     }
 
+    /// Puts a deck of three slides in front on the right.
+    fn deck(&self, cx: &mut VisualTestContext) {
+        let deck = v1::Document {
+            deck: true,
+            format: "markdown".into(),
+            text: "---\nmarp: true\n---\n# One\n\n---\n\n# Two\n\n---\n\n# Three\n".into(),
+            ..Default::default()
+        };
+        self.change(cx, |view| {
+            view.documents.insert("plan".into(), deck.into());
+            view.surfaces.selected = "plan".into();
+        });
+    }
+
     fn dialog(&self, cx: &mut VisualTestContext) -> Entity<Dialog> {
         let dialog = |w: &Workbench, _: &gpui::App| w.assembly.dialog.clone();
         self.root.read_with(cx, dialog).expect("a form")
@@ -120,6 +134,13 @@ impl Bench {
         cx.simulate_input("x");
         self.sent.take()
     }
+}
+
+fn slide(cx: &mut VisualTestContext) -> Option<usize> {
+    ["slide-1", "slide-2", "slide-3"]
+        .iter()
+        .position(|id| cx.debug_bounds(id).is_some())
+        .map(|at| at + 1)
 }
 
 /// The accessibility tree of the last frame.
@@ -174,6 +195,83 @@ fn keys_typed_over_a_form_never_reach_the_terminal(cx: &mut TestAppContext) {
         name.read_with(cx, |field, _| field.text().to_owned()),
         "Late refunds"
     );
+}
+
+// Catches a deck behind a form turning its slides, starting a talk or keeping the keyboard.
+#[gpui::test]
+fn a_deck_behind_a_form_takes_no_input_and_gets_its_keys_back(cx: &mut TestAppContext) {
+    let (bench, cx) = Bench::open(cx);
+    bench.deck(cx);
+    let click = |cx: &mut VisualTestContext, id| {
+        let at = cx.debug_bounds(id).unwrap().center();
+        cx.simulate_click(at, Default::default());
+    };
+    click(cx, "slides-next");
+    bench.draw(cx);
+    assert_eq!(slide(cx), Some(2));
+
+    bench.new_session(cx);
+    assert!(bench.name_focused(cx));
+    cx.simulate_keystrokes("left right space");
+    for id in ["slides-prev", "slides-present", "slide-2"] {
+        click(cx, id);
+        bench.draw(cx);
+        assert_eq!(slide(cx), Some(2), "{id}");
+        assert!(cx.debug_bounds("presentation").is_none(), "{id}");
+        assert!(bench.name_focused(cx), "{id}");
+    }
+
+    bench.cancel(cx);
+    cx.simulate_keystrokes("left");
+    bench.draw(cx);
+    assert_eq!(slide(cx), Some(1));
+}
+
+// Catches a form the agent opens behind a talk freezing the slides or taking the talk's keys.
+#[gpui::test]
+fn a_form_opened_during_a_talk_waits_until_the_talk_stops(cx: &mut TestAppContext) {
+    let (mut bench, cx) = Bench::open(cx);
+    bench.deck(cx);
+    let present = cx.debug_bounds("slides-present").unwrap().center();
+    cx.simulate_click(present, Default::default());
+    bench.draw(cx);
+    bench.new_session(cx);
+    assert!(cx.debug_bounds("presentation").is_some());
+    assert!(!bench.inside(cx));
+
+    cx.simulate_keystrokes("right");
+    bench.draw(cx);
+    assert_eq!(slide(cx), Some(2));
+    cx.simulate_click(point(px(300.), px(300.)), Default::default());
+    bench.draw(cx);
+    assert_eq!(slide(cx), Some(3));
+    cx.simulate_mouse_move(point(px(310.), px(300.)), None, Default::default());
+    bench.draw(cx);
+    let back = cx.debug_bounds("present-prev").unwrap().center();
+    cx.simulate_click(back, Default::default());
+    bench.draw(cx);
+    assert_eq!(slide(cx), Some(2));
+
+    bench.sent.take();
+    cx.simulate_keystrokes("escape");
+    bench.draw(cx);
+    assert!(cx.debug_bounds("presentation").is_none());
+    assert!(bench.name_focused(cx));
+    cx.simulate_input("Late refunds");
+    let name = bench.dialog(cx).read_with(cx, |d, _| d.name.clone());
+    assert_eq!(
+        name.read_with(cx, |field, _| field.text().to_owned()),
+        "Late refunds"
+    );
+    assert!(
+        !bench
+            .sent
+            .take()
+            .iter()
+            .any(|sent| sent.starts_with("agent"))
+    );
+    bench.cancel(cx);
+    assert_eq!(bench.typed(cx), ["agent x"]);
 }
 
 // Catches a control of the session behind taking focus while a form is open.

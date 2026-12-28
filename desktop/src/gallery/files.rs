@@ -23,11 +23,11 @@ impl Drop for Operation {
     }
 }
 
-fn unavailable() -> Status {
+pub(crate) fn unavailable() -> Status {
     Status::failed_precondition("File unavailable.")
 }
 
-fn checked_path(
+pub(crate) fn checked_path(
     root: &Path,
     item: &v1::DocumentAsset,
     version: &[u8],

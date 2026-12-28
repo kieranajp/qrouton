@@ -4,6 +4,7 @@ use crate::{
     artifacts::Kind,
     document::{self, Scope},
     field::{Editor, Field},
+    full_screen::Viewer,
     gallery::Op,
     input::{self, Key},
     pane::{Drawn, Stamp},
@@ -11,7 +12,7 @@ use crate::{
     terminal::Target,
     text_input::{Input, Outcome},
     ui::{self, Control},
-    window::{Full, Keyboard, Workbench},
+    window::{Keyboard, Workbench},
 };
 use alacritty_terminal::grid::Scroll;
 use gpui::{App, AppContext, ClipboardItem, Context, KeyDownEvent, Pixels, Point, Window};
@@ -158,6 +159,7 @@ pub(crate) enum Copied {
 #[derive(Clone, PartialEq)]
 pub(crate) enum Intent {
     Gallery(u64, Op),
+    Slides(u64, crate::slides::Op),
     Session(String, crate::session_menu::Operation),
     SessionMenu(String),
     Identity,
@@ -311,7 +313,7 @@ impl Workbench {
     pub(crate) fn layer(&self) -> Layer {
         if self.confirm.is_some() {
             Layer::Confirm
-        } else if self.form_open() {
+        } else if self.form_open() && !self.presenting() {
             Layer::Form
         } else if self.popup.is_some() {
             Layer::Menu
@@ -501,9 +503,10 @@ impl Workbench {
 
     pub(crate) fn command_allowed(&self, command: Shortcut) -> bool {
         match command {
-            _ if self.form_open() => false,
+            Shortcut::CloseWindow | Shortcut::Quit if self.presenting() => self.confirm.is_none(),
+            _ if self.form_open() || self.presenting() => false,
             Shortcut::CloseWindow | Shortcut::Quit => self.confirm.is_none(),
-            _ if self.gallery_full.is_some() => false,
+            _ if self.full_screen.shows(Viewer::Gallery) => false,
             _ if self.switching.is_some() || self.discarded_preedit || self.composing() => false,
             Shortcut::Edit(_) => {
                 matches!(self.popup, Some(Popup::Edit(..)))
@@ -568,6 +571,7 @@ impl Workbench {
             Desktop(_) | AppMenu | DismissInfo | Keep | Confirm => true,
             _ if !matches!(self.view.status, State::Connected) => false,
             Gallery(stamp, op) => self.gallery_enabled(*stamp, *op, cx),
+            Slides(stamp, op) => self.slides_enabled(*stamp, *op, cx),
             Documents => self.document_count() > 0,
             MoreTabs => self.strip.hidden(&self.view) > 0,
             CopyBranch => !self.view.chrome.branch.is_empty(),
@@ -697,7 +701,8 @@ impl Workbench {
             CopyImage(Page::Brief(_), _) => false,
             CopyCode(page, _) | CopyAddress(page, _) => self.shows_page(page, cx),
             CopyPath(id, path) => {
-                self.visible_document(id) && crate::document::path(&self.view.documents[id]) == path
+                (self.visible_document(id) || self.shows_deck(id))
+                    && crate::document::path(&self.view.documents[id]) == path
             }
             Patch(id, hash, _) => {
                 self.visible_document(id)
@@ -714,7 +719,7 @@ impl Workbench {
     fn gallery_enabled(&self, stamp: u64, op: Op, cx: &App) -> bool {
         self.gallery.read(cx).enabled(
             self.view.gallery_doc().map(|doc| &**doc),
-            self.gallery_full.is_some(),
+            self.full_screen.shows(Viewer::Gallery),
             stamp,
             op,
         )
@@ -723,19 +728,10 @@ impl Workbench {
     fn gallery_action(&mut self, op: Op, window: &mut Window, cx: &mut Context<Self>) {
         self.popup = None;
         match op {
-            Op::Full => {
-                let restore_window = !window.is_fullscreen() && window.window_controls().fullscreen;
-                if restore_window {
-                    window.toggle_fullscreen()
-                }
-                self.gallery_full = Some(Full {
-                    restore_window,
-                    keyboard: std::mem::replace(&mut self.keyboard, Keyboard::Gallery),
-                });
-            }
+            Op::Full => self.enter_viewer(Viewer::Gallery, Keyboard::Gallery, window, cx),
             Op::Leave => {
-                self.close_full();
-                self.restore_window(window);
+                self.close_viewer();
+                self.settle_full_screen(window, cx);
                 self.focus.focus(window, cx);
                 self.navigating = false;
             }
@@ -767,7 +763,7 @@ impl Workbench {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> bool {
-        let full = self.gallery_full.is_some();
+        let full = self.full_screen.shows(Viewer::Gallery);
         if self.layer() != Layer::Workbench
             || self.searching()
             || self.keyboard != Keyboard::Gallery
@@ -828,7 +824,8 @@ impl Workbench {
                     && summary.brief.revision == *revision
             }
             Page::Document(id, hash) => {
-                self.visible_document(id) && self.view.documents[id].hash == *hash
+                (self.visible_document(id) || self.shows_deck(id))
+                    && self.view.documents[id].hash == *hash
             }
         }
     }
@@ -1005,6 +1002,7 @@ impl Workbench {
         use Intent::*;
         match intent {
             Gallery(_, op) => self.gallery_action(op, window, cx),
+            Slides(_, op) => self.slides_action(op, window, cx),
             SessionMenu(slug) => {
                 self.popup = Some(Popup::Session(slug, None));
                 self.menu_scroll = Default::default();
@@ -1031,7 +1029,7 @@ impl Workbench {
                     Shortcut::NewSession => self.new_session(String::new(), cx),
                     Shortcut::Scale(zoom) => self.dispatch(Action::Zoom(zoom), cx),
                     Shortcut::FullScreen if window.window_controls().fullscreen => {
-                        window.toggle_fullscreen()
+                        self.toggle_full_screen(window, cx)
                     }
                     Shortcut::Minimize => window.minimize_window(),
                     Shortcut::Maximize => window.zoom_window(),
@@ -1183,7 +1181,7 @@ impl Workbench {
             Destination::Blocked
         } else if self.searching() {
             Destination::Search(self.editor.finding().map(str::to_owned))
-        } else if self.keyboard == Keyboard::Gallery {
+        } else if matches!(self.keyboard, Keyboard::Gallery | Keyboard::Slides) {
             Destination::Blocked
         } else if let Some(id) = self.keyboard.document() {
             Destination::Document(id.to_owned())
@@ -1482,6 +1480,9 @@ impl Workbench {
         self.search(0, cx);
     }
     pub(crate) fn key(&mut self, e: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
+        if self.presenting_key(e, window, cx) {
+            return;
+        }
         if self.confirm.is_none() && self.form_open() {
             if self.setup.is_none() {
                 self.assembly_key(e, window, cx);
@@ -1568,7 +1569,7 @@ impl Workbench {
         } else if self.layer() == Layer::Menu && self.menu_focus.navigate(stroke, window, cx) {
             self.follow_submenu_focus(window, cx);
             cx.notify();
-        } else if self.gallery_key(stroke, window, cx) {
+        } else if self.gallery_key(stroke, window, cx) || self.slides_key(stroke, window, cx) {
         } else if traversal && self.layer() != Layer::Switcher {
             if !self.field_blocked() {
                 self.blur_note(cx);
@@ -1653,7 +1654,7 @@ impl Workbench {
                     None => return,
                 },
             }
-        } else if self.keyboard == Keyboard::Gallery {
+        } else if matches!(self.keyboard, Keyboard::Gallery | Keyboard::Slides) {
         } else if let Some(id) = self.keyboard.document() {
             match key {
                 "escape" => self.leave_document(cx),

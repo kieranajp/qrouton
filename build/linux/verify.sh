@@ -30,6 +30,7 @@ depends=$(dpkg-deb --field "$package" Depends)
 printf '%s\n' "$depends" | grep -Eq '(^|, )git(,|$)' || fail 'git dependency is missing'
 printf '%s\n' "$depends" | grep -Eq '(^|, )ca-certificates(,|$)' || fail 'ca-certificates dependency is missing'
 recommends=$(dpkg-deb --field "$package" Recommends)
+printf '%s\n' "$recommends" | grep -Eq '(^|, )openssh-client(,|$)' || fail 'openssh-client recommendation is missing'
 printf '%s\n' "$recommends" | grep -Eq '(^|, )gstreamer1\.0-plugins-good(,|$)' || fail 'gstreamer1.0-plugins-good recommendation is missing'
 printf '%s\n' "$recommends" | grep -Eq '(^|, )gstreamer1\.0-libav(,|$)' || fail 'gstreamer1.0-libav recommendation is missing'
 checksum="$directory/checksums-linux-amd64.txt"

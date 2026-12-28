@@ -51,6 +51,9 @@ Close the window and the tests keep running. Come back next week and the
 plan is still a Markdown file in the session. Even a fresh conversation
 can pick up at the first unchecked step.
 
+Working on another machine? `qrouton connect <host>` reaches its daemon
+from a [terminal or script](docs/sessions.md#connect-from-a-terminal-or-script).
+
 [Share research, reconnect or work over SSH](docs/sessions.md) ·
 [Build from source](docs/development.md) ·
 [Contribute](AGENTS.md)

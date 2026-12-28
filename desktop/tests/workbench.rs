@@ -1557,7 +1557,17 @@ async fn diagram_replies_and_visible_lines_expire_with_their_request_and_epoch()
         .await;
     let drawings = rendered.diagrams.get_mut(&id).unwrap();
     let line = doc.text.lines().position(|l| l == "```d2").unwrap() as i32 + 1;
-    assert!(drawings.drawings[&line].svg.contains("<svg"));
+    let drawing = qrouton_gpui::svg::Drawing::parse(&drawings.drawings[&line].svg).unwrap();
+    assert_eq!(drawing.families(), ["Inter".to_owned()].into());
+    let (width, _) = drawing.size();
+    let image = drawing.image(width * 2.).unwrap();
+    assert!(
+        image
+            .as_bytes(0)
+            .unwrap()
+            .chunks_exact(4)
+            .any(|pixel| pixel == [0x4d, 0x38, 0x34, 0xff])
+    );
     let mut late = (*drawings.drawings[&line]).clone();
     late.request = late.request.wrapping_add(1);
     late.svg.clear();
@@ -2483,4 +2493,81 @@ async fn gallery_updates_host_without_selecting_another_view_and_reopens_with_fr
     assert_eq!(pixels(token(&fresh, &renewed)).await, (1000, 460));
     left.shutdown().await;
     right.shutdown().await;
+}
+
+// The daemon guards the session's folder. The client only decides what to ask for.
+#[tokio::test]
+async fn deck_media_checks_type_size_path_and_deck_flag() {
+    use qrouton_gpui::slides::{Deck, Probe};
+    use serde_json::json;
+    const SOCKET: &str = "QROUTON_GPUI_DECK";
+    let path = PathBuf::from(env::var_os(SOCKET).unwrap());
+    let root = path.parent().unwrap().join("harbour");
+    let decks = root.join("thoughts/shared/decks");
+    std::fs::create_dir_all(&decks).unwrap();
+    let small = image::RgbaImage::from_pixel(40, 30, image::Rgba([200, 90, 20, 255]));
+    small.save(decks.join("beside.png")).unwrap();
+    std::fs::write(decks.join("words.png"), "not a picture").unwrap();
+    let huge = std::fs::File::create(decks.join("huge.png")).unwrap();
+    huge.set_len(33 << 20).unwrap();
+    std::fs::write(
+        decks.join("chart.svg"),
+        r#"<svg xmlns="http://www.w3.org/2000/svg" width="60" height="20"/>"#,
+    )
+    .unwrap();
+    small
+        .save(path.parent().unwrap().join("secret.png"))
+        .unwrap();
+    let text = "---\nmarp: true\n---\n\n# Talk\n\n```d2\na -> b\n```\n";
+    let file = decks.join("talk.md");
+    std::fs::write(&file, text).unwrap();
+
+    let mut client = Desktop::open(SOCKET, "harbour").await;
+    let request = json!({"op":"open","options":{
+        "kind":"document","source":"thoughts/shared/decks/talk.md","select":true,
+        "cwd":root,"format":"markdown"
+    }});
+    let id = daemon_window(&path, request)["id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let view = client
+        .wait(|v| v.documents.get(&id).is_some_and(|doc| doc.deck))
+        .await;
+    let doc = &view.documents[&id];
+    let probe = |src: &'static str| {
+        let (rpc, token) = (view.rpc.clone().unwrap(), doc.asset_token.clone());
+        async move { Probe::read(rpc, token, src).await }
+    };
+    assert_eq!(probe("beside.png").await, Ok((40., 30.)));
+    assert_eq!(probe("./chart.svg").await, Ok((60., 20.)));
+    assert_eq!(probe("../../../landscape.png").await, Ok((1000., 460.)));
+    const GONE: &str = "This file is unavailable.";
+    for (src, reason) in [
+        ("words.png", "Couldn’t decode this image."),
+        ("huge.png", "This image is too large to display."),
+        ("talk.md", "Unsupported media type."),
+        ("gone.png", GONE),
+        ("../../../../secret.png", GONE),
+    ] {
+        assert_eq!(probe(src).await, Err(reason.to_owned()), "{src}");
+    }
+
+    let line = Deck::parse(&doc.text).diagrams()[0].0 as i32;
+    client.send(Action::Draw(id.clone(), doc.hash.clone()));
+    client
+        .wait(|v| {
+            v.diagrams
+                .get(&id)
+                .and_then(|d| d.drawings.get(&line))
+                .is_some_and(|d| !d.svg.is_empty())
+        })
+        .await;
+
+    std::fs::write(&file, "# No longer a deck\n").unwrap();
+    client
+        .wait(|v| v.documents.get(&id).is_some_and(|doc| !doc.deck))
+        .await;
+    assert_eq!(probe("beside.png").await, Err(GONE.to_owned()));
+    client.shutdown().await;
 }

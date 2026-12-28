@@ -14,7 +14,7 @@ use gpui::{
 };
 pub(crate) use session::{COLOURS, SYMBOLS, glyph, ink};
 pub use session::{OptionRow, SessionContent};
-pub(crate) use session::{SelectionEdges, age};
+pub(crate) use session::{SelectionEdges, age, crumb_cells};
 use std::{cell::RefCell, rc::Rc};
 
 pub const FEEDBACK_DURATION: std::time::Duration = std::time::Duration::from_millis(1400);
@@ -1468,8 +1468,10 @@ impl Control {
 
 impl TabIcon {
     pub fn document(kind: &str, badge: &str) -> Self {
-        let (_, _, code, color) = DOCUMENT_TYPES[document_type(kind, badge)];
-        if code == 'N' {
+        let (name, _, code, color) = DOCUMENT_TYPES[document_type(kind, badge)];
+        if name == "slides" {
+            Self::Slides
+        } else if name == "note" {
             Self::Note
         } else if badge.len() > 1
             && badge.starts_with(code)

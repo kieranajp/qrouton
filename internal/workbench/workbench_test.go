@@ -834,3 +834,7 @@ func TestAStopIsRememberedUntilADaemonPublishes(t *testing.T) {
 		t.Fatalf("publishing gave %v, still marked %v", err, MarkedStopped())
 	}
 }
+
+func publish(dir string, descriptor processDescriptor) error {
+	return withDescriptorLock(dir, descriptor, func() error { return claim(dir, descriptor, nil) })
+}

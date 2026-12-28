@@ -16,33 +16,36 @@ const titlePrefixLimit = 16 << 10
 type cachedTitle struct {
 	info  fs.FileInfo
 	title string
+	deck  bool
 }
 
 type titleScan struct {
 	previous, next map[string]cachedTitle
 }
 
-func (s *titleScan) title(root *os.Root, path, key string, info fs.FileInfo) string {
+// title also says whether the document is a slide deck.
+func (s *titleScan) title(root *os.Root, path, key string, info fs.FileInfo) (string, bool) {
 	if old, ok := s.previous[key]; ok && old.info.Size() == info.Size() && old.info.ModTime() == info.ModTime() && os.SameFile(old.info, info) {
 		s.next[key] = old
-		return old.title
+		return old.title, old.deck
 	}
 	file, err := root.OpenFile(path, os.O_RDONLY|syscall.O_NONBLOCK, 0)
 	if err != nil {
-		return untitled
+		return untitled, false
 	}
 	defer file.Close()
 	opened, err := file.Stat()
 	if err != nil || !opened.Mode().IsRegular() || !os.SameFile(opened, info) {
-		return untitled
+		return untitled, false
 	}
 	prefix, err := io.ReadAll(io.LimitReader(file, titlePrefixLimit))
 	if err != nil {
-		return untitled
+		return untitled, false
 	}
-	title := documentTitle(strings.ToValidUTF8(string(prefix), "�"))
-	s.next[key] = cachedTitle{opened, title}
-	return title
+	text := strings.ToValidUTF8(string(prefix), "�")
+	read := cachedTitle{opened, documentTitle(text), markdown.Marp(text)}
+	s.next[key] = read
+	return read.title, read.deck
 }
 
 func documentTitle(text string) string {

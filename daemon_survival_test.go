@@ -39,7 +39,7 @@ func TestDaemonHelper(t *testing.T) {
 		cfg := &config.Config{Root: filepath.Dir(socket), Welcomed: true}
 		ports := workbenchPorts{cfg: cfg, spec: launch.WorkbenchSpec{Socket: socket}}
 		opts := core.Options{Root: cfg.Root, Config: cfg, Launcher: fixturePorts{ports}}
-		if err := newDaemon(ports).serve(ctx, opts, func(string) error {
+		if err := newDaemon(ports).serve(ctx, opts, func(string, func() error) error {
 			fmt.Println("ready")
 			return nil
 		}, func(string) error { return nil }); err != nil {

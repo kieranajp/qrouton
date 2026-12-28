@@ -16,6 +16,7 @@ import (
 	"github.com/d2lang/d2/d2lib"
 	"github.com/d2lang/d2/d2parser"
 	"github.com/d2lang/d2/d2renderers/d2svg"
+	"github.com/d2lang/d2/d2target"
 	d2log "github.com/d2lang/d2/lib/log"
 	"github.com/d2lang/d2/lib/textmeasure"
 )
@@ -27,8 +28,11 @@ const (
 	cacheEntries = 128
 	pad          = int64(20)
 
-	// d2 sizes by content, so an unscaled diagram dwarfs the prose around it.
-	scale = 0.65
+	// d2 names a box at 16 units and the prose around it reads at 14.
+	scale = 0.875
+
+	nodeGap = 40
+	edgeGap = 20
 )
 
 // Result is one fence's outcome, carrying the document line it was found on so
@@ -177,7 +181,7 @@ func (w *worker) rule() (*textmeasure.Ruler, error) {
 	if w.ruler != nil {
 		return w.ruler, nil
 	}
-	ruler, err := textmeasure.NewRuler()
+	ruler, err := newRuler()
 	if err != nil {
 		return nil, fmt.Errorf("%w: %w", ErrNoRuler, err)
 	}
@@ -185,11 +189,60 @@ func (w *worker) rule() (*textmeasure.Ruler, error) {
 	return ruler, nil
 }
 
+func newRuler() (*textmeasure.Ruler, error) {
+	if _, err := fonts(); err != nil {
+		return nil, err
+	}
+	return textmeasure.NewRuler()
+}
+
 // silent keeps d2 off stdout: with no logger in the context it writes a warning
 // and a full goroutine stack on every render.
 var silent = slog.New(slog.DiscardHandler)
 
 func render(ctx context.Context, ruler *textmeasure.Ruler, fence Fence) Result {
+	return contain(fence.Line, func() Result { return draw(ctx, ruler, fence) })
+}
+
+// contain turns a panic into a failed diagram. Left alone it would end the
+// daemon and every session it holds.
+func contain(line int, draw func() Result) (out Result) {
+	defer func() {
+		if cause := recover(); cause != nil {
+			out = Result{Line: line, Err: phrased{
+				message: panickedError,
+				err:     fmt.Errorf("%w: %v", ErrPanicked, cause),
+			}}
+		}
+	}()
+	return draw()
+}
+
+func draw(ctx context.Context, ruler *textmeasure.Ruler, fence Fence) Result {
+	compiled, opts, err := compile(ctx, ruler, fence)
+	if err != nil {
+		return Result{Line: fence.Line, Err: err}
+	}
+	out, err := d2svg.Render(compiled, opts)
+	if err != nil {
+		return Result{Line: fence.Line, Err: err}
+	}
+	svg, err := addStyleRule(string(out))
+	if err != nil {
+		return Result{Line: fence.Line, Err: err}
+	}
+	if err := guard(svg); err != nil {
+		return Result{Line: fence.Line, Err: err}
+	}
+	return Result{Line: fence.Line, SVG: svg}
+}
+
+func compile(ctx context.Context, ruler *textmeasure.Ruler, fence Fence) (*d2target.Diagram, *d2svg.RenderOpts, error) {
+	family, err := fonts()
+	if err != nil {
+		return nil, nil, err
+	}
+	measure := measurer{ruler: ruler, fonts: family}
 	opts := &d2svg.RenderOpts{
 		Pad:            ptr(pad),
 		ThemeID:        ptr(neutralDefaultTheme),
@@ -200,26 +253,31 @@ func render(ctx context.Context, ruler *textmeasure.Ruler, fence Fence) Result {
 		OmitVersion: ptr(true),
 		Scale:       ptr(scale),
 	}
-	compiled, _, err := d2lib.Compile(ctx, fence.Source, &d2lib.CompileOptions{
+	compiled, graph, err := d2lib.Compile(ctx, fence.Source, &d2lib.CompileOptions{
 		Ruler:          ruler,
-		LayoutResolver: dagre,
+		FontFamily:     family.text,
+		MonoFontFamily: family.mono,
+		LayoutResolver: dagre(measure),
 	}, opts)
 	if err != nil {
-		return Result{Line: fence.Line, Err: relocate(err, fence.Line)}
+		return nil, nil, relocate(err, fence.Line)
 	}
-	out, err := d2svg.Render(compiled, opts)
-	if err != nil {
-		return Result{Line: fence.Line, Err: err}
-	}
-	svg := string(out)
-	if err := guard(svg); err != nil {
-		return Result{Line: fence.Line, Err: err}
-	}
-	return Result{Line: fence.Line, SVG: svg}
+	restyle(compiled, graph, measure)
+	return compiled, opts, nil
 }
 
 // dagre is the only layout engine qrouton will resolve. ELK is EPL-2.0.
-func dagre(string) (d2graph.LayoutGraph, error) { return d2dagrelayout.DefaultLayout, nil }
+func dagre(measure measurer) func(string) (d2graph.LayoutGraph, error) {
+	return func(string) (d2graph.LayoutGraph, error) {
+		return func(ctx context.Context, graph *d2graph.Graph) error {
+			// Restyled labels are smaller, and dagre reserves the room it is told.
+			for _, edge := range graph.Edges {
+				measure.edge(edge)
+			}
+			return d2dagrelayout.Layout(ctx, graph, &d2dagrelayout.ConfigurableOpts{NodeSep: nodeGap, EdgeSep: edgeGap})
+		}, nil
+	}
+}
 
 // relocate rewrites a parse error's line:col prefixes, which d2 numbers from
 // the top of the fence, so they name a line of the document instead.

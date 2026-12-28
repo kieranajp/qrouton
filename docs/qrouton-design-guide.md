@@ -453,7 +453,7 @@ One component for every menu: Documents, more tabs, the session’s name, right-
 |---|---|
 | Right-click a session | Reload, Switch profile, Unload, Show files, then Clean up. The row stays lit so you can see which session it is for. The same in the narrow sidebar |
 | The session’s name | Branch and folder, which copy when pressed and say “Copied” for 1.4 seconds. Then Show files, Reload, Switch profile, Unload and Clean up. It is never the main menu. An open-ended session has no branch row |
-| Documents | Grouped by type, always in this order: Research, Specs, Plans, Explainers, Audits, To-dos, Notes. The highest number comes first, and notes go from the newest. Empty groups are left out. Each repository’s own documents are in a submenu at the bottom, grouped the same way |
+| Documents | Grouped by type, always in this order: Research, Specs, Plans, Explainers, Audits, To-dos, Slides, Notes. The highest number comes first, and slides and notes go from the newest. A deck filed as another type, such as a numbered spec, stays with that type. Empty groups are left out. Each repository’s own documents are in a submenu at the bottom, grouped the same way |
 | Document names | The document’s title. Never its file name, its date or its number again |
 | More tabs | Only the tabs that aren’t in the strip, in tab order. The close button shows on hover, and a middle click closes a tab, as in the strip. The menu stays open so you can close several |
 | Right-click a tab | Move left, Move right, then Close tab. The same in the strip and in the list |
@@ -469,10 +469,14 @@ One component for every menu: Documents, more tabs, the session’s name, right-
 
 Slides use the same parts at projector size: solid blocks, crusts and the same three fonts. They are 1280 by 720 and always scaled as a whole.
 
-- Titles are Space Grotesk at 66 px, body text is the system font at 37, and nothing in the content is under 26.
-- Blocks have a 10 px crust. A callout says what kind it is with the colour of its crust: grey, green or butter.
+- Headings are Space Grotesk at 66 px, 92 on the title slide and 112 on a statement. Body text is the system font at 37, card text 30. Letter spacing stays normal.
+- A slide has 572 px between its top and bottom margins. Pictures and diagrams shrink into the room the text leaves. If the text is still too tall, all type and gaps go to 90%, 80%, then 70%. After that the end is cut off, and the pane says so.
+- Blocks have a 10 px crust, a callout 9, and the title slide’s crumb 14. A callout says what kind it is with the colour of its crust: grey, green or butter.
 - Orange marks the one thing a slide is about: a card, a box in a diagram, or the whole of a statement slide. One per slide.
-- The title slide shows a crumb made from the deck’s title, in the same way as a session’s.
+- The title slide shows a crumb made from the deck’s title, in the same way as a session’s. It is always orange.
+- Content and `alt` slides show their number in the bottom right corner. Position is always “4 of 10”, with no loaves.
+- Emoji are drawn in colour. Each takes 1.25 times the size of the text around it, so lines break in the same places on every machine.
+- A diagram grows to twice its own size or until it fills the width. On an `alt` or statement slide it stands on a block of the ordinary slide colour, because its grey lines are too faint there.
 - Next to a slide in the app, speaker notes are body text. They often hold the argument the slide is too short for.
 
 ## The states every component needs
@@ -557,9 +561,11 @@ Slides and the gallery are the same part with different contents: one at a time,
 | All | Grid of three, numbered, with titles | The same grid, with file names |
 | Footer action | Present, the main action | Full screen, Copy and Show file, all plain keys |
 | Full screen | A click moves on | A click does nothing |
-| The bar | Position, notes, Stop presenting | Position, Close |
+| The bar | Previous, position, next, Speaker notes, Stop presenting | Previous, position, next, Close |
 
 - The bar hides 2.5 seconds after the pointer stops and comes back when it moves. Arrow keys work whether or not it is showing.
+- Speaker notes are a second window, 520 by 720, so an audience never sees them. They show the time since Present, the slide’s title at 27 px, its note at 20, then the next slide with its title. On the last slide they say “Last slide”.
+- A problem with a slide shows in the pane or the notes. The audience sees at most a plain sentence in its place.
 - If something can’t be shown, say so in the same space and offer a way to open it. A video says “Videos open outside qrouton” with Open in your video player.
 - A diagram opened full screen uses the same bar, with zoom keys where the position goes.
 

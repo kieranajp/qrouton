@@ -2,6 +2,7 @@ use crate::{
     commands::{Copied, Intent, Layer, Popup},
     document::{self, DocumentPane, Editing, Edits},
     field::Editor,
+    full_screen::{FullScreen, Viewer},
     gallery::{self, Gallery},
     grid::Grids,
     input::{Composition, Mouse},
@@ -32,6 +33,7 @@ pub(crate) enum Keyboard {
     #[default]
     None,
     Gallery,
+    Slides,
     Document(String),
 }
 
@@ -42,12 +44,6 @@ impl Keyboard {
             _ => None,
         }
     }
-}
-
-/// What leaving the full-screen gallery puts back.
-pub(crate) struct Full {
-    pub restore_window: bool,
-    pub keyboard: Keyboard,
 }
 
 pub(crate) struct Pending {
@@ -62,6 +58,7 @@ pub struct DrawCounts {
     pub reader: usize,
     pub overview: usize,
     pub gallery: usize,
+    pub slides: usize,
     pub terminals: usize,
 }
 
@@ -95,12 +92,12 @@ pub struct Workbench {
     pub(crate) links: Arc<LinkTargets>,
     pub(crate) reader: gpui::Entity<DocumentPane>,
     pub(crate) gallery: gpui::Entity<Gallery>,
+    pub(crate) slides: gpui::Entity<crate::slides::Slides>,
     pub(crate) keyboard: Keyboard,
     /// The document kept beside whichever one is selected.
     pub(crate) companion: Option<String>,
     wide: bool,
-    pub(crate) gallery_full: Option<Full>,
-    restore_window: bool,
+    pub(crate) full_screen: FullScreen,
     pub(crate) editor: Editor,
     pub(crate) editor_generation: u64,
     pub(crate) confirm: Option<crate::tabs::Confirmation>,
@@ -195,6 +192,8 @@ impl Workbench {
             }
         })
         .detach();
+        cx.observe_window_bounds(window, Self::settle_full_screen)
+            .detach();
         focus.focus(window, cx);
         let view = updates.borrow_and_update().clone();
         cx.spawn(async move |this, cx| {
@@ -211,6 +210,11 @@ impl Workbench {
         let gallery = cx.new(|cx| Gallery::new(draws.clone(), cx));
         cx.subscribe_in(&gallery, window, |this, _, event, window, cx| {
             this.on_pane(event, window, cx)
+        })
+        .detach();
+        let slides = cx.new(|cx| crate::slides::Slides::new(draws.clone(), cx));
+        cx.subscribe_in(&slides, window, |this, _, event, window, cx| {
+            this.on_slides(event, window, cx)
         })
         .detach();
         let register = crate::text_input::register(focus.clone(), cx);
@@ -254,11 +258,11 @@ impl Workbench {
             links: Default::default(),
             reader,
             gallery,
+            slides,
             keyboard: Default::default(),
             companion: None,
             wide: false,
-            gallery_full: None,
-            restore_window: false,
+            full_screen: Default::default(),
             editor: Editor::Closed,
             editor_generation: 0,
             confirm: None,
@@ -290,6 +294,10 @@ impl Workbench {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> bool {
+        if self.presenting() && self.form_open() {
+            // The form behind the talk may have something to ask.
+            self.stop_presenting(window, cx);
+        }
         if self.confirm.is_some()
             || !self.settings_can_close(cx)
             || !self.assembly_can_close(quit, window, cx)
@@ -390,6 +398,7 @@ impl Workbench {
         self.overview
             .update(cx, |pane, cx| pane.reconcile(&self.view, &next, reset, cx));
         self.reconcile_gallery(&next, cx);
+        self.reconcile_slides(&next, cx);
         if changed || reset {
             self.reader
                 .update(cx, |pane, _| pane.workspace.cancel_advance());
@@ -556,6 +565,7 @@ impl Workbench {
         for (id, hash) in requests {
             self.commands.send(&self.view, Action::Draw(id, hash));
         }
+        self.request_slide_diagrams(cx);
         self.reconcile_documents(cx);
         cx.notify();
     }
@@ -574,10 +584,11 @@ impl Workbench {
         let inputs = gallery::Inputs {
             controls: self.controls(self.gallery.read(cx).sink()),
             width: self.work_width(),
-            full: self.gallery_full.is_some(),
+            full: self.full_screen.shows(Viewer::Gallery),
         };
         self.gallery
             .update(cx, |gallery, cx| gallery.accept(inputs, drawing, cx));
+        self.push_slides(drawing, cx);
         let editing = match &self.editor {
             Editor::Find { field, document } => Some((field, document, false)),
             Editor::Note {
@@ -628,7 +639,9 @@ impl Workbench {
             .gallery
             .update(cx, |gallery, cx| gallery.reconcile(&self.view, next, cx));
         if replaced {
-            self.close_full();
+            if self.full_screen.shows(Viewer::Gallery) {
+                self.close_viewer();
+            }
             if self.keyboard == Keyboard::Gallery {
                 self.keyboard = Keyboard::None;
             }
@@ -636,17 +649,6 @@ impl Workbench {
         let live = self.gallery.read(cx).generation();
         if matches!(self.popup, Some(Popup::Gallery(stamp)) if stamp != live) {
             self.popup = None
-        }
-    }
-    pub(crate) fn close_full(&mut self) {
-        if let Some(full) = self.gallery_full.take() {
-            self.restore_window = full.restore_window;
-            self.keyboard = full.keyboard;
-        }
-    }
-    pub(crate) fn restore_window(&mut self, window: &mut Window) {
-        if std::mem::take(&mut self.restore_window) && window.is_fullscreen() {
-            window.toggle_fullscreen()
         }
     }
 
@@ -1196,6 +1198,9 @@ impl Workbench {
             "document" if self.view.gallery_tab() => {
                 work = work.child(layout::fill(&self.gallery, window));
             }
+            "document" if self.view.deck_doc().is_some() => {
+                work = work.child(layout::fill(&self.slides, window));
+            }
             "document" => {
                 work = work.child(layout::fill(&self.reader, window));
             }
@@ -1264,11 +1269,17 @@ impl Render for Workbench {
             self.menu_search = None;
             self.menu_query.clear();
         }
-        let mut root = ui::surface()
-            .id(format!(
+        let id = if self.presenting() {
+            // The window behind a talk can change between a press and its release.
+            "workbench-presenting".into()
+        } else {
+            format!(
                 "workbench-{}-{}-{}",
                 self.view.epoch, self.view.selection, self.view.chrome.slug
-            ))
+            )
+        };
+        let mut root = ui::surface()
+            .id(id)
             .role(gpui::Role::Group)
             .aria_label(strings::TITLE)
             .size_full()
@@ -1339,8 +1350,13 @@ impl Render for Workbench {
             };
             window.set_window_title(&format!("{title} · Qrouton"));
         }
-        self.restore_window(window);
+        self.settle_full_screen(window, cx);
         self.push(true, cx);
+        if self.presenting() {
+            return root
+                .child(layout::fill(&self.slides, window))
+                .children(self.modal(cx));
+        }
         self.hold_form(window, cx);
         let form = if let Some(setup) = &self.setup {
             Some(setup.clone().into_any_element())
@@ -1374,7 +1390,7 @@ impl Workbench {
     /// The session, or whatever stands in for it, without the layers above.
     fn content(&mut self, window: &mut Window, cx: &mut Context<Self>) -> gpui::Stateful<Div> {
         let mut root = column().id("content").size_full();
-        if self.gallery_full.is_some() {
+        if self.full_screen.shows(Viewer::Gallery) {
             return root.child(layout::fill(&self.gallery, window));
         }
         let mut detail = column().flex_1().overflow_hidden();

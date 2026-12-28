@@ -863,6 +863,9 @@ func TestAFloodThroughTheTranslatorEndsOnItsLastLine(t *testing.T) {
 	id := a.shell(t, `read go; seq 1 300000; read go; exit 7`)
 	var next uint64
 	var gap string
+	const lastLine = "\n300000\r\n"
+	var tail string
+	var sawLastLine bool
 	a.r.mu.Lock()
 	draw := a.r.draws
 	a.r.draws = func(event string, payload any) {
@@ -877,6 +880,16 @@ func TestAFloodThroughTheTranslatorEndsOnItsLastLine(t *testing.T) {
 			if !chunk.Replay && chunk.Reset != (chunk.Offset != next) {
 				gap = fmt.Sprintf("output went from %d to %d, reset %v", next, chunk.Offset, chunk.Reset)
 			}
+			if chunk.Replay || chunk.Reset {
+				tail = ""
+			}
+			if !chunk.Replay {
+				tail += string(chunk.Encoded)
+				sawLastLine = sawLastLine || strings.Contains(tail, lastLine)
+				if len(tail) >= len(lastLine) {
+					tail = tail[len(tail)-len(lastLine)+1:]
+				}
+			}
 			next = chunk.Offset + uint64(len(chunk.Encoded))
 			a.r.mu.Unlock()
 		}
@@ -886,13 +899,16 @@ func TestAFloodThroughTheTranslatorEndsOnItsLastLine(t *testing.T) {
 	if err := windows.Start(id, 80, 24); err != nil {
 		t.Fatal(err)
 	}
-	for _, want := range []string{"\n300000\r\n", ""} {
-		if err := windows.Write(id, encoded("go\n")); err != nil {
-			t.Fatal(err)
-		}
-		if want != "" {
-			painted(t, a, windowDataEvent+id, want, false)
-		}
+	if err := windows.Write(id, encoded("go\n")); err != nil {
+		t.Fatal(err)
+	}
+	waitFor(t, "the last line to paint", func() bool {
+		a.r.mu.Lock()
+		defer a.r.mu.Unlock()
+		return sawLastLine
+	})
+	if err := windows.Write(id, encoded("go\n")); err != nil {
+		t.Fatal(err)
 	}
 	waitFor(t, "the exit", func() bool {
 		a.r.mu.Lock()

@@ -75,14 +75,31 @@ func WithLockContext(ctx context.Context, path string, mode os.FileMode, fn func
 const lockPollInterval = 25 * time.Millisecond
 
 func withLock(path string, mode os.FileMode, fn func() error, take func(fd int) error) error {
-	file, err := os.OpenFile(path, os.O_CREATE|os.O_RDWR, mode)
+	for {
+		file, err := os.OpenFile(path, os.O_CREATE|os.O_RDWR, mode)
+		if err != nil {
+			return err
+		}
+		if err := take(int(file.Fd())); err != nil {
+			_ = file.Close()
+			return err
+		}
+		// Whoever held it may have removed it, and a lock on that keeps nobody out.
+		if !names(path, file) {
+			_ = file.Close()
+			continue
+		}
+		defer file.Close()
+		defer unix.Flock(int(file.Fd()), unix.LOCK_UN)
+		return fn()
+	}
+}
+
+func names(path string, file *os.File) bool {
+	held, err := file.Stat()
 	if err != nil {
-		return err
+		return false
 	}
-	defer file.Close()
-	if err := take(int(file.Fd())); err != nil {
-		return err
-	}
-	defer unix.Flock(int(file.Fd()), unix.LOCK_UN)
-	return fn()
+	found, err := os.Stat(path)
+	return err == nil && os.SameFile(held, found)
 }

@@ -30,6 +30,11 @@ alone still shares the daemon.
 `~/.local/bin`. Set `BINDIR` to install elsewhere. Run `make uninstall` with
 the same destination to remove both executables.
 
+Neither touches the [systemd service](sessions.md#keep-the-daemon-running).
+If your service runs the installed binary, an idle daemon takes up a new
+build at the next launch. A build without `VERSION` never turns the service
+on by itself. Run `qrouton possess enable` from the build you want it to run.
+
 Run `qrouton --desktop gpui` to open GPUI from the installed launcher.
 Plain `qrouton` opens Wails. In addition to the Wails toolchain above,
 installation requires Rust, protoc and the platform packages listed in the
@@ -83,6 +88,10 @@ After `make front`, run the smallest check that exercises the change.
 - For GPUI or a shared protocol change, run `make gpui-check` for Rust
   tests and a private daemon integration run. For changes to the build
   split, `make gpui-boundary-check` builds the client and server separately.
+
+Tests never reach your own systemd, shell or daemon. `testenv` puts stand-ins
+in their place, and a lookup that misses them panics. The `service` job in CI
+runs the real ones on a throwaway account.
 
 `make check` checks protobuf generation, comments, Go tests under the race
 detector, vet, the desktop build, frontend checks, formatting and whitespace.

@@ -8,6 +8,7 @@ import (
 
 	qroutonv1 "github.com/kieranajp/qrouton/internal/api/gen/qrouton/v1"
 	"github.com/kieranajp/qrouton/internal/config"
+	"github.com/kieranajp/qrouton/internal/environ"
 	"github.com/kieranajp/qrouton/internal/github"
 )
 
@@ -33,6 +34,7 @@ func newFirstRun(cfg *config.Config, touch func(), relaunch func() error, quit f
 // rather than an error: the screen has a sentence for it, and a wrong or absent
 // account is exactly how the owners silently fail to resolve.
 func (f *FirstRun) Login(ctx context.Context) string {
+	_ = environ.Settle(ctx)
 	ctx, cancel := context.WithTimeout(ctx, loginTimeout)
 	defer cancel()
 	token, err := github.TokenContext(ctx)

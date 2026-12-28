@@ -80,7 +80,7 @@ impl Documents {
                     reply
                         .into_inner()
                         .document
-                        .ok_or_else(|| Status::data_loss(strings::UNSUPPORTED))
+                        .ok_or_else(|| Status::data_loss(strings::NO_DOCUMENT))
                 });
                 (window, result)
             });
@@ -327,8 +327,7 @@ impl Documents {
         match result {
             Ok(document) => self.update(view, id, document),
             Err(error) => {
-                view.document_errors
-                    .insert(id, strings::connection_error(&error));
+                view.document_errors.insert(id, error.message().to_owned());
             }
         }
         true
