@@ -15,15 +15,6 @@ pub const CLOSED: &str = "The workbench closed the connection.";
 pub const WINDOW_ERROR: &str = "Couldn’t open the Qrouton window";
 pub const RUNTIME_ERROR: &str = "Couldn’t start the session worker";
 
-pub fn connection_error(error: &tonic::Status) -> String {
-    if error.message() == NO_DAEMON {
-        return NO_DAEMON.into();
-    }
-    format!(
-        "{} Check the workbench or use qrouton --desktop wails.",
-        error.message()
-    )
-}
 pub const WRITE_FAILED: &str = "Input failed. Check terminal control before typing again.";
 pub const QUEUE_FULL: &str = "The terminal input queue is full. Input was not sent.";
 pub const CANCELLED: &str = "The terminal changed. Some input may not have reached it.";
@@ -41,8 +32,12 @@ pub fn exit(code: i32) -> String {
 
 pub const NO_DASHBOARD: &str = "The workbench did not provide a session list.";
 pub const READY_ERROR: &str = "Couldn’t acknowledge this window to the launcher.";
-pub const UNSUPPORTED: &str =
-    "This tab is available in Wails. Run qrouton --desktop wails to open it.";
+pub const UNSUPPORTED: &str = "This version of Qrouton can’t show this tab.";
+pub const NO_DOCUMENT: &str = "The workbench did not send this document.";
+pub const SETTINGS_CLOSED: &str = "Reconnect to the workbench to open Settings.";
+pub fn document_error(error: &str) -> String {
+    format!("Couldn’t open this document. {error}")
+}
 pub const BAD_LAUNCHER: &str = "Couldn’t verify the local Qrouton launcher or endpoint.";
 pub const NO_DAEMON: &str = "No workbench found. Start qrouton --desktop gpui and retry.";
 pub const REPLACED: &str =
