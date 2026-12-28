@@ -194,6 +194,17 @@ func TestARenderThatOverrunsItsBudgetFails(t *testing.T) {
 	}
 }
 
+// The daemon holds every live session, so one bad label must not end it.
+func TestAPanicWhileDrawingFailsOnlyThatDiagram(t *testing.T) {
+	out := contain(7, func() Result { panic("index out of range") })
+	if !errors.Is(out.Err, ErrPanicked) || out.Line != 7 || out.SVG != "" {
+		t.Fatalf("result = %+v, want %v on line 7", out, ErrPanicked)
+	}
+	for _, source := range []string{`a: "中\r\n文"`, `a: "🚀\r\n\n"`, `a -> b: "\r\n中"`} {
+		rendered(t, renderer(t, 0), source)
+	}
+}
+
 // The goroutine a timeout abandons keeps measuring against the ruler it was
 // handed, so the diagram after it has to be given a fresh one.
 func TestATimeoutDoesNotPoisonTheNextDiagram(t *testing.T) {

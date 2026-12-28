@@ -1,13 +1,16 @@
+mod fallback;
+
+use fallback::Faces;
 use gpui::RenderImage;
 use resvg::{
     tiny_skia::{Pixmap, Transform},
     usvg::{
         self,
-        fontdb::{Database, Family, Query, Style, Weight},
+        fontdb::{Database, FaceInfo, Family, Query, Style, Weight},
     },
 };
 use std::{
-    collections::BTreeSet,
+    collections::{BTreeSet, HashMap},
     sync::{Arc, LazyLock},
 };
 
@@ -17,8 +20,9 @@ pub(crate) const PIXELS: u64 = 24_000_000;
 
 const TEXT: &str = "Inter";
 const MONO: &str = "JetBrains Mono";
+const SEMIBOLD: Weight = Weight::SEMIBOLD;
 
-/// Only the bundled faces, so a drawing has the same letters on every system.
+/// The bundled faces draw every letter they have, on every system.
 static FONTS: LazyLock<Arc<Database>> = LazyLock::new(|| {
     let mut fonts = Database::new();
     for face in [
@@ -37,24 +41,24 @@ static FONTS: LazyLock<Arc<Database>> = LazyLock::new(|| {
 pub struct Drawing(usvg::Tree);
 
 impl Drawing {
+    /// A character the bundled fonts lack loads the system's, which is slow.
     pub fn parse(svg: &str) -> Result<Self, usvg::Error> {
-        let options = usvg::Options {
-            font_family: TEXT.into(),
-            // A browser's default, where usvg's own is 12.
-            font_size: 16.,
-            fontdb: FONTS.clone(),
-            font_resolver: usvg::FontResolver {
-                select_font: Box::new(|font, fonts| face(font, fonts)),
-                select_fallback: usvg::FontResolver::default_fallback_selector(),
-            },
-            image_href_resolver: usvg::ImageHrefResolver {
-                resolve_data: usvg::ImageHrefResolver::default_data_resolver(),
-                // A drawing never reads another file.
-                resolve_string: Box::new(|_, _| None),
-            },
+        Self::parse_with(svg, Faces::system)
+    }
+
+    fn parse_with(svg: &str, faces: impl Fn() -> &'static Faces) -> Result<Self, usvg::Error> {
+        let options = usvg::roxmltree::ParsingOptions {
+            allow_dtd: true,
             ..Default::default()
         };
-        usvg::Tree::from_str(svg, &options).map(Self)
+        let doc = usvg::roxmltree::Document::parse_with_options(svg, options)
+            .map_err(usvg::Error::ParsingFailed)?;
+        let gapped = |svg: &str| usvg::Tree::from_str(svg, &options_with(&[])).ok();
+        match fallback::rewrite(svg, &doc, &FONTS, faces, gapped) {
+            Some((svg, faces)) => usvg::Tree::from_str(&svg, &options_with(&faces)),
+            None => usvg::Tree::from_xmltree(&doc, &options_with(&[])),
+        }
+        .map(Self)
     }
 
     /// The size the SVG asks for, in logical pixels.
@@ -112,6 +116,45 @@ impl Drawing {
     }
 }
 
+/// Parsing options with the bundled fonts, and the faces a rewritten SVG names.
+fn options_with(faces: &[FaceInfo]) -> usvg::Options<'static> {
+    let mut fonts = FONTS.clone();
+    let mut runs = HashMap::new();
+    if !faces.is_empty() {
+        let fonts = Arc::make_mut(&mut fonts);
+        for (i, face) in faces.iter().enumerate() {
+            runs.insert(fallback::family(i), fonts.push_face_info(face.clone()));
+        }
+    }
+    let missing = usvg::FontResolver::default_fallback_selector();
+    usvg::Options {
+        font_family: TEXT.into(),
+        // A browser's default, where usvg's own is 12.
+        font_size: 16.,
+        fontdb: fonts,
+        font_resolver: usvg::FontResolver {
+            select_font: Box::new(move |font, fonts| {
+                let run = font.families().iter().find_map(|family| match family {
+                    usvg::FontFamily::Named(name) => runs.get(name).copied(),
+                    _ => None,
+                });
+                run.or_else(|| face(font, fonts))
+            }),
+            select_fallback: Box::new(move |c, used, fonts| {
+                (!fallback::is_mark(c))
+                    .then(|| missing(c, used, fonts))
+                    .flatten()
+            }),
+        },
+        image_href_resolver: usvg::ImageHrefResolver {
+            resolve_data: usvg::ImageHrefResolver::default_data_resolver(),
+            // A drawing never reads another file.
+            resolve_string: Box::new(|_, _| None),
+        },
+        ..Default::default()
+    }
+}
+
 /// d2 embeds its fonts under names such as `d2-123-font-mono-bold`, which only a
 /// browser can load. The name says which bundled face it holds.
 fn face(font: &usvg::Font, fonts: &Arc<Database>) -> Option<usvg::fontdb::ID> {
@@ -127,11 +170,7 @@ fn face(font: &usvg::Font, fonts: &Arc<Database>) -> Option<usvg::fontdb::ID> {
     let italic = font.style() != usvg::FontStyle::Normal || says("italic");
     fonts.query(&Query {
         families: &[Family::Name(if says("mono") { MONO } else { TEXT })],
-        weight: if bold {
-            Weight::SEMIBOLD
-        } else {
-            Weight::NORMAL
-        },
+        weight: if bold { SEMIBOLD } else { Weight::NORMAL },
         style: if italic { Style::Italic } else { Style::Normal },
         ..Default::default()
     })

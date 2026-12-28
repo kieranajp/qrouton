@@ -4668,6 +4668,9 @@ dependencies = [
  "tempfile",
  "tokio",
  "tonic",
+ "ttf-parser",
+ "unicode-bidi",
+ "unicode-script",
  "unicode-segmentation",
 ]
 

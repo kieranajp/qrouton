@@ -6,6 +6,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"unicode/utf8"
 
 	"github.com/d2lang/d2/d2graph"
 	"github.com/d2lang/d2/d2target"
@@ -14,6 +15,7 @@ import (
 	"github.com/d2lang/d2/lib/label"
 	"github.com/d2lang/d2/lib/shape"
 	"github.com/d2lang/d2/lib/textmeasure"
+	"github.com/rivo/uniseg"
 
 	"github.com/kieranajp/qrouton/internal/theme"
 )
@@ -24,6 +26,10 @@ const (
 	crustDepth = 5
 	corner     = 3
 	lineWidth  = 2
+
+	emojiEms = 1.25
+	keycap   = "\u20e3"
+	asEmoji  = "\ufe0f"
 
 	// Above this a fill needs dark text to stay readable.
 	lightFill = 0.45
@@ -408,7 +414,66 @@ func (m measurer) size(text d2target.MText, mono bool) d2target.TextDimensions {
 	if mono {
 		family = m.fonts.mono
 	}
-	return *d2graph.GetTextDimensions(nil, m.ruler, &text, family)
+	found := *d2graph.GetTextDimensions(nil, m.ruler, &text, family)
+	width := func(sample string) float64 {
+		text.Text = sample
+		return float64(d2graph.GetTextDimensions(nil, m.ruler, &text, family).Width)
+	}
+	lines, wide := standIns(text.Text)
+	if !wide {
+		return found
+	}
+	// Widths come in whole units, so take the advance over many.
+	one := width("M")
+	advance := (width(strings.Repeat("M", 65)) - one) / 64
+	found.Width = 0
+	for _, line := range lines {
+		extra := line.ems*float64(text.FontSize) - float64(line.count)*advance
+		found.Width = max(found.Width, int(math.Ceil(width(line.text)+extra+advance-one)))
+	}
+	return found
+}
+
+type wideLine struct {
+	text  string
+	count int
+	ems   float64
+}
+
+// standIns puts an M for each character too wide for the bundled fonts and adds
+// up the widths they take a line. d2 counts every part of a joined emoji.
+func standIns(text string) ([]wideLine, bool) {
+	var lines []wideLine
+	wide := false
+	for _, source := range strings.Split(text, "\n") {
+		var line wideLine
+		var stand strings.Builder
+		for clusters := uniseg.NewGraphemes(source); clusters.Next(); {
+			cluster := clusters.Str()
+			if clusters.Width() < 2 && !strings.Contains(cluster, keycap) {
+				stand.WriteString(cluster)
+				continue
+			}
+			wide = true
+			line.count++
+			line.ems += wideEms(cluster)
+			stand.WriteByte('M')
+		}
+		line.text = stand.String()
+		lines = append(lines, line)
+	}
+	return lines, wide
+}
+
+// wideEms is the usual advance in Noto Color Emoji and Apple Color Emoji, and in
+// Chinese, Japanese and Korean fonts for the rest.
+func wideEms(cluster string) float64 {
+	first, _ := utf8.DecodeRuneInString(cluster)
+	pictures := first >= 0x1f000 && first < 0x20000 || first >= 0x2000 && first < 0x2c00
+	if pictures || strings.Contains(cluster, keycap) || strings.Contains(cluster, asEmoji) {
+		return emojiEms
+	}
+	return 1
 }
 
 func (m measurer) text(text *d2target.Text) {

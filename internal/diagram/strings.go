@@ -70,5 +70,6 @@ const (
 	unknownElementError   = "diagram contains an element qrouton does not render: "
 	unknownAttributeError = "diagram carries an attribute qrouton does not allow: "
 	timedOutError         = "diagram took too long to lay out"
+	panickedError         = "diagram could not be drawn"
 	noRulerError          = "text measurement is unavailable"
 )

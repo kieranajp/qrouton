@@ -327,3 +327,35 @@ func TestRestyleKeepsTheAgreedSpacingAndScale(t *testing.T) {
 		t.Errorf("the drawing is not at 0.875: %s", svg[:200])
 	}
 }
+
+// d2 counts each part of a joined emoji, which cuts a hole in the line around a
+// label, and it allows a lone one less than the font needs.
+func TestRestyleGivesWideCharactersTheRoomTheyTake(t *testing.T) {
+	_, _, measure := drawing(t, "a")
+	wide := func(text string) int {
+		return measure.size(d2target.MText{Text: text, FontSize: 16}, false).Width
+	}
+	for text, want := range map[string]int{
+		"🚀": 20, "👨‍👩‍👧": 20, "👍🏽": 20, "🇪🇸": 20, "❤️": 20, "1️⃣": 20,
+		"🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀": 200, "服务器": 48, "한국": 32, "ab\n服务器": 48,
+		"你好，世界。": 96, "中\r\n文": 16, "\n服\n\n": 16, "✅": 20,
+	} {
+		if got := wide(text); got < want || got > want+2 {
+			t.Errorf("%q takes %d, want %d", text, got, want)
+		}
+	}
+	if got, words := wide("🚀 Ship"), wide("Ship"); got < words+22 || got > words+28 {
+		t.Errorf("the emoji and its space take %d", got-words)
+	}
+	if plain := measure.size(d2target.MText{Text: "Order →", FontSize: 16}, false); plain.Width > 70 {
+		t.Errorf("plain text takes %d", plain.Width)
+	}
+
+	shapes, _, _ := drawing(t, "a: \"🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀\\n服务器数据库\"\nb: 👨‍👩‍👧\na -> b: 失败\n")
+	for _, id := range []string{"a" + nameSuffix, "a" + detailSuffix} {
+		text, box := shapes[id], shapes["a"]
+		if text.Pos.X < box.Pos.X || text.Pos.X+text.Width > box.Pos.X+box.Width {
+			t.Errorf("%q runs out of its box", text.Label)
+		}
+	}
+}

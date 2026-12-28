@@ -201,6 +201,24 @@ func newRuler() (*textmeasure.Ruler, error) {
 var silent = slog.New(slog.DiscardHandler)
 
 func render(ctx context.Context, ruler *textmeasure.Ruler, fence Fence) Result {
+	return contain(fence.Line, func() Result { return draw(ctx, ruler, fence) })
+}
+
+// contain turns a panic into a failed diagram. Left alone it would end the
+// daemon and every session it holds.
+func contain(line int, draw func() Result) (out Result) {
+	defer func() {
+		if cause := recover(); cause != nil {
+			out = Result{Line: line, Err: phrased{
+				message: panickedError,
+				err:     fmt.Errorf("%w: %v", ErrPanicked, cause),
+			}}
+		}
+	}()
+	return draw()
+}
+
+func draw(ctx context.Context, ruler *textmeasure.Ruler, fence Fence) Result {
 	compiled, opts, err := compile(ctx, ruler, fence)
 	if err != nil {
 		return Result{Line: fence.Line, Err: err}
