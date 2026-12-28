@@ -4,6 +4,7 @@ use crate::{
     artifacts::Kind,
     document::{self, Scope},
     field::{Editor, Field},
+    full_screen::Viewer,
     gallery::Op,
     input::{self, Key},
     pane::{Drawn, Stamp},
@@ -11,7 +12,7 @@ use crate::{
     terminal::Target,
     text_input::{Input, Outcome},
     ui::{self, Control},
-    window::{Full, Keyboard, Workbench},
+    window::{Keyboard, Workbench},
 };
 use alacritty_terminal::grid::Scroll;
 use gpui::{
@@ -495,7 +496,7 @@ impl Workbench {
         match command {
             _ if self.form_open() => false,
             Shortcut::CloseWindow | Shortcut::Quit => self.confirm.is_none(),
-            _ if self.gallery_full.is_some() => false,
+            _ if self.full_screen.shows(Viewer::Gallery) => false,
             _ if self.switching.is_some() || self.discarded_preedit || self.composing() => false,
             Shortcut::Edit(_) => {
                 matches!(self.popup, Some(Popup::Edit(..)))
@@ -702,7 +703,7 @@ impl Workbench {
     fn gallery_enabled(&self, stamp: u64, op: Op, cx: &App) -> bool {
         self.gallery.read(cx).enabled(
             self.view.gallery_doc().map(|doc| &**doc),
-            self.gallery_full.is_some(),
+            self.full_screen.shows(Viewer::Gallery),
             stamp,
             op,
         )
@@ -711,19 +712,10 @@ impl Workbench {
     fn gallery_action(&mut self, op: Op, window: &mut Window, cx: &mut Context<Self>) {
         self.popup = None;
         match op {
-            Op::Full => {
-                let restore_window = !window.is_fullscreen() && window.window_controls().fullscreen;
-                if restore_window {
-                    window.toggle_fullscreen()
-                }
-                self.gallery_full = Some(Full {
-                    restore_window,
-                    keyboard: std::mem::replace(&mut self.keyboard, Keyboard::Gallery),
-                });
-            }
+            Op::Full => self.enter_viewer(Viewer::Gallery, Keyboard::Gallery, window, cx),
             Op::Leave => {
-                self.close_full();
-                self.restore_window(window);
+                self.close_viewer();
+                self.settle_full_screen(window, cx);
                 self.focus.focus(window, cx);
                 self.navigating = false;
             }
@@ -755,7 +747,7 @@ impl Workbench {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> bool {
-        let full = self.gallery_full.is_some();
+        let full = self.full_screen.shows(Viewer::Gallery);
         if self.layer() != Layer::Workbench
             || self.searching()
             || self.keyboard != Keyboard::Gallery
@@ -1021,7 +1013,7 @@ impl Workbench {
                     Shortcut::NewSession => self.new_session(String::new(), cx),
                     Shortcut::Scale(zoom) => self.dispatch(Action::Zoom(zoom), cx),
                     Shortcut::FullScreen if window.window_controls().fullscreen => {
-                        window.toggle_fullscreen()
+                        self.toggle_full_screen(window, cx)
                     }
                     Shortcut::Minimize => window.minimize_window(),
                     Shortcut::Maximize => window.zoom_window(),

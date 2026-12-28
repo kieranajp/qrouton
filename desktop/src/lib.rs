@@ -9,6 +9,7 @@ pub mod document;
 mod documents;
 pub mod field;
 mod frame;
+mod full_screen;
 mod gallery;
 mod grid;
 pub mod input;

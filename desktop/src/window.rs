@@ -2,6 +2,7 @@ use crate::{
     commands::{Copied, Intent, Layer, Popup},
     document::{self, DocumentPane, Editing, Edits},
     field::Editor,
+    full_screen::{FullScreen, Viewer},
     gallery::{self, Gallery},
     grid::Grids,
     input::{Composition, Mouse},
@@ -42,12 +43,6 @@ impl Keyboard {
             _ => None,
         }
     }
-}
-
-/// What leaving the full-screen gallery puts back.
-pub(crate) struct Full {
-    pub restore_window: bool,
-    pub keyboard: Keyboard,
 }
 
 pub(crate) struct Pending {
@@ -100,8 +95,7 @@ pub struct Workbench {
     /// The document kept beside whichever one is selected.
     pub(crate) companion: Option<String>,
     wide: bool,
-    pub(crate) gallery_full: Option<Full>,
-    restore_window: bool,
+    pub(crate) full_screen: FullScreen,
     pub(crate) editor: Editor,
     pub(crate) editor_generation: u64,
     pub(crate) confirm: Option<crate::tabs::Confirmation>,
@@ -190,6 +184,8 @@ impl Workbench {
             }
         })
         .detach();
+        cx.observe_window_bounds(window, Self::settle_full_screen)
+            .detach();
         focus.focus(window, cx);
         let view = updates.borrow_and_update().clone();
         cx.spawn(async move |this, cx| {
@@ -257,8 +253,7 @@ impl Workbench {
             keyboard: Default::default(),
             companion: None,
             wide: false,
-            gallery_full: None,
-            restore_window: false,
+            full_screen: Default::default(),
             editor: Editor::Closed,
             editor_generation: 0,
             confirm: None,
@@ -566,7 +561,7 @@ impl Workbench {
         let inputs = gallery::Inputs {
             controls: self.controls(self.gallery.read(cx).sink()),
             width: self.work_width(),
-            full: self.gallery_full.is_some(),
+            full: self.full_screen.shows(Viewer::Gallery),
         };
         self.gallery
             .update(cx, |gallery, cx| gallery.accept(inputs, drawing, cx));
@@ -621,7 +616,9 @@ impl Workbench {
             .gallery
             .update(cx, |gallery, cx| gallery.reconcile(&self.view, next, cx));
         if replaced {
-            self.close_full();
+            if self.full_screen.shows(Viewer::Gallery) {
+                self.close_viewer();
+            }
             if self.keyboard == Keyboard::Gallery {
                 self.keyboard = Keyboard::None;
             }
@@ -629,17 +626,6 @@ impl Workbench {
         let live = self.gallery.read(cx).generation();
         if matches!(self.popup, Some(Popup::Gallery(stamp)) if stamp != live) {
             self.popup = None
-        }
-    }
-    pub(crate) fn close_full(&mut self) {
-        if let Some(full) = self.gallery_full.take() {
-            self.restore_window = full.restore_window;
-            self.keyboard = full.keyboard;
-        }
-    }
-    pub(crate) fn restore_window(&mut self, window: &mut Window) {
-        if std::mem::take(&mut self.restore_window) && window.is_fullscreen() {
-            window.toggle_fullscreen()
         }
     }
 
@@ -1330,9 +1316,9 @@ impl Render for Workbench {
             };
             window.set_window_title(&format!("{title} · Qrouton"));
         }
-        self.restore_window(window);
+        self.settle_full_screen(window, cx);
         self.push(true, cx);
-        if self.gallery_full.is_some() && !self.showing_form() {
+        if self.full_screen.shows(Viewer::Gallery) && !self.showing_form() {
             return root
                 .child(layout::fill(&self.gallery, window))
                 .children(self.modal(cx))
