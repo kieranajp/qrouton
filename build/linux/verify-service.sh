@@ -48,6 +48,7 @@ for version in 1.0.0 2.0.0; do
 		build_qrouton headless "$work/$version"
 	)
 done
+(cd "$root" && CGO_ENABLED=0 go build -o "$work/startagent" ./build/linux/startagent)
 
 # install_as replaces a program in one step, as a package manager does.
 install_as() {
@@ -222,8 +223,57 @@ qrouton possess
 only_managed limit
 pass limit
 
+# The agent is a stand-in that keeps the environment it was given. Nothing here
+# prints one, even though this account's holds no secrets.
 qrouton possess stop
-as mkdir -p "${settings%/*}"
+given=$home/given
+cat > "$work/agent" <<EOF
+#!/bin/sh
+env > $given.new && mv $given.new $given
+exec sleep 1000
+EOF
+install_as "$work/agent" /usr/local/bin/qragent
+as mkdir -p "${settings%/*}" "$home/sessions"
+jq -n --arg root "$home/sessions" '{root: $root, welcomed: true, launch: {codex: ["/usr/local/bin/qragent"]}}' | as tee "$settings" >/dev/null
+sctl set-environment QR_MANAGER=set
+given() { sudo grep -qxF -- "$1" "$given"; }
+# agent_starts NAME starts the daemon as a login would, then an agent in it.
+agent_starts() {
+	sudo rm -f "$given"
+	sctl reset-failed "$unit" || true
+	sctl start "$unit"
+	as "$work/startagent" "$home/sessions/$1" || fail "$1: the agent did not start"
+	until_true 20 "the agent of $1" sudo test -e "$given"
+	only_managed "$1"
+	given QR_MANAGER=set || fail "$1: the agent lacks what systemd was told"
+	if sudo grep -qE '^(INVOCATION_ID|NOTIFY_SOCKET|SHLVL)=' "$given"; then fail "$1: the agent was given the daemon's own variables"; fi
+	[ -z "$(as find "$socket_directory" -name '*.env')" ] || fail "$1: a socket for the shell was left behind"
+}
+printf 'echo noise\nexport QR_SHELL=bash\n' | as tee -a "$home/.bashrc" >/dev/null
+printf 'echo noise\nexport QR_SHELL=zsh\n' | as tee "$home/.zshrc" >/dev/null
+as mkdir -p "$home/.config/fish"
+printf 'if status is-interactive\n\techo noise\n\tset -gx QR_SHELL fish\nend\n' | as tee "$home/.config/fish/config.fish" >/dev/null
+for shell in bash zsh fish; do
+	sudo usermod --shell "$(command -v "$shell")" "$account"
+	agent_starts "env-$shell"
+	given "QR_SHELL=$shell" || fail "env-$shell: the agent lacks what the interactive startup file sets"
+	qrouton possess stop --force
+	pass "env-$shell"
+done
+
+# fish gives what it runs a process group of its own, which must not outlive it.
+echo 'sleep 4321' | as tee "$home/.config/fish/config.fish" >/dev/null
+agent_starts env-hung
+if given QR_SHELL=fish; then fail 'env-hung: the shell answered after all'; fi
+until_true 5 'what the hung shell ran to go' sh -c '! pgrep -f "sleep 432[1]"'
+as journalctl --user -u qrouton --no-pager > "$work/journal"
+grep -q "environment: .*/fish as a login shell" "$work/journal" || fail 'env-hung: the log does not name the shell'
+if grep -qE 'QR_(MANAGER|SHELL)' "$work/journal"; then fail 'env-hung: the log holds part of an environment'; fi
+qrouton possess stop --force
+pass env-hung
+sudo usermod --shell /bin/bash "$account"
+as rm "$settings"
+
 echo '{' | as tee "$settings" >/dev/null
 if sctl start "$unit"; then fail 'bad-config: a daemon with no config was taken for a ready one'; fi
 stays_down bad-config failed/failed

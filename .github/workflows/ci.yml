@@ -231,6 +231,10 @@ jobs:
           node-version: 22
           cache: npm
           cache-dependency-path: internal/desktop/frontend/package-lock.json
+      - uses: ./.github/actions/setup-linux
+        with:
+          wails: 'false'
+          extra-packages: zsh fish
       - run: make internal/share/assets/share.js
       - run: ./build/linux/verify-service.sh
 
