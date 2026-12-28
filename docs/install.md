@@ -84,10 +84,10 @@ run `loginctl enable-linger` if prompted so it can stay up after logout.
 Fix any reported problem and run `qrouton possess` again. Then
 [connect over SSH](sessions.md#work-over-ssh) from the default desktop.
 
-Where there is a systemd user manager, the first `qrouton possess` also has
-systemd start the daemon at login, or at boot with linger on, and after a
-crash. It says so when it does. `qrouton possess disable` undoes it, and
-qrouton never turns it back on by itself. See
+Where a systemd user manager runs and linger is on, the first
+`qrouton possess` also has systemd start the daemon at boot and after a crash.
+It says so when it does. `qrouton possess disable` undoes it, and qrouton
+does not turn it back on by itself. See
 [Keep the daemon running](sessions.md#keep-the-daemon-running).
 
 To remove qrouton, run `qrouton possess disable` and `qrouton possess stop`,

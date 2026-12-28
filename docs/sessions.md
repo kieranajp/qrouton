@@ -87,9 +87,10 @@ opening qrouton. A crash still ends the agents that were running.
 | `qrouton possess disable` | Stops systemd starting the daemon from the next login. The one running carries on until `qrouton possess stop` |
 | `qrouton possess status` | Shows whether the service is on, whether it runs this daemon, and why it last stopped |
 
-The first `qrouton possess` from a release turns the service on, unless you
-have already chosen. Opening a desktop never does, but desktop users can run
-`qrouton possess enable`. The service runs the qrouton that enabled it.
+With linger on, the first `qrouton possess` from a release turns the service
+on, unless you have already chosen. Opening a desktop never does, but desktop
+users can run `qrouton possess enable`. The service runs the qrouton that
+enabled it. With linger on it also starts at boot.
 
 - **Log.** Run `journalctl --user -u qrouton`.
 - **Environment.** When nobody has launched qrouton from a terminal, the first
