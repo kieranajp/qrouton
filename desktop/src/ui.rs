@@ -310,7 +310,7 @@ type HoverListener = Box<dyn Fn(&bool, &mut Window, &mut App)>;
 
 /// Follows the pointer and the keyboard over a control, and says how far each change has got.
 fn gesture(
-    body: Stateful<Div>,
+    mut body: Stateful<Div>,
     listener: Option<HoverListener>,
     focused: bool,
     window: &mut Window,
@@ -359,13 +359,20 @@ fn gesture(
         move |_, area, window, _| {
             window.on_mouse_event(move |_: &gpui::MouseMoveEvent, phase, window, cx| {
                 if phase == gpui::DispatchPhase::Capture {
-                    change(&moved, Some(area.is_hovered(window)), None, cx);
+                    let held = moved.borrow().press.target;
+                    let hover = area.is_hovered(window) && (held || !cx.has_active_drag());
+                    change(&moved, Some(hover), None, cx);
                 }
             });
         },
     );
+    // The crust is a border, which an inset of zero would leave out.
+    let crust = match body.style().border_widths.bottom {
+        Some(gpui::AbsoluteLength::Rems(width)) => gpui::rems(-width.0),
+        _ => gpui::rems(0.),
+    };
     let body = body
-        .child(area.absolute().inset_0())
+        .child(area.absolute().inset_0().bottom(crust))
         .on_hover(move |hover, window, cx| {
             if !over.borrow().press.target {
                 change(&over, Some(*hover), None, cx);
@@ -2107,5 +2114,32 @@ mod tests {
         assert_eq!(held, area);
         cx.simulate_mouse_up(at, MouseButton::Left, Default::default());
         assert_eq!(drawn(cx), (top, area));
+    }
+
+    struct Swatch;
+    impl Render for Swatch {
+        fn render(&mut self, _: &mut Window, _: &mut gpui::Context<Self>) -> impl IntoElement {
+            let swatch = Control::feature("swatch", "Swatch")
+                .content(|el| el.w(px(100.)).h(px(30.)).border_b(units(10.)));
+            column().size_full().child(swatch.on_activate(|_, _, _| ()))
+        }
+    }
+
+    // Catches a control going dark while the pointer crosses its crust.
+    #[gpui::test]
+    fn a_crust_lights_its_control(cx: &mut TestAppContext) {
+        let (_, cx) = cx.add_window_view(|_, _| Swatch);
+        cx.update(|_, cx| cx.set_reduce_motion(true));
+        for (y, lit) in [(10., true), (26., true), (27., true), (90., false)] {
+            cx.simulate_mouse_move(gpui::point(px(20.), px(y)), None, Default::default());
+            cx.run_until_parked();
+            cx.update(|window, cx| {
+                window.draw(cx).clear(cx);
+                let tint = gpui::Hsla::from(gpui::rgba(TINT));
+                let quads = window.painted_quads();
+                let found = quads.iter().any(|q| q.background.as_solid() == Some(tint));
+                assert_eq!(found, lit, "at {y}");
+            });
+        }
     }
 }
