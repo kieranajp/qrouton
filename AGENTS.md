@@ -21,7 +21,7 @@ The Go daemon owns live sessions. Closing a desktop leaves them running.
   The migration to GPUI is in progress. GPUI is opt-in and local only.
 - Use `workbench.SocketDirectory` for private sockets and locks. Never log
   launch requests or environments. They can contain credentials.
-- Replace a daemon only through `Core.HandOver`. It blocks new starts before
+- Replace a daemon only through `Core.Replace`. It blocks new starts before
   checking for live agents, tab processes and starts already in flight.
   Never force-stop a shared daemon to test a build.
 - One window drives each terminal’s input and size. Opening a tab must

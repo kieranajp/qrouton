@@ -24,7 +24,7 @@ var connectCommand = &cli.Command{
 	ArgsUsage:   connectArgs,
 	Description: connectDescription,
 	Flags: []cli.Flag{
-		&cli.BoolFlag{Name: checkFlag, Usage: checkFlagUsage},
+		&cli.BoolFlag{Name: checkFlag, Usage: connectCheckUsage},
 		&cli.BoolFlag{Name: jsonFlag, Hidden: true},
 	},
 	Action: connect,

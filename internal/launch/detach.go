@@ -268,7 +268,7 @@ func waitReady(ctx context.Context, socket string, exited <-chan error, timeout,
 			if err == nil {
 				return ErrWorkbenchExited
 			}
-			return fmt.Errorf("%w (%v)", ErrWorkbenchExited, err)
+			return fmt.Errorf("%w (%w)", ErrWorkbenchExited, err)
 		case <-ctx.Done():
 			return ctx.Err()
 		case <-deadline:

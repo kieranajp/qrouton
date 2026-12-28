@@ -122,12 +122,17 @@ func (in *install) signal(t *testing.T, sig syscall.Signal) int {
 // window attaches as a desktop does and shows the session with its agent running.
 func (in *install) window(t *testing.T, socket string) grpc.ClientConnInterface {
 	t.Helper()
-	raw, err := api.DialUnix(workbench.GRPCPath(socket))
+	conn, _ := attachedAt(t, workbench.Discovery{GRPC: workbench.GRPCPath(socket)})
+	return conn
+}
+
+func attachedAt(t *testing.T, d workbench.Discovery) (grpc.ClientConnInterface, grpc.ServerStreamingClient[qroutonv1.SubscribeResponse]) {
+	t.Helper()
+	raw, err := api.DialUnix(d.GRPC)
 	if err != nil {
 		t.Fatal(err)
 	}
-	conn, _ := attached(t, raw)
-	return conn
+	return attached(t, raw)
 }
 
 // attached introduces a windowless client on raw and subscribes it to the dashboard.
@@ -152,7 +157,12 @@ func attached(t *testing.T, raw *grpc.ClientConn) (grpc.ClientConnInterface, grp
 
 func (in *install) runAgent(t *testing.T, conn grpc.ClientConnInterface) *qroutonv1.WriteRequest {
 	t.Helper()
-	if _, err := qroutonv1.NewSessionServiceClient(conn).Show(t.Context(), &qroutonv1.SessionServiceShowRequest{Slug: "octopus"}); err != nil {
+	return in.runSession(t, conn, "octopus")
+}
+
+func (in *install) runSession(t *testing.T, conn grpc.ClientConnInterface, slug string) *qroutonv1.WriteRequest {
+	t.Helper()
+	if _, err := qroutonv1.NewSessionServiceClient(conn).Show(t.Context(), &qroutonv1.SessionServiceShowRequest{Slug: slug}); err != nil {
 		t.Fatal(err)
 	}
 	snapshot, err := qroutonv1.NewEventServiceClient(conn).Snapshot(t.Context(), &qroutonv1.EventServiceSnapshotRequest{})
@@ -356,9 +366,9 @@ func presented(t *testing.T, spec launch.WorkbenchSpec) (*daemon, func(workbench
 	ctx, cancel := context.WithCancel(t.Context())
 	done := make(chan error, 1)
 	go func() {
-		done <- d.serve(ctx, opts, func(socket string) error {
+		done <- d.serve(ctx, opts, func(socket string, first func() error) error {
 			defer close(ready)
-			return workbench.Publish(socket)
+			return workbench.Claim(socket, first)
 		}, workbench.Restore)
 	}()
 	t.Cleanup(func() {
@@ -600,7 +610,7 @@ func TestTheDaemonKeepsItsDescriptorPublished(t *testing.T) {
 	d.restoreEvery = time.Millisecond
 	ctx, cancel := context.WithCancel(t.Context())
 	restored := make(chan string, 1)
-	err := d.serve(ctx, core.Options{Root: cfg.Root, Config: cfg, Launcher: d.ports}, func(string) error { return nil }, func(socket string) error {
+	err := d.serve(ctx, core.Options{Root: cfg.Root, Config: cfg, Launcher: d.ports}, func(string, func() error) error { return nil }, func(socket string) error {
 		select {
 		case restored <- socket:
 		default:

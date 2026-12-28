@@ -6,7 +6,11 @@ platform’s checksum file is on the same release page.
 
 ## macOS
 
-Use the [Homebrew cask](../Casks/qrouton.rb) on macOS Monterey or later.
+Use the [Homebrew cask](../Casks/qrouton.rb) on macOS 26 Tahoe or later.
+Version 0.21.0 and earlier also run on macOS 12 Monterey to macOS 15 Sequoia.
+If Homebrew no longer offers them, download one from the
+[releases page](https://github.com/kieranajp/qrouton/releases).
+
 The [trust command](https://docs.brew.sh/Manpage#trust-options-target-) lets
 Homebrew load casks and commands from this tap.
 
@@ -35,6 +39,10 @@ APT install the desktop dependencies.
 ```sh
 sudo apt install ./qrouton_0.21.0_amd64.deb
 ```
+
+Opening qrouton starts its daemon. To have the daemon start when you log in
+and come back after a crash, run `qrouton possess enable` once. See
+[Keep the daemon running](sessions.md#keep-the-daemon-running).
 
 ## Before your first session
 
@@ -77,6 +85,16 @@ Fix any reported problem and run `qrouton possess` again. Then
 [connect over SSH](sessions.md#work-over-ssh) from the default desktop, or
 [from a terminal](sessions.md#connect-from-a-terminal-or-script), which
 needs OpenSSH 8.7 or later on the computer you connect from.
+
+Where a systemd user manager runs and linger is on, the first
+`qrouton possess` also has systemd start the daemon at boot and after a crash.
+It says so when it does. `qrouton possess disable` undoes it, and qrouton
+does not turn it back on by itself. See
+[Keep the daemon running](sessions.md#keep-the-daemon-running).
+
+To remove qrouton, run `qrouton possess disable` and `qrouton possess stop`,
+then delete the program. If you delete it first, systemd skips the service.
+You can then delete `~/.config/systemd/user/qrouton.service`.
 
 For a local build or the opt-in GPUI desktop, follow the
 [development guide](development.md).

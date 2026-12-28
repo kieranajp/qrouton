@@ -28,8 +28,14 @@ func bundledPath(executable, home, current string) (string, bool) {
 		return current, false
 	}
 
+	return withToolDirectories(home, current), true
+}
+
+// withToolDirectories adds the places people install command-line tools to, for
+// an environment that no shell has set up.
+func withToolDirectories(home, current string) string {
 	paths := filepath.SplitList(current)
-	for _, parts := range bundledUserBinDirs {
+	for _, parts := range userBinDirs {
 		if home != "" {
 			paths = append(paths, filepath.Join(append([]string{home}, parts...)...))
 		}
@@ -44,5 +50,5 @@ func bundledPath(executable, home, current string) (string, bool) {
 			out = append(out, path)
 		}
 	}
-	return strings.Join(out, string(os.PathListSeparator)), true
+	return strings.Join(out, string(os.PathListSeparator))
 }

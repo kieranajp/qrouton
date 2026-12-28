@@ -211,6 +211,9 @@ func (p *Profiles) save(edit func([]config.RunnerProfile) []config.RunnerProfile
 // included; an empty profile is the runner's default. A probe still running at
 // the deadline reads unknown and is cancelled; Shutdown waits for it.
 func (p *Profiles) Status(ctx context.Context) ([]*qroutonv1.ProfileStatus, error) {
+	if err := environmentReady(environ.Settle(ctx)); err != nil {
+		return nil, err
+	}
 	runners, err := p.profiled()
 	if err != nil {
 		return nil, err

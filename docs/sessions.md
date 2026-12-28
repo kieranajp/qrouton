@@ -83,6 +83,35 @@ driver. Type, paste or click the terminal to take control at your
 window’s size. Other windows follow that size. The shell and agent can
 have different drivers.
 
+## Keep the daemon running
+
+On Linux, a systemd user service can start the daemon at login and bring it
+back after a crash. The browser start endpoint then returns without anyone
+opening qrouton. A crash still ends the agents that were running.
+
+| Command | What it does |
+| --- | --- |
+| `qrouton possess enable` | Has systemd run the daemon. An idle daemon moves to the service at once, and a busy one at a later `qrouton possess` |
+| `qrouton possess disable` | Stops systemd starting the daemon from the next login. The one running carries on until `qrouton possess stop` |
+| `qrouton possess status` | Shows whether the service is on, whether it runs this daemon, and why it last stopped |
+
+With linger on, the first `qrouton possess` from a release turns the service
+on, unless you have already chosen. Opening a desktop never does, but desktop
+users can run `qrouton possess enable`. The service runs the qrouton that
+enabled it. With linger on it also starts at boot.
+
+- **Log.** Run `journalctl --user -u qrouton`.
+- **Environment.** When nobody has launched qrouton from a terminal, the first
+  agent to start gets its environment from your login shell. qrouton runs that
+  shell as an interactive one, then as a plain login shell if that fails or
+  takes over 10 seconds. If both fail, agents get systemd’s environment and
+  the log says so. A launch from a terminal, including `qrouton possess`,
+  replaces it. A launch from a menu does not.
+- **Settings.** The service reads `config.json`. Save the sessions root and
+  owners there, since it cannot use `QROUTON_ROOT` or `QROUTON_ORGS`.
+- **Too many crashes.** After five starts in five minutes systemd gives up.
+  `qrouton possess` tries again.
+
 ## Upgrade or stop the daemon
 
 Run `qrouton possess status` on the host to see its build and activity.
@@ -104,10 +133,13 @@ daemon. Closing the window alone won’t make a running agent idle.
 - **`qrouton possess stop --force` ends every running session on the host,
   including agents and shells in other windows.** Save work first.
 
+A stop also keeps the service down until the next `qrouton possess` or login.
+
 An intentional stop leaves Wails waiting for the next daemon you launch.
-If the local daemon crashes, Wails tries to start a replacement up to
-three times. Inspect the reported failure and run `qrouton possess` to
-diagnose startup. GPUI looks for a published daemon and offers **Retry**.
+If the local daemon crashes, Wails waits for the service to bring it back.
+Without the service, it tries to start a replacement up to three times.
+Inspect the reported failure and run `qrouton possess` to diagnose startup.
+GPUI looks for a published daemon and offers **Retry**.
 
 The private directory `/tmp/qrouton-sock` and its user subdirectory must
 belong to the account running qrouton. Only one account can own that

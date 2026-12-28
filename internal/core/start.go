@@ -14,6 +14,7 @@ import (
 
 	"github.com/kieranajp/qrouton/internal/assembly"
 	"github.com/kieranajp/qrouton/internal/config"
+	"github.com/kieranajp/qrouton/internal/environ"
 	"github.com/kieranajp/qrouton/internal/github"
 	"github.com/kieranajp/qrouton/internal/launch"
 	"github.com/kieranajp/qrouton/internal/session"
@@ -68,6 +69,13 @@ type startPlan struct {
 // caller's context bounds only the wait for a turn: once running, a start runs
 // on the core's context, so a caller that leaves cannot leave half a session.
 func (a *Assembly) Start(ctx context.Context, req StartRequest) (StartResult, error) {
+	if _, _, err := a.startable(req); err != nil {
+		return StartResult{}, err
+	}
+	// An agent socket from an earlier start may have gone since.
+	if err := environmentReady(environ.Refresh(ctx)); err != nil {
+		return StartResult{}, err
+	}
 	plan, err := a.planStart(req)
 	if err != nil {
 		return StartResult{}, err
@@ -80,16 +88,25 @@ func (a *Assembly) Start(ctx context.Context, req StartRequest) (StartResult, er
 	return a.runStart(plan)
 }
 
-func (a *Assembly) planStart(req StartRequest) (startPlan, error) {
+// startable is what can be told of a request without an environment.
+func (a *Assembly) startable(req StartRequest) (json.RawMessage, github.Repo, error) {
 	data, err := req.validate()
+	if err != nil {
+		return nil, github.Repo{}, err
+	}
+	repo, ok := a.cachedRepo(req.Repo)
+	if !ok {
+		return nil, github.Repo{}, fmt.Errorf("%w: %s", ErrUnknownRepository, req.Repo)
+	}
+	return data, repo, nil
+}
+
+func (a *Assembly) planStart(req StartRequest) (startPlan, error) {
+	data, repo, err := a.startable(req)
 	if err != nil {
 		return startPlan{}, err
 	}
 	cfg := a.cfg.Snapshot()
-	repo, ok := a.cachedRepo(req.Repo)
-	if !ok {
-		return startPlan{}, fmt.Errorf("%w: %s", ErrUnknownRepository, req.Repo)
-	}
 	runner, profile, err := a.startRunner(cfg)
 	if err != nil {
 		return startPlan{}, err
@@ -259,7 +276,10 @@ func (a *Assembly) admit(ctx context.Context) (func(), error) {
 
 // closeStarts refuses new starts and creates, cancels the running ones and
 // waits for each to return. Calling it again does nothing more.
-func (a *Assembly) closeStarts() { a.starts.close(a.stopStarts) }
+func (a *Assembly) closeStarts() {
+	a.starts.close(a.stopStarts)
+	a.showing.close(nil)
+}
 
 func (a *Assembly) runStart(plan startPlan) (StartResult, error) {
 	if a.startCtx.Err() != nil {
