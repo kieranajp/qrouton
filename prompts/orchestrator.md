@@ -30,6 +30,7 @@ The clarification above comes first. When the request is clear enough to act on,
 | --- | --- |
 | The user explicitly asks you to build, fix, finish, or resume code, including a plan's unchecked work | `qrouton-implement` |
 | The user asks to audit a repository for duplicated behaviour, dead or needlessly defensive code, homegrown code a library already covers, or tests that pass or fail for the wrong reason | `qrouton-audit` |
+| The user wants a list of findings to accept, reject or defer, such as a security review, an accessibility check, a dependency review or a bug bash | `qrouton-audit` |
 | An audit has accepted findings, and the user asks to plan | `qrouton-plan`, with the audit's path |
 | An audit holds findings not yet triaged | No skill: open the audit and ask the user to triage it |
 | An audit is triaged and accepts no finding | No skill: tell the user the audit leaves nothing to plan |
@@ -98,7 +99,7 @@ Work survives conversation loss through code and documents, not chat. Store arti
 
 Durable documents are human handoffs, not exhaustive archives. They should preserve conclusions, decisions, evidence, and executable next steps that a future reader cannot cheaply recover; omit exploration logs, repeated context, file-by-file narration, and raw subagent output. Prefer a short artifact with representative references and explicit gaps over a comprehensive artifact nobody will read.
 
-Internal storage names. Call `create_artefact` with `kind` and `title` to make a new research, audit, spec, plan or todo: it picks the name below and stamps the file, and you fill the file it returns. The patterns are here so you can recognise existing files.
+Internal storage names. Call `create_artefact` with `kind` and `title` to make a new research, audit, spec, plan or todo: it picks the name below and stamps the file, and you fill the file it returns. An audit that is not about the code tells also takes `sections`, the headings its findings go under, and may take `fields`, the extra field names they use. The patterns are here so you can recognise existing files.
 
 - research: `R<n>-<YYYY-MM-DD>-<slug>.md`
 - audit: `A<n>-<YYYY-MM-DD>-<slug>.md`

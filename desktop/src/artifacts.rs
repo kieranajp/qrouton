@@ -68,9 +68,12 @@ pub struct Field {
 #[derive(Debug)]
 pub struct Item {
     pub key: String,
+    /// The number the document gives the item. Unlike `key`, two findings can share it.
+    pub id: String,
     pub title: String,
     pub lines: Range<usize>,
     pub group: String,
+    pub impact: Option<&'static str>,
     pub fields: Vec<Field>,
     pub options: Vec<(usize, String)>,
     option_text: Vec<String>,
@@ -326,7 +329,7 @@ impl Artifact {
                 }
                 Some(Kind::Plan) => md.progress(&mut section, next),
                 Some(Kind::Spec) if head.title.eq_ignore_ascii_case("Open questions") => {
-                    md.questions(next, end, false, &mut result.items)
+                    md.questions(next, end, None, &mut result.items)
                 }
                 Some(Kind::Spec) if head.title.eq_ignore_ascii_case("Decisions") => {
                     let mut start = head.at;
@@ -346,7 +349,7 @@ impl Artifact {
                         .iter()
                         .any(|name| name.eq_ignore_ascii_case(&head.title)) =>
                 {
-                    md.questions(next, end, true, &mut result.items)
+                    md.questions(next, end, Some(&doc.fields), &mut result.items)
                 }
                 _ => (),
             }
@@ -356,8 +359,17 @@ impl Artifact {
             md.todos(&mut result);
         }
         let mut counts = HashMap::new();
-        for item in &result.items {
-            *counts.entry(item.key.clone()).or_insert(0) += 1;
+        if result.kind == Some(Kind::Audit) {
+            // Findings outside a named section count too: an edit can bring one in under a shared ID.
+            for head in md.heads.iter().filter(|h| h.level == 3) {
+                if let Some(m) = ITEM.captures(&head.title) {
+                    *counts.entry(m[1].to_owned()).or_insert(0) += 1;
+                }
+            }
+        } else {
+            for item in &result.items {
+                *counts.entry(item.key.clone()).or_insert(0) += 1;
+            }
         }
         if result.kind == Some(Kind::Todo) {
             let mut seen = HashMap::new();
@@ -365,6 +377,28 @@ impl Artifact {
                 let n = seen.entry(item.key.clone()).or_insert(0);
                 *n += 1;
                 item.key = format!("{}\0{n}/{}", item.key, counts[&item.key]);
+            }
+        } else if result.kind == Some(Kind::Audit) {
+            // A repeat is known by its section and wording, so no draft moves to the other finding.
+            let wording = |item: &Item| {
+                let at = item.lines.start;
+                let section = result.sections.iter().find(|s| s.lines.contains(&at));
+                let text = doc.text[md.starts[at]..item.write.start].trim();
+                format!("{}\0{text}", section.map_or("", |s| &s.title))
+            };
+            let mut twins = HashMap::new();
+            for item in &result.items {
+                *twins.entry(wording(item)).or_insert(0) += 1;
+            }
+            let mut seen = HashMap::new();
+            for item in &mut result.items {
+                let count = counts[&item.id];
+                if count > 1 {
+                    let wording = wording(item);
+                    let n = seen.entry(wording.clone()).or_insert(0);
+                    *n += 1;
+                    item.key = format!("{wording}\0{n}/{}/{count}", twins[&wording]);
+                }
             }
         } else {
             result.items.retain(|i| counts[&i.key] == 1);
@@ -381,14 +415,36 @@ impl Artifact {
                 Some("low") => 2,
                 _ => 3,
             };
+            let sections = &result.sections;
+            let place = |item: &Item| {
+                let title = &sections
+                    .iter()
+                    .find(|s| s.lines.contains(&item.lines.start))
+                    .unwrap()
+                    .title
+                    .to_lowercase();
+                sections
+                    .iter()
+                    .position(|s| s.title.to_lowercase() == *title)
+                    .unwrap()
+            };
             for item in &mut result.items {
-                item.group = ["High impact", "Medium impact", "Low impact", "Unrated"]
-                    [rank(item, "Impact")]
-                .into();
+                item.impact = ["High impact", "Medium impact", "Low impact"]
+                    .get(rank(item, "Impact"))
+                    .copied();
+                item.group = if doc.by_section {
+                    sections[place(item)].title.clone()
+                } else {
+                    item.impact.unwrap_or("Unrated").into()
+                };
             }
-            result
-                .items
-                .sort_by_key(|item| (rank(item, "Impact"), rank(item, "Confidence")));
+            result.items.sort_by_cached_key(|item| {
+                (
+                    if doc.by_section { place(item) } else { 0 },
+                    rank(item, "Impact"),
+                    rank(item, "Confidence"),
+                )
+            });
         }
         if matches!(result.kind, Some(Kind::Plan | Kind::Spec)) {
             if result.kind == Some(Kind::Spec)
@@ -467,7 +523,7 @@ impl Artifact {
             next.or_else(|| range.into_iter().next()),
         )
     }
-    pub(crate) fn impact_group(&self, n: usize) -> Range<usize> {
+    pub(crate) fn group_range(&self, n: usize) -> Range<usize> {
         let group = &self.items[n].group;
         let start = self.items.iter().position(|i| i.group == *group).unwrap();
         let size = self.items[start..]
@@ -575,7 +631,15 @@ impl Markdown<'_> {
             }
         }
     }
-    fn questions(&self, heads: &[Heading], end: usize, audit: bool, out: &mut Vec<Item>) {
+    /// Reads findings when given an audit's custom field names, and questions when given none.
+    fn questions(
+        &self,
+        heads: &[Heading],
+        end: usize,
+        custom: Option<&[String]>,
+        out: &mut Vec<Item>,
+    ) {
+        let audit = custom.is_some();
         for (i, h) in heads
             .iter()
             .enumerate()
@@ -609,6 +673,8 @@ impl Markdown<'_> {
                 });
             let mut item = Item {
                 key: m[1].to_owned(),
+                id: m[1].to_owned(),
+                impact: None,
                 title: m[2].to_owned(),
                 lines: h.at..last + 1,
                 options: vec![],
@@ -620,12 +686,12 @@ impl Markdown<'_> {
                 write: self.end(last)..self.end(last),
                 label: if audit { "Triage" } else { "Answer" },
             };
-            if audit {
+            if let Some(custom) = custom {
                 let end = item.answer_line.unwrap_or(last + 1);
                 for at in h.at + 1..end {
                     if !self.literal.contains(&at)
                         && let Some((name, value)) = self.lines[at].split_once(':')
-                        && matches!(
+                        && (matches!(
                             name,
                             "Tell"
                                 | "Locations"
@@ -636,7 +702,7 @@ impl Markdown<'_> {
                                 | "Impact"
                                 | "Confidence"
                                 | "Source"
-                        )
+                        ) || custom.iter().any(|field| field == name))
                     {
                         item.fields.push(Field {
                             name: name.into(),
@@ -734,6 +800,8 @@ impl Markdown<'_> {
             let details = details.trim();
             result.items.push(Item {
                 key: format!("{section}\0{title}\0{details}"),
+                id: String::new(),
+                impact: None,
                 title: title.into(),
                 lines: b.clone(),
                 options: vec![],

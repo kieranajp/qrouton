@@ -170,6 +170,7 @@ const (
 		"## Dead or needlessly defensive code\n\n> findings\n\n## Homegrown library or platform behaviour\n\n> findings\n\n## Tools\n\n> tools\n"
 	completeAudit = "# Tells\n\n## Summary\n\nTwo findings.\n\n## Duplicated behaviour or facts\n\n### F1 — Two clocks\n\nTell: duplicated behaviour or facts\n\nTriage:\n\n" +
 		"## Dead or needlessly defensive code\n\nNone.\n\n## Homegrown library or platform behaviour\n\n### F2 — A URL parser\n\nTriage:\n\n## Tools\n\n> tools\n"
+	fourFilled  = completeAudit + "\n## Tests that pass or fail for the wrong reason\n\nNone.\n"
 	subsetAudit = "---\nkind: audit\ntells: [dead, homegrown]\n---\n\n# Tells\n\n## Summary\n\nOne finding.\n\n" +
 		"## Dead or needlessly defensive code\n\nNone.\n\n## Homegrown library or platform behaviour\n\n### F2 — A URL parser\n\nTriage:\n\n## Tools\n\n> tools\n"
 )
@@ -190,6 +191,9 @@ func TestACompleteAuditFillsResearch(t *testing.T) {
 		{"an old tell-4 heading framed", "---\ntells: [duplicated, dead, homegrown, volkswagen]\n---\n" + completeAudit + "\n## Tests that cannot fail or pass for the wrong reason\n\n> findings\n", false},
 		{"an old tell-4 heading filled", "---\ntells: [duplicated, dead, homegrown, volkswagen]\n---\n" + completeAudit + "\n## Tests that cannot fail or pass for the wrong reason\n\nNone.\n", true},
 		{"an unknown tell asks for every tell", strings.Replace(subsetAudit, "tells: [dead, homegrown]", "tells: [nonsense]", 1), false},
+		{"an unknown tell with every section filled", "---\ntells: [nonsense]\n---\n" + fourFilled, true},
+		{"malformed frontmatter with every section filled", "---\ntells: [dead\n---\n" + fourFilled, true},
+		{"frontmatter that is never closed", "---\ntells: [dead]\n" + fourFilled, false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			dir := thoughtsDir(t.TempDir())
@@ -236,8 +240,8 @@ func TestAuditTellsReadsTheTellsKey(t *testing.T) {
 		{"both tell-4 headings", front("tells: [volkswagen]\n") + "\n## Tests that cannot fail or pass for the wrong reason\n\nNone.\n\n## Tests that pass or fail for the wrong reason\n\nNone.\n", []string{AuditHeadingVolkswagen}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			if got := AuditTells(tc.text); !slices.Equal(got, tc.want) {
-				t.Fatalf("AuditTells = %q, want %q", got, tc.want)
+			if got := ReadAudit(tc.text).Headings; !slices.Equal(got, tc.want) {
+				t.Fatalf("Headings = %q, want %q", got, tc.want)
 			}
 		})
 	}

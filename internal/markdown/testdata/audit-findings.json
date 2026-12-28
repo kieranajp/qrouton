@@ -1,0 +1,22 @@
+[
+  {"name": "each separator, with and without spaces", "text": "## Evidence\n\n### F1 — x\n\n### F2 – x\n\n### F3: x\n\n### F4 - x\n\n### F5—x\n\n### F6–x\n\n### F7:x\n\n### F8-x\n\n### F9\u00a0—\u00a0x\n", "headings": ["Evidence"], "findings": [["Evidence", "F1"], ["Evidence", "F2"], ["Evidence", "F3"], ["Evidence", "F4"], ["Evidence", "F5"], ["Evidence", "F6"], ["Evidence", "F7"], ["Evidence", "F8"], ["Evidence", "F9"]]},
+  {"name": "headings that are not findings", "text": "## Evidence\n\n### f3 — x\n\n### F3a — x\n\n### F3 x\n\n### F3 —\n\n### Q3 — x\n\n## F4 — x\n\n#### F5 — x\n", "headings": ["Evidence"], "findings": []},
+  {"name": "finding headings inside other blocks", "text": "---\nkind: audit\n### F1 — x\n---\n\n## Evidence\n\n```\n### F2 — x\n```\n\n> ### F3 — x\n\n- ### F4 — x\n\n<!--\n### F5 — x\n-->\n\n### F6 — x\n", "headings": ["Evidence"], "findings": [["Evidence", "F6"]]},
+  {"name": "an underlined section and a closed finding heading", "text": "Evidence\n---\n\n### F1 — x ###\n", "headings": ["Evidence"], "findings": [["Evidence", "F1"]]},
+  {"name": "formatting in a section name", "text": "## `a.rs` and **bold** [link](x) \\*star\\* &amp; more\n\n### F1 — x\n", "headings": ["a.rs and bold link *star* & more"], "findings": [["a.rs and bold link *star* & more", "F1"]]},
+  {"name": "escapes and entities stay literal inside code", "text": "## `a\\*b &amp;` \\&amp;\n\n### F1 — x\n", "headings": ["a\\*b &amp; &amp;"], "findings": [["a\\*b &amp; &amp;", "F1"]]},
+  {"name": "formatting in a finding heading", "text": "## Evidence\n\n### **F1** — `x`\n\n### F2 &mdash; x\n\n### F3 \\- x\n\n### [F4](x): y\n", "headings": ["Evidence"], "findings": [["Evidence", "F1"], ["Evidence", "F2"], ["Evidence", "F3"], ["Evidence", "F4"]]},
+  {"name": "a non-ASCII section name", "text": "## Écran\n\n### F1 — x\n", "headings": ["Écran"], "findings": [["Écran", "F1"]]},
+  {"name": "ASCII letter case is ignored", "text": "## Dashboard\n\n### F1 — x\n", "headings": ["dashboard"], "findings": [["Dashboard", "F1"]]},
+  {"name": "Windows line endings", "text": "---\r\nkind: audit\r\n---\r\n\r\n## Evidence\r\n\r\n### F1 — x\r\n\r\nTriage:\r\n\r\nOther\r\n---\r\n\r\n### F2 — x ###\r\n", "headings": ["Evidence", "Other"], "findings": [["Evidence", "F1"], ["Other", "F2"]]},
+  {"name": "findings before any section and under a later title", "text": "# Audit\n\n### F1 — x\n\n## Evidence\n\n### F2 — x\n\n# Appendix\n\n### F3 — x\n", "headings": ["Evidence"], "findings": [["Evidence", "F2"]], "outside": ["F1", "F3"]},
+  {"name": "two sections with one name", "text": "## Evidence\n\n### F1 — x\n\n## Other\n\n### F2 — x\n\n## Evidence\n\n### F3 — x\n", "headings": ["Evidence"], "findings": [["Evidence", "F1"], ["Evidence", "F3"]]},
+  {"name": "a later dashed block hides its headings", "text": "## Evidence\n\n### F1 — x\n\n---\n### F2 — x\n---\n\n### F3 — x\n", "headings": ["Evidence"], "findings": [["Evidence", "F1"], ["Evidence", "F3"]]},
+  {"name": "a rule above a blank line hides nothing", "text": "## Evidence\n\n---\n\n### F1 — x\n\n---\n\n### F2 — x\n", "headings": ["Evidence"], "findings": [["Evidence", "F1"], ["Evidence", "F2"]]},
+  {"name": "a table right above a rule", "text": "## Evidence\n\n| Screen | State |\n|---|---|\n| Home | ok |\n---\n\n### F1 — x\n", "headings": ["Evidence"], "findings": [["Evidence", "F1"]]},
+  {"name": "a table above a dashed block", "text": "## Evidence\n\n| Screen | State |\n|---|---|\n| Home | ok |\n---\n### F1 — x\n---\n\n### F2 — x\n", "headings": ["Evidence"], "findings": [["Evidence", "F2"]]},
+  {"name": "an underlined heading before a later rule", "text": "## Evidence\n\n### F1 — x\n\nOther\n---\n### F2 — x\n\n---\n", "headings": ["Evidence", "Other"], "findings": [["Evidence", "F1"], ["Other", "F2"]]},
+  {"name": "a dashed block closed by dots", "text": "## Evidence\n\n---\n### F1 — x\n...\n\n### F2 — x\n", "headings": ["Evidence"], "findings": [["Evidence", "F2"]]},
+  {"name": "a bare link in a section name", "text": "## See <https://example.test>\n\n### F1 — x\n", "headings": ["See https://example.test"], "findings": [["See https://example.test", "F1"]]},
+  {"name": "one ID used twice", "text": "## Evidence\n\n### F1 — x\n\n### F1 — y\n\n### F2 — z\n", "headings": ["Evidence"], "findings": [["Evidence", "F1"], ["Evidence", "F1"], ["Evidence", "F2"]]}
+]

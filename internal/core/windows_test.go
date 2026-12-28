@@ -281,6 +281,37 @@ func TestContentCarriesAnAuditsChosenTells(t *testing.T) {
 	}
 }
 
+// Catches the page missing what the daemon read, or another kind gaining it.
+func TestContentCarriesAnAuditsSectionsFieldsAndProblems(t *testing.T) {
+	w, _ := testWindows(t)
+	const content = "---\nsections: [Dashboard, Menus]\nfields: [Expected]\n---\n## Dashboard\n"
+	for _, tc := range []struct {
+		name, source string
+		bySection    bool
+		fields       []string
+		problems     []string
+	}{
+		{"audit", "thoughts/shared/audits/A1-screens.md", true, []string{"Expected"}, []string{`No heading is called "Menus".`}},
+		{"spec", "thoughts/shared/specs/S1-screens.md", false, nil, nil},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			id, err := w.openWindow(w.shown(), workbench.WindowOptions{
+				Kind: workbench.KindDocument, Label: "screens", Source: tc.source, Content: content,
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			page, err := w.Content(id)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if page.BySection != tc.bySection || !slices.Equal(page.Fields, tc.fields) || !slices.Equal(page.Problems, tc.problems) {
+				t.Fatalf("Content = %v, %q, %q, want %v, %q, %q", page.BySection, page.Fields, page.Problems, tc.bySection, tc.fields, tc.problems)
+			}
+		})
+	}
+}
+
 // The pane scrolls to the lines the agent aimed it at and marks them, so the
 // span has to reach the page. A window nobody aimed reports no lines at all,
 // which is how the page knows to stay at the top.
