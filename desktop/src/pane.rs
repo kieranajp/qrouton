@@ -1,11 +1,15 @@
 use crate::{
     commands::{Intent, Layer, Popup},
-    session::View,
-    ui::{self, Control},
+    document::Op,
+    field::Editor,
+    markdown::Page,
+    session::{Action, View},
+    ui::{self, Control, TabIcon},
     window::{DrawCounts, Workbench},
 };
-use gpui::{App, Context, EventEmitter, FocusHandle, Pixels, Point, Window};
-use std::{cell::Cell, rc::Rc};
+use gpui::{App, Context, EventEmitter, FocusHandle, MouseDownEvent, Pixels, Point, Window};
+use qrouton_rpc::v1::ViewportReport;
+use std::{cell::Cell, collections::HashMap, ops::Range, rc::Rc};
 
 pub(crate) type Sink = Rc<dyn Fn(Event, &mut Window, &mut App)>;
 
@@ -15,6 +19,17 @@ pub(crate) fn sink<T: EventEmitter<Event>>(cx: &Context<T>) -> Sink {
     Rc::new(move |event, _, cx| {
         let _ = pane.update(cx, |_, cx| cx.emit(event));
     })
+}
+
+/// Redraws a pane after a push. GPUI ignores a notify made while the window is `drawing`. A new
+/// width also moves the pane's bounds, so a push that only `resized` it already redraws it.
+pub(crate) fn redraw<T: 'static>(drawing: bool, resized: bool, cx: &mut Context<T>) {
+    if !drawing {
+        cx.notify();
+    } else if !resized {
+        let pane = cx.entity_id();
+        cx.defer(move |cx| cx.notify(pane));
+    }
 }
 
 /// Window-wide values a control was drawn against.
@@ -111,10 +126,82 @@ pub(crate) enum Event {
         at: Point<Pixels>,
         on: MenuTarget,
     },
+    /// A click on a link, which leaves focus where it is.
+    Link {
+        stamp: Stamp,
+        page: Page,
+        intent: Intent,
+    },
+    /// A press on a document's text.
+    Select {
+        stamp: Stamp,
+        id: String,
+        gesture: Gesture,
+    },
+    /// A press on a note that is not open yet. `text` is what it showed.
+    Note {
+        stamp: Stamp,
+        id: String,
+        hash: String,
+        text: String,
+        press: MouseDownEvent,
+        /// The text position under the press.
+        position: usize,
+    },
+    /// The pointer in the open field, with the editor generation it was drawn for.
+    Field(Option<u64>, FieldInput),
+    /// The lines of a document that were just painted.
+    Viewport(String, ViewportReport),
+}
+
+pub(crate) enum Gesture {
+    /// Starts a selection at this source range.
+    Drag(Range<usize>),
+    Menu(Point<Pixels>),
+}
+
+/// Carries points because the live text can be newer than the drawn text.
+pub(crate) enum FieldInput {
+    Press(MouseDownEvent),
+    Drag(Point<Pixels>),
 }
 
 pub(crate) enum MenuTarget {
     Gallery,
+    /// A document's path, at the top of the reader.
+    Header(String),
+    Image(Page, i32),
+    /// The open Find or note field.
+    Field,
+    /// A link's address, and the document it opens if the session lists one.
+    Link(Page, String, Option<String>),
+}
+
+/// The documents a link can open, with their icons.
+#[derive(Default, PartialEq)]
+pub(crate) struct LinkTargets(HashMap<String, TabIcon>);
+
+impl LinkTargets {
+    pub fn new(view: &View) -> Self {
+        let mut targets = HashMap::new();
+        for doc in view.document_entries() {
+            targets
+                .entry(doc.path.clone())
+                .or_insert_with(|| TabIcon::document(&doc.kind, &doc.id));
+        }
+        for doc in &view.chrome.todo_documents {
+            targets
+                .entry(doc.path.clone())
+                .or_insert_with(|| TabIcon::document("todo", ""));
+        }
+        Self(targets)
+    }
+    pub fn has(&self, path: &str) -> bool {
+        self.0.contains_key(path)
+    }
+    pub fn icon(&self, path: &str) -> TabIcon {
+        self.0[path].clone()
+    }
 }
 
 #[derive(Clone, Default)]
@@ -155,18 +242,117 @@ impl Workbench {
                 );
             }
             Event::Menu { stamp, at, on } => {
+                let composing = self.composing() && !matches!(on, MenuTarget::Image(..));
+                let live = self.layer() == Layer::Workbench
+                    && !composing
+                    && *stamp == Stamp::new(&self.view);
+                let popup = match on {
+                    MenuTarget::Gallery => Some(Popup::Gallery(self.gallery.read(cx).generation())),
+                    MenuTarget::Header(id) => self.visible_document(id).then(|| Popup::Header {
+                        id: id.clone(),
+                        split: self.comparing(),
+                    }),
+                    MenuTarget::Image(page, line) => page
+                        .current(self)
+                        .then(|| Popup::Image(page.clone(), *line)),
+                    MenuTarget::Field => {
+                        self.focus.focus(window, cx);
+                        if live {
+                            self.edit_menu(*at, cx);
+                        }
+                        return;
+                    }
+                    MenuTarget::Link(page, url, path) => page
+                        .current(self)
+                        .then(|| Popup::Link(page.clone(), url.clone(), path.clone())),
+                };
+                if let Some(popup) = popup.filter(|_| live) {
+                    self.context_menu(*at, popup, window, cx);
+                } else {
+                    // The pane held back the focus change GPUI makes on a mouse press.
+                    self.focus.focus(window, cx);
+                }
+            }
+            Event::Link {
+                stamp,
+                page,
+                intent,
+            } => {
+                if self.layer() == Layer::Workbench
+                    && *stamp == Stamp::new(&self.view)
+                    && page.current(self)
+                {
+                    self.run(intent.clone(), window, cx);
+                }
+            }
+            Event::Select { stamp, id, gesture } => {
+                self.focus.focus(window, cx);
+                if self.composing()
+                    || !self.visible_document(id)
+                    || *stamp != Stamp::new(&self.view)
+                {
+                    return;
+                }
+                self.dismiss(cx);
+                self.read_document(id, cx);
+                match gesture {
+                    Gesture::Drag(edge) => self.reader.update(cx, |pane, cx| {
+                        pane.change(cx, |ws| ws.begin_drag(id, edge.clone()))
+                    }),
+                    Gesture::Menu(at) => self.edit_menu(*at, cx),
+                }
+            }
+            Event::Note {
+                stamp,
+                id,
+                hash,
+                text,
+                press,
+                position,
+            } => {
                 if self.layer() != Layer::Workbench
                     || self.composing()
                     || *stamp != Stamp::new(&self.view)
+                    || !self.review_enabled(id, hash, &Op::Note, cx)
                 {
-                    // The pane held back the focus change GPUI makes on a mouse press.
-                    self.focus.focus(window, cx);
                     return;
                 }
-                let popup = match on {
-                    MenuTarget::Gallery => Popup::Gallery(self.gallery.read(cx).generation()),
+                self.focus.focus(window, cx);
+                self.navigating = false;
+                let open = Intent::Review(id.clone(), hash.clone(), Op::Note);
+                self.run(open, window, cx);
+                if let Editor::Note { field, .. } = &mut self.editor
+                    && field.text() == text
+                {
+                    field.press(press, *position);
+                }
+            }
+            Event::Field(editor, input) => {
+                let live = *editor == Some(self.editor_generation);
+                if let FieldInput::Press(_) = input {
+                    self.focus.focus(window, cx);
+                    self.navigating = false;
+                }
+                let Some(field) = self.editable_field().filter(|_| live) else {
+                    return;
                 };
-                self.context_menu(*at, popup, window, cx);
+                match input {
+                    FieldInput::Press(press) => {
+                        field.press(press, field.field.position(press.position))
+                    }
+                    FieldInput::Drag(at) if field.field.dragging => {
+                        field.field.move_to(field.field.position(*at), true)
+                    }
+                    FieldInput::Drag(_) => return,
+                }
+                cx.notify();
+            }
+            Event::Viewport(id, report) => {
+                let action = Action::Viewport(id.clone(), report.clone());
+                if !self.commands.send(&self.view, action) {
+                    self.reader
+                        .update(cx, |pane, _| pane.workspace.refuse_report());
+                }
             }
         }
     }

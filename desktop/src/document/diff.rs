@@ -72,6 +72,13 @@ pub(crate) enum Patch {
     All(bool),
 }
 impl Workspace {
+    /// Whether a document is a patch that can be folded by file.
+    pub fn foldable(&self, id: &str) -> bool {
+        self.readers.get(id).is_some_and(|r| {
+            let source = &r.source;
+            source.doc.format == "diff" && !source.files.is_empty() && source.doc.line == 0
+        })
+    }
     pub fn patch(&mut self, id: &str, op: Patch) {
         let Some(reader) = self.readers.get_mut(id) else {
             return;
@@ -127,15 +134,9 @@ pub(super) fn overview(reader: &Reader, compact: bool) -> Div {
         .child(counts(source.additions, source.deletions))
 }
 
-impl Workbench {
-    pub(super) fn file_header(
-        &self,
-        el: Div,
-        id: &str,
-        file: &File,
-        cx: &mut Context<Self>,
-    ) -> Div {
-        let r = &self.reader.workspace.borrow().readers[id];
+impl DocumentPane {
+    pub(super) fn file_header(&self, el: Div, id: &str, file: &File) -> Div {
+        let r = &self.workspace.readers[id];
         let collapsed = r.collapsed.contains(&file.start);
         let label = format!(
             "{} {}",
@@ -151,14 +152,13 @@ impl Workbench {
                     r.source.doc.hash.clone(),
                     Patch::Toggle(file.start),
                 ),
-                cx,
             ))
             .child(small().child(file.change))
             .when(file.binary, |d| d.child(small().child("Binary")))
             .child(counts(file.plus, file.minus))
     }
-    pub(super) fn patch_footer(&self, id: &str, compact: bool, cx: &mut Context<Self>) -> Div {
-        let r = &self.reader.workspace.borrow().readers[id];
+    pub(super) fn patch_footer(&self, id: &str, compact: bool) -> Div {
+        let r = &self.workspace.readers[id];
         let action = |op| Intent::Patch(id.into(), r.source.doc.hash.clone(), op);
         let mut footer = row()
             .gap(units(KEY_GAP))
@@ -175,7 +175,6 @@ impl Workbench {
                 footer = footer.child(self.bind(
                     Control::button(name, label, Button::Neutral).size(ui::KeySize::Small),
                     action(Patch::All(collapse)),
-                    cx,
                 ));
             }
         }
@@ -183,7 +182,7 @@ impl Workbench {
             "Files",
             "Raw patch",
             r.raw,
-            |control, raw| self.bind(control, action(Patch::Raw(raw)), cx),
+            |control, raw| self.bind(control, action(Patch::Raw(raw))),
         ))
     }
 }

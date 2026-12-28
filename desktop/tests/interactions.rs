@@ -4099,6 +4099,44 @@ fn workbench_draw_repaints_cached_plan_progress_scale_and_agent_activity(cx: &mu
 }
 
 #[gpui::test]
+fn workbench_draw_repaints_the_reader_for_a_new_linked_document_but_not_other_agent_activity(
+    cx: &mut TestAppContext,
+) {
+    let (root, sender, cx) = setup(cx);
+    let read = |cx: &mut VisualTestContext| {
+        cx.run_until_parked();
+        root.read_with(cx, |w, _| w.draw_counts())
+    };
+    sender.send_modify(|view| {
+        let doc = Arc::make_mut(view.documents.get_mut("plan").unwrap());
+        doc.text = "[Spec](spec.md)".into();
+    });
+    let start = read(cx);
+    sender.send_modify(|view| {
+        view.tree.nodes.push(AgentNode {
+            id: "active".into(),
+            run: "run".into(),
+            state: "working".into(),
+            ..Default::default()
+        })
+    });
+    let activity = read(cx);
+    assert!(activity.root > start.root);
+    assert_eq!(activity.reader, start.reader);
+    assert!(cx.debug_bounds("reference-mark-0").is_none());
+    sender.send_modify(|view| {
+        view.tree.nodes[0]
+            .documents
+            .push(qrouton_rpc::v1::SessionDocument {
+                path: "spec.md".into(),
+                ..Default::default()
+            })
+    });
+    assert!(read(cx).reader > activity.reader);
+    assert!(cx.debug_bounds("reference-mark-0").is_some());
+}
+
+#[gpui::test]
 fn repository_search_uses_switcher_and_find_semantics_and_height(cx: &mut TestAppContext) {
     let (_root, _views, workbench) = setup(cx);
     workbench.simulate_accessibility_activation();
@@ -4858,6 +4896,103 @@ fn closing_a_gallery_menu_returns_focus_to_the_control_that_had_it(cx: &mut Test
     accessible(&tree(cx), "MenuItem", "Copy path");
     cx.simulate_keystrokes("escape");
     assert_eq!(focused(cx), "All");
+}
+
+// The menu opens after the press, so the press itself must not move focus.
+#[gpui::test]
+fn closing_a_link_or_diagram_menu_returns_focus_to_the_control_that_had_it(
+    cx: &mut TestAppContext,
+) {
+    use qrouton_gpui::diagrams::Diagrams;
+    let (_, sender, cx) = setup(cx);
+    cx.simulate_accessibility_activation();
+    cx.simulate_resize(gpui::size(gpui::px(1440.), gpui::px(900.)));
+    sender.send_modify(|v| {
+        v.chrome.documents.push(qrouton_rpc::v1::SessionDocument {
+            path: "spec.md".into(),
+            ..Default::default()
+        });
+        let doc = Arc::make_mut(v.documents.get_mut("plan").unwrap());
+        doc.source = "plan.md".into();
+        doc.text = "[Spec](spec.md)\n\n```d2\na -> b\n```".into();
+        let mut diagrams = Diagrams::default();
+        assert!(diagrams.accept(qrouton_rpc::v1::RenderedDiagram {
+            line: 3,
+            svg: r#"<svg xmlns="http://www.w3.org/2000/svg" width="200" height="200"/>"#.into(),
+            ..Default::default()
+        }));
+        v.diagrams.insert("plan".into(), diagrams);
+    });
+    cx.run_until_parked();
+    cx.simulate_keystrokes("f6");
+    tab_to(cx, "Copy path");
+    let link = cx.debug_bounds("reference-mark-0").unwrap();
+    let diagram = cx.debug_bounds("full-2").unwrap();
+    for (at, item) in [
+        (link.right() + gpui::px(8.), link.center().y, "Copy link"),
+        (diagram.left(), diagram.top() - gpui::px(60.), "Copy"),
+    ]
+    .map(|(x, y, item)| (gpui::point(x, y), item))
+    {
+        cx.simulate_mouse_down(at, gpui::MouseButton::Right, Default::default());
+        cx.simulate_mouse_up(at, gpui::MouseButton::Right, Default::default());
+        accessible(&tree(cx), "MenuItem", item);
+        cx.simulate_keystrokes("escape");
+        assert_eq!(focused(cx), "Copy path", "{item}");
+    }
+}
+
+// The reader holds back the focus change GPUI makes on a press, so the window has to make it.
+#[gpui::test]
+fn pressing_document_text_takes_the_keyboard_from_a_focused_control(cx: &mut TestAppContext) {
+    use gpui::MouseButton::{Left, Right};
+    let (root, sender, cx) = setup(cx);
+    cx.simulate_accessibility_activation();
+    sender.send_modify(|v| {
+        Arc::make_mut(v.documents.get_mut("plan").unwrap()).source = "plan.md".into();
+    });
+    cx.run_until_parked();
+    for button in [Left, Right] {
+        cx.simulate_keystrokes("f6");
+        tab_to(cx, "Copy path");
+        let line = cx.debug_bounds("document-plan-0").unwrap().center();
+        cx.simulate_mouse_down(line, button, Default::default());
+        cx.simulate_mouse_up(line, button, Default::default());
+        assert_eq!(focused(cx), "Qrouton");
+        if button == Right {
+            accessible(&tree(cx), "MenuItem", "Copy");
+            cx.simulate_keystrokes("escape");
+        }
+        assert_eq!(
+            root.read_with(cx, |w, _| w.address().destination),
+            Destination::Document("plan".into())
+        );
+    }
+}
+
+// The window closes an emptied menu while drawing, when GPUI ignores a notify.
+#[gpui::test]
+fn a_menu_closed_during_a_draw_leaves_the_reader_with_live_controls(cx: &mut TestAppContext) {
+    let (root, sender, cx) = setup(cx);
+    let spec = qrouton_rpc::v1::SessionDocument {
+        path: "spec.md".into(),
+        ..Default::default()
+    };
+    sender.send_modify(|v| {
+        // The agent still lists the document, so removing it changes nothing the reader draws.
+        v.tree.nodes.push(AgentNode {
+            documents: vec![spec.clone()],
+            ..Default::default()
+        });
+        v.chrome.documents.push(spec);
+    });
+    cx.run_until_parked();
+    click(cx, "documents");
+    cx.run_until_parked();
+    sender.send_modify(|v| v.chrome.documents.clear());
+    cx.run_until_parked();
+    click(cx, "find-plan");
+    assert!(root.read_with(cx, |w, _| w.searching()));
 }
 
 fn gallery_document() -> Document {

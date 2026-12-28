@@ -44,7 +44,7 @@ impl Confirmation {
             .map(|pane| pane.target.lifetime.as_str())
     }
 
-    pub fn valid(&self, workbench: &Workbench) -> bool {
+    pub fn valid(&self, workbench: &Workbench, cx: &gpui::App) -> bool {
         let view = &workbench.view;
         self.selection == view.selection
             && match &self.action {
@@ -74,6 +74,7 @@ impl Confirmation {
                             id,
                             hash,
                             &crate::document::Op::Send(Some(target.clone())),
+                            cx,
                         )
                 }
                 Decision::Discard { .. } => true,
@@ -452,9 +453,7 @@ impl Workbench {
             let tab = &tabs[index];
             let id = tab.id.clone();
             let selected = self.view.selected_tab() == Some(&id);
-            let held = self
-                .reader
-                .query(|ws| ws.comparison(&self.view) == Some(&id));
+            let held = self.comparison() == Some(&id);
             let name = tab_name(&self.view, tab);
             let state = name.icon.state();
             let caption = if tab.pinned && self.strip.compact_overview {
@@ -930,7 +929,7 @@ impl Workbench {
             Popup::Tab(id) => (pointer, 176., self.tab_actions(id, cx)),
             Popup::Gallery(stamp) => (pointer, 160., self.gallery_menu(*stamp, cx)),
             Popup::Header { id, .. } => {
-                let split = if self.reader.query(|ws| ws.kept(id)) {
+                let split = if self.companion.as_ref() == Some(id) {
                     strings::REMOVE_COMPARISON
                 } else {
                     strings::KEEP_BESIDE

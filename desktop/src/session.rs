@@ -948,7 +948,10 @@ impl View {
         }
     }
 
-    pub(crate) fn document_entry(&self, path: &str) -> Option<&qrouton_rpc::v1::SessionDocument> {
+    /// Every document with an icon of its own, the likeliest owner of a shared path first.
+    pub(crate) fn document_entries(
+        &self,
+    ) -> impl Iterator<Item = &qrouton_rpc::v1::SessionDocument> {
         self.chrome
             .documents
             .iter()
@@ -959,16 +962,25 @@ impl View {
                     .flat_map(|repo| &repo.documents),
             )
             .chain(self.tree.nodes.iter().flat_map(|node| &node.documents))
-            .find(|document| document.path == path)
     }
 
     pub(crate) fn has_document(&self, path: &str) -> bool {
-        self.document_entry(path).is_some()
+        self.document_entries()
+            .any(|document| document.path == path)
             || self
                 .chrome
                 .todo_documents
                 .iter()
                 .any(|document| document.path == path)
+    }
+
+    /// Whether an open tab shows a document the reader draws.
+    pub(crate) fn document_tab(&self, id: &str) -> bool {
+        self.surfaces
+            .tabs
+            .iter()
+            .any(|t| t.kind == "document" && t.id == id && t.format != "assets")
+            && self.documents.get(id).is_none_or(|d| d.format != "assets")
     }
 
     pub fn can_close(&self, id: &str) -> bool {
@@ -1840,7 +1852,9 @@ mod tests {
             assert!(wide.1.rows > narrow.1.rows && wide.1.cols > narrow.1.cols);
             match focus {
                 "find" => root.update(cx, |w, cx| w.open_find("plan", cx)),
-                "document" => root.update(cx, |w, _| w.reader.update(|ws| ws.focus("plan".into()))),
+                "document" => root.update(cx, |w, _| {
+                    w.keyboard = crate::window::Keyboard::Document("plan".into())
+                }),
                 _ => cx.simulate_keystrokes("f6"),
             }
             assert_eq!(resize(cx, 520., 680.).unwrap(), narrow, "{focus}");

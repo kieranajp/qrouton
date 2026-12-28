@@ -1,7 +1,9 @@
 use crate::markdown::Page;
 pub use crate::shortcuts::shortcut;
 use crate::{
-    field::Editor,
+    artifacts::Kind,
+    document::{self, Scope},
+    field::{Editor, Field},
     gallery::Op,
     input::{self, Key},
     pane::{Drawn, Stamp},
@@ -16,6 +18,7 @@ use gpui::{
     App, AppContext, ClipboardItem, Context, KeyDownEvent, Pixels, Point,
     StatefulInteractiveElement, Window,
 };
+use std::sync::Arc;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Destination {
@@ -144,6 +147,7 @@ pub(crate) enum Layer {
     Confirm,
 }
 
+#[derive(Clone, PartialEq)]
 pub(crate) enum Copied {
     Path(String),
     Code(Page, usize),
@@ -471,7 +475,7 @@ impl Workbench {
                 self.editor
                     .finding()
                     .map(str::to_owned)
-                    .or_else(|| self.reader.query(|ws| ws.reading().map(str::to_owned)))
+                    .or_else(|| self.keyboard.document().map(str::to_owned))
                     .or_else(tab)?,
             ),
             Edit(cmd) => Intent::Edit(
@@ -572,9 +576,11 @@ impl Workbench {
             RevealWorkspace => {
                 !self.view.chrome.root.is_empty() && !self.view.chrome.slug.is_empty()
             }
-            Edit(at, cmd) => self.can_edit(at, *cmd),
-            Review(id, hash, op) => self.review_enabled(id, hash, op),
-            Search(id, _) => self.reader.query(|ws| ws.has_matches(id)),
+            Edit(at, cmd) => self.can_edit(at, *cmd, cx),
+            Review(id, ..) | Search(id, _) => {
+                let workspace = &self.reader.read(cx).workspace;
+                workspace.enabled(&self.scope(id, cx), intent)
+            }
             _ => true,
         }
     }
@@ -693,7 +699,10 @@ impl Workbench {
                 self.visible_document(id) && crate::document::path(&self.view.documents[id]) == path
             }
             Patch(id, hash, _) => {
-                self.can_toggle_patch(id) && self.view.documents[id].hash == *hash
+                self.visible_document(id)
+                    && self.editor.finding().is_none()
+                    && self.reader.read(cx).workspace.foldable(id)
+                    && self.view.documents[id].hash == *hash
             }
             Search(id, _) | EndFind(id) => {
                 self.editor.finding() == Some(id) && self.visible_document(id)
@@ -794,6 +803,151 @@ impl Workbench {
         self.run(Intent::Gallery(generation, op), window, cx);
         true
     }
+    /// The live values that decide whether a control on document `id` may act.
+    pub(crate) fn scope(&self, id: &str, cx: &App) -> Scope<'_> {
+        Scope {
+            selected: self.view.selected_tab(),
+            connected: matches!(self.view.status, State::Connected),
+            instance: &self.view.instance,
+            edits: self.shared_edits(id, cx).map(|edits| &**edits),
+            target: self.view.send_target(),
+        }
+    }
+    pub(crate) fn review_enabled(&self, id: &str, hash: &str, op: &document::Op, cx: &App) -> bool {
+        let workspace = &self.reader.read(cx).workspace;
+        workspace.review_enabled(&self.scope(id, cx), id, hash, op)
+    }
+    fn dismiss_diagram(&self, cx: &mut Context<Self>) -> bool {
+        self.view.selected_tab().is_some_and(|id| {
+            self.reader.update(cx, |pane, cx| {
+                let open = pane.workspace.dismiss_diagram(id);
+                if open {
+                    cx.notify();
+                }
+                open
+            })
+        })
+    }
+    /// Gives a document the keyboard. Another document's drag ends.
+    pub(crate) fn read_document(&mut self, id: &str, cx: &mut Context<Self>) {
+        if self.keyboard.document() != Some(id) {
+            self.leave_document(cx);
+            self.keyboard = Keyboard::Document(id.to_owned());
+        }
+    }
+    fn review_action(
+        &mut self,
+        id: String,
+        op: document::Op,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        use document::Op;
+        let workspace = &self.reader.read(cx).workspace;
+        let (source, index) = (workspace.source(&id).unwrap(), workspace.index(&id));
+        let d = &source.doc;
+        let key = self.answer_key(d);
+        if let Op::CopyTask(line, text) = op {
+            self.copy_with_feedback(text, Copied::Task(id, line), cx);
+            return;
+        }
+        if let Op::CopyDraft(ref k) = op {
+            cx.write_to_clipboard(ClipboardItem::new_string(
+                self.answers[&key].drafts[k].copy(),
+            ));
+            return;
+        }
+        if let Op::Send(Some(target)) = op {
+            self.confirm_action(
+                crate::tabs::Decision::Send {
+                    id,
+                    source: d.source.clone(),
+                    hash: d.hash.clone(),
+                    target,
+                },
+                cx,
+            );
+            return;
+        }
+        if !matches!(op, Op::Pick(_)) {
+            self.dismiss(cx);
+        }
+        if !matches!(op, Op::Save) {
+            self.reader
+                .update(cx, |pane, _| pane.workspace.advance(&id, None));
+        }
+        self.read_document(&id, cx);
+        match op {
+            Op::Pick(_) | Op::Note => {
+                let Some(item) = source.artifact.items.get(index) else {
+                    return;
+                };
+                let mut value = self.scope(&id, cx).local(d, item);
+                let Op::Pick(choice) = op else {
+                    let field = Input::embedded(&self.focus, Field::note(value.note));
+                    self.transition(
+                        Editor::Note {
+                            document: id,
+                            key: item.key.clone(),
+                            field,
+                        },
+                        cx,
+                    );
+                    return;
+                };
+                if !item.accepts(&choice) {
+                    return;
+                }
+                value.choice = if choice == value.choice && source.artifact.kind != Some(Kind::Todo)
+                {
+                    String::new()
+                } else {
+                    choice
+                };
+                if !value.choice.is_empty() && value.choice != "open" {
+                    let next = Some(item.key.clone());
+                    self.reader
+                        .update(cx, |pane, _| pane.workspace.advance(&id, next));
+                }
+                let edits = Arc::make_mut(self.answers.entry(key).or_default());
+                edits.edit(&self.view.instance, d, item, value);
+                edits.commit(&item.key);
+                self.dismiss(cx);
+                self.flush(&id, cx);
+            }
+            Op::CopyDraft(_) | Op::Send(_) => (),
+            Op::Discard(k) => {
+                let edits = Arc::make_mut(self.answers.get_mut(&key).unwrap());
+                edits.drafts.remove(&k);
+                edits.message = None;
+                self.flush(&id, cx);
+            }
+            Op::Reapply(k) => {
+                let items = &source.artifact.items;
+                if let Some(i) = items.iter().position(|item| item.key == k) {
+                    let edits = Arc::make_mut(self.answers.entry(key).or_default());
+                    edits.reapply(&self.view.instance, d, &items[i]);
+                    self.reader
+                        .update(cx, |pane, cx| pane.change(cx, |ws| ws.turn(&id, i)));
+                    self.flush(&id, cx);
+                }
+            }
+            Op::Save => {
+                Arc::make_mut(self.answers.get_mut(&key).unwrap()).retry();
+                self.flush(&id, cx);
+            }
+            op => {
+                let focus = self.reader.update(cx, |pane, cx| {
+                    let handle = cx.focus_handle().tab_stop(true);
+                    pane.change(cx, |ws| ws.navigate(&id, op, handle))
+                });
+                if let Some(focus) = focus {
+                    focus.focus(window, cx);
+                    self.navigating = true;
+                }
+            }
+        }
+    }
     pub(crate) fn run(&mut self, intent: Intent, window: &mut Window, cx: &mut Context<Self>) {
         if matches!(intent, Intent::Desktop(Shortcut::Quit)) {
             if self.allow_close(true, window, cx) {
@@ -810,7 +964,7 @@ impl Workbench {
         if let Some(dialog) = &self.confirm {
             if matches!(intent, Intent::Keep) {
                 self.confirm = None;
-            } else if matches!(intent, Intent::Confirm) && dialog.valid(self) {
+            } else if matches!(intent, Intent::Confirm) && dialog.valid(self, cx) {
                 use crate::tabs::Decision;
                 match self.confirm.take().unwrap().action {
                     Decision::Session(req) => self.apply_session(req, cx),
@@ -921,12 +1075,12 @@ impl Workbench {
             Edit(at, cmd) => self.edit(&at, cmd, cx),
             Select(id) => {
                 self.dismiss(cx);
-                self.reader.update(|ws| ws.blur());
+                self.leave_document(cx);
                 self.dispatch(Action::Select(id), cx);
             }
             NewShell => {
                 self.dismiss(cx);
-                self.reader.update(|ws| ws.blur());
+                self.leave_document(cx);
                 self.dispatch(Action::NewShell, cx);
             }
             Close(id) => self.close_tab(&id, cx),
@@ -983,7 +1137,8 @@ impl Workbench {
                         .get(i)
                         .and_then(|b| b.copy.clone()),
                     Page::Document(id, _) => {
-                        self.reader.query(|ws| ws.code(id, i).map(str::to_owned))
+                        let workspace = &self.reader.read(cx).workspace;
+                        workspace.code(id, i).map(str::to_owned)
                     }
                 };
                 if let Some(code) = code {
@@ -995,7 +1150,9 @@ impl Workbench {
                 self.copy_with_feedback(url.clone(), Copied::Link(url), cx);
             }
             Review(id, _, op) => self.review_action(id, op, window, cx),
-            Patch(id, _, op) => self.reader.update(|ws| ws.patch(&id, op)),
+            Patch(id, _, op) => self
+                .reader
+                .update(cx, |pane, cx| pane.change(cx, |ws| ws.patch(&id, op))),
             Search(_, step) => self.search(step, cx),
             EndFind(_) => self.dismiss(cx),
         }
@@ -1010,7 +1167,7 @@ impl Workbench {
             Destination::Search(self.editor.finding().map(str::to_owned))
         } else if self.keyboard == Keyboard::Gallery {
             Destination::Blocked
-        } else if let Some(id) = self.reader.query(|ws| ws.reading().map(str::to_owned)) {
+        } else if let Some(id) = self.keyboard.document() {
             Destination::Document(id.to_owned())
         } else if let Some(pane) = self.view.current() {
             Destination::Terminal(pane.target.clone())
@@ -1157,13 +1314,13 @@ impl Workbench {
             _ => (),
         }
     }
-    pub(crate) fn can_edit(&self, at: &Address, cmd: EditCommand) -> bool {
+    pub(crate) fn can_edit(&self, at: &Address, cmd: EditCommand, cx: &App) -> bool {
         if self.composing() {
             return false;
         }
         if let Destination::Document(id) = &at.destination
             && cmd == EditCommand::Copy
-            && !self.reader.query(|ws| ws.selection(id).is_some())
+            && self.reader.read(cx).workspace.selection(id).is_none()
         {
             return false;
         }
@@ -1208,7 +1365,7 @@ impl Workbench {
     pub(crate) fn edit(&mut self, at: &Address, cmd: EditCommand, cx: &mut Context<Self>) {
         self.popup = None;
         cx.notify();
-        if !self.can_edit(at, cmd) {
+        if !self.can_edit(at, cmd, cx) {
             return;
         }
         if cmd == EditCommand::Paste && self.navigating {
@@ -1230,10 +1387,11 @@ impl Workbench {
             }
             Destination::Document(id) => {
                 if cmd == EditCommand::SelectAll {
-                    self.reader.update(|ws| ws.select_all(id));
+                    self.reader
+                        .update(cx, |pane, cx| pane.change(cx, |ws| ws.select_all(id)));
                 }
                 if cmd == EditCommand::Copy
-                    && let Some(text) = self.reader.query(|ws| ws.selection(id).map(str::to_owned))
+                    && let Some(text) = self.reader.read(cx).workspace.selection(id)
                 {
                     cx.write_to_clipboard(ClipboardItem::new_string(text.to_owned()));
                 }
@@ -1281,8 +1439,9 @@ impl Workbench {
     }
     fn search(&mut self, step: isize, cx: &mut Context<Self>) {
         if let Editor::Find { field, document } = &self.editor {
-            self.reader
-                .update(|ws| ws.find(document, field.text(), step));
+            self.reader.update(cx, |pane, cx| {
+                pane.change(cx, |ws| ws.find(document, field.text(), step))
+            });
         }
         cx.notify();
     }
@@ -1300,7 +1459,7 @@ impl Workbench {
             );
         }
         if outcome == Outcome::Changed {
-            self.note_changed();
+            self.note_changed(cx);
         }
         self.search(0, cx);
     }
@@ -1406,7 +1565,7 @@ impl Workbench {
             cx.notify();
         } else if key == "escape" && self.layer() == Layer::Confirm {
             self.keep_open(window, cx);
-        } else if key == "escape" && self.dismiss_diagram() {
+        } else if key == "escape" && self.dismiss_diagram(cx) {
             self.focus.focus(window, cx);
             cx.notify();
         } else if key == "escape" && control {
@@ -1465,11 +1624,14 @@ impl Workbench {
                 },
             }
         } else if self.keyboard == Keyboard::Gallery {
-        } else if self.reader.query(|ws| ws.reading().is_some()) {
+        } else if let Some(id) = self.keyboard.document() {
             match key {
-                "escape" => self.reader.update(|ws| ws.blur()),
-                "pageup" => self.reader.update(|ws| ws.page(-1.)),
-                "pagedown" => self.reader.update(|ws| ws.page(1.)),
+                "escape" => self.leave_document(cx),
+                "pageup" | "pagedown" => {
+                    let direction = if key == "pageup" { -1. } else { 1. };
+                    self.reader
+                        .update(cx, |pane, cx| pane.change(cx, |ws| ws.page(id, direction)));
+                }
                 _ => (),
             }
             cx.notify();

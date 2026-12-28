@@ -1,12 +1,9 @@
 use super::*;
 use crate::{
-    answers::{Answers, Notice},
+    answers::Answers,
     artifacts::{Answer, Artifact, Item, Kind, Screen},
-    field::{Editor, Field},
-    session::Review,
     terminal::Target,
 };
-use gpui::ClipboardItem;
 
 #[derive(Default)]
 pub(super) struct Reading {
@@ -93,8 +90,6 @@ pub(crate) enum Op {
     Full(usize),
     Source(usize),
 }
-
-type Key = (String, String);
 
 impl Reader {
     pub(super) fn structured(&self) -> Option<Kind> {
@@ -194,58 +189,30 @@ impl Reader {
     }
 }
 
-impl Workbench {
-    fn answer_key(&self, doc: &Document) -> Key {
-        (self.view.chrome.slug.clone(), doc.source.clone())
-    }
-    pub(crate) fn edits(&self, doc: &Document) -> Option<&Answers> {
-        self.answers.get(&self.answer_key(doc))
-    }
-    pub(super) fn local(&self, doc: &Document, item: &Item) -> Answer {
-        self.edits(doc)
+/// What a review rule needs from outside the reader. A drawing passes the pushed values and an
+/// activation passes the live ones.
+pub(crate) struct Scope<'a> {
+    pub selected: Option<&'a str>,
+    pub connected: bool,
+    pub instance: &'a str,
+    pub edits: Option<&'a Answers>,
+    pub target: Result<&'a Target, &'static str>,
+}
+
+impl<'a> Scope<'a> {
+    pub fn local(&self, doc: &Document, item: &Item) -> Answer {
+        self.edits
             .and_then(|e| e.drafts.get(&item.key))
-            .filter(|d| d.current(&self.view.instance, doc))
+            .filter(|d| d.current(self.instance, doc))
             .map_or_else(|| item.saved.clone(), |d| d.answer.clone())
     }
-    pub(crate) fn note_changed(&mut self) {
-        let Editor::Note {
-            field,
-            document,
-            key,
-            ..
-        } = &self.editor
-        else {
-            return;
-        };
-        if field.composing() {
-            return;
-        }
-        self.reader.workspace.borrow_mut().cancel_advance();
-        let workspace = self.reader.workspace.borrow();
-        let Some(r) = workspace.readers.get(document) else {
-            return;
-        };
-        let d = &r.source.doc;
-        let Some(item) = r.source.artifact.item(key) else {
-            return;
-        };
-        let mut answer = self
-            .edits(d)
-            .and_then(|e| e.drafts.get(key))
-            .map_or_else(|| item.saved.clone(), |d| d.answer.clone());
-        answer.note = field.text().to_owned();
-        self.answers.entry(self.answer_key(d)).or_default().edit(
-            &self.view.instance,
-            d,
-            item,
-            answer,
-        );
-    }
-    pub(super) fn send_status(&self, reader: &Reader) -> Result<&Target, &'static str> {
-        let doc = &reader.source.doc;
-        let a = &reader.source.artifact;
-        let edits = self.edits(doc);
-        if let Some(edits) = edits
+}
+
+impl Reader {
+    pub(super) fn send_status<'a>(&self, scope: &Scope<'a>) -> Result<&'a Target, &'static str> {
+        let doc = &self.source.doc;
+        let a = &self.source.artifact;
+        if let Some(edits) = scope.edits
             && (edits.pending() || !edits.drafts.is_empty())
         {
             return Err(edits.message.unwrap_or(if edits.retryable() {
@@ -261,8 +228,11 @@ impl Workbench {
                 _ => "Nothing new to tell it",
             });
         }
-        let target = self.view.send_target()?;
-        if edits.is_some_and(|e| e.unchanged(&self.view.instance, &target.lifetime, doc, a)) {
+        let target = scope.target?;
+        if scope
+            .edits
+            .is_some_and(|e| e.unchanged(scope.instance, &target.lifetime, doc, a))
+        {
             return Err(if a.kind == Some(Kind::Todo) {
                 "Nothing new to tell it"
             } else {
@@ -272,408 +242,161 @@ impl Workbench {
         Ok(target)
     }
 
-    pub(crate) fn blur_note(&mut self, cx: &mut Context<Self>) {
-        let Editor::Note { document, key, .. } = &self.editor else {
-            return;
-        };
-        let workspace = self.reader.workspace.borrow();
-        let Some(reader) = workspace.readers.get(document) else {
-            return;
-        };
-        let d = &reader.source.doc;
-        let scope = self.answer_key(d);
-        let Some(edits) = self.answers.get_mut(&scope) else {
-            return;
-        };
-        if !edits.drafts.contains_key(key) {
-            return;
-        }
-        edits.commit(key);
-        drop(workspace);
-        self.flush(&document.clone(), cx);
-    }
-
-    fn flush(&mut self, id: &str, cx: &mut Context<Self>) {
-        let workspace = self.reader.workspace.borrow();
-        let Some(r) = workspace.readers.get(id) else {
-            return;
-        };
-        let d = &r.source.doc;
-        let key = self.answer_key(d);
-        let Some(edits) = self.answers.get_mut(&key) else {
-            return;
-        };
-        if self.view.selected_tab() != Some(id)
-            || !matches!(self.view.status, crate::session::State::Connected)
-            || self.switching.is_some()
-        {
-            if !edits.drafts.is_empty() && !edits.pending() {
-                edits.failed();
-            }
-            return;
-        }
-        if let Some(text) = edits.begin(
-            &self.view.instance,
-            d,
-            &r.source.artifact,
-            self.view
-                .completed_saves
-                .get(id)
-                .copied()
-                .unwrap_or_default(),
-        ) {
-            drop(workspace);
-            self.submit(id, Review::Save(text), cx);
-        }
-    }
-
-    pub(crate) fn sync_answers(&mut self, cx: &mut Context<Self>) {
-        for r in self.reader.workspace.borrow().readers.values() {
-            if r.source.artifact.kind == Some(Kind::Todo) {
-                self.answers
-                    .entry(self.answer_key(&r.source.doc))
-                    .or_default()
-                    .initial_tasks(&r.source.artifact);
-            }
-        }
-        let pending: Vec<_> = self
-            .answers
-            .iter()
-            .filter(|(_, e)| e.pending())
-            .map(|(k, _)| k.clone())
-            .collect();
-        for key in pending {
-            self.settle(&key, cx);
-        }
-    }
-
-    fn settle(&mut self, key: &Key, cx: &mut Context<Self>) {
-        let current = self.view.documents.iter().find(|(_, d)| {
-            self.view.chrome.slug == key.0
-                && d.source == key.1
-                && matches!(self.view.status, crate::session::State::Connected)
-        });
-        let edits = self.answers.get_mut(key).unwrap();
-        let completed = current
-            .and_then(|(id, _)| self.view.completed_saves.get(id))
-            .copied()
-            .unwrap_or_default();
-        let saved = edits.reconcile(&self.view.instance, current.map(|(_, d)| d), completed);
-        if !saved {
-            return;
-        }
-        let id = current.unwrap().0.clone();
-        if !edits.drafts.is_empty() {
-            self.flush(&id, cx);
-        } else if self.view.selected_tab() == Some(&id)
-            && !self.searching()
-            && self.switching.is_none()
-            && let Some(reader) = self.reader.workspace.borrow_mut().readers.get_mut(&id)
-        {
-            reader.after_save();
-        }
-    }
-
-    pub(crate) fn review_enabled(&self, id: &str, hash: &str, op: &Op) -> bool {
-        let workspace = self.reader.workspace.borrow();
-        let Some(r) = workspace.readers.get(id) else {
-            return false;
-        };
-        let d = &r.source.doc;
-        if self.view.selected_tab() != Some(id) || d.hash != hash {
+    fn review_enabled(&self, scope: &Scope, hash: &str, op: &Op) -> bool {
+        let d = &self.source.doc;
+        let a = &self.source.artifact;
+        if d.hash != hash {
             return false;
         }
-        let e = self.edits(d);
+        let e = scope.edits;
         let pending = e.is_some_and(Answers::pending);
-        let conflict = e
-            .and_then(|e| e.conflicts(&self.view.instance, d, &r.source.artifact))
-            .is_some();
+        let conflict = e.and_then(|e| e.conflicts(scope.instance, d, a));
         let dirty = e.is_some_and(|e| !e.drafts.is_empty());
         match op {
-            Op::Save => {
-                matches!(self.view.status, crate::session::State::Connected)
-                    && dirty
-                    && !pending
-                    && !conflict
-            }
+            Op::Save => scope.connected && dirty && !pending && conflict.is_none(),
             Op::Send(target) => self
-                .send_status(r)
+                .send_status(scope)
                 .is_ok_and(|ready| Some(ready) == target.as_ref()),
             Op::Note | Op::Pick(_) => {
-                !conflict && r.item().is_some() && !r.review.list && !r.review.plain
+                conflict.is_none()
+                    && self.item().is_some()
+                    && !self.review.list
+                    && !self.review.plain
             }
             Op::Discard(key) | Op::CopyDraft(key) | Op::Reapply(key) => {
                 !pending
-                    && e.and_then(|e| e.conflicts(&self.view.instance, d, &r.source.artifact))
-                        .is_some_and(|(current, draft)| {
-                            current == key
-                                && (!matches!(op, Op::Reapply(_))
-                                    || r.source
-                                        .artifact
-                                        .item(key)
-                                        .is_some_and(|item| draft.compatible(item)))
-                        })
+                    && conflict.is_some_and(|(current, draft)| {
+                        current == key
+                            && (!matches!(op, Op::Reapply(_))
+                                || a.item(key).is_some_and(|item| draft.compatible(item)))
+                    })
             }
-            Op::Jump(i) => *i < r.source.artifact.items.len(),
-            Op::At(i) => {
-                *i < r
-                    .source
-                    .artifact
-                    .items
-                    .len()
-                    .max(r.source.artifact.sections.len())
-                    .max(r.source.artifact.screens.len())
-            }
+            Op::Jump(i) => *i < a.items.len(),
+            Op::At(i) => *i < a.items.len().max(a.sections.len()).max(a.screens.len()),
             _ => true,
         }
     }
-    pub(crate) fn review_action(
-        &mut self,
-        id: String,
-        op: Op,
-        window: &mut gpui::Window,
-        cx: &mut Context<Self>,
-    ) {
-        let (source, index, following) = self.reader.query(|ws| {
-            let r = &ws.readers[&id];
-            (r.source.clone(), r.review.index, r.progress())
-        });
-        let d = &source.doc;
-        let key = self.answer_key(d);
-        if let Op::CopyTask(line, text) = op {
-            self.copy_with_feedback(text, Copied::Task(id, line), cx);
-            return;
-        }
-        if let Op::CopyDraft(ref k) = op {
-            cx.write_to_clipboard(ClipboardItem::new_string(
-                self.answers[&key].drafts[k].copy(),
-            ));
-            return;
-        }
-        if let Op::Send(Some(target)) = op {
-            self.confirm_action(
-                crate::tabs::Decision::Send {
-                    id,
-                    source: d.source.clone(),
-                    hash: d.hash.clone(),
-                    target,
-                },
-                cx,
-            );
-            return;
-        }
-        if !matches!(op, Op::Pick(_)) {
-            self.dismiss(cx);
-        }
-        if !matches!(op, Op::Save) {
-            self.reader
-                .workspace
-                .borrow_mut()
-                .readers
-                .get_mut(&id)
-                .unwrap()
-                .review
-                .advance = None;
-        }
-        self.reader.workspace.borrow_mut().focus(id.clone());
+
+    fn turn_to(&mut self, op: Op) {
         match op {
-            Op::Pick(_) | Op::Note => {
-                let Some(item) = source.artifact.items.get(index) else {
-                    return;
-                };
-                let mut value = self.local(d, item);
-                if let Op::Pick(choice) = op {
-                    if !item.accepts(&choice) {
-                        return;
-                    }
-                    value.choice =
-                        if choice == value.choice && source.artifact.kind != Some(Kind::Todo) {
-                            String::new()
-                        } else {
-                            choice
-                        };
-                    if !value.choice.is_empty() && value.choice != "open" {
-                        self.reader
-                            .workspace
-                            .borrow_mut()
-                            .readers
-                            .get_mut(&id)
-                            .unwrap()
-                            .review
-                            .advance = Some(item.key.clone());
-                    }
-                    let edits = self.answers.entry(key).or_default();
-                    edits.edit(&self.view.instance, d, item, value);
-                    edits.commit(&item.key);
-                    self.dismiss(cx);
-                    self.flush(&id, cx);
-                } else {
-                    self.transition(
-                        Editor::Note {
-                            document: id,
-                            key: item.key.clone(),
-                            field: crate::text_input::Input::embedded(
-                                &self.focus,
-                                Field::note(value.note),
-                            ),
-                        },
-                        cx,
-                    );
+            Op::At(i) => self.turn(i),
+            Op::Reasons => self.review.reasons = !self.review.reasons,
+            Op::All(open) => {
+                self.review.expanded.clear();
+                if open {
+                    self.review
+                        .expanded
+                        .extend(0..self.source.artifact.sections.len());
                 }
             }
-            Op::CopyDraft(_) | Op::Send(_) => (),
-            Op::Discard(k) => {
-                let edits = self.answers.get_mut(&key).unwrap();
-                edits.drafts.remove(&k);
-                edits.message = None;
-                self.flush(&id, cx);
+            Op::Follow => {
+                let track = !self.review.follow;
+                if track && let Some(n) = self.progress() {
+                    self.turn(n);
+                }
+                self.review.follow = track;
             }
-            Op::Reapply(k) => {
-                if let Some((i, item)) = source
-                    .artifact
-                    .items
-                    .iter()
-                    .enumerate()
-                    .find(|(_, item)| item.key == k)
+            Op::List => {
+                if self.source.artifact.kind == Some(Kind::Spec)
+                    && !self.review.list
+                    && let Some(q) = self.item()
                 {
-                    self.answers
-                        .entry(key)
-                        .or_default()
-                        .reapply(&self.view.instance, d, item);
-                    self.reader
-                        .workspace
-                        .borrow_mut()
-                        .readers
-                        .get_mut(&id)
-                        .unwrap()
-                        .turn(i);
-                    self.flush(&id, cx);
+                    self.review.returning = Some((q.key.clone(), q.title.clone()));
                 }
+                self.review.list = true;
+                self.review.follow = false;
+                self.reveal(0);
             }
-            Op::Save => {
-                self.answers.get_mut(&key).unwrap().retry();
-                self.flush(&id, cx);
-            }
-            op => {
-                let mut workspace = self.reader.workspace.borrow_mut();
-                let r = workspace.readers.get_mut(&id).unwrap();
-                let kind = source.artifact.kind;
-                let close = match op {
-                    Op::List => kind == Some(Kind::Audit),
-                    Op::At(i) => kind == Some(Kind::Todo) && i == index && !r.review.collapsed,
-                    _ => false,
-                };
-                if close || matches!(op, Op::Jump(_)) {
-                    if let Op::Jump(i) = op {
-                        r.turn(i);
-                    } else {
-                        r.return_to_group();
-                    }
-                    let focus = cx.focus_handle().tab_stop(true);
-                    focus.focus(window, cx);
-                    self.navigating = true;
-                    r.review.focus = Some(focus);
+            Op::Plain(plain) => {
+                if self.review.plain == plain {
                     return;
                 }
-                match op {
-                    Op::At(i) => r.turn(i),
-                    Op::Reasons => r.review.reasons = !r.review.reasons,
-                    Op::All(open) => {
-                        r.review.expanded.clear();
-                        if open {
-                            r.review.expanded.extend(0..source.artifact.sections.len());
-                        }
-                    }
-                    Op::Follow => {
-                        let track = !r.review.follow;
-                        if track && let Some(n) = following {
-                            r.turn(n);
-                        }
-                        r.review.follow = track;
-                    }
-                    Op::List => {
-                        if source.artifact.kind == Some(Kind::Spec)
-                            && !r.review.list
-                            && let Some(q) = r.item()
-                        {
-                            r.review.returning = Some((q.key.clone(), q.title.clone()));
-                        }
-                        r.review.list = true;
-                        r.review.follow = false;
-                        r.reveal(0);
-                    }
-                    Op::Plain(plain) => {
-                        if r.review.plain == plain {
-                            return;
-                        }
-                        r.review.follow = false;
-                        r.review.plain = plain;
-                        r.review.automatic = false;
-                        let here = r.scroll.logical_scroll_top();
-                        if let Some(offset) = r.review.position.replace(here) {
-                            r.scroll.scroll_to(offset);
-                        } else {
-                            r.reveal(0);
-                        }
-                    }
-                    _ => r.diagram_action(op),
+                self.review.follow = false;
+                self.review.plain = plain;
+                self.review.automatic = false;
+                let here = self.scroll.logical_scroll_top();
+                if let Some(offset) = self.review.position.replace(here) {
+                    self.scroll.scroll_to(offset);
+                } else {
+                    self.reveal(0);
                 }
-                r.scroll.remeasure();
             }
+            _ => self.diagram_action(op),
+        }
+        self.scroll.remeasure();
+    }
+}
+
+impl Workspace {
+    /// Whether a control on document `id` may act. Drawing and activation both ask here.
+    pub fn enabled(&self, scope: &Scope, intent: &Intent) -> bool {
+        scope.connected
+            && match intent {
+                Intent::Review(id, hash, op) => self.review_enabled(scope, id, hash, op),
+                Intent::Search(id, _) => {
+                    self.readers.get(id).is_some_and(|r| !r.matches.is_empty())
+                }
+                _ => true,
+            }
+    }
+    pub fn review_enabled(&self, scope: &Scope, id: &str, hash: &str, op: &Op) -> bool {
+        scope.selected == Some(id)
+            && self
+                .readers
+                .get(id)
+                .is_some_and(|r| r.review_enabled(scope, hash, op))
+    }
+    pub fn source(&self, id: &str) -> Option<Rc<Source>> {
+        Some(self.readers.get(id)?.source.clone())
+    }
+    /// The item that document `id` is open at.
+    pub fn index(&self, id: &str) -> usize {
+        self.readers[id].review.index
+    }
+    /// Sources of every to-do list.
+    pub fn tasks(&self) -> impl Iterator<Item = &Rc<Source>> {
+        self.readers
+            .values()
+            .map(|r| &r.source)
+            .filter(|s| s.artifact.kind == Some(Kind::Todo))
+    }
+    /// Sets the item whose saved answer moves the reader on to the next one.
+    pub fn advance(&mut self, id: &str, key: Option<String>) {
+        if let Some(r) = self.readers.get_mut(id) {
+            r.review.advance = key;
         }
     }
-    pub(crate) fn submit(&mut self, id: &str, review: Review, cx: &mut Context<Self>) {
-        let d = &self.view.documents[id];
-        let key = self.answer_key(d);
-        let edits = self.answers.entry(key.clone()).or_default();
-        let notice = match &review {
-            Review::Send(target) => {
-                edits.sending = true;
-                edits.message = Some("Sending…");
-                Some((
-                    target.lifetime.clone(),
-                    Notice::new(
-                        d,
-                        &self.reader.workspace.borrow().readers[id].source.artifact,
-                    ),
-                ))
+    pub fn after_save(&mut self, id: &str) {
+        if let Some(r) = self.readers.get_mut(id) {
+            r.after_save();
+        }
+    }
+    pub fn turn(&mut self, id: &str, index: usize) {
+        if let Some(r) = self.readers.get_mut(id) {
+            r.turn(index);
+        }
+    }
+    /// Moves around a document. Returns `focus` if a control that takes it replaced the one used.
+    pub fn navigate(
+        &mut self,
+        id: &str,
+        op: Op,
+        focus: gpui::FocusHandle,
+    ) -> Option<gpui::FocusHandle> {
+        let r = self.readers.get_mut(id)?;
+        let kind = r.source.artifact.kind;
+        match op {
+            Op::Jump(i) => r.turn(i),
+            Op::List if kind == Some(Kind::Audit) => r.return_to_group(),
+            Op::At(i) if kind == Some(Kind::Todo) && i == r.review.index && !r.review.collapsed => {
+                r.return_to_group()
             }
-            Review::Save(_) => None,
-        };
-        let receive = self.commands.review(&self.view, id, review);
-        let instance = self.view.instance.clone();
-        let id = id.to_owned();
-        cx.spawn(async move |this, cx| {
-            let result = receive.await;
-            let _ = this.update(cx, |this, cx| {
-                let edits = this.answers.get_mut(&key).unwrap();
-                if let Some((lifetime, notice)) = notice {
-                    edits.sending = false;
-                    if matches!(result, Ok(Ok(None))) {
-                        edits.sent(instance.clone(), lifetime, notice);
-                        edits.message = None;
-                    } else {
-                        edits.message = Some("Send unconfirmed. Check the conversation.");
-                    }
-                    if this.view.chrome.slug == key.0
-                        && this.view.instance == instance
-                        && this
-                            .view
-                            .documents
-                            .get(&id)
-                            .is_some_and(|d| d.source == key.1)
-                    {
-                        this.flush(&id, cx);
-                    }
-                } else if let Ok(Ok(Some(hash))) = result {
-                    edits.acknowledge(hash);
-                    this.settle(&key, cx);
-                } else {
-                    edits.failed();
-                }
-                cx.notify();
-            });
-        })
-        .detach();
+            op => {
+                r.turn_to(op);
+                return None;
+            }
+        }
+        r.review.focus = Some(focus.clone());
+        Some(focus)
     }
 }

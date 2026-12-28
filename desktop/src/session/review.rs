@@ -208,6 +208,9 @@ pub(super) fn send(
 mod tests {
     use super::*;
     use crate::{
+        commands::Intent,
+        document::Op,
+        pane::{Event, Stamp},
         session::{Command, Mode, State, channels},
         window::Workbench,
     };
@@ -417,6 +420,53 @@ mod tests {
         let (_, text) = w.save().unwrap();
         assert!(text.contains("Next — n"));
         assert!(w.save().is_none());
+    }
+
+    #[gpui::test]
+    fn a_decision_delivered_after_its_document_changed_saves_nothing(cx: &mut TestAppContext) {
+        for replaced in [true, false] {
+            let mut w = ReviewWindow::open(cx);
+            let mut next = w.updates.borrow().clone();
+            let doc = Arc::make_mut(&mut next).documents.get_mut("work").unwrap();
+            Arc::make_mut(doc).hash = "new".into();
+            w.cx.update(|_, cx| {
+                let reader = w.root.read(cx).reader.clone();
+                let press = Event::Press {
+                    stamp: Stamp::new(&w.root.read(cx).view),
+                    editor: Some(w.root.read(cx).editor_generation),
+                    intent: Intent::Review("work".into(), "old".into(), Op::Pick("done".into())),
+                    keyboard: false,
+                };
+                reader.update(cx, |_, cx| cx.emit(press));
+                if replaced {
+                    w.root.update(cx, |w, cx| w.receive(next, cx));
+                }
+            });
+            assert_eq!(w.save().is_none(), replaced);
+        }
+    }
+
+    #[gpui::test]
+    fn a_viewport_report_refused_by_a_full_queue_is_sent_after_the_next_snapshot(
+        cx: &mut TestAppContext,
+    ) {
+        let mut w = ReviewWindow::open(cx);
+        assert!(!w.visible_lines().is_empty());
+        w.root.read_with(
+            w.cx,
+            |w, _| {
+                while w.commands.send(&w.view, Action::NewShell) {}
+            },
+        );
+        w.push("longer", &format!("{TASKS}- [ ] Last\n"));
+        while let Ok(command) = w.sent.try_recv() {
+            assert!(matches!(command.action, Action::NewShell));
+        }
+        w.updates
+            .send_modify(|v| Arc::make_mut(v).chrome.branch = "other".into());
+        w.cx.run_until_parked();
+        let report = w.sent.try_recv().unwrap();
+        assert!(matches!(report.action, Action::Viewport(..)));
     }
 
     #[gpui::test]

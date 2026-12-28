@@ -7,7 +7,7 @@ use gpui::{FontStyle, FontWeight, HighlightStyle};
 use pulldown_cmark::{CodeBlockKind, Event, Options, Parser, Tag, TagEnd};
 use std::ops::Range;
 
-pub(crate) use render::{Marks, Page};
+pub(crate) use render::{Marks, Page, Sheet, page_row};
 
 #[derive(Default)]
 pub(crate) struct Block {

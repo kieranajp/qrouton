@@ -1,5 +1,5 @@
 mod diff;
-use crate::markdown::{Block, Marks, Page};
+use crate::markdown::{Block, Marks, Page, Sheet, page_row};
 pub(crate) use diff::Patch;
 mod controls;
 pub use controls::{answer_option, finding_row, task_row};
@@ -11,19 +11,22 @@ mod screens;
 mod viewport;
 use crate::artifacts::{Artifact, Screen};
 use crate::{
-    commands::{Copied, Intent, Popup},
-    session::View,
+    answers::Answers,
+    commands::{Copied, Intent},
+    field::{DrawnField, Register},
+    pane::{Controls, Draws, Event, Gesture, LinkTargets, MenuTarget, Sink, redraw, sink},
+    session::{State, View},
     strings,
+    terminal::Target,
     theme::*,
     ui::{self, ActionIcon, Button, Control},
-    window::Workbench,
 };
 use gpui::{
-    Context, Div, FontWeight, ListAlignment, ListOffset, ListState, MouseButton, Role, div, list,
-    prelude::*, px, rgb,
+    Context, Div, EventEmitter, FontWeight, ListAlignment, ListOffset, ListState, MouseButton,
+    Role, div, list, prelude::*, px, rgb,
 };
 use qrouton_rpc::v1::Document;
-pub(crate) use review::Op;
+pub(crate) use review::{Op, Scope};
 use std::{cell::Cell, collections::HashMap, ops::Range, rc::Rc, sync::Arc};
 
 #[derive(Clone, Copy, PartialEq)]
@@ -43,10 +46,10 @@ struct Line {
     style: Style,
     numbers: Option<(Option<usize>, Option<usize>)>,
 }
-struct Source {
-    doc: Arc<Document>,
+pub(crate) struct Source {
+    pub doc: Arc<Document>,
     lines: Vec<Line>,
-    artifact: Artifact,
+    pub artifact: Artifact,
     blocks: Vec<Block>,
     decision_details: Vec<String>,
     decision_count: usize,
@@ -450,66 +453,246 @@ impl Reader {
     }
 }
 
-pub(crate) struct ReaderController {
-    pub view: gpui::Entity<DocumentPane>,
-    workspace: Rc<std::cell::RefCell<Workspace>>,
+/// The editor that is open in a document.
+#[derive(Clone, PartialEq)]
+pub(crate) struct Editing {
+    pub document: String,
+    /// Whether it edits a note. Otherwise it is Find.
+    pub note: bool,
+    pub field: DrawnField,
+    pub blocked: bool,
+}
+
+/// Answers are equal only when they are the same copy, since every write makes a new one.
+#[derive(Clone)]
+pub(crate) struct Edits(pub Arc<Answers>);
+
+impl PartialEq for Edits {
+    fn eq(&self, other: &Self) -> bool {
+        Arc::ptr_eq(&self.0, &other.0)
+    }
+}
+
+#[derive(Clone, PartialEq)]
+pub(crate) struct Inputs {
+    pub controls: Controls,
+    pub width: f32,
+    pub selected: Option<String>,
+    /// The document kept for comparison, which shows only while `comparing`.
+    pub companion: Option<String>,
+    pub comparing: bool,
+    pub copied: Option<Copied>,
+    pub editing: Option<Editing>,
+    /// Drafts for the selected document.
+    pub edits: Option<Edits>,
+    pub target: Result<Target, &'static str>,
+}
+
+#[derive(PartialEq)]
+struct Name {
+    icon: ui::TabIcon,
+    full: String,
+    label: String,
+}
+
+/// The part of the snapshot the reader draws besides its documents.
+#[derive(Default, PartialEq)]
+struct Shown {
+    connected: bool,
+    slug: String,
+    instance: String,
+    names: HashMap<String, Name>,
+    errors: HashMap<String, String>,
+    /// The current request for each document's diagrams, and whether it failed.
+    diagrams: HashMap<String, (u32, bool)>,
+    links: Arc<LinkTargets>,
+}
+
+impl Shown {
+    fn new(view: &View, companion: Option<&str>, links: &Arc<LinkTargets>) -> Self {
+        let ids = || view.selected_tab().into_iter().chain(companion);
+        let name = |id: &str| {
+            let tab = view.surfaces.tabs.iter().find(|t| t.id == id)?;
+            let name = crate::tabs::tab_name(view, tab);
+            let label = tab.label.clone();
+            Some((
+                id.to_owned(),
+                Name {
+                    icon: name.icon,
+                    full: name.full,
+                    label,
+                },
+            ))
+        };
+        let error = |id: &str| Some((id.to_owned(), view.document_errors.get(id)?.clone()));
+        Self {
+            connected: matches!(view.status, State::Connected),
+            slug: view.chrome.slug.clone(),
+            instance: view.instance.clone(),
+            names: ids().filter_map(name).collect(),
+            errors: ids().filter_map(error).collect(),
+            diagrams: view
+                .diagrams
+                .iter()
+                .map(|(id, d)| (id.clone(), (d.request, d.failed)))
+                .collect(),
+            links: links.clone(),
+        }
+    }
 }
 
 pub(crate) struct DocumentPane {
-    owner: gpui::WeakEntity<Workbench>,
-    workspace: Rc<std::cell::RefCell<Workspace>>,
+    /// Use `change` for anything the reader draws.
+    pub workspace: Workspace,
+    inputs: Inputs,
+    shown: Shown,
+    register: Register,
+    draws: Draws,
 }
 
-impl ReaderController {
-    pub fn new(cx: &mut Context<Workbench>) -> Self {
-        let main = cx.entity();
-        let workspace = Rc::new(std::cell::RefCell::new(Workspace::default()));
-        let view = cx.new(|cx: &mut Context<DocumentPane>| {
-            cx.observe(&main, |_, window, cx| {
-                if window.read(cx).view.selected_kind() == "document" {
-                    cx.notify();
-                }
-            })
-            .detach();
-            DocumentPane {
-                owner: main.downgrade(),
-                workspace: workspace.clone(),
-            }
-        });
-        Self { view, workspace }
+impl EventEmitter<Event> for DocumentPane {}
+
+impl DocumentPane {
+    pub fn new(draws: Draws, register: Register, cx: &mut Context<Self>) -> Self {
+        Self {
+            workspace: Workspace::default(),
+            inputs: Inputs {
+                controls: Controls {
+                    sink: sink(cx),
+                    ..Default::default()
+                },
+                width: 0.,
+                selected: None,
+                companion: None,
+                comparing: false,
+                copied: None,
+                editing: None,
+                edits: None,
+                target: Err(""),
+            },
+            shown: Shown::default(),
+            register,
+            draws,
+        }
+    }
+    pub fn sink(&self) -> Sink {
+        self.inputs.controls.sink.clone()
+    }
+    /// `drawing` says the window is mid-draw, when GPUI ignores a notify.
+    pub fn accept(&mut self, next: Inputs, drawing: bool, cx: &mut Context<Self>) {
+        if self.inputs == next {
+            return;
+        }
+        let previous = std::mem::replace(&mut self.inputs, next);
+        let resized = Inputs {
+            width: self.inputs.width,
+            ..previous
+        };
+        redraw(drawing, self.inputs == resized, cx);
+    }
+    /// Takes a new snapshot. `companion` is the document kept for comparison.
+    pub fn sync(
+        &mut self,
+        view: &View,
+        companion: Option<&str>,
+        links: &Arc<LinkTargets>,
+        cx: &mut Context<Self>,
+    ) {
+        let shown = Shown::new(view, companion, links);
+        let changed = self.workspace.sync(view, companion);
+        if changed || self.shown != shown {
+            self.shown = shown;
+            cx.notify();
+        }
+    }
+    pub fn reset(&mut self, cx: &mut Context<Self>) {
+        self.workspace = Workspace::default();
+        cx.notify();
+    }
+    /// Changes something the reader draws.
+    pub fn change<T>(
+        &mut self,
+        cx: &mut Context<Self>,
+        action: impl FnOnce(&mut Workspace) -> T,
+    ) -> T {
+        cx.notify();
+        action(&mut self.workspace)
     }
 
-    pub fn query<T>(&self, action: impl FnOnce(&Workspace) -> T) -> T {
-        action(&self.workspace.borrow())
+    fn selected(&self, id: &str) -> bool {
+        self.inputs.selected.as_deref() == Some(id)
     }
-    pub fn update<T>(&self, action: impl FnOnce(&mut Workspace) -> T) -> T {
-        action(&mut self.workspace.borrow_mut())
+    fn comparison(&self) -> Option<&str> {
+        self.inputs
+            .companion
+            .as_deref()
+            .filter(|_| self.inputs.comparing)
+    }
+    fn shows(&self, id: &str) -> bool {
+        self.selected(id) || self.comparison() == Some(id)
+    }
+    fn editing(&self, id: &str) -> Option<&Editing> {
+        self.inputs.editing.as_ref().filter(|e| e.document == id)
+    }
+    fn scope(&self) -> Scope<'_> {
+        Scope {
+            selected: self.inputs.selected.as_deref(),
+            connected: self.shown.connected,
+            instance: &self.shown.instance,
+            edits: self.inputs.edits.as_ref().map(|edits| &*edits.0),
+            target: self.inputs.target.as_ref().map_err(|reason| *reason),
+        }
+    }
+    fn bind(&self, control: Control, intent: Intent) -> ui::Action {
+        let enabled = self.workspace.enabled(&self.scope(), &intent);
+        self.inputs.controls.bind(control, intent, enabled)
+    }
+    fn page_row(
+        &self,
+        id: &str,
+        i: usize,
+        block: &Block,
+        line: Div,
+        marks: Marks,
+        cx: &Context<Self>,
+    ) -> gpui::AnyElement {
+        let doc = &self.workspace.readers[id].source.doc;
+        let sheet = Sheet {
+            controls: &self.inputs.controls,
+            links: &self.shown.links,
+            source: &doc.source,
+            copied: self.inputs.copied.as_ref(),
+            interactive: true,
+            connected: self.shown.connected,
+        };
+        let page = Page::Document(id.to_owned(), doc.hash.clone());
+        page_row(&sheet, page, i, block, line, marks, &|el, cell, layout| {
+            (
+                self.selectable(el, id, cell, layout, cx),
+                self.reveal_match(id, cell, layout),
+            )
+        })
     }
 }
 
 impl Render for DocumentPane {
     fn render(&mut self, _: &mut gpui::Window, cx: &mut Context<Self>) -> impl IntoElement {
-        self.owner
-            .update(cx, |main, cx| {
-                let mut docs = div().flex().size_full().min_h_0().min_w_0();
-                let workspace = self.workspace.borrow();
-                workspace.measurement.begin();
-                let comparison = workspace.comparison(&main.view);
-                if let Some(id) = comparison {
-                    docs = docs
-                        .child(main.document(id, true, cx))
-                        .child(div().w(units(1.)).bg(rgb(LINE)));
-                }
-                if let Some(selected) = main.view.selected_tab() {
-                    docs = docs.child(main.document(
-                        selected,
-                        comparison.is_some() || main.work_width() < 500.,
-                        cx,
-                    ));
-                }
-                docs
-            })
-            .unwrap_or_else(|_| div())
+        let mut docs = div().flex().size_full().min_h_0().min_w_0();
+        self.workspace.measurement.begin();
+        let comparison = self.comparison();
+        if let Some(id) = comparison {
+            docs = docs
+                .child(self.document(id, true, cx))
+                .child(div().w(units(1.)).bg(rgb(LINE)));
+        }
+        if let Some(selected) = self.inputs.selected.as_deref() {
+            docs = docs.child(self.document(
+                selected,
+                comparison.is_some() || self.inputs.width < 500.,
+                cx,
+            ));
+        }
+        docs
     }
 }
 
@@ -517,10 +700,8 @@ impl Render for DocumentPane {
 pub(crate) struct Workspace {
     measurement: viewport::Measurement,
     readers: HashMap<String, Reader>,
-    companion: Option<String>,
-    reading: Option<String>,
-    dragging: bool,
-    wide: bool,
+    /// The document whose text the pointer is selecting.
+    dragging: Option<String>,
 }
 
 impl Workspace {
@@ -540,82 +721,37 @@ impl Workspace {
         self.readers.len()
     }
 
-    pub fn sync(&mut self, view: &View) {
+    /// Returns whether a document on screen changed or a viewport report needs another paint.
+    fn sync(&mut self, view: &View, companion: Option<&str>) -> bool {
         self.measurement.select(view);
+        let mut changed = self.measurement.owed;
+        let shown = |id: &str| view.selected_tab() == Some(id) || companion == Some(id);
         #[cfg(test)]
         crate::session::burst::count(|c| c.reconciliations += 1);
-        let open = |id: &String| {
-            view.surfaces.tabs.iter().any(|t| {
-                t.kind == "document"
-                    && &t.id == id
-                    && t.format != "assets"
-                    && view.documents.get(id).is_none_or(|d| d.format != "assets")
-            })
-        };
-        self.readers
-            .retain(|id, _| open(id) && view.documents.contains_key(id));
-        if self.companion.as_ref().is_some_and(|id| !open(id)) {
-            self.companion = None;
-        }
+        self.readers.retain(|id, _| {
+            let keep = view.document_tab(id) && view.documents.contains_key(id);
+            changed |= !keep && shown(id);
+            keep
+        });
         for (id, doc) in &view.documents {
             if let Some(reader) = self.readers.get_mut(id) {
+                changed |= shown(id) && !Arc::ptr_eq(&reader.source.doc, doc);
                 reader.refresh(doc.clone());
-            } else if open(id)
-                && (view.selected_tab() == Some(id) || self.companion.as_ref() == Some(id))
-            {
+            } else if view.document_tab(id) && shown(id) {
+                changed = true;
                 self.readers.insert(id.clone(), Reader::new(doc.clone()));
             }
         }
+        changed
     }
-
-    pub fn layout(&mut self, view: &View, wide: bool) {
-        self.wide = wide;
-        if self.reading().is_some_and(|id| !self.visible(view, id)) {
-            self.blur();
+    pub fn begin_drag(&mut self, id: &str, edge: Range<usize>) {
+        if let Some(reader) = self.readers.get_mut(id) {
+            reader.drag_to(edge, true);
+            self.dragging = Some(id.to_owned());
         }
     }
-
-    pub fn visible(&self, view: &View, id: &str) -> bool {
-        self.readers.get(id).is_some_and(Reader::supported)
-            && (view.selected_tab() == Some(id) || self.comparison(view) == Some(id))
-    }
-
-    pub(crate) fn kept(&self, id: &str) -> bool {
-        self.companion.as_deref() == Some(id)
-    }
-
-    pub fn comparison_requested(&self, view: &View) -> bool {
-        self.companion.as_deref().is_some_and(|id| {
-            view.selected_tab()
-                .is_some_and(|current| id != current && self.readers.contains_key(current))
-        })
-    }
-    pub fn comparison(&self, view: &View) -> Option<&str> {
-        self.companion
-            .as_deref()
-            .filter(|_| self.wide && self.comparison_requested(view))
-    }
-
-    fn compare(&mut self, id: &str) {
-        self.companion = (self.companion.as_deref() != Some(id)).then(|| id.to_owned());
-    }
-    pub fn reading(&self) -> Option<&str> {
-        self.reading.as_deref()
-    }
-    pub fn focus(&mut self, id: String) {
-        self.reading = Some(id);
-    }
-    pub fn blur(&mut self) {
-        self.reading = None;
-        self.end_drag();
-    }
     pub fn end_drag(&mut self) {
-        self.dragging = false;
-    }
-    pub fn has_matches(&self, id: &str) -> bool {
-        self.readers
-            .get(id)
-            .is_some_and(|reader| !reader.matches.is_empty())
+        self.dragging = None;
     }
     pub fn find(&mut self, id: &str, query: &str, step: isize) {
         if let Some(reader) = self.readers.get_mut(id) {
@@ -631,12 +767,8 @@ impl Workspace {
             reader.select_all();
         }
     }
-    pub fn page(&mut self, dir: f32) {
-        if let Some(reader) = self
-            .reading
-            .as_ref()
-            .and_then(|id| self.readers.get_mut(id))
-        {
+    pub fn page(&mut self, id: &str, dir: f32) {
+        if let Some(reader) = self.readers.get_mut(id) {
             reader.page(dir);
         }
     }
@@ -662,56 +794,34 @@ fn short_path(path: &str) -> String {
 
 const PATCH_GROW: f32 = 1.3;
 
-impl Workbench {
-    pub fn compare(&mut self, id: &str, cx: &mut Context<Self>) {
-        if self.visible_document(id) {
-            self.reader.workspace.borrow_mut().compare(id);
-            self.reconcile_documents(cx);
-            cx.notify();
-        }
-    }
-
-    pub(crate) fn can_toggle_patch(&self, id: &str) -> bool {
-        self.visible_document(id)
-            && self.editor.finding().is_none()
-            && self
-                .reader
-                .workspace
-                .borrow()
-                .readers
-                .get(id)
-                .is_some_and(|r| {
-                    let source = &r.source;
-                    source.doc.format == "diff" && !source.files.is_empty() && source.doc.line == 0
-                })
-    }
-    pub(crate) fn document(&self, id: &str, compact: bool, cx: &mut Context<Self>) -> Div {
-        self.count_draw(|counts| counts.reader += 1);
-        let workspace = self.reader.workspace.borrow();
-        let Some(reader) = workspace.readers.get(id) else {
-            return div().flex_1().min_w_0().p_4().child(
-                self.view.document_errors.get(id).map_or_else(
+impl DocumentPane {
+    fn document(&self, id: &str, compact: bool, cx: &mut Context<Self>) -> Div {
+        self.draws.count(|counts| counts.reader += 1);
+        let open = self.workspace.readers.get(id).zip(self.shown.names.get(id));
+        let Some((reader, title)) = open else {
+            return div()
+                .flex_1()
+                .min_w_0()
+                .p_4()
+                .child(self.shown.errors.get(id).map_or_else(
                     || "Loading document…".into(),
                     |error| format!("{error} {}", strings::UNSUPPORTED),
-                ),
-            );
+                ));
         };
         let source = reader.source.clone();
         let doc = &source.doc;
         if !reader.supported() {
             return div().flex_1().min_w_0().p_4().child(strings::UNSUPPORTED);
         }
-        let tab = self.view.surfaces.tabs.iter().find(|t| t.id == id).unwrap();
-        let title = crate::tabs::tab_name(&self.view, tab);
         let path = path(doc);
-        let name = if path.is_empty() && tab.label.is_empty() {
+        let name = if path.is_empty() && title.label.is_empty() {
             "Untitled".to_string()
         } else if path.is_empty() {
-            tab.label.clone()
+            title.label.clone()
         } else {
             path.to_owned()
         };
-        let held = self.reader.workspace.borrow().kept(id);
+        let held = self.inputs.companion.as_deref() == Some(id);
         let mut bar = row()
             .id(format!("toolbar-{}\0{}", doc.source, doc.path))
             .flex_none()
@@ -719,22 +829,23 @@ impl Workbench {
             .h(units(READER_HEADER))
             .pt(units(6.))
             .px(units(if compact { 12. } else { READING_MARGIN }));
-        if self.editor.finding() == Some(id) {
+        if let Some(find) = self.editing(id).filter(|e| !e.note) {
             bar = bar.child(ui::find_bar(
-                self.search_box("Find", Some(reader.position()), cx),
+                self.field(find, "Find", Some(reader.position())),
                 |control, action| {
                     let intent = match action {
                         ui::FindAction::Previous => Intent::Search(id.into(), -1),
                         ui::FindAction::Next => Intent::Search(id.into(), 1),
                         ui::FindAction::Close => Intent::EndFind(id.into()),
                     };
-                    self.bind(control, intent, cx)
+                    self.bind(control, intent)
                 },
             ));
         } else {
             bar = bar.child(title.icon.render(false));
-            let copied_path = matches!(&self.copied,Some((Copied::Path(target),_)) if target==id);
-            let copied = matches!(&self.copied,Some((Copied::Document(target),_)) if target==id);
+            let copied_path =
+                matches!(&self.inputs.copied,Some(Copied::Path(target)) if target==id);
+            let copied = matches!(&self.inputs.copied,Some(Copied::Document(target)) if target==id);
             let target = id.to_owned();
             bar = bar
                 .child(
@@ -749,20 +860,13 @@ impl Workbench {
                         .on_mouse_down(
                             MouseButton::Right,
                             cx.listener(move |this, e: &gpui::MouseDownEvent, w, cx| {
-                                if this.visible_document(&target)
-                                    && this.popup.is_none()
-                                    && !this.composing()
-                                {
-                                    this.context_menu(
-                                        e.position,
-                                        Popup::Header {
-                                            id: target.clone(),
-                                            split: this.comparing(),
-                                        },
-                                        w,
-                                        cx,
-                                    );
-                                }
+                                // Keeps focus in place until the menu has recorded where to return it.
+                                w.prevent_default();
+                                cx.emit(Event::Menu {
+                                    stamp: this.inputs.controls.stamp.clone(),
+                                    at: e.position,
+                                    on: MenuTarget::Header(target.clone()),
+                                });
                             }),
                         )
                         .child(if path.is_empty() {
@@ -787,7 +891,6 @@ impl Workbench {
                             )
                             .size(ui::KeySize::Small),
                             Intent::CopyPath(id.to_owned(), path.to_owned()),
-                            cx,
                         ),
                     )
                 })
@@ -802,7 +905,6 @@ impl Workbench {
                         )
                         .size(ui::KeySize::Toolbar),
                         Intent::Find(id.to_owned()),
-                        cx,
                     ),
                 )
                 .when(copied, |d| {
@@ -821,21 +923,14 @@ impl Workbench {
             .overflow_hidden()
             .id(format!("document-{id}"))
             .role(Role::Document)
-            .aria_label(title.full)
+            .aria_label(title.full.clone())
             .child(bar);
         let patch = doc.format == "diff";
 
         if patch && !source.files.is_empty() {
             body = body.child(diff::overview(reader, compact));
         }
-        if held
-            && self
-                .reader
-                .workspace
-                .borrow()
-                .comparison(&self.view)
-                .is_none()
-        {
+        if held && !self.inputs.comparing {
             body = body.child(
                 small()
                     .px_4()
@@ -846,14 +941,14 @@ impl Workbench {
 
         let id = id.to_owned();
         let scroll = reader.scroll.clone();
-        let footer = if patch && self.can_toggle_patch(&id) {
-            Some(self.patch_footer(&id, compact, cx))
+        let finding = self.inputs.editing.as_ref().is_some_and(|e| !e.note);
+        let footer = if !finding && self.workspace.foldable(&id) {
+            Some(self.patch_footer(&id, compact))
         } else {
-            self.review_footer(&id, compact, cx)
+            self.review_footer(&id, compact)
         };
         let markdown = doc.format == "markdown";
-        let observer = (markdown && self.view.selected_tab() == Some(&id))
-            .then(|| viewport::observe(id.clone(), cx));
+        let observer = (markdown && self.selected(&id)).then(|| viewport::observe(id.clone(), cx));
         let last = source.lines.len() - 1;
         let render = cx.processor(move |this, i, _, cx| {
             let item = this.source_row(&id, i, compact, cx);
@@ -888,21 +983,15 @@ impl Workbench {
         compact: bool,
         cx: &mut Context<Self>,
     ) -> gpui::AnyElement {
-        let reader = &self.reader.workspace.borrow().readers[id];
-        let selected = self.view.selected_tab() == Some(id);
+        let reader = &self.workspace.readers[id];
+        let selected = self.selected(id);
         let i = if selected { reader.source_line(i) } else { i };
         let source = &reader.source;
         let doc = &source.doc;
         let markdown = doc.format == "markdown";
         let patch = doc.format == "diff";
         let raw = reader.raw || doc.line > 0 || source.files.is_empty();
-        let measure = || {
-            self.reader
-                .workspace
-                .borrow()
-                .measurement
-                .line(id, &reader.scroll, i)
-        };
+        let measure = || self.workspace.measurement.line(id, &reader.scroll, i);
         if markdown && let Some(el) = self.review_line(id, i, compact, cx) {
             let disclosure = reader.structured() == Some(crate::artifacts::Kind::Audit)
                 && !reader.review.list
@@ -937,7 +1026,7 @@ impl Workbench {
             let collapsed = reader.collapsed.contains(&file.start);
             if i == file.start {
                 if collapsed || hits.is_empty() {
-                    row = self.file_header(row, id, file, cx);
+                    row = self.file_header(row, id, file);
                     text = &file.path;
                 }
             } else if collapsed || hits.is_empty() && line.style == Style::Metadata {
@@ -1096,7 +1185,7 @@ impl Workbench {
 
         let structured = selected.then(|| reader.structured()).flatten();
         let content = self.page_row(
-            Page::Document(id.to_owned(), doc.hash.clone()),
+            id,
             i,
             block,
             row,
@@ -1128,12 +1217,11 @@ impl Workbench {
             return column()
                 .w_full()
                 .child(content)
-                .child(div().px(units(margin)).child(self.document_control(
-                    id,
-                    toggle,
-                    Op::At(n),
-                    cx,
-                )))
+                .child(
+                    div()
+                        .px(units(margin))
+                        .child(self.document_control(id, toggle, Op::At(n))),
+                )
                 .into_any_element();
         }
         if selected
@@ -1245,13 +1333,13 @@ impl Workbench {
             .child(content)
             .into_any_element()
     }
-    pub(crate) fn reveal_match(
+    fn reveal_match(
         &self,
         id: &str,
         cell: &crate::markdown::Cell,
         layout: &crate::markdown::Layout,
     ) -> Option<gpui::AnyElement> {
-        let reader = &self.reader.workspace.borrow().readers[id];
+        let reader = &self.workspace.readers[id];
         let reveal = &reader.reveal_hit;
         if let Some(offset) = reveal.get()
             && let Some(range) = cell.project(&(offset..offset + 1))
@@ -1280,7 +1368,7 @@ impl Workbench {
         None
     }
 
-    pub(crate) fn selectable(
+    fn selectable(
         &self,
         content: Div,
         id: &str,
@@ -1288,65 +1376,48 @@ impl Workbench {
         layout: &crate::markdown::Layout,
         cx: &Context<Self>,
     ) -> Div {
-        let entity = cx.weak_entity();
-        let id = id.to_owned();
-        let parent = entity.clone();
-        let target = id.clone();
-
         let layout = layout.clone();
         let cell = cell.clone();
-        let event = move |p, begin: bool, window: &mut gpui::Window, cx: &mut gpui::App| {
+        let edge = Rc::new(move |p| {
             let index = layout.index_for_position(p).unwrap_or_else(|i| i);
-            let Some(offset) = cell.source_offset(index, false) else {
-                return;
-            };
-            let _ = parent.update(cx, |this, cx| {
-                if this.composing()
-                    || !this.visible_document(&target)
-                    || !begin
-                        && !(this.reader.workspace.borrow().dragging
-                            && this.reader.workspace.borrow().reading() == Some(&target))
-                {
-                    return;
-                }
-                if begin {
-                    this.dismiss(cx);
-                    this.focus.focus(window, cx);
-                    this.reader.workspace.borrow_mut().focus(target.clone());
-                    this.reader.workspace.borrow_mut().dragging = true;
-                }
-                if let Some(reader) = this.reader.workspace.borrow_mut().readers.get_mut(&target) {
-                    reader.drag_to(
-                        cell.source_offset(index, true).unwrap_or(offset)..offset,
-                        begin,
-                    );
-                }
-                cx.notify();
-            });
+            let offset = cell.source_offset(index, false)?;
+            Some(cell.source_offset(index, true).unwrap_or(offset)..offset)
+        });
+        let pressed = edge.clone();
+        let (press, drag, menu) = (id.to_owned(), id.to_owned(), id.to_owned());
+        let select = |this: &Self, id: &str, gesture| Event::Select {
+            stamp: this.inputs.controls.stamp.clone(),
+            id: id.to_owned(),
+            gesture,
         };
-        let down = event.clone();
-        let right = entity.clone();
-        let target = id.clone();
         content
             .cursor(gpui::CursorStyle::IBeam)
-            .on_mouse_down(MouseButton::Left, move |e, w, cx| {
-                down(e.position, true, w, cx)
-            })
-            .on_mouse_move(move |e, w, cx| {
-                if e.pressed_button == Some(MouseButton::Left) {
-                    event(e.position, false, w, cx)
-                }
-            })
-            .on_mouse_down(MouseButton::Right, move |e, _, cx| {
-                let _ = right.update(cx, |this, cx| {
-                    if this.composing() || !this.visible_document(&target) {
-                        return;
+            .on_mouse_down(
+                MouseButton::Left,
+                cx.listener(move |this, e: &gpui::MouseDownEvent, window, cx| {
+                    if let Some(edge) = pressed(e.position) {
+                        window.prevent_default();
+                        cx.emit(select(this, &press, Gesture::Drag(edge)));
                     }
-                    this.dismiss(cx);
-                    this.reader.workspace.borrow_mut().focus(target.clone());
-                    this.edit_menu(e.position, cx)
-                });
-            })
+                }),
+            )
+            .on_mouse_move(cx.listener(move |this, e: &gpui::MouseMoveEvent, _, cx| {
+                if e.pressed_button == Some(MouseButton::Left)
+                    && this.workspace.dragging.as_ref() == Some(&drag)
+                    && let Some(edge) = edge(e.position)
+                    && let Some(reader) = this.workspace.readers.get_mut(&drag)
+                {
+                    reader.drag_to(edge, false);
+                    cx.notify();
+                }
+            }))
+            .on_mouse_down(
+                MouseButton::Right,
+                cx.listener(move |this, e: &gpui::MouseDownEvent, window, cx| {
+                    window.prevent_default();
+                    cx.emit(select(this, &menu, Gesture::Menu(e.position)));
+                }),
+            )
     }
 }
 
@@ -1422,4 +1493,227 @@ fn reverse_drag_omits_the_same_hidden_delimiters_as_forward_drag() {
     reader.drag_to(a, true);
     reader.drag_to(b, false);
     assert_eq!(reader.selected(), "ab");
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{
+        commands::Popup,
+        session::{Mode, channels},
+        terminal::{Size, Terminal},
+        window::Workbench,
+    };
+    use gpui::{Entity, TestAppContext, VisualTestContext};
+
+    /// Keep the returned worker, because a report it cannot take redraws the reader.
+    fn open(cx: &mut TestAppContext) -> (Entity<Workbench>, impl Sized, &mut VisualTestContext) {
+        let (commands, _, worker) = channels(std::path::PathBuf::new().into(), Mode::Fixture);
+        let mut provider = Terminal::new("provider".into(), "one".into(), Size::default());
+        provider.output(&qrouton_rpc::v1::TerminalOutput {
+            terminal_id: "provider".into(),
+            lifetime: "one".into(),
+            replay: true,
+            data: b"$".to_vec(),
+            ..Default::default()
+        });
+        let mut view = View {
+            status: State::Connected,
+            active: "provider".into(),
+            panes: vec![provider.pane],
+            ..Default::default()
+        };
+        view.chrome.slug = "first".into();
+        view.chrome.terminal = "provider".into();
+        for id in ["plan", "notes"] {
+            view.surfaces.tabs.push(qrouton_rpc::v1::Tab {
+                id: id.into(),
+                kind: "document".into(),
+                ..Default::default()
+            });
+            let doc = Document {
+                format: "markdown".into(),
+                kind: Some("TODO".into()),
+                text: "- [ ] First".into(),
+                source: format!("{id}.md"),
+                hash: "one".into(),
+                ..Default::default()
+            };
+            view.documents.insert(id.into(), doc.into());
+        }
+        let (views, updates) = tokio::sync::watch::channel(Arc::new(view));
+        let (root, cx) =
+            cx.add_window_view(|window, cx| Workbench::new(commands, updates, window, cx));
+        cx.simulate_resize(gpui::size(px(1440.), px(900.)));
+        cx.run_until_parked();
+        drop(views);
+        (root, worker, cx)
+    }
+
+    #[gpui::test]
+    fn a_close_from_an_earlier_find_bar_leaves_a_reopened_one_alone(cx: &mut TestAppContext) {
+        let (root, _worker, cx) = open(cx);
+        for reopened in [true, false] {
+            root.update(cx, |w, cx| w.open_find("plan", cx));
+            cx.run_until_parked();
+            cx.update(|_, cx| {
+                let reader = root.read(cx).reader.clone();
+                reader.update(cx, |pane, cx| {
+                    let controls = &pane.inputs.controls;
+                    cx.emit(Event::Press {
+                        stamp: controls.stamp.clone(),
+                        editor: controls.editor,
+                        intent: Intent::EndFind("plan".into()),
+                        keyboard: false,
+                    })
+                });
+                if reopened {
+                    root.update(cx, |w, cx| {
+                        w.dismiss(cx);
+                        w.open_find("plan", cx);
+                    });
+                }
+            });
+            assert_eq!(root.read_with(cx, |w, _| w.searching()), reopened);
+        }
+    }
+
+    // The pointer can reach the field before the frame that shows the last keystroke.
+    #[gpui::test]
+    fn a_pointer_ahead_of_the_next_frame_keeps_the_caret_inside_the_live_text(
+        cx: &mut TestAppContext,
+    ) {
+        let (root, _worker, cx) = open(cx);
+        for drag in [false, true] {
+            root.update(cx, |w, cx| w.open_find("plan", cx));
+            cx.run_until_parked();
+            cx.simulate_keystrokes("a b c d");
+            let field = cx.debug_bounds("search").unwrap();
+            let end = gpui::point(field.right() - px(20.), field.center().y);
+            cx.update(|window, cx| {
+                root.update(cx, |w, cx| {
+                    let input = w.editor.field_mut().unwrap();
+                    input.field.dragging = drag;
+                    let outcome = input.edit_key("backspace", false, true).unwrap();
+                    w.changed(outcome, cx);
+                });
+                let event = if drag {
+                    gpui::PlatformInput::MouseMove(gpui::MouseMoveEvent {
+                        position: end,
+                        pressed_button: Some(MouseButton::Left),
+                        modifiers: Default::default(),
+                    })
+                } else {
+                    gpui::PlatformInput::MouseDown(gpui::MouseDownEvent {
+                        position: end,
+                        button: MouseButton::Left,
+                        click_count: 1,
+                        modifiers: Default::default(),
+                        first_mouse: false,
+                    })
+                };
+                window.dispatch_event(event, cx);
+            });
+            cx.simulate_keystrokes("backspace");
+            assert_eq!(root.read_with(cx, |w, _| w.query().to_owned()), "ab");
+            root.update(cx, |w, cx| w.dismiss(cx));
+        }
+    }
+
+    #[gpui::test]
+    fn a_composition_blocks_the_header_menu_but_not_a_diagram_menu(cx: &mut TestAppContext) {
+        let (root, _worker, cx) = open(cx);
+        root.update(cx, |w, cx| {
+            w.open_find("plan", cx);
+            w.editor.field_mut().unwrap().replace(None, "x", true, None);
+        });
+        for (on, opens) in [
+            (MenuTarget::Header("plan".into()), false),
+            (
+                MenuTarget::Image(Page::Document("plan".into(), "one".into()), 1),
+                true,
+            ),
+        ] {
+            root.update_in(cx, |w, window, cx| {
+                let menu = Event::Menu {
+                    stamp: crate::pane::Stamp::new(&w.view),
+                    at: Default::default(),
+                    on,
+                };
+                w.on_pane(&menu, window, cx);
+                assert_eq!(w.popup.is_some(), opens);
+            });
+        }
+    }
+
+    #[gpui::test]
+    fn each_part_of_a_snapshot_the_reader_shows_redraws_it(cx: &mut TestAppContext) {
+        let changes: [(&str, fn(&mut View)); 7] = [
+            ("nothing", |v| v.chrome.branch = "other".into()),
+            ("error", |v| {
+                v.document_errors.insert("plan".into(), "gone".into());
+            }),
+            ("name", |v| v.surfaces.tabs[0].label = "Renamed".into()),
+            ("another name", |v| {
+                v.surfaces.tabs[1].label = "Renamed".into()
+            }),
+            ("diagram request", |v| {
+                v.diagrams.insert("plan".into(), Default::default());
+            }),
+            ("diagram failure", |v| {
+                v.diagrams.get_mut("plan").unwrap().failed = true
+            }),
+            ("instance", |v| v.instance = "restarted".into()),
+        ];
+        let (root, _worker, cx) = open(cx);
+        for (name, change) in changes {
+            let start = root.read_with(cx, |w, _| w.draw_counts());
+            root.update(cx, |w, cx| {
+                let mut next = w.view.clone();
+                change(&mut next);
+                w.receive(Arc::new(next), cx);
+            });
+            cx.run_until_parked();
+            let end = root.read_with(cx, |w, _| w.draw_counts());
+            assert!(end.root > start.root, "{name}");
+            let unseen = matches!(name, "nothing" | "another name");
+            assert_eq!(end.reader > start.reader, !unseen, "{name}");
+        }
+    }
+
+    #[gpui::test]
+    fn each_value_the_window_pushes_redraws_the_reader(cx: &mut TestAppContext) {
+        type Change = fn(&mut Workbench, &mut Context<Workbench>);
+        let changes: [(&str, Change); 9] = [
+            ("nothing", |_, _| ()),
+            ("menu", |w, _| w.popup = Some(Popup::App)),
+            ("no menu", |w, _| w.popup = None),
+            ("copied", |w, cx| {
+                w.copy_with_feedback("".into(), Copied::Path("plan".into()), cx)
+            }),
+            ("find", |w, cx| w.open_find("plan", cx)),
+            ("caret", |w, _| {
+                w.editor.field_mut().unwrap().replace(None, "x", true, None);
+            }),
+            ("blocked", |w, _| w.navigating = true),
+            ("drafts", |w, _| {
+                let key = w.answer_key(&w.view.documents["plan"]);
+                Arc::make_mut(w.answers.get_mut(&key).unwrap()).sending = true;
+            }),
+            ("target", |w, _| w.view.chrome.terminal = "other".into()),
+        ];
+        let (root, _worker, cx) = open(cx);
+        let draws = |cx: &mut VisualTestContext| root.read_with(cx, |w, _| w.draw_counts());
+        for (name, change) in changes {
+            let start = draws(cx);
+            root.update(cx, |w, cx| {
+                change(w, cx);
+                cx.notify();
+            });
+            cx.run_until_parked();
+            let end = draws(cx);
+            assert!(end.root > start.root, "{name}");
+            assert_eq!(end.reader > start.reader, name != "nothing", "{name}");
+        }
+    }
 }

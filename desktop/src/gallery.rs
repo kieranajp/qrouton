@@ -4,7 +4,7 @@ mod viewer;
 
 use crate::{
     commands::Intent,
-    pane::{Controls, Draws, Event, Sink, sink},
+    pane::{Controls, Draws, Event, Sink, redraw, sink},
     session::{Rpc, State, View},
     ui::{self, Control},
 };
@@ -115,21 +115,11 @@ impl Gallery {
         if !self.inputs.full {
             self.bar = None;
         }
-        if !drawing {
-            cx.notify();
-            return;
-        }
-        // A new width also moves the pane's bounds, which already redraws it in this frame.
         let resized = Inputs {
             width: self.inputs.width,
             ..previous
         };
-        if self.inputs != resized {
-            let pane = cx.weak_entity();
-            cx.defer(move |cx| {
-                let _ = pane.update(cx, |_, cx| cx.notify());
-            });
-        }
+        redraw(drawing, self.inputs == resized, cx);
     }
     fn release(&mut self, cx: &mut App) {
         self.operation = None;
@@ -689,6 +679,27 @@ mod tests {
         let close = cx.debug_bounds("gallery-close").unwrap().center();
         cx.simulate_click(close, Default::default());
         assert!(f.root.read_with(cx, |w, _| w.gallery_full.is_none()));
+    }
+
+    #[gpui::test]
+    fn leaving_a_focused_gallery_keeps_keys_from_the_terminal_until_the_tab_changes(
+        cx: &mut TestAppContext,
+    ) {
+        let (f, cx) = Fixture::open(cx);
+        f.change(cx, |v| {
+            v.surfaces.tabs.push(v1::Tab {
+                id: "notes".into(),
+                kind: "document".into(),
+                ..Default::default()
+            })
+        });
+        f.run(Op::All(true), cx);
+        f.root.update_in(cx, |w, window, cx| {
+            w.run(Intent::Select("notes".into()), window, cx)
+        });
+        assert!(!f.root.read_with(cx, |w, _| w.typing("provider")));
+        f.change(cx, |v| v.surfaces.selected = "notes".into());
+        assert!(f.root.read_with(cx, |w, _| w.typing("provider")));
     }
 
     #[gpui::test]

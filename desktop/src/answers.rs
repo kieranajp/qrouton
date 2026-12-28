@@ -1,6 +1,20 @@
-use crate::artifacts::{Answer, Artifact, Item, Kind};
+use crate::{
+    artifacts::{Answer, Artifact, Item, Kind},
+    field::Editor,
+    session::{Review, State},
+    window::Workbench,
+};
+use gpui::{App, Context};
 use qrouton_rpc::v1::Document;
-use std::{collections::BTreeMap, sync::Arc};
+use std::{
+    collections::{BTreeMap, HashMap},
+    sync::Arc,
+};
+
+/// A session's slug and a document's source.
+type Key = (String, String);
+/// The reader draws from a shared copy, so write only when something changes.
+pub(crate) type Sheets = HashMap<Key, Arc<Answers>>;
 
 #[derive(Clone, Debug)]
 pub struct Draft {
@@ -45,7 +59,7 @@ fn tasks(a: &Artifact) -> Tasks {
         .collect()
 }
 
-#[derive(Default)]
+#[derive(Clone, Default)]
 pub struct Answers {
     pub drafts: Drafts,
     pub(crate) message: Option<&'static str>,
@@ -55,6 +69,7 @@ pub struct Answers {
     sent: BTreeMap<(String, String), Notice>,
 }
 
+#[derive(Clone)]
 struct Save {
     instance: String,
     base: Arc<Document>,
@@ -64,6 +79,7 @@ struct Save {
     ack: Option<String>,
 }
 
+#[derive(Clone)]
 pub(crate) enum Notice {
     Todo(Tasks),
     Document(String),
@@ -346,6 +362,199 @@ impl Answers {
             self.failed();
         }
         complete
+    }
+}
+
+impl Workbench {
+    pub(crate) fn answer_key(&self, doc: &Document) -> Key {
+        (self.view.chrome.slug.clone(), doc.source.clone())
+    }
+    pub(crate) fn edits(&self, doc: &Document) -> Option<&Arc<Answers>> {
+        self.answers.get(&self.answer_key(doc))
+    }
+    /// The drafts for an open document, by its ID.
+    pub(crate) fn shared_edits(&self, id: &str, cx: &App) -> Option<&Arc<Answers>> {
+        let source = self.reader.read(cx).workspace.source(id)?;
+        self.edits(&source.doc)
+    }
+    pub(crate) fn note_changed(&mut self, cx: &mut Context<Self>) {
+        let Editor::Note {
+            field,
+            document,
+            key,
+            ..
+        } = &self.editor
+        else {
+            return;
+        };
+        if field.composing() {
+            return;
+        }
+        self.reader
+            .update(cx, |pane, _| pane.workspace.cancel_advance());
+        let Some(source) = self.reader.read(cx).workspace.source(document) else {
+            return;
+        };
+        let d = &source.doc;
+        let Some(item) = source.artifact.item(key) else {
+            return;
+        };
+        let mut answer = self
+            .edits(d)
+            .and_then(|e| e.drafts.get(key))
+            .map_or_else(|| item.saved.clone(), |d| d.answer.clone());
+        answer.note = field.text().to_owned();
+        let edits = self.answers.entry(self.answer_key(d)).or_default();
+        Arc::make_mut(edits).edit(&self.view.instance, d, item, answer);
+    }
+
+    pub(crate) fn blur_note(&mut self, cx: &mut Context<Self>) {
+        let Editor::Note { document, key, .. } = &self.editor else {
+            return;
+        };
+        let Some(source) = self.reader.read(cx).workspace.source(document) else {
+            return;
+        };
+        let scope = self.answer_key(&source.doc);
+        let Some(edits) = self
+            .answers
+            .get_mut(&scope)
+            .filter(|edits| edits.drafts.contains_key(key))
+        else {
+            return;
+        };
+        Arc::make_mut(edits).commit(key);
+        self.flush(&document.clone(), cx);
+    }
+
+    pub(crate) fn flush(&mut self, id: &str, cx: &mut Context<Self>) {
+        let Some(source) = self.reader.read(cx).workspace.source(id) else {
+            return;
+        };
+        let d = &source.doc;
+        let key = self.answer_key(d);
+        let Some(edits) = self.answers.get_mut(&key) else {
+            return;
+        };
+        if self.view.selected_tab() != Some(id)
+            || !matches!(self.view.status, State::Connected)
+            || self.switching.is_some()
+        {
+            if !edits.drafts.is_empty() && !edits.pending() {
+                Arc::make_mut(edits).failed();
+            }
+            return;
+        }
+        let completed = self.view.completed_saves.get(id).copied();
+        if let Some(text) = Arc::make_mut(edits).begin(
+            &self.view.instance,
+            d,
+            &source.artifact,
+            completed.unwrap_or_default(),
+        ) {
+            self.submit(id, Review::Save(text), cx);
+        }
+    }
+
+    pub(crate) fn sync_answers(&mut self, cx: &mut Context<Self>) {
+        let slug = &self.view.chrome.slug;
+        for source in self.reader.read(cx).workspace.tasks() {
+            let key = (slug.clone(), source.doc.source.clone());
+            let edits = self.answers.entry(key).or_default();
+            if edits.initial.is_none() {
+                Arc::make_mut(edits).initial_tasks(&source.artifact);
+            }
+        }
+        let saving: Vec<_> = self
+            .answers
+            .iter()
+            .filter(|(_, e)| e.saving.is_some())
+            .map(|(k, _)| k.clone())
+            .collect();
+        for key in saving {
+            self.settle(&key, cx);
+        }
+    }
+
+    fn settle(&mut self, key: &Key, cx: &mut Context<Self>) {
+        let current = self.view.documents.iter().find(|(_, d)| {
+            self.view.chrome.slug == key.0
+                && d.source == key.1
+                && matches!(self.view.status, State::Connected)
+        });
+        let edits = self.answers.get_mut(key).unwrap();
+        if edits.saving.is_none() {
+            return;
+        }
+        let completed = current
+            .and_then(|(id, _)| self.view.completed_saves.get(id))
+            .copied()
+            .unwrap_or_default();
+        let saved =
+            Arc::make_mut(edits).reconcile(&self.view.instance, current.map(|(_, d)| d), completed);
+        if !saved {
+            return;
+        }
+        let id = current.unwrap().0.clone();
+        if !edits.drafts.is_empty() {
+            self.flush(&id, cx);
+        } else if self.view.selected_tab() == Some(&id)
+            && !self.searching()
+            && self.switching.is_none()
+        {
+            self.reader
+                .update(cx, |pane, cx| pane.change(cx, |ws| ws.after_save(&id)));
+        }
+    }
+
+    pub(crate) fn submit(&mut self, id: &str, review: Review, cx: &mut Context<Self>) {
+        let d = &self.view.documents[id];
+        let key = self.answer_key(d);
+        let notice = match &review {
+            Review::Send(target) => {
+                let edits = Arc::make_mut(self.answers.entry(key.clone()).or_default());
+                edits.sending = true;
+                edits.message = Some("Sending…");
+                let source = self.reader.read(cx).workspace.source(id).unwrap();
+                Some((target.lifetime.clone(), Notice::new(d, &source.artifact)))
+            }
+            Review::Save(_) => None,
+        };
+        let receive = self.commands.review(&self.view, id, review);
+        let instance = self.view.instance.clone();
+        let id = id.to_owned();
+        cx.spawn(async move |this, cx| {
+            let result = receive.await;
+            let _ = this.update(cx, |this, cx| {
+                let edits = Arc::make_mut(this.answers.get_mut(&key).unwrap());
+                if let Some((lifetime, notice)) = notice {
+                    edits.sending = false;
+                    if matches!(result, Ok(Ok(None))) {
+                        edits.sent(instance.clone(), lifetime, notice);
+                        edits.message = None;
+                    } else {
+                        edits.message = Some("Send unconfirmed. Check the conversation.");
+                    }
+                    if this.view.chrome.slug == key.0
+                        && this.view.instance == instance
+                        && this
+                            .view
+                            .documents
+                            .get(&id)
+                            .is_some_and(|d| d.source == key.1)
+                    {
+                        this.flush(&id, cx);
+                    }
+                } else if let Ok(Ok(Some(hash))) = result {
+                    edits.acknowledge(hash);
+                    this.settle(&key, cx);
+                } else {
+                    edits.failed();
+                }
+                cx.notify();
+            });
+        })
+        .detach();
     }
 }
 

@@ -1,6 +1,8 @@
 use super::*;
 use crate::{
-    commands::{Copied, Intent, Layer},
+    commands::{Copied, Intent},
+    pane::{Controls, Event, LinkTargets, MenuTarget},
+    session::State,
     theme::*,
     ui::{self, Control, Tooltip},
     window::Workbench,
@@ -158,7 +160,23 @@ impl Column {
     }
 }
 
+/// What a page's owner supplies to every row it draws.
+pub(crate) struct Sheet<'a> {
+    pub controls: &'a Controls,
+    pub links: &'a LinkTargets,
+    /// The document that relative links start from.
+    pub source: &'a str,
+    pub copied: Option<&'a Copied>,
+    /// Whether the row's own controls work.
+    pub interactive: bool,
+    pub connected: bool,
+}
+
+/// Lets the owner add behaviour to a cell, and an element that covers its row.
+pub(crate) type Decorate<'a> = &'a dyn Fn(Div, &Rc<Cell>, &Layout) -> (Div, Option<AnyElement>);
+
 impl Workbench {
+    /// Draws a row of the brief, whose pane still belongs to the window.
     pub(crate) fn page_row(
         &self,
         page: Page,
@@ -168,285 +186,310 @@ impl Workbench {
         marks: Marks,
         cx: &Context<Self>,
     ) -> AnyElement {
-        let brief = matches!(page, Page::Brief(_));
-        let interactive = !brief || self.overview.read().brief.interactive(i);
-        let id = match &page {
-            Page::Brief(_) => format!("brief-line-{i}"),
-            Page::Document(id, _) => format!("document-{id}-{i}"),
+        let window = cx.weak_entity();
+        let controls = self.controls(Rc::new(move |event, w, cx| {
+            let _ = window.update(cx, |this, cx| this.on_pane(&event, w, cx));
+        }));
+        let sheet = Sheet {
+            controls: &controls,
+            links: &self.links,
+            source: ".qrouton/brief.md",
+            copied: self.copied.as_ref().map(|(copied, _)| copied),
+            interactive: self.overview.read().brief.interactive(i),
+            connected: matches!(self.view.status, State::Connected),
         };
-        let label = block
+        page_row(&sheet, page, i, block, line, marks, &|cell, _, _| {
+            (cell, None)
+        })
+    }
+}
+
+pub(crate) fn page_row(
+    sheet: &Sheet,
+    page: Page,
+    i: usize,
+    block: &Block,
+    line: Div,
+    marks: Marks,
+    decorate: Decorate,
+) -> AnyElement {
+    let brief = matches!(page, Page::Brief(_));
+    let id = match &page {
+        Page::Brief(_) => format!("brief-line-{i}"),
+        Page::Document(id, _) => format!("document-{id}-{i}"),
+    };
+    let label = block
+        .cells
+        .iter()
+        .map(|c| c.text.as_str())
+        .collect::<Vec<_>>()
+        .join("  ");
+    let mut line = line
+        .flex()
+        .items_start()
+        .min_w_0()
+        .debug_selector(|| id.clone())
+        .id(id)
+        .aria_label(label)
+        .role(if block.level > 0 {
+            Role::Heading
+        } else if block.marker.is_some() {
+            Role::ListItem
+        } else {
+            Role::Paragraph
+        })
+        .when(marks.pointed, |d| d.aria_description("Agent pointed here"))
+        .when(block.level > 0, |d| d.aria_level(block.level as usize));
+    let mut body = div()
+        .flex()
+        .flex_1()
+        .min_w_0()
+        .items_start()
+        .ml(units(block.depth.saturating_sub(1).min(5) as f32 * 16.));
+    body = match (brief, block.level) {
+        (_, 0) => body,
+        (false, 1) => heading_text(READER_TITLE.apply(body)),
+        (false, 2) => heading_text(READER_SECTION.apply(body)),
+        _ => heading_text(READER_SUBHEADING.apply(body))
+            .when(marks.plan, |d| d.text_color(rgb(PLAN))),
+    };
+    if block.quote {
+        body = body
+            .bg(rgb(SHELL))
+            .px(units(16.))
+            .py(units(GAP))
+            .text_color(rgb(ON_KEY));
+    }
+    if block.well {
+        body = CODE
+            .apply(mono(body))
+            .bg(rgb(WELL))
+            .px(units(12.))
+            .min_h(units(CODE.1));
+    }
+    if block.table_head {
+        body = layout::HEADER
+            .apply(body)
+            .font_weight(FontWeight::MEDIUM)
+            .text_color(rgb(DIM))
+            .pb(units(7.))
+            .border_b_1()
+            .border_color(rgb(0x4e536a));
+    } else if block.table.is_some() {
+        body = body
+            .pt(units(9.))
+            .pb(units(10.))
+            .border_b_1()
+            .border_color(rgb(0xffffff).opacity(0.07));
+    }
+    if let Some(done) = block.task {
+        body = body.child(
+            div()
+                .pt(units(3.))
+                .mr(units(GAP))
+                .child(ui::checkbox(if done {
+                    ui::TaskState::Done
+                } else {
+                    ui::TaskState::Open
+                })),
+        );
+    } else if let Some(marker) = &block.marker {
+        body = body.child(
+            div()
+                .min_w(units(18.))
+                .pr(units(GAP))
+                .flex_none()
+                .text_color(rgb(DIM))
+                .child(marker.clone()),
+        );
+    }
+    let measured = block.table.is_some()
+        || block
             .cells
             .iter()
-            .map(|c| c.text.as_str())
-            .collect::<Vec<_>>()
-            .join("  ");
-        let mut line = line
-            .flex()
-            .items_start()
-            .min_w_0()
-            .debug_selector(|| id.clone())
-            .id(id)
-            .aria_label(label)
-            .role(if block.level > 0 {
-                Role::Heading
-            } else if block.marker.is_some() {
-                Role::ListItem
+            .any(|c| !c.code.is_empty() || !c.links.is_empty());
+    let mut columns = Vec::new();
+    let mut reveal = None;
+    for (j, cell) in block.cells.iter().enumerate() {
+        let mut actions = Vec::new();
+        let mut tips = Vec::new();
+        let mut links = Vec::new();
+        let mut icons = Vec::new();
+        for (range, url) in &cell.links {
+            let path = listed_link(sheet.source, url, |path| sheet.links.has(path));
+            let open = path.is_some();
+            let label = if let Some(path) = path {
+                let icon = sheet.links.icon(&path);
+                let start = range.end - cell.text[range.clone()].trim_start().len();
+                if start < range.end {
+                    icons.push((start, icon));
+                }
+                actions.push(Intent::Open(path));
+                "Open document"
             } else {
-                Role::Paragraph
-            })
-            .when(marks.pointed, |d| d.aria_description("Agent pointed here"))
-            .when(block.level > 0, |d| d.aria_level(block.level as usize));
-        let mut body = div()
-            .flex()
-            .flex_1()
-            .min_w_0()
-            .items_start()
-            .ml(units(block.depth.saturating_sub(1).min(5) as f32 * 16.));
-        body = match (brief, block.level) {
-            (_, 0) => body,
-            (false, 1) => heading_text(READER_TITLE.apply(body)),
-            (false, 2) => heading_text(READER_SECTION.apply(body)),
-            _ => heading_text(READER_SUBHEADING.apply(body))
-                .when(marks.plan, |d| d.text_color(rgb(PLAN))),
-        };
-        if block.quote {
-            body = body
-                .bg(rgb(SHELL))
-                .px(units(16.))
-                .py(units(GAP))
-                .text_color(rgb(ON_KEY));
-        }
-        if block.well {
-            body = CODE
-                .apply(mono(body))
-                .bg(rgb(WELL))
-                .px(units(12.))
-                .min_h(units(CODE.1));
-        }
-        if block.table_head {
-            body = layout::HEADER
-                .apply(body)
-                .font_weight(FontWeight::MEDIUM)
-                .text_color(rgb(DIM))
-                .pb(units(7.))
-                .border_b_1()
-                .border_color(rgb(0x4e536a));
-        } else if block.table.is_some() {
-            body = body
-                .pt(units(9.))
-                .pb(units(10.))
-                .border_b_1()
-                .border_color(rgb(0xffffff).opacity(0.07));
-        }
-        if let Some(done) = block.task {
-            body = body.child(
-                div()
-                    .pt(units(3.))
-                    .mr(units(GAP))
-                    .child(ui::checkbox(if done {
-                        ui::TaskState::Done
-                    } else {
-                        ui::TaskState::Open
-                    })),
-            );
-        } else if let Some(marker) = &block.marker {
-            body = body.child(
-                div()
-                    .min_w(units(18.))
-                    .pr(units(GAP))
-                    .flex_none()
-                    .text_color(rgb(DIM))
-                    .child(marker.clone()),
-            );
-        }
-        let measured = block.table.is_some()
-            || block
-                .cells
-                .iter()
-                .any(|c| !c.code.is_empty() || !c.links.is_empty());
-        let mut columns = Vec::new();
-        let mut reveal = None;
-        for (j, cell) in block.cells.iter().enumerate() {
-            let mut actions = Vec::new();
-            let mut tips = Vec::new();
-            let mut links = Vec::new();
-            let mut icons = Vec::new();
-            for (range, url) in &cell.links {
-                let source = match &page {
-                    Page::Brief(_) => ".qrouton/brief.md",
-                    Page::Document(id, _) => &self.view.documents[id].source,
-                };
-                let path = listed_link(source, url, |candidate| self.view.has_document(candidate));
-                let open = path.is_some();
-                let label = if let Some(path) = path {
-                    let icon = self.view.document_entry(&path).map_or_else(
-                        || ui::TabIcon::document("todo", ""),
-                        |entry| ui::TabIcon::document(&entry.kind, &entry.id),
-                    );
-                    let start = range.end - cell.text[range.clone()].trim_start().len();
-                    if start < range.end {
-                        icons.push((start, icon));
-                    }
-                    actions.push(Intent::Open(path));
-                    "Open document"
+                actions.push(Intent::CopyAddress(page.clone(), url.clone()));
+                if matches!(sheet.copied, Some(Copied::Link(address)) if address == url) {
+                    "Copied"
                 } else {
-                    actions.push(Intent::CopyAddress(page.clone(), url.clone()));
-                    if matches!(&self.copied, Some((Copied::Link(address), _)) if address == url) {
-                        "Copied"
-                    } else {
-                        "Copy link address"
-                    }
-                };
-                tips.push((range.clone(), format!("{label} · {url}")));
-                links.push((
-                    range.clone(),
-                    HighlightStyle {
-                        color: Some(
-                            rgb(if open || marks.plan {
-                                ACCENT_TEXT
-                            } else {
-                                BRIGHT
-                            })
-                            .into(),
-                        ),
-                        underline: Some(UnderlineStyle {
-                            thickness: px(1.),
-                            ..Default::default()
-                        }),
+                    "Copy link address"
+                }
+            };
+            tips.push((range.clone(), format!("{label} · {url}")));
+            links.push((
+                range.clone(),
+                HighlightStyle {
+                    color: Some(
+                        rgb(if open || marks.plan {
+                            ACCENT_TEXT
+                        } else {
+                            BRIGHT
+                        })
+                        .into(),
+                    ),
+                    underline: Some(UnderlineStyle {
+                        thickness: px(1.),
                         ..Default::default()
-                    },
-                ));
-            }
-            let layout = Layout::default();
-            let mut column = div().min_w_0();
-            if let Page::Document(id, _) = &page {
-                column = self.selectable(column, id, cell, &layout, cx);
-                reveal = reveal.or_else(|| self.reveal_match(id, cell, &layout));
-            }
-            if !marks.pointed && !tips.is_empty() {
-                line = line.aria_description(
-                    tips.iter()
-                        .map(|(_, url)| url.as_str())
-                        .collect::<Vec<_>>()
-                        .join(", "),
-                );
-            }
-            // GPUI retains a press by ID across document list changes.
-            let targets = actions
+                    }),
+                    ..Default::default()
+                },
+            ));
+        }
+        let layout = Layout::default();
+        let (column, cover) = decorate(div().min_w_0(), cell, &layout);
+        reveal = reveal.or(cover);
+        if !marks.pointed && !tips.is_empty() {
+            line = line.aria_description(
+                tips.iter()
+                    .map(|(_, url)| url.as_str())
+                    .collect::<Vec<_>>()
+                    .join(", "),
+            );
+        }
+        // GPUI retains a press by ID across document list changes.
+        let targets = actions
+            .iter()
+            .map(|action| match action {
+                Intent::Open(path) => Some(path),
+                _ => None,
+            })
+            .collect::<Vec<_>>();
+        let key = if tips.is_empty() {
+            ElementId::from(("column", j))
+        } else {
+            ElementId::from(format!("source-links-{page:?}-{i}-{j}-{targets:?}"))
+        };
+        let mut column = column
+            .id(key)
+            .when(cell.hover.get(), |d| d.cursor_pointer());
+        if !cell.links.is_empty() && sheet.controls.top {
+            let hit = layout.clone();
+            let links = cell.links.clone();
+            let target = page.clone();
+            let stamp = sheet.controls.stamp.clone();
+            let sink = sheet.controls.sink.clone();
+            let paths = actions
                 .iter()
                 .map(|action| match action {
-                    Intent::Open(path) => Some(path),
+                    Intent::Open(path) => Some(path.clone()),
                     _ => None,
                 })
                 .collect::<Vec<_>>();
-            let key = if tips.is_empty() {
-                ElementId::from(("column", j))
-            } else {
-                ElementId::from(format!("source-links-{page:?}-{i}-{j}-{targets:?}"))
-            };
-            let mut column = column
-                .id(key)
-                .when(cell.hover.get(), |d| d.cursor_pointer());
-            if !cell.links.is_empty() && self.layer() == Layer::Workbench {
-                let hit = layout.clone();
-                let links = cell.links.clone();
-                let target = page.clone();
-                let paths = actions
-                    .iter()
-                    .map(|action| match action {
-                        Intent::Open(path) => Some(path.clone()),
-                        _ => None,
-                    })
-                    .collect::<Vec<_>>();
-                column = column.on_mouse_down(
-                    MouseButton::Right,
-                    cx.listener(move |this, e: &gpui::MouseDownEvent, w, cx| {
-                        if !target.current(this) || this.composing() {
-                            return;
-                        }
-                        if let Ok(index) = hit.index_for_position(e.position)
-                            && let Some(n) = links.iter().position(|(r, _)| r.contains(&index))
-                        {
-                            this.context_menu(
-                                e.position,
-                                crate::commands::Popup::Link(
-                                    target.clone(),
-                                    links[n].1.clone(),
-                                    paths[n].clone(),
-                                ),
-                                w,
-                                cx,
-                            );
-                            cx.stop_propagation();
-                        }
-                    }),
-                );
-                let layout = layout.clone();
-                let ranges: Vec<_> = cell.links.iter().map(|(range, _)| range.clone()).collect();
-                let epoch = self.view.epoch;
-                let selection = self.view.selection;
-                let page = page.clone();
-                column =
-                    column.on_click(cx.listener(move |this, event: &ClickEvent, window, cx| {
-                        if let ClickEvent::Mouse(click) = event
-                            && click.up.button == MouseButton::Left
-                            && this.layer() == Layer::Workbench
-                            && page.current(this)
-                            && this.view.epoch == epoch
-                            && this.view.selection == selection
-                            && let Ok(start) = layout.index_for_position(click.down.position)
-                            && let Ok(end) = layout.index_for_position(click.up.position)
-                            && let Some(index) = ranges
-                                .iter()
-                                .position(|r| r.contains(&start) && r.contains(&end))
-                            && (brief || start == end)
-                        {
-                            this.run(actions[index].clone(), window, cx);
-                        }
-                    }));
-            }
-            let column = Column {
-                cell: cell.clone(),
-                outer: column,
-                layout,
-                styles: cell.highlights(&marks, links),
-                tips: Rc::new(tips),
-                icons,
-            };
-            if measured {
-                columns.push(column);
-            } else {
-                let text = column.text(0..cell.text.len(), px(0.));
-                body = body.child(column.outer.flex_1().child(text));
-            }
-        }
-        if measured {
-            body = body.child(Measured {
-                columns: Some(columns),
-                table: block.table.clone(),
+            column = column.on_mouse_down(
+                MouseButton::Right,
+                move |e: &gpui::MouseDownEvent, w, cx| {
+                    if let Ok(index) = hit.index_for_position(e.position)
+                        && let Some(n) = links.iter().position(|(r, _)| r.contains(&index))
+                    {
+                        // Keeps focus in place until the menu has recorded where to return it.
+                        w.prevent_default();
+                        cx.stop_propagation();
+                        let menu = Event::Menu {
+                            stamp: stamp.clone(),
+                            at: e.position,
+                            on: MenuTarget::Link(
+                                target.clone(),
+                                links[n].1.clone(),
+                                paths[n].clone(),
+                            ),
+                        };
+                        sink(menu, w, cx);
+                    }
+                },
+            );
+            let layout = layout.clone();
+            let ranges: Vec<_> = cell.links.iter().map(|(range, _)| range.clone()).collect();
+            let page = page.clone();
+            let stamp = sheet.controls.stamp.clone();
+            let sink = sheet.controls.sink.clone();
+            column = column.on_click(move |event: &ClickEvent, window, cx| {
+                if let ClickEvent::Mouse(click) = event
+                    && click.up.button == MouseButton::Left
+                    && let Ok(start) = layout.index_for_position(click.down.position)
+                    && let Ok(end) = layout.index_for_position(click.up.position)
+                    && let Some(index) = ranges
+                        .iter()
+                        .position(|r| r.contains(&start) && r.contains(&end))
+                    && (brief || start == end)
+                {
+                    let link = Event::Link {
+                        stamp: stamp.clone(),
+                        page: page.clone(),
+                        intent: actions[index].clone(),
+                    };
+                    sink(link, window, cx);
+                }
             });
         }
-        body = body.children(reveal);
-        if block.copy.is_some() {
-            let copied =
-                matches!(&self.copied, Some((Copied::Code(p,n),_)) if p == &page && *n == i);
-            body = body
-                .py(units(GAP))
-                .child(div().id(format!("code-{page:?}")).child(if interactive {
-                    self.bind_in(
-                        Layer::Workbench,
-                        Control::feedback(format!("copy-code-{i}"), "Copy", "Copied", copied)
-                            .size(ui::KeySize::Small),
-                        Intent::CopyCode(page, i),
-                        cx,
-                    )
-                    .into_any_element()
-                } else {
-                    div().h(units(KEY_SMALL)).w(units(60.)).into_any_element()
-                }));
+        let column = Column {
+            cell: cell.clone(),
+            outer: column,
+            layout,
+            styles: cell.highlights(&marks, links),
+            tips: Rc::new(tips),
+            icons,
+        };
+        if measured {
+            columns.push(column);
+        } else {
+            let text = column.text(0..cell.text.len(), px(0.));
+            body = body.child(column.outer.flex_1().child(text));
         }
-        line.child(body).into_any_element()
     }
+    if measured {
+        body = body.child(Measured {
+            columns: Some(columns),
+            table: block.table.clone(),
+        });
+    }
+    body = body.children(reveal);
+    if block.copy.is_some() {
+        let copied = matches!(sheet.copied, Some(Copied::Code(p,n)) if p == &page && *n == i);
+        body = body
+            .py(units(GAP))
+            .child(
+                div()
+                    .id(format!("code-{page:?}"))
+                    .child(if sheet.interactive {
+                        sheet
+                            .controls
+                            .bind(
+                                Control::feedback(
+                                    format!("copy-code-{i}"),
+                                    "Copy",
+                                    "Copied",
+                                    copied,
+                                )
+                                .size(ui::KeySize::Small),
+                                Intent::CopyCode(page, i),
+                                sheet.connected,
+                            )
+                            .into_any_element()
+                    } else {
+                        div().h(units(KEY_SMALL)).w(units(60.)).into_any_element()
+                    }),
+            );
+    }
+    line.child(body).into_any_element()
 }
 
 struct Measured {
