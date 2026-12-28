@@ -244,6 +244,11 @@ impl Terminals {
     }
 
     pub async fn shutdown(&mut self, conn: &mut impl TerminalRpc, view: &mut View) {
+        for writer in self.writers.values_mut() {
+            if writer.cancel_user() {
+                view.notice = Some(strings::CANCELLED.into());
+            }
+        }
         self.writers.clear();
         self.drop_active(view);
         self.pending_detach.extend(
@@ -1001,6 +1006,36 @@ pub(super) mod tests {
         let result = terms.written().await;
         // Publishing here would copy the whole view for every hovered cell.
         assert_eq!(terms.finish_write(rpc, view, result), Change::Ignored);
+    }
+
+    // Catches a dropped connection that loses typing without a word, and a warning
+    // about nothing.
+    #[tokio::test]
+    async fn a_disconnect_warns_only_when_typed_input_may_be_lost() {
+        for (input, warns) in [
+            (Some(Input::Bytes(vec![1])), true),
+            (Some(Input::Reply(vec![1])), false),
+            (None, false),
+        ] {
+            for behind in [false, true] {
+                let (mut terms, mut view, mut rpc) = review_fixture();
+                view.notice = None;
+                if behind {
+                    terms.enqueue(&rpc, &mut view, grant(), Input::Reply(vec![0]));
+                }
+                let input = match &input {
+                    Some(Input::Bytes(data)) => Some(Input::Bytes(data.clone())),
+                    Some(Input::Reply(data)) => Some(Input::Reply(data.clone())),
+                    _ => None,
+                };
+                if let Some(input) = input {
+                    assert!(terms.enqueue(&rpc, &mut view, grant(), input));
+                }
+                terms.shutdown(&mut rpc, &mut view).await;
+                let want = warns.then_some(strings::CANCELLED);
+                assert_eq!(view.notice.as_deref(), want, "behind {behind}");
+            }
+        }
     }
 
     #[tokio::test]
