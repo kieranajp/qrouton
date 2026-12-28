@@ -85,8 +85,9 @@ func Delete(root string, m Manifest) error {
 }
 
 // refuseLinkedCheckout stops git following a link inside the session to a
-// worktree that is not the session's own. It unlocks a directory that hides
-// whether there is a link. A checkout that is not there has nothing to follow.
+// worktree that is not the session's own. It changes nothing, so a folder that
+// hides whether there is a link is refused too. A checkout that is not there has
+// nothing to follow.
 func refuseLinkedCheckout(dir string, repo ManifestRepo) error {
 	if repo.WorktreePath == "" {
 		return nil
@@ -96,10 +97,7 @@ func refuseLinkedCheckout(dir string, repo ManifestRepo) error {
 		path = filepath.Join(path, part)
 		info, err := os.Lstat(path)
 		if errors.Is(err, fs.ErrPermission) {
-			if err := unlockSession(dir); err != nil {
-				return refuseRepo(err, repo.Org, repo.Name)
-			}
-			info, err = os.Lstat(path)
+			return hiddenCheckout(filepath.Dir(path), repo.Org, repo.Name, err)
 		}
 		if os.IsNotExist(err) {
 			return nil
@@ -168,17 +166,7 @@ func removeInSession(dir, rel string) error {
 	return root.RemoveAll(rel)
 }
 
-func unlockSession(dir string) error {
-	root, err := os.OpenRoot(dir)
-	if err != nil {
-		return err
-	}
-	defer root.Close()
-	unlockDirectories(root, dir)
-	return nil
-}
-
-// unlockDirectories skips what it cannot change: the step that follows
+// unlockDirectories skips what it cannot change: the removal that follows
 // reports anything still in the way.
 func unlockDirectories(root *os.Root, dir string) {
 	_ = filepath.WalkDir(dir, func(path string, entry fs.DirEntry, err error) error {

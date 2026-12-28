@@ -39,7 +39,8 @@ If a file cannot be removed, the session stays listed and you can clean it
 up again once the cause is fixed. The exception is the very last step,
 removing the session folder itself. If that fails, the session has already
 left the list, so delete the folder yourself. Clean up deletes nothing if a
-checkout is reached through a symbolic link inside the session.
+checkout is reached through a symbolic link inside the session, or if a
+folder on the way to it cannot be searched.
 
 ## Share research with a team
 

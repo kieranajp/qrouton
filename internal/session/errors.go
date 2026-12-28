@@ -15,6 +15,10 @@ var ErrCheckoutOutsideSrc = errors.New("repository checkout is outside the sessi
 // at, which can be another session's worktree.
 var ErrLinkedCheckout = errors.New("repository checkout is reached through a symbolic link; remove the link and clean up again")
 
+// ErrHiddenCheckout means permissions hide whether a checkout is reached through
+// a link, so removing it could delete another session's worktree.
+var ErrHiddenCheckout = errors.New("repository checkout cannot be checked for links, so nothing was removed")
+
 var ErrNoPinnedRevision = errors.New("reference repository has no pinned revision")
 
 // ErrNoCloneURL means a manifest cannot be resumed: Create always records a
@@ -52,6 +56,10 @@ func outsideSrc(path, org, name string) error {
 
 func linkedCheckout(link, org, name string) error {
 	return fmt.Errorf("%w: %s/%s through %q", ErrLinkedCheckout, org, name, link)
+}
+
+func hiddenCheckout(folder, org, name string, err error) error {
+	return fmt.Errorf("%w: %s/%s; run chmod u+rwx on %q and clean up again: %w", ErrHiddenCheckout, org, name, folder, err)
 }
 
 func refuseRepo(err error, org, name string) error {

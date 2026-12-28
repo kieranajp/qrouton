@@ -2,6 +2,7 @@ package session
 
 import (
 	"errors"
+	"fmt"
 	"io/fs"
 	"os"
 	"os/exec"
@@ -440,37 +441,79 @@ func TestDeleteRefusesALinkToAnotherSessionsWorktree(t *testing.T) {
 	}
 }
 
-// A locked src hides a link behind it. Missing it until an earlier checkout has
-// been unlocked and removed would delete work before the refusal.
-func TestDeleteRefusesALinkHiddenByALockedDirectory(t *testing.T) {
+// A locked folder can hide a link. Catches a cleanup that deletes first and finds
+// out later, or that changes permissions in a session it then refuses.
+func TestDeleteRefusesACheckoutHiddenByALockedFolder(t *testing.T) {
+	requirePermissionChecks(t)
+	api, web := filepath.Join("src", "api"), filepath.Join("src", "web")
+	nested := filepath.Join("src", "group", "web")
+	for name, tc := range map[string]struct {
+		locked string
+		paths  []string
+	}{
+		"src":                      {"src", []string{api, web}},
+		"only a later repo's path": {filepath.Join("src", "group"), []string{api, nested}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			root := t.TempDir()
+			dir := filepath.Join(root, "checkout")
+			m := Manifest{Slug: "checkout", Mode: ModeAssistant}
+			for _, path := range tc.paths {
+				lockedTree(t, 0o755, dir, path)
+				m.Repos = append(m.Repos, ManifestRepo{Org: "acme", Name: filepath.Base(path), WorktreePath: path})
+			}
+			if err := WriteManifest(dir, m); err != nil {
+				t.Fatal(err)
+			}
+			unrelated := lockedTree(t, 0o555, sessionpaths.Dir(dir), "unrelated")
+			locked := filepath.Join(dir, tc.locked)
+			lockDir(t, locked, 0o000)
+
+			err := Delete(root, m)
+			advice := fmt.Sprintf("chmod u+rwx on %q", locked)
+			if !errors.Is(err, ErrHiddenCheckout) || !errors.Is(err, fs.ErrPermission) || !strings.Contains(err.Error(), advice) {
+				t.Errorf("Delete = %v, want ErrHiddenCheckout advising %s", err, advice)
+			}
+			for path, want := range map[string]fs.FileMode{unrelated: 0o555, locked: 0} {
+				info, err := os.Stat(path)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if info.Mode().Perm() != want {
+					t.Errorf("%s mode = %v, want %v", path, info.Mode().Perm(), want)
+				}
+			}
+			if listed, err := Scan(root); err != nil || len(listed) != 1 {
+				t.Errorf("sessions after the refusal = %v, %v", listed, err)
+			}
+			if err := os.Chmod(locked, 0o755); err != nil {
+				t.Fatal(err)
+			}
+			for _, path := range tc.paths {
+				if _, err := os.Stat(filepath.Join(dir, path, "file.txt")); err != nil {
+					t.Errorf("the refused cleanup deleted from %s: %v", path, err)
+				}
+			}
+			if err := Delete(root, m); err != nil {
+				t.Fatalf("cleanup after fixing the permissions: %v", err)
+			}
+			requireGone(t, dir)
+		})
+	}
+}
+
+// A read-only src can still be searched, so refusing it would strand a session
+// that cleanup can remove.
+func TestDeleteRemovesASessionWithAReadOnlySrc(t *testing.T) {
 	requirePermissionChecks(t)
 	requireGit(t)
 	root, m := createdSession(t, selection(t, "api", RepoRoleEditing), selection(t, "web", RepoRoleEditing))
 	dir := filepath.Join(root, m.Slug)
-	other := filepath.Join(root, "other")
-	mirror := mirrorPath(root, m.Repos[1].Org, m.Repos[1].Name)
-	gitIn(t, mirror, "worktree", "add", "--detach", other, "origin/main")
-	web := m.Repos[1].Dir(dir)
-	if err := os.RemoveAll(web); err != nil {
+	lockDir(t, sessionpaths.Src(dir), 0o555)
+	if err := Delete(root, m); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.Symlink(other, web); err != nil {
-		t.Fatal(err)
-	}
-	lockDir(t, sessionpaths.Src(dir), 0o000)
-
-	if err := Delete(root, m); !errors.Is(err, ErrLinkedCheckout) {
-		t.Errorf("Delete = %v, want ErrLinkedCheckout", err)
-	}
-	if _, err := os.Stat(filepath.Join(other, "README.md")); err != nil {
-		t.Errorf("cleanup deleted the linked worktree: %v", err)
-	}
-	if _, err := os.Stat(filepath.Join(m.Repos[0].Dir(dir), "README.md")); err != nil {
-		t.Errorf("the refusal came after a deletion: %v", err)
-	}
-	if _, err := os.Stat(sessionpaths.Manifest(dir)); err != nil {
-		t.Errorf("the refused cleanup lost the manifest: %v", err)
-	}
+	requireGone(t, dir)
 }
 
 // The guard must not strand sessions cleanup has always accepted: a checkout
