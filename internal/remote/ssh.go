@@ -43,7 +43,7 @@ var unshared = []string{"-o", "ControlMaster=no", "-o", "ControlPath=none"}
 // Ending ctx stops an attempt. After that only Close ends the connection.
 // asker is where Listen takes ssh's questions, or empty to have it ask none.
 func Open(ctx context.Context, host, asker string) (net.Conn, error) {
-	if !named(host) {
+	if !Named(host) {
 		return nil, ErrNoHost
 	}
 	conn, err := join(ctx, context.Background(), host, asker, unshared, &tail{size: stderrKept, lines: stderrLines})
@@ -53,7 +53,8 @@ func Open(ctx context.Context, host, asker string) (net.Conn, error) {
 	return conn, nil
 }
 
-func named(host string) bool { return host != "" && !strings.HasPrefix(host, "-") }
+// Named reports whether ssh would take host as one, and not as an option.
+func Named(host string) bool { return host != "" && !strings.HasPrefix(host, "-") }
 
 // sshTo is an ssh that has not started. It is told to stop when life ends.
 func sshTo(life context.Context, host, asker string, options []string, run ...string) *exec.Cmd {
@@ -141,18 +142,20 @@ func (c *connection) awaitMark() bool {
 
 func explain(host string, err error, stderr string) error {
 	var exit *exec.ExitError
-	if errors.As(err, &exit) && exitFormats[exit.ExitCode()] != "" {
-		return fmt.Errorf(exitFormats[exit.ExitCode()], host)
-	}
-	if stderr == "" {
-		return fmt.Errorf(silentFormat, host, err)
-	}
-	for _, words := range refusals {
-		if strings.Contains(stderr, words) {
-			return refusal{stderr}
+	if errors.As(err, &exit) {
+		if answer, ok := exitAnswers[exit.ExitCode()]; ok {
+			return &Failure{Text: fmt.Sprintf(answer.format, host), Own: true, cause: answer.cause}
 		}
 	}
-	return errors.New(stderr)
+	if stderr == "" {
+		return &Failure{Text: fmt.Sprintf(silentFormat, host, err), Own: true}
+	}
+	for _, refusal := range refusals {
+		if strings.Contains(stderr, refusal.words) {
+			return &Failure{Text: stderr, cause: refusal.cause}
+		}
+	}
+	return &Failure{Text: stderr}
 }
 
 // tail keeps the last size bytes of what ssh prints, and shows the last lines

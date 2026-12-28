@@ -6,6 +6,7 @@ import (
 	"io"
 	"net"
 	"os"
+	"os/exec"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -41,11 +42,12 @@ type Shared struct {
 // SignIn runs ssh to host and returns once it can carry relays. Ending ctx stops
 // only the attempt. ssh shares over a socket at control, replacing what is there.
 // asker is where Listen takes ssh's questions, or empty to have it ask none.
-// said gets all that ssh prints as it arrives, and must not block.
+// said gets all that ssh and its relays print as it arrives, and must not block.
 func SignIn(ctx context.Context, host, control, asker string, said io.Writer) (*Shared, error) {
-	if !named(host) {
+	if !Named(host) {
 		return nil, ErrNoHost
 	}
+	endOrphan(ctx, host, control)
 	// ssh will not share over a socket that a killed one left behind.
 	if err := os.Remove(control); err != nil && !errors.Is(err, os.ErrNotExist) {
 		return nil, err
@@ -75,6 +77,16 @@ func SignIn(ctx context.Context, host, control, asker string, said io.Writer) (*
 		return nil, err
 	}
 	return s, nil
+}
+
+// endOrphan ends an ssh whose qrouton was killed, which nothing else ever would.
+func endOrphan(ctx context.Context, host, control string) {
+	if !workbench.Answered(control) {
+		return
+	}
+	ctx, cancel := context.WithTimeout(ctx, stopGrace)
+	defer cancel()
+	_ = exec.CommandContext(ctx, "ssh", "-S", control, "-O", "exit", "--", host).Run()
 }
 
 func (s *Shared) await(ctx context.Context) error {
@@ -113,7 +125,7 @@ func (s *Shared) Relay(ctx context.Context) (net.Conn, error) {
 	// that fails stops it.
 	options := []string{"-S", s.control, "-o", "ControlMaster=no", "-o", "ProxyCommand=false",
 		"-o", "ForkAfterAuthentication=no", "-o", "SessionType=default"}
-	conn, err := join(ctx, s.life, s.host, "", options, &tail{size: sharedKept})
+	conn, err := join(ctx, s.life, s.host, "", options, &tail{size: sharedKept, said: s.stderr.said})
 	if err != nil {
 		s.relays.Done()
 		select {
@@ -136,7 +148,7 @@ func (s *Shared) Relay(ctx context.Context) (net.Conn, error) {
 // a refusal are about something else.
 func accepted(err error) error {
 	if errors.Is(err, ErrRefused) {
-		return errors.New(err.Error())
+		return &Failure{Text: err.Error()}
 	}
 	return err
 }

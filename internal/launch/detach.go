@@ -94,6 +94,16 @@ func Detach(ctx context.Context, argv, env []string, socket, log string) error {
 	return detach(ctx, argv, env, socket, log, readyTimeout, readyInterval, workbench.Published)
 }
 
+// DetachLink starts the process that holds an ssh link, and returns once it
+// listens at socket.
+func DetachLink(ctx context.Context, bin, host string, env []string, socket, log string) error {
+	argv := []string{bin, InternalCommand, LinkSubcommand, host}
+	if userscope.Available() {
+		argv = userscope.Wrap(argv, userscope.WorkbenchUnit(), userscope.AvoidOOMKill)
+	}
+	return detach(ctx, argv, env, socket, log, readyTimeout, readyInterval, workbench.Answered)
+}
+
 // Cancelling a pending launch ends the window and its SSH process together.
 func DetachDesktop(ctx context.Context, bin string, spec WorkbenchSpec, env []string, log string) error {
 	limit := readyTimeout

@@ -1,0 +1,477 @@
+package link
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"io"
+	"math/rand/v2"
+	"net"
+	"os"
+	"slices"
+	"sync"
+	"time"
+
+	"github.com/kieranajp/qrouton/internal/remote"
+	"github.com/kieranajp/qrouton/internal/workbench"
+)
+
+const (
+	joinWait   = 10 * time.Second
+	quietLimit = 30 * time.Second
+
+	firstRetry  = time.Second
+	lastRetry   = 30 * time.Second
+	retryGrowth = 1.6
+	retryJitter = 0.2
+
+	acceptPause = 100 * time.Millisecond
+)
+
+// server is a link. Only its loop touches the fields below do.
+type server struct {
+	host, build string
+	files       workbench.LinkFiles
+
+	do   chan func()
+	over chan struct{}
+	ends sync.WaitGroup
+
+	state  Event
+	shared *remote.Shared
+	// wasUp says that a failure is a loss, to be mended without being asked.
+	wasUp   bool
+	running *attempt
+	waiting []try
+	retry   *time.Timer
+	delay   time.Duration
+	asked   *question
+	lastID  uint64
+	// ending waits for the lock. leaving has it, and nobody can join.
+	ending, forced, leaving bool
+
+	mu      sync.Mutex
+	members map[*member]struct{}
+}
+
+// try is an attempt a holder wants, or with no member one that nobody asked for.
+type try struct {
+	member *member
+	ask    bool
+}
+
+type attempt struct {
+	try
+	cancel context.CancelFunc
+}
+
+type question struct {
+	id     uint64
+	member *member
+	answer chan string
+}
+
+// Serve holds the link to host until its last holder leaves or ctx ends.
+func Serve(ctx context.Context, host, build string) error {
+	// An ssh that a jump host starts has no BatchMode to stop it asking.
+	if err := os.Setenv(askpassRequire, askNever); err != nil {
+		return err
+	}
+	files, err := workbench.NewLinkFiles(Format, host)
+	if err != nil {
+		return err
+	}
+	data, err := net.Listen("unix", files.Data)
+	if err != nil {
+		return err
+	}
+	defer data.Close()
+	// Last, because a holder takes it as the sign that all of this is ready.
+	status, err := net.Listen("unix", files.Status)
+	if err != nil {
+		return err
+	}
+	defer status.Close()
+
+	s := &server{
+		host: host, build: build, files: files,
+		do: make(chan func()), over: make(chan struct{}), members: map[*member]struct{}{},
+		state: Event{Kind: KindState, State: Stopped, Socket: files.Data},
+		retry: time.NewTimer(0), delay: firstRetry,
+	}
+	s.retry.Stop()
+	go accept(status, s.hold)
+	go accept(data, s.carry)
+	unjoined := time.AfterFunc(joinWait, func() { s.post(s.endIfUnheld) })
+	defer unjoined.Stop()
+	defer context.AfterFunc(ctx, func() { s.post(func() { s.forced = true; s.end() }) })()
+
+	s.loop()
+	_ = status.Close()
+	_ = data.Close()
+	s.drop()
+	for _, m := range s.everyone() {
+		m.close()
+	}
+	close(s.over)
+	s.ends.Wait()
+	return nil
+}
+
+func accept(listener net.Listener, serve func(net.Conn)) {
+	for {
+		conn, err := listener.Accept()
+		if errors.Is(err, net.ErrClosed) {
+			return
+		}
+		if err != nil {
+			time.Sleep(acceptPause)
+			continue
+		}
+		go serve(conn)
+	}
+}
+
+// post runs f on the loop, or not at all once the link is over.
+func (s *server) post(f func()) {
+	select {
+	case s.do <- f:
+	case <-s.over:
+	}
+}
+
+func (s *server) loop() {
+	for !s.leaving || s.running != nil {
+		select {
+		case f := <-s.do:
+			f()
+		case <-s.retry.C:
+			if s.state.State == Retrying && s.running == nil {
+				s.start(try{})
+			}
+		}
+	}
+}
+
+// hold serves one holder until it goes, however it does.
+func (s *server) hold(conn net.Conn) {
+	m := newMember(conn)
+	go m.write()
+	s.post(func() { s.join(m) })
+	for requests := json.NewDecoder(conn); ; {
+		var r Request
+		if requests.Decode(&r) != nil {
+			break
+		}
+		s.post(func() { s.handle(m, r) })
+	}
+	m.close()
+	s.post(func() { s.part(m) })
+}
+
+func (s *server) join(m *member) {
+	if s.leaving {
+		m.close()
+		return
+	}
+	s.mu.Lock()
+	s.members[m] = struct{}{}
+	s.mu.Unlock()
+	m.send(s.state)
+}
+
+func (s *server) part(m *member) {
+	s.mu.Lock()
+	delete(s.members, m)
+	s.mu.Unlock()
+	s.withdraw(m)
+	s.endIfUnheld()
+}
+
+func (s *server) everyone() []*member {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	all := make([]*member, 0, len(s.members))
+	for m := range s.members {
+		all = append(all, m)
+	}
+	return all
+}
+
+func (s *server) handle(m *member, r Request) {
+	switch r.Verb {
+	case Try:
+		s.wantAttempt(try{member: m, ask: r.Ask})
+	case Cancel:
+		s.withdraw(m)
+	case Answer:
+		if s.asked != nil && s.asked.id == r.ID && s.asked.member == m {
+			s.asked.answer <- r.Text
+			s.asked = nil
+		}
+	}
+}
+
+func (s *server) wantAttempt(t try) {
+	if s.state.State == Up {
+		s.tell(t.member)
+		return
+	}
+	s.withdraw(t.member)
+	s.waiting = append(s.waiting, t)
+	if s.running != nil && s.running.member == nil {
+		s.running.cancel()
+	}
+	s.next()
+}
+
+// withdraw ends the attempt that m asked for, or its place in the queue.
+func (s *server) withdraw(m *member) {
+	s.waiting = slices.DeleteFunc(s.waiting, func(t try) bool { return t.member == m })
+	if s.running != nil && s.running.member == m {
+		s.running.cancel()
+	}
+}
+
+func (s *server) next() {
+	if s.running != nil || s.leaving || len(s.waiting) == 0 {
+		return
+	}
+	t := s.waiting[0]
+	s.waiting = s.waiting[1:]
+	s.start(t)
+}
+
+func (s *server) start(t try) {
+	s.retry.Stop()
+	ctx, cancel := context.WithCancel(context.Background())
+	a := &attempt{try: t, cancel: cancel}
+	s.running = a
+	if !s.wasUp {
+		s.set(Event{State: Connecting})
+	}
+	shared := s.shared
+	go func() {
+		shared, build, failed := s.attempt(ctx, t, shared)
+		cancelled := ctx.Err() != nil
+		cancel()
+		s.post(func() { s.finish(a, shared, build, failed, cancelled) })
+	}()
+}
+
+func (s *server) finish(a *attempt, shared *remote.Shared, build string, failed *failure, cancelled bool) {
+	s.running, s.shared = nil, shared
+	if failed == nil {
+		s.wasUp, s.delay = true, firstRetry
+		s.set(Event{State: Up, Build: build})
+		s.tell(a.member)
+		for _, t := range s.waiting {
+			s.tell(t.member)
+		}
+		s.waiting = nil
+		go s.watch(shared)
+		return
+	}
+	if cancelled {
+		s.rest()
+	} else {
+		s.fail(failed)
+	}
+	s.tell(a.member)
+	s.next()
+}
+
+// rest is where a cancelled attempt leaves the link. What failed before it, if
+// anything did, still stands.
+func (s *server) rest() {
+	if s.wasUp {
+		s.schedule()
+		return
+	}
+	s.drop()
+	if len(s.waiting) == 0 {
+		s.set(Event{State: Stopped})
+	}
+}
+
+// fail keeps a sign-in that still works, since the daemon may only be restarting.
+func (s *server) fail(f *failure) {
+	e := Event{State: Retrying, Build: f.build, Reason: f.reason, Text: f.text, Own: f.own}
+	if s.wasUp && !f.reason.final() {
+		s.set(e)
+		s.schedule()
+		return
+	}
+	e.State = Stopped
+	s.wasUp, s.delay = false, firstRetry
+	s.drop()
+	s.set(e)
+}
+
+func (s *server) schedule() {
+	s.retry.Reset(time.Duration(float64(s.delay) * (1 + retryJitter*(2*rand.Float64()-1))))
+	s.delay = min(time.Duration(float64(s.delay)*retryGrowth), lastRetry)
+}
+
+// watch notices when ssh goes.
+func (s *server) watch(shared *remote.Shared) {
+	select {
+	case <-shared.Done():
+	case <-s.over:
+		return
+	}
+	s.post(func() {
+		if s.shared != shared {
+			return
+		}
+		s.shared = nil
+		if s.state.State == Up {
+			s.fail(describe(Lost, shared.Err()))
+		}
+	})
+}
+
+func (s *server) drop() {
+	if s.shared != nil {
+		_ = s.shared.Close()
+		s.shared = nil
+	}
+}
+
+func (s *server) set(e Event) {
+	e.Kind, e.Socket = KindState, s.files.Data
+	s.state = e
+	for _, m := range s.everyone() {
+		m.send(e)
+	}
+}
+
+// tell gives a holder the outcome of the attempt it asked for.
+func (s *server) tell(m *member) {
+	if m == nil {
+		return
+	}
+	e := s.state
+	e.Tried = true
+	m.send(e)
+}
+
+// Write passes on what ssh prints. It must not wait for the loop, which may be
+// waiting for that ssh to end.
+func (s *server) Write(p []byte) (int, error) {
+	said := slices.Clone(p)
+	for _, m := range s.everyone() {
+		m.send(Event{Kind: KindOutput, Output: said})
+	}
+	return len(p), nil
+}
+
+// ask puts ssh's question to the holder whose attempt it is, and to nobody else.
+func (s *server) ask(m *member) remote.Ask {
+	return func(ctx context.Context, text string) (string, bool) {
+		q := &question{member: m, answer: make(chan string, 1)}
+		s.post(func() {
+			s.lastID++
+			q.id = s.lastID
+			s.asked = q
+			m.send(Event{Kind: KindQuestion, ID: q.id, Question: text})
+		})
+		select {
+		case answer := <-q.answer:
+			return answer, true
+		case <-ctx.Done():
+			s.post(func() {
+				if s.asked == q {
+					s.asked = nil
+					m.send(Event{Kind: KindWithdrawn, ID: q.id})
+				}
+			})
+			return "", false
+		}
+	}
+}
+
+func (s *server) endIfUnheld() {
+	if len(s.everyone()) == 0 {
+		s.end()
+	}
+}
+
+// end takes the lock before the last look for a holder, so that none can join a
+// link that is going.
+func (s *server) end() {
+	if s.ending {
+		return
+	}
+	s.ending = true
+	s.ends.Go(func() {
+		var left sync.Once
+		_ = s.files.WithLock(context.Background(), func() error { left.Do(s.leave); return nil })
+		// A link that cannot have the lock must still go.
+		left.Do(s.leave)
+	})
+}
+
+func (s *server) leave() {
+	left := make(chan bool, 1)
+	s.post(func() {
+		s.ending = false
+		if s.leaving = s.forced || len(s.everyone()) == 0; s.leaving && s.running != nil {
+			s.running.cancel()
+		}
+		left <- s.leaving
+	})
+	select {
+	case <-s.over:
+	case leaving := <-left:
+		if !leaving {
+			return
+		}
+		<-s.over
+	}
+	s.files.Remove()
+	_ = os.Remove(s.files.Log)
+}
+
+// carry joins one client to the daemon. While the link is down it closes the
+// client at once, so that nothing waits in a buffer.
+func (s *server) carry(client net.Conn) {
+	defer client.Close()
+	up := make(chan *remote.Shared, 1)
+	s.post(func() {
+		if s.state.State != Up {
+			up <- nil
+			return
+		}
+		up <- s.shared
+	})
+	var shared *remote.Shared
+	select {
+	case shared = <-up:
+	case <-s.over:
+	}
+	if shared == nil {
+		return
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), quietLimit)
+	defer cancel()
+	far, err := shared.Relay(ctx)
+	if err != nil {
+		s.post(func() { s.relayFailed(shared, err) })
+		return
+	}
+	ended := make(chan struct{}, 2)
+	go func() { _, _ = io.Copy(far, client); ended <- struct{}{} }()
+	go func() { _, _ = io.Copy(client, far); ended <- struct{}{} }()
+	<-ended
+	_ = client.Close()
+	_ = far.Close()
+}
+
+// relayFailed takes the link down only for what every other client would meet too.
+func (s *server) relayFailed(shared *remote.Shared, err error) {
+	f := describe("", err)
+	if s.shared == shared && s.state.State == Up && f.reason != "" {
+		s.fail(f)
+	}
+}

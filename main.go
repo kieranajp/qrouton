@@ -62,7 +62,7 @@ func commandLine() *cli.App {
 			&cli.StringFlag{Name: ticketFlag, Usage: ticketFlagUsage, Hidden: !hasWindow},
 			&cli.StringFlag{Name: workbenchSpecFlag, Hidden: true},
 		},
-		Commands: []*cli.Command{possessCommand, internalCommand},
+		Commands: []*cli.Command{possessCommand, connectCommand, internalCommand},
 		Action:   open,
 	}
 	configureDesktop(app)
@@ -75,7 +75,7 @@ var internalCommand = &cli.Command{
 	Usage:       internalUsage,
 	Description: internalDescription,
 	Hidden:      true,
-	Subcommands: []*cli.Command{agentcmd.Command, mcpcmd.Command, agenteventcmd.EventCommand, agenteventcmd.NoticeCommand, shellcmd.Command, relaycmd.Command},
+	Subcommands: []*cli.Command{agentcmd.Command, mcpcmd.Command, agenteventcmd.EventCommand, agenteventcmd.NoticeCommand, shellcmd.Command, relaycmd.Command, linkProcessCommand},
 }
 
 // versionText names the release, if this is one, and the commit it was built from.
