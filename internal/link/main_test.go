@@ -43,6 +43,9 @@ func fakeSSH(dir string, args []string) int {
 		role = "signin"
 	}
 	if slices.Contains(args, "-O") {
+		if does, _ := os.ReadFile(filepath.Join(dir, "exit")); string(does) == "hangs" {
+			time.Sleep(time.Minute)
+		}
 		body, _ := os.ReadFile(filepath.Join(dir, "signin.pids"))
 		pids := strings.Fields(string(body))
 		if pid, _ := strconv.Atoi(pids[len(pids)-1]); pid > 1 {

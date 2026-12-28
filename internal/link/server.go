@@ -93,9 +93,7 @@ func Serve(ctx context.Context, host, build string) error {
 		return err
 	}
 	defer status.Close()
-	if err := remote.EndOrphan(ctx, host, files.Control); err != nil {
-		return err
-	}
+	remote.EndOrphan(ctx, host, files.Control)
 	data, err := net.Listen("unix", files.Data)
 	if err != nil {
 		return err
@@ -253,12 +251,13 @@ func (s *server) giveUp(t *try) {
 }
 
 // withdraw ends the attempt that m asked for, which then says so itself. It
-// reports whether that was still in the queue, and so has nothing to say it.
+// reports whether m only had a place in the queue, and so nothing to say it.
 func (s *server) withdraw(m *member) (queued bool) {
 	before := len(s.waiting)
 	s.waiting = slices.DeleteFunc(s.waiting, func(t *try) bool { return t.member == m })
 	if s.running != nil && s.running.member == m {
 		s.running.cancel()
+		return false
 	}
 	return len(s.waiting) < before
 }

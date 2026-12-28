@@ -416,6 +416,29 @@ func TestEveryTryHasOneOutcome(t *testing.T) {
 	if e := until(t, person, "the next question", func(e Event) bool { return e.Tried || question(e) }); e.Tried || e.ID == first.ID {
 		t.Fatalf("a replaced attempt is %+v", e)
 	}
+	send(t, person, Request{Verb: Try, Ask: true})
+	send(t, person, Request{Verb: Cancel})
+	until(t, person, "the one outcome", tried)
+	// The replaced attempt ends in this time, and would add its own.
+	time.Sleep(500 * time.Millisecond)
+	send(t, person, Request{Verb: Try, Ask: true})
+	if e := until(t, person, "the last question", func(e Event) bool { return e.Tried || question(e) }); e.Tried {
+		t.Fatalf("a cancelled attempt had a second outcome, %+v", e)
+	}
+}
+
+// Catches a host that can never be reached again, because the ssh of a killed
+// link has hung.
+func TestAHungSignInOfAKilledLinkDoesNotBlockTheHost(t *testing.T) {
+	h := newHost(t)
+	files := h.files(t)
+	hung, err := net.Listen("unix", files.Control)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer hung.Close()
+	h.does(t, "exit", "hangs")
+	h.connected(t).Close()
 }
 
 // Catches a link nobody joined, because its starter died, living for ever.

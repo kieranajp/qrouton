@@ -3,7 +3,6 @@ package remote
 import (
 	"context"
 	"errors"
-	"fmt"
 	"io"
 	"net"
 	"os"
@@ -80,25 +79,15 @@ func SignIn(ctx context.Context, host, control, asker string, said io.Writer) (*
 }
 
 // EndOrphan ends an ssh left sharing at control by a qrouton that was killed,
-// which nothing else would. It keeps the socket of one that will not go, since
-// that is the only way to find it.
-func EndOrphan(ctx context.Context, host, control string) error {
+// which nothing else would. One that will not go must not keep the user from
+// the host, so it loses its socket all the same.
+func EndOrphan(ctx context.Context, host, control string) {
 	if workbench.Answered(control) {
 		ctx, cancel := context.WithTimeout(ctx, stopGrace)
 		defer cancel()
 		_ = exec.CommandContext(ctx, "ssh", "-S", control, "-O", "exit", "--", host).Run()
-		for workbench.Answered(control) {
-			select {
-			case <-ctx.Done():
-				return fmt.Errorf("%w: %s", ErrOrphan, control)
-			case <-time.After(controlPoll):
-			}
-		}
 	}
-	if err := os.Remove(control); !errors.Is(err, os.ErrNotExist) {
-		return err
-	}
-	return nil
+	_ = os.Remove(control)
 }
 
 func (s *Shared) await(ctx context.Context) error {
