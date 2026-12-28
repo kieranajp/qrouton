@@ -97,7 +97,7 @@ impl DocumentPane {
                 .p(units(14.))
                 .child(section(strings::ORPHAN_ANSWER).text_color(rgb(GOLD)))
                 .child(
-                    small()
+                    secondary()
                         .text_color(rgb(BRIGHT))
                         .child(format!("{key}  {}", draft.title)),
                 )
@@ -135,14 +135,14 @@ impl DocumentPane {
         };
         row()
             .flex_wrap()
-            .child(small().child(format!(
+            .child(secondary().child(format!(
                 "Question {} of {}",
                 r.review.index + 1,
                 a.items.len()
             )))
             .child(div().flex_1())
             .child(
-                small()
+                secondary()
                     .id("question-status")
                     .role(Role::Status)
                     .aria_label(state.clone())
@@ -182,11 +182,11 @@ impl DocumentPane {
                             .flex_wrap()
                             .child(section("Phases"))
                             .child(div().flex_1())
-                            .child(small().child(caption)),
+                            .child(secondary().child(caption)),
                     ));
                 }
             } else if a.items.is_empty() {
-                frame = frame.child(head(small().child(strings::NO_OPEN_QUESTIONS)));
+                frame = frame.child(head(secondary().child(strings::NO_OPEN_QUESTIONS)));
             } else {
                 let answered = a.items.iter().filter(|q| q.answered()).count();
                 let mut count = row().flex_wrap().child(
@@ -290,7 +290,7 @@ impl DocumentPane {
                         .px(units((margin - 14.).max(0.)))
                         .pt(units(18.))
                         .child(
-                            small()
+                            secondary()
                                 .px(units(margin.min(14.)))
                                 .pt(units(14.))
                                 .pb(units(3.))
@@ -376,7 +376,11 @@ impl DocumentPane {
                 };
                 body = body.pt(units(8.)).child(
                     row()
-                        .child(small().when(phase, |d| d.text_color(rgb(PLAN))).child(name))
+                        .child(
+                            secondary()
+                                .when(phase, |d| d.text_color(rgb(PLAN)))
+                                .child(name),
+                        )
                         .child(div().flex_1())
                         .when(phase, |d| {
                             d.child(
@@ -388,7 +392,7 @@ impl DocumentPane {
                                     }),
                             )
                         })
-                        .child(small().child(status)),
+                        .child(secondary().child(status)),
                 );
             }
             return Some(
@@ -405,7 +409,7 @@ impl DocumentPane {
                         .child(
                             row()
                                 .child(section("Verify").text_color(rgb(PLAN)))
-                                .child(small().child(strings::checks(s.met, s.total))),
+                                .child(secondary().child(strings::checks(s.met, s.total))),
                         )
                         .into_any_element(),
                 );
@@ -493,13 +497,15 @@ pub fn chapter(
             .gap(units(12.))
             .justify_start()
             .when(!label.is_empty(), |d| {
-                d.child(mono(small()).min_w(units(24.)).child(label))
+                d.child(mono(secondary()).min_w(units(24.)).child(label))
             })
             .child(
                 column()
                     .flex_1()
                     .child(PROSE.apply(div()).child(caption))
-                    .when(!detail.is_empty(), |d| d.child(small().child(detail))),
+                    .when(!detail.is_empty(), |d| {
+                        d.child(secondary().line_height(units(19.)).child(detail))
+                    }),
             )
             .children(progress.map(|met| {
                 div()
@@ -509,7 +515,7 @@ pub fn chapter(
                     .when(!met, |d| d.border_1().border_color(rgb(QUIET)))
             }))
             .when(!status.is_empty(), |d| {
-                d.child(small().flex_none().child(status))
+                d.child(secondary().flex_none().child(status))
             })
             .child(icon(Icon::Right, QUIET))
     })

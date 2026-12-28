@@ -6,7 +6,7 @@ impl Dialog {
         let mut panel = column()
             .p(units(32.))
             .gap(units(8.))
-            .child(small().child(if adding {
+            .child(secondary().child(if adding {
                 strings::ADDING_REPOSITORIES
             } else {
                 strings::CREATING_SESSION

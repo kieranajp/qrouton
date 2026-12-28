@@ -1415,7 +1415,7 @@ impl Render for Workbench {
         );
         if self.discarded_preedit {
             root = root.child(
-                small()
+                secondary()
                     .px_3()
                     .py_1()
                     .child("Composition cancelled. Press Escape to resume typing."),
@@ -1426,7 +1426,7 @@ impl Render for Workbench {
             && matches!(self.view.status, State::Connected)
         {
             root = root.child(
-                small()
+                secondary()
                     .px_3()
                     .py_1()
                     .child("Input paused. Click a terminal to resume typing."),

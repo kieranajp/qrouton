@@ -49,7 +49,7 @@ impl DocumentPane {
         let mut rows = Vec::new();
         // The larger sizes would wrap these rows in a narrow pane.
         let narrow = compact || self.inputs.width < 560.;
-        let note = small;
+        let note = if narrow { small } else { secondary };
         let group = || row().flex_wrap().gap(units(KEY_GAP)).min_w_0();
         let standard = if narrow {
             KeySize::Small

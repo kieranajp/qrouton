@@ -386,6 +386,9 @@ pub fn column() -> Div {
 pub fn small() -> Div {
     CAPTION.apply(div()).text_color(rgb(DIM))
 }
+pub fn secondary() -> Div {
+    BODY.apply(div()).text_color(rgb(DIM))
+}
 pub fn menu_caption() -> Div {
     CAPTION.apply(div()).text_color(rgb(ON_KEY))
 }

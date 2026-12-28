@@ -130,7 +130,7 @@ pub(super) fn overview(reader: &Reader, compact: bool) -> Div {
                 .font_weight(FontWeight::SEMIBOLD)
                 .child("Change overview"),
         )
-        .child(small().child(count))
+        .child(secondary().child(count))
         .child(counts(source.additions, source.deletions))
 }
 
@@ -153,8 +153,8 @@ impl DocumentPane {
                     Patch::Toggle(file.start),
                 ),
             ))
-            .child(small().child(file.change))
-            .when(file.binary, |d| d.child(small().child("Binary")))
+            .child(secondary().child(file.change))
+            .when(file.binary, |d| d.child(secondary().child("Binary")))
             .child(counts(file.plus, file.minus))
     }
     pub(super) fn patch_footer(&self, id: &str, compact: bool) -> Div {

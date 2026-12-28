@@ -380,7 +380,7 @@ impl Workbench {
                 .as_secs() as i64;
             head = head
                 .child(
-                    small()
+                    secondary()
                         .when(
                             d.signed_out
                                 || d.failed

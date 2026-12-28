@@ -239,7 +239,7 @@ impl Settings {
                     .child(heading(Metrics(16., 22.)).child(runner.label.clone()))
                     .when(!open, |d| {
                         d.child(
-                            small()
+                            secondary()
                                 .flex_1()
                                 .truncate()
                                 .text_right()

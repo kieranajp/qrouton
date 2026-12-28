@@ -94,7 +94,7 @@ impl Status {
         div().text_color(rgb(self.1.color())).child(self.0)
     }
     pub(crate) fn label(self) -> Div {
-        small().text_color(rgb(self.1.color())).child(self.0)
+        secondary().text_color(rgb(self.1.color())).child(self.0)
     }
 }
 
@@ -789,7 +789,7 @@ impl Control {
                         .min_w_0()
                         .child(label),
                 )
-                .child(small().child(detail))
+                .child(secondary().child(detail))
         })
     }
     pub fn marker(
@@ -1519,7 +1519,7 @@ pub(crate) fn field_frame(
                 format!("{current} of {total}")
             };
             el.child(
-                small()
+                secondary()
                     .flex_none()
                     .whitespace_nowrap()
                     .when(total == 0, |d| d.text_color(rgb(RED)))

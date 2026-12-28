@@ -49,12 +49,12 @@ impl Dialog {
                 line = line.child(strings::LOADING);
             } else {
                 if self.ticket_error.is_empty() {
-                    line = line.child(small().child(strings::filled_from(source)));
+                    line = line.child(secondary().child(strings::filled_from(source)));
                 } else {
                     line = line
                         .child(icon(Icon::Warning, GOLD))
                         .child(
-                            small()
+                            secondary()
                                 .flex_1()
                                 .min_w_0()
                                 .text_color(rgb(GOLD))
@@ -101,7 +101,7 @@ impl Dialog {
                 Self::resolve,
             ));
         } else if self.name.read(cx).text().is_empty() {
-            line = line.child(small().child(strings::TICKET_FROM));
+            line = line.child(secondary().child(strings::TICKET_FROM));
             for (source, label) in [
                 (Source::Linear, strings::LINEAR),
                 (Source::GitHub, strings::GITHUB),
@@ -212,7 +212,7 @@ impl Dialog {
                     .flex_wrap()
                     .child(runner)
                     .child(
-                        small()
+                        secondary()
                             .text_color(rgb(if detail == strings::SIGNED_OUT {
                                 GOLD
                             } else {

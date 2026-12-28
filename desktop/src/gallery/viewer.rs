@@ -216,7 +216,7 @@ impl Gallery {
                                         frame.child(img(image.clone()).size_full())
                                     }
                                     Some(Err(_)) => frame.child(icon(Icon::Warning, GOLD)),
-                                    _ => frame.child(small().child("…")),
+                                    _ => frame.child(secondary().child("…")),
                                 }
                             };
                             let caption = row()
@@ -403,7 +403,7 @@ impl Gallery {
         }
         if let Some(error) = self.error {
             panel = panel.child(
-                small()
+                secondary()
                     .absolute()
                     .top(units(6.))
                     .left(units(14.))

@@ -384,7 +384,7 @@ impl Render for Input {
             .child(frame)
             .when_some(self.error, |d, e| {
                 d.child(
-                    crate::theme::small()
+                    crate::theme::secondary()
                         .text_color(gpui::rgb(crate::theme::DANGER_ON_KEY))
                         .child(e),
                 )

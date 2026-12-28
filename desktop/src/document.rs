@@ -926,7 +926,7 @@ impl DocumentPane {
         }
         if held && !self.inputs.comparing {
             body = body.child(
-                small()
+                secondary()
                     .px_4()
                     .pb_2()
                     .child("Kept for comparison. Open another document in a wide window."),
@@ -1246,7 +1246,7 @@ impl DocumentPane {
                 };
                 return column()
                     .w_full()
-                    .child(small().px(units(margin)).mb(units(7.)).child(badge))
+                    .child(secondary().px(units(margin)).mb(units(7.)).child(badge))
                     .child(content)
                     .into_any_element();
             }

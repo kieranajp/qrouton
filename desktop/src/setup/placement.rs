@@ -350,12 +350,12 @@ impl Render for Placement {
                     .gap(units(4.))
                     .child(mono(div()).child(format!("Move to {path}")));
                 if id != "default" {
-                    group = group.child(small().child(
+                    group = group.child(secondary().child(
                         "Everyone who syncs this folder will be able to read these documents.",
                     ))
                 }
                 if leaving {
-                    group=group.child(small().child("They’ll stop being shared in the old folder. Syncing usually deletes teammates’ copies too."))
+                    group=group.child(secondary().child("They’ll stop being shared in the old folder. Syncing usually deletes teammates’ copies too."))
                 }
                 if self.manual && !self.choosing {
                     list = list.child(group);
@@ -400,7 +400,7 @@ impl Render for Placement {
                             .p(units(10.))
                             .bg(rgb(WELL))
                             .child(item.name.clone())
-                            .child(small().child(reason(item).to_owned())),
+                            .child(secondary().child(reason(item).to_owned())),
                     )
                 }
             }

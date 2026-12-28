@@ -30,7 +30,7 @@ impl Dialog {
         };
         let open = matches!(self.menu, Some(Menu::Owners));
         let key = ui::MenuKey::default();
-        let opener = dropdown("owners", caption.clone(), small().child(caption), open)
+        let opener = dropdown("owners", caption.clone(), secondary().child(caption), open)
             .track(&self.owners_focus)
             .menu_key(&key);
         let mut panel = column().min_w_0().child(if owners.is_empty() {
@@ -179,7 +179,7 @@ impl Dialog {
             )
             .when_some(self.progress.failure(id), |el, message| {
                 el.child(
-                    small()
+                    secondary()
                         .px(units(8.))
                         .text_color(rgb(RED))
                         .child(message.to_owned()),
@@ -191,7 +191,7 @@ impl Dialog {
         let mut form = column()
             .gap(units(8.))
             .child(title(self.label()))
-            .child(small().mb(units(10.)).child(self.session_name.clone()));
+            .child(secondary().mb(units(10.)).child(self.session_name.clone()));
         if self.ask_for_summary {
             return form.child(strings::COPY_GUIDED);
         }
@@ -259,7 +259,7 @@ impl Dialog {
             form = form
                 .child(line)
                 .when_some(self.progress.failure(id), |el, message| {
-                    el.child(small().text_color(rgb(RED)).child(message.to_owned()))
+                    el.child(secondary().text_color(rgb(RED)).child(message.to_owned()))
                 });
         }
         form
@@ -326,7 +326,7 @@ impl Dialog {
                     .child(self.owners(cx))
                     .child(div().flex_1())
                     .when(self.repos.refreshing, |el| {
-                        el.child(small().child(strings::REFRESHING))
+                        el.child(secondary().child(strings::REFRESHING))
                     })
                     .child(if self.repos.refreshing {
                         refresh.disabled()
@@ -356,11 +356,15 @@ impl Dialog {
                     }),
             );
         if self.choose_github {
-            content = content.child(small().text_color(rgb(GOLD)).child(strings::CHOOSE_ISSUE));
+            content = content.child(
+                secondary()
+                    .text_color(rgb(GOLD))
+                    .child(strings::CHOOSE_ISSUE),
+            );
         }
         if !self.repos.refresh_error.is_empty() {
             content = content.child(
-                small()
+                secondary()
                     .text_color(rgb(GOLD))
                     .child(self.repos.refresh_error.clone()),
             );
@@ -398,7 +402,7 @@ impl Dialog {
         }
         let available = self.candidates();
         if available.is_empty() && picked == 0 {
-            list = list.child(small().child(if self.repos.available.is_empty() {
+            list = list.child(secondary().child(if self.repos.available.is_empty() {
                 strings::NO_REPOS
             } else {
                 strings::NO_MATCHES

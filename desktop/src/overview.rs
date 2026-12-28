@@ -304,7 +304,7 @@ impl Panel {
         }
         docs.when(
             documents::count(&self.shown.documents, repositories) == 0,
-            |d| d.child(small().p_2().child("No documents yet")),
+            |d| d.child(secondary().p_2().child("No documents yet")),
         )
     }
 
@@ -404,7 +404,7 @@ impl Panel {
                 }
             }
             if shown.repos.is_empty() {
-                repos = repos.child(small().child("No repositories yet"));
+                repos = repos.child(secondary().child("No repositories yet"));
             }
             if shown.mode == Mode::Normal {
                 repos = repos.child(
@@ -471,7 +471,7 @@ impl Panel {
             .into_iter()
             .filter(|s| !s.is_empty())
         {
-            body = body.child(small().mb_1().child(detail.clone()));
+            body = body.child(secondary().mb_1().child(detail.clone()));
         }
         if !shown.todos.is_empty() {
             let mut todos = column();
@@ -636,9 +636,9 @@ impl Panel {
             .into_iter()
             .filter(|s| !s.is_empty() && *s != name)
             {
-                info = info.child(small().child(detail.clone()));
+                info = info.child(secondary().child(detail.clone()));
             }
-            info = info.child(small().child(status.0));
+            info = info.child(secondary().child(status.0));
             for doc in &node.documents {
                 info = info.child(self.doc_link(doc));
             }
@@ -652,7 +652,7 @@ impl Panel {
         let activity = &self.summary.agents;
         for (index, run) in activity.model.runs.iter().enumerate() {
             if index > 0 {
-                body = body.child(small().mt_2().child("Previous run"));
+                body = body.child(secondary().mt_2().child("Previous run"));
             }
             if let Some(i) = run.root {
                 body = body.child(
@@ -732,7 +732,7 @@ impl Panel {
             body = body.child(
                 tier(
                     "Agents",
-                    column().child(small().child("No agent activity reported")),
+                    column().child(secondary().child("No agent activity reported")),
                     compact,
                 )
                 .flex_none(),
@@ -777,7 +777,7 @@ pub fn agent_row(
                     .text_color(rgb(if stage.is_some() { BRIGHT } else { ON_KEY }))
                     .child(div().truncate().child(label))
                     .when(!status.is_empty(), |d| {
-                        d.child(small().ml(units(4.)).child(status))
+                        d.child(secondary().ml(units(4.)).child(status))
                     }),
             )
             .when(!time.is_empty(), |d| {

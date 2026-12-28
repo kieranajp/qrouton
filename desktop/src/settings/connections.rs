@@ -50,7 +50,7 @@ impl Settings {
             }
             return row()
                 .min_h(units(54.))
-                .child(small().child(strings::CHECKING_GITHUB));
+                .child(secondary().child(strings::CHECKING_GITHUB));
         };
         let source = if status.state == "cli" {
             CLI
@@ -187,7 +187,7 @@ impl Settings {
         }
         if let Some(result) = &self.linear_result {
             block = block.child(match result {
-                Ok(()) => small().child(INSTALLED),
+                Ok(()) => secondary().child(INSTALLED),
                 Err(error) => warning(error.clone()),
             })
         }

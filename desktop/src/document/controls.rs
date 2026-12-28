@@ -124,7 +124,7 @@ impl DocumentPane {
                 }
                 body = body.child(
                     row()
-                        .child(small().w(units(48.)).child(field.name.clone()))
+                        .child(secondary().w(units(48.)).child(field.name.clone()))
                         .child(self.workspace.measurement.line(id, &r.scroll, at))
                         .child(content),
                 );
@@ -213,7 +213,7 @@ impl DocumentPane {
         let marked = |el: Div| {
             el.w_full().when(mark, |d| {
                 d.bg(rgb(POINTED)).child(
-                    small()
+                    secondary()
                         .text_color(rgb(GOLD))
                         .child(format!("Agent pointed here · {}", i + 1)),
                 )
@@ -284,7 +284,7 @@ impl DocumentPane {
                                 self.document_control(id, jump, Op::Jump(target))
                                     .into_any_element()
                             } else {
-                                small().child(text).into_any_element()
+                                secondary().child(text).into_any_element()
                             };
                             return Some(
                                 marked(block)
@@ -399,11 +399,11 @@ impl DocumentPane {
                                 body = body.child(
                                     row()
                                         .child(
-                                            mono(small())
+                                            mono(secondary())
                                                 .text_color(rgb(BRIGHT))
                                                 .child(item.key.clone()),
                                         )
-                                        .child(small().child(format!(
+                                        .child(secondary().child(format!(
                                             "{} · {} of {}",
                                             item.group,
                                             index - group.start + 1,
@@ -487,9 +487,11 @@ impl DocumentPane {
                                     }
                                     return Some(body.child(keys).into_any_element());
                                 }
-                                "Proposed fix" => body = body.child(small().child("Suggested fix")),
+                                "Proposed fix" => {
+                                    body = body.child(secondary().child("Suggested fix"))
+                                }
                                 "Evidence" | "Verdict" => (),
-                                _ => body = body.child(small().child(field.name.clone())),
+                                _ => body = body.child(secondary().child(field.name.clone())),
                             }
                             let block = r.source.blocks[i].prose_from(span.end - value.len());
                             let line = self.page_row(
@@ -662,7 +664,7 @@ impl DocumentPane {
             _ => &[],
         };
         if options.is_empty() {
-            note = note.child(small().child(label));
+            note = note.child(secondary().child(label));
         }
         note = if let Some(editing) = self.editing(id).filter(|e| e.note) {
             note.child(row().child(self.field(editing, label, None)))
@@ -743,7 +745,11 @@ pub fn answer_option(
             .gap(units(4.))
             .child(PROSE.apply(div()).child(label));
         if !recommendation.is_empty() {
-            caption = caption.child(small().child(format!("Recommended · {recommendation}")));
+            caption = caption.child(
+                secondary()
+                    .line_height(units(19.))
+                    .child(format!("Recommended · {recommendation}")),
+            );
         }
         el.h_auto()
             .min_h(units(50.))
