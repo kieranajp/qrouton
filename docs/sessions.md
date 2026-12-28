@@ -137,3 +137,43 @@ A dropped link retries the same host. After a refused sign-in, fix access
 and choose **Retry**. If the relay cannot find the daemon, check
 `qrouton possess status` on that host and confirm that the login shell
 can find `qrouton`.
+
+### Connect from a terminal or script
+
+`qrouton connect <host>` keeps a connection to a host’s daemon with no
+window. It needs OpenSSH 8.7 or later on this computer. The host needs
+qrouton 0.21.0 or later and a running daemon, which `connect` never starts.
+
+```console
+$ qrouton connect forge
+kieran@forge's password:
+Connected to forge, qrouton 0.21.0
+/tmp/qrouton-sock/1000/link-1-9f2c41d07ab3e6f8.grpc
+```
+
+The last line is a local socket that carries gRPC to the daemon. It is all
+that goes to standard output, and it appears once the socket works. The
+path stays the same for that host name. Press Ctrl-C to let go.
+
+A process of its own holds each host’s `ssh`. Run `connect` again for the
+same host and it shares that sign-in. The process ends with the last
+`connect`. **While it runs, any program running as you can use the socket
+to reach the host**, without your password.
+
+Everything `ssh` prints is passed on unchanged, and its questions are asked
+in your terminal. With no terminal it asks nothing, so use a key that needs
+no answer. After a lost connection it tries the same host again, up to 30
+seconds apart, and those attempts never ask either. It stops if a sign-in
+is refused.
+
+`qrouton connect --check <host>` signs in, prints the host and its version
+and exits.
+
+| Exit | Meaning |
+| --- | --- |
+| 0 | Interrupted, or the check passed |
+| 1 | Anything not listed here, including an interrupted check |
+| 3 | `ssh` refused the sign-in or the host key |
+| 4 | The host has no running daemon, or no `qrouton` |
+| 5 | The two versions cannot talk |
+| 6 | `ssh` could not reach the host |

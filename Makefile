@@ -177,7 +177,7 @@ check: proto-check comment-check race vet build front-check
 
 # The .deb can only be built on Ubuntu 24.04, so its check is left to CI.
 ci: check probe-check headless-check
-	go test -tags headless -run 'TestHeadless|TestPossess|TestStop' .
+	go test -tags headless -run 'TestHeadless|TestPossess|TestStop|TestConnect' .
 
 # Running sessions keep a copy of the build that started them.
 install: build gpui-build

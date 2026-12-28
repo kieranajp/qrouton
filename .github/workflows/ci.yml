@@ -199,7 +199,8 @@ jobs:
           cache-dependency-path: internal/desktop/frontend/package-lock.json
       - run: make headless-check VERSION=0.0.0
       - run: go vet -tags headless .
-      - run: go test -tags headless -run 'TestHeadless|TestPossess|TestStop' .
+      - run: sudo apt-get update && sudo apt-get install --yes --no-install-recommends openssh-server
+      - run: go test -tags headless -run 'TestHeadless|TestPossess|TestStop|TestConnect' .
 
   deb:
     runs-on: ubuntu-24.04

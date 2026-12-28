@@ -116,6 +116,13 @@ so headless builds and tests can run without desktop libraries.
   daemon. Keep [remote windows](../internal/desktop/remotelink.go) on the
   chosen host. A remote daemon must never direct local file operations
   or restart the local app.
+- A [link](../internal/link/server.go) is a process apart from every command
+  and window that uses it, so closing one never cuts off another. It ends
+  with its last holder. Holders share one `ssh` sign-in, because a password
+  asked for each window is unusable, and each client still gets its own
+  relay. Only the link retries. Two retry policies could repeat a refused
+  sign-in until the host blocks the address. An automatic attempt never
+  asks, and a question goes only to the holder who asked for the attempt.
 
 ## Keep browser starts private
 
