@@ -21,6 +21,7 @@ const (
 	userFlag      = "--user"
 	noBlockFlag   = "--no-block"
 	propertyFlag  = "--property="
+	jsonFlag      = "--output=json"
 
 	commandTimeout = 5 * time.Second
 	settleInterval = 100 * time.Millisecond

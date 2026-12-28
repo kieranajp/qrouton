@@ -2,6 +2,7 @@ package service
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io/fs"
@@ -220,6 +221,23 @@ func ClearFailure(ctx context.Context) {
 	if s, err := Query(ctx); err == nil && s.Ours() && (s.Active == activeFailed || s.Cancelled()) {
 		forget(ctx)
 	}
+}
+
+// Environment is what the user manager would start a service with now.
+func Environment(ctx context.Context) ([]string, error) {
+	out, err := quickly(ctx, "show-environment", jsonFlag)
+	if err != nil {
+		return nil, err
+	}
+	var found map[string]string
+	if err := json.Unmarshal([]byte(out), &found); err != nil {
+		return nil, ErrEnvironment
+	}
+	env := make([]string, 0, len(found))
+	for name, value := range found {
+		env = append(env, name+"="+value)
+	}
+	return env, nil
 }
 
 // Settle polls until done accepts the state, and answers that state. With no

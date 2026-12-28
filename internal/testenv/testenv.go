@@ -4,12 +4,14 @@
 package testenv
 
 import (
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
 	"testing"
 
 	"github.com/kieranajp/qrouton/internal/service"
+	"github.com/kieranajp/qrouton/internal/shellenv"
 	"github.com/kieranajp/qrouton/internal/workbench"
 )
 
@@ -17,7 +19,8 @@ import (
 const noManager = "#!/bin/sh\necho 'Failed to connect to bus: No medium found' >&2\nexit 1\n"
 
 // Main runs m with the XDG directories and the control sockets in a scratch
-// directory, and with no systemd user manager. A goroutine that outlives its test still writes there.
+// directory, and with no systemd user manager and no account with a shell. A
+// goroutine that outlives its test still writes there.
 func Main(m *testing.M) int {
 	// macOS caps a socket path at 104 bytes, which its default temp dir overruns.
 	scratch, err := os.MkdirTemp("/tmp", "qrtest")
@@ -39,6 +42,10 @@ func Main(m *testing.M) int {
 		return fail(err)
 	}
 	if err := os.Setenv(service.FakeSystemctlEnvVar, systemctl); err != nil {
+		return fail(err)
+	}
+	accounts := filepath.Join(scratch, "accounts")
+	if err := errors.Join(os.Mkdir(accounts, 0o700), os.Setenv(shellenv.FakeAccountsEnvVar, accounts)); err != nil {
 		return fail(err)
 	}
 	workbench.SetSocketRootForTest(filepath.Join(scratch, "s"))

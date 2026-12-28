@@ -22,4 +22,6 @@ func QueueStop(context.Context) error { return ErrUnsupported }
 
 func ClearFailure(context.Context) {}
 
+func Environment(context.Context) ([]string, error) { return nil, ErrNoManager }
+
 func Settle(context.Context, func(State) bool) (State, error) { return State{}, nil }
