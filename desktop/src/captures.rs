@@ -1,0 +1,710 @@
+use crate::{
+    commands::Intent,
+    document::Op,
+    session::{self, Mode, Rpc, State, View},
+    session_menu::{Operation, Request},
+    settings::Settings,
+    setup::Setup,
+    tabs::Decision,
+    terminal::{Size, Terminal},
+    window::Workbench,
+};
+use gpui::{AppContext, Context, HeadlessAppContext, PlatformTextSystem, Render, Window, px, size};
+use qrouton_rpc::v1;
+use std::{
+    path::PathBuf,
+    sync::{Arc, LazyLock},
+    time::{Duration, SystemTime},
+};
+
+/// Width, height and interface scale. The first two match the sizes the boards are drawn at.
+const SIZES: [(f32, f32, i32); 7] = [
+    (1908., 1020., 100),
+    (1440., 874., 100),
+    (1100., 874., 100),
+    (760., 874., 100),
+    (640., 874., 100),
+    (1440., 874., 150),
+    (640., 874., 150),
+];
+
+// Bundled fonts install once in a process, so every capture must share one text system.
+static TEXT: LazyLock<Arc<dyn PlatformTextSystem>> =
+    LazyLock::new(|| gpui_platform::current_platform(true).text_system());
+
+fn capture<V: Render + 'static>(
+    name: &str,
+    (width, height, scale): (f32, f32, i32),
+    build: impl FnOnce(&mut Window, &mut Context<V>) -> V,
+    prepare: impl FnOnce(&mut V, &mut Window, &mut Context<V>),
+) {
+    let folder = PathBuf::from(
+        std::env::var_os("QROUTON_CAPTURES").expect("run this through make gpui-captures"),
+    );
+    std::fs::create_dir_all(&folder).unwrap();
+    let mut cx = HeadlessAppContext::with_platform(
+        TEXT.clone(),
+        Arc::new(()),
+        gpui_platform::current_headless_renderer,
+    );
+    cx.update(|cx| {
+        cx.set_reduce_motion(true);
+        crate::theme::install_fonts(cx);
+    });
+    let window = cx
+        .open_window(size(px(width), px(height)), |window, cx| {
+            cx.new(|cx| build(window, cx))
+        })
+        .unwrap();
+    cx.run_until_parked();
+    window
+        .update(&mut cx, |view, window, cx| prepare(view, window, cx))
+        .unwrap();
+    // Tab widths and scroll positions settle one frame after they are measured.
+    for _ in 0..3 {
+        cx.run_until_parked();
+        cx.update_window(window.into(), |_, window, cx| window.draw(cx).clear(cx))
+            .unwrap();
+    }
+    let picture = cx.capture_screenshot(window.into()).unwrap();
+    let zoom = if scale == 100 { "" } else { "-150pc" };
+    let stem = format!("{name}-{width}{zoom}");
+    let (w, h) = (picture.width() / 2, picture.height() / 2);
+    image::imageops::thumbnail(&picture, w, h)
+        .save(folder.join(format!("{stem}.png")))
+        .unwrap();
+    picture.save(folder.join(format!("{stem}@2x.png"))).unwrap();
+}
+
+fn window(
+    name: &str,
+    view: impl Fn() -> View,
+    prepare: impl Fn(&mut Workbench, &mut Window, &mut Context<Workbench>),
+) {
+    for size in SIZES {
+        let mut view = view();
+        view.ui_scale = Some(size.2);
+        let (commands, _, daemon) = session::channels(PathBuf::new().into(), Mode::Fixture);
+        // A save then fails at once, as it does when the connection has gone.
+        drop(daemon);
+        let (_sender, updates) = tokio::sync::watch::channel(Arc::new(view));
+        capture(
+            name,
+            size,
+            |window, cx| Workbench::new(commands, updates, window, cx),
+            &prepare,
+        );
+    }
+}
+
+/// A runtime that is never driven, so requests stay pending and cannot replace the sample data.
+fn offline() -> (tokio::runtime::Runtime, Rpc) {
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .build()
+        .unwrap();
+    let rpc = Rpc::unreachable(&runtime);
+    (runtime, rpc)
+}
+
+fn ago(minutes: u64) -> Option<prost_types::Timestamp> {
+    Some((SystemTime::now() - Duration::from_secs(minutes * 60)).into())
+}
+
+fn session(
+    name: &str,
+    repos: &[&str],
+    sticker: &str,
+    state: (&str, i32),
+    minutes: u64,
+    (docs, todos): (i32, i32),
+) -> v1::SessionRow {
+    v1::SessionRow {
+        name: name.into(),
+        slug: name.to_lowercase().replace(' ', "-"),
+        sticker: sticker.into(),
+        opened: ago(minutes),
+        docs,
+        repos: repos
+            .iter()
+            .map(|name| v1::SessionRepo {
+                name: (*name).into(),
+                role: "editing".into(),
+            })
+            .collect(),
+        todos: Some(v1::TodoRollup {
+            open: todos,
+            ..Default::default()
+        }),
+        summary: Some(v1::AgentSummary {
+            running: !state.0.is_empty(),
+            state: state.0.into(),
+            active: state.1,
+            coverage: "full".into(),
+            ..Default::default()
+        }),
+        ..Default::default()
+    }
+}
+
+fn base() -> View {
+    let mut provider = Terminal::new("provider".into(), "one".into(), Size::default());
+    provider.output(&v1::TerminalOutput {
+        terminal_id: "provider".into(),
+        lifetime: "one".into(),
+        replay: true,
+        data:
+            "Research finished\r\n  The provider deduplicates requests with the same key.\r\n\r\n\
+               I need one decision before the plan.\r\n  Which key should retries use?\r\n\r\n> "
+                .into(),
+        ..Default::default()
+    });
+    provider.pane.target.generation = 1;
+    let mut view = View {
+        mode: Mode::Normal,
+        status: State::Connected,
+        active: "provider".into(),
+        panes: vec![provider.pane],
+        ..Default::default()
+    };
+    view.tree.provider_label = "Claude Code".into();
+    let chrome = &mut view.chrome;
+    chrome.slug = "webhook-retries".into();
+    chrome.identity = "Webhook retries".into();
+    chrome.branch = "feat/webhook-retries".into();
+    chrome.terminal = "provider".into();
+    chrome.mode = "RPI".into();
+    chrome.stages = Some(v1::Stages {
+        research: true,
+        plan: true,
+        implement: false,
+    });
+    chrome.stickers = [
+        ("star", "blue", "star"),
+        ("mark", "green", "bookmark"),
+        ("ask", "orange", "question"),
+    ]
+    .map(|(id, colour, symbol)| v1::Sticker {
+        id: id.into(),
+        colour: colour.into(),
+        symbol: symbol.into(),
+        label: id.into(),
+    })
+    .to_vec();
+    chrome.sessions = vec![
+        session(
+            "Prevent duplicate refunds",
+            &["payments-api", "merchant-web"],
+            "star",
+            ("working", 3),
+            20,
+            (3, 1),
+        ),
+        session(
+            "Invoice PDF layout",
+            &["merchant-web"],
+            "ask",
+            ("needs_you", 1),
+            45,
+            (2, 0),
+        ),
+        session(
+            "Rotate staging keys",
+            &["infra"],
+            "mark",
+            ("", 0),
+            180,
+            (1, 2),
+        ),
+        session(
+            "Webhook retries",
+            &["webhooks", "provider-sdk", "infra"],
+            "star",
+            ("working", 1),
+            60,
+            (2, 11),
+        ),
+        session(
+            "Design token cleanup",
+            &["design-tokens", "merchant-web", "checkout"],
+            "mark",
+            ("", 0),
+            20_160,
+            (5, 0),
+        ),
+    ];
+    view
+}
+
+fn reading(kind: &str, badge: &str, path: &str, text: &str) -> View {
+    let mut view = base();
+    view.surfaces.tabs = vec![
+        v1::Tab {
+            id: "home".into(),
+            kind: "overview".into(),
+            label: "Overview".into(),
+            pinned: true,
+            ..Default::default()
+        },
+        v1::Tab {
+            id: "page".into(),
+            kind: "document".into(),
+            label: "Webhook retries".into(),
+            badge: badge.into(),
+            source: path.into(),
+            format: if kind == "DIFF" { "diff" } else { "markdown" }.into(),
+            ..Default::default()
+        },
+        v1::Tab {
+            id: "shell".into(),
+            kind: "terminal".into(),
+            icon: "shell".into(),
+            label: "Shell 1".into(),
+            ..Default::default()
+        },
+    ];
+    view.surfaces.selected = "page".into();
+    view.chrome.documents = vec![v1::SessionDocument {
+        name: badge.into(),
+        path: path.into(),
+        kind: kind.to_lowercase(),
+        id: badge.into(),
+        at: ago(12),
+        title: "Webhook retries".into(),
+    }];
+    view.documents.insert(
+        "page".into(),
+        v1::Document {
+            text: text.into(),
+            hash: "saved".into(),
+            format: if kind == "DIFF" { "diff" } else { "markdown" }.into(),
+            source: path.into(),
+            path: path.into(),
+            kind: (!matches!(kind, "" | "DIFF")).then(|| kind.into()),
+            tells: vec!["Tests".into()],
+            ..Default::default()
+        }
+        .into(),
+    );
+    view
+}
+
+fn review(this: &mut Workbench, op: Op, window: &mut Window, cx: &mut Context<Workbench>) {
+    this.run(
+        Intent::Review("page".into(), "saved".into(), op),
+        window,
+        cx,
+    );
+}
+
+const NOTE: &str = "# Retry rules\n\nA retry is **safe** when the provider sees the same `Idempotency-Key`.\n\n\
+## Backoff\n\n- Wait 1 s, then double it\n- Give up after 24 hours\n\n\
+| Attempt | Wait |\n|---|---|\n| 1 | 1 s |\n| 2 | 2 s |\n\n\
+```go\nfunc Backoff(n int) time.Duration {\n\treturn time.Second << n\n}\n```\n";
+
+const PLAN: &str = "# One workbench, several clients\n\n\
+Today the desktop starts a core, talks to it over an in-memory connection and takes every child down when it quits.\n\n\
+## Phase 1 — Address the session the user clicked\n### Verify\n- [x] One\n\
+## Phase 2 — Give a connection a lifetime\n### Verify\n- [x] One\n\
+## Phase 3 — Keep each view and its stream independent\n### Verify\n- [ ] One\n\
+## Phase 4 — Let a second client watch and take over\n### Verify\n- [ ] One\n\
+## Phase 5 — Try the API from Rust while the desktop still hosts it\n### Verify\n- [ ] One\n- [ ] Two\n\
+## Phase 6 — Close the desktop and leave the work running\n### Verify\n- [ ] One\n- [ ] Two\n- [ ] Three\n- [ ] Four\n";
+
+const SPEC: &str = "# One workbench, several clients\n\n\
+You leave a build running on the laptop in one session, check another on the phone and come back to open a shell.\n\n\
+## Open questions\n\n\
+### Q1 — Who can type into a terminal?\n\n- A. Everyone at once\n- B. One driver for each terminal (recommended: you can take over when you need to)\n\nAnswer: B\n\n\
+### Q2 — Whose viewport should the agent hear about?\n\n- A. The client that is driving\n- B. The last client that moved (recommended: it is the one you are looking at)\n\nAnswer:\n\n\
+## Decisions\n\n### What the clients share\n\nA session owns its tabs. A client chooses what to look at.\n\nWatching costs only the output you ask for.\n";
+
+const RESEARCH: &str = "# How do retries work today?\n\n## Summary\n\nThe provider deduplicates requests with the same key.\n\n\
+## Where are retries sent?\n\nIn `webhooks/send.go`.\n\n## What happens after a restart?\n\nThe queue is read again.\n\n## Open questions\n\n- Does the sandbox deduplicate?\n";
+
+const TODO: &str = "# Ship webhook retries\n\n## Before the release\n\n\
+- [x] Merge the signing change\n- [x] Add WEBHOOK_SECRET to staging — Used the new key\n- [-] Clear the staging queue\n\
+- [ ] Add WEBHOOK_SECRET to production\n  - Where: Vault, production\n  - Run: `vault kv put secret/webhooks key=@webhook.key`\n  - Check: `vault kv get -field=key secret/webhooks`\n\
+- [ ] Merge the retry change\n- [ ] Create the retry queue in production\n\n\
+## Release\n\n- [ ] Turn on retries for one merchant\n- [ ] Watch the error rate\n";
+
+const DIFF: &str = "diff --git a/refunds/retry.go b/refunds/retry.go\n--- a/refunds/retry.go\n+++ b/refunds/retry.go\n@@ -10,3 +10,4 @@ func Retry(r Refund) error {\n \tkey := r.ID\n-\treturn send(r)\n+\treturn send(r, WithKey(key))\n+\t// The provider drops a repeat.\n }\n\
+diff --git a/refunds/retry_test.go b/refunds/retry_test.go\nnew file mode 100644\n--- /dev/null\n+++ b/refunds/retry_test.go\n@@ -0,0 +1,2 @@\n+package refunds\n+\n";
+
+fn audit() -> String {
+    let titles = [
+        "Two retry timers can run at once",
+        "The backoff is written twice",
+        "An unused flag hides the queue",
+        "The signing test can’t fail",
+    ];
+    let mut text = String::from("# Webhook retries\n\n## Tests\n\n");
+    for n in 1..=38 {
+        let impact = ["high", "medium", "low"][n % 3];
+        let triage = ["", "accept", "", "defer", "", "reject"][n % 6];
+        text.push_str(&format!(
+            "### F{n} — {}\nImpact: {impact}\nLocations: `sign/sign_test.go:22`\n\
+             Evidence: It compares the signature with itself, so it passes whatever the code does.\n\
+             Proposed fix: Compare it with a signature from the provider’s docs.\n\
+             Source: The test file\nTriage: {triage}\n\n",
+            titles[n % 4]
+        ));
+    }
+    text
+}
+
+const TODO_PATH: &str = "thoughts/shared/todos/T1-2026-12-24-webhook-retries.md";
+const AUDIT_PATH: &str = "thoughts/shared/audits/A1-2026-12-24-webhook-retries.md";
+const SPEC_PATH: &str = "thoughts/shared/specs/S4-2026-12-18-one-workbench-several-clients.md";
+
+#[test]
+#[ignore]
+fn documents() {
+    let research = "thoughts/shared/research/R1-2026-12-20-retries.md";
+    let plan = "thoughts/shared/plans/P4-2026-12-19-one-workbench-several-clients.md";
+    for (name, kind, badge, path, text) in [
+        ("document", "", "", "docs/retries.md", NOTE),
+        ("plan", "PLAN", "P4", plan, PLAN),
+        ("spec", "SPEC", "S4", SPEC_PATH, SPEC),
+        ("research", "RESEARCH", "R1", research, RESEARCH),
+        ("todo", "TODO", "T1", TODO_PATH, TODO),
+        ("audit", "AUDIT", "A1", AUDIT_PATH, &audit()),
+        ("diff", "DIFF", "", "refunds.diff", DIFF),
+    ] {
+        window(name, || reading(kind, badge, path, text), |_, _, _| ());
+    }
+}
+
+#[test]
+#[ignore]
+fn spec_question() {
+    window(
+        "spec-question",
+        || reading("SPEC", "S4", SPEC_PATH, SPEC),
+        |this, window, cx| review(this, Op::At(1), window, cx),
+    );
+}
+
+#[test]
+#[ignore]
+fn audit_finding() {
+    window(
+        "audit-finding",
+        || reading("AUDIT", "A1", AUDIT_PATH, &audit()),
+        |this, window, cx| review(this, Op::At(3), window, cx),
+    );
+}
+
+#[test]
+#[ignore]
+fn failed_todo() {
+    window(
+        "todo-failed",
+        || reading("TODO", "T1", TODO_PATH, TODO),
+        |this, window, cx| review(this, Op::Pick("done".into()), window, cx),
+    );
+}
+
+#[test]
+#[ignore]
+fn find() {
+    window(
+        "find",
+        || reading("RESEARCH", "R1", "retries.md", RESEARCH),
+        |this, window, cx| {
+            this.run(Intent::Find("page".into()), window, cx);
+            this.paste_text(&this.address(), "retries", cx);
+        },
+    );
+}
+
+fn pull(repo: &str, number: i32, title: &str, state: &str, review: &str) -> v1::GitHubPullRequest {
+    v1::GitHubPullRequest {
+        repo: repo.into(),
+        number,
+        title: title.into(),
+        state: state.into(),
+        review: review.into(),
+        checks_failing: number == 412,
+        updated_at: ago(12),
+        url: format!("https://github.com/harbour/{repo}/pull/{number}"),
+        ..Default::default()
+    }
+}
+
+#[test]
+#[ignore]
+fn dashboard() {
+    window(
+        "dashboard",
+        || {
+            let mut view = base();
+            view.chrome.slug.clear();
+            view.dashboard = Arc::new(v1::DashboardStatus {
+                checked_at: ago(0),
+                sessions: [
+                    (
+                        "prevent-duplicate-refunds",
+                        vec![
+                            pull(
+                                "payments-api",
+                                412,
+                                "Reuse the refund key on every retry",
+                                "open",
+                                "",
+                            ),
+                            pull(
+                                "merchant-web",
+                                233,
+                                "Show one refund to the merchant",
+                                "draft",
+                                "",
+                            ),
+                        ],
+                    ),
+                    (
+                        "invoice-pdf-layout",
+                        vec![pull(
+                            "merchant-web",
+                            229,
+                            "Keep the invoice total on page one",
+                            "open",
+                            "changes-requested",
+                        )],
+                    ),
+                    (
+                        "webhook-retries",
+                        vec![pull(
+                            "webhooks",
+                            61,
+                            "Back off between retries",
+                            "open",
+                            "approved",
+                        )],
+                    ),
+                ]
+                .into_iter()
+                .map(|(slug, pull_requests)| {
+                    let session = v1::DashboardSession {
+                        pull_requests,
+                        ..Default::default()
+                    };
+                    (slug.into(), session)
+                })
+                .collect(),
+                ..Default::default()
+            });
+            view
+        },
+        |_, _, _| (),
+    );
+}
+
+fn overview_view() -> View {
+    let mut view = reading("", "", "docs/retries.md", NOTE);
+    view.surfaces.selected = "home".into();
+    let at = |minutes| ago(minutes).unwrap().to_string();
+    let chrome = &mut view.chrome;
+    chrome.session_summary = Some(v1::SessionSummary {
+        text: "Retry failed webhooks without sending one twice.".into(),
+        stage: "implement".into(),
+        at: at(60),
+    });
+    chrome.session_brief = Some(v1::SessionBrief {
+        text: "# Goal\n\nSend each webhook until the merchant accepts it.\n\n## Direction\n\n- Back off between retries\n- Sign every retry\n".into(),
+        at: at(600),
+        ..Default::default()
+    });
+    chrome.repos = [("webhooks", "editing"), ("infra", "reference")]
+        .map(|(name, role)| v1::RepoStat {
+            name: name.into(),
+            role: role.into(),
+            commits: 12,
+            insertions: 340,
+            deletions: 21,
+            measured: true,
+            ..Default::default()
+        })
+        .to_vec();
+    chrome.pull_requests = Some(v1::PullRequestList {
+        items: vec![
+            pull(
+                "webhooks",
+                61,
+                "Back off between retries",
+                "open",
+                "approved",
+            ),
+            pull("infra", 77, "Alert when a webhook gives up", "draft", ""),
+        ],
+        ..Default::default()
+    });
+    let agents = [
+        ("", "", "working", true),
+        ("locate", "research", "done", false),
+        ("planner", "plan", "done", false),
+        ("backoff", "implement", "working", false),
+        ("test_verifier", "implement", "failed", false),
+    ];
+    view.tree.nodes = agents
+        .iter()
+        .enumerate()
+        .map(|(n, &(name, stage, state, root))| v1::AgentNode {
+            id: n.to_string(),
+            run: "run".into(),
+            root,
+            stage: stage.into(),
+            task_name: name.into(),
+            state: state.into(),
+            started: ago(90),
+            finished: (state != "working").then(|| ago(70)).flatten(),
+            ..Default::default()
+        })
+        .collect();
+    view
+}
+
+#[test]
+#[ignore]
+fn overview() {
+    window("overview", overview_view, |_, _, _| ());
+}
+
+#[test]
+#[ignore]
+fn open_ended() {
+    window(
+        "open-ended",
+        || {
+            let mut view = overview_view();
+            view.chrome.mode = "assistant".into();
+            view.chrome.stages = None;
+            view
+        },
+        |_, _, _| (),
+    );
+}
+
+#[test]
+#[ignore]
+fn switcher() {
+    window("switcher", overview_view, |this, window, cx| {
+        this.run(Intent::Switch, window, cx)
+    });
+}
+
+#[test]
+#[ignore]
+fn clean_up() {
+    window("clean-up", overview_view, |this, _, cx| {
+        this.confirm_action(
+            Decision::Session(Request {
+                slug: "webhook-retries".into(),
+                operation: Operation::Clean,
+                check: Some(Ok(vec!["webhooks".into(), "provider-sdk".into()])),
+            }),
+            cx,
+        )
+    });
+}
+
+#[test]
+#[ignore]
+fn new_session() {
+    let (_runtime, rpc) = offline();
+    let repos = || {
+        [
+            "payments-api",
+            "merchant-web",
+            "webhooks",
+            "ledger",
+            "infra",
+            "design-tokens",
+            "checkout",
+        ]
+        .map(|name| v1::Repository {
+            name: name.into(),
+            org: "harbour".into(),
+            default_branch: "main".into(),
+            pushed_at: ago(180),
+            ..Default::default()
+        })
+        .to_vec()
+    };
+    let view = || View {
+        rpc: Some(rpc.clone()),
+        ..base()
+    };
+    window("new-session", view, |this, _, cx| {
+        this.sample_draft(
+            "Prevent duplicate refunds",
+            "feat/prevent-duplicate-refunds",
+            repos(),
+            &["harbour/payments-api", "harbour/webhooks"],
+            cx,
+        );
+    });
+}
+
+#[test]
+#[ignore]
+fn settings() {
+    let (_runtime, rpc) = offline();
+    for (page, name) in ["general", "agents", "connections", "folders", "stickers"]
+        .into_iter()
+        .enumerate()
+    {
+        for (width, scale) in [(920., 100), (640., 100), (920., 150)] {
+            let view = v1::SettingsView {
+                orgs: vec!["harbour".into()],
+                root: "~/qrouton".into(),
+                editor: "code --wait {path}".into(),
+                chime: true,
+                ui_scale: scale,
+                ui_scale_steps: vec![100, 125, 150],
+                stickers: base().chrome.stickers,
+                thoughts: Some(v1::ThoughtsView {
+                    derived: "~/qrouton/thoughts".into(),
+                    ..Default::default()
+                }),
+                runners: vec![v1::RunnerLegend {
+                    id: "claude".into(),
+                    label: "Claude Code".into(),
+                }],
+                ..Default::default()
+            };
+            capture(
+                &format!("settings-{name}"),
+                (width, 690., scale),
+                |window, cx| {
+                    Settings::sample(
+                        gpui::WeakEntity::new_invalid(),
+                        rpc.clone(),
+                        page,
+                        scale as f32 / 100.,
+                        view,
+                        window,
+                        cx,
+                    )
+                },
+                |_, _, _| (),
+            );
+        }
+    }
+}
+
+#[test]
+#[ignore]
+fn first_run() {
+    let (_runtime, rpc) = offline();
+    for page in 0..6 {
+        window(
+            &format!("first-run-{}", page + 1),
+            || View {
+                rpc: Some(rpc.clone()),
+                ..base()
+            },
+            |this, _, cx| {
+                this.setup = Some(cx.new(|cx| Setup::sample(rpc.clone(), page, cx)));
+            },
+        );
+    }
+}

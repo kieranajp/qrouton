@@ -260,6 +260,30 @@ impl Workbench {
     }
 }
 
+#[cfg(test)]
+impl Workbench {
+    pub(crate) fn sample_draft(
+        &mut self,
+        name: &str,
+        branch: &str,
+        available: Vec<v1::Repository>,
+        picked: &[&str],
+        cx: &mut Context<Self>,
+    ) {
+        self.new_session(String::new(), cx);
+        self.assembly.dialog.as_ref().unwrap().update(cx, |d, cx| {
+            d.busy = None;
+            d.ready = true;
+            d.name.update(cx, |field, cx| field.set(name.into(), cx));
+            d.preview = branch.into();
+            d.repos.available = available;
+            for id in picked {
+                d.repos.toggle((*id).into());
+            }
+        });
+    }
+}
+
 struct Closed;
 impl EventEmitter<Closed> for Dialog {}
 

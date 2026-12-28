@@ -34,6 +34,7 @@ help:
 	@echo 'make server-build  build ./qrouton-server without a window'
 	@echo 'make gpui-run      open GPUI with a disposable workbench'
 	@echo 'make gpui-check    run GPUI and private daemon tests'
+	@echo 'make gpui-captures draw the GPUI screens offscreen into CAPTURES'
 	@echo 'make install       build and copy $(BIN) and $(GPUI) to BINDIR ($(BINDIR))'
 	@echo 'make uninstall     remove $(BIN) and $(GPUI) from BINDIR ($(BINDIR))'
 	@echo 'make check         run every check that needs no Docker or Rust'
@@ -160,6 +161,12 @@ gpui-check: $(SHARE)
 	cd desktop && cargo test --locked --lib --bins --examples --test interactions --test artifacts
 	CGO_ENABLED=0 QROUTON_TEST_GPUI=check go test -tags headless -count=1 -v -run '^TestGPUIIntegration$$' . > desktop/target/check.log 2>&1; \
 	status=$$?; cat desktop/target/check.log; test $$status -eq 0 && grep -q '^--- PASS: TestGPUIIntegration ' desktop/target/check.log
+
+.PHONY: gpui-captures
+gpui-captures: CAPTURES ?= $(CURDIR)/desktop/target/captures
+gpui-captures:
+	cd desktop && env -u DISPLAY -u WAYLAND_DISPLAY -u DBUS_SESSION_BUS_ADDRESS QROUTON_CAPTURES="$(abspath $(CAPTURES))" \
+		cargo test --locked --lib captures -- --ignored
 
 gpui-run: front
 	cd desktop && cargo build --locked

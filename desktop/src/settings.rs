@@ -952,6 +952,25 @@ impl Settings {
         cx.notify()
     }
 }
+#[cfg(test)]
+impl Settings {
+    pub(crate) fn sample(
+        owner: WeakEntity<Workbench>,
+        rpc: Rpc,
+        page: usize,
+        scale: f32,
+        view: v1::SettingsView,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Self {
+        let main = window.window_handle();
+        let mut this = Self::new(owner, main, rpc, scale, window, cx);
+        this.recovery = Recovery::default();
+        this.form = Some(Form::new(view, cx));
+        this.page = layout::PAGES[page];
+        this
+    }
+}
 fn observe(field: &Entity<Input>, scroll: &gpui::ScrollHandle, cx: &mut Context<Settings>) {
     field.update(cx, |field, _| field.scroll = Some(scroll.clone()));
     cx.observe(field, |_, _, cx| cx.notify()).detach()

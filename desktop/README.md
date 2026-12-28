@@ -282,6 +282,18 @@ disabled Paste, switch tabs, expand Brief and use the arrow keys to select a
 session. The search frame shows sample content. Try the real editors in
 Find and the switcher with `make gpui-run` from the repository root.
 
+To compare whole screens before and after a change, run this from the
+repository root. It draws them offscreen with sample data, opens no window
+and starts no daemon. It needs a Vulkan driver.
+
+```sh
+make gpui-captures CAPTURES="$PWD/desktop/target/captures/before"
+```
+
+Each picture’s name gives the screen, the window width and the interface
+size if it isn’t 100%. The `@2x` copy is the size the renderer drew.
+A person compares the pictures. No check does.
+
 In the workbench, F6 enters the controls from a terminal. Tab and Shift+Tab
 move between enabled controls. Escape returns to the typing target.
 The terminal keeps Tab and Shift+Tab while it has focus. In the switcher,

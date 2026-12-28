@@ -2,6 +2,8 @@ pub mod answers;
 pub mod artifacts;
 mod assembly;
 mod capabilities;
+#[cfg(test)]
+mod captures;
 pub mod commands;
 mod dashboard;
 pub mod diagrams;

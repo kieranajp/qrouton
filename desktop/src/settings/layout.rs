@@ -9,7 +9,7 @@ pub(super) enum Page {
     Folders,
     Stickers,
 }
-const PAGES: [Page; 5] = [
+pub(super) const PAGES: [Page; 5] = [
     Page::General,
     Page::Agents,
     Page::Connections,

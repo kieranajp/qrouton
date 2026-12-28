@@ -545,6 +545,20 @@ impl Render for Setup {
 }
 
 #[cfg(test)]
+impl Setup {
+    pub(crate) fn sample(rpc: Rpc, page: usize, cx: &mut Context<Self>) -> Self {
+        let mut this = Self::new(rpc, 0, true, cx);
+        this.busy = false;
+        this.loaded = true;
+        this.page = page;
+        this.github = Some("harbour-dev".into());
+        this.owners
+            .update(cx, |field, cx| field.set("harbour".into(), cx));
+        this
+    }
+}
+
+#[cfg(test)]
 mod tests {
     use super::*;
     #[test]
