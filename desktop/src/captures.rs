@@ -9,7 +9,10 @@ use crate::{
     terminal::{Size, Terminal},
     window::Workbench,
 };
-use gpui::{AppContext, Context, HeadlessAppContext, PlatformTextSystem, Render, Window, px, size};
+use gpui::{
+    AppContext, Context, HeadlessAppContext, MouseDownEvent, MouseMoveEvent, PlatformInput,
+    PlatformTextSystem, Render, Window, px, size,
+};
 use qrouton_rpc::v1;
 use std::{
     path::PathBuf,
@@ -29,7 +32,7 @@ const SIZES: [(f32, f32, i32); 7] = [
 ];
 
 // Bundled fonts install once in a process, so every capture must share one text system.
-static TEXT: LazyLock<Arc<dyn PlatformTextSystem>> =
+pub(crate) static TEXT: LazyLock<Arc<dyn PlatformTextSystem>> =
     LazyLock::new(|| gpui_platform::current_platform(true).text_system());
 
 fn capture<V: Render + 'static>(
@@ -37,6 +40,7 @@ fn capture<V: Render + 'static>(
     (width, height, scale): (f32, f32, i32),
     build: impl FnOnce(&mut Window, &mut Context<V>) -> V,
     prepare: impl FnOnce(&mut V, &mut Window, &mut Context<V>),
+    pointer: Option<Pointer>,
 ) {
     let folder = PathBuf::from(
         std::env::var_os("QROUTON_CAPTURES").expect("run this through make gpui-captures"),
@@ -61,10 +65,33 @@ fn capture<V: Render + 'static>(
         .update(&mut cx, |view, window, cx| prepare(view, window, cx))
         .unwrap();
     // Tab widths and scroll positions settle one frame after they are measured.
-    for _ in 0..3 {
-        cx.run_until_parked();
-        cx.update_window(window.into(), |_, window, cx| window.draw(cx).clear(cx))
-            .unwrap();
+    let settle = |cx: &mut HeadlessAppContext| {
+        for _ in 0..3 {
+            cx.run_until_parked();
+            cx.update_window(window.into(), |_, window, cx| window.draw(cx).clear(cx))
+                .unwrap();
+        }
+    };
+    settle(&mut cx);
+    if let Some(Pointer { x, y, pressed }) = pointer {
+        let position = gpui::point(px(x), px(y));
+        let hover = MouseMoveEvent {
+            position,
+            ..Default::default()
+        };
+        let press = MouseDownEvent {
+            position,
+            click_count: 1,
+            ..Default::default()
+        };
+        cx.update_window(window.into(), |_, window, cx| {
+            window.dispatch_event(PlatformInput::MouseMove(hover), cx);
+            if pressed {
+                window.dispatch_event(PlatformInput::MouseDown(press), cx);
+            }
+        })
+        .unwrap();
+        settle(&mut cx);
     }
     let picture = cx.capture_screenshot(window.into()).unwrap();
     let zoom = if scale == 100 { "" } else { "-150pc" };
@@ -76,12 +103,43 @@ fn capture<V: Render + 'static>(
     picture.save(folder.join(format!("{stem}@2x.png"))).unwrap();
 }
 
+#[derive(Clone, Copy)]
+struct Pointer {
+    x: f32,
+    y: f32,
+    pressed: bool,
+}
+
 fn window(
     name: &str,
     view: impl Fn() -> View,
     prepare: impl Fn(&mut Workbench, &mut Window, &mut Context<Workbench>),
 ) {
-    for size in SIZES {
+    draw(name, &SIZES, None, view, prepare);
+}
+
+/// Holds the pointer still over a 1440 by 874 window, or holds the button down there.
+fn held(
+    name: &str,
+    (x, y): (f32, f32),
+    view: impl Fn() -> View,
+    prepare: impl Fn(&mut Workbench, &mut Window, &mut Context<Workbench>),
+) {
+    for (state, pressed) in [("hover", false), ("press", true)] {
+        let pointer = Pointer { x, y, pressed };
+        let name = format!("{state}-{name}");
+        draw(&name, &SIZES[1..2], Some(pointer), &view, &prepare);
+    }
+}
+
+fn draw(
+    name: &str,
+    sizes: &[(f32, f32, i32)],
+    pointer: Option<Pointer>,
+    view: impl Fn() -> View,
+    prepare: impl Fn(&mut Workbench, &mut Window, &mut Context<Workbench>),
+) {
+    for &size in sizes {
         let mut view = view();
         view.ui_scale = Some(size.2);
         let (commands, _, daemon) = session::channels(PathBuf::new().into(), Mode::Fixture);
@@ -93,6 +151,7 @@ fn window(
             size,
             |window, cx| Workbench::new(commands, updates, window, cx),
             &prepare,
+            pointer,
         );
     }
 }
@@ -430,72 +489,70 @@ fn pull(repo: &str, number: i32, title: &str, state: &str, review: &str) -> v1::
     }
 }
 
+fn dashboard_view() -> View {
+    let mut view = base();
+    view.chrome.slug.clear();
+    view.dashboard = Arc::new(v1::DashboardStatus {
+        checked_at: ago(0),
+        sessions: [
+            (
+                "prevent-duplicate-refunds",
+                vec![
+                    pull(
+                        "payments-api",
+                        412,
+                        "Reuse the refund key on every retry",
+                        "open",
+                        "",
+                    ),
+                    pull(
+                        "merchant-web",
+                        233,
+                        "Show one refund to the merchant",
+                        "draft",
+                        "",
+                    ),
+                ],
+            ),
+            (
+                "invoice-pdf-layout",
+                vec![pull(
+                    "merchant-web",
+                    229,
+                    "Keep the invoice total on page one",
+                    "open",
+                    "changes-requested",
+                )],
+            ),
+            (
+                "webhook-retries",
+                vec![pull(
+                    "webhooks",
+                    61,
+                    "Back off between retries",
+                    "open",
+                    "approved",
+                )],
+            ),
+        ]
+        .into_iter()
+        .map(|(slug, pull_requests)| {
+            let session = v1::DashboardSession {
+                pull_requests,
+                ..Default::default()
+            };
+            (slug.into(), session)
+        })
+        .collect(),
+        ..Default::default()
+    });
+    view
+}
+
 #[test]
 #[ignore]
 fn dashboard() {
-    window(
-        "dashboard",
-        || {
-            let mut view = base();
-            view.chrome.slug.clear();
-            view.dashboard = Arc::new(v1::DashboardStatus {
-                checked_at: ago(0),
-                sessions: [
-                    (
-                        "prevent-duplicate-refunds",
-                        vec![
-                            pull(
-                                "payments-api",
-                                412,
-                                "Reuse the refund key on every retry",
-                                "open",
-                                "",
-                            ),
-                            pull(
-                                "merchant-web",
-                                233,
-                                "Show one refund to the merchant",
-                                "draft",
-                                "",
-                            ),
-                        ],
-                    ),
-                    (
-                        "invoice-pdf-layout",
-                        vec![pull(
-                            "merchant-web",
-                            229,
-                            "Keep the invoice total on page one",
-                            "open",
-                            "changes-requested",
-                        )],
-                    ),
-                    (
-                        "webhook-retries",
-                        vec![pull(
-                            "webhooks",
-                            61,
-                            "Back off between retries",
-                            "open",
-                            "approved",
-                        )],
-                    ),
-                ]
-                .into_iter()
-                .map(|(slug, pull_requests)| {
-                    let session = v1::DashboardSession {
-                        pull_requests,
-                        ..Default::default()
-                    };
-                    (slug.into(), session)
-                })
-                .collect(),
-                ..Default::default()
-            });
-            view
-        },
-        |_, _, _| (),
-    );
+    window("dashboard", dashboard_view, |_, _, _| ());
 }
 
 fn overview_view() -> View {
@@ -594,7 +651,12 @@ fn switcher() {
 #[test]
 #[ignore]
 fn clean_up() {
-    window("clean-up", overview_view, |this, _, cx| {
+    let view = || {
+        let mut view = overview_view();
+        view.chrome.sessions[3].name = "Settle ledger rounding".into();
+        view
+    };
+    window("clean-up", view, |this, _, cx| {
         this.confirm_action(
             Decision::Session(Request {
                 slug: "webhook-retries".into(),
@@ -606,41 +668,72 @@ fn clean_up() {
     });
 }
 
+fn draft(this: &mut Workbench, agent: bool, cx: &mut Context<Workbench>) {
+    let repos = [
+        "payments-api",
+        "merchant-web",
+        "webhooks",
+        "ledger",
+        "infra",
+        "design-tokens",
+        "checkout",
+    ]
+    .map(|name| v1::Repository {
+        name: name.into(),
+        org: "harbour".into(),
+        default_branch: "main".into(),
+        pushed_at: ago(180),
+        ..Default::default()
+    });
+    this.sample_draft(
+        "Prevent duplicate refunds",
+        "feat/prevent-duplicate-refunds",
+        repos.to_vec(),
+        &["harbour/payments-api", "harbour/webhooks"],
+        agent,
+        cx,
+    );
+}
+
 #[test]
 #[ignore]
 fn new_session() {
     let (_runtime, rpc) = offline();
-    let repos = || {
-        [
-            "payments-api",
-            "merchant-web",
-            "webhooks",
-            "ledger",
-            "infra",
-            "design-tokens",
-            "checkout",
-        ]
-        .map(|name| v1::Repository {
-            name: name.into(),
-            org: "harbour".into(),
-            default_branch: "main".into(),
-            pushed_at: ago(180),
-            ..Default::default()
-        })
-        .to_vec()
-    };
     let view = || View {
         rpc: Some(rpc.clone()),
         ..base()
     };
-    window("new-session", view, |this, _, cx| {
-        this.sample_draft(
-            "Prevent duplicate refunds",
-            "feat/prevent-duplicate-refunds",
-            repos(),
-            &["harbour/payments-api", "harbour/webhooks"],
-            cx,
-        );
+    window("new-session", view, |this, _, cx| draft(this, false, cx));
+    window("new-session-agent", view, |this, _, cx| {
+        draft(this, true, cx)
+    });
+}
+
+#[test]
+#[ignore]
+fn pointer() {
+    let nothing = |_: &mut Workbench, _: &mut Window, _: &mut Context<Workbench>| ();
+    held("session", (130., 283.), overview_view, nothing);
+    held("tab", (1130., 27.), overview_view, nothing);
+    held("dashboard-heading", (560., 187.), dashboard_view, nothing);
+    held("pull-request", (560., 232.), dashboard_view, nothing);
+    held("waiting", (1250., 200.), dashboard_view, nothing);
+    held(
+        "answer",
+        (1000., 316.),
+        || reading("SPEC", "S4", SPEC_PATH, SPEC),
+        |this, window, cx| review(this, Op::At(1), window, cx),
+    );
+    let (_runtime, rpc) = offline();
+    let view = || View {
+        rpc: Some(rpc.clone()),
+        ..base()
+    };
+    held("repository", (980., 372.), view, |this, _, cx| {
+        draft(this, false, cx)
+    });
+    held("choice", (500., 460.), view, |this, _, cx| {
+        draft(this, true, cx)
     });
 }
 
@@ -686,6 +779,7 @@ fn settings() {
                     )
                 },
                 |_, _, _| (),
+                None,
             );
         }
     }

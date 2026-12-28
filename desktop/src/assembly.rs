@@ -268,12 +268,20 @@ impl Workbench {
         branch: &str,
         available: Vec<v1::Repository>,
         picked: &[&str],
+        agent: bool,
         cx: &mut Context<Self>,
     ) {
         self.new_session(String::new(), cx);
         self.assembly.dialog.as_ref().unwrap().update(cx, |d, cx| {
             d.busy = None;
             d.ready = true;
+            d.agent_step = agent;
+            d.runners = vec![v1::Runner {
+                id: "claude".into(),
+                label: "Claude Code".into(),
+                installed: true,
+                ..Default::default()
+            }];
             d.name.update(cx, |field, cx| field.set(name.into(), cx));
             d.preview = branch.into();
             d.repos.available = available;
