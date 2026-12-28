@@ -507,9 +507,6 @@ fn audits_read_the_findings_the_daemon_checks() {
     ))
     .unwrap();
     for case in cases.as_array().unwrap() {
-        if case["repeated"] == true {
-            continue;
-        }
         let mut document = doc("AUDIT", case["text"].as_str().unwrap());
         document.tells = serde_json::from_value(case["headings"].clone()).unwrap();
         let parsed = Artifact::parse(&document);
@@ -523,7 +520,7 @@ fn audits_read_the_findings_the_daemon_checks() {
                     .iter()
                     .find(|s| s.lines.contains(&item.lines.start))
                     .unwrap();
-                serde_json::json!([section.title, item.key])
+                serde_json::json!([section.title, item.id])
             })
             .collect();
         assert_eq!(
@@ -531,6 +528,180 @@ fn audits_read_the_findings_the_daemon_checks() {
             case["findings"],
             "{}",
             case["name"]
+        );
+    }
+}
+
+const SCREENS: &str = "# Screens\n## Menus\n### F1 — Low menu\nImpact: low\nTriage:\n\
+### F2 — High menu\nImpact: high\nConfidence: low\nTriage:\n\
+### F3 — Surer menu\nImpact: high\nConfidence: high\nTriage:\n\
+## Dead code\n### F4 — A tell\nImpact: medium\nTriage:\n\
+## Settings\n### F5 — First unrated\nTriage:\n### F6 — Second unrated\nTriage:\n\
+## MENUS\n### F7 — Late menu\nImpact: medium\nTriage:\n";
+
+fn screens(by_section: bool) -> Document {
+    let mut d = doc("AUDIT", SCREENS);
+    d.tells = ["Menus", "Dead code", "Settings", "MENUS"]
+        .map(Into::into)
+        .into();
+    d.by_section = by_section;
+    d
+}
+
+fn groups(a: &Artifact) -> Vec<(&str, &str)> {
+    a.items
+        .iter()
+        .map(|i| (i.group.as_str(), i.id.as_str()))
+        .collect()
+}
+
+/// Catches findings losing their section's place, or two headings with one name splitting it.
+#[test]
+fn a_sectioned_audit_groups_by_section_then_ranks_within_each() {
+    assert_eq!(
+        groups(&Artifact::parse(&screens(true))),
+        [
+            ("Menus", "F3"),
+            ("Menus", "F2"),
+            ("Menus", "F7"),
+            ("Menus", "F1"),
+            ("Dead code", "F4"),
+            ("Settings", "F5"),
+            ("Settings", "F6"),
+        ]
+    );
+}
+
+/// Catches section grouping reaching audits that never asked for it.
+#[test]
+fn an_audit_without_its_own_sections_still_groups_by_impact() {
+    assert_eq!(
+        groups(&Artifact::parse(&screens(false))),
+        [
+            ("High impact", "F3"),
+            ("High impact", "F2"),
+            ("Medium impact", "F4"),
+            ("Medium impact", "F7"),
+            ("Low impact", "F1"),
+            ("Unrated", "F5"),
+            ("Unrated", "F6"),
+        ]
+    );
+}
+
+/// Catches a declared field being swallowed by the field above it, which unrates the finding.
+#[test]
+fn a_declared_field_does_not_join_the_field_above_it() {
+    let mut d = doc(
+        "AUDIT",
+        "## Evidence\n### F1 — One\nImpact: high\nExpected: blue\nand bold\nexpected: no\nTriage:\n",
+    );
+    d.fields = vec!["Expected".into()];
+    let item = &Artifact::parse(&d).items[0];
+    assert_eq!(item.group, "High impact");
+    assert_eq!(item.field("Impact").unwrap().value, "high");
+    assert_eq!(
+        item.field("Expected").unwrap().value,
+        "blue\nand bold\nexpected: no"
+    );
+    d.fields.clear();
+    assert_eq!(Artifact::parse(&d).items[0].group, "Unrated");
+}
+
+const REPEATED: &str =
+    "## Evidence\n### F1 — One\nTriage:\n### F1 — Two\nTriage:\n### F2 — Three\nTriage: defer\n";
+
+/// Catches repeated findings disappearing, or a decision landing on the other one.
+#[test]
+fn a_decision_on_a_repeated_finding_changes_only_its_own_bytes() {
+    let d = doc("AUDIT", REPEATED);
+    let a = Artifact::parse(&d);
+    assert_eq!(
+        a.items.iter().map(|i| i.id.as_str()).collect::<Vec<_>>(),
+        ["F1", "F1", "F2"]
+    );
+    assert_eq!(a.items[2].key, "F2");
+    let mut edits = Answers::default();
+    let accept = Answer {
+        choice: "accept".into(),
+        note: String::new(),
+    };
+    edits.edit("daemon", &d, &a.items[1], accept);
+    assert_eq!(
+        edits.prepare("daemon", &d, &a).unwrap(),
+        REPEATED.replace("Two\nTriage:", "Two\nTriage: accept")
+    );
+}
+
+/// Catches a draft moving when two findings share everything but their section or their wording.
+#[test]
+fn swapping_two_findings_with_one_title_never_moves_a_draft() {
+    let finding = |evidence: &str| format!("### F1 — Same\nEvidence: {evidence}\nTriage:\n");
+    let (one, two) = (finding("one"), finding("two"));
+    for (before, after) in [
+        (
+            format!("## Evidence\n{one}## Other\n{one}"),
+            format!("## Other\n{one}## Evidence\n{one}"),
+        ),
+        (
+            format!("## Evidence\n{one}{two}"),
+            format!("## Evidence\n{two}{one}"),
+        ),
+    ] {
+        let mut d = doc("AUDIT", &before);
+        d.tells.push("Other".into());
+        let parsed = Artifact::parse(&d);
+        let mut edits = Answers::default();
+        let draft = Answer {
+            choice: "accept".into(),
+            note: String::new(),
+        };
+        edits.edit("daemon", &d, &parsed.items[1], draft);
+        let first = before.rfind("Triage:").unwrap();
+        let mut expected = before.clone();
+        expected.replace_range(first..first + 7, "Triage: accept");
+        assert_eq!(edits.prepare("daemon", &d, &parsed).unwrap(), expected);
+        d.text = after.clone();
+        d.hash = "swapped".into();
+        let parsed = Artifact::parse(&d);
+        for item in &parsed.items {
+            edits.reapply("daemon", &d, item);
+        }
+        let first = after.find("Triage:").unwrap();
+        let mut expected = after;
+        expected.replace_range(first..first + 7, "Triage: accept");
+        assert_eq!(edits.prepare("daemon", &d, &parsed).unwrap(), expected);
+    }
+}
+
+/// Catches a draft following a shared ID onto a finding it was not written for.
+#[test]
+fn renumbering_a_repeated_finding_detaches_its_draft() {
+    for (from, to) in [
+        ("### F1 — Two", "### F3 — Two"),
+        ("### F1 — One\nTriage:\n", ""),
+        ("### F1 — One", "### F1 — Two"),
+        ("### F2 — Three", "### F1 — Three"),
+    ] {
+        let mut d = doc("AUDIT", REPEATED);
+        let before = Artifact::parse(&d);
+        let mut edits = Answers::default();
+        let draft = Answer {
+            choice: "accept".into(),
+            note: "Second only".into(),
+        };
+        edits.edit("daemon", &d, &before.items[1], draft);
+        d.text = REPEATED.replace(from, to);
+        d.hash = "fixed".into();
+        let after = Artifact::parse(&d);
+        for item in &after.items {
+            edits.reapply("daemon", &d, item);
+        }
+        assert!(edits.prepare("daemon", &d, &after).is_none(), "{to}");
+        assert_eq!(
+            edits.drafts[&before.items[1].key].copy(),
+            "accept\nSecond only",
+            "{to}"
         );
     }
 }

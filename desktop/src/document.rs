@@ -41,6 +41,8 @@ enum Style {
     File,
 }
 
+const PROBLEMS_HEIGHT: f32 = 132.;
+
 struct Line {
     span: Range<usize>,
     style: Style,
@@ -925,6 +927,42 @@ impl DocumentPane {
             .role(Role::Document)
             .aria_label(title.full.clone())
             .child(bar);
+        if !doc.problems.is_empty() {
+            let lines = doc.problems.iter().enumerate().map(|(n, problem)| {
+                small()
+                    .debug_selector(|| format!("audit-problem-{n}"))
+                    .flex_none()
+                    .text_color(rgb(BRIGHT))
+                    .child(problem.clone())
+            });
+            body = body.child(
+                div()
+                    .flex_none()
+                    .px(units(if compact { 12. } else { READING_MARGIN }))
+                    .pb(units(8.))
+                    .child(
+                        ui::notice("audit-problems")
+                            .debug_selector(|| "audit-problems".into())
+                            .aria_label(format!(
+                                "{} {}",
+                                strings::AUDIT_PROBLEMS,
+                                doc.problems.join(" ")
+                            ))
+                            .max_h(units(PROBLEMS_HEIGHT))
+                            .overflow_y_scroll()
+                            .p(units(14.))
+                            .gap(units(6.))
+                            .child(
+                                small()
+                                    .font_weight(FontWeight::BOLD)
+                                    .child(strings::AUDIT_PROBLEMS)
+                                    .flex_none()
+                                    .text_color(rgb(GOLD)),
+                            )
+                            .children(lines),
+                    ),
+            );
+        }
         let patch = doc.format == "diff";
 
         if patch && !source.files.is_empty() {

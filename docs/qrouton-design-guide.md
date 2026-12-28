@@ -1031,7 +1031,7 @@ Where the current app does something different, follow this table.
 | Tickets | A new session accepts a ticket number as well as a link, for Linear and GitHub |
 | Dashboard | Groups pull requests by session, in the sidebar’s order. To-dos are a count per session, and pressing one opens that session’s list |
 | To-dos | Finished items stay in place. If the agent rewrites the list while you’re typing, your note is kept |
-| Audits | A list, then one finding at a time, with a number index above and no charts. Planning needs at least one accepted finding |
+| Audits | A list, then one finding at a time, with a number index above and no charts. Findings are grouped by impact, or by section in an audit that names its own sections. Planning needs at least one accepted finding |
 | Find | Searches the whole document, including closed sections, other questions and every finding, and opens what holds the match |
 | Clean up | Lists the uncommitted files under their repos. The safe key has the focus, so Enter never deletes. The dialog opens while it is still checking |
 | Open-ended sessions | The three stages are replaced by “Open-ended” and a Switch to guided key. Switching opens the repos dialog, where adding repos is optional. The old agent writes a summary first, whoever asked for the switch, and the new one starts from it |

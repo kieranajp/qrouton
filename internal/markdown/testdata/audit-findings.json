@@ -18,5 +18,5 @@
   {"name": "an underlined heading before a later rule", "text": "## Evidence\n\n### F1 — x\n\nOther\n---\n### F2 — x\n\n---\n", "headings": ["Evidence", "Other"], "findings": [["Evidence", "F1"], ["Other", "F2"]]},
   {"name": "a dashed block closed by dots", "text": "## Evidence\n\n---\n### F1 — x\n...\n\n### F2 — x\n", "headings": ["Evidence"], "findings": [["Evidence", "F2"]]},
   {"name": "a bare link in a section name", "text": "## See <https://example.test>\n\n### F1 — x\n", "headings": ["See https://example.test"], "findings": [["See https://example.test", "F1"]]},
-  {"name": "one ID used twice", "text": "## Evidence\n\n### F1 — x\n\n### F1 — y\n\n### F2 — z\n", "headings": ["Evidence"], "findings": [["Evidence", "F1"], ["Evidence", "F1"], ["Evidence", "F2"]], "repeated": true}
+  {"name": "one ID used twice", "text": "## Evidence\n\n### F1 — x\n\n### F1 — y\n\n### F2 — z\n", "headings": ["Evidence"], "findings": [["Evidence", "F1"], ["Evidence", "F1"], ["Evidence", "F2"]]}
 ]
