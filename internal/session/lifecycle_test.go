@@ -441,6 +441,62 @@ func TestDeleteRefusesALinkToAnotherSessionsWorktree(t *testing.T) {
 	}
 }
 
+// A session folder that is a link points at someone else's session. Catches a
+// cleanup that empties the target, through git or through the fallback.
+func TestDeleteRemovesOnlyALinkedSessionFolder(t *testing.T) {
+	requireGit(t)
+	for name, shareMirrors := range map[string]bool{"own mirrors": false, "shared mirrors": true} {
+		t.Run(name, func(t *testing.T) {
+			targetRoot, m := createdSession(t, selection(t, "api", RepoRoleEditing), selection(t, "web", RepoRoleEditing))
+			target := filepath.Join(targetRoot, m.Slug)
+			root := sessionsRoot(t)
+			if shareMirrors {
+				if err := os.Symlink(filepath.Join(targetRoot, ".mirrors"), filepath.Join(root, ".mirrors")); err != nil {
+					t.Fatal(err)
+				}
+			}
+			work := filepath.Join(m.Repos[1].Dir(target), "uncommitted.txt")
+			if err := os.WriteFile(work, []byte("precious\n"), 0o644); err != nil {
+				t.Fatal(err)
+			}
+			manifest, err := os.ReadFile(sessionpaths.Manifest(target))
+			if err != nil {
+				t.Fatal(err)
+			}
+			link := filepath.Join(root, m.Slug)
+			if err := os.Symlink(target, link); err != nil {
+				t.Fatal(err)
+			}
+
+			if dirty, err := Uncommitted(root, link); err != nil || len(dirty) != 0 {
+				t.Errorf("Uncommitted = %v, %v; removing a link takes no changes", dirty, err)
+			}
+			if err := Remove(root, link); err != nil {
+				t.Fatal(err)
+			}
+			requireGone(t, link)
+			if body, err := os.ReadFile(work); err != nil || string(body) != "precious\n" {
+				t.Errorf("the target's work = %q, %v", body, err)
+			}
+			if after, err := os.ReadFile(sessionpaths.Manifest(target)); err != nil || string(after) != string(manifest) {
+				t.Errorf("the target's manifest changed: %v", err)
+			}
+			for _, repo := range m.Repos {
+				if _, err := os.Stat(filepath.Join(repo.Dir(target), "README.md")); err != nil {
+					t.Errorf("the target lost its %s checkout: %v", repo.Name, err)
+				}
+				list := gitIn(t, mirrorPath(targetRoot, repo.Org, repo.Name), "worktree", "list")
+				if !strings.Contains(list, repo.Dir(target)) {
+					t.Errorf("the mirror lost the target's %s worktree:\n%s", repo.Name, list)
+				}
+			}
+			if dirty, err := Uncommitted(targetRoot, target); err != nil || len(dirty) != 1 {
+				t.Errorf("the target's own uncommitted work = %v, %v", dirty, err)
+			}
+		})
+	}
+}
+
 // A locked folder can hide a link. Catches a cleanup that deletes first and finds
 // out later, or that changes permissions in a session it then refuses.
 func TestDeleteRefusesACheckoutHiddenByALockedFolder(t *testing.T) {

@@ -8,6 +8,8 @@ import (
 	"strings"
 	"testing"
 	"testing/fstest"
+
+	"github.com/kieranajp/qrouton/internal/sessionpaths"
 )
 
 func agentLoader(body string) PromptLoader {
@@ -111,6 +113,8 @@ func TestStampRefusesASessionDirectoryThatIsNotReal(t *testing.T) {
 
 	private := ".qrouton"
 	scratch := filepath.Join(private, "scratch")
+	stamped := filepath.Join(private, "prompts")
+	skill := filepath.Join(stamped, skillsDirName, "qrouton-plan")
 	for name, tc := range map[string]struct {
 		path  string
 		place func(*testing.T, string)
@@ -121,6 +125,12 @@ func TestStampRefusesASessionDirectoryThatIsNotReal(t *testing.T) {
 		"linked private folder":    {private, link(outside)},
 		"dangling private folder":  {private, link(missing)},
 		"file as a private folder": {private, file},
+		"linked prompts":           {stamped, link(outside)},
+		"dangling prompts":         {stamped, link(missing)},
+		"file as prompts":          {stamped, file},
+		"linked skill":             {skill, link(outside)},
+		"dangling skill":           {skill, link(missing)},
+		"linked skill references":  {filepath.Join(skill, "references"), link(outside)},
 	} {
 		t.Run(name, func(t *testing.T) {
 			dir := t.TempDir()
@@ -135,9 +145,9 @@ func TestStampRefusesASessionDirectoryThatIsNotReal(t *testing.T) {
 			}
 			target, _ := os.Readlink(path)
 
-			err = Stamp(context.Background(), dir, agentLoader("Ours."), OrchestratorAsset)
-			if !errors.Is(err, ErrNotSessionDirectory) || !strings.Contains(err.Error(), "remove "+path+",") {
-				t.Errorf("Stamp = %v, want ErrNotSessionDirectory naming %s", err, path)
+			err = Stamp(context.Background(), dir, NewEmbeddedLoader(), OrchestratorAsset)
+			if !errors.Is(err, sessionpaths.ErrNotRealDirectory) || !strings.Contains(err.Error(), "remove "+path+",") {
+				t.Errorf("Stamp = %v, want ErrNotRealDirectory naming %s", err, path)
 			}
 			after, err := os.Lstat(path)
 			if err != nil {
@@ -164,7 +174,7 @@ func TestStampRefusesASessionDirectoryThatIsNotReal(t *testing.T) {
 			if _, err := os.Lstat(missing); !os.IsNotExist(err) {
 				t.Errorf("a dangling link's target was created: %v", err)
 			}
-			for _, written := range []string{claudeAgentsDir, filepath.Join(private, "prompts")} {
+			for _, written := range []string{claudeAgentsDir, filepath.Join(stamped, OrchestratorAsset), filepath.Join(stamped, AssistantAsset)} {
 				if _, err := os.Stat(filepath.Join(dir, written)); err == nil {
 					t.Errorf("%s was written before the refusal", written)
 				}

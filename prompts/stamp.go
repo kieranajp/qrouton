@@ -57,11 +57,17 @@ type assetLink struct {
 	target string
 }
 
+type assetWrite struct {
+	destination string
+	content     []byte
+}
+
 // Stamp renders all prompts and links primary into both discovery locations.
 // Existing unmarked files and symlinks are user-owned and never replaced.
 // It also makes the scratch folder the prompts name, keeping what is in it.
+// A link that would take an asset out of the session is refused before it writes.
 func Stamp(ctx context.Context, dir string, loader PromptLoader, primary string) error {
-	if err := checkSessionDirectories(dir); err != nil {
+	if err := sessionpaths.CheckPrivate(dir); err != nil {
 		return err
 	}
 	canonical := sessionpaths.CanonicalPrompts(dir)
@@ -69,11 +75,9 @@ func Stamp(ctx context.Context, dir string, loader PromptLoader, primary string)
 	if err != nil {
 		return err
 	}
-	if err := os.MkdirAll(sessionpaths.Scratch(dir), dirMode); err != nil {
-		return err
-	}
 	handoff := handoffSection(dir)
 
+	var writes []assetWrite
 	var links []assetLink
 	seenLinks := make(map[string]bool)
 	for _, prompt := range loaded {
@@ -90,46 +94,35 @@ func Stamp(ctx context.Context, dir string, loader PromptLoader, primary string)
 				seenLinks[link.link] = true
 				links = append(links, link)
 			}
-			if err := ensureAssetOurs(canonical, destination); err != nil {
-				return err
-			}
-			if err := os.MkdirAll(filepath.Dir(destination), dirMode); err != nil {
-				return err
-			}
-			if err := clearSymlink(destination); err != nil {
+			if err := ensureAssetOurs(dir, canonical, destination); err != nil {
 				return err
 			}
 			content := mark(destination, asset.Content)
 			if asset.Path == primary {
 				content = append(content, handoff...)
 			}
-			if err := os.WriteFile(destination, content, fileMode); err != nil {
-				return err
-			}
+			writes = append(writes, assetWrite{destination: destination, content: content})
+		}
+	}
+
+	if err := os.MkdirAll(sessionpaths.Scratch(dir), dirMode); err != nil {
+		return err
+	}
+	for _, write := range writes {
+		if err := os.MkdirAll(filepath.Dir(write.destination), dirMode); err != nil {
+			return err
+		}
+		if err := clearSymlink(write.destination); err != nil {
+			return err
+		}
+		if err := os.WriteFile(write.destination, write.content, fileMode); err != nil {
+			return err
 		}
 	}
 
 	for _, link := range links {
 		if err := ensureAssetLink(link); err != nil {
 			return err
-		}
-	}
-	return nil
-}
-
-// checkSessionDirectories looks only below dir, because a session or its root
-// may itself be reached through a link.
-func checkSessionDirectories(dir string) error {
-	for _, path := range []string{sessionpaths.Dir(dir), sessionpaths.Scratch(dir)} {
-		info, err := os.Lstat(path)
-		if os.IsNotExist(err) {
-			return nil
-		}
-		if err != nil {
-			return err
-		}
-		if !info.IsDir() {
-			return notSessionDirectory(path)
 		}
 	}
 	return nil
@@ -170,11 +163,12 @@ func assetDestination(dir, canonical, assetPath, primary string) (string, []asse
 }
 
 // ensureAssetOurs guards a write into the user's own tree. Everything under the
-// canonical directory is qrouton's, marker or not; the provider agent files
-// land beside whatever the user keeps in .claude and .codex.
-func ensureAssetOurs(canonical, destination string) error {
+// canonical directory is qrouton's, marker or not, unless a link leads out of
+// it; the provider agent files land beside whatever the user keeps in .claude
+// and .codex.
+func ensureAssetOurs(dir, canonical, destination string) error {
 	if strings.HasPrefix(destination, canonical+string(filepath.Separator)) {
-		return nil
+		return sessionpaths.CheckReal(dir, filepath.Dir(destination))
 	}
 	ours, err := ownedByUs(destination)
 	if err != nil {

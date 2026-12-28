@@ -27,6 +27,9 @@ const terminateGrace = 3 * time.Second
 // Supervise owns one session runner and reloads its manifest on SIGUSR1.
 // An unsignalled runner exit ends the conversation terminal.
 func Supervise(dir string, r Runner, handle workbench.Handle, editor EditorCommand, resume bool) error {
+	if err := sessionpaths.CheckPrivate(dir); err != nil {
+		return err
+	}
 	if err := writePID(dir); err != nil {
 		return err
 	}
@@ -221,7 +224,7 @@ var runAgent = func(argv, env []string, dir string, relaunch <-chan os.Signal) (
 }
 
 func writePID(dir string) error {
-	if err := os.MkdirAll(sessionpaths.Dir(dir), 0o755); err != nil {
+	if err := sessionpaths.MakeDir(dir); err != nil {
 		return err
 	}
 	return atomicfile.Replace(sessionpaths.AgentPID(dir), []byte(strconv.Itoa(os.Getpid())), 0o644)

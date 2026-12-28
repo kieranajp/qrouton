@@ -20,7 +20,7 @@ var notifyScript string
 func ChimeArgv() []string { return []string{defaultShell, shellCommandFlag, notifyScript} }
 
 func writeSupport(dir string) error {
-	if err := os.MkdirAll(sessionpaths.Dir(dir), 0o755); err != nil {
+	if err := sessionpaths.MakeDir(dir); err != nil {
 		return err
 	}
 	return os.WriteFile(sessionpaths.NotifyScript(dir), []byte(notifyScript), scriptMode)
@@ -69,6 +69,9 @@ func openTextArgv(goos, path string) []string {
 // inherits. socket is the control socket the desktop process will serve, and
 // reaches the MCP child inside the handle.
 func Launch(dir string, runner Runner, qroutonBin, socket string, editor EditorCommand, resume bool) (argv, env []string, err error) {
+	if err := sessionpaths.CheckPrivate(dir); err != nil {
+		return nil, nil, err
+	}
 	if err := writeSupport(dir); err != nil {
 		return nil, nil, err
 	}

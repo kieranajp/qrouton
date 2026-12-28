@@ -32,7 +32,7 @@ func RecordConversation(root string, c Conversation) error {
 	if !c.valid() {
 		return ErrInvalidConversation
 	}
-	if err := os.MkdirAll(sessionpaths.Dir(root), dirMode); err != nil {
+	if err := sessionpaths.MakeDir(root); err != nil {
 		return err
 	}
 	b, err := json.Marshal(c)

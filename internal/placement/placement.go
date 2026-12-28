@@ -287,6 +287,10 @@ func (p placer) inspect(dir string, m session.Manifest) (Item, func() error) {
 		}
 		item.State = StateMisplaced
 		return item, func() error {
+			// Recording the move takes the manifest lock, which refuses a linked folder.
+			if err := sessionpaths.CheckReal(dir, sessionpaths.Dir(dir)); err != nil {
+				return err
+			}
 			if err := writeMarker(source, mark); err != nil {
 				return err
 			}

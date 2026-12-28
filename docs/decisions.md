@@ -23,7 +23,8 @@ load, mutation and atomic replacement so concurrent edits survive.
 [Cleanup](../internal/session/lifecycle.go) checks the slug before deleting
 anything. It refuses a checkout reached through a link inside the session,
 because git would delete the worktree the link points at. It also refuses when
-permissions hide whether there is a link. The manifest goes
+permissions hide whether there is a link. A session folder that is itself a
+link loses only the link. The manifest goes
 last, so a failure before that stays listed and can be retried. Only removing
 the folder itself comes after it, and a failure there leaves an unlisted
 folder. The session owns the link to its documents, so removing the session
@@ -78,10 +79,10 @@ Switching to guided deliberately starts fresh with a written handoff.
 use [the same stamper](../prompts/stamp.go). A launch selects the session
 mode. Evals use the orchestrator and a snapshot of the prompt sources.
 Fixtures use real session manifests. The stamper owns `.qrouton/prompts/`
-and protects unmarked user files and links outside it. It refuses a
-`.qrouton/` or `.qrouton/scratch/` that is a link, which would take prompts
-or agents' work out of the session. Provider-specific agent definitions stay
-separate.
+and protects unmarked user files and links outside it. A launch
+refuses a link or a file where `.qrouton/`, its `scratch/` or a folder in its
+`prompts/` should be, because a link would take prompts or agents' work out
+of the session. Provider-specific agent definitions stay separate.
 
 This checkout’s `CLAUDE.md` and `.claude` link to the shared repository
 instructions and skills. Expose only the development and eval skills

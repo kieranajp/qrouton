@@ -20,6 +20,9 @@ func RecordAgentExit(root, provider string, code int, tail string) {
 	if _, err := os.Stat(sessionpaths.Dir(root)); err != nil {
 		return
 	}
+	if sessionpaths.CheckReal(root, sessionpaths.Dir(root)) != nil {
+		return
+	}
 	path := sessionpaths.AgentLog(root)
 	RotateLog(path)
 	file, err := os.OpenFile(path, os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o600)

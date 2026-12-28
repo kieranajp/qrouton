@@ -698,3 +698,24 @@ func TestASessionWithNoThoughtsLinkIsSkippedWithItsOwnReason(t *testing.T) {
 		t.Fatalf("reason = %s", item.Reason)
 	}
 }
+
+// Catches a move that renames the documents and then cannot record it, because
+// the session's private folder is a link.
+func TestAMoveThatCannotBeRecordedNeverStarts(t *testing.T) {
+	f := newFixture(t)
+	dir := f.legacy("routed", "acme")
+	if err := os.RemoveAll(sessionpaths.Dir(dir)); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(t.TempDir(), sessionpaths.Dir(dir)); err != nil {
+		t.Fatal(err)
+	}
+	for _, outcome := range f.move("routed") {
+		if outcome.Result == ResultMoved {
+			t.Errorf("outcome = %+v, want a refusal", outcome)
+		}
+	}
+	if !exists(filepath.Join(f.def, "routed")) || exists(filepath.Join(f.work, "routed")) {
+		t.Fatal("the documents moved")
+	}
+}

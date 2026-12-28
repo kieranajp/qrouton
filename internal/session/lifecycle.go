@@ -15,6 +15,9 @@ import (
 )
 
 func DirtyWorktrees(root string, m Manifest) ([]string, error) {
+	if linkedSession(filepath.Join(root, m.Slug)) {
+		return nil, nil
+	}
 	var dirty []string
 	for _, repo := range m.Repos {
 		path := repo.Dir(filepath.Join(root, m.Slug))
@@ -52,11 +55,24 @@ func outlivedCheckout(output string) bool {
 	})
 }
 
+// linkedSession reports a session folder that is a link. What it points at is
+// not this root's to change, so cleaning it up removes only the link.
+func linkedSession(dir string) bool {
+	info, err := os.Lstat(dir)
+	return err == nil && info.Mode()&os.ModeSymlink != 0
+}
+
 func Delete(root string, m Manifest) error {
 	if err := m.validate(); err != nil {
 		return err
 	}
 	dir := filepath.Join(root, m.Slug)
+	if linkedSession(dir) {
+		if err := os.Remove(dir); err != nil {
+			return fmt.Errorf("remove the link to session %q: %w", m.Slug, err)
+		}
+		return nil
+	}
 	for _, repo := range m.Repos {
 		if err := refuseLinkedCheckout(dir, repo); err != nil {
 			return err
@@ -119,17 +135,10 @@ func refuseLinkedCheckout(dir string, repo ManifestRepo) error {
 // removeSessionDir takes the manifest last, so a failure before
 // that leaves the session listed and it can be cleaned up again.
 func removeSessionDir(dir string, remove func(rel string) error) error {
-	info, err := os.Lstat(dir)
+	entries, err := os.ReadDir(dir)
 	if os.IsNotExist(err) {
 		return nil
 	}
-	if err != nil {
-		return err
-	}
-	if info.Mode()&os.ModeSymlink != 0 {
-		return os.Remove(dir)
-	}
-	entries, err := os.ReadDir(dir)
 	if err != nil {
 		return err
 	}
