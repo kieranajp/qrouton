@@ -969,3 +969,115 @@ func pendingTicket(t *testing.T, conn grpc.ClientConnInterface) string {
 	}
 	return begun.GetSeed().GetTicket()
 }
+
+// Catches a possess that turns the service on where one of its conditions does
+// not hold, against an earlier choice, or more than once.
+func TestPossessTurnsTheServiceOnOnlyWhereNobodyHasChosen(t *testing.T) {
+	choose := func(t *testing.T) {
+		t.Helper()
+		if err := recordServiceChoice(); err != nil {
+			t.Fatal(err)
+		}
+	}
+	foreign := func(t *testing.T, s *systemd) {
+		t.Helper()
+		if err := errors.Join(os.MkdirAll(filepath.Dir(s.unit), 0o755), os.WriteFile(s.unit, []byte("[Service]\nExecStart=/bin/true\n"), 0o644)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for name, tc := range map[string]struct {
+		lay func(t *testing.T, h *host, s *systemd)
+		// on says the service ends up running the daemon, and chosen that a later
+		// possess is told somebody has decided.
+		on, chosen, refused bool
+		says                string
+	}{
+		"a release used for the first time": {on: true, chosen: true, says: possessDisableName},
+		"a build that is not a release":     {lay: func(t *testing.T, _ *host, _ *systemd) { asVersion(t, "") }},
+		"an earlier choice":                 {chosen: true, lay: func(t *testing.T, _ *host, _ *systemd) { choose(t) }},
+		"a unit from somebody else":         {chosen: true, says: serviceForeignNote, lay: func(t *testing.T, _ *host, s *systemd) { foreign(t, s) }},
+		"a masked unit":                     {chosen: true, says: serviceMaskedNote, lay: func(_ *testing.T, _ *host, s *systemd) { s.set(func() { s.masked = true }) }},
+		"a unit of ours that is off": {chosen: true, says: serviceOffNote, lay: func(t *testing.T, h *host, s *systemd) {
+			enabledAndStopped(t, h, s)
+			h.succeeds(t, possessDisableName)
+			_ = os.Remove(serviceChoicePath())
+		}},
+		"no user manager":      {lay: func(t *testing.T, h *host, _ *systemd) { h.tool(t, "systemctl", "exit 1") }},
+		"an overridden root":   {says: "QROUTON_ROOT", lay: func(t *testing.T, _ *host, _ *systemd) { t.Setenv("QROUTON_ROOT", t.TempDir()) }},
+		"overridden owners":    {says: "QROUTON_ORGS", lay: func(t *testing.T, _ *host, _ *systemd) { t.Setenv("QROUTON_ORGS", "acme") }},
+		"linger off":           {refused: true, lay: func(t *testing.T, h *host, _ *systemd) { h.tool(t, "loginctl", "echo no") }},
+		"a login shell's PATH": {refused: true, lay: func(t *testing.T, h *host, _ *systemd) { h.loginShell(t, "exit 1") }},
+		"systemd refusing":     {says: "refused to enable", lay: func(_ *testing.T, _ *host, s *systemd) { s.set(func() { s.refuse = "enable" }) }},
+	} {
+		t.Run(name, func(t *testing.T) {
+			h, s := newManagedHost(t)
+			asVersion(t, "1.0.0")
+			s.set(func() { s.version = "1.0.0" })
+			if tc.lay != nil {
+				tc.lay(t, h, s)
+			}
+			s.told()
+			out, err := h.run()
+			if tc.refused != (err != nil) || !strings.Contains(out, tc.says) {
+				t.Fatalf("possess = %q, %v", out, err)
+			}
+			if told := s.told(); !tc.on && name != "systemd refusing" && slices.Contains(told, "enable") {
+				t.Fatalf("systemd was told %q", told)
+			}
+			if d, _ := workbench.Look(); d.Managed != tc.on || (d.Socket == "") != tc.refused {
+				t.Fatalf("possess left %+v", d)
+			}
+			if serviceChosen() != tc.chosen {
+				t.Fatalf("a choice is recorded: %v, want %v", serviceChosen(), tc.chosen)
+			}
+		})
+	}
+}
+
+// Catches a possess that undoes possess disable, or that turns the service back
+// on after its unit was deleted.
+func TestPossessNeverTurnsTheServiceBackOn(t *testing.T) {
+	h, s := newManagedHost(t)
+	asVersion(t, "1.0.0")
+	s.set(func() { s.version = "1.0.0" })
+	h.succeeds(t)
+	h.succeeds(t, possessDisableName)
+	h.succeeds(t, possessStopName)
+	s.await(t, "inactive")
+	for _, gone := range []bool{false, true} {
+		if gone {
+			h.succeeds(t, possessStopName)
+			if err := os.Remove(s.unit); err != nil {
+				t.Fatal(err)
+			}
+		}
+		s.told()
+		if out := h.succeeds(t); strings.Contains(out, serviceEnabledText) {
+			t.Fatalf("possess = %q", out)
+		}
+		if d := serving(t); d.Managed || slices.Contains(s.told(), "enable") {
+			t.Fatalf("with the unit gone %v, possess left %+v", gone, d)
+		}
+	}
+}
+
+// Catches a first possess that leaves an idle daemon outside the service it has
+// just turned on, or that moves one from under an agent.
+func TestPossessMovesAnIdleDaemonAsItTurnsTheServiceOn(t *testing.T) {
+	for _, busy := range []bool{false, true} {
+		h, s := newManagedHost(t)
+		t.Setenv(versionEnvVar, "1.0.0")
+		h.ports.env = os.Environ()
+		asVersion(t, "1.0.0")
+		s.set(func() { s.version = "1.0.0" })
+		h.start(t)
+		first := serving(t)
+		if busy {
+			h.startsAgent(t, first.Socket)
+		}
+		out := h.succeeds(t)
+		if d := serving(t); d.Managed == busy || (d == first) != busy || strings.Contains(out, serviceLaterText) != busy || !strings.Contains(out, serviceEnabledText) {
+			t.Fatalf("with an agent running %v, possess left %+v and said %q", busy, d, out)
+		}
+	}
+}

@@ -94,6 +94,22 @@ until_true 30 'the user manager to finish starting' sctl is-active default.targe
 pass linger
 
 install_as "$work/1.0.0" "$program"
+qrouton possess > "$work/possess"
+grep -q 'qrouton possess disable' "$work/possess" || fail 'possess-once: the first possess does not say how to undo it'
+only_managed possess-once
+[ "$(property UnitFileState)" = enabled ] || fail "possess-once: the unit is $(property UnitFileState)"
+qrouton possess disable
+for case in 'with its unit' 'without its unit'; do
+	qrouton possess stop
+	qrouton possess
+	if managed; then fail "possess-once: possess turned the service back on $case"; fi
+	[ -n "$(daemons)" ] || fail "possess-once: possess started nothing $case"
+	as rm -f "$home/.config/systemd/user/$unit"
+	sctl daemon-reload
+done
+qrouton possess stop
+pass possess-once
+
 qrouton possess enable
 only_managed enable
 as systemd-analyze --user verify "$home/.config/systemd/user/$unit" 2>&1 | tee "$work/verify"

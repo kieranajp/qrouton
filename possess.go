@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -78,7 +79,48 @@ func possess(c *cli.Context) error {
 		report(os.Stderr, found)
 		return errNotPossessed
 	}
-	return withService(c.Context, func(state service.State) error { return possessLocked(c, state) })
+	return withService(c.Context, func(state service.State) error {
+		enabled, err := enableOnce(c.Context, state)
+		if err != nil {
+			fmt.Fprintf(c.App.Writer, serviceNotSetUpFormat, err)
+		}
+		if enabled {
+			fmt.Fprintln(c.App.Writer, serviceEnabledText)
+			if state, err = service.Query(c.Context); err != nil {
+				return err
+			}
+		}
+		return possessLocked(c, state)
+	})
+}
+
+// enableOnce has systemd run a release's daemon the first time it is used here.
+// It never decides again, nor after anyone has turned the service on or off.
+func enableOnce(ctx context.Context, state service.State) (enabled bool, err error) {
+	if !state.Manager || serviceChosen() {
+		return false, nil
+	}
+	if state.Masked || state.Owner != service.OwnerNone {
+		return false, recordServiceChoice()
+	}
+	if version == "" {
+		return false, nil
+	}
+	if config.RootOverridden() || config.OrgsOverridden() {
+		return false, errServiceOverrides
+	}
+	bin, err := os.Executable()
+	if err != nil {
+		return false, err
+	}
+	// Recorded first, since a choice that cannot be kept must not be made.
+	if err := recordServiceChoice(); err != nil {
+		return false, err
+	}
+	if err := service.Enable(ctx, bin); err != nil {
+		return false, errors.Join(err, os.Remove(serviceChoicePath()))
+	}
+	return true, nil
 }
 
 func report(out io.Writer, found []*fault) {
@@ -239,10 +281,20 @@ func possessDisable(c *cli.Context) error {
 	})
 }
 
+func serviceChoicePath() string {
+	return filepath.Join(filepath.Dir(config.Path()), serviceChoiceName)
+}
+
+// serviceChosen takes a record it cannot look for as one that is there.
+func serviceChosen() bool {
+	_, err := os.Stat(serviceChoicePath())
+	return !errors.Is(err, fs.ErrNotExist)
+}
+
 // recordServiceChoice notes that someone has turned the service on or off, so
 // that nothing later decides for them.
 func recordServiceChoice() error {
-	path := filepath.Join(filepath.Dir(config.Path()), serviceChoiceName)
+	path := serviceChoicePath()
 	if err := os.MkdirAll(filepath.Dir(path), configDirMode); err != nil {
 		return err
 	}

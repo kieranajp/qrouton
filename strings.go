@@ -33,7 +33,8 @@ const (
 	possessDescription = "possess starts the daemon a window would, from this terminal's environment, and\n" +
 		"returns. It checks the machine first and starts nothing if a check fails. With a\n" +
 		"daemon already running, it refreshes that environment, and moves an idle one to\n" +
-		"this build."
+		"this build. The first time a release does this on Linux, it also has systemd start\n" +
+		"the daemon from then on, which qrouton possess disable undoes."
 	possessStatusName        = "status"
 	possessStatusUsage       = "show the daemon and check this machine, changing nothing"
 	possessStatusDescription = "status exits with 0 when a daemon is running and 1 when none is. A failed check\n" +
@@ -67,6 +68,7 @@ const (
 	serviceLogHint          = service.JournalCommand + " says more"
 	serviceNoReason         = "systemd gave no reason"
 	serviceEnabledText      = "systemd will start the daemon when you log in and after a crash. To undo this, run qrouton possess disable."
+	serviceNotSetUpFormat   = "systemd was not set up to start the daemon: %v\n"
 	serviceDisabledText     = "systemd will no longer start the daemon when you log in. One that is running carries on until qrouton possess stop."
 	serviceLaterText        = "systemd does not run this daemon yet; run qrouton possess again once no work is running"
 	serviceRestartCancelled = "stopped the qrouton service, which was about to start a new daemon"
