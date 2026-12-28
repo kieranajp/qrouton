@@ -498,3 +498,39 @@ fn removing_a_twin_does_not_redirect_a_pending_todo_edit_to_its_sibling() {
         "done\nFirst only"
     );
 }
+
+/// Catches the desktop reading different findings from the ones the daemon checks.
+#[test]
+fn audits_read_the_findings_the_daemon_checks() {
+    let cases: serde_json::Value = serde_json::from_str(include_str!(
+        "../../internal/markdown/testdata/audit-findings.json"
+    ))
+    .unwrap();
+    for case in cases.as_array().unwrap() {
+        if case["repeated"] == true {
+            continue;
+        }
+        let mut document = doc("AUDIT", case["text"].as_str().unwrap());
+        document.tells = serde_json::from_value(case["headings"].clone()).unwrap();
+        let parsed = Artifact::parse(&document);
+        let mut items: Vec<_> = parsed.items.iter().collect();
+        items.sort_by_key(|item| item.lines.start);
+        let actual: Vec<_> = items
+            .iter()
+            .map(|item| {
+                let section = parsed
+                    .sections
+                    .iter()
+                    .find(|s| s.lines.contains(&item.lines.start))
+                    .unwrap();
+                serde_json::json!([section.title, item.key])
+            })
+            .collect();
+        assert_eq!(
+            serde_json::Value::from(actual),
+            case["findings"],
+            "{}",
+            case["name"]
+        );
+    }
+}

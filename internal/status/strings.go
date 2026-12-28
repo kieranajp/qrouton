@@ -50,8 +50,43 @@ const (
 	AuditHeadingDead        = prompts.AuditHeadingDead
 	AuditHeadingHomegrown   = prompts.AuditHeadingHomegrown
 	AuditHeadingVolkswagen  = prompts.AuditHeadingVolkswagen
-	tellsKey                = "tells"
 	legacyVolkswagenHeading = prompts.LegacyAuditHeadingVolkswagen
+)
+
+const (
+	tellsKey    = "tells"
+	sectionsKey = "sections"
+	fieldsKey   = "fields"
+	triageField = "Triage"
+	fieldColon  = ":"
+)
+
+// What a reader is told about an audit's names, in the desktop and by the agent.
+const (
+	auditUnclosedProblem  = `The frontmatter is never closed, so qrouton cannot read it.`
+	auditMalformedProblem = `The frontmatter is not valid YAML, so qrouton cannot read it; a value that holds a colon needs quotes.`
+
+	auditTellsFormat    = `"tells:" must be a list using only these names: %s.`
+	auditSectionsFormat = `"sections:" must be a list with at least one name; put quotes round a name that holds a colon.`
+	auditFieldsFormat   = `"fields:" must be a list of names; put quotes round a name that YAML would misread.`
+
+	auditBlankNameFormat    = `"%s:" holds a blank name.`
+	auditRepeatedNameFormat = `"%s" is listed more than once in "%s:".`
+	auditSummaryNameFormat  = `"%s" cannot be a section for findings.`
+	auditTellNameFormat     = `"%s" is already chosen by "tells:", so "sections:" must not list it.`
+	auditFieldColonFormat   = `The field name "%s" must not hold a colon.`
+	auditFieldTriageFormat  = `"Triage" cannot be a custom field, because it holds the decision.`
+
+	auditMissingFormat         = `No heading is called "%s".`
+	auditTwinFormat            = `%d headings are called "%s".`
+	auditUnnamedFormat         = `"%s" holds %s but the frontmatter does not name it.`
+	auditSummaryFindingsFormat = `"%s" holds %s, which must move to another section.`
+	auditUntitledFormat        = `A section with no name holds %s.`
+	auditOutsideFormat         = `The document has %s outside any "##" section.`
+	auditRepeatedIDFormat      = `More than one finding uses each of these IDs: %s.`
+
+	oneFinding     = "1 finding"
+	findingsFormat = "%d findings"
 )
 
 var auditTells = prompts.AuditTells()
