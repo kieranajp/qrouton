@@ -23,6 +23,7 @@ mod session_menu;
 pub mod settings;
 mod setup;
 mod shortcuts;
+pub mod slides;
 pub mod strings;
 pub mod svg;
 mod switcher;

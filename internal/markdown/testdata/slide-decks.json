@@ -1,0 +1,286 @@
+[
+  {
+    "name": "breaks written three ways",
+    "text": "---\nmarp: true\n---\n\n# A\n\n---\n\n# B\n\n***\n\n# C\n\n___\n\n# D\n",
+    "slides": [
+      {
+        "title": "A",
+        "notes": [],
+        "layout": "content",
+        "line": 5,
+        "to": 5
+      },
+      {
+        "title": "B",
+        "notes": [],
+        "layout": "content",
+        "line": 9,
+        "to": 9
+      },
+      {
+        "title": "C",
+        "notes": [],
+        "layout": "content",
+        "line": 13,
+        "to": 13
+      },
+      {
+        "title": "D",
+        "notes": [],
+        "layout": "content",
+        "line": 17,
+        "to": 17
+      }
+    ]
+  },
+  {
+    "name": "a break followed directly by text",
+    "text": "---\nmarp: true\n---\n\n## A\n\n---\n## B\ntext\n\n---\n\n## C\n",
+    "slides": [
+      {
+        "title": "A",
+        "notes": [],
+        "layout": "content",
+        "line": 5,
+        "to": 5
+      },
+      {
+        "title": "B",
+        "notes": [],
+        "layout": "content",
+        "line": 8,
+        "to": 9
+      },
+      {
+        "title": "C",
+        "notes": [],
+        "layout": "content",
+        "line": 13,
+        "to": 13
+      }
+    ]
+  },
+  {
+    "name": "a break under a heading and an underline under prose",
+    "text": "---\nmarp: true\n---\n\n# A\n---\nA line of prose\n---\n",
+    "slides": [
+      {
+        "title": "A",
+        "notes": [],
+        "layout": "content",
+        "line": 5,
+        "to": 5
+      },
+      {
+        "title": "A line of prose",
+        "notes": [],
+        "layout": "content",
+        "line": 7,
+        "to": 8
+      }
+    ]
+  },
+  {
+    "name": "blank slides",
+    "text": "---\nmarp: true\n---\n\n# A\n\n---\n\n---\n\n# B\n\n---\n",
+    "slides": [
+      {
+        "title": "A",
+        "notes": [],
+        "layout": "content",
+        "line": 5,
+        "to": 5
+      },
+      {
+        "title": "Slide 2",
+        "notes": [],
+        "layout": "content",
+        "line": 8,
+        "to": 8
+      },
+      {
+        "title": "B",
+        "notes": [],
+        "layout": "content",
+        "line": 11,
+        "to": 11
+      },
+      {
+        "title": "Slide 4",
+        "notes": [],
+        "layout": "content",
+        "line": 13,
+        "to": 13
+      }
+    ]
+  },
+  {
+    "name": "breaks inside other blocks",
+    "text": "---\nmarp: true\n---\n\n# A\n\n```\n---\n```\n\n- item\n\n  ---\n\n<!--\nsay this\n\n---\n\nthen that\n-->\n",
+    "slides": [
+      {
+        "title": "A",
+        "notes": [
+          "say this\n\n---\n\nthen that"
+        ],
+        "layout": "content",
+        "line": 5,
+        "to": 21
+      }
+    ]
+  },
+  {
+    "name": "a break inside open columns",
+    "text": "---\nmarp: true\n---\n\n<div class=\"cols\"><div>\n\nLeft\n\n---\n\nRight\n\n</div></div>\n",
+    "slides": [
+      {
+        "title": "Left",
+        "notes": [],
+        "layout": "content",
+        "line": 5,
+        "to": 7
+      },
+      {
+        "title": "Right",
+        "notes": [],
+        "layout": "content",
+        "line": 11,
+        "to": 13
+      }
+    ]
+  },
+  {
+    "name": "notes and directives",
+    "text": "---\nmarp: true\n---\n\n# A\n\n<!-- one -->\n\n<!-- Remember: pause here -->\n\nA line <!-- inside --> of text\n\n<!-- _paginate: false -->\n",
+    "slides": [
+      {
+        "title": "A",
+        "notes": [
+          "one",
+          "Remember: pause here",
+          "inside"
+        ],
+        "layout": "content",
+        "line": 5,
+        "to": 13
+      }
+    ]
+  },
+  {
+    "name": "a directive mixed with speech",
+    "text": "---\nmarp: true\n---\n\n<!--\n_class: alt\nSay hello first\n-->\n\n# A\n",
+    "slides": [
+      {
+        "title": "A",
+        "notes": [
+          "_class: alt\nSay hello first"
+        ],
+        "layout": "content",
+        "line": 5,
+        "to": 10
+      }
+    ]
+  },
+  {
+    "name": "windows line endings",
+    "text": "---\r\nmarp: true\r\n---\r\n\r\n# A\r\n\r\n---\r\n\r\n## B\r\n\r\nText\r\n",
+    "slides": [
+      {
+        "title": "A",
+        "notes": [],
+        "layout": "content",
+        "line": 5,
+        "to": 5
+      },
+      {
+        "title": "B",
+        "notes": [],
+        "layout": "content",
+        "line": 9,
+        "to": 11
+      }
+    ]
+  },
+  {
+    "name": "a blank line before the frontmatter",
+    "text": "\n---\nmarp: true\n---\n\n# A\n\n---\n\n# B\n",
+    "slides": [
+      {
+        "title": "A",
+        "notes": [],
+        "layout": "content",
+        "line": 6,
+        "to": 6
+      },
+      {
+        "title": "B",
+        "notes": [],
+        "layout": "content",
+        "line": 10,
+        "to": 10
+      }
+    ],
+    "marp": {
+      "count": 3,
+      "reason": "Marp needs the frontmatter on the first line and shows this one as a slide."
+    }
+  },
+  {
+    "name": "a heading divider",
+    "text": "---\nmarp: true\nheadingDivider: 2\n---\n\n## A\n\n## B\n\n## C\n",
+    "slides": [
+      {
+        "title": "A",
+        "notes": [],
+        "layout": "content",
+        "line": 6,
+        "to": 10
+      }
+    ],
+    "marp": {
+      "count": 3,
+      "reason": "Only breaks split slides here. Marp also splits at each heading."
+    }
+  },
+  {
+    "name": "a class that carries on",
+    "text": "---\nmarp: true\n---\n\n<!-- class: alt -->\n\n# A\n\n---\n\n# B\n",
+    "slides": [
+      {
+        "title": "A",
+        "notes": [],
+        "layout": "content",
+        "line": 5,
+        "to": 7
+      },
+      {
+        "title": "B",
+        "notes": [],
+        "layout": "content",
+        "line": 11,
+        "to": 11
+      }
+    ],
+    "marp": {
+      "count": 2,
+      "layouts": [
+        "alt",
+        "alt"
+      ],
+      "reason": "Marp gives the class to every later slide."
+    }
+  },
+  {
+    "name": "an unknown name before a layout",
+    "text": "---\nmarp: true\n---\n\n<!-- _class: ledger title -->\n\n# A\n",
+    "slides": [
+      {
+        "title": "A",
+        "notes": [],
+        "layout": "title",
+        "line": 5,
+        "to": 7
+      }
+    ]
+  }
+]

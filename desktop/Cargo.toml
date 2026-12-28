@@ -10,6 +10,7 @@ av1oxide = "0.6.2"
 arboard = { version = "3.7", features = ["wayland-data-control"] }
 dirs = "6"
 resvg = "=0.49.0"
+html5gum = "=0.9.2"
 serde_json = "1"
 shlex = "2"
 prost-types = "0.13"
@@ -40,6 +41,10 @@ gpui = { version = "=0.3.0", features = ["test-support"] }
 prost = "0.13"
 qrouton-rpc = { path = "../rpc-rs", features = ["test-support"] }
 tempfile = "3"
+
+[target.'cfg(target_os = "linux")'.dev-dependencies]
+gpui_platform = { version = "=0.3.0", features = ["test-support"] }
+gpui_renderer_wgpu = { version = "=0.3.0", features = ["test-support"] }
 
 [profile.dev]
 debug = 0

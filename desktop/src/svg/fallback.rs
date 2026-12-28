@@ -218,7 +218,7 @@ fn score(fonts: &Database, face: &FaceInfo, emoji: bool, bold: bool) -> impl Ord
     )
 }
 
-fn is_emoji(cluster: &str) -> bool {
+pub(crate) fn is_emoji(cluster: &str) -> bool {
     !cluster.contains('\u{fe0e}') && EMOJI.is_match(cluster)
 }
 
@@ -668,7 +668,7 @@ mod tests {
             }
         }
         let mut made = Vec::new();
-        walk(drawing.0.root(), drawing.0.fontdb(), &mut made);
+        walk(drawing.tree.root(), drawing.tree.fontdb(), &mut made);
         made.sort_by(|a, b| a.2.total_cmp(&b.2));
         made
     }

@@ -458,3 +458,26 @@ pub(crate) mod prefs {
     pub const STICKER_ERROR: &str =
         "Give this sticker a meaning and a unique colour and symbol combination.";
 }
+pub mod slides {
+    pub const NAME: &str = "Slides";
+    pub const VIDEO: &str = "Videos open outside qrouton";
+    pub const PLAY: &str = "Open in your video player";
+    pub const FOREIGN: &str = "This can’t be shown on a slide.";
+    pub const LOADING: &str = "Loading…";
+    pub const REMOTE: &str = "Pictures from the web aren’t loaded. Save this one beside the deck.";
+    pub const OUTSIDE: &str = "Use a path that starts from the deck’s folder.";
+    pub const OUTSIDE_SVG: &str = "This drawing uses another file, which isn’t loaded.";
+    pub const TOO_LONG: &str = "This slide is too long. The end is cut off.";
+    pub const SMALL_DIAGRAM: &str =
+        "The text in this diagram is small. Use fewer boxes or split it.";
+    pub const NO_REQUEST: &str = "Couldn’t request this diagram.";
+    pub const NO_NOTE: &str = "No speaker note";
+    pub const PRESENT: &str = "To present, run qrouton --desktop wails.";
+    pub const NO_PLAYER: &str = "Couldn’t open this video.";
+    pub fn page(number: usize) -> String {
+        format!("Slide {number}")
+    }
+    pub fn tile(number: usize, title: &str) -> String {
+        format!("Slide {number}, {title}")
+    }
+}

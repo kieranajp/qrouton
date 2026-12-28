@@ -31,6 +31,7 @@ pub(crate) enum Keyboard {
     #[default]
     None,
     Gallery,
+    Slides,
     Document(String),
 }
 
@@ -61,6 +62,7 @@ pub struct DrawCounts {
     pub reader: usize,
     pub overview: usize,
     pub gallery: usize,
+    pub slides: usize,
     pub terminals: usize,
 }
 
@@ -93,6 +95,7 @@ pub struct Workbench {
     pub(crate) links: Arc<LinkTargets>,
     pub(crate) reader: gpui::Entity<DocumentPane>,
     pub(crate) gallery: gpui::Entity<Gallery>,
+    pub(crate) slides: gpui::Entity<crate::slides::Slides>,
     pub(crate) keyboard: Keyboard,
     /// The document kept beside whichever one is selected.
     pub(crate) companion: Option<String>,
@@ -205,6 +208,11 @@ impl Workbench {
             this.on_pane(event, window, cx)
         })
         .detach();
+        let slides = cx.new(|cx| crate::slides::Slides::new(draws.clone(), cx));
+        cx.subscribe_in(&slides, window, |this, _, event, window, cx| {
+            this.on_slides(event, window, cx)
+        })
+        .detach();
         let register = crate::text_input::register(focus.clone(), cx);
         let reader = cx.new(|cx| DocumentPane::new(draws.clone(), register, cx));
         cx.subscribe_in(&reader, window, |this, _, event, window, cx| {
@@ -245,6 +253,7 @@ impl Workbench {
             links: Default::default(),
             reader,
             gallery,
+            slides,
             keyboard: Default::default(),
             companion: None,
             wide: false,
@@ -378,6 +387,7 @@ impl Workbench {
         self.overview
             .update(cx, |pane, cx| pane.reconcile(&self.view, &next, reset, cx));
         self.reconcile_gallery(&next, cx);
+        self.reconcile_slides(&next, cx);
         if changed || reset {
             self.reader
                 .update(cx, |pane, _| pane.workspace.cancel_advance());
@@ -537,6 +547,7 @@ impl Workbench {
         for (id, hash) in requests {
             self.commands.send(&self.view, Action::Draw(id, hash));
         }
+        self.request_slide_diagrams(cx);
         self.reconcile_documents(cx);
         cx.notify();
     }
@@ -559,6 +570,7 @@ impl Workbench {
         };
         self.gallery
             .update(cx, |gallery, cx| gallery.accept(inputs, drawing, cx));
+        self.push_slides(drawing, cx);
         let editing = match &self.editor {
             Editor::Find { field, document } => Some((field, document, false)),
             Editor::Note {
@@ -1171,6 +1183,9 @@ impl Workbench {
             }
             "document" if self.view.gallery_tab() => {
                 work = work.child(layout::fill(&self.gallery, window));
+            }
+            "document" if self.view.deck_doc().is_some() => {
+                work = work.child(layout::fill(&self.slides, window));
             }
             "document" => {
                 work = work.child(layout::fill(&self.reader, window));

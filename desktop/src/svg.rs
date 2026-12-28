@@ -1,6 +1,7 @@
 mod fallback;
 
 use fallback::Faces;
+pub(crate) use fallback::is_emoji;
 use gpui::RenderImage;
 use resvg::{
     tiny_skia::{Pixmap, Transform},
@@ -11,7 +12,10 @@ use resvg::{
 };
 use std::{
     collections::{BTreeSet, HashMap},
-    sync::{Arc, LazyLock},
+    sync::{
+        Arc, LazyLock,
+        atomic::{AtomicBool, Ordering},
+    },
 };
 
 /// The largest bitmap the interface holds, on one edge and in all.
@@ -38,7 +42,13 @@ static FONTS: LazyLock<Arc<Database>> = LazyLock::new(|| {
 });
 
 /// A parsed SVG, drawn at whatever width it is shown.
-pub struct Drawing(usvg::Tree);
+pub struct Drawing {
+    tree: usvg::Tree,
+    /// Whether it asks for another file, which is never read.
+    pub names_a_file: bool,
+    /// The part that is shown.
+    view: usvg::Rect,
+}
 
 impl Drawing {
     /// A character the bundled fonts lack loads the system's, which is slow.
@@ -53,17 +63,67 @@ impl Drawing {
         };
         let doc = usvg::roxmltree::Document::parse_with_options(svg, options)
             .map_err(usvg::Error::ParsingFailed)?;
-        let gapped = |svg: &str| usvg::Tree::from_str(svg, &options_with(&[])).ok();
-        match fallback::rewrite(svg, &doc, &FONTS, faces, gapped) {
-            Some((svg, faces)) => usvg::Tree::from_str(&svg, &options_with(&faces)),
-            None => usvg::Tree::from_xmltree(&doc, &options_with(&[])),
+        let named = Arc::new(AtomicBool::new(false));
+        let options = |faces: &[FaceInfo]| options_with(faces, named.clone());
+        let gapped = |svg: &str| usvg::Tree::from_str(svg, &options(&[])).ok();
+        let tree = match fallback::rewrite(svg, &doc, &FONTS, faces, gapped) {
+            Some((svg, faces)) => usvg::Tree::from_str(&svg, &options(&faces))?,
+            None => usvg::Tree::from_xmltree(&doc, &options(&[]))?,
+        };
+        let size = tree.size();
+        let view = usvg::Rect::from_xywh(0., 0., size.width(), size.height());
+        Ok(Self {
+            view: view.ok_or(usvg::Error::InvalidSize)?,
+            tree,
+            names_a_file: named.load(Ordering::Relaxed),
+        })
+    }
+
+    /// Drops the empty margin around the drawing.
+    pub fn trimmed(mut self) -> Self {
+        fn extend(group: &usvg::Group, all: usvg::Rect, inside: &mut Option<usvg::Rect>) {
+            for node in group.children() {
+                if let usvg::Node::Group(group) = node {
+                    extend(group, all, inside);
+                    continue;
+                }
+                let bounds = node.abs_stroke_bounding_box();
+                // A ground as big as the drawing says nothing about its margin.
+                if bounds.width() < all.width() * 0.999 || bounds.height() < all.height() * 0.999 {
+                    *inside = Some(match *inside {
+                        Some(other) => join(other, bounds),
+                        None => bounds,
+                    });
+                }
+            }
         }
-        .map(Self)
+        fn join(a: usvg::Rect, b: usvg::Rect) -> usvg::Rect {
+            usvg::Rect::from_ltrb(
+                a.left().min(b.left()),
+                a.top().min(b.top()),
+                a.right().max(b.right()),
+                a.bottom().max(b.bottom()),
+            )
+            .unwrap_or(a)
+        }
+        let mut inside = None;
+        extend(self.tree.root(), self.view, &mut inside);
+        if let Some(view) = inside.and_then(|inside| {
+            usvg::Rect::from_ltrb(
+                inside.left().max(0.),
+                inside.top().max(0.),
+                inside.right().min(self.view.right()),
+                inside.bottom().min(self.view.bottom()),
+            )
+        }) {
+            self.view = view;
+        }
+        self
     }
 
     /// The size the SVG asks for, in logical pixels.
     pub fn size(&self) -> (f32, f32) {
-        (self.0.size().width(), self.0.size().height())
+        (self.view.width(), self.view.height())
     }
 
     /// The bitmap's size for a width in device pixels, within the limits.
@@ -82,8 +142,9 @@ impl Drawing {
         let mut pixmap = Pixmap::new(w, h)?;
         let (across, down) = self.size();
         resvg::render(
-            &self.0,
-            Transform::from_scale(w as f32 / across, h as f32 / down),
+            &self.tree,
+            Transform::from_translate(-self.view.x(), -self.view.y())
+                .post_scale(w as f32 / across, h as f32 / down),
             &mut pixmap.as_mut(),
         );
         let mut buffer = image::RgbaImage::from_raw(w, h, pixmap.take())?;
@@ -91,6 +152,32 @@ impl Drawing {
             gpui::swap_rgba_pa_to_bgra(pixel);
         }
         Some(Arc::new(RenderImage::new([image::Frame::new(buffer)])))
+    }
+
+    /// The size of its smallest text, in the drawing's own pixels.
+    pub fn smallest_text(&self) -> Option<f32> {
+        fn collect(group: &usvg::Group, least: &mut Option<f32>) {
+            for node in group.children() {
+                match node {
+                    usvg::Node::Group(group) => collect(group, least),
+                    usvg::Node::Text(text) => {
+                        let at = text.abs_transform();
+                        let scale = (at.sx * at.sx + at.ky * at.ky).sqrt();
+                        let sizes = text.chunks().iter().flat_map(|chunk| chunk.spans());
+                        for size in sizes.map(|span| span.font_size().get() * scale) {
+                            // Smaller ones only hold another font's place.
+                            if size > 1. {
+                                *least = Some(least.map_or(size, |least| least.min(size)));
+                            }
+                        }
+                    }
+                    _ => (),
+                }
+            }
+        }
+        let mut least = None;
+        collect(self.tree.root(), &mut least);
+        least
     }
 
     /// The families its text resolved to.
@@ -111,13 +198,13 @@ impl Drawing {
             }
         }
         let mut found = BTreeSet::new();
-        collect(self.0.root(), self.0.fontdb(), &mut found);
+        collect(self.tree.root(), self.tree.fontdb(), &mut found);
         found
     }
 }
 
 /// Parsing options with the bundled fonts, and the faces a rewritten SVG names.
-fn options_with(faces: &[FaceInfo]) -> usvg::Options<'static> {
+fn options_with(faces: &[FaceInfo], named: Arc<AtomicBool>) -> usvg::Options<'static> {
     let mut fonts = FONTS.clone();
     let mut runs = HashMap::new();
     if !faces.is_empty() {
@@ -149,7 +236,10 @@ fn options_with(faces: &[FaceInfo]) -> usvg::Options<'static> {
         image_href_resolver: usvg::ImageHrefResolver {
             resolve_data: usvg::ImageHrefResolver::default_data_resolver(),
             // A drawing never reads another file.
-            resolve_string: Box::new(|_, _| None),
+            resolve_string: Box::new(move |_, _| {
+                named.store(true, Ordering::Relaxed);
+                None
+            }),
         },
         ..Default::default()
     }
@@ -194,11 +284,11 @@ fn text_uses_only_bundled_families() {
             r#"<svg xmlns="http://www.w3.org/2000/svg" width="9" height="9"><text y="9" font-family="{family}">m</text></svg>"#
         ))
         .unwrap();
-        let usvg::Node::Text(text) = &drawing.0.root().children()[0] else {
+        let usvg::Node::Text(text) = &drawing.tree.root().children()[0] else {
             panic!("no text");
         };
         let font = text.layouted()[0].positioned_glyphs[0].font;
-        let face = drawing.0.fontdb().face(font).unwrap();
+        let face = drawing.tree.fontdb().face(font).unwrap();
         (face.weight, face.style)
     };
     for (family, weight, style) in [
@@ -219,7 +309,7 @@ fn unstyled_code_measures_at_16_px() {
         r#"<svg xmlns="http://www.w3.org/2000/svg" width="300" height="40"><text font-family="d2-1-font-mono" y="20">MMMMMMMMMM</text></svg>"#,
     )
     .unwrap();
-    let usvg::Node::Text(text) = &drawing.0.root().children()[0] else {
+    let usvg::Node::Text(text) = &drawing.tree.root().children()[0] else {
         panic!("no text");
     };
     assert_eq!(text.chunks()[0].spans()[0].font_size().get(), 16.);
@@ -262,5 +352,24 @@ fn a_drawing_never_reads_another_file() {
         file.path().display()
     ))
     .unwrap();
-    assert!(drawing.0.root().children().is_empty());
+    assert!(drawing.tree.root().children().is_empty());
+    assert!(drawing.names_a_file);
+}
+
+#[test]
+fn trimming_drops_the_margin_and_keeps_the_drawing() {
+    let drawing = Drawing::parse(
+        r##"<svg xmlns="http://www.w3.org/2000/svg" width="100" height="60"><rect width="100" height="60" fill="transparent"/><rect x="20" y="10" width="40" height="30" fill="#ff0000"/></svg>"##,
+    )
+    .unwrap()
+    .trimmed();
+    assert_eq!(drawing.size(), (40., 30.));
+    let image = drawing.image(40.).unwrap();
+    assert!(
+        image
+            .as_bytes(0)
+            .unwrap()
+            .chunks_exact(4)
+            .all(|pixel| pixel == [0, 0, 0xff, 0xff])
+    );
 }

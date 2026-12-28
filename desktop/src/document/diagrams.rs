@@ -127,7 +127,7 @@ impl DocumentPane {
                             let id = target.id.clone();
                             let picture = drawing
                                 .ok()
-                                .map(|drawing| Rc::new(Picture::new(drawing, cx.weak_entity())));
+                                .map(|drawing| Rc::new(Picture::new(drawing, cx.entity_id())));
                             if target.install(&pane.shown, &mut pane.workspace, picture)
                                 && pane.shows(&id)
                             {
@@ -296,13 +296,13 @@ impl DocumentPane {
                             .flex_none()
                             .w(units(fit.width * zoom))
                             .h(units(fit.height * zoom))
-                            .children(picture.image().map(|image| img(image).size_full()))
+                            .children(picture.image((0, 0)).map(|image| img(image).size_full()))
                             .child(
                                 canvas(
                                     move |bounds, window, cx| {
                                         if let Some(shown) = shown {
                                             let width = f32::from(bounds.size.width);
-                                            shown.fit(width * window.scale_factor(), cx);
+                                            shown.fit((0, 0), width * window.scale_factor(), cx);
                                         }
                                     },
                                     |_, _, _, _| {},

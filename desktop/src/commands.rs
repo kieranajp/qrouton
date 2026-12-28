@@ -160,6 +160,7 @@ pub(crate) enum Copied {
 #[derive(Clone, PartialEq)]
 pub(crate) enum Intent {
     Gallery(u64, Op),
+    Slides(u64, crate::slides::Op),
     Session(String, crate::session_menu::Operation),
     SessionMenu(String),
     Identity,
@@ -553,6 +554,7 @@ impl Workbench {
             Desktop(_) | AppMenu | DismissInfo | Keep | Confirm => true,
             _ if !matches!(self.view.status, State::Connected) => false,
             Gallery(stamp, op) => self.gallery_enabled(*stamp, *op, cx),
+            Slides(stamp, op) => self.slides_enabled(*stamp, *op, cx),
             Documents => self.document_count() > 0,
             MoreTabs => self.strip.hidden(&self.view) > 0,
             CopyBranch => !self.view.chrome.branch.is_empty(),
@@ -682,7 +684,8 @@ impl Workbench {
             CopyImage(Page::Brief(_), _) => false,
             CopyCode(page, _) | CopyAddress(page, _) => self.shows_page(page, cx),
             CopyPath(id, path) => {
-                self.visible_document(id) && crate::document::path(&self.view.documents[id]) == path
+                (self.visible_document(id) || self.shows_deck(id))
+                    && crate::document::path(&self.view.documents[id]) == path
             }
             Patch(id, hash, _) => {
                 self.visible_document(id)
@@ -813,7 +816,8 @@ impl Workbench {
                     && summary.brief.revision == *revision
             }
             Page::Document(id, hash) => {
-                self.visible_document(id) && self.view.documents[id].hash == *hash
+                (self.visible_document(id) || self.shows_deck(id))
+                    && self.view.documents[id].hash == *hash
             }
         }
     }
@@ -990,6 +994,7 @@ impl Workbench {
         use Intent::*;
         match intent {
             Gallery(_, op) => self.gallery_action(op, window, cx),
+            Slides(_, op) => self.slides_action(op, cx),
             SessionMenu(slug) => {
                 self.popup = Some(Popup::Session(slug, None));
                 self.menu_scroll = Default::default();
@@ -1168,7 +1173,7 @@ impl Workbench {
             Destination::Blocked
         } else if self.searching() {
             Destination::Search(self.editor.finding().map(str::to_owned))
-        } else if self.keyboard == Keyboard::Gallery {
+        } else if matches!(self.keyboard, Keyboard::Gallery | Keyboard::Slides) {
             Destination::Blocked
         } else if let Some(id) = self.keyboard.document() {
             Destination::Document(id.to_owned())
@@ -1553,7 +1558,7 @@ impl Workbench {
         } else if self.layer() == Layer::Menu && self.menu_focus.navigate(stroke, window, cx) {
             self.follow_submenu_focus(window, cx);
             cx.notify();
-        } else if self.gallery_key(stroke, window, cx) {
+        } else if self.gallery_key(stroke, window, cx) || self.slides_key(stroke, window, cx) {
         } else if traversal && self.layer() != Layer::Switcher {
             if !self.field_blocked() {
                 self.blur_note(cx);
@@ -1626,7 +1631,7 @@ impl Workbench {
                     None => return,
                 },
             }
-        } else if self.keyboard == Keyboard::Gallery {
+        } else if matches!(self.keyboard, Keyboard::Gallery | Keyboard::Slides) {
         } else if let Some(id) = self.keyboard.document() {
             match key {
                 "escape" => self.leave_document(cx),

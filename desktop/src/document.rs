@@ -784,7 +784,7 @@ pub(crate) fn path(doc: &Document) -> &str {
     }
 }
 
-fn short_path(path: &str) -> String {
+pub(crate) fn short_path(path: &str) -> String {
     let mut parts = path.rsplitn(3, '/');
     match (parts.next(), parts.next(), parts.next()) {
         (Some(file), Some(folder), Some(_)) if !folder.is_empty() => format!("…/{folder}/{file}"),
@@ -1676,7 +1676,7 @@ mod tests {
             cx.run_until_parked();
             root.read_with(cx, |w, cx| {
                 let frames = &w.reader.read(cx).workspace.readers["plan"].drawings.frames;
-                let image = frames[&0].picture.as_ref().unwrap().image().unwrap();
+                let image = frames[&0].picture.as_ref().unwrap().image((0, 0)).unwrap();
                 image.size(0).width.0 as f32
             })
         };
