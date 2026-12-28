@@ -525,7 +525,7 @@ pub fn icon_line(kind: Icon, color: u32, line: f32) -> Svg {
         }
         Icon::Stop => "M4 4h8v8H4z",
         Icon::Bin => "M3 4.5h10M6 4.5V3h4v1.5M4.5 4.5l.6 8.5h5.8l.6-8.5",
-        Icon::Folder => "M2 4.5h4.5L8 6h6v7H2z",
+        Icon::Folder => "M2 4h4l1.5 2H14v7H2z",
         Icon::Dashboard => {
             "M2.5 2.5h4.5v4.5H2.5zM9 2.5h4.5v4.5H9zM2.5 9h4.5v4.5H2.5zM9 9h4.5v4.5H9z"
         }
@@ -541,7 +541,7 @@ pub fn icon_line(kind: Icon, color: u32, line: f32) -> Svg {
         Icon::Tree => "M2.5 1.5h6v5h-6zM5.5 6.5v7h4M5.5 9.5h4M9.5 8h4v3h-4zM9.5 12h4v3h-4z",
         Icon::Shell => "M3 4l4 4-4 4M9 12h4",
         Icon::Doc => "M3 2h6l4 4v8H3zM9 2v4h4",
-        Icon::Todo => "M5 3H3v11h10V3h-2M5.5 2h5v3h-5zM6 8h4M6 11h4",
+        Icon::Todo => "M3 3h10v11H3zM6 1.5h4V4H6zM5.5 8h5M5.5 11h5",
         Icon::Plus => "M8 3v10M3 8h10",
         Icon::Next => "M8 3v10M3.5 8.5 8 13l4.5-4.5",
         Icon::Up => "M4 10l4-4 4 4",
@@ -550,16 +550,16 @@ pub fn icon_line(kind: Icon, color: u32, line: f32) -> Svg {
         Icon::Right => "M6 4l4 4-4 4",
         Icon::Working => "M8 2a6 6 0 1 1-6 6",
         Icon::Done => "M3 8.5l3 3 7-7",
-        Icon::Warning => "M8 2 14.5 13.5h-13ZM8 6v3M8 11v.1",
+        Icon::Warning => "M8 2.3l6 10.9H2zM8 6.5v3M8 11.3v.1",
         Icon::Alert => "M8 2.5a5.5 5.5 0 1 0 0 11 5.5 5.5 0 0 0 0-11M8 5.2v3.4M8 10.8v.1",
         Icon::Minimize => "M4 11h8",
         Icon::Maximize => "M4 4h8v8H4Z",
         Icon::Restore => "M4 6h6v6H4ZM6 4h6v6",
         Icon::Failed | Icon::Close => "M4.5 4.5l7 7M11.5 4.5l-7 7",
-        Icon::Edit => "M2.5 13.5l.8-3.3 8-8 2.5 2.5-8 8zM10 3.5l2.5 2.5",
-        Icon::Lock => "M4 7h8v6H4zM5.5 7V5a2.5 2.5 0 0 1 5 0v2",
-        Icon::Menu => "M3 4h10M3 8h10M3 12h10",
-        Icon::Switch => "M2 5h11l-3-3M14 11H3l3 3",
+        Icon::Edit => "M3 13l.7-3L10.8 2.9a1.1 1.1 0 011.6 0l.7.7a1.1 1.1 0 010 1.6L6 12.3 3 13z",
+        Icon::Lock => "M4 7.2h8v6H4zM5.6 7.2V5a2.4 2.4 0 014.8 0v2.2",
+        Icon::Menu => "M3 4.5h10M3 8h10M3 11.5h10",
+        Icon::Switch => "M3 5.5h10L10.5 3M13 10.5H3L5.5 13",
         Icon::Play => "M5 3l7 5-7 5z",
         Icon::Link => {
             "M6.5 9.5l3-3M7 4.5l1.3-1.3a2.7 2.7 0 013.9 3.9L10.8 8.4M9 11.5l-1.3 1.3a2.7 2.7 0 01-3.9-3.9L5.2 7.6"
@@ -567,8 +567,8 @@ pub fn icon_line(kind: Icon, color: u32, line: f32) -> Svg {
         Icon::Star => "M8 2l1.8 3.8 4.2.5-3.1 2.9.8 4.1L8 11.3l-3.7 2 .8-4.1L2 6.3l4.2-.5z",
         Icon::Settings => "M2 5h12M2 11h12M5 3v4M11 9v4",
         Icon::Copy => "M5.5 5.5h8v8h-8zM3 10.5h-.5v-8h8V3",
-        Icon::Refresh => "M13 2v4H9M13 6a5.4 5.4 0 1 0 .25 3",
-        Icon::Find => "M10.5 10.5l3 3M11.5 7a4.5 4.5 0 1 1-9 0 4.5 4.5 0 0 1 9 0",
+        Icon::Refresh => "M13 8a5 5 0 11-1.6-3.7M13 2.5V5h-2.6",
+        Icon::Find => "M7 2.5a4.5 4.5 0 100 9 4.5 4.5 0 000-9zM10.3 10.3L14 14",
         Icon::Split => "M2 2.5h12v11H2zM8 2.5v11",
         Icon::More => "M3 8h.5M7.75 8h.5M12.5 8h.5",
     };
