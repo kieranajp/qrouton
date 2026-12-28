@@ -207,7 +207,7 @@ func (h *host) connected(t *testing.T) *Holder {
 	return holder
 }
 
-// Catches a first attempt that is retried unasked, or that gives the wrong
+// Catches an opening attempt that is retried unasked, or that gives the wrong
 // reason, which picks the headline and the exit code.
 func TestAFirstAttemptThatFailsStops(t *testing.T) {
 	for _, tc := range []struct {
@@ -486,6 +486,30 @@ func TestALinkEndsWithItsLastHolder(t *testing.T) {
 		h.served <- err
 	case <-time.After(joinWait / 2):
 		t.Fatal("the link is still there")
+	}
+}
+
+// Catches a holder that joins a link as it ends, and is cut off.
+func TestALinkStaysForAHolderThatJoinsAsItEnds(t *testing.T) {
+	h := newHost(t)
+	first := h.connected(t)
+	files := h.files(t)
+	var next *Holder
+	if err := files.WithLock(t.Context(), func() error {
+		first.Close()
+		// Long enough for the link to see that nobody is left, and want the lock.
+		time.Sleep(300 * time.Millisecond)
+		var err error
+		next, err = join(t.Context(), files)
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	defer next.Close()
+	time.Sleep(300 * time.Millisecond)
+	send(t, next, Request{Verb: Try})
+	if e := until(t, next, "an answer", tried); e.State != Up {
+		t.Fatalf("the link is %+v", e)
 	}
 }
 

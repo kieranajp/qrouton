@@ -664,6 +664,15 @@ func TestConnectInTheBackgroundCanBeEnded(t *testing.T) {
 	time.Sleep(500 * time.Millisecond)
 	connect := f.pids("background")[0]
 	t.Cleanup(func() { _ = syscall.Kill(connect, syscall.SIGKILL) })
+	// A shell goes as soon as its job is suspended.
+	select {
+	case <-ended:
+		t.Fatal("its own prompt suspended it")
+	default:
+	}
+	if gone(connect) {
+		t.Fatal("it ended by itself")
+	}
 	signalAll(t, syscall.SIGTERM, []int{connect})
 	select {
 	case <-ended:
