@@ -13,12 +13,24 @@ const (
 	silentFormat = "ssh could not reach qrouton on %s: %v"
 )
 
-// exitFormats explain how the far end answered. A build with no relay exits with 3.
-var exitFormats = map[int]string{
-	3:            "qrouton on %s is too old to connect to. Upgrade it there, then run qrouton possess",
-	exitNoDaemon: "qrouton isn't running on %s. Run qrouton possess there",
-	127:          "%s's login shell cannot find qrouton",
+type answer struct {
+	format string
+	cause  error
+}
+
+// exitAnswers explain how the far end answered. A build with no relay exits with 3.
+var exitAnswers = map[int]answer{
+	3:            {"qrouton on %s is too old to connect to. Upgrade it there, then run qrouton possess", ErrTooOld},
+	exitNoDaemon: {"qrouton isn't running on %s. Run qrouton possess there", ErrNoDaemon},
+	127:          {"%s's login shell cannot find qrouton", ErrNotFound},
 }
 
 // refusals are ssh's words for a sign-in that trying again will not mend.
-var refusals = []string{"Permission denied", "Host key verification failed", "Too many authentication failures"}
+var refusals = []struct {
+	words string
+	cause error
+}{
+	{"Host key verification failed", ErrHostKey},
+	{"Permission denied", ErrRefused},
+	{"Too many authentication failures", ErrRefused},
+}

@@ -244,7 +244,7 @@ func TestHelpListsOnlyWhatIsPublic(t *testing.T) {
 			names = append(names, fields[0])
 		}
 	}
-	if !slices.Equal(names, []string{possessName, "help,"}) {
+	if !slices.Equal(names, []string{possessName, connectName, "help,"}) {
 		t.Errorf("--help lists the commands %q", names)
 	}
 	for _, hidden := range []string{"--attach", "--runner", "--" + gpuiEndpointFlag, "--" + linearIssueFlag, "--" + workbenchSpecFlag} {
@@ -259,7 +259,7 @@ func TestHelpListsOnlyWhatIsPublic(t *testing.T) {
 	}
 	internal := helpFor(t, launch.InternalCommand)
 	for _, want := range []string{"may change without notice", launch.AgentSubcommand + " ", launch.MCPSubcommand + " ",
-		launch.AgentEventSubcommand + " ", launch.AgentNoticeSubcommand + " ", launch.ShellSubcommand + " "} {
+		launch.AgentEventSubcommand + " ", launch.AgentNoticeSubcommand + " ", launch.ShellSubcommand + " ", launch.LinkSubcommand + " "} {
 		if !strings.Contains(internal, want) {
 			t.Errorf("internal --help lacks %q", want)
 		}

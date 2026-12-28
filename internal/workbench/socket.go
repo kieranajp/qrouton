@@ -3,6 +3,7 @@ package workbench
 import (
 	"bufio"
 	"context"
+	"crypto/sha256"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -707,6 +708,46 @@ func withFileLock(dir, name string, fn func() error) error {
 // been chosen owns its own log inside it.
 func ProcessLog(socket string) string {
 	return strings.TrimSuffix(socket, socketSuffix) + logSuffix
+}
+
+// LinkFiles belong to the one process that holds this user's ssh link to a host.
+// None is a .sock, which a launch would take for an old daemon's.
+type LinkFiles struct {
+	// Data reaches the host's daemon, Status is for whoever holds the link, and
+	// Control is ssh's own.
+	Data, Status, Control string
+	Log                   string
+	lock                  string
+}
+
+// NewLinkFiles names the files for host. Builds whose status messages have
+// different formats never share them.
+func NewLinkFiles(format int, host string) (LinkFiles, error) {
+	dir, err := SocketDirectory()
+	if err != nil {
+		return LinkFiles{}, err
+	}
+	key := sha256.Sum256([]byte(host))
+	base := filepath.Join(dir, fmt.Sprintf(linkNameFormat, format, key[:linkKeyBytes]))
+	return LinkFiles{Data: base + ".grpc", Status: base + ".link", Control: base + ".ctl", Log: base + logSuffix, lock: base + ".lock"}, nil
+}
+
+// WithLock covers finding, starting and ending a link.
+func (f LinkFiles) WithLock(ctx context.Context, fn func() error) error {
+	return atomicfile.WithLockContext(ctx, f.lock, descriptorMode, fn)
+}
+
+// Clear removes the sockets of a link that has gone. It needs the lock.
+func (f LinkFiles) Clear() {
+	_ = os.Remove(f.Data)
+	_ = os.Remove(f.Status)
+}
+
+// Remove leaves the log, and Control while an ssh may still be using it. It
+// needs the lock, whose own file goes last because that lets the next holder in.
+func (f LinkFiles) Remove() {
+	f.Clear()
+	_ = os.Remove(f.lock)
 }
 
 // WindowLog names a log for one window of the process behind socket, which
