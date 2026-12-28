@@ -1,6 +1,10 @@
 package main
 
-import "errors"
+import (
+	"errors"
+
+	"github.com/kieranajp/qrouton/internal/userscope"
+)
 
 var (
 	errDesktop         = errors.New("unknown desktop, use --desktop wails or --desktop gpui")
@@ -16,6 +20,7 @@ var (
 	errServiceDown      = errors.New("the qrouton service is not running a daemon")
 	errServiceGone      = errors.New("the qrouton service that runs this daemon is no longer set up")
 	errServiceOverrides = errors.New("the service reads its settings from config.json, so save QROUTON_ROOT and QROUTON_ORGS there as root and orgs and unset them, then try again")
+	errServiceLinger    = errors.New("linger is off, so it would stop when you log out; run " + userscope.EnableLingerCmd + ", or accept that with qrouton possess enable")
 	errBuildUnfit       = errors.New("the program the qrouton service runs did not pass its startup check")
 	errSocketsGone      = errors.New("the daemon's sockets were removed as it started")
 	errTerminated       = errors.New("ended by a signal")

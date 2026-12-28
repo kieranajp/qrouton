@@ -108,7 +108,12 @@ func endService(ctx context.Context) error {
 	if errors.Is(err, service.ErrNoManager) || err == nil && state.Owner != service.OwnerQrouton && !state.Masked {
 		return nil
 	}
-	return unsettled(ctx, service.Stop(limited))
+	err = service.Stop(limited)
+	if state, queried := service.Query(limited); queried == nil && !state.Running() && !state.Moving() {
+		// A unit whose file has gone cannot be stopped, or need to be.
+		return nil
+	}
+	return unsettled(ctx, err)
 }
 
 // serviceServes reports whether the service would run bin as this launch means

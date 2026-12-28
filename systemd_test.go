@@ -54,8 +54,10 @@ type systemd struct {
 	active, sub, result  string
 	code, status, starts int
 	job, stopping, again bool
-	process              *os.Process
-	calls                []string
+	// killed counts the runs that a signal ended.
+	killed  int
+	process *os.Process
+	calls   []string
 	// found is what a launcher would have seen as the daemon said it was ready.
 	found   workbench.Discovery
 	version string
@@ -343,6 +345,7 @@ func (s *systemd) ended(status syscall.WaitStatus) {
 	s.code, s.status, s.result = 1, status.ExitStatus(), "success"
 	if status.Signaled() {
 		s.code, s.status, s.result = 2, int(status.Signal()), "signal"
+		s.killed++
 	} else if !slices.Contains([]int{0, 143}, s.status) {
 		s.result = "exit-code"
 	}

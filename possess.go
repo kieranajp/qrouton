@@ -101,13 +101,18 @@ func enableOnce(ctx context.Context, state service.State) (enabled bool, err err
 		return false, nil
 	}
 	if state.Masked || state.Owner != service.OwnerNone {
-		return false, recordServiceChoice()
+		_ = recordServiceChoice()
+		return false, nil
 	}
 	if version == "" {
 		return false, nil
 	}
 	if config.RootOverridden() || config.OrgsOverridden() {
 		return false, errServiceOverrides
+	}
+	// The check above says nothing where systemd is too old to scope agents.
+	if !userscope.Lingers() {
+		return false, errServiceLinger
 	}
 	bin, err := os.Executable()
 	if err != nil {
@@ -195,7 +200,7 @@ func possessLocked(c *cli.Context, state service.State) error {
 	}
 	if discovery.Socket == "" && serves {
 		if discovery, err = startService(c.Context, ""); err != nil {
-			return err
+			return fmt.Errorf("%w; %s", err, serviceUndoHint)
 		}
 		// If the service gave way to another daemon, this launch settles for that.
 		answer, err := presentLaunch(discovery.Socket, presence{interactive: true})

@@ -66,6 +66,7 @@ const (
 	checksPassed         = "checks: no problems found"
 
 	serviceLogHint          = service.JournalCommand + " says more"
+	serviceUndoHint         = "qrouton possess disable has possess do without systemd"
 	serviceNoReason         = "systemd gave no reason"
 	serviceEnabledText      = "systemd will start the daemon when you log in and after a crash. To undo this, run qrouton possess disable."
 	serviceNotSetUpFormat   = "systemd was not set up to start the daemon: %v\n"

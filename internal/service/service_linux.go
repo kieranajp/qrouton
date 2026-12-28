@@ -117,13 +117,20 @@ func usable(ctx context.Context) (State, error) {
 
 // Enable has systemd start bin's daemon at each login, over the config and cache
 // folders this process uses. It starts nothing now.
-func Enable(ctx context.Context, bin string) error {
+// If it fails, it leaves no unit where there was none.
+func Enable(ctx context.Context, bin string) (err error) {
 	if _, err := usable(ctx); err != nil {
 		return err
 	}
-	if err := write(unit{binary: bin, configHome: os.Getenv(configHomeEnvVar), cacheHome: os.Getenv(cacheHomeEnvVar)}); err != nil {
+	created, err := write(unit{binary: bin, configHome: os.Getenv(configHomeEnvVar), cacheHome: os.Getenv(cacheHomeEnvVar)})
+	if err != nil {
 		return err
 	}
+	defer func() {
+		if err != nil && created {
+			forgo(context.WithoutCancel(ctx))
+		}
+	}()
 	if _, err := quickly(ctx, "daemon-reload"); err != nil {
 		return err
 	}
@@ -138,35 +145,48 @@ func Enable(ctx context.Context, bin string) error {
 	return nil
 }
 
-func write(u unit) error {
+// forgo takes back a unit that systemd would not enable.
+func forgo(ctx context.Context) {
+	path, err := unitPath()
+	if err != nil {
+		return
+	}
+	_, _ = quickly(ctx, "disable", unitName)
+	_ = os.Remove(path)
+	_, _ = quickly(ctx, "daemon-reload")
+}
+
+// write also reports whether there was no unit before.
+func write(u unit) (created bool, err error) {
 	body, err := u.render()
 	if err != nil {
-		return err
+		return false, err
 	}
 	path, err := unitPath()
 	if err != nil {
-		return err
+		return false, err
 	}
 	// systemd may not have read a unit someone has just put here.
 	if target, err := os.Readlink(path); err == nil && target == os.DevNull {
-		return ErrMasked
+		return false, ErrMasked
 	}
 	found, err := os.ReadFile(path)
+	created = errors.Is(err, fs.ErrNotExist)
 	switch {
-	case errors.Is(err, fs.ErrNotExist):
+	case created:
 	case err != nil:
-		return err
+		return false, err
 	case string(found) == body:
-		return nil
+		return false, nil
 	default:
 		if _, ours := parseUnit(string(found)); !ours {
-			return ErrForeign
+			return false, ErrForeign
 		}
 	}
 	if err := os.MkdirAll(filepath.Dir(path), unitDirMode); err != nil {
-		return err
+		return false, err
 	}
-	return atomicfile.Replace(path, []byte(body), unitMode)
+	return created, atomicfile.Replace(path, []byte(body), unitMode)
 }
 
 // Disable stops systemd starting the daemon at the next login. The one running

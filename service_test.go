@@ -20,6 +20,7 @@ import (
 	"github.com/kieranajp/qrouton/internal/core"
 	"github.com/kieranajp/qrouton/internal/launch"
 	"github.com/kieranajp/qrouton/internal/service"
+	"github.com/kieranajp/qrouton/internal/userscope"
 	"github.com/kieranajp/qrouton/internal/workbench"
 	"google.golang.org/grpc"
 )
@@ -583,6 +584,7 @@ func TestStopKeepsDownADaemonThatCrashesStopping(t *testing.T) {
 			})
 			pid := h.pid(t)
 			crashed := make(chan error, 1)
+			s.set(func() { s.killed = 0 })
 			go func() {
 				for workbench.Answered(d.GRPC) {
 					time.Sleep(time.Millisecond)
@@ -594,12 +596,73 @@ func TestStopKeepsDownADaemonThatCrashesStopping(t *testing.T) {
 			if killed := <-crashed; err != nil || killed != nil || !strings.Contains(out, stoppedText) {
 				t.Fatalf("stop = %q, %v, with the daemon killed %v", out, err, killed)
 			}
+			s.set(func() {
+				if s.killed == 0 {
+					t.Error("the daemon got away before it could crash")
+				}
+			})
 			time.Sleep(1500 * time.Millisecond)
 			state, err := service.Query(t.Context())
 			if d, _ := workbench.Look(); err != nil || state.Moving() || state.Running() || d.Socket != "" || !workbench.MarkedStopped() {
 				t.Fatalf("after the stop the service is %+v, %v, with %+v serving", state, err, d)
 			}
 		})
+	}
+}
+
+// Catches a stop that gives up on a daemon that crashed as it was asked, which
+// systemd then brings back, or that acts on a daemon it does not run.
+func TestStopKeepsDownADaemonThatCrashesFirst(t *testing.T) {
+	for _, managed := range []bool{true, false} {
+		h, s := newManagedHost(t)
+		h.start(t)
+		if managed {
+			h.succeeds(t, possessEnableName)
+		}
+		s.set(func() { s.restartAfter = 500 * time.Millisecond })
+		s.told()
+		// The request follows the last look, which is the second where there is a
+		// service to wait for.
+		looks := 1
+		if managed {
+			looks = 2
+		}
+		previous := discoverProcess
+		discoverProcess = func() workbench.Discovery {
+			d := previous()
+			if looks--; looks == 0 {
+				h.dies(t, syscall.SIGKILL)
+			}
+			return d
+		}
+		_, err := h.run(possessStopName)
+		discoverProcess = previous
+		if (err == nil) != managed {
+			t.Fatalf("with the service running the daemon %v, stop = %v", managed, err)
+		}
+		if told := s.told(); slices.Contains(told, "stop") != managed {
+			t.Fatalf("systemd was told %q", told)
+		}
+		time.Sleep(time.Second)
+		if d, _ := workbench.Look(); d.Socket != "" {
+			t.Fatalf("after the stop %+v serves", d)
+		}
+	}
+}
+
+// Catches a stop that fails where there is no user manager, or that stops
+// somebody else's service.
+func TestStopLeavesOtherServicesAlone(t *testing.T) {
+	h, s := newManagedHost(t)
+	if err := errors.Join(os.MkdirAll(filepath.Dir(s.unit), 0o755), os.WriteFile(s.unit, []byte("[Service]\nExecStart=/bin/true\n"), 0o644)); err != nil {
+		t.Fatal(err)
+	}
+	if err := endService(t.Context()); err != nil || slices.Contains(s.told(), "stop") {
+		t.Fatalf("ending somebody else's service = %v", err)
+	}
+	h.tool(t, "systemctl", "exit 1")
+	if err := endService(t.Context()); err != nil {
+		t.Fatalf("with no user manager = %v", err)
 	}
 }
 
@@ -1057,12 +1120,22 @@ func TestPossessTurnsTheServiceOnOnlyWhereNobodyHasChosen(t *testing.T) {
 			h.succeeds(t, possessDisableName)
 			_ = os.Remove(serviceChoicePath())
 		}},
-		"no user manager":      {lay: func(t *testing.T, h *host, _ *systemd) { h.tool(t, "systemctl", "exit 1") }},
-		"an overridden root":   {says: "QROUTON_ROOT", lay: func(t *testing.T, _ *host, _ *systemd) { t.Setenv("QROUTON_ROOT", t.TempDir()) }},
-		"overridden owners":    {says: "QROUTON_ORGS", lay: func(t *testing.T, _ *host, _ *systemd) { t.Setenv("QROUTON_ORGS", "acme") }},
-		"linger off":           {refused: true, lay: func(t *testing.T, h *host, _ *systemd) { h.tool(t, "loginctl", "echo no") }},
-		"a login shell's PATH": {refused: true, lay: func(t *testing.T, h *host, _ *systemd) { h.loginShell(t, "exit 1") }},
-		"systemd refusing":     {says: "refused to enable", lay: func(_ *testing.T, _ *host, s *systemd) { s.set(func() { s.refuse = "enable" }) }},
+		"no user manager":       {lay: func(t *testing.T, h *host, _ *systemd) { h.tool(t, "systemctl", "exit 1") }},
+		"an overridden root":    {says: "QROUTON_ROOT", lay: func(t *testing.T, _ *host, _ *systemd) { t.Setenv("QROUTON_ROOT", t.TempDir()) }},
+		"overridden owners":     {says: "QROUTON_ORGS", lay: func(t *testing.T, _ *host, _ *systemd) { t.Setenv("QROUTON_ORGS", "acme") }},
+		"linger off":            {refused: true, lay: func(t *testing.T, h *host, _ *systemd) { h.tool(t, "loginctl", "echo no") }},
+		"a login shell's PATH":  {refused: true, lay: func(t *testing.T, h *host, _ *systemd) { h.loginShell(t, "exit 1") }},
+		"systemd refusing":      {says: "refused to enable", lay: func(_ *testing.T, _ *host, s *systemd) { s.set(func() { s.refuse = "enable" }) }},
+		"systemd not reloading": {says: "refused to daemon-reload", lay: func(_ *testing.T, _ *host, s *systemd) { s.set(func() { s.refuse = "daemon-reload" }) }},
+		"linger off where nothing checks it": {says: userscope.EnableLingerCmd, lay: func(t *testing.T, h *host, _ *systemd) {
+			h.tool(t, "systemd-run", "exit 1")
+			h.tool(t, "loginctl", "echo no")
+		}},
+		"a record that cannot be read": {chosen: true, lay: func(t *testing.T, _ *host, _ *systemd) {
+			if err := os.Symlink(serviceChoiceName, serviceChoicePath()); err != nil {
+				t.Fatal(err)
+			}
+		}},
 	} {
 		t.Run(name, func(t *testing.T) {
 			h, s := newManagedHost(t)
@@ -1076,7 +1149,12 @@ func TestPossessTurnsTheServiceOnOnlyWhereNobodyHasChosen(t *testing.T) {
 			if tc.refused != (err != nil) || !strings.Contains(out, tc.says) {
 				t.Fatalf("possess = %q, %v", out, err)
 			}
-			if told := s.told(); !tc.on && name != "systemd refusing" && slices.Contains(told, "enable") {
+			if tc.says == "" && strings.Contains(out, "systemd") {
+				t.Fatalf("possess = %q, where it has nothing to say of systemd", out)
+			}
+			told := s.told()
+			refusing := strings.HasPrefix(tc.says, "refused")
+			if !tc.on && !refusing && slices.Contains(told, "enable") {
 				t.Fatalf("systemd was told %q", told)
 			}
 			if d, _ := workbench.Look(); d.Managed != tc.on || (d.Socket == "") != tc.refused {
@@ -1084,6 +1162,13 @@ func TestPossessTurnsTheServiceOnOnlyWhereNobodyHasChosen(t *testing.T) {
 			}
 			if serviceChosen() != tc.chosen {
 				t.Fatalf("a choice is recorded: %v, want %v", serviceChosen(), tc.chosen)
+			}
+			if !refusing {
+				return
+			}
+			s.set(func() { s.refuse = "" })
+			if out := h.succeeds(t); !strings.Contains(out, serviceEnabledText) || !serving(t).Managed {
+				t.Fatalf("once systemd answers, possess = %q", out)
 			}
 		})
 	}
