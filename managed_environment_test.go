@@ -53,7 +53,7 @@ func (h *host) startsAlone(t *testing.T, s *systemd) workbench.Discovery {
 	t.Helper()
 	h.tool(t, "gh", "exit 1")
 	enabledAndStopped(t, h, s)
-	if err := session.WriteManifest(filepath.Join(h.root, "octopus"), session.Manifest{Slug: "octopus", Mode: session.ModeAssistant, Runner: "codex",
+	if err := session.WriteManifest(filepath.Join(h.root, "octopus"), session.Manifest{Slug: "octopus", Mode: session.ModeAssistant, Runner: "codex", TicketURL: "https://linear.app/issue/LIF-2841",
 		Repos: []session.ManifestRepo{{Org: "acme", Name: "api", Branch: "chore/octopus", Role: session.RepoRoleEditing}}}); err != nil {
 		t.Fatal(err)
 	}
@@ -91,11 +91,13 @@ func TestManagedEnvironmentWithAShellThatHangs(t *testing.T) {
 			t.Errorf("%s took %v", what, took)
 		}
 	}
-	// waits asks for something that needs the environment, and answers when it is done.
+	// waits attaches a window, which is reason enough to run the shell, and asks
+	// for things that need the environment. It answers as each is done.
 	waits := func(d workbench.Discovery) (done chan error) {
 		t.Helper()
-		conn, _ := attachedAt(t, d)
 		before := ran(runs)
+		conn, _ := attachedAt(t, d)
+		eventually(t, "the shell to run for the dashboard", func() bool { return ran(runs) > before })
 		done = make(chan error, 2)
 		go func() {
 			_, err := qroutonv1.NewAssemblyServiceClient(conn).Runners(t.Context(), &qroutonv1.AssemblyServiceRunnersRequest{})
@@ -107,7 +109,6 @@ func TestManagedEnvironmentWithAShellThatHangs(t *testing.T) {
 				Input: &qroutonv1.SettingsInput{Root: h.root, Editor: "sh", Chime: true, UiScale: 100}})
 			done <- err
 		}()
-		eventually(t, "the shell to run", func() bool { return ran(runs) > before })
 		return done
 	}
 
@@ -140,6 +141,10 @@ func TestManagedEnvironmentWithAShellThatHangs(t *testing.T) {
 		}
 		return nil
 	})
+	inTime("a ticket from a menu", func() error {
+		_, err := workbench.OpenTicket(t.Context(), d.Socket, "https://linear.app/issue/LIF-2841", "")
+		return err
+	})
 	if len(done) != 0 {
 		t.Fatalf("nothing waited for the shell: %v", <-done)
 	}
@@ -150,13 +155,23 @@ func TestManagedEnvironmentWithAShellThatHangs(t *testing.T) {
 	inTime("a terminal launch", func() error { h.present(t, d.Socket, api.Build(version)); return nil })
 	inTime("what waited for the environment", func() error { <-done; <-done; return nil })
 
-	h.succeeds(t, possessStopName)
+	// The ticket had its agent start once there was an environment.
+	h.succeeds(t, possessStopName, "--"+forceFlag)
 	s.await(t, "inactive")
 	if err := service.Start(t.Context()); err != nil {
 		t.Fatal(err)
 	}
 	done = waits(serving(t))
 	inTime("possess stop", func() error { _, err := h.run(possessStopName); return err })
+	<-done
+	<-done
+
+	s.await(t, "inactive")
+	if err := service.Start(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	done = waits(serving(t))
+	inTime("systemctl stop", func() error { return service.Stop(t.Context()) })
 	<-done
 	<-done
 }

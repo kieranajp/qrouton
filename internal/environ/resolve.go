@@ -65,6 +65,13 @@ func Await(ctx context.Context) error { return await(ctx, firstAnswer) }
 // agent needs. It answers no error for a failure, which leaves an environment that may still do.
 func Settle(ctx context.Context) error { return await(ctx, workingAnswer) }
 
+// Settled reports whether Settle would return at once.
+func Settled() bool {
+	mu.Lock()
+	defer mu.Unlock()
+	return from == nil || from.superseded || from.ctx.Err() != nil || !from.wants(workingAnswer)
+}
+
 // Refresh is Settle that looks up afresh an environment no launch supplied, and
 // keeps the last one if that fails.
 func Refresh(ctx context.Context) error { return await(ctx, newAnswer) }

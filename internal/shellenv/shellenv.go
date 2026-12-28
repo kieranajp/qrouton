@@ -36,9 +36,12 @@ func Resolve(ctx context.Context, helper string) ([]string, error) {
 		}
 		return base, err
 	}
-	for _, attempt := range attempts {
+	deadline, _ := limited.Deadline()
+	for i, attempt := range attempts {
+		// A slow search for the shell must not leave the last way no time at all.
+		share := time.Until(deadline) / time.Duration(len(attempts)-i)
 		var env []string
-		if env, err = ask(limited, shell, attempt.flags, helper, base); err == nil {
+		if env, err = askWithin(limited, min(share, attemptWait), shell, attempt.flags, helper, base); err == nil {
 			return env, nil
 		}
 		if ctx.Err() != nil {
@@ -105,28 +108,34 @@ func shellOf(table, uid string) (string, bool) {
 	return "", false
 }
 
+func askWithin(ctx context.Context, limit time.Duration, shell string, flags []string, helper string, base []string) ([]string, error) {
+	ctx, cancel := context.WithTimeout(ctx, limit)
+	defer cancel()
+	return ask(ctx, shell, flags, helper, base)
+}
+
 // ask runs the shell once, in a session of its own with no terminal, and ends
 // all of that session if it takes too long.
 func ask(ctx context.Context, shell string, flags []string, helper string, base []string) ([]string, error) {
-	ctx, cancel := context.WithTimeout(ctx, attemptWait)
-	defer cancel()
 	listener, answers, err := listen()
 	if err != nil {
 		return nil, err
 	}
 	defer listener.Close()
 
-	cmd := exec.CommandContext(ctx, shell, append(flags[:len(flags):len(flags)], helper+" '"+listener.Addr().String()+"'")...)
+	cmd := exec.Command(shell, append(flags[:len(flags):len(flags)], helper+" '"+listener.Addr().String()+"'")...)
 	cmd.Env = workbench.WithEnv(base, shellEnvVar, shell)
 	_, termed := environ.Lookup(base, termEnvVar)
 	if !termed {
 		cmd.Env = workbench.WithEnv(cmd.Env, termEnvVar, noTerminal)
 	}
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
-	cmd.Cancel = func() error { return endSession(cmd.Process.Pid) }
 	if err := cmd.Start(); err != nil {
 		return nil, err
 	}
+	// Each start of an agent can run the shell again, so nothing it leaves in the
+	// background may stay. An ssh-agent has a session of its own.
+	defer endSession(cmd.Process.Pid)
 	ended := make(chan error, 1)
 	go func() { ended <- cmd.Wait() }()
 
@@ -156,16 +165,23 @@ func ask(ctx context.Context, shell string, flags []string, helper string, base 
 // endSession kills every process still in the session that leader began. Some
 // shells give each command a group of its own, which a signal to the leader's
 // group would miss.
-func endSession(leader int) error {
-	err := syscall.Kill(-leader, syscall.SIGKILL)
-	entries, _ := os.ReadDir(processes)
-	for _, entry := range entries {
-		pid, err := strconv.Atoi(entry.Name())
-		if err == nil && pid != leader && sessionOf(pid) == leader {
-			_ = syscall.Kill(pid, syscall.SIGKILL)
+func endSession(leader int) {
+	_ = syscall.Kill(-leader, syscall.SIGKILL)
+	// One that is starting others as this looks can be missed the first time.
+	for range sweeps {
+		found := false
+		entries, _ := os.ReadDir(processes)
+		for _, entry := range entries {
+			pid, err := strconv.Atoi(entry.Name())
+			if err == nil && pid != leader && sessionOf(pid) == leader {
+				found = true
+				_ = syscall.Kill(pid, syscall.SIGKILL)
+			}
+		}
+		if !found {
+			return
 		}
 	}
-	return err
 }
 
 func sessionOf(pid int) int {

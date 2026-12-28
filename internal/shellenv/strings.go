@@ -25,6 +25,7 @@ const (
 	tokenBytes   = 8
 	socketMode   = 0o600
 	processes    = "/proc"
+	sweeps       = 3
 
 	pathEnvVar   = "PATH"
 	shellEnvVar  = "SHELL"
@@ -48,8 +49,8 @@ const (
 )
 
 var (
-	// attemptWait bounds each way of running the shell, and all of them together
-	// get no longer than one attempt each.
+	// attemptWait bounds each way of running the shell. The search for it and all
+	// the attempts together get no longer than one attempt each.
 	attemptWait = 10 * time.Second
 	// lookupWait bounds the search for the shell itself.
 	lookupWait = 5 * time.Second

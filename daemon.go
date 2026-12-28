@@ -169,6 +169,7 @@ func (d *daemon) serve(ctx context.Context, opts core.Options, publish, restore 
 	if d.host != nil {
 		defer d.host.Close()
 	}
+	defer d.abandon()
 	if err != nil {
 		return err
 	}
@@ -215,10 +216,6 @@ func (d *daemon) serve(ctx context.Context, opts core.Options, publish, restore 
 // environment and any hand edit to config.json, then gives way to the
 // launcher's build if nothing would be lost.
 func (d *daemon) launched(req workbench.LaunchRequest) (workbench.LaunchAnswer, func()) {
-	if d.managed && req.Interactive {
-		// The launch that holds mu may itself be waiting for an environment.
-		d.adopt(req.Env)
-	}
 	d.mu.Lock()
 	defer d.mu.Unlock()
 	answer, then := d.takeUp(req)
@@ -262,8 +259,8 @@ func (d *daemon) status() workbench.StatusAnswer {
 func (d *daemon) takeUp(req workbench.LaunchRequest) (workbench.LaunchAnswer, func()) {
 	answer := workbench.LaunchAnswer{Runner: d.ports.spec.Runner, Windows: d.remote.Windows()}
 	next := successor{bin: req.Bin, env: environ.Now(), build: req.Build, move: req.Move}
-	// Before the config is reloaded, since a settings change that is waiting for an
-	// environment holds that up.
+	// Before the config is reloaded, so that nobody who holds that up can still be
+	// waiting for an environment.
 	if req.Interactive || !d.managed && !d.interactive.Load() {
 		d.adopt(req.Env)
 		d.interactive.Store(req.Interactive)

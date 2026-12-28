@@ -69,6 +69,9 @@ type startPlan struct {
 // caller's context bounds only the wait for a turn: once running, a start runs
 // on the core's context, so a caller that leaves cannot leave half a session.
 func (a *Assembly) Start(ctx context.Context, req StartRequest) (StartResult, error) {
+	if _, err := req.validate(); err != nil {
+		return StartResult{}, err
+	}
 	// An agent socket from an earlier start may have gone since.
 	if err := environmentReady(environ.Refresh(ctx)); err != nil {
 		return StartResult{}, err
@@ -264,7 +267,10 @@ func (a *Assembly) admit(ctx context.Context) (func(), error) {
 
 // closeStarts refuses new starts and creates, cancels the running ones and
 // waits for each to return. Calling it again does nothing more.
-func (a *Assembly) closeStarts() { a.starts.close(a.stopStarts) }
+func (a *Assembly) closeStarts() {
+	a.starts.close(a.stopStarts)
+	a.showing.close(nil)
+}
 
 func (a *Assembly) runStart(plan startPlan) (StartResult, error) {
 	if a.startCtx.Err() != nil {

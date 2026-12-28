@@ -39,6 +39,8 @@ type DashboardSession struct {
 	Repos        []status.RepoStat    `json:"repos"`
 }
 
+var dashboardTimeout = 10 * time.Second
+
 // dashboardAPI is the outside work a refresh does, as fields so a test drives
 // the rules without a token, a network or git.
 type dashboardAPI struct {

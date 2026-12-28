@@ -10,14 +10,16 @@ import (
 	"testing"
 	"time"
 
+	qroutonv1 "github.com/kieranajp/qrouton/internal/api/gen/qrouton/v1"
 	"github.com/kieranajp/qrouton/internal/assembly"
 	"github.com/kieranajp/qrouton/internal/config"
 	"github.com/kieranajp/qrouton/internal/environ"
 	"github.com/kieranajp/qrouton/internal/github"
 	"github.com/kieranajp/qrouton/internal/launch"
+	"github.com/kieranajp/qrouton/internal/session"
 )
 
-const shellTakes = 700 * time.Millisecond
+const shellTakes = 1500 * time.Millisecond
 
 // slowShell supplies an environment, with gh on its PATH, after shellTakes. With
 // hang it never does. It answers how often it was asked, and a stop.
@@ -73,6 +75,7 @@ func TestASlowShellDoesNotCountAgainstGitHubOrAProfile(t *testing.T) {
 		profiles, boot := testProfiles(t, &config.Config{})
 		inTime := atomic.Bool{}
 		boot.probe = func(ctx context.Context, _ string, _ config.RunnerProfile) launch.SignIn {
+			_ = environ.Environ()
 			inTime.Store(hasTimeLeft(ctx, profileProbeTimeout))
 			return launch.SignIn{State: launch.SignInSignedIn}
 		}
@@ -82,6 +85,9 @@ func TestASlowShellDoesNotCountAgainstGitHubOrAProfile(t *testing.T) {
 	})
 	t.Run("dashboard and repositories", func(t *testing.T) {
 		slowShell(t, false)
+		previous := dashboardTimeout
+		dashboardTimeout = shellTakes * 3 / 4
+		defer func() { dashboardTimeout = previous }()
 		if state, token := liveDashboardAPI(nil).credential(t.Context()); state != github.CredentialCLI || token != "gho_shell" {
 			t.Fatalf("the dashboard's credential is %q", state)
 		}
@@ -123,6 +129,9 @@ func TestAStartRefreshesTheEnvironmentFirst(t *testing.T) {
 	if !slices.Equal(before, []int32{1, 2}) {
 		t.Fatalf("the shell had run %v times as each runner was picked", before)
 	}
+	if _, err := f.core.Assembly.Start(t.Context(), StartRequest{Repo: "nowhere"}); err == nil || asked.Load() != 2 {
+		t.Fatalf("a start that cannot succeed = %v, after the shell ran %d times", err, asked.Load())
+	}
 	stop()
 	if _, err := f.core.Assembly.Start(t.Context(), validStart()); !errors.Is(err, ErrShuttingDown) {
 		t.Fatalf("a start during a stop = %v", err)
@@ -142,6 +151,7 @@ func TestWaitingForTheEnvironmentHoldsNoLock(t *testing.T) {
 		"switch":   func() error { return f.core.Sessions.SwitchProfile("octopus", "work") },
 		"clean up": func() error { return f.core.Sessions.Cleanup("octopus") },
 		"open":     func() error { return f.core.OpenSession(filepath.Join(f.root, "octopus"), true) },
+		"create":   func() error { return f.core.Assembly.Create(&qroutonv1.DraftInput{Name: "new"}) },
 		"save": func() error {
 			_, err := f.core.Settings.Save(settingsInput(f.cfg))
 			return err
@@ -178,6 +188,38 @@ func TestWaitingForTheEnvironmentHoldsNoLock(t *testing.T) {
 			t.Errorf("%s ended by a stop = %v", got.what, got.err)
 		}
 	}
+}
+
+// Catches a ticket keeping its launcher, which holds up every other launch,
+// waiting for a shell that hangs, and its session never being shown afterwards.
+func TestATicketIsAnsweredWithoutWaitingForTheEnvironment(t *testing.T) {
+	f := newStartFixture(t)
+	root := sessionDir(t, f.root, "octopus")
+	if err := session.WriteManifest(root, session.Manifest{Slug: "octopus", TicketURL: "https://linear.app/issue/LIF-2841"}); err != nil {
+		t.Fatal(err)
+	}
+	slowShell(t, true)
+	answered := make(chan error, 1)
+	go func() {
+		outcome, err := f.core.Offer("LIF-2841", "")
+		if outcome != assembly.OutcomeExisting {
+			err = errors.Join(err, errors.New("answered "+outcome))
+		}
+		answered <- err
+	}()
+	select {
+	case err := <-answered:
+		if err != nil {
+			t.Fatal(err)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("the ticket waited for the shell")
+	}
+	if f.core.Working() || f.core.Sessions.BySlug("octopus") != nil {
+		t.Fatal("the session was shown without an environment")
+	}
+	environ.Use(os.Environ())
+	waitFor(t, "the ticket's session", func() bool { return f.core.Sessions.BySlug("octopus") != nil })
 }
 
 // Catches a daemon that starts at login running the user's shell to ask GitHub

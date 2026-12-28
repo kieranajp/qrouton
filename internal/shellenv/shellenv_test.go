@@ -231,6 +231,37 @@ func TestAHungShellIsEndedWithItsChildren(t *testing.T) {
 	}
 }
 
+// Catches what startup files leave in the background piling up with each start of
+// an agent.
+func TestNothingAShellLeavesBehindOutlivesItsAnswer(t *testing.T) {
+	pidFile := filepath.Join(t.TempDir(), "pid")
+	a := newAccount(t, fmt.Sprintf("sleep 60 &\necho $! > %q\neval \"$answer\"", pidFile))
+	if _, err := a.resolve(t); err != nil {
+		t.Fatal(err)
+	}
+	body, _ := os.ReadFile(pidFile)
+	pid, err := strconv.Atoi(strings.TrimSpace(string(body)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for deadline := time.Now().Add(10 * time.Second); !errors.Is(syscall.Kill(pid, 0), syscall.ESRCH); time.Sleep(10 * time.Millisecond) {
+		if time.Now().After(deadline) {
+			t.Fatal("the background job is still running")
+		}
+	}
+}
+
+// Catches a slow account database using up the time of the way that would work.
+func TestASlowSearchLeavesTimeForEachWay(t *testing.T) {
+	hurry(t, time.Second)
+	a := newAccount(t, `[ "$1" = -i ] && sleep 60; eval "$answer"`)
+	a.write(t, getentName, fmt.Sprintf("sleep 1; echo 'me:x:%d:1::/:%s'", os.Getuid(), filepath.Join(a.dir, "shell")))
+	began := time.Now()
+	if _, err := a.resolve(t); err != nil || time.Since(began) > 3*time.Second {
+		t.Fatalf("resolving = %v after %v", err, time.Since(began))
+	}
+}
+
 // Catches a shell that has answered holding things up as it leaves.
 func TestAShellThatLingersAfterAnsweringIsNotWaitedOut(t *testing.T) {
 	a := newAccount(t, "eval \"$answer\"\nsleep 60")

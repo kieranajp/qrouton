@@ -909,8 +909,10 @@ func (s *Sessions) Adopt(root, runnerID, profileID string) error {
 }
 
 func (s *Sessions) adopt(root, runnerID, profileID string, resume bool, view SessionView) error {
-	if err := settled(); err != nil {
-		return err
+	if s.BySlug(slugFor(root)) == nil {
+		if err := settled(); err != nil {
+			return err
+		}
 	}
 	s.showMu.Lock()
 	defer s.showMu.Unlock()

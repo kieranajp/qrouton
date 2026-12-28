@@ -97,6 +97,40 @@ func TestALaunchReleasesWhoeverWaits(t *testing.T) {
 	})
 }
 
+// Catches a shell that will not be cancelled replacing a launch's environment
+// once it does answer, and one that keeps a daemon from stopping.
+func TestAnAnswerNobodyWantsAnyMoreIsDropped(t *testing.T) {
+	for name, end := range map[string]func(stop func()){
+		"a launch": func(func()) { Use([]string{"QR_WHO=terminal"}) },
+		"a stop":   func(stop func()) { stop() },
+	} {
+		t.Run(name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				ctx, stop := context.WithCancel(context.Background())
+				defer Reset()
+				Use([]string{"QR_WHO=systemd"})
+				answer := make(chan struct{})
+				Install(ctx, func(context.Context) ([]string, error) {
+					<-answer
+					return []string{"QR_WHO=shell"}, nil
+				})
+				waited := make(chan struct{})
+				go func() { _ = Settle(context.Background()); close(waited) }()
+				synctest.Wait()
+				end(stop)
+				<-waited
+				before := who()
+				close(answer)
+				synctest.Wait()
+				if who() != before || before == "shell" {
+					t.Fatalf("a late answer turned %q into %q", before, who())
+				}
+				stop()
+			})
+		})
+	}
+}
+
 // Catches each lookup of a page waiting out the same broken shell, a lookup that
 // retries it while its caller may hold a lock, and a shell never tried again.
 func TestAFailureIsRetriedOnlyAfterAPause(t *testing.T) {
