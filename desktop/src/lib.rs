@@ -31,4 +31,5 @@ pub mod terminal;
 mod text_input;
 mod theme;
 pub mod ui;
+mod viewer;
 pub mod window;

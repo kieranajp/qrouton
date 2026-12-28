@@ -1,4 +1,4 @@
-mod files;
+pub(crate) mod files;
 pub(crate) mod media;
 mod viewer;
 

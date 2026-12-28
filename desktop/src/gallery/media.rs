@@ -8,17 +8,17 @@ use image::{
 };
 use qrouton_rpc::v1::{self, asset_ref::Asset, asset_service_client::AssetServiceClient};
 use std::{io::Cursor, path::Path, sync::Arc, time::Duration};
-use tokio::sync::Semaphore;
+use tokio::sync::{Semaphore, SemaphorePermit};
 use tonic::Status;
 
 const CHUNK: usize = 1 << 20;
 const ENCODED: usize = 32 * CHUNK;
 const FRAMES: usize = 120;
 const ALLOC: usize = 192 * CHUNK;
-const LARGE: &str = "This image is too large to display.";
-const INVALID: &str = "Couldn’t decode this image.";
-pub(super) const MISSING: &str = "This file is unavailable.";
-const UNSUPPORTED: &str = "Unsupported media type.";
+pub(crate) const LARGE: &str = "This image is too large to display.";
+pub(crate) const INVALID: &str = "Couldn’t decode this image.";
+pub(crate) const MISSING: &str = "This file is unavailable.";
+pub(crate) const UNSUPPORTED: &str = "Unsupported media type.";
 static DECODERS: Semaphore = Semaphore::const_new(2);
 static THUMBNAILS: Semaphore = Semaphore::const_new(1);
 
@@ -83,7 +83,7 @@ pub(super) fn reference(token: &str, index: i32) -> v1::AssetRef {
     }
 }
 
-pub(super) async fn stat(
+pub(crate) async fn stat(
     rpc: &Rpc,
     asset: v1::AssetRef,
 ) -> Result<v1::AssetServiceStatResponse, Status> {
@@ -137,6 +137,34 @@ pub(super) struct Loaded {
     pub content: Result<Option<Arc<RenderImage>>, &'static str>,
 }
 
+/// Holds one decoder until the pixels are made.
+pub(crate) async fn decoder() -> SemaphorePermit<'static> {
+    DECODERS.acquire().await.unwrap()
+}
+
+/// Reads a whole file within the size limit, or says why not.
+pub(crate) async fn fetch(
+    rpc: &Rpc,
+    asset: v1::AssetRef,
+    info: &v1::AssetServiceStatResponse,
+) -> Result<Result<Vec<u8>, &'static str>, Status> {
+    if info.size > ENCODED as i64 {
+        return Ok(Err(LARGE));
+    }
+    let bytes = tokio::time::timeout(
+        Duration::from_secs(20),
+        read_all(asset, info, |request| {
+            let mut req = rpc.identity.request(request);
+            req.set_timeout(Duration::from_secs(4));
+            let mut api = AssetServiceClient::new(rpc.channel.clone());
+            async move { Ok(api.read(req).await?.into_inner().data) }
+        }),
+    )
+    .await
+    .map_err(|_| Status::deadline_exceeded(MISSING))??;
+    Ok(Ok(bytes))
+}
+
 pub(super) async fn load(
     rpc: Rpc,
     asset: v1::AssetRef,
@@ -148,7 +176,7 @@ pub(super) async fn load(
     } else {
         None
     };
-    let permit = DECODERS.acquire().await.unwrap();
+    let permit = decoder().await;
     let info = stat(&rpc, asset.clone()).await?;
     if media_type(Path::new(&item.source)) != Some(info.media_type.as_str())
         || info.media_type.split_once('/').map(|v| v.0) != Some(item.kind.as_str())
@@ -157,26 +185,16 @@ pub(super) async fn load(
     }
     let content = if item.kind == "video" {
         Ok(None)
-    } else if info.size > ENCODED as i64 {
-        Err(LARGE)
     } else {
-        let bytes = tokio::time::timeout(
-            Duration::from_secs(20),
-            read_all(asset, &info, |request| {
-                let mut req = rpc.identity.request(request);
-                req.set_timeout(Duration::from_secs(4));
-                let mut api = AssetServiceClient::new(rpc.channel.clone());
-                async move { Ok(api.read(req).await?.into_inner().data) }
-            }),
-        )
-        .await
-        .map_err(|_| Status::deadline_exceeded(MISSING))??;
-        tokio::task::spawn_blocking(move || {
-            let _permits = (permit, thumbnail);
-            decode(&bytes, &info.media_type, thumb).map(Some)
-        })
-        .await
-        .map_err(|_| Status::data_loss(INVALID))?
+        match fetch(&rpc, asset, &info).await? {
+            Err(reason) => Err(reason),
+            Ok(bytes) => tokio::task::spawn_blocking(move || {
+                let _permits = (permit, thumbnail);
+                decode(&bytes, &info.media_type, thumb).map(Some)
+            })
+            .await
+            .map_err(|_| Status::data_loss(INVALID))?,
+        }
     };
     Ok(Loaded {
         version: info.version,
@@ -207,7 +225,11 @@ fn render(frame: Frame, thumb: bool) -> Frame {
     Frame::from_parts(rgba, 0, 0, delay)
 }
 
-fn decode(data: &[u8], mime: &str, thumb: bool) -> Result<Arc<RenderImage>, &'static str> {
+pub(crate) fn decode(
+    data: &[u8],
+    mime: &str,
+    thumb: bool,
+) -> Result<Arc<RenderImage>, &'static str> {
     let mut limits = image::Limits::default();
     limits.max_alloc = Some(ALLOC as u64);
     limits.max_image_width = Some(EDGE);

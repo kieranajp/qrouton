@@ -3,14 +3,9 @@ use crate::{
     pane::MenuTarget,
     theme::*,
     ui::{self, ActionIcon, Button, Control, KeySize},
+    viewer::{self, Grid, Stepper},
 };
 use gpui::{Div, MouseButton, Role, Window, div, img, prelude::*, rgb};
-
-fn count(text: String) -> Div {
-    key_text(div(), false, false)
-        .text_color(rgb(ON_KEY))
-        .child(text)
-}
 
 impl Render for Gallery {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
@@ -22,20 +17,14 @@ impl Render for Gallery {
 impl Gallery {
     fn navigation(&self, full: bool) -> Div {
         let doc = self.shown.doc.as_ref().unwrap();
-        let mut pos = count(format!("{} of {}", self.index, doc.assets.len()))
-            .min_w(units(54.))
-            .text_center();
-        let prev = self.bind(
-            Control::icon("gallery-prev", "Previous", ActionIcon::Left, None)
-                .size(KeySize::Standard),
-            Op::Step(-1),
-        );
-        let next = self.bind(
-            Control::icon("gallery-next", "Next", ActionIcon::Right, None).size(KeySize::Standard),
-            Op::Step(1),
+        let step = Stepper::new(
+            ["gallery-prev", "gallery-next"],
+            ["Previous", "Next"],
+            self.index as usize,
+            doc.assets.len(),
+            |control, by| self.bind(control, Op::Step(by)),
         );
         if full {
-            pos = pos.text_color(rgb(TEXT));
             return row()
                 .absolute()
                 .bottom(units(30.))
@@ -54,9 +43,9 @@ impl Gallery {
                         .border_b(units(5.))
                         .border_color(rgb(RAIL))
                         .shadow_lg()
-                        .child(prev)
-                        .child(pos)
-                        .child(next)
+                        .child(step.previous)
+                        .child(step.position.text_color(rgb(TEXT)))
+                        .child(step.next)
                         .child(div().w(units(14.)))
                         .child(self.bind(
                             Control::button("gallery-close", "Close", Button::Neutral),
@@ -67,13 +56,7 @@ impl Gallery {
         let switch = ui::segmented("One", "All", self.all, |control, all| {
             self.bind(control, Op::All(all))
         });
-        row()
-            .h(units(54.))
-            .gap(units(14.))
-            .child(switch)
-            .child(div().flex_1())
-            .child(pos)
-            .child(row().gap(units(6.)).child(prev).child(next))
+        step.row(switch)
     }
 
     fn well(&self, full: bool) -> Div {
@@ -139,133 +122,62 @@ impl Gallery {
     }
 
     fn thumbnails(&mut self, inset: f32, cx: &mut Context<Self>) -> Div {
-        let available = self.inputs.width - 2. * inset;
-        let cols = (((available + 18.) / 190.).floor() as usize).clamp(1, 3);
-        let tile = ((available - (cols - 1) as f32 * 18.) / cols as f32).clamp(1., 172.);
+        let grid = Grid::new(self.inputs.width, inset);
         let len = self.shown.doc.as_ref().unwrap().assets.len();
         if std::mem::take(&mut self.reveal) {
-            self.grid.scroll_to_item(
-                (self.index as usize - 1) / cols,
-                gpui::ScrollStrategy::Nearest,
-            );
+            grid.reveal(&self.grid, self.index as usize - 1);
         }
-        let list = gpui::uniform_list(
+        grid.draw(
             "gallery-grid",
-            len.div_ceil(cols),
-            cx.processor(move |this, range: std::ops::Range<usize>, _, cx| {
-                let visible =
-                    range.start * cols..(range.end * cols).min(len).min(range.start * cols + 48);
-                let first = range.start;
-                range
-                    .map(|row_ix| {
-                        let mut line = row()
-                            .w_full()
-                            .h(units(167.))
-                            .items_start()
-                            .gap(units(18.))
-                            .px(units(inset))
-                            .pt(units(8.));
-                        if row_ix == first {
-                            let owner = cx.weak_entity();
-                            let visible = visible.clone();
-                            line = line.child(
-                                gpui::canvas(
-                                    move |_, _, cx| {
-                                        let _ = owner.update(cx, |this, cx| {
-                                            this.prune(
-                                                |(index, thumb)| {
-                                                    !thumb
-                                                        || visible.contains(&(index as usize - 1))
-                                                },
-                                                cx,
-                                            );
-                                            for i in visible {
-                                                this.fetch_image(i as i32 + 1, true, cx)
-                                            }
-                                        });
-                                    },
-                                    |_, _, _, _| (),
-                                )
-                                .absolute()
-                                .size_full(),
-                            );
-                        }
-                        for i in row_ix * cols..((row_ix + 1) * cols).min(len) {
-                            let index = i as i32 + 1;
-                            let current = this.index == index;
-                            let item = &this.shown.doc.as_ref().unwrap().assets[i];
-                            let label = item
-                                .source
-                                .rsplit('/')
-                                .next()
-                                .unwrap_or_default()
-                                .to_owned();
-                            let mut frame = column()
-                                .h(units(118.))
-                                .w_full()
-                                .items_center()
-                                .justify_center()
-                                .bg(rgb(WELL))
-                                .rounded(units(RADIUS))
-                                .when(current, |d| d.border_2().border_color(rgb(BLUE)));
-                            frame = if item.kind == "video" {
-                                frame.child(icon(Icon::Play, QUIET).size(units(26.)))
-                            } else {
-                                match this.images.get(&(index, true)).map(|l| &l.content) {
-                                    Some(Ok(Some(image))) => {
-                                        frame.child(img(image.clone()).size_full())
-                                    }
-                                    Some(Err(_)) => frame.child(icon(Icon::Warning, GOLD)),
-                                    _ => frame.child(small().child("…")),
-                                }
-                            };
-                            let caption = row()
-                                .mt(units(7.))
-                                .gap(units(7.))
-                                .w_full()
-                                .child(
-                                    LABEL
-                                        .apply(mono(div()))
-                                        .text_color(rgb(if current { BRIGHT } else { DIM }))
-                                        .child(index.to_string()),
-                                )
-                                .child(
-                                    Metrics(12., 17.)
-                                        .apply(div())
-                                        .min_w_0()
-                                        .truncate()
-                                        .text_color(rgb(if current { BRIGHT } else { DIM }))
-                                        .child(label.clone()),
-                                );
-                            let control = Control::feature(
-                                format!("gallery-tile-{index}"),
-                                format!("{} {index}, {label}", item.kind),
-                            )
-                            .content(|d| {
-                                d.flex_col()
-                                    .justify_start()
-                                    .px_0()
-                                    .gap_0()
-                                    .h(units(147.))
-                                    .w(units(tile))
-                                    .child(frame)
-                                    .child(div().h(units(5.)).w_full().bg(rgb(if current {
-                                        BLUE
-                                    } else {
-                                        0x131521
-                                    })))
-                                    .child(caption)
-                            });
-                            line = line.child(this.bind(control, Op::Choose(index)));
-                        }
-                        line
-                    })
-                    .collect::<Vec<_>>()
-            }),
+            &self.grid,
+            len,
+            167.,
+            |this, visible, cx| {
+                this.prune(
+                    |(index, thumb)| !thumb || visible.contains(&(index as usize - 1)),
+                    cx,
+                );
+                for i in visible {
+                    this.fetch_image(i as i32 + 1, true, cx)
+                }
+            },
+            move |this, i, _| this.tile(i as i32 + 1, grid.tile).into_any_element(),
+            cx,
         )
-        .track_scroll(&self.grid)
-        .size_full();
-        column().flex_1().overflow_hidden().child(list)
+    }
+
+    fn tile(&self, index: i32, width: f32) -> ui::Action {
+        let item = &self.shown.doc.as_ref().unwrap().assets[index as usize - 1];
+        let current = self.index == index;
+        let label = item
+            .source
+            .rsplit('/')
+            .next()
+            .unwrap_or_default()
+            .to_owned();
+        let frame = column()
+            .h(units(118.))
+            .w_full()
+            .items_center()
+            .justify_center()
+            .bg(rgb(WELL))
+            .rounded(units(RADIUS))
+            .when(current, |d| d.border_2().border_color(rgb(BLUE)));
+        let frame = if item.kind == "video" {
+            frame.child(icon(Icon::Play, QUIET).size(units(26.)))
+        } else {
+            match self.images.get(&(index, true)).map(|l| &l.content) {
+                Some(Ok(Some(image))) => frame.child(img(image.clone()).size_full()),
+                Some(Err(_)) => frame.child(icon(Icon::Warning, GOLD)),
+                _ => frame.child(small().child("…")),
+            }
+        };
+        let control = Control::feature(
+            format!("gallery-tile-{index}"),
+            format!("{} {index}, {label}", item.kind),
+        );
+        let control = viewer::tile(control, width, 147., frame, current, index as usize, label);
+        self.bind(control, Op::Choose(index))
     }
 
     fn panel(&mut self, cx: &mut Context<Self>) -> Div {
