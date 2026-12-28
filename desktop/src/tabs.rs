@@ -1019,7 +1019,7 @@ impl Workbench {
                                 .gap_3()
                                 .bg(rgb(PANEL))
                                 .rounded(units(DIALOG_RADIUS))
-                                .child(heading(DIALOG_TITLE).child(*title))
+                                .child(tight(heading(DIALOG_TITLE)).child(*title))
                                 .child(text.clone())
                                 .child(self.bind_in(
                                     Layer::Menu,

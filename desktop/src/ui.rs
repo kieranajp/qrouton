@@ -1103,7 +1103,7 @@ impl Control {
                 .gap(units(MAIN_GAP))
                 .aria_description(title.clone())
                 .child(
-                    crate::theme::heading(SESSION)
+                    tight(crate::theme::heading(SESSION))
                         .min_w_0()
                         .whitespace_normal()
                         .line_clamp(2)
@@ -1424,7 +1424,7 @@ pub fn confirmation(
         .max_w_full()
         .p(units(DIALOG_PAD))
         .pb(units(DIALOG_PAD + 2.))
-        .child(crate::theme::heading(DIALOG_TITLE).child(title))
+        .child(tight(crate::theme::heading(DIALOG_TITLE)).child(title))
         .child(div().mt(units(GAP)).text_color(rgb(DIM)).child(detail))
         .children(warning)
         .child(
@@ -1464,7 +1464,7 @@ pub(crate) fn field_frame(
     let wide = matches!(kind, FieldKind::Name | FieldKind::Description);
     metrics
         .apply(row())
-        .when(kind == FieldKind::Name, heading_text)
+        .when(kind == FieldKind::Name, |el| tight(heading_text(el)))
         .debug_selector(|| id.to_string())
         .id(id)
         .role(if kind.multiline() {

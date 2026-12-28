@@ -279,7 +279,7 @@ impl Render for Placement {
             .gap(units(12.))
             .when(!self.manual, |d| {
                 d.max_h_full()
-                    .child(heading(DIALOG_TITLE).child(title.clone()))
+                    .child(tight(heading(DIALOG_TITLE)).child(title.clone()))
             })
             .when(self.manual, |d| {
                 d.flex_none()

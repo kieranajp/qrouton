@@ -242,7 +242,7 @@ fn section(name: &'static str, count: impl ToString) -> Div {
         .flex_none()
         .gap(units(9.))
         .mb(units(12.))
-        .child(heading(Metrics(17., 22.)).child(name))
+        .child(tight(heading(Metrics(17., 22.))).child(name))
         .child(div().text_color(rgb(DIM)).child(count.to_string()))
 }
 fn card() -> Div {

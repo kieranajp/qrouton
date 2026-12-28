@@ -11,11 +11,15 @@ impl Dialog {
             } else {
                 strings::CREATING_SESSION
             }))
-            .child(heading(Metrics(21., 27.)).truncate().child(if adding {
-                self.session_name.clone()
-            } else {
-                self.name.read(cx).text().to_owned()
-            }))
+            .child(
+                tight(heading(Metrics(21., 27.)))
+                    .truncate()
+                    .child(if adding {
+                        self.session_name.clone()
+                    } else {
+                        self.name.read(cx).text().to_owned()
+                    }),
+            )
             .child(mono(small()).truncate().child(self.preview.clone()));
         if self.window_close.is_some() {
             panel = panel.child(strings::WAIT_WINDOW);

@@ -779,7 +779,7 @@ impl Settings {
             && e.mode == Mode::Delete
         {
             panel = panel
-                .child(heading(Metrics(16., 22.)).child(deleting(&p.label)))
+                .child(tight(heading(Metrics(16., 22.))).child(deleting(&p.label)))
                 .child(pinned(&p.id, p.sessions, p.uncounted))
                 .child(code(p.dir.clone()));
             actions = actions

@@ -66,7 +66,7 @@ fn button(
 }
 
 fn title(text: &str) -> Div {
-    heading(Metrics(27., 32.)).child(text.to_owned())
+    tight(heading(Metrics(27., 32.))).child(text.to_owned())
 }
 
 type ControlAction = (Control, Box<dyn Fn(&mut Dialog, &mut Context<Dialog>)>);

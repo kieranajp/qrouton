@@ -198,9 +198,12 @@ That is the whole scale. If a design seems to need another size, use the nearest
 
 ## Letter-spacing
 
-Space Grotesk is drawn slightly loose, and some boards tighten it by 1.5 to 3 percent. GPUI 0.3 has no letter-spacing setting, so build with normal spacing.
+Space Grotesk is drawn slightly loose, and the boards tighten some headings by 1.5 to 3 percent. GPUI 0.3 has no letter-spacing setting, so the app bundles Qrouton Grotesk, a copy of Space Grotesk Bold with every letter 2.5 percent of the text size closer. It stands in for all three amounts.
 
-Whether that needs correcting is decided once it can be seen running. The likely fix is a slightly tightened copy of the font. Don’t position letters one at a time to imitate it: selection, accessibility and wrapping all break.
+- **Use it for:** titles of dialogs, New session, first run and Settings pages; group headings in Settings, the dashboard, audits and to-dos; the open session’s name; the New session name field.
+- **Keep normal spacing for:** keys, tabs, session names in the sidebar, switcher and dashboard, document and question titles, the Dashboard title, the Overview summary and the first run’s wordmark.
+
+Don’t position letters one at a time instead: selection, accessibility and wrapping all break.
 
 
 ---
@@ -1047,7 +1050,7 @@ Where the current app does something different, follow this table.
 
 - **Crusts and wells** are shadows with no blur, outside for a crust and inside for a well. Both exist in GPUI 0.3. Check they stay sharp at 100, 150 and 200 percent.
 - **Pressing** moves the face, not the layout and not the area that catches the pointer.
-- **Letter-spacing** isn’t available. See Typography.
+- **Letter-spacing** isn’t available. Tight headings use a second font, described under Typography.
 - **Balanced line breaks** for titles aren’t either. Titles are short, so leave it.
 - **Focus rings** need drawing. There is no outline outside a box by default.
 - **Video** has no built-in player. The gallery shows images only, and a video offers Open in your video player. The playback boards on the Later page are not part of this build.
@@ -1068,7 +1071,6 @@ This guide picks an answer for each of these so nobody is blocked, but they have
 
 | Question | What the guide assumes |
 |---|---|
-| Tight headlines without letter-spacing | Normal spacing, to be judged once it can be seen running |
 | An inactive window | Nothing dims |
 | Widths where the layout changes | 1100 and 760 |
 | How many uncommitted files before the list folds | Eight |

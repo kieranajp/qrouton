@@ -33,7 +33,7 @@ impl Page {
 pub(super) fn group(label: &'static str) -> Div {
     column()
         .flex_none()
-        .child(heading(Metrics(16., 22.)).mb(units(4.)).child(label))
+        .child(tight(heading(Metrics(16., 22.))).mb(units(4.)).child(label))
 }
 pub(super) fn section() -> Div {
     column().flex_none().gap(units(28.))
@@ -350,7 +350,7 @@ impl Render for Settings {
                 .child(div().flex_1())
                 .child(self.config_key(true, cx));
         } else {
-            header = header.child(title().flex_1().child(self.page.label()))
+            header = header.child(tight(title()).flex_1().child(self.page.label()))
         }
         if self.message == strings::SAVED && !dirty && width >= 400. {
             header = header.child(code(strings::SAVED))

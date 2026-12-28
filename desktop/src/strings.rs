@@ -1,4 +1,5 @@
 pub const USAGE: &str = "Use qrouton --desktop gpui to open the workbench.";
+pub const TIGHTENED_FONT: &str = "Qrouton Grotesk is Space Grotesk Bold 2.000, modified so that each letter sits 2.5 percent of the text size closer. It is under the Space Grotesk licence that follows.\n";
 pub const TITLE: &str = "Qrouton";
 pub const QUIT: &str = "Quit";
 pub const SESSIONS: &str = "Sessions";

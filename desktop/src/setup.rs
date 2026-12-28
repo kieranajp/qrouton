@@ -522,7 +522,7 @@ impl Render for Setup {
                                 .child(heading(Metrics(36., 40.)).child("qrouton")),
                         )
                     })
-                    .child(title().child(head))
+                    .child(tight(title()).child(head))
                     .child(PROSE.apply(div()).max_w(units(640.)).child(body))
                     .child(self.options(cx)),
             )

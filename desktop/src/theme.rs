@@ -63,8 +63,10 @@ pub const ON_TAG: u32 = 0x171926;
 const SYSTEM: &str = ".SystemUIFont";
 static UI_FACE: OnceLock<&str> = OnceLock::new();
 const HEADING: &str = "Space Grotesk";
+const TIGHT: &str = "Qrouton Grotesk";
 const MONO: &str = "JetBrains Mono";
 static HEADING_FACE: OnceLock<&str> = OnceLock::new();
+static TIGHT_FACE: OnceLock<&str> = OnceLock::new();
 static MONO_FACE: OnceLock<&str> = OnceLock::new();
 
 pub fn install_fonts(cx: &App) {
@@ -159,7 +161,7 @@ pub fn install_fonts(cx: &App) {
             SYSTEM
         }
     });
-    HEADING_FACE.get_or_init(|| {
+    let heading = HEADING_FACE.get_or_init(|| {
         install(
             HEADING,
             *ui,
@@ -181,6 +183,18 @@ pub fn install_fonts(cx: &App) {
                     include_bytes!("../assets/fonts/SpaceGrotesk-Bold.ttf"),
                 ),
             ],
+        )
+    });
+    TIGHT_FACE.get_or_init(|| {
+        install(
+            TIGHT,
+            *heading,
+            None,
+            &[(
+                FontWeight::BOLD,
+                Normal,
+                include_bytes!("../assets/fonts/QroutonGrotesk-Bold.ttf"),
+            )],
         )
     });
     MONO_FACE.get_or_init(|| {
@@ -414,6 +428,10 @@ pub fn heading_text(el: Div) -> Div {
         .font_weight(FontWeight::BOLD)
         .text_color(rgb(BRIGHT))
 }
+/// Sets a bold heading with its letters 2.5 percent closer.
+pub fn tight(el: Div) -> Div {
+    el.font_family(*TIGHT_FACE.get().unwrap_or(&TIGHT))
+}
 pub fn title() -> Div {
     heading(TITLE)
 }
@@ -622,4 +640,51 @@ pub fn tag(text: &str) -> Div {
                 .bg(gpui::black().opacity(0.24)),
         )
         .child(text.to_uppercase())
+}
+
+#[cfg(all(test, target_os = "linux"))]
+mod tests {
+    use super::*;
+    use gpui::{AppContext, HeadlessAppContext, px, size};
+
+    // Catches the font falling back, or being rebuilt with the wrong step.
+    #[test]
+    fn tight_headings_match_the_boards_and_keep_figures_aligned() {
+        let mut cx = HeadlessAppContext::new(crate::captures::TEXT.clone());
+        cx.update(|cx| install_fonts(cx));
+        let window = cx
+            .open_window(size(px(100.), px(100.)), |_, cx| cx.new(|_| gpui::Empty))
+            .unwrap();
+        let mut width = |text: &'static str, points: f32| {
+            let mut face = font(*TIGHT_FACE.get().unwrap());
+            face.weight = FontWeight::BOLD;
+            face.features = FIGURES.clone();
+            let run = gpui::TextRun {
+                len: text.len(),
+                font: face,
+                color: rgb(TEXT).into(),
+                background_color: None,
+                underline: None,
+                strikethrough: None,
+            };
+            cx.update_window(window.into(), |_, window, _| {
+                let line = window
+                    .text_system()
+                    .layout_line(text, px(points), &[run], None);
+                f32::from(line.width)
+            })
+            .unwrap()
+        };
+        for (text, points, board) in [
+            ("Clean up Settle ledger rounding?", 18., 273.),
+            ("What are you working on?", 27., 321.),
+        ] {
+            let drawn = width(text, points);
+            assert!(
+                (drawn - board).abs() <= board * 0.015,
+                "{text} is {drawn} wide, and {board} on the board"
+            );
+        }
+        assert_eq!(width("11111", 18.), width("00000", 18.));
+    }
 }

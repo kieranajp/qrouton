@@ -170,7 +170,7 @@ impl DocumentPane {
                     .flex_wrap()
                     .px(units(14.))
                     .pt(units(18.))
-                    .child(heading(SESSION).child(item.group.clone()))
+                    .child(tight(heading(SESSION)).child(item.group.clone()))
                     .child(self.document_control(id, jump, Op::Jump(target.unwrap()))),
             );
         }
@@ -248,7 +248,7 @@ impl DocumentPane {
                                 format!("{n} left")
                             };
                             let heading = if group.is_some() {
-                                heading(SESSION)
+                                tight(heading(SESSION))
                             } else {
                                 title()
                             };
