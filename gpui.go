@@ -156,6 +156,9 @@ func openRemoteGPUI(ctx context.Context, bin, host string) error {
 	}
 	spec, log := launch.WorkbenchSpec{Host: host, Socket: socket, Scoped: userscope.Available()}, workbench.WindowLog(socket)
 	if err := launch.DetachGPUI(ctx, bin, endpoint, spec, os.Environ(), log); err != nil {
+		if ctx.Err() != nil {
+			return cli.Exit("", exitOther)
+		}
 		return err
 	}
 	_ = config.RememberHost(host)

@@ -333,5 +333,8 @@ func TestInterruptingAGPUIHostLaunchEndsItsWindow(t *testing.T) {
 		t.Fatal(err)
 	}
 	launch.exits(t, 1)
+	if said := launch.err.String(); said != "" {
+		t.Fatalf("the launch ended by itself, saying %q", said)
+	}
 	eventually(t, "the window to end", func() bool { return gone(pid) })
 }
