@@ -127,6 +127,7 @@ func New(opts Options, client WorkbenchClient, events Events) *Core {
 	}
 	c.Dashboard = newDashboard(opts.Root, func() bool { return reg.Current() != nil }, events,
 		dashboardAPI, time.Now, config.PullsCachePath())
+	c.Dashboard.attached = func() bool { return client.Supports(CapabilityWindow) }
 	reg.views, _ = client.(sessionViews)
 	c.Chrome.bindSessions(reg, opts.Root, opts.Config, c.Dashboard)
 	c.Orgs = &Orgs{cfg: opts.Config}
@@ -201,6 +202,12 @@ func (t *tracker) track() (func(), error) {
 		t.mu.Unlock()
 		t.running.Done()
 	}, nil
+}
+
+func (t *tracker) busy() bool {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	return t.tracked != 0
 }
 
 // close refuses new work, runs cancel when there is one, and waits for what runs.
@@ -571,7 +578,16 @@ func withoutTicket(relaunch func(func() (string, string)) error) func() error {
 }
 
 // replaceHost hands the daemon over for settings only a fresh one can apply.
-func (c *Core) replaceHost() error { return c.HandOver(c.opts.ReplaceHost) }
+func (c *Core) replaceHost() error { return c.Replace(c.opts.ReplaceHost) }
+
+// Replace is HandOver for a daemon that has a successor. That one could not show
+// a ticket's session that this one has promised to, once it has an environment.
+func (c *Core) Replace(start func(pending func() (string, string)) error) error {
+	if c.Assembly.showing.busy() {
+		return ErrHostBusy
+	}
+	return c.HandOver(start)
+}
 
 // HandOver runs start, which brings up a successor, only while nothing here
 // would be lost: no live agent, no tab process and no start in flight. It
@@ -610,11 +626,7 @@ func (c *Core) HandOver(start func(pending func() (string, string)) error) error
 
 // Working reports whether an agent, a tab process or a session start is running.
 func (c *Core) Working() bool {
-	starts := &c.Assembly.starts
-	starts.mu.Lock()
-	starting := starts.tracked != 0
-	starts.mu.Unlock()
-	return starting || c.working()
+	return c.Assembly.starts.busy() || c.working()
 }
 
 func (c *Core) working() bool {

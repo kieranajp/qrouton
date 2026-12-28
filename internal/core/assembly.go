@@ -2,11 +2,13 @@ package core
 
 import (
 	"context"
+	"log"
 	"net/http"
 
 	qroutonv1 "github.com/kieranajp/qrouton/internal/api/gen/qrouton/v1"
 	"github.com/kieranajp/qrouton/internal/assembly"
 	"github.com/kieranajp/qrouton/internal/config"
+	"github.com/kieranajp/qrouton/internal/environ"
 	"github.com/kieranajp/qrouton/internal/session"
 	"github.com/kieranajp/qrouton/internal/ticket"
 )
@@ -32,6 +34,8 @@ type Assembly struct {
 	startTurn  chan struct{}
 	// starts counts the starts and creates running on startCtx.
 	starts tracker
+	// showing counts the sessions that a ticket will show once it can.
+	showing tracker
 }
 
 func newAssembly(ctx context.Context, cfg *config.Config, repos *Repositories, reg *Sessions, events Events,
@@ -75,6 +79,9 @@ func (a *Assembly) Preview(in *qroutonv1.DraftInput) string { return assembly.Pr
 // Fetch loads a ticket's fields for the form. It writes nothing, so its
 // caller's context bounds it.
 func (a *Assembly) Fetch(ctx context.Context, url string) (*qroutonv1.TicketFields, error) {
+	if err := environmentReady(environ.Settle(ctx)); err != nil {
+		return nil, err
+	}
 	ctx, cancel := context.WithTimeout(ctx, ticketFetchTimeout)
 	defer cancel()
 	loaded, err := a.fetch(ctx, url)
@@ -105,10 +112,27 @@ func (a *Assembly) End(generation uint64) { a.offers.End(generation) }
 // offer routes an externally opened ticket: to the session that already holds
 // it, or into the overlay's queue for a session that does not exist yet.
 func (a *Assembly) offer(raw, prompt string) (string, error) {
-	return a.OfferFor(raw, prompt, nil)
+	return a.offerTo(raw, prompt, a.showSoon)
+}
+
+// showSoon does not wait for an environment, because the launch that offers a
+// ticket keeps every other launch, and a stop, waiting for its answer.
+func (a *Assembly) showSoon(slug string) error {
+	if environ.Settled() {
+		return a.sessions.Show(slug)
+	}
+	return a.showing.Go(func() {
+		if err := a.sessions.Show(slug); err != nil {
+			log.Printf(ticketShowLogFormat, slug, err)
+		}
+	})
 }
 
 func (a *Assembly) OfferFor(raw, prompt string, view SessionView) (string, error) {
+	return a.offerTo(raw, prompt, func(slug string) error { return a.sessions.ShowFor(slug, view) })
+}
+
+func (a *Assembly) offerTo(raw, prompt string, show func(slug string) error) (string, error) {
 	canonical, err := ticket.Canonical(raw)
 	if err != nil {
 		return "", err
@@ -124,7 +148,7 @@ func (a *Assembly) OfferFor(raw, prompt string, view SessionView) (string, error
 		return "", err
 	}
 	if found {
-		if err := a.sessions.ShowFor(preferred.Slug, view); err != nil {
+		if err := show(preferred.Slug); err != nil {
 			return "", err
 		}
 		return assembly.OutcomeExisting, nil
@@ -146,6 +170,10 @@ func (a *Assembly) Create(in *qroutonv1.DraftInput) error { return a.CreateFor(i
 func (a *Assembly) Prompt() string { return a.offers.Prompt() }
 
 func (a *Assembly) CreateFor(in *qroutonv1.DraftInput, view SessionView, prompt string) error {
+	// Cloning can need an agent socket that only the user's shell names.
+	if err := settled(); err != nil {
+		return err
+	}
 	release, err := a.starts.track()
 	if err != nil {
 		return err
