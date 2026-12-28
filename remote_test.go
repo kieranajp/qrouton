@@ -26,13 +26,7 @@ import (
 	"google.golang.org/grpc/backoff"
 )
 
-const (
-	farHost = "forge"
-
-	// sudoSSHDEnvVar runs the far sshd as root, which macOS needs before it will
-	// open a session. Only a machine that sets it has sudo run.
-	sudoSSHDEnvVar = "QROUTON_TEST_SUDO_SSHD"
-)
+const farHost = "forge"
 
 // far is a second machine behind the real ssh: an install of its own, reached
 // through sshd -i with throwaway keys and no listener.
@@ -75,8 +69,6 @@ func newFar(t *testing.T) *far {
 	}
 	f.write(t, "sshd_config", "HostKey "+f.path("host")+"\nAuthorizedKeysFile "+f.path("authorized")+
 		"\nLogLevel DEBUG\nUsePAM no\nStrictModes no\nPidFile none\nPermitUserRC no\nPrintMotd no\nPasswordAuthentication no\nKbdInteractiveAuthentication no\nSetEnv "+strings.Join(far, " ")+"\n", 0o600)
-	// Made here so that an sshd run by root leaves it readable.
-	f.write(t, "sshd.log", "", 0o600)
 	f.config(t, "")
 	f.write(t, "bin/ssh", fmt.Sprintf("#!/bin/sh\necho $$ >> %q\nexec /usr/bin/ssh -F %q \"$@\"\n", f.path("sshs"), f.path("ssh_config")), 0o755)
 	t.Setenv("PATH", f.path("bin")+string(os.PathListSeparator)+os.Getenv("PATH"))
@@ -84,20 +76,12 @@ func newFar(t *testing.T) *far {
 }
 
 // needsSession skips a test that signs in. macOS's sshd opens an audit session
-// for each login, which only root may do.
+// for each login, which fails without root, and over a pipe even with it.
 func needsSession(t *testing.T) {
 	t.Helper()
-	if runtime.GOOS == "darwin" && os.Getenv(sudoSSHDEnvVar) == "" {
-		t.Skip("macOS's sshd cannot open a session without root, which " + sudoSSHDEnvVar + "=1 gives it")
+	if runtime.GOOS == "darwin" {
+		t.Skip("macOS's sshd cannot open a session over a pipe")
 	}
-}
-
-// farSudo goes before a command that starts or signals the far sshd.
-func farSudo() []string {
-	if os.Getenv(sudoSSHDEnvVar) == "" {
-		return nil
-	}
-	return []string{"/usr/bin/sudo", "-n"}
 }
 
 func (f *far) path(name string) string { return filepath.Join(f.dir, name) }
@@ -141,7 +125,7 @@ func (f *far) profile(t *testing.T, extra string) {
 // config is the near side's ssh config, starting with extra.
 func (f *far) config(t *testing.T, extra string) {
 	t.Helper()
-	f.write(t, "ssh_config", "Host *\n"+extra+"\nProxyCommand "+strings.Join(append(farSudo(), "/usr/sbin/sshd"), " ")+" -i -E "+f.path("sshd.log")+" -f "+f.path("sshd_config")+"\nIdentityFile "+f.path("user")+
+	f.write(t, "ssh_config", "Host *\n"+extra+"\nProxyCommand /usr/sbin/sshd -i -E "+f.path("sshd.log")+" -f "+f.path("sshd_config")+"\nIdentityFile "+f.path("user")+
 		"\nIdentitiesOnly yes\nIdentityAgent none\nUserKnownHostsFile "+f.path("known")+"\nGlobalKnownHostsFile none\n", 0o600)
 }
 
@@ -661,8 +645,8 @@ func TestSharedRelayEndsWhenTheHostFreezes(t *testing.T) {
 	if len(frozen) < 3 {
 		t.Fatalf("found %v below ssh, want an sshd, its session and the relay", frozen)
 	}
-	t.Cleanup(func() { signalFar(t, "KILL", frozen) })
-	signalFar(t, "STOP", frozen)
+	t.Cleanup(func() { signalAll(t, syscall.SIGKILL, frozen) })
+	signalAll(t, syscall.SIGSTOP, frozen)
 	select {
 	case <-ended:
 	case <-time.After(processWait):
@@ -696,17 +680,15 @@ func descendants(t *testing.T, pid int) (below []int) {
 	return below
 }
 
-func signalFar(t *testing.T, signal string, pids []int) {
+func signalAll(t *testing.T, signal syscall.Signal, pids []int) {
 	t.Helper()
-	args := append(farSudo(), "/bin/kill", "-"+signal)
 	for _, pid := range pids {
 		if pid <= 1 {
 			t.Fatalf("refusing to signal %d", pid)
 		}
-		args = append(args, strconv.Itoa(pid))
-	}
-	if out, err := exec.Command(args[0], args[1:]...).CombinedOutput(); err != nil && signal != "KILL" {
-		t.Fatalf("%q: %v, %s", args, err, out)
+		if err := syscall.Kill(pid, signal); err != nil && !errors.Is(err, syscall.ESRCH) {
+			t.Fatal(err)
+		}
 	}
 }
 
@@ -768,7 +750,7 @@ func TestSharedSignInAsksOnlyOnce(t *testing.T) {
 			relayed(t, shared)
 		}
 		stop()
-		if errors.Is(err, remote.ErrRefused) != (answer == "wrong") || len(user.questions) != 1 {
+		if answer == "wrong" && !errors.Is(err, remote.ErrRefused) || answer != "wrong" && err != nil || len(user.questions) != 1 {
 			t.Fatalf("answering %q = %v after %q", answer, err, user.questions)
 		}
 	}
@@ -791,8 +773,7 @@ func TestSharedSignInEndsWhenCancelled(t *testing.T) {
 	}
 }
 
-// Catches ssh's words cut short, lost with a listener that has gone, held back
-// until it ends, or used later to explain something else.
+// Catches ssh's words cut short, or lost with a listener that has gone.
 func TestSharedSignInPassesOnAllThatSSHSays(t *testing.T) {
 	f := newFar(t)
 	var long strings.Builder
@@ -816,13 +797,18 @@ func TestSharedSignInPassesOnAllThatSSHSays(t *testing.T) {
 			t.Fatalf("host %q = %v", host, err)
 		}
 	}
+}
 
+// Catches ssh's words held back until it ends, and those from the sign-in used
+// to explain a later loss or to call it a refusal, which would stop every retry.
+func TestSharedLostSignInSaysOnlyWhy(t *testing.T) {
 	needsSession(t)
+	f := newFar(t)
 	proxy := f.script(t, "proxy", fmt.Sprintf(`echo early: Permission denied >&2
 (n=0; while [ ! -e %q ] && [ $n -lt 300 ]; do sleep 0.1; n=$((n+1)); done; echo late: Permission denied >&2) &
-exec %s -i -E %q -f %q`, f.path("late"), strings.Join(append(farSudo(), "/usr/sbin/sshd"), " "), f.path("sshd.log"), f.path("sshd_config")))
+exec /usr/sbin/sshd -i -E %q -f %q`, f.path("late"), f.path("sshd.log"), f.path("sshd_config")))
 	f.config(t, "ProxyCommand "+proxy)
-	said = &lockedBuffer{}
+	said := &lockedBuffer{}
 	ctx, cancel := context.WithTimeout(t.Context(), processWait)
 	defer cancel()
 	shared, err := remote.SignIn(ctx, farHost, f.control(), "", said)
@@ -835,7 +821,7 @@ exec %s -i -E %q -f %q`, f.path("late"), strings.Join(append(farSudo(), "/usr/sb
 	}
 	f.write(t, "late", "", 0o600)
 	eventually(t, "the later words", func() bool { return strings.Contains(said.String(), "late") })
-	if err := syscall.Kill(f.pids("sshs")[2], syscall.SIGKILL); err != nil {
+	if err := syscall.Kill(f.pids("sshs")[0], syscall.SIGKILL); err != nil {
 		t.Fatal(err)
 	}
 	<-shared.Done()
