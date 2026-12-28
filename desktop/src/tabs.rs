@@ -3,7 +3,7 @@ use crate::{
     session::{Action, View},
     strings,
     theme::*,
-    ui::{self, ActionIcon, Control, KeySize, MenuItem, Tab, TabIcon},
+    ui::{self, ActionIcon, Control, MenuItem, Tab, TabIcon},
     window::Workbench,
 };
 use gpui::{Context, Div, MouseButton, Role, Stateful, div, prelude::*, rgb};
@@ -360,7 +360,7 @@ impl Strip {
         let compact_more = width < 460.;
         let compact_overview = width < 410.;
         let pinned_width = if compact_overview { 34. } else { 105. };
-        let shell_width = if shell_label { 78. } else { CONTROL_HEIGHT };
+        let shell_width = if shell_label { 80. } else { KEY_SMALL };
         let measure = |index: usize| {
             let tab = &tabs[index];
             if tab.pinned {
@@ -368,12 +368,14 @@ impl Strip {
             }
             let name = tab_name(view, tab);
             let len = name.caption.len();
+            let mut font = interface_font();
+            font.weight = gpui::FontWeight::MEDIUM;
             let text = window.text_system().layout_line(
                 name.caption,
                 pixels(window, BODY.0),
                 &[gpui::TextRun {
                     len,
-                    font: interface_font(),
+                    font,
                     color: rgb(TEXT).into(),
                     background_color: None,
                     underline: None,
@@ -391,7 +393,12 @@ impl Strip {
             } else {
                 14.
             };
-            (f32::from(text.width) / view.scale()).min(max) + mark + 10. + 7. + 4. + KEY_SMALL
+            (f32::from(text.width) / view.scale()).min(max)
+                + mark
+                + TAB_PAD
+                + KEY_GAP
+                + TAB_CLOSE
+                + 2. * TAB_CLOSE_GAP
         };
         let controls = |count: usize| {
             let hidden = tabs.len() - count;
@@ -594,7 +601,6 @@ impl Workbench {
                 header.child(
                     self.bind(
                         Control::tab_menu(hidden, self.strip.compact_more)
-                            .content(|el| el.relative().top(units(-2.)))
                             .latched(matches!(self.popup, Some(Popup::More)))
                             .menu_key(&self.more_key),
                         Intent::MoreTabs,
@@ -610,12 +616,7 @@ impl Workbench {
                         ActionIcon::NewShell,
                         self.strip.shell_label.then_some("Shell"),
                     )
-                    .size(KeySize::Standard)
-                    .content(|el| {
-                        el.w(units(self.strip.shell_width))
-                            .relative()
-                            .top(units(-2.))
-                    }),
+                    .content(|el| el.w(units(self.strip.shell_width))),
                     Intent::NewShell,
                     cx,
                 ),
@@ -721,7 +722,7 @@ impl Workbench {
             let close = Control::icon(
                 format!("menu-close-{id}"),
                 "Close tab",
-                ActionIcon::CloseTab,
+                ActionIcon::CloseRow,
                 None,
             )
             .named(format!("Close {}", name.full))

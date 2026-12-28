@@ -29,6 +29,41 @@ pub enum Button {
     Danger,
     Strong,
 }
+impl Button {
+    fn style(self) -> KeyStyle {
+        match self {
+            Button::Primary => PRIMARY,
+            Button::Strong => STRONG,
+            Button::Selected => SELECTED,
+            Button::Editing => KeyStyle {
+                face: 0x202b26,
+                hover: 0x26332d,
+                pressed: 0x131a17,
+                edge: 0x131a17,
+                label: 0xa9d19e,
+                weight: FontWeight::MEDIUM,
+                ..STANDARD
+            },
+            Button::Accepted => KeyStyle {
+                face: 0x313d59,
+                hover: 0x3b496a,
+                edge: 0x252d42,
+                label: ACCENT_TEXT,
+                ..STANDARD
+            },
+            Button::Decided => KeyStyle {
+                face: 0x2e3145,
+                hover: MENU,
+                edge: 0x212436,
+                label: ON_KEY,
+                ..STANDARD
+            },
+            Button::Danger => DANGER,
+            Button::Neutral => STANDARD,
+        }
+    }
+}
+
 #[derive(Clone, Copy)]
 pub enum Tone {
     Idle,
@@ -67,7 +102,8 @@ pub enum ActionIcon {
     Copy(bool),
     Find,
     CloseTab,
-
+    /// Close a tab from the menu of hidden tabs.
+    CloseRow,
     NewShell,
     Settings,
     Menu,
@@ -118,15 +154,15 @@ pub fn checkbox(state: TaskState) -> Div {
     let style = if checked { SELECTED } else { STANDARD };
     row()
         .flex_none()
-        .w(units(14.))
-        .h(units(16.))
+        .w(units(16.))
+        .h(units(17.))
         .justify_center()
         .rounded(units(2.))
         .bg(rgb(style.face))
         .border_b(units(2.))
         .border_color(rgb(style.edge))
         .when(checked, |el| {
-            el.child(icon(Icon::Done, style.label).size(units(13.)))
+            el.child(icon_line(Icon::Done, style.label, 2.2).size(units(11.)))
         })
         .when(matches!(state, TaskState::Skipped), |el| {
             el.bg(rgb(RAISED))
@@ -145,9 +181,9 @@ pub fn segmented(
         .role(Role::TabList)
         .aria_label("View")
         .flex_none()
-        .gap_0()
+        .gap(units(2.))
         .p(units(2.))
-        .bg(rgb(WELL_DEEP))
+        .bg(rgb(0x131521))
         .rounded(units(RADIUS));
     for (second_tab, label) in [(false, first), (true, second)] {
         let active = second_tab == second_active;
@@ -162,11 +198,14 @@ pub fn segmented(
         }
         tab = tab.content(|el| {
             el.aria_selected(active)
-                .h(units(KEY_SMALL))
+                .h(units(26.))
+                .px(units(10.))
                 .child(label)
-                .text_color(rgb(if active { BRIGHT } else { DIM }))
+                .text_color(rgb(if active { BRIGHT } else { 0xafb5d4 }))
                 .when(active, |el| {
-                    el.bg(rgb(EDGE)).border_b(units(2.)).border_color(rgb(BLUE))
+                    el.bg(rgb(0x484c64))
+                        .border_b(units(3.))
+                        .border_color(rgb(BLUE))
                 })
                 .on_key_down(move |event, window, cx| {
                     match event.keystroke.key.as_str() {
@@ -192,11 +231,37 @@ pub enum MenuItem {
 
 #[derive(Clone, Copy, Default)]
 pub enum KeySize {
+    /// Copy path, in the header of a document or gallery.
+    Path,
+    /// Find, in the header of a document.
     Toolbar,
     Small,
     #[default]
     Standard,
+    /// The keys that end a form.
+    Form,
+    /// The main action when it stands alone.
     Large,
+}
+
+impl KeySize {
+    fn height(self) -> f32 {
+        match self {
+            Self::Path => 22.,
+            Self::Toolbar | Self::Small => KEY_SMALL,
+            Self::Standard => CONTROL_HEIGHT,
+            Self::Form => KEY_FORM,
+            Self::Large => KEY_LARGE,
+        }
+    }
+    /// The width of a key that holds only an icon.
+    fn icon_width(self) -> f32 {
+        match self {
+            Self::Path => 24.,
+            Self::Toolbar => 26.,
+            _ => self.height(),
+        }
+    }
 }
 
 struct Key {
@@ -206,6 +271,7 @@ struct Key {
     square: bool,
     latched: bool,
     label: bool,
+    disabled: bool,
 }
 
 #[derive(Default)]
@@ -261,42 +327,8 @@ impl Key {
         window: &mut Window,
         cx: &App,
     ) -> Stateful<Div> {
-        let style = match self.strength {
-            Button::Primary => PRIMARY,
-            Button::Strong => STRONG,
-            Button::Selected => SELECTED,
-            Button::Editing => KeyStyle {
-                face: 0x202b26,
-                hover: 0x26332d,
-                pressed: 0x131a17,
-                edge: 0x131a17,
-                label: 0xa9d19e,
-                weight: FontWeight::MEDIUM,
-                ..STANDARD
-            },
-            Button::Accepted => KeyStyle {
-                face: 0x313d59,
-                hover: 0x3b496a,
-                edge: 0x252d42,
-                label: ACCENT_TEXT,
-                ..STANDARD
-            },
-            Button::Decided => KeyStyle {
-                face: 0x2e3145,
-                hover: MENU,
-                edge: 0x212436,
-                label: ON_KEY,
-                ..STANDARD
-            },
-            Button::Danger => DANGER,
-            Button::Neutral => STANDARD,
-        };
-        let height = match self.size {
-            KeySize::Toolbar => 26.,
-            KeySize::Small => KEY_SMALL,
-            KeySize::Standard => CONTROL_HEIGHT,
-            KeySize::Large => KEY_LARGE,
-        };
+        let style = self.strength.style();
+        let height = self.size.height();
         let pad = match (self.square, self.strength, self.size) {
             (true, _, _) => 0.,
             (_, Button::Primary, _) => 16.,
@@ -364,11 +396,60 @@ impl Key {
             .blend(rgb(style.hover).opacity(hover))
             .blend(rgb(style.pressed).opacity(drop.clamp(0., 1.)));
         let editing = matches!(self.strength, Button::Editing);
+        let rise = units(style.depth * if editing { 1. } else { drop });
+        let edged = move |el: Div| {
+            el.when(editing, |el| {
+                el.border_t(units(2.)).border_color(rgb(style.edge))
+            })
+        };
+        // Faded parts must not overlap, or the crust shows through the face.
+        let faded = self.disabled.then(|| {
+            div()
+                .absolute()
+                .inset_0()
+                .opacity(DISABLED)
+                .child(
+                    edged(div())
+                        .absolute()
+                        .top(rise)
+                        .left_0()
+                        .right_0()
+                        .h(units(height))
+                        .rounded_t(units(RADIUS))
+                        .when(editing, |el| el.rounded_b(units(RADIUS)))
+                        .bg(rgb(style.face)),
+                )
+                .when(!editing, |el| {
+                    el.child(
+                        div()
+                            .absolute()
+                            .top(units(height))
+                            .left_0()
+                            .right_0()
+                            .h(units(style.depth))
+                            .rounded_b(units(RADIUS))
+                            .bg(rgb(style.edge)),
+                    )
+                    .child(
+                        div()
+                            .absolute()
+                            .top(units(height + style.depth))
+                            .left(units(RADIUS))
+                            .right(units(RADIUS))
+                            .h(units(1.))
+                            .bg(gpui::black().opacity(0.48)),
+                    )
+                })
+        });
+        // The face has faded already, so a dark label on it needs no fade of its own.
+        let label_opacity = if style.label == ON_BLUE { 1. } else { DISABLED };
         body.items_start()
-            .when(self.square, |el| el.w(units(height)).self_center())
+            .when(self.square, |el| {
+                el.w(units(self.size.icon_width())).self_center()
+            })
             .px_0()
             .h(units(height + style.depth))
-            .when(!editing, |el| {
+            .when(!editing && !self.disabled, |el| {
                 el.child(
                     div()
                         .absolute()
@@ -385,14 +466,13 @@ impl Key {
                         )]),
                 )
             })
+            .children(faded)
             .child(
                 self.face
                     .flex_auto()
                     .relative()
-                    .top(units(style.depth * if editing { 1. } else { drop }))
-                    .when(editing, |el| {
-                        el.border_t(units(2.)).border_color(rgb(style.edge))
-                    })
+                    .top(rise)
+                    .when_else(self.disabled, |el| el.opacity(label_opacity), edged)
                     .h(units(height))
                     .px(units(pad))
                     .gap(units(if matches!(self.size, KeySize::Small) {
@@ -402,7 +482,7 @@ impl Key {
                     }))
                     .when(style.depth == STRONG_DEPTH, |d| d.pt(units(2.)))
                     .rounded(units(RADIUS))
-                    .bg(fill)
+                    .when(!self.disabled, |el| el.bg(fill))
                     .text_color(if editing {
                         rgb(style.label).blend(rgb(0xb4d8a9).opacity(hover))
                     } else {
@@ -413,7 +493,7 @@ impl Key {
                         key_text(
                             el,
                             matches!(self.strength, Button::Primary | Button::Strong),
-                            matches!(self.size, KeySize::Small | KeySize::Toolbar),
+                            matches!(self.size, KeySize::Small),
                         )
                     }),
             )
@@ -636,12 +716,13 @@ impl Control {
             scroll: None,
         }
     }
-    pub fn disabled(self) -> Action {
+    pub fn disabled(mut self) -> Action {
         let menu = self.role == Role::MenuItem;
+        let key = self.key.as_mut().map(|key| key.disabled = true).is_some();
         self.content(|el| {
             el.aria_description(strings::UNAVAILABLE)
                 .when(menu, |d| d.text_color(rgb(QUIET)))
-                .when(!menu, |d| d.opacity(0.40))
+                .when(!menu && !key, |d| d.opacity(DISABLED))
         })
         .inert()
     }
@@ -660,6 +741,7 @@ impl Control {
             size: KeySize::Standard,
             latched: false,
             label: true,
+            disabled: false,
         });
         self
     }
@@ -940,21 +1022,20 @@ impl Control {
             Copy(true) => Icon::Done,
             Copy(false) => Icon::Copy,
             Find => Icon::Find,
-            CloseTab | CloseFind => Icon::Close,
+            CloseTab | CloseRow | CloseFind => Icon::Close,
 
             NewShell | Add => Icon::Plus,
             Settings => Icon::Settings,
             Menu => Icon::Menu,
             Switch => Icon::Switch,
             Dashboard => Icon::Dashboard,
-            Previous => Icon::Previous,
-            Next => Icon::Next,
+            Previous => Icon::Up,
+            Next => Icon::Down,
             Left => Icon::Left,
             Right => Icon::Right,
         };
         let tone = match kind {
-            Add => ACCENT_TEXT,
-            NewShell => BLUE,
+            Add | NewShell => BLUE,
             _ => STANDARD.label,
         };
         let item = item.content(|el| {
@@ -963,6 +1044,22 @@ impl Control {
             })
         });
         if matches!(kind, CloseTab) {
+            let mut item = item.content(|el| {
+                el.px_0()
+                    .size(units(TAB_CLOSE))
+                    .mr(units(TAB_CLOSE_GAP))
+                    .rounded(units(2.))
+                    .group("close-tab")
+                    .child(
+                        icon(symbol, MARK)
+                            .size(units(12.))
+                            .group_hover("close-tab", |el| el.text_color(rgb(BRIGHT))),
+                    )
+            });
+            item.hover = Some(rgb(STRONG.face));
+            return item;
+        }
+        if matches!(kind, CloseRow) {
             return item.content(|el| {
                 el.px_0()
                     .size(units(KEY_SMALL))
@@ -970,28 +1067,28 @@ impl Control {
             });
         }
         let strength = match kind {
-            Add => Button::Strong,
-
+            Add | NewShell => Button::Strong,
             _ => Button::Neutral,
         };
         let size = match kind {
             Dashboard | Add => KeySize::Large,
-            Find | Previous | Next | Left | Right | CloseFind => KeySize::Small,
+            Copy(_) => KeySize::Path,
+            Find => KeySize::Toolbar,
+            NewShell => KeySize::Small,
             _ => KeySize::Standard,
         };
         item.key(
             strength,
             row()
                 .justify_center()
-                .child(icon(symbol, tone).size(units(
-                    if matches!(kind, NewShell) && caption.is_some() {
-                        14.
-                    } else if caption.is_some() {
-                        15.
-                    } else {
-                        ICON_SIZE
-                    },
-                )))
+                .child(icon(symbol, tone).size(units(match kind {
+                    Copy(_) => 13.,
+                    Find | CloseFind => 14.,
+                    NewShell if caption.is_some() => 14.,
+                    Add => ICON_SIZE,
+                    _ if caption.is_some() => 15.,
+                    _ => ICON_SIZE,
+                })))
                 .children(caption),
             caption.is_none() && !matches!(kind, Add | Dashboard),
         )
@@ -1130,17 +1227,17 @@ impl Control {
             .selected
             .then_some(if tab.terminal { SHELL } else { PANEL });
         item.hover = None;
-        let compact = tab.caption.is_empty() && matches!(tab.icon, TabIcon::Tree);
-        item.fixed_tab =
-            matches!(tab.icon, TabIcon::Tree) || (tab.selected && tab.caption.chars().count() <= 6);
-        let fixed = item.fixed_tab;
+        let tree = matches!(tab.icon, TabIcon::Tree);
+        let compact = tab.caption.is_empty() && tree;
+        item.fixed_tab = tree || (tab.selected && tab.caption.chars().count() <= 6);
         item.content(|el| {
             let el = el
                 .aria_selected(tab.selected)
                 .tooltip(move |_, cx| cx.new(|_| Tooltip(name.clone())).into())
                 .gap(units(6.))
-                .pl(units(10.))
-                .pr(units(if fixed { 10. } else { 4. }))
+                .px(units(if compact { 10. } else { TAB_PAD }))
+                .when(!tree, |el| el.pr(units(TAB_CLOSE_GAP)))
+                .font_weight(FontWeight::MEDIUM)
                 .h_full()
                 .min_w_0()
                 .flex_shrink_1()
@@ -1400,8 +1497,8 @@ pub(crate) fn field_frame(
                 .top_0()
                 .left_0()
                 .right_0()
-                .h(units(3.))
-                .bg(gpui::black().opacity(0.35)),
+                .h(units(2.))
+                .bg(rgb(STRIP)),
         )
         .when(search, |d| d.child(icon(Icon::Find, DIM).flex_none()))
         .when(menu_search, |d| d.pl(units(10.)).gap(units(7.)))
@@ -1630,4 +1727,57 @@ pub fn setting(name: &str, detail: &str) -> Div {
                     d.child(small().child(detail.to_owned()))
                 }),
         )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use gpui::TestAppContext;
+
+    struct Keys(Vec<Button>);
+    impl Render for Keys {
+        fn render(&mut self, _: &mut Window, _: &mut gpui::Context<Self>) -> impl IntoElement {
+            column().children(self.0.iter().enumerate().map(|(i, &strength)| {
+                Control::button(("key", i), "Send answers", strength)
+                    .size(KeySize::Large)
+                    .disabled()
+            }))
+        }
+    }
+
+    // Catches a crust showing through the face of a disabled key.
+    #[gpui::test]
+    fn a_disabled_key_fades_as_one_piece(cx: &mut TestAppContext) {
+        use Button::*;
+        for strength in [Primary, Strong, Neutral, Danger, Selected] {
+            let (_, cx) = cx.add_window_view(|_, _| Keys(vec![strength]));
+            cx.update(|window, cx| {
+                window.draw(cx).clear(cx);
+                let parts: Vec<_> = window
+                    .painted_quads()
+                    .into_iter()
+                    .filter(|quad| quad.background.as_solid().is_some_and(|c| c.a > 0.))
+                    .collect();
+                let faded = |colour: u32| {
+                    let colour = gpui::Hsla::from(rgb(colour)).opacity(DISABLED);
+                    parts
+                        .iter()
+                        .any(|part| part.background.as_solid() == Some(colour))
+                };
+                let style = strength.style();
+                assert!(faded(style.face) && faded(style.edge));
+                let drawn: Vec<_> = parts
+                    .iter()
+                    .map(|part| part.bounds.intersect(&part.content_mask.bounds))
+                    .collect();
+                for (i, part) in drawn.iter().enumerate() {
+                    for other in &drawn[i + 1..] {
+                        let shared = part.intersect(other).size;
+                        let overlap = shared.width.as_f32().min(shared.height.as_f32());
+                        assert!(overlap <= 0., "{part:?} overlaps {other:?}");
+                    }
+                }
+            });
+        }
+    }
 }

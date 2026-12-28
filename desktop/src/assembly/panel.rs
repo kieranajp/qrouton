@@ -26,7 +26,7 @@ fn symbol(
     })
 }
 
-fn dropdown(key: impl Into<gpui::ElementId>, name: String, text: String, open: bool) -> Control {
+fn dropdown(key: impl Into<gpui::ElementId>, name: String, caption: Div, open: bool) -> Control {
     Control::feature(key, name.clone())
         .latched(open)
         .content(|el| {
@@ -34,7 +34,7 @@ fn dropdown(key: impl Into<gpui::ElementId>, name: String, text: String, open: b
                 .px_0()
                 .gap(units(3.))
                 .tooltip(move |_, cx| cx.new(|_| ui::Tooltip(name.clone().into())).into())
-                .child(small().truncate().child(text))
+                .child(caption.truncate())
                 .child(icon(Icon::Down, DIM).size(units(13.)))
         })
 }
@@ -411,7 +411,7 @@ impl Dialog {
             }
         }
         let back = self.agent_step && !self.finished && !self.uncertain;
-        let start = Control::button("assembly-next", action, Button::Primary);
+        let start = Control::button("assembly-next", action, Button::Primary).size(KeySize::Form);
         footer
             .child(div().flex_1())
             .child(bind(
@@ -421,6 +421,7 @@ impl Dialog {
                     if back { strings::BACK } else { strings::CANCEL },
                     Button::Neutral,
                 )
+                .size(KeySize::Form)
                 .track(&self.safe),
                 move |d, cx| {
                     if back {

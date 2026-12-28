@@ -796,7 +796,7 @@ pub fn task_row(
             .whitespace_normal()
             .aria_selected(selected)
             .gap(units(13.))
-            .child(ui::checkbox(task).w(units(16.)).h(units(17.)))
+            .child(ui::checkbox(task))
             .child(
                 PROSE
                     .apply(div())

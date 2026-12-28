@@ -3352,6 +3352,52 @@ fn plan_follow_tracks_saved_checks_until_manual_navigation_and_hides_when_met(
     click(cx, "review-index");
 }
 
+// Catches larger keys pushing Send, the step keys or the view switch out of the pane.
+#[gpui::test]
+fn document_footers_keep_every_control_at_640_wide_and_150_percent(cx: &mut TestAppContext) {
+    let (_, sender, cx) = setup(cx);
+    cx.simulate_accessibility_activation();
+    cx.simulate_resize(gpui::size(gpui::px(640.), gpui::px(874.)));
+    observe(&sender);
+    sender.send_modify(|v| {
+        v.ui_scale = Some(150);
+        Arc::make_mut(v.documents.get_mut("plan").unwrap()).tells = vec!["Tests".into()];
+    });
+    let switch = ["structured-document", "plain-document"];
+    let steps = ["Previous", "Next"];
+    let plan = "# Release\n## Phase 1 — First\n### Verify\n- [ ] One\n## Phase 2 — Next\n";
+    let spec = "# Release\n## Open questions\n### Q1 — Key?\n- A. One\n- B. Two\n\nAnswer: A\n\n### Q2 — When?\nAnswer:\n";
+    let todo = "# Release\n- [ ] Merge the signing change\n- [ ] Turn on retries\n";
+    let audit = "# Release\n## Tests\n### F1 — One\nImpact: high\nTriage: accept\n### F2 — Two\nImpact: low\nTriage:\n";
+    for (kind, text, controls) in [
+        ("PLAN", plan, [&["go-phase", "follow"][..], &steps].concat()),
+        ("SPEC", spec, [&["send-review"][..], &steps].concat()),
+        ("TODO", todo, vec!["send-review"]),
+        ("AUDIT", audit, vec!["send-review"]),
+        (
+            "RESEARCH",
+            "# Release\n## Sent\nYes\n",
+            vec!["expand-sections", "collapse-sections"],
+        ),
+    ] {
+        show_structured(&sender, cx, kind, text);
+        let strip = cx.debug_bounds("tabs").unwrap();
+        let agent = cx.debug_bounds("grid-provider").unwrap();
+        for id in controls.into_iter().chain(switch) {
+            let control = cx
+                .debug_bounds(id)
+                .unwrap_or_else(|| panic!("{kind} lost {id}"));
+            assert!(
+                control.left() >= strip.left()
+                    && control.right() <= gpui::px(640. - 12.)
+                    && control.top() >= strip.bottom()
+                    && control.bottom() <= agent.top(),
+                "{kind} pushed {id} to {control:?}"
+            );
+        }
+    }
+}
+
 #[gpui::test]
 fn plan_all_fifteen_markers_remain_clickable_when_narrow(cx: &mut TestAppContext) {
     let (_, sender, cx) = setup(cx);

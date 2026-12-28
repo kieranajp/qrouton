@@ -92,7 +92,7 @@ impl Gallery {
                         .top_0()
                         .right_0()
                         .h(units(3.))
-                        .bg(rgb(0x11131d)),
+                        .bg(rgb(STRIP)),
                 )
             });
         let item = self.current();
@@ -344,18 +344,15 @@ impl Gallery {
                         })
                         .child(item.source),
                 )
-                .child(
-                    self.bind(
-                        Control::icon(
-                            "gallery-path",
-                            "Copy path",
-                            ActionIcon::Copy(copied(Op::Path)),
-                            None,
-                        )
-                        .size(KeySize::Small),
-                        Op::Path,
+                .child(self.bind(
+                    Control::icon(
+                        "gallery-path",
+                        "Copy path",
+                        ActionIcon::Copy(copied(Op::Path)),
+                        None,
                     ),
-                );
+                    Op::Path,
+                ));
             let small = self.inputs.width < 360.;
             let mut keys = row()
                 .flex_none()

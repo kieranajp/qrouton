@@ -7,7 +7,7 @@ pub(crate) use placement::Placement;
 use crate::{
     session::{Mode, Rpc, State},
     theme::*,
-    ui::{Button, Control},
+    ui::{Button, Control, KeySize},
     window::Workbench,
 };
 use gpui::{
@@ -474,7 +474,7 @@ impl Render for Setup {
         } else {
             strings::NEXT
         };
-        let button = Control::button("setup-next", next, Button::Primary);
+        let button = Control::button("setup-next", next, Button::Primary).size(KeySize::Form);
         let footer = row()
             .flex_none()
             .py(units(18.))
@@ -482,6 +482,7 @@ impl Render for Setup {
             .when(self.page > 0, |d| {
                 d.child(
                     Control::button("setup-back", strings::BACK, Button::Neutral)
+                        .size(KeySize::Form)
                         .on_activate(cx.listener(|this, _, _, cx| this.advance(true, cx))),
                 )
             })

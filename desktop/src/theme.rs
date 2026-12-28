@@ -6,10 +6,12 @@ use std::{
 };
 
 pub const WELL_DEEP: u32 = 0x0f111b;
+pub const STRIP: u32 = 0x11131d;
 pub const CHROME: u32 = 0x161925;
 pub const RAIL: u32 = 0x1d2031;
 pub const WELL: u32 = 0x181b28;
 pub const SHELL: u32 = 0x1d202f;
+pub const FOOTER: u32 = 0x1e2131;
 pub const PANEL: u32 = 0x26293c;
 pub const HOVER: u32 = 0x2f3247;
 pub const RAISED: u32 = 0x34384d;
@@ -36,6 +38,7 @@ pub const CRUMB_INKS: [u32; 8] = [
 ];
 pub const DIM: u32 = 0xa1a8c5;
 pub const QUIET: u32 = 0x8d93af;
+pub const MARK: u32 = 0x7b819b;
 pub const BLUE: u32 = 0x8aadf4;
 pub const ACCENT_TEXT: u32 = 0xa9c3f7;
 pub const ON_BLUE: u32 = 0x1b2238;
@@ -254,6 +257,7 @@ pub const KEY_GAP: f32 = 7.;
 pub const DIALOG_PAD: f32 = 22.;
 pub const DIALOG_TITLE: Metrics = Metrics(18., 24.);
 pub const KEY_SMALL: f32 = 24.;
+pub const KEY_FORM: f32 = 30.;
 pub const KEY_LARGE: f32 = 32.;
 pub const KEY_DEPTH: f32 = 3.;
 pub const STRONG_DEPTH: f32 = 5.;
@@ -285,7 +289,6 @@ pub const SELECTED: KeyStyle = KeyStyle {
     ..PRIMARY
 };
 pub const DANGER: KeyStyle = KeyStyle {
-    hover: 0x4a4e66,
     label: DANGER_ON_KEY,
     ..STANDARD
 };
@@ -312,6 +315,7 @@ pub const DIALOG_RADIUS: f32 = 10.;
 pub const SCRIM: u32 = 0x0c0d1280;
 pub const CONTROL_HEIGHT: f32 = 28.;
 pub const RADIUS: f32 = 3.;
+pub const DISABLED: f32 = 0.40;
 pub const GAP: f32 = 6.;
 pub const PAD: f32 = 8.;
 pub const COMPACT: f32 = 4.;
@@ -329,7 +333,10 @@ pub const TAB_HEIGHT: f32 = 38.;
 pub const TAB_INSET: f32 = 8.;
 pub const TAB_CONTROL_GAP: f32 = 10.;
 pub const TAB_GAP: f32 = 2.;
-pub const TAB_CAPTION_MAX: f32 = 144.;
+pub const TAB_PAD: f32 = 11.;
+pub const TAB_CLOSE: f32 = 17.;
+pub const TAB_CLOSE_GAP: f32 = 4.;
+pub const TAB_CAPTION_MAX: f32 = 147.;
 
 pub const BADGE_RADIUS: f32 = 1.;
 pub const ROW_NAME: Metrics = Metrics(14., 19.);
@@ -409,7 +416,7 @@ pub fn tab_header() -> Div {
         .flex_none()
         .h(units(TAB_HEIGHT + TAB_INSET))
         .pt(units(TAB_INSET))
-        .bg(rgb(0x11131d))
+        .bg(rgb(STRIP))
         .overflow_hidden()
         .child(
             gpui::canvas(
@@ -458,7 +465,7 @@ pub enum Icon {
     Todo,
     Plus,
     Down,
-    Previous,
+    Up,
     Next,
     Left,
     Right,
@@ -485,6 +492,9 @@ pub enum Icon {
     More,
 }
 pub fn icon(kind: Icon, color: u32) -> Svg {
+    icon_line(kind, color, 1.35)
+}
+pub fn icon_line(kind: Icon, color: u32, line: f32) -> Svg {
     let path = match kind {
         Icon::Profile => {
             "M8 8a2.7 2.7 0 100-5.4A2.7 2.7 0 008 8zM3 13.6c.5-2.4 2.4-3.6 5-3.6s4.5 1.2 5 3.6"
@@ -509,8 +519,8 @@ pub fn icon(kind: Icon, color: u32) -> Svg {
         Icon::Doc => "M3 2h6l4 4v8H3zM9 2v4h4",
         Icon::Todo => "M5 3H3v11h10V3h-2M5.5 2h5v3h-5zM6 8h4M6 11h4",
         Icon::Plus => "M8 3v10M3 8h10",
-        Icon::Previous => "M8 13V3M3.5 7.5 8 3l4.5 4.5",
         Icon::Next => "M8 3v10M3.5 8.5 8 13l4.5-4.5",
+        Icon::Up => "M4 10l4-4 4 4",
         Icon::Down => "M4 6l4 4 4-4",
         Icon::Left => "M10 4l-4 4 4 4",
         Icon::Right => "M6 4l4 4-4 4",
@@ -538,7 +548,7 @@ pub fn icon(kind: Icon, color: u32) -> Svg {
         Icon::Split => "M2 2.5h12v11H2zM8 2.5v11",
         Icon::More => "M3 8h.5M7.75 8h.5M12.5 8h.5",
     };
-    svg().data(format!(r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16" width="16" height="16"><path d="{path}" fill="none" stroke="white" stroke-width="1.35" stroke-linecap="round" stroke-linejoin="round"/></svg>"#).as_bytes()).size(units(ICON_SIZE)).flex_none().text_color(rgb(color))
+    svg().data(format!(r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16" width="16" height="16"><path d="{path}" fill="none" stroke="white" stroke-width="{line}" stroke-linecap="round" stroke-linejoin="round"/></svg>"#).as_bytes()).size(units(ICON_SIZE)).flex_none().text_color(rgb(color))
 }
 pub fn mark() -> Div {
     mark_at(ICON_SIZE)

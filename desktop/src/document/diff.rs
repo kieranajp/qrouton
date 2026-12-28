@@ -160,30 +160,30 @@ impl DocumentPane {
     pub(super) fn patch_footer(&self, id: &str, compact: bool) -> Div {
         let r = &self.workspace.readers[id];
         let action = |op| Intent::Patch(id.into(), r.source.doc.hash.clone(), op);
-        let mut footer = row()
-            .gap(units(KEY_GAP))
-            .flex_none()
-            .flex_wrap()
-            .bg(rgb(SHELL))
-            .px(units(if compact { 10. } else { READING_MARGIN }))
-            .py(units(10.));
+        let size = if compact {
+            ui::KeySize::Small
+        } else {
+            ui::KeySize::Standard
+        };
+        let mut keys = row().gap(units(KEY_GAP)).flex_wrap();
         if !r.raw {
             for (name, label, collapse) in [
                 ("expand-files", "Expand all", false),
                 ("collapse-files", "Collapse all", true),
             ] {
-                footer = footer.child(self.bind(
-                    Control::button(name, label, Button::Neutral).size(ui::KeySize::Small),
+                keys = keys.child(self.bind(
+                    Control::button(name, label, Button::Neutral).size(size),
                     action(Patch::All(collapse)),
                 ));
             }
         }
-        footer.child(div().flex_1()).child(ui::segmented(
+        let keys = keys.child(div().flex_1()).child(ui::segmented(
             "Files",
             "Raw patch",
             r.raw,
             |control, raw| self.bind(control, action(Patch::Raw(raw))),
-        ))
+        ));
+        footer::footer(compact, Vec::new(), keys)
     }
 }
 

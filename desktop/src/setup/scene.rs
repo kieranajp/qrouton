@@ -214,7 +214,7 @@ pub(super) fn stage(page: usize, started: Option<Instant>, window: &mut Window, 
         .relative()
         .flex_none()
         .overflow_hidden()
-        .bg(rgb(0x11131d));
+        .bg(rgb(STRIP));
     if page < 2 {
         return story(
             d.w_full().h(units(if page == 0 { 258. } else { 316. })),

@@ -877,36 +877,30 @@ impl DocumentPane {
                         .tooltip(move |_, cx| cx.new(|_| ui::Tooltip(name.clone().into())).into()),
                 )
                 .when(!path.is_empty(), |d| {
-                    d.child(
-                        self.bind(
-                            Control::icon(
-                                format!("copy-path-{id}"),
-                                if copied_path {
-                                    strings::COPIED
-                                } else {
-                                    "Copy path"
-                                },
-                                ActionIcon::Copy(copied_path),
-                                None,
-                            )
-                            .size(ui::KeySize::Small),
-                            Intent::CopyPath(id.to_owned(), path.to_owned()),
+                    d.child(self.bind(
+                        Control::icon(
+                            format!("copy-path-{id}"),
+                            if copied_path {
+                                strings::COPIED
+                            } else {
+                                "Copy path"
+                            },
+                            ActionIcon::Copy(copied_path),
+                            None,
                         ),
-                    )
+                        Intent::CopyPath(id.to_owned(), path.to_owned()),
+                    ))
                 })
                 .child(div().flex_1())
-                .child(
-                    self.bind(
-                        Control::icon(
-                            format!("find-{id}"),
-                            "Find in document",
-                            ActionIcon::Find,
-                            None,
-                        )
-                        .size(ui::KeySize::Toolbar),
-                        Intent::Find(id.to_owned()),
+                .child(self.bind(
+                    Control::icon(
+                        format!("find-{id}"),
+                        "Find in document",
+                        ActionIcon::Find,
+                        None,
                     ),
-                )
+                    Intent::Find(id.to_owned()),
+                ))
                 .when(copied, |d| {
                     d.child(
                         div()

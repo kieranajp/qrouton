@@ -30,7 +30,7 @@ impl Dialog {
         };
         let open = matches!(self.menu, Some(Menu::Owners));
         let key = ui::MenuKey::default();
-        let opener = dropdown("owners", caption.clone(), caption, open)
+        let opener = dropdown("owners", caption.clone(), small().child(caption), open)
             .track(&self.owners_focus)
             .menu_key(&key);
         let mut panel = column().min_w_0().child(if owners.is_empty() {
@@ -87,7 +87,7 @@ impl Dialog {
         let control = dropdown(
             format!("base-{target}"),
             strings::base_for(&target, base),
-            base.into(),
+            small().child(base.to_owned()),
             open,
         )
         .track(

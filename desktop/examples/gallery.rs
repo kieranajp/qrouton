@@ -110,6 +110,7 @@ impl Render for Gallery {
             ("New shell", ActionIcon::NewShell),
             ("App menu", ActionIcon::Menu),
             ("Close tab", ActionIcon::CloseTab),
+            ("Copy path", ActionIcon::Copy(false)),
             ("Find", ActionIcon::Find),
             ("Switch session", ActionIcon::Switch),
             ("Previous match", ActionIcon::Previous),
@@ -117,14 +118,7 @@ impl Render for Gallery {
             ("Close Find", ActionIcon::CloseFind),
         ] {
             icons = icons.child(activate(
-                {
-                    let control = Control::icon(format!("icon-{label}"), label, icon, None);
-                    if label == "Find" {
-                        control.size(KeySize::Toolbar)
-                    } else {
-                        control
-                    }
-                },
+                Control::icon(format!("icon-{label}"), label, icon, None),
                 label,
             ));
         }
@@ -359,8 +353,38 @@ impl Render for Gallery {
                     .child(ui::checkbox(ui::TaskState::Skipped)),
             )
             .child(
+                row().children(
+                    [
+                        ("Small", KeySize::Small),
+                        ("Standard", KeySize::Standard),
+                        ("Form", KeySize::Form),
+                        ("Large", KeySize::Large),
+                    ]
+                    .map(|(label, size)| {
+                        activate(
+                            Control::button(("size", size as usize), label, Button::Primary)
+                                .size(size),
+                            label,
+                        )
+                    }),
+                ),
+            )
+            .child(
                 row()
-                    .child(Control::button("disabled", "Save again", Button::Neutral).disabled())
+                    .children(
+                        [
+                            ("Next", Button::Primary),
+                            ("Keep it", Button::Strong),
+                            ("Save again", Button::Neutral),
+                            ("Clean up", Button::Danger),
+                            ("Accept", Button::Selected),
+                            ("Edit", Button::Editing),
+                        ]
+                        .map(|(label, strength)| {
+                            Control::button(("disabled", strength as usize), label, strength)
+                                .disabled()
+                        }),
+                    )
                     .child(ui::caption("No unsaved changes")),
             )
             .child(row().w(px(224.)).child(activate(
