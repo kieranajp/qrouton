@@ -124,19 +124,16 @@ impl Slides {
                     .tooltip(move |_, cx| cx.new(|_| ui::Tooltip(tip.clone().into())).into())
                     .child(short_path(&path)),
             )
-            .child(
-                self.inputs.controls.bind(
-                    Control::icon(
-                        "slides-path",
-                        if copied { strings::COPIED } else { "Copy path" },
-                        ActionIcon::Copy(copied),
-                        None,
-                    )
-                    .size(KeySize::Small),
-                    Intent::CopyPath(id, path),
-                    true,
+            .child(self.inputs.controls.bind(
+                Control::icon(
+                    "slides-path",
+                    if copied { strings::COPIED } else { "Copy path" },
+                    ActionIcon::Copy(copied),
+                    None,
                 ),
-            )
+                Intent::CopyPath(id, path),
+                true,
+            ))
     }
 
     fn footer(&self, inset: f32) -> Div {
