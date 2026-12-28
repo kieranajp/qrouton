@@ -253,6 +253,9 @@ agent_starts() {
 	done
 	[ -z "$(as find "$socket_directory" -name '*.env')" ] || fail "$1: a socket for the shell was left behind"
 }
+# The runner gives new accounts a .bash_profile, which keeps bash from reading
+# the .profile that Ubuntu has it take .bashrc from.
+as rm -f "$home/.bash_profile"
 printf 'echo noise\nexport QR_SHELL=bash\n' | as tee -a "$home/.bashrc" >/dev/null
 printf 'echo noise\nexport QR_SHELL=zsh\n' | as tee "$home/.zshrc" >/dev/null
 as mkdir -p "$home/.config/fish"
