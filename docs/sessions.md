@@ -158,13 +158,15 @@ path stays the same for that host name. Press Ctrl-C to let go.
 A process of its own holds each host’s `ssh`. Run `connect` again for the
 same host and it shares that sign-in. The process ends with the last
 `connect`. **While it runs, any program running as you can use the socket
-to reach the host**, without your password.
+to reach the host**, without your password. If that process is killed, its
+`ssh` can stay signed in until you next connect to the host.
 
 Everything `ssh` prints is passed on unchanged, and its questions are asked
 in your terminal. With no terminal it asks nothing, so use a key that needs
 no answer. After a lost connection it tries the same host again, up to 30
-seconds apart, and those attempts never ask either. It stops if a sign-in
-is refused.
+seconds apart, and those attempts never ask either. It stops if the sign-in
+or host key is refused, or if the versions can no longer talk. A `connect`
+that finds another one waiting at a prompt gives up after 30 seconds.
 
 `qrouton connect --check <host>` signs in, prints the host and its version
 and exits.

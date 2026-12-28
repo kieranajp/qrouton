@@ -93,7 +93,9 @@ func Serve(ctx context.Context, host, build string) error {
 		return err
 	}
 	defer status.Close()
-	remote.EndOrphan(ctx, host, files.Control)
+	if err := remote.EndOrphan(ctx, host, files.Control); err != nil {
+		return err
+	}
 	data, err := net.Listen("unix", files.Data)
 	if err != nil {
 		return err
@@ -210,7 +212,9 @@ func (s *server) handle(m *member, r Request) {
 	case Try:
 		s.wantAttempt(&try{member: m, ask: r.Ask})
 	case Cancel:
-		s.withdraw(m)
+		if s.withdraw(m) {
+			s.cancelled(m)
+		}
 	case Answer:
 		if s.asked != nil && s.asked.id == r.ID && s.asked.member == m {
 			s.asked.answer <- r.Text
@@ -248,12 +252,25 @@ func (s *server) giveUp(t *try) {
 	s.answer(t.member, busy.event(Stopped))
 }
 
-// withdraw ends the attempt that m asked for, or its place in the queue.
-func (s *server) withdraw(m *member) {
+// withdraw ends the attempt that m asked for, which then says so itself. It
+// reports whether that was still in the queue, and so has nothing to say it.
+func (s *server) withdraw(m *member) (queued bool) {
+	before := len(s.waiting)
 	s.waiting = slices.DeleteFunc(s.waiting, func(t *try) bool { return t.member == m })
 	if s.running != nil && s.running.member == m {
 		s.running.cancel()
 	}
+	return len(s.waiting) < before
+}
+
+// cancelled tells m that its attempt is over. A link that has been up goes on
+// retrying by itself.
+func (s *server) cancelled(m *member) {
+	if s.wasUp {
+		s.tell(m)
+		return
+	}
+	s.answer(m, Event{State: Stopped})
 }
 
 func (s *server) next() {
@@ -283,6 +300,10 @@ func (s *server) start(t *try) {
 }
 
 func (s *server) finish(a *attempt, shared *remote.Shared, build string, failed *failure, cancelled bool) {
+	if slices.ContainsFunc(s.waiting, func(t *try) bool { return t.member == a.member }) {
+		// It has asked again, and is owed only that outcome.
+		a.member = nil
+	}
 	if shared != nil && shared != s.shared {
 		go s.watch(shared)
 	}
@@ -300,7 +321,7 @@ func (s *server) finish(a *attempt, shared *remote.Shared, build string, failed 
 	switch {
 	case cancelled && !s.wasUp:
 		s.drop()
-		s.answer(a.member, Event{State: Stopped})
+		s.cancelled(a.member)
 		if len(s.waiting) == 0 {
 			s.set(Event{State: Stopped})
 		}

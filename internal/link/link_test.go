@@ -243,7 +243,7 @@ func TestAFirstAttemptThatFailsStops(t *testing.T) {
 	}
 }
 
-// Catches a lost link that is not mended, a refused retry that is repeated until
+// Catches a lost link that is not mended, a retry that asks, a refused retry that is repeated until
 // the host blocks the address, and a stopped link that cannot be tried again.
 func TestALostLinkIsRetriedUntilItIsRefused(t *testing.T) {
 	h := newHost(t)
@@ -258,9 +258,9 @@ func TestALostLinkIsRetriedUntilItIsRefused(t *testing.T) {
 	h.does(t, "signin", "")
 	until(t, holder, "the link to come back", is(Up))
 
-	h.does(t, "signin", "refuses")
+	h.does(t, "signin", "asks")
 	h.drop(t)
-	if e := until(t, holder, "the refusal", is(Stopped)); e.Reason != Refused || e.Tried {
+	if e := until(t, holder, "the refusal", func(e Event) bool { return e.State == Stopped || e.Kind == KindQuestion }); e.Reason != Refused || e.Tried {
 		t.Fatalf("a refused retry is %+v", e)
 	}
 	before := len(h.runs("signin"))
@@ -349,8 +349,8 @@ func TestTryingAnUpLinkAsksTheDaemonAgain(t *testing.T) {
 	}
 }
 
-// Catches a Try now that waits behind an attempt that can ask nobody, an
-// automatic attempt that asks, and a failure that ends the retries of others.
+// Catches a Try now that waits behind an attempt that can ask nobody, and a
+// failure that ends the retries of others.
 func TestTryNowReplacesAnAutomaticAttempt(t *testing.T) {
 	h := newHost(t)
 	holder := h.connected(t)
@@ -393,6 +393,28 @@ func TestEachHolderGetsItsOwnAttempt(t *testing.T) {
 	}
 	if runs := h.runs("signin"); len(runs) != 2 {
 		t.Fatalf("two holders made %d attempts", len(runs))
+	}
+}
+
+// Catches a window left waiting because it cancelled in the queue, or told that
+// its new attempt had failed when only the one it replaced had.
+func TestEveryTryHasOneOutcome(t *testing.T) {
+	h := newHost(t)
+	h.does(t, "signin", "asks")
+	person, other := h.join(t), h.join(t)
+	defer person.Close()
+	defer other.Close()
+	question := func(e Event) bool { return e.Kind == KindQuestion }
+	send(t, person, Request{Verb: Try, Ask: true})
+	first := until(t, person, "the question", question)
+	send(t, other, Request{Verb: Try})
+	send(t, other, Request{Verb: Cancel})
+	if e := until(t, other, "the end of the wait", tried); e.State != Stopped || e.Reason != "" {
+		t.Fatalf("a cancelled wait ends as %+v", e)
+	}
+	send(t, person, Request{Verb: Try, Ask: true})
+	if e := until(t, person, "the next question", func(e Event) bool { return e.Tried || question(e) }); e.Tried || e.ID == first.ID {
+		t.Fatalf("a replaced attempt is %+v", e)
 	}
 }
 

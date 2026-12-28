@@ -44,7 +44,11 @@ docker run --rm --platform linux/amd64 --network none \
 		test "$code" -eq 1
 		grep -q "executable file not found" /tmp/connect
 		test ! -s /tmp/out
-		rm -r /tmp/qrouton-sock
+		for _ in 1 2 3 4 5 6 7 8 9 10; do
+			ls /tmp/qrouton-sock/*/link-* >/dev/null 2>&1 || break
+			sleep 1
+		done
+		rmdir /tmp/qrouton-sock/* /tmp/qrouton-sock
 		test ! -e /tmp/qrouton-sock
 		qrouton possess
 		descriptor=/tmp/qrouton-sock/$(id -u)/active-workbench.json

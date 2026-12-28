@@ -520,7 +520,11 @@ type typist struct {
 
 func (f connector) typist(t *testing.T) *typist {
 	t.Helper()
-	cmd := f.command(farHost)
+	return startTyping(t, f.command(farHost))
+}
+
+func startTyping(t *testing.T, cmd *exec.Cmd) *typist {
+	t.Helper()
 	terminal, err := pty.Start(cmd)
 	if err != nil {
 		t.Fatal(err)
@@ -613,6 +617,30 @@ func TestConnectAsksAtTheTerminalAndKeepsTheAnswer(t *testing.T) {
 	<-u.ended
 }
 
+// Catches a passphrase echoed after Ctrl-Z and fg, when the shell has put the
+// terminal back to how it likes it.
+func TestConnectHidesTheAnswerAgainAfterASuspend(t *testing.T) {
+	needsSession(t)
+	f := newConnector(t)
+	if err := errors.Join(os.Remove(f.path("user")), os.Remove(f.path("user.pub"))); err != nil {
+		t.Fatal(err)
+	}
+	f.keygen(t, "user", rand.Text())
+	f.copyFile(t, "user.pub", "authorized", "")
+	u := startTyping(t, exec.Command("sh", "-c", `set -m; "$0" connect "$1"; stty echo; echo suspended; fg`, f.ports.bin, farHost))
+	const prompt = "Enter passphrase for key"
+	u.sees(t, prompt)
+	eventually(t, "the terminal to stop echoing", func() bool { return !echoes(t, u.terminal) })
+	u.types(t, "\x1a")
+	u.sees(t, "suspended")
+	eventually(t, "the question again", func() bool { return strings.Count(u.screen.String(), prompt) == 2 })
+	if echoes(t, u.terminal) {
+		t.Fatal("the answer would be shown")
+	}
+	u.types(t, "\x03")
+	<-u.ended
+}
+
 // Catches a connect in the background suspended by its own prompt, where no
 // kill would reach it.
 func TestConnectInTheBackgroundCanBeEnded(t *testing.T) {
@@ -629,7 +657,10 @@ func TestConnectInTheBackgroundCanBeEnded(t *testing.T) {
 	go func() { _, _ = io.Copy(io.Discard, terminal) }()
 	go func() { _ = shell.Wait(); close(ended) }()
 	t.Cleanup(func() { _ = shell.Process.Kill(); <-ended; _ = terminal.Close() })
-	eventually(t, "ssh", func() bool { return len(f.pids("sshs")) == 1 })
+	eventually(t, "ssh to be able to ask", func() bool {
+		asking, _ := filepath.Glob(filepath.Join(filepath.Dir(f.descriptor()), "*.ask"))
+		return len(asking) == 1 && len(f.pids("sshs")) == 1
+	})
 	time.Sleep(500 * time.Millisecond)
 	connect := f.pids("background")[0]
 	t.Cleanup(func() { _ = syscall.Kill(connect, syscall.SIGKILL) })
