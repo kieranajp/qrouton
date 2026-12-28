@@ -450,6 +450,22 @@ pub(crate) fn glide(
     })
 }
 
+/// How far something that began at `start` has travelled, fast then slow.
+pub(crate) fn eased(
+    start: std::time::Instant,
+    duration: f32,
+    power: i32,
+    window: &Window,
+    cx: &App,
+) -> f32 {
+    let t = start.elapsed().as_secs_f32() / duration;
+    if t >= 1. || cx.reduce_motion() {
+        return 1.;
+    }
+    window.request_animation_frame();
+    1. - (1. - t).powi(power)
+}
+
 /// Ends on exactly `to`, which rounding would otherwise miss.
 fn part_way(from: f32, to: f32, t: f32) -> f32 {
     if t < 1. { from + (to - from) * t } else { to }

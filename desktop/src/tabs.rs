@@ -32,6 +32,8 @@ pub(crate) enum Decision {
 pub(crate) struct Confirmation {
     pub action: Decision,
     pub keep: gpui::FocusHandle,
+    /// Holds every control in the dialog.
+    pub frame: gpui::FocusHandle,
     pub origin: Option<gpui::FocusHandle>,
     selection: u64,
 }
@@ -89,6 +91,7 @@ impl Workbench {
         }
         self.confirm = Some(Confirmation {
             keep: cx.focus_handle().tab_stop(true),
+            frame: cx.focus_handle(),
             origin: None,
             selection: self.view.selection,
             action,
@@ -859,7 +862,7 @@ impl Workbench {
                     safe: strings::CANCEL,
                 },
             };
-            return Some(cover.items_center().child(ui::confirmation(
+            let dialog = ui::confirmation(
                 prompt,
                 match &confirm.action {
                     Decision::Session(req) => req.warning(),
@@ -868,7 +871,13 @@ impl Workbench {
                 |action| self.bind_in(Layer::Confirm, action, Intent::Confirm, cx),
                 |keep| self.bind_in(Layer::Confirm, keep.track(&confirm.keep), Intent::Keep, cx),
                 self.view.scale(),
-            )));
+            )
+            .track_focus(&confirm.frame)
+            .on_any_mouse_down(|_, window, _| window.prevent_default());
+            return Some(cover.items_center().child(dialog));
+        }
+        if self.form_open() {
+            return None;
         }
         if let Some(model) = self.editor.switcher() {
             return Some(

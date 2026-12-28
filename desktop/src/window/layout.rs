@@ -97,7 +97,7 @@ impl Viewport {
         ICON_RAIL.max(self.native_inset)
     }
 
-    fn room(self, rail: f32) -> f32 {
+    pub(super) fn room(self, rail: f32) -> f32 {
         self.width - rail - WORK_RIGHT - DIVIDER
     }
 

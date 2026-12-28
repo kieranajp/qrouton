@@ -863,13 +863,13 @@ mod tests {
         assert_eq!(running(cx), (true, 1));
         root.update(cx, |w, cx| w.new_session(String::new(), cx));
         cx.run_until_parked();
-        assert!(root.read_with(cx, |w, _| w.showing_form()));
-        assert_eq!(running(cx), (false, 0));
+        assert!(root.read_with(cx, |w, _| w.form_open()));
+        assert_eq!(running(cx), (true, 1));
         // A restarted daemon closes the form.
         change(&root, cx, |v| {
             v.rpc.as_mut().unwrap().identity.instance = "restarted".into()
         });
-        assert!(!root.read_with(cx, |w, _| w.showing_form()));
+        assert!(!root.read_with(cx, |w, _| w.form_open()));
         assert_eq!(running(cx), (true, 1));
     }
 

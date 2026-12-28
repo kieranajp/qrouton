@@ -544,6 +544,41 @@ pub struct Commands {
     stop: watch::Sender<bool>,
 }
 
+/// What a window asked of the daemon, for tests that never run one.
+#[cfg(test)]
+pub(crate) struct Sent {
+    actions: mpsc::Receiver<Command>,
+    resize: Slots<watch::Sender<Resize>>,
+}
+
+#[cfg(test)]
+impl Sent {
+    pub fn new(commands: &mut Commands) -> Self {
+        let (sender, actions) = mpsc::channel(256);
+        commands.actions = sender;
+        Self {
+            actions,
+            resize: commands.resize.clone(),
+        }
+    }
+
+    pub fn take(&mut self) -> Vec<String> {
+        std::iter::from_fn(|| self.actions.try_recv().ok())
+            .map(|command| match command.action {
+                Action::Write(target, data) => format!("{} {}", target.id, data.escape_ascii()),
+                Action::Activate(target) => format!("{} activate", target.id),
+                Action::Mouse(target, _) => format!("{} mouse", target.id),
+                _ => "other".into(),
+            })
+            .collect()
+    }
+
+    pub fn sizes(&self) -> [Option<Size>; 2] {
+        [&self.resize.agent, &self.resize.shell]
+            .map(|slot| slot.borrow().as_ref().map(|(_, size)| *size))
+    }
+}
+
 impl Commands {
     pub fn send(&self, view: &View, action: Action) -> bool {
         // Hovering must leave room for keys and clicks.

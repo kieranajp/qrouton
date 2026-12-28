@@ -10,6 +10,7 @@ pub mod diagrams;
 pub mod document;
 mod documents;
 pub mod field;
+mod forms;
 mod frame;
 mod gallery;
 mod grid;

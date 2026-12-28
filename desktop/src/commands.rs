@@ -141,6 +141,7 @@ pub(crate) enum Layer {
     Workbench,
     Menu,
     Switcher,
+    Form,
     Confirm,
 }
 
@@ -307,6 +308,8 @@ impl Workbench {
     pub(crate) fn layer(&self) -> Layer {
         if self.confirm.is_some() {
             Layer::Confirm
+        } else if self.form_open() {
+            Layer::Form
         } else if self.popup.is_some() {
             Layer::Menu
         } else if self.editor.switcher().is_some() {
@@ -424,6 +427,11 @@ impl Workbench {
         } else {
             None
         };
+        let from = match layer {
+            Layer::Menu => self.menu_origin.clone(),
+            Layer::Confirm => self.confirm.as_ref().and_then(|d| d.origin.clone()),
+            _ => window.focused(cx).filter(|handle| handle != &self.focus),
+        };
         self.focus.focus(window, cx);
         self.navigating = false;
         if opens_menu {
@@ -432,6 +440,7 @@ impl Workbench {
             self.menu_scroll = Default::default();
         }
         self.run(intent, window, cx);
+        self.form_opened_from(from);
         if let Some(dialog) = &mut self.confirm {
             dialog.origin = origin;
             dialog.keep.focus(window, cx);
@@ -522,11 +531,13 @@ impl Workbench {
                 self.menu_point = None;
                 self.menu_scroll = Default::default();
             }
+            let from = window.focused(cx).filter(|handle| handle != &self.focus);
             if !matches!(command, Shortcut::CloseWindow | Shortcut::Quit) || !self.navigating {
                 self.focus.focus(window, cx);
             }
             self.navigating = false;
             self.run(intent, window, cx);
+            self.form_opened_from(from);
             if let Some(dialog) = &self.confirm {
                 dialog.keep.focus(window, cx);
             }
@@ -1555,10 +1566,22 @@ impl Workbench {
             if !self.field_blocked() {
                 self.blur_note(cx);
             }
-            if stroke.modifiers.shift {
-                window.focus_prev(cx)
-            } else {
-                window.focus_next(cx)
+            let start = window.focused(cx);
+            loop {
+                if stroke.modifiers.shift {
+                    window.focus_prev(cx)
+                } else {
+                    window.focus_next(cx)
+                }
+                // The controls of a form under a confirmation are still tab stops.
+                if self
+                    .confirm
+                    .as_ref()
+                    .is_none_or(|dialog| dialog.frame.contains_focused(window, cx))
+                    || window.focused(cx) == start
+                {
+                    break;
+                }
             }
             self.follow_submenu_focus(window, cx);
             self.navigating = !self.focus.is_focused(window);

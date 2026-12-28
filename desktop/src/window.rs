@@ -22,6 +22,7 @@ use std::{ops::Range, sync::Arc};
 use tokio::sync::watch;
 
 mod layout;
+use crate::forms::Behind;
 pub(crate) use layout::Divider;
 use layout::{COMPARISON, DIVIDER, Preferences, Viewport, WORK_RIGHT};
 
@@ -67,6 +68,7 @@ pub struct DrawCounts {
 pub struct Workbench {
     pub(crate) draws: Draws,
     pub(crate) assembly: crate::assembly::Assembly,
+    pub(crate) form_origin: Option<crate::forms::Origin>,
     pub(crate) dash: crate::dashboard::Motion,
     pub(crate) setup: Option<gpui::Entity<crate::setup::Setup>>,
     pub(crate) settings: Option<gpui::WindowHandle<crate::settings::Settings>>,
@@ -220,6 +222,7 @@ impl Workbench {
             #[cfg(target_os = "macos")]
             last_rem: px(0.),
             assembly: Default::default(),
+            form_origin: None,
             dash: Default::default(),
             setup: None,
             settings: None,
@@ -326,6 +329,9 @@ impl Workbench {
     }
     fn accept(&mut self, next: Arc<View>, connected: bool, cx: &mut Context<Self>) {
         let switched = self.view.chrome.slug != next.chrome.slug;
+        if switched && let Some(origin) = &mut self.form_origin {
+            origin.control = None;
+        }
         if switched && connected {
             let old = &self.view.chrome.slug;
             if !old.is_empty() {
@@ -595,7 +601,7 @@ impl Workbench {
             controls: self.controls(self.overview.read(cx).sink()),
             width: self.work_width(),
             copied: self.copied.as_ref().map(|(copied, _)| copied.clone()),
-            on_screen: !self.showing_form()
+            on_screen: !self.touring(cx)
                 && matches!(self.view.status, State::Connected)
                 && !self.view.chrome.slug.is_empty()
                 && self.view.selected_kind() == "overview",
@@ -697,12 +703,15 @@ impl Workbench {
             self.dismiss(cx);
         }
     }
-    pub(crate) fn form_open(&self) -> bool {
-        self.setup.is_some()
-            || self.assembly.visible() && matches!(self.view.status, State::Connected)
-    }
-    pub(crate) fn showing_form(&self) -> bool {
-        self.form_open() && self.confirm.is_none()
+    pub(crate) fn form_space(&self) -> crate::forms::Space {
+        let viewport = self.viewport();
+        let left = self.panes.layout(viewport).rail;
+        crate::forms::Space {
+            width: self.width,
+            height: self.height,
+            left,
+            right: left + viewport.room(left),
+        }
     }
     pub(crate) fn field_blocked(&self) -> bool {
         self.form_open()
@@ -1317,19 +1326,41 @@ impl Render for Workbench {
         }
         self.restore_window(window);
         self.push(true, cx);
-        if self.gallery_full.is_some() && !self.showing_form() {
+        self.hold_form(window, cx);
+        let form = if let Some(setup) = &self.setup {
+            Some(setup.clone().into_any_element())
+        } else if self.form_open() {
+            self.assembly.panel()
+        } else {
+            None
+        };
+        if self.touring(cx) {
             return root
-                .child(layout::fill(&self.gallery, window))
-                .children(self.modal(cx))
-                .children(self.popover(cx));
+                .children(form)
+                .children(self.frame.edges())
+                .children(self.modal(cx));
         }
-        if self.showing_form() {
-            let panel = if self.setup.is_some() {
-                self.setup_panel(window, cx)
-            } else {
-                self.assembly_overlay(window, cx)
-            };
-            return root.child(panel).children(self.frame.edges());
+        let covered = form.is_some();
+        let content = self.content(window, cx);
+        root.child(Behind {
+            content,
+            hidden: covered,
+        })
+        .children(form.map(|form| Behind {
+            content: div().id("form").absolute().inset_0().child(form),
+            hidden: self.confirm.is_some(),
+        }))
+        .when(covered, |root| root.children(self.frame.edges()))
+        .children(self.modal(cx))
+        .children(self.popover(cx))
+    }
+}
+impl Workbench {
+    /// The session, or whatever stands in for it, without the layers above.
+    fn content(&mut self, window: &mut Window, cx: &mut Context<Self>) -> gpui::Stateful<Div> {
+        let mut root = column().id("content").size_full();
+        if self.gallery_full.is_some() {
+            return root.child(layout::fill(&self.gallery, window));
         }
         let mut detail = column().flex_1().overflow_hidden();
         match &self.view.status {
@@ -1449,14 +1480,11 @@ impl Render for Workbench {
         if !self.composition.marked.is_empty() {
             root = root.child(div().px_3().child(self.composition.marked.clone()));
         }
-        root.children(self.frame.edges())
-            .children(
-                self.reader
-                    .read(cx)
-                    .expanded_diagram(self.width, self.height),
-            )
-            .children(self.modal(cx))
-            .children(self.popover(cx))
+        root.children(self.frame.edges()).children(
+            self.reader
+                .read(cx)
+                .expanded_diagram(self.width, self.height),
+        )
     }
 }
 impl EntityInputHandler for Workbench {
