@@ -1575,6 +1575,18 @@ impl Prompt {
     }
 }
 
+const REPOSITORY_ROW: f32 = 31.;
+
+/// Says how many agents a clean up will stop.
+pub(crate) fn still_working(agents: i32) -> Option<Div> {
+    let text = match agents {
+        ..=0 => return None,
+        1 => "1 agent is still working. It will be stopped.".to_owned(),
+        n => format!("{n} agents are still working. They will be stopped."),
+    };
+    Some(div().mt(units(10.)).text_color(rgb(TEXT)).child(text))
+}
+
 pub fn cleanup_status(check: Option<&Result<Vec<String>, String>>) -> Div {
     let area = column().mt(units(16.)).text_color(rgb(DIM));
     match check {
@@ -1592,21 +1604,35 @@ pub fn cleanup_status(check: Option<&Result<Vec<String>, String>>) -> Div {
             )
             .child(
                 column()
-                    .id("dirty-repositories")
                     .mt(units(8.))
-                    .py(units(5.))
+                    .py(units(2.))
                     .bg(rgb(WELL))
                     .rounded(units(2.))
-                    .max_h(units(124.))
-                    .overflow_y_scroll()
-                    .children(list.iter().map(|name| {
+                    .child(
+                        column()
+                            .id("dirty-repositories")
+                            // Half a row shows that a longer list scrolls.
+                            .max_h(units(4.5 * REPOSITORY_ROW))
+                            .overflow_y_scroll()
+                            .children(list.iter().map(|name| {
+                                CODE.apply(mono(row()))
+                                    .flex_none()
+                                    .h(units(REPOSITORY_ROW))
+                                    .px(units(12.))
+                                    .text_color(rgb(TEXT))
+                                    .child(div().min_w_0().truncate().child(name.clone()))
+                            })),
+                    )
+                    .child(
                         div()
-                            .px(units(12.))
-                            .py(units(4.))
-                            .text_color(rgb(TEXT))
-                            .flex_none()
-                            .child(name.clone())
-                    })),
+                            .absolute()
+                            .top_0()
+                            .left_0()
+                            .right_0()
+                            .h(units(2.))
+                            .rounded_t(units(2.))
+                            .bg(rgb(STRIP)),
+                    ),
             ),
     }
 }
@@ -1640,8 +1666,8 @@ pub fn confirmation(
         .children(warning)
         .child(
             row()
-                .mt(units(GROUP_GAP))
-                .gap(units(MAIN_GAP))
+                .mt(units(20.))
+                .gap(units(8.))
                 .justify_end()
                 .flex_wrap()
                 .child(confirm(Control::button(id, action, Button::Danger)))
@@ -1966,6 +1992,25 @@ impl Edge {
             ],
         }
     }
+}
+
+/// Lifts a panel into place as it opens.
+pub(crate) fn rise<E: Styled + IntoElement + 'static>(panel: E, cx: &App) -> gpui::AnyElement {
+    if cx.reduce_motion() {
+        return panel.into_any_element();
+    }
+    use gpui::AnimationExt;
+    panel
+        .with_animation(
+            "rise",
+            gpui::Animation::new(std::time::Duration::from_millis(220)),
+            |el, t| {
+                el.opacity(1. - (1. - t).powi(4))
+                    .relative()
+                    .top(units(5. * (1. - t).powi(4)))
+            },
+        )
+        .into_any_element()
 }
 
 pub(crate) fn dialog(

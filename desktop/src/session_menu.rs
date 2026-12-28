@@ -35,7 +35,7 @@ impl Request {
         let (action, detail) = match self.operation {
             Operation::Clean => (
                 "Clean up",
-                "Stops the agent and deletes its worktrees and session files. Commits, branches and documents stay.",
+                "Its worktrees and session files will be deleted. Commits, branches and documents stay.",
             ),
             Operation::Profile(_) => (
                 "Switch account",
@@ -69,9 +69,25 @@ impl Request {
         }
     }
 
-    pub fn warning(&self) -> Option<Div> {
-        (self.operation == Operation::Clean).then(|| ui::cleanup_status(self.check.as_ref()))
+    pub fn warning(&self, session: &v1::SessionRow) -> Option<Div> {
+        (self.operation == Operation::Clean).then(|| {
+            column()
+                .children(ui::still_working(working(session.summary.as_ref())))
+                .child(ui::cleanup_status(self.check.as_ref()))
+        })
     }
+}
+
+/// Agents at work in a session. The main agent counts as active even at its prompt.
+fn working(summary: Option<&v1::AgentSummary>) -> i32 {
+    let Some(summary) = summary.filter(|summary| summary.running) else {
+        return 0;
+    };
+    let main = matches!(
+        summary.state.as_str(),
+        "" | "working" | "waiting_agents" | "needs_you"
+    );
+    (summary.active - 1).max(0) + i32::from(main)
 }
 
 impl Rpc {
@@ -371,6 +387,32 @@ mod tests {
     };
     use gpui::TestAppContext;
     use std::{path::PathBuf, sync::Arc};
+    // Catches an agent waiting at its prompt being called busy.
+    #[test]
+    fn clean_up_counts_only_agents_that_are_working() {
+        for (running, state, active, expected) in [
+            (true, "working", 1, 1),
+            (true, "needs_you", 1, 1),
+            (true, "waiting_agents", 3, 3),
+            (true, "", 1, 1),
+            (true, "your_turn", 1, 0),
+            (true, "idle", 1, 0),
+            (true, "waiting", 1, 0),
+            (true, "idle", 3, 2),
+            (true, "failed", 0, 0),
+            (false, "working", 2, 0),
+        ] {
+            let summary = v1::AgentSummary {
+                running,
+                state: state.into(),
+                active,
+                ..Default::default()
+            };
+            assert_eq!(working(Some(&summary)), expected, "{state} {active}");
+        }
+        assert_eq!(working(None), 0);
+    }
+
     #[gpui::test]
     fn cleanup_blocks_typing_and_targets_the_original_slug_until_it_disappears(
         cx: &mut TestAppContext,

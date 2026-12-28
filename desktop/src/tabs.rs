@@ -825,16 +825,12 @@ impl Workbench {
             }),
         );
         if let Some(confirm) = &self.confirm {
+            let session = |slug: &str| {
+                let mut sessions = self.view.chrome.sessions.iter();
+                sessions.find(|row| row.slug == slug)
+            };
             let prompt = match &confirm.action {
-                Decision::Session(req) => req.prompt(
-                    &self
-                        .view
-                        .chrome
-                        .sessions
-                        .iter()
-                        .find(|row| row.slug == req.slug)?
-                        .name,
-                ),
+                Decision::Session(req) => req.prompt(&session(&req.slug)?.name),
                 Decision::Stop { id, .. } => {
                     let tab = self.view.surfaces.tabs.iter().find(|t| &t.id == id)?;
                     ui::Prompt::stop(&tab.label)
@@ -865,7 +861,7 @@ impl Workbench {
             let dialog = ui::confirmation(
                 prompt,
                 match &confirm.action {
-                    Decision::Session(req) => req.warning(),
+                    Decision::Session(req) => req.warning(session(&req.slug)?),
                     _ => None,
                 },
                 |action| self.bind_in(Layer::Confirm, action, Intent::Confirm, cx),
@@ -874,7 +870,7 @@ impl Workbench {
             )
             .track_focus(&confirm.frame)
             .on_any_mouse_down(|_, window, _| window.prevent_default());
-            return Some(cover.items_center().child(dialog));
+            return Some(cover.items_center().child(ui::rise(dialog, cx)));
         }
         if self.form_open() {
             return None;

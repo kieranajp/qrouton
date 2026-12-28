@@ -73,7 +73,13 @@ fn capture<V: Render + 'static>(
         }
     };
     settle(&mut cx);
-    if let Some(Pointer { x, y, pressed }) = pointer {
+    if let Some(Pointer {
+        x,
+        y,
+        pressed,
+        wheel,
+    }) = pointer
+    {
         let position = gpui::point(px(x), px(y));
         let hover = MouseMoveEvent {
             position,
@@ -88,6 +94,14 @@ fn capture<V: Render + 'static>(
             window.dispatch_event(PlatformInput::MouseMove(hover), cx);
             if pressed {
                 window.dispatch_event(PlatformInput::MouseDown(press), cx);
+            }
+            if wheel != 0. {
+                let turn = gpui::ScrollEvent {
+                    position,
+                    delta: gpui::ScrollDelta::Pixels(gpui::point(px(0.), px(wheel))),
+                    ..Default::default()
+                };
+                window.dispatch_event(PlatformInput::Scroll(turn), cx);
             }
         })
         .unwrap();
@@ -108,6 +122,7 @@ struct Pointer {
     x: f32,
     y: f32,
     pressed: bool,
+    wheel: f32,
 }
 
 fn window(
@@ -126,7 +141,12 @@ fn held(
     prepare: impl Fn(&mut Workbench, &mut Window, &mut Context<Workbench>),
 ) {
     for (state, pressed) in [("hover", false), ("press", true)] {
-        let pointer = Pointer { x, y, pressed };
+        let pointer = Pointer {
+            x,
+            y,
+            pressed,
+            wheel: 0.,
+        };
         let name = format!("{state}-{name}");
         draw(&name, &SIZES[1..2], Some(pointer), &view, &prepare);
     }
@@ -670,12 +690,9 @@ fn clean_up() {
         view.chrome.sessions[3].name = "Settle ledger rounding".into();
         view
     };
-    let many = (1..=12).map(|n| format!("ledger-service-{n}")).collect();
-    for (name, repos) in [
-        ("clean-up", vec!["webhooks".into(), "provider-sdk".into()]),
-        ("clean-up-many", many),
-    ] {
-        window(name, view, |this, _, cx| {
+    let many = || (1..=12).map(|n| format!("ledger-service-{n}")).collect();
+    let ask = |repos: Vec<String>| {
+        move |this: &mut Workbench, _: &mut Window, cx: &mut Context<Workbench>| {
             this.confirm_action(
                 Decision::Session(Request {
                     slug: "webhook-retries".into(),
@@ -684,8 +701,27 @@ fn clean_up() {
                 }),
                 cx,
             )
-        });
-    }
+        }
+    };
+    window(
+        "clean-up",
+        view,
+        ask(vec!["webhooks".into(), "provider-sdk".into()]),
+    );
+    window("clean-up-many", view, ask(many()));
+    let wheel = Pointer {
+        x: 720.,
+        y: 460.,
+        pressed: false,
+        wheel: -100.,
+    };
+    draw(
+        "clean-up-scrolled",
+        &SIZES[1..2],
+        Some(wheel),
+        view,
+        ask(many()),
+    );
 }
 
 #[test]

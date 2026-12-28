@@ -356,7 +356,6 @@ pub const NAV_GAP: f32 = 10.;
 pub const COUNT_GAP: f32 = 3.;
 pub const HEADER: f32 = 50.;
 pub const AGENT_MARGIN: f32 = 20.;
-pub const GROUP_GAP: f32 = 22.;
 pub const MAIN_GAP: f32 = 9.;
 pub const TAB_HEIGHT: f32 = 38.;
 
