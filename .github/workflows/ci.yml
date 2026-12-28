@@ -246,9 +246,6 @@ jobs:
   macos:
     if: github.event_name != 'workflow_dispatch'
     runs-on: macos-latest
-    env:
-      # Signing in to macOS's sshd takes root, which the runner's sudo gives.
-      QROUTON_TEST_SUDO_SSHD: '1'
     steps:
       - uses: actions/checkout@v7
         with:
@@ -262,6 +259,4 @@ jobs:
           cache: npm
           cache-dependency-path: internal/desktop/frontend/package-lock.json
       - run: make front
-      - run: go test -skip '^(TestARemote|TestShared|TestSigningIn)' ./...
-      # Apart from the rest, because these time a connection.
-      - run: go test -count=1 -v -run '^(TestARemote|TestShared|TestSigningIn)' . ./internal/desktop
+      - run: go test ./...
