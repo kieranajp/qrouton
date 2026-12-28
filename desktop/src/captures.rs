@@ -578,6 +578,47 @@ fn dashboard() {
     window("dashboard-states", dashboard_states, |_, _, _| ());
 }
 
+/// Unread, Needs you and Your turn on plain, tinted and selected rows.
+#[test]
+#[ignore]
+fn attention() {
+    for (chosen, slug) in [
+        ("unread", "unread-2"),
+        ("needs", "needs-you-2"),
+        ("turn", "your-turn-2"),
+    ] {
+        let view = || {
+            let mut view = overview_view();
+            view.chrome.slug = slug.into();
+            view.chrome.sessions = [("", 1), ("star", 2), ("ask", 3)]
+                .into_iter()
+                .flat_map(|(sticker, n)| {
+                    [
+                        ("Unread", "your_turn", "unread"),
+                        ("Needs you", "needs_you", ""),
+                        ("Your turn", "your_turn", ""),
+                    ]
+                    .map(|(name, state, attention)| {
+                        let name = format!("{name} {n}");
+                        let mut row = session(&name, &["infra"], sticker, (state, 1), 5, (2, 1));
+                        row.summary.as_mut().unwrap().attention = attention.into();
+                        row
+                    })
+                })
+                .collect();
+            view
+        };
+        let sizes = [(1440., 874., 100), (640., 874., 100), (1440., 874., 150)];
+        draw(
+            &format!("attention-{chosen}"),
+            &sizes,
+            None,
+            view,
+            |_, _, _| (),
+        );
+    }
+}
+
 const LONG_QUESTION: &str = "Should the retry worker keep the refund key across a restart, or ask the provider for a new one each time and reconcile the two afterwards?";
 
 fn pull_states() -> Vec<v1::GitHubPullRequest> {

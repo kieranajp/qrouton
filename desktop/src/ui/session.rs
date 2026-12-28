@@ -570,25 +570,21 @@ impl SessionContent {
             } else if narrow {
                 facts = facts.ml(units(-TILE - NAV_GAP));
             }
-            let mut status = div().min_w_0().flex_1().truncate();
+            let mut status = div()
+                .min_w_0()
+                .flex_1()
+                .truncate()
+                .text_color(rgb(row_ink(tone)));
             match tone {
                 Tone::Unread => {
                     facts = facts.child(unread_square());
-                    status = status
-                        .text_color(rgb(BRIGHT))
-                        .font_weight(FontWeight::SEMIBOLD);
+                    status = status.font_weight(FontWeight::SEMIBOLD);
                 }
-                Tone::Warning => {
-                    status = status.text_color(rgb(GOLD)).font_weight(FontWeight::MEDIUM)
-                }
-                Tone::YourTurn => {
-                    status = status.text_color(rgb(BRIGHT)).font_weight(FontWeight::BOLD)
-                }
+                Tone::Warning => status = status.font_weight(FontWeight::MEDIUM),
+                Tone::YourTurn => status = status.font_weight(FontWeight::BOLD),
                 Tone::Working => {
                     facts = facts.child(self.pulse.square());
-                    status = status.text_color(rgb(BRIGHT));
                 }
-                Tone::Failure => status = status.text_color(rgb(DANGER_ON_KEY)),
                 _ => {}
             }
             facts = facts.child(if triangle {
@@ -718,8 +714,22 @@ fn repository_label(session: &SessionRow, label: &str) -> SharedString {
     }
 }
 
+/// The colour of a live row’s status words.
+fn row_ink(tone: Tone) -> u32 {
+    match tone {
+        Tone::Unread | Tone::Warning => GOLD,
+        Tone::YourTurn | Tone::Working => BRIGHT,
+        Tone::Failure => DANGER_ON_KEY,
+        Tone::Quiet | Tone::Idle | Tone::Success => DIM,
+    }
+}
+
 fn unread_square() -> Div {
-    div().flex_none().size(units(7.)).bg(rgb(BRIGHT))
+    div()
+        .debug_selector(|| "unread".into())
+        .flex_none()
+        .size(units(7.))
+        .bg(rgb(GOLD))
 }
 
 struct RowState<'a> {
@@ -949,6 +959,14 @@ mod tests {
         ] {
             assert_eq!(Crumb::new(slug).ink, ink, "{slug}");
         }
+    }
+
+    /// Catches Unread fading back into the row, or Your turn borrowing its colour.
+    #[test]
+    fn unread_words_ask_for_attention_and_your_turn_does_not() {
+        assert_eq!(row_ink(Tone::Unread), GOLD);
+        assert_eq!(row_ink(Tone::Warning), GOLD);
+        assert_eq!(row_ink(Tone::YourTurn), BRIGHT);
     }
 
     /// Catches a Dashboard heading losing its sticker’s colour, or gaining one without a sticker.

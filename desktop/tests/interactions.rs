@@ -1347,6 +1347,40 @@ fn hiding_a_comparison_cancels_preedit_without_redirecting_it_to_the_provider(
     assert_eq!(root.read_with(cx, |w, _| w.address()), origin);
 }
 
+/// Catches the unread square losing its butter, in the full rail or the collapsed one.
+#[gpui::test]
+fn the_unread_square_is_butter_in_both_rails(cx: &mut TestAppContext) {
+    use qrouton_rpc::v1::AgentSummary;
+    let (_, sender, cx) = setup(cx);
+    sender.send_modify(|view| {
+        view.chrome.sessions[0].summary = Some(AgentSummary {
+            running: true,
+            attention: "unread".into(),
+            state: "your_turn".into(),
+            ..Default::default()
+        });
+    });
+    let butter = gpui::Hsla::from(gpui::rgb(0xeed49f));
+    let lefts =
+        [1440., 640.].map(|width| {
+            cx.simulate_resize(gpui::size(gpui::px(width), gpui::px(874.)));
+            cx.run_until_parked();
+            cx.update(|window, cx| window.draw(cx).clear(cx));
+            let square = cx.debug_bounds("unread").unwrap();
+            let (quads, scale) =
+                cx.update(|window, _| (window.painted_quads(), window.scale_factor()));
+            assert!(
+                quads
+                    .iter()
+                    .any(|q| q.background.as_solid() == Some(butter)
+                        && q.bounds == square.scale(scale)),
+                "no butter square at {width} wide"
+            );
+            square.left()
+        });
+    assert_ne!(lefts[0], lefts[1], "both widths drew the same rail");
+}
+
 #[gpui::test]
 fn rail_tile_and_switcher_follow_the_same_session_attention_until_the_daemon_clears_it(
     cx: &mut TestAppContext,

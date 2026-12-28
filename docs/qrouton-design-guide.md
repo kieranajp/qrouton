@@ -134,7 +134,7 @@ Qrouton is dense where you scan and open where you read. The tab strip, dashboar
 
 ## Attention across the whole window
 
-“Needs you” is the only thing allowed to interrupt from another part of the window. It shows as butter text on the session’s row, as a block in the dashboard’s Waiting for you column, and as an optional chime. Everything else waits until you look at it. There is no louder level above it. Agents would overuse one, and people would learn to ignore the sidebar.
+“Needs you” and “Unread” are the only things allowed to interrupt from another part of the window. Both show as butter text on the session’s row. “Needs you” comes first, and adds a butter block in the dashboard’s Waiting for you column, a `!` in the narrow sidebar and an optional chime. Everything else waits until you look at it. There is no louder level above it. Agents would overuse one, and people would learn to ignore the sidebar.
 
 
 ---
@@ -518,7 +518,7 @@ The most important one to share, because it carries the most state: name, repos,
 | Session switcher | The full row, always three lines, in a wider list. Keyboard highlight looks like selection |
 | Dashboard, pull request groups | Heading form: one line, 24 px crumb, name at 14 px, same tint and sticker |
 | Dashboard, waiting and to-dos | Compact form: 24 to 28 px crumb and name only |
-| Narrow sidebar | Tile form: the crumb with its sticker. A butter `!` when it needs you, a small bright square when it is unread |
+| Narrow sidebar | Tile form: the crumb with its sticker. A butter `!` when it needs you, a small butter square when it is unread |
 
 - Build the crumb, sticker and status text as parts, and the four forms as arrangements of them. A colour or wording change then happens once.
 - A **live** session has three lines: name, repo, status. An **idle** one has two, with the repo and its age on the second, and its crumb at half strength. Live sessions stand out and a long list stays short.
@@ -761,12 +761,12 @@ When the desktop asks for less motion, show every end state straight away, inclu
 | State | Row | Elsewhere | Sound |
 |---|---|---|---|
 | Needs you | “Needs you” in butter, 500 weight | Block on the dashboard | A chime, if switched on, and never for the session you’re looking at |
-| Unread | A brighter name, and “Unread” in bright text with a small white square | The same on the dashboard | None |
+| Unread | A brighter name, and “Unread” in butter with a small butter square | “Unread” on the dashboard, not in butter | None |
 | Working | “Working” or the number of agents, with a pulsing teal square | The stage’s square fades slowly | None |
 | Failed test or agent | Normal | Red tab in that session | None |
 | Idle | Two lines, the age beside the repo, the crumb at half strength | None | None |
 
-Unread means an agent finished and you haven’t looked yet. It clears when you open the session. It has no colour, because nothing is waiting: it is brighter than its neighbours and that’s all. If a session both needs you and is unread, show only Needs you.
+Unread means an agent finished and you haven’t looked yet. It clears when you open the session. It is butter in the sidebar so that you don’t miss it. If a session both needs you and is unread, show only Needs you.
 
 A new kind of interruption needs a very good reason. Agents will use any channel they are given until it means nothing.
 
