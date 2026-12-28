@@ -366,9 +366,9 @@ func presented(t *testing.T, spec launch.WorkbenchSpec) (*daemon, func(workbench
 	ctx, cancel := context.WithCancel(t.Context())
 	done := make(chan error, 1)
 	go func() {
-		done <- d.serve(ctx, opts, func(socket string) error {
+		done <- d.serve(ctx, opts, func(socket string, first func() error) error {
 			defer close(ready)
-			return workbench.Publish(socket)
+			return workbench.Claim(socket, first)
 		}, workbench.Restore)
 	}()
 	t.Cleanup(func() {
@@ -610,7 +610,7 @@ func TestTheDaemonKeepsItsDescriptorPublished(t *testing.T) {
 	d.restoreEvery = time.Millisecond
 	ctx, cancel := context.WithCancel(t.Context())
 	restored := make(chan string, 1)
-	err := d.serve(ctx, core.Options{Root: cfg.Root, Config: cfg, Launcher: d.ports}, func(string) error { return nil }, func(socket string) error {
+	err := d.serve(ctx, core.Options{Root: cfg.Root, Config: cfg, Launcher: d.ports}, func(string, func() error) error { return nil }, func(socket string) error {
 		select {
 		case restored <- socket:
 		default:

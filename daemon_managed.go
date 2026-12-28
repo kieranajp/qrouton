@@ -115,7 +115,7 @@ func managedDaemon() error {
 	d.adopt(shellenv.WithoutSystemd(os.Environ()))
 	environ.Install(looking, d.ports.shellEnvironment)
 	defer workbench.Unpublish(socket)
-	err = d.serve(ctx, d.options(d.ports), func(socket string) error { return publishManaged(socket, notify) }, workbench.RestoreManaged)
+	err = d.serve(ctx, d.options(d.ports), func(socket string, first func() error) error { return publishManaged(socket, notify, first) }, workbench.RestoreManaged)
 	switch {
 	case errors.Is(err, workbench.ErrDaemonServing):
 		return &exitError{service.ExitServing, err}
@@ -151,8 +151,8 @@ func markTerminated(socket string) {
 
 // publishManaged tells systemd the daemon is ready once both its sockets are
 // known to answer. A launcher tidying up can remove one as it is being bound.
-func publishManaged(socket, notify string) error {
-	if err := workbench.PublishManaged(socket); err != nil {
+func publishManaged(socket, notify string, first func() error) error {
+	if err := workbench.ClaimManaged(socket, first); err != nil {
 		return err
 	}
 	if !workbench.Answered(socket) || !workbench.Answered(workbench.GRPCPath(socket)) {

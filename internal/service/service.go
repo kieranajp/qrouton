@@ -14,6 +14,7 @@ var (
 	ErrSlow        = errors.New("systemd did not answer in time")
 	ErrMasked      = errors.New("the qrouton service is masked; run systemctl --user unmask qrouton.service first")
 	ErrForeign     = errors.New("qrouton.service was not written by qrouton, so it is left alone; move it aside first")
+	ErrLinked      = errors.New("~/.config/systemd/user/qrouton.service is a symbolic link, so it is left alone; move it aside first")
 	ErrPath        = errors.New("systemd cannot run a program or use a folder whose path is relative or holds a quote, a backslash or a control character")
 	ErrEnvironment = errors.New("systemd's environment could not be read")
 	ErrNotLoaded   = errors.New("systemd did not load the qrouton service that was written")
@@ -42,6 +43,9 @@ const (
 type State struct {
 	Manager bool
 	Owner   Owner
+	// Linked is a unit file that is a symbolic link. Replacing it would undo
+	// somebody's arrangement, so it is foreign whatever it leads to.
+	Linked  bool
 	Enabled bool
 	Masked  bool
 

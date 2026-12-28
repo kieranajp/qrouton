@@ -55,6 +55,22 @@ func (s *systemd) write(t *testing.T, body string) {
 	}
 }
 
+func (s *systemd) link(t *testing.T, target string) {
+	t.Helper()
+	if err := errors.Join(os.MkdirAll(filepath.Dir(s.unit), 0o755), os.Symlink(target, s.unit)); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func elsewhere(t *testing.T, body string) string {
+	t.Helper()
+	path := filepath.Join(t.TempDir(), unitName)
+	if err := os.WriteFile(path, []byte(body), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	return path
+}
+
 func (s *systemd) verbs(t *testing.T) (verbs []string) {
 	t.Helper()
 	body, err := os.ReadFile(s.calls)
@@ -204,8 +220,8 @@ func TestStatesAreRead(t *testing.T) {
 	}
 }
 
-// Catches enabling that overwrites or enables a unit somebody else wrote or
-// masked, and disabling that touches one.
+// Catches enabling that overwrites or enables a unit somebody else wrote,
+// masked or linked, and disabling that touches one.
 func TestAUnitQroutonDidNotWriteIsLeftAlone(t *testing.T) {
 	const theirs = "[Service]\nExecStart=/bin/true\n"
 	for name, tc := range map[string]struct {
@@ -217,19 +233,34 @@ func TestAUnitQroutonDidNotWriteIsLeftAlone(t *testing.T) {
 			s.show(t, "LoadState=loaded", "FragmentPath="+s.unit)
 		}},
 		"not yet read by systemd": {want: ErrForeign, lay: func(t *testing.T, s *systemd) { s.write(t, theirs) }},
+		"a link that leads nowhere": {want: ErrLinked, lay: func(t *testing.T, s *systemd) {
+			s.link(t, filepath.Join(t.TempDir(), "unmounted", unitName))
+		}},
+		"a link to their unit": {want: ErrLinked, lay: func(t *testing.T, s *systemd) {
+			s.link(t, elsewhere(t, theirs))
+			s.show(t, "LoadState=loaded", "FragmentPath="+s.unit)
+		}},
+		"a link to a unit qrouton wrote": {want: ErrLinked, lay: func(t *testing.T, s *systemd) {
+			body, err := unit{binary: "/usr/bin/qrouton"}.render()
+			if err != nil {
+				t.Fatal(err)
+			}
+			target := elsewhere(t, body)
+			s.link(t, target)
+			s.show(t, "LoadState=loaded", "UnitFileState=linked", "FragmentPath="+target)
+		}},
 		"masked": {want: ErrMasked, lay: func(t *testing.T, s *systemd) {
 			s.show(t, "LoadState=masked", "UnitFileState=masked", "FragmentPath="+s.unit)
 		}},
 		"masked but not yet read": {want: ErrMasked, lay: func(t *testing.T, s *systemd) {
-			if err := errors.Join(os.MkdirAll(filepath.Dir(s.unit), 0o755), os.Symlink(os.DevNull, s.unit)); err != nil {
-				t.Fatal(err)
-			}
+			s.link(t, os.DevNull)
 		}},
 	} {
 		t.Run(name, func(t *testing.T) {
 			fake := newSystemd(t)
 			tc.lay(t, fake)
 			before, _ := os.ReadFile(fake.unit)
+			link, _ := os.Readlink(fake.unit)
 			if err := Enable(t.Context(), "/usr/bin/qrouton"); !errors.Is(err, tc.want) {
 				t.Fatalf("enabling = %v, want %v", err, tc.want)
 			}
@@ -238,6 +269,12 @@ func TestAUnitQroutonDidNotWriteIsLeftAlone(t *testing.T) {
 			}
 			if after, _ := os.ReadFile(fake.unit); string(after) != string(before) {
 				t.Fatalf("the unit became\n%s", after)
+			}
+			if after, _ := os.Readlink(fake.unit); after != link {
+				t.Fatalf("the link to %q now leads to %q", link, after)
+			}
+			if s, err := Query(t.Context()); err != nil || s.Ours() || s.Linked != errors.Is(tc.want, ErrLinked) || s.Masked != errors.Is(tc.want, ErrMasked) {
+				t.Fatalf("the unit is read as %+v, %v", s, err)
 			}
 			if verbs := fake.verbs(t); len(verbs) != 0 {
 				t.Fatalf("systemd was told to %v", verbs)

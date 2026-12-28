@@ -57,18 +57,34 @@ func Query(ctx context.Context) (State, error) {
 	default:
 		s.Signal = status
 	}
-	if path := found["FragmentPath"]; path != "" && !s.Masked {
-		if err := s.readUnit(path); err != nil {
-			return State{}, err
-		}
+	if s.Masked {
+		return s, nil
+	}
+	if err := s.readUnit(found["FragmentPath"]); err != nil {
+		return State{}, err
 	}
 	return s, nil
 }
 
+// readUnit settles who wrote the unit that systemd loaded from path. systemd says
+// nothing of a link that leads nowhere, or of a mask or link it has yet to read.
 func (s *State) readUnit(path string) error {
 	own, err := unitPath()
 	if err != nil {
 		return err
+	}
+	switch entry, err := entryAt(own); {
+	case err != nil:
+		return err
+	case entry == entryMask:
+		s.Masked = true
+		return nil
+	case entry == entryLink:
+		s.Owner, s.Linked = OwnerForeign, true
+		return nil
+	}
+	if path == "" {
+		return nil
 	}
 	body, err := os.ReadFile(path)
 	if errors.Is(err, fs.ErrNotExist) && path == own {
@@ -83,6 +99,32 @@ func (s *State) readUnit(path string) error {
 		}
 	}
 	return nil
+}
+
+type entry int
+
+const (
+	entryNone entry = iota
+	entryFile
+	entryLink
+	entryMask
+)
+
+// entryAt looks at the unit's own name, and never at what a link there leads to.
+func entryAt(path string) (entry, error) {
+	info, err := os.Lstat(path)
+	switch {
+	case errors.Is(err, fs.ErrNotExist):
+		return entryNone, nil
+	case err != nil:
+		return entryNone, err
+	case info.Mode()&os.ModeSymlink == 0:
+		return entryFile, nil
+	}
+	if target, err := os.Readlink(path); err == nil && target == os.DevNull {
+		return entryMask, nil
+	}
+	return entryLink, nil
 }
 
 func unitWritten() bool {
@@ -109,6 +151,8 @@ func usable(ctx context.Context) (State, error) {
 		return s, err
 	case s.Masked:
 		return s, ErrMasked
+	case s.Linked:
+		return s, ErrLinked
 	case s.Owner == OwnerForeign:
 		return s, ErrForeign
 	}
@@ -167,18 +211,23 @@ func write(u unit) (created bool, err error) {
 		return false, err
 	}
 	// systemd may not have read a unit someone has just put here.
-	if target, err := os.Readlink(path); err == nil && target == os.DevNull {
-		return false, ErrMasked
-	}
-	found, err := os.ReadFile(path)
-	created = errors.Is(err, fs.ErrNotExist)
-	switch {
-	case created:
+	switch entry, err := entryAt(path); {
 	case err != nil:
 		return false, err
-	case string(found) == body:
-		return false, nil
+	case entry == entryMask:
+		return false, ErrMasked
+	case entry == entryLink:
+		return false, ErrLinked
+	case entry == entryNone:
+		created = true
 	default:
+		found, err := os.ReadFile(path)
+		if err != nil {
+			return false, err
+		}
+		if string(found) == body {
+			return false, nil
+		}
 		if _, ours := parseUnit(string(found)); !ours {
 			return false, ErrForeign
 		}

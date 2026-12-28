@@ -485,31 +485,44 @@ func discover(dir string) Discovery {
 	return Discovery{Legacy: up}
 }
 
-// Publish makes socket the only process endpoint external launchers may use.
-func Publish(socket string) error {
-	dir, err := SocketDirectory()
-	if err != nil {
-		return err
-	}
-	return publish(dir, processDescriptor{Version: descriptorVersion, Socket: socket, PID: os.Getpid()})
+// Publish is Claim for a daemon with nothing to do first.
+func Publish(socket string) error { return Claim(socket, nil) }
+
+// Claim makes socket the only process endpoint external launchers may use, in
+// place of any daemon but a live one that systemd runs. It returns
+// ErrDaemonServing for that one, which a login can start after the launcher has
+// looked. Work that only the daemon that serves may do goes in first, which runs
+// once no other can publish and must not ask who is published.
+func Claim(socket string, first func() error) error {
+	return withDescriptor(socket, func(dir string, own processDescriptor) error { return claim(dir, own, first) })
 }
 
-func publish(dir string, descriptor processDescriptor) error {
-	return withDescriptorLock(dir, descriptor, func() error { return announce(dir, descriptor) })
-}
-
-// PublishManaged is Publish for a daemon that systemd runs. It returns
-// ErrDaemonServing rather than displace a live daemon that has not said it is
-// handing over, since a start at login takes no launch lock.
-func PublishManaged(socket string) error {
+// ClaimManaged is Claim for a daemon that systemd runs. It gives way to any live
+// daemon that has not said it is handing over, since a start at login takes no
+// launch lock.
+func ClaimManaged(socket string, first func() error) error {
 	return withDescriptor(socket, func(dir string, own processDescriptor) error {
-		if other, live := liveOther(dir, own); live && !other.HandingOver {
-			return ErrDaemonServing
-		}
 		own.Managed = true
-		return announce(dir, own)
+		return claim(dir, own, first)
 	})
 }
+
+// claim runs with the descriptor lock held, so that no daemon can publish
+// between its look at the others and its own descriptor.
+func claim(dir string, own processDescriptor, first func() error) error {
+	if other, live := liveOther(dir, own); live && (other.Managed || own.Managed && !other.HandingOver) {
+		return ErrDaemonServing
+	}
+	if first != nil {
+		if err := first(); err != nil {
+			return err
+		}
+	}
+	return announce(dir, own)
+}
+
+// PublishManaged is Publish for a daemon that systemd runs.
+func PublishManaged(socket string) error { return ClaimManaged(socket, nil) }
 
 // BeginHandingOver lets a managed daemon publish over the one at socket. It
 // fails unless that is the daemon published.

@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"net"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -20,6 +21,7 @@ import (
 	"github.com/kieranajp/qrouton/internal/core"
 	"github.com/kieranajp/qrouton/internal/launch"
 	"github.com/kieranajp/qrouton/internal/service"
+	"github.com/kieranajp/qrouton/internal/session"
 	"github.com/kieranajp/qrouton/internal/userscope"
 	"github.com/kieranajp/qrouton/internal/workbench"
 	"google.golang.org/grpc"
@@ -692,7 +694,7 @@ func TestManagedDaemonPrunesOldBuildsOnlyOnceItHasLasted(t *testing.T) {
 	ctx, cancel := context.WithCancel(t.Context())
 	defer cancel()
 	var kept []bool
-	err = d.serve(ctx, core.Options{Root: cfg.Root, Config: cfg, Launcher: d.ports}, func(string) error { return nil }, func(string) error {
+	err = d.serve(ctx, core.Options{Root: cfg.Root, Config: cfg, Launcher: d.ports}, func(string, func() error) error { return nil }, func(string) error {
 		// Each check restores the descriptor after any pruning. The first finds none.
 		if kept = append(kept, there()); len(kept) == 1 {
 			return workbench.PublishManaged(socket)
@@ -959,14 +961,14 @@ func TestRevivingFollowsTheService(t *testing.T) {
 }
 
 // opened launches the desktop with a window that never draws.
-func opened(t *testing.T) error {
+func opened(t *testing.T, args ...string) error {
 	t.Helper()
 	previous := detachProcess
 	defer func() { detachProcess = previous }()
 	detachProcess = func(spec launch.WorkbenchSpec, env []string) error {
 		return detachWith(spec, env, func(string, launch.WorkbenchSpec, []string) error { return nil })
 	}
-	return launchDesktop(rootContext(t), detachProcess)
+	return launchDesktop(rootContext(t, args...), detachProcess)
 }
 
 // Catches a desktop launch at login that calls the starting service an old
@@ -983,6 +985,141 @@ func TestDesktopLaunchWaitsForAServiceThatIsStarting(t *testing.T) {
 	}
 	if d := serving(t); !d.Managed {
 		t.Fatalf("the launch left %+v serving", d)
+	}
+}
+
+// Catches a daemon that a launcher starts beside the service taking over from it,
+// or taking the ticket, an agent or the browser port before it gives way, and a
+// launcher that then fails, or loses its environment or ticket.
+func TestServiceThatStartsFirstKeepsTheEndpoint(t *testing.T) {
+	const ticket = "https://linear.app/issue/LIF-2841"
+	for name, tc := range map[string]struct {
+		launch func(t *testing.T, h *host) error
+		// pending is a ticket for no session, and shown one for a session.
+		pending, shown, environment bool
+	}{
+		"a desktop with a new ticket":       {pending: true, launch: func(t *testing.T, _ *host) error { return opened(t, "--"+ticketFlag, ticket) }},
+		"a desktop with a session's ticket": {shown: true, launch: func(t *testing.T, _ *host) error { return opened(t, "--"+ticketFlag, ticket) }},
+		"possess":                           {environment: true, launch: func(_ *testing.T, h *host) error { _, err := h.run(); return err }},
+		"a window": {launch: func(t *testing.T, h *host) error {
+			h.ports.spec.Scoped = true
+			socket, err := h.ports.Revive(t.Context())
+			if d := serving(t); err == nil && d.Socket != socket {
+				t.Errorf("the window was sent to %s, and %s serves", socket, d.Socket)
+			}
+			return err
+		}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			h, s := newManagedHost(t)
+			taken, err := net.Listen("tcp", "127.0.0.1:0")
+			if err != nil {
+				t.Fatal(err)
+			}
+			port := taken.Addr().(*net.TCPAddr).Port
+			_ = taken.Close()
+			h.save(t, &config.Config{Root: h.root, Welcomed: true, Launch: map[string][]string{"codex": {recordingRunner(t, h.records)}},
+				BrowserStart: config.BrowserStart{Origins: []string{"http://localhost:5173"}, Port: port}})
+			if tc.shown {
+				if err := session.WriteManifest(filepath.Join(h.root, "octopus"), session.Manifest{Slug: "octopus", Mode: session.ModeAssistant, Runner: "codex", TicketURL: ticket}); err != nil {
+					t.Fatal(err)
+				}
+			}
+			enabledAndStopped(t, h, s)
+			// possess starts a detached daemon only where the service is off.
+			h.succeeds(t, possessDisableName)
+			_ = os.Remove(filepath.Join(filepath.Dir(h.descriptor()), "stopped"))
+			// The service starts once the launcher has looked and begun its own.
+			began := filepath.Join(t.TempDir(), "began")
+			h.tool(t, "systemd-run", fmt.Sprintf(`while [ "$1" != -- ]; do shift; done; shift
+case "$*" in *--workbench-spec*) echo >> %q; "$%s" --user start qrouton.service || exit 1 ;; esac
+exec "$@"`, began, service.FakeSystemctlEnvVar))
+			s.told()
+			t.Setenv("QR_WHO", "terminal")
+			if err := tc.launch(t, h); err != nil {
+				t.Fatal(err)
+			}
+			if n := ran(began); n != 1 {
+				t.Fatalf("the launcher began %d daemons of its own", n)
+			}
+			d := serving(t)
+			if !d.Managed {
+				t.Fatalf("the service was displaced by %+v", d)
+			}
+			if told := s.told(); !slices.Equal(told, []string{"start"}) {
+				t.Fatalf("systemd was told %q", told)
+			}
+			if logs, _ := filepath.Glob(filepath.Join(filepath.Dir(h.descriptor()), "*.sock")); !slices.Equal(logs, []string{d.Socket}) {
+				t.Fatalf("the sockets left are %q", logs)
+			}
+			eventually(t, "the service to hold the browser port", func() bool {
+				conn, err := net.Dial("tcp", fmt.Sprintf("127.0.0.1:%d", port))
+				if err == nil {
+					_ = conn.Close()
+				}
+				return err == nil
+			})
+			conn := h.window(t, d.Socket)
+			if got := pendingTicket(t, conn); (got == ticket) != tc.pending {
+				t.Fatalf("the service holds the ticket %q", got)
+			}
+			loaded := func() bool {
+				snapshot, err := qroutonv1.NewEventServiceClient(conn).Snapshot(t.Context(), &qroutonv1.EventServiceSnapshotRequest{})
+				return err == nil && slices.ContainsFunc(snapshot.GetChrome().GetSessions(), func(row *qroutonv1.SessionRow) bool { return row.GetTerminal() != "" })
+			}
+			if tc.shown {
+				eventually(t, "the ticket's session to be shown", loaded)
+			} else if loaded() {
+				t.Fatal("a session was started that nobody asked for")
+			}
+			h.runAgent(t, conn)
+			env := launchedEnv(t, h.records, 0)
+			if slices.Contains(env, "QR_WHO=terminal") != tc.environment {
+				t.Fatalf("the launch's environment reached the service: %v", !tc.environment)
+			}
+			if found, _ := filepath.Glob(filepath.Join(h.records, "launch-*")); len(found) != 1 {
+				t.Fatalf("agents were started %d times", len(found))
+			}
+		})
+	}
+}
+
+// Catches a launcher that loses to a service that then stops, and is left with
+// nothing or with a window that undoes the stop.
+func TestServiceThatStartsFirstAndStopsLeavesTheLaunchToGoOn(t *testing.T) {
+	for _, window := range []bool{false, true} {
+		h, s := newManagedHost(t)
+		enabledAndStopped(t, h, s)
+		_ = os.Remove(filepath.Join(filepath.Dir(h.descriptor()), "stopped"))
+		began := filepath.Join(t.TempDir(), "began")
+		h.tool(t, "systemd-run", fmt.Sprintf(`while [ "$1" != -- ]; do shift; done; shift
+case "$*" in *--workbench-spec*) ;; *) exec "$@" ;; esac
+echo >> %[1]q
+[ "$(wc -l < %[1]q)" -eq 1 ] || exec "$@"
+"$%[2]s" --user start qrouton.service
+"$@"
+code=$?
+"$%[2]s" --user stop qrouton.service
+exit $code`, began, service.FakeSystemctlEnvVar))
+		var err error
+		if window {
+			h.ports.spec.Scoped = true
+			_, err = h.ports.Revive(t.Context())
+		} else {
+			err = opened(t)
+		}
+		if window {
+			if d, _ := workbench.Look(); !errors.Is(err, api.ErrWorkbenchStopped) || d.Socket != "" {
+				t.Fatalf("a window after the stop = %v, with %+v serving", err, d)
+			}
+			continue
+		}
+		if err != nil {
+			t.Fatal(err)
+		}
+		if d := serving(t); d.Managed || ran(began) != 2 {
+			t.Fatalf("the launch left %+v after %d starts", d, ran(began))
+		}
 	}
 }
 
@@ -1119,7 +1256,12 @@ func TestPossessTurnsTheServiceOnOnlyWhereNobodyHasChosen(t *testing.T) {
 		"a build that is not a release":     {lay: func(t *testing.T, _ *host, _ *systemd) { asVersion(t, "") }},
 		"an earlier choice":                 {chosen: true, lay: func(t *testing.T, _ *host, _ *systemd) { choose(t) }},
 		"a unit from somebody else":         {chosen: true, says: serviceForeignNote, lay: func(t *testing.T, _ *host, s *systemd) { foreign(t, s) }},
-		"a masked unit":                     {chosen: true, says: serviceMaskedNote, lay: func(_ *testing.T, _ *host, s *systemd) { s.set(func() { s.masked = true }) }},
+		"a link that leads nowhere": {chosen: true, says: serviceLinkedNote, lay: func(t *testing.T, _ *host, s *systemd) {
+			if err := errors.Join(os.MkdirAll(filepath.Dir(s.unit), 0o755), os.Symlink("/unmounted/qrouton.service", s.unit)); err != nil {
+				t.Fatal(err)
+			}
+		}},
+		"a masked unit": {chosen: true, says: serviceMaskedNote, lay: func(_ *testing.T, _ *host, s *systemd) { s.set(func() { s.masked = true }) }},
 		"a unit of ours that is off": {chosen: true, says: serviceOffNote, lay: func(t *testing.T, h *host, s *systemd) {
 			enabledAndStopped(t, h, s)
 			h.succeeds(t, possessDisableName)

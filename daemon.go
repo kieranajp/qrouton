@@ -22,6 +22,7 @@ import (
 	"github.com/kieranajp/qrouton/internal/core"
 	"github.com/kieranajp/qrouton/internal/environ"
 	"github.com/kieranajp/qrouton/internal/launch"
+	"github.com/kieranajp/qrouton/internal/service"
 	"github.com/kieranajp/qrouton/internal/vault"
 	"github.com/kieranajp/qrouton/internal/workbench"
 	"google.golang.org/grpc/codes"
@@ -120,7 +121,11 @@ func (p workbenchPorts) daemon() error {
 	defer stop()
 	d := newDaemon(p.adopted())
 	defer workbench.Unpublish(p.spec.Socket)
-	return d.serve(ctx, d.options(d.ports), workbench.Publish, workbench.Restore)
+	err := d.serve(ctx, d.options(d.ports), workbench.Claim, workbench.Restore)
+	if errors.Is(err, workbench.ErrDaemonServing) {
+		return &exitError{service.ExitServing, err}
+	}
+	return err
 }
 
 func (d *daemon) options(launcher core.Launcher) core.Options {
@@ -138,7 +143,7 @@ func (d *daemon) options(launcher core.Launcher) core.Options {
 	}
 }
 
-func (d *daemon) serve(ctx context.Context, opts core.Options, publish, restore func(string) error) error {
+func (d *daemon) serve(ctx context.Context, opts core.Options, publish func(socket string, first func() error) error, restore func(string) error) error {
 	hub := api.NewHub()
 	remote := api.NewRemote(hub)
 	socket := d.ports.spec.Socket
@@ -158,13 +163,15 @@ func (d *daemon) serve(ctx context.Context, opts core.Options, publish, restore 
 		if _, err := daemonWindows(path); err != nil {
 			return err
 		}
-		if spec := d.ports.spec; spec.Ticket != "" {
-			if _, err := workbench.OpenTicket(ctx, socket, spec.Ticket, spec.TicketPrompt); err != nil {
-				return err
+		return publish(socket, func() error {
+			if spec := d.ports.spec; spec.Ticket != "" {
+				if _, err := workbench.OpenTicket(ctx, socket, spec.Ticket, spec.TicketPrompt); err != nil {
+					return err
+				}
 			}
-		}
-		d.serveBrowser()
-		return publish(socket)
+			d.serveBrowser()
+			return nil
+		})
 	}()
 	if d.host != nil {
 		defer d.host.Close()

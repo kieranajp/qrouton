@@ -102,9 +102,11 @@ so headless builds and tests can run without desktop libraries.
   it. During replacement, close admission before checking for work and
   wait for the successor to publish. A failed replacement must reopen
   admission on the old daemon.
-- A daemon that [systemd runs](../daemon_managed.go) gives way to one already
-  serving. A login start takes no launch lock, so it could otherwise displace
-  a daemon with agents running.
+- A daemon that [systemd runs](../daemon_managed.go) and one that a launcher
+  starts never displace each other. A login start takes no launch lock, so
+  whichever [claims the endpoint](../internal/workbench/socket.go) first keeps
+  it and the other exits. Take a ticket or the browser port only inside the
+  claim. A launcher whose daemon loses looks again and uses the winner.
 - [systemd restarts its own daemon](../internal/service/service_linux.go) for
   a new build. It cannot adopt a process that the old daemon started, and a
   special exit code would leave nothing to recover if the restart failed.

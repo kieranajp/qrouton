@@ -206,7 +206,42 @@ sleep 2
 only_managed login-race
 pass login-race
 
+# possess starts a detached daemon here, because the service is off. It stands in
+# for a desktop launch, which starts one the same way but needs a display.
+only_one() {
+	[ "$(daemons)" = "$(published_pid)" ] || fail "$1: the daemons are $(daemons | xargs), and the published one is $(published_pid)"
+}
 qrouton possess disable
+mkdir "$work/overtaken"
+cat > "$work/overtaken/systemd-run" <<EOF
+#!/bin/sh
+case "\$*" in *--workbench-spec*) echo began >> $home/began; systemctl --user start $unit || exit 1 ;; esac
+exec /usr/bin/systemd-run "\$@"
+EOF
+chmod 755 "$work/overtaken" "$work/overtaken/systemd-run"
+for i in $(seq 20); do
+	qrouton possess stop
+	sctl reset-failed "$unit" || true
+	sudo rm -f "$home/began"
+	as env PATH="$work/overtaken:/usr/local/bin:/usr/bin:/bin" "$program" possess || fail "overtaken $i: possess failed"
+	[ "$(sudo cat "$home/began" | wc -l)" = 1 ] || fail "overtaken $i: possess did not begin one daemon of its own"
+	only_managed "overtaken $i"
+done
+pass overtaken
+
+won=0
+for i in $(seq 20); do
+	qrouton possess stop
+	sctl reset-failed "$unit" || true
+	(sleep "0.$(printf %02d $((i % 10 * 3)))"; sctl start "$unit" || true) &
+	(sleep "0.$(printf %02d $((9 - i % 10)))"; qrouton possess) || fail "detached-race $i: possess failed"
+	wait
+	only_one "detached-race $i"
+	if managed; then won=$((won + 1)); fi
+done
+echo "detached-race: the service won $won of 20"
+pass detached-race
+
 qrouton possess stop
 qrouton possess
 if managed; then fail 'move: a disabled service was started'; fi

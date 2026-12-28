@@ -18,6 +18,7 @@ var (
 var (
 	errServiceUnsettled = errors.New("systemd has not finished starting or stopping the qrouton service; " + serviceLogHint)
 	errServiceDown      = errors.New("the qrouton service is not running a daemon")
+	errOvertaken        = errors.New("the qrouton service started a daemon first")
 	errServiceGone      = errors.New("the qrouton service that runs this daemon is no longer set up")
 	errServiceOverrides = errors.New("the service reads its settings from config.json, so save QROUTON_ROOT and QROUTON_ORGS there as root and orgs and unset them, then try again")
 	errServiceLinger    = errors.New("linger is off, so it would stop when you log out; run " + userscope.EnableLingerCmd + ", or accept that with qrouton possess enable")

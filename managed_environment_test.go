@@ -246,7 +246,8 @@ func TestManagedEnvironmentFallsBackWhenTheShellFails(t *testing.T) {
 	}
 }
 
-// Catches a daemon that cannot start waiting out the shell before it says so.
+// Catches a daemon that may not serve waiting out the shell before it says so, or
+// taking a ticket or the browser port from the one that does.
 func TestManagedEnvironmentIsNotWaitedForByADaemonThatCannotPublish(t *testing.T) {
 	previous := workbench.SetSocketRootForTest(filepath.Dir(fixtureSocket(t)))
 	t.Cleanup(func() { workbench.SetSocketRootForTest(previous) })
@@ -254,12 +255,15 @@ func TestManagedEnvironmentIsNotWaitedForByADaemonThatCannotPublish(t *testing.T
 	if err != nil {
 		t.Fatal(err)
 	}
-	cfg := &config.Config{Root: t.TempDir(), Welcomed: true}
-	d := newDaemon(workbenchPorts{cfg: cfg, spec: launch.WorkbenchSpec{Socket: socket}})
+	cfg := &config.Config{Root: t.TempDir(), Welcomed: true, BrowserStart: config.BrowserStart{Origins: []string{"http://localhost:5173"}, Port: 1}}
+	d := newDaemon(workbenchPorts{cfg: cfg, spec: launch.WorkbenchSpec{Socket: socket, Ticket: "https://linear.app/issue/LIF-2841"}})
 	abandoned := false
 	d.abandon = func() { abandoned = true }
-	err = d.serve(t.Context(), core.Options{Root: cfg.Root, Config: cfg, Launcher: d.ports}, func(string) error { return workbench.ErrDaemonServing }, workbench.RestoreManaged)
+	err = d.serve(t.Context(), core.Options{Root: cfg.Root, Config: cfg, Launcher: d.ports}, func(string, func() error) error { return workbench.ErrDaemonServing }, workbench.RestoreManaged)
 	if !errors.Is(err, workbench.ErrDaemonServing) || !abandoned {
 		t.Fatalf("serving = %v, with the wait abandoned %v", err, abandoned)
+	}
+	if ticket, _ := d.core.PendingTicket(); ticket != "" || d.browserPort != 0 {
+		t.Fatalf("it took the ticket %q and the port %d", ticket, d.browserPort)
 	}
 }

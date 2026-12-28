@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+	"time"
 )
 
 // served is a socket something answers on, beside its gRPC endpoint.
@@ -79,12 +80,75 @@ func TestAManagedDaemonPublishesOnlyOverADeadOrWillingOne(t *testing.T) {
 	if d, err := Look(); err != nil || !d.Managed {
 		t.Fatalf("status sees %+v, %v", d, err)
 	}
+	Unpublish(second)
 	if err := Publish(first); err != nil {
 		t.Fatal(err)
 	}
 	end()
 	if err := PublishManaged(second); err != nil {
 		t.Fatalf("publishing over a dead daemon = %v", err)
+	}
+}
+
+// Catches a daemon that a launcher started taking the endpoint from one that
+// systemd started meanwhile, one that does its work before it knows, and one
+// that can no longer replace a daemon that systemd does not run.
+func TestADetachedDaemonNeverPublishesOverALiveManagedOne(t *testing.T) {
+	ownSockets(t)
+	managed, end := served(t)
+	detached, _ := served(t)
+	next, _ := served(t)
+	worked := 0
+	work := func() error { worked++; return nil }
+	if err := PublishManaged(managed); err != nil {
+		t.Fatal(err)
+	}
+	if err := Claim(detached, work); !errors.Is(err, ErrDaemonServing) || worked != 0 {
+		t.Fatalf("claiming over a managed daemon = %v, after %d pieces of work", err, worked)
+	}
+	if err := Restore(detached); err != nil {
+		t.Fatal(err)
+	}
+	if d := Discover(); d.Socket != managed || !d.Managed {
+		t.Fatalf("the managed daemon is found as %+v", d)
+	}
+	end()
+	if err := Claim(detached, work); err != nil || worked != 1 || !Published(detached) {
+		t.Fatalf("claiming from a dead managed daemon = %v, after %d pieces of work", err, worked)
+	}
+	if err := BeginHandingOver(detached); err != nil {
+		t.Fatal(err)
+	}
+	if err := Claim(next, work); err != nil || !Published(next) {
+		t.Fatalf("claiming over a detached daemon = %v", err)
+	}
+}
+
+// Catches a daemon publishing while another is at the work that goes before it,
+// and one that fails at that work being published.
+func TestNobodyPublishesDuringTheWorkBeforeAClaim(t *testing.T) {
+	ownSockets(t)
+	detached, _ := served(t)
+	managed, _ := served(t)
+	failed := errors.New("no")
+	if err := Claim(detached, func() error { return failed }); !errors.Is(err, failed) || Published(detached) {
+		t.Fatalf("claiming with work that fails = %v, published %v", err, Published(detached))
+	}
+	lost := make(chan error, 1)
+	err := Claim(detached, func() error {
+		go func() { lost <- PublishManaged(managed) }()
+		select {
+		case err := <-lost:
+			return errors.Join(errors.New("another daemon did not wait"), err)
+		case <-time.After(200 * time.Millisecond):
+			return nil
+		}
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := <-lost; !errors.Is(err, ErrDaemonServing) || !Published(detached) {
+		t.Fatalf("the daemon that waited got %v", err)
 	}
 }
 
