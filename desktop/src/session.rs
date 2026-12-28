@@ -1812,6 +1812,78 @@ mod tests {
         );
     }
 
+    // Catches a click on old output reaching whatever the program shows in that row now.
+    #[gpui::test]
+    fn mouse_and_wheel_stay_local_while_scrolled_back_but_a_held_press_is_still_released(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        use alacritty_terminal::grid::Scroll;
+        use gpui::{
+            MouseButton::Left,
+            ScrollDelta::{Lines, Pixels},
+            point, px,
+        };
+        let mut mice = mice(cx, b"\x1b[?1003h\x1b[?1006h", 10);
+        let none = gpui::Modifiers::default();
+        let from = mice.cell("grid-provider", 2, 1);
+        let to = mice.cell("grid-provider", 6, 3);
+        let screen = mice.agent.pane.screen.clone();
+        let offset = || screen.lock().unwrap().term.grid().display_offset();
+        let notch = if cfg!(target_os = "linux") { 3. } else { 1. };
+        let half = Pixels(point(px(0.), px(-9.)));
+        let scroll = |mice: &mut Mice, delta| {
+            mice.cx.simulate_event(gpui::ScrollEvent {
+                position: to,
+                delta,
+                ..Default::default()
+            });
+        };
+
+        // Released over the live screen, then over history above it.
+        for (back, end, expected) in [(1, to, "provider <0;7;3m"), (2, from, "provider <0;3;1m")] {
+            mice.cx.simulate_mouse_down(from, Left, none);
+            assert_eq!(mice.reports(), ["provider <0;3;2M"]);
+            screen.lock().unwrap().scroll(Scroll::Delta(back));
+            mice.cx.simulate_mouse_move(to, Some(Left), none);
+            assert!(mice.reports().is_empty(), "drag");
+            mice.cx.simulate_mouse_up(end, Left, none);
+            assert_eq!(mice.reports(), [expected]);
+            screen.lock().unwrap().scroll(Scroll::Bottom);
+        }
+
+        screen.lock().unwrap().scroll(Scroll::Delta(2));
+        mice.cx.simulate_mouse_move(from, None, none);
+        assert!(mice.reports().is_empty(), "hover");
+        mice.cx.simulate_mouse_down(from, Left, none);
+        mice.cx.simulate_mouse_move(to, Some(Left), none);
+        mice.cx.simulate_mouse_up(to, Left, none);
+        assert!(mice.reports().is_empty(), "press");
+        assert!(mice.selected());
+
+        scroll(&mut mice, Lines(point(0., notch)));
+        assert_eq!(offset(), 5);
+        scroll(&mut mice, half);
+        for remaining in [2, 0] {
+            scroll(&mut mice, Lines(point(0., -notch)));
+            assert_eq!(offset(), remaining);
+        }
+        scroll(&mut mice, half);
+        assert!(mice.reports().is_empty(), "wheel");
+
+        scroll(&mut mice, half);
+        mice.cx.simulate_mouse_move(to, None, none);
+        mice.cx.simulate_click(from, none);
+        assert_eq!(
+            mice.reports(),
+            [
+                "provider <65;7;4M",
+                "provider <35;7;4M",
+                "provider <0;3;2M",
+                "provider <0;3;2m"
+            ]
+        );
+    }
+
     // Catches a release for a press that never left the window.
     #[gpui::test]
     fn mouse_press_that_cannot_be_sent_is_not_followed_by_a_drag_or_release(

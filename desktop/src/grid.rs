@@ -283,7 +283,9 @@ impl Grids {
             }) = grid.selection.take()
             {
                 let screen = screen.lock().unwrap();
-                let cell = grid.layout.get().clamped(position, screen.size);
+                let (col, row) = grid.layout.get().clamped(position, screen.size);
+                // The program only knows its live screen, which scrolling back moves down.
+                let cell = (col, row.saturating_sub(screen.scrolled_back()));
                 grid.reported.set(Some(cell));
                 report = Mouse::left(&screen, Gesture::Release, modifiers, cell)
                     .map(|report| (target, report));
@@ -302,7 +304,7 @@ pub(crate) struct Grid {
     target: Target,
     layout: Rc<Cell<Layout>>,
     caret: Rc<Cell<Bounds<Pixels>>>,
-    wheel: Rc<Cell<(u64, f32)>>,
+    wheel: Rc<Cell<((u64, bool), f32)>>,
     reported: Rc<Cell<Option<(usize, usize)>>>,
     selection: Rc<std::cell::RefCell<Option<Selection>>>,
 }
@@ -418,6 +420,7 @@ impl Grid {
                     let mut current = screen.lock().unwrap();
                     let program = writable
                         && !e.modifiers.shift
+                        && current.scrolled_back() == 0
                         && current.term.mode().intersects(TermMode::MOUSE_MODE);
                     let owner = if program {
                         current.term.selection = None;
@@ -482,6 +485,9 @@ impl Grid {
                     return;
                 }
                 let current = selecting.lock().unwrap();
+                if current.scrolled_back() != 0 {
+                    return;
+                }
                 let cell = drag.get().clamped(e.position, current.size);
                 if moved_cell.get() == Some(cell) {
                     return;
@@ -540,21 +546,22 @@ impl Grid {
                 }
                 let mut screen = scrolling.lock().unwrap();
                 let mode = *screen.term.mode();
-                let local =
-                    !writable || !mode.intersects(TermMode::MOUSE_MODE | TermMode::ALT_SCREEN);
+                let local = !writable
+                    || screen.scrolled_back() != 0
+                    || !mode.intersects(TermMode::MOUSE_MODE | TermMode::ALT_SCREEN);
                 let delta = if local && matches!(e.delta, gpui::ScrollDelta::Lines(_)) {
                     delta * 3.
                 } else {
                     delta
                 };
                 let (previous, remainder) = wheel.get();
-                let total =
-                    if previous == screen.mouse_epoch && remainder.signum() == delta.signum() {
-                        remainder + delta
-                    } else {
-                        delta
-                    };
-                wheel.set((screen.mouse_epoch, total.fract()));
+                let owner = (screen.mouse_epoch, local);
+                let total = if previous == owner && remainder.signum() == delta.signum() {
+                    remainder + delta
+                } else {
+                    delta
+                };
+                wheel.set((owner, total.fract()));
                 let steps = (total as i32).clamp(-32, 32);
                 if steps == 0 {
                     return;

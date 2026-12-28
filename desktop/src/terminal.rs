@@ -111,6 +111,10 @@ impl Screen {
                 | TermMode::APP_CURSOR)
     }
 
+    pub(crate) fn scrolled_back(&self) -> usize {
+        self.term.grid().display_offset()
+    }
+
     pub fn scroll(&mut self, scroll: Scroll) {
         self.term.scroll_display(scroll);
     }
@@ -131,7 +135,7 @@ impl Screen {
 
     pub fn select(&mut self, col: usize, row: usize, start: bool) {
         let point = Point::new(
-            Line(row.min(self.size.rows - 1) as i32 - self.term.grid().display_offset() as i32),
+            Line(row.min(self.size.rows - 1) as i32 - self.scrolled_back() as i32),
             Column(col.min(self.size.cols - 1)),
         );
         if start {
