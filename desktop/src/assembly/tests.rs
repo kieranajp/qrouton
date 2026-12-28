@@ -1,6 +1,6 @@
 use super::*;
 use crate::{
-    commands::{Destination, Popup},
+    commands::{Destination, Layer, Popup},
     session::{Sent, View, channels},
     tabs::Decision,
     terminal::{Size, Terminal},
@@ -212,6 +212,7 @@ fn a_deck_behind_a_form_takes_no_input_and_gets_its_keys_back(cx: &mut TestAppCo
 
     bench.new_session(cx);
     assert!(bench.name_focused(cx));
+    assert!(bench.root.read_with(cx, |w, _| w.layer() == Layer::Form));
     cx.simulate_keystrokes("left right space");
     for id in ["slides-prev", "slides-present", "slide-2"] {
         click(cx, id);
