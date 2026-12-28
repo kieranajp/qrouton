@@ -559,6 +559,15 @@ impl Setup {
             .update(cx, |field, cx| field.set("harbour".into(), cx));
         this
     }
+
+    pub(crate) fn sample_move(rpc: Rpc, cx: &mut Context<Self>) -> Self {
+        let this = Self::new(rpc, 0, false, cx);
+        this.placement
+            .as_ref()
+            .unwrap()
+            .update(cx, |placement, _| placement.sample());
+        this
+    }
 }
 
 #[cfg(test)]

@@ -290,6 +290,20 @@ impl Workbench {
             }
         });
     }
+
+    pub(crate) fn sample_picker(
+        &mut self,
+        available: Vec<v1::Repository>,
+        held: Vec<v1::HeldRepo>,
+        cx: &mut Context<Self>,
+    ) {
+        self.assembly.dialog.as_ref().unwrap().update(cx, |d, _| {
+            d.busy = None;
+            d.ready = true;
+            d.repos.available = available;
+            d.repos.loaded(held);
+        });
+    }
 }
 
 struct Closed;

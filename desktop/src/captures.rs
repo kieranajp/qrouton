@@ -1,7 +1,7 @@
 use crate::{
     commands::Intent,
     document::Op,
-    session::{self, Mode, Rpc, State, View},
+    session::{self, ChoiceResult, Mode, Rpc, State, View},
     session_menu::{Operation, Request},
     settings::Settings,
     setup::Setup,
@@ -650,26 +650,60 @@ fn switcher() {
 
 #[test]
 #[ignore]
+fn switch_failed() {
+    window("switch-failed", overview_view, |this, window, cx| {
+        this.run(Intent::Switch, window, cx);
+        this.run(Intent::Choose("invoice-pdf-layout".into()), window, cx);
+        let mut next = this.view.clone();
+        next.choice = Some(ChoiceResult::Rejected(
+            "Its folder is missing. Restore it, then try again.".into(),
+        ));
+        this.receive(Arc::new(next), cx);
+    });
+}
+
+#[test]
+#[ignore]
 fn clean_up() {
     let view = || {
         let mut view = overview_view();
         view.chrome.sessions[3].name = "Settle ledger rounding".into();
         view
     };
-    window("clean-up", view, |this, _, cx| {
+    let many = (1..=12).map(|n| format!("ledger-service-{n}")).collect();
+    for (name, repos) in [
+        ("clean-up", vec!["webhooks".into(), "provider-sdk".into()]),
+        ("clean-up-many", many),
+    ] {
+        window(name, view, |this, _, cx| {
+            this.confirm_action(
+                Decision::Session(Request {
+                    slug: "webhook-retries".into(),
+                    operation: Operation::Clean,
+                    check: Some(Ok(repos.clone())),
+                }),
+                cx,
+            )
+        });
+    }
+}
+
+#[test]
+#[ignore]
+fn stop() {
+    window("stop", overview_view, |this, _, cx| {
         this.confirm_action(
-            Decision::Session(Request {
-                slug: "webhook-retries".into(),
-                operation: Operation::Clean,
-                check: Some(Ok(vec!["webhooks".into(), "provider-sdk".into()])),
-            }),
+            Decision::Stop {
+                id: "shell".into(),
+                lifetime: None,
+            },
             cx,
         )
     });
 }
 
-fn draft(this: &mut Workbench, agent: bool, cx: &mut Context<Workbench>) {
-    let repos = [
+fn repositories() -> Vec<v1::Repository> {
+    [
         "payments-api",
         "merchant-web",
         "webhooks",
@@ -684,11 +718,15 @@ fn draft(this: &mut Workbench, agent: bool, cx: &mut Context<Workbench>) {
         default_branch: "main".into(),
         pushed_at: ago(180),
         ..Default::default()
-    });
+    })
+    .to_vec()
+}
+
+fn draft(this: &mut Workbench, agent: bool, cx: &mut Context<Workbench>) {
     this.sample_draft(
         "Prevent duplicate refunds",
         "feat/prevent-duplicate-refunds",
-        repos.to_vec(),
+        repositories(),
         &["harbour/payments-api", "harbour/webhooks"],
         agent,
         cx,
@@ -697,15 +735,32 @@ fn draft(this: &mut Workbench, agent: bool, cx: &mut Context<Workbench>) {
 
 #[test]
 #[ignore]
-fn new_session() {
+fn forms() {
     let (_runtime, rpc) = offline();
     let view = || View {
         rpc: Some(rpc.clone()),
-        ..base()
+        ..overview_view()
     };
     window("new-session", view, |this, _, cx| draft(this, false, cx));
     window("new-session-agent", view, |this, _, cx| {
         draft(this, true, cx)
+    });
+    let held = |name: &str, role: &str| v1::HeldRepo {
+        id: format!("harbour/{name}"),
+        role: role.into(),
+        ..Default::default()
+    };
+    let session = || vec![held("webhooks", "editing"), held("infra", "reference")];
+    window("add-repositories", view, |this, _, cx| {
+        this.add_repos(cx);
+        this.sample_picker(repositories(), session(), cx);
+    });
+    window("switch-to-guided", view, |this, _, cx| {
+        this.switch_guided(cx);
+        this.sample_picker(repositories(), session(), cx);
+    });
+    window("move-documents", view, |this, _, cx| {
+        this.setup = Some(cx.new(|cx| Setup::sample_move(rpc.clone(), cx)));
     });
 }
 
