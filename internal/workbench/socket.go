@@ -488,11 +488,9 @@ func discover(dir string) Discovery {
 // Publish is Claim for a daemon with nothing to do first.
 func Publish(socket string) error { return Claim(socket, nil) }
 
-// Claim makes socket the only process endpoint external launchers may use, in
-// place of any daemon but a live one that systemd runs. It returns
-// ErrDaemonServing for that one, which a login can start after the launcher has
-// looked. Work that only the daemon that serves may do goes in first, which runs
-// once no other can publish and must not ask who is published.
+// Claim makes socket the only process endpoint external launchers may use, or
+// returns ErrDaemonServing if a daemon that systemd runs is live. first is work
+// for the daemon that serves. It holds the lock that Discover waits for.
 func Claim(socket string, first func() error) error {
 	return withDescriptor(socket, func(dir string, own processDescriptor) error { return claim(dir, own, first) })
 }

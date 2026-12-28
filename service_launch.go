@@ -35,9 +35,7 @@ func serviceSettled(s service.State) bool {
 
 // withService holds the launch lock for fn, once systemd has finished whatever
 // it was doing. It waits without the lock, so that a stop can cut the wait short.
-//
-// A login can still start the service after fn has looked for a daemon. fn runs
-// again if the one it started lost to that, and so must do nothing twice.
+// fn runs again if a login's daemon beat the one it started.
 func withService(ctx context.Context, fn func(service.State) error) error {
 	for overtaken := 0; ; {
 		if err := settleService(ctx); err != nil {
