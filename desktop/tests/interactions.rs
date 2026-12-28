@@ -1361,23 +1361,21 @@ fn the_unread_square_is_butter_in_both_rails(cx: &mut TestAppContext) {
         });
     });
     let butter = gpui::Hsla::from(gpui::rgb(0xeed49f));
-    let lefts =
-        [1440., 640.].map(|width| {
-            cx.simulate_resize(gpui::size(gpui::px(width), gpui::px(874.)));
-            cx.run_until_parked();
-            cx.update(|window, cx| window.draw(cx).clear(cx));
-            let square = cx.debug_bounds("unread").unwrap();
-            let (quads, scale) =
-                cx.update(|window, _| (window.painted_quads(), window.scale_factor()));
-            assert!(
+    let lefts = [1440., 640.].map(|width| {
+        cx.simulate_resize(gpui::size(gpui::px(width), gpui::px(874.)));
+        cx.run_until_parked();
+        cx.update(|window, cx| window.draw(cx).clear(cx));
+        let square = cx.debug_bounds("unread").unwrap();
+        let (quads, scale) = cx.update(|window, _| (window.painted_quads(), window.scale_factor()));
+        assert!(
                 quads
                     .iter()
                     .any(|q| q.background.as_solid() == Some(butter)
                         && q.bounds == square.scale(scale)),
                 "no butter square at {width} wide"
             );
-            square.left()
-        });
+        square.left()
+    });
     assert_ne!(lefts[0], lefts[1], "both widths drew the same rail");
 }
 

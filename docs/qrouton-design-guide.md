@@ -134,7 +134,7 @@ Qrouton is dense where you scan and open where you read. The tab strip, dashboar
 
 ## Attention across the whole window
 
-“Needs you” and “Unread” are the only things allowed to interrupt from another part of the window. Both show as butter text on the session’s row. “Needs you” comes first, and adds a butter block in the dashboard’s Waiting for you column, a `!` in the narrow sidebar and an optional chime. Everything else waits until you look at it. There is no louder level above it. Agents would overuse one, and people would learn to ignore the sidebar.
+“Needs you” and “Unread” are the only things allowed to interrupt from another part of the window. Both show as butter text on the session’s row, with an optional chime when the agent asks or finishes its turn. “Needs you” comes first, and adds a butter block in the dashboard’s Waiting for you column and a `!` in the narrow sidebar. Everything else waits until you look at it. There is no louder level above it. Agents would overuse one, and people would learn to ignore the sidebar.
 
 
 ---
@@ -761,7 +761,7 @@ When the desktop asks for less motion, show every end state straight away, inclu
 | State | Row | Elsewhere | Sound |
 |---|---|---|---|
 | Needs you | “Needs you” in butter, 500 weight | Block on the dashboard | A chime, if switched on, and never for the session you’re looking at |
-| Unread | A brighter name, and “Unread” in butter with a small butter square | “Unread” on the dashboard, not in butter | None |
+| Unread | A brighter name, and “Unread” in butter with a small butter square | “Unread” on the dashboard, not in butter | The same chime, when the agent finishes its turn |
 | Working | “Working” or the number of agents, with a pulsing teal square | The stage’s square fades slowly | None |
 | Failed test or agent | Normal | Red tab in that session | None |
 | Idle | Two lines, the age beside the repo, the crumb at half strength | None | None |
@@ -1028,7 +1028,7 @@ Where the current app does something different, follow this table.
 | Area | What it does |
 |---|---|
 | Switching sessions | The switcher, on ⌘K or Ctrl K, is the only shortcut for this. Super or ⌘ with 1 to 9 does nothing |
-| Notifications | “Needs you” is the only one, with an optional chime. Agents have no `notify` tool, and there is no red bell or notifications tab |
+| Notifications | An optional chime when an agent needs you or finishes its turn is the only one. Agents have no `notify` tool, and there is no red bell or notifications tab |
 | First run | A tour of the problem, sessions, repos, worktrees, the loop and thoughts, shown once. It checks for a coding agent and for GitHub, and can be passed without either |
 | Folders | Sessions go in `~/qrouton` by default |
 | Tickets | A new session accepts a ticket number as well as a link, for Linear and GitHub |

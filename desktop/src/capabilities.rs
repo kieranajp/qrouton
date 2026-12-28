@@ -97,14 +97,14 @@ pub(crate) fn supported() -> Vec<&'static str> {
     groups
 }
 
-fn needs_you(chrome: &v1::ChromeFields, root: &[u8]) -> bool {
+fn wants_you(chrome: &v1::ChromeFields, root: &[u8]) -> bool {
     let slug = root.rsplit(|c| *c == b'/').next().unwrap_or_default();
     chrome.sessions.iter().any(|session| {
         session.slug.as_bytes() == slug
             && session
                 .summary
                 .as_ref()
-                .is_some_and(|s| s.running && s.state == "needs_you")
+                .is_some_and(|s| s.running && matches!(s.state.as_str(), "needs_you" | "your_turn"))
     })
 }
 
@@ -169,7 +169,7 @@ impl Rpc {
                     if !snapshot
                         .ok()
                         .and_then(|r| r.into_inner().chrome)
-                        .is_some_and(|chrome| needs_you(&chrome, &c.session_root))
+                        .is_some_and(|chrome| wants_you(&chrome, &c.session_root))
                     {
                         requested = false;
                         None
@@ -290,26 +290,30 @@ impl Workbench {
 mod tests {
     use super::*;
     #[test]
-    fn only_a_live_needs_you_in_the_named_session_can_chime() {
-        let mut chrome = v1::ChromeFields {
-            sessions: vec![v1::SessionRow {
-                slug: "bill".into(),
-                summary: Some(v1::AgentSummary {
-                    state: "needs_you".into(),
-                    running: true,
+    fn only_a_live_question_or_finished_turn_in_the_named_session_can_chime() {
+        let chimes = |state: &str, running, root: &[u8]| {
+            let chrome = v1::ChromeFields {
+                sessions: vec![v1::SessionRow {
+                    slug: "bill".into(),
+                    summary: Some(v1::AgentSummary {
+                        state: state.into(),
+                        running,
+                        ..Default::default()
+                    }),
                     ..Default::default()
-                }),
+                }],
                 ..Default::default()
-            }],
-            ..Default::default()
+            };
+            wants_you(&chrome, root)
         };
-        assert!(needs_you(&chrome, b"/tmp/bill"));
-        assert!(!needs_you(&chrome, b"/tmp/other"));
-        chrome.sessions[0].summary.as_mut().unwrap().running = false;
-        assert!(!needs_you(&chrome, b"/tmp/bill"));
-        chrome.sessions[0].summary.as_mut().unwrap().running = true;
-        chrome.sessions[0].summary.as_mut().unwrap().state = "idle".into();
-        assert!(!needs_you(&chrome, b"/tmp/bill"));
+        for state in ["needs_you", "your_turn"] {
+            assert!(chimes(state, true, b"/tmp/bill"), "{state} is silent");
+            assert!(!chimes(state, true, b"/tmp/other"));
+            assert!(!chimes(state, false, b"/tmp/bill"));
+        }
+        for state in ["idle", "working"] {
+            assert!(!chimes(state, true, b"/tmp/bill"), "{state} chimes");
+        }
     }
     #[test]
     fn local_open_keeps_non_utf8_as_one_argument_and_rejects_relative_paths() {
