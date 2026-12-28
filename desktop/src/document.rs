@@ -805,7 +805,7 @@ impl DocumentPane {
                 .p_4()
                 .child(self.shown.errors.get(id).map_or_else(
                     || "Loading document…".into(),
-                    |error| format!("{error} {}", strings::UNSUPPORTED),
+                    |error| strings::document_error(error),
                 ));
         };
         let source = reader.source.clone();

@@ -56,9 +56,8 @@ session leaves its current driver in control. You can also use **+ Shell**
 to start a separate shell in that session.
 
 Close the main window or choose **Quit** to leave the provider and shells running.
-The × on a shell tab closes the tab and can stop the process. Return to the
-open Wails window or run `./qrouton --desktop wails` and select the session.
-Plain `./qrouton` also opens Wails. Use it for workbench tabs that GPUI cannot display.
+The × on a shell tab closes the tab and can stop the process. To return, run
+`./qrouton --desktop gpui` and select the session. Plain `./qrouton` still opens Wails.
 
 Observers follow the current terminal size when the daemon supplies it.
 The protocol lacks historical sizes, so replay after resize may wrap differently.
