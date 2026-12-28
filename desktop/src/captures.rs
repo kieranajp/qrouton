@@ -512,6 +512,8 @@ fn pull(repo: &str, number: i32, title: &str, state: &str, review: &str) -> v1::
 fn dashboard_view() -> View {
     let mut view = base();
     view.chrome.slug.clear();
+    view.chrome.sessions[1].summary.as_mut().unwrap().reason =
+        "Should the total stay on page one?".into();
     view.dashboard = Arc::new(v1::DashboardStatus {
         checked_at: ago(0),
         sessions: [
@@ -573,6 +575,94 @@ fn dashboard_view() -> View {
 #[ignore]
 fn dashboard() {
     window("dashboard", dashboard_view, |_, _, _| ());
+    window("dashboard-states", dashboard_states, |_, _, _| ());
+}
+
+const LONG_QUESTION: &str = "Should the retry worker keep the refund key across a restart, or ask the provider for a new one each time and reconcile the two afterwards?";
+
+fn pull_states() -> Vec<v1::GitHubPullRequest> {
+    let mut pulls = vec![
+        pull("payments-api", 412, "Reuse the refund key", "open", ""),
+        pull("merchant-web", 233, "Show one refund", "draft", ""),
+        pull(
+            "merchant-web",
+            230,
+            "Fix totals",
+            "draft",
+            "changes-requested",
+        ),
+        pull(
+            "provider-sdk",
+            140,
+            "Sign every retry, including the ones the provider asked us to send again later",
+            "open",
+            "approved",
+        ),
+        pull(
+            "payments-api",
+            405,
+            "Store minor units",
+            "merged",
+            "approved",
+        ),
+        pull("webhooks", 58, "Log the response body", "closed", ""),
+    ];
+    pulls[2].checks_failing = true;
+    pulls[4].checks_failing = true;
+    pulls
+}
+
+fn dashboard_states() -> View {
+    let mut view = base();
+    view.chrome.slug.clear();
+    let asking = [
+        ("Long question", LONG_QUESTION, "needs_you"),
+        (
+            "Several lines",
+            "Two choices:\n\n- keep the key\n- make a new one",
+            "needs_you",
+        ),
+        ("No question", "", "needs_you"),
+        ("Blank question", " \n\t", "needs_you"),
+        (
+            "Arabic",
+            "هل نحتفظ بالمفتاح نفسه عند إعادة المحاولة؟",
+            "needs_you",
+        ),
+        (
+            "Japanese",
+            "再試行のたびに同じ返金キーを使い続けてもよろしいですか？それとも毎回新しいキーを作りますか？",
+            "needs_you",
+        ),
+        ("Broke", "exit status 1", "failed"),
+        ("Finished work", "All done", "your_turn"),
+    ];
+    view.chrome.sessions = asking
+        .iter()
+        .zip(["star", "ask", "mark", "", "star", "ask", "", "mark"])
+        .map(|(&(name, reason, state), sticker)| {
+            let mut row = session(name, &["infra"], sticker, (state, 1), 5, (0, 0));
+            let summary = row.summary.as_mut().unwrap();
+            summary.reason = reason.into();
+            if state == "your_turn" {
+                summary.attention = "unread".into();
+            }
+            row
+        })
+        .collect();
+    let mut dashboard = v1::DashboardStatus {
+        checked_at: ago(0),
+        ..Default::default()
+    };
+    dashboard.sessions.insert(
+        "long-question".into(),
+        v1::DashboardSession {
+            pull_requests: pull_states(),
+            ..Default::default()
+        },
+    );
+    view.dashboard = Arc::new(dashboard);
+    view
 }
 
 fn overview_view() -> View {
@@ -643,6 +733,20 @@ fn overview_view() -> View {
 #[ignore]
 fn overview() {
     window("overview", overview_view, |_, _, _| ());
+    let states = || {
+        let mut view = overview_view();
+        view.chrome.session_brief = None;
+        view.chrome.pull_requests.as_mut().unwrap().items = pull_states();
+        view
+    };
+    window("overview-states", states, |_, _, _| ());
+    draw(
+        "overview-narrow",
+        &[(386., 1100., 100)],
+        None,
+        states,
+        |_, _, _| (),
+    );
 }
 
 #[test]
