@@ -77,8 +77,10 @@ Switching to guided deliberately starts fresh with a written handoff.
 use [the same stamper](../prompts/stamp.go). A launch selects the session
 mode. Evals use the orchestrator and a snapshot of the prompt sources.
 Fixtures use real session manifests. The stamper owns `.qrouton/prompts/`
-and protects unmarked user files and links outside it. Provider-specific
-agent definitions stay separate.
+and protects unmarked user files and links outside it. It refuses a
+`.qrouton/` or `.qrouton/scratch/` that is a link, which would take prompts
+or agents' work out of the session. Provider-specific agent definitions stay
+separate.
 
 This checkout’s `CLAUDE.md` and `.claude` link to the shared repository
 instructions and skills. Expose only the development and eval skills

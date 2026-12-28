@@ -61,6 +61,9 @@ type assetLink struct {
 // Existing unmarked files and symlinks are user-owned and never replaced.
 // It also makes the scratch folder the prompts name, keeping what is in it.
 func Stamp(ctx context.Context, dir string, loader PromptLoader, primary string) error {
+	if err := checkSessionDirectories(dir); err != nil {
+		return err
+	}
 	canonical := sessionpaths.CanonicalPrompts(dir)
 	loaded, err := loader.List(ctx)
 	if err != nil {
@@ -109,6 +112,24 @@ func Stamp(ctx context.Context, dir string, loader PromptLoader, primary string)
 	for _, link := range links {
 		if err := ensureAssetLink(link); err != nil {
 			return err
+		}
+	}
+	return nil
+}
+
+// checkSessionDirectories looks only below dir, because a session or its root
+// may itself be reached through a link.
+func checkSessionDirectories(dir string) error {
+	for _, path := range []string{sessionpaths.Dir(dir), sessionpaths.Scratch(dir)} {
+		info, err := os.Lstat(path)
+		if os.IsNotExist(err) {
+			return nil
+		}
+		if err != nil {
+			return err
+		}
+		if !info.IsDir() {
+			return notSessionDirectory(path)
 		}
 	}
 	return nil
