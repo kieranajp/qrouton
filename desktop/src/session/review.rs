@@ -495,6 +495,45 @@ mod tests {
     }
 
     #[gpui::test]
+    fn an_unrelated_snapshot_leaves_the_reader_alone_while_a_save_is_pending(
+        cx: &mut TestAppContext,
+    ) {
+        let mut w = ReviewWindow::open(cx);
+        w.click("done");
+        let (request, text) = w.save().unwrap();
+        let update = |w: &mut ReviewWindow, name: &str| {
+            let draws = |w: &ReviewWindow| w.root.read_with(w.cx, |w, _| w.draw_counts());
+            let before = draws(w);
+            w.updates
+                .send_modify(|v| Arc::make_mut(v).chrome.branch = name.into());
+            w.cx.run_until_parked();
+            let after = draws(w);
+            assert!(after.root > before.root);
+            assert_eq!(after.reader, before.reader, "{name}");
+        };
+        update(&mut w, "before the receipt or the document");
+        w.push("saved", &text);
+        w.root.read_with(w.cx, |w, _| {
+            let (doc, edits) = (
+                &w.view.documents["work"],
+                w.answers.values().next().unwrap(),
+            );
+            assert!(edits.pending() && edits.drafts.values().all(|d| d.current("", doc)));
+        });
+        update(&mut w, "after the document");
+        request.reply.send(Ok(Some("saved".into()))).unwrap();
+        w.cx.run_until_parked();
+        w.root.read_with(w.cx, |w, _| {
+            assert!(
+                w.answers
+                    .values()
+                    .all(|e| !e.pending() && e.drafts.is_empty())
+            )
+        });
+        update(&mut w, "after the save");
+    }
+
+    #[gpui::test]
     fn a_decision_delivered_after_its_document_changed_saves_nothing(cx: &mut TestAppContext) {
         for replaced in [true, false] {
             let mut w = ReviewWindow::open(cx);
