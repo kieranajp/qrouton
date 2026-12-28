@@ -559,6 +559,31 @@ func TestServiceMoveSaysWhenATicketIsLost(t *testing.T) {
 	}
 }
 
+// opensTab enables the service and opens a shell tab in its daemon that runs
+// atStop when it is told to go. The daemon waits a few seconds for it to.
+func (h *host) opensTab(t *testing.T, atStop string) {
+	t.Helper()
+	up := filepath.Join(t.TempDir(), "up")
+	t.Setenv("SHELL", h.tool(t, "tab-shell", fmt.Sprintf("trap '%s' HUP INT TERM\necho > %q\nfor i in $(seq 30); do sleep 1 & wait $!; done", atStop, up)))
+	h.succeeds(t, possessEnableName)
+	conn := h.window(t, serving(t).Socket)
+	h.runAgent(t, conn)
+	opened, err := qroutonv1.NewWindowServiceClient(conn).OpenShell(t.Context(), &qroutonv1.WindowServiceOpenShellRequest{Session: "octopus"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	terminals := qroutonv1.NewTerminalServiceClient(conn)
+	attached, err := terminals.Attach(t.Context(), &qroutonv1.AttachRequest{TerminalId: opened.GetWindowId()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := terminals.AcquireControl(t.Context(), &qroutonv1.AcquireControlRequest{TerminalId: opened.GetWindowId(), Lifetime: attached.GetLifetime(),
+		Size: &qroutonv1.TerminalSize{Cols: 80, Rows: 24}}); err != nil {
+		t.Fatal(err)
+	}
+	eventually(t, "the tab to open", func() bool { return ran(up) == 1 })
+}
+
 // Catches a daemon that crashes while stopping being brought back by systemd,
 // even by one too slow to say that it is about to, or one already back.
 func TestStopKeepsDownADaemonThatCrashesStopping(t *testing.T) {
@@ -569,16 +594,12 @@ func TestStopKeepsDownADaemonThatCrashesStopping(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			h, s := newManagedHost(t)
-			// The agent ends the daemon as the daemon waits for it to go.
-			up, daemon := filepath.Join(h.records, "up"), filepath.Join(h.records, "daemon")
-			vengeful := h.tool(t, "vengeful", fmt.Sprintf("trap 'kill -KILL $(cat %q); exit' HUP INT TERM\necho up > %q\nfor i in $(seq 60); do sleep 1 & wait $!; done", daemon, up))
-			h.save(t, &config.Config{Root: h.root, Welcomed: true, Launch: map[string][]string{"codex": {vengeful}}})
-			h.succeeds(t, possessEnableName)
+			// The tab ends the daemon as the daemon waits for it to go.
+			daemon := filepath.Join(t.TempDir(), "daemon")
+			h.opensTab(t, fmt.Sprintf("kill -KILL $(cat %q); exit", daemon))
 			if err := os.WriteFile(daemon, fmt.Append(nil, h.pid(t)), 0o644); err != nil {
 				t.Fatal(err)
 			}
-			h.runAgent(t, h.window(t, serving(t).Socket))
-			eventually(t, "the agent to start", func() bool { body, _ := os.ReadFile(up); return len(body) > 0 })
 			s.set(func() { lay(s) })
 			out, err := h.run(possessStopName, "--"+forceFlag)
 			if err != nil || !strings.Contains(out, stoppedText) {
@@ -665,10 +686,7 @@ func TestStopEndsALinkedServiceThatIsRestarting(t *testing.T) {
 // back the one it made as it was told.
 func TestManagedDaemonMarksItsStopAsItGoes(t *testing.T) {
 	h, s := newManagedHost(t)
-	stubborn := h.tool(t, "stubborn", "trap '' HUP INT TERM\nfor i in $(seq 5); do sleep 1; done")
-	h.save(t, &config.Config{Root: h.root, Welcomed: true, Launch: map[string][]string{"codex": {stubborn}}})
-	h.succeeds(t, possessEnableName)
-	h.runAgent(t, h.window(t, serving(t).Socket))
+	h.opensTab(t, "")
 	pid := h.pid(t)
 	if err := service.QueueStop(t.Context()); err != nil {
 		t.Fatal(err)
