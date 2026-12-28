@@ -167,7 +167,10 @@ fn keys_typed_over_a_form_never_reach_the_terminal(cx: &mut TestAppContext) {
 fn tab_stays_inside_the_form_while_the_session_is_drawn(cx: &mut TestAppContext) {
     let (bench, cx) = Bench::open(cx);
     bench.new_session(cx);
-    assert!(cx.debug_bounds("grid-agent").is_some());
+    let grid = cx.debug_bounds("grid-agent").unwrap();
+    cx.simulate_click(grid.origin, Default::default());
+    bench.draw(cx);
+    assert!(bench.name_focused(cx));
     for key in ["tab", "shift-tab"] {
         for step in 0..30 {
             cx.simulate_keystrokes(key);
