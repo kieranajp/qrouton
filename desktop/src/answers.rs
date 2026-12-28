@@ -313,6 +313,33 @@ impl Answers {
         })
     }
 
+    /// Whether a save still needs its receipt or the document it wrote.
+    fn waiting(&self, instance: &str, doc: Option<&Arc<Document>>, completed: u64) -> bool {
+        self.saving.as_ref().is_some_and(|save| {
+            save.ack.is_none()
+                || !doc.is_some_and(|d| self.matches_save(instance, d))
+                    && doc.is_some_and(|d| d.hash == save.base.hash)
+                    && save.completed == completed
+                    && instance == save.instance
+        })
+    }
+
+    /// Whether `reconcile` would change anything, so shared drafts are copied only when it would.
+    fn reconciles(&self, instance: &str, doc: Option<&Arc<Document>>, completed: u64) -> bool {
+        let Some(save) = &self.saving else {
+            return false;
+        };
+        !self.waiting(instance, doc, completed)
+            || doc.is_some_and(|doc| {
+                doc.hash != save.base.hash
+                    && self.matches_save(instance, doc)
+                    && self
+                        .drafts
+                        .values()
+                        .any(|draft| draft.current(instance, &save.base))
+            })
+    }
+
     // The receipt and the matching document arrive on different channels.
     pub fn reconcile(
         &mut self,
@@ -320,6 +347,7 @@ impl Answers {
         doc: Option<&Arc<Document>>,
         completed: u64,
     ) -> bool {
+        let waiting = self.waiting(instance, doc, completed);
         let Some(save) = &self.saving else {
             return false;
         };
@@ -333,16 +361,9 @@ impl Answers {
                 draft.hash = doc.unwrap().hash.clone();
             }
         }
-        let Some(hash) = &save.ack else {
+        let Some(hash) = save.ack.as_ref().filter(|_| !waiting) else {
             return false;
         };
-        if !same
-            && doc.is_some_and(|d| d.hash == save.base.hash)
-            && save.completed == completed
-            && instance == save.instance
-        {
-            return false;
-        }
         let complete = same && doc.is_some_and(|d| &d.hash == hash);
         self.drafts.retain(|key, draft| {
             if draft.instance != save.instance {
@@ -482,17 +503,15 @@ impl Workbench {
                 && d.source == key.1
                 && matches!(self.view.status, State::Connected)
         });
-        let edits = self.answers.get_mut(key).unwrap();
-        if edits.saving.is_none() {
-            return;
-        }
         let completed = current
             .and_then(|(id, _)| self.view.completed_saves.get(id))
             .copied()
             .unwrap_or_default();
-        let saved =
-            Arc::make_mut(edits).reconcile(&self.view.instance, current.map(|(_, d)| d), completed);
-        if !saved {
+        let (instance, doc) = (&self.view.instance, current.map(|(_, d)| d));
+        let edits = self.answers.get_mut(key).unwrap();
+        if !edits.reconciles(instance, doc, completed)
+            || !Arc::make_mut(edits).reconcile(instance, doc, completed)
+        {
             return;
         }
         let id = current.unwrap().0.clone();
