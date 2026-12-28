@@ -160,6 +160,11 @@ probe-check: front
 	grep -q '^--- PASS: TestRustProbe ' $(PROBE).log && grep -q '^--- PASS: TestDaemonSurvivesDesktop ' $(PROBE).log
 
 gpui-check: $(SHARE)
+	@if [ "$$(uname -s)" = Darwin ]; then \
+		features=$$(cd desktop && cargo tree --locked -e features -i gpui_platform_macos) || exit $$?; \
+		printf '%s\n' "$$features" | grep -Fq 'gpui_platform_macos feature "font-kit"' || \
+			{ echo "GPUI macOS needs font-kit to render text"; exit 1; }; \
+	fi
 	cd desktop && cargo test --locked --lib --bins --examples --test interactions --test artifacts --test slides
 	CGO_ENABLED=0 QROUTON_TEST_GPUI=check go test -tags headless -count=1 -v -run '^TestGPUIIntegration$$' . > desktop/target/check.log 2>&1; \
 	status=$$?; cat desktop/target/check.log; test $$status -eq 0 && grep -q '^--- PASS: TestGPUIIntegration ' desktop/target/check.log
