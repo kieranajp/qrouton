@@ -315,8 +315,8 @@ Use your desktop's display settings to check scaling. On Sway, compare
 `swaymsg output <name> scale 1`, `1.5` and `2` on a test output. On macOS,
 use Displays and Accessibility → Display → Reduce motion. Linux follows
 the desktop portal's reduced-motion setting, with GNOME's animation
-setting as a fallback. Keys change state immediately if neither setting is
-available. macOS checks the workspace preference once per second.
+setting as a fallback. Motion plays if neither setting is available.
+macOS checks the workspace preference once per second.
 Native Mac display scaling and motion still need a graphical Mac.
 
 Keep colors, spacing and text metrics in `theme`. Shared controls in `ui` own

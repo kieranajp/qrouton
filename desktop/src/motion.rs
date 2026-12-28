@@ -13,17 +13,17 @@ pub fn follow_desktop(cx: &mut App) {
     cx.set_reduce_motion(true);
     cx.spawn(async move |cx| {
         let Ok(settings) = Settings::new().await else {
+            cx.update(|cx| cx.set_reduce_motion(reduced(None, None)));
             return;
         };
         let mut changes = settings.receive_setting_changed().await.ok();
         loop {
-            let reduced = match settings.reduced_motion().await {
-                Ok(value) => matches!(value, ReducedMotion::ReducedMotion),
-                Err(_) => !settings
-                    .read::<bool>(INTERFACE, ANIMATIONS)
-                    .await
-                    .unwrap_or(false),
-            };
+            let portal = settings.reduced_motion().await.ok();
+            let animations = settings.read(INTERFACE, ANIMATIONS).await.ok();
+            let reduced = reduced(
+                portal.map(|value| matches!(value, ReducedMotion::ReducedMotion)),
+                animations,
+            );
             cx.update(|cx| cx.set_reduce_motion(reduced));
             let Some(changes) = &mut changes else { break };
             if changes
@@ -44,6 +44,12 @@ pub fn follow_desktop(cx: &mut App) {
     .detach();
 }
 
+/// The portal's answer wins over GNOME's animation switch. Motion plays unless one asks for less.
+#[cfg(target_os = "linux")]
+fn reduced(portal: Option<bool>, animations: Option<bool>) -> bool {
+    portal.unwrap_or(animations == Some(false))
+}
+
 #[cfg(target_os = "macos")]
 pub fn follow_desktop(cx: &mut App) {
     use objc2_app_kit::NSWorkspace;
@@ -61,4 +67,15 @@ pub fn follow_desktop(cx: &mut App) {
         }
     })
     .detach();
+}
+
+// Catches a return to holding still when neither the portal nor GNOME answers.
+#[cfg(all(test, target_os = "linux"))]
+#[test]
+fn motion_plays_when_the_desktop_states_no_preference() {
+    assert!(!reduced(None, None));
+    assert!(reduced(None, Some(false)));
+    assert!(!reduced(None, Some(true)));
+    assert!(reduced(Some(true), Some(true)));
+    assert!(!reduced(Some(false), Some(false)));
 }
