@@ -341,51 +341,60 @@ fn gesture(
             hover: gesture.hover.sample(window, reduced, 0.120, Ease::Linear),
         }
     };
-    let change = move |state: &Rc<RefCell<Gesture>>, hover: bool, press: bool, cx: &mut App| {
+    let change = move |state: &Rc<RefCell<Gesture>>,
+                       hover: Option<bool>,
+                       press: Option<bool>,
+                       cx: &mut App| {
         let mut gesture = state.borrow_mut();
-        if gesture.hover.set(hover) | gesture.press.set(press) {
+        if hover.is_some_and(|hover| gesture.hover.set(hover))
+            | press.is_some_and(|press| gesture.press.set(press))
+        {
             cx.notify(view);
         }
     };
-    let [over, down, up, outside, key] = std::array::from_fn(|_| state.clone());
+    let [over, moved, down, up, outside, key] = std::array::from_fn(|_| state.clone());
+    // GPUI reports no hover while the button is down, so the area itself follows each move.
+    let area = gpui::canvas(
+        |bounds, window, _| window.insert_hitbox(bounds, gpui::HitboxBehavior::Normal),
+        move |_, area, window, _| {
+            window.on_mouse_event(move |_: &gpui::MouseMoveEvent, phase, window, cx| {
+                if phase == gpui::DispatchPhase::Capture {
+                    change(&moved, Some(area.is_hovered(window)), None, cx);
+                }
+            });
+        },
+    );
     let body = body
+        .child(area.absolute().inset_0())
         .on_hover(move |hover, window, cx| {
-            // GPUI reports no hover while the button is down.
-            let press = over.borrow().press.target;
-            change(&over, *hover || press, press, cx);
+            if !over.borrow().press.target {
+                change(&over, Some(*hover), None, cx);
+            }
             if let Some(listener) = &listener {
                 listener(hover, window, cx);
             }
         })
         .on_mouse_down(MouseButton::Left, move |_, _, cx| {
-            change(&down, true, true, cx)
+            change(&down, Some(true), Some(true), cx)
         })
         // A drop ends the event before it reaches ordinary release listeners.
         .capture_any_mouse_up(move |event, _, cx| {
             if event.button == MouseButton::Left {
-                change(&up, true, false, cx)
+                change(&up, None, Some(false), cx)
             }
         })
         .on_mouse_up_out(MouseButton::Left, move |_, _, cx| {
-            change(&outside, false, false, cx)
+            change(&outside, Some(false), Some(false), cx)
         })
         .on_key_down(move |event, _, cx| {
             let press = matches!(event.keystroke.key.as_str(), "enter" | "space")
                 && !event.keystroke.modifiers.modified();
-            let hover = {
-                let mut gesture = key.borrow_mut();
-                gesture.keyboard = press;
-                gesture.hover.target
-            };
-            change(&key, hover, press, cx);
+            key.borrow_mut().keyboard = press;
+            change(&key, Some(false), Some(press), cx);
         })
         .on_key_up(move |_, _, cx| {
-            let hover = {
-                let mut gesture = state.borrow_mut();
-                gesture.keyboard = false;
-                gesture.hover.target
-            };
-            change(&state, hover, false, cx);
+            state.borrow_mut().keyboard = false;
+            change(&state, None, Some(false), cx);
         });
     (body, held)
 }
@@ -419,7 +428,7 @@ pub(crate) fn glide(
                 let now = std::time::Instant::now();
                 let (mut from, mut to, mut start) = state.unwrap_or((target, target, now));
                 let at = |from: f32, to: f32, start: std::time::Instant| {
-                    from + (to - from) * ((now - start).as_secs_f32() / duration).min(1.)
+                    part_way(from, to, (now - start).as_secs_f32() / duration)
                 };
                 if to != target {
                     (from, to, start) = (at(from, to, start), target, now);
@@ -432,6 +441,11 @@ pub(crate) fn glide(
             },
         )
     })
+}
+
+/// Ends on exactly `to`, which rounding would otherwise miss.
+fn part_way(from: f32, to: f32, t: f32) -> f32 {
+    if t < 1. { from + (to - from) * t } else { to }
 }
 
 #[derive(Clone, Copy)]
@@ -1229,7 +1243,6 @@ impl Control {
                     .child(
                         icon(symbol, if selected { SOFT } else { MARK })
                             .size(units(12.))
-                            .group_hover("tab", |el| el.text_color(rgb(SOFT)))
                             .group_hover("close-tab", |el| el.text_color(rgb(BRIGHT))),
                     )
             });
@@ -2011,5 +2024,88 @@ mod tests {
                 }
             });
         }
+    }
+
+    // Catches a finished glide that never equals its target and so asks for frames forever.
+    #[test]
+    fn a_glide_ends_exactly_on_its_target() {
+        let steps = || (0..=100).map(|percent| percent as f32 / 100.);
+        for (from, to) in steps().flat_map(|from| steps().map(move |to| (from, to))) {
+            assert_eq!(part_way(from, to, 1.), to);
+        }
+    }
+
+    struct Moves(bool);
+    impl Render for Moves {
+        fn render(&mut self, _: &mut Window, cx: &mut gpui::Context<Self>) -> impl IntoElement {
+            let row = Control::feature("row", "Row").content(|el| el.w(px(100.)));
+            column()
+                .size_full()
+                .pt(px(if self.0 { 200. } else { 0. }))
+                .child(row.on_activate(cx.listener(|this, _, _, cx| {
+                    this.0 = true;
+                    cx.notify();
+                })))
+        }
+    }
+
+    // Catches a row that stays lit after a click with a slight drag moves it from under the pointer.
+    #[gpui::test]
+    fn a_row_that_moves_when_clicked_does_not_stay_lit(cx: &mut TestAppContext) {
+        let (view, cx) = cx.add_window_view(|_, _| Moves(false));
+        cx.update(|_, cx| cx.set_reduce_motion(true));
+        let lit = |cx: &mut gpui::VisualTestContext| {
+            cx.run_until_parked();
+            cx.update(|window, cx| {
+                window.draw(cx).clear(cx);
+                let tint = gpui::Hsla::from(gpui::rgba(TINT));
+                let quads = window.painted_quads();
+                quads.iter().any(|q| q.background.as_solid() == Some(tint))
+            })
+        };
+        let at = |x| gpui::point(px(x), px(10.));
+        lit(cx);
+        cx.simulate_mouse_move(at(20.), None, Default::default());
+        cx.simulate_mouse_down(at(20.), MouseButton::Left, Default::default());
+        cx.simulate_mouse_move(at(21.), Some(MouseButton::Left), Default::default());
+        assert!(lit(cx));
+        cx.simulate_mouse_up(at(21.), MouseButton::Left, Default::default());
+        lit(cx);
+        assert!(view.read_with(cx, |view, _| view.0));
+        cx.simulate_mouse_move(at(22.), None, Default::default());
+        assert!(!lit(cx));
+    }
+
+    struct Block;
+    impl Render for Block {
+        fn render(&mut self, _: &mut Window, _: &mut gpui::Context<Self>) -> impl IntoElement {
+            let fill = (rgb(RAISED), rgb(BLOCK_HOVER));
+            let block = Control::raised("block", "Block", div().h(px(50.)), fill, SHELL);
+            column().size_full().child(block.on_activate(|_, _, _| ()))
+        }
+    }
+
+    // Catches a press that leaves the block standing, or that moves the area taking the click.
+    #[gpui::test]
+    fn a_pressed_block_drops_onto_its_crust_and_keeps_its_area(cx: &mut TestAppContext) {
+        let (_, cx) = cx.add_window_view(|_, _| Block);
+        cx.update(|_, cx| cx.set_reduce_motion(true));
+        let drawn = |cx: &mut gpui::VisualTestContext| {
+            cx.run_until_parked();
+            let top = cx.update(|window, cx| {
+                window.draw(cx).clear(cx);
+                window.painted_quads()[0].bounds.top()
+            });
+            (top, cx.debug_bounds("block").unwrap())
+        };
+        let (top, area) = drawn(cx);
+        let at = area.center();
+        cx.simulate_mouse_move(at, None, Default::default());
+        cx.simulate_mouse_down(at, MouseButton::Left, Default::default());
+        let (pressed, held) = drawn(cx);
+        assert!(pressed > top);
+        assert_eq!(held, area);
+        cx.simulate_mouse_up(at, MouseButton::Left, Default::default());
+        assert_eq!(drawn(cx), (top, area));
     }
 }

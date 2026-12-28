@@ -68,6 +68,7 @@ pub(crate) struct Marks<'a> {
     pub selected: Range<usize>,
     pub pointed: bool,
     pub plan: bool,
+    pub tight: bool,
 }
 
 impl Cell {
@@ -205,7 +206,8 @@ pub(crate) fn page_row(
         (false, 2) => heading_text(READER_SECTION.apply(body)),
         _ => heading_text(READER_SUBHEADING.apply(body))
             .when(marks.plan, |d| d.text_color(rgb(PLAN))),
-    };
+    }
+    .when(marks.tight, tight);
     if block.quote {
         body = body
             .bg(rgb(SHELL))

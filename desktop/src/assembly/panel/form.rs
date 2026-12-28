@@ -241,6 +241,7 @@ impl Dialog {
             };
             let face = column()
                 .min_h(units(65.))
+                .justify_center()
                 .gap(units(5.))
                 .px(units(14.))
                 .py(units(10.))

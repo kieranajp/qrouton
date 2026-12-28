@@ -1189,6 +1189,7 @@ impl DocumentPane {
                 selected: reader.selection(),
                 pointed: marked,
                 plan: structured == Some(crate::artifacts::Kind::Plan),
+                tight: false,
             },
             cx,
         );

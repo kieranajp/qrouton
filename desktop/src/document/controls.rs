@@ -248,7 +248,7 @@ impl DocumentPane {
                                 format!("{n} left")
                             };
                             let heading = if group.is_some() {
-                                tight(heading(SESSION))
+                                heading(SESSION)
                             } else {
                                 title()
                             };
@@ -259,6 +259,7 @@ impl DocumentPane {
                                 heading,
                                 Marks {
                                     selected: r.selection(),
+                                    tight: group.is_some(),
                                     ..Default::default()
                                 },
                                 cx,
