@@ -8,8 +8,15 @@ const (
 	sessionKey   = "session"
 	revisionsKey = "revisions"
 
-	titlePlaceholder = "<title>"
-	untitledSlug     = "untitled"
+	sectionsKey = "sections"
+	fieldsKey   = "fields"
+
+	titlePlaceholder    = "<title>"
+	sectionsPlaceholder = "<sections>"
+	sectionFormat       = "## %s\n\n> <the findings, or None. when there are none>"
+	sectionJoiner       = "\n\n"
+	problemJoiner       = " "
+	untitledSlug        = "untitled"
 
 	nameFormat     = "%s%d-%s-%s.md"
 	dateFormat     = "2006-01-02"

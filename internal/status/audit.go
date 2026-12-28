@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"slices"
 	"strings"
+	"unicode"
 
 	"github.com/kieranajp/qrouton/internal/markdown"
 	"github.com/kieranajp/qrouton/prompts"
@@ -106,6 +107,8 @@ func customNames(node yaml.Node, tells []string, tellsValid bool, report reporte
 		switch {
 		case name == "":
 			report(auditBlankNameFormat, sectionsKey)
+		case strings.ContainsFunc(name, unicode.IsControl):
+			report(auditControlNameFormat, sectionsKey)
 		case strings.EqualFold(name, AuditHeadingSummary):
 			report(auditSummaryNameFormat, name)
 		case hasName(custom, name):
@@ -131,6 +134,8 @@ func fieldNames(node yaml.Node, report reporter) []string {
 		switch {
 		case name == "":
 			report(auditBlankNameFormat, fieldsKey)
+		case strings.ContainsFunc(name, unicode.IsControl):
+			report(auditControlNameFormat, fieldsKey)
 		case strings.Contains(name, fieldColon):
 			report(auditFieldColonFormat, name)
 		case name == triageField:

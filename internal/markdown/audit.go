@@ -14,9 +14,8 @@ import (
 )
 
 // AuditSection is one `##` section of an audit, read the way the desktop reads
-// it. Source is the heading as written and Name is its text without formatting.
+// it. Name is the heading's text without formatting.
 type AuditSection struct {
-	Source   string
 	Name     string
 	State    SectionState
 	Findings []string
@@ -45,7 +44,7 @@ func AuditSections(document string) ([]AuditSection, []string) {
 		if ok && heading.Level <= 2 {
 			within = heading.Level == 2
 			if within {
-				sections = append(sections, AuditSection{Source: headingText(heading, source), Name: plainText(heading, source)})
+				sections = append(sections, AuditSection{Name: plainText(heading, source)})
 			}
 			continue
 		}

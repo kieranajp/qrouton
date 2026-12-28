@@ -71,6 +71,7 @@ const (
 	auditFieldsFormat   = `"fields:" must be a list of names; put quotes round a name that YAML would misread.`
 
 	auditBlankNameFormat    = `"%s:" holds a blank name.`
+	auditControlNameFormat  = `"%s:" holds a name with a line break or control character.`
 	auditRepeatedNameFormat = `"%s" is listed more than once in "%s:".`
 	auditSummaryNameFormat  = `"%s" cannot be a section for findings.`
 	auditTellNameFormat     = `"%s" is already chosen by "tells:", so "sections:" must not list it.`
@@ -83,7 +84,7 @@ const (
 	auditSummaryFindingsFormat = `"%s" holds %s, which must move to another section.`
 	auditUntitledFormat        = `A section with no name holds %s.`
 	auditOutsideFormat         = `The document has %s outside any "##" section.`
-	auditRepeatedIDFormat      = `More than one finding uses each of these IDs: %s.`
+	auditRepeatedIDFormat      = `More than one finding uses each of these IDs, so renumber all but the first: %s.`
 
 	oneFinding     = "1 finding"
 	findingsFormat = "%d findings"

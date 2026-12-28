@@ -49,12 +49,12 @@ func TestAuditSectionsReadsTheFindingsTheDesktopReads(t *testing.T) {
 func TestAuditSectionStateStopsAtTheNextTitle(t *testing.T) {
 	sections, _ := AuditSections("## Empty\n\n## *Framed*\n\n> later\n\n# Appendix\n\ntext\n\n## Filled\n\nNone.\n")
 	want := []AuditSection{
-		{Source: "Empty", Name: "Empty", State: SectionEmpty},
-		{Source: "*Framed*", Name: "Framed", State: SectionFramed},
-		{Source: "Filled", Name: "Filled", State: SectionAnswered},
+		{Name: "Empty", State: SectionEmpty},
+		{Name: "Framed", State: SectionFramed},
+		{Name: "Filled", State: SectionAnswered},
 	}
 	if !slices.EqualFunc(sections, want, func(a, b AuditSection) bool {
-		return a.Source == b.Source && a.Name == b.Name && a.State == b.State
+		return a.Name == b.Name && a.State == b.State
 	}) {
 		t.Fatalf("sections = %+v, want %+v", sections, want)
 	}

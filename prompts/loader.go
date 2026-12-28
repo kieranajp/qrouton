@@ -25,6 +25,10 @@ const (
 
 	templatePathFormat = "skills/qrouton-%s/references/%s-template.md"
 
+	// AuditSectionsTemplate starts an audit that names its own sections.
+	AuditSectionsTemplate = "audit-sections"
+	auditSkill            = "audit"
+
 	orchestratorFileName = string(Orchestrator) + promptFileExt
 	assistantFileName    = string(Assistant) + promptFileExt
 )
@@ -51,7 +55,7 @@ type FSLoader struct{ fsys fs.FS }
 
 func NewFSLoader(fsys fs.FS) *FSLoader { return &FSLoader{fsys: fsys} }
 
-//go:embed orchestrator.md assistant.md subagent-choice.md workspace-windows.md artifact-discipline.md evidence-discipline.md return-contract.md session-summary.md scratch-copy.md scratch-folder.md fix-discipline.md run-table.md todo-bar.md audit-policy.md agents/*.md all:skills
+//go:embed orchestrator.md assistant.md subagent-choice.md workspace-windows.md artifact-discipline.md evidence-discipline.md return-contract.md session-summary.md scratch-copy.md scratch-folder.md fix-discipline.md run-table.md todo-bar.md triage-line.md audit-policy.md agents/*.md all:skills
 var embedded embed.FS
 
 // Template is the skeleton a new artefact of the given kind starts from.
@@ -60,7 +64,11 @@ func Template(kind string) ([]byte, error) {
 }
 
 func (l *FSLoader) Template(kind string) ([]byte, error) {
-	data, err := l.read(fmt.Sprintf(templatePathFormat, kind, kind))
+	skill := kind
+	if kind == AuditSectionsTemplate {
+		skill = auditSkill
+	}
+	data, err := l.read(fmt.Sprintf(templatePathFormat, skill, kind))
 	if err != nil {
 		return nil, fmt.Errorf("%w: %q", ErrNoTemplate, kind)
 	}

@@ -41,9 +41,12 @@ func TestAuditConsumersExpandTheSameCanonicalJudgmentPolicy(t *testing.T) {
 			t.Fatalf("%s did not expand the canonical audit policy", name)
 		}
 	}
-	template, err := Template("audit")
-	if err != nil || strings.Contains(string(template), "{{audit-") {
-		t.Fatalf("unexpanded audit template: %s, %v", template, err)
+	// Catches a placeholder left in either audit skeleton.
+	for _, name := range []string{"audit", AuditSectionsTemplate} {
+		template, err := Template(name)
+		if err != nil || strings.Contains(string(template), "{{") {
+			t.Fatalf("unexpanded %s template: %s, %v", name, template, err)
+		}
 	}
 }
 
@@ -569,6 +572,11 @@ var (
 		{ID(skillIDPrefix + "qrouton-audit"), "references/test-runs.md"},
 	}
 
+	triageLineReferenceHomes = []referenceHome{
+		{ID(skillIDPrefix + "qrouton-audit"), "references/audit-shape.md"},
+		{ID(skillIDPrefix + "qrouton-audit"), "references/custom-audit-shape.md"},
+	}
+
 	todoBarHomes = []ID{
 		ID(skillIDPrefix + "qrouton-todo"),
 		ID(agentIDPrefix + "qrouton-planning-lead"),
@@ -600,6 +608,7 @@ func TestPartialsReachEveryHomeVerbatim(t *testing.T) {
 	referenceHomes := map[string][]referenceHome{
 		fixDisciplineFileName: fixDisciplineReferenceHomes,
 		runTableFileName:      runTableReferenceHomes,
+		triageLineFileName:    triageLineReferenceHomes,
 	}
 	loader := NewEmbeddedLoader()
 	for name, ids := range homes {
@@ -1054,6 +1063,28 @@ func TestSkillsSendAgentsToCreateArtefactAndNameNoHandBuiltPath(t *testing.T) {
 	}
 	if handBuilt.MatchString(string(research.Content)) {
 		t.Error("qrouton-research still builds an artefact path by hand")
+	}
+}
+
+// Catches a review that is not about the tells falling through to the research
+// rows, or the general row taking a code audit from its own.
+func TestTheRoutingTableSendsOtherReviewsToTheAuditSkillAfterCodeAudits(t *testing.T) {
+	text, err := fs.ReadFile(embedded, orchestratorFileName)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var rows []string
+	for _, line := range strings.Split(string(text), "\n") {
+		if strings.HasPrefix(line, "| ") {
+			rows = append(rows, line)
+		}
+	}
+	code := slices.IndexFunc(rows, func(row string) bool { return strings.Contains(row, "duplicated behaviour") })
+	if code < 0 || code+1 >= len(rows) {
+		t.Fatal("the routing table has no code-audit row")
+	}
+	if other := rows[code+1]; !strings.Contains(other, "accept, reject or defer") || !strings.HasSuffix(other, "| `qrouton-audit` |") {
+		t.Errorf("the row after the code audit is %s", other)
 	}
 }
 

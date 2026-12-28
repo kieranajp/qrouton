@@ -7,7 +7,8 @@ It finds them by heading, so keep the headings exactly as below.
 file: the frontmatter with `target:` empty and `tells:` listing every tell,
 then `## Summary`, one section per tell, `## Checked and deliberate` and
 `## Tools`. Keep those headings exactly. Set `target:` to the repository
-audited, followed by the path when the audit was narrowed to one. Replace each
+audited, followed by the path when the audit was narrowed to one, in quotes when
+it holds a colon. Replace each
 section's blockquote with its content. A tell section with no findings says
 `None.`.
 
@@ -22,6 +23,15 @@ The lead deletes the slug and the section of each tell not chosen, so an audit
 of tells 2 and 3 carries `tells: [dead, homegrown]` and neither section of
 tell 1. An audit with no `tells:` key was written before the key existed, and
 it ran the three tells of that time: `duplicated`, `dead` and `homegrown`.
+
+An audit may name sections of its own in a `sections:` key beside `tells:`. Use
+it for findings that belong to no tell, such as file size, and never list a
+tell's heading there. Those findings leave out `Tell:` and `Verdict:`, and the
+rules below about either do not apply to them. Those sections must hold content
+too, or `None.`, before the audit is complete. The workbench then groups the
+whole audit by section.
+`custom-audit-shape.md` beside this file gives the rules for the names, and is
+the guide for an audit that runs no tell.
 
 The audit is complete when `## Summary` and each chosen tell section hold
 content.
@@ -304,17 +314,4 @@ rules, skipping those for a tell or an inventory that did not run:
 
 ## Triage
 
-The reader triages on the `Triage:` line. A choice counts only when the line
-holds one of `accept`, `reject` or `defer` and nothing else:
-
-```markdown
-Triage: reject
-the export copy pads columns, so the two differ on purpose
-```
-
-That is a reject with a note, which runs on the following lines up to the next
-heading. Anything else on the line is a note with no choice: `Triage: accept,
-but after the release`, `Triage: maybe`. Never infer a choice from a note.
-
-When the user triages in chat, write their words into that finding's `Triage:`
-line in the same forms.
+{{triage-line}}
