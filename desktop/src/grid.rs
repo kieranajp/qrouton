@@ -74,6 +74,11 @@ fn color(c: Color, colors: &Colors, ground: u32) -> u32 {
     u32::from_be_bytes([0, value.r, value.g, value.b])
 }
 
+fn faint(fg: u32, bg: u32) -> u32 {
+    let (fg, bg) = (fg.to_be_bytes(), bg.to_be_bytes());
+    u32::from_be_bytes(std::array::from_fn(|i| fg[i].midpoint(bg[i])))
+}
+
 fn paint(
     pane: &Pane,
     typing: bool,
@@ -111,6 +116,9 @@ fn paint(
         let mut bg = color(cell.bg, content.colors, pane.ground);
         if flags.contains(Flags::INVERSE) {
             std::mem::swap(&mut fg, &mut bg);
+        }
+        if flags.contains(Flags::DIM) {
+            fg = faint(fg, bg);
         }
         if content.selection.is_some_and(|s| s.contains(cell.point)) {
             bg = crate::theme::SELECTION;
