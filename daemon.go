@@ -22,8 +22,11 @@ import (
 	"github.com/kieranajp/qrouton/internal/core"
 	"github.com/kieranajp/qrouton/internal/environ"
 	"github.com/kieranajp/qrouton/internal/launch"
+	"github.com/kieranajp/qrouton/internal/service"
 	"github.com/kieranajp/qrouton/internal/vault"
 	"github.com/kieranajp/qrouton/internal/workbench"
+	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/status"
 )
 
 const (
@@ -64,6 +67,9 @@ func daemonHello(path string) (*qroutonv1.HelloResponse, error) {
 	reply, err := qroutonv1.NewWorkbenchServiceClient(conn).Hello(ctx, &qroutonv1.HelloRequest{
 		Protocol: api.ProtocolVersion, Build: api.Build(version), ClientName: appName,
 	})
+	if status.Code(err) == codes.FailedPrecondition {
+		return reply, &incompatibleError{api.FromStatus(err)}
+	}
 	return reply, api.FromStatus(err)
 }
 
@@ -74,8 +80,14 @@ type daemon struct {
 	core   *core.Core
 	host   *api.InProcess
 	remote *api.Remote
+	// managed says that systemd runs this daemon and starts its successor.
+	managed bool
+	// restarting says systemd is about to stop this daemon at its own request.
+	restarting atomic.Bool
 	// interactive says the environment in use came from a terminal.
 	interactive atomic.Bool
+	// abandon ends any wait for the environment, so that nothing holds up a stop.
+	abandon func()
 
 	// mu serialises launches. A settings change waits for a launcher while it
 	// holds the config writer, which a launch needs, so it must never take mu.
@@ -83,6 +95,9 @@ type daemon struct {
 	browserPort int
 	// told is the last notice shown in a window, so each ticket does not repeat it.
 	told string
+
+	// ticketLost says a move went ahead without the ticket this daemon held.
+	ticketLost bool
 
 	replaced chan struct{}
 	retire   func()
@@ -93,7 +108,8 @@ type daemon struct {
 }
 
 func newDaemon(p workbenchPorts) *daemon {
-	d := &daemon{ports: p, build: api.Build(version), replaced: make(chan struct{}), stopped: make(chan struct{}), restoreEvery: restoreInterval}
+	d := &daemon{ports: p, build: api.Build(version), replaced: make(chan struct{}), stopped: make(chan struct{}), restoreEvery: restoreInterval,
+		abandon: func() {}}
 	d.interactive.Store(p.spec.Interactive)
 	d.retire = sync.OnceFunc(func() { close(d.replaced) })
 	d.stop = sync.OnceFunc(func() { close(d.stopped) })
@@ -103,16 +119,13 @@ func newDaemon(p workbenchPorts) *daemon {
 func (p workbenchPorts) daemon() error {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
-	own := os.Environ()
-	environ.Use(agentEnvironment(own, own))
-	if child, err := pinBinary(p.bin, api.Build(version)); err != nil {
-		log.Printf(pinFailedLogFormat, err)
-	} else {
-		p.child = child
-	}
-	d := newDaemon(p)
+	d := newDaemon(p.adopted())
 	defer workbench.Unpublish(p.spec.Socket)
-	return d.serve(ctx, d.options(p), workbench.Publish, workbench.Restore)
+	err := d.serve(ctx, d.options(d.ports), workbench.Claim, workbench.Restore)
+	if errors.Is(err, workbench.ErrDaemonServing) {
+		return &exitError{service.ExitServing, err}
+	}
+	return err
 }
 
 func (d *daemon) options(launcher core.Launcher) core.Options {
@@ -130,7 +143,7 @@ func (d *daemon) options(launcher core.Launcher) core.Options {
 	}
 }
 
-func (d *daemon) serve(ctx context.Context, opts core.Options, publish, restore func(string) error) error {
+func (d *daemon) serve(ctx context.Context, opts core.Options, publish func(socket string, first func() error) error, restore func(string) error) error {
 	hub := api.NewHub()
 	remote := api.NewRemote(hub)
 	socket := d.ports.spec.Socket
@@ -150,34 +163,62 @@ func (d *daemon) serve(ctx context.Context, opts core.Options, publish, restore 
 		if _, err := daemonWindows(path); err != nil {
 			return err
 		}
-		if spec := d.ports.spec; spec.Ticket != "" {
-			if _, err := workbench.OpenTicket(ctx, socket, spec.Ticket, spec.TicketPrompt); err != nil {
-				return err
+		return publish(socket, func() error {
+			if ctx.Err() != nil {
+				return ctx.Err()
 			}
-		}
-		d.serveBrowser()
-		return publish(socket)
+			if spec := d.ports.spec; spec.Ticket != "" {
+				if _, err := workbench.OpenTicket(ctx, socket, spec.Ticket, spec.TicketPrompt); err != nil {
+					return err
+				}
+			}
+			d.serveBrowser()
+			return ctx.Err()
+		})
 	}()
 	if d.host != nil {
 		defer d.host.Close()
 	}
-	if err != nil {
+	defer d.abandon()
+	if err != nil && ctx.Err() == nil {
 		return err
 	}
-	pruneBinaries(d.build)
+	if err != nil {
+		// Told to stop before it served, which publishing would have hidden.
+		return nil
+	}
+	// A managed daemon may yet fail, and the one it took over from then needs its copy.
+	pruned := !d.managed
+	if pruned {
+		pruneBinaries(d.build)
+	}
 	check := time.NewTicker(d.restoreEvery)
 	defer check.Stop()
 	for {
 		select {
 		case <-ctx.Done():
+			d.abandon()
+			if d.restarting.Load() {
+				select {
+				case <-d.replaced:
+				case <-time.After(answerWait):
+				}
+				d.host.Drain()
+			}
 			return nil
 		case <-d.replaced:
+			d.abandon()
 			d.host.Drain()
 			return nil
 		case <-d.stopped:
+			d.abandon()
 			d.host.Stop()
 			return nil
 		case <-check.C:
+			if !pruned && workbench.Published(socket) {
+				pruned = true
+				pruneBinaries(d.build)
+			}
 			if err := restore(socket); err != nil {
 				log.Printf(restoreFailedLogFormat, err)
 			}
@@ -215,6 +256,15 @@ func (d *daemon) stopping(req workbench.StopRequest) (workbench.StopAnswer, func
 	return answer, d.stop
 }
 
+func (d *daemon) wasStopped() bool {
+	select {
+	case <-d.stopped:
+		return true
+	default:
+		return false
+	}
+}
+
 // status takes no lock a launch holds, so it answers during one.
 func (d *daemon) status() workbench.StatusAnswer {
 	return workbench.StatusAnswer{Build: d.build, Windows: d.remote.Windows(), Working: d.core.Working()}
@@ -222,26 +272,44 @@ func (d *daemon) status() workbench.StatusAnswer {
 
 func (d *daemon) takeUp(req workbench.LaunchRequest) (workbench.LaunchAnswer, func()) {
 	answer := workbench.LaunchAnswer{Runner: d.ports.spec.Runner, Windows: d.remote.Windows()}
-	successor := environ.Environ()
-	if req.Interactive || !d.interactive.Load() {
-		environ.Use(agentEnvironment(os.Environ(), req.Env))
+	next := successor{bin: req.Bin, env: environ.Now(), build: req.Build, move: req.Move}
+	// Before the config is reloaded, so that nobody who holds that up can still be
+	// waiting for an environment.
+	if req.Interactive || !d.managed && !d.interactive.Load() {
+		d.adopt(req.Env)
 		d.interactive.Store(req.Interactive)
-		successor = environ.Without(req.Env, linearPromptEnvVar)
+		next.env = environ.Without(req.Env, linearPromptEnvVar)
 	}
 	pending, warnings, err := d.core.Settings.Reload()
 	answer.Notes = warnings
 	if err != nil {
 		answer.Notes = append(answer.Notes, fmt.Sprintf(configUnappliedFormat, err))
 	}
-	older := req.Build != d.build
-	if older || pending {
+	older, move := req.Build != d.build, req.Move && !d.managed
+	replace := older || pending || move
+	if replace && d.managed {
+		var note string
+		if replace, note = d.restartsFor(req); !replace {
+			if older {
+				answer.Notes = append(answer.Notes, note)
+			}
+			if pending {
+				answer.Notes = append(answer.Notes, rootPendingNotice)
+			}
+		}
+	}
+	if replace {
 		if req.Ticket {
 			// The successor has no window to raise when the ticket reaches it.
 			d.remote.Raise()
 		}
-		err := d.core.HandOver(func(offer func() (string, string)) error { return d.succeed(req.Bin, successor, offer) })
+		d.ticketLost = false
+		err := d.core.Replace(func(offer func() (string, string)) error { return d.succeed(next, offer) })
 		if err == nil {
-			answer.Replaced = true
+			answer.Replaced, answer.Managed = true, d.managed
+			if d.ticketLost {
+				answer.Notes = append(answer.Notes, ticketLostNotice)
+			}
 			if req.Protocol != api.ProtocolVersion {
 				answer.Windows = 0
 			}
@@ -263,9 +331,31 @@ func (d *daemon) takeUp(req workbench.LaunchRequest) (workbench.LaunchAnswer, fu
 	return answer, nil
 }
 
-// succeed starts the daemon that takes over from this one and waits for it to
-// publish. This one keeps its descriptor if the successor never does.
-func (d *daemon) succeed(bin string, env []string, offer func() (string, string)) error {
+func (d *daemon) adopt(env []string) { environ.Use(agentEnvironment(os.Environ(), env)) }
+
+// successor is the daemon a launch wants in place of this one.
+type successor struct {
+	bin, build string
+	env        []string
+	// move has systemd start it.
+	move bool
+}
+
+// succeed brings up the daemon that takes over from this one.
+func (d *daemon) succeed(next successor, offer func() (string, string)) error {
+	switch {
+	case d.managed:
+		return d.restartService(offer)
+	case next.move:
+		return d.moveToService(next, offer)
+	default:
+		return d.detachSuccessor(next.bin, next.env, offer)
+	}
+}
+
+// detachSuccessor starts a detached daemon and waits for it to publish. This one
+// keeps its descriptor if the successor never does.
+func (d *daemon) detachSuccessor(bin string, env []string, offer func() (string, string)) error {
 	if !filepath.IsAbs(bin) {
 		bin = d.ports.bin
 	}
@@ -276,7 +366,7 @@ func (d *daemon) succeed(bin string, env []string, offer func() (string, string)
 	next := launch.WorkbenchSpec{Daemon: true, Socket: socket, Runner: d.ports.spec.Runner,
 		Scoped: d.ports.spec.Scoped, Interactive: d.interactive.Load()}
 	next.Ticket, next.TicketPrompt = offer()
-	return launch.Detach(context.Background(), launch.WorkbenchArgv(bin, next), env, socket, workbenchLog(next))
+	return startDetached(context.Background(), bin, next, env)
 }
 
 // replaceHost applies saved settings that only a fresh daemon can take up.
@@ -287,7 +377,7 @@ func (d *daemon) replaceHost(offer func() (string, string)) error {
 		if !workbench.Published(d.ports.spec.Socket) {
 			return workbench.ErrWorkbenchUnreachable
 		}
-		return d.succeed(d.ports.bin, config.WithoutOverrides(environ.Environ()), offer)
+		return d.succeed(successor{bin: d.ports.bin, build: d.build, env: config.WithoutOverrides(environ.Now())}, offer)
 	})
 	if errors.Is(err, context.DeadlineExceeded) {
 		return core.ErrHostBusy
