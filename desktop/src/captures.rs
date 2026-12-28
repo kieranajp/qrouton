@@ -5,6 +5,7 @@ use crate::{
     session_menu::{Operation, Request},
     settings::Settings,
     setup::Setup,
+    slides,
     tabs::Decision,
     terminal::{Size, Terminal},
     window::Workbench,
@@ -405,6 +406,12 @@ const TODO: &str = "# Ship webhook retries\n\n## Before the release\n\n\
 - [ ] Merge the retry change\n- [ ] Create the retry queue in production\n\n\
 ## Release\n\n- [ ] Turn on retries for one merchant\n- [ ] Watch the error rate\n";
 
+const DECK: &str = "---\nmarp: true\n---\n\n# Webhooks that keep trying\n\n<!-- _class: title -->\n\nHow retries work from January\n\n---\n\n\
+## What was wrong\n\n- We sent each webhook **once**\n- If the merchant’s server was down, the event was gone\n- Support sent the lost ones again by hand\n\n\
+<!--\nStart with what it was like for merchants. They usually noticed before we did.\n\n143 is only the ones someone complained about.\n-->\n\n---\n\n\
+<!-- _class: statement -->\n\n# One bad minute lost the event.\n\nWe never tried again.\n\n---\n\n\
+## Backoff\n\n| Attempt | Wait |\n|---|---|\n| 1 | 1 s |\n| 2 | 2 s |\n";
+
 const DIFF: &str = "diff --git a/refunds/retry.go b/refunds/retry.go\n--- a/refunds/retry.go\n+++ b/refunds/retry.go\n@@ -10,3 +10,4 @@ func Retry(r Refund) error {\n \tkey := r.ID\n-\treturn send(r)\n+\treturn send(r, WithKey(key))\n+\t// The provider drops a repeat.\n }\n\
 diff --git a/refunds/retry_test.go b/refunds/retry_test.go\nnew file mode 100644\n--- /dev/null\n+++ b/refunds/retry_test.go\n@@ -0,0 +1,2 @@\n+package refunds\n+\n";
 
@@ -460,6 +467,43 @@ fn spec_question() {
         || reading("SPEC", "S4", SPEC_PATH, SPEC),
         |this, window, cx| review(this, Op::At(1), window, cx),
     );
+}
+
+fn deck() -> View {
+    let mut view = reading("SLIDES", "", "thoughts/shared/decks/webhooks.md", DECK);
+    let doc = Arc::make_mut(view.documents.get_mut("page").unwrap());
+    doc.deck = true;
+    view
+}
+
+fn turn(this: &mut Workbench, op: slides::Op, window: &mut Window, cx: &mut Context<Workbench>) {
+    let stamp = this.slides.read(cx).generation();
+    this.run(Intent::Slides(stamp, op), window, cx);
+}
+
+#[test]
+#[ignore]
+fn slide_deck() {
+    let (_runtime, rpc) = offline();
+    let next = slides::Op::Step(1);
+    window("slides", deck, |this, window, cx| {
+        turn(this, next, window, cx)
+    });
+    window("slides-grid", deck, |this, window, cx| {
+        turn(this, next, window, cx);
+        turn(this, slides::Op::All(true), window, cx);
+    });
+    window("slides-presenting", deck, |this, window, cx| {
+        turn(this, next, window, cx);
+        turn(this, slides::Op::Present, window, cx);
+    });
+    let view = || View {
+        rpc: Some(rpc.clone()),
+        ..deck()
+    };
+    window("slides-under-form", view, |this, _, cx| {
+        draft(this, false, cx)
+    });
 }
 
 #[test]
