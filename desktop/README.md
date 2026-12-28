@@ -36,6 +36,9 @@ focus. Only the focused pane receives typing. Another window can take
 control of either terminal independently.
 A plain click takes control on release. Drag to select, copy, scroll or
 hold a modifier while clicking to leave the other window in control.
+In a terminal you control, a program that asks for the mouse receives left
+clicks, drags and hover. Hold Shift while dragging to select text locally.
+While you are scrolled back, the mouse and wheel stay local.
 Confirming **Send** also takes control of the active provider and presses
 Enter. Clear any unfinished terminal input first.
 

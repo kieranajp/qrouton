@@ -146,6 +146,70 @@ fn coalesced_screen_wakes_repaint_both_panes_without_losing_grants_or_reviving_a
     assert_eq!(destination(cx), Destination::Blocked);
 }
 
+// Catches faint text painted at full strength, and a selection or cursor dimmed by it.
+// The underline stands in for the glyph, which tests cannot read and which shares its colour.
+#[gpui::test]
+fn faint_text_is_painted_halfway_to_its_background_except_when_selected_or_under_the_cursor(
+    cx: &mut TestAppContext,
+) {
+    let (_root, sender, cx) = setup(cx);
+    let mut provider = Terminal::new("provider".into(), "one".into(), Size::default());
+    provider.output(&qrouton_rpc::v1::TerminalOutput {
+        terminal_id: "provider".into(),
+        lifetime: "one".into(),
+        replay: true,
+        data: concat!(
+            "\x1b[0;4;38;2;200;100;50mA",
+            "\x1b[0;4;2mB",
+            "\x1b[0;4;2;31mC",
+            "\x1b[0;4;2;38;2;200;100;50mD",
+            "\x1b[0;4;2;1;38;2;200;100;50mE",
+            "\x1b[0;4;2;7;38;2;200;100;50;48;2;0;0;0mF",
+            "\x1b[0;4;2;38;2;200;100;50mGH\x1b[D",
+        )
+        .into(),
+        ..Default::default()
+    });
+    provider.pane.target.generation = 3;
+    {
+        let mut screen = provider.pane.screen.lock().unwrap();
+        screen.select(6, 0, true);
+        screen.select(6, 0, false);
+    }
+    sender.send_modify(|view| view.panes[0] = provider.pane);
+    cx.run_until_parked();
+    let grid = cx.debug_bounds("grid-provider").unwrap();
+    let mut underlines = cx.update(|window, cx| {
+        window.draw(cx).clear(cx);
+        let scale = window.scale_factor();
+        window
+            .painted_quads()
+            .into_iter()
+            .filter(|quad| {
+                let bounds = quad.bounds.map(|v| gpui::px(v.as_f32() / scale));
+                grid.contains(&bounds.origin) && bounds.size.height == gpui::px(1.)
+            })
+            .map(|quad| (quad.bounds.origin.x, quad.background.as_solid().unwrap()))
+            .collect::<Vec<_>>()
+    });
+    underlines.sort_by(|a, b| a.0.partial_cmp(&b.0).unwrap());
+    let colours: Vec<_> = underlines.into_iter().map(|(_, colour)| colour).collect();
+    let expected = [
+        ("plain", 0xc86432),
+        ("default", 0x74798e),
+        ("palette", 0x83454e),
+        ("truecolour", 0x6f3e2b),
+        ("bold", 0x6f3e2b),
+        ("inverse", 0x643219),
+        ("selected", 0xedf0fe),
+        ("cursor", 0x1b2238),
+    ];
+    assert_eq!(colours.len(), expected.len());
+    for ((name, colour), painted) in expected.into_iter().zip(colours) {
+        assert_eq!(painted, gpui::rgb(colour).into(), "{name}");
+    }
+}
+
 #[gpui::test]
 fn switcher_contains_tab_and_find_and_cancel_restores_the_draft_target(cx: &mut TestAppContext) {
     let (root, _sender, cx) = setup(cx);

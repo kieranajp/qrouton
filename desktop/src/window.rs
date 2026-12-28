@@ -3,7 +3,7 @@ use crate::{
     document::{ReaderController, Workspace},
     field::Editor,
     grid::Grids,
-    input::Composition,
+    input::{Composition, Mouse},
     session::{Action, Choice, ChoiceResult, Commands, Mode, State, View},
     strings,
     terminal::Target,
@@ -595,6 +595,35 @@ impl Workbench {
         }
         cx.notify();
     }
+    pub(crate) fn report(&mut self, target: Target, report: Mouse, cx: &mut Context<Self>) -> bool {
+        let motion = report.motion;
+        let sent = matches!(self.view.status, State::Connected)
+            && self
+                .commands
+                .send(&self.view, Action::Mouse(target, report));
+        let warning = (!sent).then(|| strings::QUEUE_FULL.into());
+        if !motion && self.warning != warning {
+            self.warning = warning;
+            cx.notify();
+        }
+        sent
+    }
+    // The platform can lose a release that happens outside the window.
+    pub(crate) fn release_missed(&mut self, e: &gpui::MouseMoveEvent, cx: &mut Context<Self>) {
+        if e.pressed_button.is_none() && self.grids.pressed(cx) {
+            self.release_grids(e.position, e.modifiers, cx);
+        }
+    }
+    pub(crate) fn release_grids(
+        &mut self,
+        position: Point<Pixels>,
+        modifiers: gpui::Modifiers,
+        cx: &mut Context<Self>,
+    ) {
+        if let Some((target, report)) = self.grids.release(position, modifiers, cx) {
+            self.report(target, report, cx);
+        }
+    }
     pub(crate) fn large(&self) -> bool {
         self.viewport().large()
     }
@@ -1032,6 +1061,7 @@ impl Render for Workbench {
                 }
             }))
             .on_mouse_move(cx.listener(|this, e: &gpui::MouseMoveEvent, _, cx| {
+                this.release_missed(e, cx);
                 if e.pressed_button != Some(MouseButton::Left) {
                     this.panes.end();
                 } else if this
@@ -1044,14 +1074,14 @@ impl Render for Workbench {
             }))
             .on_mouse_up_out(
                 MouseButton::Left,
-                cx.listener(|this, _, _, cx| {
+                cx.listener(|this, e: &gpui::MouseUpEvent, _, cx| {
                     this.panes.end();
-                    this.grids.release(cx);
+                    this.release_grids(e.position, e.modifiers, cx);
                 }),
             )
             .on_mouse_up(
                 MouseButton::Left,
-                cx.listener(|this, _, _, cx| {
+                cx.listener(|this, e: &gpui::MouseUpEvent, _, cx| {
                     if let Editor::Note { field: input, .. } = &this.editor
                         && !input.field.dragging
                         && !input.composing()
@@ -1069,7 +1099,7 @@ impl Render for Workbench {
                         .detach();
                     }
                     this.panes.end();
-                    this.grids.release(cx);
+                    this.release_grids(e.position, e.modifiers, cx);
                     if let Some(input) = this.editor.field_mut() {
                         input.field.dragging = false;
                     }
