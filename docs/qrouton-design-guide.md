@@ -19,7 +19,7 @@ If a board and this guide disagree and it isn’t listed below, build the board 
 
 - Qrouton is a dark, solid, slightly toy-like desktop app. Things are blocks. Blocks have a visible bottom edge, called the crust.
 - If you can press it, it looks pressable: a raised key, a row that lights up, or a tab. Pressing pushes it down onto its crust.
-- Blue means the main action, the selection or keyboard focus. Butter means the agent wants your attention: it is waiting for you, or pointing at something. Nothing else gets those two colours.
+- Blue means the main action, the selection or keyboard focus. Butter means the agent wants your attention: it is waiting for you, has finished, or is pointing at something. Nothing else gets those two colours.
 - One main button per view, at most.
 - Space Grotesk for headings and keys, the system font for the interface, JetBrains Mono for anything a machine wrote.
 - Separate things with space and with a change of surface before you reach for a line.
@@ -325,7 +325,7 @@ Every surface and every grey carries the same lavender blue, at the strength Cat
 | `#8aadf4` | `accent` | The main action, selection, focus, ticks and the current match. Text on it is `#1b2238`, its crust `#56739f`, its hover `#a3c0f8` |
 | `#a9c3f7` | `accent_text` | Small blue words, like Accepted |
 | `#3a4460` | `accent_soft` | The chosen option in a set |
-| `#eed49f` | `attention` | The agent wants your attention: it is waiting for you, or pointing at a line. Also a setting that needs fixing. Its block is `#4b4534` with a butter crust |
+| `#eed49f` | `attention` | The agent wants your attention: it is waiting for you, has finished, or is pointing at a line. Also a setting that needs fixing. Its block is `#4b4534` with a butter crust |
 | `#e08995` | `danger` | Failed, removed lines, will be lost |
 | `#f2b0b8` | `danger_on_key` | Red words on a key or menu |
 | `#a0c795` | `good` | Passed, added lines, nothing left to do |
@@ -1028,7 +1028,7 @@ Where the current app does something different, follow this table.
 | Area | What it does |
 |---|---|
 | Switching sessions | The switcher, on ⌘K or Ctrl K, is the only shortcut for this. Super or ⌘ with 1 to 9 does nothing |
-| Notifications | An optional chime when an agent needs you or finishes its turn is the only one. Agents have no `notify` tool, and there is no red bell or notifications tab |
+| Notifications | Only an optional chime, when an agent needs you or finishes its turn. Agents have no `notify` tool, and there is no red bell or notifications tab |
 | First run | A tour of the problem, sessions, repos, worktrees, the loop and thoughts, shown once. It checks for a coding agent and for GitHub, and can be passed without either |
 | Folders | Sessions go in `~/qrouton` by default |
 | Tickets | A new session accepts a ticket number as well as a link, for Linear and GitHub |

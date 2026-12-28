@@ -714,7 +714,7 @@ fn repository_label(session: &SessionRow, label: &str) -> SharedString {
     }
 }
 
-/// The colour of a live row’s status words.
+/// The colour of a live row’s status words. Unread is butter here and nowhere else.
 fn row_ink(tone: Tone) -> u32 {
     match tone {
         Tone::Unread | Tone::Warning => GOLD,

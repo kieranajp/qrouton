@@ -3889,7 +3889,8 @@ fn overview_puts_repositories_after_brief_before_pull_requests_and_agents(cx: &m
     );
 }
 
-/// Catches Overview and the Dashboard wording one pull request differently, at any width.
+/// Catches Overview and the Dashboard wording one pull request differently, or an Overview at an
+/// ordinary width showing marks in place of its review.
 #[gpui::test]
 fn overview_and_dashboard_describe_a_pull_request_alike(cx: &mut TestAppContext) {
     use qrouton_rpc::v1::{DashboardSession, DashboardStatus, GitHubPullRequest, PullRequestList};
@@ -3934,7 +3935,7 @@ fn overview_and_dashboard_describe_a_pull_request_alike(cx: &mut TestAppContext)
             ..Default::default()
         });
     });
-    for width in [386., 1908.] {
+    for (width, words) in [(386., false), (1440., true)] {
         cx.simulate_resize(gpui::size(gpui::px(width), gpui::px(1030.)));
         for (slug, role) in [("first", "Group"), ("", "Button")] {
             sender.send_modify(|v| v.chrome.slug = slug.into());
@@ -3943,6 +3944,11 @@ fn overview_and_dashboard_describe_a_pull_request_alike(cx: &mut TestAppContext)
             for label in labels {
                 accessible(&tree, role, label);
             }
+            assert_eq!(
+                cx.debug_bounds("review-24").is_some(),
+                words,
+                "{role} at {width}"
+            );
         }
     }
 }
@@ -3981,6 +3987,12 @@ fn a_long_question_keeps_its_waiting_block_the_same_size(cx: &mut TestAppContext
     let short = cx.debug_bounds("wait-short").unwrap();
     let long = cx.debug_bounds("wait-long").unwrap();
     assert_eq!((short.left(), short.size), (long.left(), long.size));
+    let mut name = |slug: &str, block: gpui::Bounds<gpui::Pixels>| {
+        let name = cx.debug_bounds(format!("wait-name-{slug}").leak()).unwrap();
+        assert!(name.bottom() < block.bottom());
+        name.top() - block.top()
+    };
+    assert_eq!(name("short", short), name("long", long));
 }
 
 #[gpui::test]

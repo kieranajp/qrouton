@@ -526,7 +526,12 @@ impl Workbench {
                                     .text_color(rgb(BRIGHT))
                                     .child(title.clone()),
                             )
-                            .child(small().truncate().child(name.clone())),
+                            .child(
+                                small()
+                                    .debug_selector(|| format!("wait-name-{slug}"))
+                                    .truncate()
+                                    .child(name.clone()),
+                            ),
                     );
                 let (mut fill, hover, edge) = if matches!(status.1, Tone::Warning) {
                     (rgb(POINTED), WAITING_HOVER, GOLD)

@@ -4,10 +4,12 @@ use gpui::{Div, FontWeight, SharedString, div, prelude::*, rgb};
 use qrouton_rpc::v1::GitHubPullRequest as Pull;
 use std::time::SystemTime;
 
-/// The narrowest row that spells out its review and checks. Below it they are marks.
-const WORDS: f32 = 500.;
-/// Below this a row gives only the number, so that its title stays readable.
-const REPOSITORY: f32 = 400.;
+// Room for the row’s content. A row with less gives up the repository and its age,
+// then turns the words for its checks, and last its review, into marks.
+const WIDE: f32 = 552.;
+const CHECKS: f32 = 449.;
+const REVIEW: f32 = 370.;
+const PADDING: f32 = 14.;
 const MARK: f32 = 15.;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -87,36 +89,31 @@ pub(crate) fn pull_label(pr: &Pull) -> SharedString {
 
 /// One pull request on one line. In a list it has a rule above it, and `light` from 0 to 1.
 pub(crate) fn pull_row(pr: &Pull, width: f32, light: Option<f32>) -> Div {
+    let room = width - if light.is_some() { 2. * PADDING } else { 0. };
+    let wide = room > WIDE;
     let verdict = verdict(pr);
     let checks = checks(pr);
-    let words = width > WORDS;
+    let mark = |kind, colour| icon(kind, colour).size(units(MARK));
+    let slot = || row().flex_none().justify_end().w(units(MARK));
     let updated = pr
         .updated_at
         .and_then(|at| SystemTime::try_from(at).ok())
         .and_then(|at| age(at, SystemTime::now()))
         .unwrap_or_default();
-    let reference = row()
-        .gap_0()
-        .flex_none()
-        .map(|d| match width {
-            w if w <= REPOSITORY => d.min_w(units(40.)),
-            w if words && w <= 580. => d.w(units(90.)),
-            _ => d.w(units(132.)),
-        })
-        .when(width > REPOSITORY, |d| {
-            d.child(
-                small()
-                    .min_w_0()
-                    .truncate()
-                    .child(pr.repo.rsplit('/').next().unwrap_or_default().to_owned()),
-            )
-        })
-        .child(small().flex_none().child(format!("#{}", pr.number)));
+    let reference = if wide {
+        let repo = pr.repo.rsplit('/').next().unwrap_or_default().to_owned();
+        row()
+            .gap_0()
+            .w(units(132.))
+            .child(small().min_w_0().truncate().child(repo))
+    } else {
+        row().min_w(units(40.))
+    };
     row()
         .size_full()
         .gap(units(12.))
         .when_some(light, |d, light| {
-            d.px(units(14.))
+            d.px(units(PADDING))
                 .border_t_1()
                 .border_color(gpui::white().opacity(0.06))
                 .bg(gpui::white().opacity(0.13 * light))
@@ -131,24 +128,15 @@ pub(crate) fn pull_row(pr: &Pull, width: f32, light: Option<f32>) -> Div {
                 .font_weight(FontWeight::MEDIUM)
                 .child(pr.title.clone()),
         )
-        .child(reference)
-        .when(!words, |d| {
-            d.child(
-                row()
-                    .flex_none()
-                    .justify_end()
-                    .gap(units(6.))
-                    .w(units(2. * MARK + 6.))
-                    .children(checks.map(|_| icon(Icon::Warning, DANGER_ON_KEY).size(units(MARK))))
-                    .children(
-                        verdict
-                            .mark
-                            .map(|mark| icon(mark, verdict.colour).size(units(MARK))),
-                    ),
-            )
-        })
-        .when(words, |d| {
-            d.when(width > 580. || checks.is_some(), |d| {
+        .child(
+            reference
+                .flex_none()
+                .child(small().flex_none().child(format!("#{}", pr.number))),
+        )
+        .map(|d| {
+            if room < CHECKS {
+                d.child(slot().children(checks.map(|_| mark(Icon::Warning, DANGER_ON_KEY))))
+            } else {
                 d.child(
                     small()
                         .flex_none()
@@ -156,16 +144,26 @@ pub(crate) fn pull_row(pr: &Pull, width: f32, light: Option<f32>) -> Div {
                         .text_color(rgb(DANGER_ON_KEY))
                         .children(checks),
                 )
-            })
-            .child(
-                small()
-                    .flex_none()
-                    .w(units(122.))
-                    .truncate()
-                    .text_color(rgb(verdict.colour))
-                    .child(verdict.word),
-            )
-            .child(
+            }
+        })
+        .map(|d| {
+            if room < REVIEW {
+                d.child(slot().children(verdict.mark.map(|kind| mark(kind, verdict.colour))))
+            } else {
+                let number = pr.number;
+                d.child(
+                    small()
+                        .debug_selector(move || format!("review-{number}"))
+                        .flex_none()
+                        .w(units(122.))
+                        .truncate()
+                        .text_color(rgb(verdict.colour))
+                        .child(verdict.word),
+                )
+            }
+        })
+        .when(wide, |d| {
+            d.child(
                 small()
                     .flex_none()
                     .w(units(30.))
