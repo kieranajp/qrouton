@@ -101,7 +101,9 @@ impl Status {
 pub enum ActionIcon {
     Copy(bool),
     Find,
-    CloseTab,
+    CloseTab {
+        selected: bool,
+    },
     /// Close a tab from the menu of hidden tabs.
     CloseRow,
     NewShell,
@@ -183,7 +185,7 @@ pub fn segmented(
         .flex_none()
         .gap(units(2.))
         .p(units(2.))
-        .bg(rgb(0x131521))
+        .bg(rgb(SWITCH_WELL))
         .rounded(units(RADIUS));
     for (second_tab, label) in [(false, first), (true, second)] {
         let active = second_tab == second_active;
@@ -201,12 +203,9 @@ pub fn segmented(
                 .h(units(26.))
                 .px(units(10.))
                 .child(label)
-                .text_color(rgb(if active { BRIGHT } else { 0xafb5d4 }))
-                .when(active, |el| {
-                    el.bg(rgb(0x484c64))
-                        .border_b(units(3.))
-                        .border_color(rgb(BLUE))
-                })
+                .text_color(rgb(if active { BRIGHT } else { SOFT }))
+                .border_b(units(3.))
+                .when(active, |el| el.bg(rgb(SWITCH_FACE)).border_color(rgb(BLUE)))
                 .on_key_down(move |event, window, cx| {
                     match event.keystroke.key.as_str() {
                         "left" if second_tab => window.focus_prev(cx),
@@ -1022,7 +1021,7 @@ impl Control {
             Copy(true) => Icon::Done,
             Copy(false) => Icon::Copy,
             Find => Icon::Find,
-            CloseTab | CloseRow | CloseFind => Icon::Close,
+            CloseTab { .. } | CloseRow | CloseFind => Icon::Close,
 
             NewShell | Add => Icon::Plus,
             Settings => Icon::Settings,
@@ -1043,7 +1042,7 @@ impl Control {
                 el.tooltip(move |_, cx| cx.new(|_| Tooltip(name.into())).into())
             })
         });
-        if matches!(kind, CloseTab) {
+        if let CloseTab { selected } = kind {
             let mut item = item.content(|el| {
                 el.px_0()
                     .size(units(TAB_CLOSE))
@@ -1051,7 +1050,7 @@ impl Control {
                     .rounded(units(2.))
                     .group("close-tab")
                     .child(
-                        icon(symbol, MARK)
+                        icon(symbol, if selected { SOFT } else { MARK })
                             .size(units(12.))
                             .group_hover("close-tab", |el| el.text_color(rgb(BRIGHT))),
                     )

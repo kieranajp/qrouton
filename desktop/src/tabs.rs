@@ -525,7 +525,7 @@ impl Workbench {
                 let close = Control::icon(
                     format!("close-{id}"),
                     "Close tab",
-                    ActionIcon::CloseTab,
+                    ActionIcon::CloseTab { selected },
                     None,
                 );
                 let close = if selected {

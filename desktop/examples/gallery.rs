@@ -109,7 +109,7 @@ impl Render for Gallery {
             ("Settings", ActionIcon::Settings),
             ("New shell", ActionIcon::NewShell),
             ("App menu", ActionIcon::Menu),
-            ("Close tab", ActionIcon::CloseTab),
+            ("Close tab", ActionIcon::CloseTab { selected: false }),
             ("Copy path", ActionIcon::Copy(false)),
             ("Find", ActionIcon::Find),
             ("Switch session", ActionIcon::Switch),
@@ -150,7 +150,12 @@ impl Render for Gallery {
             }));
             let close = (index != 0).then(|| {
                 activate(
-                    Control::icon(("close", index), "Close tab", ActionIcon::CloseTab, None),
+                    Control::icon(
+                        ("close", index),
+                        "Close tab",
+                        ActionIcon::CloseTab { selected },
+                        None,
+                    ),
                     "Close tab",
                 )
             });
