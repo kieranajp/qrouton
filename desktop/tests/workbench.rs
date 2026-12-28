@@ -1557,7 +1557,17 @@ async fn diagram_replies_and_visible_lines_expire_with_their_request_and_epoch()
         .await;
     let drawings = rendered.diagrams.get_mut(&id).unwrap();
     let line = doc.text.lines().position(|l| l == "```d2").unwrap() as i32 + 1;
-    assert!(drawings.drawings[&line].svg.contains("<svg"));
+    let drawing = qrouton_gpui::svg::Drawing::parse(&drawings.drawings[&line].svg).unwrap();
+    assert_eq!(drawing.families(), ["Inter".to_owned()].into());
+    let (width, _) = drawing.size();
+    let image = drawing.image(width * 2.).unwrap();
+    assert!(
+        image
+            .as_bytes(0)
+            .unwrap()
+            .chunks_exact(4)
+            .any(|pixel| pixel == [0x4d, 0x38, 0x34, 0xff])
+    );
     let mut late = (*drawings.drawings[&line]).clone();
     late.request = late.request.wrapping_add(1);
     late.svg.clear();

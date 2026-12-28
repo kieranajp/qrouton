@@ -11,7 +11,6 @@ import (
 	"time"
 
 	d2log "github.com/d2lang/d2/lib/log"
-	"github.com/d2lang/d2/lib/textmeasure"
 
 	"github.com/kieranajp/qrouton/internal/theme"
 )
@@ -38,9 +37,12 @@ func TestRenderPaintsTheDiagramInThePalette(t *testing.T) {
 	svg := rendered(t, renderer(t, 0), "a -> b: edge\nc: {shape: cylinder}\nd: {shape: diamond}\ng: {inner}\n")
 
 	for name, colour := range map[string]string{
-		"the background": theme.Base,
-		"labels":         theme.Text,
-		"borders":        theme.Roles[theme.RoleAccentAction],
+		"boxes":       boxFill,
+		"crusts":      boxCrust,
+		"names":       boxName,
+		"edge labels": boxDetail,
+		"lines":       lineColour,
+		"containers":  containerFills[0],
 	} {
 		if !strings.Contains(strings.ToLower(svg), strings.ToLower(colour)) {
 			t.Errorf("%s are not %s", name, colour)
@@ -51,6 +53,7 @@ func TestRenderPaintsTheDiagramInThePalette(t *testing.T) {
 		"d2's own border blue": "#0D32B2",
 		"d2's own ink":         "#0A0F25",
 		"d2's own paper":       "#FFFFFF",
+		"the old ground":       strings.ToUpper(theme.Base),
 	} {
 		if strings.Contains(strings.ToUpper(svg), colour) {
 			t.Errorf("%s (%s) survived the overrides", name, colour)
@@ -227,7 +230,7 @@ func TestTheDependencyTreeStaysClean(t *testing.T) {
 
 // Sizes the render timeout; it is not a gate.
 func BenchmarkRenderFortyNodes(b *testing.B) {
-	ruler, err := textmeasure.NewRuler()
+	ruler, err := newRuler()
 	if err != nil {
 		b.Fatal(err)
 	}

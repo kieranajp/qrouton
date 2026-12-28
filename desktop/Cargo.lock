@@ -4662,6 +4662,7 @@ dependencies = [
  "pulldown-cmark",
  "qrouton-rpc",
  "regex",
+ "resvg",
  "serde_json",
  "shlex",
  "tempfile",

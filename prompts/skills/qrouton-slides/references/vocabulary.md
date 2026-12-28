@@ -173,10 +173,20 @@ A top-level d2 fence draws on the slide:
 
 ```d2
 direction: right
+agent: "Agent\nasks for a window"
+workbench: Workbench {class: accent}
 agent -> workbench: opens
 workbench -> pane: draws
 ```
 ````
+
+Boxes, lines and text already match the deck, so leave colours and sizes alone.
+
+- `class: accent` turns one box orange. Define nothing. Mark the box the slide is about, once per slide.
+- `\n` in a quoted label starts a smaller second line under the name: `"Queue\nwaits its turn"`. Write a dollar
+  sign there as `\$`.
+- Three or four boxes across is the most a slide reads well at. More than that shrinks the text, so split the
+  diagram or run it down the slide.
 
 The source shows on the slide until the drawing lands, and the reason shows there if it fails. The
 diagram is fitted, so it never pans or zooms the way one in a reading pane does, and a diagram too

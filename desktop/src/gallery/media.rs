@@ -1,4 +1,7 @@
-use crate::session::Rpc;
+use crate::{
+    session::Rpc,
+    svg::{EDGE, PIXELS},
+};
 use gpui::RenderImage;
 use image::{
     AnimationDecoder, DynamicImage, Frame, ImageDecoder, ImageFormat, ImageReader, RgbaImage,
@@ -10,8 +13,6 @@ use tonic::Status;
 
 const CHUNK: usize = 1 << 20;
 const ENCODED: usize = 32 * CHUNK;
-const EDGE: u32 = 8192;
-const PIXELS: u64 = 24_000_000;
 const FRAMES: usize = 120;
 const ALLOC: usize = 192 * CHUNK;
 const LARGE: &str = "This image is too large to display.";

@@ -24,6 +24,7 @@ pub mod settings;
 mod setup;
 mod shortcuts;
 pub mod strings;
+pub mod svg;
 mod switcher;
 mod tabs;
 pub mod terminal;

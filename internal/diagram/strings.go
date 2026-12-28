@@ -32,6 +32,32 @@ const (
 	xmlnsSpace    = "xmlns"
 )
 
+// The names d2 keeps the bundled families under, and the files behind them.
+const (
+	fontDirectory = "fonts/"
+
+	textFamily   = "Inter"
+	textRegular  = "Inter-Regular.ttf"
+	textItalic   = "Inter-Italic.ttf"
+	textSemiBold = "Inter-SemiBold.ttf"
+
+	monoFamily   = "JetBrainsMono"
+	monoRegular  = "JetBrainsMono-Regular.ttf"
+	monoSemiBold = "JetBrainsMono-SemiBold.ttf"
+)
+
+// accentClass is the class an author puts on the one shape to look at. The
+// source never has to define it.
+const accentClass = "accent"
+
+// d2's own names for the fixed-width family and for a formula.
+const (
+	monoFont = "mono"
+	latex    = "latex"
+)
+
+const svgClose = "</svg>"
+
 // Why a diagram was refused. Each names the construct rather than the rule, so
 // the line the page prints beside the code says what to change.
 const (
