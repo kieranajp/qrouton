@@ -2081,7 +2081,12 @@ fn a_remote_window_names_its_host_and_never_opens_a_localhost_link(cx: &mut Test
     });
     cx.run_until_parked();
     tree(cx);
-    assert!(cx.debug_bounds("retry").is_some());
+    assert!(cx.debug_bounds("machine").is_some() && cx.debug_bounds("retry").is_none());
+    cx.executor()
+        .advance_clock(std::time::Duration::from_millis(1001));
+    cx.run_until_parked();
+    tree(cx);
+    assert!(cx.debug_bounds("lost-card").is_some());
 }
 
 #[gpui::test]

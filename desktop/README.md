@@ -46,7 +46,17 @@ If the connection drops, GPUI looks for the published daemon three times.
 **Retry** checks again. Reconnecting to the same daemon restores the terminal
 as an observer. A replacement opens the dashboard and discards pending input.
 Choose the session again to resume. After an intentional stop, launch a desktop
-again to start the daemon.
+again to start the daemon. A window on another machine shows a card instead,
+and keeps trying unless the host refuses it.
+
+## Work on another machine
+
+Open **Settings > Machines** and connect to a host by any name `ssh` accepts.
+Run `qrouton possess` there first. `ssh`’s questions appear in that pane. The
+window is swapped for one that shows the host, whose name sits beside
+**Documents**. Press the name to come back to this computer or go elsewhere.
+[Sessions](../docs/sessions.md#work-over-ssh) covers dropped connections and
+what such a window leaves out.
 
 ## Open another window
 

@@ -147,6 +147,8 @@ pub(crate) enum Popup {
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Layer {
     Workbench,
+    /// The card over a remote window that has lost its host.
+    Lost,
     Menu,
     Switcher,
     Confirm,
@@ -160,6 +162,7 @@ pub(crate) enum Copied {
     Document(String),
     Link(String),
     Value(bool),
+    Possess,
 }
 
 #[derive(Clone, PartialEq)]
@@ -186,6 +189,8 @@ pub(crate) enum Intent {
     UseHere,
     Machines,
     StopSwap,
+    Lost(crate::machines::Press),
+    CopyPossess,
     DismissInfo,
     Documents,
 
@@ -322,6 +327,8 @@ impl Workbench {
             Layer::Confirm
         } else if self.popup.is_some() {
             Layer::Menu
+        } else if self.lost_card() {
+            Layer::Lost
         } else if self.editor.switcher().is_some() {
             Layer::Switcher
         } else {
@@ -344,6 +351,10 @@ impl Workbench {
         cx: &Context<Self>,
     ) -> ui::Action {
         if self.switching.is_some() && layer != Layer::Confirm || self.layer() != layer {
+            return control.inert();
+        }
+        if self.lost() && !self.enabled(&intent, cx) {
+            // Dimming every key would flash on a brief drop.
             return control.inert();
         }
         if !self.enabled(&intent, cx) || layer == Layer::Menu && !self.available(&intent, cx) {
@@ -512,6 +523,7 @@ impl Workbench {
                     || (!self.navigating
                         && matches!(self.layer(), Layer::Workbench | Layer::Switcher))
             }
+            Shortcut::Settings if self.layer() == Layer::Lost => true,
             _ => self.layer() == Layer::Workbench,
         }
     }
@@ -567,7 +579,7 @@ impl Workbench {
             Desktop(Shortcut::Maximize) => self.frame.controls.maximize,
             Desktop(Shortcut::Scale(_)) => matches!(self.view.status, State::Connected),
             Desktop(_) | AppMenu | DismissInfo | Keep | Confirm => true,
-            UseHere | Machines | StopSwap => true,
+            UseHere | Machines | StopSwap | Lost(_) | CopyPossess => true,
             _ if !matches!(self.view.status, State::Connected) => false,
             RevealWorkspace | Session(_, crate::session_menu::Operation::ShowFiles)
                 if self.view.machine.here().is_none() =>
@@ -1064,6 +1076,12 @@ impl Workbench {
                 self.open_settings(true, window, cx);
             }
             StopSwap => self.commands.machines.order(crate::machines::Order::Cancel),
+            Lost(press) => self.press_lost(press, cx),
+            CopyPossess => self.copy_with_feedback(
+                crate::strings::machines::POSSESS.into(),
+                Copied::Possess,
+                cx,
+            ),
             Documents => {
                 self.open_list(
                     Popup::Docs(None),
@@ -1506,6 +1524,9 @@ impl Workbench {
     }
     pub(crate) fn key(&mut self, e: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
         if self.presenting_key(e, window, cx) {
+            return;
+        }
+        if self.lost_key(e, window, cx) {
             return;
         }
         if self.confirm.is_none() && self.form_open() {

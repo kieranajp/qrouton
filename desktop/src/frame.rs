@@ -158,7 +158,13 @@ impl Workbench {
                 WindowButton::Maximize => Shortcut::Maximize,
                 WindowButton::Close => Shortcut::CloseWindow,
             };
-            group = group.child(self.bind(
+            let layer = if self.lost_card() {
+                crate::commands::Layer::Lost
+            } else {
+                crate::commands::Layer::Workbench
+            };
+            group = group.child(self.bind_in(
+                layer,
                 Control::window_button(button, frame.maximized),
                 Intent::Desktop(action),
                 cx,

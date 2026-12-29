@@ -216,6 +216,20 @@ fn press(cx: &mut VisualTestContext, key: &'static str) {
     });
 }
 
+/// The keys that Tab reaches, in order, until it comes round.
+fn stops(cx: &mut VisualTestContext) -> Vec<String> {
+    let mut seen = Vec::new();
+    for _ in 0..40 {
+        press(cx, "tab");
+        let name = focused(cx);
+        if seen.contains(&name) {
+            break;
+        }
+        seen.push(name);
+    }
+    seen
+}
+
 fn mod_key(key: &str) -> String {
     let held = if cfg!(target_os = "macos") {
         "cmd"
@@ -603,6 +617,13 @@ fn an_unfinished_session_is_not_lost_in_silence(cx: &mut TestAppContext) {
             Some(strings::machines::FINISH_SESSION)
         );
     });
+    drop_link(&rig, retrying(Reason::Lost, ""));
+    patience(cx);
+    click(cx, "card-here");
+    assert!(tree(cx).contains(strings::machines::DISCARD_SESSION));
+    assert_eq!((rig.step(cx), rig.read("opened")), (None, String::new()));
+    click(cx, "discard");
+    rig.reaches(cx, |step| *step == Step::Opening);
 }
 
 // Catches a host that cannot be reached because its row has gone, or a forgotten one
@@ -644,13 +665,193 @@ fn hosts_can_be_forgotten_and_typed(cx: &mut TestAppContext) {
     });
 }
 
-fn drop_link(rig: &Rig) {
+fn drop_link(rig: &Rig, news: link::News) {
     rig.send(|view| {
         view.status = State::Error("gone".into());
+        view.link = Some(news);
         view.rpc = None;
         view.active.clear();
         view.panes.clear();
     });
+}
+
+fn down(down: Down) -> link::News {
+    link::News {
+        status: Status::Down(down),
+        question: None,
+    }
+}
+
+fn retrying(reason: Reason, text: &str) -> link::News {
+    down(Down {
+        again: true,
+        ..Down::said(reason, text.into())
+    })
+}
+
+fn patience(cx: &mut VisualTestContext) {
+    cx.run_until_parked();
+    cx.executor().advance_clock(Duration::from_millis(1001));
+    cx.run_until_parked();
+}
+
+// Catches a card that flashes on a brief drop, one that lets a key through to what is
+// under it, and a keyboard that does not come back to the terminal.
+#[gpui::test]
+fn a_lost_link_shows_its_card_after_a_second_and_blocks_the_window(cx: &mut TestAppContext) {
+    let (rig, cx) = rig(Some("studio"), "", "", cx);
+    let live = rig.views.borrow().clone();
+    drop_link(&rig, retrying(Reason::Lost, ""));
+    cx.run_until_parked();
+    cx.executor().advance_clock(Duration::from_millis(900));
+    assert!(!shown(cx, "lost-card") && !shown(cx, "retry"));
+    assert!(shown(cx, "documents"), "the window flashed");
+    rig.views.send_replace(live.clone());
+    patience(cx);
+    assert!(!shown(cx, "lost-card"));
+
+    drop_link(&rig, retrying(Reason::Lost, ""));
+    patience(cx);
+    assert!(shown(cx, "lost-card"));
+    let words = tree(cx);
+    for want in [
+        "studio is out of reach",
+        "Trying again. Agents on studio keep working.",
+    ] {
+        assert!(words.contains(want), "{want}");
+    }
+    // As it is while a daemon that was replaced has yet to answer.
+    rig.send(|view| view.instance.clear());
+    cx.run_until_parked();
+    assert!(shown(cx, "lost-card") && !shown(cx, "retry"));
+    assert_eq!(focused(cx), strings::TITLE);
+    assert!(rig.root.read_with(cx, |w, _| w.input_target().is_none()));
+    let dashboard = cx.debug_bounds("dashboard").unwrap().center();
+    cx.simulate_click(dashboard, Default::default());
+    cx.run_until_parked();
+    assert!(rig.root.read_with(cx, |w, _| w.switching.is_none()));
+    let reached = stops(cx);
+    let all = [
+        strings::machines::MENU,
+        strings::machines::USE_HERE,
+        strings::machines::TRY_NOW,
+    ];
+    for key in all {
+        assert!(
+            reached.iter().any(|name| name == key),
+            "{key} is not in {reached:?}"
+        );
+    }
+    assert!(
+        !reached
+            .iter()
+            .any(|name| name == "Documents" || name == "Session actions")
+    );
+    while focused(cx) != strings::machines::TRY_NOW {
+        press(cx, "tab");
+    }
+    rig.views.send_replace(live);
+    cx.run_until_parked();
+    assert!(!shown(cx, "lost-card"));
+    cx.run_until_parked();
+    assert_eq!(focused(cx), strings::TITLE);
+    tree(cx);
+    assert!(rig.root.read_with(cx, |w, _| w.typing("agent")));
+}
+
+// Catches a local window that is covered by a card about a machine it is not on, or
+// that loses its own way to look for the daemon again.
+#[gpui::test]
+fn a_local_window_keeps_its_disconnected_pane(cx: &mut TestAppContext) {
+    let (rig, cx) = rig(None, "", "", cx);
+    rig.send(|view| view.status = State::Error("gone".into()));
+    patience(cx);
+    assert!(shown(cx, "retry") && !shown(cx, "lost-card"));
+}
+
+// Catches a Try now that may not ask, a question that a card cannot answer, and a
+// reason that is missing or in other words than ssh's.
+#[gpui::test]
+fn the_card_says_why_and_answers_for_its_own_link(cx: &mut TestAppContext) {
+    use strings::machines as said;
+    let (rig, cx) = rig(Some("studio"), "", "", cx);
+    let version = said::builds("studio", "0.20.1", session::DESKTOP.build);
+    let refused = Down::said(Reason::Refused, "me@studio: Permission denied.".into());
+    let mismatch = Down {
+        own: true,
+        build: "0.20.1".into(),
+        ..Down::said(Reason::Version, "protocol 1".into())
+    };
+    for (news, want) in [
+        (
+            retrying(Reason::Lost, "Timeout, server studio not responding."),
+            vec![
+                said::lost("studio"),
+                "Timeout, server studio not responding.".into(),
+            ],
+        ),
+        (
+            retrying(Reason::Unreachable, "ssh: No route to host"),
+            vec![said::TRYING.into(), "ssh: No route to host".into()],
+        ),
+        (
+            down(refused.clone()),
+            vec![
+                said::refused("studio"),
+                said::STOPPED.into(),
+                "me@studio: Permission denied.".into(),
+                strings::TRY_AGAIN.into(),
+            ],
+        ),
+        (down(mismatch), vec![said::version("studio"), version]),
+        (
+            down(Down::said(
+                Reason::HostKey,
+                "Host key verification failed.".into(),
+            )),
+            vec![
+                said::host_key("studio"),
+                "Host key verification failed.".into(),
+            ],
+        ),
+        (
+            down(Down::said(Reason::Unreachable, "ssh: timed out".into())),
+            vec![said::unreachable("studio"), "ssh: timed out".into()],
+        ),
+    ] {
+        drop_link(&rig, news);
+        patience(cx);
+        let words = tree(cx);
+        let texts = strings_in(&serde_json::from_str(&words).unwrap());
+        for want in want {
+            assert!(texts.contains(&want), "{want} is not in {texts:?}");
+        }
+    }
+    click(cx, "try-now");
+    rig.until(cx, "the try", |rig, _| {
+        rig.read("own").contains(r#""ask":true"#)
+    });
+    let asked = |rig: &Rig| {
+        rig.real
+            .borrow()
+            .link
+            .clone()
+            .filter(|n| n.question.is_some())
+    };
+    rig.until(cx, "the question", |rig, _| asked(rig).is_some());
+    drop_link(&rig, asked(&rig).unwrap());
+    cx.run_until_parked();
+    assert!(tree(cx).contains(said::NEEDS_ANSWER));
+    assert_eq!(focused(cx), said::ANSWER);
+    cx.simulate_input("open sesame");
+    assert!(!tree(cx).contains("sesame"));
+    press(cx, "enter");
+    rig.until(cx, "the answer", |rig, _| {
+        rig.read("own").contains(r#""text":"open sesame""#)
+    });
+    drop_link(&rig, down(refused));
+    cx.run_until_parked();
+    assert!(!shown(cx, "secret") && shown(cx, "try-now"));
 }
 
 // Catches a card that cannot lead anywhere, because Settings wants a daemon, and
@@ -659,8 +860,9 @@ fn drop_link(rig: &Rig) {
 fn machines_opens_without_a_daemon_and_the_rest_follows(cx: &mut TestAppContext) {
     let (rig, cx) = rig(Some("studio"), "take", "", cx);
     let live = rig.views.borrow().clone();
-    drop_link(&rig);
-    cx.run_until_parked();
+    drop_link(&rig, retrying(Reason::Lost, ""));
+    patience(cx);
+    click(cx, "card-machines");
     let (settings, mut own) = rig.settings(cx);
     let own = &mut own;
     let words = tree(own);
@@ -697,9 +899,14 @@ fn use_this_computer_opens_a_local_window_and_nothing_else(cx: &mut TestAppConte
     assert_eq!(rig.read("opened"), "--desktop gpui\n");
     rig.until(cx, "the attempt to clear", |rig, cx| rig.step(cx).is_none());
 
+    drop_link(&rig, retrying(Reason::Lost, ""));
+    patience(cx);
+    click(cx, "card-here");
+    rig.reaches(cx, |step| matches!(step, Step::Failed(_)));
+    let words = tree(cx);
+    assert!(words.contains("no daemon") && shown(cx, "card-here"));
     rig.write("works");
-    click(cx, "machine");
-    click(cx, "use-here");
+    click(cx, "card-here");
     rig.reaches(cx, |step| *step == Step::Opened);
     let windows = cx.windows().len();
     cx.executor().advance_clock(swap::FAREWELL);

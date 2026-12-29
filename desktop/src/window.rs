@@ -25,6 +25,7 @@ use tokio::sync::watch;
 
 mod away;
 mod layout;
+mod lost;
 pub(crate) use layout::Divider;
 use layout::{COMPARISON, DIVIDER, Preferences, Viewport, WORK_RIGHT};
 
@@ -121,6 +122,7 @@ pub struct Workbench {
     pub(crate) overview: gpui::Entity<Panel>,
     pub(crate) strip: crate::tabs::Strip,
     pub(crate) swapping: crate::machines::Swapping,
+    pub(crate) lost: lost::Lost,
 }
 
 impl Workbench {
@@ -282,6 +284,7 @@ impl Workbench {
             overview,
             strip: Default::default(),
             swapping: Default::default(),
+            lost: Default::default(),
         };
         this.watch_machines(window, cx);
         this.receive(view, cx);
@@ -321,6 +324,14 @@ impl Workbench {
         self.accept(next, connected, cx);
     }
     fn accept(&mut self, next: Arc<View>, connected: bool, cx: &mut Context<Self>) {
+        let latest = next.clone();
+        // What the window showed stays under the card, with nothing to type into.
+        self.lost.reached |= connected;
+        let lost = !connected && next.machine.host().is_some() && self.lost.reached;
+        let mut next = next;
+        if lost && next.panes.is_empty() {
+            Arc::make_mut(&mut next).panes = self.view.panes.clone();
+        }
         let switched = self.view.chrome.slug != next.chrome.slug;
         if switched && connected {
             let old = &self.view.chrome.slug;
@@ -329,8 +340,10 @@ impl Workbench {
                 self.recent_sessions.push(old.clone());
             }
         }
-        let reset =
-            switched || self.view.epoch != next.epoch || matches!(next.status, State::Error(_));
+        let reset = !lost
+            && (switched
+                || self.view.epoch != next.epoch
+                || matches!(next.status, State::Error(_)));
         if matches!(
             self.popup,
             Some(
@@ -422,7 +435,9 @@ impl Workbench {
             self.ticket = None;
         }
         self.dash.receive(&self.view, &next);
-        self.grids.sync(&next, reset, cx);
+        if !lost {
+            self.grids.sync(&next, reset, cx);
+        }
         let focus_changed = self.view.terminal_focus != next.terminal_focus;
         self.view = next.as_ref().clone();
         let links = LinkTargets::new(&self.view);
@@ -432,7 +447,7 @@ impl Workbench {
         self.overview.update(cx, |pane, cx| {
             pane.sync(&self.view, self.provider(), &self.links, cx)
         });
-        self.last = Some(next);
+        self.last = Some(latest);
         self.reconcile_session(reset, connected, changed, focus_changed, cx);
     }
     fn reconcile_session(
@@ -513,6 +528,7 @@ impl Workbench {
         {
             self.dismiss(cx);
         }
+        self.watch_loss(cx);
         self.start_setup(cx);
         if self.setup.is_none() && connected {
             self.offer_ticket(cx);
@@ -1323,6 +1339,7 @@ impl Render for Workbench {
             window.set_window_title(&format!("{title} · Qrouton"));
         }
         self.settle_full_screen(window, cx);
+        self.sync_prompt(window, cx);
         self.push(true, cx);
         if self.presenting() {
             return root
@@ -1332,6 +1349,7 @@ impl Render for Workbench {
         if self.full_screen.shows(Viewer::Gallery) && !self.showing_form() {
             return root
                 .child(layout::fill(&self.gallery, window))
+                .children(self.lost_overlay(cx))
                 .children(self.modal(cx))
                 .children(self.popover(cx));
         }
@@ -1345,11 +1363,11 @@ impl Render for Workbench {
         }
         let mut detail = column().flex_1().overflow_hidden();
         match &self.view.status {
-            State::Connecting => {
+            State::Connecting if !self.lost() => {
                 let text = strings::connecting(self.view.machine.host());
                 detail = detail.p_6().child(text)
             }
-            State::Error(message) => {
+            State::Error(message) if !self.lost() => {
                 detail = detail
                     .p_6()
                     .gap_3()
@@ -1398,7 +1416,8 @@ impl Render for Workbench {
                     .child(div().flex_1())
                     .children(self.frame_buttons(false, cx)),
             ));
-        } else if self.view.chrome.slug.is_empty() || !matches!(self.view.status, State::Connected)
+        } else if self.view.chrome.slug.is_empty()
+            || !matches!(self.view.status, State::Connected) && !self.lost()
         {
             detail = column()
                 .flex_1()
@@ -1469,6 +1488,7 @@ impl Render for Workbench {
                     .read(cx)
                     .expanded_diagram(self.width, self.height),
             )
+            .children(self.lost_overlay(cx))
             .children(self.modal(cx))
             .children(self.popover(cx))
     }

@@ -15,7 +15,7 @@ impl Workbench {
 
     /// Says that another window is opening, where nothing else does.
     pub(super) fn swap_notice(&self, cx: &mut Context<Self>) -> Option<Div> {
-        let attempt = self.swapping.unseen()?;
+        let attempt = self.swapping.unseen().filter(|_| !self.lost_card())?;
         if !attempt.step.busy() {
             return None;
         }

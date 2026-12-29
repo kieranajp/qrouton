@@ -20,6 +20,8 @@ pub(crate) struct Swapping {
     pub picked: bool,
     /// Drafts the user has agreed to lose. Later ones need asking about again.
     pub forgone: crate::answers::Sheets,
+    /// The same, of a new session whose form the lost card covers.
+    forgone_session: bool,
 }
 
 impl Swapping {
@@ -80,7 +82,7 @@ impl Workbench {
                 })
                 .detach();
             }
-            Step::Failed(down) if !self.swapping.picked => {
+            Step::Failed(down) if !self.swapping.picked && !self.lost_card() => {
                 let headline = headline(attempt.machine.host(), &down);
                 self.warning = Some(format!("{headline}. {}", down.text));
                 self.commands.machines.order(Order::Cancel);
@@ -103,6 +105,7 @@ impl Workbench {
         }
         self.swapping.picked = picked;
         self.swapping.forgone.clear();
+        self.swapping.forgone_session = false;
         self.warning = None;
         self.swap(machine, window, cx);
     }
@@ -176,7 +179,8 @@ impl Workbench {
         if !self.settings_can_close(swap.clone(), cx) {
             return false;
         }
-        if swap.is_some() && self.assembly.drafting(cx) {
+        let drafting = swap.is_some() && self.assembly.drafting(cx);
+        if drafting && !self.lost() {
             self.warning = Some(strings::machines::FINISH_SESSION.into());
             window.activate_window();
             return false;
@@ -189,7 +193,7 @@ impl Workbench {
             self.swapping.forgone.clear();
         }
         let unsaved = self.unsaved_answers();
-        if !unsaved {
+        if !unsaved && (!drafting || self.swapping.forgone_session) {
             return true;
         }
         if swap.is_some() {
@@ -218,6 +222,7 @@ impl Workbench {
         cx: &mut Context<Self>,
     ) {
         self.swapping.forgone = self.answers.clone();
+        self.swapping.forgone_session = self.lost();
         self.swap(machine, window, cx);
     }
 }
