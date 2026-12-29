@@ -23,23 +23,28 @@ const (
 
 // Document is what a document tab draws.
 type Document struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	Text          string                 `protobuf:"bytes,1,opt,name=text,proto3" json:"text,omitempty"`
-	Hash          string                 `protobuf:"bytes,2,opt,name=hash,proto3" json:"hash,omitempty"`
-	Format        string                 `protobuf:"bytes,3,opt,name=format,proto3" json:"format,omitempty"`
-	Source        string                 `protobuf:"bytes,4,opt,name=source,proto3" json:"source,omitempty"`
-	Path          string                 `protobuf:"bytes,5,opt,name=path,proto3" json:"path,omitempty"`
-	Kind          *string                `protobuf:"bytes,6,opt,name=kind,proto3,oneof" json:"kind,omitempty"`
-	Deck          bool                   `protobuf:"varint,7,opt,name=deck,proto3" json:"deck,omitempty"`
-	Tells         []string               `protobuf:"bytes,8,rep,name=tells,proto3" json:"tells,omitempty"`
-	AssetToken    string                 `protobuf:"bytes,9,opt,name=asset_token,json=assetToken,proto3" json:"asset_token,omitempty"`
-	Line          int32                  `protobuf:"varint,10,opt,name=line,proto3" json:"line,omitempty"`
-	To            int32                  `protobuf:"varint,11,opt,name=to,proto3" json:"to,omitempty"`
-	ViewportEpoch uint32                 `protobuf:"varint,12,opt,name=viewport_epoch,json=viewportEpoch,proto3" json:"viewport_epoch,omitempty"`
-	Assets        []*DocumentAsset       `protobuf:"bytes,13,rep,name=assets,proto3" json:"assets,omitempty"`
-	CurrentIndex  int32                  `protobuf:"varint,14,opt,name=current_index,json=currentIndex,proto3" json:"current_index,omitempty"`
-	Revision      uint32                 `protobuf:"varint,15,opt,name=revision,proto3" json:"revision,omitempty"`
-	Focus         uint32                 `protobuf:"varint,16,opt,name=focus,proto3" json:"focus,omitempty"`
+	state  protoimpl.MessageState `protogen:"open.v1"`
+	Text   string                 `protobuf:"bytes,1,opt,name=text,proto3" json:"text,omitempty"`
+	Hash   string                 `protobuf:"bytes,2,opt,name=hash,proto3" json:"hash,omitempty"`
+	Format string                 `protobuf:"bytes,3,opt,name=format,proto3" json:"format,omitempty"`
+	Source string                 `protobuf:"bytes,4,opt,name=source,proto3" json:"source,omitempty"`
+	Path   string                 `protobuf:"bytes,5,opt,name=path,proto3" json:"path,omitempty"`
+	Kind   *string                `protobuf:"bytes,6,opt,name=kind,proto3,oneof" json:"kind,omitempty"`
+	Deck   bool                   `protobuf:"varint,7,opt,name=deck,proto3" json:"deck,omitempty"`
+	// Every heading of an audit that holds findings.
+	Tells         []string         `protobuf:"bytes,8,rep,name=tells,proto3" json:"tells,omitempty"`
+	AssetToken    string           `protobuf:"bytes,9,opt,name=asset_token,json=assetToken,proto3" json:"asset_token,omitempty"`
+	Line          int32            `protobuf:"varint,10,opt,name=line,proto3" json:"line,omitempty"`
+	To            int32            `protobuf:"varint,11,opt,name=to,proto3" json:"to,omitempty"`
+	ViewportEpoch uint32           `protobuf:"varint,12,opt,name=viewport_epoch,json=viewportEpoch,proto3" json:"viewport_epoch,omitempty"`
+	Assets        []*DocumentAsset `protobuf:"bytes,13,rep,name=assets,proto3" json:"assets,omitempty"`
+	CurrentIndex  int32            `protobuf:"varint,14,opt,name=current_index,json=currentIndex,proto3" json:"current_index,omitempty"`
+	Revision      uint32           `protobuf:"varint,15,opt,name=revision,proto3" json:"revision,omitempty"`
+	Focus         uint32           `protobuf:"varint,16,opt,name=focus,proto3" json:"focus,omitempty"`
+	Fields        []string         `protobuf:"bytes,17,rep,name=fields,proto3" json:"fields,omitempty"`
+	Problems      []string         `protobuf:"bytes,18,rep,name=problems,proto3" json:"problems,omitempty"`
+	// The audit has a `sections:` key.
+	BySection     bool `protobuf:"varint,19,opt,name=by_section,json=bySection,proto3" json:"by_section,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -186,6 +191,27 @@ func (x *Document) GetFocus() uint32 {
 	return 0
 }
 
+func (x *Document) GetFields() []string {
+	if x != nil {
+		return x.Fields
+	}
+	return nil
+}
+
+func (x *Document) GetProblems() []string {
+	if x != nil {
+		return x.Problems
+	}
+	return nil
+}
+
+func (x *Document) GetBySection() bool {
+	if x != nil {
+		return x.BySection
+	}
+	return false
+}
+
 type DocumentAsset struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	Source        string                 `protobuf:"bytes,1,opt,name=source,proto3" json:"source,omitempty"`
@@ -327,7 +353,7 @@ var File_qrouton_v1_documents_proto protoreflect.FileDescriptor
 const file_qrouton_v1_documents_proto_rawDesc = "" +
 	"\n" +
 	"\x1aqrouton/v1/documents.proto\x12\n" +
-	"qrouton.v1\"\xb8\x03\n" +
+	"qrouton.v1\"\x8b\x04\n" +
 	"\bDocument\x12\x12\n" +
 	"\x04text\x18\x01 \x01(\tR\x04text\x12\x12\n" +
 	"\x04hash\x18\x02 \x01(\tR\x04hash\x12\x16\n" +
@@ -346,7 +372,11 @@ const file_qrouton_v1_documents_proto_rawDesc = "" +
 	"\x06assets\x18\r \x03(\v2\x19.qrouton.v1.DocumentAssetR\x06assets\x12#\n" +
 	"\rcurrent_index\x18\x0e \x01(\x05R\fcurrentIndex\x12\x1a\n" +
 	"\brevision\x18\x0f \x01(\rR\brevision\x12\x14\n" +
-	"\x05focus\x18\x10 \x01(\rR\x05focusB\a\n" +
+	"\x05focus\x18\x10 \x01(\rR\x05focus\x12\x16\n" +
+	"\x06fields\x18\x11 \x03(\tR\x06fields\x12\x1a\n" +
+	"\bproblems\x18\x12 \x03(\tR\bproblems\x12\x1d\n" +
+	"\n" +
+	"by_section\x18\x13 \x01(\bR\tbySectionB\a\n" +
 	"\x05_kind\"a\n" +
 	"\rDocumentAsset\x12\x16\n" +
 	"\x06source\x18\x01 \x01(\tR\x06source\x12\x12\n" +

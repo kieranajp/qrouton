@@ -3,7 +3,6 @@ package status
 import (
 	"os"
 	"path/filepath"
-	"slices"
 	"strconv"
 	"strings"
 
@@ -11,7 +10,6 @@ import (
 	"github.com/kieranajp/qrouton/internal/session"
 	"github.com/kieranajp/qrouton/internal/sessionpaths"
 	"github.com/kieranajp/qrouton/prompts"
-	"go.yaml.in/yaml/v3"
 )
 
 // StagesOf reads the R, P and I marks from the session's own thoughts. Each mark
@@ -50,80 +48,13 @@ func researched(path string) bool {
 	return markdown.Researched(text)
 }
 
-// audited means the summary and every chosen tell section hold content. Triage
-// changes nothing here.
+// audited means the audit reads as finished. Triage changes nothing here.
 func audited(path string) bool {
 	body, err := os.ReadFile(path)
 	if err != nil {
 		return false
 	}
-	state := map[string]markdown.SectionState{}
-	for _, section := range markdown.Sections(string(body)) {
-		state[strings.ToLower(section.Name)] = section.State
-	}
-	for _, heading := range append([]string{AuditHeadingSummary}, AuditTells(string(body))...) {
-		if state[strings.ToLower(heading)] != markdown.SectionAnswered {
-			return false
-		}
-	}
-	return true
-}
-
-type auditTell = prompts.AuditTell
-
-// AuditTells is the headings of the tells an audit chose, in tell order, each as
-// the document spells it: a renamed tell keeps its old heading in an audit that
-// still uses it.
-func AuditTells(text string) []string {
-	present := map[string]bool{}
-	for _, section := range markdown.Sections(text) {
-		present[strings.ToLower(section.Name)] = true
-	}
-	var headings []string
-	for _, tell := range chosenTells(text) {
-		heading := tell.Heading
-		if tell.Legacy != "" && present[strings.ToLower(tell.Legacy)] && !present[strings.ToLower(tell.Heading)] {
-			heading = tell.Legacy
-		}
-		headings = append(headings, heading)
-	}
-	return headings
-}
-
-// chosenTells is the tells an audit chose. An audit with no tells key ran the
-// legacy set. A key that is empty, malformed or names an unknown tell counts as
-// every tell, so nothing is judged complete early.
-func chosenTells(text string) []auditTell {
-	matter, _, _ := markdown.Split(text)
-	var front map[string]yaml.Node
-	if err := yaml.Unmarshal([]byte(matter), &front); err != nil {
-		return tellsNamed(nil)
-	}
-	node, ok := front[tellsKey]
-	if !ok {
-		return tellsNamed(legacyTells)
-	}
-	var slugs []string
-	if err := node.Decode(&slugs); err != nil || len(slugs) == 0 {
-		return tellsNamed(nil)
-	}
-	for _, slug := range slugs {
-		if !slices.ContainsFunc(auditTells, func(tell auditTell) bool { return tell.Slug == slug }) {
-			return tellsNamed(nil)
-		}
-	}
-	return tellsNamed(slugs)
-}
-
-// tellsNamed is the named tells in tell order, and every tell when none is named.
-func tellsNamed(slugs []string) []auditTell {
-	var tells []auditTell
-	for _, tell := range auditTells {
-		if slugs == nil || slices.Contains(slugs, tell.Slug) {
-			tells = append(tells, tell)
-		}
-	}
-	return tells
+	return ReadAudit(string(body)).Finished
 }
 
 // implemented means the plan has phases, each has Verify items, and every one

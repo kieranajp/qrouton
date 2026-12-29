@@ -13,6 +13,7 @@ message Document {
   string path = 5;
   optional string kind = 6;
   bool deck = 7;
+  // Every heading of an audit that holds findings.
   repeated string tells = 8;
   string asset_token = 9;
   int32 line = 10;
@@ -22,6 +23,10 @@ message Document {
   int32 current_index = 14;
   uint32 revision = 15;
   uint32 focus = 16;
+  repeated string fields = 17;
+  repeated string problems = 18;
+  // The audit has a `sections:` key.
+  bool by_section = 19;
 }
 
 message DocumentAsset {

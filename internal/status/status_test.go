@@ -749,7 +749,7 @@ func TestTheAuditTemplateChoosesAndCarriesEveryTell(t *testing.T) {
 	for _, tell := range auditTells {
 		every = append(every, tell.Heading)
 	}
-	if got, want := AuditTells(string(template)), every; !slices.Equal(got, want) {
+	if got, want := ReadAudit(string(template)).Headings, every; !slices.Equal(got, want) {
 		t.Errorf("the audit template chooses %q, want every tell %q", got, want)
 	}
 	for _, heading := range append([]string{AuditHeadingSummary}, every...) {

@@ -187,6 +187,11 @@ Shift+Enter starts a second line. Choosing a decision while editing a
 note saves both together. Only a saved decision moves you to the next
 unanswered item.
 
+An audit lists its findings by impact. One that names its own `sections:`
+lists them by section, in the document's order, and shows each finding's
+impact beside it. A notice above the document names anything in the audit
+that qrouton cannot match. You can still triage and send.
+
 If saving fails, use **Save again**. If the file changed elsewhere,
 choose **Copy it** to keep a separate copy or **Discard it** to drop the
 draft. **Reapply** saves it against the current file when the item still
