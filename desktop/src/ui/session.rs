@@ -1,6 +1,6 @@
 use super::*;
 use crate::session::editing_repos;
-use gpui::{Bounds, SharedString, fill, point, size, svg};
+use gpui::{SharedString, fill, svg};
 use qrouton_rpc::v1::{AgentSummary, SessionRow, Sticker};
 use std::{
     collections::HashMap,
@@ -187,93 +187,37 @@ impl Corner {
     }
 }
 
-// Changing this hash redraws and recolours every session.
-fn crumb_hash(text: &str) -> u32 {
-    // Only the first UTF-16 unit of each Unicode scalar counts.
-    let hash = text
-        .chars()
-        .map(|c| c.encode_utf16(&mut [0; 2])[0])
-        .fold(2166136261u32, |h, c| {
-            (h ^ u32::from(c)).wrapping_mul(16777619)
-        });
-    let hash = (hash ^ (hash >> 13)).wrapping_mul(1540483477);
-    hash ^ (hash >> 15)
-}
+/// A tile's width and height.
+pub(super) const RAIL_TILE: (f32, f32) = (TILE, 28.);
+pub(super) const DASHBOARD_TILE: (f32, f32) = (28., 26.);
 
-#[derive(Clone, Copy)]
-struct Crumb {
-    cells: u32,
-    ink: u32,
-}
-
-/// A mirrored pattern of five by five cells, one bit each.
-pub(crate) fn crumb_cells(name: &str) -> u32 {
-    let mut seeds: [_; 15] = std::array::from_fn(|i| (crumb_hash(&format!("{name}{i}")), i));
-    seeds.sort_unstable();
-    let mut cells = 0;
-    for (_, i) in &seeds[..8] {
-        let x = i % 3;
-        cells |= ((1 << x) | (1 << (4 - x))) << (5 * (i / 3));
-    }
-    cells
-}
-
-impl Crumb {
-    fn new(slug: &str) -> Self {
-        let ink = crumb_hash(&format!("{slug}ink")) as usize % CRUMB_INKS.len();
-        Self {
-            cells: crumb_cells(slug),
-            ink: CRUMB_INKS[ink],
-        }
-    }
-    fn tile(self, selected: bool, idle: bool) -> Div {
-        let (face, edge) = if selected {
-            (STRONG.face, MENU)
-        } else {
-            (RAISED, CRUMB_EDGE)
-        };
-        row()
-            .flex_none()
-            .w(units(TILE))
-            .h(units(28.))
-            .rounded(units(2.))
-            .justify_center()
-            .bg(rgb(face))
-            .shadow(vec![gpui::BoxShadow::new(px(0.), px(4.), rgb(edge).into())])
-            .child(
-                div()
-                    .size(units(20.))
-                    .when(idle, |d| {
-                        d.opacity(0.5).group_hover("session", |s| s.opacity(1.))
-                    })
-                    .child(
-                        canvas(
-                            |_, _, _| (),
-                            move |bounds, _, window, _| {
-                                let scale = window.scale_factor();
-                                let step = (bounds.size.width * scale / 5.).round();
-                                let origin = (bounds.center() * scale
-                                    - point(step * 2.5, step * 2.5))
-                                .map(|p| p.round());
-                                for i in 0..25 {
-                                    if self.cells & (1 << i) != 0 {
-                                        let top = origin
-                                            + point(step * (i % 5) as f32, step * (i / 5) as f32);
-                                        window.paint_quad(fill(
-                                            Bounds::new(
-                                                top / scale,
-                                                size(step / scale, step / scale),
-                                            ),
-                                            rgb(self.ink),
-                                        ));
-                                    }
-                                }
-                            },
-                        )
-                        .size_full(),
-                    ),
-            )
-    }
+fn tile(object: Object, (width, height): (f32, f32), selected: bool, idle: bool) -> Div {
+    let (face, edge) = if selected {
+        (STRONG.face, MENU)
+    } else {
+        (RAISED, TILE_EDGE)
+    };
+    div()
+        .flex_none()
+        .w(units(width))
+        .h(units(height))
+        .rounded(units(2.))
+        .bg(rgb(face))
+        .shadow(vec![gpui::BoxShadow::new(px(0.), px(4.), rgb(edge).into())])
+        .child(
+            div()
+                .size_full()
+                .when(idle, |d| {
+                    d.opacity(0.5).group_hover("session", |s| s.opacity(1.))
+                })
+                .child(
+                    canvas(
+                        |_, _, _| (),
+                        move |bounds, _, window, _| object.paint(bounds, window),
+                    )
+                    .size_full(),
+                ),
+        )
 }
 
 #[derive(Clone, Default)]
@@ -338,7 +282,7 @@ pub struct SessionContent {
     pulse: Pulse,
     description: SharedString,
     status: Status,
-    crumb: Crumb,
+    object: Object,
     sticker: Option<Corner>,
     face: gpui::Rgba,
     rail_face: gpui::Rgba,
@@ -380,7 +324,7 @@ impl SessionContent {
     }
 
     pub(crate) fn dashboard_tile(&self) -> Div {
-        self.crumb.tile(false, false)
+        tile(self.object, DASHBOARD_TILE, false, false)
     }
     pub(crate) fn dashboard_sticker(&self) -> Option<Div> {
         self.sticker.as_ref().map(|s| s.render(false))
@@ -476,7 +420,7 @@ impl SessionContent {
             pulse,
             description: description.into(),
             status,
-            crumb: Crumb::new(&session.slug),
+            object: Object::of(session),
             face: tint(CHROME),
             rail_face: tint(RAIL),
             selected: tint(RAISED),
@@ -659,11 +603,7 @@ impl SessionContent {
             })
             .when(wide, |d| d.items_start().pt(units(8.)))
             .when(!wide, |d| d.items_end().justify_center().pb(units(8.)))
-            .child(
-                self.crumb
-                    .tile(selected, idle)
-                    .when(wide, |d| d.mt(units(2.))),
-            )
+            .child(tile(self.object, RAIL_TILE, selected, idle).when(wide, |d| d.mt(units(2.))))
             .when_some(self.sticker.as_ref(), |d, s| d.child(s.render(false)));
         if wide {
             return el.child(self.facts(state, idle));
@@ -846,7 +786,7 @@ impl Control {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use qrouton_rpc::v1::SessionRepo;
+    use qrouton_rpc::v1::{SessionIcon, SessionInk, SessionObject, SessionRepo};
 
     #[test]
     fn idle_uses_opening_time_and_yields_to_attention_or_active_children() {
@@ -920,33 +860,22 @@ mod tests {
         assert!(rows[0].description.contains("one/docs"));
     }
 
+    // Catches a tile chosen from the session's repositories, or a rail row and
+    // a lone row that disagree.
     #[test]
-    fn mirrored_crumb_keeps_the_same_cells_even_for_non_bmp_folder_names() {
-        assert_eq!(Crumb::new("gpui").cells, 0b10101_00100_00100_10101_10101);
-        assert_eq!(Crumb::new("bread🍞").cells, 0b10001_01110_00100_01110_11011);
-    }
-
-    #[test]
-    fn a_changed_hash_suffix_or_palette_order_cannot_recolour_sessions() {
-        for (slug, ink) in [
-            ("session-2", 0xf5a97f),
-            ("session-1", 0xcdd78a),
-            ("session-21", 0x86c98f),
-            ("session-12", 0x84d6cf),
-            ("session-4", 0x7dbfe6),
-            ("session-7", 0xb3b0f5),
-            ("session-0", 0xd79be0),
-            ("session-3", 0xf5b0cb),
-        ] {
-            assert_eq!(Crumb::new(slug).ink, ink, "{slug}");
-        }
-    }
-
-    #[test]
-    fn editing_repos_cannot_change_a_session_ink() {
+    fn a_tile_shows_the_sent_icon_whatever_the_repositories() {
+        let icon = SessionIcon {
+            object: SessionObject::Rocket.into(),
+            ink: SessionInk::Blue.into(),
+        };
+        let expected = Object::of(&SessionRow {
+            icon: Some(icon),
+            ..Default::default()
+        });
         for repo in [Some("one/api"), Some("two/web"), None] {
             let row = SessionRow {
                 slug: "session-4".into(),
+                icon: Some(icon),
                 repos: repo
                     .into_iter()
                     .map(|name| SessionRepo {
@@ -957,12 +886,8 @@ mod tests {
                 ..Default::default()
             };
             let prepared = SessionContent::prepare(std::slice::from_ref(&row), &[]);
-            assert_eq!(prepared[0].crumb.ink, 0x7dbfe6, "{repo:?}");
-            assert_eq!(
-                SessionContent::new(&row, &[]).crumb.ink,
-                0x7dbfe6,
-                "{repo:?}"
-            );
+            assert_eq!(prepared[0].object, expected, "{repo:?}");
+            assert_eq!(SessionContent::new(&row, &[]).object, expected, "{repo:?}");
         }
     }
 }
