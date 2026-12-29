@@ -6,10 +6,18 @@ use qrouton_gpui::ui::{
     self, ActionIcon, Button, Control, KeySize, MenuItem, OptionRow, SessionContent, Tab, TabIcon,
 };
 
-use qrouton_rpc::v1::{AgentSummary, SessionRepo, SessionRow, Sticker, TodoRollup};
+use qrouton_rpc::v1::{AgentSummary, SessionIcon, SessionRepo, SessionRow, Sticker, TodoRollup};
 
 const DUPLICATES: [&str; 2] = ["harbour-1", "harbour-2"];
 const PROJECT: &str = "Prevent duplicate refunds in Harbour";
+/// A different object and ink for each sample row.
+fn icon(index: i32) -> Option<SessionIcon> {
+    Some(SessionIcon {
+        object: index + 1,
+        ink: index % 8 + 1,
+    })
+}
+
 struct Gallery {
     focus: FocusHandle,
     fields: [[gpui::Entity<ui::Input>; 3]; 2],
@@ -203,6 +211,7 @@ impl Render for Gallery {
                 &SessionRow {
                     slug: name.into(),
                     name: name.into(),
+                    icon: icon(index as i32),
                     docs,
                     repos: vec![SessionRepo {
                         name: repo.into(),
@@ -253,6 +262,7 @@ impl Render for Gallery {
         let duplicates = DUPLICATES.map(|slug| SessionRow {
             name: PROJECT.into(),
             slug: slug.into(),
+            icon: icon(slug.ends_with('2').into()),
             repos: vec![SessionRepo {
                 name: "payments-api".into(),
                 ..Default::default()
@@ -442,6 +452,7 @@ impl Render for Gallery {
                         "accepted-finding",
                         "F1".into(),
                         "Two copies of the backoff rule disagree".into(),
+                        Some("High impact"),
                         "Accepted",
                     ),
                     "Accepted finding",
@@ -451,6 +462,7 @@ impl Render for Gallery {
                         "open-finding",
                         "F2".into(),
                         "The queue test passes with the queue switched off".into(),
+                        None,
                         "",
                     ),
                     "Open finding",

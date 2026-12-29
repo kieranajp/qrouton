@@ -54,6 +54,9 @@ const (
 	renderedSpanUnverifiedFormat = "Showing %s rendered in a pane and requested %s, but its position could " +
 		"not be verified (the conversation keeps focus). %s"
 
+	auditProblemsFormat = "\n\nqrouton found problems in this audit. Fix them, then open the file again:\n- %s"
+	auditProblemJoiner  = "\n- "
+
 	singleLineFormat = "line %d"
 	lineRangeFormat  = "lines %d-%d"
 

@@ -35,13 +35,21 @@ var Kinds = func() []string {
 	return out
 }()
 
+// Request asks for the kind's usual skeleton when Sections is nil. An empty list
+// is refused.
+type Request struct {
+	Kind, Title      string
+	Sections, Fields []string
+}
+
 // Create writes a new artefact of the given kind into the session and returns
 // its path relative to the session root.
 func Create(sessionRoot, kind, title string, now time.Time) (string, error) {
-	return CreateWithTemplates(sessionRoot, kind, title, now, prompts.Template)
+	return CreateWithTemplates(sessionRoot, Request{Kind: kind, Title: title}, now, prompts.Template)
 }
 
-func CreateWithTemplates(sessionRoot, kind, title string, now time.Time, templateFor func(string) ([]byte, error)) (string, error) {
+func CreateWithTemplates(sessionRoot string, request Request, now time.Time, templateFor func(string) ([]byte, error)) (string, error) {
+	kind, title := request.Kind, request.Title
 	if !slices.Contains(Kinds, kind) {
 		return "", fmt.Errorf("%w %q: use one of %s", ErrUnknownKind, kind, strings.Join(Kinds, ", "))
 	}
@@ -49,13 +57,22 @@ func CreateWithTemplates(sessionRoot, kind, title string, now time.Time, templat
 	if !ok {
 		return "", fmt.Errorf("%w %q", ErrUnknownKind, kind)
 	}
-	template, err := templateFor(kind)
+	name, err := templateName(request)
 	if err != nil {
 		return "", err
 	}
-	content, err := stamp(sessionRoot, template, kind, title, now)
+	template, err := templateFor(name)
 	if err != nil {
 		return "", err
+	}
+	content, err := stamp(sessionRoot, template, request, now)
+	if err != nil {
+		return "", err
+	}
+	if request.Sections != nil {
+		if problems := status.ReadAudit(string(content)).Problems; len(problems) > 0 {
+			return "", fmt.Errorf("%w: %s", ErrAuditNames, strings.Join(problems, problemJoiner))
+		}
 	}
 
 	boundary, err := thoughtsBoundary(sessionRoot)
@@ -83,7 +100,6 @@ func CreateWithTemplates(sessionRoot, kind, title string, now time.Time, templat
 	if slug == "" {
 		slug = untitledSlug
 	}
-	var name string
 	err = withFolderLock(dir, func() error {
 		var err error
 		name, err = write(dir, letter, slug, content, now)
@@ -93,6 +109,20 @@ func CreateWithTemplates(sessionRoot, kind, title string, now time.Time, templat
 		return "", err
 	}
 	return filepath.Join(sessionpaths.ThoughtsDirName, sessionpaths.SharedDirName, folder, name), nil
+}
+
+func templateName(request Request) (string, error) {
+	switch {
+	case request.Sections == nil && len(request.Fields) > 0:
+		return "", ErrFieldsWithoutSections
+	case request.Sections == nil:
+		return request.Kind, nil
+	case request.Kind != kinds.Audit.Name:
+		return "", ErrSectionsKind
+	case len(request.Sections) == 0:
+		return "", ErrNoSections
+	}
+	return prompts.AuditSectionsTemplate, nil
 }
 
 // thoughtsBoundary is the real folder the session's thoughts link points at.
@@ -188,7 +218,7 @@ func capSlug(slug string) string {
 
 // stamp turns a template into a document: the stamped keys first, then any the
 // template adds of its own, then the body with the title filled in.
-func stamp(sessionRoot string, template []byte, kind, title string, now time.Time) ([]byte, error) {
+func stamp(sessionRoot string, template []byte, request Request, now time.Time) ([]byte, error) {
 	text := strings.ReplaceAll(string(template), "\r\n", "\n")
 	rest, ok := strings.CutPrefix(text, frontmatterBar)
 	if !ok {
@@ -216,8 +246,8 @@ func stamp(sessionRoot string, template []byte, kind, title string, now time.Tim
 
 	doc := yaml.Node{Kind: yaml.MappingNode}
 	add := func(key string, value *yaml.Node) { doc.Content = append(doc.Content, scalar(key), value) }
-	add(kindKey, scalar(kind))
-	add(titleKey, scalar(title))
+	add(kindKey, scalar(request.Kind))
+	add(titleKey, scalar(request.Title))
 	add(authorKey, scalar(author()))
 	add(createdKey, scalar(now.Format(time.RFC3339)))
 	add(sessionKey, scalar(slug))
@@ -228,6 +258,13 @@ func stamp(sessionRoot string, template []byte, kind, title string, now time.Tim
 			switch pairs[i].Value {
 			case kindKey, titleKey:
 				continue
+			case sectionsKey:
+				pairs[i+1] = list(request.Sections)
+			case fieldsKey:
+				if len(request.Fields) == 0 {
+					continue
+				}
+				pairs[i+1] = list(request.Fields)
 			}
 			doc.Content = append(doc.Content, pairs[i], pairs[i+1])
 		}
@@ -241,8 +278,30 @@ func stamp(sessionRoot string, template []byte, kind, title string, now time.Tim
 	buf.WriteString(frontmatterBar)
 	buf.Write(out)
 	buf.WriteString(frontmatterBar)
-	buf.WriteString(strings.ReplaceAll(body, titlePlaceholder, title))
+	buf.WriteString(strings.NewReplacer(titlePlaceholder, request.Title, sectionsPlaceholder, sectionSkeleton(request.Sections)).Replace(body))
 	return buf.Bytes(), nil
+}
+
+// headingEscapes keeps a name such as __init__.py from reading as formatting.
+var headingEscapes = strings.NewReplacer(
+	`\`, `\\`, "`", "\\`", `*`, `\*`, `_`, `\_`, `[`, `\[`, `]`, `\]`,
+	`<`, `\<`, `>`, `\>`, `&`, `\&`, `#`, `\#`, `~`, `\~`, `!`, `\!`,
+)
+
+func sectionSkeleton(names []string) string {
+	sections := make([]string, len(names))
+	for i, name := range names {
+		sections[i] = fmt.Sprintf(sectionFormat, headingEscapes.Replace(strings.TrimSpace(name)))
+	}
+	return strings.Join(sections, sectionJoiner)
+}
+
+func list(names []string) *yaml.Node {
+	node := &yaml.Node{Kind: yaml.SequenceNode, Style: yaml.FlowStyle}
+	for _, name := range names {
+		node.Content = append(node.Content, scalar(strings.TrimSpace(name)))
+	}
+	return node
 }
 
 func scalar(value string) *yaml.Node {

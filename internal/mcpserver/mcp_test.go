@@ -442,6 +442,50 @@ func TestBackgroundMarkdownOpenReadsOneUnselectedViewport(t *testing.T) {
 	}
 }
 
+// Catches a reply that opens a faulty audit without telling the agent.
+func TestOpenFileTellsTheAgentAboutAnAuditsProblems(t *testing.T) {
+	const misspelt = "---\nsections: [Dashbord]\n---\n## Dashboard\n\n### F1 — One\n"
+	const correct = "---\nsections: [Dashboard]\n---\n## Dashboard\n\n### F1 — One\n"
+	seen := []workbench.LineInterval{{Line: 4, To: 6}}
+	for _, tc := range []struct {
+		name, path, body string
+		line             int
+		visible          []workbench.LineInterval
+		opening          string
+		want             bool
+	}{
+		{"whole document", "A1-screens.md", misspelt, 0, seen, "rendered in a pane the user can read", true},
+		{"visible span", "A1-screens.md", misspelt, 6, seen, "visible in a measured block", true},
+		{"unverified span", "A1-screens.md", misspelt, 6, nil, "could not be verified", true},
+		{"no problems", "A1-screens.md", correct, 0, seen, "rendered in a pane the user can read", false},
+		{"another kind", "S1-screens.md", misspelt, 0, seen, "rendered in a pane the user can read", false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			m, host, dir := newTestManager(t)
+			if err := os.WriteFile(filepath.Join(dir, tc.path), []byte(tc.body), 0o644); err != nil {
+				t.Fatal(err)
+			}
+			host.viewports = []*workbench.DocumentViewport{{Source: tc.path, Available: true, Selected: true, Intervals: tc.visible}}
+			message, _, err := m.openFile(context.Background(), openFileInput{Path: tc.path, Line: tc.line, Foreground: boolPtr(true)})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if !strings.Contains(message, tc.opening) {
+				t.Errorf("message = %q, want the reply saying %q", message, tc.opening)
+			}
+			for _, sentence := range []string{
+				`No heading is called "Dashbord".`,
+				`"Dashboard" holds 1 finding but the frontmatter does not name it.`,
+				"Fix them, then open the file again",
+			} {
+				if strings.Contains(message, sentence) != tc.want {
+					t.Errorf("message = %q, want %q present: %v", message, sentence, tc.want)
+				}
+			}
+		})
+	}
+}
+
 func TestOpenFileOpensTheEditorWindowAndReplacesTheLastOne(t *testing.T) {
 	m, host, dir := newTestManager(t)
 	if err := os.WriteFile(filepath.Join(dir, "main.go"), []byte("package main\n"), 0o644); err != nil {

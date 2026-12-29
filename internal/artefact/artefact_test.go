@@ -5,6 +5,8 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"regexp"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -17,6 +19,7 @@ import (
 	"github.com/kieranajp/qrouton/internal/session"
 	"github.com/kieranajp/qrouton/internal/sessionpaths"
 	"github.com/kieranajp/qrouton/internal/status"
+	"github.com/kieranajp/qrouton/prompts"
 )
 
 var now = time.Date(2026, 10, 12, 9, 30, 0, 0, time.Local)
@@ -350,5 +353,119 @@ func TestCreateRefusesASessionWithNoThoughtsLink(t *testing.T) {
 	}
 	if _, err := os.Lstat(filepath.Join(root, "thoughts")); err == nil {
 		t.Fatal("a local thoughts directory was created")
+	}
+}
+
+func createSectioned(root string, sections, fields []string) (string, error) {
+	return CreateWithTemplates(root, Request{Kind: "audit", Title: "Screens", Sections: sections, Fields: fields}, now, prompts.Template)
+}
+
+// Catches a name that YAML or Markdown changes on the way into the file, which
+// would leave its section unmatched.
+func TestCreateWritesAnAuditItsOwnSectionsReadBackFrom(t *testing.T) {
+	fixedAuthor(t, "Kieran")
+	root := newSession(t)
+	names := []string{"Settings: general", "Menus, tabs", "Rule #1", "__init__.py", "404", "Écran", "a_b*c*", "[x](y) <b> &amp; `z` ~~q~~", `C:\dir`, "null", " Padded ", "C #"}
+	rel, err := createSectioned(root, names, []string{"Expected", "404"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	b, err := os.ReadFile(filepath.Join(root, rel))
+	if err != nil {
+		t.Fatal(err)
+	}
+	text := string(b)
+	audit := status.ReadAudit(text)
+	want := slices.Clone(names)
+	want[10] = "Padded"
+	if !slices.Equal(audit.Headings, want) || !slices.Equal(audit.Fields, []string{"Expected", "404"}) || !audit.BySection {
+		t.Fatalf("audit = %+v, want headings %q", audit, want)
+	}
+	if len(audit.Problems) != 0 || audit.Finished {
+		t.Fatalf("a fresh skeleton has problems %q, finished %v", audit.Problems, audit.Finished)
+	}
+	fm, body := frontmatterOf(t, root, rel)
+	if _, ok := fm["tells"]; ok || strings.Contains(body, "## Tools") || strings.Contains(body, "## Checked and deliberate") {
+		t.Fatalf("the code audit's parts reached a custom audit:\n%s", text)
+	}
+	if !strings.Contains(body, "\n# Screens\n") || strings.Contains(body, sectionsPlaceholder) {
+		t.Fatalf("body:\n%s", body)
+	}
+
+	filled := regexp.MustCompile(`(?m)^> .*$`).ReplaceAllString(text, "None.")
+	if audit := status.ReadAudit(filled); !audit.Finished || len(audit.Problems) != 0 {
+		t.Fatalf("a filled skeleton = %+v, want it finished", audit)
+	}
+}
+
+// Catches an empty fields key left behind when the caller asked for none.
+func TestCreateLeavesOutFieldsNobodyAskedFor(t *testing.T) {
+	fixedAuthor(t, "Kieran")
+	root := newSession(t)
+	rel, err := createSectioned(root, []string{"Menus"}, []string{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if fm, _ := frontmatterOf(t, root, rel); fm["fields"] != nil || len(fm) != 8 {
+		t.Fatalf("frontmatter = %v", fm)
+	}
+}
+
+// Catches a bad request writing a file, or falling back to the code audit.
+func TestCreateRefusesNamesAnAuditCannotUse(t *testing.T) {
+	fixedAuthor(t, "Kieran")
+	root := newSession(t)
+	for _, tc := range []struct {
+		name    string
+		request Request
+		want    error
+		says    string
+	}{
+		{"sections for a plan", Request{Kind: "plan", Sections: []string{"Menus"}}, ErrSectionsKind, ""},
+		{"fields alone", Request{Kind: "audit", Fields: []string{"Expected"}}, ErrFieldsWithoutSections, ""},
+		{"no sections", Request{Kind: "audit", Sections: []string{}}, ErrNoSections, ""},
+		{"the summary", Request{Kind: "audit", Sections: []string{"summary"}}, ErrAuditNames, `"summary" cannot be a section for findings.`},
+		{"a repeated name", Request{Kind: "audit", Sections: []string{"Menus", "menus"}}, ErrAuditNames, `"menus" is listed more than once in "sections:".`},
+		{"a blank name", Request{Kind: "audit", Sections: []string{"Menus", " "}}, ErrAuditNames, `"sections:" holds a blank name.`},
+		{"a name on two lines", Request{Kind: "audit", Sections: []string{"Menus\nTabs"}}, ErrAuditNames, "holds a name with a line break"},
+		{"a bad field", Request{Kind: "audit", Sections: []string{"Menus"}, Fields: []string{"Triage"}}, ErrAuditNames, `"Triage" cannot be a custom field`},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			tc.request.Title = "Screens"
+			_, err := CreateWithTemplates(root, tc.request, now, prompts.Template)
+			if !errors.Is(err, tc.want) || !strings.Contains(err.Error(), tc.says) {
+				t.Fatalf("err = %v, want %v saying %q", err, tc.want, tc.says)
+			}
+			if _, err := os.Stat(sessionpaths.Thoughts(root)); !errors.Is(err, os.ErrNotExist) {
+				t.Fatalf("a refused audit left thoughts behind: %v", err)
+			}
+		})
+	}
+}
+
+// Catches the new arguments changing what a plain audit call writes.
+func TestAPlainAuditStillSelectsEveryTell(t *testing.T) {
+	fixedAuthor(t, "Kieran")
+	root := newSession(t)
+	rel, err := Create(root, "audit", "Repo tells", now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	b, err := os.ReadFile(filepath.Join(root, rel))
+	if err != nil {
+		t.Fatal(err)
+	}
+	template, err := prompts.Template("audit")
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, body, _ := markdown.Split(string(b))
+	_, skeleton, _ := markdown.Split(string(template))
+	if want := strings.ReplaceAll(skeleton, titlePlaceholder, "Repo tells"); body != want {
+		t.Errorf("body = %q, want the template's own", body)
+	}
+	audit := status.ReadAudit(string(b))
+	if len(audit.Headings) != len(prompts.AuditTells()) || audit.BySection || len(audit.Problems) != 0 {
+		t.Fatalf("audit = %+v, want every tell and no sections", audit)
 	}
 }

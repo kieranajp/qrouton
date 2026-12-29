@@ -13,7 +13,9 @@ func createArtefact(root string, input createArtefactInput, templateFor func(str
 	if title == "" {
 		return "", ErrArtefactTitle
 	}
-	path, err := artefact.CreateWithTemplates(root, strings.ToLower(strings.TrimSpace(input.Kind)), title, time.Now(), templateFor)
+	path, err := artefact.CreateWithTemplates(root, artefact.Request{
+		Kind: strings.ToLower(strings.TrimSpace(input.Kind)), Title: title, Sections: input.Sections, Fields: input.Fields,
+	}, time.Now(), templateFor)
 	if err != nil {
 		return "", err
 	}

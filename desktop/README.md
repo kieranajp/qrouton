@@ -90,9 +90,10 @@ If the connection drops, use **Check again** after signing in.
 ## Follow the work
 
 The sidebar shows activity on a third line. Idle rows show how long ago
-the session opened. Hover over a row to see full repository names. The
-pattern and colour of its icon both come from the session folder name, so
-they stay the same after a restart. Two sessions can share a colour.
+the session opened. Hover over a row to see full repository names. Each
+session has a small pixel object, such as a mug or a rocket. A new session
+gets the object and colour used least so far and keeps them. Older sessions
+get a fixed pick from their folder name, so two of them can match.
 
 In Overview, **Show more** expands a long Brief. **Show less** restores the
 eight-line preview. Repository roles, measured changes and **Add repos**
@@ -196,6 +197,11 @@ Shift+Enter starts a second line. Choosing a decision while editing a
 note saves both together. Only a saved decision moves you to the next
 unanswered item.
 
+An audit lists its findings by impact. One that names its own `sections:`
+lists them by section, in the document's order, and shows each finding's
+impact beside it. A notice above the document names anything in the audit
+that qrouton cannot match. You can still triage and send.
+
 If saving fails, use **Save again**. If the file changed elsewhere,
 choose **Copy it** to keep a separate copy or **Discard it** to drop the
 draft. **Reapply** saves it against the current file when the item still
@@ -233,7 +239,7 @@ Drag the sidebar’s right edge to resize it between 160 and 360 logical pixels.
 Pull past the minimum to snap to icons. Drag the same edge right to reopen.
 Drag the divider beside the work pane to resize that pane independently.
 Each window keeps both preferences across session switches. Below 1100 logical
-pixels the sidebar temporarily shows crumbs only. Below 760 the work pane
+pixels the sidebar temporarily shows objects only. Below 760 the work pane
 stacks above the agent. Widen the window to restore the previous layout.
 
 Zoom changes text, controls and terminal cells for this window. Other

@@ -155,6 +155,69 @@ func TestGPUIActivity(t *testing.T) {
 		Command: []string{"/bin/sh", "-c", `printf 'Testing refund retries…\n'; sleep 1; printf 'FAIL concurrent requests\n  expected 1 refund, saw 2\n'; exit 7`}})
 }
 
+const screensAudit = `---
+kind: audit
+target: harbour desktop
+sections: [Dashboard, Settings, Menus, Printing]
+fields: [Expected, Actual]
+---
+
+# Screens against their boards
+
+## Summary
+
+Three screens compared with their boards. F3 matters most: the dashboard hides the question.
+
+## Dashboard
+
+### F1 — Refund count is one line too low
+
+Expected: the count beside the heading
+Actual: the count under the heading
+Impact: low
+
+Triage:
+
+### F2 — Row spacing differs
+
+Expected: rows touch
+Actual: a 4 px gap
+
+Triage:
+
+### F3 — Waiting block leaves out the question
+
+Locations: src/billing/refund.go:2
+Expected: the question the agent asked
+Actual: the words "Needs you"
+Impact: high
+Confidence: high
+
+Triage:
+
+## Settings
+
+None.
+
+## Menus
+
+### F4 — Copy path has no icon
+
+Expected: the copy icon
+Actual: text alone
+Impact: medium
+
+Triage:
+
+### F4 — Quit sits above Settings
+
+Expected: Quit last
+Actual: Quit first
+Impact: high
+
+Triage:
+`
+
 func gpuiWorkbench(t *testing.T, demo bool) string {
 	t.Helper()
 	socket := fixtureSocket(t)
@@ -194,6 +257,7 @@ func gpuiWorkbench(t *testing.T, demo bool) string {
 		}
 		write(filepath.Join(harbour, "burst.sh"), burstScript)
 		write(filepath.Join(orchard, "burst.sh"), burstScript)
+		write(filepath.Join(sessionpaths.Thoughts(harbour), "audits", "A2-screens.md"), screensAudit)
 	}
 	write(sessionpaths.Brief(harbour), "A delayed payment response can trigger a second refund. Keep one receipt per request and test concurrent retries.")
 	write(filepath.Join(sessionpaths.Thoughts(harbour), "research", "R1-retries.md"), `# Refund retries

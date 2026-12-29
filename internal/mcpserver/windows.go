@@ -11,9 +11,11 @@ import (
 	"time"
 
 	"github.com/google/shlex"
+	"github.com/kieranajp/qrouton/internal/kinds"
 	"github.com/kieranajp/qrouton/internal/launch"
 	"github.com/kieranajp/qrouton/internal/session"
 	"github.com/kieranajp/qrouton/internal/sessionpaths"
+	"github.com/kieranajp/qrouton/internal/status"
 	"github.com/kieranajp/qrouton/internal/workbench"
 )
 
@@ -115,19 +117,30 @@ func (m *windowManager) openFile(ctx context.Context, input openFileInput) (stri
 		if err != nil {
 			return "", nil, fmt.Errorf("read opened file viewport: %w", err)
 		}
+		message := fmt.Sprintf(renderedSpanUnverifiedFormat, opts.Source, lineRange(first, last), viewportSummary(viewport))
 		if !focused {
-			return fmt.Sprintf(renderedFileFormat, opts.Source, viewportSummary(viewport)), viewport, nil
+			message = fmt.Sprintf(renderedFileFormat, opts.Source, viewportSummary(viewport))
+		} else if intersects(viewport, first, last) {
+			message = fmt.Sprintf(renderedSpanVisibleFormat, opts.Source, lineRange(first, last), viewportSummary(viewport))
 		}
-		if intersects(viewport, first, last) {
-			return fmt.Sprintf(renderedSpanVisibleFormat, opts.Source, lineRange(first, last), viewportSummary(viewport)), viewport, nil
-		}
-		return fmt.Sprintf(renderedSpanUnverifiedFormat, opts.Source, lineRange(first, last), viewportSummary(viewport)), viewport, nil
+		return message + auditProblems(opts), viewport, nil
 	}
 	line, _, ok := span.Bounds()
 	if !ok {
 		line = 1
 	}
 	return fmt.Sprintf(openedFileFormat, opts.Source, line), nil, nil
+}
+
+func auditProblems(opts workbench.WindowOptions) string {
+	if status.DocumentKind(opts.Source) != kinds.Audit.Label() {
+		return ""
+	}
+	problems := status.ReadAudit(opts.Content).Problems
+	if len(problems) == 0 {
+		return ""
+	}
+	return fmt.Sprintf(auditProblemsFormat, strings.Join(problems, auditProblemJoiner))
 }
 
 func resolveForeground(foreground *bool, defaultSelect bool) bool {

@@ -2977,6 +2977,162 @@ fn audit_jump_skips_saved_findings_and_returns_focus_to_the_same_key_after_reran
     assert_eq!(focused(cx), "9");
 }
 
+const SCREENS: &str = "# Screens\n## Summary\nCompared.\n## Menus\n### F1 — Low menu\nImpact: low\nTriage: reject\n\
+### F2 — High menu\nImpact: high\nExpected: a blue key\nTriage:\n\
+## Empty\nNone.\n## Settings\n### F3 — First setting\nTriage:\n### F3 — Second setting\nImpact: medium\nTriage: accept\n";
+
+fn show_screens(sender: &Views, cx: &mut VisualTestContext) {
+    sender.send_modify(|v| {
+        let doc = Arc::make_mut(v.documents.get_mut("plan").unwrap());
+        doc.tells = ["Menus", "Empty", "Settings"].map(Into::into).into();
+        doc.fields = vec!["Expected".into()];
+        doc.by_section = true;
+    });
+    show_structured(sender, cx, "AUDIT", SCREENS);
+}
+
+/// Catches section headings, counts or impact labels missing from a grouped audit's list.
+#[gpui::test]
+fn audit_sections_head_the_list_and_jump_to_their_first_undecided_finding(cx: &mut TestAppContext) {
+    let (_, sender, cx) = review_spec(cx, "");
+    show_screens(&sender, cx);
+    let list = tree(cx);
+    accessible(&list, "Button", "Menus · 1 to decide");
+    accessible(&list, "Button", "Settings · 1 to decide");
+    assert!(!list.to_string().contains("Empty ·"));
+    for (row, description) in [
+        ("F1    Low menu", "Low impact · Rejected"),
+        ("F2    High menu", "High impact"),
+        ("F3    Second setting", "Medium impact · Accepted"),
+    ] {
+        assert_eq!(accessible(&list, "Button", row)["description"], description);
+    }
+    assert!(accessible(&list, "Button", "F3    First setting")["description"].is_null());
+    accessible(&list, "Status", "Accepted: F3");
+    cx.simulate_keystrokes("f6");
+    tab_to(cx, "Settings · 1 to decide");
+    press(cx, "space");
+    let detail = tree(cx);
+    accessible(&detail, "Status", "Settings · 2 of 2");
+    accessible(&detail, "Label", "F3");
+    let threes = detail["nodes"].as_object().unwrap().values();
+    assert_eq!(threes.filter(|n| n["aria"]["label"] == "3").count(), 2);
+}
+
+/// Catches the impact label reaching audits whose groups already say it.
+#[gpui::test]
+fn audit_rows_show_no_impact_when_grouped_by_it(cx: &mut TestAppContext) {
+    let (_, sender, cx) = review_spec(cx, "");
+    show_screens(&sender, cx);
+    sender.send_modify(|v| {
+        Arc::make_mut(v.documents.get_mut("plan").unwrap()).by_section = false;
+    });
+    show_structured(
+        &sender,
+        cx,
+        "AUDIT",
+        &SCREENS.replace("Compared", "Checked"),
+    );
+    let list = tree(cx);
+    accessible(&list, "Button", "High impact · 1 to decide");
+    assert!(accessible(&list, "Button", "F2    High menu")["description"].is_null());
+}
+
+/// Catches navigation stopping at a section's edge, or a position counted across the whole audit.
+#[gpui::test]
+fn audit_navigation_counts_within_a_section_and_crosses_into_the_next(cx: &mut TestAppContext) {
+    let (_, sender, cx) = review_spec(cx, "");
+    show_screens(&sender, cx);
+    click(cx, "finding-0");
+    for place in [
+        "Menus · 1 of 2 · High impact",
+        "Menus · 2 of 2 · Low impact",
+        "Settings · 1 of 2 · Medium impact",
+        "Settings · 2 of 2",
+        "Menus · 1 of 2 · High impact",
+    ] {
+        let detail = tree(cx);
+        accessible(&detail, "Status", place);
+        click(cx, "Next");
+        cx.run_until_parked();
+    }
+}
+
+/// Catches a declared field hidden with the reasons, or read as part of the field above it.
+#[gpui::test]
+fn audit_custom_fields_stay_visible_while_the_reasons_are_closed(cx: &mut TestAppContext) {
+    let (_, sender, cx) = review_spec(cx, "");
+    show_screens(&sender, cx);
+    click(cx, "finding-0");
+    let detail = tree(cx);
+    accessible(&detail, "Paragraph", "a blue key");
+    assert!(cx.debug_bounds("document-plan-8").is_none());
+    click(cx, "why-finding");
+    tree(cx);
+    assert!(cx.debug_bounds("document-plan-8").is_some());
+}
+
+/// Catches the notice missing from a view, or taking the keyboard or the text's space.
+#[gpui::test]
+fn audit_problems_show_above_every_view_without_taking_the_keyboard(cx: &mut TestAppContext) {
+    let (_, sender, cx) = review_spec(cx, "");
+    let problems: Vec<String> = (0..40)
+        .map(|n| format!("No heading is called \"Screen {n}\"."))
+        .collect();
+    let label = format!(
+        "{} {}",
+        qrouton_gpui::strings::AUDIT_PROBLEMS,
+        problems.join(" ")
+    );
+    cx.simulate_keystrokes("f6");
+    let before = focused(cx);
+    sender.send_modify(|v| {
+        Arc::make_mut(v.documents.get_mut("plan").unwrap()).problems = problems;
+    });
+    show_screens(&sender, cx);
+    assert_eq!(focused(cx), before);
+    let check = |cx: &mut VisualTestContext| {
+        accessible(&tree(cx), "Alert", &label);
+        let notice = cx.debug_bounds("audit-problems").unwrap();
+        assert!(notice.size.height < gpui::px(200.));
+    };
+    check(cx);
+    let notice = cx.debug_bounds("audit-problems").unwrap();
+    let last = cx.debug_bounds("audit-problem-39").unwrap();
+    assert!(last.top() > notice.bottom());
+    cx.simulate_event(gpui::ScrollEvent {
+        position: notice.center(),
+        delta: gpui::ScrollDelta::Pixels(gpui::point(gpui::px(0.), gpui::px(-5000.))),
+        ..Default::default()
+    });
+    tree(cx);
+    assert!(cx.debug_bounds("audit-problem-39").unwrap().bottom() <= notice.bottom());
+    click(cx, "finding-0");
+    check(cx);
+    accessible(&tree(cx), "Status", "Menus · 1 of 2 · High impact");
+    click(cx, "plain-document");
+    check(cx);
+    accessible(&tree(cx), "Paragraph", "Compared.");
+    for width in [900., 1440.] {
+        cx.simulate_resize(gpui::size(gpui::px(width), gpui::px(900.)));
+        check(cx);
+        let notice = cx.debug_bounds("audit-problems").unwrap();
+        assert!(cx.debug_bounds("document-plan-0").unwrap().top() >= notice.bottom());
+    }
+    click(cx, "structured-document");
+    show_structured(&sender, cx, "AUDIT", "# Screens\n## Menus\nNone.\n");
+    check(cx);
+    accessible(&tree(cx), "Status", "No findings");
+    sender.send_modify(|v| {
+        Arc::make_mut(v.documents.get_mut("plan").unwrap())
+            .problems
+            .clear();
+    });
+    cx.run_until_parked();
+    tree(cx);
+    assert!(cx.debug_bounds("audit-problems").is_none());
+}
+
 #[gpui::test]
 fn a_finished_group_can_reopen_its_last_nested_task_and_return_focus_to_the_group(
     cx: &mut TestAppContext,

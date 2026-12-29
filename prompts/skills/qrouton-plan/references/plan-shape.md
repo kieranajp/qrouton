@@ -21,6 +21,12 @@ every `changes behaviour` finding out of the fix phases, and list those in
 the plan for the user to decide. A finding whose fix needs a design choice
 goes under `## Blockers`.
 
+An audit can name its own fields in `fields:`. Read them as part of the
+finding. When there is no `Proposed fix:`, `Expected:` is the target. A finding
+with no fix and no clear target goes under `## Blockers`. A missing
+`Behaviour risk:` does not hold a finding back; only a stated
+`changes behaviour` does. Each phase names the findings it covers by ID.
+
 Every fix phase verifies with a typecheck, the tests and a production build.
 A phase that deletes code also passes the dead-code check in its production
 mode.

@@ -106,6 +106,10 @@ impl Reader {
     pub(super) fn item(&self) -> Option<&Item> {
         self.source.artifact.items.get(self.review.index)
     }
+    /// A finding's impact, when its group heading does not already say it.
+    pub(super) fn shown_impact(&self, item: &Item) -> Option<&'static str> {
+        item.impact.filter(|_| self.source.doc.by_section)
+    }
     pub(super) fn progress(&self) -> Option<usize> {
         let a = &self.source.artifact;
         a.screens.iter().position(|p| {

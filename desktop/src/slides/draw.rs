@@ -1,5 +1,5 @@
-use super::layout::{Item, Rect, SlideLayout, WIDTH};
-use crate::diagrams::Picture;
+use super::layout::{Item, OBJECT_DEPTH, PICTURE_CRUST, Rect, SlideLayout, WIDTH};
+use crate::{diagrams::Picture, ui::Object};
 use gpui::{
     AnyElement, App, Bounds, Pixels, TextAlign, Window, canvas, div, fill, img, point, prelude::*,
     px, rgb, size,
@@ -147,6 +147,19 @@ impl SlideLayout {
                         window,
                         cx,
                     );
+                }
+                Item::Object { at, object } => {
+                    let place = at.on(bounds, k);
+                    let below = Bounds::new(
+                        place.origin + point(px(0.), px(OBJECT_DEPTH * k)),
+                        place.size,
+                    );
+                    let dark = Object {
+                        ink: (PICTURE_CRUST, PICTURE_CRUST),
+                        ..*object
+                    };
+                    dark.paint(below, window);
+                    object.paint(place, window);
                 }
                 Item::Picture { .. } => (),
             }
