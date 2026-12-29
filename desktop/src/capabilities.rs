@@ -1,9 +1,12 @@
+mod sound;
+
 use crate::{session::Rpc, window::Workbench};
 use gpui::{Context, Window};
 use qrouton_rpc::v1::{
     self, capability_request::Call, capability_service_client::CapabilityServiceClient,
     event::Payload,
 };
+use sound::Sound;
 use std::sync::{Arc, LazyLock, Mutex};
 use std::{ffi::OsString, os::unix::ffi::OsStringExt, path::PathBuf, process::Stdio};
 use tokio::process::Command;
@@ -97,17 +100,6 @@ pub(crate) fn supported() -> Vec<&'static str> {
     groups
 }
 
-fn wants_you(chrome: &v1::ChromeFields, root: &[u8]) -> bool {
-    let slug = root.rsplit(|c| *c == b'/').next().unwrap_or_default();
-    chrome.sessions.iter().any(|session| {
-        session.slug.as_bytes() == slug
-            && session
-                .summary
-                .as_ref()
-                .is_some_and(|s| s.running && matches!(s.state.as_str(), "needs_you" | "your_turn"))
-    })
-}
-
 fn local(path: Vec<u8>, reveal: bool) -> Option<Command> {
     let path = PathBuf::from(OsString::from_vec(path));
     if !path.is_absolute() {
@@ -166,24 +158,12 @@ impl Rpc {
                     if !rpc.active() {
                         return;
                     }
-                    if !snapshot
+                    let sound = snapshot
                         .ok()
                         .and_then(|r| r.into_inner().chrome)
-                        .is_some_and(|chrome| wants_you(&chrome, &c.session_root))
-                    {
-                        requested = false;
-                        None
-                    } else {
-                        #[cfg(target_os = "linux")]
-                        let mut cmd = Command::new("canberra-gtk-play");
-                        #[cfg(target_os = "linux")]
-                        cmd.args(["-i", "message-new-instant"]);
-                        #[cfg(target_os = "macos")]
-                        let mut cmd = Command::new("/usr/bin/afplay");
-                        #[cfg(target_os = "macos")]
-                        cmd.arg("/System/Library/Sounds/Glass.aiff");
-                        Some(cmd)
-                    }
+                        .and_then(|chrome| Sound::wanted(&chrome, &c.session_root));
+                    requested = sound.is_some();
+                    sound.map(Sound::player)
                 }
                 _ => None,
             };
@@ -289,32 +269,6 @@ impl Workbench {
 #[cfg(test)]
 mod tests {
     use super::*;
-    #[test]
-    fn only_a_live_question_or_finished_turn_in_the_named_session_can_chime() {
-        let chimes = |state: &str, running, root: &[u8]| {
-            let chrome = v1::ChromeFields {
-                sessions: vec![v1::SessionRow {
-                    slug: "bill".into(),
-                    summary: Some(v1::AgentSummary {
-                        state: state.into(),
-                        running,
-                        ..Default::default()
-                    }),
-                    ..Default::default()
-                }],
-                ..Default::default()
-            };
-            wants_you(&chrome, root)
-        };
-        for state in ["needs_you", "your_turn"] {
-            assert!(chimes(state, true, b"/tmp/bill"), "{state} is silent");
-            assert!(!chimes(state, true, b"/tmp/other"));
-            assert!(!chimes(state, false, b"/tmp/bill"));
-        }
-        for state in ["idle", "working"] {
-            assert!(!chimes(state, true, b"/tmp/bill"), "{state} chimes");
-        }
-    }
     #[test]
     fn local_open_keeps_non_utf8_as_one_argument_and_rejects_relative_paths() {
         let path = b"/tmp/one \xff --test".to_vec();

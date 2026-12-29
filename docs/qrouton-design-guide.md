@@ -766,8 +766,8 @@ When the desktop asks for less motion, show every end state straight away, inclu
 
 | State | Row | Elsewhere | Sound |
 |---|---|---|---|
-| Needs you | “Needs you” in butter, 500 weight | Block on the dashboard | A chime, if switched on, and never for the session you’re looking at |
-| Unread | A brighter name, and “Unread” in butter with a small butter square | “Unread” on the dashboard, not in butter | The same chime, when the agent finishes its turn |
+| Needs you | “Needs you” in butter, 500 weight | Block on the dashboard | A three-note chime, if switched on, and never for the session you’re looking at |
+| Unread | A brighter name, and “Unread” in butter with a small butter square | “Unread” on the dashboard, not in butter | A two-note chime on the same terms, when the agent finishes its turn |
 | Working | “Working” or the number of agents, with a pulsing teal square | The stage’s square fades slowly | None |
 | Failed test or agent | Normal | Red tab in that session | None |
 | Idle | Two lines, the age beside the repo, the crumb at half strength | None | None |
