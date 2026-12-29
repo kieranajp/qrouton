@@ -124,8 +124,13 @@ inside to replace the old programs as a package manager would. It needs
 
 ## Check packaging
 
-`make app` builds the macOS app and `make archive` packages it. On Ubuntu
-24.04 use `make deb-check`. For the two static Linux archives use
+`make app` builds the macOS app and `make archive` packages it. Add
+`WITH_GPUI=1` to put `qrouton-gpui` in the app too, which needs protoc, the
+Metal tools and both Rust targets. `make app-check` builds and checks the
+app, given the same variables. A manual CI run keeps an app with both
+programs for 14 days.
+
+On Ubuntu 24.04 use `make deb-check`. For the two static Linux archives use
 `make headless`. Packages built without `VERSION` use 0.0.0 and skip update
 checks. Creating a GitHub release triggers the [release workflow](../.github/workflows/release.yml),
 which publishes packages and updates the Homebrew cask.

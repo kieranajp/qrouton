@@ -283,12 +283,20 @@ jobs:
 
   macos:
     runs-on: macos-26
+    timeout-minutes: 90
     steps:
       - uses: actions/checkout@v7
         id: source
         with:
           ref: ${{ inputs.build_ref || github.sha }}
           persist-credentials: false
+      - name: Prepare for the GPUI build
+        if: github.event_name == 'workflow_dispatch'
+        working-directory: desktop
+        run: |
+          xcrun metal --version || { echo '::error::Xcode has no Metal tools, so GPUI cannot build its shaders'; exit 1; }
+          brew install protobuf
+          rustup target add aarch64-apple-darwin x86_64-apple-darwin
       - uses: actions/setup-go@v7
         with:
           go-version-file: go.mod
@@ -302,7 +310,14 @@ jobs:
       - if: github.event_name != 'workflow_dispatch'
         run: make app-check
       - if: github.event_name == 'workflow_dispatch'
-        run: make app-check archive VERSION=0.20.0
+        run: make app-check archive VERSION=0.20.0 WITH_GPUI=1
+      - name: Load both halves of GPUI
+        if: github.event_name == 'workflow_dispatch'
+        run: |
+          for arch in arm64 x86_64; do
+            arch "-$arch" dist/qrouton.app/Contents/MacOS/qrouton-gpui --font-licenses > "$RUNNER_TEMP/licences"
+            grep -c 'SIL OPEN FONT LICENSE' "$RUNNER_TEMP/licences"
+          done
       - name: Check release can set the cask minimum
         run: |
           cask="$RUNNER_TEMP/qrouton.rb"
@@ -314,7 +329,7 @@ jobs:
         if: github.event_name == 'workflow_dispatch'
         uses: actions/upload-artifact@v4
         with:
-          name: qrouton-macos-universal-${{ steps.source.outputs.commit }}
+          name: qrouton-gpui-macos-universal-${{ steps.source.outputs.commit }}
           path: dist/qrouton-0.20.0-macos-universal.zip
           if-no-files-found: error
           retention-days: 14

@@ -49,3 +49,6 @@ gpui_renderer_wgpu = { version = "=0.3.0", features = ["test-support"] }
 
 [profile.dev]
 debug = 0
+
+[profile.release]
+strip = "symbols"

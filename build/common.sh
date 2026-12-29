@@ -20,8 +20,18 @@ build_qrouton() (
 # build_label prints what a build calls itself: its release, or else its commit.
 build_label() {
 	label=${RELEASE-$version}
-	printf '%s\n' "${label:-$(git -C "$root" rev-parse HEAD)}"
+	[ -n "$label" ] || label=$(git -C "$root" rev-parse HEAD) || return
+	printf '%s\n' "$label"
 }
+
+# build_gpui TARGET OUTPUT builds the Rust desktop with the label its launcher carries.
+build_gpui() (
+	QROUTON_BUILD=$(build_label)
+	export QROUTON_BUILD
+	cd "$root/desktop"
+	cargo build --locked --release --target "$1"
+	install -m 755 "${CARGO_TARGET_DIR:-target}/$1/release/qrouton-gpui" "$2"
+)
 
 # The OFL obliges the bundled font's licence to travel with it.
 install_font_notices() {
