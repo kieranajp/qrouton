@@ -17,6 +17,12 @@ build_qrouton() (
 	go build -tags "$1" -trimpath -ldflags="-w -s -X main.version=${RELEASE-$version}" -o "$2" .
 )
 
+# build_label prints what a build calls itself: its release, or else its commit.
+build_label() {
+	label=${RELEASE-$version}
+	printf '%s\n' "${label:-$(git -C "$root" rev-parse HEAD)}"
+}
+
 # The OFL obliges the bundled font's licence to travel with it.
 install_font_notices() {
 	mkdir -p "$1"
