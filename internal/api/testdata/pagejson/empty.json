@@ -735,6 +735,10 @@
     "path": "",
     "title": ""
   },
+  "SessionIcon": {
+    "ink": "SESSION_INK_UNSPECIFIED",
+    "object": "SESSION_OBJECT_UNSPECIFIED"
+  },
   "SessionRepo": {
     "name": "",
     "role": ""
@@ -749,6 +753,7 @@
   "SessionRow": {
     "activity": "",
     "docs": 0,
+    "icon": null,
     "initials": "",
     "mode": "",
     "name": "",

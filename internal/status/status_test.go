@@ -11,6 +11,7 @@ import (
 	"testing"
 	"time"
 
+	qroutonv1 "github.com/kieranajp/qrouton/internal/api/gen/qrouton/v1"
 	"github.com/kieranajp/qrouton/internal/gittest"
 	"github.com/kieranajp/qrouton/internal/kinds"
 	"github.com/kieranajp/qrouton/internal/session"
@@ -339,6 +340,28 @@ func TestSessionRowsCarryTheManifestStickerIdAsWritten(t *testing.T) {
 	}
 	if stickers["old"] != "" || stickers["known"] != "bookmark" || stickers["unknown"] != "retired" {
 		t.Fatalf("row stickers = %#v", stickers)
+	}
+}
+
+// Catches a row that loses its stored icon, or a session from before icons
+// reaching the rail without one.
+func TestSessionRowsCarryAnIconForStoredAndOlderSessions(t *testing.T) {
+	root := t.TempDir()
+	stored := session.Manifest{Slug: "stored", Name: "Stored", Icon: session.Icon{Object: "top_hat", Ink: "teal"}}
+	older := session.Manifest{Slug: "older", Name: "Older"}
+	sessionDir(t, root, stored)
+	sessionDir(t, root, older)
+
+	icons := map[string]session.ResolvedIcon{}
+	for _, row := range Sessions(root) {
+		icons[row.Slug] = row.Icon
+	}
+	want := session.ResolvedIcon{Object: qroutonv1.SessionObject_SESSION_OBJECT_TOP_HAT, Ink: qroutonv1.SessionInk_SESSION_INK_TEAL}
+	if icons["stored"] != want {
+		t.Fatalf("stored icon = %+v, want %+v", icons["stored"], want)
+	}
+	if got := icons["older"]; got.Object == 0 || got.Ink == 0 || got != older.ResolvedIcon() {
+		t.Fatalf("older icon = %+v, want %+v", got, older.ResolvedIcon())
 	}
 }
 
