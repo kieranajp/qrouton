@@ -133,7 +133,13 @@ fn main() -> ExitCode {
                     async {}
                 })
                 .detach();
-                cx.new(|cx| window::Workbench::new(commands, updates, window, cx))
+                cx.new(|cx| {
+                    let mut workbench = window::Workbench::new(commands, updates, window, cx);
+                    workbench.infer_held_keys(
+                        cfg!(target_os = "macos") || cx.compositor_name() == "X11",
+                    );
+                    workbench
+                })
             },
         );
         cx.spawn(async move |_| {

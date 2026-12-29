@@ -161,7 +161,7 @@ pub struct Setup {
     pub(crate) focus: FocusHandle,
     pub(crate) stage: crate::forms::Stage,
     pub(crate) placement: Option<Entity<Placement>>,
-    page: usize,
+    pub(crate) page: usize,
     started: Option<Instant>,
     root: Entity<Input>,
     owners: Entity<Input>,

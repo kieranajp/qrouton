@@ -1,6 +1,6 @@
 use super::*;
 use crate::{
-    commands::{Destination, Layer, Popup},
+    commands::{Destination, Intent, Layer, Popup},
     session::{Sent, View, channels},
     tabs::Decision,
     terminal::{Size, Terminal},
@@ -493,6 +493,147 @@ fn a_confirmation_over_a_form_keeps_the_keys_until_it_closes(cx: &mut TestAppCon
     assert!(bench.name_focused(cx));
     bench.cancel(cx);
     assert_eq!(bench.typed(cx), ["agent x"]);
+}
+
+/// Holds Escape for three repeats. `marked` is false where a repeat arrives as a fresh press.
+fn hold_escape(bench: &Bench, marked: bool, cx: &mut VisualTestContext) {
+    bench.root.update(cx, |w, _| w.infer_held_keys(!marked));
+    for repeat in 0..4 {
+        cx.simulate_event(gpui::KeyDownEvent {
+            keystroke: gpui::Keystroke::parse("escape").unwrap(),
+            is_held: marked && repeat > 0,
+            prefer_character_input: false,
+        });
+        bench.draw(cx);
+    }
+}
+
+fn release_escape(cx: &mut VisualTestContext) {
+    let keystroke = gpui::Keystroke::parse("escape").unwrap();
+    cx.simulate_event(gpui::KeyUpEvent { keystroke });
+}
+
+// Catches a key that closed something interrupting the agent before it is released.
+#[gpui::test]
+fn a_key_held_while_something_closes_never_reaches_the_terminal(cx: &mut TestAppContext) {
+    let (mut bench, cx) = Bench::open(cx);
+    let plan = v1::Document {
+        format: "markdown".into(),
+        text: "# Plan".into(),
+        ..Default::default()
+    };
+    bench.change(cx, |view| {
+        view.documents.insert("plan".into(), plan.into());
+        view.surfaces.selected = "plan".into();
+    });
+    for marked in [true, false] {
+        for over in ["form", "dialog", "switcher", "menu", "find", "document"] {
+            if over == "form" {
+                bench.new_session(cx);
+            } else {
+                cx.update(|window, cx| {
+                    bench.root.update(cx, |w, cx| match over {
+                        "dialog" => w.confirm_action(Decision::Discard { quit: false }, cx),
+                        "switcher" => w.open_switcher(cx),
+                        "menu" => w.popup = Some(Popup::Identity(None)),
+                        "find" => w.run(Intent::Find("plan".into()), window, cx),
+                        _ => w.keyboard = Keyboard::Document("plan".into()),
+                    });
+                    bench.root.update(cx, |_, cx| cx.notify());
+                });
+            }
+            bench.draw(cx);
+            let terminal = |cx: &mut VisualTestContext| {
+                bench.root.read_with(cx, |w, _| {
+                    w.layer() == Layer::Workbench
+                        && matches!(w.address().destination, Destination::Terminal(_))
+                })
+            };
+            assert!(!terminal(cx), "{over}");
+            bench.sent.take();
+            hold_escape(&bench, marked, cx);
+            assert!(
+                terminal(cx),
+                "{over} {:?} {:?}",
+                bench.root.read_with(cx, |w, _| w.address()),
+                bench
+                    .root
+                    .read_with(cx, |w, _| (w.searching(), w.layer() == Layer::Workbench))
+            );
+            assert_eq!(bench.sent.take(), Vec::<String>::new(), "{over} {marked}");
+
+            release_escape(cx);
+            cx.simulate_keystrokes("escape");
+            assert_eq!(bench.sent.take(), ["agent \\x1b"], "{over} {marked}");
+            release_escape(cx);
+        }
+    }
+}
+
+// Catches a key held in a terminal no longer repeating there.
+#[gpui::test]
+fn a_key_held_in_a_terminal_repeats(cx: &mut TestAppContext) {
+    let (mut bench, cx) = Bench::open(cx);
+    for marked in [true, false] {
+        bench.sent.take();
+        hold_escape(&bench, marked, cx);
+        assert_eq!(bench.sent.take(), ["agent \\x1b"; 4]);
+        release_escape(cx);
+    }
+}
+
+// Catches Escape held to stop a talk also closing or turning back what waited behind it.
+#[gpui::test]
+fn escape_held_to_stop_a_talk_leaves_what_waited_behind_it(cx: &mut TestAppContext) {
+    let (bench, cx) = Bench::open(cx);
+    bench.deck(cx);
+    for marked in [true, false] {
+        for tour in [false, true] {
+            let present = cx.debug_bounds("slides-present").unwrap().center();
+            cx.simulate_click(present, Default::default());
+            bench.draw(cx);
+            let rpc = bench.root.read_with(cx, |w, _| w.view.rpc.clone().unwrap());
+            let setup = cx.new(|cx| match tour {
+                true => crate::setup::Setup::sample(rpc, 2, cx),
+                false => crate::setup::Setup::sample_move(rpc, cx),
+            });
+            bench.root.update(cx, |w, cx| {
+                w.setup = Some(setup.clone());
+                cx.notify();
+            });
+            bench.draw(cx);
+            hold_escape(&bench, marked, cx);
+            assert!(cx.debug_bounds("presentation").is_none());
+            assert!(bench.root.read_with(cx, |w, _| w.setup.is_some()));
+            assert_eq!(setup.read_with(cx, |s, _| s.page), if tour { 2 } else { 0 });
+            release_escape(cx);
+            bench.root.update(cx, |w, cx| {
+                w.setup = None;
+                cx.notify();
+            });
+            bench.draw(cx);
+        }
+    }
+}
+
+// Catches Escape held to answer a question about closing also stopping the talk under it.
+#[gpui::test]
+fn escape_held_to_dismiss_a_question_leaves_the_talk_running(cx: &mut TestAppContext) {
+    let (bench, cx) = Bench::open(cx);
+    bench.deck(cx);
+    let present = cx.debug_bounds("slides-present").unwrap().center();
+    cx.simulate_click(present, Default::default());
+    bench.draw(cx);
+    for marked in [true, false] {
+        bench.root.update(cx, |w, cx| {
+            w.confirm_action(Decision::Discard { quit: false }, cx)
+        });
+        bench.draw(cx);
+        hold_escape(&bench, marked, cx);
+        assert!(bench.root.read_with(cx, |w, _| w.confirm.is_none()));
+        assert!(cx.debug_bounds("presentation").is_some());
+        release_escape(cx);
+    }
 }
 
 // Catches a form that comes back after a lost connection without its field focused.

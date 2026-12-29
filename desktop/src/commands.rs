@@ -137,7 +137,7 @@ pub(crate) enum Popup {
     Info(&'static str, String),
 }
 
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd)]
 pub(crate) enum Layer {
     Workbench,
     Menu,

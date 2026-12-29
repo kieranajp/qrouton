@@ -81,6 +81,7 @@ pub struct Workbench {
     pub(crate) focus: FocusHandle,
     pub(crate) navigating: bool,
     pub(crate) held_control: Option<String>,
+    pub(crate) held_key: crate::held::HeldKey,
     pub(crate) grids: Grids,
     pub(crate) composition: Composition,
     pub(crate) discarded_preedit: bool,
@@ -185,6 +186,7 @@ impl Workbench {
         cx.observe_window_activation(window, |this, window, cx| {
             if !window.is_window_active() {
                 this.panes.end();
+                this.held_key.forget();
             }
             if !window.is_window_active() && !this.field_blocked() {
                 this.blur_note(cx);
@@ -247,6 +249,7 @@ impl Workbench {
             focus,
             navigating: false,
             held_control: None,
+            held_key: Default::default(),
             grids: Default::default(),
             composition: Composition::default(),
             discarded_preedit: false,
@@ -1287,6 +1290,8 @@ impl Render for Workbench {
             .overflow_hidden()
             .tab_group()
             .track_focus(&self.focus)
+            .capture_key_down(cx.listener(Self::hold_key))
+            .capture_key_up(cx.listener(|this, event, _, _| this.held_key.release(event)))
             .on_key_down(cx.listener(Self::key))
             .on_key_up(cx.listener(|this, event: &gpui::KeyUpEvent, _, _| {
                 if this.held_control.as_deref() == Some(&event.keystroke.key) {

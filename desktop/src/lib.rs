@@ -15,6 +15,7 @@ mod frame;
 mod full_screen;
 mod gallery;
 mod grid;
+mod held;
 pub mod input;
 mod markdown;
 pub mod motion;
