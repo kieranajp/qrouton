@@ -469,6 +469,7 @@ pub enum Icon {
     Doc,
     Todo,
     Plus,
+    Up,
     Down,
     Previous,
     Next,
@@ -484,6 +485,7 @@ pub enum Icon {
     Settings,
     Play,
     Link,
+    External,
     Star,
     Menu,
     Switch,
@@ -523,6 +525,7 @@ pub fn icon(kind: Icon, color: u32) -> Svg {
         Icon::Plus => "M8 3v10M3 8h10",
         Icon::Previous => "M8 13V3M3.5 7.5 8 3l4.5 4.5",
         Icon::Next => "M8 3v10M3.5 8.5 8 13l4.5-4.5",
+        Icon::Up => "M8 13V3.5M4 7.5l4-4 4 4",
         Icon::Down => "M4 6l4 4 4-4",
         Icon::Left => "M10 4l-4 4 4 4",
         Icon::Right => "M6 4l4 4-4 4",
@@ -542,6 +545,7 @@ pub fn icon(kind: Icon, color: u32) -> Svg {
         Icon::Link => {
             "M6.5 9.5l3-3M7 4.5l1.3-1.3a2.7 2.7 0 013.9 3.9L10.8 8.4M9 11.5l-1.3 1.3a2.7 2.7 0 01-3.9-3.9L5.2 7.6"
         }
+        Icon::External => "M6 3H3v10h10v-3M9 2.5h4.5V7M13.5 2.5 7.5 8.5",
         Icon::Star => "M8 2l1.8 3.8 4.2.5-3.1 2.9.8 4.1L8 11.3l-3.7 2 .8-4.1L2 6.3l4.2-.5z",
         Icon::Settings => "M2 5h12M2 11h12M5 3v4M11 9v4",
         Icon::Copy => "M5.5 5.5h8v8h-8zM3 10.5h-.5v-8h8V3",

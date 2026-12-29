@@ -68,7 +68,7 @@ pub(crate) fn can_open() -> bool {
 }
 
 pub(crate) fn supported() -> Vec<&'static str> {
-    let mut groups = vec!["window", "chooseDirectory"];
+    let mut groups = vec!["window", "chooseDirectory", "updates"];
     #[cfg(target_os = "linux")]
     let available = |name: &str| {
         use std::os::unix::fs::PermissionsExt;

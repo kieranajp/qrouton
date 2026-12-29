@@ -420,6 +420,8 @@ printf '%s' "$QROUTON_GPUI_REPLACE.next.grpc"
 		}
 		tests.Env = append(tests.Env, "QROUTON_GPUI_"+name+"="+endpoint)
 	}
+	t.Setenv(fixtureReleaseEnv, "1")
+	tests.Env = append(tests.Env, "QROUTON_GPUI_UPDATES="+gpuiDaemon(t, ctx))
 	tests.Env = append(tests.Env, "QROUTON_GPUI_PICK="+gpuiSetup(t))
 	tests.Env = append(tests.Env, "QROUTON_GPUI_SETUP="+gpuiSetup(t))
 	tests.Stdout, tests.Stderr = io.MultiWriter(os.Stdout, &result), os.Stderr
@@ -428,6 +430,7 @@ printf '%s' "$QROUTON_GPUI_REPLACE.next.grpc"
 	}
 	for _, name := range []string{
 		"incompatible_protocol_stops_before_registration",
+		"a_release_reaches_a_connected_window_and_one_that_reconnects",
 		"first_run_ticket_ownership_empty_draft_refusal_clone_retry_roles_and_cleanup",
 		"picker_enter_replaces_query_and_retains_role_after_resize",
 		settings,

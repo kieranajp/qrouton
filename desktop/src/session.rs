@@ -118,6 +118,7 @@ impl Rpc {
 pub struct View {
     pub rpc: Option<Rpc>,
     pub dashboard: Arc<v1::DashboardStatus>,
+    pub update: v1::UpdateState,
     #[cfg(test)]
     pub(crate) _copies: burst::ViewCopy,
     pub mode: Mode,
@@ -175,6 +176,27 @@ pub(crate) fn editing_repos(row: &v1::SessionRow) -> impl Iterator<Item = &str> 
         .map(|repo| repo.name.as_str())
 }
 
+/// A daemon too old to serve updates has none to show.
+fn known_update(
+    reply: Result<tonic::Response<v1::UpdateServiceStateResponse>, Status>,
+) -> Result<v1::UpdateState, Status> {
+    match reply {
+        Ok(reply) => Ok(reply.into_inner().state.unwrap_or_default()),
+        Err(status) if status.code() == Code::Unimplemented => Ok(Default::default()),
+        Err(status) => Err(status),
+    }
+}
+
+// Catches an older daemon refusing the window over a call it never had.
+#[cfg(test)]
+#[test]
+fn a_daemon_without_the_update_service_means_no_notice_and_no_error() {
+    let old = known_update(Err(Status::unimplemented("unknown service")));
+    assert_eq!(old.unwrap(), v1::UpdateState::default());
+    let lost = known_update(Err(Status::unavailable("closed")));
+    assert_eq!(lost.unwrap_err().code(), Code::Unavailable);
+}
+
 impl Session {
     pub async fn connect(&mut self, socket: &Path) -> Result<Connection, Status> {
         self.invalidate_rpc();
@@ -230,6 +252,7 @@ impl Session {
         use v1::{
             assembly_service_client::AssemblyServiceClient,
             dashboard_service_client::DashboardServiceClient,
+            update_service_client::UpdateServiceClient,
             workbench_service_client::WorkbenchServiceClient,
         };
         let id = &conn.identity;
@@ -249,6 +272,11 @@ impl Session {
                 .status
                 .unwrap_or_default(),
         );
+        self.view.update = known_update(
+            UpdateServiceClient::new(conn.channel.clone())
+                .state(id.request(v1::UpdateServiceStateRequest {}))
+                .await,
+        )?;
         let mut workbench = WorkbenchServiceClient::new(conn.channel.clone());
         let request = id.request(v1::WorkbenchServiceCheckPlacementRequest {});
         tokio::spawn(async move {
@@ -322,6 +350,9 @@ impl Session {
             }
             Some(Payload::Dashboard(status)) if self.view.mode == Mode::Normal => {
                 self.view.dashboard = Arc::new(status)
+            }
+            Some(Payload::Update(state)) if self.view.mode == Mode::Normal => {
+                self.view.update = state
             }
             Some(
                 payload @ Payload::CapabilityRequest(v1::CapabilityRequest {

@@ -352,6 +352,10 @@ impl Workbench {
                     .mb(units(5.))
                     .child(list),
             )
+            .children(
+                self.update_control(wide, cx)
+                    .map(|key| column().px(units(pad)).pb(units(8.)).flex_none().child(key)),
+            )
             .child(column().px(units(pad)).flex_none().child(self.bind(
                 Control::icon(
                     "new-session",

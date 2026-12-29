@@ -2571,3 +2571,34 @@ async fn deck_media_checks_type_size_path_and_deck_flag() {
     assert_eq!(probe("beside.png").await, Err(GONE.to_owned()));
     client.shutdown().await;
 }
+
+// Catches a window that never advertises updates, drops the event, or forgets the
+// release when it connects again.
+#[tokio::test]
+async fn a_release_reaches_a_connected_window_and_one_that_reconnects() {
+    let socket: PathBuf = env::var_os("QROUTON_GPUI_UPDATES").unwrap().into();
+    let mut window = Session::default();
+    let mut conn = window.connect(&socket).await.unwrap();
+    assert_eq!(window.view.update.running, "1.7.0");
+    assert!(window.view.update.release.is_none());
+    std::fs::write(socket.with_file_name("release"), "").unwrap();
+    tokio::time::timeout(Duration::from_secs(8), async {
+        while window.view.update.release.is_none() {
+            let item = conn.stream.message().await.unwrap().unwrap();
+            window.apply(&mut conn, item.event.unwrap()).await.unwrap();
+        }
+    })
+    .await
+    .unwrap();
+    let release = window.view.update.release.clone().unwrap();
+    assert_eq!(
+        (release.version.as_str(), release.url.as_str()),
+        ("1.8.0", "https://example.com/v1.8.0")
+    );
+    drop(conn);
+    let _again = window.connect(&socket).await.unwrap();
+    assert_eq!(window.view.update.release.as_ref(), Some(&release));
+    let mut late = Session::default();
+    let _late = late.connect(&socket).await.unwrap();
+    assert_eq!(late.view.update.release, Some(release));
+}
