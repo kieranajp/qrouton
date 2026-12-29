@@ -101,7 +101,12 @@ impl Workbench {
     ) {
         let step = self.swapping.news.attempt.as_ref().map(|a| &a.step);
         if step.is_some_and(|step| matches!(step, Step::Opening | Step::Opened)) {
+            self.warning = Some(strings::machines::ALREADY_OPENING.into());
+            cx.notify();
             return;
+        }
+        if let Some(settings) = self.settings {
+            let _ = settings.update(cx, |settings, _, _| settings.withdraw_agreement());
         }
         self.swapping.picked = picked;
         self.swapping.forgone.clear();
@@ -221,8 +226,12 @@ impl Workbench {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        self.swapping.forgone = self.answers.clone();
-        self.swapping.forgone_session = self.lost();
+        // The question names one of them, so the other is asked about next.
+        if self.unsaved_answers() {
+            self.swapping.forgone = self.answers.clone();
+        } else {
+            self.swapping.forgone_session = self.lost();
+        }
         self.swap(machine, window, cx);
     }
 }

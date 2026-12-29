@@ -94,7 +94,7 @@ esac"#
     let rig = Rig {
         dir,
         _runtime: runtime,
-        real: real,
+        real,
         root,
         views,
     };
@@ -513,6 +513,43 @@ fn unsaved_settings_stop_a_swap_until_they_are_given_up(cx: &mut TestAppContext)
     assert_eq!(own.windows().len(), windows - 1);
 }
 
+// Catches an agreement to lose edits that outlives the swap it was for, and a swap
+// stuck for good because its question turned into one about closing the window.
+#[gpui::test]
+fn agreeing_to_lose_edits_covers_one_swap(cx: &mut TestAppContext) {
+    let script =
+        r#"take; if [ -e "$0.fails" ]; then stopped '"reason":"refused","text":"no"'; else up; fi"#;
+    let opens = r#"while [ ! -e "$0.ready" ]; do sleep 0.02; done"#;
+    let (rig, cx) = rig(Some("studio"), script, opens, cx);
+    rig.write("fails");
+    let (settings, mut own) = rig.settings(cx);
+    edit(&settings, &mut own);
+    click(&mut own, "connect-1");
+    click(&mut own, "discard-settings");
+    rig.reaches(cx, |step| matches!(step, Step::Failed(_)));
+    click(cx, "machine");
+    click(cx, "use-here");
+    assert!(shown(&mut own, "discard-settings"));
+    assert_eq!(rig.read("opened"), "");
+    click(&mut own, "keep");
+
+    std::fs::remove_file(rig.dir.path().join("qrouton.fails")).unwrap();
+    click(&mut own, "try-again");
+    click(&mut own, "discard-settings");
+    rig.reaches(cx, |step| *step == Step::Opening);
+    settings.update(&mut own, |s, cx| s.edit_more_for_test(cx));
+    rig.write("ready");
+    rig.reaches(cx, |step| *step == Step::Opened);
+    cx.executor().advance_clock(swap::FAREWELL);
+    assert!(shown(&mut own, "discard-settings"));
+    rig.root.update_in(cx, |w, window, cx| {
+        assert!(!w.allow_close(false, window, cx));
+    });
+    rig.until(cx, "the end of the attempt", |rig, cx| {
+        rig.step(cx).is_none()
+    });
+}
+
 // Catches a swap left waiting for ever because the question it waited on was taken
 // away, as a tab opened by an agent does.
 #[gpui::test]
@@ -622,6 +659,13 @@ fn an_unfinished_session_is_not_lost_in_silence(cx: &mut TestAppContext) {
     click(cx, "card-here");
     assert!(tree(cx).contains(strings::machines::DISCARD_SESSION));
     assert_eq!((rig.step(cx), rig.read("opened")), (None, String::new()));
+    click(cx, "keep");
+    draft(&rig, cx, "one");
+    click(cx, "card-here");
+    assert!(tree(cx).contains(strings::DISCARD_ANSWERS));
+    click(cx, "discard");
+    assert!(tree(cx).contains(strings::machines::DISCARD_SESSION));
+    assert_eq!(rig.read("opened"), "");
     click(cx, "discard");
     rig.reaches(cx, |step| *step == Step::Opening);
 }

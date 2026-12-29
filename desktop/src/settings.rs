@@ -217,6 +217,9 @@ struct Sticker {
     symbol: String,
     colour: String,
 }
+/// All that a form holds, with commands as typed, since a draft leaves out bad ones.
+type Edits = (v1::SettingsInput, Vec<String>);
+
 struct Form {
     base: v1::SettingsView,
     save_error: Option<String>,
@@ -284,6 +287,17 @@ impl Form {
                 Some(restart)
             }
         }
+    }
+
+    fn edits(&self, cx: &App) -> Edits {
+        let typed = self.commands.fields.iter().map(|(_, field)| field);
+        let typed = typed.chain([&self.commands.raw]);
+        (
+            self.draft(cx),
+            typed
+                .map(|field| field.read(cx).text().to_owned())
+                .collect(),
+        )
     }
 
     fn draft(&self, cx: &App) -> v1::SettingsInput {
@@ -405,7 +419,7 @@ pub struct Settings {
     /// The swap to carry on with if the edits are discarded.
     swap: Option<Machine>,
     /// The edits that the user has agreed to lose in this swap.
-    forgone: Option<v1::SettingsInput>,
+    forgone: Option<Edits>,
     another: Entity<Input>,
     /// Copied from the main window, which a draw must not read. GPUI would then take
     /// this window for the main one's.
@@ -632,6 +646,10 @@ impl Settings {
         self.discard
     }
     fn allow_leave(&mut self, swap: Option<Machine>, cx: &mut Context<Self>) -> bool {
+        if swap.is_none() && self.swap.is_some() && self.discard {
+            // The question is now about closing, so the swap no longer has an answer.
+            self.with_main(cx, |main, _, cx| main.stay(cx));
+        }
         self.swap = swap;
         if (self.accounts.saving || self.recovery.pending.is_some())
             && self.rpc.active()
@@ -645,7 +663,7 @@ impl Settings {
         }
         let forgone = self.forgone.as_ref().filter(|_| self.swap.is_some());
         let agreed =
-            forgone.is_some() && forgone == self.form.as_ref().map(|f| f.draft(cx)).as_ref();
+            forgone.is_some() && forgone == self.form.as_ref().map(|f| f.edits(cx)).as_ref();
         if self.dirty(cx) && !agreed {
             self.discard = true;
             cx.notify();

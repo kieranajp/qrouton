@@ -38,7 +38,6 @@ impl Settings {
     }
 
     pub(super) fn connect(&mut self, machine: Machine, cx: &mut Context<Self>) {
-        self.forgone = None;
         self.with_main(cx, |main, window, cx| {
             main.change_machine(machine, true, window, cx)
         });
@@ -52,7 +51,7 @@ impl Settings {
         cx: &mut Context<Self>,
     ) {
         self.discard = false;
-        self.forgone = self.form.as_ref().map(|form| form.draft(cx));
+        self.forgone = self.form.as_ref().map(|form| form.edits(cx));
         if let Some(origin) = self.origin.take() {
             origin.focus(window, cx);
         }
@@ -60,8 +59,13 @@ impl Settings {
         cx.notify();
     }
 
+    /// A new swap has to ask about unsaved edits again.
+    pub(crate) fn withdraw_agreement(&mut self) {
+        self.forgone = None;
+    }
+
     /// The main window asks this one about unsaved edits, so this must be done here.
-    fn with_main(
+    pub(super) fn with_main(
         &self,
         cx: &mut Context<Self>,
         act: impl FnOnce(&mut Workbench, &mut Window, &mut Context<Workbench>) + 'static,
