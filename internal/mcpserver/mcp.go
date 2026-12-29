@@ -83,6 +83,9 @@ type sharePageInput struct {
 type createArtefactInput struct {
 	Kind  string `json:"kind"`
 	Title string `json:"title" jsonschema:"The document's title, a few plain words"`
+
+	Sections []string `json:"sections,omitempty" jsonschema:"Only for an audit that is not about the code tells: the headings its findings go under, in reading order, e.g. [\"Dashboard\", \"Settings\"]"`
+	Fields   []string `json:"fields,omitempty" jsonschema:"Only with sections: extra field names the findings use, e.g. [\"Expected\", \"Actual\"]"`
 }
 
 type setSummaryInput struct {

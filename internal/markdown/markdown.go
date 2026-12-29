@@ -143,6 +143,13 @@ const (
 	SectionAnswered
 )
 
+func (s SectionState) with(node ast.Node) SectionState {
+	if node.Kind() != ast.KindBlockquote {
+		return SectionAnswered
+	}
+	return max(s, SectionFramed)
+}
+
 type Section struct {
 	Name  string
 	State SectionState
@@ -162,11 +169,7 @@ func Sections(text string) []Section {
 			continue
 		}
 		current := &sections[len(sections)-1]
-		if node.Kind() != ast.KindBlockquote {
-			current.State = SectionAnswered
-		} else if current.State == SectionEmpty {
-			current.State = SectionFramed
-		}
+		current.State = current.State.with(node)
 	}
 	return sections
 }

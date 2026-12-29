@@ -220,7 +220,7 @@ impl DocumentPane {
                                 .items
                                 .iter()
                                 .filter(|i| i.saved.choice == "accept")
-                                .map(|i| i.key.as_str())
+                                .map(|i| i.id.as_str())
                                 .collect::<Vec<_>>();
                             if !keys.is_empty() {
                                 let preview = format!("Accepted: {}", keys.join(", "));

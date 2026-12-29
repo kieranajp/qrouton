@@ -48,6 +48,7 @@ pub fn more_tabs(hidden: usize) -> String {
     format!("{hidden} more")
 }
 
+pub const AUDIT_PROBLEMS: &str = "The agent should fix these problems in the audit.";
 pub const NO_CHECKS: &str = "No checks stated";
 pub const NO_OPEN_QUESTIONS: &str = "No open questions";
 pub const TRY_AGAIN: &str = "Try again";
