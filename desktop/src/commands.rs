@@ -615,6 +615,10 @@ impl Workbench {
                         .iter()
                         .any(|r| &r.slug == slug && !r.terminal.is_empty())
             }
+            Session(slug, crate::session_menu::Operation::MoveTo(target)) => {
+                let has = |slug| view.chrome.sessions.iter().any(|r| &r.slug == slug);
+                view.mode == Mode::Normal && slug != target && has(slug) && has(target)
+            }
             Session(slug, _) | SessionMenu(slug) | Todos(slug) => {
                 view.mode == Mode::Normal && view.chrome.sessions.iter().any(|r| &r.slug == slug)
             }

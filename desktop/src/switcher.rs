@@ -1,3 +1,4 @@
+mod drag;
 pub(crate) mod search;
 use crate::{
     commands::{Intent, Layer},
@@ -157,6 +158,11 @@ pub(crate) struct Rail {
     pub(crate) rows: std::rc::Rc<[SessionContent]>,
     scroll: gpui::ScrollHandle,
     edges: SelectionEdges,
+    moving: Option<drag::Moving>,
+    press: gpui::Point<gpui::Pixels>,
+    /// The sessions in the order last drawn, and the space between them.
+    drawn: Vec<String>,
+    gap: gpui::Pixels,
 }
 
 impl Rail {
@@ -180,6 +186,10 @@ impl Rail {
                 rows: Default::default(),
                 scroll: Default::default(),
                 edges: Default::default(),
+                moving: None,
+                press: Default::default(),
+                drawn: Vec::new(),
+                gap: Default::default(),
             }
         })
     }
@@ -225,6 +235,12 @@ impl Rail {
 impl Render for Rail {
     fn render(&mut self, window: &mut gpui::Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.edges.sample(window, cx.reduce_motion());
+        self.check_drag(window, cx);
+        self.gap = pixels(window, ROW_GAP);
+        if let Some(main) = self.owner.upgrade() {
+            let sessions = &main.read(cx).view.chrome.sessions;
+            self.drawn = sessions.iter().map(|row| row.slug.clone()).collect();
+        }
         self.owner
             .update(cx, |main, cx| {
                 main.rail_body(self, main.resizable_rail(), cx)
@@ -248,6 +264,7 @@ impl Workbench {
             .py(units(RING_OFFSET))
             .overflow_y_scroll();
         let narrow = wide && self.rail_width() < 220.;
+        let movable = self.can_move_sessions();
         for (session, content) in chrome.sessions.iter().zip(rail.rows.iter()) {
             let slug = session.slug.clone();
             let item = Control::rail_item(
@@ -280,15 +297,25 @@ impl Workbench {
                     el.bg(rgb(if chrome.slug == slug { RAISED } else { HOVER }))
                 })
             });
+            let item = if movable {
+                self.draggable(item, &slug)
+            } else {
+                item
+            };
             let select = self
                 .bind(item, Intent::Choose(slug.clone()), cx)
                 .reveal(&rail.scroll);
+            let mark = rail.mark(&slug, &chrome.sessions);
+            let press = cx.listener(|this, event: &gpui::MouseDownEvent, _, cx| {
+                this.rail.update(cx, |rail, _| rail.pressed(event.position))
+            });
             list = list.child(
-                column()
+                drag::marked(column(), mark)
                     .flex_none()
                     .group("rail-row")
                     .child(select)
                     .children(corner)
+                    .on_mouse_down(gpui::MouseButton::Left, press)
                     .on_mouse_down(
                         gpui::MouseButton::Right,
                         cx.listener(move |this, event: &gpui::MouseDownEvent, window, cx| {
@@ -374,7 +401,8 @@ impl Workbench {
                     .px(units(pad - RING_OFFSET))
                     .mt(units(13.))
                     .mb(units(5.))
-                    .child(list),
+                    .child(list)
+                    .child(self.drag_tracker(cx)),
             )
             .child(column().px(units(pad)).flex_none().child(self.bind(
                 Control::icon(

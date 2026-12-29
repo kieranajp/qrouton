@@ -11,6 +11,7 @@ enum Depth {
     Under(Layer),
     Talk,
     Confirm,
+    Drag,
 }
 
 /// Where a key would act.
@@ -101,8 +102,21 @@ impl Workbench {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let place = self.key_place(window);
-        if self.held_key.stale(event, place) {
+        let cancels = event.keystroke.key == "escape" && self.rail.read(cx).dragging();
+        let place = if cancels {
+            Place {
+                depth: Depth::Drag,
+                terminal: None,
+            }
+        } else {
+            self.key_place(window)
+        };
+        let stale = self.held_key.stale(event, place);
+        if cancels {
+            self.rail
+                .update(cx, |rail, cx| rail.cancel_drag(window, cx));
+        }
+        if stale || cancels {
             window.prevent_default();
             cx.stop_propagation();
         }

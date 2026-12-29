@@ -1,7 +1,7 @@
 mod panel;
 mod rpc;
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;
 mod ticket;
 
 use crate::strings;

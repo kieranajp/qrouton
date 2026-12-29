@@ -1999,6 +1999,63 @@ fn startup_with_full_stderr_returns_failure_without_panicking() {
     assert_eq!(status.code(), Some(1));
 }
 
+// Catches a drag that moves the wrong session, or lands on the other side of the one it met.
+#[gpui::test]
+fn dragging_a_session_asks_the_daemon_to_move_it(cx: &mut gpui::TestAppContext) {
+    use gpui::{Modifiers, MouseButton::Left, point, px};
+    use qrouton_gpui::window::Workbench;
+    let rt = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .unwrap();
+    let path = PathBuf::from(env::var_os("QROUTON_GPUI_MOVE").unwrap());
+    let mut other = rt.block_on(Desktop::connect(path.clone(), Mode::Normal));
+    let _guard = rt.enter();
+    let (commands, updates, task) = channels(path.into(), Mode::Normal);
+    let worker = rt.spawn(task);
+    let (_root, cx) =
+        cx.add_window_view(|window, cx| Workbench::new(commands, updates, window, cx));
+    let order = |view: &View| Vec::from_iter(view.chrome.sessions.iter().map(|s| s.slug.clone()));
+    let mut expected = order(&other.views.borrow());
+    assert_eq!(expected.len(), 4);
+    // Rows are read from the screen, so this waits for the daemon's order to be drawn.
+    let settle = |cx: &mut gpui::VisualTestContext, expected: &[String]| {
+        let start = std::time::Instant::now();
+        loop {
+            cx.run_until_parked();
+            cx.update(|window, cx| window.draw(cx).clear(cx));
+            let rows = expected.iter().map(|slug| {
+                let id: &'static str = Box::leak(format!("session-{slug}").into_boxed_str());
+                cx.debug_bounds(id).map(|bounds| bounds.center())
+            });
+            let rows = Vec::from_iter(rows);
+            if rows.iter().all(Option::is_some) && rows.is_sorted_by_key(|at| at.unwrap().y) {
+                return Vec::from_iter(rows.into_iter().flatten());
+            }
+            assert!(
+                start.elapsed() < Duration::from_secs(5),
+                "{expected:?} was not drawn"
+            );
+            rt.block_on(async { tokio::time::sleep(Duration::from_millis(5)).await });
+        }
+    };
+    for (from, to) in [(0, 2), (3, 1), (3, 0), (0, 3)] {
+        let rows = settle(cx, &expected);
+        cx.simulate_mouse_down(rows[from], Left, Modifiers::default());
+        for at in [rows[from] + point(px(0.), px(9.)), rows[to]] {
+            cx.simulate_mouse_move(at, Some(Left), Modifiers::default());
+        }
+        cx.simulate_mouse_up(rows[to], Left, Modifiers::default());
+        let moved = expected.remove(from);
+        expected.insert(to, moved);
+        settle(cx, &expected);
+        rt.block_on(other.wait(|view| order(view) == expected));
+    }
+    assert!(cx.debug_bounds("workbench-notice").is_none());
+    worker.abort();
+    rt.block_on(other.shutdown());
+}
+
 #[gpui::test]
 fn picker_enter_replaces_query_and_retains_role_after_resize(cx: &mut gpui::TestAppContext) {
     use qrouton_gpui::window::Workbench;

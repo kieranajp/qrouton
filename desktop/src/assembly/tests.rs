@@ -9,16 +9,16 @@ use crate::{
 use gpui::{EntityInputHandler, TestAppContext, VisualTestContext, point, px, size};
 use std::{path::PathBuf, sync::Arc};
 
-struct Bench {
-    root: Entity<Workbench>,
-    sent: Sent,
+pub(crate) struct Bench {
+    pub root: Entity<Workbench>,
+    pub sent: Sent,
     sender: tokio::sync::watch::Sender<Arc<View>>,
     _runtime: tokio::runtime::Runtime,
 }
 
 impl Bench {
     /// A session with its agent on the left and a shell in front on the right.
-    fn open(cx: &mut TestAppContext) -> (Self, &mut VisualTestContext) {
+    pub fn open(cx: &mut TestAppContext) -> (Self, &mut VisualTestContext) {
         let runtime = tokio::runtime::Builder::new_current_thread()
             .build()
             .unwrap();
@@ -75,19 +75,19 @@ impl Bench {
         (bench, cx)
     }
 
-    fn draw(&self, cx: &mut VisualTestContext) {
+    pub fn draw(&self, cx: &mut VisualTestContext) {
         for _ in 0..3 {
             cx.run_until_parked();
             cx.update(|window, cx| window.draw(cx).clear(cx));
         }
     }
 
-    fn change(&self, cx: &mut VisualTestContext, change: impl FnOnce(&mut View)) {
+    pub fn change(&self, cx: &mut VisualTestContext, change: impl FnOnce(&mut View)) {
         self.sender.send_modify(|view| change(Arc::make_mut(view)));
         self.draw(cx);
     }
 
-    fn new_session(&self, cx: &mut VisualTestContext) {
+    pub fn new_session(&self, cx: &mut VisualTestContext) {
         self.root
             .update(cx, |w, cx| w.sample_draft("", "", vec![], &[], false, cx));
         self.draw(cx);
@@ -129,7 +129,7 @@ impl Bench {
         assert!(!self.root.read_with(cx, |w, _| w.form_open()));
     }
 
-    fn typed(&mut self, cx: &mut VisualTestContext) -> Vec<String> {
+    pub fn typed(&mut self, cx: &mut VisualTestContext) -> Vec<String> {
         self.sent.take();
         cx.simulate_input("x");
         self.sent.take()

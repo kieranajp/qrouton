@@ -4695,6 +4695,83 @@ fn documents_keep_ages_on_session_rows_and_return_from_scrolled_repository_menus
     assert_eq!(focused(cx), "Documents");
 }
 
+// Catches a click lost because the pointer slipped a little while the button was down.
+#[gpui::test]
+fn a_small_movement_still_opens_the_session(cx: &mut TestAppContext) {
+    use gpui::{Modifiers, MouseButton::Left, point, px};
+    for (slip, opens) in [(0., true), (4., true), (12., false)] {
+        let (root, _sender, cx) = setup(cx);
+        cx.simulate_accessibility_activation();
+        tree(cx);
+        let row = cx.debug_bounds("session-second").unwrap().center();
+        let end = row + point(px(slip), px(0.));
+        cx.simulate_mouse_down(row, Left, Modifiers::default());
+        cx.simulate_mouse_move(end, Some(Left), Modifiers::default());
+        cx.simulate_mouse_up(end, Left, Modifiers::default());
+        let destination = root.read_with(cx, |w, _| w.address().destination);
+        assert_eq!(destination == Destination::Blocked, opens, "{slip}");
+    }
+}
+
+// Catches a drag taking the keyboard from the agent, or opening the session it moves or meets.
+#[gpui::test]
+fn a_dragged_session_keeps_the_typing_target(cx: &mut TestAppContext) {
+    use gpui::{Modifiers, MouseButton::Left};
+    let (root, sender, cx) = setup(cx);
+    cx.simulate_accessibility_activation();
+    sender.send_modify(|view| {
+        view.chrome.sessions.push(SessionRow {
+            slug: "third".into(),
+            ..Default::default()
+        })
+    });
+    cx.run_until_parked();
+    tree(cx);
+    let from = cx.debug_bounds("session-second").unwrap().center();
+    let to = cx.debug_bounds("session-third").unwrap().center();
+    let typing = |cx: &mut VisualTestContext| {
+        assert_eq!(focused(cx), qrouton_gpui::strings::TITLE);
+        root.read_with(cx, |w, _| w.address().destination)
+    };
+    let before = typing(cx);
+    assert!(matches!(&before, Destination::Terminal(target) if target.id == "provider"));
+    cx.simulate_mouse_down(from, Left, Modifiers::default());
+    assert_eq!(typing(cx), before);
+    cx.simulate_mouse_move(to, Some(Left), Modifiers::default());
+    assert_eq!(typing(cx), before);
+    cx.simulate_mouse_up(to, Left, Modifiers::default());
+    assert_eq!(typing(cx), before);
+}
+
+// Catches a drag's release closing the note being typed, or a slipped click leaving it open.
+#[gpui::test]
+fn a_dragged_session_leaves_a_note_open(cx: &mut TestAppContext) {
+    use gpui::{Modifiers, MouseButton::Left};
+    let (root, sender, cx) = review_spec(cx, "");
+    sender.send_modify(|view| {
+        view.chrome.sessions = ["second", "third"]
+            .map(|slug| SessionRow {
+                slug: slug.into(),
+                ..Default::default()
+            })
+            .to_vec()
+    });
+    cx.run_until_parked();
+    click(cx, "review-note");
+    cx.simulate_keystrokes("a");
+    let from = cx.debug_bounds("session-second").unwrap().center();
+    let to = cx.debug_bounds("session-third").unwrap().center();
+    let slip = from + gpui::point(gpui::px(4.), gpui::px(0.));
+    for (end, note) in [(to, "ab"), (slip, "")] {
+        cx.simulate_mouse_down(from, Left, Modifiers::default());
+        cx.simulate_mouse_move(end, Some(Left), Modifiers::default());
+        cx.simulate_mouse_up(end, Left, Modifiers::default());
+        cx.run_until_parked();
+        cx.simulate_keystrokes("b");
+        assert_eq!(root.read_with(cx, |w, _| w.query().to_owned()), note);
+    }
+}
+
 #[gpui::test]
 fn rail_sticker_clicks_leave_selection_alone_and_profiles_belong_to_the_context_row(
     cx: &mut TestAppContext,

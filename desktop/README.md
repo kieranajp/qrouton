@@ -219,6 +219,9 @@ field for its available edits. In a popup menu use the arrow keys or
 type the first letter, then press Enter. Escape returns to the opener.
 F6 moves from a terminal to the controls.
 
+Drag a session up or down the sidebar to move it. A line shows where it will
+land. Escape cancels. Its right-click menu has Move up and Move down.
+
 Drag the sidebar’s right edge to resize it between 160 and 360 logical pixels.
 Pull past the minimum to snap to icons. Drag the same edge right to reopen.
 Drag the divider beside the work pane to resize that pane independently.

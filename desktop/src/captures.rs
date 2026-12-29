@@ -78,6 +78,7 @@ fn capture<V: Render + 'static>(
         x,
         y,
         pressed,
+        carried,
         wheel,
     }) = pointer
     {
@@ -95,6 +96,19 @@ fn capture<V: Render + 'static>(
             window.dispatch_event(PlatformInput::MouseMove(hover), cx);
             if pressed {
                 window.dispatch_event(PlatformInput::MouseDown(press), cx);
+            }
+            if let Some((x, y)) = carried {
+                for position in [
+                    position + gpui::point(px(0.), px(9.)),
+                    gpui::point(px(x), px(y)),
+                ] {
+                    let carry = MouseMoveEvent {
+                        position,
+                        pressed_button: Some(gpui::MouseButton::Left),
+                        ..Default::default()
+                    };
+                    window.dispatch_event(PlatformInput::MouseMove(carry), cx);
+                }
             }
             if wheel != 0. {
                 let turn = gpui::ScrollEvent {
@@ -123,6 +137,8 @@ struct Pointer {
     x: f32,
     y: f32,
     pressed: bool,
+    /// Where the button is still down after a drag.
+    carried: Option<(f32, f32)>,
     wheel: f32,
 }
 
@@ -146,6 +162,7 @@ fn held(
             x,
             y,
             pressed,
+            carried: None,
             wheel: 0.,
         };
         let name = format!("{state}-{name}");
@@ -902,6 +919,7 @@ fn clean_up() {
         x: 720.,
         y: 460.,
         pressed: false,
+        carried: None,
         wheel: -100.,
     };
     draw(
@@ -1014,6 +1032,42 @@ fn pointer() {
     });
     held("choice", (500., 460.), view, |this, _, cx| {
         draft(this, true, cx)
+    });
+}
+
+#[test]
+#[ignore]
+fn dragged_session() {
+    // Up to the first row, down to the last, and down to the one on screen.
+    for (name, size, x, from, to) in [
+        ("up", SIZES[1], 130., 230., 120.),
+        ("down", SIZES[1], 130., 135., 410.),
+        ("onto-selected", SIZES[1], 130., 135., 340.),
+        ("up", SIZES[4], 36., 230., 120.),
+        ("down", SIZES[4], 36., 135., 380.),
+    ] {
+        let pointer = Pointer {
+            x,
+            y: from,
+            pressed: true,
+            carried: Some((x, to)),
+            wheel: 0.,
+        };
+        let name = format!("drag-session-{name}");
+        draw(&name, &[size], Some(pointer), overview_view, |_, _, _| ());
+    }
+}
+
+/// The right-click menu, on a session in the middle of the list.
+#[test]
+#[ignore]
+fn session_actions() {
+    window("session-menu", overview_view, |this, window, cx| {
+        this.run(
+            Intent::SessionMenu("rotate-staging-keys".into()),
+            window,
+            cx,
+        )
     });
 }
 

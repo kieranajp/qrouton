@@ -119,6 +119,8 @@ pub struct Workbench {
     pub(crate) menu_point: Option<Point<Pixels>>,
     pub(crate) overview: gpui::Entity<Panel>,
     pub(crate) strip: crate::tabs::Strip,
+    #[cfg(test)]
+    pub(crate) asked: Vec<(String, crate::session_menu::Operation)>,
 }
 
 impl Workbench {
@@ -187,6 +189,8 @@ impl Workbench {
             if !window.is_window_active() {
                 this.panes.end();
                 this.held_key.forget();
+                this.rail
+                    .update(cx, |rail, cx| rail.cancel_drag(window, cx));
             }
             if !window.is_window_active() && !this.field_blocked() {
                 this.blur_note(cx);
@@ -286,6 +290,8 @@ impl Workbench {
             menu_point: None,
             overview,
             strip: Default::default(),
+            #[cfg(test)]
+            asked: Vec::new(),
         };
         this.receive(view, cx);
         this.push(false, cx);
@@ -1324,6 +1330,7 @@ impl Render for Workbench {
                         && !input.field.dragging
                         && !input.composing()
                         && !this.field_blocked()
+                        && !cx.has_active_drag()
                     {
                         let generation = this.editor_generation;
                         // A decision clicked in the same gesture includes the note.

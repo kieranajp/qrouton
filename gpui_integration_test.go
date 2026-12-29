@@ -420,6 +420,7 @@ printf '%s' "$QROUTON_GPUI_REPLACE.next.grpc"
 		}
 		tests.Env = append(tests.Env, "QROUTON_GPUI_"+name+"="+endpoint)
 	}
+	tests.Env = append(tests.Env, "QROUTON_GPUI_MOVE="+gpuiSettings(t, "jetty", "lantern"))
 	tests.Env = append(tests.Env, "QROUTON_GPUI_PICK="+gpuiSetup(t))
 	tests.Env = append(tests.Env, "QROUTON_GPUI_SETUP="+gpuiSetup(t))
 	tests.Stdout, tests.Stderr = io.MultiWriter(os.Stdout, &result), os.Stderr
@@ -430,6 +431,7 @@ printf '%s' "$QROUTON_GPUI_REPLACE.next.grpc"
 		"incompatible_protocol_stops_before_registration",
 		"first_run_ticket_ownership_empty_draft_refusal_clone_retry_roles_and_cleanup",
 		"picker_enter_replaces_query_and_retains_role_after_resize",
+		"dragging_a_session_asks_the_daemon_to_move_it",
 		settings,
 		"vanished_tab_keeps_provider_writable",
 		"zoom_is_private_and_keeps_the_same_provider_grant",
@@ -513,14 +515,14 @@ func (p settingsPorts) SignInCommand(_ string, profile config.RunnerProfile) ([]
 	return []string{"/bin/sh", "-c", script, "fixture", profile.ID, p.cfg.Snapshot().Root}, nil
 }
 
-func gpuiSettings(t *testing.T) string {
+func gpuiSettings(t *testing.T, more ...string) string {
 	t.Helper()
 	socket := fixtureSocket(t)
-	cfg := &config.Config{Root: filepath.Dir(socket), Welcomed: true, Profiles: map[string][]config.RunnerProfile{"codex": {{ID: "offline", Label: "Offline", Dir: t.TempDir()}}}}
+	cfg := &config.Config{Root: filepath.Dir(socket), Welcomed: true, ThoughtsPlacementChecked: true, Profiles: map[string][]config.RunnerProfile{"codex": {{ID: "offline", Label: "Offline", Dir: t.TempDir()}}}}
 	if err := config.Save(cfg); err != nil {
 		t.Fatal(err)
 	}
-	for _, slug := range []string{"harbour", "orchard"} {
+	for _, slug := range append([]string{"harbour", "orchard"}, more...) {
 		root := filepath.Join(cfg.Root, slug)
 		if err := os.Mkdir(root, 0700); err != nil {
 			t.Fatal(err)

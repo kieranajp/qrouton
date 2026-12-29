@@ -17,6 +17,8 @@ pub(crate) enum Operation {
     Clean,
     ShowFiles,
     Sticker,
+    /// Takes the place this other session has.
+    MoveTo(String),
     Add,
     Guided,
 }
@@ -128,6 +130,11 @@ impl Rpc {
                     .cycle_sticker(id.request(v1::SessionServiceCycleStickerRequest { slug }))
                     .await?;
             }
+            Operation::MoveTo(target_slug) => {
+                client
+                    .reorder(id.request(v1::SessionServiceReorderRequest { slug, target_slug }))
+                    .await?;
+            }
             Operation::ShowFiles => {
                 client
                     .reveal(id.request(v1::SessionServiceRevealRequest { slug }))
@@ -170,8 +177,11 @@ impl Workbench {
                 MenuItem::Action
             };
             let show = op == Operation::ShowFiles && identity;
-            let enabled = row.is_some_and(|r| op != Operation::Unload || !r.terminal.is_empty())
-                || show && !chrome.root.is_empty();
+            let enabled = row.is_some_and(|r| match &op {
+                Operation::Unload => !r.terminal.is_empty(),
+                Operation::MoveTo(target) => *target != r.slug,
+                _ => true,
+            }) || show && !chrome.root.is_empty();
             let control = Control::menu_icon(
                 if show {
                     "show-files".into()
@@ -194,6 +204,13 @@ impl Workbench {
                 },
                 cx,
             )
+        };
+        // At an end of the list the session has nowhere to go but its own place.
+        let step = |label, glyph, by: isize| {
+            let at = chrome.sessions.iter().position(|row| row.slug == slug);
+            let to = at.and_then(|at| chrome.sessions.get(at.checked_add_signed(by)?));
+            let to = to.map_or(slug, |row| &row.slug);
+            item(label, glyph, Operation::MoveTo(to.into()))
         };
         let mut menu = column();
         if identity {
@@ -283,7 +300,11 @@ impl Workbench {
             })
             .child(item("Unload", Icon::Stop, Operation::Unload));
         if !identity {
-            menu = menu.child(item("Show files", Icon::Folder, Operation::ShowFiles));
+            menu = menu
+                .child(item("Show files", Icon::Folder, Operation::ShowFiles))
+                .child(ui::separator())
+                .child(step("Move up", Icon::Up, -1))
+                .child(step("Move down", Icon::Down, 1));
         }
         menu.child(ui::separator())
             .child(item("Clean up…", Icon::Bin, Operation::Clean))
@@ -313,7 +334,10 @@ impl Workbench {
             operation: operation.clone(),
             check: None,
         };
-        if matches!(operation, Operation::Sticker | Operation::ShowFiles) {
+        if matches!(
+            operation,
+            Operation::Sticker | Operation::ShowFiles | Operation::MoveTo(_)
+        ) {
             self.apply_session(request, cx);
             return;
         }
@@ -358,6 +382,8 @@ impl Workbench {
             return;
         };
         let slug = request.slug.clone();
+        #[cfg(test)]
+        self.asked.push((slug.clone(), request.operation.clone()));
         let task = rpc
             .runtime
             .clone()
