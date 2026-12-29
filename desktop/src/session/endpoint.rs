@@ -1,6 +1,6 @@
 use super::State;
 use crate::{
-    link::{self, Link},
+    link::{self, Link, Order},
     machine::Machine,
     strings,
 };
@@ -67,7 +67,7 @@ impl Endpoint {
     ) -> Self {
         let dir = socket.parent().unwrap_or(socket).to_owned();
         Self {
-            way: Way::Link(Box::new(Link::new(host.into(), launcher, dir))),
+            way: Way::Link(Box::new(Link::new(host.into(), launcher, dir, false))),
             machine: Machine::away(host),
             notice,
         }
@@ -78,12 +78,14 @@ impl Endpoint {
         let Way::Link(link) = &self.way else {
             return None;
         };
-        match link.status() {
+        match &link.news().status {
             link::Status::Up(_) => None,
             link::Status::Connecting => Some(State::Connecting),
-            link::Status::Down { again, text } => {
+            link::Status::Down(down) => {
                 let host = self.machine.host().unwrap_or_default();
-                Some(State::Error(strings::link_down(host, *again, text)))
+                Some(State::Error(strings::link_down(
+                    host, down.again, &down.text,
+                )))
             }
         }
     }
@@ -104,7 +106,7 @@ impl Endpoint {
     /// Looks again because the user asked.
     pub(super) fn retry(&mut self) {
         if let Way::Link(link) = &mut self.way {
-            link.retry();
+            link.order(Order::Try { ask: false });
         }
     }
 
@@ -114,7 +116,7 @@ impl Endpoint {
             Way::Published { socket, .. } if !reconnect => return Ok(socket.clone()),
             Way::Published { socket, launcher } => (socket, launcher),
             Way::Link(link) => {
-                return match link.status() {
+                return match &link.news().status {
                     link::Status::Up(socket) => Ok(socket.clone()),
                     _ => Err(Status::unavailable(strings::CLOSED)),
                 };

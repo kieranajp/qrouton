@@ -1,5 +1,5 @@
 use crate::strings;
-use serde_json::Value;
+use serde_json::{Value, json};
 use std::{
     os::unix::fs::MetadataExt,
     path::{Path, PathBuf},
@@ -7,15 +7,13 @@ use std::{
     time::Duration,
 };
 use tokio::{
-    io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader, Lines},
+    io::{AsyncBufReadExt, AsyncRead, AsyncReadExt, AsyncWriteExt, BufReader, Lines},
     process::{Child, ChildStdin, ChildStdout, Command},
     task::JoinHandle,
     time::timeout,
 };
 
 const FORMAT: u64 = 1;
-/// It may not ask, because nothing in this window can answer yet.
-const TRY: &[u8] = b"{\"verb\":\"try\"}\n";
 /// Bounds what is kept of a child that fails noisily.
 const WORDS: u64 = 64 << 10;
 
@@ -28,30 +26,116 @@ pub(crate) fn trusted(bin: &Path) -> bool {
     })
 }
 
+/// Why there is no connection, which chooses the headline.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Reason {
+    Lost,
+    Unreachable,
+    Refused,
+    HostKey,
+    NoDaemon,
+    NotFound,
+    Version,
+    /// The host is there, but its window did not open.
+    Window,
+    #[default]
+    Other,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Down {
+    /// Whether the link is trying again by itself.
+    pub again: bool,
+    pub reason: Reason,
+    /// All that ssh said, or qrouton's words if own is set.
+    pub text: String,
+    pub own: bool,
+    /// The host's build, if its daemon gave one.
+    pub build: String,
+}
+
+impl Down {
+    fn ours(text: &str) -> Self {
+        Self {
+            text: text.into(),
+            own: true,
+            ..Default::default()
+        }
+    }
+
+    pub(crate) fn said(reason: Reason, text: String) -> Self {
+        Self {
+            reason,
+            text,
+            ..Default::default()
+        }
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub(crate) enum Status {
+pub enum Status {
     Connecting,
     /// The socket that reaches the host's daemon.
     Up(PathBuf),
-    /// Whether the link is trying again, and why it has to.
-    Down {
-        again: bool,
-        text: String,
-    },
+    Down(Down),
 }
 
-/// A window's hold on the link to its host. Only the link retries, so this never
-/// signs in by itself. Dropping it closes the child's stdin, which lets go.
+/// What ssh is waiting to be told, in its own words.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Question {
+    pub id: u64,
+    pub text: String,
+}
+
+impl Question {
+    /// Whether ssh asks if an unknown host may be trusted. It asks nothing about
+    /// a key that has changed.
+    pub(crate) fn trust(&self) -> bool {
+        self.text.contains("(yes/no")
+    }
+}
+
+/// An answer to ssh. It has no Debug, so that no log or error can print it.
+pub struct Secret(String);
+
+impl Secret {
+    pub fn new(text: String) -> Self {
+        Self(text)
+    }
+}
+
+pub enum Order {
+    /// Attempt again. Only an attempt that may ask can put a question here.
+    Try {
+        ask: bool,
+    },
+    Answer(u64, Secret),
+    /// Ends the attempt that this holder asked for.
+    Cancel,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct News {
+    pub status: Status,
+    pub question: Option<Question>,
+}
+
+/// A hold on the link to a host. Only the link retries, so this never signs in by
+/// itself. Dropping it closes the child's stdin, which lets go.
 pub(crate) struct Link {
     host: String,
-    launcher: PathBuf,
+    pub(crate) launcher: PathBuf,
     /// The private directory that every socket must be in.
-    dir: PathBuf,
-    status: Status,
+    pub(crate) dir: PathBuf,
+    news: News,
+    /// What the link last said was wrong, for when a new attempt is cancelled.
+    before: Option<Down>,
     child: Option<Connect>,
-    /// An attempt is wanted, and has not been sent.
-    unsent: bool,
-    /// Until this window's own attempt ends, the news is somebody else's.
+    /// A child is wanted, and has not been started.
+    wanted: bool,
+    /// Messages that the child has not been given yet.
+    unsent: Vec<u8>,
+    /// Until this holder's own attempt ends, the news is somebody else's.
     trying: bool,
 }
 
@@ -63,84 +147,103 @@ struct Connect {
 }
 
 impl Link {
-    pub fn new(host: String, launcher: PathBuf, dir: PathBuf) -> Self {
-        Self {
+    pub fn new(host: String, launcher: PathBuf, dir: PathBuf, ask: bool) -> Self {
+        let mut link = Self {
             host,
             launcher,
             dir,
-            status: Status::Connecting,
+            news: News {
+                status: Status::Connecting,
+                question: None,
+            },
+            before: None,
             child: None,
-            unsent: true,
-            trying: true,
-        }
+            wanted: false,
+            unsent: Vec::new(),
+            trying: false,
+        };
+        link.order(Order::Try { ask });
+        link
     }
 
-    pub fn status(&self) -> &Status {
-        &self.status
+    pub fn news(&self) -> &News {
+        &self.news
     }
 
-    /// Has the link attempt again, which asks nobody.
-    pub fn retry(&mut self) {
-        self.status = Status::Connecting;
-        self.unsent = true;
-        self.trying = true;
+    pub fn order(&mut self, order: Order) {
+        let message = match order {
+            Order::Try { ask } => {
+                if let Status::Down(down) = &self.news.status {
+                    self.before = Some(down.clone());
+                }
+                self.news.status = Status::Connecting;
+                self.wanted = self.child.is_none();
+                self.trying = true;
+                json!({"verb": "try", "ask": ask})
+            }
+            _ if self.child.is_none() => return,
+            // It is for a question that has gone, perhaps with another in its place.
+            Order::Answer(id, _) if self.news.question.as_ref().map(|q| q.id) != Some(id) => return,
+            Order::Answer(id, text) => json!({"verb": "answer", "id": id, "text": text.0}),
+            Order::Cancel => json!({"verb": "cancel"}),
+        };
+        self.news.question = None;
+        self.unsent.extend(message.to_string().into_bytes());
+        self.unsent.push(b'\n');
     }
 
-    /// Returns when the status changes. Dropping the future loses nothing.
+    /// Returns when there is news. Dropping the future loses nothing.
     pub async fn changed(&mut self) {
         loop {
-            let next = self.next().await;
-            if next != self.status {
-                self.status = next;
+            let previous = self.news.clone();
+            if let Err(down) = self.next().await {
+                self.child = None;
+                self.unsent.clear();
+                self.trying = false;
+                self.news = News {
+                    status: Status::Down(down),
+                    question: None,
+                };
+            }
+            if self.news != previous {
                 return;
             }
         }
     }
 
-    async fn next(&mut self) -> Status {
-        loop {
-            if self.unsent && self.child.is_none() {
-                match self.start() {
-                    Ok(child) => self.child = Some(child),
-                    Err(text) => return self.end(text),
-                }
-            }
-            let Some(child) = &mut self.child else {
-                std::future::pending::<()>().await;
-                continue;
-            };
-            if self.unsent {
-                // A failure means that the child has gone, which its stdout shows.
-                let _ = child.stdin.write_all(TRY).await;
-                self.unsent = false;
-            }
-            let Ok(Some(line)) = child.lines.next_line().await else {
-                let said = timeout(Duration::from_secs(1), &mut child.said).await;
-                let said = said.ok().and_then(Result::ok).unwrap_or_default();
-                return self.end(if said.trim().is_empty() {
-                    strings::LINK_ENDED.into()
-                } else {
-                    said
-                });
-            };
-            match self.read(&line) {
-                Ok(Some(status)) => return status,
-                Ok(None) => (),
-                Err(text) => return self.end(text.into()),
-            }
+    /// Moves one message in either direction, or gives what ended the child.
+    async fn next(&mut self) -> Result<(), Down> {
+        if std::mem::take(&mut self.wanted) {
+            self.child = Some(self.start()?);
         }
+        let Some(child) = &mut self.child else {
+            std::future::pending::<()>().await;
+            return Ok(());
+        };
+        let line = tokio::select! {
+            sent = child.stdin.write(&self.unsent), if !self.unsent.is_empty() => {
+                // A failure means that the child has gone, which its stdout shows.
+                let sent = sent.unwrap_or(self.unsent.len());
+                self.unsent.drain(..sent);
+                return Ok(());
+            }
+            line = child.lines.next_line() => line,
+        };
+        if let Ok(Some(line)) = line {
+            return self.read(&line).map_err(Down::ours);
+        }
+        let said = timeout(Duration::from_secs(1), &mut child.said).await;
+        let said = said.ok().and_then(Result::ok).unwrap_or_default();
+        Err(if said.trim().is_empty() {
+            Down::ours(strings::LINK_ENDED)
+        } else {
+            Down::said(Reason::Other, said)
+        })
     }
 
-    fn end(&mut self, text: String) -> Status {
-        self.child = None;
-        self.unsent = false;
-        self.trying = false;
-        Status::Down { again: false, text }
-    }
-
-    fn start(&self) -> Result<Connect, String> {
+    fn start(&self) -> Result<Connect, Down> {
         if !trusted(&self.launcher) {
-            return Err(strings::BAD_LAUNCHER.into());
+            return Err(Down::ours(strings::BAD_LAUNCHER));
         }
         let mut child = Command::new(&self.launcher)
             .args(["connect", "--json", "--", &self.host])
@@ -148,16 +251,10 @@ impl Link {
             .stdout(Stdio::piped())
             .stderr(Stdio::piped())
             .spawn()
-            .map_err(|error| error.to_string())?;
+            .map_err(|error| Down::said(Reason::Other, error.to_string()))?;
         let stdin = child.stdin.take().unwrap();
         let lines = BufReader::new(child.stdout.take().unwrap()).lines();
-        let mut stderr = child.stderr.take().unwrap();
-        let said = tokio::spawn(async move {
-            let mut said = Vec::new();
-            let _ = (&mut stderr).take(WORDS).read_to_end(&mut said).await;
-            let _ = tokio::io::copy(&mut stderr, &mut tokio::io::sink()).await;
-            String::from_utf8_lossy(&said).into_owned()
-        });
+        let said = tokio::spawn(words(child.stderr.take().unwrap()));
         Ok(Connect {
             _child: child,
             stdin,
@@ -166,35 +263,90 @@ impl Link {
         })
     }
 
-    /// Reads one message, which is news only if it is a state that counts.
-    fn read(&mut self, line: &str) -> Result<Option<Status>, &'static str> {
+    fn read(&mut self, line: &str) -> Result<(), &'static str> {
         let message: Value = serde_json::from_str(line).map_err(|_| strings::REOPEN)?;
         if message["format"].as_u64() != Some(FORMAT) {
             return Err(strings::REOPEN);
         }
-        if message["kind"] != "state" || self.trying && message["tried"] != true {
-            return Ok(None);
+        let text = |key: &str| message[key].as_str().unwrap_or_default().to_owned();
+        let id = message["id"].as_u64();
+        match message["kind"].as_str() {
+            Some("question") => {
+                let id = id.ok_or(strings::REOPEN)?;
+                let text = text("question");
+                self.news.question = Some(Question { id, text });
+                return Ok(());
+            }
+            Some("withdrawn") => {
+                self.news.question.take_if(|asked| Some(asked.id) == id);
+                return Ok(());
+            }
+            Some("state") => (),
+            _ => return Ok(()),
+        }
+        let tried = message["tried"] == true;
+        if self.trying && !tried {
+            return Ok(());
         }
         self.trying = false;
         let again = match message["state"].as_str() {
-            Some("connecting") => return Ok(Some(Status::Connecting)),
+            Some("connecting") => {
+                self.news.status = Status::Connecting;
+                return Ok(());
+            }
             Some("up") => {
-                let socket = PathBuf::from(message["socket"].as_str().unwrap_or_default());
+                let socket = PathBuf::from(text("socket"));
                 let ours = socket.parent() == Some(&self.dir)
                     && socket.extension().is_some_and(|ext| ext == "grpc");
-                return if ours {
-                    Ok(Some(Status::Up(socket)))
-                } else {
-                    Err(strings::BAD_LAUNCHER)
+                if !ours {
+                    return Err(strings::BAD_LAUNCHER);
+                }
+                self.before = None;
+                self.news = News {
+                    status: Status::Up(socket),
+                    question: None,
                 };
+                return Ok(());
             }
             Some("retrying") => true,
             Some("stopped") => false,
             _ => return Err(strings::REOPEN),
         };
-        let text = message["text"].as_str().unwrap_or_default().to_owned();
-        Ok(Some(Status::Down { again, text }))
+        let mut down = Down {
+            again,
+            reason: match message["reason"].as_str() {
+                Some("lost") => Reason::Lost,
+                Some("unreachable") => Reason::Unreachable,
+                Some("refused") => Reason::Refused,
+                Some("host_key") => Reason::HostKey,
+                Some("no_daemon") => Reason::NoDaemon,
+                Some("not_found") => Reason::NotFound,
+                Some("version") => Reason::Version,
+                _ => Reason::Other,
+            },
+            text: text("text"),
+            own: message["own"] == true,
+            build: text("build"),
+        };
+        // An attempt that was cancelled has nothing to say of why the link is down.
+        if tried && down == Down::default() {
+            down = self.before.take().unwrap_or_default();
+            down.again = false;
+        }
+        self.news = News {
+            status: Status::Down(down),
+            question: None,
+        };
+        Ok(())
     }
+}
+
+/// All that a child says before it ends, within reason.
+pub(crate) async fn words(mut from: impl AsyncRead + Unpin) -> String {
+    let mut said = Vec::new();
+    let _ = (&mut from).take(WORDS).read_to_end(&mut said).await;
+    let _ = tokio::io::copy(&mut from, &mut tokio::io::sink()).await;
+    String::from_utf8_lossy(&said).into_owned()
 }
 
 #[cfg(test)]
@@ -207,41 +359,39 @@ pub(crate) mod tests {
 
     /// A qrouton whose connect --json is this shell script.
     pub(crate) fn scripted(dir: &Path, script: &str) -> PathBuf {
-        let bin = dir.join("qrouton");
-        let mut file = tempfile::NamedTempFile::new_in(dir).unwrap();
-        std::io::Write::write_all(
-            &mut file,
-            format!("#!/bin/sh\n{SAY}\n{script}\n").as_bytes(),
-        )
-        .unwrap();
-        file.as_file()
-            .set_permissions(std::fs::Permissions::from_mode(0o700))
-            .unwrap();
-        // A descriptor still open for writing would make the exec fail.
-        file.into_temp_path().persist(&bin).unwrap();
+        let (bin, text) = (dir.join("qrouton"), dir.join("qrouton.script"));
+        std::fs::write(&text, format!("#!/bin/sh\n{SAY}\n{script}\n")).unwrap();
+        // Another test's child could inherit a descriptor open for writing here, and
+        // the exec would fail. A copy made by a process of its own cannot leak one.
+        let copied = std::process::Command::new("install")
+            .args(["-m", "700"])
+            .args([&text, &bin])
+            .status();
+        assert!(copied.unwrap().success());
         bin
     }
 
     pub(crate) fn link(dir: &Path, script: &str) -> Link {
-        Link::new("forge".into(), scripted(dir, script), dir.into())
+        Link::new("forge".into(), scripted(dir, script), dir.into(), false)
     }
 
     async fn next(link: &mut Link) -> Status {
         timeout(Duration::from_secs(10), link.changed())
             .await
             .expect("no news from the link");
-        link.status().clone()
+        assert_eq!(link.news().question, None);
+        link.news().status.clone()
     }
 
-    fn down(again: bool, text: &str) -> Status {
-        Status::Down {
+    fn down(again: bool, reason: Reason, text: &str) -> Status {
+        Status::Down(Down {
             again,
-            text: text.into(),
-        }
+            ..Down::said(reason, text.into())
+        })
     }
 
     // Catches a window that attaches on somebody else's news, alters ssh's words, or
-    // makes an attempt that could ask.
+    // asks before anybody can answer.
     #[tokio::test]
     async fn a_window_follows_its_own_attempt_and_then_the_link() {
         let dir = tempfile::tempdir().unwrap();
@@ -265,15 +415,25 @@ read -r end"#,
         );
         assert_eq!(
             next(&mut link).await,
-            down(false, "  a: Permission denied.\n\nbye")
+            down(false, Reason::Refused, "  a: Permission denied.\n\nbye")
         );
-        link.retry();
-        assert_eq!(link.status(), &Status::Connecting);
+        link.order(Order::Try { ask: true });
+        assert_eq!(link.news().status, Status::Connecting);
         assert_eq!(next(&mut link).await, Status::Up(socket.clone()));
-        assert_eq!(next(&mut link).await, down(true, "gone"));
+        assert_eq!(next(&mut link).await, down(true, Reason::Lost, "gone"));
         assert_eq!(next(&mut link).await, Status::Up(socket));
         let asked = std::fs::read_to_string(dir.path().join("qrouton.asked")).unwrap();
-        assert_eq!(asked, "{\"verb\":\"try\"}\n".repeat(2));
+        let sent: Vec<Value> = asked
+            .lines()
+            .map(|line| serde_json::from_str(line).unwrap())
+            .collect();
+        assert_eq!(
+            sent,
+            [
+                json!({"verb": "try", "ask": false}),
+                json!({"verb": "try", "ask": true})
+            ]
+        );
     }
 
     // Catches a guess at messages this build does not know, and a socket outside the
@@ -300,7 +460,11 @@ read -r end"#,
                 dir.path(),
                 &format!("say '{line}'\nread -r end; read -r end"),
             );
-            assert_eq!(next(&mut link).await, down(false, want), "{line}");
+            assert_eq!(
+                next(&mut link).await,
+                Status::Down(Down::ours(want)),
+                "{line}"
+            );
         }
     }
 
@@ -314,16 +478,70 @@ read -r end"#,
             "echo run >> \"$0.runs\"; echo 'qrouton: no link' >&2; exit 1",
         );
         let runs = || std::fs::read_to_string(dir.path().join("qrouton.runs")).unwrap();
-        assert_eq!(next(&mut link).await, down(false, "qrouton: no link\n"));
+        assert_eq!(
+            next(&mut link).await,
+            down(false, Reason::Other, "qrouton: no link\n")
+        );
         assert!(
             timeout(Duration::from_millis(300), link.changed())
                 .await
                 .is_err()
         );
         assert_eq!(runs(), "run\n");
-        link.retry();
+        link.order(Order::Try { ask: true });
         next(&mut link).await;
         assert_eq!(runs(), "run\nrun\n");
+    }
+
+    // Catches a question that stays after ssh has stopped waiting, an answer sent to
+    // the wrong one, and a cancelled attempt that loses why the link is down.
+    #[tokio::test]
+    async fn a_question_goes_when_it_is_answered_withdrawn_or_cancelled() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut link = link(
+            dir.path(),
+            r#"take() { read -r line; echo "$line" >> "$0.sent"; }
+ask() { say "{\"format\":1,\"kind\":\"question\",\"id\":$1,\"question\":\"me@forge's password: \"}"; }
+take
+say '{"format":1,"kind":"state","state":"stopped","reason":"refused","text":"no","tried":true}'
+take; ask 7; take; ask 8; say '{"format":1,"kind":"withdrawn","id":8}'
+ask 9; take
+say '{"format":1,"kind":"state","state":"stopped","tried":true}'
+read -r end"#,
+        );
+        let refused = down(false, Reason::Refused, "no");
+        assert_eq!(next(&mut link).await, refused);
+        link.order(Order::Try { ask: true });
+        let mut asked = Vec::new();
+        while asked.last() != Some(&Some(9)) {
+            timeout(Duration::from_secs(10), link.changed())
+                .await
+                .unwrap();
+            assert_eq!(link.news().status, Status::Connecting);
+            let id = link.news().question.as_ref().map(|q| q.id);
+            asked.push(id);
+            if id == Some(7) {
+                assert_eq!(
+                    link.news().question.as_ref().unwrap().text,
+                    "me@forge's password: "
+                );
+                link.order(Order::Answer(7, Secret::new("a \"b\"\\".into())));
+                assert_eq!(link.news().question, None);
+            }
+        }
+        assert_eq!(asked, [Some(7), Some(8), None, Some(9)]);
+        link.order(Order::Cancel);
+        assert_eq!(next(&mut link).await, refused);
+        let sent = std::fs::read_to_string(dir.path().join("qrouton.sent")).unwrap();
+        let sent: Vec<Value> = sent
+            .lines()
+            .map(|line| serde_json::from_str(line).unwrap())
+            .collect();
+        assert_eq!(
+            sent[2],
+            json!({"verb": "answer", "id": 7, "text": "a \"b\"\\"})
+        );
+        assert_eq!(sent[3], json!({"verb": "cancel"}));
     }
 
     // Catches a hold that outlives its window, and with it the sign-in.

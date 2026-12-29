@@ -69,6 +69,7 @@ pub fn link_down(host: &str, again: bool, text: &str) -> String {
         format!("{state}\n\n{text}")
     }
 }
+pub const LAUNCH_ENDED: &str = "qrouton ended without saying why.";
 pub fn connecting(host: Option<&str>) -> String {
     host.map_or_else(
         || CONNECTING.into(),
@@ -153,6 +154,7 @@ pub const DISCARD_ANSWERS: &str = "Discard all unsaved answers?";
 pub const DISCARD_ANSWERS_DETAIL: &str = "Includes other sessions’ drafts.";
 pub const DISCARD_QUIT: &str = "Discard and quit";
 pub const DISCARD_CLOSE: &str = "Discard and close";
+pub const DISCARD_SWITCH: &str = "Discard and switch";
 pub const CONFIRM_SEND: &str = "Send and press Enter?";
 pub const TAKE_AND_SEND_DETAIL: &str = "This takes control of the provider terminal and submits any unfinished input. Clear any terminal draft first.";
 pub const SEND_DETAIL: &str = "This submits any unfinished input. Clear any terminal draft first.";
@@ -291,6 +293,107 @@ pub fn from_base(base: &str) -> String {
 
 pub const GUIDED: &str = "Guided";
 pub const OPEN_ENDED: &str = "Open-ended";
+pub(crate) mod machines {
+    pub const NAME: &str = "Machines";
+    pub const INTRO: &str = "Work with the sessions on another computer, over ssh. Connecting swaps this window for one that shows that machine.";
+    pub const HERE: &str = "This computer";
+    pub const THIS_WINDOW: &str = "This window";
+    pub const CONNECT: &str = "Connect";
+    pub const ANOTHER: &str = "Another machine";
+    /// The hint, and where the command is in it.
+    pub fn another_hint() -> (String, std::ops::Range<usize>) {
+        const BEFORE: &str = "Any name ssh accepts. Run ";
+        (
+            format!("{BEFORE}{POSSESS} there first."),
+            BEFORE.len()..BEFORE.len() + POSSESS.len(),
+        )
+    }
+    pub const EXAMPLE: &str = "forge";
+    pub const ANSWER: &str = "Answer";
+    pub const CONTINUE: &str = "Continue";
+    pub const NOT_KEPT: &str = "This goes straight to ssh. qrouton doesn’t keep it.";
+    pub const RUN_THERE: &str = "Run this there, then try again.";
+    pub const POSSESS: &str = "qrouton possess";
+    pub const MENU: &str = "Machines…";
+    pub const USE_HERE: &str = "Use this computer";
+    pub const TRY_NOW: &str = "Try now";
+    pub const NEEDS_ANSWER: &str = "ssh needs an answer";
+    pub const TRYING: &str = "Trying again.";
+    pub const STOPPED: &str =
+        "qrouton has stopped trying, because servers block an address that keeps failing.";
+    pub const UPGRADE_LOWER: &str =
+        "The two can’t talk to each other. Upgrade the one with the lower number.";
+    pub const UPGRADE_OLDER: &str = "The two can’t talk to each other. Upgrade the older one.";
+    pub const NO_WINDOW: &str = "Couldn’t open a window on this computer";
+    pub const FINISH_SESSION: &str = "Finish or close New session before you change machine.";
+    pub const ANSWER_FIRST: &str = "Answer the question in this window before you change machine.";
+    pub const DISCARD_SESSION: &str = "Discard the unfinished new session?";
+    pub const DISCARD_SESSION_DETAIL: &str = "It can’t be finished until the connection is back.";
+    pub const SAVING: &str = "Settings is still saving. Connect again when it has finished.";
+    pub fn connect_to(name: &str) -> String {
+        format!("Connect to {name}")
+    }
+    pub fn forget(host: &str) -> String {
+        format!("Forget {host}")
+    }
+    pub fn settings_of(host: &str) -> String {
+        format!("These are {host}’s settings")
+    }
+    pub fn first_time(host: &str) -> String {
+        format!(
+            "This computer hasn’t connected to {host} before. Trust it only if the fingerprint is the one you expect."
+        )
+    }
+    pub fn trust(host: &str) -> String {
+        format!("Trust {host}")
+    }
+    pub fn opened(host: Option<&str>) -> String {
+        let whose = host.map_or_else(|| "this computer’s".into(), |host| format!("{host}’s"));
+        format!("Open. This window closes and {whose} takes its place.")
+    }
+    pub fn lost(host: &str) -> String {
+        format!("Lost the connection to {host}")
+    }
+    pub fn unreachable(host: &str) -> String {
+        format!("Couldn’t reach {host}")
+    }
+    pub fn refused(host: &str) -> String {
+        format!("{host} turned down the sign-in")
+    }
+    pub fn host_key(host: &str) -> String {
+        format!("ssh couldn’t confirm that this is {host}")
+    }
+    pub fn not_running(host: &str) -> String {
+        format!("qrouton isn’t running on {host}")
+    }
+    pub fn not_found(host: &str) -> String {
+        format!("Couldn’t find qrouton on {host}")
+    }
+    pub fn version(host: &str) -> String {
+        format!("{host} has a different version")
+    }
+    pub fn no_window(host: &str) -> String {
+        format!("Couldn’t open a window on {host}")
+    }
+    pub fn not_connected(host: &str) -> String {
+        format!("Couldn’t connect to {host}")
+    }
+    pub fn out_of_reach(host: &str) -> String {
+        format!("{host} is out of reach")
+    }
+    pub fn connecting_to(host: &str) -> String {
+        format!("Connecting to {host}")
+    }
+    pub fn agents_work(host: &str) -> String {
+        format!("Agents on {host} keep working.")
+    }
+    /// The two builds in a column of their own.
+    pub fn builds(host: &str, theirs: &str, ours: &str) -> String {
+        const HERE: &str = "this computer";
+        let width = HERE.len().max(host.chars().count());
+        format!("{host:width$}  {theirs}\n{HERE:width$}  {ours}")
+    }
+}
 pub(crate) mod prefs {
     pub const CHOOSE_SESSIONS: &str = "Choose sessions";
     pub const LEAVE: &str = "Leave them";
