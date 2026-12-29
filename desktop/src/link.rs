@@ -500,7 +500,7 @@ read -r end"#,
         let dir = tempfile::tempdir().unwrap();
         let mut link = link(
             dir.path(),
-            r#"take() { read -r line; echo "$line" >> "$0.sent"; }
+            r#"take() { read -r line; say "$line" >> "$0.sent"; }
 ask() { say "{\"format\":1,\"kind\":\"question\",\"id\":$1,\"question\":\"me@forge's password: \"}"; }
 take
 say '{"format":1,"kind":"state","state":"stopped","reason":"refused","text":"no","tried":true}'

@@ -11,7 +11,7 @@ use std::{
     time::{Duration, Instant},
 };
 
-const ASK: &str = r#"take() { read -r line && echo "$line" >> "$0.sent"; }
+const ASK: &str = r#"take() { read -r line && say "$line" >> "$0.sent"; }
 ask() { say "{\"format\":1,\"kind\":\"question\",\"id\":$1,\"question\":\"$2\"}"; }
 up() { say "{\"format\":1,\"kind\":\"state\",\"state\":\"up\",\"socket\":\"${0%/*}/link-1-cd.grpc\",\"tried\":true}"; }
 stopped() { say "{\"format\":1,\"kind\":\"state\",\"state\":\"stopped\",\"tried\":true,$1}"; }
@@ -49,7 +49,7 @@ case "$1 $4" in
 {forge}
 hold ;;
 "connect studio") while read -r line; do
-  echo "$line" >> "$0.own"
+  say "$line" >> "$0.own"
   case "$line" in *'"ask":true'*) ask 4 "{PASSWORD}" ;; esac
 done; echo gone >> "$0.own" ;;
 internal*)
