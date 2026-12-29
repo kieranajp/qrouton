@@ -4743,7 +4743,7 @@ fn a_dragged_session_keeps_the_typing_target(cx: &mut TestAppContext) {
     assert_eq!(typing(cx), before);
 }
 
-// Catches a drag's release closing the note being typed, or a slipped click leaving it open.
+// Catches a drag's release closing the note being typed, or the next click elsewhere leaving it open.
 #[gpui::test]
 fn a_dragged_session_leaves_a_note_open(cx: &mut TestAppContext) {
     use gpui::{Modifiers, MouseButton::Left};
@@ -4761,18 +4761,21 @@ fn a_dragged_session_leaves_a_note_open(cx: &mut TestAppContext) {
     cx.simulate_keystrokes("a");
     let from = cx.debug_bounds("session-second").unwrap().center();
     let to = cx.debug_bounds("session-third").unwrap().center();
-    let slip = from + gpui::point(gpui::px(4.), gpui::px(0.));
-    for (end, cancel, note) in [(to, false, "ab"), (to, true, "abb"), (slip, false, "")] {
+    let blank = to + gpui::point(gpui::px(0.), gpui::px(200.));
+    for (cancel, note) in [(false, "ab"), (true, "abb")] {
         cx.simulate_mouse_down(from, Left, Modifiers::default());
-        cx.simulate_mouse_move(end, Some(Left), Modifiers::default());
+        cx.simulate_mouse_move(to, Some(Left), Modifiers::default());
         if cancel {
             press(cx, "escape");
         }
-        cx.simulate_mouse_up(end, Left, Modifiers::default());
+        cx.simulate_mouse_up(to, Left, Modifiers::default());
         cx.run_until_parked();
         cx.simulate_keystrokes("b");
         assert_eq!(root.read_with(cx, |w, _| w.query().to_owned()), note);
     }
+    cx.simulate_click(blank, Modifiers::default());
+    cx.run_until_parked();
+    assert_eq!(root.read_with(cx, |w, _| w.query().to_owned()), "");
 }
 
 #[gpui::test]

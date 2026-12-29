@@ -24,7 +24,6 @@ struct Place {
 
 struct Press {
     key: String,
-    shift: bool,
     released: bool,
     place: Place,
 }
@@ -35,11 +34,17 @@ pub(crate) struct HeldKey {
     infer: bool,
 }
 
+/// Whether letting go of Shift first could make one key come up as the other, as `?` does as `/`.
+fn renamed(down: &str, up: &str) -> bool {
+    let character = |key: &str| key.chars().count() == 1;
+    let symbol = |key: &str| !key.chars().all(char::is_alphanumeric);
+    character(down) && character(up) && (symbol(down) || symbol(up))
+}
+
 impl HeldKey {
     pub(crate) fn release(&mut self, event: &KeyUpEvent) {
-        // Shift changes the name of the key that comes up.
         if let Some(press) = &mut self.last
-            && (press.key == event.keystroke.key || press.shift != event.keystroke.modifiers.shift)
+            && (press.key == event.keystroke.key || renamed(&press.key, &event.keystroke.key))
         {
             press.released = true;
         }
@@ -59,7 +64,6 @@ impl HeldKey {
         if !event.is_held && !inferred {
             self.last = Some(Press {
                 key: stroke.key.clone(),
-                shift: stroke.modifiers.shift,
                 released: stroke.modifiers.platform,
                 place,
             });
@@ -169,10 +173,12 @@ mod tests {
     #[test]
     fn a_fresh_press_acts_after_a_release_that_was_missed_or_renamed() {
         let mut held = inferring();
-        assert!(down(&mut held, "shift-?", Some("a")));
-        up(&mut held, "/");
-        assert!(down(&mut held, "shift-?", Some("b")));
-        up(&mut held, "shift-?");
+        for (pressed, released) in [("?", "/"), ("!", "1"), ("/", "?")] {
+            assert!(down(&mut held, pressed, Some("a")));
+            up(&mut held, released);
+            assert!(down(&mut held, pressed, Some("b")));
+            up(&mut held, pressed);
+        }
         // No release follows a key pressed with Command.
         assert!(down(&mut held, "cmd-enter", None));
         assert!(down(&mut held, "enter", Some("a")));
@@ -184,10 +190,12 @@ mod tests {
     // Catches a key let go while another is still down counting as released.
     #[test]
     fn releasing_one_key_leaves_another_held() {
-        let mut held = inferring();
-        assert!(down(&mut held, "a", None));
-        assert!(down(&mut held, "enter", None));
-        up(&mut held, "a");
-        assert!(!down(&mut held, "enter", Some("a")));
+        for other in ["a", "shift-a", "?"] {
+            let mut held = inferring();
+            assert!(down(&mut held, other, None));
+            assert!(down(&mut held, "enter", None));
+            up(&mut held, other);
+            assert!(!down(&mut held, "enter", Some("a")), "{other}");
+        }
     }
 }
