@@ -3,30 +3,34 @@ use super::*;
 const NOTICE: std::time::Duration = std::time::Duration::from_secs(6);
 
 impl Workbench {
-    /// Names the machine a remote window shows. Compact leaves only its icon.
-    pub(crate) fn host_label(&self, compact: bool) -> Option<gpui::Stateful<Div>> {
+    /// Names the machine a remote window shows, and opens the way to another. Compact
+    /// leaves only its icon.
+    pub(crate) fn host_menu(&self, compact: bool, cx: &mut Context<Self>) -> Option<ui::Action> {
         let host = self.view.machine.host()?.to_owned();
-        let tip = strings::showing(&host);
+        let control = Control::host("machine", host, compact)
+            .latched(matches!(self.popup, Some(Popup::Host)))
+            .menu_key(&self.host_key);
+        Some(self.bind(control, Intent::HostMenu, cx))
+    }
+
+    /// Says that another window is opening, where nothing else does.
+    pub(super) fn swap_notice(&self, cx: &mut Context<Self>) -> Option<Div> {
+        let attempt = self.swapping.unseen()?;
+        if !attempt.step.busy() {
+            return None;
+        }
         Some(
             row()
-                .id("machine")
-                .debug_selector(|| "machine".to_owned())
-                .role(gpui::Role::Label)
-                .aria_label(tip.clone())
-                .tooltip(move |_, cx| cx.new(|_| ui::Tooltip(tip.clone().into())).into())
                 .flex_none()
-                .px(units(6.))
-                .gap(units(7.))
-                .child(icon(Icon::Machine, ON_KEY).size(units(14.)))
-                .when(!compact, |d| {
-                    d.child(
-                        div()
-                            .max_w(units(160.))
-                            .truncate()
-                            .text_color(rgb(BRIGHT))
-                            .child(host),
-                    )
-                }),
+                .px_3()
+                .py_1()
+                .gap(units(MAIN_GAP))
+                .child(crate::machines::busy())
+                .child(self.bind(
+                    Control::button("stop-swap", strings::CANCEL, Button::Neutral),
+                    Intent::StopSwap,
+                    cx,
+                )),
         )
     }
 

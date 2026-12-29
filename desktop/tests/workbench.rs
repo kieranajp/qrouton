@@ -644,6 +644,67 @@ async fn remote_window_waits_to_be_killed() {
     std::future::pending::<()>().await;
 }
 
+/// One window of a journey from here to forge and back, and there and back again.
+/// Each opens the next through the launcher beside it, as the picker does.
+#[tokio::test]
+async fn remote_window_swaps_there_and_back() {
+    use qrouton_gpui::{
+        link::Down,
+        machine::Machine,
+        machines::{Order, Step},
+    };
+    let path = |name: &str| PathBuf::from(env::var_os(name).unwrap());
+    let (endpoint, log) = (path("QROUTON_TRIP_ENDPOINT"), path("QROUTON_TRIP_LOG"));
+    let host = env::var("QROUTON_TRIP_HOST").unwrap_or_default();
+    let place = if host.is_empty() { "here" } else { "there" };
+    let endpoint = match place {
+        "here" => Endpoint::launched(endpoint, None),
+        _ => Endpoint::remote(&endpoint, &host, None),
+    };
+    let mut desktop = Desktop::connect(endpoint.unwrap(), Mode::Normal).await;
+    if let Some(ready) = env::var_os("QROUTON_TRIP_READY") {
+        std::fs::write(ready, "1").unwrap();
+    }
+    desktop.choose("octopus").await;
+    desktop
+        .wait(|v| v.current().is_some_and(|p| p.writable()))
+        .await;
+    let before = std::fs::read_to_string(&log).unwrap_or_default();
+    let visits = before.lines().filter(|line| *line == place).count() + 1;
+    desktop.send(Action::Write(
+        desktop.target(),
+        format!("{place}\r").into_bytes(),
+    ));
+    // The agent counts its lines, so a new process would start again.
+    let heard = format!("heard {place} {visits}");
+    desktop.wait(|v| text(v).contains(&heard)).await;
+    std::fs::write(&log, format!("{before}{place}\n")).unwrap();
+    if before.lines().count() < 3 {
+        let next = if host.is_empty() {
+            Machine::away("forge")
+        } else {
+            Machine::default()
+        };
+        let desk = desktop.commands.machines.clone();
+        let mut news = desk.news.clone();
+        assert!(desk.orders.send(Order::Connect(next)).is_ok());
+        loop {
+            timeout(Duration::from_secs(20), news.changed())
+                .await
+                .expect("the swap stalled")
+                .unwrap();
+            let step = news.borrow_and_update().attempt.clone().map(|a| a.step);
+            match step {
+                Some(Step::Ready) => assert!(desk.orders.send(Order::Open).is_ok()),
+                Some(Step::Opened) => break,
+                Some(Step::Failed(Down { text, .. })) => panic!("{text}"),
+                _ => (),
+            }
+        }
+    }
+    desktop.shutdown().await;
+}
+
 const TERMINALS: &str = "QROUTON_GPUI_TERMINALS";
 
 #[tokio::test]
@@ -2226,7 +2287,7 @@ fn settings_preserves_cross_page_drafts_and_close_focus_while_managing_profiles_
         cx.simulate_click(bounds.center(), Default::default())
     };
     assert!(cx.debug_bounds("settings-save").is_none());
-    cx.simulate_keystrokes("tab tab tab tab tab enter");
+    cx.simulate_keystrokes("tab tab tab tab tab tab enter");
     cx.simulate_event(gpui::KeyUpEvent {
         keystroke: gpui::Keystroke::parse("enter").unwrap(),
     });
@@ -2254,7 +2315,7 @@ fn settings_preserves_cross_page_drafts_and_close_focus_while_managing_profiles_
     assert!(cx.debug_bounds("settings-save").is_some());
     cx.simulate_resize(size(px(520.), px(690.)));
     click(cx, "settings-picker");
-    click(cx, "settings-4");
+    click(cx, "settings-5");
     assert!(cx.debug_bounds("settings-save").is_some());
     click(cx, "settings-reload");
     while cx.debug_bounds("add-sticker").is_none() {

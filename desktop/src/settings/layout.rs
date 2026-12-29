@@ -7,13 +7,15 @@ pub(super) enum Page {
     Agents,
     Connections,
     Folders,
+    Machines,
     Stickers,
 }
-const PAGES: [Page; 5] = [
+const PAGES: [Page; 6] = [
     Page::General,
     Page::Agents,
     Page::Connections,
     Page::Folders,
+    Page::Machines,
     Page::Stickers,
 ];
 impl Page {
@@ -26,6 +28,7 @@ impl Page {
             Self::Agents => Icon::Play,
             Self::Connections => Icon::Link,
             Self::Folders => Icon::Folder,
+            Self::Machines => Icon::Machine,
             Self::Stickers => Icon::Star,
         }
     }
@@ -62,7 +65,7 @@ pub(super) fn code(text: impl Into<gpui::SharedString>) -> Div {
 pub(super) fn remove(id: impl Into<ElementId>, label: &str) -> Control {
     icon_button(id, format!("{} {label}", strings::REMOVE), Icon::Close)
 }
-fn icon_button(
+pub(super) fn icon_button(
     id: impl Into<ElementId>,
     label: impl Into<gpui::SharedString>,
     symbol: Icon,
@@ -169,12 +172,20 @@ impl Settings {
                         .as_ref()
                         .is_some_and(|s| !matches!(s.state.as_str(), "ready" | "pulling"))
             }
+            Page::Machines => false,
             Page::Stickers => f.sticker_invalid(cx),
+        }
+    }
+    pub(super) fn pages(&self) -> &'static [Page] {
+        if self.alone() {
+            &[Page::Machines]
+        } else {
+            &PAGES
         }
     }
     fn navigation(&self, cx: &mut Context<Self>) -> Div {
         let mut nav = column().gap(units(2.)).flex_none();
-        for page in PAGES {
+        for &page in self.pages() {
             let active = self.page == page;
             let warn = self.warning(page, cx);
             let name = page.label();
@@ -226,6 +237,17 @@ impl Settings {
         } else {
             key.disabled()
         })
+    }
+    fn body(&self, pad: f32, body: Div) -> impl IntoElement + use<> {
+        column()
+            .flex_1()
+            .id(("settings-page", self.page as usize))
+            .overflow_y_scroll()
+            .track_scroll(self.scroll())
+            .px(units(pad))
+            .pt(units(10.))
+            .pb(units(18.))
+            .child(body)
     }
     fn footer(&self, cx: &mut Context<Self>) -> Div {
         let dirty = self.dirty(cx);
@@ -327,7 +349,8 @@ impl Render for Settings {
                     .overflow_y_scroll()
                     .child(self.navigation(cx)),
             )
-            .children(self.config_key(false, cx));
+            .children(self.config_key(false, cx))
+            .children(self.whose_settings());
         let dirty = self.dirty(cx);
         let mut header = row()
             .flex_none()
@@ -382,7 +405,7 @@ impl Render for Settings {
             .child(frame::header(header));
         if compact && self.picker {
             let mut list = column();
-            for page in PAGES {
+            for &page in self.pages() {
                 let key = Control::menu_icon(
                     ("settings", page as usize),
                     page.label(),
@@ -403,26 +426,20 @@ impl Render for Settings {
             }
             content = content.child(self.choices(picker, 210., list, cx));
         }
-        if self.recovery.pending.is_none() || !self.rpc.active() {
+        if self.page == Page::Machines {
+            let body = self.machines(window, cx);
+            content = content.child(self.body(pad, body));
+        } else if self.recovery.pending.is_none() || !self.rpc.active() {
             if let Some(f) = &self.form {
                 let body = match self.page {
                     Page::General => self.general(f, cx),
                     Page::Agents => self.agents(f, cx),
                     Page::Connections => self.connections(f, cx),
                     Page::Folders => self.folders(f, cx),
+                    Page::Machines => unreachable!("drawn without a form"),
                     Page::Stickers => self.stickers(f, cx),
                 };
-                content = content.child(
-                    column()
-                        .flex_1()
-                        .id(("settings-page", self.page as usize))
-                        .overflow_y_scroll()
-                        .track_scroll(self.scroll())
-                        .px(units(pad))
-                        .pt(units(10.))
-                        .pb(units(18.))
-                        .child(body),
-                );
+                content = content.child(self.body(pad, body));
             } else {
                 content = content.child(div().flex_1())
             }
@@ -460,6 +477,8 @@ impl Render for Settings {
                         action.on_activate(cx.listener(|this, event, w, cx| {
                             if ui::safe_enter(event) {
                                 this.keep_editing(w, cx);
+                            } else if let Some(machine) = this.swap.take() {
+                                this.agree_to_lose(machine, w, cx);
                             } else {
                                 w.remove_window();
                             }

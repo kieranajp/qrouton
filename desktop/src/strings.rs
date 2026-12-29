@@ -397,11 +397,12 @@ pub(crate) mod machines {
 pub(crate) mod prefs {
     pub const CHOOSE_SESSIONS: &str = "Choose sessions";
     pub const LEAVE: &str = "Leave them";
-    pub const PAGE_NAMES: [&str; 5] = [
+    pub const PAGE_NAMES: [&str; 6] = [
         "General",
         "Agents",
         "Connections",
         "Folders and search",
+        super::machines::NAME,
         "Stickers",
     ];
     pub const ATTENTION: &str = "Needs attention";

@@ -15,7 +15,7 @@ mod grid;
 pub mod input;
 pub mod link;
 pub mod machine;
-mod machines;
+pub mod machines;
 mod markdown;
 pub mod motion;
 pub mod overview;

@@ -7,9 +7,11 @@ use crate::{
     full_screen::Viewer,
     gallery::Op,
     input::{self, Key},
-    machine::Reach,
+    machine::{Machine, Reach},
+    machines::Leave,
     pane::{Drawn, Stamp},
     session::{Action, Choice, Mode, State, View, Zoom},
+    tabs::Decision,
     terminal::Target,
     text_input::{Input, Outcome},
     ui::{self, Control},
@@ -138,6 +140,7 @@ pub(crate) enum Popup {
     Link(Page, String, Option<String>),
     Image(Page, i32),
     App,
+    Host,
     Info(&'static str, String),
 }
 
@@ -179,6 +182,10 @@ pub(crate) enum Intent {
     Retry,
     Desktop(Shortcut),
     AppMenu,
+    HostMenu,
+    UseHere,
+    Machines,
+    StopSwap,
     DismissInfo,
     Documents,
 
@@ -217,7 +224,7 @@ impl Intent {
     fn opens_menu(&self) -> bool {
         matches!(
             self,
-            Self::AppMenu | Self::MoreTabs | Self::Identity | Self::Documents
+            Self::AppMenu | Self::HostMenu | Self::MoreTabs | Self::Identity | Self::Documents
         )
     }
 }
@@ -546,7 +553,12 @@ impl Workbench {
             Confirm if matches!(self.confirm.as_ref().map(|d|&d.action),Some(crate::tabs::Decision::Session(r)) if !r.ready()) => {
                 false
             }
-            Desktop(Shortcut::Settings | Shortcut::NewSession) => {
+            Desktop(Shortcut::Settings) => {
+                self.view.mode == Mode::Normal
+                    && (matches!(self.view.status, State::Connected)
+                        || self.swapping.news.idle.is_some())
+            }
+            Desktop(Shortcut::NewSession) => {
                 self.view.mode == Mode::Normal && matches!(self.view.status, State::Connected)
             }
             Retry => matches!(self.view.status, State::Error(_)),
@@ -555,6 +567,7 @@ impl Workbench {
             Desktop(Shortcut::Maximize) => self.frame.controls.maximize,
             Desktop(Shortcut::Scale(_)) => matches!(self.view.status, State::Connected),
             Desktop(_) | AppMenu | DismissInfo | Keep | Confirm => true,
+            UseHere | Machines | StopSwap => true,
             _ if !matches!(self.view.status, State::Connected) => false,
             RevealWorkspace | Session(_, crate::session_menu::Operation::ShowFiles)
                 if self.view.machine.here().is_none() =>
@@ -966,18 +979,20 @@ impl Workbench {
         }
         if let Some(dialog) = &self.confirm {
             if matches!(intent, Intent::Keep) {
-                self.confirm = None;
+                self.drop_confirm(cx);
             } else if matches!(intent, Intent::Confirm) && dialog.valid(self, cx) {
-                use crate::tabs::Decision;
                 match self.confirm.take().unwrap().action {
                     Decision::Session(req) => self.apply_session(req, cx),
                     Decision::Stop { id, .. } => self.dispatch(Action::Close(id), cx),
                     Decision::Send { id, target, .. } => {
                         self.submit(&id, crate::session::Review::Send(target), cx)
                     }
-                    Decision::Discard { .. } if !self.settings_can_close(cx) => (),
-                    Decision::Discard { quit: true } => cx.quit(),
-                    Decision::Discard { quit: false } => window.remove_window(),
+                    Decision::Discard {
+                        leave: Leave::Swap(machine),
+                    } => self.agree_to_lose(machine, window, cx),
+                    Decision::Discard { .. } if !self.settings_can_close(None, cx) => (),
+                    Decision::Discard { leave: Leave::Quit } => cx.quit(),
+                    Decision::Discard { .. } => window.remove_window(),
                 }
             }
             cx.notify();
@@ -1008,6 +1023,11 @@ impl Workbench {
             Switch => self.open_switcher(cx),
             Choose(slug) => self.choose(slug, cx),
             Retry => {
+                // Nothing in this pane could show a question.
+                let _ = self
+                    .commands
+                    .link
+                    .send(crate::link::Order::Try { ask: false });
                 self.commands
                     .choices
                     .send_replace(Choice::next(&mut self.view, None));
@@ -1016,7 +1036,7 @@ impl Workbench {
             Desktop(command) => {
                 self.popup = None;
                 match command {
-                    Shortcut::Settings => self.open_settings(window, cx),
+                    Shortcut::Settings => self.open_settings(false, window, cx),
                     Shortcut::NewSession => self.new_session(String::new(), cx),
                     Shortcut::Scale(zoom) => self.dispatch(Action::Zoom(zoom), cx),
                     Shortcut::FullScreen if window.window_controls().fullscreen => {
@@ -1034,6 +1054,16 @@ impl Workbench {
                 }
             }
             AppMenu => self.popup = Some(Popup::App),
+            HostMenu => self.popup = Some(Popup::Host),
+            UseHere => {
+                self.popup = None;
+                self.change_machine(Machine::default(), false, window, cx);
+            }
+            Machines => {
+                self.popup = None;
+                self.open_settings(true, window, cx);
+            }
+            StopSwap => self.commands.machines.order(crate::machines::Order::Cancel),
             Documents => {
                 self.open_list(
                     Popup::Docs(None),

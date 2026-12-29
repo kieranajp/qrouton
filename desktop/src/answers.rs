@@ -95,6 +95,26 @@ impl Notice {
     }
 }
 
+#[cfg(test)]
+impl Answers {
+    /// With one answer that nobody has saved.
+    pub(crate) fn unsaved() -> Self {
+        let draft = Draft {
+            title: String::new(),
+            answer: Answer::default(),
+            hash: String::new(),
+            instance: String::new(),
+            option: None,
+            queued: None,
+            failed: true,
+        };
+        Self {
+            drafts: [("Q1".into(), draft)].into(),
+            ..Default::default()
+        }
+    }
+}
+
 impl Answers {
     pub(crate) fn initial_tasks(&mut self, a: &Artifact) {
         self.initial.get_or_insert_with(|| tasks(a));

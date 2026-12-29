@@ -6,6 +6,7 @@ use crate::{
     gallery::{self, Gallery},
     grid::Grids,
     input::{Composition, Mouse},
+    machines::Leave,
     overview::{self, Panel},
     pane::{Controls, Draws, LinkTargets, Sink, Stamp},
     session::{Action, Choice, ChoiceResult, Commands, Mode, State, View},
@@ -111,6 +112,7 @@ pub struct Workbench {
     pub(crate) docs_key: ui::MenuKey,
     pub(crate) title_key: ui::MenuKey,
     pub(crate) app_key: ui::MenuKey,
+    pub(crate) host_key: ui::MenuKey,
     pub(crate) more_key: ui::MenuKey,
     pub(crate) strip_scroll: ScrollHandle,
     pub(crate) menu_search: Option<(gpui::Entity<ui::Input>, gpui::Subscription)>,
@@ -118,6 +120,7 @@ pub struct Workbench {
     pub(crate) menu_point: Option<Point<Pixels>>,
     pub(crate) overview: gpui::Entity<Panel>,
     pub(crate) strip: crate::tabs::Strip,
+    pub(crate) swapping: crate::machines::Swapping,
 }
 
 impl Workbench {
@@ -270,6 +273,7 @@ impl Workbench {
             docs_key: Default::default(),
             title_key: Default::default(),
             app_key: Default::default(),
+            host_key: Default::default(),
             more_key: Default::default(),
             strip_scroll: Default::default(),
             menu_search: None,
@@ -277,7 +281,9 @@ impl Workbench {
             menu_point: None,
             overview,
             strip: Default::default(),
+            swapping: Default::default(),
         };
+        this.watch_machines(window, cx);
         this.receive(view, cx);
         this.push(false, cx);
         this
@@ -288,28 +294,7 @@ impl Workbench {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> bool {
-        if self.presenting() && self.form_open() {
-            // The form behind the talk may have something to ask.
-            self.stop_presenting(window, cx);
-        }
-        if self.confirm.is_some()
-            || !self.settings_can_close(cx)
-            || !self.assembly_can_close(quit, window, cx)
-        {
-            return false;
-        }
-        if !self
-            .answers
-            .values()
-            .any(|a| !a.drafts.is_empty() || a.pending())
-        {
-            return true;
-        }
-        self.confirm_action(crate::tabs::Decision::Discard { quit }, cx);
-        let dialog = self.confirm.as_mut().unwrap();
-        dialog.origin = window.focused(cx).filter(|handle| handle != &self.focus);
-        dialog.keep.focus(window, cx);
-        false
+        self.may_leave(if quit { Leave::Quit } else { Leave::Close }, window, cx)
     }
     pub(crate) fn receive(&mut self, next: Arc<View>, cx: &mut Context<Self>) {
         if !self.view.accepts(&next) {
@@ -355,6 +340,7 @@ impl Workbench {
                     | Popup::Tab(_)
                     | Popup::Link(..)
                     | Popup::Image(..)
+                    | Popup::Host
             )
         ) && (!connected || self.view.selection != next.selection)
         {
@@ -487,13 +473,12 @@ impl Workbench {
                 self.warning = Some(format!("Couldn’t open {name}. {reason}"));
             }
         }
-        let open = |id: &String| self.view.surfaces.tabs.iter().any(|t| &t.id == id);
         if self
             .confirm
             .as_ref()
             .is_some_and(|confirm| changed || !confirm.valid(self, cx))
         {
-            self.confirm = None;
+            self.drop_confirm(cx);
         }
         if let Some(Popup::Session(slug, _)) = &self.popup
             && !self
@@ -505,6 +490,7 @@ impl Workbench {
         {
             self.popup = None;
         }
+        let open = |id: &String| self.view.surfaces.tabs.iter().any(|t| &t.id == id);
         if let Some(Popup::Tab(id)) = &self.popup
             && !open(id)
         {
@@ -742,7 +728,7 @@ impl Workbench {
     }
     fn replace_editor(&mut self, editor: Editor, cx: &mut Context<Self>) {
         self.popup = None;
-        self.confirm = None;
+        self.drop_confirm(cx);
         if let Some(id) = self.editor.finding() {
             self.reader
                 .update(cx, |pane, cx| pane.change(cx, |ws| ws.find(id, "", 0)));
@@ -974,7 +960,7 @@ impl Workbench {
                 ),
             );
         let compact = !self.viewport().resizable_rail() || width < 440.;
-        let machine = self.host_label(compact);
+        let machine = self.host_menu(compact, cx);
         let documents = self.bind(
             Control::dropdown("documents", "Documents", c.documents.len(), compact)
                 .latched(matches!(self.popup, Some(Popup::Docs(_))))
@@ -1376,12 +1362,10 @@ impl Render for Workbench {
                         cx,
                     ))
             }
-            State::Connected
-                if self.view.chrome.slug.is_empty() && self.view.mode == Mode::Normal =>
-            {
+            _ if self.view.chrome.slug.is_empty() && self.view.mode == Mode::Normal => {
                 detail = detail.child(self.dashboard(window, cx))
             }
-            State::Connected if self.view.chrome.slug.is_empty() => {
+            _ if self.view.chrome.slug.is_empty() => {
                 detail = detail
                     .bg(rgb(PANEL))
                     .p_6()
@@ -1402,7 +1386,7 @@ impl Render for Workbench {
                         ),
                     )
             }
-            State::Connected => detail = detail.child(self.session(window, cx)),
+            _ => detail = detail.child(self.session(window, cx)),
         }
         if self.separate_frame() {
             root = root.child(crate::frame::header(
@@ -1478,6 +1462,7 @@ impl Render for Workbench {
         if !self.composition.marked.is_empty() {
             root = root.child(div().px_3().child(self.composition.marked.clone()));
         }
+        root = root.children(self.swap_notice(cx));
         root.children(self.frame.edges())
             .children(
                 self.reader

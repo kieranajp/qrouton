@@ -1,0 +1,709 @@
+use super::*;
+use crate::{
+    link::tests::scripted,
+    session::{self, Endpoint, Mode, State, View},
+    settings::Settings,
+    window::Workbench,
+};
+use gpui::{Entity, TestAppContext, VisualTestContext};
+use std::{
+    sync::Arc,
+    time::{Duration, Instant},
+};
+
+const ASK: &str = r#"take() { read -r line && echo "$line" >> "$0.sent"; }
+ask() { say "{\"format\":1,\"kind\":\"question\",\"id\":$1,\"question\":\"$2\"}"; }
+up() { say "{\"format\":1,\"kind\":\"state\",\"state\":\"up\",\"socket\":\"${0%/*}/link-1-cd.grpc\",\"tried\":true}"; }
+stopped() { say "{\"format\":1,\"kind\":\"state\",\"state\":\"stopped\",\"tried\":true,$1}"; }
+hold() { cat > /dev/null; echo gone >> "$0.gone"; }
+"#;
+
+const TRUST: &str = "The authenticity of host 'forge' can't be established. Are you sure you want to continue connecting (yes/no/[fingerprint])? ";
+const PASSWORD: &str = "me@forge's password: ";
+
+/// A window with a qrouton beside it that does what a script says. Its own daemon and
+/// link are only what the test sends it.
+struct Rig {
+    dir: tempfile::TempDir,
+    _runtime: tokio::runtime::Runtime,
+    /// What the window's real link says, which the test passes on when it wants to.
+    real: watch::Receiver<Arc<View>>,
+    root: Entity<Workbench>,
+    views: watch::Sender<Arc<View>>,
+}
+
+/// forge is the script of its connect, and opens that of a launcher.
+fn rig<'a>(
+    host: Option<&str>,
+    forge: &str,
+    opens: &str,
+    cx: &'a mut TestAppContext,
+) -> (Rig, &'a mut VisualTestContext) {
+    let dir = tempfile::tempdir().unwrap();
+    let launcher = scripted(
+        dir.path(),
+        &format!(
+            r#"{ASK}
+case "$1 $4" in
+"connect forge")
+{forge}
+hold ;;
+"connect studio") while read -r line; do
+  echo "$line" >> "$0.own"
+  case "$line" in *'"ask":true'*) ask 4 "{PASSWORD}" ;; esac
+done; echo gone >> "$0.own" ;;
+internal*)
+  case "$3" in --forget=*) grep -vx "${{3#--forget=}}" "$0.hosts" > "$0.next"; mv "$0.next" "$0.hosts" ;; esac
+  awk 'BEGIN {{ printf "[" }} {{ printf "%s\"%s\"", (NR > 1 ? "," : ""), $0 }} END {{ print "]" }}' "$0.hosts" ;;
+--desktop*) echo "$*" >> "$0.opened"
+{opens} ;;
+esac"#
+        ),
+    );
+    std::fs::write(dir.path().join("qrouton.hosts"), "forge\nstudio\n").unwrap();
+    let socket = dir.path().join("link-1-ab.grpc");
+    let endpoint = match host {
+        Some(host) => Endpoint::linked(&socket, host, launcher, None),
+        None => Endpoint::published(socket, launcher, None),
+    };
+    let runtime = tokio::runtime::Runtime::new().unwrap();
+    // Its own worker ends if nobody wants its views.
+    let (commands, real, task) = session::channels(endpoint, Mode::Normal);
+    runtime.spawn(task);
+    let machine = host.map_or_else(Machine::default, Machine::away);
+    let rpc = Rpc::away(&runtime, machine.clone());
+    let pane =
+        crate::terminal::Terminal::new("agent".into(), "one".into(), Default::default()).pane;
+    let mut view = View {
+        status: State::Connected,
+        instance: "daemon".into(),
+        epoch: 1,
+        active: pane.target.id.clone(),
+        panes: vec![pane],
+        rpc: Some(rpc),
+        machine,
+        ..Default::default()
+    };
+    view.chrome.slug = "first".into();
+    view.chrome.terminal = view.active.clone();
+    let (views, updates) = watch::channel(Arc::new(view));
+    let (root, cx) = cx.add_window_view(|window, cx| Workbench::new(commands, updates, window, cx));
+    cx.simulate_accessibility_activation();
+    // The worker wakes the window from threads of its own.
+    cx.executor().allow_parking();
+    let rig = Rig {
+        dir,
+        _runtime: runtime,
+        real: real,
+        root,
+        views,
+    };
+    rig.until(cx, "the worker", |rig, cx| {
+        rig.root
+            .read_with(cx, |w, _| w.swapping.news.idle.is_some())
+    });
+    (rig, cx)
+}
+
+impl Rig {
+    fn read(&self, name: &str) -> String {
+        std::fs::read_to_string(self.dir.path().join(format!("qrouton.{name}"))).unwrap_or_default()
+    }
+
+    fn write(&self, name: &str) {
+        std::fs::write(self.dir.path().join(format!("qrouton.{name}")), "").unwrap();
+    }
+
+    fn until(
+        &self,
+        cx: &mut VisualTestContext,
+        what: &str,
+        mut done: impl FnMut(&Self, &mut VisualTestContext) -> bool,
+    ) {
+        let limit = Instant::now() + Duration::from_secs(10);
+        loop {
+            cx.run_until_parked();
+            if done(self, cx) {
+                return;
+            }
+            if Instant::now() > limit {
+                let step = self.step(cx);
+                panic!("still waiting for {what} at {step:?}");
+            }
+            std::thread::sleep(Duration::from_millis(5));
+        }
+    }
+
+    fn step(&self, cx: &mut VisualTestContext) -> Option<Step> {
+        let attempt = |w: &Workbench| w.swapping.news.attempt.clone();
+        self.root
+            .read_with(cx, |w, _| attempt(w))
+            .map(|attempt| attempt.step)
+    }
+
+    fn reaches(&self, cx: &mut VisualTestContext, step: impl Fn(&Step) -> bool) {
+        self.until(cx, "the next step", |rig, cx| {
+            rig.step(cx).is_some_and(|now| step(&now))
+        });
+    }
+
+    fn send(&self, change: impl FnOnce(&mut View)) {
+        self.views.send_modify(|view| change(Arc::make_mut(view)));
+    }
+
+    /// Settings on its Machines pane, with the hosts it lists.
+    fn settings(&self, cx: &mut VisualTestContext) -> (Entity<Settings>, VisualTestContext) {
+        self.root
+            .update_in(cx, |w, window, cx| w.open_settings(true, window, cx));
+        cx.run_until_parked();
+        let handle = self.root.read_with(cx, |w, _| w.settings.unwrap());
+        let settings = handle.root(cx).unwrap();
+        let mut own = VisualTestContext::from_window(handle.into(), cx);
+        own.simulate_accessibility_activation();
+        let mut hosts = self.read("hosts");
+        hosts.truncate(hosts.trim_end().len());
+        self.until(&mut own, "the hosts", |rig, cx| {
+            let listed = rig
+                .root
+                .read_with(cx, |w, _| w.swapping.news.hosts.join("\n"));
+            listed == hosts
+        });
+        (settings, own)
+    }
+
+    /// What the window must keep through any swap that does not happen.
+    fn kept(&self, cx: &mut VisualTestContext) -> (String, u64, crate::terminal::Target, bool) {
+        self.root.read_with(cx, |w, _| {
+            (
+                w.view.chrome.slug.clone(),
+                w.view.epoch,
+                w.view.current().unwrap().target.clone(),
+                w.view.rpc.as_ref().unwrap().active(),
+            )
+        })
+    }
+}
+
+fn tree(cx: &mut VisualTestContext) -> String {
+    cx.update(|window, cx| {
+        window.draw(cx).clear(cx);
+        window.debug_a11y_tree_json().unwrap()
+    })
+}
+
+fn focused(cx: &mut VisualTestContext) -> String {
+    let tree: serde_json::Value = serde_json::from_str(&tree(cx)).unwrap();
+    let node = &tree["nodes"][tree["gpui_focus"].as_str().unwrap()]["aria"];
+    node["label"].as_str().unwrap_or_default().to_owned()
+}
+
+fn shown(cx: &mut VisualTestContext, id: &'static str) -> bool {
+    tree(cx);
+    cx.debug_bounds(id).is_some()
+}
+
+fn click(cx: &mut VisualTestContext, id: &'static str) {
+    assert!(shown(cx, id), "{id} is not there");
+    let at = cx.debug_bounds(id).unwrap().center();
+    cx.simulate_click(at, Default::default());
+    cx.run_until_parked();
+}
+
+fn press(cx: &mut VisualTestContext, key: &'static str) {
+    cx.simulate_keystrokes(key);
+    cx.simulate_event(gpui::KeyUpEvent {
+        keystroke: gpui::Keystroke::parse(key).unwrap(),
+    });
+}
+
+fn mod_key(key: &str) -> String {
+    let held = if cfg!(target_os = "macos") {
+        "cmd"
+    } else {
+        "ctrl"
+    };
+    format!("{held}-{key}")
+}
+
+// Catches a window that leaves before the next one is up, lets go of the host first,
+// trusts a host on Enter, or shows an answer to anything but ssh.
+#[gpui::test]
+fn the_picker_asks_and_swaps_once_the_new_window_is_up(cx: &mut TestAppContext) {
+    let script = format!("take; ask 1 \"{TRUST}\"; take; ask 2 \"{PASSWORD}\"; take; up");
+    let opens = r#"while [ ! -e "$0.ready" ]; do sleep 0.02; done"#;
+    let (rig, cx) = rig(None, &script, opens, cx);
+    let kept = rig.kept(cx);
+    let (settings, mut own) = rig.settings(cx);
+    let own = &mut own;
+    click(own, "connect-1");
+    rig.reaches(own, |step| matches!(step, Step::Asked(q) if q.id == 1));
+    let words = tree(own);
+    assert!(words.contains("hasn’t connected to forge before") && words.contains("(yes/no/"));
+    assert!(!shown(own, "secret"));
+    assert_eq!(focused(own), strings::CANCEL);
+    click(own, "trust");
+    rig.reaches(own, |step| matches!(step, Step::Asked(q) if q.id == 2));
+    assert!(!shown(own, "trust"));
+    assert!(tree(own).contains("me@forge's password:"));
+    assert_eq!(focused(own), strings::machines::ANSWER);
+
+    own.write_to_clipboard(gpui::ClipboardItem::new_string("before".into()));
+    own.simulate_input("sesame");
+    let debug = rig.root.read_with(own, |w, _| {
+        format!("{:?} {:?}", w.swapping.news.attempt, w.view.link)
+    });
+    assert!(debug.contains("password") && !debug.contains("sesame"));
+    for keys in [mod_key("a"), mod_key("c"), mod_key("x")] {
+        own.simulate_keystrokes(&keys);
+    }
+    assert_eq!(
+        own.read_from_clipboard().and_then(|c| c.text()).as_deref(),
+        Some("before")
+    );
+    let words = tree(own);
+    assert!(!words.contains("sesame") && !words.contains("••"));
+    own.simulate_keystrokes(&mod_key("z"));
+    press(own, "enter");
+    rig.reaches(own, |step| *step == Step::Opening);
+    assert!(settings.read_with(own, |s, _| s.prompt.is_none()));
+    let sent: Vec<serde_json::Value> = rig
+        .read("sent")
+        .lines()
+        .map(|line| serde_json::from_str(line).unwrap())
+        .collect();
+    assert_eq!(sent[0]["ask"], true);
+    assert_eq!(
+        (&sent[1]["id"], &sent[1]["text"]),
+        (&1.into(), &"yes".into())
+    );
+    assert_eq!(
+        (&sent[2]["id"], &sent[2]["text"]),
+        (&2.into(), &"sesame".into())
+    );
+
+    assert!(shown(own, "cancel-connect"));
+    assert_eq!(rig.kept(cx), kept);
+    rig.write("ready");
+    rig.reaches(own, |step| *step == Step::Opened);
+    assert_eq!(rig.read("opened"), "--desktop gpui --host=forge\n");
+    assert!(tree(own).contains("This window closes and forge’s takes its place."));
+    assert_eq!(rig.read("gone"), "", "it let go of forge too soon");
+    let main = cx.windows().len();
+    own.executor().advance_clock(swap::FAREWELL);
+    own.run_until_parked();
+    assert_eq!(cx.windows().len(), main - 1);
+}
+
+// Catches a cancel that leaves the sign-in, the launcher or its window behind, or
+// that costs the user the window they are in.
+#[gpui::test]
+fn a_cancel_at_any_step_ends_only_the_attempt(cx: &mut TestAppContext) {
+    let asks = format!("take; ask 1 \"{PASSWORD}\"");
+    let opens = r#"trap 'echo stopped >> "$0.stopped"; exit 1' TERM; while :; do sleep 0.02; done"#;
+    for (script, busy) in [("take", true), (&asks, false), ("take; up", true)] {
+        let (rig, cx) = rig(Some("studio"), script, opens, cx);
+        let kept = rig.kept(cx);
+        let (_settings, mut own) = rig.settings(cx);
+        let own = &mut own;
+        click(own, "connect-1");
+        let opening = script.ends_with("up");
+        rig.reaches(own, |step| match step {
+            Step::Asked(_) => !busy,
+            Step::Opening => opening,
+            Step::Connecting => busy && !opening,
+            _ => false,
+        });
+        rig.until(own, "the script", |rig, _| {
+            !rig.read("sent").is_empty() && (!opening || !rig.read("opened").is_empty())
+        });
+        click(
+            own,
+            if busy {
+                "cancel-connect"
+            } else {
+                "cancel-answer"
+            },
+        );
+        rig.until(own, "the end of the attempt", |rig, cx| {
+            rig.step(cx).is_none() && rig.read("gone") == "gone\n"
+        });
+        if opening {
+            rig.until(own, "the launcher to stop", |rig, _| {
+                rig.read("stopped") == "stopped\n"
+            });
+        }
+        assert!(shown(own, "connect-1"));
+        assert_eq!(rig.kept(cx), kept);
+        assert!(!rig.read("own").contains("cancel") && !rig.read("own").contains("gone"));
+    }
+}
+
+// Catches a sign-in or a launcher that goes on after the window that asked for it.
+#[gpui::test]
+fn closing_settings_ends_an_attempt_that_only_it_shows(cx: &mut TestAppContext) {
+    let (rig, cx) = rig(None, "take", "", cx);
+    let (settings, mut own) = rig.settings(cx);
+    click(&mut own, "connect-1");
+    rig.until(&mut own, "the script", |rig, _| {
+        !rig.read("sent").is_empty()
+    });
+    drop(settings);
+    own.update(|window, _| window.remove_window());
+    rig.until(cx, "the end of the attempt", |rig, cx| {
+        rig.step(cx).is_none() && rig.read("gone") == "gone\n"
+    });
+}
+
+// Catches a failure without its reason or far from the keyboard, one that changes
+// ssh's words, and a launcher whose failure costs the window or goes unsaid.
+#[gpui::test]
+fn a_failure_stays_in_its_row_with_ssh_words_unchanged(cx: &mut TestAppContext) {
+    use strings::machines as said;
+    let ssh = "ssh: connect to host forge port 22: No route to host";
+    let version = said::builds("forge", "0.20.1", session::DESKTOP.build);
+    let cases = [
+        (
+            r#""reason":"refused","text":"me@forge: Permission denied (publickey)."#,
+            said::refused("forge"),
+            vec!["me@forge: Permission denied (publickey)."],
+        ),
+        (
+            r#""reason":"unreachable","text":"ssh: connect to host forge port 22: No route to host"#,
+            said::unreachable("forge"),
+            vec![ssh],
+        ),
+        (
+            r#""reason":"host_key","text":"@@@ REMOTE HOST IDENTIFICATION HAS CHANGED! @@@"#,
+            said::host_key("forge"),
+            vec!["@@@ REMOTE HOST IDENTIFICATION HAS CHANGED! @@@"],
+        ),
+        (
+            r#""reason":"no_daemon","own":true,"text":"the host has no daemon running"#,
+            said::not_running("forge"),
+            vec![said::RUN_THERE, said::POSSESS],
+        ),
+        (
+            r#""reason":"version","own":true,"build":"0.20.1","text":"protocol 1"#,
+            said::version("forge"),
+            vec![&version],
+        ),
+        (
+            r#""reason":"version","own":true,"text":"it speaks protocol 1"#,
+            said::version("forge"),
+            vec!["it speaks protocol 1"],
+        ),
+    ];
+    for (state, headline, words) in cases {
+        let script = format!("take; stopped '{state}\"'; take; stopped '\"text\":\"again\"'");
+        let (rig, cx) = rig(None, &script, "", cx);
+        let kept = rig.kept(cx);
+        let (_settings, mut own) = rig.settings(cx);
+        let own = &mut own;
+        click(own, "connect-1");
+        rig.reaches(own, |step| matches!(step, Step::Failed(_)));
+        let tree = serde_json::from_str::<serde_json::Value>(&tree(own)).unwrap();
+        let texts = strings_in(&tree);
+        for want in words.iter().copied().chain([headline.as_str()]) {
+            assert!(
+                texts.iter().any(|text| text == want),
+                "{want} is not in {texts:?}"
+            );
+        }
+        assert_eq!(focused(own), strings::TRY_AGAIN);
+        assert!(!shown(own, "trust"));
+        assert_eq!(shown(own, "copy-possess"), state.contains("no_daemon"));
+        click(own, "try-again");
+        rig.until(own, "a second attempt", |rig, _| {
+            rig.read("sent").lines().count() == 2
+        });
+        rig.reaches(own, |step| matches!(step, Step::Failed(_)));
+        click(own, "close-failure");
+        rig.until(own, "the row to close", |rig, cx| rig.step(cx).is_none());
+        assert_eq!(rig.kept(cx), kept);
+    }
+
+    let opens = "echo 'qrouton: the window said no' >&2; exit 1";
+    let (rig, cx) = rig(None, "take; up", opens, cx);
+    let kept = rig.kept(cx);
+    let (_settings, mut own) = rig.settings(cx);
+    let own = &mut own;
+    click(own, "connect-1");
+    rig.reaches(own, |step| matches!(step, Step::Failed(_)));
+    let words = tree(own);
+    assert!(words.contains(&said::no_window("forge")) && words.contains("the window said no"));
+    rig.until(own, "the hold to end", |rig, _| {
+        rig.read("gone") == "gone\n"
+    });
+    assert_eq!(rig.kept(cx), kept);
+}
+
+fn strings_in(value: &serde_json::Value) -> Vec<String> {
+    match value {
+        serde_json::Value::String(text) => vec![text.clone()],
+        serde_json::Value::Array(all) => all.iter().flat_map(strings_in).collect(),
+        serde_json::Value::Object(all) => all.values().flat_map(strings_in).collect(),
+        _ => Vec::new(),
+    }
+}
+
+/// Settings with an edit that nobody has saved.
+fn edit(settings: &Entity<Settings>, cx: &mut VisualTestContext) {
+    settings.update(cx, |s, cx| s.edit_for_test(cx));
+    cx.run_until_parked();
+}
+
+// Catches a swap that loses a Settings edit, whether it was there before the sign-in
+// or typed during it, and one that goes ahead after the user kept the edit.
+#[gpui::test]
+fn unsaved_settings_stop_a_swap_until_they_are_given_up(cx: &mut TestAppContext) {
+    let script = r#"take; while [ ! -e "$0.go" ]; do sleep 0.02; done; up"#;
+    let opens = r#"while [ ! -e "$0.ready" ]; do sleep 0.02; done"#;
+    let (rig, cx) = rig(None, script, opens, cx);
+    let (settings, mut own) = rig.settings(cx);
+    let own = &mut own;
+    edit(&settings, own);
+    click(own, "connect-1");
+    assert!(shown(own, "discard-settings"));
+    click(own, "keep");
+    assert_eq!((rig.step(own), rig.read("sent")), (None, String::new()));
+    assert!(settings.read_with(own, |s, cx| s.dirty_for_test(cx)));
+
+    click(own, "connect-1");
+    click(own, "discard-settings");
+    rig.reaches(own, |step| *step == Step::Connecting);
+    assert!(settings.read_with(own, |s, cx| s.dirty_for_test(cx)));
+    settings.update(own, |s, cx| s.edit_more_for_test(cx));
+    rig.write("go");
+    rig.reaches(own, |step| *step == Step::Ready);
+    assert!(shown(own, "discard-settings"));
+    assert_eq!(rig.read("opened"), "");
+    click(own, "keep");
+    rig.until(own, "the end of the attempt", |rig, cx| {
+        rig.step(cx).is_none() && rig.read("gone") == "gone\n"
+    });
+    assert!(settings.read_with(own, |s, cx| s.dirty_for_test(cx)));
+
+    click(own, "connect-1");
+    click(own, "discard-settings");
+    rig.reaches(own, |step| *step == Step::Opening);
+    rig.until(own, "the launcher", |rig, _| !rig.read("opened").is_empty());
+
+    // Another edit while the window opens, which must not leave the swap stuck.
+    settings.update(own, |s, cx| s.edit_for_test(cx));
+    rig.write("ready");
+    rig.reaches(own, |step| *step == Step::Opened);
+    own.executor().advance_clock(swap::FAREWELL);
+    let windows = own.windows().len();
+    assert!(shown(own, "discard-settings"));
+    click(own, "discard-settings");
+    assert_eq!(own.windows().len(), windows - 1);
+}
+
+// Catches a swap left waiting for ever because the question it waited on was taken
+// away, as a tab opened by an agent does.
+#[gpui::test]
+fn a_swap_ends_when_its_question_goes(cx: &mut TestAppContext) {
+    let script = r#"take; while [ ! -e "$0.go" ]; do sleep 0.02; done; up"#;
+    let (rig, cx) = rig(None, script, "", cx);
+    let (_settings, mut own) = rig.settings(cx);
+    click(&mut own, "connect-1");
+    rig.reaches(cx, |step| *step == Step::Connecting);
+    draft(&rig, cx, "one");
+    rig.write("go");
+    rig.reaches(cx, |step| *step == Step::Ready);
+    assert!(shown(cx, "discard"));
+    rig.send(|view| {
+        view.surfaces.tabs.push(qrouton_rpc::v1::Tab {
+            id: "new".into(),
+            kind: "overview".into(),
+            ..Default::default()
+        });
+        view.surfaces.selected = "new".into();
+    });
+    rig.until(cx, "the end of the attempt", |rig, cx| {
+        rig.step(cx).is_none() && rig.read("gone") == "gone\n"
+    });
+    assert_eq!(rig.read("opened"), "");
+}
+
+// Catches part of an answer that stays in memory because ssh stopped waiting while
+// another page was open.
+#[gpui::test]
+fn a_withdrawn_question_takes_the_answer_from_any_page(cx: &mut TestAppContext) {
+    let script = format!(
+        r#"take; ask 1 "{PASSWORD}"; while [ ! -e "$0.go" ]; do sleep 0.02; done; stopped '"text":"slow"'"#
+    );
+    let (rig, cx) = rig(None, &script, "", cx);
+    let (settings, mut own) = rig.settings(cx);
+    let own = &mut own;
+    click(own, "connect-1");
+    rig.reaches(own, |step| matches!(step, Step::Asked(_)));
+    tree(own);
+    own.simulate_input("ses");
+    settings.update(own, |s, cx| s.leave_for_test(cx));
+    tree(own);
+    assert!(settings.read_with(own, |s, _| s.prompt.is_some()));
+    rig.write("go");
+    rig.reaches(own, |step| matches!(step, Step::Failed(_)));
+    assert!(settings.read_with(own, |s, _| s.prompt.is_none()));
+}
+
+fn draft(rig: &Rig, cx: &mut VisualTestContext, name: &str) {
+    rig.root.update(cx, |w, _| {
+        let unsaved = crate::answers::Answers::unsaved();
+        w.answers
+            .insert(("first".into(), name.into()), Arc::new(unsaved));
+    });
+}
+
+// Catches a swap that loses an answer nobody has saved, one that takes agreement to
+// lose a draft as agreement to lose a later one, and a window that cannot be left.
+#[gpui::test]
+fn unsaved_answers_stop_a_swap_until_they_are_given_up(cx: &mut TestAppContext) {
+    let opens = r#"while [ ! -e "$0.ready" ]; do sleep 0.02; done"#;
+    let (rig, cx) = rig(Some("studio"), "take; up", opens, cx);
+    draft(&rig, cx, "one");
+    let (_settings, mut own) = rig.settings(cx);
+    click(&mut own, "connect-1");
+    assert_eq!((rig.step(cx), rig.read("sent")), (None, String::new()));
+    assert_eq!(focused(cx), strings::KEEP_EDITING);
+    press(cx, "enter");
+    assert!(!shown(cx, "discard"));
+    assert_eq!((rig.step(cx), rig.read("sent")), (None, String::new()));
+
+    click(&mut own, "connect-1");
+    click(cx, "discard");
+    rig.reaches(cx, |step| *step == Step::Opening);
+    // The same answer, edited since the user agreed to lose it.
+    draft(&rig, cx, "one");
+    rig.write("ready");
+    rig.reaches(cx, |step| *step == Step::Opened);
+    let windows = cx.windows().len();
+    cx.executor().advance_clock(swap::FAREWELL);
+    assert!(shown(cx, "discard"));
+    click(cx, "keep");
+    rig.until(cx, "the end of the attempt", |rig, cx| {
+        rig.step(cx).is_none()
+    });
+    assert_eq!(cx.windows().len(), windows);
+    assert_eq!(rig.root.read_with(cx, |w, _| w.answers.len()), 1);
+}
+
+// Catches a half-made session lost without a word, and one under the card that keeps
+// the user in a window that has lost its host.
+#[gpui::test]
+fn an_unfinished_session_is_not_lost_in_silence(cx: &mut TestAppContext) {
+    let (rig, cx) = rig(Some("studio"), "", "sleep 60", cx);
+    rig.root
+        .update(cx, |w, cx| w.new_session(String::new(), cx));
+    rig.root.update_in(cx, |w, window, cx| {
+        w.change_machine(Machine::default(), false, window, cx);
+        assert_eq!(
+            w.warning.as_deref(),
+            Some(strings::machines::FINISH_SESSION)
+        );
+    });
+}
+
+// Catches a host that cannot be reached because its row has gone, or a forgotten one
+// that stays, and a typed name that loses its case or keeps its spaces.
+#[gpui::test]
+fn hosts_can_be_forgotten_and_typed(cx: &mut TestAppContext) {
+    let (rig, cx) = rig(
+        None,
+        "take; stopped '\"reason\":\"refused\",\"text\":\"no\"'",
+        "",
+        cx,
+    );
+    let (settings, mut own) = rig.settings(cx);
+    let own = &mut own;
+    let names = tree(own);
+    for name in [
+        "Connect to forge",
+        "Connect to studio",
+        "Forget forge",
+        "This window",
+    ] {
+        assert!(names.contains(name), "{name}");
+    }
+    click(own, "forget-1");
+    rig.until(own, "forge to go", |rig, _| rig.read("hosts") == "studio\n");
+    rig.until(own, "its row to go", |_, cx| {
+        !tree(cx).contains("Forget forge")
+    });
+    let field = settings.read_with(own, |s, cx| s.another_for_test().read(cx).focus.clone());
+    own.update(|window, cx| field.focus(window, cx));
+    own.simulate_input("  forge ");
+    press(own, "enter");
+    rig.reaches(own, |step| matches!(step, Step::Failed(_)));
+    let words = tree(own);
+    assert!(words.contains("forge turned down the sign-in"));
+    click(own, "close-failure");
+    rig.until(own, "its row to go", |_, cx| {
+        !tree(cx).contains("forge turned down the sign-in")
+    });
+}
+
+fn drop_link(rig: &Rig) {
+    rig.send(|view| {
+        view.status = State::Error("gone".into());
+        view.rpc = None;
+        view.active.clear();
+        view.panes.clear();
+    });
+}
+
+// Catches a card that cannot lead anywhere, because Settings wants a daemon, and
+// Settings that never fills once there is one.
+#[gpui::test]
+fn machines_opens_without_a_daemon_and_the_rest_follows(cx: &mut TestAppContext) {
+    let (rig, cx) = rig(Some("studio"), "take", "", cx);
+    let live = rig.views.borrow().clone();
+    drop_link(&rig);
+    cx.run_until_parked();
+    let (settings, mut own) = rig.settings(cx);
+    let own = &mut own;
+    let words = tree(own);
+    assert!(words.contains("Connect to forge") && words.contains("This window"));
+    let pages = settings.read_with(own, |s, _| s.pages_for_test());
+    assert_eq!(pages, [strings::machines::NAME]);
+    click(own, "connect-1");
+    rig.until(own, "the attempt", |rig, _| !rig.read("sent").is_empty());
+    rig.views.send_replace(live);
+    rig.until(own, "the other pages", |_, cx| {
+        settings.read_with(cx, |s, _| s.pages_for_test().len()) == 6
+    });
+    assert!(shown(own, "whose-settings") && !shown(own, "open-config"));
+    assert_eq!(rig.step(own), Some(Step::Connecting));
+}
+
+// Catches a way back that needs the lost host, one that signs in to it, and a local
+// window that fails to open and takes the remote one with it.
+#[gpui::test]
+fn use_this_computer_opens_a_local_window_and_nothing_else(cx: &mut TestAppContext) {
+    let opens = r#"if [ -e "$0.works" ]; then exit 0; fi; echo 'no daemon' >&2; exit 1"#;
+    let (rig, cx) = rig(Some("studio"), "", opens, cx);
+    click(cx, "machine");
+    assert!(shown(cx, "use-here") && shown(cx, "machines"));
+    press(cx, "escape");
+    assert_eq!(focused(cx), strings::TITLE);
+    click(cx, "machine");
+    click(cx, "use-here");
+    rig.until(cx, "the failure", |rig, cx| {
+        rig.root
+            .read_with(cx, |w, _| w.warning.clone())
+            .is_some_and(|text| text.contains("no daemon"))
+    });
+    assert_eq!(rig.read("opened"), "--desktop gpui\n");
+    rig.until(cx, "the attempt to clear", |rig, cx| rig.step(cx).is_none());
+
+    rig.write("works");
+    click(cx, "machine");
+    click(cx, "use-here");
+    rig.reaches(cx, |step| *step == Step::Opened);
+    let windows = cx.windows().len();
+    cx.executor().advance_clock(swap::FAREWELL);
+    cx.run_until_parked();
+    assert_eq!(cx.windows().len(), windows - 1);
+    assert_eq!(rig.read("sent"), "");
+}

@@ -1,7 +1,8 @@
 use super::State;
 use crate::{
-    link::{self, Link, Order},
+    link::{self, Link, News, Order},
     machine::Machine,
+    machines::Tools,
     strings,
 };
 use std::{
@@ -10,7 +11,7 @@ use std::{
     path::{Path, PathBuf},
     process::Stdio,
 };
-use tokio::process::Command;
+use tokio::{process::Command, sync::mpsc};
 use tonic::Status;
 
 /// How a window finds its daemon. One on another machine never looks here.
@@ -46,12 +47,15 @@ fn sibling() -> std::io::Result<PathBuf> {
 
 impl Endpoint {
     pub fn launched(socket: PathBuf, notice: Option<String>) -> std::io::Result<Self> {
-        let launcher = sibling()?;
-        Ok(Self {
+        Ok(Self::published(socket, sibling()?, notice))
+    }
+
+    pub(crate) fn published(socket: PathBuf, launcher: PathBuf, notice: Option<String>) -> Self {
+        Self {
             way: Way::Published { socket, launcher },
             machine: Machine::default(),
             notice,
-        })
+        }
     }
 
     /// The daemon on host, through the link whose sockets are beside socket.
@@ -59,7 +63,7 @@ impl Endpoint {
         Ok(Self::linked(socket, host, sibling()?, notice))
     }
 
-    pub(super) fn linked(
+    pub(crate) fn linked(
         socket: &Path,
         host: &str,
         launcher: PathBuf,
@@ -67,6 +71,7 @@ impl Endpoint {
     ) -> Self {
         let dir = socket.parent().unwrap_or(socket).to_owned();
         Self {
+            // Nothing in a window that has only just opened can answer yet.
             way: Way::Link(Box::new(Link::new(host.into(), launcher, dir, false))),
             machine: Machine::away(host),
             notice,
@@ -90,23 +95,39 @@ impl Endpoint {
         }
     }
 
+    pub(super) fn news(&self) -> Option<News> {
+        match &self.way {
+            Way::Link(link) => Some(link.news().clone()),
+            _ => None,
+        }
+    }
+
+    /// What this window needs to reach another machine, or this one.
+    pub(super) fn tools(&self) -> Option<Tools> {
+        let (launcher, dir) = match &self.way {
+            Way::Socket(_) => return None,
+            Way::Published { socket, launcher } => (launcher, socket.parent()?),
+            Way::Link(link) => (&link.launcher, link.dir.as_path()),
+        };
+        Some(Tools {
+            launcher: launcher.clone(),
+            dir: dir.to_owned(),
+        })
+    }
+
     /// Whether attaching goes on being tried for as long as the way is open.
     pub(super) fn persistent(&self) -> bool {
         matches!(self.way, Way::Link(_))
     }
 
-    /// Returns when waiting may answer differently.
-    pub(super) async fn changed(&mut self) {
-        match &mut self.way {
-            Way::Link(link) => link.changed().await,
-            _ => std::future::pending().await,
-        }
-    }
-
-    /// Looks again because the user asked.
-    pub(super) fn retry(&mut self) {
-        if let Way::Link(link) = &mut self.way {
-            link.order(Order::Try { ask: false });
+    /// Returns when waiting or news may answer differently.
+    pub(super) async fn changed(&mut self, orders: &mut mpsc::UnboundedReceiver<Order>) {
+        let Way::Link(link) = &mut self.way else {
+            return std::future::pending().await;
+        };
+        tokio::select! {
+            Some(order) = orders.recv() => link.order(order),
+            () = link.changed() => (),
         }
     }
 

@@ -11,7 +11,9 @@ pub use scale::Zoom;
 mod terminals;
 mod windows;
 use crate::{
+    link,
     machine::Machine,
+    machines::{self, Desk},
     strings,
     terminal::{Pane, Size, Target},
 };
@@ -106,14 +108,29 @@ impl Rpc {
     #[cfg(test)]
     pub(crate) fn unreachable(runtime: &tokio::runtime::Runtime) -> Self {
         let _guard = runtime.enter();
+        let rpc = Self::idle(Machine::default());
+        Self {
+            live: ConnectionToken::new(),
+            ..rpc
+        }
+    }
+
+    /// Stands in where a window has not reached its daemon. It is never active.
+    pub(crate) fn idle(machine: Machine) -> Self {
         let (identity, channel) = Identity::unreachable();
+        let live = ConnectionToken::new();
+        live.expire();
         Self {
             identity,
             channel,
-            runtime: runtime.handle().clone(),
-            machine: Machine::default(),
-            live: ConnectionToken::new(),
+            runtime: tokio::runtime::Handle::current(),
+            machine,
+            live,
         }
+    }
+
+    pub(crate) fn is_idle(&self) -> bool {
+        self.identity.instance.is_empty()
     }
 
     pub(crate) fn same_connection(&self, other: &Self) -> bool {
@@ -133,6 +150,8 @@ pub struct View {
     pub(crate) _copies: burst::ViewCopy,
     pub mode: Mode,
     pub machine: Machine,
+    /// A remote window's link, and what ssh asks this window.
+    pub link: Option<link::News>,
     pub ui_scale: Option<i32>,
     pub chrome: v1::ChromeFields,
     pub surfaces: v1::Surfaces,
@@ -217,6 +236,7 @@ impl Session {
                 selection: self.view.selection,
                 mode: self.view.mode,
                 machine: self.view.machine.clone(),
+                link: self.view.link.clone(),
                 notice: (!self.view.chrome.welcoming).then(|| strings::REPLACED.into()),
                 ..Default::default()
             };
@@ -561,6 +581,9 @@ pub struct Commands {
     actions: mpsc::Sender<Command>,
     resize: Slots<watch::Sender<Resize>>,
     stop: watch::Sender<bool>,
+    /// For the link of a remote window.
+    pub link: mpsc::UnboundedSender<link::Order>,
+    pub machines: Desk,
 }
 
 impl Commands {
@@ -623,6 +646,9 @@ pub fn channels(
     };
     let (stop, shutdown) = watch::channel(false);
     let (views, updates) = watch::channel(Arc::new(session.view.clone()));
+    let (link, orders) = mpsc::unbounded_channel();
+    let (machines, mut desk) = machines::desk();
+    let (tools, machine) = (endpoint.tools(), endpoint.machine.clone());
     (
         Commands {
             choices,
@@ -630,9 +656,17 @@ pub fn channels(
             actions,
             resize,
             stop,
+            link,
+            machines,
         },
         updates,
-        run(endpoint, session, select, recv, sizes, shutdown, views),
+        async move {
+            // Dropping the desk ends a swap that is under way.
+            tokio::select! {
+                () = run(endpoint, session, select, recv, sizes, orders, shutdown, views) => (),
+                () = desk.work(tools, machine) => (),
+            }
+        },
     )
 }
 
@@ -827,6 +861,7 @@ async fn run(
     mut choices: watch::Receiver<Choice>,
     mut actions: mpsc::Receiver<Command>,
     mut sizes: Slots<watch::Receiver<Resize>>,
+    mut orders: mpsc::UnboundedReceiver<link::Order>,
     mut shutdown: watch::Receiver<bool>,
     views: watch::Sender<Arc<View>>,
 ) {
@@ -860,7 +895,7 @@ async fn run(
                     }
                     result
                 },
-                ()=endpoint.changed()=>continue,
+                ()=endpoint.changed(&mut orders)=>continue,
                 changed=session.documents.receive(&mut session.view)=>{
                     if !changed {continue;}
                     Ok(())
@@ -946,6 +981,7 @@ async fn run(
                 });
             }
         }
+        session.view.link = endpoint.news();
         loop {
             if !session.publish(&views, change) {
                 if let Some(conn) = &mut connection {
@@ -965,7 +1001,8 @@ async fn run(
                     continue
                 },
                 result=choices.changed()=>if result.is_err(){return},
-                ()=endpoint.changed()=>{
+                ()=endpoint.changed(&mut orders)=>{
+                    session.view.link=endpoint.news();
                     let Some(status)=endpoint.waiting() else {break};
                     session.view.status=status;
                     continue
@@ -977,7 +1014,6 @@ async fn run(
             session.view.choice = None;
             if choice.slug.is_none() {
                 retries = 0;
-                endpoint.retry();
                 break;
             }
         }
@@ -1148,10 +1184,10 @@ mod tests {
         view.expect("the window never got there").unwrap().clone()
     }
 
-    // Catches ssh's words changed on their way to the window, a Retry that does not
+    // Catches ssh's words changed on their way to the window, a Try now that does not
     // reach the link, and a remote window that looks for a daemon here.
     #[tokio::test]
-    async fn a_remote_window_shows_what_the_link_says_until_retry() {
+    async fn a_remote_window_shows_what_the_link_says_until_it_tries_again() {
         let dir = tempfile::tempdir().unwrap();
         let endpoint = linked(
             dir.path(),
@@ -1167,12 +1203,9 @@ read -r end"#,
         let worker = tokio::spawn(worker);
         let says = |v: &View, want: &str| matches!(&v.status, State::Error(e) if e == want);
         let first = "Not connected to forge.\n\na: Permission denied.";
-        let mut view = seen(&mut updates, |v| says(v, first))
-            .await
-            .as_ref()
-            .clone();
+        let view = seen(&mut updates, |v| says(v, first)).await;
         assert_eq!(view.epoch, 0);
-        commands.choices.send_replace(Choice::next(&mut view, None));
+        let _ = commands.link.send(link::Order::Try { ask: true });
         let second = "Lost the connection to forge. Trying again.\n\nNo route to host";
         let view = seen(&mut updates, |v| says(v, second)).await;
         assert_eq!(view.machine.host(), Some("forge"));

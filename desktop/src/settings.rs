@@ -1,6 +1,9 @@
 use crate::{
     commands::Shortcut,
-    frame, platform,
+    frame,
+    machine::Machine,
+    machines::{Attempt, Desk, Prompt},
+    platform,
     session::{Action, Mode, Rpc, State, Zoom},
     setup::{Input, Placement, load, request, traverse},
     shortcuts, strings,
@@ -25,6 +28,7 @@ mod connections;
 mod folders;
 mod general;
 mod layout;
+mod machines;
 mod profiles;
 mod search;
 mod stickers;
@@ -34,38 +38,63 @@ use layout::*;
 use strings::prefs::*;
 
 impl Workbench {
-    pub(crate) fn settings_can_close(&self, cx: &mut Context<Self>) -> bool {
+    /// Whether Settings has nothing unsaved. If it is in the way of a swap, it carries
+    /// that on once the user agrees to lose the edits.
+    pub(crate) fn settings_can_close(&self, swap: Option<Machine>, cx: &mut Context<Self>) -> bool {
         let Some(handle) = self.settings else {
             return true;
         };
         handle
             .update(cx, |settings, window, cx| {
-                let allowed = settings.allow_close(cx);
+                let allowed = settings.allow_leave(swap, cx);
                 if !allowed {
                     window.activate_window();
                 }
                 allowed
             })
-            .unwrap_or(true)
+            // A window that is only busy may have edits, so it is not one that has gone.
+            .unwrap_or_else(|_| {
+                let id = gpui::AnyWindowHandle::from(handle).window_id();
+                !cx.windows().iter().any(|window| window.window_id() == id)
+            })
     }
 
-    pub(crate) fn open_settings(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if let Some(window) = self.settings
-            && window
-                .update(cx, |_, window, _| window.activate_window())
+    pub(crate) fn open_settings(
+        &mut self,
+        machines: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let connected = matches!(self.view.status, State::Connected);
+        let page = if machines || !connected {
+            Page::Machines
+        } else {
+            Page::General
+        };
+        if let Some(settings) = self.settings
+            && settings
+                .update(cx, |settings, window, cx| {
+                    if machines {
+                        settings.page(Page::Machines, cx);
+                    }
+                    window.activate_window()
+                })
                 .is_ok()
         {
             return;
         }
-        let Some(rpc) = self.view.rpc.clone().filter(|_| {
-            self.view.mode == Mode::Normal && matches!(self.view.status, State::Connected)
-        }) else {
+        let rpc = self.view.rpc.clone().filter(|_| connected);
+        let Some(rpc) = rpc
+            .or_else(|| self.swapping.news.idle.clone())
+            .filter(|_| self.view.mode == Mode::Normal)
+        else {
             self.warning = Some(strings::SETTINGS_CLOSED.into());
             cx.notify();
             return;
         };
         let parent = cx.weak_entity();
         let main = window.window_handle();
+        let desk = self.commands.machines.clone();
         let scale = self.view.scale();
         let bounds = Bounds::centered(None, size(px(920.), px(690.)), cx);
         let task = cx.open_window(
@@ -79,7 +108,9 @@ impl Workbench {
                 window_decorations: Some(gpui::WindowDecorations::Client),
                 ..Default::default()
             },
-            move |window, cx| cx.new(|cx| Settings::new(parent, main, rpc, scale, window, cx)),
+            move |window, cx| {
+                cx.new(|cx| Settings::new(parent, main, rpc, desk, page, scale, window, cx))
+            },
         );
         cx.spawn(async move |this, cx| {
             let result = task.await;
@@ -362,7 +393,7 @@ pub struct Settings {
     menu_scroll: gpui::ScrollHandle,
     stacked: bool,
     copied: Option<(&'static str, std::time::Instant)>,
-    scroll: [gpui::ScrollHandle; 5],
+    scroll: [gpui::ScrollHandle; 6],
     form: Option<Form>,
     placement: Entity<Placement>,
     profiles: Option<v1::ProfilesView>,
@@ -371,6 +402,22 @@ pub struct Settings {
     recovery: Recovery,
     restart: bool,
     discard: bool,
+    /// The swap to carry on with if the edits are discarded.
+    swap: Option<Machine>,
+    /// The edits that the user has agreed to lose in this swap.
+    forgone: Option<v1::SettingsInput>,
+    another: Entity<Input>,
+    /// Copied from the main window, which a draw must not read. GPUI would then take
+    /// this window for the main one's.
+    machines: crate::machines::News,
+    desk: Desk,
+    attempt: Option<Attempt>,
+    /// Whether the attempt was started here, and is to end with this window.
+    picked: bool,
+    /// The key that answers for the attempt, which has the keyboard as it goes on.
+    next: FocusHandle,
+    was_busy: Option<bool>,
+    pub(crate) prompt: Option<Prompt>,
     origin: Option<FocusHandle>,
     keep: FocusHandle,
     message: String,
@@ -381,6 +428,8 @@ impl Settings {
         owner: WeakEntity<Workbench>,
         main: gpui::AnyWindowHandle,
         rpc: Rpc,
+        desk: Desk,
+        page: Page,
         scale: f32,
         window: &mut Window,
         cx: &mut Context<Self>,
@@ -405,7 +454,7 @@ impl Settings {
             rpc,
             focus,
             scale,
-            page: Page::General,
+            page,
             probe: 0,
             download: Default::default(),
             statuses: None,
@@ -433,12 +482,27 @@ impl Settings {
             recovery: Recovery::default(),
             restart: false,
             discard: false,
+            swap: None,
+            forgone: None,
+            another: text(strings::machines::EXAMPLE, String::new(), cx),
+            machines: Default::default(),
+            desk,
+            attempt: None,
+            picked: false,
+            next: cx.focus_handle().tab_stop(true),
+            was_busy: None,
+            prompt: None,
             origin: None,
             keep: cx.focus_handle().tab_stop(true),
             message: String::new(),
         };
         this.reload(cx);
-        cx.defer_in(window, |this, _, cx| this.sync_connection(cx));
+        observe(&this.another, &this.scroll[Page::Machines as usize], cx);
+        cx.on_release(|this, cx| this.stop_picking(cx)).detach();
+        cx.defer_in(window, |this, _, cx| {
+            this.sync_connection(cx);
+            this.page(this.page, cx)
+        });
         this
     }
     fn sync_connection(&mut self, cx: &mut Context<Self>) {
@@ -458,15 +522,20 @@ impl Settings {
             self.scale = scale;
             cx.notify();
         }
+        self.sync_machines(cx);
         self.observe_accounts(&owner, current.as_ref(), cx);
         let Some(rpc) = current else {
+            if self.alone() && self.page != Page::Machines {
+                self.page(Page::Machines, cx);
+            }
             cx.notify();
             return;
         };
         if self.rpc.same_connection(&rpc) {
             return;
         }
-        let same_instance = self.rpc.identity.instance == rpc.identity.instance;
+        let same_instance =
+            self.rpc.is_idle() || self.rpc.identity.instance == rpc.identity.instance;
         self.accounts.reconnect(same_instance);
         self.rpc = rpc.clone();
         self.installing = false;
@@ -496,11 +565,17 @@ impl Settings {
     fn here(&self) -> bool {
         self.rpc.machine.here().is_some()
     }
+    /// Whether there is nothing to set, because no daemon has been reached.
+    fn alone(&self) -> bool {
+        self.form.is_none() && !self.rpc.active()
+    }
     fn writable(&self) -> bool {
         self.rpc.active() && !self.recovery.reload_required
     }
     fn status(&self) -> String {
-        let connection = if !self.rpc.active() {
+        let connection = if self.alone() {
+            ""
+        } else if !self.rpc.active() {
             strings::SETTINGS_OFFLINE
         } else if self.recovery.reload_required {
             strings::SETTINGS_REPLACED
@@ -551,13 +626,27 @@ impl Settings {
             .is_some_and(|f| f.commands.value(cx).is_err() || input_from(&f.base) != f.draft(cx))
     }
     fn allow_close(&mut self, cx: &mut Context<Self>) -> bool {
+        self.allow_leave(None, cx)
+    }
+    pub(crate) fn asks_to_discard(&self) -> bool {
+        self.discard
+    }
+    fn allow_leave(&mut self, swap: Option<Machine>, cx: &mut Context<Self>) -> bool {
+        self.swap = swap;
         if (self.accounts.saving || self.recovery.pending.is_some())
             && self.rpc.active()
             && self.form.is_some()
         {
+            if self.swap.is_some() {
+                self.message = strings::machines::SAVING.into();
+                cx.notify();
+            }
             return false;
         }
-        if self.dirty(cx) {
+        let forgone = self.forgone.as_ref().filter(|_| self.swap.is_some());
+        let agreed =
+            forgone.is_some() && forgone == self.form.as_ref().map(|f| f.draft(cx)).as_ref();
+        if self.dirty(cx) && !agreed {
             self.discard = true;
             cx.notify();
             return false;
@@ -662,6 +751,12 @@ impl Settings {
     }
     fn keep_editing(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.discard = false;
+        if self.swap.take().is_some() {
+            let owner = self.owner.clone();
+            cx.defer(move |cx| {
+                let _ = owner.update(cx, |main, cx| main.stay(cx));
+            });
+        }
         if let Some(origin) = self.origin.take() {
             origin.focus(window, cx);
         }
@@ -699,6 +794,7 @@ impl Settings {
                 .is_some_and(|f| f.new_owner.read(cx).focus.is_focused(window))
         {
             self.add_owner(cx)
+        } else if e.keystroke.key == "enter" && !self.discard && self.enter_machine(window, cx) {
         } else if e.keystroke.key == "escape" {
             if self.discard {
                 self.keep_editing(window, cx)
@@ -951,6 +1047,7 @@ impl Settings {
             Page::Agents => self.profiles(cx),
             Page::Connections => self.github(cx),
             Page::Folders => self.search("check", cx),
+            Page::Machines => self.desk.list(None),
             _ => (),
         }
         cx.notify()
@@ -1048,7 +1145,7 @@ mod tests {
     // computer for a daemon that is on another.
     #[gpui::test]
     fn remote_settings_have_no_control_that_acts_here(cx: &mut gpui::TestAppContext) {
-        use crate::{machine::Machine, session, session::View};
+        use crate::{session, session::View};
         let runtime = tokio::runtime::Runtime::new().unwrap();
         for (machine, here) in [(Machine::default(), true), (Machine::away("forge"), false)] {
             let endpoint = std::path::PathBuf::new().into();
@@ -1063,7 +1160,7 @@ mod tests {
             let (_sender, updates) = tokio::sync::watch::channel(std::sync::Arc::new(view));
             let (root, main) =
                 cx.add_window_view(|window, cx| Workbench::new(commands, updates, window, cx));
-            root.update_in(main, |w, window, cx| w.open_settings(window, cx));
+            root.update_in(main, |w, window, cx| w.open_settings(false, window, cx));
             main.run_until_parked();
             let handle = root.read_with(main, |w, _| w.settings.unwrap());
             let settings = handle.root(main).unwrap();
