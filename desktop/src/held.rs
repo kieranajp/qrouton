@@ -24,6 +24,7 @@ struct Place {
 
 struct Press {
     key: String,
+    shift: bool,
     released: bool,
     place: Place,
 }
@@ -36,8 +37,9 @@ pub(crate) struct HeldKey {
 
 impl HeldKey {
     pub(crate) fn release(&mut self, event: &KeyUpEvent) {
+        // Shift changes the name of the key that comes up.
         if let Some(press) = &mut self.last
-            && press.key == event.keystroke.key
+            && (press.key == event.keystroke.key || press.shift != event.keystroke.modifiers.shift)
         {
             press.released = true;
         }
@@ -57,6 +59,7 @@ impl HeldKey {
         if !event.is_held && !inferred {
             self.last = Some(Press {
                 key: stroke.key.clone(),
+                shift: stroke.modifiers.shift,
                 released: stroke.modifiers.platform,
                 place,
             });
@@ -64,6 +67,8 @@ impl HeldKey {
         }
         match press {
             Some(press) if press.released => false,
+            // Outside a terminal each step back takes a press of its own.
+            _ if stroke.key == "escape" && place.terminal.is_none() => true,
             Some(Press { place: pressed, .. }) => {
                 place.depth < pressed.depth
                     || place.terminal.is_some() && place.terminal != pressed.terminal
@@ -120,5 +125,69 @@ impl Workbench {
             window.prevent_default();
             cx.stop_propagation();
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use gpui::Keystroke;
+
+    fn place(terminal: Option<&str>) -> Place {
+        Place {
+            depth: Depth::Under(if terminal.is_some() {
+                Layer::Workbench
+            } else {
+                Layer::Form
+            }),
+            terminal: terminal.map(|id| [id, id, id].map(String::from)),
+        }
+    }
+
+    fn inferring() -> HeldKey {
+        HeldKey {
+            infer: true,
+            ..Default::default()
+        }
+    }
+
+    fn down(held: &mut HeldKey, key: &'static str, terminal: Option<&str>) -> bool {
+        let event = KeyDownEvent {
+            keystroke: Keystroke::parse(key).unwrap(),
+            is_held: false,
+            prefer_character_input: false,
+        };
+        !held.stale(&event, place(terminal))
+    }
+
+    fn up(held: &mut HeldKey, key: &'static str) {
+        let keystroke = Keystroke::parse(key).unwrap();
+        held.release(&KeyUpEvent { keystroke });
+    }
+
+    // Catches a fresh press being dropped because the last release was lost or had another name.
+    #[test]
+    fn a_fresh_press_acts_after_a_release_that_was_missed_or_renamed() {
+        let mut held = inferring();
+        assert!(down(&mut held, "shift-?", Some("a")));
+        up(&mut held, "/");
+        assert!(down(&mut held, "shift-?", Some("b")));
+        up(&mut held, "shift-?");
+        // No release follows a key pressed with Command.
+        assert!(down(&mut held, "cmd-enter", None));
+        assert!(down(&mut held, "enter", Some("a")));
+        // Another window had the keyboard.
+        held.forget();
+        assert!(down(&mut held, "enter", Some("b")));
+    }
+
+    // Catches a key let go while another is still down counting as released.
+    #[test]
+    fn releasing_one_key_leaves_another_held() {
+        let mut held = inferring();
+        assert!(down(&mut held, "a", None));
+        assert!(down(&mut held, "enter", None));
+        up(&mut held, "a");
+        assert!(!down(&mut held, "enter", Some("a")));
     }
 }

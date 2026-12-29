@@ -552,14 +552,7 @@ fn a_key_held_while_something_closes_never_reaches_the_terminal(cx: &mut TestApp
             assert!(!terminal(cx), "{over}");
             bench.sent.take();
             hold_escape(&bench, marked, cx);
-            assert!(
-                terminal(cx),
-                "{over} {:?} {:?}",
-                bench.root.read_with(cx, |w, _| w.address()),
-                bench
-                    .root
-                    .read_with(cx, |w, _| (w.searching(), w.layer() == Layer::Workbench))
-            );
+            assert!(terminal(cx), "{over}");
             assert_eq!(bench.sent.take(), Vec::<String>::new(), "{over} {marked}");
 
             release_escape(cx);
@@ -567,6 +560,25 @@ fn a_key_held_while_something_closes_never_reaches_the_terminal(cx: &mut TestApp
             assert_eq!(bench.sent.take(), ["agent \\x1b"], "{over} {marked}");
             release_escape(cx);
         }
+    }
+}
+
+// Catches one long press clearing a form's search and then closing the form.
+#[gpui::test]
+fn escape_held_in_a_form_steps_back_once(cx: &mut TestAppContext) {
+    let (bench, cx) = Bench::open(cx);
+    for marked in [true, false] {
+        bench.new_session(cx);
+        let search = cx.debug_bounds("search").unwrap().center();
+        cx.simulate_click(search, Default::default());
+        cx.simulate_input("a");
+        bench.draw(cx);
+        hold_escape(&bench, marked, cx);
+        assert!(bench.root.read_with(cx, |w, _| w.form_open()), "{marked}");
+        release_escape(cx);
+        cx.simulate_keystrokes("escape");
+        assert!(!bench.root.read_with(cx, |w, _| w.form_open()), "{marked}");
+        release_escape(cx);
     }
 }
 
