@@ -3,6 +3,7 @@
 package main
 
 import (
+	"encoding/json"
 	"errors"
 	"net"
 	"os"
@@ -14,8 +15,10 @@ import (
 	"syscall"
 	"testing"
 
+	hostscmd "github.com/kieranajp/qrouton/cmd/hosts"
 	v1 "github.com/kieranajp/qrouton/internal/api/gen/qrouton/v1"
 	"github.com/kieranajp/qrouton/internal/config"
+	"github.com/kieranajp/qrouton/internal/launch"
 	"github.com/kieranajp/qrouton/internal/remote"
 	"github.com/kieranajp/qrouton/internal/workbench"
 )
@@ -227,6 +230,35 @@ printf 1 > "${1%/*}/$2"
 	open(next.GRPC)
 }
 
+// Catches a picker that offers a forgotten host again, or a list that differs from
+// the one Wails reads.
+func TestInternalHostsListsAndForgetsWhatWailsReads(t *testing.T) {
+	in := newInstall(t)
+	hosts := func(args ...string) (listed []string) {
+		t.Helper()
+		out, err := exec.CommandContext(t.Context(), in.ports.bin, append([]string{launch.InternalCommand, hostscmd.Command.Name}, args...)...).Output()
+		if err := errors.Join(err, json.Unmarshal(out, &listed)); err != nil {
+			t.Fatalf("%q, %v", out, err)
+		}
+		return listed
+	}
+	if got := hosts(); got == nil || len(got) != 0 {
+		t.Fatalf("a new install lists %#v", got)
+	}
+	for _, host := range []string{"studio", "forge"} {
+		if err := config.RememberHost(host); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if got := hosts(); !slices.Equal(got, []string{"forge", "studio"}) {
+		t.Fatalf("listed %q", got)
+	}
+	want := []string{"studio"}
+	if got := hosts("--forget=forge"); !slices.Equal(got, want) || !slices.Equal(hosts(), want) || !slices.Equal(config.RecentHosts(), want) {
+		t.Fatalf("after forgetting forge: %q, then %q, and Wails reads %q", got, hosts(), config.RecentHosts())
+	}
+}
+
 // remoteLauncher is a qrouton whose companion is this script, and a link to a far
 // daemon held by a connect of its own.
 func remoteLauncher(t *testing.T, script string) (connector, string) {
@@ -317,24 +349,51 @@ printf 1 > "${1%/*}/$2"`)
 	}
 }
 
-// Catches a window that opens after the user has given up on it.
-func TestInterruptingAGPUIHostLaunchEndsItsWindow(t *testing.T) {
-	f, bin := remoteLauncher(t, `echo $$ > "$0.pid"; exec sleep 60`)
-	f.connect(t, farHost).socket(t)
-	pidFile := filepath.Join(f.sockets, gpuiName+".pid")
-	launch := run(t, exec.Command(bin, "--desktop", "gpui", "--host", farHost))
+// interrupts ends a launch whose companion sleeps, and expects its window to go too.
+func (in *install) interrupts(t *testing.T, bin string, sig syscall.Signal, args ...string) {
+	t.Helper()
+	pidFile := filepath.Join(in.sockets, gpuiName+".pid")
+	opening := run(t, exec.Command(bin, append([]string{"--desktop", "gpui"}, args...)...))
 	var pid int
 	eventually(t, "the window to start", func() bool {
 		body, _ := os.ReadFile(pidFile)
 		pid, _ = strconv.Atoi(strings.TrimSpace(string(body)))
 		return pid != 0
 	})
-	if err := launch.cmd.Process.Signal(syscall.SIGINT); err != nil {
+	if err := opening.cmd.Process.Signal(sig); err != nil {
 		t.Fatal(err)
 	}
-	launch.exits(t, 1)
-	if said := launch.err.String(); said != "" {
+	opening.exits(t, 1)
+	if said := opening.err.String(); said != "" {
 		t.Fatalf("the launch ended by itself, saying %q", said)
 	}
 	eventually(t, "the window to end", func() bool { return gone(pid) })
+	if err := os.Remove(pidFile); err != nil {
+		t.Fatal(err)
+	}
+}
+
+const sleepingWindow = `echo $$ > "$0.pid"; exec sleep 60`
+
+// Catches a window that opens after the user, or the window being left, has given
+// up on it.
+func TestInterruptingAGPUIHostLaunchEndsItsWindow(t *testing.T) {
+	f, bin := remoteLauncher(t, sleepingWindow)
+	f.connect(t, farHost).socket(t)
+	for _, sig := range []syscall.Signal{syscall.SIGINT, syscall.SIGTERM} {
+		f.interrupts(t, bin, sig, "--host", farHost)
+	}
+}
+
+// Catches the same on the way back to this computer.
+func TestInterruptingALocalGPUILaunchEndsItsWindow(t *testing.T) {
+	in := newInstall(t)
+	bin := in.gpuiLauncher(t)
+	if err := os.WriteFile(filepath.Join(in.sockets, gpuiName), []byte("#!/bin/sh\n"+sleepingWindow+"\n"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	in.interrupts(t, bin, syscall.SIGTERM)
+	if workbench.Discover().GRPC == "" {
+		t.Error("the daemon went with the window")
+	}
 }

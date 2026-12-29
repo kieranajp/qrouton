@@ -100,7 +100,7 @@ func openDesktop(c *cli.Context) error {
 			if err := d.ValidateSockets(); err != nil {
 				return err
 			}
-			return openGPUI(bin, window, env)
+			return openGPUI(c.Context, bin, window, env)
 		})
 	})
 }
@@ -128,13 +128,23 @@ func resolveGPUIEndpoint() error {
 	})
 }
 
-func openGPUI(bin string, spec launch.WorkbenchSpec, env []string) error {
+func openGPUI(ctx context.Context, bin string, spec launch.WorkbenchSpec, env []string) error {
+	ctx, stop := untilInterrupted(ctx)
+	defer stop()
 	log := workbench.WindowLog(spec.Socket)
-	if err := launch.DetachGPUI(context.Background(), bin, workbench.GRPCPath(spec.Socket), spec, env, log); err != nil {
-		return err
+	if err := launch.DetachGPUI(ctx, bin, workbench.GRPCPath(spec.Socket), spec, env, log); err != nil {
+		return interrupted(err)
 	}
 	fmt.Fprintf(os.Stdout, openedFormat, gpuiSubject, log, daemonLog(spec.Socket))
 	return nil
+}
+
+// interrupted leaves nothing to say about a launch that was told to stop.
+func interrupted(err error) error {
+	if errors.Is(err, context.Canceled) {
+		return cli.Exit("", exitOther)
+	}
+	return err
 }
 
 // openRemoteGPUI touches no daemon here. The window holds the link for itself,
@@ -159,10 +169,7 @@ func openRemoteGPUI(ctx context.Context, bin, host string) error {
 	}
 	spec, log := launch.WorkbenchSpec{Host: host, Socket: socket, Scoped: userscope.Available()}, workbench.WindowLog(socket)
 	if err := launch.DetachGPUI(ctx, bin, endpoint, spec, os.Environ(), log); err != nil {
-		if errors.Is(err, context.Canceled) {
-			return cli.Exit("", exitOther)
-		}
-		return err
+		return interrupted(err)
 	}
 	_ = config.RememberHost(host)
 	fmt.Fprintf(os.Stdout, openedRemoteFormat, gpuiSubject, host, log)
