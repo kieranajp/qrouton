@@ -346,6 +346,10 @@ func (h *Hub) UIScale(scale int) {
 	h.publish(&qroutonv1.Event{Payload: &qroutonv1.Event_UiScale{UiScale: &qroutonv1.UIScaleChanged{Scale: int32(scale)}}})
 }
 
+func (h *Hub) Update(s core.UpdateState) {
+	h.publish(&qroutonv1.Event{Payload: &qroutonv1.Event_Update{Update: updateState(s)}})
+}
+
 func (h *Hub) TerminalRetired(id string) {
 	h.mu.Lock()
 	defer h.mu.Unlock()

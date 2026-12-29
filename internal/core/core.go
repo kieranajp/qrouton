@@ -20,6 +20,8 @@ import (
 )
 
 type Options struct {
+	// Version is the release this process was built as. Empty never checks for another.
+	Version string
 	// Root is where sessions live, so the rail can boot one this workbench has
 	// never run.
 	Root     string
@@ -53,7 +55,8 @@ type Options struct {
 	LinearEnvironment []string
 	// GitHubCredential answers the dashboard's GitHub token; nil asks gh, then the environment.
 	GitHubCredential func(ctx context.Context) (github.Credential, string)
-	// GitHubClient is what the dashboard asks GitHub through; nil is http.DefaultClient.
+	// GitHubClient is what the dashboard and the release check ask GitHub
+	// through; nil is http.DefaultClient.
 	GitHubClient *http.Client
 	// Scoped starts every session and tab in a systemd user scope of its own.
 	Scoped bool
@@ -68,6 +71,7 @@ type Core struct {
 	BugReports *BugReports
 	Chrome     *Chrome
 	Dashboard  *Dashboard
+	Updates    *Updates
 	Ollama     *Ollama
 	Vault      *vault.Set
 
@@ -128,6 +132,7 @@ func New(opts Options, client WorkbenchClient, events Events) *Core {
 	c.Dashboard = newDashboard(opts.Root, func() bool { return reg.Current() != nil }, events,
 		dashboardAPI, time.Now, config.PullsCachePath())
 	c.Dashboard.attached = func() bool { return client.Supports(CapabilityWindow) }
+	c.Updates = newUpdates(opts.Version, githubClient, func() bool { return client.Supports(CapabilityUpdates) }, events)
 	reg.views, _ = client.(sessionViews)
 	c.Chrome.bindSessions(reg, opts.Root, opts.Config, c.Dashboard)
 	c.Orgs = &Orgs{cfg: opts.Config}
@@ -361,6 +366,7 @@ func (c *Core) Start(socket string) error {
 	}
 	c.server = server
 	c.Dashboard.start(c.ctx)
+	c.Updates.start(c.ctx)
 	go c.Chrome.watch(c.ctx)
 	if c.Vault != nil {
 		c.Vault.Warm(c.ctx)
@@ -407,6 +413,7 @@ func (c *Core) Shutdown() {
 		c.Picker.stop()
 		c.Repositories.stop()
 		c.Dashboard.stop()
+		c.Updates.wait()
 		c.Placement.wait()
 		if c.Vault != nil {
 			c.Vault.Wait()

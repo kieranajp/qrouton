@@ -620,6 +620,11 @@
   },
   "PullResponse": {},
   "RaiseCall": {},
+  "Release": {
+    "command": "",
+    "url": "",
+    "version": ""
+  },
   "ReleaseControlRequest": {
     "generation": "0",
     "lifetime": "",
@@ -1029,6 +1034,17 @@
   },
   "UIScaleChanged": {
     "scale": 0
+  },
+  "UpdateServiceStateRequest": {},
+  "UpdateServiceStateResponse": {
+    "state": null
+  },
+  "UpdateState": {
+    "installed": "",
+    "problem": "",
+    "release": null,
+    "restarting": false,
+    "running": ""
   },
   "ViewportReport": {
     "available": false,

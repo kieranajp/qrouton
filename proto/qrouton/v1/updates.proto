@@ -1,0 +1,38 @@
+syntax = "proto3";
+
+package qrouton.v1;
+
+option go_package = "github.com/kieranajp/qrouton/internal/api/gen/qrouton/v1;qroutonv1";
+
+// UpdateService reports on the daemon's build. It can change nothing, because
+// clients on other machines reach it too.
+service UpdateService {
+  rpc State(UpdateServiceStateRequest) returns (UpdateServiceStateResponse);
+}
+
+message UpdateServiceStateRequest {}
+
+message UpdateServiceStateResponse {
+  UpdateState state = 1;
+}
+
+message UpdateState {
+  // The daemon's release version. Empty in a development build.
+  string running = 1;
+  // The build on disk, when it is not the one running.
+  string installed = 2;
+  // Unset when no release is newer.
+  Release release = 3;
+  // Why the installed build cannot start.
+  string problem = 4;
+  bool restarting = 5;
+}
+
+message Release {
+  string version = 1;
+  // The release's page.
+  string url = 2;
+  // The command that installs it on the daemon's system. Empty when only the
+  // page can.
+  string command = 3;
+}
