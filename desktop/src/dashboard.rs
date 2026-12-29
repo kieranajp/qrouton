@@ -467,13 +467,7 @@ impl Workbench {
                 _ if s.repos.is_empty() => "No repositories",
                 _ => "No open pull requests",
             };
-            let tile = || {
-                content
-                    .dashboard_tile()
-                    .w(units(24.))
-                    .h(units(23.))
-                    .mb(units(3.))
-            };
+            let tile = || content.dashboard_tile().mb(units(3.));
             let header = row()
                 .size_full()
                 .pl(units(10.))

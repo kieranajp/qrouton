@@ -29,7 +29,7 @@ You get **four layouts** and **five components**, and standard Markdown. There i
 | Layout | For | You write |
 | --- | --- | --- |
 | content | The default: heading and body. | nothing |
-| title | Deck or section opener, with a pattern made from the deck's title. | `<!-- _class: title -->` |
+| title | Deck or section opener, with an object picked by the deck's title. | `<!-- _class: title -->` |
 | statement | One sentence on a slide that is orange all over. The punchline slide. | `<!-- _class: statement -->` |
 | alt | Inverted ground, to break rhythm between runs of content. | `<!-- _class: alt -->` |
 

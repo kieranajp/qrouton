@@ -42,6 +42,7 @@ A few values on the boards differ from the design. Build these versions.
 | Near-duplicate greys | `#eaedfd` and `#edf0fe`; `#3a4460` and `#3c4663`; `#1d2030` and `#1e2131` | The token in the colour chapter |
 | Example root folder in Settings | `~/work` | `~/qrouton` |
 | Focus ring | Butter in some base styles, overridden to blue | Blue, always |
+| Session mark, on tiles and title slides | A mirrored pattern | A session object. Its dashboard tile is 28 by 26 px |
 
 
 ---
@@ -52,7 +53,7 @@ Qrouton runs several coding agents at once. The person using it is an engineer w
 
 ## What it should feel like
 
-Think of a good mechanical keyboard: solid, a bit playful, obviously made by someone who cared, and silent until you touch it. The name is a bread joke, and the design takes it literally in a few places: blocks have crusts, each session has a crumb, the logo is a baked Q with a crouton for a tail. The jokes are in the shapes. They are never in the words.
+Think of a good mechanical keyboard: solid, a bit playful, obviously made by someone who cared, and silent until you touch it. The name is a bread joke, and the design takes it literally in two places: blocks have crusts, and the logo is a baked Q with a crouton for a tail. The jokes are in the shapes. They are never in the words.
 
 > Drawn on the canvas: The whole personality in one row: solid blocks, a crust along the bottom, square corners, one bright blue.
 
@@ -329,7 +330,7 @@ Every surface and every grey carries the same lavender blue, at the strength Cat
 
 ## Identity
 
-Soft colours that tell things apart. They have no meaning beyond that, and always sit in a small area: a tag, a sticker, a crumb.
+Soft colours that tell things apart. They have no meaning beyond that, and always sit in a small area: a tag, a sticker, a session’s object.
 
 > Drawn on the canvas: Document tags keep their colour everywhere. The sidebar row is tinted 10 percent with its sticker’s colour, which is chosen by the person.
 
@@ -468,9 +469,9 @@ Slides use the same parts at projector size: solid blocks, crusts and the same t
 
 - Headings are Space Grotesk at 66 px, 92 on the title slide and 112 on a statement. Body text is the system font at 37, card text 30. Letter spacing stays normal.
 - A slide has 572 px between its top and bottom margins. Pictures and diagrams shrink into the room the text leaves. If the text is still too tall, all type and gaps go to 90%, 80%, then 70%. After that the end is cut off, and the pane says so.
-- Blocks have a 10 px crust, a callout 9, and the title slide’s crumb 14. A callout says what kind it is with the colour of its crust: grey, green or butter.
+- Blocks have a 10 px crust, a callout 9, and the title slide’s object 14. A callout says what kind it is with the colour of its crust: grey, green or butter.
 - Orange marks the one thing a slide is about: a card, a box in a diagram, or the whole of a statement slide. One per slide.
-- The title slide shows a crumb made from the deck’s title, in the same way as a session’s. It is always orange.
+- The title slide shows a giant object picked by the deck’s title. It is always orange.
 - Content and `alt` slides show their number in the bottom right corner. Position is always “4 of 10”, with no loaves.
 - Emoji are drawn in colour. Each takes 1.25 times the size of the text around it, so lines break in the same places on every machine.
 - A diagram grows to twice its own size or until it fills the width. On an `alt` or statement slide it stands on a block of the ordinary slide colour, because its grey lines are too faint there.
@@ -517,15 +518,15 @@ The most important one to share, because it carries the most state: name, repos,
 |---|---|
 | Sidebar | The full row. Can be dragged, has the right-click menu, and pressing the sticker changes it |
 | Session switcher | The full row, always three lines, in a wider list. Keyboard highlight looks like selection |
-| Dashboard, pull request groups | Heading form: one line, 24 px crumb, name at 14 px, same tint and sticker |
-| Dashboard, waiting and to-dos | Compact form: 24 to 28 px crumb and name only |
-| Narrow sidebar | Tile form: the crumb with its sticker. A butter `!` when it needs you, a small bright square when it is unread |
+| Dashboard, pull request groups | Heading form: one line, 28 by 26 px object tile, name at 14 px, same tint and sticker |
+| Dashboard, waiting and to-dos | Compact form: 28 by 26 px object tile and name only |
+| Narrow sidebar | Tile form: the object with its sticker. A butter `!` when it needs you, a small bright square when it is unread |
 
-- Build the crumb, sticker and status text as parts, and the four forms as arrangements of them. A colour or wording change then happens once.
-- A **live** session has three lines: name, repo, status. An **idle** one has two, with the repo and its age on the second, and its crumb at half strength. Live sessions stand out and a long list stays short.
+- Build the object, sticker and status text as parts, and the four forms as arrangements of them. A colour or wording change then happens once.
+- A **live** session has three lines: name, repo, status. An **idle** one has two, with the repo and its age on the second, and its object at half strength. Live sessions stand out and a long list stays short.
 - A pulsing 8 px teal square sits before the status while agents work.
 - The repo is shown without its owner, which is in the tooltip. Document counts have a pink icon `#cfa9e0` and to-dos an orange one `#e6b08c`.
-- The **crumb** is generated from the session’s folder name: a 3 by 5 pattern mirrored to 5 by 5, always eight cells. Keep the exact pattern the boards use, or every session changes its face. It is the function called `crumb` in the script of the Agent working board. The ink also comes from the folder name. It is one of eight and carries no meaning, so two sessions can share one.
+- The **object** and its ink come from the daemon, which stores them with the session. Draw what the row was sent. Two sessions can share an ink. They share an object when none is free, or when an older session’s hashed pick matches another.
 - **Status text** has one source and one order: failed message, Needs you, Unread, agents working, idle with its age.
 
 ## Search box
@@ -767,7 +768,7 @@ When the desktop asks for less motion, show every end state straight away, inclu
 | Unread | A brighter name, and “Unread” in bright text with a small white square | The same on the dashboard | None |
 | Working | “Working” or the number of agents, with a pulsing teal square | The stage’s square fades slowly | None |
 | Failed test or agent | Normal | Red tab in that session | None |
-| Idle | Two lines, the age beside the repo, the crumb at half strength | None | None |
+| Idle | Two lines, the age beside the repo, the object at half strength | None | None |
 
 Unread means an agent finished and you haven’t looked yet. It clears when you open the session. It has no colour, because nothing is waiting: it is brighter than its neighbours and that’s all. If a session both needs you and is unread, show only Needs you.
 
@@ -838,13 +839,16 @@ The shape says what a tab is. For a command, a small box holds how it is going. 
 - Play-like and arrow shapes are centred by weight, not by their box.
 - Check at 100 and 200 percent. If a line looks grey at 100, it is off the half pixel.
 
-## Crumbs
+## Session objects
 
-> Drawn on the canvas: Each session gets its own, made from its folder name.
+A pixel-art object, such as a mug or a rocket, tells sessions apart at a glance, even when their names share initials. The daemon gives a new session the object and ink used least so far and stores both names in `qrouton.json`. A session that stores none gets a pick hashed from its folder name. That pick never changes. The ink is one of eight and carries no meaning.
 
-A mirrored pixel pattern tells sessions apart at a glance, even when their names share initials, and it fits the bread. Cells must land on whole pixels, so size it in multiples of five: 10, 15, 20, 30. Never smooth it.
-
-The ink comes from the folder name too, never from the repo. It is one of eight and carries no meaning, so two sessions can share one.
+- **Art is a text grid of at most 12 by 12,** with `#` for the ink, `+` for its shade and `.` for empty. Trim blank borders.
+- **Two tones only:** the ink and its own darker shade, which must stay visible on a selected tile. Use the shade for inner detail.
+- **Cells are whole device pixels.** A cell is the shorter side of the tile divided by 12, rounded down, and never below 1. Centre the object in its tile and never smooth it. The tile is 30 by 28 px in the sidebar and switcher, and 28 by 26 on the dashboard.
+- **Names are permanent.** Append new objects. Never rename, renumber or remove one, because sessions store the names.
+- **Recognise it by shape, never by colour.** An object takes any of the eight inks, and its outline must differ from every other at 100 percent.
+- **Avoid shapes that mean something else:** the sticker symbols, and anything that reads as interface or status, such as a padlock, bell, folder, envelope, magnifying glass, bin or warning cone.
 
 ## Stickers
 
@@ -872,7 +876,7 @@ Qrouton looks like itself inside the window and behaves like the desktop at its 
 | Keys, rows, tabs, blocks, menus drawn in the window | The interface font, except on keys |
 | Colours and the dark theme | Window buttons: which ones, which side, what they look like |
 | Space Grotesk and JetBrains Mono | Moving, resizing, tiling and full screen |
-| Crumbs, stickers, tags, icons | The menu bar on macOS |
+| Session objects, stickers, tags, icons | The menu bar on macOS |
 | Layout, spacing and motion | Shortcut modifiers, text editing keys, copy and paste |
 | The words on screen | File pickers, notifications, opening links and files |
 | Switches, checkboxes and dropdown keys | Scrollbar behaviour, reduced motion, text cursor blinking |
@@ -903,7 +907,7 @@ Dropdowns are drawn as qrouton keys, but once open they should work like the des
 | Width | What changes |
 |---|---|
 | Over about 1100 | Sidebar with full rows, agent, work pane |
-| About 760 to 1100 | The sidebar becomes 66 px of crumbs. Documents shows only its icon and count |
+| About 760 to 1100 | The sidebar becomes 66 px of object tiles. Documents shows only its icon and count |
 | Under about 760 | The work pane goes above the agent. Dialogs fill the tile and stack their halves |
 
 The agent never goes away and never becomes a tab. If there is room for one thing, it is the conversation. The widths are starting points. Move them when real use says so.
@@ -1047,7 +1051,7 @@ Where the current app does something different, follow this table.
 | Documents and diagrams | Text is in the system font with mono kept for code. Diagram keys are always visible, in a row under the drawing |
 | Slides | One slide at a time with its note, or all of them as a grid. Presenting fills the screen, a click moves on, and the controls hide when the pointer is still. Speaker notes show the note, the next slide and the time. Decks are the same Markdown, with the same four layouts and five components |
 | Session menu | “Show files” opens the session’s folder, with the same wording on both platforms |
-| Sidebar | Each session is marked by its crumb, never by initials |
+| Sidebar | Each session is marked by its object, never by initials |
 
 ## What GPUI affects
 

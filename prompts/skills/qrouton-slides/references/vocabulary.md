@@ -63,7 +63,7 @@ is the right shape for a paired list; there is no component for one.
 ## What came out of it
 ```
 
-A large title on the left with a quiet line under it. On the right is a pattern made from the deck's
+A large title on the left with a quiet line under it. On the right is an object picked by the deck's
 title. Use it for the deck's opener and for section breaks inside a long deck.
 
 ### statement
