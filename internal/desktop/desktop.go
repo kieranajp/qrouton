@@ -16,6 +16,7 @@ import (
 	qroutonv1 "github.com/kieranajp/qrouton/internal/api/gen/qrouton/v1"
 	"github.com/kieranajp/qrouton/internal/config"
 	"github.com/kieranajp/qrouton/internal/core"
+	"github.com/kieranajp/qrouton/internal/updates"
 	"github.com/wailsapp/wails/v3/pkg/application"
 )
 
@@ -113,9 +114,8 @@ func Run(opts Options) error {
 	machine := &Machine{host: opts.Host, opener: opts.Opener, emit: r.Emit}
 	quit := machine.quitWith(stack(&served), r)
 	opts.asked.quit = quit
-	updates := newUpdates(opts.Version, r.Emit, http.DefaultClient, updateEndpoint)
-	opts.updates = updates
-	r.register(application.NewService(updates))
+	opts.updates = newUpdates(opts.Version, r.Emit, http.DefaultClient, updates.Endpoint)
+	r.register(application.NewService(opts.updates))
 	if opts.Host != "" {
 		opts.remote = newRemoteLink(opts.Host, hooksInto(r, opts.Host), machine.announce)
 		opts.remote.asker, opts.remote.machine = opts.Asker, machine
@@ -197,7 +197,7 @@ func run(r renderer, opts Options, quit func()) error {
 	defer cancel()
 
 	if opts.updates != nil {
-		go opts.updates.watch(ctx, updateInterval)
+		go opts.updates.watch(ctx, updates.Interval)
 	}
 	local := opts.local
 	if local == nil {

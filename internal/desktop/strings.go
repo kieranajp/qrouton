@@ -1,10 +1,6 @@
 package desktop
 
-import (
-	"time"
-
-	"github.com/kieranajp/qrouton/internal/github"
-)
+import "time"
 
 const (
 	applicationName        = "qrouton"
@@ -135,20 +131,6 @@ const (
 )
 
 const viewMenuLabel = "View"
-
-const (
-	// updateInterval paces the release check; updateCheckTimeout bounds each one.
-	updateInterval     = 6 * time.Hour
-	updateCheckTimeout = 10 * time.Second
-)
-
-const (
-	updateEndpoint        = github.APIBaseDefault + "/repos/" + github.IssueRepository + "/releases/latest"
-	updateFallbackURL     = github.WebBase + "/" + github.IssueRepository + "/releases/latest"
-	updateBrewCommand     = "brew upgrade --cask qrouton"
-	updateUserAgentHeader = "User-Agent"
-	updateUserAgentPrefix = "qrouton/"
-)
 
 var deckExtraMediaTypes = map[string]string{
 	".svg":  "image/svg+xml",
