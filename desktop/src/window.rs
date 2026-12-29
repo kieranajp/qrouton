@@ -1330,7 +1330,7 @@ impl Render for Workbench {
                         && !input.field.dragging
                         && !input.composing()
                         && !this.field_blocked()
-                        && !cx.has_active_drag()
+                        && !this.rail.read(cx).dragged()
                     {
                         let generation = this.editor_generation;
                         // A decision clicked in the same gesture includes the note.

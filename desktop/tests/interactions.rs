@@ -4762,9 +4762,12 @@ fn a_dragged_session_leaves_a_note_open(cx: &mut TestAppContext) {
     let from = cx.debug_bounds("session-second").unwrap().center();
     let to = cx.debug_bounds("session-third").unwrap().center();
     let slip = from + gpui::point(gpui::px(4.), gpui::px(0.));
-    for (end, note) in [(to, "ab"), (slip, "")] {
+    for (end, cancel, note) in [(to, false, "ab"), (to, true, "abb"), (slip, false, "")] {
         cx.simulate_mouse_down(from, Left, Modifiers::default());
         cx.simulate_mouse_move(end, Some(Left), Modifiers::default());
+        if cancel {
+            press(cx, "escape");
+        }
         cx.simulate_mouse_up(end, Left, Modifiers::default());
         cx.run_until_parked();
         cx.simulate_keystrokes("b");

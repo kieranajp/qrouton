@@ -10,8 +10,8 @@ use crate::{
     window::Workbench,
 };
 use gpui::{
-    App, Context, CursorStyle, Div, Empty, MouseButton, MouseMoveEvent, MouseUpEvent, Pixels,
-    Point, Render, Task, Window, canvas, div, point, prelude::*, px, rgb,
+    App, Context, CursorStyle, Div, Empty, MouseButton, MouseDownEvent, MouseMoveEvent,
+    MouseUpEvent, Pixels, Point, Render, Task, Window, canvas, div, point, prelude::*, px, rgb,
 };
 use qrouton_rpc::v1::SessionRow;
 use std::time::Duration;
@@ -76,6 +76,11 @@ impl Rail {
         self.moving.is_some()
     }
 
+    /// Whether the button now down, or coming up, has dragged a session.
+    pub(crate) fn dragged(&self) -> bool {
+        self.dragged
+    }
+
     pub(super) fn pressed(&mut self, at: Point<Pixels>) {
         self.press = at;
     }
@@ -107,6 +112,7 @@ impl Rail {
         };
         moving.at = at;
         moving.travelled |= (at - moving.press).magnitude() >= TRAVEL;
+        self.dragged = moving.travelled;
         self.aim();
         cx.notify();
     }
@@ -259,10 +265,15 @@ impl Workbench {
     /// Follows the pointer anywhere in the window, over whatever is under it.
     pub(super) fn drag_tracker(&self, cx: &Context<Self>) -> impl IntoElement + use<> {
         let (rail, main) = (self.rail.clone(), cx.weak_entity());
-        let moved = rail.clone();
+        let (moved, down) = (rail.clone(), rail.clone());
         canvas(
             |_, _, _| (),
             move |_, _, window, _| {
+                window.on_mouse_event(move |_: &MouseDownEvent, phase, _, cx| {
+                    if phase == gpui::DispatchPhase::Capture {
+                        down.update(cx, |rail, _| rail.dragged = false);
+                    }
+                });
                 window.on_mouse_event(move |event: &MouseMoveEvent, phase, window, cx| {
                     if phase != gpui::DispatchPhase::Capture || !moved.read(cx).dragging() {
                         return;
@@ -306,11 +317,7 @@ impl Workbench {
             return;
         }
         match release {
-            Release::Open(slug) => {
-                // The rest of this release then acts as an ordinary click.
-                cx.stop_active_drag(window);
-                self.run(Intent::Choose(slug), window, cx);
-            }
+            Release::Open(slug) => self.run(Intent::Choose(slug), window, cx),
             Release::Move { source, target } => {
                 // A list that changed since it was drawn may put the session on the other side.
                 let shown = downwards(drawn.iter().map(String::as_str), &source, &target);

@@ -159,6 +159,7 @@ pub(crate) struct Rail {
     scroll: gpui::ScrollHandle,
     edges: SelectionEdges,
     moving: Option<drag::Moving>,
+    dragged: bool,
     press: gpui::Point<gpui::Pixels>,
     /// The sessions in the order last drawn, and the space between them.
     drawn: Vec<String>,
@@ -187,6 +188,7 @@ impl Rail {
                 scroll: Default::default(),
                 edges: Default::default(),
                 moving: None,
+                dragged: false,
                 press: Default::default(),
                 drawn: Vec::new(),
                 gap: Default::default(),
