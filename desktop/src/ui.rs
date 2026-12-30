@@ -3,7 +3,6 @@ use crate::strings;
 pub use crate::text_input::Input;
 mod menu;
 pub(crate) use menu::*;
-mod objects;
 mod session;
 pub use crate::switcher::search::{SessionMatch, session_matches};
 pub use crate::theme::install_fonts;
@@ -12,10 +11,9 @@ use gpui::{
     AnimationExt, App, ClickEvent, Div, ElementId, FocusHandle, FontWeight, MouseButton, Role,
     ScrollHandle, Stateful, Window, canvas, div, prelude::*, px, rgb,
 };
-pub(crate) use objects::Object;
 pub(crate) use session::{COLOURS, SYMBOLS, glyph, ink};
 pub use session::{OptionRow, SessionContent};
-pub(crate) use session::{SelectionEdges, age};
+pub(crate) use session::{SelectionEdges, age, crumb_cells};
 use std::{cell::RefCell, rc::Rc};
 
 pub const FEEDBACK_DURATION: std::time::Duration = std::time::Duration::from_millis(1400);

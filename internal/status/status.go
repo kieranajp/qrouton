@@ -145,8 +145,6 @@ type SessionRow struct {
 	Sticker  string        `json:"sticker"`
 	Runner   string        `json:"runner"`
 	Profile  string        `json:"profile"`
-	// Icon is always drawable, whatever the manifest holds.
-	Icon session.ResolvedIcon `json:"icon"`
 }
 
 type RunnerProfiles struct {
@@ -399,7 +397,6 @@ func Sessions(root string) []SessionRow {
 			Name: name, Slug: m.Slug, Initials: initials(name), Mode: modeLabel(m),
 			Repos: sessionRepos(m), Opened: opened,
 			Sticker: string(m.Sticker), Runner: m.Runner, Profile: m.Profile,
-			Icon:    m.ResolvedIcon(),
 			Summary: AgentSummary{Attention: AgentAttentionNone, Coverage: AgentCoverageNone},
 			Todos:   TodoRollup{Items: []TodoItem{}},
 		})

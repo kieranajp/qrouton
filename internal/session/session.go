@@ -162,9 +162,6 @@ func Create(ctx context.Context, cfg *config.Config, req CreateRequest, progress
 	}
 
 	if err := steps.step(ProgressManifest, func(func(string, int)) error {
-		iconPicks.Lock()
-		defer iconPicks.Unlock()
-		m.Icon = pickIcon(cfg.Root, slug)
 		if err := WriteManifest(dir, m); err != nil {
 			return err
 		}
