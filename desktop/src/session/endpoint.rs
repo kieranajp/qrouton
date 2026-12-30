@@ -9,16 +9,51 @@ use std::{
     ffi::OsString,
     os::unix::ffi::OsStringExt,
     path::{Path, PathBuf},
-    process::Stdio,
+    process::{Output, Stdio},
+    time::Duration,
 };
-use tokio::{process::Command, sync::mpsc};
+use tokio::{
+    process::Command,
+    sync::mpsc,
+    time::{sleep, timeout},
+};
 use tonic::Status;
+
+/// The launcher's exit code for a daemon that the user stopped.
+const DAEMON_STOPPED: i32 = 3;
+/// Outlasts the launcher's own wait for systemd, and the start that follows it.
+const REVIVE_TIMEOUT: Duration = Duration::from_secs(90);
 
 /// How a window finds its daemon. One on another machine never looks here.
 pub struct Endpoint {
     way: Way,
     pub(super) machine: Machine,
     pub(super) notice: Option<String>,
+    revivals: Revivals,
+}
+
+/// Counts the daemons a window has started, so one that crashes as it boots is not
+/// started for ever.
+#[derive(Default)]
+struct Revivals(u32);
+
+impl Revivals {
+    const LIMIT: u32 = 3;
+    const STEADY: Duration = Duration::from_secs(60);
+
+    /// How long to wait before the next start, if there may be one.
+    fn next(&mut self) -> Option<Duration> {
+        (self.0 < Self::LIMIT).then(|| {
+            self.0 += 1;
+            Duration::from_secs(u64::from(self.0 - 1))
+        })
+    }
+
+    fn connected_for(&mut self, time: Duration) {
+        if time >= Self::STEADY {
+            self.0 = 0;
+        }
+    }
 }
 
 enum Way {
@@ -37,6 +72,7 @@ impl From<PathBuf> for Endpoint {
             way: Way::Socket(socket),
             machine: Machine::default(),
             notice: None,
+            revivals: Revivals::default(),
         }
     }
 }
@@ -55,6 +91,7 @@ impl Endpoint {
             way: Way::Published { socket, launcher },
             machine: Machine::default(),
             notice,
+            revivals: Revivals::default(),
         }
     }
 
@@ -75,6 +112,7 @@ impl Endpoint {
             way: Way::Link(Box::new(Link::new(host.into(), launcher, dir, false))),
             machine: Machine::away(host),
             notice,
+            revivals: Revivals::default(),
         }
     }
 
@@ -143,28 +181,155 @@ impl Endpoint {
                 };
             }
         };
-        let invalid = || Status::permission_denied(strings::BAD_LAUNCHER);
-        if !link::trusted(bin) {
-            return Err(invalid());
-        }
-        let output = Command::new(bin)
-            .arg("--gpui-endpoint")
-            .stdin(Stdio::null())
-            .stderr(Stdio::null())
-            .kill_on_drop(true)
-            .output()
-            .await
-            .map_err(|_| invalid())?;
+        let output = ask(bin, "--gpui-endpoint").await?;
         if !output.status.success() {
             return Err(Status::unavailable(strings::NO_DAEMON));
         }
-        let path = PathBuf::from(OsString::from_vec(output.stdout));
-        if !path.is_absolute()
-            || path.parent() != socket.parent()
-            || path.extension().is_none_or(|ext| ext != "grpc")
-        {
-            return Err(invalid());
+        published(socket, output.stdout)
+    }
+
+    /// Whether this window may start the daemon again. One on another machine never may.
+    pub(super) fn revives(&self) -> bool {
+        matches!(self.way, Way::Published { .. })
+    }
+
+    /// Has the launcher find or start a daemon, unless the user stopped it or it keeps
+    /// stopping. Neither of those errors is worth retrying.
+    pub(super) async fn revive(&mut self) -> Result<PathBuf, Status> {
+        let Way::Published { socket, launcher } = &self.way else {
+            return Err(Status::unavailable(strings::CLOSED));
+        };
+        let mut reason = String::new();
+        while let Some(wait) = self.revivals.next() {
+            sleep(wait).await;
+            let Ok(answer) = timeout(REVIVE_TIMEOUT, ask(launcher, "--gpui-revive")).await else {
+                reason = strings::REVIVE_TIMEOUT.into();
+                continue;
+            };
+            let output = answer?;
+            if output.status.success() {
+                return published(socket, output.stdout);
+            }
+            if output.status.code() == Some(DAEMON_STOPPED) {
+                return Err(Status::failed_precondition(strings::DAEMON_STOPPED));
+            }
+            reason = String::from_utf8_lossy(&output.stderr).trim().to_owned();
         }
-        Ok(path)
+        Err(Status::failed_precondition(strings::keeps_stopping(
+            &reason,
+        )))
+    }
+
+    pub(super) fn connected_for(&mut self, time: Duration) {
+        self.revivals.connected_for(time);
+    }
+
+    /// The person asked again, which earns a full set of starts.
+    pub(super) fn retry(&mut self) {
+        self.revivals = Revivals::default();
+    }
+}
+
+fn invalid() -> Status {
+    Status::permission_denied(strings::BAD_LAUNCHER)
+}
+
+async fn ask(launcher: &Path, flag: &str) -> Result<Output, Status> {
+    if !link::trusted(launcher) {
+        return Err(invalid());
+    }
+    Command::new(launcher)
+        .arg(flag)
+        .stdin(Stdio::null())
+        .kill_on_drop(true)
+        .output()
+        .await
+        .map_err(|_| invalid())
+}
+
+/// Accepts only an endpoint beside the one this window was opened with.
+fn published(socket: &Path, answer: Vec<u8>) -> Result<PathBuf, Status> {
+    let path = PathBuf::from(OsString::from_vec(answer));
+    if !path.is_absolute()
+        || path.parent() != socket.parent()
+        || path.extension().is_none_or(|ext| ext != "grpc")
+    {
+        return Err(invalid());
+    }
+    Ok(path)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::link::tests::scripted;
+
+    // Catches a daemon that crashes as it boots being started for ever.
+    #[test]
+    fn a_crash_loop_stops_after_three_starts() {
+        let mut revivals = Revivals::default();
+        let mut waits = Vec::new();
+        while let Some(wait) = revivals.next() {
+            waits.push(wait.as_secs());
+            revivals.connected_for(Duration::from_secs(59));
+            assert!(waits.len() < 9, "the starts never end");
+        }
+        assert_eq!(waits, [0, 1, 2]);
+    }
+
+    // Catches a window that gives up for good on a daemon that had recovered.
+    #[test]
+    fn a_steady_daemon_earns_new_starts() {
+        let mut revivals = Revivals::default();
+        while revivals.next().is_some() {}
+        revivals.connected_for(Duration::from_secs(60));
+        assert_eq!(revivals.next(), Some(Duration::ZERO));
+    }
+
+    fn asks(dir: &Path) -> String {
+        std::fs::read_to_string(dir.join("asks")).unwrap_or_default()
+    }
+
+    fn local(dir: &Path, script: &str) -> Endpoint {
+        let script = format!("echo \"$1\" >> \"${{0%/*}}/asks\"\n{script}");
+        Endpoint::published(dir.join("old.grpc"), scripted(dir, &script), None)
+    }
+
+    // Catches a loop that undoes the user's stop.
+    #[tokio::test]
+    async fn a_stopped_daemon_is_not_retried() {
+        let dir = tempfile::tempdir().unwrap();
+        let error = local(dir.path(), "exit 3").revive().await.unwrap_err();
+        assert_eq!(error.message(), strings::DAEMON_STOPPED);
+        assert!(!qrouton_rpc::transient(&error));
+        assert_eq!(asks(dir.path()), "--gpui-revive\n");
+    }
+
+    // Catches the launcher's reason being thrown away, and Retry doing nothing.
+    #[tokio::test]
+    async fn a_daemon_that_never_boots_leaves_the_launchers_reason() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut endpoint = local(dir.path(), "echo 'the disk is full' >&2; exit 1");
+        let error = endpoint.revive().await.unwrap_err();
+        assert_eq!(error.message(), strings::keeps_stopping("the disk is full"));
+        assert!(!qrouton_rpc::transient(&error));
+        assert_eq!(asks(dir.path()).lines().count(), 3);
+        assert!(endpoint.revive().await.is_err());
+        assert_eq!(asks(dir.path()).lines().count(), 3);
+        endpoint.retry();
+        assert_eq!(endpoint.revivals.next(), Some(Duration::ZERO));
+    }
+
+    // Catches a window on another machine starting a daemon here, or there.
+    #[tokio::test]
+    async fn a_remote_window_never_starts_a_daemon() {
+        let dir = tempfile::tempdir().unwrap();
+        let script = r#"echo "$1" >> "${0%/*}/asks""#;
+        let launcher = scripted(dir.path(), script);
+        let socket = dir.path().join("link-1-ab.grpc");
+        let mut remote = Endpoint::linked(&socket, "forge", launcher, None);
+        assert!(!remote.revives());
+        assert!(remote.revive().await.is_err());
+        assert!(!asks(dir.path()).contains("revive"));
     }
 }

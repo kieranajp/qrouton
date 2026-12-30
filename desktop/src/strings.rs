@@ -56,6 +56,17 @@ pub fn document_error(error: &str) -> String {
 }
 pub const BAD_LAUNCHER: &str = "Couldn’t verify the local Qrouton launcher or endpoint.";
 pub const NO_DAEMON: &str = "No workbench found. Start qrouton and retry.";
+pub const RESTARTING: &str = "The workbench stopped. Starting it again…";
+pub const DAEMON_STOPPED: &str = "The workbench was stopped. Open qrouton again to start it.";
+pub const REVIVE_TIMEOUT: &str = "It didn’t start in time.";
+pub fn keeps_stopping(reason: &str) -> String {
+    let reason = if reason.is_empty() {
+        "Run qrouton possess to see why."
+    } else {
+        reason
+    };
+    format!("The workbench keeps stopping.\n\n{reason}")
+}
 pub const ELSEWHERE: &str = "These files are on another machine.";
 pub const VIDEO_ELSEWHERE: &str =
     "This video is on another machine. Copy its path to open it there.";

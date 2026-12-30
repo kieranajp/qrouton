@@ -50,7 +50,7 @@ fn answer(settled: Result<&State, &str>) -> Option<Vec<u8>> {
     match settled {
         Ok(State::Connected) => Some(vec![1]),
         Ok(State::Error(reason)) => Some(format!("{}{reason}", strings::LAUNCH_FAILED).into()),
-        Ok(State::Connecting) => None,
+        Ok(State::Connecting | State::Restarting) => None,
         Err(reason) => Some(format!("{}{reason}", strings::CANNOT_DRAW).into()),
     }
 }

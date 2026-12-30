@@ -7,7 +7,7 @@ use crate::{
     session_menu::{Operation, Request},
     settings::Settings,
     setup::Setup,
-    slides,
+    slides, strings,
     tabs::Decision,
     terminal::{Size, Terminal},
     window::Workbench,
@@ -1469,6 +1469,33 @@ fn remote() {
             &format!("lost-{name}"),
             || away(&forge, overview_view()),
             |this, _, _| this.sample_lost(news.clone()),
+        );
+    }
+}
+
+#[test]
+#[ignore]
+fn daemon_gone() {
+    let reason = "qrouton: the workbench process exited before it was ready — see /tmp/qrouton-sock/1000/workbench-1.log";
+    for (name, status) in [
+        ("restarting", State::Restarting),
+        ("stopped", State::Error(strings::DAEMON_STOPPED.into())),
+        (
+            "keeps-stopping",
+            State::Error(strings::keeps_stopping(reason)),
+        ),
+    ] {
+        let view = || View {
+            status: status.clone(),
+            panes: Vec::new(),
+            ..overview_view()
+        };
+        draw(
+            &format!("daemon-{name}"),
+            &[SIZES[1], SIZES[4]],
+            None,
+            view,
+            |_, _, _| (),
         );
     }
 }

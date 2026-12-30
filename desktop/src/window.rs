@@ -1547,6 +1547,7 @@ impl Workbench {
                 let text = strings::connecting(self.view.machine.host());
                 detail = detail.p_6().child(text)
             }
+            State::Restarting => detail = detail.p_6().child(strings::RESTARTING),
             State::Error(message) if !self.lost() => {
                 detail = detail
                     .p_6()

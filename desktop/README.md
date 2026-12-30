@@ -42,12 +42,17 @@ While you are scrolled back, the mouse and wheel stay local.
 Confirming **Send** also takes control of the active provider and presses
 Enter. Clear any unfinished terminal input first.
 
-If the connection drops, GPUI looks for the published daemon three times.
-**Retry** checks again. Reconnecting to the same daemon restores the terminal
-as an observer. A replacement opens the dashboard and discards pending input.
-Choose the session again to resume. After an intentional stop, launch a desktop
-again to start the daemon. A window on another machine shows a card instead,
-and keeps trying unless the host refuses it.
+If the connection drops, GPUI looks for the published daemon. If there is none,
+it has the `qrouton` beside it start one, up to three times. A daemon that lasts
+a minute earns three more starts, and so does **Retry**. If they all fail, the
+window gives the launcher’s reason.
+
+Reconnecting to the same daemon restores the terminal as an observer. A new one
+opens the dashboard and discards pending input. Choose the session again to
+resume its conversation. After `qrouton possess stop` the window starts nothing.
+Open qrouton again, then choose **Retry** in the old window. A window on another
+machine shows a card instead, never starts a daemon, and keeps trying unless the
+host refuses it.
 
 ## Work on another machine
 
@@ -374,6 +379,9 @@ make gpui-run
 by the Rust integration tests. One test waits for the daemon’s 30-second
 client identity grace period to expire. Use `cd desktop && cargo test --locked --lib`
 for a quick check while editing the view.
+
+`make gpui-crash-check` kills a private daemon under a window that has no
+display, and checks that it comes back. It also builds the Wails desktop.
 
 `qrouton-gpui --build` prints its build label and protocol as JSON and opens
 nothing. A plain `cargo build` can print an older commit, because the label is

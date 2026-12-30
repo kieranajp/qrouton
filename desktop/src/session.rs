@@ -184,6 +184,8 @@ pub enum State {
     #[default]
     Connecting,
     Connected,
+    /// The launcher is bringing back a daemon that went away.
+    Restarting,
     Error(String),
 }
 
@@ -947,6 +949,37 @@ impl Session {
     }
 }
 
+/// Brings back the daemon while the window goes on being answered. It returns nothing
+/// once the window has gone.
+async fn revive(
+    endpoint: &mut Endpoint,
+    session: &mut Session,
+    choices: &mut watch::Receiver<Choice>,
+    actions: &mut mpsc::Receiver<Command>,
+    shutdown: &mut watch::Receiver<bool>,
+    views: &watch::Sender<Arc<View>>,
+) -> Option<Result<std::path::PathBuf, Status>> {
+    session.view.status = State::Restarting;
+    let mut revived = std::pin::pin!(endpoint.revive());
+    loop {
+        if !session.publish(views, Change::Structural) {
+            return None;
+        }
+        tokio::select! {
+            _=shutdown.changed()=>return None,
+            result=&mut revived=>return Some(result),
+            Some(cmd)=actions.recv()=>if cmd.action.typed() {
+                session.view.notice=Some(strings::CANCELLED.into());
+            },
+            changed=choices.changed()=>{
+                changed.ok()?;
+                session.view.selection=choices.borrow_and_update().selection;
+                session.view.choice=None;
+            }
+        }
+    }
+}
+
 async fn run(
     mut endpoint: Endpoint,
     mut session: Session,
@@ -1017,12 +1050,27 @@ async fn run(
         } else if endpoint.waiting().is_some() {
             Err(Status::unavailable(strings::CLOSED))
         } else {
+            let mut found = tokio::select! {
+                _=shutdown.changed()=>break,
+                found=bounded(endpoint.resolve(session.view.epoch!=0))=>found,
+            };
+            let lost = found.as_ref().is_err_and(qrouton_rpc::transient);
+            if lost && session.identity.is_some() && endpoint.revives() {
+                let revived = revive(
+                    &mut endpoint,
+                    &mut session,
+                    &mut choices,
+                    &mut actions,
+                    &mut shutdown,
+                    &views,
+                );
+                let Some(revived) = revived.await else { return };
+                retries = 0;
+                found = revived;
+            }
             tokio::select! {
                 _=shutdown.changed()=>break,
-                opened=bounded(async {
-                    let path=endpoint.resolve(session.view.epoch!=0).await?;
-                    session.connect(&path).await
-                })=>match opened {
+                opened=bounded(async { session.connect(&found?).await })=>match opened {
                     Ok(conn)=>{
                         if session.view.chrome.slug.is_empty() {resume=None;}
                         let conn=connection.insert(conn);
@@ -1046,11 +1094,12 @@ async fn run(
                     }
                     session.leave(&mut conn).await;
                 }
-                if connected_since
-                    .take()
-                    .is_some_and(|start| start.elapsed() >= Duration::from_secs(5))
-                {
-                    retries = 0;
+                if let Some(start) = connected_since.take() {
+                    let time = start.elapsed();
+                    if time >= Duration::from_secs(5) {
+                        retries = 0;
+                    }
+                    endpoint.connected_for(time);
                 }
                 let waiting = endpoint.waiting();
                 let retry = if endpoint.persistent() {
@@ -1107,6 +1156,7 @@ async fn run(
             session.view.choice = None;
             if choice.slug.is_none() {
                 retries = 0;
+                endpoint.retry();
                 break;
             }
         }
