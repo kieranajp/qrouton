@@ -780,6 +780,42 @@ mod tests {
         }
     }
 
+    // Catches Copy giving a newer picture than the thumbnail on screen, after the full one loaded.
+    #[gpui::test]
+    fn copy_in_the_grid_takes_the_version_its_thumbnail_shows(cx: &mut TestAppContext) {
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .build()
+            .unwrap();
+        let (f, cx) = Fixture::open(cx);
+        f.change(cx, |v| v.rpc = Some(Rpc::unreachable(&runtime)));
+        f.run(Op::All(true), cx);
+        for (whole, all, full, version, small) in [
+            (b"b", true, false, b"a", true),
+            (b"a", true, false, b"a", false),
+            (b"b", true, true, b"b", false),
+            (b"b", false, false, b"b", false),
+        ] {
+            f.gallery.update(cx, |g, _| {
+                (g.all, g.inputs.full) = (all, full);
+                for (thumb, version) in [(true, b"a"), (false, whole)] {
+                    let frame = image::Frame::new(image::RgbaImage::new(8, 4));
+                    let content = Ok(Some(Arc::new(gpui::RenderImage::new([frame]))));
+                    let version = version.to_vec();
+                    g.images
+                        .insert((2, thumb), media::Loaded { version, content });
+                }
+                let target = g.target(2).unwrap();
+                assert_eq!(target.version, version, "{all} {full}");
+                assert_eq!(target.small, small, "{all} {full}");
+                let drawn = g.images[&(2, small)].content.as_ref().unwrap();
+                assert!(Arc::ptr_eq(
+                    target.image.as_ref().unwrap(),
+                    drawn.as_ref().unwrap()
+                ));
+            });
+        }
+    }
+
     // Catches a menu that acts on the selected picture instead of the one pressed, or that moves
     // the gallery for agents and other windows.
     #[gpui::test]

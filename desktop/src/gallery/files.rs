@@ -93,7 +93,7 @@ impl Gallery {
     }
 
     pub(super) fn file_enabled(&self, item: &v1::DocumentAsset, index: i32, op: Op) -> bool {
-        let Some((loaded, _)) = self.shown(index) else {
+        let Some(loaded) = self.shown(index) else {
             return false;
         };
         if self.operation.is_some()
@@ -117,21 +117,30 @@ impl Gallery {
         self.rpc.as_ref()?.machine.here()
     }
 
-    /// What is on screen for a file, and whether it is only a small copy.
-    fn shown(&self, index: i32) -> Option<(&media::Loaded, bool)> {
-        let at = |thumb| Some((self.images.get(&(index, thumb))?, thumb));
-        at(false).or_else(|| at(true))
+    /// What is on screen for a file. The grid draws small copies, and the file can have been
+    /// replaced between the loading of one and of the full picture.
+    fn shown(&self, index: i32) -> Option<&media::Loaded> {
+        let whole = self.images.get(&(index, false));
+        let small = self.images.get(&(index, true));
+        if self.all && !self.inputs.full {
+            small.filter(|l| l.content.is_ok()).or(whole).or(small)
+        } else {
+            whole.or(small)
+        }
     }
 
     pub(super) fn target(&self, index: i32) -> Option<Target> {
         let doc = self.shown.doc.as_ref()?;
-        let (loaded, small) = self.shown(index)?;
+        let shown = self.shown(index)?;
+        let whole = self.images.get(&(index, false));
+        let whole = whole.filter(|l| l.version == shown.version && l.content.is_ok());
+        let loaded = whole.unwrap_or(shown);
         Some(Target {
             item: doc.assets.get(index as usize - 1)?.clone(),
             asset: media::reference(media::token(doc)?, index),
             version: loaded.version.clone(),
             image: loaded.content.as_ref().ok().cloned().flatten(),
-            small,
+            small: whole.is_none(),
         })
     }
 
