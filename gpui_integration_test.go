@@ -226,7 +226,7 @@ func gpuiChimes(t *testing.T) string {
 func gpuiWorkbench(t *testing.T, demo bool) string {
 	t.Helper()
 	socket := fixtureSocket(t)
-	cfg := &config.Config{Root: filepath.Dir(socket), Welcomed: true}
+	cfg := &config.Config{Root: filepath.Dir(socket), Welcomed: true, ThoughtsPlacementChecked: true}
 	harbour := filepath.Join(cfg.Root, "harbour")
 	orchard := filepath.Join(cfg.Root, "orchard")
 	write := func(path, text string) {
@@ -490,7 +490,7 @@ printf '%s' "$QROUTON_GPUI_REPLACE.next.grpc"
 	for _, name := range chimes {
 		alone(name, "QROUTON_GPUI_CHIMES="+gpuiChimes(t), "QROUTON_GPUI_PLAYED="+filepath.Join(t.TempDir(), "played"))
 	}
-	tests := exec.CommandContext(ctx, client, append([]string{"--format", "pretty"}, apart...)...)
+	tests := exec.CommandContext(ctx, client, append([]string{"--format", "pretty", "--skip", "saves::"}, apart...)...)
 	tests.Env = append(os.Environ(), "QROUTON_GPUI_SOCKET="+path)
 	for _, name := range []string{"OTHER", "SCALE", "VANISHED", "TERMINALS", "IDLE", "HANDOFF", "FOCUS", "RETRY", "REPLACE", "NEXT"} {
 		endpoint := gpuiDaemon(t, ctx)
@@ -551,8 +551,49 @@ printf '%s' "$QROUTON_GPUI_REPLACE.next.grpc"
 			t.Errorf("GPUI integration case did not pass: %s", name)
 		}
 	}
-	if !regexp.MustCompile(`(?m)^test result: ok\. [1-9][0-9]* passed; 0 failed; 0 ignored; 0 measured; ` + strconv.Itoa(len(apart)/2) + ` filtered out;`).Match(result.Bytes()) {
+	if !regexp.MustCompile(`(?m)^test result: ok\. [1-9][0-9]* passed; 0 failed; 0 ignored; 0 measured; ` + strconv.Itoa(len(apart)/2+len(gpuiSaveCases)+1) + ` filtered out;`).Match(result.Bytes()) {
 		t.Fatal("missing or skipped GPUI integration tests")
+	}
+}
+
+// gpuiSaves gives each case its own daemon, so their documents and rewrites stay apart.
+func gpuiSaves(t *testing.T) []string {
+	t.Helper()
+	var env []string
+	for _, item := range []string{"BESIDE", "SAME"} {
+		for _, kind := range []string{"todo", "audit", "spec"} {
+			env = append(env, "QROUTON_GPUI_"+item+"_"+kind+"="+gpuiWorkbench(t, false))
+		}
+	}
+	return env
+}
+
+var gpuiSaveCases = []string{
+	"saves::a_todo_note_and_an_agents_edit_both_reach_the_file",
+	"saves::a_triage_note_and_an_agents_edit_both_reach_the_file",
+	"saves::an_answer_and_an_agents_edit_both_reach_the_file",
+	"saves::a_todo_the_agent_changed_keeps_its_text_and_the_note",
+	"saves::a_finding_the_agent_changed_keeps_its_text_and_the_note",
+	"saves::a_question_the_agent_changed_keeps_its_text_and_the_answer",
+}
+
+// TestGPUISaves runs only the saving cases, for repeating them with -count.
+func TestGPUISaves(t *testing.T) {
+	if os.Getenv("QROUTON_TEST_GPUI") != "saves" {
+		t.Skip("set QROUTON_TEST_GPUI=saves")
+	}
+	binary := gpuiTestBinary(t)
+	t.Setenv("HOME", t.TempDir())
+	for _, key := range []string{"XDG_CONFIG_HOME", "XDG_CACHE_HOME", "GH_CONFIG_DIR"} {
+		t.Setenv(key, t.TempDir())
+	}
+	ctx, stop := context.WithTimeout(t.Context(), 90*time.Second)
+	defer stop()
+	tests := exec.CommandContext(ctx, binary, append([]string{"--format", "pretty", "--nocapture", "--exact"}, gpuiSaveCases...)...)
+	tests.Env = append(os.Environ(), gpuiSaves(t)...)
+	tests.Stdout, tests.Stderr = os.Stdout, os.Stderr
+	if err := tests.Run(); err != nil {
+		t.Fatal(err)
 	}
 }
 

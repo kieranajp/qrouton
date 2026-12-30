@@ -6,6 +6,9 @@ use qrouton_rpc::{
 use std::{env, path::PathBuf, sync::Arc, time::Duration};
 use tonic::Code;
 
+#[path = "workbench/saves.rs"]
+mod saves;
+
 fn socket() -> PathBuf {
     env::var_os("QROUTON_GPUI_SOCKET")
         .expect("use make gpui-check")
