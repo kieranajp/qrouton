@@ -60,6 +60,8 @@ type Options struct {
 	GitHubClient *http.Client
 	// Scoped starts every session and tab in a systemd user scope of its own.
 	Scoped bool
+	// Rehearsal serves without the watchers, which run git and ask GitHub.
+	Rehearsal bool
 	// CreateSession assembles a started session on disk; nil is session.Create.
 	CreateSession func(context.Context, *config.Config, session.CreateRequest, session.ProgressFunc) (string, error)
 }
@@ -365,6 +367,9 @@ func (c *Core) Start(socket string) error {
 		return err
 	}
 	c.server = server
+	if c.opts.Rehearsal {
+		return nil
+	}
 	c.Dashboard.start(c.ctx)
 	c.Updates.start(c.ctx)
 	go c.Chrome.watch(c.ctx)

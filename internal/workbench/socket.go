@@ -141,6 +141,10 @@ type StatusAnswer struct {
 	Build   string `json:"build"`
 	Windows uint32 `json:"windows"`
 	Working bool   `json:"working"`
+	// Installed is the build on disk when it is not the one running, and Problem
+	// is why it cannot start.
+	Installed string `json:"installed,omitempty"`
+	Problem   string `json:"problem,omitempty"`
 }
 
 // TicketRequest is the canonical ticket URL and the user-level request the

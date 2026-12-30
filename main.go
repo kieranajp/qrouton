@@ -88,8 +88,8 @@ var internalCommand = &cli.Command{
 	Usage:       internalUsage,
 	Description: internalDescription,
 	Hidden:      true,
-	Subcommands: append([]*cli.Command{agentcmd.Command, mcpcmd.Command, agenteventcmd.EventCommand, agenteventcmd.NoticeCommand, shellcmd.Command, relaycmd.Command, linkProcessCommand, hostscmd.Command},
-		onlyWithService(daemonCommand, environmentcmd.Command)...),
+	Subcommands: append([]*cli.Command{agentcmd.Command, mcpcmd.Command, agenteventcmd.EventCommand, agenteventcmd.NoticeCommand, shellcmd.Command, relaycmd.Command, linkProcessCommand, hostscmd.Command, daemonCommand},
+		onlyWithService(environmentcmd.Command)...),
 }
 
 func onlyWithService(commands ...*cli.Command) []*cli.Command {
