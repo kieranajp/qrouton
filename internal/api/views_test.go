@@ -6,6 +6,7 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+	"time"
 
 	qroutonv1 "github.com/kieranajp/qrouton/internal/api/gen/qrouton/v1"
 	"github.com/kieranajp/qrouton/internal/config"
@@ -112,9 +113,18 @@ func TestShowingAndLeavingASessionMovesOnlyItsViewer(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, c := range []grpc.ClientConnInterface{a, b} {
-		snap, err := qroutonv1.NewEventServiceClient(c).Snapshot(ctx, &qroutonv1.EventServiceSnapshotRequest{})
-		if err != nil || snap.GetChrome().GetTerminal() == old || snap.GetChrome().GetTerminal() == "" {
-			t.Fatalf("reload kept %q or lost the viewer: %v, %v", old, snap, err)
+		// The chrome catches up with a new terminal a moment after Reload returns.
+		for deadline := time.Now().Add(5 * time.Second); ; time.Sleep(time.Millisecond) {
+			snap, err := qroutonv1.NewEventServiceClient(c).Snapshot(ctx, &qroutonv1.EventServiceSnapshotRequest{})
+			if err != nil || snap.GetChrome().GetSlug() != "eel" {
+				t.Fatalf("reload lost the viewer: %v, %v", snap, err)
+			}
+			if terminal := snap.GetChrome().GetTerminal(); terminal != "" && terminal != old {
+				break
+			}
+			if time.Now().After(deadline) {
+				t.Fatalf("reload kept %q: %v", old, snap)
+			}
 		}
 	}
 	if _, err := qroutonv1.NewSessionServiceClient(a).Unload(ctx, &qroutonv1.SessionServiceUnloadRequest{Slug: "eel"}); err != nil {

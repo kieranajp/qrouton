@@ -92,7 +92,7 @@ status_says() {
 	says "$1" "$2"
 }
 
-windows() { in_x xwininfo -root -tree > "$work/tree" && grep -c 'Qrouton": ("qrouton" "qrouton")' "$work/tree" || true; }
+windows() { in_x xwininfo -root -tree > "$work/tree" && grep -c '("qrouton" "qrouton")' "$work/tree" || true; }
 one_window() { [ "$(windows)" = 1 ]; }
 no_window() { [ "$(windows)" = 0 ]; }
 # drawn wants the many shades of smoothed text, since an empty window has a few.
@@ -103,8 +103,9 @@ drawn() {
 }
 # opens CASE COMMAND... wants a GPUI window with something in it.
 opens() {
-	user "${@:2}" || fail "$1: no window opened"
-	until_true 20 "$1: a GPUI window" one_window
+	user "${@:2}" > "$work/said" 2>&1 || fail "$1: no window opened: $(cat "$work/said")"
+	says '^opened the GPUI desktop' "$1: GPUI did not open"
+	until_true 20 "$1: a window of class qrouton" one_window
 	until_true 20 "$1: the window to draw text" drawn "$1"
 	status_says '^open windows: 1$' "$1: the daemon does not count one window"
 }

@@ -390,13 +390,8 @@ jobs:
         with:
           ref: ${{ inputs.build_ref || github.sha }}
           persist-credentials: false
-      - name: Prepare for the GPUI build
+      - uses: ./.github/actions/setup-macos-gpui
         if: github.event_name == 'workflow_dispatch'
-        working-directory: desktop
-        run: |
-          xcrun metal --version || { echo '::error::Xcode has no Metal tools, so GPUI cannot build its shaders'; exit 1; }
-          brew install protobuf
-          rustup target add aarch64-apple-darwin x86_64-apple-darwin
       - uses: actions/setup-go@v7
         with:
           go-version-file: go.mod

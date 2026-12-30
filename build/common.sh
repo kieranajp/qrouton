@@ -66,11 +66,14 @@ install_gpui_notices() (
 	done
 	cd "$root/desktop"
 	# cargo-about only warns when it cannot find a copyright notice named in about.toml.
-	if ! warnings=$(cargo about generate --locked --fail "$@" --output-file "$notices/qrouton-gpui.txt" about.hbs 2>&1) ||
+	if ! warnings=$(cargo about generate --locked --fail "$@" --output-file "$notices/generated" about.hbs 2>&1) ||
 		printf '%s\n' "$warnings" | grep -q 'failed to validate'; then
 		printf 'Cannot collect the crate notices:\n%s\n' "$warnings" >&2
 		return 1
 	fi
+	# A crate that ships no licence file gets a blank one, under a list of its authors.
+	sed 's/<year> <copyright holders>/the authors listed above/' "$notices/generated" > "$notices/qrouton-gpui.txt"
+	rm "$notices/generated"
 	chmod 644 "$notices/qrouton-gpui.txt"
 )
 
