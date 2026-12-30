@@ -53,6 +53,7 @@ jobs:
           node-version: 22
           cache: npm
           cache-dependency-path: internal/desktop/frontend/package-lock.json
+      - run: ./build/release/test-publish.sh
       - run: make proto-check comment-check front
       - run: cd internal/desktop/frontend && npm run check && npm run test:unit
       - run: |
