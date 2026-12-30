@@ -10,9 +10,11 @@ app=$1
 contents="$app/Contents"
 minimum=${MACOSX_DEPLOYMENT_TARGET:?run through make, or set MACOSX_DEPLOYMENT_TARGET}
 label=$(build_label)
+notices='OFL.txt LICENSE-NerdFonts README.md'
 set -- qrouton
 if [ "${WITH_GPUI:-}" = 1 ]; then
 	set -- "$@" qrouton-gpui
+	notices="$notices Inter-OFL.txt SpaceGrotesk-OFL.txt JetBrainsMono-OFL.txt qrouton-gpui.txt"
 fi
 
 work=$(mktemp -d "${TMPDIR:-/tmp}/qrouton-app-verify.XXXXXX")
@@ -20,11 +22,15 @@ trap 'rm -rf "$work"' EXIT HUP INT TERM
 
 (cd "$app" && find . ! -type d) | sort > "$work/actual"
 {
-	printf './Contents/%s\n' Info.plist _CodeSignature/CodeResources Resources/qrouton.icns \
-		Resources/licenses/OFL.txt Resources/licenses/LICENSE-NerdFonts Resources/licenses/README.md
+	printf './Contents/%s\n' Info.plist _CodeSignature/CodeResources Resources/qrouton.icns
+	# shellcheck disable=SC2086
+	printf './Contents/Resources/licenses/%s\n' $notices
 	printf './Contents/MacOS/%s\n' "$@"
 } | sort > "$work/expected"
 diff -u "$work/expected" "$work/actual" || fail 'unexpected app contents'
+for notice in $notices; do
+	[ -s "$contents/Resources/licenses/$notice" ] || fail "$notice is empty"
+done
 
 # expect WHAT ACTUAL EXPECTED
 expect() {

@@ -65,6 +65,9 @@ done
 iconutil -c icns "$iconset" -o "$contents/Resources/qrouton.icns"
 
 install_font_notices "$contents/Resources/licenses"
+if [ "${WITH_GPUI:-}" = 1 ]; then
+	install_gpui_notices "$contents/Resources/licenses" aarch64-apple-darwin x86_64-apple-darwin
+fi
 
 cp "$root/build/macos/Info.plist" "$contents/Info.plist"
 /usr/libexec/PlistBuddy -c "Set :CFBundleShortVersionString $version" "$contents/Info.plist"

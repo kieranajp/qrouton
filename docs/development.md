@@ -121,8 +121,9 @@ inside to replace the old programs as a package manager would. It needs
 ## Check packaging
 
 `make app` builds the macOS app and `make archive` packages it. Add
-`WITH_GPUI=1` to put `qrouton-gpui` in the app too, which needs protoc, the
-Metal tools, both Rust targets, and either `VERSION` or a clean checkout.
+`WITH_GPUI=1` to put `qrouton-gpui` in the app too, as releases do. That needs
+the [tools CI installs](../.github/actions/setup-macos-gpui/action.yml), and
+either `VERSION` or a clean checkout.
 `make app-check` builds and checks the app, given the same variables. A
 manual CI run keeps an app with both programs for 14 days.
 
