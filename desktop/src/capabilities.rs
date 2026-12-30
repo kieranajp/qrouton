@@ -1,12 +1,15 @@
+mod chimes;
 mod sound;
 
 use crate::{session::Rpc, window::Workbench};
+pub(crate) use chimes::Chimes;
 use gpui::{Context, Window};
 use qrouton_rpc::v1::{
     self, capability_request::Call, capability_service_client::CapabilityServiceClient,
     event::Payload,
 };
-use sound::Sound;
+#[cfg(test)]
+pub(crate) use sound::Sound;
 use std::sync::{Arc, LazyLock, Mutex};
 use std::{ffi::OsString, os::unix::ffi::OsStringExt, path::PathBuf, process::Stdio};
 use tokio::process::Command;
@@ -52,13 +55,7 @@ pub(crate) async fn open_video(path: PathBuf) -> Result<(), Status> {
     } else {
         "xdg-open"
     });
-    let status = cmd
-        .arg(path)
-        .stdin(Stdio::null())
-        .stdout(Stdio::null())
-        .stderr(Stdio::null())
-        .status()
-        .await;
+    let status = quiet(cmd.arg(path)).status().await;
     if status.is_ok_and(|s| s.success()) {
         Ok(())
     } else {
@@ -125,6 +122,12 @@ fn local(path: Vec<u8>, reveal: bool) -> Option<Command> {
     Some(cmd)
 }
 
+fn quiet(cmd: &mut Command) -> &mut Command {
+    cmd.stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+}
+
 impl Rpc {
     fn answer(&self, mut reply: v1::CapabilityServiceAnswerRequest, operation: Option<Call>) {
         let rpc = self.clone();
@@ -147,34 +150,10 @@ impl Rpc {
                 }
                 Some(Call::Reveal(c)) => local(c.path, true),
                 Some(Call::OpenText(c)) => local(c.path, false),
-                Some(Call::Chime(c)) => {
-                    let snapshot =
-                        v1::event_service_client::EventServiceClient::new(rpc.channel.clone())
-                            .snapshot(
-                                rpc.identity
-                                    .request(v1::EventServiceSnapshotRequest { session: None }),
-                            )
-                            .await;
-                    if !rpc.active() {
-                        return;
-                    }
-                    let sound = snapshot
-                        .ok()
-                        .and_then(|r| r.into_inner().chrome)
-                        .and_then(|chrome| Sound::wanted(&chrome, &c.session_root));
-                    requested = sound.is_some();
-                    sound.map(Sound::player)
-                }
                 _ => None,
             };
             if let Some(mut cmd) = operation {
-                match cmd
-                    .stdin(Stdio::null())
-                    .stdout(Stdio::null())
-                    .stderr(Stdio::null())
-                    .status()
-                    .await
-                {
+                match quiet(&mut cmd).status().await {
                     Ok(status) if status.success() => (),
                     Ok(status) => reply.error = Some(status.to_string()),
                     Err(err) => reply.error = Some(err.to_string()),
@@ -221,13 +200,7 @@ impl Workbench {
                     Some(Call::CopyFile(c)) if self.gallery.read(cx).copying_file(&c.path) => {
                         operation = Some(Call::CopyFile(c))
                     }
-                    Some(Call::Chime(chime)) => {
-                        if !window.is_window_active()
-                            || chime.session_root != self.view.chrome.root.as_bytes()
-                        {
-                            operation = Some(Call::Chime(chime))
-                        }
-                    }
+                    Some(Call::Chime(chime)) => self.chime(chime.session_root, window, cx),
                     _ => reply.unavailable = true,
                 }
                 if operation.is_some() || req.id != 0 {

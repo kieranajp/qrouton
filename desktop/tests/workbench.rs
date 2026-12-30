@@ -2056,6 +2056,93 @@ fn dragging_a_session_asks_the_daemon_to_move_it(cx: &mut gpui::TestAppContext) 
     rt.block_on(other.shutdown());
 }
 
+/// Ends turns in "harbour" while "orchard" is on screen, and checks what the stand-in player was given.
+#[cfg(target_os = "linux")]
+fn chimes_play(cx: &mut gpui::TestAppContext, line: &str, state: &str, file: &str) {
+    use qrouton_gpui::window::Workbench;
+    const TURNS: usize = 8;
+    // The client runs on its own threads, as in the app. Sharing this one slows it until the daemon always wins.
+    cx.executor().allow_parking();
+    let rt = tokio::runtime::Builder::new_multi_thread()
+        .worker_threads(2)
+        .enable_all()
+        .build()
+        .unwrap();
+    let path = PathBuf::from(env::var_os("QROUTON_GPUI_CHIMES").unwrap());
+    let log = PathBuf::from(env::var_os("QROUTON_GPUI_PLAYED").unwrap());
+    let sound = PathBuf::from(env::var_os("XDG_CACHE_HOME").unwrap())
+        .join("qrouton/sounds")
+        .join(file);
+    let played = || std::fs::read_to_string(&log).unwrap_or_default();
+    let _guard = rt.enter();
+    let typist = rt.block_on(Desktop::open("QROUTON_GPUI_CHIMES", "harbour"));
+    let (commands, updates, task) = channels(path.clone().into(), Mode::Normal);
+    let worker = rt.spawn(task);
+    let views = updates.clone();
+    let (_root, cx) =
+        cx.add_window_view(|window, cx| Workbench::new(commands, updates, window, cx));
+    cx.update(|window, _| window.activate_window());
+    let pump = |cx: &mut gpui::VisualTestContext| {
+        std::thread::sleep(Duration::from_micros(50));
+        cx.run_until_parked();
+    };
+    let wait = |cx: &mut gpui::VisualTestContext, what: &str, ready: &dyn Fn(&View) -> bool| {
+        let start = std::time::Instant::now();
+        while !ready(&views.borrow()) {
+            assert!(start.elapsed() < Duration::from_secs(5), "no {what}");
+            pump(cx);
+        }
+    };
+    let harbour = |view: &View, state: &str| {
+        let row = view.chrome.sessions.iter().find(|s| s.slug == "harbour");
+        row.and_then(|row| row.summary.as_ref())
+            .is_some_and(|s| s.running && s.state == state)
+    };
+    // A row's height follows its agent, so the click waits for the agent to start.
+    wait(cx, "agent", &|v| harbour(v, "your_turn"));
+    pump(cx);
+    cx.update(|window, cx| window.draw(cx).clear(cx));
+    let row = cx.debug_bounds("session-orchard").unwrap().center();
+    cx.simulate_click(row, Default::default());
+    wait(cx, "orchard", &|v| v.chrome.slug == "orchard");
+    let mut expected = String::new();
+    for turn in 1..=TURNS {
+        typist.send(Action::Write(
+            typist.target(),
+            format!("{line}\r").into_bytes(),
+        ));
+        wait(cx, "work", &|v| harbour(v, "working"));
+        std::fs::write(path.with_file_name("harbour").join("end"), "").unwrap();
+        wait(cx, state, &|v| harbour(v, state));
+        expected += &format!("-f {}\n", sound.display());
+        wait(cx, &format!("sound for turn {turn}"), &|_| {
+            played().len() >= expected.len()
+        });
+        assert_eq!(played(), expected);
+    }
+    let settled = std::time::Instant::now();
+    while settled.elapsed() < Duration::from_millis(300) {
+        pump(cx);
+    }
+    assert_eq!(played(), expected);
+    worker.abort();
+    rt.block_on(typist.shutdown());
+}
+
+// Catches silence when the chime beats the state it is for.
+#[cfg(target_os = "linux")]
+#[gpui::test]
+fn a_turn_that_finishes_off_screen_plays_the_finished_sound_once(cx: &mut gpui::TestAppContext) {
+    chimes_play(cx, "finish", "your_turn", "finished.wav");
+}
+
+// Catches the same silence, or the wrong sound, for a question.
+#[cfg(target_os = "linux")]
+#[gpui::test]
+fn a_question_asked_off_screen_plays_the_needs_you_sound_once(cx: &mut gpui::TestAppContext) {
+    chimes_play(cx, "ask", "needs_you", "needs-you.wav");
+}
+
 #[gpui::test]
 fn picker_enter_replaces_query_and_retains_role_after_resize(cx: &mut gpui::TestAppContext) {
     use qrouton_gpui::window::Workbench;

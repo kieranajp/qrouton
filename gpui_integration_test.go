@@ -13,12 +13,14 @@ import (
 	"os/signal"
 	"path/filepath"
 	"regexp"
+	"runtime"
 	"strconv"
 	"strings"
 	"syscall"
 	"testing"
 	"time"
 
+	"github.com/kieranajp/qrouton/internal/agentevent"
 	"github.com/kieranajp/qrouton/internal/api"
 	"github.com/kieranajp/qrouton/internal/assembly"
 	"github.com/kieranajp/qrouton/internal/config"
@@ -118,6 +120,12 @@ func TestGPUIActivity(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
+	if os.Getenv("QROUTON_GPUI_CHIME") == "1" {
+		if err := handle.RunnerGeneration(ctx, "claude", 1); err != nil {
+			t.Fatal(err)
+		}
+		return
+	}
 	if os.Getenv("QROUTON_GPUI_GALLERY") == "1" {
 		var assets []workbench.AssetRef
 		for _, name := range []string{"portrait.png", "landscape.png", "portrait.png", "broken.png", "printing.mp4"} {
@@ -151,6 +159,68 @@ func TestGPUIActivity(t *testing.T) {
 		Format: workbench.FormatDiff, Content: string(diff)})
 	open(workbench.WindowOptions{Kind: workbench.KindTerminal, Label: "Refund tests", Icon: workbench.IconCommand,
 		Command: []string{"/bin/sh", "-c", `printf 'Testing refund retries…\n'; sleep 1; printf 'FAIL concurrent requests\n  expected 1 refund, saw 2\n'; exit 7`}})
+}
+
+type chimePorts struct{ fixturePorts }
+
+// Agent starts a turn for each line typed, and ends it once a file named "end" appears.
+func (chimePorts) Agent(req core.AgentRequest) (core.AgentCommand, error) {
+	handle := workbench.Handle{Socket: req.Socket, SessionRoot: req.SessionRoot}
+	return core.AgentCommand{
+		RunnerID: "claude",
+		Env: []string{"QROUTON_GPUI_HANDLE=" + handle.Marshal(), "QROUTON_GPUI_CHIME=1", "HOME=" + req.SessionRoot,
+			agentevent.WorkbenchEnvVar + "=" + handle.Marshal(), agentevent.GenerationEnvVar + "=1", agentevent.ProviderEnvVar + "=claude"},
+		Argv: []string{"/bin/sh", "-c", `
+"$1" -test.run=^TestGPUIActivity$ || exit 1
+hook() { printf '%s' "$1" | ` + runMainEnvVar + `=1 "$0" ` + launch.InternalCommand + ` ` + launch.AgentEventSubcommand + `; }
+echo "started $$"
+turn=0
+while read -r line; do
+  turn=$((turn + 1))
+  hook '{"hook_event_name":"UserPromptSubmit","session_id":"chime","prompt":"go"}'
+  while [ ! -e "$HOME/end" ]; do sleep 0.01; done
+  rm "$HOME/end"
+  case "$line" in
+    ask) hook '{"hook_event_name":"PreToolUse","session_id":"chime","tool_name":"AskUserQuestion","tool_use_id":"ask-'$turn'","tool_input":{}}' ;;
+    *) hook '{"hook_event_name":"Stop","session_id":"chime","last_assistant_message":"Done."}' ;;
+  esac
+done`, os.Args[0], os.Args[0]},
+	}, nil
+}
+
+func gpuiChimes(t *testing.T) string {
+	t.Helper()
+	socket := fixtureSocket(t)
+	cfg := &config.Config{Root: filepath.Dir(socket), Welcomed: true, ThoughtsPlacementChecked: true}
+	for _, slug := range []string{"harbour", "orchard"} {
+		root := filepath.Join(cfg.Root, slug)
+		if err := os.Mkdir(root, 0700); err != nil {
+			t.Fatal(err)
+		}
+		if err := session.WriteManifest(root, session.Manifest{Name: slug, Slug: slug, Runner: "claude", Mode: session.ModeAssistant}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// Enough documents on screen that a chime overtakes the state it is for.
+	research := filepath.Join(sessionpaths.Thoughts(filepath.Join(cfg.Root, "orchard")), "research")
+	if err := os.MkdirAll(research, 0700); err != nil {
+		t.Fatal(err)
+	}
+	for i := range 600 {
+		if err := os.WriteFile(filepath.Join(research, "R"+strconv.Itoa(i+1)+"-notes.md"), []byte("# Notes\n"), 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	server, err := api.Start(core.Options{Root: cfg.Root, Config: cfg, Launcher: chimePorts{fixturePorts{workbenchPorts{cfg: cfg}}}}, socket, "fixture")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(server.Close)
+	path := workbench.GRPCPath(socket)
+	if err := server.ServeUnix(path); err != nil {
+		t.Fatal(err)
+	}
+	return path
 }
 
 func gpuiWorkbench(t *testing.T, demo bool) string {
@@ -390,15 +460,37 @@ printf '%s' "$QROUTON_GPUI_REPLACE.next.grpc"
 		t.Fatal(err)
 	}
 	const settings = "settings_preserves_cross_page_drafts_and_close_focus_while_managing_profiles_and_targeting_login"
-	// The first-run and Settings fixtures write the same disposable config.
-	var result bytes.Buffer
-	accounts := exec.CommandContext(ctx, client, "--format", "pretty", "--exact", settings)
-	accounts.Env = append(os.Environ(), "QROUTON_GPUI_SETTINGS="+gpuiSettings(t))
-	accounts.Stdout, accounts.Stderr = io.MultiWriter(os.Stdout, &result), os.Stderr
-	if err := accounts.Run(); err != nil {
+	// The player is replaced for every test, so none can make a sound.
+	player := t.TempDir()
+	if err := os.WriteFile(filepath.Join(player, "canberra-gtk-play"), []byte("#!/bin/sh\necho \"$*\" >>\"${QROUTON_GPUI_PLAYED:-/dev/null}\"\n"), 0700); err != nil {
 		t.Fatal(err)
 	}
-	tests := exec.CommandContext(ctx, client, "--format", "pretty", "--skip", settings)
+	t.Setenv("PATH", player+string(os.PathListSeparator)+os.Getenv("PATH"))
+	var result bytes.Buffer
+	var apart []string
+	alone := func(name string, env ...string) {
+		t.Helper()
+		apart = append(apart, "--skip", name)
+		cmd := exec.CommandContext(ctx, client, "--format", "pretty", "--exact", name)
+		cmd.Env = append(os.Environ(), env...)
+		cmd.Stdout, cmd.Stderr = io.MultiWriter(os.Stdout, &result), os.Stderr
+		if err := cmd.Run(); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// The first-run and Settings fixtures write the same disposable config.
+	alone(settings, "QROUTON_GPUI_SETTINGS="+gpuiSettings(t))
+	var chimes []string
+	if runtime.GOOS == "linux" {
+		chimes = []string{
+			"a_turn_that_finishes_off_screen_plays_the_finished_sound_once",
+			"a_question_asked_off_screen_plays_the_needs_you_sound_once",
+		}
+	}
+	for _, name := range chimes {
+		alone(name, "QROUTON_GPUI_CHIMES="+gpuiChimes(t), "QROUTON_GPUI_PLAYED="+filepath.Join(t.TempDir(), "played"))
+	}
+	tests := exec.CommandContext(ctx, client, append([]string{"--format", "pretty"}, apart...)...)
 	tests.Env = append(os.Environ(), "QROUTON_GPUI_SOCKET="+path)
 	for _, name := range []string{"OTHER", "SCALE", "VANISHED", "TERMINALS", "IDLE", "HANDOFF", "FOCUS", "RETRY", "REPLACE", "NEXT"} {
 		endpoint := gpuiDaemon(t, ctx)
@@ -427,7 +519,7 @@ printf '%s' "$QROUTON_GPUI_REPLACE.next.grpc"
 	if err := tests.Run(); err != nil {
 		t.Fatal(err)
 	}
-	for _, name := range []string{
+	for _, name := range append(chimes,
 		"incompatible_protocol_stops_before_registration",
 		"first_run_ticket_ownership_empty_draft_refusal_clone_retry_roles_and_cleanup",
 		"picker_enter_replaces_query_and_retains_role_after_resize",
@@ -454,12 +546,12 @@ printf '%s' "$QROUTON_GPUI_REPLACE.next.grpc"
 		"retry_during_grace_releases_the_retained_grant_and_resumes_as_observer",
 		"replacement_socket_discards_drafts_and_requires_explicit_resume",
 		"paced_shell_reaches_the_last_byte_before_exit_and_only_explicit_close_removes_it",
-	} {
+	) {
 		if !bytes.Contains(result.Bytes(), []byte("test "+name+" ... ok\n")) {
 			t.Errorf("GPUI integration case did not pass: %s", name)
 		}
 	}
-	if !regexp.MustCompile(`(?m)^test result: ok\. [1-9][0-9]* passed; 0 failed; 0 ignored; 0 measured; 1 filtered out;`).Match(result.Bytes()) {
+	if !regexp.MustCompile(`(?m)^test result: ok\. [1-9][0-9]* passed; 0 failed; 0 ignored; 0 measured; ` + strconv.Itoa(len(apart)/2) + ` filtered out;`).Match(result.Bytes()) {
 		t.Fatal("missing or skipped GPUI integration tests")
 	}
 }

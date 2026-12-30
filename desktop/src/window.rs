@@ -119,6 +119,9 @@ pub struct Workbench {
     pub(crate) menu_point: Option<Point<Pixels>>,
     pub(crate) overview: gpui::Entity<Panel>,
     pub(crate) strip: crate::tabs::Strip,
+    pub(crate) chimes: crate::capabilities::Chimes,
+    #[cfg(test)]
+    pub(crate) sounds: Vec<crate::capabilities::Sound>,
     #[cfg(test)]
     pub(crate) asked: Vec<(String, crate::session_menu::Operation)>,
 }
@@ -153,6 +156,7 @@ impl Workbench {
                     if this
                         .update_in(cx, |this, window, cx| {
                             this.receive(next, cx);
+                            this.sound_chimes(window);
                             if this.view.epoch == epoch {
                                 this.desktop_event(payload, window, cx);
                             }
@@ -202,10 +206,14 @@ impl Workbench {
             .detach();
         focus.focus(window, cx);
         let view = updates.borrow_and_update().clone();
-        cx.spawn(async move |this, cx| {
+        cx.spawn_in(window, async move |this, cx| {
             while updates.changed().await.is_ok() {
                 let next = updates.borrow_and_update().clone();
-                if this.update(cx, |this, cx| this.receive(next, cx)).is_err() {
+                let received = this.update_in(cx, |this, window, cx| {
+                    this.receive(next, cx);
+                    this.sound_chimes(window);
+                });
+                if received.is_err() {
                     break;
                 }
             }
@@ -290,6 +298,9 @@ impl Workbench {
             menu_point: None,
             overview,
             strip: Default::default(),
+            chimes: Default::default(),
+            #[cfg(test)]
+            sounds: Vec::new(),
             #[cfg(test)]
             asked: Vec::new(),
         };

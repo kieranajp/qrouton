@@ -11,21 +11,25 @@ use std::{
 use tokio::process::Command;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
-pub(super) enum Sound {
+pub(crate) enum Sound {
     Finished,
     NeedsYou,
+}
+
+/// What the named session's agent is doing, or none if it has stopped or gone.
+pub(super) fn live<'a>(chrome: &'a v1::ChromeFields, root: &[u8]) -> Option<&'a v1::AgentSummary> {
+    let slug = root.rsplit(|c| *c == b'/').next().unwrap_or_default();
+    let session = chrome
+        .sessions
+        .iter()
+        .find(|session| session.slug.as_bytes() == slug)?;
+    session.summary.as_ref().filter(|s| s.running)
 }
 
 impl Sound {
     /// The sound for the named session's state, or none if it no longer wants the user.
     pub fn wanted(chrome: &v1::ChromeFields, root: &[u8]) -> Option<Self> {
-        let slug = root.rsplit(|c| *c == b'/').next().unwrap_or_default();
-        let session = chrome
-            .sessions
-            .iter()
-            .find(|session| session.slug.as_bytes() == slug)?;
-        let summary = session.summary.as_ref().filter(|s| s.running)?;
-        match summary.state.as_str() {
+        match live(chrome, root)?.state.as_str() {
             "your_turn" => Some(Self::Finished),
             "needs_you" => Some(Self::NeedsYou),
             _ => None,
@@ -47,6 +51,7 @@ impl Sound {
     }
 
     /// The command that plays this, checked against the built-in copy as it is made.
+    #[cfg(not(test))]
     pub fn player(self) -> Command {
         let file = dirs::cache_dir()
             .ok_or_else(|| io::Error::from(io::ErrorKind::NotFound))
