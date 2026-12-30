@@ -64,6 +64,26 @@ while [ "$#" -gt 0 ]; do
 		echo "build/test-race.sh: -test.run is not supported with sharding; run go test -race directly" >&2
 		exit 2
 		;;
+	-test.v|-test.v=true)
+		verbose=1
+		go_flags+=("$1")
+		shard_flags+=("$1")
+		;;
+	-test.timeout=*)
+		has_timeout=1
+		go_flags+=("$1")
+		shard_flags+=("$1")
+		;;
+	-test.timeout)
+		if [ "$#" -lt 2 ]; then
+			echo "build/test-race.sh: -test.timeout requires an argument" >&2
+			exit 2
+		fi
+		has_timeout=1
+		go_flags+=("$1" "$2")
+		shard_flags+=("$1" "$2")
+		shift
+		;;
 	-test.*)
 		go_flags+=("$1")
 		shard_flags+=("$1")
@@ -81,12 +101,13 @@ if [ "$has_timeout" -eq 0 ]; then
 fi
 
 root_pkg=$(go list .)
+pkg_list=$(go list ./...)
 non_root=()
 while IFS= read -r pkg; do
 	if [ -n "$pkg" ] && [ "$pkg" != "$root_pkg" ]; then
 		non_root+=("$pkg")
 	fi
-done < <(go list ./...)
+done <<< "$pkg_list"
 
 if [ "${#non_root[@]}" -gt 0 ]; then
 	go test -race "${go_flags[@]+"${go_flags[@]}"}" "${non_root[@]}"
@@ -96,11 +117,15 @@ tmp=$(mktemp -d)
 pids=()
 cleanup() {
 	for pid in "${pids[@]+"${pids[@]}"}"; do
-		kill -- "-$pid" 2>/dev/null || kill "$pid" 2>/dev/null || true
+		if [ -n "$pid" ]; then
+			kill -- "-$pid" 2>/dev/null || kill "$pid" 2>/dev/null || true
+		fi
 	done
 	rm -rf "$tmp"
 }
 trap cleanup EXIT
+trap 'exit 130' INT
+trap 'exit 143' TERM
 
 bin="$tmp/qrouton.test"
 go test -race -c -o "$bin" .
@@ -112,12 +137,14 @@ if [ -n "$unhandled" ]; then
 	exit 1
 fi
 
+raw_tests=$("$bin" -test.list='^Test')
+test_list=$(printf '%s\n' "$raw_tests" | LC_ALL=C sort)
 tests=()
 while IFS= read -r name; do
 	if [ -n "$name" ]; then
 		tests+=("$name")
 	fi
-done < <("$bin" -test.list='^Test' | LC_ALL=C sort)
+done <<< "$test_list"
 
 total_tests="${#tests[@]}"
 if [ "$total_tests" -eq 0 ]; then
@@ -176,7 +203,7 @@ set -m
 i=0
 while [ "$i" -lt "$shards" ]; do
 	shard_bin="$tmp/qrouton-shard-$i.test"
-	ln "$bin" "$shard_bin"
+	ln "$bin" "$shard_bin" 2>/dev/null || cp "$bin" "$shard_bin"
 	pattern="${shard_patterns[$i]}"
 	log="$tmp/shard-$i.log"
 	meta="$tmp/shard-$i.meta"
@@ -199,6 +226,7 @@ while [ "$i" -lt "$shards" ]; do
 	if ! wait "${pids[$i]}"; then
 		failed=1
 	fi
+	pids[$i]=""
 	status=1
 	elapsed=0
 	if [ -f "$tmp/shard-$i.meta" ]; then
