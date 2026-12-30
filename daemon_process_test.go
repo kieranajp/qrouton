@@ -564,7 +564,7 @@ func TestTheLauncherFollowsTheDaemonsAnswer(t *testing.T) {
 	previous, build := detachProcess, version
 	t.Cleanup(func() { detachProcess, version = previous, build })
 	var opened []launch.WorkbenchSpec
-	detachProcess = func(spec launch.WorkbenchSpec, _ []string) error {
+	detachProcess = func(spec launch.WorkbenchSpec, _ []string, _ openDetached) error {
 		opened = append(opened, spec)
 		return nil
 	}

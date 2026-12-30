@@ -4,8 +4,8 @@
 
 Give the session a name or paste a Linear, Asana or GitHub issue link.
 You can also run `qrouton --ticket "$url"` with the issue URL in `url`.
-In the default Wails desktop, **Settings → Advanced** can add qrouton to
-**Work on issue** in Linear Desktop. Opening a ticket opens a window if
+**Settings → Connections** can add qrouton to **Work on issue** in Linear
+Desktop. Opening a ticket opens a window if
 none is attached.
 
 Choose **Open-ended** for a conversation or **Guided (RPI)** for Research →
@@ -16,7 +16,7 @@ cover its manual handoff and matching build requirement.
 
 ## Add repositories as you go
 
-A new session needs at least one repo for editing. In Wails, choose
+A new session needs at least one repo for editing. Choose
 **Overview → Add repos** to bring more into the session without
 restarting the conversation.
 
@@ -55,13 +55,12 @@ keeps complete local files. qrouton reads and writes the local copies.
 
 1. Share a folder such as `~/Sync/thoughts` through [Syncthing](https://syncthing.net/).
    Enable staggered file versioning to keep older copies after remote edits.
-2. In Wails, open **Settings → Folders**, choose **Add shared folder** and
+2. Open **Settings → Folders and search**, choose **Add shared folder** and
    list the GitHub owners whose repos belong there. A new session uses
    that folder if all its repos map to it. Empty sessions, mixed mappings
    and missing shared folders fall back to the default.
-3. Relaunch to apply folder changes. Wails offers to move documents that
-   belong elsewhere. Use **Check session placement** to repeat the check
-   after adding more repos.
+3. Choose **Restart** to apply folder changes. qrouton then offers to move
+   documents that belong elsewhere.
    Review the destination before moving. Moving out of a synced folder can
    delete the copies on teammates’ machines.
 
@@ -135,11 +134,9 @@ daemon. Closing the window alone won’t make a running agent idle.
 
 A stop also keeps the service down until the next `qrouton possess` or login.
 
-An intentional stop leaves Wails waiting for the next daemon you launch.
-If the local daemon crashes, Wails waits for the service to bring it back.
-Without the service, it tries to start a replacement up to three times.
-Inspect the reported failure and run `qrouton possess` to diagnose startup.
-GPUI looks for a published daemon and offers **Retry**.
+When its daemon goes, a window looks for another and offers **Retry**. It
+never starts one, so launch qrouton again. If the daemon keeps failing, run
+`qrouton possess` to see why.
 
 The private directory `/tmp/qrouton-sock` and its user subdirectory must
 belong to the account running qrouton. Only one account can own that
@@ -153,12 +150,11 @@ free space on the affected volume and retry.
 1. [Install the headless build](install.md#linux-without-a-desktop) or
    the full app on the host. Run `qrouton possess` there as the account
    that will own the sessions. The SSH relay needs a running daemon.
-2. In GPUI open **Settings > Machines** and enter an SSH destination,
-   including a host alias if you use one. In Wails choose **This computer**
-   in the title bar. The new window uses the remote machine’s sessions,
+2. Open **Settings → Machines** and enter an SSH destination, including a
+   host alias if you use one. The new window uses the remote machine’s sessions,
    repos and accounts.
-3. To return, press the host’s name and choose **Use this computer**. In
-   Wails use the title bar again. Agents on both machines keep running.
+3. To return, press the host’s name and choose **Use this computer**.
+   Agents on both machines keep running.
 
 qrouton uses the system `ssh` and its keys, jump hosts and host-key rules.
 It needs no extra listening port. A connection you start can ask for a
@@ -166,10 +162,9 @@ host confirmation, password or passphrase. qrouton never stores the answer.
 If a host key changes unexpectedly, verify it before reconnecting.
 
 If the relay cannot find the daemon, check `qrouton possess status` on
-that host and confirm that the login shell can find `qrouton`. In Wails, fix
-access after a refused sign-in and choose **Retry**.
+that host and confirm that the login shell can find `qrouton`.
 
-### Change machine in GPUI
+### Change machine
 
 The window you are in stays until the new one is up. If you cancel, or the
 new window fails, you keep it as it was. Unsaved Settings and answers stop
@@ -190,7 +185,7 @@ What you type as the connection drops may be lost. The window says so, and
 never sends it again. If the host stops answering, the card can take about 20
 seconds to appear.
 
-GPUI has not yet run against another machine from macOS.
+This has not yet been tried from macOS.
 
 A window on another machine has no **Show files**, **Open config.json**,
 folder chooser or Linear set-up, because they would act on this computer.

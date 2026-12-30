@@ -34,3 +34,13 @@ runs:
           -o Dpkg::Options::="--force-unsafe-io" \
           build-essential pkg-config $WAILS_PACKAGES \
           $PACKAGING_PACKAGES $GPUI_PACKAGES $EXTRA_PACKAGES
+    - name: Install what packaging GPUI needs
+      if: inputs.packaging == 'true' && inputs.gpui == 'true'
+      shell: bash
+      working-directory: desktop
+      run: |
+        curl -fsSL --retry 3 -o "$RUNNER_TEMP/about.tar.gz" \
+          https://github.com/EmbarkStudios/cargo-about/releases/download/0.9.3/cargo-about-0.9.3-x86_64-unknown-linux-musl.tar.gz
+        echo "3ad1e94ea1e63d69d1961f4fb15ccbbe9575d906111f96d2cb4dce6df48f71b4  $RUNNER_TEMP/about.tar.gz" | sha256sum -c -
+        sudo tar -xzf "$RUNNER_TEMP/about.tar.gz" -C /usr/local/bin --strip-components=1 --wildcards '*/cargo-about'
+        rustup show active-toolchain

@@ -23,7 +23,8 @@ const (
 	usage = `usage: startagent DIR           make a session in DIR and start its agent
        startagent show SLUG     start a saved session's agent
        startagent seed REPO SHA write settings, an account and a session on the listed REPO, and print its slug
-       startagent read          print what seed wrote`
+       startagent read          print what seed wrote
+       startagent offer TICKET  offer a ticket and print what became of it`
 )
 
 func main() {
@@ -41,6 +42,8 @@ func run(ctx context.Context, args []string) error {
 		return read(ctx)
 	case len(args) == 1:
 		return start(ctx, args[0])
+	case len(args) == 2 && args[0] == "offer":
+		return offer(args[1])
 	case len(args) == 2 && args[0] == "show":
 		return show(ctx, args[1])
 	case len(args) == 3 && args[0] == "seed":
@@ -78,6 +81,16 @@ func connect(ctx context.Context, capabilities ...string) (grpc.ClientConnInterf
 		return nil, err
 	}
 	return api.Identified(raw, hello.GetClientId()), nil
+}
+
+func offer(ticket string) error {
+	daemon, err := workbench.Look()
+	if err != nil {
+		return err
+	}
+	outcome, err := workbench.OpenTicket(context.Background(), daemon.Socket, ticket, "")
+	fmt.Println(outcome)
+	return err
 }
 
 func show(ctx context.Context, slug string) error {
