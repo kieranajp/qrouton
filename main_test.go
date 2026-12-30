@@ -17,6 +17,7 @@ import (
 	"testing"
 	"time"
 
+	hostscmd "github.com/kieranajp/qrouton/cmd/hosts"
 	"github.com/kieranajp/qrouton/internal/config"
 	"github.com/kieranajp/qrouton/internal/core"
 	"github.com/kieranajp/qrouton/internal/launch"
@@ -292,7 +293,7 @@ func TestHelpListsOnlyWhatIsPublic(t *testing.T) {
 	}
 	internal := helpFor(t, launch.InternalCommand)
 	for _, want := range []string{"may change without notice", launch.AgentSubcommand + " ", launch.MCPSubcommand + " ",
-		launch.AgentEventSubcommand + " ", launch.AgentNoticeSubcommand + " ", launch.ShellSubcommand + " ", launch.LinkSubcommand + " "} {
+		launch.AgentEventSubcommand + " ", launch.AgentNoticeSubcommand + " ", launch.ShellSubcommand + " ", launch.LinkSubcommand + " ", hostscmd.Command.Name + " "} {
 		if !strings.Contains(internal, want) {
 			t.Errorf("internal --help lacks %q", want)
 		}

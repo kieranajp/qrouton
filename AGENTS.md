@@ -18,7 +18,7 @@ The Go daemon owns live sessions. Closing a desktop leaves them running.
 ## Protect running sessions
 
 - Keep `internal/core` independent of both desktops. Wails is the default.
-  The migration to GPUI is in progress. GPUI is opt-in and local only.
+  The migration to GPUI is in progress. GPUI is opt-in.
 - Use `workbench.SocketDirectory` for private sockets and locks. Never log
   launch requests or environments. They can contain credentials.
 - Replace a daemon only through `Core.Replace`. It blocks new starts before

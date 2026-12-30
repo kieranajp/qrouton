@@ -17,6 +17,7 @@ const (
 	desktopWails     = "wails"
 	desktopFlagUsage = "desktop to open (wails or gpui)"
 	gpuiEndpointFlag = "gpui-endpoint"
+	hostFlag         = "host"
 	gpuiName         = "qrouton-gpui"
 	gpuiSubject      = "the GPUI desktop"
 
@@ -166,8 +167,10 @@ const (
 
 	// openedFormat is the whole of the successful result: the terminal is free
 	// again, and the log is where to look if the window vanishes.
-	openedFormat     = "opened %s — window log: %s, daemon log: %s\n"
-	noSessionSubject = "an empty workbench"
+	openedFormat       = "opened %s — window log: %s, daemon log: %s\n"
+	openedRemoteFormat = "opened %s on %s — window log: %s\n"
+	notConnectedFormat = "there is no working connection to %s; run qrouton connect %s in another terminal, leave it running once it has connected, then try again"
+	noSessionSubject   = "an empty workbench"
 
 	gpuiFailedFormat   = "GPUI couldn’t start, so this is the Wails desktop. Reason: %s. Run qrouton --desktop gpui to try again."
 	gpuiMissingNotice  = "GPUI is not installed, so this is the Wails desktop."

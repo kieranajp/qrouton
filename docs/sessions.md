@@ -150,25 +150,52 @@ free space on the affected volume and retry.
 
 ## Work over SSH
 
-Use Wails for remote sessions. GPUI currently connects locally.
-
 1. [Install the headless build](install.md#linux-without-a-desktop) or
    the full app on the host. Run `qrouton possess` there as the account
    that will own the sessions. The SSH relay needs a running daemon.
-2. In Wails choose **This computer** in the title bar and enter an SSH
-   destination, including a host alias if you use one. The new window
-   uses the remote machine’s sessions, repos and accounts.
-3. Use the same control to return. Agents on both machines keep running.
+2. In GPUI open **Settings > Machines** and enter an SSH destination,
+   including a host alias if you use one. In Wails choose **This computer**
+   in the title bar. The new window uses the remote machine’s sessions,
+   repos and accounts.
+3. To return, press the host’s name and choose **Use this computer**. In
+   Wails use the title bar again. Agents on both machines keep running.
 
 qrouton uses the system `ssh` and its keys, jump hosts and host-key rules.
 It needs no extra listening port. A connection you start can ask for a
 host confirmation, password or passphrase. qrouton never stores the answer.
 If a host key changes unexpectedly, verify it before reconnecting.
 
-A dropped link retries the same host. After a refused sign-in, fix access
-and choose **Retry**. If the relay cannot find the daemon, check
-`qrouton possess status` on that host and confirm that the login shell
-can find `qrouton`.
+If the relay cannot find the daemon, check `qrouton possess status` on
+that host and confirm that the login shell can find `qrouton`. In Wails, fix
+access after a refused sign-in and choose **Retry**.
+
+### Change machine in GPUI
+
+The window you are in stays until the new one is up. If you cancel, or the
+new window fails, you keep it as it was. Unsaved Settings and answers stop
+the change until you agree to lose them. Finish or close **New session**
+first.
+
+A second window on the same host shares the first one’s sign-in, and so does
+`qrouton connect`. Only the first asks for a password.
+
+When the connection drops, a card covers the window and qrouton tries the
+same host again. Those attempts never ask anything. If one is refused,
+qrouton stops, because servers block an address that keeps failing.
+**Try again** can ask you. A host that takes only a password therefore needs
+you after every drop. The card also leads to another machine or back to this
+one. qrouton never goes back by itself.
+
+What you type as the connection drops may be lost. The window says so, and
+never sends it again. If the host stops answering, the card can take about 20
+seconds to appear.
+
+GPUI has not yet run against another machine from macOS.
+
+A window on another machine has no **Show files**, **Open config.json**,
+folder chooser or Linear set-up, because they would act on this computer.
+Copy a file’s path to use it on the host. A link to `localhost` copies the
+`ssh` command that brings that port here.
 
 ### Connect from a terminal or script
 
@@ -188,10 +215,10 @@ that goes to standard output, and it appears once the socket works. The
 path stays the same for that host name. Press Ctrl-C to let go.
 
 A process of its own holds each host’s `ssh`. Run `connect` again for the
-same host and it shares that sign-in. The process ends with the last
-`connect`. **While it runs, any program running as you can use the socket
-to reach the host**, without your password. If that process is killed, its
-`ssh` can stay signed in until you next connect to the host.
+same host and it shares that sign-in, as a GPUI window does. The process
+ends with the last of them. **While it runs, any program running as you can
+use the socket to reach the host**, without your password. If that process
+is killed, its `ssh` can stay signed in until you next connect to the host.
 
 Everything `ssh` prints is passed on unchanged, and its questions are asked
 in your terminal. With no terminal it asks nothing, so use a key that needs

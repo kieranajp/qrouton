@@ -138,6 +138,13 @@ so headless builds and tests can run without desktop libraries.
   relay. Only the link retries. Two retry policies could repeat a refused
   sign-in until the host blocks the address. An automatic attempt never
   asks, and a question goes only to the holder who asked for the attempt.
+  An attempt that may ask takes over from one that may not, whose refusal
+  would stop the link before a person could answer.
+- [Changing machine](../desktop/src/machines.rs) opens a new window in a
+  process of its own, and the old one goes once that is up. It never touches
+  the connection it leaves, so a cancel or a failure costs nothing. The old
+  window holds the new host’s link until then, so nobody is asked twice.
+  Going back to this computer is always the user’s choice.
 
 ## Keep browser starts private
 

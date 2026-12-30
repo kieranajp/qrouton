@@ -602,6 +602,7 @@ pub(super) fn beside(deck: &str, src: &str) -> Option<PathBuf> {
 
 /// Opens a deck's video in the person's own player.
 pub(super) async fn play(
+    here: crate::machine::Here,
     rpc: Rpc,
     token: String,
     src: String,
@@ -628,7 +629,7 @@ pub(super) async fn play(
     if !rpc.active() {
         return Err(files::unavailable());
     }
-    capabilities::open_video(path).await
+    capabilities::open_video(here, path).await
 }
 
 /// Reads one of a deck's files the way a slide does.

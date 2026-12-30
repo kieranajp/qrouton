@@ -21,6 +21,7 @@ import (
 	agentcmd "github.com/kieranajp/qrouton/cmd/agent"
 	agenteventcmd "github.com/kieranajp/qrouton/cmd/agentevent"
 	environmentcmd "github.com/kieranajp/qrouton/cmd/environment"
+	hostscmd "github.com/kieranajp/qrouton/cmd/hosts"
 	mcpcmd "github.com/kieranajp/qrouton/cmd/mcp"
 	relaycmd "github.com/kieranajp/qrouton/cmd/relay"
 	shellcmd "github.com/kieranajp/qrouton/cmd/shell"
@@ -90,7 +91,7 @@ var internalCommand = &cli.Command{
 	Usage:       internalUsage,
 	Description: internalDescription,
 	Hidden:      true,
-	Subcommands: append([]*cli.Command{agentcmd.Command, mcpcmd.Command, agenteventcmd.EventCommand, agenteventcmd.NoticeCommand, shellcmd.Command, relaycmd.Command, linkProcessCommand},
+	Subcommands: append([]*cli.Command{agentcmd.Command, mcpcmd.Command, agenteventcmd.EventCommand, agenteventcmd.NoticeCommand, shellcmd.Command, relaycmd.Command, linkProcessCommand, hostscmd.Command},
 		onlyWithService(daemonCommand, environmentcmd.Command)...),
 }
 

@@ -9,6 +9,7 @@ import (
 var (
 	errDesktop         = errors.New("unknown desktop, use --desktop wails or --desktop gpui")
 	errGPUIUnsupported = errors.New("unexpected arguments for the GPUI desktop")
+	errGPUIHost        = errors.New("--host needs --desktop gpui and accepts no other options")
 	errGPUIResolve     = errors.New("workbench endpoint lookup accepts no other options")
 	errGPUIAbsent      = errors.New("no workbench is running, start qrouton --desktop gpui first")
 	errGPUILegacy      = errors.New("this workbench has no published gRPC endpoint, use qrouton --desktop wails")

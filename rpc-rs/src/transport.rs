@@ -29,7 +29,7 @@ impl Identity {
         self.client.to_str().expect("ASCII client id")
     }
 
-    #[cfg(feature = "test-support")]
+    /// For a window that has no daemon. Every call on it fails.
     pub fn unreachable() -> (Self, Channel) {
         let channel = Endpoint::from_static("http://localhost").connect_with_connector_lazy(
             service_fn(|_| async {
@@ -39,8 +39,8 @@ impl Identity {
             }),
         );
         let identity = Self {
-            client: MetadataValue::from_static("test"),
-            instance: "test".into(),
+            client: MetadataValue::from_static("none"),
+            instance: String::new(),
             build: String::new(),
             protocol: crate::PROTOCOL,
             grace_seconds: 0,

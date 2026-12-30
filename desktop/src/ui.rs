@@ -9,8 +9,8 @@ pub use crate::switcher::search::{SessionMatch, session_matches};
 pub use crate::theme::install_fonts;
 use crate::theme::*;
 use gpui::{
-    App, ClickEvent, Div, ElementId, FocusHandle, FontWeight, MouseButton, Role, ScrollHandle,
-    Stateful, Window, canvas, div, prelude::*, px, rgb,
+    AnimationExt, App, ClickEvent, Div, ElementId, FocusHandle, FontWeight, MouseButton, Role,
+    ScrollHandle, Stateful, Window, canvas, div, prelude::*, px, rgb,
 };
 pub(crate) use objects::Object;
 pub(crate) use session::{COLOURS, SYMBOLS, glyph, ink};
@@ -30,6 +30,8 @@ pub enum Button {
     Selected,
     Danger,
     Strong,
+    /// A strong key on a raised block, which would hide the usual crust.
+    Lifted,
 }
 #[derive(Clone, Copy)]
 pub enum Tone {
@@ -266,6 +268,10 @@ impl Key {
         let style = match self.strength {
             Button::Primary => PRIMARY,
             Button::Strong => STRONG,
+            Button::Lifted => KeyStyle {
+                edge: MENU_EDGE,
+                ..STRONG
+            },
             Button::Selected => SELECTED,
             Button::Editing => KeyStyle {
                 face: 0x202b26,
@@ -414,7 +420,10 @@ impl Key {
                     .when(self.label, |el| {
                         key_text(
                             el,
-                            matches!(self.strength, Button::Primary | Button::Strong),
+                            matches!(
+                                self.strength,
+                                Button::Primary | Button::Strong | Button::Lifted
+                            ),
                             matches!(self.size, KeySize::Small | KeySize::Toolbar),
                         )
                     }),
@@ -1068,6 +1077,32 @@ impl Control {
             .value()
     }
 
+    pub(crate) fn host(id: &'static str, host: String, compact: bool) -> Self {
+        let tip = strings::showing(&host);
+        Self::new(id, host.clone(), Role::Button)
+            .content(|el| {
+                el.aria_description(tip.clone())
+                    .tooltip(move |_, cx| cx.new(|_| Tooltip(tip.clone().into())).into())
+            })
+            .key(
+                Button::Neutral,
+                row()
+                    .justify_center()
+                    .child(icon(Icon::Machine, STANDARD.label).size(units(14.)))
+                    .when(!compact, |d| {
+                        d.child(
+                            div()
+                                .max_w(units(160.))
+                                .truncate()
+                                .text_color(rgb(BRIGHT))
+                                .child(host),
+                        )
+                        .child(icon(Icon::Down, ON_KEY).size(units(13.)).ml(units(-2.)))
+                    }),
+                compact,
+            )
+    }
+
     pub fn dropdown(
         id: impl Into<ElementId>,
         name: &'static str,
@@ -1394,6 +1429,7 @@ pub(crate) fn field_frame(
     let search = kind == FieldKind::Search || menu_search;
     let metrics = kind.metrics();
     let wide = matches!(kind, FieldKind::Name | FieldKind::Description);
+    let secret = kind == FieldKind::Secret;
     metrics
         .apply(row())
         .when(kind == FieldKind::Name, heading_text)
@@ -1403,6 +1439,8 @@ pub(crate) fn field_frame(
             Role::MultilineTextInput
         } else if search {
             Role::SearchInput
+        } else if secret {
+            Role::PasswordInput
         } else {
             Role::TextInput
         })
@@ -1412,8 +1450,7 @@ pub(crate) fn field_frame(
             WELL
         }))
         .aria_label(label)
-        .aria_placeholder(label)
-        .aria_value(value)
+        .when(!secret, |d| d.aria_placeholder(label).aria_value(value))
         .flex_1()
         .min_w_0()
         .h(units(kind.height()))
@@ -1609,6 +1646,21 @@ impl Control {
                 .child(icon(symbol, BRIGHT).size(units(14.)))
         })
     }
+}
+
+/// The square that beats while something is under way.
+pub(crate) fn working(id: &'static str) -> impl IntoElement {
+    div()
+        .flex_none()
+        .size(units(8.))
+        .bg(rgb(WORKING))
+        .with_animation(
+            id,
+            gpui::Animation::new(std::time::Duration::from_millis(2400))
+                .repeat_synced()
+                .with_max_fps(24.),
+            |el, t| el.opacity(0.675 + 0.325 * (t * std::f32::consts::TAU).cos()),
+        )
 }
 
 pub fn notice(id: impl Into<ElementId>) -> Stateful<Div> {

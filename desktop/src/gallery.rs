@@ -748,4 +748,54 @@ mod tests {
             f.root.update(cx, |w, _| w.view.selection -= changed);
         }
     }
+
+    // Catches a gallery that opens or copies this computer's file of the same name.
+    #[gpui::test]
+    fn a_remote_gallery_can_only_copy_a_path(cx: &mut TestAppContext) {
+        use crate::machine::Machine;
+        let runtime = tokio::runtime::Runtime::new().unwrap();
+        let file = tempfile::NamedTempFile::with_suffix(".png").unwrap();
+        for (machine, here) in [(Machine::default(), true), (Machine::away("forge"), false)] {
+            let (f, cx) = Fixture::open(cx);
+            f.change(cx, |v| {
+                v.rpc = Some(Rpc::away(&runtime, machine.clone()));
+                v.machine = machine;
+                let photos = Arc::make_mut(v.documents.get_mut("photos").unwrap());
+                photos.assets[0].path = file.path().to_str().unwrap().into();
+            });
+            let load = |cx: &mut VisualTestContext| {
+                f.gallery.update(cx, |g, cx| {
+                    let frame = image::Frame::new(image::RgbaImage::new(8, 4));
+                    let content = Ok(Some(Arc::new(gpui::RenderImage::new([frame]))));
+                    let version = vec![1];
+                    g.images
+                        .insert((1, false), media::Loaded { version, content });
+                    cx.notify();
+                })
+            };
+            load(cx);
+            cx.run_until_parked();
+            cx.update(|window, cx| window.draw(cx).clear(cx));
+            assert!(cx.debug_bounds("gallery-path").is_some());
+            for key in ["gallery-copy", "gallery-show"] {
+                assert_eq!(cx.debug_bounds(key).is_some(), here, "{key}");
+            }
+            let stamp = f.gallery.read_with(cx, |g, _| g.generation);
+            f.popup(Some(Popup::Gallery(stamp)), cx);
+            cx.update(|window, cx| window.draw(cx).clear(cx));
+            assert!(cx.debug_bounds("Copy path").is_some());
+            for item in ["Copy", "Show file"] {
+                assert_eq!(cx.debug_bounds(item).is_some(), here, "{item}");
+            }
+            f.popup(None, cx);
+            for op in [Op::Copy, Op::Reveal, Op::Play, Op::Path] {
+                load(cx);
+                let ran = f.gallery.update(cx, |g, cx| {
+                    g.file(op, "/tmp", "first", cx);
+                    g.operation.take().is_some()
+                });
+                assert_eq!(ran, here || op == Op::Path);
+            }
+        }
+    }
 }

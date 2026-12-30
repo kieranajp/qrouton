@@ -51,6 +51,20 @@ func Join(ctx context.Context, host string, start Starter) (*Holder, error) {
 	return h, err
 }
 
+// JoinUp holds a link that is already up, and gives the socket that reaches its
+// daemon. It never starts a link or signs in.
+func JoinUp(ctx context.Context, host string) (*Holder, string, error) {
+	h, err := Join(ctx, host, func(context.Context, workbench.LinkFiles) error { return ErrDown })
+	if err != nil {
+		return nil, "", err
+	}
+	if first := <-h.Events(); first.State == Up {
+		return h, first.Socket, nil
+	}
+	h.Close()
+	return nil, "", ErrDown
+}
+
 // absent reports that no process listens, so that another may start.
 func absent(err error) bool {
 	return errors.Is(err, syscall.ECONNREFUSED) || errors.Is(err, os.ErrNotExist)

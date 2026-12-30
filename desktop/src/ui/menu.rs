@@ -227,7 +227,7 @@ pub(crate) fn menu_panel(
                     gpui::BoxShadow::new(px(0.), pixels(window, 18.), gpui::black().opacity(0.4))
                         .blur_radius(pixels(window, 30.)),
                     gpui::BoxShadow::new(px(0.), pixels(window, 6.), gpui::black().opacity(0.5)),
-                    gpui::BoxShadow::new(px(0.), pixels(window, 5.), rgb(0x24273a).into()),
+                    gpui::BoxShadow::new(px(0.), pixels(window, 5.), rgb(MENU_EDGE).into()),
                 ]);
             let panel = contents(panel);
             let mut panel = if cx.reduce_motion() || matches!(placement, Placement::Beside(_)) {
