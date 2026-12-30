@@ -335,8 +335,10 @@ func TestSessionsReopenOnlyInTheFolderTheyRanIn(t *testing.T) {
 	if _, err := up.run(possessStopName); err != nil {
 		t.Fatal(err)
 	}
-	list.Root = up.root
-	if err := workbench.SaveReopen(list); err != nil {
+	// The daemon records the real path, which on macOS is not the one TempDir gives.
+	root, err := filepath.EvalSymlinks(up.root)
+	list.Root = root
+	if err := errors.Join(err, workbench.SaveReopen(list)); err != nil {
 		t.Fatal(err)
 	}
 	if out, err := up.run(); err != nil {
