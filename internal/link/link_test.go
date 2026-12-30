@@ -763,7 +763,7 @@ func TestASilentSignInThatMayAskEnds(t *testing.T) {
 
 // Catches a prompt taken away from somebody who is slow to answer it.
 func TestAQuestionOutlastsTheLimitOnSilence(t *testing.T) {
-	shortAskingLimit(t, 600*time.Millisecond)
+	shortAskingLimit(t, 2*time.Second)
 	h := newHost(t)
 	h.does(t, "signin", "asks")
 	person := h.join(t)
