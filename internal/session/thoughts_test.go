@@ -10,6 +10,7 @@ import (
 
 	"github.com/kieranajp/qrouton/internal/config"
 	"github.com/kieranajp/qrouton/internal/github"
+	"github.com/kieranajp/qrouton/internal/gittest"
 	"github.com/kieranajp/qrouton/internal/sessionpaths"
 )
 
@@ -159,6 +160,16 @@ func TestCreateLinksAThoughtsRootBesideTheSessionsRootRelativelyUnderHome(t *tes
 }
 
 func TestCreateRecordsWorktreePathsRelatively(t *testing.T) {
+	// Inside a repository, git names every flag it knows here and exits as if misused.
+	help := exec.CommandContext(t.Context(), "git", "worktree", "add", "-h")
+	help.Dir = gittest.Worktree(t, t.TempDir())
+	usage, _ := help.CombinedOutput()
+	if !strings.Contains(string(usage), "worktree add") {
+		t.Fatalf("git worktree add -h = %q", usage)
+	}
+	if !strings.Contains(string(usage), "relative-paths") {
+		t.Skip("this git has no relative worktrees")
+	}
 	cfg, _ := routedConfig(t)
 	dir, err := Create(t.Context(), cfg, CreateRequest{Name: "Relative", Slug: "relative", Prefix: "feat",
 		Repos: []RepoSelection{orgRepo(t, "acme", "api")}}, nil)
