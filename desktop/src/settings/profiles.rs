@@ -1041,6 +1041,37 @@ mod tests {
         })
     }
 
+    // Catches an account changed in Settings that the form is never told about.
+    #[gpui::test]
+    fn an_account_change_reaches_the_open_draft(cx: &mut gpui::TestAppContext) {
+        let runtime = tokio::runtime::Runtime::new().unwrap();
+        let (bench, cx) = crate::assembly::tests::Bench::open(cx);
+        bench.new_session(cx);
+        bench.root.update_in(cx, |w, window, cx| {
+            w.open_settings(Some(Page::Agents), window, cx)
+        });
+        bench.draw(cx);
+        let handle = bench.root.read_with(cx, |w, _| w.settings.unwrap());
+        let asked = bench.asked(cx);
+        handle
+            .update(cx, |s, window, cx| {
+                s.clean_for_test(cx);
+                s.rpc = Rpc::unreachable(&runtime);
+                s.profile_for_test("Client", window, cx);
+                s.submit_profile(cx);
+                assert!(s.accounts.saving);
+            })
+            .unwrap();
+        for _ in 0..400 {
+            std::thread::sleep(std::time::Duration::from_millis(10));
+            cx.run_until_parked();
+            if bench.asked(cx) != asked {
+                return;
+            }
+        }
+        panic!("the form was not told");
+    }
+
     // Catches a sign-in that opens under the form, or a restart that ends the draft.
     #[gpui::test]
     fn signing_in_and_restarting_wait_for_an_open_draft(cx: &mut gpui::TestAppContext) {

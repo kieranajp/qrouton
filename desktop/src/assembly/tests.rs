@@ -801,6 +801,11 @@ impl Bench {
         dialog
     }
 
+    /// How many times the form has asked for the accounts.
+    pub fn asked(&self, cx: &mut VisualTestContext) -> u64 {
+        self.dialog(cx).read_with(cx, |d, _| d.asked)
+    }
+
     fn accounts_changed(&self, cx: &mut VisualTestContext) {
         self.root.update(cx, |w, cx| w.accounts_changed(cx));
         self.draw(cx);

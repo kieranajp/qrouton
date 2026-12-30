@@ -727,7 +727,9 @@ impl Dialog {
             Ok(runners) if runners != self.runners => runners,
             Ok(_) => return,
             Err(error) => {
-                self.error = error.message().into();
+                if self.error.is_empty() {
+                    self.error = error.message().into();
+                }
                 return;
             }
         };
@@ -928,6 +930,8 @@ impl Dialog {
             Err(error) => {
                 self.error = error.message().into();
                 self.window_close = None;
+                // A refusal can mean that the account has gone.
+                self.stale = true;
                 if self
                     .repos
                     .input

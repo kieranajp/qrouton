@@ -562,7 +562,7 @@ impl Workbench {
         match command {
             Shortcut::CloseWindow | Shortcut::Quit if self.presenting() => self.confirm.is_none(),
             Shortcut::Settings if self.layer() == Layer::Form => {
-                self.setup.is_none() && !self.reports.visible() && self.assembly.drafting(cx)
+                self.setup.is_none() && self.assembly.drafting(cx)
             }
             _ if self.form_open() || self.presenting() => false,
             Shortcut::CloseWindow | Shortcut::Quit => self.confirm.is_none(),
