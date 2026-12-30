@@ -2294,6 +2294,74 @@ fn dragging_a_session_asks_the_daemon_to_move_it(cx: &mut gpui::TestAppContext) 
     rt.block_on(other.shutdown());
 }
 
+// Catches a report whose text changes on its way here, and a cancel that never reaches the daemon.
+#[gpui::test]
+fn a_queued_bug_report_can_be_read_and_cancelled(cx: &mut gpui::TestAppContext) {
+    use qrouton_gpui::window::Workbench;
+    const SOCKET: &str = "QROUTON_GPUI_REPORT";
+    const TITLE: &str = "Reload leaves a closed tab on screen";
+    const BODY: &str = "First line.\n\n![shot](https://example.com/shot.png)\n\t<b>“quoted”</b>\n";
+    let rt = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .unwrap();
+    let path = PathBuf::from(env::var_os(SOCKET).unwrap());
+    let other = rt.block_on(Desktop::open(SOCKET, "harbour"));
+    let ask = |op: &str, report: serde_json::Value| {
+        let request = serde_json::json!({"op": op, "id": "one", "bug_report": report});
+        daemon_window(&path, request)["bug_report"]["status"].clone()
+    };
+    let report = serde_json::json!({
+        "id": "one", "title": TITLE, "body": BODY, "deadline": "2999-01-01T00:00:00Z",
+    });
+    assert_eq!(ask("queue-bug-report", report), "pending");
+    let _guard = rt.enter();
+    let (commands, updates, task) = channels(path.clone().into(), Mode::Normal);
+    let worker = rt.spawn(task);
+    let (_root, cx) =
+        cx.add_window_view(|window, cx| Workbench::new(commands, updates, window, cx));
+    cx.simulate_accessibility_activation();
+    let until = |cx: &mut gpui::VisualTestContext,
+                 what: &str,
+                 ready: &dyn Fn(&mut gpui::VisualTestContext) -> bool| {
+        let start = std::time::Instant::now();
+        loop {
+            cx.run_until_parked();
+            cx.update(|window, cx| window.draw(cx).clear(cx));
+            if ready(cx) {
+                return;
+            }
+            assert!(start.elapsed() < Duration::from_secs(8), "no {what}");
+            rt.block_on(async { tokio::time::sleep(Duration::from_millis(5)).await });
+        }
+    };
+    for id in ["session-harbour", "review-bug-report"] {
+        until(cx, id, &|cx| cx.debug_bounds(id).is_some());
+        let at = cx.debug_bounds(id).unwrap().center();
+        cx.simulate_click(at, Default::default());
+    }
+    until(cx, "report", &|cx| {
+        cx.debug_bounds("bug-report-body").is_some()
+    });
+    let tree = cx.update(|window, _| window.debug_a11y_tree_json().unwrap());
+    let tree: serde_json::Value = serde_json::from_str(&tree).unwrap();
+    for text in [TITLE, BODY] {
+        let mut nodes = tree["nodes"].as_object().unwrap().values();
+        assert!(nodes.any(|node| node["aria"]["label"] == text), "{text}");
+    }
+    cx.simulate_keystrokes("escape");
+    until(cx, "end to the report", &|cx| {
+        cx.debug_bounds("bug-report-body").is_none()
+            && cx.debug_bounds("review-bug-report").is_none()
+    });
+    assert_eq!(
+        ask("bug-report-status", serde_json::Value::Null),
+        "cancelled"
+    );
+    worker.abort();
+    rt.block_on(other.shutdown());
+}
+
 /// Ends turns in "harbour" while "orchard" is on screen, and checks what the stand-in player was given.
 #[cfg(target_os = "linux")]
 fn chimes_play(cx: &mut gpui::TestAppContext, turns: usize, line: &str, state: &str, file: &str) {

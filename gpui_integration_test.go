@@ -510,6 +510,15 @@ func TestGPUIIntegration(t *testing.T) {
 	for _, key := range []string{"GITHUB_TOKEN", "GH_TOKEN", "CODEX_API_KEY", "CODEX_ACCESS_TOKEN", "ANTHROPIC_AUTH_TOKEN", "ANTHROPIC_API_KEY", "CLAUDE_CODE_OAUTH_TOKEN", "QROUTON_ROOT", "QROUTON_ORGS"} {
 		t.Setenv(key, "")
 	}
+	// gh can answer from the system keyring whatever its folder is, and these daemons can create issues.
+	tools := t.TempDir()
+	if err := os.WriteFile(filepath.Join(tools, "gh"), []byte("#!/bin/sh\nexit 1\n"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", tools+string(os.PathListSeparator)+os.Getenv("PATH"))
+	if _, err := github.TokenContext(ctx); !errors.Is(err, github.ErrNoToken) {
+		t.Fatal("the test daemons could find a GitHub token")
+	}
 	var path string
 	if mode == "run" {
 		path = gpuiWorkbench(t, true)
@@ -596,7 +605,7 @@ printf '%s' "$QROUTON_GPUI_REPLACE.next.grpc"
 		}
 		tests.Env = append(tests.Env, "QROUTON_GPUI_"+name+"="+endpoint)
 	}
-	for _, name := range []string{"TREE", "TABS", "DOCUMENT", "BACKGROUND", "ANSWERS", "DRAW", "GALLERY", "DECK", "COMMAND"} {
+	for _, name := range []string{"TREE", "TABS", "DOCUMENT", "BACKGROUND", "ANSWERS", "DRAW", "GALLERY", "DECK", "COMMAND", "REPORT"} {
 		endpoint := gpuiWorkbench(t, false)
 		if name == "BACKGROUND" {
 			pid := sessionpaths.AgentPID(filepath.Join(filepath.Dir(endpoint), "orchard"))
@@ -625,6 +634,7 @@ printf '%s' "$QROUTON_GPUI_REPLACE.next.grpc"
 		settings,
 		"vanished_tab_keeps_provider_writable",
 		"a_clicked_command_takes_the_keyboard_and_overview_gives_it_back",
+		"a_queued_bug_report_can_be_read_and_cancelled",
 		"zoom_is_private_and_keeps_the_same_provider_grant",
 		"nested_agent_activity_and_repository_roles_survive_a_snapshot",
 		"two_views_share_tab_order_and_close_but_keep_their_own_selection",
