@@ -82,6 +82,22 @@ driver. Type, paste or click the terminal to take control at your
 window’s size. Other windows follow that size. The shell and agent can
 have different drivers.
 
+## Follow an Antigravity session
+
+qrouton adds hooks to Antigravity CLI that report its turns, tools, questions
+and subagents. It needs release 1.5.22 or later. With an older one, or before
+the first prompt, working and idle come from the terminal.
+
+- Antigravity does not report permission requests, or which agent started
+  another.
+- Escape sends nothing. The session says **Your turn** once the terminal has
+  been silent for 3 seconds, without a chime.
+- Your own hooks in `~/.gemini/config/hooks.json` still run. qrouton reads that
+  file at each launch and never writes to it. If it holds comments or is not
+  valid JSON, only your hooks run.
+- A hook you add with `/hooks` inside a session goes to that session’s own copy
+  and lasts until its next launch. Add it to your own file to keep it.
+
 ## Keep the daemon running
 
 On Linux, a systemd user service can start the daemon at login and bring it

@@ -534,6 +534,8 @@ func TestAgyShimIsUnchangedByASecondLaunch(t *testing.T) {
 		t.Fatalf("relaunch: %v", err)
 	}
 
+	hooks := filepath.Join(agyConfigDirName, agyHooksName)
+	before[hooks] = strings.ReplaceAll(before[hooks], generationFlag+" 1 ", generationFlag+" 2 ")
 	if after := readTree(t, shim); !reflect.DeepEqual(after, before) {
 		t.Fatalf("relaunching rewrote the shim:\nbefore %v\nafter  %v", before, after)
 	}
@@ -938,14 +940,17 @@ func TestFirstInstalledFollowsTheSpecTableOrder(t *testing.T) {
 // The workbench reads a runner's capabilities off the hooks it declares, so the
 // declaration has to be what the launch actually wires, both ways.
 func TestEachRunnerWiresExactlyTheHooksItDeclares(t *testing.T) {
+	t.Setenv("HOME", t.TempDir())
 	for _, spec := range runnerSpecs {
 		t.Run(spec.ID, func(t *testing.T) {
 			r := Runner{ID: spec.ID, Command: slices.Clone(spec.Command)}
-			argv, env, err := runnerLaunch(r, "/tmp/qrouton", t.TempDir(), EditorCommand{}, testHandle(), 7, false, "")
+			dir := t.TempDir()
+			argv, env, err := runnerLaunch(r, "/tmp/qrouton", dir, EditorCommand{}, testHandle(), 7, false, "")
 			if err != nil {
 				t.Fatal(err)
 			}
-			launched := strings.Join(append(argv, env...), "\n")
+			written, _ := os.ReadFile(filepath.Join(sessionpaths.AgyHome(dir), agyConfigDirName, agyHooksName))
+			launched := strings.Join(append(argv, env...), "\n") + string(written)
 			for _, hook := range []string{agentevent.HookSubagentStart, agentevent.HookSubagentStop,
 				agentevent.HookNotification, agentevent.HookStop} {
 				wired := regexp.MustCompile(`(^|[^A-Za-z])` + hook + `([^A-Za-z]|$)`).MatchString(launched)

@@ -1,6 +1,7 @@
 package launch
 
 import (
+	"bytes"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -11,6 +12,7 @@ import (
 	"strings"
 
 	"github.com/kieranajp/qrouton/internal/agentevent"
+	"github.com/kieranajp/qrouton/internal/atomicfile"
 	"github.com/kieranajp/qrouton/internal/codex"
 	"github.com/kieranajp/qrouton/internal/config"
 	"github.com/kieranajp/qrouton/internal/environ"
@@ -79,6 +81,10 @@ var claudeHooks = []string{
 	agentevent.HookUserPromptSubmit, agentevent.HookSessionStart,
 }
 
+var agyHooks = []string{
+	agentevent.HookPreInvocation, agentevent.HookPreToolUse, agentevent.HookPostToolUse, agentevent.HookStop,
+}
+
 var runnerSpecs = []runnerSpec{
 	{
 		ID: runnerIDClaude, Label: runnerLabelClaude,
@@ -126,6 +132,7 @@ var runnerSpecs = []runnerSpec{
 		Prompt:  promptBehindFlag(agyPromptInteractiveFlag),
 		MCP:     agyMCP,
 		Inject:  injectAgy,
+		Hooks:   agyHooks,
 	},
 }
 
@@ -325,14 +332,10 @@ func injectClaude(argv []string, c injectContext) ([]string, []string, error) {
 		argv = append(argv, claudeNameFlag, name)
 	}
 	argv = append(argv, mcp.Args...)
-	hookCommand := ShellQuote(c.qroutonBin) + " " + InternalCommand + " " + AgentEventSubcommand +
-		" " + workbenchJSONFlag + " " + ShellQuote(c.handle.Marshal()) +
-		" " + generationFlag + " " + fmt.Sprint(c.generation) +
-		" " + providerFlag + " " + runnerIDClaude
 	// Event hooks are async, so a tool call never waits on the workbench; the
 	// tracker accepts events in any order. The notice hook is synchronous so its
 	// context lands in the turn it fired in.
-	event := hookEntry{command: hookCommand, async: true}
+	event := hookEntry{command: agentEventCommand(c, runnerIDClaude), async: true}
 	notice := hookEntry{command: noticeHookCommand(c.qroutonBin, c.dir)}
 	hooks := map[string]any{}
 	for _, hook := range claudeHooks {
@@ -347,6 +350,13 @@ func injectClaude(argv []string, c injectContext) ([]string, []string, error) {
 	env := workbench.WithEnv(os.Environ(), claudeMaintainProjectWorkingDirEnvVar,
 		claudeMaintainProjectWorkingDirValue)
 	return append(argv, claudeSettingsFlag, string(settings)), env, nil
+}
+
+func agentEventCommand(c injectContext, provider string) string {
+	return ShellQuote(c.qroutonBin) + " " + InternalCommand + " " + AgentEventSubcommand +
+		" " + workbenchJSONFlag + " " + ShellQuote(c.handle.Marshal()) +
+		" " + generationFlag + " " + fmt.Sprint(c.generation) +
+		" " + providerFlag + " " + provider
 }
 
 func injectCodex(argv []string, c injectContext) ([]string, []string, error) {
@@ -406,8 +416,8 @@ func injectOpenCode(argv []string, c injectContext) ([]string, []string, error) 
 }
 
 // injectAgy moves agy's whole configuration root into the session, because a
-// session-scoped MCP server can be declared nowhere else. Only the server
-// document is generated; the rest of the root links back to the user's own, so
+// session-scoped MCP server can be declared nowhere else. Only the server and
+// hook documents are generated; the rest of the root links back to the user's own, so
 // their model, their history and their trusted workspaces still apply.
 func injectAgy(argv []string, c injectContext) ([]string, []string, error) {
 	home := sessionpaths.AgyHome(c.dir)
@@ -428,24 +438,77 @@ func injectAgy(argv []string, c injectContext) ([]string, []string, error) {
 	if err := os.WriteFile(config, []byte(content), configMode); err != nil {
 		return nil, nil, err
 	}
+	if err := writeAgyHooks(filepath.Join(filepath.Dir(config), agyHooksName), c); err != nil {
+		return nil, nil, err
+	}
 	return append(argv, agyGeminiDirFlag, home), os.Environ(), nil
 }
 
+// writeAgyHooks adds qrouton's hooks to the user's own, read afresh from their
+// file so one they delete stays deleted. path may be a link to that file, so it
+// is replaced and never written through. A document encoding/json cannot read
+// is linked as it is, without qrouton's hooks.
+func writeAgyHooks(path string, c injectContext) error {
+	userHome, err := os.UserHomeDir()
+	if err != nil {
+		return err
+	}
+	users := filepath.Join(userHome, geminiDirName, agyConfigDirName, agyHooksName)
+	hooks := map[string]any{}
+	raw, err := os.ReadFile(users)
+	if err == nil && len(bytes.TrimSpace(raw)) > 0 {
+		err = json.Unmarshal(raw, &hooks)
+	}
+	if err != nil && !errors.Is(err, fs.ErrNotExist) {
+		if err := os.Remove(path); err != nil && !errors.Is(err, fs.ErrNotExist) {
+			return err
+		}
+		return os.Symlink(users, path)
+	}
+	if hooks == nil {
+		hooks = map[string]any{}
+	}
+	hooks[agyHookEntry] = agyHookDefinition(c)
+	content, err := json.Marshal(hooks)
+	if err != nil {
+		return err
+	}
+	return atomicfile.Replace(path, content, configMode)
+}
+
+func agyHookDefinition(c injectContext) map[string]any {
+	command := agentEventCommand(c, runnerIDAgy)
+	definition := map[string]any{}
+	for _, hook := range agyHooks {
+		answer := agyHookNothing
+		if hook == agentevent.HookPreToolUse || hook == agentevent.HookStop {
+			answer = agyHookAllow
+		}
+		handlers := []map[string]any{{claudeTypeKey: claudeCommandType,
+			claudeCommandKey: fmt.Sprintf(agyHookFormat, command, answer), agyTimeoutKey: agyHookTimeout}}
+		definition[hook] = handlers
+		if hook == agentevent.HookPreToolUse || hook == agentevent.HookPostToolUse {
+			definition[hook] = []map[string]any{{agyMatcherKey: agyMatchAll, claudeHooksKey: handlers}}
+		}
+	}
+	return definition
+}
+
 // linkGeminiRoot links the user's .gemini tree into the session's, entry by
-// entry, so the one file qrouton generates is the only thing that differs.
+// entry, so the files qrouton generates are all that differs.
 func linkGeminiRoot(home string) error {
 	userHome, err := os.UserHomeDir()
 	if err != nil {
 		return err
 	}
 	root := filepath.Join(userHome, geminiDirName)
-	// The config directory is shadowed rather than linked: qrouton owns a file
-	// inside it, and a link would put that file in the user's tree.
+	// The config directory is shadowed rather than linked: qrouton owns
+	// files inside it, and a link would put them in the user's tree.
 	if err := linkEntries(root, home, agyConfigDirName); err != nil {
 		return err
 	}
 	return linkEntries(filepath.Join(root, agyConfigDirName),
-		filepath.Join(home, agyConfigDirName), agyMCPConfigName)
+		filepath.Join(home, agyConfigDirName), agyMCPConfigName, agyHooksName)
 }
 
 // linkEntries symlinks every entry of source into destination, skipping the

@@ -16,8 +16,10 @@ import (
 type agentCapabilities struct {
 	Attention bool
 	Children  bool
-	Parents   bool
-	Outcomes  bool
+	// Tools is every agent's calls as they happen, which alone places nobody.
+	Tools    bool
+	Parents  bool
+	Outcomes bool
 }
 
 type agentRecord struct {
@@ -70,7 +72,9 @@ type agentRecord struct {
 	// turnEnded and background are the root's: its turn is over, and these
 	// background agents have not reported their outcome yet. Hooks race, so
 	// a stop or prompt older than the latest of the other is stale.
-	turnEnded  bool
+	turnEnded bool
+	// quiet is a turn nothing said was over, whose terminal then fell silent.
+	quiet      bool
 	background map[string]bool
 	promptAt   time.Time
 	stopAt     time.Time
@@ -124,6 +128,10 @@ type agentActivity struct {
 	spoke   time.Time
 	records map[agentRecordKey]*agentRecord
 	run     *agentRun
+
+	// heardAt is the last event from a runner that promises none, and zero
+	// until this run's first.
+	heardAt time.Time
 }
 
 func newAgentActivity(now func() time.Time) *agentActivity {
@@ -151,6 +159,7 @@ func (a *agentActivity) begin(provider string, generation uint64) bool {
 	a.unread = false
 	a.rung = false
 	a.spoke = time.Time{}
+	a.heardAt = time.Time{}
 	runID := strconv.FormatUint(generation, 10)
 	a.lastRun = runID
 	a.records[a.keyLocked(agentRootID, true)] = &agentRecord{
@@ -284,12 +293,14 @@ func (a *agentActivity) delegatingLocked() bool {
 func (a *agentActivity) output() {
 	a.mu.Lock()
 	defer a.mu.Unlock()
+	a.settleLocked(a.now())
 	a.spoke = a.now()
 }
 
 func (a *agentActivity) input() {
 	a.mu.Lock()
 	defer a.mu.Unlock()
+	a.settleLocked(a.now())
 	if root := a.rootLocked(); root != nil {
 		root.needs, root.needsTool, root.needsFrom = "", "", ""
 	}
@@ -312,6 +323,7 @@ func (a *agentActivity) state() string {
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	now := a.now()
+	a.settleLocked(now)
 	root := a.rootLocked()
 	if !a.toolsLocked() || root == nil || root.State != agentLive {
 		return a.stateLocked(now)
@@ -323,6 +335,18 @@ func (a *agentActivity) state() string {
 		return status.ActivityWorking
 	}
 	return status.ActivityIdle
+}
+
+// settleLocked ends a turn no event will: agy sends nothing when the user
+// presses Escape, but it redraws its terminal for as long as it works.
+func (a *agentActivity) settleLocked(now time.Time) {
+	root := a.rootLocked()
+	if a.heardAt.IsZero() || root == nil || root.State != agentLive || now.Sub(a.spoke) < activityQuiet || now.Sub(a.heardAt) < activityQuiet {
+		return
+	}
+	if state, _, _, _ := a.displayLocked(root, now); state == agentStateWorking {
+		root.quiet = true
+	}
 }
 
 func (a *agentActivity) stateLocked(now time.Time) string {
@@ -375,6 +399,7 @@ func (a *agentActivity) snapshot() agentActivitySnapshot {
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	now := a.now()
+	a.settleLocked(now)
 	records := make([]agentRecord, 0, len(a.records))
 	active := 0
 	var live []string
@@ -414,7 +439,7 @@ func (a *agentActivity) snapshot() agentActivitySnapshot {
 	})
 	return agentActivitySnapshot{
 		Provider: a.provider, Generation: a.generation, Running: a.running, Unread: a.running && a.unread,
-		Active: active, Capabilities: capabilitiesFor(a.provider), Records: records,
+		Active: active, Capabilities: a.capabilitiesLocked(), Records: records,
 		LiveTypes: live,
 	}
 }
@@ -483,13 +508,26 @@ func agentStateFor(activity string) string {
 	}
 }
 
+// capabilitiesFor is what a runner can be relied on to report. agy's hooks need
+// a release that has them, so it promises nothing until a run is heard from.
 func capabilitiesFor(provider string) agentCapabilities {
 	hooks := launch.RunnerHooks(provider)
+	if slices.Contains(hooks, agentevent.HookPreInvocation) {
+		return agentCapabilities{}
+	}
 	tools := slices.Contains(hooks, agentevent.HookPostToolUse)
 	return agentCapabilities{
 		Attention: slices.Contains(hooks, agentevent.HookNotification),
 		Children:  slices.Contains(hooks, agentevent.HookSubagentStart),
+		Tools:     tools,
 		Parents:   tools,
 		Outcomes:  tools,
 	}
+}
+
+func (a *agentActivity) capabilitiesLocked() agentCapabilities {
+	if !a.heardAt.IsZero() {
+		return agentCapabilities{Attention: true, Children: true, Tools: true}
+	}
+	return capabilitiesFor(a.provider)
 }

@@ -38,12 +38,13 @@ func (c *Chrome) answerTrees(tree func(slug string) status.AgentTree) {
 // directory, which a written file must be inside to count as its document.
 func agentTree(snapshot agentActivitySnapshot, fallback, root string) status.AgentTree {
 	provider := snapshot.Provider
+	caps := snapshot.Capabilities
 	if provider == "" {
-		provider = fallback
+		provider, caps = fallback, capabilitiesFor(fallback)
 	}
 	tree := status.AgentTree{
 		Provider: provider, ProviderLabel: launch.RunnerLabel(provider),
-		Coverage: coverageNote(provider, capabilitiesFor(provider)), Tools: capabilitiesFor(provider).Parents,
+		Coverage: coverageNote(provider, caps), Tools: caps.Tools,
 		Nodes: []status.AgentNode{},
 	}
 	for _, record := range snapshot.Records {
@@ -111,6 +112,8 @@ func coverageNote(provider string, caps agentCapabilities) string {
 		return ""
 	case !caps.Children:
 		return fmt.Sprintf(agentCoverageRootOnly, label)
+	case caps.Tools:
+		return fmt.Sprintf(agentCoverageOwnTools, label)
 	default:
 		return fmt.Sprintf(agentCoverageNoTools, label)
 	}
