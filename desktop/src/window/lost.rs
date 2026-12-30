@@ -5,9 +5,6 @@ use crate::{
 };
 use gpui::{KeyDownEvent, Role};
 
-/// How tall ssh's words may be before they scroll.
-const WORDS: f32 = 220.;
-
 /// How long a drop lasts before the card says anything of it.
 const PATIENCE: std::time::Duration = std::time::Duration::from_secs(1);
 
@@ -202,7 +199,7 @@ impl Workbench {
                 if down.reason == Reason::Refused {
                     card = card.child(machines::told("stopped", STOPPED).mb(units(11.)));
                 }
-                card = card.child(self.lost_words(&host, &down, cx));
+                card = card.child(self.lost_words("card-words", &host, &down, cx));
             }
             status => {
                 let down = match status {
@@ -232,7 +229,7 @@ impl Workbench {
                 );
                 if !down.own && !down.text.is_empty() {
                     let words = down.text.trim_end().to_owned();
-                    card = card.child(machines::well(words, Some(WORDS)).mt(units(11.)));
+                    card = card.child(machines::well(words, Some("card-words")).mt(units(11.)));
                 }
             }
         }
@@ -265,7 +262,7 @@ impl Workbench {
                                     machines::headline(place, down),
                                 )),
                         )
-                        .child(self.lost_words(place.unwrap_or_default(), down, cx));
+                        .child(self.lost_words("swap-words", place.unwrap_or_default(), down, cx));
                 }
             }
             None => (),
@@ -291,9 +288,15 @@ impl Workbench {
         Some(self.over_everything(card.child(keys), cx))
     }
 
-    fn lost_words(&self, host: &str, down: &Down, cx: &mut Context<Self>) -> Div {
+    fn lost_words(
+        &self,
+        name: &'static str,
+        host: &str,
+        down: &Down,
+        cx: &mut Context<Self>,
+    ) -> Div {
         let host = Some(host).filter(|host| !host.is_empty());
-        machines::said(host, down, Some(WORDS), || {
+        machines::said(host, down, Some(name), || {
             let copied = matches!(&self.copied, Some((Copied::Possess, _)));
             self.bind_in(
                 Layer::Lost,

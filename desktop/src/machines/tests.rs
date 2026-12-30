@@ -1024,6 +1024,45 @@ fn the_card_says_why_and_answers_for_its_own_link(cx: &mut TestAppContext) {
     assert!(!shown(cx, "secret") && shown(cx, "try-now"));
 }
 
+// Catches the end of ssh's words, such as a changed key's fingerprint, out of reach of
+// the keyboard, and a stop at words that all show.
+#[gpui::test]
+fn long_words_on_the_card_scroll_by_keyboard(cx: &mut TestAppContext) {
+    let (rig, cx) = rig(Some("studio"), "", "", cx);
+    let short = "Host key verification failed.";
+    let long = format!("{}{short}", "@ WARNING: IT IS POSSIBLE @\n".repeat(30));
+    for text in [short, &long] {
+        drop_link(&rig, down(Down::said(Reason::HostKey, text.into())));
+        patience(cx);
+        // Its length is known from the frame before.
+        tree(cx);
+        let reached = stops(cx).iter().any(|name| name == text);
+        assert_eq!(reached, text != short);
+    }
+    while focused(cx) != long {
+        press(cx, "tab");
+    }
+    let top = |cx: &mut VisualTestContext| {
+        tree(cx);
+        cx.debug_bounds("ssh-text").unwrap().top()
+    };
+    let start = top(cx);
+    press(cx, "down");
+    let line = top(cx);
+    press(cx, "pagedown");
+    let page = top(cx);
+    press(cx, "end");
+    let end = top(cx);
+    assert!(start > line && line > page && page > end);
+    let (words, text) = (
+        cx.debug_bounds("ssh-words").unwrap(),
+        cx.debug_bounds("ssh-text").unwrap(),
+    );
+    assert!(text.bottom() <= words.bottom());
+    press(cx, "home");
+    assert_eq!(top(cx), start);
+}
+
 // Catches a card that cannot lead anywhere, because Settings wants a daemon, and
 // Settings that never fills once there is one.
 #[gpui::test]

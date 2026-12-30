@@ -114,18 +114,69 @@ pub(crate) fn told(
         .child(text)
 }
 
-/// Text that a machine wrote or will read. Beyond any limit to its height it scrolls.
-pub(crate) fn well(text: impl Into<gpui::SharedString>, limit: Option<f32>) -> Div {
-    let text = text.into();
-    let shade = gpui::BoxShadow::new(px(0.), px(2.), rgb(WELL_SHADE).into()).inset();
-    column().flex_none().child(
-        Metrics(11.5, 18.)
+/// How tall ssh's words may be before they scroll.
+const WORDS: f32 = 220.;
+
+/// Text that a machine wrote or will read. With a name for its place, it scrolls when
+/// it is long, by pointer or by keyboard.
+pub(crate) fn well(text: impl Into<gpui::SharedString>, scrolls: Option<&'static str>) -> Div {
+    column().flex_none().child(Well {
+        text: text.into(),
+        scrolls,
+    })
+}
+
+#[derive(IntoElement)]
+struct Well {
+    text: gpui::SharedString,
+    scrolls: Option<&'static str>,
+}
+
+struct Scrolling {
+    focus: FocusHandle,
+    scroll: gpui::ScrollHandle,
+}
+
+impl Scrolling {
+    fn long(&self) -> bool {
+        self.scroll.max_offset().y > px(0.)
+    }
+
+    fn key(&self, event: &gpui::KeyDownEvent, window: &mut Window, cx: &mut App) {
+        let line = pixels(window, LINE);
+        let page = self.scroll.bounds().size.height * 0.85;
+        let most = self.scroll.max_offset().y;
+        let down = match event.keystroke.key.as_str() {
+            _ if event.keystroke.modifiers.modified() => return,
+            "up" => -line,
+            "down" => line,
+            "pageup" => -page,
+            "pagedown" => page,
+            "home" => -most,
+            "end" => most,
+            _ => return,
+        };
+        let mut at = self.scroll.offset();
+        at.y = (at.y - down).clamp(-most, px(0.));
+        self.scroll.set_offset(at);
+        window.refresh();
+        window.prevent_default();
+        cx.stop_propagation();
+    }
+}
+
+/// How tall a line of ssh's words is.
+const LINE: f32 = 18.;
+
+impl RenderOnce for Well {
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+        let shade = gpui::BoxShadow::new(px(0.), px(2.), rgb(WELL_SHADE).into()).inset();
+        let body = Metrics(11.5, LINE)
             .apply(mono(div()))
-            .id("ssh-words")
+            .id(self.scrolls.unwrap_or("ssh-words"))
             .debug_selector(|| "ssh-words".to_owned())
             .role(Role::Label)
-            .aria_label(text.clone())
-            .when_some(limit, |d, limit| d.max_h(units(limit)).overflow_y_scroll())
+            .aria_label(self.text.clone())
             .px(units(13.))
             .pt(units(10.))
             .pb(units(11.))
@@ -133,8 +184,46 @@ pub(crate) fn well(text: impl Into<gpui::SharedString>, limit: Option<f32>) -> D
             .bg(rgb(WELL))
             .shadow(vec![shade])
             .text_color(rgb(TEXT))
-            .child(text),
-    )
+            .child(
+                div()
+                    .debug_selector(|| "ssh-text".to_owned())
+                    .child(self.text),
+            );
+        let well = column().relative();
+        let Some(name) = self.scrolls else {
+            return well.child(body);
+        };
+        let state = window.use_keyed_state((name, 0usize), cx, |_, cx| Scrolling {
+            focus: cx.focus_handle().tab_stop(true),
+            scroll: Default::default(),
+        });
+        let now = state.read(cx);
+        let long = now.long();
+        let ringed = long && now.focus.is_focused(window) && window.last_input_was_keyboard();
+        let body = body
+            .max_h(units(WORDS))
+            .overflow_y_scroll()
+            .track_scroll(&now.scroll)
+            .when(long, |d| {
+                let state = state.clone();
+                d.track_focus(&now.focus)
+                    .on_key_down(move |event, window, cx| {
+                        state.update(cx, |state, cx| state.key(event, window, cx))
+                    })
+            });
+        // Its length is known only once it has been laid out.
+        let measure = gpui::canvas(
+            move |_, window, cx| {
+                if state.read(cx).long() != long {
+                    window.on_next_frame(|window, _| window.refresh());
+                }
+            },
+            |_, _, _, _| (),
+        );
+        well.child(body)
+            .child(measure.absolute().size_0())
+            .when(ringed, |d| d.child(ui::ring()))
+    }
 }
 
 pub(crate) fn busy() -> impl IntoElement {
@@ -209,13 +298,13 @@ pub(crate) fn question(
 pub(crate) fn said(
     host: Option<&str>,
     down: &Down,
-    limit: Option<f32>,
+    scrolls: Option<&'static str>,
     copy: impl FnOnce() -> Action,
 ) -> Div {
     use strings::machines::*;
     let body = column().flex_none().gap(units(9.));
-    let words =
-        (!down.text.is_empty() && !down.own).then(|| well(down.text.trim_end().to_owned(), limit));
+    let words = (!down.text.is_empty() && !down.own)
+        .then(|| well(down.text.trim_end().to_owned(), scrolls));
     match (down.reason, host) {
         (Reason::NoDaemon, _) => body
             .children(words)
@@ -248,7 +337,7 @@ pub(crate) fn said(
                     UPGRADE_OLDER
                 },
             )
-            .child(well(builds(host, &down.build, DESKTOP.build), limit)),
+            .child(well(builds(host, &down.build, DESKTOP.build), scrolls)),
         _ if down.own && !down.text.is_empty() => {
             body.child(told("own-words", down.text.clone()).text_color(rgb(ON_KEY)))
         }
