@@ -634,7 +634,7 @@ impl Workbench {
                 ),
             )
             .when(!self.separate_frame(), |d| {
-                d.children(self.frame_buttons(false, cx))
+                d.children(self.frame_buttons(crate::commands::Layer::Workbench, false, cx))
             })
     }
     pub(crate) fn close_tab(&mut self, id: &str, cx: &mut Context<Self>) {

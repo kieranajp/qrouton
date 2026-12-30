@@ -322,11 +322,11 @@ impl Workbench {
                 .right_0()
                 .h(units(HEADER))
                 .px_3()
-                .children(self.frame_buttons(true, cx))
+                .children(self.frame_buttons(Layer::Lost, true, cx))
                 .child(div().flex_1())
-                .children(self.frame_buttons(false, cx)),
+                .children(self.frame_buttons(Layer::Lost, false, cx)),
         )
-        // The keys under the card have the same names, and would share each press.
+        // The keys under the card have the same names, and would share each other's state.
         .id("lost-frame");
         ui::scrim()
             .items_center()

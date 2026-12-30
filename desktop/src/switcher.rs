@@ -297,7 +297,9 @@ impl Workbench {
             .justify_center()
             .gap(units(MAIN_GAP))
             .when(wide, |d| d.px(units(pad)).justify_start())
-            .when(!separate, |d| d.children(self.frame_buttons(true, cx)))
+            .when(!separate, |d| {
+                d.children(self.frame_buttons(crate::commands::Layer::Workbench, true, cx))
+            })
             .when(native && wide, |d| {
                 d.pl(units(self.frame.left_width(self.view.scale())))
             })

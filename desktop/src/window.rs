@@ -1412,9 +1412,9 @@ impl Render for Workbench {
                     .h(units(38.))
                     .px_3()
                     .flex_none()
-                    .children(self.frame_buttons(true, cx))
+                    .children(self.frame_buttons(crate::commands::Layer::Workbench, true, cx))
                     .child(div().flex_1())
-                    .children(self.frame_buttons(false, cx)),
+                    .children(self.frame_buttons(crate::commands::Layer::Workbench, false, cx)),
             ));
         } else if self.view.chrome.slug.is_empty()
             || !matches!(self.view.status, State::Connected) && !self.lost()
@@ -1427,7 +1427,7 @@ impl Render for Workbench {
                         .h(units(HEADER))
                         .pr_3()
                         .justify_end()
-                        .children(self.frame_buttons(false, cx)),
+                        .children(self.frame_buttons(crate::commands::Layer::Workbench, false, cx)),
                 ))
                 .child(detail);
         }

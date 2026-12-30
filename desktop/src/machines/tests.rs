@@ -1011,7 +1011,8 @@ fn a_lost_link_shows_its_card_after_a_second_and_blocks_the_window(cx: &mut Test
     assert!(rig.root.read_with(cx, |w, _| w.typing("agent")));
 }
 
-// Catches a close key that the lost card draws and the covered one takes the press from.
+// Catches a close key that the lost card draws and the covered one takes the press from,
+// and a covered one that the keyboard still reaches.
 #[cfg(target_os = "linux")]
 #[gpui::test]
 fn the_window_closes_from_under_the_card(cx: &mut TestAppContext) {
@@ -1026,6 +1027,20 @@ fn the_window_closes_from_under_the_card(cx: &mut TestAppContext) {
     drop_link(&rig, retrying(Reason::Lost, ""));
     patience(cx);
     assert!(shown(cx, "lost-card"));
+    let mut first = None;
+    let mut reached = 0;
+    for _ in 0..20 {
+        press(cx, "tab");
+        let tree: serde_json::Value = serde_json::from_str(&tree(cx)).unwrap();
+        let at = tree["gpui_focus"].as_str().unwrap().to_owned();
+        if first.as_ref() == Some(&at) {
+            break;
+        }
+        first.get_or_insert(at.clone());
+        let name = &tree["nodes"][at.as_str()]["aria"]["label"];
+        reached += usize::from(name == strings::CLOSE_WINDOW);
+    }
+    assert_eq!(reached, 1, "Tab reaches a key that the card covers");
     let windows = cx.windows().len();
     click(cx, "close");
     assert_eq!(cx.windows().len(), windows - 1);

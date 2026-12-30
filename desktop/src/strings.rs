@@ -328,6 +328,8 @@ pub(crate) mod machines {
     pub const NO_WINDOW: &str = "Couldn’t open a window on this computer";
     pub const FINISH_SESSION: &str = "Finish or close New session before you change machine.";
     pub const ALREADY_OPENING: &str = "Another window is already opening.";
+    pub const STOPPED_ASKING: &str =
+        "The change of machine stopped while Settings had a question. Connect again.";
     pub const ANSWER_FIRST: &str = "Answer the question in this window before you change machine.";
     pub const DISCARD_SESSION: &str = "Discard the unfinished new session?";
     pub const DISCARD_SESSION_DETAIL: &str = "It can’t be finished until the connection is back.";
