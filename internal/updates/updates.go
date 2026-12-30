@@ -43,6 +43,18 @@ type Release struct {
 // Newer asks endpoint for the newest release and reports whether it outdates
 // current. An error says nothing either way.
 func Newer(ctx context.Context, client *http.Client, endpoint, current string) (Release, bool, error) {
+	release, err := Latest(ctx, client, endpoint, current)
+	if err != nil || !release.Outdates(current) {
+		return Release{}, false, err
+	}
+	return release, true, nil
+}
+
+// Outdates reports whether r is newer than version.
+func (r Release) Outdates(version string) bool { return newer(r.Version, version) }
+
+// Latest asks endpoint for the newest release, on behalf of current.
+func Latest(ctx context.Context, client *http.Client, endpoint, current string) (Release, error) {
 	ctx, cancel := context.WithTimeout(ctx, checkTimeout)
 	defer cancel()
 	var latest struct {
@@ -51,19 +63,16 @@ func Newer(ctx context.Context, client *http.Client, endpoint, current string) (
 	}
 	headers := http.Header{userAgentHeader: {userAgentPrefix + current}}
 	if _, _, err := github.GetJSON(ctx, client, endpoint, "", headers, &latest); err != nil {
-		return Release{}, false, err
+		return Release{}, err
 	}
 	if _, ok := parseVersion(latest.TagName); !ok {
-		return Release{}, false, ErrNotAVersion
-	}
-	if !newer(latest.TagName, current) {
-		return Release{}, false, nil
+		return Release{}, ErrNotAVersion
 	}
 	release := Release{Version: strings.TrimPrefix(latest.TagName, "v"), URL: latest.URL, Command: command(runtime.GOOS)}
 	if release.URL == "" {
 		release.URL = fallbackURL
 	}
-	return release, true, nil
+	return release, nil
 }
 
 func command(goos string) string {

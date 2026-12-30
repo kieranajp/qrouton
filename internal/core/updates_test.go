@@ -141,3 +141,24 @@ func TestUpdatesKeepTheLastStateWhenACheckFails(t *testing.T) {
 		}
 	})
 }
+
+// Catches a window offered a release that is already on disk, or never offered it
+// again once that build is taken away.
+func TestUpdatesOfferOnlyWhatIsNewerThanTheBuildOnDisk(t *testing.T) {
+	watchUpdates(t, "1.7.0", func(t *testing.T, w *updateWatch) {
+		w.Arrived()
+		w.after(t, time.Minute, 1, "the first client arrived")
+		for _, step := range []struct{ installed, problem, offered string }{
+			{"1.8.0", "", ""}, {"", "", "1.8.0"}, {"1.6.0", "", "1.8.0"}, {"1.8.0", "no room", ""},
+		} {
+			w.SetInstalled(step.installed, step.problem)
+			if got := w.State(); got.Release.Version != step.offered || got.Installed != step.installed || got.Problem != step.problem {
+				t.Fatalf("with %+v on disk the state is %+v", step, got)
+			}
+		}
+		w.after(t, 6*time.Hour, 2, "six hours have passed")
+		if got := w.State(); got.Release.Version != "" {
+			t.Fatalf("a later check offered %+v", got.Release)
+		}
+	})
+}
