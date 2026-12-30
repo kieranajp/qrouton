@@ -235,6 +235,12 @@ Ctrl+Q elsewhere on Linux and ⌘Q on macOS.
 | Zoom in, zoom out, actual size | Ctrl+=, Ctrl+−, Ctrl+0 | ⌘=, ⌘−, ⌘0 |
 | Toggle full screen | F11 where supported | ⌃⌘F |
 
+In a terminal, Alt on Linux and Option on macOS change Enter, Backspace,
+Escape, Delete, Home, End and the arrows. In an agent that supports it,
+Alt+Enter adds a line without submitting. On Linux, Alt with a letter works
+too. On macOS, Option with a letter types a character such as `@` or `é`,
+so shortcuts such as Option+B do not reach the program.
+
 Terminal Ctrl+C still interrupts the process. Right-click a terminal or
 field for its available edits. In a popup menu use the arrow keys or
 type the first letter, then press Enter. Escape returns to the opener.

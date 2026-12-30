@@ -55,26 +55,31 @@ pub fn key(stroke: &Keystroke, mode: TermMode, mac: bool) -> Key {
     if m.platform {
         return Key::Text;
     }
+    // Alt is sent as an escape before the key’s own code.
+    let send = |code: u8| Key::Bytes(if m.alt { vec![27, code] } else { vec![code] });
     if m.control {
         match key {
-            "space" | "@" => return Key::Bytes(vec![0]),
-            "?" => return Key::Bytes(vec![127]),
+            "space" | "@" => return send(0),
+            "?" => return send(127),
             _ if key.len() == 1
                 && (b'@'..=b'_').contains(&key.as_bytes()[0].to_ascii_uppercase()) =>
             {
-                return Key::Bytes(vec![key.as_bytes()[0] & 31]);
+                return send(key.as_bytes()[0] & 31);
             }
             _ => (),
         }
     }
+    let modifier = 1 + u8::from(m.shift) + 2 * u8::from(m.alt) + 4 * u8::from(m.control);
     let bytes: &[u8] = match key {
         "enter" if m.shift && !mode.contains(TermMode::BRACKETED_PASTE) => return Key::Reserved,
         "enter" if m.shift => return Key::Bytes(paste("\n", mode)),
-        "enter" => b"\r",
-        "backspace" => b"\x7f",
-        "escape" => b"\x1b",
+        "enter" => return send(b'\r'),
+        "backspace" if m.alt && m.control => return send(8),
+        "backspace" => return send(127),
+        "escape" => return send(27),
         "tab" if m.shift => b"\x1b[Z",
         "tab" => b"\t",
+        "delete" if modifier > 1 => return Key::Bytes(format!("\x1b[3;{modifier}~").into()),
         "delete" => b"\x1b[3~",
         "pageup" => b"\x1b[5~",
         "pagedown" => b"\x1b[6~",
@@ -87,13 +92,16 @@ pub fn key(stroke: &Keystroke, mode: TermMode, mac: bool) -> Key {
                 "home" => b'H',
                 _ => b'F',
             };
-            let modifier = 1 + u8::from(m.shift) + 2 * u8::from(m.alt) + 4 * u8::from(m.control);
-            if modifier > 1 && matches!(key, "up" | "down" | "right" | "left") {
+            if modifier > 1 {
                 return Key::Bytes(vec![27, b'[', b'1', b';', b'0' + modifier, suffix]);
             }
             return Key::Bytes(cursor(mode, suffix));
         }
-        _ if m.alt && !mac && key.len() == 1 => return Key::Bytes(vec![27, key.as_bytes()[0]]),
+        // Option types characters on a Mac, and some layouts have no other way to type `@`.
+        _ if !m.alt || mac => return Key::Text,
+        "space" => return send(b' '),
+        _ if key.len() == 1 && m.shift => return send(key.as_bytes()[0].to_ascii_uppercase()),
+        _ if key.len() == 1 => return send(key.as_bytes()[0]),
         _ => return Key::Text,
     };
     Key::Bytes(bytes.to_vec())
@@ -364,6 +372,122 @@ mod tests {
                 }
             }
         }
+    }
+
+    /// Catches Alt+Enter submitting an unfinished prompt, and any other Alt key losing its Alt.
+    #[test]
+    fn alt_keys_send_what_wails_sends() {
+        for (stroke, bytes) in [
+            ("alt-enter", "\x1b\r"),
+            ("alt-backspace", "\x1b\x7f"),
+            ("ctrl-alt-backspace", "\x1b\x08"),
+            ("alt-escape", "\x1b\x1b"),
+            ("alt-delete", "\x1b[3;3~"),
+            ("alt-home", "\x1b[1;3H"),
+            ("alt-end", "\x1b[1;3F"),
+            ("shift-delete", "\x1b[3;2~"),
+            ("ctrl-home", "\x1b[1;5H"),
+            ("ctrl-alt-shift-end", "\x1b[1;8F"),
+            ("ctrl-alt-l", "\x1b\x0c"),
+            ("ctrl-alt-space", "\x1b\0"),
+            ("alt-left", "\x1b[1;3D"),
+            ("alt-tab", "\t"),
+            ("alt-shift-tab", "\x1b[Z"),
+            ("alt-pageup", "\x1b[5~"),
+            ("alt-pagedown", "\x1b[6~"),
+            ("enter", "\r"),
+            ("backspace", "\x7f"),
+            ("escape", "\x1b"),
+            ("delete", "\x1b[3~"),
+            ("home", "\x1b[H"),
+            ("ctrl-l", "\x0c"),
+        ] {
+            for mac in [false, true] {
+                assert_eq!(
+                    key(&Keystroke::parse(stroke).unwrap(), TermMode::empty(), mac),
+                    Key::Bytes(bytes.into()),
+                    "{stroke}, on a Mac: {mac}"
+                );
+            }
+        }
+        for (stroke, bytes) in [
+            ("alt-space", "\x1b "),
+            ("alt-l", "\x1bl"),
+            ("alt-shift-l", "\x1bL"),
+            ("alt-.", "\x1b."),
+        ] {
+            assert_eq!(
+                key(&Keystroke::parse(stroke).unwrap(), TermMode::empty(), false),
+                Key::Bytes(bytes.into()),
+                "{stroke}"
+            );
+        }
+        let lines = Keystroke::parse("alt-shift-enter").unwrap();
+        assert_eq!(
+            key(&lines, TermMode::BRACKETED_PASTE, false),
+            Key::Bytes(paste("\n", TermMode::BRACKETED_PASTE))
+        );
+    }
+
+    /// Catches a Mac losing characters that its layout types with Option.
+    #[test]
+    fn option_still_types_characters_on_a_mac() {
+        for stroke in [
+            "alt-l->@",
+            "alt-g->@",
+            "alt-3->#",
+            "alt-5->[",
+            "alt-shift-7->\\",
+            "alt-n->~",
+            "alt-e->é",
+            "alt-shift-l->Ł",
+            "alt-space->\u{a0}",
+        ] {
+            let stroke = Keystroke::parse(stroke).unwrap();
+            assert!(stroke.key_char.is_some());
+            assert_eq!(
+                key(&stroke, TermMode::empty(), true),
+                Key::Text,
+                "{stroke:?}"
+            );
+        }
+    }
+
+    /// Catches a half-written word being sent, or lost, because Alt was held.
+    #[gpui::test]
+    fn alt_keys_while_composing_stay_with_the_input_method(cx: &mut gpui::TestAppContext) {
+        use gpui::EntityInputHandler;
+        let (mut bench, cx) = crate::assembly::tests::Bench::open(cx);
+        let root = bench.root.clone();
+        cx.update(|window, cx| {
+            root.update(cx, |w, cx| {
+                w.replace_and_mark_text_in_range(None, "か", None, window, cx)
+            })
+        });
+        for stroke in [
+            "alt-enter",
+            "alt-backspace",
+            "alt-escape",
+            "alt-delete",
+            "alt-l",
+        ] {
+            let event = gpui::KeyDownEvent {
+                keystroke: Keystroke::parse(stroke).unwrap(),
+                is_held: false,
+                prefer_character_input: false,
+            };
+            cx.simulate_event(event);
+            assert_eq!(bench.sent.take(), Vec::<String>::new(), "{stroke}");
+            root.read_with(cx, |w, _| assert_eq!(w.composition.marked, "か"));
+        }
+        cx.update(|window, cx| {
+            root.update(cx, |w, cx| w.replace_text_in_range(None, "仮", window, cx))
+        });
+        cx.simulate_keystrokes("alt-enter");
+        assert_eq!(
+            bench.sent.take(),
+            ["agent \\xe4\\xbb\\xae", "agent \\x1b\\r"]
+        );
     }
 
     #[test]
