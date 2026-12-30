@@ -28,12 +28,12 @@ pub struct Tools {
 
 pub enum Order {
     /// Sign in to a host, or open a window on this computer.
-    Connect(Machine),
+    Connect(Swap),
     /// Open the window that Ready waits with.
     Open,
     Answer(u64, Secret),
-    /// Ends the attempt, and a window that has not opened yet.
-    Cancel,
+    /// Ends the attempt at this swap, and a window that has not opened yet.
+    Cancel(u64),
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -53,11 +53,21 @@ impl Step {
     }
 }
 
-/// One change of machine, which only opens a window. Nothing here touches the
+/// One change of machine that the user asked for. Its number tells it from any other,
+/// even to the same machine.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Swap {
+    pub id: u64,
+    pub machine: Machine,
+    /// Settings asked for it, and shows how it goes.
+    pub picked: bool,
+}
+
+/// How far a swap has come. It only opens a window. Nothing here touches the
 /// connection of the window it leaves.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Attempt {
-    pub machine: Machine,
+    pub swap: Swap,
     pub step: Step,
 }
 
@@ -121,13 +131,13 @@ struct Current {
 }
 
 impl Current {
-    fn new(machine: Machine, tools: &Tools) -> Self {
-        let host = machine.host().map(str::to_owned);
+    fn new(swap: Swap, tools: &Tools) -> Self {
+        let host = swap.machine.host().map(str::to_owned);
         let link =
             host.map(|host| Link::new(host, tools.launcher.clone(), tools.dir.clone(), true));
         let mut current = Self {
             attempt: Attempt {
-                machine,
+                swap,
                 step: Step::Connecting,
             },
             link,
@@ -140,7 +150,7 @@ impl Current {
     }
 
     fn open(&mut self, tools: &Tools) {
-        match Launch::start(&tools.launcher, &self.attempt.machine) {
+        match Launch::start(&tools.launcher, &self.attempt.swap.machine) {
             Ok(launch) => {
                 self.launch = Some(launch);
                 self.attempt.step = Step::Opening;
@@ -218,13 +228,15 @@ async fn attempts(
                 let opened = current.as_ref().is_some_and(|c| c.attempt.step == Step::Opened);
                 match (order, &mut current) {
                     (None, _) => return,
-                    (Some(Order::Cancel), current) => *current = None,
+                    (Some(Order::Cancel(id)), current) => {
+                        current.take_if(|current| current.attempt.swap.id == id);
+                    }
                     // The new window is up, and this one is about to go.
                     _ if opened => (),
-                    (Some(Order::Connect(machine)), current) => {
+                    (Some(Order::Connect(swap)), current) => {
                         // The last one lets go before another holds the same host.
                         drop(current.take());
-                        *current = Some(Current::new(machine, tools));
+                        *current = Some(Current::new(swap, tools));
                     }
                     (Some(Order::Open), Some(current)) if current.attempt.step == Step::Ready => {
                         current.open(tools);

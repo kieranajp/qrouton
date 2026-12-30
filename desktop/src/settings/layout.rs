@@ -477,8 +477,8 @@ impl Render for Settings {
                         action.on_activate(cx.listener(|this, event, w, cx| {
                             if ui::safe_enter(event) {
                                 this.keep_editing(w, cx);
-                            } else if let Some(machine) = this.swap.take() {
-                                this.agree_to_lose(machine, w, cx);
+                            } else if let Some(id) = this.swap.take() {
+                                this.agree_to_lose(id, w, cx);
                             } else {
                                 w.remove_window();
                             }

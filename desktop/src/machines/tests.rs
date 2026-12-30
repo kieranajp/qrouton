@@ -577,6 +577,132 @@ fn a_swap_ends_when_its_question_goes(cx: &mut TestAppContext) {
     assert_eq!(rig.read("opened"), "");
 }
 
+// Catches a question that outlives its swap, and signs in to the host again when the
+// user answers it.
+#[gpui::test]
+fn a_question_goes_with_a_swap_that_is_cancelled_or_fails(cx: &mut TestAppContext) {
+    let script = r#"take; while [ ! -e "$0.go" ]; do sleep 0.02; done; up
+while [ ! -e "$0.fails" ]; do sleep 0.02; done; stopped '"reason":"refused","text":"no"'"#;
+    for cancel in [true, false] {
+        let (rig, cx) = rig(None, script, "", cx);
+        let (_settings, mut own) = rig.settings(cx);
+        click(&mut own, "connect-1");
+        rig.reaches(cx, |step| *step == Step::Connecting);
+        draft(&rig, cx, "one");
+        rig.write("go");
+        rig.reaches(cx, |step| *step == Step::Ready);
+        assert!(shown(cx, "discard"));
+        if cancel {
+            click(&mut own, "cancel-connect");
+        }
+        rig.write("fails");
+        rig.until(cx, "the end of the swap", |rig, cx| match rig.step(cx) {
+            None => cancel,
+            Some(step) => !cancel && matches!(step, Step::Failed(_)),
+        });
+        assert!(!shown(cx, "discard"));
+        assert_eq!(shown(&mut own, "try-again"), !cancel);
+        assert_eq!(rig.read("sent").lines().count(), 1);
+        assert_eq!(rig.read("opened"), "");
+    }
+}
+
+// Catches a sign-in with no Settings left to show its password prompt, and a swap that
+// the menu started and Settings had no part in ending with Settings.
+#[gpui::test]
+fn closing_settings_ends_only_the_swap_it_asked_for(cx: &mut TestAppContext) {
+    let (rig, cx) = rig(Some("studio"), "take", "sleep 60", cx);
+    draft(&rig, cx, "one");
+    for picked in [true, false] {
+        let (settings, mut own) = rig.settings(cx);
+        if picked {
+            click(&mut own, "connect-1");
+        } else {
+            click(cx, "machine");
+            click(cx, "use-here");
+        }
+        assert!(shown(cx, "discard"));
+        drop(settings);
+        own.update(|window, _| window.remove_window());
+        cx.run_until_parked();
+        assert_eq!(shown(cx, "discard"), !picked);
+        assert_eq!((rig.step(cx), rig.read("opened")), (None, String::new()));
+    }
+    click(cx, "discard");
+    rig.reaches(cx, |step| *step == Step::Opening);
+    assert_eq!(rig.read("sent"), "");
+}
+
+// Catches an answer about one swap that carries on another, and a question in Settings
+// that stays after its swap has given way.
+#[gpui::test]
+fn a_newer_swap_takes_the_place_of_one_that_was_asking(cx: &mut TestAppContext) {
+    let (rig, cx) = rig(Some("studio"), "take", "sleep 60", cx);
+    let (settings, mut own) = rig.settings(cx);
+    edit(&settings, &mut own);
+    click(&mut own, "connect-1");
+    assert!(shown(&mut own, "discard-settings"));
+    let first = rig.root.update_in(cx, |w, window, cx| {
+        let first = w.swapping.last_for_test();
+        w.change_machine(Machine::default(), false, window, cx);
+        first
+    });
+    cx.run_until_parked();
+    assert!(shown(&mut own, "discard-settings"));
+    rig.root
+        .update_in(cx, |w, window, cx| w.agree_to_lose(first, window, cx));
+    assert_eq!((rig.step(cx), rig.read("opened")), (None, String::new()));
+    settings.update(&mut own, |s, cx| s.clean_for_test(cx));
+    rig.root.update_in(cx, |w, window, cx| {
+        w.change_machine(Machine::default(), false, window, cx)
+    });
+    assert!(!shown(&mut own, "discard-settings"));
+    rig.reaches(cx, |step| *step == Step::Opening);
+    assert_eq!(rig.read("sent"), "");
+}
+
+// Catches a profile or an owner that was typed, never saved, and lost without a word,
+// also when it was typed after the user agreed to lose what was there.
+#[gpui::test]
+fn what_is_typed_and_not_added_stops_a_swap(cx: &mut TestAppContext) {
+    let opens = r#"while [ ! -e "$0.ready" ]; do sleep 0.02; done"#;
+    for case in ["name", "folder", "rename", "owner"] {
+        let (rig, cx) = rig(Some("studio"), "take; up", opens, cx);
+        let (settings, mut own) = rig.settings(cx);
+        let own = &mut own;
+        settings.update(own, |s, cx| s.clean_for_test(cx));
+        let named = if case == "rename" { "Work" } else { "" };
+        let (name, folder) =
+            settings.update_in(own, |s, window, cx| s.profile_for_test(named, window, cx));
+        settings.update(own, |s, cx| assert!(s.can_leave_for_test(cx), "{case}"));
+        let field = match case {
+            "folder" => folder.unwrap(),
+            "owner" => settings.read_with(own, |s, _| s.owner_for_test()),
+            _ => name,
+        };
+        let typed = |own: &mut VisualTestContext, text: &str| {
+            field.update(own, |field, cx| field.set(text.into(), cx));
+            own.run_until_parked();
+        };
+        typed(own, "one");
+        settings.update(own, |s, cx| assert!(!s.can_leave_for_test(cx), "{case}"));
+        click(own, "keep");
+        click(own, "connect-1");
+        assert!(shown(own, "discard-settings"), "{case}");
+        assert_eq!(rig.read("sent"), "");
+        click(own, "discard-settings");
+        rig.reaches(own, |step| *step == Step::Opening);
+        typed(own, "two");
+        rig.write("ready");
+        rig.reaches(own, |step| *step == Step::Opened);
+        own.executor().advance_clock(swap::FAREWELL);
+        assert!(shown(own, "discard-settings"), "{case}");
+        let windows = own.windows().len();
+        click(own, "discard-settings");
+        assert_eq!(own.windows().len(), windows - 1);
+    }
+}
+
 // Catches part of an answer that stays in memory because ssh stopped waiting while
 // another page was open.
 #[gpui::test]

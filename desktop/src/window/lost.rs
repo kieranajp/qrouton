@@ -253,7 +253,7 @@ impl Workbench {
             }
             Some(attempt) => {
                 if let Step::Failed(down) = &attempt.step {
-                    let place = attempt.machine.host();
+                    let place = attempt.swap.machine.host();
                     card = card
                         .child(
                             div()

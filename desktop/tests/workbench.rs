@@ -651,7 +651,7 @@ async fn remote_window_swaps_there_and_back() {
     use qrouton_gpui::{
         link::Down,
         machine::Machine,
-        machines::{Order, Step},
+        machines::{Order, Step, Swap},
     };
     let path = |name: &str| PathBuf::from(env::var_os(name).unwrap());
     let (endpoint, log) = (path("QROUTON_TRIP_ENDPOINT"), path("QROUTON_TRIP_LOG"));
@@ -687,7 +687,12 @@ async fn remote_window_swaps_there_and_back() {
         };
         let desk = desktop.commands.machines.clone();
         let mut news = desk.news.clone();
-        assert!(desk.orders.send(Order::Connect(next)).is_ok());
+        let swap = Swap {
+            id: 1,
+            machine: next,
+            picked: false,
+        };
+        assert!(desk.orders.send(Order::Connect(swap)).is_ok());
         loop {
             timeout(Duration::from_secs(20), news.changed())
                 .await

@@ -11,8 +11,7 @@ impl Settings {
         let Some(owner) = self.owner.upgrade() else {
             return;
         };
-        let swapping = &owner.read(cx).swapping;
-        (self.machines, self.picked) = (swapping.news.clone(), swapping.picked);
+        self.machines = owner.read(cx).swapping.news.clone();
         self.attempt = self.machines.attempt.clone();
         let asked = match &self.attempt {
             Some(Attempt {
@@ -26,15 +25,15 @@ impl Settings {
         cx.notify();
     }
 
-    /// Closing Settings ends what only it shows, unless the new window is up.
+    /// Closing Settings ends what only it shows.
     pub(super) fn stop_picking(&mut self, cx: &mut App) {
         if let Some(prompt) = self.prompt.take() {
             prompt.take(cx);
         }
-        let step = self.attempt.take().map(|attempt| attempt.step);
-        if self.picked && step.is_some_and(|step| step != Step::Opened) {
-            self.desk.order(Order::Cancel);
-        }
+        let owner = self.owner.clone();
+        cx.defer(move |cx| {
+            let _ = owner.update(cx, |main, cx| main.settings_closed(cx));
+        });
     }
 
     pub(super) fn connect(&mut self, machine: Machine, cx: &mut Context<Self>) {
@@ -44,28 +43,36 @@ impl Settings {
     }
 
     /// Goes on with the swap. The edits stay in case it fails.
-    pub(super) fn agree_to_lose(
-        &mut self,
-        machine: Machine,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
+    pub(super) fn agree_to_lose(&mut self, id: u64, window: &mut Window, cx: &mut Context<Self>) {
         self.discard = false;
-        self.forgone = self.form.as_ref().map(|form| form.edits(cx));
+        self.forgone = Some((id, self.edits(cx)));
         if let Some(origin) = self.origin.take() {
             origin.focus(window, cx);
         }
-        self.with_main(cx, |main, window, cx| main.swap(machine, window, cx));
+        self.with_main(cx, move |main, window, cx| main.swap(id, window, cx));
         cx.notify();
     }
 
-    /// A new swap has to ask about unsaved edits again.
-    pub(crate) fn withdraw_agreement(&mut self) {
-        self.forgone = None;
+    /// Ends the swap that the question here was for, if it was for one.
+    pub(super) fn end_asking(&mut self, cx: &mut Context<Self>) {
+        if let Some(id) = self.swap.take() {
+            self.with_main(cx, move |main, _, cx| main.end_swap(id, cx));
+        }
+    }
+
+    /// Takes away the question that a swap was waiting on when it ended.
+    pub(crate) fn drop_question(&mut self, id: u64, window: &mut Window, cx: &mut Context<Self>) {
+        if self.swap.take_if(|swap| *swap == id).is_some() {
+            self.discard = false;
+            if let Some(origin) = self.origin.take() {
+                origin.focus(window, cx);
+            }
+            cx.notify();
+        }
     }
 
     /// The main window asks this one about unsaved edits, so this must be done here.
-    pub(super) fn with_main(
+    fn with_main(
         &self,
         cx: &mut Context<Self>,
         act: impl FnOnce(&mut Workbench, &mut Window, &mut Context<Workbench>) + 'static,
@@ -110,10 +117,14 @@ impl Settings {
 
     fn press(&mut self, press: Press, cx: &mut Context<Self>) {
         match press {
-            Press::Cancel | Press::Close => self.desk.order(Order::Cancel),
+            Press::Cancel | Press::Close => {
+                if let Some(id) = self.attempt.as_ref().map(|attempt| attempt.swap.id) {
+                    self.with_main(cx, move |main, _, cx| main.end_swap(id, cx));
+                }
+            }
             Press::Again => {
                 if let Some(attempt) = self.attempt.clone() {
-                    self.connect(attempt.machine, cx);
+                    self.connect(attempt.swap.machine, cx);
                 }
             }
             Press::Answer | Press::Trust => {
@@ -169,7 +180,7 @@ impl Settings {
         let mut rows = vec![Machine::default()];
         rows.extend(news.hosts.iter().map(|host| Machine::away(host)));
         for more in [
-            attempt.as_ref().map(|attempt| &attempt.machine),
+            attempt.as_ref().map(|attempt| &attempt.swap.machine),
             Some(&self.rpc.machine),
         ]
         .into_iter()
@@ -183,7 +194,7 @@ impl Settings {
         let mut list = column().flex_none().mb(units(28.));
         let mut raised = false;
         for (index, machine) in rows.iter().enumerate() {
-            let own = attempt.as_ref().filter(|a| &a.machine == machine);
+            let own = attempt.as_ref().filter(|a| &a.swap.machine == machine);
             let open = own.is_some_and(|a| !a.step.busy());
             let line = self.machine_line(index, machine, own, busy, cx);
             raised = open;
@@ -314,7 +325,7 @@ impl Settings {
     }
 
     fn machine_panel(&self, attempt: &Attempt, cx: &mut Context<Self>) -> Div {
-        let host = attempt.machine.host();
+        let host = attempt.swap.machine.host();
         let scroll = self.scroll().clone();
         let copy = self.copy("copy-possess", POSSESS.into(), cx);
         let bind = |control: Control, press: Press| {
@@ -374,6 +385,14 @@ impl Settings {
         self.form = Some(form);
         cx.notify();
     }
+    pub(crate) fn clean_for_test(&mut self, cx: &mut Context<Self>) {
+        self.recovery = Recovery::default();
+        self.form = Some(Form::new(Default::default(), cx));
+        cx.notify();
+    }
+    pub(crate) fn can_leave_for_test(&mut self, cx: &mut Context<Self>) -> bool {
+        self.allow_close(cx)
+    }
     pub(crate) fn edit_more_for_test(&mut self, cx: &mut Context<Self>) {
         self.form.as_mut().unwrap().owners.push("more".into());
         cx.notify();
@@ -383,6 +402,9 @@ impl Settings {
     }
     pub(crate) fn dirty_for_test(&self, cx: &App) -> bool {
         self.dirty(cx)
+    }
+    pub(crate) fn owner_for_test(&self) -> Entity<Input> {
+        self.form.as_ref().unwrap().new_owner.clone()
     }
     pub(crate) fn another_for_test(&self) -> &Entity<Input> {
         &self.another

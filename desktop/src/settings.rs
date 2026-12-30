@@ -40,7 +40,7 @@ use strings::prefs::*;
 impl Workbench {
     /// Whether Settings has nothing unsaved. If it is in the way of a swap, it carries
     /// that on once the user agrees to lose the edits.
-    pub(crate) fn settings_can_close(&self, swap: Option<Machine>, cx: &mut Context<Self>) -> bool {
+    pub(crate) fn settings_can_close(&self, swap: Option<u64>, cx: &mut Context<Self>) -> bool {
         let Some(handle) = self.settings else {
             return true;
         };
@@ -217,8 +217,13 @@ struct Sticker {
     symbol: String,
     colour: String,
 }
-/// All that a form holds, with commands as typed, since a draft leaves out bad ones.
-type Edits = (v1::SettingsInput, Vec<String>);
+/// All that can be lost with this window, as typed, since a draft leaves out what is bad
+/// or not added yet.
+#[derive(PartialEq)]
+struct Edits {
+    form: Option<(v1::SettingsInput, Vec<String>)>,
+    profile: Option<profiles::Typed>,
+}
 
 struct Form {
     base: v1::SettingsView,
@@ -289,9 +294,9 @@ impl Form {
         }
     }
 
-    fn edits(&self, cx: &App) -> Edits {
+    fn edits(&self, cx: &App) -> (v1::SettingsInput, Vec<String>) {
         let typed = self.commands.fields.iter().map(|(_, field)| field);
-        let typed = typed.chain([&self.commands.raw]);
+        let typed = typed.chain([&self.commands.raw, &self.new_owner]);
         (
             self.draft(cx),
             typed
@@ -416,18 +421,17 @@ pub struct Settings {
     recovery: Recovery,
     restart: bool,
     discard: bool,
-    /// The swap to carry on with if the edits are discarded.
-    swap: Option<Machine>,
-    /// The edits that the user has agreed to lose in this swap.
-    forgone: Option<Edits>,
+    /// The swap to carry on with if the edits are discarded. Without one, the question
+    /// is about closing this window.
+    swap: Option<u64>,
+    /// The edits that the user has agreed to lose, and the swap they agreed to.
+    forgone: Option<(u64, Edits)>,
     another: Entity<Input>,
     /// Copied from the main window, which a draw must not read. GPUI would then take
     /// this window for the main one's.
     machines: crate::machines::News,
     desk: Desk,
     attempt: Option<Attempt>,
-    /// Whether the attempt was started here, and is to end with this window.
-    picked: bool,
     /// The key that answers for the attempt, which has the keyboard as it goes on.
     next: FocusHandle,
     was_busy: Option<bool>,
@@ -502,7 +506,6 @@ impl Settings {
             machines: Default::default(),
             desk,
             attempt: None,
-            picked: false,
             next: cx.focus_handle().tab_stop(true),
             was_busy: None,
             prompt: None,
@@ -634,38 +637,51 @@ impl Settings {
     pub(crate) fn checking(&self, cx: &App) -> bool {
         self.writable() && self.placement.read(cx).checking
     }
+    /// Whether the form has something to save.
     fn dirty(&self, cx: &App) -> bool {
         self.form
             .as_ref()
             .is_some_and(|f| f.commands.value(cx).is_err() || input_from(&f.base) != f.draft(cx))
     }
+    /// Whether closing this window loses something, which its Save may know nothing of.
+    fn unsaved(&self, cx: &App) -> bool {
+        let owner = self.form.as_ref().map(|f| f.new_owner.read(cx).text());
+        self.dirty(cx)
+            || owner.is_some_and(|owner| !owner.trim().is_empty())
+            || self.accounts.typed(cx).is_some()
+    }
+    fn edits(&self, cx: &App) -> Edits {
+        Edits {
+            form: self.form.as_ref().map(|form| form.edits(cx)),
+            profile: self.accounts.typed(cx),
+        }
+    }
     fn allow_close(&mut self, cx: &mut Context<Self>) -> bool {
         self.allow_leave(None, cx)
     }
-    pub(crate) fn asks_to_discard(&self) -> bool {
-        self.discard
+    pub(crate) fn asks_to_discard(&self, swap: u64) -> bool {
+        self.discard && self.swap == Some(swap)
     }
-    fn allow_leave(&mut self, swap: Option<Machine>, cx: &mut Context<Self>) -> bool {
-        if swap.is_none() && self.swap.is_some() && self.discard {
-            // The question is now about closing, so the swap no longer has an answer.
-            self.with_main(cx, |main, _, cx| main.stay(cx));
+    fn allow_leave(&mut self, swap: Option<u64>, cx: &mut Context<Self>) -> bool {
+        if swap.is_none() {
+            // Any question is now about closing, so the swap no longer has an answer.
+            self.end_asking(cx);
         }
-        self.swap = swap;
         if (self.accounts.saving || self.recovery.pending.is_some())
             && self.rpc.active()
             && self.form.is_some()
         {
-            if self.swap.is_some() {
+            if swap.is_some() {
                 self.message = strings::machines::SAVING.into();
                 cx.notify();
             }
             return false;
         }
-        let forgone = self.forgone.as_ref().filter(|_| self.swap.is_some());
-        let agreed =
-            forgone.is_some() && forgone == self.form.as_ref().map(|f| f.edits(cx)).as_ref();
-        if self.dirty(cx) && !agreed {
+        let forgone = self.forgone.as_ref().filter(|(id, _)| swap == Some(*id));
+        let agreed = forgone.is_some_and(|(_, edits)| *edits == self.edits(cx));
+        if self.unsaved(cx) && !agreed {
             self.discard = true;
+            self.swap = swap;
             cx.notify();
             return false;
         }
@@ -769,12 +785,7 @@ impl Settings {
     }
     fn keep_editing(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.discard = false;
-        if self.swap.take().is_some() {
-            let owner = self.owner.clone();
-            cx.defer(move |cx| {
-                let _ = owner.update(cx, |main, cx| main.stay(cx));
-            });
-        }
+        self.end_asking(cx);
         if let Some(origin) = self.origin.take() {
             origin.focus(window, cx);
         }

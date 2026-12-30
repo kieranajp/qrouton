@@ -37,6 +37,18 @@ pub(crate) struct Confirmation {
     selection: u64,
 }
 
+impl Decision {
+    /// The swap that waits for this answer.
+    pub fn swap(&self) -> Option<u64> {
+        match self {
+            Self::Discard {
+                leave: Leave::Swap(id),
+            } => Some(*id),
+            _ => None,
+        }
+    }
+}
+
 impl Confirmation {
     fn lifetime<'a>(view: &'a View, id: &str) -> Option<&'a str> {
         view.panes

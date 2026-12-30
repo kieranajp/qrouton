@@ -1000,8 +1000,8 @@ impl Workbench {
                         self.submit(&id, crate::session::Review::Send(target), cx)
                     }
                     Decision::Discard {
-                        leave: Leave::Swap(machine),
-                    } => self.agree_to_lose(machine, window, cx),
+                        leave: Leave::Swap(id),
+                    } => self.agree_to_lose(id, window, cx),
                     Decision::Discard { .. } if !self.settings_can_close(None, cx) => (),
                     Decision::Discard { leave: Leave::Quit } => cx.quit(),
                     Decision::Discard { .. } => window.remove_window(),
@@ -1075,7 +1075,11 @@ impl Workbench {
                 self.popup = None;
                 self.open_settings(true, window, cx);
             }
-            StopSwap => self.commands.machines.order(crate::machines::Order::Cancel),
+            StopSwap => {
+                if let Some(attempt) = self.swapping.unseen() {
+                    self.end_swap(attempt.swap.id, cx);
+                }
+            }
             Lost(press) => self.press_lost(press, cx),
             CopyPossess => self.copy_with_feedback(
                 crate::strings::machines::POSSESS.into(),

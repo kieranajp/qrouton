@@ -26,9 +26,19 @@ enum Mode {
     Delete,
 }
 
+/// What the user has typed or chosen for a profile, and not saved.
+#[derive(PartialEq)]
+pub(super) struct Typed {
+    key: Key,
+    name: String,
+    folder: Option<String>,
+}
+
 struct Editor {
     key: Key,
     mode: Mode,
+    /// The name that a profile had when its editor opened.
+    was: String,
     name: Entity<Input>,
     last: String,
     suggested: Option<v1::ProfileSuggestion>,
@@ -124,6 +134,22 @@ impl Accounts {
             self.generation += 1
         }
         self.uncertain = false
+    }
+    pub(super) fn typed(&self, cx: &App) -> Option<Typed> {
+        let edit = self.editor.as_ref()?;
+        if !matches!(edit.mode, Mode::Add | Mode::Rename) {
+            return None;
+        }
+        let name = edit.name.read(cx).text().to_owned();
+        let field = edit.typed.as_ref().map(|field| field.read(cx).text());
+        let folder = field
+            .filter(|path| !path.trim().is_empty())
+            .or(edit.manual.as_deref());
+        (name != edit.was || folder.is_some()).then(|| Typed {
+            key: edit.key.clone(),
+            name,
+            folder: folder.map(str::to_owned),
+        })
     }
     fn editor(&mut self, generation: u64) -> Option<&mut Editor> {
         if generation != self.generation {
@@ -375,7 +401,7 @@ impl Settings {
             return self.dismiss(false, cx);
         }
         self.accounts.generation += 1;
-        let name = text(PROFILE_NAME, label, cx);
+        let name = text(PROFILE_NAME, label.clone(), cx);
         observe(&name, self.scroll(), cx);
         cx.observe(&name, |this, _, cx| this.suggest(cx)).detach();
         let safe = cx.focus_handle().tab_stop(true);
@@ -394,6 +420,7 @@ impl Settings {
         self.accounts.editor = Some(Editor {
             typed,
             mode,
+            was: label,
             key,
             name,
             last: String::new(),
@@ -871,6 +898,27 @@ impl Settings {
 }
 
 #[cfg(test)]
+impl Settings {
+    /// Opens the editor for a new profile, or for one with this name, and returns its
+    /// fields for the name and the folder.
+    pub(crate) fn profile_for_test(
+        &mut self,
+        named: &str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> (Entity<Input>, Option<Entity<Input>>) {
+        let (key, mode) = if named.is_empty() {
+            (Key::new("codex", ""), Mode::Add)
+        } else {
+            (Key::new("codex", "work"), Mode::Rename)
+        };
+        self.accounts.editor = None;
+        self.begin(key, mode, named.into(), window, cx);
+        let editor = self.accounts.editor.as_ref().unwrap();
+        (editor.name.clone(), editor.typed.clone())
+    }
+}
+#[cfg(test)]
 mod tests {
     use super::*;
     fn login() -> Login {
@@ -943,6 +991,7 @@ mod tests {
                 generation: 3,
                 editor: Some(Editor {
                     mode: Mode::Add,
+                    was: String::new(),
                     key: Key::new("codex", ""),
                     name: text(PROFILE_NAME, "work".into(), cx),
                     last: "work".into(),
