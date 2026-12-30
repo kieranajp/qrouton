@@ -80,7 +80,8 @@ build without a release version never does, so a source build shows no key.
 When an agent proposes a bug report for qrouton, **Review bug report** appears
 under the Agent header. Press it to read the title and body exactly as GitHub
 would get them. **Create issue** opens a public issue from the GitHub account on
-the daemon’s machine. **Cancel** or Escape tells the agent and sends nothing.
+the daemon’s machine, once the end of the report has been on screen. **Cancel**
+or Escape tells the agent and sends nothing.
 
 A report waits 30 minutes. If the connection drops or the session changes
 before you choose, the form closes and the key returns while the report is still

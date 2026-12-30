@@ -49,6 +49,7 @@ impl Workbench {
         dialog.update(cx, |dialog, cx| {
             dialog.review.loaded(1, Ok(reply));
             if creating {
+                dialog.read = true;
                 dialog.create(cx);
             }
             cx.notify();
@@ -103,6 +104,19 @@ fn click(cx: &mut VisualTestContext, id: &'static str) {
     cx.simulate_click(at.center(), Default::default());
 }
 
+fn focused(cx: &mut VisualTestContext) -> String {
+    let tree = cx.update(|window, cx| {
+        window.draw(cx).clear(cx);
+        window.debug_a11y_tree_json().unwrap()
+    });
+    let tree: serde_json::Value = serde_json::from_str(&tree).unwrap();
+    let node = &tree["nodes"][tree["gpui_focus"].as_str().unwrap()];
+    node["aria"]["label"]
+        .as_str()
+        .unwrap_or_default()
+        .to_owned()
+}
+
 fn press(cx: &mut VisualTestContext, key: &'static str) {
     cx.simulate_keystrokes(key);
     let keystroke = gpui::Keystroke::parse(key).unwrap();
@@ -129,7 +143,15 @@ fn an_arriving_report_leaves_the_keyboard_alone(cx: &mut TestAppContext) {
 fn enter_on_an_opened_report_sends_nothing(cx: &mut TestAppContext) {
     let (bench, cx) = Bench::open(cx);
     bench.change(cx, |view| queue(&mut view.chrome, PENDING));
-    click(cx, "review-bug-report");
+    cx.simulate_accessibility_activation();
+    for step in 0.. {
+        assert!(step < 60, "the key cannot be reached");
+        press(cx, "f6");
+        if focused(cx) == "Review bug report" {
+            break;
+        }
+    }
+    press(cx, "enter");
     bench.draw(cx);
     // Nothing is on screen yet, so there is nothing to agree to.
     click(cx, "bug-report-create");
@@ -137,11 +159,61 @@ fn enter_on_an_opened_report_sends_nothing(cx: &mut TestAppContext) {
         dialog.create(cx);
         dialog.review.loaded(1, Ok(preview(PENDING, "", BODY)));
     });
+    assert_eq!(focused(cx), "Cancel");
     assert_eq!(calls(&bench, cx), [Call::Load(1)]);
     press(cx, "enter");
     assert_eq!(calls(&bench, cx), [Call::Load(1), Call::Cancel]);
     act(&bench, cx, |dialog, cx| dialog.create(cx));
     assert_eq!(calls(&bench, cx), [Call::Load(1), Call::Cancel]);
+}
+
+// Catches a report cancelled by someone who has not been shown it.
+#[gpui::test]
+fn escape_before_the_text_arrives_leaves_the_report_pending(cx: &mut TestAppContext) {
+    let (bench, cx) = Bench::open(cx);
+    bench.change(cx, |view| queue(&mut view.chrome, PENDING));
+    click(cx, "review-bug-report");
+    bench.draw(cx);
+    let open = dialog(&bench, cx).unwrap();
+    press(cx, "escape");
+    bench.draw(cx);
+    assert!(dialog(&bench, cx).is_none());
+    open.read_with(cx, |open, _| assert_eq!(open.calls, [Call::Load(1)]));
+    assert!(cx.debug_bounds("review-bug-report").is_some());
+}
+
+// Catches a form that says “Creating…” for good when the replies come out of order.
+#[test]
+fn an_outcome_given_before_the_reply_to_create_is_still_read() {
+    let mut review = Review::new("first".into(), "one".into(), PENDING.into());
+    review.load();
+    review.loaded(1, Ok(preview(PENDING, "", BODY)));
+    assert_eq!(review.create(), Some(Call::Confirm));
+    assert_eq!(review.noticed("created"), Some(Call::Load(3)));
+    review.loaded(3, Err("timed out".into()));
+    let reply = Ok(report("Creating", "posting"));
+    assert_eq!(review.confirmed(reply), Some(Call::Load(4)));
+}
+
+// Catches an issue created with an end that nobody scrolled to.
+#[gpui::test]
+fn create_waits_until_the_end_has_been_on_screen(cx: &mut TestAppContext) {
+    let (bench, cx) = Bench::open(cx);
+    bench.change(cx, |view| queue(&mut view.chrome, PENDING));
+    let long = "A line.\n".repeat(200);
+    bench.root.update(cx, |w, cx| {
+        w.sample_report(preview(PENDING, "", &long), false, cx)
+    });
+    bench.draw(cx);
+    click(cx, "bug-report-create");
+    act(&bench, cx, |dialog, cx| dialog.create(cx));
+    assert_eq!(calls(&bench, cx), [Call::Load(1)]);
+    for key in ["end", "home"] {
+        press(cx, key);
+        bench.draw(cx);
+    }
+    click(cx, "bug-report-create");
+    assert_eq!(calls(&bench, cx), [Call::Load(1), Call::Confirm]);
 }
 
 // Catches text that is drawn as Markdown, cut short, or runs out of sight.
@@ -189,7 +261,7 @@ fn two_presses_send_one_confirmation(cx: &mut TestAppContext) {
     act(&bench, cx, |dialog, cx| dialog.create(cx));
     assert_eq!(calls(&bench, cx), [Call::Load(1), Call::Confirm]);
     act(&bench, cx, |dialog, _| {
-        dialog.review.confirmed(Ok(report("Creating", "posting")))
+        dialog.review.confirmed(Ok(report("Creating", "posting")));
     });
     bench.change(cx, |view| queue(&mut view.chrome, "created"));
     assert_eq!(calls(&bench, cx).last(), Some(&Call::Load(3)));
@@ -311,24 +383,34 @@ fn changing_machine_waits_only_for_an_issue_being_created(cx: &mut TestAppContex
     assert_eq!(change(&bench, cx), wait);
 }
 
-// Catches a ticket opening over a report, or being lost behind it.
+// Catches a ticket or an agent's request for repositories opening over a report, or being lost
+// behind it.
 #[gpui::test]
-fn a_ticket_waits_for_an_open_report(cx: &mut TestAppContext) {
-    let (bench, cx) = opened(cx);
-    bench.root.update(cx, |w, cx| {
-        w.ticket = Some("https://linear.app/issue/PAY-212".into());
-        w.offer_ticket(cx);
-        w.new_session(String::new(), cx);
-        assert!(!w.assembly.visible());
-    });
-    press(cx, "escape");
-    act(&bench, cx, |dialog, cx| {
-        let cancelled = report("Cancelled", CANCELLED);
-        if dialog.review.cancelled(Ok(cancelled)) {
-            cx.emit(Closed { done: true });
+fn a_ticket_or_a_repository_picker_waits_for_an_open_report(cx: &mut TestAppContext) {
+    for ticket in [true, false] {
+        let (bench, cx) = opened(cx);
+        if ticket {
+            bench.root.update(cx, |w, cx| {
+                w.ticket = Some("https://linear.app/issue/PAY-212".into());
+                w.offer_ticket(cx);
+                w.new_session(String::new(), cx);
+            });
+        } else {
+            bench.change(cx, |view| {
+                view.chrome.picker = true;
+                view.chrome.picker_id = "pick".into();
+            });
         }
-    });
-    assert!(dialog(&bench, cx).is_none());
-    assert!(cx.debug_bounds("review-bug-report").is_none());
-    assert!(bench.root.read_with(cx, |w, _| w.assembly.visible()));
+        assert!(!bench.root.read_with(cx, |w, _| w.assembly.visible()));
+        press(cx, "escape");
+        act(&bench, cx, |dialog, cx| {
+            let cancelled = report("Cancelled", CANCELLED);
+            if dialog.review.cancelled(Ok(cancelled)) {
+                cx.emit(Closed { done: true });
+            }
+        });
+        assert!(dialog(&bench, cx).is_none());
+        assert!(cx.debug_bounds("review-bug-report").is_none());
+        assert!(bench.root.read_with(cx, |w, _| w.assembly.visible()));
+    }
 }

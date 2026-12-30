@@ -166,6 +166,8 @@ struct Dialog {
     /// Moves focus to the safe key once it can be pressed.
     focus: bool,
     scroll: ScrollHandle,
+    /// The end of the report has been on screen.
+    read: bool,
     #[cfg(test)]
     calls: Vec<Call>,
     #[cfg(test)]
@@ -184,6 +186,7 @@ impl Dialog {
             safe: cx.focus_handle().tab_stop(true),
             focus: true,
             scroll: Default::default(),
+            read: false,
             #[cfg(test)]
             calls: Vec::new(),
             #[cfg(test)]
@@ -229,7 +232,11 @@ impl Dialog {
                     let reply = client.confirm(rpc.identity.request(request)).await?;
                     Ok(reply.into_inner().report)
                 },
-                |this, result, _| this.review.confirmed(result),
+                |this, result, cx| {
+                    if let Some(call) = this.review.confirmed(result) {
+                        this.send(call, cx);
+                    }
+                },
                 cx,
             ),
         }
@@ -257,8 +264,14 @@ impl Dialog {
         });
     }
 
+    fn can_create(&self) -> bool {
+        self.read && self.review.can_create()
+    }
+
     fn create(&mut self, cx: &mut Context<Self>) {
-        if let Some(call) = self.review.create() {
+        if self.can_create()
+            && let Some(call) = self.review.create()
+        {
             self.send(call, cx);
             cx.notify();
         }
@@ -337,7 +350,12 @@ impl Dialog {
         // Its length is known only once it has been laid out.
         let measure = gpui::canvas(
             move |_, window, cx| {
-                let changed = dialog.read_with(cx, |dialog, _| dialog.more_below() != below);
+                let changed = dialog.update(cx, |dialog, _| {
+                    let more = dialog.more_below();
+                    let first = !more && !dialog.read;
+                    dialog.read |= first;
+                    first || more != below
+                });
                 if changed.unwrap_or_default() {
                     window.on_next_frame(move |_, cx| {
                         let _ = dialog.update(cx, |_, cx| cx.notify());
@@ -385,7 +403,8 @@ impl Dialog {
             name.unwrap_or_else(|| plain.into())
         };
         let open = self.review.open();
-        let label = if open {
+        let cancels = matches!(self.review.step, Step::Pending | Step::Cancelling);
+        let label = if cancels {
             named(preview.map(|p| &p.cancel_label), strings::CANCEL)
         } else {
             named(preview.map(|p| &p.close_label), strings::CLOSE)
@@ -409,7 +428,7 @@ impl Dialog {
             let label = named(preview.map(|p| &p.create_label), words::CREATE);
             let create =
                 Control::button("bug-report-create", label, Button::Primary).size(KeySize::Form);
-            Some(if self.review.can_create() {
+            Some(if self.can_create() {
                 create.on_activate(cx.listener(|this, _, _, cx| this.create(cx)))
             } else {
                 create.disabled()

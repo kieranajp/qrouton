@@ -82,6 +82,8 @@ impl Review {
         let status = preview.report.clone().unwrap_or_default().status;
         self.step = match status.as_str() {
             PENDING if matches!(self.step, Step::Sent | Step::Cancelling) => self.step.clone(),
+            // The reply to Cancel is on its way, and closes the form.
+            CANCELLED if self.step == Step::Cancelling => Step::Cancelling,
             PENDING => Step::Pending,
             POSTING => Step::Posting,
             _ => Step::Finished,
@@ -111,14 +113,17 @@ impl Review {
         })
     }
 
-    pub fn confirmed(&mut self, result: Result<BugReport, String>) {
+    pub fn confirmed(&mut self, result: Result<BugReport, String>) -> Option<Call> {
         if self.step != Step::Sent {
-            return;
+            return None;
         }
         match result {
             Ok(report) if report.status != PENDING => self.answered(report),
             _ => self.step = Step::Unknown,
         }
+        // The session may have given the outcome before this reply came.
+        let over = !matches!(self.seen.as_str(), PENDING | POSTING);
+        (self.step == Step::Posting && over).then(|| self.load())
     }
 
     /// Returns whether the report is cancelled, so that there is nothing left to read.
@@ -128,8 +133,7 @@ impl Review {
         }
         match result {
             Ok(report) if report.status == CANCELLED => return true,
-            Ok(report) if self.preview.is_some() => self.answered(report),
-            Ok(report) => self.step = Step::Failed(report.message),
+            Ok(report) => self.answered(report),
             Err(message) => self.step = Step::Failed(message),
         }
         false
@@ -148,13 +152,13 @@ impl Review {
 
     pub fn close(&mut self) -> Close {
         match self.step {
-            Step::Loading | Step::Pending => {
+            Step::Pending => {
                 self.step = Step::Cancelling;
                 Close::Call(Call::Cancel)
             }
             Step::Cancelling | Step::Sent => Close::Wait,
             Step::Finished => Close::Now(true),
-            Step::Posting | Step::Unknown | Step::Failed(_) => Close::Now(false),
+            Step::Loading | Step::Posting | Step::Unknown | Step::Failed(_) => Close::Now(false),
         }
     }
 
