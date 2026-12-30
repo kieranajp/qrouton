@@ -321,3 +321,13 @@ impl Workbench {
             .child(interface(div()).max_w_full().child(card))
     }
 }
+
+#[cfg(test)]
+impl Workbench {
+    pub(crate) fn sample_lost(&mut self, news: crate::link::News) {
+        self.view.status = State::Error("gone".into());
+        self.view.link = Some(news);
+        self.lost.reached = true;
+        self.lost.card = true;
+    }
+}

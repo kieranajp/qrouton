@@ -1,6 +1,8 @@
 use crate::{
     commands::Intent,
     document::Op,
+    link,
+    machine::Machine,
     session::{self, ChoiceResult, Mode, Rpc, State, View},
     session_menu::{Operation, Request},
     settings::Settings,
@@ -1383,4 +1385,194 @@ fn first_run() {
             },
         );
     }
+}
+
+fn away(machine: &Machine, view: View) -> View {
+    View {
+        machine: machine.clone(),
+        ..view
+    }
+}
+
+fn asking(text: &str) -> link::News {
+    link::News {
+        status: link::Status::Connecting,
+        question: Some(link::Question {
+            id: 1,
+            text: text.into(),
+        }),
+    }
+}
+
+const TRUST: &str = "The authenticity of host 'forge (192.0.2.7)' can't be established.\n\
+ED25519 key fingerprint is SHA256:0123456789abcdefghijklmnopqrstuvwxyzABCDEFG.\n\
+Are you sure you want to continue connecting (yes/no/[fingerprint])? ";
+
+#[test]
+#[ignore]
+fn remote() {
+    use link::{Down, News, Reason, Status};
+    let forge = Machine::away("forge");
+    let nothing = |_: &mut Workbench, _: &mut Window, _: &mut Context<Workbench>| ();
+    window(
+        "remote-dashboard",
+        || away(&forge, dashboard_view()),
+        nothing,
+    );
+    window("remote-session", || away(&forge, overview_view()), nothing);
+    window(
+        "remote-menu",
+        || away(&forge, overview_view()),
+        |this, window, cx| this.run(Intent::HostMenu, window, cx),
+    );
+    window(
+        "remote-link",
+        || away(&forge, overview_view()),
+        |this, _, cx| this.copy_forward(5173, cx),
+    );
+    let down = |again, reason, text: &str| News {
+        status: Status::Down(Down {
+            again,
+            ..Down::said(reason, text.into())
+        }),
+        question: None,
+    };
+    let version = Status::Down(Down {
+        build: "0.20.1".into(),
+        ..Down::said(Reason::Version, String::new())
+    });
+    for (name, news) in [
+        ("retrying", down(true, Reason::Lost, "")),
+        (
+            "refused",
+            down(false, Reason::Refused, "me@forge: Permission denied."),
+        ),
+        ("no-daemon", down(false, Reason::NoDaemon, "")),
+        (
+            "version",
+            News {
+                status: version,
+                question: None,
+            },
+        ),
+        (
+            "connecting",
+            News {
+                status: Status::Connecting,
+                question: None,
+            },
+        ),
+        ("password", asking("me@forge's password: ")),
+        ("trust", asking(TRUST)),
+    ] {
+        window(
+            &format!("lost-{name}"),
+            || away(&forge, overview_view()),
+            |this, _, _| this.sample_lost(news.clone()),
+        );
+    }
+}
+
+#[test]
+#[ignore]
+fn updates() {
+    for (name, command) in [("page", ""), ("command", "brew upgrade --cask qrouton")] {
+        window(
+            &format!("update-{name}"),
+            || {
+                let mut view = overview_view();
+                view.update = v1::UpdateState {
+                    running: "0.21.0".into(),
+                    release: Some(v1::Release {
+                        version: "0.22.0".into(),
+                        url: "https://example.com/v0.22.0".into(),
+                        command: command.into(),
+                    }),
+                    ..Default::default()
+                };
+                view
+            },
+            |this, window, cx| {
+                if !command.is_empty() {
+                    this.run(Intent::Update, window, cx);
+                }
+            },
+        );
+    }
+}
+
+#[test]
+#[ignore]
+fn machines() {
+    use crate::machines::{Attempt, Step, Swap};
+    let (runtime, rpc) = offline();
+    let far = Rpc::away(&runtime, Machine::away("studio"));
+    let failed = link::Down::said(
+        link::Reason::Refused,
+        "me@forge: Permission denied (publickey).".into(),
+    );
+    for (name, rpc, step) in [
+        ("connecting", &rpc, Step::Connecting),
+        (
+            "password",
+            &rpc,
+            Step::Asked(asking("me@forge's password: ").question.unwrap()),
+        ),
+        ("trust", &rpc, Step::Asked(asking(TRUST).question.unwrap())),
+        ("failed", &rpc, Step::Failed(failed)),
+        ("away", &far, Step::Opened),
+    ] {
+        for (width, scale) in [(920., 100), (640., 100), (920., 150)] {
+            capture(
+                &format!("settings-machines-{name}"),
+                (width, 690., scale),
+                |window, cx| {
+                    let mut settings = Settings::sample(
+                        gpui::WeakEntity::new_invalid(),
+                        rpc.clone(),
+                        4,
+                        scale as f32 / 100.,
+                        Default::default(),
+                        window,
+                        cx,
+                    );
+                    let swap = Swap {
+                        id: 1,
+                        machine: Machine::away("forge"),
+                        picked: true,
+                    };
+                    let step = step.clone();
+                    settings.sample_machines(&["forge", "studio"], Some(Attempt { swap, step }));
+                    settings
+                },
+                |_, _, _| (),
+                None,
+            );
+        }
+    }
+}
+
+const SCREENS: &str = "# Screens against their boards\n\n## Dashboard\n\n\
+### F1 — Refund count is one line too low\n\nExpected: the count beside the heading\nActual: the count under it\nImpact: low\n\nTriage: accept\n\n\
+### F2 — Waiting block leaves out the question\n\nExpected: the question the agent asked\nActual: only “Needs you”\nImpact: high\n\nTriage:\n\n\
+## Menus\n\n### F3 — Copy path has no icon\n\nImpact: medium\n\nTriage:\n\n\
+### F3 — Quit sits above Settings\n\nExpected: Quit last\nImpact: high\n\nTriage: reject\n";
+
+#[test]
+#[ignore]
+fn audit_by_section() {
+    let view = || {
+        let mut view = reading("AUDIT", "A1", AUDIT_PATH, SCREENS);
+        let page = Arc::make_mut(view.documents.get_mut("page").unwrap());
+        page.tells = vec!["Dashboard".into(), "Menus".into()];
+        page.fields = vec!["Expected".into(), "Actual".into()];
+        page.by_section = true;
+        page.problems =
+            vec!["F3 is used by two findings, so give one of them a new number.".into()];
+        view
+    };
+    window("audit-sections", view, |_, _, _| ());
+    window("audit-sections-finding", view, |this, window, cx| {
+        review(this, Op::At(1), window, cx)
+    });
 }

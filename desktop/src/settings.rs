@@ -1112,6 +1112,11 @@ impl Settings {
         this.form = Some(Form::new(view, cx));
         this
     }
+
+    pub(crate) fn sample_machines(&mut self, hosts: &[&str], attempt: Option<Attempt>) {
+        self.machines.hosts = hosts.iter().map(|host| (*host).into()).collect();
+        self.attempt = attempt;
+    }
 }
 fn observe(field: &Entity<Input>, scroll: &gpui::ScrollHandle, cx: &mut Context<Settings>) {
     field.update(cx, |field, _| field.scroll = Some(scroll.clone()));
