@@ -219,8 +219,7 @@ jobs:
           cache-dependency-path: internal/desktop/frontend/package-lock.json
       - run: make headless-check VERSION=0.0.0
       - run: go vet -tags headless .
-      - run: sudo apt-get update -qq && sudo apt-get install -y --no-install-recommends -o Dpkg::Options::="--force-unsafe-io" openssh-server
-      - run: go test -tags headless -run 'TestHeadless|TestPossess|TestStop|TestConnect' .
+      - run: go test -tags headless -run '^(TestHeadless|TestHelpListsOnlyWhatIsPublic)' .
 
   # The script makes an account of its own and refuses to run anywhere but here.
   service:

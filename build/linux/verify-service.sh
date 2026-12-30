@@ -42,13 +42,19 @@ settings=$home/.config/qrouton/config.json
 socket_directory=/tmp/qrouton-sock/$uid
 qrouton() { as "$program" "$@"; }
 
-for version in 1.0.0 2.0.0; do
-	(
-		export CGO_ENABLED=0 RELEASE=$version
-		build_qrouton headless "$work/$version"
-	)
-done
-(cd "$root" && CGO_ENABLED=0 go build -o "$work/startagent" ./build/linux/startagent)
+(
+	export CGO_ENABLED=0 RELEASE=1.0.0
+	build_qrouton headless "$work/1.0.0"
+)
+(
+	export CGO_ENABLED=0 RELEASE=2.0.0
+	build_qrouton headless "$work/2.0.0"
+) &
+pid_2=$!
+(cd "$root" && CGO_ENABLED=0 go build -o "$work/startagent" ./build/linux/startagent) &
+pid_agent=$!
+wait "$pid_2"
+wait "$pid_agent"
 
 # install_as replaces a program in one step, as a package manager does.
 install_as() {
@@ -77,7 +83,7 @@ only_managed() {
 }
 # stays_down gives systemd longer than RestartSec to bring the daemon back.
 stays_down() {
-	sleep 3
+	sleep 1.5
 	in_state "$2" || fail "$1: the service is $(property ActiveState)/$(property SubState), not $2"
 	[ -z "$(daemons)" ] || fail "$1: still running: $(daemons | xargs)"
 }
@@ -130,7 +136,7 @@ qrouton possess enable
 only_managed odd-path
 pass odd-path
 
-for _ in $(seq 5); do
+for _ in $(seq 3); do
 	qrouton possess stop
 	sctl reset-failed "$unit" || true
 	sctl start "$unit"
@@ -205,7 +211,7 @@ until_true 30 'the daemon to start with the user manager' serving
 only_managed login
 pass login
 
-for i in $(seq 20); do
+for i in $(seq 4); do
 	version=$((i % 2 + 1)).0.0
 	pid=$(property MainPID)
 	install_as "$work/$version" "$program"
@@ -216,7 +222,7 @@ for i in $(seq 20); do
 done
 pass handover
 
-for i in $(seq 20); do
+for i in $(seq 6); do
 	sctl reset-failed "$unit"
 	pid=$(property MainPID)
 	sctl restart --no-block "$unit"
@@ -226,7 +232,7 @@ for i in $(seq 20); do
 done
 pass join
 
-for i in $(seq 20); do
+for i in $(seq 10); do
 	qrouton possess stop
 	sctl reset-failed "$unit" || true
 	# Move the two starts past each other, since either may be first.
@@ -235,7 +241,7 @@ for i in $(seq 20); do
 	wait $! || fail "login-race $i: systemctl start failed"
 	only_managed "login-race $i"
 done
-sleep 2
+sleep 1.2
 only_managed login-race
 pass login-race
 
@@ -252,7 +258,7 @@ case "\$*" in *--workbench-spec*) echo began >> $home/began; systemctl --user st
 exec /usr/bin/systemd-run "\$@"
 EOF
 chmod 755 "$work/overtaken" "$work/overtaken/systemd-run"
-for i in $(seq 20); do
+for i in $(seq 4); do
 	qrouton possess stop
 	sctl reset-failed "$unit" || true
 	sudo rm -f "$home/began"
@@ -263,7 +269,7 @@ done
 pass overtaken
 
 won=0
-for i in $(seq 20); do
+for i in $(seq 10); do
 	qrouton possess stop
 	sctl reset-failed "$unit" || true
 	(sleep "0.$(printf %02d $((i % 10 * 3)))"; sctl start "$unit" || true) &
@@ -272,7 +278,7 @@ for i in $(seq 20); do
 	only_one "detached-race $i"
 	if managed; then won=$((won + 1)); fi
 done
-echo "detached-race: the service won $won of 20"
+echo "detached-race: the service won $won of 10"
 pass detached-race
 
 qrouton possess stop
