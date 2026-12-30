@@ -14,7 +14,7 @@ make front
 go build -o /tmp/qr-firstrun/qrouton-debug .
 ```
 
-A plain `go build` has no production tag, so the web inspector is available. The copy has no `qrouton-gpui` beside it, so it opens Wails.
+A plain `go build` has no production tag, so the web inspector is available.
 
 ## Launch it
 

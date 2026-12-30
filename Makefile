@@ -29,8 +29,8 @@ SOURCES  := $(wildcard $(FRONTEND)/*.html $(FRONTEND)/*.js $(FRONTEND)/*/index.h
 .PHONY: gpui-build server-build server-binary gpui-boundary-check gpui-check gpui-run
 
 help:
-	@echo 'make build         build ./qrouton, which opens Wails without ./$(GPUI)'
-	@echo 'make gpui-build    build ./$(GPUI), the desktop that ./$(BIN) opens'
+	@echo 'make build         build ./qrouton'
+	@echo 'make gpui-build    build ./$(GPUI), the window that ./$(BIN) opens'
 	@echo 'make server-build  build ./qrouton-server without a window'
 	@echo 'make gpui-run      open GPUI with a disposable workbench'
 	@echo 'make gpui-check    run GPUI and private daemon tests'

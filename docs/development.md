@@ -4,14 +4,10 @@ Run Make from the repository root. Start with `make help`. The
 [working agreement](../AGENTS.md) has the handoff checks and the
 [design decisions](decisions.md) explain the boundaries behind them.
 
-## Build the desktops
+## Build the desktop
 
-The default desktop is GPUI, and Wails is the fallback. `qrouton` holds Wails
-and starts `qrouton-gpui` from its own folder, so you build both.
-
-Use Git, Make, [Go 1.27](../go.mod), Node.js 22 with npm and a C toolchain.
-GPUI also needs Rust, protoc and the platform packages in its
-[build instructions](../desktop/README.md#build-and-test).
+Use Git, Make, [Go 1.27](../go.mod), Node.js 22 with npm, a C toolchain, and
+what the [GPUI build](../desktop/README.md#build-and-test) needs.
 On Ubuntu 24.04, install the [native dependencies used in CI](../.github/actions/setup-linux/action.yml).
 
 ```sh
@@ -25,13 +21,9 @@ make build gpui-build
 ./qrouton
 ```
 
-This opens GPUI and can attach to your running daemon. Without
-`make gpui-build` there is no `./qrouton-gpui`, so it opens Wails and says so.
-Build both again after a protocol change, because an old `./qrouton-gpui` is
-still the one that opens.
-
-For an isolated setup, follow [Testing first run](first-run.md). Changing the
-config path alone still shares the daemon.
+This can attach to your running daemon. For an isolated setup, follow
+[Testing first run](first-run.md). Changing the config path alone still
+shares the daemon.
 
 ## Install from source
 
@@ -43,8 +35,6 @@ Neither touches the [systemd service](sessions.md#keep-the-daemon-running).
 If your service runs the installed binary, an idle daemon takes up a new
 build at the next launch. A build without `VERSION` never turns the service
 on by itself. Run `qrouton possess enable` from the build you want it to run.
-
-Run `qrouton` to open GPUI, or `qrouton --desktop wails` for Wails.
 
 ## Change the right source
 
@@ -148,8 +138,7 @@ programs, numbered above 0.21.0. It opens GPUI windows in containers and
 upgrades the published 0.21.0 to that package while an agent runs. Screenshots
 go beside the package. CI runs it on `main`, on pull requests that touch `desktop/`,
 `rpc-rs/`, `proto/`, `build/` or `.github/`, and on a manual run, which also
-keeps the package for 14 days. The released `.deb` holds both programs. The
-released Mac app leaves GPUI out.
+keeps the package for 14 days.
 
 For the two static Linux archives use
 `make headless`. Packages built without `VERSION` use 0.0.0 and skip update

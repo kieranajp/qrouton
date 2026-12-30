@@ -79,7 +79,7 @@ to start a separate shell in that session.
 
 Close the main window or choose **Quit** to leave the provider and shells running.
 The × on a shell tab closes the tab and can stop the process. To return, run
-`./qrouton` and select the session. `./qrouton --desktop wails` opens Wails.
+`./qrouton` and select the session.
 
 Observers follow the current terminal size when the daemon supplies it.
 The protocol lacks historical sizes, so replay after resize may wrap differently.
@@ -338,8 +338,8 @@ for a quick check while editing the view.
 
 `qrouton-gpui --build` prints its build label and protocol as JSON and opens
 nothing. A plain `cargo build` can print an older commit, because the label is
-set when the client is compiled. The released `.deb` holds this desktop and the
-Mac app does not. Ask for it with `make deb WITH_GPUI=1` or `make app WITH_GPUI=1`.
+set when the client is compiled. `make deb WITH_GPUI=1` and
+`make app WITH_GPUI=1` put it in a package.
 [Check packaging](../docs/development.md#check-packaging) lists what each needs.
 
 ## Preview shared controls offline
