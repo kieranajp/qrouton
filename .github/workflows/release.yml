@@ -97,7 +97,7 @@ jobs:
 
   release:
     needs: prerelease
-    runs-on: macos-26
+    runs-on: macos-latest
     permissions:
       contents: write
     env:
