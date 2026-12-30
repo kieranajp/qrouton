@@ -24,6 +24,17 @@ build_label() {
 	printf '%s\n' "$label"
 }
 
+# require_shared_label refuses a build whose two programs would differ. Without a
+# release, a changed tree makes the launcher add a digest of itself to its label.
+require_shared_label() {
+	[ -z "${RELEASE-$version}" ] || return 0
+	changes=$(git -C "$root" status --porcelain) || return
+	[ -z "$changes" ] || {
+		printf 'qrouton and qrouton-gpui would carry different labels: commit your changes or set VERSION\n%s\n' "$changes" >&2
+		return 1
+	}
+}
+
 # build_gpui TARGET OUTPUT builds the Rust desktop with the label its launcher carries.
 build_gpui() (
 	QROUTON_BUILD=$(build_label)

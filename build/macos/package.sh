@@ -13,6 +13,9 @@ if ! printf '%s\n' "$build_number" | grep -Eq '^[0-9]+$'; then
 	printf 'BUILD_NUMBER must be numeric (got %s)\n' "$build_number" >&2
 	exit 1
 fi
+if [ "${WITH_GPUI:-}" = 1 ]; then
+	require_shared_label
+fi
 
 sign() {
 	if [ "$sign_identity" = "-" ]; then
