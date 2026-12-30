@@ -4170,8 +4170,8 @@ fn overview_and_dashboard_describe_a_pull_request_alike(cx: &mut TestAppContext)
     }
 }
 
-/// Catches a finished pull request that is hidden, drawn above live work or can’t be opened, and
-/// its approval taking two lines or reaching Overview.
+/// Catches a finished pull request that is hidden, drawn above live work or can’t be opened, or
+/// that says more than its state.
 #[gpui::test]
 fn the_dashboard_lists_finished_pull_requests_and_opens_their_pages(cx: &mut TestAppContext) {
     use qrouton_rpc::v1::{DashboardSession, DashboardStatus, GitHubPullRequest, PullRequestList};
@@ -4221,12 +4221,18 @@ fn the_dashboard_lists_finished_pull_requests_and_opens_their_pages(cx: &mut Tes
         let page = format!("https://github.com/harbour/web/pull/{number}");
         assert_eq!(cx.opened_url(), Some(page));
     }
-    let line = |cx: &mut VisualTestContext, id| cx.debug_bounds(id).map(|b| b.size.height);
-    assert_eq!(line(cx, "landed-2"), line(cx, "review-3"));
-    sender.send_modify(|v| v.chrome.slug = "first".into());
-    cx.run_until_parked();
-    tree(cx);
-    assert!(line(cx, "landed-2").is_none() && line(cx, "review-2").is_some());
+    for (slug, role) in [("", "Button"), ("first", "Group")] {
+        sender.send_modify(|v| v.chrome.slug = slug.into());
+        cx.run_until_parked();
+        let tree = tree(cx);
+        for label in [
+            "Closed harbour/web #1 · Fix totals",
+            "Merged harbour/web #2 · Fix totals",
+            "Open harbour/web #4 · Fix totals · Approved",
+        ] {
+            accessible(&tree, role, label);
+        }
+    }
 }
 
 /// Catches the sidebar and Overview wording a quiet agent differently, or a rail

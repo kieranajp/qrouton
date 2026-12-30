@@ -5,7 +5,7 @@ use crate::{
     theme::*,
     ui::{
         Button, Control, Status, Tone,
-        pulls::{PullState, listed_label, pull_row},
+        pulls::{PullState, pull_label, pull_row},
     },
     window::Workbench,
 };
@@ -558,7 +558,7 @@ impl Workbench {
                 };
                 let control = Control::dashboard(
                     key,
-                    listed_label(pr).to_string(),
+                    pull_label(pr).to_string(),
                     pull_row(pr, left, Some(shown.light)),
                     37.,
                 );

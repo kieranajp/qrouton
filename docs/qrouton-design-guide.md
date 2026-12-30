@@ -637,7 +637,7 @@ The dialog at launch and the block in Settings share one list of sessions, and t
 | Notice block | File changed, setting needs fixing, GitHub signed out | Butter block, one bold line, one normal line, up to two keys |
 | Document mark | Tabs, Documents, more tabs, document headers, references in text | One table gives each type its tag or icon and its colour. In a list every tag is 31 px wide, P1 to P99, and icons are centred in the same width |
 | Repo row | New session, adding repos later, switching to guided, Settings | Its Edit key turns green when you’ll change that repo. It looks the same after the session starts |
-| Pull request line | Dashboard, session overview | One wording for each status, shared by both. The dashboard also draws finished ones quieter, and keeps their approval |
+| Pull request line | Dashboard, session overview | One wording for each status, shared by both. A finished one says only Merged or Closed. The dashboard also draws finished ones quieter |
 | Slide | Slides pane, All slides, presenting, the next slide in speaker notes | Draw it once at 1280 by 720 and scale it. Never lay it out again at another size |
 | Agent tree | Session overview | Its status words must match the session row’s |
 
