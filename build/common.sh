@@ -80,6 +80,16 @@ fail() {
 	exit 1
 }
 
+# until_true SECONDS WHAT COMMAND... waits for the command to succeed, and needs bash.
+until_true() {
+	local limit=$((SECONDS + $1)) what=$2
+	shift 2
+	until "$@" >/dev/null 2>&1; do
+		[ "$SECONDS" -lt "$limit" ] || fail "timed out waiting for $what"
+		sleep 0.1
+	done
+}
+
 # require_docker_and WHY TOOL... fails unless Docker runs and every tool is here.
 require_docker_and() {
 	why=$1

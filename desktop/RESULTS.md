@@ -73,5 +73,5 @@ Keep Wails available until each workflow has a verified replacement. These items
 - [ ] Verify [page sharing](../internal/share/) from a GPUI session. End-to-end sharing is untested.
 - [ ] Replace the Wails [update control](../internal/desktop/frontend/src/lib/UpdateButton.svelte) and test upgrade and recovery.
 - [ ] Extend [review edit fixtures](../internal/markdown/testdata/review-edits.json) to cover the remaining editor workflows, including external changes and draft recovery. Shared fixtures cover a subset of parity.
-- [ ] Qualify [release packaging](../.github/workflows/release.yml), installation and launch on clean Linux and macOS machines.
+- [ ] Qualify [release packaging](../.github/workflows/release.yml), installation and launch on clean Linux and macOS machines. CI installs a `.deb` in an Ubuntu 24.04 container with only its required packages. A window opens there under Xvfb with software OpenGL, with and without system fonts. Settings, an account and a session written by 0.21.0 survive the upgrade, and a running agent keeps its process. Wayland, real graphics drivers, a desktop environment and macOS remain unverified.
 - [ ] Complete [native checks](README.md) for focus, input methods, scaling, reduced motion and assistive technology on both platforms. Test-window draws alone cannot establish platform readiness.
