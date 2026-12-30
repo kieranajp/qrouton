@@ -720,6 +720,10 @@ impl Workbench {
     }
     fn push(&self, drawing: bool, cx: &mut Context<Self>) {
         let inputs = gallery::Inputs {
+            menu: match self.popup {
+                Some(Popup::Gallery(_, index)) => Some(index),
+                _ => None,
+            },
             controls: self.controls(self.gallery.read(cx).sink()),
             width: self.work_width(),
             full: self.full_screen.shows(Viewer::Gallery),
@@ -788,7 +792,7 @@ impl Workbench {
             }
         }
         let live = self.gallery.read(cx).generation();
-        if matches!(self.popup, Some(Popup::Gallery(stamp)) if stamp != live) {
+        if matches!(self.popup, Some(Popup::Gallery(stamp, _)) if stamp != live) {
             self.popup = None
         }
     }

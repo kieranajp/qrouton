@@ -932,18 +932,10 @@ impl Workbench {
         }
         None
     }
-    fn gallery_menu(&self, stamp: u64, cx: &Context<Self>) -> Div {
-        use crate::gallery::Op;
+    fn gallery_menu(&self, stamp: u64, index: i32, cx: &Context<Self>) -> Div {
         let here = self.view.machine.here().is_some();
         let mut menu = column();
-        for (label, op) in [
-            ("Copy", Op::Copy),
-            ("Copy path", Op::Path),
-            ("Show file", Op::Reveal),
-        ] {
-            if !here && op != Op::Path {
-                continue;
-            }
+        for (label, op) in crate::gallery::menu(index, here) {
             menu = menu.child(self.bind_in(
                 Layer::Menu,
                 Control::menu(label, label, MenuItem::Action),
@@ -977,7 +969,7 @@ impl Workbench {
             Popup::Docs(_) => (Below(self.docs_key.clone()), 400., self.document_menu(cx)),
             Popup::More => (Below(self.more_key.clone()), 372., self.more_tabs(cx)),
             Popup::Tab(id) => (pointer, 176., self.tab_actions(id, cx)),
-            Popup::Gallery(stamp) => (pointer, 160., self.gallery_menu(*stamp, cx)),
+            Popup::Gallery(stamp, index) => (pointer, 160., self.gallery_menu(*stamp, *index, cx)),
             Popup::Header { id, .. } => {
                 let split = if self.companion.as_ref() == Some(id) {
                     strings::REMOVE_COMPARISON

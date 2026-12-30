@@ -1,5 +1,5 @@
 use crate::{
-    commands::Intent,
+    commands::{Intent, Popup},
     document::Op,
     link,
     machine::Machine,
@@ -1187,6 +1187,59 @@ fn overview() {
         None,
         states,
         |_, _, _| (),
+    );
+}
+
+#[test]
+#[ignore]
+fn gallery_menu() {
+    let (_runtime, rpc) = offline();
+    let view = || {
+        let mut view = reading("", "", "docs/retries.md", NOTE);
+        let id = view.surfaces.selected.clone();
+        let tab = view.surfaces.tabs.iter_mut().find(|t| t.id == id).unwrap();
+        (tab.label, tab.format) = ("Screens".into(), "assets".into());
+        let names = ["before.png", "after.png", "narrow.png", "error.png"];
+        let assets = names.iter().zip(1..).map(|(name, i)| v1::DocumentAsset {
+            url: format!("/gallery/key/{i}"),
+            source: (*name).into(),
+            path: format!("/tmp/{name}"),
+            kind: "image".into(),
+            ..Default::default()
+        });
+        let gallery = v1::Document {
+            format: "assets".into(),
+            current_index: 1,
+            revision: 1,
+            assets: assets.collect(),
+            ..Default::default()
+        };
+        view.documents.insert(id, gallery.into());
+        view.rpc = Some(rpc.clone());
+        view
+    };
+    draw(
+        "gallery-menu",
+        &SIZES[1..2],
+        None,
+        view,
+        |this, window, cx| {
+            let generation = this.gallery.update(cx, |gallery, _| {
+                for (index, colour) in (1..).zip([0x5a4a3a, 0x3a5a4a, 0x4a3a5a, 0x5a3a3a]) {
+                    let [_, b, g, r] = u32::to_be_bytes(colour);
+                    let pixel = image::Rgba([b, g, r, 255]);
+                    gallery.sample(index, image::RgbaImage::from_pixel(344, 236, pixel));
+                }
+                gallery.generation()
+            });
+            this.run(
+                Intent::Gallery(generation, crate::gallery::Op::All(true)),
+                window,
+                cx,
+            );
+            let at = gpui::point(px(1250.), px(190.));
+            this.context_menu(at, Popup::Gallery(generation, 3), window, cx);
+        },
     );
 }
 

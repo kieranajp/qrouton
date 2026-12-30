@@ -188,6 +188,8 @@ controls back. Escape or **Close** returns to the pane. Escape in the
 pane returns input to the terminal. Right-click or use Shift+F10 with
 the viewer focused for Copy, Copy path and Show file. Pictures copy as
 images and videos copy as files when the system clipboard supports it.
+In **All**, right-click a preview to act on that file. The selected entry
+does not change.
 GPUI opens videos in your default player. On Linux, Show file opens the
 containing folder.
 

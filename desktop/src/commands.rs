@@ -126,12 +126,16 @@ pub(crate) struct Submenu {
 }
 
 pub(crate) enum Popup {
-    Gallery(u64),
+    /// The gallery’s generation, and the file the menu acts on.
+    Gallery(u64, i32),
     Session(String, Option<Submenu>),
     Edit(Point<Pixels>, Address),
     More,
     Tab(String),
-    Header { id: String, split: bool },
+    Header {
+        id: String,
+        split: bool,
+    },
     Docs(Option<Submenu>),
     Identity(Option<Submenu>),
     Link(Page, String, Option<String>),
@@ -807,7 +811,7 @@ impl Workbench {
                 self.navigating = false;
             }
             Op::All(_) | Op::Step(_) | Op::Choose(_) => self.keyboard = Keyboard::Gallery,
-            Op::Copy | Op::Path | Op::Reveal | Op::Play => (),
+            Op::Copy(_) | Op::Path(_) | Op::Reveal(_) | Op::Play(_) => (),
         }
         let (view, commands) = (&self.view, &self.commands);
         let send = |index, token, request| {
@@ -842,12 +846,13 @@ impl Workbench {
         {
             return false;
         }
-        let generation = self.gallery.read(cx).generation();
+        let gallery = self.gallery.read(cx);
+        let (generation, index) = (gallery.generation(), gallery.index());
         let key = stroke.key.as_str();
         if key == "menu" || key == "f10" && stroke.modifiers.shift {
             self.context_menu(
                 window.mouse_position(),
-                Popup::Gallery(generation),
+                Popup::Gallery(generation, index),
                 window,
                 cx,
             );

@@ -167,7 +167,8 @@ pub(crate) enum FieldInput {
 }
 
 pub(crate) enum MenuTarget {
-    Gallery,
+    /// The file that was pressed, by its place in the gallery.
+    Gallery(i32),
     /// A document's path, at the top of the reader.
     Header(String),
     Image(Page, i32),
@@ -247,7 +248,9 @@ impl Workbench {
                     && !composing
                     && *stamp == Stamp::new(&self.view);
                 let popup = match on {
-                    MenuTarget::Gallery => Some(Popup::Gallery(self.gallery.read(cx).generation())),
+                    MenuTarget::Gallery(index) => {
+                        Some(Popup::Gallery(self.gallery.read(cx).generation(), *index))
+                    }
                     MenuTarget::Header(id) => self.visible_document(id).then(|| Popup::Header {
                         id: id.clone(),
                         split: self.comparing(),
