@@ -66,6 +66,7 @@ func held(t *testing.T, a *adapterWorkbench, id, want string) {
 // by live output. The hub flood makes the break certain where the transport
 // would absorb the tab's.
 func TestAFloodedTabReplaysItsRingAfterTheResubscribe(t *testing.T) {
+	t.Parallel()
 	a := newAdapterWorkbench(t)
 	windows := &Windows{windows: a.in.windows, terminals: a.in.terminals}
 	id := a.shell(t, `read go; seq 1 200000; read go; echo flood-done; exec cat`)
@@ -94,6 +95,7 @@ func TestAFloodedTabReplaysItsRingAfterTheResubscribe(t *testing.T) {
 // Catches a tab stuck open: its exit during a stream break must still end it
 // on the page once the stream is back.
 func TestATabThatExitsInAStreamBreakEndsAfterTheResubscribe(t *testing.T) {
+	t.Parallel()
 	a := newAdapterWorkbench(t)
 	windows := &Windows{windows: a.in.windows, terminals: a.in.terminals}
 	id := a.shell(t, `read go; echo exiting; exit 3`)
@@ -119,6 +121,7 @@ func TestATabThatExitsInAStreamBreakEndsAfterTheResubscribe(t *testing.T) {
 // Catches a silent drop: a replay to a client with no live stream reaches
 // nobody, so the attach must say so rather than succeed.
 func TestAttachWithNoLiveSubscriberFailsFailedPrecondition(t *testing.T) {
+	t.Parallel()
 	a := newAdapterWorkbench(t)
 	id := a.conversation(t)
 	if err := (&Term{terminals: a.in.terminals}).Start(id, 80, 24); err != nil {
@@ -139,6 +142,7 @@ func TestAttachWithNoLiveSubscriberFailsFailedPrecondition(t *testing.T) {
 // Catches a page mount during a stream break that fails, or that never
 // paints: the mount must succeed and the terminal paint once the stream is back.
 func TestATermStartInAStreamBreakPaintsAfterTheResubscribe(t *testing.T) {
+	t.Parallel()
 	a := newAdapterWorkbench(t, "/bin/sh", "-c", `printf 'scrollback-marker\n'; exec cat`)
 	id := a.conversation(t)
 	term := &Term{terminals: a.in.terminals}
@@ -177,6 +181,7 @@ func (p *pausedAttach) Attach(ctx context.Context, req *qroutonv1.AttachRequest,
 // resizes after the stream is back but before the re-attach's replay lands,
 // and the terminal must keep that newer size.
 func TestAReattachDoesNotUndoAResizeMadeBeforeItsReplay(t *testing.T) {
+	t.Parallel()
 	marker := filepath.Join(t.TempDir(), "size")
 	a := newAdapterWorkbench(t, "/bin/sh", "-c", `printf 'resize-marker\n'; `+sizeToMarker, "sh", marker)
 	gate := &pausedAttach{TerminalServiceClient: a.in.terminals.TerminalServiceClient, inflight: make(chan struct{}), release: make(chan struct{})}
@@ -240,6 +245,7 @@ func passMount(t *testing.T, a *adapterWorkbench) {
 // would then swallow the terminal queries in that tab's replay, and a program
 // waiting on a reply would hang.
 func TestAReattachLeavesATabThePageNeverMountedFirst(t *testing.T) {
+	t.Parallel()
 	a := newAdapterWorkbench(t, "/bin/sh", "-c", `printf 'reattached\n'; exec cat`)
 	windows := &Windows{windows: a.in.windows, terminals: a.in.terminals}
 	conversation := a.conversation(t)
@@ -266,6 +272,7 @@ func TestAReattachLeavesATabThePageNeverMountedFirst(t *testing.T) {
 // Catches a replay that reached no stream counting as the tab's first mount:
 // the mount during the break must still paint as first once the stream is back.
 func TestAMountInAStreamBreakStaysFirstAfterTheResubscribe(t *testing.T) {
+	t.Parallel()
 	a := newAdapterWorkbench(t)
 	windows := &Windows{windows: a.in.windows, terminals: a.in.terminals}
 	tab := a.terminal(t, `printf 'agent-tab\n'; exec cat`)
@@ -301,6 +308,7 @@ func (goneTerminals) Attach(context.Context, *qroutonv1.AttachRequest, ...grpc.C
 // Catches a terminal that ended between the listing and its re-attach staying
 // open on the page.
 func TestAReattachThatFindsNoTerminalEndsIt(t *testing.T) {
+	t.Parallel()
 	size := &qroutonv1.TerminalSize{Cols: 80, Rows: 24}
 	var mu sync.Mutex
 	got := map[string]any{}
@@ -362,6 +370,7 @@ func (g *gatedTerminals) AcquireControl(context.Context, *qroutonv1.AcquireContr
 // while Start's attach is in flight would skip the terminal, and nothing would
 // paint it once Start reported NoSubscriber.
 func TestAReattachDuringAStartsAttachStillMountsIt(t *testing.T) {
+	t.Parallel()
 	size := &qroutonv1.TerminalSize{Cols: 80, Rows: 24}
 	gate := &gatedTerminals{inflight: make(chan struct{}), release: make(chan struct{})}
 	terminals := newTerminals(gate)
@@ -432,6 +441,7 @@ func listedTab(id string) *qroutonv1.SessionTerminal {
 // Catches a prune that treats a terminal missing from a stale listing as
 // closed: B, mounted after listing {A}, would never be re-attached again.
 func TestAReattachKeepsAMountNewerThanItsListing(t *testing.T) {
+	t.Parallel()
 	rec := &recordingTerminals{}
 	terminals := newTerminals(rec)
 	terminals.mount("A", nil)
@@ -465,6 +475,7 @@ func TestAReattachKeepsAMountNewerThanItsListing(t *testing.T) {
 // Catches mount tracking read outside its lock: the map a re-attach iterates
 // must not be the one a page Start or a failed Start writes.
 func TestAReattachReadsNoMountTrackingWhileThePageMounts(t *testing.T) {
+	t.Parallel()
 	var listing []*qroutonv1.SessionTerminal
 	for i := 0; i < 20; i++ {
 		listing = append(listing, listedTab(fmt.Sprintf("window-%d", i)))
@@ -504,6 +515,7 @@ func TestAReattachReadsNoMountTrackingWhileThePageMounts(t *testing.T) {
 }
 
 func TestResubscribeRenewsAnExpiredIDForExistingAdapters(t *testing.T) {
+	t.Parallel()
 	a := newAdapterWorkbench(t)
 	reg := &registration{
 		workbench: qroutonv1.NewWorkbenchServiceClient(a.in.Conn),
@@ -537,6 +549,7 @@ func TestResubscribeRenewsAnExpiredIDForExistingAdapters(t *testing.T) {
 // may the terminal's own replies. Fixed sends are input, so each button takes
 // the conversation, though the page only hands over a window id.
 func TestTakeoverFencesTheDesktopAndItsDocumentButtons(t *testing.T) {
+	t.Parallel()
 	typed := filepath.Join(t.TempDir(), "typed")
 	a := newAdapterWorkbench(t, "/bin/sh", "-c", catToMarker, "sh", typed)
 	page := a.pageWindows(t)
@@ -609,6 +622,7 @@ func TestTakeoverFencesTheDesktopAndItsDocumentButtons(t *testing.T) {
 }
 
 func TestAReopenedDesktopCanDriveImmediatelyAfterANormalQuit(t *testing.T) {
+	t.Parallel()
 	const child = "stty -echo; echo ready; read one; echo first:$one; read two; echo second:$two; exec cat"
 	a := newAdapterWorkbench(t, "/bin/sh", "-c", child)
 	terms := map[string]string{a.conversation(t): ptyDataEvent, a.shell(t, child): windowDataEvent}
@@ -682,6 +696,7 @@ func (s *scriptedDriver) Resize(_ context.Context, req *qroutonv1.ResizeRequest,
 // Catches a resize dropped because the mount was still acquiring, which would
 // leave the terminal at the size the page has already left.
 func TestAResizeDuringAnAcquireIsTheLastSizeSent(t *testing.T) {
+	t.Parallel()
 	inflight, release := make(chan struct{}), make(chan struct{})
 	driver := &scriptedDriver{acquire: func(int) error {
 		close(inflight)
@@ -709,6 +724,7 @@ func TestAResizeDuringAnAcquireIsTheLastSizeSent(t *testing.T) {
 // Catches an observer's resizes forgotten, so the terminal it later regains
 // takes a size its page no longer has.
 func TestARegainedTerminalTakesTheNewestSize(t *testing.T) {
+	t.Parallel()
 	driver := &scriptedDriver{acquire: func(call int) error {
 		if call == 1 {
 			return api.ErrTerminalBusy
@@ -738,6 +754,7 @@ func TestARegainedTerminalTakesTheNewestSize(t *testing.T) {
 // Catches a tab left unstarted because its stream was replaced between the
 // attach and the acquire.
 func TestAReattachStartsWhatAReplacedStreamLeftUnstarted(t *testing.T) {
+	t.Parallel()
 	driver := &scriptedDriver{acquire: func(call int) error {
 		if call == 1 {
 			return api.ErrNoControl
@@ -761,6 +778,7 @@ func TestAReattachStartsWhatAReplacedStreamLeftUnstarted(t *testing.T) {
 // Catches a window that only ever watches its own conversation again once
 // another client has driven it and gone.
 func TestTheDesktopDrivesAgainWhenAnotherClientLetsGo(t *testing.T) {
+	t.Parallel()
 	for _, leave := range []string{"release", "detach"} {
 		t.Run(leave, func(t *testing.T) {
 			a := newAdapterWorkbench(t)
@@ -816,6 +834,7 @@ func TestTheDesktopDrivesAgainWhenAnotherClientLetsGo(t *testing.T) {
 // Catches another client's look at a tab using up its first mount, after which
 // the page swallows the queries its program is waiting on.
 func TestAnObserverLeavesATabsFirstMountToItsDriver(t *testing.T) {
+	t.Parallel()
 	a := newAdapterWorkbench(t)
 	tab := a.terminal(t, `printf 'agent-tab\n'; exec cat`)
 	held(t, a, tab, "agent-tab")
@@ -858,6 +877,7 @@ func TestAnObserverLeavesATabsFirstMountToItsDriver(t *testing.T) {
 // far past the window must reach its last line and exit, with every byte
 // accounted for or its loss marked.
 func TestAFloodThroughTheTranslatorEndsOnItsLastLine(t *testing.T) {
+	t.Parallel()
 	a := newAdapterWorkbench(t)
 	windows := &Windows{windows: a.in.windows, terminals: a.in.terminals}
 	id := a.shell(t, `read go; seq 1 300000; read go; exit 7`)
@@ -925,6 +945,7 @@ func TestAFloodThroughTheTranslatorEndsOnItsLastLine(t *testing.T) {
 // Catches a desktop that attaches without promising to ack, or a daemon that
 // takes sending for drawing: a page that draws nothing must not be sent a flood.
 func TestAPageThatDrawsNothingIsSentNoMoreThanAWindow(t *testing.T) {
+	t.Parallel()
 	a := newAdapterWorkbench(t)
 	windows := &Windows{windows: a.in.windows, terminals: a.in.terminals}
 	id := a.shell(t, `read go; seq 1 300000; exec cat`)
@@ -968,6 +989,7 @@ func (a ackRefuser) Ack(context.Context, *qroutonv1.AckRequest, ...grpc.CallOpti
 // them, or that its page sends as a stream or daemon goes, and a real refusal
 // swallowed with them.
 func TestAckIsQuietAboutWhatNobodyAwaits(t *testing.T) {
+	t.Parallel()
 	refused := errors.New("refused")
 	for _, tc := range []struct{ answer, want error }{
 		{status.Error(codes.Unimplemented, "unknown method Ack"), nil},

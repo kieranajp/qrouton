@@ -28,6 +28,7 @@ var (
 // though the rule were absent. Every token the page reads must be one the
 // palette serves or one the page itself sets.
 func TestEveryTokenThePageReadsIsDeclared(t *testing.T) {
+	t.Parallel()
 	declared := map[string]bool{}
 	for _, pattern := range tokenDeclared {
 		for _, match := range pattern.FindAllStringSubmatch(theme.CSS(), -1) {

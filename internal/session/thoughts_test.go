@@ -45,6 +45,7 @@ func loadManifest(t *testing.T, dir string) Manifest {
 }
 
 func TestCreateRoutesASessionWhoseReposAllMapToOneRoot(t *testing.T) {
+	t.Parallel()
 	cfg, shared := routedConfig(t)
 	dir, err := Create(t.Context(), cfg, CreateRequest{Name: "Routed", Slug: "routed", Prefix: "feat",
 		Repos: []RepoSelection{orgRepo(t, "acme", "api"), orgRepo(t, "ACME", "web")}}, nil)
@@ -64,6 +65,7 @@ func TestCreateRoutesASessionWhoseReposAllMapToOneRoot(t *testing.T) {
 }
 
 func TestCreateKeepsMixedAndUnmappedSessionsInTheDefaultRoot(t *testing.T) {
+	t.Parallel()
 	for name, repos := range map[string]func(t *testing.T) []RepoSelection{
 		"mixed": func(t *testing.T) []RepoSelection {
 			return []RepoSelection{orgRepo(t, "acme", "api"), orgRepo(t, "jdoe", "dots")}
@@ -92,6 +94,7 @@ func TestCreateKeepsMixedAndUnmappedSessionsInTheDefaultRoot(t *testing.T) {
 }
 
 func TestCreateFallsBackToTheDefaultRootWhenTheMappedOneIsMissing(t *testing.T) {
+	t.Parallel()
 	cfg, shared := routedConfig(t)
 	if err := os.Remove(shared); err != nil {
 		t.Fatal(err)
@@ -118,6 +121,7 @@ func TestCreateFallsBackToTheDefaultRootWhenTheMappedOneIsMissing(t *testing.T) 
 }
 
 func TestCreateRerollsASlugTheMappedRootAlreadyHolds(t *testing.T) {
+	t.Parallel()
 	suffixed := regexp.MustCompile(`^fix-login-[0-9a-f]{4}$`)
 	for _, tc := range []struct{ slug, entropy string }{
 		{"fix-login-ab12", "ab12"},
@@ -160,6 +164,7 @@ func TestCreateLinksAThoughtsRootBesideTheSessionsRootRelativelyUnderHome(t *tes
 }
 
 func TestCreateRecordsWorktreePathsRelatively(t *testing.T) {
+	t.Parallel()
 	// Inside a repository, git names every flag it knows here and exits as if misused.
 	help := exec.CommandContext(t.Context(), "git", "worktree", "add", "-h")
 	help.Dir = gittest.Worktree(t, t.TempDir())

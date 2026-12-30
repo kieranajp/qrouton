@@ -10,6 +10,7 @@ import (
 
 // A second add before any runner takes the queue must not discard the first.
 func TestASecondNoticeKeepsTheFirst(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	for _, notice := range []string{"added org/svc", "added org/web\nacross two lines"} {
 		if err := QueueAgentNotice(dir, notice); err != nil {
@@ -28,6 +29,7 @@ func TestASecondNoticeKeepsTheFirst(t *testing.T) {
 // A notice queued by a qrouton from before the queue was JSON lines is plain
 // text, and must still reach the agent intact.
 func TestALegacyNoticeFileIsTakenWhole(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	if err := os.MkdirAll(sessionpaths.Dir(dir), dirMode); err != nil {
 		t.Fatal(err)

@@ -95,6 +95,7 @@ func deckHandler(root string) http.Handler {
 }
 
 func TestTheDeckRouteServesItsOwnMediaAndNothingElse(t *testing.T) {
+	t.Parallel()
 	root, _ := deckSession(t)
 	handler := deckHandler(root)
 	for _, tc := range []struct {
@@ -126,6 +127,7 @@ func TestTheDeckRouteServesItsOwnMediaAndNothingElse(t *testing.T) {
 // The mux cleans a dotted URL before any handler sees it, so containment is
 // asserted against the handler itself as well as through the route.
 func TestTheDeckRouteRefusesToClimbOutOfTheSession(t *testing.T) {
+	t.Parallel()
 	root, outside := deckSession(t)
 	open := deckOpenerAt(root)
 	climb := "/deck/goodtoken/../../../" + filepath.Base(outside)
@@ -147,6 +149,7 @@ func TestTheDeckRouteRefusesToClimbOutOfTheSession(t *testing.T) {
 }
 
 func TestADeckAddressesItsOwnWindowAndNoOther(t *testing.T) {
+	t.Parallel()
 	root, _ := deckSession(t)
 	recorder := httptest.NewRecorder()
 	// A handler whose lookup answers nothing is every window that is not an open
@@ -164,6 +167,7 @@ func TestADeckAddressesItsOwnWindowAndNoOther(t *testing.T) {
 }
 
 func TestTheScaleRouteAnswersTheStoredScaleUncached(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		lookup func() int
 		want   string
@@ -185,6 +189,7 @@ func TestTheScaleRouteAnswersTheStoredScaleUncached(t *testing.T) {
 }
 
 func TestTheGalleryRouteAnswersRangeRequestsForVideo(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	if err := os.WriteFile(filepath.Join(root, "sim.mov"), []byte("0123456789abcdefghij"), 0o644); err != nil {
 		t.Fatal(err)
@@ -201,6 +206,7 @@ func TestTheGalleryRouteAnswersRangeRequestsForVideo(t *testing.T) {
 }
 
 func TestMediaRoutesKeepTheirDistinctAdmissionAndHeaders(t *testing.T) {
+	t.Parallel()
 	root, _ := deckSession(t)
 	gallery := galleryAsset(galleryOpenerOf(root, filepath.Join("thoughts", "decks", "shot.png"), filepath.Join("thoughts", "decks", "clip.webm")))
 	for _, tc := range []struct {

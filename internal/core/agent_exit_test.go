@@ -22,6 +22,7 @@ func sessionRoot(t *testing.T) string {
 // agent.log is the account of deaths the workbench did not cause. Logging the
 // ones it caused itself would rotate the crash that mattered off the disk.
 func TestAnExitTheWorkbenchAskedForRecordsNothing(t *testing.T) {
+	t.Parallel()
 	root := sessionRoot(t)
 	state := &SessionState{stopped: true, sessionRoot: root, output: newOutputStream(WindowScrollback)}
 	state.output.ring.Write([]byte("still talking"))
@@ -36,6 +37,7 @@ func TestAnExitTheWorkbenchAskedForRecordsNothing(t *testing.T) {
 // The log is written from the pump rather than the workbench's exit wiring, so
 // a session records its own death whatever else is listening.
 func TestASupervisorFailingRecordsItsExitAgainstTheSession(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	boot := newStubBoot("/bin/sh", "-c", "printf 'boom\\n'; exit 3")
 	reg, _, r := testSessions(t, root, boot)
@@ -63,6 +65,7 @@ func TestASupervisorFailingRecordsItsExitAgainstTheSession(t *testing.T) {
 // Catches the exit log keeping less than the last screen, which a ring shorter
 // than one screen of long lines would.
 func TestACrashedConversationsExitLogHoldsItsLastScreen(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	boot := newStubBoot("/bin/sh", "-c",
 		"i=1; while [ $i -le 80 ]; do printf 'line-%03d-%0180d\\n' $i 0; i=$((i+1)); done; printf boom; exit 3")

@@ -81,6 +81,7 @@ func waitFor(t *testing.T, what string, condition func() bool) {
 // The PTY carries a real terminal: the child sees a tty and its output reaches
 // the page.
 func TestTermPumpsChildOutputToThePage(t *testing.T) {
+	t.Parallel()
 	rec := &recorder{}
 	term, state := testTerm(t, rec.emit, t.TempDir(),
 		[]string{"/bin/sh", "-c", "test -t 0 && printf 'on a tty\\n'; read done"}, os.Environ())
@@ -96,6 +97,7 @@ func TestTermPumpsChildOutputToThePage(t *testing.T) {
 }
 
 func TestTermTellsTheChildWhatToRenderFor(t *testing.T) {
+	t.Parallel()
 	rec := &recorder{}
 	term, state := testTerm(t, rec.emit, t.TempDir(),
 		[]string{"/bin/sh", "-c", "printf '%s %s <%s>\\n' \"$TERM\" \"$COLORTERM\" \"$NO_COLOR\"; exec cat"},
@@ -113,6 +115,7 @@ func TestTermTellsTheChildWhatToRenderFor(t *testing.T) {
 // conversation running anywhere but the session root is a session working on the
 // wrong tree.
 func TestTheConversationRunsInTheSessionRoot(t *testing.T) {
+	t.Parallel()
 	rec := &recorder{}
 	root := t.TempDir()
 	term, state := testTerm(t, rec.emit, root, []string{"/bin/sh", "-c", "pwd; exec cat"}, os.Environ())
@@ -132,6 +135,7 @@ func TestTheConversationRunsInTheSessionRoot(t *testing.T) {
 // A page subscribes per terminal, so a stream announced under a bare name is a
 // stream nobody hears.
 func TestTheConversationsStreamsAreKeyedByTerminal(t *testing.T) {
+	t.Parallel()
 	rec := &recorder{}
 	term, state := testTerm(t, rec.emit, t.TempDir(),
 		[]string{"/bin/sh", "-c", "printf 'keyed\\n'"}, os.Environ())
@@ -163,6 +167,7 @@ func resolved(t *testing.T, dir string) string {
 
 // The page attaches on load, so a reload must not fork a second agent.
 func TestTermAttachStartsOnlyOnce(t *testing.T) {
+	t.Parallel()
 	rec := &recorder{}
 	term, state := testTerm(t, rec.emit, t.TempDir(), []string{"/bin/cat"}, os.Environ())
 	if err := startTerm(term, state.terminal, 80, 24); err != nil {
@@ -178,6 +183,7 @@ func TestTermAttachStartsOnlyOnce(t *testing.T) {
 }
 
 func TestTakeoverAfterObservedProcessStopsCannotRestartIt(t *testing.T) {
+	t.Parallel()
 	term, state := testTerm(t, func(string, any) {}, t.TempDir(), []string{"/bin/cat"}, os.Environ())
 	if err := term.Drive(state.terminal, DefaultSize); err != nil {
 		t.Fatal(err)
@@ -195,6 +201,7 @@ func TestTakeoverAfterObservedProcessStopsCannotRestartIt(t *testing.T) {
 // A conversation is addressed by its own terminal id, so two sessions are two
 // agents rather than two views of one.
 func TestTermStartsOneProcessPerTerminal(t *testing.T) {
+	t.Parallel()
 	rec := &recorder{}
 	reg := newSessions()
 	t.Cleanup(reg.stopAll)
@@ -216,6 +223,7 @@ func TestTermStartsOneProcessPerTerminal(t *testing.T) {
 }
 
 func TestTermWritesKeystrokesToTheChild(t *testing.T) {
+	t.Parallel()
 	rec := &recorder{}
 	term, state := testTerm(t, rec.emit, t.TempDir(), []string{"/bin/cat"}, os.Environ())
 	if err := startTerm(term, state.terminal, 80, 24); err != nil {
@@ -229,6 +237,7 @@ func TestTermWritesKeystrokesToTheChild(t *testing.T) {
 }
 
 func TestTermRejectsWritesBeforeItHasAPTY(t *testing.T) {
+	t.Parallel()
 	term, state := testTerm(t, func(string, any) {}, t.TempDir(), []string{"/bin/cat"}, nil)
 	keystroke := []byte("x")
 	if err := term.Write(state.terminal, keystroke); err != ErrTerminalNotStarted {
@@ -246,6 +255,7 @@ func TestTermRejectsWritesBeforeItHasAPTY(t *testing.T) {
 // supervisor — so the signal has to reach the whole process group, not just the
 // process the workbench started.
 func TestStopKillsTheWholeProcessTree(t *testing.T) {
+	t.Parallel()
 	rec := &recorder{}
 	dir := t.TempDir()
 	marker := dir + "/grandchild.pid"
@@ -272,6 +282,7 @@ func TestStopKillsTheWholeProcessTree(t *testing.T) {
 }
 
 func TestBothTerminalKindsShareOneOutputTransport(t *testing.T) {
+	t.Parallel()
 	var mu sync.Mutex
 	var agentPayload any
 	term, state := testTerm(t, func(event string, payload any) {

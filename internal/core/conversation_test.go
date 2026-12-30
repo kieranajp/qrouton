@@ -31,6 +31,7 @@ func conversationEvent(generation uint64, id string) workbench.AgentEventRequest
 
 // Catches the root's conversation never reaching disk, which leaves every resume on --continue.
 func TestACurrentRootHookRecordsTheConversation(t *testing.T) {
+	t.Parallel()
 	state := conversationState(t)
 	event := conversationEvent(1, recordedID)
 	state.keepConversation(event)
@@ -42,6 +43,7 @@ func TestACurrentRootHookRecordsTheConversation(t *testing.T) {
 
 // Catches a replaced runner's late hook rewriting the record its successor's launch cleared.
 func TestAStaleGenerationHookLeavesTheRecordAlone(t *testing.T) {
+	t.Parallel()
 	state := conversationState(t)
 	state.keepConversation(conversationEvent(1, recordedID))
 	state.agents.begin(agentProviderClaude, 2)
@@ -53,6 +55,7 @@ func TestAStaleGenerationHookLeavesTheRecordAlone(t *testing.T) {
 
 // Catches a subagent's hook naming a conversation of its own and replacing the root's.
 func TestASubagentHookLeavesTheRecordAlone(t *testing.T) {
+	t.Parallel()
 	state := conversationState(t)
 	state.keepConversation(conversationEvent(1, recordedID))
 	subagent := conversationEvent(1, "c0ffee00-0000-4000-8000-000000000000")
@@ -65,6 +68,7 @@ func TestASubagentHookLeavesTheRecordAlone(t *testing.T) {
 
 // Catches every hook rewriting the same record, which is a disk write per tool call.
 func TestARepeatedPairIsWrittenOnce(t *testing.T) {
+	t.Parallel()
 	state := conversationState(t)
 	state.keepConversation(conversationEvent(1, recordedID))
 	if err := os.Remove(sessionpaths.Conversation(state.Root())); err != nil {
@@ -79,6 +83,7 @@ func TestARepeatedPairIsWrittenOnce(t *testing.T) {
 // Catches the reducer or the recorder passing over a SessionStart, so a conversation
 // picked with /resume stays unrecorded until its first prompt.
 func TestASessionStartMovesTheRecordWithoutAPrompt(t *testing.T) {
+	t.Parallel()
 	const picked = "c0ffee00-0000-4000-8000-000000000000"
 	state := conversationState(t)
 	state.keepConversation(conversationEvent(1, recordedID))

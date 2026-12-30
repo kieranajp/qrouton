@@ -36,6 +36,7 @@ func stepTo(tracker *agentActivity, events []workbench.AgentEventRequest, from i
 }
 
 func TestAgentStateFollowsAForegroundSpawn(t *testing.T) {
+	t.Parallel()
 	events := spikeEvents(t, "run3-fg-hooks")
 	tracker := replayed(t, nil)
 	const child = "ab76fea07a9b71550"
@@ -72,6 +73,7 @@ func TestAgentStateFollowsAForegroundSpawn(t *testing.T) {
 // its agents until the child's result arrives, and only the turn after that
 // hands back to the user.
 func TestAgentStateWaitsOnABackgroundChildUntilItsOutcome(t *testing.T) {
+	t.Parallel()
 	events := spikeEvents(t, "run4-bg-hooks")
 	tracker := replayed(t, nil)
 
@@ -102,6 +104,7 @@ func claudeEvent(hook string, fill func(*workbench.AgentEventRequest)) workbench
 }
 
 func TestAgentStateAskingAQuestionNeedsYouUntilItIsAnswered(t *testing.T) {
+	t.Parallel()
 	tracker := replayed(t, []workbench.AgentEventRequest{claudeEvent(agentevent.HookUserPromptSubmit, nil)})
 	ask := func(hook string) workbench.AgentEventRequest {
 		return claudeEvent(hook, func(e *workbench.AgentEventRequest) {
@@ -135,6 +138,7 @@ func TestAgentStateAskingAQuestionNeedsYouUntilItIsAnswered(t *testing.T) {
 }
 
 func TestAgentStatePermissionAndElicitationNeedYouButAnIdleNagDoesNot(t *testing.T) {
+	t.Parallel()
 	tracker := replayed(t, []workbench.AgentEventRequest{claudeEvent(agentevent.HookUserPromptSubmit, nil)})
 	notify := func(kind string) workbench.AgentEventRequest {
 		return claudeEvent(agentevent.HookNotification, func(e *workbench.AgentEventRequest) {
@@ -155,6 +159,7 @@ func TestAgentStatePermissionAndElicitationNeedYouButAnIdleNagDoesNot(t *testing
 }
 
 func TestAgentStateStopFailureKeepsItsReason(t *testing.T) {
+	t.Parallel()
 	tracker := replayed(t, []workbench.AgentEventRequest{claudeEvent(agentevent.HookUserPromptSubmit, nil)})
 	_, alert := tracker.apply(claudeEvent(agentevent.HookStopFailure, func(e *workbench.AgentEventRequest) {
 		e.Message = "rate_limit: 429 from the API"
@@ -165,6 +170,7 @@ func TestAgentStateStopFailureKeepsItsReason(t *testing.T) {
 }
 
 func TestAgentStateAFailedOutcomeKeepsItsStatus(t *testing.T) {
+	t.Parallel()
 	events := spikeEvents(t, "run3-fg-hooks")
 	for i := range events {
 		if events[i].Outcome != nil {
@@ -180,6 +186,7 @@ func TestAgentStateAFailedOutcomeKeepsItsStatus(t *testing.T) {
 }
 
 func TestAgentStateARelaunchEndsWhatWasRunning(t *testing.T) {
+	t.Parallel()
 	events := spikeEvents(t, "run4-bg-hooks")
 	tracker := replayed(t, nil)
 	stepTo(tracker, events, 0, agentevent.HookStop, 1)
@@ -193,6 +200,7 @@ func TestAgentStateARelaunchEndsWhatWasRunning(t *testing.T) {
 }
 
 func TestAgentStateRecordsFilesWritten(t *testing.T) {
+	t.Parallel()
 	tracker := replayed(t, nil)
 	for i, tool := range []string{"Edit", "Write", "Edit", "Read"} {
 		path := "/w/a.go"
@@ -246,6 +254,7 @@ func (a *armedFlushes) elapse(t *testing.T, want int) {
 }
 
 func TestAgentTreeEmitCoalescesABurstAndFlushesAfterIt(t *testing.T) {
+	t.Parallel()
 	reg := testRegistry(t, t.TempDir())
 	shown := reg.Current()
 	version := 0
@@ -283,6 +292,7 @@ func TestAgentTreeEmitCoalescesABurstAndFlushesAfterIt(t *testing.T) {
 }
 
 func TestAgentTreeEmitSkipsASessionNotOnScreen(t *testing.T) {
+	t.Parallel()
 	reg := testRegistry(t, t.TempDir())
 	hidden := reg.add(t.TempDir(), []string{"/bin/cat"}, nil)
 	out := &emitted{}
@@ -299,6 +309,7 @@ func TestAgentTreeEmitSkipsASessionNotOnScreen(t *testing.T) {
 // Async hooks race: a Stop that reaches the workbench after a newer prompt
 // must not end the turn the prompt began, nor ring for it.
 func TestAgentStateIgnoresAStopOlderThanTheLatestPrompt(t *testing.T) {
+	t.Parallel()
 	start := time.Now()
 	at := func(offset time.Duration, hook string) workbench.AgentEventRequest {
 		return claudeEvent(hook, func(e *workbench.AgentEventRequest) { e.Timestamp = start.Add(offset) })
@@ -319,6 +330,7 @@ func TestAgentStateIgnoresAStopOlderThanTheLatestPrompt(t *testing.T) {
 }
 
 func TestAgentStateAnInterruptEndsTheTurn(t *testing.T) {
+	t.Parallel()
 	tracker := replayed(t, []workbench.AgentEventRequest{claudeEvent(agentevent.HookUserPromptSubmit, nil)})
 	tracker.apply(claudeEvent(agentevent.HookPreToolUse, func(e *workbench.AgentEventRequest) { e.Tool, e.ToolUseID = "Bash", "t1" }))
 	tracker.apply(claudeEvent(agentevent.HookPostToolUseFailure, func(e *workbench.AgentEventRequest) {
@@ -330,6 +342,7 @@ func TestAgentStateAnInterruptEndsTheTurn(t *testing.T) {
 }
 
 func TestAgentStateAFailedAgentCallFailsItsChild(t *testing.T) {
+	t.Parallel()
 	spawn := func(hook string) workbench.AgentEventRequest {
 		return claudeEvent(hook, func(e *workbench.AgentEventRequest) {
 			e.Tool, e.ToolUseID, e.Spawn, e.Message = "Agent", "t1", &workbench.AgentSpawn{Type: "explorer"}, "tool failed"
@@ -353,6 +366,7 @@ func TestAgentStateAFailedAgentCallFailsItsChild(t *testing.T) {
 // A permission prompt carrying a child's agent id is the root's to show; the
 // child's next tool call, its permitted one returning, clears it.
 func TestAgentStateAChildsPermissionPromptIsTheRoots(t *testing.T) {
+	t.Parallel()
 	sub := func(hook string, fill func(*workbench.AgentEventRequest)) workbench.AgentEventRequest {
 		return claudeEvent(hook, func(e *workbench.AgentEventRequest) {
 			e.AgentID, e.AgentType = "c1", "explorer"
@@ -382,6 +396,7 @@ func TestAgentStateAChildsPermissionPromptIsTheRoots(t *testing.T) {
 }
 
 func TestAgentStateAnAskAnsweredBeforeItsStartArrivesNeedsNothing(t *testing.T) {
+	t.Parallel()
 	ask := func(hook string) workbench.AgentEventRequest {
 		return claudeEvent(hook, func(e *workbench.AgentEventRequest) { e.Tool, e.ToolUseID = agentevent.ToolAskUserQuestion, "ask-1" })
 	}
@@ -394,6 +409,7 @@ func TestAgentStateAnAskAnsweredBeforeItsStartArrivesNeedsNothing(t *testing.T) 
 }
 
 func TestAgentStateDropsANotificationForNoKnownAgent(t *testing.T) {
+	t.Parallel()
 	tracker := replayed(t, []workbench.AgentEventRequest{claudeEvent(agentevent.HookUserPromptSubmit, func(e *workbench.AgentEventRequest) {
 		e.Notifications = []workbench.TaskNotification{{TaskID: "shell-1", Outcome: workbench.AgentOutcome{Status: "completed"}}}
 	})})
@@ -403,6 +419,7 @@ func TestAgentStateDropsANotificationForNoKnownAgent(t *testing.T) {
 }
 
 func TestAgentTreeFlushChecksTheWatchedInstanceAfterBuilding(t *testing.T) {
+	t.Parallel()
 	reg := testRegistry(t, t.TempDir())
 	other := reg.add(t.TempDir(), []string{"/bin/cat"}, nil)
 	reg.views = &watchingViews{slugs: []string{other.Slug()}}
@@ -428,6 +445,7 @@ func TestAgentTreeFlushChecksTheWatchedInstanceAfterBuilding(t *testing.T) {
 }
 
 func TestAgentTreeRepeatsOnceForAReloadedSession(t *testing.T) {
+	t.Parallel()
 	reg := testRegistry(t, t.TempDir())
 	dir := t.TempDir()
 	first := reg.add(dir, []string{"/bin/cat"}, nil)
