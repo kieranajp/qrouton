@@ -7,7 +7,11 @@ import (
 	"os"
 	"path/filepath"
 	"sync"
+	"time"
 )
+
+// unfitRetry is how long an installed build that could not start waits for another try.
+const unfitRetry = time.Minute
 
 // programs are the files an install replaces. window is nil where there is no
 // qrouton-gpui.
@@ -51,8 +55,12 @@ type installWatch struct {
 	// own is the path this daemon started from, and ownSeen the last look at it.
 	own     string
 	ownSeen programs
-	// judged says that seen has been dealt with.
-	judged bool
+	// judged says that seen has been dealt with. A build that could not start is
+	// tried again at retryAt, since its repair may leave the program as it was.
+	judged  bool
+	retryAt time.Time
+	// problem is the one last logged.
+	problem string
 }
 
 func watchInstall(bin, running string) *installWatch {
@@ -73,7 +81,7 @@ func (w *installWatch) launched(bin, build string, tell installReport) {
 	if bin != w.bin || !now.same(w.seen) {
 		tell("", "")
 	}
-	w.bin, w.seen, w.judged = bin, now, marked(bin)
+	w.bin, w.seen, w.judged, w.retryAt = bin, now, marked(bin), time.Time{}
 	if w.judged {
 		tell(build, "")
 	}
@@ -102,12 +110,12 @@ func (w *installWatch) look(ctx context.Context, tell installReport) {
 	}
 	w.ownSeen = own
 	if !now.same(w.seen) {
-		w.seen, w.judged = now, false
+		w.seen, w.judged, w.retryAt = now, false, time.Time{}
 		tell("", "")
 		w.mu.Unlock()
 		return
 	}
-	waiting := !w.judged && now.launcher != nil
+	waiting := !w.judged && now.launcher != nil && !time.Now().Before(w.retryAt)
 	w.mu.Unlock()
 	if !waiting {
 		return
@@ -122,7 +130,7 @@ func (w *installWatch) look(ctx context.Context, tell installReport) {
 	if w.judged || w.bin != bin || !readPrograms(bin).same(now) {
 		return
 	}
-	w.judged = true
+	w.judged, w.retryAt = problem == "", time.Now().Add(unfitRetry)
 	tell(build, problem)
 }
 
@@ -141,8 +149,11 @@ func (w *installWatch) judge(ctx context.Context, bin string) (build, problem st
 		log.Printf(unfinishedLogFormat, bin, answer.Build)
 		return "", ""
 	case err != nil:
-		log.Printf(unfitLogFormat, answer.Build, err)
-		return answer.Build, err.Error()
+		if problem = err.Error(); problem != w.problem {
+			w.problem = problem
+			log.Printf(unfitLogFormat, answer.Build, err)
+		}
+		return answer.Build, problem
 	case answer.Build == w.running:
 		return "", ""
 	}
