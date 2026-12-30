@@ -14,7 +14,7 @@ var (
 	errGPUILegacy      = errors.New("this workbench has no published gRPC endpoint, use qrouton --desktop wails")
 	errGPUIMissing     = errors.New("qrouton-gpui is not installed beside qrouton")
 	errGPUIBinary      = errors.New("the qrouton-gpui beside qrouton must be an executable file that only you or root can change")
-	errNoDisplay       = errors.New("there is no display to open a window on, because WAYLAND_DISPLAY and DISPLAY are both unset; qrouton possess leaves a daemon running here without one")
+	errNoDisplay       = errors.New("there is no display to open a window on, because WAYLAND_DISPLAY and DISPLAY are both unset and no desktop answers on wayland-0; qrouton possess leaves a daemon running here without one")
 )
 
 var (

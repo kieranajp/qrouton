@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -351,8 +352,25 @@ func detachWith(spec launch.WorkbenchSpec, env []string, window func(string, lau
 	return window(bin, spec, env)
 }
 
+// displayWait bounds a desktop that listens but never answers.
+const displayWait = time.Second
+
+// hasDisplay reports whether a window could open. GTK tries wayland-0 when nothing
+// names a display, so a desktop answering there counts.
 func hasDisplay() bool {
-	return runtime.GOOS != "linux" || os.Getenv("WAYLAND_DISPLAY") != "" || os.Getenv("DISPLAY") != ""
+	if runtime.GOOS != "linux" || os.Getenv("WAYLAND_DISPLAY") != "" || os.Getenv("DISPLAY") != "" {
+		return true
+	}
+	dir := os.Getenv("XDG_RUNTIME_DIR")
+	if dir == "" {
+		return false
+	}
+	desktop, err := net.DialTimeout("unix", filepath.Join(dir, "wayland-0"), displayWait)
+	if err != nil {
+		return false
+	}
+	desktop.Close()
+	return true
 }
 
 func startDaemon(bin string, spec launch.WorkbenchSpec, env []string) error {

@@ -3,8 +3,10 @@
 package main
 
 import (
+	"net"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"runtime"
 	"strings"
 	"testing"
@@ -48,6 +50,7 @@ func TestNoDisplayStartsNothingButStillDeliversATicket(t *testing.T) {
 	bin := h.gpuiLauncher(t)
 	h.companion(t, "exit 1")
 	t.Setenv("WAYLAND_DISPLAY", "")
+	t.Setenv("XDG_RUNTIME_DIR", t.TempDir())
 	refused := func(args ...string) {
 		t.Helper()
 		out, err := exec.CommandContext(t.Context(), bin, args...).CombinedOutput()
@@ -77,5 +80,42 @@ func TestNoDisplayStartsNothingButStillDeliversATicket(t *testing.T) {
 	}
 	if opened := windowsLogged(t, h); len(opened) != 0 {
 		t.Fatalf("windows were tried: %q", opened)
+	}
+}
+
+// Catches refusing a launch from ssh or an old terminal that Wails can still draw,
+// and trusting a socket that a dead desktop left behind.
+func TestNoDisplayStillFindsADesktopOnTheDefaultSocket(t *testing.T) {
+	if runtime.GOOS != "linux" {
+		t.Skip("only Linux names its display in the environment")
+	}
+	dir, err := os.MkdirTemp("", "display")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { os.RemoveAll(dir) })
+	t.Setenv("WAYLAND_DISPLAY", "")
+	t.Setenv("DISPLAY", "")
+	t.Setenv("XDG_RUNTIME_DIR", "")
+	if hasDisplay() {
+		t.Error("found a display with nowhere to look")
+	}
+	t.Setenv("XDG_RUNTIME_DIR", dir)
+	if hasDisplay() {
+		t.Error("found a display in an empty directory")
+	}
+	desktop, err := net.ListenUnix("unix", &net.UnixAddr{Name: filepath.Join(dir, "wayland-0"), Net: "unix"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !hasDisplay() {
+		t.Error("missed a desktop that is listening")
+	}
+	desktop.SetUnlinkOnClose(false)
+	if err := desktop.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if hasDisplay() {
+		t.Error("trusted a socket nobody answers")
 	}
 }
