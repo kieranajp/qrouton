@@ -15,6 +15,7 @@ import (
 
 // Catches creation that stores no icon, and an edit that drops the stored one.
 func TestAStoredIconSurvivesCreateLoadAndAnUnrelatedEdit(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	dir, err := Create(t.Context(), &config.Config{Root: root}, CreateRequest{Name: "otter", Mode: ModeAssistant}, nil)
 	if err != nil {
@@ -35,6 +36,7 @@ func TestAStoredIconSurvivesCreateLoadAndAnUnrelatedEdit(t *testing.T) {
 // Catches an unknown object taking the known ink down with it, and an edit
 // that replaces a newer build's name with this build's pick.
 func TestAnUnknownObjectKeepsItsInkAndItsStoredName(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	hashed := hashedIcon("otter")
 	ink := qroutonv1.SessionInk_SESSION_INK_TEAL
@@ -60,6 +62,7 @@ func TestAnUnknownObjectKeepsItsInkAndItsStoredName(t *testing.T) {
 // Catches a changed hash or first-release count, which would change the icon
 // of every session that stores none.
 func TestPinnedSlugsKeepTheirHashedPicks(t *testing.T) {
+	t.Parallel()
 	for slug, want := range map[string]Icon{
 		"otter":            {Object: "wine_bottle", Ink: "lime"},
 		"extract-billing":  {Object: "toaster", Ink: "blue"},
@@ -82,6 +85,7 @@ func everyObjectOnce(ink qroutonv1.SessionInk) []Manifest {
 
 // Catches a pick that ignores the counts and repeats an object while one is free.
 func TestTheLeastUsedPickTakesTheOnlyUnusedObject(t *testing.T) {
+	t.Parallel()
 	all := everyObjectOnce(qroutonv1.SessionInk_SESSION_INK_PEACH)
 	for i, free := range all {
 		used := append(append([]Manifest{}, all[:i]...), all[i+1:]...)
@@ -94,6 +98,7 @@ func TestTheLeastUsedPickTakesTheOnlyUnusedObject(t *testing.T) {
 // Catches counting stored icons alone, which would repeat the object an older
 // session already shows.
 func TestTheLeastUsedPickCountsHashedSessions(t *testing.T) {
+	t.Parallel()
 	first := leastUsedIcon("otter", nil).Object
 	older := Manifest{Slug: slugWith(t, "older", func(slug string) bool { return hashedIcon(slug).Object == first })}
 	if got := leastUsedIcon("otter", []Manifest{older}).Object; got == first {
@@ -103,6 +108,7 @@ func TestTheLeastUsedPickCountsHashedSessions(t *testing.T) {
 
 // Catches a tie broken by map order or chance, or by the same value for every slug.
 func TestATiedPickDependsOnTheSlugAlone(t *testing.T) {
+	t.Parallel()
 	objects, inks := map[qroutonv1.SessionObject]bool{}, map[qroutonv1.SessionInk]bool{}
 	for i := range 20 {
 		slug := fmt.Sprintf("otter-%d", i)
@@ -122,6 +128,7 @@ func TestATiedPickDependsOnTheSlugAlone(t *testing.T) {
 // Catches an ink chosen without regard to the object it goes on: here the only
 // ink the object lacks is also the most used overall.
 func TestAReusedObjectGetsAnInkItHasNotHad(t *testing.T) {
+	t.Parallel()
 	const object = qroutonv1.SessionObject_SESSION_OBJECT_MUG
 	const lacking = qroutonv1.SessionInk_SESSION_INK_PINK
 	var used []Manifest
@@ -145,6 +152,7 @@ func TestAReusedObjectGetsAnInkItHasNotHad(t *testing.T) {
 // Catches dropping the overall ink count, which would leave new objects free to
 // share the inks already on show.
 func TestAnUnusedObjectGetsTheInkUsedLeastOverall(t *testing.T) {
+	t.Parallel()
 	const rare = qroutonv1.SessionInk_SESSION_INK_LAVENDER
 	var used []Manifest
 	for _, ink := range enumValues[qroutonv1.SessionInk](qroutonv1.SessionInk_name) {
@@ -161,6 +169,7 @@ func TestAnUnusedObjectGetsTheInkUsedLeastOverall(t *testing.T) {
 
 // Catches a sessions root that cannot be listed leaving a session without an icon.
 func TestAFailedScanFallsBackToTheHashedPick(t *testing.T) {
+	t.Parallel()
 	file := filepath.Join(t.TempDir(), "root")
 	if err := os.WriteFile(file, nil, 0o644); err != nil {
 		t.Fatal(err)
@@ -173,6 +182,7 @@ func TestAFailedScanFallsBackToTheHashedPick(t *testing.T) {
 // Catches a pick that does not hold the lock until its manifest is written. The
 // slugs tie to the same object, so creations blind to each other would repeat it.
 func TestSimultaneousCreationsStoreDifferentObjects(t *testing.T) {
+	t.Parallel()
 	first := leastUsedIcon("otter", nil).Object
 	twin := slugWith(t, "twin", func(slug string) bool { return leastUsedIcon(slug, nil).Object == first })
 	for range 20 {
@@ -209,6 +219,7 @@ func TestSimultaneousCreationsStoreDifferentObjects(t *testing.T) {
 // Catches a gap in the enum numbers or a first-release count past its end,
 // either of which would let a pick name no object.
 func TestEveryPickNamesARealIcon(t *testing.T) {
+	t.Parallel()
 	objects := enumValues[qroutonv1.SessionObject](qroutonv1.SessionObject_name)
 	inks := enumValues[qroutonv1.SessionInk](qroutonv1.SessionInk_name)
 	if len(objects) < hashedObjects || len(inks) < hashedInks {

@@ -26,6 +26,7 @@ type adoption struct {
 }
 
 func TestBugReportControlCannotApproveOrChangeSession(t *testing.T) {
+	t.Parallel()
 	b, first, _ := bugReportSetup(t)
 	second := b.sessions.add(t.TempDir(), nil, nil)
 	c := &control{owner: first, hooks: controlHooks{bugReports: b}}
@@ -63,6 +64,7 @@ func TestBugReportControlCannotApproveOrChangeSession(t *testing.T) {
 }
 
 func TestSessionControlCannotReachAnotherSessionsWindows(t *testing.T) {
+	t.Parallel()
 	windows, _ := testWindows(t)
 	owner := windows.shown()
 	other := &SessionState{sessionSlug: "other", sessionRoot: t.TempDir()}
@@ -102,6 +104,7 @@ func TestSessionControlCannotReachAnotherSessionsWindows(t *testing.T) {
 // two halves are compiled separately — so this drives the real server through
 // the real client rather than either side's idea of the other.
 func TestTheControlSocketServesTheWorkbenchPort(t *testing.T) {
+	t.Parallel()
 	windows, _ := testWindows(t)
 	socket, err := workbench.NewSocketPath()
 	if err != nil {
@@ -231,6 +234,7 @@ index 6dad4ad..84db3de 100644
 }
 
 func TestControlSocketRoundTripsAndValidatesAssetGalleries(t *testing.T) {
+	t.Parallel()
 	windows, _ := testWindows(t)
 	root := windows.shown().Root()
 	if err := os.WriteFile(filepath.Join(root, "one.png"), []byte("asset"), 0o644); err != nil {
@@ -280,6 +284,7 @@ func TestControlSocketRoundTripsAndValidatesAssetGalleries(t *testing.T) {
 // A refusal is the desktop process's answer, not a transport failure, so the
 // caller must read the reason rather than a dial error.
 func TestTheControlSocketAnswersBadRequestsWithTheirReason(t *testing.T) {
+	t.Parallel()
 	windows, _ := testWindows(t)
 	socket, err := workbench.NewSocketPath()
 	if err != nil {
@@ -311,6 +316,7 @@ func TestTheControlSocketAnswersBadRequestsWithTheirReason(t *testing.T) {
 // A process that died without unlinking its socket would otherwise leave the
 // next run unable to bind.
 func TestServeControlReplacesAStaleSocket(t *testing.T) {
+	t.Parallel()
 	windows, _ := testWindows(t)
 	socket, err := workbench.NewSocketPath()
 	if err != nil {
@@ -332,6 +338,7 @@ func TestServeControlReplacesAStaleSocket(t *testing.T) {
 }
 
 func TestProcessSocketOpensCanonicalTicketsAndFocusesTheWindow(t *testing.T) {
+	t.Parallel()
 	windows, _ := testWindows(t)
 	socket, err := workbench.NewSocketPath()
 	if err != nil {
@@ -382,6 +389,7 @@ func TestProcessSocketOpensCanonicalTicketsAndFocusesTheWindow(t *testing.T) {
 }
 
 func TestOpenTicketIsRefusedOnSessionSocketsAndWithoutItsPayload(t *testing.T) {
+	t.Parallel()
 	windows, _ := testWindows(t)
 	for _, tc := range []struct {
 		name  string
@@ -408,6 +416,7 @@ func TestOpenTicketIsRefusedOnSessionSocketsAndWithoutItsPayload(t *testing.T) {
 // The table is the only place an operation becomes servable, so a constant the
 // port declares without an entry answers "unknown workbench operation".
 func TestEveryDeclaredOperationHasAHandler(t *testing.T) {
+	t.Parallel()
 	declared := declaredOperations(t)
 	if len(declared) == 0 {
 		t.Fatal("no operations found; the port's constants moved")
@@ -476,6 +485,7 @@ func declaredOperations(t *testing.T) map[string]string {
 // Each operation's guards are declared beside it, so the refusal a malformed or
 // misdirected request gets has to stay the one that names what it lacks.
 func TestDispatchRefusesEachOperationWithItsOwnSentinel(t *testing.T) {
+	t.Parallel()
 	windows, _ := testWindows(t)
 	owner := windows.shown()
 	options := &workbench.WindowOptions{Kind: workbench.KindDocument, Label: "plan", Content: "one"}
@@ -525,6 +535,7 @@ func TestDispatchRefusesEachOperationWithItsOwnSentinel(t *testing.T) {
 }
 
 func TestOpOpenRunsATerminalsCommandWithoutAMountedPage(t *testing.T) {
+	t.Parallel()
 	windows, _ := testWindows(t)
 	dir := t.TempDir()
 	marker := filepath.Join(dir, "out")
@@ -547,6 +558,7 @@ func TestOpOpenRunsATerminalsCommandWithoutAMountedPage(t *testing.T) {
 }
 
 func TestControlSocketReadsRetainedTerminalOutputAndCompletionTogether(t *testing.T) {
+	t.Parallel()
 	windows, _ := testWindows(t)
 	socket, err := workbench.NewSocketPath()
 	if err != nil {
@@ -612,6 +624,7 @@ func TestControlSocketReadsRetainedTerminalOutputAndCompletionTogether(t *testin
 // Catches a session's agent stopping the daemon it runs in, and a stop that
 // loses its force or what follows its answer.
 func TestStopIsForTheProcessSocketOnly(t *testing.T) {
+	t.Parallel()
 	var asked []bool
 	then := func() {}
 	hooks := controlHooks{openTicket: func(string, string) (string, error) { return "", nil }, stop: func(req workbench.StopRequest) (workbench.StopAnswer, func()) {

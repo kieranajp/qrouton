@@ -62,6 +62,7 @@ func (r *recordingAnswers) Answer(_ context.Context, in *qroutonv1.CapabilitySer
 // is empty answered as a success, an unavailable tool answered as a plain
 // failure, and tool output that is not UTF-8, which the answer could not carry.
 func TestTheAnswererMakesEachCallOnThisMachineAndAnswersIt(t *testing.T) {
+	t.Parallel()
 	local := &recordingLocal{focused: true, fails: map[string]error{
 		"reveal /broken":  errors.New(""),
 		"openText /none":  core.ErrNoOpenTextCommand,
@@ -120,6 +121,7 @@ func text(s string) *string { return &s }
 // Catches two session switches racing on their own goroutines and leaving the
 // older session's title up.
 func TestAnOlderSessionShownNeverRetitlesOverANewerOne(t *testing.T) {
+	t.Parallel()
 	local := &recordingLocal{}
 	a := &answerer{local: local}
 	a.retitle(5, "/kraken")
@@ -132,6 +134,7 @@ func TestAnOlderSessionShownNeverRetitlesOverANewerOne(t *testing.T) {
 // Catches a translator that answers a call inline, so a slow tool holds back
 // every event behind it.
 func TestEventsKeepFlowingWhileAnAnswerIsPending(t *testing.T) {
+	t.Parallel()
 	a := newAdapterWorkbench(t)
 	release := filepath.Join(t.TempDir(), "release")
 	t.Cleanup(func() { _ = os.WriteFile(release, nil, 0o644) })
@@ -159,6 +162,7 @@ func TestEventsKeepFlowingWhileAnAnswerIsPending(t *testing.T) {
 // Catches a call this machine cannot make that reaches the page as
 // anything but the core's own refusal.
 func TestAnUnsupportedCallReachesThePageAsUnavailable(t *testing.T) {
+	t.Parallel()
 	a := newAdapterWorkbench(t)
 	a.boot.reveal = nil
 	err := (&Sessions{sessions: a.in.sessions}).Reveal(a.slug())
@@ -170,6 +174,7 @@ func TestAnUnsupportedCallReachesThePageAsUnavailable(t *testing.T) {
 // Catches Focused or a chime that stops at the stream: the watched check and
 // the sound both happen on this machine.
 func TestFocusedAndTheChimeReachThisMachineThroughTheStream(t *testing.T) {
+	t.Parallel()
 	a := newAdapterWorkbench(t)
 	remote := wiringOf(a.kernel).remote
 	a.r.inFront.Store(true)
@@ -189,6 +194,7 @@ func TestFocusedAndTheChimeReachThisMachineThroughTheStream(t *testing.T) {
 
 // Catches the daemon's news stopping at the event stream.
 func TestANoticeIsShownToTheUser(t *testing.T) {
+	t.Parallel()
 	told := make(chan string, 1)
 	a := &answerer{alert: func(text string) { told <- text }}
 	a.handle(1, &qroutonv1.CapabilityRequest{Call: &qroutonv1.CapabilityRequest_Notice{Notice: &qroutonv1.NoticeCall{Text: "older build"}}})

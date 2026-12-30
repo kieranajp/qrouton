@@ -10,6 +10,7 @@ import (
 
 // GitHub keeps isDraft set on a closed draft, so checking draft first would draw it as live work.
 func TestPullRequestStateFollowsMergedClosedDraftOpen(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name string
 		pr   github.PullRequest
@@ -31,6 +32,7 @@ func TestPullRequestStateFollowsMergedClosedDraftOpen(t *testing.T) {
 }
 
 func TestPullRequestRowsCarryAuthorReviewChecksAndUpdate(t *testing.T) {
+	t.Parallel()
 	at := time.Date(2026, 11, 19, 8, 41, 0, 0, time.UTC)
 	rows := pullRequestRows("acme/web", []github.PullRequest{
 		{Number: 1, Author: "kieran", Reviews: []string{github.ReviewApproved}, CheckState: "SUCCESS", UpdatedAt: at},
@@ -59,6 +61,7 @@ func TestPullRequestRowsCarryAuthorReviewChecksAndUpdate(t *testing.T) {
 
 // Reading reviewDecision instead hid an approval behind REVIEW_REQUIRED, and on a repository with no rule behind null.
 func TestPullRequestReviewComesFromEachReviewersLatestReview(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name   string
 		latest []string

@@ -25,6 +25,7 @@ func openedSpec(t *testing.T, r *fakeRenderer) windowSpec {
 }
 
 func TestPresenterOpensItsOwnWindowWithoutTakingTheKeyboard(t *testing.T) {
+	t.Parallel()
 	p, r := testPresenter(t)
 	if err := p.Open(); err != nil {
 		t.Fatal(err)
@@ -46,6 +47,7 @@ func TestPresenterOpensItsOwnWindowWithoutTakingTheKeyboard(t *testing.T) {
 }
 
 func TestASecondOpenLeavesTheOneNotesWindowAlone(t *testing.T) {
+	t.Parallel()
 	p, r := testPresenter(t)
 	if err := p.Open(); err != nil {
 		t.Fatal(err)
@@ -63,6 +65,7 @@ func TestASecondOpenLeavesTheOneNotesWindowAlone(t *testing.T) {
 }
 
 func TestClosingTheNotesWindowLeavesTheApplicationRunning(t *testing.T) {
+	t.Parallel()
 	p, r := testPresenter(t)
 	if err := p.Open(); err != nil {
 		t.Fatal(err)
@@ -79,6 +82,7 @@ func TestClosingTheNotesWindowLeavesTheApplicationRunning(t *testing.T) {
 }
 
 func TestClosingTheNotesWindowFreesTheNameForTheNextOne(t *testing.T) {
+	t.Parallel()
 	p, r := testPresenter(t)
 	if err := p.Open(); err != nil {
 		t.Fatal(err)
@@ -92,6 +96,7 @@ func TestClosingTheNotesWindowFreesTheNameForTheNextOne(t *testing.T) {
 }
 
 func TestPresenterCloseEndsOnlyTheNotesWindow(t *testing.T) {
+	t.Parallel()
 	p, r := testPresenter(t)
 	if err := p.Open(); err != nil {
 		t.Fatal(err)
@@ -110,6 +115,7 @@ func TestPresenterCloseEndsOnlyTheNotesWindow(t *testing.T) {
 }
 
 func TestCloseWithNoNotesWindowAsksTheToolkitForNothing(t *testing.T) {
+	t.Parallel()
 	p, r := testPresenter(t)
 	if err := p.Close(); err != nil {
 		t.Fatal(err)
@@ -123,6 +129,7 @@ func TestCloseWithNoNotesWindowAsksTheToolkitForNothing(t *testing.T) {
 }
 
 func TestShowReachesTheNotesWindowAloneAndNobodyElse(t *testing.T) {
+	t.Parallel()
 	p, r := testPresenter(t)
 	if err := p.Open(); err != nil {
 		t.Fatal(err)
@@ -152,6 +159,7 @@ func TestShowReachesTheNotesWindowAloneAndNobodyElse(t *testing.T) {
 }
 
 func TestShowWithNoNotesWindowRetainsWithoutSending(t *testing.T) {
+	t.Parallel()
 	p, r := testPresenter(t)
 	note := noteView{Index: 1, Total: 4, Title: "Second", HTML: "<p>Retained.</p>"}
 	if err := p.Show(note); err != nil {
@@ -170,6 +178,7 @@ func TestShowWithNoNotesWindowRetainsWithoutSending(t *testing.T) {
 }
 
 func TestNoteAnswersTheLastShow(t *testing.T) {
+	t.Parallel()
 	p, _ := testPresenter(t)
 	if err := p.Show(noteView{Index: 0, Total: 2, Title: "First"}); err != nil {
 		t.Fatal(err)
@@ -187,6 +196,7 @@ func TestNoteAnswersTheLastShow(t *testing.T) {
 // The toolkit destroys a window after Close returns, so the one this presenter
 // asked to go still reports itself closed — after the next one is already up.
 func TestALateCloseFromARetiredWindowSaysNothing(t *testing.T) {
+	t.Parallel()
 	p, r := testPresenter(t)
 	if err := p.Open(); err != nil {
 		t.Fatal(err)
@@ -221,6 +231,7 @@ func TestALateCloseFromARetiredWindowSaysNothing(t *testing.T) {
 // A window that failed to open must not leave the presenter believing one is up,
 // or the control never opens a second.
 func TestAFailedOpenIsRetried(t *testing.T) {
+	t.Parallel()
 	r := newFakeRenderer()
 	refuse := newRefusingRenderer(r)
 	p := newPresenter(refuse, r.Emit)
@@ -258,6 +269,7 @@ var errNoDisplay = errors.New("no display to open a window on")
 // regression to it looks correct until a third window exists, which nothing
 // running against one fake renderer can see.
 func TestTheRendererReachesOneWindowByDispatchingToIt(t *testing.T) {
+	t.Parallel()
 	source, err := os.ReadFile("wails.go")
 	if err != nil {
 		t.Fatal(err)

@@ -46,6 +46,7 @@ func thoughtsHost(t *testing.T, own, other, target string) workbench.VaultHost {
 }
 
 func TestTheControlSocketSearchesOnlyTheSessionsThoughtsRoot(t *testing.T) {
+	t.Parallel()
 	own, other := t.TempDir(), t.TempDir()
 	write := func(path, text string) {
 		if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
@@ -79,6 +80,7 @@ func TestTheControlSocketSearchesOnlyTheSessionsThoughtsRoot(t *testing.T) {
 }
 
 func TestAThoughtsLinkOutsideEveryRootFindsNoThoughtsRoot(t *testing.T) {
+	t.Parallel()
 	host := thoughtsHost(t, t.TempDir(), t.TempDir(), t.TempDir())
 	if _, err := host.SearchVault(context.Background(), vault.Query{Text: "wombat"}); err == nil || !strings.Contains(err.Error(), ErrNoThoughtsRoot.Error()) {
 		t.Fatalf("search = %v", err)

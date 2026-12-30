@@ -8,6 +8,7 @@ import (
 )
 
 func TestReadWithoutFullReturnsTheLastScreenful(t *testing.T) {
+	t.Parallel()
 	buffer := NewRing(WindowScrollback)
 	for i := 0; i < screenLines*3; i++ {
 		buffer.Write([]byte("line\n"))
@@ -21,6 +22,7 @@ func TestReadWithoutFullReturnsTheLastScreenful(t *testing.T) {
 }
 
 func TestRingKeepsTheTailWithinItsLimit(t *testing.T) {
+	t.Parallel()
 	buffer := NewRing(8)
 	buffer.Write([]byte("0123456789abc"))
 	if got := buffer.Text(true); got != "56789abc" {
@@ -31,6 +33,7 @@ func TestRingKeepsTheTailWithinItsLimit(t *testing.T) {
 // Catches a tab's scrollback shrinking, growing without bound, or keeping the
 // head rather than the tail once it overflows across many writes.
 func TestATabRingKeepsTheLast256KiB(t *testing.T) {
+	t.Parallel()
 	buffer := NewRing(WindowScrollback)
 	var written []byte
 	chunk := make([]byte, 4096)
@@ -54,6 +57,7 @@ func TestATabRingKeepsTheLast256KiB(t *testing.T) {
 // Catches a replay that is not lossless for bytes JSON or UTF-8 would mangle:
 // invalid sequences, NULs and a multibyte rune cut at a write boundary.
 func TestReplaySinceAnOffsetReturnsArbitraryBytesExactly(t *testing.T) {
+	t.Parallel()
 	random := make([]byte, 4096)
 	source := rand.New(rand.NewPCG(1, 2))
 	for i := range random {
@@ -73,6 +77,7 @@ func TestReplaySinceAnOffsetReturnsArbitraryBytesExactly(t *testing.T) {
 // Catches a resume from bytes the ring has dropped, or from a future offset,
 // being served as if it continued the page's stream.
 func TestReplayFromAnOffsetOutsideTheRingResetsToTheWholeRing(t *testing.T) {
+	t.Parallel()
 	ring := NewRing(8)
 	ring.Write([]byte("0123456789abc"))
 	for _, offset := range []uint64{0, 4, 14, 1 << 40} {
@@ -92,6 +97,7 @@ func TestReplayFromAnOffsetOutsideTheRingResetsToTheWholeRing(t *testing.T) {
 // Catches a paced read that copies more than it was allowed, claims the wrong
 // remainder, or hides that the ring dropped what was asked for.
 func TestPacingReadsTheRingInBoundedPieces(t *testing.T) {
+	t.Parallel()
 	ring := NewRing(8)
 	ring.Write([]byte("0123456789abc"))
 	for _, tc := range []struct {

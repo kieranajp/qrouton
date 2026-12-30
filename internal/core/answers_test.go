@@ -70,6 +70,7 @@ func openSpec(t *testing.T, source, text string, mode os.FileMode) *specFixture 
 }
 
 func TestSaveAnswersPublishesTheSavedTextAndHashOnceAcrossRescan(t *testing.T) {
+	t.Parallel()
 	const before, after = "# Spec\n\nAnswer:\n", "# Spec\n\nAnswer: B\n"
 	f := openSpec(t, specSource, before, 0o644)
 	page, err := f.w.Content(f.id)
@@ -104,6 +105,7 @@ func TestSaveAnswersPublishesTheSavedTextAndHashOnceAcrossRescan(t *testing.T) {
 }
 
 func TestConcurrentSavesPublishInFileOrder(t *testing.T) {
+	t.Parallel()
 	f := openSpec(t, specSource, "original", 0644)
 	started, resume := make(chan struct{}), make(chan struct{})
 	events := f.w.events
@@ -149,6 +151,7 @@ func TestConcurrentSavesPublishInFileOrder(t *testing.T) {
 }
 
 func TestSaveAnswersRefusesAStaleHashAndLeavesTheFileAlone(t *testing.T) {
+	t.Parallel()
 	const before = "# Spec\n\nAnswer:\n"
 	f := openSpec(t, specSource, before, 0o644)
 	const edited = "# Spec\n\nAn agent's edit.\n\nAnswer:\n"
@@ -174,6 +177,7 @@ func TestSaveAnswersRefusesAStaleHashAndLeavesTheFileAlone(t *testing.T) {
 }
 
 func TestSaveAnswersRefusesAPlanOrResearchOrALooseWindow(t *testing.T) {
+	t.Parallel()
 	const text = "# Plan\n"
 	plan := openSpec(t, "thoughts/shared/plans/P1-retry.md", text, 0o644)
 	if _, err := plan.w.SaveAnswers(plan.id, contentHash(text), "# Plan\n\nhijacked\n"); !errors.Is(err, ErrNotAnswerable) {
@@ -200,6 +204,7 @@ func TestSaveAnswersRefusesAPlanOrResearchOrALooseWindow(t *testing.T) {
 }
 
 func TestSaveAnswersKeepsTheFileMode(t *testing.T) {
+	t.Parallel()
 	const before = "# Spec\n"
 	f := openSpec(t, specSource, before, 0o600)
 	if _, err := f.w.SaveAnswers(f.id, contentHash(before), "# Spec\n\nAnswer: A\n"); err != nil {
@@ -215,6 +220,7 @@ func TestSaveAnswersKeepsTheFileMode(t *testing.T) {
 }
 
 func TestSendSpecAnswersPastesTheFixedLineIntoTheConversation(t *testing.T) {
+	t.Parallel()
 	rec := &recorder{}
 	reg, term, w := testKernel(t, rec.emit)
 	root := t.TempDir()
@@ -257,6 +263,7 @@ func TestSendSpecAnswersPastesTheFixedLineIntoTheConversation(t *testing.T) {
 }
 
 func TestSaveAnswersWritesAnAuditsTriage(t *testing.T) {
+	t.Parallel()
 	const before, after = "### F1 — x\n\nTriage:\n", "### F1 — x\n\nTriage: accept\n"
 	f := openSpec(t, auditSource, before, 0o644)
 	hash, err := f.w.SaveAnswers(f.id, contentHash(before), after)
@@ -272,6 +279,7 @@ func TestSaveAnswersWritesAnAuditsTriage(t *testing.T) {
 }
 
 func TestSendAuditTriagePastesItsOwnLineAndEachSendKeepsToItsKind(t *testing.T) {
+	t.Parallel()
 	rec := &recorder{}
 	reg, term, w := testKernel(t, rec.emit)
 	state := reg.add(t.TempDir(), []string{"/bin/cat"}, WithTerminalEnv(os.Environ()))
@@ -304,6 +312,7 @@ func TestSendAuditTriagePastesItsOwnLineAndEachSendKeepsToItsKind(t *testing.T) 
 
 // Guards the todo pane's tick: a todo must be writable through the hash-checked save.
 func TestSaveAnswersWritesATodosTick(t *testing.T) {
+	t.Parallel()
 	const before, after = "## Ship\n- [ ] merge\n", "## Ship\n- [x] merge\n"
 	f := openSpec(t, todoSource, before, 0o644)
 	if _, err := f.w.SaveAnswers(f.id, contentHash(before), after); err != nil {
@@ -315,6 +324,7 @@ func TestSaveAnswersWritesATodosTick(t *testing.T) {
 }
 
 func TestSendTodoUpdatePastesItsOwnLineAndRefusesOtherKinds(t *testing.T) {
+	t.Parallel()
 	rec := &recorder{}
 	reg, term, w := testKernel(t, rec.emit)
 	state := reg.add(t.TempDir(), []string{"/bin/cat"}, WithTerminalEnv(os.Environ()))
@@ -346,6 +356,7 @@ func TestSendTodoUpdatePastesItsOwnLineAndRefusesOtherKinds(t *testing.T) {
 }
 
 func TestOversizedEditCannotEnterTheDocumentStreamThroughSave(t *testing.T) {
+	t.Parallel()
 	f := openSpec(t, specSource, "small", 0600)
 	large := strings.Repeat("x", workbench.DocumentLimit+1)
 	if _, err := f.w.SaveAnswers(f.id, contentHash("small"), large); !errors.Is(err, ErrAnswerTooLarge) {

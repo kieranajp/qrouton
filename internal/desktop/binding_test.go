@@ -36,6 +36,7 @@ func builtBundle(t *testing.T) string {
 // because a rename and a tree-shaken-away call both render an empty window,
 // and only one of the two is visible before the build.
 func TestTheBuiltPagesNameTheirServicesExactly(t *testing.T) {
+	t.Parallel()
 	bundle := builtBundle(t)
 	for _, service := range frontendServices {
 		typ := reflect.TypeOf(service)
@@ -52,6 +53,7 @@ func TestTheBuiltPagesNameTheirServicesExactly(t *testing.T) {
 }
 
 func TestAStaleFrontendIsRejectedBeforeTheWindowOpens(t *testing.T) {
+	t.Parallel()
 	err := validateFrontend(fstest.MapFS{"index.html": {Data: []byte("old workbench")}})
 	if !errors.Is(err, ErrStaleFrontend) {
 		t.Fatalf("validateFrontend error = %v, want ErrStaleFrontend", err)
@@ -62,6 +64,7 @@ func TestAStaleFrontendIsRejectedBeforeTheWindowOpens(t *testing.T) {
 }
 
 func TestTheConversationURLIsServedWithoutARedirect(t *testing.T) {
+	t.Parallel()
 	assets, err := frontend()
 	if err != nil {
 		t.Fatal(err)
@@ -79,6 +82,7 @@ func TestTheConversationURLIsServedWithoutARedirect(t *testing.T) {
 }
 
 func TestBuiltAssetsContainNoStandaloneAgentPages(t *testing.T) {
+	t.Parallel()
 	assets, err := frontend()
 	if err != nil {
 		t.Fatal(err)
@@ -91,6 +95,7 @@ func TestBuiltAssetsContainNoStandaloneAgentPages(t *testing.T) {
 }
 
 func TestTheHandlerServesThePaletteBesideTheEmbeddedTree(t *testing.T) {
+	t.Parallel()
 	assets, err := frontend()
 	if err != nil {
 		t.Fatal(err)
@@ -111,6 +116,7 @@ func TestTheHandlerServesThePaletteBesideTheEmbeddedTree(t *testing.T) {
 }
 
 func TestTheConversationPageLinksThePalette(t *testing.T) {
+	t.Parallel()
 	assets, err := frontend()
 	if err != nil {
 		t.Fatal(err)
@@ -123,6 +129,7 @@ func TestTheConversationPageLinksThePalette(t *testing.T) {
 }
 
 func TestTheHandlerServesTheNotesPageAtItsOwnRoot(t *testing.T) {
+	t.Parallel()
 	assets, err := frontend()
 	if err != nil {
 		t.Fatal(err)
@@ -140,6 +147,7 @@ func TestTheHandlerServesTheNotesPageAtItsOwnRoot(t *testing.T) {
 // The pane registry keys on the generated formats, so a format no pane claims
 // is one the page draws as plain text rather than an error.
 func TestThePaneRegistryDrawsEveryDocumentFormat(t *testing.T) {
+	t.Parallel()
 	source, err := os.ReadFile(frontendSource + "lib/panes/index.js")
 	if err != nil {
 		t.Fatal(err)
@@ -164,6 +172,7 @@ func TestThePaneRegistryDrawsEveryDocumentFormat(t *testing.T) {
 // counts it, and the session is never told. The bundle is read rather than the
 // source: a page built before the wire existed fails in exactly the same silence.
 func TestThePickerSendsTheRowsItWasToldToTakeUp(t *testing.T) {
+	t.Parallel()
 	wire := regexp.MustCompile(`upgrades:[\w$.]*\.upgrading`)
 	if !wire.MatchString(builtBundle(t)) {
 		t.Fatal("the built pages confirm the picker without the rows to take up for editing")
@@ -171,6 +180,7 @@ func TestThePickerSendsTheRowsItWasToldToTakeUp(t *testing.T) {
 }
 
 func TestBothPagesLinkTheStoredScale(t *testing.T) {
+	t.Parallel()
 	assets, err := frontend()
 	if err != nil {
 		t.Fatal(err)
