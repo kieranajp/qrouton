@@ -9,6 +9,7 @@ pub const WELL_DEEP: u32 = 0x0f111b;
 pub const CHROME: u32 = 0x161925;
 pub const RAIL: u32 = 0x1d2031;
 pub const WELL: u32 = 0x181b28;
+pub const WELL_SHADE: u32 = 0x11131d;
 pub const SHELL: u32 = 0x1d202f;
 pub const PANEL: u32 = 0x26293c;
 pub const HOVER: u32 = 0x2f3247;
@@ -19,7 +20,9 @@ pub const MENU_ROW: f32 = 30.;
 pub const MENU_INSET: f32 = 9.;
 pub const MARK_COLUMN: f32 = 31.;
 pub const MENU: u32 = 0x383c52;
+pub const MENU_EDGE: u32 = 0x24273a;
 pub const LINE: u32 = RAISED;
+pub const CARD_EDGE: u32 = 0x484c64;
 pub const EDGE: u32 = 0x44485f;
 pub const TAB: u32 = 0x191c29;
 pub const TAB_HOVER: u32 = 0x202334;
@@ -429,7 +432,7 @@ pub fn tab_header() -> Div {
         .flex_none()
         .h(units(TAB_HEIGHT + TAB_INSET))
         .pt(units(TAB_INSET))
-        .bg(rgb(0x11131d))
+        .bg(rgb(WELL_SHADE))
         .overflow_hidden()
         .child(
             gpui::canvas(
@@ -505,6 +508,8 @@ pub enum Icon {
     Restore,
     Close,
     More,
+    Machine,
+    Computer,
 }
 pub fn icon(kind: Icon, color: u32) -> Svg {
     let path = match kind {
@@ -561,6 +566,8 @@ pub fn icon(kind: Icon, color: u32) -> Svg {
         Icon::Find => "M10.5 10.5l3 3M11.5 7a4.5 4.5 0 1 1-9 0 4.5 4.5 0 0 1 9 0",
         Icon::Split => "M2 2.5h12v11H2zM8 2.5v11",
         Icon::More => "M3 8h.5M7.75 8h.5M12.5 8h.5",
+        Icon::Computer => "M3.5 3.5h9v6.5h-9zM1.5 12.5h13",
+        Icon::Machine => "M2.5 3h11v4h-11zM2.5 9h11v4h-11zM5 5h.1M5 11h.1",
     };
     svg().data(format!(r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16" width="16" height="16"><path d="{path}" fill="none" stroke="white" stroke-width="1.35" stroke-linecap="round" stroke-linejoin="round"/></svg>"#).as_bytes()).size(units(ICON_SIZE)).flex_none().text_color(rgb(color))
 }

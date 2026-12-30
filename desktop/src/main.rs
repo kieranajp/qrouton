@@ -41,9 +41,35 @@ fn readiness(socket: &Path, name: &OsStr) -> io::Result<File> {
     Ok(file)
 }
 
+fn said(arg: &OsStr) -> Option<String> {
+    arg.to_str().filter(|n| !n.is_empty()).map(str::to_owned)
+}
+
+/// What the launcher is told once the window has settled, if anything.
+fn answer(status: &State, remote: bool) -> Option<Vec<u8>> {
+    match status {
+        State::Connected => Some(vec![1]),
+        State::Error(reason) if remote => {
+            Some(format!("{}{reason}", strings::LAUNCH_FAILED).into_bytes())
+        }
+        _ => None,
+    }
+}
+
+// Catches a remote window that fails without telling the launcher why, or in a way
+// that reads as success.
+#[test]
+fn a_remote_window_gives_the_launcher_its_reason() {
+    let refused = State::Error("Not connected to forge.\n\nssh: no".into());
+    let told = answer(&refused, true).unwrap();
+    assert_eq!(told, b"failed: Not connected to forge.\n\nssh: no");
+    assert_eq!(answer(&refused, false), None);
+    assert_eq!(answer(&State::Connected, true), Some(vec![1]));
+}
+
 fn main() -> ExitCode {
     let args: Vec<_> = env::args_os().skip(1).collect();
-    let (path, mode, ready, notice) = match args.as_slice() {
+    let (path, mode, ready, notice, host) = match args.as_slice() {
         [flag] if flag == "--font-licenses" => {
             println!(
                 "{}\n{}\n{}",
@@ -53,13 +79,15 @@ fn main() -> ExitCode {
             );
             return ExitCode::SUCCESS;
         }
-        [fixture, socket] if fixture == "--fixture" => (socket, Mode::Fixture, None, None),
-        [socket, name, flag, notice] if flag == "--start" => (
-            socket,
-            Mode::Normal,
-            Some(name),
-            notice.to_str().filter(|n| !n.is_empty()).map(str::to_owned),
-        ),
+        [fixture, socket] if fixture == "--fixture" => (socket, Mode::Fixture, None, None, None),
+        [socket, name, flag, notice] if flag == "--start" => {
+            (socket, Mode::Normal, Some(name), said(notice), None)
+        }
+        [socket, name, flag, notice, remote, host]
+            if flag == "--start" && remote == "--host" && said(host).is_some() =>
+        {
+            (socket, Mode::Normal, Some(name), said(notice), said(host))
+        }
         _ => {
             let _ = writeln!(io::stderr(), "{}", strings::USAGE);
             return ExitCode::FAILURE;
@@ -74,8 +102,13 @@ fn main() -> ExitCode {
         let _ = writeln!(io::stderr(), "{}", strings::READY_ERROR);
         return ExitCode::FAILURE;
     };
+    let remote = host.is_some();
     let endpoint = if ready.is_some() {
-        let Ok(endpoint) = session::Endpoint::launched(socket, notice) else {
+        let endpoint = match host {
+            Some(host) => session::Endpoint::remote(&socket, &host, notice),
+            None => session::Endpoint::launched(socket, notice),
+        };
+        let Ok(endpoint) = endpoint else {
             let _ = writeln!(io::stderr(), "{}", strings::BAD_LAUNCHER);
             return ExitCode::FAILURE;
         };
@@ -144,10 +177,16 @@ fn main() -> ExitCode {
                 let initial = startup
                     .wait_for(|v| matches!(v.status, State::Connected | State::Error(_)))
                     .await;
-                if !matches!(initial, Ok(ref v) if matches!(v.status,State::Connected))
-                    || file.write_all(&[1]).is_err()
-                {
-                    let _ = writeln!(io::stderr(), "{}", strings::READY_ERROR);
+                let status = initial.as_ref().map(|view| &view.status).ok();
+                let answer = status.and_then(|status| answer(status, remote));
+                // In one write, because the launcher reads as soon as there is any.
+                let sent = answer.is_some_and(|answer| file.write_all(&answer).is_ok());
+                if !sent || !matches!(status, Some(State::Connected)) {
+                    let reason = match status {
+                        Some(State::Error(reason)) if remote => reason,
+                        _ => strings::READY_ERROR,
+                    };
+                    let _ = writeln!(io::stderr(), "{reason}");
                     std::process::exit(1);
                 }
             }

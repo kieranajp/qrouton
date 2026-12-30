@@ -1,4 +1,8 @@
-use crate::{session::Rpc, window::Workbench};
+use crate::{
+    machine::{Here, Machine},
+    session::Rpc,
+    window::Workbench,
+};
 use gpui::{Context, Window};
 use qrouton_rpc::v1::{
     self, capability_request::Call, capability_service_client::CapabilityServiceClient,
@@ -43,7 +47,7 @@ pub(crate) fn copy_image(image: Arc<gpui::RenderImage>) -> Result<(), Status> {
 pub(crate) fn copy_path(path: PathBuf) -> Result<(), Status> {
     pasteboard(|c| c.set_text(path.to_string_lossy()))
 }
-pub(crate) async fn open_video(path: PathBuf) -> Result<(), Status> {
+pub(crate) async fn open_video(_: Here, path: PathBuf) -> Result<(), Status> {
     let mut cmd = Command::new(if cfg!(target_os = "macos") {
         "/usr/bin/open"
     } else {
@@ -62,13 +66,16 @@ pub(crate) async fn open_video(path: PathBuf) -> Result<(), Status> {
         Err(Status::unavailable("No video player available."))
     }
 }
-pub(crate) fn can_open() -> bool {
-    static OPEN: LazyLock<bool> = LazyLock::new(|| supported().contains(&"reveal"));
+pub(crate) fn can_open(_: Here) -> bool {
+    static OPEN: LazyLock<bool> =
+        LazyLock::new(|| supported(&Machine::default()).contains(&"reveal"));
     *OPEN
 }
 
-pub(crate) fn supported() -> Vec<&'static str> {
-    let mut groups = vec!["window", "chooseDirectory", "updates"];
+/// What this window offers a daemon. One elsewhere has no use for this
+/// computer's files, and no right to ask for them. Its updates are not this computer's.
+pub(crate) fn supported(machine: &Machine) -> Vec<&'static str> {
+    let mut groups = vec!["window"];
     #[cfg(target_os = "linux")]
     let available = |name: &str| {
         use std::os::unix::fs::PermissionsExt;
@@ -85,11 +92,14 @@ pub(crate) fn supported() -> Vec<&'static str> {
         std::path::Path::new("/usr/bin/open").exists(),
         std::path::Path::new("/usr/bin/afplay").exists(),
     );
-    if open {
-        groups.extend(["reveal", "openText"])
-    }
-    if clipboard_available() {
-        groups.push("copyFile")
+    if machine.here().is_some() {
+        groups.extend(["chooseDirectory", "updates"]);
+        if open {
+            groups.extend(["reveal", "openText"])
+        }
+        if clipboard_available() {
+            groups.push("copyFile")
+        }
     }
     if chime {
         groups.push("chime")
@@ -108,7 +118,7 @@ fn needs_you(chrome: &v1::ChromeFields, root: &[u8]) -> bool {
     })
 }
 
-fn local(path: Vec<u8>, reveal: bool) -> Option<Command> {
+fn local(_: Here, path: Vec<u8>, reveal: bool) -> Option<Command> {
     let path = PathBuf::from(OsString::from_vec(path));
     if !path.is_absolute() {
         return None;
@@ -133,6 +143,25 @@ fn local(path: Vec<u8>, reveal: bool) -> Option<Command> {
     Some(cmd)
 }
 
+enum FileAction {
+    Copy(PathBuf),
+    Run(Command),
+}
+
+/// What a daemon's request does to a file, if its files are here to be used.
+fn on_files(here: Option<Here>, call: Call) -> Option<FileAction> {
+    let here = here?;
+    match call {
+        Call::CopyFile(c) => {
+            let path = PathBuf::from(OsString::from_vec(c.path));
+            path.is_absolute().then_some(FileAction::Copy(path))
+        }
+        Call::Reveal(c) => local(here, c.path, true).map(FileAction::Run),
+        Call::OpenText(c) => local(here, c.path, false).map(FileAction::Run),
+        _ => None,
+    }
+}
+
 impl Rpc {
     fn answer(&self, mut reply: v1::CapabilityServiceAnswerRequest, operation: Option<Call>) {
         let rpc = self.clone();
@@ -142,19 +171,21 @@ impl Rpc {
             }
             let mut requested = operation.is_some();
             let operation = match operation {
-                Some(Call::CopyFile(c)) => {
-                    requested = false;
-                    let target = PathBuf::from(OsString::from_vec(c.path));
-                    if !target.is_absolute()
-                        || !target.is_file()
-                        || pasteboard(|cb| cb.set().file_list(&[target])).is_err()
-                    {
-                        reply.error = Some("Couldn’t copy this file.".into());
+                Some(call @ (Call::CopyFile(_) | Call::Reveal(_) | Call::OpenText(_))) => {
+                    match on_files(rpc.machine.here(), call) {
+                        Some(FileAction::Copy(target)) => {
+                            requested = false;
+                            if !target.is_file()
+                                || pasteboard(|cb| cb.set().file_list(&[target])).is_err()
+                            {
+                                reply.error = Some("Couldn’t copy this file.".into());
+                            }
+                            None
+                        }
+                        Some(FileAction::Run(cmd)) => Some(cmd),
+                        None => None,
                     }
-                    None
                 }
-                Some(Call::Reveal(c)) => local(c.path, true),
-                Some(Call::OpenText(c)) => local(c.path, false),
                 Some(Call::Chime(c)) => {
                     let snapshot =
                         v1::event_service_client::EventServiceClient::new(rpc.channel.clone())
@@ -311,15 +342,41 @@ mod tests {
         chrome.sessions[0].summary.as_mut().unwrap().state = "idle".into();
         assert!(!needs_you(&chrome, b"/tmp/bill"));
     }
+    // Catches a remote daemon opening or copying a file of this computer's that has
+    // the same name as its own.
+    #[test]
+    fn a_daemon_elsewhere_cannot_act_on_a_file_that_is_also_here() {
+        let file = tempfile::NamedTempFile::new().unwrap();
+        let path = file.path().as_os_str().as_encoded_bytes().to_vec();
+        for call in [
+            Call::Reveal(v1::RevealCall { path: path.clone() }),
+            Call::OpenText(v1::OpenTextCall { path: path.clone() }),
+            Call::CopyFile(v1::CopyFileCall { path }),
+        ] {
+            assert!(on_files(Machine::default().here(), call.clone()).is_some());
+            assert!(on_files(Machine::away("forge").here(), call).is_none());
+        }
+    }
+    // Catches a remote daemon being told that it may use this computer's files.
+    #[test]
+    fn a_remote_window_offers_only_itself_and_its_sound() {
+        let away = supported(&Machine::away("forge"));
+        assert!(away.contains(&"window"));
+        assert!(away.iter().all(|name| ["window", "chime"].contains(name)));
+        let here = supported(&Machine::default());
+        assert!(here.contains(&"chooseDirectory") && here.contains(&"updates"));
+        assert_eq!(here.contains(&"chime"), away.contains(&"chime"));
+    }
     #[test]
     fn local_open_keeps_non_utf8_as_one_argument_and_rejects_relative_paths() {
+        let here = Machine::default().here().unwrap();
         let path = b"/tmp/one \xff --test".to_vec();
-        let command = local(path.clone(), false).unwrap();
+        let command = local(here, path.clone(), false).unwrap();
         assert_eq!(
             command.as_std().get_args().last(),
             Some(OsString::from_vec(path).as_os_str())
         );
-        assert!(local(b"-test".to_vec(), false).is_none());
+        assert!(local(here, b"-test".to_vec(), false).is_none());
     }
 }
 

@@ -66,7 +66,7 @@ The Overview clock redraws ages each minute, or each second while a working agen
 
 Keep Wails available until each workflow has a verified replacement. These items record coverage gaps, without setting a switch date.
 
-- [ ] Qualify SSH workspaces, reconnect and host selection against [remote](../internal/remote/). GPUI remote access is untested.
+- [x] [Work on another machine](README.md#work-on-another-machine) in GPUI, with host selection and reconnect. Checked from Linux on Wayland to an Ubuntu 24.04 virtual machine: a password shared by two windows, an unknown host, a changed host key, a minute without network, a minute suspended, a daemon upgrade and the way back. **GPUI remote access has not run on macOS.** A daemon that freezes while its host stays up goes unnoticed.
 - [x] [Manage accounts in GPUI](README.md#manage-accounts). Private daemon tests use synthetic sign-in terminals. Live provider authentication remains unverified.
 - [x] [View galleries](README.md#view-a-gallery) in GPUI. The private daemon test covers navigation and reopening. Videos open externally.
 - [x] [Present slides with speaker notes](README.md#read-a-deck) in GPUI. Window tests cover the keys, edits during a talk and both windows. macOS and two monitors remain unverified.

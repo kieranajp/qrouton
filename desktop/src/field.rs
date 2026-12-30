@@ -3,7 +3,7 @@ use gpui::{
     App, Bounds, MouseButton, Pixels, Point, ShapedLine, TextAlign, TextRun, UTF16Selection,
     Window, canvas, fill, point, prelude::*, px, rgb, size,
 };
-use std::{cell::RefCell, ops::Range, rc::Rc};
+use std::{borrow::Cow, cell::RefCell, ops::Range, rc::Rc};
 use unicode_segmentation::UnicodeSegmentation;
 
 #[derive(Default)]
@@ -237,12 +237,16 @@ pub(crate) enum FieldKind {
     #[default]
     Line,
     Setting,
+    /// Shows dots, and gives its text to nothing but the caller that takes it.
+    Secret,
     Search,
     MenuSearch,
     Note,
     Name,
     Description,
 }
+
+const DOT: char = '•';
 
 impl FieldKind {
     pub fn metrics(self) -> Metrics {
@@ -268,7 +272,7 @@ impl FieldKind {
     pub fn height(self) -> f32 {
         match self {
             Self::MenuSearch => 32.,
-            Self::Setting => 30.,
+            Self::Setting | Self::Secret => 30.,
             Self::Name => 50.,
             Self::Description => 12. + self.rows() as f32 * self.metrics().1 + 10.,
             Self::Note => SEARCH_HEIGHT + self.metrics().1,
@@ -331,8 +335,40 @@ impl Field {
         let Edit { anchor, caret, .. } = self.edit;
         anchor.min(caret)..anchor.max(caret)
     }
+    /// What can be copied, which is never part of a secret.
     pub fn selected(&self) -> &str {
+        if self.secret() {
+            return "";
+        }
         &self.text()[self.selection()]
+    }
+    fn secret(&self) -> bool {
+        self.kind == FieldKind::Secret
+    }
+    /// The text as it is drawn, with one dot for each character of a secret.
+    fn shown(&self) -> Cow<'_, str> {
+        if self.secret() {
+            let count = self.text().graphemes(true).count();
+            DOT.to_string().repeat(count).into()
+        } else {
+            self.text().into()
+        }
+    }
+    fn to_shown(&self, index: usize) -> usize {
+        if self.secret() {
+            self.text()[..index].graphemes(true).count() * DOT.len_utf8()
+        } else {
+            index
+        }
+    }
+    fn from_shown(&self, index: usize) -> usize {
+        if self.secret() {
+            let mut starts = self.text().grapheme_indices(true).map(|(at, _)| at);
+            let nth = index / DOT.len_utf8();
+            starts.nth(nth).unwrap_or(self.text().len())
+        } else {
+            index
+        }
     }
     fn units(&self, r: Range<usize>) -> Range<usize> {
         let len = |i| self.text()[..i].encode_utf16().count();
@@ -344,7 +380,11 @@ impl Field {
     }
     pub fn range_text(&self, r: Range<usize>, actual: &mut Option<Range<usize>>) -> String {
         let r = self.bytes(r);
-        *actual = Some(self.units(r.clone()));
+        let units = self.units(r.clone());
+        *actual = Some(units.clone());
+        if self.secret() {
+            return DOT.to_string().repeat(units.len());
+        }
         self.text()[r].to_owned()
     }
     pub fn selected_range(&self) -> UTF16Selection {
@@ -372,7 +412,7 @@ impl Field {
             .map(|r| self.bytes(r))
             .or(self.marked.clone())
             .unwrap_or_else(|| self.selection());
-        if !self.composing() {
+        if !self.composing() && !self.secret() {
             if self.undo.len() == 100 {
                 self.undo.remove(0);
             }
@@ -470,15 +510,17 @@ impl Field {
     }
     pub fn position(&self, p: Point<Pixels>) -> usize {
         let layout = self.layout.borrow();
-        layout.press(self.text(), p).unwrap_or(self.edit.caret)
+        let at = layout.press(&self.shown(), p);
+        at.map_or(self.edit.caret, |at| self.from_shown(at))
     }
     pub(crate) fn drawn(&self) -> DrawnField {
+        let shown = |r: Range<usize>| self.to_shown(r.start)..self.to_shown(r.end);
         DrawnField {
             kind: self.kind,
-            text: self.text().to_owned(),
-            selection: self.selection(),
-            caret: self.edit.caret,
-            marked: self.marked.clone(),
+            text: self.shown().into_owned(),
+            selection: shown(self.selection()),
+            caret: self.to_shown(self.edit.caret),
+            marked: self.marked.clone().map(shown),
             layout: self.layout.clone(),
         }
     }
@@ -487,10 +529,11 @@ impl Field {
     }
     pub fn bounds(&self, range: Range<usize>) -> Option<Bounds<Pixels>> {
         let layout = self.layout.borrow();
-        if layout.text != self.text() || layout.rows.is_empty() {
+        if layout.text != self.shown() || layout.rows.is_empty() {
             return None;
         }
         let r = self.bytes(range);
+        let r = self.to_shown(r.start)..self.to_shown(r.end);
         let mut b = layout.span(r.clone(), layout.row(r.start));
         b.size.width = b.size.width.max(px(1.));
         Some(b)
@@ -539,6 +582,7 @@ impl DrawnField {
             FieldKind::Search => "search",
             FieldKind::MenuSearch => "menu-search",
             FieldKind::Note if embedded => "review-field",
+            FieldKind::Secret => "secret",
             _ => "input",
         };
         let placeholder = if embedded && self.kind == FieldKind::Note {
@@ -547,9 +591,12 @@ impl DrawnField {
             label
         };
         let (kind, text, focused) = (self.kind, self.text.clone(), input.is_some());
-        let editor = gpui::div()
-            .size_full()
-            .child(self.canvas(placeholder, input));
+        let hint = if kind == FieldKind::Secret {
+            ""
+        } else {
+            placeholder
+        };
+        let editor = gpui::div().size_full().child(self.canvas(hint, input));
         ui::field_frame(kind, id, label, text, editor, matches, focused)
     }
 

@@ -1,3 +1,5 @@
+use crate::machine::Machine;
+
 pub const USAGE: &str = "Use qrouton --desktop gpui to open the workbench.";
 pub const TITLE: &str = "Qrouton";
 pub const QUIT: &str = "Quit";
@@ -32,6 +34,13 @@ pub fn exit(code: i32) -> String {
 
 pub const NO_DASHBOARD: &str = "The workbench did not provide a session list.";
 pub const READY_ERROR: &str = "Couldn’t acknowledge this window to the launcher.";
+/// Names the machine that a repair is for, where it is not this one.
+pub fn repair(hint: String, machine: &Machine) -> String {
+    match machine.host() {
+        Some(host) => format!("{hint} Do this on {host}."),
+        None => hint,
+    }
+}
 pub const UNSUPPORTED: &str = "This version of Qrouton can’t show this tab.";
 pub const NO_DOCUMENT: &str = "The workbench did not send this document.";
 pub const SETTINGS_CLOSED: &str = "Reconnect to the workbench to open Settings.";
@@ -40,6 +49,41 @@ pub fn document_error(error: &str) -> String {
 }
 pub const BAD_LAUNCHER: &str = "Couldn’t verify the local Qrouton launcher or endpoint.";
 pub const NO_DAEMON: &str = "No workbench found. Start qrouton --desktop gpui and retry.";
+pub const ELSEWHERE: &str = "These files are on another machine.";
+pub const VIDEO_ELSEWHERE: &str =
+    "This video is on another machine. Copy its path to open it there.";
+/// The launcher prints what follows this in place of its own reason.
+pub const LAUNCH_FAILED: &str = "failed: ";
+pub const LINK_ENDED: &str = "The process that held the connection ended without saying why.";
+pub const REOPEN: &str = "qrouton changed on this computer while the window was open. Close the window and open it again.";
+/// Puts ssh's own words, unchanged, under what they mean for the window.
+pub fn link_down(host: &str, again: bool, text: &str) -> String {
+    let state = if again {
+        format!("Lost the connection to {host}. Trying again.")
+    } else {
+        format!("Not connected to {host}.")
+    };
+    if text.is_empty() {
+        state
+    } else {
+        format!("{state}\n\n{text}")
+    }
+}
+pub const LAUNCH_ENDED: &str = "qrouton ended without saying why.";
+pub fn connecting(host: Option<&str>) -> String {
+    host.map_or_else(
+        || CONNECTING.into(),
+        |host| format!("Connecting to {host}…"),
+    )
+}
+pub fn showing(host: &str) -> String {
+    format!("This window shows {host}")
+}
+pub fn link_there(host: &str) -> String {
+    format!("That link is on {host}")
+}
+pub const LINK_COPIED: &str =
+    "Copied the command that brings it here. Run it, then copy the link into your browser.";
 pub const REPLACED: &str =
     "The workbench restarted. Choose a session to reconnect. Pending input was discarded.";
 pub const RESIZE_FAILED: &str = "Couldn’t resize the terminal.";
@@ -147,6 +191,7 @@ pub const DISCARD_ANSWERS: &str = "Discard all unsaved answers?";
 pub const DISCARD_ANSWERS_DETAIL: &str = "Includes other sessions’ drafts.";
 pub const DISCARD_QUIT: &str = "Discard and quit";
 pub const DISCARD_CLOSE: &str = "Discard and close";
+pub const DISCARD_SWITCH: &str = "Discard and switch";
 pub const CONFIRM_SEND: &str = "Send and press Enter?";
 pub const TAKE_AND_SEND_DETAIL: &str = "This takes control of the provider terminal and submits any unfinished input. Clear any terminal draft first.";
 pub const SEND_DETAIL: &str = "This submits any unfinished input. Clear any terminal draft first.";
@@ -285,14 +330,119 @@ pub fn from_base(base: &str) -> String {
 
 pub const GUIDED: &str = "Guided";
 pub const OPEN_ENDED: &str = "Open-ended";
+pub(crate) mod machines {
+    pub const NAME: &str = "Machines";
+    pub const INTRO: &str = "Work with the sessions on another computer, over ssh. Connecting swaps this window for one that shows that machine.";
+    pub const HERE: &str = "This computer";
+    pub const THIS_WINDOW: &str = "This window";
+    pub const CONNECT: &str = "Connect";
+    pub const ANOTHER: &str = "Another machine";
+    /// The hint, and where the command is in it.
+    pub fn another_hint() -> (String, std::ops::Range<usize>) {
+        const BEFORE: &str = "Any name ssh accepts. Run ";
+        (
+            format!("{BEFORE}{POSSESS} there first."),
+            BEFORE.len()..BEFORE.len() + POSSESS.len(),
+        )
+    }
+    pub const EXAMPLE: &str = "forge";
+    pub const ANSWER: &str = "Answer";
+    pub const CONTINUE: &str = "Continue";
+    pub const NOT_KEPT: &str = "This goes straight to ssh. qrouton doesn’t keep it.";
+    pub const RUN_THERE: &str = "Run this there, then try again.";
+    pub const POSSESS: &str = "qrouton possess";
+    pub const MENU: &str = "Machines…";
+    pub const USE_HERE: &str = "Use this computer";
+    pub const TRY_NOW: &str = "Try now";
+    pub const NEEDS_ANSWER: &str = "ssh needs an answer";
+    pub const TRYING: &str = "Trying again.";
+    pub const STOPPED: &str =
+        "qrouton has stopped trying, because servers block an address that keeps failing.";
+    pub const UPGRADE_LOWER: &str =
+        "The two can’t talk to each other. Upgrade the one with the lower number.";
+    pub const UPGRADE_OLDER: &str = "The two can’t talk to each other. Upgrade the older one.";
+    pub const NO_WINDOW: &str = "Couldn’t open a window on this computer";
+    pub const FINISH_SESSION: &str = "Finish or close New session before you change machine.";
+    pub const ALREADY_OPENING: &str = "Another window is already opening.";
+    pub const STOPPED_ASKING: &str =
+        "The change of machine stopped while Settings had a question. Connect again.";
+    pub const ANSWER_FIRST: &str = "Answer the question in this window before you change machine.";
+    pub const DISCARD_SESSION: &str = "Discard the unfinished new session?";
+    pub const DISCARD_SESSION_DETAIL: &str = "It can’t be finished until the connection is back.";
+    pub const SAVING: &str = "Settings is still saving. Connect again when it has finished.";
+    pub fn connect_to(name: &str) -> String {
+        format!("Connect to {name}")
+    }
+    pub fn forget(host: &str) -> String {
+        format!("Forget {host}")
+    }
+    pub fn settings_of(host: &str) -> String {
+        format!("These are {host}’s settings")
+    }
+    pub fn first_time(host: &str) -> String {
+        format!(
+            "This computer hasn’t connected to {host} before. Trust it only if the fingerprint is the one you expect."
+        )
+    }
+    pub fn trust(host: &str) -> String {
+        format!("Trust {host}")
+    }
+    pub fn opened(host: Option<&str>) -> String {
+        let whose = host.map_or_else(|| "this computer’s".into(), |host| format!("{host}’s"));
+        format!("Open. This window closes and {whose} takes its place.")
+    }
+    pub fn lost(host: &str) -> String {
+        format!("Lost the connection to {host}")
+    }
+    pub fn unreachable(host: &str) -> String {
+        format!("Couldn’t reach {host}")
+    }
+    pub fn refused(host: &str) -> String {
+        format!("{host} turned down the sign-in")
+    }
+    pub fn host_key(host: &str) -> String {
+        format!("ssh couldn’t confirm that this is {host}")
+    }
+    pub fn not_running(host: &str) -> String {
+        format!("qrouton isn’t running on {host}")
+    }
+    pub fn not_found(host: &str) -> String {
+        format!("Couldn’t find qrouton on {host}")
+    }
+    pub fn version(host: &str) -> String {
+        format!("{host} has a different version")
+    }
+    pub fn no_window(host: &str) -> String {
+        format!("Couldn’t open a window on {host}")
+    }
+    pub fn not_connected(host: &str) -> String {
+        format!("Couldn’t connect to {host}")
+    }
+    pub fn out_of_reach(host: &str) -> String {
+        format!("{host} is out of reach")
+    }
+    pub fn connecting_to(host: &str) -> String {
+        format!("Connecting to {host}")
+    }
+    pub fn agents_work(host: &str) -> String {
+        format!("Agents on {host} keep working.")
+    }
+    /// The two builds in a column of their own.
+    pub fn builds(host: &str, theirs: &str, ours: &str) -> String {
+        const HERE: &str = "this computer";
+        let width = HERE.len().max(host.chars().count());
+        format!("{host:width$}  {theirs}\n{HERE:width$}  {ours}")
+    }
+}
 pub(crate) mod prefs {
     pub const CHOOSE_SESSIONS: &str = "Choose sessions";
     pub const LEAVE: &str = "Leave them";
-    pub const PAGE_NAMES: [&str; 5] = [
+    pub const PAGE_NAMES: [&str; 6] = [
         "General",
         "Agents",
         "Connections",
         "Folders and search",
+        super::machines::NAME,
         "Stickers",
     ];
     pub const ATTENTION: &str = "Needs attention";
@@ -359,6 +509,7 @@ pub(crate) mod prefs {
     pub const SIGNING_IN: &str = "Signing in…";
     pub const PROFILE_LOCKED: &str = "The ID and folder stay the same when you rename a profile.";
     pub const NAME_ERROR: &str = "Enter a name that contains letters or numbers.";
+    pub const PROFILE_FOLDER: &str = "Another folder on that machine";
     pub const FOLDER_ERROR: &str = "Couldn’t open this folder. Choose a different one.";
     pub const PROFILE_UNCERTAIN: &str =
         "Couldn’t confirm the change. Check the profiles before trying again.";
@@ -419,15 +570,23 @@ pub(crate) mod prefs {
     pub fn github_repair(
         status: &qrouton_rpc::v1::GitHubStatus,
         source: &str,
+        machine: &super::Machine,
     ) -> (String, String, Option<&'static str>) {
-        match (status.check.as_str(),status.state.as_str()){
+        let here = machine.here().is_some();
+        let (title, hint, command) = match (status.check.as_str(),status.state.as_str()){
             ("rejected","cli")=>("GitHub rejected the CLI token".into(),"Refresh your sign-in in a terminal.".into(),Some("gh auth refresh")),
             ("rejected",_) =>(format!("GitHub rejected the token from {source}"),format!("Update {source} and restart qrouton, or sign in with the GitHub CLI."),Some("gh auth login")),
             ("unreachable",_)=>("Couldn’t reach GitHub".into(),format!("Check your connection to verify the token from {source}."),None),
-            (_,"missing")=>("The GitHub CLI isn’t installed".into(),"Install it, then run gh auth login in a terminal.".into(),Some(if cfg!(target_os="macos"){"brew install gh"}else{"https://cli.github.com/"})),
+            (_,"missing")=>("The GitHub CLI isn’t installed".into(),"Install it, then run gh auth login in a terminal.".into(),Some(if here && cfg!(target_os="macos"){"brew install gh"}else{"https://cli.github.com/"})),
             (_,"signed-out")=>("The GitHub CLI isn’t signed in".into(),"Sign in once in a terminal and qrouton uses the same account. The repository picker can’t list anything until then.".into(),Some("gh auth login")),
             _=>("Couldn’t check GitHub".into(),status.check.clone(),None)
-        }
+        };
+        let hint = if command.is_some() {
+            super::repair(hint, machine)
+        } else {
+            hint
+        };
+        (title, hint, command)
     }
     pub const ADD: &str = "Add";
     pub const OWNER_ERROR: &str = "Enter one new organisation or account name.";
@@ -466,11 +625,15 @@ pub(crate) mod prefs {
     pub const READY_HINT: &str = "Searches all your thoughts folders.";
     pub const ABSENT: &str = "Ollama isn’t installed";
     pub const ABSENT_HINT: &str = "Search matches exact words until you install and open it.";
-    pub const OLLAMA_INSTALL: &str = if cfg!(target_os = "macos") {
-        "brew install ollama"
-    } else {
-        "https://ollama.com/download/linux"
-    };
+    pub const fn ollama_install(here: bool) -> &'static str {
+        if !here {
+            "https://ollama.com/download"
+        } else if cfg!(target_os = "macos") {
+            "brew install ollama"
+        } else {
+            "https://ollama.com/download/linux"
+        }
+    }
     pub const STOPPED: &str = "Ollama isn’t running";
     pub const STOPPED_HINT: &str = "Search matches exact words until you open the app or run this.";
     pub const MISSING_MODEL: &str = "Search model isn’t installed";
@@ -493,6 +656,7 @@ pub(crate) mod prefs {
 pub mod slides {
     pub const NAME: &str = "Slides";
     pub const VIDEO: &str = "Videos open outside qrouton";
+    pub const VIDEO_THERE: &str = "The video is on another machine, so it can’t play here.";
     pub const PLAY: &str = "Open in your video player";
     pub const FOREIGN: &str = "This can’t be shown on a slide.";
     pub const LOADING: &str = "Loading…";
@@ -535,4 +699,16 @@ pub mod slides {
     pub fn no_notes(reason: impl std::fmt::Display) -> String {
         format!("Couldn’t open speaker notes. {reason}")
     }
+}
+
+// Catches a repair followed on this computer when it is the host that needs it.
+#[test]
+fn a_repair_in_a_remote_window_names_its_host() {
+    let status = qrouton_rpc::v1::GitHubStatus {
+        state: "signed-out".into(),
+        ..Default::default()
+    };
+    let hint = |machine: Machine| prefs::github_repair(&status, prefs::CLI, &machine).1;
+    assert!(hint(Machine::away("forge")).ends_with("Do this on forge."));
+    assert!(!hint(Machine::default()).contains("Do this on"));
 }

@@ -3,6 +3,7 @@ package launch
 import (
 	"context"
 	"errors"
+	"fmt"
 	"net"
 	"os"
 	"path/filepath"
@@ -443,5 +444,17 @@ func TestDetachDesktopEndsTheWindowAndItsChildWhenCancelled(t *testing.T) {
 				t.Fatalf("process %d outlived the cancel", pid)
 			}
 		}
+	}
+}
+
+// Catches a GPUI window whose reason for failing reads as success. No generated
+// code is shared by the two languages.
+func TestGPUIMarksAFailureAsTheLauncherReadsIt(t *testing.T) {
+	source, err := os.ReadFile("../../desktop/src/strings.rs")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := fmt.Sprintf("LAUNCH_FAILED: &str = %q;", windowFailed); !strings.Contains(string(source), want) {
+		t.Fatalf("the GPUI strings have no %s", want)
 	}
 }

@@ -5,6 +5,7 @@ pub use crate::text_input::Input;
 pub(crate) use placement::Placement;
 
 use crate::{
+    machine::Here,
     session::{Mode, Rpc, State},
     theme::*,
     ui::{Button, Control},
@@ -59,13 +60,17 @@ pub(crate) fn orgs(value: &str) -> Vec<String> {
         .collect()
 }
 
-pub(crate) fn folder(field: &Entity<Input>) -> Div {
+pub(crate) fn folder(here: Option<Here>, field: &Entity<Input>) -> Div {
     row()
         .flex_none()
         .child(field.clone())
-        .child(choose_folder(field, strings::prefs::CHOOSE))
+        .children(here.map(|here| choose_folder(here, field, strings::prefs::CHOOSE)))
 }
-pub(crate) fn prompt_folder(cx: &App) -> impl Future<Output = Result<Option<String>, ()>> + use<> {
+/// Shows this computer's folders, so it is no use for a daemon elsewhere.
+pub(crate) fn prompt_folder(
+    _: Here,
+    cx: &App,
+) -> impl Future<Output = Result<Option<String>, ()>> + use<> {
     let result = cx.prompt_for_paths(PathPromptOptions {
         files: false,
         directories: true,
@@ -84,11 +89,15 @@ pub(crate) fn prompt_folder(cx: &App) -> impl Future<Output = Result<Option<Stri
         }
     }
 }
-pub(crate) fn choose_folder(field: &Entity<Input>, label: &'static str) -> crate::ui::Action {
+pub(crate) fn choose_folder(
+    here: Here,
+    field: &Entity<Input>,
+    label: &'static str,
+) -> crate::ui::Action {
     let target = field.downgrade();
     Control::button(("folder", field.entity_id()), label, Button::Neutral).on_activate(
         move |_, _, cx| {
-            let result = prompt_folder(cx);
+            let result = prompt_folder(here, cx);
             let target = target.clone();
             cx.spawn(async move |cx| {
                 let selected = match result.await {
@@ -389,7 +398,7 @@ impl Setup {
             }
             3 => options
                 .child(strings::SESSIONS_FOLDER)
-                .child(folder(&self.root)),
+                .child(folder(self.rpc.machine.here(), &self.root)),
             4 => {
                 let label = match self.agents.as_deref() {
                     None => "Checking coding agents…".to_owned(),
@@ -408,7 +417,7 @@ impl Setup {
             }
             5 => options
                 .child(strings::THOUGHTS_FOLDER)
-                .child(folder(&self.thoughts))
+                .child(folder(self.rpc.machine.here(), &self.thoughts))
                 .when(!self.derived.is_empty(), |d| {
                     d.child(small().child(format!("Leave empty to use {}", self.derived)))
                 })

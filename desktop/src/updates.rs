@@ -7,18 +7,26 @@ use crate::{
     window::Workbench,
 };
 use gpui::{Context, Div, FontWeight, Role, Stateful, div, prelude::*, rgb};
+use qrouton_rpc::v1;
 
 impl View {
+    /// The release that is out for this computer. A daemon elsewhere speaks of its own
+    /// host, where nothing pressed here could install it.
+    pub(crate) fn release(&self) -> Option<&v1::Release> {
+        self.machine.here()?;
+        self.update.release.as_ref()
+    }
+
     /// What installs the release that is out. The daemon names one only on macOS.
     pub(crate) fn update_command(&self) -> Option<&str> {
-        let release = self.update.release.as_ref()?;
+        let release = self.release()?;
         (!release.command.is_empty()).then_some(release.command.as_str())
     }
 }
 
 impl Workbench {
     pub(crate) fn update_control(&self, wide: bool, cx: &mut Context<Self>) -> Option<Action> {
-        let release = self.view.update.release.as_ref()?;
+        let release = self.view.release()?;
         let opens_page = self.view.update_command().is_none();
         let key = Control::update(strings::update_to(&release.version), opens_page, wide);
         Some(if opens_page {
@@ -33,8 +41,7 @@ impl Workbench {
 
     pub(crate) fn update_panel(&self, cx: &mut Context<Self>) -> Option<Stateful<Div>> {
         let command = self.view.update_command()?;
-        let update = &self.view.update;
-        let version = &update.release.as_ref()?.version;
+        let version = &self.view.release()?.version;
         let copied = matches!(self.copied, Some((Copied::Update, _)));
         let copy = Control::feedback("copy-update", strings::COPY, strings::COPIED, copied)
             .size(KeySize::Small);
@@ -52,7 +59,7 @@ impl Workbench {
             .child(
                 div()
                     .mt(units(3.))
-                    .child(strings::update_command(&update.running)),
+                    .child(strings::update_command(&self.view.update.running)),
             )
             .child(
                 row()
