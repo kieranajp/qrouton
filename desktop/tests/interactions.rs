@@ -588,6 +588,12 @@ fn accessible<'a>(tree: &'a serde_json::Value, role: &str, label: &str) -> &'a s
         .unwrap_or_else(|| panic!("missing {role} {label} in {tree}"))
 }
 
+/// The test opener keeps the last address, so a check that repeats one needs it replaced.
+const UNOPENED: &str = "about:blank";
+fn forget_opened(cx: &mut VisualTestContext) {
+    cx.update(|_, cx| cx.open_url(UNOPENED));
+}
+
 fn focused(cx: &mut VisualTestContext) -> String {
     let t = tree(cx);
     t["nodes"][t["gpui_focus"].as_str().expect("focus")]["aria"]["label"]
@@ -2015,42 +2021,28 @@ fn brief_preserves_link_labels_and_rejects_a_release_over_rewritten_content(
     let first = point(bounds.left() + inset, bounds.top() + inset);
     let p = point(first.x, bounds.bottom() - inset);
     cx.simulate_click(p, Default::default());
-    assert_eq!(
-        cx.read_from_clipboard().unwrap().text().as_deref(),
-        Some("https://two.example")
-    );
+    assert_eq!(cx.opened_url().as_deref(), Some("https://two.example"));
+    forget_opened(cx);
     cx.simulate_mouse_down(p, MouseButton::Left, Default::default());
     show("https://changed.example");
     cx.run_until_parked();
     tree(cx);
     cx.simulate_mouse_up(p, MouseButton::Left, Default::default());
-    assert_eq!(
-        cx.read_from_clipboard().unwrap().text().as_deref(),
-        Some("https://two.example")
-    );
+    assert_eq!(cx.opened_url().as_deref(), Some(UNOPENED));
     cx.simulate_mouse_down(p, MouseButton::Right, Default::default());
     cx.simulate_mouse_up(p, MouseButton::Right, Default::default());
     accessible(&tree(cx), "MenuItem", "Copy link");
     cx.simulate_keystrokes("escape");
-    assert_eq!(
-        cx.read_from_clipboard().unwrap().text().as_deref(),
-        Some("https://two.example")
-    );
+    assert_eq!(cx.opened_url().as_deref(), Some(UNOPENED));
     cx.simulate_mouse_down(first, MouseButton::Left, Default::default());
     cx.simulate_mouse_up(p, MouseButton::Left, Default::default());
-    assert_eq!(
-        cx.read_from_clipboard().unwrap().text().as_deref(),
-        Some("https://two.example")
-    );
+    assert_eq!(cx.opened_url().as_deref(), Some(UNOPENED));
     let outside = cx.debug_bounds("brief-line-0").unwrap().center();
     cx.simulate_mouse_down(p, MouseButton::Left, Default::default());
     cx.simulate_mouse_up(outside, MouseButton::Left, Default::default());
     cx.simulate_mouse_down(outside, MouseButton::Left, Default::default());
     cx.simulate_mouse_up(p, MouseButton::Left, Default::default());
-    assert_eq!(
-        cx.read_from_clipboard().unwrap().text().as_deref(),
-        Some("https://two.example")
-    );
+    assert_eq!(cx.opened_url().as_deref(), Some(UNOPENED));
     show("../notes.md");
     sender.send_modify(|v| {
         v.chrome.documents.push(qrouton_rpc::v1::SessionDocument {
@@ -2077,10 +2069,7 @@ fn brief_preserves_link_labels_and_rejects_a_release_over_rewritten_content(
     cx.run_until_parked();
     tree(cx);
     cx.simulate_mouse_up(p, MouseButton::Left, Default::default());
-    assert_eq!(
-        cx.read_from_clipboard().unwrap().text().as_deref(),
-        Some("https://two.example")
-    );
+    assert_eq!(cx.opened_url().as_deref(), Some(UNOPENED));
 
     cx.simulate_mouse_down(first, MouseButton::Right, Default::default());
     cx.simulate_mouse_up(first, MouseButton::Right, Default::default());
@@ -2131,10 +2120,6 @@ fn a_remote_window_names_its_host_and_never_opens_a_localhost_link(cx: &mut Test
         cx.run_until_parked();
         tree(cx);
     };
-    let at = link(cx);
-    cx.simulate_click(at, Default::default());
-    assert_eq!(copied(cx), LOCAL);
-
     show(Machine::away("forge"), LOCAL);
     cx.run_until_parked();
     tree(cx);
@@ -2167,6 +2152,10 @@ fn a_remote_window_names_its_host_and_never_opens_a_localhost_link(cx: &mut Test
     show(Machine::default(), LOCAL);
     cx.run_until_parked();
     tree(cx);
+    let at = link(cx);
+    cx.simulate_click(at, Default::default());
+    assert_eq!(cx.opened_url().as_deref(), Some(LOCAL));
+    forget_opened(cx);
     open(cx);
     assert_eq!(cx.opened_url().as_deref(), Some(LOCAL));
 
@@ -2962,10 +2951,7 @@ fn audit_finding_values_render_markdown_and_keep_review_actions(cx: &mut TestApp
         point(line.left() + px(8.), line.center().y),
         Default::default(),
     );
-    assert_eq!(
-        cx.read_from_clipboard().unwrap().text().as_deref(),
-        Some(url)
-    );
+    assert_eq!(cx.opened_url().as_deref(), Some(url));
     click(cx, "location-0");
     assert_eq!(
         cx.read_from_clipboard().unwrap().text().as_deref(),
@@ -3834,10 +3820,7 @@ fn find_and_copy_linked_table_code_after_comparison_resize(cx: &mut TestAppConte
         Some("α\\|β` | [`link")
     );
     click(cx, "inline-25");
-    assert_eq!(
-        cx.read_from_clipboard().unwrap().text().as_deref(),
-        Some("https://example.test")
-    );
+    assert_eq!(cx.opened_url().as_deref(), Some("https://example.test"));
 }
 
 fn show_structured(sender: &Views, cx: &mut VisualTestContext, kind: &str, text: &str) {
@@ -4643,22 +4626,13 @@ fn brief_preview_clips_link_hits_within_a_single_overflowing_paragraph(cx: &mut 
     let visible = gpui::point(bounds.left() + inset, bounds.top() + inset);
     let hidden = gpui::point(visible.x, bounds.bottom() - inset);
     cx.simulate_click(visible, Default::default());
-    assert_eq!(
-        cx.read_from_clipboard().unwrap().text().as_deref(),
-        Some("https://visible.example")
-    );
+    assert_eq!(cx.opened_url().as_deref(), Some("https://visible.example"));
     cx.simulate_click(hidden, Default::default());
-    assert_eq!(
-        cx.read_from_clipboard().unwrap().text().as_deref(),
-        Some("https://visible.example")
-    );
+    assert_eq!(cx.opened_url().as_deref(), Some("https://visible.example"));
     click(cx, "brief-preview");
     tree(cx);
     cx.simulate_click(hidden, Default::default());
-    assert_eq!(
-        cx.read_from_clipboard().unwrap().text().as_deref(),
-        Some("https://hidden.example")
-    );
+    assert_eq!(cx.opened_url().as_deref(), Some("https://hidden.example"));
 }
 
 #[gpui::test]
@@ -6152,6 +6126,98 @@ fn closing_a_brief_link_menu_returns_focus_to_the_control_that_had_it(cx: &mut T
     accessible(&tree(cx), "MenuItem", "Copy link");
     cx.simulate_keystrokes("escape");
     assert_eq!(focused(cx), "Session brief");
+}
+
+// Catches a click that opens a page and then sends typing somewhere else.
+#[gpui::test]
+fn a_web_link_opens_and_leaves_the_typing_target(cx: &mut TestAppContext) {
+    let (root, sender, cx) = setup(cx);
+    cx.simulate_accessibility_activation();
+    sender.send_modify(|v| {
+        let doc = Arc::make_mut(v.documents.get_mut("plan").unwrap());
+        doc.source = "plan.md".into();
+        doc.text = "[`A link`](https://one.example)".into();
+        v.chrome.session_brief = Some(qrouton_rpc::v1::SessionBrief {
+            text: "[`A link`](https://two.example)".into(),
+            ..Default::default()
+        });
+    });
+    cx.run_until_parked();
+    let press = |cx: &mut VisualTestContext, url| {
+        assert_eq!(
+            accessible(&tree(cx), "Paragraph", "A link")["description"],
+            format!("Open link · {url}")
+        );
+        forget_opened(cx);
+        click(cx, "inline-2");
+        assert_eq!(cx.opened_url().as_deref(), Some(url));
+    };
+    let origin = root.read_with(cx, |w, _| w.address());
+    assert!(matches!(origin.destination, Destination::Terminal(_)));
+    press(cx, "https://one.example");
+    assert_eq!(root.read_with(cx, |w, _| w.address()), origin);
+    cx.simulate_keystrokes("f6");
+    tab_to(cx, "Copy path");
+    press(cx, "https://one.example");
+    assert_eq!(focused(cx), "Copy path");
+
+    show_overview(&sender, cx);
+    cx.simulate_keystrokes("f6");
+    tab_to(cx, "Session brief");
+    press(cx, "https://two.example");
+    assert_eq!(focused(cx), "Session brief");
+    assert_eq!(root.read_with(cx, |w, _| w.address()), origin);
+}
+
+// Catches a scheme that could run something, and a web address refused for its capitals.
+#[gpui::test]
+fn an_unsafe_link_never_opens(cx: &mut TestAppContext) {
+    let (_, sender, cx) = setup(cx);
+    cx.simulate_accessibility_activation();
+    show_overview(&sender, cx);
+    let show = |url: &str, cx: &mut VisualTestContext| {
+        sender.send_modify(|v| {
+            v.chrome.session_brief = Some(qrouton_rpc::v1::SessionBrief {
+                text: format!("[A link](<{url}>)"),
+                ..Default::default()
+            })
+        });
+        cx.run_until_parked();
+        tree(cx);
+        let line = cx.debug_bounds("brief-line-0").unwrap();
+        gpui::point(line.left() + gpui::px(8.), line.center().y)
+    };
+    for url in [
+        "file:///etc/passwd",
+        "FILE:///etc/passwd",
+        "javascript:alert(1)",
+        "javascript://example.com/%0aalert(1)",
+        "vscode://open",
+        "https:one.example",
+        "https://",
+        "https://one.example/a b",
+        "https://one.example/&#10;b",
+        "https://one.example/&#27;b",
+    ] {
+        let at = show(url, cx);
+        cx.simulate_click(at, Default::default());
+        assert_eq!(cx.opened_url(), None, "{url:?}");
+        let copied = cx.read_from_clipboard().and_then(|item| item.text());
+        let written = url.replace("&#10;", "\n").replace("&#27;", "\u{1b}");
+        assert_eq!(copied, Some(written), "{url:?}");
+        cx.simulate_mouse_down(at, gpui::MouseButton::Right, Default::default());
+        cx.simulate_mouse_up(at, gpui::MouseButton::Right, Default::default());
+        assert_eq!(
+            accessible(&tree(cx), "MenuItem", "Open link")["description"],
+            qrouton_gpui::strings::UNAVAILABLE
+        );
+        click(cx, "open-link");
+        assert_eq!(cx.opened_url(), None, "{url:?}");
+        cx.simulate_keystrokes("escape");
+    }
+    let at = show("HTTPS://One.example/a", cx);
+    cx.simulate_click(at, Default::default());
+    assert_eq!(cx.opened_url().as_deref(), Some("HTTPS://One.example/a"));
 }
 
 // A pane left with the old selection would have every press refused as stale.

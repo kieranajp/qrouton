@@ -167,8 +167,9 @@ In a document, drag to select text and use Ctrl+C or ⌘C for the original
 Markdown. Choose **Copy document** in the document’s context menu for the
 entire source. The button beside the path copies the full path. **Copy** inside a
 code block copies just its contents. Links to listed documents open in
-the workbench. Other links copy their address. In **Files**, Find opens
-the file containing the current match. Collapse files to scan the change
+the workbench. Web links open in your browser and leave the keyboard where
+it was. Hover over one to see its full address. Other links copy their
+address. In **Files**, Find opens the file containing the current match. Collapse files to scan the change
 counts. Copying the whole patch still includes the folded lines.
 
 ## View a gallery

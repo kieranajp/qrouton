@@ -111,6 +111,8 @@ pub struct Workbench {
     pub(crate) gallery: gpui::Entity<Gallery>,
     pub(crate) slides: gpui::Entity<crate::slides::Slides>,
     pub(crate) keyboard: Keyboard,
+    /// What had the keyboard and the focus before the last press on a document's text.
+    pub(crate) before_press: Option<(Keyboard, Option<FocusHandle>)>,
     /// The document has the keyboard because of a note, so losing it must not reach a terminal.
     pub(crate) writing: bool,
     /// The document kept beside whichever one is selected.
@@ -299,6 +301,7 @@ impl Workbench {
             gallery,
             slides,
             keyboard: Default::default(),
+            before_press: None,
             writing: false,
             companion: None,
             wide: false,

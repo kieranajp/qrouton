@@ -252,6 +252,24 @@ impl Popup {
     }
 }
 
+/// Whether an address may open in the browser.
+pub(crate) fn web_address(url: &str) -> bool {
+    !url.contains(|c: char| c.is_whitespace() || c.is_control())
+        && url.split_once("://").is_some_and(|(scheme, _)| {
+            ["http", "https"]
+                .iter()
+                .any(|s| scheme.eq_ignore_ascii_case(s))
+        })
+        && url::Url::parse(url).is_ok()
+}
+
+/// Every address opens through here.
+pub(crate) fn browse(url: &str, cx: &App) {
+    if web_address(url) {
+        cx.open_url(url)
+    }
+}
+
 /// More tab stops than any window draws, so a search for one always ends.
 const TAB_STOPS: usize = 4096;
 const CLAUDE: &str = "claude";
@@ -728,10 +746,7 @@ impl Workbench {
                             .any(|doc| &doc.path == path)
             }
             Open(path) => view.has_document(path),
-            OpenLink(page, url) => {
-                self.shows_page(page, cx)
-                    && (url.starts_with("https://") || url.starts_with("http://"))
-            }
+            OpenLink(page, url) => self.shows_page(page, cx) && web_address(url),
             ReviewReport => self.report_label().is_some(),
             Update | CopyUpdate => view.update_command().is_some(),
             ReleasePage => view
@@ -902,6 +917,30 @@ impl Workbench {
             self.leave_document(cx);
             self.keyboard = Keyboard::Document(id.to_owned());
         }
+    }
+    /// Undoes what the press on a link in document `id` did to the keyboard.
+    pub(crate) fn return_keyboard(
+        &mut self,
+        id: &str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some((keyboard, focus)) = self.before_press.take() else {
+            return;
+        };
+        if self.keyboard.document() != Some(id)
+            || keyboard
+                .document()
+                .is_some_and(|id| !self.visible_document(id))
+        {
+            return;
+        }
+        self.keyboard = keyboard;
+        if let Some(control) = focus.filter(|handle| handle != &self.focus) {
+            self.navigating = true;
+            control.focus(window, cx);
+        }
+        cx.notify();
     }
     fn review_action(
         &mut self,
@@ -1078,7 +1117,7 @@ impl Workbench {
             }
             Session(slug, op) => self.session_operation(slug, op, window, cx),
             Refresh => self.refresh_dashboard(cx),
-            PullRequest(url) => cx.open_url(&url),
+            PullRequest(url) => browse(&url, cx),
             Todos(slug) => {
                 self.todo_session = Some(slug.clone());
                 self.choose(slug, cx);
@@ -1149,7 +1188,7 @@ impl Workbench {
                     self.close_popup(window, cx);
                 }
                 if let Some(release) = self.view.release() {
-                    cx.open_url(&release.url);
+                    browse(&release.url, cx);
                 }
             }
             Documents => {
@@ -1191,9 +1230,11 @@ impl Workbench {
                 cx,
             ),
             OpenLink(_, url) => {
-                self.close_popup(window, cx);
+                if self.popup.is_some() {
+                    self.close_popup(window, cx);
+                }
                 match self.view.machine.reach(&url) {
-                    Reach::Anywhere => cx.open_url(&url),
+                    Reach::Anywhere => browse(&url, cx),
                     Reach::There(port) => self.copy_forward(port, cx),
                     Reach::Unreadable => (),
                 }

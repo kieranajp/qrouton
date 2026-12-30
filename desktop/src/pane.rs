@@ -2,7 +2,6 @@ use crate::{
     commands::{Intent, Layer, Popup},
     document::Op,
     field::Editor,
-    machine::Reach,
     markdown::Page,
     session::{Action, View},
     ui::{self, Control, TabIcon},
@@ -283,20 +282,14 @@ impl Workbench {
                     && *stamp == Stamp::new(&self.view)
                     && self.shows_page(page, cx)
                 {
-                    // A press copies an address, which would be no use for one that is
-                    // only good on the host.
-                    let intent = match intent {
-                        Intent::CopyAddress(page, url)
-                            if matches!(self.view.machine.reach(url), Reach::There(_)) =>
-                        {
-                            Intent::OpenLink(page.clone(), url.clone())
-                        }
-                        other => other.clone(),
-                    };
-                    self.run(intent, window, cx);
+                    self.run(intent.clone(), window, cx);
+                    if let (Page::Document(id, _), Intent::OpenLink(..)) = (page, intent) {
+                        self.return_keyboard(id, window, cx);
+                    }
                 }
             }
             Event::Select { stamp, id, gesture } => {
+                let before = (self.keyboard.clone(), window.focused(cx));
                 self.focus.focus(window, cx);
                 if self.composing()
                     || !self.visible_document(id)
@@ -307,9 +300,12 @@ impl Workbench {
                 self.dismiss(cx);
                 self.read_document(id, cx);
                 match gesture {
-                    Gesture::Drag(edge) => self.reader.update(cx, |pane, cx| {
-                        pane.change(cx, |ws| ws.begin_drag(id, edge.clone()))
-                    }),
+                    Gesture::Drag(edge) => {
+                        self.before_press = Some(before);
+                        self.reader.update(cx, |pane, cx| {
+                            pane.change(cx, |ws| ws.begin_drag(id, edge.clone()))
+                        })
+                    }
                     Gesture::Menu(at) => self.edit_menu(*at, cx),
                 }
             }

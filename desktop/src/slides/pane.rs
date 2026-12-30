@@ -345,6 +345,7 @@ impl Slides {
                 let (sink, stamp, target) =
                     (controls.sink.clone(), controls.stamp.clone(), page.clone());
                 let menu = (sink.clone(), stamp.clone(), page.clone(), url.clone());
+                let web = matches!(intent, Intent::OpenLink(..));
                 at.over(width)
                     .id(format!("slide-link-{i}-{url}"))
                     .debug_selector(move || format!("slide-link-{i}"))
@@ -359,6 +360,10 @@ impl Slides {
                             intent: intent.clone(),
                         };
                         sink(link, window, cx);
+                    })
+                    .when(web, |d| {
+                        // Opening a page leaves focus where it was.
+                        d.on_mouse_down(MouseButton::Left, |_, window, _| window.prevent_default())
                     })
                     .on_mouse_down(MouseButton::Right, move |e, window, cx| {
                         // Keeps focus in place until the menu has recorded where to return it.

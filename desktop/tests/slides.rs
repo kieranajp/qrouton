@@ -277,6 +277,20 @@ fn a_link_on_a_slide_copies_its_address(cx: &mut TestAppContext) {
     assert_eq!(copied.as_deref(), Some("plan.md"));
 }
 
+// Catches a slide that copies a web address, or a click on one that takes the keyboard.
+#[gpui::test]
+fn a_web_link_on_a_slide_opens(cx: &mut TestAppContext) {
+    let (f, cx) = setup(cx);
+    f.deck(cx, |doc| {
+        doc.text = "---\nmarp: true\n---\n\n[site](https://one.example)\n".into()
+    });
+    let origin = f.root.read_with(cx, |w, _| w.address());
+    f.click(cx, "slide-link-0");
+    assert_eq!(cx.opened_url().as_deref(), Some("https://one.example"));
+    assert!(cx.read_from_clipboard().is_none());
+    assert_eq!(f.root.read_with(cx, |w, _| w.address()), origin);
+}
+
 #[gpui::test]
 fn an_unrelated_snapshot_leaves_the_slides_cached(cx: &mut TestAppContext) {
     let (f, cx) = setup(cx);

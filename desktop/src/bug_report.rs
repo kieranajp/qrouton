@@ -422,7 +422,7 @@ impl Dialog {
             Some(
                 Control::button("bug-report-open", words::OPEN_ISSUE, Button::Primary)
                     .size(KeySize::Form)
-                    .on_activate(move |_, _, cx| cx.open_url(&url)),
+                    .on_activate(move |_, _, cx| crate::commands::browse(&url, cx)),
             )
         } else if open {
             let label = named(preview.map(|p| &p.create_label), words::CREATE);
