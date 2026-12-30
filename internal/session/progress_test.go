@@ -20,6 +20,7 @@ func statuses(events []Progress) []ProgressStatus {
 }
 
 func TestStepBracketsTheWorkItRuns(t *testing.T) {
+	t.Parallel()
 	repo := github.Repo{Org: "org", Name: "svc"}
 	var events []Progress
 	rep := reporter{fn: collect(&events), repo: &repo, role: RepoRoleEditing}
@@ -60,6 +61,7 @@ func TestStepBracketsTheWorkItRuns(t *testing.T) {
 // A step that fails has to say so. The whole reason for the type is that a new
 // error path cannot forget this emit.
 func TestStepReportsAFailureAndReturnsIt(t *testing.T) {
+	t.Parallel()
 	var events []Progress
 	rep := reporter{fn: collect(&events), role: RepoRoleReference}
 	boom := errors.New("mirror is unreachable")
@@ -79,6 +81,7 @@ func TestStepReportsAFailureAndReturnsIt(t *testing.T) {
 // A reporter with nobody listening hands the work a nil advance, so git's
 // progress is not parsed for a bar nobody draws.
 func TestAReporterWithNoListenerHandsTheWorkNoCallback(t *testing.T) {
+	t.Parallel()
 	rep := reporter{}
 	var advance func(string, int)
 	handed := false

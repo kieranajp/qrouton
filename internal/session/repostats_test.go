@@ -18,6 +18,7 @@ import (
 )
 
 func TestRepoStatsMeasuresMirrorBackedWorktrees(t *testing.T) {
+	t.Parallel()
 	requireGit(t)
 	root := sessionsRoot(t)
 	cfg := &config.Config{Root: root}
@@ -79,6 +80,7 @@ func TestRepoStatsMeasuresMirrorBackedWorktrees(t *testing.T) {
 }
 
 func TestRepoStatsIgnoresCommitsTheBaseBranchGainedAfterwards(t *testing.T) {
+	t.Parallel()
 	requireGit(t)
 	root := sessionsRoot(t)
 	cfg := &config.Config{Root: root}
@@ -135,6 +137,7 @@ func worktreeWithDivergedBase(t *testing.T, path, base string) string {
 // Commits are measured from the recorded base branch when one is set, and
 // from the default branch when it is not — the two name different ranges here.
 func TestRepoStatsMeasuresFromTheRecordedBaseBranch(t *testing.T) {
+	t.Parallel()
 	requireGit(t)
 	root := sessionsRoot(t)
 	path := worktreeWithDivergedBase(t, filepath.Join(root, "sess", "src", "svc"), "develop")
@@ -159,6 +162,7 @@ func TestRepoStatsMeasuresFromTheRecordedBaseBranch(t *testing.T) {
 
 // An older manifest's blank default branch must never reach git as "origin/".
 func TestRepoStatsLeavesAnEmptyDefaultBranchUnmeasured(t *testing.T) {
+	t.Parallel()
 	requireGit(t)
 	root := sessionsRoot(t)
 	cfg := &config.Config{Root: root}

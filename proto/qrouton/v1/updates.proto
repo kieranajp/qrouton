@@ -21,7 +21,7 @@ message UpdateState {
   string running = 1;
   // The build on disk, when it is not the one running.
   string installed = 2;
-  // Unset when no release is newer.
+  // Unset when no release is newer than the build on disk.
   Release release = 3;
   // Why the installed build cannot start.
   string problem = 4;

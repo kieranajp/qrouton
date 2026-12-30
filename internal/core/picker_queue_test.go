@@ -12,6 +12,7 @@ import (
 // An escalation from a background session changes nothing on screen: the request
 // waits on the session it names until the user arrives there.
 func TestAQueuedPickerOnABackgroundSessionOpensNothing(t *testing.T) {
+	t.Parallel()
 	reg, shown, background := pickerWorkbench(t)
 	deadline := time.Now().Add(time.Minute)
 
@@ -31,6 +32,7 @@ func TestAQueuedPickerOnABackgroundSessionOpensNothing(t *testing.T) {
 
 // Arrival is what draws it, and the chrome poll is how arrival reaches the page.
 func TestAPendingPickerReachesTheChromeOfTheSessionItNames(t *testing.T) {
+	t.Parallel()
 	reg, _, background := pickerWorkbench(t)
 	if err := reg.QueuePicker(workbench.PickerRequest{SessionRoot: background, Deadline: time.Now().Add(time.Minute)}); err != nil {
 		t.Fatal(err)
@@ -52,6 +54,7 @@ func TestAPendingPickerReachesTheChromeOfTheSessionItNames(t *testing.T) {
 // The workbench never learns that awaitEscalation gave up, so an expired request
 // is ignored rather than drawn for an answer nobody is polling for.
 func TestAnExpiredPickerIsIgnoredOnArrival(t *testing.T) {
+	t.Parallel()
 	reg, _, background := pickerWorkbench(t)
 	if err := reg.QueuePicker(workbench.PickerRequest{SessionRoot: background, Deadline: time.Now().Add(-time.Second)}); err != nil {
 		t.Fatal(err)
@@ -65,6 +68,7 @@ func TestAnExpiredPickerIsIgnoredOnArrival(t *testing.T) {
 // Two escalations for one session is the second replacing the first; both
 // pollers then read the one stanza the confirm writes.
 func TestASecondPickerRequestReplacesTheFirst(t *testing.T) {
+	t.Parallel()
 	reg, shown, _ := pickerWorkbench(t)
 	if err := reg.QueuePicker(workbench.PickerRequest{SessionRoot: shown, Deadline: time.Now().Add(-time.Second)}); err != nil {
 		t.Fatal(err)
@@ -78,6 +82,7 @@ func TestASecondPickerRequestReplacesTheFirst(t *testing.T) {
 }
 
 func TestAPickerForASessionThisWorkbenchIsNotRunningIsRefused(t *testing.T) {
+	t.Parallel()
 	reg, _, _ := pickerWorkbench(t)
 	if err := reg.QueuePicker(workbench.PickerRequest{SessionRoot: "/sessions/kraken", Deadline: time.Now().Add(time.Minute)}); err == nil {
 		t.Fatal("a picker for an unknown session was queued")
@@ -85,6 +90,7 @@ func TestAPickerForASessionThisWorkbenchIsNotRunningIsRefused(t *testing.T) {
 }
 
 func TestOpPickerRefusesAnEmptyRootAsAnAnswer(t *testing.T) {
+	t.Parallel()
 	reg, _, windows := testKernel(t, func(string, any) {})
 	socket, err := workbench.NewSocketPath()
 	if err != nil {

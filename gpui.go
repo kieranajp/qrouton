@@ -5,14 +5,17 @@ package main
 import (
 	"cmp"
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"slices"
 	"strconv"
 	"strings"
 	"syscall"
+	"time"
 
 	"github.com/kieranajp/qrouton/internal/api"
 	"github.com/kieranajp/qrouton/internal/config"
@@ -30,6 +33,9 @@ const defaultDesktop = desktopGPUI
 // exitDaemonStopped tells a window that the user stopped the daemon, so it must
 // not ask for another.
 const exitDaemonStopped = 3
+
+// companionWait leaves the rest of a startup check its time.
+const companionWait = 5 * time.Second
 
 func gpuiBinary() (string, error) {
 	launcher, err := os.Executable()
@@ -52,6 +58,27 @@ func gpuiBinary() (string, error) {
 		return "", errGPUIBinary
 	}
 	return bin, nil
+}
+
+// companionAgrees reports whether the desktop beside this program, if there is
+// one, is of the same build.
+func companionAgrees(ctx context.Context) bool {
+	bin, err := gpuiBinary()
+	if err != nil {
+		return errors.Is(err, errGPUIMissing)
+	}
+	ctx, cancel := context.WithTimeout(ctx, companionWait)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, bin, gpuiBuildFlag)
+	cmd.WaitDelay = closingInterval
+	out, err := cmd.Output()
+	var desktop checkAnswer
+	if err != nil || json.Unmarshal(out, &desktop) != nil || desktop.Protocol != api.ProtocolVersion {
+		return false
+	}
+	own := api.Build(version)
+	// A changed checkout adds a digest to this program's build alone.
+	return desktop.Build != "" && (own == desktop.Build || version == "" && strings.HasPrefix(own, desktop.Build+"-"))
 }
 
 func configureDesktop(app *cli.App) {

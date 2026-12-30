@@ -15,6 +15,7 @@ import (
 )
 
 func TestManifestRepoJSONFieldOrderIncludesBaseBranch(t *testing.T) {
+	t.Parallel()
 	repo := ManifestRepo{
 		Name: "svc", Org: "org", Role: RepoRoleEditing, Branch: "feat/svc",
 		DefaultBranch: "main", BaseBranch: "develop", Revision: "deadbeef",
@@ -34,6 +35,7 @@ func TestManifestRepoJSONFieldOrderIncludesBaseBranch(t *testing.T) {
 // A repository cut from its default branch carries no base at all, which is
 // what keeps an untouched session's manifest identical to what it was.
 func TestManifestRepoWithNoBaseOmitsTheKeyEntirely(t *testing.T) {
+	t.Parallel()
 	repo := ManifestRepo{Name: "svc", Org: "org", Role: RepoRoleEditing, Branch: "feat/svc",
 		DefaultBranch: "main", WorktreePath: "src/svc"}
 	got, err := json.Marshal(repo)
@@ -46,6 +48,7 @@ func TestManifestRepoWithNoBaseOmitsTheKeyEntirely(t *testing.T) {
 }
 
 func TestManifestWithNoSummaryOmitsTheKeyEntirely(t *testing.T) {
+	t.Parallel()
 	got, err := json.Marshal(Manifest{Slug: "s", Description: "d"})
 	if err != nil {
 		t.Fatal(err)
@@ -56,6 +59,7 @@ func TestManifestWithNoSummaryOmitsTheKeyEntirely(t *testing.T) {
 }
 
 func TestManifestRepoWithoutBaseBranchDecodesEmpty(t *testing.T) {
+	t.Parallel()
 	doc := `{"name":"svc","org":"org","role":"editing","branch":"feat/svc","defaultBranch":"main","worktreePath":"src/svc"}`
 	var repo ManifestRepo
 	if err := json.Unmarshal([]byte(doc), &repo); err != nil {
@@ -70,6 +74,7 @@ func TestManifestRepoWithoutBaseBranchDecodesEmpty(t *testing.T) {
 // them: none of those writers may let Load observe a torn file, and none may
 // leave a staging file behind.
 func TestWriteManifestConcurrentWritesNeverTearOrLeaveTempFiles(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	if err := WriteManifest(dir, Manifest{SchemaVersion: manifestSchemaVersion, Slug: "concurrent"}); err != nil {
 		t.Fatal(err)
@@ -124,6 +129,7 @@ func TestWriteManifestConcurrentWritesNeverTearOrLeaveTempFiles(t *testing.T) {
 // behind: the later one has to see the earlier one's, not the snapshot it would
 // have loaded before it.
 func TestUpdateManifestConcurrentMutationsBothSurvive(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	if err := WriteManifest(dir, Manifest{SchemaVersion: manifestSchemaVersion, Slug: "concurrent"}); err != nil {
 		t.Fatal(err)
@@ -163,6 +169,7 @@ func TestUpdateManifestConcurrentMutationsBothSurvive(t *testing.T) {
 }
 
 func TestNextWalksTheConfiguredOrder(t *testing.T) {
+	t.Parallel()
 	order := []Sticker{"a1", "b2", "c3"}
 	for _, tc := range []struct{ from, want Sticker }{
 		{"", "a1"}, {"retired", "a1"}, {"a1", "b2"}, {"b2", "c3"}, {"c3", ""},
@@ -179,6 +186,7 @@ func TestNextWalksTheConfiguredOrder(t *testing.T) {
 }
 
 func TestAManifestNamingACheckoutOutsideSrcFailsToLoad(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		path string
 		ok   bool
@@ -210,6 +218,7 @@ func TestAManifestNamingACheckoutOutsideSrcFailsToLoad(t *testing.T) {
 }
 
 func TestManifestWithoutProfileReadsAsDefault(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	if err := WriteManifest(dir, Manifest{Slug: "s", Runner: "claude"}); err != nil {
 		t.Fatal(err)
@@ -231,6 +240,7 @@ func TestManifestWithoutProfileReadsAsDefault(t *testing.T) {
 }
 
 func TestManifestReadsTheProfileKey(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	doc := `{"schemaVersion":1,"slug":"s","runner":"claude","profile":"work","createdAt":"2026-11-16T00:00:00Z","repos":[]}`
 	if err := os.WriteFile(sessionpaths.Manifest(dir), []byte(doc), 0o644); err != nil {
@@ -248,6 +258,7 @@ func TestManifestReadsTheProfileKey(t *testing.T) {
 // Catches a manifest from before the start record decoding as tagged, or a
 // mode write that drops a record a started session carries.
 func TestAManifestWithoutStartIsUntaggedAndSetModeKeepsTheRecord(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	if err := WriteManifest(dir, Manifest{Slug: "s"}); err != nil {
 		t.Fatal(err)

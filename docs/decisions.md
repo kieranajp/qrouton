@@ -127,6 +127,11 @@ so headless builds and tests can run without desktop libraries.
   a new build. It cannot adopt a process that the old daemon started, and a
   special exit code would leave nothing to recover if the restart failed.
   The old daemon first refuses new work and checks that the new build runs.
+- That [startup check](../daemon_managed.go) is a rehearsal: it starts a daemon
+  on sockets of its own and stops where it would publish. The
+  [running daemon](../daemon_installed.go) uses it to learn what an install
+  left behind, so later releases must keep the command and its answer’s fields.
+  Never have it publish, take the launch lock, or do a daemon’s background work.
 - Nobody’s terminal gives that daemon an environment, so
   [something that needs one](../internal/environ/resolve.go) has the
   [account’s shell](../internal/shellenv/shellenv.go) supply it. Running the

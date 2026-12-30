@@ -59,6 +59,7 @@ func switchWorkbench(t *testing.T, argv ...string) (*adapterWorkbench, map[strin
 // Catches a refusal that loses its text crossing the wire: the rail matches
 // NO_CONVERSATION_REFUSAL inside the message to tell the user to say something first.
 func TestASwitchProfileWithNoRecordedConversationReachesThePageWithItsRefusal(t *testing.T) {
+	t.Parallel()
 	a, _ := switchWorkbench(t, "/bin/cat")
 	err := (&Sessions{sessions: a.in.sessions}).SwitchProfile(a.slug(), "b")
 	if err == nil || !strings.Contains(err.Error(), core.ErrNoConversation.Error()) || !errors.Is(err, core.ErrNoConversation) {
@@ -69,6 +70,7 @@ func TestASwitchProfileWithNoRecordedConversationReachesThePageWithItsRefusal(t 
 // Catches a Close that stops the core under a switch still draining its agent,
 // which leaves the manifest naming one profile and the record another.
 func TestCloseDuringASwitchProfileDrainWaitsForTheSwitch(t *testing.T) {
+	t.Parallel()
 	signalled := filepath.Join(t.TempDir(), "signalled")
 	a, profiles := switchWorkbench(t, "/bin/sh", "-c",
 		`trap 'echo signalled > "$0"' HUP TERM; echo ready > "$0"; while :; do sleep 0.05; done`, signalled)
@@ -113,6 +115,7 @@ func TestCloseDuringASwitchProfileDrainWaitsForTheSwitch(t *testing.T) {
 // Catches a gallery read that loses or repeats bytes where one read of at most a
 // megabyte ends and the next begins, which a long video range crosses.
 func TestARangeRequestAcrossAReadBoundaryOfAGalleryVideoReturnsItsBytes(t *testing.T) {
+	t.Parallel()
 	a := newAdapterWorkbench(t)
 	video := make([]byte, 3<<19)
 	for i := range video {
@@ -156,6 +159,7 @@ func TestARangeRequestAcrossAReadBoundaryOfAGalleryVideoReturnsItsBytes(t *testi
 // Catches a response that joins two files when the one it serves is replaced
 // between reads, as an agent regenerating a capture does.
 func TestAGalleryVideoReplacedMidReadEndsTheReadRatherThanSplicing(t *testing.T) {
+	t.Parallel()
 	a := newAdapterWorkbench(t)
 	path := filepath.Join(a.opts.SessionRoot, "sim.mov")
 	if err := os.WriteFile(path, make([]byte, 3<<19), 0o644); err != nil {
@@ -190,6 +194,7 @@ func TestAGalleryVideoReplacedMidReadEndsTheReadRatherThanSplicing(t *testing.T)
 // Catches a splice that size and modification time cannot see: a different
 // file renamed over the path with both copied from the one being served.
 func TestAGalleryVideoSwappedForATwinMidReadEndsTheReadRatherThanSplicing(t *testing.T) {
+	t.Parallel()
 	a := newAdapterWorkbench(t)
 	path := filepath.Join(a.opts.SessionRoot, "sim.mov")
 	if err := os.WriteFile(path, make([]byte, 3<<19), 0o644); err != nil {
@@ -232,6 +237,7 @@ func TestAGalleryVideoSwappedForATwinMidReadEndsTheReadRatherThanSplicing(t *tes
 // Catches a reply that fails the wire because the file a tab shows is not
 // UTF-8, which would leave its pane unable to load.
 func TestAWindowWhoseFileIsNotUTF8StillLoads(t *testing.T) {
+	t.Parallel()
 	a := newAdapterWorkbench(t)
 	id := a.document(t, "notes.md", "# fine")
 	if err := os.WriteFile(filepath.Join(a.opts.SessionRoot, "notes.md"), []byte("# bad \xff"), 0o644); err != nil {
@@ -249,6 +255,7 @@ func TestAWindowWhoseFileIsNotUTF8StillLoads(t *testing.T) {
 // Catches a deck path that cannot cross the wire because a Linux filename need
 // not be UTF-8, which would answer the deck's own picture with a 404.
 func TestADeckPictureWhoseNameIsNotUTF8IsServed(t *testing.T) {
+	t.Parallel()
 	a := newAdapterWorkbench(t)
 	decks := filepath.Join(a.opts.SessionRoot, "thoughts", "decks")
 	if err := os.MkdirAll(decks, 0o755); err != nil {
@@ -281,6 +288,7 @@ func TestADeckPictureWhoseNameIsNotUTF8IsServed(t *testing.T) {
 // Catches an expected refusal reaching the page as Unknown with no reason, so a
 // caller cannot tell a pinned tab or a stale index from any other failure.
 func TestExpectedSessionSurfaceRefusalsCarryTheirReasonOverTheWire(t *testing.T) {
+	t.Parallel()
 	a := newAdapterWorkbench(t)
 	if err := os.WriteFile(filepath.Join(a.opts.SessionRoot, "sim.mov"), []byte("video"), 0o644); err != nil {
 		t.Fatal(err)
@@ -368,6 +376,7 @@ func (d delayedWindows) OpenDocument(ctx context.Context, req *qroutonv1.WindowS
 }
 
 func TestWindowClicksKeepTheirSessionThroughDispatch(t *testing.T) {
+	t.Parallel()
 	for _, unload := range []bool{false, true} {
 		for _, shell := range []bool{false, true} {
 			t.Run(fmt.Sprintf("unload=%t/shell=%t", unload, shell), func(t *testing.T) {
@@ -418,6 +427,7 @@ func TestWindowClicksKeepTheirSessionThroughDispatch(t *testing.T) {
 }
 
 func TestWindowTargetsRequireASession(t *testing.T) {
+	t.Parallel()
 	a := newAdapterWorkbench(t)
 	a.boot.shell = func(string) []string { return []string{"/bin/cat"} }
 	const name = "notes.md"
@@ -445,6 +455,7 @@ func TestWindowTargetsRequireASession(t *testing.T) {
 
 // Catches a line below one reaching a pane, or a refusal the caller can only recognise by its text.
 func TestDocumentLinesStartAtOne(t *testing.T) {
+	t.Parallel()
 	a := newAdapterWorkbench(t)
 	const name = "notes.md"
 	a.document(t, name, "one\ntwo")
@@ -473,6 +484,7 @@ func (o overtakenChrome) Snapshot(context.Context, *qroutonv1.ChromeServiceSnaps
 // Catches a snapshot overwriting the session an event named while it was in
 // flight, which would send the next click to the session the page left.
 func TestASnapshotNeverOverwritesANewerSession(t *testing.T) {
+	t.Parallel()
 	chrome := &Chrome{}
 	newer := "newer"
 	chrome.chrome = overtakenChrome{during: func() { chrome.shown.Store(&newer) }}
@@ -492,6 +504,7 @@ func TestASnapshotNeverOverwritesANewerSession(t *testing.T) {
 }
 
 func TestWindowTargetsFollowPageNavigation(t *testing.T) {
+	t.Parallel()
 	a := newAdapterWorkbench(t)
 	page := a.pageWindows(t)
 	sessions := &Sessions{sessions: a.in.sessions}
@@ -516,6 +529,7 @@ func TestWindowTargetsFollowPageNavigation(t *testing.T) {
 }
 
 func TestViewerWithoutClipboardReadsVersionedAsset(t *testing.T) {
+	t.Parallel()
 	a := newAdapterWorkbench(t)
 	path := filepath.Join(a.opts.SessionRoot, "capture.png")
 	if err := os.WriteFile(path, []byte("first"), 0o644); err != nil {
@@ -567,6 +581,7 @@ func TestViewerWithoutClipboardReadsVersionedAsset(t *testing.T) {
 // Catches a tab click that stops the agent ever choosing another tab in that
 // session, or a user's click losing to an older choice.
 func TestTheAgentAndTheUserEachMoveTheTabStripInTurn(t *testing.T) {
+	t.Parallel()
 	a := newAdapterWorkbench(t)
 	page := a.pageWindows(t)
 	first, second := a.document(t, "one.md", "one"), a.document(t, "two.md", "two")
@@ -598,6 +613,7 @@ func TestTheAgentAndTheUserEachMoveTheTabStripInTurn(t *testing.T) {
 
 // Catches a click on one window's thumbnail moving the tab another window shows.
 func TestAThumbnailClickSelectsOnlyInItsOwnWindow(t *testing.T) {
+	t.Parallel()
 	a := newAdapterWorkbench(t)
 	if err := os.WriteFile(filepath.Join(a.opts.SessionRoot, "shot.png"), []byte("image"), 0o644); err != nil {
 		t.Fatal(err)

@@ -129,6 +129,7 @@ func testRepositories(t *testing.T, orgs []string, fake *fakeGitHub) (*Repositor
 }
 
 func TestRefreshFetchesEveryOwnerAndStampsItsGenerationOnEveryEvent(t *testing.T) {
+	t.Parallel()
 	fake := newFakeGitHub()
 	repos, finished, events := testRepositories(t, []string{"acme", "other"}, fake)
 
@@ -158,6 +159,7 @@ func TestRefreshFetchesEveryOwnerAndStampsItsGenerationOnEveryEvent(t *testing.T
 // One button serves refresh and retry both: with an owner still failing, only
 // that owner is refetched.
 func TestARefreshAfterAFailureRefetchesOnlyTheFailedOwner(t *testing.T) {
+	t.Parallel()
 	fake := newFakeGitHub()
 	fake.fails["other"] = errors.New("unavailable")
 	repos, finished, _ := testRepositories(t, []string{"acme", "other"}, fake)
@@ -188,6 +190,7 @@ func TestARefreshAfterAFailureRefetchesOnlyTheFailedOwner(t *testing.T) {
 }
 
 func TestAStalledRetryFailsThatOwnerAloneAtItsDeadline(t *testing.T) {
+	t.Parallel()
 	fake := newFakeGitHub()
 	fake.fails["slow"] = errors.New("unavailable")
 	fake.fails["quick"] = errors.New("unavailable")
@@ -228,6 +231,7 @@ func TestAStalledRetryFailsThatOwnerAloneAtItsDeadline(t *testing.T) {
 }
 
 func TestARetryThatStillFailsWritesNoCache(t *testing.T) {
+	t.Parallel()
 	fake := newFakeGitHub()
 	fake.fails["other"] = errors.New("unavailable")
 	repos, finished, _ := testRepositories(t, []string{"acme", "other"}, fake)
@@ -245,6 +249,7 @@ func TestARetryThatStillFailsWritesNoCache(t *testing.T) {
 // Events broadcast process-wide, so a superseded refresh's events are still in
 // flight. They are dropped rather than applied.
 func TestASupersededRefreshsEventsAreDropped(t *testing.T) {
+	t.Parallel()
 	fake := newFakeGitHub()
 	repos, _, events := testRepositories(t, []string{"acme"}, fake)
 	repos.gen = 7
@@ -271,6 +276,7 @@ func TestASupersededRefreshsEventsAreDropped(t *testing.T) {
 // A refresh in flight is abandoned rather than raced: the second one cancels the
 // first's context, and the first's remaining events are dropped by generation.
 func TestARefreshCancelsThePriorOne(t *testing.T) {
+	t.Parallel()
 	fake := newFakeGitHub()
 	repos, _, _ := testRepositories(t, []string{"acme"}, fake)
 	contexts := make(chan context.Context, 2)
@@ -295,6 +301,7 @@ func TestARefreshCancelsThePriorOne(t *testing.T) {
 }
 
 func TestATokenFailureFailsEveryOwnerAndCompletes(t *testing.T) {
+	t.Parallel()
 	fake := newFakeGitHub()
 	fake.token = errors.New("no token")
 	repos, finished, events := testRepositories(t, []string{"acme", "other"}, fake)
@@ -323,6 +330,7 @@ func TestATokenFailureFailsEveryOwnerAndCompletes(t *testing.T) {
 // Catches a token failure that completes with no list, which the page reads as
 // an empty one and clears the repositories on screen.
 func TestATokenFailureCompletesWithTheListAlreadyShown(t *testing.T) {
+	t.Parallel()
 	fake := newFakeGitHub()
 	fake.token = errors.New("no token")
 	repos, finished, events := testRepositories(t, []string{"acme"}, fake)
@@ -339,6 +347,7 @@ func TestATokenFailureCompletesWithTheListAlreadyShown(t *testing.T) {
 }
 
 func TestOrgsListAnswersAnEmptyConfigurationWithAnEmptyList(t *testing.T) {
+	t.Parallel()
 	if got := (&Orgs{cfg: &config.Config{}}).List(); len(got) != 0 {
 		t.Fatalf("an empty configuration listed %v", got)
 	}
@@ -348,6 +357,7 @@ func TestOrgsListAnswersAnEmptyConfigurationWithAnEmptyList(t *testing.T) {
 }
 
 func TestARetryDropsReposOfAnOwnerThatLeftTheConfiguration(t *testing.T) {
+	t.Parallel()
 	fake := newFakeGitHub()
 	fake.fails["acme"] = errors.New("unavailable")
 	repos, finished, _ := testRepositories(t, []string{"acme"}, fake)
@@ -370,6 +380,7 @@ func TestARetryDropsReposOfAnOwnerThatLeftTheConfiguration(t *testing.T) {
 }
 
 func TestBranchesPutsTheDefaultFirstAndDropsItFromTheRest(t *testing.T) {
+	t.Parallel()
 	fake := newFakeGitHub()
 	fake.branchesAnswer = []string{"feature-a", "main"}
 	repos, _, _ := testRepositories(t, nil, fake)
@@ -387,6 +398,7 @@ func TestBranchesPutsTheDefaultFirstAndDropsItFromTheRest(t *testing.T) {
 }
 
 func TestBranchesMemoisesASuccessfulFetch(t *testing.T) {
+	t.Parallel()
 	fake := newFakeGitHub()
 	fake.branchesAnswer = []string{"main"}
 	repos, _, _ := testRepositories(t, nil, fake)
@@ -405,6 +417,7 @@ func TestBranchesMemoisesASuccessfulFetch(t *testing.T) {
 }
 
 func TestBranchesFailureIsNotMemoisedAndRetries(t *testing.T) {
+	t.Parallel()
 	fake := newFakeGitHub()
 	fake.branchesErr = errors.New("unavailable")
 	repos, _, _ := testRepositories(t, nil, fake)
@@ -427,6 +440,7 @@ func TestBranchesFailureIsNotMemoisedAndRetries(t *testing.T) {
 }
 
 func TestBranchesOfAnUnknownIDIsNotFetched(t *testing.T) {
+	t.Parallel()
 	fake := newFakeGitHub()
 	repos, _, _ := testRepositories(t, nil, fake)
 

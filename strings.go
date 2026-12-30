@@ -41,6 +41,7 @@ const (
 	possessStatusUsage       = "show the daemon and check this machine, changing nothing"
 	possessStatusDescription = "status exits with 0 when a daemon is running and 1 when none is. A failed check\n" +
 		"does not change that. It cannot tell whether the sessions folder could be made."
+	statusJSONUsage  = "print only what is known of the daemon, as JSON"
 	possessStopName  = "stop"
 	possessStopUsage = "stop the daemon, unless work is running"
 	forceFlag        = "force"
@@ -53,19 +54,26 @@ const (
 	possessDisableName  = "disable"
 	possessDisableUsage = "stop systemd starting the daemon, leaving the current one running"
 
-	possessedFormat      = "qrouton is running on this machine — daemon log: %s\n"
-	daemonRunning        = "daemon: running"
-	daemonAbsent         = "daemon: not running; qrouton possess starts one"
-	daemonLegacy         = "daemon: not running, but a qrouton from before the daemon is, or one that is closing"
-	daemonUnreadable     = "daemon: unknown, because its socket directory is not safe to use"
-	daemonSilentFormat   = "it is too old, or too new, to say more: %v\n"
-	sameBuildFormat      = "build: %s, the same as this qrouton\n"
-	otherBuildFormat     = "build: %s, but this qrouton is %s\n"
-	windowsAndWorkFormat = "open windows: %d\nwork in progress: %s\n"
-	workRunning          = "yes"
-	workIdle             = "no"
-	workUnknown          = "unknown, because the daemon is too old to say"
-	checksPassed         = "checks: no problems found"
+	possessedFormat       = "qrouton is running on this machine — daemon log: %s\n"
+	daemonRunning         = "daemon: running"
+	daemonAbsent          = "daemon: not running; qrouton possess starts one"
+	daemonLegacy          = "daemon: not running, but a qrouton from before the daemon is, or one that is closing"
+	daemonUnreadable      = "daemon: unknown, because its socket directory is not safe to use"
+	daemonSilentFormat    = "it is too old, or too new, to say more: %s\n"
+	daemonStateRunning    = "running"
+	daemonStateAbsent     = "absent"
+	daemonStateLegacy     = "legacy"
+	daemonStateUnreadable = "unreadable"
+	sameBuildFormat       = "build: %s, the same as this qrouton\n"
+	otherBuildFormat      = "build: %s, but this qrouton is %s\n"
+	windowsAndWorkFormat  = "open windows: %d\nwork in progress: %s\n"
+	installedFormat       = "installed build: %s, which takes over the next time qrouton opens with no work in progress\n"
+	installedUnfitFormat  = "installed build: %s, which cannot start: %s\n"
+	installedUnnamed      = "unknown"
+	workRunning           = "yes"
+	workIdle              = "no"
+	workUnknown           = "unknown, because the daemon is too old to say"
+	checksPassed          = "checks: no problems found"
 
 	connectName        = "connect"
 	connectUsage       = "keep a connection to the daemon on another machine, over ssh"
@@ -122,7 +130,11 @@ const (
 	daemonUsage    = "the daemon, as systemd starts it"
 	checkFlag      = "check"
 	checkFlagUsage = "only check that this build could start"
-	daemonChecked  = "qrouton daemon: ready to start"
+	// noSuchDaemonCommand is how a build with no startup check refuses it.
+	noSuchDaemonCommand = "No help topic for 'daemon'"
+	rehearsalDirPattern = "check-*"
+	rehearsalSocket     = "daemon.sock"
+	gpuiBuildFlag       = "--build"
 
 	notifySocketEnvVar = "NOTIFY_SOCKET"
 	notifyReady        = "READY=1"
@@ -188,6 +200,11 @@ const (
 	localSbinDir            = "/usr/local/sbin"
 )
 
+var daemonStateText = map[string]string{
+	daemonStateRunning: daemonRunning, daemonStateAbsent: daemonAbsent,
+	daemonStateLegacy: daemonLegacy, daemonStateUnreadable: daemonUnreadable,
+}
+
 var userBinDirs = [][]string{
 	{".local", "bin"},
 	{".opencode", "bin"},
@@ -226,6 +243,10 @@ var (
 const (
 	browserStartLogFormat  = "browser start: not serving: %v"
 	restoreFailedLogFormat = "daemon: cannot publish its descriptor again: %v"
+	installedLogFormat     = "daemon: installed build %s is waiting"
+	unfitLogFormat         = "daemon: installed build %q cannot start: %v"
+	uncheckedLogFormat     = "daemon: %s changed, but cannot say which build it is: %v"
+	unfinishedLogFormat    = "daemon: %s is build %s, but the qrouton-gpui beside it is not"
 	pinFailedLogFormat     = "daemon: sessions will run the installed binary, whichever build that becomes: %v"
 
 	markFailedLogFormat  = "daemon: cannot tell windows that it was stopped: %v"

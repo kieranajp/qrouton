@@ -27,6 +27,7 @@ type activityClock struct{ at time.Time }
 func (c *activityClock) now() time.Time { return c.at }
 
 func TestDelegatedLifecycleIsTerminalAndOutOfOrderStopsMakeTombstones(t *testing.T) {
+	t.Parallel()
 	clock := &activityClock{at: time.Date(2026, 8, 28, 12, 0, 0, 0, time.UTC)}
 	tracker := newAgentActivity(clock.now)
 	if !tracker.begin(agentProviderClaude, 1) {
@@ -90,6 +91,7 @@ func TestDelegatedLifecycleIsTerminalAndOutOfOrderStopsMakeTombstones(t *testing
 }
 
 func TestFinishedAgentsStayForTheRunAndTheOneAfter(t *testing.T) {
+	t.Parallel()
 	clock := &activityClock{at: time.Date(2026, 8, 28, 12, 30, 0, 0, time.UTC)}
 	tracker := newAgentActivity(clock.now)
 	tracker.begin(agentProviderCodex, 1)
@@ -117,6 +119,7 @@ func TestFinishedAgentsStayForTheRunAndTheOneAfter(t *testing.T) {
 // tracker knows that agent, and off the root otherwise. Its type is never read
 // for rank.
 func TestLifecycleChildHangsOffAKnownParentOrTheRoot(t *testing.T) {
+	t.Parallel()
 	clock := &activityClock{at: time.Now()}
 	tracker := newAgentActivity(clock.now)
 	tracker.begin(agentProviderCodex, 1)
@@ -136,6 +139,7 @@ func TestLifecycleChildHangsOffAKnownParentOrTheRoot(t *testing.T) {
 }
 
 func TestGenerationAdvanceFinishesTheOldRunAndRejectsItsLateEvents(t *testing.T) {
+	t.Parallel()
 	clock := &activityClock{at: time.Date(2026, 8, 28, 13, 0, 0, 0, time.UTC)}
 	tracker := newAgentActivity(clock.now)
 	tracker.begin(agentProviderClaude, 1)
@@ -173,6 +177,7 @@ func TestGenerationAdvanceFinishesTheOldRunAndRejectsItsLateEvents(t *testing.T)
 }
 
 func TestRootExitEndsItsChildrenAndKeepsThem(t *testing.T) {
+	t.Parallel()
 	clock := &activityClock{at: time.Date(2026, 8, 28, 14, 0, 0, 0, time.UTC)}
 	tracker := newAgentActivity(clock.now)
 	tracker.begin(agentProviderClaude, 1)
@@ -202,6 +207,7 @@ func TestRootExitEndsItsChildrenAndKeepsThem(t *testing.T) {
 }
 
 func TestNewSupervisorRunCoexistsWithRetainedPriorGeneration(t *testing.T) {
+	t.Parallel()
 	clock := &activityClock{at: time.Now()}
 	tracker := newAgentActivity(clock.now)
 	tracker.begin(agentProviderCodex, 88)
@@ -229,6 +235,7 @@ func TestNewSupervisorRunCoexistsWithRetainedPriorGeneration(t *testing.T) {
 }
 
 func TestPreGenerationExitRetainsAnExplicitSetupRunAlongsideTheLaterRun(t *testing.T) {
+	t.Parallel()
 	clock := &activityClock{at: time.Date(2026, 8, 28, 15, 0, 0, 0, time.UTC)}
 	tracker := newAgentActivity(clock.now)
 	if !tracker.exitWithProvider(agentProviderCodex, 7) {
@@ -257,6 +264,7 @@ func TestPreGenerationExitRetainsAnExplicitSetupRunAlongsideTheLaterRun(t *testi
 }
 
 func TestTrackerMapsCapabilitiesAndRootOutputWithoutParsingIt(t *testing.T) {
+	t.Parallel()
 	clock := &activityClock{at: time.Now()}
 	tracker := newAgentActivity(clock.now)
 	tracker.begin(agentProviderClaude, 1)
@@ -292,6 +300,7 @@ func TestTrackerMapsCapabilitiesAndRootOutputWithoutParsingIt(t *testing.T) {
 }
 
 func TestSessionSwitchKeepsRecentActivityAndCleanupDropsIt(t *testing.T) {
+	t.Parallel()
 	clock := &activityClock{at: time.Now()}
 	root := t.TempDir()
 	reg := newSessionsWithActivity(clock.now)
@@ -319,6 +328,7 @@ func TestSessionSwitchKeepsRecentActivityAndCleanupDropsIt(t *testing.T) {
 }
 
 func TestLifecycleSocketMutatesOnlyItsOwningSession(t *testing.T) {
+	t.Parallel()
 	windows, _ := testWindows(t)
 	clock := &activityClock{at: time.Now()}
 	trackers := []*agentActivity{
@@ -401,6 +411,7 @@ func recordForRunID(t *testing.T, snapshot agentActivitySnapshot, id, runID stri
 }
 
 func TestRootActivityRanksTheHookOverTheClock(t *testing.T) {
+	t.Parallel()
 	clock := &activityClock{at: time.Now()}
 	tracker := newAgentActivity(clock.now)
 	if got := tracker.state(); got != status.ActivityIdle {
@@ -454,6 +465,7 @@ func TestRootActivityRanksTheHookOverTheClock(t *testing.T) {
 }
 
 func TestTheControlSocketCarriesTheAttentionSignal(t *testing.T) {
+	t.Parallel()
 	windows, _ := testWindows(t)
 	clock := &activityClock{at: time.Now()}
 	tracker := newAgentActivity(clock.now)
@@ -482,6 +494,7 @@ func TestTheControlSocketCarriesTheAttentionSignal(t *testing.T) {
 // A session's tracker outlives the session, so what the rail says about a
 // reopened one is the new run's activity and never the retired run's.
 func TestAReopenedSessionRejoinsTheRailIdle(t *testing.T) {
+	t.Parallel()
 	clock := &activityClock{at: time.Now()}
 	root := t.TempDir()
 	reg := newSessionsWithActivity(clock.now)
@@ -514,6 +527,7 @@ func chimingSession(t *testing.T, client *fakeClient, cfg *config.Config, watche
 // An orchestrator ends a turn each time a background lead reports back, so only
 // the turn that leaves nothing delegated running is worth a chime.
 func TestATurnEndingChimesOnlyOnceNothingDelegatedIsRunning(t *testing.T) {
+	t.Parallel()
 	chimed := newFakeClient()
 	state, hook, _ := chimingSession(t, chimed, &config.Config{}, unwatched)
 	lead := workbench.DelegatedLifecycleRequest{
@@ -540,6 +554,7 @@ func TestATurnEndingChimesOnlyOnceNothingDelegatedIsRunning(t *testing.T) {
 // A turn ending, Claude's idle nag after it and a notify tab all mean the same
 // wait, so the session chimes once until the user types.
 func TestASessionChimesOnceUntilTheUserTypes(t *testing.T) {
+	t.Parallel()
 	chimed := newFakeClient()
 	state, hook, ring := chimingSession(t, chimed, &config.Config{}, unwatched)
 
@@ -561,6 +576,7 @@ func unwatched(*SessionState) bool { return false }
 // The session in front of the user needs no chime to be noticed; the wait still
 // registers, so the rail and the next unwatched wait behave as before.
 func TestTheWatchedSessionDoesNotChime(t *testing.T) {
+	t.Parallel()
 	chimed := newFakeClient()
 	watching := true
 	state, hook, _ := chimingSession(t, chimed, &config.Config{}, func(*SessionState) bool { return watching })
@@ -579,6 +595,7 @@ func TestTheWatchedSessionDoesNotChime(t *testing.T) {
 	}
 }
 func TestAQuietConfigNeverChimes(t *testing.T) {
+	t.Parallel()
 	chimed := newFakeClient()
 	state, hook, ring := chimingSession(t, chimed, &config.Config{Quiet: true}, unwatched)
 
@@ -593,6 +610,7 @@ func TestAQuietConfigNeverChimes(t *testing.T) {
 }
 
 func TestASessionIsUnreadUntilShownAndNeverWhileShown(t *testing.T) {
+	t.Parallel()
 	reg := newSessionsWithActivity((&activityClock{at: time.Now()}).now)
 	background := reg.add(sessionDir(t, t.TempDir(), "background"), []string{"/bin/cat"}, os.Environ())
 	onscreen := reg.add(sessionDir(t, t.TempDir(), "onscreen"), []string{"/bin/cat"}, os.Environ())
@@ -626,6 +644,7 @@ func TestASessionIsUnreadUntilShownAndNeverWhileShown(t *testing.T) {
 }
 
 func TestOpeningAnAttentionTabRingsTheSession(t *testing.T) {
+	t.Parallel()
 	windows, _ := testWindows(t)
 	rung := 0
 	socket, err := workbench.NewSocketPath()
@@ -652,6 +671,7 @@ func TestOpeningAnAttentionTabRingsTheSession(t *testing.T) {
 }
 
 func TestTerminalRepliesAreNotTheUserTyping(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name  string
 		data  string
@@ -689,6 +709,7 @@ func TestTerminalRepliesAreNotTheUserTyping(t *testing.T) {
 // Switching away from a window whose runner asked for focus reports writes to
 // the PTY, but it is not the user answering the chime.
 func TestAFocusReportLeavesTheChimeClaimed(t *testing.T) {
+	t.Parallel()
 	chimed := newFakeClient()
 	state, hook, _ := chimingSession(t, chimed, &config.Config{}, unwatched)
 
@@ -709,6 +730,7 @@ func TestAFocusReportLeavesTheChimeClaimed(t *testing.T) {
 }
 
 func TestLifecycleNamesRejectStaleAndUnknownEvents(t *testing.T) {
+	t.Parallel()
 	tracker := newAgentActivity(time.Now)
 	tracker.begin(agentProviderCodex, 1)
 	event := workbench.DelegatedLifecycleRequest{Provider: agentProviderCodex, Generation: 1, Kind: workbench.LifecycleStart, ID: "a"}
@@ -733,6 +755,7 @@ func TestLifecycleNamesRejectStaleAndUnknownEvents(t *testing.T) {
 }
 
 func TestConcurrentSameTypeLifecycleNamesStayWithTheirIDs(t *testing.T) {
+	t.Parallel()
 	tracker := newAgentActivity(time.Now)
 	tracker.begin(agentProviderCodex, 1)
 	var group sync.WaitGroup

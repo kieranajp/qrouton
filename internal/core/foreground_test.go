@@ -74,6 +74,7 @@ func (b *shellBench) announcements() int {
 // Catches the + shell opening as a plain terminal, which spins before the shell
 // has even started.
 func TestAShellOpensIdle(t *testing.T) {
+	t.Parallel()
 	var mu sync.Mutex
 	var first *Surfaces
 	w := newWindows(emitFunc(func(event string, payload any) {
@@ -105,6 +106,7 @@ func TestAShellOpensIdle(t *testing.T) {
 // Catches an agent's command reading as idle because its own process holds the
 // terminal, as an idle shell's does.
 func TestAnAgentCommandSpinsUntilItExits(t *testing.T) {
+	t.Parallel()
 	b := newShellBench(t)
 	id := b.launch(t, false, "/bin/sh", "-c", "sleep 0.3; exit 2")
 	for range 3 {
@@ -119,6 +121,7 @@ func TestAnAgentCommandSpinsUntilItExits(t *testing.T) {
 // Catches a read of the wrong terminal or a comparison against the wrong pid,
 // through the real ioctl.
 func TestAShellSpinsOnlyWhileAForegroundJobRuns(t *testing.T) {
+	t.Parallel()
 	b := newShellBench(t)
 	id := b.launch(t, true, "/bin/sh", "-i")
 	typed := func(text string) {
@@ -148,6 +151,7 @@ func TestAShellSpinsOnlyWhileAForegroundJobRuns(t *testing.T) {
 
 // Catches the strip being re-announced on every tick rather than on a change.
 func TestThePollerAnnouncesOnlyChanges(t *testing.T) {
+	t.Parallel()
 	b := newShellBench(t)
 	id := b.launch(t, true, "/bin/cat")
 	busy := false
@@ -175,6 +179,7 @@ func TestThePollerAnnouncesOnlyChanges(t *testing.T) {
 
 // Catches a failed read being taken as an idle shell.
 func TestAFailedReadKeepsTheLastState(t *testing.T) {
+	t.Parallel()
 	b := newShellBench(t)
 	id := b.launch(t, true, "/bin/cat")
 	readable := true

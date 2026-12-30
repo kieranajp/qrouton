@@ -15,6 +15,7 @@ import (
 )
 
 func TestDirtyWorktreesAndDelete(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	seed := filepath.Join(root, "seed")
 	mirror := mirrorPath(root, "acme", "api")
@@ -56,6 +57,7 @@ func TestDirtyWorktreesAndDelete(t *testing.T) {
 }
 
 func TestDeleteContinuesWhenWorktreeMetadataIsBroken(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	dir := filepath.Join(root, "checkout")
 	worktree := filepath.Join(dir, "src", "api")
@@ -86,6 +88,7 @@ func TestDeleteContinuesWhenWorktreeMetadataIsBroken(t *testing.T) {
 // assembled or one whose row has outlived it. Either way there is nothing to
 // resume.
 func TestResumableNamesOnlyADirectoryHoldingAManifest(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	half := filepath.Join(root, "octopus")
 	if err := os.MkdirAll(half, 0o755); err != nil {
@@ -110,6 +113,7 @@ func TestResumableNamesOnlyADirectoryHoldingAManifest(t *testing.T) {
 // Remove resolves its target from the manifest, so a directory holding another
 // session's manifest would take that session's worktrees.
 func TestRemoveRefusesADirectoryHoldingAnotherSessionsManifest(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	kraken := filepath.Join(root, "kraken")
 	stray := filepath.Join(root, "webhook")
@@ -150,6 +154,7 @@ func TestRemoveRefusesADirectoryHoldingAnotherSessionsManifest(t *testing.T) {
 // Uncommitted reads the session's own manifest, so a directory with none is a
 // refusal rather than a clean answer.
 func TestUncommittedRefusesADirectoryWithNoManifest(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	dir := filepath.Join(root, "octopus")
 	if err := os.MkdirAll(dir, 0o755); err != nil {
@@ -175,6 +180,7 @@ func runGitTest(t *testing.T, args ...string) {
 }
 
 func TestOutlivedCheckoutRecognisesEachGitVersionsMessage(t *testing.T) {
+	t.Parallel()
 	for _, output := range []string{
 		"fatal: not a git repository: /tmp/checkout/src/api/../.mirrors/acme/api.git/worktrees/api\n",
 		"fatal: gitfile does not point to a valid repository: /tmp/checkout/src/api/.git\n",
@@ -189,6 +195,7 @@ func TestOutlivedCheckoutRecognisesEachGitVersionsMessage(t *testing.T) {
 }
 
 func TestDeleteLeavesADirectoryOutsideTheSessionAlone(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	victim := filepath.Join(root, "victim")
 	if err := os.MkdirAll(filepath.Join(root, "s"), 0o755); err != nil {
@@ -254,6 +261,7 @@ func requireGone(t *testing.T, path string) {
 
 // Git gives up on a read-only directory, which must not stop the cleanup.
 func TestDeleteRemovesReadOnlyDirectoriesInAWorktree(t *testing.T) {
+	t.Parallel()
 	requirePermissionChecks(t)
 	requireGit(t)
 	root, m := createdSession(t, selection(t, "api", RepoRoleEditing))
@@ -276,6 +284,7 @@ func TestDeleteRemovesReadOnlyDirectoriesInAWorktree(t *testing.T) {
 
 // Scratch work holding read-only or unreadable directories must not block cleanup.
 func TestDeleteRemovesReadOnlyDirectoriesOutsideWorktrees(t *testing.T) {
+	t.Parallel()
 	requirePermissionChecks(t)
 	root, m := createdSession(t)
 	dir := filepath.Join(root, m.Slug)
@@ -293,6 +302,7 @@ func TestDeleteRemovesReadOnlyDirectoriesOutsideWorktrees(t *testing.T) {
 
 // Unlocking a session must not change the mode or contents of a link's target.
 func TestDeleteChangesNothingBehindASymlink(t *testing.T) {
+	t.Parallel()
 	requirePermissionChecks(t)
 	root, m := createdSession(t)
 	dir := filepath.Join(root, m.Slug)
@@ -335,6 +345,7 @@ func TestDeleteChangesNothingBehindASymlink(t *testing.T) {
 
 // A src replaced by a link must not lead cleanup, or its fallback, outside.
 func TestDeleteRefusesACheckoutReachedThroughALinkedSrc(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	dir := filepath.Join(root, "checkout")
 	outside := filepath.Join(root, "elsewhere")
@@ -374,6 +385,7 @@ func TestDeleteRefusesACheckoutReachedThroughALinkedSrc(t *testing.T) {
 // would delete another's uncommitted work. The intact repo comes first, so a
 // refusal that arrives late has already deleted something.
 func TestDeleteRefusesALinkToAnotherSessionsWorktree(t *testing.T) {
+	t.Parallel()
 	requireGit(t)
 	for _, linked := range []string{"src", filepath.Join("src", "web")} {
 		t.Run(linked, func(t *testing.T) {
@@ -444,6 +456,7 @@ func TestDeleteRefusesALinkToAnotherSessionsWorktree(t *testing.T) {
 // A session folder that is a link points at someone else's session. Catches a
 // cleanup that empties the target, through git or through the fallback.
 func TestDeleteRemovesOnlyALinkedSessionFolder(t *testing.T) {
+	t.Parallel()
 	requireGit(t)
 	for name, shareMirrors := range map[string]bool{"own mirrors": false, "shared mirrors": true} {
 		t.Run(name, func(t *testing.T) {
@@ -500,6 +513,7 @@ func TestDeleteRemovesOnlyALinkedSessionFolder(t *testing.T) {
 // A locked folder can hide a link. Catches a cleanup that deletes first and finds
 // out later, or that changes permissions in a session it then refuses.
 func TestDeleteRefusesACheckoutHiddenByALockedFolder(t *testing.T) {
+	t.Parallel()
 	requirePermissionChecks(t)
 	api, web := filepath.Join("src", "api"), filepath.Join("src", "web")
 	nested := filepath.Join("src", "group", "web")
@@ -561,6 +575,7 @@ func TestDeleteRefusesACheckoutHiddenByALockedFolder(t *testing.T) {
 // A read-only src can still be searched, so refusing it would strand a session
 // that cleanup can remove.
 func TestDeleteRemovesASessionWithAReadOnlySrc(t *testing.T) {
+	t.Parallel()
 	requirePermissionChecks(t)
 	requireGit(t)
 	root, m := createdSession(t, selection(t, "api", RepoRoleEditing), selection(t, "web", RepoRoleEditing))
@@ -575,6 +590,7 @@ func TestDeleteRemovesASessionWithAReadOnlySrc(t *testing.T) {
 // The guard must not strand sessions cleanup has always accepted: a checkout
 // that is gone, a link to nothing, no recorded path, or a linked sessions root.
 func TestDeleteStillAcceptsSessionsWithNothingToFollow(t *testing.T) {
+	t.Parallel()
 	src := filepath.Join("src", "api")
 	for name, tc := range map[string]struct {
 		path    string
@@ -619,6 +635,7 @@ func TestDeleteStillAcceptsSessionsWithNothingToFollow(t *testing.T) {
 
 // Losing the manifest before a failure would leave remains nobody can retry.
 func TestAFailedCleanupKeepsTheSessionListed(t *testing.T) {
+	t.Parallel()
 	root, m := createdSession(t)
 	dir := filepath.Join(root, m.Slug)
 	if err := os.MkdirAll(sessionpaths.Dir(dir), 0o755); err != nil {

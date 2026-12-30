@@ -9,6 +9,7 @@ import (
 // A client's refusal must read as itself to the page and as unavailable to the
 // core; losing either breaks the one check a caller makes before acting.
 func TestAnUnavailableSentinelKeepsItsTextAndMatchesErrUnavailable(t *testing.T) {
+	t.Parallel()
 	const text = "workbench has no command to reveal a session's directory with"
 	refusal := Unavailable(text)
 	other := Unavailable("another refusal")

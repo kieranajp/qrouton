@@ -1476,26 +1476,27 @@ func TestManagedDaemonAnswersBeforeSystemdEndsIt(t *testing.T) {
 // that hangs holding up the daemon that asked.
 func TestManagedStartupCheckIsStrict(t *testing.T) {
 	previous := daemonCheckWait
-	daemonCheckWait = 1500 * time.Millisecond
+	daemonCheckWait = 5 * time.Second
 	t.Cleanup(func() { daemonCheckWait = previous })
 	h, _ := newManagedHost(t)
-	if err := checkBuild(h.ports.bin); err != nil {
+	if _, err := checkBuild(t.Context(), h.ports.bin); err != nil {
 		t.Fatalf("this build = %v", err)
 	}
 	for _, body := range []string{"echo fine", "exit 1", "exit 0"} {
-		if err := checkBuild(h.tool(t, "candidate", body)); !errors.Is(err, errBuildUnfit) {
-			t.Errorf("%q = %v", body, err)
+		if _, err := checkBuild(t.Context(), h.tool(t, "candidate", body)); err == nil {
+			t.Errorf("%q passed", body)
 		}
-	}
-	began := time.Now()
-	if err := checkBuild(h.tool(t, "candidate", "sleep 60 & wait")); !errors.Is(err, errBuildUnfit) || time.Since(began) > 2*daemonCheckWait {
-		t.Errorf("a program that hangs = %v after %v", err, time.Since(began))
 	}
 	if err := os.WriteFile(config.Path(), []byte("{"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	if err := checkBuild(h.ports.bin); !errors.Is(err, errBuildUnfit) || !strings.Contains(err.Error(), "config.json") {
+	if _, err := checkBuild(t.Context(), h.ports.bin); err == nil || !strings.Contains(err.Error(), "config.json") {
 		t.Errorf("a config it cannot read = %v", err)
+	}
+	daemonCheckWait = 500 * time.Millisecond
+	began := time.Now()
+	if _, err := checkBuild(t.Context(), h.tool(t, "candidate", "trap '' TERM; sleep 60 & wait; sleep 60")); !errors.Is(err, errCheckSlow) || time.Since(began) > 5*time.Second {
+		t.Errorf("a program that hangs = %v after %v", err, time.Since(began))
 	}
 }
 

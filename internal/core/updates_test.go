@@ -68,6 +68,7 @@ func (w *updateWatch) after(t *testing.T, wait time.Duration, asked int32, why s
 
 // Catches a request for every window that opens.
 func TestUpdatesShareOneRequestBetweenClients(t *testing.T) {
+	t.Parallel()
 	watchUpdates(t, "1.7.0", func(t *testing.T, w *updateWatch) {
 		w.after(t, 24*time.Hour, 0, "nobody has arrived")
 		w.Arrived()
@@ -89,6 +90,7 @@ func TestUpdatesShareOneRequestBetweenClients(t *testing.T) {
 
 // Catches a headless or Wails-only daemon contacting GitHub.
 func TestUpdatesNeverAskForAClientThatShowsNone(t *testing.T) {
+	t.Parallel()
 	watchUpdates(t, "1.7.0", func(t *testing.T, w *updateWatch) {
 		w.wanted.Store(false)
 		w.Arrived()
@@ -98,6 +100,7 @@ func TestUpdatesNeverAskForAClientThatShowsNone(t *testing.T) {
 
 // Catches a daemon that goes on checking with nobody to tell, or never starts again.
 func TestUpdatesStopWhenTheLastClientLeaves(t *testing.T) {
+	t.Parallel()
 	watchUpdates(t, "1.7.0", func(t *testing.T, w *updateWatch) {
 		w.Arrived()
 		w.after(t, time.Minute, 1, "the first client arrived")
@@ -112,6 +115,7 @@ func TestUpdatesStopWhenTheLastClientLeaves(t *testing.T) {
 
 // Catches a source build being told that every release is newer.
 func TestUpdatesNeverCheckABuildWithoutAVersion(t *testing.T) {
+	t.Parallel()
 	watchUpdates(t, "", func(t *testing.T, w *updateWatch) {
 		w.Arrived()
 		w.after(t, 24*time.Hour, 0, "a development build has no version to compare")
@@ -120,6 +124,7 @@ func TestUpdatesNeverCheckABuildWithoutAVersion(t *testing.T) {
 
 // Catches a lost network hiding a release, or ending the checks.
 func TestUpdatesKeepTheLastStateWhenACheckFails(t *testing.T) {
+	t.Parallel()
 	watchUpdates(t, "1.7.0", func(t *testing.T, w *updateWatch) {
 		w.Arrived()
 		w.after(t, time.Minute, 1, "the first client arrived")
@@ -138,6 +143,27 @@ func TestUpdatesKeepTheLastStateWhenACheckFails(t *testing.T) {
 		w.after(t, 6*time.Hour, 4, "a failure does not end the checks")
 		if got := w.State(); got != (UpdateState{Running: "1.7.0"}) {
 			t.Fatalf("state after the release was withdrawn = %+v", got)
+		}
+	})
+}
+
+// Catches a window offered a release that is already on disk, or never offered it
+// again once that build is taken away.
+func TestUpdatesOfferOnlyWhatIsNewerThanTheBuildOnDisk(t *testing.T) {
+	watchUpdates(t, "1.7.0", func(t *testing.T, w *updateWatch) {
+		w.Arrived()
+		w.after(t, time.Minute, 1, "the first client arrived")
+		for _, step := range []struct{ installed, problem, offered string }{
+			{"1.8.0", "", ""}, {"", "", "1.8.0"}, {"1.6.0", "", "1.8.0"}, {"1.8.0", "no room", ""},
+		} {
+			w.SetInstalled(step.installed, step.problem)
+			if got := w.State(); got.Release.Version != step.offered || got.Installed != step.installed || got.Problem != step.problem {
+				t.Fatalf("with %+v on disk the state is %+v", step, got)
+			}
+		}
+		w.after(t, 6*time.Hour, 2, "six hours have passed")
+		if got := w.State(); got.Release.Version != "" {
+			t.Fatalf("a later check offered %+v", got.Release)
 		}
 	})
 }

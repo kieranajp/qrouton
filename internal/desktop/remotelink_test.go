@@ -97,7 +97,17 @@ func (f *fakeRenderer) reloads() int {
 
 // Catches a dropped link that never comes back, or comes back to an empty
 // terminal or a page that lost its state.
+func fastHostBackoff(t *testing.T) {
+	t.Helper()
+	prevPause, prevConnect := hostPause, hostConnect
+	hostPause = 50 * time.Millisecond
+	hostConnect.Backoff.BaseDelay = 50 * time.Millisecond
+	hostConnect.Backoff.MaxDelay = 100 * time.Millisecond
+	t.Cleanup(func() { hostPause, hostConnect = prevPause, prevConnect })
+}
+
 func TestARemoteWindowAttachesAgainAfterADrop(t *testing.T) {
+	fastHostBackoff(t)
 	a, _ := hosted(t)
 	publish(t, a)
 	ssh := newFakeSSH(t)
@@ -127,6 +137,7 @@ func TestARemoteWindowAttachesAgainAfterADrop(t *testing.T) {
 
 // Catches a page left showing sessions of a daemon the host has replaced.
 func TestARemoteWindowReloadsOnceForTheHostsNextDaemon(t *testing.T) {
+	fastHostBackoff(t)
 	first, dying := hosted(t)
 	second, _ := hosted(t)
 	publish(t, first)
@@ -145,11 +156,7 @@ func TestARemoteWindowReloadsOnceForTheHostsNextDaemon(t *testing.T) {
 // Catches a window that keeps signing in to a host that refuses it, which gets
 // its address blocked, and a Retry that then does nothing.
 func TestARemoteWindowRepeatsARefusedSignInOnlyOnRetry(t *testing.T) {
-	prevPause, prevConnect := hostPause, hostConnect
-	hostPause = 50 * time.Millisecond
-	hostConnect.Backoff.BaseDelay = 50 * time.Millisecond
-	hostConnect.Backoff.MaxDelay = 100 * time.Millisecond
-	t.Cleanup(func() { hostPause, hostConnect = prevPause, prevConnect })
+	fastHostBackoff(t)
 	a, _ := hosted(t)
 	publish(t, a)
 	ssh := newFakeSSH(t)
@@ -180,6 +187,7 @@ func TestARemoteWindowRepeatsARefusedSignInOnlyOnRetry(t *testing.T) {
 
 // Catches a lost window that cannot say why the host is out of reach.
 func TestARemoteWindowSaysWhyItIsLost(t *testing.T) {
+	fastHostBackoff(t)
 	a, _ := hosted(t)
 	publish(t, a)
 	ssh := newFakeSSH(t)
@@ -223,6 +231,7 @@ func (l localDaemons) Revive(context.Context) (string, error) {
 // Catches a window that does not say which machine it shows, one that opens on
 // a host it cannot reach, and one that turns to this machine instead.
 func TestARemoteWindowNamesItsHostOrNeverOpens(t *testing.T) {
+	fastHostBackoff(t)
 	a, _ := hosted(t)
 	publish(t, a)
 	ssh := newFakeSSH(t)
@@ -260,6 +269,7 @@ func TestARemoteWindowNamesItsHostOrNeverOpens(t *testing.T) {
 // Catches a window that asks for a passphrase nobody clicked for, one whose
 // Retry cannot ask, a cancel that ssh outlives, and an answer in the log.
 func TestARemoteWindowAsksOnlyAfterRetry(t *testing.T) {
+	fastHostBackoff(t)
 	a, _ := hosted(t)
 	publish(t, a)
 	ssh := newFakeSSH(t)
@@ -314,6 +324,7 @@ func askedElsewhere(t *testing.T, asker, question string) string {
 // Catches one attempt's question shown in another's dialog, its ssh given the
 // other's answer, and a clean-up that takes the other's question away.
 func TestARemoteWindowHasOneAttemptThatMayAsk(t *testing.T) {
+	fastHostBackoff(t)
 	a, _ := hosted(t)
 	publish(t, a)
 	ssh := newFakeSSH(t)
