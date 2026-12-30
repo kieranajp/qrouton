@@ -1,5 +1,5 @@
 use super::age;
-use crate::theme::*;
+use crate::{commands::Intent, theme::*};
 use gpui::{Div, FontWeight, SharedString, div, prelude::*, rgb};
 use qrouton_rpc::v1::GitHubPullRequest as Pull;
 use std::time::SystemTime;
@@ -85,6 +85,13 @@ pub(crate) fn pull_label(pr: &Pull) -> SharedString {
         label.push_str(word);
     }
     label.into()
+}
+
+/// Opens the pull request's page, if it has one on GitHub.
+pub(crate) fn pull_page(pr: &Pull) -> Option<Intent> {
+    pr.url
+        .starts_with("https://github.com/")
+        .then(|| Intent::PullRequest(pr.url.clone()))
 }
 
 /// One pull request on one line. The Dashboard gives `light`, from 0 to 1, and its row has

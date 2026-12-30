@@ -4349,6 +4349,7 @@ fn overview_and_dashboard_describe_a_pull_request_alike(cx: &mut TestAppContext)
                 state: state.into(),
                 review: review.into(),
                 checks_failing,
+                url: format!("https://github.com/harbour/workbench/pull/{number}"),
                 ..Default::default()
             },
         )
@@ -4378,19 +4379,70 @@ fn overview_and_dashboard_describe_a_pull_request_alike(cx: &mut TestAppContext)
     });
     for (width, words) in [(386., false), (1440., true)] {
         cx.simulate_resize(gpui::size(gpui::px(width), gpui::px(1030.)));
-        for (slug, role) in [("first", "Group"), ("", "Button")] {
+        for slug in ["first", ""] {
             sender.send_modify(|v| v.chrome.slug = slug.into());
             cx.run_until_parked();
             let tree = tree(cx);
             for label in labels {
-                accessible(&tree, role, label);
+                accessible(&tree, "Button", label);
             }
             assert_eq!(
                 cx.debug_bounds("review-24").is_some(),
                 words,
-                "{role} at {width}"
+                "{slug:?} at {width}"
             );
         }
+    }
+}
+
+// Catches a row in Overview that a click or Tab cannot reach, or one with no page that says it
+// is a button.
+#[gpui::test]
+fn a_pull_request_in_overview_opens_by_mouse_and_keyboard(cx: &mut TestAppContext) {
+    use qrouton_rpc::v1::{GitHubPullRequest, PullRequestList};
+    let (root, sender, cx) = setup(cx);
+    cx.simulate_accessibility_activation();
+    let page = |number| format!("https://github.com/harbour/web/pull/{number}");
+    let items = ["open", "merged", "draft"]
+        .into_iter()
+        .zip(1..)
+        .map(|(state, number)| GitHubPullRequest {
+            repo: "harbour/web".into(),
+            number,
+            title: "Fix totals".into(),
+            state: state.into(),
+            url: if state == "draft" {
+                "https://example.com/pull/3".into()
+            } else {
+                page(number)
+            },
+            ..Default::default()
+        })
+        .collect();
+    sender.send_modify(|v| {
+        v.chrome.pull_requests = Some(PullRequestList {
+            items,
+            ..Default::default()
+        })
+    });
+    show_overview(&sender, cx);
+    let origin = root.read_with(cx, |w, _| w.address());
+    accessible(&tree(cx), "Group", "Draft harbour/web #3 · Fix totals");
+    click(cx, "pr-harbour/web-3");
+    assert_eq!(cx.opened_url(), None);
+    for (row, number) in [("pr-harbour/web-1", 1), ("pr-harbour/web-2", 2)] {
+        click(cx, row);
+        assert_eq!(cx.opened_url(), Some(page(number)));
+    }
+    assert_eq!(root.read_with(cx, |w, _| w.address()), origin);
+    for (label, number) in [
+        ("Open harbour/web #1 · Fix totals · In review", 1),
+        ("Merged harbour/web #2 · Fix totals", 2),
+    ] {
+        cx.simulate_keystrokes("f6");
+        tab_to(cx, label);
+        press(cx, "enter");
+        assert_eq!(cx.opened_url(), Some(page(number)));
     }
 }
 
@@ -4445,7 +4497,7 @@ fn the_dashboard_lists_finished_pull_requests_and_opens_their_pages(cx: &mut Tes
         let page = format!("https://github.com/harbour/web/pull/{number}");
         assert_eq!(cx.opened_url(), Some(page));
     }
-    for (slug, role) in [("", "Button"), ("first", "Group")] {
+    for slug in ["", "first"] {
         sender.send_modify(|v| v.chrome.slug = slug.into());
         cx.run_until_parked();
         let tree = tree(cx);
@@ -4454,7 +4506,7 @@ fn the_dashboard_lists_finished_pull_requests_and_opens_their_pages(cx: &mut Tes
             "Merged harbour/web #2 · Fix totals",
             "Open harbour/web #4 · Fix totals · Approved",
         ] {
-            accessible(&tree, role, label);
+            accessible(&tree, "Button", label);
         }
     }
 }

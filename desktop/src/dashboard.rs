@@ -5,7 +5,7 @@ use crate::{
     theme::*,
     ui::{
         Button, Control, Status, Tone,
-        pulls::{PullState, pull_label, pull_row},
+        pulls::{PullState, pull_label, pull_page, pull_row},
     },
     window::Workbench,
 };
@@ -552,11 +552,7 @@ impl Workbench {
                 }
                 let live = current.find(shown.pr);
                 let pr = live.unwrap_or(shown.pr);
-                let intent = if pr.url.starts_with("https://github.com/") {
-                    Intent::PullRequest(pr.url.clone())
-                } else {
-                    choose.clone()
-                };
+                let intent = pull_page(pr).unwrap_or_else(|| choose.clone());
                 let control = Control::dashboard(
                     key,
                     pull_label(pr).to_string(),

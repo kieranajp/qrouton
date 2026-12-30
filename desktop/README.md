@@ -136,7 +136,8 @@ off in Settings.
 
 In Overview, **Show more** expands a long Brief. **Show less** restores the
 eight-line preview. Repository roles, measured changes and **Add repos**
-appear below the Brief, above pull requests and agents. The current stage
+appear below the Brief, above pull requests and agents. Press a pull request
+to open its page. The current stage
 shows its five newest agents. Expand a stage or agent for older work, details
 and related documents. Stage times sum overlapping intervals and mark
 incomplete totals as partial. Earlier runs stay separate.

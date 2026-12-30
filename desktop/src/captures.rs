@@ -1192,6 +1192,27 @@ fn overview() {
 
 #[test]
 #[ignore]
+fn overview_pull() {
+    held("overview-pull", (1100., 512.), overview_view, |_, _, _| ());
+    draw(
+        "focused-overview-pull",
+        &SIZES[1..2],
+        None,
+        overview_view,
+        |_, window, cx| {
+            window.defer(cx, |window, cx| {
+                let key = |key| gpui::Keystroke::parse(key).unwrap();
+                window.dispatch_keystroke(key("f6"), cx);
+                for _ in 0..24 {
+                    window.dispatch_keystroke(key("tab"), cx);
+                }
+            })
+        },
+    );
+}
+
+#[test]
+#[ignore]
 fn open_ended() {
     window(
         "open-ended",
