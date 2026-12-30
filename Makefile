@@ -26,7 +26,7 @@ SOURCES  := $(wildcard $(FRONTEND)/*.html $(FRONTEND)/*.js $(FRONTEND)/*/index.h
             $(shell find $(FRONTEND)/src -type f 2>/dev/null)
 
 .PHONY: help build eval front front-check probe-check comment-check proto proto-check test race vet fmt check ci app app-check archive cask-minimum deb deb-check headless headless-check install uninstall clean distclean
-.PHONY: gpui-build server-build server-binary gpui-boundary-check gpui-check gpui-run
+.PHONY: gpui-build server-build server-binary gpui-boundary-check gpui-check gpui-crash-check gpui-run
 
 help:
 	@echo 'make build         build ./qrouton'
@@ -34,6 +34,7 @@ help:
 	@echo 'make server-build  build ./qrouton-server without a window'
 	@echo 'make gpui-run      open GPUI with a disposable workbench'
 	@echo 'make gpui-check    run GPUI and private daemon tests'
+	@echo 'make gpui-crash-check  kill a private daemon and watch a window bring it back'
 	@echo 'make gpui-captures draw the GPUI screens offscreen into CAPTURES'
 	@echo 'make install       build and copy $(BIN) and $(GPUI) to BINDIR ($(BINDIR))'
 	@echo 'make uninstall     remove $(BIN) and $(GPUI) from BINDIR ($(BINDIR))'
@@ -172,6 +173,11 @@ gpui-check: $(SHARE)
 	cd desktop && cargo test --locked --lib --bins --examples --test interactions --test artifacts --test slides
 	CGO_ENABLED=0 QROUTON_TEST_GPUI=check go test -tags headless -count=1 -v -run '^TestGPUIIntegration$$' . > desktop/target/check.log 2>&1; \
 	status=$$?; cat desktop/target/check.log; test $$status -eq 0 && grep -q '^--- PASS: TestGPUIIntegration ' desktop/target/check.log
+
+gpui-crash-check: front
+	@mkdir -p desktop/target
+	QROUTON_TEST_GPUI=crash go test -count=1 -v -run '^TestGPUICrash$$' . > desktop/target/crash.log 2>&1; \
+	status=$$?; cat desktop/target/crash.log; test $$status -eq 0 && grep -q '^--- PASS: TestGPUICrash ' desktop/target/crash.log
 
 .PHONY: gpui-captures
 gpui-captures: CAPTURES ?= $(CURDIR)/desktop/target/captures

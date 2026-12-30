@@ -457,9 +457,9 @@ Triage:
 	return path
 }
 
-func gpuiTestBinary(t *testing.T) string {
+func gpuiTestBinary(t *testing.T, name string) string {
 	t.Helper()
-	cmd := exec.CommandContext(t.Context(), "cargo", "test", "--locked", "--test", "workbench", "--no-run", "--message-format=json-render-diagnostics")
+	cmd := exec.CommandContext(t.Context(), "cargo", "test", "--locked", "--test", name, "--no-run", "--message-format=json-render-diagnostics")
 	cmd.Dir = "desktop"
 	cmd.Stderr = os.Stderr
 	data, err := cmd.Output()
@@ -475,11 +475,11 @@ func gpuiTestBinary(t *testing.T) string {
 		if err := dec.Decode(&artifact); err != nil {
 			t.Fatal(err)
 		}
-		if artifact.Target.Name == "workbench" && artifact.Executable != "" {
+		if artifact.Target.Name == name && artifact.Executable != "" {
 			return artifact.Executable
 		}
 	}
-	t.Fatal("missing workbench integration binary")
+	t.Fatalf("missing %s integration binary", name)
 	return ""
 }
 
@@ -494,7 +494,7 @@ func TestGPUIIntegration(t *testing.T) {
 	var binary string
 	switch mode {
 	case "check":
-		binary = gpuiTestBinary(t)
+		binary = gpuiTestBinary(t, "workbench")
 		var stop context.CancelFunc
 		ctx, stop = context.WithTimeout(ctx, 180*time.Second)
 		t.Cleanup(stop)
@@ -687,7 +687,7 @@ func TestGPUISaves(t *testing.T) {
 	if os.Getenv("QROUTON_TEST_GPUI") != "saves" {
 		t.Skip("set QROUTON_TEST_GPUI=saves")
 	}
-	binary := gpuiTestBinary(t)
+	binary := gpuiTestBinary(t, "workbench")
 	t.Setenv("HOME", t.TempDir())
 	for _, key := range []string{"XDG_CONFIG_HOME", "XDG_CACHE_HOME", "GH_CONFIG_DIR"} {
 		t.Setenv(key, t.TempDir())
