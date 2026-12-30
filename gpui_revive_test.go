@@ -4,6 +4,7 @@ package main
 
 import (
 	"errors"
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -13,8 +14,11 @@ import (
 	"syscall"
 	"testing"
 
+	"github.com/kieranajp/qrouton/internal/api"
 	"github.com/kieranajp/qrouton/internal/launch"
 	"github.com/kieranajp/qrouton/internal/workbench"
+	"google.golang.org/genproto/googleapis/rpc/errdetails"
+	"google.golang.org/grpc/status"
 )
 
 // crash kills this install's daemon, once its command line shows that it is this
@@ -151,5 +155,23 @@ func TestGPUIReviveKeepsTheTerminalsEnvironment(t *testing.T) {
 func TestGPUIReviveMarkStaysOutOfTheAgentEnvironment(t *testing.T) {
 	if got := agentEnvironment(nil, []string{launch.InteractiveEnvVar + "=1", "QR_WHO=me"}); !slices.Equal(got, []string{"QR_WHO=me"}) {
 		t.Fatalf("agents would get %q", got)
+	}
+}
+
+// Catches a change to how a stop is reported that GPUI, in another language, misses.
+func TestGPUIReviveAndTheWindowAgreeOnWhatAStopLooksLike(t *testing.T) {
+	window, err := os.ReadFile(filepath.Join("desktop", "src", "session", "endpoint.rs"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	details := status.Convert(api.ToStatus(api.ErrWorkbenchStopped)).Details()
+	reason := details[0].(*errdetails.ErrorInfo).GetReason()
+	for _, want := range []string{
+		fmt.Sprintf("DAEMON_STOPPED: i32 = %d;", exitDaemonStopped),
+		fmt.Sprintf("STOPPED_REASON: &[u8] = b%q;", reason),
+	} {
+		if !strings.Contains(string(window), want) {
+			t.Errorf("the window does not say %s", want)
+		}
 	}
 }
