@@ -5,6 +5,7 @@ package main
 import (
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net"
 	"os"
 	"os/exec"
@@ -38,9 +39,13 @@ func (in *install) gpuiLauncher(t *testing.T) string {
 	return bin
 }
 
+// Catches an odd argument or companion that gets as far as starting a daemon.
 func TestGPUIRejectsRemovedFlagAndUntrustedCompanionBeforeStartup(t *testing.T) {
 	in := newInstall(t)
 	bin := in.gpuiLauncher(t)
+	if out, err := exec.CommandContext(t.Context(), bin, "--desktop", "gpui").CombinedOutput(); err == nil || !strings.Contains(string(out), errGPUIMissing.Error()) {
+		t.Fatalf("with no companion = %q, %v", out, err)
+	}
 	if err := os.Symlink("/bin/true", filepath.Join(in.sockets, gpuiName)); err != nil {
 		t.Fatal(err)
 	}
@@ -228,6 +233,184 @@ printf 1 > "${1%/*}/$2"
 		t.Fatal("replaced a busy daemon")
 	}
 	open(next.GRPC)
+}
+
+// wailsOpened is the spec of each Wails window that this install opened.
+func (in *install) wailsOpened(t *testing.T) (opened []launch.WorkbenchSpec) {
+	t.Helper()
+	body, _ := os.ReadFile(in.wails)
+	for line := range strings.Lines(string(body)) {
+		spec, err := launch.ParseWorkbenchSpec(line)
+		if err != nil {
+			t.Fatal(err)
+		}
+		opened = append(opened, spec)
+	}
+	return opened
+}
+
+func (in *install) companion(t *testing.T, script string) string {
+	t.Helper()
+	stub := filepath.Join(in.sockets, gpuiName)
+	if err := os.WriteFile(stub, []byte("#!/bin/sh\nready=${1%/*}/$2\n"+script+"\n"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	return stub
+}
+
+// Catches a GPUI failure that leaves an icon launch with no window, a refusal that
+// opens a second desktop on the same refusal, a second daemon or ticket, and a
+// named desktop that opens the other one.
+func TestGPUIByDefaultFallsBackToWailsOnlyWhereWailsCouldWork(t *testing.T) {
+	in := newInstall(t)
+	bin := in.gpuiLauncher(t)
+	t.Setenv(desktopEnvVar, desktopGPUI)
+	run := func(args ...string) (string, error) {
+		out, err := exec.CommandContext(t.Context(), bin, args...).CombinedOutput()
+		return string(out), err
+	}
+	var daemon int
+	for _, tc := range []struct {
+		name, script string
+		wails        bool
+		says         string
+	}{
+		{"cannot draw", `printf 'cannot draw: no GPU' > "$ready"; exit 1`, true, "no GPU"},
+		{"cannot draw, then hangs", `echo $$ > "$0.pid"; printf 'cannot draw: no GPU' > "$ready"; exec sleep 60`, true, "no GPU"},
+		{"crash", "exit 3", true, launch.ErrWorkbenchExited.Error()},
+		{"cannot run", "", true, syscall.ENOEXEC.Error()},
+		{"untrusted", "", true, errGPUIBinary.Error()},
+		{"missing", "", true, ""},
+		{"refused by the daemon", `printf 'failed: another release' > "$ready"; exit 1`, false, "another release"},
+		{"opens", `printf 1 > "$ready"`, false, ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			stub := in.companion(t, tc.script)
+			switch tc.name {
+			case "cannot run":
+				// With no user manager the launcher runs the window itself, not systemd-run.
+				t.Setenv("XDG_RUNTIME_DIR", "")
+				t.Setenv("DBUS_SESSION_BUS_ADDRESS", "")
+				if err := os.WriteFile(stub, []byte("\x7fELF"), 0o700); err != nil {
+					t.Fatal(err)
+				}
+			case "untrusted":
+				if err := os.Chmod(stub, 0o777); err != nil {
+					t.Fatal(err)
+				}
+			case "missing":
+				if err := os.Remove(stub); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if err := os.RemoveAll(in.wails); err != nil {
+				t.Fatal(err)
+			}
+			var args []string
+			if daemon == 0 {
+				args = []string{"--ticket=https://linear.app/acme/issue/T-1"}
+			}
+			out, err := run(args...)
+			opened := in.wailsOpened(t)
+			if (err == nil) != (tc.wails || tc.name == "opens") || (len(opened) == 1) != tc.wails {
+				t.Fatalf("launch = %q, %v, and Wails got %+v", out, err, opened)
+			}
+			switch {
+			case !tc.wails:
+				if !strings.Contains(out, tc.says) {
+					t.Fatalf("the launch said %q", out)
+				}
+			case opened[0].Daemon || opened[0].Ticket != "" || opened[0].Socket != workbench.Discover().Socket:
+				t.Fatalf("Wails was to open %+v", opened[0])
+			case tc.says == "":
+				if len(opened[0].Notices) != 0 {
+					t.Fatalf("Wails alerts %q", opened[0].Notices)
+				}
+			default:
+				if notices := opened[0].Notices; len(notices) != 1 || !strings.Contains(notices[0], tc.says) || !strings.Contains(notices[0], "--desktop gpui") {
+					t.Fatalf("Wails says %q", notices)
+				}
+			}
+			if daemon == 0 {
+				daemon = in.pid(t)
+				offer, err := v1.NewAssemblyServiceClient(in.window(t, workbench.Discover().Socket)).Pending(t.Context(), &v1.AssemblyServicePendingRequest{})
+				if err != nil || offer.GetTicket() == "" {
+					t.Fatalf("offered %v, %v", offer, err)
+				}
+			}
+			if out, err = run("--desktop", "gpui"); (err == nil) != (tc.name == "opens") || !strings.Contains(out, tc.says) || len(in.wailsOpened(t)) != len(opened) {
+				t.Fatalf("--desktop gpui = %q, %v", out, err)
+			}
+			if body, err := os.ReadFile(stub + ".pid"); err == nil {
+				pid, _ := strconv.Atoi(strings.TrimSpace(string(body)))
+				eventually(t, "the hung window to end", func() bool { return gone(pid) })
+			}
+			if in.pid(t) != daemon {
+				t.Fatal("another daemon started")
+			}
+		})
+	}
+}
+
+// Catches Wails opening with no daemon to join, no fallback from a window that never
+// answers, and a reason lost when Wails fails too.
+func TestGPUIFallbackKeepsEachReason(t *testing.T) {
+	in := newInstall(t)
+	spec := launch.WorkbenchSpec{Socket: in.start(t)}
+	slow := fmt.Errorf("%w: see the log", launch.ErrWorkbenchNotReady)
+	if err := fallBack(in.ports.bin, spec, os.Environ(), errGPUIAbsent); !errors.Is(err, errGPUIAbsent) || len(in.wailsOpened(t)) != 0 {
+		t.Fatalf("with no published daemon = %v", err)
+	}
+	if err := fallBack(in.ports.bin, spec, os.Environ(), slow); err != nil {
+		t.Fatal(err)
+	}
+	if opened := in.wailsOpened(t); len(opened) != 1 || len(opened[0].Notices) != 1 || !strings.Contains(opened[0].Notices[0], slow.Error()) {
+		t.Fatalf("after a window that never answered, Wails got %+v", opened)
+	}
+	if err := os.WriteFile(in.wails+".dies", nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := fallBack(in.ports.bin, spec, os.Environ(), slow); !errors.Is(err, launch.ErrWorkbenchNotReady) || !errors.Is(err, launch.ErrWorkbenchExited) {
+		t.Fatalf("with both desktops failing = %v", err)
+	}
+}
+
+// Catches a terminal launch whose reason nobody sees, or that the window repeats.
+func TestGPUIFallbackTellsATerminalAndNotTheWindow(t *testing.T) {
+	in := newInstall(t)
+	bin := in.gpuiLauncher(t)
+	t.Setenv(desktopEnvVar, desktopGPUI)
+	stub := in.companion(t, `printf 'cannot draw: no GPU' > "$ready"; exit 1`)
+	says := func(want string) {
+		t.Helper()
+		user := startTyping(t, exec.CommandContext(t.Context(), bin))
+		user.sees(t, want)
+		<-user.ended
+	}
+	says("no GPU")
+	if err := os.Remove(stub); err != nil {
+		t.Fatal(err)
+	}
+	says(gpuiMissingNotice)
+	if opened := in.wailsOpened(t); len(opened) != 2 || slices.ContainsFunc(opened, func(s launch.WorkbenchSpec) bool { return len(s.Notices) != 0 }) {
+		t.Fatalf("Wails got %+v", opened)
+	}
+}
+
+// Catches GPUI becoming the default before a release means it to.
+func TestGPUIStaysOptIn(t *testing.T) {
+	in := newInstall(t)
+	bin := in.gpuiLauncher(t)
+	stub := in.companion(t, `touch "$0.ran"; printf 1 > "$ready"`)
+	if out, err := exec.CommandContext(t.Context(), bin).CombinedOutput(); err != nil || len(in.wailsOpened(t)) != 1 {
+		t.Fatalf("qrouton = %q, %v", out, err)
+	}
+	if _, err := os.Stat(stub + ".ran"); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("GPUI ran: %v", err)
+	}
+	if help := helpFor(t); !strings.Contains(help, `(default: "wails")`) {
+		t.Fatalf("help names no default:\n%s", help)
+	}
 }
 
 // Catches a picker that offers a forgotten host again, or a list that differs from

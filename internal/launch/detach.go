@@ -1,6 +1,7 @@
 package launch
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -24,8 +25,9 @@ const (
 	readyInterval = 25 * time.Millisecond
 
 	// What a window writes to its launcher's file.
-	windowReady  = "ready"
-	windowFailed = "failed: "
+	windowReady      = "ready"
+	windowFailed     = "failed: "
+	windowCannotDraw = "cannot draw: "
 
 	logMode = 0o600
 	dirMode = 0o755
@@ -127,23 +129,38 @@ func detachWindow(ctx context.Context, socket string, env []string, log string, 
 		return err
 	}
 	name := filepath.Base(file.Name())
+	ctx, giveUp := context.WithCancel(ctx)
+	defer giveUp()
+	var refusal error
 	err = detach(ctx, argv(name), env, file.Name(), log, timeout, readyInterval, func(path string) bool {
 		info, err := file.Stat()
 		if err != nil || info.Size() == 0 {
 			return false
 		}
 		current, err := os.Lstat(path)
-		return err == nil && os.SameFile(info, current)
+		if err != nil || !os.SameFile(info, current) {
+			return false
+		}
+		if refusal = readRefusal(file, info.Size()); refusal != nil {
+			// Ends a window that says it failed and then hangs.
+			giveUp()
+			return false
+		}
+		return true
 	})
+	return cmp.Or(refusal, err)
+}
+
+func readRefusal(file io.ReaderAt, size int64) error {
+	answer, err := io.ReadAll(io.NewSectionReader(file, 0, size))
 	if err != nil {
 		return err
 	}
-	answer, err := io.ReadAll(file)
-	if err != nil {
-		return err
+	if reason, ok := strings.CutPrefix(string(answer), windowCannotDraw); ok {
+		return fmt.Errorf("%w: %s", ErrCannotDraw, reason)
 	}
-	if strings.HasPrefix(string(answer), windowFailed) {
-		return errors.New(strings.TrimPrefix(string(answer), windowFailed))
+	if reason, ok := strings.CutPrefix(string(answer), windowFailed); ok {
+		return errors.New(reason)
 	}
 	return nil
 }
@@ -211,7 +228,7 @@ func detach(ctx context.Context, argv, env []string, socket, log string, timeout
 	cmd.Stdout, cmd.Stderr = file, file
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
 	if err := cmd.Start(); err != nil {
-		return err
+		return fmt.Errorf("%w: %w", ErrWorkbenchNotRun, err)
 	}
 	var reaped atomic.Bool
 	exited := make(chan error, 1)

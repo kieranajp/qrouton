@@ -106,6 +106,7 @@ impl Workbench {
                     traffic_light_position: Some(gpui::point(px(10.), px(18.))),
                 }),
                 window_decorations: Some(gpui::WindowDecorations::Client),
+                app_id: Some(strings::APP_ID.into()),
                 ..Default::default()
             },
             move |window, cx| {

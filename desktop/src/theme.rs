@@ -73,13 +73,24 @@ static HEADING_FACE: OnceLock<&str> = OnceLock::new();
 static MONO_FACE: OnceLock<&str> = OnceLock::new();
 
 pub fn install_fonts(cx: &App) {
+    let [ui, heading, mono] = load_fonts(cx.text_system());
+    UI_FACE.get_or_init(|| ui);
+    HEADING_FACE.get_or_init(|| heading);
+    MONO_FACE.get_or_init(|| mono);
+}
+
+/// Adds the bundled fonts, and names the interface, heading and mono families to use.
+fn load_fonts(system: &gpui::TextSystem) -> [&'static str; 3] {
     use gpui::FontStyle::Normal;
-    let system = cx.text_system();
     let install = |name,
                    fallback,
                    preferred: Option<&'static str>,
                    faces: &[(FontWeight, gpui::FontStyle, &'static [u8])]| {
         let resolves = |name: &'static str| {
+            // Resolving a missing family panics when no usual system font is there either.
+            if cfg!(target_os = "linux") && !system.all_font_names().iter().any(|n| n == name) {
+                return false;
+            }
             let mut ids = Vec::new();
             for &(weight, style, _) in faces {
                 let mut face = font(name);
@@ -94,9 +105,6 @@ pub fn install_fonts(cx: &App) {
             }
             true
         };
-        if let Some(preferred) = preferred.filter(|name| resolves(name)) {
-            return preferred;
-        }
         let files = faces
             .iter()
             .map(|(_, _, file)| Cow::Borrowed(*file))
@@ -108,27 +116,21 @@ pub fn install_fonts(cx: &App) {
             );
             return fallback;
         }
+        if let Some(preferred) = preferred.filter(|name| resolves(name)) {
+            return preferred;
+        }
         if !resolves(name) {
             let _ = writeln!(io::stderr(), "Couldn’t resolve {name}, using {fallback}");
             return fallback;
         }
         name
     };
-    let ui = UI_FACE.get_or_init(|| {
+    let ui = {
         #[cfg(target_os = "linux")]
         {
-            let fallback = [SYSTEM, "Noto Sans", "DejaVu Sans"]
-                .into_iter()
-                .find(|&family| {
-                    let mut face = font(family);
-                    let normal = system.resolve_font(&face);
-                    face.weight = FontWeight::BOLD;
-                    system.resolve_font(&face) != normal
-                })
-                .unwrap_or(SYSTEM);
             install(
                 "Inter",
-                fallback,
+                "Inter",
                 Some("Adwaita Sans"),
                 &[
                     (
@@ -163,64 +165,61 @@ pub fn install_fonts(cx: &App) {
         {
             SYSTEM
         }
-    });
-    HEADING_FACE.get_or_init(|| {
-        install(
-            HEADING,
-            *ui,
-            None,
-            &[
-                (
-                    FontWeight::MEDIUM,
-                    Normal,
-                    include_bytes!("../assets/fonts/SpaceGrotesk-Medium.ttf"),
-                ),
-                (
-                    FontWeight::SEMIBOLD,
-                    Normal,
-                    include_bytes!("../assets/fonts/SpaceGrotesk-SemiBold.ttf"),
-                ),
-                (
-                    FontWeight::BOLD,
-                    Normal,
-                    include_bytes!("../assets/fonts/SpaceGrotesk-Bold.ttf"),
-                ),
-            ],
-        )
-    });
-    MONO_FACE.get_or_init(|| {
-        install(
-            MONO,
-            if cfg!(target_os = "macos") {
-                "Menlo"
-            } else {
-                "DejaVu Sans Mono"
-            },
-            None,
-            &[
-                (
-                    FontWeight::NORMAL,
-                    Normal,
-                    include_bytes!("../assets/fonts/JetBrainsMono-Regular.ttf"),
-                ),
-                (
-                    FontWeight::MEDIUM,
-                    Normal,
-                    include_bytes!("../assets/fonts/JetBrainsMono-Medium.ttf"),
-                ),
-                (
-                    FontWeight::SEMIBOLD,
-                    Normal,
-                    include_bytes!("../assets/fonts/JetBrainsMono-SemiBold.ttf"),
-                ),
-                (
-                    FontWeight::BOLD,
-                    Normal,
-                    include_bytes!("../assets/fonts/JetBrainsMono-Bold.ttf"),
-                ),
-            ],
-        )
-    });
+    };
+    let heading = install(
+        HEADING,
+        ui,
+        None,
+        &[
+            (
+                FontWeight::MEDIUM,
+                Normal,
+                include_bytes!("../assets/fonts/SpaceGrotesk-Medium.ttf"),
+            ),
+            (
+                FontWeight::SEMIBOLD,
+                Normal,
+                include_bytes!("../assets/fonts/SpaceGrotesk-SemiBold.ttf"),
+            ),
+            (
+                FontWeight::BOLD,
+                Normal,
+                include_bytes!("../assets/fonts/SpaceGrotesk-Bold.ttf"),
+            ),
+        ],
+    );
+    let mono = install(
+        MONO,
+        if cfg!(target_os = "macos") {
+            "Menlo"
+        } else {
+            ui
+        },
+        None,
+        &[
+            (
+                FontWeight::NORMAL,
+                Normal,
+                include_bytes!("../assets/fonts/JetBrainsMono-Regular.ttf"),
+            ),
+            (
+                FontWeight::MEDIUM,
+                Normal,
+                include_bytes!("../assets/fonts/JetBrainsMono-Medium.ttf"),
+            ),
+            (
+                FontWeight::SEMIBOLD,
+                Normal,
+                include_bytes!("../assets/fonts/JetBrainsMono-SemiBold.ttf"),
+            ),
+            (
+                FontWeight::BOLD,
+                Normal,
+                include_bytes!("../assets/fonts/JetBrainsMono-Bold.ttf"),
+            ),
+        ],
+    );
+    [ui, heading, mono]
 }
 
 pub fn interface_font() -> gpui::Font {
@@ -638,4 +637,94 @@ pub fn tag(text: &str) -> Div {
                 .bg(gpui::black().opacity(0.24)),
         )
         .child(text.to_uppercase())
+}
+
+#[cfg(all(test, target_os = "linux"))]
+mod tests {
+    use super::*;
+    use gpui_renderer_wgpu::CosmicTextSystem;
+    use std::sync::Arc;
+
+    fn no_fonts() -> gpui::TextSystem {
+        gpui::TextSystem::new(Arc::new(CosmicTextSystem::new_without_system_fonts(
+            "IBM Plex Sans",
+        )))
+    }
+
+    /// The same font, naming its family Adwaita Sans.
+    fn as_adwaita(font: &[u8]) -> Vec<u8> {
+        let mut font = font.to_vec();
+        let word = |font: &[u8], at: usize| u16::from_be_bytes([font[at], font[at + 1]]) as usize;
+        let names = (12..)
+            .step_by(16)
+            .find(|&at| &font[at..at + 4] == b"name")
+            .unwrap();
+        let names = word(&font, names + 8) << 16 | word(&font, names + 10);
+        let records: Vec<_> = (0..word(&font, names + 2))
+            .map(|n| names + 6 + 12 * n)
+            .filter(|&at| word(&font, at) == 3)
+            .collect();
+        let family: Vec<u8> = "Adwaita Sans"
+            .encode_utf16()
+            .flat_map(u16::to_be_bytes)
+            .collect();
+        // The longest string makes room for the new name.
+        let longest = records.iter().max_by_key(|&&at| word(&font, at + 8));
+        let place = word(&font, longest.unwrap() + 10);
+        let start = names + word(&font, names + 4) + place;
+        font[start..start + family.len()].copy_from_slice(&family);
+        for at in records {
+            if matches!(word(&font, at + 6), 1 | 16) {
+                font[at + 8..at + 10].copy_from_slice(&(family.len() as u16).to_be_bytes());
+                font[at + 10..at + 12].copy_from_slice(&(place as u16).to_be_bytes());
+            }
+        }
+        font
+    }
+
+    // Catches a crash at start on a machine with none of GPUI's usual fonts.
+    #[test]
+    fn a_machine_without_fonts_gets_the_bundled_ones() {
+        let system = no_fonts();
+        let families = load_fonts(&system);
+        assert_eq!(families, ["Inter", HEADING, MONO]);
+        for family in families {
+            system.resolve_font(&font(family));
+        }
+    }
+
+    // Catches a crash at the first hover or tab drag, which GPUI draws outside the window's
+    // own elements and so without its font.
+    #[test]
+    fn what_follows_the_pointer_draws_on_a_machine_without_fonts() {
+        let platform = CosmicTextSystem::new_without_system_fonts("IBM Plex Sans");
+        let mut cx = gpui::HeadlessAppContext::new(Arc::new(platform));
+        cx.update(|cx| install_fonts(cx));
+        let size = gpui::size(gpui::px(300.), gpui::px(60.));
+        cx.open_window(size, |_, cx| cx.new(|_| crate::ui::Tooltip("Copy".into())))
+            .unwrap();
+        cx.open_window(size, |_, cx| {
+            cx.new(|_| crate::tabs::Preview("Shell".into()))
+        })
+        .unwrap();
+        cx.run_until_parked();
+    }
+
+    // Catches bundled fonts that change the look of a desktop with its own.
+    #[test]
+    fn an_installed_adwaita_sans_wins() {
+        let system = no_fonts();
+        let installed = [
+            include_bytes!("../assets/fonts/Inter-Regular.ttf").as_slice(),
+            include_bytes!("../assets/fonts/Inter-Medium.ttf"),
+            include_bytes!("../assets/fonts/Inter-SemiBold.ttf"),
+            include_bytes!("../assets/fonts/Inter-Italic.ttf"),
+            include_bytes!("../assets/fonts/Inter-SemiBoldItalic.ttf"),
+        ];
+        system
+            .add_fonts(installed.map(|file| as_adwaita(file).into()).into())
+            .unwrap();
+        assert_eq!(system.all_font_names(), ["Adwaita Sans"]);
+        assert_eq!(load_fonts(&system), ["Adwaita Sans", HEADING, MONO]);
+    }
 }

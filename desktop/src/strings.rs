@@ -2,6 +2,8 @@ use crate::machine::Machine;
 
 pub const USAGE: &str = "Use qrouton --desktop gpui to open the workbench.";
 pub const TITLE: &str = "Qrouton";
+/// Matches the name of the Linux menu entry, so a dock groups the windows under it.
+pub const APP_ID: &str = "qrouton";
 pub const QUIT: &str = "Quit";
 pub const SESSIONS: &str = "Sessions";
 pub const DASHBOARD: &str = "Dashboard";
@@ -34,6 +36,10 @@ pub fn exit(code: i32) -> String {
 
 pub const NO_DASHBOARD: &str = "The workbench did not provide a session list.";
 pub const READY_ERROR: &str = "Couldn’t acknowledge this window to the launcher.";
+// Each begins an answer that the launcher recognises.
+pub const LAUNCH_FAILED: &str = "failed: ";
+pub const CANNOT_DRAW: &str = "cannot draw: ";
+pub const NO_DISPLAY: &str = "WAYLAND_DISPLAY and DISPLAY are both unset, so there is no display";
 /// Names the machine that a repair is for, where it is not this one.
 pub fn repair(hint: String, machine: &Machine) -> String {
     match machine.host() {
@@ -52,8 +58,6 @@ pub const NO_DAEMON: &str = "No workbench found. Start qrouton --desktop gpui an
 pub const ELSEWHERE: &str = "These files are on another machine.";
 pub const VIDEO_ELSEWHERE: &str =
     "This video is on another machine. Copy its path to open it there.";
-/// The launcher prints what follows this in place of its own reason.
-pub const LAUNCH_FAILED: &str = "failed: ";
 pub const LINK_ENDED: &str = "The process that held the connection ended without saying why.";
 pub const REOPEN: &str = "qrouton changed on this computer while the window was open. Close the window and open it again.";
 /// Puts ssh's own words, unchanged, under what they mean for the window.
