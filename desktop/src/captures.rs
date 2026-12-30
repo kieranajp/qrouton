@@ -882,6 +882,45 @@ fn attention() {
     }
 }
 
+/// Running agents that have gone quiet, beside ones that say so and sessions with no agent.
+#[test]
+#[ignore]
+fn quiet() {
+    let view = || {
+        let mut view = overview_view();
+        view.chrome.slug = "quiet-and-open".into();
+        view.chrome.activity = "idle".into();
+        view.chrome.sessions = [
+            ("Quiet and open", "star", "idle"),
+            ("Not running", "mark", ""),
+            ("Quiet", "", "idle"),
+            ("Your turn", "ask", "your_turn"),
+            ("Working", "", "working"),
+            ("Also not running", "", ""),
+        ]
+        .map(|(name, sticker, state)| session(name, &["infra"], sticker, (state, 1), 300, (2, 1)))
+        .to_vec();
+        for node in view.tree.nodes.iter_mut().filter(|node| node.root) {
+            node.state = "idle".into();
+        }
+        view
+    };
+    let sizes = [(1440., 874., 100), (640., 874., 100)];
+    draw("quiet", &sizes, None, view, |_, _, _| ());
+    let dashboard = || {
+        let mut view = view();
+        view.chrome.slug.clear();
+        view
+    };
+    draw(
+        "quiet-dashboard",
+        &sizes[..1],
+        None,
+        dashboard,
+        |_, _, _| (),
+    );
+}
+
 const LONG_QUESTION: &str = "Should the retry worker keep the refund key across a restart, or ask the provider for a new one each time and reconcile the two afterwards?";
 
 fn pull_states() -> Vec<v1::GitHubPullRequest> {
