@@ -543,6 +543,83 @@ fn failed_todo() {
     );
 }
 
+/// Types into the note on screen, without leaving it.
+fn write_note(this: &mut Workbench, text: &str, window: &mut Window, cx: &mut Context<Workbench>) {
+    review(this, Op::Note, window, cx);
+    this.paste_text(&this.address(), text, cx);
+}
+
+/// Shows the document as an agent left it.
+fn rewrite(this: &mut Workbench, from: &str, to: &str, cx: &mut Context<Workbench>) {
+    let mut next = this.view.clone();
+    let doc = Arc::make_mut(next.documents.get_mut("page").unwrap());
+    let text = doc.text.replacen(from, to, 1);
+    assert_ne!(text, doc.text);
+    (doc.text, doc.hash) = (text, "rewritten".into());
+    this.receive(Arc::new(next), cx);
+}
+
+#[test]
+#[ignore]
+fn unsaved_decisions() {
+    let todo = || reading("TODO", "T1", TODO_PATH, TODO);
+    let audit = || {
+        let text = audit().replacen(
+            "Triage: reject",
+            "Triage: reject\nOne checks the log line",
+            1,
+        );
+        reading("AUDIT", "A1", AUDIT_PATH, &text)
+    };
+    let done = || Op::Pick("done".into());
+    let typed = "Waiting for Priya to confirm the queue name";
+    window("todo-failed-note", todo, |this, window, cx| {
+        write_note(this, "Used the new key from 1Password", window, cx);
+        review(this, done(), window, cx);
+    });
+    window("todo-failed-closed", todo, |this, window, cx| {
+        review(this, done(), window, cx);
+        review(this, Op::At(4), window, cx);
+    });
+    window("todo-other-changed", todo, |this, window, cx| {
+        write_note(this, typed, window, cx);
+        rewrite(this, "Watch the error rate", "Watch the retry rate", cx);
+    });
+    window("todo-moved", todo, |this, window, cx| {
+        write_note(this, typed, window, cx);
+        rewrite(this, "Vault, production", "Vault, live", cx);
+    });
+    window("audit-failed", audit, |this, window, cx| {
+        review(this, Op::At(3), window, cx);
+        write_note(this, "Only the signer", window, cx);
+        review(this, Op::Pick("accept".into()), window, cx);
+    });
+    window("audit-draft-moved", audit, |this, window, cx| {
+        review(this, Op::At(3), window, cx);
+        write_note(this, "Only the signer", window, cx);
+        let line = "Impact: high\nLocations: `sign/sign_test.go:22`\nEvidence: It";
+        let text = this.view.documents["page"]
+            .text
+            .replace(line, &line.replace("22", "31"));
+        let whole = this.view.documents["page"].text.clone();
+        rewrite(this, &whole, &text, cx);
+    });
+    window("audit-moved", audit, |this, _, cx| {
+        let text = &this.view.documents["page"].text;
+        let gone = text[text.find("### F5 ").unwrap()..text.find("### F6 ").unwrap()].to_owned();
+        rewrite(this, &gone, "", cx);
+    });
+    window(
+        "spec-failed",
+        || reading("SPEC", "S4", SPEC_PATH, SPEC),
+        |this, window, cx| {
+            review(this, Op::At(1), window, cx);
+            write_note(this, "Until we know more", window, cx);
+            review(this, Op::Pick("A".into()), window, cx);
+        },
+    );
+}
+
 #[test]
 #[ignore]
 fn find() {
