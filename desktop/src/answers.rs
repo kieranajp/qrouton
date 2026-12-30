@@ -7,7 +7,7 @@ use crate::{
 use gpui::{App, Context};
 use qrouton_rpc::v1::Document;
 use std::{
-    collections::{BTreeMap, HashMap},
+    collections::{BTreeMap, HashMap, HashSet},
     sync::Arc,
 };
 
@@ -76,7 +76,42 @@ pub struct Answers {
     /// The version the drafts were last carried to.
     seen: Option<String>,
     initial: Option<Tasks>,
+    /// An audit's decided findings in the last version seen, and every title seen so far.
+    decided: Arc<(Vec<Finding>, HashSet<String>)>,
+    /// Decided findings that are no longer in the audit.
+    pub(crate) lost: Vec<Finding>,
     sent: BTreeMap<(String, String), Notice>,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) struct Finding {
+    pub key: String,
+    pub title: String,
+    pub answer: Answer,
+}
+
+impl Finding {
+    pub fn decision(&self) -> &'static str {
+        decision(&self.answer.choice)
+    }
+    pub fn copy(&self) -> String {
+        let mut text = format!("{} — {}\n{}", self.key, self.title, self.decision());
+        if !self.answer.note.is_empty() {
+            text.push('\n');
+            text.push_str(&self.answer.note);
+        }
+        text
+    }
+}
+
+/// A saved triage choice in words.
+pub(crate) fn decision(choice: &str) -> &'static str {
+    match choice {
+        "accept" => "Accepted",
+        "reject" => "Rejected",
+        "defer" => "Deferred",
+        _ => "",
+    }
 }
 
 #[derive(Clone)]
@@ -243,9 +278,12 @@ impl Answers {
     /// Moves each draft to a new version of its document if its own item is unchanged there.
     /// The rest stay behind, in conflict.
     pub fn carry(&mut self, instance: &str, doc: &Document, artifact: &Artifact) {
+        self.seen = Some(doc.hash.clone());
+        if artifact.kind == Some(Kind::Audit) {
+            self.remember(artifact);
+        }
         let save = self.saving.as_ref().filter(|s| s.instance == instance);
         let own = save.is_some_and(|s| s.text == doc.text);
-        self.seen = Some(doc.hash.clone());
         self.drafts.retain(|key, draft| {
             if draft.instance != instance || draft.hash == doc.hash {
                 return true;
@@ -266,6 +304,32 @@ impl Answers {
             }
             true
         });
+    }
+
+    /// Notes decided findings the audit no longer has. A finding may change its number or its title.
+    fn remember(&mut self, a: &Artifact) {
+        let (decided, titles) = &*self.decided;
+        let present = |f: &Finding| {
+            a.items.iter().any(|item| {
+                item.title == f.title
+                    || item.key == f.key && item.saved == f.answer && !titles.contains(&item.title)
+            })
+        };
+        self.lost.retain(|f| !present(f));
+        for finding in decided.iter().filter(|f| !present(f)) {
+            if !self.lost.contains(finding) {
+                self.lost.push(finding.clone());
+            }
+        }
+        let mut titles = titles.clone();
+        titles.extend(a.items.iter().map(|item| item.title.clone()));
+        let decided = a.items.iter().filter(|item| item.answered());
+        let decided = decided.map(|item| Finding {
+            key: item.key.clone(),
+            title: item.title.clone(),
+            answer: item.saved.clone(),
+        });
+        self.decided = Arc::new((decided.collect(), titles));
     }
 
     pub fn reapply(&mut self, instance: &str, doc: &Document, item: &Item) {
@@ -661,6 +725,9 @@ impl Workbench {
                 if edits.initial.is_none() {
                     Arc::make_mut(edits).initial_tasks(&source.artifact);
                 }
+            }
+            if source.artifact.kind == Some(Kind::Audit) {
+                self.answers.entry(key.clone()).or_default();
             }
             if let Some(edits) = self.answers.get_mut(&key)
                 && edits.saving.is_none()

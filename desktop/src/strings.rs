@@ -129,6 +129,7 @@ pub const REAPPLY: &str = "Reapply";
 pub const DOCUMENT_CHANGED: &str = "The document changed.";
 pub const ITEM_CHANGED: &str = "This item changed.";
 pub const ITEM_REMOVED: &str = "This item was removed.";
+pub const LOST_FINDING: &str = "A finding you decided was removed";
 pub const ORPHAN_ANSWER: &str = "An answer lost its question";
 pub const UNAVAILABLE: &str = "Unavailable";
 pub const FOLLOW: &str = "Follow";

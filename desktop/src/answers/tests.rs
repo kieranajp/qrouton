@@ -281,3 +281,39 @@ fn a_draft_from_another_daemon_waits_for_the_person() {
             .is_none()
     );
 }
+
+// Catches a decision vanishing with its finding, and a notice for one that only moved.
+#[test]
+fn a_lost_decision_is_kept_but_a_renumbered_one_is_not_reported() {
+    let two = "### F2 — Two\nEvidence: It is so.\nTriage: accept\nKeep\n\n";
+    let lost = |page: &Page| Vec::from_iter(page.edits.lost.iter().map(|f| f.copy()));
+    let mut page = Page::new("AUDIT", AUDIT);
+    for (from, to) in [("F2", "F7"), ("— Two", "— Renamed"), ("Keep", "Kept")] {
+        page.agent(from, to);
+        assert!(lost(&page).is_empty(), "{to}");
+    }
+    let mut page = Page::new("AUDIT", AUDIT);
+    page.agent(two, "");
+    assert_eq!(lost(&page), ["F2 — Two\nAccepted\nKeep"]);
+    page.agent("One", "Other");
+    assert_eq!(lost(&page).len(), 1);
+    // A file read half-written gets its finding back.
+    page.show(AUDIT);
+    assert!(lost(&page).is_empty());
+    page.show("");
+    assert_eq!(lost(&page).len(), 1);
+    // Another finding that takes the number with the same answer does not hide the loss.
+    let bare = AUDIT
+        .replace("Triage: accept\nKeep", "Triage: accept")
+        .replace(
+            "Three\nEvidence: It is so.\nTriage:",
+            "Three\nEvidence: It is so.\nTriage: accept",
+        );
+    let mut page = Page::new("AUDIT", &bare);
+    page.show(
+        &bare
+            .replace(&two.replace("\nKeep", ""), "")
+            .replace("F3", "F2"),
+    );
+    assert_eq!(lost(&page), ["F2 — Two\nAccepted"]);
+}

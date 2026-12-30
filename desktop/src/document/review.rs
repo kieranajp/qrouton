@@ -1,6 +1,6 @@
 use super::*;
 use crate::{
-    answers::Answers,
+    answers::{Answers, Finding},
     artifacts::{Answer, Artifact, Item, Kind, Screen},
     terminal::Target,
 };
@@ -85,6 +85,8 @@ pub(crate) enum Op {
     CopyTask(usize, String),
     Discard(String),
     Reapply(String),
+    CopyLost(Finding),
+    DiscardLost(Finding),
     Send(Option<Target>),
     Zoom(usize, i32),
     Full(usize),

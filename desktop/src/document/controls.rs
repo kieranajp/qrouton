@@ -152,7 +152,8 @@ impl DocumentPane {
                 column()
                     .px(units(14.))
                     .py(units(4.))
-                    .child(self.finding_numbers(id)),
+                    .child(self.finding_numbers(id))
+                    .children(self.lost_findings(id)),
             );
         }
         if n == 0 || a.items[n - 1].group != item.group {
@@ -179,10 +180,7 @@ impl DocumentPane {
         let failed = self.scope().showing(&r.source.doc, item).failure.is_some();
         let caption = match item.saved.choice.as_str() {
             _ if failed => strings::NOT_SAVED,
-            "accept" => "Accepted",
-            "reject" => "Rejected",
-            "defer" => "Deferred",
-            _ => "",
+            choice => crate::answers::decision(choice),
         };
         let mut button = finding_row(
             ("review-line", i),
@@ -367,6 +365,7 @@ impl DocumentPane {
                                             }))
                                             .child(summary),
                                     )
+                                    .children(self.lost_findings(id))
                                     .into_any_element(),
                             );
                         }
@@ -562,6 +561,17 @@ impl DocumentPane {
                             return hidden();
                         }
                     }
+                }
+                Kind::Audit if i == a.title_line.unwrap_or(0) => {
+                    let lost = self.lost_findings(id)?;
+                    let line = self.diagram_line(id, i, compact);
+                    return Some(
+                        column()
+                            .w_full()
+                            .children(line)
+                            .child(lost.mx(units(margin)))
+                            .into_any_element(),
+                    );
                 }
                 _ => (),
             }

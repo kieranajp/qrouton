@@ -66,7 +66,63 @@ impl Reader {
 fn section(label: impl Into<String>) -> Div {
     heading(READER_SUBHEADING).child(label.into())
 }
+/// Notices drawn at once. Discarding one makes room for the next.
+const LOST_SHOWN: usize = 3;
+
 impl DocumentPane {
+    /// Keeps the decisions on findings that left the audit.
+    pub(super) fn lost_findings(&self, id: &str) -> Option<Div> {
+        let lost = &self.scope().edits?.lost;
+        if lost.is_empty() {
+            return None;
+        }
+        let mut notices = column().w_full().gap(units(8.)).my(units(8.));
+        for (n, finding) in lost.iter().take(LOST_SHOWN).enumerate() {
+            let mut decision = format!("Your decision is safe: {}", finding.decision());
+            if !finding.answer.note.is_empty() {
+                decision.push_str(&format!(", “{}”", finding.answer.note.replace('\n', " ")));
+            }
+            let title = &finding.title;
+            let mut actions = row().flex_wrap().gap(units(KEY_GAP));
+            for (name, label, op) in [
+                (
+                    "copy-lost",
+                    strings::COPY_DRAFT,
+                    Op::CopyLost(finding.clone()),
+                ),
+                (
+                    "discard-lost",
+                    strings::DISCARD_DRAFT,
+                    Op::DiscardLost(finding.clone()),
+                ),
+            ] {
+                actions = actions.child(self.document_control(
+                    id,
+                    Control::button((name, n), label, Button::Neutral).size(ui::KeySize::Small),
+                    op,
+                ));
+            }
+            notices = notices.child(
+                ui::notice(("lost-finding", n))
+                    .aria_label(strings::LOST_FINDING)
+                    .gap(units(8.))
+                    .p(units(14.))
+                    .child(
+                        secondary()
+                            .font_weight(FontWeight::BOLD)
+                            .text_color(rgb(BRIGHT))
+                            .child(strings::LOST_FINDING),
+                    )
+                    .child(secondary().child(format!("{}  {title}", finding.key)))
+                    .child(secondary().text_color(rgb(BRIGHT)).child(decision))
+                    .child(actions),
+            );
+        }
+        let more = lost.len().saturating_sub(LOST_SHOWN);
+        Some(notices.when(more > 0, |el| {
+            el.child(secondary().child(format!("{more} more removed")))
+        }))
+    }
     pub(super) fn lost_answer(&self, id: &str) -> Option<gpui::Stateful<Div>> {
         let r = &self.workspace.readers[id];
         let a = &r.source.artifact;

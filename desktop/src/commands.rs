@@ -873,6 +873,10 @@ impl Workbench {
             ));
             return;
         }
+        if let Op::CopyLost(finding) = op {
+            cx.write_to_clipboard(ClipboardItem::new_string(finding.copy()));
+            return;
+        }
         if let Op::Send(Some(target)) = op {
             self.confirm_action(
                 crate::tabs::Decision::Send {
@@ -930,12 +934,16 @@ impl Workbench {
                 self.dismiss(cx);
                 self.flush(&id, cx);
             }
-            Op::CopyDraft(_) | Op::Send(_) => (),
+            Op::CopyDraft(_) | Op::CopyLost(_) | Op::Send(_) => (),
             Op::Discard(k) => {
                 let edits = Arc::make_mut(self.answers.get_mut(&key).unwrap());
                 edits.drafts.remove(&k);
                 edits.message = None;
                 self.flush(&id, cx);
+            }
+            Op::DiscardLost(finding) => {
+                let edits = Arc::make_mut(self.answers.get_mut(&key).unwrap());
+                edits.lost.retain(|f| *f != finding);
             }
             Op::Reapply(k) => {
                 let items = &source.artifact.items;
