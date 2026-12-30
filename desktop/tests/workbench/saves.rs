@@ -188,6 +188,30 @@ struct Bench<'a> {
     terminal: String,
     case: String,
     seed: u64,
+    cut: watch::Sender<()>,
+}
+
+/// Passes connections to the daemon until told to cut them all.
+fn relay(path: &Path) -> (PathBuf, watch::Sender<()>) {
+    use tokio::net::{UnixListener, UnixStream};
+    let relay = path.with_extension("relay.grpc");
+    let listener = UnixListener::bind(&relay).unwrap();
+    let (cut, cuts) = watch::channel(());
+    let daemon = path.to_owned();
+    tokio::spawn(async move {
+        while let Ok((mut client, _)) = listener.accept().await {
+            let (daemon, mut cuts) = (daemon.clone(), cuts.clone());
+            cuts.mark_unchanged();
+            tokio::spawn(async move {
+                let mut daemon = UnixStream::connect(daemon).await.unwrap();
+                tokio::select! {
+                    _ = tokio::io::copy_bidirectional(&mut client, &mut daemon) => (),
+                    _ = cuts.changed() => (),
+                }
+            });
+        }
+    });
+    (relay, cut)
 }
 
 impl Bench<'_> {
@@ -244,6 +268,9 @@ impl Bench<'_> {
     }
     /// Opens a new document at its first item, with the note open.
     fn open(&mut self, number: usize) -> PathBuf {
+        self.open_with(number, "- [ ] Mine\n")
+    }
+    fn open_with(&mut self, number: usize, first: &str) -> PathBuf {
         let (folder, letter) = match self.kind {
             "todo" => ("todos", 'T'),
             "audit" => ("audits", 'A'),
@@ -261,7 +288,12 @@ impl Bench<'_> {
             "audit" => "Duplicated behaviour or facts",
             _ => "Open questions",
         };
-        let body = item(1, "Mine") + &item(2, "Theirs") + &item(3, "Last");
+        let mine = if self.kind == "todo" {
+            first.into()
+        } else {
+            item(1, "Mine")
+        };
+        let body = mine + &item(2, "Theirs") + &item(3, "Last");
         fs::create_dir_all(path.parent().unwrap()).unwrap();
         fs::write(&path, format!("# Saves\n\n## {heading}\n\n{body}")).unwrap();
         self.wait("document in the list", |b| {
@@ -274,6 +306,8 @@ impl Bench<'_> {
         self.wait("document", |b| b.shown(&source).is_some());
         self.pump();
         match self.kind {
+            // A finished item is closed, below the title, the heading and two blank lines.
+            "todo" if !first.starts_with("- [ ]") => self.click("review-line-4"),
             "todo" => (),
             "audit" => self.click("finding-0"),
             _ => self.click("chapter-0"),
@@ -435,7 +469,8 @@ fn bench(
     let path = PathBuf::from(env::var_os(format!("QROUTON_GPUI_{daemon}_{kind}")).unwrap());
     let harbour = path.parent().unwrap().join("harbour");
     let _guard = rt.enter();
-    let (commands, updates, task) = channels(path.clone().into(), Mode::Normal);
+    let (relay, cut) = relay(&path);
+    let (commands, updates, task) = channels(relay.into(), Mode::Normal);
     let worker = rt.spawn(task);
     let (sent, views) = (commands.clone(), updates.clone());
     let (_root, cx) =
@@ -455,6 +490,7 @@ fn bench(
         terminal: String::new(),
         case: kind.into(),
         seed: seed | 1,
+        cut,
     };
     bench.click("session-harbour");
     bench.wait("agent terminal", |b| text(&b.view()).contains("PASS"));
@@ -529,4 +565,107 @@ fn a_finding_the_agent_changed_keeps_its_text_and_the_note(cx: &mut gpui::TestAp
 #[gpui::test]
 fn a_question_the_agent_changed_keeps_its_text_and_the_answer(cx: &mut gpui::TestAppContext) {
     same(cx, "spec");
+}
+
+// Catches a finished item that cannot be reopened, or loses its note on the way.
+#[gpui::test]
+fn a_reopened_todo_is_saved_as_open_and_keeps_its_note(cx: &mut gpui::TestAppContext) {
+    bench(cx, "todo", "REOPEN", |bench| {
+        let path = bench.open_with(301, "- [x] Mine — Kept\n");
+        bench.click("open");
+        bench.wait("reopened item", |_| {
+            fs::read_to_string(&path)
+                .unwrap()
+                .contains("- [ ] Mine — Kept\n")
+        });
+        bench.wait("open choices", |b| {
+            b.draw();
+            b.cx.debug_bounds("done").is_some()
+                && b.cx.debug_bounds("skipped").is_some()
+                && b.cx.debug_bounds("open").is_none()
+        });
+        bench.unheard();
+    });
+}
+
+// Catches a second window's save closing the note here, or being saved over.
+#[gpui::test]
+fn two_windows_answer_one_document_without_losing_either(cx: &mut gpui::TestAppContext) {
+    use super::Desktop;
+    use qrouton_gpui::session::Review;
+    bench(cx, "todo", "WINDOWS", |bench| {
+        let rt = tokio::runtime::Handle::current();
+        let mut other = rt.block_on(Desktop::dashboard(
+            "QROUTON_GPUI_WINDOWS_todo",
+            Mode::Normal,
+        ));
+        rt.block_on(other.choose("harbour"));
+        let mut answer = |path: &Path, from: &str, to: &str| {
+            let name = path.file_name().unwrap().to_str().unwrap();
+            let code = name.split('-').next().unwrap();
+            let (view, id) = rt.block_on(other.review_document(code));
+            let text = view.documents[&id].text.replacen(from, to, 1);
+            let sent = other.commands.review(&view, &id, Review::Save(text));
+            rt.block_on(sent).unwrap().unwrap();
+        };
+        for (number, from, to) in [
+            (401, "[ ] Theirs", "[x] Theirs — other"),
+            (402, "[ ] Mine", "[-] Mine — other"),
+        ] {
+            let path = bench.open(number);
+            let mut note = String::new();
+            bench.letter(&mut note);
+            answer(&path, from, to);
+            let source = format!("thoughts/shared/todos/T{number}-saves.md");
+            bench.wait("other answer", |b| {
+                b.shown(&source).is_some_and(|text| text.contains(to))
+            });
+            bench.letter(&mut note);
+            let read = || fs::read_to_string(&path).unwrap();
+            if number == 401 {
+                bench.decide();
+                bench.wait("both answers", |_| {
+                    read().contains(to) && read().contains("- [x] Mine — ab\n")
+                });
+            } else {
+                bench.click("copy-draft");
+                let copied = bench.cx.read_from_clipboard().unwrap().text().unwrap();
+                assert_eq!(copied, "open\nab");
+                assert!(read().contains(to));
+            }
+        }
+        bench.unheard();
+        rt.block_on(other.shutdown());
+    });
+}
+
+// Catches a note lost with the connection, and keys that reach the agent when it returns.
+#[gpui::test]
+fn a_note_outlives_a_dropped_connection(cx: &mut gpui::TestAppContext) {
+    bench(cx, "todo", "DROPPED", |bench| {
+        let path = bench.open(501);
+        let mut note = String::new();
+        bench.letter(&mut note);
+        bench.letter(&mut note);
+        bench.cut.send_replace(());
+        bench.wait("dropped connection", |b| {
+            !matches!(b.view().status, State::Connected)
+        });
+        bench.cx.simulate_keystrokes("x enter");
+        bench.wait("connection", |b| {
+            matches!(b.view().status, State::Connected)
+                && b.shown("thoughts/shared/todos/T501-saves.md").is_some()
+                && text(&b.view()).contains("PASS")
+        });
+        bench.cx.simulate_keystrokes("y enter");
+        bench.click("review-note");
+        bench.letter(&mut note);
+        bench.decide();
+        // A letter typed while the connection is down is kept if the note is still open.
+        bench.wait("note", |_| {
+            let text = fs::read_to_string(&path).unwrap();
+            text.contains("- [x] Mine — abc\n") || text.contains("- [x] Mine — abxc\n")
+        });
+        bench.unheard();
+    });
 }

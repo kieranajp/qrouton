@@ -490,7 +490,7 @@ printf '%s' "$QROUTON_GPUI_REPLACE.next.grpc"
 	for _, name := range chimes {
 		alone(name, "QROUTON_GPUI_CHIMES="+gpuiChimes(t), "QROUTON_GPUI_PLAYED="+filepath.Join(t.TempDir(), "played"))
 	}
-	tests := exec.CommandContext(ctx, client, append([]string{"--format", "pretty", "--skip", "saves::"}, apart...)...)
+	tests := exec.CommandContext(ctx, client, append([]string{"--format", "pretty"}, apart...)...)
 	tests.Env = append(os.Environ(), "QROUTON_GPUI_SOCKET="+path)
 	for _, name := range []string{"OTHER", "SCALE", "VANISHED", "TERMINALS", "IDLE", "HANDOFF", "FOCUS", "RETRY", "REPLACE", "NEXT"} {
 		endpoint := gpuiDaemon(t, ctx)
@@ -512,6 +512,7 @@ printf '%s' "$QROUTON_GPUI_REPLACE.next.grpc"
 		}
 		tests.Env = append(tests.Env, "QROUTON_GPUI_"+name+"="+endpoint)
 	}
+	tests.Env = append(tests.Env, gpuiSaves(t)...)
 	tests.Env = append(tests.Env, "QROUTON_GPUI_MOVE="+gpuiSettings(t, "jetty", "lantern"))
 	tests.Env = append(tests.Env, "QROUTON_GPUI_PICK="+gpuiSetup(t))
 	tests.Env = append(tests.Env, "QROUTON_GPUI_SETUP="+gpuiSetup(t))
@@ -519,7 +520,7 @@ printf '%s' "$QROUTON_GPUI_REPLACE.next.grpc"
 	if err := tests.Run(); err != nil {
 		t.Fatal(err)
 	}
-	for _, name := range append(chimes,
+	for _, name := range append(append(chimes, gpuiSaveCases...),
 		"incompatible_protocol_stops_before_registration",
 		"first_run_ticket_ownership_empty_draft_refusal_clone_retry_roles_and_cleanup",
 		"picker_enter_replaces_query_and_retains_role_after_resize",
@@ -551,7 +552,7 @@ printf '%s' "$QROUTON_GPUI_REPLACE.next.grpc"
 			t.Errorf("GPUI integration case did not pass: %s", name)
 		}
 	}
-	if !regexp.MustCompile(`(?m)^test result: ok\. [1-9][0-9]* passed; 0 failed; 0 ignored; 0 measured; ` + strconv.Itoa(len(apart)/2+len(gpuiSaveCases)+1) + ` filtered out;`).Match(result.Bytes()) {
+	if !regexp.MustCompile(`(?m)^test result: ok\. [1-9][0-9]* passed; 0 failed; 0 ignored; 0 measured; ` + strconv.Itoa(len(apart)/2) + ` filtered out;`).Match(result.Bytes()) {
 		t.Fatal("missing or skipped GPUI integration tests")
 	}
 }
@@ -565,6 +566,9 @@ func gpuiSaves(t *testing.T) []string {
 			env = append(env, "QROUTON_GPUI_"+item+"_"+kind+"="+gpuiWorkbench(t, false))
 		}
 	}
+	for _, item := range []string{"REOPEN", "WINDOWS", "DROPPED"} {
+		env = append(env, "QROUTON_GPUI_"+item+"_todo="+gpuiWorkbench(t, false))
+	}
 	return env
 }
 
@@ -575,6 +579,9 @@ var gpuiSaveCases = []string{
 	"saves::a_todo_the_agent_changed_keeps_its_text_and_the_note",
 	"saves::a_finding_the_agent_changed_keeps_its_text_and_the_note",
 	"saves::a_question_the_agent_changed_keeps_its_text_and_the_answer",
+	"saves::a_reopened_todo_is_saved_as_open_and_keeps_its_note",
+	"saves::two_windows_answer_one_document_without_losing_either",
+	"saves::a_note_outlives_a_dropped_connection",
 }
 
 // TestGPUISaves runs only the saving cases, for repeating them with -count.
