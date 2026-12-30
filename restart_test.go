@@ -217,11 +217,23 @@ func TestRestartStopsNothingUnlessTheNewDaemonPublishes(t *testing.T) {
 	up := newUpgrade(t)
 	socket := up.start(t)
 	agent := up.starts(t, socket, "octopus")[0]
+	own, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Each of these is a build that would publish, if it were let.
+	publishes := func(check, before string) string {
+		return fmt.Sprintf("case \"$*\" in *--%s*) echo '%s'; exit;; esac\n%s\n%s=2.0.0 exec %q \"$@\"", checkFlag, check, before, versionEnvVar, own)
+	}
 	for name, body := range map[string]string{
+		"cannot reopen":         publishes(`{"build":"2.0.0","protocol":2}`, ""),
+		"cannot read the list":  publishes(`{"build":"2.0.0","protocol":2,"reopens":true}`, fmt.Sprintf("echo '{' > %q", up.reopenList())),
+		"finds no list":         publishes(`{"build":"2.0.0","protocol":2,"reopens":true}`, fmt.Sprintf("rm -f %q", up.reopenList())),
+		"is half installed":     publishes(`{"build":"2.0.0","protocol":2,"reopens":true,"unfinished":true}`, ""),
 		"cannot start":          "echo no >&2; exit 1",
-		"passes, then dies":     `[ "$1" = ` + launch.InternalCommand + " ] && { " + answers("2.0.0") + "; exit; }; exit 1",
+		"passes, then dies":     `[ "$1" = ` + launch.InternalCommand + " ] && { " + `echo '{"build":"2.0.0","protocol":2,"reopens":true}'` + "; exit; }; exit 1",
 		"is before the check":   "echo \"" + noSuchDaemonCommand + "\" >&2; exit 3",
-		"publishes nothing yet": `[ "$1" = ` + launch.InternalCommand + " ] && { " + answers("2.0.0") + "; exit; }; sleep 1; exit 1",
+		"publishes nothing yet": `[ "$1" = ` + launch.InternalCommand + " ] && { " + `echo '{"build":"2.0.0","protocol":2,"reopens":true}'` + "; exit; }; sleep 1; exit 1",
 	} {
 		up.install(t, body)
 		report, _, err := up.restart(t, "--"+forceFlag)
@@ -308,6 +320,29 @@ func TestRestartRefusesWhileANewSessionsFolderWaits(t *testing.T) {
 	if err == nil || report.Result != workbench.RestartRefused || report.Reason != errRestartRootMoves.Error() || gone(agent.pid) {
 		t.Fatalf("restart = %+v, %v, agent gone %v", report, err, gone(agent.pid))
 	}
+}
+
+// Catches sessions of another sessions folder started because their names match.
+func TestSessionsReopenOnlyInTheFolderTheyRanIn(t *testing.T) {
+	up := newUpgrade(t)
+	list := workbench.ReopenList{Socket: "/gone.sock", Root: t.TempDir(), Written: time.Now(), Sessions: []string{"octopus"}}
+	if err := workbench.SaveReopen(list); err != nil {
+		t.Fatal(err)
+	}
+	if unopened, known := awaitReopened(t.Context(), up.start(t)); !known || len(unopened) != 0 || len(up.ran(t)) != 0 || absent(up.reopenList()) {
+		t.Fatalf("another folder's list: unopened %q, %v, ran %v, list gone %v", unopened, known, up.ran(t), absent(up.reopenList()))
+	}
+	if _, err := up.run(possessStopName); err != nil {
+		t.Fatal(err)
+	}
+	list.Root = up.root
+	if err := workbench.SaveReopen(list); err != nil {
+		t.Fatal(err)
+	}
+	if out, err := up.run(); err != nil {
+		t.Fatalf("possess = %q, %v", out, err)
+	}
+	eventually(t, "the session's own folder to reopen it", func() bool { return len(up.ran(t)) == 1 })
 }
 
 // Catches a forced stop whose agents come back at the next launch.

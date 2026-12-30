@@ -15,7 +15,9 @@ import (
 // must never hold an environment.
 type ReopenList struct {
 	// Socket is that daemon's own. Its agents have ended once this stops answering.
-	Socket   string    `json:"socket"`
+	Socket string `json:"socket"`
+	// Root is the sessions folder they ran in, since another may hold the same names.
+	Root     string    `json:"root"`
 	Written  time.Time `json:"written"`
 	Sessions []string  `json:"sessions"`
 }

@@ -43,10 +43,13 @@ type WorkbenchSpec struct {
 	Socket      string `json:"socket"`
 	// Host is the machine a window reaches over ssh, or empty for this one. Its
 	// Socket is then only an address for files beside it. Asker takes ssh's questions.
-	Host         string `json:"host,omitempty"`
-	Asker        string `json:"asker,omitempty"`
-	Runner       string `json:"runner,omitempty"`
-	Resume       bool   `json:"resume,omitempty"`
+	Host   string `json:"host,omitempty"`
+	Asker  string `json:"asker,omitempty"`
+	Runner string `json:"runner,omitempty"`
+	Resume bool   `json:"resume,omitempty"`
+	// Reopens is the socket of a daemon whose sessions this one must take up before
+	// it publishes.
+	Reopens      string `json:"reopens,omitempty"`
 	Ticket       string `json:"ticket,omitempty"`
 	TicketPrompt string `json:"ticket_prompt,omitempty"`
 	// Zero when no editor resolved, which the session runs without.

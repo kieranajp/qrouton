@@ -362,7 +362,7 @@ func TestRehearsalLeavesALiveDaemonAlone(t *testing.T) {
 		limited, cancel := context.WithTimeout(t.Context(), processWait)
 		defer cancel()
 		out, err := exec.CommandContext(limited, h.ports.bin, launch.InternalCommand, service.DaemonSubcommand, "--"+checkFlag).CombinedOutput()
-		if want := fmt.Sprintf(`{"build":%q,"protocol":%d}`, api.Build(""), api.ProtocolVersion) + "\n"; string(out) != want {
+		if want := fmt.Sprintf(`{"build":%q,"protocol":%d,"reopens":true}`, api.Build(""), api.ProtocolVersion) + "\n"; string(out) != want {
 			t.Errorf("the check said %q, want %q", out, want)
 		}
 		return err

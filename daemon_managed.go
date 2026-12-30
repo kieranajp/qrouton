@@ -72,11 +72,13 @@ type checkAnswer struct {
 	Protocol uint32 `json:"protocol"`
 	// Unfinished says that the qrouton-gpui beside it is of another build.
 	Unfinished bool `json:"unfinished,omitempty"`
+	// Reopens says that this build takes up the sessions a restart stopped.
+	Reopens bool `json:"reopens,omitempty"`
 }
 
 // checkDaemon says which build this is, then shows that it starts.
 func checkDaemon(ctx context.Context, out io.Writer) error {
-	answer := checkAnswer{Build: api.Build(version), Protocol: api.ProtocolVersion, Unfinished: !companionAgrees(ctx)}
+	answer := checkAnswer{Build: api.Build(version), Protocol: api.ProtocolVersion, Unfinished: !companionAgrees(ctx), Reopens: true}
 	if err := json.NewEncoder(out).Encode(answer); err != nil {
 		return err
 	}

@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"log"
+	"path/filepath"
 	"strings"
 	"time"
 
@@ -146,6 +147,10 @@ func (d *daemon) restart(req workbench.RestartRequest) (workbench.RestartAnswer,
 		return answer(workbench.RestartUnusable, err, found.Build), nil
 	case found.Build == d.build:
 		return answer(workbench.RestartNothing, errSameBuild, found.Build), nil
+	case found.Unfinished:
+		return answer(workbench.RestartUnusable, errUnfinished, found.Build), nil
+	case req.Force && !found.Reopens && len(d.core.Sessions.Live()) != 0:
+		return answer(workbench.RestartUnusable, errCannotReopen, found.Build), nil
 	}
 	if next, err := config.Load(); err == nil && next.Root != d.ports.cfg.Snapshot().Root && len(d.core.Sessions.Live()) != 0 {
 		return answer(workbench.RestartRefused, errRestartRootMoves, found.Build), nil
@@ -167,22 +172,40 @@ func (d *daemon) restart(req workbench.RestartRequest) (workbench.RestartAnswer,
 // succeedWithWork leaves the successor a list of the sessions to reopen, and takes
 // it back if none comes up.
 func (d *daemon) succeedWithWork(bin string, offer func() (string, string)) error {
-	list := workbench.ReopenList{Socket: d.ports.spec.Socket, Written: time.Now(), Sessions: d.core.Sessions.Live()}
+	list := workbench.ReopenList{Socket: d.ports.spec.Socket, Root: d.sessionsRoot(), Written: time.Now(), Sessions: d.core.Sessions.Live()}
 	if err := workbench.SaveReopen(list); err != nil {
 		return err
 	}
-	err := d.detachSuccessor(bin, environ.Now(), offer)
+	err := d.detachSuccessor(bin, environ.Now(), list.Socket, offer)
 	if err != nil {
 		return errors.Join(err, workbench.DropReopen())
 	}
 	return nil
 }
 
-// reopen takes up the sessions that the daemon before this one stopped.
+func (d *daemon) sessionsRoot() string {
+	root := d.ports.cfg.Snapshot().Root
+	if real, err := filepath.EvalSymlinks(root); err == nil {
+		return real
+	}
+	return filepath.Clean(root)
+}
+
+// reopen takes up the sessions that the daemon before this one stopped. One that a
+// restart started must have that list, and its error keeps it from publishing. Any
+// other takes what a failed restart left, unless it ran in another sessions folder.
 func (d *daemon) reopen() error {
 	list, err := workbench.ReadReopen()
-	if err != nil || list.Socket == "" {
-		return err
+	from := d.ports.spec.Reopens
+	mine := list.Socket != "" && list.Root == d.sessionsRoot()
+	switch {
+	case from != "" && (err != nil || !mine || list.Socket != from):
+		return errors.Join(errRestartUnread, err)
+	case err != nil:
+		log.Printf(reopenListLogFormat, err)
+		return nil
+	case !mine:
+		return nil
 	}
 	// The list goes before they start, so this is the only record of a crash's victims.
 	log.Printf(reopeningLogFormat, strings.Join(list.Sessions, ", "))

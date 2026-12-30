@@ -182,7 +182,7 @@ func (d *daemon) serve(ctx context.Context, opts core.Options, publish func(sock
 			}
 			// Before a window can find this daemon and start one of them.
 			if err := d.reopen(); err != nil {
-				log.Printf(reopenListLogFormat, err)
+				return err
 			}
 			if spec := d.ports.spec; spec.Ticket != "" {
 				if _, err := workbench.OpenTicket(ctx, socket, spec.Ticket, spec.TicketPrompt); err != nil {
@@ -378,13 +378,13 @@ func (d *daemon) succeed(next successor, offer func() (string, string)) error {
 	case next.move:
 		return d.moveToService(next, offer)
 	default:
-		return d.detachSuccessor(next.bin, next.env, offer)
+		return d.detachSuccessor(next.bin, next.env, "", offer)
 	}
 }
 
 // detachSuccessor starts a detached daemon and waits for it to publish. This one
 // keeps its descriptor if the successor never does.
-func (d *daemon) detachSuccessor(bin string, env []string, offer func() (string, string)) error {
+func (d *daemon) detachSuccessor(bin string, env []string, reopens string, offer func() (string, string)) error {
 	if !filepath.IsAbs(bin) {
 		bin = d.ports.bin
 	}
@@ -393,7 +393,7 @@ func (d *daemon) detachSuccessor(bin string, env []string, offer func() (string,
 		return err
 	}
 	next := launch.WorkbenchSpec{Daemon: true, Socket: socket, Runner: d.ports.spec.Runner,
-		Scoped: d.ports.spec.Scoped, Interactive: d.interactive.Load()}
+		Scoped: d.ports.spec.Scoped, Interactive: d.interactive.Load(), Reopens: reopens}
 	next.Ticket, next.TicketPrompt = offer()
 	return startDetached(context.Background(), bin, next, env)
 }
