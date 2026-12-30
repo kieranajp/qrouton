@@ -44,9 +44,6 @@ import (
 // not a release leaves it empty, which turns the update check off.
 var version string
 
-// defaultDesktop is the one to open when nobody names one.
-var defaultDesktop = desktopWails
-
 func main() {
 	if asker := os.Getenv(remote.AskpassEnvVar); asker != "" {
 		os.Exit(remote.Askpass(asker, os.Args[1:]))
@@ -128,14 +125,15 @@ func open(c *cli.Context) error {
 	return openDesktop(c)
 }
 
-type startDesktop func(launch.WorkbenchSpec, []string) error
+// openDetached opens one window on a daemon that is already up.
+type openDetached func(launcher string, spec launch.WorkbenchSpec, env []string) error
 
-func launchDesktop(c *cli.Context, start startDesktop) error {
+func launchDesktop(c *cli.Context, window openDetached) error {
 	reference, prompt, err := offeredTicket(c)
 	if err != nil {
 		return err
 	}
-	err = withService(c.Context, func(state service.State) error { return openLocked(c.Context, state, reference, prompt, start) })
+	err = withService(c.Context, func(state service.State) error { return openLocked(c.Context, state, reference, prompt, window) })
 	return launchError(err)
 }
 
@@ -178,7 +176,7 @@ func offeredTicket(c *cli.Context) (string, string, error) {
 	return canonical, prompt, nil
 }
 
-func openLocked(ctx context.Context, state service.State, offered, prompt string, start startDesktop) error {
+func openLocked(ctx context.Context, state service.State, offered, prompt string, window openDetached) error {
 	discovery, answer, err := takeRunning(ctx, presence{ticket: offered != "", interactive: fromTerminal(), waits: state.Manager})
 	if err != nil {
 		return err
@@ -207,14 +205,14 @@ func openLocked(ctx context.Context, state service.State, offered, prompt string
 				return nil
 			}
 		}
-		return start(launch.WorkbenchSpec{Socket: socket, Runner: answer.Runner, Notices: answer.Notes}, os.Environ())
+		return detachProcess(launch.WorkbenchSpec{Socket: socket, Runner: answer.Runner, Notices: answer.Notes}, os.Environ(), window)
 	}
 	spec, err := freshDaemon()
 	if err != nil {
 		return err
 	}
 	spec.Ticket, spec.TicketPrompt = offered, prompt
-	return start(spec, os.Environ())
+	return detachProcess(spec, os.Environ(), window)
 }
 
 // presence is how a launch presents itself to the running daemon.
@@ -328,11 +326,7 @@ func editorFor(cfg *config.Config) launch.EditorCommand {
 }
 
 // The daemon and each window have separate process groups and readiness checks.
-func detach(spec launch.WorkbenchSpec, env []string) error {
-	return detachWith(spec, env, openWindow)
-}
-
-func detachWith(spec launch.WorkbenchSpec, env []string, window func(string, launch.WorkbenchSpec, []string) error) error {
+func detach(spec launch.WorkbenchSpec, env []string, window openDetached) error {
 	display, found := findDisplay()
 	if !found {
 		return errNoDisplay

@@ -1191,12 +1191,7 @@ func TestRevivingFollowsTheService(t *testing.T) {
 // opened launches the desktop with a window that never draws.
 func opened(t *testing.T, args ...string) error {
 	t.Helper()
-	previous := detachProcess
-	defer func() { detachProcess = previous }()
-	detachProcess = func(spec launch.WorkbenchSpec, env []string) error {
-		return detachWith(spec, env, func(string, launch.WorkbenchSpec, []string) error { return nil })
-	}
-	return launchDesktop(rootContext(t, args...), detachProcess)
+	return launchDesktop(rootContext(t, args...), func(string, launch.WorkbenchSpec, []string) error { return nil })
 }
 
 // Catches a desktop launch at login that calls the starting service an old
