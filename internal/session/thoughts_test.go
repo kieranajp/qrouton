@@ -2,6 +2,7 @@ package session
 
 import (
 	"os"
+	"os/exec"
 	"path/filepath"
 	"regexp"
 	"strings"
@@ -179,5 +180,35 @@ func TestCreateRecordsWorktreePathsRelatively(t *testing.T) {
 		if b, _ := os.ReadFile(back); filepath.IsAbs(strings.TrimSpace(string(b))) {
 			t.Fatalf("%s -> %q", back, b)
 		}
+	}
+}
+
+// Catches a git without relative worktrees making no session at all, in whatever
+// language it complains.
+func TestCreateWorksWithAGitThatHasNoRelativeWorktrees(t *testing.T) {
+	cfg, _ := routedConfig(t)
+	repo := orgRepo(t, "acme", "api")
+	git, err := exec.LookPath("git")
+	if err != nil {
+		t.Fatal(err)
+	}
+	bin := t.TempDir()
+	old := "#!/bin/sh\nfor arg; do\n\t[ \"$arg\" != --relative-paths ] || { echo 'Fehler: Unbekannte Option' >&2; exit 129; }\ndone\nexec '" + git + "' \"$@\"\n"
+	if err := os.WriteFile(filepath.Join(bin, "git"), []byte(old), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
+	dir, err := Create(t.Context(), cfg, CreateRequest{Name: "Old git", Slug: "old-git", Prefix: "feat",
+		Repos: []RepoSelection{repo}}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	checkout := filepath.Join(dir, "src", "api")
+	gitfile, err := os.ReadFile(filepath.Join(checkout, ".git"))
+	if err != nil || !filepath.IsAbs(strings.TrimSpace(strings.TrimPrefix(string(gitfile), "gitdir:"))) {
+		t.Fatalf(".git = %q, %v", gitfile, err)
+	}
+	if out, err := exec.CommandContext(t.Context(), "git", "-C", checkout, "status", "--short", "--branch").CombinedOutput(); err != nil || !strings.HasPrefix(string(out), "## feat/old-git") {
+		t.Fatalf("git status = %q, %v", out, err)
 	}
 }
