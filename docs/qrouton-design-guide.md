@@ -779,7 +779,7 @@ When the desktop asks for less motion, show every end state straight away, inclu
 
 Unread means an agent finished and you haven’t looked yet. It clears when you open the session. It is butter in the sidebar so that you don’t miss it. If a session both needs you and is unread, show only Needs you.
 
-A session chimes once until you type in it. An agent that calls `notify` has used that chime, so the end of its turn is silent.
+A session chimes once until you type in it. If that chime was for `notify`, the end of the turn is silent.
 
 A new kind of interruption needs a very good reason. Agents will use any channel they are given until it means nothing.
 

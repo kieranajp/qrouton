@@ -153,20 +153,16 @@ impl Motion {
             next.chrome
                 .sessions
                 .iter()
-                .map(|s| {
-                    let mut pulls = next
+                .map(|s| Group {
+                    slug: s.slug.clone(),
+                    pulls: next
                         .dashboard
                         .sessions
                         .get(&s.slug)
                         .map(|d| d.pull_requests.clone())
-                        .unwrap_or_default();
-                    pulls.sort_by_key(rank);
-                    Group {
-                        slug: s.slug.clone(),
-                        pulls,
-                        waiting: waiting(s),
-                        todos: s.todos.as_ref().map_or(0, |t| t.open.max(0)),
-                    }
+                        .unwrap_or_default(),
+                    waiting: waiting(s),
+                    todos: s.todos.as_ref().map_or(0, |t| t.open.max(0)),
                 })
                 .collect(),
         );
