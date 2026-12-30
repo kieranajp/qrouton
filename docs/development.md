@@ -130,7 +130,21 @@ Metal tools, both Rust targets, and either `VERSION` or a clean checkout.
 `make app-check` builds and checks the app, given the same variables. A
 manual CI run keeps an app with both programs for 14 days.
 
-On Ubuntu 24.04 use `make deb-check`. For the two static Linux archives use
+On Ubuntu 24.04 use `make deb-check`. Add `WITH_GPUI=1` for a package with
+both programs, which needs protoc, Rust, the GPUI packages in the
+[CI setup](../.github/actions/setup-linux/action.yml) and `cargo-about` 0.9.3.
+It collects the notices of the linked crates. A licence missing from
+[about.toml](../desktop/about.toml) stops the build. So does a crate update
+that changes a licence file listed there.
+
+`build/linux/verify-desktop.sh PACKAGE` needs Docker and a package with both
+programs, numbered above 0.21.0. It opens GPUI windows in containers and
+upgrades the published 0.21.0 to that package while an agent runs. Screenshots
+go beside the package. CI runs it on `main`, on pull requests that touch `desktop/`,
+`rpc-rs/`, `proto/`, `build/` or `.github/`, and on a manual run, which also
+keeps the package for 14 days. Release packages leave GPUI out.
+
+For the two static Linux archives use
 `make headless`. Packages built without `VERSION` use 0.0.0 and skip update
 checks. Creating a GitHub release triggers the [release workflow](../.github/workflows/release.yml),
 which publishes packages and updates the Homebrew cask.

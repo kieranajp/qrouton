@@ -102,6 +102,12 @@ so headless builds and tests can run without desktop libraries.
   Keep [input ordered](../internal/desktop/input.go). Only a refusal that
   proves non-delivery permits a retry. Terminal replies and mouse reports
   require the original grant and must never take control.
+- A window gives its [launcher](../internal/launch/detach.go) one of three
+  answers. It is ready, it cannot draw, or it failed because the daemon refused
+  it. Only a window that cannot draw, ends or stays silent makes another desktop
+  worth trying, since both would meet the same daemon. A
+  [fallback](../gpui.go) opens Wails only when nobody named a desktop. Someone
+  who names one wants that one or an error.
 - A slow viewer must never stall the child. [Pace each viewer](../internal/api/pacing_test.go)
   separately. Acknowledge parsed output, replay retained bytes on reattach
   and reset at a gap with the [saved input modes](../internal/core/modes.go).
