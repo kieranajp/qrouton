@@ -71,6 +71,20 @@ impl Request {
         })
     }
 
+    /// The document this request was made against. One that has moved on is refused here, as the
+    /// daemon would refuse it.
+    fn current(self, view: &View) -> Option<(Self, std::sync::Arc<v1::Document>)> {
+        if let Some(doc) = self.document(view).cloned() {
+            return Some((self, doc));
+        }
+        let moved =
+            |d: &std::sync::Arc<v1::Document>| d.source == self.source && d.hash != self.hash;
+        if view.documents.get(&self.id).is_some_and(moved) {
+            let _ = self.reply.send(Err(Status::aborted("document changed")));
+        }
+        None
+    }
+
     pub(super) fn save(
         self,
         conn: &Connection,
@@ -78,26 +92,18 @@ impl Request {
         text: String,
         tasks: &mut JoinSet<Completed>,
     ) {
-        let Some(doc) = self.document(view).cloned() else {
-            // The file changed on the way here, which the daemon would refuse too.
-            let moved = view
-                .documents
-                .get(&self.id)
-                .is_some_and(|d| d.source == self.source && d.hash != self.hash);
-            if moved {
-                let _ = self.reply.send(Err(Status::aborted("document changed")));
-            }
+        let Some((request, doc)) = self.current(view) else {
             return;
         };
         let identity = conn.identity.clone();
         let mut api =
             WindowServiceClient::new(conn.channel.clone()).max_decoding_message_size(MAX_MESSAGE);
         tasks.spawn(async move {
-            let window_id = self.id.clone();
+            let window_id = request.id.clone();
             let fresh;
             let req = identity.request(v1::WindowServiceSaveAnswersRequest {
                 window_id: window_id.clone(),
-                hash: self.hash.clone(),
+                hash: request.hash.clone(),
                 text: text.clone(),
             });
             let result = match bounded(api.save_answers(req)).await {
@@ -122,11 +128,11 @@ impl Request {
                 }
             };
             Completed {
-                id: self.id,
+                id: request.id,
                 submitted: result.is_ok().then_some(doc),
                 fresh,
                 result,
-                reply: self.reply,
+                reply: request.reply,
             }
         });
     }
@@ -688,6 +694,21 @@ mod tests {
             "open\na"
         );
         assert!(w.save().is_none());
+    }
+
+    // Catches a save given up because the file changed on its way to the daemon.
+    #[gpui::test]
+    fn a_save_overtaken_by_a_new_version_goes_again(cx: &mut TestAppContext) {
+        let mut w = ReviewWindow::open(cx);
+        w.click("done");
+        let (request, _) = w.save().unwrap();
+        let mut next = w.updates.borrow().as_ref().clone();
+        Arc::make_mut(next.documents.get_mut("work").unwrap()).hash = "new".into();
+        assert!(request.current(&next).is_none());
+        assert!(w.save().is_none());
+        w.push("new", &TASKS.replace("Next", "Changed"));
+        let (_, text) = w.save().unwrap();
+        assert!(text.contains("[x] First") && text.contains("Changed"));
     }
 
     // Catches typing cut off when the agent rewrites the question, and a note that cannot be copied.
