@@ -10,7 +10,7 @@ trap 'rm -rf "$work"' EXIT HUP INT TERM
 # This folder is the whole PATH, so the real gh and its login are out of reach.
 bin="$work/bin"
 mkdir "$bin" "$work/tmp"
-for tool in sh awk base64 cat cmp cp dirname find grep jq make mktemp rm mkdir sed sha256sum sort; do
+for tool in sh awk base64 cat cmp cp dirname find grep jq make mktemp rm mkdir sed sha256sum sort tail xargs; do
 	ln -s "$(command -v "$tool")" "$bin/$tool"
 done
 cat > "$bin/gh" <<'GH'
@@ -122,11 +122,24 @@ refuses 'v1.2.3 should hold' ''
 
 start wrong-checksum
 echo changed > "$state/files/qrouton_1.2.3_linux_arm64_headless.tar.gz"
-refuses 'did NOT match' ''
+refuses 'do not match the packages' ''
 
 start file-without-checksum
 sed -i /arm64/d "$state/files/checksums-linux-headless.txt"
-refuses 'do not list each package once' ''
+refuses 'do not match the packages' ''
+
+start commented-checksum
+sed -i 's/^/#/' "$state/files/checksums.txt"
+echo changed > "$state/files/qrouton-1.2.3-macos-universal.zip"
+refuses 'do not match the packages' ''
+
+start approved-after-a-newer-release
+echo '{"tag_name": "v1.2.10"}' > "$state/latest.json"
+refuses '1.2.10 is already out' ''
+
+start approved-after-a-newer-cask
+sed -i 's/^  version .*/  version "1.2.10"/' "$state/cask.rb"
+refuses '1.2.10 is already out' ''
 
 start missing-environment
 rm "$state/gate.json"

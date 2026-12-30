@@ -166,6 +166,7 @@ off. `publish` refuses to run without a required reviewer.
 2. When the builds finish, try the packages from the pre-release.
 3. Open the run, choose **Review deployments** and approve or reject `release`.
    After rejecting, run `gh release delete vX.Y.Z --cleanup-tag`.
+   `publish` refuses a version older than the one already out.
 
 A normal release builds nothing, but open windows offer it straight away. Run
 `gh release edit vX.Y.Z --prerelease`, then re-run all jobs. If `publish` fails,

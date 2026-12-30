@@ -36,10 +36,11 @@ found=$(cd "$work/files" && find . -mindepth 1 | sed 's|^\./||' | LC_ALL=C sort)
 	fail "$(printf '%s should hold:\n%s\nbut it holds:\n%s' "$tag" "$expected" "$found")"
 (
 	cd "$work/files"
-	cat checksums*.txt > "$work/sums"
-	listed=$(awk '{ print $2 }' "$work/sums" | LC_ALL=C sort)
-	[ "$listed" = "$packages" ] || fail "the checksum files do not list each package once"
-	sha256sum --check --strict "$work/sums"
+	printf '%s\n' "$packages" | xargs sha256sum | LC_ALL=C sort > "$work/sums"
+	cat checksums*.txt | LC_ALL=C sort > "$work/listed"
+	cmp -s "$work/sums" "$work/listed" ||
+		fail "$(printf 'the checksum files do not match the packages. They list:\n%s\nbut the packages are:\n%s' \
+			"$(cat "$work/listed")" "$(cat "$work/sums")")"
 )
 
 cask_api="repos/$repo/contents/Casks/qrouton.rb"
@@ -54,11 +55,18 @@ sed -e "s|^  version .*|$version_line|" -e "s|^  sha256 .*|$checksum_line|" \
 	fail 'the cask on main needs one version, one sha256 and one url line'
 make -s -C "$root" cask-minimum CASK="$work/qrouton.rb"
 
+# Another release may have gone out while this one waited for approval. One that
+# goes out from here on changes the cask, so the write below fails on its old sha.
+gh api "repos/$repo/releases/latest" > "$work/latest.json"
+cask_version=$(sed -n 's/^  version "\(.*\)"$/\1/p' "$work/main.rb")
+latest_version=$(jq -er '.tag_name | ltrimstr("v")' "$work/latest.json")
+newest=$(printf '%s\n' "$version" "$cask_version" "$latest_version" | sort -V | tail -n 1)
+[ "$newest" = "$version" ] || fail "$newest is already out, so $version would take people back"
+
 cask_is_current() { cmp -s "$work/main.rb" "$work/qrouton.rb"; }
 
 gh api "repos/$repo/releases/tags/$tag" > "$work/release.json"
 if ! jq -e '.prerelease == true' "$work/release.json" > /dev/null; then
-	gh api "repos/$repo/releases/latest" > "$work/latest.json"
 	if cask_is_current && jq -e --arg tag "$tag" '.tag_name == $tag' "$work/latest.json" > /dev/null; then
 		printf '%s is already published\n' "$tag"
 		exit 0
