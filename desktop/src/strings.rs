@@ -148,6 +148,42 @@ pub const NEXT: &str = "Next";
 pub const PREVIOUS: &str = "Previous";
 pub const REFRESH: &str = "Refresh";
 pub const COPIED: &str = "Copied";
+
+/// A release as people say it, so 1.8.0 is 1.8.
+fn spoken(version: &str) -> &str {
+    match version.strip_suffix(".0") {
+        Some(short) if short.contains('.') => short,
+        _ => version,
+    }
+}
+pub fn update_to(version: &str) -> String {
+    format!("Update to {}", spoken(version))
+}
+pub fn release_out(version: &str) -> String {
+    format!("qrouton {} is out", spoken(version))
+}
+pub fn update_command(running: &str) -> String {
+    format!("You have {}. Run this in a terminal:", spoken(running))
+}
+pub const UPDATE: &str = "Update qrouton";
+pub const UPDATE_DOWNLOADED: &str =
+    "If you downloaded qrouton yourself, get the new one from GitHub.";
+pub const OPEN_RELEASE_PAGE: &str = "Open release page";
+
+// Catches 1.8.0 shown in full, and 1.10 or 2.0 cut to another version.
+#[test]
+fn a_release_drops_only_a_zero_patch() {
+    for (version, short) in [
+        ("1.8.0", "1.8"),
+        ("1.8.1", "1.8.1"),
+        ("1.10.0", "1.10"),
+        ("2.0.0", "2.0"),
+        ("2.0", "2.0"),
+        ("3", "3"),
+    ] {
+        assert_eq!(spoken(version), short);
+    }
+}
 pub const SAVE_AGAIN: &str = "Save again";
 pub const SAVED: &str = "Saved";
 pub const DECIDED: &str = "Decided";

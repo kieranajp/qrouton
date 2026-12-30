@@ -131,7 +131,8 @@ func (p workbenchPorts) daemon() error {
 func (d *daemon) options(launcher core.Launcher) core.Options {
 	p := d.ports
 	return core.Options{
-		Root: p.cfg.Root, Config: p.cfg, Launcher: launcher, Scoped: p.spec.Scoped,
+		Version: version,
+		Root:    p.cfg.Root, Config: p.cfg, Launcher: launcher, Scoped: p.spec.Scoped,
 		ValidateEditor: p.ValidateEditor, ValidateLaunch: p.ValidateLaunch,
 		LinearCommand:     []string{p.bin, "--" + linearIssueFlag},
 		LinearEnvironment: []string{linearPromptEnvVar},

@@ -73,7 +73,7 @@ pub(crate) fn can_open(_: Here) -> bool {
 }
 
 /// What this window offers a daemon. One elsewhere has no use for this
-/// computer's files, and no right to ask for them.
+/// computer's files, and no right to ask for them. Its updates are not this computer's.
 pub(crate) fn supported(machine: &Machine) -> Vec<&'static str> {
     let mut groups = vec!["window"];
     #[cfg(target_os = "linux")]
@@ -93,7 +93,7 @@ pub(crate) fn supported(machine: &Machine) -> Vec<&'static str> {
         std::path::Path::new("/usr/bin/afplay").exists(),
     );
     if machine.here().is_some() {
-        groups.push("chooseDirectory");
+        groups.extend(["chooseDirectory", "updates"]);
         if open {
             groups.extend(["reveal", "openText"])
         }
@@ -364,7 +364,7 @@ mod tests {
         assert!(away.contains(&"window"));
         assert!(away.iter().all(|name| ["window", "chime"].contains(name)));
         let here = supported(&Machine::default());
-        assert!(here.contains(&"chooseDirectory"));
+        assert!(here.contains(&"chooseDirectory") && here.contains(&"updates"));
         assert_eq!(here.contains(&"chime"), away.contains(&"chime"));
     }
     #[test]

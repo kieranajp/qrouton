@@ -1011,6 +1011,44 @@ fn a_lost_link_shows_its_card_after_a_second_and_blocks_the_window(cx: &mut Test
     assert!(rig.root.read_with(cx, |w, _| w.typing("agent")));
 }
 
+// Catches an update for another machine offered here, where its command would change
+// this computer, and one for this computer that goes missing.
+#[gpui::test]
+fn a_remote_window_offers_no_update_for_its_host(cx: &mut TestAppContext) {
+    use crate::commands::{Intent, Popup};
+    for host in [Some("studio"), None] {
+        let (rig, cx) = rig(host, "", "", cx);
+        rig.send(|view| {
+            view.update.release = Some(qrouton_rpc::v1::Release {
+                version: "9.9.0".into(),
+                url: "https://example.com/v9.9.0".into(),
+                command: "brew upgrade --cask qrouton".into(),
+            });
+        });
+        cx.run_until_parked();
+        cx.write_to_clipboard(gpui::ClipboardItem::new_string("before".into()));
+        let here = host.is_none();
+        assert_eq!(shown(cx, "update"), here);
+        let run = |intent, cx: &mut VisualTestContext| {
+            rig.root
+                .update_in(cx, |w, window, cx| w.run(intent, window, cx));
+            cx.run_until_parked();
+        };
+        run(Intent::Update, cx);
+        assert_eq!(
+            rig.root
+                .read_with(cx, |w, _| matches!(w.popup, Some(Popup::Update))),
+            here
+        );
+        assert_eq!(shown(cx, "update-panel"), here);
+        run(Intent::CopyUpdate, cx);
+        let copied = cx.read_from_clipboard().and_then(|c| c.text()).unwrap();
+        assert_eq!(copied != "before", here);
+        run(Intent::ReleasePage, cx);
+        assert_eq!(cx.opened_url().is_some(), here);
+    }
+}
+
 // Catches a close key that the lost card draws and the covered one takes the press from,
 // and a covered one that the keyboard still reaches.
 #[cfg(target_os = "linux")]

@@ -12,31 +12,6 @@ import (
 	"time"
 )
 
-func TestNewer(t *testing.T) {
-	cases := []struct {
-		name            string
-		latest, current string
-		want            bool
-	}{
-		{"equal", "1.2.3", "1.2.3", false},
-		{"patch bump", "1.2.4", "1.2.3", true},
-		{"minor bump", "1.3.0", "1.2.9", true},
-		{"major bump", "2.0.0", "1.9.9", true},
-		{"v prefix", "v1.2.3", "1.2.2", true},
-		{"two-part tag", "1.5", "1.4.0", true},
-		{"older latest", "1.0.0", "2.0.0", false},
-		{"non-numeric tag", "not-a-version", "1.0.0", false},
-		{"empty current", "1.0.0", "", true},
-	}
-	for _, c := range cases {
-		t.Run(c.name, func(t *testing.T) {
-			if got := newer(c.latest, c.current); got != c.want {
-				t.Fatalf("newer(%q, %q) = %v, want %v", c.latest, c.current, got, c.want)
-			}
-		})
-	}
-}
-
 // recordingEmitter is a bare emitter that records every event fired at it, so
 // a test can assert both that one landed and that a later check stayed quiet.
 type recordingEmitter struct {
@@ -103,7 +78,7 @@ func TestUpdatesCheckFindsANewerRelease(t *testing.T) {
 		t.Fatalf("status = %+v", status)
 	}
 	if runtime.GOOS == "darwin" {
-		if status.Command != updateBrewCommand {
+		if status.Command != "brew upgrade --cask qrouton" {
 			t.Fatalf("darwin status = %+v", status)
 		}
 	} else if status.Command != "" {

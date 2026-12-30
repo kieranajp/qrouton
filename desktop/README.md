@@ -58,6 +58,18 @@ window is swapped for one that shows the host, whose name sits beside
 [Sessions](../docs/sessions.md#work-over-ssh) covers dropped connections and
 what such a window leaves out.
 
+## Update qrouton
+
+When a newer release is out, **Update to 1.8** appears above **New session**.
+In the icon rail it is an up arrow. On macOS it opens a panel with the
+Homebrew command to copy and a link to the release page. On Linux it opens
+the release page. GPUI downloads and installs nothing. A window on
+another machine shows no updates for it, because the command would run here.
+
+The daemon looks for a release when the first GPUI window connects, then every
+six hours while one stays open. With no GPUI window open it doesn’t look. A
+build without a release version never does, so a source build shows no key.
+
 ## Open another window
 
 Run `./qrouton --desktop gpui` again to join the same compatible daemon.

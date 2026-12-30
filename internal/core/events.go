@@ -21,6 +21,7 @@ type Events interface {
 	AssemblyRequested(ticket string, pending func() string)
 	OrgsChanged(orgs []string)
 	UIScale(scale int)
+	Update(UpdateState)
 }
 
 // TerminalKind says which pane a terminal's output is drawn in.

@@ -5508,3 +5508,112 @@ fn gallery_document() -> Document {
         ..Default::default()
     }
 }
+
+const RELEASE_PAGE: &str = "https://example.com/v1.8.0";
+
+fn release(sender: &Views, cx: &mut VisualTestContext, command: &str) {
+    sender.send_modify(|view| {
+        view.update = qrouton_rpc::v1::UpdateState {
+            running: "1.7.0".into(),
+            release: Some(qrouton_rpc::v1::Release {
+                version: "1.8.0".into(),
+                url: RELEASE_PAGE.into(),
+                command: command.into(),
+            }),
+            ..Default::default()
+        }
+    });
+    cx.run_until_parked();
+}
+
+// Catches a key shown with nothing to update to, and an icon rail that loses the key's name.
+#[gpui::test]
+fn update_key_needs_a_release_and_keeps_its_name_in_both_rails(cx: &mut TestAppContext) {
+    use gpui::{px, size};
+    let (_root, sender, cx) = setup(cx);
+    cx.simulate_accessibility_activation();
+    for (width, key) in [(1440., None), (960., Some(48.))] {
+        sender.send_modify(|view| view.update = Default::default());
+        cx.simulate_resize(size(px(width), px(860.)));
+        cx.run_until_parked();
+        tree(cx);
+        assert!(cx.debug_bounds("update").is_none());
+        release(&sender, cx, "");
+        accessible(&tree(cx), "Button", "Update to 1.8");
+        let update = cx.debug_bounds("update").unwrap();
+        let new_session = cx.debug_bounds("new-session").unwrap();
+        assert_eq!(update.size.width, key.map_or(new_session.size.width, px));
+        assert_eq!(update.left(), new_session.left());
+        assert_eq!(new_session.top() - update.bottom(), px(8.));
+    }
+}
+
+// Catches a panel that copies the wrong text, opens over its key, or strands the keyboard.
+#[gpui::test]
+fn update_panel_copies_the_command_and_escape_returns_to_its_key(cx: &mut TestAppContext) {
+    let (_root, sender, cx) = setup(cx);
+    cx.simulate_accessibility_activation();
+    cx.simulate_resize(gpui::size(gpui::px(1440.), gpui::px(860.)));
+    release(&sender, cx, "brew upgrade --cask qrouton");
+    cx.simulate_keystrokes("f6");
+    tab_to(cx, "Update to 1.8");
+    press(cx, "enter");
+    let t = tree(cx);
+    accessible(&t, "Dialog", "Update qrouton");
+    assert_eq!(accessible(&t, "Button", "Update to 1.8")["expanded"], true);
+    let panel = cx.debug_bounds("update-panel").unwrap();
+    let key = cx.debug_bounds("update").unwrap();
+    assert!(panel.bottom() <= key.top() && panel.size.width == gpui::px(330.));
+    cx.simulate_keystrokes("tab");
+    assert_eq!(focused(cx), "Copy");
+    press(cx, "enter");
+    assert_eq!(
+        cx.read_from_clipboard().unwrap().text().as_deref(),
+        Some("brew upgrade --cask qrouton")
+    );
+    accessible(&tree(cx), "Button", "Copied");
+    cx.executor()
+        .advance_clock(std::time::Duration::from_millis(1500));
+    cx.run_until_parked();
+    accessible(&tree(cx), "Button", "Copy");
+    assert!(cx.opened_url().is_none());
+    cx.simulate_keystrokes("escape");
+    assert!(cx.debug_bounds("update-panel").is_none());
+    assert_eq!(focused(cx), "Update to 1.8");
+    press(cx, "enter");
+    tree(cx);
+    click(cx, "release-page");
+    assert_eq!(cx.opened_url().as_deref(), Some(RELEASE_PAGE));
+    tree(cx);
+    assert!(cx.debug_bounds("update-panel").is_none());
+}
+
+// Catches a panel with no command in it, which is what Linux would show.
+#[gpui::test]
+fn update_key_without_a_command_opens_the_release_page_and_no_panel(cx: &mut TestAppContext) {
+    let (_root, sender, cx) = setup(cx);
+    cx.simulate_accessibility_activation();
+    release(&sender, cx, "");
+    tree(cx);
+    click(cx, "update");
+    assert_eq!(cx.opened_url().as_deref(), Some(RELEASE_PAGE));
+    tree(cx);
+    assert!(cx.debug_bounds("update-panel").is_none());
+}
+
+// Catches a panel that outlives its release and goes on holding the keyboard.
+#[gpui::test]
+fn update_panel_closes_when_its_release_goes(cx: &mut TestAppContext) {
+    let (root, sender, cx) = setup(cx);
+    cx.simulate_accessibility_activation();
+    release(&sender, cx, "brew upgrade --cask qrouton");
+    tree(cx);
+    click(cx, "update");
+    accessible(&tree(cx), "Dialog", "Update qrouton");
+    sender.send_modify(|view| view.update.release = None);
+    cx.run_until_parked();
+    tree(cx);
+    assert!(cx.debug_bounds("update").is_none());
+    cx.simulate_keystrokes(SWITCH);
+    assert!(root.read_with(cx, |w, _| w.searching()));
+}

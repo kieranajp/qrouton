@@ -1028,6 +1028,7 @@ impl Workbench {
                         )),
                 )
             }
+            Popup::Update => return self.update_panel(cx),
             Popup::Info(title, text) => {
                 return Some(
                     ui::scrim()

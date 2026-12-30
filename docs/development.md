@@ -114,6 +114,14 @@ screens except for [Known corrections](qrouton-design-guide.md#known-corrections
 Use the guide for details the boards omit and preserve existing behaviour
 where both are silent.
 
+## Try an upgrade
+
+On Linux, `build/linux/upgrade-sandbox.sh OLD NEW` opens a shell that cannot
+reach your daemon, agents or systemd. Each argument is a folder holding
+`qrouton`, and `qrouton-gpui` if that build has one. Run `install-new`
+inside to replace the old programs as a package manager would. It needs
+`bwrap`. Run it with `--self-test` first to check the isolation.
+
 ## Check packaging
 
 `make app` builds the macOS app and `make archive` packages it. On Ubuntu

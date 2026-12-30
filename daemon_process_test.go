@@ -650,3 +650,14 @@ func TestThePinnedBinaryIsWholeAndTheOnlyOneKept(t *testing.T) {
 		t.Fatalf("the old build's copy is still there: %v", err)
 	}
 }
+
+// Catches a release build that is never told its version, and so never offers a newer one.
+func TestDaemonLooksForReleasesAsItsOwnVersion(t *testing.T) {
+	was := version
+	t.Cleanup(func() { version = was })
+	version = "1.7.0"
+	d := newDaemon(workbenchPorts{cfg: &config.Config{Root: t.TempDir()}})
+	if got := d.options(d.ports).Version; got != version {
+		t.Fatalf("core version = %q, want %q", got, version)
+	}
+}

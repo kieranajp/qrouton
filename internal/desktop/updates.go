@@ -3,15 +3,10 @@ package desktop
 import (
 	"context"
 	"net/http"
-	"runtime"
-	"slices"
-	"strconv"
-	"strings"
 	"sync"
 	"time"
 
-	"github.com/kieranajp/qrouton/internal/github"
-	"github.com/kieranajp/qrouton/internal/versionformat"
+	"github.com/kieranajp/qrouton/internal/updates"
 )
 
 // UpdateStatus is what the page draws the button from. Command is set on
@@ -68,28 +63,11 @@ func (u *Updates) watch(ctx context.Context, interval time.Duration) {
 // check leaves the status untouched on any network error, non-200, or
 // unparseable body — a failed check must never look like "no update".
 func (u *Updates) check(ctx context.Context) {
-	reqCtx, cancel := context.WithTimeout(ctx, updateCheckTimeout)
-	defer cancel()
-	headers := http.Header{updateUserAgentHeader: {updateUserAgentPrefix + u.version}}
-	var release struct {
-		TagName string `json:"tag_name"`
-		URL     string `json:"html_url"`
-	}
-	if _, _, err := github.GetJSON(reqCtx, u.client, u.endpoint, "", headers, &release); err != nil {
+	release, found, err := updates.Newer(ctx, u.client, u.endpoint, u.version)
+	if err != nil || !found {
 		return
 	}
-	if !newer(release.TagName, u.version) {
-		return
-	}
-	next := UpdateStatus{Available: true, Current: u.version, Latest: strings.TrimPrefix(release.TagName, "v")}
-	next.URL = release.URL
-	if next.URL == "" {
-		next.URL = updateFallbackURL
-	}
-	if runtime.GOOS == "darwin" {
-		next.Command = updateBrewCommand
-	}
-	u.setStatus(next)
+	u.setStatus(UpdateStatus{Available: true, Current: u.version, Latest: release.Version, Command: release.Command, URL: release.URL})
 }
 
 func (u *Updates) setStatus(next UpdateStatus) {
@@ -101,33 +79,4 @@ func (u *Updates) setStatus(next UpdateStatus) {
 	u.status = next
 	u.mu.Unlock()
 	u.emit(updateEvent, next)
-}
-
-// parseVersion accepts what the package scripts accept, after a leading v is
-// stripped: one to three dot-separated numeric parts, padded with zeros.
-func parseVersion(raw string) ([3]int, bool) {
-	trimmed := strings.TrimPrefix(raw, "v")
-	if !versionformat.Valid(trimmed) {
-		return [3]int{}, false
-	}
-	var out [3]int
-	for i, part := range strings.Split(trimmed, ".") {
-		out[i], _ = strconv.Atoi(part)
-	}
-	return out, true
-}
-
-// newer reports whether latest outdates current. A latest that fails to
-// parse never counts as newer; a current that fails to (an empty dev build
-// version never reaches here) counts as older than any latest that does.
-func newer(latest, current string) bool {
-	latestVersion, ok := parseVersion(latest)
-	if !ok {
-		return false
-	}
-	currentVersion, ok := parseVersion(current)
-	if !ok {
-		return true
-	}
-	return slices.Compare(latestVersion[:], currentVersion[:]) > 0
 }
