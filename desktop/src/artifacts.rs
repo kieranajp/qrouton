@@ -102,6 +102,10 @@ impl Item {
             &self.source
         }
     }
+    /// What an audit says under the finding's heading, so without its number.
+    pub(crate) fn body(&self) -> &str {
+        self.source.split_once('\n').map_or("", |(_, body)| body)
+    }
     /// Whether this is surely the same item as `old`, with the same answer.
     pub(crate) fn same(&self, old: &Item) -> bool {
         !self.twin

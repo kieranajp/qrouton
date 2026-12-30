@@ -93,6 +93,7 @@ pub(crate) struct Finding {
     /// The number the document gives it.
     pub id: String,
     pub title: String,
+    body: String,
     pub answer: Answer,
 }
 
@@ -344,6 +345,7 @@ impl Answers {
             key: item.key.clone(),
             id: item.id.clone(),
             title: item.title.clone(),
+            body: item.body().into(),
             answer: item.saved.clone(),
         }));
         let mut free: HashMap<&str, Vec<&Finding>> = HashMap::new();
@@ -358,8 +360,18 @@ impl Answers {
         };
         let last = self.findings.clone();
         let mut gone = Vec::from_iter(last.iter());
-        gone.retain(|old| !take(old, |old, item| old.key == item.key));
-        gone.retain(|old| !take(old, |old, item| old.answer == item.answer));
+        // The number comes late, because another finding can take it.
+        let fits: [fn(&Finding, &Finding) -> bool; 6] = [
+            |old, item| old.key == item.key && old.body == item.body && old.answer == item.answer,
+            |old, item| old.body == item.body && old.answer == item.answer,
+            |old, item| old.key == item.key && old.body == item.body,
+            |old, item| old.body == item.body,
+            |old, item| old.key == item.key,
+            |old, item| old.answer == item.answer,
+        ];
+        for fits in fits {
+            gone.retain(|old| !take(old, fits));
+        }
         gone.retain(|old| !take(old, |_, _| true));
         self.lost.retain(|old| !take(old, |_, _| true));
         // What is left under the same number with the same answer has only a new title.
