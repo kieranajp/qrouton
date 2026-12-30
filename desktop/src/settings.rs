@@ -670,6 +670,8 @@ impl Settings {
             self.forgone = None;
         } else if self.discard && self.swap != swap {
             // The answer would be about closing this window, not about the swap.
+            self.message = strings::machines::ANSWER_FIRST.into();
+            cx.notify();
             return false;
         }
         if (self.accounts.saving || self.recovery.pending.is_some())

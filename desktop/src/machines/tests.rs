@@ -684,7 +684,7 @@ fn a_question_about_closing_settings_is_not_about_a_swap(cx: &mut TestAppContext
         if !agreed {
             edit(&settings, own);
         }
-        click(own, "close-settings");
+        settings.update(own, |s, cx| assert!(!s.can_leave_for_test(cx)));
         assert!(shown(own, "discard-settings"));
         if agreed {
             click(own, "keep");
@@ -838,6 +838,44 @@ fn an_unfinished_session_is_not_lost_in_silence(cx: &mut TestAppContext) {
     assert_eq!(rig.read("opened"), "");
     click(cx, "discard");
     rig.reaches(cx, |step| *step == Step::Opening);
+}
+
+// Catches a new session lost to an agreement from before its host came back, and an old
+// failure on the card for a new loss.
+#[gpui::test]
+fn what_belongs_to_the_card_goes_when_the_host_is_back(cx: &mut TestAppContext) {
+    let opens = r#"[ -e "$0.works" ] || { echo 'no daemon' >&2; exit 1; }
+while [ ! -e "$0.ready" ]; do sleep 0.02; done"#;
+    let (rig, cx) = rig(Some("studio"), "", opens, cx);
+    let live = rig.views.borrow().clone();
+    let lose = |cx: &mut VisualTestContext| {
+        drop_link(&rig, retrying(Reason::Lost, ""));
+        patience(cx);
+    };
+    lose(cx);
+    click(cx, "card-here");
+    rig.reaches(cx, |step| matches!(step, Step::Failed(_)));
+    assert!(tree(cx).contains("no daemon"));
+    rig.views.send_replace(live.clone());
+    rig.until(cx, "the failure to go", |rig, cx| rig.step(cx).is_none());
+
+    rig.root
+        .update(cx, |w, cx| w.new_session(String::new(), cx));
+    lose(cx);
+    assert!(!tree(cx).contains("no daemon"));
+    rig.write("works");
+    click(cx, "card-here");
+    click(cx, "discard");
+    rig.reaches(cx, |step| *step == Step::Opening);
+    rig.views.send_replace(live);
+    cx.run_until_parked();
+    lose(cx);
+    rig.write("ready");
+    rig.reaches(cx, |step| *step == Step::Opened);
+    let windows = cx.windows().len();
+    cx.executor().advance_clock(swap::FAREWELL);
+    assert!(tree(cx).contains(strings::machines::DISCARD_SESSION));
+    assert_eq!(cx.windows().len(), windows);
 }
 
 // Catches a host that cannot be reached because its row has gone, or a forgotten one
