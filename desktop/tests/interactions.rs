@@ -1449,7 +1449,7 @@ fn rail_tile_and_switcher_follow_the_same_session_attention_until_the_daemon_cle
         view.chrome.sessions[0].summary.as_mut().unwrap().coverage = "root".into()
     });
     cx.run_until_parked();
-    accessible(&tree(cx), "Button", "Invoices, Idle");
+    accessible(&tree(cx), "Button", "Invoices, Your turn");
 }
 
 #[gpui::test]
@@ -3327,7 +3327,7 @@ fn rail_keeps_idle_rows_short_through_hover_and_selection_while_switcher_searche
                     ..Default::default()
                 }],
                 summary: Some(AgentSummary {
-                    running: true,
+                    running: i % 2 != 0,
                     state: if i % 2 == 0 { "idle" } else { "needs_you" }.into(),
                     ..Default::default()
                 }),
@@ -4214,6 +4214,47 @@ fn the_dashboard_lists_finished_pull_requests_and_opens_their_pages(cx: &mut Tes
         let page = format!("https://github.com/harbour/web/pull/{number}");
         assert_eq!(cx.opened_url(), Some(page));
     }
+}
+
+/// Catches the sidebar and Overview wording a quiet agent differently, or a rail
+/// row that shrinks when its agent goes quiet.
+#[gpui::test]
+fn a_quiet_agent_is_your_turn_in_the_sidebar_and_overview(cx: &mut TestAppContext) {
+    use qrouton_rpc::v1::{AgentNode, AgentSummary};
+
+    let (_, sender, cx) = setup(cx);
+    cx.simulate_accessibility_activation();
+    cx.simulate_resize(gpui::size(gpui::px(1440.), gpui::px(874.)));
+    let mut show = |running, state: &str| {
+        sender.send_modify(|v| {
+            v.mode = Mode::Normal;
+            v.surfaces.tabs.clear();
+            v.chrome.sessions[0].name = "Invoices".into();
+            v.chrome.sessions[0].summary = Some(AgentSummary {
+                running,
+                state: state.into(),
+                ..Default::default()
+            });
+            v.tree.provider_label = "Antigravity".into();
+            v.tree.nodes = vec![AgentNode {
+                id: "root".into(),
+                root: true,
+                state: state.into(),
+                ..Default::default()
+            }];
+        });
+        cx.run_until_parked();
+        let tree = tree(cx);
+        (tree, cx.debug_bounds("session-second").unwrap().size.height)
+    };
+    let (_, working) = show(true, "working");
+    let (quiet, height) = show(true, "idle");
+    assert_eq!(height, working);
+    accessible(&quiet, "Button", "Invoices, Your turn");
+    accessible(&quiet, "Button", "Antigravity · Your turn ");
+    let (stopped, height) = show(false, "done");
+    assert!(height < working);
+    accessible(&stopped, "Button", "Invoices, Idle");
 }
 
 /// Catches an agent’s long or many-lined question resizing its block or hiding the session’s name.

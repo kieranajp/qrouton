@@ -69,6 +69,11 @@ impl Status {
         Self(text.into(), tone)
     }
 
+    /// An agent that is running. Some runners report no events, so a quiet one reads as waiting for the user.
+    pub(crate) fn running(state: &str) -> Self {
+        Self::agent(if state == "idle" { "your_turn" } else { state })
+    }
+
     pub(crate) fn summary(summary: Option<&AgentSummary>) -> Self {
         let Some(s) = summary else {
             return Self::agent("unknown");
@@ -87,7 +92,7 @@ impl Status {
                 )
             }
             "" => Self::agent("working"),
-            _ => Self::agent(&s.state),
+            _ => Self::running(&s.state),
         }
     }
 }
@@ -501,6 +506,11 @@ impl SessionContent {
         }
     }
 
+    /// No agent is running, so the row is short and dimmed, and says when it was last opened.
+    fn idle(&self) -> bool {
+        matches!(self.status.1, Tone::Idle)
+    }
+
     fn facts(&self, state: RowState, idle: bool) -> Div {
         let RowState {
             selected,
@@ -629,7 +639,7 @@ impl SessionContent {
         if opening {
             description = format!("{description}, {}", crate::strings::OPENING).into();
         }
-        let idle = !opening && matches!(self.status.1, Tone::Idle);
+        let idle = !opening && self.idle();
         let height = if !wide {
             RAIL_HEIGHT
         } else if idle && hit.is_none() {
@@ -894,6 +904,10 @@ mod tests {
         assert!(matches!(working.status.1, Tone::Working));
         assert!(working.age.is_none());
         row.summary.as_mut().unwrap().active = 1;
+        let quiet = resolve(&row);
+        assert!(matches!(quiet.status.1, Tone::YourTurn));
+        assert!(quiet.age.is_none());
+        row.summary.as_mut().unwrap().running = false;
         let mut idle = resolve(&row);
         assert!(matches!(idle.status.1, Tone::Idle));
         idle.refresh_age(SystemTime::UNIX_EPOCH);
@@ -915,6 +929,26 @@ mod tests {
         }
         row.opened = Some(SystemTime::UNIX_EPOCH.into());
         assert!(resolve(&row).age.is_none());
+    }
+
+    /// Catches a running agent that reports no events looking like a session with none.
+    #[test]
+    fn a_running_agent_that_goes_quiet_is_your_turn_and_not_dimmed() {
+        let looks = |running| {
+            let row = SessionRow {
+                opened: Some((SystemTime::now() - Duration::from_secs(7200)).into()),
+                summary: Some(AgentSummary {
+                    running,
+                    state: "idle".into(),
+                    ..Default::default()
+                }),
+                ..Default::default()
+            };
+            let row = SessionContent::new(&row, &[]);
+            (row.status.0.clone(), row.idle(), row.age.clone())
+        };
+        assert_eq!(looks(true), ("Your turn".into(), false, None));
+        assert_eq!(looks(false), ("Idle".into(), true, Some("2h".into())));
     }
 
     #[test]

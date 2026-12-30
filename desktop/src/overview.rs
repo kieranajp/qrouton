@@ -491,14 +491,14 @@ impl Panel {
             body = body.child(tier("Todos", todos, compact).flex_none());
         }
         if !shown.activity.is_empty() {
-            body = body.child(
-                tier(
-                    "Activity",
-                    column().child(Status::agent(&shown.activity).inline()),
-                    compact,
-                )
-                .flex_none(),
-            );
+            let nodes = &shown.tree.nodes;
+            let status = if nodes.iter().any(|n| n.root && n.finished.is_none()) {
+                Status::running(&shown.activity)
+            } else {
+                Status::agent(&shown.activity)
+            };
+            body =
+                body.child(tier("Activity", column().child(status.inline()), compact).flex_none());
         }
         body.child(tier("Documents", self.documents(), compact).flex_none())
     }
@@ -583,7 +583,7 @@ impl Panel {
         } else {
             &node.id
         };
-        let status = Status::agent(&node.state);
+        let status = Status::running(&node.state);
         let timing = agents::duration(node, now);
         let activity = &self.summary.agents;
         let expanded = activity

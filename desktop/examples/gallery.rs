@@ -214,7 +214,7 @@ impl Render for Gallery {
                     }],
                     summary: Some(AgentSummary {
                         state: state.into(),
-                        running: true,
+                        running: state != "idle",
                         attention: if state == "unread" {
                             "unread".into()
                         } else {
