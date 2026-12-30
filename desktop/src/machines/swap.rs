@@ -53,6 +53,13 @@ impl Swapping {
         self.pending.as_mut().filter(|p| p.swap.id == id)
     }
 
+    /// The host is back, so a new session can be finished again and is not to be lost.
+    pub fn found(&mut self) {
+        if let Some(pending) = &mut self.pending {
+            pending.forgone_session = false;
+        }
+    }
+
     /// One that Settings does not show.
     pub fn unseen(&self) -> Option<&Attempt> {
         self.news.attempt.as_ref().filter(|a| !a.swap.picked)

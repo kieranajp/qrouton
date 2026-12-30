@@ -642,6 +642,7 @@ fn a_newer_swap_takes_the_place_of_one_that_was_asking(cx: &mut TestAppContext) 
     edit(&settings, &mut own);
     click(&mut own, "connect-1");
     assert!(shown(&mut own, "discard-settings"));
+    draft(&rig, cx, "one");
     let first = rig.root.update_in(cx, |w, window, cx| {
         let first = w.swapping.last_for_test();
         w.change_machine(Machine::default(), false, window, cx);
@@ -651,6 +652,8 @@ fn a_newer_swap_takes_the_place_of_one_that_was_asking(cx: &mut TestAppContext) 
     assert!(shown(&mut own, "discard-settings"));
     rig.root
         .update_in(cx, |w, window, cx| w.agree_to_lose(first, window, cx));
+    assert!(rig.root.read_with(cx, |w, _| w.unsaved_answers()));
+    rig.root.update(cx, |w, _| w.answers.clear());
     assert_eq!((rig.step(cx), rig.read("opened")), (None, String::new()));
     settings.update(&mut own, |s, cx| s.clean_for_test(cx));
     rig.root.update_in(cx, |w, window, cx| {
@@ -659,6 +662,47 @@ fn a_newer_swap_takes_the_place_of_one_that_was_asking(cx: &mut TestAppContext) 
     assert!(!shown(&mut own, "discard-settings"));
     rig.reaches(cx, |step| *step == Step::Opening);
     assert_eq!(rig.read("sent"), "");
+}
+
+// Catches a yes to closing Settings that changes machine instead, and edits lost to an
+// earlier agreement after the user chose to keep them.
+#[gpui::test]
+fn a_question_about_closing_settings_is_not_about_a_swap(cx: &mut TestAppContext) {
+    let script = r#"take; while [ ! -e "$0.go" ]; do sleep 0.02; done; up"#;
+    for agreed in [false, true] {
+        let (rig, cx) = rig(None, script, "", cx);
+        let (settings, mut own) = rig.settings(cx);
+        let own = &mut own;
+        if agreed {
+            edit(&settings, own);
+        }
+        click(own, "connect-1");
+        if agreed {
+            click(own, "discard-settings");
+        }
+        rig.reaches(own, |step| *step == Step::Connecting);
+        if !agreed {
+            edit(&settings, own);
+        }
+        click(own, "close-settings");
+        assert!(shown(own, "discard-settings"));
+        if agreed {
+            click(own, "keep");
+        }
+        rig.write("go");
+        if agreed {
+            rig.reaches(own, |step| *step == Step::Ready);
+            assert!(shown(own, "discard-settings"));
+        } else {
+            rig.until(own, "the end of the attempt", |rig, cx| {
+                rig.step(cx).is_none() && rig.read("gone") == "gone\n"
+            });
+            let windows = own.windows().len();
+            click(own, "discard-settings");
+            assert_eq!(own.windows().len(), windows - 1);
+        }
+        assert_eq!(rig.read("opened"), "");
+    }
 }
 
 // Catches a profile or an owner that was typed, never saved, and lost without a word,
@@ -1061,6 +1105,13 @@ fn long_words_on_the_card_scroll_by_keyboard(cx: &mut TestAppContext) {
     assert!(text.bottom() <= words.bottom());
     press(cx, "home");
     assert_eq!(top(cx), start);
+    press(cx, "end");
+    drop_link(
+        &rig,
+        down(Down::said(Reason::HostKey, format!("{long}{long}"))),
+    );
+    cx.run_until_parked();
+    assert_eq!(top(cx), start, "new words start where the old ones ended");
 }
 
 // Catches a card that cannot lead anywhere, because Settings wants a daemon, and

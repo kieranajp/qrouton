@@ -665,7 +665,12 @@ impl Settings {
     fn allow_leave(&mut self, swap: Option<u64>, cx: &mut Context<Self>) -> bool {
         if swap.is_none() {
             // Any question is now about closing, so the swap no longer has an answer.
+            // Whoever then keeps the edits no longer agrees to lose them.
             self.end_asking(cx);
+            self.forgone = None;
+        } else if self.discard && self.swap != swap {
+            // The answer would be about closing this window, not about the swap.
+            return false;
         }
         if (self.accounts.saving || self.recovery.pending.is_some())
             && self.rpc.active()

@@ -35,9 +35,14 @@ impl Workbench {
         if !self.lost() {
             Prompt::expire(&mut self.lost.prompt, None, cx);
             self.lost.wait = None;
+            self.swapping.found();
             if std::mem::take(&mut self.lost.card) {
                 // The card's keys go with it, and the terminal has the keyboard again.
                 self.navigating = false;
+                let shown = self.swapping.unseen();
+                if let Some(attempt) = shown.filter(|a| matches!(a.step, Step::Failed(_))) {
+                    self.end_swap(attempt.swap.id, cx);
+                }
             }
             return;
         }

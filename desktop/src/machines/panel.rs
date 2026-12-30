@@ -133,6 +133,7 @@ struct Well {
 }
 
 struct Scrolling {
+    text: gpui::SharedString,
     focus: FocusHandle,
     scroll: gpui::ScrollHandle,
 }
@@ -171,6 +172,7 @@ const LINE: f32 = 18.;
 impl RenderOnce for Well {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let shade = gpui::BoxShadow::new(px(0.), px(2.), rgb(WELL_SHADE).into()).inset();
+        let text = self.text.clone();
         let body = Metrics(11.5, LINE)
             .apply(mono(div()))
             .id(self.scrolls.unwrap_or("ssh-words"))
@@ -194,9 +196,17 @@ impl RenderOnce for Well {
             return well.child(body);
         };
         let state = window.use_keyed_state((name, 0usize), cx, |_, cx| Scrolling {
+            text: text.clone(),
             focus: cx.focus_handle().tab_stop(true),
             scroll: Default::default(),
         });
+        if state.read(cx).text != text {
+            // New words are read from the top.
+            state.update(cx, |state, _| {
+                state.text = text;
+                state.scroll.set_offset(Default::default());
+            });
+        }
         let now = state.read(cx);
         let long = now.long();
         let ringed = long && now.focus.is_focused(window) && window.last_input_was_keyboard();
