@@ -5519,3 +5519,48 @@ fn update_panel_closes_when_its_release_goes(cx: &mut TestAppContext) {
     cx.simulate_keystrokes(SWITCH);
     assert!(root.read_with(cx, |w, _| w.searching()));
 }
+
+// Catches a version check that cannot read this build, or that opens a window.
+#[test]
+fn build_names_the_release_and_protocol_on_one_line() {
+    let output = std::process::Command::new(env!("CARGO_BIN_EXE_qrouton-gpui"))
+        .arg("--build")
+        .env_remove("WAYLAND_DISPLAY")
+        .env_remove("DISPLAY")
+        .output()
+        .unwrap();
+    let said = String::from_utf8(output.stdout).unwrap();
+    assert!(
+        output.status.success() && said.lines().count() == 1,
+        "{said}"
+    );
+    let said: serde_json::Value = serde_json::from_str(&said).unwrap();
+    let mine = qrouton_gpui::session::DESKTOP;
+    assert_eq!(
+        said,
+        serde_json::json!({"build": mine.build, "protocol": mine.protocol})
+    );
+}
+
+// Catches a start with no display that tells its launcher a window is open.
+#[cfg(target_os = "linux")]
+#[test]
+fn a_start_with_no_display_says_so_to_its_launcher() {
+    let dir = tempfile::tempdir().unwrap();
+    let ready = tempfile::Builder::new()
+        .prefix("window-")
+        .rand_bytes(0)
+        .suffix("7")
+        .tempfile_in(dir.path())
+        .unwrap();
+    let status = std::process::Command::new(env!("CARGO_BIN_EXE_qrouton-gpui"))
+        .arg(dir.path().join("host.grpc"))
+        .args(["window-7", "--start", ""])
+        .env_remove("WAYLAND_DISPLAY")
+        .env("DISPLAY", "")
+        .status()
+        .unwrap();
+    let said = std::fs::read_to_string(ready.path()).unwrap();
+    assert_eq!(status.code(), Some(1));
+    assert!(said.starts_with("cannot draw: "), "{said}");
+}

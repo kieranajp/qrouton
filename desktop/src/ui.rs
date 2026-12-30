@@ -426,7 +426,7 @@ pub(crate) struct Tooltip(pub gpui::SharedString);
 
 impl Render for Tooltip {
     fn render(&mut self, _: &mut Window, _: &mut gpui::Context<Self>) -> impl IntoElement {
-        BODY.apply(div())
+        interface(div())
             .px(units(PAD))
             .py(units(COMPACT))
             .bg(rgb(MENU))

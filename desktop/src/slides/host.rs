@@ -150,6 +150,7 @@ impl Workbench {
                 traffic_light_position: Some(point(px(18.), px(18.))),
             }),
             window_decorations: Some(WindowDecorations::Client),
+            app_id: Some(crate::strings::APP_ID.into()),
             ..Default::default()
         };
         let (slides, owner, main) = (

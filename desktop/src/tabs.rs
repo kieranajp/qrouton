@@ -283,11 +283,12 @@ struct TabDrag {
     owner: gpui::EntityId,
 }
 
-struct Preview(String);
+pub(crate) struct Preview(pub String);
 
 impl Render for Preview {
     fn render(&mut self, _: &mut gpui::Window, _: &mut Context<Self>) -> impl IntoElement {
         menu_caption()
+            .font_family(interface_font().family)
             .bg(rgb(MENU))
             .p_2()
             .rounded_sm()

@@ -1,5 +1,7 @@
 pub const USAGE: &str = "Use qrouton --desktop gpui to open the workbench.";
 pub const TITLE: &str = "Qrouton";
+/// Matches the name of the Linux menu entry, so a dock groups the windows under it.
+pub const APP_ID: &str = "qrouton";
 pub const QUIT: &str = "Quit";
 pub const SESSIONS: &str = "Sessions";
 pub const DASHBOARD: &str = "Dashboard";
@@ -32,6 +34,10 @@ pub fn exit(code: i32) -> String {
 
 pub const NO_DASHBOARD: &str = "The workbench did not provide a session list.";
 pub const READY_ERROR: &str = "Couldn’t acknowledge this window to the launcher.";
+// Each begins an answer that the launcher recognises.
+pub const LAUNCH_FAILED: &str = "failed: ";
+pub const CANNOT_DRAW: &str = "cannot draw: ";
+pub const NO_DISPLAY: &str = "WAYLAND_DISPLAY and DISPLAY are both unset, so there is no display";
 pub const UNSUPPORTED: &str = "This version of Qrouton can’t show this tab.";
 pub const NO_DOCUMENT: &str = "The workbench did not send this document.";
 pub const SETTINGS_CLOSED: &str = "Reconnect to the workbench to open Settings.";
