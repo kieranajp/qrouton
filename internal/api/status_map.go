@@ -96,7 +96,6 @@ func sessionRow(r status.SessionRow) *qroutonv1.SessionRow {
 		Profile:  r.Profile,
 		Docs:     int32(r.Docs),
 		Todos:    &qroutonv1.TodoRollup{Open: int32(r.Todos.Open), Items: each(r.Todos.Items, todoItem)},
-		Icon:     &qroutonv1.SessionIcon{Object: r.Icon.Object, Ink: r.Icon.Ink},
 	}
 }
 
