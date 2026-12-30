@@ -892,7 +892,7 @@ Dropdowns are drawn as qrouton keys, but once open they should work like the des
 ## macOS
 
 - Real menus in the menu bar: qrouton, File, Edit, View, Session, Window, Help. Everything in a right-click menu is also in Session, for the open one.
-- Window buttons at the top left, inside the sidebar’s 50 px header. No separate title bar. In the narrow sidebar they fill that header, so Switch session moves to the foot, above New session.
+- Window buttons at the top left, inside the sidebar’s 50 px header. No separate title bar. In the narrow sidebar they fill that header, so there is no Switch session key: use Cmd+K or the Session menu.
 - Settings is its own window, opened with ⌘ and comma.
 - Drag the window by any empty part of the header line.
 

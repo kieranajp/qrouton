@@ -30,7 +30,8 @@ pub(super) const WORK_RIGHT: f32 = 8.;
 pub(super) const COMPARISON: f32 = 620.;
 const MIN_PANE: f32 = 320.;
 const ICON_RAIL: f32 = 66.;
-const MIN_RAIL: f32 = 160.;
+/// Rows have room for all their words from here. Any narrower and the rail shows only crumbs.
+const MIN_RAIL: f32 = 220.;
 const SNAP_TRAVEL: f32 = 8.;
 const LARGE: f32 = 1908.;
 
@@ -291,19 +292,19 @@ mod tests {
         prefs.reconcile(view);
         prefs.begin(Divider::Rail, 260.);
         for (pointer, rail) in [
-            (158., 160.),
-            (157., 66.),
-            (159., 66.),
-            (141., 66.),
-            (148., 66.),
-            (149., 160.),
-            (147., 160.),
-            (140., 66.),
+            (218., 220.),
+            (217., 66.),
+            (219., 66.),
+            (201., 66.),
+            (208., 66.),
+            (209., 220.),
+            (207., 220.),
+            (200., 66.),
             (64., 66.),
-            (72., 160.),
+            (72., 220.),
             (64., 66.),
-            (158., 160.),
-            (157., 66.),
+            (218., 220.),
+            (217., 66.),
         ] {
             prefs.drag_to(pointer);
             let layout = prefs.layout(view);
@@ -319,7 +320,7 @@ mod tests {
         assert_eq!(prefs.layout(view).rail, 66.);
         prefs.begin(Divider::Rail, 64.);
         prefs.drag_to(72.);
-        assert_eq!(prefs.layout(view).rail, 160.);
+        assert_eq!(prefs.layout(view).rail, 220.);
     }
 
     #[test]
@@ -338,14 +339,14 @@ mod tests {
         prefs.drag_to(0.);
         prefs.end();
         let held = prefs.layout(view);
-        assert_eq!(held.agent, 365.);
+        assert_eq!(held.agent, 425.);
         prefs.begin(Divider::Rail, 113.);
         prefs.drag_to(125.);
         prefs.end();
         let reopened = prefs.layout(view);
         assert_eq!(
             (reopened.rail, reopened.agent, reopened.work),
-            (160., 320., held.work)
+            (220., 320., held.work)
         );
     }
 
@@ -355,8 +356,8 @@ mod tests {
         let wide = viewport(1440.);
         prefs.reconcile(wide);
         for (edge, delta, rail, work) in [
-            (Divider::Rail, -102., 160., 640.),
-            (Divider::Work, 200., 160., 440.),
+            (Divider::Rail, -42., 220., 640.),
+            (Divider::Work, 200., 220., 440.),
             (Divider::Rail, 500., 360., 440.),
         ] {
             prefs.begin(edge, 10.);

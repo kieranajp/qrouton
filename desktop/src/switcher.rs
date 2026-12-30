@@ -274,7 +274,6 @@ impl Workbench {
             .px(units(RING_OFFSET))
             .py(units(RING_OFFSET))
             .overflow_y_scroll();
-        let narrow = wide && self.rail_width() < 220.;
         let movable = self.can_move_sessions();
         let opening = |slug: &str| self.editor.switcher().is_none() && self.opening(slug);
         for (session, content) in chrome.sessions.iter().zip(rail.rows.iter()) {
@@ -287,7 +286,6 @@ impl Workbench {
                 RowState {
                     selected,
                     wide,
-                    narrow,
                     opening,
                     edge: rail.edges.depth(&slug, selected),
                     tip: self.popup.is_none(),
@@ -356,18 +354,16 @@ impl Workbench {
         let pad = if wide { 11. } else { SIDE };
         let separate = self.separate_frame();
         let native = cfg!(target_os = "macos");
-        // The window's own buttons fill a collapsed sidebar's header on macOS.
-        let low = native && !wide;
-        let switch = self.bind(
-            Control::icon("switch", strings::SWITCH_SESSION, ActionIcon::Switch, None).size(size),
-            Intent::Switch,
-            cx,
-        );
-        let (switch, low_switch) = if low {
-            (None, Some(switch))
-        } else {
-            (Some(switch), None)
-        };
+        // The window's own buttons fill a collapsed sidebar's header on macOS, so the
+        // shortcut and the Session menu are the ways in there.
+        let switch = (wide || !native).then(|| {
+            self.bind(
+                Control::icon("switch", strings::SWITCH_SESSION, ActionIcon::Switch, None)
+                    .size(size),
+                Intent::Switch,
+                cx,
+            )
+        });
         let header = row()
             .h(units(HEADER))
             .flex_none()
@@ -425,9 +421,6 @@ impl Workbench {
                 let slug = &chrome.sessions[index].slug;
                 rail.label(index, *slug == chrome.slug, opening(slug))
             }))
-            .children(
-                low_switch.map(|key| row().justify_center().pb(units(8.)).flex_none().child(key)),
-            )
             .children(
                 self.update_control(wide, cx)
                     .map(|key| column().px(units(pad)).pb(units(8.)).flex_none().child(key)),

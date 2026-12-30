@@ -553,7 +553,6 @@ impl SessionContent {
             hit,
             current,
             opening,
-            narrow,
             whole,
             ..
         } = state;
@@ -563,7 +562,6 @@ impl SessionContent {
         let place = Some(self.detail.clone()).filter(|_| !(whole && self.folder));
         let compact = idle && hit.is_none();
         let bright = selected || !idle;
-        let split_counts = narrow && compact && self.documents > 0 && self.todos > 0;
         let name = highlighted(self.name.clone(), marks);
         let mut lines = Lines(vec![(self.name.clone(), name.layout().clone())]);
         let mut text = column().flex_1().child(
@@ -572,7 +570,6 @@ impl SessionContent {
                 .when(self.sticker.is_some() && !whole, |d| d.pr(units(13.)))
                 .child(
                     crate::theme::heading(ROW_NAME)
-                        .when(split_counts, |d| d.flex_1())
                         .min_w_0()
                         .when(!whole, |d| d.truncate())
                         .when(!bright, |d| {
@@ -580,14 +577,11 @@ impl SessionContent {
                         })
                         .child(name),
                 )
-                .when(split_counts, |el| {
-                    el.child(count(self.documents, Icon::Doc, SESSION_DOC))
-                })
                 .when(current, |el| el.child(small().flex_none().child("Current"))),
         );
         let mut facts = ROW_DETAIL
             .apply(mono(row()))
-            .gap(units(if narrow { 3. } else { 7. }))
+            .gap(units(7.))
             .text_color(rgb(DIM))
             .mt(units(2.));
         if compact {
@@ -626,12 +620,6 @@ impl SessionContent {
             } else {
                 (self.status.0.as_str(), self.status.1)
             };
-            let triangle = narrow && matches!(tone, Tone::Warning);
-            if triangle {
-                facts = facts.justify_end();
-            } else if narrow {
-                facts = facts.ml(units(-TILE - NAV_GAP));
-            }
             let mut status = div()
                 .min_w_0()
                 .flex_1()
@@ -649,16 +637,9 @@ impl SessionContent {
                 }
                 _ => {}
             }
-            facts = facts.child(if triangle {
-                status
-                    .min_w(units(ICON_SIZE))
-                    .debug_selector(|| "rail-warning".into())
-                    .child(icon(Icon::Warning, GOLD))
-            } else {
-                status.child(label.to_owned())
-            });
+            facts = facts.child(status.child(label.to_owned()));
         }
-        if self.documents > 0 && !split_counts {
+        if self.documents > 0 {
             facts = facts.child(count(self.documents, Icon::Doc, SESSION_DOC));
         }
         if self.todos > 0 {
@@ -690,7 +671,6 @@ impl SessionContent {
         let RowState {
             selected,
             wide,
-            narrow,
             current,
             opening,
             hit,
@@ -713,7 +693,7 @@ impl SessionContent {
             .aria_selected(selected)
             .aria_description(description)
             .group("session")
-            .px(units(if narrow { 6. } else { 9. }))
+            .px(units(9.))
             .gap(units(NAV_GAP))
             .h(units(row_height(idle && hit.is_none())))
             .when(hit.is_none(), |el| el.mb(units(SELECTED_MARGIN * edge)))
@@ -837,7 +817,6 @@ fn unread_square() -> Div {
 pub(crate) struct RowState<'a> {
     pub selected: bool,
     pub wide: bool,
-    pub narrow: bool,
     pub current: bool,
     pub opening: bool,
     pub hit: Option<&'a SessionMatch>,
