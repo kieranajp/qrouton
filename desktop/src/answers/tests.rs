@@ -302,6 +302,14 @@ fn a_lost_decision_is_kept_but_a_renumbered_one_is_not_reported() {
     assert!(lost(&page).is_empty());
     page.show("");
     assert_eq!(lost(&page).len(), 1);
+    // Another finding with the same title does not stand in for the one that went.
+    let same = AUDIT.replace("Three", "Two").replace("One", "Two");
+    let mut page = Page::new("AUDIT", &same);
+    page.agent(two, "");
+    assert_eq!(lost(&page), ["F2 — Two\nAccepted\nKeep"]);
+    let mut page = Page::new("AUDIT", &same);
+    page.show(&same.replace("F3", "F4").replace("F2", "F3"));
+    assert!(lost(&page).is_empty());
     // Another finding that takes the number with the same answer does not hide the loss.
     let bare = AUDIT
         .replace("Triage: accept\nKeep", "Triage: accept")

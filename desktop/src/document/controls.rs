@@ -668,14 +668,11 @@ impl DocumentPane {
             return note;
         };
         let answer = self.scope().showing(&r.source.doc, item);
-        let options: &[(&str, &str)] = match r.source.artifact.kind {
-            Some(Kind::Audit) => &[
-                ("accept", "Accept"),
-                ("reject", "Reject"),
-                ("defer", "Defer"),
-            ],
-            Some(Kind::Todo) if answer.choice != "open" => &[("open", "Reopen")],
-            Some(Kind::Todo) => &[("skipped", "Not needed"), ("done", "Done")],
+        let kind = r.source.artifact.kind;
+        let options: &[(&str, &str)] = match kind {
+            Some(Kind::Audit) => &TRIAGE,
+            Some(Kind::Todo) if answer.choice != "open" => &REOPEN,
+            Some(Kind::Todo) => &FINISH,
             _ => &[],
         };
         if options.is_empty() {
@@ -689,11 +686,7 @@ impl DocumentPane {
         let failure = answer.failure.map(|reason| {
             let unsaved = answer.unsaved.as_deref().map(|choice| match choice {
                 "" => "You cleared the decision".to_owned(),
-                "open" => "You chose Reopen".into(),
-                choice => {
-                    let caption = options.iter().find(|(name, _)| *name == choice);
-                    format!("You chose {}", caption.map_or(choice, |(_, name)| name))
-                }
+                choice => format!("You chose {}", choice_name(kind, choice)),
             });
             row()
                 .w_full()
@@ -770,6 +763,24 @@ fn finding_a_nested_task_selects_the_child_and_keeps_fenced_commands_inert() {
         "`make check`"
     );
     assert!(r.item().unwrap().field("Check").is_none());
+}
+
+const TRIAGE: [(&str, &str); 3] = [
+    ("accept", "Accept"),
+    ("reject", "Reject"),
+    ("defer", "Defer"),
+];
+const REOPEN: [(&str, &str); 1] = [("open", "Reopen")];
+const FINISH: [(&str, &str); 2] = [("skipped", "Not needed"), ("done", "Done")];
+
+/// What the key for a choice says. A question's options go by their letter.
+pub(super) fn choice_name(kind: Option<Kind>, choice: &str) -> &str {
+    if kind == Some(Kind::Spec) {
+        return choice;
+    }
+    let mut keys = TRIAGE.iter().chain(&REOPEN).chain(&FINISH);
+    keys.find(|(name, _)| *name == choice)
+        .map_or(choice, |(_, caption)| caption)
 }
 
 /// Goes in the ID around an item's answers. GPUI matches a release to its press by ID, so without

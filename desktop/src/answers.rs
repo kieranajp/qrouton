@@ -7,7 +7,7 @@ use crate::{
 use gpui::{App, Context};
 use qrouton_rpc::v1::Document;
 use std::{
-    collections::{BTreeMap, HashMap, HashSet},
+    collections::{BTreeMap, HashMap},
     sync::Arc,
 };
 
@@ -33,6 +33,10 @@ pub struct Draft {
 }
 
 impl Draft {
+    /// The choice this draft would change, if any.
+    pub(crate) fn chosen(&self) -> Option<&str> {
+        (self.answer.choice != self.saved.choice).then_some(&self.answer.choice)
+    }
     pub(crate) fn elsewhere(&self, instance: &str) -> bool {
         self.instance != instance
     }
@@ -76,8 +80,8 @@ pub struct Answers {
     /// The version the drafts were last carried to.
     seen: Option<String>,
     initial: Option<Tasks>,
-    /// An audit's decided findings in the last version seen, and every title seen so far.
-    decided: Arc<(Vec<Finding>, HashSet<String>)>,
+    /// An audit's findings in the last version seen.
+    findings: Arc<Vec<Finding>>,
     /// Decided findings that are no longer in the audit.
     pub(crate) lost: Vec<Finding>,
     sent: BTreeMap<(String, String), Notice>,
@@ -306,30 +310,42 @@ impl Answers {
         });
     }
 
-    /// Notes decided findings the audit no longer has. A finding may change its number or its title.
+    /// Notes decided findings the audit no longer has. Each finding is paired with one item, so two
+    /// with the same title cannot stand in for each other.
     fn remember(&mut self, a: &Artifact) {
-        let (decided, titles) = &*self.decided;
-        let present = |f: &Finding| {
-            a.items.iter().any(|item| {
-                item.title == f.title
-                    || item.key == f.key && item.saved == f.answer && !titles.contains(&item.title)
-            })
-        };
-        self.lost.retain(|f| !present(f));
-        for finding in decided.iter().filter(|f| !present(f)) {
-            if !self.lost.contains(finding) {
-                self.lost.push(finding.clone());
-            }
-        }
-        let mut titles = titles.clone();
-        titles.extend(a.items.iter().map(|item| item.title.clone()));
-        let decided = a.items.iter().filter(|item| item.answered());
-        let decided = decided.map(|item| Finding {
+        let now = Vec::from_iter(a.items.iter().map(|item| Finding {
             key: item.key.clone(),
             title: item.title.clone(),
             answer: item.saved.clone(),
-        });
-        self.decided = Arc::new((decided.collect(), titles));
+        }));
+        let mut free: HashMap<&str, Vec<&Finding>> = HashMap::new();
+        for item in &now {
+            free.entry(&item.title).or_default().push(item);
+        }
+        let mut take = |old: &Finding, fits: fn(&Finding, &Finding) -> bool| {
+            free.get_mut(old.title.as_str()).is_some_and(|items| {
+                let at = items.iter().position(|item| fits(old, item));
+                at.map(|at| items.remove(at)).is_some()
+            })
+        };
+        let last = self.findings.clone();
+        let mut gone = Vec::from_iter(last.iter());
+        gone.retain(|old| !take(old, |old, item| old.key == item.key));
+        gone.retain(|old| !take(old, |old, item| old.answer == item.answer));
+        gone.retain(|old| !take(old, |_, _| true));
+        self.lost.retain(|old| !take(old, |_, _| true));
+        // What is left under the same number with the same answer has only a new title.
+        let renamed = |old: &Finding| {
+            free.values()
+                .flatten()
+                .any(|item| item.key == old.key && item.answer == old.answer)
+        };
+        for old in gone {
+            if !old.decision().is_empty() && !renamed(old) {
+                self.lost.push(old.clone());
+            }
+        }
+        self.findings = Arc::new(now);
     }
 
     pub fn reapply(&mut self, instance: &str, doc: &Document, item: &Item) {

@@ -458,7 +458,9 @@ impl DocumentPane {
                 Op::Reapply(k.clone()),
             ));
         }
-        let reason = if item.is_none() {
+        let reason = if item.is_none() && a.kind == Some(Kind::Todo) {
+            strings::TASK_GONE
+        } else if item.is_none() {
             strings::ITEM_REMOVED
         } else if draft.elsewhere(&self.shown.instance) {
             strings::DOCUMENT_CHANGED
@@ -473,9 +475,12 @@ impl DocumentPane {
                 .child(format!("{reason} Your draft for {}", draft.title)),
         );
         notice = if let Some(editing) = field {
-            let choice = draft.answer.choice.clone();
             notice
-                .when(!choice.is_empty(), |el| el.child(div().child(choice)))
+                .gap_2()
+                .children(draft.chosen().map(|choice| {
+                    let choice = super::controls::choice_name(a.kind, choice);
+                    note().child(format!("You chose {choice}"))
+                }))
                 .child(row().child(self.field(editing, "Note", None)))
         } else {
             notice.child(div().truncate().child(draft.copy().replace('\n', " · ")))
