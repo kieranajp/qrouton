@@ -286,9 +286,61 @@ fn a_failed_switch_and_background_failure_leave_the_provider_as_the_typing_targe
     sender.send_modify(|view| view.choice = Some(ChoiceResult::Rejected("Unavailable".into())));
     cx.run_until_parked();
     accessible(&tree(cx), "Alert", "Couldn’t open second. Unavailable");
+    assert!(root.read_with(cx, |w, _| w.query() == "sec"));
+    cx.simulate_keystrokes("escape");
     assert!(
         matches!(root.read_with(cx,|w,_|w.address().destination),Destination::Terminal(t) if t.id=="provider")
     );
+}
+
+// Catches the reason for a failed open being lost, or shown after it no longer applies.
+#[gpui::test]
+fn a_failed_open_keeps_the_switcher_and_can_be_retried(cx: &mut TestAppContext) {
+    let (root, sender, cx) = setup(cx);
+    cx.simulate_accessibility_activation();
+    let asked = |cx: &mut VisualTestContext| {
+        root.read_with(cx, |w, _| w.address().destination == Destination::Blocked)
+    };
+    let reject = |cx: &mut VisualTestContext| {
+        assert!(asked(cx));
+        sender.send_modify(|view| {
+            view.selection += 1;
+            view.choice = Some(ChoiceResult::Rejected("Its folder is missing.".into()));
+        });
+        cx.run_until_parked();
+        assert!(!asked(cx));
+    };
+    let shown = |cx: &mut VisualTestContext| {
+        tree(cx)
+            .to_string()
+            .contains("Couldn’t open second. Its folder is missing.")
+    };
+    cx.simulate_keystrokes(SWITCH);
+    cx.simulate_keystrokes("s e c enter");
+    reject(cx);
+    assert!(shown(cx));
+    assert!(root.read_with(cx, |w, _| w.query() == "sec"));
+
+    // A click tries the session again, and a second refusal is shown again.
+    click(cx, "switch-again");
+    assert!(!shown(cx));
+    reject(cx);
+    assert!(shown(cx));
+
+    // Enter does the same.
+    cx.simulate_keystrokes("enter");
+    assert!(!shown(cx));
+    reject(cx);
+    assert!(shown(cx));
+
+    cx.simulate_keystrokes("down");
+    assert!(!shown(cx));
+    cx.simulate_keystrokes("enter");
+    reject(cx);
+    assert!(shown(cx));
+    cx.simulate_keystrokes("backspace");
+    assert!(!shown(cx));
+    assert!(root.read_with(cx, |w, _| w.query() == "se"));
 }
 
 #[gpui::test]
@@ -647,6 +699,24 @@ fn running_job(cx: &mut TestAppContext) -> (Entity<Workbench>, Views, &mut Visua
     cx.run_until_parked();
     tree(cx);
     (root, sender, cx)
+}
+
+/// Catches keys vanishing without a word once the command being typed in has ended.
+#[gpui::test]
+fn an_ended_command_says_that_input_is_paused(cx: &mut TestAppContext) {
+    let (_root, sender, cx) = running_job(cx);
+    let mut paused = |change: fn(&mut View)| {
+        sender.send_modify(change);
+        cx.run_until_parked();
+        tree(cx);
+        cx.debug_bounds("input-paused").is_some()
+    };
+    assert!(!paused(|v| v.active = "job".into()));
+    assert!(paused(|v| v.panes[1].exit = Some(0)));
+    assert!(!paused(|v| v.active = "provider".into()));
+    // An agent that has ended may leave no terminal to click.
+    assert!(!paused(|v| v.panes[0].exit = Some(0)));
+    assert!(paused(|v| v.active.clear()));
 }
 
 #[gpui::test]
@@ -1295,6 +1365,38 @@ fn hiding_a_comparison_cancels_preedit_without_redirecting_it_to_the_provider(
     assert_eq!(root.read_with(cx, |w, _| w.address()), origin);
 }
 
+/// Catches the unread square losing its butter, in the full rail or the collapsed one.
+#[gpui::test]
+fn the_unread_square_is_butter_in_both_rails(cx: &mut TestAppContext) {
+    use qrouton_rpc::v1::AgentSummary;
+    let (_, sender, cx) = setup(cx);
+    sender.send_modify(|view| {
+        view.chrome.sessions[0].summary = Some(AgentSummary {
+            running: true,
+            attention: "unread".into(),
+            state: "your_turn".into(),
+            ..Default::default()
+        });
+    });
+    let butter = gpui::Hsla::from(gpui::rgb(0xeed49f));
+    let lefts = [1440., 640.].map(|width| {
+        cx.simulate_resize(gpui::size(gpui::px(width), gpui::px(874.)));
+        cx.run_until_parked();
+        cx.update(|window, cx| window.draw(cx).clear(cx));
+        let square = cx.debug_bounds("unread").unwrap();
+        let (quads, scale) = cx.update(|window, _| (window.painted_quads(), window.scale_factor()));
+        assert!(
+                quads
+                    .iter()
+                    .any(|q| q.background.as_solid() == Some(butter)
+                        && q.bounds == square.scale(scale)),
+                "no butter square at {width} wide"
+            );
+        square.left()
+    });
+    assert_ne!(lefts[0], lefts[1], "both widths drew the same rail");
+}
+
 #[gpui::test]
 fn rail_tile_and_switcher_follow_the_same_session_attention_until_the_daemon_clears_it(
     cx: &mut TestAppContext,
@@ -1365,7 +1467,7 @@ fn rail_tile_and_switcher_follow_the_same_session_attention_until_the_daemon_cle
         view.chrome.sessions[0].summary.as_mut().unwrap().coverage = "root".into()
     });
     cx.run_until_parked();
-    accessible(&tree(cx), "Button", "Invoices, Idle");
+    accessible(&tree(cx), "Button", "Invoices, Your turn");
 }
 
 #[gpui::test]
@@ -3160,7 +3262,9 @@ fn a_finished_group_can_reopen_its_last_nested_task_and_return_focus_to_the_grou
     show_structured(&sender, cx, "TODO", list);
     click(cx, "open");
     cx.run_until_parked();
-    accessible(&tree(cx), "Button", "Done");
+    accessible(&tree(cx), "Button", "Reopen");
+    accessible(&tree(cx), "Status", "Couldn’t save this");
+    accessible(&tree(cx), "Button", "Save again");
     accessible(&tree(cx), "Status", "2 of 3 finished");
     accessible(&tree(cx), "Button", "Ship · Nothing left to do");
 }
@@ -3185,11 +3289,226 @@ fn unchanged_tasks_disable_send_and_a_failed_choice_keeps_the_saved_progress(
     let failed = tree(cx);
     accessible(&failed, "Status", "Couldn’t save this");
     accessible(&failed, "Status", "0 of 2 finished");
-    accessible(&failed, "Button", "Reopen");
+    accessible(&failed, "Button", "Done");
+    accessible(&failed, "Button", "Not needed");
     assert!(accessible(&failed, "Button", "Tell the agent")["on_action"].is_null());
     click(cx, "save-review");
     cx.run_until_parked();
     accessible(&tree(cx), "Button", "Save again");
+}
+
+const LIST: &str = "# Tasks\n- [ ] Mine\n- [ ] Theirs\n";
+
+/// Opens a to-do list with a note open on its first item, beside a terminal that takes keys.
+fn typing<'a>(
+    cx: &'a mut TestAppContext,
+    note: &str,
+) -> (Entity<Workbench>, Views, &'a mut VisualTestContext) {
+    let (root, sender, cx) = setup(cx);
+    cx.simulate_resize(gpui::size(gpui::px(1440.), gpui::px(900.)));
+    cx.simulate_accessibility_activation();
+    show_structured(&sender, cx, "TODO", LIST);
+    click(cx, "review-note");
+    cx.simulate_input(note);
+    (root, sender, cx)
+}
+
+fn note(root: &Entity<Workbench>, cx: &mut VisualTestContext) -> String {
+    root.read_with(cx, |w, _| w.query().to_owned())
+}
+
+// Catches the note closing under the person, and keys reaching a terminal.
+#[gpui::test]
+fn typing_a_note_continues_while_the_file_changes(cx: &mut TestAppContext) {
+    let (root, sender, cx) = typing(cx, "abd");
+    cx.simulate_keystrokes("left");
+    show_structured(&sender, cx, "TODO", &LIST.replace("Theirs", "Changed"));
+    cx.simulate_input("c");
+    assert_eq!(note(&root, cx), "abcd");
+    // A composition carries on too.
+    cx.update(|window, cx| {
+        root.update(cx, |w, cx| {
+            w.replace_and_mark_text_in_range(None, "か", None, window, cx)
+        })
+    });
+    show_structured(&sender, cx, "TODO", &format!("Intro\n\n{LIST}"));
+    cx.update(|window, cx| {
+        root.update(cx, |w, cx| w.replace_text_in_range(None, "仮", window, cx))
+    });
+    assert_eq!(note(&root, cx), "abc仮d");
+    // Its own item goes, as when a file is read half-written, and comes back.
+    show_structured(&sender, cx, "TODO", "# Tasks\n");
+    accessible(&tree(cx), "Button", "Copy it");
+    cx.simulate_input("e");
+    show_structured(&sender, cx, "TODO", LIST);
+    assert!(cx.debug_bounds("copy-draft").is_none());
+    accessible(&tree(cx), "Button", "Done");
+    cx.simulate_input("f");
+    assert_eq!(note(&root, cx), "abc仮efd");
+    // The agent rewrites it for good.
+    show_structured(&sender, cx, "TODO", &LIST.replace("Mine", "Rewritten"));
+    cx.simulate_input("g");
+    click(cx, "copy-draft");
+    assert_eq!(
+        cx.read_from_clipboard().unwrap().text().unwrap(),
+        "open\nabc仮efgd"
+    );
+    assert!(cx.debug_bounds("workbench-notice").is_none());
+}
+
+// Catches keys meant for a note reaching the agent once the note is taken off the screen.
+#[gpui::test]
+fn an_interrupted_note_never_types_into_the_terminal(cx: &mut TestAppContext) {
+    type Change = fn(&mut View);
+    let changes: [(&str, Change); 7] = [
+        ("another tab", |v| {
+            v.surfaces.tabs.push(Tab {
+                id: "other".into(),
+                kind: "overview".into(),
+                ..Default::default()
+            });
+            v.surfaces.selected = "other".into();
+        }),
+        ("closed", |v| {
+            v.surfaces.tabs.retain(|t| t.id != "plan");
+            v.documents.remove("plan");
+        }),
+        ("reconnected", |v| v.epoch += 1),
+        ("another session", |v| v.chrome.slug = "second".into()),
+        ("another session and epoch", |v| {
+            v.chrome.slug = "second".into();
+            v.epoch += 1;
+        }),
+        ("restarted", |v| v.instance = "next".into()),
+        ("lost", |v| v.status = State::Error("gone".into())),
+    ];
+    for (n, (name, change)) in changes.into_iter().chain(changes).enumerate() {
+        let (root, sender, cx) = typing(cx, "ab");
+        // Enter finishes the note. What follows may still be meant for the page.
+        if n >= changes.len() {
+            cx.simulate_keystrokes("enter");
+        }
+        sender.send_modify(change);
+        cx.run_until_parked();
+        tree(cx);
+        cx.simulate_input("cd");
+        cx.simulate_keystrokes("enter");
+        if name == "lost" {
+            sender.send_modify(|v| {
+                v.status = State::Connected;
+                v.epoch += 1;
+            });
+            cx.run_until_parked();
+            tree(cx);
+            cx.simulate_input("ef");
+            cx.simulate_keystrokes("enter");
+        }
+        assert!(cx.debug_bounds("workbench-notice").is_none(), "{name}");
+        // Keys reach the terminal again once the person leaves the note.
+        if name == "reconnected" {
+            accessible(&tree(cx), "Button", "Save again");
+        }
+        cx.simulate_keystrokes("escape enter");
+        tree(cx);
+        assert!(cx.debug_bounds("workbench-notice").is_some(), "{name}");
+        // The text is still held, and closing the window asks about it.
+        assert!(!cx.simulate_close(), "{name}");
+        accessible(&tree(cx), "Button", "Discard and close");
+        drop(root);
+    }
+}
+
+// Catches the notice being out of reach, or copying less than the decision.
+#[gpui::test]
+fn a_removed_finding_offers_its_decision_to_copy_or_discard(cx: &mut TestAppContext) {
+    let (_root, sender, cx) = review_spec(cx, "");
+    sender.send_modify(|v| {
+        Arc::make_mut(v.documents.get_mut("plan").unwrap()).tells = vec!["Duplicated".into()]
+    });
+    let audit = "# Review\n## Duplicated\n### F1 — One\nTriage: reject\nNot ours\n\n### F2 — Two\nTriage:\n";
+    for rest in [
+        "# Review\n## Duplicated\n### F2 — Two\nTriage:\n",
+        "# Review\n",
+        "",
+    ] {
+        show_structured(&sender, cx, "AUDIT", audit);
+        assert!(cx.debug_bounds("copy-lost-0").is_none());
+        show_structured(&sender, cx, "AUDIT", rest);
+        accessible(&tree(cx), "Alert", "A finding you decided was removed");
+        click(cx, "copy-lost-0");
+        assert_eq!(
+            cx.read_from_clipboard().unwrap().text().unwrap(),
+            "F1 — One\nRejected\nNot ours"
+        );
+    }
+    // It stays in reach when the agent points at the title, and under front matter alone.
+    for (rest, line) in [
+        ("# Review\n## Duplicated\n### F2 — Two\nTriage:\n", 1),
+        ("---\nkind: audit\n---\n\nNothing left.\n", 0),
+        ("---\nkind: audit\n---", 0),
+    ] {
+        show_structured(&sender, cx, "AUDIT", audit);
+        sender.send_modify(|v| {
+            Arc::make_mut(v.documents.get_mut("plan").unwrap()).line = line;
+        });
+        show_structured(&sender, cx, "AUDIT", rest);
+        click(cx, "copy-lost-0");
+    }
+    click(cx, "discard-lost-0");
+    tree(cx);
+    assert!(cx.debug_bounds("copy-lost-0").is_none());
+}
+
+// Catches a frozen window: two keys on screen with one ID redraw each other for ever.
+#[gpui::test]
+fn two_failed_items_each_keep_their_own_way_to_save(cx: &mut TestAppContext) {
+    let (_root, sender, cx) = review_spec(cx, "");
+    show_structured(&sender, cx, "TODO", "# Tasks\n- [ ] One\n- [ ] Two\n");
+    click(cx, "done");
+    cx.run_until_parked();
+    cx.simulate_keystrokes("f6");
+    tab_to(cx, "Two");
+    press(cx, "space");
+    tree(cx);
+    click(cx, "done");
+    for key in ["save-review", "save-others", "save-review"] {
+        cx.run_until_parked();
+        let row = tree(cx);
+        assert_eq!(
+            accessible(&row, "Button", "One")["description"],
+            "Not saved"
+        );
+        click(cx, key);
+    }
+}
+
+// Catches a second press clearing the choice instead of trying it again.
+#[gpui::test]
+fn a_failed_choice_shows_the_saved_one_and_accept_still_accepts(cx: &mut TestAppContext) {
+    let (_root, sender, cx) = review_spec(cx, "");
+    sender.send_modify(|v| {
+        Arc::make_mut(v.documents.get_mut("plan").unwrap()).tells = vec!["Duplicated".into()]
+    });
+    let audit = "# Review\n## Duplicated\n### F1 — One\nTriage: defer\n\n### F2 — Two\nTriage:\n";
+    show_structured(&sender, cx, "AUDIT", audit);
+    click(cx, "finding-0");
+    tree(cx);
+    for _ in 0..2 {
+        click(cx, "accept");
+        cx.run_until_parked();
+        let failed = tree(cx);
+        assert_eq!(accessible(&failed, "Button", "Defer")["selected"], true);
+        assert_ne!(accessible(&failed, "Button", "Accept")["selected"], true);
+        let failure = accessible(&failed, "Status", "Couldn’t save this");
+        assert_eq!(failure["description"], "You chose Accept");
+        accessible(&failed, "Button", "Save again");
+        assert!(cx.debug_bounds("save-others").is_none());
+    }
+    click(cx, "review-index");
+    let list = tree(cx);
+    let row = accessible(&list, "Button", "F1    One");
+    assert_eq!(row["description"], "Not saved");
+    accessible(&list, "Button", "Save again");
 }
 
 #[gpui::test]
@@ -3280,7 +3599,7 @@ fn rail_keeps_idle_rows_short_through_hover_and_selection_while_switcher_searche
                     ..Default::default()
                 }],
                 summary: Some(AgentSummary {
-                    running: true,
+                    running: i % 2 != 0,
                     state: if i % 2 == 0 { "idle" } else { "needs_you" }.into(),
                     ..Default::default()
                 }),
@@ -3367,7 +3686,7 @@ fn dragging_the_rail_to_icons_and_back_keeps_terminal_focus_and_wide_header(
         tree(cx);
         let work = cx.debug_bounds("divider").unwrap();
         let documents = cx.debug_bounds("documents").unwrap();
-        for (x, rail) in [(125., icons), (icons + 10., 160.), (260., 262.)] {
+        for (x, rail) in [(125., icons), (icons + 10., 220.), (260., 262.)] {
             drag_rail_to(cx, x * scale);
             assert_eq!(
                 cx.debug_bounds("rail-divider").unwrap().right(),
@@ -3382,81 +3701,50 @@ fn dragging_the_rail_to_icons_and_back_keeps_terminal_focus_and_wide_header(
 }
 
 #[gpui::test]
-fn narrow_rail_uses_a_warning_triangle_and_keeps_needs_you_accessible(cx: &mut TestAppContext) {
+fn the_rail_shows_whole_rows_or_only_crumbs(cx: &mut TestAppContext) {
     use gpui::{px, size};
     let (_, sender, cx) = setup(cx);
     cx.simulate_accessibility_activation();
     cx.simulate_resize(size(px(1440.), px(860.)));
-    sender.send_modify(|view| {
-        let row = &mut view.chrome.sessions[0];
-        row.summary = Some(qrouton_rpc::v1::AgentSummary {
-            state: "needs_you".into(),
-            running: true,
-            ..Default::default()
+    let year = std::time::Duration::from_secs(31_536_000);
+    for idle in [false, true] {
+        sender.send_modify(|view| {
+            let row = &mut view.chrome.sessions[0];
+            row.summary = Some(qrouton_rpc::v1::AgentSummary {
+                state: if idle { "" } else { "needs_you" }.into(),
+                running: !idle,
+                ..Default::default()
+            });
+            row.opened = Some((std::time::SystemTime::now() - year).into());
+            row.docs = 123;
+            row.todos = Some(qrouton_rpc::v1::TodoRollup {
+                open: 456,
+                ..Default::default()
+            });
         });
-        row.docs = 1234;
-        row.todos = Some(qrouton_rpc::v1::TodoRollup {
-            open: 567,
-            ..Default::default()
-        });
-    });
-    cx.run_until_parked();
-    tree(cx);
-    assert!(cx.debug_bounds("rail-warning").is_none());
-    drag_rail_to(cx, 158.);
-    let warning = cx.debug_bounds("rail-warning").unwrap();
-    let docs = cx.debug_bounds("session-count-1234").unwrap();
-    let tasks = cx.debug_bounds("session-count-567").unwrap();
-    assert!(warning.left() >= cx.debug_bounds("session-second").unwrap().left());
-    assert!(warning.size.width >= px(16.) && warning.right() <= docs.left());
-    assert!(
-        docs.right() <= tasks.left()
-            && tasks.right() <= cx.debug_bounds("session-second").unwrap().right()
-    );
-    accessible(&tree(cx), "Button", "second, Needs you");
-    drag_rail_to(cx, 125.);
-    assert!(cx.debug_bounds("rail-warning").is_none());
-    let icon_row = cx.debug_bounds("session-second").unwrap();
-    assert_eq!(icon_row.size.height, px(58.));
-    let edge = cx.debug_bounds("rail-divider").unwrap();
-    assert_eq!(icon_row.size.width, edge.right() - px(18.));
-    accessible(&tree(cx), "Button", "second, Needs you");
-    drag_rail_to(cx, f32::from(edge.center().x) + 12.);
-    assert!(cx.debug_bounds("rail-warning").is_some());
-    drag_rail_to(cx, 260.);
-    assert!(cx.debug_bounds("rail-warning").is_none());
-    cx.simulate_resize(size(px(960.), px(860.)));
-    cx.run_until_parked();
-    tree(cx);
-    assert!(cx.debug_bounds("rail-warning").is_none());
-}
-
-#[gpui::test]
-fn narrow_rail_keeps_both_large_counts_inside_an_idle_row(cx: &mut TestAppContext) {
-    use gpui::{px, size};
-    let (_, sender, cx) = setup(cx);
-    cx.simulate_accessibility_activation();
-    cx.simulate_resize(size(px(1440.), px(860.)));
-    sender.send_modify(|view| {
-        let row = &mut view.chrome.sessions[0];
-        row.summary = Some(Default::default());
-        row.opened = Some(
-            (std::time::SystemTime::now() - std::time::Duration::from_secs(31_536_000)).into(),
-        );
-        row.docs = 123;
-        row.todos = Some(qrouton_rpc::v1::TodoRollup {
-            open: 456,
-            ..Default::default()
-        });
-    });
-    cx.run_until_parked();
-    tree(cx);
-    drag_rail_to(cx, 158.);
-    let row = cx.debug_bounds("session-second").unwrap();
-    let docs = cx.debug_bounds("session-count-123").unwrap();
-    let tasks = cx.debug_bounds("session-count-456").unwrap();
-    assert!(docs.bottom() <= tasks.top());
-    assert!(docs.right() <= row.right() && tasks.right() <= row.right());
+        cx.run_until_parked();
+        tree(cx);
+        drag_rail_to(cx, 220.);
+        let row = cx.debug_bounds("session-second").unwrap();
+        let docs = cx.debug_bounds("session-count-123").unwrap();
+        let tasks = cx.debug_bounds("session-count-456").unwrap();
+        assert_eq!(docs.top(), tasks.top());
+        assert!(docs.right() <= tasks.left() && tasks.right() <= row.right());
+        let height = row.size.height;
+        for x in [200., 160.] {
+            drag_rail_to(cx, x);
+            assert!(cx.debug_bounds("session-count-123").is_none(), "{x}");
+            let edge = cx.debug_bounds("rail-divider").unwrap();
+            let row = cx.debug_bounds("session-second").unwrap();
+            assert_eq!(row.size.width, edge.right() - px(18.));
+            assert_eq!(row.size.height, height);
+            let state = if idle { "Idle" } else { "Needs you" };
+            accessible(&tree(cx), "Button", &format!("second, {state}"));
+            drag_rail_to(cx, f32::from(edge.center().x) + 12.);
+            let edge = cx.debug_bounds("rail-divider").unwrap();
+            assert_eq!(edge.right(), px(220.), "{x}");
+        }
+    }
 }
 
 #[gpui::test]
@@ -3604,6 +3892,84 @@ fn plan_follow_tracks_saved_checks_until_manual_navigation_and_hides_when_met(
     show_structured(&sender, cx, "PLAN", &plan.replace("[ ]", "[x]"));
     assert!(cx.debug_bounds("follow").is_none() && cx.debug_bounds("go-phase").is_none());
     click(cx, "review-index");
+}
+
+// Catches larger keys or text pushing Send, the step keys or the view switch out of the pane,
+// or onto a line of their own at the narrowest pane that uses the full sizes.
+#[gpui::test]
+fn document_footers_keep_every_control_at_640_wide_and_150_percent(cx: &mut TestAppContext) {
+    let (_, sender, cx) = setup(cx);
+    cx.simulate_accessibility_activation();
+    cx.simulate_resize(gpui::size(gpui::px(640.), gpui::px(874.)));
+    observe(&sender);
+    sender.send_modify(|v| {
+        Arc::make_mut(v.documents.get_mut("plan").unwrap()).tells = vec!["Tests".into()];
+    });
+    let plan = "# Release\n## Phase 1 — First\n### Verify\n- [ ] One\n## Phase 2 — Next\n";
+    let spec = "# Release\n## Open questions\n### Q1 — Key?\n- A. One\n- B. Two\n\nAnswer: A\n\n### Q2 — When?\nAnswer:\n";
+    let todo = "# Release\n- [ ] Merge the signing change\n- [ ] Turn on retries\n";
+    let audit = "# Release\n## Tests\n### F1 — One\nImpact: high\nTriage: accept\n### F2 — Two\nImpact: low\nTriage:\n";
+    let research = "# Release\n## Sent\nYes\n";
+    let switch = ["structured-document", "plain-document"];
+    for scale in [100, 150] {
+        sender.send_modify(|v| v.ui_scale = Some(scale));
+        for (kind, text, open, upper, last) in [
+            (
+                "PLAN",
+                plan,
+                None,
+                &["go-phase", "follow"][..],
+                &["Previous", "Next"][..],
+            ),
+            ("SPEC", spec, None, &["send-review"], &["Previous", "Next"]),
+            ("TODO", todo, None, &["send-review"], &[]),
+            ("AUDIT", audit, None, &["send-review"], &[]),
+            (
+                "AUDIT",
+                audit,
+                Some("finding-0"),
+                &["accept", "reject", "defer"],
+                &["review-index", "Previous", "Next"],
+            ),
+            (
+                "RESEARCH",
+                research,
+                None,
+                &[],
+                &["expand-sections", "collapse-sections"],
+            ),
+        ] {
+            show_structured(&sender, cx, kind, text);
+            if let Some(id) = open {
+                click(cx, id);
+                tree(cx);
+            }
+            let strip = cx.debug_bounds("tabs").unwrap();
+            let agent = cx.debug_bounds("grid-provider").unwrap();
+            let line = cx.debug_bounds(switch[0]).unwrap().center().y;
+            let last = last.iter().chain(&switch);
+            for (&id, ends) in upper
+                .iter()
+                .map(|id| (id, false))
+                .chain(last.map(|id| (id, true)))
+            {
+                let control = cx
+                    .debug_bounds(id)
+                    .unwrap_or_else(|| panic!("{kind} lost {id} at {scale}"));
+                assert!(
+                    control.left() >= strip.left()
+                        && control.right() <= gpui::px(640. - 12.)
+                        && control.top() >= strip.bottom()
+                        && control.bottom() <= agent.top(),
+                    "{kind} pushed {id} to {control:?} at {scale}"
+                );
+                assert!(
+                    !ends || scale > 100 || control.top() < line && line < control.bottom(),
+                    "{kind} wrapped {id} to {control:?}"
+                );
+            }
+        }
+    }
 }
 
 #[gpui::test]
@@ -3981,6 +4347,218 @@ fn overview_puts_repositories_after_brief_before_pull_requests_and_agents(cx: &m
     );
 }
 
+/// Catches Overview and the Dashboard wording one pull request differently, or an Overview at an
+/// ordinary width showing marks in place of its review.
+#[gpui::test]
+fn overview_and_dashboard_describe_a_pull_request_alike(cx: &mut TestAppContext) {
+    use qrouton_rpc::v1::{DashboardSession, DashboardStatus, GitHubPullRequest, PullRequestList};
+
+    let (_, sender, cx) = setup(cx);
+    cx.simulate_accessibility_activation();
+    let items = [("draft", "changes-requested", true), ("open", "", false)]
+        .into_iter()
+        .zip(24..)
+        .map(
+            |((state, review, checks_failing), number)| GitHubPullRequest {
+                repo: "harbour/workbench".into(),
+                number,
+                title: format!("Update {number}"),
+                state: state.into(),
+                review: review.into(),
+                checks_failing,
+                ..Default::default()
+            },
+        )
+        .collect::<Vec<_>>();
+    let labels = [
+        "Draft harbour/workbench #24 · Update 24 · Changes requested · Checks failing",
+        "Open harbour/workbench #25 · Update 25 · In review",
+    ];
+    sender.send_modify(|v| {
+        v.mode = Mode::Normal;
+        v.surfaces.tabs.clear();
+        v.chrome.pull_requests = Some(PullRequestList {
+            items: items.clone(),
+            ..Default::default()
+        });
+        v.dashboard = std::sync::Arc::new(DashboardStatus {
+            sessions: [(
+                "second".to_owned(),
+                DashboardSession {
+                    pull_requests: items,
+                    ..Default::default()
+                },
+            )]
+            .into(),
+            ..Default::default()
+        });
+    });
+    for (width, words) in [(386., false), (1440., true)] {
+        cx.simulate_resize(gpui::size(gpui::px(width), gpui::px(1030.)));
+        for (slug, role) in [("first", "Group"), ("", "Button")] {
+            sender.send_modify(|v| v.chrome.slug = slug.into());
+            cx.run_until_parked();
+            let tree = tree(cx);
+            for label in labels {
+                accessible(&tree, role, label);
+            }
+            assert_eq!(
+                cx.debug_bounds("review-24").is_some(),
+                words,
+                "{role} at {width}"
+            );
+        }
+    }
+}
+
+/// Catches a finished pull request that is hidden, drawn above live work or can’t be opened, or
+/// that says more than its state.
+#[gpui::test]
+fn the_dashboard_lists_finished_pull_requests_and_opens_their_pages(cx: &mut TestAppContext) {
+    use qrouton_rpc::v1::{DashboardSession, DashboardStatus, GitHubPullRequest, PullRequestList};
+
+    let (_, sender, cx) = setup(cx);
+    cx.simulate_accessibility_activation();
+    cx.simulate_resize(gpui::size(gpui::px(1440.), gpui::px(874.)));
+    let states = ["closed", "merged", "draft", "open"];
+    let pull_requests: Vec<_> = states
+        .iter()
+        .zip(1..)
+        .map(|(state, number)| GitHubPullRequest {
+            repo: "harbour/web".into(),
+            number,
+            title: "Fix totals".into(),
+            state: (*state).into(),
+            review: "approved".into(),
+            url: format!("https://github.com/harbour/web/pull/{number}"),
+            ..Default::default()
+        })
+        .collect();
+    sender.send_modify(|v| {
+        v.mode = Mode::Normal;
+        v.chrome.slug.clear();
+        v.surfaces.tabs.clear();
+        v.chrome.pull_requests = Some(PullRequestList {
+            items: pull_requests.clone(),
+            ..Default::default()
+        });
+        let session = DashboardSession {
+            pull_requests,
+            ..Default::default()
+        };
+        v.dashboard = std::sync::Arc::new(DashboardStatus {
+            sessions: [("second".to_owned(), session)].into(),
+            ..Default::default()
+        });
+    });
+    cx.run_until_parked();
+    let rows = [3, 4, 1, 2].map(|number: i32| {
+        let row = format!("pr-second-harbour/web-{number}");
+        (number, cx.debug_bounds(row.leak()).unwrap())
+    });
+    assert!(rows.windows(2).all(|p| p[0].1.bottom() <= p[1].1.top()));
+    for (number, row) in rows {
+        cx.simulate_click(row.center(), Default::default());
+        let page = format!("https://github.com/harbour/web/pull/{number}");
+        assert_eq!(cx.opened_url(), Some(page));
+    }
+    for (slug, role) in [("", "Button"), ("first", "Group")] {
+        sender.send_modify(|v| v.chrome.slug = slug.into());
+        cx.run_until_parked();
+        let tree = tree(cx);
+        for label in [
+            "Closed harbour/web #1 · Fix totals",
+            "Merged harbour/web #2 · Fix totals",
+            "Open harbour/web #4 · Fix totals · Approved",
+        ] {
+            accessible(&tree, role, label);
+        }
+    }
+}
+
+/// Catches the sidebar and Overview wording a quiet agent differently, or a rail
+/// row that shrinks when its agent goes quiet.
+#[gpui::test]
+fn a_quiet_agent_is_your_turn_in_the_sidebar_and_overview(cx: &mut TestAppContext) {
+    use qrouton_rpc::v1::{AgentNode, AgentSummary};
+
+    let (_, sender, cx) = setup(cx);
+    cx.simulate_accessibility_activation();
+    cx.simulate_resize(gpui::size(gpui::px(1440.), gpui::px(874.)));
+    let mut show = |running, state: &str| {
+        sender.send_modify(|v| {
+            v.mode = Mode::Normal;
+            v.surfaces.tabs.clear();
+            v.chrome.sessions[0].name = "Invoices".into();
+            v.chrome.sessions[0].summary = Some(AgentSummary {
+                running,
+                state: state.into(),
+                ..Default::default()
+            });
+            v.tree.provider_label = "Antigravity".into();
+            v.tree.nodes = vec![AgentNode {
+                id: "root".into(),
+                root: true,
+                state: state.into(),
+                ..Default::default()
+            }];
+        });
+        cx.run_until_parked();
+        let tree = tree(cx);
+        (tree, cx.debug_bounds("session-second").unwrap().size.height)
+    };
+    let (_, working) = show(true, "working");
+    let (quiet, height) = show(true, "idle");
+    assert_eq!(height, working);
+    accessible(&quiet, "Button", "Invoices, Your turn");
+    accessible(&quiet, "Button", "Antigravity · Your turn ");
+    let (stopped, height) = show(false, "done");
+    assert!(height < working);
+    accessible(&stopped, "Button", "Invoices, Idle");
+}
+
+/// Catches an agent’s long or many-lined question resizing its block or hiding the session’s name.
+#[gpui::test]
+fn a_long_question_keeps_its_waiting_block_the_same_size(cx: &mut TestAppContext) {
+    use qrouton_rpc::v1::AgentSummary;
+
+    let (_, sender, cx) = setup(cx);
+    cx.simulate_accessibility_activation();
+    cx.simulate_resize(gpui::size(gpui::px(1440.), gpui::px(874.)));
+    let long = "Should the worker keep the refund key?\n\n".repeat(20);
+    sender.send_modify(|v| {
+        v.mode = Mode::Normal;
+        v.chrome.slug.clear();
+        v.chrome.sessions = [("short", "Keep it?"), ("long", &long)]
+            .map(|(slug, reason)| SessionRow {
+                name: format!("The {slug} one"),
+                slug: slug.into(),
+                summary: Some(AgentSummary {
+                    running: true,
+                    state: "needs_you".into(),
+                    reason: reason.into(),
+                    ..Default::default()
+                }),
+                ..Default::default()
+            })
+            .to_vec();
+    });
+    cx.run_until_parked();
+    let tree = tree(cx);
+    accessible(&tree, "Button", "Keep it? · The short one");
+    let question = long.split_whitespace().collect::<Vec<_>>().join(" ");
+    accessible(&tree, "Button", &format!("{question} · The long one"));
+    let short = cx.debug_bounds("wait-short").unwrap();
+    let long = cx.debug_bounds("wait-long").unwrap();
+    assert_eq!((short.left(), short.size), (long.left(), long.size));
+    let mut name = |slug: &str, block: gpui::Bounds<gpui::Pixels>| {
+        let name = cx.debug_bounds(format!("wait-name-{slug}").leak()).unwrap();
+        assert!(name.bottom() < block.bottom());
+        name.top() - block.top()
+    };
+    assert_eq!(name("short", short), name("long", long));
+}
+
 #[gpui::test]
 fn overview_keeps_stage_choices_on_refresh_and_resets_them_across_sessions(
     cx: &mut TestAppContext,
@@ -4318,6 +4896,74 @@ fn workbench_draw_measures_coalesced_terminal_wakes_and_session_changes(cx: &mut
     }
 }
 
+// Catches a tab left looking pressed after a drag that ends where it began.
+#[gpui::test]
+fn dropping_a_tab_on_itself_lets_it_back_up(cx: &mut TestAppContext) {
+    let (_, sender, cx) = setup(cx);
+    cx.simulate_resize(gpui::size(gpui::px(1440.), gpui::px(900.)));
+    cx.update(|_, cx| cx.set_reduce_motion(true));
+    sender.send_modify(|view| {
+        view.surfaces.tabs.push(Tab {
+            id: "other".into(),
+            kind: "document".into(),
+            label: "Other".into(),
+            ..Default::default()
+        });
+        view.surfaces.selected = "plan".into();
+    });
+    cx.run_until_parked();
+    let start = cx.debug_bounds("other").unwrap().center();
+    let end = gpui::point(start.x + gpui::px(8.), start.y);
+    let away = gpui::point(gpui::px(700.), gpui::px(700.));
+    let left = gpui::MouseButton::Left;
+    cx.simulate_mouse_move(away, None, Default::default());
+    let resting = fills(cx);
+    cx.simulate_mouse_move(start, None, Default::default());
+    let hovered = fills(cx);
+    cx.simulate_mouse_down(start, left, Default::default());
+    assert_ne!(fills(cx), hovered);
+    cx.simulate_mouse_move(end, Some(left), Default::default());
+    cx.simulate_mouse_up(end, left, Default::default());
+    cx.simulate_mouse_move(away, None, Default::default());
+    assert_eq!(fills(cx), resting);
+    cx.simulate_mouse_move(start, None, Default::default());
+    assert_eq!(fills(cx), hovered);
+}
+
+fn fills(cx: &mut VisualTestContext) -> Vec<gpui::Hsla> {
+    cx.run_until_parked();
+    cx.update(|window, cx| {
+        window.draw(cx).clear(cx);
+        let quads = window.painted_quads();
+        let solid = quads.iter().filter_map(|quad| quad.background.as_solid());
+        solid.collect()
+    })
+}
+
+// Catches a hover fade redrawing the document beside the rail as well as the rail.
+#[gpui::test]
+fn workbench_draw_keeps_the_document_cached_while_rows_and_keys_light(cx: &mut TestAppContext) {
+    let (root, sender, cx) = setup(cx);
+    cx.simulate_resize(gpui::size(gpui::px(1440.), gpui::px(900.)));
+    sender.repaint();
+    cx.run_until_parked();
+    let draws = |cx: &mut VisualTestContext| root.read_with(cx, |w, _| w.draw_counts());
+    let hover = |cx: &mut VisualTestContext, x, y| {
+        cx.simulate_mouse_move(gpui::point(x, y), None, Default::default());
+        cx.run_until_parked();
+        draws(cx)
+    };
+    // GPUI redraws everything when the pointer takes over from the keyboard.
+    hover(cx, gpui::px(700.), gpui::px(700.));
+    for id in ["session-second", "switch"] {
+        let before = hover(cx, gpui::px(700.), gpui::px(700.));
+        let target = cx.debug_bounds(id).unwrap().center();
+        let after = hover(cx, target.x, target.y);
+        assert!(after.rail > before.rail, "{id} did not light");
+        assert_eq!(after.reader, before.reader, "{id} redrew the document");
+    }
+}
+
 #[gpui::test]
 fn workbench_draw_preserves_keyboard_switching_before_and_after_accessibility_activation(
     cx: &mut TestAppContext,
@@ -4613,6 +5259,90 @@ fn documents_keep_ages_on_session_rows_and_return_from_scrolled_repository_menus
     assert_eq!(focused(cx), "Documents");
 }
 
+// Catches a click lost because the pointer slipped a little while the button was down.
+#[gpui::test]
+fn a_small_movement_still_opens_the_session(cx: &mut TestAppContext) {
+    use gpui::{Modifiers, MouseButton::Left, point, px};
+    for (slip, opens) in [(0., true), (4., true), (12., false)] {
+        let (root, _sender, cx) = setup(cx);
+        cx.simulate_accessibility_activation();
+        tree(cx);
+        let row = cx.debug_bounds("session-second").unwrap().center();
+        let end = row + point(px(slip), px(0.));
+        cx.simulate_mouse_down(row, Left, Modifiers::default());
+        cx.simulate_mouse_move(end, Some(Left), Modifiers::default());
+        cx.simulate_mouse_up(end, Left, Modifiers::default());
+        let destination = root.read_with(cx, |w, _| w.address().destination);
+        assert_eq!(destination == Destination::Blocked, opens, "{slip}");
+    }
+}
+
+// Catches a drag taking the keyboard from the agent, or opening the session it moves or meets.
+#[gpui::test]
+fn a_dragged_session_keeps_the_typing_target(cx: &mut TestAppContext) {
+    use gpui::{Modifiers, MouseButton::Left};
+    let (root, sender, cx) = setup(cx);
+    cx.simulate_accessibility_activation();
+    sender.send_modify(|view| {
+        view.chrome.sessions.push(SessionRow {
+            slug: "third".into(),
+            ..Default::default()
+        })
+    });
+    cx.run_until_parked();
+    tree(cx);
+    let from = cx.debug_bounds("session-second").unwrap().center();
+    let to = cx.debug_bounds("session-third").unwrap().center();
+    let typing = |cx: &mut VisualTestContext| {
+        assert_eq!(focused(cx), qrouton_gpui::strings::TITLE);
+        root.read_with(cx, |w, _| w.address().destination)
+    };
+    let before = typing(cx);
+    assert!(matches!(&before, Destination::Terminal(target) if target.id == "provider"));
+    cx.simulate_mouse_down(from, Left, Modifiers::default());
+    assert_eq!(typing(cx), before);
+    cx.simulate_mouse_move(to, Some(Left), Modifiers::default());
+    assert_eq!(typing(cx), before);
+    cx.simulate_mouse_up(to, Left, Modifiers::default());
+    assert_eq!(typing(cx), before);
+}
+
+// Catches a drag's release closing the note being typed, or the next click elsewhere leaving it open.
+#[gpui::test]
+fn a_dragged_session_leaves_a_note_open(cx: &mut TestAppContext) {
+    use gpui::{Modifiers, MouseButton::Left};
+    let (root, sender, cx) = review_spec(cx, "");
+    sender.send_modify(|view| {
+        view.chrome.sessions = ["second", "third"]
+            .map(|slug| SessionRow {
+                slug: slug.into(),
+                ..Default::default()
+            })
+            .to_vec()
+    });
+    cx.run_until_parked();
+    click(cx, "review-note");
+    cx.simulate_keystrokes("a");
+    let from = cx.debug_bounds("session-second").unwrap().center();
+    let to = cx.debug_bounds("session-third").unwrap().center();
+    let blank = to + gpui::point(gpui::px(0.), gpui::px(200.));
+    for (end, cancel, note) in [(to, false, "ab"), (blank, true, "abb")] {
+        cx.simulate_mouse_down(from, Left, Modifiers::default());
+        cx.simulate_mouse_move(to, Some(Left), Modifiers::default());
+        if cancel {
+            press(cx, "escape");
+            cx.simulate_mouse_move(end, Some(Left), Modifiers::default());
+        }
+        cx.simulate_mouse_up(end, Left, Modifiers::default());
+        cx.run_until_parked();
+        cx.simulate_keystrokes("b");
+        assert_eq!(root.read_with(cx, |w, _| w.query().to_owned()), note);
+    }
+    cx.simulate_click(blank, Modifiers::default());
+    cx.run_until_parked();
+    assert_eq!(root.read_with(cx, |w, _| w.query().to_owned()), "");
+}
+
 #[gpui::test]
 fn rail_sticker_clicks_leave_selection_alone_and_profiles_belong_to_the_context_row(
     cx: &mut TestAppContext,
@@ -4643,7 +5373,11 @@ fn rail_sticker_clicks_leave_selection_alone_and_profiles_belong_to_the_context_
         tree(cx);
         let row = cx.debug_bounds("session-second").unwrap();
         let corner = cx.debug_bounds("sticker-second").unwrap();
-        assert_eq!(corner.top_right(), row.top_right());
+        if width > 1000. {
+            assert_eq!(corner.top_right(), row.top_right());
+        } else {
+            assert_eq!(corner.bottom_right(), row.bottom_right());
+        }
         click(cx, "sticker-second");
         assert!(root.read_with(cx, |w, _| matches!(
             w.address().destination,

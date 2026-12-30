@@ -1285,3 +1285,249 @@ fn use_this_computer_opens_a_local_window_and_nothing_else(cx: &mut TestAppConte
     assert_eq!(cx.windows().len(), windows - 1);
     assert_eq!(rig.read("sent"), "");
 }
+
+fn back(rig: &Rig, live: &Arc<View>, cx: &mut VisualTestContext) {
+    let mut next = live.as_ref().clone();
+    next.epoch = rig.views.borrow().epoch + 1;
+    rig.views.send_replace(Arc::new(next));
+    cx.run_until_parked();
+    tree(cx);
+}
+
+fn hold(cx: &mut VisualTestContext, key: &'static str, is_held: bool) {
+    cx.simulate_event(gpui::KeyDownEvent {
+        keystroke: gpui::Keystroke::parse(key).unwrap(),
+        is_held,
+        prefer_character_input: false,
+    });
+    cx.run_until_parked();
+}
+
+// Catches a note lost with its host, and keys meant for it answering the agent once the
+// host is back.
+#[gpui::test]
+fn a_note_open_when_the_host_goes_is_kept_and_its_keys_reach_nobody(cx: &mut TestAppContext) {
+    for card in [false, true] {
+        let (rig, cx) = rig(Some("studio"), "", "", cx);
+        rig.send(|view| {
+            view.surfaces.tabs.push(qrouton_rpc::v1::Tab {
+                id: "work".into(),
+                kind: "document".into(),
+                ..Default::default()
+            });
+            let document = qrouton_rpc::v1::Document {
+                text: "# Ship\n\n- [ ] First\n".into(),
+                kind: Some("TODO".into()),
+                format: "markdown".into(),
+                source: "tasks.md".into(),
+                hash: "old".into(),
+                ..Default::default()
+            };
+            view.documents.insert("work".into(), document.into());
+        });
+        cx.simulate_resize(gpui::size(gpui::px(1440.), gpui::px(900.)));
+        cx.run_until_parked();
+        let live = rig.views.borrow().clone();
+        click(cx, "review-note");
+        cx.simulate_keystrokes("h a l f");
+        drop_link(&rig, retrying(Reason::Lost, ""));
+        cx.run_until_parked();
+        if card {
+            patience(cx);
+        }
+        assert_eq!(shown(cx, "lost-card"), card);
+        cx.simulate_keystrokes("x y");
+        back(&rig, &live, cx);
+        rig.root.read_with(cx, |w, _| {
+            let edits = &w.answers[&("first".to_owned(), "tasks.md".to_owned())];
+            let notes: Vec<_> = edits.drafts.values().map(|d| &d.answer.note).collect();
+            assert_eq!(notes, ["half"]);
+            assert!(w.unsaved_answers() && !w.typing("agent"));
+        });
+        press(cx, "escape");
+        assert!(rig.root.read_with(cx, |w, _| w.typing("agent")));
+    }
+}
+
+// Catches a key held in the agent since before the link dropped sending again once the same
+// agent is back, whether or not the card came up meanwhile.
+#[gpui::test]
+fn a_key_held_in_the_agent_across_a_lost_link_sends_once(cx: &mut TestAppContext) {
+    for card in [false, true] {
+        let (rig, cx) = rig(Some("studio"), "", "", cx);
+        rig.send(|view| view.panes[0].target.generation = 1);
+        cx.run_until_parked();
+        let live = rig.views.borrow().clone();
+        let mut sent = rig
+            .root
+            .update(cx, |w, _| session::Sent::new(&mut w.commands));
+        hold(cx, "enter", false);
+        hold(cx, "enter", true);
+        assert_eq!(sent.take(), ["agent \\r", "agent \\r"]);
+        drop_link(&rig, retrying(Reason::Lost, ""));
+        cx.run_until_parked();
+        if card {
+            patience(cx);
+            hold(cx, "enter", true);
+        }
+        assert_eq!(shown(cx, "lost-card"), card);
+        back(&rig, &live, cx);
+        assert!(rig.root.read_with(cx, |w, _| w.typing("agent")));
+        for _ in 0..3 {
+            hold(cx, "enter", true);
+        }
+        assert_eq!(sent.take(), Vec::<String>::new(), "card {card}");
+        cx.simulate_event(gpui::KeyUpEvent {
+            keystroke: gpui::Keystroke::parse("enter").unwrap(),
+        });
+        press(cx, "enter");
+        assert_eq!(sent.take(), ["agent \\r"]);
+    }
+}
+
+// Catches a key still held on the card typing into the agent once the host is back, and a
+// held Enter sending nothing as the answer to ssh's next question.
+#[gpui::test]
+fn a_key_held_on_the_card_acts_once(cx: &mut TestAppContext) {
+    let (rig, cx) = rig(Some("studio"), "", "", cx);
+    rig.send(|view| view.panes[0].target.generation = 1);
+    cx.run_until_parked();
+    let live = rig.views.borrow().clone();
+    let (link, mut orders) = mpsc::unbounded_channel();
+    let mut sent = rig.root.update(cx, |w, _| {
+        w.commands.link = link;
+        session::Sent::new(&mut w.commands)
+    });
+    let ask = |id| link::News {
+        status: Status::Connecting,
+        question: Some(Question {
+            id,
+            text: PASSWORD.into(),
+        }),
+    };
+    drop_link(&rig, ask(1));
+    patience(cx);
+    tree(cx);
+    cx.simulate_input("sesame");
+    hold(cx, "enter", false);
+    assert!(matches!(orders.try_recv(), Ok(link::Order::Answer(1, _))));
+    drop_link(&rig, ask(2));
+    cx.run_until_parked();
+    assert_eq!(focused(cx), strings::machines::ANSWER);
+    hold(cx, "enter", true);
+    assert!(orders.try_recv().is_err());
+
+    drop_link(&rig, retrying(Reason::Lost, ""));
+    cx.run_until_parked();
+    while focused(cx) != strings::machines::TRY_NOW {
+        press(cx, "tab");
+    }
+    hold(cx, "enter", false);
+    sent.take();
+    back(&rig, &live, cx);
+    hold(cx, "enter", true);
+    assert_eq!(sent.take(), Vec::<String>::new());
+    cx.simulate_event(gpui::KeyUpEvent {
+        keystroke: gpui::Keystroke::parse("enter").unwrap(),
+    });
+    press(cx, "enter");
+    assert_eq!(sent.take(), ["agent \\r"]);
+}
+
+// Catches a session dropped into another place under the card, or after the host is back
+// with a drag that began before it went.
+#[gpui::test]
+fn losing_the_host_ends_a_drag_in_the_sidebar(cx: &mut TestAppContext) {
+    use gpui::{MouseButton::Left, point, px};
+    let (rig, cx) = rig(Some("studio"), "", "", cx);
+    rig.send(|view| {
+        view.chrome.sessions = ["first", "second", "third"]
+            .map(|slug| qrouton_rpc::v1::SessionRow {
+                slug: slug.into(),
+                name: slug.into(),
+                ..Default::default()
+            })
+            .to_vec();
+    });
+    cx.simulate_resize(gpui::size(px(1440.), px(900.)));
+    cx.run_until_parked();
+    let live = rig.views.borrow().clone();
+    for returned in [false, true] {
+        tree(cx);
+        let from = cx.debug_bounds("session-second").unwrap().center();
+        let to = cx.debug_bounds("session-third").unwrap().center();
+        cx.simulate_mouse_move(from, None, Default::default());
+        cx.simulate_mouse_down(from, Left, Default::default());
+        cx.simulate_mouse_move(from + point(px(0.), px(8.)), Some(Left), Default::default());
+        cx.simulate_mouse_move(to, Some(Left), Default::default());
+        tree(cx);
+        let dragging = |w: &Workbench, cx: &gpui::App| w.rail.read(cx).dragging();
+        assert!(rig.root.read_with(cx, dragging));
+        drop_link(&rig, retrying(Reason::Lost, ""));
+        if returned {
+            back(&rig, &live, cx);
+        } else {
+            patience(cx);
+        }
+        cx.simulate_mouse_move(to + point(px(1.), px(1.)), Some(Left), Default::default());
+        tree(cx);
+        assert!(!rig.root.read_with(cx, dragging));
+        cx.simulate_mouse_up(to, Left, Default::default());
+        cx.run_until_parked();
+        assert!(rig.root.read_with(cx, |w, _| w.asked.is_empty()));
+        back(&rig, &live, cx);
+    }
+}
+
+// Catches a half-made session that comes back without the keyboard, which would type the
+// rest of its name into the agent.
+#[gpui::test]
+fn a_form_has_the_keyboard_again_when_the_host_is_back(cx: &mut TestAppContext) {
+    let (rig, cx) = rig(Some("studio"), "", "", cx);
+    let live = rig.views.borrow().clone();
+    rig.root.update(cx, |w, cx| {
+        w.sample_draft("Half made", "", Vec::new(), &[], false, cx)
+    });
+    cx.run_until_parked();
+    let before = focused(cx);
+    for card in [false, true] {
+        drop_link(&rig, retrying(Reason::Lost, ""));
+        cx.run_until_parked();
+        if card {
+            patience(cx);
+            press(cx, "tab");
+        }
+        tree(cx);
+        back(&rig, &live, cx);
+        assert!(
+            rig.root
+                .read_with(cx, |w, _| w.form_open() && !w.typing("agent"))
+        );
+        assert_eq!(focused(cx), before, "card {card}");
+        assert!(tree(cx).contains("Half made"));
+    }
+}
+
+// Catches the Enter that answers one question in Settings, still held, sending nothing as
+// the answer to the next.
+#[gpui::test]
+fn enter_held_in_settings_answers_one_question(cx: &mut TestAppContext) {
+    let script = format!("take; ask 1 \"{PASSWORD}\"; take; ask 2 \"Code: \"; take");
+    let (rig, cx) = rig(None, &script, "", cx);
+    let (_settings, mut own) = rig.settings(cx);
+    let own = &mut own;
+    click(own, "connect-1");
+    rig.reaches(own, |step| matches!(step, Step::Asked(q) if q.id == 1));
+    tree(own);
+    own.simulate_input("sesame");
+    hold(own, "enter", false);
+    rig.reaches(own, |step| matches!(step, Step::Asked(q) if q.id == 2));
+    tree(own);
+    hold(own, "enter", true);
+    own.simulate_input("1234");
+    hold(own, "enter", false);
+    rig.until(own, "both answers", |rig, _| {
+        rig.read("sent").lines().count() == 3
+    });
+    assert!(rig.read("sent").contains(r#""text":"1234""#));
+}

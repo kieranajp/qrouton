@@ -56,11 +56,16 @@ fi
 
 iconset="$work/qrouton.iconset"
 mkdir -p "$iconset"
-sips -s format png "$root/docs/brand/logo-mark.svg" --out "$work/appicon.png" >/dev/null
+sips -s format png "$root/docs/brand/app-icon.svg" --out "$work/large.png" >/dev/null
+sips -s format png "$root/docs/brand/app-icon-small.svg" --out "$work/small.png" >/dev/null
+draw_icon() {
+	drawing=large
+	[ "$1" -gt 32 ] || drawing=small
+	sips -z "$1" "$1" "$work/$drawing.png" --out "$iconset/icon_$2.png" >/dev/null
+}
 for size in 16 32 128 256 512; do
-	double=$((size * 2))
-	sips -z "$size" "$size" "$work/appicon.png" --out "$iconset/icon_${size}x${size}.png" >/dev/null
-	sips -z "$double" "$double" "$work/appicon.png" --out "$iconset/icon_${size}x${size}@2x.png" >/dev/null
+	draw_icon "$size" "${size}x${size}"
+	draw_icon "$((size * 2))" "${size}x${size}@2x"
 done
 iconutil -c icns "$iconset" -o "$contents/Resources/qrouton.icns"
 

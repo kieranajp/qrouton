@@ -213,7 +213,7 @@ impl Render for Notes {
                 .shadow(vec![gpui::BoxShadow::new(
                     px(0.),
                     pixels(window, 5.),
-                    rgb(0x11131d).into(),
+                    rgb(STRIP).into(),
                 )])
                 .debug_selector(|| "notes-next-slide".into())
                 .child(slide);

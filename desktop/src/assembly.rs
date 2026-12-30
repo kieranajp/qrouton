@@ -1,5 +1,7 @@
 mod panel;
 mod rpc;
+#[cfg(test)]
+pub(crate) mod tests;
 mod ticket;
 
 use crate::strings;
@@ -35,6 +37,35 @@ impl Assembly {
 
     pub fn visible(&self) -> bool {
         self.dialog.is_some()
+    }
+
+    pub(crate) fn panel(&self) -> Option<AnyElement> {
+        self.dialog.clone().map(IntoElement::into_any_element)
+    }
+
+    /// Tells the form about the window it opens over. Returns the handle that holds its focus.
+    pub(crate) fn stage(
+        &self,
+        space: crate::forms::Space,
+        covered: bool,
+        cx: &mut gpui::App,
+    ) -> Option<FocusHandle> {
+        let dialog = self.dialog.as_ref()?;
+        Some(dialog.update(cx, |dialog, _| {
+            dialog.stage.space = space;
+            dialog.stage.covered = covered;
+            dialog.frame.clone()
+        }))
+    }
+
+    /// Asks the form to focus the control that last had it.
+    pub(crate) fn refocus(&self, cx: &mut gpui::App) {
+        if let Some(dialog) = &self.dialog {
+            dialog.update(cx, |dialog, _| {
+                let last = dialog.resting.take();
+                dialog.focus = dialog.focus.take().or(last);
+            });
+        }
     }
 
     /// Whether a new session is half made.
@@ -142,6 +173,14 @@ impl Workbench {
                 .clone()
                 .filter(|p| !p.request.is_empty());
             this.assembly.dialog = None;
+            if dialog.read(cx).finished && dialog.read(cx).picker.is_none() {
+                if let Some(origin) = &mut this.form_origin {
+                    origin.control = None;
+                }
+                // The person asked for this session, so its terminal can have the keyboard.
+                this.dismiss(cx);
+                this.resume_typing();
+            }
             if this.ticket.as_ref() == Some(&dialog.read(cx).seed.ticket) {
                 this.ticket = None;
             }
@@ -165,6 +204,7 @@ impl Workbench {
         })
         .detach();
         self.assembly.dialog = Some(dialog);
+        self.make_way_for_form();
         cx.notify();
     }
 
@@ -247,14 +287,6 @@ impl Workbench {
         }
     }
 
-    pub(crate) fn assembly_overlay(
-        &mut self,
-        _window: &mut Window,
-        _cx: &mut Context<Self>,
-    ) -> AnyElement {
-        self.assembly.dialog.clone().unwrap().into_any_element()
-    }
-
     pub(crate) fn assembly_key(
         &mut self,
         event: &KeyDownEvent,
@@ -264,6 +296,52 @@ impl Workbench {
         if let Some(dialog) = &self.assembly.dialog {
             dialog.update(cx, |d, cx| d.key(event, window, cx));
         }
+    }
+}
+
+#[cfg(test)]
+impl Workbench {
+    pub(crate) fn sample_draft(
+        &mut self,
+        name: &str,
+        branch: &str,
+        available: Vec<v1::Repository>,
+        picked: &[&str],
+        agent: bool,
+        cx: &mut Context<Self>,
+    ) {
+        self.new_session(String::new(), cx);
+        self.assembly.dialog.as_ref().unwrap().update(cx, |d, cx| {
+            d.busy = None;
+            d.ready = true;
+            d.agent_step = agent;
+            d.runners = vec![v1::Runner {
+                id: "claude".into(),
+                label: "Claude Code".into(),
+                installed: true,
+                ..Default::default()
+            }];
+            d.name.update(cx, |field, cx| field.set(name.into(), cx));
+            d.preview = branch.into();
+            d.repos.available = available;
+            for id in picked {
+                d.repos.toggle((*id).into());
+            }
+        });
+    }
+
+    pub(crate) fn sample_picker(
+        &mut self,
+        available: Vec<v1::Repository>,
+        held: Vec<v1::HeldRepo>,
+        cx: &mut Context<Self>,
+    ) {
+        self.assembly.dialog.as_ref().unwrap().update(cx, |d, _| {
+            d.busy = None;
+            d.ready = true;
+            d.repos.available = available;
+            d.repos.loaded(held);
+        });
     }
 }
 
@@ -314,7 +392,12 @@ struct Dialog {
     description: Entity<Input>,
     branch: Entity<Input>,
     search: Entity<Input>,
+    stage: crate::forms::Stage,
+    /// Has focus while no control in the form does.
+    frame: FocusHandle,
     focus: Option<FocusHandle>,
+    /// The control in the form that last had focus.
+    resting: Option<FocusHandle>,
     safe: FocusHandle,
     agent_focus: FocusHandle,
     accounts: Vec<v1::ProfileStatus>,
@@ -395,7 +478,10 @@ impl Dialog {
             description,
             branch,
             search,
+            stage: Default::default(),
+            frame: cx.focus_handle(),
             focus,
+            resting: None,
             safe: cx.focus_handle().tab_stop(true),
             agent_focus: cx.focus_handle().tab_stop(true),
             accounts: Vec::new(),

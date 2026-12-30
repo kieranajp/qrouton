@@ -1,5 +1,6 @@
 use crate::machine::Machine;
 
+pub const TIGHTENED_FONT: &str = "Qrouton Grotesk is Space Grotesk Bold 2.000, modified so that each letter sits 2.5 percent of the text size closer. It is under the Space Grotesk licence that follows.\n";
 pub const USAGE: &str = "Use qrouton to open the workbench.";
 pub const TITLE: &str = "Qrouton";
 /// Matches the name of the Linux menu entry, so a dock groups the windows under it.
@@ -55,6 +56,17 @@ pub fn document_error(error: &str) -> String {
 }
 pub const BAD_LAUNCHER: &str = "Couldn’t verify the local Qrouton launcher or endpoint.";
 pub const NO_DAEMON: &str = "No workbench found. Start qrouton and retry.";
+pub const RESTARTING: &str = "The workbench stopped. Starting it again…";
+pub const DAEMON_STOPPED: &str = "The workbench was stopped. Open qrouton again to start it.";
+pub const REVIVE_TIMEOUT: &str = "It didn’t start in time.";
+pub fn keeps_stopping(reason: &str) -> String {
+    let reason = if reason.is_empty() {
+        "Run qrouton possess to see why."
+    } else {
+        reason
+    };
+    format!("The workbench keeps stopping.\n\n{reason}")
+}
 pub const ELSEWHERE: &str = "These files are on another machine.";
 pub const VIDEO_ELSEWHERE: &str =
     "This video is on another machine. Copy its path to open it there.";
@@ -190,6 +202,7 @@ fn a_release_drops_only_a_zero_patch() {
 }
 pub const SAVE_AGAIN: &str = "Save again";
 pub const SAVED: &str = "Saved";
+pub const NOT_SAVED: &str = "Not saved";
 pub const DECIDED: &str = "Decided";
 pub const DISCARD_ANSWERS: &str = "Discard all unsaved answers?";
 pub const DISCARD_ANSWERS_DETAIL: &str = "Includes other sessions’ drafts.";
@@ -211,7 +224,11 @@ pub const COPY_DRAFT: &str = "Copy it";
 pub const DISCARD_DRAFT: &str = "Discard it";
 pub const REAPPLY: &str = "Reapply";
 pub const DOCUMENT_CHANGED: &str = "The document changed.";
+pub const ITEM_CHANGED: &str = "This item changed.";
 pub const ITEM_REMOVED: &str = "This item was removed.";
+pub const LOST_FINDING: &str = "A finding you decided was removed";
+pub const LOST_NOTE: &str = "A finding with a note was removed";
+pub const TASK_GONE: &str = "This item was changed or removed.";
 pub const ORPHAN_ANSWER: &str = "An answer lost its question";
 pub const UNAVAILABLE: &str = "Unavailable";
 pub const FOLLOW: &str = "Follow";

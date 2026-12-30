@@ -40,11 +40,11 @@ objc2-app-kit = { version = "0.3", default-features = false, features = ["NSWork
 
 [dev-dependencies]
 gpui = { version = "=0.3.0", features = ["test-support"] }
+gpui_platform = { version = "=0.3.0", features = ["test-support"] }
 prost = "0.13"
 tempfile = "3"
 
 [target.'cfg(target_os = "linux")'.dev-dependencies]
-gpui_platform = { version = "=0.3.0", features = ["test-support"] }
 gpui_renderer_wgpu = { version = "=0.3.0", features = ["test-support"] }
 
 [profile.dev]

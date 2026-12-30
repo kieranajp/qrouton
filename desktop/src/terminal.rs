@@ -448,6 +448,29 @@ mod tests {
         }
     }
 
+    /// Catches a terminal library update that changes the codes keys send to a running program.
+    #[test]
+    fn a_request_for_the_kitty_keyboard_gets_no_reply() {
+        let mut t = terminal();
+        t.control(&control("one", 1, 1, 80));
+        t.output(&chunk(0, b"$ "));
+        let mut offset = 2;
+        // The last asks what kind of terminal this is, so a reply shows that replies work.
+        for (ask, answered) in [
+            ("\x1b[?u", false),
+            ("\x1b[>1u\x1b[?u", false),
+            ("\x1b[c", true),
+        ] {
+            let Output::Parsed { replies, .. } = t.output(&chunk(offset, ask.as_bytes())) else {
+                panic!("not parsed");
+            };
+            offset += ask.len() as u64;
+            assert_eq!(!replies.is_empty(), answered, "{}", replies.escape_ascii());
+        }
+        let mode = *t.pane.screen.lock().unwrap().term.mode();
+        assert!(!mode.intersects(TermMode::KITTY_KEYBOARD_PROTOCOL));
+    }
+
     #[test]
     fn split_utf8_and_escape_sequences_survive_until_a_gap_forces_a_reset() {
         let mut t = terminal();

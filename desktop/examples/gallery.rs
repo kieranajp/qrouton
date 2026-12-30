@@ -101,6 +101,7 @@ impl Render for Gallery {
                 }))
             },
             |key| activate(key, "Keep open"),
+            1.,
         );
         let mut icons = row();
         for (label, icon) in [
@@ -109,7 +110,8 @@ impl Render for Gallery {
             ("Settings", ActionIcon::Settings),
             ("New shell", ActionIcon::NewShell),
             ("App menu", ActionIcon::Menu),
-            ("Close tab", ActionIcon::CloseTab),
+            ("Close tab", ActionIcon::CloseTab { selected: false }),
+            ("Copy path", ActionIcon::Copy(false)),
             ("Find", ActionIcon::Find),
             ("Switch session", ActionIcon::Switch),
             ("Previous match", ActionIcon::Previous),
@@ -117,14 +119,7 @@ impl Render for Gallery {
             ("Close Find", ActionIcon::CloseFind),
         ] {
             icons = icons.child(activate(
-                {
-                    let control = Control::icon(format!("icon-{label}"), label, icon, None);
-                    if label == "Find" {
-                        control.size(KeySize::Toolbar)
-                    } else {
-                        control
-                    }
-                },
+                Control::icon(format!("icon-{label}"), label, icon, None),
                 label,
             ));
         }
@@ -156,11 +151,20 @@ impl Render for Gallery {
             }));
             let close = (index != 0).then(|| {
                 activate(
-                    Control::icon(("close", index), "Close tab", ActionIcon::CloseTab, None),
+                    Control::icon(
+                        ("close", index),
+                        "Close tab",
+                        ActionIcon::CloseTab { selected },
+                        None,
+                    ),
                     "Close tab",
                 )
             });
-            tabs = tabs.child(ui::tab_group(("sample", index), tab, close));
+            let idle = tab.idle_tab();
+            tabs = tabs.child(ui::FadingTab::new(
+                ui::tab_group(("sample", index), tab, close),
+                idle,
+            ));
         }
         tabs = tabs.child(activate(Control::tab_menu(7, false), "More tabs"));
         let mut rail = row();
@@ -210,7 +214,7 @@ impl Render for Gallery {
                     }],
                     summary: Some(AgentSummary {
                         state: state.into(),
-                        running: true,
+                        running: state != "idle",
                         attention: if state == "unread" {
                             "unread".into()
                         } else {
@@ -359,8 +363,38 @@ impl Render for Gallery {
                     .child(ui::checkbox(ui::TaskState::Skipped)),
             )
             .child(
+                row().children(
+                    [
+                        ("Small", KeySize::Small),
+                        ("Standard", KeySize::Standard),
+                        ("Form", KeySize::Form),
+                        ("Large", KeySize::Large),
+                    ]
+                    .map(|(label, size)| {
+                        activate(
+                            Control::button(("size", size as usize), label, Button::Primary)
+                                .size(size),
+                            label,
+                        )
+                    }),
+                ),
+            )
+            .child(
                 row()
-                    .child(Control::button("disabled", "Save again", Button::Neutral).disabled())
+                    .children(
+                        [
+                            ("Next", Button::Primary),
+                            ("Keep it", Button::Strong),
+                            ("Save again", Button::Neutral),
+                            ("Clean up", Button::Danger),
+                            ("Accept", Button::Selected),
+                            ("Edit", Button::Editing),
+                        ]
+                        .map(|(label, strength)| {
+                            Control::button(("disabled", strength as usize), label, strength)
+                                .disabled()
+                        }),
+                    )
                     .child(ui::caption("No unsaved changes")),
             )
             .child(row().w(px(224.)).child(activate(

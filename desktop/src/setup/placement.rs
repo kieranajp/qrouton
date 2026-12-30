@@ -233,6 +233,29 @@ impl Placement {
     }
 }
 
+#[cfg(test)]
+impl Placement {
+    pub(super) fn sample(&mut self) {
+        let root = |path: &str| {
+            Some(v1::PlacementRoot {
+                id: path.into(),
+                path: path.into(),
+            })
+        };
+        self.checking = false;
+        self.report.misplaced = ["Webhook retries", "Rotate staging keys"]
+            .map(|name| v1::PlacementRow {
+                slug: name.into(),
+                name: name.into(),
+                from: root("~/qrouton/thoughts"),
+                to: root("~/shared/thoughts"),
+                ..Default::default()
+            })
+            .to_vec();
+        self.selected = ["Webhook retries".to_owned()].into();
+    }
+}
+
 impl Render for Placement {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let waiting = !self.report.relaunch_note.is_empty();
@@ -279,7 +302,7 @@ impl Render for Placement {
             .gap(units(12.))
             .when(!self.manual, |d| {
                 d.max_h_full()
-                    .child(heading(DIALOG_TITLE).child(title.clone()))
+                    .child(tight(heading(DIALOG_TITLE)).child(title.clone()))
             })
             .when(self.manual, |d| {
                 d.flex_none()
@@ -350,12 +373,12 @@ impl Render for Placement {
                     .gap(units(4.))
                     .child(mono(div()).child(format!("Move to {path}")));
                 if id != "default" {
-                    group = group.child(small().child(
+                    group = group.child(secondary().child(
                         "Everyone who syncs this folder will be able to read these documents.",
                     ))
                 }
                 if leaving {
-                    group=group.child(small().child("They’ll stop being shared in the old folder. Syncing usually deletes teammates’ copies too."))
+                    group=group.child(secondary().child("They’ll stop being shared in the old folder. Syncing usually deletes teammates’ copies too."))
                 }
                 if self.manual && !self.choosing {
                     list = list.child(group);
@@ -400,7 +423,7 @@ impl Render for Placement {
                             .p(units(10.))
                             .bg(rgb(WELL))
                             .child(item.name.clone())
-                            .child(small().child(reason(item).to_owned())),
+                            .child(secondary().child(reason(item).to_owned())),
                     )
                 }
             }

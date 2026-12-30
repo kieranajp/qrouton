@@ -1,7 +1,7 @@
 use crate::markdown::Page;
 pub use crate::shortcuts::shortcut;
 use crate::{
-    artifacts::Kind,
+    artifacts::{Answer, Kind},
     document::{self, Scope},
     field::{Editor, Field},
     full_screen::Viewer,
@@ -18,10 +18,7 @@ use crate::{
     window::{Keyboard, Workbench},
 };
 use alacritty_terminal::grid::Scroll;
-use gpui::{
-    App, AppContext, ClipboardItem, Context, KeyDownEvent, Pixels, Point,
-    StatefulInteractiveElement, Window,
-};
+use gpui::{App, AppContext, ClipboardItem, Context, KeyDownEvent, Pixels, Point, Window};
 use std::sync::Arc;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -145,13 +142,14 @@ pub(crate) enum Popup {
     Info(&'static str, String),
 }
 
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd)]
 pub(crate) enum Layer {
     Workbench,
-    /// The card over a remote window that has lost its host.
-    Lost,
     Menu,
     Switcher,
+    Form,
+    /// The card over a remote window that has lost its host.
+    Lost,
     Confirm,
 }
 
@@ -253,6 +251,12 @@ impl Popup {
     }
 }
 
+/// More tab stops than any window draws, so a search for one always ends.
+const TAB_STOPS: usize = 4096;
+const CLAUDE: &str = "claude";
+/// Ctrl+X Ctrl+S, which Claude also takes as “send now”.
+const SEND_NOW: [u8; 2] = [24, 19];
+
 impl Workbench {
     pub(crate) fn show_submenu(&mut self, kind: Option<SubmenuKind>, cx: &mut Context<Self>) {
         if let Some(Popup::Docs(child) | Popup::Session(_, child) | Popup::Identity(child)) =
@@ -335,6 +339,8 @@ impl Workbench {
     pub(crate) fn layer(&self) -> Layer {
         if self.confirm.is_some() {
             Layer::Confirm
+        } else if self.form_open() && !self.presenting() {
+            Layer::Form
         } else if self.popup.is_some() {
             Layer::Menu
         } else if self.lost_card() {
@@ -387,13 +393,13 @@ impl Workbench {
                 Intent::Submenu(kind) => Some(kind.clone()),
                 _ => None,
             };
-            control.menu_focus(&self.menu_focus).content(|el| {
-                el.on_hover(cx.listener(move |this, hover, _, cx| {
+            control
+                .menu_focus(&self.menu_focus)
+                .on_hover(cx.listener(move |this, hover, _, cx| {
                     if *hover {
                         this.show_submenu(kind.clone(), cx);
                     }
                 }))
-            })
         } else {
             control
         };
@@ -460,6 +466,11 @@ impl Workbench {
         } else {
             None
         };
+        let from = match layer {
+            Layer::Menu => self.menu_origin.clone(),
+            Layer::Confirm => self.confirm.as_ref().and_then(|d| d.origin.clone()),
+            _ => window.focused(cx).filter(|handle| handle != &self.focus),
+        };
         self.focus.focus(window, cx);
         self.navigating = false;
         if opens_menu {
@@ -468,6 +479,7 @@ impl Workbench {
             self.menu_scroll = Default::default();
         }
         self.run(intent, window, cx);
+        self.form_opened_from(from);
         if let Some(dialog) = &mut self.confirm {
             dialog.origin = origin;
             dialog.keep.focus(window, cx);
@@ -535,6 +547,10 @@ impl Workbench {
                     || (!self.navigating
                         && matches!(self.layer(), Layer::Workbench | Layer::Switcher))
             }
+            // After a failed open, the shortcut starts the switcher afresh.
+            Shortcut::Switch if self.layer() == Layer::Switcher => {
+                self.editor.switcher().is_some_and(|model| model.failing())
+            }
             Shortcut::Settings if self.layer() == Layer::Lost => true,
             _ => self.layer() == Layer::Workbench,
         }
@@ -560,11 +576,13 @@ impl Workbench {
                 self.menu_point = None;
                 self.menu_scroll = Default::default();
             }
+            let from = window.focused(cx).filter(|handle| handle != &self.focus);
             if !matches!(command, Shortcut::CloseWindow | Shortcut::Quit) || !self.navigating {
                 self.focus.focus(window, cx);
             }
             self.navigating = false;
             self.run(intent, window, cx);
+            self.form_opened_from(from);
             if let Some(dialog) = &self.confirm {
                 dialog.keep.focus(window, cx);
             }
@@ -642,6 +660,10 @@ impl Workbench {
                         .sessions
                         .iter()
                         .any(|r| &r.slug == slug && !r.terminal.is_empty())
+            }
+            Session(slug, crate::session_menu::Operation::MoveTo(target)) => {
+                let has = |slug| view.chrome.sessions.iter().any(|r| &r.slug == slug);
+                view.mode == Mode::Normal && slug != target && has(slug) && has(target)
             }
             Session(slug, _) | SessionMenu(slug) | Todos(slug) => {
                 view.mode == Mode::Normal && view.chrome.sessions.iter().any(|r| &r.slug == slug)
@@ -901,6 +923,10 @@ impl Workbench {
             ));
             return;
         }
+        if let Op::CopyLost(finding) = op {
+            cx.write_to_clipboard(ClipboardItem::new_string(finding.copy()));
+            return;
+        }
         if let Op::Send(Some(target)) = op {
             self.confirm_action(
                 crate::tabs::Decision::Send {
@@ -926,14 +952,16 @@ impl Workbench {
                 let Some(item) = source.artifact.items.get(index) else {
                     return;
                 };
-                let mut value = self.scope(&id, cx).local(d, item);
+                let shown = self.scope(&id, cx).showing(d, item);
                 let Op::Pick(choice) = op else {
-                    let field = Input::embedded(&self.focus, Field::note(value.note));
+                    self.writing = true;
+                    let field = Input::embedded(&self.focus, Field::note(shown.note));
                     self.transition(
                         Editor::Note {
                             document: id,
                             key: item.key.clone(),
                             field,
+                            typed: false,
                         },
                         cx,
                     );
@@ -942,11 +970,10 @@ impl Workbench {
                 if !item.accepts(&choice) {
                     return;
                 }
-                value.choice = if choice == value.choice && source.artifact.kind != Some(Kind::Todo)
-                {
-                    String::new()
-                } else {
-                    choice
+                let cleared = choice == shown.choice && source.artifact.kind != Some(Kind::Todo);
+                let value = Answer {
+                    choice: if cleared { String::new() } else { choice },
+                    note: shown.note,
                 };
                 if !value.choice.is_empty() && value.choice != "open" {
                     let next = Some(item.key.clone());
@@ -959,12 +986,18 @@ impl Workbench {
                 self.dismiss(cx);
                 self.flush(&id, cx);
             }
-            Op::CopyDraft(_) | Op::Send(_) => (),
+            Op::CopyDraft(_) | Op::CopyLost(_) | Op::Send(_) => (),
             Op::Discard(k) => {
                 let edits = Arc::make_mut(self.answers.get_mut(&key).unwrap());
                 edits.drafts.remove(&k);
-                edits.message = None;
+                if !edits.pending() {
+                    edits.message = None;
+                }
                 self.flush(&id, cx);
+            }
+            Op::DiscardLost(finding) => {
+                let edits = Arc::make_mut(self.answers.get_mut(&key).unwrap());
+                edits.lost.retain(|f| *f != finding);
             }
             Op::Reapply(k) => {
                 let items = &source.artifact.items;
@@ -1166,11 +1199,13 @@ impl Workbench {
             Select(id) => {
                 self.dismiss(cx);
                 self.leave_document(cx);
+                self.resume_typing();
                 self.dispatch(Action::Select(id), cx);
             }
             NewShell => {
                 self.dismiss(cx);
                 self.leave_document(cx);
+                self.resume_typing();
                 self.dispatch(Action::NewShell, cx);
             }
             Close(id) => self.close_tab(&id, cx),
@@ -1190,6 +1225,7 @@ impl Workbench {
             }),
             Open(path) | RepositoryDocument(_, path) => {
                 self.dismiss(cx);
+                self.resume_typing();
                 self.dispatch(Action::OpenDocument(path, None), cx);
             }
             Find(id) => self.open_find(&id, cx),
@@ -1258,7 +1294,10 @@ impl Workbench {
             Destination::Blocked
         } else if self.searching() {
             Destination::Search(self.editor.finding().map(str::to_owned))
-        } else if matches!(self.keyboard, Keyboard::Gallery | Keyboard::Slides) {
+        } else if matches!(
+            self.keyboard,
+            Keyboard::Gallery | Keyboard::Slides | Keyboard::Interrupted
+        ) {
             Destination::Blocked
         } else if let Some(id) = self.keyboard.document() {
             Destination::Document(id.to_owned())
@@ -1556,6 +1595,17 @@ impl Workbench {
         }
         self.search(0, cx);
     }
+    /// Whether this is Ctrl+Enter in Claude’s conversation. A terminal has no code of its own for
+    /// that key, so Claude would take it for Enter and queue the message.
+    fn sends_now(&self, stroke: &gpui::Keystroke) -> bool {
+        let held = stroke.modifiers;
+        stroke.key == "enter"
+            && held.control
+            && !(held.shift || held.alt || held.platform)
+            && self.view.tree.provider == CLAUDE
+            && self.view.active == self.view.chrome.terminal
+    }
+
     pub(crate) fn key(&mut self, e: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
         if self.presenting_key(e, window, cx) {
             return;
@@ -1654,10 +1704,22 @@ impl Workbench {
             if !self.field_blocked() {
                 self.blur_note(cx);
             }
-            if stroke.modifiers.shift {
-                window.focus_prev(cx)
-            } else {
-                window.focus_next(cx)
+            let start = window.focused(cx);
+            for _ in 0..TAB_STOPS {
+                if stroke.modifiers.shift {
+                    window.focus_prev(cx)
+                } else {
+                    window.focus_next(cx)
+                }
+                // The controls of a form under a confirmation are still tab stops.
+                if self
+                    .confirm
+                    .as_ref()
+                    .is_none_or(|dialog| dialog.frame.contains_focused(window, cx))
+                    || window.focused(cx) == start
+                {
+                    break;
+                }
             }
             self.follow_submenu_focus(window, cx);
             self.navigating = !self.focus.is_focused(window);
@@ -1723,9 +1785,16 @@ impl Workbench {
                 },
             }
         } else if matches!(self.keyboard, Keyboard::Gallery | Keyboard::Slides) {
+        } else if self.keyboard == Keyboard::Interrupted {
+            if key == "escape" {
+                self.resume_typing();
+            }
         } else if let Some(id) = self.keyboard.document() {
             match key {
-                "escape" => self.leave_document(cx),
+                "escape" => {
+                    self.leave_document(cx);
+                    self.resume_typing();
+                }
                 "pageup" | "pagedown" => {
                     let direction = if key == "pageup" { -1. } else { 1. };
                     self.reader
@@ -1734,6 +1803,12 @@ impl Workbench {
                 _ => (),
             }
             cx.notify();
+        } else if self.held_key.repeating && self.held_key.spent {
+        } else if self.sends_now(stroke) {
+            if !self.held_key.repeating {
+                self.held_key.spent = true;
+                self.write(SEND_NOW.to_vec(), cx);
+            }
         } else if let Some(pane) = self.view.current() {
             let mode = *pane.screen.lock().unwrap().term.mode();
             match input::key(stroke, mode, cfg!(target_os = "macos")) {

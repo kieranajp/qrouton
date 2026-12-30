@@ -89,6 +89,7 @@ impl Workbench {
             return false;
         }
         match e.keystroke.key.as_str() {
+            "enter" if self.held_key.repeating => (),
             "enter" => self.press_lost(Press::Answer, cx),
             "escape" => self.press_lost(Press::Cancel, cx),
             // The window's own keys for these still work.
@@ -141,12 +142,11 @@ impl Workbench {
             .filter(|_| self.lost_card())?
             .to_owned();
         let news = self.view.link.clone();
-        let mut card = column()
-            .id("lost-card")
+        let label = out_of_reach(&host);
+        let edge = ui::Edge::Crust;
+        let mut card = ui::dialog(column(), "lost-card", label, edge, self.view.scale())
             .debug_selector(|| "lost-card".to_owned())
             .role(Role::AlertDialog)
-            .aria_label(out_of_reach(&host))
-            .occlude()
             .flex_none()
             .w(units(460.))
             .max_w_full()
@@ -155,23 +155,9 @@ impl Workbench {
             .pb(units(22.))
             .rounded(units(RADIUS))
             .bg(rgb(RAISED))
-            .shadow(vec![
-                gpui::BoxShadow::new(
-                    px(0.),
-                    px(20. * self.view.scale()),
-                    gpui::black().opacity(0.45),
-                )
-                .blur_radius(px(50. * self.view.scale())),
-                gpui::BoxShadow::new(
-                    px(0.),
-                    px(7. * self.view.scale()),
-                    gpui::black().opacity(0.5),
-                ),
-                gpui::BoxShadow::new(px(0.), px(6. * self.view.scale()), rgb(CARD_EDGE).into()),
-            ])
             .text_color(rgb(ON_KEY));
         let title = |text: String| {
-            heading(DIALOG_TITLE)
+            tight(heading(DIALOG_TITLE))
                 .mb(units(6.))
                 .text_color(rgb(BRIGHT))
                 .child(machines::told("lost-title", text))
@@ -333,5 +319,15 @@ impl Workbench {
             .px_3()
             .child(frame)
             .child(interface(div()).max_w_full().child(card))
+    }
+}
+
+#[cfg(test)]
+impl Workbench {
+    pub(crate) fn sample_lost(&mut self, news: crate::link::News) {
+        self.view.status = State::Error("gone".into());
+        self.view.link = Some(news);
+        self.lost.reached = true;
+        self.lost.card = true;
     }
 }

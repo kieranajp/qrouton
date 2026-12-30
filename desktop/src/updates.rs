@@ -78,7 +78,7 @@ impl Workbench {
                             .left_0()
                             .right_0()
                             .h(units(2.))
-                            .bg(rgb(0x11131d)),
+                            .bg(rgb(WELL_SHADE)),
                     )
                     .child(
                         CAPTION

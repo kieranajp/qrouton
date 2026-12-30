@@ -68,6 +68,7 @@ pub(crate) struct Marks<'a> {
     pub selected: Range<usize>,
     pub pointed: bool,
     pub plan: bool,
+    pub tight: bool,
 }
 
 impl Cell {
@@ -134,9 +135,10 @@ impl Column {
                         links.links.iter().any(|(r, _)| r.contains(&(start + n)))
                     }));
             })
-            .tooltip(move |index, _, cx| {
+            .tooltip(move |index, window, cx| {
                 let (_, url) = tips.iter().find(|(r, _)| r.contains(&(start + index)))?;
-                Some(cx.new(|_| Tooltip(url.clone().into())).into())
+                let tooltip = Tooltip::new(url.clone()).off_line(window);
+                Some(cx.new(|_| tooltip).into())
             })
             .into_any_element()
     }
@@ -226,7 +228,8 @@ pub(crate) fn page_row(
         (false, 2) => heading_text(READER_SECTION.apply(body)),
         _ => heading_text(READER_SUBHEADING.apply(body))
             .when(marks.plan, |d| d.text_color(rgb(PLAN))),
-    };
+    }
+    .when(marks.tight, tight);
     if block.quote {
         body = body
             .bg(rgb(SHELL))

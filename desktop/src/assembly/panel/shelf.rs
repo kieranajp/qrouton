@@ -30,7 +30,7 @@ impl Dialog {
         };
         let open = matches!(self.menu, Some(Menu::Owners));
         let key = ui::MenuKey::default();
-        let opener = dropdown("owners", caption.clone(), caption, open)
+        let opener = dropdown("owners", caption.clone(), secondary().child(caption), open)
             .track(&self.owners_focus)
             .menu_key(&key);
         let mut panel = column().min_w_0().child(if owners.is_empty() {
@@ -87,7 +87,7 @@ impl Dialog {
         let control = dropdown(
             format!("base-{target}"),
             strings::base_for(&target, base),
-            base.into(),
+            small().child(base.to_owned()),
             open,
         )
         .track(
@@ -179,7 +179,7 @@ impl Dialog {
             )
             .when_some(self.progress.failure(id), |el, message| {
                 el.child(
-                    small()
+                    secondary()
                         .px(units(8.))
                         .text_color(rgb(RED))
                         .child(message.to_owned()),
@@ -191,7 +191,7 @@ impl Dialog {
         let mut form = column()
             .gap(units(8.))
             .child(title(self.label()))
-            .child(small().mb(units(10.)).child(self.session_name.clone()));
+            .child(secondary().mb(units(10.)).child(self.session_name.clone()));
         if self.ask_for_summary {
             return form.child(strings::COPY_GUIDED);
         }
@@ -259,7 +259,7 @@ impl Dialog {
             form = form
                 .child(line)
                 .when_some(self.progress.failure(id), |el, message| {
-                    el.child(small().text_color(rgb(RED)).child(message.to_owned()))
+                    el.child(secondary().text_color(rgb(RED)).child(message.to_owned()))
                 });
         }
         form
@@ -276,13 +276,12 @@ impl Dialog {
                 return child.into_any_element();
             }
             let changed = id == m.changed;
-            let ms = if changed { 280 } else { 200 };
             let scroll = self.scroll.clone();
             return child
                 .into_any_element()
                 .with_animation(
                     format!("pick-{}-{id}", m.generation),
-                    Animation::new(Duration::from_millis(ms)),
+                    Animation::new(Duration::from_millis(200)),
                     move |child, t| {
                         let row = div()
                             .flex_none()
@@ -326,7 +325,7 @@ impl Dialog {
                     .child(self.owners(cx))
                     .child(div().flex_1())
                     .when(self.repos.refreshing, |el| {
-                        el.child(small().child(strings::REFRESHING))
+                        el.child(secondary().child(strings::REFRESHING))
                     })
                     .child(if self.repos.refreshing {
                         refresh.disabled()
@@ -356,11 +355,15 @@ impl Dialog {
                     }),
             );
         if self.choose_github {
-            content = content.child(small().text_color(rgb(GOLD)).child(strings::CHOOSE_ISSUE));
+            content = content.child(
+                secondary()
+                    .text_color(rgb(GOLD))
+                    .child(strings::CHOOSE_ISSUE),
+            );
         }
         if !self.repos.refresh_error.is_empty() {
             content = content.child(
-                small()
+                secondary()
                     .text_color(rgb(GOLD))
                     .child(self.repos.refresh_error.clone()),
             );
@@ -380,13 +383,23 @@ impl Dialog {
                     list = list.child(self.moving(&pick.id, i, self.picked(pick, cx), cx));
                 }
                 picked = picks.len();
-                list = list.child(
-                    div()
-                        .flex_none()
-                        .h(units(EDGE_HEIGHT))
-                        .mb(units(TRAY_GAP))
-                        .bg(rgb(BLUE)),
-                );
+                let crust = div()
+                    .flex_none()
+                    .h(units(EDGE_HEIGHT))
+                    .mb(units(TRAY_GAP))
+                    .bg(rgb(BLUE));
+                let first = self.movement.as_ref().is_some_and(|m| m.picked == 0);
+                list = list.child(if first && !cx.reduce_motion() {
+                    crust
+                        .with_animation(
+                            "first-crust",
+                            Animation::new(Duration::from_millis(120)),
+                            |crust, t| crust.opacity(1. - (1. - t).powi(2)),
+                        )
+                        .into_any_element()
+                } else {
+                    crust.into_any_element()
+                });
             } else {
                 content = content.child(button(
                     cx,
@@ -398,7 +411,7 @@ impl Dialog {
         }
         let available = self.candidates();
         if available.is_empty() && picked == 0 {
-            list = list.child(small().child(if self.repos.available.is_empty() {
+            list = list.child(secondary().child(if self.repos.available.is_empty() {
                 strings::NO_REPOS
             } else {
                 strings::NO_MATCHES
@@ -416,38 +429,40 @@ impl Dialog {
             };
             let active =
                 Some(i) == self.highlighted && (self.choose_github || !self.query.is_empty());
-            let control = Control::feature(format!("pick-{id}"), id.clone()).content(|el| {
-                el.w_full()
-                    .h(units(ROW))
-                    .justify_start()
-                    .gap_0()
-                    .px(units(12.))
-                    .aria_toggled(checked.into())
-                    .when(active, |el| el.bg(rgb(SESSION_SELECTED)))
-                    .child(
-                        div()
-                            .max_w(gpui::relative(0.45))
-                            .truncate()
-                            .text_color(rgb(QUIET))
-                            .child(format!("{owner}/")),
-                    )
-                    .child(
-                        div()
-                            .min_w_0()
-                            .flex_1()
-                            .truncate()
-                            .text_color(rgb(BRIGHT))
-                            .font_weight(FontWeight::MEDIUM)
-                            .child(name.to_owned()),
-                    )
-                    .child(
-                        icon(
-                            if checked { Icon::Done } else { Icon::Plus },
-                            if checked { BLUE } else { DIM },
+            let control = Control::feature(format!("pick-{id}"), id.clone())
+                .hovered(rgb(SESSION_SELECTED))
+                .content(|el| {
+                    el.w_full()
+                        .h(units(ROW))
+                        .justify_start()
+                        .gap_0()
+                        .px(units(12.))
+                        .aria_toggled(checked.into())
+                        .when(active, |el| el.bg(rgb(SESSION_SELECTED)))
+                        .child(
+                            div()
+                                .max_w(gpui::relative(0.45))
+                                .truncate()
+                                .text_color(rgb(QUIET))
+                                .child(format!("{owner}/")),
                         )
-                        .size(units(14.)),
-                    )
-            });
+                        .child(
+                            div()
+                                .min_w_0()
+                                .flex_1()
+                                .truncate()
+                                .text_color(rgb(BRIGHT))
+                                .font_weight(FontWeight::MEDIUM)
+                                .child(name.to_owned()),
+                        )
+                        .child(
+                            icon(
+                                if checked { Icon::Done } else { Icon::Plus },
+                                if checked { BLUE } else { DIM },
+                            )
+                            .size(units(14.)),
+                        )
+                });
             let link = if held && !self.choose_github {
                 control.disabled()
             } else {

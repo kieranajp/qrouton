@@ -103,7 +103,7 @@ impl Controls {
         let stamp = self.stamp.clone();
         let editor = self.editor.filter(|_| intent.edits());
         let sink = self.sink.clone();
-        control.on_activate(move |event, window, cx| {
+        control.on_pane().on_activate(move |event, window, cx| {
             let press = Event::Press {
                 stamp: stamp.clone(),
                 editor,

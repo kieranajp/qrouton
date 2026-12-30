@@ -1,6 +1,6 @@
 use super::*;
 use crate::{
-    answers::Answers,
+    answers::{Answers, Finding},
     artifacts::{Answer, Artifact, Item, Kind, Screen},
     terminal::Target,
 };
@@ -85,6 +85,8 @@ pub(crate) enum Op {
     CopyTask(usize, String),
     Discard(String),
     Reapply(String),
+    CopyLost(Finding),
+    DiscardLost(Finding),
     Send(Option<Target>),
     Zoom(usize, i32),
     Full(usize),
@@ -106,6 +108,17 @@ impl Reader {
     pub(super) fn item(&self) -> Option<&Item> {
         self.source.artifact.items.get(self.review.index)
     }
+    /// The item drawn with its note and choices.
+    pub(super) fn on_screen(&self) -> Option<&Item> {
+        let kind = self.structured()?;
+        let open = if kind == Kind::Todo {
+            !self.review.collapsed
+        } else {
+            !self.review.list
+        };
+        self.item().filter(|_| open)
+    }
+
     /// A finding's impact, when its group heading does not already say it.
     pub(super) fn shown_impact(&self, item: &Item) -> Option<&'static str> {
         item.impact.filter(|_| self.source.doc.by_section)
@@ -203,12 +216,44 @@ pub(crate) struct Scope<'a> {
     pub target: Result<&'a Target, &'static str>,
 }
 
-impl<'a> Scope<'a> {
-    pub fn local(&self, doc: &Document, item: &Item) -> Answer {
-        self.edits
-            .and_then(|e| e.drafts.get(&item.key))
-            .filter(|d| d.current(self.instance, doc))
-            .map_or_else(|| item.saved.clone(), |d| d.answer.clone())
+/// What to show for an item.
+pub(crate) struct Showing {
+    /// The saved choice, or the new one while its save runs.
+    pub choice: String,
+    /// The note as typed.
+    pub note: String,
+    /// A choice that is not in the file, nor on its way there.
+    pub unsaved: Option<String>,
+    pub failure: Option<&'static str>,
+}
+
+impl Scope<'_> {
+    pub fn showing(&self, doc: &Document, item: &Item) -> Showing {
+        let saved = item.saved.clone();
+        let Some((edits, draft)) = self
+            .edits
+            .and_then(|e| Some((e, e.drafts.get(&item.key)?)))
+            .filter(|(_, d)| d.current(self.instance, doc))
+        else {
+            return Showing {
+                choice: saved.choice,
+                note: saved.note,
+                unsaved: None,
+                failure: None,
+            };
+        };
+        let Answer { choice, note } = draft.answer.clone();
+        let (choice, unsaved) = if edits.saving(&item.key) || choice == saved.choice {
+            (choice, None)
+        } else {
+            (saved.choice, Some(choice))
+        };
+        Showing {
+            choice,
+            note,
+            unsaved,
+            failure: edits.failure(&item.key),
+        }
     }
 }
 
@@ -219,11 +264,14 @@ impl Reader {
         if let Some(edits) = scope.edits
             && (edits.pending() || !edits.drafts.is_empty())
         {
-            return Err(edits.message.unwrap_or(if edits.retryable() {
-                crate::answers::SAVE_FAILED
-            } else {
-                "Not saved"
-            }));
+            let shown = self.on_screen().map(|item| item.key.as_str());
+            return Err(edits.message.unwrap_or(
+                if edits.failed_beside(scope.instance, doc, a, shown) {
+                    crate::answers::SAVE_FAILED
+                } else {
+                    "Not saved"
+                },
+            ));
         }
         if !a.can_send() {
             return Err(match a.kind {
@@ -254,25 +302,27 @@ impl Reader {
         }
         let e = scope.edits;
         let pending = e.is_some_and(Answers::pending);
-        let conflict = e.and_then(|e| e.conflicts(scope.instance, d, a));
-        let dirty = e.is_some_and(|e| !e.drafts.is_empty());
+        let conflicted = |key: &str| e.is_some_and(|e| e.conflicted(scope.instance, d, a, key));
         match op {
-            Op::Save => scope.connected && dirty && !pending && conflict.is_none(),
+            Op::Save => {
+                scope.connected
+                    && !pending
+                    && e.is_some_and(|e| e.drafts.keys().any(|key| !conflicted(key)))
+            }
             Op::Send(target) => self
                 .send_status(scope)
                 .is_ok_and(|ready| Some(ready) == target.as_ref()),
             Op::Note | Op::Pick(_) => {
-                conflict.is_none()
-                    && self.item().is_some()
+                self.item().is_some_and(|item| !conflicted(&item.key))
                     && !self.review.list
                     && !self.review.plain
             }
             Op::Discard(key) | Op::CopyDraft(key) | Op::Reapply(key) => {
-                !pending
-                    && conflict.is_some_and(|(current, draft)| {
-                        current == key
+                conflicted(key)
+                    && e.is_some_and(|e| {
+                        !e.saving(key)
                             && (!matches!(op, Op::Reapply(_))
-                                || a.item(key).is_some_and(|item| draft.compatible(item)))
+                                || a.item(key).is_some_and(|i| e.drafts[key].compatible(i)))
                     })
             }
             Op::Jump(i) => *i < a.items.len(),
@@ -357,12 +407,17 @@ impl Workspace {
     pub fn index(&self, id: &str) -> usize {
         self.readers[id].review.index
     }
-    /// Sources of every to-do list.
-    pub fn tasks(&self) -> impl Iterator<Item = &Rc<Source>> {
+    /// Every open document that takes answers, by ID.
+    pub fn reviewed(&self) -> impl Iterator<Item = (String, Rc<Source>)> {
         self.readers
-            .values()
-            .map(|r| &r.source)
-            .filter(|s| s.artifact.kind == Some(Kind::Todo))
+            .iter()
+            .filter(|(_, r)| {
+                matches!(
+                    r.source.artifact.kind,
+                    Some(Kind::Todo | Kind::Audit | Kind::Spec)
+                )
+            })
+            .map(|(id, r)| (id.clone(), r.source.clone()))
     }
     /// Sets the item whose saved answer moves the reader on to the next one.
     pub fn advance(&mut self, id: &str, key: Option<String>) {

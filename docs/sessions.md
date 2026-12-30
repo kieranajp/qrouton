@@ -139,9 +139,14 @@ daemon. Closing the window alone won’t make a running agent idle.
 
 A stop also keeps the service down until the next `qrouton possess` or login.
 
-When its daemon goes, a window looks for another and offers **Retry**. It
-never starts one, so launch qrouton again. If the daemon keeps failing, run
-`qrouton possess` to see why.
+If the daemon crashes, an open window starts another, or waits for systemd to.
+A crash ends the agents and shells that were running. Choose a session to resume
+its conversation. After three failed starts the window gives the reason and
+offers **Retry**. `qrouton possess` can also show why the daemon keeps failing.
+
+After `qrouton possess stop`, windows start nothing. Open qrouton again, then
+choose **Retry** in any window that was still open. A window on another machine
+never starts a daemon there.
 
 The private directory `/tmp/qrouton-sock` and its user subdirectory must
 belong to the account running qrouton. Only one account can own that

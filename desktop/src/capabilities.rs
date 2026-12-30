@@ -1,13 +1,19 @@
+mod chimes;
+mod sound;
+
 use crate::{
     machine::{Here, Machine},
     session::Rpc,
     window::Workbench,
 };
+pub(crate) use chimes::Chimes;
 use gpui::{Context, Window};
 use qrouton_rpc::v1::{
     self, capability_request::Call, capability_service_client::CapabilityServiceClient,
     event::Payload,
 };
+#[cfg(test)]
+pub(crate) use sound::Sound;
 use std::sync::{Arc, LazyLock, Mutex};
 use std::{ffi::OsString, os::unix::ffi::OsStringExt, path::PathBuf, process::Stdio};
 use tokio::process::Command;
@@ -53,13 +59,7 @@ pub(crate) async fn open_video(_: Here, path: PathBuf) -> Result<(), Status> {
     } else {
         "xdg-open"
     });
-    let status = cmd
-        .arg(path)
-        .stdin(Stdio::null())
-        .stdout(Stdio::null())
-        .stderr(Stdio::null())
-        .status()
-        .await;
+    let status = quiet(cmd.arg(path)).status().await;
     if status.is_ok_and(|s| s.success()) {
         Ok(())
     } else {
@@ -107,17 +107,6 @@ pub(crate) fn supported(machine: &Machine) -> Vec<&'static str> {
     groups
 }
 
-fn needs_you(chrome: &v1::ChromeFields, root: &[u8]) -> bool {
-    let slug = root.rsplit(|c| *c == b'/').next().unwrap_or_default();
-    chrome.sessions.iter().any(|session| {
-        session.slug.as_bytes() == slug
-            && session
-                .summary
-                .as_ref()
-                .is_some_and(|s| s.running && s.state == "needs_you")
-    })
-}
-
 fn local(_: Here, path: Vec<u8>, reveal: bool) -> Option<Command> {
     let path = PathBuf::from(OsString::from_vec(path));
     if !path.is_absolute() {
@@ -141,6 +130,12 @@ fn local(_: Here, path: Vec<u8>, reveal: bool) -> Option<Command> {
     };
     cmd.arg(path);
     Some(cmd)
+}
+
+fn quiet(cmd: &mut Command) -> &mut Command {
+    cmd.stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
 }
 
 enum FileAction {
@@ -186,46 +181,10 @@ impl Rpc {
                         None => None,
                     }
                 }
-                Some(Call::Chime(c)) => {
-                    let snapshot =
-                        v1::event_service_client::EventServiceClient::new(rpc.channel.clone())
-                            .snapshot(
-                                rpc.identity
-                                    .request(v1::EventServiceSnapshotRequest { session: None }),
-                            )
-                            .await;
-                    if !rpc.active() {
-                        return;
-                    }
-                    if !snapshot
-                        .ok()
-                        .and_then(|r| r.into_inner().chrome)
-                        .is_some_and(|chrome| needs_you(&chrome, &c.session_root))
-                    {
-                        requested = false;
-                        None
-                    } else {
-                        #[cfg(target_os = "linux")]
-                        let mut cmd = Command::new("canberra-gtk-play");
-                        #[cfg(target_os = "linux")]
-                        cmd.args(["-i", "message-new-instant"]);
-                        #[cfg(target_os = "macos")]
-                        let mut cmd = Command::new("/usr/bin/afplay");
-                        #[cfg(target_os = "macos")]
-                        cmd.arg("/System/Library/Sounds/Glass.aiff");
-                        Some(cmd)
-                    }
-                }
                 _ => None,
             };
             if let Some(mut cmd) = operation {
-                match cmd
-                    .stdin(Stdio::null())
-                    .stdout(Stdio::null())
-                    .stderr(Stdio::null())
-                    .status()
-                    .await
-                {
+                match quiet(&mut cmd).status().await {
                     Ok(status) if status.success() => (),
                     Ok(status) => reply.error = Some(status.to_string()),
                     Err(err) => reply.error = Some(err.to_string()),
@@ -272,13 +231,7 @@ impl Workbench {
                     Some(Call::CopyFile(c)) if self.gallery.read(cx).copying_file(&c.path) => {
                         operation = Some(Call::CopyFile(c))
                     }
-                    Some(Call::Chime(chime)) => {
-                        if !window.is_window_active()
-                            || chime.session_root != self.view.chrome.root.as_bytes()
-                        {
-                            operation = Some(Call::Chime(chime))
-                        }
-                    }
+                    Some(Call::Chime(chime)) => self.chime(chime.session_root, window, cx),
                     _ => reply.unavailable = true,
                 }
                 if operation.is_some() || req.id != 0 {
@@ -320,28 +273,6 @@ impl Workbench {
 #[cfg(test)]
 mod tests {
     use super::*;
-    #[test]
-    fn only_a_live_needs_you_in_the_named_session_can_chime() {
-        let mut chrome = v1::ChromeFields {
-            sessions: vec![v1::SessionRow {
-                slug: "bill".into(),
-                summary: Some(v1::AgentSummary {
-                    state: "needs_you".into(),
-                    running: true,
-                    ..Default::default()
-                }),
-                ..Default::default()
-            }],
-            ..Default::default()
-        };
-        assert!(needs_you(&chrome, b"/tmp/bill"));
-        assert!(!needs_you(&chrome, b"/tmp/other"));
-        chrome.sessions[0].summary.as_mut().unwrap().running = false;
-        assert!(!needs_you(&chrome, b"/tmp/bill"));
-        chrome.sessions[0].summary.as_mut().unwrap().running = true;
-        chrome.sessions[0].summary.as_mut().unwrap().state = "idle".into();
-        assert!(!needs_you(&chrome, b"/tmp/bill"));
-    }
     // Catches a remote daemon opening or copying a file of this computer's that has
     // the same name as its own.
     #[test]

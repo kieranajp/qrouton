@@ -184,6 +184,8 @@ pub enum State {
     #[default]
     Connecting,
     Connected,
+    /// The launcher is bringing back a daemon that went away.
+    Restarting,
     Error(String),
 }
 
@@ -617,6 +619,41 @@ pub struct Commands {
     pub machines: Desk,
 }
 
+/// What a window asked of the daemon, for tests that never run one.
+#[cfg(test)]
+pub(crate) struct Sent {
+    actions: mpsc::Receiver<Command>,
+    resize: Slots<watch::Sender<Resize>>,
+}
+
+#[cfg(test)]
+impl Sent {
+    pub fn new(commands: &mut Commands) -> Self {
+        let (sender, actions) = mpsc::channel(256);
+        commands.actions = sender;
+        Self {
+            actions,
+            resize: commands.resize.clone(),
+        }
+    }
+
+    pub fn take(&mut self) -> Vec<String> {
+        std::iter::from_fn(|| self.actions.try_recv().ok())
+            .map(|command| match command.action {
+                Action::Write(target, data) => format!("{} {}", target.id, data.escape_ascii()),
+                Action::Activate(target) => format!("{} activate", target.id),
+                Action::Mouse(target, _) => format!("{} mouse", target.id),
+                _ => "other".into(),
+            })
+            .collect()
+    }
+
+    pub fn sizes(&self) -> [Option<Size>; 2] {
+        [&self.resize.agent, &self.resize.shell]
+            .map(|slot| slot.borrow().as_ref().map(|(_, size)| *size))
+    }
+}
+
 impl Commands {
     pub fn send(&self, view: &View, action: Action) -> bool {
         // Hovering must leave room for keys and clicks.
@@ -725,10 +762,15 @@ impl Session {
         if !self.admits(&cmd) {
             return Ok(());
         }
+        let returns = windows::returns_to_agent(&self.view, &cmd.action);
         match cmd.action {
-            Action::Review(request, Review::Save(text)) => {
-                request.save(conn, &self.view, text, &mut self.documents.reviews)
-            }
+            Action::Review(request, Review::Save(text)) => request.save(
+                &conn.identity,
+                &conn.channel,
+                &self.view,
+                text,
+                &mut self.documents.reviews,
+            ),
             Action::Draw(id, hash) => self.documents.draw(conn, &mut self.view, id, hash),
             Action::Viewport(id, report) => self.documents.report(conn, &self.view, id, report),
             Action::Zoom(zoom) => self.adjust_scale(conn, zoom).await?,
@@ -745,18 +787,15 @@ impl Session {
             Action::OpenDocument(name, line) => {
                 self.documents
                     .open(conn, &mut self.view, name, line)
-                    .await?
+                    .await?;
+                self.move_keyboard(conn, None, returns).await?
             }
             action @ (Action::NewShell
             | Action::Select(_)
             | Action::Reorder(..)
             | Action::Close(_)) => {
-                if let Some(selected) = windows::apply(conn, &mut self.view, action).await? {
-                    self.snapshot(conn, None, false).await?;
-                    self.terminals
-                        .sync(conn, &mut self.view, Sync::Update, Some(&selected))
-                        .await?;
-                }
+                let chosen = windows::apply(conn, &mut self.view, action).await?;
+                self.move_keyboard(conn, chosen, returns).await?
             }
             action @ (Action::Activate(_)
             | Action::Click(_)
@@ -769,6 +808,30 @@ impl Session {
             }
         }
         Ok(())
+    }
+
+    /// Gives the keyboard to the terminal the person chose, or back to the agent once the active
+    /// terminal is hidden.
+    async fn move_keyboard(
+        &mut self,
+        conn: &mut Connection,
+        chosen: Option<String>,
+        returns: bool,
+    ) -> Result<(), Status> {
+        if chosen.is_none() && !returns {
+            return Ok(());
+        }
+        self.snapshot(conn, None, false).await?;
+        let hidden = self.view.selected_tab() != Some(self.view.active.as_str());
+        let agent = (returns && hidden).then(|| self.view.chrome.terminal.clone());
+        self.terminals
+            .sync(
+                conn,
+                &mut self.view,
+                Sync::Update,
+                chosen.or(agent).as_deref(),
+            )
+            .await
     }
 
     fn publish(&mut self, views: &watch::Sender<Arc<View>>, change: Change) -> bool {
@@ -886,6 +949,37 @@ impl Session {
     }
 }
 
+/// Brings back the daemon while the window goes on being answered. It returns nothing
+/// once the window has gone.
+async fn revive(
+    endpoint: &mut Endpoint,
+    session: &mut Session,
+    choices: &mut watch::Receiver<Choice>,
+    actions: &mut mpsc::Receiver<Command>,
+    shutdown: &mut watch::Receiver<bool>,
+    views: &watch::Sender<Arc<View>>,
+) -> Option<Result<std::path::PathBuf, Status>> {
+    session.view.status = State::Restarting;
+    let mut revived = std::pin::pin!(endpoint.revive());
+    loop {
+        if !session.publish(views, Change::Structural) {
+            return None;
+        }
+        tokio::select! {
+            _=shutdown.changed()=>return None,
+            result=&mut revived=>return Some(result),
+            Some(cmd)=actions.recv()=>if cmd.action.typed() {
+                session.view.notice=Some(strings::CANCELLED.into());
+            },
+            changed=choices.changed()=>{
+                changed.ok()?;
+                session.view.selection=choices.borrow_and_update().selection;
+                session.view.choice=None;
+            }
+        }
+    }
+}
+
 async fn run(
     mut endpoint: Endpoint,
     mut session: Session,
@@ -956,12 +1050,27 @@ async fn run(
         } else if endpoint.waiting().is_some() {
             Err(Status::unavailable(strings::CLOSED))
         } else {
+            let mut found = tokio::select! {
+                _=shutdown.changed()=>break,
+                found=bounded(endpoint.resolve(session.view.epoch!=0))=>found,
+            };
+            let lost = found.as_ref().is_err_and(qrouton_rpc::transient);
+            if lost && session.identity.is_some() && endpoint.revives() {
+                let revived = revive(
+                    &mut endpoint,
+                    &mut session,
+                    &mut choices,
+                    &mut actions,
+                    &mut shutdown,
+                    &views,
+                );
+                let Some(revived) = revived.await else { return };
+                retries = 0;
+                found = revived;
+            }
             tokio::select! {
                 _=shutdown.changed()=>break,
-                opened=bounded(async {
-                    let path=endpoint.resolve(session.view.epoch!=0).await?;
-                    session.connect(&path).await
-                })=>match opened {
+                opened=bounded(async { session.connect(&found?).await })=>match opened {
                     Ok(conn)=>{
                         if session.view.chrome.slug.is_empty() {resume=None;}
                         let conn=connection.insert(conn);
@@ -979,16 +1088,18 @@ async fn run(
             }
             Err(error) => {
                 if let Some(mut conn) = connection.take() {
-                    if !session.view.active.is_empty() {
+                    // With terminals on screen, an empty name means that typing was paused.
+                    if !session.view.active.is_empty() || !session.view.panes.is_empty() {
                         resume = Some(session.view.active.clone());
                     }
                     session.leave(&mut conn).await;
                 }
-                if connected_since
-                    .take()
-                    .is_some_and(|start| start.elapsed() >= Duration::from_secs(5))
-                {
-                    retries = 0;
+                if let Some(start) = connected_since.take() {
+                    let time = start.elapsed();
+                    if time >= Duration::from_secs(5) {
+                        retries = 0;
+                    }
+                    endpoint.disconnected(time, &error);
                 }
                 let waiting = endpoint.waiting();
                 let retry = if endpoint.persistent() {
@@ -1045,6 +1156,7 @@ async fn run(
             session.view.choice = None;
             if choice.slug.is_none() {
                 retries = 0;
+                endpoint.retry();
                 break;
             }
         }
@@ -1262,6 +1374,43 @@ read -r end"#,
         seen(&mut updates, |v| v.epoch > 4).await;
         commands.shutdown();
         worker.await.unwrap();
+    }
+
+    // Catches a closing window that waits for its launcher, or that kills it and so
+    // frees the launch lock while a daemon is still booting.
+    #[tokio::test]
+    async fn closing_a_window_leaves_its_launcher_to_finish() {
+        let dir = tempfile::tempdir().unwrap();
+        let script = r#"touch "$0.began"; sleep 1; touch "$0.done""#;
+        let launcher = crate::link::tests::scripted(dir.path(), script);
+        let mut endpoint = Endpoint::published(dir.path().join("old.grpc"), launcher, None);
+        let mut session = Session::new(Mode::Normal, Machine::default());
+        let (_choices, mut choices) = watch::channel(Choice::default());
+        let (_actions, mut actions) = mpsc::channel(1);
+        let (stop, mut shutdown) = watch::channel(false);
+        let (views, _updates) = watch::channel(Arc::new(View::default()));
+        let exists = |name: &str| dir.path().join(name).exists();
+        let until = async |name: &str| {
+            while !exists(name) {
+                tokio::time::sleep(Duration::from_millis(10)).await;
+            }
+        };
+        let revived = revive(
+            &mut endpoint,
+            &mut session,
+            &mut choices,
+            &mut actions,
+            &mut shutdown,
+            &views,
+        );
+        let closes = async {
+            until("qrouton.began").await;
+            stop.send_replace(true);
+        };
+        let (revived, ()) = tokio::join!(revived, closes);
+        assert!(revived.is_none() && !exists("qrouton.done"));
+        let finished = timeout(Duration::from_secs(10), until("qrouton.done"));
+        finished.await.expect("the launcher was killed");
     }
 
     // Catches a key pressed as the connection drops that vanishes without a warning.

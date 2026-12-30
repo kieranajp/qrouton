@@ -112,6 +112,13 @@ impl Input {
     pub fn text(&self) -> &str {
         self.field.text()
     }
+    /// Drops an unfinished composition and brings back what it replaced.
+    pub(crate) fn cancel_composition(&mut self) {
+        if self.composing() {
+            self.field.unmark();
+            self.field.undo(false);
+        }
+    }
     pub(crate) fn set_label(&mut self, label: &'static str, cx: &mut Context<Self>) {
         self.label = label;
         cx.notify();
@@ -395,7 +402,7 @@ impl Render for Input {
             .child(frame)
             .when_some(self.error, |d, e| {
                 d.child(
-                    crate::theme::small()
+                    crate::theme::secondary()
                         .text_color(gpui::rgb(crate::theme::DANGER_ON_KEY))
                         .child(e),
                 )

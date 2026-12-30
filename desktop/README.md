@@ -42,12 +42,17 @@ While you are scrolled back, the mouse and wheel stay local.
 Confirming **Send** also takes control of the active provider and presses
 Enter. Clear any unfinished terminal input first.
 
-If the connection drops, GPUI looks for the published daemon three times.
-**Retry** checks again. Reconnecting to the same daemon restores the terminal
-as an observer. A replacement opens the dashboard and discards pending input.
-Choose the session again to resume. After an intentional stop, launch a desktop
-again to start the daemon. A window on another machine shows a card instead,
-and keeps trying unless the host refuses it.
+If the connection drops, GPUI looks for the published daemon. If there is none,
+it has the `qrouton` beside it start one, up to three times. A daemon that lasts
+a minute earns three more starts, and so does **Retry**. If they all fail, the
+window gives the launcher’s reason.
+
+Reconnecting to the same daemon restores the terminal as an observer. A new one
+opens the dashboard and discards pending input. Choose the session again to
+resume its conversation. After `qrouton possess stop` the window starts nothing.
+Open qrouton again, then choose **Retry** in the old window. A window on another
+machine shows a card instead, never starts a daemon, and keeps trying unless the
+host refuses it.
 
 ## Work on another machine
 
@@ -101,10 +106,20 @@ If the connection drops, use **Check again** after signing in.
 
 ## Follow the work
 
-The sidebar shows activity on a third line. Idle rows show how long ago
-the session opened. Hover over a row to see full repository names. The
+The sidebar shows activity on a third line. A running agent that has gone
+quiet says **Your turn**. A session with no agent running is dimmed, and
+shows how long ago it opened. Hover over a name that is cut to see all of it. The
 pattern and colour of its icon both come from the session folder name, so
 they stay the same after a restart. Two sessions can share a colour.
+
+The Dashboard lists every pull request under its session. Open and draft
+ones come first, then merged and closed. A finished one says only that it
+merged or closed. Press one to open its page.
+
+A chime plays for a session you are not looking at, once until you type in
+it. Two notes mean that its agent finished a turn. Three mean that it needs
+you, or called `notify` and is still working 3 seconds later. Turn the chime
+off in Settings.
 
 In Overview, **Show more** expands a long Brief. **Show less** restores the
 eight-line preview. Repository roles, measured changes and **Add repos**
@@ -127,8 +142,13 @@ sits below the tabs.
 From a Linux terminal, Ctrl+Shift+K switches sessions and Ctrl+Shift+F
 searches the selected document. Outside the terminal use Ctrl+K and Ctrl+F.
 On macOS use ⌘K and ⌘F. Escape returns to the previous input target.
-If a document hides the shell you were typing in, click the terminal you
-want to use next.
+Choosing a shell or a running command gives it the keyboard. A tab that an
+agent opens never takes it. To return to the agent, click its terminal. From
+a command, or a shell that has ended, choosing Overview, a document or a
+finished command returns there too, and so does closing the tab you type in.
+If a document hides a running shell, or an agent’s tab hides the terminal
+you type in, typing pauses until you click the terminal you want to use next.
+It also pauses when a shell or command ends while you type in it.
 
 In a document, drag to select text and use Ctrl+C or ⌘C for the original
 Markdown. Choose **Copy document** in the document’s context menu for the
@@ -208,16 +228,27 @@ Shift+Enter starts a second line. Choosing a decision while editing a
 note saves both together. Only a saved decision moves you to the next
 unanswered item.
 
+If saving fails, the item shows its last saved choice and names yours
+beside **Save again**. A change elsewhere in the file leaves your edit
+alone, and you can go on typing. Only a change to the same item stops it.
+Then choose **Copy it** to keep a separate copy or **Discard it** to drop
+the draft. **Reapply** saves it against the current file when the item
+still matches. Two items with the same text also stop, because GPUI
+can’t tell which one you meant. Drafts stay in this window while you
+switch sessions, close tabs or reconnect. A crash or forced quit loses
+unsaved edits.
+
 An audit lists its findings by impact. One that names its own `sections:`
 lists them by section, in the document's order, and shows each finding's
 impact beside it. A notice above the document names anything in the audit
 that qrouton cannot match. You can still triage and send.
 
-If saving fails, use **Save again**. If the file changed elsewhere,
-choose **Copy it** to keep a separate copy or **Discard it** to drop the
-draft. **Reapply** saves it against the current file when the item still
-matches. Drafts stay in this window while you switch sessions, close
-tabs or reconnect. A crash or forced quit loses unsaved edits.
+If the agent removes a finding you decided, the audit’s list keeps your
+decision and note to copy or discard. The notice goes if the finding
+returns, and lasts until you close the window.
+
+If a document leaves the screen while you write in it, keys go nowhere
+until you press Escape or click where to type.
 
 Saving never types into the terminal. **Send answers**, **Plan the
 accepted fixes** and **Tell the agent** each ask before sending a fixed
@@ -241,16 +272,31 @@ Ctrl+Q elsewhere on Linux and ⌘Q on macOS.
 | Zoom in, zoom out, actual size | Ctrl+=, Ctrl+−, Ctrl+0 | ⌘=, ⌘−, ⌘0 |
 | Toggle full screen | F11 where supported | ⌃⌘F |
 
+In a terminal, Alt on Linux and Option on macOS change Enter, Backspace,
+Escape, Delete, Home, End and the arrows. In an agent that supports it,
+Alt+Enter adds a line without submitting. On Linux, Alt with a letter works
+too. On macOS, Option with a letter types a character such as `@` or `é`,
+so shortcuts such as Option+B do not reach the program.
+
+In a Claude conversation, Ctrl+Enter sends your queued messages and draft now
+instead of queueing them. It needs Claude Code 2.1.275 or later. With other
+agents, and in shells and commands, Ctrl+Enter is a plain Enter.
+
 Terminal Ctrl+C still interrupts the process. Right-click a terminal or
 field for its available edits. In a popup menu use the arrow keys or
 type the first letter, then press Enter. Escape returns to the opener.
 F6 moves from a terminal to the controls.
 
-Drag the sidebar’s right edge to resize it between 160 and 360 logical pixels.
-Pull past the minimum to snap to icons. Drag the same edge right to reopen.
+Drag a session up or down the sidebar to move it. A line shows where it will
+land. Escape cancels. Its right-click menu has Move up and Move down.
+
+Drag the sidebar’s right edge to resize it between 220 and 360 logical
+pixels. Pull past the minimum to snap to crumbs. Drag the same edge right to
+reopen.
 Drag the divider beside the work pane to resize that pane independently.
 Each window keeps both preferences across session switches. Below 1100 logical
-pixels the sidebar temporarily shows crumbs only. Below 760 the work pane
+pixels the sidebar temporarily shows crumbs only. Point at a crumb, or reach it
+with Tab, to see its session’s name and status beside it. Below 760 the work pane
 stacks above the agent. Widen the window to restore the previous layout.
 
 Zoom changes text, controls and terminal cells for this window. Other
@@ -336,6 +382,9 @@ by the Rust integration tests. One test waits for the daemon’s 30-second
 client identity grace period to expire. Use `cd desktop && cargo test --locked --lib`
 for a quick check while editing the view.
 
+`make gpui-crash-check` kills a private daemon under a window that has no
+display, and checks that it comes back. It also builds the Wails desktop.
+
 `qrouton-gpui --build` prints its build label and protocol as JSON and opens
 nothing. A plain `cargo build` can print an older commit, because the label is
 set when the client is compiled. `make deb WITH_GPUI=1` and
@@ -351,6 +400,18 @@ Shift+Tab and Enter or Space. The counter reports activations. Try the
 disabled Paste, switch tabs, expand Brief and use the arrow keys to select a
 session. The search frame shows sample content. Try the real editors in
 Find and the switcher with `make gpui-run` from the repository root.
+
+To compare whole screens before and after a change, run this from the
+repository root. It draws them offscreen with sample data, opens no window
+and starts no daemon. It needs a Vulkan driver.
+
+```sh
+make gpui-captures CAPTURES="$PWD/desktop/target/captures/before"
+```
+
+Each picture’s name gives the screen, the window width and the interface
+size if it isn’t 100%. The `@2x` copy is the size the renderer drew.
+A person compares the pictures. No check does.
 
 In the workbench, F6 enters the controls from a terminal. Tab and Shift+Tab
 move between enabled controls. Escape returns to the typing target.
@@ -373,8 +434,8 @@ Use your desktop's display settings to check scaling. On Sway, compare
 `swaymsg output <name> scale 1`, `1.5` and `2` on a test output. On macOS,
 use Displays and Accessibility → Display → Reduce motion. Linux follows
 the desktop portal's reduced-motion setting, with GNOME's animation
-setting as a fallback. Keys change state immediately if neither setting is
-available. macOS checks the workspace preference once per second.
+setting as a fallback. Motion plays if neither setting is available.
+macOS checks the workspace preference once per second.
 Native Mac display scaling and motion still need a graphical Mac.
 
 Keep colors, spacing and text metrics in `theme`. Shared controls in `ui` own

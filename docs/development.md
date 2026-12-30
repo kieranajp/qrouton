@@ -82,7 +82,8 @@ After `make front`, run the smallest check that exercises the change.
   [Prompt evaluations](../eval/README.md) run authenticated CLIs, even
   with `--no-judge`. They are opt-in.
 - For GPUI or a shared protocol change, run `make gpui-check` for Rust
-  tests and a private daemon integration run. For changes to the build
+  tests and a private daemon integration run. For changes to how a window
+  recovers its daemon, run `make gpui-crash-check`. For changes to the build
   split, `make gpui-boundary-check` builds the client and server separately.
 
 Tests never reach your own systemd, shell or daemon. `testenv` puts stand-ins

@@ -831,7 +831,11 @@ impl Settings {
                 .is_some_and(|f| f.new_owner.read(cx).focus.is_focused(window))
         {
             self.add_owner(cx)
-        } else if e.keystroke.key == "enter" && !self.discard && self.enter_machine(window, cx) {
+        } else if e.keystroke.key == "enter"
+            && !e.is_held
+            && !self.discard
+            && self.enter_machine(window, cx)
+        {
         } else if e.keystroke.key == "escape" {
             if self.discard {
                 self.keep_editing(window, cx)
@@ -1088,6 +1092,30 @@ impl Settings {
             _ => (),
         }
         cx.notify()
+    }
+}
+#[cfg(test)]
+impl Settings {
+    pub(crate) fn sample(
+        owner: WeakEntity<Workbench>,
+        rpc: Rpc,
+        page: usize,
+        scale: f32,
+        view: v1::SettingsView,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Self {
+        let main = window.window_handle();
+        let (desk, _) = crate::machines::desk();
+        let mut this = Self::new(owner, main, rpc, desk, PAGES[page], scale, window, cx);
+        this.recovery = Recovery::default();
+        this.form = Some(Form::new(view, cx));
+        this
+    }
+
+    pub(crate) fn sample_machines(&mut self, hosts: &[&str], attempt: Option<Attempt>) {
+        self.machines.hosts = hosts.iter().map(|host| (*host).into()).collect();
+        self.attempt = attempt;
     }
 }
 fn observe(field: &Entity<Input>, scroll: &gpui::ScrollHandle, cx: &mut Context<Settings>) {
