@@ -5,6 +5,7 @@ import (
 	"maps"
 	"slices"
 	"strings"
+	"sync/atomic"
 	"testing"
 
 	"github.com/d2lang/d2/d2target"
@@ -36,6 +37,7 @@ func drawing(t *testing.T, source string) (map[string]d2target.Shape, *d2target.
 
 // A crust added below the box would push it into the arrow d2 routed there.
 func TestRestyleKeepsTheCrustInsideTheOriginalOutline(t *testing.T) {
+	t.Parallel()
 	shapes, made, _ := drawing(t, "a: {width: 120; height: 80}\na -> b\nb -> a\n")
 	box, crust := shapes["a"], shapes["a"+crustSuffix]
 	if box.Height != 75 || crust.Height != 75 || crust.Pos.Y != box.Pos.Y+5 {
@@ -56,6 +58,7 @@ func TestRestyleKeepsTheCrustInsideTheOriginalOutline(t *testing.T) {
 
 // d2 draws every copy's link icon, label and tooltip, so a full copy shows two.
 func TestRestyleLeavesTheCrustBare(t *testing.T) {
+	t.Parallel()
 	shapes, _, _ := drawing(t, `a: Linked {link: https://example.com; tooltip: more; icon: "`+onePixelPNG+`"}`)
 	crust := shapes["a"+crustSuffix]
 	if crust.Label != "" || crust.Link != "" || crust.Tooltip != "" || crust.Icon != nil {
@@ -68,6 +71,7 @@ func TestRestyleLeavesTheCrustBare(t *testing.T) {
 
 // Left alone, d2 draws "Queue\nwaits its turn" as two equal lines.
 func TestRestyleSplitsATwoLineLabel(t *testing.T) {
+	t.Parallel()
 	shapes, _, _ := drawing(t, `q: "Queue\nwaits its turn"`)
 	name, detail := shapes["q"+nameSuffix], shapes["q"+detailSuffix]
 	if name.Label != "Queue" || name.FontSize != 16 || !name.Bold || name.Color != boxName {
@@ -103,6 +107,7 @@ func TestRestyleSplitsATwoLineLabel(t *testing.T) {
 
 // The skill tells authors to write the class without defining it.
 func TestRestyleTurnsAnUndefinedAccentOrange(t *testing.T) {
+	t.Parallel()
 	shapes, made, _ := drawing(t, `a: "One\ntwo" {class: accent; link: https://example.com}
 b: {class: accent; inner}
 c: {shape: person; class: accent}
@@ -130,6 +135,7 @@ a -> b: {class: accent}
 
 // Author styles win over the boards.
 func TestRestyleKeepsAnExplicitFillAndTextColour(t *testing.T) {
+	t.Parallel()
 	shapes, made, _ := drawing(t, `classes: {own: {style: {fill: "#102030"; font-color: "#abcdef"}}}
 a: "One\ntwo" {class: [own; accent]; style: {stroke: "#ff0000"; border-radius: 9; font-size: 24}}
 b: {style.fill: transparent}
@@ -161,6 +167,7 @@ a -> b: go {style: {stroke: "#00ff00"; font-color: "#fedcba"; font-size: 20}}
 
 // Pale text on a pale fill is unreadable, and older documents have those fills.
 func TestRestyleDarkensTextOnALightFill(t *testing.T) {
+	t.Parallel()
 	shapes, _, _ := drawing(t, `green: {style.fill: "#a6da95"}
 named: "One\ntwo" {style.fill: Pink}
 gradient: {style.fill: "linear-gradient(#8aadf4, #a6da95)"}
@@ -185,47 +192,55 @@ table: {shape: sql_table; a: int; style.stroke: "#eeeeee"}
 // d2 sizes boxes in the fonts it is given. A label measured in one face and
 // drawn in another runs over the edge.
 func TestRestyleFitsEveryLabelInItsBox(t *testing.T) {
-	seen := 0
-	for _, name := range slices.Sorted(maps.Keys(corpus())) {
-		source := corpus()[name]
-		if strings.Contains(source, "|md") {
-			continue
-		}
-		_, made, measure := drawing(t, source+"\nwide: \"MMMMWWWW\\nmmmmmmmmmmwwww\"\n")
-		boxes := make(map[string]d2target.Shape)
-		for _, shape := range made.Shapes {
-			boxes[shape.ID] = shape
-		}
-		for _, shape := range made.Shapes {
-			if shape.Label == "" || shape.Language != "" || shape.Class.Fields != nil ||
-				label.FromString(shape.LabelPosition).IsOutside() || label.FromString(shape.LabelPosition).IsBorder() {
+	t.Parallel()
+	var seen atomic.Int64
+	c := corpus()
+	t.Run("corpus", func(t *testing.T) {
+		for _, name := range slices.Sorted(maps.Keys(c)) {
+			source := c[name]
+			if strings.Contains(source, "|md") {
 				continue
 			}
-			text := shape.Text
-			measure.text(&text)
-			box := shape
-			if owner, found := boxes[strings.TrimSuffix(strings.TrimSuffix(shape.ID, nameSuffix), detailSuffix)]; found {
-				box = owner
-			}
-			if text.LabelWidth > box.Width || text.LabelHeight > box.Height {
-				t.Errorf("%s: %q is %dx%d in a %dx%d box", name, shape.Label,
-					text.LabelWidth, text.LabelHeight, box.Width, box.Height)
-			}
-			// The lines lifted off a box are placed by hand, so check where they landed.
-			if shape.Pos.X < box.Pos.X || shape.Pos.X+shape.Width > box.Pos.X+box.Width ||
-				shape.Pos.Y < box.Pos.Y || shape.Pos.Y+shape.Height > box.Pos.Y+box.Height {
-				t.Errorf("%s: %q lies outside its box", name, shape.Label)
-			}
-			seen++
+			t.Run(name, func(t *testing.T) {
+				t.Parallel()
+				_, made, measure := drawing(t, source+"\nwide: \"MMMMWWWW\\nmmmmmmmmmmwwww\"\n")
+				boxes := make(map[string]d2target.Shape)
+				for _, shape := range made.Shapes {
+					boxes[shape.ID] = shape
+				}
+				for _, shape := range made.Shapes {
+					if shape.Label == "" || shape.Language != "" || shape.Class.Fields != nil ||
+						label.FromString(shape.LabelPosition).IsOutside() || label.FromString(shape.LabelPosition).IsBorder() {
+						continue
+					}
+					text := shape.Text
+					measure.text(&text)
+					box := shape
+					if owner, found := boxes[strings.TrimSuffix(strings.TrimSuffix(shape.ID, nameSuffix), detailSuffix)]; found {
+						box = owner
+					}
+					if text.LabelWidth > box.Width || text.LabelHeight > box.Height {
+						t.Errorf("%s: %q is %dx%d in a %dx%d box", name, shape.Label,
+							text.LabelWidth, text.LabelHeight, box.Width, box.Height)
+					}
+					// The lines lifted off a box are placed by hand, so check where they landed.
+					if shape.Pos.X < box.Pos.X || shape.Pos.X+shape.Width > box.Pos.X+box.Width ||
+						shape.Pos.Y < box.Pos.Y || shape.Pos.Y+shape.Height > box.Pos.Y+box.Height {
+						t.Errorf("%s: %q lies outside its box", name, shape.Label)
+					}
+					seen.Add(1)
+				}
+			})
 		}
-	}
-	if seen < 40 {
-		t.Errorf("only %d labels were checked", seen)
+	})
+	if got := seen.Load(); got < 40 {
+		t.Errorf("only %d labels were checked", got)
 	}
 }
 
 // Actors with a note or a span under them have children, as containers do.
 func TestRestyleDrawsActorsAsBoxesAndTheRestFlat(t *testing.T) {
+	t.Parallel()
 	shapes, _, _ := drawing(t, `shape: sequence_diagram
 a -> b: hello
 a."a note"
@@ -260,6 +275,7 @@ b.span -> a: back
 
 // d2 paints a class header and its field names from one field.
 func TestRestyleDarkensHeadersAndPicksDarkCode(t *testing.T) {
+	t.Parallel()
 	svg := rendered(t, renderer(t, 0), "p: {shape: class; +x: int}\nc: |go\n  a := 1\n|\n")
 	if !strings.Contains(svg, `fill="`+boxDetail+`" class="class_header"`) &&
 		!strings.Contains(svg, `class="class_header" fill="`+boxDetail+`"`) {
@@ -279,6 +295,7 @@ func TestRestyleDarkensHeadersAndPicksDarkCode(t *testing.T) {
 
 // d2 writes a formula in its box's outline colour, which matches the box.
 func TestRestyleKeepsAFormulaReadableInABox(t *testing.T) {
+	t.Parallel()
 	shapes, _, _ := drawing(t, `square: |latex x^2 | {shape: square}
 lid: |latex x^2 | {shape: cylinder}
 deep: |latex x^2 | {shape: square; style.3d: true}
@@ -301,6 +318,7 @@ own: |latex x^2 | {shape: circle; style.stroke: "#ff0000"}
 
 // Wider gaps or a smaller scale shrink the text in a pane or on a slide.
 func TestRestyleKeepsTheAgreedSpacingAndScale(t *testing.T) {
+	t.Parallel()
 	shapes, made, _ := drawing(t, "a\nb\nbox: Container {c}\nc1 -> c2: a long label\n")
 	a, b := shapes["a"], shapes["b"]
 	if gap := b.Pos.X - a.Pos.X - a.Width; gap != nodeGap || nodeGap != 40 {
@@ -331,6 +349,7 @@ func TestRestyleKeepsTheAgreedSpacingAndScale(t *testing.T) {
 // d2 counts each part of a joined emoji, which cuts a hole in the line around a
 // label, and it allows a lone one less than the font needs.
 func TestRestyleGivesWideCharactersTheRoomTheyTake(t *testing.T) {
+	t.Parallel()
 	_, _, measure := drawing(t, "a")
 	wide := func(text string) int {
 		return measure.size(d2target.MText{Text: text, FontSize: 16}, false).Width

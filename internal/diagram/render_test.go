@@ -34,6 +34,7 @@ func rendered(t *testing.T, r *Renderer, source string) string {
 // Geometry is not a contract — d2's native layout ports move nodes and reroute
 // edges between releases — so the SVG is asserted on by palette, not by bytes.
 func TestRenderPaintsTheDiagramInThePalette(t *testing.T) {
+	t.Parallel()
 	svg := rendered(t, renderer(t, 0), "a -> b: edge\nc: {shape: cylinder}\nd: {shape: diamond}\ng: {inner}\n")
 
 	for name, colour := range map[string]string{
@@ -62,6 +63,7 @@ func TestRenderPaintsTheDiagramInThePalette(t *testing.T) {
 }
 
 func TestRenderOmitsTheXMLPrologSoItCanBeInsertedInline(t *testing.T) {
+	t.Parallel()
 	svg := rendered(t, renderer(t, 0), "a -> b\n")
 	if !strings.HasPrefix(svg, "<svg") {
 		t.Errorf("SVG starts with %q", svg[:min(40, len(svg))])
@@ -69,6 +71,7 @@ func TestRenderOmitsTheXMLPrologSoItCanBeInsertedInline(t *testing.T) {
 }
 
 func TestRenderRefusesWhatTheWebviewWouldTrust(t *testing.T) {
+	t.Parallel()
 	cases := map[string]struct {
 		source string
 		want   error
@@ -87,9 +90,10 @@ func TestRenderRefusesWhatTheWebviewWouldTrust(t *testing.T) {
 		},
 	}
 
-	r := renderer(t, 0)
 	for name, tc := range cases {
 		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			r := renderer(t, 0)
 			out := r.Render(context.Background(), Fence{Line: 1, Source: tc.source})
 			if !errors.Is(out.Err, tc.want) {
 				t.Fatalf("err = %v, want %v", out.Err, tc.want)
@@ -102,6 +106,7 @@ func TestRenderRefusesWhatTheWebviewWouldTrust(t *testing.T) {
 }
 
 func TestRenderAllowsAnHTTPLinkAndTheEmbeddedFontDataURIs(t *testing.T) {
+	t.Parallel()
 	svg := rendered(t, renderer(t, 0), "a: {link: https://example.com}\n")
 	if !strings.Contains(svg, "data:application/font-woff") {
 		t.Error("the embedded font is gone, so the guard is rejecting d2's own data URIs")
@@ -111,6 +116,7 @@ func TestRenderAllowsAnHTTPLinkAndTheEmbeddedFontDataURIs(t *testing.T) {
 // d2 numbers a parse error from the top of the fence; the page needs a document
 // line, or the message points at whatever happens to sit near the top of the file.
 func TestSyntaxErrorsNameADocumentLine(t *testing.T) {
+	t.Parallel()
 	out := renderer(t, 0).Render(context.Background(), Fence{Line: 40, Source: "a -> b\nc: {\n"})
 	if out.Err == nil {
 		t.Fatal("bad d2 compiled")
@@ -121,6 +127,7 @@ func TestSyntaxErrorsNameADocumentLine(t *testing.T) {
 }
 
 func TestACacheHitDoesNotRenderAgain(t *testing.T) {
+	t.Parallel()
 	r := renderer(t, 0)
 	source := "cached -> twice\n"
 
@@ -142,6 +149,7 @@ func TestACacheHitDoesNotRenderAgain(t *testing.T) {
 }
 
 func TestCachedAnswersWithoutJoiningTheQueue(t *testing.T) {
+	t.Parallel()
 	r := renderer(t, 0)
 	source := "probe -> me\n"
 	if _, ok := r.Cached(source); ok {
@@ -162,6 +170,7 @@ func TestCachedAnswersWithoutJoiningTheQueue(t *testing.T) {
 }
 
 func TestTheCacheEvictsOldestFirst(t *testing.T) {
+	t.Parallel()
 	c := newCache(2)
 	c.put("a", outcome{svg: "1"})
 	c.put("b", outcome{svg: "2"})
@@ -177,6 +186,7 @@ func TestTheCacheEvictsOldestFirst(t *testing.T) {
 }
 
 func TestARenderThatOverrunsItsBudgetFails(t *testing.T) {
+	t.Parallel()
 	out := renderer(t, time.Nanosecond).Render(context.Background(), Fence{Line: 1, Source: "a -> b\n"})
 	if !errors.Is(out.Err, ErrTimedOut) {
 		t.Fatalf("err = %v, want %v", out.Err, ErrTimedOut)
@@ -196,6 +206,7 @@ func TestARenderThatOverrunsItsBudgetFails(t *testing.T) {
 
 // The daemon holds every live session, so one bad label must not end it.
 func TestAPanicWhileDrawingFailsOnlyThatDiagram(t *testing.T) {
+	t.Parallel()
 	out := contain(7, func() Result { panic("index out of range") })
 	if !errors.Is(out.Err, ErrPanicked) || out.Line != 7 || out.SVG != "" {
 		t.Fatalf("result = %+v, want %v on line 7", out, ErrPanicked)
@@ -208,6 +219,7 @@ func TestAPanicWhileDrawingFailsOnlyThatDiagram(t *testing.T) {
 // The goroutine a timeout abandons keeps measuring against the ruler it was
 // handed, so the diagram after it has to be given a fresh one.
 func TestATimeoutDoesNotPoisonTheNextDiagram(t *testing.T) {
+	t.Parallel()
 	w := &worker{cache: newCache(cacheEntries), timeout: time.Nanosecond}
 
 	first := w.one(job{ctx: context.Background(), fence: Fence{Line: 1, Source: "a -> b\n"}})
@@ -228,6 +240,7 @@ func TestATimeoutDoesNotPoisonTheNextDiagram(t *testing.T) {
 // ELK is EPL-2.0 and goja is a JavaScript interpreter. Neither may reach the
 // binary through a d2 import added later.
 func TestTheDependencyTreeStaysClean(t *testing.T) {
+	t.Parallel()
 	out, err := exec.Command("go", "list", "-deps", "github.com/kieranajp/qrouton/...").CombinedOutput()
 	if err != nil {
 		t.Fatalf("go list: %v\n%s", err, out)
@@ -279,6 +292,7 @@ func fortyNodes() string {
 // Close closes nothing a Render can be parked on a send to, so a quit that
 // races a mount cannot panic on a closed channel.
 func TestCloseDoesNotRaceARenderInFlight(t *testing.T) {
+	t.Parallel()
 	r := New(0)
 	var pending sync.WaitGroup
 	for range 8 {

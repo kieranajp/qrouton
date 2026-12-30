@@ -66,6 +66,7 @@ func acquire(t *testing.T, s *terminalService, ctx context.Context, id string, t
 // Taking the conversation twice must not revive the first grant. The
 // independently driven shell keeps taking input throughout.
 func TestControlFencesAnEarlierGrantEvenFromTheCurrentDriver(t *testing.T) {
+	t.Parallel()
 	s, id, tab := serveTerminals(t, "/bin/cat")
 	a, stream := observer(t, s.hub)
 	b, _ := observer(t, s.hub)
@@ -145,6 +146,7 @@ func TestControlFencesAnEarlierGrantEvenFromTheCurrentDriver(t *testing.T) {
 }
 
 func TestExitAndWrappedReplayOnlyReachObservers(t *testing.T) {
+	t.Parallel()
 	s, _, id := serveTerminals(t, "/bin/sh", "-c", "head -c 300000 /dev/zero; exit 7")
 	a, stream := observer(t, s.hub)
 	b, detached := observer(t, s.hub)
@@ -208,6 +210,7 @@ exited:
 }
 
 func TestGraceExpiryReleasesOnlyWhatTheDroppedDriverStillOwns(t *testing.T) {
+	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
 		h := NewHub()
 		_, a := observer(t, h)
@@ -236,6 +239,7 @@ func TestGraceExpiryReleasesOnlyWhatTheDroppedDriverStillOwns(t *testing.T) {
 }
 
 func TestAStreamLostWhileSizingCannotLeaveTheOldDriverInControl(t *testing.T) {
+	t.Parallel()
 	h := NewHub()
 	_, a := observer(t, h)
 	_, b := observer(t, h)
@@ -304,6 +308,7 @@ func within(t *testing.T, what string, call func() error) {
 // Catches a takeover, release, detach or resize that waits for input the old
 // driver has stuck in the PTY, and queued input that outlives its grant.
 func TestControlMovesWhileAWriteIsBlocked(t *testing.T) {
+	t.Parallel()
 	s, _, tab := serveTerminals(t, "/bin/sh", "-c", deaf)
 	a, stream := observer(t, s.hub)
 	b, _ := observer(t, s.hub)
@@ -351,6 +356,7 @@ func TestControlMovesWhileAWriteIsBlocked(t *testing.T) {
 // Catches a server that cannot stop while a terminal has input nobody reads:
 // it waits for every handler, and the PTY only goes once the server has.
 func TestABlockedWriteEndsWithItsCaller(t *testing.T) {
+	t.Parallel()
 	s, _, tab := serveTerminals(t, "/bin/sh", "-c", deaf)
 	ctx, sub := observer(t, s.hub)
 	if _, err := s.Attach(ctx, &qroutonv1.AttachRequest{TerminalId: tab}); err != nil {
@@ -395,6 +401,7 @@ func saysControl(t *testing.T, who string, got *qroutonv1.TerminalControl, gener
 // Catches a window not told of a takeover's or a resize's size, or told it with
 // the wrong grant.
 func TestASizeIsAnnouncedToEveryWindow(t *testing.T) {
+	t.Parallel()
 	const repaints = `trap 'stty size' WINCH; stty -echo; echo ready; while :; do sleep 0.01; done`
 	s, _, tab := serveTerminals(t, "/bin/sh", "-c", repaints)
 	a, first := observer(t, s.hub)
@@ -448,6 +455,7 @@ func TestASizeIsAnnouncedToEveryWindow(t *testing.T) {
 // Catches a size announced after the PTY already has it, and a failed takeover
 // that leaves windows believing it happened.
 func TestASizeIsAnnouncedBeforeItIsAppliedAndTakenBackOnFailure(t *testing.T) {
+	t.Parallel()
 	h := NewHub()
 	_, a := observer(t, h)
 	_, b := observer(t, h)
@@ -481,6 +489,7 @@ func TestASizeIsAnnouncedBeforeItIsAppliedAndTakenBackOnFailure(t *testing.T) {
 
 // Catches a daemon that keeps a terminal's modes but never tells a window that attaches later.
 func TestModesReachAFreshAttach(t *testing.T) {
+	t.Parallel()
 	script := `printf '\033[?1h\033[?2004h\033[?1l'; head -c 307200 /dev/zero | tr '\0' x; printf done; exec cat`
 	s, _, tab := serveTerminals(t, "/bin/sh", "-c", script)
 	a, _ := observer(t, s.hub)

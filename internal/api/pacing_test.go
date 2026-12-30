@@ -3,6 +3,7 @@ package api
 import (
 	"bytes"
 	"context"
+	"fmt"
 	"math/rand/v2"
 	"sync"
 	"testing"
@@ -462,70 +463,81 @@ func TestPacingAsksAgainWhenCatchingUpReachesTheEventLimit(t *testing.T) {
 // Catches a stall only the five-second ask would end, for writes of any size
 // and a page that draws at any moment. No time passes, so no such ask comes.
 func TestPacingNeverNeedsTheFiveSecondAsk(t *testing.T) {
+	t.Parallel()
 	for _, largest := range []int{16, 600, 1200, 32 << 10} {
-		for seed := range uint64(40) {
-			h, r, d := paced(t)
-			source := rand.New(rand.NewPCG(seed, uint64(largest)))
-			var acked uint64
-			asked := 0
-			// Drawing one event at a time lets acks land part-way through a queue.
-			draw := func() {
-				for keep := source.IntN(len(d.sub.queue) + 1); len(d.sub.queue) > keep; {
-					d.step(r)
-					if d.asked > asked || d.next-acked >= terminalAckBytes {
-						asked, acked = d.asked, d.next
-						ackTo(t, h, d.sub.client, acked)
+		t.Run(fmt.Sprintf("max_%d", largest), func(t *testing.T) {
+			t.Parallel()
+			for seed := range uint64(40) {
+				h, r, d := paced(t)
+				source := rand.New(rand.NewPCG(seed, uint64(largest)))
+				var acked uint64
+				asked := 0
+				// Drawing one event at a time lets acks land part-way through a queue.
+				draw := func() {
+					for keep := source.IntN(len(d.sub.queue) + 1); len(d.sub.queue) > keep; {
+						d.step(r)
+						if d.asked > asked || d.next-acked >= terminalAckBytes {
+							asked, acked = d.asked, d.next
+							ackTo(t, h, d.sub.client, acked)
+						}
 					}
 				}
-			}
-			for i := 0; i < 4000 && len(r.all) < 2<<20; i++ {
-				r.write(bytes.Repeat([]byte{byte(i)}, 1+source.IntN([]int{largest, 1}[i>>9&1])))
-				if source.IntN(200) == 0 {
-					draw()
+				for i := 0; i < 4000 && len(r.all) < 2<<20; i++ {
+					r.write(bytes.Repeat([]byte{byte(i)}, 1+source.IntN([]int{largest, 1}[i>>9&1])))
+					if source.IntN(200) == 0 {
+						draw()
+					}
+				}
+				r.finish(3)
+				for idle := 0; d.exit == nil && idle < 50; idle++ {
+					if draw(); len(d.sub.queue) > 0 {
+						idle = 0
+					}
+				}
+				if d.exit == nil {
+					t.Fatalf("writes up to %d, seed %d: stalled at %d of %d with %d events undrawn", largest, seed, d.next, len(r.all), len(d.sub.attached[reelID].inFlight))
 				}
 			}
-			r.finish(3)
-			for idle := 0; d.exit == nil && idle < 50; idle++ {
-				if draw(); len(d.sub.queue) > 0 {
-					idle = 0
-				}
-			}
-			if d.exit == nil {
-				t.Fatalf("writes up to %d, seed %d: stalled at %d of %d with %d events undrawn", largest, seed, d.next, len(r.all), len(d.sub.attached[reelID].inFlight))
-			}
-		}
+		})
 	}
 }
 
 // Catches a stall, gap, repeat or early exit in any interleaving of a writer and
 // a client whose acks run concurrently with it.
 func TestPacingDeliversEveryByteOrSaysItJumped(t *testing.T) {
-	for seed := range uint64(20) {
-		h, r, d := paced(t)
-		source := rand.New(rand.NewPCG(seed, 1))
-		sizes := make([]int, 300)
-		for i := range sizes {
-			sizes[i] = 1 + source.IntN(32<<10)
-		}
-		go func() {
-			for i, size := range sizes {
-				r.write(bytes.Repeat([]byte{byte(i)}, size))
+	t.Parallel()
+	for chunk := range uint64(4) {
+		start := chunk * 5
+		t.Run(fmt.Sprintf("seeds_%d_%d", start, start+4), func(t *testing.T) {
+			t.Parallel()
+			for seed := start; seed < start+5; seed++ {
+				h, r, d := paced(t)
+				source := rand.New(rand.NewPCG(seed, 1))
+				sizes := make([]int, 300)
+				for i := range sizes {
+					sizes[i] = 1 + source.IntN(32<<10)
+				}
+				go func() {
+					for i, size := range sizes {
+						r.write(bytes.Repeat([]byte{byte(i)}, size))
+					}
+					r.finish(3)
+				}()
+				ctx, cancel := context.WithTimeout(t.Context(), 20*time.Second)
+				var acked uint64
+				for d.exit == nil {
+					d.drain(r)
+					if d.next-acked >= terminalAckBytes {
+						acked = d.next
+						ackTo(t, h, d.sub.client, acked)
+					}
+					if ctx.Err() != nil {
+						t.Fatalf("seed %d stalled at %d", seed, d.next)
+					}
+				}
+				cancel()
 			}
-			r.finish(3)
-		}()
-		ctx, cancel := context.WithTimeout(t.Context(), 20*time.Second)
-		var acked uint64
-		for d.exit == nil {
-			d.drain(r)
-			if d.next-acked >= terminalAckBytes {
-				acked = d.next
-				ackTo(t, h, d.sub.client, acked)
-			}
-			if ctx.Err() != nil {
-				t.Fatalf("seed %d stalled at %d", seed, d.next)
-			}
-		}
-		cancel()
+		})
 	}
 }
 

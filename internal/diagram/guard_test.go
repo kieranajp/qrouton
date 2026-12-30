@@ -227,6 +227,7 @@ a -> b
 // <img> put through that hole leaves the SVG subtree when the page assigns
 // innerHTML, and its onerror runs.
 func TestAClassValueThatBreaksOutOfItsAttributeIsRefused(t *testing.T) {
+	t.Parallel()
 	cases := map[string]struct {
 		source string
 		want   error
@@ -241,9 +242,10 @@ func TestAClassValueThatBreaksOutOfItsAttributeIsRefused(t *testing.T) {
 		},
 	}
 
-	r := renderer(t, 0)
 	for name, tc := range cases {
 		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			r := renderer(t, 0)
 			out := r.Render(context.Background(), Fence{Line: 1, Source: tc.source})
 			if !errors.Is(out.Err, tc.want) {
 				t.Fatalf("err = %v, want %v", out.Err, tc.want)
@@ -258,9 +260,11 @@ func TestAClassValueThatBreaksOutOfItsAttributeIsRefused(t *testing.T) {
 // Every feature above must survive the guard: a legitimate diagram refused is
 // worse than the pattern matching this replaced.
 func TestTheGuardPassesEveryFeatureD2Draws(t *testing.T) {
-	r := renderer(t, 0)
+	t.Parallel()
 	for name, source := range corpus() {
 		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			r := renderer(t, 0)
 			out := r.Render(context.Background(), Fence{Line: 1, Source: source})
 			if out.Err != nil {
 				t.Fatalf("refused: %v", out.Err)
@@ -273,6 +277,7 @@ func TestTheGuardPassesEveryFeatureD2Draws(t *testing.T) {
 }
 
 func TestGuardReadsAnHrefTheWayABrowserWould(t *testing.T) {
+	t.Parallel()
 	cases := map[string]struct {
 		svg  string
 		want error
@@ -291,6 +296,7 @@ func TestGuardReadsAnHrefTheWayABrowserWould(t *testing.T) {
 
 	for name, tc := range cases {
 		t.Run(name, func(t *testing.T) {
+			t.Parallel()
 			if got := guard(tc.svg); !errors.Is(got, tc.want) {
 				t.Fatalf("guard() = %v, want %v", got, tc.want)
 			}
@@ -299,6 +305,7 @@ func TestGuardReadsAnHrefTheWayABrowserWould(t *testing.T) {
 }
 
 func TestGuardRefusesWhatIsNotOnTheLists(t *testing.T) {
+	t.Parallel()
 	cases := map[string]struct {
 		svg  string
 		want error
@@ -321,6 +328,7 @@ func TestGuardRefusesWhatIsNotOnTheLists(t *testing.T) {
 
 	for name, tc := range cases {
 		t.Run(name, func(t *testing.T) {
+			t.Parallel()
 			if got := guard(tc.svg); !errors.Is(got, tc.want) {
 				t.Fatalf("guard() = %v, want %v", got, tc.want)
 			}
@@ -331,6 +339,7 @@ func TestGuardRefusesWhatIsNotOnTheLists(t *testing.T) {
 // If author text ever reached the stylesheet, an unescaped class value would be
 // a CSS injection as well as a markup one.
 func TestNoAuthorTextReachesTheStyleBlock(t *testing.T) {
+	t.Parallel()
 	const planted = "dredgeme"
 	svg := rendered(t, renderer(t, 0), "y: {class: "+planted+"}\n")
 	if !strings.Contains(svg, planted) {

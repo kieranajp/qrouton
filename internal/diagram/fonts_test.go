@@ -11,6 +11,7 @@ import (
 // The daemon builds without desktop/, so it cannot embed that copy. A change to
 // one alone would measure labels in letters the client does not draw.
 func TestFontsMatchTheDesktops(t *testing.T) {
+	t.Parallel()
 	files, err := fs.ReadDir(fontFiles, "fonts")
 	if err != nil {
 		t.Fatal(err)

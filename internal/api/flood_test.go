@@ -295,6 +295,7 @@ func serveFlood(t *testing.T, script string) (hub *Hub, path, conversation, tab 
 // Catches a flood that buries the conversation behind itself on a page slower
 // than the terminal: bytes piling up in the client, or an echo that waits.
 func TestAFloodedTerminalStaysWithinItsWindow(t *testing.T) {
+	t.Parallel()
 	hub, path, conversation, tab := serveFlood(t, `read go; yes & sleep 1; kill $!; wait $! 2>/dev/null; `+finite(4_000_000))
 	v := openViewer(t, path, true, drawRate)
 	agent, shell := v.drive(conversation), v.drive(tab)
@@ -326,6 +327,7 @@ func TestAFloodedTerminalStaysWithinItsWindow(t *testing.T) {
 // Catches one viewer that has stopped drawing holding up the process, or
 // another viewer, or never catching up once it draws again.
 func TestPacingLetsAStoppedViewerHoldUpNobody(t *testing.T) {
+	t.Parallel()
 	_, path, _, tab := serveFlood(t, "read go; "+finite(4_000_000))
 	stopped, other := openViewer(t, path, true, 0), openViewer(t, path, true, 0)
 	shell := stopped.drive(tab)
@@ -351,6 +353,7 @@ func TestPacingLetsAStoppedViewerHoldUpNobody(t *testing.T) {
 // Catches an older client, which never acks, losing its stream or its last
 // lines to a flood it reads more slowly than the terminal writes.
 func TestPacingKeepsASlowReaderThatNeverAcksOnItsStream(t *testing.T) {
+	t.Parallel()
 	hub, path, _, tab := serveFlood(t, "read go; "+finite(6_000_000))
 	v := openViewer(t, path, false, 0)
 	shell := v.drive(tab)

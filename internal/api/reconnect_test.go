@@ -104,6 +104,7 @@ func (v *view) at(t *testing.T) string {
 // Catches a client whose place is forgotten with its stream, so a call made
 // while it reconnects lands on the dashboard and a session it opens is lost.
 func TestAReconnectingClientKeepsItsPlace(t *testing.T) {
+	t.Parallel()
 	p := viewWorkbench(t, config.Config{}, "otter", "eel")
 	host, v := openView(t, p, "", true), openView(t, p, "", false)
 	v.show(t, "otter")
@@ -138,6 +139,7 @@ func TestAReconnectingClientKeepsItsPlace(t *testing.T) {
 // Catches a sign-in that opens its tab, fails because the client is between
 // streams, and opens a second when the user tries again.
 func TestASignInBetweenStreamsOpensOneSelectedTab(t *testing.T) {
+	t.Parallel()
 	p := viewWorkbench(t, config.Config{}, "otter")
 	v := openView(t, p, "", false)
 	v.show(t, "otter")
@@ -157,6 +159,7 @@ func TestASignInBetweenStreamsOpensOneSelectedTab(t *testing.T) {
 // Catches a view's first zoom jumping to the default scale and on from there,
 // where its page opened at the configured one.
 func TestAViewsFirstZoomStartsFromTheConfiguredScale(t *testing.T) {
+	t.Parallel()
 	p := viewWorkbench(t, config.Config{UIScale: 150})
 	openView(t, p, "", true)
 	v := openView(t, p, "", false)
@@ -169,6 +172,7 @@ func TestAViewsFirstZoomStartsFromTheConfiguredScale(t *testing.T) {
 // Catches host launches navigating nobody once the window that followed them
 // has gone, or a short break costing that window its place.
 func TestFollowingTheHostOutlivesABreakAndPassesOnAtExpiry(t *testing.T) {
+	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
 		h := NewHub()
 		r := NewRemote(h)
@@ -204,6 +208,7 @@ func TestFollowingTheHostOutlivesABreakAndPassesOnAtExpiry(t *testing.T) {
 // Catches a window that takes over following while the host still counts the
 // departed window's session as its own: unloading that one would empty it.
 func TestAWindowThatTakesOverTheHostKeepsItsOwnSession(t *testing.T) {
+	t.Parallel()
 	p := viewWorkbench(t, config.Config{}, "otter", "eel")
 	leaving, next := openView(t, p, "", true), openView(t, p, "", true)
 	leaving.show(t, "otter")
@@ -226,6 +231,7 @@ func TestAWindowThatTakesOverTheHostKeepsItsOwnSession(t *testing.T) {
 // Catches a window that comes back to find nobody following the host being
 // moved to the host's session instead of keeping its own.
 func TestAWindowThatReturnsToFollowKeepsItsOwnSession(t *testing.T) {
+	t.Parallel()
 	p := viewWorkbench(t, config.Config{}, "otter", "eel")
 	leaving, next := openView(t, p, "", true), openView(t, p, "", true)
 	leaving.show(t, "otter")
@@ -244,6 +250,7 @@ func TestAWindowThatReturnsToFollowKeepsItsOwnSession(t *testing.T) {
 // Catches a focus check that outlives the core it asks for, or one that
 // returns while it still waits on another client.
 func TestAFocusCheckEndsWithItsContextAndLeavesNothingWaiting(t *testing.T) {
+	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
 		h := NewHub()
 		r := NewRemote(h)
@@ -285,6 +292,7 @@ func TestAFocusCheckEndsWithItsContextAndLeavesNothingWaiting(t *testing.T) {
 // Catches the page's own choice of tab hiding every later choice the agent
 // makes, and a tab closing elsewhere passing for a choice.
 func TestTheNewestTabChoiceWinsWhoeverMadeIt(t *testing.T) {
+	t.Parallel()
 	h := NewHub()
 	id := h.add(client{})
 	ctx := metadata.NewIncomingContext(t.Context(), metadata.Pairs(ClientHeader, id))
