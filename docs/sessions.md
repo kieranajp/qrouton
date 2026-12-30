@@ -186,6 +186,12 @@ qrouton stops, because servers block an address that keeps failing.
 you after every drop. The card also leads to another machine or back to this
 one. qrouton never goes back by itself.
 
+What you type as the connection drops may be lost. The window says so, and
+never sends it again. If the host stops answering, the card can take about 20
+seconds to appear.
+
+GPUI has not yet run against another machine from macOS.
+
 A window on another machine has no **Show files**, **Open config.json**,
 folder chooser or Linear set-up, because they would act on this computer.
 Copy a file’s path to use it on the host. A link to `localhost` copies the
