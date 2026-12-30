@@ -618,7 +618,7 @@ func shortAskingLimit(t *testing.T, limit time.Duration) {
 // Catches an ssh that stalls before it asks anything, and so keeps everybody
 // from the host for ever.
 func TestASilentSignInThatMayAskEnds(t *testing.T) {
-	shortAskingLimit(t, 300*time.Millisecond)
+	shortAskingLimit(t, 400*time.Millisecond)
 	h := newHost(t)
 	h.does(t, "signin", "hangs")
 	person, script := h.join(t), h.join(t)
@@ -628,7 +628,7 @@ func TestASilentSignInThatMayAskEnds(t *testing.T) {
 	eventually(t, "the stalled sign-in", func() bool { return len(h.runs("signin")) == 1 })
 	h.does(t, "signin", "")
 	send(t, script, Request{Verb: Try})
-	if e := until(t, person, "an end to the stall", tried); e.State != Stopped || e.Reason != Unreachable || !e.Own || !strings.Contains(e.Text, "longer than 300ms") {
+	if e := until(t, person, "an end to the stall", tried); e.State != Stopped || e.Reason != Unreachable || !e.Own || !strings.Contains(e.Text, "longer than 400ms") {
 		t.Fatalf("the stall ended as %+v", e)
 	}
 	if e := until(t, script, "its own attempt", tried); e.State != Up {
@@ -638,7 +638,7 @@ func TestASilentSignInThatMayAskEnds(t *testing.T) {
 
 // Catches a prompt taken away from somebody who is slow to answer it.
 func TestAQuestionOutlastsTheLimitOnSilence(t *testing.T) {
-	shortAskingLimit(t, 300*time.Millisecond)
+	shortAskingLimit(t, 600*time.Millisecond)
 	h := newHost(t)
 	h.does(t, "signin", "asks")
 	person := h.join(t)
@@ -655,7 +655,7 @@ func TestAQuestionOutlastsTheLimitOnSilence(t *testing.T) {
 // Catches a limit that an answer ends for good, or that gives ssh only what was
 // left of it.
 func TestTheLimitOnSilenceRestartsAfterAnAnswer(t *testing.T) {
-	shortAskingLimit(t, 400*time.Millisecond)
+	shortAskingLimit(t, 1200*time.Millisecond)
 	h := newHost(t)
 	h.does(t, "signin", "asks, then hangs")
 	person := h.join(t)

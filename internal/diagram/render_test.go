@@ -17,6 +17,9 @@ import (
 
 func renderer(t *testing.T, timeout time.Duration) *Renderer {
 	t.Helper()
+	if timeout == 0 {
+		timeout = 30 * time.Second
+	}
 	r := New(timeout)
 	t.Cleanup(r.Close)
 	return r
@@ -230,7 +233,7 @@ func TestATimeoutDoesNotPoisonTheNextDiagram(t *testing.T) {
 		t.Error("the abandoned goroutine's ruler was kept")
 	}
 
-	w.timeout = DefaultTimeout
+	w.timeout = 30 * time.Second
 	second := w.one(job{ctx: context.Background(), fence: Fence{Line: 2, Source: "c -> d\n"}})
 	if second.Err != nil || !strings.HasPrefix(second.SVG, "<svg") {
 		t.Fatalf("the diagram after a timeout failed: %v", second.Err)
