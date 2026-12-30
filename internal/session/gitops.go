@@ -9,6 +9,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -258,11 +259,14 @@ func addWorktree(ctx context.Context, mirror, path, branch, startRef string) err
 }
 
 // gitWorktreeAdd records relative paths both ways, so a session root that moves
-// or is read on another machine keeps its checkouts.
+// or is read on another machine keeps its checkouts. A git before 2.48 cannot, and
+// rejects the flag before doing anything, so its checkouts work only where they are.
 func gitWorktreeAdd(ctx context.Context, mirror string, args ...string) error {
-	err := git(ctx, append([]string{dirFlag, mirror, worktreeCmd, worktreeAdd, relativePathsFlag}, args...)...)
-	if err != nil && strings.Contains(err.Error(), unknownRelativePaths) {
-		return fmt.Errorf("%w: %w", ErrGitTooOld, err)
+	add := []string{dirFlag, mirror, worktreeCmd, worktreeAdd}
+	err := git(ctx, slices.Concat(add, []string{relativePathsFlag}, args)...)
+	var exit *exec.ExitError
+	if errors.As(err, &exit) && exit.ExitCode() == gitUsageExit {
+		return git(ctx, slices.Concat(add, args)...)
 	}
 	return err
 }

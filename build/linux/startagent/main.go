@@ -1,6 +1,5 @@
-// Command startagent has the running daemon start an agent, as a window over SSH
-// would, so that a check can see what the agent was given. Its argument is the
-// session's folder, which it makes.
+// Command startagent drives the running daemon as a window would, for the checks
+// in build/linux.
 package main
 
 import (
@@ -16,17 +15,38 @@ import (
 	"github.com/kieranajp/qrouton/internal/core"
 	"github.com/kieranajp/qrouton/internal/session"
 	"github.com/kieranajp/qrouton/internal/workbench"
+	"google.golang.org/grpc"
 )
 
-const limit = 40 * time.Second
+const (
+	limit = 40 * time.Second
+	usage = `usage: startagent DIR           make a session in DIR and start its agent
+       startagent show SLUG     start a saved session's agent
+       startagent seed REPO SHA write settings, an account and a session on the listed REPO, and print its slug
+       startagent read          print what seed wrote`
+)
 
 func main() {
 	ctx, cancel := context.WithTimeout(context.Background(), limit)
 	defer cancel()
-	if err := start(ctx, os.Args[len(os.Args)-1]); err != nil {
+	if err := run(ctx, os.Args[1:]); err != nil {
 		fmt.Fprintln(os.Stderr, "startagent:", err)
 		os.Exit(1)
 	}
+}
+
+func run(ctx context.Context, args []string) error {
+	switch {
+	case len(args) == 1 && args[0] == "read":
+		return read(ctx)
+	case len(args) == 1:
+		return start(ctx, args[0])
+	case len(args) == 2 && args[0] == "show":
+		return show(ctx, args[1])
+	case len(args) == 3 && args[0] == "seed":
+		return seed(ctx, args[1], args[2])
+	}
+	return errors.New(usage)
 }
 
 func start(ctx context.Context, dir string) error {
@@ -37,24 +57,34 @@ func start(ctx context.Context, dir string) error {
 	if err := session.WriteManifest(dir, session.Manifest{Slug: slug, Mode: session.ModeAssistant, Runner: "codex"}); err != nil {
 		return err
 	}
+	return show(ctx, slug)
+}
+
+func connect(ctx context.Context, capabilities ...string) (grpc.ClientConnInterface, error) {
 	daemon, err := workbench.Look()
 	if err != nil {
-		return err
+		return nil, err
 	}
 	if daemon.GRPC == "" {
-		return errors.New("no daemon is running")
+		return nil, errors.New("no daemon is running")
 	}
 	raw, err := api.DialUnix(daemon.GRPC)
 	if err != nil {
-		return err
+		return nil, err
 	}
-	defer raw.Close()
 	hello, err := qroutonv1.NewWorkbenchServiceClient(raw).Hello(ctx, &qroutonv1.HelloRequest{
-		Protocol: api.ProtocolVersion, Capabilities: []string{string(core.CapabilityWindow)}})
+		Protocol: api.ProtocolVersion, Capabilities: capabilities})
+	if err != nil {
+		return nil, err
+	}
+	return api.Identified(raw, hello.GetClientId()), nil
+}
+
+func show(ctx context.Context, slug string) error {
+	conn, err := connect(ctx, string(core.CapabilityWindow))
 	if err != nil {
 		return err
 	}
-	conn := api.Identified(raw, hello.GetClientId())
 	events := qroutonv1.NewEventServiceClient(conn)
 	stream, err := events.Subscribe(ctx, &qroutonv1.SubscribeRequest{Session: new(string)})
 	if err != nil {
@@ -79,4 +109,73 @@ func start(ctx context.Context, dir string) error {
 	_, err = terminals.AcquireControl(ctx, &qroutonv1.AcquireControlRequest{TerminalId: id, Lifetime: attached.GetLifetime(),
 		Size: &qroutonv1.TerminalSize{Cols: 80, Rows: 24}})
 	return err
+}
+
+// seed has the daemon write everything itself, so a later build reads what this one wrote.
+func seed(ctx context.Context, repo, commit string) error {
+	conn, err := connect(ctx)
+	if err != nil {
+		return err
+	}
+	settings := qroutonv1.NewSettingsServiceClient(conn)
+	loaded, err := settings.Load(ctx, &qroutonv1.SettingsServiceLoadRequest{})
+	if err != nil {
+		return err
+	}
+	view := loaded.GetView()
+	orgs := view.GetOrgs()
+	if _, err := qroutonv1.NewFirstRunServiceClient(conn).Save(ctx, &qroutonv1.FirstRunServiceSaveRequest{
+		Input: &qroutonv1.FirstRunInput{Orgs: orgs, Root: view.GetRoot()}}); err != nil {
+		return err
+	}
+	if _, err := settings.Save(ctx, &qroutonv1.SettingsServiceSaveRequest{Input: &qroutonv1.SettingsInput{
+		Orgs: orgs, Root: view.GetRoot(), Editor: view.GetEditor(), Launch: view.GetLaunch(), Stickers: view.GetStickers(),
+		Chime: false, UiScale: 110, Thoughts: &qroutonv1.ThoughtsInput{}}}); err != nil {
+		return err
+	}
+	if _, err := qroutonv1.NewProfileServiceClient(conn).Add(ctx, &qroutonv1.ProfileServiceAddRequest{
+		Input: &qroutonv1.ProfileInput{Runner: "codex", Label: "Test account"}}); err != nil {
+		return err
+	}
+	started, err := qroutonv1.NewSessionServiceClient(conn).Start(ctx, &qroutonv1.SessionServiceStartRequest{
+		Repo: repo, Path: ".", Commit: commit, Prompt: "Wait here", Name: "Saved session"})
+	if err != nil {
+		return err
+	}
+	fmt.Println(started.GetSession())
+	return nil
+}
+
+func read(ctx context.Context) error {
+	conn, err := connect(ctx)
+	if err != nil {
+		return err
+	}
+	settings, err := qroutonv1.NewSettingsServiceClient(conn).Load(ctx, &qroutonv1.SettingsServiceLoadRequest{})
+	if err != nil {
+		return err
+	}
+	view := settings.GetView()
+	fmt.Printf("settings: owners %q, root %q, chime %t, scale %d\n", view.GetOrgs(), view.GetRoot(), view.GetChime(), view.GetUiScale())
+	profiles, err := qroutonv1.NewProfileServiceClient(conn).View(ctx, &qroutonv1.ProfileServiceViewRequest{})
+	if err != nil {
+		return err
+	}
+	for _, runner := range profiles.GetView().GetRunners() {
+		for _, p := range runner.GetProfiles() {
+			fmt.Printf("account: %s %q %q in %q\n", runner.GetId(), p.GetId(), p.GetLabel(), p.GetDir())
+		}
+	}
+	chrome, err := qroutonv1.NewChromeServiceClient(conn).Snapshot(ctx, &qroutonv1.ChromeServiceSnapshotRequest{})
+	if err != nil {
+		return err
+	}
+	for _, s := range chrome.GetFields().GetSessions() {
+		fmt.Printf("session: %s %q", s.GetSlug(), s.GetName())
+		for _, repo := range s.GetRepos() {
+			fmt.Printf(", %s %s", repo.GetRole(), repo.GetName())
+		}
+		fmt.Printf(", runner %s\n", s.GetRunner())
+	}
+	return nil
 }

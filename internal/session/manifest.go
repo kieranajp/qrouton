@@ -151,7 +151,6 @@ type Manifest struct {
 	TicketURL     string      `json:"ticketUrl,omitempty"`
 	Mode          SessionMode `json:"mode,omitempty"`
 	Sticker       Sticker     `json:"sticker,omitempty"`
-	Icon          Icon        `json:"icon,omitzero"`
 	// Runner is the coding agent this session was assembled with, so every later
 	// boot starts the one that was chosen rather than the workbench's default.
 	Runner     string             `json:"runner,omitempty"`

@@ -11,7 +11,7 @@ import (
 
 func classifyPaths(t *testing.T, paths ...string) map[string]string {
 	t.Helper()
-	cmd := exec.Command("bash", "ci-changes.sh")
+	cmd := exec.Command("bash", "ci-changes.sh", "--stdin")
 	var input string
 	if len(paths) > 0 {
 		input = strings.Join(paths, "\n") + "\n"
@@ -147,6 +147,56 @@ func TestCIChangesMatchesMakefileBound(t *testing.T) {
 		got := classifyPaths(t, sample)
 		if got["browser"] != "true" {
 			t.Errorf("BOUND pattern %q (sample %q) did not trigger browser=true: %v", pat, sample, got)
+		}
+	}
+}
+
+func TestCIChangesGitDiffWithDevNullStdin(t *testing.T) {
+	script, err := filepath.Abs("ci-changes.sh")
+	if err != nil {
+		t.Fatal(err)
+	}
+	repo := t.TempDir()
+	runGit := func(args ...string) {
+		t.Helper()
+		cmd := exec.Command("git", args...)
+		cmd.Dir = repo
+		cmd.Env = append(os.Environ(),
+			"GIT_AUTHOR_NAME=test", "GIT_AUTHOR_EMAIL=test@example.com",
+			"GIT_COMMITTER_NAME=test", "GIT_COMMITTER_EMAIL=test@example.com",
+		)
+		if out, err := cmd.CombinedOutput(); err != nil {
+			t.Fatalf("git %v failed: %v\n%s", args, err, out)
+		}
+	}
+	runGit("init", "-b", "main")
+	if err := os.WriteFile(filepath.Join(repo, "README.md"), []byte("one\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	runGit("add", "README.md")
+	runGit("commit", "-m", "base")
+	if err := os.WriteFile(filepath.Join(repo, "README.md"), []byte("two\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	runGit("add", "README.md")
+	runGit("commit", "-m", "docs change")
+
+	cmd := exec.Command("bash", script)
+	cmd.Dir = repo
+	cmd.Stdin = nil
+	var out, stderr bytes.Buffer
+	cmd.Stdout = &out
+	cmd.Stderr = &stderr
+	if err := cmd.Run(); err != nil {
+		t.Fatalf("ci-changes.sh failed: %v\n%s", err, stderr.String())
+	}
+	for _, line := range strings.Split(strings.TrimSpace(out.String()), "\n") {
+		k, v, ok := strings.Cut(line, "=")
+		if !ok {
+			t.Fatalf("malformed output line %q", line)
+		}
+		if v != "false" {
+			t.Errorf("docs-only commit with /dev/null stdin set %s=%s, want false", k, v)
 		}
 	}
 }

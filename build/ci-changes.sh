@@ -38,7 +38,7 @@ enable_go_family() {
 	macos=true
 }
 
-if [ ! -t 0 ]; then
+if [ "${1:-}" = "--stdin" ]; then
 	paths=$(cat)
 else
 	if ! git rev-parse --verify --quiet HEAD^1 >/dev/null 2>&1; then

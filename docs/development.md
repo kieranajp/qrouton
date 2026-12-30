@@ -130,7 +130,53 @@ Metal tools, both Rust targets, and either `VERSION` or a clean checkout.
 `make app-check` builds and checks the app, given the same variables. A
 manual CI run keeps an app with both programs for 14 days.
 
-On Ubuntu 24.04 use `make deb-check`. For the two static Linux archives use
+On Ubuntu 24.04 use `make deb-check`. Add `WITH_GPUI=1` for a package with
+both programs, which needs protoc, Rust, the GPUI packages in the
+[CI setup](../.github/actions/setup-linux/action.yml) and `cargo-about` 0.9.3.
+It collects the notices of the linked crates. A licence missing from
+[about.toml](../desktop/about.toml) stops the build. So does a crate update
+that changes a licence file listed there.
+
+`build/linux/verify-desktop.sh PACKAGE` needs Docker and a package with both
+programs, numbered above 0.21.0. It opens GPUI windows in containers and
+upgrades the published 0.21.0 to that package while an agent runs. Screenshots
+go beside the package. CI runs it on `main`, on pull requests that touch `desktop/`,
+`rpc-rs/`, `proto/`, `build/` or `.github/`, and on a manual run, which also
+keeps the package for 14 days. Release packages leave GPUI out.
+
+For the two static Linux archives use
 `make headless`. Packages built without `VERSION` use 0.0.0 and skip update
-checks. Creating a GitHub release triggers the [release workflow](../.github/workflows/release.yml),
-which publishes packages and updates the Homebrew cask.
+checks.
+
+## Release
+
+A pre-release starts the [release workflow](../.github/workflows/release.yml).
+It builds every package and uploads them to that pre-release, which qrouton
+never announces. The `publish` job then waits for your approval. Once
+approved, it checks the files, updates the Homebrew cask on `main` and marks
+the release as latest, so open windows offer the update.
+
+Set up the approval once. Under **Settings → Environments** create `release`,
+tick **Required reviewers**, add yourself and leave **Prevent self-review**
+off. `publish` refuses to run without a required reviewer.
+
+1. Run `gh release create vX.Y.Z --prerelease --generate-notes` from an
+   up-to-date `main`. GitHub runs the workflow as it was at the tagged commit.
+   A commit from before this workflow updates Homebrew without approval.
+2. When the builds finish, try the packages from the pre-release.
+3. Open the run, choose **Review deployments** and approve or reject `release`.
+   After rejecting, run `gh release delete vX.Y.Z --cleanup-tag`.
+   `publish` refuses a version older than the one already out.
+
+A normal release builds nothing, but open windows offer it straight away. Run
+`gh release edit vX.Y.Z --prerelease`, then re-run all jobs. If `publish` fails,
+re-run only the failed jobs. It continues from where it stopped.
+
+To roll back, stop the notice, then revert the cask commit on `main`.
+
+```sh
+gh release edit vOLD --latest
+gh release edit vX.Y.Z --prerelease
+```
+
+Nobody who has updated moves back by themselves. Release a fixed version.

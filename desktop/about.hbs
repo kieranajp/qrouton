@@ -1,0 +1,15 @@
+Notices for the Rust libraries in qrouton-gpui
+==============================================
+
+The source of option-ext, which is under the Mozilla Public License 2.0, is at
+https://crates.io/crates/option-ext and https://github.com/soc/option-ext
+{{#each licenses}}
+
+==============================================
+{{{name}}}
+{{#each used_by}}
+ - {{{crate.name}}} {{{crate.version}}}{{#if crate.authors}}, by {{#each crate.authors}}{{#unless @first}}, {{/unless}}{{{this}}}{{/each}}{{/if}}
+{{/each}}
+
+{{{text}}}
+{{/each}}
