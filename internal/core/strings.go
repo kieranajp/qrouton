@@ -177,6 +177,8 @@ const (
 	agentCoverageRootOnly = "%s reports the root agent only, so working and idle come from its terminal."
 	agentCoverageNoTools  = "%s reports its agents starting and stopping, not what they are doing."
 
+	agentCoverageOwnTools = "%s reports its turns, tools and questions, but not permission requests or which agent started another."
+
 	agentReasonQuestion = "Asking you a question"
 	agentReasonPlan     = "Plan ready for your review"
 

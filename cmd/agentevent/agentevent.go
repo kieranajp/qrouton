@@ -36,7 +36,11 @@ var EventCommand = &cli.Command{
 			if handle, perr := workbench.ParseHandle(c.String(workbenchJSONFlag)); perr == nil {
 				root = handle.SessionRoot
 			}
-			event, err := eventlog.ReduceIn(provider, root, os.Stdin)
+			reduce := eventlog.ReduceIn
+			if slices.Contains(launch.RunnerHooks(provider), eventlog.HookPreInvocation) {
+				reduce = eventlog.ReduceAgy
+			}
+			event, err := reduce(provider, root, os.Stdin)
 			if err == nil {
 				event.Generation = generation
 				send(c.String(workbenchJSONFlag), func(ctx context.Context, h workbench.Handle) {

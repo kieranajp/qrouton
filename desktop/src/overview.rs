@@ -9,7 +9,7 @@ use crate::{
     theme::*,
     ui::{
         self, Control, Status, Tone,
-        pulls::{pull_label, pull_row},
+        pulls::{pull_label, pull_page, pull_row},
     },
 };
 use agents::{Model, Stage};
@@ -23,6 +23,10 @@ use std::{
     sync::Arc,
     time::{Duration, SystemTime},
 };
+
+const PULL_HEIGHT: f32 = 28.;
+/// How far a pull request’s hover reaches past its text.
+const PULL_REACH: (f32, f32) = (8., 4.);
 
 pub fn changes(repo: &RepoStat) -> String {
     match repo.role.as_str() {
@@ -445,14 +449,34 @@ impl Panel {
             let room = self.inputs.width - if compact { 40. } else { 192. };
             for pr in &list.items {
                 let id = format!("pr-{}-{}", pr.repo, pr.number);
-                let content = row()
-                    .debug_selector(|| id.clone())
-                    .id(id)
-                    .role(Role::Group)
-                    .aria_label(pull_label(pr))
+                let (x, y) = PULL_REACH;
+                let content = div()
+                    .size_full()
+                    .px(units(x))
                     .child(pull_row(pr, room, None));
-                body =
-                    body.child(tier("Pull request", column().child(content), compact).flex_none());
+                let content = match pull_page(pr) {
+                    Some(page) => {
+                        let label = pull_label(pr).to_string();
+                        let control = Control::dashboard(id, label, content, PULL_HEIGHT);
+                        self.bind(control, page).into_any_element()
+                    }
+                    None => row()
+                        .debug_selector(|| id.clone())
+                        .id(id)
+                        .h(units(PULL_HEIGHT))
+                        .role(Role::Group)
+                        .aria_label(pull_label(pr))
+                        .child(content)
+                        .into_any_element(),
+                };
+                body = body.child(
+                    tier(
+                        "Pull request",
+                        column().child(div().mx(units(-x)).my(units(-y)).child(content)),
+                        compact,
+                    )
+                    .flex_none(),
+                );
             }
         }
         body = self.activity(body, compact);

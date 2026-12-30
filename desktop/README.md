@@ -34,7 +34,8 @@ Type, paste or click the terminal to take control from another window.
 GPUI keeps sizing both visible terminals it controls when you switch
 focus. Only the focused pane receives typing. Another window can take
 control of either terminal independently.
-A plain click takes control on release. Drag to select, copy, scroll or
+A plain click takes control on release. Double-click selects a word or a web
+address, and triple-click a line. Drag to select, copy, scroll or
 hold a modifier while clicking to leave the other window in control.
 In a terminal you control, a program that asks for the mouse receives left
 clicks, drags and hover. Hold Shift while dragging to select text locally.
@@ -75,6 +76,19 @@ The daemon looks for a release when the first GPUI window connects, then every
 six hours while one stays open. With no GPUI window open it doesn’t look. A
 build without a release version never does, so a source build shows no key.
 
+## Review a bug report
+
+When an agent proposes a bug report for qrouton, **Review bug report** appears
+under the Agent header. Press it to read the title and body exactly as GitHub
+would get them. **Create issue** opens a public issue from the GitHub account on
+the daemon’s machine, once the end of the report has been on screen. **Cancel**
+or Escape tells the agent and sends nothing.
+
+A report waits 30 minutes. If the connection drops or the session changes
+before you choose, the form closes and the key returns while the report is still
+waiting. If the reply to **Create issue** is lost, check GitHub before trying again.
+Replacing the daemon discards its reports.
+
 ## Open another window
 
 Run `./qrouton` again to join the same compatible daemon.
@@ -104,6 +118,17 @@ Choose a session before using **Sign in**. Finish the login in the terminal
 tab that opens in that session. Return to Settings to see the updated status.
 If the connection drops, use **Check again** after signing in.
 
+New session has **Manage accounts** beside the agent. It opens Settings in
+its own window and leaves your draft as it is. The Settings shortcut works
+there too. An account you add, rename or delete changes in the form at once,
+and your choice stays. If you delete the chosen account, the form picks the
+first one and says so. Changes made in another desktop window don’t appear.
+
+While a draft is open, Settings can’t sign in or restart the workbench.
+Create the session first. You can create it with an account that is signed out.
+
+In a window on another machine, the accounts are that machine’s.
+
 ## Follow the work
 
 The sidebar shows activity on a third line. A running agent that has gone
@@ -123,7 +148,8 @@ off in Settings.
 
 In Overview, **Show more** expands a long Brief. **Show less** restores the
 eight-line preview. Repository roles, measured changes and **Add repos**
-appear below the Brief, above pull requests and agents. The current stage
+appear below the Brief, above pull requests and agents. Press a pull request
+to open its page. The current stage
 shows its five newest agents. Expand a stage or agent for older work, details
 and related documents. Stage times sum overlapping intervals and mark
 incomplete totals as partial. Earlier runs stay separate.
@@ -154,8 +180,9 @@ In a document, drag to select text and use Ctrl+C or ⌘C for the original
 Markdown. Choose **Copy document** in the document’s context menu for the
 entire source. The button beside the path copies the full path. **Copy** inside a
 code block copies just its contents. Links to listed documents open in
-the workbench. Other links copy their address. In **Files**, Find opens
-the file containing the current match. Collapse files to scan the change
+the workbench. Web links open in your browser and leave the keyboard where
+it was. Hover over one to see its full address. Other links copy their
+address. In **Files**, Find opens the file containing the current match. Collapse files to scan the change
 counts. Copying the whole patch still includes the folded lines.
 
 ## View a gallery
@@ -172,6 +199,8 @@ controls back. Escape or **Close** returns to the pane. Escape in the
 pane returns input to the terminal. Right-click or use Shift+F10 with
 the viewer focused for Copy, Copy path and Show file. Pictures copy as
 images and videos copy as files when the system clipboard supports it.
+In **All**, right-click a preview to act on that file. The selected entry
+does not change.
 GPUI opens videos in your default player. On Linux, Show file opens the
 containing folder.
 

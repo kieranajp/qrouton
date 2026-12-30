@@ -12,6 +12,10 @@ use std::sync::{Arc, Mutex, mpsc};
 
 const ACK_STEP: u64 = 64 * 1024;
 
+/// What ends a word, as in xterm.js, and a tab, which xterm.js keeps as spaces. There is no
+/// colon, because one is part of every web address.
+const WORD_ENDS: &str = " \t()[]{}',\"`";
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Size {
     pub cols: usize,
@@ -79,7 +83,14 @@ impl Screen {
     fn new(size: Size) -> Self {
         let (send, replies) = mpsc::channel();
         Self {
-            term: Term::new(Config::default(), &size, Listener(send)),
+            term: Term::new(
+                Config {
+                    semantic_escape_chars: WORD_ENDS.into(),
+                    ..Default::default()
+                },
+                &size,
+                Listener(send),
+            ),
             parser: Processor::new(),
             replies,
             size,
@@ -133,16 +144,38 @@ impl Screen {
         self.term.selection = Some(selection);
     }
 
-    pub fn select(&mut self, col: usize, row: usize, start: bool) {
-        let point = Point::new(
+    fn point(&self, col: usize, row: usize) -> Point {
+        Point::new(
             Line(row.min(self.size.rows - 1) as i32 - self.scrolled_back() as i32),
             Column(col.min(self.size.cols - 1)),
-        );
-        if start {
-            self.term.selection = Some(Selection::new(SelectionType::Simple, point, Side::Left));
-        } else if let Some(sel) = &mut self.term.selection {
-            sel.update(point, Side::Right);
+        )
+    }
+
+    /// Two clicks select a word and three or more a line.
+    pub fn select(&mut self, col: usize, row: usize, clicks: usize) {
+        let kind = match clicks {
+            0 | 1 => SelectionType::Simple,
+            2 => SelectionType::Semantic,
+            _ => SelectionType::Lines,
+        };
+        self.term.selection = Some(Selection::new(kind, self.point(col, row), Side::Left));
+    }
+
+    /// Extends the selection by whatever `select` chose.
+    pub fn drag_to(&mut self, col: usize, row: usize) {
+        let point = self.point(col, row);
+        if let Some(selection) = &mut self.term.selection {
+            selection.update(point, Side::Right);
         }
+    }
+
+    pub fn selected_text(&self) -> Option<String> {
+        let mut text = self.term.selection_to_string()?;
+        // Pasting the newline that ends a line selection would run it as a command.
+        if self.term.selection.as_ref()?.ty == SelectionType::Lines {
+            text.truncate(text.trim_end_matches('\n').len());
+        }
+        (!text.is_empty()).then_some(text)
     }
 
     fn parse(&mut self, data: &[u8], reply: bool, ground: u32) -> Vec<u8> {
@@ -484,8 +517,8 @@ mod tests {
             let mut screen = t.pane.screen.lock().unwrap();
             let cell = &screen.term.grid()[Line(0)][Column(0)];
             assert!(cell.flags.contains(Flags::BOLD | Flags::WIDE_CHAR));
-            screen.select(0, 0, true);
-            screen.select(2, 0, false);
+            screen.select(0, 0, 1);
+            screen.drag_to(2, 0);
             assert_eq!(screen.term.selection_to_string().as_deref(), Some("界é"));
         }
         assert!(matches!(t.output(&chunk(next + 1, b"bad")), Output::Gap));
@@ -498,6 +531,36 @@ mod tests {
         });
         let screen = t.pane.screen.lock().unwrap();
         assert_eq!(screen.text().trim(), "2Jfresh");
+    }
+
+    // Catches an address cut at its colon or where it wraps, and a copied line that runs when
+    // it is pasted.
+    #[test]
+    fn repeated_clicks_select_a_word_an_address_and_a_line() {
+        let size = Size { cols: 20, rows: 6 };
+        let mut t = Terminal::new("tab".into(), "one".into(), size);
+        let command = "open (https://one.example/a?b=c:80) now";
+        let text = format!("{command}\r\nab\tcd\r\n\r\n");
+        t.output(&chunk(0, text.as_bytes()));
+        let mut screen = t.pane.screen.lock().unwrap();
+        let mut select = |(col, row), clicks, drag: Option<(usize, usize)>| {
+            screen.select(col, row, clicks);
+            if let Some((col, row)) = drag {
+                screen.drag_to(col, row);
+            }
+            screen.selected_text().unwrap_or_default()
+        };
+        assert_eq!(select((1, 0), 1, None), "");
+        assert_eq!(select((1, 0), 2, None), "open");
+        for at in [(8, 0), (3, 1)] {
+            assert_eq!(select(at, 2, None), "https://one.example/a?b=c:80");
+            assert_eq!(select(at, 3, None), command);
+            assert_eq!(select(at, 4, None), command);
+        }
+        assert_eq!(select((1, 0), 2, Some((8, 0))), &command[..34]);
+        assert_eq!(select((0, 2), 2, None), "ab");
+        assert_eq!(select((0, 2), 3, Some((0, 3))), "ab\tcd");
+        assert_eq!(select((0, 3), 3, None), "");
     }
 
     fn control(lifetime: &str, revision: u64, generation: u64, cols: i32) -> v1::TerminalControl {

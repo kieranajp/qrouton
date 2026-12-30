@@ -126,12 +126,16 @@ pub(crate) struct Submenu {
 }
 
 pub(crate) enum Popup {
-    Gallery(u64),
+    /// The gallery’s generation, and the file the menu acts on.
+    Gallery(u64, i32),
     Session(String, Option<Submenu>),
     Edit(Point<Pixels>, Address),
     More,
     Tab(String),
-    Header { id: String, split: bool },
+    Header {
+        id: String,
+        split: bool,
+    },
     Docs(Option<Submenu>),
     Identity(Option<Submenu>),
     Link(Page, String, Option<String>),
@@ -186,6 +190,7 @@ pub(crate) enum Intent {
     Desktop(Shortcut),
     AppMenu,
     HostMenu,
+    ReviewReport,
     UseHere,
     Machines,
     StopSwap,
@@ -248,6 +253,24 @@ impl Popup {
             Self::Docs(child) | Self::Session(_, child) | Self::Identity(child) => child.as_ref(),
             _ => None,
         }
+    }
+}
+
+/// Whether an address may open in the browser.
+pub(crate) fn web_address(url: &str) -> bool {
+    !url.contains(|c: char| c.is_whitespace() || c.is_control())
+        && url.split_once("://").is_some_and(|(scheme, _)| {
+            ["http", "https"]
+                .iter()
+                .any(|s| scheme.eq_ignore_ascii_case(s))
+        })
+        && url::Url::parse(url).is_ok()
+}
+
+/// Every address opens through here.
+pub(crate) fn browse(url: &str, cx: &App) {
+    if web_address(url) {
+        cx.open_url(url)
     }
 }
 
@@ -535,9 +558,12 @@ impl Workbench {
         self.available(&intent, cx).then_some(intent)
     }
 
-    pub(crate) fn command_allowed(&self, command: Shortcut) -> bool {
+    pub(crate) fn command_allowed(&self, command: Shortcut, cx: &App) -> bool {
         match command {
             Shortcut::CloseWindow | Shortcut::Quit if self.presenting() => self.confirm.is_none(),
+            Shortcut::Settings if self.layer() == Layer::Form => {
+                self.setup.is_none() && self.assembly.drafting(cx)
+            }
             _ if self.form_open() || self.presenting() => false,
             Shortcut::CloseWindow | Shortcut::Quit => self.confirm.is_none(),
             _ if self.full_screen.shows(Viewer::Gallery) => false,
@@ -562,7 +588,7 @@ impl Workbench {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if self.command_allowed(command)
+        if self.command_allowed(command, cx)
             && let Some(intent) = self.resolve(command, cx)
         {
             if matches!(
@@ -577,10 +603,13 @@ impl Workbench {
                 self.menu_scroll = Default::default();
             }
             let from = window.focused(cx).filter(|handle| handle != &self.focus);
-            if !matches!(command, Shortcut::CloseWindow | Shortcut::Quit) || !self.navigating {
-                self.focus.focus(window, cx);
+            // A form keeps its own focus while Settings opens beside it.
+            if self.layer() != Layer::Form {
+                if !matches!(command, Shortcut::CloseWindow | Shortcut::Quit) || !self.navigating {
+                    self.focus.focus(window, cx);
+                }
+                self.navigating = false;
             }
-            self.navigating = false;
             self.run(intent, window, cx);
             self.form_opened_from(from);
             if let Some(dialog) = &self.confirm {
@@ -727,10 +756,8 @@ impl Workbench {
                             .any(|doc| &doc.path == path)
             }
             Open(path) => view.has_document(path),
-            OpenLink(page, url) => {
-                self.shows_page(page, cx)
-                    && (url.starts_with("https://") || url.starts_with("http://"))
-            }
+            OpenLink(page, url) => self.shows_page(page, cx) && web_address(url),
+            ReviewReport => self.report_label().is_some(),
             Update | CopyUpdate => view.update_command().is_some(),
             ReleasePage => view
                 .release()
@@ -790,7 +817,7 @@ impl Workbench {
                 self.navigating = false;
             }
             Op::All(_) | Op::Step(_) | Op::Choose(_) => self.keyboard = Keyboard::Gallery,
-            Op::Copy | Op::Path | Op::Reveal | Op::Play => (),
+            Op::Copy(_) | Op::Path(_) | Op::Reveal(_) | Op::Play(_) => (),
         }
         let (view, commands) = (&self.view, &self.commands);
         let send = |index, token, request| {
@@ -825,12 +852,13 @@ impl Workbench {
         {
             return false;
         }
-        let generation = self.gallery.read(cx).generation();
+        let gallery = self.gallery.read(cx);
+        let (generation, index) = (gallery.generation(), gallery.index());
         let key = stroke.key.as_str();
         if key == "menu" || key == "f10" && stroke.modifiers.shift {
             self.context_menu(
                 window.mouse_position(),
-                Popup::Gallery(generation),
+                Popup::Gallery(generation, index),
                 window,
                 cx,
             );
@@ -900,6 +928,30 @@ impl Workbench {
             self.leave_document(cx);
             self.keyboard = Keyboard::Document(id.to_owned());
         }
+    }
+    /// Undoes what the press on a link in document `id` did to the keyboard.
+    pub(crate) fn return_keyboard(
+        &mut self,
+        id: &str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some((keyboard, focus)) = self.before_press.take() else {
+            return;
+        };
+        if self.keyboard.document() != Some(id)
+            || keyboard
+                .document()
+                .is_some_and(|id| !self.visible_document(id))
+        {
+            return;
+        }
+        self.keyboard = keyboard;
+        if let Some(control) = focus.filter(|handle| handle != &self.focus) {
+            self.navigating = true;
+            control.focus(window, cx);
+        }
+        cx.notify();
     }
     fn review_action(
         &mut self,
@@ -1076,7 +1128,7 @@ impl Workbench {
             }
             Session(slug, op) => self.session_operation(slug, op, window, cx),
             Refresh => self.refresh_dashboard(cx),
-            PullRequest(url) => cx.open_url(&url),
+            PullRequest(url) => browse(&url, cx),
             Todos(slug) => {
                 self.todo_session = Some(slug.clone());
                 self.choose(slug, cx);
@@ -1097,7 +1149,7 @@ impl Workbench {
             Desktop(command) => {
                 self.popup = None;
                 match command {
-                    Shortcut::Settings => self.open_settings(false, window, cx),
+                    Shortcut::Settings => self.open_settings(None, window, cx),
                     Shortcut::NewSession => self.new_session(String::new(), cx),
                     Shortcut::Scale(zoom) => self.dispatch(Action::Zoom(zoom), cx),
                     Shortcut::FullScreen if window.window_controls().fullscreen => {
@@ -1116,13 +1168,14 @@ impl Workbench {
             }
             AppMenu => self.popup = Some(Popup::App),
             HostMenu => self.popup = Some(Popup::Host),
+            ReviewReport => self.open_report(cx),
             UseHere => {
                 self.popup = None;
                 self.change_machine(Machine::default(), false, window, cx);
             }
             Machines => {
                 self.popup = None;
-                self.open_settings(true, window, cx);
+                self.open_settings(Some(crate::settings::Page::Machines), window, cx);
             }
             StopSwap => {
                 if let Some(attempt) = self.swapping.unseen() {
@@ -1146,7 +1199,7 @@ impl Workbench {
                     self.close_popup(window, cx);
                 }
                 if let Some(release) = self.view.release() {
-                    cx.open_url(&release.url);
+                    browse(&release.url, cx);
                 }
             }
             Documents => {
@@ -1188,9 +1241,11 @@ impl Workbench {
                 cx,
             ),
             OpenLink(_, url) => {
-                self.close_popup(window, cx);
+                if self.popup.is_some() {
+                    self.close_popup(window, cx);
+                }
                 match self.view.machine.reach(&url) {
-                    Reach::Anywhere => cx.open_url(&url),
+                    Reach::Anywhere => browse(&url, cx),
                     Reach::There(port) => self.copy_forward(port, cx),
                     Reach::Unreadable => (),
                 }
@@ -1479,13 +1534,7 @@ impl Workbench {
                     && self.view.panes.iter().any(|pane| {
                         pane.target == *target
                             && (cmd == EditCommand::SelectAll
-                                || pane
-                                    .screen
-                                    .lock()
-                                    .unwrap()
-                                    .term
-                                    .selection_to_string()
-                                    .is_some_and(|s| !s.is_empty()))
+                                || pane.screen.lock().unwrap().selected_text().is_some())
                     });
             }
             if !self.view.current().is_some_and(|pane| pane.accepts_input()) {
@@ -1544,9 +1593,7 @@ impl Workbench {
                     .screen
                     .lock()
                     .unwrap()
-                    .term
-                    .selection_to_string()
-                    .filter(|s| !s.is_empty())
+                    .selected_text()
                 {
                     cx.write_to_clipboard(ClipboardItem::new_string(text));
                 }
@@ -1614,7 +1661,18 @@ impl Workbench {
             return;
         }
         if self.confirm.is_none() && self.form_open() {
-            if self.setup.is_none() {
+            if self.setup.is_some() {
+            } else if self.reports.visible() {
+                self.report_key(e, window, cx);
+            } else if !e.is_held
+                && shortcut(&e.keystroke, false, cfg!(target_os = "macos"))
+                    == Some(Shortcut::Settings)
+                && self.command_allowed(Shortcut::Settings, cx)
+            {
+                self.invoke(Shortcut::Settings, window, cx);
+                window.prevent_default();
+                cx.stop_propagation();
+            } else {
                 self.assembly_key(e, window, cx);
             }
             return;

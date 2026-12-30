@@ -1,5 +1,5 @@
 use crate::{
-    commands::Intent,
+    commands::{Intent, Popup},
     document::Op,
     link,
     machine::Machine,
@@ -1192,6 +1192,80 @@ fn overview() {
 
 #[test]
 #[ignore]
+fn gallery_menu() {
+    let (_runtime, rpc) = offline();
+    let view = || {
+        let mut view = reading("", "", "docs/retries.md", NOTE);
+        let id = view.surfaces.selected.clone();
+        let tab = view.surfaces.tabs.iter_mut().find(|t| t.id == id).unwrap();
+        (tab.label, tab.format) = ("Screens".into(), "assets".into());
+        let names = ["before.png", "after.png", "narrow.png", "error.png"];
+        let assets = names.iter().zip(1..).map(|(name, i)| v1::DocumentAsset {
+            url: format!("/gallery/key/{i}"),
+            source: (*name).into(),
+            path: format!("/tmp/{name}"),
+            kind: "image".into(),
+            ..Default::default()
+        });
+        let gallery = v1::Document {
+            format: "assets".into(),
+            current_index: 1,
+            revision: 1,
+            assets: assets.collect(),
+            ..Default::default()
+        };
+        view.documents.insert(id, gallery.into());
+        view.rpc = Some(rpc.clone());
+        view
+    };
+    draw(
+        "gallery-menu",
+        &SIZES[1..2],
+        None,
+        view,
+        |this, window, cx| {
+            let generation = this.gallery.update(cx, |gallery, _| {
+                for (index, colour) in (1..).zip([0x5a4a3a, 0x3a5a4a, 0x4a3a5a, 0x5a3a3a]) {
+                    let [_, b, g, r] = u32::to_be_bytes(colour);
+                    let pixel = image::Rgba([b, g, r, 255]);
+                    gallery.sample(index, image::RgbaImage::from_pixel(344, 236, pixel));
+                }
+                gallery.generation()
+            });
+            this.run(
+                Intent::Gallery(generation, crate::gallery::Op::All(true)),
+                window,
+                cx,
+            );
+            let at = gpui::point(px(1250.), px(190.));
+            this.context_menu(at, Popup::Gallery(generation, 3), window, cx);
+        },
+    );
+}
+
+#[test]
+#[ignore]
+fn overview_pull() {
+    held("overview-pull", (1100., 512.), overview_view, |_, _, _| ());
+    draw(
+        "focused-overview-pull",
+        &SIZES[1..2],
+        None,
+        overview_view,
+        |_, window, cx| {
+            window.defer(cx, |window, cx| {
+                let key = |key| gpui::Keystroke::parse(key).unwrap();
+                window.dispatch_keystroke(key("f6"), cx);
+                for _ in 0..24 {
+                    window.dispatch_keystroke(key("tab"), cx);
+                }
+            })
+        },
+    );
+}
+
+#[test]
+#[ignore]
 fn open_ended() {
     window(
         "open-ended",
@@ -1327,6 +1401,10 @@ fn forms() {
     window("new-session", view, |this, _, cx| draft(this, false, cx));
     window("new-session-agent", view, |this, _, cx| {
         draft(this, true, cx)
+    });
+    window("new-session-account-deleted", view, |this, _, cx| {
+        draft(this, true, cx);
+        this.sample_deleted_account(cx);
     });
     let held = |name: &str, role: &str| v1::HeldRepo {
         id: format!("harbour/{name}"),
@@ -1464,6 +1542,38 @@ fn settings() {
                 None,
             );
         }
+    }
+}
+
+#[test]
+#[ignore]
+fn settings_over_a_draft() {
+    let (_runtime, rpc) = offline();
+    for (width, scale) in [(920., 100), (640., 100), (920., 150)] {
+        capture(
+            "settings-agents-draft",
+            (width, 690., scale),
+            |window, cx| {
+                let view = v1::SettingsView {
+                    runners: vec![v1::RunnerLegend {
+                        id: "claude".into(),
+                        label: "Claude Code".into(),
+                    }],
+                    ..Default::default()
+                };
+                Settings::sample(
+                    gpui::WeakEntity::new_invalid(),
+                    rpc.clone(),
+                    1,
+                    scale as f32 / 100.,
+                    view,
+                    window,
+                    cx,
+                )
+            },
+            |settings, _, _| settings.sample_draft(),
+            None,
+        );
     }
 }
 
@@ -1700,4 +1810,50 @@ fn audit_by_section() {
     window("audit-sections-finding", view, |this, window, cx| {
         review(this, Op::At(1), window, cx)
     });
+}
+
+/// An agent's bug report, from its key to its outcome.
+#[test]
+#[ignore]
+fn bug_reports() {
+    use crate::bug_report::tests::{BODY, preview, queue};
+    let (_runtime, rpc) = offline();
+    let view = |status: &'static str| {
+        let rpc = rpc.clone();
+        move || {
+            let mut view = overview_view();
+            view.rpc = Some(rpc.clone());
+            queue(&mut view.chrome, status);
+            view
+        }
+    };
+    let sizes = [SIZES[1], SIZES[4]];
+    draw(
+        "bug-report-key",
+        &sizes,
+        None,
+        view("pending"),
+        |_, _, _| (),
+    );
+    let steps = "Reload the session, then look at the tabs.\n".repeat(40);
+    let long = format!("{BODY}\n{steps}");
+    let failed = "GitHub sign-in is missing. Run gh auth login, then try again.";
+    for (name, status, message, body, creating) in [
+        ("pending", "pending", "", BODY, false),
+        ("long", "pending", "", &long, false),
+        ("creating", "pending", "", BODY, true),
+        (
+            "created",
+            "created",
+            "Created GitHub issue #12.",
+            BODY,
+            false,
+        ),
+        ("failed", "failed", failed, BODY, false),
+    ] {
+        let name = format!("bug-report-{name}");
+        draw(&name, &sizes, None, view(status), |w, _, cx| {
+            w.sample_report(preview(status, message, body), creating, cx)
+        });
+    }
 }

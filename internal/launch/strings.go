@@ -226,6 +226,19 @@ const (
 	geminiDirName    = ".gemini"
 	agyConfigDirName = "config"
 	agyMCPConfigName = "mcp_config.json"
+	agyHooksName     = "hooks.json"
+
+	agyHookEntry = "qrouton-agent-events"
+	// agyHookEntryFormat names qrouton's entry when the user has one of that name.
+	agyHookEntryFormat = "%s-%d"
+	agyMatcherKey      = "matcher"
+	agyMatchAll        = "*"
+	agyTimeoutKey      = "timeout"
+	agyHookTimeout     = int(agentevent.SignalTimeout/time.Second) + 1
+	// agyHookFormat always answers, because agy waits for a hook and can refuse a tool without a decision.
+	agyHookFormat  = "%s >/dev/null 2>&1; printf '%%s\\n' '%s'; exit 0"
+	agyHookAllow   = `{"decision":"allow"}`
+	agyHookNothing = `{}`
 )
 
 // Opening messages: the first prompt a fresh session sends its runner. RPI

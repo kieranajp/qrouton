@@ -92,7 +92,7 @@ impl Gallery {
                     "Open in your video player",
                     Button::Neutral,
                 ),
-                Op::Play,
+                Op::Play(self.index),
             )))
         }
         well
@@ -118,9 +118,36 @@ impl Gallery {
                     this.fetch_image(i as i32 + 1, true, cx)
                 }
             },
-            move |this, i, _| this.tile(i as i32 + 1, grid.tile).into_any_element(),
+            move |this, i, cx| {
+                let index = i as i32 + 1;
+                div()
+                    .on_mouse_down(MouseButton::Right, this.menu_on(index, cx))
+                    .child(this.tile(index, grid.tile))
+                    .into_any_element()
+            },
             cx,
         )
+    }
+
+    /// Opens the menu of the file at `index`.
+    fn menu_on(
+        &self,
+        index: i32,
+        cx: &Context<Self>,
+    ) -> impl Fn(&gpui::MouseDownEvent, &mut Window, &mut gpui::App) + 'static {
+        cx.listener(move |this, event: &gpui::MouseDownEvent, window, cx| {
+            let controls = &this.inputs.controls;
+            if controls.top {
+                // Keeps focus in place until the menu has recorded where to return it.
+                window.prevent_default();
+                cx.stop_propagation();
+                cx.emit(Event::Menu {
+                    stamp: controls.stamp.clone(),
+                    at: event.position,
+                    on: MenuTarget::Gallery(index),
+                })
+            }
+        })
     }
 
     fn tile(&self, index: i32, width: f32) -> ui::Action {
@@ -139,7 +166,10 @@ impl Gallery {
             .justify_center()
             .bg(rgb(WELL))
             .rounded(units(RADIUS))
-            .when(current, |d| d.border_2().border_color(rgb(BLUE)));
+            .when(current, |d| d.border_2().border_color(rgb(BLUE)))
+            .when(!current && self.inputs.menu == Some(index), |d| {
+                d.border_2().border_color(rgb(BRIGHT))
+            });
         let frame = if item.kind == "video" {
             frame.child(icon(Icon::Play, QUIET).size(units(26.)))
         } else {
@@ -177,21 +207,7 @@ impl Gallery {
             .debug_selector(|| "gallery".into())
             .role(Role::Group)
             .aria_label("Gallery")
-            .on_mouse_down(
-                MouseButton::Right,
-                cx.listener(|this, event: &gpui::MouseDownEvent, window, cx| {
-                    let controls = &this.inputs.controls;
-                    if controls.top {
-                        // Keeps focus in place until the menu has recorded where to return it.
-                        window.prevent_default();
-                        cx.emit(Event::Menu {
-                            stamp: controls.stamp.clone(),
-                            at: event.position,
-                            on: MenuTarget::Gallery,
-                        })
-                    }
-                }),
-            );
+            .on_mouse_down(MouseButton::Right, self.menu_on(index, cx));
         if self.inputs.full {
             panel = panel
                 .on_mouse_move(cx.listener(|this, _, _, cx| this.wake(cx)))
@@ -235,10 +251,10 @@ impl Gallery {
                     Control::icon(
                         "gallery-path",
                         "Copy path",
-                        ActionIcon::Copy(copied(Op::Path)),
+                        ActionIcon::Copy(copied(Op::Path(index))),
                         None,
                     ),
-                    Op::Path,
+                    Op::Path(index),
                 ));
             let small = self.inputs.width < 360.;
             let mut keys = row()
@@ -251,16 +267,16 @@ impl Gallery {
                 ("gallery-full", "Full screen", Op::Full),
                 (
                     "gallery-copy",
-                    if copied(Op::Copy) {
+                    if copied(Op::Copy(index)) {
                         "Copied"
                     } else if item.kind == "video" {
                         "Copy video"
                     } else {
                         "Copy image"
                     },
-                    Op::Copy,
+                    Op::Copy(index),
                 ),
-                ("gallery-show", "Show file", Op::Reveal),
+                ("gallery-show", "Show file", Op::Reveal(index)),
             ] {
                 if op != Op::Full && self.here().is_none() {
                     continue;

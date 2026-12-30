@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"github.com/kieranajp/qrouton/internal/agentevent"
+	"github.com/kieranajp/qrouton/internal/launch"
 	"github.com/kieranajp/qrouton/internal/workbench"
 )
 
@@ -47,7 +48,14 @@ func (a *agentActivity) apply(event workbench.AgentEventRequest) (changed, alert
 	if at.IsZero() {
 		at = a.now()
 	}
+	if root := a.rootLocked(); root != nil {
+		root.quiet = false
+	}
 	before := a.rootStateLocked()
+	if slices.Contains(launch.RunnerHooks(a.provider), agentevent.HookPreInvocation) {
+		a.heardAt = a.now()
+	}
+	a.endChildrenLocked(event, at)
 	switch event.Hook {
 	case agentevent.HookPreToolUse:
 		changed = a.toolStartLocked(event, at)
@@ -62,6 +70,9 @@ func (a *agentActivity) apply(event workbench.AgentEventRequest) (changed, alert
 	case agentevent.HookStop:
 		changed = a.stopLocked(event, at)
 	case agentevent.HookStopFailure:
+		if !a.heardAt.IsZero() && !a.stopLocked(event, at) {
+			break
+		}
 		changed = a.needsLocked(event.AgentID, event.AgentType, event.Message, "", at)
 	case agentevent.HookNotification:
 		if event.NotificationType == notificationPermission || event.NotificationType == notificationElicitation {
@@ -109,6 +120,22 @@ func abandonLocked(agent *agentRecord, at time.Time) {
 	}
 }
 
+// endChildrenLocked closes the agents that stopped without saying so, as a
+// killed one does, once another agent says so.
+func (a *agentActivity) endChildrenLocked(event workbench.AgentEventRequest, at time.Time) {
+	root := a.rootLocked()
+	if root == nil || at.Before(root.promptAt) {
+		return
+	}
+	for key, record := range a.records {
+		if key.runID == a.lastRun && !record.Root && record.State == agentLive &&
+			(event.FullyIdle || slices.Contains(event.Killed, record.ID)) {
+			record.State, record.FinishedAt, record.held = agentStateEnded, at, false
+			abandonLocked(record, at)
+		}
+	}
+}
+
 // reopenLocked returns a finished agent to work when one of its hooks was
 // stamped after it finished, whichever order the hooks arrive in. History,
 // tokens and the tool count stay.
@@ -126,7 +153,7 @@ func stale(agent *agentRecord, at time.Time) bool {
 	return !agent.resumedAfter.IsZero() && !at.After(agent.resumedAfter)
 }
 
-func (a *agentActivity) toolsLocked() bool { return capabilitiesFor(a.provider).Parents }
+func (a *agentActivity) toolsLocked() bool { return a.capabilitiesLocked().Tools }
 
 // displayLocked derives what an agent is doing from what its hooks said: a
 // finished agent keeps its outcome, a runner without tool hooks is timed by
@@ -143,6 +170,12 @@ func (a *agentActivity) displayLocked(r *agentRecord, now time.Time) (state, rea
 	}
 	if r.needs != "" {
 		return agentStateNeedsYou, r.needs, "", ""
+	}
+	if r.quiet {
+		if a.liveChildLocked(r) {
+			return agentStateWaitingAgents, "", "", ""
+		}
+		return agentStateYourTurn, "", "", ""
 	}
 	spawning := false
 	for i := len(r.Tools) - 1; i >= 0; i-- {
@@ -162,6 +195,10 @@ func (a *agentActivity) displayLocked(r *agentRecord, now time.Time) (state, rea
 			return agentStateWaitingAgents, "", "", ""
 		}
 		return agentStateYourTurn, "", "", ""
+	}
+	// agy says when it stops to wait for its agents, so until then it works beside them.
+	if r.Root && !a.heardAt.IsZero() {
+		return agentStateWorking, "", "", ""
 	}
 	if waiting {
 		return agentStateWaitingAgents, "", "", ""
@@ -220,6 +257,10 @@ func (a *agentActivity) promptLocked(event workbench.AgentEventRequest, at time.
 	root := a.rootLocked()
 	if root == nil || at.Before(root.stopAt) {
 		return len(event.Notifications) > 0
+	}
+	if !a.heardAt.IsZero() {
+		// agy has moved on from any call still open: it was cancelled, or runs in the background.
+		abandonLocked(root, at)
 	}
 	root.promptAt = at
 	root.turnEnded = false
@@ -374,6 +415,9 @@ func (a *agentActivity) subagentStartLocked(event workbench.AgentEventRequest, a
 	}
 	record := a.agentLocked(event.AgentID, event.AgentType, at)
 	reopenLocked(record, at)
+	if !a.heardAt.IsZero() {
+		abandonLocked(record, at)
+	}
 	if at.Before(record.StartedAt) {
 		record.StartedAt = at
 	}

@@ -182,11 +182,19 @@ impl Dialog {
             if open {
                 let mut items: Vec<ControlAction> = Vec::new();
                 for (i, r) in self.runners.iter().enumerate() {
+                    let key = format!("runner-{}/{}", r.id, r.profile);
+                    let (id, profile) = (r.id.clone(), r.profile.clone());
                     items.push((
-                        Control::menu(("runner", i), runner_name(r), ui::MenuItem::Action)
+                        Control::menu(key, runner_name(r), ui::MenuItem::Action)
                             .selected(i == self.runner),
                         Box::new(move |d, cx| {
-                            d.runner = i;
+                            // The list can change between two frames, so the position may not hold.
+                            if let Some(i) = d.runners.iter().position(|r| {
+                                (r.id.as_str(), r.profile.as_str()) == (&*id, &*profile)
+                            }) {
+                                d.runner = i;
+                                d.replaced = false;
+                            }
                             d.dismiss_menu(cx);
                         }),
                     ));
@@ -207,10 +215,23 @@ impl Dialog {
             form = form.child(
                 row()
                     .mt(units(14.))
-                    .mb(units(20.))
+                    .mb(units(if self.replaced { 0. } else { 20. }))
                     .gap(units(14.))
                     .flex_wrap()
                     .child(runner)
+                    .child(
+                        Control::button(
+                            "manage-accounts",
+                            strings::MANAGE_ACCOUNTS,
+                            Button::Neutral,
+                        )
+                        .size(KeySize::Small)
+                        .on_activate(cx.listener(|_, _, window, cx| {
+                            if let Some(handle) = window.window_handle().downcast() {
+                                cx.emit(Manage(handle));
+                            }
+                        })),
+                    )
                     .child(
                         secondary()
                             .text_color(rgb(if detail == strings::SIGNED_OUT {
@@ -223,6 +244,18 @@ impl Dialog {
             );
         } else {
             form = form.child(strings::NO_RUNNERS);
+        }
+        if self.replaced {
+            form = form.child(
+                div()
+                    .id("account-deleted")
+                    .debug_selector(|| "account-deleted".into())
+                    .role(gpui::Role::Status)
+                    .aria_label(strings::ACCOUNT_DELETED)
+                    .mb(units(20.))
+                    .text_color(rgb(GOLD))
+                    .child(strings::ACCOUNT_DELETED),
+            );
         }
         for (guided, label, desc) in [
             (true, strings::GUIDED, strings::GUIDED_DETAIL),

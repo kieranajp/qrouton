@@ -1056,6 +1056,7 @@ Where the current app does something different, follow this table.
 | Moving documents | When the thoughts folders change, the next launch asks once about sessions whose documents are in the wrong one. Leave them means it doesn’t ask again until the folders change. Settings shows the same thing under Thoughts folder, checked each time it opens, so there is no Check key |
 | Documents and diagrams | Text is in the system font with mono kept for code. Diagram keys are always visible, in a row under the drawing |
 | Slides | One slide at a time with its note, or all of them as a grid. Presenting fills the screen, a click moves on, and the controls hide when the pointer is still. Speaker notes show the note, the next slide and the time. Decks are the same Markdown, with the same four layouts and five components |
+| Bug reports | When an agent proposes one, a Review bug report key takes a row under the Agent header. It never opens by itself or takes the keyboard. The form shows the whole title and body as plain mono text, because creating it makes a public issue. Cancel has the focus, and Create issue waits until the end has been on screen. This does not wait for telemetry, because agents already tell people to choose that key |
 | Session menu | “Show files” opens the session’s folder, with the same wording on both platforms |
 | Sidebar | Each session is marked by its crumb, never by initials |
 
@@ -1074,7 +1075,6 @@ Where the current app does something different, follow this table.
 
 These are not part of this build. Leave them out, and don’t design a stand-in.
 
-- **Bug reports.** Reviewing one before it is sent waits for telemetry, so the two can be designed together.
 - **Video playback** in the gallery. The boards are on the Later page.
 - **The crouton on a marketing website.** The first-run scenes are the starting point. In the app it stays in the first run only.
 

@@ -96,7 +96,7 @@ impl Workbench {
             "tab" | "f6" => return false,
             _ => {
                 return !crate::shortcuts::shortcut(&e.keystroke, false, cfg!(target_os = "macos"))
-                    .is_some_and(|key| self.command_allowed(key));
+                    .is_some_and(|key| self.command_allowed(key, cx));
             }
         }
         window.prevent_default();

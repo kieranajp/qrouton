@@ -80,6 +80,7 @@ pub struct DrawCounts {
 pub struct Workbench {
     pub(crate) draws: Draws,
     pub(crate) assembly: crate::assembly::Assembly,
+    pub(crate) reports: crate::bug_report::Reports,
     pub(crate) form_origin: Option<crate::forms::Origin>,
     pub(crate) dash: crate::dashboard::Motion,
     pub(crate) setup: Option<gpui::Entity<crate::setup::Setup>>,
@@ -110,6 +111,8 @@ pub struct Workbench {
     pub(crate) gallery: gpui::Entity<Gallery>,
     pub(crate) slides: gpui::Entity<crate::slides::Slides>,
     pub(crate) keyboard: Keyboard,
+    /// What had the keyboard and the focus before the last press on a document's text.
+    pub(crate) before_press: Option<(Keyboard, Option<FocusHandle>)>,
     /// The document has the keyboard because of a note, so losing it must not reach a terminal.
     pub(crate) writing: bool,
     /// The document kept beside whichever one is selected.
@@ -268,6 +271,7 @@ impl Workbench {
             #[cfg(target_os = "macos")]
             last_rem: px(0.),
             assembly: Default::default(),
+            reports: Default::default(),
             form_origin: None,
             dash: Default::default(),
             setup: None,
@@ -297,6 +301,7 @@ impl Workbench {
             gallery,
             slides,
             keyboard: Default::default(),
+            before_press: None,
             writing: false,
             companion: None,
             wide: false,
@@ -675,6 +680,7 @@ impl Workbench {
         }
         self.watch_loss(cx);
         self.start_setup(cx);
+        self.report_sync(cx);
         if self.setup.is_none() && connected {
             self.offer_ticket(cx);
             self.assembly_sync(cx);
@@ -714,6 +720,10 @@ impl Workbench {
     }
     fn push(&self, drawing: bool, cx: &mut Context<Self>) {
         let inputs = gallery::Inputs {
+            menu: match self.popup {
+                Some(Popup::Gallery(_, index)) => Some(index),
+                _ => None,
+            },
             controls: self.controls(self.gallery.read(cx).sink()),
             width: self.work_width(),
             full: self.full_screen.shows(Viewer::Gallery),
@@ -782,7 +792,7 @@ impl Workbench {
             }
         }
         let live = self.gallery.read(cx).generation();
-        if matches!(self.popup, Some(Popup::Gallery(stamp)) if stamp != live) {
+        if matches!(self.popup, Some(Popup::Gallery(stamp, _)) if stamp != live) {
             self.popup = None
         }
     }
@@ -1288,7 +1298,19 @@ impl Workbench {
             } else {
                 crate::frame::header(bar)
             })
-            .children(second);
+            .children(second)
+            .children(self.report_label().map(|label| {
+                let key = Control::button("review-bug-report", label.to_owned(), Button::Neutral)
+                    .size(ui::KeySize::Small);
+                row()
+                    .flex_none()
+                    .debug_selector(|| "bug-report-row".to_owned())
+                    .pl(units(AGENT_MARGIN))
+                    .pr(units(14.))
+                    .pt(units(6.))
+                    .pb(units(10.))
+                    .child(self.bind(key, Intent::ReviewReport, cx))
+            }));
         if let Some(grid) = self.grids.get(&c.terminal, cx) {
             left = left.child(grid);
         } else {
@@ -1512,7 +1534,7 @@ impl Render for Workbench {
         let form = if let Some(setup) = &self.setup {
             Some(setup.clone().into_any_element())
         } else if self.form_open() {
-            self.assembly.panel()
+            self.reports.panel().or_else(|| self.assembly.panel())
         } else {
             None
         };

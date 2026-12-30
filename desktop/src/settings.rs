@@ -34,6 +34,7 @@ mod search;
 mod stickers;
 
 use agents::Commands;
+pub(crate) use layout::Page;
 use layout::*;
 use strings::prefs::*;
 
@@ -61,21 +62,16 @@ impl Workbench {
 
     pub(crate) fn open_settings(
         &mut self,
-        machines: bool,
+        page: Option<Page>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
         let connected = matches!(self.view.status, State::Connected);
-        let page = if machines || !connected {
-            Page::Machines
-        } else {
-            Page::General
-        };
         if let Some(settings) = self.settings
             && settings
                 .update(cx, |settings, window, cx| {
-                    if machines {
-                        settings.page(Page::Machines, cx);
+                    if let Some(page) = page {
+                        settings.page(page, cx);
                     }
                     window.activate_window()
                 })
@@ -83,6 +79,11 @@ impl Workbench {
         {
             return;
         }
+        let page = if connected {
+            page.unwrap_or(Page::General)
+        } else {
+            Page::Machines
+        };
         let rpc = self.view.rpc.clone().filter(|_| connected);
         let Some(rpc) = rpc
             .or_else(|| self.swapping.news.idle.clone())
@@ -394,7 +395,7 @@ pub struct Settings {
     rpc: Rpc,
     focus: FocusHandle,
     scale: f32,
-    page: Page,
+    pub(crate) page: Page,
     probe: u64,
     download: search::Download,
     statuses: Option<Vec<v1::ProfileStatus>>,
@@ -421,6 +422,8 @@ pub struct Settings {
     search: Option<v1::OllamaStatus>,
     recovery: Recovery,
     restart: bool,
+    /// Whether the main window has a new session half made, copied for drawing.
+    drafting: bool,
     discard: bool,
     /// The swap to carry on with if the edits are discarded. Without one, the question
     /// is about closing this window.
@@ -500,6 +503,7 @@ impl Settings {
             search: None,
             recovery: Recovery::default(),
             restart: false,
+            drafting: false,
             discard: false,
             swap: None,
             forgone: None,
@@ -541,6 +545,11 @@ impl Settings {
             cx.notify();
         }
         self.sync_machines(cx);
+        let drafting = self.draft_open(cx);
+        if self.drafting != drafting {
+            self.drafting = drafting;
+            cx.notify();
+        }
         self.observe_accounts(&owner, current.as_ref(), cx);
         let Some(rpc) = current else {
             if self.alone() && self.page != Page::Machines {
@@ -578,6 +587,12 @@ impl Settings {
             self.page(self.page, cx);
         }
         cx.notify();
+    }
+    /// Whether signing in or restarting would harm a new session in the main window.
+    fn draft_open(&self, cx: &App) -> bool {
+        self.owner
+            .upgrade()
+            .is_some_and(|owner| owner.read(cx).assembly.drafting(cx))
     }
     /// Whether the daemon's files are on this computer.
     fn here(&self) -> bool {
@@ -1056,7 +1071,7 @@ impl Settings {
         );
     }
     fn restart(&mut self, cx: &mut Context<Self>) {
-        if !self.writable() {
+        if !self.writable() || self.draft_open(cx) {
             return;
         }
         request(
@@ -1111,6 +1126,40 @@ impl Settings {
         this.recovery = Recovery::default();
         this.form = Some(Form::new(view, cx));
         this
+    }
+
+    /// Accounts and a folder change, while the main window has a new session half made.
+    pub(crate) fn sample_draft(&mut self) {
+        let profile = |id: &str, label: &str| v1::ProfileRow {
+            id: id.into(),
+            label: label.into(),
+            dir: format!("~/.claude-{id}"),
+            ..Default::default()
+        };
+        self.profiles = Some(v1::ProfilesView {
+            runners: vec![v1::ProfileRunner {
+                id: "claude".into(),
+                label: "Claude Code".into(),
+                profiles: vec![profile("work", "Work"), profile("client", "Client")],
+                ..Default::default()
+            }],
+            ..Default::default()
+        });
+        let status = |profile: &str, state: &str, email: &str| v1::ProfileStatus {
+            runner: "claude".into(),
+            profile: profile.into(),
+            state: state.into(),
+            email: email.into(),
+            ..Default::default()
+        };
+        self.statuses = Some(vec![
+            status("", "signed-in", "dev@example.com"),
+            status("work", "signed-in", "work@example.com"),
+            status("client", "signed-out", ""),
+        ]);
+        self.accounts.sample_session("harbour");
+        self.drafting = true;
+        self.restart = true;
     }
 
     pub(crate) fn sample_machines(&mut self, hosts: &[&str], attempt: Option<Attempt>) {
@@ -1225,7 +1274,7 @@ mod tests {
             let (_sender, updates) = tokio::sync::watch::channel(std::sync::Arc::new(view));
             let (root, main) =
                 cx.add_window_view(|window, cx| Workbench::new(commands, updates, window, cx));
-            root.update_in(main, |w, window, cx| w.open_settings(false, window, cx));
+            root.update_in(main, |w, window, cx| w.open_settings(None, window, cx));
             main.run_until_parked();
             let handle = root.read_with(main, |w, _| w.settings.unwrap());
             let settings = handle.root(main).unwrap();

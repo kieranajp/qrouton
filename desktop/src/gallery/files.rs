@@ -14,6 +14,9 @@ pub(super) struct Operation {
     job: AbortHandle,
     live: Arc<AtomicBool>,
     copy_file: Arc<OnceLock<PathBuf>>,
+    /// The file it acts on, and whether it loads the full picture first.
+    #[cfg(test)]
+    pub on: (String, bool),
 }
 
 impl Drop for Operation {
@@ -64,6 +67,23 @@ pub(crate) fn checked_path(
     Ok(target)
 }
 
+/// The file an action was pressed for, as it is on screen.
+pub(super) struct Target {
+    pub item: v1::DocumentAsset,
+    pub asset: v1::AssetRef,
+    pub version: Vec<u8>,
+    pub image: Option<Arc<gpui::RenderImage>>,
+    pub small: bool,
+}
+
+/// The full picture behind a small copy, unless the file has changed since that was drawn.
+fn same_picture(loaded: media::Loaded, version: &[u8]) -> Result<Arc<gpui::RenderImage>, Status> {
+    let picture = loaded.content.ok().flatten();
+    picture
+        .filter(|_| loaded.version == version)
+        .ok_or_else(unavailable)
+}
+
 impl Gallery {
     pub(crate) fn copying_file(&self, path: &[u8]) -> bool {
         self.operation
@@ -72,8 +92,8 @@ impl Gallery {
             .is_some_and(|p| p.as_os_str().as_encoded_bytes() == path)
     }
 
-    pub(super) fn file_enabled(&self, item: &v1::DocumentAsset, op: Op) -> bool {
-        let Some(loaded) = self.current() else {
+    pub(super) fn file_enabled(&self, item: &v1::DocumentAsset, index: i32, op: Op) -> bool {
+        let Some(loaded) = self.shown(index) else {
             return false;
         };
         if self.operation.is_some()
@@ -85,10 +105,10 @@ impl Gallery {
         }
         let clipboard = capabilities::clipboard_available();
         match (op, self.here()) {
-            (Op::Path, _) => clipboard,
-            (Op::Copy, Some(_)) => loaded.content.is_ok() && clipboard,
-            (Op::Play, Some(here)) => item.kind == "video" && capabilities::can_open(here),
-            (Op::Reveal, Some(here)) => capabilities::can_open(here),
+            (Op::Path(_), _) => clipboard,
+            (Op::Copy(_), Some(_)) => loaded.content.is_ok() && clipboard,
+            (Op::Play(_), Some(here)) => item.kind == "video" && capabilities::can_open(here),
+            (Op::Reveal(_), Some(here)) => capabilities::can_open(here),
             _ => false,
         }
     }
@@ -97,20 +117,61 @@ impl Gallery {
         self.rpc.as_ref()?.machine.here()
     }
 
-    pub(super) fn file(&mut self, op: Op, root: &str, slug: &str, cx: &mut Context<Self>) {
+    /// What is on screen for a file. The grid draws small copies, and the file can have been
+    /// replaced between the loading of one and of the full picture.
+    fn shown(&self, index: i32) -> Option<&media::Loaded> {
+        let whole = self.images.get(&(index, false));
+        let small = self.images.get(&(index, true));
+        if self.all && !self.inputs.full {
+            small.filter(|l| l.content.is_ok()).or(whole).or(small)
+        } else {
+            whole.or(small)
+        }
+    }
+
+    pub(super) fn target(&self, index: i32) -> Option<Target> {
+        let doc = self.shown.doc.as_ref()?;
+        let shown = self.shown(index)?;
+        let whole = self.images.get(&(index, false));
+        let whole = whole.filter(|l| l.version == shown.version && l.content.is_ok());
+        let loaded = whole.unwrap_or(shown);
+        Some(Target {
+            item: doc.assets.get(index as usize - 1)?.clone(),
+            asset: media::reference(media::token(doc)?, index),
+            version: loaded.version.clone(),
+            image: loaded.content.as_ref().ok().cloned().flatten(),
+            small: whole.is_none(),
+        })
+    }
+
+    pub(super) fn file(
+        &mut self,
+        index: i32,
+        op: Op,
+        root: &str,
+        slug: &str,
+        cx: &mut Context<Self>,
+    ) {
         let Some(rpc) = &self.rpc else {
             return;
         };
         let here = rpc.machine.here();
-        if here.is_none() && op != Op::Path {
+        let path_only = matches!(op, Op::Path(_));
+        if here.is_none() && !path_only {
             return;
         }
-        let doc = self.shown.doc.as_ref().unwrap();
-        let item = doc.assets[self.index as usize - 1].clone();
-        let asset = media::reference(media::token(doc).unwrap(), self.index);
-        let loaded = self.current().unwrap();
-        let version = loaded.version.clone();
-        let image = loaded.content.as_ref().ok().cloned().flatten();
+        let Some(target) = self.target(index) else {
+            return;
+        };
+        let Target {
+            item,
+            asset,
+            version,
+            mut image,
+            small,
+        } = target;
+        let whole = (small && image.is_some() && matches!(op, Op::Copy(_)))
+            .then(|| (asset.clone(), item.clone(), version.clone()));
         let root = PathBuf::from(root);
         let slug = slug.to_owned();
         let live = Arc::new(AtomicBool::new(true));
@@ -119,6 +180,8 @@ impl Gallery {
         let approved = copy_file.clone();
         let display_path = item.path.clone();
         let stamp = self.generation;
+        #[cfg(test)]
+        let on = (item.path.clone(), whole.is_some());
         self.error = None;
         let job = rpc.dispatch(
             cx,
@@ -133,12 +196,16 @@ impl Gallery {
                     None if info.version == version => None,
                     None => return Err(unavailable()),
                 };
+                if let Some((asset, item, version)) = whole {
+                    let loaded = media::load(rpc.clone(), asset, item, false).await?;
+                    image = Some(same_picture(loaded, &version)?);
+                }
                 if !rpc.active() || !active.load(Ordering::Acquire) {
                     return Err(unavailable());
                 }
                 let mut api = SessionServiceClient::new(rpc.channel.clone());
                 match (op, found) {
-                    (Op::Reveal, Some(_)) => {
+                    (Op::Reveal(_), Some(_)) => {
                         let mut req = rpc.identity.request(v1::SessionServiceRevealPathRequest {
                             slug,
                             path: display_path,
@@ -146,8 +213,10 @@ impl Gallery {
                         req.set_timeout(Duration::from_secs(8));
                         api.reveal_path(req).await?;
                     }
-                    (Op::Play, Some((here, path))) => capabilities::open_video(here, path).await?,
-                    (Op::Copy, Some((_, path))) if image.is_none() => {
+                    (Op::Play(_), Some((here, path))) => {
+                        capabilities::open_video(here, path).await?
+                    }
+                    (Op::Copy(_), Some((_, path))) if image.is_none() => {
                         let _ = approved.set(path);
                         let mut req = rpc.identity.request(v1::SessionServiceCopyAssetRequest {
                             slug,
@@ -156,12 +225,12 @@ impl Gallery {
                         req.set_timeout(Duration::from_secs(8));
                         api.copy_asset(req).await?;
                     }
-                    (Op::Path, _) | (Op::Copy, Some(_)) => {
+                    (Op::Path(_), _) | (Op::Copy(_), Some(_)) => {
                         tokio::task::spawn_blocking(move || {
                             if !active.load(Ordering::Acquire) || !rpc.active() {
                                 return Err(unavailable());
                             }
-                            if op == Op::Path {
+                            if path_only {
                                 capabilities::copy_path(display_path.into())
                             } else {
                                 capabilities::copy_image(image.unwrap())
@@ -181,7 +250,7 @@ impl Gallery {
                 this.operation = None;
                 if result.is_err() {
                     this.error = Some("Couldn’t use this file. Reopen the gallery and try again.")
-                } else if matches!(op, Op::Copy | Op::Path) {
+                } else if matches!(op, Op::Copy(_) | Op::Path(_)) {
                     this.copied = Some((
                         op,
                         cx.spawn(async move |this, cx| {
@@ -201,8 +270,25 @@ impl Gallery {
             job,
             live,
             copy_file,
+            #[cfg(test)]
+            on,
         });
     }
+}
+
+// Catches a copy of a file that was replaced after its thumbnail was drawn.
+#[test]
+fn a_gallery_thumbnail_copies_only_the_picture_it_was_made_from() {
+    let load = |version: &[u8], content| media::Loaded {
+        version: version.into(),
+        content,
+    };
+    let frame = image::Frame::new(image::RgbaImage::new(8, 4));
+    let picture = Arc::new(gpui::RenderImage::new([frame]));
+    let same = same_picture(load(b"a", Ok(Some(picture.clone()))), b"a").unwrap();
+    assert!(Arc::ptr_eq(&same, &picture));
+    assert!(same_picture(load(b"b", Ok(Some(picture))), b"a").is_err());
+    assert!(same_picture(load(b"a", Err(media::LARGE)), b"a").is_err());
 }
 
 #[test]

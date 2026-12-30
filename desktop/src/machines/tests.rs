@@ -153,8 +153,9 @@ impl Rig {
 
     /// Settings on its Machines pane, with the hosts it lists.
     fn settings(&self, cx: &mut VisualTestContext) -> (Entity<Settings>, VisualTestContext) {
-        self.root
-            .update_in(cx, |w, window, cx| w.open_settings(true, window, cx));
+        self.root.update_in(cx, |w, window, cx| {
+            w.open_settings(Some(crate::settings::Page::Machines), window, cx)
+        });
         cx.run_until_parked();
         let handle = self.root.read_with(cx, |w, _| w.settings.unwrap());
         let settings = handle.root(cx).unwrap();

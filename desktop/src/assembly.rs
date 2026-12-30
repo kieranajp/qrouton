@@ -8,6 +8,7 @@ use crate::strings;
 use crate::{
     picker::{Picker, Repositories},
     session::{Mode, Rpc, State},
+    settings::Page,
     setup::Input,
     window::Workbench,
 };
@@ -77,6 +78,16 @@ impl Assembly {
 }
 
 impl Workbench {
+    /// Has an open New session form ask again for the accounts.
+    pub(crate) fn accounts_changed(&mut self, cx: &mut Context<Self>) {
+        if let Some(dialog) = &self.assembly.dialog {
+            dialog.update(cx, |dialog, cx| {
+                dialog.stale = true;
+                cx.notify();
+            });
+        }
+    }
+
     pub(crate) fn assembly_can_close(
         &mut self,
         quit: bool,
@@ -150,6 +161,7 @@ impl Workbench {
     fn open_assembly(&mut self, picker: Option<Picker>, cx: &mut Context<Self>) {
         if self.view.mode != Mode::Normal
             || self.assembly.visible()
+            || self.reports.visible()
             || !matches!(self.view.status, State::Connected)
         {
             return;
@@ -203,6 +215,15 @@ impl Workbench {
             cx.notify();
         })
         .detach();
+        cx.subscribe(&dialog, |_, _, manage: &Manage, cx| {
+            let handle = manage.0;
+            cx.defer(move |cx| {
+                _ = handle.update(cx, |this, window, cx| {
+                    this.open_settings(Some(Page::Agents), window, cx)
+                });
+            });
+        })
+        .detach();
         self.assembly.dialog = Some(dialog);
         self.make_way_for_form();
         cx.notify();
@@ -239,6 +260,7 @@ impl Workbench {
                         d.rpc = rpc;
                         d.window_close = None;
                         d.fetching = false;
+                        d.stale = true;
                         d.menu = None;
                         d.repos.refreshing = false;
                         d.abort = None;
@@ -330,6 +352,12 @@ impl Workbench {
         });
     }
 
+    pub(crate) fn sample_deleted_account(&mut self, cx: &mut Context<Self>) {
+        self.assembly.dialog.as_ref().unwrap().update(cx, |d, _| {
+            d.replaced = true;
+        });
+    }
+
     pub(crate) fn sample_picker(
         &mut self,
         available: Vec<v1::Repository>,
@@ -347,6 +375,10 @@ impl Workbench {
 
 struct Closed;
 impl EventEmitter<Closed> for Dialog {}
+
+/// Asks this window to open Settings on the accounts.
+struct Manage(gpui::WindowHandle<Workbench>);
+impl EventEmitter<Manage> for Dialog {}
 
 #[derive(Clone, Copy, PartialEq)]
 enum Busy {
@@ -401,6 +433,12 @@ struct Dialog {
     safe: FocusHandle,
     agent_focus: FocusHandle,
     accounts: Vec<v1::ProfileStatus>,
+    /// The accounts changed, and this form has not asked for them since.
+    stale: bool,
+    /// The latest request for the accounts. Replies to older ones are dropped.
+    asked: u64,
+    /// The chosen account was deleted, and nobody has chosen another since.
+    replaced: bool,
     window_close: Option<(bool, gpui::WindowHandle<Workbench>)>,
     uncertain: bool,
     query: String,
@@ -485,6 +523,9 @@ impl Dialog {
             safe: cx.focus_handle().tab_stop(true),
             agent_focus: cx.focus_handle().tab_stop(true),
             accounts: Vec::new(),
+            stale: false,
+            asked: 0,
+            replaced: false,
             window_close: None,
             uncertain: false,
             query: String::new(),
@@ -521,6 +562,7 @@ impl Dialog {
             ready: false,
             finished: false,
         };
+        cx.observe_self(Self::refresh_accounts).detach();
         this.load(cx);
         this
     }
@@ -637,6 +679,8 @@ impl Dialog {
         self.prefix = 0;
         self.guided = true;
         self.accounts.clear();
+        self.asked += 1;
+        self.replaced = false;
         self.agent_step = false;
         self.focus = Some(self.name.read(cx).focus.clone());
         self.error =
@@ -644,9 +688,68 @@ impl Dialog {
                 .into();
     }
 
+    /// Asks again once nothing else is going on, so a session being created keeps its account.
+    fn refresh_accounts(&mut self, cx: &mut Context<Self>) {
+        if !self.stale
+            || !self.ready
+            || self.busy.is_some()
+            || self.uncertain
+            || self.finished
+            || self.picker.is_some()
+        {
+            return;
+        }
+        self.stale = false;
+        self.asked += 1;
+        let asked = self.asked;
+        self.call(
+            rpc::runners,
+            move |this, result, cx| this.refreshed(asked, result, cx),
+            cx,
+        );
+        self.load_accounts(cx);
+    }
+
+    fn refreshed(
+        &mut self,
+        asked: u64,
+        result: Result<Vec<v1::Runner>, Status>,
+        cx: &mut Context<Self>,
+    ) {
+        if self.asked != asked {
+            return;
+        }
+        if self.busy.is_some() {
+            self.stale = true;
+            return;
+        }
+        let runners = match result {
+            Ok(runners) if runners != self.runners => runners,
+            Ok(_) => return,
+            Err(error) => {
+                if self.error.is_empty() {
+                    self.error = error.message().into();
+                }
+                return;
+            }
+        };
+        if matches!(self.menu, Some(Menu::Runners)) {
+            self.dismiss_menu(cx);
+        }
+        let chosen = self.runners.get(self.runner);
+        let kept = chosen.map(|r| {
+            runners
+                .iter()
+                .position(|new| new.id == r.id && new.profile == r.profile)
+        });
+        self.replaced |= kept == Some(None);
+        self.runner = kept.flatten().unwrap_or_default();
+        self.runners = runners;
+    }
+
     fn load_accounts(&mut self, cx: &mut Context<Self>) {
         use v1::profile_service_client::ProfileServiceClient;
-        let generation = self.seed.generation;
+        let asked = self.asked;
         self.call(
             |rpc| async move {
                 Ok(ProfileServiceClient::new(rpc.channel)
@@ -656,7 +759,7 @@ impl Dialog {
                     .statuses)
             },
             move |this, result, _| {
-                if this.seed.generation == generation {
+                if this.asked == asked {
                     this.accounts = result.unwrap_or_default();
                 }
             },
@@ -827,6 +930,8 @@ impl Dialog {
             Err(error) => {
                 self.error = error.message().into();
                 self.window_close = None;
+                // A refusal can mean that the account has gone.
+                self.stale = true;
                 if self
                     .repos
                     .input

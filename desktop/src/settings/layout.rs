@@ -2,7 +2,7 @@ use super::*;
 use gpui::{ElementId, FontWeight};
 
 #[derive(Clone, Copy, PartialEq, Eq)]
-pub(super) enum Page {
+pub(crate) enum Page {
     General,
     Agents,
     Connections,
@@ -271,13 +271,22 @@ impl Settings {
         }
         if self.restart && self.writable() {
             bar = bar.child(
-                self.setting(strings::RESTART_FOLDERS, strings::RESTART_HINT)
-                    .child(
-                        row().child(
-                            Control::button("restart", RESTART, Button::Neutral)
-                                .on_activate(cx.listener(|this, _, _, cx| this.restart(cx))),
-                        ),
-                    ),
+                self.setting(
+                    strings::RESTART_FOLDERS,
+                    if self.drafting {
+                        strings::RESTART_ENDS_DRAFT
+                    } else {
+                        strings::RESTART_HINT
+                    },
+                )
+                .child(row().child({
+                    let key = Control::button("restart", RESTART, Button::Neutral);
+                    if self.drafting {
+                        key.disabled()
+                    } else {
+                        key.on_activate(cx.listener(|this, _, _, cx| this.restart(cx)))
+                    }
+                })),
             )
         }
         if !self.accounts.saving

@@ -1,6 +1,6 @@
 use super::*;
 use crate::{
-    commands::{Copied, Intent},
+    commands::{Copied, Intent, web_address},
     pane::{Controls, Event, LinkTargets, MenuTarget},
     theme::*,
     ui::{self, Control, Tooltip},
@@ -162,6 +162,8 @@ impl Sheet<'_> {
         let path = listed_link(self.source, url, |path| self.links.has(path));
         let (action, label) = if let Some(path) = path {
             (Intent::Open(path), "Open document")
+        } else if web_address(url) {
+            (Intent::OpenLink(page.clone(), url.to_owned()), "Open link")
         } else {
             let copied = matches!(self.copied, Some(Copied::Link(address)) if address == url);
             (
@@ -385,6 +387,22 @@ pub(crate) fn page_row(
                     }
                 },
             );
+            let web: Vec<_> = cell
+                .links
+                .iter()
+                .zip(&actions)
+                .filter(|(_, action)| matches!(action, Intent::OpenLink(..)))
+                .map(|((range, _), _)| range.clone())
+                .collect();
+            let hit = layout.clone();
+            column = column.on_mouse_down(MouseButton::Left, move |e, window, _| {
+                // Opening a page leaves focus where it was.
+                if let Ok(index) = hit.index_for_position(e.position)
+                    && web.iter().any(|range| range.contains(&index))
+                {
+                    window.prevent_default();
+                }
+            });
             let layout = layout.clone();
             let ranges: Vec<_> = cell.links.iter().map(|(range, _)| range.clone()).collect();
             let page = page.clone();

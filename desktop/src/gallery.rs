@@ -16,17 +16,29 @@ use tokio::task::AbortHandle;
 
 const REFUSED: &str = "Couldn’t change the gallery selection.";
 
-#[derive(Clone, Copy, PartialEq)]
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) enum Op {
     Step(i32),
     Choose(i32),
     All(bool),
     Full,
     Leave,
-    Copy,
-    Path,
-    Reveal,
-    Play,
+    // Each of these acts on the file at that place.
+    Copy(i32),
+    Path(i32),
+    Reveal(i32),
+    Play(i32),
+}
+
+/// What a file's menu offers. A file on another machine has only a path to give.
+pub(crate) fn menu(index: i32, here: bool) -> impl Iterator<Item = (&'static str, Op)> {
+    [
+        ("Copy", Op::Copy(index)),
+        ("Copy path", Op::Path(index)),
+        ("Show file", Op::Reveal(index)),
+    ]
+    .into_iter()
+    .filter(move |(_, op)| here || matches!(op, Op::Path(_)))
 }
 
 #[derive(Clone, Default, PartialEq)]
@@ -34,6 +46,8 @@ pub(crate) struct Inputs {
     pub controls: Controls,
     pub width: f32,
     pub full: bool,
+    /// The file whose menu is open.
+    pub menu: Option<i32>,
 }
 
 /// The part of the snapshot the gallery draws.
@@ -107,6 +121,9 @@ impl Gallery {
     pub(crate) fn generation(&self) -> u64 {
         self.generation
     }
+    pub(crate) fn index(&self) -> i32 {
+        self.index
+    }
     /// `drawing` says the window is mid-draw, when GPUI ignores a notify.
     pub(crate) fn accept(&mut self, next: Inputs, drawing: bool, cx: &mut Context<Self>) {
         if self.inputs == next {
@@ -155,6 +172,17 @@ impl Gallery {
         let all = self.all;
         self.prune(|(i, thumb)| if thumb { all } else { i == index }, cx);
         cx.notify();
+    }
+    /// Fills a picture and its small copy, which no daemon is there to send.
+    #[cfg(test)]
+    pub(crate) fn sample(&mut self, index: i32, picture: image::RgbaImage) {
+        for thumb in [false, true] {
+            let frame = image::Frame::new(picture.clone());
+            let content = Ok(Some(Arc::new(gpui::RenderImage::new([frame]))));
+            let version = vec![1];
+            self.images
+                .insert((index, thumb), media::Loaded { version, content });
+        }
     }
     fn current(&self) -> Option<&media::Loaded> {
         self.images.get(&(self.index, false))
@@ -273,7 +301,6 @@ impl Gallery {
         let Some(doc) = doc.filter(|_| self.generation == stamp && self.index > 0) else {
             return false;
         };
-        let item = &doc.assets[self.index as usize - 1];
         let count = doc.assets.len() as i32;
         use Op::*;
         match op {
@@ -287,7 +314,9 @@ impl Gallery {
             }
             Leave => full,
             All(_) => !full,
-            _ => self.file_enabled(item, op),
+            Copy(i) | Path(i) | Reveal(i) | Play(i) => {
+                (1..=count).contains(&i) && self.file_enabled(&doc.assets[i as usize - 1], i, op)
+            }
         }
     }
     fn bind(&self, control: Control, op: Op) -> ui::Action {
@@ -339,7 +368,9 @@ impl Gallery {
                     }
                 }
             }
-            _ => self.file(op, root, slug, cx),
+            Op::Copy(index) | Op::Path(index) | Op::Reveal(index) | Op::Play(index) => {
+                self.file(index, op, root, slug, cx)
+            }
         }
         cx.notify();
     }
@@ -749,6 +780,111 @@ mod tests {
         }
     }
 
+    // Catches Copy giving a newer picture than the thumbnail on screen, after the full one loaded.
+    #[gpui::test]
+    fn copy_in_the_grid_takes_the_version_its_thumbnail_shows(cx: &mut TestAppContext) {
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .build()
+            .unwrap();
+        let (f, cx) = Fixture::open(cx);
+        f.change(cx, |v| v.rpc = Some(Rpc::unreachable(&runtime)));
+        f.run(Op::All(true), cx);
+        for (whole, all, full, version, small) in [
+            (b"b", true, false, b"a", true),
+            (b"a", true, false, b"a", false),
+            (b"b", true, true, b"b", false),
+            (b"b", false, false, b"b", false),
+        ] {
+            f.gallery.update(cx, |g, _| {
+                (g.all, g.inputs.full) = (all, full);
+                for (thumb, version) in [(true, b"a"), (false, whole)] {
+                    let frame = image::Frame::new(image::RgbaImage::new(8, 4));
+                    let content = Ok(Some(Arc::new(gpui::RenderImage::new([frame]))));
+                    let version = version.to_vec();
+                    g.images
+                        .insert((2, thumb), media::Loaded { version, content });
+                }
+                let target = g.target(2).unwrap();
+                assert_eq!(target.version, version, "{all} {full}");
+                assert_eq!(target.small, small, "{all} {full}");
+                let drawn = g.images[&(2, small)].content.as_ref().unwrap();
+                assert!(Arc::ptr_eq(
+                    target.image.as_ref().unwrap(),
+                    drawn.as_ref().unwrap()
+                ));
+            });
+        }
+    }
+
+    // Catches a menu that acts on the selected picture instead of the one pressed, or that moves
+    // the gallery for agents and other windows.
+    #[gpui::test]
+    fn a_thumbnail_menu_acts_on_that_file_without_selecting_it(cx: &mut TestAppContext) {
+        use gpui::MouseButton::Right;
+        // Never driven, so no failed load can replace the pictures below.
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .build()
+            .unwrap();
+        let (f, cx) = Fixture::open(cx);
+        f.change(cx, |v| {
+            v.rpc = Some(Rpc::unreachable(&runtime));
+            let photos = Arc::make_mut(v.documents.get_mut("photos").unwrap());
+            for asset in &mut photos.assets {
+                asset.path = format!("/tmp/{}", asset.source);
+            }
+        });
+        f.run(Op::All(true), cx);
+        let load = |slot: (i32, bool), cx: &mut VisualTestContext| {
+            f.gallery.update(cx, |g, cx| {
+                let frame = image::Frame::new(image::RgbaImage::new(8, 4));
+                let content = Ok(Some(Arc::new(gpui::RenderImage::new([frame]))));
+                let version = vec![slot.0 as u8];
+                g.images.insert(slot, media::Loaded { version, content });
+                cx.notify();
+            })
+        };
+        load((1, false), cx);
+        load((3, true), cx);
+        cx.run_until_parked();
+        cx.update(|window, cx| window.draw(cx).clear(cx));
+        let generation = f.gallery.read_with(cx, |g, _| g.generation);
+        let menu = |w: &Workbench| match w.popup {
+            Some(Popup::Gallery(stamp, index)) => Some((stamp, index)),
+            _ => None,
+        };
+        let tile = cx.debug_bounds("gallery-tile-3").unwrap().center();
+        cx.simulate_mouse_down(tile, Right, Default::default());
+        cx.simulate_mouse_up(tile, Right, Default::default());
+        assert_eq!(f.root.read_with(cx, |w, _| menu(w)), Some((generation, 3)));
+        f.gallery.read_with(cx, |g, _| {
+            assert_eq!((g.index, g.pending, g.all), (1, None, true));
+            assert_eq!(g.inputs.menu, Some(3));
+            let target = g.target(3).unwrap();
+            assert_eq!(target.asset, media::reference("key", 3));
+            assert_eq!(target.version, [3]);
+        });
+        for (op, path, whole) in [
+            (Op::Copy(3), "/tmp/3.png", true),
+            (Op::Path(3), "/tmp/3.png", false),
+            (Op::Reveal(3), "/tmp/3.png", false),
+            (Op::Copy(1), "/tmp/1.png", false),
+        ] {
+            let on = f.gallery.update(cx, |g, cx| {
+                g.act(op, "/tmp", "first", |_, _, _| panic!("selected"), cx);
+                g.operation.take().map(|operation| operation.on.clone())
+            });
+            assert_eq!(on, Some((path.into(), whole)), "{op:?}");
+        }
+        assert_eq!(
+            super::menu(3, true).map(|(_, op)| op).collect::<Vec<_>>(),
+            [Op::Copy(3), Op::Path(3), Op::Reveal(3)]
+        );
+        f.change(cx, |v| {
+            Arc::make_mut(v.documents.get_mut("photos").unwrap()).revision += 1;
+        });
+        assert!(f.root.read_with(cx, |w, _| w.popup.is_none()));
+    }
+
     // Catches a gallery that opens or copies this computer's file of the same name.
     #[gpui::test]
     fn a_remote_gallery_can_only_copy_a_path(cx: &mut TestAppContext) {
@@ -781,20 +917,20 @@ mod tests {
                 assert_eq!(cx.debug_bounds(key).is_some(), here, "{key}");
             }
             let stamp = f.gallery.read_with(cx, |g, _| g.generation);
-            f.popup(Some(Popup::Gallery(stamp)), cx);
+            f.popup(Some(Popup::Gallery(stamp, 1)), cx);
             cx.update(|window, cx| window.draw(cx).clear(cx));
             assert!(cx.debug_bounds("Copy path").is_some());
             for item in ["Copy", "Show file"] {
                 assert_eq!(cx.debug_bounds(item).is_some(), here, "{item}");
             }
             f.popup(None, cx);
-            for op in [Op::Copy, Op::Reveal, Op::Play, Op::Path] {
+            for op in [Op::Copy(1), Op::Reveal(1), Op::Play(1), Op::Path(1)] {
                 load(cx);
                 let ran = f.gallery.update(cx, |g, cx| {
-                    g.file(op, "/tmp", "first", cx);
+                    g.file(1, op, "/tmp", "first", cx);
                     g.operation.take().is_some()
                 });
-                assert_eq!(ran, here || op == Op::Path);
+                assert_eq!(ran, here || op == Op::Path(1));
             }
         }
     }

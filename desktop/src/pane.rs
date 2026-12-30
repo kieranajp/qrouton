@@ -2,7 +2,6 @@ use crate::{
     commands::{Intent, Layer, Popup},
     document::Op,
     field::Editor,
-    machine::Reach,
     markdown::Page,
     session::{Action, View},
     ui::{self, Control, TabIcon},
@@ -168,7 +167,8 @@ pub(crate) enum FieldInput {
 }
 
 pub(crate) enum MenuTarget {
-    Gallery,
+    /// The file that was pressed, by its place in the gallery.
+    Gallery(i32),
     /// A document's path, at the top of the reader.
     Header(String),
     Image(Page, i32),
@@ -248,7 +248,9 @@ impl Workbench {
                     && !composing
                     && *stamp == Stamp::new(&self.view);
                 let popup = match on {
-                    MenuTarget::Gallery => Some(Popup::Gallery(self.gallery.read(cx).generation())),
+                    MenuTarget::Gallery(index) => {
+                        Some(Popup::Gallery(self.gallery.read(cx).generation(), *index))
+                    }
                     MenuTarget::Header(id) => self.visible_document(id).then(|| Popup::Header {
                         id: id.clone(),
                         split: self.comparing(),
@@ -283,20 +285,15 @@ impl Workbench {
                     && *stamp == Stamp::new(&self.view)
                     && self.shows_page(page, cx)
                 {
-                    // A press copies an address, which would be no use for one that is
-                    // only good on the host.
-                    let intent = match intent {
-                        Intent::CopyAddress(page, url)
-                            if matches!(self.view.machine.reach(url), Reach::There(_)) =>
-                        {
-                            Intent::OpenLink(page.clone(), url.clone())
-                        }
-                        other => other.clone(),
-                    };
-                    self.run(intent, window, cx);
+                    self.run(intent.clone(), window, cx);
+                    if let (Page::Document(id, _), Intent::OpenLink(..)) = (page, intent) {
+                        self.return_keyboard(id, window, cx);
+                    }
                 }
             }
             Event::Select { stamp, id, gesture } => {
+                let before = (self.keyboard.clone(), window.focused(cx));
+                self.before_press = None;
                 self.focus.focus(window, cx);
                 if self.composing()
                     || !self.visible_document(id)
@@ -307,9 +304,12 @@ impl Workbench {
                 self.dismiss(cx);
                 self.read_document(id, cx);
                 match gesture {
-                    Gesture::Drag(edge) => self.reader.update(cx, |pane, cx| {
-                        pane.change(cx, |ws| ws.begin_drag(id, edge.clone()))
-                    }),
+                    Gesture::Drag(edge) => {
+                        self.before_press = Some(before);
+                        self.reader.update(cx, |pane, cx| {
+                            pane.change(cx, |ws| ws.begin_drag(id, edge.clone()))
+                        })
+                    }
                     Gesture::Menu(at) => self.edit_menu(*at, cx),
                 }
             }

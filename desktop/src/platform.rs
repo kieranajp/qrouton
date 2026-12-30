@@ -79,7 +79,9 @@ pub fn install_menus(cx: &mut App) {
     cx.on_action(|_: &Hide, cx| cx.hide());
     cx.on_action(|_: &HideOthers, cx| cx.hide_other_apps());
     cx.on_action(|_: &ShowAll, cx| cx.unhide_other_apps());
-    cx.on_action(|_: &Help, cx| cx.open_url("https://github.com/kieranajp/qrouton"));
+    cx.on_action(|_: &Help, cx| {
+        crate::commands::browse("https://github.com/kieranajp/qrouton", cx)
+    });
     cx.bind_keys([
         KeyBinding::new("cmd-h", Hide, None),
         KeyBinding::new("cmd-alt-h", HideOthers, None),
@@ -154,7 +156,7 @@ impl Workbench {
         cx: &Context<Self>,
     ) -> Stateful<Div> {
         for &(command, action) in ACTIONS {
-            if !self.command_allowed(command) {
+            if !self.command_allowed(command, cx) {
                 continue;
             }
             let Some(intent) = self.resolve(command, cx) else {

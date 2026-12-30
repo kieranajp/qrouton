@@ -266,6 +266,11 @@ impl Workbench {
         if !self.settings_can_close(swap, cx) {
             return false;
         }
+        if swap.is_some() && self.reports.creating(cx) {
+            self.warning = Some(strings::bug_report::WAIT.into());
+            window.activate_window();
+            return false;
+        }
         let drafting = swap.is_some() && self.assembly.drafting(cx);
         if drafting && !self.lost() {
             self.warning = Some(strings::machines::FINISH_SESSION.into());
