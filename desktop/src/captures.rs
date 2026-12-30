@@ -714,6 +714,131 @@ fn dashboard_view() -> View {
 fn dashboard() {
     window("dashboard", dashboard_view, |_, _, _| ());
     window("dashboard-states", dashboard_states, |_, _, _| ());
+    window("dashboard-progress", dashboard_progress, |_, _, _| ());
+}
+
+/// Sessions whose pull requests are all merged, live, mixed, all closed, or missing.
+fn dashboard_progress() -> View {
+    let mut view = base();
+    view.chrome.slug.clear();
+    let aged = |minutes, pull| v1::GitHubPullRequest {
+        updated_at: ago(minutes),
+        ..pull
+    };
+    let sessions = [
+        (
+            "Ledger rounding",
+            "star",
+            vec![
+                aged(
+                    2900,
+                    pull("ledger", 88, "Round once, at the end", "merged", "approved"),
+                ),
+                aged(
+                    1500,
+                    pull(
+                        "payments-api",
+                        398,
+                        "Store minor units",
+                        "merged",
+                        "approved",
+                    ),
+                ),
+                aged(
+                    1400,
+                    pull("merchant-web", 221, "Show the rounded total", "merged", ""),
+                ),
+            ],
+        ),
+        (
+            "Duplicate refunds",
+            "ask",
+            vec![
+                aged(
+                    40,
+                    pull(
+                        "payments-api",
+                        412,
+                        "Reuse the refund key on every retry",
+                        "open",
+                        "",
+                    ),
+                ),
+                aged(
+                    12,
+                    pull(
+                        "merchant-web",
+                        233,
+                        "Show one refund to the merchant",
+                        "draft",
+                        "",
+                    ),
+                ),
+            ],
+        ),
+        (
+            "Webhook retries",
+            "mark",
+            vec![
+                aged(
+                    600,
+                    pull(
+                        "webhooks",
+                        58,
+                        "Log the response body",
+                        "merged",
+                        "approved",
+                    ),
+                ),
+                aged(
+                    700,
+                    pull("webhooks", 55, "Retry for ever", "closed", "approved"),
+                ),
+                aged(
+                    25,
+                    pull(
+                        "webhooks",
+                        61,
+                        "Back off between retries",
+                        "open",
+                        "approved",
+                    ),
+                ),
+            ],
+        ),
+        (
+            "Search by postcode",
+            "",
+            vec![aged(
+                9000,
+                pull("merchant-web", 190, "Try a map first", "closed", ""),
+            )],
+        ),
+        ("Rotate staging keys", "star", vec![]),
+    ];
+    view.chrome.sessions = sessions
+        .iter()
+        .map(|(name, sticker, _)| session(name, &["infra"], sticker, ("", 0), 5, (0, 0)))
+        .collect();
+    view.dashboard = Arc::new(v1::DashboardStatus {
+        checked_at: ago(0),
+        sessions: view
+            .chrome
+            .sessions
+            .iter()
+            .zip(sessions)
+            .map(|(row, (_, _, pull_requests))| {
+                let session = v1::DashboardSession {
+                    pull_requests,
+                    pull_state: "answered".into(),
+                    ..Default::default()
+                };
+                (row.slug.clone(), session)
+            })
+            .collect(),
+        ..Default::default()
+    });
+    view
 }
 
 /// Unread, Needs you and Your turn on plain, tinted and selected rows.
