@@ -23,6 +23,9 @@ import (
 	"github.com/urfave/cli/v2"
 )
 
+// defaultDesktop is the one to open when nobody names one.
+const defaultDesktop = desktopGPUI
+
 func gpuiBinary() (string, error) {
 	launcher, err := os.Executable()
 	if err != nil {
@@ -93,7 +96,7 @@ func openDesktop(c *cli.Context) error {
 	}
 	named := c.IsSet(desktopFlag)
 	if cmp.Or(c.String(desktopFlag), defaultDesktop) != desktopGPUI {
-		return launchDesktop(c, detachProcess)
+		return launchDesktop(c, openWindow)
 	}
 	bin, unusable := gpuiBinary()
 	if unusable != nil && named {
@@ -102,17 +105,15 @@ func openDesktop(c *cli.Context) error {
 	if host := c.String(hostFlag); host != "" {
 		return openRemoteGPUI(c.Context, bin, host)
 	}
-	return launchDesktop(c, func(spec launch.WorkbenchSpec, env []string) error {
-		return detachWith(spec, env, func(launcher string, window launch.WorkbenchSpec, env []string) error {
-			err := unusable
-			if err == nil {
-				err = openLocalGPUI(c.Context, bin, window, env)
-			}
-			if err == nil || named {
-				return err
-			}
-			return fallBack(launcher, window, env, err)
-		})
+	return launchDesktop(c, func(launcher string, window launch.WorkbenchSpec, env []string) error {
+		err := unusable
+		if err == nil {
+			err = openLocalGPUI(c.Context, bin, window, env)
+		}
+		if err == nil || named {
+			return err
+		}
+		return fallBack(launcher, window, env, err)
 	})
 }
 

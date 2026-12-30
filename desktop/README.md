@@ -6,10 +6,10 @@ Build and open the desktop from the repository root.
 
 ```sh
 make build gpui-build
-./qrouton --desktop gpui
+./qrouton
 ```
 
-You can also run `make install` and launch with `qrouton --desktop gpui`
+You can also run `make install` and launch with `qrouton`
 when the install directory is on your `PATH`.
 See [Install from source](../docs/development.md#install-from-source).
 
@@ -72,14 +72,14 @@ build without a release version never does, so a source build shows no key.
 
 ## Open another window
 
-Run `./qrouton --desktop gpui` again to join the same compatible daemon.
+Run `./qrouton` again to join the same compatible daemon.
 Each window has **New session** and **Settings**. Selecting a running
 session leaves its current driver in control. You can also use **+ Shell**
 to start a separate shell in that session.
 
 Close the main window or choose **Quit** to leave the provider and shells running.
 The × on a shell tab closes the tab and can stop the process. To return, run
-`./qrouton --desktop gpui` and select the session. Plain `./qrouton` still opens Wails.
+`./qrouton` and select the session. `./qrouton --desktop wails` opens Wails.
 
 Observers follow the current terminal size when the daemon supplies it.
 The protocol lacks historical sizes, so replay after resize may wrap differently.
@@ -339,8 +339,8 @@ for a quick check while editing the view.
 
 `qrouton-gpui --build` prints its build label and protocol as JSON and opens
 nothing. A plain `cargo build` can print an older commit, because the label is
-set when the client is compiled. Packages leave this desktop out unless you
-ask for it with `make deb WITH_GPUI=1` or `make app WITH_GPUI=1`.
+set when the client is compiled. The released `.deb` holds this desktop and the
+Mac app does not. Ask for it with `make deb WITH_GPUI=1` or `make app WITH_GPUI=1`.
 [Check packaging](../docs/development.md#check-packaging) lists what each needs.
 
 ## Preview shared controls offline

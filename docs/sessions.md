@@ -4,9 +4,9 @@
 
 Give the session a name or paste a Linear, Asana or GitHub issue link.
 You can also run `qrouton --ticket "$url"` with the issue URL in `url`.
-In the default Wails desktop, **Settings → Advanced** can add qrouton to
-**Work on issue** in Linear Desktop. Opening a ticket opens a window if
-none is attached.
+In GPUI, **Settings → Connections** can add qrouton to **Work on issue** in
+Linear Desktop. In Wails use **Settings → Advanced**. Opening a ticket opens a
+window if none is attached.
 
 Choose **Open-ended** for a conversation or **Guided (RPI)** for Research →
 Plan → Implement. You can ask the agent to switch to guided later.
@@ -16,7 +16,7 @@ cover its manual handoff and matching build requirement.
 
 ## Add repositories as you go
 
-A new session needs at least one repo for editing. In Wails, choose
+A new session needs at least one repo for editing. Choose
 **Overview → Add repos** to bring more into the session without
 restarting the conversation.
 
@@ -55,13 +55,14 @@ keeps complete local files. qrouton reads and writes the local copies.
 
 1. Share a folder such as `~/Sync/thoughts` through [Syncthing](https://syncthing.net/).
    Enable staggered file versioning to keep older copies after remote edits.
-2. In Wails, open **Settings → Folders**, choose **Add shared folder** and
+2. In GPUI, open **Settings → Folders and search**. In Wails, open
+   **Settings → Folders**. Choose **Add shared folder** and
    list the GitHub owners whose repos belong there. A new session uses
    that folder if all its repos map to it. Empty sessions, mixed mappings
    and missing shared folders fall back to the default.
-3. Relaunch to apply folder changes. Wails offers to move documents that
-   belong elsewhere. Use **Check session placement** to repeat the check
-   after adding more repos.
+3. Choose **Restart** in GPUI or **Quit and restart** in Wails to apply
+   folder changes. Both offer to move documents that belong elsewhere. In Wails, use
+   **Check session placement** to repeat the check after adding more repos.
    Review the destination before moving. Moving out of a synced folder can
    delete the copies on teammates’ machines.
 
@@ -135,11 +136,12 @@ daemon. Closing the window alone won’t make a running agent idle.
 
 A stop also keeps the service down until the next `qrouton possess` or login.
 
-An intentional stop leaves Wails waiting for the next daemon you launch.
-If the local daemon crashes, Wails waits for the service to bring it back.
-Without the service, it tries to start a replacement up to three times.
-Inspect the reported failure and run `qrouton possess` to diagnose startup.
-GPUI looks for a published daemon and offers **Retry**.
+When its daemon goes, GPUI looks for a published one and offers **Retry**. It
+never starts one, so launch qrouton again. An intentional stop leaves Wails
+waiting for the next daemon you launch. If the local daemon crashes, Wails
+waits for the service to bring it back. Without the service, it tries to start
+a replacement up to three times. Inspect the reported failure and run
+`qrouton possess` to diagnose startup.
 
 The private directory `/tmp/qrouton-sock` and its user subdirectory must
 belong to the account running qrouton. Only one account can own that

@@ -44,6 +44,30 @@ Opening qrouton starts its daemon. To have the daemon start when you log in
 and come back after a crash, run `qrouton possess enable` once. See
 [Keep the daemon running](sessions.md#keep-the-daemon-running).
 
+To upgrade, install the newer package the same way. Accounts, settings and
+sessions stay as they are, and running agents carry on. To go back, name the
+older package:
+
+```sh
+sudo apt install --allow-downgrades ./qrouton_0.21.0_amd64.deb
+```
+
+## Which desktop opens
+
+qrouton has two desktops, which share one daemon and the same sessions. In
+Ubuntu packages after 0.21.0, the menu entry and `qrouton` open GPUI. If GPUI
+cannot start, the older Wails desktop opens instead and says why. The macOS
+app holds only Wails for now, so that is what it opens.
+
+To choose Wails yourself, run `qrouton --desktop wails`. On macOS, a copy you
+unzipped by hand puts no `qrouton` on your `PATH`. There, use the full path:
+
+```sh
+/Applications/qrouton.app/Contents/MacOS/qrouton --desktop wails
+```
+
+`qrouton --desktop gpui` opens GPUI or tells you why it cannot.
+
 ## Before your first session
 
 Install Git and sign in to a supported agent in your terminal. qrouton
@@ -60,8 +84,9 @@ allow agents to run tools without asking each time. Codex also bypasses
 its sandbox. A reference role tells the agent to read only. The checkout
 still has ordinary filesystem permissions.
 
-In the default desktop, **Settings → Advanced → Launch overrides** accepts
-a JSON object of complete commands. For example, `{"codex":["codex"]}`
+In GPUI, **Settings → Agents → Advanced commands (JSON)** accepts a JSON
+object of complete commands. In Wails it is **Settings → Advanced → Launch
+overrides**. For example, `{"codex":["codex"]}`
 uses your Codex permission settings. qrouton still adds its tools and hooks.
 
 Choose **New session**, enter a name, select at least one repo to edit
@@ -99,5 +124,4 @@ To remove qrouton, run `qrouton possess disable` and `qrouton possess stop`,
 then delete the program. If you delete it first, systemd skips the service.
 You can then delete `~/.config/systemd/user/qrouton.service`.
 
-For a local build or the opt-in GPUI desktop, follow the
-[development guide](development.md).
+For a local build, follow the [development guide](development.md).
