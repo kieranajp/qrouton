@@ -125,13 +125,25 @@ Linear keeps the terminal environment. On a headless host, run
 
 About 30 seconds after an upgrade, the status also names the installed build,
 or says why it cannot start. On macOS, a downloaded build appears there once
-you have opened it. Nothing restarts by itself.
+you have opened it.
 
 To move to the new build, launch again when there are no live agents, tab
 processes or session starts. Until then the daemon keeps its current
 build, with a copy for sessions in `~/.cache/qrouton/bin/` by default.
 Changes to the sessions root and thoughts folders also wait for an idle
 daemon. Closing the window alone won’t make a running agent idle.
+
+To move without finishing the work, run `qrouton possess restart --force`.
+It checks and starts the new build first, and stops nothing if that fails.
+Then it stops the agents and reopens their sessions, waiting at the prompt.
+
+- **What an agent was doing is lost**, along with an unsent prompt and
+  anything running in a tab. All tabs close.
+- Claude Code resumes the conversation that the session recorded. The
+  other agents resume the last one in that folder, as **Reload** does.
+- A session that cannot reopen stays closed. The command names it and says why.
+- A daemon that systemd runs refuses. Finish the work and run
+  `qrouton possess`.
 
 - `qrouton possess stop` refuses while there is work in progress.
 - **`qrouton possess stop --force` ends every running session on the host,

@@ -372,7 +372,8 @@ type Sessions struct {
 	// put two supervisors on one session.
 	showMu sync.Mutex
 	// retiring refuses new processes while a successor daemon comes up.
-	retiring atomic.Bool
+	retiring  atomic.Bool
+	reopening reopening
 	// touched wakes the chrome poller, so a switch reaches the page at once
 	// rather than on the next tick.
 	touched chan struct{}
@@ -483,6 +484,9 @@ func (s *Sessions) ReloadFor(slug string, view SessionView) error {
 	}
 	s.showMu.Lock()
 	defer s.showMu.Unlock()
+	if s.retiring.Load() {
+		return ErrShuttingDown
+	}
 	root := s.boot.root(slug)
 	if root == "" {
 		return UnknownSession(slug)
@@ -618,6 +622,9 @@ func (s *Sessions) SwitchProfileFor(slug, profileID string, view SessionView) er
 	}
 	s.showMu.Lock()
 	defer s.showMu.Unlock()
+	if s.retiring.Load() {
+		return ErrShuttingDown
+	}
 	root, err := s.validatedRoot(slug)
 	if err != nil {
 		return err
@@ -858,6 +865,9 @@ func (s *Sessions) start(root, runnerID, profileID string, resume bool) (*Sessio
 	if s.retiring.Load() {
 		return nil, ErrShuttingDown
 	}
+	if s.reopening.holds(slugFor(root)) {
+		return nil, ErrReopening
+	}
 	// A crashed workbench leaves agent.pid behind with nothing on the other end,
 	// so a dead pid boots. A live one is an error rather than a state.
 	if pid, alive := session.AgentAlive(root); alive {
@@ -931,11 +941,16 @@ func (s *Sessions) adopt(root, runnerID, profileID string, resume bool, view Ses
 func (s *Sessions) startHidden(root, runnerID, profileID string, run func(*SessionState) error) error {
 	s.showMu.Lock()
 	defer s.showMu.Unlock()
+	return s.bootHidden(root, runnerID, profileID, false, run)
+}
+
+// bootHidden is called with showMu held.
+func (s *Sessions) bootHidden(root, runnerID, profileID string, resume bool, run func(*SessionState) error) error {
 	state := s.BySlug(slugFor(root))
 	booted := state == nil
 	if booted {
 		var err error
-		if state, err = s.start(root, runnerID, profileID, false); err != nil {
+		if state, err = s.start(root, runnerID, profileID, resume); err != nil {
 			return err
 		}
 	}
@@ -982,6 +997,16 @@ func (s *Sessions) retireLocked(state *SessionState) {
 		return
 	}
 	s.Touch()
+}
+
+// Live names the sessions that have an agent running.
+func (s *Sessions) Live() (slugs []string) {
+	for _, state := range s.all() {
+		if state.alive() {
+			slugs = append(slugs, state.Slug())
+		}
+	}
+	return slugs
 }
 
 func (s *Sessions) stopAll() {

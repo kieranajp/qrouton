@@ -32,6 +32,10 @@ const (
 
 	agentExitLogFormat  = "%s agent exited: provider=%s status=%d\n"
 	stopFailedLogFormat = "session %s did not stop: %v"
+
+	reopenFailedFormat    = "%s: %v"
+	reopenFailedLogFormat = "session %s was not reopened: %v"
+
 	agentExitTailFormat = "--- last output ---\n%s\n--- end output ---\n"
 )
 

@@ -151,6 +151,7 @@ func (d *daemon) bareOptions(launcher core.Launcher) core.Options {
 		ReplaceHost:       d.replaceHost,
 		Launched:          d.launched,
 		Stopped:           d.stopping,
+		Restarted:         d.restart,
 		Status:            d.status,
 	}
 }
@@ -178,6 +179,10 @@ func (d *daemon) serve(ctx context.Context, opts core.Options, publish func(sock
 		return publish(socket, func() error {
 			if ctx.Err() != nil {
 				return ctx.Err()
+			}
+			// Before a window can find this daemon and start one of them.
+			if err := d.reopen(); err != nil {
+				log.Printf(reopenListLogFormat, err)
 			}
 			if spec := d.ports.spec; spec.Ticket != "" {
 				if _, err := workbench.OpenTicket(ctx, socket, spec.Ticket, spec.TicketPrompt); err != nil {
@@ -284,8 +289,9 @@ func (d *daemon) wasStopped() bool {
 // status takes no lock a launch holds, so it answers during one.
 func (d *daemon) status() workbench.StatusAnswer {
 	update := d.core.Updates.State()
+	reopening, unopened := d.core.Reopened()
 	return workbench.StatusAnswer{Build: d.build, Windows: d.remote.Windows(), Working: d.core.Working(),
-		Installed: update.Installed, Problem: update.Problem}
+		Installed: update.Installed, Problem: update.Problem, Reopening: reopening, Unopened: unopened}
 }
 
 func (d *daemon) takeUp(req workbench.LaunchRequest) (workbench.LaunchAnswer, func()) {
@@ -322,7 +328,7 @@ func (d *daemon) takeUp(req workbench.LaunchRequest) (workbench.LaunchAnswer, fu
 			d.remote.Raise()
 		}
 		d.ticketLost = false
-		err := d.core.Replace(func(offer func() (string, string)) error { return d.succeed(next, offer) })
+		err := d.core.Replace(core.KeepWork, func(offer func() (string, string)) error { return d.succeed(next, offer) })
 		if err == nil {
 			answer.Replaced, answer.Managed = true, d.managed
 			if d.ticketLost {

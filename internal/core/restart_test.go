@@ -1,6 +1,8 @@
 package core
 
 import (
+	"context"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -128,4 +130,95 @@ func TestARunnerThatOutlivedItsSupervisorKeepsItsSessionClosed(t *testing.T) {
 		t.Fatal(err)
 	}
 	waitFor(t, "the session to be free", func() bool { return other.Show("octopus") == nil })
+}
+
+// Catches a window or a new daemon starting a session that waits to reopen, one
+// failure holding up the rest, and a session reopened without its conversation.
+func TestSessionsWaitingToReopenStartOnceAndByThemselves(t *testing.T) {
+	opts, boot := testOptions(t)
+	opts.SessionRoot = ""
+	kraken := sessionDir(t, opts.Root, "kraken")
+	c := testWorkbench(t, newFakeClient(), opts)
+	startWorkbench(t, c, opts)
+	gone := make(chan struct{})
+	if err := c.Reopen([]string{"missing", "kraken"}, func(context.Context) error { <-gone; return nil }); err != nil {
+		t.Fatal(err)
+	}
+	for what, start := range map[string]func() error{
+		"show":   func() error { return c.Sessions.Show("kraken") },
+		"reload": func() error { return c.Sessions.Reload("kraken") },
+		"open":   func() error { return c.OpenSession(kraken, true) },
+	} {
+		if err := start(); !errors.Is(err, ErrReopening) {
+			t.Errorf("%s of a waiting session = %v", what, err)
+		}
+	}
+	replaced := func(func() (string, string)) error { t.Error("it was replaced"); return nil }
+	if agents, _ := boot.counts(); agents != 0 || !c.Working() || !errors.Is(c.Replace(StopWork, replaced), ErrHostBusy) {
+		t.Fatalf("while sessions wait: %d agents started, working %v", agents, c.Working())
+	}
+	if waiting, _ := c.Reopened(); !waiting {
+		t.Fatal("nothing is said to wait")
+	}
+	close(gone)
+	waitFor(t, "every session to be tried", func() bool { waiting, _ := c.Reopened(); return !waiting })
+	if _, failed := c.Reopened(); len(failed) != 1 || !strings.HasPrefix(failed[0], "missing: ") {
+		t.Fatalf("not reopened: %q", failed)
+	}
+	if agents, _ := boot.counts(); agents != 1 || !boot.resumed(t, kraken) || !c.Sessions.BySlug("kraken").alive() || c.Sessions.Current() != nil {
+		t.Fatalf("%d agents started, resumed %v, shown %v", agents, boot.resumed(t, kraken), c.Sessions.Current())
+	}
+}
+
+// Catches sessions started although the daemon that ran them has not gone.
+func TestNothingReopensWhileTheOldDaemonStays(t *testing.T) {
+	opts, boot := testOptions(t)
+	c := testWorkbench(t, newFakeClient(), opts)
+	stays := errors.New("still here")
+	if err := c.Reopen([]string{"octopus"}, func(context.Context) error { return stays }); err != nil {
+		t.Fatal(err)
+	}
+	waitFor(t, "the session to be tried", func() bool { waiting, _ := c.Reopened(); return !waiting })
+	if _, failed := c.Reopened(); len(failed) != 1 || !strings.Contains(failed[0], stays.Error()) {
+		t.Fatalf("not reopened: %q", failed)
+	}
+	if agents, _ := boot.counts(); agents != 0 {
+		t.Fatal("an agent started")
+	}
+}
+
+// Catches a restart that ends a session still being made, and agents stopped
+// before there is a successor, by the restart or by a reload that meets it.
+func TestReplacingABusyCoreStopsNothingItself(t *testing.T) {
+	opts, _ := testOptions(t)
+	c := testWorkbench(t, newFakeClient(), opts)
+	startWorkbench(t, c, opts)
+	state := shownSession(t, c.Sessions)
+	if err := startTerm(c.Term, state.terminal, 80, 24); err != nil {
+		t.Fatal(err)
+	}
+	made, err := c.Assembly.starts.track()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := c.Replace(StopWork, func(func() (string, string)) error { return nil }); !errors.Is(err, ErrHostBusy) {
+		t.Fatalf("a restart during a session start = %v", err)
+	}
+	made()
+	failed := errors.New("no successor")
+	err = c.Replace(StopWork, func(func() (string, string)) error {
+		if live := c.Sessions.Live(); len(live) != 1 || live[0] != "octopus" {
+			t.Errorf("live sessions = %q", live)
+		}
+		if err := c.Sessions.Reload("octopus"); !errors.Is(err, ErrShuttingDown) {
+			t.Errorf("a reload during the restart = %v", err)
+		}
+		return failed
+	})
+	if !errors.Is(err, failed) || c.Sessions.BySlug("octopus") != state || !state.alive() {
+		t.Fatalf("a restart with no successor = %v and left the agent alive %v", err, state.alive())
+	}
+	if err := c.Sessions.Reload("octopus"); err != nil {
+		t.Fatalf("admission stayed shut: %v", err)
+	}
 }

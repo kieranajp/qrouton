@@ -79,6 +79,13 @@ func (w *installWatch) launched(bin, build string, tell installReport) {
 	}
 }
 
+// target is the program that an install or a refused launch last named.
+func (w *installWatch) target() string {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	return w.bin
+}
+
 // marked reports whether either program waits for the user to open it.
 func marked(bin string) bool {
 	real, err := filepath.EvalSymlinks(bin)

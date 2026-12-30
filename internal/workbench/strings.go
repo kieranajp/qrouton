@@ -46,6 +46,7 @@ const (
 	OpOpenTicket         = "open-ticket"
 	OpLaunch             = "launch"
 	OpStop               = "stop"
+	OpRestart            = "restart"
 	OpStatus             = "status"
 	OpVaultSearch        = "vault-search"
 	OpVaultRead          = "vault-read"
@@ -61,6 +62,7 @@ const (
 	descriptorLockName = "active-workbench.lock"
 	launchLockName     = "launch.lock"
 	stoppedName        = "stopped"
+	reopenName         = "reopen.json"
 	socketTokenBytes   = 6
 	socketDirMode      = 0o700
 	othersWrite        = 0o022
@@ -87,6 +89,18 @@ const (
 	// somebody else left there.
 	takeBackFormat = `chmod 700 %[1]s && find %[1]s -mindepth 1 ! -user %[2]d -prune -exec rm -rf {} +`
 )
+
+// How a restart can end. Other programs read these.
+const (
+	RestartDone     = "restarted"
+	RestartNothing  = "nothing"
+	RestartRefused  = "refused"
+	RestartUnusable = "unusable"
+)
+
+// reopenLimit is how long after a handover that went wrong its sessions still
+// reopen by themselves.
+const reopenLimit = time.Hour
 
 // CallTimeout bounds a request whose caller set no deadline, so a wedged
 // desktop process cannot hang an agent's tool call.

@@ -45,6 +45,8 @@ type Options struct {
 	Launched func(workbench.LaunchRequest) (workbench.LaunchAnswer, func())
 	// Stopped answers a request to stop this process, in the same way.
 	Stopped func(workbench.StopRequest) (workbench.StopAnswer, func())
+	// Restarted answers a request to give way to the installed build, in the same way.
+	Restarted func(workbench.RestartRequest) (workbench.RestartAnswer, func())
 	// Status describes this process and changes nothing.
 	Status func() workbench.StatusAnswer
 	// Quit asks for the workbench to go once a relaunch has a successor. The core
@@ -361,6 +363,7 @@ func (c *Core) Start(socket string) error {
 		focus:      c.client.Raise,
 		launch:     c.opts.Launched,
 		stop:       c.opts.Stopped,
+		restart:    c.opts.Restarted,
 		status:     c.opts.Status,
 	})
 	if err != nil {
@@ -590,15 +593,26 @@ func withoutTicket(relaunch func(func() (string, string)) error) func() error {
 }
 
 // replaceHost hands the daemon over for settings only a fresh one can apply.
-func (c *Core) replaceHost() error { return c.Replace(c.opts.ReplaceHost) }
+func (c *Core) replaceHost() error { return c.Replace(KeepWork, c.opts.ReplaceHost) }
+
+// Work is what a replacement does about the agents and tabs that are running.
+type Work int
+
+const (
+	// KeepWork refuses to replace a daemon that has any.
+	KeepWork Work = iota
+	// StopWork is for a user who chose to end them. They end only once this core
+	// shuts down, which must wait until the successor has published.
+	StopWork
+)
 
 // Replace is HandOver for a daemon that has a successor. That one could not show
 // a ticket's session that this one has promised to, once it has an environment.
-func (c *Core) Replace(start func(pending func() (string, string)) error) error {
+func (c *Core) Replace(work Work, start func(pending func() (string, string)) error) error {
 	if c.Assembly.showing.busy() {
 		return ErrHostBusy
 	}
-	return c.HandOver(start)
+	return c.handOver(work, start)
 }
 
 // HandOver runs start, which brings up a successor, only while nothing here
@@ -606,6 +620,10 @@ func (c *Core) Replace(start func(pending func() (string, string)) error) error 
 // closes admission before looking, so a concurrent start either keeps this
 // daemon alive or meets a closed gate. The gate reopens if start fails.
 func (c *Core) HandOver(start func(pending func() (string, string)) error) error {
+	return c.handOver(KeepWork, start)
+}
+
+func (c *Core) handOver(work Work, start func(pending func() (string, string)) error) error {
 	s, starts := c.Sessions, &c.Assembly.starts
 	if !s.showMu.TryLock() {
 		return ErrHostBusy
@@ -619,7 +637,7 @@ func (c *Core) HandOver(start func(pending func() (string, string)) error) error
 	s.retiring.Store(true)
 	starts.retiring = true
 	starts.mu.Unlock()
-	busy := c.working()
+	busy := work == KeepWork && c.working()
 	s.showMu.Unlock()
 
 	err := ErrHostBusy

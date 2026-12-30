@@ -226,7 +226,7 @@ func TestATicketIsAnsweredWithoutWaitingForTheEnvironment(t *testing.T) {
 		t.Error("a daemon that owes a ticket its session was replaced")
 		return nil
 	}
-	if err := f.core.Replace(replaced); !errors.Is(err, ErrHostBusy) {
+	if err := f.core.Replace(StopWork, replaced); !errors.Is(err, ErrHostBusy) {
 		t.Fatalf("replacing it = %v", err)
 	}
 	environ.Use(os.Environ())

@@ -21,6 +21,7 @@ var (
 	ErrInvalidProcessDescriptor = errors.New("invalid active-workbench descriptor")
 	ErrNoLaunchAnswer           = errors.New("workbench returned no answer to the launch")
 	ErrNoStopAnswer             = errors.New("workbench returned no answer to the stop")
+	ErrNoRestartAnswer          = errors.New("workbench returned no answer to the restart")
 	ErrNoStatusAnswer           = errors.New("workbench returned no answer about its status")
 	ErrVaultAnswerMissing       = errors.New("workbench returned no vault answer")
 

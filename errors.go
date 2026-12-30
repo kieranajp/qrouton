@@ -34,6 +34,18 @@ var (
 	errTerminated       = errors.New("ended by a signal")
 )
 
+// These reach the user as the reason in a restart's answer.
+var (
+	errRestartManaged   = errors.New("systemd runs this daemon, which cannot restart with work running yet; finish the work, then run qrouton possess")
+	errRestartedAlready = errors.New("another daemon has already taken over")
+	errSameBuild        = errors.New("the daemon already runs the installed build")
+	errUnopened         = errors.New("macOS has not let it run yet; open it once, then try again")
+	errRestartBusy      = errors.New("work is still running; finish or unload it, or use --force to stop the agents and reopen their sessions")
+	errRestartStarting  = errors.New("a session is still being started or opened; try again in a moment")
+	errTooOldToRestart  = errors.New("the running daemon is too old to restart with its sessions, so nothing was stopped; finish or unload its work, then run qrouton possess")
+	errOldDaemonStays   = errors.New("the old daemon has not stopped, so its agent may still be running")
+)
+
 // exitError is a reason systemd reads from the exit code.
 type exitError struct {
 	code int
