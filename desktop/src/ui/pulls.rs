@@ -87,10 +87,26 @@ pub(crate) fn pull_label(pr: &Pull) -> SharedString {
     label.into()
 }
 
-/// One pull request on one line. In a list it has a rule above it, and `light` from 0 to 1.
+/// A pull request that is over, and was approved first.
+fn landed(pr: &Pull) -> bool {
+    !PullState::of(pr).live() && pr.review == "approved"
+}
+
+/// What the Dashboard’s row says, which adds the approval a finished one had.
+pub(crate) fn listed_label(pr: &Pull) -> SharedString {
+    match pull_label(pr) {
+        label if landed(pr) => format!("{label} · Approved").into(),
+        label => label,
+    }
+}
+
+/// One pull request on one line. The Dashboard gives `light`, from 0 to 1, and its row has
+/// a rule above it, is quieter once finished, and keeps the approval it had.
 pub(crate) fn pull_row(pr: &Pull, width: f32, light: Option<f32>) -> Div {
     let room = width - if light.is_some() { 2. * PADDING } else { 0. };
     let wide = room > WIDE;
+    let quiet = light.is_some() && !PullState::of(pr).live();
+    let landed = light.is_some() && landed(pr);
     let verdict = verdict(pr);
     let checks = checks(pr);
     let mark = |kind, colour| icon(kind, colour).size(units(MARK));
@@ -124,8 +140,8 @@ pub(crate) fn pull_row(pr: &Pull, width: f32, light: Option<f32>) -> Div {
                 .flex_1()
                 .min_w_0()
                 .truncate()
-                .text_color(rgb(STANDARD.label))
-                .font_weight(FontWeight::MEDIUM)
+                .text_color(rgb(if quiet { QUIET } else { STANDARD.label }))
+                .when(!quiet, |d| d.font_weight(FontWeight::MEDIUM))
                 .child(pr.title.clone()),
         )
         .child(
@@ -148,7 +164,9 @@ pub(crate) fn pull_row(pr: &Pull, width: f32, light: Option<f32>) -> Div {
         })
         .map(|d| {
             if room < REVIEW {
-                d.child(slot().children(verdict.mark.map(|kind| mark(kind, verdict.colour))))
+                let sign = verdict.mark.map(|kind| (kind, verdict.colour));
+                let sign = sign.or(landed.then_some((Icon::Done, GREEN)));
+                d.child(slot().children(sign.map(|(kind, colour)| mark(kind, colour))))
             } else {
                 let number = pr.number;
                 d.child(
@@ -158,7 +176,8 @@ pub(crate) fn pull_row(pr: &Pull, width: f32, light: Option<f32>) -> Div {
                         .w(units(122.))
                         .truncate()
                         .text_color(rgb(verdict.colour))
-                        .child(verdict.word),
+                        .child(verdict.word)
+                        .when(landed, |d| d.child(" · Approved")),
                 )
             }
         })
@@ -212,5 +231,25 @@ mod tests {
         );
         pr.state = "merged".into();
         assert_eq!(pull_label(&pr), "Merged harbour/web #7 · Fix totals");
+    }
+
+    /// Catches the Dashboard dropping the approval, or Overview gaining it.
+    #[test]
+    fn only_the_dashboard_says_a_finished_pull_request_was_approved() {
+        let mut pr = Pull {
+            number: 7,
+            title: "Fix totals".into(),
+            review: "approved".into(),
+            checks_failing: true,
+            ..Default::default()
+        };
+        for (state, word) in [("merged", "Merged"), ("closed", "Closed")] {
+            pr.state = state.into();
+            let label = format!("{word} #7 · Fix totals");
+            assert_eq!(pull_label(&pr), label);
+            assert_eq!(listed_label(&pr), format!("{label} · Approved"));
+        }
+        pr.state = "open".into();
+        assert_eq!(listed_label(&pr), pull_label(&pr));
     }
 }

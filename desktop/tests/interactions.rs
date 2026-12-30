@@ -4170,6 +4170,52 @@ fn overview_and_dashboard_describe_a_pull_request_alike(cx: &mut TestAppContext)
     }
 }
 
+/// Catches a finished pull request that is hidden, drawn above live work, or can’t be opened.
+#[gpui::test]
+fn the_dashboard_lists_finished_pull_requests_and_opens_their_pages(cx: &mut TestAppContext) {
+    use qrouton_rpc::v1::{DashboardSession, DashboardStatus, GitHubPullRequest};
+
+    let (_, sender, cx) = setup(cx);
+    cx.simulate_accessibility_activation();
+    cx.simulate_resize(gpui::size(gpui::px(1440.), gpui::px(874.)));
+    let states = ["closed", "merged", "draft", "open"];
+    let pull_requests = states
+        .iter()
+        .zip(1..)
+        .map(|(state, number)| GitHubPullRequest {
+            repo: "harbour/web".into(),
+            number,
+            title: "Fix totals".into(),
+            state: (*state).into(),
+            url: format!("https://github.com/harbour/web/pull/{number}"),
+            ..Default::default()
+        })
+        .collect();
+    sender.send_modify(|v| {
+        v.mode = Mode::Normal;
+        v.chrome.slug.clear();
+        let session = DashboardSession {
+            pull_requests,
+            ..Default::default()
+        };
+        v.dashboard = std::sync::Arc::new(DashboardStatus {
+            sessions: [("second".to_owned(), session)].into(),
+            ..Default::default()
+        });
+    });
+    cx.run_until_parked();
+    let rows = [3, 4, 1, 2].map(|number: i32| {
+        let row = format!("pr-second-harbour/web-{number}");
+        (number, cx.debug_bounds(row.leak()).unwrap())
+    });
+    assert!(rows.windows(2).all(|p| p[0].1.bottom() <= p[1].1.top()));
+    for (number, row) in rows {
+        cx.simulate_click(row.center(), Default::default());
+        let page = format!("https://github.com/harbour/web/pull/{number}");
+        assert_eq!(cx.opened_url(), Some(page));
+    }
+}
+
 /// Catches an agent’s long or many-lined question resizing its block or hiding the session’s name.
 #[gpui::test]
 fn a_long_question_keeps_its_waiting_block_the_same_size(cx: &mut TestAppContext) {

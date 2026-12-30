@@ -5,7 +5,7 @@ use crate::{
     theme::*,
     ui::{
         Button, Control, Status, Tone,
-        pulls::{PullState, pull_label, pull_row},
+        pulls::{PullState, listed_label, pull_row},
     },
     window::Workbench,
 };
@@ -13,6 +13,7 @@ use gpui::{Context, Div, ScrollHandle, Window, div, prelude::*, rgb};
 use qrouton_rpc::v1::GitHubPullRequest as Pull;
 use qrouton_rpc::v1::{self, dashboard_service_client::DashboardServiceClient};
 use std::{
+    cmp::Reverse,
     collections::HashMap,
     time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
@@ -63,6 +64,14 @@ fn open(pr: &Pull) -> bool {
     PullState::of(pr).live()
 }
 
+/// Where a pull request comes in its session: live before finished, newest update first.
+type Rank = (bool, Reverse<(i64, i32)>);
+
+fn rank(pr: &Pull) -> Rank {
+    let updated = pr.updated_at.map_or((0, 0), |at| (at.seconds, at.nanos));
+    (!open(pr), Reverse(updated))
+}
+
 impl Group {
     fn find(&self, pr: &Pull) -> Option<&Pull> {
         self.pulls
@@ -87,6 +96,31 @@ enum Change {
 struct Transition {
     change: Change,
     start: Instant,
+    /// Where a merged pull request waits before it moves.
+    from: Option<Rank>,
+}
+
+// A merged row waits, closes where it was, and opens among the finished ones.
+const MERGED_WAIT: f32 = 1.6;
+const CLOSE: f32 = 0.24;
+const OPEN: f32 = 0.26;
+
+/// A gap opening for a row, and the row fading in once there is room.
+fn opening(t: f32) -> (f32, f32) {
+    (
+        (t / OPEN).clamp(0., 1.),
+        ((t - 0.156) / 0.104).clamp(0., 1.),
+    )
+}
+
+struct Row<'a> {
+    pr: &'a Pull,
+    rank: Rank,
+    gap: f32,
+    fade: f32,
+    light: f32,
+    /// A merged pull request closing where it was, already drawn in its new place.
+    leaving: bool,
 }
 
 #[derive(Default)]
@@ -119,16 +153,20 @@ impl Motion {
             next.chrome
                 .sessions
                 .iter()
-                .map(|s| Group {
-                    slug: s.slug.clone(),
-                    pulls: next
+                .map(|s| {
+                    let mut pulls = next
                         .dashboard
                         .sessions
                         .get(&s.slug)
                         .map(|d| d.pull_requests.clone())
-                        .unwrap_or_default(),
-                    waiting: waiting(s),
-                    todos: s.todos.as_ref().map_or(0, |t| t.open.max(0)),
+                        .unwrap_or_default();
+                    pulls.sort_by_key(rank);
+                    Group {
+                        slug: s.slug.clone(),
+                        pulls,
+                        waiting: waiting(s),
+                        todos: s.todos.as_ref().map_or(0, |t| t.open.max(0)),
+                    }
                 })
                 .collect(),
         );
@@ -159,27 +197,27 @@ impl Motion {
             let before = old.iter().find(|g| g.slug == group.slug);
             for pr in &group.pulls {
                 let prior = before.and_then(|g| g.find(pr));
-                let change = if !open(pr) {
-                    if pr.state == "merged" && prior.is_some_and(open) {
-                        Change::Merged
-                    } else {
-                        continue;
+                let key = group.pull_key(pr);
+                let moving = self
+                    .transitions
+                    .get(&key)
+                    .is_some_and(|t| t.change == Change::Merged);
+                let (change, from) = match prior {
+                    None => (Change::New, None),
+                    Some(prior) if prior == pr || moving => continue,
+                    Some(prior) if open(prior) && pr.state == "merged" => {
+                        (Change::Merged, Some(rank(prior)))
                     }
-                } else if !prior.is_some_and(open) {
-                    Change::New
-                } else if prior != Some(pr) {
-                    Change::Update
-                } else {
-                    continue;
+                    Some(_) => (Change::Update, None),
                 };
-                changes.push((group.pull_key(pr), change));
+                changes.push((key, change, from));
             }
             if group.waiting && before.is_none_or(|g| !g.waiting) {
-                changes.push((group.wait_key(), Change::Waiting))
+                changes.push((group.wait_key(), Change::Waiting, None))
             }
         }
         let bulk = changes.len() > 5;
-        for (i, (key, change)) in changes.into_iter().enumerate() {
+        for (i, (key, change, from)) in changes.into_iter().enumerate() {
             let (change, delay) = if bulk {
                 (Change::Update, 0)
             } else {
@@ -190,6 +228,7 @@ impl Motion {
                 Transition {
                     change,
                     start: now + Duration::from_secs(delay),
+                    from,
                 },
             );
         }
@@ -220,10 +259,10 @@ impl Motion {
         }
         self.transitions.retain(|_, t| {
             now.saturating_duration_since(t.start)
-                < Duration::from_millis(if t.change == Change::Merged {
-                    1840
+                < Duration::from_secs_f32(if t.change == Change::Merged {
+                    MERGED_WAIT + OPEN
                 } else {
-                    1400
+                    1.4
                 })
         });
         !self.transitions.is_empty()
@@ -238,8 +277,59 @@ impl Motion {
             clock.saturating_duration_since(event.start).as_secs_f32(),
         )
     }
+
+    /// A session’s pull requests from top to bottom, part way through any change.
+    fn rows<'a>(&self, group: &'a Group, now: Instant) -> Vec<Row<'a>> {
+        let mut rows = Vec::new();
+        for pr in &group.pulls {
+            let key = group.pull_key(pr);
+            let (change, t) = self.effect(&key, now);
+            let mut row = Row {
+                pr,
+                rank: rank(pr),
+                gap: 1.,
+                fade: 1.,
+                light: if t > 0. { (1. - t / 1.4).max(0.) } else { 0. },
+                leaving: false,
+            };
+            match change {
+                Some(Change::New) => (row.gap, row.fade) = opening(t),
+                Some(Change::Merged) => {
+                    let from = self.transitions[&key].from.unwrap_or(row.rank);
+                    let moved = t - MERGED_WAIT;
+                    if moved < 0. {
+                        row.rank = from;
+                    } else {
+                        rows.push(Row {
+                            rank: from,
+                            gap: (1. - moved / CLOSE).max(0.),
+                            fade: (1. - moved / 0.096).max(0.),
+                            leaving: true,
+                            ..row
+                        });
+                        (row.gap, row.fade) = opening(moved);
+                    }
+                }
+                _ => {}
+            }
+            rows.push(row);
+        }
+        rows.sort_by_key(|row| row.rank);
+        // A row already in its new place has nowhere to move.
+        while let Some(i) = rows
+            .windows(2)
+            .position(|pair| pair[0].leaving && std::ptr::eq(pair[0].pr, pair[1].pr))
+        {
+            rows.remove(i);
+            (rows[i].gap, rows[i].fade) = (1., 1.);
+        }
+        rows
+    }
 }
 
+fn open_count(pulls: usize) -> String {
+    format!("{pulls} open")
+}
 fn section(name: &'static str, count: impl ToString) -> Div {
     row()
         .flex_none()
@@ -388,9 +478,7 @@ impl Workbench {
         for (i, g) in self.dash.layout().iter().enumerate() {
             let slug = &g.slug;
             let Some(&(s, content, current)) = by_slug.get(slug.as_str()) else {
-                prs = prs.child(div().flex_none().h(units(
-                    47. + 37. * g.pulls.iter().filter(|pr| open(pr)).count() as f32,
-                )));
+                prs = prs.child(div().flex_none().h(units(47. + 37. * g.pulls.len() as f32)));
                 if g.waiting {
                     waiting = waiting.child(div().h(units(63.)))
                 }
@@ -409,7 +497,7 @@ impl Workbench {
                 _ if d.signed_out || d.failed => "Pull requests unavailable",
                 "pending" => strings::CHECKING_GITHUB,
                 _ if s.repos.is_empty() => "No repositories",
-                _ => "No open pull requests",
+                _ => "No pull requests",
             };
             let tile = || {
                 content
@@ -435,7 +523,7 @@ impl Workbench {
                         .text_color(rgb(status.1.color()))
                         .child(status.0.clone()),
                 )
-                .when(!current.pulls.iter().any(open), |d| {
+                .when(current.pulls.is_empty(), |d| {
                     d.child(small().min_w_0().truncate().child(note))
                 })
                 .children(content.dashboard_sticker());
@@ -457,26 +545,16 @@ impl Workbench {
                     choose.clone(),
                     cx,
                 ));
-            for old in &g.pulls {
-                let key = g.pull_key(old);
-                let (change, t) = self.dash.effect(&key, now);
-                if !open(old) && change != Some(Change::Merged) {
+            for shown in self.dash.rows(g, now) {
+                if shown.gap == 0. {
                     continue;
                 }
-                let live = current.find(old);
-                let pr = live.unwrap_or(old);
-                let (gap, fade) = match change {
-                    Some(Change::New) => ((t / 0.26).min(1.), ((t - 0.156) / 0.104).clamp(0., 1.)),
-                    Some(Change::Merged) => (
-                        ((1.84 - t) / 0.24).clamp(0., 1.),
-                        ((1.696 - t) / 0.096).clamp(0., 1.),
-                    ),
-                    _ => (1., 1.),
-                };
-                if gap == 0. {
-                    continue;
+                let mut key = g.pull_key(shown.pr);
+                if shown.leaving {
+                    key.push_str("-leaving")
                 }
-                let light = if t > 0. { (1. - t / 1.4).max(0.) } else { 0. };
+                let live = current.find(shown.pr);
+                let pr = live.unwrap_or(shown.pr);
                 let intent = if pr.url.starts_with("https://github.com/") {
                     Intent::PullRequest(pr.url.clone())
                 } else {
@@ -484,11 +562,11 @@ impl Workbench {
                 };
                 let control = Control::dashboard(
                     key,
-                    pull_label(pr).to_string(),
-                    pull_row(pr, left, Some(light)),
+                    listed_label(pr).to_string(),
+                    pull_row(pr, left, Some(shown.light)),
                     37.,
                 );
-                let action = if live.is_some() {
+                let action = if live.is_some() && !shown.leaving {
                     bind(control, intent, cx)
                 } else {
                     control.inert()
@@ -496,9 +574,9 @@ impl Workbench {
                 group = group.child(
                     div()
                         .flex_none()
-                        .h(units(37. * gap))
-                        .when(gap < 1., |d| d.overflow_hidden())
-                        .opacity(fade)
+                        .h(units(37. * shown.gap))
+                        .when(shown.gap < 1., |d| d.overflow_hidden())
+                        .opacity(shown.fade)
                         .child(action),
                 );
             }
@@ -607,7 +685,7 @@ impl Workbench {
             .child(
                 column()
                     .when_else(wide, |d| d.flex_1(), |d| d.flex_none())
-                    .child(section("Open pull requests", pulls))
+                    .child(section("Pull requests", open_count(pulls)))
                     .child(prs),
             )
             .child(
@@ -735,5 +813,102 @@ mod tests {
         );
         assert!(!motion.sample(Instant::now(), true));
         assert!(motion.transitions.is_empty());
+    }
+
+    fn numbers(rows: &[Row]) -> Vec<i32> {
+        rows.iter().map(|row| row.pr.number).collect()
+    }
+
+    fn timed(pulls: &[(i32, &str, i64)]) -> View {
+        let states = pulls.iter().map(|&(n, state, _)| (n, "", state));
+        let mut view = dashboard(&states.collect::<Vec<_>>(), 0);
+        let sessions = &mut std::sync::Arc::make_mut(&mut view.dashboard).sessions;
+        for (pr, &(_, _, seconds)) in sessions
+            .get_mut("repo")
+            .unwrap()
+            .pull_requests
+            .iter_mut()
+            .zip(pulls)
+        {
+            pr.updated_at = Some(prost_types::Timestamp { seconds, nanos: 0 });
+        }
+        view
+    }
+
+    /// Catches finished pull requests being hidden, put first, or put in the daemon’s order.
+    #[test]
+    fn finished_pull_requests_stay_listed_after_live_ones() {
+        let mut motion = Motion::default();
+        let pulls = [
+            (1, "merged", 90),
+            (2, "open", 10),
+            (3, "closed", 95),
+            (4, "draft", 20),
+            (5, "merged", 99),
+        ];
+        motion.receive(&View::default(), &timed(&pulls));
+        let rows = motion.rows(&motion.groups[0], Instant::now());
+        assert_eq!(numbers(&rows), [4, 2, 5, 3, 1]);
+        assert!(rows.iter().all(|row| row.gap == 1. && row.fade == 1.));
+    }
+
+    /// Catches finished pull requests being counted as open.
+    #[test]
+    fn the_count_says_how_many_are_open() {
+        let mut motion = Motion::default();
+        let states = ["open", "merged", "draft", "closed"];
+        let pulls: Vec<_> = (1..).zip(states).map(|(n, state)| (n, "", state)).collect();
+        motion.receive(&View::default(), &dashboard(&pulls, 0));
+        assert_eq!(open_count(motion.counts().0), "2 open");
+    }
+
+    /// Catches a merged row vanishing, or jumping to its new place before it is seen to merge.
+    #[test]
+    fn a_merged_pull_request_waits_where_it_was_then_moves_below_the_live_ones() {
+        let mut motion = Motion::default();
+        let old = timed(&[(1, "open", 30), (2, "open", 20), (3, "merged", 10)]);
+        let new = timed(&[(1, "merged", 40), (2, "open", 20), (3, "merged", 10)]);
+        motion.receive(&View::default(), &old);
+        motion.receive(&old, &new);
+        let start = motion.transitions["pr-repo--1"].start;
+        let at = |motion: &Motion, seconds: f32| {
+            let now = start + Duration::from_secs_f32(seconds);
+            let rows = motion.rows(&motion.groups[0], now);
+            let height: f32 = rows.iter().map(|row| row.gap).sum();
+            (numbers(&rows), height)
+        };
+        assert_eq!(at(&motion, 1.5), (vec![1, 2, 3], 3.));
+        let (order, height) = at(&motion, 1.7);
+        assert_eq!(order, [1, 2, 1, 3]);
+        assert!((height - 3.).abs() < 0.1, "the list jumps by {height}");
+
+        // A second answer while it moves must not send it straight there.
+        let mut again = new.clone();
+        std::sync::Arc::make_mut(&mut again.dashboard)
+            .sessions
+            .get_mut("repo")
+            .unwrap()
+            .pull_requests[0]
+            .review = "approved".into();
+        motion.receive(&new, &again);
+        assert_eq!(at(&motion, 1.5).0, [1, 2, 3]);
+
+        assert!(motion.sample(start + Duration::from_secs_f32(1.85), false));
+        assert!(!motion.sample(start + Duration::from_secs_f32(1.87), false));
+        assert_eq!(at(&motion, 1.87), (vec![2, 1, 3], 3.));
+    }
+
+    /// Catches the only live row blinking when it merges and has nowhere to go.
+    #[test]
+    fn a_merged_pull_request_already_in_place_keeps_still() {
+        let mut motion = Motion::default();
+        let old = timed(&[(1, "open", 30), (2, "merged", 10)]);
+        let new = timed(&[(1, "merged", 40), (2, "merged", 10)]);
+        motion.receive(&View::default(), &old);
+        motion.receive(&old, &new);
+        let now = motion.transitions["pr-repo--1"].start + Duration::from_secs_f32(1.7);
+        let rows = motion.rows(&motion.groups[0], now);
+        assert_eq!(numbers(&rows), [1, 2]);
+        assert!(rows.iter().all(|row| row.gap == 1. && row.fade == 1.));
     }
 }
