@@ -321,3 +321,19 @@ func TestAForcedStopForgetsTheSessionsToReopen(t *testing.T) {
 		t.Fatalf("a forced stop = %v, list left %v", err, !absent(up.reopenList()))
 	}
 }
+
+// Catches a restart reported as complete when the new daemon went before it had
+// tried every session.
+func TestSessionsAreUnconfirmedOnceTheNewDaemonGoes(t *testing.T) {
+	up := newUpgrade(t)
+	socket := up.start(t)
+	if _, known := awaitReopened(t.Context(), socket); !known {
+		t.Fatal("a daemon with nothing to reopen did not say so")
+	}
+	if _, err := up.run(possessStopName); err != nil {
+		t.Fatal(err)
+	}
+	if _, known := awaitReopened(t.Context(), socket); known {
+		t.Fatal("a daemon that has gone passed for one that reopened everything")
+	}
+}

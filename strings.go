@@ -164,7 +164,7 @@ const (
 	restartedFormat      = "the daemon now runs build %s\n"
 	reopenedText         = "every session that was running has been started again; an agent that could not resume says so in its terminal"
 	unopenedFormat       = "not reopened: %s\n"
-	reopenUnknownText    = "the new daemon has not said whether every session reopened; qrouton possess status shows how it is"
+	reopenUnknownFormat  = "the new daemon did not say whether every session reopened; its log names them: %s\n"
 	unusableFormat       = "nothing was stopped, because the installed build cannot take over: %s"
 	stoppedWindowsFormat = "windows still open: %d. Run qrouton or qrouton possess to start a new daemon, which they will follow\n"
 

@@ -40,8 +40,13 @@ func possessRestart(c *cli.Context) error {
 		return fmt.Errorf(unknownPossessFormat, errUnknownCommand, arg)
 	}
 	var report restartReport
+	var next, log string
 	err := workbench.WithLaunchLockContext(c.Context, func() (err error) {
 		report.RestartAnswer, err = askRestart(c.Context, c.Bool(forceFlag))
+		if report.Result == workbench.RestartDone {
+			next = discoverProcess().Socket
+			log = daemonLog(next)
+		}
 		return err
 	})
 	if err != nil {
@@ -50,7 +55,7 @@ func possessRestart(c *cli.Context) error {
 	if report.Result == workbench.RestartDone {
 		// Without the lock, which a window looking for the new daemon needs.
 		var known bool
-		report.Unopened, known = awaitReopened(c.Context)
+		report.Unopened, known = awaitReopened(c.Context, next)
 		report.Unconfirmed = !known
 	}
 	if c.Bool(jsonFlag) {
@@ -75,7 +80,7 @@ func possessRestart(c *cli.Context) error {
 	}
 	switch {
 	case report.Unconfirmed:
-		fmt.Fprintln(c.App.Writer, reopenUnknownText)
+		fmt.Fprintf(c.App.Writer, reopenUnknownFormat, log)
 	case len(report.Unopened) == 0:
 		fmt.Fprintln(c.App.Writer, reopenedText)
 	}
@@ -99,13 +104,13 @@ func askRestart(ctx context.Context, force bool) (answer workbench.RestartAnswer
 	return answer, err
 }
 
-// awaitReopened answers which sessions the new daemon could not reopen, once it
-// has tried them all.
-func awaitReopened(ctx context.Context) (unopened []string, known bool) {
+// awaitReopened answers which sessions the daemon at socket could not reopen, once
+// it has tried them all. It is not known if that daemon goes first.
+func awaitReopened(ctx context.Context, socket string) (unopened []string, known bool) {
 	ctx, cancel := context.WithTimeout(ctx, reopenWait)
 	defer cancel()
-	for {
-		if status, err := workbench.Status(ctx, discoverProcess().Socket); err == nil && !status.Reopening {
+	for workbench.Answered(socket) {
+		if status, err := workbench.Status(ctx, socket); err == nil && !status.Reopening {
 			return status.Unopened, true
 		}
 		select {
@@ -114,6 +119,7 @@ func awaitReopened(ctx context.Context) (unopened []string, known bool) {
 		case <-time.After(closingInterval):
 		}
 	}
+	return nil, false
 }
 
 // restart gives way to the installed build. Nothing stops until that build's
