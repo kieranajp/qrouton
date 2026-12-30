@@ -113,7 +113,8 @@ enabled it. With linger on it also starts at boot.
 
 ## Upgrade or stop the daemon
 
-Run `qrouton possess status` on the host to see its build and activity.
+Run `qrouton possess status` on the host to see its build and activity,
+and `--json` for the same facts about the daemon in a form scripts can read.
 This check creates no directories, so it cannot tell you whether it could
 create the sessions folder. It exits with status 1 if no daemon is running.
 
@@ -122,7 +123,11 @@ reloads `config.json` (normally in `~/.config/qrouton/`). A launch from
 Linear keeps the terminal environment. On a headless host, run
 `qrouton possess` to refresh it.
 
-After an upgrade, launch again when there are no live agents, tab
+About 30 seconds after an upgrade, the status also names the installed build,
+or says why it cannot start. On macOS, a downloaded build appears there once
+you have opened it. Nothing restarts by itself.
+
+To move to the new build, launch again when there are no live agents, tab
 processes or session starts. Until then the daemon keeps its current
 build, with a copy for sessions in `~/.cache/qrouton/bin/` by default.
 Changes to the sessions root and thoughts folders also wait for an idle

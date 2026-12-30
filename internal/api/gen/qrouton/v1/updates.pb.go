@@ -107,7 +107,7 @@ type UpdateState struct {
 	Running string `protobuf:"bytes,1,opt,name=running,proto3" json:"running,omitempty"`
 	// The build on disk, when it is not the one running.
 	Installed string `protobuf:"bytes,2,opt,name=installed,proto3" json:"installed,omitempty"`
-	// Unset when no release is newer.
+	// Unset when no release is newer than the build on disk.
 	Release *Release `protobuf:"bytes,3,opt,name=release,proto3" json:"release,omitempty"`
 	// Why the installed build cannot start.
 	Problem       string `protobuf:"bytes,4,opt,name=problem,proto3" json:"problem,omitempty"`

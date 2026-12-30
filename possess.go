@@ -1,7 +1,9 @@
 package main
 
 import (
+	"cmp"
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -31,6 +33,7 @@ var possessCommand = &cli.Command{
 		Name:        possessStatusName,
 		Usage:       possessStatusUsage,
 		Description: possessStatusDescription,
+		Flags:       []cli.Flag{&cli.BoolFlag{Name: jsonFlag, Usage: statusJSONUsage}},
 		Action:      possessStatus,
 	}, {
 		Name:   possessStopName,
@@ -138,52 +141,94 @@ func possessStatus(c *cli.Context) error {
 	if arg := c.Args().First(); arg != "" {
 		return fmt.Errorf(unknownPossessFormat, errUnknownCommand, arg)
 	}
-	err := reportDaemon(c.Context, c.App.Writer)
+	found, err := findDaemon(c.Context)
+	if c.Bool(jsonFlag) {
+		return errors.Join(json.NewEncoder(c.App.Writer).Encode(found), err)
+	}
+	found.write(c.App.Writer)
 	reportService(c.Context, c.App.Writer)
-	found := faults(workbench.CheckSocketDirectory(), config.Check())
-	report(c.App.Writer, found)
-	if len(found) == 0 {
+	wrong := faults(workbench.CheckSocketDirectory(), config.Check())
+	report(c.App.Writer, wrong)
+	if len(wrong) == 0 {
 		fmt.Fprintln(c.App.Writer, checksPassed)
 	}
 	return err
 }
 
-// reportDaemon returns an error when no daemon is running.
-func reportDaemon(ctx context.Context, out io.Writer) error {
+// daemonReport is what possess status knows of the daemon. Other programs read
+// it as JSON, so a field may be added but never renamed.
+type daemonReport struct {
+	Daemon string `json:"daemon"`
+	// Own is the build of the qrouton that asked.
+	Own     string `json:"own_build"`
+	Build   string `json:"build,omitempty"`
+	Windows uint32 `json:"windows"`
+	// Working is absent when the daemon is too old to say.
+	Working   *bool  `json:"working,omitempty"`
+	Installed string `json:"installed,omitempty"`
+	Problem   string `json:"problem,omitempty"`
+	// Silent is why a running daemon said nothing.
+	Silent string `json:"silent,omitempty"`
+}
+
+// findDaemon returns an error when no daemon is running.
+func findDaemon(ctx context.Context) (daemonReport, error) {
+	found := daemonReport{Own: api.Build(version)}
 	discovery, err := workbench.Look()
 	switch {
 	case err != nil:
-		fmt.Fprintln(out, daemonUnreadable)
-		return errNoDaemon
+		found.Daemon = daemonStateUnreadable
+		return found, errNoDaemon
 	case discovery.Legacy:
-		fmt.Fprintln(out, daemonLegacy)
-		return errNoDaemon
+		found.Daemon = daemonStateLegacy
+		return found, errNoDaemon
 	case discovery.Socket == "":
-		fmt.Fprintln(out, daemonAbsent)
-		return errNoDaemon
+		found.Daemon = daemonStateAbsent
+		return found, errNoDaemon
 	}
-	fmt.Fprintln(out, daemonRunning)
+	found.Daemon = daemonStateRunning
 	status, err := workbench.Status(ctx, discovery.Socket)
-	work := workIdle
-	if status.Working {
-		work = workRunning
+	if err == nil {
+		found.Build, found.Windows, found.Working = status.Build, status.Windows, &status.Working
+		found.Installed, found.Problem = status.Installed, status.Problem
+		return found, nil
 	}
+	// A daemon from before the status operation still says this much.
+	hello, err := daemonHello(discovery.GRPC)
 	if err != nil {
-		// A daemon from before the status operation still says this much.
-		hello, err := daemonHello(discovery.GRPC)
-		if err != nil {
-			fmt.Fprintf(out, daemonSilentFormat, err)
-			return nil
+		found.Silent = err.Error()
+		return found, nil
+	}
+	found.Build, found.Windows = hello.GetBuild(), hello.GetWindowCount()
+	return found, nil
+}
+
+func (r daemonReport) write(out io.Writer) {
+	fmt.Fprintln(out, daemonStateText[r.Daemon])
+	switch {
+	case r.Daemon != daemonStateRunning:
+		return
+	case r.Silent != "":
+		fmt.Fprintf(out, daemonSilentFormat, r.Silent)
+		return
+	case r.Build == r.Own:
+		fmt.Fprintf(out, sameBuildFormat, r.Own)
+	default:
+		fmt.Fprintf(out, otherBuildFormat, r.Build, r.Own)
+	}
+	work := workUnknown
+	if r.Working != nil {
+		work = workIdle
+		if *r.Working {
+			work = workRunning
 		}
-		status.Build, status.Windows, work = hello.GetBuild(), hello.GetWindowCount(), workUnknown
 	}
-	if own := api.Build(version); status.Build == own {
-		fmt.Fprintf(out, sameBuildFormat, own)
-	} else {
-		fmt.Fprintf(out, otherBuildFormat, status.Build, own)
+	fmt.Fprintf(out, windowsAndWorkFormat, r.Windows, work)
+	if r.Problem != "" {
+		fmt.Fprintf(out, installedUnfitFormat, cmp.Or(r.Installed, installedUnnamed), r.Problem)
+	} else if r.Installed != "" {
+		fmt.Fprintf(out, installedFormat, r.Installed)
 	}
-	fmt.Fprintf(out, windowsAndWorkFormat, status.Windows, work)
-	return nil
 }
 
 func possessLocked(c *cli.Context, state service.State) error {

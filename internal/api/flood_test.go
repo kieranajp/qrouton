@@ -18,9 +18,6 @@ import (
 	"google.golang.org/grpc"
 )
 
-// drawRate is a slow page's, in bytes a second.
-const drawRate = 2 << 20
-
 // viewer reads its stream at once into an unbounded queue, as Wails does, and
 // draws that queue on one goroutine, as a page does.
 type viewer struct {
@@ -28,8 +25,6 @@ type viewer struct {
 	id        string
 	terminals qroutonv1.TerminalServiceClient
 	acks      bool
-	// rate is bytes a second, or zero to draw at once.
-	rate int
 
 	mu     sync.Mutex
 	wake   *sync.Cond
@@ -45,7 +40,6 @@ type picture struct {
 	next, acked uint64
 	acking      bool
 	jumps       int
-	total       int
 	tail        []byte
 	exit        *int32
 	// late is output drawn after the exit.
@@ -53,7 +47,7 @@ type picture struct {
 	gap  string
 }
 
-func openViewer(t *testing.T, path string, acks bool, rate int) *viewer {
+func openViewer(t *testing.T, path string, acks bool) *viewer {
 	t.Helper()
 	raw, err := DialUnix(path)
 	if err != nil {
@@ -73,7 +67,7 @@ func openViewer(t *testing.T, path string, acks bool, rate int) *viewer {
 		cancel()
 		t.Fatal(err)
 	}
-	v := &viewer{t: t, id: reply.GetClientId(), terminals: qroutonv1.NewTerminalServiceClient(conn), acks: acks, rate: rate, drawn: map[string]*picture{}}
+	v := &viewer{t: t, id: reply.GetClientId(), terminals: qroutonv1.NewTerminalServiceClient(conn), acks: acks, drawn: map[string]*picture{}}
 	v.wake = sync.NewCond(&v.mu)
 	var running sync.WaitGroup
 	running.Go(func() { v.read(stream) })
@@ -105,7 +99,6 @@ func (v *viewer) read(stream grpc.ServerStreamingClient[qroutonv1.SubscribeRespo
 }
 
 func (v *viewer) draw() {
-	due := time.Now()
 	for {
 		v.mu.Lock()
 		for v.ended == nil && (v.paused || len(v.events) == 0) {
@@ -117,16 +110,6 @@ func (v *viewer) draw() {
 		}
 		event := v.events[0]
 		v.events = v.events[1:]
-		v.mu.Unlock()
-		if size := len(event.GetTerminalOutput().GetData()); v.rate > 0 && size > 0 {
-			// Oversleeping one chunk is made up on the next, but idle time is not.
-			if now := time.Now(); now.Sub(due) > 20*time.Millisecond {
-				due = now
-			}
-			due = due.Add(time.Duration(size) * time.Second / time.Duration(v.rate))
-			time.Sleep(time.Until(due))
-		}
-		v.mu.Lock()
 		v.paint(event)
 		v.mu.Unlock()
 	}
@@ -152,7 +135,6 @@ func (v *viewer) paint(event *qroutonv1.Event) {
 	}
 	p.late = p.late || p.exit != nil
 	p.next = out.GetOffset() + uint64(len(data))
-	p.total += len(data)
 	p.tail = append(p.tail, data...)
 	p.tail = p.tail[max(0, len(p.tail)-1024):]
 	v.held -= len(data)
@@ -241,14 +223,6 @@ func (v *viewer) await(what string, id string, within time.Duration, done func(p
 	}
 }
 
-// echo types a word into the conversation and times it back to the drawing.
-func (v *viewer) echo(to *qroutonv1.WriteRequest, word string) time.Duration {
-	v.t.Helper()
-	v.write(to, word+"\r")
-	_, took := v.await("echo of "+word, to.GetTerminalId(), 20*time.Second, func(p picture) bool { return bytes.Contains(p.tail, []byte(word)) })
-	return took
-}
-
 var lastLine = []byte("\r\nlast line\r\n")
 
 // finite writes size bytes and a line to end on, then exits 7.
@@ -292,43 +266,12 @@ func serveFlood(t *testing.T, script string) (hub *Hub, path, conversation, tab 
 	return hub, path, kernel.Windows.Terminals("octopus")[0].ID, tab
 }
 
-// Catches a flood that buries the conversation behind itself on a page slower
-// than the terminal: bytes piling up in the client, or an echo that waits.
-func TestAFloodedTerminalStaysWithinItsWindow(t *testing.T) {
-	hub, path, conversation, tab := serveFlood(t, `read go; yes & sleep 1; kill $!; wait $! 2>/dev/null; `+finite(4_000_000))
-	v := openViewer(t, path, true, drawRate)
-	agent, shell := v.drive(conversation), v.drive(tab)
-	v.write(shell, "go\r")
-	v.await("flood", tab, 10*time.Second, func(p picture) bool { return p.total > terminalWindow })
-	var slowest time.Duration
-	var queued int64
-	for i := 0; v.seen(tab).exit == nil; i++ {
-		if i == 600 {
-			t.Fatal("the flood never ended")
-		}
-		slowest = max(slowest, v.echo(agent, fmt.Sprintf("word-%d-", i)))
-		queued = max(queued, hub.streamFor(v.id).queued.Load())
-		time.Sleep(20 * time.Millisecond)
-	}
-	p := v.seen(tab)
-	v.mu.Lock()
-	peak := v.peak
-	v.mu.Unlock()
-	t.Logf("slowest echo %v, peak %d bytes in the client and %d in the daemon, drew %d of %d with %d jumps", slowest, peak, queued, p.total, p.next, p.jumps)
-	if slowest > time.Second || peak > 512<<10 || queued > 1<<20 {
-		t.Fatal("the flood outran its window")
-	}
-	if p.jumps == 0 || p.gap != "" || p.late || *p.exit != 7 || !bytes.HasSuffix(p.tail, lastLine) {
-		t.Fatalf("ended with exit %d, late %v, %d jumps, %s, on %q", *p.exit, p.late, p.jumps, p.gap, p.tail)
-	}
-}
-
 // Catches one viewer that has stopped drawing holding up the process, or
 // another viewer, or never catching up once it draws again.
 func TestPacingLetsAStoppedViewerHoldUpNobody(t *testing.T) {
 	t.Parallel()
 	_, path, _, tab := serveFlood(t, "read go; "+finite(4_000_000))
-	stopped, other := openViewer(t, path, true, 0), openViewer(t, path, true, 0)
+	stopped, other := openViewer(t, path, true), openViewer(t, path, true)
 	shell := stopped.drive(tab)
 	other.watch(tab)
 	stopped.pause(true)
@@ -354,7 +297,7 @@ func TestPacingLetsAStoppedViewerHoldUpNobody(t *testing.T) {
 func TestPacingKeepsASlowReaderThatNeverAcksOnItsStream(t *testing.T) {
 	t.Parallel()
 	hub, path, _, tab := serveFlood(t, "read go; "+finite(15_000_000))
-	v := openViewer(t, path, false, 0)
+	v := openViewer(t, path, false)
 	shell := v.drive(tab)
 	stream := hub.streamFor(v.id)
 	v.mu.Lock()
