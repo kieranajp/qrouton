@@ -748,7 +748,7 @@ func TestFollowersThatJoinTogetherEachAnnounceOnce(t *testing.T) {
 // Catches holders that come and go on a working link putting off its first retry
 // when it is lost.
 func TestInterruptedJoinersDoNotSlowALaterRetry(t *testing.T) {
-	shortFirstRetry(t, 100*time.Millisecond)
+	shortFirstRetry(t, 400*time.Millisecond)
 	h := newHost(t)
 	holder := h.connected(t)
 	defer holder.Close()

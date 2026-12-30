@@ -25,8 +25,6 @@ const (
 	stderrLines = 15
 )
 
-// sshOptions beat the user's config, where a terminal or a command of its own
-// would break the pipe.
 var (
 	serverAliveInterval = 5
 	serverAliveCountMax = 3
@@ -40,6 +38,8 @@ func SetKeepaliveForTest(interval, count int) func() {
 	}
 }
 
+// sshOptions beat the user's config, where a terminal or a command of its own
+// would break the pipe.
 var sshOptions = []string{
 	"-T",
 	"-o", "RemoteCommand=none", "-o", "RequestTTY=no",

@@ -127,7 +127,7 @@ jobs:
       - uses: actions/cache@v4
         with:
           path: ~/.cache/go-build
-          key: go-build-test-${{ runner.os }}-${{ hashFiles('go.sum') }}
+          key: go-build-test-${{ runner.os }}-${{ hashFiles('go.mod', 'go.sum') }}
           restore-keys: go-build-test-${{ runner.os }}-
       - uses: actions/setup-node@v4
         with:
@@ -149,7 +149,7 @@ jobs:
             cargo-probe-${{ runner.os }}-${{ hashFiles('probe/Cargo.lock') }}-
             cargo-probe-${{ runner.os }}-
       - run: make front
-      - run: go test -race ./... && go vet ./... && go build -o qrouton .
+      - run: ./build/test-race.sh && go vet ./... && go build -o qrouton .
       - run: make probe-check
 
   gpui:
@@ -210,7 +210,7 @@ jobs:
       - uses: actions/cache@v4
         with:
           path: ~/.cache/go-build
-          key: go-build-headless-${{ runner.os }}-${{ hashFiles('go.sum') }}
+          key: go-build-headless-${{ runner.os }}-${{ hashFiles('go.mod', 'go.sum') }}
           restore-keys: go-build-headless-${{ runner.os }}-
       - uses: actions/setup-node@v4
         with:
@@ -246,7 +246,7 @@ jobs:
       - uses: actions/cache@v4
         with:
           path: ~/.cache/go-build
-          key: go-build-headless-${{ runner.os }}-${{ hashFiles('go.sum') }}
+          key: go-build-headless-${{ runner.os }}-${{ hashFiles('go.mod', 'go.sum') }}
           restore-keys: go-build-headless-${{ runner.os }}-
       - uses: actions/setup-node@v4
         with:
@@ -280,7 +280,7 @@ jobs:
       - uses: actions/cache@v4
         with:
           path: ~/.cache/go-build
-          key: go-build-deb-${{ runner.os }}-${{ hashFiles('go.sum') }}
+          key: go-build-deb-${{ runner.os }}-${{ hashFiles('go.mod', 'go.sum') }}
           restore-keys: go-build-deb-${{ runner.os }}-
       - uses: actions/setup-node@v4
         with:

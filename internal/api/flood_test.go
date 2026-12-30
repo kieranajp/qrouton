@@ -295,7 +295,6 @@ func serveFlood(t *testing.T, script string) (hub *Hub, path, conversation, tab 
 // Catches a flood that buries the conversation behind itself on a page slower
 // than the terminal: bytes piling up in the client, or an echo that waits.
 func TestAFloodedTerminalStaysWithinItsWindow(t *testing.T) {
-	t.Parallel()
 	hub, path, conversation, tab := serveFlood(t, `read go; yes & sleep 1; kill $!; wait $! 2>/dev/null; `+finite(4_000_000))
 	v := openViewer(t, path, true, drawRate)
 	agent, shell := v.drive(conversation), v.drive(tab)

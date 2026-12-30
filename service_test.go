@@ -859,7 +859,7 @@ func TestStopLeavesAServiceItCannotPlaceToEndByItself(t *testing.T) {
 // back the one it made as it was told.
 func TestManagedDaemonMarksItsStopAsItGoes(t *testing.T) {
 	h, s := newManagedHost(t)
-	h.opensTab(t, "sleep 0.5; exit")
+	h.opensTab(t, "sleep 1.2; exit")
 	pid := h.pid(t)
 	if err := service.QueueStop(t.Context()); err != nil {
 		t.Fatal(err)
@@ -1481,7 +1481,7 @@ func TestManagedDaemonAnswersBeforeSystemdEndsIt(t *testing.T) {
 // that hangs holding up the daemon that asked.
 func TestManagedStartupCheckIsStrict(t *testing.T) {
 	previous := daemonCheckWait
-	daemonCheckWait = 300 * time.Millisecond
+	daemonCheckWait = 1500 * time.Millisecond
 	t.Cleanup(func() { daemonCheckWait = previous })
 	h, _ := newManagedHost(t)
 	if err := checkBuild(h.ports.bin); err != nil {

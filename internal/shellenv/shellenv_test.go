@@ -271,9 +271,9 @@ func TestNothingAShellLeavesBehindOutlivesItsAnswer(t *testing.T) {
 
 // Catches a slow account database using up the time of the way that would work.
 func TestASlowSearchLeavesTimeForEachWay(t *testing.T) {
-	hurry(t, 400*time.Millisecond)
+	hurry(t, 700*time.Millisecond)
 	a := newAccount(t, `[ "$1" = -i ] && sleep 60; eval "$answer"`)
-	a.write(t, getentName, fmt.Sprintf("sleep 0.4; echo 'me:x:%d:1::/:%s'", os.Getuid(), filepath.Join(a.dir, "shell")))
+	a.write(t, getentName, fmt.Sprintf("sleep 0.7; echo 'me:x:%d:1::/:%s'", os.Getuid(), filepath.Join(a.dir, "shell")))
 	began := time.Now()
 	if _, err := a.resolve(t); err != nil || time.Since(began) > 3*time.Second {
 		t.Fatalf("resolving = %v after %v", err, time.Since(began))

@@ -77,7 +77,7 @@ func TestTestGradingTimeoutDoesNotWaitForInheritedOutputPipes(t *testing.T) {
 	writeTestFile(t, filepath.Join(workspace, "src", "app", "package.json"), `{"scripts":{"test":"sh test.sh"}}`)
 	writeTestFile(t, filepath.Join(workspace, "src", "app", "test.sh"), "printf 'started\\n'\nsleep 30 &\nwait\n")
 	// Generous enough that npm's cold start on a loaded runner still prints "started".
-	const timeout = 2 * time.Second
+	const timeout = 5 * time.Second
 	started := time.Now()
 	got := testsPassWithin(workspace, "app", timeout)
 	if got.Passed || !strings.Contains(got.Evidence, "started") || !strings.Contains(got.Evidence, "test run exceeded") {
