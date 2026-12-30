@@ -429,6 +429,8 @@ func agentEnvironment(own, launched []string) []string {
 
 func childrenDir() string { return filepath.Join(config.CacheDir(), childDirName) }
 
+var pinDaemonBinary = pinBinary
+
 // pinBinary keeps a copy of the running build for the daemon's children, which
 // must speak its control protocol after an install replaces bin.
 func pinBinary(bin, build string) (string, error) {

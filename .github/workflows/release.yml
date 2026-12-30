@@ -25,6 +25,8 @@ jobs:
           cache: npm
           cache-dependency-path: internal/desktop/frontend/package-lock.json
       - uses: ./.github/actions/setup-linux
+        with:
+          packaging: 'true'
       - name: Build and verify Ubuntu package
         run: make deb-check VERSION="$RELEASE_VERSION"
       - name: Upload Linux release assets

@@ -145,6 +145,11 @@ func TestARemoteWindowReloadsOnceForTheHostsNextDaemon(t *testing.T) {
 // Catches a window that keeps signing in to a host that refuses it, which gets
 // its address blocked, and a Retry that then does nothing.
 func TestARemoteWindowRepeatsARefusedSignInOnlyOnRetry(t *testing.T) {
+	prevPause, prevConnect := hostPause, hostConnect
+	hostPause = 50 * time.Millisecond
+	hostConnect.Backoff.BaseDelay = 50 * time.Millisecond
+	hostConnect.Backoff.MaxDelay = 100 * time.Millisecond
+	t.Cleanup(func() { hostPause, hostConnect = prevPause, prevConnect })
 	a, _ := hosted(t)
 	publish(t, a)
 	ssh := newFakeSSH(t)
@@ -153,7 +158,7 @@ func TestARemoteWindowRepeatsARefusedSignInOnlyOnRetry(t *testing.T) {
 	ssh.drop(t)
 	refused := func() bool { return strings.Contains(link.message(), "Permission denied") }
 	waitFor(t, "the refusal", refused)
-	time.Sleep(4 * time.Second)
+	time.Sleep(400 * time.Millisecond)
 	if n := len(ssh.runs()); n != 2 {
 		t.Fatalf("ssh ran %d times, want the first connection and one refusal", n)
 	}
@@ -164,7 +169,7 @@ func TestARemoteWindowRepeatsARefusedSignInOnlyOnRetry(t *testing.T) {
 	if redials != 1 {
 		t.Fatal("Retry left the attempt to gRPC's backoff")
 	}
-	time.Sleep(2 * time.Second)
+	time.Sleep(250 * time.Millisecond)
 	if n := len(ssh.runs()); n != 3 {
 		t.Fatalf("one Retry ran ssh %d times", n-2)
 	}

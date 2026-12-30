@@ -306,6 +306,9 @@ func managerEnv() (env []string) {
 	for _, name := range []string{"HOME", "PATH", "SHELL", runMainEnvVar, socketRootEnvVar, service.FakeSystemctlEnvVar, shellenv.FakeAccountsEnvVar} {
 		env = append(env, name+"="+os.Getenv(name))
 	}
+	if gorace := os.Getenv("GORACE"); gorace != "" {
+		env = append(env, "GORACE="+gorace)
+	}
 	return env
 }
 
@@ -346,7 +349,7 @@ func (s *systemd) launch() {
 		cmd = exec.Command("/bin/sh", "-c", "exit 1")
 	}
 	if s.hang {
-		cmd = exec.Command("/bin/sh", "-c", "trap '' TERM; for i in 1 2 3; do sleep 1; done; exit 1")
+		cmd = exec.Command("/bin/sh", "-c", "trap '' TERM; sleep 1.2; exit 1")
 	}
 	cmd.Env, cmd.Stdout, cmd.Stderr = env, s.journal, s.journal
 	go func() {

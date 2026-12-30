@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/kieranajp/qrouton/internal/service"
@@ -47,6 +48,15 @@ func Main(m *testing.M) int {
 	accounts := filepath.Join(scratch, "accounts")
 	if err := errors.Join(os.Mkdir(accounts, 0o700), os.Setenv(shellenv.FakeAccountsEnvVar, accounts)); err != nil {
 		return fail(err)
+	}
+	if existing := os.Getenv("GORACE"); existing == "" {
+		if err := os.Setenv("GORACE", "atexit_sleep_ms=0"); err != nil {
+			return fail(err)
+		}
+	} else if !strings.Contains(existing, "atexit_sleep_ms=") {
+		if err := os.Setenv("GORACE", "atexit_sleep_ms=0 "+existing); err != nil {
+			return fail(err)
+		}
 	}
 	workbench.SetSocketRootForTest(filepath.Join(scratch, "s"))
 	return m.Run()

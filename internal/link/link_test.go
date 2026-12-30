@@ -225,6 +225,7 @@ func TestAFirstAttemptThatFailsStops(t *testing.T) {
 		{"relay", "full", "", false},
 	} {
 		t.Run(tc.does, func(t *testing.T) {
+			shortFirstRetry(t, 100*time.Millisecond)
 			h := newHost(t)
 			h.does(t, tc.role, tc.does)
 			holder := h.join(t)
@@ -247,6 +248,7 @@ func TestAFirstAttemptThatFailsStops(t *testing.T) {
 // Catches a lost link that is not mended, a retry that asks, a refused retry that is repeated until
 // the host blocks the address, and a stopped link that cannot be tried again.
 func TestALostLinkIsRetriedUntilItIsRefused(t *testing.T) {
+	shortFirstRetry(t, 100*time.Millisecond)
 	h := newHost(t)
 	holder := h.connected(t)
 	defer holder.Close()
@@ -278,6 +280,7 @@ func TestALostLinkIsRetriedUntilItIsRefused(t *testing.T) {
 // Catches a daemon's restart that costs a sign-in, a client left waiting on a
 // link that is down, and a daemon of another protocol retried for ever.
 func TestAMissingDaemonIsAwaitedOverTheSameSignIn(t *testing.T) {
+	shortFirstRetry(t, 100*time.Millisecond)
 	h := newHost(t)
 	holder := h.connected(t)
 	defer holder.Close()
@@ -353,6 +356,7 @@ func TestTryingAnUpLinkAsksTheDaemonAgain(t *testing.T) {
 // Catches a Try now that waits behind an attempt that can ask nobody, and a
 // failure that ends the retries of others.
 func TestTryNowReplacesAnAutomaticAttempt(t *testing.T) {
+	shortFirstRetry(t, 100*time.Millisecond)
 	h := newHost(t)
 	holder := h.connected(t)
 	defer holder.Close()
@@ -722,6 +726,13 @@ func TestAHolderDoesNotWaitForSomebodyElsesAnswerForEver(t *testing.T) {
 	until(t, person, "the connection", is(Up))
 }
 
+func shortFirstRetry(t *testing.T, d time.Duration) {
+	t.Helper()
+	previous := firstRetry
+	firstRetry = d
+	t.Cleanup(func() { firstRetry = previous })
+}
+
 func shortAskingLimit(t *testing.T, limit time.Duration) {
 	t.Helper()
 	previous := askingLimit
@@ -732,7 +743,7 @@ func shortAskingLimit(t *testing.T, limit time.Duration) {
 // Catches an ssh that stalls before it asks anything, and so keeps everybody
 // from the host for ever.
 func TestASilentSignInThatMayAskEnds(t *testing.T) {
-	shortAskingLimit(t, time.Second)
+	shortAskingLimit(t, 800*time.Millisecond)
 	h := newHost(t)
 	h.does(t, "signin", "hangs")
 	person, script := h.join(t), h.join(t)
@@ -742,7 +753,7 @@ func TestASilentSignInThatMayAskEnds(t *testing.T) {
 	eventually(t, "the stalled sign-in", func() bool { return len(h.runs("signin")) == 1 })
 	h.does(t, "signin", "")
 	send(t, script, Request{Verb: Try})
-	if e := until(t, person, "an end to the stall", tried); e.State != Stopped || e.Reason != Unreachable || !e.Own || !strings.Contains(e.Text, "longer than 1s") {
+	if e := until(t, person, "an end to the stall", tried); e.State != Stopped || e.Reason != Unreachable || !e.Own || !strings.Contains(e.Text, "longer than 800ms") {
 		t.Fatalf("the stall ended as %+v", e)
 	}
 	if e := until(t, script, "its own attempt", tried); e.State != Up {
@@ -752,7 +763,7 @@ func TestASilentSignInThatMayAskEnds(t *testing.T) {
 
 // Catches a prompt taken away from somebody who is slow to answer it.
 func TestAQuestionOutlastsTheLimitOnSilence(t *testing.T) {
-	shortAskingLimit(t, 2*time.Second)
+	shortAskingLimit(t, 600*time.Millisecond)
 	h := newHost(t)
 	h.does(t, "signin", "asks")
 	person := h.join(t)
@@ -769,7 +780,7 @@ func TestAQuestionOutlastsTheLimitOnSilence(t *testing.T) {
 // Catches a limit that an answer ends for good, or that gives ssh only what was
 // left of it.
 func TestTheLimitOnSilenceRestartsAfterAnAnswer(t *testing.T) {
-	shortAskingLimit(t, 2*time.Second)
+	shortAskingLimit(t, 1200*time.Millisecond)
 	h := newHost(t)
 	h.does(t, "signin", "asks, then hangs")
 	person := h.join(t)
@@ -797,6 +808,7 @@ func (p printed) Write(line []byte) (int, error) {
 // Catches a socket given to a script when nothing is behind it, because the
 // link has not yet noticed that its daemon stopped.
 func TestAFollowerThatJoinsFindsAStoppedDaemon(t *testing.T) {
+	shortFirstRetry(t, 100*time.Millisecond)
 	h := newHost(t)
 	holder := h.connected(t)
 	defer holder.Close()
@@ -861,6 +873,7 @@ func TestFollowersThatJoinTogetherEachAnnounceOnce(t *testing.T) {
 // Catches holders that come and go on a working link putting off its first retry
 // when it is lost.
 func TestInterruptedJoinersDoNotSlowALaterRetry(t *testing.T) {
+	shortFirstRetry(t, 400*time.Millisecond)
 	h := newHost(t)
 	holder := h.connected(t)
 	defer holder.Close()

@@ -25,9 +25,16 @@ const (
 	propertyFlag  = "--property="
 	jsonFlag      = "--output=json"
 
-	commandTimeout = 5 * time.Second
 	settleInterval = 100 * time.Millisecond
 )
+
+var commandTimeout = 5 * time.Second
+
+func SetCommandTimeoutForTest(d time.Duration) func() {
+	previous := commandTimeout
+	commandTimeout = d
+	return func() { commandTimeout = previous }
+}
 
 const (
 	activeActive       = "active"

@@ -12,6 +12,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"syscall"
 	"testing"
@@ -21,6 +22,7 @@ import (
 	"github.com/kieranajp/qrouton/internal/config"
 	"github.com/kieranajp/qrouton/internal/core"
 	"github.com/kieranajp/qrouton/internal/launch"
+	"github.com/kieranajp/qrouton/internal/remote"
 	"github.com/kieranajp/qrouton/internal/session"
 	"github.com/kieranajp/qrouton/internal/testenv"
 	"github.com/kieranajp/qrouton/internal/workbench"
@@ -40,14 +42,36 @@ const versionEnvVar = "QROUTON_TEST_VERSION"
 // moveWaitEnvVar shortens how long that process waits for the service.
 const moveWaitEnvVar = "QROUTON_TEST_MOVE_WAIT"
 
+// keepaliveEnvVar overrides SSH ServerAliveInterval,ServerAliveCountMax in test children.
+const keepaliveEnvVar = "QROUTON_TEST_KEEPALIVE"
+
 // desktopEnvVar is the desktop that process opens when no flag names one.
 const desktopEnvVar = "QROUTON_TEST_DESKTOP"
 
 // wailsEnvVar has that process stand in for a Wails window instead of drawing one.
 const wailsEnvVar = "QROUTON_TEST_WAILS"
 
+func linkBinary(bin, build string) (string, error) {
+	dir := filepath.Join(childrenDir(), filepath.Base(build))
+	if err := os.MkdirAll(dir, childDirMode); err != nil {
+		return "", err
+	}
+	pinned := filepath.Join(dir, appName)
+	staged := fmt.Sprintf("%s.%d", pinned, os.Getpid())
+	_ = os.Remove(staged)
+	if err := os.Link(bin, staged); err != nil {
+		return pinBinary(bin, build)
+	}
+	if err := os.Rename(staged, pinned); err != nil {
+		_ = os.Remove(staged)
+		return pinBinary(bin, build)
+	}
+	return pinned, nil
+}
+
 func TestMain(m *testing.M) {
 	if os.Getenv(runMainEnvVar) == "1" {
+		pinDaemonBinary = linkBinary
 		version = os.Getenv(versionEnvVar)
 		defaultDesktop = cmp.Or(os.Getenv(desktopEnvVar), defaultDesktop)
 		if record := os.Getenv(wailsEnvVar); record != "" && len(os.Args) == 3 && os.Args[1] == "--"+workbenchSpecFlag {
@@ -57,6 +81,15 @@ func TestMain(m *testing.M) {
 		}
 		if wait, err := time.ParseDuration(os.Getenv(moveWaitEnvVar)); err == nil {
 			moveWait = wait
+		}
+		if raw := os.Getenv(keepaliveEnvVar); raw != "" {
+			if a, b, ok := strings.Cut(raw, ","); ok {
+				interval, errA := strconv.Atoi(a)
+				count, errB := strconv.Atoi(b)
+				if errA == nil && errB == nil && interval > 0 && count > 0 {
+					remote.SetKeepaliveForTest(interval, count)
+				}
+			}
 		}
 		if root := os.Getenv(socketRootEnvVar); root != "" {
 			workbench.SetSocketRootForTest(root)

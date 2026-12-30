@@ -332,9 +332,23 @@ func TestPossessUsesTheServiceOnlyWhenItIsOnAndMeantForThis(t *testing.T) {
 
 func enabledAndStopped(t *testing.T, h *host, s *systemd) {
 	t.Helper()
-	h.succeeds(t, possessEnableName)
-	h.succeeds(t, possessStopName)
-	s.await(t, "inactive")
+	s.mu.Lock()
+	active := s.active
+	s.mu.Unlock()
+	if active != "inactive" {
+		h.succeeds(t, possessStopName)
+		s.await(t, "inactive")
+		return
+	}
+	if err := service.Enable(t.Context(), h.ports.bin); err != nil {
+		t.Fatal(err)
+	}
+	if err := recordServiceChoice(); err != nil {
+		t.Fatal(err)
+	}
+	if err := workbench.MarkStopped(); err != nil {
+		t.Fatal(err)
+	}
 }
 
 // Catches a possess that hides why the service failed, or covers it up with a
@@ -390,10 +404,11 @@ func TestPossessWaitsOutARetry(t *testing.T) {
 // Catches a slow systemd taken for a machine without one, which would start a
 // rival to the service.
 func TestDesktopLaunchWaitsForASlowSystemd(t *testing.T) {
+	t.Cleanup(service.SetCommandTimeoutForTest(300 * time.Millisecond))
 	h, s := newManagedHost(t)
 	h.succeeds(t, possessEnableName)
 	first := serving(t)
-	s.set(func() { s.restartAfter = 15 * time.Second })
+	s.set(func() { s.restartAfter = 1200 * time.Millisecond })
 	h.dies(t, syscall.SIGKILL)
 	s.set(func() { s.mute = 2 })
 	if err := opened(t); err != nil {
@@ -482,7 +497,7 @@ func TestServiceTakesOverOnlyAnIdleDaemon(t *testing.T) {
 // Catches a failed move that leaves no daemon, one that takes no more work, one
 // the service can still displace, or a failure to blame for its end.
 func TestServiceThatFailsToTakeOverLeavesTheDaemonServing(t *testing.T) {
-	t.Setenv(moveWaitEnvVar, "1s")
+	t.Setenv(moveWaitEnvVar, "500ms")
 	for name, spoil := range map[string]func(s *systemd){
 		"hung":                    func(s *systemd) { s.hang = true },
 		"refused":                 func(s *systemd) { s.refuse = "start" },
@@ -591,10 +606,14 @@ func (h *host) opensTab(t *testing.T, atStop string) {
 // Catches a daemon that crashes while stopping being brought back by systemd,
 // even by one too slow to say that it is about to, or one already back.
 func TestStopKeepsDownADaemonThatCrashesStopping(t *testing.T) {
-	for name, lay := range map[string]func(s *systemd){
-		"about to restart":  func(s *systemd) { s.restartAfter = time.Hour },
-		"already restarted": func(s *systemd) { s.restartAfter = time.Millisecond },
-		"slow to answer":    func(s *systemd) { s.restartAfter, s.muteKilled = time.Second, 1 },
+	t.Cleanup(service.SetCommandTimeoutForTest(300 * time.Millisecond))
+	for name, tc := range map[string]struct {
+		lay  func(s *systemd)
+		wait time.Duration
+	}{
+		"about to restart":  {lay: func(s *systemd) { s.restartAfter = time.Hour }, wait: 250 * time.Millisecond},
+		"already restarted": {lay: func(s *systemd) { s.restartAfter = time.Millisecond }, wait: 300 * time.Millisecond},
+		"slow to answer":    {lay: func(s *systemd) { s.restartAfter, s.muteKilled = 400*time.Millisecond, 1 }, wait: 600 * time.Millisecond},
 	} {
 		t.Run(name, func(t *testing.T) {
 			h, s := newManagedHost(t)
@@ -604,7 +623,7 @@ func TestStopKeepsDownADaemonThatCrashesStopping(t *testing.T) {
 			if err := os.WriteFile(daemon, fmt.Append(nil, h.pid(t)), 0o644); err != nil {
 				t.Fatal(err)
 			}
-			s.set(func() { lay(s) })
+			s.set(func() { tc.lay(s) })
 			out, err := h.run(possessStopName, "--"+forceFlag)
 			if err != nil || !strings.Contains(out, stoppedText) {
 				t.Fatalf("stop = %q, %v", out, err)
@@ -614,7 +633,7 @@ func TestStopKeepsDownADaemonThatCrashesStopping(t *testing.T) {
 					t.Error("the daemon got away before it could crash")
 				}
 			})
-			time.Sleep(1500 * time.Millisecond)
+			time.Sleep(tc.wait)
 			state, err := service.Query(t.Context())
 			if d, _ := workbench.Look(); err != nil || state.Moving() || state.Running() || d.Socket != "" || !workbench.MarkedStopped() {
 				t.Fatalf("after the stop the service is %+v, %v, with %+v serving", state, err, d)
@@ -642,7 +661,7 @@ func TestStopKeepsDownADaemonThatCrashesFirst(t *testing.T) {
 			if tc.managed {
 				h.succeeds(t, possessEnableName)
 			}
-			s.set(func() { s.restartAfter = 500 * time.Millisecond })
+			s.set(func() { s.restartAfter = 200 * time.Millisecond })
 			s.told()
 			previous, looks := discoverProcess, 0
 			discoverProcess = func() workbench.Discovery {
@@ -660,7 +679,7 @@ func TestStopKeepsDownADaemonThatCrashesFirst(t *testing.T) {
 			if told := s.told(); slices.Contains(told, "stop") != tc.managed {
 				t.Fatalf("systemd was told %q", told)
 			}
-			time.Sleep(time.Second)
+			time.Sleep(400 * time.Millisecond)
 			if d, _ := workbench.Look(); d.Socket != "" {
 				t.Fatalf("after the stop %+v serves", d)
 			}
@@ -671,6 +690,7 @@ func TestStopKeepsDownADaemonThatCrashesFirst(t *testing.T) {
 // Catches a stop that calls a linked service's daemon gone while systemd is about
 // to bring it back.
 func TestStopEndsALinkedServiceThatIsRestarting(t *testing.T) {
+	t.Cleanup(service.SetCommandTimeoutForTest(300 * time.Millisecond))
 	h, s := newManagedHost(t)
 	h.succeeds(t, possessEnableName)
 	linked := s.unit + ".away"
@@ -689,7 +709,7 @@ func TestStopEndsALinkedServiceThatIsRestarting(t *testing.T) {
 		t.Fatalf("stop = %q", out)
 	}
 	s.set(func() { s.mute = 0 })
-	time.Sleep(1500 * time.Millisecond)
+	time.Sleep(300 * time.Millisecond)
 	if d, _ := workbench.Look(); d.Socket != "" || !workbench.MarkedStopped() {
 		t.Fatalf("after the stop %+v serves", d)
 	}
@@ -789,6 +809,9 @@ func TestStopGoesByTheUnitSystemdHolds(t *testing.T) {
 // Catches a stop that asks systemd to end a service it cannot place once its
 // daemon has gone, or that hides the daemon systemd is about to start.
 func TestStopLeavesAServiceItCannotPlaceToEndByItself(t *testing.T) {
+	previous := foreignWait
+	t.Cleanup(func() { foreignWait = previous })
+	foreignWait = 400 * time.Millisecond
 	for name, tc := range map[string]struct {
 		masked, crashes, left bool
 	}{
@@ -799,7 +822,7 @@ func TestStopLeavesAServiceItCannotPlaceToEndByItself(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			h, s := newManagedHost(t)
 			daemon := filepath.Join(t.TempDir(), "daemon")
-			atStop := ""
+			atStop := "exit"
 			if tc.crashes {
 				atStop = fmt.Sprintf("kill -KILL $(cat %q); exit", daemon)
 			}
@@ -819,7 +842,7 @@ func TestStopLeavesAServiceItCannotPlaceToEndByItself(t *testing.T) {
 				}
 				s.set(func() { s.loaded = ""; s.load() })
 			}
-			s.set(func() { s.masked, s.noticeAfter, s.restartAfter = tc.masked, 500*time.Millisecond, time.Hour })
+			s.set(func() { s.masked, s.noticeAfter, s.restartAfter = tc.masked, 150*time.Millisecond, time.Hour })
 			s.told()
 			out := h.succeeds(t, possessStopName, "--"+forceFlag)
 			if !strings.Contains(out, stoppedText) || strings.Contains(out, serviceLeftNote) != tc.left {
@@ -836,7 +859,7 @@ func TestStopLeavesAServiceItCannotPlaceToEndByItself(t *testing.T) {
 // back the one it made as it was told.
 func TestManagedDaemonMarksItsStopAsItGoes(t *testing.T) {
 	h, s := newManagedHost(t)
-	h.opensTab(t, "")
+	h.opensTab(t, "sleep 1.2; exit")
 	pid := h.pid(t)
 	if err := service.QueueStop(t.Context()); err != nil {
 		t.Fatal(err)
@@ -1003,7 +1026,7 @@ func TestStopLeavesTheServiceDown(t *testing.T) {
 		says string
 	}{
 		"serving": {says: stoppedText, lay: func(_ *testing.T, _ *host, s *systemd) {
-			s.set(func() { s.noticeAfter = 500 * time.Millisecond })
+			s.set(func() { s.noticeAfter = 200 * time.Millisecond })
 		}},
 		"waiting to restart": {says: serviceRestartCancelled, lay: func(t *testing.T, h *host, s *systemd) {
 			s.set(func() { s.restartAfter = time.Hour })
@@ -1012,7 +1035,7 @@ func TestStopLeavesTheServiceDown(t *testing.T) {
 		"starting": {says: stoppedText, lay: func(t *testing.T, h *host, s *systemd) {
 			h.succeeds(t, possessStopName)
 			s.await(t, "inactive")
-			s.set(func() { s.before = func() { time.Sleep(time.Second) } })
+			s.set(func() { s.before = func() { time.Sleep(300 * time.Millisecond) } })
 			go func() { _ = service.Start(t.Context()) }()
 			eventually(t, "the service to start", func() bool { state, err := service.Query(t.Context()); return err == nil && state.Moving() })
 		}},
@@ -1040,7 +1063,7 @@ func TestStopLeavesTheServiceDown(t *testing.T) {
 			if !workbench.MarkedStopped() {
 				t.Fatal("windows may start another daemon")
 			}
-			time.Sleep(min(2*s.restartAfter, time.Second))
+			time.Sleep(min(2*s.restartAfter, 400*time.Millisecond))
 			if d, _ := workbench.Look(); d.Socket != "" || d.Legacy {
 				t.Fatalf("after the stop %+v is running", d)
 			}
@@ -1076,14 +1099,14 @@ func TestRevivingFollowsTheService(t *testing.T) {
 		says    string
 	}{
 		"a restart in progress": {managed: true, lay: func(t *testing.T, _ *host, s *systemd) {
-			s.set(func() { s.before = func() { time.Sleep(time.Second) } })
+			s.set(func() { s.before = func() { time.Sleep(300 * time.Millisecond) } })
 			if err := service.Restart(t.Context()); err != nil {
 				t.Fatal(err)
 			}
 		}},
 		"a crash": {managed: true, lay: func(t *testing.T, h *host, _ *systemd) { h.dies(t, syscall.SIGKILL) }},
 		"a crash systemd has yet to notice": {managed: true, lay: func(t *testing.T, h *host, s *systemd) {
-			s.set(func() { s.noticeAfter = time.Second })
+			s.set(func() { s.noticeAfter = 300 * time.Millisecond })
 			h.dies(t, syscall.SIGKILL)
 			if state, err := service.Query(t.Context()); err != nil || !state.Running() {
 				t.Fatalf("the service is %+v, %v, want active", state, err)
@@ -1181,7 +1204,7 @@ func opened(t *testing.T, args ...string) error {
 func TestDesktopLaunchWaitsForAServiceThatIsStarting(t *testing.T) {
 	h, s := newManagedHost(t)
 	enabledAndStopped(t, h, s)
-	s.set(func() { s.before = func() { time.Sleep(time.Second) } })
+	s.set(func() { s.before = func() { time.Sleep(300 * time.Millisecond) } })
 	started := make(chan error, 1)
 	go func() { started <- service.Start(t.Context()) }()
 	eventually(t, "the service to start", func() bool { state, err := service.Query(t.Context()); return err == nil && state.Moving() })
@@ -1410,7 +1433,7 @@ func TestDesktopLaunchWaitsOutAManagedHandover(t *testing.T) {
 	h, s := newManagedHost(t)
 	h.succeeds(t, possessEnableName)
 	first := serving(t)
-	s.set(func() { s.version, s.before = "2.0.0", func() { time.Sleep(time.Second) } })
+	s.set(func() { s.version, s.before = "2.0.0", func() { time.Sleep(300 * time.Millisecond) } })
 	asVersion(t, "2.0.0")
 	if err := opened(t); err != nil {
 		t.Fatal(err)
@@ -1457,6 +1480,9 @@ func TestManagedDaemonAnswersBeforeSystemdEndsIt(t *testing.T) {
 // Catches the startup check passing a program that is not this command, or one
 // that hangs holding up the daemon that asked.
 func TestManagedStartupCheckIsStrict(t *testing.T) {
+	previous := daemonCheckWait
+	daemonCheckWait = 1500 * time.Millisecond
+	t.Cleanup(func() { daemonCheckWait = previous })
 	h, _ := newManagedHost(t)
 	if err := checkBuild(h.ports.bin); err != nil {
 		t.Fatalf("this build = %v", err)

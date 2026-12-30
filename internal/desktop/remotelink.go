@@ -17,10 +17,9 @@ import (
 	"google.golang.org/grpc/status"
 )
 
-const (
-	hostPause   = time.Second
-	hostAttempt = 30 * time.Second
-)
+var hostPause = time.Second
+
+const hostAttempt = 30 * time.Second
 
 // hostConnect gives each attempt long enough for the user to answer ssh.
 var hostConnect = grpc.ConnectParams{

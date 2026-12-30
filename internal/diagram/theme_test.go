@@ -10,6 +10,7 @@ import (
 // An unset field leaves d2's light default showing through in one place, which
 // reads as a rendering bug rather than a missing override.
 func TestEveryOverrideIsSetToHex(t *testing.T) {
+	t.Parallel()
 	value := reflect.ValueOf(*overrides())
 	for i := 0; i < value.NumField(); i++ {
 		name := value.Type().Field(i).Name
@@ -31,6 +32,7 @@ func TestEveryOverrideIsSetToHex(t *testing.T) {
 // lightest and N7 the darkest. Reversed, the diagram looks fine at a glance and
 // has its labels and its background swapped.
 func TestNeutralRampRunsLightToDark(t *testing.T) {
+	t.Parallel()
 	set := overrides()
 	ramp := []*string{set.N1, set.N2, set.N3, set.N4, set.N5, set.N6, set.N7}
 	previous := 256.0
