@@ -19,11 +19,13 @@ import (
 // identity is the committer every test repository commits as. Passed per
 // invocation rather than written into a config, so a repository built here
 // commits the same way whatever the machine's global git config says — and
-// gpgsign off, or a developer with a signing key cannot run the suite.
+// gpgsign off, or a developer with a signing key cannot run the suite. Maintenance
+// is off too, since git leaves it running, and its lock vanishes during a copy.
 var identity = []string{
 	"-c", "user.name=qrouton test",
 	"-c", "user.email=test@qrouton.invalid",
 	"-c", "commit.gpgsign=false",
+	"-c", "maintenance.auto=false",
 }
 
 type templateEntry struct {
