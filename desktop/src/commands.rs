@@ -1523,13 +1523,7 @@ impl Workbench {
                     && self.view.panes.iter().any(|pane| {
                         pane.target == *target
                             && (cmd == EditCommand::SelectAll
-                                || pane
-                                    .screen
-                                    .lock()
-                                    .unwrap()
-                                    .term
-                                    .selection_to_string()
-                                    .is_some_and(|s| !s.is_empty()))
+                                || pane.screen.lock().unwrap().selected_text().is_some())
                     });
             }
             if !self.view.current().is_some_and(|pane| pane.accepts_input()) {
@@ -1588,9 +1582,7 @@ impl Workbench {
                     .screen
                     .lock()
                     .unwrap()
-                    .term
-                    .selection_to_string()
-                    .filter(|s| !s.is_empty())
+                    .selected_text()
                 {
                     cx.write_to_clipboard(ClipboardItem::new_string(text));
                 }

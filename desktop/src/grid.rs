@@ -435,9 +435,10 @@ impl Grid {
                         Owner::Program(screen.clone())
                     } else {
                         let (col, row) = down.get().cell(e.position);
-                        current.select(col, row, true);
+                        current.select(col, row, e.click_count);
                         Owner::Local {
-                            click: (take && !e.modifiers.modified()).then_some(e.position),
+                            click: (take && e.click_count == 1 && !e.modifiers.modified())
+                                .then_some(e.position),
                         }
                     };
                     *down_state.borrow_mut() = Some(Selection {
@@ -471,7 +472,7 @@ impl Grid {
                                 if !still(*click, e.position) {
                                     *click = None;
                                     let (col, row) = drag.get().cell(e.position);
-                                    selecting.lock().unwrap().select(col, row, false);
+                                    selecting.lock().unwrap().drag_to(col, row);
                                     cx.notify();
                                 }
                                 return;

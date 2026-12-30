@@ -173,8 +173,8 @@ fn faint_text_is_painted_halfway_to_its_background_except_when_selected_or_under
     provider.pane.target.generation = 3;
     {
         let mut screen = provider.pane.screen.lock().unwrap();
-        screen.select(6, 0, true);
-        screen.select(6, 0, false);
+        screen.select(6, 0, 1);
+        screen.drag_to(6, 0);
     }
     sender.send_modify(|view| view.panes[0] = provider.pane);
     cx.run_until_parked();
@@ -2564,6 +2564,35 @@ fn only_a_plain_release_on_the_same_ordinary_observer_requests_control(cx: &mut 
     cx.simulate_mouse_up(at, Left, Default::default());
     tree(cx);
     assert!(cx.debug_bounds("workbench-notice").is_some());
+}
+
+// Catches a grid that ignores the click count, or a second click that takes control again.
+#[gpui::test]
+fn a_second_click_selects_a_word_and_does_not_ask_for_control(cx: &mut TestAppContext) {
+    use gpui::{MouseButton::Left, point, px};
+    let (_root, sender, cx) = setup(cx);
+    cx.simulate_accessibility_activation();
+    observe(&sender);
+    cx.run_until_parked();
+    tree(cx);
+    let at = cx.debug_bounds("grid-provider").unwrap().origin + point(px(20.), px(9.));
+    cx.simulate_event(gpui::MouseDownEvent {
+        position: at,
+        button: Left,
+        click_count: 2,
+        ..Default::default()
+    });
+    cx.simulate_mouse_up(at, Left, Default::default());
+    tree(cx);
+    // The test window has a closed command queue, so asking for control shows a notice.
+    assert!(cx.debug_bounds("workbench-notice").is_none());
+    cx.simulate_keystrokes(if cfg!(target_os = "macos") {
+        "cmd-c"
+    } else {
+        "ctrl-shift-c"
+    });
+    let copied = cx.read_from_clipboard().and_then(|item| item.text());
+    assert_eq!(copied.as_deref(), Some("ready"));
 }
 
 #[gpui::test]

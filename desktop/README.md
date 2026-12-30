@@ -34,7 +34,8 @@ Type, paste or click the terminal to take control from another window.
 GPUI keeps sizing both visible terminals it controls when you switch
 focus. Only the focused pane receives typing. Another window can take
 control of either terminal independently.
-A plain click takes control on release. Drag to select, copy, scroll or
+A plain click takes control on release. Double-click selects a word or a web
+address, and triple-click a line. Drag to select, copy, scroll or
 hold a modifier while clicking to leave the other window in control.
 In a terminal you control, a program that asks for the mouse receives left
 clicks, drags and hover. Hold Shift while dragging to select text locally.
