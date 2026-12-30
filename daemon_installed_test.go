@@ -157,6 +157,33 @@ func TestInstalledBuildThatCannotStartSaysWhyUntilItIsFixed(t *testing.T) {
 	}
 }
 
+// Catches an error that outlives its cause, when the repair leaves the program as
+// it was, such as its permissions or config.json.
+func TestInstalledBuildThatIsRepairedInPlaceRecovers(t *testing.T) {
+	in := watchStandIn(t, "1.0.0")
+	broken := filepath.Join(filepath.Dir(in.bin), "broken")
+	if err := os.WriteFile(broken, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	in.replace(t, answers("2.0.0")+"\n[ ! -e "+broken+" ] || { echo 'bad config' >&2; exit 1; }")
+	in.expect(t, "the first reading", "", "")
+	for range 3 {
+		in.expect(t, "broken", "2.0.0", "bad config")
+	}
+	if in.ran() != 1 {
+		t.Fatalf("a failure was checked %d times before its wait was over", in.ran())
+	}
+	if err := os.Remove(broken); err != nil {
+		t.Fatal(err)
+	}
+	in.retryAt = time.Now()
+	in.expect(t, "repaired", "2.0.0", "")
+	in.expect(t, "still repaired", "2.0.0", "")
+	if in.ran() != 2 {
+		t.Fatalf("a repaired build was checked %d times, want 2", in.ran())
+	}
+}
+
 // Catches a release with no startup check reported as broken, or asked on every tick.
 func TestInstalledBuildFromBeforeTheCheckIsNotOffered(t *testing.T) {
 	in := newInstall(t)
