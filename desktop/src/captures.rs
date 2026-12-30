@@ -82,6 +82,7 @@ fn capture<V: Render + 'static>(
         pressed,
         carried,
         wheel,
+        rest,
     }) = pointer
     {
         let position = gpui::point(px(x), px(y));
@@ -122,6 +123,7 @@ fn capture<V: Render + 'static>(
             }
         })
         .unwrap();
+        cx.advance_clock(rest);
         settle(&mut cx);
     }
     let picture = cx.capture_screenshot(window.into()).unwrap();
@@ -142,6 +144,8 @@ struct Pointer {
     /// Where the button is still down after a drag.
     carried: Option<(f32, f32)>,
     wheel: f32,
+    /// How long the pointer stays before the picture.
+    rest: Duration,
 }
 
 fn window(
@@ -166,6 +170,7 @@ fn held(
             pressed,
             carried: None,
             wheel: 0.,
+            rest: Duration::ZERO,
         };
         let name = format!("{state}-{name}");
         draw(&name, &SIZES[1..2], Some(pointer), &view, &prepare);
@@ -884,6 +889,97 @@ fn attention() {
     }
 }
 
+const LONG_NAME: &str = "Reconcile every refund the provider sent twice since the last release";
+
+fn mixed_sessions() -> View {
+    let mut view = overview_view();
+    view.chrome.slug = "webhook-retries".into();
+    view.chrome.sessions = [
+        ("Prevent duplicate refunds", "star", "working", 3, (3, 1)),
+        ("Rotate staging keys", "mark", "", 0, (1, 0)),
+        ("Invoice PDF layout", "ask", "needs_you", 1, (2, 0)),
+        ("Design token cleanup", "", "", 0, (0, 0)),
+        ("Webhook retries", "star", "working", 1, (2, 11)),
+        ("Search index", "", "unread", 1, (0, 4)),
+        (LONG_NAME, "ask", "", 0, (5, 2)),
+        ("Broken import", "mark", "failed", 1, (1, 0)),
+        ("Changelog", "", "your_turn", 1, (0, 0)),
+        ("Old spike", "star", "", 0, (0, 0)),
+    ]
+    .map(|(name, sticker, state, active, counts)| {
+        let unread = state == "unread";
+        let state = if unread { "your_turn" } else { state };
+        let repos = ["merchant-web", "infra"];
+        let mut row = session(name, &repos, sticker, (state, active), 300, counts);
+        if unread {
+            row.summary.as_mut().unwrap().attention = "unread".into();
+        }
+        row
+    })
+    .to_vec();
+    view
+}
+
+/// The same list in both widths, then the label beside each kind of row.
+#[test]
+#[ignore]
+fn collapsed_sidebar() {
+    let wide = [(1440., 874., 100)];
+    draw("sidebar-wide", &wide, None, mixed_sessions, |_, _, _| ());
+    let still = [(1440., 874., 100), (640., 874., 100), (1440., 874., 150)];
+    draw(
+        "sidebar-collapsed",
+        &still,
+        None,
+        mixed_sessions,
+        |w, _, _| w.collapse_rail(),
+    );
+    let label = |name: &str, size: (f32, f32, i32), y: f32, wheel: f32| {
+        let pointer = Pointer {
+            x: 33.,
+            y,
+            pressed: false,
+            carried: None,
+            wheel,
+            rest: Duration::from_millis(100),
+        };
+        draw(
+            &format!("label-{name}"),
+            &[size],
+            Some(pointer),
+            mixed_sessions,
+            |w, _, _| w.collapse_rail(),
+        );
+    };
+    for (name, y) in [
+        ("working", 130.),
+        ("idle", 200.),
+        ("needs-you", 260.),
+        ("selected", 390.),
+        ("unread", 470.),
+        ("long", 540.),
+        ("last", 742.),
+    ] {
+        for width in [1440., 640.] {
+            label(name, (width, 874., 100), y, 0.);
+        }
+    }
+    label("long", (640., 874., 150), 510., -300.);
+    label("last-scrolled", (1440., 520., 100), 440., -2000.);
+    for (name, x, y) in [("cut-name", 130., 540.), ("key", 23., 24.)] {
+        let pointer = Pointer {
+            x,
+            y,
+            pressed: false,
+            carried: None,
+            wheel: 0.,
+            rest: Duration::from_millis(600),
+        };
+        let name = format!("tooltip-{name}");
+        draw(&name, &wide, Some(pointer), mixed_sessions, |_, _, _| ());
+    }
+}
+
 /// Running agents that have gone quiet, beside ones that say so and sessions with no agent.
 #[test]
 #[ignore]
@@ -1164,6 +1260,7 @@ fn clean_up() {
         pressed: false,
         carried: None,
         wheel: -100.,
+        rest: Duration::ZERO,
     };
     draw(
         "clean-up-scrolled",
@@ -1295,6 +1392,7 @@ fn dragged_session() {
             pressed: true,
             carried: Some((x, to)),
             wheel: 0.,
+            rest: Duration::ZERO,
         };
         let name = format!("drag-session-{name}");
         draw(&name, &[size], Some(pointer), overview_view, |_, _, _| ());
