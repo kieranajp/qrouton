@@ -74,8 +74,7 @@ impl DocumentPane {
     pub(super) fn lost_findings(&self, id: &str, line: usize) -> Option<Div> {
         let r = &self.workspace.readers[id];
         let a = &r.source.artifact;
-        let listed =
-            a.kind == Some(Kind::Audit) && (r.review.list || r.review.plain || a.items.is_empty());
+        let listed = a.kind == Some(Kind::Audit) && (r.review.list || a.items.is_empty());
         if !self.selected(id) || !listed || r.source_line(line) != a.top() {
             return None;
         }
