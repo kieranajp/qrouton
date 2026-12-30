@@ -102,12 +102,42 @@ fi
 
 root_pkg=$(go list .)
 pkg_list=$(go list ./...)
-non_root=()
+slow_pkgs=(
+	"$root_pkg/internal/diagram"
+	"$root_pkg/internal/api"
+	"$root_pkg/internal/link"
+	"$root_pkg/internal/core"
+	"$root_pkg/internal/desktop"
+)
+non_root_first=()
+non_root_rest=()
+for slow in "${slow_pkgs[@]}"; do
+	while IFS= read -r pkg; do
+		if [ "$pkg" = "$slow" ]; then
+			non_root_first+=("$pkg")
+			break
+		fi
+	done <<< "$pkg_list"
+done
 while IFS= read -r pkg; do
-	if [ -n "$pkg" ] && [ "$pkg" != "$root_pkg" ]; then
-		non_root+=("$pkg")
+	if [ -z "$pkg" ] || [ "$pkg" = "$root_pkg" ]; then
+		continue
+	fi
+	case "$pkg" in
+	*/node_modules/*) continue ;;
+	esac
+	is_slow=0
+	for slow in "${slow_pkgs[@]}"; do
+		if [ "$pkg" = "$slow" ]; then
+			is_slow=1
+			break
+		fi
+	done
+	if [ "$is_slow" -eq 0 ]; then
+		non_root_rest+=("$pkg")
 	fi
 done <<< "$pkg_list"
+non_root=("${non_root_first[@]+"${non_root_first[@]}"}" "${non_root_rest[@]+"${non_root_rest[@]}"}")
 
 if [ "${#non_root[@]}" -gt 0 ]; then
 	go test -race "${go_flags[@]+"${go_flags[@]}"}" "${non_root[@]}"
