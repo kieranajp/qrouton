@@ -743,31 +743,68 @@ mod tests {
         assert_eq!(copied, "abcdefx仮");
     }
 
+    // Catches a newer decision stranded when a save ends in another session.
+    #[gpui::test]
+    fn a_decision_waiting_behind_a_save_can_be_saved_after_a_switch(cx: &mut TestAppContext) {
+        let mut w = ReviewWindow::open(cx);
+        w.click("done");
+        let (request, _) = w.save().unwrap();
+        w.click("open");
+        w.updates
+            .send_modify(|v| Arc::make_mut(v).chrome.slug = "second".into());
+        w.cx.run_until_parked();
+        request.reply.send(Ok(Some("saved".into()))).unwrap();
+        w.cx.run_until_parked();
+        w.root.read_with(w.cx, |w, _| {
+            let edits = &w.answers[&("first".to_owned(), "tasks.md".to_owned())];
+            assert!(!edits.pending() && edits.retryable());
+        });
+    }
+
     // Catches a decision left with no way to save it when a send ends in another session.
     #[gpui::test]
     fn a_decision_made_during_a_send_can_be_saved_after_a_switch(cx: &mut TestAppContext) {
-        let mut w = ReviewWindow::open(cx);
-        let key = ("first".to_owned(), "tasks.md".to_owned());
-        w.cx.run_until_parked();
-        w.root.update(w.cx, |w, _| {
-            Arc::make_mut(w.answers.get_mut(&key).unwrap()).sending = true
-        });
-        w.click("done");
-        assert!(w.save().is_none());
-        let show = |w: &mut ReviewWindow, slug: &str| {
-            w.updates
-                .send_modify(|v| Arc::make_mut(v).chrome.slug = slug.into());
+        // The send ends in the other session, or back in this one with the list not yet drawn.
+        for returned in [false, true] {
+            let mut w = ReviewWindow::open(cx);
+            let key = ("first".to_owned(), "tasks.md".to_owned());
             w.cx.run_until_parked();
-        };
-        show(&mut w, "second");
-        w.root.update(w.cx, |w, cx| {
-            Arc::make_mut(w.answers.get_mut(&key).unwrap()).sending = false;
-            w.after_send(&key, cx);
-        });
-        show(&mut w, "first");
-        w.click("save-review");
-        let (_, text) = w.save().unwrap();
-        assert!(text.contains("[x] First"));
+            w.root.update(w.cx, |w, _| {
+                Arc::make_mut(w.answers.get_mut(&key).unwrap()).sending = true
+            });
+            w.click("done");
+            assert!(w.save().is_none());
+            let show = |w: &mut ReviewWindow, slug: &str, tab: &str| {
+                w.updates.send_modify(|v| {
+                    let v = Arc::make_mut(v);
+                    v.chrome.slug = slug.into();
+                    v.surfaces.selected = tab.into();
+                    if v.surfaces.tabs.len() == 1 {
+                        v.surfaces.tabs.push(v1::Tab {
+                            id: "other".into(),
+                            kind: "overview".into(),
+                            ..Default::default()
+                        });
+                    }
+                });
+                w.cx.run_until_parked();
+            };
+            show(&mut w, "second", "other");
+            if returned {
+                show(&mut w, "first", "other");
+            }
+            w.root.update(w.cx, |w, cx| {
+                let edits = Arc::make_mut(w.answers.get_mut(&key).unwrap());
+                edits.sending = false;
+                edits.message = Some("Send unconfirmed.");
+                w.after_send(&key, cx);
+                assert_eq!(w.answers[&key].message, Some("Send unconfirmed."));
+            });
+            show(&mut w, "first", "work");
+            w.click("save-review");
+            let (_, text) = w.save().unwrap();
+            assert!(text.contains("[x] First"));
+        }
     }
 
     // Catches a save given up because the file changed on its way to the daemon.

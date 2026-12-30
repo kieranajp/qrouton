@@ -294,6 +294,29 @@ fn tab_stays_inside_the_form_while_the_session_is_drawn(cx: &mut TestAppContext)
     }
 }
 
+// Catches a new session's terminal staying deaf because a note was written before it.
+#[gpui::test]
+fn a_session_made_after_a_note_takes_the_keyboard(cx: &mut TestAppContext) {
+    for finished in [true, false] {
+        let (mut bench, cx) = Bench::open(cx);
+        bench.change(cx, |view| view.surfaces.selected = "plan".into());
+        bench.root.update(cx, |w, _| {
+            (w.keyboard, w.writing) = (Keyboard::Document("plan".into()), true)
+        });
+        bench.new_session(cx);
+        bench.change(cx, |view| {
+            view.chrome.slug = "second".into();
+            view.surfaces.selected = "shell".into();
+        });
+        bench.dialog(cx).update(cx, |d, cx| {
+            d.finished = finished;
+            cx.emit(Closed);
+        });
+        bench.draw(cx);
+        assert_eq!(bench.typed(cx).is_empty(), !finished);
+    }
+}
+
 // Catches Cancel leaving keys with nobody, or with something other than what had them.
 #[gpui::test]
 fn cancelling_a_form_returns_focus_to_where_it_was(cx: &mut TestAppContext) {

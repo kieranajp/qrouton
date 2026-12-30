@@ -510,12 +510,22 @@ impl Answers {
             || self.pending() && self.drafts.get(key).is_some_and(|d| d.queued.is_some())
     }
 
+    /// Offers whatever waits for a save again, because its document is out of reach.
+    fn strand(&mut self) {
+        for draft in self.drafts.values_mut() {
+            if draft.queued.take().is_some() {
+                draft.failed = Some(SAVE_FAILED);
+            }
+        }
+    }
+
     /// Ends a save that did not happen, along with any waiting behind it.
     pub(crate) fn failed(&mut self) {
         let submitted = self.saving.take().map(|s| s.submitted).unwrap_or_default();
         self.message = None;
-        for (key, draft) in &mut self.drafts {
-            if draft.queued.take().is_some() || submitted.contains_key(key) {
+        self.strand();
+        for key in submitted.keys() {
+            if let Some(draft) = self.drafts.get_mut(key) {
                 draft.failed = Some(SAVE_FAILED);
             }
         }
@@ -822,7 +832,7 @@ impl Workbench {
         let ended = started && edits.saving.is_none();
         let Some(id) = current.map(|(id, _)| id.clone()) else {
             if ended {
-                Arc::make_mut(edits).failed();
+                Arc::make_mut(edits).strand();
             }
             return;
         };
@@ -845,14 +855,16 @@ impl Workbench {
 
     /// Saves what was decided during a send, or offers it again if its document is out of reach.
     pub(crate) fn after_send(&mut self, key: &Key, cx: &mut Context<Self>) {
-        let edits = self.answers.get_mut(key).unwrap();
         let here = self.view.chrome.slug == key.0;
         let mut documents = self.view.documents.iter();
-        if let Some((id, _)) = documents.find(|(_, d)| here && d.source == key.1) {
-            let id = id.clone();
+        let id = documents
+            .find(|(_, d)| here && d.source == key.1)
+            .map(|(id, _)| id.clone())
+            .filter(|id| self.reader.read(cx).workspace.source(id).is_some());
+        if let Some(id) = id {
             self.flush(&id, cx);
-        } else if !edits.pending() {
-            Arc::make_mut(edits).failed();
+        } else {
+            Arc::make_mut(self.answers.get_mut(key).unwrap()).strand();
         }
     }
 

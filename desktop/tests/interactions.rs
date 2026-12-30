@@ -3088,7 +3088,7 @@ fn typing_a_note_continues_while_the_file_changes(cx: &mut TestAppContext) {
 #[gpui::test]
 fn an_interrupted_note_never_types_into_the_terminal(cx: &mut TestAppContext) {
     type Change = fn(&mut View);
-    let changes: [(&str, Change); 5] = [
+    let changes: [(&str, Change); 7] = [
         ("another tab", |v| {
             v.surfaces.tabs.push(Tab {
                 id: "other".into(),
@@ -3102,6 +3102,11 @@ fn an_interrupted_note_never_types_into_the_terminal(cx: &mut TestAppContext) {
             v.documents.remove("plan");
         }),
         ("reconnected", |v| v.epoch += 1),
+        ("another session", |v| v.chrome.slug = "second".into()),
+        ("another session and epoch", |v| {
+            v.chrome.slug = "second".into();
+            v.epoch += 1;
+        }),
         ("restarted", |v| v.instance = "next".into()),
         ("lost", |v| v.status = State::Error("gone".into())),
     ];
@@ -3168,6 +3173,7 @@ fn a_removed_finding_offers_its_decision_to_copy_or_discard(cx: &mut TestAppCont
     for (rest, line) in [
         ("# Review\n## Duplicated\n### F2 — Two\nTriage:\n", 1),
         ("---\nkind: audit\n---\n\nNothing left.\n", 0),
+        ("---\nkind: audit\n---", 0),
     ] {
         show_structured(&sender, cx, "AUDIT", audit);
         sender.send_modify(|v| {
@@ -3179,23 +3185,6 @@ fn a_removed_finding_offers_its_decision_to_copy_or_discard(cx: &mut TestAppCont
     click(cx, "discard-lost-0");
     tree(cx);
     assert!(cx.debug_bounds("copy-lost-0").is_none());
-}
-
-// Catches the terminal staying deaf in a session the person opened after writing a note.
-#[gpui::test]
-fn a_finished_note_does_not_hold_the_keyboard_in_the_next_session(cx: &mut TestAppContext) {
-    let (_root, sender, cx) = typing(cx, "ab");
-    cx.simulate_keystrokes("enter");
-    sender.send_modify(|v| {
-        v.chrome.slug = "second".into();
-        v.epoch += 1;
-    });
-    cx.run_until_parked();
-    tree(cx);
-    assert!(cx.debug_bounds("workbench-notice").is_none());
-    cx.simulate_keystrokes("enter");
-    tree(cx);
-    assert!(cx.debug_bounds("workbench-notice").is_some());
 }
 
 // Catches a frozen window: two keys on screen with one ID redraw each other for ever.

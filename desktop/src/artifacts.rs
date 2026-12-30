@@ -486,9 +486,9 @@ impl Artifact {
             Screen::Question(i) => &self.items[i].lines,
         }
     }
-    /// The first line after the metadata, or the title if there is one.
+    /// The title's line, or the first of a document without one.
     pub(crate) fn top(&self) -> usize {
-        self.title_line.unwrap_or(self.metadata.end)
+        self.title_line.unwrap_or(0)
     }
     pub fn item(&self, key: &str) -> Option<&Item> {
         self.items.iter().find(|item| item.key == key)

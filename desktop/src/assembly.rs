@@ -166,11 +166,13 @@ impl Workbench {
                 .clone()
                 .filter(|p| !p.request.is_empty());
             this.assembly.dialog = None;
-            if dialog.read(cx).finished
-                && dialog.read(cx).picker.is_none()
-                && let Some(origin) = &mut this.form_origin
-            {
-                origin.control = None;
+            if dialog.read(cx).finished && dialog.read(cx).picker.is_none() {
+                if let Some(origin) = &mut this.form_origin {
+                    origin.control = None;
+                }
+                // The person asked for this session, so its terminal can have the keyboard.
+                this.dismiss(cx);
+                this.resume_typing();
             }
             if this.ticket.as_ref() == Some(&dialog.read(cx).seed.ticket) {
                 this.ticket = None;

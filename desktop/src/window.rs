@@ -438,10 +438,6 @@ impl Workbench {
             self.reader
                 .update(cx, |pane, _| pane.workspace.cancel_advance());
         }
-        // Only the person moves this window to another session.
-        if switched && connected && self.keyboard != Keyboard::Interrupted {
-            self.writing = false;
-        }
         let writing = self.writing && self.keyboard.document().is_some();
         self.interrupt_note(&next, reset || changed, cx);
         let note = self.open_note(&next, cx);
