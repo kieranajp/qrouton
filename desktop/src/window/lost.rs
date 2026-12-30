@@ -325,7 +325,9 @@ impl Workbench {
                 .children(self.frame_buttons(true, cx))
                 .child(div().flex_1())
                 .children(self.frame_buttons(false, cx)),
-        );
+        )
+        // The keys under the card have the same names, and would share each press.
+        .id("lost-frame");
         ui::scrim()
             .items_center()
             .px_3()

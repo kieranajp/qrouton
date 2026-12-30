@@ -1011,6 +1011,26 @@ fn a_lost_link_shows_its_card_after_a_second_and_blocks_the_window(cx: &mut Test
     assert!(rig.root.read_with(cx, |w, _| w.typing("agent")));
 }
 
+// Catches a close key that the lost card draws and the covered one takes the press from.
+#[cfg(target_os = "linux")]
+#[gpui::test]
+fn the_window_closes_from_under_the_card(cx: &mut TestAppContext) {
+    let (rig, cx) = rig(Some("studio"), "", "", cx);
+    let window = cx.update(|window, _| window.window_handle());
+    cx.simulate_window_decorations_change(
+        window,
+        gpui::Decorations::Client {
+            tiling: Default::default(),
+        },
+    );
+    drop_link(&rig, retrying(Reason::Lost, ""));
+    patience(cx);
+    assert!(shown(cx, "lost-card"));
+    let windows = cx.windows().len();
+    click(cx, "close");
+    assert_eq!(cx.windows().len(), windows - 1);
+}
+
 // Catches a local window that is covered by a card about a machine it is not on, or
 // that loses its own way to look for the daemon again.
 #[gpui::test]
