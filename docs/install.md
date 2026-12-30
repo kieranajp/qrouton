@@ -52,6 +52,9 @@ GitHub repos, run `gh auth login`, set up Git over SSH and add your
 GitHub username or organisations during setup. You can also add owners
 later in **Settings → GitHub**.
 
+Git 2.43, which Ubuntu 24.04 comes with, is enough. Sessions made with
+2.48 or later can also be read from another machine.
+
 **Use a machine and repositories you trust.** The [default commands](../internal/launch/runner.go)
 allow agents to run tools without asking each time. Codex also bypasses
 its sandbox. A reference role tells the agent to read only. The checkout

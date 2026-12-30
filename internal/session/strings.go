@@ -91,8 +91,9 @@ const (
 
 	quietLongFlag = "--quiet"
 
-	relativePathsFlag    = "--relative-paths"
-	unknownRelativePaths = "unknown option `relative-paths'"
+	relativePathsFlag = "--relative-paths"
+	// gitUsageExit is how git rejects a flag it does not know, in any language.
+	gitUsageExit = 129
 
 	// Measuring a session branch against the branch it was cut from. Two dots
 	// asks what one ref has that the other does not; three asks the same since
