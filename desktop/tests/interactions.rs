@@ -2093,6 +2093,104 @@ fn brief_preserves_link_labels_and_rejects_a_release_over_rewritten_content(
     assert_eq!(root.read_with(cx, |w, _| w.address()), origin);
 }
 
+// Catches a link to the host's own server opening this computer's instead, and a
+// host name that is missing or in the wrong place.
+#[gpui::test]
+fn a_remote_window_names_its_host_and_never_opens_a_localhost_link(cx: &mut TestAppContext) {
+    use qrouton_gpui::machine::Machine;
+    let (_root, sender, cx) = setup(cx);
+    cx.simulate_accessibility_activation();
+    let show = |machine: Machine, url: &str| {
+        sender.send_modify(|view| {
+            view.machine = machine;
+            view.surfaces.tabs.clear();
+            view.chrome.session_brief = Some(qrouton_rpc::v1::SessionBrief {
+                text: format!("[Preview]({url})"),
+                ..Default::default()
+            });
+        })
+    };
+    let copied = |cx: &mut VisualTestContext| cx.read_from_clipboard().unwrap().text().unwrap();
+    const LOCAL: &str = "http://localhost:5173/app";
+    const COMMAND: &str = "ssh -N -L 5173:localhost:5173 forge";
+
+    show(Machine::default(), LOCAL);
+    cx.run_until_parked();
+    tree(cx);
+    assert!(cx.debug_bounds("machine").is_none());
+    let link = |cx: &mut VisualTestContext| {
+        let line = cx.debug_bounds("brief-line-0").unwrap();
+        gpui::point(line.left() + gpui::px(8.), line.center().y)
+    };
+    let open = |cx: &mut VisualTestContext| {
+        let at = link(cx);
+        cx.simulate_mouse_down(at, gpui::MouseButton::Right, Default::default());
+        cx.simulate_mouse_up(at, gpui::MouseButton::Right, Default::default());
+        tree(cx);
+        click(cx, "open-link");
+        cx.run_until_parked();
+        tree(cx);
+    };
+    let at = link(cx);
+    cx.simulate_click(at, Default::default());
+    assert_eq!(copied(cx), LOCAL);
+
+    show(Machine::away("forge"), LOCAL);
+    cx.run_until_parked();
+    tree(cx);
+    let host = cx.debug_bounds("machine").unwrap();
+    let documents = cx.debug_bounds("documents").unwrap();
+    assert!(
+        host.right() <= documents.left()
+            && (host.center().y - documents.center().y).abs() < gpui::px(3.)
+    );
+    let at = link(cx);
+    cx.simulate_click(at, Default::default());
+    assert_eq!(copied(cx), COMMAND);
+    tree(cx);
+    assert!(cx.debug_bounds("link-elsewhere").is_some());
+    cx.executor()
+        .advance_clock(std::time::Duration::from_millis(6001));
+    cx.run_until_parked();
+    tree(cx);
+    assert!(cx.debug_bounds("link-elsewhere").is_none());
+    cx.write_to_clipboard(gpui::ClipboardItem::new_string("other".into()));
+    open(cx);
+    assert_eq!(copied(cx), COMMAND);
+    assert_eq!(cx.opened_url(), None);
+
+    show(Machine::away("forge"), "https://two.example");
+    cx.run_until_parked();
+    tree(cx);
+    open(cx);
+    assert_eq!(cx.opened_url().as_deref(), Some("https://two.example"));
+    show(Machine::default(), LOCAL);
+    cx.run_until_parked();
+    tree(cx);
+    open(cx);
+    assert_eq!(cx.opened_url().as_deref(), Some(LOCAL));
+
+    show(Machine::away("forge"), "mailto:me@example.com");
+    cx.run_until_parked();
+    tree(cx);
+    let at = link(cx);
+    cx.simulate_click(at, Default::default());
+    assert_eq!(copied(cx), "mailto:me@example.com");
+
+    show(Machine::away("forge"), LOCAL);
+    sender.send_modify(|view| {
+        view.status = State::Error("Not connected to forge.\n\nssh: no".into())
+    });
+    cx.run_until_parked();
+    tree(cx);
+    assert!(cx.debug_bounds("machine").is_some() && cx.debug_bounds("retry").is_none());
+    cx.executor()
+        .advance_clock(std::time::Duration::from_millis(1001));
+    cx.run_until_parked();
+    tree(cx);
+    assert!(cx.debug_bounds("lost-card").is_some());
+}
+
 #[gpui::test]
 fn find_disables_empty_navigation_and_reveals_matches_after_resize_and_refresh(
     cx: &mut TestAppContext,
@@ -2979,6 +3077,162 @@ fn audit_jump_skips_saved_findings_and_returns_focus_to_the_same_key_after_reran
     tab_to(cx, "High impact · Decided");
     press(cx, "space");
     assert_eq!(focused(cx), "9");
+}
+
+const SCREENS: &str = "# Screens\n## Summary\nCompared.\n## Menus\n### F1 — Low menu\nImpact: low\nTriage: reject\n\
+### F2 — High menu\nImpact: high\nExpected: a blue key\nTriage:\n\
+## Empty\nNone.\n## Settings\n### F3 — First setting\nTriage:\n### F3 — Second setting\nImpact: medium\nTriage: accept\n";
+
+fn show_screens(sender: &Views, cx: &mut VisualTestContext) {
+    sender.send_modify(|v| {
+        let doc = Arc::make_mut(v.documents.get_mut("plan").unwrap());
+        doc.tells = ["Menus", "Empty", "Settings"].map(Into::into).into();
+        doc.fields = vec!["Expected".into()];
+        doc.by_section = true;
+    });
+    show_structured(sender, cx, "AUDIT", SCREENS);
+}
+
+/// Catches section headings, counts or impact labels missing from a grouped audit's list.
+#[gpui::test]
+fn audit_sections_head_the_list_and_jump_to_their_first_undecided_finding(cx: &mut TestAppContext) {
+    let (_, sender, cx) = review_spec(cx, "");
+    show_screens(&sender, cx);
+    let list = tree(cx);
+    accessible(&list, "Button", "Menus · 1 to decide");
+    accessible(&list, "Button", "Settings · 1 to decide");
+    assert!(!list.to_string().contains("Empty ·"));
+    for (row, description) in [
+        ("F1    Low menu", "Low impact · Rejected"),
+        ("F2    High menu", "High impact"),
+        ("F3    Second setting", "Medium impact · Accepted"),
+    ] {
+        assert_eq!(accessible(&list, "Button", row)["description"], description);
+    }
+    assert!(accessible(&list, "Button", "F3    First setting")["description"].is_null());
+    accessible(&list, "Status", "Accepted: F3");
+    cx.simulate_keystrokes("f6");
+    tab_to(cx, "Settings · 1 to decide");
+    press(cx, "space");
+    let detail = tree(cx);
+    accessible(&detail, "Status", "Settings · 2 of 2");
+    accessible(&detail, "Label", "F3");
+    let threes = detail["nodes"].as_object().unwrap().values();
+    assert_eq!(threes.filter(|n| n["aria"]["label"] == "3").count(), 2);
+}
+
+/// Catches the impact label reaching audits whose groups already say it.
+#[gpui::test]
+fn audit_rows_show_no_impact_when_grouped_by_it(cx: &mut TestAppContext) {
+    let (_, sender, cx) = review_spec(cx, "");
+    show_screens(&sender, cx);
+    sender.send_modify(|v| {
+        Arc::make_mut(v.documents.get_mut("plan").unwrap()).by_section = false;
+    });
+    show_structured(
+        &sender,
+        cx,
+        "AUDIT",
+        &SCREENS.replace("Compared", "Checked"),
+    );
+    let list = tree(cx);
+    accessible(&list, "Button", "High impact · 1 to decide");
+    assert!(accessible(&list, "Button", "F2    High menu")["description"].is_null());
+}
+
+/// Catches navigation stopping at a section's edge, or a position counted across the whole audit.
+#[gpui::test]
+fn audit_navigation_counts_within_a_section_and_crosses_into_the_next(cx: &mut TestAppContext) {
+    let (_, sender, cx) = review_spec(cx, "");
+    show_screens(&sender, cx);
+    click(cx, "finding-0");
+    for place in [
+        "Menus · 1 of 2 · High impact",
+        "Menus · 2 of 2 · Low impact",
+        "Settings · 1 of 2 · Medium impact",
+        "Settings · 2 of 2",
+        "Menus · 1 of 2 · High impact",
+    ] {
+        let detail = tree(cx);
+        accessible(&detail, "Status", place);
+        click(cx, "Next");
+        cx.run_until_parked();
+    }
+}
+
+/// Catches a declared field hidden with the reasons, or read as part of the field above it.
+#[gpui::test]
+fn audit_custom_fields_stay_visible_while_the_reasons_are_closed(cx: &mut TestAppContext) {
+    let (_, sender, cx) = review_spec(cx, "");
+    show_screens(&sender, cx);
+    click(cx, "finding-0");
+    let detail = tree(cx);
+    accessible(&detail, "Paragraph", "a blue key");
+    assert!(cx.debug_bounds("document-plan-8").is_none());
+    click(cx, "why-finding");
+    tree(cx);
+    assert!(cx.debug_bounds("document-plan-8").is_some());
+}
+
+/// Catches the notice missing from a view, or taking the keyboard or the text's space.
+#[gpui::test]
+fn audit_problems_show_above_every_view_without_taking_the_keyboard(cx: &mut TestAppContext) {
+    let (_, sender, cx) = review_spec(cx, "");
+    let problems: Vec<String> = (0..40)
+        .map(|n| format!("No heading is called \"Screen {n}\"."))
+        .collect();
+    let label = format!(
+        "{} {}",
+        qrouton_gpui::strings::AUDIT_PROBLEMS,
+        problems.join(" ")
+    );
+    cx.simulate_keystrokes("f6");
+    let before = focused(cx);
+    sender.send_modify(|v| {
+        Arc::make_mut(v.documents.get_mut("plan").unwrap()).problems = problems;
+    });
+    show_screens(&sender, cx);
+    assert_eq!(focused(cx), before);
+    let check = |cx: &mut VisualTestContext| {
+        accessible(&tree(cx), "Alert", &label);
+        let notice = cx.debug_bounds("audit-problems").unwrap();
+        assert!(notice.size.height < gpui::px(200.));
+    };
+    check(cx);
+    let notice = cx.debug_bounds("audit-problems").unwrap();
+    let last = cx.debug_bounds("audit-problem-39").unwrap();
+    assert!(last.top() > notice.bottom());
+    cx.simulate_event(gpui::ScrollEvent {
+        position: notice.center(),
+        delta: gpui::ScrollDelta::Pixels(gpui::point(gpui::px(0.), gpui::px(-5000.))),
+        ..Default::default()
+    });
+    tree(cx);
+    assert!(cx.debug_bounds("audit-problem-39").unwrap().bottom() <= notice.bottom());
+    click(cx, "finding-0");
+    check(cx);
+    accessible(&tree(cx), "Status", "Menus · 1 of 2 · High impact");
+    click(cx, "plain-document");
+    check(cx);
+    accessible(&tree(cx), "Paragraph", "Compared.");
+    for width in [900., 1440.] {
+        cx.simulate_resize(gpui::size(gpui::px(width), gpui::px(900.)));
+        check(cx);
+        let notice = cx.debug_bounds("audit-problems").unwrap();
+        assert!(cx.debug_bounds("document-plan-0").unwrap().top() >= notice.bottom());
+    }
+    click(cx, "structured-document");
+    show_structured(&sender, cx, "AUDIT", "# Screens\n## Menus\nNone.\n");
+    check(cx);
+    accessible(&tree(cx), "Status", "No findings");
+    sender.send_modify(|v| {
+        Arc::make_mut(v.documents.get_mut("plan").unwrap())
+            .problems
+            .clear();
+    });
+    cx.run_until_parked();
+    tree(cx);
+    assert!(cx.debug_bounds("audit-problems").is_none());
 }
 
 #[gpui::test]
@@ -6014,4 +6268,158 @@ fn gallery_document() -> Document {
             .collect(),
         ..Default::default()
     }
+}
+
+const RELEASE_PAGE: &str = "https://example.com/v1.8.0";
+
+fn release(sender: &Views, cx: &mut VisualTestContext, command: &str) {
+    sender.send_modify(|view| {
+        view.update = qrouton_rpc::v1::UpdateState {
+            running: "1.7.0".into(),
+            release: Some(qrouton_rpc::v1::Release {
+                version: "1.8.0".into(),
+                url: RELEASE_PAGE.into(),
+                command: command.into(),
+            }),
+            ..Default::default()
+        }
+    });
+    cx.run_until_parked();
+}
+
+// Catches a key shown with nothing to update to, and an icon rail that loses the key's name.
+#[gpui::test]
+fn update_key_needs_a_release_and_keeps_its_name_in_both_rails(cx: &mut TestAppContext) {
+    use gpui::{px, size};
+    let (_root, sender, cx) = setup(cx);
+    cx.simulate_accessibility_activation();
+    for (width, key) in [(1440., None), (960., Some(48.))] {
+        sender.send_modify(|view| view.update = Default::default());
+        cx.simulate_resize(size(px(width), px(860.)));
+        cx.run_until_parked();
+        tree(cx);
+        assert!(cx.debug_bounds("update").is_none());
+        release(&sender, cx, "");
+        accessible(&tree(cx), "Button", "Update to 1.8");
+        let update = cx.debug_bounds("update").unwrap();
+        let new_session = cx.debug_bounds("new-session").unwrap();
+        assert_eq!(update.size.width, key.map_or(new_session.size.width, px));
+        assert_eq!(update.left(), new_session.left());
+        assert_eq!(new_session.top() - update.bottom(), px(8.));
+    }
+}
+
+// Catches a panel that copies the wrong text, opens over its key, or strands the keyboard.
+#[gpui::test]
+fn update_panel_copies_the_command_and_escape_returns_to_its_key(cx: &mut TestAppContext) {
+    let (_root, sender, cx) = setup(cx);
+    cx.simulate_accessibility_activation();
+    cx.simulate_resize(gpui::size(gpui::px(1440.), gpui::px(860.)));
+    release(&sender, cx, "brew upgrade --cask qrouton");
+    cx.simulate_keystrokes("f6");
+    tab_to(cx, "Update to 1.8");
+    press(cx, "enter");
+    let t = tree(cx);
+    accessible(&t, "Dialog", "Update qrouton");
+    assert_eq!(accessible(&t, "Button", "Update to 1.8")["expanded"], true);
+    let panel = cx.debug_bounds("update-panel").unwrap();
+    let key = cx.debug_bounds("update").unwrap();
+    assert!(panel.bottom() <= key.top() && panel.size.width == gpui::px(330.));
+    cx.simulate_keystrokes("tab");
+    assert_eq!(focused(cx), "Copy");
+    press(cx, "enter");
+    assert_eq!(
+        cx.read_from_clipboard().unwrap().text().as_deref(),
+        Some("brew upgrade --cask qrouton")
+    );
+    accessible(&tree(cx), "Button", "Copied");
+    cx.executor()
+        .advance_clock(std::time::Duration::from_millis(1500));
+    cx.run_until_parked();
+    accessible(&tree(cx), "Button", "Copy");
+    assert!(cx.opened_url().is_none());
+    cx.simulate_keystrokes("escape");
+    assert!(cx.debug_bounds("update-panel").is_none());
+    assert_eq!(focused(cx), "Update to 1.8");
+    press(cx, "enter");
+    tree(cx);
+    click(cx, "release-page");
+    assert_eq!(cx.opened_url().as_deref(), Some(RELEASE_PAGE));
+    tree(cx);
+    assert!(cx.debug_bounds("update-panel").is_none());
+}
+
+// Catches a panel with no command in it, which is what Linux would show.
+#[gpui::test]
+fn update_key_without_a_command_opens_the_release_page_and_no_panel(cx: &mut TestAppContext) {
+    let (_root, sender, cx) = setup(cx);
+    cx.simulate_accessibility_activation();
+    release(&sender, cx, "");
+    tree(cx);
+    click(cx, "update");
+    assert_eq!(cx.opened_url().as_deref(), Some(RELEASE_PAGE));
+    tree(cx);
+    assert!(cx.debug_bounds("update-panel").is_none());
+}
+
+// Catches a panel that outlives its release and goes on holding the keyboard.
+#[gpui::test]
+fn update_panel_closes_when_its_release_goes(cx: &mut TestAppContext) {
+    let (root, sender, cx) = setup(cx);
+    cx.simulate_accessibility_activation();
+    release(&sender, cx, "brew upgrade --cask qrouton");
+    tree(cx);
+    click(cx, "update");
+    accessible(&tree(cx), "Dialog", "Update qrouton");
+    sender.send_modify(|view| view.update.release = None);
+    cx.run_until_parked();
+    tree(cx);
+    assert!(cx.debug_bounds("update").is_none());
+    cx.simulate_keystrokes(SWITCH);
+    assert!(root.read_with(cx, |w, _| w.searching()));
+}
+
+// Catches a version check that cannot read this build, or that opens a window.
+#[test]
+fn build_names_the_release_and_protocol_on_one_line() {
+    let output = std::process::Command::new(env!("CARGO_BIN_EXE_qrouton-gpui"))
+        .arg("--build")
+        .env_remove("WAYLAND_DISPLAY")
+        .env_remove("DISPLAY")
+        .output()
+        .unwrap();
+    let said = String::from_utf8(output.stdout).unwrap();
+    assert!(
+        output.status.success() && said.lines().count() == 1,
+        "{said}"
+    );
+    let said: serde_json::Value = serde_json::from_str(&said).unwrap();
+    let mine = qrouton_gpui::session::DESKTOP;
+    assert_eq!(
+        said,
+        serde_json::json!({"build": mine.build, "protocol": mine.protocol})
+    );
+}
+
+// Catches a start with no display that tells its launcher a window is open.
+#[cfg(target_os = "linux")]
+#[test]
+fn a_start_with_no_display_says_so_to_its_launcher() {
+    let dir = tempfile::tempdir().unwrap();
+    let ready = tempfile::Builder::new()
+        .prefix("window-")
+        .rand_bytes(0)
+        .suffix("7")
+        .tempfile_in(dir.path())
+        .unwrap();
+    let status = std::process::Command::new(env!("CARGO_BIN_EXE_qrouton-gpui"))
+        .arg(dir.path().join("host.grpc"))
+        .args(["window-7", "--start", ""])
+        .env_remove("WAYLAND_DISPLAY")
+        .env("DISPLAY", "")
+        .status()
+        .unwrap();
+    let said = std::fs::read_to_string(ready.path()).unwrap();
+    assert_eq!(status.code(), Some(1));
+    assert!(said.starts_with("cannot draw: "), "{said}");
 }

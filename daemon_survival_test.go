@@ -5,6 +5,8 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"io"
+	"net/http"
 	"os"
 	"os/exec"
 	"os/signal"
@@ -29,6 +31,27 @@ func (fixturePorts) Agent(core.AgentRequest) (core.AgentCommand, error) {
 	return core.AgentCommand{Argv: []string{"/bin/sh", "-c", `echo "started $$"; while read -r line; do echo "child $$ received $line"; done`}}, nil
 }
 
+// fixtureReleaseEnv makes the helper an old release with a newer one out.
+const fixtureReleaseEnv = "QROUTON_TEST_RELEASE"
+
+// fixtureRelease answers once the file it names exists, so a client can connect first.
+type fixtureRelease string
+
+func (f fixtureRelease) RoundTrip(req *http.Request) (*http.Response, error) {
+	for {
+		if _, err := os.Stat(string(f)); err == nil {
+			break
+		}
+		select {
+		case <-req.Context().Done():
+			return nil, req.Context().Err()
+		case <-time.After(10 * time.Millisecond):
+		}
+	}
+	return &http.Response{StatusCode: http.StatusOK, Header: http.Header{},
+		Body: io.NopCloser(strings.NewReader(`{"tag_name":"v1.8.0","html_url":"https://example.com/v1.8.0"}`))}, nil
+}
+
 // Neither helper can publish into a developer's real per-user directory.
 func TestDaemonHelper(t *testing.T) {
 	socket := os.Getenv("QROUTON_TEST_SOCKET")
@@ -39,6 +62,9 @@ func TestDaemonHelper(t *testing.T) {
 		cfg := &config.Config{Root: filepath.Dir(socket), Welcomed: true}
 		ports := workbenchPorts{cfg: cfg, spec: launch.WorkbenchSpec{Socket: socket}}
 		opts := core.Options{Root: cfg.Root, Config: cfg, Launcher: fixturePorts{ports}}
+		if os.Getenv(fixtureReleaseEnv) != "" {
+			opts.Version, opts.GitHubClient = "1.7.0", &http.Client{Transport: fixtureRelease(filepath.Join(cfg.Root, "release"))}
+		}
 		if err := newDaemon(ports).serve(ctx, opts, func(string, func() error) error {
 			fmt.Println("ready")
 			return nil

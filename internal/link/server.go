@@ -27,8 +27,9 @@ var (
 	askingLimit = 2 * time.Minute
 )
 
+var firstRetry = time.Second
+
 const (
-	firstRetry  = time.Second
 	lastRetry   = 30 * time.Second
 	retryGrowth = 1.6
 	retryJitter = 0.2
@@ -71,6 +72,10 @@ type try struct {
 type attempt struct {
 	*try
 	cancel context.CancelFunc
+	// replaced says that its failure no longer counts, even one that came first.
+	replaced bool
+	// withdrawn says that its holder wants no more of it, and is not to have another.
+	withdrawn bool
 }
 
 type question struct {
@@ -226,11 +231,24 @@ func (s *server) handle(m *member, r Request) {
 
 func (s *server) wantAttempt(t *try) {
 	s.withdraw(t.member)
-	s.waiting = append(s.waiting, t)
-	if s.running != nil && s.running.member == nil {
-		s.running.cancel()
+	place := len(s.waiting)
+	if t.ask {
+		// A try that cannot ask may be refused, which would stop the link first.
+		if first := slices.IndexFunc(s.waiting, func(w *try) bool { return !w.ask }); first >= 0 {
+			place = first
+		}
 	}
+	s.waiting = slices.Insert(s.waiting, place, t)
 	s.limitWait(t)
+	if r := s.running; r != nil && (r.member == nil || t.ask && !r.ask) {
+		if r.member != nil && !r.replaced && !r.withdrawn {
+			again := &try{member: r.member}
+			s.waiting = slices.Insert(s.waiting, place+1, again)
+			s.limitWait(again)
+		}
+		r.replaced = true
+		r.cancel()
+	}
 	s.next()
 }
 
@@ -259,6 +277,7 @@ func (s *server) withdraw(m *member) (queued bool) {
 	before := len(s.waiting)
 	s.waiting = slices.DeleteFunc(s.waiting, func(t *try) bool { return t.member == m })
 	if s.running != nil && s.running.member == m {
+		s.running.withdrawn = true
 		s.running.cancel()
 		return false
 	}
@@ -302,6 +321,7 @@ func (s *server) start(t *try) {
 }
 
 func (s *server) finish(a *attempt, shared *remote.Shared, build string, failed *failure, cancelled bool) {
+	cancelled = cancelled || a.replaced
 	if slices.ContainsFunc(s.waiting, func(t *try) bool { return t.member == a.member }) {
 		// It has asked again, and is owed only that outcome.
 		a.member = nil
@@ -322,7 +342,9 @@ func (s *server) finish(a *attempt, shared *remote.Shared, build string, failed 
 	}
 	switch {
 	case cancelled && !s.wasUp:
-		s.drop()
+		if !a.replaced || len(s.waiting) == 0 {
+			s.drop()
+		}
 		s.cancelled(a.member)
 		if len(s.waiting) == 0 {
 			s.set(Event{State: Stopped})
@@ -335,7 +357,7 @@ func (s *server) finish(a *attempt, shared *remote.Shared, build string, failed 
 		}
 	case s.state.State == Up && failed.reason == "":
 		// Such as one session too many, which costs nobody else theirs.
-		s.answer(a.member, failed.event(Retrying))
+		s.answer(a.member, failed.event(Stopped))
 		s.next()
 		return
 	default:

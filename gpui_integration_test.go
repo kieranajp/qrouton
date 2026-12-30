@@ -4,6 +4,8 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
+	"fmt"
 	"image"
 	"image/color"
 	"image/png"
@@ -248,6 +250,69 @@ func gpuiChimes(t *testing.T) string {
 	return path
 }
 
+const screensAudit = `---
+kind: audit
+target: harbour desktop
+sections: [Dashboard, Settings, Menus, Printing]
+fields: [Expected, Actual]
+---
+
+# Screens against their boards
+
+## Summary
+
+Three screens compared with their boards. F3 matters most: the dashboard hides the question.
+
+## Dashboard
+
+### F1 — Refund count is one line too low
+
+Expected: the count beside the heading
+Actual: the count under the heading
+Impact: low
+
+Triage:
+
+### F2 — Row spacing differs
+
+Expected: rows touch
+Actual: a 4 px gap
+
+Triage:
+
+### F3 — Waiting block leaves out the question
+
+Locations: src/billing/refund.go:2
+Expected: the question the agent asked
+Actual: the words "Needs you"
+Impact: high
+Confidence: high
+
+Triage:
+
+## Settings
+
+None.
+
+## Menus
+
+### F4 — Copy path has no icon
+
+Expected: the copy icon
+Actual: text alone
+Impact: medium
+
+Triage:
+
+### F4 — Quit sits above Settings
+
+Expected: Quit last
+Actual: Quit first
+Impact: high
+
+Triage:
+`
+
 func gpuiWorkbench(t *testing.T, demo bool) string {
 	t.Helper()
 	socket := fixtureSocket(t)
@@ -287,6 +352,7 @@ func gpuiWorkbench(t *testing.T, demo bool) string {
 		}
 		write(filepath.Join(harbour, "burst.sh"), burstScript)
 		write(filepath.Join(orchard, "burst.sh"), burstScript)
+		write(filepath.Join(sessionpaths.Thoughts(harbour), "audits", "A2-screens.md"), screensAudit)
 	}
 	write(sessionpaths.Brief(harbour), "A delayed payment response can trigger a second refund. Keep one receipt per request and test concurrent retries.")
 	write(filepath.Join(sessionpaths.Thoughts(harbour), "research", "R1-retries.md"), `# Refund retries
@@ -491,6 +557,8 @@ printf '%s' "$QROUTON_GPUI_REPLACE.next.grpc"
 		t.Fatal(err)
 	}
 	t.Setenv("PATH", player+string(os.PathListSeparator)+os.Getenv("PATH"))
+	t.Run("remote", func(t *testing.T) { gpuiRemote(t, ctx, binary) })
+	t.Run("round trip", func(t *testing.T) { gpuiRoundTrip(t, ctx, binary) })
 	var result bytes.Buffer
 	var apart []string
 	alone := func(name string, env ...string) {
@@ -516,7 +584,7 @@ printf '%s' "$QROUTON_GPUI_REPLACE.next.grpc"
 	for _, name := range chimes {
 		alone(name, "QROUTON_GPUI_CHIMES="+gpuiChimes(t), "QROUTON_GPUI_PLAYED="+filepath.Join(t.TempDir(), "played"))
 	}
-	tests := exec.CommandContext(ctx, client, append([]string{"--format", "pretty"}, apart...)...)
+	tests := exec.CommandContext(ctx, client, append([]string{"--format", "pretty", "--skip", gpuiRemotePrefix}, apart...)...)
 	tests.Env = append(os.Environ(), "QROUTON_GPUI_SOCKET="+path)
 	for _, name := range []string{"OTHER", "SCALE", "VANISHED", "TERMINALS", "IDLE", "HANDOFF", "FOCUS", "RETRY", "REPLACE", "NEXT"} {
 		endpoint := gpuiDaemon(t, ctx)
@@ -540,6 +608,8 @@ printf '%s' "$QROUTON_GPUI_REPLACE.next.grpc"
 	}
 	tests.Env = append(tests.Env, gpuiSaves(t)...)
 	tests.Env = append(tests.Env, "QROUTON_GPUI_MOVE="+gpuiSettings(t, "jetty", "lantern"))
+	t.Setenv(fixtureReleaseEnv, "1")
+	tests.Env = append(tests.Env, "QROUTON_GPUI_UPDATES="+gpuiDaemon(t, ctx))
 	tests.Env = append(tests.Env, "QROUTON_GPUI_PICK="+gpuiSetup(t))
 	tests.Env = append(tests.Env, "QROUTON_GPUI_SETUP="+gpuiSetup(t))
 	tests.Stdout, tests.Stderr = io.MultiWriter(os.Stdout, &result), os.Stderr
@@ -548,6 +618,7 @@ printf '%s' "$QROUTON_GPUI_REPLACE.next.grpc"
 	}
 	for _, name := range append(append(chimes, gpuiSaveCases...),
 		"incompatible_protocol_stops_before_registration",
+		"a_release_reaches_a_connected_window_and_one_that_reconnects",
 		"first_run_ticket_ownership_empty_draft_refusal_clone_retry_roles_and_cleanup",
 		"picker_enter_replaces_query_and_retains_role_after_resize",
 		"dragging_a_session_asks_the_daemon_to_move_it",
@@ -579,7 +650,7 @@ printf '%s' "$QROUTON_GPUI_REPLACE.next.grpc"
 			t.Errorf("GPUI integration case did not pass: %s", name)
 		}
 	}
-	if !regexp.MustCompile(`(?m)^test result: ok\. [1-9][0-9]* passed; 0 failed; 0 ignored; 0 measured; ` + strconv.Itoa(len(apart)/2) + ` filtered out;`).Match(result.Bytes()) {
+	if !regexp.MustCompile(`(?m)^test result: ok\. [1-9][0-9]* passed; 0 failed; 0 ignored; 0 measured; ` + strconv.Itoa(len(apart)/2+gpuiRemoteCases) + ` filtered out;`).Match(result.Bytes()) {
 		t.Fatal("missing or skipped GPUI integration tests")
 	}
 }
@@ -628,6 +699,138 @@ func TestGPUISaves(t *testing.T) {
 	tests.Stdout, tests.Stderr = os.Stdout, os.Stderr
 	if err := tests.Run(); err != nil {
 		t.Fatal(err)
+	}
+}
+
+const (
+	gpuiRemotePrefix = "remote_window_"
+	gpuiRemoteCases  = 3
+)
+
+// gpuiRemote runs the client against a far side behind the real ssh. Its cleanup
+// catches a hold or an ssh that outlives its window, however the window ends.
+func gpuiRemote(t *testing.T, ctx context.Context, binary string) {
+	needsSession(t)
+	f := newConnector(t)
+	f.start(t)
+	link, err := workbench.NewLinkFiles(1, farHost)
+	if err != nil {
+		t.Fatal(err)
+	}
+	dir, err := os.MkdirTemp(filepath.Dir(binary), "remote-")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.RemoveAll(dir) })
+	client := filepath.Join(dir, gpuiName)
+	if err := os.Link(binary, client); err != nil {
+		t.Fatal(err)
+	}
+	launcher := "#!/bin/sh\n[ \"$1\" = " + connectName + " ] || { echo \"$*\" >> \"$0.wrong\"; exit 1; }\nexec " + strconv.Quote(f.ports.bin) + " \"$@\"\n"
+	if err := os.WriteFile(filepath.Join(dir, appName), []byte(launcher), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	start := func(name string) (*exec.Cmd, *lockedBuffer) {
+		cmd, out := exec.CommandContext(ctx, client, "--format", "pretty", "--nocapture", "--exact", name), &lockedBuffer{}
+		cmd.Env = append(os.Environ(), "QROUTON_GPUI_REMOTE="+link.Data, "QROUTON_GPUI_SSHS="+f.path("sshs"))
+		cmd.Stdout, cmd.Stderr = out, out
+		if err := cmd.Start(); err != nil {
+			t.Fatal(err)
+		}
+		return cmd, out
+	}
+	const resumes = gpuiRemotePrefix + "resumes_the_same_terminal_after_its_ssh_dies"
+	cmd, out := start(resumes)
+	if err := cmd.Wait(); err != nil || !strings.Contains(out.String(), "test result: ok. 1 passed") {
+		t.Fatalf("%s: %v\n%s", resumes, err, out)
+	}
+	f.nothingLeft(t)
+	cmd, out = start(gpuiRemotePrefix + "waits_to_be_killed")
+	eventually(t, "a window to hold the link", func() bool { return strings.Contains(out.String(), "\nholding") })
+	if err := cmd.Process.Kill(); err != nil {
+		t.Fatal(err)
+	}
+	_ = cmd.Wait()
+	f.nothingLeft(t)
+	if wrong, err := os.ReadFile(filepath.Join(dir, appName+".wrong")); err == nil {
+		t.Fatalf("a remote window asked its launcher for %q", wrong)
+	}
+}
+
+// gpuiRoundTrip swaps windows between two machines twice, each with its own daemon,
+// sockets and agent. It catches a swap that restarts the agent it leaves or comes
+// back to, one that opens the wrong machine's sessions, and anything left behind.
+func gpuiRoundTrip(t *testing.T, ctx context.Context, binary string) {
+	needsSession(t)
+	forge := newConnector(t)
+	forge.start(t)
+	farPid := forge.pid(t)
+	near := connector{&far{install: newInstall(t), dir: forge.dir}}
+	near.save(t, &config.Config{Root: near.root, Welcomed: true, Launch: map[string][]string{"codex": {forge.path("echoes")}}})
+	near.start(t)
+	nearPid := near.pid(t)
+	dir, err := os.MkdirTemp(filepath.Dir(binary), "trip-")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.RemoveAll(dir) })
+	link, err := workbench.NewLinkFiles(1, farHost)
+	if err != nil {
+		t.Fatal(err)
+	}
+	const swaps = gpuiRemotePrefix + "swaps_there_and_back"
+	client, log := filepath.Join(dir, "window"), filepath.Join(dir, "log")
+	// This build opens no windows, so a script stands in for that part of the launcher.
+	launcher := fmt.Sprintf(`#!/bin/sh
+[ "$1" = --desktop ] || exec %q "$@"
+export QROUTON_TRIP_HOST= QROUTON_TRIP_ENDPOINT=%q QROUTON_TRIP_READY="$0.ready.$$"
+if [ -n "$3" ]; then QROUTON_TRIP_HOST="${3#--host=}" QROUTON_TRIP_ENDPOINT=%q; fi
+%q --format pretty --nocapture --exact %s > "$0.log.$$" 2>&1 &
+echo $! >> "$0.pids"
+while [ ! -e "$QROUTON_TRIP_READY" ]; do kill -0 $! || exit 1; sleep 0.02; done
+`, near.ports.bin, workbench.Discover().GRPC, link.Data, client, swaps)
+	if err := errors.Join(os.Link(binary, client), os.WriteFile(filepath.Join(dir, appName), []byte(launcher), 0o700)); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("QROUTON_TRIP_LOG", log)
+	t.Cleanup(func() {
+		if !t.Failed() {
+			return
+		}
+		logs, _ := filepath.Glob(filepath.Join(dir, appName+".log.*"))
+		for _, name := range logs {
+			said, _ := os.ReadFile(name)
+			t.Logf("%s:\n%s", name, said)
+		}
+		pids, _ := os.ReadFile(filepath.Join(dir, appName+".pids"))
+		for field := range strings.FieldsSeq(string(pids)) {
+			if pid, _ := strconv.Atoi(field); pid > 1 {
+				_ = syscall.Kill(pid, syscall.SIGKILL)
+			}
+		}
+	})
+	first, out := exec.CommandContext(ctx, client, "--format", "pretty", "--nocapture", "--exact", swaps), &lockedBuffer{}
+	first.Env = append(os.Environ(), "QROUTON_TRIP_ENDPOINT="+workbench.Discover().GRPC)
+	first.Stdout, first.Stderr = out, out
+	if err := first.Run(); err != nil || !strings.Contains(out.String(), "test result: ok. 1 passed") {
+		t.Fatalf("the first window: %v\n%s", err, out)
+	}
+	visited := func() string { body, _ := os.ReadFile(log); return string(body) }
+	const journey = "here\nthere\nhere\nthere\n"
+	eventually(t, "the last window", func() bool { return visited() == journey })
+	near.nothingLeft(t)
+	eventually(t, "every window to pass", func() bool {
+		passed := 0
+		logs, _ := filepath.Glob(filepath.Join(dir, appName+".log.*"))
+		for _, name := range logs {
+			if said, _ := os.ReadFile(name); strings.Contains(string(said), "test result: ok. 1 passed") {
+				passed++
+			}
+		}
+		return passed == 3
+	})
+	if near.pid(t) != nearPid || forge.pid(t) != farPid {
+		t.Error("a swap replaced a daemon")
 	}
 }
 

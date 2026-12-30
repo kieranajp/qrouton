@@ -47,6 +47,9 @@ const (
 	todoBarFileName    = "todo-bar.md"
 	todoBarPlaceholder = "{{todo-bar}}"
 
+	triageLineFileName    = "triage-line.md"
+	triageLinePlaceholder = "{{triage-line}}"
+
 	agyNameFormat   = "name: %s\ndescription: %s\n"
 	agySubagentKey  = "subagent"
 	agySubagentLine = agySubagentKey + ": true\n"
@@ -78,6 +81,7 @@ var partials = map[string]string{
 	fixDisciplinePlaceholder:      fixDisciplineFileName,
 	runTablePlaceholder:           runTableFileName,
 	todoBarPlaceholder:            todoBarFileName,
+	triageLinePlaceholder:         triageLineFileName,
 	"{{audit-policy}}":            "audit-policy.md",
 }
 

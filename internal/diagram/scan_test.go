@@ -6,6 +6,7 @@ import (
 )
 
 func TestScanFindsTopLevelFencesOnly(t *testing.T) {
+	t.Parallel()
 	cases := map[string]struct {
 		document string
 		want     []Fence

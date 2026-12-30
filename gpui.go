@@ -3,13 +3,22 @@
 package main
 
 import (
+	"cmp"
+	"context"
 	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
+	"strconv"
+	"strings"
 	"syscall"
 
+	"github.com/kieranajp/qrouton/internal/config"
 	"github.com/kieranajp/qrouton/internal/launch"
+	"github.com/kieranajp/qrouton/internal/link"
+	"github.com/kieranajp/qrouton/internal/remote"
+	"github.com/kieranajp/qrouton/internal/userscope"
 	"github.com/kieranajp/qrouton/internal/workbench"
 	"github.com/urfave/cli/v2"
 )
@@ -25,6 +34,9 @@ func gpuiBinary() (string, error) {
 	}
 	bin := filepath.Join(filepath.Dir(launcher), gpuiName)
 	info, err := os.Lstat(bin)
+	if errors.Is(err, os.ErrNotExist) {
+		return "", errGPUIMissing
+	}
 	if err != nil || !info.Mode().IsRegular() || info.Mode().Perm()&0o111 == 0 || info.Mode().Perm()&0o022 != 0 {
 		return "", errGPUIBinary
 	}
@@ -36,8 +48,9 @@ func gpuiBinary() (string, error) {
 
 func configureDesktop(app *cli.App) {
 	app.Flags = append(app.Flags,
-		&cli.StringFlag{Name: desktopFlag, Usage: desktopFlagUsage, Value: desktopWails},
+		&cli.StringFlag{Name: desktopFlag, Usage: desktopFlagUsage, DefaultText: strconv.Quote(defaultDesktop)},
 		&cli.BoolFlag{Name: gpuiEndpointFlag, Hidden: true},
+		&cli.StringFlag{Name: hostFlag, Hidden: true},
 	)
 	app.Before = validateDesktop
 }
@@ -47,6 +60,18 @@ func validateDesktop(c *cli.Context) error {
 		if c.NArg() != 0 || c.NumFlags() != 1 {
 			return errGPUIResolve
 		}
+		return nil
+	}
+	if c.IsSet(hostFlag) {
+		if c.String(desktopFlag) != desktopGPUI || c.NArg() != 0 || c.NumFlags() != 2 {
+			return errGPUIHost
+		}
+		if !remote.Named(c.String(hostFlag)) {
+			return remote.ErrNoHost
+		}
+		return nil
+	}
+	if !c.IsSet(desktopFlag) {
 		return nil
 	}
 	switch c.String(desktopFlag) {
@@ -66,25 +91,64 @@ func openDesktop(c *cli.Context) error {
 	if c.Bool(gpuiEndpointFlag) {
 		return resolveGPUIEndpoint()
 	}
-	if c.String(desktopFlag) != desktopGPUI {
+	named := c.IsSet(desktopFlag)
+	if cmp.Or(c.String(desktopFlag), defaultDesktop) != desktopGPUI {
 		return launchDesktop(c, detachProcess)
 	}
-	bin, err := gpuiBinary()
-	if err != nil {
-		return err
+	bin, unusable := gpuiBinary()
+	if unusable != nil && named {
+		return unusable
+	}
+	if host := c.String(hostFlag); host != "" {
+		return openRemoteGPUI(c.Context, bin, host)
 	}
 	return launchDesktop(c, func(spec launch.WorkbenchSpec, env []string) error {
-		return detachWith(spec, env, func(_ string, window launch.WorkbenchSpec, env []string) error {
-			d := workbench.Discover()
-			if d.Socket != window.Socket || d.GRPC == "" {
-				return errGPUIAbsent
+		return detachWith(spec, env, func(launcher string, window launch.WorkbenchSpec, env []string) error {
+			err := unusable
+			if err == nil {
+				err = openLocalGPUI(c.Context, bin, window, env)
 			}
-			if err := d.ValidateSockets(); err != nil {
+			if err == nil || named {
 				return err
 			}
-			return openGPUI(bin, window, env)
+			return fallBack(launcher, window, env, err)
 		})
 	})
+}
+
+func openLocalGPUI(ctx context.Context, bin string, window launch.WorkbenchSpec, env []string) error {
+	d := workbench.Discover()
+	if d.Socket != window.Socket || d.GRPC == "" {
+		return errGPUIAbsent
+	}
+	if err := d.ValidateSockets(); err != nil {
+		return err
+	}
+	return openGPUI(ctx, bin, window, env)
+}
+
+// fallBack opens Wails if it could work where GPUI did not. Both would meet the
+// same daemon, so its refusal is returned as it is.
+func fallBack(launcher string, spec launch.WorkbenchSpec, env []string, reason error) error {
+	if !slices.ContainsFunc([]error{errGPUIMissing, errGPUIBinary, launch.ErrCannotDraw, launch.ErrWorkbenchNotRun, launch.ErrWorkbenchExited, launch.ErrWorkbenchNotReady},
+		func(cause error) bool { return errors.Is(reason, cause) }) {
+		return reason
+	}
+	missing := errors.Is(reason, errGPUIMissing)
+	notice := gpuiMissingNotice
+	if !missing {
+		notice = fmt.Sprintf(gpuiFailedFormat, strings.TrimSuffix(reason.Error(), "."))
+	}
+	if !spec.Interactive && !missing {
+		spec.Notices = append(spec.Notices, notice)
+	}
+	if err := openWindow(launcher, spec, env); err != nil {
+		return fmt.Errorf(bothDesktopsFailed, err, reason)
+	}
+	if spec.Interactive {
+		fmt.Fprintln(os.Stderr, logPrefix, notice)
+	}
+	return nil
 }
 
 func resolveGPUIEndpoint() error {
@@ -110,11 +174,51 @@ func resolveGPUIEndpoint() error {
 	})
 }
 
-func openGPUI(bin string, spec launch.WorkbenchSpec, env []string) error {
+func openGPUI(ctx context.Context, bin string, spec launch.WorkbenchSpec, env []string) error {
+	ctx, stop := untilInterrupted(ctx)
+	defer stop()
 	log := workbench.WindowLog(spec.Socket)
-	if err := launch.DetachGPUI(bin, spec, env, log); err != nil {
-		return err
+	if err := launch.DetachGPUI(ctx, bin, workbench.GRPCPath(spec.Socket), spec, env, log); err != nil {
+		return interrupted(err)
 	}
 	fmt.Fprintf(os.Stdout, openedFormat, gpuiSubject, log, daemonLog(spec.Socket))
+	return nil
+}
+
+// interrupted leaves nothing to say about a launch that was told to stop.
+func interrupted(err error) error {
+	if errors.Is(err, context.Canceled) {
+		return cli.Exit("", exitOther)
+	}
+	return err
+}
+
+// openRemoteGPUI touches no daemon here. The window holds the link for itself,
+// but could ask nobody if this had to sign in for it first.
+func openRemoteGPUI(ctx context.Context, bin, host string) error {
+	ctx, stop := untilInterrupted(ctx)
+	defer stop()
+	held, endpoint, err := link.JoinUp(ctx, host)
+	if errors.Is(err, link.ErrDown) {
+		return fmt.Errorf(notConnectedFormat, host, host)
+	}
+	if ctx.Err() != nil {
+		return cli.Exit("", exitOther)
+	}
+	if err != nil {
+		return err
+	}
+	defer held.Close()
+	socket, err := workbench.NewSocketPath()
+	if err != nil {
+		return err
+	}
+	display, _ := findDisplay()
+	spec, log := launch.WorkbenchSpec{Host: host, Socket: socket, Scoped: userscope.Available()}, workbench.WindowLog(socket)
+	if err := launch.DetachGPUI(ctx, bin, endpoint, spec, append(os.Environ(), display...), log); err != nil {
+		return interrupted(err)
+	}
+	_ = config.RememberHost(host)
+	fmt.Fprintf(os.Stdout, openedRemoteFormat, gpuiSubject, host, log)
 	return nil
 }

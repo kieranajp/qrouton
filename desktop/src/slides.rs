@@ -384,7 +384,10 @@ impl Slides {
             Op::Choose(at) => tab.all && at < count,
             Op::All(_) | Op::Present => true,
             Op::Stop | Op::Notes => false,
-            Op::Play(_) => !tab.all && self.playing.is_none() && crate::capabilities::can_open(),
+            Op::Play(_) => {
+                let can = self.here().is_some_and(crate::capabilities::can_open);
+                !tab.all && self.playing.is_none() && can
+            }
         }
     }
 
@@ -422,9 +425,13 @@ impl Slides {
         self.moved(cx);
     }
 
+    fn here(&self) -> Option<crate::machine::Here> {
+        self.rpc.as_ref()?.machine.here()
+    }
+
     fn play(&mut self, index: usize, root: &str, cx: &mut Context<Self>) {
         let system = cx.text_system().clone();
-        let Some(rpc) = self.rpc.clone() else {
+        let (Some(rpc), Some(here)) = (self.rpc.clone(), self.here()) else {
             return;
         };
         let Some(tab) = self.tab_mut() else {
@@ -440,7 +447,7 @@ impl Slides {
         self.error = None;
         let job = rpc.dispatch(
             cx,
-            move |rpc| media::play(rpc, token, src, deck, root),
+            move |rpc| media::play(here, rpc, token, src, deck, root),
             move |this, result, _| {
                 if this.generation == stamp {
                     this.playing = None;
@@ -560,6 +567,25 @@ mod tests {
             extent(cx) != Extent::Waiting
         });
         assert!(done, "the picture was never asked for again");
+    }
+
+    // Catches a deck that plays this computer's video of the same name.
+    #[gpui::test]
+    fn a_remote_deck_never_plays_a_video_here(cx: &mut TestAppContext) {
+        use crate::machine::Machine;
+        let runtime = tokio::runtime::Runtime::new().unwrap();
+        for (machine, here) in [(Machine::default(), true), (Machine::away("forge"), false)] {
+            let rpc = Rpc::away(&runtime, machine);
+            let slides = open("<video src=\"a.mp4\"></video>", Some(rpc), cx);
+            slides.update(cx, |slides, cx| {
+                if !here {
+                    let stamp = slides.generation();
+                    assert!(!slides.enabled(Some("deck"), stamp, Op::Play(0)));
+                }
+                slides.play(0, "/tmp", cx);
+                assert_eq!(slides.playing.is_some(), here);
+            });
+        }
     }
 
     // The grid measures its tiles before it asks for their pictures.

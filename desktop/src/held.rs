@@ -204,4 +204,22 @@ mod tests {
             assert!(!down(&mut held, "enter", Some("a")), "{other}");
         }
     }
+
+    // Catches Enter, held on the card over a lost host, creating the session whose form it covered.
+    #[test]
+    fn a_key_held_on_the_lost_card_does_not_act_on_the_form_that_returns() {
+        let over = |layer| Place {
+            depth: Depth::Under(layer),
+            terminal: None,
+        };
+        let mut held = HeldKey::default();
+        let mut enter = KeyDownEvent {
+            keystroke: Keystroke::parse("enter").unwrap(),
+            is_held: false,
+            prefer_character_input: false,
+        };
+        assert!(!held.stale(&enter, over(Layer::Lost)));
+        enter.is_held = true;
+        assert!(held.stale(&enter, over(Layer::Form)));
+    }
 }

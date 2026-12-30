@@ -127,7 +127,7 @@ impl DocumentPane {
                             .text_color(rgb(BRIGHT))
                             .child(reason),
                     )
-                    .child(secondary().child(format!("{}  {title}", finding.key)))
+                    .child(secondary().child(format!("{}  {title}", finding.id)))
                     .child(secondary().text_color(rgb(BRIGHT)).child(safe))
                     .child(actions),
             );

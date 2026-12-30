@@ -265,6 +265,7 @@ type Event struct {
 	//	*Event_Dashboard
 	//	*Event_CapabilityRequest
 	//	*Event_TerminalControl
+	//	*Event_Update
 	Payload       isEvent_Payload `protobuf_oneof:"payload"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -467,6 +468,15 @@ func (x *Event) GetTerminalControl() *TerminalControl {
 	return nil
 }
 
+func (x *Event) GetUpdate() *UpdateState {
+	if x != nil {
+		if x, ok := x.Payload.(*Event_Update); ok {
+			return x.Update
+		}
+	}
+	return nil
+}
+
 type isEvent_Payload interface {
 	isEvent_Payload()
 }
@@ -539,6 +549,10 @@ type Event_TerminalControl struct {
 	TerminalControl *TerminalControl `protobuf:"bytes,22,opt,name=terminal_control,json=terminalControl,proto3,oneof"`
 }
 
+type Event_Update struct {
+	Update *UpdateState `protobuf:"bytes,23,opt,name=update,proto3,oneof"`
+}
+
 func (*Event_Ollama) isEvent_Payload() {}
 
 func (*Event_Chrome) isEvent_Payload() {}
@@ -572,6 +586,8 @@ func (*Event_Dashboard) isEvent_Payload() {}
 func (*Event_CapabilityRequest) isEvent_Payload() {}
 
 func (*Event_TerminalControl) isEvent_Payload() {}
+
+func (*Event_Update) isEvent_Payload() {}
 
 type AgentTreeChanged struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
@@ -903,7 +919,7 @@ var File_qrouton_v1_events_proto protoreflect.FileDescriptor
 const file_qrouton_v1_events_proto_rawDesc = "" +
 	"\n" +
 	"\x17qrouton/v1/events.proto\x12\n" +
-	"qrouton.v1\x1a\x19qrouton/v1/assembly.proto\x1a\x1dqrouton/v1/capabilities.proto\x1a\x1aqrouton/v1/dashboard.proto\x1a\x1aqrouton/v1/documents.proto\x1a\x17qrouton/v1/ollama.proto\x1a\x1dqrouton/v1/repositories.proto\x1a\x17qrouton/v1/status.proto\x1a\x1aqrouton/v1/terminals.proto\x1a\x18qrouton/v1/windows.proto\"{\n" +
+	"qrouton.v1\x1a\x19qrouton/v1/assembly.proto\x1a\x1dqrouton/v1/capabilities.proto\x1a\x1aqrouton/v1/dashboard.proto\x1a\x1aqrouton/v1/documents.proto\x1a\x17qrouton/v1/ollama.proto\x1a\x1dqrouton/v1/repositories.proto\x1a\x17qrouton/v1/status.proto\x1a\x1aqrouton/v1/terminals.proto\x1a\x18qrouton/v1/updates.proto\x1a\x18qrouton/v1/windows.proto\"{\n" +
 	"\x10SubscribeRequest\x12\x1b\n" +
 	"\tafter_seq\x18\x01 \x01(\x04R\bafterSeq\x12\x1d\n" +
 	"\asession\x18\x02 \x01(\tH\x00R\asession\x88\x01\x01\x12\x1f\n" +
@@ -921,7 +937,7 @@ const file_qrouton_v1_events_proto_rawDesc = "" +
 	"\bsurfaces\x18\x03 \x01(\v2\x14.qrouton.v1.SurfacesR\bsurfaces\x12)\n" +
 	"\x04tree\x18\x04 \x01(\v2\x15.qrouton.v1.AgentTreeR\x04tree\"<\n" +
 	"\x11SubscribeResponse\x12'\n" +
-	"\x05event\x18\x01 \x01(\v2\x11.qrouton.v1.EventR\x05event\"\x83\t\n" +
+	"\x05event\x18\x01 \x01(\v2\x11.qrouton.v1.EventR\x05event\"\xb6\t\n" +
 	"\x05Event\x12\x10\n" +
 	"\x03seq\x18\x01 \x01(\x04R\x03seq\x122\n" +
 	"\x06ollama\x18\x02 \x01(\v2\x18.qrouton.v1.OllamaStatusH\x00R\x06ollama\x122\n" +
@@ -942,7 +958,8 @@ const file_qrouton_v1_events_proto_rawDesc = "" +
 	"\x06resync\x18\x0f \x01(\v2\x12.qrouton.v1.ResyncH\x00R\x06resync\x12;\n" +
 	"\tdashboard\x18\x10 \x01(\v2\x1b.qrouton.v1.DashboardStatusH\x00R\tdashboard\x12N\n" +
 	"\x12capability_request\x18\x11 \x01(\v2\x1d.qrouton.v1.CapabilityRequestH\x00R\x11capabilityRequest\x12H\n" +
-	"\x10terminal_control\x18\x16 \x01(\v2\x1b.qrouton.v1.TerminalControlH\x00R\x0fterminalControlB\t\n" +
+	"\x10terminal_control\x18\x16 \x01(\v2\x1b.qrouton.v1.TerminalControlH\x00R\x0fterminalControl\x121\n" +
+	"\x06update\x18\x17 \x01(\v2\x17.qrouton.v1.UpdateStateH\x00R\x06updateB\t\n" +
 	"\apayload\"Q\n" +
 	"\x10AgentTreeChanged\x12\x12\n" +
 	"\x04slug\x18\x01 \x01(\tR\x04slug\x12)\n" +
@@ -1001,8 +1018,9 @@ var file_qrouton_v1_events_proto_goTypes = []any{
 	(*DashboardStatus)(nil),              // 20: qrouton.v1.DashboardStatus
 	(*CapabilityRequest)(nil),            // 21: qrouton.v1.CapabilityRequest
 	(*TerminalControl)(nil),              // 22: qrouton.v1.TerminalControl
-	(*Document)(nil),                     // 23: qrouton.v1.Document
-	(*RenderedDiagram)(nil),              // 24: qrouton.v1.RenderedDiagram
+	(*UpdateState)(nil),                  // 23: qrouton.v1.UpdateState
+	(*Document)(nil),                     // 24: qrouton.v1.Document
+	(*RenderedDiagram)(nil),              // 25: qrouton.v1.RenderedDiagram
 }
 var file_qrouton_v1_events_proto_depIdxs = []int32{
 	12, // 0: qrouton.v1.EventServiceSnapshotResponse.chrome:type_name -> qrouton.v1.ChromeFields
@@ -1026,18 +1044,19 @@ var file_qrouton_v1_events_proto_depIdxs = []int32{
 	20, // 18: qrouton.v1.Event.dashboard:type_name -> qrouton.v1.DashboardStatus
 	21, // 19: qrouton.v1.Event.capability_request:type_name -> qrouton.v1.CapabilityRequest
 	22, // 20: qrouton.v1.Event.terminal_control:type_name -> qrouton.v1.TerminalControl
-	14, // 21: qrouton.v1.AgentTreeChanged.tree:type_name -> qrouton.v1.AgentTree
-	23, // 22: qrouton.v1.WindowContent.document:type_name -> qrouton.v1.Document
-	24, // 23: qrouton.v1.WindowDiagram.diagram:type_name -> qrouton.v1.RenderedDiagram
-	0,  // 24: qrouton.v1.EventService.Subscribe:input_type -> qrouton.v1.SubscribeRequest
-	1,  // 25: qrouton.v1.EventService.Snapshot:input_type -> qrouton.v1.EventServiceSnapshotRequest
-	3,  // 26: qrouton.v1.EventService.Subscribe:output_type -> qrouton.v1.SubscribeResponse
-	2,  // 27: qrouton.v1.EventService.Snapshot:output_type -> qrouton.v1.EventServiceSnapshotResponse
-	26, // [26:28] is the sub-list for method output_type
-	24, // [24:26] is the sub-list for method input_type
-	24, // [24:24] is the sub-list for extension type_name
-	24, // [24:24] is the sub-list for extension extendee
-	0,  // [0:24] is the sub-list for field type_name
+	23, // 21: qrouton.v1.Event.update:type_name -> qrouton.v1.UpdateState
+	14, // 22: qrouton.v1.AgentTreeChanged.tree:type_name -> qrouton.v1.AgentTree
+	24, // 23: qrouton.v1.WindowContent.document:type_name -> qrouton.v1.Document
+	25, // 24: qrouton.v1.WindowDiagram.diagram:type_name -> qrouton.v1.RenderedDiagram
+	0,  // 25: qrouton.v1.EventService.Subscribe:input_type -> qrouton.v1.SubscribeRequest
+	1,  // 26: qrouton.v1.EventService.Snapshot:input_type -> qrouton.v1.EventServiceSnapshotRequest
+	3,  // 27: qrouton.v1.EventService.Subscribe:output_type -> qrouton.v1.SubscribeResponse
+	2,  // 28: qrouton.v1.EventService.Snapshot:output_type -> qrouton.v1.EventServiceSnapshotResponse
+	27, // [27:29] is the sub-list for method output_type
+	25, // [25:27] is the sub-list for method input_type
+	25, // [25:25] is the sub-list for extension type_name
+	25, // [25:25] is the sub-list for extension extendee
+	0,  // [0:25] is the sub-list for field type_name
 }
 
 func init() { file_qrouton_v1_events_proto_init() }
@@ -1053,6 +1072,7 @@ func file_qrouton_v1_events_proto_init() {
 	file_qrouton_v1_repositories_proto_init()
 	file_qrouton_v1_status_proto_init()
 	file_qrouton_v1_terminals_proto_init()
+	file_qrouton_v1_updates_proto_init()
 	file_qrouton_v1_windows_proto_init()
 	file_qrouton_v1_events_proto_msgTypes[0].OneofWrappers = []any{}
 	file_qrouton_v1_events_proto_msgTypes[1].OneofWrappers = []any{}
@@ -1074,6 +1094,7 @@ func file_qrouton_v1_events_proto_init() {
 		(*Event_Dashboard)(nil),
 		(*Event_CapabilityRequest)(nil),
 		(*Event_TerminalControl)(nil),
+		(*Event_Update)(nil),
 	}
 	type x struct{}
 	out := protoimpl.TypeBuilder{

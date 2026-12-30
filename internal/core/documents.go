@@ -29,6 +29,9 @@ type Document struct {
 	Kind          string          `json:"kind,omitempty"`
 	Deck          bool            `json:"deck,omitempty"`
 	Tells         []string        `json:"tells,omitempty"`
+	BySection     bool            `json:"bySection,omitempty"`
+	Fields        []string        `json:"fields,omitempty"`
+	Problems      []string        `json:"problems,omitempty"`
 	AssetToken    string          `json:"assetToken,omitempty"`
 	Line          int             `json:"line"`
 	To            int             `json:"to"`
@@ -140,7 +143,9 @@ func documentFor(window *agentWindow) Document {
 		doc.Focus = rendered.focus
 	}
 	if kind == kinds.Audit.Label() {
-		doc.Tells = status.AuditTells(window.opts.Content)
+		audit := status.ReadAudit(window.opts.Content)
+		doc.Tells, doc.BySection = audit.Headings, audit.BySection
+		doc.Fields, doc.Problems = audit.Fields, audit.Problems
 	}
 	if rendered, ok := window.document(); ok && window.opts.Format == workbench.FormatAssets {
 		var root string

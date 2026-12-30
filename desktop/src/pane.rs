@@ -2,6 +2,7 @@ use crate::{
     commands::{Intent, Layer, Popup},
     document::Op,
     field::Editor,
+    machine::Reach,
     markdown::Page,
     session::{Action, View},
     ui::{self, Control, TabIcon},
@@ -282,7 +283,17 @@ impl Workbench {
                     && *stamp == Stamp::new(&self.view)
                     && self.shows_page(page, cx)
                 {
-                    self.run(intent.clone(), window, cx);
+                    // A press copies an address, which would be no use for one that is
+                    // only good on the host.
+                    let intent = match intent {
+                        Intent::CopyAddress(page, url)
+                            if matches!(self.view.machine.reach(url), Reach::There(_)) =>
+                        {
+                            Intent::OpenLink(page.clone(), url.clone())
+                        }
+                        other => other.clone(),
+                    };
+                    self.run(intent, window, cx);
                 }
             }
             Event::Select { stamp, id, gesture } => {

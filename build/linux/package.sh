@@ -13,6 +13,9 @@ if [ "$ID" != ubuntu ] || [ "$VERSION_ID" != 24.04 ]; then
 	printf 'Debian packaging requires Ubuntu 24.04 amd64.\n' >&2
 	exit 1
 fi
+if [ "${WITH_GPUI:-}" = 1 ]; then
+	require_shared_label
+fi
 if [ "${1:-}" = --check ]; then
 	exit 0
 fi
@@ -29,14 +32,26 @@ mkdir -p "$staged/usr/bin" "$staged/usr/share/applications" \
 chmod 755 "$staged/usr/bin/qrouton"
 install -m 644 "$root/build/linux/qrouton.desktop" "$staged/usr/share/applications/qrouton.desktop"
 install -m 644 "$root/docs/brand/app-icon.svg" "$staged/usr/share/icons/hicolor/scalable/apps/qrouton.svg"
-install_font_notices "$staged/usr/share/doc/qrouton/licenses"
+notices="$staged/usr/share/doc/qrouton/licenses"
+install_font_notices "$notices"
+set -- "-e$staged/usr/bin/qrouton"
+gpui_depends=
+gpui_recommends=
+if [ "${WITH_GPUI:-}" = 1 ]; then
+	install_gpui_notices "$notices" x86_64-unknown-linux-gnu
+	build_gpui x86_64-unknown-linux-gnu "$staged/usr/bin/qrouton-gpui"
+	set -- "$@" "-e$staged/usr/bin/qrouton-gpui"
+	# GPUI loads these by name, so dpkg-shlibdeps cannot see them.
+	gpui_depends=', libwayland-client0, libwayland-egl1, libvulkan1, libegl1'
+	gpui_recommends=', mesa-vulkan-drivers, xdg-utils, xdg-desktop-portal, gnome-session-canberra, fonts-noto-color-emoji'
+fi
 
 mkdir -p "$work/debian"
 maintainer='Kieran Patel <me@kieranajp.co.uk>'
 printf 'Source: qrouton\nSection: devel\nPriority: optional\nMaintainer: %s\n\nPackage: qrouton\nArchitecture: amd64\nDescription: Multi-repo agent workspaces\n' "$maintainer" > "$work/debian/control"
 depends=$(
 	cd "$work"
-	dpkg-shlibdeps -O -e"$staged/usr/bin/qrouton"
+	dpkg-shlibdeps -O "$@"
 )
 depends=${depends#shlibs:Depends=}
 if [ -z "$depends" ]; then
@@ -45,8 +60,8 @@ if [ -z "$depends" ]; then
 fi
 installed_size=$(du -sk "$staged/usr" | cut -f1)
 mkdir -p "$staged/DEBIAN"
-printf 'Package: qrouton\nVersion: %s\nArchitecture: amd64\nSection: devel\nPriority: optional\nMaintainer: %s\nHomepage: https://github.com/kieranajp/qrouton\nInstalled-Size: %s\nDepends: %s, git, ca-certificates\nRecommends: openssh-client, gstreamer1.0-plugins-good, gstreamer1.0-libav\nDescription: Multi-repo agent workspaces\n A desktop workbench for coding agents and shared repository worktrees.\n' \
-	"$version" "$maintainer" "$installed_size" "$depends" > "$staged/DEBIAN/control"
+printf 'Package: qrouton\nVersion: %s\nArchitecture: amd64\nSection: devel\nPriority: optional\nMaintainer: %s\nHomepage: https://github.com/kieranajp/qrouton\nInstalled-Size: %s\nDepends: %s, git, ca-certificates%s\nRecommends: openssh-client, gstreamer1.0-plugins-good, gstreamer1.0-libav%s\nDescription: Multi-repo agent workspaces\n A desktop workbench for coding agents and shared repository worktrees.\n' \
+	"$version" "$maintainer" "$installed_size" "$depends" "$gpui_depends" "$gpui_recommends" > "$staged/DEBIAN/control"
 chmod 755 "$staged/DEBIAN"
 chmod 644 "$staged/DEBIAN/control"
 archive="qrouton_${version}_amd64.deb"

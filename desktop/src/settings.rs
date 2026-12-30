@@ -1,6 +1,9 @@
 use crate::{
     commands::Shortcut,
-    frame, platform,
+    frame,
+    machine::Machine,
+    machines::{Attempt, Desk, Prompt},
+    platform,
     session::{Action, Mode, Rpc, State, Zoom},
     setup::{Input, Placement, load, request, traverse},
     shortcuts, strings,
@@ -25,6 +28,7 @@ mod connections;
 mod folders;
 mod general;
 mod layout;
+mod machines;
 mod profiles;
 mod search;
 mod stickers;
@@ -34,38 +38,63 @@ use layout::*;
 use strings::prefs::*;
 
 impl Workbench {
-    pub(crate) fn settings_can_close(&self, cx: &mut Context<Self>) -> bool {
+    /// Whether Settings has nothing unsaved. If it is in the way of a swap, it carries
+    /// that on once the user agrees to lose the edits.
+    pub(crate) fn settings_can_close(&self, swap: Option<u64>, cx: &mut Context<Self>) -> bool {
         let Some(handle) = self.settings else {
             return true;
         };
         handle
             .update(cx, |settings, window, cx| {
-                let allowed = settings.allow_close(cx);
+                let allowed = settings.allow_leave(swap, cx);
                 if !allowed {
                     window.activate_window();
                 }
                 allowed
             })
-            .unwrap_or(true)
+            // A window that is only busy may have edits, so it is not one that has gone.
+            .unwrap_or_else(|_| {
+                let id = gpui::AnyWindowHandle::from(handle).window_id();
+                !cx.windows().iter().any(|window| window.window_id() == id)
+            })
     }
 
-    pub(crate) fn open_settings(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if let Some(window) = self.settings
-            && window
-                .update(cx, |_, window, _| window.activate_window())
+    pub(crate) fn open_settings(
+        &mut self,
+        machines: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let connected = matches!(self.view.status, State::Connected);
+        let page = if machines || !connected {
+            Page::Machines
+        } else {
+            Page::General
+        };
+        if let Some(settings) = self.settings
+            && settings
+                .update(cx, |settings, window, cx| {
+                    if machines {
+                        settings.page(Page::Machines, cx);
+                    }
+                    window.activate_window()
+                })
                 .is_ok()
         {
             return;
         }
-        let Some(rpc) = self.view.rpc.clone().filter(|_| {
-            self.view.mode == Mode::Normal && matches!(self.view.status, State::Connected)
-        }) else {
+        let rpc = self.view.rpc.clone().filter(|_| connected);
+        let Some(rpc) = rpc
+            .or_else(|| self.swapping.news.idle.clone())
+            .filter(|_| self.view.mode == Mode::Normal)
+        else {
             self.warning = Some(strings::SETTINGS_CLOSED.into());
             cx.notify();
             return;
         };
         let parent = cx.weak_entity();
         let main = window.window_handle();
+        let desk = self.commands.machines.clone();
         let scale = self.view.scale();
         let bounds = Bounds::centered(None, size(px(920.), px(690.)), cx);
         let task = cx.open_window(
@@ -77,9 +106,12 @@ impl Workbench {
                     traffic_light_position: Some(gpui::point(px(10.), px(18.))),
                 }),
                 window_decorations: Some(gpui::WindowDecorations::Client),
+                app_id: Some(strings::APP_ID.into()),
                 ..Default::default()
             },
-            move |window, cx| cx.new(|cx| Settings::new(parent, main, rpc, scale, window, cx)),
+            move |window, cx| {
+                cx.new(|cx| Settings::new(parent, main, rpc, desk, page, scale, window, cx))
+            },
         );
         cx.spawn(async move |this, cx| {
             let result = task.await;
@@ -186,6 +218,14 @@ struct Sticker {
     symbol: String,
     colour: String,
 }
+/// All that can be lost with this window, as typed, since a draft leaves out what is bad
+/// or not added yet.
+#[derive(PartialEq)]
+struct Edits {
+    form: Option<(v1::SettingsInput, Vec<String>)>,
+    profile: Option<profiles::Typed>,
+}
+
 struct Form {
     base: v1::SettingsView,
     save_error: Option<String>,
@@ -253,6 +293,17 @@ impl Form {
                 Some(restart)
             }
         }
+    }
+
+    fn edits(&self, cx: &App) -> (v1::SettingsInput, Vec<String>) {
+        let typed = self.commands.fields.iter().map(|(_, field)| field);
+        let typed = typed.chain([&self.commands.raw, &self.new_owner]);
+        (
+            self.draft(cx),
+            typed
+                .map(|field| field.read(cx).text().to_owned())
+                .collect(),
+        )
     }
 
     fn draft(&self, cx: &App) -> v1::SettingsInput {
@@ -362,7 +413,7 @@ pub struct Settings {
     menu_scroll: gpui::ScrollHandle,
     stacked: bool,
     copied: Option<(&'static str, std::time::Instant)>,
-    scroll: [gpui::ScrollHandle; 5],
+    scroll: [gpui::ScrollHandle; 6],
     form: Option<Form>,
     placement: Entity<Placement>,
     profiles: Option<v1::ProfilesView>,
@@ -371,6 +422,21 @@ pub struct Settings {
     recovery: Recovery,
     restart: bool,
     discard: bool,
+    /// The swap to carry on with if the edits are discarded. Without one, the question
+    /// is about closing this window.
+    swap: Option<u64>,
+    /// The edits that the user has agreed to lose, and the swap they agreed to.
+    forgone: Option<(u64, Edits)>,
+    another: Entity<Input>,
+    /// Copied from the main window, which a draw must not read. GPUI would then take
+    /// this window for the main one's.
+    machines: crate::machines::News,
+    desk: Desk,
+    attempt: Option<Attempt>,
+    /// The key that answers for the attempt, which has the keyboard as it goes on.
+    next: FocusHandle,
+    was_busy: Option<bool>,
+    pub(crate) prompt: Option<Prompt>,
     origin: Option<FocusHandle>,
     keep: FocusHandle,
     message: String,
@@ -381,6 +447,8 @@ impl Settings {
         owner: WeakEntity<Workbench>,
         main: gpui::AnyWindowHandle,
         rpc: Rpc,
+        desk: Desk,
+        page: Page,
         scale: f32,
         window: &mut Window,
         cx: &mut Context<Self>,
@@ -405,7 +473,7 @@ impl Settings {
             rpc,
             focus,
             scale,
-            page: Page::General,
+            page,
             probe: 0,
             download: Default::default(),
             statuses: None,
@@ -433,12 +501,26 @@ impl Settings {
             recovery: Recovery::default(),
             restart: false,
             discard: false,
+            swap: None,
+            forgone: None,
+            another: text(strings::machines::EXAMPLE, String::new(), cx),
+            machines: Default::default(),
+            desk,
+            attempt: None,
+            next: cx.focus_handle().tab_stop(true),
+            was_busy: None,
+            prompt: None,
             origin: None,
             keep: cx.focus_handle().tab_stop(true),
             message: String::new(),
         };
         this.reload(cx);
-        cx.defer_in(window, |this, _, cx| this.sync_connection(cx));
+        observe(&this.another, &this.scroll[Page::Machines as usize], cx);
+        cx.on_release(|this, cx| this.stop_picking(cx)).detach();
+        cx.defer_in(window, |this, _, cx| {
+            this.sync_connection(cx);
+            this.page(this.page, cx)
+        });
         this
     }
     fn sync_connection(&mut self, cx: &mut Context<Self>) {
@@ -458,15 +540,20 @@ impl Settings {
             self.scale = scale;
             cx.notify();
         }
+        self.sync_machines(cx);
         self.observe_accounts(&owner, current.as_ref(), cx);
         let Some(rpc) = current else {
+            if self.alone() && self.page != Page::Machines {
+                self.page(Page::Machines, cx);
+            }
             cx.notify();
             return;
         };
         if self.rpc.same_connection(&rpc) {
             return;
         }
-        let same_instance = self.rpc.identity.instance == rpc.identity.instance;
+        let same_instance =
+            self.rpc.is_idle() || self.rpc.identity.instance == rpc.identity.instance;
         self.accounts.reconnect(same_instance);
         self.rpc = rpc.clone();
         self.installing = false;
@@ -492,11 +579,21 @@ impl Settings {
         }
         cx.notify();
     }
+    /// Whether the daemon's files are on this computer.
+    fn here(&self) -> bool {
+        self.rpc.machine.here().is_some()
+    }
+    /// Whether there is nothing to set, because no daemon has been reached.
+    fn alone(&self) -> bool {
+        self.form.is_none() && !self.rpc.active()
+    }
     fn writable(&self) -> bool {
         self.rpc.active() && !self.recovery.reload_required
     }
     fn status(&self) -> String {
-        let connection = if !self.rpc.active() {
+        let connection = if self.alone() {
+            ""
+        } else if !self.rpc.active() {
             strings::SETTINGS_OFFLINE
         } else if self.recovery.reload_required {
             strings::SETTINGS_REPLACED
@@ -541,20 +638,58 @@ impl Settings {
     pub(crate) fn checking(&self, cx: &App) -> bool {
         self.writable() && self.placement.read(cx).checking
     }
+    /// Whether the form has something to save.
     fn dirty(&self, cx: &App) -> bool {
         self.form
             .as_ref()
             .is_some_and(|f| f.commands.value(cx).is_err() || input_from(&f.base) != f.draft(cx))
     }
+    /// Whether closing this window loses something, which its Save may know nothing of.
+    fn unsaved(&self, cx: &App) -> bool {
+        let owner = self.form.as_ref().map(|f| f.new_owner.read(cx).text());
+        self.dirty(cx)
+            || owner.is_some_and(|owner| !owner.trim().is_empty())
+            || self.accounts.typed(cx).is_some()
+    }
+    fn edits(&self, cx: &App) -> Edits {
+        Edits {
+            form: self.form.as_ref().map(|form| form.edits(cx)),
+            profile: self.accounts.typed(cx),
+        }
+    }
     fn allow_close(&mut self, cx: &mut Context<Self>) -> bool {
+        self.allow_leave(None, cx)
+    }
+    pub(crate) fn asks_to_discard(&self, swap: u64) -> bool {
+        self.discard && self.swap == Some(swap)
+    }
+    fn allow_leave(&mut self, swap: Option<u64>, cx: &mut Context<Self>) -> bool {
+        if swap.is_none() {
+            // Any question is now about closing, so the swap no longer has an answer.
+            // Whoever then keeps the edits no longer agrees to lose them.
+            self.end_asking(cx);
+            self.forgone = None;
+        } else if self.discard && self.swap != swap {
+            // The answer would be about closing this window, not about the swap.
+            self.message = strings::machines::STOPPED_ASKING.into();
+            cx.notify();
+            return false;
+        }
         if (self.accounts.saving || self.recovery.pending.is_some())
             && self.rpc.active()
             && self.form.is_some()
         {
+            if swap.is_some() {
+                self.message = strings::machines::SAVING.into();
+                cx.notify();
+            }
             return false;
         }
-        if self.dirty(cx) {
+        let forgone = self.forgone.as_ref().filter(|(id, _)| swap == Some(*id));
+        let agreed = forgone.is_some_and(|(_, edits)| *edits == self.edits(cx));
+        if self.unsaved(cx) && !agreed {
             self.discard = true;
+            self.swap = swap;
             cx.notify();
             return false;
         }
@@ -658,6 +793,7 @@ impl Settings {
     }
     fn keep_editing(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.discard = false;
+        self.end_asking(cx);
         if let Some(origin) = self.origin.take() {
             origin.focus(window, cx);
         }
@@ -695,6 +831,7 @@ impl Settings {
                 .is_some_and(|f| f.new_owner.read(cx).focus.is_focused(window))
         {
             self.add_owner(cx)
+        } else if e.keystroke.key == "enter" && !self.discard && self.enter_machine(window, cx) {
         } else if e.keystroke.key == "escape" {
             if self.discard {
                 self.keep_editing(window, cx)
@@ -860,7 +997,7 @@ impl Settings {
         );
     }
     fn open_config(&mut self, cx: &mut Context<Self>) {
-        if !self.writable() {
+        if !self.here() || !self.writable() {
             return;
         }
         request(
@@ -883,7 +1020,7 @@ impl Settings {
         );
     }
     fn install_linear(&mut self, cx: &mut Context<Self>) {
-        if !self.writable() || self.installing || self.recovery.pending.is_some() {
+        if !self.here() || !self.writable() || self.installing || self.recovery.pending.is_some() {
             return;
         }
         self.installing = true;
@@ -947,6 +1084,7 @@ impl Settings {
             Page::Agents => self.profiles(cx),
             Page::Connections => self.github(cx),
             Page::Folders => self.search("check", cx),
+            Page::Machines => self.desk.list(None),
             _ => (),
         }
         cx.notify()
@@ -964,10 +1102,10 @@ impl Settings {
         cx: &mut Context<Self>,
     ) -> Self {
         let main = window.window_handle();
-        let mut this = Self::new(owner, main, rpc, scale, window, cx);
+        let (desk, _) = crate::machines::desk();
+        let mut this = Self::new(owner, main, rpc, desk, PAGES[page], scale, window, cx);
         this.recovery = Recovery::default();
         this.form = Some(Form::new(view, cx));
-        this.page = layout::PAGES[page];
         this
     }
 }
@@ -1057,5 +1195,74 @@ mod tests {
         let mut draft = base.clone();
         draft.editor = "code {path}".into();
         assert!(merge(fresh, base, draft).is_err());
+    }
+
+    // Catches a Settings window that opens, picks or installs something on this
+    // computer for a daemon that is on another.
+    #[gpui::test]
+    fn remote_settings_have_no_control_that_acts_here(cx: &mut gpui::TestAppContext) {
+        use crate::{session, session::View};
+        let runtime = tokio::runtime::Runtime::new().unwrap();
+        for (machine, here) in [(Machine::default(), true), (Machine::away("forge"), false)] {
+            let endpoint = std::path::PathBuf::new().into();
+            let (commands, _, _task) = session::channels(endpoint, Mode::Normal);
+            let mut view = View {
+                status: State::Connected,
+                rpc: Some(Rpc::away(&runtime, machine.clone())),
+                machine,
+                ..Default::default()
+            };
+            view.chrome.slug = "first".into();
+            let (_sender, updates) = tokio::sync::watch::channel(std::sync::Arc::new(view));
+            let (root, main) =
+                cx.add_window_view(|window, cx| Workbench::new(commands, updates, window, cx));
+            root.update_in(main, |w, window, cx| w.open_settings(false, window, cx));
+            main.run_until_parked();
+            let handle = root.read_with(main, |w, _| w.settings.unwrap());
+            let settings = handle.root(main).unwrap();
+            let cx = &mut gpui::VisualTestContext::from_window(handle.into(), main);
+            // A request has nowhere to go, so sending one leaves its failure behind.
+            let spoke = |cx: &mut gpui::VisualTestContext| {
+                for _ in 0..40 {
+                    std::thread::sleep(std::time::Duration::from_millis(10));
+                    cx.run_until_parked();
+                    if settings.update(cx, |s, _| !std::mem::take(&mut s.message).is_empty()) {
+                        return true;
+                    }
+                }
+                false
+            };
+            assert!(spoke(cx), "the first load is still going");
+            settings.update(cx, |s, cx| {
+                s.recovery.pending = None;
+                s.profiles = Some(v1::ProfilesView {
+                    can_choose_folder: true,
+                    ..Default::default()
+                });
+                let view = v1::SettingsView {
+                    linear: Some(Default::default()),
+                    ..Default::default()
+                };
+                s.form = Some(Form::new(view, cx));
+                assert_eq!(s.picker().is_some(), here);
+                let root = s.form.as_ref().unwrap().root.clone();
+                assert_eq!(s.choose(&root, CHOOSE).is_some(), here);
+                s.page = Page::Connections;
+                cx.notify();
+            });
+            cx.run_until_parked();
+            cx.update(|window, cx| window.draw(cx).clear(cx));
+            assert!(cx.debug_bounds("add-owner").is_some());
+            for control in ["open-config", "show-linear", "linear"] {
+                assert_eq!(cx.debug_bounds(control).is_some(), here, "{control}");
+            }
+            settings.update(cx, |s, cx| {
+                s.install_linear(cx);
+                assert_eq!(s.installing, here);
+                s.installing = false;
+                s.open_config(cx);
+            });
+            assert_eq!(spoke(cx), here);
+        }
     }
 }

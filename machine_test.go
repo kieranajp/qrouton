@@ -55,10 +55,11 @@ func TestOpeningAnotherMachineThatFailsTouchesNoLocalDaemon(t *testing.T) {
 	sentNothing(t, received)
 }
 
-// Catches a way back to this machine that skips the ordinary launch, or hides why it failed.
+// Catches a way back to this machine that skips the ordinary launch, opens the other
+// desktop, or hides why it failed.
 func TestOpeningAnotherMachineGoesBackByAnOrdinaryLaunch(t *testing.T) {
 	ports, arguments := recordingWindow(t, "exit 0")
-	if err := ports.Open(t.Context(), "", ""); err != nil || arguments() != "0" {
+	if err := ports.Open(t.Context(), "", ""); err != nil || arguments() != "2 --desktop wails" {
 		t.Fatalf("a launch here = %v, with arguments %q", err, arguments())
 	}
 	ports, _ = recordingWindow(t, "echo 'qrouton: no display' >&2; exit 1")

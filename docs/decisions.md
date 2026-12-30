@@ -102,6 +102,12 @@ so headless builds and tests can run without desktop libraries.
   Keep [input ordered](../internal/desktop/input.go). Only a refusal that
   proves non-delivery permits a retry. Terminal replies and mouse reports
   require the original grant and must never take control.
+- A window gives its [launcher](../internal/launch/detach.go) one of three
+  answers. It is ready, it cannot draw, or it failed because the daemon refused
+  it. Only a window that cannot draw, ends or stays silent makes another desktop
+  worth trying, since both would meet the same daemon. A
+  [fallback](../gpui.go) opens Wails only when nobody named a desktop. Someone
+  who names one wants that one or an error.
 - A slow viewer must never stall the child. [Pace each viewer](../internal/api/pacing_test.go)
   separately. Acknowledge parsed output, replay retained bytes on reattach
   and reset at a gap with the [saved input modes](../internal/core/modes.go).
@@ -138,6 +144,13 @@ so headless builds and tests can run without desktop libraries.
   relay. Only the link retries. Two retry policies could repeat a refused
   sign-in until the host blocks the address. An automatic attempt never
   asks, and a question goes only to the holder who asked for the attempt.
+  An attempt that may ask takes over from one that may not, whose refusal
+  would stop the link before a person could answer.
+- [Changing machine](../desktop/src/machines.rs) opens a new window in a
+  process of its own, and the old one goes once that is up. It never touches
+  the connection it leaves, so a cancel or a failure costs nothing. The old
+  window holds the new host’s link until then, so nobody is asked twice.
+  Going back to this computer is always the user’s choice.
 
 ## Keep browser starts private
 

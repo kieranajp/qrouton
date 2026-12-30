@@ -9,8 +9,8 @@ pub use crate::switcher::search::{SessionMatch, session_matches};
 pub use crate::theme::install_fonts;
 use crate::theme::*;
 use gpui::{
-    App, ClickEvent, Div, ElementId, FocusHandle, FontWeight, MouseButton, Role, ScrollHandle,
-    Stateful, Window, canvas, div, prelude::*, px, rgb,
+    AnimationExt, App, ClickEvent, Div, ElementId, FocusHandle, FontWeight, MouseButton, Role,
+    ScrollHandle, Stateful, Window, canvas, div, prelude::*, px, rgb,
 };
 pub(crate) use session::{COLOURS, SYMBOLS, glyph, ink};
 pub use session::{OptionRow, SessionContent};
@@ -29,12 +29,18 @@ pub enum Button {
     Selected,
     Danger,
     Strong,
+    /// A strong key on a raised block, which would hide the usual crust.
+    Lifted,
 }
 impl Button {
     fn style(self) -> KeyStyle {
         match self {
             Button::Primary => PRIMARY,
             Button::Strong => STRONG,
+            Button::Lifted => KeyStyle {
+                edge: MENU_EDGE,
+                ..STRONG
+            },
             Button::Selected => SELECTED,
             Button::Editing => KeyStyle {
                 face: 0x202b26,
@@ -648,7 +654,10 @@ impl Key {
                     .when(self.label, |el| {
                         key_text(
                             el,
-                            matches!(self.strength, Button::Primary | Button::Strong),
+                            matches!(
+                                self.strength,
+                                Button::Primary | Button::Strong | Button::Lifted
+                            ),
                             matches!(self.size, KeySize::Small),
                         )
                     }),
@@ -660,7 +669,7 @@ pub(crate) struct Tooltip(pub gpui::SharedString);
 
 impl Render for Tooltip {
     fn render(&mut self, _: &mut Window, _: &mut gpui::Context<Self>) -> impl IntoElement {
-        BODY.apply(div())
+        interface(div())
             .px(units(PAD))
             .py(units(COMPACT))
             .bg(rgb(MENU))
@@ -767,7 +776,7 @@ impl RenderOnce for Action {
                         }
                     })
                     .on_mouse_down(MouseButton::Left, |_, window, _| window.prevent_default());
-                if enabled && is_menu {
+                if enabled && is_menu && key.is_none() {
                     body = body
                         .when(focused, |el| el.bg(rgb(MENU_HOVER)).text_color(rgb(BRIGHT)))
                         .hover(|el| el.text_color(rgb(BRIGHT)));
@@ -1185,6 +1194,10 @@ impl Control {
             scroll: None,
         }
     }
+    /// A key watches the pointer itself, and an element takes one hover listener.
+    pub(crate) fn is_key(&self) -> bool {
+        self.key.is_some()
+    }
     pub fn size(mut self, size: KeySize) -> Self {
         if let Some(key) = &mut self.key {
             key.size = size;
@@ -1308,6 +1321,26 @@ impl Control {
         )
         .size(size)
     }
+    /// The upgrade key. In the icon rail one arrow stands for both kinds.
+    pub(crate) fn update(name: String, opens_page: bool, wide: bool) -> Self {
+        let name = gpui::SharedString::from(name);
+        let face = row().justify_center();
+        let face = if wide {
+            face.child(name.clone()).when(opens_page, |el| {
+                el.child(icon(Icon::External, ON_KEY).size(units(14.)))
+            })
+        } else {
+            face.child(icon(Icon::Upgrade, STANDARD.label))
+        };
+        let tooltip = name.clone();
+        Self::new("update", name, Role::Button)
+            .content(|el| {
+                el.when(!wide, |el| {
+                    el.tooltip(move |_, cx| cx.new(|_| Tooltip(tooltip.clone())).into())
+                })
+            })
+            .key(Button::Neutral, face, false)
+    }
     pub fn title(id: impl Into<ElementId>, name: &'static str, title: gpui::SharedString) -> Self {
         Self::new(id, name, Role::Button).content(|el| {
             el.flex_shrink(1.)
@@ -1351,6 +1384,32 @@ impl Control {
                 false,
             )
             .value()
+    }
+
+    pub(crate) fn host(id: &'static str, host: String, compact: bool) -> Self {
+        let tip = strings::showing(&host);
+        Self::new(id, host.clone(), Role::Button)
+            .content(|el| {
+                el.aria_description(tip.clone())
+                    .tooltip(move |_, cx| cx.new(|_| Tooltip(tip.clone().into())).into())
+            })
+            .key(
+                Button::Neutral,
+                row()
+                    .justify_center()
+                    .child(icon(Icon::Machine, STANDARD.label).size(units(14.)))
+                    .when(!compact, |d| {
+                        d.child(
+                            div()
+                                .max_w(units(160.))
+                                .truncate()
+                                .text_color(rgb(BRIGHT))
+                                .child(host),
+                        )
+                        .child(icon(Icon::Down, ON_KEY).size(units(13.)).ml(units(-2.)))
+                    }),
+                compact,
+            )
     }
 
     pub fn dropdown(
@@ -1708,6 +1767,7 @@ pub(crate) fn field_frame(
     let search = kind == FieldKind::Search || menu_search;
     let metrics = kind.metrics();
     let wide = matches!(kind, FieldKind::Name | FieldKind::Description);
+    let secret = kind == FieldKind::Secret;
     metrics
         .apply(row())
         .when(kind == FieldKind::Name, |el| tight(heading_text(el)))
@@ -1717,6 +1777,8 @@ pub(crate) fn field_frame(
             Role::MultilineTextInput
         } else if search {
             Role::SearchInput
+        } else if secret {
+            Role::PasswordInput
         } else {
             Role::TextInput
         })
@@ -1726,8 +1788,7 @@ pub(crate) fn field_frame(
             WELL
         }))
         .aria_label(label)
-        .aria_placeholder(label)
-        .aria_value(value)
+        .when(!secret, |d| d.aria_placeholder(label).aria_value(value))
         .flex_1()
         .min_w_0()
         .h(units(kind.height()))
@@ -1945,6 +2006,21 @@ impl Control {
                 .child(icon(symbol, BRIGHT).size(units(14.)))
         })
     }
+}
+
+/// The square that beats while something is under way.
+pub(crate) fn working(id: &'static str) -> impl IntoElement {
+    div()
+        .flex_none()
+        .size(units(8.))
+        .bg(rgb(WORKING))
+        .with_animation(
+            id,
+            gpui::Animation::new(std::time::Duration::from_millis(2400))
+                .repeat_synced()
+                .with_max_fps(24.),
+            |el, t| el.opacity(0.675 + 0.325 * (t * std::f32::consts::TAU).cos()),
+        )
 }
 
 pub fn notice(id: impl Into<ElementId>) -> Stateful<Div> {

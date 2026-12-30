@@ -382,4 +382,29 @@ mod tests {
         desk.ask();
         assert_eq!(desk.heard(), NONE);
     }
+
+    // Catches the card over a lost host swallowing a chime, or repeating it.
+    #[gpui::test]
+    fn a_host_lost_during_the_wait_and_found_again_sounds_once(cx: &mut TestAppContext) {
+        let mut desk = Desk::new(cx);
+        let live = desk.views.borrow().rpc.clone();
+        desk.change(|view| view.machine = crate::machine::Machine::away("forge"));
+        desk.ask();
+        desk.change(|view| {
+            view.rpc = None;
+            view.status = State::Error("closed".into());
+        });
+        desk.wait(Duration::from_millis(1500));
+        assert!(desk.root.read_with(desk.cx, |w, _| w.lost_card()));
+        desk.change(|view| {
+            view.epoch += 1;
+            view.rpc = live;
+            view.status = State::Connected;
+        });
+        assert_eq!(desk.heard(), NONE);
+        desk.otter("your_turn", true);
+        assert_eq!(desk.heard(), [Sound::Finished]);
+        desk.ask();
+        assert_eq!(desk.heard(), NONE);
+    }
 }

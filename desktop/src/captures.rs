@@ -1316,9 +1316,16 @@ fn session_actions() {
 #[ignore]
 fn settings() {
     let (_runtime, rpc) = offline();
-    for (page, name) in ["general", "agents", "connections", "folders", "stickers"]
-        .into_iter()
-        .enumerate()
+    for (page, name) in [
+        "general",
+        "agents",
+        "connections",
+        "folders",
+        "machines",
+        "stickers",
+    ]
+    .into_iter()
+    .enumerate()
     {
         for (width, scale) in [(920., 100), (640., 100), (920., 150)] {
             let view = v1::SettingsView {

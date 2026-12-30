@@ -1,5 +1,5 @@
 use super::*;
-use crate::capabilities;
+use crate::{capabilities, machine::Here};
 use qrouton_rpc::v1::session_service_client::SessionServiceClient;
 use std::{
     path::{Path, PathBuf},
@@ -83,19 +83,28 @@ impl Gallery {
         {
             return false;
         }
-        match op {
-            Op::Copy => loaded.content.is_ok() && capabilities::clipboard_available(),
-            Op::Path => capabilities::clipboard_available(),
-            Op::Play => item.kind == "video" && capabilities::can_open(),
-            Op::Reveal => capabilities::can_open(),
+        let clipboard = capabilities::clipboard_available();
+        match (op, self.here()) {
+            (Op::Path, _) => clipboard,
+            (Op::Copy, Some(_)) => loaded.content.is_ok() && clipboard,
+            (Op::Play, Some(here)) => item.kind == "video" && capabilities::can_open(here),
+            (Op::Reveal, Some(here)) => capabilities::can_open(here),
             _ => false,
         }
+    }
+
+    pub(crate) fn here(&self) -> Option<Here> {
+        self.rpc.as_ref()?.machine.here()
     }
 
     pub(super) fn file(&mut self, op: Op, root: &str, slug: &str, cx: &mut Context<Self>) {
         let Some(rpc) = &self.rpc else {
             return;
         };
+        let here = rpc.machine.here();
+        if here.is_none() && op != Op::Path {
+            return;
+        }
         let doc = self.shown.doc.as_ref().unwrap();
         let item = doc.assets[self.index as usize - 1].clone();
         let asset = media::reference(media::token(doc).unwrap(), self.index);
@@ -115,17 +124,21 @@ impl Gallery {
             cx,
             move |rpc| async move {
                 let info = media::stat(&rpc, asset).await?;
-                let path = tokio::task::spawn_blocking(move || {
-                    checked_path(&root, &item, &version, &info)
-                })
-                .await
-                .map_err(|_| unavailable())??;
+                let found = match here {
+                    Some(here) => {
+                        let check = move || checked_path(&root, &item, &version, &info);
+                        let path = tokio::task::spawn_blocking(check).await;
+                        Some((here, path.map_err(|_| unavailable())??))
+                    }
+                    None if info.version == version => None,
+                    None => return Err(unavailable()),
+                };
                 if !rpc.active() || !active.load(Ordering::Acquire) {
                     return Err(unavailable());
                 }
                 let mut api = SessionServiceClient::new(rpc.channel.clone());
-                match op {
-                    Op::Reveal => {
+                match (op, found) {
+                    (Op::Reveal, Some(_)) => {
                         let mut req = rpc.identity.request(v1::SessionServiceRevealPathRequest {
                             slug,
                             path: display_path,
@@ -133,8 +146,8 @@ impl Gallery {
                         req.set_timeout(Duration::from_secs(8));
                         api.reveal_path(req).await?;
                     }
-                    Op::Play => capabilities::open_video(path).await?,
-                    Op::Copy if image.is_none() => {
+                    (Op::Play, Some((here, path))) => capabilities::open_video(here, path).await?,
+                    (Op::Copy, Some((_, path))) if image.is_none() => {
                         let _ = approved.set(path);
                         let mut req = rpc.identity.request(v1::SessionServiceCopyAssetRequest {
                             slug,
@@ -143,7 +156,7 @@ impl Gallery {
                         req.set_timeout(Duration::from_secs(8));
                         api.copy_asset(req).await?;
                     }
-                    Op::Copy | Op::Path => {
+                    (Op::Path, _) | (Op::Copy, Some(_)) => {
                         tokio::task::spawn_blocking(move || {
                             if !active.load(Ordering::Acquire) || !rpc.active() {
                                 return Err(unavailable());
@@ -157,7 +170,7 @@ impl Gallery {
                         .await
                         .map_err(|_| unavailable())??;
                     }
-                    _ => unreachable!(),
+                    _ => return Err(unavailable()),
                 }
                 Ok(())
             },

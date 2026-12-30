@@ -9,6 +9,7 @@ pub(crate) struct MenuKey(Rc<Cell<Bounds<Pixels>>>);
 pub(crate) enum Placement {
     Below(MenuKey),
     Beside(MenuKey),
+    Above(MenuKey),
     Pointer(Point<Pixels>),
 }
 
@@ -224,7 +225,7 @@ pub(crate) fn menu_panel(
                     gpui::BoxShadow::new(px(0.), pixels(window, 18.), gpui::black().opacity(0.4))
                         .blur_radius(pixels(window, 30.)),
                     gpui::BoxShadow::new(px(0.), pixels(window, 6.), gpui::black().opacity(0.5)),
-                    gpui::BoxShadow::new(px(0.), pixels(window, 5.), rgb(0x24273a).into()),
+                    gpui::BoxShadow::new(px(0.), pixels(window, 5.), rgb(MENU_EDGE).into()),
                 ]);
             let panel = contents(panel);
             let mut panel = if matches!(placement, Placement::Beside(_)) {
@@ -251,6 +252,10 @@ pub(crate) fn menu_panel(
                         b.bottom() + gap
                     };
                     point(x, y)
+                }
+                Placement::Above(key) => {
+                    let b = key.0.get();
+                    point(b.left(), b.top() - pixels(window, 10.) - size.height)
                 }
                 Placement::Beside(key) => {
                     let b = key.0.get();

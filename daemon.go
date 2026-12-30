@@ -131,7 +131,8 @@ func (p workbenchPorts) daemon() error {
 func (d *daemon) options(launcher core.Launcher) core.Options {
 	p := d.ports
 	return core.Options{
-		Root: p.cfg.Root, Config: p.cfg, Launcher: launcher, Scoped: p.spec.Scoped,
+		Version: version,
+		Root:    p.cfg.Root, Config: p.cfg, Launcher: launcher, Scoped: p.spec.Scoped,
 		ValidateEditor: p.ValidateEditor, ValidateLaunch: p.ValidateLaunch,
 		LinearCommand:     []string{p.bin, "--" + linearIssueFlag},
 		LinearEnvironment: []string{linearPromptEnvVar},
@@ -427,6 +428,8 @@ func agentEnvironment(own, launched []string) []string {
 }
 
 func childrenDir() string { return filepath.Join(config.CacheDir(), childDirName) }
+
+var pinDaemonBinary = pinBinary
 
 // pinBinary keeps a copy of the running build for the daemon's children, which
 // must speak its control protocol after an install replaces bin.

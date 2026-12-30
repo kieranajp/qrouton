@@ -596,6 +596,130 @@ async fn retry_during_grace_releases_the_retained_grant_and_resumes_as_observer(
     owner.shutdown().await;
 }
 
+fn remote_endpoint() -> Endpoint {
+    let socket = PathBuf::from(env::var_os("QROUTON_GPUI_REMOTE").unwrap());
+    Endpoint::remote(&socket, "forge", None).unwrap()
+}
+
+// Catches a dropped link that costs a remote window its terminal or its place at
+// the daemon, and typing that is repeated when it returns.
+#[tokio::test]
+async fn remote_window_resumes_the_same_terminal_after_its_ssh_dies() {
+    let mut desktop = Desktop::connect(remote_endpoint(), Mode::Normal).await;
+    assert_eq!(desktop.views.borrow().machine.host(), Some("forge"));
+    desktop.choose("octopus").await;
+    desktop
+        .wait(|v| v.current().is_some_and(|p| p.writable()))
+        .await;
+    desktop.send(Action::Write(desktop.target(), b"before\r".to_vec()));
+    let live = desktop.wait(|v| text(v).contains("heard before 1")).await;
+    let old = desktop.target();
+    let client = live.rpc.as_ref().unwrap().identity.id().to_owned();
+
+    let pids = std::fs::read_to_string(env::var_os("QROUTON_GPUI_SSHS").unwrap()).unwrap();
+    let ssh = pids.lines().next().unwrap();
+    let killed = std::process::Command::new("kill")
+        .args(["-9", ssh])
+        .status();
+    assert!(killed.unwrap().success());
+    desktop.send(Action::Write(desktop.target(), b"lost\r".to_vec()));
+    let lost = desktop.views.wait_for(
+        |v| matches!(&v.status, State::Error(e) if e.starts_with("Lost the connection to forge.")),
+    );
+    timeout(Duration::from_secs(10), lost)
+        .await
+        .unwrap()
+        .unwrap();
+    let back = desktop
+        .views
+        .wait_for(|v| matches!(v.status, State::Connected) && v.current().is_some());
+    let back = timeout(Duration::from_secs(20), back)
+        .await
+        .unwrap()
+        .unwrap();
+    assert!(back.notice.is_some(), "nothing says that input was lost");
+    drop(back);
+    desktop.send(Action::Write(desktop.target(), b"after\r".to_vec()));
+    let back = desktop.wait(|v| text(v).contains("heard after 2")).await;
+    assert_eq!(desktop.target().lifetime, old.lifetime);
+    assert_eq!(back.rpc.as_ref().unwrap().identity.id(), client);
+    assert_eq!(back.machine.host(), Some("forge"));
+    desktop.shutdown().await;
+}
+
+#[tokio::test]
+async fn remote_window_waits_to_be_killed() {
+    let _desktop = Desktop::connect(remote_endpoint(), Mode::Normal).await;
+    println!("\nholding");
+    std::future::pending::<()>().await;
+}
+
+/// One window of a journey from here to forge and back, and there and back again.
+/// Each opens the next through the launcher beside it, as the picker does.
+#[tokio::test]
+async fn remote_window_swaps_there_and_back() {
+    use qrouton_gpui::{
+        link::Down,
+        machine::Machine,
+        machines::{Order, Step, Swap},
+    };
+    let path = |name: &str| PathBuf::from(env::var_os(name).unwrap());
+    let (endpoint, log) = (path("QROUTON_TRIP_ENDPOINT"), path("QROUTON_TRIP_LOG"));
+    let host = env::var("QROUTON_TRIP_HOST").unwrap_or_default();
+    let place = if host.is_empty() { "here" } else { "there" };
+    let endpoint = match place {
+        "here" => Endpoint::launched(endpoint, None),
+        _ => Endpoint::remote(&endpoint, &host, None),
+    };
+    let mut desktop = Desktop::connect(endpoint.unwrap(), Mode::Normal).await;
+    if let Some(ready) = env::var_os("QROUTON_TRIP_READY") {
+        std::fs::write(ready, "1").unwrap();
+    }
+    desktop.choose("octopus").await;
+    desktop
+        .wait(|v| v.current().is_some_and(|p| p.writable()))
+        .await;
+    let before = std::fs::read_to_string(&log).unwrap_or_default();
+    let visits = before.lines().filter(|line| *line == place).count() + 1;
+    desktop.send(Action::Write(
+        desktop.target(),
+        format!("{place}\r").into_bytes(),
+    ));
+    // The agent counts its lines, so a new process would start again.
+    let heard = format!("heard {place} {visits}");
+    desktop.wait(|v| text(v).contains(&heard)).await;
+    std::fs::write(&log, format!("{before}{place}\n")).unwrap();
+    if before.lines().count() < 3 {
+        let next = if host.is_empty() {
+            Machine::away("forge")
+        } else {
+            Machine::default()
+        };
+        let desk = desktop.commands.machines.clone();
+        let mut news = desk.news.clone();
+        let swap = Swap {
+            id: 1,
+            machine: next,
+            picked: false,
+        };
+        assert!(desk.orders.send(Order::Connect(swap)).is_ok());
+        loop {
+            timeout(Duration::from_secs(20), news.changed())
+                .await
+                .expect("the swap stalled")
+                .unwrap();
+            let step = news.borrow_and_update().attempt.clone().map(|a| a.step);
+            match step {
+                Some(Step::Ready) => assert!(desk.orders.send(Order::Open).is_ok()),
+                Some(Step::Opened) => break,
+                Some(Step::Failed(Down { text, .. })) => panic!("{text}"),
+                _ => (),
+            }
+        }
+    }
+    desktop.shutdown().await;
+}
+
 const TERMINALS: &str = "QROUTON_GPUI_TERMINALS";
 
 #[tokio::test]
@@ -2080,6 +2204,20 @@ fn raw_socket_arguments_cannot_open_an_unlaunched_desktop() {
             qrouton_gpui::strings::USAGE
         );
     }
+    // Catches a host that is dropped, which would open this computer's daemon.
+    for host in [&["--host"][..], &["--host", ""], &["--hots", "forge"]] {
+        let output = std::process::Command::new(env!("CARGO_BIN_EXE_qrouton-gpui"))
+            .arg(&socket)
+            .args(["window-1", "--start", ""])
+            .args(host)
+            .output()
+            .unwrap();
+        assert_eq!(output.status.code(), Some(1));
+        assert_eq!(
+            String::from_utf8_lossy(&output.stderr).trim(),
+            qrouton_gpui::strings::USAGE
+        );
+    }
 }
 
 #[cfg(target_os = "linux")]
@@ -2411,7 +2549,7 @@ fn settings_preserves_cross_page_drafts_and_close_focus_while_managing_profiles_
         cx.simulate_click(bounds.center(), Default::default())
     };
     assert!(cx.debug_bounds("settings-save").is_none());
-    cx.simulate_keystrokes("tab tab tab tab tab enter");
+    cx.simulate_keystrokes("tab tab tab tab tab tab enter");
     cx.simulate_event(gpui::KeyUpEvent {
         keystroke: gpui::Keystroke::parse("enter").unwrap(),
     });
@@ -2439,7 +2577,7 @@ fn settings_preserves_cross_page_drafts_and_close_focus_while_managing_profiles_
     assert!(cx.debug_bounds("settings-save").is_some());
     cx.simulate_resize(size(px(520.), px(690.)));
     click(cx, "settings-picker");
-    click(cx, "settings-4");
+    click(cx, "settings-5");
     assert!(cx.debug_bounds("settings-save").is_some());
     click(cx, "settings-reload");
     while cx.debug_bounds("add-sticker").is_none() {
@@ -2827,4 +2965,35 @@ async fn deck_media_checks_type_size_path_and_deck_flag() {
         .await;
     assert_eq!(probe("beside.png").await, Err(GONE.to_owned()));
     client.shutdown().await;
+}
+
+// Catches a window that never advertises updates, drops the event, or forgets the
+// release when it connects again.
+#[tokio::test]
+async fn a_release_reaches_a_connected_window_and_one_that_reconnects() {
+    let socket: PathBuf = env::var_os("QROUTON_GPUI_UPDATES").unwrap().into();
+    let mut window = Session::default();
+    let mut conn = window.connect(&socket).await.unwrap();
+    assert_eq!(window.view.update.running, "1.7.0");
+    assert!(window.view.update.release.is_none());
+    std::fs::write(socket.with_file_name("release"), "").unwrap();
+    tokio::time::timeout(Duration::from_secs(8), async {
+        while window.view.update.release.is_none() {
+            let item = conn.stream.message().await.unwrap().unwrap();
+            window.apply(&mut conn, item.event.unwrap()).await.unwrap();
+        }
+    })
+    .await
+    .unwrap();
+    let release = window.view.update.release.clone().unwrap();
+    assert_eq!(
+        (release.version.as_str(), release.url.as_str()),
+        ("1.8.0", "https://example.com/v1.8.0")
+    );
+    drop(conn);
+    let _again = window.connect(&socket).await.unwrap();
+    assert_eq!(window.view.update.release.as_ref(), Some(&release));
+    let mut late = Session::default();
+    let _late = late.connect(&socket).await.unwrap();
+    assert_eq!(late.view.update.release, Some(release));
 }

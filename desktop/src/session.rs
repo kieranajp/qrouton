@@ -11,6 +11,9 @@ pub use scale::Zoom;
 mod terminals;
 mod windows;
 use crate::{
+    link,
+    machine::Machine,
+    machines::{self, Desk},
     strings,
     terminal::{Pane, Size, Target},
 };
@@ -51,6 +54,7 @@ pub struct Rpc {
     pub identity: Identity,
     pub channel: tonic::transport::Channel,
     pub runtime: tokio::runtime::Handle,
+    pub(crate) machine: Machine,
     live: ConnectionToken,
 }
 
@@ -94,15 +98,39 @@ fn settings_and_placement_ignore_old_success_and_failure_after_disconnect() {
 
 impl Rpc {
     #[cfg(test)]
+    pub(crate) fn away(runtime: &tokio::runtime::Runtime, machine: Machine) -> Self {
+        Self {
+            machine,
+            ..Self::unreachable(runtime)
+        }
+    }
+
+    #[cfg(test)]
     pub(crate) fn unreachable(runtime: &tokio::runtime::Runtime) -> Self {
         let _guard = runtime.enter();
+        let rpc = Self::idle(Machine::default());
+        Self {
+            live: ConnectionToken::new(),
+            ..rpc
+        }
+    }
+
+    /// Stands in where a window has not reached its daemon. It is never active.
+    pub(crate) fn idle(machine: Machine) -> Self {
         let (identity, channel) = Identity::unreachable();
+        let live = ConnectionToken::new();
+        live.expire();
         Self {
             identity,
             channel,
-            runtime: runtime.handle().clone(),
-            live: ConnectionToken::new(),
+            runtime: tokio::runtime::Handle::current(),
+            machine,
+            live,
         }
+    }
+
+    pub(crate) fn is_idle(&self) -> bool {
+        self.identity.instance.is_empty()
     }
 
     pub(crate) fn same_connection(&self, other: &Self) -> bool {
@@ -118,9 +146,13 @@ impl Rpc {
 pub struct View {
     pub rpc: Option<Rpc>,
     pub dashboard: Arc<v1::DashboardStatus>,
+    pub update: v1::UpdateState,
     #[cfg(test)]
     pub(crate) _copies: burst::ViewCopy,
     pub mode: Mode,
+    pub machine: Machine,
+    /// A remote window's link, and what ssh asks this window.
+    pub link: Option<link::News>,
     pub ui_scale: Option<i32>,
     pub chrome: v1::ChromeFields,
     pub surfaces: v1::Surfaces,
@@ -175,13 +207,34 @@ pub(crate) fn editing_repos(row: &v1::SessionRow) -> impl Iterator<Item = &str> 
         .map(|repo| repo.name.as_str())
 }
 
+/// A daemon too old to serve updates has none to show.
+fn known_update(
+    reply: Result<tonic::Response<v1::UpdateServiceStateResponse>, Status>,
+) -> Result<v1::UpdateState, Status> {
+    match reply {
+        Ok(reply) => Ok(reply.into_inner().state.unwrap_or_default()),
+        Err(status) if status.code() == Code::Unimplemented => Ok(Default::default()),
+        Err(status) => Err(status),
+    }
+}
+
+// Catches an older daemon refusing the window over a call it never had.
+#[cfg(test)]
+#[test]
+fn a_daemon_without_the_update_service_means_no_notice_and_no_error() {
+    let old = known_update(Err(Status::unimplemented("unknown service")));
+    assert_eq!(old.unwrap(), v1::UpdateState::default());
+    let lost = known_update(Err(Status::unavailable("closed")));
+    assert_eq!(lost.unwrap_err().code(), Code::Unavailable);
+}
+
 impl Session {
     pub async fn connect(&mut self, socket: &Path) -> Result<Connection, Status> {
         self.invalidate_rpc();
         self.view.epoch += 1;
         self.view.choice = None;
         let normal = self.view.mode == Mode::Normal;
-        let mut groups = crate::capabilities::supported();
+        let mut groups = crate::capabilities::supported(&self.view.machine);
         if !normal {
             groups.retain(|name| matches!(*name, "reveal" | "copyFile"));
         }
@@ -204,6 +257,8 @@ impl Session {
                 epoch: self.view.epoch,
                 selection: self.view.selection,
                 mode: self.view.mode,
+                machine: self.view.machine.clone(),
+                link: self.view.link.clone(),
                 notice: (!self.view.chrome.welcoming).then(|| strings::REPLACED.into()),
                 ..Default::default()
             };
@@ -219,6 +274,7 @@ impl Session {
             identity: conn.identity.clone(),
             channel: conn.channel.clone(),
             runtime: tokio::runtime::Handle::current(),
+            machine: self.view.machine.clone(),
             live: ConnectionToken::new(),
         });
         if normal {
@@ -230,6 +286,7 @@ impl Session {
         use v1::{
             assembly_service_client::AssemblyServiceClient,
             dashboard_service_client::DashboardServiceClient,
+            update_service_client::UpdateServiceClient,
             workbench_service_client::WorkbenchServiceClient,
         };
         let id = &conn.identity;
@@ -249,6 +306,11 @@ impl Session {
                 .status
                 .unwrap_or_default(),
         );
+        self.view.update = known_update(
+            UpdateServiceClient::new(conn.channel.clone())
+                .state(id.request(v1::UpdateServiceStateRequest {}))
+                .await,
+        )?;
         let mut workbench = WorkbenchServiceClient::new(conn.channel.clone());
         let request = id.request(v1::WorkbenchServiceCheckPlacementRequest {});
         tokio::spawn(async move {
@@ -322,6 +384,9 @@ impl Session {
             }
             Some(Payload::Dashboard(status)) if self.view.mode == Mode::Normal => {
                 self.view.dashboard = Arc::new(status)
+            }
+            Some(Payload::Update(state)) if self.view.mode == Mode::Normal => {
+                self.view.update = state
             }
             Some(
                 payload @ Payload::CapabilityRequest(v1::CapabilityRequest {
@@ -473,6 +538,11 @@ impl Action {
         matches!(self, Self::Mouse(_, report) if report.motion)
     }
 
+    /// Whether losing it loses something the user meant for a terminal.
+    fn typed(&self) -> bool {
+        matches!(self, Self::Write(..) | Self::Review(_, Review::Send(_)))
+    }
+
     fn change(&self) -> Change {
         if self.motion() || matches!(self, Self::Viewport(..)) {
             Change::Ignored
@@ -542,6 +612,9 @@ pub struct Commands {
     actions: mpsc::Sender<Command>,
     resize: Slots<watch::Sender<Resize>>,
     stop: watch::Sender<bool>,
+    /// For the link of a remote window.
+    pub link: mpsc::UnboundedSender<link::Order>,
+    pub machines: Desk,
 }
 
 /// What a window asked of the daemon, for tests that never run one.
@@ -626,7 +699,7 @@ pub fn channels(
     impl Future<Output = ()>,
 ) {
     let (desktop, events) = mpsc::unbounded_channel();
-    let mut session = Session::new(mode);
+    let mut session = Session::new(mode, endpoint.machine.clone());
     session.desktop = Some(desktop);
     let (choices, select) = watch::channel(Choice::default());
     let (actions, recv) = mpsc::channel(256);
@@ -638,7 +711,10 @@ pub fn channels(
         shell: shell_sizes,
     };
     let (stop, shutdown) = watch::channel(false);
-    let (views, updates) = watch::channel(Arc::new(View::default()));
+    let (views, updates) = watch::channel(Arc::new(session.view.clone()));
+    let (link, orders) = mpsc::unbounded_channel();
+    let (machines, mut desk) = machines::desk();
+    let (tools, machine) = (endpoint.tools(), endpoint.machine.clone());
     (
         Commands {
             choices,
@@ -646,17 +722,26 @@ pub fn channels(
             actions,
             resize,
             stop,
+            link,
+            machines,
         },
         updates,
-        run(endpoint, session, select, recv, sizes, shutdown, views),
+        async move {
+            // Dropping the desk ends a swap that is under way.
+            tokio::select! {
+                () = run(endpoint, session, select, recv, sizes, orders, shutdown, views) => (),
+                () = desk.work(tools, machine) => (),
+            }
+        },
     )
 }
 
 impl Session {
-    fn new(mode: Mode) -> Self {
+    fn new(mode: Mode, machine: Machine) -> Self {
         Self {
             view: View {
                 mode,
+                machine,
                 ..Default::default()
             },
             ..Default::default()
@@ -868,6 +953,7 @@ async fn run(
     mut choices: watch::Receiver<Choice>,
     mut actions: mpsc::Receiver<Command>,
     mut sizes: Slots<watch::Receiver<Resize>>,
+    mut orders: mpsc::UnboundedReceiver<link::Order>,
     mut shutdown: watch::Receiver<bool>,
     views: watch::Sender<Arc<View>>,
 ) {
@@ -894,8 +980,14 @@ async fn run(
                 }
                 Some(cmd)=actions.recv()=>{
                     change=cmd.action.change();
-                    bounded(session.action(conn,cmd)).await
+                    let typed=cmd.action.typed();
+                    let result=bounded(session.action(conn,cmd)).await;
+                    if typed && result.is_err() {
+                        session.view.notice=Some(strings::CANCELLED.into());
+                    }
+                    result
                 },
+                ()=endpoint.changed(&mut orders)=>continue,
                 changed=session.documents.receive(&mut session.view)=>{
                     if !changed {continue;}
                     Ok(())
@@ -922,6 +1014,8 @@ async fn run(
                     }
                 }
             }
+        } else if endpoint.waiting().is_some() {
+            Err(Status::unavailable(strings::CLOSED))
         } else {
             tokio::select! {
                 _=shutdown.changed()=>break,
@@ -958,17 +1052,29 @@ async fn run(
                 {
                     retries = 0;
                 }
-                if session.identity.is_some()
-                    && qrouton_rpc::transient(&error)
-                    && retries < BACKOFF.len()
-                {
-                    retry_at =
-                        Some(tokio::time::Instant::now() + Duration::from_millis(BACKOFF[retries]));
+                let waiting = endpoint.waiting();
+                let retry = if endpoint.persistent() {
+                    waiting.is_none()
+                } else {
+                    session.identity.is_some() && retries < BACKOFF.len()
+                };
+                if retry && qrouton_rpc::transient(&error) {
+                    let pause = BACKOFF[retries.min(BACKOFF.len() - 1)];
+                    retry_at = Some(tokio::time::Instant::now() + Duration::from_millis(pause));
                     retries += 1;
                 }
-                session.view.status = State::Error(error.message().to_owned());
+                let machine = &session.view.machine;
+                session.view.status = waiting.unwrap_or_else(|| {
+                    State::Error(match machine.host() {
+                        Some(host) if retry_at.is_some() => {
+                            strings::link_down(host, true, error.message())
+                        }
+                        _ => error.message().to_owned(),
+                    })
+                });
             }
         }
+        session.view.link = endpoint.news();
         loop {
             if !session.publish(&views, change) {
                 if let Some(conn) = &mut connection {
@@ -981,8 +1087,19 @@ async fn run(
             }
             tokio::select! {
                 _=shutdown.changed()=>return,
-                Some(_)=actions.recv()=>continue,
+                Some(cmd)=actions.recv()=>{
+                    if cmd.action.typed() {
+                        session.view.notice=Some(strings::CANCELLED.into());
+                    }
+                    continue
+                },
                 result=choices.changed()=>if result.is_err(){return},
+                ()=endpoint.changed(&mut orders)=>{
+                    session.view.link=endpoint.news();
+                    let Some(status)=endpoint.waiting() else {break};
+                    session.view.status=status;
+                    continue
+                },
                 _=async {tokio::time::sleep_until(retry_at.unwrap()).await}, if retry_at.is_some()=>break,
             }
             let choice = choices.borrow_and_update();
@@ -1143,6 +1260,90 @@ mod tests {
         .clone();
         assert_eq!(retry.epoch, 2);
         drop(commands);
+        worker.await.unwrap();
+    }
+
+    fn linked(dir: &Path, script: &str) -> Endpoint {
+        let launcher = crate::link::tests::scripted(dir, script);
+        Endpoint::linked(&dir.join("link-1-ab.grpc"), "forge", launcher, None)
+    }
+
+    async fn seen(
+        updates: &mut watch::Receiver<Arc<View>>,
+        ready: impl Fn(&View) -> bool,
+    ) -> Arc<View> {
+        let wait = updates.wait_for(|v| ready(v));
+        let view = timeout(Duration::from_secs(20), wait).await;
+        view.expect("the window never got there").unwrap().clone()
+    }
+
+    // Catches ssh's words changed on their way to the window, a Try now that does not
+    // reach the link, and a remote window that looks for a daemon here.
+    #[tokio::test]
+    async fn a_remote_window_shows_what_the_link_says_until_it_tries_again() {
+        let dir = tempfile::tempdir().unwrap();
+        let endpoint = linked(
+            dir.path(),
+            r#"[ "$1" = connect ] || { echo "$*" >> "$0.wrong"; exit 1; }
+read -r try
+say '{"format":1,"kind":"state","state":"stopped","text":"a: Permission denied.","tried":true}'
+read -r try
+say '{"format":1,"kind":"state","state":"retrying","text":"No route to host","tried":true}'
+read -r end"#,
+        );
+        let (commands, mut updates, worker) = channels(endpoint, Mode::Normal);
+        assert_eq!(updates.borrow().machine.host(), Some("forge"));
+        let worker = tokio::spawn(worker);
+        let says = |v: &View, want: &str| matches!(&v.status, State::Error(e) if e == want);
+        let first = "Not connected to forge.\n\na: Permission denied.";
+        let view = seen(&mut updates, |v| says(v, first)).await;
+        assert_eq!(view.epoch, 0);
+        let _ = commands.link.send(link::Order::Try { ask: true });
+        let second = "Lost the connection to forge. Trying again.\n\nNo route to host";
+        let view = seen(&mut updates, |v| says(v, second)).await;
+        assert_eq!(view.machine.host(), Some("forge"));
+        commands.shutdown();
+        worker.await.unwrap();
+        assert!(!dir.path().join("qrouton.wrong").exists());
+    }
+
+    // Catches the local limit of three attempts leaving a remote window dead while
+    // its link is up.
+    #[tokio::test]
+    async fn a_remote_window_goes_on_attaching_while_its_link_is_up() {
+        let dir = tempfile::tempdir().unwrap();
+        let script = format!(
+            r#"read -r try
+say '{{"format":1,"kind":"state","state":"up","socket":"{}/link-1-ab.grpc","tried":true}}'
+read -r end"#,
+            dir.path().display()
+        );
+        let endpoint = linked(dir.path(), &script);
+        let (commands, mut updates, worker) = channels(endpoint, Mode::Normal);
+        let worker = tokio::spawn(worker);
+        seen(&mut updates, |v| v.epoch > 4).await;
+        commands.shutdown();
+        worker.await.unwrap();
+    }
+
+    // Catches a key pressed as the connection drops that vanishes without a warning.
+    #[tokio::test]
+    async fn typing_that_arrives_after_a_disconnect_warns() {
+        let endpoint = Endpoint::from(std::path::PathBuf::new());
+        let (commands, mut updates, worker) = channels(endpoint, Mode::Normal);
+        let worker = tokio::spawn(worker);
+        let view = seen(&mut updates, |v| matches!(v.status, State::Error(_))).await;
+        assert_eq!(view.notice, None);
+        let target = Target {
+            id: "provider".into(),
+            lifetime: "original".into(),
+            generation: 1,
+            revision: 1,
+        };
+        assert!(commands.send(&view, Action::Write(target, b"x".to_vec())));
+        let warned = |v: &View| v.notice.as_deref() == Some(strings::CANCELLED);
+        seen(&mut updates, warned).await;
+        commands.shutdown();
         worker.await.unwrap();
     }
 

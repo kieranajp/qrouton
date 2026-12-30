@@ -19,12 +19,12 @@ impl DocumentPane {
         let r = &self.workspace.readers[id];
         let mut numbers = row().w_full().flex_wrap().gap(units(5.));
         let mut findings: Vec<_> = r.source.artifact.items.iter().enumerate().collect();
-        findings.sort_by_key(|(_, item)| (item.key.len(), &item.key));
+        findings.sort_by_key(|(_, item)| (item.id.len(), &item.id, item.lines.start));
         for (n, item) in findings {
             let selected = !r.review.list && n == r.review.index;
             let mut number = Control::finding_number(
                 ("finding", n),
-                item.key[1..].into(),
+                item.id[1..].into(),
                 selected,
                 &item.saved.choice,
             );
@@ -156,17 +156,14 @@ impl DocumentPane {
             );
         }
         if n == 0 || a.items[n - 1].group != item.group {
-            let (left, target) = a.group_target(a.impact_group(n));
+            let (left, target) = a.group_target(a.group_range(n));
             let caption = if left == 0 {
                 strings::DECIDED.into()
             } else {
                 format!("{left} to decide")
             };
-            let jump = Control::group_jump(
-                ("impact", n),
-                format!("{} · {caption}", item.group),
-                caption,
-            );
+            let jump =
+                Control::group_jump(("group", n), format!("{} · {caption}", item.group), caption);
             body = body.child(
                 row()
                     .flex_wrap()
@@ -183,8 +180,9 @@ impl DocumentPane {
         };
         let mut button = finding_row(
             ("review-line", i),
-            item.key.clone(),
+            item.id.clone(),
             item.title.clone(),
+            r.shown_impact(item),
             caption,
         );
         if r.review.index == n
@@ -397,20 +395,35 @@ impl DocumentPane {
                             if kind == Kind::Spec {
                                 body = body.child(self.question_heading(id));
                             } else {
-                                let group = a.impact_group(index);
+                                let group = a.group_range(index);
+                                let mut place = format!(
+                                    "{} · {} of {}",
+                                    item.group,
+                                    index - group.start + 1,
+                                    group.len()
+                                );
+                                if let Some(impact) = r.shown_impact(item) {
+                                    place = format!("{place} · {impact}");
+                                }
                                 body = body.child(
                                     row()
                                         .child(
                                             mono(secondary())
                                                 .text_color(rgb(BRIGHT))
-                                                .child(item.key.clone()),
+                                                .id("finding-id")
+                                                .when(doc.by_section, |el| {
+                                                    el.role(Role::Label).aria_label(item.id.clone())
+                                                })
+                                                .child(item.id.clone()),
                                         )
-                                        .child(secondary().child(format!(
-                                            "{} · {} of {}",
-                                            item.group,
-                                            index - group.start + 1,
-                                            group.len()
-                                        ))),
+                                        .child(
+                                            secondary()
+                                                .id("finding-place")
+                                                .when(doc.by_section, |el| {
+                                                    el.role(Role::Status).aria_label(place.clone())
+                                                })
+                                                .child(place),
+                                        ),
                                 );
                             }
                             return Some(
@@ -887,8 +900,14 @@ pub fn finding_row(
     id: impl Into<gpui::ElementId>,
     key: String,
     title: String,
+    impact: Option<&'static str>,
     caption: &'static str,
 ) -> Control {
+    let description = impact
+        .into_iter()
+        .chain(Some(caption).filter(|caption| !caption.is_empty()))
+        .collect::<Vec<_>>()
+        .join(" · ");
     Control::feature(id, format!("{key}    {title}")).content(|el| {
         let tooltip: gpui::SharedString = title.clone().into();
         el.w_full()
@@ -912,8 +931,10 @@ pub fn finding_row(
                     .when(!caption.is_empty(), |d| d.text_color(rgb(QUIET)))
                     .child(title),
             )
+            .when(!description.is_empty(), |d| d.aria_description(description))
+            .children(impact.map(|impact| secondary().flex_none().child(impact)))
             .when(!caption.is_empty(), |d| {
-                d.aria_description(caption).child(
+                d.child(
                     BODY.apply(div())
                         .flex_none()
                         .text_color(rgb(if caption == "Accepted" {

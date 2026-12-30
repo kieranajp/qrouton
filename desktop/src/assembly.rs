@@ -67,6 +67,13 @@ impl Assembly {
             });
         }
     }
+
+    /// Whether a new session is half made.
+    pub(crate) fn drafting(&self, cx: &gpui::App) -> bool {
+        self.dialog
+            .as_ref()
+            .is_some_and(|dialog| dialog.read(cx).picker.is_none())
+    }
 }
 
 impl Workbench {

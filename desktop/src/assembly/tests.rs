@@ -1,6 +1,7 @@
 use super::*;
 use crate::{
     commands::{Destination, Intent, Layer, Popup},
+    machines::Leave,
     session::{Sent, View, channels},
     tabs::Decision,
     terminal::{Size, Terminal},
@@ -497,7 +498,12 @@ fn a_form_the_agent_opens_closes_menus_and_the_switcher(cx: &mut TestAppContext)
 fn a_confirmation_over_a_form_keeps_the_keys_until_it_closes(cx: &mut TestAppContext) {
     let (mut bench, cx) = Bench::open(cx);
     bench.root.update(cx, |w, cx| {
-        w.confirm_action(Decision::Discard { quit: false }, cx)
+        w.confirm_action(
+            Decision::Discard {
+                leave: Leave::Close,
+            },
+            cx,
+        )
     });
     let keep = bench
         .root
@@ -556,7 +562,12 @@ fn a_key_held_while_something_closes_never_reaches_the_terminal(cx: &mut TestApp
             } else {
                 cx.update(|window, cx| {
                     bench.root.update(cx, |w, cx| match over {
-                        "dialog" => w.confirm_action(Decision::Discard { quit: false }, cx),
+                        "dialog" => w.confirm_action(
+                            Decision::Discard {
+                                leave: Leave::Close,
+                            },
+                            cx,
+                        ),
                         "switcher" => w.open_switcher(cx),
                         "menu" => w.popup = Some(Popup::Identity(None)),
                         "find" => w.run(Intent::Find("plan".into()), window, cx),
@@ -661,7 +672,12 @@ fn escape_held_to_dismiss_a_question_leaves_the_talk_running(cx: &mut TestAppCon
     bench.draw(cx);
     for marked in [true, false] {
         bench.root.update(cx, |w, cx| {
-            w.confirm_action(Decision::Discard { quit: false }, cx)
+            w.confirm_action(
+                Decision::Discard {
+                    leave: Leave::Close,
+                },
+                cx,
+            )
         });
         bench.draw(cx);
         hold_escape(&bench, marked, cx);

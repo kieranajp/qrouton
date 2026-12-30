@@ -46,7 +46,29 @@ If the connection drops, GPUI looks for the published daemon three times.
 **Retry** checks again. Reconnecting to the same daemon restores the terminal
 as an observer. A replacement opens the dashboard and discards pending input.
 Choose the session again to resume. After an intentional stop, launch a desktop
-again to start the daemon.
+again to start the daemon. A window on another machine shows a card instead,
+and keeps trying unless the host refuses it.
+
+## Work on another machine
+
+Open **Settings > Machines** and connect to a host by any name `ssh` accepts.
+Run `qrouton possess` there first. `ssh`’s questions appear in that pane. The
+window is swapped for one that shows the host, whose name sits beside
+**Documents**. Press the name to come back to this computer or go elsewhere.
+[Sessions](../docs/sessions.md#work-over-ssh) covers dropped connections and
+what such a window leaves out.
+
+## Update qrouton
+
+When a newer release is out, **Update to 1.8** appears above **New session**.
+In the icon rail it is an up arrow. On macOS it opens a panel with the
+Homebrew command to copy and a link to the release page. On Linux it opens
+the release page. GPUI downloads and installs nothing. A window on
+another machine shows no updates for it, because the command would run here.
+
+The daemon looks for a release when the first GPUI window connects, then every
+six hours while one stays open. With no GPUI window open it doesn’t look. A
+build without a release version never does, so a source build shows no key.
 
 ## Open another window
 
@@ -206,10 +228,15 @@ beside **Save again**. A change elsewhere in the file leaves your edit
 alone, and you can go on typing. Only a change to the same item stops it.
 Then choose **Copy it** to keep a separate copy or **Discard it** to drop
 the draft. **Reapply** saves it against the current file when the item
-still matches. Two to-dos with the same text also stop, because GPUI
+still matches. Two items with the same text also stop, because GPUI
 can’t tell which one you meant. Drafts stay in this window while you
 switch sessions, close tabs or reconnect. A crash or forced quit loses
 unsaved edits.
+
+An audit lists its findings by impact. One that names its own `sections:`
+lists them by section, in the document's order, and shows each finding's
+impact beside it. A notice above the document names anything in the audit
+that qrouton cannot match. You can still triage and send.
 
 If the agent removes a finding you decided, the audit’s list keeps your
 decision and note to copy or discard. The notice goes if the finding
@@ -347,6 +374,12 @@ make gpui-run
 by the Rust integration tests. One test waits for the daemon’s 30-second
 client identity grace period to expire. Use `cd desktop && cargo test --locked --lib`
 for a quick check while editing the view.
+
+`qrouton-gpui --build` prints its build label and protocol as JSON and opens
+nothing. A plain `cargo build` can print an older commit, because the label is
+set when the client is compiled. Packages leave this desktop out unless you
+ask for it with `make deb WITH_GPUI=1` or `make app WITH_GPUI=1`.
+[Check packaging](../docs/development.md#check-packaging) lists what each needs.
 
 ## Preview shared controls offline
 

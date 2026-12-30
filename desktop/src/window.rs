@@ -6,6 +6,7 @@ use crate::{
     gallery::{self, Gallery},
     grid::Grids,
     input::{Composition, Mouse},
+    machines::Leave,
     overview::{self, Panel},
     pane::{Controls, Draws, LinkTargets, Sink, Stamp},
     session::{Action, Choice, ChoiceResult, Commands, Mode, State, View},
@@ -22,7 +23,9 @@ use gpui::{
 use std::{ops::Range, sync::Arc};
 use tokio::sync::watch;
 
+mod away;
 mod layout;
+mod lost;
 use crate::forms::Behind;
 pub(crate) use layout::Divider;
 use layout::{COMPARISON, DIVIDER, Preferences, Viewport, WORK_RIGHT};
@@ -117,6 +120,7 @@ pub struct Workbench {
     pub(crate) editor_generation: u64,
     pub(crate) confirm: Option<crate::tabs::Confirmation>,
     pub(crate) copied: Option<(Copied, gpui::Task<()>)>,
+    forward: Option<(String, gpui::Task<()>)>,
     pub(crate) popup: Option<Popup>,
     pub(crate) switching: Option<Pending>,
     pub(crate) recent_sessions: Vec<String>,
@@ -126,7 +130,9 @@ pub struct Workbench {
     pub(crate) docs_key: ui::MenuKey,
     pub(crate) title_key: ui::MenuKey,
     pub(crate) app_key: ui::MenuKey,
+    pub(crate) host_key: ui::MenuKey,
     pub(crate) more_key: ui::MenuKey,
+    pub(crate) update_key: ui::MenuKey,
     pub(crate) strip_scroll: ScrollHandle,
     pub(crate) menu_search: Option<(gpui::Entity<ui::Input>, gpui::Subscription)>,
     pub(crate) menu_query: String,
@@ -138,6 +144,8 @@ pub struct Workbench {
     pub(crate) sounds: Vec<crate::capabilities::Sound>,
     #[cfg(test)]
     pub(crate) asked: Vec<(String, crate::session_menu::Operation)>,
+    pub(crate) swapping: crate::machines::Swapping,
+    pub(crate) lost: lost::Lost,
 }
 
 impl Workbench {
@@ -297,6 +305,7 @@ impl Workbench {
             editor_generation: 0,
             confirm: None,
             copied: None,
+            forward: None,
             popup: None,
             switching: None,
             recent_sessions: Vec::new(),
@@ -306,7 +315,9 @@ impl Workbench {
             docs_key: Default::default(),
             title_key: Default::default(),
             app_key: Default::default(),
+            host_key: Default::default(),
             more_key: Default::default(),
+            update_key: Default::default(),
             strip_scroll: Default::default(),
             menu_search: None,
             menu_query: String::new(),
@@ -318,7 +329,10 @@ impl Workbench {
             sounds: Vec::new(),
             #[cfg(test)]
             asked: Vec::new(),
+            swapping: Default::default(),
+            lost: Default::default(),
         };
+        this.watch_machines(window, cx);
         this.receive(view, cx);
         this.push(false, cx);
         this
@@ -329,28 +343,7 @@ impl Workbench {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> bool {
-        if self.presenting() && self.form_open() {
-            // The form behind the talk may have something to ask.
-            self.stop_presenting(window, cx);
-        }
-        if self.confirm.is_some()
-            || !self.settings_can_close(cx)
-            || !self.assembly_can_close(quit, window, cx)
-        {
-            return false;
-        }
-        if !self
-            .answers
-            .values()
-            .any(|a| !a.drafts.is_empty() || a.pending())
-        {
-            return true;
-        }
-        self.confirm_action(crate::tabs::Decision::Discard { quit }, cx);
-        let dialog = self.confirm.as_mut().unwrap();
-        dialog.origin = window.focused(cx).filter(|handle| handle != &self.focus);
-        dialog.keep.focus(window, cx);
-        false
+        self.may_leave(if quit { Leave::Quit } else { Leave::Close }, window, cx)
     }
     pub(crate) fn receive(&mut self, next: Arc<View>, cx: &mut Context<Self>) {
         if !self.view.accepts(&next) {
@@ -377,6 +370,14 @@ impl Workbench {
         self.accept(next, connected, cx);
     }
     fn accept(&mut self, next: Arc<View>, connected: bool, cx: &mut Context<Self>) {
+        let latest = next.clone();
+        // What the window showed stays under the card, with nothing to type into.
+        self.lost.reached |= connected;
+        let lost = !connected && next.machine.host().is_some() && self.lost.reached;
+        let mut next = next;
+        if lost && next.panes.is_empty() {
+            Arc::make_mut(&mut next).panes = self.view.panes.clone();
+        }
         let switched = self.view.chrome.slug != next.chrome.slug;
         if switched && let Some(origin) = &mut self.form_origin {
             origin.control = None;
@@ -388,8 +389,10 @@ impl Workbench {
                 self.recent_sessions.push(old.clone());
             }
         }
-        let reset =
-            switched || self.view.epoch != next.epoch || matches!(next.status, State::Error(_));
+        let reset = !lost
+            && (switched
+                || self.view.epoch != next.epoch
+                || matches!(next.status, State::Error(_)));
         if matches!(
             self.popup,
             Some(
@@ -399,9 +402,13 @@ impl Workbench {
                     | Popup::Tab(_)
                     | Popup::Link(..)
                     | Popup::Image(..)
+                    | Popup::Host
             )
         ) && (!connected || self.view.selection != next.selection)
         {
+            self.popup = None;
+        }
+        if matches!(self.popup, Some(Popup::Update)) && next.update_command().is_none() {
             self.popup = None;
         }
         if let Some(Popup::Docs(child)) = &mut self.popup
@@ -460,7 +467,9 @@ impl Workbench {
             self.ticket = None;
         }
         self.dash.receive(&self.view, &next);
-        self.grids.sync(&next, reset, cx);
+        if !lost {
+            self.grids.sync(&next, reset, cx);
+        }
         let focus_changed = self.view.terminal_focus != next.terminal_focus;
         self.view = next.as_ref().clone();
         let links = LinkTargets::new(&self.view);
@@ -470,7 +479,7 @@ impl Workbench {
         self.overview.update(cx, |pane, cx| {
             pane.sync(&self.view, self.provider(), &self.links, cx)
         });
-        self.last = Some(next);
+        self.last = Some(latest);
         self.reconcile_session(reset, connected, changed, focus_changed, note, cx);
         if writing && self.keyboard == Keyboard::None {
             self.keyboard = Keyboard::Interrupted;
@@ -611,6 +620,7 @@ impl Workbench {
             self.companion = None;
             self.wide = false;
             self.copied = None;
+            self.forward = None;
             self.switching = None;
         } else if connected && let Some(pending) = self.switching.take() {
             match (&self.view.choice, &mut self.editor) {
@@ -626,13 +636,12 @@ impl Workbench {
                 _ => self.dismiss(cx),
             }
         }
-        let open = |id: &String| self.view.surfaces.tabs.iter().any(|t| &t.id == id);
         if self
             .confirm
             .as_ref()
             .is_some_and(|confirm| changed || !confirm.valid(self, cx))
         {
-            self.confirm = None;
+            self.drop_confirm(cx);
         }
         if let Some(Popup::Session(slug, _)) = &self.popup
             && !self
@@ -644,6 +653,7 @@ impl Workbench {
         {
             self.popup = None;
         }
+        let open = |id: &String| self.view.surfaces.tabs.iter().any(|t| &t.id == id);
         if let Some(Popup::Tab(id)) = &self.popup
             && !open(id)
         {
@@ -663,6 +673,7 @@ impl Workbench {
         if let Some(note) = note {
             self.keep_note(note, cx);
         }
+        self.watch_loss(cx);
         self.start_setup(cx);
         if self.setup.is_none() && connected {
             self.offer_ticket(cx);
@@ -884,7 +895,7 @@ impl Workbench {
     }
     fn replace_editor(&mut self, editor: Editor, cx: &mut Context<Self>) {
         self.popup = None;
-        self.confirm = None;
+        self.drop_confirm(cx);
         if let Some(id) = self.editor.finding() {
             self.reader
                 .update(cx, |pane, cx| pane.change(cx, |ws| ws.find(id, "", 0)));
@@ -1095,7 +1106,12 @@ impl Workbench {
             .unwrap_or_else(|| c.slug.clone().into());
         let controls_width = if c.mode == "RPI" { 320. } else { 170. };
         let open_ended = !matches!(c.mode.as_str(), "" | "RPI");
-        let inline = !open_ended && width >= controls_width + 330.;
+        let named = if self.view.machine.host().is_some() {
+            190.
+        } else {
+            0.
+        };
+        let inline = !open_ended && width >= controls_width + 330. + named;
         let bar = row()
             .flex_none()
             .h(units(self.agent_header()))
@@ -1114,15 +1130,12 @@ impl Workbench {
                     ),
                 ),
             );
+        let compact = !self.viewport().resizable_rail() || width < 440.;
+        let machine = self.host_menu(compact, cx);
         let documents = self.bind(
-            Control::dropdown(
-                "documents",
-                "Documents",
-                c.documents.len(),
-                !self.viewport().resizable_rail() || width < 440.,
-            )
-            .latched(matches!(self.popup, Some(Popup::Docs(_))))
-            .menu_key(&self.docs_key),
+            Control::dropdown("documents", "Documents", c.documents.len(), compact)
+                .latched(matches!(self.popup, Some(Popup::Docs(_))))
+                .menu_key(&self.docs_key),
             Intent::Documents,
             cx,
         );
@@ -1253,9 +1266,12 @@ impl Workbench {
                     .tooltip(move |_, cx| cx.new(|_| ui::Tooltip(provider.clone().into())).into()),
             );
         let (bar, second) = if inline {
-            (bar.child(controls).child(documents), None)
+            (bar.child(controls).children(machine).child(documents), None)
         } else {
-            (bar.child(documents), Some(controls))
+            (
+                bar.child(div().flex_1()).children(machine).child(documents),
+                Some(controls),
+            )
         };
         let mut left = column()
             .flex_none()
@@ -1335,6 +1351,7 @@ impl Workbench {
             }
             _ => work = work.child(div().p_4().child(strings::UNSUPPORTED)),
         }
+        work = work.children(self.forward_notice());
         if self.stacked() {
             return column().size_full().child(work).child(self.agent(cx));
         }
@@ -1480,6 +1497,7 @@ impl Render for Workbench {
             window.set_window_title(&format!("{title} · Qrouton"));
         }
         self.settle_full_screen(window, cx);
+        self.sync_prompt(window, cx);
         self.push(true, cx);
         if self.presenting() {
             return root
@@ -1511,6 +1529,7 @@ impl Render for Workbench {
             hidden: self.confirm.is_some(),
         }))
         .when(covered, |root| root.children(self.frame.edges()))
+        .children(self.lost_overlay(cx))
         .children(self.modal(cx))
         .children(self.popover(cx))
     }
@@ -1524,8 +1543,11 @@ impl Workbench {
         }
         let mut detail = column().flex_1().overflow_hidden();
         match &self.view.status {
-            State::Connecting => detail = detail.p_6().child(strings::CONNECTING),
-            State::Error(message) => {
+            State::Connecting if !self.lost() => {
+                let text = strings::connecting(self.view.machine.host());
+                detail = detail.p_6().child(text)
+            }
+            State::Error(message) if !self.lost() => {
                 detail = detail
                     .p_6()
                     .gap_3()
@@ -1538,12 +1560,10 @@ impl Workbench {
                         cx,
                     ))
             }
-            State::Connected
-                if self.view.chrome.slug.is_empty() && self.view.mode == Mode::Normal =>
-            {
+            _ if self.view.chrome.slug.is_empty() && self.view.mode == Mode::Normal => {
                 detail = detail.child(self.dashboard(window, cx))
             }
-            State::Connected if self.view.chrome.slug.is_empty() => {
+            _ if self.view.chrome.slug.is_empty() => {
                 detail = detail
                     .bg(rgb(PANEL))
                     .p_6()
@@ -1564,7 +1584,7 @@ impl Workbench {
                         ),
                     )
             }
-            State::Connected => detail = detail.child(self.session(window, cx)),
+            _ => detail = detail.child(self.session(window, cx)),
         }
         if self.separate_frame() {
             root = root.child(crate::frame::header(
@@ -1572,11 +1592,12 @@ impl Workbench {
                     .h(units(38.))
                     .px_3()
                     .flex_none()
-                    .children(self.frame_buttons(true, cx))
+                    .children(self.frame_buttons(crate::commands::Layer::Workbench, true, cx))
                     .child(div().flex_1())
-                    .children(self.frame_buttons(false, cx)),
+                    .children(self.frame_buttons(crate::commands::Layer::Workbench, false, cx)),
             ));
-        } else if self.view.chrome.slug.is_empty() || !matches!(self.view.status, State::Connected)
+        } else if self.view.chrome.slug.is_empty()
+            || !matches!(self.view.status, State::Connected) && !self.lost()
         {
             detail = column()
                 .flex_1()
@@ -1586,7 +1607,7 @@ impl Workbench {
                         .h(units(HEADER))
                         .pr_3()
                         .justify_end()
-                        .children(self.frame_buttons(false, cx)),
+                        .children(self.frame_buttons(crate::commands::Layer::Workbench, false, cx)),
                 ))
                 .child(detail);
         }
@@ -1644,11 +1665,13 @@ impl Workbench {
         if !self.composition.marked.is_empty() {
             root = root.child(div().px_3().child(self.composition.marked.clone()));
         }
-        root.children(self.frame.edges()).children(
-            self.reader
-                .read(cx)
-                .expanded_diagram(self.width, self.height),
-        )
+        root.children(self.swap_notice(cx))
+            .children(self.frame.edges())
+            .children(
+                self.reader
+                    .read(cx)
+                    .expanded_diagram(self.width, self.height),
+            )
     }
 }
 impl EntityInputHandler for Workbench {

@@ -189,6 +189,18 @@ fn identical_todos_stop_instead_of_guessing() {
     assert!(page.conflicted(&key) && page.begin().is_none());
 }
 
+// Catches a decision moving to the other of two findings with one number and the same words.
+#[test]
+fn identical_findings_stop_instead_of_guessing() {
+    let twin = "### F1 — Same\nEvidence: It is so.\nTriage:\n\n";
+    let text = format!("# Review\n\n## Tests\n\n{twin}{twin}### F2 — Other\nTriage:\n");
+    let mut page = Page::new("AUDIT", &text);
+    let same = page.decide("Same", "accept", "mine");
+    let other = page.decide("Other", "reject", "");
+    page.agent("# Review", "# Second review");
+    assert!(page.conflicted(&same) && !page.conflicted(&other));
+}
+
 // Catches a save that is refused over and over, and one that never goes again.
 #[test]
 fn a_refused_save_retries_once_for_each_new_file() {

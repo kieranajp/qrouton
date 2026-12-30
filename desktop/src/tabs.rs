@@ -1,5 +1,6 @@
 use crate::{
     commands::{Address, Destination, EditCommand, Intent, Layer, Popup, Shortcut},
+    machines::Leave,
     session::{Action, View},
     strings,
     theme::*,
@@ -25,7 +26,7 @@ pub(crate) enum Decision {
         target: crate::terminal::Target,
     },
     Discard {
-        quit: bool,
+        leave: Leave,
     },
 }
 
@@ -36,6 +37,18 @@ pub(crate) struct Confirmation {
     pub frame: gpui::FocusHandle,
     pub origin: Option<gpui::FocusHandle>,
     selection: u64,
+}
+
+impl Decision {
+    /// The swap that waits for this answer.
+    pub fn swap(&self) -> Option<u64> {
+        match self {
+            Self::Discard {
+                leave: Leave::Swap(id),
+            } => Some(*id),
+            _ => None,
+        }
+    }
 }
 
 impl Confirmation {
@@ -286,11 +299,12 @@ struct TabDrag {
     owner: gpui::EntityId,
 }
 
-struct Preview(String);
+pub(crate) struct Preview(pub String);
 
 impl Render for Preview {
     fn render(&mut self, _: &mut gpui::Window, _: &mut Context<Self>) -> impl IntoElement {
         menu_caption()
+            .font_family(interface_font().family)
             .bg(rgb(MENU))
             .p_2()
             .rounded_sm()
@@ -627,7 +641,7 @@ impl Workbench {
                 ),
             )
             .when(!self.separate_frame(), |d| {
-                d.children(self.frame_buttons(false, cx))
+                d.children(self.frame_buttons(crate::commands::Layer::Workbench, false, cx))
             })
     }
     pub(crate) fn close_tab(&mut self, id: &str, cx: &mut Context<Self>) {
@@ -836,14 +850,22 @@ impl Workbench {
                     let tab = self.view.surfaces.tabs.iter().find(|t| &t.id == id)?;
                     ui::Prompt::stop(&tab.label)
                 }
-                Decision::Discard { quit } => ui::Prompt {
-                    title: strings::DISCARD_ANSWERS.into(),
-                    detail: strings::DISCARD_ANSWERS_DETAIL,
-                    id: "discard",
-                    action: if *quit {
-                        strings::DISCARD_QUIT
+                Decision::Discard { leave } => ui::Prompt {
+                    title: if self.unsaved_answers() {
+                        strings::DISCARD_ANSWERS.into()
                     } else {
-                        strings::DISCARD_CLOSE
+                        strings::machines::DISCARD_SESSION.into()
+                    },
+                    detail: if self.unsaved_answers() {
+                        strings::DISCARD_ANSWERS_DETAIL
+                    } else {
+                        strings::machines::DISCARD_SESSION_DETAIL
+                    },
+                    id: "discard",
+                    action: match leave {
+                        Leave::Quit => strings::DISCARD_QUIT,
+                        Leave::Close => strings::DISCARD_CLOSE,
+                        Leave::Swap(_) => strings::DISCARD_SWITCH,
                     },
                     safe: strings::KEEP_EDITING,
                 },
@@ -912,12 +934,16 @@ impl Workbench {
     }
     fn gallery_menu(&self, stamp: u64, cx: &Context<Self>) -> Div {
         use crate::gallery::Op;
+        let here = self.view.machine.here().is_some();
         let mut menu = column();
         for (label, op) in [
             ("Copy", Op::Copy),
             ("Copy path", Op::Path),
             ("Show file", Op::Reveal),
         ] {
+            if !here && op != Op::Path {
+                continue;
+            }
             menu = menu.child(self.bind_in(
                 Layer::Menu,
                 Control::menu(label, label, MenuItem::Action),
@@ -1013,6 +1039,7 @@ impl Workbench {
                         )),
                 )
             }
+            Popup::Update => return self.update_panel(cx),
             Popup::Info(title, text) => {
                 return Some(
                     ui::scrim()
@@ -1038,6 +1065,18 @@ impl Workbench {
                                 )),
                         ),
                 );
+            }
+            Popup::Host => {
+                use strings::machines::*;
+                let mut items = column();
+                for (id, label, glyph, intent) in [
+                    ("use-here", USE_HERE, Icon::Computer, Intent::UseHere),
+                    ("machines", MENU, Icon::Machine, Intent::Machines),
+                ] {
+                    let item = Control::menu_icon(id, label, glyph, MenuItem::Action, None, true);
+                    items = items.child(self.bind_in(Layer::Menu, item, intent, cx));
+                }
+                (Below(self.host_key.clone()), 226., items)
             }
             Popup::App => {
                 let terminal = self.menu_origin.is_none()

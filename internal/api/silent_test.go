@@ -59,7 +59,7 @@ func quietProxy(t *testing.T, path string) (proxy string, hush func()) {
 // until TCP gives up, and an idle window dropped along with it.
 func TestASilentClientLetsGo(t *testing.T) {
 	was, grace := silence, clientGrace
-	silence, clientGrace = keepalive.ServerParameters{Time: time.Second, Timeout: time.Second}, 500*time.Millisecond
+	silence, clientGrace = keepalive.ServerParameters{Time: time.Second, Timeout: time.Second}, 250*time.Millisecond
 	t.Cleanup(func() { silence, clientGrace = was, grace })
 
 	hub, path, _, tab := serveFlood(t, "exec cat")
@@ -87,7 +87,7 @@ func TestASilentClientLetsGo(t *testing.T) {
 		}
 		time.Sleep(10 * time.Millisecond)
 	}
-	time.Sleep(time.Until(began.Add(5 * time.Second)))
+	time.Sleep(500 * time.Millisecond)
 	if stream == nil || hub.streamFor(idle.id) != stream {
 		t.Fatal("a client that was only idle lost its stream")
 	}

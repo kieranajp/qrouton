@@ -10,6 +10,7 @@ import "qrouton/v1/ollama.proto";
 import "qrouton/v1/repositories.proto";
 import "qrouton/v1/status.proto";
 import "qrouton/v1/terminals.proto";
+import "qrouton/v1/updates.proto";
 import "qrouton/v1/windows.proto";
 
 option go_package = "github.com/kieranajp/qrouton/internal/api/gen/qrouton/v1;qroutonv1";
@@ -71,6 +72,7 @@ message Event {
     DashboardStatus dashboard = 16;
     CapabilityRequest capability_request = 17;
     TerminalControl terminal_control = 22;
+    UpdateState update = 23;
   }
 }
 

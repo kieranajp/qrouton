@@ -36,20 +36,24 @@ jobs:
           go-version-file: go.mod
           cache: false
       - uses: actions/cache@v4
+        id: go-mod-cache
         with:
           path: ~/go/pkg/mod
-          key: go-mod-${{ runner.os }}-${{ hashFiles('go.sum') }}
-          restore-keys: go-mod-${{ runner.os }}-
+          key: go-mod-v2-${{ runner.os }}-${{ hashFiles('go.sum') }}
+          restore-keys: go-mod-v2-${{ runner.os }}-
+      - if: steps.go-mod-cache.outputs.cache-hit != 'true'
+        run: go mod download
       - uses: actions/cache@v4
         with:
           path: ~/.cache/go-build
-          key: go-build-lint-${{ runner.os }}-${{ hashFiles('go.sum', 'Makefile') }}
+          key: go-build-lint-${{ runner.os }}-${{ hashFiles('go.mod', 'go.sum', 'Makefile') }}
           restore-keys: go-build-lint-${{ runner.os }}-
       - uses: actions/setup-node@v4
         with:
           node-version: 22
           cache: npm
           cache-dependency-path: internal/desktop/frontend/package-lock.json
+      - run: ./build/release/test-publish.sh
       - run: make proto-check comment-check front
       - run: cd internal/desktop/frontend && npm run check && npm run test:unit
       - run: |
@@ -67,6 +71,19 @@ jobs:
         with:
           go-version-file: go.mod
           cache: false
+      - uses: actions/cache@v4
+        id: go-mod-cache
+        with:
+          path: ~/go/pkg/mod
+          key: go-mod-v2-${{ runner.os }}-${{ hashFiles('go.sum') }}
+          restore-keys: go-mod-v2-${{ runner.os }}-
+      - if: steps.go-mod-cache.outputs.cache-hit != 'true'
+        run: go mod download
+      - uses: actions/cache/restore@v4
+        with:
+          path: ~/.cache/go-build
+          key: go-build-lint-${{ runner.os }}-${{ hashFiles('go.mod', 'go.sum', 'Makefile') }}
+          restore-keys: go-build-lint-${{ runner.os }}-
       - uses: actions/setup-node@v4
         with:
           node-version: 22
@@ -90,6 +107,8 @@ jobs:
   go:
     if: github.event_name != 'workflow_dispatch'
     runs-on: ubuntu-24.04
+    env:
+      GORACE: atexit_sleep_ms=0
     steps:
       - uses: actions/checkout@v7
         with:
@@ -99,17 +118,18 @@ jobs:
           go-version-file: go.mod
           cache: false
       - uses: actions/cache@v4
+        id: go-mod-cache
         with:
           path: ~/go/pkg/mod
-          key: go-mod-${{ runner.os }}-${{ hashFiles('go.sum') }}
-          restore-keys: go-mod-${{ runner.os }}-
+          key: go-mod-v2-${{ runner.os }}-${{ hashFiles('go.sum') }}
+          restore-keys: go-mod-v2-${{ runner.os }}-
+      - if: steps.go-mod-cache.outputs.cache-hit != 'true'
+        run: go mod download
       - uses: actions/cache@v4
         with:
           path: ~/.cache/go-build
-          key: go-build-test-${{ runner.os }}-${{ hashFiles('go.sum') }}-${{ hashFiles('**/*.go') }}
-          restore-keys: |
-            go-build-test-${{ runner.os }}-${{ hashFiles('go.sum') }}-
-            go-build-test-${{ runner.os }}-
+          key: go-build-test-${{ runner.os }}-${{ hashFiles('go.mod', 'go.sum') }}
+          restore-keys: go-build-test-${{ runner.os }}-
       - uses: actions/setup-node@v4
         with:
           node-version: 22
@@ -130,7 +150,7 @@ jobs:
             cargo-probe-${{ runner.os }}-${{ hashFiles('probe/Cargo.lock') }}-
             cargo-probe-${{ runner.os }}-
       - run: make front
-      - run: go test -race ./... && go vet ./... && go build -o qrouton .
+      - run: ./build/test-race.sh && go vet ./... && go build -o qrouton .
       - run: make probe-check
 
   gpui:
@@ -153,10 +173,8 @@ jobs:
       - uses: ./.github/actions/setup-linux
         with:
           wails: 'false'
-          extra-packages: >-
-            protobuf-compiler libprotobuf-dev fonts-dejavu-core libfontconfig1-dev
-            libxcb1-dev
-            libxkbcommon-dev libxkbcommon-x11-dev libwayland-dev libvulkan-dev
+          gpui: 'true'
+          extra-packages: openssh-server fonts-dejavu-core
       - run: rustup show active-toolchain
         working-directory: desktop
       - uses: actions/cache@v4
@@ -181,17 +199,18 @@ jobs:
           go-version-file: go.mod
           cache: false
       - uses: actions/cache@v4
+        id: go-mod-cache
         with:
           path: ~/go/pkg/mod
-          key: go-mod-${{ runner.os }}-${{ hashFiles('go.sum') }}
-          restore-keys: go-mod-${{ runner.os }}-
+          key: go-mod-v2-${{ runner.os }}-${{ hashFiles('go.sum') }}
+          restore-keys: go-mod-v2-${{ runner.os }}-
+      - if: steps.go-mod-cache.outputs.cache-hit != 'true'
+        run: go mod download
       - uses: actions/cache@v4
         with:
           path: ~/.cache/go-build
-          key: go-build-headless-${{ runner.os }}-${{ hashFiles('go.sum') }}-${{ hashFiles('**/*.go') }}
-          restore-keys: |
-            go-build-headless-${{ runner.os }}-${{ hashFiles('go.sum') }}-
-            go-build-headless-${{ runner.os }}-
+          key: go-build-headless-${{ runner.os }}-${{ hashFiles('go.mod', 'go.sum') }}
+          restore-keys: go-build-headless-${{ runner.os }}-
       - uses: actions/setup-node@v4
         with:
           node-version: 22
@@ -199,7 +218,7 @@ jobs:
           cache-dependency-path: internal/desktop/frontend/package-lock.json
       - run: make headless-check VERSION=0.0.0
       - run: go vet -tags headless .
-      - run: sudo apt-get update && sudo apt-get install --yes --no-install-recommends openssh-server
+      - run: sudo apt-get update -qq && sudo apt-get install -y --no-install-recommends -o Dpkg::Options::="--force-unsafe-io" openssh-server
       - run: go test -tags headless -run 'TestHeadless|TestPossess|TestStop|TestConnect' .
 
   # The script makes an account of its own and refuses to run anywhere but here.
@@ -216,26 +235,24 @@ jobs:
           go-version-file: go.mod
           cache: false
       - uses: actions/cache@v4
+        id: go-mod-cache
         with:
           path: ~/go/pkg/mod
-          key: go-mod-${{ runner.os }}-${{ hashFiles('go.sum') }}
-          restore-keys: go-mod-${{ runner.os }}-
+          key: go-mod-v2-${{ runner.os }}-${{ hashFiles('go.sum') }}
+          restore-keys: go-mod-v2-${{ runner.os }}-
+      - if: steps.go-mod-cache.outputs.cache-hit != 'true'
+        run: go mod download
       - uses: actions/cache@v4
         with:
           path: ~/.cache/go-build
-          key: go-build-headless-${{ runner.os }}-${{ hashFiles('go.sum') }}-${{ hashFiles('**/*.go') }}
-          restore-keys: |
-            go-build-headless-${{ runner.os }}-${{ hashFiles('go.sum') }}-
-            go-build-headless-${{ runner.os }}-
+          key: go-build-headless-${{ runner.os }}-${{ hashFiles('go.mod', 'go.sum') }}
+          restore-keys: go-build-headless-${{ runner.os }}-
       - uses: actions/setup-node@v4
         with:
           node-version: 22
           cache: npm
           cache-dependency-path: internal/desktop/frontend/package-lock.json
-      - uses: ./.github/actions/setup-linux
-        with:
-          wails: 'false'
-          extra-packages: zsh fish
+      - run: sudo apt-get update -qq && sudo apt-get install -y --no-install-recommends -o Dpkg::Options::="--force-unsafe-io" zsh fish
       - run: make internal/share/assets/share.js
       - run: ./build/linux/verify-service.sh
 
@@ -247,28 +264,41 @@ jobs:
         with:
           ref: ${{ inputs.build_ref || github.sha }}
           persist-credentials: false
+          fetch-depth: 2
+      # A release build of GPUI is slow, so pull requests that cannot change it skip it.
+      - name: Decide whether to package GPUI
+        id: gpui
+        run: |
+          if [ "$GITHUB_EVENT_NAME" != pull_request ] ||
+            ! git diff --quiet HEAD^1 HEAD -- desktop rpc-rs proto build .github; then
+            echo package=true >> "$GITHUB_OUTPUT"
+          fi
       - uses: actions/setup-go@v7
         with:
           go-version-file: go.mod
           cache: false
       - uses: actions/cache@v4
+        id: go-mod-cache
         with:
           path: ~/go/pkg/mod
-          key: go-mod-${{ runner.os }}-${{ hashFiles('go.sum') }}
-          restore-keys: go-mod-${{ runner.os }}-
+          key: go-mod-v2-${{ runner.os }}-${{ hashFiles('go.sum') }}
+          restore-keys: go-mod-v2-${{ runner.os }}-
+      - if: steps.go-mod-cache.outputs.cache-hit != 'true'
+        run: go mod download
       - uses: actions/cache@v4
         with:
           path: ~/.cache/go-build
-          key: go-build-deb-${{ runner.os }}-${{ hashFiles('go.sum') }}-${{ hashFiles('**/*.go') }}
-          restore-keys: |
-            go-build-deb-${{ runner.os }}-${{ hashFiles('go.sum') }}-
-            go-build-deb-${{ runner.os }}-
+          key: go-build-deb-${{ runner.os }}-${{ hashFiles('go.mod', 'go.sum') }}
+          restore-keys: go-build-deb-${{ runner.os }}-
       - uses: actions/setup-node@v4
         with:
           node-version: 22
           cache: npm
           cache-dependency-path: internal/desktop/frontend/package-lock.json
       - uses: ./.github/actions/setup-linux
+        with:
+          packaging: 'true'
+          gpui: ${{ steps.gpui.outputs.package || 'false' }}
       - run: make deb-check VERSION=0.0.0
       - name: Upload verified Debian package
         if: github.event_name == 'workflow_dispatch'
@@ -280,14 +310,62 @@ jobs:
             dist/checksums-linux-amd64.txt
           if-no-files-found: error
           retention-days: 14
+      - name: Install cargo-about
+        if: steps.gpui.outputs.package
+        run: |
+          curl -fsSL --retry 3 -o "$RUNNER_TEMP/about.tar.gz" \
+            https://github.com/EmbarkStudios/cargo-about/releases/download/0.9.3/cargo-about-0.9.3-x86_64-unknown-linux-musl.tar.gz
+          echo "3ad1e94ea1e63d69d1961f4fb15ccbbe9575d906111f96d2cb4dce6df48f71b4  $RUNNER_TEMP/about.tar.gz" | sha256sum -c -
+          sudo tar -xzf "$RUNNER_TEMP/about.tar.gz" -C /usr/local/bin --strip-components=1 --wildcards '*/cargo-about'
+          rustup show active-toolchain
+        working-directory: desktop
+      # A manual run keeps its package, so it takes no build output from another run.
+      - uses: actions/cache@v4
+        if: steps.gpui.outputs.package
+        with:
+          path: |
+            ~/.cargo/registry/index/
+            ~/.cargo/registry/cache/
+            ${{ github.event_name != 'workflow_dispatch' && 'desktop/target/' || '' }}
+          key: cargo-deb-${{ runner.os }}-${{ hashFiles('desktop/rust-toolchain.toml', 'desktop/Cargo.lock', 'desktop/Cargo.toml') }}
+      # Numbered above every release, so that installing it over one is an upgrade.
+      - if: steps.gpui.outputs.package
+        run: make deb-check VERSION=0.99.0 WITH_GPUI=1
+      - name: Open windows from the package and upgrade to it
+        if: steps.gpui.outputs.package
+        run: ./build/linux/verify-desktop.sh dist/qrouton_0.99.0_amd64.deb
+      - name: Upload window screenshots
+        if: ${{ !cancelled() && steps.gpui.outputs.package }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: qrouton-gpui-windows-${{ steps.source.outputs.commit }}
+          path: dist/*.png
+          retention-days: 14
+      - name: Upload verified Debian package with GPUI
+        if: github.event_name == 'workflow_dispatch'
+        uses: actions/upload-artifact@v4
+        with:
+          name: qrouton-gpui-ubuntu-24.04-amd64-${{ steps.source.outputs.commit }}
+          path: dist/qrouton_0.99.0_amd64.deb
+          if-no-files-found: error
+          retention-days: 14
 
   macos:
-    if: github.event_name != 'workflow_dispatch'
     runs-on: macos-26
+    timeout-minutes: 90
     steps:
       - uses: actions/checkout@v7
+        id: source
         with:
+          ref: ${{ inputs.build_ref || github.sha }}
           persist-credentials: false
+      - name: Prepare for the GPUI build
+        if: github.event_name == 'workflow_dispatch'
+        working-directory: desktop
+        run: |
+          xcrun metal --version || { echo '::error::Xcode has no Metal tools, so GPUI cannot build its shaders'; exit 1; }
+          brew install protobuf
+          rustup target add aarch64-apple-darwin x86_64-apple-darwin
       - uses: actions/setup-go@v7
         with:
           go-version-file: go.mod
@@ -298,19 +376,16 @@ jobs:
           cache-dependency-path: internal/desktop/frontend/package-lock.json
       - run: make front
       - run: go test ./...
-      - run: make app
-      - name: Verify minimum macOS
+      - if: github.event_name != 'workflow_dispatch'
+        run: make app-check
+      - if: github.event_name == 'workflow_dispatch'
+        run: make app-check archive VERSION=0.20.0 WITH_GPUI=1
+      - name: Load both halves of GPUI
+        if: github.event_name == 'workflow_dispatch'
         run: |
-          minimum=$(make -pn help | sed -n 's/^MACOSX_DEPLOYMENT_TARGET = //p')
-          test -n "$minimum"
-          app=dist/qrouton.app/Contents
-          plist=$(/usr/libexec/PlistBuddy -c 'Print :LSMinimumSystemVersion' "$app/Info.plist")
-          echo "Info.plist: $plist, expected $minimum"
-          test "$plist" = "$minimum"
           for arch in arm64 x86_64; do
-            minos=$(xcrun vtool -arch "$arch" -show-build "$app/MacOS/qrouton" | awk '$1 == "minos" { print $2 }')
-            echo "$arch: $minos, expected $minimum"
-            test "$minos" = "$minimum"
+            arch "-$arch" dist/qrouton.app/Contents/MacOS/qrouton-gpui --font-licenses > "$RUNNER_TEMP/licences"
+            grep -c 'SIL OPEN FONT LICENSE' "$RUNNER_TEMP/licences"
           done
       - name: Check release can set the cask minimum
         run: |
@@ -319,3 +394,11 @@ jobs:
           make cask-minimum CASK="$cask"
           ruby -c "$cask"
           grep -x '  depends_on macos: :tahoe' "$cask"
+      - name: Upload verified macOS app
+        if: github.event_name == 'workflow_dispatch'
+        uses: actions/upload-artifact@v4
+        with:
+          name: qrouton-gpui-macos-universal-${{ steps.source.outputs.commit }}
+          path: dist/qrouton-0.20.0-macos-universal.zip
+          if-no-files-found: error
+          retention-days: 14

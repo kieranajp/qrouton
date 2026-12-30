@@ -3,6 +3,7 @@ package shellenv
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"log"
@@ -96,9 +97,15 @@ func (a *account) leftSockets(t *testing.T) []string {
 
 func hurry(t *testing.T, limit time.Duration) {
 	t.Helper()
-	previous := attemptWait
+	prevAttempt, prevDelivery := attemptWait, deliveryWait
 	attemptWait = limit
-	t.Cleanup(func() { attemptWait = previous })
+	if deliveryWait > limit/4 {
+		deliveryWait = limit / 4
+	}
+	t.Cleanup(func() {
+		attemptWait = prevAttempt
+		deliveryWait = prevDelivery
+	})
 }
 
 // Catches an environment spoilt by what startup files print, one without what
@@ -148,8 +155,19 @@ func TestTheShellStartsFromSystemdsEnvironment(t *testing.T) {
 	}
 	a := newAccount(t, `eval "$answer"`)
 	t.Setenv("QR_STALE", "from the daemon")
-	a.write(t, "systemctl", fmt.Sprintf(`[ "$*" = '--user show-environment --output=json' ] || exit 1
-echo '{"SSH_AUTH_SOCK":"/run/agent","QR_HELPER":"%s","INVOCATION_ID":"x"}'`, filepath.Join(a.sockets, "s")))
+	systemdEnv := map[string]string{
+		"SSH_AUTH_SOCK": "/run/agent",
+		"QR_HELPER":     filepath.Join(a.sockets, "s"),
+		"INVOCATION_ID": "x",
+	}
+	if gorace := os.Getenv("GORACE"); gorace != "" {
+		systemdEnv["GORACE"] = gorace
+	}
+	envJSON, err := json.Marshal(systemdEnv)
+	if err != nil {
+		t.Fatal(err)
+	}
+	a.write(t, "systemctl", fmt.Sprintf("[ \"$*\" = '--user show-environment --output=json' ] || exit 1\ncat <<'EOF'\n%s\nEOF", envJSON))
 	t.Setenv(service.FakeSystemctlEnvVar, filepath.Join(a.dir, "systemctl"))
 	env, err := a.resolve(t)
 	if err != nil {
@@ -176,7 +194,7 @@ func TestEachWayOfRunningTheShellIsTried(t *testing.T) {
 		"interactive files that hang": {startup: `[ "$1" = -i ] && sleep 60; eval "$answer"`, asked: []string{"-i -l -c", "-l -c"}, says: "deadline"},
 	} {
 		t.Run(name, func(t *testing.T) {
-			hurry(t, 2*time.Second)
+			hurry(t, 400*time.Millisecond)
 			a := newAccount(t, tc.startup)
 			env, err := a.resolve(t)
 			if (err != nil) != tc.fails {
@@ -208,7 +226,7 @@ func TestAHungShellIsEndedWithItsChildren(t *testing.T) {
 	if _, err := os.Stat(processes); err != nil {
 		t.Skip("no list of processes here")
 	}
-	hurry(t, time.Second)
+	hurry(t, 400*time.Millisecond)
 	a := newAccount(t, "")
 	pids := filepath.Join(a.dir, "pids")
 	a.write(t, "shell", fmt.Sprintf("set -m\necho $$ >> %[1]q\nsleep 60 &\necho $! >> %[1]q\nwait", pids))
@@ -253,9 +271,9 @@ func TestNothingAShellLeavesBehindOutlivesItsAnswer(t *testing.T) {
 
 // Catches a slow account database using up the time of the way that would work.
 func TestASlowSearchLeavesTimeForEachWay(t *testing.T) {
-	hurry(t, time.Second)
+	hurry(t, 700*time.Millisecond)
 	a := newAccount(t, `[ "$1" = -i ] && sleep 60; eval "$answer"`)
-	a.write(t, getentName, fmt.Sprintf("sleep 1; echo 'me:x:%d:1::/:%s'", os.Getuid(), filepath.Join(a.dir, "shell")))
+	a.write(t, getentName, fmt.Sprintf("sleep 0.7; echo 'me:x:%d:1::/:%s'", os.Getuid(), filepath.Join(a.dir, "shell")))
 	began := time.Now()
 	if _, err := a.resolve(t); err != nil || time.Since(began) > 3*time.Second {
 		t.Fatalf("resolving = %v after %v", err, time.Since(began))

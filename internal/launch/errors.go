@@ -46,6 +46,13 @@ var (
 	// control socket, so there is no window and the reason is in its log.
 	ErrWorkbenchExited = errors.New("workbench exited before it opened")
 
+	// ErrWorkbenchNotRun means the system would not run the program at all, as with
+	// one built for another machine.
+	ErrWorkbenchNotRun = errors.New("workbench could not be run")
+
+	// ErrCannotDraw means a window has no driver, font or display to draw with.
+	ErrCannotDraw = errors.New("the window cannot be drawn")
+
 	ErrWorkbenchNotReady = errors.New("workbench did not open in time")
 
 	// Errors resolving a path an agent asked qrouton to open. All of them mean

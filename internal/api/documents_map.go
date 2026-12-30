@@ -21,6 +21,9 @@ func document(d core.Document) *qroutonv1.Document {
 		CurrentIndex:  int32(d.CurrentIndex),
 		Revision:      uint32(d.Revision),
 		Focus:         uint32(d.Focus),
+		Fields:        d.Fields,
+		Problems:      d.Problems,
+		BySection:     d.BySection,
 	}
 	if d.Kind != "" {
 		out.Kind = &d.Kind

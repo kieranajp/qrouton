@@ -42,11 +42,13 @@ const (
 	// CapabilityWindow is Focused, Raise and SessionShown: a window a human watches.
 	CapabilityWindow Capability = "window"
 	CapabilityChime  Capability = "chime"
+	// CapabilityUpdates is a window that shows UpdateState.
+	CapabilityUpdates Capability = "updates"
 )
 
 // Capabilities is every capability a client may advertise.
 var Capabilities = []Capability{CapabilityReveal, CapabilityOpenText, CapabilityCopyImage, CapabilityCopyFile,
-	CapabilityChooseDirectory, CapabilityWindow, CapabilityChime}
+	CapabilityChooseDirectory, CapabilityWindow, CapabilityChime, CapabilityUpdates}
 
 // Unsupported is the refusal of a call no client can make.
 func (c Capability) Unsupported() error {

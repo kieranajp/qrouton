@@ -350,7 +350,9 @@ impl Workbench {
             .justify_center()
             .gap(units(MAIN_GAP))
             .when(wide, |d| d.px(units(pad)).justify_start())
-            .when(!separate, |d| d.children(self.frame_buttons(true, cx)))
+            .when(!separate, |d| {
+                d.children(self.frame_buttons(crate::commands::Layer::Workbench, true, cx))
+            })
             .when(native && wide, |d| {
                 d.pl(units(self.frame.left_width(self.view.scale())))
             })
@@ -405,6 +407,10 @@ impl Workbench {
                     .mb(units(5.))
                     .child(list)
                     .child(self.drag_tracker(cx)),
+            )
+            .children(
+                self.update_control(wide, cx)
+                    .map(|key| column().px(units(pad)).pb(units(8.)).flex_none().child(key)),
             )
             .child(column().px(units(pad)).flex_none().child(self.bind(
                 Control::icon(

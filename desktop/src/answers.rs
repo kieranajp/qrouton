@@ -90,6 +90,8 @@ pub struct Answers {
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) struct Finding {
     pub key: String,
+    /// The number the document gives it.
+    pub id: String,
     pub title: String,
     pub answer: Answer,
 }
@@ -99,7 +101,7 @@ impl Finding {
         decision(&self.answer.choice)
     }
     pub fn copy(&self) -> String {
-        let mut text = format!("{} — {}", self.key, self.title);
+        let mut text = format!("{} — {}", self.id, self.title);
         for line in [self.decision(), &self.answer.note] {
             if !line.is_empty() {
                 text.push('\n');
@@ -144,6 +146,29 @@ impl Notice {
             Self::Todo(tasks(a))
         } else {
             Self::Document(doc.hash.clone())
+        }
+    }
+}
+
+#[cfg(test)]
+impl Answers {
+    /// With one answer that nobody has saved.
+    pub(crate) fn unsaved() -> Self {
+        let draft = Draft {
+            title: String::new(),
+            answer: Answer::default(),
+            saved: Answer::default(),
+            context: String::new(),
+            hash: String::new(),
+            instance: String::new(),
+            option: None,
+            queued: None,
+            refused: None,
+            failed: Some(SAVE_FAILED),
+        };
+        Self {
+            drafts: [("Q1".into(), draft)].into(),
+            ..Default::default()
         }
     }
 }
@@ -317,6 +342,7 @@ impl Answers {
     fn remember(&mut self, a: &Artifact) {
         let now = Vec::from_iter(a.items.iter().map(|item| Finding {
             key: item.key.clone(),
+            id: item.id.clone(),
             title: item.title.clone(),
             answer: item.saved.clone(),
         }));
@@ -340,7 +366,7 @@ impl Answers {
         let renamed = |old: &Finding| {
             free.values()
                 .flatten()
-                .any(|item| item.key == old.key && item.answer == old.answer)
+                .any(|item| item.id == old.id && item.answer == old.answer)
         };
         for old in gone {
             if old.answer != Answer::default() && !renamed(old) {

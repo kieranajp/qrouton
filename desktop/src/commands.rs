@@ -7,8 +7,11 @@ use crate::{
     full_screen::Viewer,
     gallery::Op,
     input::{self, Key},
+    machine::{Machine, Reach},
+    machines::Leave,
     pane::{Drawn, Stamp},
     session::{Action, Choice, Mode, State, View, Zoom},
+    tabs::Decision,
     terminal::Target,
     text_input::{Input, Outcome},
     ui::{self, Control},
@@ -134,6 +137,8 @@ pub(crate) enum Popup {
     Link(Page, String, Option<String>),
     Image(Page, i32),
     App,
+    Host,
+    Update,
     Info(&'static str, String),
 }
 
@@ -143,6 +148,8 @@ pub(crate) enum Layer {
     Menu,
     Switcher,
     Form,
+    /// The card over a remote window that has lost its host.
+    Lost,
     Confirm,
 }
 
@@ -154,6 +161,8 @@ pub(crate) enum Copied {
     Document(String),
     Link(String),
     Value(bool),
+    Possess,
+    Update,
 }
 
 #[derive(Clone, PartialEq)]
@@ -176,6 +185,15 @@ pub(crate) enum Intent {
     Retry,
     Desktop(Shortcut),
     AppMenu,
+    HostMenu,
+    UseHere,
+    Machines,
+    StopSwap,
+    Lost(crate::machines::Press),
+    CopyPossess,
+    Update,
+    CopyUpdate,
+    ReleasePage,
     DismissInfo,
     Documents,
 
@@ -214,7 +232,12 @@ impl Intent {
     fn opens_menu(&self) -> bool {
         matches!(
             self,
-            Self::AppMenu | Self::MoreTabs | Self::Identity | Self::Documents
+            Self::AppMenu
+                | Self::HostMenu
+                | Self::MoreTabs
+                | Self::Identity
+                | Self::Documents
+                | Self::Update
         )
     }
 }
@@ -320,6 +343,8 @@ impl Workbench {
             Layer::Form
         } else if self.popup.is_some() {
             Layer::Menu
+        } else if self.lost_card() {
+            Layer::Lost
         } else if self.editor.switcher().is_some() {
             Layer::Switcher
         } else {
@@ -344,6 +369,10 @@ impl Workbench {
         if self.switching.is_some() && layer != Layer::Confirm || self.layer() != layer {
             return control.inert();
         }
+        if self.lost() && !self.enabled(&intent, cx) {
+            // Dimming every key would flash on a brief drop.
+            return control.inert();
+        }
         if !self.enabled(&intent, cx) || layer == Layer::Menu && !self.available(&intent, cx) {
             return control.disabled();
         }
@@ -357,6 +386,8 @@ impl Workbench {
         };
         let control = if let Some(child) = child {
             control.menu_focus(&child.focus)
+        } else if layer == Layer::Menu && control.is_key() {
+            control.menu_focus(&self.menu_focus)
         } else if layer == Layer::Menu {
             let kind = match &intent {
                 Intent::Submenu(kind) => Some(kind.clone()),
@@ -520,6 +551,7 @@ impl Workbench {
             Shortcut::Switch if self.layer() == Layer::Switcher => {
                 self.editor.switcher().is_some_and(|model| model.failing())
             }
+            Shortcut::Settings if self.layer() == Layer::Lost => true,
             _ => self.layer() == Layer::Workbench,
         }
     }
@@ -563,7 +595,12 @@ impl Workbench {
             Confirm if matches!(self.confirm.as_ref().map(|d|&d.action),Some(crate::tabs::Decision::Session(r)) if !r.ready()) => {
                 false
             }
-            Desktop(Shortcut::Settings | Shortcut::NewSession) => {
+            Desktop(Shortcut::Settings) => {
+                self.view.mode == Mode::Normal
+                    && (matches!(self.view.status, State::Connected)
+                        || self.swapping.news.idle.is_some())
+            }
+            Desktop(Shortcut::NewSession) => {
                 self.view.mode == Mode::Normal && matches!(self.view.status, State::Connected)
             }
             Retry => matches!(self.view.status, State::Error(_)),
@@ -572,7 +609,13 @@ impl Workbench {
             Desktop(Shortcut::Maximize) => self.frame.controls.maximize,
             Desktop(Shortcut::Scale(_)) => matches!(self.view.status, State::Connected),
             Desktop(_) | AppMenu | DismissInfo | Keep | Confirm => true,
+            UseHere | Machines | StopSwap | Lost(_) | CopyPossess => true,
             _ if !matches!(self.view.status, State::Connected) => false,
+            RevealWorkspace | Session(_, crate::session_menu::Operation::ShowFiles)
+                if self.view.machine.here().is_none() =>
+            {
+                false
+            }
             Gallery(stamp, op) => self.gallery_enabled(*stamp, *op, cx),
             Slides(stamp, op) => self.slides_enabled(*stamp, *op, cx),
             Documents => self.document_count() > 0,
@@ -688,6 +731,10 @@ impl Workbench {
                 self.shows_page(page, cx)
                     && (url.starts_with("https://") || url.starts_with("http://"))
             }
+            Update | CopyUpdate => view.update_command().is_some(),
+            ReleasePage => view
+                .release()
+                .is_some_and(|r| r.url.starts_with("https://")),
             Find(id) => self.visible_document(id),
             Compare(id) | Copy(id) => {
                 matches!(&self.popup, Some(Popup::Header {id:target,..}) if target == id)
@@ -993,18 +1040,20 @@ impl Workbench {
         }
         if let Some(dialog) = &self.confirm {
             if matches!(intent, Intent::Keep) {
-                self.confirm = None;
+                self.drop_confirm(cx);
             } else if matches!(intent, Intent::Confirm) && dialog.valid(self, cx) {
-                use crate::tabs::Decision;
                 match self.confirm.take().unwrap().action {
                     Decision::Session(req) => self.apply_session(req, cx),
                     Decision::Stop { id, .. } => self.dispatch(Action::Close(id), cx),
                     Decision::Send { id, target, .. } => {
                         self.submit(&id, crate::session::Review::Send(target), cx)
                     }
-                    Decision::Discard { .. } if !self.settings_can_close(cx) => (),
-                    Decision::Discard { quit: true } => cx.quit(),
-                    Decision::Discard { quit: false } => window.remove_window(),
+                    Decision::Discard {
+                        leave: Leave::Swap(id),
+                    } => self.agree_to_lose(id, window, cx),
+                    Decision::Discard { .. } if !self.settings_can_close(None, cx) => (),
+                    Decision::Discard { leave: Leave::Quit } => cx.quit(),
+                    Decision::Discard { .. } => window.remove_window(),
                 }
             }
             cx.notify();
@@ -1035,6 +1084,11 @@ impl Workbench {
             Switch => self.open_switcher(cx),
             Choose(slug) => self.choose(slug, cx),
             Retry => {
+                // Nothing in this pane could show a question.
+                let _ = self
+                    .commands
+                    .link
+                    .send(crate::link::Order::Try { ask: false });
                 self.commands
                     .choices
                     .send_replace(Choice::next(&mut self.view, None));
@@ -1043,7 +1097,7 @@ impl Workbench {
             Desktop(command) => {
                 self.popup = None;
                 match command {
-                    Shortcut::Settings => self.open_settings(window, cx),
+                    Shortcut::Settings => self.open_settings(false, window, cx),
                     Shortcut::NewSession => self.new_session(String::new(), cx),
                     Shortcut::Scale(zoom) => self.dispatch(Action::Zoom(zoom), cx),
                     Shortcut::FullScreen if window.window_controls().fullscreen => {
@@ -1061,6 +1115,40 @@ impl Workbench {
                 }
             }
             AppMenu => self.popup = Some(Popup::App),
+            HostMenu => self.popup = Some(Popup::Host),
+            UseHere => {
+                self.popup = None;
+                self.change_machine(Machine::default(), false, window, cx);
+            }
+            Machines => {
+                self.popup = None;
+                self.open_settings(true, window, cx);
+            }
+            StopSwap => {
+                if let Some(attempt) = self.swapping.unseen() {
+                    self.end_swap(attempt.swap.id, cx);
+                }
+            }
+            Lost(press) => self.press_lost(press, cx),
+            CopyPossess => self.copy_with_feedback(
+                crate::strings::machines::POSSESS.into(),
+                Copied::Possess,
+                cx,
+            ),
+            Update => self.popup = Some(Popup::Update),
+            CopyUpdate => {
+                if let Some(command) = self.view.update_command() {
+                    self.copy_with_feedback(command.to_owned(), Copied::Update, cx);
+                }
+            }
+            ReleasePage => {
+                if self.popup.is_some() {
+                    self.close_popup(window, cx);
+                }
+                if let Some(release) = self.view.release() {
+                    cx.open_url(&release.url);
+                }
+            }
             Documents => {
                 self.open_list(
                     Popup::Docs(None),
@@ -1101,7 +1189,11 @@ impl Workbench {
             ),
             OpenLink(_, url) => {
                 self.close_popup(window, cx);
-                cx.open_url(&url);
+                match self.view.machine.reach(&url) {
+                    Reach::Anywhere => cx.open_url(&url),
+                    Reach::There(port) => self.copy_forward(port, cx),
+                    Reach::Unreadable => (),
+                }
             }
             Edit(at, cmd) => self.edit(&at, cmd, cx),
             Select(id) => {
@@ -1516,6 +1608,9 @@ impl Workbench {
 
     pub(crate) fn key(&mut self, e: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
         if self.presenting_key(e, window, cx) {
+            return;
+        }
+        if self.lost_key(e, window, cx) {
             return;
         }
         if self.confirm.is_none() && self.form_open() {

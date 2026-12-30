@@ -13,6 +13,7 @@ import (
 	"runtime"
 	"strconv"
 	"strings"
+	"sync"
 	"syscall"
 	"testing"
 	"time"
@@ -27,6 +28,41 @@ import (
 )
 
 const farHost = "forge"
+
+type cachedKeyPair struct {
+	host, hostPub, user, userPub string
+}
+
+var throwawayKeys = sync.OnceValues(func() (cachedKeyPair, error) {
+	dir, err := os.MkdirTemp("", "qrouton-ssh-keys-*")
+	if err != nil {
+		return cachedKeyPair{}, err
+	}
+	defer os.RemoveAll(dir)
+	gen := func(name string) (string, string, error) {
+		path := filepath.Join(dir, name)
+		if out, err := exec.Command("ssh-keygen", "-q", "-t", "ed25519", "-N", "", "-C", "throwaway", "-f", path).CombinedOutput(); err != nil {
+			return "", "", fmt.Errorf("ssh-keygen %s: %w, %s", name, err, out)
+		}
+		priv, err := os.ReadFile(path)
+		if err != nil {
+			return "", "", err
+		}
+		pub, err := os.ReadFile(path + ".pub")
+		if err != nil {
+			return "", "", err
+		}
+		return string(priv), string(pub), nil
+	}
+	var kp cachedKeyPair
+	if kp.host, kp.hostPub, err = gen("host"); err != nil {
+		return cachedKeyPair{}, err
+	}
+	if kp.user, kp.userPub, err = gen("user"); err != nil {
+		return cachedKeyPair{}, err
+	}
+	return kp, nil
+})
 
 // far is a second machine behind the real ssh: an install of its own, reached
 // through sshd -i with throwaway keys and no listener.
@@ -50,8 +86,14 @@ func newFar(t *testing.T) *far {
 		_ = os.Unsetenv(name)
 	}
 	f.save(t, &config.Config{Root: f.root, Welcomed: true, Launch: map[string][]string{"codex": {f.script(t, "echoes", `n=0; while read -r line; do n=$((n+1)); echo "heard $line $n"; done`)}}})
-	f.keygen(t, "host", "")
-	f.keygen(t, "user", "")
+	keys, err := throwawayKeys()
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.write(t, "host", keys.host, 0o600)
+	f.write(t, "host.pub", keys.hostPub, 0o600)
+	f.write(t, "user", keys.user, 0o600)
+	f.write(t, "user.pub", keys.userPub, 0o600)
 	f.copyFile(t, "user.pub", "authorized", "")
 	f.copyFile(t, "host.pub", "known", farHost+" ")
 
@@ -66,6 +108,9 @@ func newFar(t *testing.T) *far {
 	far := []string{"HOME=" + f.path("home"), "SHELL=/bin/sh", runMainEnvVar + "=1", socketRootEnvVar + "=" + f.sockets}
 	for _, name := range []string{"XDG_CONFIG_HOME", "XDG_CACHE_HOME"} {
 		far = append(far, name+"="+os.Getenv(name))
+	}
+	if gorace := os.Getenv("GORACE"); gorace != "" {
+		far = append(far, fmt.Sprintf("%q", "GORACE="+gorace))
 	}
 	f.write(t, "sshd_config", "HostKey "+f.path("host")+"\nAuthorizedKeysFile "+f.path("authorized")+
 		"\nLogLevel DEBUG\nUsePAM no\nStrictModes no\nPidFile none\nPermitUserRC no\nPrintMotd no\nPasswordAuthentication no\nKbdInteractiveAuthentication no\nSetEnv "+strings.Join(far, " ")+"\n", 0o600)
@@ -632,6 +677,7 @@ func TestSharedIgnoresTheUsersConnectionAndConfig(t *testing.T) {
 // Catches lost keepalives, which leave every window waiting on a dead link.
 func TestSharedRelayEndsWhenTheHostFreezes(t *testing.T) {
 	needsSession(t)
+	t.Cleanup(remote.SetKeepaliveForTest(1, 2))
 	f := newFar(t)
 	f.start(t)
 	shared := f.share(t)
