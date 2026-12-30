@@ -1,5 +1,32 @@
 use super::*;
-use crate::artifacts::Kind;
+use crate::{artifacts::Kind, ui::KeySize};
+
+/// A standard key with its crust, the tallest thing in the last row.
+const NAVIGATION: f32 = CONTROL_HEIGHT + KEY_DEPTH;
+
+pub(super) fn footer(
+    compact: bool,
+    rows: Vec<gpui::AnyElement>,
+    last: impl IntoElement + Styled,
+) -> Div {
+    let (left, right, top, bottom, gap) = if compact {
+        (10., 10., 10., 10., 14.)
+    } else {
+        let top = if rows.is_empty() { 12. } else { 14. };
+        (READING_MARGIN, 20., top, 11., 15.)
+    };
+    column()
+        .flex_none()
+        .pl(units(left))
+        .pr(units(right))
+        .pt(units(top))
+        .pb(units(bottom))
+        .gap(units(gap))
+        .bg(rgb(FOOTER))
+        .children(rows)
+        .child(last.min_h(units(NAVIGATION)))
+}
+
 #[derive(Default)]
 pub(super) struct Pager {
     scroll: gpui::ScrollHandle,
@@ -19,81 +46,30 @@ impl DocumentPane {
         if !r.review.plain && r.structured().is_none() && edits.is_none() {
             return None;
         }
-        let mut footer = column()
-            .flex_none()
-            .pl(units(if compact { 10. } else { READING_MARGIN }))
-            .pr(units(if compact { 10. } else { 20. }))
-            .py(units(10.))
-            .gap(units(14.))
-            .bg(rgb(SHELL));
+        let mut rows = Vec::new();
+        // The larger sizes would wrap these rows in a narrow pane.
+        let narrow = compact || self.inputs.width < 560.;
+        let note = if narrow { small } else { secondary };
         let group = || row().flex_wrap().gap(units(KEY_GAP)).min_w_0();
-        let key = |name: &'static str, label: &'static str, button: Button, op: Op| {
-            let button = Control::button(name, label, button).size(if compact {
-                ui::KeySize::Small
-            } else {
-                ui::KeySize::Standard
-            });
-            self.document_control(id, button, op)
+        let standard = if narrow {
+            KeySize::Small
+        } else {
+            KeySize::Standard
         };
-        if let Some((k, draft)) = edits.and_then(|e| e.conflicts(&self.shown.instance, d, a))
-            && !edits.unwrap().pending()
-            && !(r.review.list
-                && r.structured() == Some(Kind::Spec)
-                && a.item(k).is_none_or(|i| i.title != draft.title))
-        {
-            let item = a.item(k);
-            let mut buttons = group()
-                .child(key(
-                    "copy-draft",
-                    strings::COPY_DRAFT,
-                    Button::Neutral,
-                    Op::CopyDraft(k.clone()),
-                ))
-                .child(key(
-                    "discard-draft",
-                    strings::DISCARD_DRAFT,
-                    Button::Neutral,
-                    Op::Discard(k.clone()),
-                ));
-            if let Some(i) = item
-                && draft.compatible(i)
-            {
-                buttons = buttons.child(key(
-                    "reapply",
-                    strings::REAPPLY,
-                    Button::Neutral,
-                    Op::Reapply(k.clone()),
-                ));
-            }
-            let reason = if item.is_some() {
-                strings::DOCUMENT_CHANGED
-            } else {
-                strings::ITEM_REMOVED
-            };
-            let mut notice = ui::notice("review-conflict")
-                .p_2()
-                .gap_1()
-                .child(
-                    small()
-                        .font_weight(FontWeight::BOLD)
-                        .text_color(rgb(BRIGHT))
-                        .truncate()
-                        .child(format!("{reason} Your draft for {}", draft.title)),
-                )
-                .child(div().truncate().child(draft.copy().replace('\n', " · ")));
-            if let Some(i) = item {
-                notice = notice.child(
-                    small()
-                        .child(format!(
-                            "Now · {}   {} {}",
-                            i.title, i.saved.choice, i.saved.note
-                        ))
-                        .truncate(),
-                );
-            }
-            return Some(footer.child(notice.child(buttons)));
-        }
-        let kind = kind?;
+        let large = if compact {
+            KeySize::Small
+        } else {
+            KeySize::Large
+        };
+        let sized = |name: &'static str, label: &'static str, button, size, op| {
+            self.document_control(id, Control::button(name, label, button).size(size), op)
+        };
+        let key = |name, label, button, op| sized(name, label, button, standard, op);
+        let alone = |name, label, button, op| sized(name, label, button, large, op);
+        rows.extend(self.conflict_notice(id, note, key));
+        let Some(kind) = kind else {
+            return (!rows.is_empty()).then(|| footer(compact, rows, div()));
+        };
         let index = r.review.index;
         let structured = r.structured().is_some();
         let mut nav = group();
@@ -114,7 +90,7 @@ impl DocumentPane {
                     progress = progress
                         .child(div().size(units(8.)).border_1().border_color(rgb(QUIET)))
                         .child(
-                            small()
+                            note()
                                 .text_color(rgb(TEXT))
                                 .child(format!("First unmet · Phase {label}")),
                         )
@@ -127,7 +103,7 @@ impl DocumentPane {
                                     format!("Go to phase {label}"),
                                     Button::Neutral,
                                 )
-                                .size(ui::KeySize::Small),
+                                .size(standard),
                                 Op::At(n),
                             ),
                         )
@@ -138,9 +114,13 @@ impl DocumentPane {
                         ));
                 } else {
                     progress =
-                        progress.child(small().text_color(rgb(GREEN)).child("All phases met"));
+                        progress.child(note().text_color(rgb(GREEN)).child("All phases met"));
                 }
-                footer = footer.child(progress);
+                rows.push(
+                    progress
+                        .when(!compact, |el| el.min_h(units(NAVIGATION)).mb(units(2.)))
+                        .into_any_element(),
+                );
             }
             if matches!(kind, Kind::Spec | Kind::Todo | Kind::Audit) {
                 let n = a.items.iter().filter(|i| i.answered()).count();
@@ -172,7 +152,7 @@ impl DocumentPane {
                 }
                 if kind != Kind::Spec {
                     tally = Some(
-                        small()
+                        note()
                             .id("review-progress")
                             .role(gpui::Role::Status)
                             .aria_label(count_text.clone())
@@ -188,19 +168,16 @@ impl DocumentPane {
                             })
                         })
                 {
-                    footer = footer.child(self.review_fields(id));
+                    rows.push(self.review_fields(id).into_any_element());
                 }
                 if count > 0 {
                     let mut actions = group();
-                    if edits.is_some_and(|e| {
-                        e.retryable() && e.conflicts(&self.shown.instance, d, a).is_none()
-                    }) && !(kind == Kind::Spec
-                        && !r.review.list
-                        && r.item()
-                            .is_some_and(|q| edits.unwrap().drafts.contains_key(&q.key)))
-                    {
-                        actions = actions.child(key(
-                            "save-review",
+                    let shown = r.on_screen().map(|item| item.key.as_str());
+                    let failed =
+                        edits.is_some_and(|e| e.failed_beside(&self.shown.instance, d, a, shown));
+                    if failed {
+                        actions = actions.child(alone(
+                            "save-others",
                             if kind == Kind::Spec {
                                 strings::TRY_AGAIN
                             } else {
@@ -211,8 +188,8 @@ impl DocumentPane {
                         ));
                     }
                     if detail {
-                        if edits.is_some_and(|e| e.retryable()) {
-                            footer = footer.child(actions);
+                        if failed {
+                            rows.push(actions.into_any_element());
                         }
                     } else {
                         let accepted = if kind == Kind::Audit {
@@ -224,14 +201,15 @@ impl DocumentPane {
                                 .collect::<Vec<_>>();
                             if !keys.is_empty() {
                                 let preview = format!("Accepted: {}", keys.join(", "));
-                                footer = footer.child(
-                                    small()
+                                rows.push(
+                                    note()
                                         .id("accepted-findings")
                                         .role(Role::Status)
                                         .aria_label(preview.clone())
                                         .max_h(units(44.))
                                         .overflow_y_scroll()
-                                        .child(preview),
+                                        .child(preview)
+                                        .into_any_element(),
                                 );
                             }
                             keys.len()
@@ -263,20 +241,22 @@ impl DocumentPane {
                             ),
                             Ok(_) => String::from("Not sent"),
                         };
-                        actions = actions.child(key(
+                        actions = actions.child(alone(
                             "send-review",
                             send,
                             Button::Primary,
                             Op::Send(target.ok().cloned()),
                         ));
-                        footer = footer.child(
-                            actions.child(
-                                small()
-                                    .id("review-outcome")
-                                    .role(gpui::Role::Status)
-                                    .aria_label(message.clone())
-                                    .child(message),
-                            ),
+                        rows.push(
+                            actions
+                                .child(
+                                    note()
+                                        .id("review-outcome")
+                                        .role(gpui::Role::Status)
+                                        .aria_label(message.clone())
+                                        .child(message),
+                                )
+                                .into_any_element(),
                         );
                     }
                 }
@@ -297,12 +277,15 @@ impl DocumentPane {
                     .iter()
                     .position(|q| q.key == *question && q.title == *title)
             {
-                footer = footer.child(key(
-                    "back-question",
-                    "Back to question",
-                    Button::Neutral,
-                    Op::At(n),
-                ));
+                rows.push(
+                    key(
+                        "back-question",
+                        "Back to question",
+                        Button::Neutral,
+                        Op::At(n),
+                    )
+                    .into_any_element(),
+                );
             }
             let layout = (
                 position,
@@ -376,13 +359,13 @@ impl DocumentPane {
                 );
             }
             if own_row {
-                footer = footer.child(markers);
+                rows.push(markers.into_any_element());
             } else {
                 controls = controls.child(markers);
             }
             controls = controls.child(switch).child(div().flex_1());
             let mut arrows = row().flex_none().child(
-                small()
+                note()
                     .mr(units(6.))
                     .child(format!("{} of {count}", position + 1)),
             );
@@ -395,21 +378,21 @@ impl DocumentPane {
                 } else {
                     (position + 1 < count).then_some(position + 1)
                 };
-                let button = Control::icon(name, name, icon, None);
+                let button = Control::icon(name, name, icon, None).size(standard);
                 arrows = arrows.child(if let Some(p) = target {
                     self.document_control(id, button, if p == 0 { Op::List } else { Op::At(p - 1) })
                 } else {
                     button.disabled()
                 });
             }
-            return Some(footer.child(controls.child(arrows)));
+            return Some(footer(compact, rows, controls.child(arrows)));
         }
-        let mut page = if kind == Kind::Research {
+        let page = if kind == Kind::Research {
             nav.child(div().flex_1()).child(switch)
         } else {
             nav.child(switch).child(div().flex_1())
         };
-        page = page.children(tally);
+        let mut steps = row().gap(units(KEY_GAP)).flex_none().children(tally);
         let count = a.items.len();
         if structured && count > 1 && !r.review.list && kind == Kind::Audit {
             for (prev, icon, name) in [
@@ -421,13 +404,97 @@ impl DocumentPane {
                 } else {
                     (index + 1) % count
                 };
-                page = page.child(self.document_control(
+                steps = steps.child(self.document_control(
                     id,
-                    Control::icon(name, name, icon, None),
+                    Control::icon(name, name, icon, None).size(standard),
                     Op::At(pos),
                 ));
             }
         }
-        Some(footer.child(page))
+        Some(footer(compact, rows, page.child(steps)))
+    }
+
+    /// Keeps a draft in reach when its item changed or went. A note still being typed moves here.
+    fn conflict_notice(
+        &self,
+        id: &str,
+        note: fn() -> Div,
+        key: impl Fn(&'static str, &'static str, Button, Op) -> ui::Action,
+    ) -> Option<gpui::AnyElement> {
+        let r = &self.workspace.readers[id];
+        let (a, d) = (&r.source.artifact, &r.source.doc);
+        let edits = self.scope().edits?;
+        let typing = self.editing(id).and_then(|e| e.note.as_deref());
+        let shown = r.on_screen().map(|item| item.key.as_str());
+        let (k, draft) = edits.conflict(&self.shown.instance, d, a, [typing, shown])?;
+        let item = a.item(k);
+        let field = self.editing_note(id, k);
+        let listed = r.review.list
+            && r.structured() == Some(Kind::Spec)
+            && item.is_none_or(|i| i.title != draft.title);
+        if field.is_none() && (listed || edits.saving(k)) {
+            return None;
+        }
+        let mut buttons = row()
+            .flex_wrap()
+            .gap(units(KEY_GAP))
+            .child(key(
+                "copy-draft",
+                strings::COPY_DRAFT,
+                Button::Neutral,
+                Op::CopyDraft(k.clone()),
+            ))
+            .child(key(
+                "discard-draft",
+                strings::DISCARD_DRAFT,
+                Button::Neutral,
+                Op::Discard(k.clone()),
+            ));
+        if item.is_some_and(|i| draft.compatible(i)) {
+            buttons = buttons.child(key(
+                "reapply",
+                strings::REAPPLY,
+                Button::Neutral,
+                Op::Reapply(k.clone()),
+            ));
+        }
+        let reason = if item.is_none() && a.kind == Some(Kind::Todo) {
+            strings::TASK_GONE
+        } else if item.is_none() {
+            strings::ITEM_REMOVED
+        } else if draft.elsewhere(&self.shown.instance) {
+            strings::DOCUMENT_CHANGED
+        } else {
+            strings::ITEM_CHANGED
+        };
+        let mut notice = ui::notice("review-conflict").p_2().gap_1().child(
+            note()
+                .font_weight(FontWeight::BOLD)
+                .text_color(rgb(BRIGHT))
+                .truncate()
+                .child(format!("{reason} Your draft for {}", draft.title)),
+        );
+        notice = if let Some(editing) = field {
+            notice
+                .gap_2()
+                .children(draft.chosen().map(|choice| {
+                    let choice = super::controls::choice_name(a.kind, choice);
+                    note().child(format!("You chose {choice}"))
+                }))
+                .child(row().child(self.field(editing, "Note", None)))
+        } else {
+            notice.child(div().truncate().child(draft.copy().replace('\n', " · ")))
+        };
+        if let Some(i) = item {
+            notice = notice.child(
+                note()
+                    .child(format!(
+                        "Now · {}   {} {}",
+                        i.title, i.saved.choice, i.saved.note
+                    ))
+                    .truncate(),
+            );
+        }
+        Some(notice.child(buttons).into_any_element())
     }
 }

@@ -10,7 +10,7 @@ pub(super) enum Page {
     Machines,
     Stickers,
 }
-const PAGES: [Page; 6] = [
+pub(super) const PAGES: [Page; 6] = [
     Page::General,
     Page::Agents,
     Page::Connections,
@@ -36,7 +36,7 @@ impl Page {
 pub(super) fn group(label: &'static str) -> Div {
     column()
         .flex_none()
-        .child(heading(Metrics(16., 22.)).mb(units(4.)).child(label))
+        .child(tight(heading(Metrics(16., 22.))).mb(units(4.)).child(label))
 }
 pub(super) fn section() -> Div {
     column().flex_none().gap(units(28.))
@@ -376,7 +376,7 @@ impl Render for Settings {
                 .child(div().flex_1())
                 .children(self.config_key(true, cx));
         } else {
-            header = header.child(title().flex_1().child(self.page.label()))
+            header = header.child(tight(title()).flex_1().child(self.page.label()))
         }
         if self.message == strings::SAVED && !dirty && width >= 400. {
             header = header.child(code(strings::SAVED))
@@ -489,6 +489,7 @@ impl Render for Settings {
                             .track(&self.keep)
                             .on_activate(cx.listener(|this, _, w, cx| this.keep_editing(w, cx)))
                     },
+                    self.scale,
                 ));
         }
         interface(row())

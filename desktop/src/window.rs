@@ -13,7 +13,7 @@ use crate::{
     strings,
     terminal::Target,
     theme::*,
-    ui::{self, Button, Control},
+    ui::{self, Button, Control, Tip as _},
 };
 use gpui::{
     Animation, AnimationExt, Bounds, ClipboardItem, Context, CursorStyle, Div, EntityInputHandler,
@@ -26,6 +26,7 @@ use tokio::sync::watch;
 mod away;
 mod layout;
 mod lost;
+use crate::forms::Behind;
 pub(crate) use layout::Divider;
 use layout::{COMPARISON, DIVIDER, Preferences, Viewport, WORK_RIGHT};
 
@@ -37,6 +38,18 @@ pub(crate) enum Keyboard {
     Gallery,
     Slides,
     Document(String),
+    /// A document left the screen while someone was writing in it. Keys go nowhere until they
+    /// choose where to type.
+    Interrupted,
+}
+
+/// The note that was open when a new view arrived.
+struct OpenNote {
+    source: std::rc::Rc<document::Source>,
+    drafted: bool,
+    conflicted: bool,
+    /// The new version is the one this window saved.
+    own: bool,
 }
 
 impl Keyboard {
@@ -67,6 +80,7 @@ pub struct DrawCounts {
 pub struct Workbench {
     pub(crate) draws: Draws,
     pub(crate) assembly: crate::assembly::Assembly,
+    pub(crate) form_origin: Option<crate::forms::Origin>,
     pub(crate) dash: crate::dashboard::Motion,
     pub(crate) setup: Option<gpui::Entity<crate::setup::Setup>>,
     pub(crate) settings: Option<gpui::WindowHandle<crate::settings::Settings>>,
@@ -82,6 +96,7 @@ pub struct Workbench {
     pub(crate) focus: FocusHandle,
     pub(crate) navigating: bool,
     pub(crate) held_control: Option<String>,
+    pub(crate) held_key: crate::held::HeldKey,
     pub(crate) grids: Grids,
     pub(crate) composition: Composition,
     pub(crate) discarded_preedit: bool,
@@ -95,6 +110,8 @@ pub struct Workbench {
     pub(crate) gallery: gpui::Entity<Gallery>,
     pub(crate) slides: gpui::Entity<crate::slides::Slides>,
     pub(crate) keyboard: Keyboard,
+    /// The document has the keyboard because of a note, so losing it must not reach a terminal.
+    pub(crate) writing: bool,
     /// The document kept beside whichever one is selected.
     pub(crate) companion: Option<String>,
     wide: bool,
@@ -122,6 +139,11 @@ pub struct Workbench {
     pub(crate) menu_point: Option<Point<Pixels>>,
     pub(crate) overview: gpui::Entity<Panel>,
     pub(crate) strip: crate::tabs::Strip,
+    pub(crate) chimes: crate::capabilities::Chimes,
+    #[cfg(test)]
+    pub(crate) sounds: Vec<crate::capabilities::Sound>,
+    #[cfg(test)]
+    pub(crate) asked: Vec<(String, crate::session_menu::Operation)>,
     pub(crate) swapping: crate::machines::Swapping,
     pub(crate) lost: lost::Lost,
 }
@@ -156,6 +178,7 @@ impl Workbench {
                     if this
                         .update_in(cx, |this, window, cx| {
                             this.receive(next, cx);
+                            this.sound_chimes(window);
                             if this.view.epoch == epoch {
                                 this.desktop_event(payload, window, cx);
                             }
@@ -180,11 +203,20 @@ impl Workbench {
             cx.notify();
         })
         .detach();
-        cx.on_focus_lost(window, |this, window, cx| this.focus.focus(window, cx))
-            .detach();
+        cx.on_focus_lost(window, |this, window, cx| {
+            this.focus.focus(window, cx);
+            this.navigating = false;
+            // GPUI schedules no frame here, and ignores a notify made while it draws.
+            let workbench = cx.entity_id();
+            cx.defer(move |cx| cx.notify(workbench));
+        })
+        .detach();
         cx.observe_window_activation(window, |this, window, cx| {
             if !window.is_window_active() {
                 this.panes.end();
+                this.held_key.forget();
+                this.rail
+                    .update(cx, |rail, cx| rail.cancel_drag(window, cx));
             }
             if !window.is_window_active() && !this.field_blocked() {
                 this.blur_note(cx);
@@ -196,10 +228,14 @@ impl Workbench {
             .detach();
         focus.focus(window, cx);
         let view = updates.borrow_and_update().clone();
-        cx.spawn(async move |this, cx| {
+        cx.spawn_in(window, async move |this, cx| {
             while updates.changed().await.is_ok() {
                 let next = updates.borrow_and_update().clone();
-                if this.update(cx, |this, cx| this.receive(next, cx)).is_err() {
+                let received = this.update_in(cx, |this, window, cx| {
+                    this.receive(next, cx);
+                    this.sound_chimes(window);
+                });
+                if received.is_err() {
                     break;
                 }
             }
@@ -232,6 +268,7 @@ impl Workbench {
             #[cfg(target_os = "macos")]
             last_rem: px(0.),
             assembly: Default::default(),
+            form_origin: None,
             dash: Default::default(),
             setup: None,
             settings: None,
@@ -246,6 +283,7 @@ impl Workbench {
             focus,
             navigating: false,
             held_control: None,
+            held_key: Default::default(),
             grids: Default::default(),
             composition: Composition::default(),
             discarded_preedit: false,
@@ -259,6 +297,7 @@ impl Workbench {
             gallery,
             slides,
             keyboard: Default::default(),
+            writing: false,
             companion: None,
             wide: false,
             full_screen: Default::default(),
@@ -285,6 +324,11 @@ impl Workbench {
             menu_point: None,
             overview,
             strip: Default::default(),
+            chimes: Default::default(),
+            #[cfg(test)]
+            sounds: Vec::new(),
+            #[cfg(test)]
+            asked: Vec::new(),
             swapping: Default::default(),
             lost: Default::default(),
         };
@@ -335,6 +379,9 @@ impl Workbench {
             Arc::make_mut(&mut next).panes = self.view.panes.clone();
         }
         let switched = self.view.chrome.slug != next.chrome.slug;
+        if switched && let Some(origin) = &mut self.form_origin {
+            origin.control = None;
+        }
         if switched && connected {
             let old = &self.view.chrome.slug;
             if !old.is_empty() {
@@ -398,29 +445,9 @@ impl Workbench {
             self.reader
                 .update(cx, |pane, _| pane.workspace.cancel_advance());
         }
-        if let Editor::Note { document, key, .. } = &self.editor
-            && let Some(old) = self.view.documents.get(document)
-            && (reset
-                || changed
-                || next.instance != self.view.instance
-                || next.documents.get(document).is_none_or(|d| {
-                    d.source != old.source
-                        || (d.hash != old.hash
-                            && !self
-                                .edits(old)
-                                .is_some_and(|e| e.matches_save(&next.instance, d)))
-                }))
-        {
-            if let Some(edits) = self
-                .answers
-                .get_mut(&(self.view.chrome.slug.clone(), old.source.clone()))
-                && edits.drafts.contains_key(key)
-                && !edits.pending()
-            {
-                Arc::make_mut(edits).failed();
-            }
-            self.replace_editor(Editor::Closed, cx);
-        }
+        let writing = self.writing && self.keyboard.document().is_some();
+        self.interrupt_note(&next, reset || changed, cx);
+        let note = self.open_note(&next, cx);
         if let Some(Popup::Header { id, .. }) = &self.popup
             && (changed
                 || self.view.selection != next.selection
@@ -453,7 +480,115 @@ impl Workbench {
             pane.sync(&self.view, self.provider(), &self.links, cx)
         });
         self.last = Some(latest);
-        self.reconcile_session(reset, connected, changed, focus_changed, cx);
+        self.reconcile_session(reset, connected, changed, focus_changed, note, cx);
+        if writing && self.keyboard == Keyboard::None {
+            self.keyboard = Keyboard::Interrupted;
+        }
+    }
+
+    /// Closes an open note whose document is leaving the screen, and keeps its text as a draft.
+    fn interrupt_note(&mut self, next: &View, leaving: bool, cx: &mut Context<Self>) {
+        let Editor::Note { document, key, .. } = &self.editor else {
+            return;
+        };
+        let Some(old) = self.view.documents.get(document) else {
+            return;
+        };
+        let same = |d: &Arc<qrouton_rpc::v1::Document>| d.source == old.source;
+        if !leaving
+            && next.instance == self.view.instance
+            && next.documents.get(document).is_some_and(same)
+        {
+            return;
+        }
+        if let Some(edits) = self
+            .answers
+            .get_mut(&(self.view.chrome.slug.clone(), old.source.clone()))
+            && edits.drafts.contains_key(key)
+        {
+            Arc::make_mut(edits).abandon(key);
+        }
+        self.replace_editor(Editor::Closed, cx);
+    }
+
+    fn open_note(&self, next: &View, cx: &gpui::App) -> Option<OpenNote> {
+        let Editor::Note { document, key, .. } = &self.editor else {
+            return None;
+        };
+        let source = self.reader.read(cx).workspace.source(document)?;
+        let edits = self.edits(&source.doc);
+        Some(OpenNote {
+            drafted: edits.is_some_and(|e| e.drafts.contains_key(key)),
+            conflicted: edits.is_some_and(|e| {
+                e.conflicted(&self.view.instance, &source.doc, &source.artifact, key)
+            }),
+            own: next
+                .documents
+                .get(document)
+                .is_some_and(|d| edits.is_some_and(|e| e.matches_save(&next.instance, d))),
+            source,
+        })
+    }
+
+    /// Keeps an open note in place while its own item is unchanged. If the item changed or went,
+    /// what was typed stays open as a conflict, and a note nobody typed in closes.
+    fn keep_note(&mut self, before: OpenNote, cx: &mut Context<Self>) {
+        let Editor::Note {
+            document,
+            key,
+            typed,
+            ..
+        } = &self.editor
+        else {
+            return;
+        };
+        let workspace = &self.reader.read(cx).workspace;
+        let Some(source) = workspace.source(document) else {
+            return self.replace_editor(Editor::Closed, cx);
+        };
+        let now = source.artifact.items.iter().position(|i| i.key == *key);
+        let item = now.map(|n| &source.artifact.items[n]);
+        let conflicted = self.edits(&source.doc).is_some_and(|edits| {
+            edits.conflicted(&self.view.instance, &source.doc, &source.artifact, key)
+        });
+        let unchanged = if before.drafted || before.own {
+            !conflicted && item.is_some()
+        } else {
+            source.doc.hash == before.source.doc.hash
+                || item
+                    .zip(before.source.artifact.item(key))
+                    .is_some_and(|(new, old)| new.same(old))
+        };
+        if unchanged {
+            if !workspace.note_visible(document, key) {
+                let (document, key, n) = (document.clone(), key.clone(), now.unwrap());
+                let shown = self.reader.update(cx, |pane, cx| {
+                    pane.change(cx, |ws| ws.turn(&document, n));
+                    pane.workspace.note_visible(&document, &key)
+                });
+                if !shown {
+                    self.dismiss(cx);
+                }
+            }
+        } else if conflicted && *typed {
+            if !before.conflicted
+                && let Some(field) = self.editor.field_mut()
+                && field.composing()
+            {
+                field.cancel_composition();
+                self.discarded_preedit = true;
+            }
+        } else {
+            self.replace_editor(Editor::Closed, cx);
+        }
+    }
+
+    /// Lets keys reach the terminal again after a note was interrupted.
+    pub(crate) fn resume_typing(&mut self) {
+        self.writing = false;
+        if self.keyboard == Keyboard::Interrupted {
+            self.keyboard = Keyboard::None;
+        }
     }
     fn reconcile_session(
         &mut self,
@@ -461,6 +596,7 @@ impl Workbench {
         connected: bool,
         changed: bool,
         focus_changed: bool,
+        note: Option<OpenNote>,
         cx: &mut Context<Self>,
     ) {
         if let Some(target) = self.composition.target.as_mut() {
@@ -487,10 +623,17 @@ impl Workbench {
             self.forward = None;
             self.switching = None;
         } else if connected && let Some(pending) = self.switching.take() {
-            self.dismiss(cx);
-            if let Some(ChoiceResult::Rejected(reason)) = &self.view.choice {
-                let name = self.session_name(&pending.slug);
-                self.warning = Some(format!("Couldn’t open {name}. {reason}"));
+            match (&self.view.choice, &mut self.editor) {
+                (Some(ChoiceResult::Rejected(reason)), Editor::Switcher { model, .. }) => {
+                    model.fail(pending.slug, reason.clone());
+                }
+                (Some(ChoiceResult::Rejected(reason)), _) => {
+                    let name = self.session_name(&pending.slug);
+                    let warning = format!("Couldn’t open {name}. {reason}");
+                    self.dismiss(cx);
+                    self.warning = Some(warning);
+                }
+                _ => self.dismiss(cx),
             }
         }
         if self
@@ -527,11 +670,8 @@ impl Workbench {
             pane.sync(&self.view, self.companion.as_deref(), &self.links, cx)
         });
         self.sync_answers(cx);
-        if let Editor::Note { document, key, .. } = &self.editor
-            && (self.view.selected_tab() != Some(document)
-                || !self.reader.read(cx).workspace.note_visible(document, key))
-        {
-            self.dismiss(cx);
+        if let Some(note) = note {
+            self.keep_note(note, cx);
         }
         self.watch_loss(cx);
         self.start_setup(cx);
@@ -582,10 +722,13 @@ impl Workbench {
             .update(cx, |gallery, cx| gallery.accept(inputs, drawing, cx));
         self.push_slides(drawing, cx);
         let editing = match &self.editor {
-            Editor::Find { field, document } => Some((field, document, false)),
+            Editor::Find { field, document } => Some((field, document, None)),
             Editor::Note {
-                field, document, ..
-            } => Some((field, document, true)),
+                field,
+                document,
+                key,
+                ..
+            } => Some((field, document, Some(key.clone()))),
             Editor::Closed | Editor::Switcher { .. } => None,
         };
         let selected = self.view.selected_tab();
@@ -617,7 +760,7 @@ impl Workbench {
             controls: self.controls(self.overview.read(cx).sink()),
             width: self.work_width(),
             copied: self.copied.as_ref().map(|(copied, _)| copied.clone()),
-            on_screen: !self.showing_form()
+            on_screen: !self.touring(cx)
                 && matches!(self.view.status, State::Connected)
                 && !self.view.chrome.slug.is_empty()
                 && self.view.selected_kind() == "overview",
@@ -710,12 +853,15 @@ impl Workbench {
             self.dismiss(cx);
         }
     }
-    pub(crate) fn form_open(&self) -> bool {
-        self.setup.is_some()
-            || self.assembly.visible() && matches!(self.view.status, State::Connected)
-    }
-    pub(crate) fn showing_form(&self) -> bool {
-        self.form_open() && self.confirm.is_none()
+    pub(crate) fn form_space(&self) -> crate::forms::Space {
+        let viewport = self.viewport();
+        let left = self.panes.layout(viewport).rail;
+        crate::forms::Space {
+            width: self.width,
+            height: self.height,
+            left,
+            right: left + viewport.room(left),
+        }
     }
     pub(crate) fn field_blocked(&self) -> bool {
         self.form_open()
@@ -764,11 +910,13 @@ impl Workbench {
     }
     pub(crate) fn choose(&mut self, slug: String, cx: &mut Context<Self>) {
         self.warning = None;
+        self.resume_typing();
         if self.view.chrome.slug == slug {
             self.dismiss(cx);
             return;
         }
         if let Editor::Switcher { model, .. } = &mut self.editor {
+            model.retry();
             model.highlight(&slug, &self.view.chrome.sessions);
         } else {
             self.dismiss(cx);
@@ -791,7 +939,7 @@ impl Workbench {
             .choices
             .send_replace(Choice::next(&mut self.view, Some(slug)));
     }
-    fn session_name<'a>(&'a self, slug: &'a str) -> &'a str {
+    pub(crate) fn session_name<'a>(&'a self, slug: &'a str) -> &'a str {
         if slug.is_empty() {
             return strings::DASHBOARD;
         }
@@ -868,6 +1016,10 @@ impl Workbench {
             comparison: self.comparison_requested(),
         }
     }
+    #[cfg(test)]
+    pub(crate) fn collapse_rail(&mut self) {
+        self.panes.collapse();
+    }
     pub(crate) fn wide_rail(&self) -> bool {
         self.panes.expanded_width(self.viewport()).is_some()
     }
@@ -921,6 +1073,7 @@ impl Workbench {
     pub(crate) fn activate(&mut self, target: Target, window: &mut Window, cx: &mut Context<Self>) {
         self.dismiss(cx);
         self.leave_document(cx);
+        self.resume_typing();
         self.keyboard = Keyboard::None;
         self.navigating = false;
         self.focus.focus(window, cx);
@@ -956,12 +1109,13 @@ impl Workbench {
             .map(|(_, row)| row.name.clone())
             .unwrap_or_else(|| c.slug.clone().into());
         let controls_width = if c.mode == "RPI" { 320. } else { 170. };
+        let open_ended = !matches!(c.mode.as_str(), "" | "RPI");
         let named = if self.view.machine.host().is_some() {
             190.
         } else {
             0.
         };
-        let inline = width >= controls_width + 330. + named;
+        let inline = !open_ended && width >= controls_width + 330. + named;
         let bar = row()
             .flex_none()
             .h(units(self.agent_header()))
@@ -1062,7 +1216,7 @@ impl Workbench {
                         .id(name)
                         .role(gpui::Role::Group)
                         .aria_label(label.clone())
-                        .tooltip(move |_, cx| cx.new(|_| ui::Tooltip(label.clone().into())).into())
+                        .tip(label)
                         .gap(units(8.))
                         .text_color(rgb(if live {
                             BRIGHT
@@ -1113,7 +1267,7 @@ impl Workbench {
                         },
                     )
                     .child(provider.clone())
-                    .tooltip(move |_, cx| cx.new(|_| ui::Tooltip(provider.clone().into())).into()),
+                    .tip(provider),
             );
         let (bar, second) = if inline {
             (bar.child(controls).children(machine).child(documents), None)
@@ -1280,6 +1434,8 @@ impl Render for Workbench {
             .overflow_hidden()
             .tab_group()
             .track_focus(&self.focus)
+            .capture_key_down(cx.listener(Self::hold_key))
+            .capture_key_up(cx.listener(|this, event, _, _| this.held_key.release(event)))
             .on_key_down(cx.listener(Self::key))
             .on_key_up(cx.listener(|this, event: &gpui::KeyUpEvent, _, _| {
                 if this.held_control.as_deref() == Some(&event.keystroke.key) {
@@ -1312,6 +1468,7 @@ impl Render for Workbench {
                         && !input.field.dragging
                         && !input.composing()
                         && !this.field_blocked()
+                        && !this.rail.read(cx).dragged()
                     {
                         let generation = this.editor_generation;
                         // A decision clicked in the same gesture includes the note.
@@ -1351,20 +1508,42 @@ impl Render for Workbench {
                 .child(layout::fill(&self.slides, window))
                 .children(self.modal(cx));
         }
-        if self.full_screen.shows(Viewer::Gallery) && !self.showing_form() {
+        self.hold_form(window, cx);
+        let form = if let Some(setup) = &self.setup {
+            Some(setup.clone().into_any_element())
+        } else if self.form_open() {
+            self.assembly.panel()
+        } else {
+            None
+        };
+        if self.touring(cx) {
             return root
-                .child(layout::fill(&self.gallery, window))
-                .children(self.lost_overlay(cx))
-                .children(self.modal(cx))
-                .children(self.popover(cx));
+                .children(form)
+                .children(self.frame.edges())
+                .children(self.modal(cx));
         }
-        if self.showing_form() {
-            let panel = if self.setup.is_some() {
-                self.setup_panel(window, cx)
-            } else {
-                self.assembly_overlay(window, cx)
-            };
-            return root.child(panel).children(self.frame.edges());
+        let covered = form.is_some();
+        let content = self.content(window, cx);
+        root.child(Behind {
+            content,
+            hidden: covered,
+        })
+        .children(form.map(|form| Behind {
+            content: div().id("form").absolute().inset_0().child(form),
+            hidden: self.confirm.is_some(),
+        }))
+        .when(covered, |root| root.children(self.frame.edges()))
+        .children(self.lost_overlay(cx))
+        .children(self.modal(cx))
+        .children(self.popover(cx))
+    }
+}
+impl Workbench {
+    /// The session, or whatever stands in for it, without the layers above.
+    fn content(&mut self, window: &mut Window, cx: &mut Context<Self>) -> gpui::Stateful<Div> {
+        let mut root = column().id("content").size_full();
+        if self.full_screen.shows(Viewer::Gallery) {
+            return root.child(layout::fill(&self.gallery, window));
         }
         let mut detail = column().flex_1().overflow_hidden();
         match &self.view.status {
@@ -1372,6 +1551,7 @@ impl Render for Workbench {
                 let text = strings::connecting(self.view.machine.host());
                 detail = detail.p_6().child(text)
             }
+            State::Restarting => detail = detail.p_6().child(strings::RESTARTING),
             State::Error(message) if !self.lost() => {
                 detail = detail
                     .p_6()
@@ -1452,18 +1632,22 @@ impl Render for Workbench {
         );
         if self.discarded_preedit {
             root = root.child(
-                small()
+                secondary()
                     .px_3()
                     .py_1()
                     .child("Composition cancelled. Press Escape to resume typing."),
             );
         }
-        if self.view.active.is_empty()
-            && !self.view.panes.is_empty()
+        let ended = |pane: &crate::terminal::Pane| {
+            pane.exit.is_some() && pane.target.id != self.view.chrome.terminal
+        };
+        if (self.view.active.is_empty() && !self.view.panes.is_empty()
+            || self.view.current().is_some_and(ended))
             && matches!(self.view.status, State::Connected)
         {
             root = root.child(
-                small()
+                secondary()
+                    .debug_selector(|| "input-paused".to_string())
                     .px_3()
                     .py_1()
                     .child("Input paused. Click a terminal to resume typing."),
@@ -1486,16 +1670,13 @@ impl Render for Workbench {
         if !self.composition.marked.is_empty() {
             root = root.child(div().px_3().child(self.composition.marked.clone()));
         }
-        root = root.children(self.swap_notice(cx));
-        root.children(self.frame.edges())
+        root.children(self.swap_notice(cx))
+            .children(self.frame.edges())
             .children(
                 self.reader
                     .read(cx)
                     .expanded_diagram(self.width, self.height),
             )
-            .children(self.lost_overlay(cx))
-            .children(self.modal(cx))
-            .children(self.popover(cx))
     }
 }
 impl EntityInputHandler for Workbench {

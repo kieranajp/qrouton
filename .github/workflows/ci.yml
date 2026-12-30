@@ -208,7 +208,6 @@ jobs:
           cache-dependency-path: internal/desktop/frontend/package-lock.json
       - uses: ./.github/actions/setup-linux
         with:
-          wails: 'false'
           gpui: 'true'
       - run: rustup show active-toolchain
         working-directory: desktop
@@ -220,6 +219,7 @@ jobs:
             desktop/target/
           key: cargo-gpui-${{ runner.os }}-${{ hashFiles('desktop/rust-toolchain.toml', 'desktop/Cargo.lock') }}
       - run: make gpui-check
+      - run: make gpui-crash-check
 
   # No setup-linux here, so nothing on the machine could satisfy a link to GTK.
   headless:

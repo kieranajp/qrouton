@@ -8,12 +8,12 @@ use crate::{
     machine::Here,
     session::{Mode, Rpc, State},
     theme::*,
-    ui::{Button, Control},
+    ui::{Button, Control, KeySize},
     window::Workbench,
 };
 use gpui::{
-    AnyElement, App, Context, Div, Entity, FocusHandle, KeyDownEvent, PathPromptOptions, Window,
-    div, prelude::*, rgb,
+    App, Context, Div, Entity, FocusHandle, KeyDownEvent, PathPromptOptions, Window, div,
+    prelude::*, rgb,
 };
 use qrouton_rpc::v1::{
     self, assembly_service_client::AssemblyServiceClient,
@@ -160,29 +160,17 @@ impl Workbench {
             return;
         }
         self.setup = Some(cx.new(|cx| Setup::new(rpc.clone(), v.epoch, welcome, cx)));
-    }
-    pub(crate) fn setup_panel(
-        &mut self,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) -> AnyElement {
-        let Some(setup) = self.setup.as_ref() else {
-            return div().into_any_element();
-        };
-        let focus = setup.read(cx).focus.clone();
-        if !focus.contains_focused(window, cx) {
-            focus.focus(window, cx)
-        }
-        setup.clone().into_any_element()
+        self.make_way_for_form();
     }
 }
 
 pub struct Setup {
     rpc: Rpc,
     epoch: u64,
-    focus: FocusHandle,
-    placement: Option<Entity<Placement>>,
-    page: usize,
+    pub(crate) focus: FocusHandle,
+    pub(crate) stage: crate::forms::Stage,
+    pub(crate) placement: Option<Entity<Placement>>,
+    pub(crate) page: usize,
     started: Option<Instant>,
     root: Entity<Input>,
     owners: Entity<Input>,
@@ -202,6 +190,7 @@ impl Setup {
             rpc,
             epoch,
             focus: cx.focus_handle(),
+            stage: Default::default(),
             placement,
             page: 0,
             started: Some(Instant::now()),
@@ -439,31 +428,35 @@ fn first_root(settings: &v1::SettingsView) -> String {
 
 impl Render for Setup {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        if let Some(placement) = &self.placement {
+            let panel = crate::ui::dialog(
+                column(),
+                "setup",
+                strings::MOVE_DOCUMENTS,
+                crate::ui::Edge::Crust,
+                scale(window),
+            )
+            .bg(rgb(RAISED))
+            .p(units(DIALOG_PAD))
+            .rounded(units(RADIUS))
+            .child(placement.clone());
+            return self
+                .stage
+                .cover(panel, 480., &self.focus, window, cx)
+                .on_key_down(cx.listener(Self::key))
+                .into_any_element();
+        }
         let narrow = window.viewport_size().width < pixels(window, 790.);
         let base = crate::ui::dialog(
             crate::ui::scrim().flex_col(),
             "setup",
-            if self.placement.is_some() {
-                strings::MOVE_DOCUMENTS
-            } else {
-                strings::WELCOME
-            },
+            strings::WELCOME,
+            crate::ui::Edge::Bare,
+            1.,
         )
         .track_focus(&self.focus)
         .items_center()
         .on_key_down(cx.listener(Self::key));
-        if let Some(placement) = &self.placement {
-            return base.child(
-                column()
-                    .bg(rgb(RAISED))
-                    .p(units(DIALOG_PAD))
-                    .rounded(units(RADIUS))
-                    .w(units(480.))
-                    .max_w_full()
-                    .max_h_full()
-                    .child(placement.clone()),
-            );
-        }
         let (head, body) = scene::PAGES[self.page];
         let marks = row().flex_1().children((0..scene::PAGES.len()).map(|i| {
             let style = if i == self.page { PRIMARY } else { STANDARD };
@@ -483,7 +476,7 @@ impl Render for Setup {
         } else {
             strings::NEXT
         };
-        let button = Control::button("setup-next", next, Button::Primary);
+        let button = Control::button("setup-next", next, Button::Primary).size(KeySize::Form);
         let footer = row()
             .flex_none()
             .py(units(18.))
@@ -491,6 +484,7 @@ impl Render for Setup {
             .when(self.page > 0, |d| {
                 d.child(
                     Control::button("setup-back", strings::BACK, Button::Neutral)
+                        .size(KeySize::Form)
                         .on_activate(cx.listener(|this, _, _, cx| this.advance(true, cx))),
                 )
             })
@@ -530,7 +524,7 @@ impl Render for Setup {
                                 .child(heading(Metrics(36., 40.)).child("qrouton")),
                         )
                     })
-                    .child(title().child(head))
+                    .child(tight(title()).child(head))
                     .child(PROSE.apply(div()).max_w(units(640.)).child(body))
                     .child(self.options(cx)),
             )
@@ -549,7 +543,30 @@ impl Render for Setup {
                 content.flex_row().child(details).child(stage)
             })
         }
-        base.child(panel)
+        base.child(panel).into_any_element()
+    }
+}
+
+#[cfg(test)]
+impl Setup {
+    pub(crate) fn sample(rpc: Rpc, page: usize, cx: &mut Context<Self>) -> Self {
+        let mut this = Self::new(rpc, 0, true, cx);
+        this.busy = false;
+        this.loaded = true;
+        this.page = page;
+        this.github = Some("harbour-dev".into());
+        this.owners
+            .update(cx, |field, cx| field.set("harbour".into(), cx));
+        this
+    }
+
+    pub(crate) fn sample_move(rpc: Rpc, cx: &mut Context<Self>) -> Self {
+        let this = Self::new(rpc, 0, false, cx);
+        this.placement
+            .as_ref()
+            .unwrap()
+            .update(cx, |placement, _| placement.sample());
+        this
     }
 }
 

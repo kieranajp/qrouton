@@ -4,7 +4,7 @@ use crate::ui;
 use crate::{
     picker::id,
     theme::*,
-    ui::{Action, Button, Control, KeySize},
+    ui::{Action, Button, Control, KeySize, Tip as _},
 };
 use gpui::{Animation, AnimationExt, Div, FontWeight, div, rgb};
 
@@ -21,20 +21,20 @@ fn symbol(
     Control::feature(key, label.clone()).content(|el| {
         el.px_0()
             .size(units(24.))
-            .tooltip(move |_, cx| cx.new(|_| ui::Tooltip(label.clone())).into())
+            .tip(label)
             .child(icon(shape, DIM).size(units(14.)))
     })
 }
 
-fn dropdown(key: impl Into<gpui::ElementId>, name: String, text: String, open: bool) -> Control {
+fn dropdown(key: impl Into<gpui::ElementId>, name: String, caption: Div, open: bool) -> Control {
     Control::feature(key, name.clone())
         .latched(open)
         .content(|el| {
             el.min_w_0()
                 .px_0()
                 .gap(units(3.))
-                .tooltip(move |_, cx| cx.new(|_| ui::Tooltip(name.clone().into())).into())
-                .child(small().truncate().child(text))
+                .tip(name)
+                .child(caption.truncate())
                 .child(icon(Icon::Down, DIM).size(units(13.)))
         })
 }
@@ -66,7 +66,7 @@ fn button(
 }
 
 fn title(text: &str) -> Div {
-    heading(Metrics(27., 32.)).child(text.to_owned())
+    tight(heading(Metrics(27., 32.))).child(text.to_owned())
 }
 
 type ControlAction = (Control, Box<dyn Fn(&mut Dialog, &mut Context<Dialog>)>);
@@ -411,7 +411,7 @@ impl Dialog {
             }
         }
         let back = self.agent_step && !self.finished && !self.uncertain;
-        let start = Control::button("assembly-next", action, Button::Primary);
+        let start = Control::button("assembly-next", action, Button::Primary).size(KeySize::Form);
         footer
             .child(div().flex_1())
             .child(bind(
@@ -421,6 +421,7 @@ impl Dialog {
                     if back { strings::BACK } else { strings::CANCEL },
                     Button::Neutral,
                 )
+                .size(KeySize::Form)
                 .track(&self.safe),
                 move |d, cx| {
                     if back {
@@ -442,7 +443,13 @@ impl Dialog {
 
 impl Render for Dialog {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let reveal = self.busy.is_none() && self.focus.is_some();
+        if let Some(handle) = window.focused(cx)
+            && handle != self.frame
+            && self.frame.contains(&handle, window)
+        {
+            self.resting = Some(handle);
+        }
+        let reveal = self.busy.is_none() && self.focus.is_some() && !self.stage.covered;
         if reveal && let Some(handle) = self.focus.take() {
             handle.focus(window, cx);
             self.reveal_field(window, cx);
@@ -450,13 +457,18 @@ impl Render for Dialog {
         self.menu_focus.clear();
         let shelf =
             self.busy.is_none() && !self.ask_for_summary && !self.finished && !self.uncertain;
-        let narrow = window.viewport_size().width < pixels(window, 790.);
+        let narrow = self.stage.space.narrow();
+        // Short waits keep the form's size, so it does not shrink and grow again.
+        let roomy = !self.ask_for_summary
+            && !self.finished
+            && !self.uncertain
+            && self.busy != Some(Busy::Working);
         let mut main = crate::ui::raised_panel()
             .w(units(544.))
             .max_w_full()
             .flex_1();
         if self.busy == Some(Busy::Working) {
-            main = main.child(self.working(cx));
+            main = main.child(self.working(window, cx));
         } else if let Some(busy) = self.busy {
             main = main.child(div().p(units(40.)).child(match busy {
                 Busy::Loading => strings::LOADING,
@@ -512,31 +524,34 @@ impl Render for Dialog {
             }
             main = main.child(self.footer(cx));
         }
-        let wide = shelf && !narrow;
-        crate::ui::scrim().items_center().p(units(12.)).child(
-            crate::ui::dialog(row(), "assembly", self.label())
-                .gap_0()
-                .items_stretch()
-                .rounded(units(DIALOG_RADIUS))
-                .shadow_lg()
-                .when(narrow && shelf, |el| el.size_full())
-                .when(!narrow || !shelf, |el| {
-                    el.w(units(if wide { 940. } else { 560. })).h(units(
-                        if self.busy == Some(Busy::Working) {
-                            360.
-                        } else {
-                            540.
-                        },
-                    ))
-                })
-                .max_w_full()
-                .max_h_full()
-                .p(units(8.))
-                .bg(rgb(CHROME))
-                .child(main)
-                .when(wide, |el| {
-                    el.child(self.shelf(cx).w(units(380.)).flex_none())
-                }),
+        let panel = crate::ui::dialog(
+            row(),
+            "assembly",
+            self.label(),
+            ui::Edge::Outline,
+            scale(window),
+        )
+        .gap_0()
+        .items_stretch()
+        .rounded(units(DIALOG_RADIUS))
+        .h(units(match (roomy && narrow, self.busy) {
+            (true, _) => self.stage.space.tallest(),
+            (_, Some(Busy::Working)) => 360.,
+            _ => 540.,
+        }))
+        .p(units(8.))
+        .bg(rgb(CHROME))
+        .child(main)
+        .when(roomy && !narrow, |el| {
+            let side = if shelf { self.shelf(cx) } else { column() };
+            el.child(side.w(units(380.)).flex_none())
+        });
+        self.stage.cover(
+            panel,
+            if roomy { 940. } else { 560. },
+            &self.frame.clone(),
+            window,
+            cx,
         )
     }
 }

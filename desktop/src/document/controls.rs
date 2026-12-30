@@ -40,7 +40,7 @@ impl DocumentPane {
         let doc = &r.source.doc;
         let item = &r.source.artifact.items[n];
         let i = item.lines.start;
-        let answer = self.scope().local(doc, item);
+        let answer = self.scope().showing(doc, item);
         let state = match answer.choice.as_str() {
             "done" => ui::TaskState::Done,
             "skipped" => ui::TaskState::Skipped,
@@ -48,6 +48,8 @@ impl DocumentPane {
         };
         let detail = if open {
             String::new()
+        } else if answer.failure.is_some() {
+            strings::NOT_SAVED.into()
         } else if answer.note.is_empty() && answer.choice == "skipped" {
             "Not needed".into()
         } else {
@@ -124,7 +126,7 @@ impl DocumentPane {
                 }
                 body = body.child(
                     row()
-                        .child(small().w(units(48.)).child(field.name.clone()))
+                        .child(secondary().w(units(48.)).child(field.name.clone()))
                         .child(self.workspace.measurement.line(id, &r.scroll, at))
                         .child(content),
                 );
@@ -167,15 +169,14 @@ impl DocumentPane {
                     .flex_wrap()
                     .px(units(14.))
                     .pt(units(18.))
-                    .child(heading(SESSION).child(item.group.clone()))
+                    .child(tight(heading(SESSION)).child(item.group.clone()))
                     .child(self.document_control(id, jump, Op::Jump(target.unwrap()))),
             );
         }
+        let failed = self.scope().showing(&r.source.doc, item).failure.is_some();
         let caption = match item.saved.choice.as_str() {
-            "accept" => "Accepted",
-            "reject" => "Rejected",
-            "defer" => "Deferred",
-            _ => "",
+            _ if failed => strings::NOT_SAVED,
+            choice => crate::answers::decision(choice),
         };
         let mut button = finding_row(
             ("review-line", i),
@@ -211,7 +212,7 @@ impl DocumentPane {
         let marked = |el: Div| {
             el.w_full().when(mark, |d| {
                 d.bg(rgb(POINTED)).child(
-                    small()
+                    secondary()
                         .text_color(rgb(GOLD))
                         .child(format!("Agent pointed here · {}", i + 1)),
                 )
@@ -257,6 +258,7 @@ impl DocumentPane {
                                 heading,
                                 Marks {
                                     selected: r.selection(),
+                                    tight: group.is_some(),
                                     ..Default::default()
                                 },
                                 cx,
@@ -282,7 +284,7 @@ impl DocumentPane {
                                 self.document_control(id, jump, Op::Jump(target))
                                     .into_any_element()
                             } else {
-                                small().child(text).into_any_element()
+                                secondary().child(text).into_any_element()
                             };
                             return Some(
                                 marked(block)
@@ -406,7 +408,7 @@ impl DocumentPane {
                                 body = body.child(
                                     row()
                                         .child(
-                                            mono(small())
+                                            mono(secondary())
                                                 .text_color(rgb(BRIGHT))
                                                 .id("finding-id")
                                                 .when(doc.by_section, |el| {
@@ -415,7 +417,7 @@ impl DocumentPane {
                                                 .child(item.id.clone()),
                                         )
                                         .child(
-                                            small()
+                                            secondary()
                                                 .id("finding-place")
                                                 .when(doc.by_section, |el| {
                                                     el.role(Role::Status).aria_label(place.clone())
@@ -500,9 +502,11 @@ impl DocumentPane {
                                     }
                                     return Some(body.child(keys).into_any_element());
                                 }
-                                "Proposed fix" => body = body.child(small().child("Suggested fix")),
+                                "Proposed fix" => {
+                                    body = body.child(secondary().child("Suggested fix"))
+                                }
                                 "Evidence" | "Verdict" => (),
-                                _ => body = body.child(small().child(field.name.clone())),
+                                _ => body = body.child(secondary().child(field.name.clone())),
                             }
                             let block = r.source.blocks[i].prose_from(span.end - value.len());
                             let line = self.page_row(
@@ -530,7 +534,7 @@ impl DocumentPane {
                                 .map_or((label.as_str(), ""), |(title, why)| {
                                     (title.trim(), why.trim().trim_end_matches(')'))
                                 });
-                            let chosen = self.scope().local(doc, item).choice == *letter;
+                            let chosen = self.scope().showing(doc, item).choice == *letter;
                             let option = answer_option(
                                 "answer-option",
                                 letter.clone(),
@@ -660,61 +664,94 @@ impl DocumentPane {
             "Note"
         };
         let mut note = column().gap(units(6.));
-        let answer = r
-            .item()
-            .map(|item| self.scope().local(&r.source.doc, item))
-            .unwrap_or_default();
-        let options: &[(&str, &str)] = match r.source.artifact.kind {
-            Some(Kind::Audit) => &[
-                ("accept", "Accept"),
-                ("reject", "Reject"),
-                ("defer", "Defer"),
-            ],
-            Some(Kind::Todo) if answer.choice != "open" => &[("open", "Reopen")],
-            Some(Kind::Todo) => &[("skipped", "Not needed"), ("done", "Done")],
+        let Some(item) = r.item() else {
+            return note;
+        };
+        let answer = self.scope().showing(&r.source.doc, item);
+        let kind = r.source.artifact.kind;
+        let options: &[(&str, &str)] = match kind {
+            Some(Kind::Audit) => &TRIAGE,
+            Some(Kind::Todo) if answer.choice != "open" => &REOPEN,
+            Some(Kind::Todo) => &FINISH,
             _ => &[],
         };
         if options.is_empty() {
-            note = note.child(small().child(label));
+            note = note.child(secondary().child(label));
         }
-        note = if let Some(editing) = self.editing(id).filter(|e| e.note) {
+        let scope = self.scope();
+        // A note in conflict is open in its notice instead.
+        let conflicted = scope.edits.is_some_and(|edits| {
+            let source = &r.source;
+            edits.conflicted(scope.instance, &source.doc, &source.artifact, &item.key)
+        });
+        note = if let Some(editing) = self.editing_note(id, &item.key).filter(|_| !conflicted) {
             note.child(row().child(self.field(editing, label, None)))
         } else {
             note.child(row().child(self.note_preview(id, label, answer.note)))
         };
-        if let Some(item) = r.item().filter(|_| !options.is_empty()) {
-            let mut buttons = row()
-                .id(asking(item, ""))
+        let failure = answer.failure.map(|reason| {
+            let unsaved = answer.unsaved.as_deref().map(|choice| match choice {
+                "" => "You cleared the decision".to_owned(),
+                choice => format!("You chose {}", choice_name(kind, choice)),
+            });
+            row()
+                .w_full()
                 .flex_wrap()
-                .justify_end()
-                .gap(units(KEY_GAP));
-            for &(choice, caption) in options {
-                buttons = buttons.child(
-                    self.document_control(
-                        id,
-                        Control::button(
-                            choice,
-                            caption,
-                            if choice == "done" {
-                                Button::Primary
-                            } else {
-                                Button::Neutral
-                            },
-                        )
-                        .selected(choice == answer.choice),
-                        Op::Pick(choice.into()),
-                    ),
-                );
-            }
-            let fields = row().w_full().flex_wrap();
-            let input = note.flex_1().min_w(units(132.));
-            return if r.source.artifact.kind == Some(Kind::Audit) {
-                fields.child(buttons).child(input)
-            } else {
-                fields.child(input).child(buttons)
-            };
+                .child(
+                    secondary()
+                        .id("review-failure")
+                        .role(Role::Status)
+                        .aria_label(reason)
+                        .when_some(unsaved.clone(), |el, choice| el.aria_description(choice))
+                        .text_color(rgb(RED))
+                        .child(reason),
+                )
+                .children(unsaved.map(|choice| secondary().child(choice)))
+                .child(div().flex_1())
+        });
+        if options.is_empty() {
+            return note.children(failure);
         }
-        note
+        let mut buttons = row()
+            .id(asking(item, ""))
+            .flex_wrap()
+            .justify_end()
+            .gap(units(KEY_GAP));
+        for &(choice, caption) in options {
+            buttons = buttons.child(
+                self.document_control(
+                    id,
+                    Control::button(
+                        choice,
+                        caption,
+                        if choice == "done" {
+                            Button::Primary
+                        } else {
+                            Button::Neutral
+                        },
+                    )
+                    .selected(choice == answer.choice),
+                    Op::Pick(choice.into()),
+                ),
+            );
+        }
+        let fields = row().w_full().flex_wrap();
+        let input = note.flex_1().min_w(units(132.));
+        let fields = if r.source.artifact.kind == Some(Kind::Audit) {
+            fields.child(buttons).child(input)
+        } else {
+            fields.child(input).child(buttons)
+        };
+        let Some(failure) = failure else {
+            return fields;
+        };
+        let again = Control::button("save-review", strings::SAVE_AGAIN, Button::Neutral)
+            .size(ui::KeySize::Small);
+        column()
+            .w_full()
+            .gap(units(10.))
+            .child(fields)
+            .child(failure.child(self.document_control(id, again, Op::Save)))
     }
 }
 
@@ -734,6 +771,24 @@ fn finding_a_nested_task_selects_the_child_and_keeps_fenced_commands_inert() {
     assert!(r.item().unwrap().field("Check").is_none());
 }
 
+const TRIAGE: [(&str, &str); 3] = [
+    ("accept", "Accept"),
+    ("reject", "Reject"),
+    ("defer", "Defer"),
+];
+const REOPEN: [(&str, &str); 1] = [("open", "Reopen")];
+const FINISH: [(&str, &str); 2] = [("skipped", "Not needed"), ("done", "Done")];
+
+/// What the key for a choice says. A question's options go by their letter.
+pub(super) fn choice_name(kind: Option<Kind>, choice: &str) -> &str {
+    if kind == Some(Kind::Spec) {
+        return choice;
+    }
+    let mut keys = TRIAGE.iter().chain(&REOPEN).chain(&FINISH);
+    keys.find(|(name, _)| *name == choice)
+        .map_or(choice, |(_, caption)| caption)
+}
+
 /// Goes in the ID around an item's answers. GPUI matches a release to its press by ID, so without
 /// it a press held while the document changes could answer a different item.
 fn asking(item: &Item, option: &str) -> String {
@@ -748,43 +803,50 @@ pub fn answer_option(
     selected: bool,
 ) -> Control {
     let style = if selected { SELECTED } else { STANDARD };
-    let option = Control::feature(id, format!("{key}. {label}")).quiet_when(selected);
-    option.content(|el| {
-        let mut caption = column()
-            .flex_1()
-            .min_w_0()
-            .gap(units(4.))
-            .child(PROSE.apply(div()).child(label));
-        if !recommendation.is_empty() {
-            caption = caption.child(small().child(format!("Recommended · {recommendation}")));
-        }
-        el.h_auto()
-            .min_h(units(50.))
-            .w_full()
-            .py(units(12.))
-            .px(units(14.))
-            .gap(units(14.))
-            .aria_selected(selected)
-            .justify_start()
-            .whitespace_normal()
-            .when(selected, |d| d.bg(rgb(SELECTION)))
-            .child(
-                mono(row())
-                    .flex_none()
-                    .size(units(KEY_SMALL))
-                    .justify_center()
-                    .rounded(units(RADIUS))
-                    .bg(rgb(style.face))
-                    .shadow(vec![gpui::BoxShadow::new(
-                        px(0.),
-                        px(style.depth),
-                        rgb(style.edge).into(),
-                    )])
-                    .text_color(rgb(style.label))
-                    .child(key),
-            )
-            .child(caption)
-    })
+    Control::feature(id, format!("{key}. {label}"))
+        .hovered(gpui::rgba(ANSWER_TINT))
+        .quiet_when(selected)
+        .content(|el| {
+            el.h_auto()
+                .min_h(units(50.))
+                .w_full()
+                .py(units(12.))
+                .px(units(14.))
+                .aria_selected(selected)
+                .justify_start()
+                .whitespace_normal()
+                .when(selected, |d| d.bg(rgb(SELECTION)))
+        })
+        .drawn(move |held, _, _| {
+            let mut caption = column()
+                .flex_1()
+                .min_w_0()
+                .gap(units(4.))
+                .child(PROSE.apply(div()).child(label));
+            if !recommendation.is_empty() {
+                caption = caption.child(
+                    secondary()
+                        .line_height(units(19.))
+                        .child(format!("Recommended · {recommendation}")),
+                );
+            }
+            let tile = mono(row())
+                .flex_none()
+                .size(units(KEY_SMALL))
+                .justify_center()
+                .rounded(units(RADIUS))
+                .relative()
+                .top(units(style.depth * held.drop))
+                .bg(rgb(style.face))
+                .shadow(vec![gpui::BoxShadow::new(
+                    px(0.),
+                    px(style.depth * (1. - held.drop)),
+                    rgb(style.edge).into(),
+                )])
+                .text_color(rgb(style.label))
+                .child(key);
+            row().w_full().gap(units(14.)).child(tile).child(caption)
+        })
 }
 pub fn task_row(
     id: impl Into<gpui::ElementId>,
@@ -809,7 +871,7 @@ pub fn task_row(
             .whitespace_normal()
             .aria_selected(selected)
             .gap(units(13.))
-            .child(ui::checkbox(task).w(units(16.)).h(units(17.)))
+            .child(ui::checkbox(task))
             .child(
                 PROSE
                     .apply(div())
@@ -852,7 +914,7 @@ pub fn finding_row(
             .h(units(36.))
             .px(units(14.))
             .gap(units(10.))
-            .tooltip(move |_, cx| cx.new(|_| ui::Tooltip(tooltip.clone())).into())
+            .tip(tooltip)
             .child(
                 BODY.apply(mono(div()))
                     .flex_none()
@@ -870,7 +932,7 @@ pub fn finding_row(
                     .child(title),
             )
             .when(!description.is_empty(), |d| d.aria_description(description))
-            .children(impact.map(|impact| small().flex_none().child(impact)))
+            .children(impact.map(|impact| secondary().flex_none().child(impact)))
             .when(!caption.is_empty(), |d| {
                 d.child(
                     BODY.apply(div())

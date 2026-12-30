@@ -18,6 +18,8 @@ pub(crate) enum Operation {
     Clean,
     ShowFiles,
     Sticker,
+    /// Takes the place this other session has.
+    MoveTo(String),
     Add,
     Guided,
 }
@@ -36,7 +38,7 @@ impl Request {
         let (action, detail) = match self.operation {
             Operation::Clean => (
                 "Clean up",
-                "Stops the agent and deletes its worktrees and session files. Commits, branches and documents stay.",
+                "Its worktrees and session files will be deleted. Commits, branches and documents stay.",
             ),
             Operation::Profile(_) => (
                 "Switch account",
@@ -70,9 +72,25 @@ impl Request {
         }
     }
 
-    pub fn warning(&self) -> Option<Div> {
-        (self.operation == Operation::Clean).then(|| ui::cleanup_status(self.check.as_ref()))
+    pub fn warning(&self, session: &v1::SessionRow) -> Option<Div> {
+        (self.operation == Operation::Clean).then(|| {
+            column()
+                .children(ui::still_working(working(session.summary.as_ref())))
+                .child(ui::cleanup_status(self.check.as_ref()))
+        })
     }
+}
+
+/// Agents at work in a session. The main agent counts as active even at its prompt.
+fn working(summary: Option<&v1::AgentSummary>) -> i32 {
+    let Some(summary) = summary.filter(|summary| summary.running) else {
+        return 0;
+    };
+    let main = matches!(
+        summary.state.as_str(),
+        "" | "working" | "waiting_agents" | "needs_you"
+    );
+    (summary.active - 1).max(0) + i32::from(main)
 }
 
 impl Rpc {
@@ -111,6 +129,11 @@ impl Rpc {
             Operation::Sticker => {
                 client
                     .cycle_sticker(id.request(v1::SessionServiceCycleStickerRequest { slug }))
+                    .await?;
+            }
+            Operation::MoveTo(target_slug) => {
+                client
+                    .reorder(id.request(v1::SessionServiceReorderRequest { slug, target_slug }))
                     .await?;
             }
             Operation::ShowFiles if self.machine.here().is_none() => {
@@ -158,8 +181,11 @@ impl Workbench {
                 MenuItem::Action
             };
             let show = op == Operation::ShowFiles && identity;
-            let enabled = row.is_some_and(|r| op != Operation::Unload || !r.terminal.is_empty())
-                || show && !chrome.root.is_empty();
+            let enabled = row.is_some_and(|r| match &op {
+                Operation::Unload => !r.terminal.is_empty(),
+                Operation::MoveTo(target) => *target != r.slug,
+                _ => true,
+            }) || show && !chrome.root.is_empty();
             let control = Control::menu_icon(
                 if show {
                     "show-files".into()
@@ -182,6 +208,13 @@ impl Workbench {
                 },
                 cx,
             )
+        };
+        // At an end of the list the session has nowhere to go but its own place.
+        let step = |label, glyph, by: isize| {
+            let at = chrome.sessions.iter().position(|row| row.slug == slug);
+            let to = at.and_then(|at| chrome.sessions.get(at.checked_add_signed(by)?));
+            let to = to.map_or(slug, |row| &row.slug);
+            item(label, glyph, Operation::MoveTo(to.into()))
         };
         let here = self.view.machine.here().is_some();
         let show = || here.then(|| item("Show files", Icon::Folder, Operation::ShowFiles));
@@ -274,7 +307,11 @@ impl Workbench {
             })
             .child(item("Unload", Icon::Stop, Operation::Unload));
         if !identity {
-            menu = menu.children(show());
+            menu = menu
+                .children(show())
+                .child(ui::separator())
+                .child(step("Move up", Icon::Up, -1))
+                .child(step("Move down", Icon::Down, 1));
         }
         menu.child(ui::separator())
             .child(item("Clean up…", Icon::Bin, Operation::Clean))
@@ -304,7 +341,10 @@ impl Workbench {
             operation: operation.clone(),
             check: None,
         };
-        if matches!(operation, Operation::Sticker | Operation::ShowFiles) {
+        if matches!(
+            operation,
+            Operation::Sticker | Operation::ShowFiles | Operation::MoveTo(_)
+        ) {
             self.apply_session(request, cx);
             return;
         }
@@ -349,6 +389,8 @@ impl Workbench {
             return;
         };
         let slug = request.slug.clone();
+        #[cfg(test)]
+        self.asked.push((slug.clone(), request.operation.clone()));
         let task = rpc
             .runtime
             .clone()
@@ -378,6 +420,32 @@ mod tests {
     };
     use gpui::TestAppContext;
     use std::{path::PathBuf, sync::Arc};
+    // Catches an agent waiting at its prompt being called busy.
+    #[test]
+    fn clean_up_counts_only_agents_that_are_working() {
+        for (running, state, active, expected) in [
+            (true, "working", 1, 1),
+            (true, "needs_you", 1, 1),
+            (true, "waiting_agents", 3, 3),
+            (true, "", 1, 1),
+            (true, "your_turn", 1, 0),
+            (true, "idle", 1, 0),
+            (true, "waiting", 1, 0),
+            (true, "idle", 3, 2),
+            (true, "failed", 0, 0),
+            (false, "working", 2, 0),
+        ] {
+            let summary = v1::AgentSummary {
+                running,
+                state: state.into(),
+                active,
+                ..Default::default()
+            };
+            assert_eq!(working(Some(&summary)), expected, "{state} {active}");
+        }
+        assert_eq!(working(None), 0);
+    }
+
     #[gpui::test]
     fn cleanup_blocks_typing_and_targets_the_original_slug_until_it_disappears(
         cx: &mut TestAppContext,
@@ -392,6 +460,11 @@ mod tests {
             .map(|slug| v1::SessionRow {
                 slug: slug.into(),
                 name: slug.into(),
+                summary: Some(v1::AgentSummary {
+                    running: true,
+                    active: 1,
+                    ..Default::default()
+                }),
                 ..Default::default()
             })
             .to_vec();
@@ -424,6 +497,7 @@ mod tests {
             });
             sender.send_modify(|view| Arc::make_mut(view).chrome.sessions.reverse());
             cx.run_until_parked();
+            assert!(cx.debug_bounds("still-working").is_some());
             cx.update(|window, cx| {
                 root.read_with(cx, |w, cx| {
                     let dialog = w.confirm.as_ref().unwrap();

@@ -81,6 +81,9 @@ pub struct Item {
     pub answer_line: Option<usize>,
     write: Range<usize>,
     label: &'static str,
+    source: String,
+    /// Another item has the same section and text, so the two cannot be told apart.
+    pub(crate) twin: bool,
 }
 
 pub(crate) fn task_note(note: &str) -> String {
@@ -91,8 +94,38 @@ pub(crate) fn task_note(note: &str) -> String {
 }
 
 impl Item {
-    pub(crate) fn is_question(&self) -> bool {
-        self.label == "Answer"
+    /// What identifies the item besides its key and title, without its answer.
+    pub(crate) fn context(&self) -> &str {
+        if self.label == "Todo" {
+            &self.key
+        } else {
+            &self.source
+        }
+    }
+    /// What an audit says under the finding's heading, so without its number.
+    pub(crate) fn body(&self) -> &str {
+        self.source.split_once('\n').map_or("", |(_, body)| body)
+    }
+    /// Whether this is surely the same item as `old`, with the same answer.
+    pub(crate) fn same(&self, old: &Item) -> bool {
+        !self.twin
+            && !old.twin
+            && self.key == old.key
+            && self.title == old.title
+            && self.context() == old.context()
+            && self.saved == old.saved
+    }
+    /// The answer as it reads back once it is saved.
+    pub(crate) fn settled(&self, value: &Answer) -> Answer {
+        let note = if self.label == "Todo" {
+            task_note(&value.note)
+        } else {
+            value.note.trim().replace("\r\n", "\n")
+        };
+        Answer {
+            choice: value.choice.clone(),
+            note,
+        }
     }
     pub fn answered(&self) -> bool {
         match self.label {
@@ -376,6 +409,7 @@ impl Artifact {
             for item in &mut result.items {
                 let n = seen.entry(item.key.clone()).or_insert(0);
                 *n += 1;
+                item.twin = counts[&item.key] > 1;
                 item.key = format!("{}\0{n}/{}", item.key, counts[&item.key]);
             }
         } else if result.kind == Some(Kind::Audit) {
@@ -395,6 +429,7 @@ impl Artifact {
                 let count = counts[&item.id];
                 if count > 1 {
                     let wording = wording(item);
+                    item.twin = twins[&wording] > 1;
                     let n = seen.entry(wording.clone()).or_insert(0);
                     *n += 1;
                     item.key = format!("{wording}\0{n}/{}/{count}", twins[&wording]);
@@ -511,6 +546,10 @@ impl Artifact {
             Screen::Decision(i) => &self.decisions[i].lines,
             Screen::Question(i) => &self.items[i].lines,
         }
+    }
+    /// The title's line, or the first of a document without one.
+    pub(crate) fn top(&self) -> usize {
+        self.title_line.unwrap_or(0)
     }
     pub fn item(&self, key: &str) -> Option<&Item> {
         self.items.iter().find(|item| item.key == key)
@@ -685,6 +724,11 @@ impl Markdown<'_> {
                 saved: Answer::default(),
                 write: self.end(last)..self.end(last),
                 label: if audit { "Triage" } else { "Answer" },
+                source: self.lines[h.at..found.map_or(last + 1, |f| f.0)]
+                    .join("\n")
+                    .trim_end()
+                    .into(),
+                twin: false,
             };
             if let Some(custom) = custom {
                 let end = item.answer_line.unwrap_or(last + 1);
@@ -810,6 +854,8 @@ impl Markdown<'_> {
                 group: section.into(),
                 write: self.starts[i] + m.get(1).unwrap().start()..self.end(i),
                 label: "Todo",
+                source: String::new(),
+                twin: false,
                 answer_line: None,
                 saved: Answer {
                     choice: choice.into(),

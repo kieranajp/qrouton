@@ -3,8 +3,16 @@ use qrouton_rpc::{
     Caller, PROTOCOL,
     v1::{self, event::Payload},
 };
-use std::{env, path::PathBuf, sync::Arc, time::Duration};
+use std::{
+    env,
+    path::{Path, PathBuf},
+    sync::Arc,
+    time::Duration,
+};
 use tonic::Code;
+
+#[path = "workbench/saves.rs"]
+mod saves;
 
 fn socket() -> PathBuf {
     env::var_os("QROUTON_GPUI_SOCKET")
@@ -246,6 +254,32 @@ impl Desktop {
 
     fn send(&self, action: Action) {
         assert!(self.commands.send(&self.views.borrow(), action));
+    }
+
+    /// Drops the connection through `relay`, then connects straight to the daemon.
+    async fn reconnect(&mut self, relay: &Path, daemon: &Path, bridge: JoinHandle<()>) {
+        bridge.abort();
+        let mut offline = timeout(
+            Duration::from_secs(5),
+            self.views.wait_for(|v| matches!(v.status, State::Error(_))),
+        )
+        .await
+        .unwrap()
+        .unwrap()
+        .as_ref()
+        .clone();
+        std::fs::remove_file(relay).unwrap();
+        std::os::unix::fs::symlink(daemon, relay).unwrap();
+        self.commands
+            .choices
+            .send_replace(Choice::next(&mut offline, None));
+        timeout(
+            Duration::from_secs(10),
+            self.views.wait_for(|v| v.epoch > offline.epoch),
+        )
+        .await
+        .unwrap()
+        .unwrap();
     }
 
     fn target(&self) -> Target {
@@ -550,31 +584,7 @@ async fn retry_during_grace_releases_the_retained_grant_and_resumes_as_observer(
     guest.wait(|v| v.current().unwrap().writable()).await;
     owner.wait(|v| !v.current().unwrap().writable()).await;
     let previous = guest.target();
-    bridge.abort();
-    let mut offline = timeout(
-        Duration::from_secs(5),
-        guest
-            .views
-            .wait_for(|v| matches!(v.status, State::Error(_))),
-    )
-    .await
-    .unwrap()
-    .unwrap()
-    .as_ref()
-    .clone();
-    std::fs::remove_file(&relay).unwrap();
-    std::os::unix::fs::symlink(path, relay).unwrap();
-    guest
-        .commands
-        .choices
-        .send_replace(Choice::next(&mut offline, None));
-    timeout(
-        Duration::from_secs(10),
-        guest.views.wait_for(|v| v.epoch > offline.epoch),
-    )
-    .await
-    .unwrap()
-    .unwrap();
+    guest.reconnect(&relay, &path, bridge).await;
     guest
         .wait(|v| v.current().is_some_and(|p| p.ready()) && text(v).contains("started "))
         .await;
@@ -1239,6 +1249,96 @@ async fn background_failure_and_review_keep_provider_focus_but_never_redirect_sh
                 .is_some_and(|p| p.target == provider && p.writable())
         })
         .await;
+    client.shutdown().await;
+}
+
+/// Catches keys for a command reaching the agent, or the agent losing the keyboard for good.
+#[tokio::test]
+async fn a_clicked_command_takes_the_keyboard_and_overview_gives_it_back() {
+    const SOCKET: &str = "QROUTON_GPUI_COMMAND";
+    let path = PathBuf::from(env::var_os(SOCKET).unwrap());
+    let (relay, bridge) = forward(&path);
+    let mut client = Desktop::connect(relay.clone(), Mode::Fixture).await;
+    client.choose("harbour").await;
+    client
+        .wait(|v| {
+            text(v).contains("started ") && v.surfaces.tabs.iter().any(|t| t.status == "failed")
+        })
+        .await;
+    let agent = client.target();
+    let mut tabs = client.views.borrow().surfaces.tabs.clone().into_iter();
+    let finished = tabs.find(|t| t.status == "failed").unwrap().id;
+    let overview = client.views.borrow().surfaces.tabs[0].id.clone();
+    let plan = plan_path(&client.views.borrow());
+    let write = |client: &Desktop, line: &str| {
+        client.send(Action::Write(client.target(), format!("{line}\r").into()))
+    };
+    let asking = |v: &View| {
+        let mut tabs = v.surfaces.tabs.iter();
+        tabs.find(|t| t.label == "Migration" && t.status == "running")
+            .map(|t| t.id.clone())
+    };
+    write(&client, "ask");
+    let opened = client.wait(|v| asking(v).is_some()).await;
+    assert_eq!(opened.active, agent.id);
+    let command = asking(&opened).unwrap();
+
+    let leaving = [
+        ("one", Action::Select(overview)),
+        ("two", Action::Select(finished)),
+        ("three", Action::OpenDocument(plan, None)),
+        ("four", Action::Close(command.clone())),
+    ];
+    for (word, leave) in leaving {
+        client.send(Action::Select(command.clone()));
+        client
+            .wait(|v| {
+                v.active == command
+                    && text(v).contains("Apply it?")
+                    && v.current().is_some_and(|p| p.writable())
+            })
+            .await;
+        write(&client, word);
+        let answered = format!("answered {word}");
+        client.wait(|v| text(v).contains(&answered)).await;
+        client.send(leave);
+        client
+            .wait(|v| v.active == agent.id && v.selected_tab() != Some(&command))
+            .await;
+        write(&client, &format!("back from {word}"));
+        let back = client
+            .wait(|v| text(v).contains(&format!("received back from {word}")))
+            .await;
+        assert!(!text(&back).contains(&format!("received {word}")));
+    }
+    client.send(Action::NewShell);
+    client
+        .wait(|v| v.active != agent.id && v.current().is_some_and(|p| p.writable()))
+        .await;
+    client.send(Action::Close(client.target().id));
+    client.wait(|v| v.active == agent.id).await;
+
+    // Nobody has the keyboard once a command ends and the agent covers it.
+    client.wait(|v| asking(v).is_none()).await;
+    write(&client, "ask");
+    let opened = client.wait(|v| asking(v).is_some()).await;
+    let command = asking(&opened).unwrap();
+    client.send(Action::Select(command.clone()));
+    client
+        .wait(|v| v.active == command && v.current().is_some_and(|p| p.writable()))
+        .await;
+    write(&client, "done");
+    client
+        .wait(|v| v.active == command && v.current().is_some_and(|p| p.exit == Some(0)))
+        .await;
+    let other = Desktop::open(SOCKET, "harbour").await;
+    write(&other, "review");
+    let covered = client.wait(|v| v.selected_tab() != Some(&command)).await;
+    assert!(covered.current().is_none());
+    client.reconnect(&relay, &path, bridge).await;
+    let returned = client.wait(|v| !v.panes.is_empty()).await;
+    assert!(returned.current().is_none());
+    other.shutdown().await;
     client.shutdown().await;
 }
 
@@ -2135,6 +2235,163 @@ fn startup_with_full_stderr_returns_failure_without_panicking() {
         .status()
         .unwrap();
     assert_eq!(status.code(), Some(1));
+}
+
+// Catches a drag that moves the wrong session, or lands on the other side of the one it met.
+#[gpui::test]
+fn dragging_a_session_asks_the_daemon_to_move_it(cx: &mut gpui::TestAppContext) {
+    use gpui::{Modifiers, MouseButton::Left, point, px};
+    use qrouton_gpui::window::Workbench;
+    let rt = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .unwrap();
+    let path = PathBuf::from(env::var_os("QROUTON_GPUI_MOVE").unwrap());
+    let mut other = rt.block_on(Desktop::connect(path.clone(), Mode::Normal));
+    let _guard = rt.enter();
+    let (commands, updates, task) = channels(path.into(), Mode::Normal);
+    let worker = rt.spawn(task);
+    let (_root, cx) =
+        cx.add_window_view(|window, cx| Workbench::new(commands, updates, window, cx));
+    let order = |view: &View| Vec::from_iter(view.chrome.sessions.iter().map(|s| s.slug.clone()));
+    let mut expected = order(&other.views.borrow());
+    assert_eq!(expected.len(), 4);
+    // Rows are read from the screen, so this waits for the daemon's order to be drawn.
+    let settle = |cx: &mut gpui::VisualTestContext, expected: &[String]| {
+        let start = std::time::Instant::now();
+        loop {
+            cx.run_until_parked();
+            cx.update(|window, cx| window.draw(cx).clear(cx));
+            let rows = expected.iter().map(|slug| {
+                let id: &'static str = Box::leak(format!("session-{slug}").into_boxed_str());
+                cx.debug_bounds(id).map(|bounds| bounds.center())
+            });
+            let rows = Vec::from_iter(rows);
+            if rows.iter().all(Option::is_some) && rows.is_sorted_by_key(|at| at.unwrap().y) {
+                return Vec::from_iter(rows.into_iter().flatten());
+            }
+            assert!(
+                start.elapsed() < Duration::from_secs(5),
+                "{expected:?} was not drawn"
+            );
+            rt.block_on(async { tokio::time::sleep(Duration::from_millis(5)).await });
+        }
+    };
+    for (from, to) in [(0, 2), (3, 1), (3, 0), (0, 3)] {
+        let rows = settle(cx, &expected);
+        cx.simulate_mouse_down(rows[from], Left, Modifiers::default());
+        for at in [rows[from] + point(px(0.), px(9.)), rows[to]] {
+            cx.simulate_mouse_move(at, Some(Left), Modifiers::default());
+        }
+        cx.simulate_mouse_up(rows[to], Left, Modifiers::default());
+        let moved = expected.remove(from);
+        expected.insert(to, moved);
+        settle(cx, &expected);
+        rt.block_on(other.wait(|view| order(view) == expected));
+    }
+    assert!(cx.debug_bounds("workbench-notice").is_none());
+    worker.abort();
+    rt.block_on(other.shutdown());
+}
+
+/// Ends turns in "harbour" while "orchard" is on screen, and checks what the stand-in player was given.
+#[cfg(target_os = "linux")]
+fn chimes_play(cx: &mut gpui::TestAppContext, turns: usize, line: &str, state: &str, file: &str) {
+    use qrouton_gpui::window::Workbench;
+    // The client runs on its own threads, as in the app. Sharing this one slows it until the daemon always wins.
+    cx.executor().allow_parking();
+    let rt = tokio::runtime::Builder::new_multi_thread()
+        .worker_threads(2)
+        .enable_all()
+        .build()
+        .unwrap();
+    let path = PathBuf::from(env::var_os("QROUTON_GPUI_CHIMES").unwrap());
+    let log = PathBuf::from(env::var_os("QROUTON_GPUI_PLAYED").unwrap());
+    let sound = PathBuf::from(env::var_os("XDG_CACHE_HOME").unwrap())
+        .join("qrouton/sounds")
+        .join(file);
+    let played = || std::fs::read_to_string(&log).unwrap_or_default();
+    let _guard = rt.enter();
+    let typist = rt.block_on(Desktop::open("QROUTON_GPUI_CHIMES", "harbour"));
+    let (commands, updates, task) = channels(path.clone().into(), Mode::Normal);
+    let worker = rt.spawn(task);
+    let views = updates.clone();
+    let (_root, cx) =
+        cx.add_window_view(|window, cx| Workbench::new(commands, updates, window, cx));
+    cx.update(|window, _| window.activate_window());
+    // The client's own clock stands still in a test, so keep it with the real one.
+    let clock = std::cell::Cell::new(std::time::Instant::now());
+    let pump = |cx: &mut gpui::VisualTestContext| {
+        std::thread::sleep(Duration::from_micros(50));
+        let now = std::time::Instant::now();
+        cx.executor()
+            .advance_clock(now.duration_since(clock.replace(now)));
+        cx.run_until_parked();
+    };
+    let wait = |cx: &mut gpui::VisualTestContext, what: &str, ready: &dyn Fn(&View) -> bool| {
+        let start = std::time::Instant::now();
+        while !ready(&views.borrow()) {
+            assert!(start.elapsed() < Duration::from_secs(5), "no {what}");
+            pump(cx);
+        }
+    };
+    let harbour = |view: &View, state: &str| {
+        let row = view.chrome.sessions.iter().find(|s| s.slug == "harbour");
+        row.and_then(|row| row.summary.as_ref())
+            .is_some_and(|s| s.running && s.state == state)
+    };
+    // A row's height follows its agent, so the click waits for the agent to start.
+    wait(cx, "agent", &|v| harbour(v, "your_turn"));
+    pump(cx);
+    cx.update(|window, cx| window.draw(cx).clear(cx));
+    let row = cx.debug_bounds("session-orchard").unwrap().center();
+    cx.simulate_click(row, Default::default());
+    wait(cx, "orchard", &|v| v.chrome.slug == "orchard");
+    let mut expected = String::new();
+    for turn in 1..=turns {
+        typist.send(Action::Write(
+            typist.target(),
+            format!("{line}\r").into_bytes(),
+        ));
+        wait(cx, "work", &|v| harbour(v, "working"));
+        std::fs::write(path.with_file_name("harbour").join("end"), "").unwrap();
+        wait(cx, state, &|v| harbour(v, state));
+        expected += &format!("-f {}\n", sound.display());
+        wait(cx, &format!("sound for turn {turn}"), &|_| {
+            played().len() >= expected.len()
+        });
+        assert_eq!(played(), expected);
+    }
+    let settled = std::time::Instant::now();
+    while settled.elapsed() < Duration::from_millis(300) {
+        pump(cx);
+    }
+    assert_eq!(played(), expected);
+    worker.abort();
+    rt.block_on(typist.shutdown());
+}
+
+// Catches silence when the chime beats the state it is for.
+#[cfg(target_os = "linux")]
+#[gpui::test]
+fn a_turn_that_finishes_off_screen_plays_the_finished_sound_once(cx: &mut gpui::TestAppContext) {
+    chimes_play(cx, 8, "finish", "your_turn", "finished.wav");
+}
+
+// Catches the same silence, or the wrong sound, for a question.
+#[cfg(target_os = "linux")]
+#[gpui::test]
+fn a_question_asked_off_screen_plays_the_needs_you_sound_once(cx: &mut gpui::TestAppContext) {
+    chimes_play(cx, 8, "ask", "needs_you", "needs-you.wav");
+}
+
+// Catches silence when an agent calls `notify` and works on. Each sound takes the full wait.
+#[cfg(target_os = "linux")]
+#[gpui::test]
+fn an_agent_that_calls_notify_off_screen_plays_the_needs_you_sound_once(
+    cx: &mut gpui::TestAppContext,
+) {
+    chimes_play(cx, 2, "notify", "working", "needs-you.wav");
 }
 
 #[gpui::test]

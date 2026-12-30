@@ -185,7 +185,7 @@ impl DocumentPane {
             ));
         } else {
             status = status.child(
-                small()
+                secondary()
                     .text_color(rgb(if error.is_some() { RED } else { DIM }))
                     .child(error.unwrap_or("Drawing diagram…").to_owned()),
             );

@@ -66,7 +66,77 @@ impl Reader {
 fn section(label: impl Into<String>) -> Div {
     heading(READER_SUBHEADING).child(label.into())
 }
+/// Notices drawn at once. Discarding one makes room for the next.
+const LOST_SHOWN: usize = 3;
+
 impl DocumentPane {
+    /// Keeps the decisions on findings that left the audit, under its first line.
+    pub(super) fn lost_findings(&self, id: &str, line: usize) -> Option<Div> {
+        let r = &self.workspace.readers[id];
+        let a = &r.source.artifact;
+        let listed = a.kind == Some(Kind::Audit) && (r.review.list || a.items.is_empty());
+        if !self.selected(id) || !listed || r.source_line(line) != a.top() {
+            return None;
+        }
+        let lost = &self.scope().edits?.lost;
+        if lost.is_empty() {
+            return None;
+        }
+        let mut notices = column().w_full().gap(units(8.)).my(units(8.));
+        for (n, finding) in lost.iter().take(LOST_SHOWN).enumerate() {
+            let note = finding.answer.note.replace('\n', " ");
+            let (reason, safe) = match (finding.decision(), note.is_empty()) {
+                ("", _) => (strings::LOST_NOTE, format!("Your note is safe: “{note}”")),
+                (decision, true) => (
+                    strings::LOST_FINDING,
+                    format!("Your decision is safe: {decision}"),
+                ),
+                (decision, false) => (
+                    strings::LOST_FINDING,
+                    format!("Your decision is safe: {decision}, “{note}”"),
+                ),
+            };
+            let title = &finding.title;
+            let mut actions = row().flex_wrap().gap(units(KEY_GAP));
+            for (name, label, op) in [
+                (
+                    "copy-lost",
+                    strings::COPY_DRAFT,
+                    Op::CopyLost(finding.clone()),
+                ),
+                (
+                    "discard-lost",
+                    strings::DISCARD_DRAFT,
+                    Op::DiscardLost(finding.clone()),
+                ),
+            ] {
+                actions = actions.child(self.document_control(
+                    id,
+                    Control::button((name, n), label, Button::Neutral).size(ui::KeySize::Small),
+                    op,
+                ));
+            }
+            notices = notices.child(
+                ui::notice(("lost-finding", n))
+                    .aria_label(reason)
+                    .gap(units(8.))
+                    .p(units(14.))
+                    .child(
+                        secondary()
+                            .font_weight(FontWeight::BOLD)
+                            .text_color(rgb(BRIGHT))
+                            .child(reason),
+                    )
+                    .child(secondary().child(format!("{}  {title}", finding.id)))
+                    .child(secondary().text_color(rgb(BRIGHT)).child(safe))
+                    .child(actions),
+            );
+        }
+        let more = lost.len().saturating_sub(LOST_SHOWN);
+        Some(notices.when(more > 0, |el| {
+            el.child(secondary().child(format!("{more} more removed")))
+        }))
+    }
     pub(super) fn lost_answer(&self, id: &str) -> Option<gpui::Stateful<Div>> {
         let r = &self.workspace.readers[id];
         let a = &r.source.artifact;
@@ -75,8 +145,11 @@ impl DocumentPane {
         }
         let d = &r.source.doc;
         let edits = self.scope().edits?;
-        let (key, draft) = edits.conflicts(&self.shown.instance, d, a)?;
-        if edits.pending() || a.item(key).is_some_and(|item| item.title == draft.title) {
+        let (key, draft) = edits.conflict(&self.shown.instance, d, a, [None, None])?;
+        if self.editing(id).is_some_and(|e| e.note.is_some())
+            || edits.saving(key)
+            || a.item(key).is_some_and(|item| item.title == draft.title)
+        {
             return None;
         }
         let mut actions = row();
@@ -97,7 +170,7 @@ impl DocumentPane {
                 .p(units(14.))
                 .child(section(strings::ORPHAN_ANSWER).text_color(rgb(GOLD)))
                 .child(
-                    small()
+                    secondary()
                         .text_color(rgb(BRIGHT))
                         .child(format!("{key}  {}", draft.title)),
                 )
@@ -122,7 +195,7 @@ impl DocumentPane {
             if edits.unwrap().pending() {
                 "Saving".to_owned()
             } else {
-                "Not saved".into()
+                strings::NOT_SAVED.into()
             }
         } else if item.answered() {
             if let ui::TabIcon::Badge(badge) = &self.shown.names[id].icon {
@@ -135,14 +208,14 @@ impl DocumentPane {
         };
         row()
             .flex_wrap()
-            .child(small().child(format!(
+            .child(secondary().child(format!(
                 "Question {} of {}",
                 r.review.index + 1,
                 a.items.len()
             )))
             .child(div().flex_1())
             .child(
-                small()
+                secondary()
                     .id("question-status")
                     .role(Role::Status)
                     .aria_label(state.clone())
@@ -182,11 +255,11 @@ impl DocumentPane {
                             .flex_wrap()
                             .child(section("Phases"))
                             .child(div().flex_1())
-                            .child(small().child(caption)),
+                            .child(secondary().child(caption)),
                     ));
                 }
             } else if a.items.is_empty() {
-                frame = frame.child(head(small().child(strings::NO_OPEN_QUESTIONS)));
+                frame = frame.child(head(secondary().child(strings::NO_OPEN_QUESTIONS)));
             } else {
                 let answered = a.items.iter().filter(|q| q.answered()).count();
                 let mut count = row().flex_wrap().child(
@@ -290,7 +363,7 @@ impl DocumentPane {
                         .px(units((margin - 14.).max(0.)))
                         .pt(units(18.))
                         .child(
-                            small()
+                            secondary()
                                 .px(units(margin.min(14.)))
                                 .pt(units(14.))
                                 .pb(units(3.))
@@ -376,7 +449,11 @@ impl DocumentPane {
                 };
                 body = body.pt(units(8.)).child(
                     row()
-                        .child(small().when(phase, |d| d.text_color(rgb(PLAN))).child(name))
+                        .child(
+                            secondary()
+                                .when(phase, |d| d.text_color(rgb(PLAN)))
+                                .child(name),
+                        )
                         .child(div().flex_1())
                         .when(phase, |d| {
                             d.child(
@@ -388,7 +465,7 @@ impl DocumentPane {
                                     }),
                             )
                         })
-                        .child(small().child(status)),
+                        .child(secondary().child(status)),
                 );
             }
             return Some(
@@ -405,7 +482,7 @@ impl DocumentPane {
                         .child(
                             row()
                                 .child(section("Verify").text_color(rgb(PLAN)))
-                                .child(small().child(strings::checks(s.met, s.total))),
+                                .child(secondary().child(strings::checks(s.met, s.total))),
                         )
                         .into_any_element(),
                 );
@@ -493,13 +570,15 @@ pub fn chapter(
             .gap(units(12.))
             .justify_start()
             .when(!label.is_empty(), |d| {
-                d.child(mono(small()).min_w(units(24.)).child(label))
+                d.child(mono(secondary()).min_w(units(24.)).child(label))
             })
             .child(
                 column()
                     .flex_1()
                     .child(PROSE.apply(div()).child(caption))
-                    .when(!detail.is_empty(), |d| d.child(small().child(detail))),
+                    .when(!detail.is_empty(), |d| {
+                        d.child(secondary().line_height(units(19.)).child(detail))
+                    }),
             )
             .children(progress.map(|met| {
                 div()
@@ -509,7 +588,7 @@ pub fn chapter(
                     .when(!met, |d| d.border_1().border_color(rgb(QUIET)))
             }))
             .when(!status.is_empty(), |d| {
-                d.child(small().flex_none().child(status))
+                d.child(secondary().flex_none().child(status))
             })
             .child(icon(Icon::Right, QUIET))
     })

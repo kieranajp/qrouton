@@ -31,7 +31,7 @@ mkdir -p "$staged/usr/bin" "$staged/usr/share/applications" \
 )
 chmod 755 "$staged/usr/bin/qrouton"
 install -m 644 "$root/build/linux/qrouton.desktop" "$staged/usr/share/applications/qrouton.desktop"
-install -m 644 "$root/docs/brand/logo-mark.svg" "$staged/usr/share/icons/hicolor/scalable/apps/qrouton.svg"
+install -m 644 "$root/docs/brand/app-icon.svg" "$staged/usr/share/icons/hicolor/scalable/apps/qrouton.svg"
 notices="$staged/usr/share/doc/qrouton/licenses"
 install_font_notices "$notices"
 set -- "-e$staged/usr/bin/qrouton"

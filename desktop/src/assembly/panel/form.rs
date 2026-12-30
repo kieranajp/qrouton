@@ -49,12 +49,12 @@ impl Dialog {
                 line = line.child(strings::LOADING);
             } else {
                 if self.ticket_error.is_empty() {
-                    line = line.child(small().child(strings::filled_from(source)));
+                    line = line.child(secondary().child(strings::filled_from(source)));
                 } else {
                     line = line
                         .child(icon(Icon::Warning, GOLD))
                         .child(
-                            small()
+                            secondary()
                                 .flex_1()
                                 .min_w_0()
                                 .text_color(rgb(GOLD))
@@ -101,7 +101,7 @@ impl Dialog {
                 Self::resolve,
             ));
         } else if self.name.read(cx).text().is_empty() {
-            line = line.child(small().child(strings::TICKET_FROM));
+            line = line.child(secondary().child(strings::TICKET_FROM));
             for (source, label) in [
                 (Source::Linear, strings::LINEAR),
                 (Source::GitHub, strings::GITHUB),
@@ -212,7 +212,7 @@ impl Dialog {
                     .flex_wrap()
                     .child(runner)
                     .child(
-                        small()
+                        secondary()
                             .text_color(rgb(if detail == strings::SIGNED_OUT {
                                 GOLD
                             } else {
@@ -234,32 +234,27 @@ impl Dialog {
             } else {
                 &[ON_KEY]
             };
-            let control = Control::feature(label, label)
-                .selected(selected)
-                .quiet_when(selected)
-                .content(|el| {
-                    el.w_full()
-                        .h_auto()
-                        .min_h(units(70.))
-                        .whitespace_normal()
-                        .flex_col()
-                        .items_start()
-                        .gap(units(5.))
-                        .bg(rgb(if selected { SELECTION } else { HOVER }))
-                        .border_b(units(5.))
-                        .border_color(rgb(if selected { BLUE } else { RAIL }))
-                        .px(units(14.))
-                        .py(units(10.))
-                        .child(
-                            row()
-                                .w_full()
-                                .font_weight(FontWeight::SEMIBOLD)
-                                .child(label)
-                                .child(div().flex_1())
-                                .children(stages.iter().map(|&c| div().size(units(9.)).bg(rgb(c)))),
-                        )
-                        .child(div().text_color(rgb(ON_KEY)).child(desc))
-                });
+            let (fill, edge) = if selected {
+                ((rgb(SELECTION), rgb(SELECTION)), BLUE)
+            } else {
+                ((rgb(HOVER), rgb(RAISED)), RAIL)
+            };
+            let face = column()
+                .min_h(units(65.))
+                .justify_center()
+                .gap(units(5.))
+                .px(units(14.))
+                .py(units(10.))
+                .child(
+                    row()
+                        .w_full()
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .child(label)
+                        .child(div().flex_1())
+                        .children(stages.iter().map(|&c| div().size(units(9.)).bg(rgb(c)))),
+                )
+                .child(div().text_color(rgb(ON_KEY)).child(desc));
+            let control = Control::raised(label, label, face, fill, edge).selected(selected);
             form = form
                 .child(bind(cx, control, move |d, _| d.guided = guided).reveal(&self.body_scroll));
         }

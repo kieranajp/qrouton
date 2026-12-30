@@ -27,7 +27,7 @@ impl SelectionEdges {
 
     pub fn sample(&mut self, window: &Window, reduced: bool) {
         self.0.retain(|_, edge| {
-            edge.sample(window, reduced, 0.130, false);
+            edge.sample(window, reduced, 0.130, Ease::Out);
             edge.start.is_some()
         });
     }
@@ -69,6 +69,11 @@ impl Status {
         Self(text.into(), tone)
     }
 
+    /// An agent that is running. Some runners report no events, so a quiet one reads as waiting for the user.
+    pub(crate) fn running(state: &str) -> Self {
+        Self::agent(if state == "idle" { "your_turn" } else { state })
+    }
+
     pub(crate) fn summary(summary: Option<&AgentSummary>) -> Self {
         let Some(s) = summary else {
             return Self::agent("unknown");
@@ -87,7 +92,7 @@ impl Status {
                 )
             }
             "" => Self::agent("working"),
-            _ => Self::agent(&s.state),
+            _ => Self::running(&s.state),
         }
     }
 }
@@ -112,34 +117,58 @@ pub(crate) fn ink(name: &str) -> u32 {
 pub(crate) const SYMBOLS: [(&str, &str, &str); 14] = [
     (
         "star",
-        "M8 1.5l2 4 4.3.6-3.1 3 .7 4.3L8 11.3l-3.9 2.1.7-4.3-3.1-3L6 5.5Z",
+        "M8 1.5l1.9 3.85 4.25.62-3.08 3 .73 4.23L8 11.2l-3.8 2 .73-4.23-3.08-3 4.25-.62Z",
         "",
     ),
-    ("bookmark", "M4 2h8v12l-4-3-4 3Z", ""),
+    ("bookmark", "M4 2.25h8v11.5L8 11.2l-4 2.55Z", ""),
     (
         "question",
-        "M7 12h2v2H7Z",
-        "M5 5a3 2.5 0 1 1 6 0c0 2.5-3 2-3 4.5",
+        "M7.15 12.6a1.1 1.1 0 1 0 2.2 0a1.1 1.1 0 1 0-2.2 0Z",
+        "M5.25 5.35A2.8 2.8 0 0 1 8.1 2.7c1.7 0 2.9 1.05 2.9 2.55 0 1.22-.68 1.87-1.64 2.48-.84.53-1.11.9-1.11 1.72",
     ),
-    ("exclamation", "M7 12h2v2H7Z", "M8 2.5v7"),
+    (
+        "exclamation",
+        "M6.9 12.6a1.1 1.1 0 1 0 2.2 0a1.1 1.1 0 1 0-2.2 0Z",
+        "M8 2.5v7",
+    ),
     ("dot", "M3 8a5 5 0 1 0 10 0a5 5 0 1 0-10 0Z", ""),
-    ("square", "M3 3h10v10H3Z", ""),
-    ("diamond", "M8 1.5 14.5 8 8 14.5 1.5 8Z", ""),
-    ("triangle", "M8 2 14.5 14h-13Z", ""),
+    ("square", "M3.25 3.25h9.5v9.5h-9.5Z", ""),
+    ("diamond", "M8 1.75 14.25 8 8 14.25 1.75 8Z", ""),
+    ("triangle", "M8 2.25 14.5 13.5h-13Z", ""),
     (
         "heart",
-        "M8 14 2.5 8.5A3.5 3.5 0 0 1 8 4a3.5 3.5 0 0 1 5.5 4.5Z",
+        "M8 13.75 2.7 8.6A3.15 3.15 0 0 1 8 4.15a3.15 3.15 0 0 1 5.3 4.45Z",
         "",
     ),
-    ("bolt", "M10 1 3 9h4l-1 6 7-8H9Z", ""),
-    ("flag", "M3 2h10l-2 3 2 3H5v6H3Z", ""),
-    ("check", "", "M3 8l3 3 7-7"),
+    ("bolt", "M9.75 1.25 3.5 9h4.1l-1.35 5.75L12.5 7H8.4Z", ""),
+    (
+        "flag",
+        "M3.25 1.75h1.6v12.5h-1.6ZM4.85 2.5h7.9l-2.1 3.1 2.1 3.1h-7.9Z",
+        "",
+    ),
+    ("check", "", "M3 8.5l3 3 7-7"),
     ("cross", "", "M4 4l8 8M12 4l-8 8"),
     ("pause", "M4 3h3v10H4ZM9 3h3v10H9Z", ""),
 ];
 pub(crate) fn glyph(name: &str, colour: u32) -> gpui::Svg {
     let (_, solid, line) = SYMBOLS.iter().find(|s| s.0 == name).unwrap_or(&SYMBOLS[4]);
     svg().data(format!(r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16" width="16" height="16"><path d="{solid}" fill="white"/><path d="{line}" fill="none" stroke="white" stroke-width="2.2" stroke-linecap="round"/></svg>"#).as_bytes()).size(units(16.)).text_color(rgb(colour))
+}
+
+/// Where a corner mark sits on a session's row.
+#[derive(Clone, Copy)]
+enum Spot {
+    Top,
+    Foot { idle: bool },
+}
+
+impl Spot {
+    fn size(self) -> (f32, f32) {
+        match self {
+            Self::Foot { idle: true } => (15., 11.),
+            _ => (20., 19.),
+        }
+    }
 }
 
 struct Corner {
@@ -162,28 +191,42 @@ impl Corner {
             label,
         }
     }
-    fn render(&self, left: bool) -> Div {
+    fn face(&self, spot: Spot) -> Div {
         let colour = rgb(self.colour);
+        let (width, height) = spot.size();
+        let (crust, symbol) = match spot {
+            Spot::Foot { idle: true } => (2., 9.),
+            _ => (3., 15.),
+        };
         row()
             .absolute()
-            .top_0()
-            .w(units(20.))
-            .h(units(19.))
+            .w(units(width))
+            .h(units(height))
             .justify_center()
-            .when(left, |d| {
-                d.left_0()
-                    .rounded_tl(units(RADIUS))
-                    .rounded_br(units(RADIUS))
-            })
-            .when(!left, |d| {
-                d.right_0()
-                    .rounded_tr(units(RADIUS))
-                    .rounded_bl(units(RADIUS))
-            })
             .bg(colour)
-            .border_b(units(3.))
+            .border_b(units(crust))
             .border_color(colour.blend(rgb(CHROME).opacity(0.35)))
-            .child(glyph(&self.glyph, ON_TAG).size(units(15.)))
+            .child(glyph(&self.glyph, ON_TAG).size(units(symbol)))
+    }
+    fn render(&self) -> Div {
+        self.face(Spot::Top)
+            .top_0()
+            .right_0()
+            .rounded_tr(units(RADIUS))
+            .rounded_bl(units(RADIUS))
+    }
+    /// In a collapsed row, under the crumb.
+    fn foot(&self, left: bool, idle: bool) -> Div {
+        let face = self.face(Spot::Foot { idle }).bottom_0();
+        if left {
+            face.left_0()
+                .rounded_bl(units(RADIUS))
+                .rounded_tr(units(RADIUS))
+        } else {
+            face.right_0()
+                .rounded_br(units(RADIUS))
+                .rounded_tl(units(RADIUS))
+        }
     }
 }
 
@@ -331,8 +374,11 @@ pub(crate) fn age(opened: SystemTime, now: SystemTime) -> Option<SharedString> {
 }
 
 pub struct SessionContent {
+    slug: SharedString,
     pub(crate) name: SharedString,
     detail: SharedString,
+    /// The detail is the folder's name, for want of a repository.
+    folder: bool,
     opened: Option<SystemTime>,
     age: Option<SharedString>,
     pulse: Pulse,
@@ -342,6 +388,7 @@ pub struct SessionContent {
     sticker: Option<Corner>,
     face: gpui::Rgba,
     rail_face: gpui::Rgba,
+    heading: Option<gpui::Rgba>,
     selected: gpui::Rgba,
     hover: gpui::Rgba,
     documents: i32,
@@ -349,11 +396,11 @@ pub struct SessionContent {
 }
 
 impl SessionContent {
-    pub(crate) fn rail_tooltip(&self, item: Control) -> Control {
-        let description = self.description.clone();
-        item.content(|el| el.tooltip(move |_, cx| cx.new(|_| Tooltip(description.clone())).into()))
-    }
-    pub(crate) fn sticker_control(&self, slug: &str) -> Control {
+    pub(crate) fn sticker_control(&self, slug: &str, wide: bool, opening: bool) -> Control {
+        let idle = !opening && self.idle();
+        let spot = if wide { Spot::Top } else { Spot::Foot { idle } };
+        let (width, height) = spot.size();
+        let top = if wide { 0. } else { row_height(idle) - height };
         let mut item = Control::new(
             format!("sticker-{slug}"),
             format!("Change sticker for {}", self.name),
@@ -363,10 +410,10 @@ impl SessionContent {
         item.content(|el| {
             el.absolute()
                 .block_mouse_except_scroll()
-                .top_0()
+                .top(units(top))
                 .right_0()
-                .w(units(20.))
-                .h(units(19.))
+                .w(units(width))
+                .h(units(height))
                 .px_0()
                 .when(self.sticker.is_none(), |el| {
                     el.bg(rgb(EDGE))
@@ -374,7 +421,7 @@ impl SessionContent {
                         .group_hover("rail-row", |d| d.opacity(1.))
                         .hover(|d| d.opacity(1.).bg(rgb(MENU)))
                         .focus(|d| d.opacity(1.))
-                        .child(icon(Icon::Plus, ON_KEY).size(units(13.)))
+                        .child(icon(Icon::Plus, ON_KEY).size(units(13f32.min(height))))
                 })
         })
     }
@@ -382,8 +429,12 @@ impl SessionContent {
     pub(crate) fn dashboard_tile(&self) -> Div {
         self.crumb.tile(false, false)
     }
+    /// The sticker’s tint for a Dashboard heading, clear enough for a hover to show beneath it.
+    pub(crate) fn dashboard_tint(&self) -> Option<gpui::Rgba> {
+        self.heading
+    }
     pub(crate) fn dashboard_sticker(&self) -> Option<Div> {
-        self.sticker.as_ref().map(|s| s.render(false))
+        self.sticker.as_ref().map(Corner::render)
     }
     pub(crate) fn prepare(sessions: &[SessionRow], stickers: &[Sticker]) -> Vec<Self> {
         let mut names = HashMap::new();
@@ -469,8 +520,10 @@ impl SessionContent {
             description.push_str(&format!(", {}", s.label));
         }
         Self {
+            slug: session.slug.clone().into(),
             name: name.clone().into(),
             detail,
+            folder: label.is_none(),
             age,
             opened,
             pulse,
@@ -479,6 +532,7 @@ impl SessionContent {
             crumb: Crumb::new(&session.slug),
             face: tint(CHROME),
             rail_face: tint(RAIL),
+            heading: sticker.as_ref().map(|s| rgb(s.colour).opacity(0.12)),
             selected: tint(RAISED),
             hover: tint(SESSION_SELECTED),
             sticker,
@@ -487,127 +541,142 @@ impl SessionContent {
         }
     }
 
-    fn facts(&self, state: RowState, idle: bool) -> Div {
+    /// No agent is running, so the row is short and dimmed, and says when it was last opened.
+    fn idle(&self) -> bool {
+        matches!(self.status.1, Tone::Idle)
+    }
+
+    /// What a wide row says beside its crumb, and the lines to repeat where they are cut.
+    fn facts(&self, state: RowState, idle: bool) -> (Div, Lines) {
         let RowState {
             selected,
             hit,
             current,
             opening,
-            narrow,
+            whole,
             ..
         } = state;
         let detail = hit.and_then(|m| m.detail.as_ref());
         let marks = hit.map_or(&[][..], |m| m.name.as_slice());
+        // Without a repository the row falls back to the folder’s name, which the label leaves out.
+        let place = Some(self.detail.clone()).filter(|_| !(whole && self.folder));
         let compact = idle && hit.is_none();
         let bright = selected || !idle;
-        let split_counts = narrow && compact && self.documents > 0 && self.todos > 0;
+        let name = highlighted(self.name.clone(), marks);
+        let mut lines = Lines(vec![(self.name.clone(), name.layout().clone())]);
         let mut text = column().flex_1().child(
             row()
                 .gap(units(MAIN_GAP))
-                .when(self.sticker.is_some(), |d| d.pr(units(13.)))
+                .when(self.sticker.is_some() && !whole, |d| d.pr(units(13.)))
                 .child(
                     crate::theme::heading(ROW_NAME)
-                        .when(split_counts, |d| d.flex_1())
                         .min_w_0()
-                        .truncate()
+                        .when(!whole, |d| d.truncate())
                         .when(!bright, |d| {
                             d.font_weight(FontWeight::MEDIUM).text_color(rgb(ON_KEY))
                         })
-                        .child(highlighted(self.name.clone(), marks)),
+                        .child(name),
                 )
-                .when(split_counts, |el| {
-                    el.child(count(self.documents, Icon::Doc, SESSION_DOC))
-                })
                 .when(current, |el| el.child(small().flex_none().child("Current"))),
         );
         let mut facts = ROW_DETAIL
             .apply(mono(row()))
-            .gap(units(if narrow { 3. } else { 7. }))
+            .gap(units(7.))
             .text_color(rgb(DIM))
             .mt(units(2.));
         if compact {
             facts = facts
-                .child(
-                    div()
-                        .flex_1()
-                        .min_w_0()
-                        .truncate()
-                        .child(self.detail.clone()),
-                )
+                .child(div().flex_1().min_w_0().truncate().children(place))
                 .when_some(self.age.clone(), |d, age| {
-                    d.child(div().min_w_0().truncate().child(age))
+                    d.child(
+                        div()
+                            .min_w_0()
+                            .truncate()
+                            .when(whole, |d| d.pl(units(GAP)))
+                            .child(age),
+                    )
                 });
         } else {
-            text = text.child(
+            let detail = match detail {
+                Some((text, ranges)) => {
+                    let detail = highlighted(text.clone().into(), ranges);
+                    lines.0.push((text.clone().into(), detail.layout().clone()));
+                    detail
+                }
+                None => highlighted(place.clone().unwrap_or_default(), &[]),
+            };
+            let shown = hit.is_some() || place.is_some();
+            text = text.children(shown.then(|| {
                 ROW_DETAIL
                     .apply(mono(div()))
                     .mt(units(1.))
                     .text_color(rgb(DIM))
                     .truncate()
-                    .child(if let Some((text, ranges)) = detail {
-                        highlighted(text.clone().into(), ranges)
-                    } else {
-                        highlighted(self.detail.clone(), &[])
-                    }),
-            );
+                    .debug_selector(|| "session-place".into())
+                    .child(detail)
+            }));
             let (label, tone) = if opening {
                 (crate::strings::OPENING, Tone::Quiet)
             } else {
                 (self.status.0.as_str(), self.status.1)
             };
-            let triangle = narrow && matches!(tone, Tone::Warning);
-            if triangle {
-                facts = facts.justify_end();
-            } else if narrow {
-                facts = facts.ml(units(-TILE - NAV_GAP));
-            }
-            let mut status = div().min_w_0().flex_1().truncate();
+            let mut status = div()
+                .min_w_0()
+                .flex_1()
+                .truncate()
+                .text_color(rgb(row_ink(tone)));
             match tone {
                 Tone::Unread => {
                     facts = facts.child(unread_square());
-                    status = status
-                        .text_color(rgb(BRIGHT))
-                        .font_weight(FontWeight::SEMIBOLD);
+                    status = status.font_weight(FontWeight::SEMIBOLD);
                 }
-                Tone::Warning => {
-                    status = status.text_color(rgb(GOLD)).font_weight(FontWeight::MEDIUM)
-                }
-                Tone::YourTurn => {
-                    status = status.text_color(rgb(BRIGHT)).font_weight(FontWeight::BOLD)
-                }
+                Tone::Warning => status = status.font_weight(FontWeight::MEDIUM),
+                Tone::YourTurn => status = status.font_weight(FontWeight::BOLD),
                 Tone::Working => {
                     facts = facts.child(self.pulse.square());
-                    status = status.text_color(rgb(BRIGHT));
                 }
-                Tone::Failure => status = status.text_color(rgb(DANGER_ON_KEY)),
                 _ => {}
             }
-            facts = facts.child(if triangle {
-                status
-                    .min_w(units(ICON_SIZE))
-                    .debug_selector(|| "rail-warning".into())
-                    .child(icon(Icon::Warning, GOLD))
-            } else {
-                status.child(label.to_owned())
-            });
+            facts = facts.child(status.child(label.to_owned()));
         }
-        if self.documents > 0 && !split_counts {
+        if self.documents > 0 {
             facts = facts.child(count(self.documents, Icon::Doc, SESSION_DOC));
         }
         if self.todos > 0 {
             facts = facts.child(count(self.todos, Icon::Todo, TODO));
         }
-        text.child(facts)
+        (text.child(facts), lines)
+    }
+
+    /// The wide row's words, for beside the crumb of a collapsed one.
+    pub(crate) fn label(&self, selected: bool, opening: bool) -> Div {
+        let idle = !opening && self.idle();
+        let state = RowState {
+            selected,
+            opening,
+            whole: true,
+            ..Default::default()
+        };
+        row()
+            .items_start()
+            .min_h(units(row_height(idle)))
+            .px(units(12.))
+            .pt(units(8.))
+            .pb(units(9.))
+            .rounded(units(RADIUS))
+            .bg(if selected { self.selected } else { self.hover })
+            .child(self.facts(state, idle).0)
     }
     fn render(&self, el: Stateful<Div>, state: RowState) -> Stateful<Div> {
         let RowState {
             selected,
             wide,
-            narrow,
             current,
             opening,
             hit,
             edge,
+            tip,
+            ..
         } = state;
         let mut description = self.description.clone();
         if let Some((text, _)) = hit.and_then(|m| m.detail.as_ref()) {
@@ -619,31 +688,21 @@ impl SessionContent {
         if opening {
             description = format!("{description}, {}", crate::strings::OPENING).into();
         }
-        let idle = !opening && matches!(self.status.1, Tone::Idle);
-        let height = if !wide {
-            RAIL_HEIGHT
-        } else if idle && hit.is_none() {
-            IDLE_HEIGHT
-        } else {
-            NAV_HEIGHT
-        };
+        let idle = !opening && self.idle();
         let el = el
             .aria_selected(selected)
-            .aria_description(description.clone())
-            .when(hit.is_some(), |el| {
-                el.tooltip(move |_, cx| cx.new(|_| Tooltip(description.clone())).into())
-            })
+            .aria_description(description)
             .group("session")
-            .px(units(if narrow { 6. } else { 9. }))
+            .px(units(9.))
             .gap(units(NAV_GAP))
-            .h(units(height))
-            .when(selected && hit.is_none(), |el| el.mb(units(STRONG_DEPTH)))
-            .bg(if selected {
+            .h(units(row_height(idle && hit.is_none())))
+            .when(hit.is_none(), |el| el.mb(units(SELECTED_MARGIN * edge)))
+            .bg(if hit.is_none() {
+                self.rail_face.blend(self.selected.opacity(edge))
+            } else if selected {
                 self.selected
-            } else if hit.is_some() {
-                self.face
             } else {
-                self.rail_face
+                self.face
             })
             .when(edge > 0., |el| {
                 el.child(
@@ -657,16 +716,25 @@ impl SessionContent {
                         .rounded_b(units(RADIUS)),
                 )
             })
-            .when(wide, |d| d.items_start().pt(units(8.)))
-            .when(!wide, |d| d.items_end().justify_center().pb(units(8.)))
+            .items_start()
+            .when(!wide, |d| d.justify_center())
+            .pt(units(8.))
             .child(
                 self.crumb
                     .tile(selected, idle)
-                    .when(wide, |d| d.mt(units(2.))),
+                    .debug_selector(|| format!("crumb-{}", self.slug))
+                    .mt(units(2.)),
             )
-            .when_some(self.sticker.as_ref(), |d, s| d.child(s.render(false)));
+            .when_some(self.sticker.as_ref(), |d, s| {
+                d.child(if wide {
+                    s.render()
+                } else {
+                    s.foot(false, idle)
+                })
+            });
         if wide {
-            return el.child(self.facts(state, idle));
+            let (facts, lines) = self.facts(state, idle);
+            return el.child(facts).when(tip, |el| lines.tip(el));
         }
         match self.status.1 {
             Tone::Warning => el.child(
@@ -675,17 +743,35 @@ impl SessionContent {
                     colour: GOLD,
                     label: String::new(),
                 }
-                .render(true),
+                .foot(true, idle),
             ),
-            Tone::Unread => el.child(unread_square().absolute().top(units(6.)).left(units(5.))),
+            Tone::Unread => el.child(unread_square().absolute().bottom(units(6.)).left(units(9.))),
             Tone::Failure => el.child(
                 icon(Icon::Failed, RED)
                     .absolute()
-                    .top(units(2.))
+                    .bottom(units(2.))
                     .left(units(2.)),
             ),
             _ => el,
         }
+    }
+}
+
+fn row_height(idle: bool) -> f32 {
+    if idle { IDLE_HEIGHT } else { NAV_HEIGHT }
+}
+
+/// Lines a row may cut short, as they were laid out.
+struct Lines(Vec<(SharedString, gpui::TextLayout)>);
+
+impl Lines {
+    /// Repeats in a tooltip only the lines that are cut.
+    fn tip(self, el: Stateful<Div>) -> Stateful<Div> {
+        el.tip_with(move || {
+            let cut = self.0.iter().filter(|(full, drawn)| drawn.text() != **full);
+            let cut: Vec<_> = cut.map(|(full, _)| full.as_ref()).collect();
+            (!cut.is_empty()).then(|| cut.join("\n").into())
+        })
     }
 }
 
@@ -709,18 +795,36 @@ fn repository_label(session: &SessionRow, label: &str) -> SharedString {
     }
 }
 
-fn unread_square() -> Div {
-    div().flex_none().size(units(7.)).bg(rgb(BRIGHT))
+/// The colour of a live row’s status words. Unread is butter here and nowhere else.
+fn row_ink(tone: Tone) -> u32 {
+    match tone {
+        Tone::Unread | Tone::Warning => GOLD,
+        Tone::YourTurn | Tone::Working => BRIGHT,
+        Tone::Failure => DANGER_ON_KEY,
+        Tone::Quiet | Tone::Idle | Tone::Success => DIM,
+    }
 }
 
-struct RowState<'a> {
-    selected: bool,
-    wide: bool,
-    narrow: bool,
-    current: bool,
-    opening: bool,
-    hit: Option<&'a SessionMatch>,
-    edge: f32,
+fn unread_square() -> Div {
+    div()
+        .debug_selector(|| "unread".into())
+        .flex_none()
+        .size(units(7.))
+        .bg(rgb(GOLD))
+}
+
+#[derive(Default)]
+pub(crate) struct RowState<'a> {
+    pub selected: bool,
+    pub wide: bool,
+    pub current: bool,
+    pub opening: bool,
+    pub hit: Option<&'a SessionMatch>,
+    pub edge: f32,
+    /// Has a tooltip for the lines it cuts.
+    pub tip: bool,
+    /// Wraps long lines and does not cut them.
+    pub whole: bool,
 }
 
 pub struct OptionRow<'a> {
@@ -743,39 +847,23 @@ impl Control {
         Self::rail_item(
             id,
             session,
-            selected,
-            wide,
-            false,
-            f32::from(selected),
-            false,
+            RowState {
+                selected,
+                wide,
+                edge: f32::from(selected),
+                ..Default::default()
+            },
         )
     }
     pub(crate) fn rail_item(
         id: impl Into<ElementId>,
         session: &SessionContent,
-        selected: bool,
-        wide: bool,
-        narrow: bool,
-        edge: f32,
-        opening: bool,
+        state: RowState,
     ) -> Self {
         let name = format!("{}, {}", session.name, session.status.0);
         let mut item = Self::new(id, name, Role::Button);
-        item.hover = (!selected).then_some(session.hover);
-        item.content(|el| {
-            session.render(
-                el,
-                RowState {
-                    selected,
-                    wide,
-                    narrow,
-                    edge,
-                    opening,
-                    hit: None,
-                    current: false,
-                },
-            )
-        })
+        item.hover = (!state.selected).then_some(session.hover);
+        item.content(|el| session.render(el, state))
     }
 
     pub fn option(id: impl Into<ElementId>, option: OptionRow<'_>) -> Self {
@@ -800,11 +888,12 @@ impl Control {
                     RowState {
                         selected: option.selected,
                         wide: true,
-                        narrow: false,
+                        tip: true,
                         current: option.current,
                         opening: option.opening,
                         hit: Some(option.hit),
                         edge: f32::from(option.selected),
+                        ..Default::default()
                     },
                 )
             } else {
@@ -870,6 +959,10 @@ mod tests {
         assert!(matches!(working.status.1, Tone::Working));
         assert!(working.age.is_none());
         row.summary.as_mut().unwrap().active = 1;
+        let quiet = resolve(&row);
+        assert!(matches!(quiet.status.1, Tone::YourTurn));
+        assert!(quiet.age.is_none());
+        row.summary.as_mut().unwrap().running = false;
         let mut idle = resolve(&row);
         assert!(matches!(idle.status.1, Tone::Idle));
         idle.refresh_age(SystemTime::UNIX_EPOCH);
@@ -891,6 +984,26 @@ mod tests {
         }
         row.opened = Some(SystemTime::UNIX_EPOCH.into());
         assert!(resolve(&row).age.is_none());
+    }
+
+    /// Catches a running agent that reports no events looking like a session with none.
+    #[test]
+    fn a_running_agent_that_goes_quiet_is_your_turn_and_not_dimmed() {
+        let looks = |running| {
+            let row = SessionRow {
+                opened: Some((SystemTime::now() - Duration::from_secs(7200)).into()),
+                summary: Some(AgentSummary {
+                    running,
+                    state: "idle".into(),
+                    ..Default::default()
+                }),
+                ..Default::default()
+            };
+            let row = SessionContent::new(&row, &[]);
+            (row.status.0.clone(), row.idle(), row.age.clone())
+        };
+        assert_eq!(looks(true), ("Your turn".into(), false, None));
+        assert_eq!(looks(false), ("Idle".into(), true, Some("2h".into())));
     }
 
     #[test]
@@ -940,6 +1053,29 @@ mod tests {
         ] {
             assert_eq!(Crumb::new(slug).ink, ink, "{slug}");
         }
+    }
+
+    /// Catches Unread fading back into the row, or Your turn borrowing its colour.
+    #[test]
+    fn unread_words_ask_for_attention_and_your_turn_does_not() {
+        assert_eq!(row_ink(Tone::Unread), GOLD);
+        assert_eq!(row_ink(Tone::Warning), GOLD);
+        assert_eq!(row_ink(Tone::YourTurn), BRIGHT);
+    }
+
+    /// Catches a Dashboard heading losing its sticker’s colour, or gaining one without a sticker.
+    #[test]
+    fn a_dashboard_heading_takes_a_wash_of_its_sticker() {
+        let mut session = SessionRow::default();
+        let stickers = [Sticker {
+            id: "star".into(),
+            colour: "blue".into(),
+            ..Default::default()
+        }];
+        let tint = |session: &_| SessionContent::new(session, &stickers).dashboard_tint();
+        assert_eq!(tint(&session), None);
+        session.sticker = "star".into();
+        assert_eq!(tint(&session), Some(rgb(BLUE).opacity(0.12)));
     }
 
     #[test]

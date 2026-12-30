@@ -445,7 +445,7 @@ func serveBrowser(cfg *config.Config, serve func(*config.Config, int) error) {
 // say which workbench this is stay the daemon's, and a launch made from inside
 // a session or for one ticket leaves nothing of either behind.
 func agentEnvironment(own, launched []string) []string {
-	out := environ.Without(launched, append(config.EnvVars(), linearPromptEnvVar, launch.EditorEnvVar,
+	out := environ.Without(launched, append(config.EnvVars(), linearPromptEnvVar, launch.EditorEnvVar, launch.InteractiveEnvVar,
 		agentevent.QroutonBinEnvVar, agentevent.WorkbenchEnvVar, agentevent.GenerationEnvVar, agentevent.ProviderEnvVar)...)
 	for _, name := range config.EnvVars() {
 		if value, ok := environ.Lookup(own, name); ok {

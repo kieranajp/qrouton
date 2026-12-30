@@ -3,7 +3,7 @@ use crate::{
     pane::MenuTarget,
     strings,
     theme::*,
-    ui::{self, ActionIcon, Button, Control, KeySize},
+    ui::{self, ActionIcon, Button, Control, KeySize, Tip as _},
     viewer::{self, Bar, Grid, Stepper},
 };
 use gpui::{Div, MouseButton, Role, Window, div, img, prelude::*, rgb};
@@ -51,7 +51,7 @@ impl Gallery {
                         .top_0()
                         .right_0()
                         .h(units(3.))
-                        .bg(rgb(0x11131d)),
+                        .bg(rgb(STRIP)),
                 )
             });
         let item = self.current();
@@ -146,7 +146,7 @@ impl Gallery {
             match self.images.get(&(index, true)).map(|l| &l.content) {
                 Some(Ok(Some(image))) => frame.child(img(image.clone()).size_full()),
                 Some(Err(_)) => frame.child(icon(Icon::Warning, GOLD)),
-                _ => frame.child(small().child("…")),
+                _ => frame.child(secondary().child("…")),
             }
         };
         let control = Control::feature(
@@ -228,23 +228,18 @@ impl Gallery {
                         .id("gallery-source")
                         .role(Role::Label)
                         .aria_label(item.source.clone())
-                        .tooltip(move |_, cx| {
-                            cx.new(|_| ui::Tooltip(item.path.clone().into())).into()
-                        })
+                        .tip(item.path)
                         .child(item.source),
                 )
-                .child(
-                    self.bind(
-                        Control::icon(
-                            "gallery-path",
-                            "Copy path",
-                            ActionIcon::Copy(copied(Op::Path)),
-                            None,
-                        )
-                        .size(KeySize::Small),
-                        Op::Path,
+                .child(self.bind(
+                    Control::icon(
+                        "gallery-path",
+                        "Copy path",
+                        ActionIcon::Copy(copied(Op::Path)),
+                        None,
                     ),
-                );
+                    Op::Path,
+                ));
             let small = self.inputs.width < 360.;
             let mut keys = row()
                 .flex_none()
@@ -298,7 +293,7 @@ impl Gallery {
         }
         if let Some(error) = self.error {
             panel = panel.child(
-                small()
+                secondary()
                     .absolute()
                     .top(units(6.))
                     .left(units(14.))

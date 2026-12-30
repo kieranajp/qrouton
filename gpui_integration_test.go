@@ -15,12 +15,14 @@ import (
 	"os/signal"
 	"path/filepath"
 	"regexp"
+	"runtime"
 	"strconv"
 	"strings"
 	"syscall"
 	"testing"
 	"time"
 
+	"github.com/kieranajp/qrouton/internal/agentevent"
 	"github.com/kieranajp/qrouton/internal/api"
 	"github.com/kieranajp/qrouton/internal/assembly"
 	"github.com/kieranajp/qrouton/internal/config"
@@ -31,6 +33,7 @@ import (
 	"github.com/kieranajp/qrouton/internal/session"
 	"github.com/kieranajp/qrouton/internal/sessionpaths"
 	"github.com/kieranajp/qrouton/internal/workbench"
+	"github.com/modelcontextprotocol/go-sdk/mcp"
 )
 
 func (fixturePorts) Shell(string) []string {
@@ -94,6 +97,7 @@ echo "started $$"
 "$1" -test.run=^TestGPUIActivity$ || exit 1
 while read -r line; do
   if [ "$line" = "gallery" ]; then QROUTON_GPUI_GALLERY=1 "$1" -test.run=^TestGPUIActivity$; fi
+  if [ "$line" = "ask" ]; then QROUTON_GPUI_ASK=1 "$1" -test.run=^TestGPUIActivity$; fi
   if [ "$line" = "review" ]; then QROUTON_GPUI_REVIEW=1 "$1" -test.run=^TestGPUIActivity$; fi
   case "$line" in
     *"thoughts/shared/specs/S1-refunds.md"*) printf '%s\n' "$line" >>"$HOME/spec-notices" ;;
@@ -120,12 +124,39 @@ func TestGPUIActivity(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
+	if os.Getenv("QROUTON_GPUI_NOTIFY") == "1" {
+		server := exec.CommandContext(ctx, os.Args[0], launch.InternalCommand, launch.MCPSubcommand,
+			"--"+launch.SessionRootFlag, handle.SessionRoot, "--"+launch.EditorJSONFlag, launch.EditorCommand{}.Marshal(),
+			"--"+launch.WorkbenchJSONFlag, handle.Marshal())
+		server.Env = append(os.Environ(), runMainEnvVar+"=1")
+		agent, err := mcp.NewClient(&mcp.Implementation{Name: "chime"}, nil).Connect(ctx, &mcp.CommandTransport{Command: server}, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer agent.Close()
+		result, err := agent.CallTool(ctx, &mcp.CallToolParams{Name: "notify", Arguments: map[string]any{"message": "Still going."}})
+		if err != nil || result.IsError {
+			t.Fatalf("notify: %v %v", result, err)
+		}
+		return
+	}
+	if os.Getenv("QROUTON_GPUI_CHIME") == "1" {
+		if err := handle.RunnerGeneration(ctx, "claude", 1); err != nil {
+			t.Fatal(err)
+		}
+		return
+	}
 	if os.Getenv("QROUTON_GPUI_GALLERY") == "1" {
 		var assets []workbench.AssetRef
 		for _, name := range []string{"portrait.png", "landscape.png", "portrait.png", "broken.png", "printing.mp4"} {
 			assets = append(assets, workbench.AssetRef{Source: name})
 		}
 		open(workbench.WindowOptions{Kind: workbench.KindDocument, Label: "GPUI critique", Select: true, Format: workbench.FormatAssets, Assets: assets})
+		return
+	}
+	if os.Getenv("QROUTON_GPUI_ASK") == "1" {
+		open(workbench.WindowOptions{Kind: workbench.KindTerminal, Label: "Migration", Icon: workbench.IconCommand,
+			Command: []string{"/bin/sh", "-c", `printf 'Apply it? '; while read -r line && [ "$line" != done ]; do echo "answered $line"; done`}})
 		return
 	}
 	if os.Getenv("QROUTON_GPUI_REVIEW") == "1" {
@@ -153,6 +184,70 @@ func TestGPUIActivity(t *testing.T) {
 		Format: workbench.FormatDiff, Content: string(diff)})
 	open(workbench.WindowOptions{Kind: workbench.KindTerminal, Label: "Refund tests", Icon: workbench.IconCommand,
 		Command: []string{"/bin/sh", "-c", `printf 'Testing refund retries…\n'; sleep 1; printf 'FAIL concurrent requests\n  expected 1 refund, saw 2\n'; exit 7`}})
+}
+
+type chimePorts struct{ fixturePorts }
+
+// Agent starts a turn for each line typed, and ends it once a file named "end" appears.
+// The line "notify" calls that tool instead, and works on.
+func (chimePorts) Agent(req core.AgentRequest) (core.AgentCommand, error) {
+	handle := workbench.Handle{Socket: req.Socket, SessionRoot: req.SessionRoot}
+	return core.AgentCommand{
+		RunnerID: "claude",
+		Env: []string{"QROUTON_GPUI_HANDLE=" + handle.Marshal(), "QROUTON_GPUI_CHIME=1", "HOME=" + req.SessionRoot,
+			agentevent.WorkbenchEnvVar + "=" + handle.Marshal(), agentevent.GenerationEnvVar + "=1", agentevent.ProviderEnvVar + "=claude"},
+		Argv: []string{"/bin/sh", "-c", `
+"$1" -test.run=^TestGPUIActivity$ || exit 1
+hook() { printf '%s' "$1" | ` + runMainEnvVar + `=1 "$0" ` + launch.InternalCommand + ` ` + launch.AgentEventSubcommand + `; }
+echo "started $$"
+turn=0
+while read -r line; do
+  turn=$((turn + 1))
+  hook '{"hook_event_name":"UserPromptSubmit","session_id":"chime","prompt":"go"}'
+  while [ ! -e "$HOME/end" ]; do sleep 0.01; done
+  rm "$HOME/end"
+  case "$line" in
+    notify) QROUTON_GPUI_NOTIFY=1 "$0" -test.run=^TestGPUIActivity$ || exit 1 ;;
+    ask) hook '{"hook_event_name":"PreToolUse","session_id":"chime","tool_name":"AskUserQuestion","tool_use_id":"ask-'$turn'","tool_input":{}}' ;;
+    *) hook '{"hook_event_name":"Stop","session_id":"chime","last_assistant_message":"Done."}' ;;
+  esac
+done`, os.Args[0], os.Args[0]},
+	}, nil
+}
+
+func gpuiChimes(t *testing.T) string {
+	t.Helper()
+	socket := fixtureSocket(t)
+	cfg := &config.Config{Root: filepath.Dir(socket), Welcomed: true, ThoughtsPlacementChecked: true}
+	for _, slug := range []string{"harbour", "orchard"} {
+		root := filepath.Join(cfg.Root, slug)
+		if err := os.Mkdir(root, 0700); err != nil {
+			t.Fatal(err)
+		}
+		if err := session.WriteManifest(root, session.Manifest{Name: slug, Slug: slug, Runner: "claude", Mode: session.ModeAssistant}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// Enough documents on screen that a chime overtakes the state it is for.
+	research := filepath.Join(sessionpaths.Thoughts(filepath.Join(cfg.Root, "orchard")), "research")
+	if err := os.MkdirAll(research, 0700); err != nil {
+		t.Fatal(err)
+	}
+	for i := range 600 {
+		if err := os.WriteFile(filepath.Join(research, "R"+strconv.Itoa(i+1)+"-notes.md"), []byte("# Notes\n"), 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	server, err := api.Start(core.Options{Root: cfg.Root, Config: cfg, Launcher: chimePorts{fixturePorts{workbenchPorts{cfg: cfg}}}}, socket, "fixture")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(server.Close)
+	path := workbench.GRPCPath(socket)
+	if err := server.ServeUnix(path); err != nil {
+		t.Fatal(err)
+	}
+	return path
 }
 
 const screensAudit = `---
@@ -221,7 +316,7 @@ Triage:
 func gpuiWorkbench(t *testing.T, demo bool) string {
 	t.Helper()
 	socket := fixtureSocket(t)
-	cfg := &config.Config{Root: filepath.Dir(socket), Welcomed: true}
+	cfg := &config.Config{Root: filepath.Dir(socket), Welcomed: true, ThoughtsPlacementChecked: true}
 	harbour := filepath.Join(cfg.Root, "harbour")
 	orchard := filepath.Join(cfg.Root, "orchard")
 	write := func(path, text string) {
@@ -362,9 +457,9 @@ Triage:
 	return path
 }
 
-func gpuiTestBinary(t *testing.T) string {
+func gpuiTestBinary(t *testing.T, name string) string {
 	t.Helper()
-	cmd := exec.CommandContext(t.Context(), "cargo", "test", "--locked", "--test", "workbench", "--no-run", "--message-format=json-render-diagnostics")
+	cmd := exec.CommandContext(t.Context(), "cargo", "test", "--locked", "--test", name, "--no-run", "--message-format=json-render-diagnostics")
 	cmd.Dir = "desktop"
 	cmd.Stderr = os.Stderr
 	data, err := cmd.Output()
@@ -380,11 +475,11 @@ func gpuiTestBinary(t *testing.T) string {
 		if err := dec.Decode(&artifact); err != nil {
 			t.Fatal(err)
 		}
-		if artifact.Target.Name == "workbench" && artifact.Executable != "" {
+		if artifact.Target.Name == name && artifact.Executable != "" {
 			return artifact.Executable
 		}
 	}
-	t.Fatal("missing workbench integration binary")
+	t.Fatalf("missing %s integration binary", name)
 	return ""
 }
 
@@ -399,9 +494,9 @@ func TestGPUIIntegration(t *testing.T) {
 	var binary string
 	switch mode {
 	case "check":
-		binary = gpuiTestBinary(t)
+		binary = gpuiTestBinary(t, "workbench")
 		var stop context.CancelFunc
-		ctx, stop = context.WithTimeout(ctx, 90*time.Second)
+		ctx, stop = context.WithTimeout(ctx, 180*time.Second)
 		t.Cleanup(stop)
 	case "run":
 		binary = "desktop/target/debug/qrouton-gpui"
@@ -455,18 +550,41 @@ printf '%s' "$QROUTON_GPUI_REPLACE.next.grpc"
 	if err := os.WriteFile(filepath.Join(dir, appName), []byte(resolver), 0700); err != nil {
 		t.Fatal(err)
 	}
-	t.Run("remote", func(t *testing.T) { gpuiRemote(t, ctx, binary) })
-	t.Run("round trip", func(t *testing.T) { gpuiRoundTrip(t, ctx, binary) })
 	const settings = "settings_preserves_cross_page_drafts_and_close_focus_while_managing_profiles_and_targeting_login"
-	// The first-run and Settings fixtures write the same disposable config.
-	var result bytes.Buffer
-	accounts := exec.CommandContext(ctx, client, "--format", "pretty", "--exact", settings)
-	accounts.Env = append(os.Environ(), "QROUTON_GPUI_SETTINGS="+gpuiSettings(t))
-	accounts.Stdout, accounts.Stderr = io.MultiWriter(os.Stdout, &result), os.Stderr
-	if err := accounts.Run(); err != nil {
+	// The player is replaced for every test, so none can make a sound.
+	player := t.TempDir()
+	if err := os.WriteFile(filepath.Join(player, "canberra-gtk-play"), []byte("#!/bin/sh\necho \"$*\" >>\"${QROUTON_GPUI_PLAYED:-/dev/null}\"\n"), 0700); err != nil {
 		t.Fatal(err)
 	}
-	tests := exec.CommandContext(ctx, client, "--format", "pretty", "--skip", settings, "--skip", gpuiRemotePrefix)
+	t.Setenv("PATH", player+string(os.PathListSeparator)+os.Getenv("PATH"))
+	t.Run("remote", func(t *testing.T) { gpuiRemote(t, ctx, binary) })
+	t.Run("round trip", func(t *testing.T) { gpuiRoundTrip(t, ctx, binary) })
+	var result bytes.Buffer
+	var apart []string
+	alone := func(name string, env ...string) {
+		t.Helper()
+		apart = append(apart, "--skip", name)
+		cmd := exec.CommandContext(ctx, client, "--format", "pretty", "--exact", name)
+		cmd.Env = append(os.Environ(), env...)
+		cmd.Stdout, cmd.Stderr = io.MultiWriter(os.Stdout, &result), os.Stderr
+		if err := cmd.Run(); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// The first-run and Settings fixtures write the same disposable config.
+	alone(settings, "QROUTON_GPUI_SETTINGS="+gpuiSettings(t))
+	var chimes []string
+	if runtime.GOOS == "linux" {
+		chimes = []string{
+			"a_turn_that_finishes_off_screen_plays_the_finished_sound_once",
+			"a_question_asked_off_screen_plays_the_needs_you_sound_once",
+			"an_agent_that_calls_notify_off_screen_plays_the_needs_you_sound_once",
+		}
+	}
+	for _, name := range chimes {
+		alone(name, "QROUTON_GPUI_CHIMES="+gpuiChimes(t), "QROUTON_GPUI_PLAYED="+filepath.Join(t.TempDir(), "played"))
+	}
+	tests := exec.CommandContext(ctx, client, append([]string{"--format", "pretty", "--skip", gpuiRemotePrefix}, apart...)...)
 	tests.Env = append(os.Environ(), "QROUTON_GPUI_SOCKET="+path)
 	for _, name := range []string{"OTHER", "SCALE", "VANISHED", "TERMINALS", "IDLE", "HANDOFF", "FOCUS", "RETRY", "REPLACE", "NEXT"} {
 		endpoint := gpuiDaemon(t, ctx)
@@ -478,7 +596,7 @@ printf '%s' "$QROUTON_GPUI_REPLACE.next.grpc"
 		}
 		tests.Env = append(tests.Env, "QROUTON_GPUI_"+name+"="+endpoint)
 	}
-	for _, name := range []string{"TREE", "TABS", "DOCUMENT", "BACKGROUND", "ANSWERS", "DRAW", "GALLERY", "DECK"} {
+	for _, name := range []string{"TREE", "TABS", "DOCUMENT", "BACKGROUND", "ANSWERS", "DRAW", "GALLERY", "DECK", "COMMAND"} {
 		endpoint := gpuiWorkbench(t, false)
 		if name == "BACKGROUND" {
 			pid := sessionpaths.AgentPID(filepath.Join(filepath.Dir(endpoint), "orchard"))
@@ -488,6 +606,8 @@ printf '%s' "$QROUTON_GPUI_REPLACE.next.grpc"
 		}
 		tests.Env = append(tests.Env, "QROUTON_GPUI_"+name+"="+endpoint)
 	}
+	tests.Env = append(tests.Env, gpuiSaves(t)...)
+	tests.Env = append(tests.Env, "QROUTON_GPUI_MOVE="+gpuiSettings(t, "jetty", "lantern"))
 	t.Setenv(fixtureReleaseEnv, "1")
 	tests.Env = append(tests.Env, "QROUTON_GPUI_UPDATES="+gpuiDaemon(t, ctx))
 	tests.Env = append(tests.Env, "QROUTON_GPUI_PICK="+gpuiSetup(t))
@@ -496,13 +616,15 @@ printf '%s' "$QROUTON_GPUI_REPLACE.next.grpc"
 	if err := tests.Run(); err != nil {
 		t.Fatal(err)
 	}
-	for _, name := range []string{
+	for _, name := range append(append(chimes, gpuiSaveCases...),
 		"incompatible_protocol_stops_before_registration",
 		"a_release_reaches_a_connected_window_and_one_that_reconnects",
 		"first_run_ticket_ownership_empty_draft_refusal_clone_retry_roles_and_cleanup",
 		"picker_enter_replaces_query_and_retains_role_after_resize",
+		"dragging_a_session_asks_the_daemon_to_move_it",
 		settings,
 		"vanished_tab_keeps_provider_writable",
+		"a_clicked_command_takes_the_keyboard_and_overview_gives_it_back",
 		"zoom_is_private_and_keeps_the_same_provider_grant",
 		"nested_agent_activity_and_repository_roles_survive_a_snapshot",
 		"two_views_share_tab_order_and_close_but_keep_their_own_selection",
@@ -523,17 +645,67 @@ printf '%s' "$QROUTON_GPUI_REPLACE.next.grpc"
 		"retry_during_grace_releases_the_retained_grant_and_resumes_as_observer",
 		"replacement_socket_discards_drafts_and_requires_explicit_resume",
 		"paced_shell_reaches_the_last_byte_before_exit_and_only_explicit_close_removes_it",
-	} {
+	) {
 		if !bytes.Contains(result.Bytes(), []byte("test "+name+" ... ok\n")) {
 			t.Errorf("GPUI integration case did not pass: %s", name)
 		}
 	}
-	if !regexp.MustCompile(`(?m)^test result: ok\. [1-9][0-9]* passed; 0 failed; 0 ignored; 0 measured; 4 filtered out;`).Match(result.Bytes()) {
+	if !regexp.MustCompile(`(?m)^test result: ok\. [1-9][0-9]* passed; 0 failed; 0 ignored; 0 measured; ` + strconv.Itoa(len(apart)/2+gpuiRemoteCases) + ` filtered out;`).Match(result.Bytes()) {
 		t.Fatal("missing or skipped GPUI integration tests")
 	}
 }
 
-const gpuiRemotePrefix = "remote_window_"
+// gpuiSaves gives each case its own daemon, so their documents and rewrites stay apart.
+func gpuiSaves(t *testing.T) []string {
+	t.Helper()
+	var env []string
+	for _, item := range []string{"BESIDE", "SAME"} {
+		for _, kind := range []string{"todo", "audit", "spec"} {
+			env = append(env, "QROUTON_GPUI_"+item+"_"+kind+"="+gpuiWorkbench(t, false))
+		}
+	}
+	for _, item := range []string{"REOPEN", "WINDOWS", "DROPPED"} {
+		env = append(env, "QROUTON_GPUI_"+item+"_todo="+gpuiWorkbench(t, false))
+	}
+	return env
+}
+
+var gpuiSaveCases = []string{
+	"saves::a_todo_note_and_an_agents_edit_both_reach_the_file",
+	"saves::a_triage_note_and_an_agents_edit_both_reach_the_file",
+	"saves::an_answer_and_an_agents_edit_both_reach_the_file",
+	"saves::a_todo_the_agent_changed_keeps_its_text_and_the_note",
+	"saves::a_finding_the_agent_changed_keeps_its_text_and_the_note",
+	"saves::a_question_the_agent_changed_keeps_its_text_and_the_answer",
+	"saves::a_reopened_todo_is_saved_as_open_and_keeps_its_note",
+	"saves::two_windows_answer_one_document_without_losing_either",
+	"saves::a_note_outlives_a_dropped_connection",
+}
+
+// TestGPUISaves runs only the saving cases, for repeating them with -count.
+func TestGPUISaves(t *testing.T) {
+	if os.Getenv("QROUTON_TEST_GPUI") != "saves" {
+		t.Skip("set QROUTON_TEST_GPUI=saves")
+	}
+	binary := gpuiTestBinary(t, "workbench")
+	t.Setenv("HOME", t.TempDir())
+	for _, key := range []string{"XDG_CONFIG_HOME", "XDG_CACHE_HOME", "GH_CONFIG_DIR"} {
+		t.Setenv(key, t.TempDir())
+	}
+	ctx, stop := context.WithTimeout(t.Context(), 90*time.Second)
+	defer stop()
+	tests := exec.CommandContext(ctx, binary, append([]string{"--format", "pretty", "--nocapture", "--exact"}, gpuiSaveCases...)...)
+	tests.Env = append(os.Environ(), gpuiSaves(t)...)
+	tests.Stdout, tests.Stderr = os.Stdout, os.Stderr
+	if err := tests.Run(); err != nil {
+		t.Fatal(err)
+	}
+}
+
+const (
+	gpuiRemotePrefix = "remote_window_"
+	gpuiRemoteCases  = 3
+)
 
 // gpuiRemote runs the client against a far side behind the real ssh. Its cleanup
 // catches a hold or an ssh that outlives its window, however the window ends.
@@ -713,14 +885,14 @@ func (p settingsPorts) SignInCommand(_ string, profile config.RunnerProfile) ([]
 	return []string{"/bin/sh", "-c", script, "fixture", profile.ID, p.cfg.Snapshot().Root}, nil
 }
 
-func gpuiSettings(t *testing.T) string {
+func gpuiSettings(t *testing.T, more ...string) string {
 	t.Helper()
 	socket := fixtureSocket(t)
-	cfg := &config.Config{Root: filepath.Dir(socket), Welcomed: true, Profiles: map[string][]config.RunnerProfile{"codex": {{ID: "offline", Label: "Offline", Dir: t.TempDir()}}}}
+	cfg := &config.Config{Root: filepath.Dir(socket), Welcomed: true, ThoughtsPlacementChecked: true, Profiles: map[string][]config.RunnerProfile{"codex": {{ID: "offline", Label: "Offline", Dir: t.TempDir()}}}}
 	if err := config.Save(cfg); err != nil {
 		t.Fatal(err)
 	}
-	for _, slug := range []string{"harbour", "orchard"} {
+	for _, slug := range append([]string{"harbour", "orchard"}, more...) {
 		root := filepath.Join(cfg.Root, slug)
 		if err := os.Mkdir(root, 0700); err != nil {
 			t.Fatal(err)

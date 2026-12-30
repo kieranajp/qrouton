@@ -20,20 +20,32 @@ pub(crate) type Sheets = HashMap<Key, Arc<Answers>>;
 pub struct Draft {
     pub title: String,
     pub answer: Answer,
+    /// The saved answer this one replaces.
+    saved: Answer,
+    context: String,
     hash: String,
     instance: String,
     option: Option<String>,
     queued: Option<Answer>,
-    failed: bool,
+    /// The version the daemon refused to save over.
+    refused: Option<String>,
+    failed: Option<&'static str>,
 }
 
 impl Draft {
+    /// The choice this draft would change, if any.
+    pub(crate) fn chosen(&self) -> Option<&str> {
+        (self.answer.choice != self.saved.choice).then_some(&self.answer.choice)
+    }
+    pub(crate) fn elsewhere(&self, instance: &str) -> bool {
+        self.instance != instance
+    }
     pub fn current(&self, instance: &str, doc: &Document) -> bool {
         self.hash == doc.hash && self.instance == instance
     }
     pub fn compatible(&self, item: &Item) -> bool {
         let choice = &self.answer.choice;
-        (!item.is_question() || self.title == item.title)
+        self.title == item.title
             && (choice.is_empty() || item.accepts(choice))
             && self.option.as_deref() == item.option(choice)
     }
@@ -65,8 +77,50 @@ pub struct Answers {
     pub(crate) message: Option<&'static str>,
     saving: Option<Save>,
     pub(crate) sending: bool,
+    /// The version the drafts were last carried to.
+    seen: Option<String>,
     initial: Option<Tasks>,
+    /// An audit's findings in the last version seen.
+    findings: Arc<Vec<Finding>>,
+    /// Findings with a decision or a note that are no longer in the audit.
+    pub(crate) lost: Vec<Finding>,
     sent: BTreeMap<(String, String), Notice>,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) struct Finding {
+    pub key: String,
+    /// The number the document gives it.
+    pub id: String,
+    pub title: String,
+    body: String,
+    pub answer: Answer,
+}
+
+impl Finding {
+    pub fn decision(&self) -> &'static str {
+        decision(&self.answer.choice)
+    }
+    pub fn copy(&self) -> String {
+        let mut text = format!("{} — {}", self.id, self.title);
+        for line in [self.decision(), &self.answer.note] {
+            if !line.is_empty() {
+                text.push('\n');
+                text.push_str(line);
+            }
+        }
+        text
+    }
+}
+
+/// A saved triage choice in words.
+pub(crate) fn decision(choice: &str) -> &'static str {
+    match choice {
+        "accept" => "Accepted",
+        "reject" => "Rejected",
+        "defer" => "Deferred",
+        _ => "",
+    }
 }
 
 #[derive(Clone)]
@@ -76,6 +130,8 @@ struct Save {
     completed: u64,
     submitted: BTreeMap<String, Answer>,
     text: String,
+    /// What the file holds for each submitted answer once it is saved.
+    written: Tasks,
     ack: Option<String>,
 }
 
@@ -102,11 +158,14 @@ impl Answers {
         let draft = Draft {
             title: String::new(),
             answer: Answer::default(),
+            saved: Answer::default(),
+            context: String::new(),
             hash: String::new(),
             instance: String::new(),
             option: None,
             queued: None,
-            failed: true,
+            refused: None,
+            failed: Some(SAVE_FAILED),
         };
         Self {
             drafts: [("Q1".into(), draft)].into(),
@@ -165,11 +224,14 @@ impl Answers {
             .or_insert_with(|| Draft {
                 title: item.title.clone(),
                 answer: Default::default(),
+                saved: item.saved.clone(),
+                context: item.context().into(),
                 hash: doc.hash.clone(),
                 instance: instance.into(),
                 option: None,
                 queued: None,
-                failed: false,
+                refused: None,
+                failed: None,
             });
         draft.option = item.option(&value.choice).map(str::to_owned);
         draft.answer = value;
@@ -178,6 +240,7 @@ impl Answers {
     pub fn commit(&mut self, key: &str) {
         if let Some(draft) = self.drafts.get_mut(key) {
             draft.queued = Some(draft.answer.clone());
+            draft.refused = None;
         }
     }
 
@@ -189,7 +252,140 @@ impl Answers {
     ) -> Option<(&String, &Draft)> {
         self.drafts
             .iter()
-            .find(|(key, d)| !d.current(instance, doc) || artifact.item(key).is_none())
+            .find(|(key, _)| self.conflicted(instance, doc, artifact, key))
+    }
+
+    /// The conflict to settle first: one of `keys` if it is in conflict, or else any.
+    pub(crate) fn conflict(
+        &self,
+        instance: &str,
+        doc: &Document,
+        artifact: &Artifact,
+        keys: [Option<&str>; 2],
+    ) -> Option<(&String, &Draft)> {
+        keys.into_iter()
+            .flatten()
+            .find(|key| self.conflicted(instance, doc, artifact, key))
+            .and_then(|key| self.drafts.get_key_value(key))
+            .or_else(|| self.conflicts(instance, doc, artifact))
+    }
+
+    /// Why the answer for `key` is not in the file, if saving it failed.
+    pub(crate) fn failure(&self, key: &str) -> Option<&'static str> {
+        self.drafts
+            .get(key)
+            .filter(|_| !self.saving(key))
+            .and_then(|draft| draft.failed)
+    }
+
+    /// Whether an answer other than the one for `key` failed to save.
+    pub(crate) fn failed_beside(
+        &self,
+        instance: &str,
+        doc: &Document,
+        artifact: &Artifact,
+        key: Option<&str>,
+    ) -> bool {
+        !self.pending()
+            && self.drafts.iter().any(|(k, draft)| {
+                draft.failed.is_some()
+                    && key != Some(k)
+                    && !self.conflicted(instance, doc, artifact, k)
+            })
+    }
+
+    /// Whether the draft for `key` no longer fits the document on screen.
+    pub(crate) fn conflicted(
+        &self,
+        instance: &str,
+        doc: &Document,
+        artifact: &Artifact,
+        key: &str,
+    ) -> bool {
+        self.drafts
+            .get(key)
+            .is_some_and(|d| !d.current(instance, doc) || artifact.item(key).is_none())
+    }
+
+    /// Moves each draft to a new version of its document if its own item is unchanged there.
+    /// The rest stay behind, in conflict.
+    pub fn carry(&mut self, instance: &str, doc: &Document, artifact: &Artifact) {
+        self.seen = Some(doc.hash.clone());
+        if artifact.kind == Some(Kind::Audit) {
+            self.remember(artifact);
+        }
+        let save = self.saving.as_ref().filter(|s| s.instance == instance);
+        let own = save.is_some_and(|s| s.text == doc.text);
+        self.drafts.retain(|key, draft| {
+            if draft.hash == doc.hash {
+                return true;
+            }
+            let Some(item) = artifact
+                .item(key)
+                .filter(|item| item.title == draft.title && (own || !item.twin))
+            else {
+                return true;
+            };
+            if item.saved == item.settled(&draft.answer) {
+                return false;
+            }
+            let landed = save.is_some_and(|s| s.written.get(key) == Some(&item.saved));
+            if item.context() == draft.context && (landed || item.saved == draft.saved) {
+                draft.saved = item.saved.clone();
+                draft.hash = doc.hash.clone();
+            }
+            true
+        });
+    }
+
+    /// Notes findings with a decision or a note that the audit no longer has. Each finding is paired with one item, so two
+    /// with the same title cannot stand in for each other.
+    fn remember(&mut self, a: &Artifact) {
+        let now = Vec::from_iter(a.items.iter().map(|item| Finding {
+            key: item.key.clone(),
+            id: item.id.clone(),
+            title: item.title.clone(),
+            body: item.body().into(),
+            answer: item.saved.clone(),
+        }));
+        let mut free: HashMap<&str, Vec<&Finding>> = HashMap::new();
+        for item in &now {
+            free.entry(&item.title).or_default().push(item);
+        }
+        let mut take = |old: &Finding, fits: fn(&Finding, &Finding) -> bool| {
+            free.get_mut(old.title.as_str()).is_some_and(|items| {
+                let at = items.iter().position(|item| fits(old, item));
+                at.map(|at| items.remove(at)).is_some()
+            })
+        };
+        let last = self.findings.clone();
+        let mut gone = Vec::from_iter(last.iter());
+        // The number comes late, because another finding can take it.
+        let fits: [fn(&Finding, &Finding) -> bool; 6] = [
+            |old, item| old.key == item.key && old.body == item.body && old.answer == item.answer,
+            |old, item| old.body == item.body && old.answer == item.answer,
+            |old, item| old.key == item.key && old.body == item.body,
+            |old, item| old.body == item.body,
+            |old, item| old.key == item.key,
+            |old, item| old.answer == item.answer,
+        ];
+        for fits in fits {
+            gone.retain(|old| !take(old, fits));
+        }
+        gone.retain(|old| !take(old, |_, _| true));
+        self.lost.retain(|old| !take(old, |_, _| true));
+        // What is left under the same number with the same answer has only a new title.
+        let renamed = |old: &Finding| {
+            free.values()
+                .flatten()
+                .any(|item| item.id == old.id && item.answer == old.answer)
+        };
+        for old in gone {
+            if old.answer != Answer::default() && !renamed(old) {
+                self.lost.push(old.clone());
+            }
+        }
+        self.findings = Arc::new(now);
     }
 
     pub fn reapply(&mut self, instance: &str, doc: &Document, item: &Item) {
@@ -204,25 +400,22 @@ impl Answers {
     }
 
     pub fn prepare(&self, instance: &str, doc: &Document, artifact: &Artifact) -> Option<String> {
-        if self.pending()
-            || self.drafts.is_empty()
-            || self.conflicts(instance, doc, artifact).is_some()
-        {
+        if self.pending() {
             return None;
         }
-        let drafts = self
+        let drafts: Tasks = self
             .drafts
             .iter()
+            .filter(|(key, _)| !self.conflicted(instance, doc, artifact, key))
             .map(|(key, d)| (key.clone(), d.answer.clone()))
             .collect();
-        Self::replace(doc, artifact, &drafts)
+        if drafts.is_empty() {
+            return None;
+        }
+        Self::replace(doc, artifact, &drafts).map(|(text, _)| text)
     }
 
-    fn replace(
-        doc: &Document,
-        artifact: &Artifact,
-        drafts: &BTreeMap<String, Answer>,
-    ) -> Option<String> {
+    fn replace(doc: &Document, artifact: &Artifact, drafts: &Tasks) -> Option<(String, Tasks)> {
         let mut text = doc.text.clone();
         let mut changes = drafts
             .iter()
@@ -246,21 +439,33 @@ impl Answers {
             return None;
         }
         for (before, after) in artifact.items.iter().zip(&checked.items) {
-            let expected = drafts.get(&before.key).unwrap_or(&before.saved);
-            let note = if artifact.kind == Some(Kind::Todo) && drafts.contains_key(&before.key) {
-                crate::artifacts::task_note(&expected.note)
-            } else {
-                expected.note.trim().replace("\r\n", "\n")
-            };
-            if before.key != after.key
-                || before.title != after.title
-                || after.saved.choice != expected.choice
-                || after.saved.note != note
-            {
+            let expected = drafts
+                .get(&before.key)
+                .map_or_else(|| before.saved.clone(), |draft| before.settled(draft));
+            if before.key != after.key || before.title != after.title || after.saved != expected {
                 return None;
             }
         }
-        Some(text)
+        let written = tasks(&checked)
+            .into_iter()
+            .filter(|(key, _)| drafts.contains_key(key))
+            .collect();
+        Some((text, written))
+    }
+
+    /// Decided answers that this version of the document can take.
+    fn ready(&self, instance: &str, doc: &Document, a: &Artifact) -> Vec<String> {
+        let ready = self.drafts.iter().filter(|(key, draft)| {
+            draft.queued.is_some()
+                && draft.refused.as_ref() != Some(&doc.hash)
+                && !self.conflicted(instance, doc, a, key)
+        });
+        ready.map(|(key, _)| key.clone()).collect()
+    }
+
+    /// Whether the drafts were last checked against another version of the document.
+    fn behind(&self, doc: &Document) -> bool {
+        self.seen.as_ref() != Some(&doc.hash)
     }
 
     pub fn begin(
@@ -270,18 +475,38 @@ impl Answers {
         a: &Artifact,
         completed: u64,
     ) -> Option<String> {
-        if self.pending() || self.conflicts(instance, doc, a).is_some() {
+        if self.pending() {
             return None;
         }
-        let submitted: BTreeMap<_, _> = self
-            .drafts
-            .iter_mut()
-            .filter_map(|(k, d)| Some((k.clone(), d.queued.take()?)))
-            .collect();
-        if submitted.is_empty() {
+        let ready = self.ready(instance, doc, a);
+        if ready.is_empty() {
             return None;
         }
-        let Some(text) = Self::replace(doc, a, &submitted) else {
+        let mut submitted = Tasks::new();
+        for key in ready {
+            let draft = self.drafts.get_mut(&key).unwrap();
+            (draft.refused, draft.failed) = (None, None);
+            submitted.insert(key, draft.queued.take().unwrap());
+        }
+        let mut made = Self::replace(doc, a, &submitted);
+        if made.is_none() {
+            // One answer that cannot be written must not hold back the rest.
+            submitted.retain(|key, answer| {
+                let alone = Tasks::from([(key.clone(), answer.clone())]);
+                let fits = Self::replace(doc, a, &alone).is_some();
+                if !fits {
+                    self.drafts.get_mut(key).unwrap().failed = Some(INVALID);
+                }
+                fits
+            });
+            made = (!submitted.is_empty())
+                .then(|| Self::replace(doc, a, &submitted))
+                .flatten();
+        }
+        let Some((text, written)) = made else {
+            for key in submitted.keys() {
+                self.drafts.get_mut(key).unwrap().failed = Some(INVALID);
+            }
             self.message = Some(INVALID);
             return None;
         };
@@ -297,6 +522,7 @@ impl Answers {
             completed,
             submitted,
             text: text.clone(),
+            written,
             ack: None,
         });
         self.message = Some("Saving…");
@@ -306,18 +532,67 @@ impl Answers {
     pub(crate) fn retry(&mut self) {
         for draft in self.drafts.values_mut() {
             draft.queued = Some(draft.answer.clone());
+            draft.refused = None;
         }
     }
 
     pub(crate) fn retryable(&self) -> bool {
-        !self.pending() && self.drafts.values().any(|d| d.failed)
+        !self.pending() && self.drafts.values().any(|d| d.failed.is_some())
     }
 
-    pub(crate) fn failed(&mut self) {
-        self.saving = None;
-        self.message = None;
+    /// Whether the answer for `key` is on its way to the file.
+    pub(crate) fn saving(&self, key: &str) -> bool {
+        self.saving
+            .as_ref()
+            .is_some_and(|s| s.submitted.contains_key(key))
+            || self.pending() && self.drafts.get(key).is_some_and(|d| d.queued.is_some())
+    }
+
+    /// Offers whatever waits for a save again, because its document is out of reach.
+    fn strand(&mut self) {
         for draft in self.drafts.values_mut() {
-            draft.failed = true;
+            if draft.queued.take().is_some() {
+                draft.failed = Some(SAVE_FAILED);
+            }
+        }
+    }
+
+    /// Ends a save that did not happen, along with any waiting behind it.
+    pub(crate) fn failed(&mut self) {
+        let submitted = self.saving.take().map(|s| s.submitted).unwrap_or_default();
+        self.message = None;
+        self.strand();
+        for key in submitted.keys() {
+            if let Some(draft) = self.drafts.get_mut(key) {
+                draft.failed = Some(SAVE_FAILED);
+            }
+        }
+    }
+
+    /// Leaves an answer its editor closed on, to be saved again by the person or after the save
+    /// that is running.
+    pub(crate) fn abandon(&mut self, key: &str) {
+        if self.saving(key) {
+            self.commit(key);
+        } else if let Some(draft) = self.drafts.get_mut(key) {
+            draft.queued = None;
+            draft.failed = Some(SAVE_FAILED);
+        }
+    }
+
+    /// Ends a save refused because the file changed. Each answer waits for a version of the
+    /// document it has not been refused by.
+    pub(crate) fn refuse(&mut self) {
+        let Some(save) = self.saving.take() else {
+            return;
+        };
+        (self.message, self.seen) = (None, None);
+        for (key, answer) in save.submitted {
+            if let Some(draft) = self.drafts.get_mut(&key) {
+                draft.queued.get_or_insert(answer);
+                draft.refused = Some(save.base.hash.clone());
+                draft.failed = Some(SAVE_FAILED);
+            }
         }
     }
 
@@ -380,6 +655,11 @@ impl Answers {
             {
                 draft.hash = doc.unwrap().hash.clone();
             }
+            for (key, written) in &save.written {
+                if let Some(draft) = self.drafts.get_mut(key) {
+                    draft.saved = written.clone();
+                }
+            }
         }
         let Some(hash) = save.ack.as_ref().filter(|_| !waiting) else {
             return false;
@@ -392,19 +672,29 @@ impl Answers {
             if draft.hash == save.base.hash {
                 draft.hash = hash.clone();
             }
-            !((complete || doc.is_none())
-                && save.submitted.get(key).is_some_and(|old| {
-                    *old == draft.answer && draft.queued.as_ref().is_none_or(|next| next == old)
-                }))
+            let Some(old) = save.submitted.get(key) else {
+                return true;
+            };
+            let newest =
+                *old == draft.answer && draft.queued.as_ref().is_none_or(|next| next == old);
+            if newest && (complete || doc.is_none()) {
+                return false;
+            }
+            draft.saved = save.written[key].clone();
+            if !complete {
+                draft.hash = hash.clone();
+                draft.failed = newest.then_some(SAVE_FAILED);
+            }
+            true
         });
         self.saving = None;
-        self.message = None;
-        if !complete {
-            self.failed();
-        }
+        (self.message, self.seen) = (None, None);
         complete
     }
 }
+
+#[cfg(test)]
+mod tests;
 
 impl Workbench {
     pub(crate) fn answer_key(&self, doc: &Document) -> Key {
@@ -423,29 +713,41 @@ impl Workbench {
             field,
             document,
             key,
-            ..
-        } = &self.editor
+            typed,
+        } = &mut self.editor
         else {
             return;
         };
         if field.composing() {
             return;
         }
+        *typed = true;
+        let (document, key, note) = (document.clone(), key.clone(), field.text().to_owned());
         self.reader
             .update(cx, |pane, _| pane.workspace.cancel_advance());
-        let Some(source) = self.reader.read(cx).workspace.source(document) else {
+        let Some(source) = self.reader.read(cx).workspace.source(&document) else {
             return;
         };
         let d = &source.doc;
-        let Some(item) = source.artifact.item(key) else {
+        let scope = self.answer_key(d);
+        if let Some(edits) = self
+            .answers
+            .get_mut(&scope)
+            .filter(|e| e.conflicted(&self.view.instance, d, &source.artifact, &key))
+        {
+            let draft = Arc::make_mut(edits).drafts.get_mut(&key).unwrap();
+            draft.answer.note = note;
+            return;
+        }
+        let Some(item) = source.artifact.item(&key) else {
             return;
         };
         let mut answer = self
             .edits(d)
-            .and_then(|e| e.drafts.get(key))
+            .and_then(|e| e.drafts.get(&key))
             .map_or_else(|| item.saved.clone(), |d| d.answer.clone());
-        answer.note = field.text().to_owned();
-        let edits = self.answers.entry(self.answer_key(d)).or_default();
+        answer.note = note;
+        let edits = self.answers.entry(scope).or_default();
         Arc::make_mut(edits).edit(&self.view.instance, d, item, answer);
     }
 
@@ -498,12 +800,24 @@ impl Workbench {
     }
 
     pub(crate) fn sync_answers(&mut self, cx: &mut Context<Self>) {
-        let slug = &self.view.chrome.slug;
-        for source in self.reader.read(cx).workspace.tasks() {
-            let key = (slug.clone(), source.doc.source.clone());
-            let edits = self.answers.entry(key).or_default();
-            if edits.initial.is_none() {
-                Arc::make_mut(edits).initial_tasks(&source.artifact);
+        let sources = Vec::from_iter(self.reader.read(cx).workspace.reviewed());
+        for (id, source) in sources {
+            let key = self.answer_key(&source.doc);
+            if source.artifact.kind == Some(Kind::Todo) {
+                let edits = self.answers.entry(key.clone()).or_default();
+                if edits.initial.is_none() {
+                    Arc::make_mut(edits).initial_tasks(&source.artifact);
+                }
+            }
+            if source.artifact.kind == Some(Kind::Audit) {
+                self.answers.entry(key.clone()).or_default();
+            }
+            if let Some(edits) = self.answers.get_mut(&key)
+                && edits.saving.is_none()
+                && edits.behind(&source.doc)
+            {
+                Arc::make_mut(edits).carry(&self.view.instance, &source.doc, &source.artifact);
+                self.flush_ready(&id, cx);
             }
         }
         let saving: Vec<_> = self
@@ -517,6 +831,26 @@ impl Workbench {
         }
     }
 
+    /// Sends what waits for this version of the document.
+    fn flush_ready(&mut self, id: &str, cx: &mut Context<Self>) {
+        let ready = self
+            .reader
+            .read(cx)
+            .workspace
+            .source(id)
+            .is_some_and(|source| {
+                self.edits(&source.doc).is_some_and(|edits| {
+                    !edits
+                        .ready(&self.view.instance, &source.doc, &source.artifact)
+                        .is_empty()
+                })
+            });
+        if ready {
+            self.flush(id, cx);
+        }
+    }
+
+    /// Ends a save once its receipt and its document agree, and moves the other drafts along.
     fn settle(&mut self, key: &Key, cx: &mut Context<Self>) {
         let current = self.view.documents.iter().find(|(_, d)| {
             self.view.chrome.slug == key.0
@@ -529,20 +863,46 @@ impl Workbench {
             .unwrap_or_default();
         let (instance, doc) = (&self.view.instance, current.map(|(_, d)| d));
         let edits = self.answers.get_mut(key).unwrap();
-        if !edits.reconciles(instance, doc, completed)
-            || !Arc::make_mut(edits).reconcile(instance, doc, completed)
-        {
-            return;
+        let started = edits.saving.is_some();
+        if edits.reconciles(instance, doc, completed) {
+            Arc::make_mut(edits).reconcile(instance, doc, completed);
         }
-        let id = current.unwrap().0.clone();
+        let ended = started && edits.saving.is_none();
+        let Some(id) = current.map(|(id, _)| id.clone()) else {
+            if ended {
+                Arc::make_mut(edits).strand();
+            }
+            return;
+        };
+        if edits.behind(doc.unwrap())
+            && let Some(source) = self.reader.read(cx).workspace.source(&id)
+        {
+            Arc::make_mut(edits).carry(instance, &source.doc, &source.artifact);
+        }
         if !edits.drafts.is_empty() {
-            self.flush(&id, cx);
-        } else if self.view.selected_tab() == Some(&id)
+            self.flush_ready(&id, cx);
+        } else if ended
+            && self.view.selected_tab() == Some(&id)
             && !self.searching()
             && self.switching.is_none()
         {
             self.reader
                 .update(cx, |pane, cx| pane.change(cx, |ws| ws.after_save(&id)));
+        }
+    }
+
+    /// Saves what was decided during a send, or offers it again if its document is out of reach.
+    pub(crate) fn after_send(&mut self, key: &Key, cx: &mut Context<Self>) {
+        let here = self.view.chrome.slug == key.0;
+        let mut documents = self.view.documents.iter();
+        let id = documents
+            .find(|(_, d)| here && d.source == key.1)
+            .map(|(id, _)| id.clone())
+            .filter(|id| self.reader.read(cx).workspace.source(id).is_some());
+        if let Some(id) = id {
+            self.flush(&id, cx);
+        } else {
+            Arc::make_mut(self.answers.get_mut(key).unwrap()).strand();
         }
     }
 
@@ -561,7 +921,6 @@ impl Workbench {
         };
         let receive = self.commands.review(&self.view, id, review);
         let instance = self.view.instance.clone();
-        let id = id.to_owned();
         cx.spawn(async move |this, cx| {
             let result = receive.await;
             let _ = this.update(cx, |this, cx| {
@@ -574,18 +933,12 @@ impl Workbench {
                     } else {
                         edits.message = Some("Send unconfirmed. Check the conversation.");
                     }
-                    if this.view.chrome.slug == key.0
-                        && this.view.instance == instance
-                        && this
-                            .view
-                            .documents
-                            .get(&id)
-                            .is_some_and(|d| d.source == key.1)
-                    {
-                        this.flush(&id, cx);
-                    }
+                    this.after_send(&key, cx);
                 } else if let Ok(Ok(Some(hash))) = result {
                     edits.acknowledge(hash);
+                    this.settle(&key, cx);
+                } else if matches!(result, Ok(Err(ref e)) if e.code() == tonic::Code::Aborted) {
+                    edits.refuse();
                     this.settle(&key, cx);
                 } else {
                     edits.failed();

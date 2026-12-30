@@ -10,7 +10,7 @@ var (
 	errDesktop         = errors.New("unknown desktop, use --desktop gpui or --desktop wails")
 	errGPUIUnsupported = errors.New("unexpected arguments for the GPUI desktop")
 	errGPUIHost        = errors.New("--host needs --desktop gpui and accepts no other options")
-	errGPUIResolve     = errors.New("workbench endpoint lookup accepts no other options")
+	errGPUIResolve     = errors.New("--gpui-endpoint and --gpui-revive accept no other options")
 	errGPUIAbsent      = errors.New("no workbench is running, start qrouton first")
 	errGPUILegacy      = errors.New("this workbench has no published gRPC endpoint, use qrouton --desktop wails")
 	errGPUIMissing     = errors.New("qrouton-gpui is not installed beside qrouton")

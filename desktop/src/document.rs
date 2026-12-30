@@ -19,7 +19,7 @@ use crate::{
     strings,
     terminal::Target,
     theme::*,
-    ui::{self, ActionIcon, Button, Control},
+    ui::{self, ActionIcon, Button, Control, Tip as _},
 };
 use gpui::{
     Context, Div, EventEmitter, FontWeight, ListAlignment, ListOffset, ListState, MouseButton,
@@ -459,8 +459,8 @@ impl Reader {
 #[derive(Clone, PartialEq)]
 pub(crate) struct Editing {
     pub document: String,
-    /// Whether it edits a note. Otherwise it is Find.
-    pub note: bool,
+    /// The key of the item whose note it edits. Find has none.
+    pub note: Option<String>,
     pub field: DrawnField,
     pub blocked: bool,
 }
@@ -636,6 +636,9 @@ impl DocumentPane {
     fn editing(&self, id: &str) -> Option<&Editing> {
         self.inputs.editing.as_ref().filter(|e| e.document == id)
     }
+    fn editing_note(&self, id: &str, key: &str) -> Option<&Editing> {
+        self.editing(id).filter(|e| e.note.as_deref() == Some(key))
+    }
     fn scope(&self) -> Scope<'_> {
         Scope {
             selected: self.inputs.selected.as_deref(),
@@ -715,7 +718,7 @@ impl Workspace {
     pub fn note_visible(&self, id: &str, key: &str) -> bool {
         self.readers
             .get(id)
-            .and_then(Reader::item)
+            .and_then(Reader::on_screen)
             .is_some_and(|item| item.key == key)
     }
     #[cfg(test)]
@@ -831,7 +834,7 @@ impl DocumentPane {
             .h(units(READER_HEADER))
             .pt(units(6.))
             .px(units(if compact { 12. } else { READING_MARGIN }));
-        if let Some(find) = self.editing(id).filter(|e| !e.note) {
+        if let Some(find) = self.editing(id).filter(|e| e.note.is_none()) {
             bar = bar.child(ui::find_bar(
                 self.field(find, "Find", Some(reader.position())),
                 |control, action| {
@@ -876,39 +879,33 @@ impl DocumentPane {
                         } else {
                             short_path(path)
                         })
-                        .tooltip(move |_, cx| cx.new(|_| ui::Tooltip(name.clone().into())).into()),
+                        .tip(name),
                 )
                 .when(!path.is_empty(), |d| {
-                    d.child(
-                        self.bind(
-                            Control::icon(
-                                format!("copy-path-{id}"),
-                                if copied_path {
-                                    strings::COPIED
-                                } else {
-                                    "Copy path"
-                                },
-                                ActionIcon::Copy(copied_path),
-                                None,
-                            )
-                            .size(ui::KeySize::Small),
-                            Intent::CopyPath(id.to_owned(), path.to_owned()),
+                    d.child(self.bind(
+                        Control::icon(
+                            format!("copy-path-{id}"),
+                            if copied_path {
+                                strings::COPIED
+                            } else {
+                                "Copy path"
+                            },
+                            ActionIcon::Copy(copied_path),
+                            None,
                         ),
-                    )
+                        Intent::CopyPath(id.to_owned(), path.to_owned()),
+                    ))
                 })
                 .child(div().flex_1())
-                .child(
-                    self.bind(
-                        Control::icon(
-                            format!("find-{id}"),
-                            "Find in document",
-                            ActionIcon::Find,
-                            None,
-                        )
-                        .size(ui::KeySize::Toolbar),
-                        Intent::Find(id.to_owned()),
+                .child(self.bind(
+                    Control::icon(
+                        format!("find-{id}"),
+                        "Find in document",
+                        ActionIcon::Find,
+                        None,
                     ),
-                )
+                    Intent::Find(id.to_owned()),
+                ))
                 .when(copied, |d| {
                     d.child(
                         div()
@@ -929,7 +926,7 @@ impl DocumentPane {
             .child(bar);
         if !doc.problems.is_empty() {
             let lines = doc.problems.iter().enumerate().map(|(n, problem)| {
-                small()
+                secondary()
                     .debug_selector(|| format!("audit-problem-{n}"))
                     .flex_none()
                     .text_color(rgb(BRIGHT))
@@ -953,7 +950,7 @@ impl DocumentPane {
                             .p(units(14.))
                             .gap(units(6.))
                             .child(
-                                small()
+                                secondary()
                                     .font_weight(FontWeight::BOLD)
                                     .child(strings::AUDIT_PROBLEMS)
                                     .flex_none()
@@ -970,7 +967,7 @@ impl DocumentPane {
         }
         if held && !self.inputs.comparing {
             body = body.child(
-                small()
+                secondary()
                     .px_4()
                     .pb_2()
                     .child("Kept for comparison. Open another document in a wide window."),
@@ -979,7 +976,11 @@ impl DocumentPane {
 
         let id = id.to_owned();
         let scroll = reader.scroll.clone();
-        let finding = self.inputs.editing.as_ref().is_some_and(|e| !e.note);
+        let finding = self
+            .inputs
+            .editing
+            .as_ref()
+            .is_some_and(|e| e.note.is_none());
         let footer = if !finding && self.workspace.foldable(&id) {
             Some(self.patch_footer(&id, compact))
         } else {
@@ -989,7 +990,15 @@ impl DocumentPane {
         let observer = (markdown && self.selected(&id)).then(|| viewport::observe(id.clone(), cx));
         let last = source.lines.len() - 1;
         let render = cx.processor(move |this, i, _, cx| {
-            let item = this.source_row(&id, i, compact, cx);
+            let mut item = this.source_row(&id, i, compact, cx);
+            if let Some(lost) = this.lost_findings(&id, i) {
+                let margin = if compact { 12. } else { READING_MARGIN };
+                item = column()
+                    .w_full()
+                    .child(item)
+                    .child(div().w_full().px(units(margin)).child(lost))
+                    .into_any_element();
+            }
             if markdown && (i == 0 || i == last) {
                 column()
                     .w_full()
@@ -1233,6 +1242,7 @@ impl DocumentPane {
                 selected: reader.selection(),
                 pointed: marked,
                 plan: structured == Some(crate::artifacts::Kind::Plan),
+                tight: false,
             },
             cx,
         );
@@ -1290,7 +1300,7 @@ impl DocumentPane {
                 };
                 return column()
                     .w_full()
-                    .child(small().px(units(margin)).mb(units(7.)).child(badge))
+                    .child(secondary().px(units(margin)).mb(units(7.)).child(badge))
                     .child(content)
                     .into_any_element();
             }

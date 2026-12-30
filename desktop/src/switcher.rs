@@ -1,3 +1,5 @@
+mod drag;
+mod label;
 pub(crate) mod search;
 use crate::{
     commands::{Intent, Layer},
@@ -5,8 +7,8 @@ use crate::{
     session::View,
     strings,
     theme::*,
-    ui::{ActionIcon, Control, KeySize, OptionRow},
-    ui::{SelectionEdges, SessionContent},
+    ui::{ActionIcon, Button, Control, KeySize, OptionRow},
+    ui::{RowState, SelectionEdges, SessionContent},
     window::{Divider, Workbench},
 };
 use gpui::{Context, Div, Role, prelude::*, rgb};
@@ -19,9 +21,28 @@ pub(crate) struct Switcher {
     selected: Option<String>,
     scroll: gpui::ScrollHandle,
     query: String,
+    failed: Option<Failure>,
+}
+
+/// A session that would not open.
+struct Failure {
+    slug: String,
+    reason: String,
 }
 
 impl Switcher {
+    pub fn fail(&mut self, slug: String, reason: String) {
+        self.failed = Some(Failure { slug, reason });
+    }
+
+    pub fn failing(&self) -> bool {
+        self.failed.is_some()
+    }
+
+    pub fn retry(&mut self) {
+        self.failed = None;
+    }
+
     pub fn new(sessions: &[SessionRow], current: &str, recent: &[String]) -> Self {
         let mut model = Self::default();
         model.refresh(sessions, None);
@@ -55,6 +76,7 @@ impl Switcher {
             return;
         }
         self.query = query.to_owned();
+        self.failed = None;
         self.results = session_matches(query, sessions);
         self.scroll.set_offset(Default::default());
         let index = if query.trim().is_empty() {
@@ -73,6 +95,9 @@ impl Switcher {
 
     pub fn refresh(&mut self, sessions: &[SessionRow], previous: Option<usize>) {
         self.results = session_matches(&self.query, sessions);
+        self.failed.take_if(|failed| {
+            !failed.slug.is_empty() && !sessions.iter().any(|row| row.slug == failed.slug)
+        });
         if let Some(i) = self.position(sessions) {
             if Some(i) != previous {
                 self.scroll.scroll_to_item(i);
@@ -118,6 +143,7 @@ impl Switcher {
     }
 
     pub fn advance(&mut self, step: isize, sessions: &[SessionRow]) {
+        self.failed = None;
         let len = self.results.len();
         if len > 0 {
             let from = self
@@ -133,6 +159,13 @@ pub(crate) struct Rail {
     pub(crate) rows: std::rc::Rc<[SessionContent]>,
     scroll: gpui::ScrollHandle,
     edges: SelectionEdges,
+    moving: Option<drag::Moving>,
+    dragged: bool,
+    press: gpui::Point<gpui::Pixels>,
+    /// The sessions in the order last drawn, and the space between them.
+    drawn: Vec<String>,
+    gap: gpui::Pixels,
+    label: label::Label,
 }
 
 impl Rail {
@@ -156,6 +189,12 @@ impl Rail {
                 rows: Default::default(),
                 scroll: Default::default(),
                 edges: Default::default(),
+                moving: None,
+                dragged: false,
+                press: Default::default(),
+                drawn: Vec::new(),
+                gap: Default::default(),
+                label: Default::default(),
             }
         })
     }
@@ -201,15 +240,27 @@ impl Rail {
 impl Render for Rail {
     fn render(&mut self, window: &mut gpui::Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.edges.sample(window, cx.reduce_motion());
-        self.owner
+        self.check_drag(window, cx);
+        self.gap = pixels(window, ROW_GAP);
+        let owner = self.owner.clone();
+        owner
             .update(cx, |main, cx| {
-                main.rail_body(self, main.resizable_rail(), cx)
+                let sessions = &main.view.chrome.sessions;
+                self.drawn = sessions.iter().map(|row| row.slug.clone()).collect();
+                let named = self.named(main, window, cx);
+                main.rail_body(self, main.resizable_rail(), named, cx)
             })
             .unwrap_or_else(|_| column())
     }
 }
 impl Workbench {
-    fn rail_body(&self, rail: &Rail, resizable: bool, cx: &mut Context<Self>) -> Div {
+    fn rail_body(
+        &self,
+        rail: &Rail,
+        resizable: bool,
+        named: Option<usize>,
+        cx: &mut Context<Self>,
+    ) -> Div {
         self.count_draw(|counts| counts.rail += 1);
         let wide = self.wide_rail();
         let chrome = &self.view.chrome;
@@ -223,48 +274,60 @@ impl Workbench {
             .px(units(RING_OFFSET))
             .py(units(RING_OFFSET))
             .overflow_y_scroll();
-        let narrow = wide && self.rail_width() < 220.;
+        let movable = self.can_move_sessions();
+        let opening = |slug: &str| self.editor.switcher().is_none() && self.opening(slug);
         for (session, content) in chrome.sessions.iter().zip(rail.rows.iter()) {
             let slug = session.slug.clone();
+            let selected = slug == chrome.slug;
+            let opening = opening(&slug);
             let item = Control::rail_item(
                 format!("session-{slug}"),
                 content,
-                slug == chrome.slug,
-                wide,
-                narrow,
-                rail.edges.depth(&slug, slug == chrome.slug),
-                self.editor.switcher().is_none() && self.opening(&slug),
+                RowState {
+                    selected,
+                    wide,
+                    opening,
+                    edge: rail.edges.depth(&slug, selected),
+                    tip: self.popup.is_none(),
+                    ..Default::default()
+                },
             );
-            let item = if self.popup.is_none() {
-                content.rail_tooltip(item)
-            } else {
-                item
+            let item = match rail.label.key(&slug) {
+                Some(key) => item.track(key),
+                None => item,
             };
             let corner = (self.view.mode == crate::session::Mode::Normal
                 && !chrome.stickers.is_empty())
             .then(|| {
                 self.bind(
-                    content.sticker_control(&slug),
+                    content.sticker_control(&slug, wide, opening),
                     Intent::Session(slug.clone(), crate::session_menu::Operation::Sticker),
                     cx,
                 )
                 .reveal(&rail.scroll)
             });
             let lit = matches!(&self.popup,Some(crate::commands::Popup::Session(target,_)) if *target==slug);
-            let item = item.content(|el| {
-                el.when(lit, |el| {
-                    el.bg(rgb(if chrome.slug == slug { RAISED } else { HOVER }))
-                })
-            });
+            let item = item
+                .content(|el| el.when(lit, |el| el.bg(rgb(if selected { RAISED } else { HOVER }))));
+            let item = if movable {
+                self.draggable(item, &slug)
+            } else {
+                item
+            };
             let select = self
                 .bind(item, Intent::Choose(slug.clone()), cx)
                 .reveal(&rail.scroll);
+            let mark = rail.mark(&slug, &chrome.sessions);
+            let press = cx.listener(|this, event: &gpui::MouseDownEvent, _, cx| {
+                this.rail.update(cx, |rail, _| rail.pressed(event.position))
+            });
             list = list.child(
-                column()
+                drag::marked(column(), mark)
                     .flex_none()
                     .group("rail-row")
                     .child(select)
                     .children(corner)
+                    .on_mouse_down(gpui::MouseButton::Left, press)
                     .on_mouse_down(
                         gpui::MouseButton::Right,
                         cx.listener(move |this, event: &gpui::MouseDownEvent, window, cx| {
@@ -288,9 +351,19 @@ impl Workbench {
         } else {
             KeySize::Small
         };
-        let pad = if wide { 11. } else { 9. };
+        let pad = if wide { 11. } else { SIDE };
         let separate = self.separate_frame();
         let native = cfg!(target_os = "macos");
+        // The window's own buttons fill a collapsed sidebar's header on macOS, so the
+        // shortcut and the Session menu are the ways in there.
+        let switch = (wide || !native).then(|| {
+            self.bind(
+                Control::icon("switch", strings::SWITCH_SESSION, ActionIcon::Switch, None)
+                    .size(size),
+                Intent::Switch,
+                cx,
+            )
+        });
         let header = row()
             .h(units(HEADER))
             .flex_none()
@@ -303,14 +376,7 @@ impl Workbench {
             .when(native && wide, |d| {
                 d.pl(units(self.frame.left_width(self.view.scale())))
             })
-            .child(
-                self.bind(
-                    Control::icon("switch", strings::SWITCH_SESSION, ActionIcon::Switch, None)
-                        .size(size),
-                    Intent::Switch,
-                    cx,
-                ),
-            )
+            .children(switch)
             .when(!native, |d| {
                 d.child(
                     self.bind(
@@ -339,11 +405,6 @@ impl Workbench {
             .size_full()
             .bg(rgb(RAIL))
             .pb(units(13.))
-            .when(native && !wide, |d| {
-                d.child(crate::frame::header(
-                    gpui::div().flex_none().h(units(HEADER)),
-                ))
-            })
             .child(crate::frame::header(header))
             .child(column().px(units(pad)).flex_none().child(dashboard))
             .child(
@@ -352,8 +413,14 @@ impl Workbench {
                     .px(units(pad - RING_OFFSET))
                     .mt(units(13.))
                     .mb(units(5.))
-                    .child(list),
+                    .child(list)
+                    .child(self.drag_tracker(cx))
+                    .when(!wide, |d| d.child(self.label_tracker())),
             )
+            .children(named.map(|index| {
+                let slug = &chrome.sessions[index].slug;
+                rail.label(index, *slug == chrome.slug, opening(slug))
+            }))
             .children(
                 self.update_control(wide, cx)
                     .map(|key| column().px(units(pad)).pb(units(8.)).flex_none().child(key)),
@@ -458,33 +525,66 @@ impl Workbench {
             };
             choices = choices.child(action);
         }
-        crate::ui::dialog(column(), "switcher", strings::SWITCH_SESSION)
-            .w(units(440.))
-            .max_w_full()
-            .max_h_full()
-            .bg(rgb(CHROME))
-            .rounded(units(DIALOG_RADIUS))
-            .shadow_xl()
-            .p(units(16.))
-            .pb(units(15.))
-            .child(row().flex_none().mb(units(10.)).child(self.search_box(
-                strings::SEARCH_SESSIONS,
-                None,
-                cx,
-            )))
-            .child(choices)
+        crate::ui::dialog(
+            column(),
+            "switcher",
+            strings::SWITCH_SESSION,
+            crate::ui::Edge::Outline,
+            self.view.scale(),
+        )
+        .w(units(440.))
+        .max_w_full()
+        .max_h_full()
+        .bg(rgb(CHROME))
+        .rounded(units(DIALOG_RADIUS))
+        .p(units(16.))
+        .pb(units(15.))
+        .child(row().flex_none().mb(units(10.)).child(self.search_box(
+            strings::SEARCH_SESSIONS,
+            None,
+            cx,
+        )))
+        .child(choices)
+        .child(if let Some(failed) = &model.failed {
+            self.open_failed(failed, cx)
+        } else {
+            small()
+                .id("session-count")
+                .role(Role::Status)
+                .aria_label(strings::SESSION_RESULTS)
+                .aria_value(summary.clone())
+                .flex_none()
+                .h(units(28.))
+                .line_height(units(28.))
+                .pl(units(6.))
+                .mt(units(7.))
+                .when(!model.results.is_empty(), |el| el.child(summary))
+        })
+    }
+    fn open_failed(&self, failed: &Failure, cx: &mut Context<Self>) -> gpui::Stateful<Div> {
+        let title = format!("Couldn’t open {}", self.session_name(&failed.slug));
+        row()
+            .id("switch-failed")
+            .role(Role::Alert)
+            .aria_label(format!("{title}. {}", failed.reason))
+            .flex_none()
+            .min_h(units(28.))
+            .mt(units(7.))
+            .pl(units(6.))
+            .gap(units(MAIN_GAP))
             .child(
-                small()
-                    .id("session-count")
-                    .role(Role::Status)
-                    .aria_label(strings::SESSION_RESULTS)
-                    .aria_value(summary.clone())
-                    .flex_none()
-                    .h(units(28.))
-                    .line_height(units(28.))
-                    .pl(units(6.))
-                    .mt(units(7.))
-                    .when(!model.results.is_empty(), |el| el.child(summary)),
+                column()
+                    .flex_1()
+                    .child(gpui::div().text_color(rgb(RED)).child(title))
+                    .when(!failed.reason.is_empty(), |el| {
+                        el.child(small().child(failed.reason.clone()))
+                    }),
             )
+            .child(self.bind_in(
+                Layer::Switcher,
+                Control::button("switch-again", strings::TRY_AGAIN, Button::Neutral),
+                Intent::Choose(failed.slug.clone()),
+                cx,
+            ))
     }
 }

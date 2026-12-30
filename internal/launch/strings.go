@@ -11,6 +11,9 @@ const (
 	// EditorEnvVar carries the resolved editor into the MCP child, which the
 	// runner spawns beyond qrouton's own argument list.
 	EditorEnvVar = "QROUTON_EDITOR_JSON"
+	// InteractiveEnvVar tells a GPUI window that its environment came from a
+	// terminal. Only the launcher it asks for a daemon reads it back.
+	InteractiveEnvVar = "QROUTON_WINDOW_INTERACTIVE"
 
 	// openCodeConfigEnvVar is how OpenCode accepts inline configuration.
 	openCodeConfigEnvVar = "OPENCODE_CONFIG_CONTENT"

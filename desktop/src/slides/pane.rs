@@ -6,7 +6,7 @@ use crate::{
     pane::{Event, MenuTarget},
     strings::{self, slides as words},
     theme::*,
-    ui::{self, ActionIcon, Button, Control, KeySize},
+    ui::{self, ActionIcon, Button, Control, KeySize, Tip as _},
     viewer::{self, Grid, Stepper},
 };
 use gpui::{
@@ -121,22 +121,19 @@ impl Slides {
                     .id("slides-source")
                     .role(Role::Label)
                     .aria_label(path.clone())
-                    .tooltip(move |_, cx| cx.new(|_| ui::Tooltip(tip.clone().into())).into())
+                    .tip(tip)
                     .child(short_path(&path)),
             )
-            .child(
-                self.inputs.controls.bind(
-                    Control::icon(
-                        "slides-path",
-                        if copied { strings::COPIED } else { "Copy path" },
-                        ActionIcon::Copy(copied),
-                        None,
-                    )
-                    .size(KeySize::Small),
-                    Intent::CopyPath(id, path),
-                    true,
+            .child(self.inputs.controls.bind(
+                Control::icon(
+                    "slides-path",
+                    if copied { strings::COPIED } else { "Copy path" },
+                    ActionIcon::Copy(copied),
+                    None,
                 ),
-            )
+                Intent::CopyPath(id, path),
+                true,
+            ))
     }
 
     fn footer(&self, inset: f32) -> Div {
@@ -250,7 +247,7 @@ impl Slides {
         }
         let videos = self.here().map_or(0, |_| layout.videos.len());
         if self.rpc.is_some() && videos < layout.videos.len() {
-            body = body.child(small().mt(units(12.)).child(words::VIDEO_THERE));
+            body = body.child(secondary().mt(units(12.)).child(words::VIDEO_THERE));
         }
         for i in 0..videos {
             let key = Control::button(("slides-play", i), words::PLAY, Button::Neutral);
@@ -354,7 +351,7 @@ impl Slides {
                     .cursor_pointer()
                     .role(Role::Link)
                     .aria_label(tip.clone())
-                    .tooltip(move |_, cx| cx.new(|_| ui::Tooltip(tip.clone().into())).into())
+                    .tip(tip)
                     .on_click(move |_, window, cx| {
                         let link = Event::Link {
                             stamp: stamp.clone(),

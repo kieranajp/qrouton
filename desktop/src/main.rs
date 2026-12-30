@@ -50,7 +50,7 @@ fn answer(settled: Result<&State, &str>) -> Option<Vec<u8>> {
     match settled {
         Ok(State::Connected) => Some(vec![1]),
         Ok(State::Error(reason)) => Some(format!("{}{reason}", strings::LAUNCH_FAILED).into()),
-        Ok(State::Connecting) => None,
+        Ok(State::Connecting | State::Restarting) => None,
         Err(reason) => Some(format!("{}{reason}", strings::CANNOT_DRAW).into()),
     }
 }
@@ -72,8 +72,9 @@ fn main() -> ExitCode {
     let (path, mode, ready, notice, host) = match args.as_slice() {
         [flag] if flag == "--font-licenses" => {
             println!(
-                "{}\n{}\n{}",
+                "{}\n{}\n{}\n{}",
                 include_str!("../assets/fonts/Inter-OFL.txt"),
+                strings::TIGHTENED_FONT,
                 include_str!("../assets/fonts/SpaceGrotesk-OFL.txt"),
                 include_str!("../assets/fonts/JetBrainsMono-OFL.txt")
             );
@@ -178,7 +179,13 @@ fn main() -> ExitCode {
                     async {}
                 })
                 .detach();
-                cx.new(|cx| window::Workbench::new(commands, updates, window, cx))
+                cx.new(|cx| {
+                    let mut workbench = window::Workbench::new(commands, updates, window, cx);
+                    workbench.infer_held_keys(
+                        cfg!(target_os = "macos") || cx.compositor_name() == "X11",
+                    );
+                    workbench
+                })
             },
         );
         cx.spawn(async move |_| {

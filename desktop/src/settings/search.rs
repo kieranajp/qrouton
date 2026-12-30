@@ -96,7 +96,7 @@ impl Settings {
             );
         }
         let Some(status) = &self.search else {
-            return block.child(small().child(CHECKING));
+            return block.child(secondary().child(CHECKING));
         };
         use self::State::*;
         let state = State::from(status);

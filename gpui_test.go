@@ -29,7 +29,12 @@ const unknownRunnerFlag = "flag provided but not defined: -runner"
 
 func (in *install) gpuiLauncher(t *testing.T) string {
 	t.Helper()
-	bin := filepath.Join(in.sockets, "qrouton")
+	return in.launcherIn(t, in.sockets)
+}
+
+func (in *install) launcherIn(t *testing.T, dir string) string {
+	t.Helper()
+	bin := filepath.Join(dir, "qrouton")
 	_ = os.Remove(bin)
 	if err := os.Link(in.ports.bin, bin); err == nil {
 		return bin
@@ -39,7 +44,7 @@ func (in *install) gpuiLauncher(t *testing.T) string {
 		t.Fatal(err)
 	}
 	defer src.Close()
-	staged, err := os.CreateTemp(in.sockets, "qrouton-*")
+	staged, err := os.CreateTemp(dir, "qrouton-*")
 	if err != nil {
 		t.Fatal(err)
 	}

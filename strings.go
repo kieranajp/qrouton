@@ -17,6 +17,7 @@ const (
 	desktopWails     = "wails"
 	desktopFlagUsage = "desktop to open, gpui or wails"
 	gpuiEndpointFlag = "gpui-endpoint"
+	gpuiReviveFlag   = "gpui-revive"
 	hostFlag         = "host"
 	gpuiName         = "qrouton-gpui"
 	gpuiSubject      = "the GPUI desktop"

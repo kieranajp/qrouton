@@ -2,7 +2,7 @@ use crate::{
     commands::{Intent, Layer, Popup, SubmenuKind},
     tabs::listed_title,
     theme::*,
-    ui::{self, Control, TabIcon},
+    ui::{self, Control, TabIcon, Tip as _},
     window::Workbench,
 };
 use gpui::{Context, Div, Role, prelude::*};
@@ -102,7 +102,7 @@ pub(crate) fn link(doc: &SessionDocument, title: String) -> Control {
             .px(units(MENU_INSET))
             .gap(units(10.))
             .h(units(MENU_ROW))
-            .tooltip(move |_, cx| cx.new(|_| ui::Tooltip(tip.clone().into())).into())
+            .tip(tip)
     });
     row_contents(control, doc, title)
 }

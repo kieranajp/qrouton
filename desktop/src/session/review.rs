@@ -4,14 +4,14 @@ use crate::{
     terminal::Target,
 };
 use qrouton_rpc::{
-    Connection, MAX_MESSAGE,
+    Connection, Identity, MAX_MESSAGE,
     v1::{self, window_service_client::WindowServiceClient},
 };
 use tokio::{
     sync::oneshot,
     task::{JoinHandle, JoinSet},
 };
-use tonic::Status;
+use tonic::{Status, transport::Channel};
 
 pub enum Review {
     Save(String),
@@ -71,25 +71,40 @@ impl Request {
         })
     }
 
+    /// The document this request was made against. One that has moved on is refused here, as the
+    /// daemon would refuse it.
+    fn current(self, view: &View) -> Option<(Self, std::sync::Arc<v1::Document>)> {
+        if let Some(doc) = self.document(view).cloned() {
+            return Some((self, doc));
+        }
+        let moved =
+            |d: &std::sync::Arc<v1::Document>| d.source == self.source && d.hash != self.hash;
+        if view.documents.get(&self.id).is_some_and(moved) {
+            let _ = self.reply.send(Err(Status::aborted("document changed")));
+        }
+        None
+    }
+
     pub(super) fn save(
         self,
-        conn: &Connection,
+        identity: &Identity,
+        channel: &Channel,
         view: &View,
         text: String,
         tasks: &mut JoinSet<Completed>,
     ) {
-        let Some(doc) = self.document(view).cloned() else {
+        let Some((request, doc)) = self.current(view) else {
             return;
         };
-        let identity = conn.identity.clone();
+        let identity = identity.clone();
         let mut api =
-            WindowServiceClient::new(conn.channel.clone()).max_decoding_message_size(MAX_MESSAGE);
+            WindowServiceClient::new(channel.clone()).max_decoding_message_size(MAX_MESSAGE);
         tasks.spawn(async move {
-            let window_id = self.id.clone();
+            let window_id = request.id.clone();
             let fresh;
             let req = identity.request(v1::WindowServiceSaveAnswersRequest {
                 window_id: window_id.clone(),
-                hash: self.hash.clone(),
+                hash: request.hash.clone(),
                 text: text.clone(),
             });
             let result = match bounded(api.save_answers(req)).await {
@@ -114,11 +129,11 @@ impl Request {
                 }
             };
             Completed {
-                id: self.id,
+                id: request.id,
                 submitted: result.is_ok().then_some(doc),
                 fresh,
                 result,
-                reply: self.reply,
+                reply: request.reply,
             }
         });
     }
@@ -679,6 +694,156 @@ mod tests {
             w.cx.read_from_clipboard().unwrap().text().unwrap(),
             "open\na"
         );
+        assert!(w.save().is_none());
+    }
+
+    // Catches two copies of an open note, where a click in one lands by the other's layout.
+    #[gpui::test]
+    fn a_note_on_a_rewritten_finding_is_drawn_once(cx: &mut TestAppContext) {
+        let audit = "## Duplicated\n### F1 — One\nEvidence: So.\nTriage:\n";
+        let mut w = ReviewWindow::open(cx);
+        w.show("AUDIT", audit);
+        w.click("finding-0");
+        w.note();
+        w.cx.simulate_keystrokes("a b c d e f");
+        w.push("edited", &audit.replace("So.", "Not so."));
+        let field = {
+            w.at("review-field");
+            w.cx.debug_bounds("review-field").unwrap()
+        };
+        let notice = w.at("copy-draft");
+        assert!(field.bottom() < notice.y, "the field is below its notice");
+        // The far end of the line is after the last letter.
+        let end = gpui::point(field.right() - px(20.), field.top() + px(12.));
+        w.cx.simulate_click(end, Default::default());
+        w.cx.simulate_keystrokes("x");
+        assert_eq!(
+            w.root.read_with(w.cx, |w, _| w.query().to_owned()),
+            "abcdefx"
+        );
+        // A composition in the notice outlives an update that leaves the document alone.
+        let compose = |w: &mut ReviewWindow, text: &str, mark: bool| {
+            w.cx.update(|window, cx| {
+                w.root.update(cx, |w, cx| {
+                    if mark {
+                        w.replace_and_mark_text_in_range(None, text, None, window, cx)
+                    } else {
+                        w.replace_text_in_range(None, text, window, cx)
+                    }
+                })
+            })
+        };
+        compose(&mut w, "か", true);
+        w.updates
+            .send_modify(|v| Arc::make_mut(v).chrome.branch = "other".into());
+        w.cx.run_until_parked();
+        compose(&mut w, "仮", false);
+        w.click("copy-draft");
+        let copied = w.cx.read_from_clipboard().unwrap().text().unwrap();
+        assert_eq!(copied, "abcdefx仮");
+    }
+
+    // Catches a newer decision stranded when a save ends in another session.
+    #[gpui::test]
+    fn a_decision_waiting_behind_a_save_can_be_saved_after_a_switch(cx: &mut TestAppContext) {
+        let mut w = ReviewWindow::open(cx);
+        w.click("done");
+        let (request, _) = w.save().unwrap();
+        w.click("open");
+        w.updates
+            .send_modify(|v| Arc::make_mut(v).chrome.slug = "second".into());
+        w.cx.run_until_parked();
+        request.reply.send(Ok(Some("saved".into()))).unwrap();
+        w.cx.run_until_parked();
+        w.root.read_with(w.cx, |w, _| {
+            let edits = &w.answers[&("first".to_owned(), "tasks.md".to_owned())];
+            assert!(!edits.pending() && edits.retryable());
+        });
+    }
+
+    // Catches a decision left with no way to save it when a send ends in another session.
+    #[gpui::test]
+    fn a_decision_made_during_a_send_can_be_saved_after_a_switch(cx: &mut TestAppContext) {
+        // The send ends in the other session, or back in this one with the list not yet drawn.
+        for returned in [false, true] {
+            let mut w = ReviewWindow::open(cx);
+            let key = ("first".to_owned(), "tasks.md".to_owned());
+            w.cx.run_until_parked();
+            w.root.update(w.cx, |w, _| {
+                Arc::make_mut(w.answers.get_mut(&key).unwrap()).sending = true
+            });
+            w.click("done");
+            assert!(w.save().is_none());
+            let show = |w: &mut ReviewWindow, slug: &str, tab: &str| {
+                w.updates.send_modify(|v| {
+                    let v = Arc::make_mut(v);
+                    v.chrome.slug = slug.into();
+                    v.surfaces.selected = tab.into();
+                    if v.surfaces.tabs.len() == 1 {
+                        v.surfaces.tabs.push(v1::Tab {
+                            id: "other".into(),
+                            kind: "overview".into(),
+                            ..Default::default()
+                        });
+                    }
+                });
+                w.cx.run_until_parked();
+            };
+            show(&mut w, "second", "other");
+            if returned {
+                show(&mut w, "first", "other");
+            }
+            w.root.update(w.cx, |w, cx| {
+                let edits = Arc::make_mut(w.answers.get_mut(&key).unwrap());
+                edits.sending = false;
+                edits.message = Some("Send unconfirmed.");
+                w.after_send(&key, cx);
+                assert_eq!(w.answers[&key].message, Some("Send unconfirmed."));
+            });
+            show(&mut w, "first", "work");
+            w.click("save-review");
+            let (_, text) = w.save().unwrap();
+            assert!(text.contains("[x] First"));
+        }
+    }
+
+    // Catches a save given up because the file changed on its way to the daemon.
+    #[gpui::test]
+    fn a_save_overtaken_by_a_new_version_goes_again(cx: &mut TestAppContext) {
+        let mut w = ReviewWindow::open(cx);
+        w.click("done");
+        let (request, text) = w.save().unwrap();
+        let mut next = w.updates.borrow().as_ref().clone();
+        Arc::make_mut(next.documents.get_mut("work").unwrap()).hash = "new".into();
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .build()
+            .unwrap();
+        let _guard = runtime.enter();
+        let (identity, channel) = Identity::unreachable();
+        let mut tasks = JoinSet::new();
+        request.save(&identity, &channel, &next, text, &mut tasks);
+        assert!(tasks.is_empty());
+        assert!(w.save().is_none());
+        w.push("new", &TASKS.replace("Next", "Changed"));
+        let (_, text) = w.save().unwrap();
+        assert!(text.contains("[x] First") && text.contains("Changed"));
+    }
+
+    // Catches typing cut off when the agent rewrites the question, and a note that cannot be copied.
+    #[gpui::test]
+    fn a_note_on_a_rewritten_question_stays_open_and_can_be_copied(cx: &mut TestAppContext) {
+        let spec = "## Open questions\n\n### Q1 — When?\n\n- A. Now\n\nAnswer:\n\n### Q2 — Who?\n\nAnswer:\n";
+        let mut w = ReviewWindow::open(cx);
+        w.show("SPEC", spec);
+        w.click("chapter-0");
+        w.note();
+        w.cx.simulate_keystrokes("a b");
+        w.push("edited", &spec.replace("When", "Where"));
+        w.at("copy-draft");
+        w.cx.simulate_keystrokes("c");
+        w.click("copy-draft");
+        let copied = w.cx.read_from_clipboard().unwrap().text().unwrap();
+        assert_eq!(copied, "abc");
         assert!(w.save().is_none());
     }
 

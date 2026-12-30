@@ -1,7 +1,5 @@
 use super::*;
-use gpui::{
-    Animation, AnimationExt, AvailableSpace, Bounds, Keystroke, Pixels, Point, SharedString, point,
-};
+use gpui::{AvailableSpace, Bounds, Keystroke, Pixels, Point, SharedString, point};
 use std::cell::Cell;
 
 #[derive(Clone, Default)]
@@ -59,7 +57,7 @@ impl Control {
                 .gap(units(10.))
                 .justify_start()
                 .min_w_0()
-                .tooltip(move |_, cx| cx.new(|_| Tooltip(name.clone())).into())
+                .tip(name)
         })
     }
     pub fn menu(id: impl Into<ElementId>, name: impl Into<SharedString>, item: MenuItem) -> Self {
@@ -230,20 +228,10 @@ pub(crate) fn menu_panel(
                     gpui::BoxShadow::new(px(0.), pixels(window, 5.), rgb(MENU_EDGE).into()),
                 ]);
             let panel = contents(panel);
-            let mut panel = if cx.reduce_motion() || matches!(placement, Placement::Beside(_)) {
+            let mut panel = if matches!(placement, Placement::Beside(_)) {
                 panel.into_any_element()
             } else {
-                panel
-                    .with_animation(
-                        "menu-enter",
-                        Animation::new(std::time::Duration::from_millis(220)),
-                        |el, t| {
-                            el.opacity(1. - (1. - t).powi(4))
-                                .relative()
-                                .top(units(5. * (1. - t).powi(4)))
-                        },
-                    )
-                    .into_any_element()
+                super::rise(panel, cx)
             };
             let size = panel.layout_as_root(avail.map(AvailableSpace::Definite), window, cx);
             let gap = pixels(window, GAP);
@@ -410,7 +398,7 @@ impl MenuFocus {
 
 impl Control {
     pub(crate) fn menu_focus(mut self, menu: &MenuFocus) -> Self {
-        self.hover = None;
+        self.hover = Some(rgb(MENU_HOVER));
         self.menu = Some(menu.clone());
         self
     }
