@@ -134,7 +134,7 @@ Qrouton is dense where you scan and open where you read. The tab strip, dashboar
 
 ## Attention across the whole window
 
-“Needs you” and “Unread” are the only things allowed to interrupt from another part of the window. Both show as butter text on the session’s row, with an optional chime when the agent asks or finishes its turn. “Needs you” comes first, and adds a butter block in the dashboard’s Waiting for you column and a `!` in the narrow sidebar. Everything else waits until you look at it. There is no louder level above it. Agents would overuse one, and people would learn to ignore the sidebar.
+“Needs you” and “Unread” are the only things allowed to interrupt from another part of the window. Both show as butter text on the session’s row, with an optional chime when the agent asks, calls `notify` or finishes its turn. “Needs you” comes first, and adds a butter block in the dashboard’s Waiting for you column and a `!` in the narrow sidebar. Everything else waits until you look at it. There is no louder level above it. Agents would overuse one, and people would learn to ignore the sidebar.
 
 
 ---
@@ -525,11 +525,12 @@ The most important one to share, because it carries the most state: name, repos,
 | Narrow sidebar | Tile form: the crumb with its sticker. A butter `!` when it needs you, a small butter square when it is unread |
 
 - Build the crumb, sticker and status text as parts, and the four forms as arrangements of them. A colour or wording change then happens once.
-- A **live** session has three lines: name, repo, status. An **idle** one has two, with the repo and its age on the second, and its crumb at half strength. Live sessions stand out and a long list stays short.
+- A **live** session has three lines: name, repo, status. An **idle** one, with no agent running, has two, with the repo and its age on the second, and its crumb at half strength. Live sessions stand out and a long list stays short.
 - A pulsing 8 px teal square sits before the status while agents work.
 - The repo is shown without its owner, which is in the tooltip. Document counts have a pink icon `#cfa9e0` and to-dos an orange one `#e6b08c`.
 - The **crumb** is generated from the session’s folder name: a 3 by 5 pattern mirrored to 5 by 5, always eight cells. Keep the exact pattern the boards use, or every session changes its face. It is the function called `crumb` in the script of the Agent working board. The ink also comes from the folder name. It is one of eight and carries no meaning, so two sessions can share one.
-- **Status text** has one source and one order: failed message, Needs you, Unread, agents working, idle with its age.
+- **Status text** has one source and one order: failed message, Needs you, Unread, agents working, Your turn, idle with its age.
+- **A running agent that has gone quiet** says Your turn. Some agents don’t report what they are doing, so silence is the only sign that they have finished.
 
 ## Search box
 
@@ -636,7 +637,7 @@ The dialog at launch and the block in Settings share one list of sessions, and t
 | Notice block | File changed, setting needs fixing, GitHub signed out | Butter block, one bold line, one normal line, up to two keys |
 | Document mark | Tabs, Documents, more tabs, document headers, references in text | One table gives each type its tag or icon and its colour. In a list every tag is 31 px wide, P1 to P99, and icons are centred in the same width |
 | Repo row | New session, adding repos later, switching to guided, Settings | Its Edit key turns green when you’ll change that repo. It looks the same after the session starts |
-| Pull request line | Dashboard, session overview | One wording for each status, shared by both |
+| Pull request line | Dashboard, session overview | One wording for each status, shared by both. The dashboard also draws finished ones quieter, and keeps their approval |
 | Slide | Slides pane, All slides, presenting, the next slide in speaker notes | Draw it once at 1280 by 720 and scale it. Never lay it out again at another size |
 | Agent tree | Session overview | Its status words must match the session row’s |
 
@@ -719,11 +720,13 @@ The orange square from the logo plays the agent. It hops from block to block, sq
 
 ## The dashboard
 
+It shows how far each session has got. **Pull requests** lists all of them under their session: open and draft first, then merged and closed, newest update first in each part. Finished ones are quieter, but their state is as easy to read. The count beside the heading says how many are open.
+
 People leave the dashboard open, so its movement answers one question: what just changed?
 
 - **Opening it** brings the groups in from the top, 30 ms apart, in 430 ms. Everything can be pressed straight away.
-- **A new pull request** opens a gap in its session and fades in, 260 ms. A changed one stays put. Both rows are lit for 1.4 seconds.
-- **A merged one** turns purple and says Merged for 1.6 seconds, then closes in 240 ms.
+- **A new pull request** opens a gap in its session and fades in, 260 ms. A changed one takes its place in the order at once. Both rows are lit for 1.4 seconds.
+- **A merged one** turns purple and says Merged for 1.6 seconds. Then its row closes in 240 ms and opens again among the finished ones, 260 ms. If that is where it already was, it stays still.
 - **A session that needs you** opens a gap in Waiting for you and drops in with the same landing as the first run, 520 ms.
 - **One change at a time.** If a refresh brings several, play them in order about a second apart. With more than five, show them all at once with only the light.
 - **Never move a row from under the pointer.** While the pointer is over a list, update text in place and hold anything that opens or closes until it leaves.
@@ -768,9 +771,11 @@ When the desktop asks for less motion, show every end state straight away, inclu
 |---|---|---|---|
 | Needs you | “Needs you” in butter, 500 weight | Block on the dashboard | A three-note chime, if switched on, and never for the session you’re looking at |
 | Unread | A brighter name, and “Unread” in butter with a small butter square | “Unread” on the dashboard, not in butter | A two-note chime on the same terms, when the agent finishes its turn |
+| `notify` while working | “Working” | The agent’s message, in a tab | The three-note chime on the same terms, 3 seconds later |
+| Your turn | “Your turn”, bright. A running agent that has gone quiet says this too | None | None |
 | Working | “Working” or the number of agents, with a pulsing teal square | The stage’s square fades slowly | None |
 | Failed test or agent | Normal | Red tab in that session | None |
-| Idle | Two lines, the age beside the repo, the crumb at half strength | None | None |
+| Idle, no agent running | Two lines, the age beside the repo, the crumb at half strength | None | None |
 
 Unread means an agent finished and you haven’t looked yet. It clears when you open the session. It is butter in the sidebar so that you don’t miss it. If a session both needs you and is unread, show only Needs you.
 
@@ -1034,7 +1039,7 @@ Where the current app does something different, follow this table.
 | Area | What it does |
 |---|---|
 | Switching sessions | The switcher, on ⌘K or Ctrl K, is the only shortcut for this. Super or ⌘ with 1 to 9 does nothing |
-| Notifications | Only an optional chime, when an agent needs you or finishes its turn. Agents have no `notify` tool, and there is no red bell or notifications tab |
+| Notifications | Only an optional chime, when an agent needs you, calls `notify` or finishes its turn. There is no red bell or notifications tab |
 | First run | A tour of the problem, sessions, repos, worktrees, the loop and thoughts, shown once. It checks for a coding agent and for GitHub, and can be passed without either |
 | Folders | Sessions go in `~/qrouton` by default |
 | Tickets | A new session accepts a ticket number as well as a link, for Linear and GitHub |

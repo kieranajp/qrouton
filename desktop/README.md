@@ -79,10 +79,18 @@ If the connection drops, use **Check again** after signing in.
 
 ## Follow the work
 
-The sidebar shows activity on a third line. Idle rows show how long ago
-the session opened. Hover over a row to see full repository names. The
+The sidebar shows activity on a third line. A running agent that has gone
+quiet says **Your turn**. A session with no agent running is dimmed, and
+shows how long ago it opened. Hover over a row to see full repository names. The
 pattern and colour of its icon both come from the session folder name, so
 they stay the same after a restart. Two sessions can share a colour.
+
+The Dashboard lists every pull request under its session. Open and draft
+ones come first, then merged and closed. Press one to open its page.
+
+A chime plays for a session you are not looking at. Two notes mean that its
+agent finished a turn. Three mean that it needs you, or that it called
+`notify`. Turn the chime off in Settings.
 
 In Overview, **Show more** expands a long Brief. **Show less** restores the
 eight-line preview. Repository roles, measured changes and **Add repos**
