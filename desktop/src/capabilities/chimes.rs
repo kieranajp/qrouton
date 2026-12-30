@@ -26,10 +26,18 @@ impl Chimes {
         self.0.entry(root).or_default().owed = Some(patience);
     }
 
-    fn give_up(&mut self, root: &[u8]) {
-        if let Some(chime) = self.0.get_mut(root) {
-            chime.owed = None;
-        }
+    /// The sound for a chime whose state never came. The agent called `notify` and works on,
+    /// unless a turn ended unread and the next began, which is no longer news.
+    fn give_up(
+        &mut self,
+        chrome: &v1::ChromeFields,
+        root: &[u8],
+        on_screen: Option<&[u8]>,
+    ) -> Option<Sound> {
+        drop(self.0.get_mut(root)?.owed.take()?);
+        let working = Sound::wanted(chrome, root).is_none()
+            && live(chrome, root).is_some_and(|s| s.attention != "unread");
+        (working && on_screen != Some(root)).then_some(Sound::NeedsYou)
     }
 
     /// The sounds to play now. The session on screen loses its sound.
@@ -61,12 +69,24 @@ impl Workbench {
     pub(super) fn chime(&mut self, root: Vec<u8>, window: &Window, cx: &mut Context<Self>) {
         let timer = cx.background_executor().timer(PATIENCE);
         let asked = root.clone();
-        let patience = cx.spawn(async move |this, cx| {
+        let patience = cx.spawn_in(window, async move |this, cx| {
             timer.await;
-            let _ = this.update(cx, |this, _| this.chimes.give_up(&asked));
+            let _ = this.update_in(cx, |this, window, _| this.stop_waiting(&asked, window));
         });
         self.chimes.ask(root, patience);
         self.sound_chimes(window);
+    }
+
+    fn stop_waiting(&mut self, root: &[u8], window: &Window) {
+        let on_screen = self.on_screen(window).map(<[u8]>::to_vec);
+        let sound = self
+            .chimes
+            .give_up(&self.view.chrome, root, on_screen.as_deref());
+        if let Some(sound) = sound
+            && let Some(rpc) = self.view.rpc.clone().filter(|rpc| rpc.active())
+        {
+            self.play(sound, &rpc);
+        }
     }
 
     pub(crate) fn sound_chimes(&mut self, window: &Window) {
@@ -218,13 +238,72 @@ mod tests {
         assert_eq!(desk.heard(), [Sound::Finished], "the state came first");
     }
 
-    // Catches a chime left waiting for a later turn.
+    // Catches a silent `notify`, and a chime left waiting for a later turn.
     #[gpui::test]
-    fn a_state_that_never_arrives_plays_nothing(cx: &mut TestAppContext) {
+    fn a_chime_while_the_agent_still_works_sounds_like_a_question(cx: &mut TestAppContext) {
+        for state in ["working", "waiting_agents", "idle"] {
+            let mut desk = Desk::new(cx);
+            desk.otter(state, true);
+            desk.ask();
+            desk.wait(PATIENCE - Duration::from_millis(1));
+            assert_eq!(desk.heard(), NONE, "{state} may still be out of date");
+            desk.wait(Duration::from_millis(1));
+            assert_eq!(desk.heard(), [Sound::NeedsYou], "{state}");
+            desk.otter("your_turn", true);
+            desk.wait(PATIENCE);
+            assert_eq!(desk.heard(), NONE, "one chime, one sound");
+        }
+    }
+
+    // Catches `notify` sounding for a session on screen, gone, stopped or out of reach.
+    #[gpui::test]
+    fn a_chime_nobody_needs_stays_quiet_when_the_wait_ends(cx: &mut TestAppContext) {
+        let changes: [(&str, fn(&mut View)); 4] = [
+            ("on screen", |v| {
+                v.chrome.slug = "otter".into();
+                v.chrome.root = "/sessions/otter".into();
+            }),
+            ("gone", |v| v.chrome.sessions.truncate(1)),
+            ("stopped", |v| {
+                v.chrome.sessions[1].summary.as_mut().unwrap().running = false
+            }),
+            ("out of reach", |v| {
+                v.rpc = None;
+                v.status = State::Error("closed".into());
+            }),
+        ];
+        for (what, change) in changes {
+            let mut desk = Desk::new(cx);
+            desk.ask();
+            desk.change(change);
+            desk.wait(PATIENCE);
+            assert_eq!(desk.heard(), NONE, "{what}");
+        }
         let mut desk = Desk::new(cx);
+        desk.show("otter");
+        desk.cx.deactivate_window();
         desk.ask();
         desk.wait(PATIENCE);
-        desk.otter("your_turn", true);
+        assert_eq!(desk.heard(), [Sound::NeedsYou], "the window is not in use");
+        desk.show("eel");
+        desk.otter("needs_you", true);
+        desk.ask();
+        assert_eq!(desk.heard(), [Sound::NeedsYou]);
+        desk.ask();
+        desk.wait(PATIENCE);
+        assert_eq!(desk.heard(), NONE, "still the same question");
+    }
+
+    // Catches a finished turn sounding like a question because the next began before its state came.
+    #[gpui::test]
+    fn a_turn_already_followed_by_another_stays_quiet(cx: &mut TestAppContext) {
+        let mut desk = Desk::new(cx);
+        desk.ask();
+        desk.change(|view| {
+            let summary = view.chrome.sessions[1].summary.as_mut().unwrap();
+            summary.attention = "unread".into();
+        });
+        desk.wait(PATIENCE);
         assert_eq!(desk.heard(), NONE);
     }
 

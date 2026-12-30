@@ -2061,9 +2061,8 @@ fn dragging_a_session_asks_the_daemon_to_move_it(cx: &mut gpui::TestAppContext) 
 
 /// Ends turns in "harbour" while "orchard" is on screen, and checks what the stand-in player was given.
 #[cfg(target_os = "linux")]
-fn chimes_play(cx: &mut gpui::TestAppContext, line: &str, state: &str, file: &str) {
+fn chimes_play(cx: &mut gpui::TestAppContext, turns: usize, line: &str, state: &str, file: &str) {
     use qrouton_gpui::window::Workbench;
-    const TURNS: usize = 8;
     // The client runs on its own threads, as in the app. Sharing this one slows it until the daemon always wins.
     cx.executor().allow_parking();
     let rt = tokio::runtime::Builder::new_multi_thread()
@@ -2085,8 +2084,12 @@ fn chimes_play(cx: &mut gpui::TestAppContext, line: &str, state: &str, file: &st
     let (_root, cx) =
         cx.add_window_view(|window, cx| Workbench::new(commands, updates, window, cx));
     cx.update(|window, _| window.activate_window());
+    // The client's own clock stands still in a test, so keep it with the real one.
+    let clock = std::cell::Cell::new(std::time::Instant::now());
     let pump = |cx: &mut gpui::VisualTestContext| {
         std::thread::sleep(Duration::from_micros(50));
+        cx.executor().advance_clock(clock.get().elapsed());
+        clock.set(std::time::Instant::now());
         cx.run_until_parked();
     };
     let wait = |cx: &mut gpui::VisualTestContext, what: &str, ready: &dyn Fn(&View) -> bool| {
@@ -2109,7 +2112,7 @@ fn chimes_play(cx: &mut gpui::TestAppContext, line: &str, state: &str, file: &st
     cx.simulate_click(row, Default::default());
     wait(cx, "orchard", &|v| v.chrome.slug == "orchard");
     let mut expected = String::new();
-    for turn in 1..=TURNS {
+    for turn in 1..=turns {
         typist.send(Action::Write(
             typist.target(),
             format!("{line}\r").into_bytes(),
@@ -2136,14 +2139,23 @@ fn chimes_play(cx: &mut gpui::TestAppContext, line: &str, state: &str, file: &st
 #[cfg(target_os = "linux")]
 #[gpui::test]
 fn a_turn_that_finishes_off_screen_plays_the_finished_sound_once(cx: &mut gpui::TestAppContext) {
-    chimes_play(cx, "finish", "your_turn", "finished.wav");
+    chimes_play(cx, 8, "finish", "your_turn", "finished.wav");
 }
 
 // Catches the same silence, or the wrong sound, for a question.
 #[cfg(target_os = "linux")]
 #[gpui::test]
 fn a_question_asked_off_screen_plays_the_needs_you_sound_once(cx: &mut gpui::TestAppContext) {
-    chimes_play(cx, "ask", "needs_you", "needs-you.wav");
+    chimes_play(cx, 8, "ask", "needs_you", "needs-you.wav");
+}
+
+// Catches silence when an agent calls `notify` and works on. Each sound takes the full wait.
+#[cfg(target_os = "linux")]
+#[gpui::test]
+fn an_agent_that_calls_notify_off_screen_plays_the_needs_you_sound_once(
+    cx: &mut gpui::TestAppContext,
+) {
+    chimes_play(cx, 2, "notify", "working", "needs-you.wav");
 }
 
 #[gpui::test]

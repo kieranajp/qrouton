@@ -31,6 +31,7 @@ import (
 	"github.com/kieranajp/qrouton/internal/session"
 	"github.com/kieranajp/qrouton/internal/sessionpaths"
 	"github.com/kieranajp/qrouton/internal/workbench"
+	"github.com/modelcontextprotocol/go-sdk/mcp"
 )
 
 func (fixturePorts) Shell(string) []string {
@@ -120,6 +121,22 @@ func TestGPUIActivity(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
+	if os.Getenv("QROUTON_GPUI_NOTIFY") == "1" {
+		server := exec.CommandContext(ctx, os.Args[0], launch.InternalCommand, launch.MCPSubcommand,
+			"--"+launch.SessionRootFlag, handle.SessionRoot, "--"+launch.EditorJSONFlag, launch.EditorCommand{}.Marshal(),
+			"--"+launch.WorkbenchJSONFlag, handle.Marshal())
+		server.Env = append(os.Environ(), runMainEnvVar+"=1")
+		agent, err := mcp.NewClient(&mcp.Implementation{Name: "chime"}, nil).Connect(ctx, &mcp.CommandTransport{Command: server}, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer agent.Close()
+		result, err := agent.CallTool(ctx, &mcp.CallToolParams{Name: "notify", Arguments: map[string]any{"message": "Still going."}})
+		if err != nil || result.IsError {
+			t.Fatalf("notify: %v %v", result, err)
+		}
+		return
+	}
 	if os.Getenv("QROUTON_GPUI_CHIME") == "1" {
 		if err := handle.RunnerGeneration(ctx, "claude", 1); err != nil {
 			t.Fatal(err)
@@ -164,6 +181,7 @@ func TestGPUIActivity(t *testing.T) {
 type chimePorts struct{ fixturePorts }
 
 // Agent starts a turn for each line typed, and ends it once a file named "end" appears.
+// The line "notify" calls that tool instead, and works on.
 func (chimePorts) Agent(req core.AgentRequest) (core.AgentCommand, error) {
 	handle := workbench.Handle{Socket: req.Socket, SessionRoot: req.SessionRoot}
 	return core.AgentCommand{
@@ -181,6 +199,7 @@ while read -r line; do
   while [ ! -e "$HOME/end" ]; do sleep 0.01; done
   rm "$HOME/end"
   case "$line" in
+    notify) QROUTON_GPUI_NOTIFY=1 "$0" -test.run=^TestGPUIActivity$ || exit 1 ;;
     ask) hook '{"hook_event_name":"PreToolUse","session_id":"chime","tool_name":"AskUserQuestion","tool_use_id":"ask-'$turn'","tool_input":{}}' ;;
     *) hook '{"hook_event_name":"Stop","session_id":"chime","last_assistant_message":"Done."}' ;;
   esac
@@ -485,6 +504,7 @@ printf '%s' "$QROUTON_GPUI_REPLACE.next.grpc"
 		chimes = []string{
 			"a_turn_that_finishes_off_screen_plays_the_finished_sound_once",
 			"a_question_asked_off_screen_plays_the_needs_you_sound_once",
+			"an_agent_that_calls_notify_off_screen_plays_the_needs_you_sound_once",
 		}
 	}
 	for _, name := range chimes {
