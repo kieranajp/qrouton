@@ -24,6 +24,25 @@ permissions:
   contents: read
 
 jobs:
+  changes:
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-24.04
+    outputs:
+      browser: ${{ steps.filter.outputs.browser }}
+      go: ${{ steps.filter.outputs.go }}
+      gpui: ${{ steps.filter.outputs.gpui }}
+      headless: ${{ steps.filter.outputs.headless }}
+      service: ${{ steps.filter.outputs.service }}
+      deb: ${{ steps.filter.outputs.deb }}
+      macos: ${{ steps.filter.outputs.macos }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+      - id: filter
+        run: ./build/ci-changes.sh >> "$GITHUB_OUTPUT"
+
   lint:
     if: github.event_name != 'workflow_dispatch'
     runs-on: ubuntu-24.04
@@ -60,7 +79,8 @@ jobs:
           git diff --check
 
   browser:
-    if: github.event_name != 'workflow_dispatch'
+    needs: changes
+    if: "!cancelled() && github.event_name != 'workflow_dispatch' && (github.event_name != 'pull_request' || needs.changes.outputs.browser == 'true')"
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v7
@@ -104,7 +124,8 @@ jobs:
       - run: cd internal/desktop/frontend && npm run test:browser
 
   go:
-    if: github.event_name != 'workflow_dispatch'
+    needs: changes
+    if: "!cancelled() && github.event_name != 'workflow_dispatch' && (github.event_name != 'pull_request' || needs.changes.outputs.go == 'true')"
     runs-on: ubuntu-24.04
     env:
       GORACE: atexit_sleep_ms=0
@@ -153,7 +174,8 @@ jobs:
       - run: make probe-check
 
   gpui:
-    if: github.event_name != 'workflow_dispatch'
+    needs: changes
+    if: "!cancelled() && github.event_name != 'workflow_dispatch' && (github.event_name != 'pull_request' || needs.changes.outputs.gpui == 'true')"
     runs-on: ubuntu-24.04
     env:
       CARGO_INCREMENTAL: '0'
@@ -203,7 +225,8 @@ jobs:
 
   # No setup-linux here, so nothing on the machine could satisfy a link to GTK.
   headless:
-    if: github.event_name != 'workflow_dispatch'
+    needs: changes
+    if: "!cancelled() && github.event_name != 'workflow_dispatch' && (github.event_name != 'pull_request' || needs.changes.outputs.headless == 'true')"
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v7
@@ -237,7 +260,8 @@ jobs:
 
   # The script makes an account of its own and refuses to run anywhere but here.
   service:
-    if: github.event_name != 'workflow_dispatch'
+    needs: changes
+    if: "!cancelled() && github.event_name != 'workflow_dispatch' && (github.event_name != 'pull_request' || needs.changes.outputs.service == 'true')"
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     steps:
@@ -271,6 +295,8 @@ jobs:
       - run: ./build/linux/verify-service.sh
 
   deb:
+    needs: changes
+    if: "!cancelled() && (github.event_name != 'pull_request' || needs.changes.outputs.deb == 'true')"
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v7
@@ -316,6 +342,8 @@ jobs:
           retention-days: 14
 
   macos:
+    needs: changes
+    if: "!cancelled() && (github.event_name != 'pull_request' || needs.changes.outputs.macos == 'true')"
     runs-on: macos-26
     timeout-minutes: 90
     steps:
