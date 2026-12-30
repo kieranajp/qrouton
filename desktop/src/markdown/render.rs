@@ -135,9 +135,10 @@ impl Column {
                         links.links.iter().any(|(r, _)| r.contains(&(start + n)))
                     }));
             })
-            .tooltip(move |index, _, cx| {
+            .tooltip(move |index, window, cx| {
                 let (_, url) = tips.iter().find(|(r, _)| r.contains(&(start + index)))?;
-                Some(cx.new(|_| Tooltip(url.clone().into())).into())
+                let tooltip = Tooltip::new(url.clone()).off_line(window);
+                Some(cx.new(|_| tooltip).into())
             })
             .into_any_element()
     }

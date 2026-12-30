@@ -914,7 +914,7 @@ pub fn finding_row(
             .h(units(36.))
             .px(units(14.))
             .gap(units(10.))
-            .tooltip(move |_, cx| cx.new(|_| ui::Tooltip(tooltip.clone())).into())
+            .tip(tooltip)
             .child(
                 BODY.apply(mono(div()))
                     .flex_none()

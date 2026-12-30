@@ -19,7 +19,7 @@ use crate::{
     strings,
     terminal::Target,
     theme::*,
-    ui::{self, ActionIcon, Button, Control},
+    ui::{self, ActionIcon, Button, Control, Tip as _},
 };
 use gpui::{
     Context, Div, EventEmitter, FontWeight, ListAlignment, ListOffset, ListState, MouseButton,
@@ -879,7 +879,7 @@ impl DocumentPane {
                         } else {
                             short_path(path)
                         })
-                        .tooltip(move |_, cx| cx.new(|_| ui::Tooltip(name.clone().into())).into()),
+                        .tip(name),
                 )
                 .when(!path.is_empty(), |d| {
                     d.child(self.bind(

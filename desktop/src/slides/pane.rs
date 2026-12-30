@@ -6,7 +6,7 @@ use crate::{
     pane::{Event, MenuTarget},
     strings::{self, slides as words},
     theme::*,
-    ui::{self, ActionIcon, Button, Control, KeySize},
+    ui::{self, ActionIcon, Button, Control, KeySize, Tip as _},
     viewer::{self, Grid, Stepper},
 };
 use gpui::{
@@ -121,7 +121,7 @@ impl Slides {
                     .id("slides-source")
                     .role(Role::Label)
                     .aria_label(path.clone())
-                    .tooltip(move |_, cx| cx.new(|_| ui::Tooltip(tip.clone().into())).into())
+                    .tip(tip)
                     .child(short_path(&path)),
             )
             .child(self.inputs.controls.bind(
@@ -351,7 +351,7 @@ impl Slides {
                     .cursor_pointer()
                     .role(Role::Link)
                     .aria_label(tip.clone())
-                    .tooltip(move |_, cx| cx.new(|_| ui::Tooltip(tip.clone().into())).into())
+                    .tip(tip)
                     .on_click(move |_, window, cx| {
                         let link = Event::Link {
                             stamp: stamp.clone(),

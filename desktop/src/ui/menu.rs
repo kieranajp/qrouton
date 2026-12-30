@@ -57,7 +57,7 @@ impl Control {
                 .gap(units(10.))
                 .justify_start()
                 .min_w_0()
-                .tooltip(move |_, cx| cx.new(|_| Tooltip(name.clone())).into())
+                .tip(name)
         })
     }
     pub fn menu(id: impl Into<ElementId>, name: impl Into<SharedString>, item: MenuItem) -> Self {

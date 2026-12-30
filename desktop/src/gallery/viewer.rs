@@ -3,7 +3,7 @@ use crate::{
     pane::MenuTarget,
     strings,
     theme::*,
-    ui::{self, ActionIcon, Button, Control, KeySize},
+    ui::{self, ActionIcon, Button, Control, KeySize, Tip as _},
     viewer::{self, Bar, Grid, Stepper},
 };
 use gpui::{Div, MouseButton, Role, Window, div, img, prelude::*, rgb};
@@ -228,9 +228,7 @@ impl Gallery {
                         .id("gallery-source")
                         .role(Role::Label)
                         .aria_label(item.source.clone())
-                        .tooltip(move |_, cx| {
-                            cx.new(|_| ui::Tooltip(item.path.clone().into())).into()
-                        })
+                        .tip(item.path)
                         .child(item.source),
                 )
                 .child(self.bind(

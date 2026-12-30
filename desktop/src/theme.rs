@@ -804,7 +804,7 @@ mod tests {
         let mut cx = gpui::HeadlessAppContext::new(Arc::new(platform));
         cx.update(|cx| install_fonts(cx));
         let size = gpui::size(gpui::px(300.), gpui::px(60.));
-        cx.open_window(size, |_, cx| cx.new(|_| crate::ui::Tooltip("Copy".into())))
+        cx.open_window(size, |_, cx| cx.new(|_| crate::ui::Tooltip::new("Copy")))
             .unwrap();
         cx.open_window(size, |_, cx| {
             cx.new(|_| crate::tabs::Preview("Shell".into()))

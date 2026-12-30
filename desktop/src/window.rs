@@ -13,7 +13,7 @@ use crate::{
     strings,
     terminal::Target,
     theme::*,
-    ui::{self, Button, Control},
+    ui::{self, Button, Control, Tip as _},
 };
 use gpui::{
     Animation, AnimationExt, Bounds, ClipboardItem, Context, CursorStyle, Div, EntityInputHandler,
@@ -1212,7 +1212,7 @@ impl Workbench {
                         .id(name)
                         .role(gpui::Role::Group)
                         .aria_label(label.clone())
-                        .tooltip(move |_, cx| cx.new(|_| ui::Tooltip(label.clone().into())).into())
+                        .tip(label)
                         .gap(units(8.))
                         .text_color(rgb(if live {
                             BRIGHT
@@ -1263,7 +1263,7 @@ impl Workbench {
                         },
                     )
                     .child(provider.clone())
-                    .tooltip(move |_, cx| cx.new(|_| ui::Tooltip(provider.clone().into())).into()),
+                    .tip(provider),
             );
         let (bar, second) = if inline {
             (bar.child(controls).children(machine).child(documents), None)

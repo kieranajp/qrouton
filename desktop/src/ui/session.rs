@@ -365,7 +365,7 @@ pub struct SessionContent {
 impl SessionContent {
     pub(crate) fn rail_tooltip(&self, item: Control) -> Control {
         let description = self.description.clone();
-        item.content(|el| el.tooltip(move |_, cx| cx.new(|_| Tooltip(description.clone())).into()))
+        item.content(|el| el.tip(description))
     }
     pub(crate) fn sticker_control(&self, slug: &str) -> Control {
         let mut item = Control::new(
@@ -650,9 +650,7 @@ impl SessionContent {
         let el = el
             .aria_selected(selected)
             .aria_description(description.clone())
-            .when(hit.is_some(), |el| {
-                el.tooltip(move |_, cx| cx.new(|_| Tooltip(description.clone())).into())
-            })
+            .when(hit.is_some(), |el| el.tip(description))
             .group("session")
             .px(units(if narrow { 6. } else { 9. }))
             .gap(units(NAV_GAP))

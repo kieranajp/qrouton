@@ -4,7 +4,7 @@ use crate::ui;
 use crate::{
     picker::id,
     theme::*,
-    ui::{Action, Button, Control, KeySize},
+    ui::{Action, Button, Control, KeySize, Tip as _},
 };
 use gpui::{Animation, AnimationExt, Div, FontWeight, div, rgb};
 
@@ -21,7 +21,7 @@ fn symbol(
     Control::feature(key, label.clone()).content(|el| {
         el.px_0()
             .size(units(24.))
-            .tooltip(move |_, cx| cx.new(|_| ui::Tooltip(label.clone())).into())
+            .tip(label)
             .child(icon(shape, DIM).size(units(14.)))
     })
 }
@@ -33,7 +33,7 @@ fn dropdown(key: impl Into<gpui::ElementId>, name: String, caption: Div, open: b
             el.min_w_0()
                 .px_0()
                 .gap(units(3.))
-                .tooltip(move |_, cx| cx.new(|_| ui::Tooltip(name.clone().into())).into())
+                .tip(name)
                 .child(caption.truncate())
                 .child(icon(Icon::Down, DIM).size(units(13.)))
         })

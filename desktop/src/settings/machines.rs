@@ -2,6 +2,7 @@ use super::*;
 use crate::{
     link::Secret,
     machines::{self as swap, Attempt, Order, Press, Step},
+    ui::Tip as _,
 };
 use gpui::Role;
 use strings::machines::*;
@@ -314,9 +315,7 @@ impl Settings {
         let tip = label.clone();
         line.child(
             icon_button(("forget", index), label, Icon::Close)
-                .content(|d| {
-                    d.tooltip(move |_, cx| cx.new(|_| ui::Tooltip(tip.clone().into())).into())
-                })
+                .content(|d| d.tip(tip))
                 .on_activate(cx.listener(move |this, _, _, _| {
                     this.desk.list(Some(host.clone()));
                 }))

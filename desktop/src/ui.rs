@@ -665,20 +665,82 @@ impl Key {
     }
 }
 
-pub(crate) struct Tooltip(pub gpui::SharedString);
+/// Words beside whatever the pointer rests on. GPUI puts them at the pointer, so the space
+/// above or below keeps them off what they describe.
+#[derive(Default)]
+pub(crate) struct Tooltip {
+    text: gpui::SharedString,
+    above: gpui::Pixels,
+    below: gpui::Pixels,
+}
+
+impl Tooltip {
+    pub fn new(text: impl Into<gpui::SharedString>) -> Self {
+        Self {
+            text: text.into(),
+            ..Self::default()
+        }
+    }
+
+    fn clear_of(mut self, area: gpui::Bounds<gpui::Pixels>, window: &Window) -> Self {
+        let (at, gap) = (window.mouse_position().y, pixels(window, GAP));
+        self.above = (at - area.top() + gap).max(px(0.));
+        self.below = (area.bottom() - at + gap).max(px(0.));
+        self
+    }
+
+    /// Clear of one line of text at the pointer.
+    pub fn off_line(self, window: &Window) -> Self {
+        let line = gpui::size(px(0.), pixels(window, PROSE.1));
+        self.clear_of(
+            gpui::Bounds::centered_at(window.mouse_position(), line),
+            window,
+        )
+    }
+}
 
 impl Render for Tooltip {
     fn render(&mut self, _: &mut Window, _: &mut gpui::Context<Self>) -> impl IntoElement {
-        interface(div())
-            .px(units(PAD))
-            .py(units(COMPACT))
-            .bg(rgb(MENU))
-            .text_color(rgb(TEXT))
-            .rounded(units(RADIUS))
-            .max_w(units(360.))
-            .child(self.0.clone())
+        div().pt(self.below).pb(self.above).child(
+            interface(div())
+                .debug_selector(|| "tooltip".into())
+                .px(units(PAD))
+                .py(units(COMPACT))
+                .bg(rgb(MENU))
+                .text_color(rgb(TEXT))
+                .rounded(units(RADIUS))
+                .max_w(units(360.))
+                .child(self.text.clone()),
+        )
     }
 }
+
+pub(crate) trait Tip: StatefulInteractiveElement + ParentElement {
+    fn tip(self, text: impl Into<gpui::SharedString>) -> Self {
+        let text = text.into();
+        self.tip_with(move || Some(text.clone()))
+    }
+
+    /// Asks for the words when the tooltip is due, and shows none without them.
+    fn tip_with(self, text: impl Fn() -> Option<gpui::SharedString> + 'static) -> Self {
+        let area = Rc::new(std::cell::Cell::new(gpui::Bounds::default()));
+        let drawn = area.clone();
+        self.child(
+            gpui::canvas(move |bounds, _, _| drawn.set(bounds), |_, _, _, _| ())
+                .absolute()
+                .inset_0(),
+        )
+        .tooltip(move |window, cx| match text() {
+            Some(text) => {
+                let tooltip = Tooltip::new(text).clear_of(area.get(), window);
+                cx.new(|_| tooltip).into()
+            }
+            None => cx.new(|_| gpui::Empty).into(),
+        })
+    }
+}
+
+impl<E: StatefulInteractiveElement + ParentElement> Tip for E {}
 
 pub struct Control {
     name: gpui::SharedString,
@@ -1265,11 +1327,7 @@ impl Control {
             Add | NewShell => BLUE,
             _ => STANDARD.label,
         };
-        let item = item.content(|el| {
-            el.when(caption.is_none(), |el| {
-                el.tooltip(move |_, cx| cx.new(|_| Tooltip(name.into())).into())
-            })
-        });
+        let item = item.content(|el| el.when(caption.is_none(), |el| el.tip(name)));
         if let CloseTab { selected } = kind {
             let mut item = item.content(|el| {
                 el.px_0()
@@ -1334,11 +1392,7 @@ impl Control {
         };
         let tooltip = name.clone();
         Self::new("update", name, Role::Button)
-            .content(|el| {
-                el.when(!wide, |el| {
-                    el.tooltip(move |_, cx| cx.new(|_| Tooltip(tooltip.clone())).into())
-                })
-            })
+            .content(|el| el.when(!wide, |el| el.tip(tooltip)))
             .key(Button::Neutral, face, false)
     }
     pub fn title(id: impl Into<ElementId>, name: &'static str, title: gpui::SharedString) -> Self {
@@ -1389,10 +1443,7 @@ impl Control {
     pub(crate) fn host(id: &'static str, host: String, compact: bool) -> Self {
         let tip = strings::showing(&host);
         Self::new(id, host.clone(), Role::Button)
-            .content(|el| {
-                el.aria_description(tip.clone())
-                    .tooltip(move |_, cx| cx.new(|_| Tooltip(tip.clone().into())).into())
-            })
+            .content(|el| el.aria_description(tip.clone()).tip(tip))
             .key(
                 Button::Neutral,
                 row()
@@ -1420,9 +1471,8 @@ impl Control {
     ) -> Self {
         Self::new(id, name, Role::Button)
             .content(|el| {
-                el.aria_description(count.to_string()).when(compact, |d| {
-                    d.tooltip(move |_, cx| cx.new(|_| Tooltip(name.into())).into())
-                })
+                el.aria_description(count.to_string())
+                    .when(compact, |d| d.tip(name))
             })
             .key(
                 Button::Neutral,
@@ -1477,7 +1527,7 @@ impl Control {
             .content(|el| {
                 el.w(units(tab_menu_width(hidden, compact)))
                     .aria_description(hidden.to_string())
-                    .tooltip(move |_, cx| cx.new(|_| Tooltip(name.into())).into())
+                    .tip(name)
             })
             .key(
                 Button::Neutral,
@@ -1506,7 +1556,7 @@ impl Control {
         item.content(|el| {
             let el = el
                 .aria_selected(tab.selected)
-                .tooltip(move |_, cx| cx.new(|_| Tooltip(name.clone())).into())
+                .tip(name)
                 .gap(units(6.))
                 .px(units(if compact { 10. } else { TAB_PAD }))
                 .when(!tree, |el| el.pr(units(TAB_CLOSE_GAP)))
@@ -2002,7 +2052,7 @@ impl Control {
                 .size(units(KEY_SMALL))
                 .rounded_full()
                 .bg(rgb(RAISED))
-                .tooltip(move |_, cx| cx.new(|_| Tooltip(name.into())).into())
+                .tip(name)
                 .child(icon(symbol, BRIGHT).size(units(14.)))
         })
     }
