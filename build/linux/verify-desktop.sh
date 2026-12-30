@@ -83,6 +83,7 @@ begin() {
 as_root() { docker exec --user root "$app" "$@"; }
 user() { docker exec --interactive "$app" "$@"; }
 in_x() { docker exec "$name-x" "$@"; }
+daemon_pid() { user cat /tmp/qrouton-sock/1000/active-workbench.json | jq .pid; }
 pass() { printf 'PASS %s\n' "$1"; }
 
 says() { grep -q -- "$1" "$work/said" || fail "$2: $(cat "$work/said")"; }
@@ -92,46 +93,95 @@ status_says() {
 	says "$1" "$2"
 }
 
-windows() { in_x xwininfo -root -tree > "$work/tree" && grep -c '("qrouton" "qrouton")' "$work/tree" || true; }
+# GTK keeps a 1x1 window that nobody sees.
+windows() { in_x xwininfo -root -tree | grep '("qrouton" "qrouton")' | grep -v ' 1x1+' > "$work/tree" || true; wc -l < "$work/tree"; }
 one_window() { [ "$(windows)" = 1 ]; }
 no_window() { [ "$(windows)" = 0 ]; }
+# Wails has the title in lower case, and GPUI does not.
+wails_alone() { one_window && grep -q '"qrouton": ' "$work/tree"; }
 # drawn wants the many shades of smoothed text, since an empty window has a few.
 drawn() {
 	in_x import -window root /tmp/shot.png &&
 		in_x cat /tmp/shot.png > "$shots/$1.png" &&
 		[ "$(in_x identify -format %k /tmp/shot.png)" -gt 500 ]
 }
-# opens CASE launches the installed GPUI and wants a window with something in it.
+# opens CASE COMMAND... wants a GPUI window with something in it.
 opens() {
-	user qrouton --desktop gpui || fail "$1: no window opened"
+	user "${@:2}" || fail "$1: no window opened"
 	until_true 20 "$1: a window of class qrouton" one_window
 	until_true 20 "$1: the window to draw text" drawn "$1"
+	if wails_alone; then fail "$1: Wails opened instead of GPUI"; fi
+	status_says '^open windows: 1$' "$1: the daemon does not count one window"
+}
+
+has_draft() { [ "$(user startagent offer "$1")" = draft ]; }
+
+# falls_back CASE REASON wants a plain launch to open Wails and tell the terminal why.
+falls_back() {
+	# WebKit's own sandbox cannot start inside a container.
+	docker exec --tty --env WEBKIT_DISABLE_SANDBOX_THIS_IS_DANGEROUS=1 "$app" qrouton > "$work/said" 2>&1 ||
+		fail "$1: no window opened: $(cat "$work/said")"
+	says "$2" "$1: the reason is missing"
+	until_true 20 "$1: a Wails window and no other" wails_alone
 	status_says '^open windows: 1$' "$1: the daemon does not count one window"
 }
 
 begin new
-opens window
+opens window qrouton
 pass window
+
+begin new
+opens menu sh -c "$(user sed -n 's/^Exec=//p' /usr/share/applications/qrouton.desktop)"
+pass menu
+
+begin new
+# Until setup is done, a window keeps a ticket waiting.
+user sh -c 'mkdir -p .config/qrouton && echo "{\"welcomed\":true}" > .config/qrouton/config.json'
+ticket=https://linear.app/acme/issue/T-1
+opens ticket qrouton --ticket "$ticket"
+# A daemon that holds one ticket, waiting or open, refuses another.
+refused qrouton --ticket https://linear.app/acme/issue/T-2
+says 'another New session draft is already open' 'ticket: the launch lost it'
+until_true 20 'ticket: a New session draft on it' has_draft "$ticket"
+user qrouton --ticket "$ticket"
+status_says '^open windows: 1$' 'ticket: offering it again opened another window'
+one_window || fail 'ticket: offering it again opened another window'
+pass ticket
 
 begin new
 as_root rm -r /usr/share/fonts
 [ -z "$(user fc-list)" ] || fail 'no-font: a font is still installed'
-opens no-font
+opens no-font qrouton
 pass no-font
 
 begin new
 as_root rm -r /usr/share/glvnd/egl_vendor.d
 refused qrouton --desktop gpui
 says 'the window cannot be drawn: .*surface' 'no-driver: the reason is missing'
+daemon=$(daemon_pid)
+# WebKit needs these libraries too, so the window that opens here is blank.
+falls_back no-driver 'this is the Wails desktop. Reason: the window cannot be drawn: .*surface'
+[ "$(daemon_pid)" = "$daemon" ] || fail 'no-driver: another daemon started'
 pass no-driver
 
 begin new
-refused env -u DISPLAY qrouton --desktop gpui
+as_root sh -c 'printf "#!/bin/sh\nexit 3\n" > /usr/bin/qrouton-gpui'
+falls_back crash 'this is the Wails desktop. Reason: '
+until_true 20 'crash: Wails to draw text' drawn crash
+pass crash
+
+begin new
+as_root rm /usr/bin/qrouton-gpui
+falls_back not-installed 'GPUI is not installed, so this is the Wails desktop'
+until_true 20 'not-installed: Wails to draw text' drawn not-installed
+pass not-installed
+
+begin new
+refused env -u DISPLAY qrouton
 says 'there is no display' 'no-display: the reason is missing'
 status_says '^daemon: not running;' 'no-display: a daemon was left behind'
 pass no-display
 
-daemon_pid() { user cat /tmp/qrouton-sock/1000/active-workbench.json | jq .pid; }
 agent_pid() { user cat agent.pid; }
 running() { user kill -0 "$1"; }
 stopped() { ! running "$1"; }
@@ -175,14 +225,14 @@ printf '%s\n' "$kept"
 daemon=$(daemon_pid) agent=$(agent_pid) files=$(hashes "$manifest")
 
 as_root dpkg -i /new.deb
-opens upgrade
+opens upgrade qrouton
 same 'the daemon' "$daemon" "$(daemon_pid)"
 running "$agent" || fail 'upgrade: the agent ended'
 same 'a file' "$files" "$(hashes "$manifest")"
 still_reads 'upgrade: the old daemon'
 
 rest "$agent"
-opens upgrade
+opens upgrade qrouton
 status_says ', the same as this qrouton$' 'upgrade: the idle daemon was not replaced'
 still_reads 'upgrade: the new daemon'
 user startagent show "$slug"

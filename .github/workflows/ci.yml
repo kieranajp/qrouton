@@ -310,15 +310,6 @@ jobs:
             dist/checksums-linux-amd64.txt
           if-no-files-found: error
           retention-days: 14
-      - name: Install cargo-about
-        if: steps.gpui.outputs.package
-        run: |
-          curl -fsSL --retry 3 -o "$RUNNER_TEMP/about.tar.gz" \
-            https://github.com/EmbarkStudios/cargo-about/releases/download/0.9.3/cargo-about-0.9.3-x86_64-unknown-linux-musl.tar.gz
-          echo "3ad1e94ea1e63d69d1961f4fb15ccbbe9575d906111f96d2cb4dce6df48f71b4  $RUNNER_TEMP/about.tar.gz" | sha256sum -c -
-          sudo tar -xzf "$RUNNER_TEMP/about.tar.gz" -C /usr/local/bin --strip-components=1 --wildcards '*/cargo-about'
-          rustup show active-toolchain
-        working-directory: desktop
       # A manual run keeps its package, so it takes no build output from another run.
       - uses: actions/cache@v4
         if: steps.gpui.outputs.package

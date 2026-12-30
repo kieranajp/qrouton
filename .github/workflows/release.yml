@@ -51,8 +51,9 @@ jobs:
       - uses: ./.github/actions/setup-linux
         with:
           packaging: 'true'
+          gpui: 'true'
       - name: Build and verify Ubuntu package
-        run: make deb-check VERSION="$RELEASE_VERSION"
+        run: make deb-check VERSION="$RELEASE_VERSION" WITH_GPUI=1
       - name: Upload Linux release assets
         env:
           GH_TOKEN: ${{ github.token }}
