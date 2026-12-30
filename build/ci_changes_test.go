@@ -65,9 +65,11 @@ func TestCIChangesClassifier(t *testing.T) {
 		{"comment policy", []string{"comment-discipline.json"}, wantJobs()},
 		{"release workflow", []string{".github/workflows/release.yml"}, wantJobs()},
 		{"logo mark", []string{"docs/brand/logo-mark.svg"}, wantJobs("go", "deb", "macos")},
-		{"gpui only", []string{"desktop/src/main.rs"}, wantJobs("gpui")},
+		{"gpui only", []string{"desktop/src/main.rs"}, wantJobs("gpui", "deb")},
 		{"probe only", []string{"probe/src/lib.rs"}, wantJobs("go")},
-		{"rpc-rs", []string{"rpc-rs/src/lib.rs"}, wantJobs("go", "gpui")},
+		{"rpc-rs", []string{"rpc-rs/src/lib.rs"}, wantJobs("go", "gpui", "deb")},
+		{"vault markdown fixture", []string{"internal/vault/testdata/corpus/note.md"}, wantJobs(goFam...)},
+		{"markdown review fixture", []string{"internal/markdown/testdata/review-spec.md"}, wantJobs(goFam...)},
 		{"proto schema", []string{"proto/qrouton/v1/workbench.proto"}, wantJobs(goFam...)},
 		{"buf yaml", []string{"buf.yaml"}, wantJobs(goFam...)},
 		{"playwright tests", []string{"internal/desktop/frontend/tests/app.spec.js"}, wantJobs("browser")},
@@ -78,7 +80,7 @@ func TestCIChangesClassifier(t *testing.T) {
 		{"test-race script", []string{"build/test-race.sh"}, wantJobs("go")},
 		{"headless script", []string{"build/linux/verify-headless.sh"}, wantJobs("headless")},
 		{"verify-service script", []string{"build/linux/verify-service.sh"}, wantJobs("service", "go")},
-		{"startagent", []string{"build/linux/startagent/main.go"}, wantJobs("service", "go")},
+		{"startagent", []string{"build/linux/startagent/main.go"}, wantJobs("service", "go", "deb")},
 		{"deb package", []string{"build/linux/package.sh"}, wantJobs("deb")},
 		{"deb verify", []string{"build/linux/verify.sh"}, wantJobs("deb")},
 		{"desktop entry", []string{"build/linux/qrouton.desktop"}, wantJobs("deb")},
@@ -151,36 +153,26 @@ func TestCIChangesMatchesMakefileBound(t *testing.T) {
 	}
 }
 
-func TestCIChangesGitDiffWithDevNullStdin(t *testing.T) {
+func runGitNoSign(t *testing.T, dir string, args ...string) {
+	t.Helper()
+	full := append([]string{
+		"-c", "user.name=test",
+		"-c", "user.email=test@example.com",
+		"-c", "commit.gpgsign=false",
+	}, args...)
+	cmd := exec.Command("git", full...)
+	cmd.Dir = dir
+	if out, err := cmd.CombinedOutput(); err != nil {
+		t.Fatalf("git %v failed: %v\n%s", args, err, out)
+	}
+}
+
+func runClassifierWithDevNull(t *testing.T, repo string) map[string]string {
+	t.Helper()
 	script, err := filepath.Abs("ci-changes.sh")
 	if err != nil {
 		t.Fatal(err)
 	}
-	repo := t.TempDir()
-	runGit := func(args ...string) {
-		t.Helper()
-		cmd := exec.Command("git", args...)
-		cmd.Dir = repo
-		cmd.Env = append(os.Environ(),
-			"GIT_AUTHOR_NAME=test", "GIT_AUTHOR_EMAIL=test@example.com",
-			"GIT_COMMITTER_NAME=test", "GIT_COMMITTER_EMAIL=test@example.com",
-		)
-		if out, err := cmd.CombinedOutput(); err != nil {
-			t.Fatalf("git %v failed: %v\n%s", args, err, out)
-		}
-	}
-	runGit("init", "-b", "main")
-	if err := os.WriteFile(filepath.Join(repo, "README.md"), []byte("one\n"), 0o644); err != nil {
-		t.Fatal(err)
-	}
-	runGit("add", "README.md")
-	runGit("commit", "-m", "base")
-	if err := os.WriteFile(filepath.Join(repo, "README.md"), []byte("two\n"), 0o644); err != nil {
-		t.Fatal(err)
-	}
-	runGit("add", "README.md")
-	runGit("commit", "-m", "docs change")
-
 	cmd := exec.Command("bash", script)
 	cmd.Dir = repo
 	cmd.Stdin = nil
@@ -190,13 +182,65 @@ func TestCIChangesGitDiffWithDevNullStdin(t *testing.T) {
 	if err := cmd.Run(); err != nil {
 		t.Fatalf("ci-changes.sh failed: %v\n%s", err, stderr.String())
 	}
+	got := make(map[string]string)
 	for _, line := range strings.Split(strings.TrimSpace(out.String()), "\n") {
 		k, v, ok := strings.Cut(line, "=")
 		if !ok {
 			t.Fatalf("malformed output line %q", line)
 		}
+		got[k] = v
+	}
+	return got
+}
+
+func TestCIChangesGitDiffWithDevNullStdin(t *testing.T) {
+	repo := t.TempDir()
+	runGitNoSign(t, repo, "init", "-b", "main")
+	if err := os.WriteFile(filepath.Join(repo, "README.md"), []byte("one\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	runGitNoSign(t, repo, "add", "README.md")
+	runGitNoSign(t, repo, "commit", "-m", "base")
+	if err := os.WriteFile(filepath.Join(repo, "README.md"), []byte("two\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	runGitNoSign(t, repo, "add", "README.md")
+	runGitNoSign(t, repo, "commit", "-m", "docs change")
+
+	got := runClassifierWithDevNull(t, repo)
+	for k, v := range got {
 		if v != "false" {
 			t.Errorf("docs-only commit with /dev/null stdin set %s=%s, want false", k, v)
+		}
+	}
+}
+
+// Catches renames across job groups dropping the deleted source path and skipping its checks.
+func TestCIChangesIncludesDeletedRenameSource(t *testing.T) {
+	repo := t.TempDir()
+	runGitNoSign(t, repo, "init", "-b", "main")
+	src := filepath.Join(repo, "desktop", "src", "main.rs")
+	if err := os.MkdirAll(filepath.Dir(src), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(src, []byte("fn main() {}\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	runGitNoSign(t, repo, "add", "desktop/src/main.rs")
+	runGitNoSign(t, repo, "commit", "-m", "base")
+
+	dst := filepath.Join(repo, "docs", "main.rs")
+	if err := os.MkdirAll(filepath.Dir(dst), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	runGitNoSign(t, repo, "mv", "desktop/src/main.rs", "docs/main.rs")
+	runGitNoSign(t, repo, "commit", "-m", "move desktop entrypoint to docs")
+
+	got := runClassifierWithDevNull(t, repo)
+	want := wantJobs("gpui", "deb")
+	for job, w := range want {
+		if got[job] != w {
+			t.Errorf("rename desktop/src/main.rs -> docs/main.rs job=%s: got %s, want %s", job, got[job], w)
 		}
 	}
 }

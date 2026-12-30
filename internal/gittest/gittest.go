@@ -11,7 +11,6 @@ import (
 	"os/exec"
 	"path/filepath"
 	"sort"
-	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -27,10 +26,18 @@ var identity = []string{
 	"-c", "commit.gpgsign=false",
 }
 
+type templateEntry struct {
+	rel    string
+	isDir  bool
+	isLink bool
+	link   string
+	mode   fs.FileMode
+	data   []byte
+}
+
 var (
-	templateMu   sync.Mutex
-	templateRoot string
-	templates    = map[string]string{}
+	templateMu sync.Mutex
+	templates  = map[string][]templateEntry{}
 )
 
 func Run(t *testing.T, dir string, args ...string) {
@@ -99,7 +106,7 @@ type templateFile struct {
 	Lines []string
 }
 
-func templateDir(t *testing.T, kind string, o options, build func(dir string)) string {
+func templateEntries(t *testing.T, kind string, o options, build func(dir string)) []templateEntry {
 	t.Helper()
 	names := make([]string, 0, len(o.files))
 	for name := range o.files {
@@ -124,24 +131,27 @@ func templateDir(t *testing.T, kind string, o options, build func(dir string)) s
 
 	templateMu.Lock()
 	defer templateMu.Unlock()
-	if dir, ok := templates[key]; ok {
-		return dir
+	if entries, ok := templates[key]; ok {
+		return entries
 	}
-	if templateRoot == "" {
-		root, err := os.MkdirTemp("", "qrouton-gittest-*")
-		if err != nil {
-			t.Fatal(err)
-		}
-		templateRoot = root
+	root, err := os.MkdirTemp("", "qrouton-gittest-*")
+	if err != nil {
+		t.Fatal(err)
 	}
-	dir := filepath.Join(templateRoot, strconv.Itoa(len(templates)))
+	defer os.RemoveAll(root)
+	dir := filepath.Join(root, "repo")
 	build(dir)
-	templates[key] = dir
-	return dir
+	entries, err := snapshotTree(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	templates[key] = entries
+	return entries
 }
 
-func copyTree(src, dst string) error {
-	return filepath.WalkDir(src, func(path string, d fs.DirEntry, err error) error {
+func snapshotTree(src string) ([]templateEntry, error) {
+	var entries []templateEntry
+	err := filepath.WalkDir(src, func(path string, d fs.DirEntry, err error) error {
 		if err != nil {
 			return err
 		}
@@ -149,16 +159,17 @@ func copyTree(src, dst string) error {
 		if err != nil {
 			return err
 		}
-		target := filepath.Join(dst, rel)
 		if d.IsDir() {
-			return os.MkdirAll(target, 0o755)
+			entries = append(entries, templateEntry{rel: rel, isDir: true})
+			return nil
 		}
 		if d.Type()&os.ModeSymlink != 0 {
 			link, err := os.Readlink(path)
 			if err != nil {
 				return err
 			}
-			return os.Symlink(link, target)
+			entries = append(entries, templateEntry{rel: rel, isLink: true, link: link})
+			return nil
 		}
 		info, err := d.Info()
 		if err != nil {
@@ -172,8 +183,31 @@ func copyTree(src, dst string) error {
 		if info.Mode()&0o111 != 0 {
 			mode = 0o755
 		}
-		return os.WriteFile(target, data, mode)
+		entries = append(entries, templateEntry{rel: rel, mode: mode, data: data})
+		return nil
 	})
+	return entries, err
+}
+
+func writeTemplate(entries []templateEntry, dst string) error {
+	for _, e := range entries {
+		target := filepath.Join(dst, e.rel)
+		switch {
+		case e.isDir:
+			if err := os.MkdirAll(target, 0o755); err != nil {
+				return err
+			}
+		case e.isLink:
+			if err := os.Symlink(e.link, target); err != nil {
+				return err
+			}
+		default:
+			if err := os.WriteFile(target, e.data, e.mode); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
 }
 
 // Origin is a repository a session can mirror from: one commit on main, in a
@@ -185,7 +219,7 @@ func Origin(t *testing.T, name string, opts ...Option) string {
 	for _, apply := range opts {
 		apply(&o)
 	}
-	tmpl := templateDir(t, "origin", o, func(dir string) {
+	entries := templateEntries(t, "origin", o, func(dir string) {
 		Run(t, "", "init", "-b", "main", dir)
 		if len(o.files) == 0 {
 			Run(t, dir, "commit", "--allow-empty", "-m", o.message)
@@ -205,7 +239,7 @@ func Origin(t *testing.T, name string, opts ...Option) string {
 		}
 	})
 	dir := filepath.Join(t.TempDir(), name)
-	if err := copyTree(tmpl, dir); err != nil {
+	if err := writeTemplate(entries, dir); err != nil {
 		t.Fatal(err)
 	}
 	if o.fileURL {
@@ -224,7 +258,7 @@ func Worktree(t *testing.T, path string, opts ...Option) string {
 	for _, apply := range opts {
 		apply(&o)
 	}
-	tmpl := templateDir(t, "worktree", o, func(dir string) {
+	entries := templateEntries(t, "worktree", o, func(dir string) {
 		if err := mkdirAll(dir); err != nil {
 			t.Fatal(err)
 		}
@@ -239,7 +273,7 @@ func Worktree(t *testing.T, path string, opts ...Option) string {
 	if err := mkdirAll(path); err != nil {
 		t.Fatal(err)
 	}
-	if err := copyTree(tmpl, path); err != nil {
+	if err := writeTemplate(entries, path); err != nil {
 		t.Fatal(err)
 	}
 	return path

@@ -46,7 +46,7 @@ else
 		emit
 		exit 0
 	fi
-	if ! paths=$(git diff --name-only HEAD^1 HEAD 2>/dev/null); then
+	if ! paths=$(git diff --no-renames --name-only HEAD^1 HEAD 2>/dev/null); then
 		enable_all
 		emit
 		exit 0
@@ -72,10 +72,11 @@ while IFS= read -r path; do
 	prompts/*)
 		enable_go_family
 		;;
-	docs/*|*.md|comment-discipline.json|.github/workflows/release.yml)
+	docs/*|README.md|AGENTS.md|CLAUDE.md|comment-discipline.json|.github/workflows/release.yml)
 		;;
 	desktop/*)
 		gpui=true
+		deb=true
 		;;
 	probe/*)
 		go=true
@@ -83,6 +84,7 @@ while IFS= read -r path; do
 	rpc-rs/*)
 		go=true
 		gpui=true
+		deb=true
 		;;
 	proto/*|buf*.yaml)
 		enable_go_family
@@ -110,9 +112,14 @@ while IFS= read -r path; do
 	build/linux/*headless*)
 		headless=true
 		;;
-	build/linux/verify-service.sh|build/linux/startagent/*)
+	build/linux/verify-service.sh)
 		service=true
 		go=true
+		;;
+	build/linux/startagent/*)
+		service=true
+		go=true
+		deb=true
 		;;
 	build/linux/package.sh|build/linux/verify.sh|build/linux/qrouton.desktop)
 		deb=true
