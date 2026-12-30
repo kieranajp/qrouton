@@ -89,6 +89,7 @@ func (f *startedFixture) get(t *testing.T, slug string) StartedSession {
 // Catches an origin seeing another origin's starts, or a caller with no origin
 // missing any of them.
 func TestStartedSessionsAreScopedToTheOriginThatStartedThem(t *testing.T) {
+	t.Parallel()
 	f := newStartedFixture(t)
 	f.seed(t, "from-a", 0, browserStart(originA))
 	f.seed(t, "from-b", 1, browserStart(originB))
@@ -116,6 +117,7 @@ func TestStartedSessionsAreScopedToTheOriginThatStartedThem(t *testing.T) {
 
 // Catches a caller that forgets to scope seeing every origin's starts.
 func TestTheZeroStartedScopeSeesOnlyStartsWithoutAnOrigin(t *testing.T) {
+	t.Parallel()
 	f := newStartedFixture(t)
 	f.seed(t, "from-a", 0, browserStart(originA))
 	f.seed(t, "from-curl", 1, browserStart(""))
@@ -129,6 +131,7 @@ func TestTheZeroStartedScopeSeesOnlyStartsWithoutAnOrigin(t *testing.T) {
 
 // Catches the window's own sessions, or a gRPC start, reaching the game's list.
 func TestUntaggedAndAPIStartsAreNeverListedOrFetched(t *testing.T) {
+	t.Parallel()
 	f := newStartedFixture(t)
 	f.seed(t, "from-window", 0, nil)
 	f.seed(t, "from-api", 1, &session.StartRecord{Via: session.StartViaAPI, Path: "internal/foo", Commit: "abc1234"})
@@ -145,6 +148,7 @@ func TestUntaggedAndAPIStartsAreNeverListedOrFetched(t *testing.T) {
 // Catches a lookup copying the agents of sessions it is not answering for: a
 // missing slug, one its scope hides, or one its list leaves out.
 func TestAStartedLookupCopiesOnlyTheSessionItAnswersFor(t *testing.T) {
+	t.Parallel()
 	f := newStartedFixture(t)
 	reg := f.core.Sessions
 	other := reg.add(f.seed(t, "other-origin", 0, browserStart(originB)), []string{"/bin/cat"}, os.Environ())
@@ -172,6 +176,7 @@ func TestAStartedLookupCopiesOnlyTheSessionItAnswersFor(t *testing.T) {
 // Catches a field read from the wrong source, such as the path parsed out of
 // the description or the repository's default branch.
 func TestEachStartedFieldComesFromItsManifest(t *testing.T) {
+	t.Parallel()
 	f := newStartedFixture(t)
 	dir := f.seed(t, "cleanup-foo-1a2b", 0, &session.StartRecord{Via: session.StartViaBrowser, Path: "internal/a at commit b", Commit: "def5678"})
 	if err := session.UpdateManifest(dir, func(m session.Manifest) (session.Manifest, error) {
@@ -192,6 +197,7 @@ func TestEachStartedFieldComesFromItsManifest(t *testing.T) {
 
 // Catches a session the registry holds being reported by its manifest alone.
 func TestAStartedStateFollowsTheRegistry(t *testing.T) {
+	t.Parallel()
 	f := newStartedFixture(t)
 	reg := f.core.Sessions
 	f.seed(t, "cold", 0, browserStart(""))
@@ -208,6 +214,7 @@ func TestAStartedStateFollowsTheRegistry(t *testing.T) {
 
 // Catches the root agent's state reaching the game unfolded, or folded unlike the rail.
 func TestStartedStateFoldsTheRootAgentIntoTheRailsStates(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		summary status.AgentSummary
 		want    string
@@ -231,6 +238,7 @@ func TestStartedStateFoldsTheRootAgentIntoTheRailsStates(t *testing.T) {
 // Catches a stage that drops the live lead or the document marks, or takes the
 // wrong one when both are set.
 func TestAStartedStageIsTheFurthestOfTheLiveLeadAndTheMarks(t *testing.T) {
+	t.Parallel()
 	f := newStartedFixture(t)
 	reg := f.core.Sessions
 	plan := func(dir string) {
@@ -268,6 +276,7 @@ func TestAStartedStageIsTheFurthestOfTheLiveLeadAndTheMarks(t *testing.T) {
 // Catches unread read from anything but the rail's own attention, kept once the
 // agent stops, or a live agent's state lost between the registry and the list.
 func TestStartedUnreadAndStateFollowTheSnapshotWhileRunning(t *testing.T) {
+	t.Parallel()
 	f := newStartedFixture(t)
 	state := f.core.Sessions.add(f.seed(t, "waiting", 0, browserStart("")), []string{"/bin/cat"}, os.Environ())
 	check := func(step, wantState string, wantUnread bool) {
@@ -304,6 +313,7 @@ func TestStartedUnreadAndStateFollowTheSnapshotWhileRunning(t *testing.T) {
 
 // Catches a pull request taken from the wrong row, or an empty one sent as a row.
 func TestAStartedPullRequestIsTheDashboardsFirstRow(t *testing.T) {
+	t.Parallel()
 	f := newStartedFixture(t)
 	dir := f.seed(t, "with-pr", 0, browserStart(""))
 	f.seed(t, "without-pr", 1, browserStart(""))
@@ -319,6 +329,7 @@ func TestAStartedPullRequestIsTheDashboardsFirstRow(t *testing.T) {
 
 // Catches a list in scan order, or one whose ties land differently on each poll.
 func TestStartedSessionsAreNewestFirstWithTheSlugBreakingTies(t *testing.T) {
+	t.Parallel()
 	f := newStartedFixture(t)
 	f.seed(t, "oldest", 0, browserStart(""))
 	f.seed(t, "tie-b", 5, browserStart(""))
@@ -336,6 +347,7 @@ func TestStartedSessionsAreNewestFirstWithTheSlugBreakingTies(t *testing.T) {
 
 // Catches a start that never records who asked, or records it short.
 func TestAStartRecordsWhoAskedInItsManifest(t *testing.T) {
+	t.Parallel()
 	f := newStartFixture(t)
 	req := validStart()
 	req.Via, req.Origin = session.StartViaBrowser, originA
@@ -356,6 +368,7 @@ func TestAStartRecordsWhoAskedInItsManifest(t *testing.T) {
 // Catches a manifest written before tags existing being listed with anything
 // but no tag, or a record that always writes the key.
 func TestAnOldManifestWithoutATagListsAsUntagged(t *testing.T) {
+	t.Parallel()
 	f := newStartedFixture(t)
 	dir := f.seed(t, "old-one", 0, browserStart(""))
 	raw, err := os.ReadFile(filepath.Join(dir, sessionpaths.ManifestName))

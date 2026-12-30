@@ -12,6 +12,7 @@ import (
 // fetch, silently breaking earlier sessions' worktrees. The bare clone's
 // remote-tracking-only refspec leaves them alone.
 func TestFetchAfterSessionBranchDoesNotPrune(t *testing.T) {
+	t.Parallel()
 	tmp := t.TempDir()
 
 	// local "origin" with a commit on main and a doomed extra branch
@@ -46,6 +47,7 @@ func TestFetchAfterSessionBranchDoesNotPrune(t *testing.T) {
 }
 
 func TestFetchAdvancesTheBareClonesLocalDefaultBranch(t *testing.T) {
+	t.Parallel()
 	tmp := t.TempDir()
 	origin := filepath.Join(tmp, "origin")
 	gittest.Run(t, "", "init", "-b", "main", origin)
@@ -73,6 +75,7 @@ func TestFetchAdvancesTheBareClonesLocalDefaultBranch(t *testing.T) {
 
 // Resume path: a pruned worktree re-materialises on the existing branch, keeping its commits.
 func TestWorktreeRematerialisesOnExistingBranch(t *testing.T) {
+	t.Parallel()
 	tmp := t.TempDir()
 	origin := filepath.Join(tmp, "origin")
 	gittest.Run(t, "", "init", "-b", "main", origin)

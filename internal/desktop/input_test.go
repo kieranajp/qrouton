@@ -112,6 +112,7 @@ func sizeOf(a *adapterWorkbench, id string) (cols, rows int) {
 // Catches a window that redraws or takes an agent somebody else is using by
 // being opened, resized, reopened, or answering a program's question.
 func TestASecondWindowChangesNeitherSizeNorHolder(t *testing.T) {
+	t.Parallel()
 	typed := filepath.Join(t.TempDir(), "typed")
 	a := newAdapterWorkbench(t, "/bin/sh", "-c", catToMarker, "sh", typed)
 	id := a.conversation(t)
@@ -157,6 +158,7 @@ func TestASecondWindowChangesNeitherSizeNorHolder(t *testing.T) {
 // Catches a window that cannot type because another holds the terminal, and
 // keys lost, doubled or reordered when it changes hands under them.
 func TestTypingTakesTheTerminalInOrder(t *testing.T) {
+	t.Parallel()
 	const keys = 500
 	typed := filepath.Join(t.TempDir(), "typed")
 	a := newAdapterWorkbench(t, "/bin/sh", "-c", "stty -icanon; "+catToMarker, "sh", typed)
@@ -206,6 +208,7 @@ func TestTypingTakesTheTerminalInOrder(t *testing.T) {
 
 // Catches a key run twice because the reply to its write went missing.
 func TestTypingIsNotResentAfterALostReply(t *testing.T) {
+	t.Parallel()
 	typed := filepath.Join(t.TempDir(), "typed")
 	a := newAdapterWorkbench(t, "/bin/sh", "-c", "stty -icanon; "+catToMarker, "sh", typed)
 	id := a.conversation(t)
@@ -250,6 +253,7 @@ func (r *refusingWrites) Write(_ context.Context, req *qroutonv1.WriteRequest, _
 // Catches input that keeps retrying a terminal it cannot hold, and input meant
 // for one daemon typed into the terminal of the same name on the next.
 func TestTypingIsDroppedAfterOneResendOrWithItsMount(t *testing.T) {
+	t.Parallel()
 	driver := &refusingWrites{scriptedDriver: scriptedDriver{acquire: func(int) error { return nil }},
 		writing: make(chan string), answers: make(chan error)}
 	terminals := newTerminals(driver)
@@ -314,6 +318,7 @@ func (l *lateGrants) AcquireControl(_ context.Context, req *qroutonv1.AcquireCon
 // Catches a program's question answered under a later grant, when whoever held
 // the terminal between may have answered it already.
 func TestAReplyNeverCrossesATakeover(t *testing.T) {
+	t.Parallel()
 	const id, life = "window-1", "one"
 	daemon := &lateGrants{refusingWrites: refusingWrites{writing: make(chan string), answers: make(chan error)}, asked: make(chan struct{}), let: make(chan uint64)}
 	terminals := newTerminals(daemon)

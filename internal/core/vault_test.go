@@ -21,6 +21,7 @@ func (offlineEmbedder) Embed(context.Context, []string) ([][]float32, error) {
 }
 
 func TestSessionThoughtsRefusesAFolderWithNoIndexInsideAWiderOne(t *testing.T) {
+	t.Parallel()
 	base := t.TempDir()
 	def, shared := filepath.Join(base, "thoughts"), filepath.Join(base, "thoughts", "shared")
 	if err := os.MkdirAll(filepath.Join(shared, "s1"), 0o755); err != nil {

@@ -353,13 +353,13 @@ func TestPacingLetsAStoppedViewerHoldUpNobody(t *testing.T) {
 // lines to a flood it reads more slowly than the terminal writes.
 func TestPacingKeepsASlowReaderThatNeverAcksOnItsStream(t *testing.T) {
 	t.Parallel()
-	hub, path, _, tab := serveFlood(t, "read go; "+finite(6_000_000))
+	hub, path, _, tab := serveFlood(t, "read go; "+finite(15_000_000))
 	v := openViewer(t, path, false, 0)
 	shell := v.drive(tab)
 	stream := hub.streamFor(v.id)
 	v.mu.Lock()
 	_, err := v.terminals.Write(t.Context(), &qroutonv1.WriteRequest{TerminalId: tab, Lifetime: shell.Lifetime, Generation: shell.Generation, Data: []byte("go\r")})
-	time.Sleep(500 * time.Millisecond)
+	time.Sleep(2 * time.Second)
 	v.mu.Unlock()
 	if err != nil {
 		t.Fatal(err)

@@ -88,6 +88,7 @@ func (f *startFixture) blockCreate(entered chan<- context.Context, release <-cha
 // Catches a start that builds the wrong draft: the name, the branch, the mode,
 // the runner it records or the opening message the agent receives.
 func TestAStartAssemblesTheSpecsDraftOnTheFirstInstalledRunner(t *testing.T) {
+	t.Parallel()
 	f := newStartFixture(t)
 	got, err := f.core.Assembly.Start(t.Context(), validStart())
 	if err != nil {
@@ -130,6 +131,7 @@ func TestAStartAssemblesTheSpecsDraftOnTheFirstInstalledRunner(t *testing.T) {
 // Catches a context file that leaks to group or others, differs from the JSON
 // sent, goes unnamed in the message, or appears when the client sent none.
 func TestAStartWritesItsContextPrivatelyAndNamesItOnlyWhenSent(t *testing.T) {
+	t.Parallel()
 	f := newStartFixture(t)
 	req := validStart()
 	req.Context = []byte(`{"errors": ["boom"]}`)
@@ -175,6 +177,7 @@ func TestAStartWritesItsContextPrivatelyAndNamesItOnlyWhenSent(t *testing.T) {
 // Catches a start that reveals the session, takes the window from the one it
 // showed, or leaves the agent waiting for a page to give it a size.
 func TestAStartBootsTheAgentHiddenAtTheDefaultSize(t *testing.T) {
+	t.Parallel()
 	f := newStartFixture(t)
 	if err := f.core.OpenSession(sessionDir(t, f.root, "octopus"), false); err != nil {
 		t.Fatal(err)
@@ -209,6 +212,7 @@ func TestAStartBootsTheAgentHiddenAtTheDefaultSize(t *testing.T) {
 // resizes the hidden agent and replays what it wrote, and a hidden boot of a
 // running PTY never resizes it.
 func TestTheFirstAttachSizesAHiddenAgentAndReplaysItsOutput(t *testing.T) {
+	t.Parallel()
 	f := newStartFixture(t)
 	got, err := f.core.Assembly.Start(t.Context(), validStart())
 	if err != nil {
@@ -248,6 +252,7 @@ func TestTheFirstAttachSizesAHiddenAgentAndReplaysItsOutput(t *testing.T) {
 // Catches a start on a repository qrouton does not list, which would otherwise
 // reach a clone of whatever the client named.
 func TestAStartOnAnUncachedRepositoryFailsUnknownRepository(t *testing.T) {
+	t.Parallel()
 	f := newStartFixture(t)
 	req := validStart()
 	req.Repo = "acme/web"
@@ -261,6 +266,7 @@ func TestAStartOnAnUncachedRepositoryFailsUnknownRepository(t *testing.T) {
 
 // Catches a start that gives up before five suffixes or keeps rolling past them.
 func TestAStartRollsEntropyFiveTimesBeforeSessionExists(t *testing.T) {
+	t.Parallel()
 	f := newStartFixture(t)
 	suffixes := []string{"aaaa", "bbbb", "cccc", "dddd", "eeee", "ffff"}
 	for _, suffix := range suffixes[:5] {
@@ -290,6 +296,7 @@ func TestAStartRollsEntropyFiveTimesBeforeSessionExists(t *testing.T) {
 // Catches a start that falls back to some other agent, or fails as anything a
 // client cannot tell from a broken request.
 func TestAStartWithNoInstalledRunnerFailsNoRunner(t *testing.T) {
+	t.Parallel()
 	f := newStartFixture(t)
 	f.boot.listed = []assembly.Runner{{ID: "claude", Installed: false}}
 	if _, err := f.core.Assembly.Start(t.Context(), validStart()); !errors.Is(err, launch.ErrNoRunnerInstalled) {
@@ -309,6 +316,7 @@ func TestAStartWithNoInstalledRunnerFailsNoRunner(t *testing.T) {
 
 // Catches a field check that lets through what the request rules refuse.
 func TestAStartRefusesEachBadField(t *testing.T) {
+	t.Parallel()
 	f := newStartFixture(t)
 	for name, edit := range map[string]func(*StartRequest){
 		"repo without org":      func(r *StartRequest) { r.Repo = "api" },
@@ -343,6 +351,7 @@ func TestAStartRefusesEachBadField(t *testing.T) {
 
 // Catches a chosen branch that is ignored, or that moves the slug or the name.
 func TestAStartCutsTheSessionOnTheBranchTheClientChose(t *testing.T) {
+	t.Parallel()
 	f := newStartFixture(t)
 	req := validStart()
 	req.Branch = "feat/tidy-foo"
@@ -369,6 +378,7 @@ func TestAStartCutsTheSessionOnTheBranchTheClientChose(t *testing.T) {
 
 // Catches a branch check looser than git's own rules.
 func TestAStartRefusesEachInvalidBranch(t *testing.T) {
+	t.Parallel()
 	f := newStartFixture(t)
 	for name, branch := range map[string]string{
 		"double dot":     "feat/a..b",
@@ -416,6 +426,7 @@ func TestAStartRefusesEachInvalidBranch(t *testing.T) {
 // Catches a start that reuses a branch it did not make, or leaves a directory
 // after refusing one.
 func TestAStartRefusesABranchTheRepositoryAlreadyHas(t *testing.T) {
+	t.Parallel()
 	f := newStartFixture(t)
 	origin := f.core.Repositories.repos[0].SSHURL
 	gittest.Run(t, origin, "branch", "feat/remote-one")
@@ -440,6 +451,7 @@ func TestAStartRefusesABranchTheRepositoryAlreadyHas(t *testing.T) {
 
 // Catches a start that changes behaviour when no branch is sent.
 func TestAStartWithAnEmptyBranchKeepsTheGeneratedOne(t *testing.T) {
+	t.Parallel()
 	f := newStartFixture(t)
 	req := validStart()
 	req.Branch = ""
@@ -452,6 +464,7 @@ func TestAStartWithAnEmptyBranchKeepsTheGeneratedOne(t *testing.T) {
 // Catches a custom name that is dropped, or that moves the slug, the branch or
 // the opening message.
 func TestAStartNamesTheSessionWhatTheClientChoseAndNothingElse(t *testing.T) {
+	t.Parallel()
 	f := newStartFixture(t)
 	req := validStart()
 	req.Name = "  Tidy the foo package \n"
@@ -479,6 +492,7 @@ func TestAStartNamesTheSessionWhatTheClientChoseAndNothingElse(t *testing.T) {
 // Catches a blank name that replaces the generated one, and a name with no
 // letters that the draft check refuses.
 func TestAStartWithABlankNameKeepsTheGeneratedOneAndAnyNameIsAccepted(t *testing.T) {
+	t.Parallel()
 	f := newStartFixture(t)
 	for _, name := range []string{"", " \t "} {
 		req := validStart()
@@ -498,6 +512,7 @@ func TestAStartWithABlankNameKeepsTheGeneratedOneAndAnyNameIsAccepted(t *testing
 
 // Catches a name check looser than the other text fields'.
 func TestAStartRefusesEachInvalidName(t *testing.T) {
+	t.Parallel()
 	f := newStartFixture(t)
 	for name, value := range map[string]string{
 		"control char":   "a\x01b",
@@ -526,6 +541,7 @@ func TestAStartRefusesEachInvalidName(t *testing.T) {
 // Catches a runaway caller filling the machine with clones: one start runs, four
 // wait, the next is refused at once, and a waiter whose caller leaves frees its place.
 func TestStartsRunOneAtATimeWithFourWaiting(t *testing.T) {
+	t.Parallel()
 	f := newStartFixture(t)
 	entered := make(chan context.Context, 8)
 	release := make(chan struct{})
@@ -579,6 +595,7 @@ func TestStartsRunOneAtATimeWithFourWaiting(t *testing.T) {
 // Catches a start that dies with its caller and leaves half a session: once
 // running, it runs on the core's context.
 func TestACallerThatLeavesMidCreateDoesNotCancelIt(t *testing.T) {
+	t.Parallel()
 	f := newStartFixture(t)
 	entered := make(chan context.Context, 1)
 	release := make(chan struct{})
@@ -647,6 +664,7 @@ func TestShutdownDuringAStartCancelsItAndBootsNothing(t *testing.T) {
 // Catches a mode default in config that drifts from the session mode it names:
 // config sits below session in the import graph, so the two cannot share it.
 func TestAConfigWithoutBrowserStartIsOffOnPort7477InRPIMode(t *testing.T) {
+	t.Parallel()
 	var cfg config.Config
 	if cfg.BrowserStart.Enabled() || cfg.BrowserStart.EffectivePort() != 7477 {
 		t.Fatalf("empty browserStart = enabled %v port %d", cfg.BrowserStart.Enabled(), cfg.BrowserStart.EffectivePort())
@@ -659,6 +677,7 @@ func TestAConfigWithoutBrowserStartIsOffOnPort7477InRPIMode(t *testing.T) {
 // Catches a Shutdown that stops every session while a start is still booting
 // one, which leaves that agent running after the core has gone.
 func TestShutdownWaitsForABootingStartAndStopsItsAgent(t *testing.T) {
+	t.Parallel()
 	f := newStartFixture(t)
 	booting := make(chan struct{})
 	release := make(chan struct{})
@@ -695,6 +714,7 @@ func TestShutdownWaitsForABootingStartAndStopsItsAgent(t *testing.T) {
 // Catches a long last path segment that names a session directory past the
 // filesystem's 255-byte limit, which would fail as an unknown error.
 func TestALongLastSegmentStillStarts(t *testing.T) {
+	t.Parallel()
 	f := newStartFixture(t)
 	req := validStart()
 	req.Path = "internal/" + strings.Repeat("x", 300)
@@ -710,6 +730,7 @@ func TestALongLastSegmentStillStarts(t *testing.T) {
 // Catches a caller that left before its turn still being let in when the turn
 // and its cancellation are ready together.
 func TestACallerThatLeftBeforeItsTurnIsNeverAdmitted(t *testing.T) {
+	t.Parallel()
 	f := newStartFixture(t)
 	gone, cancel := context.WithCancel(t.Context())
 	cancel()
@@ -729,6 +750,7 @@ func TestACallerThatLeftBeforeItsTurnIsNeverAdmitted(t *testing.T) {
 // Catches a context file that grows past what the size limit admitted: indenting
 // deeply nested JSON writes quadratically more than was sent.
 func TestADeeplyNestedContextIsWrittenNoLargerThanSent(t *testing.T) {
+	t.Parallel()
 	f := newStartFixture(t)
 	req := validStart()
 	req.Context = []byte(strings.Repeat("[", 1000) + "1" + strings.Repeat("]", 1000))
@@ -748,6 +770,7 @@ func TestADeeplyNestedContextIsWrittenNoLargerThanSent(t *testing.T) {
 // Catches a session that becomes resumable before its context is on disk, which
 // a failed write or a shutdown would leave pointing at a missing file.
 func TestAStartsContextIsOnDiskBeforeItsManifest(t *testing.T) {
+	t.Parallel()
 	f := newStartFixture(t)
 	var atPublish error
 	f.core.Assembly.create = func(ctx context.Context, cfg *config.Config, req session.CreateRequest, progress session.ProgressFunc) (string, error) {
@@ -778,6 +801,7 @@ func rollFrom(suffixes ...string) func() string {
 // Catches a start that rolls the suffix of a removed session and inherits its
 // branch, its commits and its context file, though it sent none.
 func TestAStartNeverInheritsWhatARemovedSessionLeft(t *testing.T) {
+	t.Parallel()
 	f := newStartFixture(t)
 	origin := f.core.Repositories.repos[0].SSHURL
 	f.core.Assembly.entropy = rollFrom("aaaa")
@@ -820,6 +844,7 @@ func TestAStartNeverInheritsWhatARemovedSessionLeft(t *testing.T) {
 // Catches a generated branch that is reused because it reached the remote after
 // the mirror's last fetch, where no roll could see it.
 func TestAStartRefusesAGeneratedBranchTheRemoteAlreadyHas(t *testing.T) {
+	t.Parallel()
 	f := newStartFixture(t)
 	gittest.Run(t, f.core.Repositories.repos[0].SSHURL, "branch", "chore/cleanup-foo-aaaa")
 	f.core.Assembly.entropy = rollFrom("aaaa")
@@ -836,6 +861,7 @@ const foodsTag = "web-python:http:public:GET /v1/foods/{id}"
 // Catches a tag rule that lets through what could inject into a log or the
 // manifest, or one that refuses what a building id needs.
 func TestAStartTagIsAtMost512BytesOfUTF8WithNoControlCharacters(t *testing.T) {
+	t.Parallel()
 	f := newStartFixture(t)
 	refused := map[string]string{
 		"513 bytes":          strings.Repeat("a", 513),
@@ -876,6 +902,7 @@ func TestAStartTagIsAtMost512BytesOfUTF8WithNoControlCharacters(t *testing.T) {
 // Catches a tag dropped between the request and the manifest, or changed on the
 // way, and an untagged start coming back with anything.
 func TestAStartStoresItsTagAsSentAndListsItBack(t *testing.T) {
+	t.Parallel()
 	f := newStartFixture(t)
 	for _, tag := range []string{foodsTag, ""} {
 		req := validStart()
@@ -900,6 +927,7 @@ func TestAStartStoresItsTagAsSentAndListsItBack(t *testing.T) {
 
 // Catches the tag reaching the agent: it is the client's label, not part of the task.
 func TestAStartsOpeningPromptNeverMentionsItsTag(t *testing.T) {
+	t.Parallel()
 	req := validStart()
 	req.Tag = foodsTag
 	plan, err := newStartFixture(t).core.Assembly.planStart(req)

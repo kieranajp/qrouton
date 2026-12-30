@@ -59,6 +59,7 @@ func refs(names ...string) []RepoRef {
 // The point of the whole change: a repository the session read is worked in, on
 // the session branch, without a second clone.
 func TestUpgradeReposMovesAReferenceCheckoutOntoTheSessionBranch(t *testing.T) {
+	t.Parallel()
 	cfg, dir, origins := referenceSession(t, "docs")
 	m, err := Load(dir)
 	if err != nil {
@@ -105,6 +106,7 @@ func TestUpgradeReposMovesAReferenceCheckoutOntoTheSessionBranch(t *testing.T) {
 // manifest; taking it up must cut the session branch from the same base, not
 // the repository's default branch.
 func TestUpgradeReposCutsFromTheRecordedBaseBranch(t *testing.T) {
+	t.Parallel()
 	root := filepath.Join(t.TempDir(), "sessions")
 	if err := os.MkdirAll(root, 0o755); err != nil {
 		t.Fatal(err)
@@ -144,6 +146,7 @@ func TestUpgradeReposCutsFromTheRecordedBaseBranch(t *testing.T) {
 
 // The mirror is shared and expensive. A take-up fetches it and nothing more.
 func TestUpgradeReposReusesTheExistingMirror(t *testing.T) {
+	t.Parallel()
 	cfg, dir, _ := referenceSession(t, "shared")
 	m, err := Load(dir)
 	if err != nil {
@@ -170,6 +173,7 @@ func TestUpgradeReposReusesTheExistingMirror(t *testing.T) {
 // does not track has no copy anywhere else. A switch in place keeps all of it
 // where replacing the worktree would not.
 func TestUpgradeReposKeepsWhatGitDoesNotTrack(t *testing.T) {
+	t.Parallel()
 	cfg, dir, _ := referenceSession(t, "built")
 	m, err := Load(dir)
 	if err != nil {
@@ -204,6 +208,7 @@ func TestUpgradeReposKeepsWhatGitDoesNotTrack(t *testing.T) {
 }
 
 func TestUpgradeReposRefusesACheckoutThatHasMovedOffItsPin(t *testing.T) {
+	t.Parallel()
 	cfg, dir, _ := referenceSession(t, "moved")
 	m, err := Load(dir)
 	if err != nil {
@@ -230,6 +235,7 @@ func TestUpgradeReposRefusesACheckoutThatHasMovedOffItsPin(t *testing.T) {
 // An editing checkout carries the session's own work, so the picker may not
 // re-role it; a repository the session does not hold cannot be re-roled either.
 func TestUpgradeReposRefusesAnythingButAReferenceRepoItHolds(t *testing.T) {
+	t.Parallel()
 	root := filepath.Join(t.TempDir(), "sessions")
 	if err := os.MkdirAll(root, 0o755); err != nil {
 		t.Fatal(err)
@@ -260,6 +266,7 @@ func TestUpgradeReposRefusesAnythingButAReferenceRepoItHolds(t *testing.T) {
 // One refusal must not leave half the batch switched and the manifest describing
 // neither state, so every ref is checked before any checkout is touched.
 func TestUpgradeReposTouchesNothingWhenOneOfTheBatchIsRefused(t *testing.T) {
+	t.Parallel()
 	cfg, dir, _ := referenceSession(t, "alpha", "bravo")
 	m, err := Load(dir)
 	if err != nil {
@@ -282,6 +289,7 @@ func TestUpgradeReposTouchesNothingWhenOneOfTheBatchIsRefused(t *testing.T) {
 // and the entry still saying reference — off its pin, which is what the refusal
 // above tests for. Retrying has to finish it rather than blame the user.
 func TestUpgradeReposCompletesATakeUpWhoseWriteNeverLanded(t *testing.T) {
+	t.Parallel()
 	cfg, dir, origins := referenceSession(t, "again")
 	m, err := Load(dir)
 	if err != nil {
@@ -309,6 +317,7 @@ func TestUpgradeReposCompletesATakeUpWhoseWriteNeverLanded(t *testing.T) {
 
 // A pruned checkout has nothing to keep, so it is materialised on the branch.
 func TestUpgradeReposMaterialisesAPrunedCheckoutStraightOntoTheBranch(t *testing.T) {
+	t.Parallel()
 	cfg, dir, _ := referenceSession(t, "pruned")
 	m, err := Load(dir)
 	if err != nil {
@@ -330,6 +339,7 @@ func TestUpgradeReposMaterialisesAPrunedCheckoutStraightOntoTheBranch(t *testing
 // is the branch. Nothing draws them yet, and an overlay that grows a progress rail
 // must not have to special-case one of the two ways a repo becomes editable.
 func TestUpgradeReposReportsItsFetchAndItsWorktree(t *testing.T) {
+	t.Parallel()
 	cfg, dir, _ := referenceSession(t, "watched")
 	m, err := Load(dir)
 	if err != nil {
@@ -369,6 +379,7 @@ func TestUpgradeReposReportsItsFetchAndItsWorktree(t *testing.T) {
 // The safety this rests on: git will not move a checkout over work in it. What
 // the user reads is a sentence, not the paragraph git names every file in.
 func TestUpgradeReposRefusesToOverwriteUncommittedWork(t *testing.T) {
+	t.Parallel()
 	cfg, dir, origins := referenceSession(t, "edited")
 	m, err := Load(dir)
 	if err != nil {
@@ -405,6 +416,7 @@ func TestUpgradeReposRefusesToOverwriteUncommittedWork(t *testing.T) {
 // A change git can keep is kept: the switch carries it onto the session branch,
 // where it can be committed, rather than refusing work nothing threatens.
 func TestUpgradeReposCarriesWorkGitCanKeep(t *testing.T) {
+	t.Parallel()
 	cfg, dir, _ := referenceSession(t, "carried")
 	m, err := Load(dir)
 	if err != nil {

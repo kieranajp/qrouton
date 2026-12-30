@@ -68,6 +68,7 @@ func (w *updateWatch) after(t *testing.T, wait time.Duration, asked int32, why s
 
 // Catches a request for every window that opens.
 func TestUpdatesShareOneRequestBetweenClients(t *testing.T) {
+	t.Parallel()
 	watchUpdates(t, "1.7.0", func(t *testing.T, w *updateWatch) {
 		w.after(t, 24*time.Hour, 0, "nobody has arrived")
 		w.Arrived()
@@ -89,6 +90,7 @@ func TestUpdatesShareOneRequestBetweenClients(t *testing.T) {
 
 // Catches a headless or Wails-only daemon contacting GitHub.
 func TestUpdatesNeverAskForAClientThatShowsNone(t *testing.T) {
+	t.Parallel()
 	watchUpdates(t, "1.7.0", func(t *testing.T, w *updateWatch) {
 		w.wanted.Store(false)
 		w.Arrived()
@@ -98,6 +100,7 @@ func TestUpdatesNeverAskForAClientThatShowsNone(t *testing.T) {
 
 // Catches a daemon that goes on checking with nobody to tell, or never starts again.
 func TestUpdatesStopWhenTheLastClientLeaves(t *testing.T) {
+	t.Parallel()
 	watchUpdates(t, "1.7.0", func(t *testing.T, w *updateWatch) {
 		w.Arrived()
 		w.after(t, time.Minute, 1, "the first client arrived")
@@ -112,6 +115,7 @@ func TestUpdatesStopWhenTheLastClientLeaves(t *testing.T) {
 
 // Catches a source build being told that every release is newer.
 func TestUpdatesNeverCheckABuildWithoutAVersion(t *testing.T) {
+	t.Parallel()
 	watchUpdates(t, "", func(t *testing.T, w *updateWatch) {
 		w.Arrived()
 		w.after(t, 24*time.Hour, 0, "a development build has no version to compare")
@@ -120,6 +124,7 @@ func TestUpdatesNeverCheckABuildWithoutAVersion(t *testing.T) {
 
 // Catches a lost network hiding a release, or ending the checks.
 func TestUpdatesKeepTheLastStateWhenACheckFails(t *testing.T) {
+	t.Parallel()
 	watchUpdates(t, "1.7.0", func(t *testing.T, w *updateWatch) {
 		w.Arrived()
 		w.after(t, time.Minute, 1, "the first client arrived")

@@ -5,9 +5,14 @@
 package gittest
 
 import (
+	"encoding/json"
+	"io/fs"
+	"os"
 	"os/exec"
 	"path/filepath"
+	"sort"
 	"strings"
+	"sync"
 	"testing"
 )
 
@@ -20,6 +25,20 @@ var identity = []string{
 	"-c", "user.email=test@qrouton.invalid",
 	"-c", "commit.gpgsign=false",
 }
+
+type templateEntry struct {
+	rel    string
+	isDir  bool
+	isLink bool
+	link   string
+	mode   fs.FileMode
+	data   []byte
+}
+
+var (
+	templateMu sync.Mutex
+	templates  = map[string][]templateEntry{}
+)
 
 func Run(t *testing.T, dir string, args ...string) {
 	t.Helper()
@@ -74,6 +93,123 @@ func AsFileURL() Option {
 	return func(o *options) { o.fileURL = true }
 }
 
+type templateSpec struct {
+	Kind        string
+	Message     string
+	Branch      string
+	BranchLines []string
+	Files       []templateFile
+}
+
+type templateFile struct {
+	Name  string
+	Lines []string
+}
+
+func templateEntries(t *testing.T, kind string, o options, build func(dir string)) []templateEntry {
+	t.Helper()
+	names := make([]string, 0, len(o.files))
+	for name := range o.files {
+		names = append(names, name)
+	}
+	sort.Strings(names)
+	files := make([]templateFile, len(names))
+	for i, name := range names {
+		files[i] = templateFile{Name: name, Lines: o.files[name]}
+	}
+	raw, err := json.Marshal(templateSpec{
+		Kind:        kind,
+		Message:     o.message,
+		Branch:      o.branch,
+		BranchLines: o.branchLines,
+		Files:       files,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	key := string(raw)
+
+	templateMu.Lock()
+	defer templateMu.Unlock()
+	if entries, ok := templates[key]; ok {
+		return entries
+	}
+	root, err := os.MkdirTemp("", "qrouton-gittest-*")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer os.RemoveAll(root)
+	dir := filepath.Join(root, "repo")
+	build(dir)
+	entries, err := snapshotTree(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	templates[key] = entries
+	return entries
+}
+
+func snapshotTree(src string) ([]templateEntry, error) {
+	var entries []templateEntry
+	err := filepath.WalkDir(src, func(path string, d fs.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		rel, err := filepath.Rel(src, path)
+		if err != nil {
+			return err
+		}
+		if d.IsDir() {
+			entries = append(entries, templateEntry{rel: rel, isDir: true})
+			return nil
+		}
+		if d.Type()&os.ModeSymlink != 0 {
+			link, err := os.Readlink(path)
+			if err != nil {
+				return err
+			}
+			entries = append(entries, templateEntry{rel: rel, isLink: true, link: link})
+			return nil
+		}
+		info, err := d.Info()
+		if err != nil {
+			return err
+		}
+		data, err := os.ReadFile(path)
+		if err != nil {
+			return err
+		}
+		mode := fs.FileMode(0o644)
+		if info.Mode()&0o111 != 0 {
+			mode = 0o755
+		}
+		entries = append(entries, templateEntry{rel: rel, mode: mode, data: data})
+		return nil
+	})
+	return entries, err
+}
+
+func writeTemplate(entries []templateEntry, dst string) error {
+	for _, e := range entries {
+		target := filepath.Join(dst, e.rel)
+		switch {
+		case e.isDir:
+			if err := os.MkdirAll(target, 0o755); err != nil {
+				return err
+			}
+		case e.isLink:
+			if err := os.Symlink(e.link, target); err != nil {
+				return err
+			}
+		default:
+			if err := os.WriteFile(target, e.data, e.mode); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
+}
+
 // Origin is a repository a session can mirror from: one commit on main, in a
 // directory of its own under the test's temporary root. With no options the
 // commit is empty, which is all a test needs to clone and branch.
@@ -83,23 +219,28 @@ func Origin(t *testing.T, name string, opts ...Option) string {
 	for _, apply := range opts {
 		apply(&o)
 	}
-	dir := filepath.Join(t.TempDir(), name)
-	Run(t, "", "init", "-b", "main", dir)
-	if len(o.files) == 0 {
-		Run(t, dir, "commit", "--allow-empty", "-m", o.message)
-	} else {
-		for file, lines := range o.files {
-			WriteFile(t, dir, file, lines...)
+	entries := templateEntries(t, "origin", o, func(dir string) {
+		Run(t, "", "init", "-b", "main", dir)
+		if len(o.files) == 0 {
+			Run(t, dir, "commit", "--allow-empty", "-m", o.message)
+		} else {
+			for file, lines := range o.files {
+				WriteFile(t, dir, file, lines...)
+			}
+			Run(t, dir, "add", ".")
+			Run(t, dir, "commit", "-m", o.message)
 		}
-		Run(t, dir, "add", ".")
-		Run(t, dir, "commit", "-m", o.message)
-	}
-	if o.branch != "" {
-		Run(t, dir, "checkout", "-b", o.branch)
-		WriteFile(t, dir, "on-"+o.branch, o.branchLines...)
-		Run(t, dir, "add", ".")
-		Run(t, dir, "commit", "-m", "branch "+o.branch)
-		Run(t, dir, "checkout", "main")
+		if o.branch != "" {
+			Run(t, dir, "checkout", "-b", o.branch)
+			WriteFile(t, dir, "on-"+o.branch, o.branchLines...)
+			Run(t, dir, "add", ".")
+			Run(t, dir, "commit", "-m", "branch "+o.branch)
+			Run(t, dir, "checkout", "main")
+		}
+	})
+	dir := filepath.Join(t.TempDir(), name)
+	if err := writeTemplate(entries, dir); err != nil {
+		t.Fatal(err)
 	}
 	if o.fileURL {
 		return "file://" + dir
@@ -117,16 +258,24 @@ func Worktree(t *testing.T, path string, opts ...Option) string {
 	for _, apply := range opts {
 		apply(&o)
 	}
+	entries := templateEntries(t, "worktree", o, func(dir string) {
+		if err := mkdirAll(dir); err != nil {
+			t.Fatal(err)
+		}
+		Run(t, "", "init", "-b", "main", dir)
+		for file, lines := range o.files {
+			WriteFile(t, dir, file, lines...)
+		}
+		Run(t, dir, "add", ".")
+		Run(t, dir, "commit", "-m", o.message)
+		Run(t, dir, "update-ref", "refs/remotes/origin/main", "HEAD")
+	})
 	if err := mkdirAll(path); err != nil {
 		t.Fatal(err)
 	}
-	Run(t, "", "init", "-b", "main", path)
-	for file, lines := range o.files {
-		WriteFile(t, path, file, lines...)
+	if err := writeTemplate(entries, path); err != nil {
+		t.Fatal(err)
 	}
-	Run(t, path, "add", ".")
-	Run(t, path, "commit", "-m", o.message)
-	Run(t, path, "update-ref", "refs/remotes/origin/main", "HEAD")
 	return path
 }
 

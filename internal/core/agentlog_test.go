@@ -26,6 +26,7 @@ func readAgentLog(t *testing.T, root string) string {
 // A supervisor that ended on its own terms has nothing to explain, and a log
 // carrying the whole conversation after every clean exit is one nobody reads.
 func TestACleanAgentExitIsOneLineWithNoOutput(t *testing.T) {
+	t.Parallel()
 	root := sessionRoot(t)
 	RecordAgentExit(root, providerClaude, 0, "the conversation")
 
@@ -44,6 +45,7 @@ func TestACleanAgentExitIsOneLineWithNoOutput(t *testing.T) {
 // The tail is the only account of why an agent went away, so it is written as a
 // person reads it rather than as the terminal painted it.
 func TestAFailedAgentExitKeepsTheTailWithoutItsEscapes(t *testing.T) {
+	t.Parallel()
 	root := sessionRoot(t)
 	tail := NewRing(WindowScrollback)
 	tail.Write([]byte("\x1b[31mpanic: nothing\x1b[0m\r\nstack\r\n"))
@@ -65,6 +67,7 @@ func TestAFailedAgentExitKeepsTheTailWithoutItsEscapes(t *testing.T) {
 // Two files per session at most: a supervisor dying over and over must not grow
 // a log until the session's directory is the problem.
 func TestAnOversizeAgentLogIsRotatedRatherThanGrown(t *testing.T) {
+	t.Parallel()
 	root := sessionRoot(t)
 	path := sessionpaths.AgentLog(root)
 	if err := os.WriteFile(path, []byte(strings.Repeat("x", logLimit)), 0o600); err != nil {
@@ -89,6 +92,7 @@ func TestAnOversizeAgentLogIsRotatedRatherThanGrown(t *testing.T) {
 // Cleanup removes a session without waiting for its pump. A directory put back
 // by a late log holds a slug that can never be assembled again.
 func TestAnExitRecordedAfterTheSessionIsGoneRebuildsNothing(t *testing.T) {
+	t.Parallel()
 	removed := filepath.Join(t.TempDir(), "octopus")
 
 	RecordAgentExit(removed, providerCodex, 3, "boom")
@@ -100,6 +104,7 @@ func TestAnExitRecordedAfterTheSessionIsGoneRebuildsNothing(t *testing.T) {
 
 // Catches an exit logged through a linked private folder, out of the session.
 func TestAnExitIsNotRecordedThroughALink(t *testing.T) {
+	t.Parallel()
 	root, outside := t.TempDir(), t.TempDir()
 	if err := os.Symlink(outside, sessionpaths.Dir(root)); err != nil {
 		t.Fatal(err)

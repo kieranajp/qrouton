@@ -59,6 +59,7 @@ func hosted(t *testing.T) (*adapterWorkbench, *api.InProcess) {
 // Catches a window frozen on a daemon that has died: it must reach the next
 // one, on a page that no longer shows the old one's sessions and terminals.
 func TestAWindowMovesToTheNextDaemon(t *testing.T) {
+	t.Parallel()
 	first, dying := hosted(t)
 	second, _ := hosted(t)
 	for _, a := range []*adapterWorkbench{first, second} {
@@ -113,6 +114,7 @@ var daemonGone = status.Error(codes.Unavailable, "connection refused")
 // Catches a daemon that crashes as it boots being started for ever, the user
 // never hearing why, and a window that then ignores the daemon they start.
 func TestAWindowStopsStartingADaemonThatKeepsCrashing(t *testing.T) {
+	t.Parallel()
 	for name, tc := range map[string]struct {
 		start func(int) (string, error)
 		says  string
@@ -155,6 +157,7 @@ func TestAWindowStopsStartingADaemonThatKeepsCrashing(t *testing.T) {
 // Catches a window undoing the user's stop, whether it had been attached for a
 // second or an hour, saying so more than once, or ignoring the next daemon.
 func TestAStoppedDaemonStaysStopped(t *testing.T) {
+	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
 		var alerts []string
 		reviver := &scriptedReviver{start: func(int) (string, error) { return "/s/unwanted.sock", nil }}
@@ -187,6 +190,7 @@ func TestAStoppedDaemonStaysStopped(t *testing.T) {
 
 // Catches a window between streams at the stop, which the launcher tells instead.
 func TestAStoppedDaemonStaysStoppedForAWindowBetweenStreams(t *testing.T) {
+	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
 		var alerts []string
 		reviver := &scriptedReviver{start: func(int) (string, error) { return "", api.ErrWorkbenchStopped }}
@@ -203,6 +207,7 @@ func TestAStoppedDaemonStaysStoppedForAWindowBetweenStreams(t *testing.T) {
 
 // Catches a daemon that goes before its window has heard why.
 func TestAStoppedDaemonStaysStoppedForAnAttachedWindow(t *testing.T) {
+	t.Parallel()
 	first, stopping := hosted(t)
 	second, _ := hosted(t)
 	r := newFakeRenderer()
@@ -237,6 +242,7 @@ func TestAStoppedDaemonStaysStoppedForAnAttachedWindow(t *testing.T) {
 // Catches a window that starts daemons when it only lost its stream, or hammers
 // one it cannot speak to without saying so.
 func TestAWindowStartsNothingWhileADaemonServes(t *testing.T) {
+	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
 		var alerts []string
 		reviver := &scriptedReviver{serving: "/s/live.sock"}
@@ -264,6 +270,7 @@ func TestAWindowStartsNothingWhileADaemonServes(t *testing.T) {
 // Catches the window left behind waiting out the grace period before a launch
 // on the host reaches it.
 func TestANormalQuitHandsTheHostToTheNextWindow(t *testing.T) {
+	t.Parallel()
 	a, _ := hosted(t)
 	window := func() *workbenchClient {
 		r := newFakeRenderer()
@@ -285,6 +292,7 @@ func TestANormalQuitHandsTheHostToTheNextWindow(t *testing.T) {
 // Catches a window opened without a terminal that never passes on what the
 // daemon had to say to the launch.
 func TestNoticesReachTheWindow(t *testing.T) {
+	t.Parallel()
 	r := newFakeRenderer()
 	opts, _ := testOptions(t)
 	opts.Notices = []string{"older build", "new root waits"}

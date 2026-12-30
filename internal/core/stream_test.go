@@ -14,6 +14,7 @@ import (
 // Catches a replay and the live output after it overlapping or leaving a gap
 // when pages attach while the stream is being published to.
 func TestAttachDuringAFloodReplaysUpToExactlyWhereLiveOutputResumes(t *testing.T) {
+	t.Parallel()
 	const ringLimit = 4096
 	stream := newOutputStream(ringLimit)
 	var live []Output
@@ -115,6 +116,7 @@ func (l *outputLog) snapshot() []Output {
 // Catches either terminal kind delivering a replay that overlaps or misses the
 // live output a real flooding child goes on to produce.
 func TestAttachToAFloodingTerminalOfEitherKindContinuesWithoutGapOrDuplicate(t *testing.T) {
+	t.Parallel()
 	flood := []string{"/bin/sh", "-c", "head -c 1500000 /dev/zero | tr '\\0' x; printf END; exec cat"}
 	for name, open := range map[string]func(t *testing.T) flooded{
 		"conversation": func(t *testing.T) flooded {
@@ -229,6 +231,7 @@ func TestAttachToAFloodingTerminalOfEitherKindContinuesWithoutGapOrDuplicate(t *
 // Catches a resume from bytes a tab has dropped, or from beyond what it has
 // written, being served as though it continued the page's stream.
 func TestAttachFromAnOffsetTheTabNoLongerHoldsReplaysItsWholeRingWithReset(t *testing.T) {
+	t.Parallel()
 	w, _ := testWindows(t)
 	id, err := w.openAgentWindow(w.shown(), workbench.WindowOptions{
 		Kind: workbench.KindTerminal, Label: "flood", Cwd: t.TempDir(),
@@ -264,6 +267,7 @@ func TestAttachFromAnOffsetTheTabNoLongerHoldsReplaysItsWholeRingWithReset(t *te
 // Catches an attach that only wants the replay resizing the PTY to whatever the
 // page last guessed, or starting a process nobody has sized.
 func TestAttachWithoutASizeLeavesThePTYAsItWas(t *testing.T) {
+	t.Parallel()
 	sized := &Size{Cols: 80, Rows: 24}
 	t.Run("conversation", func(t *testing.T) {
 		term, state := testTerm(t, func(string, any) {}, t.TempDir(), []string{"/bin/cat"}, os.Environ())
@@ -321,6 +325,7 @@ func TestAttachWithoutASizeLeavesThePTYAsItWas(t *testing.T) {
 // Catches a reloaded page drawing a blank conversation because a second attach
 // delivered nothing the agent had already said.
 func TestASecondAttachOnALiveConversationReplaysItsEarlierOutput(t *testing.T) {
+	t.Parallel()
 	rec := &recorder{}
 	term, state := testTerm(t, rec.emit, t.TempDir(),
 		[]string{"/bin/sh", "-c", "printf 'said earlier\\n'; exec cat"}, os.Environ())
@@ -358,6 +363,7 @@ func TestASecondAttachOnALiveConversationReplaysItsEarlierOutput(t *testing.T) {
 // Catches a reloaded page finding a dead conversation still marked running,
 // which it would wait on for output that never comes.
 func TestAReplayOfAFinishedConversationCarriesItsExitCode(t *testing.T) {
+	t.Parallel()
 	rec := &recorder{}
 	term, state := testTerm(t, rec.emit, t.TempDir(),
 		[]string{"/bin/sh", "-c", "printf 'going\\n'; exit 3"}, os.Environ())
@@ -378,6 +384,7 @@ func TestAReplayOfAFinishedConversationCarriesItsExitCode(t *testing.T) {
 // either kind of terminal, one that hides the exit held behind it, and a read
 // of a terminal that has closed.
 func TestPacingCatchesUpToWhereLiveOutputResumes(t *testing.T) {
+	t.Parallel()
 	argv := []string{"/bin/sh", "-c", "head -c 300000 /dev/zero | tr '\\0' x; printf END; exit 3"}
 	ended := func(t *testing.T, catchUp func(Fill) error) {
 		t.Helper()
@@ -435,6 +442,7 @@ func TestPacingCatchesUpToWhereLiveOutputResumes(t *testing.T) {
 }
 
 func TestCatchUpRestoresModesAtTheGapBeforeLaterChanges(t *testing.T) {
+	t.Parallel()
 	const on, off = "\x1b[?2004h", "\x1b[?2004l"
 	s := newOutputStream(4 + len(off))
 	for i, want := range []string{on, ""} {
@@ -457,6 +465,7 @@ func TestCatchUpRestoresModesAtTheGapBeforeLaterChanges(t *testing.T) {
 }
 
 func TestCatchUpIncludesModesWhoseEscapeWasEvicted(t *testing.T) {
+	t.Parallel()
 	s := newOutputStream(4)
 	for _, tc := range []struct{ change, want string }{{"\x1b[?2004h", "\x1b[?2004h"}, {"\x1b[?2004l", ""}} {
 		s.publish([]byte(tc.change), func(Output) {})

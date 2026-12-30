@@ -28,6 +28,7 @@ import (
 // Neither domain type is emittable as written: an error marshals to {} and an
 // untagged field reaches the page under its Go name.
 func TestTheRefreshAndProgressEventsRenderEveryFieldAndTheirErrors(t *testing.T) {
+	t.Parallel()
 	for _, typ := range []reflect.Type{reflect.TypeFor[RefreshEvent](), reflect.TypeFor[ProgressEvent]()} {
 		for i := range typ.NumField() {
 			if typ.Field(i).Tag.Get("json") == "" {
@@ -67,6 +68,7 @@ func TestTheRefreshAndProgressEventsRenderEveryFieldAndTheirErrors(t *testing.T)
 }
 
 func TestRunnersOffersOnlyTheAgentsWithAResolvedPath(t *testing.T) {
+	t.Parallel()
 	a := &Assembly{runners: func() ([]assembly.Runner, error) {
 		return []assembly.Runner{
 			{ID: "claude", Label: "Claude Code", Installed: true},
@@ -88,6 +90,7 @@ func TestRunnersOffersOnlyTheAgentsWithAResolvedPath(t *testing.T) {
 // A repository the page names that the live list no longer holds is dropped, so
 // a draft whose only editing repo has gone is refused rather than assembled.
 func TestADraftDropsRepositoriesTheListNoLongerHolds(t *testing.T) {
+	t.Parallel()
 	repos := &Repositories{cfg: &config.Config{}, errs: map[string]error{},
 		repos: []github.Repo{{Org: "acme", Name: "api", DefaultBranch: "main"}}}
 	a := &Assembly{cfg: &config.Config{}, repos: repos}
@@ -111,6 +114,7 @@ func TestADraftDropsRepositoriesTheListNoLongerHolds(t *testing.T) {
 }
 
 func TestPreviewAndPrefixesReachThePageThroughTheBinding(t *testing.T) {
+	t.Parallel()
 	a := &Assembly{cfg: &config.Config{}, repos: &Repositories{cfg: &config.Config{}, errs: map[string]error{}}}
 	if got := a.Preview(&qroutonv1.DraftInput{Name: "API Cleanup!", Entropy: "4f3a", Prefix: "fix"}); got != "fix/api-cleanup-4f3a" {
 		t.Fatalf("preview = %q", got)
@@ -125,6 +129,7 @@ func TestPreviewAndPrefixesReachThePageThroughTheBinding(t *testing.T) {
 }
 
 func TestAssemblyOfferQueuesAndClaimsOneCanonicalSeed(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	a := newAssembly(t.Context(), &config.Config{Root: root}, nil, newSessions(), nil, nil, nil)
 	got, err := a.offer("lif-2841", "Fix the regression")
@@ -150,6 +155,7 @@ func TestAssemblyOfferQueuesAndClaimsOneCanonicalSeed(t *testing.T) {
 }
 
 func TestAssemblyManualDraftIsNeverTakenOver(t *testing.T) {
+	t.Parallel()
 	a := newAssembly(t.Context(), &config.Config{Root: t.TempDir()}, nil, newSessions(), nil, nil, nil)
 	manual := a.Begin()
 	if manual.Ticket != "" {
@@ -165,6 +171,7 @@ func TestAssemblyManualDraftIsNeverTakenOver(t *testing.T) {
 }
 
 func TestAssemblyEndCannotCloseAReplacementGeneration(t *testing.T) {
+	t.Parallel()
 	a := newAssembly(t.Context(), &config.Config{Root: t.TempDir()}, nil, newSessions(), nil, nil, nil)
 	if _, err := a.offer("LIF-2841", ""); err != nil {
 		t.Fatal(err)
@@ -185,6 +192,7 @@ func TestAssemblyEndCannotCloseAReplacementGeneration(t *testing.T) {
 }
 
 func TestAssemblyOfferRevealsThePreferredMatchingSessionOnce(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	boot := newStubBoot("/bin/cat")
 	reg, _, _ := testSessions(t, root, boot)
@@ -215,6 +223,7 @@ func TestAssemblyOfferRevealsThePreferredMatchingSessionOnce(t *testing.T) {
 }
 
 func TestAssemblyOfferSerializesDifferentSimultaneousIssues(t *testing.T) {
+	t.Parallel()
 	a := newAssembly(t.Context(), &config.Config{Root: t.TempDir()}, nil, newSessions(), nil, nil, nil)
 	start := make(chan struct{})
 	type answer struct {
@@ -260,6 +269,7 @@ func TestAssemblyOfferSerializesDifferentSimultaneousIssues(t *testing.T) {
 // control socket. An offer of another issue arriving during that boot is
 // answered rather than stalled behind it.
 func TestAssemblyOfferLeavesTheDraftFreeWhileAMatchingSessionBoots(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	boot := newStubBoot("/bin/cat")
 	reg, _, _ := testSessions(t, root, boot)
@@ -304,6 +314,7 @@ func TestAssemblyOfferLeavesTheDraftFreeWhileAMatchingSessionBoots(t *testing.T)
 // and a session that boots itself. A webview has no PTY to hand over, so the
 // adoption is in process and the supervisor lands on a socket of its own.
 func TestCreateAssemblesTheSessionAndBootsItOnItsOwnSocket(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	boot := newStubBoot("/bin/cat")
 	reg, _, _ := testSessions(t, root, boot)
@@ -368,6 +379,7 @@ func TestCreateAssemblesTheSessionAndBootsItOnItsOwnSocket(t *testing.T) {
 // The page names the mode it offers; a misspelt one must not quietly assemble
 // the guided workflow in its place.
 func TestCreateRefusesAModeTheSessionDoesNotHave(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	cfg := &config.Config{Root: root}
 	repos := &Repositories{cfg: cfg, errs: map[string]error{},
@@ -385,6 +397,7 @@ func TestCreateRefusesAModeTheSessionDoesNotHave(t *testing.T) {
 
 // Catches either mode exempting a new session from needing an editing repo.
 func TestCheckAndCreateRefuseADraftWithNoEditingRepoInEitherMode(t *testing.T) {
+	t.Parallel()
 	picks := map[string][]*qroutonv1.RepoPick{
 		"no repos":       nil,
 		"reference only": {{Id: "acme/api", Role: "reference"}},
@@ -420,6 +433,7 @@ func TestCheckAndCreateRefuseADraftWithNoEditingRepoInEitherMode(t *testing.T) {
 // so the session records the agent it was assembled with and every later boot
 // reads it back.
 func TestABootAfterTheFirstStartsTheAgentTheSessionRecords(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	boot := newStubBoot("/bin/cat")
 	reg, _, _ := testSessions(t, root, boot)
@@ -457,6 +471,7 @@ func TestABootAfterTheFirstStartsTheAgentTheSessionRecords(t *testing.T) {
 }
 
 func TestAssemblyOfferRevealsTheSessionHoldingAGitHubIssue(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	reg, _, _ := testSessions(t, root, newStubBoot("/bin/cat"))
 	dir := sessionDir(t, root, "shown")
@@ -476,6 +491,7 @@ func TestAssemblyOfferRevealsTheSessionHoldingAGitHubIssue(t *testing.T) {
 }
 
 func TestAssemblyOfferQueuesAnUnmatchedGitHubIssue(t *testing.T) {
+	t.Parallel()
 	a := newAssembly(t.Context(), &config.Config{Root: t.TempDir()}, nil, newSessions(), nil, nil, nil)
 	if got, err := a.offer("https://github.com/Acme/API/issues/42", ""); err != nil ||
 		got != assembly.OutcomeQueued {
@@ -490,6 +506,7 @@ func TestAssemblyOfferQueuesAnUnmatchedGitHubIssue(t *testing.T) {
 // repository's own default branch is no choice at all, so it is cleared and the
 // manifest records nothing.
 func TestABaseReachesTheSelectionUnlessItNamesTheDefaultBranch(t *testing.T) {
+	t.Parallel()
 	repos := &Repositories{cfg: &config.Config{}, errs: map[string]error{},
 		repos: []github.Repo{
 			{Org: "acme", Name: "api", DefaultBranch: "main"},
@@ -516,6 +533,7 @@ func TestABaseReachesTheSelectionUnlessItNamesTheDefaultBranch(t *testing.T) {
 // taken slug is refused under the field the slug was seeded from, and a draft
 // with no repositories raises no repository problem here.
 func TestCheckSlugReturnsTheAssemblersProblemsForTheDraftsSlug(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	cfg := &config.Config{Root: root}
 	a := newAssembly(t.Context(), cfg, &Repositories{cfg: cfg, errs: map[string]error{}}, nil, nil, nil, nil)
@@ -542,6 +560,7 @@ func TestCheckSlugReturnsTheAssemblersProblemsForTheDraftsSlug(t *testing.T) {
 // Catches Fetch dropping a field, deriving the branch description from anything
 // but the title, or swallowing the fetch's error.
 func TestFetchTurnsATicketIntoItsFieldsAndPassesAFetchErrorThrough(t *testing.T) {
+	t.Parallel()
 	a := newAssembly(t.Context(), &config.Config{}, nil, nil, nil, nil, nil)
 	var asked string
 	var bounded bool
@@ -572,6 +591,7 @@ func TestFetchTurnsATicketIntoItsFieldsAndPassesAFetchErrorThrough(t *testing.T)
 // A session written against a profile config lacks could never boot, so the
 // draft is refused before anything reaches the disk.
 func TestCreateRefusesAnUnknownProfile(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	cfg := &config.Config{Root: root, Profiles: map[string][]config.RunnerProfile{
 		"claude": {{ID: "lifesum", Label: "Lifesum", Dir: "/tmp/claude-lifesum"}},
@@ -593,6 +613,7 @@ func TestCreateRefusesAnUnknownProfile(t *testing.T) {
 }
 
 func TestCreateRecordsTheProfileInTheManifest(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	boot := newStubBoot("/bin/cat")
 	reg, _, _ := testSessions(t, root, boot)

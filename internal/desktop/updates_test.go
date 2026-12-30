@@ -39,6 +39,7 @@ func (r *recordingEmitter) count() int {
 }
 
 func TestUpdatesEmptyVersionNeverRequests(t *testing.T) {
+	t.Parallel()
 	var hits atomic.Int32
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		hits.Add(1)
@@ -61,6 +62,7 @@ func TestUpdatesEmptyVersionNeverRequests(t *testing.T) {
 }
 
 func TestUpdatesCheckFindsANewerRelease(t *testing.T) {
+	t.Parallel()
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		fmt.Fprint(w, `{"tag_name":"v1.4.0","html_url":"https://example.com/releases/v1.4.0"}`)
 	}))
@@ -95,6 +97,7 @@ func TestUpdatesCheckFindsANewerRelease(t *testing.T) {
 }
 
 func TestUpdatesCheckLeavesStatusOnFailure(t *testing.T) {
+	t.Parallel()
 	seedServer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		fmt.Fprint(w, `{"tag_name":"v1.4.0"}`)
 	}))
@@ -139,6 +142,7 @@ func TestUpdatesCheckLeavesStatusOnFailure(t *testing.T) {
 }
 
 func TestUpdatesWatchReturnsWhenCancelled(t *testing.T) {
+	t.Parallel()
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		fmt.Fprint(w, `{"tag_name":"v0.0.1"}`)
 	}))

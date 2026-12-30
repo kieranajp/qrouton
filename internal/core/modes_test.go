@@ -28,6 +28,7 @@ func replayedModes(t *testing.T, writes ...string) string {
 // Catches a replay that forgets a mode set before the oldest byte it holds, or
 // brings back one the program has since turned off.
 func TestModesSurviveOutputThatHasLeftTheRing(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name   string
 		writes []string
