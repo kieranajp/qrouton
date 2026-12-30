@@ -16,11 +16,9 @@ import (
 	"testing"
 )
 
-// identity is the committer every test repository commits as. Passed per
-// invocation rather than written into a config, so a repository built here
-// commits the same way whatever the machine's global git config says — and
-// gpgsign off, or a developer with a signing key cannot run the suite. Maintenance
-// is off too, since git leaves it running, and its lock vanishes during a copy.
+// identity is passed per invocation, so a test repository commits the same way
+// whatever the machine's git config says, signing included. Maintenance is off,
+// since it runs on after a commit and its lock would vanish during a copy.
 var identity = []string{
 	"-c", "user.name=qrouton test",
 	"-c", "user.email=test@qrouton.invalid",
