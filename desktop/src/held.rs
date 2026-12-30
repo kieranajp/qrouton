@@ -32,6 +32,10 @@ struct Press {
 pub(crate) struct HeldKey {
     last: Option<Press>,
     infer: bool,
+    /// The latest key down repeats one that is still held.
+    pub(crate) repeating: bool,
+    /// The key held has done all it may until it is pressed again.
+    pub(crate) spent: bool,
 }
 
 /// Whether letting go of Shift first could make one key come up as the other, as `?` does as `/`.
@@ -61,7 +65,9 @@ impl HeldKey {
         // macOS sends no release for a key pressed with Command.
         let inferred =
             self.infer && !stroke.modifiers.platform && press.is_some_and(|press| !press.released);
-        if !event.is_held && !inferred {
+        self.repeating = event.is_held || inferred;
+        if !self.repeating {
+            self.spent = false;
             self.last = Some(Press {
                 key: stroke.key.clone(),
                 released: stroke.modifiers.platform,

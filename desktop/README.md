@@ -121,6 +121,7 @@ a command, or a shell that has ended, choosing Overview, a document or a
 finished command returns there too, and so does closing the tab you type in.
 If a document hides a running shell, or an agent’s tab hides the terminal
 you type in, typing pauses until you click the terminal you want to use next.
+It also pauses when a shell or command ends while you type in it.
 
 In a document, drag to select text and use Ctrl+C or ⌘C for the original
 Markdown. Choose **Copy document** in the document’s context menu for the
@@ -244,6 +245,10 @@ Escape, Delete, Home, End and the arrows. In an agent that supports it,
 Alt+Enter adds a line without submitting. On Linux, Alt with a letter works
 too. On macOS, Option with a letter types a character such as `@` or `é`,
 so shortcuts such as Option+B do not reach the program.
+
+In a Claude conversation, Ctrl+Enter sends your queued messages and draft now
+instead of queueing them. It needs Claude Code 2.1.275 or later. With other
+agents, and in shells and commands, Ctrl+Enter is a plain Enter.
 
 Terminal Ctrl+C still interrupts the process. Right-click a terminal or
 field for its available edits. In a popup menu use the arrow keys or

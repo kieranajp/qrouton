@@ -230,6 +230,9 @@ impl Popup {
 
 /// More tab stops than any window draws, so a search for one always ends.
 const TAB_STOPS: usize = 4096;
+const CLAUDE: &str = "claude";
+/// Ctrl+X Ctrl+S, which Claude also takes as “send now”.
+const SEND_NOW: [u8; 2] = [24, 19];
 
 impl Workbench {
     pub(crate) fn show_submenu(&mut self, kind: Option<SubmenuKind>, cx: &mut Context<Self>) {
@@ -1500,6 +1503,17 @@ impl Workbench {
         }
         self.search(0, cx);
     }
+    /// Whether this is Ctrl+Enter in Claude’s conversation. A terminal has no code of its own for
+    /// that key, so Claude would take it for Enter and queue the message.
+    fn sends_now(&self, stroke: &gpui::Keystroke) -> bool {
+        let held = stroke.modifiers;
+        stroke.key == "enter"
+            && held.control
+            && !(held.shift || held.alt || held.platform)
+            && self.view.tree.provider == CLAUDE
+            && self.view.active == self.view.chrome.terminal
+    }
+
     pub(crate) fn key(&mut self, e: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
         if self.presenting_key(e, window, cx) {
             return;
@@ -1694,6 +1708,12 @@ impl Workbench {
                 _ => (),
             }
             cx.notify();
+        } else if self.held_key.repeating && self.held_key.spent {
+        } else if self.sends_now(stroke) {
+            if !self.held_key.repeating {
+                self.held_key.spent = true;
+                self.write(SEND_NOW.to_vec(), cx);
+            }
         } else if let Some(pane) = self.view.current() {
             let mode = *pane.screen.lock().unwrap().term.mode();
             match input::key(stroke, mode, cfg!(target_os = "macos")) {

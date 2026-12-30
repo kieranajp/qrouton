@@ -459,12 +459,14 @@ mod tests {
         use gpui::EntityInputHandler;
         let (mut bench, cx) = crate::assembly::tests::Bench::open(cx);
         let root = bench.root.clone();
+        bench.change(cx, |view| view.tree.provider = "claude".into());
         cx.update(|window, cx| {
             root.update(cx, |w, cx| {
                 w.replace_and_mark_text_in_range(None, "か", None, window, cx)
             })
         });
         for stroke in [
+            "ctrl-enter",
             "alt-enter",
             "alt-backspace",
             "alt-escape",
@@ -488,6 +490,66 @@ mod tests {
             bench.sent.take(),
             ["agent \\xe4\\xbb\\xae", "agent \\x1b\\r"]
         );
+    }
+
+    /// Catches Ctrl+Enter queueing a message in Claude, or typing Claude’s own keys elsewhere.
+    #[gpui::test]
+    fn ctrl_enter_sends_now_only_in_claudes_conversation(cx: &mut gpui::TestAppContext) {
+        let (mut bench, cx) = crate::assembly::tests::Bench::open(cx);
+        for (provider, active, icon, stroke, sent) in [
+            ("claude", "agent", "", "ctrl-enter", "agent \\x18\\x13"),
+            ("claude", "agent", "", "enter", "agent \\r"),
+            ("claude", "agent", "", "ctrl-alt-enter", "agent \\x1b\\r"),
+            ("codex", "agent", "", "ctrl-enter", "agent \\r"),
+            ("", "agent", "", "ctrl-enter", "agent \\r"),
+            ("claude", "shell", "shell", "ctrl-enter", "shell \\r"),
+            ("claude", "shell", "command", "ctrl-enter", "shell \\r"),
+        ] {
+            bench.change(cx, |view| {
+                view.tree.provider = provider.into();
+                view.active = active.into();
+                view.surfaces.tabs[0].icon = icon.into();
+            });
+            bench.sent.take();
+            cx.simulate_keystrokes(stroke);
+            assert_eq!(bench.sent.take(), [sent], "{provider} {active} {stroke}");
+            cx.simulate_event(gpui::KeyUpEvent {
+                keystroke: Keystroke::parse(stroke).unwrap(),
+            });
+        }
+    }
+
+    /// Catches a held Ctrl+Enter sending the next message too, even if Ctrl is let go first.
+    #[gpui::test]
+    fn a_held_ctrl_enter_sends_once(cx: &mut gpui::TestAppContext) {
+        let (mut bench, cx) = crate::assembly::tests::Bench::open(cx);
+        bench.change(cx, |view| view.tree.provider = "claude".into());
+        // X11 and macOS can send a repeat as a fresh press.
+        for marked in [true, false] {
+            let root = bench.root.clone();
+            root.update(cx, |w, _| w.infer_held_keys(!marked));
+            let mut press = |cx: &mut gpui::VisualTestContext, stroke, is_held| {
+                cx.simulate_event(gpui::KeyDownEvent {
+                    keystroke: Keystroke::parse(stroke).unwrap(),
+                    is_held,
+                    prefer_character_input: false,
+                });
+                bench.sent.take().len()
+            };
+            for (stroke, repeat) in [("ctrl-enter", "ctrl-enter"), ("ctrl-enter", "enter")] {
+                assert_eq!(press(cx, stroke, false), 1);
+                assert_eq!(press(cx, repeat, marked), 0, "{repeat}");
+                assert_eq!(press(cx, repeat, marked), 0, "{repeat}");
+                cx.simulate_event(gpui::KeyUpEvent {
+                    keystroke: Keystroke::parse(repeat).unwrap(),
+                });
+            }
+            assert_eq!(press(cx, "enter", false), 1);
+            assert_eq!(press(cx, "enter", marked), 1);
+            cx.simulate_event(gpui::KeyUpEvent {
+                keystroke: Keystroke::parse("enter").unwrap(),
+            });
+        }
     }
 
     #[test]
