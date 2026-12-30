@@ -25,7 +25,7 @@ For a manual install, unzip `qrouton-0.21.0-macos-universal.zip`, move
 `qrouton` command. The manual install keeps the executable inside the app
 at `/Applications/qrouton.app/Contents/MacOS/qrouton`.
 
-Some builds lack notarisation. If macOS cannot verify the developer, first
+qrouton is not notarised, so macOS asks again after each update. If macOS cannot verify the developer, first
 check the source and integrity of the download. For a build you trust,
 dismiss the warning, open **System Settings → Privacy & Security**, choose
 **Open Anyway** and confirm. See [Apple’s guidance](https://support.apple.com/en-us/102445)

@@ -121,6 +121,7 @@ jobs:
           node-version: 22
           cache: npm
           cache-dependency-path: internal/desktop/frontend/package-lock.json
+      - uses: ./.github/actions/setup-macos-gpui
       - run: make front
       - run: go test ./...
 
@@ -141,7 +142,7 @@ jobs:
       - name: Build universal macOS app
         run: |
           signing_identity=${MACOS_SIGNING_IDENTITY:--}
-          make app VERSION="$RELEASE_VERSION" BUILD_NUMBER="${{ github.run_number }}" SIGN_IDENTITY="$signing_identity"
+          make app-check VERSION="$RELEASE_VERSION" WITH_GPUI=1 BUILD_NUMBER="${{ github.run_number }}" SIGN_IDENTITY="$signing_identity"
           make archive VERSION="$RELEASE_VERSION"
 
       - name: Notarize macOS app
