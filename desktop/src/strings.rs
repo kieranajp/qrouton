@@ -674,6 +674,19 @@ pub(crate) mod prefs {
     pub const STICKER_ERROR: &str =
         "Give this sticker a meaning and a unique colour and symbol combination.";
 }
+pub mod bug_report {
+    pub const CREATE: &str = "Create issue";
+    pub const CREATING: &str = "Creating…";
+    pub const CANCELLING: &str = "Cancelling…";
+    pub const OPEN_ISSUE: &str = "Open issue";
+    pub const MORE_BELOW: &str = "Scroll down to read the rest.";
+    pub const WAIT: &str =
+        "A bug report is being sent. Wait for its result before changing machine.";
+    pub fn public_issue(repository: &str) -> String {
+        format!("Opens a public issue in {repository}, from your GitHub account.")
+    }
+}
+
 pub mod slides {
     pub const NAME: &str = "Slides";
     pub const VIDEO: &str = "Videos open outside qrouton";

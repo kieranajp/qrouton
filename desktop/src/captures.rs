@@ -1701,3 +1701,49 @@ fn audit_by_section() {
         review(this, Op::At(1), window, cx)
     });
 }
+
+/// An agent's bug report, from its key to its outcome.
+#[test]
+#[ignore]
+fn bug_reports() {
+    use crate::bug_report::tests::{BODY, preview, queue};
+    let (_runtime, rpc) = offline();
+    let view = |status: &'static str| {
+        let rpc = rpc.clone();
+        move || {
+            let mut view = overview_view();
+            view.rpc = Some(rpc.clone());
+            queue(&mut view.chrome, status);
+            view
+        }
+    };
+    let sizes = [SIZES[1], SIZES[4]];
+    draw(
+        "bug-report-key",
+        &sizes,
+        None,
+        view("pending"),
+        |_, _, _| (),
+    );
+    let steps = "Reload the session, then look at the tabs.\n".repeat(40);
+    let long = format!("{BODY}\n{steps}");
+    let failed = "GitHub sign-in is missing. Run gh auth login, then try again.";
+    for (name, status, message, body, creating) in [
+        ("pending", "pending", "", BODY, false),
+        ("long", "pending", "", &long, false),
+        ("creating", "pending", "", BODY, true),
+        (
+            "created",
+            "created",
+            "Created GitHub issue #12.",
+            BODY,
+            false,
+        ),
+        ("failed", "failed", failed, BODY, false),
+    ] {
+        let name = format!("bug-report-{name}");
+        draw(&name, &sizes, None, view(status), |w, _, cx| {
+            w.sample_report(preview(status, message, body), creating, cx)
+        });
+    }
+}

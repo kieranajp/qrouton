@@ -115,7 +115,8 @@ impl Stage {
 impl Workbench {
     pub(crate) fn form_open(&self) -> bool {
         self.setup.is_some()
-            || self.assembly.visible() && matches!(self.view.status, State::Connected)
+            || (self.assembly.visible() || self.reports.visible())
+                && matches!(self.view.status, State::Connected)
     }
 
     /// The welcome tour covers the window. Other forms leave the session showing.
@@ -162,11 +163,14 @@ impl Workbench {
                 setup.focus.clone()
             })
         } else if self.form_open()
-            && let Some(frame) = self.assembly.stage(layout, covered, cx)
+            && let Some(frame) = self
+                .reports
+                .stage(layout, covered, cx)
+                .or_else(|| self.assembly.stage(layout, covered, cx))
         {
             frame
         } else {
-            if !covered && !self.assembly.visible() {
+            if !covered && !self.assembly.visible() && !self.reports.visible() {
                 self.leave_form(window, cx);
             }
             return;
@@ -182,6 +186,7 @@ impl Workbench {
         }) {
             if self.setup.is_none() {
                 self.assembly.refocus(cx);
+                self.reports.refocus(cx);
             }
             frame.focus(window, cx);
         }

@@ -1,6 +1,7 @@
 pub mod answers;
 pub mod artifacts;
 mod assembly;
+mod bug_report;
 mod capabilities;
 #[cfg(test)]
 mod captures;

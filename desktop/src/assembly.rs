@@ -150,6 +150,7 @@ impl Workbench {
     fn open_assembly(&mut self, picker: Option<Picker>, cx: &mut Context<Self>) {
         if self.view.mode != Mode::Normal
             || self.assembly.visible()
+            || self.reports.visible()
             || !matches!(self.view.status, State::Connected)
         {
             return;

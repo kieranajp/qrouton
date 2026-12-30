@@ -186,6 +186,7 @@ pub(crate) enum Intent {
     Desktop(Shortcut),
     AppMenu,
     HostMenu,
+    ReviewReport,
     UseHere,
     Machines,
     StopSwap,
@@ -731,6 +732,7 @@ impl Workbench {
                 self.shows_page(page, cx)
                     && (url.starts_with("https://") || url.starts_with("http://"))
             }
+            ReviewReport => self.report_label().is_some(),
             Update | CopyUpdate => view.update_command().is_some(),
             ReleasePage => view
                 .release()
@@ -1116,6 +1118,7 @@ impl Workbench {
             }
             AppMenu => self.popup = Some(Popup::App),
             HostMenu => self.popup = Some(Popup::Host),
+            ReviewReport => self.open_report(cx),
             UseHere => {
                 self.popup = None;
                 self.change_machine(Machine::default(), false, window, cx);
@@ -1614,7 +1617,10 @@ impl Workbench {
             return;
         }
         if self.confirm.is_none() && self.form_open() {
-            if self.setup.is_none() {
+            if self.setup.is_some() {
+            } else if self.reports.visible() {
+                self.report_key(e, window, cx);
+            } else {
                 self.assembly_key(e, window, cx);
             }
             return;

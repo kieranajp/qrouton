@@ -12,6 +12,7 @@ fn main() -> std::io::Result<()> {
             "../proto/qrouton/v1/picker.proto",
             "../proto/qrouton/v1/profiles.proto",
             "../proto/qrouton/v1/updates.proto",
+            "../proto/qrouton/v1/bug_reports.proto",
         ],
         &["../proto"],
     )
