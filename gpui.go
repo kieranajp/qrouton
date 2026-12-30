@@ -14,6 +14,7 @@ import (
 	"strings"
 	"syscall"
 
+	"github.com/kieranajp/qrouton/internal/api"
 	"github.com/kieranajp/qrouton/internal/config"
 	"github.com/kieranajp/qrouton/internal/launch"
 	"github.com/kieranajp/qrouton/internal/link"
@@ -25,6 +26,10 @@ import (
 
 // defaultDesktop is the one to open when nobody names one.
 const defaultDesktop = desktopGPUI
+
+// exitDaemonStopped tells a window that the user stopped the daemon, so it must
+// not ask for another.
+const exitDaemonStopped = 3
 
 func gpuiBinary() (string, error) {
 	launcher, err := os.Executable()
@@ -53,13 +58,19 @@ func configureDesktop(app *cli.App) {
 	app.Flags = append(app.Flags,
 		&cli.StringFlag{Name: desktopFlag, Usage: desktopFlagUsage, DefaultText: strconv.Quote(defaultDesktop)},
 		&cli.BoolFlag{Name: gpuiEndpointFlag, Hidden: true},
+		&cli.BoolFlag{Name: gpuiReviveFlag, Hidden: true},
 		&cli.StringFlag{Name: hostFlag, Hidden: true},
 	)
 	app.Before = validateDesktop
 }
 
 func validateDesktop(c *cli.Context) error {
-	if c.Bool(gpuiEndpointFlag) {
+	revive := c.Bool(gpuiReviveFlag)
+	if !revive {
+		// Set when a window runs this to change machine, which is not a terminal's launch.
+		_ = os.Unsetenv(launch.InteractiveEnvVar)
+	}
+	if revive || c.Bool(gpuiEndpointFlag) {
 		if c.NArg() != 0 || c.NumFlags() != 1 {
 			return errGPUIResolve
 		}
@@ -93,6 +104,9 @@ func validateDesktop(c *cli.Context) error {
 func openDesktop(c *cli.Context) error {
 	if c.Bool(gpuiEndpointFlag) {
 		return resolveGPUIEndpoint()
+	}
+	if c.Bool(gpuiReviveFlag) {
+		return reviveGPUI(c.Context)
 	}
 	named := c.IsSet(desktopFlag)
 	if cmp.Or(c.String(desktopFlag), defaultDesktop) != desktopGPUI {
@@ -173,6 +187,25 @@ func resolveGPUIEndpoint() error {
 		_, err := fmt.Fprint(os.Stdout, d.GRPC)
 		return err
 	})
+}
+
+// reviveGPUI prints the endpoint of the daemon a window may use in place of the
+// one it lost, starting that daemon if none is running.
+func reviveGPUI(ctx context.Context) error {
+	interactive := os.Getenv(launch.InteractiveEnvVar) != ""
+	_ = os.Unsetenv(launch.InteractiveEnvVar)
+	bin, err := os.Executable()
+	if err != nil {
+		return err
+	}
+	spec := launch.WorkbenchSpec{Scoped: userscope.Available(), Interactive: interactive}
+	if _, err := (workbenchPorts{bin: bin, spec: spec, env: os.Environ()}).Revive(ctx); err != nil {
+		if errors.Is(err, api.ErrWorkbenchStopped) {
+			return &exitError{exitDaemonStopped, err}
+		}
+		return err
+	}
+	return resolveGPUIEndpoint()
 }
 
 func openGPUI(ctx context.Context, bin string, spec launch.WorkbenchSpec, env []string) error {
