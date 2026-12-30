@@ -438,7 +438,8 @@ fn bench(
     let (commands, updates, task) = channels(path.clone().into(), Mode::Normal);
     let worker = rt.spawn(task);
     let (sent, views) = (commands.clone(), updates.clone());
-    let (_root, cx) = cx.add_window_view(|window, cx| Workbench::new(commands, updates, window, cx));
+    let (_root, cx) =
+        cx.add_window_view(|window, cx| Workbench::new(commands, updates, window, cx));
     cx.simulate_resize(gpui::size(gpui::px(1440.), gpui::px(900.)));
     let seed = SystemTime::now()
         .duration_since(SystemTime::UNIX_EPOCH)

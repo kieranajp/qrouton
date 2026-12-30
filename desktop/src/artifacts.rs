@@ -78,6 +78,9 @@ pub struct Item {
     pub answer_line: Option<usize>,
     write: Range<usize>,
     label: &'static str,
+    source: String,
+    /// Another to-do has the same section, title and details.
+    pub(crate) twin: bool,
 }
 
 pub(crate) fn task_note(note: &str) -> String {
@@ -88,8 +91,25 @@ pub(crate) fn task_note(note: &str) -> String {
 }
 
 impl Item {
-    pub(crate) fn is_question(&self) -> bool {
-        self.label == "Answer"
+    /// What identifies the item besides its key and title, without its answer.
+    pub(crate) fn context(&self) -> &str {
+        if self.label == "Todo" {
+            &self.key
+        } else {
+            &self.source
+        }
+    }
+    /// The answer as it reads back once it is saved.
+    pub(crate) fn settled(&self, value: &Answer) -> Answer {
+        let note = if self.label == "Todo" {
+            task_note(&value.note)
+        } else {
+            value.note.trim().replace("\r\n", "\n")
+        };
+        Answer {
+            choice: value.choice.clone(),
+            note,
+        }
     }
     pub fn answered(&self) -> bool {
         match self.label {
@@ -364,6 +384,7 @@ impl Artifact {
             for item in &mut result.items {
                 let n = seen.entry(item.key.clone()).or_insert(0);
                 *n += 1;
+                item.twin = counts[&item.key] > 1;
                 item.key = format!("{}\0{n}/{}", item.key, counts[&item.key]);
             }
         } else {
@@ -619,6 +640,11 @@ impl Markdown<'_> {
                 saved: Answer::default(),
                 write: self.end(last)..self.end(last),
                 label: if audit { "Triage" } else { "Answer" },
+                source: self.lines[h.at..found.map_or(last + 1, |f| f.0)]
+                    .join("\n")
+                    .trim_end()
+                    .into(),
+                twin: false,
             };
             if audit {
                 let end = item.answer_line.unwrap_or(last + 1);
@@ -742,6 +768,8 @@ impl Markdown<'_> {
                 group: section.into(),
                 write: self.starts[i] + m.get(1).unwrap().start()..self.end(i),
                 label: "Todo",
+                source: String::new(),
+                twin: false,
                 answer_line: None,
                 saved: Answer {
                     choice: choice.into(),

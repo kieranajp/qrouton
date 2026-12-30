@@ -440,9 +440,8 @@ impl Workbench {
                 .answers
                 .get_mut(&(self.view.chrome.slug.clone(), old.source.clone()))
                 && edits.drafts.contains_key(key)
-                && !edits.pending()
             {
-                Arc::make_mut(edits).failed();
+                Arc::make_mut(edits).abandon(key);
             }
             self.replace_editor(Editor::Closed, cx);
         }

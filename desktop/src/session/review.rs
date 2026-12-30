@@ -79,6 +79,14 @@ impl Request {
         tasks: &mut JoinSet<Completed>,
     ) {
         let Some(doc) = self.document(view).cloned() else {
+            // The file changed on the way here, which the daemon would refuse too.
+            let moved = view
+                .documents
+                .get(&self.id)
+                .is_some_and(|d| d.source == self.source && d.hash != self.hash);
+            if moved {
+                let _ = self.reply.send(Err(Status::aborted("document changed")));
+            }
             return;
         };
         let identity = conn.identity.clone();

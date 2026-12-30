@@ -250,25 +250,27 @@ impl Reader {
         }
         let e = scope.edits;
         let pending = e.is_some_and(Answers::pending);
-        let conflict = e.and_then(|e| e.conflicts(scope.instance, d, a));
-        let dirty = e.is_some_and(|e| !e.drafts.is_empty());
+        let conflicted = |key: &str| e.is_some_and(|e| e.conflicted(scope.instance, d, a, key));
         match op {
-            Op::Save => scope.connected && dirty && !pending && conflict.is_none(),
+            Op::Save => {
+                scope.connected
+                    && !pending
+                    && e.is_some_and(|e| e.drafts.keys().any(|key| !conflicted(key)))
+            }
             Op::Send(target) => self
                 .send_status(scope)
                 .is_ok_and(|ready| Some(ready) == target.as_ref()),
             Op::Note | Op::Pick(_) => {
-                conflict.is_none()
-                    && self.item().is_some()
+                self.item().is_some_and(|item| !conflicted(&item.key))
                     && !self.review.list
                     && !self.review.plain
             }
             Op::Discard(key) | Op::CopyDraft(key) | Op::Reapply(key) => {
-                !pending
-                    && conflict.is_some_and(|(current, draft)| {
-                        current == key
+                conflicted(key)
+                    && e.is_some_and(|e| {
+                        !e.saving(key)
                             && (!matches!(op, Op::Reapply(_))
-                                || a.item(key).is_some_and(|item| draft.compatible(item)))
+                                || a.item(key).is_some_and(|i| e.drafts[key].compatible(i)))
                     })
             }
             Op::Jump(i) => *i < a.items.len(),
@@ -353,12 +355,17 @@ impl Workspace {
     pub fn index(&self, id: &str) -> usize {
         self.readers[id].review.index
     }
-    /// Sources of every to-do list.
-    pub fn tasks(&self) -> impl Iterator<Item = &Rc<Source>> {
+    /// Every open document that takes answers, by ID.
+    pub fn reviewed(&self) -> impl Iterator<Item = (String, Rc<Source>)> {
         self.readers
-            .values()
-            .map(|r| &r.source)
-            .filter(|s| s.artifact.kind == Some(Kind::Todo))
+            .iter()
+            .filter(|(_, r)| {
+                matches!(
+                    r.source.artifact.kind,
+                    Some(Kind::Todo | Kind::Audit | Kind::Spec)
+                )
+            })
+            .map(|(id, r)| (id.clone(), r.source.clone()))
     }
     /// Sets the item whose saved answer moves the reader on to the next one.
     pub fn advance(&mut self, id: &str, key: Option<String>) {

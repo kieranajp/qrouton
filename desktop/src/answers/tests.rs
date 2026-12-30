@@ -1,0 +1,283 @@
+use super::*;
+
+const TODO: &str = "# Ship\n\n- [ ] First\n- [ ] Second\n- [ ] Third\n";
+const AUDIT: &str = "# Review\n\n## Tests\n\n\
+### F1 — One\nEvidence: It is so.\nTriage:\n\n\
+### F2 — Two\nEvidence: It is so.\nTriage: accept\nKeep\n\n\
+### F3 — Three\nEvidence: It is so.\nTriage:\n";
+
+struct Page {
+    edits: Answers,
+    doc: Arc<Document>,
+    items: Artifact,
+    version: usize,
+}
+
+impl Page {
+    fn new(kind: &str, text: &str) -> Self {
+        let doc = Arc::new(Document {
+            format: "markdown".into(),
+            kind: Some(kind.into()),
+            tells: vec!["Tests".into()],
+            text: text.into(),
+            hash: "v0".into(),
+            ..Default::default()
+        });
+        let mut page = Self {
+            edits: Answers::default(),
+            items: Artifact::parse(&doc),
+            doc,
+            version: 0,
+        };
+        page.edits.carry("here", &page.doc, &page.items);
+        page
+    }
+    /// Shows a new version of the file.
+    fn show(&mut self, text: &str) {
+        self.version += 1;
+        self.doc = Arc::new(Document {
+            text: text.into(),
+            hash: format!("v{}", self.version),
+            ..(*self.doc).clone()
+        });
+        self.items = Artifact::parse(&self.doc);
+        self.edits.carry("here", &self.doc, &self.items);
+    }
+    fn agent(&mut self, from: &str, to: &str) {
+        let text = self.doc.text.replacen(from, to, 1);
+        assert_ne!(text, self.doc.text);
+        self.show(&text);
+    }
+    fn key(&self, title: &str) -> String {
+        let mut items = self.items.items.iter();
+        items.find(|i| i.title == title).unwrap().key.clone()
+    }
+    fn write(&mut self, title: &str, choice: &str, note: &str) -> String {
+        let key = self.key(title);
+        let answer = Answer {
+            choice: choice.into(),
+            note: note.into(),
+        };
+        let item = self.items.item(&key).unwrap();
+        self.edits.edit("here", &self.doc, item, answer);
+        key
+    }
+    fn decide(&mut self, title: &str, choice: &str, note: &str) -> String {
+        let key = self.write(title, choice, note);
+        self.edits.commit(&key);
+        key
+    }
+    fn begin(&mut self) -> Option<String> {
+        self.edits.begin("here", &self.doc, &self.items, 0)
+    }
+    fn conflicted(&self, key: &str) -> bool {
+        self.edits.conflicted("here", &self.doc, &self.items, key)
+    }
+}
+
+// Catches a change anywhere in the file locking the whole list.
+#[test]
+fn an_edit_carries_on_when_only_another_item_changed() {
+    let spec = "# Spec\n\n## Open questions\n\n### Q1 — Key?\n\n- A. Yes\n\nAnswer:\n\n### Q2 — Two\n\nAnswer:\n";
+    for (kind, text, title, choice) in [
+        ("TODO", TODO, "First", "done"),
+        ("AUDIT", AUDIT, "One", "accept"),
+        ("SPEC", spec, "Key?", "A"),
+    ] {
+        let mut page = Page::new(kind, text);
+        let key = page.write(title, choice, "mine");
+        let other = if kind == "TODO" { "Second" } else { "Two" };
+        page.agent(other, "Changed");
+        page.agent("# ", "Before it all\n\n# ");
+        assert!(!page.conflicted(&key), "{kind}");
+        page.edits.commit(&key);
+        let saved = page.begin().unwrap();
+        assert!(
+            saved.contains("mine") && saved.contains("Changed") && saved.contains("Before"),
+            "{saved}"
+        );
+    }
+}
+
+// Catches the agent's work being lost when the daemon refuses a save made from older text.
+#[test]
+fn a_refused_save_is_rebuilt_from_the_agents_text() {
+    for early in [false, true] {
+        let mut page = Page::new("AUDIT", AUDIT);
+        page.decide("One", "reject", "mine");
+        assert!(page.begin().unwrap().contains("Triage: reject\nmine"));
+        // The new version can arrive before or after the refusal.
+        if early {
+            page.agent("Three", "Changed");
+            page.edits.refuse();
+        } else {
+            page.edits.refuse();
+            assert!(page.begin().is_none());
+            page.agent("Three", "Changed");
+        }
+        let text = page.begin().unwrap();
+        assert!(text.contains("Triage: reject\nmine") && text.contains("### F3 — Changed"));
+    }
+}
+
+// Catches a carried draft that should have stopped.
+#[test]
+fn an_item_the_agent_changed_is_never_saved_over() {
+    for (kind, text, title, choice, changes) in [
+        (
+            "TODO",
+            TODO,
+            "First",
+            "done",
+            &[
+                ("First", "Fourth"),
+                ("[ ] First", "[-] First"),
+                ("First", "First — theirs"),
+                ("First", "First\n  - Where: there"),
+                ("- [ ] First\n", ""),
+            ][..],
+        ),
+        (
+            "AUDIT",
+            AUDIT,
+            "Two",
+            "reject",
+            &[
+                ("Two", "Fourth"),
+                ("Triage: accept\nKeep", "Triage: accept\nTheirs"),
+                ("Triage: accept\nKeep", "Triage: defer\nKeep"),
+                (
+                    "### F2 — Two\nEvidence: It is so.",
+                    "### F2 — Two\nEvidence: It is not.",
+                ),
+                ("### F2", "### F9"),
+            ][..],
+        ),
+    ] {
+        for (from, to) in changes {
+            let mut page = Page::new(kind, text);
+            let key = page.decide(title, choice, "mine");
+            page.agent(from, to);
+            assert!(page.conflicted(&key), "{to}");
+            assert!(page.begin().is_none(), "{to}");
+            // The rest of the list is still open.
+            page.decide(
+                if kind == "TODO" { "Second" } else { "One" },
+                choice,
+                "other",
+            );
+            let saved = page.begin().unwrap();
+            assert!(!saved.contains("mine") && saved.contains(to), "{saved}");
+            assert_eq!(page.edits.drafts[&key].answer.note, "mine");
+        }
+    }
+}
+
+// Catches a decision landing on the wrong one of two items that look the same.
+#[test]
+fn identical_todos_stop_instead_of_guessing() {
+    let twins = "# Ship\n\n- [ ] Same\n- [ ] Same\n- [ ] Other\n";
+    let mut page = Page::new("TODO", twins);
+    let key = page.decide("Same", "done", "mine");
+    page.agent("Other", "Changed");
+    assert!(page.conflicted(&key));
+    assert!(page.begin().is_none());
+    // A twin added later is as unclear.
+    let mut page = Page::new("TODO", TODO);
+    let key = page.decide("First", "done", "mine");
+    page.agent("- [ ] Third", "- [ ] First");
+    assert!(page.conflicted(&key) && page.begin().is_none());
+}
+
+// Catches a save that is refused over and over, and one that never goes again.
+#[test]
+fn a_refused_save_retries_once_for_each_new_file() {
+    let mut page = Page::new("TODO", TODO);
+    page.decide("First", "done", "mine");
+    for n in 0..5 {
+        assert!(page.begin().is_some(), "{n}");
+        page.edits.refuse();
+        assert!(page.begin().is_none(), "{n}");
+        page.edits.carry("here", &page.doc, &page.items);
+        assert!(page.begin().is_none(), "{n}");
+        page.agent("# Ship", "# Ship it");
+    }
+    assert!(page.begin().is_some());
+    // Any other error waits for the person.
+    page.edits.failed();
+    page.agent("# Ship", "# Ship it");
+    assert!(page.begin().is_none() && page.edits.retryable());
+    page.edits.retry();
+    assert!(page.begin().unwrap().contains("- [x] First — mine"));
+}
+
+// Catches typing lost, or saved over, when the file moves on before the receipt arrives.
+#[test]
+fn typing_after_a_save_survives_the_agents_next_version() {
+    for (stale, typed) in [(false, true), (false, false), (true, true), (true, false)] {
+        let mut page = Page::new("TODO", TODO);
+        let key = page.decide("First", "done", "mine");
+        let saved = page.begin().unwrap();
+        if typed {
+            page.write("First", "done", "mine and more");
+        }
+        page.edits.acknowledge("landed".into());
+        // The agent wrote either over the saved answer or over text it read before it.
+        let base = if stale { TODO } else { &saved };
+        page.show(&base.replace("Third", "Changed"));
+        page.edits.reconcile("here", Some(&page.doc.clone()), 1);
+        page.edits.carry("here", &page.doc, &page.items);
+        assert_eq!(page.edits.drafts.contains_key(&key), stale || typed);
+        assert_eq!(page.conflicted(&key), stale, "{typed}");
+        if typed && !stale {
+            page.edits.commit(&key);
+            let text = page.begin().unwrap();
+            assert!(text.contains("[x] First — mine and more") && text.contains("Changed"));
+        }
+    }
+}
+
+// Catches an answer the file already holds being shown as unsaved.
+#[test]
+fn a_draft_the_file_already_holds_is_dropped() {
+    let mut page = Page::new("TODO", TODO);
+    page.write("First", "done", "two  words ");
+    page.agent("[ ] First", "[x] First — two words");
+    assert!(page.edits.drafts.is_empty());
+    // The same words on another finding are not this decision.
+    let mut page = Page::new("AUDIT", AUDIT);
+    let key = page.write("One", "accept", "");
+    page.agent(
+        "### F1 — One\nEvidence: It is so.\nTriage:",
+        "### F1 — New\nEvidence: It is so.\nTriage: accept",
+    );
+    assert!(page.conflicted(&key));
+}
+
+// Catches an item that vanished for a moment, as in a file read half-written, staying locked.
+#[test]
+fn an_item_that_comes_back_unchanged_takes_its_draft_again() {
+    let mut page = Page::new("AUDIT", AUDIT);
+    let key = page.decide("Three", "accept", "mine");
+    for partial in ["", &AUDIT[..AUDIT.find("ree").unwrap()]] {
+        page.show(partial);
+        assert!(page.conflicted(&key) && page.begin().is_none());
+    }
+    page.show(&AUDIT.replace("Two", "Changed"));
+    assert!(!page.conflicted(&key));
+    assert!(page.begin().unwrap().contains("Triage: accept\nmine"));
+}
+
+// Catches a decision made against one daemon being sent to the next.
+#[test]
+fn a_draft_from_another_daemon_waits_for_the_person() {
+    let mut page = Page::new("TODO", TODO);
+    let key = page.decide("First", "done", "mine");
+    page.edits.carry("next", &page.doc, &page.items);
+    assert!(page.edits.conflicted("next", &page.doc, &page.items, &key));
+    assert!(
+        page.edits
+            .begin("next", &page.doc.clone(), &page.items, 0)
+            .is_none()
+    );
+}
