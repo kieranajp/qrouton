@@ -11,6 +11,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"syscall"
 	"testing"
@@ -19,6 +20,7 @@ import (
 	"github.com/kieranajp/qrouton/internal/config"
 	"github.com/kieranajp/qrouton/internal/core"
 	"github.com/kieranajp/qrouton/internal/launch"
+	"github.com/kieranajp/qrouton/internal/remote"
 	"github.com/kieranajp/qrouton/internal/session"
 	"github.com/kieranajp/qrouton/internal/testenv"
 	"github.com/kieranajp/qrouton/internal/workbench"
@@ -37,6 +39,9 @@ const versionEnvVar = "QROUTON_TEST_VERSION"
 
 // moveWaitEnvVar shortens how long that process waits for the service.
 const moveWaitEnvVar = "QROUTON_TEST_MOVE_WAIT"
+
+// keepaliveEnvVar overrides SSH ServerAliveInterval,ServerAliveCountMax in test children.
+const keepaliveEnvVar = "QROUTON_TEST_KEEPALIVE"
 
 func linkBinary(bin, build string) (string, error) {
 	dir := filepath.Join(childrenDir(), filepath.Base(build))
@@ -62,6 +67,15 @@ func TestMain(m *testing.M) {
 		version = os.Getenv(versionEnvVar)
 		if wait, err := time.ParseDuration(os.Getenv(moveWaitEnvVar)); err == nil {
 			moveWait = wait
+		}
+		if raw := os.Getenv(keepaliveEnvVar); raw != "" {
+			if a, b, ok := strings.Cut(raw, ","); ok {
+				interval, errA := strconv.Atoi(a)
+				count, errB := strconv.Atoi(b)
+				if errA == nil && errB == nil && interval > 0 && count > 0 {
+					remote.SetKeepaliveForTest(interval, count)
+				}
+			}
 		}
 		if root := os.Getenv(socketRootEnvVar); root != "" {
 			workbench.SetSocketRootForTest(root)

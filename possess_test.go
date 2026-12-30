@@ -151,7 +151,7 @@ func TestPossessKeepsTheDaemonsEnvironmentWhenACheckFails(t *testing.T) {
 func TestPossessEndsEverythingASlowLoginShellStarted(t *testing.T) {
 	h := newHost(t)
 	previous := loginShellWait
-	loginShellWait = time.Second
+	loginShellWait = 400 * time.Millisecond
 	t.Cleanup(func() { loginShellWait = previous })
 	started := filepath.Join(t.TempDir(), "pid")
 	h.loginShell(t, "sleep 60 & echo $! > "+started+"; wait")

@@ -27,11 +27,24 @@ const (
 
 // sshOptions beat the user's config, where a terminal or a command of its own
 // would break the pipe.
+var (
+	serverAliveInterval = 5
+	serverAliveCountMax = 3
+)
+
+func SetKeepaliveForTest(interval, count int) func() {
+	prevInterval, prevCount := serverAliveInterval, serverAliveCountMax
+	serverAliveInterval, serverAliveCountMax = interval, count
+	return func() {
+		serverAliveInterval, serverAliveCountMax = prevInterval, prevCount
+	}
+}
+
 var sshOptions = []string{
 	"-T",
 	"-o", "RemoteCommand=none", "-o", "RequestTTY=no",
 	"-o", "ClearAllForwardings=yes", "-o", "ForwardAgent=no", "-o", "ForwardX11=no",
-	"-o", "ConnectTimeout=15", "-o", "ServerAliveInterval=5", "-o", "ServerAliveCountMax=3",
+	"-o", "ConnectTimeout=15",
 	// Without an answer ssh sends an empty password, and servers count each one.
 	"-o", "NumberOfPasswordPrompts=1",
 }
@@ -63,7 +76,11 @@ func sshTo(life context.Context, host, asker string, options []string, run ...st
 		self, _ := os.Executable()
 		batch, env = "BatchMode=no", append(os.Environ(), "SSH_ASKPASS="+self, "SSH_ASKPASS_REQUIRE=force", AskpassEnvVar+"="+asker)
 	}
-	cmd := exec.CommandContext(life, "ssh", slices.Concat(sshOptions, options, []string{"-o", batch, "--", host}, run)...)
+	keepalive := []string{
+		"-o", fmt.Sprintf("ServerAliveInterval=%d", serverAliveInterval),
+		"-o", fmt.Sprintf("ServerAliveCountMax=%d", serverAliveCountMax),
+	}
+	cmd := exec.CommandContext(life, "ssh", slices.Concat(sshOptions, keepalive, options, []string{"-o", batch, "--", host}, run)...)
 	cmd.Env = env
 	cmd.Cancel = func() error { return cmd.Process.Signal(syscall.SIGTERM) }
 	cmd.WaitDelay = stopGrace

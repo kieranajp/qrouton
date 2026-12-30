@@ -37,7 +37,7 @@ const (
 // terminateGrace is how long a PTY's process tree gets to exit on SIGTERM
 // before it is killed outright. launch has its own for the runner the
 // supervisor signals; the two bound different processes and need not agree.
-const terminateGrace = 3 * time.Second
+var terminateGrace = 3 * time.Second
 
 const groupPollInterval = 20 * time.Millisecond
 

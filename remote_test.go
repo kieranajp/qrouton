@@ -677,6 +677,7 @@ func TestSharedIgnoresTheUsersConnectionAndConfig(t *testing.T) {
 // Catches lost keepalives, which leave every window waiting on a dead link.
 func TestSharedRelayEndsWhenTheHostFreezes(t *testing.T) {
 	needsSession(t)
+	t.Cleanup(remote.SetKeepaliveForTest(1, 2))
 	f := newFar(t)
 	f.start(t)
 	shared := f.share(t)

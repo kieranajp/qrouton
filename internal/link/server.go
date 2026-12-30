@@ -27,8 +27,9 @@ var (
 	askingLimit = 2 * time.Minute
 )
 
+var firstRetry = time.Second
+
 const (
-	firstRetry  = time.Second
 	lastRetry   = 30 * time.Second
 	retryGrowth = 1.6
 	retryJitter = 0.2

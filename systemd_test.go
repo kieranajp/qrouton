@@ -349,7 +349,7 @@ func (s *systemd) launch() {
 		cmd = exec.Command("/bin/sh", "-c", "exit 1")
 	}
 	if s.hang {
-		cmd = exec.Command("/bin/sh", "-c", "trap '' TERM; for i in 1 2 3; do sleep 1; done; exit 1")
+		cmd = exec.Command("/bin/sh", "-c", "trap '' TERM; sleep 1.2; exit 1")
 	}
 	cmd.Env, cmd.Stdout, cmd.Stderr = env, s.journal, s.journal
 	go func() {

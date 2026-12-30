@@ -71,7 +71,7 @@ func fakeSSH(dir string, args []string) int {
 		time.Sleep(time.Minute)
 	case "asks", "asks, then hangs":
 		if string(does) != "asks" {
-			time.Sleep(500 * time.Millisecond)
+			time.Sleep(150 * time.Millisecond)
 		}
 		ask := exec.Command(os.Getenv("SSH_ASKPASS"), "me@forge's password: ")
 		if answer, err := ask.Output(); err != nil || strings.TrimSpace(string(answer)) != "sesame" {

@@ -387,6 +387,7 @@ func stateIs(want link.State) func(link.Event) bool {
 // else, and input sent again when nobody knows whether it arrived.
 func TestConnectRecoversAFrozenLinkWithoutRepeatingInput(t *testing.T) {
 	needsSession(t)
+	t.Setenv(keepaliveEnvVar, "1,2")
 	f := newConnector(t)
 	f.start(t)
 	p := f.program(t)
@@ -677,7 +678,7 @@ func TestConnectInTheBackgroundCanBeEnded(t *testing.T) {
 		asking, _ := filepath.Glob(filepath.Join(filepath.Dir(f.descriptor()), "*.ask"))
 		return len(asking) == 1 && len(f.pids("sshs")) == 1
 	})
-	time.Sleep(500 * time.Millisecond)
+	time.Sleep(200 * time.Millisecond)
 	connect := f.pids("background")[0]
 	t.Cleanup(func() { _ = syscall.Kill(connect, syscall.SIGKILL) })
 	// A shell goes as soon as its job is suspended.

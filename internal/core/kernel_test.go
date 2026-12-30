@@ -82,6 +82,9 @@ func TestQuittingStopsTabsBeforeSessions(t *testing.T) {
 // Catches shells that ignore SIGTERM, as an interactive one does, each adding a
 // grace of its own to a quit.
 func TestQuittingWaitsOneGraceForEveryStubbornTab(t *testing.T) {
+	previous := terminateGrace
+	terminateGrace = 400 * time.Millisecond
+	t.Cleanup(func() { terminateGrace = previous })
 	r := newFakeClient()
 	opts, _ := testOptions(t)
 	c := testWorkbench(t, r, opts)

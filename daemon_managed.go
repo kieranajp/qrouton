@@ -28,9 +28,10 @@ import (
 	"github.com/urfave/cli/v2"
 )
 
+// daemonCheckWait bounds the check of a build that may hang.
+var daemonCheckWait = 5 * time.Second
+
 const (
-	// daemonCheckWait bounds the check of a build that may hang.
-	daemonCheckWait = 5 * time.Second
 	// reclaimWait leaves a launcher time to hear that its move failed.
 	reclaimWait = 3 * time.Second
 	// answerWait is how long a restarting daemon lets its launcher's answer go

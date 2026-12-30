@@ -19,7 +19,7 @@ import (
 	"github.com/kieranajp/qrouton/internal/session"
 )
 
-const shellTakes = 1500 * time.Millisecond
+const shellTakes = 250 * time.Millisecond
 
 // slowShell supplies an environment, with gh on its PATH, after shellTakes. With
 // hang it never does. It answers how often it was asked, and a stop.
