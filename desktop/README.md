@@ -337,6 +337,12 @@ by the Rust integration tests. One test waits for the daemon’s 30-second
 client identity grace period to expire. Use `cd desktop && cargo test --locked --lib`
 for a quick check while editing the view.
 
+`qrouton-gpui --build` prints its build label and protocol as JSON and opens
+nothing. A plain `cargo build` can print an older commit, because the label is
+set when the client is compiled. Packages leave this desktop out unless you
+ask for it with `make deb WITH_GPUI=1` or `make app WITH_GPUI=1`.
+[Check packaging](../docs/development.md#check-packaging) lists what each needs.
+
 ## Preview shared controls offline
 
 From `desktop/` run `cargo run --locked --example gallery`. The example opens a

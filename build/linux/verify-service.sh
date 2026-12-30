@@ -26,16 +26,6 @@ as() {
 sctl() { as systemctl --user "$@"; }
 pass() { printf 'PASS %s\n' "$1"; }
 
-# until_true SECONDS WHAT COMMAND... waits for the command to succeed.
-until_true() {
-	local limit=$((SECONDS + $1)) what=$2
-	shift 2
-	until "$@" >/dev/null 2>&1; do
-		[ "$SECONDS" -lt "$limit" ] || fail "timed out waiting for $what"
-		sleep 0.1
-	done
-}
-
 program=/usr/local/bin/qrouton
 unit=qrouton.service
 settings=$home/.config/qrouton/config.json

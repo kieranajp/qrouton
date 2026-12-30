@@ -52,10 +52,42 @@ install_font_notices() {
 	done
 }
 
+# install_gpui_notices DIR TARGET... writes what the crates and fonts in
+# qrouton-gpui oblige a package to carry.
+install_gpui_notices() (
+	notices=$1
+	shift
+	for font in Inter SpaceGrotesk JetBrainsMono; do
+		install -m 644 "$root/desktop/assets/fonts/$font-OFL.txt" "$notices/$font-OFL.txt"
+	done
+	for target in "$@"; do
+		set -- "$@" --target "$target"
+		shift
+	done
+	cd "$root/desktop"
+	# cargo-about only warns when it cannot find a copyright notice named in about.toml.
+	if ! warnings=$(cargo about generate --locked --fail "$@" --output-file "$notices/qrouton-gpui.txt" about.hbs 2>&1) ||
+		printf '%s\n' "$warnings" | grep -q 'failed to validate'; then
+		printf 'Cannot collect the crate notices:\n%s\n' "$warnings" >&2
+		return 1
+	fi
+	chmod 644 "$notices/qrouton-gpui.txt"
+)
+
 # fail reports against checking, which each verify script sets.
 fail() {
 	printf '%s verification failed: %s\n' "$checking" "$*" >&2
 	exit 1
+}
+
+# until_true SECONDS WHAT COMMAND... waits for the command to succeed, and needs bash.
+until_true() {
+	local limit=$((SECONDS + $1)) what=$2
+	shift 2
+	until "$@" >/dev/null 2>&1; do
+		[ "$SECONDS" -lt "$limit" ] || fail "timed out waiting for $what"
+		sleep 0.1
+	done
 }
 
 # require_docker_and WHY TOOL... fails unless Docker runs and every tool is here.
