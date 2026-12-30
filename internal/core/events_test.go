@@ -19,6 +19,7 @@ const (
 	assemblyRequestedName = "assembly:requested"
 	orgsChangedName       = "orgs:changed"
 	uiScaleName           = "ui:scale"
+	updateName            = "update"
 )
 
 // emitFunc flattens each event back into a name and payload, so a test can
@@ -58,6 +59,7 @@ func (e emitFunc) AssemblyProgress(p ProgressEvent)                 { e(assembly
 func (e emitFunc) AssemblyRequested(ticket string, _ func() string) { e(assemblyRequestedName, ticket) }
 func (e emitFunc) OrgsChanged(orgs []string)                        { e(orgsChangedName, orgs) }
 func (e emitFunc) UIScale(scale int)                                { e(uiScaleName, scale) }
+func (e emitFunc) Update(s UpdateState)                             { e(updateName, s) }
 
 func startTerm(term *Term, id string, cols, rows int) error {
 	return term.Drive(id, Size{Cols: cols, Rows: rows})

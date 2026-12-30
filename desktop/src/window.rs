@@ -110,6 +110,7 @@ pub struct Workbench {
     pub(crate) title_key: ui::MenuKey,
     pub(crate) app_key: ui::MenuKey,
     pub(crate) more_key: ui::MenuKey,
+    pub(crate) update_key: ui::MenuKey,
     pub(crate) strip_scroll: ScrollHandle,
     pub(crate) menu_search: Option<(gpui::Entity<ui::Input>, gpui::Subscription)>,
     pub(crate) menu_query: String,
@@ -268,6 +269,7 @@ impl Workbench {
             title_key: Default::default(),
             app_key: Default::default(),
             more_key: Default::default(),
+            update_key: Default::default(),
             strip_scroll: Default::default(),
             menu_search: None,
             menu_query: String::new(),
@@ -355,6 +357,9 @@ impl Workbench {
             )
         ) && (!connected || self.view.selection != next.selection)
         {
+            self.popup = None;
+        }
+        if matches!(self.popup, Some(Popup::Update)) && next.update_command().is_none() {
             self.popup = None;
         }
         if let Some(Popup::Docs(child)) = &mut self.popup

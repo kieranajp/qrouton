@@ -532,7 +532,7 @@ impl RenderOnce for Action {
                         }
                     })
                     .on_mouse_down(MouseButton::Left, |_, window, _| window.prevent_default());
-                if enabled && is_menu {
+                if enabled && is_menu && key.is_none() {
                     body = body
                         .when(focused, |el| el.bg(rgb(MENU_HOVER)).text_color(rgb(BRIGHT)))
                         .hover(|el| el.bg(rgb(MENU_HOVER)).text_color(rgb(BRIGHT)));
@@ -891,6 +891,10 @@ impl Control {
             scroll: None,
         }
     }
+    /// A key watches the pointer itself, and an element takes one hover listener.
+    pub(crate) fn is_key(&self) -> bool {
+        self.key.is_some()
+    }
     pub fn size(mut self, size: KeySize) -> Self {
         if let Some(key) = &mut self.key {
             key.size = size;
@@ -998,6 +1002,26 @@ impl Control {
             caption.is_none() && !matches!(kind, Add | Dashboard),
         )
         .size(size)
+    }
+    /// The upgrade key. In the icon rail one arrow stands for both kinds.
+    pub(crate) fn update(name: String, opens_page: bool, wide: bool) -> Self {
+        let name = gpui::SharedString::from(name);
+        let face = row().justify_center();
+        let face = if wide {
+            face.child(name.clone()).when(opens_page, |el| {
+                el.child(icon(Icon::External, ON_KEY).size(units(14.)))
+            })
+        } else {
+            face.child(icon(Icon::Up, STANDARD.label))
+        };
+        let tooltip = name.clone();
+        Self::new("update", name, Role::Button)
+            .content(|el| {
+                el.when(!wide, |el| {
+                    el.tooltip(move |_, cx| cx.new(|_| Tooltip(tooltip.clone())).into())
+                })
+            })
+            .key(Button::Neutral, face, false)
     }
     pub fn title(id: impl Into<ElementId>, name: &'static str, title: gpui::SharedString) -> Self {
         Self::new(id, name, Role::Button).content(|el| {

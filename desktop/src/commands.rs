@@ -137,6 +137,7 @@ pub(crate) enum Popup {
     Link(Page, String, Option<String>),
     Image(Page, i32),
     App,
+    Update,
     Info(&'static str, String),
 }
 
@@ -156,6 +157,7 @@ pub(crate) enum Copied {
     Document(String),
     Link(String),
     Value(bool),
+    Update,
 }
 
 #[derive(Clone, PartialEq)]
@@ -178,6 +180,9 @@ pub(crate) enum Intent {
     Retry,
     Desktop(Shortcut),
     AppMenu,
+    Update,
+    CopyUpdate,
+    ReleasePage,
     DismissInfo,
     Documents,
 
@@ -216,7 +221,7 @@ impl Intent {
     fn opens_menu(&self) -> bool {
         matches!(
             self,
-            Self::AppMenu | Self::MoreTabs | Self::Identity | Self::Documents
+            Self::AppMenu | Self::MoreTabs | Self::Identity | Self::Documents | Self::Update
         )
     }
 }
@@ -351,6 +356,8 @@ impl Workbench {
         };
         let control = if let Some(child) = child {
             control.menu_focus(&child.focus)
+        } else if layer == Layer::Menu && control.is_key() {
+            control.menu_focus(&self.menu_focus)
         } else if layer == Layer::Menu {
             let kind = match &intent {
                 Intent::Submenu(kind) => Some(kind.clone()),
@@ -666,6 +673,12 @@ impl Workbench {
                 self.shows_page(page, cx)
                     && (url.starts_with("https://") || url.starts_with("http://"))
             }
+            Update | CopyUpdate => view.update_command().is_some(),
+            ReleasePage => view
+                .update
+                .release
+                .as_ref()
+                .is_some_and(|r| r.url.starts_with("https://")),
             Find(id) => self.visible_document(id),
             Compare(id) | Copy(id) => {
                 matches!(&self.popup, Some(Popup::Header {id:target,..}) if target == id)
@@ -1028,6 +1041,20 @@ impl Workbench {
                 }
             }
             AppMenu => self.popup = Some(Popup::App),
+            Update => self.popup = Some(Popup::Update),
+            CopyUpdate => {
+                if let Some(command) = self.view.update_command() {
+                    self.copy_with_feedback(command.to_owned(), Copied::Update, cx);
+                }
+            }
+            ReleasePage => {
+                if self.popup.is_some() {
+                    self.close_popup(window, cx);
+                }
+                if let Some(release) = &self.view.update.release {
+                    cx.open_url(&release.url);
+                }
+            }
             Documents => {
                 self.open_list(
                     Popup::Docs(None),

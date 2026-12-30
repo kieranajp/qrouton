@@ -11,6 +11,7 @@ pub(crate) struct MenuKey(Rc<Cell<Bounds<Pixels>>>);
 pub(crate) enum Placement {
     Below(MenuKey),
     Beside(MenuKey),
+    Above(MenuKey),
     Pointer(Point<Pixels>),
 }
 
@@ -263,6 +264,10 @@ pub(crate) fn menu_panel(
                         b.bottom() + gap
                     };
                     point(x, y)
+                }
+                Placement::Above(key) => {
+                    let b = key.0.get();
+                    point(b.left(), b.top() - pixels(window, 10.) - size.height)
                 }
                 Placement::Beside(key) => {
                     let b = key.0.get();
