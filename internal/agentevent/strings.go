@@ -35,6 +35,8 @@ const (
 	HookPostToolUseFailure = "PostToolUseFailure"
 	HookUserPromptSubmit   = "UserPromptSubmit"
 	HookStopFailure        = "StopFailure"
+	// HookPreInvocation is agy's, before every call to its model.
+	HookPreInvocation = "PreInvocation"
 
 	// TargetLimit and MessageLimit are in runes, and keep a reduced event small
 	// whatever the tool was handed or the model wrote.
@@ -51,6 +53,9 @@ const (
 	ToolAgent        = "Agent"
 	ToolTaskLegacy   = "Task"
 	toolBash         = "Bash"
+	toolRead         = "Read"
+	toolWrite        = "Write"
+	toolEdit         = "Edit"
 	toolGrep         = "Grep"
 	toolGlob         = "Glob"
 	toolWebFetch     = "WebFetch"
@@ -62,6 +67,10 @@ const (
 
 	spawnAsyncStatus   = "async_launched"
 	backgroundSubagent = "subagent"
+
+	agySubagentType      = "subagent"
+	agyTerminatedByError = "ERROR"
+	agyErrorUnexplained  = "The turn ended with an error"
 
 	notificationOpen  = "<task-notification>"
 	notificationClose = "</task-notification>"
@@ -77,7 +86,7 @@ const (
 )
 
 // FileWriteTools are the tools whose target is a file the agent wrote.
-var FileWriteTools = []string{"Edit", "Write", "MultiEdit", "NotebookEdit"}
+var FileWriteTools = []string{toolEdit, toolWrite, "MultiEdit", "NotebookEdit"}
 
 // fileInputKeys are where a file tool names its file, in the order tried.
 var fileInputKeys = []string{"file_path", "notebook_path", "path"}
