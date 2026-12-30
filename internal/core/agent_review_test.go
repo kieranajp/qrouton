@@ -13,6 +13,7 @@ import (
 // Only the orchestrator talks to the user: a child's question is the root's
 // to show, and the child just shows the tool it is in.
 func TestAgentStateAChildsQuestionReachesTheUserThroughTheRoot(t *testing.T) {
+	t.Parallel()
 	child := func(hook string, fill func(*workbench.AgentEventRequest)) workbench.AgentEventRequest {
 		return claudeEvent(hook, func(e *workbench.AgentEventRequest) {
 			e.AgentID, e.AgentType = "c1", "explorer"
@@ -55,6 +56,7 @@ func TestAgentStateAChildsQuestionReachesTheUserThroughTheRoot(t *testing.T) {
 // A completed background child the user messages again works again, and hooks
 // stamped before it finished never reopen it.
 func TestAgentStateAResumedChildWorksAgain(t *testing.T) {
+	t.Parallel()
 	events := spikeEvents(t, "run4-bg-hooks")
 	tracker := replayed(t, events)
 	const id = "a5438536af5bc5c5e"
@@ -116,6 +118,7 @@ func resumedChild(t *testing.T) (*agentActivity, agentRecord, func(time.Duration
 // A resumed call whose result reaches the workbench before its start still
 // reopens the child: both were stamped after it finished.
 func TestAgentStateAResumedCallReopensWhicheverHookArrivesFirst(t *testing.T) {
+	t.Parallel()
 	tracker, _, at := resumedChild(t)
 	tracker.apply(at(2*time.Second, agentevent.HookPostToolUse, "resume-1"))
 	tracker.apply(at(time.Second, agentevent.HookPreToolUse, "resume-1"))
@@ -130,6 +133,7 @@ func TestAgentStateAResumedCallReopensWhicheverHookArrivesFirst(t *testing.T) {
 // The previous activation's stop, held back until after the child resumed,
 // must not finish the resumed activation.
 func TestAgentStateAStaleStopDoesNotFinishAResumedChild(t *testing.T) {
+	t.Parallel()
 	events := spikeEvents(t, "run4-bg-hooks")
 	var stop workbench.AgentEventRequest
 	kept := events[:0:0]
@@ -165,6 +169,7 @@ func TestAgentStateAStaleStopDoesNotFinishAResumedChild(t *testing.T) {
 // work. It waits on its agents, not done, until a later stop with nothing of
 // its own still running.
 func TestAgentStateALeadWaitingOnBackgroundChildrenIsNotDone(t *testing.T) {
+	t.Parallel()
 	start := time.Date(2026, 10, 11, 9, 0, 0, 0, time.UTC)
 	step := 0
 	ev := func(hook, agent, typ string, fill func(*workbench.AgentEventRequest)) workbench.AgentEventRequest {
@@ -227,6 +232,7 @@ func TestAgentStateALeadWaitingOnBackgroundChildrenIsNotDone(t *testing.T) {
 // Thinking means between tool calls, which only a runner reporting its tool
 // calls can tell; the page reads that from the tree and the row summary.
 func TestTheTreeAndSummarySayWhetherTheRunnerReportsTools(t *testing.T) {
+	t.Parallel()
 	for provider, want := range map[string]bool{
 		agentProviderClaude: true, agentProviderCodex: false, agentProviderOpenCode: false, agentProviderAgy: false,
 	} {
@@ -244,6 +250,7 @@ func TestTheTreeAndSummarySayWhetherTheRunnerReportsTools(t *testing.T) {
 // The Overview names each lead's stage, and the workflow documents it wrote
 // inside the session, which it opens from the lead's row.
 func TestTheTreeNamesALeadsStageAndTheDocumentsItWrote(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	tracker := replayed(t, nil)
 	lead := func(hook, tool, id, target string) workbench.AgentEventRequest {
@@ -276,6 +283,7 @@ func TestTheTreeNamesALeadsStageAndTheDocumentsItWrote(t *testing.T) {
 // A denied tool call fires PreToolUse and nothing after it. The turn ending
 // abandons it, so the root reads your turn, and later calls show normally.
 func TestAgentStateATurnEndAbandonsACallThatNeverReturned(t *testing.T) {
+	t.Parallel()
 	start := time.Date(2026, 10, 12, 9, 0, 0, 0, time.UTC)
 	at := func(s int, hook string, fill func(*workbench.AgentEventRequest)) workbench.AgentEventRequest {
 		return claudeEvent(hook, func(e *workbench.AgentEventRequest) {

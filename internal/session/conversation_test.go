@@ -16,6 +16,7 @@ func testConversation() Conversation {
 
 // Catches a record that is written but cannot be read back as the same pair.
 func TestConversationRoundTrips(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	if err := RecordConversation(root, testConversation()); err != nil {
 		t.Fatal(err)
@@ -28,6 +29,7 @@ func TestConversationRoundTrips(t *testing.T) {
 
 // Catches a session with no record resuming some conversation anyway.
 func TestConversationMissingReadsAsNone(t *testing.T) {
+	t.Parallel()
 	if got, ok := ReadConversation(t.TempDir()); ok {
 		t.Fatalf("ReadConversation on an empty session = %+v", got)
 	}
@@ -36,6 +38,7 @@ func TestConversationMissingReadsAsNone(t *testing.T) {
 // Catches a hand-edited record smuggling a flag into argv or a path outside the
 // profile into the switch's copy.
 func TestConversationRejectsAnIDOrTranscriptARunnerNeverWrites(t *testing.T) {
+	t.Parallel()
 	good := testConversation()
 	for name, c := range map[string]Conversation{
 		"separator in id":         {ID: "a/b", Transcript: "/p/a/b.jsonl"},
@@ -66,6 +69,7 @@ func TestConversationRejectsAnIDOrTranscriptARunnerNeverWrites(t *testing.T) {
 
 // Catches a fresh launch failing because there was nothing to clear.
 func TestConversationClearTwiceSucceeds(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	if err := RecordConversation(root, testConversation()); err != nil {
 		t.Fatal(err)

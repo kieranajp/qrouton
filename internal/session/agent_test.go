@@ -10,6 +10,7 @@ import (
 )
 
 func TestAgentAliveIgnoresAnUnusablePIDFile(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	if pid, alive := AgentAlive(root); pid != 0 || alive {
 		t.Fatalf("AgentAlive with no pid file = %d, %v; want 0, false", pid, alive)
@@ -23,6 +24,7 @@ func TestAgentAliveIgnoresAnUnusablePIDFile(t *testing.T) {
 }
 
 func TestAgentAliveSeesThisProcess(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	writeAgentPIDTest(t, root, strconv.Itoa(os.Getpid())+"\n")
 	pid, alive := AgentAlive(root)
@@ -32,6 +34,7 @@ func TestAgentAliveSeesThisProcess(t *testing.T) {
 }
 
 func TestAgentAliveReportsAReapedPIDDead(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	cmd := exec.Command("/bin/sh", "-c", "exit 0")
 	if err := cmd.Start(); err != nil {

@@ -1,7 +1,10 @@
 package main
 
 import (
+	"bytes"
+	"cmp"
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -10,6 +13,7 @@ import (
 	"os"
 	"os/exec"
 	"os/signal"
+	"path/filepath"
 	"strings"
 	"sync/atomic"
 	"syscall"
@@ -29,9 +33,11 @@ import (
 )
 
 // daemonCheckWait bounds the check of a build that may hang.
-var daemonCheckWait = 5 * time.Second
+var daemonCheckWait = 10 * time.Second
 
 const (
+	// checkFarewell is how long a check told to stop has to clear up.
+	checkFarewell = 500 * time.Millisecond
 	// reclaimWait leaves a launcher time to hear that its move failed.
 	reclaimWait = 3 * time.Second
 	// answerWait is how long a restarting daemon lets its launcher's answer go
@@ -43,30 +49,80 @@ const (
 var moveWait = 22 * time.Second
 
 // daemonCommand is the daemon as systemd starts it, with no launcher to choose
-// its socket or probe for scopes.
+// its socket or probe for scopes. A running daemon checks any new build with it.
 var daemonCommand = &cli.Command{
 	Name:  service.DaemonSubcommand,
 	Usage: daemonUsage,
 	Flags: []cli.Flag{&cli.BoolFlag{Name: checkFlag, Usage: checkFlagUsage}},
 	Action: func(c *cli.Context) error {
 		if c.Bool(checkFlag) {
-			return checkDaemon(c.App.Writer)
+			return checkDaemon(c.Context, c.App.Writer)
+		}
+		if !service.Supported {
+			return errDaemonService
 		}
 		return managedDaemon()
 	},
 }
 
-// checkDaemon shows that this build runs and accepts the config, short of
-// opening a socket.
-func checkDaemon(out io.Writer) error {
-	if _, err := workbench.SocketDirectory(); err != nil {
+// checkAnswer is what a build says of itself. Daemons of other releases read it,
+// so a field may be added but never renamed.
+type checkAnswer struct {
+	Build    string `json:"build"`
+	Protocol uint32 `json:"protocol"`
+	// Unfinished says that the qrouton-gpui beside it is of another build.
+	Unfinished bool `json:"unfinished,omitempty"`
+}
+
+// checkDaemon says which build this is, then shows that it starts.
+func checkDaemon(ctx context.Context, out io.Writer) error {
+	answer := checkAnswer{Build: api.Build(version), Protocol: api.ProtocolVersion, Unfinished: !companionAgrees(ctx)}
+	if err := json.NewEncoder(out).Encode(answer); err != nil {
 		return err
 	}
-	if _, err := managedConfig(); err != nil {
+	return rehearse(ctx)
+}
+
+// rehearse starts a daemon on sockets of its own and stops where it would
+// publish, so that one already running is not disturbed.
+func rehearse(ctx context.Context) error {
+	ctx, stop := signal.NotifyContext(ctx, os.Interrupt, syscall.SIGTERM)
+	defer stop()
+	sockets, err := workbench.SocketDirectory()
+	if err != nil {
 		return err
 	}
-	_, err := fmt.Fprintln(out, daemonChecked)
+	cfg, err := managedConfig()
+	if err != nil {
+		return err
+	}
+	bin, err := os.Executable()
+	if err != nil {
+		return err
+	}
+	// Below the socket directory, a launcher does not take the socket for an old daemon's.
+	dir, err := os.MkdirTemp(sockets, rehearsalDirPattern)
+	if err != nil {
+		return err
+	}
+	defer os.RemoveAll(dir)
+	// A start that hangs is told to stop, and must still clear up.
+	defer context.AfterFunc(ctx, func() {
+		_ = os.RemoveAll(dir)
+		os.Exit(1)
+	})()
+	d := newDaemon(workbenchPorts{cfg: cfg, bin: bin, spec: launch.WorkbenchSpec{Daemon: true, Socket: filepath.Join(dir, rehearsalSocket)}})
+	err = d.serve(ctx, d.rehearsalOptions(), func(string, func() error) error { return errRehearsed }, nil)
+	if errors.Is(err, errRehearsed) {
+		return nil
+	}
 	return err
+}
+
+func (d *daemon) rehearsalOptions() core.Options {
+	opts := d.bareOptions(d.ports)
+	opts.Rehearsal = true
+	return opts
 }
 
 // managedConfig tells a config.json that a retry cannot fix from a sessions
@@ -183,8 +239,8 @@ func (d *daemon) restartService(offer func() (string, string)) error {
 	if !state.Ours() || state.Binary == "" {
 		return errServiceGone
 	}
-	if err := checkBuild(state.Binary); err != nil {
-		return err
+	if _, err := checkBuild(context.Background(), state.Binary); err != nil {
+		return fmt.Errorf("%w: %w", errBuildUnfit, err)
 	}
 	d.restarting.Store(true)
 	if err := service.Restart(context.Background()); err != nil {
@@ -194,23 +250,37 @@ func (d *daemon) restartService(offer func() (string, string)) error {
 	return nil
 }
 
-func checkBuild(bin string) error {
-	ctx, cancel := context.WithTimeout(context.Background(), daemonCheckWait)
+// checkBuild has the program at bin say what it is and show that it starts. The
+// answer may name the build even where the error says that it does not.
+func checkBuild(ctx context.Context, bin string) (checkAnswer, error) {
+	ctx, cancel := context.WithTimeout(ctx, daemonCheckWait)
 	defer cancel()
 	cmd := exec.CommandContext(ctx, bin, launch.InternalCommand, service.DaemonSubcommand, "--"+checkFlag)
-	cmd.WaitDelay = closingInterval
-	out, err := cmd.Output()
-	if ctx.Err() != nil {
-		return fmt.Errorf("%w: %w", errBuildUnfit, ctx.Err())
+	var said, complaint bytes.Buffer
+	cmd.Stdout, cmd.Stderr = &said, &complaint
+	cmd.Cancel = func() error { return cmd.Process.Signal(syscall.SIGTERM) }
+	cmd.WaitDelay = checkFarewell
+	err := cmd.Run()
+	var answer checkAnswer
+	unnamed := json.NewDecoder(&said).Decode(&answer) != nil || answer.Build == ""
+	switch {
+	case errors.Is(ctx.Err(), context.DeadlineExceeded):
+		return answer, errCheckSlow
+	case unnamed && (err == nil || strings.Contains(complaint.String(), noSuchDaemonCommand)):
+		return answer, errNoCheck
+	case err != nil:
+		return answer, errors.New(cmp.Or(lastComplaint(complaint.String()), err.Error()))
 	}
-	var exited *exec.ExitError
-	if errors.As(err, &exited) {
-		return fmt.Errorf("%w: %s", errBuildUnfit, strings.TrimSpace(string(exited.Stderr)))
+	return answer, nil
+}
+
+// lastComplaint is qrouton's own error, or the first line of anything else.
+func lastComplaint(text string) string {
+	if at := strings.LastIndex(text, logPrefix+" "); at >= 0 {
+		return strings.TrimSpace(text[at+len(logPrefix):])
 	}
-	if err != nil || strings.TrimSpace(string(out)) != daemonChecked {
-		return errors.Join(errBuildUnfit, err)
-	}
-	return nil
+	line, _, _ := strings.Cut(strings.TrimSpace(text), "\n")
+	return line
 }
 
 // moveToService has systemd start the daemon that takes over from this one. This

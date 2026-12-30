@@ -19,6 +19,7 @@ import (
 )
 
 func TestAssetGalleryRegistryContentReadAndAssetRoute(t *testing.T) {
+	t.Parallel()
 	w, _ := testWindows(t)
 	root := w.shown().Root()
 	for _, name := range []string{"first.PNG", "second.webp"} {
@@ -50,6 +51,7 @@ func TestAssetGalleryRegistryContentReadAndAssetRoute(t *testing.T) {
 }
 
 func TestAssetGalleryPayloadCarriesEachEntrysKind(t *testing.T) {
+	t.Parallel()
 	w, _ := testWindows(t)
 	root := w.shown().Root()
 	names := []string{"a.png", "b.mp4", "c.mov", "d.m4v", "a.png"}
@@ -76,6 +78,7 @@ func TestAssetGalleryPayloadCarriesEachEntrysKind(t *testing.T) {
 }
 
 func TestAssetGalleryDesktopAdmissionRejectsMalformedOptions(t *testing.T) {
+	t.Parallel()
 	w, _ := testWindows(t)
 	root := w.shown().Root()
 	if err := os.WriteFile(filepath.Join(root, "ok.png"), []byte("asset"), 0o644); err != nil {
@@ -112,6 +115,7 @@ func openTestGallery(t *testing.T, w *Windows, owner *SessionState) string {
 }
 
 func TestAssetFocusCommitsOwnerKindBoundsAndRevisionTogether(t *testing.T) {
+	t.Parallel()
 	w, _ := testWindows(t)
 	owner := w.shown()
 	other := w.sessions.add(t.TempDir(), nil, nil)
@@ -167,6 +171,7 @@ func TestAssetFocusCommitsOwnerKindBoundsAndRevisionTogether(t *testing.T) {
 }
 
 func TestConcurrentAssetFocusFollowsDesktopCommitOrder(t *testing.T) {
+	t.Parallel()
 	w, _ := testWindows(t)
 	owner := w.shown()
 	id := openTestGallery(t, w, owner)
@@ -223,6 +228,7 @@ func TestConcurrentAssetFocusFollowsDesktopCommitOrder(t *testing.T) {
 }
 
 func TestAssetTokensOnlyReachLiveAdmittedEntries(t *testing.T) {
+	t.Parallel()
 	w, _ := testWindows(t)
 	owner := w.shown()
 	other := w.sessions.add(t.TempDir(), nil, nil)
@@ -273,6 +279,7 @@ func TestAssetTokensOnlyReachLiveAdmittedEntries(t *testing.T) {
 }
 
 func TestGalleryAssetRevalidatesChangedFilesAndRefreshesUnchangedMetadata(t *testing.T) {
+	t.Parallel()
 	w, _ := testWindows(t)
 	owner := w.shown()
 	root := owner.Root()
@@ -363,6 +370,7 @@ func TestGalleryAssetRevalidatesChangedFilesAndRefreshesUnchangedMetadata(t *tes
 }
 
 func TestAcceptedAssetOpenCannotOutliveSessionRetirement(t *testing.T) {
+	t.Parallel()
 	w, _ := testWindows(t)
 	owner := w.shown()
 	openTestGallery(t, w, owner)

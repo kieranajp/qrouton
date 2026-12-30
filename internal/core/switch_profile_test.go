@@ -113,6 +113,7 @@ func (f *switchFixture) untouched(t *testing.T) {
 // Catches a switch that boots before the manifest or the copy is in place, which
 // resumes on the old account or on a profile without the conversation.
 func TestSwitchProfileBootsOnceOnTheTargetWithTheConversationCopied(t *testing.T) {
+	t.Parallel()
 	f := newSwitchFixture(t, "claude")
 	f.record(t)
 	var bootedProfile string
@@ -142,6 +143,7 @@ func TestSwitchProfileBootsOnceOnTheTargetWithTheConversationCopied(t *testing.T
 // Catches a failed copy leaving the session dead, or moved onto a profile that
 // does not hold its conversation.
 func TestSwitchProfileThatCannotCopyBootsBackOnTheOldProfile(t *testing.T) {
+	t.Parallel()
 	f := newSwitchFixture(t, "claude")
 	f.record(t)
 	before, _ := session.ReadConversation(f.root)
@@ -164,6 +166,7 @@ func TestSwitchProfileThatCannotCopyBootsBackOnTheOldProfile(t *testing.T) {
 
 // Catches a refusal that stops the session first and leaves it down.
 func TestSwitchProfileRefusesBeforeStoppingAnything(t *testing.T) {
+	t.Parallel()
 	for name, tc := range map[string]struct {
 		runner, target    string
 		record, unwritten bool
@@ -198,6 +201,7 @@ func TestSwitchProfileRefusesBeforeStoppingAnything(t *testing.T) {
 
 // Catches picking the profile already in use restarting the session.
 func TestSwitchProfileToTheCurrentProfileDoesNothing(t *testing.T) {
+	t.Parallel()
 	f := newSwitchFixture(t, "claude")
 	f.record(t)
 	if err := f.reg.SwitchProfile("octopus", "a"); err != nil {
@@ -209,6 +213,7 @@ func TestSwitchProfileToTheCurrentProfileDoesNothing(t *testing.T) {
 // Catches a switch copying while the runner the supervisor started may still be
 // writing the conversation, because only the supervisor was waited for.
 func TestSwitchProfileCopiesOnlyOnceTheRunnerHasExited(t *testing.T) {
+	t.Parallel()
 	marker := filepath.Join(t.TempDir(), "runner.pid")
 	f := newSwitchFixture(t, "claude", deafGrandchild(marker)...)
 	f.record(t)
@@ -230,6 +235,7 @@ func TestSwitchProfileCopiesOnlyOnceTheRunnerHasExited(t *testing.T) {
 // Catches a switch copying the conversation while a runner it could not kill
 // may still be writing it.
 func TestSwitchProfileWhoseDrainFailsBootsBackWithoutCopying(t *testing.T) {
+	t.Parallel()
 	marker := filepath.Join(t.TempDir(), "runner.pid")
 	f := newSwitchFixture(t, "claude", deafGrandchild(marker)...)
 	f.record(t)
@@ -254,6 +260,7 @@ func TestSwitchProfileWhoseDrainFailsBootsBackWithoutCopying(t *testing.T) {
 // Catches a switch stopping nothing yet still copying and rewriting the manifest
 // under a supervisor another workbench owns.
 func TestSwitchProfileRefusesASupervisorFromAnotherWorkbench(t *testing.T) {
+	t.Parallel()
 	f := newSwitchFixture(t, "claude")
 	f.record(t)
 	if err := f.reg.Unload("octopus"); err != nil {
@@ -276,6 +283,7 @@ func TestSwitchProfileRefusesASupervisorFromAnotherWorkbench(t *testing.T) {
 // Catches a switch to the default profile writing anywhere but the folder the
 // runner will read once no profile moves it.
 func TestSwitchProfileToTheDefaultLandsInTheInheritedFolder(t *testing.T) {
+	t.Parallel()
 	f := newSwitchFixture(t, "claude")
 	f.record(t)
 	home := t.TempDir()
@@ -294,6 +302,7 @@ func TestSwitchProfileToTheDefaultLandsInTheInheritedFolder(t *testing.T) {
 // Catches the switch copying one conversation while the replacement resumes
 // another, because a writer named a new one after the switch first read it.
 func TestSwitchProfileBootsTheConversationItCopied(t *testing.T) {
+	t.Parallel()
 	const later = "c0ffee00-0000-4000-8000-000000000000"
 	for name, tc := range map[string]struct {
 		teardown, boot func(t *testing.T, f *switchFixture)
@@ -343,6 +352,7 @@ func claudeEventWith(generation uint64, c session.Conversation) workbench.AgentE
 // Catches the record still pointing into the profile a switch left, which a
 // second switch then copies from even though that folder may be gone.
 func TestSwitchProfileRecordsTheCopyItCommitted(t *testing.T) {
+	t.Parallel()
 	f := newSwitchFixture(t, "claude")
 	f.record(t)
 	f.profiles["c"] = t.TempDir()
@@ -367,6 +377,7 @@ func TestSwitchProfileRecordsTheCopyItCommitted(t *testing.T) {
 // Catches a switch that stops after copying leaving the record on a copy the
 // manifest never committed to, or the manifest on a profile the record does not name.
 func TestSwitchProfileThatCannotRecordTheCopyBootsBackOnTheOldProfile(t *testing.T) {
+	t.Parallel()
 	f := newSwitchFixture(t, "claude")
 	f.record(t)
 	before, _ := session.ReadConversation(f.root)
@@ -393,6 +404,7 @@ func TestSwitchProfileThatCannotRecordTheCopyBootsBackOnTheOldProfile(t *testing
 // Catches a record left on the old profile by an interrupted switch sending the
 // next switch to a folder that has gone, when the committed profile holds the copy.
 func TestSwitchProfileCopiesFromTheCommittedProfile(t *testing.T) {
+	t.Parallel()
 	f := newSwitchFixture(t, "claude")
 	f.record(t)
 	if _, err := launch.CopyConversation("claude", filepath.Join(f.profiles["a"], "projects", "-octopus", switchID+".jsonl"), f.profiles["b"]); err != nil {

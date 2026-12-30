@@ -26,6 +26,7 @@ func testWindows(t *testing.T) (*Windows, *fakeClient) {
 }
 
 func TestOpenTerminalWindowRegistersATabWithoutOpeningARendererWindow(t *testing.T) {
+	t.Parallel()
 	w, _ := testWindows(t)
 	id, err := w.openWindow(w.shown(), workbench.WindowOptions{
 		Kind:    workbench.KindTerminal,
@@ -50,6 +51,7 @@ func TestOpenTerminalWindowRegistersATabWithoutOpeningARendererWindow(t *testing
 }
 
 func TestSelectionAndProcessStatusEmitWithoutPersisting(t *testing.T) {
+	t.Parallel()
 	reg := testRegistry(t, t.TempDir())
 	owner := reg.Current()
 	emissions := 0
@@ -92,6 +94,7 @@ func TestSelectionAndProcessStatusEmitWithoutPersisting(t *testing.T) {
 }
 
 func TestAgentWindowSelectionFollowsItsOptions(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name string
 		opts workbench.WindowOptions
@@ -145,6 +148,7 @@ func TestAgentWindowSelectionFollowsItsOptions(t *testing.T) {
 }
 
 func TestOpenRejectsATerminalWindowWithNoCommand(t *testing.T) {
+	t.Parallel()
 	w, _ := testWindows(t)
 	if _, err := w.openWindow(w.shown(), workbench.WindowOptions{Kind: workbench.KindTerminal, Label: "empty"}); err != ErrNoWindowCommand {
 		t.Fatalf("open error = %v, want ErrNoWindowCommand", err)
@@ -154,6 +158,7 @@ func TestOpenRejectsATerminalWindowWithNoCommand(t *testing.T) {
 // A document has no command to run, so starting one would index an empty argv
 // and take the whole workbench with it. Document tabs never attach.
 func TestStartRefusesADocumentWindow(t *testing.T) {
+	t.Parallel()
 	w, _ := testWindows(t)
 
 	id, err := w.openWindow(w.shown(), workbench.WindowOptions{
@@ -171,6 +176,7 @@ func TestStartRefusesADocumentWindow(t *testing.T) {
 }
 
 func TestDocumentWindowServesItsTextToThePageAndToTheAgent(t *testing.T) {
+	t.Parallel()
 	w, _ := testWindows(t)
 	id, err := w.openWindow(w.shown(), workbench.WindowOptions{
 		Kind: workbench.KindDocument, Label: "diff", Content: "diff --git a/x b/x",
@@ -191,6 +197,7 @@ func TestDocumentWindowServesItsTextToThePageAndToTheAgent(t *testing.T) {
 // The page styles a diff by line prefix, so it has to be told it holds one —
 // a document that merely quotes a diff must not be painted as one.
 func TestADocumentWindowCarriesItsFormatToThePageAndNotToTheAgent(t *testing.T) {
+	t.Parallel()
 	w, _ := testWindows(t)
 	id, err := w.openWindow(w.shown(), workbench.WindowOptions{
 		Kind: workbench.KindDocument, Label: "diff",
@@ -228,6 +235,7 @@ func TestADocumentWindowCarriesItsFormatToThePageAndNotToTheAgent(t *testing.T) 
 // A pane draws the path its document came from, and only the registry knows the
 // window it is drawing.
 func TestContentReportsTheSessionFileTheDocumentCameFrom(t *testing.T) {
+	t.Parallel()
 	w, _ := testWindows(t)
 	const source = "thoughts/shared/plans/P007-2026-08-11-document-panes.md"
 	id, err := w.openWindow(w.shown(), workbench.WindowOptions{
@@ -254,6 +262,7 @@ func TestContentReportsTheSessionFileTheDocumentCameFrom(t *testing.T) {
 }
 
 func TestContentCarriesAnAuditsChosenTells(t *testing.T) {
+	t.Parallel()
 	w, _ := testWindows(t)
 	for _, tc := range []struct {
 		name, source, content string
@@ -283,6 +292,7 @@ func TestContentCarriesAnAuditsChosenTells(t *testing.T) {
 
 // Catches the page missing what the daemon read, or another kind gaining it.
 func TestContentCarriesAnAuditsSectionsFieldsAndProblems(t *testing.T) {
+	t.Parallel()
 	w, _ := testWindows(t)
 	const content = "---\nsections: [Dashboard, Menus]\nfields: [Expected]\n---\n## Dashboard\n"
 	for _, tc := range []struct {
@@ -316,6 +326,7 @@ func TestContentCarriesAnAuditsSectionsFieldsAndProblems(t *testing.T) {
 // span has to reach the page. A window nobody aimed reports no lines at all,
 // which is how the page knows to stay at the top.
 func TestContentCarriesTheMarkedLinesToThePage(t *testing.T) {
+	t.Parallel()
 	w, _ := testWindows(t)
 	for _, tc := range []struct {
 		name       string
@@ -345,6 +356,7 @@ func TestContentCarriesTheMarkedLinesToThePage(t *testing.T) {
 }
 
 func TestMarkdownViewportStartsUnavailableAndAcceptsOnlyNewValidReports(t *testing.T) {
+	t.Parallel()
 	w, _ := testWindows(t)
 	id, err := w.openWindow(w.shown(), workbench.WindowOptions{
 		Kind: workbench.KindDocument, Format: workbench.FormatMarkdown,
@@ -425,6 +437,7 @@ func TestMarkdownViewportStartsUnavailableAndAcceptsOnlyNewValidReports(t *testi
 }
 
 func TestViewportIsMarkdownOnlyAndOwnerScoped(t *testing.T) {
+	t.Parallel()
 	r := newFakeClient()
 	reg := newSessions()
 	alpha := reg.add(filepath.Join(t.TempDir(), "alpha"), nil, nil)
@@ -459,6 +472,7 @@ func TestViewportIsMarkdownOnlyAndOwnerScoped(t *testing.T) {
 }
 
 func TestAnAttentionWindowReportsWaitingAndRemainsUntilClosed(t *testing.T) {
+	t.Parallel()
 	w, _ := testWindows(t)
 
 	id, err := w.openWindow(w.shown(), workbench.WindowOptions{
@@ -483,6 +497,7 @@ func TestAnAttentionWindowReportsWaitingAndRemainsUntilClosed(t *testing.T) {
 }
 
 func TestCloseOnExitTerminalClosesOnSuccessAndRetainsFailure(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name    string
 		command []string
@@ -521,6 +536,7 @@ func TestCloseOnExitTerminalClosesOnSuccessAndRetainsFailure(t *testing.T) {
 }
 
 func TestStartingAnExistingTerminalReplaysItsRetainedOutput(t *testing.T) {
+	t.Parallel()
 	w, renderer := testWindows(t)
 	id, err := w.openWindow(w.shown(), workbench.WindowOptions{
 		Kind: workbench.KindTerminal, Label: "shell", Cwd: t.TempDir(), Command: []string{"/bin/cat"},
@@ -568,6 +584,7 @@ func TestStartingAnExistingTerminalReplaysItsRetainedOutput(t *testing.T) {
 // Catches a terminal tab built with the wrong ring, such as the agent's short
 // exit tail, which would cut a tab's scrollback to a few screens.
 func TestATerminalTabKeeps256KiBOfScrollback(t *testing.T) {
+	t.Parallel()
 	w, _ := testWindows(t)
 	id, err := w.openWindow(w.shown(), workbench.WindowOptions{
 		Kind: workbench.KindTerminal, Label: "flood", Cwd: t.TempDir(),
@@ -591,6 +608,7 @@ func TestATerminalTabKeeps256KiBOfScrollback(t *testing.T) {
 }
 
 func TestReadStripsEscapesAndCollapsesCarriageReturns(t *testing.T) {
+	t.Parallel()
 	w, _ := testWindows(t)
 	id, err := w.openWindow(w.shown(), workbench.WindowOptions{
 		Kind: workbench.KindTerminal, Label: "output", Cwd: t.TempDir(),
@@ -622,6 +640,7 @@ func TestReadStripsEscapesAndCollapsesCarriageReturns(t *testing.T) {
 }
 
 func TestCloseWindowRejectsAnUnknownID(t *testing.T) {
+	t.Parallel()
 	w, _ := testWindows(t)
 	if err := w.Close("window-99"); err == nil {
 		t.Fatal("closed a window that was never open")
@@ -629,6 +648,7 @@ func TestCloseWindowRejectsAnUnknownID(t *testing.T) {
 }
 
 func TestClosingTheSelectedWindowFallsBackToTheOldestRemainingTab(t *testing.T) {
+	t.Parallel()
 	w, _ := testWindows(t)
 	owner := w.shown()
 	var ids []string
@@ -674,6 +694,7 @@ func TestClosingTheSelectedWindowFallsBackToTheOldestRemainingTab(t *testing.T) 
 // Closing the conversation ends the session, so nothing an agent opened may
 // outlive it.
 func TestStopAllTearsDownEveryWindow(t *testing.T) {
+	t.Parallel()
 	w, _ := testWindows(t)
 	for range 3 {
 		if _, err := w.openWindow(w.shown(), workbench.WindowOptions{
@@ -691,6 +712,7 @@ func TestStopAllTearsDownEveryWindow(t *testing.T) {
 // A tab reports the state of its process, which is what AGENTS.md requires
 // before a tab may stand in for a window.
 func TestATabReportsItsProcessWithoutBeingFocused(t *testing.T) {
+	t.Parallel()
 	w, _ := testWindows(t)
 
 	id, err := w.openWindow(w.shown(), workbench.WindowOptions{
@@ -715,6 +737,7 @@ func TestATabReportsItsProcessWithoutBeingFocused(t *testing.T) {
 // A page asks for its own session's windows by slug, and drawing another
 // session's tabs is drawing work the user cannot reach from that window.
 func TestSurfacesAnswersEachSessionWithItsOwnWindows(t *testing.T) {
+	t.Parallel()
 	r := newFakeClient()
 	reg := newSessions()
 	alpha := reg.add(filepath.Join(t.TempDir(), "alpha"), nil, nil)
@@ -784,6 +807,7 @@ func openDocuments(t *testing.T, w *Windows, owner *SessionState, n int) []strin
 }
 
 func TestReorderingATabMovesItRightwardsOrLeftwardsInTheWholeOrder(t *testing.T) {
+	t.Parallel()
 	w, _ := testWindows(t)
 	owner := w.shown()
 	ids := openDocuments(t, w, owner, 4)
@@ -804,6 +828,7 @@ func TestReorderingATabMovesItRightwardsOrLeftwardsInTheWholeOrder(t *testing.T)
 }
 
 func TestATabOpenedAfterAReorderStillLandsAtTheRightHandEnd(t *testing.T) {
+	t.Parallel()
 	w, _ := testWindows(t)
 	owner := w.shown()
 	ids := openDocuments(t, w, owner, 3)
@@ -819,6 +844,7 @@ func TestATabOpenedAfterAReorderStillLandsAtTheRightHandEnd(t *testing.T) {
 }
 
 func TestReorderClampsAnOutOfRangeIndexRatherThanErroringOrPanicking(t *testing.T) {
+	t.Parallel()
 	w, _ := testWindows(t)
 	owner := w.shown()
 	ids := openDocuments(t, w, owner, 3)
@@ -839,6 +865,7 @@ func TestReorderClampsAnOutOfRangeIndexRatherThanErroringOrPanicking(t *testing.
 }
 
 func TestReorderRefusesAnUnknownSessionOrAWindowFromAnotherOne(t *testing.T) {
+	t.Parallel()
 	r := newFakeClient()
 	reg := newSessions()
 	alpha := reg.add(filepath.Join(t.TempDir(), "alpha"), nil, nil)
@@ -859,6 +886,7 @@ func TestReorderRefusesAnUnknownSessionOrAWindowFromAnotherOne(t *testing.T) {
 }
 
 func TestReorderEmitsSurfacesUnlessTheMoveIsANoOp(t *testing.T) {
+	t.Parallel()
 	reg := testRegistry(t, t.TempDir())
 	owner := reg.Current()
 	emissions := 0
@@ -890,6 +918,7 @@ func TestReorderEmitsSurfacesUnlessTheMoveIsANoOp(t *testing.T) {
 }
 
 func TestClosingTheSelectedTabAfterAReorderFallsBackToTheLeftmostRemainingTab(t *testing.T) {
+	t.Parallel()
 	w, _ := testWindows(t)
 	owner := w.shown()
 	ids := openDocuments(t, w, owner, 3)
@@ -912,6 +941,7 @@ func TestClosingTheSelectedTabAfterAReorderFallsBackToTheLeftmostRemainingTab(t 
 // Both payloads reach every session's page, so each has to say which session it
 // is about before the page can decide whether it is being spoken to.
 func TestTheWindowPayloadsNameTheirSession(t *testing.T) {
+	t.Parallel()
 	w, r := testWindows(t)
 	owner := w.shown()
 
@@ -977,6 +1007,7 @@ func waitForDiagram(t *testing.T, emitted <-chan emittedDiagram) emittedDiagram 
 }
 
 func TestRenderDiagramsQueuesAMissAndAnswersACacheHitInPlace(t *testing.T) {
+	t.Parallel()
 	w, id, emitted := diagramDocument(t, "# Notes\n\n```d2\na -> b\n```\n")
 
 	found, err := w.RenderDiagrams(id, 42)
@@ -1010,6 +1041,7 @@ func TestRenderDiagramsQueuesAMissAndAnswersACacheHitInPlace(t *testing.T) {
 }
 
 func TestARefusedDiagramEmitsItsReasonRatherThanNothing(t *testing.T) {
+	t.Parallel()
 	w, id, emitted := diagramDocument(t, "```d2\nc: {\n```\n")
 
 	found, err := w.RenderDiagrams(id, 42)
@@ -1027,6 +1059,7 @@ func TestARefusedDiagramEmitsItsReasonRatherThanNothing(t *testing.T) {
 }
 
 func TestRenderDiagramsHasNothingToSayAboutOtherWindows(t *testing.T) {
+	t.Parallel()
 	w, _ := testWindows(t)
 	for name, opts := range map[string]workbench.WindowOptions{
 		"a terminal": {
@@ -1055,6 +1088,7 @@ func TestRenderDiagramsHasNothingToSayAboutOtherWindows(t *testing.T) {
 // A document tab follows its file, so a plan whose checkboxes move under an
 // open pane redraws without the user reopening it.
 func TestRescanPushesChangedDocumentsAndLeavesTheViewportAlone(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	reg := testRegistry(t, root)
 	var mu sync.Mutex
@@ -1198,6 +1232,7 @@ func TestRescanPushesChangedDocumentsAndLeavesTheViewportAlone(t *testing.T) {
 // The poller rewrites an open document's text under the registry lock, so
 // everything that serves that text has to read it under the same lock.
 func TestRescanCannotRaceTheReadsOfTheTextItRewrites(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	w := newWindows(emitFunc(func(string, any) {}), testRegistry(t, root))
 	t.Cleanup(w.stopAll)
@@ -1254,6 +1289,7 @@ func openOverview(t *testing.T, w *Windows, owner *SessionState) string {
 }
 
 func TestOverviewWindowOpensOncePinnedAndFirst(t *testing.T) {
+	t.Parallel()
 	w, _ := testWindows(t)
 	owner := w.shown()
 	id := openOverview(t, w, owner)
@@ -1270,6 +1306,7 @@ func TestOverviewWindowOpensOncePinnedAndFirst(t *testing.T) {
 }
 
 func TestOverviewWindowRefusesClose(t *testing.T) {
+	t.Parallel()
 	w, _ := testWindows(t)
 	owner := w.shown()
 	id := openOverview(t, w, owner)
@@ -1282,6 +1319,7 @@ func TestOverviewWindowRefusesClose(t *testing.T) {
 }
 
 func TestOverviewWindowGoesWithItsSession(t *testing.T) {
+	t.Parallel()
 	w, _ := testWindows(t)
 	owner := w.shown()
 	id := openOverview(t, w, owner)
@@ -1292,6 +1330,7 @@ func TestOverviewWindowGoesWithItsSession(t *testing.T) {
 }
 
 func TestOverviewWindowStaysLeftmost(t *testing.T) {
+	t.Parallel()
 	w, _ := testWindows(t)
 	owner := w.shown()
 	overview := openOverview(t, w, owner)
@@ -1312,6 +1351,7 @@ func TestOverviewWindowStaysLeftmost(t *testing.T) {
 }
 
 func TestOverviewWindowIsTheWorkbenchsToOpen(t *testing.T) {
+	t.Parallel()
 	w, _ := testWindows(t)
 	_, err := w.openWindow(w.shown(), workbench.WindowOptions{Kind: workbench.KindOverview, Label: "Overview"})
 	if !errors.Is(err, ErrOverviewWindowReserved) {
@@ -1373,6 +1413,7 @@ func lastReplay(t *testing.T, r *fakeClient, id string) (string, bool) {
 }
 
 func TestMountingALaunchedTerminalAttachesToItsProcess(t *testing.T) {
+	t.Parallel()
 	w, renderer := testWindows(t)
 	id, err := w.openAgentWindow(w.shown(), workbench.WindowOptions{
 		Kind: workbench.KindTerminal, Label: "shell", Cwd: t.TempDir(), Command: []string{"/bin/cat"},
@@ -1424,6 +1465,7 @@ func lastOutput(r *fakeClient, id string) Output {
 }
 
 func TestLaunchingAMountedTerminalChangesNothing(t *testing.T) {
+	t.Parallel()
 	w, renderer := testWindows(t)
 	id, err := w.openWindow(w.shown(), workbench.WindowOptions{
 		Kind: workbench.KindTerminal, Label: "shell", Cwd: t.TempDir(), Command: []string{"/bin/cat"},
@@ -1454,6 +1496,7 @@ func TestLaunchingAMountedTerminalChangesNothing(t *testing.T) {
 }
 
 func TestMountingAFailedTerminalReplaysItsOutput(t *testing.T) {
+	t.Parallel()
 	w, renderer := testWindows(t)
 	id, err := w.openAgentWindow(w.shown(), workbench.WindowOptions{
 		Kind: workbench.KindTerminal, Label: "failing", Cwd: t.TempDir(), CloseOnExit: true,
@@ -1481,6 +1524,7 @@ func TestMountingAFailedTerminalReplaysItsOutput(t *testing.T) {
 }
 
 func TestAFailedLaunchLeavesNoTab(t *testing.T) {
+	t.Parallel()
 	w, _ := testWindows(t)
 	_, err := w.openAgentWindow(w.shown(), workbench.WindowOptions{
 		Kind: workbench.KindTerminal, Label: "nowhere", Cwd: filepath.Join(t.TempDir(), "missing"),
@@ -1495,6 +1539,7 @@ func TestAFailedLaunchLeavesNoTab(t *testing.T) {
 }
 
 func TestRetainedTerminalReadsRunningAndFinalOutputAcrossInputBarrier(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name, status, command string
 		code                  int
@@ -1550,6 +1595,7 @@ func TestRetainedTerminalReadsRunningAndFinalOutputAcrossInputBarrier(t *testing
 }
 
 func TestSilentTerminalTabsDistinguishRunningSuccessFailureAndSignals(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name, command, status string
 		code                  int
@@ -1594,6 +1640,7 @@ func TestSilentTerminalTabsDistinguishRunningSuccessFailureAndSignals(t *testing
 }
 
 func TestTerminalCompletionCommitsBeforeLiveExitAndSerializesReadsAndReplay(t *testing.T) {
+	t.Parallel()
 	reg := testRegistry(t, t.TempDir())
 	entered, release := make(chan struct{}), make(chan struct{})
 	var w *Windows
@@ -1664,6 +1711,7 @@ func TestTerminalCompletionCommitsBeforeLiveExitAndSerializesReadsAndReplay(t *t
 }
 
 func TestTerminalReadAttachAndCloseCanRaceWithoutInventingCompletion(t *testing.T) {
+	t.Parallel()
 	w, _ := testWindows(t)
 	for range 30 {
 		id, err := w.openAgentWindow(w.shown(), workbench.WindowOptions{
@@ -1696,6 +1744,7 @@ func TestTerminalReadAttachAndCloseCanRaceWithoutInventingCompletion(t *testing.
 }
 
 func TestConcurrentLaunchAndMountStartOnlyOneTerminalProcess(t *testing.T) {
+	t.Parallel()
 	w, _ := testWindows(t)
 	dir := t.TempDir()
 	id, err := w.openWindow(w.shown(), workbench.WindowOptions{
@@ -1733,6 +1782,7 @@ func TestConcurrentLaunchAndMountStartOnlyOneTerminalProcess(t *testing.T) {
 // Catches a tab already open on the document left where it was, or a second
 // click on the same item that no longer scrolls.
 func TestOpeningADocumentAtALineMovesTheOpenTabThere(t *testing.T) {
+	t.Parallel()
 	w, r := testWindows(t)
 	const doc = "thoughts/shared/todos/T1-rollout.md"
 	id, err := w.openStructural(w.shown(), workbench.WindowOptions{
@@ -1773,6 +1823,7 @@ func TestOpeningADocumentAtALineMovesTheOpenTabThere(t *testing.T) {
 // Catches a new tab announced before its line is set, so the page's first read
 // of it has no item to mark.
 func TestADocumentOpenedAtALineCarriesItInItsFirstContent(t *testing.T) {
+	t.Parallel()
 	const doc = "thoughts/shared/todos/T1-rollout.md"
 	var mu sync.Mutex
 	var w *Windows
@@ -1816,6 +1867,7 @@ func TestADocumentOpenedAtALineCarriesItInItsFirstContent(t *testing.T) {
 // Catches an open tab selected before it is aimed, so a page mounting on the
 // selection can read it unaimed.
 func TestADocumentAlreadyOpenIsAimedBeforeItIsSelected(t *testing.T) {
+	t.Parallel()
 	const doc = "thoughts/shared/todos/T1-rollout.md"
 	var mu sync.Mutex
 	var order []string
@@ -1857,6 +1909,7 @@ func TestADocumentAlreadyOpenIsAimedBeforeItIsSelected(t *testing.T) {
 // Catches a todo opened from the dashboard landing in whichever session happens
 // to be on screen.
 func TestOpeningADocumentAtALineOpensItInTheNamedSession(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	reg := testRegistry(t, sessionDir(t, root, "onscreen"))
 	other := reg.add(sessionDir(t, root, "elsewhere"), []string{"/bin/cat"}, os.Environ())
@@ -1882,6 +1935,7 @@ func TestOpeningADocumentAtALineOpensItInTheNamedSession(t *testing.T) {
 // Catches a terminal left out of the set a client re-attaches after a stream
 // break, or one listed with a size before it has started.
 func TestTerminalsListsEachSessionsConversationAndTerminalTabs(t *testing.T) {
+	t.Parallel()
 	reg, term, windows := testKernel(t, newFakeClient().Emit)
 	root := t.TempDir()
 	alpha := reg.add(sessionDir(t, root, "alpha"), []string{"/bin/cat"}, os.Environ())
@@ -1927,6 +1981,7 @@ func TestTerminalsListsEachSessionsConversationAndTerminalTabs(t *testing.T) {
 }
 
 func TestExitPreservesShellIdentityAndWaitingCommandStatus(t *testing.T) {
+	t.Parallel()
 	w, _ := testWindows(t)
 	owner := w.shown()
 	shell, err := w.openShell(owner, workbench.WindowOptions{

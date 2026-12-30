@@ -37,6 +37,7 @@ func resumeFixture(t *testing.T, name string) []workbench.AgentEventRequest {
 // The orchestrator resumes a finished background agent with SendMessage. The
 // resume lands on the agent's own row; it never adds a sibling.
 func TestAgentTreeAResumeByMessageReopensTheOriginalAgent(t *testing.T) {
+	t.Parallel()
 	events := resumeFixture(t, "run6-resume-hooks")
 	const id = "a50ab93914355af81"
 	var resumed int
@@ -65,6 +66,7 @@ func TestAgentTreeAResumeByMessageReopensTheOriginalAgent(t *testing.T) {
 // helper that also announces a start adds no typeless row beside the agent
 // the orchestrator resumed.
 func TestAgentTreeIgnoresTypelessHelperAgents(t *testing.T) {
+	t.Parallel()
 	events := resumeFixture(t, "run7-interactive-resume-hooks")
 	last := events[len(events)-1].Timestamp
 	helper := func(offset time.Duration, hook string, fill func(*workbench.AgentEventRequest)) workbench.AgentEventRequest {

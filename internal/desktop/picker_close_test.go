@@ -17,6 +17,7 @@ import (
 // for every handler, so it would wait out the whole clone, and return with the
 // add's partial clone still on disk.
 func TestClosingDuringAnAddReturnsOnceTheAddHasCleanedUp(t *testing.T) {
+	t.Setenv("XDG_CACHE_HOME", t.TempDir())
 	opts, _ := testOptions(t)
 	if err := github.WriteRepoCache([]string{"org"}, []github.Repo{
 		{Org: "org", Name: "svc", SSHURL: "git@example.invalid:org/svc.git", DefaultBranch: "main"},
@@ -82,6 +83,7 @@ func holdClones(t *testing.T) func() bool {
 // Catches a Create that clones on a context Close does not cancel: Close
 // waits for every call, so it would wait out the whole clone.
 func TestClosingDuringACreateReturnsAndLeavesNoSession(t *testing.T) {
+	t.Setenv("XDG_CACHE_HOME", t.TempDir())
 	opts, _ := testOptions(t)
 	opts.SessionRoot = ""
 	if err := github.WriteRepoCache([]string{"org"}, []github.Repo{

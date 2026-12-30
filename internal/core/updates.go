@@ -1,6 +1,7 @@
 package core
 
 import (
+	"cmp"
 	"context"
 	"net/http"
 	"sync"
@@ -14,7 +15,7 @@ type UpdateState struct {
 	Running string
 	// Installed is the build on disk when it is not the one running.
 	Installed string
-	// Release is zero when none is newer.
+	// Release is zero when none is newer than the build on disk.
 	Release updates.Release
 	// Problem is why the installed build cannot start.
 	Problem    string
@@ -36,6 +37,8 @@ type Updates struct {
 
 	mu    sync.Mutex
 	state UpdateState
+	// latest is the newest release, whether or not it is on disk already.
+	latest updates.Release
 }
 
 func newUpdates(version string, client *http.Client, wanted func() bool, events Events) *Updates {
@@ -47,6 +50,12 @@ func (u *Updates) State() UpdateState {
 	u.mu.Lock()
 	defer u.mu.Unlock()
 	return u.state
+}
+
+// SetInstalled names the build on disk when it is not the one running, and why
+// it cannot start. Both are empty when there is nothing to say.
+func (u *Updates) SetInstalled(build, problem string) {
+	u.change(func(s *UpdateState) { s.Installed, s.Problem = build, problem })
 }
 
 // Arrived says a client has attached.
@@ -94,11 +103,11 @@ func (u *Updates) watch(ctx context.Context) {
 }
 
 func (u *Updates) check(ctx context.Context) bool {
-	release, _, err := updates.Newer(ctx, u.client, u.endpoint, u.State().Running)
+	release, err := updates.Latest(ctx, u.client, u.endpoint, u.State().Running)
 	if err != nil {
 		return false
 	}
-	u.change(func(s *UpdateState) { s.Release = release })
+	u.change(func(*UpdateState) { u.latest = release })
 	return true
 }
 
@@ -108,6 +117,10 @@ func (u *Updates) change(edit func(*UpdateState)) {
 	defer u.mu.Unlock()
 	next := u.state
 	edit(&next)
+	next.Release = updates.Release{}
+	if u.latest.Outdates(cmp.Or(next.Installed, next.Running)) {
+		next.Release = u.latest
+	}
 	if next == u.state {
 		return
 	}

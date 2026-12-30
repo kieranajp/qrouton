@@ -12,6 +12,7 @@ import (
 )
 
 func TestMarkOpenedRoundTripsThroughLastOpened(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	at := time.Now().UTC()
 	if err := MarkOpened(root, at); err != nil {
@@ -27,6 +28,7 @@ func TestMarkOpenedRoundTripsThroughLastOpened(t *testing.T) {
 }
 
 func TestLastOpenedReadsAnUnusableStampAsNeverShown(t *testing.T) {
+	t.Parallel()
 	if at, ok := LastOpened(t.TempDir()); ok || !at.IsZero() {
 		t.Fatalf("LastOpened with no stamp = %v, %v; want the zero time and false", at, ok)
 	}
@@ -43,6 +45,7 @@ func TestLastOpenedReadsAnUnusableStampAsNeverShown(t *testing.T) {
 }
 
 func TestMarkOpenedLeavesTheManifestByteForByte(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	if err := WriteManifest(root, Manifest{Slug: "webhook", Name: "webhook retry", Mode: ModeRPI}); err != nil {
 		t.Fatal(err)
@@ -64,6 +67,7 @@ func TestMarkOpenedLeavesTheManifestByteForByte(t *testing.T) {
 }
 
 func TestPreferredUsesTheLatestStampAndFallsBackToCreationTime(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	sessions := []Manifest{
 		{Slug: "octopus", CreatedAt: time.Now().Add(-48 * time.Hour)},
@@ -86,6 +90,7 @@ func TestPreferredUsesTheLatestStampAndFallsBackToCreationTime(t *testing.T) {
 // Catches a writer that runs outside a launch and follows a linked private
 // folder. The session must still load, so the user can see it and its error.
 func TestNothingIsWrittenThroughALinkedPrivateFolder(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	dir, outside := filepath.Join(root, "octopus"), t.TempDir()
 	if err := os.Mkdir(dir, 0o755); err != nil {

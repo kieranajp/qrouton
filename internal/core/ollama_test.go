@@ -96,6 +96,7 @@ func pullLines(w http.ResponseWriter, lines ...string) {
 }
 
 func TestOllamaCheckTellsUnreachableMissingAndReady(t *testing.T) {
+	t.Parallel()
 	for _, installed := range []bool{true, false} {
 		closed := httptest.NewServer(http.NotFoundHandler())
 		closed.Close()
@@ -119,6 +120,7 @@ func TestOllamaCheckTellsUnreachableMissingAndReady(t *testing.T) {
 }
 
 func TestOllamaPullReportsRisingProgressThenReady(t *testing.T) {
+	t.Parallel()
 	stub := &ollamaStub{}
 	stub.pull = func(w http.ResponseWriter, r *http.Request) {
 		pullLines(w, `{"status":"pulling manifest"}`)
@@ -153,6 +155,7 @@ func TestOllamaPullReportsRisingProgressThenReady(t *testing.T) {
 }
 
 func TestOllamaPullFailsWithTheStreamError(t *testing.T) {
+	t.Parallel()
 	stub := &ollamaStub{}
 	stub.pull = func(w http.ResponseWriter, r *http.Request) {
 		pullLines(w, `{"status":"pulling manifest"}`, `{"error":"pull model manifest: file does not exist"}`)
@@ -166,6 +169,7 @@ func TestOllamaPullFailsWithTheStreamError(t *testing.T) {
 }
 
 func TestOllamaCancelPullStopsTheRequestAndAnswersMissing(t *testing.T) {
+	t.Parallel()
 	stub := &ollamaStub{}
 	started, stopped, release := make(chan struct{}), make(chan struct{}), make(chan struct{})
 	stub.pull = func(w http.ResponseWriter, r *http.Request) {
@@ -229,6 +233,7 @@ func (f *fakePull) Pull(ctx context.Context, onProgress func(vault.PullProgress)
 }
 
 func TestOllamaCancelAlwaysEndsMissingAndTheLastEventMatches(t *testing.T) {
+	t.Parallel()
 	for i := 0; i < 2000; i++ {
 		events := newOllamaEvents()
 		o := newOllama(&fakePull{}, vault.OllamaModel, emitFunc(events.emit), nil)
@@ -244,6 +249,7 @@ func TestOllamaCancelAlwaysEndsMissingAndTheLastEventMatches(t *testing.T) {
 }
 
 func TestOllamaPullAfterACancelIsNotOverwrittenByTheOldOne(t *testing.T) {
+	t.Parallel()
 	client := &fakePull{}
 	events := newOllamaEvents()
 	o := newOllama(client, vault.OllamaModel, emitFunc(events.emit), nil)

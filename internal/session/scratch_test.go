@@ -14,6 +14,7 @@ import (
 var entropySuffix = regexp.MustCompile(`^[0-9a-f]{4}$`)
 
 func TestSessionSlugAddsSuppliedEntropyWithoutChangingTheDisplayName(t *testing.T) {
+	t.Parallel()
 	if got := SessionSlug("API Cleanup!", "4F3A"); got != "api-cleanup-4f3a" {
 		t.Fatalf("session slug = %q", got)
 	}
@@ -24,6 +25,7 @@ func TestSessionSlugAddsSuppliedEntropyWithoutChangingTheDisplayName(t *testing.
 
 // The suffix is entropy, not a constant: a handful of them must not all agree.
 func TestNewEntropyIsShortAndVaries(t *testing.T) {
+	t.Parallel()
 	seen := map[string]bool{}
 	for range 5 {
 		got := NewEntropy()
@@ -38,6 +40,7 @@ func TestNewEntropyIsShortAndVaries(t *testing.T) {
 }
 
 func TestCreateZeroRepoScratchSession(t *testing.T) {
+	t.Parallel()
 	root := filepath.Join(t.TempDir(), "sessions")
 	if err := os.MkdirAll(root, 0o755); err != nil {
 		t.Fatal(err)
@@ -76,6 +79,7 @@ func TestCreateZeroRepoScratchSession(t *testing.T) {
 }
 
 func TestDeleteKeepsDocumentsWrittenThroughTheThoughtsLink(t *testing.T) {
+	t.Parallel()
 	root := filepath.Join(t.TempDir(), "sessions")
 	if err := os.MkdirAll(root, 0o755); err != nil {
 		t.Fatal(err)

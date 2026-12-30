@@ -1,6 +1,7 @@
 package main
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -31,9 +32,6 @@ import (
 
 const (
 	helloTimeout = 5 * time.Second
-	// restoreInterval is how long a launch can find the daemon unpublished
-	// after a cleaner of old temporary files deletes its descriptor.
-	restoreInterval = 10 * time.Second
 	// handoverWait is short because a launcher that holds the lock may itself
 	// be waiting for this daemon to answer.
 	handoverWait = 2 * time.Second
@@ -48,6 +46,11 @@ const (
 	childDirMode = 0o700
 	childMode    = 0o755
 )
+
+// restoreInterval is how long a launch can find the daemon unpublished after a
+// cleaner of old temporary files deletes its descriptor. A new install takes two
+// or three of them to be noticed.
+var restoreInterval = 10 * time.Second
 
 // daemonWindows checks compatibility before forwarding a ticket or launching
 // a desktop.
@@ -105,11 +108,13 @@ type daemon struct {
 	stop     func()
 	// restoreEvery is restoreInterval outside tests.
 	restoreEvery time.Duration
+	installed    *installWatch
 }
 
 func newDaemon(p workbenchPorts) *daemon {
 	d := &daemon{ports: p, build: api.Build(version), replaced: make(chan struct{}), stopped: make(chan struct{}), restoreEvery: restoreInterval,
 		abandon: func() {}}
+	d.installed = watchInstall(p.bin, d.build)
 	d.interactive.Store(p.spec.Interactive)
 	d.retire = sync.OnceFunc(func() { close(d.replaced) })
 	d.stop = sync.OnceFunc(func() { close(d.stopped) })
@@ -129,6 +134,13 @@ func (p workbenchPorts) daemon() error {
 }
 
 func (d *daemon) options(launcher core.Launcher) core.Options {
+	opts := d.bareOptions(launcher)
+	opts.Vault, opts.Ollama = core.OpenVault(d.ports.cfg), vault.NewOllama()
+	return opts
+}
+
+// bareOptions opens nothing on disk and contacts nobody.
+func (d *daemon) bareOptions(launcher core.Launcher) core.Options {
 	p := d.ports
 	return core.Options{
 		Version: version,
@@ -136,11 +148,10 @@ func (d *daemon) options(launcher core.Launcher) core.Options {
 		ValidateEditor: p.ValidateEditor, ValidateLaunch: p.ValidateLaunch,
 		LinearCommand:     []string{p.bin, "--" + linearIssueFlag},
 		LinearEnvironment: []string{linearPromptEnvVar},
-		Vault:             core.OpenVault(p.cfg), Ollama: vault.NewOllama(),
-		ReplaceHost: d.replaceHost,
-		Launched:    d.launched,
-		Stopped:     d.stopping,
-		Status:      d.status,
+		ReplaceHost:       d.replaceHost,
+		Launched:          d.launched,
+		Stopped:           d.stopping,
+		Status:            d.status,
 	}
 }
 
@@ -195,6 +206,9 @@ func (d *daemon) serve(ctx context.Context, opts core.Options, publish func(sock
 	}
 	check := time.NewTicker(d.restoreEvery)
 	defer check.Stop()
+	watching, unwatch := context.WithCancel(ctx)
+	var looks sync.WaitGroup
+	defer func() { unwatch(); looks.Wait() }()
 	for {
 		select {
 		case <-ctx.Done():
@@ -223,6 +237,7 @@ func (d *daemon) serve(ctx context.Context, opts core.Options, publish func(sock
 			if err := restore(socket); err != nil {
 				log.Printf(restoreFailedLogFormat, err)
 			}
+			looks.Go(func() { d.installed.look(watching, d.core.Updates.SetInstalled) })
 		}
 	}
 }
@@ -268,7 +283,9 @@ func (d *daemon) wasStopped() bool {
 
 // status takes no lock a launch holds, so it answers during one.
 func (d *daemon) status() workbench.StatusAnswer {
-	return workbench.StatusAnswer{Build: d.build, Windows: d.remote.Windows(), Working: d.core.Working()}
+	update := d.core.Updates.State()
+	return workbench.StatusAnswer{Build: d.build, Windows: d.remote.Windows(), Working: d.core.Working(),
+		Installed: update.Installed, Problem: update.Problem}
 }
 
 func (d *daemon) takeUp(req workbench.LaunchRequest) (workbench.LaunchAnswer, func()) {
@@ -321,6 +338,9 @@ func (d *daemon) takeUp(req workbench.LaunchRequest) (workbench.LaunchAnswer, fu
 		}
 		if older {
 			answer.Notes = append(answer.Notes, olderBuildNotice)
+		}
+		if older && errors.Is(err, core.ErrHostBusy) {
+			d.installed.launched(cmp.Or(req.Bin, d.ports.bin), req.Build, d.core.Updates.SetInstalled)
 		}
 		if pending {
 			answer.Notes = append(answer.Notes, rootPendingNotice)

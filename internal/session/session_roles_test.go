@@ -32,6 +32,7 @@ func makeOriginWithBranch(t *testing.T, name, branch string) (origin, mainTip, b
 }
 
 func TestCreatePersistsSessionMode(t *testing.T) {
+	t.Parallel()
 	root := filepath.Join(t.TempDir(), "sessions")
 	if err := os.MkdirAll(root, 0o755); err != nil {
 		t.Fatal(err)
@@ -65,6 +66,7 @@ func TestCreatePersistsSessionMode(t *testing.T) {
 }
 
 func TestCreateSessionWithEditingAndPinnedReference(t *testing.T) {
+	t.Parallel()
 	root := filepath.Join(t.TempDir(), "sessions")
 	if err := os.MkdirAll(root, 0o755); err != nil {
 		t.Fatal(err)
@@ -105,6 +107,7 @@ func TestCreateSessionWithEditingAndPinnedReference(t *testing.T) {
 }
 
 func TestCreateEditingRepoCutFromANonDefaultBase(t *testing.T) {
+	t.Parallel()
 	root := filepath.Join(t.TempDir(), "sessions")
 	if err := os.MkdirAll(root, 0o755); err != nil {
 		t.Fatal(err)
@@ -132,6 +135,7 @@ func TestCreateEditingRepoCutFromANonDefaultBase(t *testing.T) {
 }
 
 func TestCreateReferenceRepoPinnedToANonDefaultBase(t *testing.T) {
+	t.Parallel()
 	root := filepath.Join(t.TempDir(), "sessions")
 	if err := os.MkdirAll(root, 0o755); err != nil {
 		t.Fatal(err)
@@ -167,6 +171,7 @@ func TestCreateReferenceRepoPinnedToANonDefaultBase(t *testing.T) {
 // Nothing names a branch to cut from: no base was chosen, and GitHub reported
 // no default branch either.
 func TestCreateRefusesARepoWithNoBaseAndNoDefaultBranch(t *testing.T) {
+	t.Parallel()
 	root := filepath.Join(t.TempDir(), "sessions")
 	if err := os.MkdirAll(root, 0o755); err != nil {
 		t.Fatal(err)
@@ -199,6 +204,7 @@ func writeManifestFile(t *testing.T, role string) string {
 // understood, and a session carrying it must say so rather than be read as
 // editing by everything that only tests for reference.
 func TestManifestWithARetiredRoleFailsToLoad(t *testing.T) {
+	t.Parallel()
 	dir := writeManifestFile(t, `"active"`)
 	_, err := Load(dir)
 	if err == nil {
@@ -217,6 +223,7 @@ func TestManifestWithARetiredRoleFailsToLoad(t *testing.T) {
 }
 
 func TestManifestRoundTripsEditingAndDefaultsAnEmptyRole(t *testing.T) {
+	t.Parallel()
 	m, err := Load(writeManifestFile(t, `"editing"`))
 	if err != nil {
 		t.Fatal(err)
@@ -234,6 +241,7 @@ func TestManifestRoundTripsEditingAndDefaultsAnEmptyRole(t *testing.T) {
 }
 
 func TestCreateFailureCleansNewSessionDirectoryAndAllowsRetry(t *testing.T) {
+	t.Parallel()
 	root := filepath.Join(t.TempDir(), "sessions")
 	if err := os.MkdirAll(root, 0o755); err != nil {
 		t.Fatal(err)
@@ -259,6 +267,7 @@ func TestCreateFailureCleansNewSessionDirectoryAndAllowsRetry(t *testing.T) {
 }
 
 func TestCreateReclaimsAbandonedAssemblyDirectory(t *testing.T) {
+	t.Parallel()
 	root := filepath.Join(t.TempDir(), "sessions")
 	if err := os.MkdirAll(root, 0o755); err != nil {
 		t.Fatal(err)
@@ -291,6 +300,7 @@ func TestCreateReclaimsAbandonedAssemblyDirectory(t *testing.T) {
 }
 
 func TestCreateRefusesToReclaimUnmarkedDirectory(t *testing.T) {
+	t.Parallel()
 	root := filepath.Join(t.TempDir(), "sessions")
 	if err := os.MkdirAll(root, 0o755); err != nil {
 		t.Fatal(err)
@@ -321,6 +331,7 @@ func TestCreateRefusesToReclaimUnmarkedDirectory(t *testing.T) {
 // The clone URL a repository was assembled from is recorded, so nothing later
 // has to reconstruct a github.com address for it.
 func TestCreateRecordsTheCloneURLItAssembledFrom(t *testing.T) {
+	t.Parallel()
 	root := filepath.Join(t.TempDir(), "sessions")
 	if err := os.MkdirAll(root, 0o755); err != nil {
 		t.Fatal(err)
@@ -350,6 +361,7 @@ func TestCreateRecordsTheCloneURLItAssembledFrom(t *testing.T) {
 // picker composes repositories into the loaded manifest and folds them into one
 // atomic write alongside the mode and the escalation stanza.
 func TestComposeReposAssemblesIntoZeroRepoSession(t *testing.T) {
+	t.Parallel()
 	root := filepath.Join(t.TempDir(), "sessions")
 	if err := os.MkdirAll(root, 0o755); err != nil {
 		t.Fatal(err)
@@ -398,6 +410,7 @@ func TestComposeReposAssemblesIntoZeroRepoSession(t *testing.T) {
 }
 
 func TestSetModePersistsAcrossReread(t *testing.T) {
+	t.Parallel()
 	root := filepath.Join(t.TempDir(), "sessions")
 	if err := os.MkdirAll(root, 0o755); err != nil {
 		t.Fatal(err)
@@ -425,6 +438,7 @@ func TestSetModePersistsAcrossReread(t *testing.T) {
 // mode write must leave no marker, or a later launch would discard a
 // conversation it was meant to keep.
 func TestWriteManifestMarksOnlyTheEscalationHandoff(t *testing.T) {
+	t.Parallel()
 	root := filepath.Join(t.TempDir(), "sessions")
 	if err := os.MkdirAll(root, 0o755); err != nil {
 		t.Fatal(err)
@@ -464,6 +478,7 @@ func TestWriteManifestMarksOnlyTheEscalationHandoff(t *testing.T) {
 }
 
 func TestSessionProgressReportsAssemblyOperations(t *testing.T) {
+	t.Parallel()
 	root := filepath.Join(t.TempDir(), "sessions")
 	if err := os.MkdirAll(root, 0o755); err != nil {
 		t.Fatal(err)
@@ -503,6 +518,7 @@ func TestSessionProgressReportsAssemblyOperations(t *testing.T) {
 // it is covered — the collision handling below it counts names, and cannot tell a
 // repository from itself.
 func TestComposeReposSkipsRepositoriesAlreadyInTheSession(t *testing.T) {
+	t.Parallel()
 	root := filepath.Join(t.TempDir(), "sessions")
 	if err := os.MkdirAll(root, 0o755); err != nil {
 		t.Fatal(err)
@@ -552,6 +568,7 @@ func TestComposeReposSkipsRepositoriesAlreadyInTheSession(t *testing.T) {
 }
 
 func TestParseModeTakesOnlyTheModesASessionHas(t *testing.T) {
+	t.Parallel()
 	for _, mode := range []SessionMode{ModeRPI, ModeAssistant} {
 		if got, err := ParseMode(string(mode)); err != nil || got != mode {
 			t.Errorf("ParseMode(%q) = %q, %v", mode, got, err)
@@ -567,6 +584,7 @@ func TestParseModeTakesOnlyTheModesASessionHas(t *testing.T) {
 // Catches a create that ignores its context and clones on for a caller that has
 // gone, or that leaves the half-made directory behind when it stops.
 func TestCreateWithACancelledContextFailsAndLeavesNoDirectory(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	origin, _ := makeOrigin(t, "svc")
 	ctx, cancel := context.WithCancel(t.Context())
@@ -587,6 +605,7 @@ func TestCreateWithACancelledContextFailsAndLeavesNoDirectory(t *testing.T) {
 // cut, so a retry is refused as BRANCH_EXISTS; and one that, cleaning up, deletes
 // a branch that was there before it.
 func TestCreateThatFailsBeforeItsManifestGivesBackOnlyTheBranchesItCut(t *testing.T) {
+	t.Parallel()
 	root := filepath.Join(t.TempDir(), "sessions")
 	if err := os.MkdirAll(filepath.Join(root, sessionpaths.ThoughtsDirName), 0o755); err != nil {
 		t.Fatal(err)

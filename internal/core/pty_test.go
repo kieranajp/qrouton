@@ -30,6 +30,7 @@ func startTestPTY(t *testing.T, argv ...string) *PTY {
 // Catches Foreground comparing the terminal's group against the wrong pid, or
 // answering for a process that has been stopped.
 func TestForegroundReportsThePTYsForegroundJob(t *testing.T) {
+	t.Parallel()
 	p := startTestPTY(t, "/bin/sh", "-i")
 	settle := func(want bool) {
 		waitFor(t, "the foreground job to settle", func() bool {
@@ -52,6 +53,7 @@ func TestForegroundReportsThePTYsForegroundJob(t *testing.T) {
 // Catches a stop that only sends SIGTERM, or only signals the child rather
 // than its whole process group: a runner that ignores the one outlives its tab.
 func TestStopKillsAGroupThatIgnoresSIGTERMAfterTheGrace(t *testing.T) {
+	t.Parallel()
 	marker := t.TempDir() + "/grandchild.pid"
 	p := startTestPTY(t, "/bin/sh", "-c", "trap '' TERM HUP; sleep 300 & echo $! > "+marker+"; wait")
 	var grandchild int
@@ -115,6 +117,7 @@ func ptySize(p *PTY) (cols, rows int, err error) {
 // Catches a switch copying the conversation while the runner the supervisor
 // started is still writing it: Stop returns once the supervisor alone has exited.
 func TestStopGroupReturnsOnlyOnceAGrandchildIgnoringSIGTERMIsGone(t *testing.T) {
+	t.Parallel()
 	marker := t.TempDir() + "/grandchild.pid"
 	p := startTestPTY(t, deafGrandchild(marker)...)
 	grandchild := readPID(t, marker)
@@ -138,6 +141,7 @@ func TestStopGroupReturnsOnlyOnceAGrandchildIgnoringSIGTERMIsGone(t *testing.T) 
 // Catches StopGroup reporting a drained group while a process it could not kill
 // is still running, which lets a switch copy under a live writer.
 func TestStopGroupReportsAGroupThatOutlivesSIGKILL(t *testing.T) {
+	t.Parallel()
 	marker := t.TempDir() + "/grandchild.pid"
 	p := startTestPTY(t, deafGrandchild(marker)...)
 	grandchild := readPID(t, marker)
@@ -191,6 +195,7 @@ func deafGrandchild(marker string) []string {
 // Catches a terminal whose child reads nothing holding up its own resize or
 // teardown behind input it will never take.
 func TestABlockedWriteHoldsUpNeitherResizeNorStop(t *testing.T) {
+	t.Parallel()
 	p, err := StartPTY([]string{"/bin/sh", "-c", "stty raw -echo; echo deaf; exec sleep 600"}, os.Environ(), t.TempDir(), "", 80, 24)
 	if err != nil {
 		t.Fatal(err)

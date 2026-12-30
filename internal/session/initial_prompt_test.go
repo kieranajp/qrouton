@@ -9,6 +9,7 @@ import (
 )
 
 func TestCreateCarriesAnInitialPromptPrivately(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	dir, err := Create(t.Context(), &config.Config{Root: root}, CreateRequest{
 		Name: "Linear task", Ticket: "https://linear.app/issue/LIF-2841",
@@ -34,6 +35,7 @@ func TestCreateCarriesAnInitialPromptPrivately(t *testing.T) {
 }
 
 func TestCreateOmitsABlankInitialPrompt(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	dir, err := Create(t.Context(), &config.Config{Root: root}, CreateRequest{
 		Name: "Blank task", InitialPrompt: " \n ", Mode: ModeAssistant,
