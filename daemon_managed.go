@@ -286,7 +286,7 @@ func (d *daemon) restartsFor(req workbench.LaunchRequest) (ok bool, note string)
 func (p workbenchPorts) adopted() workbenchPorts {
 	own := os.Environ()
 	environ.Use(agentEnvironment(own, own))
-	if child, err := pinBinary(p.bin, api.Build(version)); err != nil {
+	if child, err := pinDaemonBinary(p.bin, api.Build(version)); err != nil {
 		log.Printf(pinFailedLogFormat, err)
 	} else {
 		p.child = child

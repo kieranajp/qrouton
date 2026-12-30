@@ -3,6 +3,7 @@ package shellenv
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"log"
@@ -148,8 +149,19 @@ func TestTheShellStartsFromSystemdsEnvironment(t *testing.T) {
 	}
 	a := newAccount(t, `eval "$answer"`)
 	t.Setenv("QR_STALE", "from the daemon")
-	a.write(t, "systemctl", fmt.Sprintf(`[ "$*" = '--user show-environment --output=json' ] || exit 1
-echo '{"SSH_AUTH_SOCK":"/run/agent","QR_HELPER":"%s","INVOCATION_ID":"x"}'`, filepath.Join(a.sockets, "s")))
+	systemdEnv := map[string]string{
+		"SSH_AUTH_SOCK": "/run/agent",
+		"QR_HELPER":     filepath.Join(a.sockets, "s"),
+		"INVOCATION_ID": "x",
+	}
+	if gorace := os.Getenv("GORACE"); gorace != "" {
+		systemdEnv["GORACE"] = gorace
+	}
+	envJSON, err := json.Marshal(systemdEnv)
+	if err != nil {
+		t.Fatal(err)
+	}
+	a.write(t, "systemctl", fmt.Sprintf("[ \"$*\" = '--user show-environment --output=json' ] || exit 1\ncat <<'EOF'\n%s\nEOF", envJSON))
 	t.Setenv(service.FakeSystemctlEnvVar, filepath.Join(a.dir, "systemctl"))
 	env, err := a.resolve(t)
 	if err != nil {

@@ -332,9 +332,23 @@ func TestPossessUsesTheServiceOnlyWhenItIsOnAndMeantForThis(t *testing.T) {
 
 func enabledAndStopped(t *testing.T, h *host, s *systemd) {
 	t.Helper()
-	h.succeeds(t, possessEnableName)
-	h.succeeds(t, possessStopName)
-	s.await(t, "inactive")
+	s.mu.Lock()
+	active := s.active
+	s.mu.Unlock()
+	if active != "inactive" {
+		h.succeeds(t, possessStopName)
+		s.await(t, "inactive")
+		return
+	}
+	if err := service.Enable(t.Context(), h.ports.bin); err != nil {
+		t.Fatal(err)
+	}
+	if err := recordServiceChoice(); err != nil {
+		t.Fatal(err)
+	}
+	if err := workbench.MarkStopped(); err != nil {
+		t.Fatal(err)
+	}
 }
 
 // Catches a possess that hides why the service failed, or covers it up with a

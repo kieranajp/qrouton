@@ -306,6 +306,9 @@ func managerEnv() (env []string) {
 	for _, name := range []string{"HOME", "PATH", "SHELL", runMainEnvVar, socketRootEnvVar, service.FakeSystemctlEnvVar, shellenv.FakeAccountsEnvVar} {
 		env = append(env, name+"="+os.Getenv(name))
 	}
+	if gorace := os.Getenv("GORACE"); gorace != "" {
+		env = append(env, "GORACE="+gorace)
+	}
 	return env
 }
 

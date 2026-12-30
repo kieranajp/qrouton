@@ -38,8 +38,27 @@ const versionEnvVar = "QROUTON_TEST_VERSION"
 // moveWaitEnvVar shortens how long that process waits for the service.
 const moveWaitEnvVar = "QROUTON_TEST_MOVE_WAIT"
 
+func linkBinary(bin, build string) (string, error) {
+	dir := filepath.Join(childrenDir(), filepath.Base(build))
+	if err := os.MkdirAll(dir, childDirMode); err != nil {
+		return "", err
+	}
+	pinned := filepath.Join(dir, appName)
+	staged := fmt.Sprintf("%s.%d", pinned, os.Getpid())
+	_ = os.Remove(staged)
+	if err := os.Link(bin, staged); err != nil {
+		return pinBinary(bin, build)
+	}
+	if err := os.Rename(staged, pinned); err != nil {
+		_ = os.Remove(staged)
+		return pinBinary(bin, build)
+	}
+	return pinned, nil
+}
+
 func TestMain(m *testing.M) {
 	if os.Getenv(runMainEnvVar) == "1" {
+		pinDaemonBinary = linkBinary
 		version = os.Getenv(versionEnvVar)
 		if wait, err := time.ParseDuration(os.Getenv(moveWaitEnvVar)); err == nil {
 			moveWait = wait

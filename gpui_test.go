@@ -4,6 +4,7 @@ package main
 
 import (
 	"errors"
+	"io"
 	"net"
 	"os"
 	"os/exec"
@@ -21,11 +22,23 @@ const unknownRunnerFlag = "flag provided but not defined: -runner"
 func (in *install) gpuiLauncher(t *testing.T) string {
 	t.Helper()
 	bin := filepath.Join(in.sockets, "qrouton")
-	body, err := os.ReadFile(in.ports.bin)
+	if err := os.Link(in.ports.bin, bin); err == nil {
+		return bin
+	}
+	src, err := os.Open(in.ports.bin)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err = os.WriteFile(bin, body, 0o700); err != nil {
+	defer src.Close()
+	dst, err := os.OpenFile(bin, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0o700)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := io.Copy(dst, src); err != nil {
+		_ = dst.Close()
+		t.Fatal(err)
+	}
+	if err := dst.Close(); err != nil {
 		t.Fatal(err)
 	}
 	return bin
