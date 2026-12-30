@@ -31,6 +31,7 @@ const (
 	logPreviousSuffix = ".1"
 
 	agentExitLogFormat  = "%s agent exited: provider=%s status=%d\n"
+	stopFailedLogFormat = "session %s did not stop: %v"
 	agentExitTailFormat = "--- last output ---\n%s\n--- end output ---\n"
 )
 

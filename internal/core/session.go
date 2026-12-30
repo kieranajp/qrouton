@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 	"io/fs"
+	"log"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -322,19 +323,10 @@ func (s *SessionState) serve(control io.Closer) bool {
 	return true
 }
 
-// stop ends the session's process tree and closes the listener it was served on.
-// Both are cleared under the lock, so neither can be torn down twice.
-func (s *SessionState) stop() {
-	_ = s.halt(func(p *PTY) error {
-		p.Stop()
-		return nil
-	})
-}
-
-// drain is stop that also waits for the runner the supervisor ran to exit.
-func (s *SessionState) drain() error { return s.halt((*PTY).StopGroup) }
-
-func (s *SessionState) halt(end func(*PTY) error) error {
+// stop ends the session's supervisor and runner, waits for them, and closes the
+// listener it was served on. Both are cleared under the lock, so neither can be
+// torn down twice. An error means something may still write the conversation.
+func (s *SessionState) stop() error {
 	s.mu.Lock()
 	s.stopped = true
 	s.pruneBugReports(time.Now())
@@ -343,7 +335,7 @@ func (s *SessionState) halt(end func(*PTY) error) error {
 	s.mu.Unlock()
 	var err error
 	if process != nil {
-		err = end(process)
+		err = process.Stop()
 	}
 	if control != nil {
 		_ = control.Close()
@@ -463,8 +455,9 @@ func (s *Sessions) ShowFor(slug string, view SessionView) error {
 	// it reaches nothing.
 	var fallback *SessionState
 	var emptied bool
+	var stopped error
 	if state != nil {
-		fallback, emptied = s.recycle(state)
+		fallback, emptied, stopped = s.recycle(state)
 	}
 	root := s.boot.root(slug)
 	if root == "" {
@@ -476,7 +469,7 @@ func (s *Sessions) ShowFor(slug string, view SessionView) error {
 		}
 		return UnknownSession(slug)
 	}
-	return s.replace(root, fallback, emptied, view)
+	return s.replace(root, fallback, emptied, stopped, view)
 }
 
 // Reload restarts a session's supervisor and resumes the conversation, which is
@@ -496,10 +489,11 @@ func (s *Sessions) ReloadFor(slug string, view SessionView) error {
 	}
 	var fallback *SessionState
 	var emptied bool
+	var stopped error
 	if state := s.BySlug(slug); state != nil {
-		fallback, emptied = s.recycle(state)
+		fallback, emptied, stopped = s.recycle(state)
 	}
-	return s.replace(root, fallback, emptied, view)
+	return s.replace(root, fallback, emptied, stopped, view)
 }
 
 // ShowDashboard empties the window. Agents of every session keep running behind it.
@@ -524,7 +518,7 @@ func (s *Sessions) Unload(slug string) error {
 	if state == nil {
 		return nil
 	}
-	_, wasShown := s.recycle(state)
+	_, wasShown, stopped := s.recycle(state)
 	s.closed(slug)
 	s.dropAgentActivity(slug)
 	if wasShown {
@@ -532,7 +526,7 @@ func (s *Sessions) Unload(slug string) error {
 	} else {
 		s.Touch()
 	}
-	return nil
+	return stopped
 }
 
 func validateSessionSlug(slug string) error {
@@ -584,14 +578,18 @@ func (s *Sessions) Reorder(slug, targetSlug string) error {
 	return nil
 }
 
-// replace boots a session and puts it on screen. A boot that fails after
-// recycling had emptied the window hands the window back rather than leaving it
-// on nothing.
-func (s *Sessions) replace(root string, fallback *SessionState, emptied bool, view SessionView) error {
+// replace boots a session and puts it on screen, unless stopped says that its old
+// runner may not have. A boot that fails after recycling had emptied the window
+// hands the window back rather than leaving it on nothing.
+func (s *Sessions) replace(root string, fallback *SessionState, emptied bool, stopped error, view SessionView) error {
 	if s.views != nil {
 		s.views.SessionClosed(slugFor(root), true)
 	}
-	booted, err := s.start(root, "", "", true)
+	var booted *SessionState
+	err := stopped
+	if err == nil {
+		booted, err = s.start(root, "", "", true)
+	}
 	if err != nil {
 		s.closed(slugFor(root))
 		if emptied {
@@ -651,17 +649,17 @@ func (s *Sessions) SwitchProfileFor(slug, profileID string, view SessionView) er
 	var emptied bool
 	if state != nil {
 		state.holdConversation()
-		var drained error
-		if fallback, emptied, drained = s.recycleDrained(state); drained != nil {
-			return errors.Join(drained, s.replace(root, fallback, emptied, view))
+		var stopped error
+		if fallback, emptied, stopped = s.recycle(state); stopped != nil {
+			return s.replace(root, fallback, emptied, stopped, view)
 		}
 	}
 	// Read again once nothing can write it, so the copy and the boot name one conversation.
 	conversation, ok := s.conversationToMove(root, manifest)
 	if !ok {
-		return errors.Join(ErrNoConversation, s.replace(root, fallback, emptied, view))
+		return errors.Join(ErrNoConversation, s.replace(root, fallback, emptied, nil, view))
 	}
-	return errors.Join(s.move(root, manifest, profileID, stateDir, conversation), s.replace(root, fallback, emptied, view))
+	return errors.Join(s.move(root, manifest, profileID, stateDir, conversation), s.replace(root, fallback, emptied, nil, view))
 }
 
 // move copies the conversation into the target profile and commits the switch:
@@ -951,21 +949,12 @@ func (s *Sessions) startHidden(root, runnerID, profileID string, run func(*Sessi
 	return nil
 }
 
-// recycle drops a session without putting anything in its place, so the window
-// never falls back to the session before this one on its way to a replacement.
-// The caller reveals under the same showMu: the replacement it booted, or the
-// fallback returned here when that boot failed.
-func (s *Sessions) recycle(state *SessionState) (fallback *SessionState, wasShown bool) {
+// recycle drops a session and puts nothing in its place. The caller reveals the
+// replacement, or the fallback returned here, under the same showMu. An error means
+// something may still write the conversation, so nothing may boot on it.
+func (s *Sessions) recycle(state *SessionState) (fallback *SessionState, wasShown bool, err error) {
 	s.boot.teardown(state)
-	state.stop()
-	return s.forget(state)
-}
-
-// recycleDrained is recycle that waits for the runner to exit, so nothing is
-// still writing the conversation. An error means something may be.
-func (s *Sessions) recycleDrained(state *SessionState) (fallback *SessionState, wasShown bool, err error) {
-	s.boot.teardown(state)
-	err = state.drain()
+	err = state.stop()
 	fallback, wasShown = s.forget(state)
 	return fallback, wasShown, err
 }
@@ -998,7 +987,11 @@ func (s *Sessions) retireLocked(state *SessionState) {
 func (s *Sessions) stopAll() {
 	var stopping sync.WaitGroup
 	for _, state := range s.all() {
-		stopping.Go(state.stop)
+		stopping.Go(func() {
+			if err := state.stop(); err != nil {
+				log.Printf(stopFailedLogFormat, state.Slug(), err)
+			}
+		})
 	}
 	stopping.Wait()
 	s.mu.Lock()

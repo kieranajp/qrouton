@@ -11,6 +11,7 @@ import (
 
 	"github.com/creack/pty"
 	"github.com/kieranajp/qrouton/internal/environ"
+	"github.com/kieranajp/qrouton/internal/session"
 	"github.com/kieranajp/qrouton/internal/userscope"
 	"golang.org/x/sys/unix"
 )
@@ -168,53 +169,33 @@ func (p *PTY) Size() *Size {
 	return nil
 }
 
-// Stop ends the process tree. pty.Start puts the child in a session of its own,
-// so signalling the negative pid reaches everything it spawned.
-func (p *PTY) Stop() {
+// Stop ends the child and its process group, which pty.Start made for it, and
+// waits for both. ErrGroupNotDrained means that one of them outlived being killed.
+func (p *PTY) Stop() error {
 	p.mu.Lock()
 	cmd, file := p.cmd, p.file
 	p.file, p.cmd = nil, nil
 	p.mu.Unlock()
 	if cmd == nil || cmd.Process == nil {
-		return
-	}
-	_ = p.signal(-cmd.Process.Pid, syscall.SIGTERM)
-	select {
-	case <-p.exited:
-	case <-time.After(p.grace):
-		_ = p.signal(-cmd.Process.Pid, syscall.SIGKILL)
-		<-p.exited
-	}
-	_ = file.Close()
-}
-
-// StopGroup is Stop that waits for every process the child spawned to exit too,
-// killing the group if any outlives the grace. ErrGroupNotDrained means one
-// outlived the kill as well.
-func (p *PTY) StopGroup() error {
-	p.mu.Lock()
-	cmd := p.cmd
-	p.mu.Unlock()
-	p.Stop()
-	if cmd == nil || cmd.Process == nil {
 		return nil
 	}
+	defer file.Close()
 	group := cmd.Process.Pid
-	if groupGone(group, p.grace) {
-		return nil
+	_ = p.signal(-group, syscall.SIGTERM)
+	if !groupGone(group, p.grace) {
+		_ = p.signal(-group, syscall.SIGKILL)
+		if !groupGone(group, p.drain) {
+			return ErrGroupNotDrained
+		}
 	}
-	_ = p.signal(-group, syscall.SIGKILL)
-	if !groupGone(group, p.drain) {
-		return ErrGroupNotDrained
-	}
+	<-p.exited
 	return nil
 }
 
 func groupGone(group int, within time.Duration) bool {
 	deadline := time.Now().Add(within)
 	for {
-		// macOS answers EPERM for a group left holding only zombies.
-		if err := syscall.Kill(-group, 0); errors.Is(err, syscall.ESRCH) || errors.Is(err, syscall.EPERM) {
+		if !session.GroupAlive(group) {
 			return true
 		}
 		if !time.Now().Before(deadline) {

@@ -22,7 +22,7 @@ func startTestPTY(t *testing.T, argv ...string) *PTY {
 	}
 	// Every child here ignores SIGTERM, so each stop waits out the grace.
 	p.grace = 50 * time.Millisecond
-	t.Cleanup(p.Stop)
+	t.Cleanup(func() { _ = p.Stop() })
 	go p.Pump(func([]byte) {}, func(processExit) {})
 	return p
 }
@@ -115,8 +115,8 @@ func ptySize(p *PTY) (cols, rows int, err error) {
 }
 
 // Catches a switch copying the conversation while the runner the supervisor
-// started is still writing it: Stop returns once the supervisor alone has exited.
-func TestStopGroupReturnsOnlyOnceAGrandchildIgnoringSIGTERMIsGone(t *testing.T) {
+// started is still writing it, because the stop waited for the supervisor alone.
+func TestStopReturnsOnlyOnceAGrandchildIgnoringSIGTERMIsGone(t *testing.T) {
 	t.Parallel()
 	marker := t.TempDir() + "/grandchild.pid"
 	p := startTestPTY(t, deafGrandchild(marker)...)
@@ -124,23 +124,23 @@ func TestStopGroupReturnsOnlyOnceAGrandchildIgnoringSIGTERMIsGone(t *testing.T) 
 	t.Cleanup(func() { _ = syscall.Kill(grandchild, syscall.SIGKILL) })
 
 	stopped := make(chan error, 1)
-	go func() { stopped <- p.StopGroup() }()
+	go func() { stopped <- p.Stop() }()
 	select {
 	case err := <-stopped:
 		if err != nil {
-			t.Fatalf("StopGroup = %v, want a drained group", err)
+			t.Fatalf("Stop = %v, want a drained group", err)
 		}
 	case <-time.After(waitCeiling):
-		t.Fatal("StopGroup never returned")
+		t.Fatal("Stop never returned")
 	}
 	if executing(t, grandchild) {
-		t.Fatal("StopGroup returned with the grandchild still running")
+		t.Fatal("Stop returned with the grandchild still running")
 	}
 }
 
-// Catches StopGroup reporting a drained group while a process it could not kill
+// Catches Stop reporting a drained group while a process it could not kill
 // is still running, which lets a switch copy under a live writer.
-func TestStopGroupReportsAGroupThatOutlivesSIGKILL(t *testing.T) {
+func TestStopReportsAGroupThatOutlivesSIGKILL(t *testing.T) {
 	t.Parallel()
 	marker := t.TempDir() + "/grandchild.pid"
 	p := startTestPTY(t, deafGrandchild(marker)...)
@@ -148,8 +148,8 @@ func TestStopGroupReportsAGroupThatOutlivesSIGKILL(t *testing.T) {
 	t.Cleanup(func() { _ = syscall.Kill(grandchild, syscall.SIGKILL) })
 	p.signal, p.drain = ignoreSIGKILL, 50*time.Millisecond
 
-	if err := p.StopGroup(); !errors.Is(err, ErrGroupNotDrained) {
-		t.Fatalf("StopGroup = %v, want %v", err, ErrGroupNotDrained)
+	if err := p.Stop(); !errors.Is(err, ErrGroupNotDrained) {
+		t.Fatalf("Stop = %v, want %v", err, ErrGroupNotDrained)
 	}
 }
 
