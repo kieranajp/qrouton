@@ -48,6 +48,24 @@ func TestAgyKeepsTheUsersHooks(t *testing.T) {
 	}
 }
 
+// Catches qrouton's entry replacing one of the user's that has the same name.
+func TestAgyKeepsAUsersHookNamedLikeOurs(t *testing.T) {
+	session := sessionWithOwnHome(t)
+	users := filepath.Join(os.Getenv("HOME"), geminiDirName, agyConfigDirName, agyHooksName)
+	lint := `{"PostToolUse":[{"hooks":[{"command":"./lint.sh"}],"matcher":"run_command"}]}`
+	writeTree(t, map[string]string{users: `{"` + agyHookEntry + `":` + lint + `,"` + agyHookEntry + `-2":` + lint + `}`})
+	for range 2 {
+		_, hooks := agyHooksAfter(t, session, "/bin/qrouton")
+		ours := map[string]json.RawMessage{}
+		if err := json.Unmarshal(hooks[agyHookEntry+"-3"], &ours); err != nil || len(ours) != len(agyHooks) {
+			t.Fatalf("ours = %s, %v", hooks, err)
+		}
+		if len(hooks) != 3 || string(hooks[agyHookEntry]) != lint || string(hooks[agyHookEntry+"-2"]) != lint {
+			t.Fatalf("hooks = %s", hooks)
+		}
+	}
+}
+
 // Catches a write into the user's own ~/.gemini through the link an earlier
 // release left in the session.
 func TestAgyReplacesALinkedHooksFile(t *testing.T) {

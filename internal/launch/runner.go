@@ -466,7 +466,11 @@ func writeAgyHooks(path string, c injectContext) error {
 	if hooks == nil {
 		hooks = map[string]any{}
 	}
-	hooks[agyHookEntry] = agyHookDefinition(c)
+	entry := agyHookEntry
+	for n := 2; hooks[entry] != nil; n++ {
+		entry = fmt.Sprintf(agyHookEntryFormat, agyHookEntry, n)
+	}
+	hooks[entry] = agyHookDefinition(c)
 	content, err := json.Marshal(hooks)
 	if err != nil {
 		return err
