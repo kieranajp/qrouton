@@ -609,10 +609,13 @@ impl Workbench {
             .update(cx, |gallery, cx| gallery.accept(inputs, drawing, cx));
         self.push_slides(drawing, cx);
         let editing = match &self.editor {
-            Editor::Find { field, document } => Some((field, document, false)),
+            Editor::Find { field, document } => Some((field, document, None)),
             Editor::Note {
-                field, document, ..
-            } => Some((field, document, true)),
+                field,
+                document,
+                key,
+                ..
+            } => Some((field, document, Some(key.clone()))),
             Editor::Closed | Editor::Switcher { .. } => None,
         };
         let selected = self.view.selected_tab();

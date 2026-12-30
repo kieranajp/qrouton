@@ -2990,7 +2990,9 @@ fn a_finished_group_can_reopen_its_last_nested_task_and_return_focus_to_the_grou
     show_structured(&sender, cx, "TODO", list);
     click(cx, "open");
     cx.run_until_parked();
-    accessible(&tree(cx), "Button", "Done");
+    accessible(&tree(cx), "Button", "Reopen");
+    accessible(&tree(cx), "Status", "Couldn’t save this");
+    accessible(&tree(cx), "Button", "Save again");
     accessible(&tree(cx), "Status", "2 of 3 finished");
     accessible(&tree(cx), "Button", "Ship · Nothing left to do");
 }
@@ -3015,11 +3017,40 @@ fn unchanged_tasks_disable_send_and_a_failed_choice_keeps_the_saved_progress(
     let failed = tree(cx);
     accessible(&failed, "Status", "Couldn’t save this");
     accessible(&failed, "Status", "0 of 2 finished");
-    accessible(&failed, "Button", "Reopen");
+    accessible(&failed, "Button", "Done");
+    accessible(&failed, "Button", "Not needed");
     assert!(accessible(&failed, "Button", "Tell the agent")["on_action"].is_null());
     click(cx, "save-review");
     cx.run_until_parked();
     accessible(&tree(cx), "Button", "Save again");
+}
+
+// Catches a second press clearing the choice instead of trying it again.
+#[gpui::test]
+fn a_failed_choice_shows_the_saved_one_and_accept_still_accepts(cx: &mut TestAppContext) {
+    let (_root, sender, cx) = review_spec(cx, "");
+    sender.send_modify(|v| {
+        Arc::make_mut(v.documents.get_mut("plan").unwrap()).tells = vec!["Duplicated".into()]
+    });
+    let audit = "# Review\n## Duplicated\n### F1 — One\nTriage: defer\n\n### F2 — Two\nTriage:\n";
+    show_structured(&sender, cx, "AUDIT", audit);
+    click(cx, "finding-0");
+    tree(cx);
+    for _ in 0..2 {
+        click(cx, "accept");
+        cx.run_until_parked();
+        let failed = tree(cx);
+        assert_eq!(accessible(&failed, "Button", "Defer")["selected"], true);
+        assert_ne!(accessible(&failed, "Button", "Accept")["selected"], true);
+        let failure = accessible(&failed, "Status", "Couldn’t save this");
+        assert_eq!(failure["description"], "You chose Accept");
+        accessible(&failed, "Button", "Save again");
+    }
+    click(cx, "review-index");
+    let list = tree(cx);
+    let row = accessible(&list, "Button", "F1    One");
+    assert_eq!(row["description"], "Not saved");
+    accessible(&list, "Button", "Save again");
 }
 
 #[gpui::test]

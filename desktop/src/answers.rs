@@ -33,6 +33,9 @@ pub struct Draft {
 }
 
 impl Draft {
+    pub(crate) fn elsewhere(&self, instance: &str) -> bool {
+        self.instance != instance
+    }
     pub fn current(&self, instance: &str, doc: &Document) -> bool {
         self.hash == doc.hash && self.instance == instance
     }
@@ -183,6 +186,45 @@ impl Answers {
         self.drafts
             .iter()
             .find(|(key, _)| self.conflicted(instance, doc, artifact, key))
+    }
+
+    /// The conflict to settle first: one of `keys` if it is in conflict, or else any.
+    pub(crate) fn conflict(
+        &self,
+        instance: &str,
+        doc: &Document,
+        artifact: &Artifact,
+        keys: [Option<&str>; 2],
+    ) -> Option<(&String, &Draft)> {
+        keys.into_iter()
+            .flatten()
+            .find(|key| self.conflicted(instance, doc, artifact, key))
+            .and_then(|key| self.drafts.get_key_value(key))
+            .or_else(|| self.conflicts(instance, doc, artifact))
+    }
+
+    /// Why the answer for `key` is not in the file, if saving it failed.
+    pub(crate) fn failure(&self, key: &str) -> Option<&'static str> {
+        self.drafts
+            .get(key)
+            .filter(|_| !self.saving(key))
+            .and_then(|draft| draft.failed)
+    }
+
+    /// Whether an answer other than the one for `key` failed to save.
+    pub(crate) fn failed_beside(
+        &self,
+        instance: &str,
+        doc: &Document,
+        artifact: &Artifact,
+        key: Option<&str>,
+    ) -> bool {
+        !self.pending()
+            && self.drafts.iter().any(|(k, draft)| {
+                draft.failed.is_some()
+                    && key != Some(k)
+                    && !self.conflicted(instance, doc, artifact, k)
+            })
     }
 
     /// Whether the draft for `key` no longer fits the document on screen.

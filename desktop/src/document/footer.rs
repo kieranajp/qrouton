@@ -66,65 +66,10 @@ impl DocumentPane {
         };
         let key = |name, label, button, op| sized(name, label, button, standard, op);
         let alone = |name, label, button, op| sized(name, label, button, large, op);
-        if let Some((k, draft)) = edits.and_then(|e| e.conflicts(&self.shown.instance, d, a))
-            && !edits.unwrap().pending()
-            && !(r.review.list
-                && r.structured() == Some(Kind::Spec)
-                && a.item(k).is_none_or(|i| i.title != draft.title))
-        {
-            let item = a.item(k);
-            let mut buttons = group()
-                .child(key(
-                    "copy-draft",
-                    strings::COPY_DRAFT,
-                    Button::Neutral,
-                    Op::CopyDraft(k.clone()),
-                ))
-                .child(key(
-                    "discard-draft",
-                    strings::DISCARD_DRAFT,
-                    Button::Neutral,
-                    Op::Discard(k.clone()),
-                ));
-            if let Some(i) = item
-                && draft.compatible(i)
-            {
-                buttons = buttons.child(key(
-                    "reapply",
-                    strings::REAPPLY,
-                    Button::Neutral,
-                    Op::Reapply(k.clone()),
-                ));
-            }
-            let reason = if item.is_some() {
-                strings::DOCUMENT_CHANGED
-            } else {
-                strings::ITEM_REMOVED
-            };
-            let mut notice = ui::notice("review-conflict")
-                .p_2()
-                .gap_1()
-                .child(
-                    note()
-                        .font_weight(FontWeight::BOLD)
-                        .text_color(rgb(BRIGHT))
-                        .truncate()
-                        .child(format!("{reason} Your draft for {}", draft.title)),
-                )
-                .child(div().truncate().child(draft.copy().replace('\n', " · ")));
-            if let Some(i) = item {
-                notice = notice.child(
-                    note()
-                        .child(format!(
-                            "Now · {}   {} {}",
-                            i.title, i.saved.choice, i.saved.note
-                        ))
-                        .truncate(),
-                );
-            }
-            return Some(footer(compact, rows, notice.child(buttons)));
-        }
-        let kind = kind?;
+        rows.extend(self.conflict_notice(id, note, key));
+        let Some(kind) = kind else {
+            return (!rows.is_empty()).then(|| footer(compact, rows, div()));
+        };
         let index = r.review.index;
         let structured = r.structured().is_some();
         let mut nav = group();
@@ -227,13 +172,10 @@ impl DocumentPane {
                 }
                 if count > 0 {
                     let mut actions = group();
-                    if edits.is_some_and(|e| {
-                        e.retryable() && e.conflicts(&self.shown.instance, d, a).is_none()
-                    }) && !(kind == Kind::Spec
-                        && !r.review.list
-                        && r.item()
-                            .is_some_and(|q| edits.unwrap().drafts.contains_key(&q.key)))
-                    {
+                    let shown = r.on_screen().map(|item| item.key.as_str());
+                    let failed =
+                        edits.is_some_and(|e| e.failed_beside(&self.shown.instance, d, a, shown));
+                    if failed {
                         actions = actions.child(alone(
                             "save-review",
                             if kind == Kind::Spec {
@@ -246,7 +188,7 @@ impl DocumentPane {
                         ));
                     }
                     if detail {
-                        if edits.is_some_and(|e| e.retryable()) {
+                        if failed {
                             rows.push(actions.into_any_element());
                         }
                     } else {
@@ -470,5 +412,84 @@ impl DocumentPane {
             }
         }
         Some(footer(compact, rows, page.child(steps)))
+    }
+
+    /// Keeps a draft in reach when its item changed or went. A note still being typed moves here.
+    fn conflict_notice(
+        &self,
+        id: &str,
+        note: fn() -> Div,
+        key: impl Fn(&'static str, &'static str, Button, Op) -> ui::Action,
+    ) -> Option<gpui::AnyElement> {
+        let r = &self.workspace.readers[id];
+        let (a, d) = (&r.source.artifact, &r.source.doc);
+        let edits = self.scope().edits?;
+        let typing = self.editing(id).and_then(|e| e.note.as_deref());
+        let shown = r.on_screen().map(|item| item.key.as_str());
+        let (k, draft) = edits.conflict(&self.shown.instance, d, a, [typing, shown])?;
+        let item = a.item(k);
+        let field = self.editing_note(id, k);
+        let listed = r.review.list
+            && r.structured() == Some(Kind::Spec)
+            && item.is_none_or(|i| i.title != draft.title);
+        if field.is_none() && (listed || edits.saving(k)) {
+            return None;
+        }
+        let mut buttons = row()
+            .flex_wrap()
+            .gap(units(KEY_GAP))
+            .child(key(
+                "copy-draft",
+                strings::COPY_DRAFT,
+                Button::Neutral,
+                Op::CopyDraft(k.clone()),
+            ))
+            .child(key(
+                "discard-draft",
+                strings::DISCARD_DRAFT,
+                Button::Neutral,
+                Op::Discard(k.clone()),
+            ));
+        if item.is_some_and(|i| draft.compatible(i)) {
+            buttons = buttons.child(key(
+                "reapply",
+                strings::REAPPLY,
+                Button::Neutral,
+                Op::Reapply(k.clone()),
+            ));
+        }
+        let reason = if item.is_none() {
+            strings::ITEM_REMOVED
+        } else if draft.elsewhere(&self.shown.instance) {
+            strings::DOCUMENT_CHANGED
+        } else {
+            strings::ITEM_CHANGED
+        };
+        let mut notice = ui::notice("review-conflict").p_2().gap_1().child(
+            note()
+                .font_weight(FontWeight::BOLD)
+                .text_color(rgb(BRIGHT))
+                .truncate()
+                .child(format!("{reason} Your draft for {}", draft.title)),
+        );
+        notice = if let Some(editing) = field {
+            let choice = draft.answer.choice.clone();
+            notice
+                .when(!choice.is_empty(), |el| el.child(div().child(choice)))
+                .child(row().child(self.field(editing, "Note", None)))
+        } else {
+            notice.child(div().truncate().child(draft.copy().replace('\n', " · ")))
+        };
+        if let Some(i) = item {
+            notice = notice.child(
+                note()
+                    .child(format!(
+                        "Now · {}   {} {}",
+                        i.title, i.saved.choice, i.saved.note
+                    ))
+                    .truncate(),
+            );
+        }
+        Some(notice.child(buttons).into_any_element())
     }
 }

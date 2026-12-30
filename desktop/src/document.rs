@@ -457,8 +457,8 @@ impl Reader {
 #[derive(Clone, PartialEq)]
 pub(crate) struct Editing {
     pub document: String,
-    /// Whether it edits a note. Otherwise it is Find.
-    pub note: bool,
+    /// The key of the item whose note it edits. Find has none.
+    pub note: Option<String>,
     pub field: DrawnField,
     pub blocked: bool,
 }
@@ -633,6 +633,9 @@ impl DocumentPane {
     }
     fn editing(&self, id: &str) -> Option<&Editing> {
         self.inputs.editing.as_ref().filter(|e| e.document == id)
+    }
+    fn editing_note(&self, id: &str, key: &str) -> Option<&Editing> {
+        self.editing(id).filter(|e| e.note.as_deref() == Some(key))
     }
     fn scope(&self) -> Scope<'_> {
         Scope {
@@ -829,7 +832,7 @@ impl DocumentPane {
             .h(units(READER_HEADER))
             .pt(units(6.))
             .px(units(if compact { 12. } else { READING_MARGIN }));
-        if let Some(find) = self.editing(id).filter(|e| !e.note) {
+        if let Some(find) = self.editing(id).filter(|e| e.note.is_none()) {
             bar = bar.child(ui::find_bar(
                 self.field(find, "Find", Some(reader.position())),
                 |control, action| {
@@ -935,7 +938,11 @@ impl DocumentPane {
 
         let id = id.to_owned();
         let scroll = reader.scroll.clone();
-        let finding = self.inputs.editing.as_ref().is_some_and(|e| !e.note);
+        let finding = self
+            .inputs
+            .editing
+            .as_ref()
+            .is_some_and(|e| e.note.is_none());
         let footer = if !finding && self.workspace.foldable(&id) {
             Some(self.patch_footer(&id, compact))
         } else {

@@ -1,7 +1,7 @@
 use crate::markdown::Page;
 pub use crate::shortcuts::shortcut;
 use crate::{
-    artifacts::Kind,
+    artifacts::{Answer, Kind},
     document::{self, Scope},
     field::{Editor, Field},
     full_screen::Viewer,
@@ -898,9 +898,9 @@ impl Workbench {
                 let Some(item) = source.artifact.items.get(index) else {
                     return;
                 };
-                let mut value = self.scope(&id, cx).local(d, item);
+                let shown = self.scope(&id, cx).showing(d, item);
                 let Op::Pick(choice) = op else {
-                    let field = Input::embedded(&self.focus, Field::note(value.note));
+                    let field = Input::embedded(&self.focus, Field::note(shown.note));
                     self.transition(
                         Editor::Note {
                             document: id,
@@ -914,11 +914,10 @@ impl Workbench {
                 if !item.accepts(&choice) {
                     return;
                 }
-                value.choice = if choice == value.choice && source.artifact.kind != Some(Kind::Todo)
-                {
-                    String::new()
-                } else {
-                    choice
+                let cleared = choice == shown.choice && source.artifact.kind != Some(Kind::Todo);
+                let value = Answer {
+                    choice: if cleared { String::new() } else { choice },
+                    note: shown.note,
                 };
                 if !value.choice.is_empty() && value.choice != "open" {
                     let next = Some(item.key.clone());

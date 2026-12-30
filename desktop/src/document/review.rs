@@ -106,6 +106,16 @@ impl Reader {
     pub(super) fn item(&self) -> Option<&Item> {
         self.source.artifact.items.get(self.review.index)
     }
+    /// The item drawn with its note and choices.
+    pub(super) fn on_screen(&self) -> Option<&Item> {
+        let kind = self.structured()?;
+        let open = if kind == Kind::Todo {
+            !self.review.collapsed
+        } else {
+            !self.review.list
+        };
+        self.item().filter(|_| open)
+    }
     pub(super) fn progress(&self) -> Option<usize> {
         let a = &self.source.artifact;
         a.screens.iter().position(|p| {
@@ -199,12 +209,44 @@ pub(crate) struct Scope<'a> {
     pub target: Result<&'a Target, &'static str>,
 }
 
-impl<'a> Scope<'a> {
-    pub fn local(&self, doc: &Document, item: &Item) -> Answer {
-        self.edits
-            .and_then(|e| e.drafts.get(&item.key))
-            .filter(|d| d.current(self.instance, doc))
-            .map_or_else(|| item.saved.clone(), |d| d.answer.clone())
+/// What to show for an item.
+pub(crate) struct Showing {
+    /// The saved choice, or the new one while its save runs.
+    pub choice: String,
+    /// The note as typed.
+    pub note: String,
+    /// A choice that is not in the file, nor on its way there.
+    pub unsaved: Option<String>,
+    pub failure: Option<&'static str>,
+}
+
+impl Scope<'_> {
+    pub fn showing(&self, doc: &Document, item: &Item) -> Showing {
+        let saved = item.saved.clone();
+        let Some((edits, draft)) = self
+            .edits
+            .and_then(|e| Some((e, e.drafts.get(&item.key)?)))
+            .filter(|(_, d)| d.current(self.instance, doc))
+        else {
+            return Showing {
+                choice: saved.choice,
+                note: saved.note,
+                unsaved: None,
+                failure: None,
+            };
+        };
+        let Answer { choice, note } = draft.answer.clone();
+        let (choice, unsaved) = if edits.saving(&item.key) || choice == saved.choice {
+            (choice, None)
+        } else {
+            (saved.choice, Some(choice))
+        };
+        Showing {
+            choice,
+            note,
+            unsaved,
+            failure: edits.failure(&item.key),
+        }
     }
 }
 
@@ -215,11 +257,14 @@ impl Reader {
         if let Some(edits) = scope.edits
             && (edits.pending() || !edits.drafts.is_empty())
         {
-            return Err(edits.message.unwrap_or(if edits.retryable() {
-                crate::answers::SAVE_FAILED
-            } else {
-                "Not saved"
-            }));
+            let shown = self.on_screen().map(|item| item.key.as_str());
+            return Err(edits.message.unwrap_or(
+                if edits.failed_beside(scope.instance, doc, a, shown) {
+                    crate::answers::SAVE_FAILED
+                } else {
+                    "Not saved"
+                },
+            ));
         }
         if !a.can_send() {
             return Err(match a.kind {

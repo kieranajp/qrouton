@@ -40,7 +40,7 @@ impl DocumentPane {
         let doc = &r.source.doc;
         let item = &r.source.artifact.items[n];
         let i = item.lines.start;
-        let answer = self.scope().local(doc, item);
+        let answer = self.scope().showing(doc, item);
         let state = match answer.choice.as_str() {
             "done" => ui::TaskState::Done,
             "skipped" => ui::TaskState::Skipped,
@@ -48,6 +48,8 @@ impl DocumentPane {
         };
         let detail = if open {
             String::new()
+        } else if answer.failure.is_some() {
+            strings::NOT_SAVED.into()
         } else if answer.note.is_empty() && answer.choice == "skipped" {
             "Not needed".into()
         } else {
@@ -174,7 +176,9 @@ impl DocumentPane {
                     .child(self.document_control(id, jump, Op::Jump(target.unwrap()))),
             );
         }
+        let failed = self.scope().showing(&r.source.doc, item).failure.is_some();
         let caption = match item.saved.choice.as_str() {
+            _ if failed => strings::NOT_SAVED,
             "accept" => "Accepted",
             "reject" => "Rejected",
             "defer" => "Deferred",
@@ -520,7 +524,7 @@ impl DocumentPane {
                                 .map_or((label.as_str(), ""), |(title, why)| {
                                     (title.trim(), why.trim().trim_end_matches(')'))
                                 });
-                            let chosen = self.scope().local(doc, item).choice == *letter;
+                            let chosen = self.scope().showing(doc, item).choice == *letter;
                             let option = answer_option(
                                 "answer-option",
                                 letter.clone(),
@@ -650,10 +654,10 @@ impl DocumentPane {
             "Note"
         };
         let mut note = column().gap(units(6.));
-        let answer = r
-            .item()
-            .map(|item| self.scope().local(&r.source.doc, item))
-            .unwrap_or_default();
+        let Some(item) = r.item() else {
+            return note;
+        };
+        let answer = self.scope().showing(&r.source.doc, item);
         let options: &[(&str, &str)] = match r.source.artifact.kind {
             Some(Kind::Audit) => &[
                 ("accept", "Accept"),
@@ -667,44 +671,78 @@ impl DocumentPane {
         if options.is_empty() {
             note = note.child(secondary().child(label));
         }
-        note = if let Some(editing) = self.editing(id).filter(|e| e.note) {
+        note = if let Some(editing) = self.editing_note(id, &item.key) {
             note.child(row().child(self.field(editing, label, None)))
         } else {
             note.child(row().child(self.note_preview(id, label, answer.note)))
         };
-        if let Some(item) = r.item().filter(|_| !options.is_empty()) {
-            let mut buttons = row()
-                .id(asking(item, ""))
+        let failure = answer.failure.map(|reason| {
+            let unsaved = answer.unsaved.as_deref().map(|choice| match choice {
+                "" => "You cleared the decision".to_owned(),
+                "open" => "You chose Reopen".into(),
+                choice => {
+                    let caption = options.iter().find(|(name, _)| *name == choice);
+                    format!("You chose {}", caption.map_or(choice, |(_, name)| name))
+                }
+            });
+            row()
+                .w_full()
                 .flex_wrap()
-                .justify_end()
-                .gap(units(KEY_GAP));
-            for &(choice, caption) in options {
-                buttons = buttons.child(
-                    self.document_control(
-                        id,
-                        Control::button(
-                            choice,
-                            caption,
-                            if choice == "done" {
-                                Button::Primary
-                            } else {
-                                Button::Neutral
-                            },
-                        )
-                        .selected(choice == answer.choice),
-                        Op::Pick(choice.into()),
-                    ),
-                );
-            }
-            let fields = row().w_full().flex_wrap();
-            let input = note.flex_1().min_w(units(132.));
-            return if r.source.artifact.kind == Some(Kind::Audit) {
-                fields.child(buttons).child(input)
-            } else {
-                fields.child(input).child(buttons)
-            };
+                .child(
+                    secondary()
+                        .id("review-failure")
+                        .role(Role::Status)
+                        .aria_label(reason)
+                        .when_some(unsaved.clone(), |el, choice| el.aria_description(choice))
+                        .text_color(rgb(RED))
+                        .child(reason),
+                )
+                .children(unsaved.map(|choice| secondary().child(choice)))
+                .child(div().flex_1())
+        });
+        if options.is_empty() {
+            return note.children(failure);
         }
-        note
+        let mut buttons = row()
+            .id(asking(item, ""))
+            .flex_wrap()
+            .justify_end()
+            .gap(units(KEY_GAP));
+        for &(choice, caption) in options {
+            buttons = buttons.child(
+                self.document_control(
+                    id,
+                    Control::button(
+                        choice,
+                        caption,
+                        if choice == "done" {
+                            Button::Primary
+                        } else {
+                            Button::Neutral
+                        },
+                    )
+                    .selected(choice == answer.choice),
+                    Op::Pick(choice.into()),
+                ),
+            );
+        }
+        let fields = row().w_full().flex_wrap();
+        let input = note.flex_1().min_w(units(132.));
+        let fields = if r.source.artifact.kind == Some(Kind::Audit) {
+            fields.child(buttons).child(input)
+        } else {
+            fields.child(input).child(buttons)
+        };
+        let Some(failure) = failure else {
+            return fields;
+        };
+        let again = Control::button("save-review", strings::SAVE_AGAIN, Button::Neutral)
+            .size(ui::KeySize::Small);
+        column()
+            .w_full()
+            .gap(units(10.))
+            .child(fields)
+            .child(failure.child(self.document_control(id, again, Op::Save)))
     }
 }
 

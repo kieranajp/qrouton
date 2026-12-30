@@ -75,8 +75,8 @@ impl DocumentPane {
         }
         let d = &r.source.doc;
         let edits = self.scope().edits?;
-        let (key, draft) = edits.conflicts(&self.shown.instance, d, a)?;
-        if edits.pending() || a.item(key).is_some_and(|item| item.title == draft.title) {
+        let (key, draft) = edits.conflict(&self.shown.instance, d, a, [None, None])?;
+        if edits.saving(key) || a.item(key).is_some_and(|item| item.title == draft.title) {
             return None;
         }
         let mut actions = row();
@@ -122,7 +122,7 @@ impl DocumentPane {
             if edits.unwrap().pending() {
                 "Saving".to_owned()
             } else {
-                "Not saved".into()
+                strings::NOT_SAVED.into()
             }
         } else if item.answered() {
             if let ui::TabIcon::Badge(badge) = &self.shown.names[id].icon {
