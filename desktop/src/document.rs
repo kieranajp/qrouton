@@ -952,7 +952,15 @@ impl DocumentPane {
         let observer = (markdown && self.selected(&id)).then(|| viewport::observe(id.clone(), cx));
         let last = source.lines.len() - 1;
         let render = cx.processor(move |this, i, _, cx| {
-            let item = this.source_row(&id, i, compact, cx);
+            let mut item = this.source_row(&id, i, compact, cx);
+            if let Some(lost) = this.lost_findings(&id, i) {
+                let margin = if compact { 12. } else { READING_MARGIN };
+                item = column()
+                    .w_full()
+                    .child(item)
+                    .child(div().w_full().px(units(margin)).child(lost))
+                    .into_any_element();
+            }
             if markdown && (i == 0 || i == last) {
                 column()
                     .w_full()

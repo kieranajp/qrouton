@@ -4,14 +4,14 @@ use crate::{
     terminal::Target,
 };
 use qrouton_rpc::{
-    Connection, MAX_MESSAGE,
+    Connection, Identity, MAX_MESSAGE,
     v1::{self, window_service_client::WindowServiceClient},
 };
 use tokio::{
     sync::oneshot,
     task::{JoinHandle, JoinSet},
 };
-use tonic::Status;
+use tonic::{Status, transport::Channel};
 
 pub enum Review {
     Save(String),
@@ -87,7 +87,8 @@ impl Request {
 
     pub(super) fn save(
         self,
-        conn: &Connection,
+        identity: &Identity,
+        channel: &Channel,
         view: &View,
         text: String,
         tasks: &mut JoinSet<Completed>,
@@ -95,9 +96,9 @@ impl Request {
         let Some((request, doc)) = self.current(view) else {
             return;
         };
-        let identity = conn.identity.clone();
+        let identity = identity.clone();
         let mut api =
-            WindowServiceClient::new(conn.channel.clone()).max_decoding_message_size(MAX_MESSAGE);
+            WindowServiceClient::new(channel.clone()).max_decoding_message_size(MAX_MESSAGE);
         tasks.spawn(async move {
             let window_id = request.id.clone();
             let fresh;
@@ -696,15 +697,95 @@ mod tests {
         assert!(w.save().is_none());
     }
 
+    // Catches two copies of an open note, where a click in one lands by the other's layout.
+    #[gpui::test]
+    fn a_note_on_a_rewritten_finding_is_drawn_once(cx: &mut TestAppContext) {
+        let audit = "## Duplicated\n### F1 — One\nEvidence: So.\nTriage:\n";
+        let mut w = ReviewWindow::open(cx);
+        w.show("AUDIT", audit);
+        w.click("finding-0");
+        w.note();
+        w.cx.simulate_keystrokes("a b c d e f");
+        w.push("edited", &audit.replace("So.", "Not so."));
+        let field = {
+            w.at("review-field");
+            w.cx.debug_bounds("review-field").unwrap()
+        };
+        let notice = w.at("copy-draft");
+        assert!(field.bottom() < notice.y, "the field is below its notice");
+        // The far end of the line is after the last letter.
+        let end = gpui::point(field.right() - px(20.), field.top() + px(12.));
+        w.cx.simulate_click(end, Default::default());
+        w.cx.simulate_keystrokes("x");
+        assert_eq!(
+            w.root.read_with(w.cx, |w, _| w.query().to_owned()),
+            "abcdefx"
+        );
+        // A composition in the notice outlives an update that leaves the document alone.
+        let compose = |w: &mut ReviewWindow, text: &str, mark: bool| {
+            w.cx.update(|window, cx| {
+                w.root.update(cx, |w, cx| {
+                    if mark {
+                        w.replace_and_mark_text_in_range(None, text, None, window, cx)
+                    } else {
+                        w.replace_text_in_range(None, text, window, cx)
+                    }
+                })
+            })
+        };
+        compose(&mut w, "か", true);
+        w.updates
+            .send_modify(|v| Arc::make_mut(v).chrome.branch = "other".into());
+        w.cx.run_until_parked();
+        compose(&mut w, "仮", false);
+        w.click("copy-draft");
+        let copied = w.cx.read_from_clipboard().unwrap().text().unwrap();
+        assert_eq!(copied, "abcdefx仮");
+    }
+
+    // Catches a decision left with no way to save it when a send ends in another session.
+    #[gpui::test]
+    fn a_decision_made_during_a_send_can_be_saved_after_a_switch(cx: &mut TestAppContext) {
+        let mut w = ReviewWindow::open(cx);
+        let key = ("first".to_owned(), "tasks.md".to_owned());
+        w.cx.run_until_parked();
+        w.root.update(w.cx, |w, _| {
+            Arc::make_mut(w.answers.get_mut(&key).unwrap()).sending = true
+        });
+        w.click("done");
+        assert!(w.save().is_none());
+        let show = |w: &mut ReviewWindow, slug: &str| {
+            w.updates
+                .send_modify(|v| Arc::make_mut(v).chrome.slug = slug.into());
+            w.cx.run_until_parked();
+        };
+        show(&mut w, "second");
+        w.root.update(w.cx, |w, cx| {
+            Arc::make_mut(w.answers.get_mut(&key).unwrap()).sending = false;
+            w.after_send(&key, cx);
+        });
+        show(&mut w, "first");
+        w.click("save-review");
+        let (_, text) = w.save().unwrap();
+        assert!(text.contains("[x] First"));
+    }
+
     // Catches a save given up because the file changed on its way to the daemon.
     #[gpui::test]
     fn a_save_overtaken_by_a_new_version_goes_again(cx: &mut TestAppContext) {
         let mut w = ReviewWindow::open(cx);
         w.click("done");
-        let (request, _) = w.save().unwrap();
+        let (request, text) = w.save().unwrap();
         let mut next = w.updates.borrow().as_ref().clone();
         Arc::make_mut(next.documents.get_mut("work").unwrap()).hash = "new".into();
-        assert!(request.current(&next).is_none());
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .build()
+            .unwrap();
+        let _guard = runtime.enter();
+        let (identity, channel) = Identity::unreachable();
+        let mut tasks = JoinSet::new();
+        request.save(&identity, &channel, &next, text, &mut tasks);
+        assert!(tasks.is_empty());
         assert!(w.save().is_none());
         w.push("new", &TASKS.replace("Next", "Changed"));
         let (_, text) = w.save().unwrap();

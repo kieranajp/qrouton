@@ -486,6 +486,10 @@ impl Artifact {
             Screen::Question(i) => &self.items[i].lines,
         }
     }
+    /// The first line after the metadata, or the title if there is one.
+    pub(crate) fn top(&self) -> usize {
+        self.title_line.unwrap_or(self.metadata.end)
+    }
     pub fn item(&self, key: &str) -> Option<&Item> {
         self.items.iter().find(|item| item.key == key)
     }

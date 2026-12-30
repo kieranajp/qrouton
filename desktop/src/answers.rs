@@ -82,7 +82,7 @@ pub struct Answers {
     initial: Option<Tasks>,
     /// An audit's findings in the last version seen.
     findings: Arc<Vec<Finding>>,
-    /// Decided findings that are no longer in the audit.
+    /// Findings with a decision or a note that are no longer in the audit.
     pub(crate) lost: Vec<Finding>,
     sent: BTreeMap<(String, String), Notice>,
 }
@@ -99,10 +99,12 @@ impl Finding {
         decision(&self.answer.choice)
     }
     pub fn copy(&self) -> String {
-        let mut text = format!("{} — {}\n{}", self.key, self.title, self.decision());
-        if !self.answer.note.is_empty() {
-            text.push('\n');
-            text.push_str(&self.answer.note);
+        let mut text = format!("{} — {}", self.key, self.title);
+        for line in [self.decision(), &self.answer.note] {
+            if !line.is_empty() {
+                text.push('\n');
+                text.push_str(line);
+            }
         }
         text
     }
@@ -310,7 +312,7 @@ impl Answers {
         });
     }
 
-    /// Notes decided findings the audit no longer has. Each finding is paired with one item, so two
+    /// Notes findings with a decision or a note that the audit no longer has. Each finding is paired with one item, so two
     /// with the same title cannot stand in for each other.
     fn remember(&mut self, a: &Artifact) {
         let now = Vec::from_iter(a.items.iter().map(|item| Finding {
@@ -341,7 +343,7 @@ impl Answers {
                 .any(|item| item.key == old.key && item.answer == old.answer)
         };
         for old in gone {
-            if !old.decision().is_empty() && !renamed(old) {
+            if old.answer != Answer::default() && !renamed(old) {
                 self.lost.push(old.clone());
             }
         }
@@ -448,7 +450,22 @@ impl Answers {
             (draft.refused, draft.failed) = (None, None);
             submitted.insert(key, draft.queued.take().unwrap());
         }
-        let Some((text, written)) = Self::replace(doc, a, &submitted) else {
+        let mut made = Self::replace(doc, a, &submitted);
+        if made.is_none() {
+            // One answer that cannot be written must not hold back the rest.
+            submitted.retain(|key, answer| {
+                let alone = Tasks::from([(key.clone(), answer.clone())]);
+                let fits = Self::replace(doc, a, &alone).is_some();
+                if !fits {
+                    self.drafts.get_mut(key).unwrap().failed = Some(INVALID);
+                }
+                fits
+            });
+            made = (!submitted.is_empty())
+                .then(|| Self::replace(doc, a, &submitted))
+                .flatten();
+        }
+        let Some((text, written)) = made else {
             for key in submitted.keys() {
                 self.drafts.get_mut(key).unwrap().failed = Some(INVALID);
             }
@@ -804,6 +821,9 @@ impl Workbench {
         }
         let ended = started && edits.saving.is_none();
         let Some(id) = current.map(|(id, _)| id.clone()) else {
+            if ended {
+                Arc::make_mut(edits).failed();
+            }
             return;
         };
         if edits.behind(doc.unwrap())
@@ -823,6 +843,19 @@ impl Workbench {
         }
     }
 
+    /// Saves what was decided during a send, or offers it again if its document is out of reach.
+    pub(crate) fn after_send(&mut self, key: &Key, cx: &mut Context<Self>) {
+        let edits = self.answers.get_mut(key).unwrap();
+        let here = self.view.chrome.slug == key.0;
+        let mut documents = self.view.documents.iter();
+        if let Some((id, _)) = documents.find(|(_, d)| here && d.source == key.1) {
+            let id = id.clone();
+            self.flush(&id, cx);
+        } else if !edits.pending() {
+            Arc::make_mut(edits).failed();
+        }
+    }
+
     pub(crate) fn submit(&mut self, id: &str, review: Review, cx: &mut Context<Self>) {
         let d = &self.view.documents[id];
         let key = self.answer_key(d);
@@ -838,7 +871,6 @@ impl Workbench {
         };
         let receive = self.commands.review(&self.view, id, review);
         let instance = self.view.instance.clone();
-        let id = id.to_owned();
         cx.spawn(async move |this, cx| {
             let result = receive.await;
             let _ = this.update(cx, |this, cx| {
@@ -851,16 +883,7 @@ impl Workbench {
                     } else {
                         edits.message = Some("Send unconfirmed. Check the conversation.");
                     }
-                    if this.view.chrome.slug == key.0
-                        && this.view.instance == instance
-                        && this
-                            .view
-                            .documents
-                            .get(&id)
-                            .is_some_and(|d| d.source == key.1)
-                    {
-                        this.flush(&id, cx);
-                    }
+                    this.after_send(&key, cx);
                 } else if let Ok(Ok(Some(hash))) = result {
                     edits.acknowledge(hash);
                     this.settle(&key, cx);

@@ -676,9 +676,13 @@ impl Session {
             return Ok(());
         }
         match cmd.action {
-            Action::Review(request, Review::Save(text)) => {
-                request.save(conn, &self.view, text, &mut self.documents.reviews)
-            }
+            Action::Review(request, Review::Save(text)) => request.save(
+                &conn.identity,
+                &conn.channel,
+                &self.view,
+                text,
+                &mut self.documents.reviews,
+            ),
             Action::Draw(id, hash) => self.documents.draw(conn, &mut self.view, id, hash),
             Action::Viewport(id, report) => self.documents.report(conn, &self.view, id, report),
             Action::Zoom(zoom) => self.adjust_scale(conn, zoom).await?,

@@ -44,6 +44,7 @@ pub(crate) enum Keyboard {
 struct OpenNote {
     source: std::rc::Rc<document::Source>,
     drafted: bool,
+    conflicted: bool,
     /// The new version is the one this window saved.
     own: bool,
 }
@@ -437,6 +438,10 @@ impl Workbench {
             self.reader
                 .update(cx, |pane, _| pane.workspace.cancel_advance());
         }
+        // Only the person moves this window to another session.
+        if switched && connected && self.keyboard != Keyboard::Interrupted {
+            self.writing = false;
+        }
         let writing = self.writing && self.keyboard.document().is_some();
         self.interrupt_note(&next, reset || changed, cx);
         let note = self.open_note(&next, cx);
@@ -509,6 +514,9 @@ impl Workbench {
         let edits = self.edits(&source.doc);
         Some(OpenNote {
             drafted: edits.is_some_and(|e| e.drafts.contains_key(key)),
+            conflicted: edits.is_some_and(|e| {
+                e.conflicted(&self.view.instance, &source.doc, &source.artifact, key)
+            }),
             own: next
                 .documents
                 .get(document)
@@ -558,7 +566,8 @@ impl Workbench {
                 }
             }
         } else if conflicted && *typed {
-            if let Some(field) = self.editor.field_mut()
+            if !before.conflicted
+                && let Some(field) = self.editor.field_mut()
                 && field.composing()
             {
                 field.cancel_composition();

@@ -152,8 +152,7 @@ impl DocumentPane {
                 column()
                     .px(units(14.))
                     .py(units(4.))
-                    .child(self.finding_numbers(id))
-                    .children(self.lost_findings(id)),
+                    .child(self.finding_numbers(id)),
             );
         }
         if n == 0 || a.items[n - 1].group != item.group {
@@ -365,7 +364,6 @@ impl DocumentPane {
                                             }))
                                             .child(summary),
                                     )
-                                    .children(self.lost_findings(id))
                                     .into_any_element(),
                             );
                         }
@@ -562,17 +560,6 @@ impl DocumentPane {
                         }
                     }
                 }
-                Kind::Audit if i == a.title_line.unwrap_or(0) => {
-                    let lost = self.lost_findings(id)?;
-                    let line = self.diagram_line(id, i, compact);
-                    return Some(
-                        column()
-                            .w_full()
-                            .children(line)
-                            .child(lost.mx(units(margin)))
-                            .into_any_element(),
-                    );
-                }
                 _ => (),
             }
         }
@@ -678,7 +665,13 @@ impl DocumentPane {
         if options.is_empty() {
             note = note.child(secondary().child(label));
         }
-        note = if let Some(editing) = self.editing_note(id, &item.key) {
+        let scope = self.scope();
+        // A note in conflict is open in its notice instead.
+        let conflicted = scope.edits.is_some_and(|edits| {
+            let source = &r.source;
+            edits.conflicted(scope.instance, &source.doc, &source.artifact, &item.key)
+        });
+        note = if let Some(editing) = self.editing_note(id, &item.key).filter(|_| !conflicted) {
             note.child(row().child(self.field(editing, label, None)))
         } else {
             note.child(row().child(self.note_preview(id, label, answer.note)))

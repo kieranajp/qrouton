@@ -3128,6 +3128,9 @@ fn an_interrupted_note_never_types_into_the_terminal(cx: &mut TestAppContext) {
         }
         assert!(cx.debug_bounds("workbench-notice").is_none(), "{name}");
         // Keys reach the terminal again once the person leaves the note.
+        if name == "reconnected" {
+            accessible(&tree(cx), "Button", "Save again");
+        }
         cx.simulate_keystrokes("escape enter");
         tree(cx);
         assert!(cx.debug_bounds("workbench-notice").is_some(), "{name}");
@@ -3161,9 +3164,38 @@ fn a_removed_finding_offers_its_decision_to_copy_or_discard(cx: &mut TestAppCont
             "F1 — One\nRejected\nNot ours"
         );
     }
+    // It stays in reach when the agent points at the title, and under front matter alone.
+    for (rest, line) in [
+        ("# Review\n## Duplicated\n### F2 — Two\nTriage:\n", 1),
+        ("---\nkind: audit\n---\n\nNothing left.\n", 0),
+    ] {
+        show_structured(&sender, cx, "AUDIT", audit);
+        sender.send_modify(|v| {
+            Arc::make_mut(v.documents.get_mut("plan").unwrap()).line = line;
+        });
+        show_structured(&sender, cx, "AUDIT", rest);
+        click(cx, "copy-lost-0");
+    }
     click(cx, "discard-lost-0");
     tree(cx);
     assert!(cx.debug_bounds("copy-lost-0").is_none());
+}
+
+// Catches the terminal staying deaf in a session the person opened after writing a note.
+#[gpui::test]
+fn a_finished_note_does_not_hold_the_keyboard_in_the_next_session(cx: &mut TestAppContext) {
+    let (_root, sender, cx) = typing(cx, "ab");
+    cx.simulate_keystrokes("enter");
+    sender.send_modify(|v| {
+        v.chrome.slug = "second".into();
+        v.epoch += 1;
+    });
+    cx.run_until_parked();
+    tree(cx);
+    assert!(cx.debug_bounds("workbench-notice").is_none());
+    cx.simulate_keystrokes("enter");
+    tree(cx);
+    assert!(cx.debug_bounds("workbench-notice").is_some());
 }
 
 // Catches a frozen window: two keys on screen with one ID redraw each other for ever.
@@ -3209,6 +3241,7 @@ fn a_failed_choice_shows_the_saved_one_and_accept_still_accepts(cx: &mut TestApp
         let failure = accessible(&failed, "Status", "Couldn’t save this");
         assert_eq!(failure["description"], "You chose Accept");
         accessible(&failed, "Button", "Save again");
+        assert!(cx.debug_bounds("save-others").is_none());
     }
     click(cx, "review-index");
     let list = tree(cx);

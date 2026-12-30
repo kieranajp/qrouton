@@ -70,18 +70,33 @@ fn section(label: impl Into<String>) -> Div {
 const LOST_SHOWN: usize = 3;
 
 impl DocumentPane {
-    /// Keeps the decisions on findings that left the audit.
-    pub(super) fn lost_findings(&self, id: &str) -> Option<Div> {
+    /// Keeps the decisions on findings that left the audit, under its first line.
+    pub(super) fn lost_findings(&self, id: &str, line: usize) -> Option<Div> {
+        let r = &self.workspace.readers[id];
+        let a = &r.source.artifact;
+        let listed =
+            a.kind == Some(Kind::Audit) && (r.review.list || r.review.plain || a.items.is_empty());
+        if !self.selected(id) || !listed || r.source_line(line) != a.top() {
+            return None;
+        }
         let lost = &self.scope().edits?.lost;
         if lost.is_empty() {
             return None;
         }
         let mut notices = column().w_full().gap(units(8.)).my(units(8.));
         for (n, finding) in lost.iter().take(LOST_SHOWN).enumerate() {
-            let mut decision = format!("Your decision is safe: {}", finding.decision());
-            if !finding.answer.note.is_empty() {
-                decision.push_str(&format!(", “{}”", finding.answer.note.replace('\n', " ")));
-            }
+            let note = finding.answer.note.replace('\n', " ");
+            let (reason, safe) = match (finding.decision(), note.is_empty()) {
+                ("", _) => (strings::LOST_NOTE, format!("Your note is safe: “{note}”")),
+                (decision, true) => (
+                    strings::LOST_FINDING,
+                    format!("Your decision is safe: {decision}"),
+                ),
+                (decision, false) => (
+                    strings::LOST_FINDING,
+                    format!("Your decision is safe: {decision}, “{note}”"),
+                ),
+            };
             let title = &finding.title;
             let mut actions = row().flex_wrap().gap(units(KEY_GAP));
             for (name, label, op) in [
@@ -104,17 +119,17 @@ impl DocumentPane {
             }
             notices = notices.child(
                 ui::notice(("lost-finding", n))
-                    .aria_label(strings::LOST_FINDING)
+                    .aria_label(reason)
                     .gap(units(8.))
                     .p(units(14.))
                     .child(
                         secondary()
                             .font_weight(FontWeight::BOLD)
                             .text_color(rgb(BRIGHT))
-                            .child(strings::LOST_FINDING),
+                            .child(reason),
                     )
                     .child(secondary().child(format!("{}  {title}", finding.key)))
-                    .child(secondary().text_color(rgb(BRIGHT)).child(decision))
+                    .child(secondary().text_color(rgb(BRIGHT)).child(safe))
                     .child(actions),
             );
         }

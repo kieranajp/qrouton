@@ -341,3 +341,27 @@ fn a_lost_decision_is_kept_but_a_renumbered_one_is_not_reported() {
     );
     assert_eq!(lost(&page), ["F2 — Two\nAccepted"]);
 }
+
+// Catches one note that cannot be written holding back, or being blamed on, the others.
+#[test]
+fn an_unwritable_note_does_not_stop_the_rest() {
+    let mut page = Page::new("AUDIT", AUDIT);
+    let bad = page.decide("One", "accept", "```\nopen");
+    let good = page.decide("Three", "accept", "mine");
+    let text = page.begin().unwrap();
+    assert!(text.contains("mine") && !text.contains("```"));
+    assert_eq!(page.edits.failure(&bad), Some(INVALID));
+    assert_eq!(page.edits.failure(&good), None);
+}
+
+// Catches a note without a decision going with its finding.
+#[test]
+fn a_note_without_a_decision_is_kept_too() {
+    let noted = AUDIT.replace(
+        "Three\nEvidence: It is so.\nTriage:",
+        "Three\nEvidence: It is so.\nTriage: ask Priya",
+    );
+    let mut page = Page::new("AUDIT", &noted);
+    page.show(&noted[..noted.find("### F3").unwrap()]);
+    assert_eq!(page.edits.lost[0].copy(), "F3 — Three\nask Priya");
+}
