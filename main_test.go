@@ -3,7 +3,6 @@ package main
 import (
 	"bufio"
 	"bytes"
-	"cmp"
 	"encoding/json"
 	"errors"
 	"flag"
@@ -45,9 +44,6 @@ const moveWaitEnvVar = "QROUTON_TEST_MOVE_WAIT"
 // keepaliveEnvVar overrides SSH ServerAliveInterval,ServerAliveCountMax in test children.
 const keepaliveEnvVar = "QROUTON_TEST_KEEPALIVE"
 
-// desktopEnvVar is the desktop that process opens when no flag names one.
-const desktopEnvVar = "QROUTON_TEST_DESKTOP"
-
 // wailsEnvVar has that process stand in for a Wails window instead of drawing one.
 const wailsEnvVar = "QROUTON_TEST_WAILS"
 
@@ -73,7 +69,6 @@ func TestMain(m *testing.M) {
 	if os.Getenv(runMainEnvVar) == "1" {
 		pinDaemonBinary = linkBinary
 		version = os.Getenv(versionEnvVar)
-		defaultDesktop = cmp.Or(os.Getenv(desktopEnvVar), defaultDesktop)
 		if record := os.Getenv(wailsEnvVar); record != "" && len(os.Args) == 3 && os.Args[1] == "--"+workbenchSpecFlag {
 			if spec, err := launch.ParseWorkbenchSpec(os.Args[2]); err == nil && !spec.Daemon {
 				os.Exit(standInForWails(record, spec))
@@ -218,7 +213,7 @@ func TestAColdStartWithSessionsOnDiskOpensNoSession(t *testing.T) {
 	defer func() { detachProcess, discoverProcess = previous, previousDiscovery }()
 	discoverProcess = func() workbench.Discovery { return workbench.Discovery{} }
 	var got launch.WorkbenchSpec
-	detachProcess = func(spec launch.WorkbenchSpec, _ []string) error {
+	detachProcess = func(spec launch.WorkbenchSpec, _ []string, _ openDetached) error {
 		got = spec
 		return nil
 	}
@@ -249,7 +244,7 @@ func TestOpeningAWorkbenchRefusesWhileOneIsUp(t *testing.T) {
 	defer func() { detachProcess, discoverProcess = previous, previousDiscovery }()
 	socket := filepath.Join(t.TempDir(), "workbench.sock")
 	discoverProcess = func() workbench.Discovery { return workbench.Discovery{Socket: socket} }
-	detachProcess = func(launch.WorkbenchSpec, []string) error {
+	detachProcess = func(launch.WorkbenchSpec, []string, openDetached) error {
 		t.Fatal("a second workbench detached")
 		return nil
 	}
@@ -274,7 +269,7 @@ func TestOpeningAWorkbenchRefusesWhileOneIsUp(t *testing.T) {
 func TestAnUnknownCommandPointsAtARealOne(t *testing.T) {
 	previous := detachProcess
 	defer func() { detachProcess = previous }()
-	detachProcess = func(launch.WorkbenchSpec, []string) error { t.Error("a window was opened"); return nil }
+	detachProcess = func(launch.WorkbenchSpec, []string, openDetached) error { t.Error("a window was opened"); return nil }
 	for arg, want := range map[string]string{
 		"stop": "qrouton possess stop", "status": "qrouton possess status", "lifesum/api": "qrouton --help", "agent": "qrouton --help", "mode": "qrouton --help",
 	} {
@@ -367,7 +362,7 @@ func TestLinearIssueColdLaunchCarriesTheCanonicalTicketAndPrompt(t *testing.T) {
 	defer func() { detachProcess, discoverProcess = previous, previousDiscovery }()
 	discoverProcess = func() workbench.Discovery { return workbench.Discovery{} }
 	var got launch.WorkbenchSpec
-	detachProcess = func(spec launch.WorkbenchSpec, _ []string) error {
+	detachProcess = func(spec launch.WorkbenchSpec, _ []string, _ openDetached) error {
 		got = spec
 		return nil
 	}
@@ -385,7 +380,7 @@ func TestLinearIssueRejectsInvalidOrExtraInputBeforeLaunch(t *testing.T) {
 	previous := detachProcess
 	defer func() { detachProcess = previous }()
 	called := false
-	detachProcess = func(launch.WorkbenchSpec, []string) error { called = true; return nil }
+	detachProcess = func(launch.WorkbenchSpec, []string, openDetached) error { called = true; return nil }
 	for _, args := range [][]string{
 		{"--linear-issue", ""},
 		{"--linear-issue", "not-an-issue"},
@@ -498,7 +493,7 @@ func TestALaunchSendsNothingToAnUntrustedDirectory(t *testing.T) {
 	root := filepath.Dir(fixtureSocket(t))
 	previous, detached := workbench.SetSocketRootForTest(root), detachProcess
 	t.Cleanup(func() { workbench.SetSocketRootForTest(previous); detachProcess = detached })
-	detachProcess = func(launch.WorkbenchSpec, []string) error { t.Error("a daemon was started"); return nil }
+	detachProcess = func(launch.WorkbenchSpec, []string, openDetached) error { t.Error("a daemon was started"); return nil }
 	received := eavesdrop(t)
 	if err := os.Chmod(root, 0o770); err != nil {
 		t.Fatal(err)
@@ -577,7 +572,7 @@ func TestTicketFlagCarriesTheCanonicalReferenceAndNoPrompt(t *testing.T) {
 	defer func() { detachProcess, discoverProcess = previous, previousDiscovery }()
 	discoverProcess = func() workbench.Discovery { return workbench.Discovery{} }
 	var got launch.WorkbenchSpec
-	detachProcess = func(spec launch.WorkbenchSpec, _ []string) error {
+	detachProcess = func(spec launch.WorkbenchSpec, _ []string, _ openDetached) error {
 		got = spec
 		return nil
 	}
@@ -603,7 +598,7 @@ func TestTicketFlagCarriesTheCanonicalReferenceAndNoPrompt(t *testing.T) {
 func TestTwoTicketsAreRefused(t *testing.T) {
 	previous := detachProcess
 	defer func() { detachProcess = previous }()
-	detachProcess = func(launch.WorkbenchSpec, []string) error { t.Error("a window was opened"); return nil }
+	detachProcess = func(launch.WorkbenchSpec, []string, openDetached) error { t.Error("a window was opened"); return nil }
 	err := open(rootContext(t, "--linear-issue", "lif-2841", "--ticket", "https://github.com/acme/api/issues/42"))
 	if !errors.Is(err, errTwoTickets) {
 		t.Fatalf("two tickets = %v, want %v", err, errTwoTickets)
@@ -614,7 +609,7 @@ func TestTicketRejectsAnUnownedReferenceBeforeLaunch(t *testing.T) {
 	previous := detachProcess
 	defer func() { detachProcess = previous }()
 	called := false
-	detachProcess = func(launch.WorkbenchSpec, []string) error { called = true; return nil }
+	detachProcess = func(launch.WorkbenchSpec, []string, openDetached) error { called = true; return nil }
 	for _, args := range [][]string{
 		{"--ticket", ""},
 		{"--ticket", "not-a-ticket"},

@@ -101,22 +101,43 @@ drawn() {
 		in_x cat /tmp/shot.png > "$shots/$1.png" &&
 		[ "$(in_x identify -format %k /tmp/shot.png)" -gt 500 ]
 }
-# opens CASE launches the installed GPUI and wants a window with something in it.
+# opens CASE COMMAND... wants a GPUI window with something in it.
 opens() {
-	user qrouton --desktop gpui || fail "$1: no window opened"
+	user "${@:2}" > "$work/said" 2>&1 || fail "$1: no window opened: $(cat "$work/said")"
+	says '^opened the GPUI desktop' "$1: GPUI did not open"
 	until_true 20 "$1: a window of class qrouton" one_window
 	until_true 20 "$1: the window to draw text" drawn "$1"
 	status_says '^open windows: 1$' "$1: the daemon does not count one window"
 }
 
+has_draft() { [ "$(user startagent offer "$1")" = draft ]; }
+
 begin new
-opens window
+opens window qrouton
 pass window
+
+begin new
+opens menu sh -c "$(user sed -n 's/^Exec=//p' /usr/share/applications/qrouton.desktop)"
+pass menu
+
+begin new
+# Until setup is done, a window keeps a ticket waiting.
+user sh -c 'mkdir -p .config/qrouton && echo "{\"welcomed\":true}" > .config/qrouton/config.json'
+ticket=https://linear.app/acme/issue/T-1
+opens ticket qrouton --ticket "$ticket"
+# A daemon that holds one ticket, waiting or open, refuses another.
+refused qrouton --ticket https://linear.app/acme/issue/T-2
+says 'another New session draft is already open' 'ticket: the launch lost it'
+until_true 20 'ticket: a New session draft on it' has_draft "$ticket"
+user qrouton --ticket "$ticket"
+status_says '^open windows: 1$' 'ticket: offering it again opened another window'
+one_window || fail 'ticket: offering it again opened another window'
+pass ticket
 
 begin new
 as_root rm -r /usr/share/fonts
 [ -z "$(user fc-list)" ] || fail 'no-font: a font is still installed'
-opens no-font
+opens no-font qrouton
 pass no-font
 
 begin new
@@ -126,7 +147,7 @@ says 'the window cannot be drawn: .*surface' 'no-driver: the reason is missing'
 pass no-driver
 
 begin new
-refused env -u DISPLAY qrouton --desktop gpui
+refused env -u DISPLAY qrouton
 says 'there is no display' 'no-display: the reason is missing'
 status_says '^daemon: not running;' 'no-display: a daemon was left behind'
 pass no-display
@@ -175,14 +196,14 @@ printf '%s\n' "$kept"
 daemon=$(daemon_pid) agent=$(agent_pid) files=$(hashes "$manifest")
 
 as_root dpkg -i /new.deb
-opens upgrade
+opens upgrade qrouton
 same 'the daemon' "$daemon" "$(daemon_pid)"
 running "$agent" || fail 'upgrade: the agent ended'
 same 'a file' "$files" "$(hashes "$manifest")"
 still_reads 'upgrade: the old daemon'
 
 rest "$agent"
-opens upgrade
+opens upgrade qrouton
 status_says ', the same as this qrouton$' 'upgrade: the idle daemon was not replaced'
 still_reads 'upgrade: the new daemon'
 user startagent show "$slug"

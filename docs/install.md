@@ -25,7 +25,7 @@ For a manual install, unzip `qrouton-0.21.0-macos-universal.zip`, move
 `qrouton` command. The manual install keeps the executable inside the app
 at `/Applications/qrouton.app/Contents/MacOS/qrouton`.
 
-Some builds lack notarisation. If macOS cannot verify the developer, first
+qrouton is not notarised, so macOS asks again after each update. If macOS cannot verify the developer, first
 check the source and integrity of the download. For a build you trust,
 dismiss the warning, open **System Settings → Privacy & Security**, choose
 **Open Anyway** and confirm. See [Apple’s guidance](https://support.apple.com/en-us/102445)
@@ -44,6 +44,13 @@ Opening qrouton starts its daemon. To have the daemon start when you log in
 and come back after a crash, run `qrouton possess enable` once. See
 [Keep the daemon running](sessions.md#keep-the-daemon-running).
 
+If opening qrouton from a menu or icon shows no window, run `qrouton` in a
+terminal to see why.
+
+To upgrade, install the newer package the same way. Accounts, settings and
+sessions stay as they are, and running agents carry on. To go back, run
+`sudo apt install --allow-downgrades` with the older package.
+
 ## Before your first session
 
 Install Git and sign in to a supported agent in your terminal. qrouton
@@ -60,8 +67,8 @@ allow agents to run tools without asking each time. Codex also bypasses
 its sandbox. A reference role tells the agent to read only. The checkout
 still has ordinary filesystem permissions.
 
-In the default desktop, **Settings → Advanced → Launch overrides** accepts
-a JSON object of complete commands. For example, `{"codex":["codex"]}`
+**Settings → Agents → Advanced commands (JSON)** accepts a JSON object of
+complete commands. For example, `{"codex":["codex"]}`
 uses your Codex permission settings. qrouton still adds its tools and hooks.
 
 Choose **New session**, enter a name, select at least one repo to edit
@@ -99,5 +106,4 @@ To remove qrouton, run `qrouton possess disable` and `qrouton possess stop`,
 then delete the program. If you delete it first, systemd skips the service.
 You can then delete `~/.config/systemd/user/qrouton.service`.
 
-For a local build or the opt-in GPUI desktop, follow the
-[development guide](development.md).
+For a local build, follow the [development guide](development.md).

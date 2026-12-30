@@ -110,7 +110,7 @@ func TestLauncherReusesDaemonAndOpensAWindowForAnUnattendedTicket(t *testing.T) 
 	defer func() { detachProcess, discoverProcess = previous, discovery }()
 	discoverProcess = func() workbench.Discovery { return workbench.Discovery{Socket: socket, GRPC: path} }
 	var windows int
-	detachProcess = func(spec launch.WorkbenchSpec, _ []string) error {
+	detachProcess = func(spec launch.WorkbenchSpec, _ []string, _ openDetached) error {
 		if !slices.Equal(spec.Notices, []string{unknownBuildNotice}) {
 			t.Fatalf("the window will say %q of a daemon that takes no launches", spec.Notices)
 		}

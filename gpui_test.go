@@ -279,7 +279,6 @@ func (in *install) companion(t *testing.T, script string) string {
 func TestGPUIByDefaultFallsBackToWailsOnlyWhereWailsCouldWork(t *testing.T) {
 	in := newInstall(t)
 	bin := in.gpuiLauncher(t)
-	t.Setenv(desktopEnvVar, desktopGPUI)
 	run := func(args ...string) (string, error) {
 		out, err := exec.CommandContext(t.Context(), bin, args...).CombinedOutput()
 		return string(out), err
@@ -394,7 +393,6 @@ func TestGPUIFallbackKeepsEachReason(t *testing.T) {
 func TestGPUIFallbackTellsATerminalAndNotTheWindow(t *testing.T) {
 	in := newInstall(t)
 	bin := in.gpuiLauncher(t)
-	t.Setenv(desktopEnvVar, desktopGPUI)
 	stub := in.companion(t, `printf 'cannot draw: no GPU' > "$ready"; exit 1`)
 	says := func(want string) {
 		t.Helper()
@@ -412,18 +410,28 @@ func TestGPUIFallbackTellsATerminalAndNotTheWindow(t *testing.T) {
 	}
 }
 
-// Catches GPUI becoming the default before a release means it to.
-func TestGPUIStaysOptIn(t *testing.T) {
+// Catches a launch that names no desktop opening Wails where GPUI works, and
+// --desktop wails opening GPUI.
+func TestGPUIOpensUnlessWailsIsNamed(t *testing.T) {
 	in := newInstall(t)
 	bin := in.gpuiLauncher(t)
-	stub := in.companion(t, `touch "$0.ran"; printf 1 > "$ready"`)
-	if out, err := exec.CommandContext(t.Context(), bin).CombinedOutput(); err != nil || len(in.wailsOpened(t)) != 1 {
-		t.Fatalf("qrouton = %q, %v", out, err)
+	stub := in.companion(t, `echo >> "$0.ran"; printf 1 > "$ready"`)
+	for i, tc := range []struct {
+		args        []string
+		gpui, wails int
+	}{
+		{nil, 1, 0},
+		{[]string{"--ticket=https://linear.app/acme/issue/T-1"}, 2, 0},
+		{[]string{"--linear-issue=T-1"}, 3, 0},
+		{[]string{"--desktop", "wails"}, 3, 1},
+	} {
+		out, err := exec.CommandContext(t.Context(), bin, tc.args...).CombinedOutput()
+		ran, _ := os.ReadFile(stub + ".ran")
+		if err != nil || len(ran) != tc.gpui || len(in.wailsOpened(t)) != tc.wails {
+			t.Fatalf("launch %d, %q = %q, %v, after %d GPUI and %d Wails windows", i, tc.args, out, err, len(ran), len(in.wailsOpened(t)))
+		}
 	}
-	if _, err := os.Stat(stub + ".ran"); !errors.Is(err, os.ErrNotExist) {
-		t.Fatalf("GPUI ran: %v", err)
-	}
-	if help := helpFor(t); !strings.Contains(help, `(default: "wails")`) {
+	if help := helpFor(t); !strings.Contains(help, `(default: "gpui")`) {
 		t.Fatalf("help names no default:\n%s", help)
 	}
 }

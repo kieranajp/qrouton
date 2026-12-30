@@ -17,7 +17,7 @@ import (
 func TestHeadlessQroutonPointsAtPossessWithoutTakingTheLaunchLock(t *testing.T) {
 	previous := detachProcess
 	t.Cleanup(func() { detachProcess = previous })
-	detachProcess = func(launch.WorkbenchSpec, []string) error { t.Error("a daemon was started"); return nil }
+	detachProcess = func(launch.WorkbenchSpec, []string, openDetached) error { t.Error("a daemon was started"); return nil }
 	err := workbench.WithLaunchLock(func() error { return open(rootContext(t)) })
 	if !errors.Is(err, errNoWindow) || !strings.Contains(err.Error(), "qrouton possess") {
 		t.Fatalf("plain qrouton = %v", err)

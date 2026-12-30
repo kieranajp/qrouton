@@ -1,7 +1,7 @@
 use crate::machine::Machine;
 
-pub const USAGE: &str = "Use qrouton --desktop gpui to open the workbench.";
 pub const TIGHTENED_FONT: &str = "Qrouton Grotesk is Space Grotesk Bold 2.000, modified so that each letter sits 2.5 percent of the text size closer. It is under the Space Grotesk licence that follows.\n";
+pub const USAGE: &str = "Use qrouton to open the workbench.";
 pub const TITLE: &str = "Qrouton";
 /// Matches the name of the Linux menu entry, so a dock groups the windows under it.
 pub const APP_ID: &str = "qrouton";
@@ -55,7 +55,7 @@ pub fn document_error(error: &str) -> String {
     format!("Couldn’t open this document. {error}")
 }
 pub const BAD_LAUNCHER: &str = "Couldn’t verify the local Qrouton launcher or endpoint.";
-pub const NO_DAEMON: &str = "No workbench found. Start qrouton --desktop gpui and retry.";
+pub const NO_DAEMON: &str = "No workbench found. Start qrouton and retry.";
 pub const ELSEWHERE: &str = "These files are on another machine.";
 pub const VIDEO_ELSEWHERE: &str =
     "This video is on another machine. Copy its path to open it there.";
