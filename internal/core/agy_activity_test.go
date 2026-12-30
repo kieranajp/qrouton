@@ -83,6 +83,8 @@ func TestAgyTurnRingsOnce(t *testing.T) {
 	r.silence()
 	r.is("silence over a question", agentStateNeedsYou, 1, true)
 	r.state.agents.input()
+	r.silence()
+	r.is("moving through the answers", agentStateNeedsYou, 1, false)
 	r.send(agentevent.HookPostToolUse, calling("1", agentevent.ToolAskUserQuestion, "Red or blue?"))
 	r.is("answer", agentStateWorking, 1, false)
 	r.send(agentevent.HookPreToolUse, calling("2", "Bash", "serve"))
@@ -99,6 +101,11 @@ func TestAgyTurnRingsOnce(t *testing.T) {
 	r.state.agents.input()
 	r.send(agentevent.HookUserPromptSubmit, nil)
 	r.send(agentevent.HookSubagentStart, inSubagent)
+	r.send(agentevent.HookPreToolUse, func(e *workbench.AgentEventRequest) { calling("3", "Bash", "serve")(e); inSubagent(e) })
+	r.send(agentevent.HookSubagentStart, inSubagent)
+	if tool := stateOf(t, r.state.agents, "sub-1").Tool; tool != "" {
+		t.Fatalf("the subagent's background command is still shown as %s", tool)
+	}
 	r.send(agentevent.HookStop, fullyIdle)
 	r.is("stop after killing the subagent", agentStateYourTurn, 3, true)
 	if sub := stateOf(t, r.state.agents, "sub-1"); sub.State != agentStateEnded {
@@ -114,6 +121,21 @@ func TestAgyTurnRingsOnce(t *testing.T) {
 	}
 	r.state.agents.input()
 	r.is("typing after an error", agentStateYourTurn, 4, false)
+}
+
+// Catches a session left waiting for ever on a subagent the main agent killed
+// while a background command still runs.
+func TestAgyKilledSubagentIsNotWaitedOn(t *testing.T) {
+	t.Parallel()
+	r := newAgyRun(t)
+	r.send(agentevent.HookUserPromptSubmit, nil)
+	r.send(agentevent.HookSubagentStart, inSubagent)
+	r.send(agentevent.HookPostToolUse, func(e *workbench.AgentEventRequest) {
+		calling("1", "manage_subagents", "")(e)
+		e.Killed = []string{"sub-1"}
+	})
+	r.send(agentevent.HookStop, nil)
+	r.is("stop", agentStateYourTurn, 1, true)
 }
 
 // Catches a session that says Working for ever after Escape, one that chimes
@@ -137,6 +159,7 @@ func TestAgyEscapeEndsTheTurnQuietly(t *testing.T) {
 	r.send(agentevent.HookUserPromptSubmit, nil)
 	r.is("the next prompt", agentStateWorking, 0, false)
 	r.silence()
+	r.state.agents.input()
 	r.is("silence", agentStateYourTurn, 0, false)
 	r.send(agentevent.HookStop, fullyIdle)
 	r.is("a stop after all", agentStateYourTurn, 1, true)

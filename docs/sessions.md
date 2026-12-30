@@ -92,6 +92,7 @@ the first prompt, working and idle come from the terminal.
   another.
 - Escape sends nothing. The session says **Your turn** once the terminal has
   been silent for 3 seconds, without a chime.
+  Escape at a question leaves **Needs you** until your next prompt.
 - Your own hooks in `~/.gemini/config/hooks.json` still run. qrouton reads that
   file at each launch and never writes to it. If it holds comments or is not
   valid JSON, only your hooks run.

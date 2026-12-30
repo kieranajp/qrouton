@@ -26,8 +26,7 @@ type agyPayload struct {
 	TerminationReason string `json:"terminationReason"`
 }
 
-// agyTools maps agy's tools to the names the workbench reads, and the argument
-// each is about to the one Target looks for.
+// agyTools gives each tool the name and main argument the workbench reads.
 var agyTools = map[string]struct{ name, from, to string }{
 	"run_command":     {toolBash, "CommandLine", "command"},
 	"read_file":       {toolRead, "Path", "file_path"},
@@ -85,6 +84,21 @@ func ReduceAgy(provider, root string, input io.Reader) (workbench.AgentEventRequ
 
 func agyTool(event *workbench.AgentEventRequest, p agyPayload, root string) {
 	name, args := p.ToolCall.Name, p.ToolCall.Args
+	if name == agyManageSubagents && event.Hook == HookPostToolUse {
+		var in struct {
+			Action          string
+			ConversationIds []string
+		}
+		_ = json.Unmarshal(args, &in)
+		switch in.Action {
+		case agyKill:
+			for _, id := range in.ConversationIds {
+				event.Killed = append(event.Killed, truncate(id, IDLimit))
+			}
+		case agyKillAll:
+			event.FullyIdle = event.AgentID == ""
+		}
+	}
 	if tool, ok := agyTools[name]; ok {
 		var given map[string]json.RawMessage
 		_ = json.Unmarshal(args, &given)

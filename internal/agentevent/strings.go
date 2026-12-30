@@ -69,6 +69,9 @@ const (
 	backgroundSubagent = "subagent"
 
 	agySubagentType      = "subagent"
+	agyManageSubagents   = "manage_subagents"
+	agyKill              = "kill"
+	agyKillAll           = "kill_all"
 	agyTerminatedByError = "ERROR"
 	agyErrorUnexplained  = "The turn ended with an error"
 

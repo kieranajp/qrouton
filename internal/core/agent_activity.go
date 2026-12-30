@@ -301,7 +301,8 @@ func (a *agentActivity) input() {
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	a.settleLocked(a.now())
-	if root := a.rootLocked(); root != nil {
+	// Moving through agy's question is not an answer, which its own event brings.
+	if root := a.rootLocked(); root != nil && (a.heardAt.IsZero() || root.needsTool == "") {
 		root.needs, root.needsTool, root.needsFrom = "", "", ""
 	}
 	a.waiting = false

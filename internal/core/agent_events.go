@@ -55,9 +55,7 @@ func (a *agentActivity) apply(event workbench.AgentEventRequest) (changed, alert
 	if slices.Contains(launch.RunnerHooks(a.provider), agentevent.HookPreInvocation) {
 		a.heardAt = a.now()
 	}
-	if event.FullyIdle {
-		a.endChildrenLocked(at)
-	}
+	a.endChildrenLocked(event, at)
 	switch event.Hook {
 	case agentevent.HookPreToolUse:
 		changed = a.toolStartLocked(event, at)
@@ -123,14 +121,15 @@ func abandonLocked(agent *agentRecord, at time.Time) {
 }
 
 // endChildrenLocked closes the agents that stopped without saying so, as a
-// killed one does, once the root says none is running.
-func (a *agentActivity) endChildrenLocked(at time.Time) {
+// killed one does, once another agent says so.
+func (a *agentActivity) endChildrenLocked(event workbench.AgentEventRequest, at time.Time) {
 	root := a.rootLocked()
 	if root == nil || at.Before(root.promptAt) {
 		return
 	}
 	for key, record := range a.records {
-		if key.runID == a.lastRun && !record.Root && record.State == agentLive {
+		if key.runID == a.lastRun && !record.Root && record.State == agentLive &&
+			(event.FullyIdle || slices.Contains(event.Killed, record.ID)) {
 			record.State, record.FinishedAt, record.held = agentStateEnded, at, false
 			abandonLocked(record, at)
 		}

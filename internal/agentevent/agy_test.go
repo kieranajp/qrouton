@@ -21,7 +21,7 @@ func TestAgyPayloadsReduce(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer file.Close()
-	var got []string
+	var got, killed []string
 	seen := map[string]workbench.AgentEventRequest{}
 	scanner := bufio.NewScanner(file)
 	for scanner.Scan() {
@@ -47,6 +47,7 @@ func TestAgyPayloadsReduce(t *testing.T) {
 			says += " " + event.Tool + " " + event.Target
 			seen[event.Hook+" "+event.ToolUseID] = event
 		}
+		killed = append(killed, event.Killed...)
 		if event.FullyIdle {
 			says += " idle"
 		}
@@ -65,6 +66,9 @@ func TestAgyPayloadsReduce(t *testing.T) {
 	}
 	if len(got) < len(want) || !slices.Equal(got[:len(want)], want) {
 		t.Fatalf("reduced to\n%s\nwant\n%s", strings.Join(got, "\n"), strings.Join(want, "\n"))
+	}
+	if want := []string{"00000000-0000-4000-8000-000000000003"}; !slices.Equal(killed, want) {
+		t.Errorf("killed %v, want %v", killed, want)
 	}
 	for key := range seen {
 		if id, ok := strings.CutPrefix(key, "PostToolUse "); ok && seen["PreToolUse "+id].Tool == "" {

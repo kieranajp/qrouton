@@ -199,8 +199,10 @@ type AgentEventRequest struct {
 	// PullRequestCreated is a Bash call that ran gh pr create and succeeded.
 	PullRequestCreated bool `json:"pull_request_created,omitempty"`
 
-	// FullyIdle is a stop that leaves no subagent running, whatever was last heard of one.
+	// FullyIdle means no subagent is running, whatever was last heard of one.
 	FullyIdle bool `json:"fully_idle,omitempty"`
+	// Killed are subagents the caller ended, which report nothing themselves.
+	Killed []string `json:"killed,omitempty"`
 
 	BackgroundTasks []string           `json:"background_tasks,omitempty"`
 	Notifications   []TaskNotification `json:"notifications,omitempty"`

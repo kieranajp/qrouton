@@ -233,8 +233,7 @@ const (
 	agyMatchAll    = "*"
 	agyTimeoutKey  = "timeout"
 	agyHookTimeout = int(agentevent.SignalTimeout/time.Second) + 1
-	// agyHookFormat answers whatever became of the command: agy waits for a
-	// hook, and one release refused a tool whose hook gave no decision.
+	// agyHookFormat always answers, because agy waits for a hook and can refuse a tool without a decision.
 	agyHookFormat  = "%s >/dev/null 2>&1; printf '%%s\\n' '%s'; exit 0"
 	agyHookAllow   = `{"decision":"allow"}`
 	agyHookNothing = `{}`

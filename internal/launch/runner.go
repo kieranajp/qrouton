@@ -444,10 +444,8 @@ func injectAgy(argv []string, c injectContext) ([]string, []string, error) {
 	return append(argv, agyGeminiDirFlag, home), os.Environ(), nil
 }
 
-// writeAgyHooks adds qrouton's hooks to the user's own, read afresh from their
-// file so one they delete stays deleted. path may be a link to that file, so it
-// is replaced and never written through. A document encoding/json cannot read
-// is linked as it is, without qrouton's hooks.
+// writeAgyHooks adds qrouton's hooks to a fresh copy of the user's, or links theirs if it cannot be parsed.
+// path may already link to the user's file, so it is replaced and never written through.
 func writeAgyHooks(path string, c injectContext) error {
 	userHome, err := os.UserHomeDir()
 	if err != nil {
