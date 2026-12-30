@@ -293,6 +293,7 @@ impl Workbench {
             }
             Event::Select { stamp, id, gesture } => {
                 let before = (self.keyboard.clone(), window.focused(cx));
+                self.before_press = None;
                 self.focus.focus(window, cx);
                 if self.composing()
                     || !self.visible_document(id)

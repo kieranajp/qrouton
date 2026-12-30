@@ -285,7 +285,11 @@ fn a_web_link_on_a_slide_opens(cx: &mut TestAppContext) {
         doc.text = "---\nmarp: true\n---\n\n[site](https://one.example)\n".into()
     });
     let origin = f.root.read_with(cx, |w, _| w.address());
+    f.press(cx, "f6");
+    let focused = |cx: &mut VisualTestContext| cx.update(|window, cx| window.focused(cx));
+    let control = focused(cx);
     f.click(cx, "slide-link-0");
+    assert!(focused(cx) == control);
     assert_eq!(cx.opened_url().as_deref(), Some("https://one.example"));
     assert!(cx.read_from_clipboard().is_none());
     assert_eq!(f.root.read_with(cx, |w, _| w.address()), origin);

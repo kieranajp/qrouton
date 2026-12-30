@@ -2582,10 +2582,6 @@ fn a_second_click_selects_a_word_and_does_not_ask_for_control(cx: &mut TestAppCo
         click_count: 2,
         ..Default::default()
     });
-    cx.simulate_mouse_up(at, Left, Default::default());
-    tree(cx);
-    // The test window has a closed command queue, so asking for control shows a notice.
-    assert!(cx.debug_bounds("workbench-notice").is_none());
     cx.simulate_keystrokes(if cfg!(target_os = "macos") {
         "cmd-c"
     } else {
@@ -2593,6 +2589,13 @@ fn a_second_click_selects_a_word_and_does_not_ask_for_control(cx: &mut TestAppCo
     });
     let copied = cx.read_from_clipboard().and_then(|item| item.text());
     assert_eq!(copied.as_deref(), Some("ready"));
+    // New output can clear the selection before the button comes up.
+    let screen = sender.0.borrow().panes[0].screen.clone();
+    screen.lock().unwrap().term.selection = None;
+    cx.simulate_mouse_up(at, Left, Default::default());
+    tree(cx);
+    // The test window has a closed command queue, so asking for control shows a notice.
+    assert!(cx.debug_bounds("workbench-notice").is_none());
 }
 
 #[gpui::test]
@@ -6217,7 +6220,7 @@ fn a_web_link_opens_and_leaves_the_typing_target(cx: &mut TestAppContext) {
     sender.send_modify(|v| {
         let doc = Arc::make_mut(v.documents.get_mut("plan").unwrap());
         doc.source = "plan.md".into();
-        doc.text = "[`A link`](https://one.example)".into();
+        doc.text = "[`A link`](https://one.example)\n\nPlain".into();
         v.chrome.session_brief = Some(qrouton_rpc::v1::SessionBrief {
             text: "[`A link`](https://two.example)".into(),
             ..Default::default()
@@ -6236,6 +6239,27 @@ fn a_web_link_opens_and_leaves_the_typing_target(cx: &mut TestAppContext) {
     let origin = root.read_with(cx, |w, _| w.address());
     assert!(matches!(origin.destination, Destination::Terminal(_)));
     press(cx, "https://one.example");
+    assert_eq!(root.read_with(cx, |w, _| w.address()), origin);
+    // A press refused while composing must not bring back what an earlier press displaced.
+    click(cx, "document-plan-2");
+    let document = root.read_with(cx, |w, _| w.address());
+    assert_eq!(document.destination, Destination::Document("plan".into()));
+    cx.update(|window, cx| {
+        root.update(cx, |w, cx| {
+            w.open_find("plan", cx);
+            w.replace_and_mark_text_in_range(None, "か", None, window, cx);
+        })
+    });
+    forget_opened(cx);
+    click(cx, "inline-2");
+    assert_eq!(cx.opened_url().as_deref(), Some(UNOPENED));
+    cx.update(|window, cx| root.update(cx, |w, cx| w.unmark_text(window, cx)));
+    cx.simulate_keystrokes("escape");
+    assert_eq!(
+        root.read_with(cx, |w, _| w.address().destination),
+        document.destination
+    );
+    click(cx, "grid-provider");
     assert_eq!(root.read_with(cx, |w, _| w.address()), origin);
     cx.simulate_keystrokes("f6");
     tab_to(cx, "Copy path");
