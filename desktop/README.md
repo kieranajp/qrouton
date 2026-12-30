@@ -88,9 +88,10 @@ they stay the same after a restart. Two sessions can share a colour.
 The Dashboard lists every pull request under its session. Open and draft
 ones come first, then merged and closed. Press one to open its page.
 
-A chime plays for a session you are not looking at. Two notes mean that its
-agent finished a turn. Three mean that it needs you, or that it called
-`notify`. Turn the chime off in Settings.
+A chime plays for a session you are not looking at, once until you type in
+it. Two notes mean that its agent finished a turn. Three mean that it needs
+you, or called `notify` and is still working 3 seconds later. Turn the chime
+off in Settings.
 
 In Overview, **Show more** expands a long Brief. **Show less** restores the
 eight-line preview. Repository roles, measured changes and **Add repos**

@@ -911,4 +911,38 @@ mod tests {
         assert_eq!(numbers(&rows), [1, 2]);
         assert!(rows.iter().all(|row| row.gap == 1. && row.fade == 1.));
     }
+
+    /// Catches a row moving under the pointer because it merged, or its move being lost.
+    #[test]
+    fn a_merge_while_hovering_moves_only_once_the_pointer_leaves() {
+        let mut motion = Motion::default();
+        let old = timed(&[(1, "open", 30), (2, "open", 20)]);
+        let new = timed(&[(1, "merged", 40), (2, "open", 20)]);
+        motion.receive(&View::default(), &old);
+        motion.hover(true, Instant::now());
+        motion.receive(&old, &new);
+        let later = Instant::now() + Duration::from_secs(9);
+        assert_eq!(numbers(&motion.rows(&motion.layout()[0], later)), [1, 2]);
+        motion.hover(false, later);
+        let mut order = |seconds| {
+            let now = later + Duration::from_secs(seconds);
+            motion.sample(now, false);
+            numbers(&motion.rows(&motion.layout()[0], now))
+        };
+        assert_eq!(order(1), [1, 2]);
+        assert_eq!(order(2), [2, 1]);
+    }
+
+    /// Catches a big refresh playing its merges one by one.
+    #[test]
+    fn more_than_five_merges_take_their_places_at_once() {
+        let mut motion = Motion::default();
+        let all = |state| [1, 2, 3, 4, 5, 6].map(|n| (n, state, i64::from(n)));
+        let old = timed(&[&all("open")[..], &[(7, "open", 0)]].concat());
+        let new = timed(&[&all("merged")[..], &[(7, "open", 0)]].concat());
+        motion.receive(&View::default(), &old);
+        motion.receive(&old, &new);
+        let rows = motion.rows(&motion.groups[0], Instant::now());
+        assert_eq!(numbers(&rows), [7, 6, 5, 4, 3, 2, 1]);
+    }
 }

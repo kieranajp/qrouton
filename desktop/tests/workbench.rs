@@ -2088,8 +2088,9 @@ fn chimes_play(cx: &mut gpui::TestAppContext, turns: usize, line: &str, state: &
     let clock = std::cell::Cell::new(std::time::Instant::now());
     let pump = |cx: &mut gpui::VisualTestContext| {
         std::thread::sleep(Duration::from_micros(50));
-        cx.executor().advance_clock(clock.get().elapsed());
-        clock.set(std::time::Instant::now());
+        let now = std::time::Instant::now();
+        cx.executor()
+            .advance_clock(now.duration_since(clock.replace(now)));
         cx.run_until_parked();
     };
     let wait = |cx: &mut gpui::VisualTestContext, what: &str, ready: &dyn Fn(&View) -> bool| {

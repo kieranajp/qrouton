@@ -4170,16 +4170,17 @@ fn overview_and_dashboard_describe_a_pull_request_alike(cx: &mut TestAppContext)
     }
 }
 
-/// Catches a finished pull request that is hidden, drawn above live work, or can’t be opened.
+/// Catches a finished pull request that is hidden, drawn above live work or can’t be opened, and
+/// its approval taking two lines or reaching Overview.
 #[gpui::test]
 fn the_dashboard_lists_finished_pull_requests_and_opens_their_pages(cx: &mut TestAppContext) {
-    use qrouton_rpc::v1::{DashboardSession, DashboardStatus, GitHubPullRequest};
+    use qrouton_rpc::v1::{DashboardSession, DashboardStatus, GitHubPullRequest, PullRequestList};
 
     let (_, sender, cx) = setup(cx);
     cx.simulate_accessibility_activation();
     cx.simulate_resize(gpui::size(gpui::px(1440.), gpui::px(874.)));
     let states = ["closed", "merged", "draft", "open"];
-    let pull_requests = states
+    let pull_requests: Vec<_> = states
         .iter()
         .zip(1..)
         .map(|(state, number)| GitHubPullRequest {
@@ -4187,6 +4188,7 @@ fn the_dashboard_lists_finished_pull_requests_and_opens_their_pages(cx: &mut Tes
             number,
             title: "Fix totals".into(),
             state: (*state).into(),
+            review: "approved".into(),
             url: format!("https://github.com/harbour/web/pull/{number}"),
             ..Default::default()
         })
@@ -4194,6 +4196,11 @@ fn the_dashboard_lists_finished_pull_requests_and_opens_their_pages(cx: &mut Tes
     sender.send_modify(|v| {
         v.mode = Mode::Normal;
         v.chrome.slug.clear();
+        v.surfaces.tabs.clear();
+        v.chrome.pull_requests = Some(PullRequestList {
+            items: pull_requests.clone(),
+            ..Default::default()
+        });
         let session = DashboardSession {
             pull_requests,
             ..Default::default()
@@ -4214,6 +4221,12 @@ fn the_dashboard_lists_finished_pull_requests_and_opens_their_pages(cx: &mut Tes
         let page = format!("https://github.com/harbour/web/pull/{number}");
         assert_eq!(cx.opened_url(), Some(page));
     }
+    let line = |cx: &mut VisualTestContext, id| cx.debug_bounds(id).map(|b| b.size.height);
+    assert_eq!(line(cx, "landed-2"), line(cx, "review-3"));
+    sender.send_modify(|v| v.chrome.slug = "first".into());
+    cx.run_until_parked();
+    tree(cx);
+    assert!(line(cx, "landed-2").is_none() && line(cx, "review-2").is_some());
 }
 
 /// Catches the sidebar and Overview wording a quiet agent differently, or a rail

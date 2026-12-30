@@ -168,16 +168,20 @@ pub(crate) fn pull_row(pr: &Pull, width: f32, light: Option<f32>) -> Div {
                 let sign = sign.or(landed.then_some((Icon::Done, GREEN)));
                 d.child(slot().children(sign.map(|(kind, colour)| mark(kind, colour))))
             } else {
-                let number = pr.number;
+                let selector =
+                    format!("{}-{}", if landed { "landed" } else { "review" }, pr.number);
                 d.child(
                     small()
-                        .debug_selector(move || format!("review-{number}"))
+                        .debug_selector(move || selector)
                         .flex_none()
                         .w(units(122.))
                         .truncate()
                         .text_color(rgb(verdict.colour))
-                        .child(verdict.word)
-                        .when(landed, |d| d.child(" · Approved")),
+                        .child(if landed {
+                            format!("{} · Approved", verdict.word)
+                        } else {
+                            verdict.word.into()
+                        }),
                 )
             }
         })
